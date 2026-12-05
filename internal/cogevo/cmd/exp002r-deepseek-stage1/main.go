@@ -15,7 +15,7 @@ import (
 	"github.com/edynasty/LumenCortex/internal/cogevo/exp002r"
 )
 
-const usage = "usage: exp002r-deepseek-stage1 describe|run|stage1-describe <corpus-root>|stage1-run <corpus-root>"
+const usage = "usage: exp002r-deepseek-stage1 describe|run|stage1-describe <corpus-root>|stage1-run <corpus-root>|stage1b-eligibility <corpus-root>|stage1b-canary-describe <canary-root>|stage1b-canary-run <canary-root>|stage1b-describe <corpus-root>|stage1b-run <corpus-root>"
 
 func main() {
 	os.Exit(run(os.Args[1:]))
@@ -56,6 +56,40 @@ func run(args []string) int {
 			return 1
 		}
 		fmt.Fprintf(os.Stdout, "STAGE1_COMPLETED; actual cost pending reconciliation; journal=%q\n", dir)
+		return 0
+	case args[0] == "stage1b-eligibility" && len(args) == 2:
+		if err := exp002r.WriteStage1BBaselineEligibility(ctx, os.Stdout, args[1]); err != nil {
+			fmt.Fprintf(os.Stderr, "cannot evaluate Stage 1B baseline eligibility: %v\n", err)
+			return 1
+		}
+		return 0
+	case args[0] == "stage1b-canary-describe" && len(args) == 2:
+		if err := exp002r.DescribeDeepSeekStage1BCanary(os.Stdout, args[1]); err != nil {
+			fmt.Fprintf(os.Stderr, "cannot describe Stage 1B Canary: %v\n", err)
+			return 1
+		}
+		return 0
+	case args[0] == "stage1b-canary-run" && len(args) == 2:
+		dir, err := exp002r.RunDeepSeekStage1BCanary(ctx, args[1])
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "%v; journal=%q\n", err, dir)
+			return 1
+		}
+		fmt.Fprintf(os.Stdout, "CANARY_FULL_CHAIN_PASS; actual cost pending reconciliation; journal=%q\n", dir)
+		return 0
+	case args[0] == "stage1b-describe" && len(args) == 2:
+		if err := exp002r.DescribeDeepSeekStage1B(os.Stdout, args[1]); err != nil {
+			fmt.Fprintf(os.Stderr, "cannot describe Stage 1B: %v\n", err)
+			return 1
+		}
+		return 0
+	case args[0] == "stage1b-run" && len(args) == 2:
+		dir, err := exp002r.RunDeepSeekStage1B(ctx, args[1])
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "%v; journal=%q\n", err, dir)
+			return 1
+		}
+		fmt.Fprintf(os.Stdout, "STAGE1B_COMPLETED; actual cost pending reconciliation; journal=%q\n", dir)
 		return 0
 	default:
 		fmt.Fprintln(os.Stderr, usage)

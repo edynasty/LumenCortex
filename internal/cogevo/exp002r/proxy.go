@@ -212,8 +212,10 @@ type AdmissionProxy struct {
 	checksum              string        // most recent durably published state, under mu
 	upstream              func(*http.Request) (*http.Response, error)
 	sem                   chan struct{}
-	credential            string // live Owner-approved path only: in-memory, never persisted
-	expectedResponseModel string // live DeepSeek path only: approved response.model literal
+	credential            string          // live Owner-approved path only: in-memory, never persisted
+	expectedResponseModel string          // live DeepSeek path only: approved response.model literal
+	deepseekEndpoint      *url.URL        // live/fixture DeepSeek path only: outbound endpoint for provider/openai.Client
+	deepseekTransport     *http.Transport // live/fixture DeepSeek path only: pinned TLS transport
 	inFlight              atomic.Int64
 	maxInFlight           atomic.Int64
 	stopped               atomic.Bool
@@ -554,6 +556,10 @@ func (p *AdmissionProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	for old := p.maxInFlight.Load(); cur > old && !p.maxInFlight.CompareAndSwap(old, cur); old = p.maxInFlight.Load() {
 	}
 	defer p.inFlight.Add(-1)
+	if isDeepSeekOpenAIMeter(meter.Version) && p.deepseekEndpoint != nil && p.deepseekTransport != nil {
+		p.serveDeepSeekViaCoreProvider(ctx, w, idx, canonical, reqID, expTag, meter)
+		return
+	}
 	resp, err := p.upstream(upReq)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || os.IsTimeout(err) {
@@ -623,7 +629,7 @@ func (p *AdmissionProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		body, usage, err = projectStage1DeepSeekResponse(resp.StatusCode, resp.Header.Get("Content-Type"), body, expectedModel, meter.Model, p.credential)
 		if errors.Is(err, errDeepSeekContent) && usage != nil {
-			if code, reason := p.finalize(idx, resp.StatusCode, *usage); code != 0 {
+			if code, reason := p.finalizeWithFault(idx, resp.StatusCode, *usage, extractDeepSeekContentFault(err)); code != 0 {
 				writeProxyError(w, code, reason)
 				return
 			}
@@ -665,4 +671,60 @@ func (p *AdmissionProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(resp.StatusCode)
 	_, _ = w.Write(body)
+}
+
+func (p *AdmissionProxy) serveDeepSeekViaCoreProvider(ctx context.Context, w http.ResponseWriter, idx int, canonical []byte, reqID, expTag string, meter MeterContract) {
+	var in OpenAIChatRequest
+	if err := json.Unmarshal(canonical, &in); err != nil {
+		p.uncertain(idx, 0, "INVALID_DEEPSEEK_CANONICAL_REQUEST")
+		writeProxyError(w, http.StatusBadGateway, "INVALID_DEEPSEEK_CANONICAL_REQUEST")
+		return
+	}
+	expectedModel := p.expectedResponseModel
+	if expectedModel == "" {
+		expectedModel = meter.Model
+	}
+	res, err := executeDeepSeekViaCoreProvider(
+		ctx,
+		p.deepseekEndpoint,
+		p.deepseekTransport,
+		p.credential,
+		expectedModel,
+		meter.Model,
+		reqID,
+		expTag,
+		in,
+		StandardToolNames(),
+		0, // proxy finalize enforces Bounds.Output with ledgerOverrun semantics
+		p.cfg.RequestTimeout,
+	)
+	if errors.Is(err, errDeepSeekContent) && res.Usage != nil {
+		if code, reason := p.finalizeWithFault(idx, res.HTTPStatus, *res.Usage, extractDeepSeekContentFault(err)); code != 0 {
+			writeProxyError(w, code, reason)
+			return
+		}
+		writeProxyError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) || os.IsTimeout(err) {
+			p.uncertain(idx, res.HTTPStatus, "TIMEOUT_BILLING_UNCONFIRMED")
+			writeProxyError(w, http.StatusGatewayTimeout, "UPSTREAM_TIMEOUT")
+			return
+		}
+		if res.HTTPStatus == 0 {
+			p.uncertain(idx, 0, "UPSTREAM_TRANSPORT_ERROR_BILLING_UNCONFIRMED")
+			writeProxyError(w, http.StatusBadGateway, "UPSTREAM_ERROR")
+			return
+		}
+		p.stopHaikuResponse(idx, res.HTTPStatus, res.Usage, err.Error())
+		writeProxyError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	if code, reason := p.finalize(idx, res.HTTPStatus, *res.Usage); code != 0 {
+		writeProxyError(w, code, reason)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write(res.ProjectedBody)
 }

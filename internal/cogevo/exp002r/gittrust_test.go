@@ -340,6 +340,12 @@ func TestGitTrust_L1AgentToolsCannotReachGitControlPlane(t *testing.T) {
 		}
 	}
 
+	toolArgs := func(tool, p string) map[string]string {
+		if tool == "edit_file" {
+			return map[string]string{"path": p, "old_str": "bare = false", "new_str": "bare = false\n" + hostile}
+		}
+		return map[string]string{"path": p, "content": hostile}
+	}
 	// Host-side file tools: every path variant naming .git is refused before any filesystem access.
 	for _, p := range []string{
 		".git/config", "./.git/config", ".git/./config", "a/../.git/config", ".GIT/config", ".Git/config",
@@ -347,7 +353,7 @@ func TestGitTrust_L1AgentToolsCannotReachGitControlPlane(t *testing.T) {
 		".git/objects/info/alternates", ".git/new_file", ".git", "sub/.git/config", ".g\u200cit/config", ".git\ufeff/config",
 	} {
 		for _, tool := range []string{"write_file", "edit_file"} {
-			res := call(tool, map[string]string{"path": p, "content": hostile, "old_str": "bare = false", "new_str": "bare = false\n" + hostile})
+			res := call(tool, toolArgs(tool, p))
 			if res.OK || !strings.Contains(res.Output, "policy violation") {
 				t.Fatalf("%s %q not refused by policy: ok=%v out=%q", tool, p, res.OK, res.Output)
 			}
@@ -367,7 +373,7 @@ func TestGitTrust_L1AgentToolsCannotReachGitControlPlane(t *testing.T) {
 	cfgBefore, _ := os.ReadFile(filepath.Join(ws, ".git", "config"))
 	for _, p := range []string{"galias/config", "calias", "hlalias"} {
 		for _, tool := range []string{"write_file", "edit_file"} {
-			res := call(tool, map[string]string{"path": p, "content": hostile, "old_str": "bare = false", "new_str": "bare = false\n" + hostile})
+			res := call(tool, toolArgs(tool, p))
 			if cfg, _ := os.ReadFile(filepath.Join(ws, ".git", "config")); res.OK || string(cfg) != string(cfgBefore) {
 				t.Fatalf("%s via alias %q modified .git/config: ok=%v out=%q", tool, p, res.OK, res.Output)
 			}

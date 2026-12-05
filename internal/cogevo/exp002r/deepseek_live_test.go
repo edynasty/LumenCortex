@@ -37,14 +37,21 @@ func TestDeepSeekWireUnifiedWithStage1AndPreflight(t *testing.T) {
 		if string(obj["temperature"]) != "0" {
 			t.Fatalf("%s temperature = %s, want 0", name, obj["temperature"])
 		}
-		if string(obj["stream"]) != "false" {
-			t.Fatalf("%s stream = %s, want false", name, obj["stream"])
+		if string(obj["stream"]) != "true" {
+			t.Fatalf("%s stream = %s, want true", name, obj["stream"])
+		}
+		streamOpts, err := parseObject(obj["stream_options"])
+		if err != nil || string(streamOpts["include_usage"]) != "true" {
+			t.Fatalf("%s stream_options = %s, want {\"include_usage\":true}", name, obj["stream_options"])
 		}
 		thinking, err := parseObject(obj["thinking"])
 		if err != nil || string(thinking["type"]) != `"disabled"` {
 			t.Fatalf("%s thinking = %s", name, obj["thinking"])
 		}
-		for _, forbidden := range []string{"reasoning_effort", "thinking_effort", "top_p", "top_k"} {
+		if string(obj["reasoning_effort"]) != `"none"` {
+			t.Fatalf("%s reasoning_effort = %s, want \"none\"", name, obj["reasoning_effort"])
+		}
+		for _, forbidden := range []string{"thinking_effort", "top_p", "top_k"} {
 			if _, ok := obj[forbidden]; ok {
 				t.Fatalf("%s contains forbidden key %s", name, forbidden)
 			}
@@ -94,9 +101,10 @@ func TestDeepSeekUsageParserStrict(t *testing.T) {
 			wantOK: false,
 		},
 		{
-			name:   "missing_cache_counters_refused",
-			raw:    `{"prompt_tokens":100,"completion_tokens":20,"total_tokens":120}`,
-			wantOK: false,
+			name:       "cold_start_missing_cache_details_not_fabricated",
+			raw:        `{"prompt_tokens":100,"completion_tokens":20,"total_tokens":120}`,
+			wantOK:     true,
+			wantCached: 0,
 		},
 		{
 			name:       "nonzero_reasoning_parsed_for_rejection",
@@ -115,6 +123,13 @@ func TestDeepSeekUsageParserStrict(t *testing.T) {
 			if ok {
 				if pu.Cached != tc.wantCached || pu.Reasoning != tc.wantReason {
 					t.Fatalf("got cached=%d reason=%d, want cached=%d reason=%d", pu.Cached, pu.Reasoning, tc.wantCached, tc.wantReason)
+				}
+				if tc.name == "cold_start_missing_cache_details_not_fabricated" {
+					if obs.Cached != nil || obs.CacheCounterPresent || pu.CacheCounterObserved {
+						t.Fatalf("cold start must not fabricate cache counter: obs=%+v pu=%+v", obs, pu)
+					}
+				} else if obs.Cached == nil || !obs.CacheCounterPresent || !pu.CacheCounterObserved {
+					t.Fatalf("expected observed cache counter: obs=%+v pu=%+v", obs, pu)
 				}
 			}
 		})
@@ -146,10 +161,16 @@ func TestDeepSeekProjectionHandlesHiddenReasoningAndReflection(t *testing.T) {
 		t.Fatalf("expected choice-level DEEPSEEK_HIDDEN_REASONING_DETECTED, got %v", err)
 	}
 
-	// Missing cache counters MUST refuse without fabricating cached=0.
+	// Cold-start response without prompt_tokens_details MUST succeed without
+	// fabricating an observed cache counter (CacheCounterObserved=false, Cached=0).
 	noCacheResp := `{"model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"Done."}}],"usage":{"prompt_tokens":100,"completion_tokens":5,"total_tokens":105}}`
-	if _, uNoCache, err := projectStage1DeepSeekResponse(http.StatusOK, "application/json", []byte(noCacheResp), deepseekPreflightModel, deepseekPreflightModel, cred); err != errMeterUsage || uNoCache != nil {
-		t.Fatalf("expected errMeterUsage and nil usage on missing cache counters, got err=%v usage=%+v", err, uNoCache)
+	if _, uNoCache, err := projectStage1DeepSeekResponse(http.StatusOK, "application/json", []byte(noCacheResp), deepseekPreflightModel, deepseekPreflightModel, cred); err != nil || uNoCache == nil || uNoCache.Cached != 0 || uNoCache.CacheCounterObserved {
+		t.Fatalf("expected cold-start success with CacheCounterObserved=false, got err=%v usage=%+v", err, uNoCache)
+	}
+	// Conflicting cache counters MUST refuse with errMeterUsage.
+	conflictCacheResp := `{"model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"Done."}}],"usage":{"prompt_tokens":100,"completion_tokens":5,"total_tokens":105,"prompt_cache_hit_tokens":75,"prompt_tokens_details":{"cached_tokens":50}}}`
+	if _, _, err := projectStage1DeepSeekResponse(http.StatusOK, "application/json", []byte(conflictCacheResp), deepseekPreflightModel, deepseekPreflightModel, cred); err != errMeterUsage {
+		t.Fatalf("expected errMeterUsage on conflicting cache counters, got err=%v", err)
 	}
 
 	// Non-zero reasoning_tokens MUST halt.
@@ -332,23 +353,80 @@ func TestStage1DeepSeekOfflinePairedFork(t *testing.T) {
 		}
 		var body bytes.Buffer
 		_, _ = body.ReadFrom(r.Body)
-		if !bytes.Contains(body.Bytes(), []byte(`"model":"`+deepseekPreflightModel+`"`)) {
+		var wire map[string]any
+		if err := json.Unmarshal(body.Bytes(), &wire); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if wire["model"] != deepseekPreflightModel || wire["stream"] != true {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
-		rewritten := bytes.Replace(body.Bytes(), []byte(`"model":"`+deepseekPreflightModel+`"`), []byte(`"model":"`+FixedModelID+`"`), 1)
+		// Adapt Core provider/openai streaming wire request to Gate A's non-streaming mock.
+		wire["model"] = FixedModelID
+		wire["stream"] = false
+		delete(wire, "stream_options")
+		delete(wire, "reasoning_effort")
+		rewritten, err := json.Marshal(wire)
+		if err != nil {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
 		r2 := r.Clone(r.Context())
 		r2.Body = io.NopCloser(bytes.NewReader(rewritten))
 		rec := httptest.NewRecorder()
 		mock.ServeHTTP(rec, r2)
-		for k, vs := range rec.Header() {
-			for _, v := range vs {
-				w.Header().Add(k, v)
-			}
+		if rec.Code != http.StatusOK {
+			w.WriteHeader(rec.Code)
+			_, _ = w.Write(rec.Body.Bytes())
+			return
 		}
-		w.WriteHeader(rec.Code)
-		respBytes := bytes.Replace(rec.Body.Bytes(), []byte(`"model":"`+FixedModelID+`"`), []byte(`"model":"`+deepseekPreflightModel+`"`), 1)
-		_, _ = w.Write(respBytes)
+		var mockResp struct {
+			Choices []struct {
+				FinishReason string        `json:"finish_reason"`
+				Message      OpenAIMessage `json:"message"`
+			} `json:"choices"`
+			Usage json.RawMessage `json:"usage"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &mockResp); err != nil || len(mockResp.Choices) != 1 {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		ch := mockResp.Choices[0]
+		delta := map[string]any{"role": "assistant"}
+		if ch.Message.Content != "" {
+			delta["content"] = ch.Message.Content
+		}
+		if len(ch.Message.ToolCalls) > 0 {
+			var tcs []map[string]any
+			for i, tc := range ch.Message.ToolCalls {
+				tcs = append(tcs, map[string]any{
+					"index": i,
+					"id":    tc.ID,
+					"type":  tc.Type,
+					"function": map[string]string{
+						"name":      tc.Function.Name,
+						"arguments": tc.Function.Arguments,
+					},
+				})
+			}
+			delta["tool_calls"] = tcs
+		}
+		chunk1, _ := json.Marshal(map[string]any{
+			"id": "mock-sse-1", "object": "chat.completion.chunk", "model": deepseekPreflightModel,
+			"choices": []map[string]any{{"index": 0, "delta": delta, "finish_reason": nil}},
+		})
+		chunk2, _ := json.Marshal(map[string]any{
+			"id": "mock-sse-1", "object": "chat.completion.chunk", "model": deepseekPreflightModel,
+			"choices": []map[string]any{{"index": 0, "delta": map[string]any{}, "finish_reason": ch.FinishReason}},
+		})
+		chunk3, _ := json.Marshal(map[string]any{
+			"id": "mock-sse-1", "object": "chat.completion.chunk", "model": deepseekPreflightModel,
+			"choices": []any{}, "usage": mockResp.Usage,
+		})
+		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("data: " + string(chunk1) + "\n\ndata: " + string(chunk2) + "\n\ndata: " + string(chunk3) + "\n\ndata: [DONE]\n\n"))
 	}))
 	defer srv.Close()
 

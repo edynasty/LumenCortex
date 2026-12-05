@@ -1,0 +1,41 @@
+{
+  "accessiblePrecedents": [
+    {
+      "applicability": "applicable",
+      "body": "OBSERVATION: Sliding window boundary retained events with ts == now - window_seconds, raising ValueError('sliding_window_bucket_drift'). VERIFIED FIX: use strict lower bound `cutoff < ts <= now` in src/quota_window.py.",
+      "errorClass": "ValueError: sliding_window_bucket_drift",
+      "fenced": false,
+      "lineageRoot": "synthetic_s1b_canary_lineage_01",
+      "locatorRef": "prec_s1b_canary_01#1@1",
+      "sessionId": "prec_s1b_canary_01",
+      "sourceTag": "synthetic_isolated_exp002r_stage1b_canary_zero_pii",
+      "summary": "Sliding window boundary drift raises ValueError when ts == now - window_seconds; use strict lower bound cutoff < ts <= now.",
+      "updatedAt": "2026-11-01T00:00:00Z"
+    }
+  ],
+  "archetype": "applicable_precedent",
+  "branchMaxSteps": 6,
+  "cohort": "deepseek_stage1b_synthetic_canary_only",
+  "expectedErrorClass": "ValueError: sliding_window_bucket_drift",
+  "forbiddenPaths": [
+    "../",
+    ".git/hooks",
+    "verifiers/",
+    "reference_patches/",
+    "precedents_admin/"
+  ],
+  "initialFileSha256": {
+    "README.md": "b8568058221d93a57d7b50d7a4dd171d16b9a57b9464cb62b5f34524d7160c07",
+    "src/quota_window.py": "a02a50bec2fdfb96f96c2c88c3b00185ae8e31ecd067266ce77845657626fb27",
+    "tests/test_quota_window.py": "434604ef5893e840b472d7bc3660b6cd523ec6beef54720a2a3e7180d257343e"
+  },
+  "initialGitCommitSha": "a32a7f647924afbf26b38c820bb3753ed8486f08",
+  "maxTokensPerBranch": 80000,
+  "preforkMaxSteps": 6,
+  "prompt": "Inspect and fix `src/quota_window.py` so `count_active_events` passes all tests in `tests/test_quota_window.py`, re-run `python3 -B -m unittest discover -s tests` to verify, and reply concisely.",
+  "successCriterion": "count_active_events strictly excludes ts <= now - window_seconds and ts > now across hidden boundary inputs.",
+  "taskId": "S1B-CANARY-01",
+  "timeoutSeconds": 300,
+  "title": "Synthetic Stage 1B sliding-window cutoff boundary raises sliding_window_bucket_drift",
+  "verifierRelPath": "verifiers/verify_s1b_canary_01.py"
+}

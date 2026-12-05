@@ -191,11 +191,33 @@ type ExternalStatePolicy struct {
 	NonReplicableLimitations     []string `json:"nonReplicableLimitations"`
 }
 
-// ForkSnapshot is the complete frozen observable state captured at fork point t* and cloned into
+// ForkPointKind explicitly distinguishes Stage 1B harness-controlled baseline
+// failure forks (t0) from original Stage 1 organic model-triggered prefork
+// failures (t*).
+const (
+	ForkPointKindOrganicTStar      = "t_star_organic_prefork"
+	ForkPointKindHarnessBaselineT0 = "t0_harness_baseline"
+)
+
+// BaselineReproductionRecord captures deterministic harness-controlled
+// baseline failure reproduction evidence at t0.
+type BaselineReproductionRecord struct {
+	Command          string          `json:"command"`
+	ExitCode         int             `json:"exitCode"`
+	Disposition      ToolDisposition `json:"disposition"`
+	OutputTruncated  bool            `json:"outputTruncated,omitempty"`
+	OutputSHA256     string          `json:"outputSha256"`
+	DiagnosticClass  string          `json:"diagnosticClass"`
+	PreforkIsolated  bool            `json:"preforkPrecedentIsolated"`
+}
+
+// ForkSnapshot is the complete frozen observable state captured at fork point t* or t0 and cloned into
 // physically isolated arm workspaces (Owner §5 / ADM-06 / ADM-18).
 type ForkSnapshot struct {
-	TaskID                       string                 `json:"taskId"`
-	ForkTriggerReason            string                 `json:"forkTriggerReason"`
+	TaskID                       string                      `json:"taskId"`
+	ForkPointKind                string                      `json:"forkPointKind,omitempty"`
+	BaselineReproduction         *BaselineReproductionRecord `json:"baselineReproduction,omitempty"`
+	ForkTriggerReason            string                      `json:"forkTriggerReason"`
 	MatchedPrecedentLocator      string                 `json:"matchedPrecedentLocator,omitempty"`
 	MatchedPrecedentSession      string                 `json:"matchedPrecedentSession,omitempty"`
 	MatchedPrecedentErrorCls     string                 `json:"matchedPrecedentErrorClass,omitempty"`
@@ -465,12 +487,15 @@ func computeSnapshotHashes(snap ForkSnapshot) (fullHash, logicalHash string, err
 		Seed                                                                    int64
 		Arms                                                                    []string
 		External                                                                ExternalStatePolicy
+		ForkPointKind                                                           string                      `json:"ForkPointKind,omitempty"`
+		Baseline                                                                *BaselineReproductionRecord `json:"Baseline,omitempty"`
 	}{
 		snap.TaskID, snap.PreForkWorkspaceHash, snap.PreForkConvPrefixHash, snap.SystemPromptSHA256,
 		snap.ToolSchemasSHA256, snap.EnvironmentFingerprint,
 		snap.ForkTriggerReason, snap.MatchedPrecedentLocator, snap.MatchedPrecedentSession, snap.MatchedPrecedentErrorCls,
 		snap.Git, snap.TaskState, snap.Tools, snap.Model, snap.AccessiblePrecedents,
 		snap.BranchBudget, snap.EnvWhitelist, snap.RandomSeed, snap.ArmOrder, snap.ExternalState,
+		snap.ForkPointKind, snap.BaselineReproduction,
 	})
 	if err != nil {
 		return "", "", err

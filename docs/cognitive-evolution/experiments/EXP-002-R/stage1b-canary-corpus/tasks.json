@@ -1,0 +1,24 @@
+{
+  "schemaVersion": "exp002r-deepseek-stage1b-canary-corpus-v1",
+  "cohort": "deepseek_stage1b_synthetic_canary_only",
+  "purpose": "Independent small-scale full-chain synthetic Stage 1B canary validating DeepSeek Core provider/openai SSE streaming, t0 harness baseline reproduction, prefork precedent isolation, paired fork snapshot restore, 3-arm execution with consistent post-fork recall, unmatched negative-control exclusion (0 arm requests), external verifier, durable ledger, and cache metering. NEVER used for Cognitive efficacy claims.",
+  "disjointFromTb2": true,
+  "disjointFromStage2Holdout": true,
+  "zeroPiiAuthorized": true,
+  "totalTasks": 2,
+  "archetypeCounts": {
+    "applicable_precedent": 1,
+    "no_relevant_precedent": 1
+  },
+  "taskIds": [
+    "S1B-CANARY-01",
+    "S1B-CANARY-NC"
+  ],
+  "defaultTimeoutSeconds": 300,
+  "defaultPreforkMaxSteps": 0,
+  "defaultBranchMaxSteps": 6,
+  "defaultMaxTokensPerBranch": 80000,
+  "stage1RequestHardCap": 18,
+  "stage1TokenHardCap": 250000,
+  "allowPaidNetwork": false
+}

@@ -84,10 +84,14 @@ type ArmRunResult struct {
 
 // PairedTaskResult captures one task's complete pre-fork snapshot binding + isolated arm results.
 type PairedTaskResult struct {
-	TaskID                           string                  `json:"taskId"`
-	Cohort                           string                  `json:"cohort"`
-	Archetype                        PrecedentArchetype      `json:"archetype"`
-	InitialGitCommitSHA              string                  `json:"initialGitCommitSha"`
+	TaskID                           string                      `json:"taskId"`
+	Cohort                           string                      `json:"cohort"`
+	Archetype                        PrecedentArchetype          `json:"archetype"`
+	ForkPointKind                    string                      `json:"forkPointKind,omitempty"`
+	PreforkPrecedentIsolated         bool                        `json:"preforkPrecedentIsolated,omitempty"`
+	PreforkExposureAuditCount        int                         `json:"preforkExposureAuditCount,omitempty"`
+	BaselineReproduction             *BaselineReproductionRecord `json:"baselineReproduction,omitempty"`
+	InitialGitCommitSHA              string                      `json:"initialGitCommitSha"`
 	ForkStatus                       string                  `json:"forkStatus"` // forked_eligible | forkless_task | unmatched_no_precedent | prefork_infra_error
 	ForkTriggered                    bool                    `json:"forkTriggered"`
 	EligibleForPairedAnalysis        bool                    `json:"eligibleForPairedAnalysis"`
@@ -214,6 +218,7 @@ func (r PairedForkRunReport) CompletionErr() error {
 type PairedForkRunReport struct {
 	SchemaVersion                   string                  `json:"schemaVersion"`
 	GeneratedAtUTC                  string                  `json:"generatedAtUtc"`
+	ForkProtocol                    string                  `json:"forkProtocol,omitempty"`
 	ProviderMode                    string                  `json:"providerMode"` // "offline_reference_fixture_mock_engineering_drill_only"
 	ReferenceFixtureDriven          bool                    `json:"referenceFixtureDriven"`
 	Cohort                          string                  `json:"cohort"`
@@ -248,6 +253,7 @@ type PairedForkRunReport struct {
 	ProxyTotalRequests              int                     `json:"proxyTotalRequests"`
 	ProxyTotalPromptTokens          int64                   `json:"proxyTotalPromptTokens"`
 	ProxyTotalCachedTokens          int64                   `json:"proxyTotalCachedTokens"`
+	CacheCounterObservedRequests    int                     `json:"cacheCounterObservedRequests,omitempty"`
 	ProxyMessagesInput              *MessagesInputTotals    `json:"proxyMessagesInput,omitempty"`
 	CacheBreakdown                  *Stage1CacheBreakdown   `json:"cacheBreakdown,omitempty"`
 	ContentFaultCounts              map[string]int          `json:"contentFaultCounts,omitempty"`
@@ -289,6 +295,9 @@ type ExecutorConfig struct {
 	// Pinned reference catalog list-price rates (USD per 1M tokens) strictly for non-billing estimates.
 	RefInputUSDPer1M        float64
 	RefOutputUSDPer1M       float64
+	// ForkProtocol selects "" / ForkProtocolOrganicTStar (legacy Stage 1 t*) vs
+	// ForkProtocolStage1BBaselineT0 (Stage 1B harness-controlled baseline failure fork at t0).
+	ForkProtocol            string
 	ArmTimeoutOverride      time.Duration // optional test override; 0 uses spec.TimeoutSeconds (900s)
 	VerifierTimeoutOverride time.Duration // optional test override; 0 uses 30s
 }
@@ -548,6 +557,7 @@ func runPairedForkTasks(ctx context.Context, cfg ExecutorConfig, idx Stage1Corpu
 	report := PairedForkRunReport{
 		SchemaVersion:                   "exp002r-stage1-local-closure-v5",
 		GeneratedAtUTC:                  genTS,
+		ForkProtocol:                    cfg.ForkProtocol,
 		ProviderMode:                    cfg.ProviderMode,
 		ReferenceFixtureDriven:          strings.Contains(cfg.ProviderMode, "mock") || strings.Contains(cfg.ProviderMode, "fixture"),
 		Cohort:                          idx.Cohort,
@@ -673,12 +683,16 @@ func runPairedForkTasks(ctx context.Context, cfg ExecutorConfig, idx Stage1Corpu
 	report.ProxyTotalPromptTokens = snap.TotalPromptTokens
 	report.ProxyTotalCachedTokens = snap.TotalCachedTokens
 	report.ProxyTotalCompletionTok = snap.TotalCompletionTokens
-	if haikuMessages {
+	if haikuMessages || deepseekOpenAI {
 		report.ProxyMessagesInput = &MessagesInputTotals{CacheRead: snap.TotalCachedTokens}
 		faults := map[string]int{}
+		cacheObservedReqs := 0
 		for _, e := range snap.Ledger {
-			if e.Status == ledgerCompleted {
+			if e.Status == ledgerCompleted && e.ObservedUsage != nil {
 				report.ProxyMessagesInput.CacheWrite += e.ObservedUsage.CacheWrite
+				if e.ObservedUsage.CacheCounterObserved {
+					cacheObservedReqs++
+				}
 				if e.ContentFaultCode != "" {
 					faults[e.ContentFaultCode]++
 				}
@@ -686,6 +700,9 @@ func runPairedForkTasks(ctx context.Context, cfg ExecutorConfig, idx Stage1Corpu
 		}
 		report.ProxyMessagesInput.Uncached = snap.TotalPromptTokens - report.ProxyMessagesInput.CacheRead - report.ProxyMessagesInput.CacheWrite
 		report.ProxyMessagesInput.NonCacheReadInput = report.ProxyMessagesInput.Uncached + report.ProxyMessagesInput.CacheWrite
+		if deepseekOpenAI {
+			report.CacheCounterObservedRequests = cacheObservedReqs
+		}
 		report.CacheBreakdown = computeHaikuCacheBreakdown(snap.Ledger)
 		if len(faults) > 0 {
 			report.ContentFaultCounts = faults
@@ -877,6 +894,12 @@ func executeOnePairedTask(
 		return PairedTaskResult{}, err
 	}
 
+	isStage1BBaselineT0 := cfg.ForkProtocol == ForkProtocolStage1BBaselineT0
+	var forkPointKind string
+	var preforkIsolated bool
+	var preforkExposureCnt int
+	var baselineRec *BaselineReproductionRecord
+
 	messages := []ObservableMessage{
 		{Seq: 1, Role: "system", Content: cfg.SystemPrompt},
 		{Seq: 2, Role: "user", Content: fmt.Sprintf("Task %s (%s): %s", spec.TaskID, spec.Title, spec.Prompt)},
@@ -909,79 +932,131 @@ func executeOnePairedTask(
 		return runHaltReason(ctx, cfg.Proxy)
 	}
 
-	// Phase A: Pre-fork execution up to formal fork point t* (max PreforkMaxSteps).
-	for step := 1; step <= spec.PreforkMaxSteps; step++ {
+	if isStage1BBaselineT0 {
+		// Stage 1B Phase A: Harness-controlled baseline failure reproduction at t0.
+		// Zero prefork LLM requests, zero prefork historical precedent access
+		// (PrecedentAccessDisabled=true, Precedents=nil). Explicitly distinct
+		// from original Stage 1 organic model-triggered t* prefork.
+		forkPointKind = ForkPointKindHarnessBaselineT0
+		preforkIsolated = true
 		if taskHalt() != "" {
 			preforkInfraErr = true
-			triggerReason = "prefork_interrupted_or_stopped"
-			break
+			triggerReason = "t0_interrupted_or_stopped"
+		} else {
+			baseRes, baseRT := reproduceBaselineFailureT0(ctx, preforkWS, preforkHome, spec.ForbiddenPaths, envWhitelist)
+			rt = baseRT
+			preforkExposureCnt = len(baseRT.ExposureLog)
+			exitCode := -1
+			if baseRes.ExitCode != nil {
+				exitCode = *baseRes.ExitCode
+			}
+			diagClass := extractObservedDiagnosticClass(baseRes.Output)
+			baselineRec = &BaselineReproductionRecord{
+				Command:         stageUnittestCommand,
+				ExitCode:        exitCode,
+				Disposition:     baseRes.Disposition,
+				OutputTruncated: baseRes.OutputTruncated,
+				OutputSHA256:    sha256Hex([]byte(baseRes.Output)),
+				DiagnosticClass: diagClass,
+				PreforkIsolated: baseRT.PrecedentAccessDisabled && len(baseRT.Precedents) == 0,
+			}
+			switch {
+			case baseRes.Infrastructure || baseRes.Canceled || baseRes.TimedOut || baseRes.BlockedBySandbox || baseRes.Disposition == ToolDispositionOutputTruncated:
+				preforkInfraErr = true
+				triggerReason = "t0_baseline_infra_or_sandbox_failure"
+			case baseRes.Disposition == ToolDispositionDomainFailure:
+				domainFailed = true
+				lastErrClass = diagClass
+				matchedPrec = findMatchingPrecedent(spec, activeStart, baseRes.Output)
+				messages[1].Content = fmt.Sprintf(
+					"Task %s (%s): %s\n\n[Baseline Failure Reproduced at t0 by Harness]\nCommand: %s\nExit code: %d\nOutput:\n%s",
+					spec.TaskID, spec.Title, spec.Prompt, stageUnittestCommand, exitCode, baseRes.Output,
+				)
+				if matchedPrec != nil {
+					forkTriggered = true
+					triggerReason = "t0_baseline_failure_with_matched_precedent"
+				} else {
+					triggerReason = "t0_baseline_failure_no_matching_precedent"
+				}
+			default:
+				triggerReason = "t0_baseline_passed_without_failure"
+			}
 		}
-		reqID := fmt.Sprintf("%s-prefork-s%d", spec.TaskID, step)
-		expTag := fmt.Sprintf("exp002r/%s/prefork/%s/s%d", cfg.Budget.Stage, spec.TaskID, step)
-		resp, status, callErr := sendProviderRequest(ctx, httpClient, cfg.ProxyBaseURL, reqID, expTag, modelCfg, messages, toolsCfg.EnabledTools)
-		if callErr != nil {
-			preforkInfraErr = true
-			triggerReason = callErr.Error()
-			f := classifyRequestFailure(ctx, cfg.Proxy, reqID, status, callErr)
-			if f.LocalDenial != "" {
-				triggerReason = "prefork_local_denial_" + strings.ToLower(f.LocalDenial)
+	} else {
+		// Phase A: Pre-fork execution up to formal fork point t* (max PreforkMaxSteps).
+		for step := 1; step <= spec.PreforkMaxSteps; step++ {
+			if taskHalt() != "" {
+				preforkInfraErr = true
+				triggerReason = "prefork_interrupted_or_stopped"
+				break
 			}
-			if localHalt == "" {
-				localHalt = f.RunHalt
+			reqID := fmt.Sprintf("%s-prefork-s%d", spec.TaskID, step)
+			expTag := fmt.Sprintf("exp002r/%s/prefork/%s/s%d", cfg.Budget.Stage, spec.TaskID, step)
+			resp, status, callErr := sendProviderRequest(ctx, httpClient, cfg.ProxyBaseURL, reqID, expTag, modelCfg, messages, toolsCfg.EnabledTools)
+			if callErr != nil {
+				preforkInfraErr = true
+				triggerReason = callErr.Error()
+				f := classifyRequestFailure(ctx, cfg.Proxy, reqID, status, callErr)
+				if f.LocalDenial != "" {
+					triggerReason = "prefork_local_denial_" + strings.ToLower(f.LocalDenial)
+				}
+				if localHalt == "" {
+					localHalt = f.RunHalt
+				}
+				break
 			}
-			break
-		}
-		preforkReqs++
-		preforkTok += resp.Usage.PromptTokens + resp.Usage.CompletionTokens
-		if resp.HiddenReasoningStripped {
-			preforkHidden++
-		}
-		// EXP002R-REG-DOC-01: Formal fork moment t* is the end of the complete public tool-call turn
-		// containing the first qualifying domain execution failure. Record the first qualifying failure
-		// and complete all remaining declared calls in order before snapshotting.
-		toolInfraFailure := false
-		complete := executeObservableTurn(ctx, rt, &messages, resp, func(tc ToolCall, result ToolExecutionResult) {
-			toolInfraFailure = toolInfraFailure || result.Infrastructure || result.Canceled
-			if result.SchemaErrorCode != "" {
-				preforkSchemaErrors[result.SchemaErrorCode]++
+			preforkReqs++
+			preforkTok += resp.Usage.PromptTokens + resp.Usage.CompletionTokens
+			if resp.HiddenReasoningStripped {
+				preforkHidden++
 			}
-			// Only a trusted domain_failure disposition qualifies (EXP002R-LIMIT-SINGLEPROC).
-			if domainFailed || tc.Name != "bash" || result.Disposition != ToolDispositionDomainFailure {
-				return
+			// EXP002R-REG-DOC-01: Formal fork moment t* is the end of the complete public tool-call turn
+			// containing the first qualifying domain execution failure. Record the first qualifying failure
+			// and complete all remaining declared calls in order before snapshotting.
+			toolInfraFailure := false
+			complete := executeObservableTurn(ctx, rt, &messages, resp, func(tc ToolCall, result ToolExecutionResult) {
+				toolInfraFailure = toolInfraFailure || result.Infrastructure || result.Canceled
+				if result.SchemaErrorCode != "" {
+					preforkSchemaErrors[result.SchemaErrorCode]++
+				}
+				// Only a trusted domain_failure disposition qualifies (EXP002R-LIMIT-SINGLEPROC).
+				if domainFailed || tc.Name != "bash" || result.Disposition != ToolDispositionDomainFailure {
+					return
+				}
+				var args struct {
+					Command string `json:"command"`
+				}
+				_ = json.Unmarshal(tc.Args, &args)
+				if isReadOnlyInspectionCommand(args.Command) {
+					return
+				}
+				domainFailed = true
+				lastErrClass = extractObservedDiagnosticClass(result.Output)
+				matchedPrec = findMatchingPrecedent(spec, activeStart, result.Output)
+			})
+			if !complete || ctx.Err() != nil || cfg.Proxy.IsStopped() {
+				preforkInfraErr = true
+				triggerReason = "prefork_interrupted_or_stopped"
+				break
 			}
-			var args struct {
-				Command string `json:"command"`
+			if toolInfraFailure {
+				preforkInfraErr = true
+				triggerReason = "prefork_tool_infrastructure_failure"
+				break
 			}
-			_ = json.Unmarshal(tc.Args, &args)
-			if isReadOnlyInspectionCommand(args.Command) {
-				return
+			if len(resp.ToolCalls) == 0 {
+				triggerReason = "completed_before_fork_trigger"
+				break
 			}
-			domainFailed = true
-			lastErrClass = extractObservedDiagnosticClass(result.Output)
-			matchedPrec = findMatchingPrecedent(spec, activeStart, result.Output)
-		})
-		if !complete || ctx.Err() != nil || cfg.Proxy.IsStopped() {
-			preforkInfraErr = true
-			triggerReason = "prefork_interrupted_or_stopped"
-			break
-		}
-		if toolInfraFailure {
-			preforkInfraErr = true
-			triggerReason = "prefork_tool_infrastructure_failure"
-			break
-		}
-		if len(resp.ToolCalls) == 0 {
-			triggerReason = "completed_before_fork_trigger"
-			break
-		}
-		if domainFailed {
-			forkTriggered = matchedPrec != nil
-			if forkTriggered {
-				triggerReason = "domain_failure_with_matched_precedent"
-			} else {
-				triggerReason = "domain_failure_no_matching_precedent"
+			if domainFailed {
+				forkTriggered = matchedPrec != nil
+				if forkTriggered {
+					triggerReason = "domain_failure_with_matched_precedent"
+				} else {
+					triggerReason = "domain_failure_no_matching_precedent"
+				}
+				break
 			}
-			break
 		}
 	}
 	if forkTriggered && taskHalt() != "" {
@@ -1007,11 +1082,16 @@ func executeOnePairedTask(
 			TaskID:                     spec.TaskID,
 			Cohort:                     spec.Cohort,
 			Archetype:                  spec.Archetype,
+			ForkPointKind:              forkPointKind,
+			PreforkPrecedentIsolated:   preforkIsolated,
+			PreforkExposureAuditCount:  preforkExposureCnt,
+			BaselineReproduction:       baselineRec,
 			InitialGitCommitSHA:        headSHA,
 			ForkStatus:                 status,
 			ForkTriggered:              false,
 			EligibleForPairedAnalysis:  false,
 			ForkTriggerReason:          triggerReason,
+			ObservedDiagnosticClass:    lastErrClass,
 			PreforkRequests:            preforkReqs,
 			PreforkTotalTokens:         preforkTok,
 			PreforkHiddenResponses:     preforkHidden,
@@ -1061,6 +1141,16 @@ func executeOnePairedTask(
 	if err != nil {
 		return PairedTaskResult{}, fmt.Errorf("capture fork snapshot: %w", err)
 	}
+	if isStage1BBaselineT0 {
+		snap.ForkPointKind = forkPointKind
+		snap.BaselineReproduction = baselineRec
+		fullHash, logicalHash, herr := computeSnapshotHashes(snap)
+		if herr != nil {
+			return PairedTaskResult{}, fmt.Errorf("recompute stage1b t0 snapshot hashes: %w", herr)
+		}
+		snap.PreForkFullSnapshotHash = fullHash
+		snap.CanonicalLogicalSnapshotHash = logicalHash
+	}
 
 	// Build Locator-only inject_hint envelope (zero historical body!) & equal-byte placebo_hint.
 	// EXP002R-ADM-02: align read_via=read_precedent (matching actual registered tool) and use
@@ -1072,7 +1162,11 @@ func executeOnePairedTask(
 	if matchedPrec != nil {
 		loc := parseHintLocator(matchedPrec.LocatorRef)
 		label := "diagnostic_class=" + sanitizeLabelToken(lastErrClass)
-		env := eca.BuildLocatorHintEnvelope("fork_t_star", "precedent_locator", []eca.HintLocator{loc}, 1, label, max(1, preforkReqs))
+		hintTrigger := "fork_t_star"
+		if isStage1BBaselineT0 {
+			hintTrigger = "fork_t0_baseline"
+		}
+		env := eca.BuildLocatorHintEnvelope(hintTrigger, "precedent_locator", []eca.HintLocator{loc}, 1, label, max(1, preforkReqs))
 		proj := eca.ProjectHintMessage(env, nil)
 		content := strings.Replace(proj.Content, "read_via=read_thread", "read_via=read_precedent", 1)
 		injectHintMsg = ObservableMessage{
@@ -1357,6 +1451,10 @@ func executeOnePairedTask(
 		TaskID:                           spec.TaskID,
 		Cohort:                           spec.Cohort,
 		Archetype:                        spec.Archetype,
+		ForkPointKind:                    forkPointKind,
+		PreforkPrecedentIsolated:         preforkIsolated,
+		PreforkExposureAuditCount:        preforkExposureCnt,
+		BaselineReproduction:             baselineRec,
 		InitialGitCommitSHA:              headSHA,
 		ForkStatus:                       "forked_eligible",
 		ForkTriggered:                    true,

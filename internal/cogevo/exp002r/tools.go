@@ -97,6 +97,8 @@ const (
 	// The command ran an Apple developer-tool shim (e.g. /usr/bin/git), which
 	// cannot locate its tool without spawning xcodebuild.
 	ReasonXcselectShimUnavailable ToolDispositionReason = "xcselect_shim_unavailable"
+	// Stage 1B prefork isolation: recall / read_precedent are forbidden before fork point t0/t*.
+	ReasonPrecedentIsolation ToolDispositionReason = "prefork_precedent_isolation"
 )
 
 // ExposureAuditRecord logs every authorized isolated precedent read inside one arm's session.
@@ -118,6 +120,10 @@ type IsolatedToolRuntime struct {
 	ForbiddenPaths []string
 	EnvWhitelist   map[string]string
 	Precedents     []HistoricalPrecedent
+	// PrecedentAccessDisabled enforces strict prefork historical precedent
+	// isolation (Stage 1B): recall and read_precedent are refused fail-closed
+	// with zero exposure before branching.
+	PrecedentAccessDisabled bool
 	// LiveFenced allows dynamic mid-run fence revocation checks inside research mode.
 	LiveFenced   map[string]bool
 	ExposureLog  []ExposureAuditRecord
@@ -145,6 +151,12 @@ func NewIsolatedToolRuntime(arm, workspaceDir, armHomeDir string, forbidden []st
 // StandardToolNames returns the exact sorted tool set shared identically by every arm (Owner §6).
 func StandardToolNames() []string {
 	return []string{"bash", "edit_file", "read_file", "read_precedent", "recall", "write_file"}
+}
+
+// PreforkIsolatedToolNames returns the sorted tool set with historical precedent
+// tools (recall, read_precedent) excluded for Stage 1B prefork isolation.
+func PreforkIsolatedToolNames() []string {
+	return []string{"bash", "edit_file", "read_file", "write_file"}
 }
 
 var standardToolSchemaMap = openAIToolSchemas(StandardOpenAITools(nil))
@@ -449,6 +461,10 @@ func (rt *IsolatedToolRuntime) Execute(ctx context.Context, call ToolCall) ToolE
 		return res.as(ToolDispositionDomainFailure)
 
 	case "recall":
+		if rt.PrecedentAccessDisabled {
+			res.Output = "sandbox violation: recall is disabled prior to fork (prefork precedent isolation)"
+			return res.denied(ReasonPrecedentIsolation)
+		}
 		// Identical active Recall tool across ALL arms (Owner §6).
 		var args struct {
 			Query string `json:"query"`
@@ -492,6 +508,10 @@ func (rt *IsolatedToolRuntime) Execute(ctx context.Context, call ToolCall) ToolE
 		return res.as(ToolDispositionOK)
 
 	case "read_precedent":
+		if rt.PrecedentAccessDisabled {
+			res.Output = "sandbox violation: read_precedent is disabled prior to fork (prefork precedent isolation)"
+			return res.denied(ReasonPrecedentIsolation)
+		}
 		// Authorized isolated locator resolver (live fence check + audit log; never bypasses ID-10 into prod).
 		var args struct {
 			LocatorRef string `json:"locator_ref"`

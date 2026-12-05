@@ -45,13 +45,14 @@ type TokenBounds struct {
 // local quota until it settles. Cached and Reasoning are subsets of Prompt and
 // Completion, respectively. Extra is distinct, if explicitly reported.
 type ProviderUsage struct {
-	Prompt     int64 `json:"prompt"`
-	Cached     int64 `json:"cached"`
-	CacheWrite int64 `json:"cacheWrite,omitempty"` // native Messages only; a disjoint subset of Prompt from Cached (cache reads)
-	Completion int64 `json:"completion"`
-	Reasoning  int64 `json:"reasoning"`
-	Extra      int64 `json:"extra"`
-	Total      int64 `json:"total"`
+	Prompt               int64 `json:"prompt"`
+	Cached               int64 `json:"cached"`
+	CacheWrite           int64 `json:"cacheWrite,omitempty"`           // native Messages only; a disjoint subset of Prompt from Cached (cache reads)
+	CacheCounterObserved bool  `json:"cacheCounterObserved,omitempty"` // true when provider explicitly reported a cache counter field
+	Completion           int64 `json:"completion"`
+	Reasoning            int64 `json:"reasoning"`
+	Extra                int64 `json:"extra"`
+	Total                int64 `json:"total"`
 }
 
 // decimalUnits converts the legacy float configuration API once, using its

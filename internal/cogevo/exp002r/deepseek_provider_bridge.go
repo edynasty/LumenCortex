@@ -1,0 +1,844 @@
+package exp002r
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"mime"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/protocol"
+	coreopenai "github.com/edynasty/LumenCortex/provider/openai"
+)
+
+// Closed fixed-enum arm-local DeepSeek L1 content fault codes (settled billing,
+// ends only the current arm; NEVER echoes raw text, tool args, or secrets).
+const (
+	DeepSeekFaultInvalidFinishReason   = "DEEPSEEK_CONTENT_INVALID_FINISH_REASON"
+	DeepSeekFaultToolIDInvalid         = "DEEPSEEK_CONTENT_TOOL_ID_INVALID"
+	DeepSeekFaultToolIDDuplicate       = "DEEPSEEK_CONTENT_TOOL_ID_DUPLICATE"
+	DeepSeekFaultToolDisabled          = "DEEPSEEK_CONTENT_TOOL_DISABLED"
+	DeepSeekFaultToolArgsNotObject     = "DEEPSEEK_CONTENT_TOOL_ARGS_NOT_OBJECT"
+	DeepSeekFaultToolArgsDuplicateKey  = "DEEPSEEK_CONTENT_TOOL_ARGS_DUPLICATE_KEY"
+	DeepSeekFaultToolArgsUnprojectable = "DEEPSEEK_CONTENT_TOOL_ARGS_UNPROJECTABLE"
+	DeepSeekFaultToolCallsEmpty        = "DEEPSEEK_CONTENT_TOOL_CALLS_EMPTY"
+	DeepSeekFaultUnexpectedToolCalls   = "DEEPSEEK_CONTENT_UNEXPECTED_TOOL_CALLS"
+	DeepSeekFaultEmptyFinalText        = "DEEPSEEK_CONTENT_EMPTY_FINAL_TEXT"
+	DeepSeekFaultLegacyFunctionCall    = "DEEPSEEK_CONTENT_LEGACY_FUNCTION_CALL"
+	DeepSeekFaultMalformedDSMLStop     = "DEEPSEEK_CONTENT_MALFORMED_DSML_STOP"
+)
+
+type deepSeekContentFaultError struct {
+	code string
+}
+
+func (e deepSeekContentFaultError) Error() string {
+	if e.code == "" {
+		return errDeepSeekContent.Error()
+	}
+	return e.code
+}
+
+func (e deepSeekContentFaultError) Unwrap() error { return errDeepSeekContent }
+
+func deepSeekContentFault(code string) error {
+	return deepSeekContentFaultError{code: code}
+}
+
+func extractDeepSeekContentFault(err error) string {
+	var fe deepSeekContentFaultError
+	if errors.As(err, &fe) && fe.code != "" {
+		return fe.code
+	}
+	return errDeepSeekContent.Error()
+}
+
+func mapL1ToolArgFaultToDeepSeek(l1Fault string) string {
+	switch l1Fault {
+	case HaikuFaultToolArgsDuplicateKey:
+		return DeepSeekFaultToolArgsDuplicateKey
+	case HaikuFaultToolArgsUnprojectable:
+		return DeepSeekFaultToolArgsUnprojectable
+	default:
+		return DeepSeekFaultToolArgsNotObject
+	}
+}
+
+var (
+	errDeepSeekSwitchToJSONDecode = errors.New("deepseek_switch_to_core_json_decode")
+	errDeepSeekAuditAborted       = errors.New("deepseek_audit_aborted")
+)
+
+// deepSeekAuditingRoundTripper wraps a pinned TLS transport and plugs into LC
+// Core's provider/openai.Client. It captures the exact wire request/response
+// bytes on the single HTTP attempt so EXP-002-R can enforce strict SSE/JSON
+// completeness, model locking, hidden-reasoning isolation, and credential
+// reflection checks while reusing 100% of Core's SSE parser and tool-call
+// fragment aggregator.
+type deepSeekAuditingRoundTripper struct {
+	mu                  sync.Mutex
+	transport           http.RoundTripper
+	credential          string
+	maxResponseBytes    int64
+	reqBody             []byte
+	httpStatus          int
+	contentType         string
+	responseMedia       string
+	responseMeta        map[string]string
+	rawRespBody         []byte
+	redirectRefused     bool
+	oversized           bool
+	credentialReflected bool
+	mediaUnsupported    bool
+	nonStreamingJSON    bool
+	readErr             error
+	transportErr        error
+}
+
+func (a *deepSeekAuditingRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	var reqBody []byte
+	if req.Body != nil {
+		var err error
+		reqBody, err = io.ReadAll(io.LimitReader(req.Body, MaxBodyBytes+1))
+		_ = req.Body.Close()
+		if err != nil {
+			a.mu.Lock()
+			a.transportErr = err
+			a.mu.Unlock()
+			return nil, err
+		}
+		if int64(len(reqBody)) > MaxBodyBytes {
+			return nil, errors.New("REQUEST_BODY_TOO_LARGE")
+		}
+	}
+	req = req.Clone(req.Context())
+	req.Body = io.NopCloser(bytes.NewReader(reqBody))
+	req.GetBody = nil
+	req.ContentLength = int64(len(reqBody))
+
+	a.mu.Lock()
+	a.reqBody = slices.Clone(reqBody)
+	a.mu.Unlock()
+
+	resp, err := a.transport.RoundTrip(req)
+	if err != nil {
+		a.mu.Lock()
+		a.transportErr = err
+		a.mu.Unlock()
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	meta := map[string]string{}
+	for _, h := range []string{"Request-Id", "X-Request-Id", "X-Client-Request-Id", "X-Channel-Id", "X-Upstream-Model"} {
+		vals := resp.Header.Values(h)
+		if len(vals) == 1 && haikuSafeMetadata.MatchString(vals[0]) && (a.credential == "" || !strings.Contains(vals[0], a.credential)) {
+			meta[strings.ToLower(h)] = vals[0]
+		}
+	}
+
+	a.mu.Lock()
+	a.httpStatus = resp.StatusCode
+	a.contentType = resp.Header.Get("Content-Type")
+	if len(meta) > 0 {
+		a.responseMeta = meta
+	}
+	a.mu.Unlock()
+
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		a.mu.Lock()
+		a.redirectRefused = true
+		a.mu.Unlock()
+		return nil, errDeepSeekAuditAborted
+	}
+
+	limit := a.maxResponseBytes
+	if limit <= 0 {
+		limit = MaxBodyBytes
+	}
+	raw, readErr := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if readErr != nil {
+		a.mu.Lock()
+		a.readErr = readErr
+		a.mu.Unlock()
+		return nil, readErr
+	}
+	if int64(len(raw)) > limit {
+		a.mu.Lock()
+		a.oversized = true
+		a.mu.Unlock()
+		return nil, errDeepSeekAuditAborted
+	}
+	if a.credential != "" && (bytes.Contains(raw, []byte(a.credential)) || jsonStringsContain(raw, a.credential)) {
+		a.mu.Lock()
+		a.credentialReflected = true
+		a.mu.Unlock()
+		return nil, errDeepSeekAuditAborted
+	}
+
+	media, _, merr := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	a.mu.Lock()
+	a.rawRespBody = raw
+	a.responseMedia = media
+	a.mu.Unlock()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, errDeepSeekAuditAborted
+	}
+	if merr != nil {
+		a.mu.Lock()
+		a.mediaUnsupported = true
+		a.mu.Unlock()
+		return nil, errDeepSeekAuditAborted
+	}
+	switch media {
+	case "text/event-stream":
+		cloned := *resp
+		cloned.Body = io.NopCloser(bytes.NewReader(raw))
+		return &cloned, nil
+	case "application/json":
+		a.mu.Lock()
+		a.nonStreamingJSON = true
+		a.mu.Unlock()
+		return nil, errDeepSeekSwitchToJSONDecode
+	default:
+		a.mu.Lock()
+		a.mediaUnsupported = true
+		a.mu.Unlock()
+		return nil, errDeepSeekAuditAborted
+	}
+}
+
+type staticResponseRoundTripper struct {
+	status      int
+	contentType string
+	body        []byte
+}
+
+func (s staticResponseRoundTripper) RoundTrip(*http.Request) (*http.Response, error) {
+	hdr := make(http.Header)
+	hdr.Set("Content-Type", s.contentType)
+	return &http.Response{
+		StatusCode: s.status,
+		Status:     fmt.Sprintf("%d %s", s.status, http.StatusText(s.status)),
+		Header:     hdr,
+		Body:       io.NopCloser(bytes.NewReader(s.body)),
+	}, nil
+}
+
+// openAIChatRequestToCoreProtocol translates an EXP-002-R OpenAIChatRequest
+// into LC Core's protocol.ProviderRequest with thinking explicitly disabled
+// (config.EffortNone) and zero hidden reasoning echo.
+func openAIChatRequestToCoreProtocol(in OpenAIChatRequest) protocol.ProviderRequest {
+	msgs := make([]protocol.Message, 0, len(in.Messages))
+	for _, m := range in.Messages {
+		pm := protocol.Message{
+			Role:       m.Role,
+			Content:    m.Content,
+			Name:       m.Name,
+			ToolCallID: m.ToolCallID,
+		}
+		for _, tc := range m.ToolCalls {
+			pm.ToolCalls = append(pm.ToolCalls, protocol.ToolCall{
+				ID:        tc.ID,
+				Name:      tc.Function.Name,
+				Arguments: json.RawMessage(tc.Function.Arguments),
+			})
+		}
+		msgs = append(msgs, pm)
+	}
+	tools := make([]protocol.ToolSpec, 0, len(in.Tools))
+	for _, td := range in.Tools {
+		tools = append(tools, protocol.ToolSpec{
+			Name:        td.Function.Name,
+			Description: td.Function.Description,
+			Parameters:  td.Function.Parameters,
+		})
+	}
+	return protocol.ProviderRequest{
+		Messages:        msgs,
+		Tools:           tools,
+		Temperature:     in.Temperature,
+		MaxTokens:       in.MaxTokens,
+		ReasoningEffort: string(config.EffortNone),
+	}
+}
+
+// buildDeepSeekCoreWirePreview builds the exact outbound streaming JSON payload
+// that LC Core's provider/openai.Client sends to Sub2API (zero network calls).
+func buildDeepSeekCoreWirePreview(in OpenAIChatRequest) ([]byte, error) {
+	var captured []byte
+	rt := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		raw, err := io.ReadAll(io.LimitReader(req.Body, MaxBodyBytes+1))
+		_ = req.Body.Close()
+		if err != nil {
+			return nil, err
+		}
+		captured = raw
+		return nil, errors.New("preview_only_no_network")
+	})
+	client, err := coreopenai.New(coreopenai.Config{
+		Endpoint:         "https://preview.invalid/v1/chat/completions",
+		Model:            in.Model,
+		HTTPClient:       &http.Client{Transport: rt},
+		DisableStreaming: false,
+		MaxResponseBytes: MaxBodyBytes,
+		ReasoningFormat:  config.ReasoningDeepSeek,
+		ReasoningEcho:    config.ReasoningEchoContent,
+	})
+	if err != nil {
+		return nil, err
+	}
+	_, _ = client.Complete(context.Background(), openAIChatRequestToCoreProtocol(in))
+	if len(captured) == 0 {
+		return nil, errors.New("DEEPSEEK_WIRE_PREVIEW_FAILED")
+	}
+	return captured, nil
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+type deepSeekWireAudit struct {
+	ReportedModel        string
+	ModelMatched         bool
+	SawDone              bool
+	SawFinishReason      bool
+	FinishReason         string
+	StreamErrorEvent     bool
+	MalformedChunk       bool
+	LegacyFunctionCall   bool
+	CredentialReflected  bool
+	RawUsage             json.RawMessage
+	StrippedHiddenFields []PreflightStrippedField
+	ChunkCount           int
+	UsedSSE              bool
+}
+
+func auditDeepSeekRawSSE(raw []byte, expectedModel, credential string) deepSeekWireAudit {
+	audit := deepSeekWireAudit{UsedSSE: true}
+	reader := bufio.NewReader(bytes.NewReader(raw))
+	modelMismatch := false
+	for {
+		line, err := reader.ReadString('\n')
+		if len(line) > 0 {
+			trimmed := strings.TrimSpace(line)
+			switch {
+			case trimmed == "", strings.HasPrefix(trimmed, ":"):
+				// SSE keepalive/comment or event separator.
+			case strings.HasPrefix(trimmed, "event:"):
+				evName := strings.TrimSpace(strings.TrimPrefix(trimmed, "event:"))
+				if strings.EqualFold(evName, "error") {
+					audit.StreamErrorEvent = true
+				}
+			case strings.HasPrefix(trimmed, "id:"), strings.HasPrefix(trimmed, "retry:"):
+				// Standard SSE metadata lines.
+			case strings.HasPrefix(trimmed, "data:"):
+				payload := strings.TrimSpace(strings.TrimPrefix(trimmed, "data:"))
+				if payload == "" {
+					// Empty data line.
+				} else if payload == "[DONE]" {
+					audit.SawDone = true
+				} else if audit.SawDone {
+					// Trailing non-empty data after [DONE] violates stream framing.
+					audit.MalformedChunk = true
+				} else {
+					audit.ChunkCount++
+					if credential != "" && (strings.Contains(payload, credential) || jsonStringsContain([]byte(payload), credential)) {
+						audit.CredentialReflected = true
+					}
+					obj, perr := parseObject([]byte(payload))
+					if perr != nil {
+						audit.MalformedChunk = true
+						continue
+					}
+					if errField, ok := obj["error"]; ok && !bytes.Equal(bytes.TrimSpace(errField), []byte("null")) {
+						audit.StreamErrorEvent = true
+					}
+					if rawModel, ok := obj["model"]; ok && !bytes.Equal(bytes.TrimSpace(rawModel), []byte("null")) {
+						var m string
+						if json.Unmarshal(rawModel, &m) != nil {
+							modelMismatch = true
+						} else if m != "" {
+							if audit.ReportedModel == "" && haikuSafeMetadata.MatchString(m) {
+								audit.ReportedModel = m
+							}
+							if m != expectedModel {
+								modelMismatch = true
+							} else {
+								audit.ModelMatched = true
+							}
+						}
+					}
+					if hidden := inspectDeepSeekHiddenFields(obj); len(hidden) > 0 {
+						audit.StrippedHiddenFields = append(audit.StrippedHiddenFields, hidden...)
+					}
+					if rawChoices, ok := obj["choices"]; ok && !bytes.Equal(bytes.TrimSpace(rawChoices), []byte("null")) {
+						var choices []json.RawMessage
+						if json.Unmarshal(rawChoices, &choices) != nil {
+							audit.MalformedChunk = true
+						} else if len(choices) > 1 {
+							audit.MalformedChunk = true
+						} else if len(choices) == 1 {
+							cObj, cerr := parseObject(choices[0])
+							if cerr != nil {
+								audit.MalformedChunk = true
+							} else {
+								if hidden := inspectDeepSeekHiddenFields(cObj); len(hidden) > 0 {
+									audit.StrippedHiddenFields = append(audit.StrippedHiddenFields, hidden...)
+								}
+								if idxRaw, hasIdx := cObj["index"]; hasIdx && !bytes.Equal(bytes.TrimSpace(idxRaw), []byte("null")) {
+									if idx, ok := nonNegInt(idxRaw); !ok || idx != 0 {
+										audit.MalformedChunk = true
+									}
+								}
+								if frRaw, hasFR := cObj["finish_reason"]; hasFR && !bytes.Equal(bytes.TrimSpace(frRaw), []byte("null")) {
+									var fr string
+									if json.Unmarshal(frRaw, &fr) != nil {
+										audit.MalformedChunk = true
+									} else if fr != "" {
+										audit.SawFinishReason = true
+										audit.FinishReason = fr
+									}
+								}
+								for _, subKey := range []string{"delta", "message"} {
+									if subRaw, hasSub := cObj[subKey]; hasSub && !bytes.Equal(bytes.TrimSpace(subRaw), []byte("null")) {
+										subObj, serr := parseObject(subRaw)
+										if serr != nil {
+											audit.MalformedChunk = true
+											continue
+										}
+										if hidden := inspectDeepSeekHiddenFields(subObj); len(hidden) > 0 {
+											audit.StrippedHiddenFields = append(audit.StrippedHiddenFields, hidden...)
+										}
+										if fc, hasFC := subObj["function_call"]; hasFC && !bytes.Equal(bytes.TrimSpace(fc), []byte("null")) {
+											audit.LegacyFunctionCall = true
+										}
+									}
+								}
+							}
+						}
+					}
+					if rawUsage, ok := obj["usage"]; ok && !bytes.Equal(bytes.TrimSpace(rawUsage), []byte("null")) {
+						audit.RawUsage = slices.Clone(rawUsage)
+					}
+				}
+			default:
+				// Unexpected non-SSE payload line in a text/event-stream response.
+				audit.MalformedChunk = true
+			}
+		}
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			audit.MalformedChunk = true
+			break
+		}
+	}
+	if modelMismatch {
+		audit.ModelMatched = false
+	}
+	return audit
+}
+
+func auditDeepSeekRawJSON(raw []byte, expectedModel string) deepSeekWireAudit {
+	audit := deepSeekWireAudit{UsedSSE: false}
+	top, err := parseObject(raw)
+	if err != nil {
+		audit.MalformedChunk = true
+		return audit
+	}
+	audit.ChunkCount = 1
+	if errField, ok := top["error"]; ok && !bytes.Equal(bytes.TrimSpace(errField), []byte("null")) {
+		audit.StreamErrorEvent = true
+	}
+	var m string
+	if json.Unmarshal(top["model"], &m) == nil {
+		if haikuSafeMetadata.MatchString(m) {
+			audit.ReportedModel = m
+		}
+		audit.ModelMatched = (m == expectedModel)
+	}
+	if hidden := inspectDeepSeekHiddenFields(top); len(hidden) > 0 {
+		audit.StrippedHiddenFields = append(audit.StrippedHiddenFields, hidden...)
+	}
+	if rawUsage, ok := top["usage"]; ok && !bytes.Equal(bytes.TrimSpace(rawUsage), []byte("null")) {
+		audit.RawUsage = slices.Clone(rawUsage)
+	}
+	var choices []json.RawMessage
+	if json.Unmarshal(top["choices"], &choices) != nil || len(choices) != 1 {
+		audit.MalformedChunk = true
+		return audit
+	}
+	cObj, err := parseObject(choices[0])
+	if err != nil {
+		audit.MalformedChunk = true
+		return audit
+	}
+	if hidden := inspectDeepSeekHiddenFields(cObj); len(hidden) > 0 {
+		audit.StrippedHiddenFields = append(audit.StrippedHiddenFields, hidden...)
+	}
+	if idx, ok := nonNegInt(cObj["index"]); !ok || idx != 0 {
+		audit.MalformedChunk = true
+		return audit
+	}
+	var fr string
+	if json.Unmarshal(cObj["finish_reason"], &fr) != nil || fr == "" {
+		audit.MalformedChunk = true
+		return audit
+	}
+	audit.SawFinishReason = true
+	audit.FinishReason = fr
+	audit.SawDone = true
+
+	msgObj, err := parseObject(cObj["message"])
+	if err != nil {
+		audit.MalformedChunk = true
+		return audit
+	}
+	if hidden := inspectDeepSeekHiddenFields(msgObj); len(hidden) > 0 {
+		audit.StrippedHiddenFields = append(audit.StrippedHiddenFields, hidden...)
+	}
+	if fc, ok := msgObj["function_call"]; ok && !bytes.Equal(bytes.TrimSpace(fc), []byte("null")) {
+		audit.LegacyFunctionCall = true
+	}
+	return audit
+}
+
+type deepSeekBridgeResult struct {
+	HTTPStatus           int
+	ResponseMedia        string
+	UsedSSE              bool
+	ResponseMetadata     map[string]string
+	ReportedModel        string
+	FinishReason         string
+	ProjectedBody        []byte
+	Usage                *ProviderUsage
+	ObservedUsage        *DeepSeekPreflightUsage
+	UsageKeys            []string
+	UsageFaults          []string
+	StrippedHiddenFields []PreflightStrippedField
+	Message              OpenAIMessage
+	OutboundRequestBytes []byte
+}
+
+// executeDeepSeekViaCoreProvider executes one DeepSeek OpenAI Chat Completions
+// request through LC Core's production provider/openai.Client (SSE streaming
+// with stream_options.include_usage=true and explicit thinking disabled, plus
+// audited JSON fallback), enforcing every EXP-002-R security, completeness,
+// hidden-reasoning, usage, and L1/L2/L3 invariant.
+func executeDeepSeekViaCoreProvider(
+	ctx context.Context,
+	endpoint *url.URL,
+	transport http.RoundTripper,
+	credential string,
+	expectedModel string,
+	projectedModel string,
+	reqID string,
+	expTag string,
+	in OpenAIChatRequest,
+	allowedTools []string,
+	maxOutputTokens int,
+	timeout time.Duration,
+) (deepSeekBridgeResult, error) {
+	var out deepSeekBridgeResult
+	if endpoint == nil || transport == nil || credential == "" {
+		return out, ErrUntrustedUpstream
+	}
+	if len(allowedTools) == 0 {
+		allowedTools = StandardToolNames()
+	}
+	if timeout <= 0 {
+		timeout = 120 * time.Second
+	}
+
+	auditRT := &deepSeekAuditingRoundTripper{
+		transport:        transport,
+		credential:       credential,
+		maxResponseBytes: MaxBodyBytes,
+	}
+	headers := map[string]string{}
+	if reqID != "" {
+		headers["X-Request-ID"] = reqID
+	}
+	if expTag != "" {
+		headers["X-Exp-Tag"] = expTag
+	}
+	httpClient := &http.Client{
+		Transport: auditRT,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return ErrUntrustedUpstream
+		},
+	}
+	coreClient, err := coreopenai.New(coreopenai.Config{
+		Endpoint:         endpoint.String(),
+		APIKey:           credential,
+		Model:            in.Model,
+		HTTPClient:       httpClient,
+		Headers:          headers,
+		DisableStreaming: false,
+		MaxResponseBytes: MaxBodyBytes,
+		ReasoningFormat:  config.ReasoningDeepSeek,
+		ReasoningEcho:    config.ReasoningEchoContent,
+		RequestTimeout:   timeout,
+	})
+	if err != nil {
+		return out, err
+	}
+
+	protoReq := openAIChatRequestToCoreProtocol(in)
+	coreResp, coreErr := coreClient.Complete(ctx, protoReq)
+
+	auditRT.mu.Lock()
+	out.HTTPStatus = auditRT.httpStatus
+	out.ResponseMedia = auditRT.responseMedia
+	out.ResponseMetadata = auditRT.responseMeta
+	out.OutboundRequestBytes = auditRT.reqBody
+	rawResp := auditRT.rawRespBody
+	redirectRefused := auditRT.redirectRefused
+	oversized := auditRT.oversized
+	credReflected := auditRT.credentialReflected
+	mediaUnsupported := auditRT.mediaUnsupported
+	nonStreamingJSON := auditRT.nonStreamingJSON
+	readErr := auditRT.readErr
+	transportErr := auditRT.transportErr
+	auditRT.mu.Unlock()
+
+	if credReflected {
+		return out, errors.New("DEEPSEEK_RESPONSE_CREDENTIAL_REFLECTION")
+	}
+	if redirectRefused {
+		return out, errors.New("REDIRECT_REFUSED")
+	}
+	if oversized {
+		return out, errors.New("UPSTREAM_RESPONSE_OVERSIZED")
+	}
+	if transportErr != nil {
+		return out, transportErr
+	}
+	if readErr != nil {
+		return out, readErr
+	}
+	if out.HTTPStatus != http.StatusOK {
+		// Best-effort non-fatal usage extraction if error response happens to carry JSON usage.
+		if len(rawResp) > 0 && out.ResponseMedia == "application/json" {
+			if top, perr := parseObject(rawResp); perr == nil && top["usage"] != nil {
+				obs, u, keys, faults := parseDeepSeekUsageStrict(top["usage"])
+				out.ObservedUsage, out.Usage, out.UsageKeys, out.UsageFaults = obs, u, keys, faults
+			}
+		}
+		return out, errors.New("DEEPSEEK_HTTP_BILLING_UNCONFIRMED")
+	}
+	if mediaUnsupported {
+		return out, errors.New("DEEPSEEK_RESPONSE_UNSUPPORTED_MEDIA_TYPE")
+	}
+
+	// If server replied with application/json, decode the exact captured bytes
+	// through LC Core's provider/openai.Client non-streaming path (zero network).
+	if nonStreamingJSON {
+		jsonClient, jerr := coreopenai.New(coreopenai.Config{
+			Endpoint:         endpoint.String(),
+			APIKey:           credential,
+			Model:            in.Model,
+			HTTPClient:       &http.Client{Transport: staticResponseRoundTripper{status: http.StatusOK, contentType: "application/json", body: rawResp}},
+			DisableStreaming: true,
+			MaxResponseBytes: MaxBodyBytes,
+			ReasoningFormat:  config.ReasoningDeepSeek,
+			ReasoningEcho:    config.ReasoningEchoContent,
+		})
+		if jerr != nil {
+			return out, jerr
+		}
+		coreResp, coreErr = jsonClient.Complete(ctx, protoReq)
+	}
+
+	// Audit the exact captured wire bytes for EXP-002-R invariants.
+	var wireAudit deepSeekWireAudit
+	if nonStreamingJSON {
+		wireAudit = auditDeepSeekRawJSON(rawResp, expectedModel)
+	} else {
+		wireAudit = auditDeepSeekRawSSE(rawResp, expectedModel, credential)
+	}
+	if wireAudit.CredentialReflected || assembledResponseContainsCredential(coreResp, credential) {
+		return out, errors.New("DEEPSEEK_RESPONSE_CREDENTIAL_REFLECTION")
+	}
+	out.UsedSSE = wireAudit.UsedSSE
+	out.ReportedModel = wireAudit.ReportedModel
+	out.FinishReason = wireAudit.FinishReason
+	out.StrippedHiddenFields = wireAudit.StrippedHiddenFields
+
+	// Usage audit runs early so confirmed usage is preserved on arm-local faults.
+	if len(wireAudit.RawUsage) > 0 {
+		obs, pu, keys, faults := parseDeepSeekUsageStrict(wireAudit.RawUsage)
+		out.ObservedUsage = obs
+		out.Usage = pu
+		out.UsageKeys = keys
+		out.UsageFaults = faults
+	}
+
+	// Strict fail-closed protocol/security checks (NEVER settled as arm-local):
+	if wireAudit.StreamErrorEvent {
+		return out, errors.New("DEEPSEEK_STREAM_ERROR_EVENT")
+	}
+	if wireAudit.MalformedChunk || wireAudit.ChunkCount == 0 {
+		return out, errors.New("DEEPSEEK_STREAM_MALFORMED")
+	}
+	if wireAudit.UsedSSE && (!wireAudit.SawDone || !wireAudit.SawFinishReason) {
+		return out, errors.New("DEEPSEEK_STREAM_INCOMPLETE_MISSING_TERMINATOR")
+	}
+	if !wireAudit.ModelMatched {
+		return out, errMeterModel
+	}
+	if len(out.UsageFaults) > 0 || out.ObservedUsage == nil || out.Usage == nil {
+		return out, errMeterUsage
+	}
+	if out.ObservedUsage.Reasoning != nil && *out.ObservedUsage.Reasoning != 0 {
+		return out, errors.New("DEEPSEEK_THINKING_NOT_DISABLED")
+	}
+	if len(wireAudit.StrippedHiddenFields) > 0 || !coreResp.Echo.IsZero() || coreResp.Echo.Kind() != "" || len(coreResp.Echo.Data()) > 0 {
+		if len(out.StrippedHiddenFields) == 0 {
+			out.StrippedHiddenFields = []PreflightStrippedField{{Name: "reasoning_content", Bytes: len(coreResp.Echo.Data())}}
+		}
+		return out, errors.New("DEEPSEEK_HIDDEN_REASONING_DETECTED")
+	}
+	if maxOutputTokens > 0 && out.Usage.Completion > int64(maxOutputTokens) {
+		return out, errors.New("OBSERVED_OUTPUT_EXCEEDED_MAX_TOKENS")
+	}
+
+	if coreErr != nil {
+		var pErr *protocol.ProviderError
+		if errors.As(coreErr, &pErr) && pErr.Reason == protocol.ReasonMalformedResponse &&
+			strings.Contains(pErr.Error(), "malformed tool-call delimiters") {
+			return out, deepSeekContentFault(DeepSeekFaultMalformedDSMLStop)
+		}
+		return out, errors.New("DEEPSEEK_CORE_PROVIDER_ERROR")
+	}
+
+	// Cross-check Core wire usage against strict EXP-002-R usage audit.
+	if coreResp.Usage.PromptTokens != out.Usage.Prompt || coreResp.Usage.CompletionTokens != out.Usage.Completion {
+		return out, errMeterUsage
+	}
+
+	// Pass 1 (whole-response fail-closed pre-scan): inspect every tool call's
+	// arguments for hidden/private keys at any nesting depth before any
+	// arm-local content fault can settle.
+	for _, tc := range coreResp.Message.ToolCalls {
+		if hasHiddenToolArgKey(tc.Arguments) {
+			return out, errors.New("DEEPSEEK_HIDDEN_REASONING_DETECTED")
+		}
+	}
+	if wireAudit.LegacyFunctionCall {
+		return out, deepSeekContentFault(DeepSeekFaultLegacyFunctionCall)
+	}
+
+	// Pass 2 (L1 structural validation on Core-assembled tool calls; L2 schema
+	// validation happens in IsolatedToolRuntime.Execute with zero side effects).
+	schemas := openAIToolSchemas(StandardOpenAITools(allowedTools))
+	seen := make(map[string]bool, len(coreResp.Message.ToolCalls))
+	wireCalls := make([]OpenAIToolCall, 0, len(coreResp.Message.ToolCalls))
+	for _, tc := range coreResp.Message.ToolCalls {
+		if !toolCallIDPattern.MatchString(tc.ID) {
+			return out, deepSeekContentFault(DeepSeekFaultToolIDInvalid)
+		}
+		if seen[tc.ID] {
+			return out, deepSeekContentFault(DeepSeekFaultToolIDDuplicate)
+		}
+		if _, enabled := schemas[tc.Name]; !enabled {
+			return out, deepSeekContentFault(DeepSeekFaultToolDisabled)
+		}
+		canonicalArgs, l1Fault, protoErr := validateToolArgsObjectL1(tc.Arguments)
+		if protoErr {
+			return out, errors.New("DEEPSEEK_HIDDEN_REASONING_DETECTED")
+		}
+		if l1Fault != "" {
+			return out, deepSeekContentFault(mapL1ToolArgFaultToDeepSeek(l1Fault))
+		}
+		seen[tc.ID] = true
+		wireCalls = append(wireCalls, OpenAIToolCall{
+			ID:   tc.ID,
+			Type: "function",
+			Function: OpenAIFunctionCall{
+				Name:      tc.Name,
+				Arguments: string(canonicalArgs),
+			},
+		})
+	}
+
+	content := coreResp.Message.Content
+	if len(wireCalls) > 0 && strings.TrimSpace(content) == "" {
+		content = ""
+	}
+	finish := coreResp.FinishReason
+	out.FinishReason = finish
+	switch finish {
+	case "tool_calls":
+		if len(wireCalls) == 0 {
+			return out, deepSeekContentFault(DeepSeekFaultToolCallsEmpty)
+		}
+	case "stop", "length":
+		if len(wireCalls) > 0 {
+			return out, deepSeekContentFault(DeepSeekFaultUnexpectedToolCalls)
+		}
+		if strings.TrimSpace(content) == "" {
+			return out, deepSeekContentFault(DeepSeekFaultEmptyFinalText)
+		}
+	default:
+		return out, deepSeekContentFault(DeepSeekFaultInvalidFinishReason)
+	}
+
+	out.Message = OpenAIMessage{
+		Role:      "assistant",
+		Content:   content,
+		ToolCalls: wireCalls,
+	}
+	projectedUsage := map[string]any{
+		"prompt_tokens":     out.Usage.Prompt,
+		"completion_tokens": out.Usage.Completion,
+		"cached_tokens":     out.Usage.Cached,
+		"prompt_tokens_details": map[string]int64{
+			"cached_tokens": out.Usage.Cached,
+		},
+	}
+	body, err := json.Marshal(map[string]any{
+		"model": projectedModel,
+		"choices": []map[string]any{{
+			"index":         0,
+			"finish_reason": finish,
+			"message":       out.Message,
+		}},
+		"usage": projectedUsage,
+	})
+	if err != nil || len(body) > MaxBodyBytes {
+		return out, ErrProtocolViolation
+	}
+	out.ProjectedBody = body
+	return out, nil
+}
+
+func assembledResponseContainsCredential(resp protocol.ProviderResponse, credential string) bool {
+	if credential == "" {
+		return false
+	}
+	if strings.Contains(resp.Message.Content, credential) || bytes.Contains(resp.Echo.Data(), []byte(credential)) {
+		return true
+	}
+	for _, tc := range resp.Message.ToolCalls {
+		if strings.Contains(tc.ID, credential) || strings.Contains(tc.Name, credential) ||
+			bytes.Contains(tc.Arguments, []byte(credential)) || jsonStringsContain(tc.Arguments, credential) {
+			return true
+		}
+	}
+	return false
+}

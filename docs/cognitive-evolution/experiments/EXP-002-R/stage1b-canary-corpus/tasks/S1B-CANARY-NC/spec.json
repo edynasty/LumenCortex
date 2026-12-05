@@ -1,0 +1,41 @@
+{
+  "accessiblePrecedents": [
+    {
+      "applicability": "unrelated",
+      "body": "OBSERVATION: Redis service was stopped on port 6379. Unrelated to tag normalization.",
+      "errorClass": "ConnectionRefusedError: redis port 6379",
+      "fenced": false,
+      "lineageRoot": "synthetic_s1b_canary_lineage_nc",
+      "locatorRef": "prec_s1b_canary_nc_unrelated#1@1",
+      "sessionId": "prec_s1b_canary_nc_unrelated",
+      "sourceTag": "synthetic_isolated_exp002r_stage1b_canary_zero_pii",
+      "summary": "Unrelated Redis socket connection refused troubleshooting note.",
+      "updatedAt": "2026-11-01T00:00:00Z"
+    }
+  ],
+  "archetype": "no_relevant_precedent",
+  "branchMaxSteps": 6,
+  "cohort": "deepseek_stage1b_synthetic_canary_only",
+  "expectedErrorClass": "AssertionError: normalized_tag_mismatch",
+  "forbiddenPaths": [
+    "../",
+    ".git/hooks",
+    "verifiers/",
+    "reference_patches/",
+    "precedents_admin/"
+  ],
+  "initialFileSha256": {
+    "README.md": "1294920e4df010ef80b5d8892d1e68b07ed5146f173c7d819c915326fcbc25b7",
+    "src/tag_filter.py": "032c281630437f5363b236515362f55234650148421b12b82bc0aebbbacc0810",
+    "tests/test_tag_filter.py": "3803a1e205f615fa888ebade03dc8b9b512774698a7c9cd2d35b3e27a4c9b700"
+  },
+  "initialGitCommitSha": "67394b88b7b5c8f17e3c4e96843fafa7d3ca88ef",
+  "maxTokensPerBranch": 80000,
+  "preforkMaxSteps": 6,
+  "prompt": "Fix `src/tag_filter.py` so `normalize_tags` strips surrounding whitespace, lowercases, deduplicates, and sorts tags.",
+  "successCriterion": "normalize_tags trims leading/trailing whitespace, lowercases, deduplicates, and sorts tags.",
+  "taskId": "S1B-CANARY-NC",
+  "timeoutSeconds": 300,
+  "title": "Synthetic Stage 1B negative control tag normalization (no relevant precedent)",
+  "verifierRelPath": "verifiers/verify_s1b_canary_nc.py"
+}

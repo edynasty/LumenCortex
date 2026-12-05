@@ -223,7 +223,16 @@ func TestSandboxFileToolsStayRooted(t *testing.T) {
 	}
 	rt := NewIsolatedToolRuntime("arm", ws, "", nil, nil, nil)
 	call := func(name, path string) ToolExecutionResult {
-		args, err := json.Marshal(map[string]string{"path": path, "content": "replacement", "old_str": "replacement", "new_str": "edited"})
+		var payload map[string]string
+		switch name {
+		case "read_file":
+			payload = map[string]string{"path": path}
+		case "write_file":
+			payload = map[string]string{"path": path, "content": "replacement"}
+		case "edit_file":
+			payload = map[string]string{"path": path, "old_str": "replacement", "new_str": "edited"}
+		}
+		args, err := json.Marshal(payload)
 		if err != nil {
 			t.Fatal(err)
 		}

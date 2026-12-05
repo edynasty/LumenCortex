@@ -307,10 +307,11 @@ const (
 
 // usesLayeredToolArgValidation reports whether modelCfg uses the 3-layer
 // (L1 protocol/security -> L2 tool-schema ToolResult -> L3 tool execution)
-// contract. Only the Haiku Messages path enables L2 tool-layer recovery;
-// DeepSeek/OpenAI callers retain strict validateOpenAIToolCall unchanged.
+// contract. Enabled for live Haiku Messages and DeepSeek Stage 1B
+// (combo/deepseek-v4.1-flash); Gate A FixedModelID callers retain strict
+// validateOpenAIToolCall unchanged.
 func usesLayeredToolArgValidation(modelCfg ModelConfig) bool {
-	return modelCfg.Model == haikuPreflightModel
+	return modelCfg.Model == haikuPreflightModel || modelCfg.Model == deepseekPreflightModel
 }
 
 func isHiddenToolArgKey(key string) bool {

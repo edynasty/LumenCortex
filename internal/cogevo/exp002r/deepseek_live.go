@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"mime"
 	"net"
 	"net/http"
 	"net/netip"
@@ -35,17 +34,21 @@ const (
 	deepseekPreflightStateDir       = ".lumen-exp002r-deepseek-preflight"
 	deepseekStage1ApprovalSchema    = "exp002r-deepseek-stage1-approval-v1"
 	deepseekStage1StateDir          = ".lumen-exp002r-deepseek-stage1"
+	deepseekStage1BApprovalSchema   = "exp002r-deepseek-stage1b-approval-v1"
+	deepseekStage1BStateDir         = ".lumen-exp002r-deepseek-stage1b"
 	deepseekFixtureMeter            = "deepseek-openai-tls-fixture-v1"
 	deepseekLiveMeter               = "deepseek-openai-live-v1"
 	deepseekFixtureMode             = "offline_deepseek_openai_tls_fixture"
 	deepseekLiveMode                = "live_deepseek_openai_owner_approved"
 	deepseekStage1Seed              = 20261203
+	deepseekStage1BSeed             = 20261205
 	deepseekCatalogInputUSDPer1M    = 0.28
 	deepseekCatalogOutputUSDPer1M   = 0.42
 )
 
 var (
-	errDeepSeekContent = errors.New("DEEPSEEK_CONTENT_PROTOCOL_INVALID")
+	errDeepSeekContent               = errors.New("DEEPSEEK_CONTENT_PROTOCOL_INVALID")
+	ErrDeepSeekStage1BCanaryNotMet   = errors.New("DEEPSEEK_STAGE1B_CANARY_NOT_PASSED")
 )
 
 func isDeepSeekOpenAIMeter(version string) bool {
@@ -86,6 +89,8 @@ type deepseekPreflightReceipt struct {
 	RequestID            string                   `json:"request_id"`
 	ObservedAtUTC        time.Time                `json:"observed_at_utc"`
 	HTTPStatus           int                      `json:"http_status,omitempty"`
+	ResponseMedia        string                   `json:"response_media,omitempty"`
+	UsedSSE              bool                     `json:"used_sse,omitempty"`
 	ReportedModel        string                   `json:"reported_model,omitempty"`
 	FinishReason         string                   `json:"finish_reason,omitempty"`
 	ToolCallCount        int                      `json:"tool_call_count,omitempty"`
@@ -118,9 +123,9 @@ type deepseekStage1Approval struct {
 	WorstCaseOutputUSDPer1M  float64   `json:"worst_case_output_usd_per_1m"`
 }
 
-// buildDeepSeekPreflightRequest uses the exact same BuildOpenAIChatRequest
-// builder as Stage 1 so wire fields stay 100% unified.
-func buildDeepSeekPreflightRequest(toolCallID, assistantText string) ([]byte, error) {
+// buildDeepSeekPreflightChatRequest constructs the OpenAIChatRequest shared by
+// DeepSeek preflight and the Core provider/openai bridge.
+func buildDeepSeekPreflightChatRequest(toolCallID, assistantText string) (OpenAIChatRequest, int, error) {
 	cfg := ModelConfig{
 		Model:           deepseekPreflightModel,
 		Temperature:     0,
@@ -134,7 +139,7 @@ func buildDeepSeekPreflightRequest(toolCallID, assistantText string) ([]byte, er
 	limit := deepseekPreflightMaxReq1Bytes
 	if toolCallID != "" {
 		if !toolCallIDPattern.MatchString(toolCallID) {
-			return nil, ErrPreflightRequestBytesRefused
+			return OpenAIChatRequest{}, 0, ErrPreflightRequestBytesRefused
 		}
 		msgs = append(msgs,
 			ObservableMessage{
@@ -159,18 +164,30 @@ func buildDeepSeekPreflightRequest(toolCallID, assistantText string) ([]byte, er
 	}
 	payload, err := BuildOpenAIChatRequest(cfg, msgs, []string{preflightTool})
 	if err != nil {
+		return OpenAIChatRequest{}, 0, err
+	}
+	return payload, limit, nil
+}
+
+// buildDeepSeekPreflightRequest returns the exact outbound streaming JSON bytes
+// produced by LC Core's provider/openai.Client for the preflight turn.
+func buildDeepSeekPreflightRequest(toolCallID, assistantText string) ([]byte, error) {
+	payload, limit, err := buildDeepSeekPreflightChatRequest(toolCallID, assistantText)
+	if err != nil {
 		return nil, err
 	}
-	body, err := json.Marshal(payload)
+	body, err := buildDeepSeekCoreWirePreview(payload)
 	if err != nil || len(body) > limit {
 		return nil, ErrPreflightRequestBytesRefused
 	}
 	return body, nil
 }
 
-// buildStage1DeepSeekRequest enforces the frozen Stage 1 OpenAI wire contract
-// (temperature:0, thinking:{"type":"disabled"}, stream:false, max_tokens<=2048,
-// valid complete observable history) and returns canonical bytes + bounds.
+// buildStage1DeepSeekRequest enforces the frozen Stage 1 / Stage 1B OpenAI
+// internal request contract (temperature:0, thinking:{"type":"disabled"},
+// max_tokens<=2048, complete observable history with L2 tool-arg replay
+// support) and bounds reservation against the actual outbound Core streaming
+// wire payload.
 func buildStage1DeepSeekRequest(raw []byte, meter MeterContract) ([]byte, TokenBounds, error) {
 	canonical, bound, err := meter.request(raw)
 	if err != nil {
@@ -193,11 +210,14 @@ func buildStage1DeepSeekRequest(raw []byte, meter MeterContract) ([]byte, TokenB
 		history = append(history, obs)
 	}
 	defs := StandardOpenAITools(nil)
-	if err := validateCompleteObservableHistory(history, openAIToolSchemas(defs)); err != nil {
+	if err := validateCompleteObservableHistoryWithMode(history, openAIToolSchemas(defs), true); err != nil {
 		return nil, TokenBounds{}, err
 	}
 	if len(history) < 2 || history[0].Role != "system" || history[1].Role != "user" {
 		return nil, TokenBounds{}, ErrProtocolViolation
+	}
+	if wirePreview, werr := buildDeepSeekCoreWirePreview(in); werr == nil {
+		bound.Input = max(bound.Input, int64(len(wirePreview))+32)
 	}
 	return canonical, bound, nil
 }
@@ -207,7 +227,7 @@ func stage1DeepSeekSampleRequest() ([]byte, error) {
 		Stage1DeepSeekModelConfig(),
 		[]ObservableMessage{
 			{Seq: 1, Role: "system", Content: DefaultSystemPrompt},
-			{Seq: 2, Role: "user", Content: "Stage 1 binary precheck synthetic probe."},
+			{Seq: 2, Role: "user", Content: "Stage 1B binary precheck synthetic probe."},
 		},
 		StandardToolNames(),
 	)
@@ -223,8 +243,10 @@ func stage1DeepSeekSampleRequest() ([]byte, error) {
 		Model:   deepseekPreflightModel,
 		Route:   deepseekPreflightRoute,
 	}
-	body, _, err := buildStage1DeepSeekRequest(raw, meter)
-	return body, err
+	if _, _, err := buildStage1DeepSeekRequest(raw, meter); err != nil {
+		return nil, err
+	}
+	return buildDeepSeekCoreWirePreview(payload)
 }
 
 func parseStage1DeepSeekEndpoint(raw string) (*url.URL, error) {
@@ -448,13 +470,14 @@ func parseDeepSeekUsageStrict(raw json.RawMessage) (*DeepSeekPreflightUsage, *Pr
 		}
 	}
 
-	if resolvedCached == nil {
-		addFault("cache_counter_missing")
-	}
 	if !hasPrompt || !hasComp || !sumOK {
 		return nil, nil, keys, faults
 	}
 
+	// On cold-start turns, Sub2API DeepSeek SSE usage legitimately omits
+	// prompt_tokens_details when cached_tokens is 0. Keep obs.Cached == nil and
+	// CacheCounterPresent == false (never fabricate a reported cache counter),
+	// while settling pu.Cached = 0 with CacheCounterObserved = false.
 	obs := &DeepSeekPreflightUsage{
 		Prompt:              prompt,
 		Completion:          completion,
@@ -464,19 +487,21 @@ func parseDeepSeekUsageStrict(raw json.RawMessage) (*DeepSeekPreflightUsage, *Pr
 		Reasoning:           reasoningTokens,
 		CacheCounterPresent: resolvedCached != nil,
 	}
-	if resolvedCached == nil {
-		return obs, nil, keys, faults
+	var cachedVal int64
+	if resolvedCached != nil {
+		cachedVal = *resolvedCached
 	}
 	var reasoningVal int64
 	if reasoningTokens != nil {
 		reasoningVal = *reasoningTokens
 	}
 	pu := &ProviderUsage{
-		Prompt:     prompt,
-		Cached:     *resolvedCached,
-		Completion: completion,
-		Reasoning:  reasoningVal,
-		Total:      sumTotal,
+		Prompt:               prompt,
+		Cached:               cachedVal,
+		CacheCounterObserved: resolvedCached != nil,
+		Completion:           completion,
+		Reasoning:            reasoningVal,
+		Total:                sumTotal,
 	}
 	return obs, pu, keys, faults
 }
@@ -501,135 +526,43 @@ func inspectDeepSeekHiddenFields(obj map[string]json.RawMessage) []PreflightStri
 }
 
 // projectStage1DeepSeekResponse validates a raw DeepSeek/OpenAI Chat Completions
-// response and projects only public observable content + verified usage across
-// the admission proxy boundary.
+// response (SSE text/event-stream or JSON application/json) through LC Core's
+// provider/openai.Client bridge and projects only public observable content +
+// verified usage across the admission proxy boundary.
 func projectStage1DeepSeekResponse(status int, contentType string, raw []byte, expectedModel, projectedModel, credential string) ([]byte, *ProviderUsage, error) {
-	media, _, err := mime.ParseMediaType(contentType)
-	if err != nil || media != "application/json" {
-		return nil, nil, errors.New("DEEPSEEK_RESPONSE_NOT_JSON")
-	}
-	if credential == "" || bytes.Contains(raw, []byte(credential)) || jsonStringsContain(raw, credential) {
+	if credential == "" {
 		return nil, nil, errors.New("DEEPSEEK_RESPONSE_CREDENTIAL_REFLECTION")
 	}
-	top, err := parseObject(raw)
-	if err != nil {
-		return nil, nil, errMeterUsage
-	}
-	obs, u, _, faults := parseDeepSeekUsageStrict(top["usage"])
-	if status != http.StatusOK {
-		return nil, u, errors.New("DEEPSEEK_HTTP_BILLING_UNCONFIRMED")
-	}
-	if len(faults) > 0 || obs == nil || u == nil {
-		return nil, u, errMeterUsage
-	}
-	if obs.Reasoning != nil && *obs.Reasoning != 0 {
-		return nil, u, errors.New("DEEPSEEK_THINKING_NOT_DISABLED")
-	}
-	var respModel string
-	if json.Unmarshal(top["model"], &respModel) != nil || respModel != expectedModel {
-		return nil, u, errMeterModel
-	}
-	if errField, ok := top["error"]; ok && !bytes.Equal(bytes.TrimSpace(errField), []byte("null")) {
-		return nil, u, ErrProtocolViolation
-	}
-	if len(inspectDeepSeekHiddenFields(top)) > 0 {
-		return nil, u, errors.New("DEEPSEEK_HIDDEN_REASONING_DETECTED")
-	}
-	var rawChoices []json.RawMessage
-	if json.Unmarshal(top["choices"], &rawChoices) != nil || len(rawChoices) != 1 {
-		return nil, u, errDeepSeekContent
-	}
-	choiceObj, err := parseObject(rawChoices[0])
-	if err != nil {
-		return nil, u, errDeepSeekContent
-	}
-	if len(inspectDeepSeekHiddenFields(choiceObj)) > 0 {
-		return nil, u, errors.New("DEEPSEEK_HIDDEN_REASONING_DETECTED")
-	}
-	idx, idxOK := nonNegInt(choiceObj["index"])
-	if !idxOK || idx != 0 {
-		return nil, u, errDeepSeekContent
-	}
-	var finish string
-	if json.Unmarshal(choiceObj["finish_reason"], &finish) != nil {
-		return nil, u, errDeepSeekContent
-	}
-	msgObj, err := parseObject(choiceObj["message"])
-	if err != nil {
-		return nil, u, errDeepSeekContent
-	}
-	if len(inspectDeepSeekHiddenFields(msgObj)) > 0 {
-		return nil, u, errors.New("DEEPSEEK_HIDDEN_REASONING_DETECTED")
-	}
-	if fc, ok := msgObj["function_call"]; ok && !bytes.Equal(bytes.TrimSpace(fc), []byte("null")) {
-		return nil, u, errDeepSeekContent
-	}
-	var role string
-	if json.Unmarshal(msgObj["role"], &role) != nil || role != "assistant" {
-		return nil, u, errDeepSeekContent
-	}
-	var content string
-	if rawContent, ok := msgObj["content"]; ok && !bytes.Equal(bytes.TrimSpace(rawContent), []byte("null")) {
-		if json.Unmarshal(rawContent, &content) != nil {
-			return nil, u, errDeepSeekContent
-		}
-	}
-	var toolCalls []OpenAIToolCall
-	if rawTC, ok := msgObj["tool_calls"]; ok && !bytes.Equal(bytes.TrimSpace(rawTC), []byte("null")) {
-		if json.Unmarshal(rawTC, &toolCalls) != nil {
-			return nil, u, errDeepSeekContent
-		}
-	}
-	schemas := openAIToolSchemas(StandardOpenAITools(nil))
-	seen := make(map[string]bool, len(toolCalls))
-	for _, tc := range toolCalls {
-		if tc.Type != "function" || seen[tc.ID] {
-			return nil, u, errDeepSeekContent
-		}
-		call := ToolCall{ID: tc.ID, Name: tc.Function.Name, Args: json.RawMessage(tc.Function.Arguments)}
-		if validateOpenAIToolCall(call, schemas[call.Name]) != nil {
-			return nil, u, errDeepSeekContent
-		}
-		seen[tc.ID] = true
-	}
-	switch finish {
-	case "tool_calls":
-		if len(toolCalls) == 0 {
-			return nil, u, errDeepSeekContent
-		}
-	case "stop", "length":
-		if len(toolCalls) > 0 || strings.TrimSpace(content) == "" {
-			return nil, u, errDeepSeekContent
-		}
-	default:
-		return nil, u, errDeepSeekContent
-	}
-
-	projectedMsg := OpenAIMessage{
-		Role:      "assistant",
-		Content:   content,
-		ToolCalls: toolCalls,
-	}
-	body, err := json.Marshal(map[string]any{
-		"model": projectedModel,
-		"choices": []map[string]any{{
-			"index":         0,
-			"finish_reason": finish,
-			"message":       projectedMsg,
-		}},
-		"usage": map[string]any{
-			"prompt_tokens":     u.Prompt,
-			"completion_tokens": u.Completion,
-			"cached_tokens":     u.Cached,
-			"prompt_tokens_details": map[string]int64{
-				"cached_tokens": u.Cached,
-			},
+	u, _ := url.Parse("https://local-projection.invalid" + deepseekPreflightRoute)
+	sampleReq, err := BuildOpenAIChatRequest(
+		Stage1DeepSeekModelConfig(),
+		[]ObservableMessage{
+			{Seq: 1, Role: "system", Content: DefaultSystemPrompt},
+			{Seq: 2, Role: "user", Content: "projection"},
 		},
-	})
-	if err != nil || len(body) > MaxBodyBytes {
-		return nil, u, ErrProtocolViolation
+		StandardToolNames(),
+	)
+	if err != nil {
+		return nil, nil, err
 	}
-	return body, u, nil
+	res, err := executeDeepSeekViaCoreProvider(
+		context.Background(),
+		u,
+		staticResponseRoundTripper{status: status, contentType: contentType, body: raw},
+		credential,
+		expectedModel,
+		projectedModel,
+		"",
+		"",
+		sampleReq,
+		StandardToolNames(),
+		0,
+		15*time.Second,
+	)
+	if err != nil {
+		return nil, res.Usage, err
+	}
+	return res.ProjectedBody, res.Usage, nil
 }
 
 // --- DeepSeek Preflight (standalone, <=2 serial requests) ---
@@ -798,8 +731,12 @@ func (p deepseekPreflight) run(ctx context.Context) (dir string, err error) {
 		if cents > a.BudgetUSDCents-reserved {
 			return dir, errors.New("PREFLIGHT_LOCAL_BUDGET_EXHAUSTED")
 		}
-		body, err := buildDeepSeekPreflightRequest(toolID, assistantText)
+		payload, limit, err := buildDeepSeekPreflightChatRequest(toolID, assistantText)
 		if err != nil {
+			return dir, ErrPreflightRequestBytesRefused
+		}
+		body, err := buildDeepSeekCoreWirePreview(payload)
+		if err != nil || len(body) > limit {
 			return dir, ErrPreflightRequestBytesRefused
 		}
 		id := fmt.Sprintf("exp002r-deepseek-%s-%d", filepath.Base(dir)[:32], slot+1)
@@ -818,7 +755,7 @@ func (p deepseekPreflight) run(ctx context.Context) (dir string, err error) {
 		if !p.now().Before(a.ExpiresAt) {
 			return dir, errors.New("PREFLIGHT_APPROVAL_EXPIRED")
 		}
-		result, nextID, nextText := p.request(ctx, a, key, id, slot, body)
+		result, nextID, nextText := p.request(ctx, a, key, id, slot, payload)
 		result.ObservedAtUTC = p.now().UTC()
 		if p.save(dir, prefix+"-result", result) != nil {
 			return dir, errors.New("PREFLIGHT_RESULT_NOT_DURABLE")
@@ -831,7 +768,7 @@ func (p deepseekPreflight) run(ctx context.Context) (dir string, err error) {
 	return dir, nil
 }
 
-func (p deepseekPreflight) request(ctx context.Context, a deepseekPreflightApproval, key, id string, slot int, body []byte) (deepseekPreflightReceipt, string, string) {
+func (p deepseekPreflight) request(ctx context.Context, a deepseekPreflightApproval, key, id string, slot int, payload OpenAIChatRequest) (deepseekPreflightReceipt, string, string) {
 	receipt := deepseekPreflightReceipt{RequestID: id, ActualCostStatus: "UNKNOWN_PENDING_RECONCILIATION"}
 	u, err := parseStage1DeepSeekEndpoint(a.Endpoint)
 	if err != nil {
@@ -851,172 +788,62 @@ func (p deepseekPreflight) request(ctx context.Context, a deepseekPreflightAppro
 		}
 	}
 	transport := stage1HaikuTransport(host, tlsCfg)
-	reqCtx, cancel := context.WithTimeout(ctx, 120*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, a.Endpoint, bytes.NewReader(body))
-	if err != nil {
-		receipt.Check = "REQUEST_BUILD_FAILED"
-		return receipt, "", ""
-	}
-	req.GetBody = nil
-	req.ContentLength = int64(len(body))
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Authorization", "Bearer "+key)
-	req.Header.Set("X-Request-ID", id)
-
-	resp, err := transport.RoundTrip(req)
-	if err != nil {
-		receipt.Check = "TRANSPORT_ERROR"
-		return receipt, "", ""
-	}
-	defer resp.Body.Close()
-	receipt.HTTPStatus = resp.StatusCode
-	meta := map[string]string{}
-	for _, h := range []string{"Request-Id", "X-Request-Id", "X-Client-Request-Id", "X-Channel-Id", "X-Upstream-Model"} {
-		vals := resp.Header.Values(h)
-		if len(vals) == 1 && haikuSafeMetadata.MatchString(vals[0]) && !strings.Contains(vals[0], key) {
-			meta[strings.ToLower(h)] = vals[0]
+	res, callErr := executeDeepSeekViaCoreProvider(
+		ctx,
+		u,
+		transport,
+		key,
+		a.ExpectedResponseModel,
+		a.ExpectedResponseModel,
+		id,
+		"exp002r/preflight/deepseek",
+		payload,
+		[]string{preflightTool},
+		deepseekPreflightMaxOutput,
+		120*time.Second,
+	)
+	receipt.HTTPStatus = res.HTTPStatus
+	receipt.ResponseMedia = res.ResponseMedia
+	receipt.UsedSSE = res.UsedSSE
+	receipt.ResponseMetadata = res.ResponseMetadata
+	receipt.ReportedModel = res.ReportedModel
+	receipt.FinishReason = res.FinishReason
+	receipt.Usage = res.ObservedUsage
+	receipt.UsageKeys = res.UsageKeys
+	receipt.UsageFaults = res.UsageFaults
+	receipt.StrippedHiddenFields = res.StrippedHiddenFields
+	receipt.ToolCallCount = len(res.Message.ToolCalls)
+	if callErr != nil {
+		switch {
+		case res.HTTPStatus == 0:
+			receipt.Check = "TRANSPORT_ERROR"
+		case callErr.Error() == "DEEPSEEK_RESPONSE_CREDENTIAL_REFLECTION":
+			receipt.Check = "CREDENTIAL_REFLECTED"
+		case callErr.Error() == "DEEPSEEK_HIDDEN_REASONING_DETECTED":
+			receipt.Check = "HIDDEN_REASONING_DETECTED"
+		case callErr.Error() == "DEEPSEEK_THINKING_NOT_DISABLED":
+			receipt.Check = "THINKING_NOT_DISABLED"
+		case callErr.Error() == "DEEPSEEK_HTTP_BILLING_UNCONFIRMED" && res.HTTPStatus != http.StatusOK:
+			receipt.Check = fmt.Sprintf("HTTP_%d", res.HTTPStatus)
+		case errors.Is(callErr, errDeepSeekContent):
+			receipt.ContentFaults = []string{extractDeepSeekContentFault(callErr)}
+			receipt.Check = "CONTENT_PROTOCOL_INVALID"
+		default:
+			receipt.Check = callErr.Error()
 		}
-	}
-	if len(meta) > 0 {
-		receipt.ResponseMetadata = meta
-	}
-	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
-		receipt.Check = "REDIRECT_REFUSED"
 		return receipt, "", ""
 	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, haikuResponseLimit+1))
-	if err != nil {
-		receipt.Check = "RESPONSE_READ_ERROR"
-		return receipt, "", ""
-	}
-	if len(raw) > haikuResponseLimit {
-		receipt.Check = "RESPONSE_TOO_LARGE"
-		return receipt, "", ""
-	}
-	if bytes.Contains(raw, []byte(key)) || jsonStringsContain(raw, key) {
-		receipt.Check = "CREDENTIAL_REFLECTED"
-		return receipt, "", ""
-	}
-	media, _, merr := mime.ParseMediaType(resp.Header.Get("Content-Type"))
-	if merr != nil || media != "application/json" {
-		receipt.Check = "NON_JSON_RESPONSE"
-		return receipt, "", ""
-	}
-	if resp.StatusCode != http.StatusOK {
-		receipt.Check = fmt.Sprintf("HTTP_%d", resp.StatusCode)
-		return receipt, "", ""
-	}
-	top, err := parseObject(raw)
-	if err != nil {
-		receipt.Check = "INVALID_JSON_OBJECT"
-		return receipt, "", ""
-	}
-	var respModel string
-	if json.Unmarshal(top["model"], &respModel) == nil && haikuSafeMetadata.MatchString(respModel) {
-		receipt.ReportedModel = respModel
-	}
-	if respModel != a.ExpectedResponseModel {
-		receipt.Check = "UPSTREAM_MODEL_MISMATCH"
-		return receipt, "", ""
-	}
-	obs, pu, usageKeys, usageFaults := parseDeepSeekUsageStrict(top["usage"])
-	receipt.UsageKeys = usageKeys
-	receipt.Usage = obs
-	receipt.UsageFaults = usageFaults
-	if len(usageFaults) > 0 || obs == nil || pu == nil {
-		receipt.Check = "USAGE_MISSING_OR_INVALID"
-		return receipt, "", ""
-	}
-	if obs.Reasoning != nil && *obs.Reasoning != 0 {
-		receipt.Check = "THINKING_NOT_DISABLED"
-		return receipt, "", ""
-	}
-	if obs.Completion > deepseekPreflightMaxOutput {
-		receipt.Check = "OBSERVED_OUTPUT_EXCEEDED_MAX_TOKENS"
-		return receipt, "", ""
-	}
-	if obs.Prompt > a.ObservedInputStopTokens[slot] {
+	if res.ObservedUsage != nil && res.ObservedUsage.Prompt > a.ObservedInputStopTokens[slot] {
 		receipt.Check = "OBSERVED_INPUT_EXCEEDED_STOP_THRESHOLD"
 		return receipt, "", ""
 	}
-	if hidden := inspectDeepSeekHiddenFields(top); len(hidden) > 0 {
-		receipt.StrippedHiddenFields = hidden
-		receipt.Check = "HIDDEN_REASONING_DETECTED"
-		return receipt, "", ""
-	}
-	var rawChoices []json.RawMessage
-	if json.Unmarshal(top["choices"], &rawChoices) != nil || len(rawChoices) != 1 {
-		receipt.ContentFaults = []string{"choices_not_single"}
-		receipt.Check = "CONTENT_PROTOCOL_INVALID"
-		return receipt, "", ""
-	}
-	choiceObj, err := parseObject(rawChoices[0])
-	if err != nil {
-		receipt.ContentFaults = []string{"choice_not_object"}
-		receipt.Check = "CONTENT_PROTOCOL_INVALID"
-		return receipt, "", ""
-	}
-	if hidden := inspectDeepSeekHiddenFields(choiceObj); len(hidden) > 0 {
-		receipt.StrippedHiddenFields = hidden
-		receipt.Check = "HIDDEN_REASONING_DETECTED"
-		return receipt, "", ""
-	}
-	idx, idxOK := nonNegInt(choiceObj["index"])
-	if !idxOK || idx != 0 {
-		receipt.ContentFaults = []string{"choice_index_not_zero"}
-		receipt.Check = "CONTENT_PROTOCOL_INVALID"
-		return receipt, "", ""
-	}
-	var finish string
-	if json.Unmarshal(choiceObj["finish_reason"], &finish) != nil {
-		receipt.ContentFaults = []string{"finish_reason_invalid"}
-		receipt.Check = "CONTENT_PROTOCOL_INVALID"
-		return receipt, "", ""
-	}
-	receipt.FinishReason = finish
-	msgObj, err := parseObject(choiceObj["message"])
-	if err != nil {
-		receipt.ContentFaults = []string{"message_not_object"}
-		receipt.Check = "CONTENT_PROTOCOL_INVALID"
-		return receipt, "", ""
-	}
-	if hidden := inspectDeepSeekHiddenFields(msgObj); len(hidden) > 0 {
-		receipt.StrippedHiddenFields = hidden
-		receipt.Check = "HIDDEN_REASONING_DETECTED"
-		return receipt, "", ""
-	}
-	var role string
-	if json.Unmarshal(msgObj["role"], &role) != nil || role != "assistant" {
-		receipt.ContentFaults = []string{"role_not_assistant"}
-		receipt.Check = "CONTENT_PROTOCOL_INVALID"
-		return receipt, "", ""
-	}
-	var content string
-	if rawContent, ok := msgObj["content"]; ok && !bytes.Equal(bytes.TrimSpace(rawContent), []byte("null")) {
-		if json.Unmarshal(rawContent, &content) != nil {
-			receipt.ContentFaults = []string{"content_not_string"}
-			receipt.Check = "CONTENT_PROTOCOL_INVALID"
-			return receipt, "", ""
-		}
-	}
-	var toolCalls []OpenAIToolCall
-	if rawTC, ok := msgObj["tool_calls"]; ok && !bytes.Equal(bytes.TrimSpace(rawTC), []byte("null")) {
-		if json.Unmarshal(rawTC, &toolCalls) != nil {
-			receipt.ContentFaults = []string{"tool_calls_invalid"}
-			receipt.Check = "CONTENT_PROTOCOL_INVALID"
-			return receipt, "", ""
-		}
-	}
-	receipt.ToolCallCount = len(toolCalls)
 	if slot == 0 {
-		if finish != "tool_calls" || len(toolCalls) != 1 {
+		if res.FinishReason != "tool_calls" || len(res.Message.ToolCalls) != 1 {
 			receipt.ContentFaults = []string{"req1_expected_single_tool_call"}
 			receipt.Check = "CONTENT_PROTOCOL_INVALID"
 			return receipt, "", ""
 		}
-		tc := toolCalls[0]
+		tc := res.Message.ToolCalls[0]
 		schemas := openAIToolSchemas(StandardOpenAITools([]string{preflightTool}))
 		call := ToolCall{ID: tc.ID, Name: tc.Function.Name, Args: json.RawMessage(tc.Function.Arguments)}
 		if tc.Type != "function" || tc.Function.Name != preflightTool || validateOpenAIToolCall(call, schemas[preflightTool]) != nil {
@@ -1033,9 +860,9 @@ func (p deepseekPreflight) request(ctx context.Context, a deepseekPreflightAppro
 			return receipt, "", ""
 		}
 		receipt.Check = "OK"
-		return receipt, tc.ID, content
+		return receipt, tc.ID, res.Message.Content
 	}
-	if finish != "stop" || len(toolCalls) != 0 || strings.TrimSpace(content) == "" {
+	if res.FinishReason != "stop" || len(res.Message.ToolCalls) != 0 || strings.TrimSpace(res.Message.Content) == "" {
 		receipt.ContentFaults = []string{"req2_expected_nonempty_final_text"}
 		receipt.Check = "CONTENT_PROTOCOL_INVALID"
 		return receipt, "", ""
@@ -1091,7 +918,7 @@ func openStage1DeepSeekProxy(endpoint *url.URL, transport *http.Transport, crede
 	p, err := openFixtureProxy(statePath, cfg, version, deepseekPreflightRoute, deepseekPreflightModel, upstreamID, func(req *http.Request) (*http.Response, error) {
 		req.URL = endpoint
 		req.Host = ""
-		req.Header.Set("Accept", "application/json")
+		req.Header.Set("Accept", "text/event-stream")
 		req.Header.Set("Authorization", "Bearer "+credential)
 		return transport.RoundTrip(req)
 	})
@@ -1100,6 +927,8 @@ func openStage1DeepSeekProxy(endpoint *url.URL, transport *http.Transport, crede
 	}
 	p.credential = credential
 	p.expectedResponseModel = expectedResponseModel
+	p.deepseekEndpoint = endpoint
+	p.deepseekTransport = transport
 	return p, nil
 }
 
@@ -1389,6 +1218,365 @@ func (s deepseekStage1) run(ctx context.Context, corpusRoot string) (dir string,
 	}
 	if !r.AllCrossArmIsolated || !r.AllPlaceboEqualBytes || r.HiddenReasoningResponses != 0 {
 		return dir, errors.New("STAGE1_RUN_INVARIANT_FAILED")
+	}
+	return dir, nil
+}
+
+// --- DeepSeek Stage 1B Live Entry Point (t0 Harness-Controlled Baseline) ---
+
+// DefaultDeepSeekStage1BBudgetSpec returns the audited Stage 1B budget for the
+// frozen 20-task corpus (17 eligible paired-fork tasks + 3 negative controls,
+// 0 prefork LLM calls because t0 is harness-reproduced, 17 * 3 * 15 = 765 max
+// requests, serial concurrency=1, AllowPaidNetwork=false).
+func DefaultDeepSeekStage1BBudgetSpec() StageBudgetSpec {
+	return StageBudgetSpec{
+		Stage:                   "paired_fork_pilot_stage1b_t0",
+		ForkCount:               17,
+		ForklessAllowance:       3,
+		PreforkMaxSteps:         0,
+		BranchCount:             3,
+		MaxStepsPerBranch:       15,
+		RecoveryTaskAllowance:   0,
+		MaxRecoveryRetries:      0,
+		PreforkMaxRequests:      0,
+		BranchMaxRequests:       765,
+		RecoveryReserveRequests: 0,
+		MaxRequests:             765,
+		MaxRequestsPerTask:      45,
+		MaxTokens:               12_000_000,
+		MaxTokensPerBranch:      120_000,
+		MaxCostUSD:              15.00,
+		WorstCaseInputUSDPer1M:  0.56,
+		WorstCaseOutputUSDPer1M: 0.84,
+		MaxConcurrency:          1,
+		TrialTimeoutSeconds:     900,
+		RequestTimeoutSeconds:   120,
+		AllowPaidNetwork:        false,
+	}
+}
+
+type deepseekStage1BApproval struct {
+	Schema                   string    `json:"schema"`
+	AuthorizationID          string    `json:"authorization_id"`
+	RiskAcceptance           string    `json:"risk_acceptance"`
+	ExecutableSHA256         string    `json:"executable_sha256"`
+	Endpoint                 string    `json:"endpoint"`
+	ExpectedResponseModel    string    `json:"expected_response_model"`
+	CorpusManifestSHA256     string    `json:"corpus_manifest_sha256"`
+	PreflightAuthorizationID string    `json:"preflight_authorization_id"`
+	CanaryAuthorizationID    string    `json:"canary_authorization_id"`
+	IssuedAt                 time.Time `json:"issued_at"`
+	ExpiresAt                time.Time `json:"expires_at"`
+	MaxRequests              int       `json:"max_requests"`
+	MaxTokens                int64     `json:"max_tokens"`
+	MaxTokensPerBranch       int64     `json:"max_tokens_per_branch"`
+	MaxCostUSD               float64   `json:"max_cost_usd"`
+	WorstCaseInputUSDPer1M   float64   `json:"worst_case_input_usd_per_1m"`
+	WorstCaseOutputUSDPer1M  float64   `json:"worst_case_output_usd_per_1m"`
+}
+
+type deepseekStage1B struct {
+	root          string
+	preflightRoot string
+	canaryRoot    string
+	now           func() time.Time
+	key           func() string
+	roots         *x509.CertPool
+	record        func(string, []byte) error
+}
+
+// DescribeDeepSeekStage1B verifies CGO kernel sandbox, 123/123 corpus manifest,
+// and emits the canonical synthetic Stage 1B Core provider/openai SSE wire
+// request without touching any approval, credential, or network socket.
+func DescribeDeepSeekStage1B(w io.Writer, corpusRoot string) error {
+	executable, err := preflightExecutableSHA256()
+	if err != nil {
+		return err
+	}
+	sandboxInfo, err := CurrentSandboxInfo()
+	if err != nil {
+		return err
+	}
+	verifiedFiles, err := VerifyCorpusManifest(corpusRoot)
+	if err != nil {
+		return err
+	}
+	manifest, err := os.ReadFile(filepath.Join(corpusRoot, "MANIFEST.sha256"))
+	if err != nil {
+		return err
+	}
+	sampleReq, err := stage1DeepSeekSampleRequest()
+	if err != nil {
+		return err
+	}
+	b := DefaultDeepSeekStage1BBudgetSpec()
+	return json.NewEncoder(w).Encode(struct {
+		Schema                  string          `json:"schema"`
+		ForkProtocol            string          `json:"fork_protocol"`
+		ForkPointKind           string          `json:"fork_point_kind"`
+		StatisticalClaimAllowed bool            `json:"statistical_claim_allowed"`
+		Model                   string          `json:"model"`
+		ModelConfig             ModelConfig     `json:"model_config"`
+		ExecutableSHA256        string          `json:"executable_sha256"`
+		CorpusManifestSHA256    string          `json:"corpus_manifest_sha256"`
+		CorpusFilesVerified     int             `json:"corpus_files_verified"`
+		SandboxInfo             SandboxInfo     `json:"sandbox_info"`
+		SampleRequestSHA256     string          `json:"sample_request_sha256"`
+		SampleRequestBytes      int             `json:"sample_request_bytes"`
+		SampleRequestJSON       json.RawMessage `json:"sample_request_json"`
+		MaxOutputTokens         int             `json:"max_output_tokens"`
+		MaxRequests             int             `json:"max_requests"`
+		PreforkMaxSteps         int             `json:"prefork_max_steps"`
+		MaxStepsPerBranch       int             `json:"max_steps_per_branch"`
+		RequestTimeoutSeconds   int             `json:"request_timeout_seconds"`
+	}{
+		Schema:                  deepseekStage1BApprovalSchema,
+		ForkProtocol:            ForkProtocolStage1BBaselineT0,
+		ForkPointKind:           ForkPointKindHarnessBaselineT0,
+		StatisticalClaimAllowed: false,
+		Model:                   deepseekPreflightModel,
+		ModelConfig:             Stage1DeepSeekModelConfig(),
+		ExecutableSHA256:        executable,
+		CorpusManifestSHA256:    sha256Hex(manifest),
+		CorpusFilesVerified:     verifiedFiles,
+		SandboxInfo:             sandboxInfo,
+		SampleRequestSHA256:     sha256Hex(sampleReq),
+		SampleRequestBytes:      len(sampleReq),
+		SampleRequestJSON:       json.RawMessage(sampleReq),
+		MaxOutputTokens:         deepseekStage1MaxOutput,
+		MaxRequests:             b.MaxRequests,
+		PreforkMaxSteps:         b.PreforkMaxSteps,
+		MaxStepsPerBranch:       b.MaxStepsPerBranch,
+		RequestTimeoutSeconds:   b.RequestTimeoutSeconds,
+	})
+}
+
+// RunDeepSeekStage1B runs the frozen 20-task Stage 1B (t0 harness-controlled
+// baseline) queue once against the approved DeepSeek OpenAI Chat Completions
+// endpoint, requiring BOTH a passed Preflight AND a passed Stage 1B Canary.
+func RunDeepSeekStage1B(ctx context.Context, corpusRoot string) (string, error) {
+	account, err := user.Current()
+	if err != nil || !filepath.IsAbs(account.HomeDir) {
+		return "", errors.New("STAGE1B_OS_HOME_UNAVAILABLE")
+	}
+	s := deepseekStage1B{
+		root:          filepath.Join(account.HomeDir, deepseekStage1BStateDir),
+		preflightRoot: filepath.Join(account.HomeDir, deepseekPreflightStateDir),
+		canaryRoot:    filepath.Join(account.HomeDir, deepseekStage1BCanaryStateDir),
+		now:           time.Now,
+		key:           func() string { return os.Getenv(haikuKeyEnv) },
+		record:        writeExclusiveRecord,
+	}
+	return s.run(ctx, corpusRoot)
+}
+
+func (s deepseekStage1B) loadApproval() (deepseekStage1BApproval, []byte, error) {
+	var a deepseekStage1BApproval
+	info, err := os.Lstat(s.root)
+	if err != nil || !info.IsDir() || info.Mode().Perm() != 0o700 {
+		return a, nil, ErrHaikuStage1Locked
+	}
+	path := filepath.Join(s.root, "approval.json")
+	info, err = os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 || info.Size() > 4096 {
+		return a, nil, ErrHaikuStage1Locked
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return a, nil, ErrHaikuStage1Locked
+	}
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.DisallowUnknownFields()
+	if d.Decode(&a) != nil {
+		return a, nil, ErrHaikuStage1ApprovalInvalid
+	}
+	bin, binErr := preflightExecutableSHA256()
+	now := s.now()
+	defB := DefaultDeepSeekStage1BBudgetSpec()
+	if a.Schema != deepseekStage1BApprovalSchema || a.RiskAcceptance != haikuRiskAcceptance ||
+		!preflightAuthIDPattern.MatchString(a.AuthorizationID) ||
+		!preflightAuthIDPattern.MatchString(a.PreflightAuthorizationID) ||
+		!preflightAuthIDPattern.MatchString(a.CanaryAuthorizationID) ||
+		binErr != nil || a.ExecutableSHA256 != bin || !deepseekModelApproved(a.ExpectedResponseModel) ||
+		!preflightSHAPattern.MatchString(a.CorpusManifestSHA256) ||
+		a.IssuedAt.IsZero() || a.ExpiresAt.IsZero() || now.Before(a.IssuedAt) || !now.Before(a.ExpiresAt) || a.ExpiresAt.Sub(a.IssuedAt) > 24*time.Hour ||
+		a.MaxRequests != defB.MaxRequests ||
+		a.MaxTokens <= 0 || a.MaxTokensPerBranch <= 0 || a.MaxTokensPerBranch > a.MaxTokens ||
+		a.WorstCaseInputUSDPer1M < deepseekCatalogInputUSDPer1M || a.WorstCaseOutputUSDPer1M < deepseekCatalogOutputUSDPer1M {
+		return a, nil, ErrHaikuStage1ApprovalInvalid
+	}
+	if _, err := parseStage1DeepSeekEndpoint(a.Endpoint); err != nil {
+		return a, nil, ErrHaikuStage1ApprovalInvalid
+	}
+	return a, b, nil
+}
+
+func (s deepseekStage1B) canaryPassed(canaryID, preflightID, endpoint, model, bin string) bool {
+	dir := filepath.Join(s.canaryRoot, sha256Hex([]byte(canaryID)))
+	b, err := os.ReadFile(filepath.Join(dir, "terminal.json"))
+	if err != nil {
+		return false
+	}
+	var t struct {
+		Verdict string `json:"verdict"`
+	}
+	if json.Unmarshal(b, &t) != nil || t.Verdict != CanaryVerdictFullChainPass {
+		return false
+	}
+	b, err = os.ReadFile(filepath.Join(dir, "claim.json"))
+	if err != nil {
+		return false
+	}
+	var c struct {
+		Approval deepseekStage1BCanaryApproval `json:"approval"`
+	}
+	return json.Unmarshal(b, &c) == nil &&
+		c.Approval.AuthorizationID == canaryID &&
+		c.Approval.PreflightAuthorizationID == preflightID &&
+		c.Approval.Endpoint == endpoint &&
+		c.Approval.ExpectedResponseModel == model &&
+		c.Approval.ExecutableSHA256 == bin
+}
+
+func (s deepseekStage1B) budget(a deepseekStage1BApproval) (StageBudgetSpec, ProxyConfig, error) {
+	b := DefaultDeepSeekStage1BBudgetSpec()
+	b.MaxTokens, b.MaxTokensPerBranch = a.MaxTokens, a.MaxTokensPerBranch
+	b.MaxCostUSD, b.WorstCaseInputUSDPer1M, b.WorstCaseOutputUSDPer1M = a.MaxCostUSD, a.WorstCaseInputUSDPer1M, a.WorstCaseOutputUSDPer1M
+	if err := b.Validate(); err != nil {
+		return b, ProxyConfig{}, ErrHaikuStage1ApprovalInvalid
+	}
+	return b, ProxyConfig{
+		Open:                    OpenCreate,
+		AuthorizationRef:        a.AuthorizationID,
+		AllowedModel:            deepseekPreflightModel,
+		Stage:                   b.Stage,
+		MaxRequests:             b.MaxRequests,
+		MaxRequestsPerTask:      b.MaxRequestsPerTask,
+		RecoveryReserveRequests: b.RecoveryReserveRequests,
+		PreforkMaxRequests:      b.PreforkMaxRequests,
+		BranchMaxRequests:       b.BranchMaxRequests,
+		PreforkMaxSteps:         b.PreforkMaxSteps,
+		MaxStepsPerBranch:       b.MaxStepsPerBranch,
+		MaxTokens:               b.MaxTokens,
+		MaxTokensPerBranch:      b.MaxTokensPerBranch,
+		MaxCostUSD:              b.MaxCostUSD,
+		WorstCaseInputUSDPer1M:  b.WorstCaseInputUSDPer1M,
+		WorstCaseOutputUSDPer1M: b.WorstCaseOutputUSDPer1M,
+		MaxConcurrency:          1,
+		RequestTimeout:          time.Duration(b.RequestTimeoutSeconds) * time.Second,
+	}, nil
+}
+
+func (s deepseekStage1B) save(dir, name string, v any, key string) error {
+	data, err := canonicalRecord(v)
+	if err != nil {
+		return err
+	}
+	if key != "" && bytes.Contains(data, []byte(key)) {
+		return errors.New("STAGE1B_RECORD_WOULD_CONTAIN_CREDENTIAL")
+	}
+	return s.record(filepath.Join(dir, name+".json"), data)
+}
+
+func (s deepseekStage1B) run(ctx context.Context, corpusRoot string) (dir string, err error) {
+	a, raw, err := s.loadApproval()
+	if err != nil {
+		return "", err
+	}
+	b, cfg, err := s.budget(a)
+	if err != nil {
+		return "", err
+	}
+	manifest, err := os.ReadFile(filepath.Join(corpusRoot, "MANIFEST.sha256"))
+	if err != nil || sha256Hex(manifest) != a.CorpusManifestSHA256 {
+		return "", ErrHaikuStage1ApprovalInvalid
+	}
+	if !(deepseekStage1{preflightRoot: s.preflightRoot}).preflightPassed(a.PreflightAuthorizationID, a.Endpoint, a.ExpectedResponseModel) {
+		return "", ErrHaikuStage1PreflightNotMet
+	}
+	if !s.canaryPassed(a.CanaryAuthorizationID, a.PreflightAuthorizationID, a.Endpoint, a.ExpectedResponseModel, a.ExecutableSHA256) {
+		return "", ErrDeepSeekStage1BCanaryNotMet
+	}
+	if _, err := CurrentSandboxInfo(); err != nil {
+		return "", err
+	}
+	claim := sha256Hex([]byte(a.AuthorizationID))
+	dir = filepath.Join(s.root, claim)
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return "", ErrHaikuStage1Consumed
+		}
+		return "", errors.New("STAGE1B_CLAIM_FAILED")
+	}
+	if syncDir(s.root) != nil || s.save(dir, "claim", struct {
+		Approval       deepseekStage1BApproval `json:"approval"`
+		ApprovalSHA256 string                  `json:"approval_sha256"`
+		ClaimedAtUTC   time.Time               `json:"claimed_at_utc"`
+	}{a, sha256Hex(raw), s.now().UTC()}, "") != nil {
+		return dir, errors.New("STAGE1B_CLAIM_NOT_DURABLE")
+	}
+	key := s.key()
+	var report *PairedForkRunReport
+	defer func() {
+		t := struct {
+			Verdict      string `json:"verdict"`
+			Reason       string `json:"reason,omitempty"`
+			ForkProtocol string `json:"fork_protocol"`
+			RunStatus    string `json:"run_status,omitempty"`
+			Halted       bool   `json:"proxy_halted,omitempty"`
+			HaltNote     string `json:"proxy_halt_reason,omitempty"`
+		}{Verdict: "COMPLETED", ForkProtocol: ForkProtocolStage1BBaselineT0}
+		if err != nil {
+			t.Verdict, t.Reason = "STOPPED", err.Error()
+		}
+		if report != nil {
+			t.RunStatus, t.Halted, t.HaltNote = report.RunStatus, report.ProxyHalted, report.ProxyHaltReason
+		}
+		if s.save(dir, "terminal", t, key) != nil {
+			err = errors.New("STAGE1B_TERMINAL_NOT_DURABLE_INSPECT_LEDGER")
+		}
+	}()
+	if len(key) < 16 || !haikuCredential.MatchString(key) {
+		return dir, ErrPreflightCredentialUnavailable
+	}
+	cfg.RunID = "exp002r-deepseek-stage1b-" + claim[:16]
+	cfg.RegistryDir = filepath.Join(dir, "registry")
+	proxy, err := newStage1DeepSeekLiveProxy(a.Endpoint, key, a.ExpectedResponseModel, s.roots, filepath.Join(dir, "ledger", "state.json"), cfg)
+	if err != nil {
+		return dir, err
+	}
+	work, err := os.MkdirTemp("", "exp002r-deepseek-stage1b-*")
+	if err != nil {
+		return dir, err
+	}
+	defer os.RemoveAll(work)
+	ctx, cancel := context.WithDeadline(ctx, a.ExpiresAt)
+	defer cancel()
+	r, runErr := RunStage1PairedFork(ctx, ExecutorConfig{
+		CorpusRoot:   corpusRoot,
+		Proxy:        proxy,
+		WorkRootDir:  filepath.Join(work, "tasks"),
+		Budget:       b,
+		RandomSeed:   deepseekStage1BSeed,
+		ForkProtocol: ForkProtocolStage1BBaselineT0,
+	})
+	report = &r
+	if saveErr := s.save(dir, "report", r, key); saveErr != nil {
+		return dir, errors.Join(runErr, saveErr)
+	}
+	if runErr != nil {
+		return dir, runErr
+	}
+	if err := r.CompletionErr(); err != nil {
+		return dir, err
+	}
+	if !r.AllCrossArmIsolated || !r.AllPlaceboEqualBytes || r.HiddenReasoningResponses != 0 {
+		return dir, errors.New("STAGE1B_RUN_INVARIANT_FAILED")
+	}
+	for _, t := range r.Tasks {
+		if t.ForkPointKind != ForkPointKindHarnessBaselineT0 || t.PreforkRequests != 0 || !t.PreforkPrecedentIsolated || t.PreforkExposureAuditCount != 0 {
+			return dir, errors.New("STAGE1B_PREFORK_ISOLATION_INVARIANT_FAILED")
+		}
 	}
 	return dir, nil
 }
