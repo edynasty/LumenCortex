@@ -705,7 +705,7 @@ func TestActionFailureIsRecorded(t *testing.T) {
 	store := openScheduleStore(t, filepath.Join(t.TempDir(), ".lumencortex"))
 	defer store.Close()
 	actions := newFakeActions()
-	actions.runErr = errors.New("queue is full")
+	actions.runErr = NotAdmitted(errors.New("queue is full"))
 	s := newTestScheduler(t, store, actions, clock, nil)
 	if err := s.Start(ctx); err != nil {
 		t.Fatalf("start: %v", err)
@@ -1341,5 +1341,412 @@ func TestBusyActionIsSkippedAsOverlap(t *testing.T) {
 	}
 	if row.LastError != "" {
 		t.Fatalf("a skip recorded an error: %q", row.LastError)
+	}
+}
+
+type blockingDueStore struct {
+	Store
+	mu          sync.Mutex
+	dueCalls    int
+	onFirstDue  func(ctx context.Context)
+	firstCalled bool
+}
+
+func (b *blockingDueStore) DueSchedules(ctx context.Context, before time.Time) ([]session.ScheduledTask, error) {
+	b.mu.Lock()
+	b.dueCalls++
+	fn := b.onFirstDue
+	first := !b.firstCalled && fn != nil
+	if first {
+		b.firstCalled = true
+	}
+	b.mu.Unlock()
+	if first {
+		fn(ctx)
+	}
+	return b.Store.DueSchedules(ctx, before)
+}
+
+func (b *blockingDueStore) dueCount() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.dueCalls
+}
+
+// Start with an already-cancelled context must not run applyMissed, mutate stored schedules or start
+// the background loop, and a subsequent Start with a live context must still succeed. Once Start has
+// succeeded, cancelling that call's context must not stop the running scheduler loop.
+func TestSchedulerStartRespectsCancelledContext(t *testing.T) {
+	ctx := context.Background()
+	clock := newFakeClock(testBase)
+	store := openScheduleStore(t, filepath.Join(t.TempDir(), ".lumencortex"))
+	defer store.Close()
+
+	seedActions := newFakeActions()
+	seed := newTestScheduler(t, store, seedActions, clock, nil)
+	runOnceTask, err := seed.Create(ctx, Spec{
+		Name:         "overdue-run-once",
+		Kind:         KindShell,
+		Shell:        &ShellPayload{Command: "echo run-once"},
+		Trigger:      Trigger{Kind: TriggerOnce, At: testBase.Add(time.Minute)},
+		MissedPolicy: MissedRunOnce,
+	})
+	if err != nil {
+		t.Fatalf("create run_once: %v", err)
+	}
+	skipTask, err := seed.Create(ctx, Spec{
+		Name:         "overdue-skip",
+		Kind:         KindShell,
+		Shell:        &ShellPayload{Command: "echo skip"},
+		Trigger:      Trigger{Kind: TriggerOnce, At: testBase.Add(time.Minute)},
+		MissedPolicy: MissedSkip,
+	})
+	if err != nil {
+		t.Fatalf("create skip: %v", err)
+	}
+	if err := seed.Close(); err != nil {
+		t.Fatalf("close seed: %v", err)
+	}
+
+	// Advance past missedGrace so applyMissed would act on both rows if Start ran.
+	clock.Advance(5 * time.Minute)
+
+	actions := newFakeActions()
+	s := newTestScheduler(t, store, actions, clock, nil)
+
+	cancelledCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := s.Start(cancelledCtx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Start(cancelledCtx) = %v, want context.Canceled", err)
+	}
+
+	// Neither task may be mutated or fired.
+	r1 := mustTask(t, store, runOnceTask.ID)
+	r2 := mustTask(t, store, skipTask.ID)
+	if r1.FireCount != 0 || r1.LastStatus != "" || !r1.Enabled || r1.NextRunAt == nil {
+		t.Fatalf("run_once mutated after cancelled Start: %+v", r1)
+	}
+	if r2.FireCount != 0 || r2.LastStatus != "" || !r2.Enabled || r2.NextRunAt == nil {
+		t.Fatalf("skip mutated after cancelled Start: %+v", r2)
+	}
+	if shells, agents := actions.count(); shells != 0 || agents != 0 {
+		t.Fatalf("actions ran after cancelled Start: shells=%d agents=%d", shells, agents)
+	}
+	noEvent(t, actions.events)
+
+	// A subsequent live Start must succeed and apply missed policies normally.
+	startCtx, cancelStart := context.WithCancel(ctx)
+	if err := s.Start(startCtx); err != nil {
+		t.Fatalf("Start(liveCtx) = %v", err)
+	}
+	// Cancelling the Start call's context after Start returned must not stop the loop.
+	cancelStart()
+
+	r1 = mustTask(t, store, runOnceTask.ID)
+	r2 = mustTask(t, store, skipTask.ID)
+	if r1.FireCount != 1 || r1.LastStatus != session.ScheduleStatusFired {
+		t.Fatalf("run_once after live Start: %+v", r1)
+	}
+	if r2.FireCount != 0 || r2.LastStatus != session.ScheduleStatusMissed || r2.Enabled {
+		t.Fatalf("skip after live Start: %+v", r2)
+	}
+
+	// Repeated Start is an idempotent no-op.
+	if err := s.Start(ctx); err != nil {
+		t.Fatalf("second Start = %v, want nil", err)
+	}
+
+	// Prove the loop is still alive after cancelStart() by scheduling and firing a new due task.
+	later, err := s.Create(ctx, shellSpec("after-cancel-start-ctx", "echo alive", Trigger{Kind: TriggerOnce, At: clock.Now().Add(time.Minute)}))
+	if err != nil {
+		t.Fatalf("create later: %v", err)
+	}
+	clock.Advance(time.Minute)
+	s.Wake()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		row := mustTask(t, store, later.ID)
+		if row.FireCount == 1 && row.LastStatus == session.ScheduleStatusFired {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("loop stopped after Start caller ctx was cancelled: row=%+v", row)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// Concurrent Start calls must single-flight applyMissed, spawn at most one loop goroutine and close
+// cleanly without panicking.
+func TestSchedulerConcurrentStartRunsApplyMissedOnceAndClosesCleanly(t *testing.T) {
+	ctx := context.Background()
+	clock := newFakeClock(testBase)
+	store := openScheduleStore(t, filepath.Join(t.TempDir(), ".lumencortex"))
+	defer store.Close()
+
+	seed := newTestScheduler(t, store, newFakeActions(), clock, nil)
+	task, err := seed.Create(ctx, Spec{
+		Name:         "overdue-singleflight",
+		Kind:         KindShell,
+		Shell:        &ShellPayload{Command: "echo once"},
+		Trigger:      Trigger{Kind: TriggerOnce, At: testBase.Add(time.Minute)},
+		MissedPolicy: MissedRunOnce,
+	})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if err := seed.Close(); err != nil {
+		t.Fatalf("close seed: %v", err)
+	}
+	clock.Advance(5 * time.Minute)
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	wrapped := &blockingDueStore{
+		Store: store,
+		onFirstDue: func(context.Context) {
+			close(entered)
+			<-release
+		},
+	}
+	actions := newFakeActions()
+	s, err := New(Options{Store: wrapped, Actions: actions, Notify: actions.notify, Now: clock.Now, MinInterval: time.Minute})
+	if err != nil {
+		t.Fatalf("new scheduler: %v", err)
+	}
+
+	const callers = 6
+	errs := make([]error, callers)
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		errs[0] = s.Start(ctx)
+	}()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first Start never entered applyMissed")
+	}
+
+	for i := 1; i < callers; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			errs[idx] = s.Start(ctx)
+		}(i)
+	}
+	// Give sibling callers a brief moment to contend on Start while caller 0 is in applyMissed.
+	time.Sleep(30 * time.Millisecond)
+	if got := wrapped.dueCount(); got != 1 {
+		close(release)
+		wg.Wait()
+		_ = s.Close()
+		t.Fatalf("concurrent Start entered applyMissed %d times while first Start was in flight, want 1", got)
+	}
+	close(release)
+	wg.Wait()
+
+	for i, err := range errs {
+		if err != nil {
+			t.Fatalf("Start[%d] = %v, want nil", i, err)
+		}
+	}
+	row := mustTask(t, store, task.ID)
+	if row.FireCount != 1 {
+		t.Fatalf("fire_count = %d, want 1", row.FireCount)
+	}
+	if shells, _ := actions.count(); shells != 1 {
+		t.Fatalf("shells fired = %d, want 1", shells)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatalf("Close = %v", err)
+	}
+}
+
+// Close racing an in-flight Start must cancel applyMissed's context, wait until applyMissed has
+// exited before returning, and never start the background loop.
+func TestSchedulerStartCloseRaceWaitsForInFlightApplyMissed(t *testing.T) {
+	ctx := context.Background()
+	clock := newFakeClock(testBase)
+	store := openScheduleStore(t, filepath.Join(t.TempDir(), ".lumencortex"))
+	defer store.Close()
+
+	entered := make(chan struct{})
+	applyCtxDone := make(chan struct{})
+	release := make(chan struct{})
+	wrapped := &blockingDueStore{
+		Store: store,
+		onFirstDue: func(callCtx context.Context) {
+			close(entered)
+			go func() {
+				<-callCtx.Done()
+				close(applyCtxDone)
+			}()
+			<-release
+		},
+	}
+	actions := newFakeActions()
+	s, err := New(Options{Store: wrapped, Actions: actions, Notify: actions.notify, Now: clock.Now, MinInterval: time.Minute})
+	if err != nil {
+		t.Fatalf("new scheduler: %v", err)
+	}
+
+	startErr := make(chan error, 1)
+	go func() {
+		startErr <- s.Start(ctx)
+	}()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Start never entered applyMissed")
+	}
+
+	closeDone := make(chan error, 1)
+	go func() {
+		closeDone <- s.Close()
+	}()
+
+	// Close must cancel applyMissed's context and must NOT return while applyMissed is still active.
+	select {
+	case <-applyCtxDone:
+	case <-time.After(2 * time.Second):
+		close(release)
+		t.Fatal("Close did not cancel in-flight applyMissed context")
+	}
+	select {
+	case err := <-closeDone:
+		close(release)
+		t.Fatalf("Close returned (%v) while applyMissed was still running", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	close(release)
+	if err := <-closeDone; err != nil {
+		t.Fatalf("Close = %v", err)
+	}
+	if err := <-startErr; !errors.Is(err, ErrClosed) {
+		t.Fatalf("Start during Close = %v, want ErrClosed", err)
+	}
+	if err := s.Start(ctx); !errors.Is(err, ErrClosed) {
+		t.Fatalf("Start after Close = %v, want ErrClosed", err)
+	}
+}
+
+// Repeated Start/Close races must never panic, race or leave a running scheduler after Close.
+func TestSchedulerStartCloseStressRace(t *testing.T) {
+	ctx := context.Background()
+	store := openScheduleStore(t, filepath.Join(t.TempDir(), ".lumencortex"))
+	defer store.Close()
+
+	for i := range 25 {
+		clock := newFakeClock(testBase.Add(time.Duration(i) * time.Minute))
+		actions := newFakeActions()
+		s, err := New(Options{Store: store, Actions: actions, Notify: actions.notify, Now: clock.Now, MinInterval: time.Minute})
+		if err != nil {
+			t.Fatalf("iter %d new: %v", i, err)
+		}
+		gate := make(chan struct{})
+		var wg sync.WaitGroup
+		for range 4 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-gate
+				err := s.Start(ctx)
+				if err != nil && !errors.Is(err, ErrClosed) {
+					t.Errorf("iter %d unexpected Start error: %v", i, err)
+				}
+			}()
+		}
+		for range 2 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-gate
+				if err := s.Close(); err != nil {
+					t.Errorf("iter %d Close error: %v", i, err)
+				}
+			}()
+		}
+		close(gate)
+		wg.Wait()
+		if err := s.Start(ctx); !errors.Is(err, ErrClosed) {
+			t.Fatalf("iter %d Start after Close = %v, want ErrClosed", i, err)
+		}
+	}
+}
+
+// Cancelling Start's context while applyMissed is in flight must cancel applyMissed, return ctx.Err()
+// without launching the loop, and leave the scheduler startable by a later live Start.
+func TestSchedulerStartCancelledMidApplyMissedThenLiveStart(t *testing.T) {
+	ctx := context.Background()
+	clock := newFakeClock(testBase)
+	store := openScheduleStore(t, filepath.Join(t.TempDir(), ".lumencortex"))
+	defer store.Close()
+
+	seed := newTestScheduler(t, store, newFakeActions(), clock, nil)
+	task, err := seed.Create(ctx, Spec{
+		Name:         "mid-cancel",
+		Kind:         KindShell,
+		Shell:        &ShellPayload{Command: "echo after-retry"},
+		Trigger:      Trigger{Kind: TriggerOnce, At: testBase.Add(time.Minute)},
+		MissedPolicy: MissedRunOnce,
+	})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if err := seed.Close(); err != nil {
+		t.Fatalf("close seed: %v", err)
+	}
+	clock.Advance(5 * time.Minute)
+
+	entered := make(chan struct{})
+	runCtxDone := make(chan struct{})
+	wrapped := &blockingDueStore{
+		Store: store,
+		onFirstDue: func(callCtx context.Context) {
+			close(entered)
+			<-callCtx.Done()
+			close(runCtxDone)
+		},
+	}
+	actions := newFakeActions()
+	s, err := New(Options{Store: wrapped, Actions: actions, Notify: actions.notify, Now: clock.Now, MinInterval: time.Minute})
+	if err != nil {
+		t.Fatalf("new scheduler: %v", err)
+	}
+	defer s.Close()
+
+	startCtx, cancel := context.WithCancel(ctx)
+	startErr := make(chan error, 1)
+	go func() {
+		startErr <- s.Start(startCtx)
+	}()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Start never entered applyMissed")
+	}
+	cancel()
+	select {
+	case <-runCtxDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("cancelling Start ctx did not cancel in-flight applyMissed")
+	}
+	if err := <-startErr; !errors.Is(err, context.Canceled) {
+		t.Fatalf("Start cancelled mid-applyMissed = %v, want context.Canceled", err)
+	}
+	row := mustTask(t, store, task.ID)
+	if row.FireCount != 0 || row.LastStatus != "" || !row.Enabled {
+		t.Fatalf("schedule mutated despite mid-applyMissed cancel: %+v", row)
+	}
+	// A later live Start must still succeed and fire the task once.
+	if err := s.Start(ctx); err != nil {
+		t.Fatalf("retry live Start = %v", err)
+	}
+	row = mustTask(t, store, task.ID)
+	if row.FireCount != 1 || row.LastStatus != session.ScheduleStatusFired {
+		t.Fatalf("schedule after live retry = %+v", row)
 	}
 }

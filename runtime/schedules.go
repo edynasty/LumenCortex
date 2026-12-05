@@ -85,30 +85,42 @@ type scheduleActions struct{ engine *Engine }
 
 // RunShell fires a shell task into the job queue.
 func (a scheduleActions) RunShell(ctx context.Context, t schedule.Task) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", schedule.NotAdmitted(err) // The Job admission path has not been entered.
+	}
 	jobs := a.engine.scheduledJobQueue()
 	if jobs == nil {
-		return "", errJobQueueUnavailable
+		return "", schedule.NotAdmitted(errJobQueueUnavailable)
 	}
 	if t.Shell == nil {
-		return "", errors.New("shell schedule has no command")
+		return "", schedule.NotAdmitted(errors.New("shell schedule has no command"))
 	}
-	return jobs.SubmitScheduled(ctx, t.ID, t.SessionID, t.Shell.Command,
+	ref, err := jobs.SubmitScheduled(ctx, t.ID, t.SessionID, t.Shell.Command,
 		time.Duration(t.Shell.TimeoutSeconds)*time.Second)
+	if errors.Is(err, session.ErrJobQueueFull) {
+		// InsertJob returns this from the transaction before inserting a job.
+		return "", schedule.NotAdmitted(err)
+	}
+	return ref, err
 }
 
 // RunAgent starts a run on the task's session with its prompt, its policy and the tool filters it
 // carries (a wake-up's are its scheduling run's). Without a supervisor the task stays due
 // (schedule.ErrNoRunner).
 func (a scheduleActions) RunAgent(ctx context.Context, t schedule.Task) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", schedule.NotAdmitted(err) // No Run preparation or admission has started.
+	}
 	runner := a.engine.agentRunnerRef()
 	if runner == nil {
 		return "", schedule.ErrNoRunner
 	}
 	if t.Agent == nil {
-		return "", errors.New("agent schedule has no prompt")
+		return "", schedule.NotAdmitted(errors.New("agent schedule has no prompt"))
 	}
-	if _, err := runner.Start(ctx, t.SessionID, AgentOptions{Input: t.Agent.Prompt, Policy: t.Agent.Policy,
-		ToolAllowlist: t.Agent.ToolAllowlist, ToolDenylist: t.Agent.ToolDenylist}); err != nil {
+	_, runID, err := runner.StartRun(ctx, t.SessionID, AgentOptions{Input: t.Agent.Prompt, Policy: t.Agent.Policy,
+		ToolAllowlist: t.Agent.ToolAllowlist, ToolDenylist: t.Agent.ToolDenylist})
+	if err != nil {
 		if errors.Is(err, ErrRunHeld) || errors.Is(err, ErrAgentLimitExceeded) {
 			// The session is running (the run that scheduled a wake-up, another Engine, another
 			// process), or this Engine already runs as many agents as it may: the start is refused
@@ -116,9 +128,12 @@ func (a scheduleActions) RunAgent(ctx context.Context, t schedule.Task) (string,
 			// and retries a one-shot.
 			return "", schedule.ErrBusy
 		}
+		if errors.Is(err, ErrRunSupervisorClosed) {
+			return "", schedule.ErrNoRunner
+		}
 		return "", err
 	}
-	return t.SessionID, nil
+	return runID, nil
 }
 
 // Active reports whether the previous firing is still running: the job of a shell task, or the run on
@@ -141,15 +156,18 @@ func (a scheduleActions) Active(ctx context.Context, t schedule.Task, ref string
 	return false, nil
 }
 
-// scheduleFired publishes and journals one firing's outcome. It is the scheduler's Notify callback and
-// runs on the scheduler goroutine, so it never blocks: the event bus drops for a slow subscriber.
+// scheduleFired publishes and journals one firing's outcome. The event bus drops for slow subscribers.
 func (e *Engine) scheduleFired(event string, t schedule.Task) {
 	if event == "fired" {
+		ref := t.LastRef
+		if t.LastStatus == session.ScheduleStatusOutcomeUnknown {
+			ref = "" // The stored ref, if any, is a previous action's overlap reference.
+		}
 		e.events.publish("schedule.fired", t.SessionID, map[string]any{
 			"scheduleId": t.ID,
 			"kind":       string(t.Kind),
 			"status":     t.LastStatus,
-			"ref":        t.LastRef,
+			"ref":        ref,
 		})
 	} else {
 		// An occurrence nobody ran fires nothing: the row advanced, and hosts refresh it.
@@ -284,6 +302,9 @@ func scheduleInfo(t schedule.Task) ScheduleInfo {
 		CreatedAt:    t.CreatedAt,
 		UpdatedAt:    t.UpdatedAt,
 	}
+	if t.LastStatus == session.ScheduleStatusOutcomeUnknown {
+		info.LastRef = "" // An overlap reference is not the identity of an unconfirmed admission.
+	}
 	switch t.Trigger.Kind {
 	case schedule.TriggerOnce:
 		info.Trigger.At = t.Trigger.At.UTC().Format(time.RFC3339)
@@ -297,6 +318,29 @@ func scheduleInfo(t schedule.Task) ScheduleInfo {
 		info.Prompt, info.Policy = t.Agent.Prompt, t.Agent.Policy
 	}
 	return info
+}
+
+// StartScheduler runs missed-occurrence reconciliation and starts the Engine's background scheduler
+// loop. Callers that opened the Engine with Options.DeferScheduler invoke this only after committing
+// workspace ownership so uncommitted candidate Engines never consume or advance stored schedules or
+// admit scheduled jobs. Repeated calls on an open Engine are idempotent no-ops; a cancelled context
+// before startup returns ctx.Err() without mutating schedules or starting the loop; a closing or
+// closed Engine returns schedule.ErrClosed. Once StartScheduler succeeds, the loop lives until Close
+// regardless of whether ctx is later cancelled.
+func (e *Engine) StartScheduler(ctx context.Context) error {
+	if e == nil || e.schedules == nil {
+		return schedule.ErrClosed
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	e.runsMu.Lock()
+	closing := e.closing
+	e.runsMu.Unlock()
+	if closing {
+		return schedule.ErrClosed
+	}
+	return e.schedules.Start(ctx)
 }
 
 // Schedules lists every scheduled task, oldest first.

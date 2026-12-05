@@ -92,31 +92,34 @@ func TestScheduleRowsRoundTrip(t *testing.T) {
 	// A firing counts the occurrence and records its ref; an update afterwards changes the editable
 	// columns only, so it cannot erase what the firing wrote.
 	later := next.Add(time.Hour)
-	if ok, err := store.ClaimSchedule(ctx, "schedule_interval", next, &later, next); err != nil || !ok {
+	claim, ok, err := store.ClaimSchedule(ctx, mustRow(t, store, "schedule_interval"), &later, next)
+	if err != nil || !ok {
 		t.Fatalf("claim: ok=%v err=%v", ok, err)
 	}
-	if err := store.RecordScheduleResult(ctx, "schedule_interval", ScheduleStatusFired, "job_1", ""); err != nil {
+	if ok, err := store.RecordScheduleResult(ctx, claim, ScheduleStatusFired, "job_1", ""); err != nil || !ok {
 		t.Fatalf("record: %v", err)
 	}
 	disabled := false
 	row := mustRow(t, store, "schedule_interval")
-	read := row.NextRunAt
+	previous := row
 	row.Name = "renamed"
 	row.Enabled = disabled
 	row.NextRunAt = nil
-	// An update is a compare-and-set on the next_run_at it read: a stale one writes nothing.
-	if ok, err := store.UpdateSchedule(ctx, row, &next); err != nil || ok {
+	// A stale next_run_at is still refused even when the revision is unchanged.
+	stale := previous
+	stale.NextRunAt = &next
+	if ok, err := store.UpdateSchedule(ctx, row, stale); err != nil || ok {
 		t.Fatalf("update with a stale next_run_at: ok=%v err=%v", ok, err)
 	}
 	if got := mustRow(t, store, "schedule_interval"); got.Name == "renamed" || got.NextRunAt == nil || !got.NextRunAt.Equal(later) {
 		t.Fatalf("a stale update wrote the row: %+v", got)
 	}
-	if ok, err := store.UpdateSchedule(ctx, row, read); err != nil || !ok {
+	if ok, err := store.UpdateSchedule(ctx, row, previous); err != nil || !ok {
 		t.Fatalf("update: ok=%v err=%v", ok, err)
 	}
 	missing := row
 	missing.ID = "schedule_missing"
-	if _, err := store.UpdateSchedule(ctx, missing, read); !errors.Is(err, ErrNotFound) {
+	if _, err := store.UpdateSchedule(ctx, missing, previous); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("update of a missing task: %v, want ErrNotFound", err)
 	}
 	got = mustRow(t, store, "schedule_interval")
@@ -236,6 +239,7 @@ func TestClaimScheduleIsCompareAndSet(t *testing.T) {
 		t.Fatal(err)
 	}
 	next := slot.Add(time.Minute)
+	snapshot := mustRow(t, first, "schedule_race")
 	const racers = 8
 	var (
 		wg      sync.WaitGroup
@@ -250,7 +254,7 @@ func TestClaimScheduleIsCompareAndSet(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			ok, err := store.ClaimSchedule(ctx, "schedule_race", slot, &next, slot)
+			_, ok, err := store.ClaimSchedule(ctx, snapshot, &next, slot)
 			if err != nil {
 				t.Errorf("claim: %v", err)
 				return
@@ -272,17 +276,16 @@ func TestClaimScheduleIsCompareAndSet(t *testing.T) {
 	}
 
 	// A stale claim (the slot the row no longer has) is refused, and a disabled task cannot be claimed.
-	if ok, err := second.ClaimSchedule(ctx, "schedule_race", slot, &next, slot); err != nil || ok {
+	if _, ok, err := second.ClaimSchedule(ctx, snapshot, &next, slot); err != nil || ok {
 		t.Fatalf("stale claim: ok=%v err=%v", ok, err)
 	}
-	row = mustRow(t, first, "schedule_race")
 	row.Enabled = false
 	row.NextRunAt = &next
-	if ok, err := first.UpdateSchedule(ctx, row, &next); err != nil || !ok {
+	if ok, err := first.UpdateSchedule(ctx, row, mustRow(t, first, "schedule_race")); err != nil || !ok {
 		t.Fatalf("update: ok=%v err=%v", ok, err)
 	}
 	later := next.Add(time.Minute)
-	if ok, err := second.ClaimSchedule(ctx, "schedule_race", next, &later, next); err != nil || ok {
+	if _, ok, err := second.ClaimSchedule(ctx, mustRow(t, second, "schedule_race"), &later, next); err != nil || ok {
 		t.Fatalf("claim of a disabled task: ok=%v err=%v", ok, err)
 	}
 }
@@ -296,11 +299,11 @@ func TestRevertScheduleClaimKeepsTaskDue(t *testing.T) {
 		t.Fatal(err)
 	}
 	next := slot.Add(time.Minute)
-	ok, err := store.ClaimSchedule(ctx, "schedule_revert", slot, &next, slot)
+	claim, ok, err := store.ClaimSchedule(ctx, mustRow(t, store, "schedule_revert"), &next, slot)
 	if err != nil || !ok {
 		t.Fatalf("claim: ok=%v err=%v", ok, err)
 	}
-	ok, err = store.RevertScheduleClaim(ctx, "schedule_revert", &next, &slot, nil)
+	ok, err = store.RevertScheduleClaim(ctx, claim, &slot)
 	if err != nil || !ok {
 		t.Fatalf("revert: ok=%v err=%v", ok, err)
 	}
@@ -317,14 +320,56 @@ func TestRevertScheduleClaimKeepsTaskDue(t *testing.T) {
 	}
 }
 
+func TestScheduleClaimSettlementDoesNotReplaceSuccessor(t *testing.T) {
+	ctx := context.Background()
+	store, _ := newScheduleFixture(t)
+	slot := time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
+	row := intervalTask("schedule_settle", "settlement", time.Minute, slot)
+	row.LastRef = "job_previous"
+	if err := store.CreateSchedule(ctx, row); err != nil {
+		t.Fatal(err)
+	}
+	next := slot.Add(time.Minute)
+	first, ok, err := store.ClaimSchedule(ctx, mustRow(t, store, row.ID), &next, slot)
+	if err != nil || !ok {
+		t.Fatalf("first claim: ok=%v err=%v", ok, err)
+	}
+	if ok, err := store.RecordScheduleObserved(ctx, row.ID, row.LastRef, "completed"); err != nil || ok {
+		t.Fatalf("prior Job observation settled a different occurrence: ok=%v err=%v", ok, err)
+	}
+	later := next.Add(time.Minute)
+	second, ok, err := store.ClaimSchedule(ctx, mustRow(t, store, row.ID), &later, next)
+	if err != nil || !ok {
+		t.Fatalf("successor claim: ok=%v err=%v", ok, err)
+	}
+	if ok, err := store.RevertScheduleClaim(ctx, first, &slot); err != nil || ok {
+		t.Fatalf("stale restore: ok=%v err=%v", ok, err)
+	}
+	if ok, err := store.RecordScheduleResult(ctx, first, ScheduleStatusFired, "job_stale", ""); err != nil || ok {
+		t.Fatalf("stale settlement: ok=%v err=%v", ok, err)
+	}
+	if ok, err := store.RecordScheduleResult(ctx, second, ScheduleStatusFired, "job_current", ""); err != nil || !ok {
+		t.Fatalf("current settlement: ok=%v err=%v", ok, err)
+	}
+	got := mustRow(t, store, row.ID)
+	if got.FireCount != 2 || got.LastRef != "job_current" || got.LastStatus != ScheduleStatusFired || got.NextRunAt == nil || !got.NextRunAt.Equal(later) {
+		t.Fatalf("wrong successor state: %+v", got)
+	}
+}
+
 func TestScheduleRecordsResults(t *testing.T) {
 	ctx := context.Background()
 	store, _ := newScheduleFixture(t)
 	slot := time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
+	next := slot.Add(time.Minute)
 	if err := store.CreateSchedule(ctx, intervalTask("schedule_result", "result", time.Minute, slot)); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.RecordScheduleResult(ctx, "schedule_result", ScheduleStatusFired, "job_7", ""); err != nil {
+	claim, ok, err := store.ClaimSchedule(ctx, mustRow(t, store, "schedule_result"), &next, slot)
+	if err != nil || !ok {
+		t.Fatalf("claim: ok=%v err=%v", ok, err)
+	}
+	if ok, err := store.RecordScheduleResult(ctx, claim, ScheduleStatusFired, "job_7", ""); err != nil || !ok {
 		t.Fatalf("record: %v", err)
 	}
 	row := mustRow(t, store, "schedule_result")
@@ -347,20 +392,24 @@ func TestScheduleRecordsResults(t *testing.T) {
 	}
 
 	// A missed occurrence advances the slot without counting a firing; a one-shot is disabled.
-	if ok, err := store.MarkScheduleMissed(ctx, "schedule_result", slot, nil, true); err != nil || !ok {
+	beforeMiss := row
+	if ok, err := store.MarkScheduleMissed(ctx, row, nil, true); err != nil || !ok {
 		t.Fatalf("mark missed: ok=%v err=%v", ok, err)
 	}
 	row = mustRow(t, store, "schedule_result")
-	if row.LastStatus != ScheduleStatusMissed || row.Enabled || row.NextRunAt != nil || row.FireCount != 0 {
+	if row.LastStatus != ScheduleStatusMissed || row.Enabled || row.NextRunAt != nil || row.FireCount != 1 {
 		t.Fatalf("row after missed = %+v", row)
 	}
-	if ok, err := store.MarkScheduleMissed(ctx, "schedule_result", slot, nil, true); err != nil || ok {
+	if ok, err := store.MarkScheduleMissed(ctx, beforeMiss, nil, true); err != nil || ok {
 		t.Fatalf("second mark missed: ok=%v err=%v (the slot is gone)", ok, err)
 	}
 
-	// Recording on a vanished row is ErrNotFound, not a silent success.
-	if err := store.RecordScheduleResult(ctx, "schedule_gone", ScheduleStatusFired, "", ""); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("record on a missing row: %v", err)
+	// A result for a deleted task cannot be published as current.
+	if err := store.DeleteSchedule(ctx, row.ID); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := store.RecordScheduleResult(ctx, claim, ScheduleStatusFired, "job_7", ""); err != nil || ok {
+		t.Fatalf("record on a deleted row: ok=%v err=%v", ok, err)
 	}
 }
 
