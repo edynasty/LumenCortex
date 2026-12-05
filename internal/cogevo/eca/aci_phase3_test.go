@@ -866,15 +866,16 @@ func TestACIPhase3_02_FullGroundedExperienceLearningLoop(t *testing.T) {
 		}
 	}
 
-	// Sol R5 P1-3 + Sol R6 P1-2 regression: after the final edit to fees.py, a transient failed run
-	// of test_reconcile.py followed by a PASSING rerun of test_reconcile.py (with NO intervening
-	// edit) and a final semantic gate failure ONLY on unrelated other_broken.py — EVEN WHEN
-	// other_broken.py emits the SAME ReconciliationDriftError exception class — MUST stay UNKNOWN
-	// (no counterexample and no L2 conflict; passing exact-command rerun supersedes earlier fail)!
+	// Sol R5 P1-3 + Sol R6 P1-2 + Sol R7 P1-2 regression: after the final edit to fees.py, a
+	// transient failed run of test_reconcile.py followed by a PASSING rerun of test_reconcile.py
+	// (with NO intervening edit) and a final semantic gate failure ONLY on unrelated other_broken.py
+	// — EVEN WHEN other_broken.py emits the SAME ReconciliationDriftError exception class AND prints
+	// a diagnostic mentioning "python3 test_reconcile.py" — MUST stay UNKNOWN (no counterexample and
+	// no L2 conflict; passing exact-command rerun supersedes earlier fail)!
 	{
 		flakeFiles := buggyFiles()
 		flakeFiles["other_broken.py"] = "class ReconciliationDriftError(Exception): pass\n" +
-			"raise ReconciliationDriftError('unrelated_other_module_drift')\n"
+			"raise ReconciliationDriftError('unrelated_other_module_drift; please rerun python3 test_reconcile.py')\n"
 		flakeFiles[".transient_fail_once"] = "1\n"
 		flakeFiles["test_reconcile.py"] = "import os\n" +
 			"from fees import split_fee_cents\n" +
@@ -1793,7 +1794,7 @@ func TestACIPhase3_03_NEVIColdStartAndControlledExplorationCalibration(t *testin
 			t.Fatalf("Sol R6 P1-1 regression: attached worktree runtime in sessions.metadata_json must fail EvaluateControlledExplorationOpportunity with ErrCalibrationSplitContamination, got %v", err)
 		}
 
-		// Restore original metadata_json so the subsequent Sol R5 P1-1 workspace_binding test is isolated.
+		// Restore original metadata_json so subsequent regressions are isolated.
 		rawRestoreDB, err := sql.Open("sqlite3", trustedTargetLaunch.DBPath)
 		if err != nil {
 			t.Fatalf("reopen targetDB to restore metadata_json: %v", err)
@@ -1803,6 +1804,92 @@ func TestACIPhase3_03_NEVIColdStartAndControlledExplorationCalibration(t *testin
 			t.Fatalf("restore sessions.metadata_json: %v", err)
 		}
 		rawRestoreDB.Close()
+	}
+
+	// Sol R7 P1-1 regression: reopen Core on the same state directory AFTER registration, attach
+	// the registered session to a Git worktree, run an additional turn inside that worktree, and
+	// then call RemoveSessionWorktree (which clears sessions.metadata_json["runtime"] while leaving
+	// the appended transcript intact). Sealed evidence cutoff (EvidenceDigestSHA256 + CommittedMaxSeq)
+	// AND worktree journal defense-in-depth MUST fail RegisterEpisode, EvaluateControlledExplorationOpportunity,
+	// AND empirical FitNEVICalibration with ErrCalibrationSplitContamination!
+	{
+		attackProv := &p3ScriptedProvider{
+			model: "scripted",
+			responses: []protocol.ProviderResponse{
+				{Message: protocol.Message{Content: "Post-launch worktree turn appended."}},
+			},
+		}
+		attackEng, err := runtime.Open(runtime.Options{
+			Workspace: wsTarget,
+			RepoDir:   stateTarget,
+			ProviderFactory: func(config.ResolvedModel) (protocol.Provider, error) {
+				return attackProv, nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("Sol R7 P1-1 setup runtime.Open: %v", err)
+		}
+		if _, err := attackEng.AttachWorktree(ctx, trustedTargetLaunch.SessionID, "HEAD"); err != nil {
+			attackEng.Close()
+			t.Fatalf("Sol R7 P1-1 setup AttachWorktree: %v", err)
+		}
+		if _, err := attackEng.RunAgent(ctx, trustedTargetLaunch.SessionID, runtime.AgentOptions{
+			Policy:   "full",
+			ModelRef: "offline/scripted",
+			MaxSteps: 2,
+		}); err != nil {
+			attackEng.Close()
+			t.Fatalf("Sol R7 P1-1 setup RunAgent in worktree: %v", err)
+		}
+		if _, err := attackEng.RemoveSessionWorktree(ctx, trustedTargetLaunch.SessionID, runtime.WorktreeCleanup{}); err != nil {
+			attackEng.Close()
+			t.Fatalf("Sol R7 P1-1 setup RemoveSessionWorktree: %v", err)
+		}
+		if err := attackEng.Close(); err != nil {
+			t.Fatalf("Sol R7 P1-1 setup attackEng.Close: %v", err)
+		}
+		postAttackRecs, err := eca.LoadPublicSessionRecordsFromSQLite(trustedTargetLaunch.DBPath, false)
+		if err != nil {
+			t.Fatalf("Sol R7 P1-1 reload post-attack DB: %v", err)
+		}
+		var postAttackRec *eca.PublicSessionRecord
+		for _, r := range postAttackRecs {
+			if r.Session != nil && r.Session.ID == trustedTargetLaunch.SessionID {
+				postAttackRec = r
+				break
+			}
+		}
+		if postAttackRec == nil {
+			t.Fatalf("Sol R7 P1-1 missing session %s after post-launch worktree cycle", trustedTargetLaunch.SessionID)
+		}
+		if _, err := expLedger.RegisterEpisode(trustedTargetLaunch, "applicable_precedent"); !errors.Is(err, eca.ErrCalibrationSplitContamination) {
+			t.Fatalf("Sol R7 P1-1 regression: post-launch AttachWorktree+Run+Remove must fail RegisterEpisode with ErrCalibrationSplitContamination, got %v", err)
+		}
+		if _, err := eca.EvaluateControlledExplorationOpportunity(ctx, expLedger, basePipeCfg, postAttackRec, 3); !errors.Is(err, eca.ErrCalibrationSplitContamination) {
+			t.Fatalf("Sol R7 P1-1 regression: post-launch AttachWorktree+Run+Remove must fail EvaluateControlledExplorationOpportunity with ErrCalibrationSplitContamination, got %v", err)
+		}
+		empReg, ok := expLedger.Lookup(trustedTargetLaunch.SessionID)
+		if !ok {
+			t.Fatalf("Sol R7 P1-1 missing registration for %s", trustedTargetLaunch.SessionID)
+		}
+		bpTrue := true
+		empFitCfg := eca.DefaultNEVICalibrationFitConfig(devCfg.RandomizationSeed)
+		if _, err := eca.FitNEVICalibration([]eca.NEVIExplorationOutcomeRecord{{
+			SplitID:                 eca.CalibrationSplitDev,
+			TaskID:                  empReg.TaskID,
+			SessionID:               empReg.SessionID,
+			StepIndex:               3,
+			StratumKey:              empReg.StratumKey,
+			PreTreatmentStateDigest: "ev_attack",
+			AssignedArm:             empReg.AssignedArm,
+			Propensity:              empReg.Propensity,
+			BaselinePassed:          &bpTrue,
+			VerifierPassed:          true,
+			TotalTokens:             1000,
+			EffectiveTimeMS:         500,
+		}}, empFitCfg, expLedger, launchAt); !errors.Is(err, eca.ErrCalibrationSplitContamination) {
+			t.Fatalf("Sol R7 P1-1 regression: post-launch AttachWorktree+Run+Remove must fail empirical FitNEVICalibration with ErrCalibrationSplitContamination, got %v", err)
+		}
 	}
 
 	// Sol R5 P1-1 regression: if Core's authoritative `metadata(key='workspace_binding')` in SQLite

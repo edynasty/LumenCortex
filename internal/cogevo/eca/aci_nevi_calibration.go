@@ -218,40 +218,44 @@ type DevEpisodeLaunchOptions struct {
 // task identity, canonical workspace path, and ground-truth initial workspace file digest
 // (Sol R3 P1-3, Sol R4 P1-3).
 type TrustedTaskLaunchRecord struct {
-	ManifestSHA256      string             `json:"manifestSha256"`
-	SplitID             CalibrationSplitID `json:"splitId"`
-	TaskID              string             `json:"taskId"`
-	SessionID           string             `json:"sessionId"`
-	WorkspaceDir        string             `json:"workspaceDir"`
-	DBPath              string             `json:"dbPath"`
-	SessionCreatedAtUTC string             `json:"sessionCreatedAtUtc"`
-	SessionGoal         string             `json:"sessionGoal"`
-	InitialFilesSHA256  string             `json:"initialFilesSha256"`
-	LaunchNonce         string             `json:"launchNonce"`
-	Attestation         string             `json:"attestation"`
-	Empirical           bool               `json:"empirical"`
-	LaunchedAtUTC       string             `json:"launchedAtUtc"`
-	launchSeal          [32]byte
+	ManifestSHA256       string             `json:"manifestSha256"`
+	SplitID              CalibrationSplitID `json:"splitId"`
+	TaskID               string             `json:"taskId"`
+	SessionID            string             `json:"sessionId"`
+	WorkspaceDir         string             `json:"workspaceDir"`
+	DBPath               string             `json:"dbPath"`
+	SessionCreatedAtUTC  string             `json:"sessionCreatedAtUtc"`
+	SessionGoal          string             `json:"sessionGoal"`
+	InitialFilesSHA256   string             `json:"initialFilesSha256"`
+	EvidenceDigestSHA256 string             `json:"evidenceDigestSha256"`
+	CommittedMaxSeq      int64              `json:"committedMaxSeq"`
+	LaunchNonce          string             `json:"launchNonce"`
+	Attestation          string             `json:"attestation"`
+	Empirical            bool               `json:"empirical"`
+	LaunchedAtUTC        string             `json:"launchedAtUtc"`
+	launchSeal           [32]byte
 }
 
 // ExplorationEpisodeRegistration is one immutable, pre-registered episode binding shared by
-// exploration execution and calibration fitting (Sol R2 P1-3, Sol R3 P1-3, Sol R4 P1-3).
+// exploration execution and calibration fitting (Sol R2 P1-3, Sol R3 P1-3, Sol R4 P1-3, Sol R7 P1-1).
 type ExplorationEpisodeRegistration struct {
-	ManifestSHA256      string             `json:"manifestSha256"`
-	SplitID             CalibrationSplitID `json:"splitId"`
-	TaskID              string             `json:"taskId"`
-	SessionID           string             `json:"sessionId"`
-	WorkspaceDir        string             `json:"workspaceDir,omitempty"`
-	DBPath              string             `json:"dbPath,omitempty"`
-	SessionCreatedAtUTC string             `json:"sessionCreatedAtUtc,omitempty"`
-	SessionGoal         string             `json:"sessionGoal,omitempty"`
-	InitialFilesSHA256  string             `json:"initialFilesSha256"`
-	LaunchNonce         string             `json:"launchNonce,omitempty"`
-	Attestation         string             `json:"attestation,omitempty"`
-	Empirical           bool               `json:"empirical"`
-	StratumKey          string             `json:"stratumKey"`
-	AssignedArm         ExplorationArm     `json:"assignedArm"`
-	Propensity          float64            `json:"propensity"`
+	ManifestSHA256       string             `json:"manifestSha256"`
+	SplitID              CalibrationSplitID `json:"splitId"`
+	TaskID               string             `json:"taskId"`
+	SessionID            string             `json:"sessionId"`
+	WorkspaceDir         string             `json:"workspaceDir,omitempty"`
+	DBPath               string             `json:"dbPath,omitempty"`
+	SessionCreatedAtUTC  string             `json:"sessionCreatedAtUtc,omitempty"`
+	SessionGoal          string             `json:"sessionGoal,omitempty"`
+	InitialFilesSHA256   string             `json:"initialFilesSha256"`
+	EvidenceDigestSHA256 string             `json:"evidenceDigestSha256,omitempty"`
+	CommittedMaxSeq      int64              `json:"committedMaxSeq,omitempty"`
+	LaunchNonce          string             `json:"launchNonce,omitempty"`
+	Attestation          string             `json:"attestation,omitempty"`
+	Empirical            bool               `json:"empirical"`
+	StratumKey           string             `json:"stratumKey"`
+	AssignedArm          ExplorationArm     `json:"assignedArm"`
+	Propensity           float64            `json:"propensity"`
 }
 
 // ExplorationEpisodeLedger binds exploration and calibration fitting to ONE independently pinned
@@ -362,7 +366,7 @@ func (l *ExplorationEpisodeLedger) computeWorkspaceAttestation(taskID, canonical
 func (l *ExplorationEpisodeLedger) computeLaunchSeal(rec TrustedTaskLaunchRecord) [32]byte {
 	h := sha256.New()
 	h.Write(l.launchKey[:])
-	fmt.Fprintf(h, "|seal-v3|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%t|%s",
+	fmt.Fprintf(h, "|seal-v4|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%d|%s|%s|%t|%s",
 		rec.ManifestSHA256,
 		rec.SplitID,
 		rec.TaskID,
@@ -372,6 +376,8 @@ func (l *ExplorationEpisodeLedger) computeLaunchSeal(rec TrustedTaskLaunchRecord
 		rec.SessionCreatedAtUTC,
 		rec.SessionGoal,
 		rec.InitialFilesSHA256,
+		rec.EvidenceDigestSHA256,
+		rec.CommittedMaxSeq,
 		rec.LaunchNonce,
 		rec.Attestation,
 		rec.Empirical,
@@ -542,6 +548,14 @@ func (l *ExplorationEpisodeLedger) verifySessionRowAttestationInSQLite(ctx conte
 	if err := l.verifySessionMetadataJSON(json.RawMessage(meta.String), taskID, workspaceDir, initFilesSHA256, launchNonce, attestation); err != nil {
 		return "", "", err
 	}
+	// 3. Defense-in-depth: reject any session that ever had a Core worktree attached/removed in
+	// its journal (e.g. reopen -> AttachWorktree -> RunAgent -> RemoveSessionWorktree; Sol R7 P1-1).
+	if sqliteTableExists(db, "journal") {
+		var wtEvents int
+		if qErr := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM journal WHERE event IN ('worktree.created', 'worktree.removed') AND json_extract(payload_json, '$.sessionId') = ?`, sessionID).Scan(&wtEvents); qErr == nil && wtEvents > 0 {
+			return "", "", fmt.Errorf("%w: session %q has %d worktree lifecycle journal events (non-local execution forbidden)", ErrCalibrationSplitContamination, sessionID, wtEvents)
+		}
+	}
 	createdAt := strings.TrimSpace(rawCreated)
 	if parsed, parseErr := time.Parse(time.RFC3339Nano, createdAt); parseErr == nil {
 		createdAt = parsed.UTC().Format(time.RFC3339Nano)
@@ -550,15 +564,16 @@ func (l *ExplorationEpisodeLedger) verifySessionRowAttestationInSQLite(ctx conte
 }
 
 // LaunchAndRegisterDevEpisode is the SOLE empirical task-launch and episode-registration boundary
-// (Sol R4 P1-3, Sol R5 P1-1). It:
+// (Sol R4 P1-3, Sol R5 P1-1, Sol R6 P1-1, Sol R7 P1-1). It:
 //  1. Verifies TaskID belongs to the pinned dev_calibration split;
 //  2. Walks and hashes WorkspaceDir on disk byte-for-byte against task.InitialFileSHA256;
-//  3. Mints a private per-launch 128-bit nonce and keyed MAC (never exposed to an untrusted creator);
+//  3. Mints a private per-launch 128-bit nonce and keyed MAC (never exposed to callers);
 //  4. Opens Core runtime.Engine ITSELF on that measured WorkspaceDir + StateDir and calls
 //     engine.NewSession with the private attestation metadata;
-//  5. Optionally runs opts.RunSession on that exact workspace-bound engine and sessionID, closes
-//     the engine, and reads back Core's `metadata(key='workspace_binding')` + `sessions.metadata_json`
-//     from SQLite to verify both workspace binding and launch attestation;
+//  5. Enforces SessionRuntime == RuntimeLocal(canonicalWS), optionally approves project checks and
+//     runs opts.AgentOptions via engine.RunAgent, closes the engine, verifies Core's
+//     `metadata(key='workspace_binding')` + `sessions.metadata_json` (rejecting worktree overrides),
+//     and seals the exact committed evidence digest + max seq cutoff from SQLite;
 //  6. Immutably registers the episode in the ledger and returns the sealed TrustedTaskLaunchRecord.
 func (l *ExplorationEpisodeLedger) LaunchAndRegisterDevEpisode(
 	ctx context.Context,
@@ -687,43 +702,58 @@ func (l *ExplorationEpisodeLedger) LaunchAndRegisterDevEpisode(
 	if err != nil {
 		return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, err
 	}
+	// Reload and cryptographically seal the exact committed session evidence produced by this
+	// launcher-owned run so any subsequent reopen/worktree-attach/run/remove cycle on the same DB
+	// immediately breaks the sealed evidence cutoff (Sol R7 P1-1).
+	authRec, err := loadAuthoritativePublicSessionRecord(dbPath, sid)
+	if err != nil {
+		return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, err
+	}
+	evDigest, committedMaxSeq, err := computeAuthoritativeSessionEvidenceDigest(authRec)
+	if err != nil {
+		return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, err
+	}
 	ts := opts.LaunchedAt.UTC()
 	if ts.IsZero() {
 		ts = time.Now().UTC()
 	}
 	launch := TrustedTaskLaunchRecord{
-		ManifestSHA256:      l.manifestSHA256,
-		SplitID:             CalibrationSplitDev,
-		TaskID:              tid,
-		SessionID:           sid,
-		WorkspaceDir:        canonicalWS,
-		DBPath:              dbPath,
-		SessionCreatedAtUTC: sessCreatedAtUTC,
-		SessionGoal:         sessGoal,
-		InitialFilesSHA256:  gotInitSHA,
-		LaunchNonce:         launchNonce,
-		Attestation:         attMAC,
-		Empirical:           true,
-		LaunchedAtUTC:       ts.Format(time.RFC3339Nano),
+		ManifestSHA256:       l.manifestSHA256,
+		SplitID:              CalibrationSplitDev,
+		TaskID:               tid,
+		SessionID:            sid,
+		WorkspaceDir:         canonicalWS,
+		DBPath:               dbPath,
+		SessionCreatedAtUTC:  sessCreatedAtUTC,
+		SessionGoal:          sessGoal,
+		InitialFilesSHA256:   gotInitSHA,
+		EvidenceDigestSHA256: evDigest,
+		CommittedMaxSeq:      committedMaxSeq,
+		LaunchNonce:          launchNonce,
+		Attestation:          attMAC,
+		Empirical:            true,
+		LaunchedAtUTC:        ts.Format(time.RFC3339Nano),
 	}
 	launch.launchSeal = l.computeLaunchSeal(launch)
 	arm, prop := assignPreRegisteredExplorationArm(l.config, tid, sid)
 	reg := ExplorationEpisodeRegistration{
-		ManifestSHA256:      l.manifestSHA256,
-		SplitID:             CalibrationSplitDev,
-		TaskID:              tid,
-		SessionID:           sid,
-		WorkspaceDir:        canonicalWS,
-		DBPath:              dbPath,
-		SessionCreatedAtUTC: sessCreatedAtUTC,
-		SessionGoal:         sessGoal,
-		InitialFilesSHA256:  gotInitSHA,
-		LaunchNonce:         launchNonce,
-		Attestation:         attMAC,
-		Empirical:           true,
-		StratumKey:          sk,
-		AssignedArm:         arm,
-		Propensity:          prop,
+		ManifestSHA256:       l.manifestSHA256,
+		SplitID:              CalibrationSplitDev,
+		TaskID:               tid,
+		SessionID:            sid,
+		WorkspaceDir:         canonicalWS,
+		DBPath:               dbPath,
+		SessionCreatedAtUTC:  sessCreatedAtUTC,
+		SessionGoal:          sessGoal,
+		InitialFilesSHA256:   gotInitSHA,
+		EvidenceDigestSHA256: evDigest,
+		CommittedMaxSeq:      committedMaxSeq,
+		LaunchNonce:          launchNonce,
+		Attestation:          attMAC,
+		Empirical:            true,
+		StratumKey:           sk,
+		AssignedArm:          arm,
+		Propensity:           prop,
 	}
 	l.bySession[sid] = reg
 	return launch, reg, nil
@@ -788,20 +818,25 @@ func (l *ExplorationEpisodeLedger) verifyTrustedLaunch(ctx context.Context, laun
 	}
 	if strings.TrimSpace(launch.SessionID) == "" || strings.TrimSpace(launch.LaunchedAtUTC) == "" ||
 		strings.TrimSpace(launch.WorkspaceDir) == "" || strings.TrimSpace(launch.DBPath) == "" ||
+		strings.TrimSpace(launch.EvidenceDigestSHA256) == "" ||
 		strings.TrimSpace(launch.LaunchNonce) == "" || strings.TrimSpace(launch.Attestation) == "" {
-		return fmt.Errorf("%w: launch record missing required session/workspace/attestation fields", ErrCalibrationRecordInvalid)
+		return fmt.Errorf("%w: launch record missing required session/workspace/evidence/attestation fields", ErrCalibrationRecordInvalid)
 	}
 	expectedSeal := l.computeLaunchSeal(launch)
 	if subtle.ConstantTimeCompare(launch.launchSeal[:], expectedSeal[:]) != 1 {
 		return fmt.Errorf("%w: launch record cryptographic seal invalid or forged", ErrCalibrationSplitContamination)
 	}
-	_, _, err := l.verifySessionRowAttestationInSQLite(ctx, launch.DBPath, launch.SessionID, launch.TaskID, launch.WorkspaceDir, launch.InitialFilesSHA256, launch.LaunchNonce, launch.Attestation)
+	if _, _, err := l.verifySessionRowAttestationInSQLite(ctx, launch.DBPath, launch.SessionID, launch.TaskID, launch.WorkspaceDir, launch.InitialFilesSHA256, launch.LaunchNonce, launch.Attestation); err != nil {
+		return err
+	}
+	_, err := verifyAuthoritativeSessionEvidenceCutoff(launch.DBPath, launch.SessionID, launch.EvidenceDigestSHA256, launch.CommittedMaxSeq)
 	return err
 }
 
 // RegisterEpisode verifies a sealed TrustedTaskLaunchRecord produced by LaunchAndRegisterDevEpisode
-// (and its backing SQLite session attestation) and rejects any attempt to forge a record or rebind
-// an already-registered empirical session to a different stratum/task (Sol R2 P1-3, Sol R3 P1-3, Sol R4 P1-3).
+// (and its backing SQLite session attestation + committed evidence cutoff) and rejects any attempt
+// to forge a record or rebind an already-registered empirical session to a different stratum/task
+// (Sol R2 P1-3, Sol R3 P1-3, Sol R4 P1-3, Sol R7 P1-1).
 func (l *ExplorationEpisodeLedger) RegisterEpisode(launch TrustedTaskLaunchRecord, stratumKey string) (ExplorationEpisodeRegistration, error) {
 	if err := l.verifyTrustedLaunch(context.Background(), launch); err != nil {
 		return ExplorationEpisodeRegistration{}, err
@@ -813,7 +848,9 @@ func (l *ExplorationEpisodeLedger) RegisterEpisode(launch TrustedTaskLaunchRecor
 		return ExplorationEpisodeRegistration{}, fmt.Errorf("%w: stratumKey is required", ErrCalibrationRecordInvalid)
 	}
 	if existing, ok := l.bySession[sid]; ok {
-		if existing.TaskID != tid || existing.StratumKey != sk || existing.InitialFilesSHA256 != launch.InitialFilesSHA256 || existing.LaunchNonce != launch.LaunchNonce {
+		if existing.TaskID != tid || existing.StratumKey != sk || existing.InitialFilesSHA256 != launch.InitialFilesSHA256 ||
+			existing.LaunchNonce != launch.LaunchNonce || existing.EvidenceDigestSHA256 != launch.EvidenceDigestSHA256 ||
+			existing.CommittedMaxSeq != launch.CommittedMaxSeq {
 			return ExplorationEpisodeRegistration{}, fmt.Errorf("%w: session %q already immutably registered to (%s, %s); cannot rebind to (%s, %s)",
 				ErrCalibrationSplitContamination, sid, existing.TaskID, existing.StratumKey, tid, sk)
 		}
@@ -821,21 +858,23 @@ func (l *ExplorationEpisodeLedger) RegisterEpisode(launch TrustedTaskLaunchRecor
 	}
 	arm, prop := assignPreRegisteredExplorationArm(l.config, tid, sid)
 	reg := ExplorationEpisodeRegistration{
-		ManifestSHA256:      l.manifestSHA256,
-		SplitID:             CalibrationSplitDev,
-		TaskID:              tid,
-		SessionID:           sid,
-		WorkspaceDir:        launch.WorkspaceDir,
-		DBPath:              launch.DBPath,
-		SessionCreatedAtUTC: launch.SessionCreatedAtUTC,
-		SessionGoal:         launch.SessionGoal,
-		InitialFilesSHA256:  launch.InitialFilesSHA256,
-		LaunchNonce:         launch.LaunchNonce,
-		Attestation:         launch.Attestation,
-		Empirical:           true,
-		StratumKey:          sk,
-		AssignedArm:         arm,
-		Propensity:          prop,
+		ManifestSHA256:       l.manifestSHA256,
+		SplitID:              CalibrationSplitDev,
+		TaskID:               tid,
+		SessionID:            sid,
+		WorkspaceDir:         launch.WorkspaceDir,
+		DBPath:               launch.DBPath,
+		SessionCreatedAtUTC:  launch.SessionCreatedAtUTC,
+		SessionGoal:          launch.SessionGoal,
+		InitialFilesSHA256:   launch.InitialFilesSHA256,
+		EvidenceDigestSHA256: launch.EvidenceDigestSHA256,
+		CommittedMaxSeq:      launch.CommittedMaxSeq,
+		LaunchNonce:          launch.LaunchNonce,
+		Attestation:          launch.Attestation,
+		Empirical:            true,
+		StratumKey:           sk,
+		AssignedArm:          arm,
+		Propensity:           prop,
 	}
 	l.bySession[sid] = reg
 	return reg, nil
@@ -904,22 +943,9 @@ func EvaluateControlledExplorationOpportunity(
 	if _, _, err := ledger.verifySessionRowAttestationInSQLite(ctx, reg.DBPath, reg.SessionID, reg.TaskID, reg.WorkspaceDir, reg.InitialFilesSHA256, reg.LaunchNonce, reg.Attestation); err != nil {
 		return ControlledExplorationDecision{}, err
 	}
-	loadedRecs, err := LoadPublicSessionRecordsFromSQLite(reg.DBPath, false)
+	authRec, err := verifyAuthoritativeSessionEvidenceCutoff(reg.DBPath, reg.SessionID, reg.EvidenceDigestSHA256, reg.CommittedMaxSeq)
 	if err != nil {
-		return ControlledExplorationDecision{}, fmt.Errorf("%w: reload authoritative session db %q: %v", ErrCalibrationSplitContamination, reg.DBPath, err)
-	}
-	var authRec *PublicSessionRecord
-	for _, r := range loadedRecs {
-		if r != nil && r.Session != nil && r.Session.ID == reg.SessionID {
-			authRec = r
-			break
-		}
-	}
-	if authRec == nil {
-		return ControlledExplorationDecision{}, fmt.Errorf("%w: registered session %q missing from authoritative db %q", ErrCalibrationSplitContamination, reg.SessionID, reg.DBPath)
-	}
-	if authRec.SessionFenced {
-		return ControlledExplorationDecision{}, fmt.Errorf("%w: registered session %q is fenced/withdrawn", ErrPublicSessionFenced, reg.SessionID)
+		return ControlledExplorationDecision{}, err
 	}
 	if err := verifyCallerRecordMatchesAuthoritative(targetRec, authRec); err != nil {
 		return ControlledExplorationDecision{}, err
@@ -1045,6 +1071,110 @@ func EvaluateControlledExplorationOpportunity(
 		}
 	}
 	return out, nil
+}
+
+// loadAuthoritativePublicSessionRecord reloads a single session's authoritative public execution
+// record directly from SQLite and fails closed if missing or fenced.
+func loadAuthoritativePublicSessionRecord(dbPath, sessionID string) (*PublicSessionRecord, error) {
+	loadedRecs, err := LoadPublicSessionRecordsFromSQLite(dbPath, false)
+	if err != nil {
+		return nil, fmt.Errorf("%w: reload authoritative session db %q: %v", ErrCalibrationSplitContamination, dbPath, err)
+	}
+	for _, r := range loadedRecs {
+		if r != nil && r.Session != nil && r.Session.ID == sessionID {
+			if r.SessionFenced {
+				return nil, fmt.Errorf("%w: registered session %q is fenced/withdrawn", ErrPublicSessionFenced, sessionID)
+			}
+			return r, nil
+		}
+	}
+	return nil, fmt.Errorf("%w: registered session %q missing from authoritative db %q", ErrCalibrationSplitContamination, sessionID, dbPath)
+}
+
+// computeAuthoritativeSessionEvidenceDigest computes a canonical SHA-256 digest and committed max
+// sequence over the session's complete public evidence (messages, tool calls, committed task states,
+// step bindings, privacy/provenance flags, and derived ACI steps) so post-launch worktree runs or
+// appended turns cannot bypass launch attestation (Sol R7 P1-1).
+func computeAuthoritativeSessionEvidenceDigest(rec *PublicSessionRecord) (digest string, maxSeq int64, err error) {
+	if rec == nil || rec.Session == nil {
+		return "", 0, fmt.Errorf("%w: nil session record", ErrCalibrationSplitContamination)
+	}
+	steps, err := ConvertPublicSessionToACISteps(rec, PublicEvidenceOptions{})
+	if err != nil {
+		return "", 0, fmt.Errorf("%w: convert authoritative steps: %v", ErrCalibrationSplitContamination, err)
+	}
+	maxSeq = int64(len(rec.Session.Msgs))
+	for _, ts := range rec.TaskStates {
+		if ts.CommittedAtSeq > maxSeq {
+			maxSeq = ts.CommittedAtSeq
+		}
+	}
+	for seqKey := range rec.AssistantSeqTaskStateBounds {
+		if seqKey > maxSeq {
+			maxSeq = seqKey
+		}
+	}
+	for _, st := range steps {
+		if st.EvidenceAudit != nil && st.EvidenceAudit.MaxCommittedSeq > maxSeq {
+			maxSeq = st.EvidenceAudit.MaxCommittedSeq
+		}
+	}
+	payload := struct {
+		SessionID                   string                               `json:"sessionId"`
+		SessionFenced               bool                                 `json:"sessionFenced"`
+		HasTaskStates               bool                                 `json:"hasTaskStates"`
+		HasJournal                  bool                                 `json:"hasJournal"`
+		HasAgentSteps               bool                                 `json:"hasAgentSteps"`
+		ProvenanceSources           []string                             `json:"provenanceSources,omitempty"`
+		Msgs                        any                                  `json:"msgs,omitempty"`
+		Calls                       any                                  `json:"calls,omitempty"`
+		TaskStates                  []PublicTaskStateSnapshot            `json:"taskStates,omitempty"`
+		AssistantSeqTaskStateBounds map[int64]PublicStepTaskStateBinding `json:"assistantSeqTaskStateBounds,omitempty"`
+		ACISteps                    []ACIStepInput                       `json:"aciSteps,omitempty"`
+	}{
+		SessionID:                   rec.Session.ID,
+		SessionFenced:               rec.SessionFenced,
+		HasTaskStates:               rec.HasTaskStates,
+		HasJournal:                  rec.HasJournal,
+		HasAgentSteps:               rec.HasAgentSteps,
+		ProvenanceSources:           rec.Session.ProvenanceSources,
+		TaskStates:                  rec.TaskStates,
+		AssistantSeqTaskStateBounds: rec.AssistantSeqTaskStateBounds,
+		ACISteps:                    steps,
+	}
+	if len(rec.Session.Msgs) > 0 {
+		payload.Msgs = rec.Session.Msgs
+	}
+	if len(rec.Session.Calls) > 0 {
+		payload.Calls = rec.Session.Calls
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return "", 0, fmt.Errorf("%w: marshal authoritative evidence digest: %v", ErrCalibrationSplitContamination, err)
+	}
+	return sha256Hex(string(raw)), maxSeq, nil
+}
+
+// verifyAuthoritativeSessionEvidenceCutoff reloads the authoritative SQLite record for sessionID
+// and verifies it matches the exact launcher-sealed evidence digest and max committed sequence
+// cutoff, rejecting any post-launch reopen/worktree-attach/run/remove contamination (Sol R7 P1-1).
+func verifyAuthoritativeSessionEvidenceCutoff(dbPath, sessionID, wantDigest string, wantMaxSeq int64) (*PublicSessionRecord, error) {
+	if strings.TrimSpace(wantDigest) == "" {
+		return nil, fmt.Errorf("%w: missing sealed evidence digest cutoff for session %q", ErrCalibrationSplitContamination, sessionID)
+	}
+	authRec, err := loadAuthoritativePublicSessionRecord(dbPath, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	gotDigest, gotMaxSeq, err := computeAuthoritativeSessionEvidenceDigest(authRec)
+	if err != nil {
+		return nil, err
+	}
+	if gotDigest != wantDigest || gotMaxSeq != wantMaxSeq {
+		return nil, fmt.Errorf("%w: session %q committed evidence (maxSeq=%d, digest=%s) diverged from launcher-sealed cutoff (maxSeq=%d, digest=%s)",
+			ErrCalibrationSplitContamination, sessionID, gotMaxSeq, gotDigest, wantMaxSeq, wantDigest)
+	}
+	return authRec, nil
 }
 
 // verifyCallerRecordMatchesAuthoritative verifies that the caller-supplied PublicSessionRecord
@@ -1346,6 +1476,9 @@ func FitNEVICalibration(
 				return nil, fmt.Errorf("%w: record[%d] sessionId=%q lacks empirical launch attestation", ErrCalibrationSplitContamination, i, sid)
 			}
 			if _, _, err := ledger.verifySessionRowAttestationInSQLite(context.Background(), reg.DBPath, reg.SessionID, reg.TaskID, reg.WorkspaceDir, reg.InitialFilesSHA256, reg.LaunchNonce, reg.Attestation); err != nil {
+				return nil, fmt.Errorf("record[%d]: %w", i, err)
+			}
+			if _, err := verifyAuthoritativeSessionEvidenceCutoff(reg.DBPath, reg.SessionID, reg.EvidenceDigestSHA256, reg.CommittedMaxSeq); err != nil {
 				return nil, fmt.Errorf("record[%d]: %w", i, err)
 			}
 		}

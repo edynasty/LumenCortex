@@ -1446,27 +1446,13 @@ func verificationFailureBoundToObligation(
 	}
 	reqCmd := strings.TrimSpace(requiredRecheckCmd)
 	if reqCmd != "" {
-		// When the learned obligation has an exact command, consult the LATEST post-mutation
-		// execution of that exact command BEFORE falling back to generic exception-class text.
-		// If the latest post-edit run of requiredRecheckCmd PASSED, a later gate failure on a
-		// different check that happens to emit the same exception class MUST NOT override the
-		// passing rerun unless the gate failure itself explicitly identifies requiredRecheckCmd
-		// (Sol R5 P1-3, Sol R6 P1-2).
+		// When the learned obligation has an exact command and we observed post-mutation tool
+		// executions of that exact command in the trace, its LATEST execution is strictly
+		// authoritative: a passing rerun CANNOT be overridden by an unrelated gate check raising
+		// the same exception class OR mentioning reqCmd in unstructured diagnostic output
+		// (Sol R5 P1-3, Sol R6 P1-2, Sol R7 P1-2).
 		if out, _, ok := latestRecheckOutcome(calls, lastMutatingSeq, seq, reqCmd); ok {
-			if out == monitor.Failed {
-				return true
-			}
-			for _, text := range candidates {
-				if strings.Contains(text, reqCmd) {
-					return true
-				}
-			}
-			return false
-		}
-		for _, text := range candidates {
-			if strings.Contains(text, reqCmd) {
-				return true
-			}
+			return out == monitor.Failed
 		}
 	}
 	return matchesLearnedFailureText(sig, expectedErrClass, candidates...)
