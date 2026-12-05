@@ -791,27 +791,83 @@ func buildValidReadOnlyProbeSuggestion(cand *ACICandidate) *ACIProbeSuggestion {
 	}
 }
 
+var allowedReadProbeArgKeys = map[string]map[string]bool{
+	"read_file":   {"path": true, "file_path": true, "file": true, "target": true, "start_line": true, "end_line": true, "offset": true, "limit": true, "max_bytes": true},
+	"read":        {"path": true, "file_path": true, "file": true, "target": true, "start_line": true, "end_line": true, "offset": true, "limit": true, "max_bytes": true},
+	"list_dir":    {"path": true, "dir": true, "directory": true, "depth": true, "max_depth": true},
+	"find_files":  {"path": true, "dir": true, "pattern": true, "glob": true, "name": true, "include": true, "exclude": true, "max_depth": true},
+	"glob":        {"path": true, "dir": true, "pattern": true, "glob": true, "include": true, "exclude": true},
+	"find":        {"path": true, "dir": true, "pattern": true, "glob": true, "name": true, "include": true, "exclude": true, "max_depth": true},
+	"search_text": {"path": true, "dir": true, "file": true, "file_path": true, "pattern": true, "query": true, "regex": true, "glob": true, "include": true, "fixed_strings": true, "case_insensitive": true},
+	"grep":        {"path": true, "dir": true, "file": true, "file_path": true, "pattern": true, "query": true, "regex": true, "glob": true, "include": true, "fixed_strings": true, "case_insensitive": true},
+}
+
 func isReadOnlyProbeCommandBoundToTool(tool, cmd string) bool {
-	if !readProbeTools[tool] {
+	allowedKeys, ok := allowedReadProbeArgKeys[tool]
+	if !ok || !readProbeTools[tool] {
 		return false
 	}
 	if strings.ContainsAny(cmd, "\r\n\x00;|&`$<>") {
 		return false
 	}
 	fields := strings.Fields(cmd)
-	if len(fields) == 0 || fields[0] != tool {
+	if len(fields) == 0 {
+		return false
+	}
+	// Form 1: Structured read-only argument template (produced by L4 SynthesizeSchema from Call.Args),
+	// e.g. "path: pyproject.toml", "path: {target_file} start_line: 1", "pattern: foo path: src/".
+	if isStructuredReadProbeArgs(fields, allowedKeys) {
+		return true
+	}
+	// Form 2: Tool-prefixed read-only command, e.g. "read_file {target_file}" or "read_file data/sample.csv".
+	if fields[0] != tool {
 		return false
 	}
 	if tool == "find" {
 		for _, tok := range fields[1:] {
-			lower := strings.ToLower(tok)
-			switch lower {
+			switch strings.ToLower(tok) {
 			case "-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprintf", "-fls":
 				return false
 			}
 		}
 	}
 	return true
+}
+
+func isStructuredReadProbeArgs(fields []string, allowedKeys map[string]bool) bool {
+	if len(fields) == 0 {
+		return false
+	}
+	pairs := 0
+	for i := 0; i < len(fields); {
+		tok := fields[i]
+		// Supports "key: value" (standard sessionlog/ArgsText format) and "key=value".
+		if strings.HasSuffix(tok, ":") {
+			key := strings.ToLower(strings.TrimSuffix(tok, ":"))
+			if !allowedKeys[key] || i+1 >= len(fields) {
+				return false
+			}
+			val := strings.TrimSuffix(fields[i+1], ",")
+			if val == "" || strings.HasSuffix(val, ":") {
+				return false
+			}
+			pairs++
+			i += 2
+			continue
+		}
+		if k, v, hasEq := strings.Cut(tok, "="); hasEq {
+			key := strings.ToLower(k)
+			val := strings.TrimSuffix(v, ",")
+			if !allowedKeys[key] || val == "" {
+				return false
+			}
+			pairs++
+			i++
+			continue
+		}
+		return false
+	}
+	return pairs > 0
 }
 
 func isQualifiedForStrategyRecommendation(cand *ACICandidate) bool {
