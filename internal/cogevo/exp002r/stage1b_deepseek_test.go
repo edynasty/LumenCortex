@@ -336,6 +336,22 @@ func TestStage1BDeepSeekSSECoreProviderBridge(t *testing.T) {
 	if !errors.Is(errJSONNonStr, errDeepSeekContent) || extractDeepSeekContentFault(errJSONNonStr) != DeepSeekFaultToolCallTypeInvalid || uJSONNonStr == nil {
 		t.Fatalf("expected DeepSeekFaultToolCallTypeInvalid on non-string JSON tool_calls.type=7, got err=%v usage=%+v", errJSONNonStr, uJSONNonStr)
 	}
+	// JSON colliding index:0 across two distinct calls with type:7 + hidden reasoning_content MUST halt globally.
+	jsonCollidingIdxHidden := `{"model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"finish_reason":"tool_calls","message":{"role":"assistant","tool_calls":[{"index":0,"id":"call_c1","type":7,"function":{"name":"read_file","arguments":"{\"path\":\"src/app.py\"}"}},{"index":0,"id":"call_c2","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"b.py\",\"reasoning_content\":\"leak\"}"}}]}}],"usage":{"prompt_tokens":100,"completion_tokens":16,"total_tokens":116}}`
+	if _, _, err := projectStage1DeepSeekResponse(http.StatusOK, "application/json", []byte(jsonCollidingIdxHidden), deepseekPreflightModel, deepseekPreflightModel, cred); err == nil || err.Error() != "DEEPSEEK_HIDDEN_REASONING_DETECTED" {
+		t.Fatalf("expected global DEEPSEEK_HIDDEN_REASONING_DETECTED on colliding-index JSON tool calls, got %v", err)
+	}
+	// SSE colliding index:0 across two distinct call IDs with type:7 + split hidden reasoning_content MUST halt globally.
+	sseCollidingIdxHidden := strings.Join([]string{
+		sseEvent(`{"id":"chatcmpl-12d","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_s1","type":7,"function":{"name":"read_file","arguments":"{\"path\":\"src/app.py\"}"}}]},"finish_reason":null}]}`),
+		sseEvent(`{"id":"chatcmpl-12d","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_s2","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"b.py\",\"reasoning_"}}]},"finish_reason":null}]}`),
+		sseEvent(`{"id":"chatcmpl-12d","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"content\":\"leak\"}"}}]},"finish_reason":"tool_calls"}]}`),
+		sseEvent(`{"id":"chatcmpl-12d","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[],"usage":{"prompt_tokens":100,"completion_tokens":16,"total_tokens":116}}`),
+		sseEvent(`[DONE]`),
+	}, "")
+	if _, _, err := projectStage1DeepSeekResponse(http.StatusOK, "text/event-stream", []byte(sseCollidingIdxHidden), deepseekPreflightModel, deepseekPreflightModel, cred); err == nil || err.Error() != "DEEPSEEK_HIDDEN_REASONING_DETECTED" {
+		t.Fatalf("expected global DEEPSEEK_HIDDEN_REASONING_DETECTED on colliding-index SSE split tool calls, got %v", err)
+	}
 }
 
 func TestStage1BDeepSeekContentFaultPersistedInLedger(t *testing.T) {

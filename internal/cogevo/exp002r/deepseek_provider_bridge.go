@@ -377,11 +377,33 @@ func deepSeekDeltaHasPayload(subObj map[string]json.RawMessage) bool {
 	return false
 }
 
+func hasHiddenToolArgKeyAny(raw string) bool {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return false
+	}
+	if hasHiddenToolArgKey(json.RawMessage(s)) {
+		return true
+	}
+	dec := json.NewDecoder(strings.NewReader(s))
+	for {
+		var val json.RawMessage
+		if err := dec.Decode(&val); err != nil {
+			return false
+		}
+		if hasHiddenToolArgKey(val) {
+			return true
+		}
+	}
+}
+
 func auditDeepSeekToolCalls(
 	rawCalls json.RawMessage,
 	isDelta bool,
 	seenIndices, seenFuncType map[int64]bool,
+	seenToolID map[int64]string,
 	rawToolArgs map[int64]*strings.Builder,
+	completedArgs *[]string,
 	audit *deepSeekWireAudit,
 ) {
 	if bytes.Equal(bytes.TrimSpace(rawCalls), []byte("null")) {
@@ -412,12 +434,26 @@ func auditDeepSeekToolCalls(
 			n, ok := nonNegInt(rawIdx)
 			if !ok {
 				audit.InvalidToolCallType = true
-			} else {
+			} else if isDelta {
 				idx = n
 			}
 		}
 		if seenIndices != nil {
 			seenIndices[idx] = true
+		}
+		if isDelta && seenToolID != nil && rawToolArgs != nil {
+			if rawID, hasID := obj["id"]; hasID && !bytes.Equal(bytes.TrimSpace(rawID), []byte("null")) {
+				var callID string
+				if json.Unmarshal(rawID, &callID) == nil && callID != "" {
+					if prev := seenToolID[idx]; prev != "" && prev != callID {
+						if prevSB := rawToolArgs[idx]; prevSB != nil && prevSB.Len() > 0 && completedArgs != nil {
+							*completedArgs = append(*completedArgs, prevSB.String())
+						}
+						rawToolArgs[idx] = &strings.Builder{}
+					}
+					seenToolID[idx] = callID
+				}
+			}
 		}
 		if rawFn, hasFn := obj["function"]; hasFn && !bytes.Equal(bytes.TrimSpace(rawFn), []byte("null")) {
 			if fnObj, ferr := parseObject(rawFn); ferr == nil {
@@ -427,7 +463,10 @@ func auditDeepSeekToolCalls(
 				if rawArgs, hasArgs := fnObj["arguments"]; hasArgs && !bytes.Equal(bytes.TrimSpace(rawArgs), []byte("null")) {
 					var argStr string
 					if json.Unmarshal(rawArgs, &argStr) == nil {
-						if rawToolArgs != nil {
+						if hasHiddenToolArgKeyAny(argStr) {
+							audit.HiddenToolArgKey = true
+						}
+						if isDelta && rawToolArgs != nil {
 							sb := rawToolArgs[idx]
 							if sb == nil {
 								sb = &strings.Builder{}
@@ -467,7 +506,9 @@ func auditDeepSeekRawSSE(raw []byte, expectedModel, credential string) deepSeekW
 	modelMismatch := false
 	seenToolIndices := map[int64]bool{}
 	seenToolFuncType := map[int64]bool{}
+	seenToolID := map[int64]string{}
 	rawToolArgs := map[int64]*strings.Builder{}
+	var completedArgs []string
 	for {
 		line, err := reader.ReadString('\n')
 		if len(line) > 0 {
@@ -588,7 +629,7 @@ func auditDeepSeekRawSSE(raw []byte, expectedModel, credential string) deepSeekW
 											audit.LegacyFunctionCall = true
 										}
 										if tcRaw, hasTC := subObj["tool_calls"]; hasTC {
-											auditDeepSeekToolCalls(tcRaw, subKey == "delta", seenToolIndices, seenToolFuncType, rawToolArgs, &audit)
+											auditDeepSeekToolCalls(tcRaw, subKey == "delta", seenToolIndices, seenToolFuncType, seenToolID, rawToolArgs, &completedArgs, &audit)
 										}
 									}
 								}
@@ -625,9 +666,13 @@ func auditDeepSeekRawSSE(raw []byte, expectedModel, credential string) deepSeekW
 			audit.InvalidToolCallType = true
 		}
 	}
+	for _, args := range completedArgs {
+		if hasHiddenToolArgKeyAny(args) {
+			audit.HiddenToolArgKey = true
+		}
+	}
 	for _, sb := range rawToolArgs {
-		args := strings.TrimSpace(sb.String())
-		if args != "" && hasHiddenToolArgKey(json.RawMessage(args)) {
+		if hasHiddenToolArgKeyAny(sb.String()) {
 			audit.HiddenToolArgKey = true
 		}
 	}
@@ -712,14 +757,7 @@ func auditDeepSeekRawJSON(raw []byte, expectedModel string) deepSeekWireAudit {
 		audit.LegacyFunctionCall = true
 	}
 	if tcRaw, ok := msgObj["tool_calls"]; ok {
-		rawToolArgs := map[int64]*strings.Builder{}
-		auditDeepSeekToolCalls(tcRaw, false, nil, nil, rawToolArgs, &audit)
-		for _, sb := range rawToolArgs {
-			args := strings.TrimSpace(sb.String())
-			if args != "" && hasHiddenToolArgKey(json.RawMessage(args)) {
-				audit.HiddenToolArgKey = true
-			}
-		}
+		auditDeepSeekToolCalls(tcRaw, false, nil, nil, nil, nil, nil, &audit)
 	}
 	return audit
 }
