@@ -1323,20 +1323,25 @@ func evaluatePostRepairVerdict(
 		case ObsFalse:
 			hasPassed = false
 			passedSeq = 0
-			// Bind negative verification verdicts to the failing obligation (Sol R3 P1-1, Sol R8 P1-3):
-			// an unrelated semantic completion gate failure (e.g., other_broken.py) must stay
-			// UNKNOWN and NEVER create a counterexample or L2 conflict against this repair, whereas
-			// a structured Core eval_results gate failure of the exact learned command AFTER an
-			// earlier passing tool rerun DOES supersede that rerun and records the counterexample.
+			// Bind negative verification verdicts to the failing obligation (Sol R3 P1-1, Sol R8 P1-3,
+			// Sol R9 P1-4):
+			//  - an unrelated semantic completion gate failure (e.g., other_broken.py) stays UNKNOWN;
+			//  - a closed runtime gate failure (status='failed') of the exact learned command AFTER an
+			//    earlier passing tool rerun supersedes that rerun and records the counterexample;
+			//  - a gate timeout/infra error (status='error') stays distinct from 'failed' and NEVER
+			//    creates a false counterexample or L2 conflict.
 			if seq >= lastMutatingSeq {
-				if bound, evAt := verificationFailureBoundToObligation(dbPath, sessionID, tsByVersion, st, calls, lastMutatingSeq, lastMutAt, seq, sig, expectedErrClass, requiredRecheckCmd); bound {
+				bound, evAt, infraErr := verificationFailureBoundToObligation(dbPath, sessionID, tsByVersion, st, calls, lastMutatingSeq, lastMutAt, seq, sig, expectedErrClass, requiredRecheckCmd)
+				if bound {
 					hasAuthoritFail = true
 					failedSeq = seq
 					failedAt = evAt
-				} else if out, passSeq, passAt, ok := latestRecheckOutcome(calls, lastMutatingSeq, seq, requiredRecheckCmd); ok && out == monitor.OK && passSeq > failedSeq && (failedAt.IsZero() || (!passAt.IsZero() && passAt.After(failedAt))) {
-					hasAuthoritFail = false
-					failedSeq = 0
-					failedAt = time.Time{}
+				} else if !infraErr {
+					if out, passSeq, passAt, ok := latestRecheckOutcome(calls, lastMutatingSeq, seq, requiredRecheckCmd); ok && out == monitor.OK && passSeq > failedSeq && (failedAt.IsZero() || (!passAt.IsZero() && passAt.After(failedAt))) {
+						hasAuthoritFail = false
+						failedSeq = 0
+						failedAt = time.Time{}
+					}
 				}
 			}
 		default:
@@ -1375,13 +1380,14 @@ func evaluatePostRepairVerdict(
 			}
 		}
 		// If the original failing obligation had an explicit command, verify that the LATEST
-		// post-lastMutatingSeq execution (comparing structured Core gate eval_results vs tool
-		// calls in causal timestamp order) succeeded (Sol R2 P1-1, Sol R5 P1-3, Sol R8 P1-3).
+		// post-lastMutatingSeq execution (comparing closed runtime gate eval_results vs tool
+		// calls in causal timestamp order) explicitly PASSED (Sol R2 P1-1, Sol R5 P1-3,
+		// Sol R8 P1-3, Sol R9 P1-4). Both 'failed' and 'error' (timeout) stay unknown.
 		if strings.TrimSpace(requiredRecheckCmd) != "" {
 			toolOut, _, toolAt, toolFound := latestRecheckOutcome(calls, lastMutatingSeq, passedSeq, requiredRecheckCmd)
-			gateFailed, gateAt, gateFound := latestGateEvalOutcomeForCommand(dbPath, sessionID, lastMutAt, time.Time{}, requiredRecheckCmd)
+			gateStatus, gateAt, gateFound := latestGateEvalOutcomeForCommand(dbPath, sessionID, lastMutAt, time.Time{}, requiredRecheckCmd)
 			if gateFound && (!toolFound || (!gateAt.IsZero() && (toolAt.IsZero() || !gateAt.Before(toolAt)))) {
-				if gateFailed {
+				if gateStatus != "passed" {
 					return "unknown", 0
 				}
 			} else if !toolFound || toolOut != monitor.OK {
@@ -1392,17 +1398,17 @@ func evaluatePostRepairVerdict(
 	}
 	if hasAuthoritFail && failedSeq > 0 {
 		// A strictly later passing rerun of the exact learned failure command (with no
-		// intervening edit and no subsequent structured gate failure of that command) supersedes
-		// the earlier failure (Sol R5 P1-3, Sol R8 P1-3).
-		gateFailed, gateAt, gateFound := latestGateEvalOutcomeForCommand(dbPath, sessionID, lastMutAt, time.Time{}, requiredRecheckCmd)
+		// intervening edit and no subsequent closed runtime gate 'failed' of that command)
+		// supersedes the earlier failure (Sol R5 P1-3, Sol R8 P1-3, Sol R9 P1-4).
+		gateStatus, gateAt, gateFound := latestGateEvalOutcomeForCommand(dbPath, sessionID, lastMutAt, time.Time{}, requiredRecheckCmd)
 		if out, passSeq, passAt, ok := latestRecheckOutcome(calls, lastMutatingSeq, 0, requiredRecheckCmd); ok && out == monitor.OK && passSeq > failedSeq {
 			if failedAt.IsZero() || (!passAt.IsZero() && passAt.After(failedAt)) {
-				if !(gateFound && gateFailed && !gateAt.IsZero() && (passAt.IsZero() || !gateAt.Before(passAt))) {
+				if !(gateFound && gateStatus == "failed" && !gateAt.IsZero() && (passAt.IsZero() || !gateAt.Before(passAt))) {
 					return "unknown", 0
 				}
 			}
 		}
-		if gateFound && !gateFailed && !gateAt.IsZero() && !failedAt.IsZero() && gateAt.After(failedAt) {
+		if gateFound && gateStatus == "passed" && !gateAt.IsZero() && !failedAt.IsZero() && gateAt.After(failedAt) {
 			return "unknown", 0
 		}
 		return "failed", failedSeq
@@ -1463,42 +1469,46 @@ func latestRecheckOutcome(calls []monitor.Call, lastMutatingSeq, maxSeq int64, r
 	return outcome, seq, at, found
 }
 
-// latestGateEvalOutcomeForCommand inspects Core's persisted `eval_results` and content-addressed
-// `artifacts(kind='log')` strictly read-only to find the latest completion-gate execution whose
-// structured command header line (line 1 written by internal/evaluator/run.go: `"$ " + spec.Command`,
-// strictly before any stdout/stderr diagnostic text) matches requiredRecheckCmd verbatim
-// (Sol R7 P1-2, Sol R8 P1-3).
-func latestGateEvalOutcomeForCommand(dbPath, sessionID string, afterAt, beforeAt time.Time, requiredRecheckCmd string) (failed bool, at time.Time, found bool) {
+// latestGateEvalOutcomeForCommand inspects Core's persisted `eval_results` (strictly closed
+// runtime evaluations: `episode_status = 'closed' AND provenance = 'runtime'`) and content-addressed
+// `artifacts(kind='log')` read-only to find the latest completion-gate execution whose structured
+// command header line (line 1 written by internal/evaluator/run.go: `"$ " + spec.Command`, strictly
+// before any stdout/stderr diagnostic text) matches requiredRecheckCmd verbatim. It preserves the
+// exact Core status (`"passed"`, `"failed"`, or `"error"`) so timeouts/infra errors (`"error"`)
+// are NEVER conflated with domain repair failures (`"failed"`) (Sol R7 P1-2, Sol R8 P1-3,
+// Sol R9 P1-4).
+func latestGateEvalOutcomeForCommand(dbPath, sessionID string, afterAt, beforeAt time.Time, requiredRecheckCmd string) (status string, at time.Time, found bool) {
 	reqCmd := strings.TrimSpace(requiredRecheckCmd)
 	if reqCmd == "" || strings.TrimSpace(dbPath) == "" || strings.TrimSpace(sessionID) == "" {
-		return false, time.Time{}, false
+		return "", time.Time{}, false
 	}
 	db, err := openSQLiteSnapshotDB(dbPath, false)
 	if err != nil {
-		return false, time.Time{}, false
+		return "", time.Time{}, false
 	}
 	defer db.Close()
 	if !sqliteTableExists(db, "eval_results") || !sqliteTableExists(db, "artifacts") {
-		return false, time.Time{}, false
+		return "", time.Time{}, false
 	}
-	rows, err := db.Query(`SELECT status, artifacts_json, at FROM eval_results WHERE session_id = ? ORDER BY seq ASC`, sessionID)
+	rows, err := db.Query(`SELECT status, artifacts_json, at FROM eval_results WHERE session_id = ? AND episode_status = 'closed' AND provenance = 'runtime' ORDER BY seq ASC`, sessionID)
 	if err != nil {
-		return false, time.Time{}, false
+		return "", time.Time{}, false
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var status, artifactsJSON, rawAt string
-		if err := rows.Scan(&status, &artifactsJSON, &rawAt); err != nil {
+		var rowStatus, artifactsJSON, rawAt string
+		if err := rows.Scan(&rowStatus, &artifactsJSON, &rawAt); err != nil {
 			continue
 		}
 		evalAt, parseErr := time.Parse(time.RFC3339Nano, strings.TrimSpace(rawAt))
-		if parseErr == nil {
-			if !afterAt.IsZero() && evalAt.Before(afterAt) {
-				continue
-			}
-			if !beforeAt.IsZero() && evalAt.After(beforeAt) {
-				continue
-			}
+		if parseErr != nil {
+			continue
+		}
+		if !afterAt.IsZero() && evalAt.Before(afterAt) {
+			continue
+		}
+		if !beforeAt.IsZero() && evalAt.After(beforeAt) {
+			continue
 		}
 		var hashes []string
 		if err := json.Unmarshal([]byte(artifactsJSON), &hashes); err != nil || len(hashes) == 0 {
@@ -1521,12 +1531,12 @@ func latestGateEvalOutcomeForCommand(dbPath, sessionID string, afterAt, beforeAt
 			}
 		}
 		if matched {
-			failed = strings.TrimSpace(status) != "passed"
+			status = strings.TrimSpace(rowStatus)
 			at = evalAt
 			found = true
 		}
 	}
-	return failed, at, found
+	return status, at, found
 }
 
 func verificationFailureBoundToObligation(
@@ -1540,14 +1550,16 @@ func verificationFailureBoundToObligation(
 	sig StructuralSignature,
 	expectedErrClass string,
 	requiredRecheckCmd string,
-) (bool, time.Time) {
+) (bound bool, evidenceAt time.Time, infraError bool) {
 	candidates := []string{st.ErrorClass, st.ProblemKey, st.ErrorDetail}
 	var stepMaxAt time.Time
+	var verifyStatus string
 	if st.EvidenceAudit != nil && st.EvidenceAudit.TaskStateVersion > 0 {
 		if ts, ok := tsByVersion[st.EvidenceAudit.TaskStateVersion]; ok && ts != nil {
 			stepMaxAt = ts.CreatedAt
 			if ts.State.Verification != nil {
 				v := ts.State.Verification
+				verifyStatus = strings.TrimSpace(string(v.Status))
 				// Inspect ONLY the current/latest failed verification attempt (Attempts is oldest-first
 				// and Feedback is the last bounded failure feedback; never bind a current unrelated
 				// gate failure via a stale pre-edit historical attempt — Sol R4 P1-1).
@@ -1562,24 +1574,38 @@ func verificationFailureBoundToObligation(
 	}
 	reqCmd := strings.TrimSpace(requiredRecheckCmd)
 	if reqCmd != "" {
-		// Compare structured Core completion-gate evaluations (line-1 "$ <spec.Command>" in
+		// Compare closed runtime completion-gate evaluations (line-1 "$ <spec.Command>" in
 		// eval_results -> artifacts(kind='log'), immune to stdout/stderr diagnostic text) against
 		// post-mutation tool executions of reqCmd in causal timestamp order (Sol R5 P1-3,
-		// Sol R6 P1-2, Sol R7 P1-2, Sol R8 P1-3):
-		//  - A later structured gate execution of reqCmd supersedes an earlier tool rerun.
+		// Sol R6 P1-2, Sol R7 P1-2, Sol R8 P1-3, Sol R9 P1-4):
+		//  - A later closed runtime gate 'failed' of reqCmd supersedes an earlier tool rerun.
+		//  - A later closed runtime gate 'error' (e.g. timeout) is kept distinct from 'failed' and
+		//    NEVER creates a repair counterexample or L2 conflict.
 		//  - An unrelated gate check (whose line 1 is another command) produces gateFound=false,
 		//    so an earlier passing tool rerun of reqCmd is NEVER overridden by same-exception or
 		//    diagnostic-text echoes from another check.
-		gateFailed, gateAt, gateFound := latestGateEvalOutcomeForCommand(dbPath, sessionID, lastMutAt, stepMaxAt, reqCmd)
+		gateStatus, gateAt, gateFound := latestGateEvalOutcomeForCommand(dbPath, sessionID, lastMutAt, stepMaxAt, reqCmd)
 		toolOut, _, toolAt, toolFound := latestRecheckOutcome(calls, lastMutatingSeq, seq, reqCmd)
 		if gateFound && (!toolFound || (!gateAt.IsZero() && (toolAt.IsZero() || !gateAt.Before(toolAt)))) {
-			return gateFailed, gateAt
+			switch gateStatus {
+			case "failed":
+				return true, gateAt, false
+			case "error":
+				return false, gateAt, true
+			default:
+				return false, gateAt, false
+			}
 		}
 		if toolFound {
-			return toolOut == monitor.Failed, toolAt
+			return toolOut == monitor.Failed, toolAt, false
 		}
 	}
-	return matchesLearnedFailureText(sig, expectedErrClass, candidates...), time.Time{}
+	// Verification gate infra errors (timeouts) and unapproved specs are NEVER domain repair
+	// failures even when no exact command was recorded (Sol R9 P1-4).
+	if verifyStatus == "error" || verifyStatus == "spec_unapproved" {
+		return false, stepMaxAt, true
+	}
+	return matchesLearnedFailureText(sig, expectedErrClass, candidates...), time.Time{}, false
 }
 
 func collectSessionSourceClosure(sessionID string, provSources []string) []string {

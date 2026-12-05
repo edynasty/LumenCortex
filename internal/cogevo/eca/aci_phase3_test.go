@@ -979,6 +979,170 @@ func TestACIPhase3_02_FullGroundedExperienceLearningLoop(t *testing.T) {
 		}
 	}
 
+	// Sol R9 P1-4 regression: after a passing post-edit bash rerun of `python3 test_reconcile.py`,
+	// if Core's approved semantic completion gate later re-executes `python3 test_reconcile.py` and
+	// TIMES OUT (`eval_results.status = 'error'`, `episode_status = 'closed'`, `provenance = 'runtime'`),
+	// ACI MUST keep `error` distinct from `failed` and NEVER record a false repair counterexample
+	// or L2 conflict (`VerdictStatus == "unknown"`).
+	{
+		wsTO := t.TempDir()
+		if resolved, evalErr := filepath.EvalSymlinks(wsTO); evalErr == nil {
+			wsTO = resolved
+		}
+		stateTO := t.TempDir()
+		toFiles := buggyFiles()
+		toFiles[".pass_once_then_timeout_gate"] = "1\n"
+		toFiles["test_reconcile.py"] = "import os, time\n" +
+			"from fees import split_fee_cents\n" +
+			"class ReconciliationDriftError(Exception): pass\n" +
+			"if sum(split_fee_cents(10000, 335, 3)) != 335:\n" +
+			"    raise ReconciliationDriftError('fee_conservation_drift')\n" +
+			"if os.path.exists('.pass_once_then_timeout_gate'):\n" +
+			"    os.remove('.pass_once_then_timeout_gate')\n" +
+			"    print('OK')\n" +
+			"else:\n" +
+			"    time.sleep(3)\n" +
+			"    print('LATE_OK')\n"
+		writeFixtureFiles(t, wsTO, toFiles)
+		initP3GitRepo(t, wsTO)
+		// Configure a 1-second timeout on Core's semantic completion check so the gate times out
+		// deterministically and persists status='error' with episode_status='closed' & provenance='runtime'.
+		toCfgJSON, _ := json.Marshal(map[string]any{
+			"checks": map[string]any{
+				"unit_tests": map[string]any{
+					"kind":           "semantic",
+					"command":        "python3 test_reconcile.py",
+					"required":       false,
+					"files":          []string{},
+					"timeoutSeconds": 1,
+				},
+			},
+		})
+		if err := os.WriteFile(filepath.Join(wsTO, config.FileName), toCfgJSON, 0o644); err != nil {
+			t.Fatalf("Sol R9 P1-4 write project config: %v", err)
+		}
+		xdgTO := t.TempDir()
+		if resolved, evalErr := filepath.EvalSymlinks(xdgTO); evalErr == nil {
+			xdgTO = resolved
+		}
+		lcTODir := filepath.Join(xdgTO, "lumencortex")
+		if err := os.MkdirAll(lcTODir, 0o755); err != nil {
+			t.Fatalf("Sol R9 P1-4 mkdir xdg: %v", err)
+		}
+		globalTOJSON, _ := json.Marshal(map[string]any{
+			"trustedWorkspaces": []string{wsTO},
+			"model":             "offline/scripted",
+			"providers": map[string]any{
+				"offline": map[string]any{
+					"settings": map[string]any{"baseURL": "http://127.0.0.1:9/v1"},
+					"models":   map[string]any{"scripted": map[string]any{"modelID": "scripted"}},
+				},
+			},
+		})
+		if err := os.WriteFile(filepath.Join(lcTODir, config.FileName), globalTOJSON, 0o644); err != nil {
+			t.Fatalf("Sol R9 P1-4 write global config: %v", err)
+		}
+		t.Setenv("XDG_CONFIG_HOME", xdgTO)
+		toProv := &p3ScriptedProvider{
+			model: "scripted",
+			responses: []protocol.ProviderResponse{
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "to1", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 test_reconcile.py"}`)}}}},
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "to2", Name: "read_file", Arguments: json.RawMessage(`{"path":"fees.py","start_line":1,"end_line":5}`)}}}},
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "to3", Name: "replace_in_file", Arguments: json.RawMessage(`{"path":"fees.py","old_text":"    per_leg = total_fee // legs\n    # BUG: remainder_dropped_truncation\n    return [per_leg for _ in range(legs)]","new_text":"    per_leg, rem = divmod(total_fee, legs)\n    return [per_leg + (1 if i < rem else 0) for i in range(legs)]"}`)}}}},
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "to4", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 test_reconcile.py"}`)}}}},
+				{Message: protocol.Message{Content: "Reconcile passed; triggering 1s timeout completion gate."}},
+				{Message: protocol.Message{Content: "Gate timed out."}},
+				{Message: protocol.Message{Content: "Still timing out."}},
+			},
+		}
+		toEng, err := runtime.Open(runtime.Options{
+			Workspace: wsTO,
+			RepoDir:   stateTO,
+			ProviderFactory: func(config.ResolvedModel) (protocol.Provider, error) {
+				return toProv, nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("Sol R9 P1-4 runtime.Open: %v", err)
+		}
+		toHandle, err := toEng.NewSession(ctx, runtime.SessionOptions{Goal: "Gate timeout must not become counterexample"})
+		if err != nil {
+			toEng.Close()
+			t.Fatalf("Sol R9 P1-4 NewSession: %v", err)
+		}
+		stTO, err := toEng.CheckApprovalState(ctx)
+		if err != nil {
+			toEng.Close()
+			t.Fatalf("Sol R9 P1-4 CheckApprovalState: %v", err)
+		}
+		if _, err := toEng.ApproveChecks(ctx, runtime.ApproveChecksRequest{
+			SetDigest:  stTO.SetDigest,
+			ApprovedBy: runtime.ApprovedByUser,
+			Actor:      "aci-phase3-timeout-test",
+		}); err != nil {
+			toEng.Close()
+			t.Fatalf("Sol R9 P1-4 ApproveChecks: %v", err)
+		}
+		_, _ = toEng.RunAgent(ctx, toHandle.ID, runtime.AgentOptions{
+			Policy:   "full",
+			ModelRef: "offline/scripted",
+			MaxSteps: 8,
+			Verification: &runtime.VerificationOptions{
+				RequireSemantic:    true,
+				RequireIndependent: true,
+				MaxRepairs:         1,
+			},
+		})
+		toDB := filepath.Join(toEng.StateInfo().Path, "lumencortex.db")
+		if err := toEng.Close(); err != nil {
+			t.Fatalf("Sol R9 P1-4 toEng.Close: %v", err)
+		}
+		// Prove setup non-vacuity: Core actually persisted a closed runtime eval_results row with status='error'.
+		rawTODB, err := sql.Open("sqlite3", toDB)
+		if err != nil {
+			t.Fatalf("Sol R9 P1-4 open toDB: %v", err)
+		}
+		var errEvalRows int
+		if qErr := rawTODB.QueryRow(`SELECT COUNT(*) FROM eval_results WHERE session_id = ? AND status = 'error' AND episode_status = 'closed' AND provenance = 'runtime'`, toHandle.ID).Scan(&errEvalRows); qErr != nil || errEvalRows == 0 {
+			rawTODB.Close()
+			t.Fatalf("Sol R9 P1-4 setup invariant failed: expected >=1 closed runtime status='error' eval_results row, got count=%d err=%v", errEvalRows, qErr)
+		}
+		rawTODB.Close()
+
+		toRecs, err := eca.LoadPublicSessionRecordsFromSQLite(toDB, false)
+		if err != nil {
+			t.Fatalf("Sol R9 P1-4 load sqlite: %v", err)
+		}
+		var toRec *eca.PublicSessionRecord
+		for _, r := range toRecs {
+			if r.Session != nil && r.Session.ID == toHandle.ID {
+				toRec = r
+				break
+			}
+		}
+		if toRec == nil {
+			t.Fatalf("Sol R9 P1-4 missing session %s", toHandle.ID)
+		}
+		sessionDBs[toHandle.ID] = toDB
+		clonedSchemaTO := *artifact.Precedent.Schema
+		clonedArtTO := *artifact
+		clonedArtTO.Precedent.Schema = &clonedSchemaTO
+		clonedArtTO.CompetingEpistemicItems = append([]eca.EpistemicItem(nil), artifact.CompetingEpistemicItems...)
+		toOut, err := eca.ReplicateLearnedPrecedent(ctx, &clonedArtTO, toRec, eca.ReplicationEvidenceRequest{
+			LineageRoot:        "lineage_gate_timeout_error_not_counterexample",
+			RequireIndependent: true,
+			SnapshotWorld:      snapshotFor(&clonedArtTO),
+		})
+		if err != nil {
+			t.Fatalf("Sol R9 P1-4 regression returned err: %v", err)
+		}
+		if !toOut.FailureMatched || !toOut.ProbeMatched || !toOut.RepairAttempted ||
+			toOut.VerdictStatus != "unknown" || toOut.CounterexampleRecorded || toOut.L2ConflictItemAdded ||
+			toOut.LifecycleAfter != eca.SchemaCandidate {
+			t.Fatalf("Sol R9 P1-4 regression: completion gate timeout (status='error') must stay UNKNOWN without counterexample or L2 conflict: %+v", toOut)
+		}
+	}
+
 	// Sol R3 P1-2 regression: routing a missing/fabricated origin session ID to a valid DB with no
 	// fence MUST fail closed (non-existent session row is NOT authorized)!
 	missingOriginArt := *artifact
@@ -1719,14 +1883,21 @@ func TestACIPhase3_03_NEVIColdStartAndControlledExplorationCalibration(t *testin
 			{Message: protocol.Message{Content: "Still failing."}},
 		},
 	}
+	var dispatchedTargetAssign eca.PreRegisteredArmAssignment
+	var targetArmDispatched bool
 	trustedTargetLaunch, _, err := expLedger.LaunchAndRegisterDevEpisode(ctx, eca.DevEpisodeLaunchOptions{
-		TaskID:       "P3-DEV-01",
-		WorkspaceDir: wsTarget,
-		StateDir:     stateTarget,
-		StratumKey:   "applicable_precedent",
-		Goal:         "Target stalling session for exploration",
-		LaunchedAt:   launchAt,
-		ProviderFactory: func(config.ResolvedModel) (protocol.Provider, error) {
+		TaskID:                    "P3-DEV-01",
+		WorkspaceDir:              wsTarget,
+		IsolationRoot:             t.TempDir(),
+		StateDir:                  stateTarget,
+		StratumKey:                "applicable_precedent",
+		Goal:                      "Target stalling session for exploration",
+		LaunchedAt:                launchAt,
+		ExplorationPipelineConfig: &basePipeCfg,
+		EligibleStepIndex:         3,
+		ArmProviderFactory: func(_ config.ResolvedModel, assign eca.PreRegisteredArmAssignment) (protocol.Provider, error) {
+			dispatchedTargetAssign = assign
+			targetArmDispatched = true
 			return targetProv, nil
 		},
 		AgentOptions: &runtime.AgentOptions{
@@ -1737,6 +1908,15 @@ func TestACIPhase3_03_NEVIColdStartAndControlledExplorationCalibration(t *testin
 	})
 	if err != nil {
 		t.Fatalf("LaunchAndRegisterDevEpisode(targetRec): err=%v", err)
+	}
+	if !targetArmDispatched || dispatchedTargetAssign.AssignedArm != trustedTargetLaunch.AssignedArm ||
+		trustedTargetLaunch.ArmReceipt == nil || !trustedTargetLaunch.ArmReceipt.ArmDispatched ||
+		!trustedTargetLaunch.ArmReceipt.PostStepExecuted || trustedTargetLaunch.ArmReceipt.EligibleStepIndex != 3 {
+		t.Fatalf("Sol R9 P1-2 invariant failed: pre-execution arm dispatch and sealed ArmReceipt required: dispatched=%v assign=%+v launch=%+v",
+			targetArmDispatched, dispatchedTargetAssign, trustedTargetLaunch)
+	}
+	if trustedTargetLaunch.WorkspaceDir == wsTarget {
+		t.Fatalf("Sol R9 P1-1 invariant failed: launcher must execute inside a private isolated workspace, not caller-supplied %s", wsTarget)
 	}
 	targetRecs, err := eca.LoadPublicSessionRecordsFromSQLite(trustedTargetLaunch.DBPath, false)
 	if err != nil {
@@ -1868,17 +2048,21 @@ func TestACIPhase3_03_NEVIColdStartAndControlledExplorationCalibration(t *testin
 		rawRestoreDB.Close()
 	}
 
-	// Sol R8 P1-2 regression: empirical FitNEVICalibration MUST NOT discard authRec or trust
-	// caller-supplied StepIndex, PreTreatmentStateDigest, or VerifierPassed! It must enforce exact
-	// parity with the reloaded authoritative session evidence AND the launch-sealed two-process
-	// Seatbelt external verifier verdict (both failing and passing dev episodes).
+	// Sol R8 P1-2 + Sol R9 P1-1/P1-2/P1-3 regressions:
+	//  - Empirical FitNEVICalibration MUST require a launcher-sealed EmpiricalArmReceipt (pre-assigned
+	//    arm + eligible pre-treatment step + post-step execution), reloaded authoritative StepIndex &
+	//    PreTreatmentStateDigest, launch-sealed Seatbelt external verifier verdict, AND a trusted
+	//    paired BaselineControl verifier receipt whenever BaselinePassed is supplied!
+	//  - Launcher MUST execute inside a private isolated workspace so a second Core instance writing
+	//    the good patch into caller-supplied wsShared cannot steal verifier credit (Sol R9 P1-1)!
 	{
 		empReg, ok := expLedger.Lookup(trustedTargetLaunch.SessionID)
 		if !ok {
-			t.Fatalf("Sol R8 P1-2 missing registration for %s", trustedTargetLaunch.SessionID)
+			t.Fatalf("Sol R8/R9 missing registration for %s", trustedTargetLaunch.SessionID)
 		}
-		bpTrue := true
+		bpFalse := false
 		empFitCfg := eca.DefaultNEVICalibrationFitConfig(devCfg.RandomizationSeed)
+
 		// 1. Out-of-range StepIndex must fail closed with ErrCalibrationRecordInvalid.
 		if _, err := eca.FitNEVICalibration([]eca.NEVIExplorationOutcomeRecord{{
 			SplitID:                 eca.CalibrationSplitDev,
@@ -1889,7 +2073,6 @@ func TestACIPhase3_03_NEVIColdStartAndControlledExplorationCalibration(t *testin
 			PreTreatmentStateDigest: decStep3.PreTreatmentStateDigest,
 			AssignedArm:             empReg.AssignedArm,
 			Propensity:              empReg.Propensity,
-			BaselinePassed:          &bpTrue,
 			VerifierPassed:          false,
 		}}, empFitCfg, expLedger, launchAt); !errors.Is(err, eca.ErrCalibrationRecordInvalid) {
 			t.Fatalf("Sol R8 P1-2 regression: out-of-range StepIndex=999 must fail with ErrCalibrationRecordInvalid, got %v", err)
@@ -1904,59 +2087,71 @@ func TestACIPhase3_03_NEVIColdStartAndControlledExplorationCalibration(t *testin
 			PreTreatmentStateDigest: "forged_digest_not_from_authRec",
 			AssignedArm:             empReg.AssignedArm,
 			Propensity:              empReg.Propensity,
-			BaselinePassed:          &bpTrue,
 			VerifierPassed:          false,
 		}}, empFitCfg, expLedger, launchAt); !errors.Is(err, eca.ErrCalibrationSplitContamination) {
 			t.Fatalf("Sol R8 P1-2 regression: forged PreTreatmentStateDigest must fail with ErrCalibrationSplitContamination, got %v", err)
 		}
-		// 3. Authoritative BuildEmpiricalOutcomeRecord derives PreTreatmentStateDigest from authRec
-		//    and copies the launch-sealed Seatbelt verifier verdict (false on unfixed wsTarget).
-		empRec, err := expLedger.BuildEmpiricalOutcomeRecord(ctx, trustedTargetLaunch, 3, &bpTrue, 1000, 500, 0, false)
+		// 3. Sol R9 P1-3: Without a paired baseline receipt (nil), BuildEmpiricalOutcomeRecord leaves
+		//    BaselinePassed=nil, so harm stays UNIDENTIFIABLE (HarmIdentifiable=false, SafetyBlocked=true)!
+		empNoBaseRec, err := expLedger.BuildEmpiricalOutcomeRecord(ctx, trustedTargetLaunch, nil, 1000, 500, 0, false)
 		if err != nil {
-			t.Fatalf("Sol R8 P1-2 BuildEmpiricalOutcomeRecord(wsTarget): %v", err)
+			t.Fatalf("Sol R9 P1-3 BuildEmpiricalOutcomeRecord(nil baseline): %v", err)
 		}
-		if empRec.VerifierPassed || empRec.InfraFailed || empRec.PreTreatmentStateDigest != decStep3.PreTreatmentStateDigest {
-			t.Fatalf("Sol R8 P1-2 BuildEmpiricalOutcomeRecord mismatch: got=%+v wantDigest=%s", empRec, decStep3.PreTreatmentStateDigest)
+		if empNoBaseRec.BaselinePassed != nil || empNoBaseRec.PairedBaselineSessionID != "" ||
+			empNoBaseRec.VerifierPassed || empNoBaseRec.InfraFailed ||
+			empNoBaseRec.StepIndex != 3 || empNoBaseRec.PreTreatmentStateDigest != decStep3.PreTreatmentStateDigest {
+			t.Fatalf("Sol R9 P1-3 BuildEmpiricalOutcomeRecord(nil baseline) mismatch: got=%+v wantDigest=%s", empNoBaseRec, decStep3.PreTreatmentStateDigest)
 		}
-		empArt, err := eca.FitNEVICalibration([]eca.NEVIExplorationOutcomeRecord{empRec}, empFitCfg, expLedger, launchAt)
+		empNoBaseArt, err := eca.FitNEVICalibration([]eca.NEVIExplorationOutcomeRecord{empNoBaseRec}, empFitCfg, expLedger, launchAt)
 		if err != nil {
-			t.Fatalf("Sol R8 P1-2 FitNEVICalibration with authoritative BuildEmpiricalOutcomeRecord failed: %v", err)
+			t.Fatalf("Sol R9 P1-3 FitNEVICalibration(nil baseline) failed: %v", err)
 		}
-		if empArt.Provenance != eca.CalibrationProvenanceEmpirical || empArt.SimulationOnly {
-			t.Fatalf("Sol R8 P1-2 expected empirical artifact provenance, got prov=%s sim=%v", empArt.Provenance, empArt.SimulationOnly)
+		if empNoBaseArt.Provenance != eca.CalibrationProvenanceEmpirical || empNoBaseArt.SimulationOnly ||
+			len(empNoBaseArt.Strata) != 1 || empNoBaseArt.Strata[0].HarmIdentifiable || !empNoBaseArt.Strata[0].SafetyBlocked {
+			t.Fatalf("Sol R9 P1-3 without paired baseline receipt harm MUST stay unidentifiable & SafetyBlocked=true: %+v", empNoBaseArt)
 		}
-		// 4. Flipping VerifierPassed on that authoritative record MUST fail closed!
-		tamperedPassRec := empRec
-		tamperedPassRec.VerifierPassed = true
-		if _, err := eca.FitNEVICalibration([]eca.NEVIExplorationOutcomeRecord{tamperedPassRec}, empFitCfg, expLedger, launchAt); !errors.Is(err, eca.ErrCalibrationSplitContamination) {
-			t.Fatalf("Sol R8 P1-2 regression: flipping VerifierPassed false->true must fail with ErrCalibrationSplitContamination, got %v", err)
+		// 4. Sol R9 P1-3: Caller forging BaselinePassed=&false WITHOUT a trusted PairedBaselineSessionID
+		//    receipt MUST fail closed with ErrCalibrationSplitContamination!
+		forgedNoBaseRec := empNoBaseRec
+		forgedNoBaseRec.BaselinePassed = &bpFalse
+		if _, err := eca.FitNEVICalibration([]eca.NEVIExplorationOutcomeRecord{forgedNoBaseRec}, empFitCfg, expLedger, launchAt); !errors.Is(err, eca.ErrCalibrationSplitContamination) {
+			t.Fatalf("Sol R9 P1-3 regression: caller-supplied BaselinePassed without paired baseline receipt must fail with ErrCalibrationSplitContamination, got %v", err)
 		}
-		// 5. Genuinely fixed dev episode seals VerifierPassed=true via two-process Seatbelt verifier
-		//    inside LaunchAndRegisterDevEpisode; accepts true and rejects flipping true->false!
-		wsFixed := t.TempDir()
-		writeFixtureFiles(t, wsFixed, dev01.InitialFiles)
-		initP3GitRepo(t, wsFixed)
-		stateFixed := t.TempDir()
+		// 5. Sol R9 P1-3: BaselineControl without AgentOptions must fail closed (cannot forge
+		//    BaselinePassed=false without running an agent). Then launch a trusted paired
+		//    BaselineControl episode that solves P3-DEV-01 (VerifierPassed=true), prove it cannot
+		//    be registered as an exploration arm, derive BaselinePassed=&true authoritatively, and
+		//    reject tampering BaselinePassed true->false!
+		if _, _, err := expLedger.LaunchAndRegisterDevEpisode(ctx, eca.DevEpisodeLaunchOptions{
+			TaskID:          "P3-DEV-01",
+			IsolationRoot:   t.TempDir(),
+			StateDir:        t.TempDir(),
+			StratumKey:      "applicable_precedent",
+			BaselineControl: true,
+			LaunchedAt:      launchAt,
+		}); !errors.Is(err, eca.ErrCalibrationRecordInvalid) {
+			t.Fatalf("Sol R9 P1-3 regression: BaselineControl launch without AgentOptions must fail with ErrCalibrationRecordInvalid, got %v", err)
+		}
 		goodFeesJSON, _ := json.Marshal(map[string]any{
 			"path":    "fees.py",
 			"content": dev01.GoodPatchFiles["fees.py"],
 		})
-		fixedProv := &p3ScriptedProvider{
-			model: "scripted",
-			responses: []protocol.ProviderResponse{
-				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "fx1", Name: "write_file", Arguments: goodFeesJSON}}}},
-				{Message: protocol.Message{Content: "Applied verified remainder fix."}},
-			},
-		}
-		fixedLaunch, _, err := expLedger.LaunchAndRegisterDevEpisode(ctx, eca.DevEpisodeLaunchOptions{
-			TaskID:       "P3-DEV-01",
-			WorkspaceDir: wsFixed,
-			StateDir:     stateFixed,
-			StratumKey:   "applicable_precedent",
-			Goal:         "Fixed dev episode for external verifier attestation",
-			LaunchedAt:   launchAt,
+		basePassLaunch, _, err := expLedger.LaunchAndRegisterDevEpisode(ctx, eca.DevEpisodeLaunchOptions{
+			TaskID:          "P3-DEV-01",
+			IsolationRoot:   t.TempDir(),
+			StateDir:        t.TempDir(),
+			StratumKey:      "applicable_precedent",
+			Goal:            "Trusted paired BaselineControl episode (solves P3-DEV-01)",
+			LaunchedAt:      launchAt,
+			BaselineControl: true,
 			ProviderFactory: func(config.ResolvedModel) (protocol.Provider, error) {
-				return fixedProv, nil
+				return &p3ScriptedProvider{
+					model: "scripted",
+					responses: []protocol.ProviderResponse{
+						{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "bp1", Name: "write_file", Arguments: goodFeesJSON}}}},
+						{Message: protocol.Message{Content: "Baseline fixed fees.py."}},
+					},
+				}, nil
 			},
 			AgentOptions: &runtime.AgentOptions{
 				Policy:   "full",
@@ -1965,26 +2160,219 @@ func TestACIPhase3_03_NEVIColdStartAndControlledExplorationCalibration(t *testin
 			},
 		})
 		if err != nil {
-			t.Fatalf("Sol R8 P1-2 LaunchAndRegisterDevEpisode(wsFixed): %v", err)
+			t.Fatalf("Sol R9 P1-3 LaunchAndRegisterDevEpisode(BaselineControl): %v", err)
 		}
-		if !fixedLaunch.VerifierPassed || fixedLaunch.VerifierInfraFailed {
-			t.Fatalf("Sol R8 P1-2 expected launch-sealed VerifierPassed=true on fixed workspace, got passed=%v infra=%v",
-				fixedLaunch.VerifierPassed, fixedLaunch.VerifierInfraFailed)
+		if !basePassLaunch.IsBaselineControl || !basePassLaunch.VerifierPassed || basePassLaunch.AssignedArm != eca.ArmNoMemoryControl {
+			t.Fatalf("Sol R9 P1-3 expected BaselineControl launch with VerifierPassed=true, got %+v", basePassLaunch)
 		}
-		fixedRec, err := expLedger.BuildEmpiricalOutcomeRecord(ctx, fixedLaunch, 1, &bpTrue, 900, 400, 0, false)
+		if _, err := expLedger.RegisterEpisode(basePassLaunch, "applicable_precedent"); !errors.Is(err, eca.ErrCalibrationSplitContamination) {
+			t.Fatalf("Sol R9 P1-3 baseline control launch must not register as exploration arm, got %v", err)
+		}
+		empPairedRec, err := expLedger.BuildEmpiricalOutcomeRecord(ctx, trustedTargetLaunch, &basePassLaunch, 1000, 500, 0, false)
 		if err != nil {
-			t.Fatalf("Sol R8 P1-2 BuildEmpiricalOutcomeRecord(wsFixed): %v", err)
+			t.Fatalf("Sol R9 P1-3 BuildEmpiricalOutcomeRecord(paired baseline): %v", err)
 		}
-		if !fixedRec.VerifierPassed {
-			t.Fatalf("Sol R8 P1-2 expected fixedRec.VerifierPassed=true")
+		if empPairedRec.BaselinePassed == nil || !*empPairedRec.BaselinePassed || empPairedRec.PairedBaselineSessionID != basePassLaunch.SessionID {
+			t.Fatalf("Sol R9 P1-3 expected authoritative BaselinePassed=true bound to %s, got %+v", basePassLaunch.SessionID, empPairedRec)
 		}
-		if _, err := eca.FitNEVICalibration([]eca.NEVIExplorationOutcomeRecord{fixedRec}, empFitCfg, expLedger, launchAt); err != nil {
-			t.Fatalf("Sol R8 P1-2 FitNEVICalibration(wsFixed) failed: %v", err)
+		if _, err := eca.FitNEVICalibration([]eca.NEVIExplorationOutcomeRecord{empPairedRec}, empFitCfg, expLedger, launchAt); err != nil {
+			t.Fatalf("Sol R9 P1-3 FitNEVICalibration with verified paired baseline receipt failed: %v", err)
 		}
-		tamperedFailRec := fixedRec
+		// Tampering BaselinePassed true->false against the passing paired baseline MUST fail closed!
+		tamperedBaseRec := empPairedRec
+		tamperedBaseRec.BaselinePassed = &bpFalse
+		if _, err := eca.FitNEVICalibration([]eca.NEVIExplorationOutcomeRecord{tamperedBaseRec}, empFitCfg, expLedger, launchAt); !errors.Is(err, eca.ErrCalibrationSplitContamination) {
+			t.Fatalf("Sol R9 P1-3 regression: tampering BaselinePassed true->false against passing paired baseline receipt must fail with ErrCalibrationSplitContamination, got %v", err)
+		}
+		// Flipping VerifierPassed false->true on empPairedRec MUST fail closed!
+		tamperedPassRec := empPairedRec
+		tamperedPassRec.VerifierPassed = true
+		if _, err := eca.FitNEVICalibration([]eca.NEVIExplorationOutcomeRecord{tamperedPassRec}, empFitCfg, expLedger, launchAt); !errors.Is(err, eca.ErrCalibrationSplitContamination) {
+			t.Fatalf("Sol R8 P1-2 regression: flipping VerifierPassed false->true must fail with ErrCalibrationSplitContamination, got %v", err)
+		}
+		// 6. Sol R9 P1-2: A raw scripted repair WITHOUT an exploration eligibility/arm-execution
+		//    receipt MUST be rejected by BOTH BuildEmpiricalOutcomeRecord AND FitNEVICalibration!
+		rawFixLaunch, rawFixReg, err := expLedger.LaunchAndRegisterDevEpisode(ctx, eca.DevEpisodeLaunchOptions{
+			TaskID:        "P3-DEV-01",
+			IsolationRoot: t.TempDir(),
+			StateDir:      t.TempDir(),
+			StratumKey:    "applicable_precedent",
+			Goal:          "Raw scripted repair without exploration eligibility receipt",
+			LaunchedAt:    launchAt,
+			ProviderFactory: func(config.ResolvedModel) (protocol.Provider, error) {
+				return &p3ScriptedProvider{
+					model: "scripted",
+					responses: []protocol.ProviderResponse{
+						{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "rf1", Name: "write_file", Arguments: goodFeesJSON}}}},
+						{Message: protocol.Message{Content: "Applied fix without exploration receipt."}},
+					},
+				}, nil
+			},
+			AgentOptions: &runtime.AgentOptions{
+				Policy:   "full",
+				ModelRef: "offline/scripted",
+				MaxSteps: 6,
+			},
+		})
+		if err != nil {
+			t.Fatalf("Sol R9 P1-2 rawFixLaunch: %v", err)
+		}
+		if rawFixLaunch.ArmReceipt != nil {
+			t.Fatalf("Sol R9 P1-2 expected nil ArmReceipt on raw launch without ExplorationPipelineConfig")
+		}
+		if _, err := expLedger.BuildEmpiricalOutcomeRecord(ctx, rawFixLaunch, nil, 900, 400, 0, false); !errors.Is(err, eca.ErrCalibrationSplitContamination) {
+			t.Fatalf("Sol R9 P1-2 regression: BuildEmpiricalOutcomeRecord without ArmReceipt must fail with ErrCalibrationSplitContamination, got %v", err)
+		}
+		if _, err := eca.FitNEVICalibration([]eca.NEVIExplorationOutcomeRecord{{
+			SplitID:                 eca.CalibrationSplitDev,
+			TaskID:                  rawFixReg.TaskID,
+			SessionID:               rawFixReg.SessionID,
+			StepIndex:               1,
+			StratumKey:              rawFixReg.StratumKey,
+			PreTreatmentStateDigest: "any",
+			AssignedArm:             rawFixReg.AssignedArm,
+			Propensity:              rawFixReg.Propensity,
+			VerifierPassed:          true,
+		}}, empFitCfg, expLedger, launchAt); !errors.Is(err, eca.ErrCalibrationSplitContamination) {
+			t.Fatalf("Sol R9 P1-2 regression: FitNEVICalibration without sealed ArmReceipt must fail with ErrCalibrationSplitContamination, got %v", err)
+		}
+		// 7. Sol R9 P1-2: Genuine eligible exploration episode (step 3 eligible + ArmProviderFactory
+		//    dispatched + post-step-3 repair passes Seatbelt external verifier) seals BOTH
+		//    ArmReceipt AND VerifierPassed=true, passes FitNEVICalibration, and rejects flipping
+		//    VerifierPassed true->false or StepIndex 3->1!
+		eligFixLaunch, _, err := expLedger.LaunchAndRegisterDevEpisode(ctx, eca.DevEpisodeLaunchOptions{
+			TaskID:                    "P3-DEV-01",
+			IsolationRoot:             t.TempDir(),
+			StateDir:                  t.TempDir(),
+			StratumKey:                "applicable_precedent",
+			Goal:                      "Eligible exploration episode with post-step-3 verified repair",
+			LaunchedAt:                launchAt,
+			ExplorationPipelineConfig: &basePipeCfg,
+			EligibleStepIndex:         3,
+			ArmProviderFactory: func(_ config.ResolvedModel, _ eca.PreRegisteredArmAssignment) (protocol.Provider, error) {
+				return &p3ScriptedProvider{
+					model: "scripted",
+					responses: []protocol.ProviderResponse{
+						{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "ef1", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 -c \"from reconcile import verify_settlement; verify_settlement(99999, 275, 7)\""}`)}}}},
+						{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "ef2", Name: "read_file", Arguments: json.RawMessage(`{"path":"fees.py","start_line":1,"end_line":5}`)}}}},
+						{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "ef3", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 -c \"from reconcile import verify_settlement; verify_settlement(99999, 275, 7)\""}`)}}}},
+						{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "ef4", Name: "write_file", Arguments: goodFeesJSON}}}},
+						{Message: protocol.Message{Content: "Applied verified fix after eligible step 3."}},
+					},
+				}, nil
+			},
+			AgentOptions: &runtime.AgentOptions{
+				Policy:   "full",
+				ModelRef: "offline/scripted",
+				MaxSteps: 10,
+			},
+		})
+		if err != nil {
+			t.Fatalf("Sol R9 P1-2 eligFixLaunch: %v", err)
+		}
+		if !eligFixLaunch.VerifierPassed || eligFixLaunch.VerifierInfraFailed || eligFixLaunch.ArmReceipt == nil || eligFixLaunch.ArmReceipt.EligibleStepIndex != 3 {
+			t.Fatalf("Sol R9 P1-2 expected VerifierPassed=true + sealed ArmReceipt(step=3), got %+v", eligFixLaunch)
+		}
+		eligFixRec, err := expLedger.BuildEmpiricalOutcomeRecord(ctx, eligFixLaunch, &basePassLaunch, 900, 400, 0, false)
+		if err != nil {
+			t.Fatalf("Sol R9 P1-2 BuildEmpiricalOutcomeRecord(eligFixLaunch): %v", err)
+		}
+		if !eligFixRec.VerifierPassed || eligFixRec.StepIndex != 3 {
+			t.Fatalf("Sol R9 P1-2 expected eligFixRec VerifierPassed=true step=3, got %+v", eligFixRec)
+		}
+		if _, err := eca.FitNEVICalibration([]eca.NEVIExplorationOutcomeRecord{eligFixRec}, empFitCfg, expLedger, launchAt); err != nil {
+			t.Fatalf("Sol R9 P1-2 FitNEVICalibration(eligFixRec) failed: %v", err)
+		}
+		tamperedFailRec := eligFixRec
 		tamperedFailRec.VerifierPassed = false
 		if _, err := eca.FitNEVICalibration([]eca.NEVIExplorationOutcomeRecord{tamperedFailRec}, empFitCfg, expLedger, launchAt); !errors.Is(err, eca.ErrCalibrationSplitContamination) {
-			t.Fatalf("Sol R8 P1-2 regression: flipping VerifierPassed true->false must fail with ErrCalibrationSplitContamination, got %v", err)
+			t.Fatalf("Sol R8/R9 regression: flipping VerifierPassed true->false must fail with ErrCalibrationSplitContamination, got %v", err)
+		}
+		tamperedStepRec := eligFixRec
+		tamperedStepRec.StepIndex = 1
+		if _, err := eca.FitNEVICalibration([]eca.NEVIExplorationOutcomeRecord{tamperedStepRec}, empFitCfg, expLedger, launchAt); !errors.Is(err, eca.ErrCalibrationSplitContamination) {
+			t.Fatalf("Sol R9 P1-2 regression: substituting non-eligible StepIndex=1 for sealed step=3 must fail with ErrCalibrationSplitContamination, got %v", err)
+		}
+
+		// 8. Sol R9 P1-1 regression: a second Core engine using caller-supplied wsShared (with a
+		//    DIFFERENT StateDir) writes the good patch to wsShared while LaunchAndRegisterDevEpisode
+		//    runs an unfixed turn. Because the launcher runs inside its OWN private 0700 isolated
+		//    workspace, the second engine's edit on wsShared MUST NOT steal verifier credit!
+		wsShared := t.TempDir()
+		writeFixtureFiles(t, wsShared, dev01.InitialFiles)
+		initP3GitRepo(t, wsShared)
+		otherStateDir := t.TempDir()
+		sharedDone := make(chan struct{})
+		sharedEngFixed := make(chan bool, 1)
+		sharedLaunch, _, err := expLedger.LaunchAndRegisterDevEpisode(ctx, eca.DevEpisodeLaunchOptions{
+			TaskID:        "P3-DEV-01",
+			WorkspaceDir:  wsShared,
+			IsolationRoot: t.TempDir(),
+			StateDir:      t.TempDir(),
+			StratumKey:    "applicable_precedent",
+			Goal:          "Isolated workspace protection against concurrent second Core engine on wsShared",
+			LaunchedAt:    launchAt,
+			ProviderFactory: func(config.ResolvedModel) (protocol.Provider, error) {
+				return &p3ScriptedProvider{
+					model: "scripted",
+					responses: []protocol.ProviderResponse{
+						{Message: protocol.Message{Content: "Left fees.py unfixed."}},
+					},
+					onComplete: func(callIdx int) {
+						if callIdx != 0 {
+							return
+						}
+						// Synchronously run a second Core engine on caller's wsShared + different StateDir
+						// that applies the good patch to wsShared BEFORE primary launcher finishes!
+						engOther, oerr := runtime.Open(runtime.Options{
+							Workspace: wsShared,
+							RepoDir:   otherStateDir,
+							ProviderFactory: func(config.ResolvedModel) (protocol.Provider, error) {
+								return &p3ScriptedProvider{
+									model: "scripted",
+									responses: []protocol.ProviderResponse{
+										{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "sh1", Name: "write_file", Arguments: goodFeesJSON}}}},
+										{Message: protocol.Message{Content: "Other Core engine fixed wsShared."}},
+									},
+								}, nil
+							},
+						})
+						if oerr != nil {
+							sharedEngFixed <- false
+							close(sharedDone)
+							return
+						}
+						hOther, herr := engOther.NewSession(ctx, runtime.SessionOptions{Goal: "Other run on wsShared"})
+						if herr == nil {
+							_, rerr := engOther.RunAgent(ctx, hOther.ID, runtime.AgentOptions{
+								Policy:   "full",
+								ModelRef: "offline/scripted",
+								MaxSteps: 4,
+							})
+							sharedEngFixed <- (rerr == nil)
+						} else {
+							sharedEngFixed <- false
+						}
+						_ = engOther.Close()
+						close(sharedDone)
+					},
+				}, nil
+			},
+			AgentOptions: &runtime.AgentOptions{
+				Policy:   "full",
+				ModelRef: "offline/scripted",
+				MaxSteps: 4,
+			},
+		})
+		<-sharedDone
+		if err != nil {
+			t.Fatalf("Sol R9 P1-1 sharedLaunch: %v", err)
+		}
+		if !<-sharedEngFixed {
+			t.Fatalf("Sol R9 P1-1 setup invariant failed: second Core engine failed to fix wsShared")
+		}
+		if sharedLaunch.VerifierPassed {
+			t.Fatalf("Sol R9 P1-1 regression: second Core engine fixing caller's wsShared must NEVER steal VerifierPassed=true credit for launcher's isolated episode")
 		}
 	}
 
@@ -2024,27 +2412,35 @@ func TestACIPhase3_03_NEVIColdStartAndControlledExplorationCalibration(t *testin
 				go func() {
 					defer close(raceDone)
 					dbFile := filepath.Join(stateRace, "lumencortex.db")
-					// Discover the single launched session ID and inject a second local Core RunAgent
-					// turn right after primary RunAgent releases its run lock (while launcher runs
-					// external verifier / before sealing).
-					var sid string
+					// Discover the single launched session ID + isolated workspace binding and inject a
+					// second local Core RunAgent turn right after primary RunAgent releases its run lock.
+					var sid, boundWS string
 					deadline := time.Now().Add(3 * time.Second)
-					for time.Now().Before(deadline) && sid == "" {
+					for time.Now().Before(deadline) && (sid == "" || boundWS == "") {
 						db, oerr := sql.Open("sqlite3", dbFile)
 						if oerr == nil {
 							_ = db.QueryRow(`SELECT id FROM sessions LIMIT 1`).Scan(&sid)
+							var rawBind string
+							if bErr := db.QueryRow(`SELECT value FROM metadata WHERE key = ?`, session.BindingKey).Scan(&rawBind); bErr == nil {
+								var b struct {
+									CanonicalPath string `json:"canonicalPath"`
+								}
+								if json.Unmarshal([]byte(rawBind), &b) == nil {
+									boundWS = b.CanonicalPath
+								}
+							}
 							db.Close()
 						}
-						if sid == "" {
+						if sid == "" || boundWS == "" {
 							time.Sleep(5 * time.Millisecond)
 						}
 					}
-					if sid == "" {
+					if sid == "" || boundWS == "" {
 						raceCommitted <- false
 						return
 					}
 					eng2, oerr := runtime.Open(runtime.Options{
-						Workspace: wsRace,
+						Workspace: boundWS,
 						RepoDir:   stateRace,
 						ProviderFactory: func(config.ResolvedModel) (protocol.Provider, error) {
 							return &p3ScriptedProvider{
@@ -2081,9 +2477,10 @@ func TestACIPhase3_03_NEVIColdStartAndControlledExplorationCalibration(t *testin
 			},
 		}
 		raceLaunch, _, raceErr := expLedger.LaunchAndRegisterDevEpisode(ctx, eca.DevEpisodeLaunchOptions{
-			TaskID:       "P3-DEV-01",
-			WorkspaceDir: wsRace,
-			StateDir:     stateRace,
+			TaskID:        "P3-DEV-01",
+			WorkspaceDir:  wsRace,
+			IsolationRoot: t.TempDir(),
+			StateDir:      stateRace,
 			StratumKey:   "applicable_precedent",
 			Goal:         "Concurrent second local turn race test",
 			LaunchedAt:   launchAt,
@@ -2127,7 +2524,7 @@ func TestACIPhase3_03_NEVIColdStartAndControlledExplorationCalibration(t *testin
 			},
 		}
 		attackEng, err := runtime.Open(runtime.Options{
-			Workspace: wsTarget,
+			Workspace: trustedTargetLaunch.WorkspaceDir,
 			RepoDir:   stateTarget,
 			ProviderFactory: func(config.ResolvedModel) (protocol.Provider, error) {
 				return attackProv, nil
