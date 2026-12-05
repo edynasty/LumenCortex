@@ -287,6 +287,11 @@ func (s *RunSupervisor) materializeProposedTask(ctx context.Context, parentID, c
 		if row, err = s.engine.store.Get(ctx, child); err != nil {
 			return ExecutionTask{}, err
 		}
+		if aborted, abortErr := s.engine.store.ChildLaunchAbort(ctx, child); abortErr != nil {
+			return ExecutionTask{}, abortErr
+		} else if aborted != nil {
+			return ExecutionTask{}, fmt.Errorf("proposal %s child %s cannot be scheduled: %w", task.ID, child, ErrChildLaunchAborted)
+		}
 		if row.Status != "created" {
 			return s.engine.executionTask(ctx, parentID, child, task.ID)
 		}
@@ -452,7 +457,28 @@ func (s *RunSupervisor) startExecutionTask(ctx context.Context, parentID, object
 			return ExecutionTask{}, errors.Join(cause, releaseErr)
 		}
 		if _, cleanErr := e.deleteSession(context.WithoutCancel(ctx), child, WorktreeCleanup{}, true, &receipt, nil); cleanErr != nil {
-			return ExecutionTask{}, errors.Join(cause, fmt.Errorf("rollback of execution child %s not confirmed: %w", child, cleanErr))
+			checkoutCreated := receipt.created.Path != ""
+			recommended := "verify_no_checkout_exists_then_discard_keep_branch"
+			if checkoutCreated {
+				recommended = "dispose_checkout_and_registration_locally_then_discard_keep_branch"
+			}
+			abortErr := e.recordChildLaunchAbort(context.WithoutCancel(ctx), session.ChildLaunchAbort{
+				SessionID:                      child,
+				ParentSessionID:                parentID,
+				Stage:                          session.ChildLaunchAbortStageProvisionBinding,
+				Cause:                          cause.Error(),
+				CleanupError:                   cleanErr.Error(),
+				WorktreePath:                   cmp.Or(receipt.created.Path, planned.Path),
+				Branch:                         cmp.Or(receipt.created.Branch, planned.Branch),
+				Base:                           cmp.Or(receipt.created.Base, planned.Base),
+				Head:                           receipt.created.Head,
+				CheckoutCreated:                checkoutCreated,
+				BindingCommitted:               false,
+				RequiresLocalDisposal:          checkoutCreated,
+				RequiresRegistrationResolution: checkoutCreated,
+				RecommendedCleanup:             recommended,
+			})
+			return ExecutionTask{}, errors.Join(cause, fmt.Errorf("rollback of execution child %s not confirmed: %w", child, cleanErr), abortErr)
 		}
 		return ExecutionTask{}, cause
 	}
@@ -464,12 +490,40 @@ func (s *RunSupervisor) startExecutionTask(ctx context.Context, parentID, object
 			return ExecutionTask{}, err
 		}
 		_, cleanupErr := e.DiscardUnstartedSession(context.WithoutCancel(ctx), child, WorktreeCleanup{})
-		return ExecutionTask{}, errors.Join(err, cleanupErr)
+		var abortErr error
+		if cleanupErr != nil && !errors.Is(cleanupErr, ErrSessionStarted) {
+			abortErr = e.recordChildLaunchAbort(context.WithoutCancel(ctx), session.ChildLaunchAbort{
+				SessionID:                      child,
+				ParentSessionID:                parentID,
+				Stage:                          session.ChildLaunchAbortStageFirstRunRefused,
+				Cause:                          err.Error(),
+				CleanupError:                   cleanupErr.Error(),
+				WorktreePath:                   identity.Path,
+				Branch:                         identity.Branch,
+				Base:                           identity.Base,
+				Head:                           identity.Head,
+				CheckoutCreated:                true,
+				BindingCommitted:               true,
+				RequiresLocalDisposal:          true,
+				RequiresRegistrationResolution: true,
+				RecommendedCleanup:             "dispose_checkout_and_registration_locally_then_discard",
+			})
+		}
+		return ExecutionTask{}, errors.Join(err, cleanupErr, abortErr)
 	}
 	payload := map[string]any{"childSessionId": child, "taskId": taskID, "base": base, "branch": identity.Branch, "agent": agentID}
 	_, _ = e.store.AppendCheckpoint(context.Background(), parentID, "task.started", payload)
 	e.events.publish("task.started", parentID, payload)
 	return e.executionTask(ctx, parentID, child, taskID)
+}
+
+func (e *Engine) recordChildLaunchAbort(ctx context.Context, record session.ChildLaunchAbort) error {
+	lock, err := e.acquireRun(ctx, record.SessionID)
+	if err != nil {
+		return err
+	}
+	defer lock.Release()
+	return e.store.RecordChildLaunchAbort(ctx, record)
 }
 
 func (e *Engine) executionTask(ctx context.Context, parentID, child, taskID string) (ExecutionTask, error) {
@@ -478,6 +532,9 @@ func (e *Engine) executionTask(ctx context.Context, parentID, child, taskID stri
 		return ExecutionTask{}, err
 	}
 	if err := requireStartedChild(row); err != nil {
+		if aborted, abortErr := e.store.ChildLaunchAbort(ctx, child); abortErr == nil && aborted != nil {
+			return ExecutionTask{}, fmt.Errorf("%w: execution child %s", ErrChildLaunchAborted, child)
+		}
 		return ExecutionTask{}, err
 	}
 	identity, err := e.recordedRuntime(ctx, child)

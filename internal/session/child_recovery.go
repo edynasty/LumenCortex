@@ -83,6 +83,11 @@ func recoveryChain(ctx context.Context, q rowQuerier, c ChildRecoveryCommand) (*
 		} else if fenced {
 			return nil, false, ErrFenced
 		}
+		if aborted, err := hasChildLaunchAbort(ctx, q, id); err != nil {
+			return nil, false, err
+		} else if aborted {
+			return nil, false, ErrChildLaunchAborted
+		}
 		if depth > 0 {
 			if status == "closed" {
 				return nil, false, ErrRunAdmission

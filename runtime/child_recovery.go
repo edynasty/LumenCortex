@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -273,7 +274,31 @@ func (s *RunSupervisor) startChildSuccessor(ctx context.Context, c ChildRecovery
 					return errors.Join(provisionErr, releaseErr)
 				}
 				_, cleanErr := e.deleteSession(context.WithoutCancel(ctx), id, WorktreeCleanup{}, true, &receipt, nil)
-				return errors.Join(provisionErr, cleanErr)
+				var abortErr error
+				if cleanErr != nil {
+					checkoutCreated := receipt.created.Path != ""
+					recommended := "verify_no_checkout_exists_then_discard_keep_branch"
+					if checkoutCreated {
+						recommended = "dispose_checkout_and_registration_locally_then_discard_keep_branch"
+					}
+					abortErr = e.recordChildLaunchAbort(context.WithoutCancel(ctx), session.ChildLaunchAbort{
+						SessionID:                      id,
+						ParentSessionID:                c.ParentID,
+						Stage:                          session.ChildLaunchAbortStageProvisionBinding,
+						Cause:                          provisionErr.Error(),
+						CleanupError:                   cleanErr.Error(),
+						WorktreePath:                   cmp.Or(receipt.created.Path, plan.Path),
+						Branch:                         cmp.Or(receipt.created.Branch, plan.Branch),
+						Base:                           cmp.Or(receipt.created.Base, plan.Base),
+						Head:                           receipt.created.Head,
+						CheckoutCreated:                checkoutCreated,
+						BindingCommitted:               false,
+						RequiresLocalDisposal:          checkoutCreated,
+						RequiresRegistrationResolution: checkoutCreated,
+						RecommendedCleanup:             recommended,
+					})
+				}
+				return errors.Join(provisionErr, cleanErr, abortErr)
 			}
 		}
 		if err := lease.Release(); err != nil {

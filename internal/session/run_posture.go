@@ -100,14 +100,20 @@ func bindPosture(ctx context.Context, conn rowQuerier, a *RunAdmission, parent *
 		return err
 	}
 	var marked, related, status string
+	var launchAborted bool
 	err = conn.QueryRowContext(ctx, `SELECT COALESCE(json_extract(metadata_json,'$.subagent.parentSessionId'),''),
-			COALESCE((SELECT parent_session_id FROM session_relations WHERE child_session_id=s.id),''),status
-			FROM sessions s WHERE id=?`, id).Scan(&marked, &related, &status)
+			COALESCE((SELECT parent_session_id FROM session_relations WHERE child_session_id=s.id),''),status,
+			(json_type(metadata_json,'$.subagent.launchAbort') IS NOT NULL
+			 OR EXISTS(SELECT 1 FROM session_checkpoints WHERE session_id=s.id AND reason='child.launch_aborted'))
+			FROM sessions s WHERE id=?`, id).Scan(&marked, &related, &status, &launchAborted)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNotFound
 	}
 	if err != nil {
 		return err
+	}
+	if launchAborted {
+		return ErrChildLaunchAborted
 	}
 	if err := checkChildRelation(marked, related, previous); err != nil {
 		return err
@@ -275,6 +281,11 @@ func checkRunAdmission(ctx context.Context, q rowQuerier, id, runID string, a Ru
 	if a.SessionID != id || a.RunID != runID {
 		return ErrRunAdmission
 	}
+	if aborted, err := hasChildLaunchAbort(ctx, q, id); err != nil {
+		return err
+	} else if aborted {
+		return ErrChildLaunchAborted
+	}
 	var raw string
 	if err := q.QueryRowContext(ctx, `SELECT json FROM session_checkpoints WHERE session_id=? AND reason='agent.admission' ORDER BY seq DESC LIMIT 1`, id).Scan(&raw); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -319,6 +330,11 @@ func (s *Store) PreviewCognition(ctx context.Context, id string) (bool, error) {
 	err = tx.QueryRowContext(ctx, `SELECT s.status, COALESCE(json_extract(s.metadata_json,'$.subagent.parentSessionId'),''), COALESCE((SELECT parent_session_id FROM session_relations WHERE child_session_id=s.id),'') FROM sessions s WHERE s.id=?`, id).Scan(&status, &marked, &related)
 	if err != nil {
 		return false, err
+	}
+	if aborted, err := hasChildLaunchAbort(ctx, tx, id); err != nil {
+		return false, err
+	} else if aborted {
+		return false, nil
 	}
 	previous, err := executedPosture(ctx, tx, id)
 	if err != nil {

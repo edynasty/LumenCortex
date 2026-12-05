@@ -22,8 +22,20 @@ const (
 var ErrCognitionPostureConflict = session.ErrCognitionPostureConflict
 var ErrRunCognitionDisabled = session.ErrRunCognitionDisabled
 var ErrChildLaunchContract = session.ErrChildLaunchContract
+var ErrChildLaunchAborted = session.ErrChildLaunchAborted
 var ErrOrphanChild = session.ErrOrphanChild
 var ErrSessionStarted = session.ErrSessionStarted
+
+// ChildLaunchAbort is the durable recovery and local-disposal obligation recorded when an
+// execution child's first launch aborts after creating a worktree checkout that Core preserves
+// on disk under DT04-CR-19 Sol Option A.
+type ChildLaunchAbort = session.ChildLaunchAbort
+
+// ChildLaunchAbort returns the persisted launch-abort recovery obligation for sessionID,
+// or nil if the session has not recorded one.
+func (e *Engine) ChildLaunchAbort(ctx context.Context, sessionID string) (*ChildLaunchAbort, error) {
+	return e.store.ChildLaunchAbort(ctx, sessionID)
+}
 
 type cognitionRunKey struct{}
 
