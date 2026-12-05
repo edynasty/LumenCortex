@@ -244,7 +244,7 @@ func CaptureForkSnapshot(
 	triggerReason string,
 	matchedPrec *HistoricalPrecedent,
 ) (ForkSnapshot, error) {
-	if err := ValidateCompleteObservableHistory(messages, tools.EnabledTools); err != nil {
+	if err := validateCompleteObservableHistoryForModel(messages, tools.EnabledTools, model); err != nil {
 		return ForkSnapshot{}, err
 	}
 	environment, err := frozenStageEnvironment()
@@ -501,7 +501,7 @@ func validateSnapshotForRestore(snap ForkSnapshot) error {
 		return fmt.Errorf("snapshot environmentFingerprint %s != current runtime %s; refusing restore",
 			snap.EnvironmentFingerprint, currentEnv.Fingerprint)
 	}
-	if err := ValidateCompleteObservableHistory(snap.ObservableSession, snap.Tools.EnabledTools); err != nil {
+	if err := validateCompleteObservableHistoryForModel(snap.ObservableSession, snap.Tools.EnabledTools, snap.Model); err != nil {
 		return fmt.Errorf("invalid observable history in snapshot: %w", err)
 	}
 	for _, d := range snap.Directories {

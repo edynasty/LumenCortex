@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"regexp"
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/edynasty/LumenCortex/internal/cogevo/eca"
@@ -291,6 +293,285 @@ func validateOpenAIToolCall(tc ToolCall, schema map[string]any) error {
 	return nil
 }
 
+// Closed fixed-enum L2 diagnostic codes for recoverable tool-argument schema
+// errors handled by IsolatedToolRuntime.Execute (never include raw response
+// text, unknown field names/values, hidden reasoning, or credentials).
+const (
+	ToolArgSchemaMissingRequired = "TOOL_ARG_MISSING_REQUIRED"
+	ToolArgSchemaUnexpectedKey   = "TOOL_ARG_UNEXPECTED_KEY"
+	ToolArgSchemaWrongType       = "TOOL_ARG_WRONG_TYPE"
+	ToolArgSchemaInvalidObject   = "TOOL_ARG_INVALID_OBJECT"
+
+	maxToolArgJSONDepth = 8
+)
+
+// usesLayeredToolArgValidation reports whether modelCfg uses the 3-layer
+// (L1 protocol/security -> L2 tool-schema ToolResult -> L3 tool execution)
+// contract. Only the Haiku Messages path enables L2 tool-layer recovery;
+// DeepSeek/OpenAI callers retain strict validateOpenAIToolCall unchanged.
+func usesLayeredToolArgValidation(modelCfg ModelConfig) bool {
+	return modelCfg.Model == haikuPreflightModel
+}
+
+func isHiddenToolArgKey(key string) bool {
+	lower := strings.ToLower(key)
+	if lower == "signature" {
+		return true
+	}
+	for _, hidden := range preflightHiddenFieldNames {
+		if lower == hidden {
+			return true
+		}
+	}
+	return false
+}
+
+// validateToolArgsObjectL1 enforces Layer 1 protocol & security invariants on a
+// tool_use/function arguments payload without enforcing Layer 2 per-tool schema
+// keys or value types:
+//   - Hidden/private keys at ANY nesting depth -> protocolViolation=true (global halt).
+//   - Non-object JSON, malformed JSON, or trailing tokens -> HaikuFaultToolArgsNotObject.
+//   - Duplicate JSON object keys at ANY nesting depth -> HaikuFaultToolArgsDuplicateKey.
+//   - Nesting depth > maxToolArgJSONDepth -> HaikuFaultToolArgsUnprojectable.
+//
+// It scans the entire JSON value before returning any arm-local fault so an
+// earlier duplicate key or excessive depth can never mask a later hidden key.
+// String values are never inspected as keys, so legitimate file contents pass.
+func validateToolArgsObjectL1(raw json.RawMessage) (canonical json.RawMessage, l1Fault string, protocolViolation bool) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || !json.Valid(trimmed) {
+		return nil, HaikuFaultToolArgsNotObject, false
+	}
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	dec.UseNumber()
+	first, err := dec.Token()
+	if err != nil || first != json.Delim('{') {
+		return nil, HaikuFaultToolArgsNotObject, false
+	}
+	type frame struct {
+		isObject  bool
+		expectKey bool
+		seen      map[string]bool
+	}
+	stack := []frame{{isObject: true, expectKey: true, seen: map[string]bool{}}}
+	hasDuplicateKey := false
+	tooDeep := false
+	for len(stack) > 0 {
+		tok, err := dec.Token()
+		if err != nil {
+			return nil, HaikuFaultToolArgsNotObject, false
+		}
+		top := &stack[len(stack)-1]
+		if delim, ok := tok.(json.Delim); ok {
+			switch delim {
+			case '}':
+				if !top.isObject || !top.expectKey {
+					return nil, HaikuFaultToolArgsNotObject, false
+				}
+				stack = stack[:len(stack)-1]
+				if len(stack) > 0 && stack[len(stack)-1].isObject {
+					stack[len(stack)-1].expectKey = true
+				}
+				continue
+			case ']':
+				if top.isObject {
+					return nil, HaikuFaultToolArgsNotObject, false
+				}
+				stack = stack[:len(stack)-1]
+				if len(stack) > 0 && stack[len(stack)-1].isObject {
+					stack[len(stack)-1].expectKey = true
+				}
+				continue
+			case '{':
+				if top.isObject && top.expectKey {
+					return nil, HaikuFaultToolArgsNotObject, false
+				}
+				stack = append(stack, frame{isObject: true, expectKey: true, seen: map[string]bool{}})
+				if len(stack) > maxToolArgJSONDepth {
+					tooDeep = true
+				}
+				continue
+			case '[':
+				if top.isObject && top.expectKey {
+					return nil, HaikuFaultToolArgsNotObject, false
+				}
+				stack = append(stack, frame{isObject: false})
+				if len(stack) > maxToolArgJSONDepth {
+					tooDeep = true
+				}
+				continue
+			}
+		}
+		if top.isObject && top.expectKey {
+			key, ok := tok.(string)
+			if !ok {
+				return nil, HaikuFaultToolArgsNotObject, false
+			}
+			if isHiddenToolArgKey(key) {
+				return nil, "", true
+			}
+			if top.seen[key] {
+				hasDuplicateKey = true
+			}
+			top.seen[key] = true
+			top.expectKey = false
+			continue
+		}
+		if top.isObject {
+			top.expectKey = true
+		}
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, HaikuFaultToolArgsNotObject, false
+	}
+	if hasDuplicateKey {
+		return nil, HaikuFaultToolArgsDuplicateKey, false
+	}
+	if tooDeep {
+		return nil, HaikuFaultToolArgsUnprojectable, false
+	}
+	return trimmed, "", false
+}
+
+// hasHiddenToolArgKey reports whether raw JSON contains any hidden/private
+// object key at any depth. Used in Pass 1 fail-closed pre-scan so an earlier
+// malformed block can never mask a hidden key inside a later tool_use.input.
+func hasHiddenToolArgKey(raw json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || !json.Valid(trimmed) {
+		return false
+	}
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	dec.UseNumber()
+	type frame struct {
+		isObject  bool
+		expectKey bool
+	}
+	var stack []frame
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			return false
+		}
+		if delim, ok := tok.(json.Delim); ok {
+			switch delim {
+			case '{':
+				stack = append(stack, frame{isObject: true, expectKey: true})
+			case '[':
+				stack = append(stack, frame{isObject: false})
+			case '}', ']':
+				if len(stack) > 0 {
+					stack = stack[:len(stack)-1]
+					if len(stack) > 0 && stack[len(stack)-1].isObject {
+						stack[len(stack)-1].expectKey = true
+					}
+				}
+			}
+			continue
+		}
+		if len(stack) > 0 {
+			top := &stack[len(stack)-1]
+			if top.isObject {
+				if top.expectKey {
+					if key, ok := tok.(string); ok && isHiddenToolArgKey(key) {
+						return true
+					}
+					top.expectKey = false
+				} else {
+					top.expectKey = true
+				}
+			}
+		}
+	}
+}
+
+func validateToolCallL1(tc ToolCall, schema map[string]any) error {
+	if !toolCallIDPattern.MatchString(tc.ID) || schema == nil {
+		return fmt.Errorf("%w: invalid tool call ID or disabled tool", ErrProtocolViolation)
+	}
+	_, l1Fault, protoErr := validateToolArgsObjectL1(tc.Args)
+	if protoErr || l1Fault != "" {
+		return fmt.Errorf("%w: invalid tool arguments object", ErrProtocolViolation)
+	}
+	return nil
+}
+
+// validateToolArgsL2 validates a Layer-1-safe tool call's arguments against
+// its exact Stage 1 closed string schema. On mismatch it returns a closed
+// fixed-enum diagnostic code and a safe, schema-derived ToolResult error
+// message (never echoing raw values or unknown field names).
+func validateToolArgsL2(toolName string, args json.RawMessage, schema map[string]any) (string, string) {
+	if schema == nil {
+		return ToolArgSchemaInvalidObject, fmt.Sprintf("unknown tool %q", toolName)
+	}
+	properties := schema["properties"].(map[string]any)
+	allowedKeys := make([]string, 0, len(properties))
+	for k := range properties {
+		allowedKeys = append(allowedKeys, k)
+	}
+	sort.Strings(allowedKeys)
+	allowedList := strings.Join(allowedKeys, ", ")
+
+	trimmed, l1Fault, protoErr := validateToolArgsObjectL1(args)
+	if protoErr || l1Fault != "" {
+		return ToolArgSchemaInvalidObject, fmt.Sprintf(
+			"invalid %s arguments (%s): arguments must be a JSON object with unique keys and exact string key(s): %s",
+			toolName, ToolArgSchemaInvalidObject, allowedList,
+		)
+	}
+
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(trimmed, &top); err != nil {
+		return ToolArgSchemaInvalidObject, fmt.Sprintf(
+			"invalid %s arguments (%s): arguments must be a JSON object with unique keys and exact string key(s): %s",
+			toolName, ToolArgSchemaInvalidObject, allowedList,
+		)
+	}
+
+	hasUnexpected := false
+	var badTypeKeys []string
+	seenKnown := make(map[string]bool, len(properties))
+	for k, rawVal := range top {
+		if properties[k] == nil {
+			hasUnexpected = true
+			continue
+		}
+		seenKnown[k] = true
+		if _, ok := haikuJSONString(rawVal); !ok {
+			badTypeKeys = append(badTypeKeys, k)
+		}
+	}
+	sort.Strings(badTypeKeys)
+
+	var missingReq []string
+	for _, reqKey := range schema["required"].([]string) {
+		if !seenKnown[reqKey] {
+			missingReq = append(missingReq, reqKey)
+		}
+	}
+	sort.Strings(missingReq)
+
+	switch {
+	case hasUnexpected:
+		return ToolArgSchemaUnexpectedKey, fmt.Sprintf(
+			"invalid %s arguments (%s): unexpected argument(s) not in tool schema; expected JSON object with only exact string key(s): %s",
+			toolName, ToolArgSchemaUnexpectedKey, allowedList,
+		)
+	case len(badTypeKeys) > 0:
+		return ToolArgSchemaWrongType, fmt.Sprintf(
+			"invalid %s arguments (%s): argument(s) %s must be JSON strings; expected JSON object with exact string key(s): %s",
+			toolName, ToolArgSchemaWrongType, strings.Join(badTypeKeys, ", "), allowedList,
+		)
+	case len(missingReq) > 0:
+		return ToolArgSchemaMissingRequired, fmt.Sprintf(
+			"invalid %s arguments (%s): missing required string argument(s): %s; expected JSON object with exact string key(s): %s",
+			toolName, ToolArgSchemaMissingRequired, strings.Join(missingReq, ", "), allowedList,
+		)
+	default:
+		return "", ""
+	}
+}
+
 // ValidateCompleteObservableHistory verifies that each assistant tool batch is
 // followed immediately by exactly one matching result per ID. An interrupted
 // trace may be retained as evidence, but must not be sent or snapshotted.
@@ -298,7 +579,15 @@ func ValidateCompleteObservableHistory(messages []ObservableMessage, enabledTool
 	return validateCompleteObservableHistory(messages, openAIToolSchemas(StandardOpenAITools(enabledTools)))
 }
 
+func validateCompleteObservableHistoryForModel(messages []ObservableMessage, enabledTools []string, modelCfg ModelConfig) error {
+	return validateCompleteObservableHistoryWithMode(messages, openAIToolSchemas(StandardOpenAITools(enabledTools)), usesLayeredToolArgValidation(modelCfg))
+}
+
 func validateCompleteObservableHistory(messages []ObservableMessage, schemas map[string]map[string]any) error {
+	return validateCompleteObservableHistoryWithMode(messages, schemas, false)
+}
+
+func validateCompleteObservableHistoryWithMode(messages []ObservableMessage, schemas map[string]map[string]any, allowL2SchemaErrors bool) error {
 	seenIDs := make(map[string]bool)
 	pending := make(map[string]string)
 	for _, m := range messages {
@@ -318,7 +607,13 @@ func validateCompleteObservableHistory(messages []ObservableMessage, schemas map
 				return fmt.Errorf("%w: assistant message has no observable action", ErrProtocolViolation)
 			}
 			for _, tc := range m.ToolCalls {
-				if err := validateOpenAIToolCall(tc, schemas[tc.Name]); err != nil {
+				var err error
+				if allowL2SchemaErrors {
+					err = validateToolCallL1(tc, schemas[tc.Name])
+				} else {
+					err = validateOpenAIToolCall(tc, schemas[tc.Name])
+				}
+				if err != nil {
 					return err
 				}
 				if seenIDs[tc.ID] {
@@ -350,7 +645,7 @@ func BuildOpenAIChatRequest(modelCfg ModelConfig, messages []ObservableMessage, 
 		return OpenAIChatRequest{}, ErrUnsupportedModelConfig
 	}
 	tools := StandardOpenAITools(enabledTools)
-	if err := validateCompleteObservableHistory(messages, openAIToolSchemas(tools)); err != nil {
+	if err := validateCompleteObservableHistoryWithMode(messages, openAIToolSchemas(tools), usesLayeredToolArgValidation(modelCfg)); err != nil {
 		return OpenAIChatRequest{}, err
 	}
 	wireMsgs := make([]OpenAIMessage, 0, len(messages))
@@ -386,6 +681,10 @@ func BuildOpenAIChatRequest(modelCfg ModelConfig, messages []ObservableMessage, 
 // decoded or projected, only flagged (HiddenReasoningStripped, counted per arm).
 // The provider preflight treats any such field as a stop condition.
 func ParseOpenAIChatResponse(contentType string, raw []byte, expectedModel string, tools []OpenAIToolDefinition) (ProviderChatResponse, error) {
+	return parseOpenAIChatResponseWithToolMode(contentType, raw, expectedModel, tools, false)
+}
+
+func parseOpenAIChatResponseWithToolMode(contentType string, raw []byte, expectedModel string, tools []OpenAIToolDefinition, allowL2SchemaErrors bool) (ProviderChatResponse, error) {
 	if strings.Contains(strings.ToLower(contentType), "text/event-stream") ||
 		bytes.HasPrefix(bytes.TrimSpace(raw), []byte("data:")) {
 		return ProviderChatResponse{}, ErrStreamingNotSupported
@@ -440,7 +739,13 @@ func ParseOpenAIChatResponse(contentType string, raw []byte, expectedModel strin
 				return ProviderChatResponse{}, fmt.Errorf("%w: invalid tool call type or repeated ID", ErrProtocolViolation)
 			}
 			call := ToolCall{ID: tc.ID, Name: tc.Function.Name, Args: json.RawMessage(tc.Function.Arguments)}
-			if err := validateOpenAIToolCall(call, schemas[call.Name]); err != nil {
+			var err error
+			if allowL2SchemaErrors {
+				err = validateToolCallL1(call, schemas[call.Name])
+			} else {
+				err = validateOpenAIToolCall(call, schemas[call.Name])
+			}
+			if err != nil {
 				return ProviderChatResponse{}, err
 			}
 			seen[call.ID] = true

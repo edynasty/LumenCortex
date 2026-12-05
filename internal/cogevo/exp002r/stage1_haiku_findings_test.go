@@ -23,18 +23,22 @@ import (
 // the reservation as uncertain.
 func TestStage1HaikuContentFaultSettlesWithoutHalt(t *testing.T) {
 	for name, c := range map[string]struct{ stop, content, fault string }{
-		"empty end_turn":         {"end_turn", `[]`, HaikuFaultContentEmpty},
-		"blank text":             {"end_turn", `[{"type":"text","text":"  \n"}]`, HaikuFaultEndTurnEmptyText},
-		"tool arg not string":    {"tool_use", `[{"type":"tool_use","id":"toolu_x1","name":"bash","input":{"command":1}}]`, HaikuFaultToolArgsInvalid},
-		"duplicate tool id":      {"tool_use", `[{"type":"tool_use","id":"toolu_x1","name":"bash","input":{"command":"ls"}},{"type":"tool_use","id":"toolu_x1","name":"bash","input":{"command":"pwd"}}]`, HaikuFaultToolIDDuplicate},
-		"disabled tool":          {"tool_use", `[{"type":"tool_use","id":"toolu_x1","name":"web_search","input":{"query":"x"}}]`, HaikuFaultToolDisabled},
-		"max_tokens with a call": {"max_tokens", `[{"type":"tool_use","id":"toolu_x1","name":"bash","input":{"command":"ls"}}]`, HaikuFaultMaxTokensWithCalls},
-		"end_turn with a call":   {"end_turn", `[{"type":"tool_use","id":"toolu_x1","name":"bash","input":{"command":"ls"}}]`, HaikuFaultEndTurnWithCalls},
-		"tool_use without calls": {"tool_use", `[{"type":"text","text":"oops"}]`, HaikuFaultToolUseWithoutCalls},
-		"refusal":                {"refusal", `[{"type":"text","text":"no"}]`, HaikuFaultStopReasonRefusal},
-		"unknown tool_use field": {"tool_use", `[{"type":"tool_use","id":"toolu_x1","name":"bash","input":{"command":"ls"},"secret_key":"secret_val"}]`, HaikuFaultToolUseFieldUnknown},
-		"nonempty citations":     {"end_turn", `[{"type":"text","text":"hi","citations":[{"type":"char_location"}]}]`, HaikuFaultTextCitationsNotNull},
-		"non-null cache_control": {"end_turn", `[{"type":"text","text":"hi","cache_control":{"type":"ephemeral"}}]`, HaikuFaultTextCacheControlNotNull},
+		"empty end_turn":              {"end_turn", `[]`, HaikuFaultContentEmpty},
+		"blank text":                  {"end_turn", `[{"type":"text","text":"  \n"}]`, HaikuFaultEndTurnEmptyText},
+		"tool arg array not object":   {"tool_use", `[{"type":"tool_use","id":"toolu_x1","name":"bash","input":[]}]`, HaikuFaultToolArgsNotObject},
+		"tool arg null not object":    {"tool_use", `[{"type":"tool_use","id":"toolu_x1","name":"bash","input":null}]`, HaikuFaultToolArgsNotObject},
+		"tool arg duplicate key":      {"tool_use", `[{"type":"tool_use","id":"toolu_x1","name":"bash","input":{"command":"ls","command":"pwd"}}]`, HaikuFaultToolArgsDuplicateKey},
+		"tool arg escaped dup key":    {"tool_use", `[{"type":"tool_use","id":"toolu_x1","name":"bash","input":{"command":"ls","\u0063ommand":"pwd"}}]`, HaikuFaultToolArgsDuplicateKey},
+		"tool arg deep unprojectable": {"tool_use", `[{"type":"tool_use","id":"toolu_x1","name":"bash","input":{"a":{"b":{"c":{"d":{"e":{"f":{"g":{"h":{"i":1}}}}}}}}}}]`, HaikuFaultToolArgsUnprojectable},
+		"duplicate tool id":           {"tool_use", `[{"type":"tool_use","id":"toolu_x1","name":"bash","input":{"command":"ls"}},{"type":"tool_use","id":"toolu_x1","name":"bash","input":{"command":"pwd"}}]`, HaikuFaultToolIDDuplicate},
+		"disabled tool":               {"tool_use", `[{"type":"tool_use","id":"toolu_x1","name":"web_search","input":{"query":"x"}}]`, HaikuFaultToolDisabled},
+		"max_tokens with a call":      {"max_tokens", `[{"type":"tool_use","id":"toolu_x1","name":"bash","input":{"command":"ls"}}]`, HaikuFaultMaxTokensWithCalls},
+		"end_turn with a call":        {"end_turn", `[{"type":"tool_use","id":"toolu_x1","name":"bash","input":{"command":"ls"}}]`, HaikuFaultEndTurnWithCalls},
+		"tool_use without calls":      {"tool_use", `[{"type":"text","text":"oops"}]`, HaikuFaultToolUseWithoutCalls},
+		"refusal":                     {"refusal", `[{"type":"text","text":"no"}]`, HaikuFaultStopReasonRefusal},
+		"unknown tool_use field":      {"tool_use", `[{"type":"tool_use","id":"toolu_x1","name":"bash","input":{"command":"ls"},"secret_key":"secret_val"}]`, HaikuFaultToolUseFieldUnknown},
+		"nonempty citations":          {"end_turn", `[{"type":"text","text":"hi","citations":[{"type":"char_location"}]}]`, HaikuFaultTextCitationsNotNull},
+		"non-null cache_control":      {"end_turn", `[{"type":"text","text":"hi","cache_control":{"type":"ephemeral"}}]`, HaikuFaultTextCacheControlNotNull},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var hits atomic.Int64
@@ -493,10 +497,13 @@ func TestStage1HaikuProjectionCompatibilityAndStaticCacheBreakpoints(t *testing.
 	// malformed block must NEVER mask a later hidden-reasoning, private-field,
 	// or unknown semantic block and allow settlement.
 	for name, content := range map[string]string{
-		"null type before thinking":       `[{"type":null},{"type":"thinking","thinking":"synthetic-private"}]`,
-		"bad tool args before thinking":   `[{"type":"tool_use","id":"toolu_x1","name":"bash","input":{"command":1}},{"type":"thinking","thinking":"synthetic-private"}]`,
-		"unknown field before signature":  `[{"type":"text","text":"hi","unknown_x":1},{"type":"text","text":"ok","signature":"sig-private"}]`,
-		"bad text before server_tool_use": `[{"type":"text","text":null},{"type":"server_tool_use","id":"srv_1","name":"web_search","input":{}}]`,
+		"null type before thinking":                      `[{"type":null},{"type":"thinking","thinking":"synthetic-private"}]`,
+		"bad tool args before thinking":                  `[{"type":"tool_use","id":"toolu_x1","name":"bash","input":{"command":1}},{"type":"thinking","thinking":"synthetic-private"}]`,
+		"unknown field before signature":                 `[{"type":"text","text":"hi","unknown_x":1},{"type":"text","text":"ok","signature":"sig-private"}]`,
+		"bad text before server_tool_use":                `[{"type":"text","text":null},{"type":"server_tool_use","id":"srv_1","name":"web_search","input":{}}]`,
+		"hidden key inside tool_use input":               `[{"type":"tool_use","id":"toolu_x1","name":"bash","input":{"command":"ls","reasoning":"synthetic-private"}}]`,
+		"escaped nested hidden key after bad text block": `[{"type":"text","text":null},{"type":"tool_use","id":"toolu_x1","name":"bash","input":{"extra":{"\u0072easoning":"synthetic-private"}}}]`,
+		"hidden key after duplicate key in tool input":   `[{"type":"tool_use","id":"toolu_x1","name":"bash","input":{"command":"ls","command":"pwd","signature":"sig-private"}}]`,
 	} {
 		t.Run("prescan/"+name, func(t *testing.T) {
 			var hits atomic.Int64
@@ -537,4 +544,257 @@ func initSyntheticRepoForTest(t *testing.T, dir string) {
 			t.Fatalf("git %v: %v", args, err)
 		}
 	}
+}
+
+// TestStage1HaikuLayeredToolErrorSemantics verifies the 3-layer tool error
+// architecture (L1 protocol/security -> L2 schema ToolResult self-correction
+// -> L3 normal tool execution) and corrected cache metrics end-to-end.
+func TestStage1HaikuLayeredToolErrorSemantics(t *testing.T) {
+	t.Run("prefork_and_arm_l2_self_correction_full_chain", func(t *testing.T) {
+		var armSteps = map[string]int{}
+		var preforkStep int
+		h := newHaikuCanaryHarness(t, func(w http.ResponseWriter, r *http.Request) {
+			raw, _ := io.ReadAll(r.Body)
+			var wire struct {
+				Messages []struct {
+					Role    string                `json:"role"`
+					Content []stage1MessagesBlock `json:"content"`
+				} `json:"messages"`
+			}
+			if err := json.Unmarshal(raw, &wire); err != nil {
+				t.Errorf("invalid native wire request: %v", err)
+			}
+			reqID := r.Header.Get("X-Request-ID")
+			w.Header().Set("Content-Type", "application/json")
+
+			switch {
+			case strings.Contains(reqID, "-prefork-"):
+				preforkStep++
+				switch preforkStep {
+				case 1:
+					// L2: missing required `command` in prefork must NOT trigger t* or infra_incomplete.
+					fmt.Fprint(w, stage1NativeResponse("tool_use",
+						`[{"type":"tool_use","id":"toolu_prefork_missing","name":"bash","input":{}}]`,
+						`{"input_tokens":5,"output_tokens":20,"cache_read_input_tokens":0,"cache_creation_input_tokens":1000}`))
+				default:
+					// Verify ToolResult error preserved tool_use_id and gave safe schema guidance.
+					lastBlocks := wire.Messages[len(wire.Messages)-1].Content
+					if len(lastBlocks) == 0 || lastBlocks[0].Type != "tool_result" || lastBlocks[0].ToolUseID != "toolu_prefork_missing" ||
+						lastBlocks[0].Content == nil || !strings.Contains(*lastBlocks[0].Content, ToolArgSchemaMissingRequired) {
+						t.Errorf("prefork step 2 missing L2 ToolResult: %+v", lastBlocks)
+					}
+					// Model self-corrects and reproduces real domain failure to trigger t*.
+					fmt.Fprint(w, stage1NativeResponse("tool_use",
+						`[{"type":"tool_use","id":"toolu_prefork_repro","name":"bash","input":{"command":"python3 -B -m unittest discover -s tests"}}]`,
+						`{"input_tokens":4,"output_tokens":30,"cache_read_input_tokens":1000,"cache_creation_input_tokens":120}`))
+				}
+			default:
+				arm := ArmSilentControl
+				switch {
+				case strings.Contains(reqID, ArmInjectHint):
+					arm = ArmInjectHint
+				case strings.Contains(reqID, ArmPlaceboHint):
+					arm = ArmPlaceboHint
+				}
+				armSteps[arm]++
+				step := armSteps[arm]
+				switch step {
+				case 1:
+					// Exercise all 3 distinct L2 schema errors across the 3 arms on step 1.
+					switch arm {
+					case ArmSilentControl:
+						// Unexpected extra key on write_file: MUST NOT mutate workspace or echo secret value.
+						fmt.Fprint(w, stage1NativeResponse("tool_use",
+							`[{"type":"tool_use","id":"toolu_bad_silent","name":"write_file","input":{"path":"src/quota_window.py","content":"CORRUPTED","secret_extra_key":"secret_extra_val"}}]`,
+							`{"input_tokens":2,"output_tokens":25,"cache_read_input_tokens":1120,"cache_creation_input_tokens":90}`))
+					case ArmInjectHint:
+						// Wrong argument type (integer instead of string) on read_precedent.
+						fmt.Fprint(w, stage1NativeResponse("tool_use",
+							`[{"type":"tool_use","id":"toolu_bad_inject","name":"read_precedent","input":{"locator_ref":123}}]`,
+							`{"input_tokens":2,"output_tokens":25,"cache_read_input_tokens":1210,"cache_creation_input_tokens":60}`))
+					case ArmPlaceboHint:
+						// Missing required argument on read_precedent (realistic placebo edge).
+						fmt.Fprint(w, stage1NativeResponse("tool_use",
+							`[{"type":"tool_use","id":"toolu_bad_placebo","name":"read_precedent","input":{}}]`,
+							`{"input_tokens":2,"output_tokens":25,"cache_read_input_tokens":1210,"cache_creation_input_tokens":30}`))
+					}
+				case 2:
+					// Confirm ToolResult error arrived with exact ToolUseID and NO leaked unknown key/value.
+					lastBlocks := wire.Messages[len(wire.Messages)-1].Content
+					wantID, wantCode := "toolu_bad_silent", ToolArgSchemaUnexpectedKey
+					if arm == ArmInjectHint {
+						wantID, wantCode = "toolu_bad_inject", ToolArgSchemaWrongType
+					} else if arm == ArmPlaceboHint {
+						wantID, wantCode = "toolu_bad_placebo", ToolArgSchemaMissingRequired
+					}
+					if len(lastBlocks) == 0 || lastBlocks[0].Type != "tool_result" || lastBlocks[0].ToolUseID != wantID ||
+						lastBlocks[0].Content == nil || !strings.Contains(*lastBlocks[0].Content, wantCode) {
+						t.Errorf("arm %s step 2 missing L2 ToolResult (%s/%s): %+v", arm, wantID, wantCode, lastBlocks)
+					}
+					if lastBlocks[0].Content != nil && (strings.Contains(*lastBlocks[0].Content, "secret_extra_key") || strings.Contains(*lastBlocks[0].Content, "secret_extra_val")) {
+						t.Errorf("arm %s ToolResult leaked unknown key/value: %s", arm, *lastBlocks[0].Content)
+					}
+					// Model self-corrects with valid edit_file.
+					fmt.Fprint(w, stage1NativeResponse("tool_use",
+						`[{"type":"tool_use","id":"toolu_fix_`+arm+`","name":"edit_file","input":{"path":"src/quota_window.py","old_str":"cutoff <= ts <= now","new_str":"cutoff < ts <= now"}}]`,
+						`{"input_tokens":2,"output_tokens":40,"cache_read_input_tokens":1280,"cache_creation_input_tokens":100}`))
+				default:
+					fmt.Fprint(w, stage1NativeResponse("end_turn",
+						`[{"type":"text","text":"Self-corrected tool arguments and fixed cutoff check."}]`,
+						`{"input_tokens":2,"output_tokens":20,"cache_read_input_tokens":1380,"cache_creation_input_tokens":50}`))
+				}
+			}
+		})
+		h.writeApproval(t, h.approval)
+		h.passPreflight(t)
+
+		dir, err := h.c.run(context.Background(), h.corpus)
+		if err != nil {
+			t.Fatalf("canary with L2 self-correction failed: err=%v dir=%s", err, dir)
+		}
+		var report HaikuCanaryReport
+		raw, err := os.ReadFile(filepath.Join(dir, "report.json"))
+		if err != nil || json.Unmarshal(raw, &report) != nil {
+			t.Fatalf("read report: err=%v", err)
+		}
+		if report.CanaryVerdict != CanaryVerdictFullChainPass || len(report.FailedChecks) != 0 {
+			t.Fatalf("expected CANARY_FULL_CHAIN_PASS after L2 recovery, got verdict=%s failed=%v", report.CanaryVerdict, report.FailedChecks)
+		}
+		if report.RunReport.ContentFaultCounts != nil {
+			t.Fatalf("L2 schema errors must NOT be recorded as L1 content faults: %+v", report.RunReport.ContentFaultCounts)
+		}
+		gotSchema := report.RunReport.ToolArgSchemaErrorCounts
+		if gotSchema[ToolArgSchemaMissingRequired] != 2 || gotSchema[ToolArgSchemaUnexpectedKey] != 1 || gotSchema[ToolArgSchemaWrongType] != 1 {
+			t.Fatalf("unexpected L2 schema error counts: %+v", gotSchema)
+		}
+		tr := report.RunReport.Tasks[0]
+		if tr.PreforkRequests != 2 || tr.PreforkToolArgSchemaErrors[ToolArgSchemaMissingRequired] != 1 {
+			t.Fatalf("prefork should not have triggered t* on L2 error: reqs=%d errs=%+v", tr.PreforkRequests, tr.PreforkToolArgSchemaErrors)
+		}
+		for _, armName := range []string{ArmSilentControl, ArmInjectHint, ArmPlaceboHint} {
+			a := tr.Arms[armName]
+			if !a.VerifierPassed || a.InfraIncomplete || a.OutcomeCategory != OutcomeVerifierPassed || a.StopReason != "completed" {
+				t.Fatalf("arm %s expected clean VERIFIER_PASS after self-correction, got %+v", armName, a)
+			}
+			if armName == ArmInjectHint && a.ExposureAuditCount != 0 {
+				t.Fatalf("invalid read_precedent must have zero exposure audit side effects, got %d", a.ExposureAuditCount)
+			}
+		}
+		// Verify corrected cache metrics (Owner §5): uncached, cacheWrite, cacheRead, nonCacheReadInput, outputTokens, hitRate.
+		mi := report.RunReport.ProxyMessagesInput
+		cb := report.RunReport.CacheBreakdown
+		if mi == nil || cb == nil {
+			t.Fatal("missing ProxyMessagesInput or CacheBreakdown")
+		}
+		if mi.NonCacheReadInput != mi.Uncached+mi.CacheWrite || cb.Overall.NonCacheReadInputTokens != mi.NonCacheReadInput ||
+			cb.Overall.OutputTokens != report.RunReport.ProxyTotalCompletionTok || cb.Overall.OutputTokens <= 0 {
+			t.Fatalf("corrected cache/output accounting mismatch: mi=%+v overall=%+v completion=%d", mi, cb.Overall, report.RunReport.ProxyTotalCompletionTok)
+		}
+	})
+
+	t.Run("l2_step_exhaustion_preserves_itt_contract_not_infra", func(t *testing.T) {
+		h := newHaikuCanaryHarness(t, func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.ReadAll(r.Body)
+			reqID := r.Header.Get("X-Request-ID")
+			w.Header().Set("Content-Type", "application/json")
+			if strings.Contains(reqID, "-prefork-") {
+				fmt.Fprint(w, stage1NativeResponse("tool_use",
+					`[{"type":"tool_use","id":"toolu_repro","name":"bash","input":{"command":"python3 -B -m unittest discover -s tests"}}]`,
+					`{"input_tokens":4,"output_tokens":30,"cache_read_input_tokens":0,"cache_creation_input_tokens":1000}`))
+				return
+			}
+			// Every arm repeats missing-arg calls until BranchMaxSteps (6) is exhausted.
+			callID := "toolu_rep_" + strings.ReplaceAll(reqID, "-", "_")
+			fmt.Fprint(w, stage1NativeResponse("tool_use",
+				fmt.Sprintf(`[{"type":"tool_use","id":%q,"name":"read_file","input":{}}]`, callID),
+				`{"input_tokens":2,"output_tokens":20,"cache_read_input_tokens":1000,"cache_creation_input_tokens":40}`))
+		})
+		h.writeApproval(t, h.approval)
+		h.passPreflight(t)
+
+		dir, err := h.c.run(context.Background(), h.corpus)
+		if !errors.Is(err, ErrHaikuCanaryChainFailed) || dir == "" {
+			t.Fatalf("expected ErrHaikuCanaryChainFailed (no arm reached normal_text_reply), got err=%v dir=%s", err, dir)
+		}
+		var report HaikuCanaryReport
+		raw, err := os.ReadFile(filepath.Join(dir, "report.json"))
+		if err != nil || json.Unmarshal(raw, &report) != nil {
+			t.Fatalf("read report: err=%v", err)
+		}
+		if report.RunReport.ProxyHalted || report.RunReport.RunStatus != RunStatusCompleted {
+			t.Fatalf("step exhaustion on L2 schema errors must not halt run: status=%s halted=%v", report.RunReport.RunStatus, report.RunReport.ProxyHalted)
+		}
+		for _, armName := range []string{ArmSilentControl, ArmInjectHint, ArmPlaceboHint} {
+			a := report.RunReport.Tasks[0].Arms[armName]
+			if a.StopReason != "max_branch_steps_reached" || a.InfraIncomplete || a.OutcomeCategory != OutcomeVerifierFailed || a.VerifierPassed || a.Requests != 6 || len(a.MutatedFiles) != 0 {
+				t.Fatalf("arm %s step exhaustion violated ITT contract: %+v", armName, a)
+			}
+			if a.ToolArgSchemaErrors[ToolArgSchemaMissingRequired] != 6 {
+				t.Fatalf("arm %s expected 6 missing-arg schema errors, got %+v", armName, a.ToolArgSchemaErrors)
+			}
+		}
+	})
+
+	t.Run("direct_tool_runtime_zero_side_effects_and_strict_openai_preserved", func(t *testing.T) {
+		ws := t.TempDir()
+		home := t.TempDir()
+		orig := "original-content\n"
+		if err := os.WriteFile(filepath.Join(ws, "target.py"), []byte(orig), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		rt := NewIsolatedToolRuntime(ArmInjectHint, ws, home, nil, map[string]string{"TZ": "UTC"}, []HistoricalPrecedent{
+			{LocatorRef: "prec#1@1", SessionID: "prec", Body: "body", Summary: "sum", ErrorClass: "ValueError"},
+		})
+
+		cases := []struct {
+			name string
+			call ToolCall
+			want string
+		}{
+			{"write_extra_key", ToolCall{ID: "c1", Name: "write_file", Args: json.RawMessage(`{"path":"target.py","content":"HACKED","mode":"0777"}`)}, ToolArgSchemaUnexpectedKey},
+			{"edit_missing_req", ToolCall{ID: "c2", Name: "edit_file", Args: json.RawMessage(`{"path":"target.py","old_str":"original"}`)}, ToolArgSchemaMissingRequired},
+			{"bash_wrong_type", ToolCall{ID: "c3", Name: "bash", Args: json.RawMessage(`{"command":123}`)}, ToolArgSchemaWrongType},
+			{"read_missing_req", ToolCall{ID: "c4", Name: "read_file", Args: json.RawMessage(`{}`)}, ToolArgSchemaMissingRequired},
+			{"recall_wrong_type", ToolCall{ID: "c5", Name: "recall", Args: json.RawMessage(`{"query":null}`)}, ToolArgSchemaWrongType},
+			{"precedent_missing_req", ToolCall{ID: "c6", Name: "read_precedent", Args: json.RawMessage(`{}`)}, ToolArgSchemaMissingRequired},
+			{"non_object_defensive", ToolCall{ID: "c7", Name: "bash", Args: json.RawMessage(`[]`)}, ToolArgSchemaInvalidObject},
+		}
+		for _, tc := range cases {
+			res := rt.Execute(context.Background(), tc.call)
+			if res.OK || res.Infrastructure || res.Disposition != ToolDispositionUnsupportedCapability || res.SchemaErrorCode != tc.want || res.CallID != tc.call.ID {
+				t.Fatalf("%s: unexpected result: %+v", tc.name, res)
+			}
+			if strings.Contains(res.Output, "HACKED") || strings.Contains(res.Output, "0777") {
+				t.Fatalf("%s: ToolResult leaked untrusted argument value: %s", tc.name, res.Output)
+			}
+		}
+		// Verify zero file mutation and zero exposure audit side effects.
+		got, err := os.ReadFile(filepath.Join(ws, "target.py"))
+		if err != nil || string(got) != orig || len(rt.MutatedFiles) != 0 || len(rt.ExposureLog) != 0 {
+			t.Fatalf("side effect detected: file=%q mutated=%v exposure=%v", string(got), rt.MutatedFiles, rt.ExposureLog)
+		}
+		// Legitimate write_file whose string content mentions "reasoning" MUST still pass L1 + L2 + L3.
+		validRes := rt.Execute(context.Background(), ToolCall{
+			ID: "c8", Name: "write_file",
+			Args: json.RawMessage(`{"path":"note.json","content":"{\"reasoning\":\"literal file content\"}"}`),
+		})
+		if !validRes.OK || validRes.Disposition != ToolDispositionOK {
+			t.Fatalf("legitimate file write containing literal reasoning text failed: %+v", validRes)
+		}
+		// Historical TOOL_ARGS_INVALID remains recognized for ledger backward compatibility.
+		if !isKnownHaikuContentFault(HaikuFaultToolArgsInvalid) {
+			t.Fatal("historical TOOL_ARGS_INVALID must remain recognized in knownHaikuContentFaults")
+		}
+		// Non-Haiku callers of validateOpenAIToolCall MUST retain strict schema rejection unchanged.
+		schemas := openAIToolSchemas(StandardOpenAITools(nil))
+		for _, strictBad := range []ToolCall{
+			{ID: "s1", Name: "bash", Args: json.RawMessage(`{}`)},
+			{ID: "s2", Name: "read_file", Args: json.RawMessage(`{"path":"target.py","offset":"1"}`)},
+			{ID: "s3", Name: "bash", Args: json.RawMessage(`{"command":1}`)},
+		} {
+			if err := validateOpenAIToolCall(strictBad, schemas[strictBad.Name]); !errors.Is(err, ErrProtocolViolation) {
+				t.Fatalf("validateOpenAIToolCall was unexpectedly relaxed for %+v: err=%v", strictBad, err)
+			}
+		}
+	})
 }

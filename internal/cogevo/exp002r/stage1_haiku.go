@@ -36,10 +36,12 @@ func isHaikuMessagesMeter(version string) bool {
 }
 
 // MessagesInputTotals partitions settled input; cache writes never count as hits.
+// NonCacheReadInput = Uncached + CacheWrite (all input tokens not served from cache read).
 type MessagesInputTotals struct {
-	Uncached   int64 `json:"uncached"`
-	CacheRead  int64 `json:"cacheRead"`
-	CacheWrite int64 `json:"cacheWrite"`
+	Uncached          int64 `json:"uncached"`
+	CacheRead         int64 `json:"cacheRead"`
+	CacheWrite        int64 `json:"cacheWrite"`
+	NonCacheReadInput int64 `json:"nonCacheReadInput"`
 }
 
 // Only a caller-owned, certificate-pinned TLS fixture can use this path.
@@ -189,7 +191,7 @@ func buildStage1HaikuRequest(raw []byte, meter MeterContract) ([]byte, TokenBoun
 		history = append(history, obs)
 	}
 	defs := StandardOpenAITools(nil)
-	if err := validateCompleteObservableHistory(history, openAIToolSchemas(defs)); err != nil {
+	if err := validateCompleteObservableHistoryWithMode(history, openAIToolSchemas(defs), true); err != nil {
 		return nil, TokenBounds{}, err
 	}
 	if len(history) < 2 || history[0].Role != "system" || history[1].Role != "user" {
@@ -327,13 +329,18 @@ const (
 	HaikuFaultToolIDInvalid           = "TOOL_ID_INVALID"
 	HaikuFaultToolIDDuplicate         = "TOOL_ID_DUPLICATE"
 	HaikuFaultToolDisabled            = "TOOL_DISABLED"
-	HaikuFaultToolArgsInvalid         = "TOOL_ARGS_INVALID"
-	HaikuFaultStopReasonRefusal       = "STOP_REASON_REFUSAL"
-	HaikuFaultStopReasonUnexpected    = "STOP_REASON_UNEXPECTED"
-	HaikuFaultToolUseWithoutCalls     = "TOOL_USE_WITHOUT_CALLS"
-	HaikuFaultEndTurnWithCalls        = "END_TURN_WITH_CALLS"
-	HaikuFaultMaxTokensWithCalls      = "MAX_TOKENS_WITH_CALLS"
-	HaikuFaultEndTurnEmptyText        = "END_TURN_EMPTY_TEXT"
+	HaikuFaultToolArgsNotObject       = "TOOL_ARGS_NOT_OBJECT"
+	HaikuFaultToolArgsDuplicateKey    = "TOOL_ARGS_DUPLICATE_KEY"
+	HaikuFaultToolArgsUnprojectable   = "TOOL_ARGS_UNPROJECTABLE"
+	// HaikuFaultToolArgsInvalid is retained in knownHaikuContentFaults solely so
+	// historical ledgers recorded before the L1/L2 split still pass validLedger.
+	HaikuFaultToolArgsInvalid      = "TOOL_ARGS_INVALID"
+	HaikuFaultStopReasonRefusal    = "STOP_REASON_REFUSAL"
+	HaikuFaultStopReasonUnexpected = "STOP_REASON_UNEXPECTED"
+	HaikuFaultToolUseWithoutCalls  = "TOOL_USE_WITHOUT_CALLS"
+	HaikuFaultEndTurnWithCalls     = "END_TURN_WITH_CALLS"
+	HaikuFaultMaxTokensWithCalls   = "MAX_TOKENS_WITH_CALLS"
+	HaikuFaultEndTurnEmptyText     = "END_TURN_EMPTY_TEXT"
 )
 
 var knownHaikuContentFaults = map[string]bool{
@@ -351,6 +358,9 @@ var knownHaikuContentFaults = map[string]bool{
 	HaikuFaultToolIDInvalid:           true,
 	HaikuFaultToolIDDuplicate:         true,
 	HaikuFaultToolDisabled:            true,
+	HaikuFaultToolArgsNotObject:       true,
+	HaikuFaultToolArgsDuplicateKey:    true,
+	HaikuFaultToolArgsUnprojectable:   true,
 	HaikuFaultToolArgsInvalid:         true,
 	HaikuFaultStopReasonRefusal:       true,
 	HaikuFaultStopReasonUnexpected:    true,
@@ -392,15 +402,19 @@ func extractHaikuContentFault(err error) string {
 	return ""
 }
 
-// CacheBucketStats summarizes provider-reported input cache counters for one
-// execution phase or arm. HitRate = cache_read / (uncached + cache_read + cache_write).
+// CacheBucketStats summarizes provider-reported input cache counters and output
+// tokens for one execution phase or arm.
+// NonCacheReadInputTokens = UncachedInputTokens + CacheWriteTokens.
+// HitRate = cache_read / (uncached + cache_read + cache_write).
 type CacheBucketStats struct {
-	Requests            int     `json:"requests"`
-	UncachedInputTokens int64   `json:"uncachedInputTokens"`
-	CacheReadTokens     int64   `json:"cacheReadTokens"`
-	CacheWriteTokens    int64   `json:"cacheWriteTokens"`
-	TotalInputTokens    int64   `json:"totalInputTokens"`
-	CacheHitRate        float64 `json:"cacheHitRate"`
+	Requests                int     `json:"requests"`
+	UncachedInputTokens     int64   `json:"uncachedInputTokens"`
+	CacheReadTokens         int64   `json:"cacheReadTokens"`
+	CacheWriteTokens        int64   `json:"cacheWriteTokens"`
+	NonCacheReadInputTokens int64   `json:"nonCacheReadInputTokens"`
+	TotalInputTokens        int64   `json:"totalInputTokens"`
+	OutputTokens            int64   `json:"outputTokens"`
+	CacheHitRate            float64 `json:"cacheHitRate"`
 }
 
 func (b *CacheBucketStats) add(u ProviderUsage) {
@@ -409,7 +423,9 @@ func (b *CacheBucketStats) add(u ProviderUsage) {
 	b.UncachedInputTokens += uncached
 	b.CacheReadTokens += u.Cached
 	b.CacheWriteTokens += u.CacheWrite
+	b.NonCacheReadInputTokens += uncached + u.CacheWrite
 	b.TotalInputTokens += u.Prompt
+	b.OutputTokens += u.Completion
 	if b.TotalInputTokens > 0 {
 		b.CacheHitRate = float64(b.CacheReadTokens) / float64(b.TotalInputTokens)
 	}
@@ -570,6 +586,11 @@ func projectStage1HaikuResponse(status int, contentType string, raw []byte, mode
 			// and may carry hidden reasoning or unmetered work: halt.
 			return nil, u, ErrProtocolViolation
 		}
+		if blockType == "tool_use" && hasHiddenToolArgKey(block["input"]) {
+			// Hidden/private keys inside tool_use.input are never allowed to be
+			// masked by earlier arm-local content faults: fail closed.
+			return nil, u, ErrProtocolViolation
+		}
 		parsedBlocks[i] = block
 		blockTypes[i] = blockType
 	}
@@ -606,16 +627,23 @@ func projectStage1HaikuResponse(status int, contentType string, raw []byte, mode
 			if seen[id] {
 				return nil, u, haikuContentFault(HaikuFaultToolIDDuplicate)
 			}
-			schema, enabled := schemas[name]
-			if !enabled {
+			if _, enabled := schemas[name]; !enabled {
 				return nil, u, haikuContentFault(HaikuFaultToolDisabled)
 			}
-			call := ToolCall{ID: id, Name: name, Args: block["input"]}
-			if validateOpenAIToolCall(call, schema) != nil {
-				return nil, u, haikuContentFault(HaikuFaultToolArgsInvalid)
+			// L1 protocol & security validation: reject non-object input,
+			// duplicate JSON keys, hidden keys, and unprojectable nesting here.
+			// L2 per-tool schema mismatches (missing required, extra key, wrong
+			// type) are passed through so IsolatedToolRuntime returns a standard
+			// ToolDispositionUnsupportedCapability ToolResult without side effects.
+			canonicalArgs, l1Fault, protoErr := validateToolArgsObjectL1(block["input"])
+			if protoErr {
+				return nil, u, ErrProtocolViolation
 			}
-			seen[call.ID] = true
-			message.ToolCalls = append(message.ToolCalls, OpenAIToolCall{ID: call.ID, Type: "function", Function: OpenAIFunctionCall{Name: call.Name, Arguments: string(call.Args)}})
+			if l1Fault != "" {
+				return nil, u, haikuContentFault(l1Fault)
+			}
+			seen[id] = true
+			message.ToolCalls = append(message.ToolCalls, OpenAIToolCall{ID: id, Type: "function", Function: OpenAIFunctionCall{Name: name, Arguments: string(canonicalArgs)}})
 		}
 	}
 	message.Content = text.String()

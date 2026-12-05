@@ -41,6 +41,9 @@ type ToolExecutionResult struct {
 	// Tool output text never takes part.
 	Disposition       ToolDisposition       `json:"disposition"`
 	DispositionReason ToolDispositionReason `json:"dispositionReason,omitempty"`
+	// SchemaErrorCode records a closed fixed-enum L2 tool-argument schema error
+	// (ToolArgSchema*) when Disposition == ToolDispositionUnsupportedCapability.
+	SchemaErrorCode string `json:"schemaErrorCode,omitempty"`
 }
 
 // ToolDisposition classifies one tool result. Only ToolDispositionDomainFailure
@@ -144,6 +147,8 @@ func StandardToolNames() []string {
 	return []string{"bash", "edit_file", "read_file", "read_precedent", "recall", "write_file"}
 }
 
+var standardToolSchemaMap = openAIToolSchemas(StandardOpenAITools(nil))
+
 const maxToolFileBytes = 1 << 20
 
 var errToolFilePolicy = errors.New("sandbox file policy violation")
@@ -190,6 +195,17 @@ func (rt *IsolatedToolRuntime) Execute(ctx context.Context, call ToolCall) ToolE
 		res.Infrastructure = true
 		res.Output = "previous sandbox job could not be established empty"
 		return res.as(ToolDispositionInfrastructureFailure)
+	}
+	// Layer 2 (tool-argument schema validation): verify closed per-tool schema
+	// BEFORE any file access, bash spawn, or precedent exposure audit occurs.
+	// Any schema violation returns ToolDispositionUnsupportedCapability with a
+	// safe, schema-derived ToolResult error and ZERO side effects.
+	if schema, ok := standardToolSchemaMap[call.Name]; ok {
+		if code, msg := validateToolArgsL2(call.Name, call.Args, schema); code != "" {
+			res.SchemaErrorCode = code
+			res.Output = msg
+			return res.as(ToolDispositionUnsupportedCapability)
+		}
 	}
 	switch call.Name {
 	case "read_file":

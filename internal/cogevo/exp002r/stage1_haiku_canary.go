@@ -187,7 +187,7 @@ func evaluateHaikuCanaryChecks(r PairedForkRunReport, ledgerPath string) (Canary
 		c.ToolCallExecuted = baseHasToolCall && (t.PreforkRequests >= 1 || armToolCalls > 0)
 		c.ToolFailureRoundTrip = t.ForkTriggered && t.ForkTriggerReason == "domain_failure_with_matched_precedent" && baseHasBashToolResult && allThreeArmsRan
 		c.CompleteObservableTurn = len(t.BaseSession) >= 4 &&
-			ValidateCompleteObservableHistory(t.BaseSession, StandardToolNames()) == nil &&
+			validateCompleteObservableHistoryForModel(t.BaseSession, StandardToolNames(), r.ModelConfig) == nil &&
 			r.HiddenReasoningResponses == 0 &&
 			r.TotalPreforkInfraErrors == 0
 		c.PairedForkAndSnapshotRestore = r.TotalForksTriggered == 1 &&
@@ -229,9 +229,12 @@ func evaluateHaikuCanaryChecks(r PairedForkRunReport, ledgerPath string) (Canary
 		r.CacheBreakdown != nil &&
 		r.CacheBreakdown.Overall.Requests == r.ProxyTotalRequests &&
 		r.CacheBreakdown.Overall.TotalInputTokens == r.ProxyTotalPromptTokens &&
+		r.CacheBreakdown.Overall.OutputTokens == r.ProxyTotalCompletionTok &&
 		r.ProxyMessagesInput.Uncached >= 0 &&
 		r.ProxyMessagesInput.CacheRead >= 0 &&
 		r.ProxyMessagesInput.CacheWrite >= 0 &&
+		r.ProxyMessagesInput.NonCacheReadInput == r.ProxyMessagesInput.Uncached+r.ProxyMessagesInput.CacheWrite &&
+		r.CacheBreakdown.Overall.NonCacheReadInputTokens == r.ProxyMessagesInput.NonCacheReadInput &&
 		r.ProxyMessagesInput.Uncached+r.ProxyMessagesInput.CacheRead+r.ProxyMessagesInput.CacheWrite == r.ProxyTotalPromptTokens
 
 	return c, c.failedNames()

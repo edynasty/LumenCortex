@@ -79,6 +79,7 @@ type ArmRunResult struct {
 	FinalGitHead               string                `json:"finalGitHead"`
 	MutatedFiles               []string              `json:"mutatedFiles"`
 	ExposureRecords            []ExposureAuditRecord `json:"exposureRecords,omitempty"`
+	ToolArgSchemaErrors        map[string]int        `json:"toolArgSchemaErrors,omitempty"`
 }
 
 // PairedTaskResult captures one task's complete pre-fork snapshot binding + isolated arm results.
@@ -95,6 +96,7 @@ type PairedTaskResult struct {
 	PreforkRequests                  int                     `json:"preforkRequests"`
 	PreforkTotalTokens               int64                   `json:"preforkTotalTokens"`
 	PreforkHiddenResponses           int                     `json:"preforkHiddenReasoningResponses"`
+	PreforkToolArgSchemaErrors       map[string]int          `json:"preforkToolArgSchemaErrors,omitempty"`
 	BaseSession                      []ObservableMessage     `json:"baseSession,omitempty"`
 	PreForkWorkspaceHash             string                  `json:"preForkWorkspaceHash,omitempty"`
 	PreForkConvPrefixHash            string                  `json:"preForkConvPrefixHash,omitempty"`
@@ -249,6 +251,7 @@ type PairedForkRunReport struct {
 	ProxyMessagesInput              *MessagesInputTotals    `json:"proxyMessagesInput,omitempty"`
 	CacheBreakdown                  *Stage1CacheBreakdown   `json:"cacheBreakdown,omitempty"`
 	ContentFaultCounts              map[string]int          `json:"contentFaultCounts,omitempty"`
+	ToolArgSchemaErrorCounts        map[string]int          `json:"toolArgSchemaErrorCounts,omitempty"`
 	ProxyTotalCompletionTok         int64                   `json:"proxyTotalCompletionTokens"`
 	ProxyTotalTokens                int64                   `json:"proxyTotalTokens"` // confirmed settled tokens ONLY; 0 does NOT mean zero spend when ProxyHalted/ProxyUncertainLockedTokens/ProxyObservedOverrunTokens > 0
 	ProxySettledEstCostUSD          float64                 `json:"proxySettledEstCostUsd"`
@@ -682,10 +685,25 @@ func runPairedForkTasks(ctx context.Context, cfg ExecutorConfig, idx Stage1Corpu
 			}
 		}
 		report.ProxyMessagesInput.Uncached = snap.TotalPromptTokens - report.ProxyMessagesInput.CacheRead - report.ProxyMessagesInput.CacheWrite
+		report.ProxyMessagesInput.NonCacheReadInput = report.ProxyMessagesInput.Uncached + report.ProxyMessagesInput.CacheWrite
 		report.CacheBreakdown = computeHaikuCacheBreakdown(snap.Ledger)
 		if len(faults) > 0 {
 			report.ContentFaultCounts = faults
 		}
+	}
+	schemaErrs := map[string]int{}
+	for _, tr := range report.Tasks {
+		for code, cnt := range tr.PreforkToolArgSchemaErrors {
+			schemaErrs[code] += cnt
+		}
+		for _, arm := range tr.Arms {
+			for code, cnt := range arm.ToolArgSchemaErrors {
+				schemaErrs[code] += cnt
+			}
+		}
+	}
+	if len(schemaErrs) > 0 {
+		report.ToolArgSchemaErrorCounts = schemaErrs
 	}
 	report.ProxyTotalTokens = snap.TotalTokens
 	report.ProxySettledEstCostUSD = snap.SettledEstCostUSD
@@ -868,6 +886,7 @@ func executeOnePairedTask(
 	var preforkReqs int
 	var preforkTok int64
 	var preforkHidden int
+	preforkSchemaErrors := map[string]int{}
 	var domainFailed bool
 	var forkTriggered bool
 	var preforkInfraErr bool
@@ -923,6 +942,9 @@ func executeOnePairedTask(
 		toolInfraFailure := false
 		complete := executeObservableTurn(ctx, rt, &messages, resp, func(tc ToolCall, result ToolExecutionResult) {
 			toolInfraFailure = toolInfraFailure || result.Infrastructure || result.Canceled
+			if result.SchemaErrorCode != "" {
+				preforkSchemaErrors[result.SchemaErrorCode]++
+			}
 			// Only a trusted domain_failure disposition qualifies (EXP002R-LIMIT-SINGLEPROC).
 			if domainFailed || tc.Name != "bash" || result.Disposition != ToolDispositionDomainFailure {
 				return
@@ -982,22 +1004,23 @@ func executeOnePairedTask(
 			triggerReason = status
 		}
 		return PairedTaskResult{
-			TaskID:                    spec.TaskID,
-			Cohort:                    spec.Cohort,
-			Archetype:                 spec.Archetype,
-			InitialGitCommitSHA:       headSHA,
-			ForkStatus:                status,
-			ForkTriggered:             false,
-			EligibleForPairedAnalysis: false,
-			ForkTriggerReason:         triggerReason,
-			PreforkRequests:           preforkReqs,
-			PreforkTotalTokens:        preforkTok,
-			PreforkHiddenResponses:    preforkHidden,
-			BaseSession:               slices.Clone(messages),
-			PlaceboEqualBytes:         true,
-			PrimaryPairOutcome:        "not_eligible_" + status,
-			PlaceboPairOutcome:        "not_eligible_" + status,
-			RunHaltObserved:           taskHalt(),
+			TaskID:                     spec.TaskID,
+			Cohort:                     spec.Cohort,
+			Archetype:                  spec.Archetype,
+			InitialGitCommitSHA:        headSHA,
+			ForkStatus:                 status,
+			ForkTriggered:              false,
+			EligibleForPairedAnalysis:  false,
+			ForkTriggerReason:          triggerReason,
+			PreforkRequests:            preforkReqs,
+			PreforkTotalTokens:         preforkTok,
+			PreforkHiddenResponses:     preforkHidden,
+			PreforkToolArgSchemaErrors: nonEmptyCounts(preforkSchemaErrors),
+			BaseSession:                slices.Clone(messages),
+			PlaceboEqualBytes:          true,
+			PrimaryPairOutcome:         "not_eligible_" + status,
+			PlaceboPairOutcome:         "not_eligible_" + status,
+			RunHaltObserved:            taskHalt(),
 		}, nil
 	}
 
@@ -1222,6 +1245,12 @@ func executeOnePairedTask(
 			complete := executeObservableTurn(armCtx, armRT, &armMsgs, resp, func(tc ToolCall, execRes ToolExecutionResult) {
 				toolInfraFailure = toolInfraFailure || execRes.Infrastructure || execRes.Canceled
 				res.ToolCalls++
+				if execRes.SchemaErrorCode != "" {
+					if res.ToolArgSchemaErrors == nil {
+						res.ToolArgSchemaErrors = map[string]int{}
+					}
+					res.ToolArgSchemaErrors[execRes.SchemaErrorCode]++
+				}
 				if tc.Name == "recall" {
 					res.ActiveRecallCalls++
 				}
@@ -1337,6 +1366,7 @@ func executeOnePairedTask(
 		PreforkRequests:                  preforkReqs,
 		PreforkTotalTokens:               preforkTok,
 		PreforkHiddenResponses:           preforkHidden,
+		PreforkToolArgSchemaErrors:       nonEmptyCounts(preforkSchemaErrors),
 		BaseSession:                      snap.ObservableSession,
 		EnvironmentFingerprint:           snap.EnvironmentFingerprint,
 		PreForkWorkspaceHash:             snap.PreForkWorkspaceHash,
@@ -1532,7 +1562,7 @@ func sendProviderRequest(
 	if len(body) > MaxBodyBytes {
 		return ProviderChatResponse{}, status, projectProviderError(status, ErrProtocolViolation)
 	}
-	out, err := ParseOpenAIChatResponse(resp.Header.Get("Content-Type"), body, modelCfg.Model, payload.Tools)
+	out, err := parseOpenAIChatResponseWithToolMode(resp.Header.Get("Content-Type"), body, modelCfg.Model, payload.Tools, usesLayeredToolArgValidation(modelCfg))
 	if err != nil {
 		return ProviderChatResponse{}, status, projectProviderError(status, err)
 	}
@@ -1550,6 +1580,13 @@ func sendProviderRequest(
 		}
 	}
 	return out, status, nil
+}
+
+func nonEmptyCounts(m map[string]int) map[string]int {
+	if len(m) == 0 {
+		return nil
+	}
+	return m
 }
 
 func sanitizeLabelToken(s string) string {
