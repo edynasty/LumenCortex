@@ -572,6 +572,7 @@ type deepSeekWireAudit struct {
 	UsageSeenAtOrAfterFinish bool
 	NonZeroReasoningUsage    bool
 	EarlierUsageInvalid      bool
+	ConflictingUsageEvents   bool
 	InvalidToolCallType      bool
 	HiddenToolArgKey         bool
 	FinishReason             string
@@ -580,6 +581,7 @@ type deepSeekWireAudit struct {
 	LegacyFunctionCall       bool
 	CredentialReflected      bool
 	RawUsage                 json.RawMessage
+	OffendingRawUsage        json.RawMessage
 	StrippedHiddenFields     []PreflightStrippedField
 	ChunkCount               int
 	UsedSSE                  bool
@@ -754,6 +756,8 @@ func auditDeepSeekRawSSE(raw []byte, expectedModel, credential string, thinkingE
 	var joinedReasoning []byte
 	var joinedDeltaContent []byte
 	var joinedMessageContent []byte
+	var prevUsage *ProviderUsage
+	var prevRawUsage json.RawMessage
 	defer func() {
 		clear(joinedReasoning)
 		clear(joinedDeltaContent)
@@ -904,12 +908,34 @@ func auditDeepSeekRawSSE(raw []byte, expectedModel, credential string, thinkingE
 						}
 					}
 					if rawUsage, ok := obj["usage"]; ok && !bytes.Equal(bytes.TrimSpace(rawUsage), []byte("null")) {
-						obs, _, _, faults := parseDeepSeekUsageStrict(rawUsage)
+						obs, pu, _, faults := parseDeepSeekUsageStrict(rawUsage)
 						if obs != nil && obs.Reasoning != nil && *obs.Reasoning != 0 {
 							audit.NonZeroReasoningUsage = true
 						}
-						if len(faults) > 0 {
+						if len(faults) > 0 || pu == nil {
 							audit.EarlierUsageInvalid = true
+							if len(audit.OffendingRawUsage) == 0 {
+								audit.OffendingRawUsage = slices.Clone(rawUsage)
+							}
+						} else {
+							if prevUsage != nil {
+								regressed := pu.Prompt < prevUsage.Prompt ||
+									pu.Completion < prevUsage.Completion ||
+									pu.Extra < prevUsage.Extra ||
+									pu.Total < prevUsage.Total ||
+									pu.Cached < prevUsage.Cached ||
+									pu.Reasoning < prevUsage.Reasoning
+								contradicted := pu.Prompt == prevUsage.Prompt && pu.Completion == prevUsage.Completion && *pu != *prevUsage
+								if regressed || contradicted {
+									audit.ConflictingUsageEvents = true
+									if len(audit.OffendingRawUsage) == 0 {
+										audit.OffendingRawUsage = slices.Clone(prevRawUsage)
+									}
+								}
+							}
+							uCopy := *pu
+							prevUsage = &uCopy
+							prevRawUsage = slices.Clone(rawUsage)
 						}
 						audit.RawUsage = slices.Clone(rawUsage)
 						audit.UsageSeenAtOrAfterFinish = audit.SawFinishReason
@@ -1263,6 +1289,43 @@ func executeDeepSeekViaCoreProvider(
 			out.UsageAnomalyFlags = slices.Clone(obs.UsageAnomalyFlags)
 		}
 	}
+	if wireAudit.ConflictingUsageEvents {
+		if !slices.Contains(out.UsageFaults, "conflicting_sse_usage_events") {
+			out.UsageFaults = append(out.UsageFaults, "conflicting_sse_usage_events")
+		}
+		if len(wireAudit.OffendingRawUsage) > 0 {
+			if offObs, _, offKeys, _ := parseDeepSeekUsageStrict(wireAudit.OffendingRawUsage); offObs != nil {
+				out.ObservedUsage = offObs
+				out.UsageKeys = offKeys
+				out.UsageAnomalyFlags = slices.Clone(offObs.UsageAnomalyFlags)
+			}
+		}
+		out.Usage = nil
+	}
+	if wireAudit.EarlierUsageInvalid {
+		if !slices.Contains(out.UsageFaults, "earlier_sse_usage_invalid") {
+			out.UsageFaults = append(out.UsageFaults, "earlier_sse_usage_invalid")
+		}
+		if len(wireAudit.OffendingRawUsage) > 0 {
+			offObs, _, offKeys, offFaults := parseDeepSeekUsageStrict(wireAudit.OffendingRawUsage)
+			if offObs != nil {
+				out.ObservedUsage = offObs
+				out.UsageAnomalyFlags = slices.Clone(offObs.UsageAnomalyFlags)
+			}
+			if len(offKeys) > 0 {
+				out.UsageKeys = offKeys
+			}
+			for _, f := range offFaults {
+				if !slices.Contains(out.UsageFaults, f) {
+					out.UsageFaults = append(out.UsageFaults, f)
+				}
+			}
+		}
+		out.Usage = nil
+	}
+	if len(out.UsageFaults) > 0 {
+		out.Usage = nil
+	}
 
 	// Strict fail-closed protocol/security checks (NEVER settled as arm-local):
 	if wireAudit.StreamErrorEvent {
@@ -1280,7 +1343,8 @@ func executeDeepSeekViaCoreProvider(
 	if !thinkingEnabled && wireAudit.NonZeroReasoningUsage {
 		return out, errors.New("DEEPSEEK_THINKING_NOT_DISABLED")
 	}
-	if wireAudit.EarlierUsageInvalid || len(out.UsageFaults) > 0 || out.ObservedUsage == nil || out.Usage == nil {
+	if wireAudit.EarlierUsageInvalid || wireAudit.ConflictingUsageEvents || len(out.UsageFaults) > 0 || out.ObservedUsage == nil || out.Usage == nil {
+		out.Usage = nil
 		return out, errMeterUsage
 	}
 	if wireAudit.UsedSSE && !wireAudit.UsageSeenAtOrAfterFinish {

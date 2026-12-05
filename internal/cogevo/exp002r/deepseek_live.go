@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"math/big"
 	"net"
 	"net/http"
 	"net/netip"
@@ -33,7 +34,7 @@ const (
 	deepseekPreflightMaxOutput       = 1024
 	deepseekStage1MaxOutput          = 8192
 	deepseekExtraReserveMax          = 16384
-	deepseekAuxCostMaxValue          = 10000.0
+	deepseekAuxCostMaxValue          = int64(10000)
 	deepseekDisabledFixtureMaxOutput = 4096
 	deepseekPreflightMaxReq1Bytes    = 2048
 	deepseekPreflightMaxReq2Bytes    = 32768
@@ -622,15 +623,40 @@ func parseDeepSeekUsageStrict(raw json.RawMessage) (*DeepSeekPreflightUsage, *Pr
 	return obs, pu, keys, faults
 }
 
-func validNonNegBoundedJSONNumber(trimmed []byte, maxVal float64) bool {
-	if len(trimmed) == 0 || trimmed[0] < '0' || trimmed[0] > '9' || !json.Valid(trimmed) {
+func validNonNegBoundedJSONNumber(trimmed []byte, maxInt int64) bool {
+	if len(trimmed) == 0 || len(trimmed) > 64 || trimmed[0] < '0' || trimmed[0] > '9' || !json.Valid(trimmed) {
 		return false
 	}
-	v, err := strconv.ParseFloat(string(trimmed), 64)
-	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v < 0 || v > maxVal {
+	s := string(trimmed)
+	if idx := strings.IndexAny(s, "eE"); idx >= 0 {
+		exp, err := strconv.Atoi(s[idx+1:])
+		if err != nil || exp > 12 || exp < -64 {
+			return false
+		}
+	}
+	r, ok := new(big.Rat).SetString(s)
+	if !ok || r.Sign() < 0 {
 		return false
 	}
-	return true
+	return r.Cmp(new(big.Rat).SetInt64(maxInt)) <= 0
+}
+
+func deepseekPreflightReserveCovers(cents, inputBound, outputCap, extraCap int64) bool {
+	if cents <= 0 || inputBound < 0 || outputCap < 0 || extraCap < 0 {
+		return false
+	}
+	const picosPerCent = picosPerUSD / 100
+	if cents > math.MaxInt64/picosPerCent {
+		return false
+	}
+	// Conservative local worst-case tariff (not supplier billing):
+	// prompt at 0.56/1M, completion + unattributed_extra at 0.84/1M.
+	tariff := MeterContract{
+		InputPicosPerToken:  560_000,
+		OutputPicosPerToken: 840_000,
+	}
+	costPicos, ok := tariff.cost(inputBound, outputCap, extraCap)
+	return ok && costPicos <= cents*picosPerCent
 }
 
 // inspectDeepSeekHiddenFields detects any non-empty hidden reasoning fields
@@ -814,7 +840,9 @@ func (p deepseekPreflight) loadApproval() (deepseekPreflightApproval, []byte, er
 		urlErr != nil || !deepseekModelApproved(a.ExpectedResponseModel) ||
 		a.IssuedAt.IsZero() || a.ExpiresAt.IsZero() || now.Before(a.IssuedAt) || !now.Before(a.ExpiresAt) || a.ExpiresAt.Sub(a.IssuedAt) > 24*time.Hour ||
 		a.ReserveUSDCents[0] <= 0 || a.ReserveUSDCents[1] <= 0 || !ok || total > a.BudgetUSDCents ||
-		a.ObservedInputStopTokens[0] <= 0 || a.ObservedInputStopTokens[1] <= 0 {
+		a.ObservedInputStopTokens[0] <= 0 || a.ObservedInputStopTokens[1] <= 0 ||
+		!deepseekPreflightReserveCovers(a.ReserveUSDCents[0], a.ObservedInputStopTokens[0], deepseekPreflightMaxOutput, deepseekExtraReserveMax) ||
+		!deepseekPreflightReserveCovers(a.ReserveUSDCents[1], a.ObservedInputStopTokens[1], deepseekPreflightMaxOutput, deepseekExtraReserveMax) {
 		return a, nil, errors.New("PREFLIGHT_APPROVAL_MISMATCH")
 	}
 	return a, b, nil
@@ -901,6 +929,11 @@ func (p deepseekPreflight) run(ctx context.Context) (dir string, err error) {
 		if err != nil || len(outboundBody) > limit {
 			clearEchoSlice(reqEcho)
 			return dir, ErrPreflightRequestBytesRefused
+		}
+		inputBound := max(int64(len(outboundBody))+32, a.ObservedInputStopTokens[slot])
+		if !deepseekPreflightReserveCovers(cents, inputBound, deepseekPreflightMaxOutput, deepseekExtraReserveMax) {
+			clearEchoSlice(reqEcho)
+			return dir, errors.New("PREFLIGHT_RESERVE_INSUFFICIENT")
 		}
 		id := fmt.Sprintf("exp002r-deepseek-%s-%d", filepath.Base(dir)[:32], slot+1)
 		prefix := fmt.Sprint(slot + 1)
@@ -1024,15 +1057,7 @@ func (p deepseekPreflight) request(ctx context.Context, a deepseekPreflightAppro
 			receipt.Check = "OBSERVED_EXTRA_TOKENS_EXCEEDED_RESERVATION"
 			return receipt, "", "", protocol.Echo{}
 		}
-		// Conservative local worst-case tariff check (not supplier billing):
-		// prompt at 0.56/1M, completion + unattributed_extra at 0.84/1M.
-		tariff := MeterContract{
-			InputPicosPerToken:  560_000,
-			OutputPicosPerToken: 840_000,
-		}
-		costPicos, costOK := tariff.cost(res.Usage.Prompt, res.Usage.Completion, res.Usage.Extra)
-		const picosPerCent = picosPerUSD / 100
-		if !costOK || a.ReserveUSDCents[slot] > math.MaxInt64/picosPerCent || costPicos > a.ReserveUSDCents[slot]*picosPerCent {
+		if !deepseekPreflightReserveCovers(a.ReserveUSDCents[slot], res.Usage.Prompt, res.Usage.Completion, res.Usage.Extra) {
 			clearProtocolEcho(&res.Echo)
 			receipt.Check = "OBSERVED_USAGE_EXCEEDED_RESERVE"
 			return receipt, "", "", protocol.Echo{}

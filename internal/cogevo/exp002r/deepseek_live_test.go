@@ -571,6 +571,8 @@ func TestDeepSeekPathBUsageCompatibility(t *testing.T) {
 			`{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15,"cost":0}`,
 			`{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15,"cost":0.00018}`,
 			`{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15,"cost":10000}`,
+			`{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15,"cost":10000.0000000000000}`,
+			`{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15,"cost":1e4}`,
 			`{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15,"cost":null}`,
 		}
 		for _, raw := range validCases {
@@ -591,6 +593,8 @@ func TestDeepSeekPathBUsageCompatibility(t *testing.T) {
 			{"array_cost", `{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15,"cost":[0.01]}`, "cost_invalid"},
 			{"bool_cost", `{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15,"cost":true}`, "cost_invalid"},
 			{"over_max_cost", `{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15,"cost":10000.01}`, "cost_invalid"},
+			{"over_max_cost_float64_rounding_edge", `{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15,"cost":10000.0000000000001}`, "cost_invalid"},
+			{"over_max_cost_sci_rounding_edge", `{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15,"cost":1.0000000000000001e4}`, "cost_invalid"},
 			{"overflow_cost", `{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15,"cost":1e999}`, "cost_invalid"},
 			{"other_unknown_key_still_rejected", `{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15,"cost":0.01,"vendor_secret":"abc"}`, "unknown_usage_key"},
 			{"wire_total_less_than_sum_still_rejected", `{"prompt_tokens":355,"completion_tokens":41,"total_tokens":390,"cost":0.01}`, "total_tokens_less_than_sum"},

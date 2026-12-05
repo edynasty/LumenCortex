@@ -712,10 +712,14 @@ func runPairedForkTasks(ctx context.Context, cfg ExecutorConfig, idx Stage1Corpu
 		cacheObservedByBucket := map[string]int{}
 		sseReqs := 0
 		unattributedExtraReqs := 0
+		anyExtraObserved := snap.TotalExtraTokens > 0
 		reasoningObservedReqs := 0
 		usageAnomalies := map[string]int{}
 		var reasoningTok int64
 		for _, e := range snap.Ledger {
+			if e.ObservedUsage != nil && (e.ObservedUsage.Extra > 0 || e.ObservedUsage.WireTotalExceedsSum) {
+				anyExtraObserved = true
+			}
 			if e.Status == ledgerCompleted && e.ObservedUsage != nil {
 				report.ProxyMessagesInput.CacheWrite += e.ObservedUsage.CacheWrite
 				reasoningTok += e.ObservedUsage.Reasoning
@@ -756,7 +760,7 @@ func runPairedForkTasks(ctx context.Context, cfg ExecutorConfig, idx Stage1Corpu
 			if len(usageAnomalies) > 0 {
 				report.UsageAnomalyCounts = usageAnomalies
 			}
-			allowExact := snap.TotalExtraTokens == 0 && unattributedExtraReqs == 0
+			allowExact := !anyExtraObserved
 			report.ExactTokenSavingsClaimAllowed = &allowExact
 			report.RouteIdentityStatus = RouteIdentityUnverified
 			report.ExploratoryScopeNote = "exploratory_engineering_pilot_under_combo_routing_non_statistical"

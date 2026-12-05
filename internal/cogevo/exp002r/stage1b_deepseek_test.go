@@ -2030,4 +2030,189 @@ func TestStage1BDeepSeekPathBCompatibilityAndDiagnostics(t *testing.T) {
 			t.Fatalf("unexpected route/scope/cost status: route=%q scope=%q cost=%q", rr.RouteIdentityStatus, rr.ExploratoryScopeNote, rr.ActualCostStatus)
 		}
 	})
+
+	t.Run("conflicting_sse_usage_cannot_erase_overrun_and_returns_nil_usage", func(t *testing.T) {
+		u, _ := url.Parse("https://local-sol-repro.invalid" + deepseekPreflightRoute)
+		req, err := BuildOpenAIChatRequest(Stage1DeepSeekModelConfig(), []ObservableMessage{
+			{Seq: 1, Role: "system", Content: DefaultSystemPrompt},
+			{Seq: 2, Role: "user", Content: "sol sse usage conflict check"},
+		}, StandardToolNames())
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// Case 1: earlier extra-token overrun (16490) followed by smaller total (105).
+		conflictSSE := strings.Join([]string{
+			sseEvent(`{"id":"sc1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"role":"assistant","content":"ok"},"finish_reason":null}]}`),
+			sseEvent(`{"id":"sc1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`),
+			sseEvent(`{"id":"sc1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[],"usage":{"prompt_tokens":100,"completion_tokens":5,"total_tokens":16490}}`),
+			sseEvent(`{"id":"sc1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[],"usage":{"prompt_tokens":100,"completion_tokens":5,"total_tokens":105}}`),
+			sseEvent(`[DONE]`),
+		}, "")
+		res1, err1 := executeDeepSeekViaCoreProvider(
+			context.Background(), u,
+			staticResponseRoundTripper{status: http.StatusOK, contentType: "text/event-stream; charset=utf-8", body: []byte(conflictSSE)},
+			testCred, deepseekPreflightModel, deepseekPreflightModel, "req-conflict-1", "exp002r/test",
+			req, nil, StandardToolNames(), 0, 10*time.Second,
+		)
+		if !errors.Is(err1, errMeterUsage) {
+			t.Fatalf("expected errMeterUsage on conflicting SSE usage events, got %v", err1)
+		}
+		if res1.Usage != nil {
+			t.Fatalf("trusted ProviderUsage MUST be nil on conflicting SSE usage, got %+v", res1.Usage)
+		}
+		if !strings.Contains(strings.Join(res1.UsageFaults, ","), "conflicting_sse_usage_events") {
+			t.Fatalf("expected conflicting_sse_usage_events fault, got %v", res1.UsageFaults)
+		}
+		if res1.ObservedUsage == nil || res1.ObservedUsage.WireTotal == nil || *res1.ObservedUsage.WireTotal != 16490 {
+			t.Fatalf("expected offending diagnostic observation wire_total=16490 preserved, got %+v", res1.ObservedUsage)
+		}
+
+		// Case 2: earlier invalid usage followed by clean final usage must still return nil ProviderUsage.
+		earlierInvalidSSE := strings.Join([]string{
+			sseEvent(`{"id":"sc2","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"role":"assistant","content":"ok"},"finish_reason":null}]}`),
+			sseEvent(`{"id":"sc2","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`),
+			sseEvent(`{"id":"sc2","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[],"usage":{"prompt_tokens":100,"completion_tokens":5,"total_tokens":120,"bad_key":1}}`),
+			sseEvent(`{"id":"sc2","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[],"usage":{"prompt_tokens":100,"completion_tokens":5,"total_tokens":105}}`),
+			sseEvent(`[DONE]`),
+		}, "")
+		res2, err2 := executeDeepSeekViaCoreProvider(
+			context.Background(), u,
+			staticResponseRoundTripper{status: http.StatusOK, contentType: "text/event-stream; charset=utf-8", body: []byte(earlierInvalidSSE)},
+			testCred, deepseekPreflightModel, deepseekPreflightModel, "req-conflict-2", "exp002r/test",
+			req, nil, StandardToolNames(), 0, 10*time.Second,
+		)
+		if !errors.Is(err2, errMeterUsage) {
+			t.Fatalf("expected errMeterUsage on earlier invalid SSE usage, got %v", err2)
+		}
+		if res2.Usage != nil {
+			t.Fatalf("trusted ProviderUsage MUST be nil when earlier SSE usage was invalid, got %+v", res2.Usage)
+		}
+		joinedFaults := strings.Join(res2.UsageFaults, ",")
+		if !strings.Contains(joinedFaults, "earlier_sse_usage_invalid") || !strings.Contains(joinedFaults, "unknown_usage_key") {
+			t.Fatalf("expected earlier_sse_usage_invalid + unknown_usage_key faults, got %v", res2.UsageFaults)
+		}
+		if res2.ObservedUsage == nil || res2.ObservedUsage.WireTotal == nil || *res2.ObservedUsage.WireTotal != 120 {
+			t.Fatalf("expected offending diagnostic observation wire_total=120 preserved, got %+v", res2.ObservedUsage)
+		}
+	})
+
+	t.Run("preflight_refuses_insufficient_reserve_before_dispatch", func(t *testing.T) {
+		var calls atomic.Int32
+		bigEcho := strings.Repeat("E", 16000)
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+			_, _ = io.WriteString(w, strings.Join([]string{
+				sseEvent(fmt.Sprintf(`{"id":"pr1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"role":"assistant","reasoning_content":%q},"finish_reason":null}]}`, bigEcho)),
+				sseEvent(`{"id":"pr1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_pr1","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"PREFLIGHT.txt\"}"}}]},"finish_reason":null}]}`),
+				sseEvent(`{"id":"pr1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`),
+				sseEvent(`{"id":"pr1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[],"usage":{"prompt_tokens":355,"completion_tokens":41,"total_tokens":500,"cost":0.0002}}`),
+				sseEvent(`[DONE]`),
+			}, ""))
+		}))
+		defer srv.Close()
+
+		roots := x509.NewCertPool()
+		roots.AddCert(srv.Certificate())
+		binSHA, _ := preflightExecutableSHA256()
+		now := time.Now().UTC()
+
+		// Subcase A: 1 cent per slot cannot cover even output(1024)+extra(16384) (~1.46 cents). Refused at loadApproval with 0 network calls.
+		rootA := filepath.Join(t.TempDir(), "pf-1cent")
+		_ = os.Mkdir(rootA, 0o700)
+		appA := deepseekPreflightApproval{
+			Schema:                  deepseekPreflightApprovalSchema,
+			AuthorizationID:         "ds-pf-1cent-001",
+			RiskAcceptance:          haikuRiskAcceptance,
+			ExecutableSHA256:        binSHA,
+			Endpoint:                srv.URL + deepseekPreflightRoute,
+			ExpectedResponseModel:   deepseekPreflightModel,
+			IssuedAt:                now.Add(-time.Minute),
+			ExpiresAt:               now.Add(time.Hour),
+			BudgetUSDCents:          2,
+			ReserveUSDCents:         [2]int64{1, 1},
+			ObservedInputStopTokens: [2]int64{4096, 4096},
+		}
+		rawA, _ := json.Marshal(appA)
+		_ = os.WriteFile(filepath.Join(rootA, "approval.json"), rawA, 0o600)
+		pfA := deepseekPreflight{root: rootA, now: func() time.Time { return now }, key: func() string { return testCred }, roots: &tls.Config{RootCAs: roots}, record: writeExclusiveRecord}
+		if _, err := pfA.run(context.Background()); err == nil || err.Error() != "PREFLIGHT_APPROVAL_MISMATCH" {
+			t.Fatalf("expected PREFLIGHT_APPROVAL_MISMATCH for 1-cent reserve, got %v", err)
+		}
+		if calls.Load() != 0 {
+			t.Fatalf("1-cent reserve MUST dispatch 0 requests, got %d", calls.Load())
+		}
+
+		// Subcase B: 2 cents per slot passes static check (4096 input + 1024 out + 16384 extra = 1.69 cents),
+		// but slot 1 carries 16000-byte Echo (~17132 input bound -> ~2.42 cents > 2 cents), so slot 1 is refused BEFORE dispatch.
+		rootB := filepath.Join(t.TempDir(), "pf-2cent-echo")
+		_ = os.Mkdir(rootB, 0o700)
+		appB := appA
+		appB.AuthorizationID = "ds-pf-2cent-echo-001"
+		appB.BudgetUSDCents = 4
+		appB.ReserveUSDCents = [2]int64{2, 2}
+		rawB, _ := json.Marshal(appB)
+		_ = os.WriteFile(filepath.Join(rootB, "approval.json"), rawB, 0o600)
+		pfB := deepseekPreflight{root: rootB, now: func() time.Time { return now }, key: func() string { return testCred }, roots: &tls.Config{RootCAs: roots}, record: writeExclusiveRecord}
+		if _, err := pfB.run(context.Background()); err == nil || err.Error() != "PREFLIGHT_RESERVE_INSUFFICIENT" {
+			t.Fatalf("expected PREFLIGHT_RESERVE_INSUFFICIENT before slot 1 dispatch with large Echo, got %v", err)
+		}
+		if calls.Load() != 1 {
+			t.Fatalf("slot 1 with insufficient Echo-inclusive reserve MUST NOT dispatch; calls=%d", calls.Load())
+		}
+	})
+
+	t.Run("overrun_extra_on_first_request_disables_exact_token_savings_claim", func(t *testing.T) {
+		canaryRoot := filepath.Join(filepath.Dir(locateStage1CorpusRoot(t)), "stage1b-canary-corpus")
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+			overTotal := int64(300 + 40 + deepseekExtraReserveMax + 5)
+			_, _ = io.WriteString(w, strings.Join([]string{
+				sseEvent(`{"id":"ov1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"role":"assistant","reasoning_content":"overrun thought"},"finish_reason":null}]}`),
+				sseEvent(`{"id":"ov1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"role":"assistant","content":"Done."},"finish_reason":null}]}`),
+				sseEvent(`{"id":"ov1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`),
+				sseEvent(fmt.Sprintf(`{"id":"ov1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[],"usage":{"prompt_tokens":300,"completion_tokens":40,"total_tokens":%d,"cost":0.02}}`, overTotal)),
+				sseEvent(`[DONE]`),
+			}, ""))
+		}))
+		defer srv.Close()
+
+		idx, specs, err := LoadDeepSeekStage1BCanaryCorpus(canaryRoot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir := t.TempDir()
+		b := DefaultDeepSeekStage1BCanaryBudgetSpec()
+		cfg := ProxyConfig{
+			Open: OpenCreate, RunID: "pathb-overrun-claim-check", RegistryDir: filepath.Join(dir, "reg"),
+			AuthorizationRef: "auth-overrun-claim", AllowedModel: deepseekPreflightModel, Stage: b.Stage,
+			MaxRequests: b.MaxRequests, MaxRequestsPerTask: b.MaxRequestsPerTask,
+			PreforkMaxRequests: b.PreforkMaxRequests, BranchMaxRequests: b.BranchMaxRequests,
+			PreforkMaxSteps: b.PreforkMaxSteps, MaxStepsPerBranch: b.MaxStepsPerBranch,
+			MaxTokens: b.MaxTokens, MaxTokensPerBranch: b.MaxTokensPerBranch, MaxCostUSD: b.MaxCostUSD,
+			WorstCaseInputUSDPer1M: b.WorstCaseInputUSDPer1M, WorstCaseOutputUSDPer1M: b.WorstCaseOutputUSDPer1M,
+			ThinkingReserveTokens: deepseekExtraReserveMax,
+			MaxConcurrency: 1, RequestTimeout: 10 * time.Second,
+		}
+		proxy, err := newStage1DeepSeekThinkingFixtureProxy(srv.URL, srv.Certificate(), deepseekPreflightModel, filepath.Join(dir, "ledger.json"), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rep, _ := runPairedForkTasks(context.Background(), ExecutorConfig{
+			CorpusRoot:   canaryRoot,
+			Proxy:        proxy,
+			WorkRootDir:  filepath.Join(dir, "work"),
+			Budget:       b,
+			RandomSeed:   deepseekStage1BCanarySeed,
+			ForkProtocol: ForkProtocolStage1BBaselineT0,
+		}, idx, specs, 11)
+		if !rep.ProxyHalted || rep.ProxyTotalUnattributedExtraTok != 0 || rep.UnattributedExtraRequests != 0 {
+			t.Fatalf("expected halted overrun with 0 settled extra totals, got halted=%v settledExtra=%d extraReqs=%d",
+				rep.ProxyHalted, rep.ProxyTotalUnattributedExtraTok, rep.UnattributedExtraRequests)
+		}
+		if rep.ExactTokenSavingsClaimAllowed == nil || *rep.ExactTokenSavingsClaimAllowed {
+			t.Fatalf("ExactTokenSavingsClaimAllowed MUST be false after an extra-token overrun, got %v", rep.ExactTokenSavingsClaimAllowed)
+		}
+	})
 }
