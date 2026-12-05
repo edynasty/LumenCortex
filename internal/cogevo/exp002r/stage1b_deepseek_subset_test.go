@@ -92,6 +92,8 @@ func TestDeepSeekStage1BSubsetDescribeAndCorpusOrder(t *testing.T) {
 		nil,
 		{},
 		allIDs,
+		{"S1-01", "S1-09"},
+		{"S1-08", "S1-09"},
 		{"S1-09", "S1-09"},
 		{"S1-99"},
 		{"S1-10", "S1-09"},
@@ -101,6 +103,51 @@ func TestDeepSeekStage1BSubsetDescribeAndCorpusOrder(t *testing.T) {
 		if _, _, _, _, err := LoadFrozenStage1Subset(corpusRoot, tc); err == nil {
 			t.Fatalf("case %d (%v): expected LoadFrozenStage1Subset error, got nil", i, tc)
 		}
+	}
+
+	// Sol P2 regression: modifying a corpus file AND updating its MANIFEST.sha256
+	// entry still has 123 self-consistent files, yet MUST be rejected by BOTH
+	// DescribeDeepSeekStage1BSubset and LoadFrozenStage1Subset because it does
+	// not match the canonical frozen corpus manifest SHA-256.
+	tamperedRoot := filepath.Join(t.TempDir(), "tampered-corpus")
+	if err := os.CopyFS(tamperedRoot, os.DirFS(corpusRoot)); err != nil {
+		t.Fatalf("CopyFS corpus: %v", err)
+	}
+	targetRel := filepath.Join("tasks", "S1-09", "spec.json")
+	targetPath := filepath.Join(tamperedRoot, targetRel)
+	origBytes, err := os.ReadFile(targetPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	modBytes := append(origBytes, '\n')
+	if err := os.WriteFile(targetPath, modBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	manifestPath := filepath.Join(tamperedRoot, "MANIFEST.sha256")
+	manifestBytes, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldHex := sha256Hex(origBytes)
+	newHex := sha256Hex(modBytes)
+	updatedManifest := strings.Replace(string(manifestBytes), oldHex+"  "+filepath.ToSlash(targetRel), newHex+"  "+filepath.ToSlash(targetRel), 1)
+	if updatedManifest == string(manifestBytes) {
+		t.Fatalf("failed to update manifest entry for %s", targetRel)
+	}
+	if err := os.WriteFile(manifestPath, []byte(updatedManifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Confirm VerifyCorpusManifest itself still passes with 123 files on the reminted corpus...
+	if n, err := VerifyCorpusManifest(tamperedRoot); err != nil || n != 123 {
+		t.Fatalf("expected reminted tampered corpus to pass VerifyCorpusManifest(123), got n=%d err=%v", n, err)
+	}
+	// ...yet BOTH DescribeDeepSeekStage1BSubset and LoadFrozenStage1Subset MUST reject it.
+	var tamperedBuf bytes.Buffer
+	if err := DescribeDeepSeekStage1BSubset(&tamperedBuf, tamperedRoot); err == nil {
+		t.Fatalf("DescribeDeepSeekStage1BSubset MUST reject reminted non-canonical corpus")
+	}
+	if _, _, _, _, err := LoadFrozenStage1Subset(tamperedRoot, wantIDs); err == nil {
+		t.Fatalf("LoadFrozenStage1Subset MUST reject reminted non-canonical corpus")
 	}
 }
 
@@ -491,6 +538,48 @@ func TestDeepSeekStage1BSubsetGatesBudgetIsolationAndEndToEnd(t *testing.T) {
 		}
 	})
 
+	t.Run("rejects_s1_01_to_s1_08_even_when_parent_report_swaps_them", func(t *testing.T) {
+		fx := setupTestParentStage1BFixture(t, corpusRoot, endpoint)
+		// Swap S1-02 and S1-09 in parent report.json so S1-02 looks unattempted in report
+		// and does not appear in the 2-entry fixture ledger (S1-01, S1-08).
+		repPath := filepath.Join(fx.parentDir, "report.json")
+		var parentRep PairedForkRunReport
+		rb, err := os.ReadFile(repPath)
+		if err != nil || json.Unmarshal(rb, &parentRep) != nil {
+			t.Fatalf("read parent report: %v", err)
+		}
+		parentRep.Tasks[1].TaskID = "S1-09"
+		parentRep.TasksNotAttempted[0].TaskID = "S1-02"
+		writeTestJSON(t, repPath, parentRep)
+
+		app := makeApproval(fx, "owner-subset-swap-01", []string{"S1-02", "S1-10"}, 90, 1_000_000, 1.00)
+		writeTestJSON(t, filepath.Join(fx.root, "approval.json"), app)
+		if _, err := makeRunner(fx).run(context.Background(), corpusRoot); !errors.Is(err, ErrDeepSeekSubsetDuplicateTask) {
+			t.Fatalf("expected ErrDeepSeekSubsetDuplicateTask for S1-02 despite swapped parent report, got %v", err)
+		}
+	})
+
+	t.Run("rejects_unfinished_parent_ledger_transaction_artifacts", func(t *testing.T) {
+		for _, suffix := range []string{".pending", ".tmp"} {
+			fx := setupTestParentStage1BFixture(t, corpusRoot, endpoint)
+			artifact := filepath.Join(fx.parentDir, "ledger", "state.json"+suffix)
+			if suffix == ".pending" {
+				if err := os.Mkdir(artifact, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if err := os.WriteFile(artifact, []byte("{}"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			app := makeApproval(fx, "owner-subset-tx-"+strings.TrimPrefix(suffix, "."), []string{"S1-09", "S1-15"}, 45, 1_000_000, 1.00)
+			writeTestJSON(t, filepath.Join(fx.root, "approval.json"), app)
+			if _, err := makeRunner(fx).run(context.Background(), corpusRoot); !errors.Is(err, ErrDeepSeekSubsetParentInvalid) {
+				t.Fatalf("suffix %s: expected ErrDeepSeekSubsetParentInvalid, got %v", suffix, err)
+			}
+		}
+	})
+
 	t.Run("rejects_task_present_in_parent_ledger", func(t *testing.T) {
 		fx := setupTestParentStage1BFixture(t, corpusRoot, endpoint)
 		// Add S1-09 to parent ledger even though parent report lists S1-09 in tasksNotAttempted.
@@ -611,15 +700,48 @@ func TestDeepSeekStage1BSubsetGatesBudgetIsolationAndEndToEnd(t *testing.T) {
 		}
 	})
 
-	t.Run("fails_closed_on_corrupt_prior_subset_dir", func(t *testing.T) {
-		fx := setupTestParentStage1BFixture(t, corpusRoot, endpoint)
-		if err := os.Mkdir(filepath.Join(fx.root, "stray-corrupt-dir"), 0o700); err != nil {
+	t.Run("fails_closed_on_corrupt_prior_subset_dir_and_empty_json_claim", func(t *testing.T) {
+		// Case A: missing claim.json
+		fx1 := setupTestParentStage1BFixture(t, corpusRoot, endpoint)
+		if err := os.Mkdir(filepath.Join(fx1.root, "stray-corrupt-dir"), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		app := makeApproval(fx, "owner-subset-corrupt-01", []string{"S1-09", "S1-15"}, 45, 1_000_000, 1.00)
-		writeTestJSON(t, filepath.Join(fx.root, "approval.json"), app)
-		if _, err := makeRunner(fx).run(context.Background(), corpusRoot); !errors.Is(err, ErrDeepSeekSubsetParentSuperseded) {
-			t.Fatalf("expected ErrDeepSeekSubsetParentSuperseded on corrupt prior subdir, got %v", err)
+		app1 := makeApproval(fx1, "owner-subset-corrupt-01", []string{"S1-09", "S1-15"}, 45, 1_000_000, 1.00)
+		writeTestJSON(t, filepath.Join(fx1.root, "approval.json"), app1)
+		if _, err := makeRunner(fx1).run(context.Background(), corpusRoot); !errors.Is(err, ErrDeepSeekSubsetParentSuperseded) {
+			t.Fatalf("expected ErrDeepSeekSubsetParentSuperseded on missing claim.json, got %v", err)
+		}
+
+		// Case B (Sol P2): valid JSON `{}` in prior claim.json with no parent marker MUST fail closed.
+		fx2 := setupTestParentStage1BFixture(t, corpusRoot, endpoint)
+		priorDir := filepath.Join(fx2.root, strings.Repeat("b", 64))
+		if err := os.Mkdir(priorDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(priorDir, "claim.json"), []byte("{}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		app2 := makeApproval(fx2, "owner-subset-corrupt-02", []string{"S1-09", "S1-15"}, 45, 1_000_000, 1.00)
+		writeTestJSON(t, filepath.Join(fx2.root, "approval.json"), app2)
+		if _, err := makeRunner(fx2).run(context.Background(), corpusRoot); !errors.Is(err, ErrDeepSeekSubsetParentSuperseded) {
+			t.Fatalf("expected ErrDeepSeekSubsetParentSuperseded on empty JSON {} prior claim, got %v", err)
+		}
+
+		// Case C: well-formed prior claim whose directory name does not match sha256(authorization_id) MUST fail closed.
+		fx3 := setupTestParentStage1BFixture(t, corpusRoot, endpoint)
+		priorDir3 := filepath.Join(fx3.root, strings.Repeat("c", 64))
+		if err := os.Mkdir(priorDir3, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		unrelated := makeApproval(fx3, "owner-other-subset-99", []string{"S1-09", "S1-15"}, 45, 1_000_000, 1.00)
+		unrelated.ParentAuthorizationID = "owner-other-parent-99"
+		writeTestJSON(t, filepath.Join(priorDir3, "claim.json"), struct {
+			Approval deepseekStage1BSubsetApproval `json:"approval"`
+		}{Approval: unrelated})
+		app3 := makeApproval(fx3, "owner-subset-corrupt-03", []string{"S1-09", "S1-15"}, 45, 1_000_000, 1.00)
+		writeTestJSON(t, filepath.Join(fx3.root, "approval.json"), app3)
+		if _, err := makeRunner(fx3).run(context.Background(), corpusRoot); !errors.Is(err, ErrDeepSeekSubsetParentSuperseded) {
+			t.Fatalf("expected ErrDeepSeekSubsetParentSuperseded on mismatched prior claim dir name, got %v", err)
 		}
 	})
 

@@ -34,6 +34,8 @@ const (
 	deepseekStage1BSubsetStateDir           = ".lumen-exp002r-deepseek-stage1b-subset"
 	deepseekStage1BSubsetReportSchema       = "exp002r-deepseek-stage1b-subset-v1"
 	deepseekStage1BSubsetExploratoryNote    = "exploratory_remaining_risk_cohort_subset_under_combo_routing_non_statistical"
+	frozenStage1CorpusManifestSHA256        = "c04d3e2f67d37e62e4d37547f3301343394d0063dc6393e9a5ca7cf35575d804"
+	frozenStage1CorpusFileCount             = 123
 )
 
 var (
@@ -99,10 +101,44 @@ func DefaultDeepSeekStage1BSubsetBudgetSpec(eligibleCount, negativeCount int) St
 	}
 }
 
-// LoadFrozenStage1Subset loads the full 123-file frozen stage1-corpus without
-// modifying it and extracts strictly the requested taskIDs in exact frozen
-// corpus order, refusing empty, full-corpus, duplicate, reordered, or unknown IDs.
+func remainingRiskCohortAllowedPos(taskID string) (int, bool) {
+	for i, tid := range DefaultRemainingRiskCohortTaskIDs() {
+		if tid == taskID {
+			return i, true
+		}
+	}
+	return -1, false
+}
+
+// verifyFrozenStage1CorpusIdentity enforces both the full 123-file manifest
+// integrity check AND the canonical frozen stage1-corpus MANIFEST.sha256 digest.
+func verifyFrozenStage1CorpusIdentity(corpusRoot string) (int, string, error) {
+	verifiedFiles, err := VerifyCorpusManifest(corpusRoot)
+	if err != nil {
+		return 0, "", err
+	}
+	if verifiedFiles != frozenStage1CorpusFileCount {
+		return 0, "", fmt.Errorf("frozen corpus file count mismatch: got %d want %d", verifiedFiles, frozenStage1CorpusFileCount)
+	}
+	manifest, err := os.ReadFile(filepath.Join(corpusRoot, "MANIFEST.sha256"))
+	if err != nil {
+		return 0, "", err
+	}
+	manifestSHA := sha256Hex(manifest)
+	if manifestSHA != frozenStage1CorpusManifestSHA256 {
+		return 0, "", fmt.Errorf("frozen corpus MANIFEST.sha256 mismatch: got %s want %s", manifestSHA, frozenStage1CorpusManifestSHA256)
+	}
+	return verifiedFiles, manifestSHA, nil
+}
+
+// LoadFrozenStage1Subset verifies the canonical frozen 123-file stage1-corpus
+// without modifying it and extracts strictly the requested taskIDs from the
+// ordered S1-09..S1-20 remaining-risk-cohort allowlist, refusing S1-01..S1-08,
+// empty, full-corpus, duplicate, reordered, or unknown IDs.
 func LoadFrozenStage1Subset(corpusRoot string, taskIDs []string) (Stage1CorpusIndex, []Stage1TaskSpec, int, int, error) {
+	if _, _, err := verifyFrozenStage1CorpusIdentity(corpusRoot); err != nil {
+		return Stage1CorpusIndex{}, nil, 0, 0, err
+	}
 	idx, allSpecs, err := LoadStage1Corpus(corpusRoot)
 	if err != nil {
 		return Stage1CorpusIndex{}, nil, 0, 0, err
@@ -126,6 +162,9 @@ func LoadFrozenStage1Subset(corpusRoot string, taskIDs []string) (Stage1CorpusIn
 		pos, ok := posByID[tid]
 		if !ok {
 			return Stage1CorpusIndex{}, nil, 0, 0, fmt.Errorf("unknown task ID %q not in frozen corpus", tid)
+		}
+		if _, allowed := remainingRiskCohortAllowedPos(tid); !allowed {
+			return Stage1CorpusIndex{}, nil, 0, 0, fmt.Errorf("%w: task ID %q is outside frozen remaining-risk allowlist S1-09..S1-20", ErrDeepSeekSubsetDuplicateTask, tid)
 		}
 		if pos <= lastPos {
 			return Stage1CorpusIndex{}, nil, 0, 0, fmt.Errorf("subset task ID %q violates frozen corpus order", tid)
@@ -251,11 +290,7 @@ func DescribeDeepSeekStage1BSubset(w io.Writer, corpusRoot string) error {
 	if err != nil {
 		return err
 	}
-	verifiedFiles, err := VerifyCorpusManifest(corpusRoot)
-	if err != nil {
-		return err
-	}
-	manifest, err := os.ReadFile(filepath.Join(corpusRoot, "MANIFEST.sha256"))
+	verifiedFiles, manifestSHA, err := verifyFrozenStage1CorpusIdentity(corpusRoot)
 	if err != nil {
 		return err
 	}
@@ -314,7 +349,7 @@ func DescribeDeepSeekStage1BSubset(w io.Writer, corpusRoot string) error {
 		ModelConfig:             Stage1DeepSeekModelConfig(),
 		EchoPolicy:              deepseekStage1EchoPolicy,
 		ExecutableSHA256:        executable,
-		CorpusManifestSHA256:    sha256Hex(manifest),
+		CorpusManifestSHA256:    manifestSHA,
 		CorpusFilesVerified:     verifiedFiles,
 		TaskIDs:                 taskIDs,
 		TaskIDsSHA256:           taskIDsSHA,
@@ -490,9 +525,16 @@ func (s deepseekStage1BSubset) verifyParentAndRemainingBudget(a deepseekStage1BS
 		}
 	}
 
-	// 5. Verify parent ledger integrity and compute committed usage INCLUDING
-	// uncertain locks (never releasing uncertain tokens or cost).
-	st, err := readProxyState(filepath.Join(parentDir, "ledger", "state.json"))
+	// 5. Verify parent ledger integrity (refusing unfinished .pending/.tmp
+	// transactions) and compute committed usage INCLUDING uncertain locks
+	// (never releasing uncertain tokens or cost).
+	statePath := filepath.Join(parentDir, "ledger", "state.json")
+	for _, suffix := range []string{".pending", ".tmp"} {
+		if _, statErr := os.Lstat(statePath + suffix); !errors.Is(statErr, os.ErrNotExist) {
+			return audit, ErrDeepSeekSubsetParentInvalid
+		}
+	}
+	st, err := readProxyState(statePath)
 	if err != nil {
 		return audit, ErrDeepSeekSubsetParentInvalid
 	}
@@ -706,6 +748,12 @@ func (s deepseekStage1BSubset) checkNoPriorSupplementForParent(authID, parentAut
 		if json.Unmarshal(raw, &marker) != nil {
 			return ErrDeepSeekSubsetParentSuperseded
 		}
+		markerSHA, shaErr := canonicalTaskIDsSHA256(marker.TaskIDs)
+		if marker.ParentAuthorizationID != parentAuthID ||
+			!preflightAuthIDPattern.MatchString(marker.AuthorizationID) ||
+			len(marker.TaskIDs) == 0 || shaErr != nil || marker.TaskIDsSHA256 != markerSHA {
+			return ErrDeepSeekSubsetParentSuperseded
+		}
 		if marker.AuthorizationID == authID {
 			return ErrDeepSeekSubsetConsumed
 		}
@@ -736,6 +784,15 @@ func (s deepseekStage1BSubset) checkNoPriorSupplementForParent(authID, parentAut
 			Approval deepseekStage1BSubsetApproval `json:"approval"`
 		}
 		if json.Unmarshal(raw, &prior) != nil {
+			return ErrDeepSeekSubsetParentSuperseded
+		}
+		priorSHA, shaErr := canonicalTaskIDsSHA256(prior.Approval.TaskIDs)
+		if prior.Approval.Schema != deepseekStage1BSubsetApprovalSchema ||
+			!preflightAuthIDPattern.MatchString(prior.Approval.AuthorizationID) ||
+			!preflightAuthIDPattern.MatchString(prior.Approval.ParentAuthorizationID) ||
+			len(prior.Approval.TaskIDs) == 0 || shaErr != nil || prior.Approval.TaskIDsSHA256 != priorSHA ||
+			sha256Hex([]byte(prior.Approval.AuthorizationID)) != ent.Name() {
+			// Fail closed on semantically empty or corrupt prior claim JSON (e.g. {}).
 			return ErrDeepSeekSubsetParentSuperseded
 		}
 		if prior.Approval.AuthorizationID == authID {
@@ -832,12 +889,8 @@ func (s deepseekStage1BSubset) run(ctx context.Context, corpusRoot string) (dir 
 	if err != nil {
 		return "", err
 	}
-	manifestCount, err := VerifyCorpusManifest(corpusRoot)
-	if err != nil {
-		return "", ErrDeepSeekSubsetApprovalInvalid
-	}
-	manifest, err := os.ReadFile(filepath.Join(corpusRoot, "MANIFEST.sha256"))
-	if err != nil || sha256Hex(manifest) != a.CorpusManifestSHA256 {
+	manifestCount, manifestSHA, err := verifyFrozenStage1CorpusIdentity(corpusRoot)
+	if err != nil || manifestSHA != a.CorpusManifestSHA256 {
 		return "", ErrDeepSeekSubsetApprovalInvalid
 	}
 	fullIdx, _, err := LoadStage1Corpus(corpusRoot)
@@ -846,6 +899,9 @@ func (s deepseekStage1BSubset) run(ctx context.Context, corpusRoot string) (dir 
 	}
 	subsetIdx, subsetSpecs, eligibleCount, negativeCount, err := LoadFrozenStage1Subset(corpusRoot, a.TaskIDs)
 	if err != nil {
+		if errors.Is(err, ErrDeepSeekSubsetDuplicateTask) {
+			return "", ErrDeepSeekSubsetDuplicateTask
+		}
 		return "", ErrDeepSeekSubsetApprovalInvalid
 	}
 	b, cfg, subsetCostPicos, err := s.budget(a, eligibleCount, negativeCount)
