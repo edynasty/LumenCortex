@@ -17,7 +17,7 @@ import (
 	"github.com/edynasty/LumenCortex/internal/cogevo/exp002r"
 )
 
-const usage = "usage: exp002r-deepseek-stage1 describe|run|stage1-describe <corpus-root>|stage1-run <corpus-root>|stage1b-eligibility <corpus-root>|stage1b-canary-describe <canary-root>|stage1b-canary-run <canary-root>|stage1b-describe <corpus-root>|stage1b-run <corpus-root>"
+const usage = "usage: exp002r-deepseek-stage1 describe|run|stage1-describe <corpus-root>|stage1-run <corpus-root>|stage1b-eligibility <corpus-root>|stage1b-canary-describe <canary-root>|stage1b-canary-run <canary-root>|stage1b-describe <corpus-root>|stage1b-run <corpus-root>|stage1b-subset-describe <corpus-root>|stage1b-subset-run <corpus-root>"
 
 func main() {
 	os.Exit(run(os.Args[1:]))
@@ -93,6 +93,20 @@ func run(args []string) int {
 			return 1
 		}
 		fmt.Fprintf(os.Stdout, "STAGE1B_COMPLETED; actual cost pending reconciliation; journal=%q\n", dir)
+		return 0
+	case args[0] == "stage1b-subset-describe" && len(args) == 2:
+		if err := exp002r.DescribeDeepSeekStage1BSubset(os.Stdout, args[1]); err != nil {
+			fmt.Fprintf(os.Stderr, "cannot describe Stage 1B Subset: %v\n", err)
+			return 1
+		}
+		return 0
+	case args[0] == "stage1b-subset-run" && len(args) == 2:
+		dir, err := exp002r.RunDeepSeekStage1BSubset(ctx, args[1])
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "%v; journal=%q\n", err, dir)
+			return 1
+		}
+		fmt.Fprintf(os.Stdout, "STAGE1B_SUBSET_COMPLETED; actual cost pending reconciliation; journal=%q\n", dir)
 		return 0
 	default:
 		fmt.Fprintln(os.Stderr, usage)
