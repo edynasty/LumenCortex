@@ -464,9 +464,9 @@ func TestStage1BDeepSeekContentFaultPersistedInLedger(t *testing.T) {
 		MaxConcurrency:          1,
 		RequestTimeout:          15 * time.Second,
 	}
-	proxy, err := newStage1DeepSeekFixtureProxy(srv.URL, srv.Certificate(), deepseekPreflightModel, ledgerPath, cfg)
+	proxy, err := newStage1DeepSeekThinkingFixtureProxy(srv.URL, srv.Certificate(), deepseekPreflightModel, ledgerPath, cfg)
 	if err != nil {
-		t.Fatalf("newStage1DeepSeekFixtureProxy: %v", err)
+		t.Fatalf("newStage1DeepSeekThinkingFixtureProxy: %v", err)
 	}
 	ps := httptest.NewServer(proxy)
 	defer ps.Close()
@@ -867,11 +867,31 @@ func TestStage1BDeepSeekCanaryAndStage1BGatingOffline(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Sol P1-3 regression: Stage 1B gate MUST reject preflight receipts that never
+	// observed/replayed Core Echo even when Check=="OK" and UsedSSE==true.
+	if (deepseekStage1{preflightRoot: pfRoot}).stage1bPreflightPassed(pfAuthID, srv.URL+deepseekPreflightRoute, deepseekPreflightModel, binSHA) {
+		t.Fatalf("stage1bPreflightPassed must reject preflight without verified Core Echo replay")
+	}
+	rec1Bytes, _ := json.Marshal(deepseekPreflightReceipt{Check: "OK", UsedSSE: true, EchoObserved: true, EchoBytes: 42})
+	rec2Mismatch, _ := json.Marshal(deepseekPreflightReceipt{Check: "OK", UsedSSE: true, EchoSentBytes: 17})
+	if err := os.WriteFile(filepath.Join(pfClaimDir, "1-result.json"), rec1Bytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pfClaimDir, "2-result.json"), rec2Mismatch, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if (deepseekStage1{preflightRoot: pfRoot}).stage1bPreflightPassed(pfAuthID, srv.URL+deepseekPreflightRoute, deepseekPreflightModel, binSHA) {
+		t.Fatalf("stage1bPreflightPassed must reject mismatched req2 EchoSentBytes != req1 EchoBytes")
+	}
+	rec2OK, _ := json.Marshal(deepseekPreflightReceipt{Check: "OK", UsedSSE: true, EchoSentBytes: 42})
+	if err := os.WriteFile(filepath.Join(pfClaimDir, "2-result.json"), rec2OK, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if (deepseekStage1{preflightRoot: pfRoot}).stage1bPreflightPassed(pfAuthID, srv.URL+deepseekPreflightRoute, deepseekPreflightModel, strings.Repeat("f", 64)) {
 		t.Fatalf("stage1bPreflightPassed must reject executable SHA mismatch")
 	}
 	if !(deepseekStage1{preflightRoot: pfRoot}).stage1bPreflightPassed(pfAuthID, srv.URL+deepseekPreflightRoute, deepseekPreflightModel, binSHA) {
-		t.Fatalf("stage1bPreflightPassed expected true for matching SSE preflight")
+		t.Fatalf("stage1bPreflightPassed expected true for matching SSE+Echo preflight")
 	}
 
 	// Run Stage 1B Canary end-to-end.
@@ -1112,4 +1132,375 @@ func TestStage1BDeepSeekThinkingEchoStoreNonSerializableAndIsolated(t *testing.T
 	if store.ActiveArmCount() != 0 || store.ActiveEntryCount() != 0 {
 		t.Fatalf("ClearAll failed: activeArms=%d entries=%d", store.ActiveArmCount(), store.ActiveEntryCount())
 	}
+
+	// 7. CloseAndClear permanently seals store against post-stop insertions.
+	store.Store("stage1b/T1/silent_control", 2, msgA1, echoSilent)
+	store.CloseAndClear()
+	if store.ActiveArmCount() != 0 || store.ActiveEntryCount() != 0 {
+		t.Fatalf("CloseAndClear did not clear entries: arms=%d entries=%d", store.ActiveArmCount(), store.ActiveEntryCount())
+	}
+	store.Store("stage1b/T1/silent_control", 2, msgA1, echoSilent)
+	if store.ActiveArmCount() != 0 || store.BuildRequestEcho("stage1b/T1/silent_control", msgsSilent) != nil {
+		t.Fatalf("closed store MUST ignore subsequent Store calls")
+	}
+}
+
+// TestStage1BDeepSeekSolDeltaRegressions covers all four findings from the
+// independent engineering delta review:
+//   - P1-1: proxy Stop / internal halt seals and clears Echo so in-flight
+//     tool responses cannot restore Echo after Stop;
+//   - P1-2: split credential across legal delta.reasoning_content chunks inside
+//     a malformed-DSML SSE stream (and JSON type:7 response) halts globally
+//     with DEEPSEEK_RESPONSE_CREDENTIAL_REFLECTION before Core error settlement;
+//   - P1-3: Preflight Request 1 without reasoning_content fails closed with
+//     THINKING_ECHO_MISSING before Request 2;
+//   - P2: legacy disabled-only DeepSeek TLS fixture proxy preserves its
+//     disabled-only contract while the explicit thinking fixture enforces
+//     enabled/high.
+func TestStage1BDeepSeekSolDeltaRegressions(t *testing.T) {
+	const testCred = "sk-deepseek-sol-regression-cred-9988"
+
+	// --- P1-2a: Split credential across delta.reasoning_content on malformed DSML ---
+	t.Run("split_cred_in_reasoning_with_malformed_dsml_halts_globally", func(t *testing.T) {
+		half1 := testCred[:len(testCred)/2]
+		half2 := testCred[len(testCred)/2:]
+		sseBody := strings.Join([]string{
+			sseEvent(fmt.Sprintf(`{"id":"c1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"role":"assistant","reasoning_content":%q},"finish_reason":null}]}`, "prefix "+half1)),
+			sseEvent(fmt.Sprintf(`{"id":"c1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"reasoning_content":%q},"finish_reason":null}]}`, half2+" suffix")),
+			sseEvent(`{"id":"c1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"content":"<｜DSML｜function_calls><｜DSML｜invoke name=\"read_file\">"},"finish_reason":null}]}`),
+			sseEvent(`{"id":"c1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`),
+			sseEvent(`{"id":"c1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[],"usage":{"prompt_tokens":100,"completion_tokens":32,"total_tokens":132,"completion_tokens_details":{"reasoning_tokens":16}}}`),
+			sseEvent(`[DONE]`),
+		}, "")
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+			_, _ = io.WriteString(w, sseBody)
+		}))
+		defer srv.Close()
+
+		ep, _ := url.Parse(srv.URL + deepseekPreflightRoute)
+		reqPayload, err := BuildOpenAIChatRequest(Stage1DeepSeekModelConfig(), []ObservableMessage{
+			{Seq: 1, Role: "system", Content: DefaultSystemPrompt},
+			{Seq: 2, Role: "user", Content: "split cred in reasoning + dsml"},
+		}, StandardToolNames())
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := executeDeepSeekViaCoreProvider(context.Background(), ep, srv.Client().Transport, testCred,
+			deepseekPreflightModel, deepseekPreflightModel, "req-p1-2a", "exp002r/test/p1-2a", reqPayload, nil, StandardToolNames(), 8192, 10*time.Second)
+		if err == nil || err.Error() != "DEEPSEEK_RESPONSE_CREDENTIAL_REFLECTION" || errors.Is(err, errDeepSeekContent) {
+			t.Fatalf("expected global DEEPSEEK_RESPONSE_CREDENTIAL_REFLECTION, got err=%v", err)
+		}
+		if !res.Echo.IsZero() {
+			t.Fatalf("expected Echo cleared on error")
+		}
+	})
+
+	// --- P1-2b: Credential in JSON message.reasoning_content with non-string tool type:7 ---
+	t.Run("json_cred_in_reasoning_with_type7_halts_globally", func(t *testing.T) {
+		jsonBody := fmt.Sprintf(`{"id":"j1","object":"chat.completion","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"message":{"role":"assistant","reasoning_content":"leaked %s","content":"","tool_calls":[{"id":"call_1","type":7,"function":{"name":"read_file","arguments":"{\"path\":\"a.py\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":100,"completion_tokens":32,"total_tokens":132,"completion_tokens_details":{"reasoning_tokens":16}}}`, testCred)
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, jsonBody)
+		}))
+		defer srv.Close()
+
+		ep, _ := url.Parse(srv.URL + deepseekPreflightRoute)
+		reqPayload, err := BuildOpenAIChatRequest(Stage1DeepSeekModelConfig(), []ObservableMessage{
+			{Seq: 1, Role: "system", Content: DefaultSystemPrompt},
+			{Seq: 2, Role: "user", Content: "json cred in reasoning + type 7"},
+		}, StandardToolNames())
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = executeDeepSeekViaCoreProvider(context.Background(), ep, srv.Client().Transport, testCred,
+			deepseekPreflightModel, deepseekPreflightModel, "req-p1-2b", "exp002r/test/p1-2b", reqPayload, nil, StandardToolNames(), 8192, 10*time.Second)
+		if err == nil || err.Error() != "DEEPSEEK_RESPONSE_CREDENTIAL_REFLECTION" || errors.Is(err, errDeepSeekContent) {
+			t.Fatalf("expected global DEEPSEEK_RESPONSE_CREDENTIAL_REFLECTION, got err=%v", err)
+		}
+	})
+
+	// --- P1-1: Proxy Stop while tool response is in flight cannot restore Echo ---
+	t.Run("proxy_stop_during_inflight_tool_response_cannot_restore_echo", func(t *testing.T) {
+		inFlight := make(chan struct{})
+		release := make(chan struct{})
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			close(inFlight)
+			<-release
+			w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+			_, _ = io.WriteString(w, strings.Join([]string{
+				sseEvent(`{"id":"r1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"role":"assistant","reasoning_content":"PRIVATE_INFLIGHT_ECHO"},"finish_reason":null}]}`),
+				sseEvent(`{"id":"r1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"a.py\"}"}}]},"finish_reason":null}]}`),
+				sseEvent(`{"id":"r1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`),
+				sseEvent(`{"id":"r1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[],"usage":{"prompt_tokens":100,"completion_tokens":32,"total_tokens":132,"completion_tokens_details":{"reasoning_tokens":16}}}`),
+				sseEvent(`[DONE]`),
+			}, ""))
+		}))
+		defer srv.Close()
+
+		dir := t.TempDir()
+		cfg := ProxyConfig{
+			Open: OpenCreate, RunID: "sol-p1-1-stop-race", RegistryDir: filepath.Join(dir, "reg"),
+			AuthorizationRef: "auth-p1-1", AllowedModel: deepseekPreflightModel, Stage: "stage1b",
+			MaxRequests: 4, MaxRequestsPerTask: 4, PreforkMaxSteps: 1, MaxStepsPerBranch: 4,
+			MaxTokens: 100_000, MaxTokensPerBranch: 50_000, MaxCostUSD: 1.0,
+			WorstCaseInputUSDPer1M: 0.56, WorstCaseOutputUSDPer1M: 0.84,
+			MaxConcurrency: 1, RequestTimeout: 10 * time.Second,
+		}
+		proxy, err := newStage1DeepSeekThinkingFixtureProxy(srv.URL, srv.Certificate(), deepseekPreflightModel, filepath.Join(dir, "ledger.json"), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ps := httptest.NewServer(proxy)
+		defer ps.Close()
+
+		reqPayload, err := BuildOpenAIChatRequest(Stage1DeepSeekModelConfig(), []ObservableMessage{
+			{Seq: 1, Role: "system", Content: DefaultSystemPrompt},
+			{Seq: 2, Role: "user", Content: "stop race test"},
+		}, StandardToolNames())
+		if err != nil {
+			t.Fatal(err)
+		}
+		rawBody, _ := json.Marshal(reqPayload)
+
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			req, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, ps.URL+deepseekPreflightRoute, bytes.NewReader(rawBody))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("X-Request-ID", "req-stop-race-1")
+			req.Header.Set("X-Exp-Tag", "exp002r/stage1b/silent_control/T1/s1")
+			resp, err := http.DefaultClient.Do(req)
+			if err == nil {
+				_ = resp.Body.Close()
+			}
+		}()
+
+		<-inFlight
+		if err := proxy.Stop("OWNER_STOP"); err != nil {
+			t.Fatalf("proxy.Stop: %v", err)
+		}
+		close(release)
+		<-done
+
+		if proxy.activeEchoArmCount() != 0 || proxy.activeEchoEntryCount() != 0 {
+			t.Fatalf("in-flight tool response restored Echo after Stop: arms=%d entries=%d",
+				proxy.activeEchoArmCount(), proxy.activeEchoEntryCount())
+		}
+	})
+
+	// --- P1-1b: Internal halt (e.g. non-200 HTTP) seals and clears previously stored Echo ---
+	t.Run("internal_halt_clears_and_seals_existing_arm_echo", func(t *testing.T) {
+		var call atomic.Int32
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if call.Add(1) == 1 {
+				w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+				_, _ = io.WriteString(w, strings.Join([]string{
+					sseEvent(`{"id":"r1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"role":"assistant","reasoning_content":"TURN1_ECHO_MUST_CLEAR"},"finish_reason":null}]}`),
+					sseEvent(`{"id":"r1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"a.py\"}"}}]},"finish_reason":null}]}`),
+					sseEvent(`{"id":"r1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`),
+					sseEvent(`{"id":"r1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[],"usage":{"prompt_tokens":100,"completion_tokens":32,"total_tokens":132,"completion_tokens_details":{"reasoning_tokens":16}}}`),
+					sseEvent(`[DONE]`),
+				}, ""))
+				return
+			}
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = io.WriteString(w, `{"error":{"message":"upstream failure"}}`)
+		}))
+		defer srv.Close()
+
+		dir := t.TempDir()
+		cfg := ProxyConfig{
+			Open: OpenCreate, RunID: "sol-p1-1-internal-halt", RegistryDir: filepath.Join(dir, "reg"),
+			AuthorizationRef: "auth-p1-1b", AllowedModel: deepseekPreflightModel, Stage: "stage1b",
+			MaxRequests: 4, MaxRequestsPerTask: 4, PreforkMaxSteps: 1, MaxStepsPerBranch: 4,
+			MaxTokens: 100_000, MaxTokensPerBranch: 50_000, MaxCostUSD: 1.0,
+			WorstCaseInputUSDPer1M: 0.56, WorstCaseOutputUSDPer1M: 0.84,
+			MaxConcurrency: 1, RequestTimeout: 10 * time.Second,
+		}
+		proxy, err := newStage1DeepSeekThinkingFixtureProxy(srv.URL, srv.Certificate(), deepseekPreflightModel, filepath.Join(dir, "ledger.json"), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ps := httptest.NewServer(proxy)
+		defer ps.Close()
+
+		req1, err := BuildOpenAIChatRequest(Stage1DeepSeekModelConfig(), []ObservableMessage{
+			{Seq: 1, Role: "system", Content: DefaultSystemPrompt},
+			{Seq: 2, Role: "user", Content: "turn 1"},
+		}, StandardToolNames())
+		if err != nil {
+			t.Fatal(err)
+		}
+		b1, _ := json.Marshal(req1)
+		h1, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, ps.URL+deepseekPreflightRoute, bytes.NewReader(b1))
+		h1.Header.Set("Content-Type", "application/json")
+		h1.Header.Set("X-Request-ID", "req-halt-1")
+		h1.Header.Set("X-Exp-Tag", "exp002r/stage1b/silent_control/T1/s1")
+		resp1, err := http.DefaultClient.Do(h1)
+		if err != nil || resp1.StatusCode != http.StatusOK {
+			t.Fatalf("turn 1 failed: err=%v status=%v", err, resp1)
+		}
+		_ = resp1.Body.Close()
+		if proxy.activeEchoArmCount() != 1 {
+			t.Fatalf("expected 1 stored arm Echo after turn 1 tool call, got %d", proxy.activeEchoArmCount())
+		}
+
+		req2, err := BuildOpenAIChatRequest(Stage1DeepSeekModelConfig(), []ObservableMessage{
+			{Seq: 1, Role: "system", Content: DefaultSystemPrompt},
+			{Seq: 2, Role: "user", Content: "turn 1"},
+			{Seq: 3, Role: "assistant", ToolCalls: []ToolCall{{ID: "call_1", Name: "read_file", Args: json.RawMessage(`{"path":"a.py"}`)}}},
+			{Seq: 4, Role: "tool", ToolCallID: "call_1", ToolName: "read_file", Content: "ok"},
+		}, StandardToolNames())
+		if err != nil {
+			t.Fatal(err)
+		}
+		b2, _ := json.Marshal(req2)
+		h2, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, ps.URL+deepseekPreflightRoute, bytes.NewReader(b2))
+		h2.Header.Set("Content-Type", "application/json")
+		h2.Header.Set("X-Request-ID", "req-halt-2")
+		h2.Header.Set("X-Exp-Tag", "exp002r/stage1b/silent_control/T1/s2")
+		resp2, err := http.DefaultClient.Do(h2)
+		if err != nil {
+			t.Fatalf("turn 2 transport err: %v", err)
+		}
+		_ = resp2.Body.Close()
+		if !proxy.IsStopped() {
+			t.Fatalf("expected proxy halted on HTTP 500")
+		}
+		if proxy.activeEchoArmCount() != 0 || proxy.activeEchoEntryCount() != 0 {
+			t.Fatalf("internal halt MUST clear all Echo immediately, got arms=%d entries=%d",
+				proxy.activeEchoArmCount(), proxy.activeEchoEntryCount())
+		}
+	})
+
+	// --- P1-3: Preflight Request 1 without reasoning_content fails closed with THINKING_ECHO_MISSING ---
+	t.Run("preflight_req1_without_echo_fails_closed", func(t *testing.T) {
+		var calls atomic.Int32
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+			_, _ = io.WriteString(w, strings.Join([]string{
+				sseEvent(`{"id":"pf1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_no_echo","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"PREFLIGHT.txt\"}"}}]},"finish_reason":null}]}`),
+				sseEvent(`{"id":"pf1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`),
+				sseEvent(`{"id":"pf1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[],"usage":{"prompt_tokens":120,"completion_tokens":20,"total_tokens":140}}`),
+				sseEvent(`[DONE]`),
+			}, ""))
+		}))
+		defer srv.Close()
+
+		roots := x509.NewCertPool()
+		roots.AddCert(srv.Certificate())
+		root := filepath.Join(t.TempDir(), "ds-pf-no-echo")
+		if err := os.Mkdir(root, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		binSHA, err := preflightExecutableSHA256()
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC()
+		approval := deepseekPreflightApproval{
+			Schema:                  deepseekPreflightApprovalSchema,
+			AuthorizationID:         "ds-pf-no-echo-001",
+			RiskAcceptance:          haikuRiskAcceptance,
+			ExecutableSHA256:        binSHA,
+			Endpoint:                srv.URL + deepseekPreflightRoute,
+			ExpectedResponseModel:   deepseekPreflightModel,
+			IssuedAt:                now.Add(-time.Minute),
+			ExpiresAt:               now.Add(time.Hour),
+			BudgetUSDCents:          20,
+			ReserveUSDCents:         [2]int64{10, 10},
+			ObservedInputStopTokens: [2]int64{4096, 16384},
+		}
+		rawA, _ := json.Marshal(approval)
+		if err := os.WriteFile(filepath.Join(root, "approval.json"), rawA, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		pf := deepseekPreflight{
+			root:   root,
+			now:    func() time.Time { return now },
+			key:    func() string { return testCred },
+			roots:  &tls.Config{RootCAs: roots},
+			record: writeExclusiveRecord,
+		}
+		_, runErr := pf.run(context.Background())
+		if runErr == nil || runErr.Error() != "THINKING_ECHO_MISSING" {
+			t.Fatalf("expected THINKING_ECHO_MISSING when req1 omits reasoning_content, got %v", runErr)
+		}
+		if calls.Load() != 1 {
+			t.Fatalf("preflight MUST stop after req1 missing Echo without issuing req2; calls=%d", calls.Load())
+		}
+	})
+
+	// --- P2: Disabled-only DeepSeek TLS fixture proxy preserves disabled-only contract ---
+	t.Run("disabled_fixture_meter_preserves_disabled_only_contract", func(t *testing.T) {
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+			_, _ = io.WriteString(w, strings.Join([]string{
+				sseEvent(`{"id":"d1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"role":"assistant","content":"disabled fixture ok"},"finish_reason":null}]}`),
+				sseEvent(`{"id":"d1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`),
+				sseEvent(`{"id":"d1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[],"usage":{"prompt_tokens":80,"completion_tokens":12,"total_tokens":92}}`),
+				sseEvent(`[DONE]`),
+			}, ""))
+		}))
+		defer srv.Close()
+
+		dir := t.TempDir()
+		cfg := ProxyConfig{
+			Open: OpenCreate, RunID: "sol-p2-disabled-fixture", RegistryDir: filepath.Join(dir, "reg"),
+			AuthorizationRef: "auth-p2", AllowedModel: deepseekPreflightModel, Stage: "stage1",
+			MaxRequests: 4, MaxRequestsPerTask: 4, PreforkMaxSteps: 1, MaxStepsPerBranch: 4,
+			MaxTokens: 100_000, MaxTokensPerBranch: 50_000, MaxCostUSD: 1.0,
+			WorstCaseInputUSDPer1M: 0.56, WorstCaseOutputUSDPer1M: 0.84,
+			MaxConcurrency: 1, RequestTimeout: 10 * time.Second,
+		}
+		proxy, err := newStage1DeepSeekFixtureProxy(srv.URL, srv.Certificate(), deepseekPreflightModel, filepath.Join(dir, "ledger.json"), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if proxy.armEcho != nil {
+			t.Fatalf("disabled-only DeepSeek fixture proxy must not allocate armEcho")
+		}
+		ps := httptest.NewServer(proxy)
+		defer ps.Close()
+
+		// Enabled/high MUST be rejected by the disabled-only fixture proxy.
+		enabledReq, err := BuildOpenAIChatRequest(Stage1DeepSeekModelConfig(), []ObservableMessage{
+			{Seq: 1, Role: "system", Content: DefaultSystemPrompt},
+			{Seq: 2, Role: "user", Content: "should be rejected"},
+		}, StandardToolNames())
+		if err != nil {
+			t.Fatal(err)
+		}
+		bEnabled, _ := json.Marshal(enabledReq)
+		h1, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, ps.URL+deepseekPreflightRoute, bytes.NewReader(bEnabled))
+		h1.Header.Set("Content-Type", "application/json")
+		h1.Header.Set("X-Request-ID", "req-p2-enabled")
+		h1.Header.Set("X-Exp-Tag", "exp002r/stage1/silent_control/T1/s1")
+		resp1, err := http.DefaultClient.Do(h1)
+		if err != nil || resp1.StatusCode != http.StatusBadRequest {
+			t.Fatalf("disabled-only fixture MUST reject thinking=enabled/high with 400, got err=%v resp=%v", err, resp1)
+		}
+		_ = resp1.Body.Close()
+
+		// Disabled-thinking request MUST still be accepted by the disabled-only fixture proxy.
+		disabledReq, err := BuildOpenAIChatRequest(stage1DeepSeekDisabledModelConfig(), []ObservableMessage{
+			{Seq: 1, Role: "system", Content: DefaultSystemPrompt},
+			{Seq: 2, Role: "user", Content: "should be accepted"},
+		}, StandardToolNames())
+		if err != nil {
+			t.Fatal(err)
+		}
+		bDisabled, _ := json.Marshal(disabledReq)
+		h2, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, ps.URL+deepseekPreflightRoute, bytes.NewReader(bDisabled))
+		h2.Header.Set("Content-Type", "application/json")
+		h2.Header.Set("X-Request-ID", "req-p2-disabled")
+		h2.Header.Set("X-Exp-Tag", "exp002r/stage1/silent_control/T1/s2")
+		resp2, err := http.DefaultClient.Do(h2)
+		if err != nil || resp2.StatusCode != http.StatusOK {
+			t.Fatalf("disabled-only fixture MUST accept thinking=disabled with 200, got err=%v resp=%v", err, resp2)
+		}
+		_ = resp2.Body.Close()
+	})
 }

@@ -159,7 +159,7 @@ func (m MeterContract) request(raw []byte) ([]byte, TokenBounds, error) {
 		switch key {
 		case "model", "max_tokens", "messages", "tools", "temperature", "stream", "thinking":
 		case "reasoning_effort":
-			if !isDeepSeekOpenAIMeter(m.Version) {
+			if !isDeepSeekThinkingMeter(m.Version) {
 				return nil, TokenBounds{}, errors.New("UNSUPPORTED_REQUEST_FIELD")
 			}
 		default:
@@ -176,30 +176,21 @@ func (m MeterContract) request(raw []byte) ([]byte, TokenBounds, error) {
 	if !ok || out < 1 || out > 65_536 || (m.Version == researchMeter && out < 64) {
 		return nil, TokenBounds{}, errors.New("OUT_OF_RANGE_MAX_TOKENS_BOUND")
 	}
-	if isDeepSeekOpenAIMeter(m.Version) {
+	if isDeepSeekThinkingMeter(m.Version) {
 		encoded, present := obj["thinking"]
 		if !present {
 			return nil, TokenBounds{}, errors.New("UNSUPPORTED_THINKING_MODE")
 		}
 		thinking, err := parseObject(encoded)
-		if err != nil || len(thinking) != 1 {
+		if err != nil || len(thinking) != 1 || string(thinking["type"]) != `"enabled"` {
 			return nil, TokenBounds{}, errors.New("UNSUPPORTED_THINKING_MODE")
 		}
-		switch string(thinking["type"]) {
-		case `"enabled"`:
-			var eff string
-			if rawEff, hasEff := obj["reasoning_effort"]; !hasEff || json.Unmarshal(rawEff, &eff) != nil || !isValidDeepSeekEnabledEffort(eff) {
-				return nil, TokenBounds{}, errors.New("UNSUPPORTED_THINKING_MODE")
-			}
-		case `"disabled"`:
-			if _, hasEff := obj["reasoning_effort"]; hasEff {
-				return nil, TokenBounds{}, errors.New("UNSUPPORTED_REQUEST_FIELD")
-			}
-		default:
+		var eff string
+		if rawEff, hasEff := obj["reasoning_effort"]; !hasEff || json.Unmarshal(rawEff, &eff) != nil || !isValidDeepSeekEnabledEffort(eff) {
 			return nil, TokenBounds{}, errors.New("UNSUPPORTED_THINKING_MODE")
 		}
 	} else {
-		// Gate A / fixture meters require thinking to be explicitly disabled.
+		// Gate A / Haiku / disabled-thinking fixture meters require thinking to be explicitly disabled.
 		if encoded, present := obj["thinking"]; present {
 			thinking, err := parseObject(encoded)
 			if err != nil || len(thinking) != 1 || string(thinking["type"]) != `"disabled"` {

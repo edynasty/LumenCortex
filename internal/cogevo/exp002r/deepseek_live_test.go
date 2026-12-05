@@ -227,10 +227,15 @@ func TestDeepSeekPreflightAndStage1LiveGuards(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("X-Client-Request-Id", "req-ds-fixture-01")
 		if n == 1 {
-			_, _ = w.Write([]byte(`{"model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"tool_calls":[{"id":"call_ds_1","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"PREFLIGHT.txt\"}"}}]}}],"usage":{"prompt_tokens":320,"completion_tokens":24,"total_tokens":344,"prompt_cache_hit_tokens":0,"prompt_cache_miss_tokens":320,"prompt_tokens_details":{"cached_tokens":0},"completion_tokens_details":{"reasoning_tokens":0}}}`))
+			_, _ = w.Write([]byte(`{"model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"finish_reason":"tool_calls","message":{"role":"assistant","reasoning_content":"fixture req1 private reasoning","content":null,"tool_calls":[{"id":"call_ds_1","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"PREFLIGHT.txt\"}"}}]}}],"usage":{"prompt_tokens":320,"completion_tokens":44,"total_tokens":364,"prompt_cache_hit_tokens":0,"prompt_cache_miss_tokens":320,"prompt_tokens_details":{"cached_tokens":0},"completion_tokens_details":{"reasoning_tokens":20}}}`))
 			return
 		}
-		_, _ = w.Write([]byte(`{"model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"DONE"}}],"usage":{"prompt_tokens":380,"completion_tokens":4,"total_tokens":384,"prompt_cache_hit_tokens":300,"prompt_cache_miss_tokens":80,"prompt_tokens_details":{"cached_tokens":300},"completion_tokens_details":{"reasoning_tokens":0}}}`))
+		reqBody, _ := io.ReadAll(r.Body)
+		if !bytes.Contains(reqBody, []byte(`"reasoning_content":"fixture req1 private reasoning"`)) {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		_, _ = w.Write([]byte(`{"model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","reasoning_content":"fixture req2 reasoning","content":"DONE"}}],"usage":{"prompt_tokens":380,"completion_tokens":14,"total_tokens":394,"prompt_cache_hit_tokens":300,"prompt_cache_miss_tokens":80,"prompt_tokens_details":{"cached_tokens":300},"completion_tokens_details":{"reasoning_tokens":10}}}`))
 	}))
 	defer srv.Close()
 
@@ -500,9 +505,9 @@ func TestStage1DeepSeekOfflinePairedFork(t *testing.T) {
 		MaxConcurrency:          1,
 		RequestTimeout:          30 * time.Second,
 	}
-	proxy, err := newStage1DeepSeekFixtureProxy(srv.URL, srv.Certificate(), deepseekPreflightModel, filepath.Join(dir, "ledger.json"), cfg)
+	proxy, err := newStage1DeepSeekThinkingFixtureProxy(srv.URL, srv.Certificate(), deepseekPreflightModel, filepath.Join(dir, "ledger.json"), cfg)
 	if err != nil {
-		t.Fatalf("newStage1DeepSeekFixtureProxy: %v", err)
+		t.Fatalf("newStage1DeepSeekThinkingFixtureProxy: %v", err)
 	}
 	// Run on a 2-task mini-check? RunStage1PairedFork runs full 20-task mock fast (<15s) with real Seatbelt!
 	rep, err := RunStage1PairedFork(context.Background(), ExecutorConfig{

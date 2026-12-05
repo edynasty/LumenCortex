@@ -29,19 +29,21 @@ import (
 const (
 	deepseekPreflightModel          = "combo/deepseek-v4.1-flash"
 	deepseekPreflightRoute          = "/v1/chat/completions"
-	deepseekPreflightMaxOutput      = 1024
-	deepseekStage1MaxOutput         = 8192
-	deepseekPreflightMaxReq1Bytes   = 2048
-	deepseekPreflightMaxReq2Bytes   = 32768
-	deepseekStage1EchoPolicy        = "in_memory_core_echo_arm_isolated_non_persistent"
-	deepseekPreflightApprovalSchema = "exp002r-deepseek-preflight-approval-v1"
-	deepseekPreflightStateDir       = ".lumen-exp002r-deepseek-preflight"
-	deepseekStage1ApprovalSchema    = "exp002r-deepseek-stage1-approval-v1"
-	deepseekStage1StateDir          = ".lumen-exp002r-deepseek-stage1"
-	deepseekStage1BApprovalSchema   = "exp002r-deepseek-stage1b-approval-v1"
-	deepseekStage1BStateDir         = ".lumen-exp002r-deepseek-stage1b"
-	deepseekFixtureMeter            = "deepseek-openai-tls-fixture-v1"
-	deepseekLiveMeter               = "deepseek-openai-live-v1"
+	deepseekPreflightMaxOutput       = 1024
+	deepseekStage1MaxOutput          = 8192
+	deepseekDisabledFixtureMaxOutput = 4096
+	deepseekPreflightMaxReq1Bytes    = 2048
+	deepseekPreflightMaxReq2Bytes    = 32768
+	deepseekStage1EchoPolicy         = "in_memory_core_echo_arm_isolated_non_persistent"
+	deepseekPreflightApprovalSchema  = "exp002r-deepseek-preflight-approval-v1"
+	deepseekPreflightStateDir        = ".lumen-exp002r-deepseek-preflight"
+	deepseekStage1ApprovalSchema     = "exp002r-deepseek-stage1-approval-v1"
+	deepseekStage1StateDir           = ".lumen-exp002r-deepseek-stage1"
+	deepseekStage1BApprovalSchema    = "exp002r-deepseek-stage1b-approval-v1"
+	deepseekStage1BStateDir          = ".lumen-exp002r-deepseek-stage1b"
+	deepseekFixtureMeter             = "deepseek-openai-tls-fixture-v1"
+	deepseekThinkingFixtureMeter     = "deepseek-openai-tls-thinking-fixture-v1"
+	deepseekLiveMeter                = "deepseek-openai-live-v1"
 	deepseekFixtureMode             = "offline_deepseek_openai_tls_fixture"
 	deepseekLiveMode                = "live_deepseek_openai_owner_approved"
 	deepseekStage1Seed              = 20261203
@@ -56,7 +58,11 @@ var (
 )
 
 func isDeepSeekOpenAIMeter(version string) bool {
-	return version == deepseekFixtureMeter || version == deepseekLiveMeter
+	return version == deepseekFixtureMeter || version == deepseekThinkingFixtureMeter || version == deepseekLiveMeter
+}
+
+func isDeepSeekThinkingMeter(version string) bool {
+	return version == deepseekThinkingFixtureMeter || version == deepseekLiveMeter
 }
 
 func deepseekModelApproved(model string) bool {
@@ -210,10 +216,19 @@ func buildStage1DeepSeekRequestWithEcho(raw []byte, meter MeterContract, reqEcho
 		return nil, TokenBounds{}, errors.New("INVALID_DEEPSEEK_STAGE1_REQUEST")
 	}
 	var in OpenAIChatRequest
-	if json.Unmarshal(raw, &in) != nil || in.MaxTokens > deepseekStage1MaxOutput ||
-		in.Thinking.Type != ThinkingEnabled || in.ReasoningEffort != string(config.EffortHigh) ||
-		in.Stream || in.Temperature != nil {
+	if json.Unmarshal(raw, &in) != nil || in.Stream || in.Temperature != nil {
 		return nil, TokenBounds{}, errors.New("INVALID_DEEPSEEK_STAGE1_REQUEST")
+	}
+	if isDeepSeekThinkingMeter(meter.Version) {
+		if in.MaxTokens > deepseekStage1MaxOutput ||
+			in.Thinking.Type != ThinkingEnabled || in.ReasoningEffort != string(config.EffortHigh) {
+			return nil, TokenBounds{}, errors.New("INVALID_DEEPSEEK_STAGE1_REQUEST")
+		}
+	} else {
+		if in.MaxTokens > deepseekDisabledFixtureMaxOutput ||
+			in.Thinking.Type != ThinkingDisabled || in.ReasoningEffort != "" {
+			return nil, TokenBounds{}, errors.New("INVALID_DEEPSEEK_STAGE1_REQUEST")
+		}
 	}
 	var history []ObservableMessage
 	for _, m := range in.Messages {
@@ -781,7 +796,10 @@ func (p deepseekPreflight) run(ctx context.Context) (dir string, err error) {
 		}
 		var reqEcho []protocol.Echo
 		echoSentBytes := 0
-		if slot == 1 && !prevEcho.IsZero() && prevEcho.Kind() == config.ReasoningEchoContent {
+		if slot == 1 {
+			if prevEcho.IsZero() || prevEcho.Kind() != config.ReasoningEchoContent || len(prevEcho.Data()) == 0 {
+				return dir, errors.New("PREFLIGHT_MISSING_PREV_ECHO")
+			}
 			// Aligned with [0:system, 1:user, 2:assistant, 3:tool] in RAM only.
 			reqEcho = []protocol.Echo{{}, {}, cloneProtocolEcho(prevEcho), {}}
 			echoSentBytes = len(prevEcho.Data())
@@ -927,6 +945,12 @@ func (p deepseekPreflight) request(ctx context.Context, a deepseekPreflightAppro
 			receipt.Check = "CONTENT_PROTOCOL_INVALID"
 			return receipt, "", "", protocol.Echo{}
 		}
+		if res.Echo.IsZero() || res.Echo.Kind() != config.ReasoningEchoContent || len(res.Echo.Data()) == 0 || !res.EchoObserved || res.EchoBytes <= 0 {
+			clearProtocolEcho(&res.Echo)
+			receipt.ContentFaults = []string{"req1_missing_thinking_echo"}
+			receipt.Check = "THINKING_ECHO_MISSING"
+			return receipt, "", "", protocol.Echo{}
+		}
 		receipt.Check = "OK"
 		return receipt, tc.ID, res.Message.Content, res.Echo
 	}
@@ -943,6 +967,14 @@ func (p deepseekPreflight) request(ctx context.Context, a deepseekPreflightAppro
 // --- DeepSeek Stage 1 Live Entry Point ---
 
 func newStage1DeepSeekFixtureProxy(raw string, cert *x509.Certificate, expectedResponseModel, statePath string, cfg ProxyConfig) (*AdmissionProxy, error) {
+	return newStage1DeepSeekFixtureProxyWithMeter(raw, cert, expectedResponseModel, deepseekFixtureMeter, statePath, cfg)
+}
+
+func newStage1DeepSeekThinkingFixtureProxy(raw string, cert *x509.Certificate, expectedResponseModel, statePath string, cfg ProxyConfig) (*AdmissionProxy, error) {
+	return newStage1DeepSeekFixtureProxyWithMeter(raw, cert, expectedResponseModel, deepseekThinkingFixtureMeter, statePath, cfg)
+}
+
+func newStage1DeepSeekFixtureProxyWithMeter(raw string, cert *x509.Certificate, expectedResponseModel, meterVersion, statePath string, cfg ProxyConfig) (*AdmissionProxy, error) {
 	endpoint, err := url.Parse(raw)
 	if err != nil || cert == nil || cfg.Open != OpenCreate || cfg.ThinkingReserveTokens != 0 ||
 		!deepseekModelApproved(expectedResponseModel) ||
@@ -965,7 +997,7 @@ func newStage1DeepSeekFixtureProxy(raw string, cert *x509.Certificate, expectedR
 		}
 		return nil
 	}})
-	return openStage1DeepSeekProxy(endpoint, transport, haikuFixtureCredential, expectedResponseModel, deepseekFixtureMeter,
+	return openStage1DeepSeekProxy(endpoint, transport, haikuFixtureCredential, expectedResponseModel, meterVersion,
 		fmt.Sprintf("%s#cert-sha256=%x", endpoint, pin), statePath, cfg)
 }
 
@@ -998,7 +1030,9 @@ func openStage1DeepSeekProxy(endpoint *url.URL, transport *http.Transport, crede
 	p.expectedResponseModel = expectedResponseModel
 	p.deepseekEndpoint = endpoint
 	p.deepseekTransport = transport
-	p.armEcho = newDeepSeekArmEchoStore()
+	if isDeepSeekThinkingMeter(version) {
+		p.armEcho = newDeepSeekArmEchoStore()
+	}
 	return p, nil
 }
 
@@ -1174,15 +1208,20 @@ func (s deepseekStage1) stage1bPreflightPassed(id, endpoint, model, bin string) 
 	if json.Unmarshal(b, &c) != nil || c.Approval.ExecutableSHA256 != bin {
 		return false
 	}
-	for _, slot := range []string{"1", "2"} {
+	var recs [2]deepseekPreflightReceipt
+	for i, slot := range []string{"1", "2"} {
 		rb, rerr := os.ReadFile(filepath.Join(dir, slot+"-result.json"))
 		if rerr != nil {
 			return false
 		}
-		var rec deepseekPreflightReceipt
-		if json.Unmarshal(rb, &rec) != nil || rec.Check != "OK" || !rec.UsedSSE {
+		if json.Unmarshal(rb, &recs[i]) != nil || recs[i].Check != "OK" || !recs[i].UsedSSE {
 			return false
 		}
+	}
+	// Require verified thinking-enabled Core Echo round-trip proof: Request 1
+	// observed non-empty Core Echo and Request 2 replayed exact matching bytes.
+	if !recs[0].EchoObserved || recs[0].EchoBytes <= 0 || recs[1].EchoSentBytes != recs[0].EchoBytes {
+		return false
 	}
 	return true
 }

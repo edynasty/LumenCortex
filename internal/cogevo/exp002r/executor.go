@@ -531,7 +531,11 @@ func runPairedForkTasks(ctx context.Context, cfg ExecutorConfig, idx Stage1Corpu
 		}
 		cfg.ProxyBaseURL = "http://exp002r-in-process-proxy.invalid"
 	} else if deepseekOpenAI {
-		modelCfg = Stage1DeepSeekModelConfig()
+		if isDeepSeekThinkingMeter(cfg.Proxy.meter.Version) {
+			modelCfg = Stage1DeepSeekModelConfig()
+		} else {
+			modelCfg = stage1DeepSeekDisabledModelConfig()
+		}
 		cfg.ProviderMode = deepseekFixtureMode
 		if deepseekLive {
 			cfg.ProviderMode = deepseekLiveMode

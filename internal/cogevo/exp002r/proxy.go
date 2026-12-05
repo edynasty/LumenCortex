@@ -370,7 +370,6 @@ func openFixtureProxy(statePath string, cfg ProxyConfig, version, route, model, 
 // Stop halts new admissions and reports any failure to durably record the stop.
 // Once a state transaction starts, a failed write leaves its restart guard.
 func (p *AdmissionProxy) Stop(reason string) error {
-	p.ClearAllEcho()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.state.OwnerStopped = true
@@ -412,12 +411,20 @@ func (p *AdmissionProxy) activeEchoEntryCount() int {
 	return p.armEcho.ActiveEntryCount()
 }
 
+func (p *AdmissionProxy) closeAndClearAllEcho() {
+	if p == nil || p.armEcho == nil {
+		return
+	}
+	p.armEcho.CloseAndClear()
+}
+
 func (p *AdmissionProxy) stopLocked(reason string) {
 	p.stopped.Store(true)
 	p.state.Halted = true
 	if p.state.HaltReason == "" {
 		p.state.HaltReason = reason
 	}
+	p.closeAndClearAllEcho()
 }
 
 // IsStopped reports whether persistent halt or mid-run Owner stop is active.
@@ -541,7 +548,9 @@ func (p *AdmissionProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var canonical []byte
 	var bound TokenBounds
 	var deepSeekReqEcho []protocol.Echo
-	defer clearEchoSlice(deepSeekReqEcho)
+	defer func() {
+		clearEchoSlice(deepSeekReqEcho)
+	}()
 	armScope := pt.Stage + "/" + pt.TaskID + "/" + pt.Branch
 	if isHaikuMessagesMeter(meter.Version) {
 		canonical, bound, err = buildStage1HaikuRequest(raw, meter)
@@ -748,6 +757,9 @@ func (p *AdmissionProxy) serveDeepSeekViaCoreProvider(ctx context.Context, w htt
 	)
 	defer clearProtocolEcho(&res.Echo)
 	if errors.Is(err, errDeepSeekContent) && res.Usage != nil {
+		if p.armEcho != nil {
+			p.armEcho.ClearArm(armScope)
+		}
 		if code, reason := p.finalizeWithFault(idx, res.HTTPStatus, *res.Usage, extractDeepSeekContentFault(err)); code != 0 {
 			writeProxyError(w, code, reason)
 			return
@@ -775,11 +787,15 @@ func (p *AdmissionProxy) serveDeepSeekViaCoreProvider(ctx context.Context, w htt
 		return
 	}
 	if p.armEcho != nil {
-		if len(res.Message.ToolCalls) > 0 && !res.Echo.IsZero() {
-			p.armEcho.Store(armScope, len(in.Messages), res.Message, res.Echo)
-		} else if len(res.Message.ToolCalls) == 0 {
-			p.armEcho.ClearArm(armScope)
+		p.mu.Lock()
+		if !p.stopped.Load() && !p.state.Halted {
+			if len(res.Message.ToolCalls) > 0 && !res.Echo.IsZero() {
+				p.armEcho.Store(armScope, len(in.Messages), res.Message, res.Echo)
+			} else if len(res.Message.ToolCalls) == 0 {
+				p.armEcho.ClearArm(armScope)
+			}
 		}
+		p.mu.Unlock()
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write(res.ProjectedBody)

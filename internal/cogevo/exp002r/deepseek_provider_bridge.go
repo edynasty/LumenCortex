@@ -276,8 +276,9 @@ type deepSeekEchoEntry struct {
 }
 
 type deepSeekArmEchoStore struct {
-	mu   sync.Mutex
-	arms map[string][]deepSeekEchoEntry
+	mu     sync.Mutex
+	closed bool
+	arms   map[string][]deepSeekEchoEntry
 }
 
 func newDeepSeekArmEchoStore() *deepSeekArmEchoStore {
@@ -336,13 +337,16 @@ func (s *deepSeekArmEchoStore) Store(scope string, msgIndex int, msg OpenAIMessa
 		echo.IsZero() || echo.Kind() != config.ReasoningEchoContent {
 		return
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return
+	}
 	entry := deepSeekEchoEntry{
 		msgIndex:    msgIndex,
 		fingerprint: deepSeekAssistantFingerprint(msg),
 		echo:        cloneProtocolEcho(echo),
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.arms == nil {
 		s.arms = make(map[string][]deepSeekEchoEntry)
 	}
@@ -370,6 +374,9 @@ func (s *deepSeekArmEchoStore) BuildRequestEcho(scope string, msgs []OpenAIMessa
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed {
+		return nil
+	}
 	entries := s.arms[scope]
 	if len(entries) == 0 {
 		return nil
@@ -421,6 +428,25 @@ func (s *deepSeekArmEchoStore) ClearAll() {
 		}
 		delete(s.arms, scope)
 	}
+}
+
+// CloseAndClear permanently seals the store against further insertions (e.g.
+// from an in-flight response finishing after proxy Stop or internal halt) and
+// zeroes every retained Echo buffer in RAM.
+func (s *deepSeekArmEchoStore) CloseAndClear() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closed = true
+	for scope, entries := range s.arms {
+		for i := range entries {
+			clearProtocolEcho(&entries[i].echo)
+		}
+		delete(s.arms, scope)
+	}
+	s.arms = nil
 }
 
 func (s *deepSeekArmEchoStore) ActiveArmCount() int {
@@ -725,6 +751,12 @@ func auditDeepSeekRawSSE(raw []byte, expectedModel, credential string, thinkingE
 	rawToolArgs := map[int64]*strings.Builder{}
 	indexRawToolArgs := map[int64]*strings.Builder{}
 	var completedArgs []string
+	var joinedReasoning []byte
+	var joinedContent []byte
+	defer func() {
+		clear(joinedReasoning)
+		clear(joinedContent)
+	}()
 	for {
 		line, err := reader.ReadString('\n')
 		if len(line) > 0 {
@@ -832,6 +864,8 @@ func auditDeepSeekRawSSE(raw []byte, expectedModel, credential string, thinkingE
 												var s string
 												if json.Unmarshal(rawRC, &s) != nil {
 													audit.MalformedChunk = true
+												} else if credential != "" && len(s) > 0 {
+													joinedReasoning = append(joinedReasoning, s...)
 												}
 											}
 										}
@@ -839,6 +873,8 @@ func auditDeepSeekRawSSE(raw []byte, expectedModel, credential string, thinkingE
 											var s string
 											if json.Unmarshal(rawContent, &s) != nil {
 												audit.MalformedChunk = true
+											} else if credential != "" && len(s) > 0 {
+												joinedContent = append(joinedContent, s...)
 											}
 										}
 										if rawRole, hasRole := subObj["role"]; hasRole && !bytes.Equal(bytes.TrimSpace(rawRole), []byte("null")) {
@@ -895,15 +931,32 @@ func auditDeepSeekRawSSE(raw []byte, expectedModel, credential string, thinkingE
 		if hasHiddenToolArgKeyAny(args) {
 			audit.HiddenToolArgKey = true
 		}
+		if credential != "" && (strings.Contains(args, credential) || jsonStringsContain([]byte(args), credential)) {
+			audit.CredentialReflected = true
+		}
 	}
 	for _, sb := range rawToolArgs {
-		if hasHiddenToolArgKeyAny(sb.String()) {
+		s := sb.String()
+		if hasHiddenToolArgKeyAny(s) {
 			audit.HiddenToolArgKey = true
+		}
+		if credential != "" && (strings.Contains(s, credential) || jsonStringsContain([]byte(s), credential)) {
+			audit.CredentialReflected = true
 		}
 	}
 	for _, sb := range indexRawToolArgs {
-		if hasHiddenToolArgKeyAny(sb.String()) {
+		s := sb.String()
+		if hasHiddenToolArgKeyAny(s) {
 			audit.HiddenToolArgKey = true
+		}
+		if credential != "" && (strings.Contains(s, credential) || jsonStringsContain([]byte(s), credential)) {
+			audit.CredentialReflected = true
+		}
+	}
+	if credential != "" {
+		credBytes := []byte(credential)
+		if bytes.Contains(joinedReasoning, credBytes) || bytes.Contains(joinedContent, credBytes) {
+			audit.CredentialReflected = true
 		}
 	}
 	if modelMismatch {
@@ -912,8 +965,11 @@ func auditDeepSeekRawSSE(raw []byte, expectedModel, credential string, thinkingE
 	return audit
 }
 
-func auditDeepSeekRawJSON(raw []byte, expectedModel string, thinkingEnabled bool) deepSeekWireAudit {
+func auditDeepSeekRawJSON(raw []byte, expectedModel, credential string, thinkingEnabled bool) deepSeekWireAudit {
 	audit := deepSeekWireAudit{UsedSSE: false}
+	if credential != "" && (bytes.Contains(raw, []byte(credential)) || jsonStringsContain(raw, credential)) {
+		audit.CredentialReflected = true
+	}
 	top, err := parseObject(raw)
 	if err != nil {
 		audit.MalformedChunk = true
@@ -1159,7 +1215,7 @@ func executeDeepSeekViaCoreProvider(
 	// Audit the exact captured wire bytes for EXP-002-R invariants.
 	var wireAudit deepSeekWireAudit
 	if nonStreamingJSON {
-		wireAudit = auditDeepSeekRawJSON(rawResp, expectedModel, thinkingEnabled)
+		wireAudit = auditDeepSeekRawJSON(rawResp, expectedModel, credential, thinkingEnabled)
 	} else {
 		wireAudit = auditDeepSeekRawSSE(rawResp, expectedModel, credential, thinkingEnabled)
 	}

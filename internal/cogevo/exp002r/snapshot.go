@@ -193,6 +193,17 @@ func Stage1DeepSeekModelConfig() ModelConfig {
 	}
 }
 
+// stage1DeepSeekDisabledModelConfig preserves the legacy disabled-thinking
+// model configuration exclusively for the offline disabled-thinking TLS fixture.
+func stage1DeepSeekDisabledModelConfig() ModelConfig {
+	return ModelConfig{
+		Model:              deepseekPreflightModel,
+		TemperatureOmitted: true,
+		Thinking:           ThinkingDisabled,
+		MaxOutputTokens:    deepseekDisabledFixtureMaxOutput,
+	}
+}
+
 // ToolConfig captures identical tool availability & sandbox rules shared across all arms (Owner §6).
 type ToolConfig struct {
 	EnabledTools   []string `json:"enabledTools"`
