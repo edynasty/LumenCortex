@@ -1,0 +1,705 @@
+package daemon
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/host"
+	"github.com/edynasty/LumenCortex/hostapi"
+	"github.com/edynasty/LumenCortex/internal/mcp"
+	"github.com/edynasty/LumenCortex/runtime"
+)
+
+// HP-P2 C7: Single-writer Configuration, Trust, Write-Only Credentials, MCP Config CAS, and
+// Multi-Engine Plugin Desired-State Coordinator (10 Host API 1.3 RPCs).
+
+func (d *Daemon) handleConfigSchema(_ context.Context, _ *AuthenticatedClient, req hostapi.IPCRequest) (any, *hostapi.CommandReceipt, error) {
+	var p hostapi.ConfigSchemaRequest
+	if err := host.DecodeStrict(req.Params, &p); err != nil {
+		return nil, nil, err
+	}
+	return hostapi.ConfigSchemaView{
+		Digest: config.SchemaDigest(),
+		Schema: json.RawMessage(config.SchemaBytes()),
+	}, nil, nil
+}
+
+func (d *Daemon) handleConfigGet(_ context.Context, client *AuthenticatedClient, req hostapi.IPCRequest) (any, *hostapi.CommandReceipt, error) {
+	var p hostapi.ConfigGetRequest
+	if err := host.DecodeStrict(req.Params, &p); err != nil {
+		return nil, nil, err
+	}
+	wsPath := ""
+	if p.Scope != nil && strings.TrimSpace(p.Scope.WorkspaceID) != "" {
+		var err error
+		wsPath, _, err = d.workspaces.AuthorizeWorkspace(client, p.Scope.WorkspaceID)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+
+	d.coordMu.Lock()
+	cfg, err := config.Load(wsPath)
+	gen := d.ConfigGeneration()
+	d.coordMu.Unlock()
+	if err != nil {
+		return nil, nil, mapConfigError(err)
+	}
+
+	globalDoc := cfg.Global()
+	globalRaw, err := json.Marshal(redactConfigFile(globalDoc.File))
+	if err != nil {
+		return nil, nil, hostapi.NewError(hostapi.CodeInternal, "failed to encode global configuration")
+	}
+	eff := cfg.Effective()
+	effRaw, err := json.Marshal(eff)
+	if err != nil {
+		return nil, nil, hostapi.NewError(hostapi.CodeInternal, "failed to encode effective configuration")
+	}
+	view := hostapi.ConfigView{
+		SchemaDigest:     config.SchemaDigest(),
+		GlobalDigest:     globalDoc.Digest,
+		ConfigGeneration: gen,
+		Trusted:          eff.Trusted,
+		GlobalDocument:   json.RawMessage(globalRaw),
+		Effective:        json.RawMessage(effRaw),
+	}
+	if wsPath != "" {
+		wsDoc := cfg.Workspace()
+		wsRaw, merr := json.Marshal(redactConfigFile(wsDoc.File))
+		if merr != nil {
+			return nil, nil, hostapi.NewError(hostapi.CodeInternal, "failed to encode workspace configuration")
+		}
+		view.WorkspaceDigest = wsDoc.Digest
+		view.WorkspaceDocument = json.RawMessage(wsRaw)
+	}
+	return view, nil, nil
+}
+
+func (d *Daemon) handleConfigPatch(ctx context.Context, client *AuthenticatedClient, req hostapi.IPCRequest) (any, *hostapi.CommandReceipt, error) {
+	var p hostapi.ConfigPatchRequest
+	if err := host.DecodeStrict(req.Params, &p); err != nil {
+		return nil, nil, err
+	}
+	if p.ScopeKind != hostapi.ConfigScopeGlobal && p.ScopeKind != hostapi.ConfigScopeWorkspace {
+		return nil, nil, hostapi.NewError(hostapi.CodeInvalidArgument, "scopeKind must be \"global\" or \"workspace\"")
+	}
+	if len(bytes.TrimSpace(p.Document)) == 0 {
+		return nil, nil, hostapi.NewError(hostapi.CodeInvalidArgument, "document is required")
+	}
+
+	var targetPath string
+	if p.ScopeKind == hostapi.ConfigScopeGlobal {
+		gdir, err := config.GlobalDir()
+		if err != nil {
+			return nil, nil, hostapi.NewError(hostapi.CodePreconditionFailed, "global configuration directory is unavailable")
+		}
+		targetPath = filepath.Join(gdir, config.FileName)
+	} else {
+		if p.Scope == nil || strings.TrimSpace(p.Scope.WorkspaceID) == "" {
+			return nil, nil, hostapi.NewError(hostapi.CodeInvalidArgument, "scope.workspaceId is required for workspace config.patch")
+		}
+		wsPath, _, err := d.workspaces.AuthorizeWorkspace(client, p.Scope.WorkspaceID)
+		if err != nil {
+			return nil, nil, err
+		}
+		targetPath = filepath.Join(wsPath, config.FileName)
+	}
+
+	parsed, err := config.Parse(p.Document)
+	if err != nil {
+		return nil, nil, mapConfigError(err)
+	}
+	if p.ScopeKind == hostapi.ConfigScopeWorkspace {
+		if err := rejectWorkspaceGlobalOnlyKeys(parsed); err != nil {
+			return nil, nil, err
+		}
+	}
+
+	digest := PlainIntentDigest(hostapi.MethodConfigPatch, client.ClientID, req.Params)
+	return d.RunGlobalDurable(ctx, client, hostapi.MethodConfigPatch, req, digest, func(effect *GlobalEffect) (any, error) {
+		d.coordMu.Lock()
+		newDigest, saveErr := config.Save(targetPath, parsed, p.ExpectedDigest)
+		if saveErr != nil {
+			d.coordMu.Unlock()
+			// Opus O03: errors strictly before atomic rename publish (ErrSaveUnpublished) leave the
+			// target file untouched and settle as rejected; rename/publish ambiguity marks in-progress
+			// so RunGlobalDurable settles honestly as outcome_unknown.
+			if !errors.Is(saveErr, config.ErrSaveUnpublished) {
+				effect.MarkInProgress()
+			}
+			return nil, mapConfigError(saveErr)
+		}
+		gen := d.BumpConfigGeneration()
+		d.coordMu.Unlock()
+		effect.MarkCommitted()
+		if herr := d.checkPostEffectHook(hostapi.MethodConfigPatch); herr != nil {
+			return nil, herr
+		}
+		return hostapi.ConfigPatchResult{
+			ScopeKind:        p.ScopeKind,
+			Digest:           newDigest,
+			ConfigGeneration: gen,
+		}, nil
+	})
+}
+
+func (d *Daemon) handleConfigTrustSet(ctx context.Context, client *AuthenticatedClient, req hostapi.IPCRequest) (any, *hostapi.CommandReceipt, error) {
+	var p hostapi.ConfigTrustSetRequest
+	if err := host.DecodeStrict(req.Params, &p); err != nil {
+		return nil, nil, err
+	}
+	wsPath, _, err := d.workspaces.AuthorizeWorkspace(client, p.Scope.WorkspaceID)
+	if err != nil {
+		return nil, nil, err
+	}
+	gdir, err := config.GlobalDir()
+	if err != nil {
+		return nil, nil, hostapi.NewError(hostapi.CodePreconditionFailed, "global configuration directory is unavailable")
+	}
+	globalPath := filepath.Join(gdir, config.FileName)
+
+	digest := PlainIntentDigest(hostapi.MethodConfigTrustSet, client.ClientID, req.Params)
+	return d.RunGlobalDurable(ctx, client, hostapi.MethodConfigTrustSet, req, digest, func(effect *GlobalEffect) (any, error) {
+		d.coordMu.Lock()
+		doc, rerr := config.ReadDocument(globalPath)
+		if rerr != nil {
+			d.coordMu.Unlock()
+			return nil, mapConfigError(rerr)
+		}
+		if doc.Digest != p.ExpectedGlobalDigest {
+			d.coordMu.Unlock()
+			return nil, hostapi.NewError(hostapi.CodePreconditionFailed, "global configuration changed concurrently")
+		}
+		if err := config.ApplyWorkspaceTrust(&doc.File, wsPath, p.Trusted); err != nil {
+			d.coordMu.Unlock()
+			return nil, hostapi.NewError(hostapi.CodeInvalidArgument, "workspace path cannot be trusted")
+		}
+		newDigest, serr := config.Save(globalPath, doc.File, p.ExpectedGlobalDigest)
+		if serr != nil {
+			d.coordMu.Unlock()
+			if !errors.Is(serr, config.ErrSaveUnpublished) {
+				effect.MarkInProgress()
+			}
+			return nil, mapConfigError(serr)
+		}
+		gen := d.BumpConfigGeneration()
+		d.coordMu.Unlock()
+		effect.MarkCommitted()
+		if herr := d.checkPostEffectHook(hostapi.MethodConfigTrustSet); herr != nil {
+			return nil, herr
+		}
+		return hostapi.ConfigTrustSetResult{
+			WorkspaceID:      p.Scope.WorkspaceID,
+			Trusted:          p.Trusted,
+			GlobalDigest:     newDigest,
+			ConfigGeneration: gen,
+		}, nil
+	})
+}
+
+func (d *Daemon) handleCredentialsStatus(_ context.Context, _ *AuthenticatedClient, req hostapi.IPCRequest) (any, *hostapi.CommandReceipt, error) {
+	var p hostapi.CredentialsStatusRequest
+	if err := host.DecodeStrict(req.Params, &p); err != nil {
+		return nil, nil, err
+	}
+	store, err := d.openCredentialStore()
+	if err != nil {
+		return hostapi.CredentialsStatusView{
+			StoreAvailable: false,
+			Credentials:    []hostapi.CredentialRefStatus{},
+		}, nil, nil
+	}
+	d.coordMu.Lock()
+	names, nerr := store.Names()
+	d.coordMu.Unlock()
+	if nerr != nil {
+		return hostapi.CredentialsStatusView{
+			StoreAvailable: false,
+			Credentials:    []hostapi.CredentialRefStatus{},
+		}, nil, nil
+	}
+	items := make([]hostapi.CredentialRefStatus, 0, len(names))
+	for _, name := range names {
+		items = append(items, hostapi.CredentialRefStatus{
+			Name:       name,
+			Configured: true,
+		})
+	}
+	return hostapi.CredentialsStatusView{
+		StoreAvailable: true,
+		Credentials:    items,
+	}, nil, nil
+}
+
+func (d *Daemon) handleCredentialsSet(ctx context.Context, client *AuthenticatedClient, req hostapi.IPCRequest) (any, *hostapi.CommandReceipt, error) {
+	var p hostapi.CredentialsSetRequest
+	if err := host.DecodeStrict(req.Params, &p); err != nil {
+		return nil, nil, err
+	}
+	name := strings.TrimSpace(p.Name)
+	if name == "" {
+		return nil, nil, hostapi.NewError(hostapi.CodeInvalidArgument, "credential name is required")
+	}
+	if p.Value == "" {
+		return nil, nil, hostapi.NewError(hostapi.CodeInvalidArgument, fmt.Sprintf("credential %q value must not be empty", name))
+	}
+	// CRITICAL: credentials.set carries a write-only secret value. NEVER pass req.Params or p.Value
+	// to PlainIntentDigest, logs, errors, or receipt payloads. Use HMAC-SHA256 keyed by the private
+	// 0600 receipt_hmac.key inside stateDir (P2-ENG-02).
+	digest := d.globalReceipts.SensitiveIntentDigest(hostapi.MethodCredentialsSet, client.ClientID, name, p.Value)
+	return d.RunGlobalDurable(ctx, client, hostapi.MethodCredentialsSet, req, digest, func(effect *GlobalEffect) (any, error) {
+		store, err := d.openCredentialStore()
+		if err != nil {
+			return nil, hostapi.NewError(hostapi.CodePreconditionFailed, "credential store is unavailable")
+		}
+		d.coordMu.Lock()
+		effect.MarkInProgress()
+		serr := store.Set(name, p.Value)
+		d.coordMu.Unlock()
+		if serr != nil {
+			return nil, mapCredentialError(name, serr)
+		}
+		effect.MarkCommitted()
+		if herr := d.checkPostEffectHook(hostapi.MethodCredentialsSet); herr != nil {
+			return nil, herr
+		}
+		return hostapi.CredentialsMutationResult{
+			Name:       name,
+			Configured: true,
+		}, nil
+	})
+}
+
+func (d *Daemon) handleCredentialsDelete(ctx context.Context, client *AuthenticatedClient, req hostapi.IPCRequest) (any, *hostapi.CommandReceipt, error) {
+	var p hostapi.CredentialsDeleteRequest
+	if err := host.DecodeStrict(req.Params, &p); err != nil {
+		return nil, nil, err
+	}
+	name := strings.TrimSpace(p.Name)
+	if name == "" {
+		return nil, nil, hostapi.NewError(hostapi.CodeInvalidArgument, "credential name is required")
+	}
+	digest := PlainIntentDigest(hostapi.MethodCredentialsDelete, client.ClientID, req.Params)
+	return d.RunGlobalDurable(ctx, client, hostapi.MethodCredentialsDelete, req, digest, func(effect *GlobalEffect) (any, error) {
+		store, err := d.openCredentialStore()
+		if err != nil {
+			return nil, hostapi.NewError(hostapi.CodePreconditionFailed, "credential store is unavailable")
+		}
+		d.coordMu.Lock()
+		effect.MarkInProgress()
+		derr := store.Delete(name)
+		d.coordMu.Unlock()
+		if derr != nil {
+			return nil, mapCredentialError(name, derr)
+		}
+		effect.MarkCommitted()
+		if herr := d.checkPostEffectHook(hostapi.MethodCredentialsDelete); herr != nil {
+			return nil, herr
+		}
+		return hostapi.CredentialsMutationResult{
+			Name:       name,
+			Configured: false,
+		}, nil
+	})
+}
+
+func (d *Daemon) handleMCPConfigGet(_ context.Context, client *AuthenticatedClient, req hostapi.IPCRequest) (any, *hostapi.CommandReceipt, error) {
+	var p hostapi.MCPConfigGetRequest
+	if err := host.DecodeStrict(req.Params, &p); err != nil {
+		return nil, nil, err
+	}
+	path, scopeKind, _, err := d.resolveMCPConfigTarget(client, p.Scope, p.ScopeKind)
+	if err != nil {
+		return nil, nil, err
+	}
+	d.coordMu.Lock()
+	servers, digest, rerr := mcp.ReadConfigDocument(path)
+	gen := d.ConfigGeneration()
+	d.coordMu.Unlock()
+	if rerr != nil {
+		return nil, nil, hostapi.NewError(hostapi.CodeInvalidArgument, "MCP configuration file is invalid")
+	}
+	rawServers, merr := json.Marshal(redactMCPServers(servers))
+	if merr != nil {
+		return nil, nil, hostapi.NewError(hostapi.CodeInternal, "failed to encode MCP server configuration")
+	}
+	return hostapi.MCPConfigView{
+		ScopeKind:        scopeKind,
+		Digest:           digest,
+		ConfigGeneration: gen,
+		Servers:          json.RawMessage(rawServers),
+	}, nil, nil
+}
+
+func (d *Daemon) handleMCPConfigUpdate(ctx context.Context, client *AuthenticatedClient, req hostapi.IPCRequest) (any, *hostapi.CommandReceipt, error) {
+	var p hostapi.MCPConfigUpdateRequest
+	if err := host.DecodeStrict(req.Params, &p); err != nil {
+		return nil, nil, err
+	}
+	_, scopeKind, _, err := d.resolveMCPConfigTarget(client, p.Scope, p.ScopeKind)
+	if err != nil {
+		return nil, nil, err
+	}
+	servers, err := decodeStrictMCPServers(p.Servers)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	digest := PlainIntentDigest(hostapi.MethodMCPConfigUpdate, client.ClientID, req.Params)
+	return d.RunGlobalDurable(ctx, client, hostapi.MethodMCPConfigUpdate, req, digest, func(effect *GlobalEffect) (any, error) {
+		d.coordMu.Lock()
+		// Bind a workspace update to the currently authorized Engine, not an
+		// earlier incarnation that may have closed while the command was reserved.
+		path, _, wsEng, err := d.resolveMCPConfigTarget(client, p.Scope, scopeKind)
+		if err != nil {
+			d.coordMu.Unlock()
+			return nil, err
+		}
+		var engines []*runtime.Engine
+		scope := mcp.ScopeProject
+		if scopeKind == hostapi.ConfigScopeGlobal {
+			scope = mcp.ScopeGlobal
+			for _, eng := range d.workspaces.Engines() {
+				engines = append(engines, eng)
+			}
+		} else if wsEng != nil {
+			engines = append(engines, wsEng)
+		}
+		if err := effect.armCleanup(ctx, engines...); err != nil {
+			d.coordMu.Unlock()
+			return nil, err
+		}
+		effect.MarkInProgress()
+		newDigest, serr := mcp.SaveConfigCAS(path, servers, p.ExpectedDigest)
+		if serr != nil {
+			d.coordMu.Unlock()
+			// SaveConfigCAS errors all precede publication (the final rename).
+			for _, eng := range engines {
+				effect.verifyCleanup(eng)
+			}
+			if errors.Is(serr, mcp.ErrConfigConflict) {
+				return nil, hostapi.NewError(hostapi.CodePreconditionFailed, "MCP configuration changed concurrently")
+			}
+			return nil, hostapi.NewError(hostapi.CodeInvalidArgument, serr.Error())
+		}
+		gen := d.BumpConfigGeneration()
+		// Order live publication with disk CAS. No release waits under coordMu.
+		type prepared struct {
+			engine *runtime.Engine
+			finish func() error
+		}
+		releases := make([]prepared, 0, len(engines))
+		for _, eng := range engines {
+			finish, err := eng.PrepareReloadMCPConfig(scope, servers)
+			if errors.Is(err, mcp.ErrScopeUnavailable) {
+				effect.verifyCleanup(eng)
+			} else if err == nil {
+				releases = append(releases, prepared{eng, finish})
+			}
+		}
+		d.coordMu.Unlock()
+		effect.MarkCommitted()
+
+		for _, release := range releases {
+			if err := release.finish(); err == nil {
+				effect.verifyCleanup(release.engine)
+			}
+		}
+		if herr := d.checkPostEffectHook(hostapi.MethodMCPConfigUpdate); herr != nil {
+			return nil, herr
+		}
+
+		canonicalRaw, merr := json.Marshal(redactMCPServers(servers))
+		if merr != nil {
+			return nil, hostapi.NewError(hostapi.CodeInternal, "failed to encode updated MCP configuration")
+		}
+		return hostapi.MCPConfigView{
+			ScopeKind:        scopeKind,
+			Digest:           newDigest,
+			ConfigGeneration: gen,
+			Servers:          json.RawMessage(canonicalRaw),
+		}, nil
+	})
+}
+
+func (d *Daemon) handlePluginsDesiredUpdate(ctx context.Context, client *AuthenticatedClient, req hostapi.IPCRequest) (any, *hostapi.CommandReceipt, error) {
+	var p hostapi.PluginsDesiredUpdateRequest
+	if err := host.DecodeStrict(req.Params, &p); err != nil {
+		return nil, nil, err
+	}
+	pluginID := strings.TrimSpace(p.PluginID)
+	if !runtime.ValidPluginID(pluginID) {
+		return nil, nil, hostapi.NewError(hostapi.CodeInvalidArgument, "invalid pluginId")
+	}
+	gdir, err := config.GlobalDir()
+	if err != nil {
+		return nil, nil, hostapi.NewError(hostapi.CodePreconditionFailed, "global configuration directory is unavailable")
+	}
+	statePath := filepath.Join(gdir, runtime.PluginStateFileName)
+
+	// If open workspaces exist, verify the plugin is registered in at least one open Engine before
+	// mutating plugins.json so typos fail fast with NOT_FOUND.
+	engines := d.workspaces.Engines()
+	if len(engines) > 0 {
+		found := false
+		for _, eng := range engines {
+			for _, info := range eng.Plugins().Plugins {
+				if info.Manifest.ID == pluginID {
+					found = true
+					break
+				}
+			}
+			if found {
+				break
+			}
+		}
+		if !found {
+			return nil, nil, hostapi.NewError(hostapi.CodeNotFound, fmt.Sprintf("plugin %q is not registered", pluginID))
+		}
+	}
+
+	digest := PlainIntentDigest(hostapi.MethodPluginsDesiredUpdate, client.ClientID, req.Params)
+	return d.RunGlobalDurable(ctx, client, hostapi.MethodPluginsDesiredUpdate, req, digest, func(effect *GlobalEffect) (any, error) {
+		d.coordMu.Lock()
+		effect.MarkInProgress()
+		newDigest, disabled, serr := runtime.SavePluginStateCAS(statePath, pluginID, p.Enabled, p.ExpectedDigest)
+		if serr != nil {
+			d.coordMu.Unlock()
+			switch {
+			case errors.Is(serr, runtime.ErrPluginStateConflict):
+				return nil, hostapi.NewError(hostapi.CodePreconditionFailed, "plugins.json changed concurrently")
+			case errors.Is(serr, runtime.ErrPluginStateInvalid):
+				return nil, hostapi.NewError(hostapi.CodePreconditionFailed, "plugins.json is invalid and must be repaired before updating")
+			default:
+				return nil, hostapi.NewError(hostapi.CodeInvalidArgument, serr.Error())
+			}
+		}
+		gen := d.BumpConfigGeneration()
+		d.coordMu.Unlock()
+		// WP-B2: plugins.json is already durably written on disk; reconcile or context errors from
+		// here onward MUST preserve settled truth (never regress to rejected).
+		effect.MarkCommitted()
+
+		// Reconcile every currently open Engine in deterministic workspaceId order WITHOUT
+		// re-writing plugins.json; report per-workspace degraded/failure counts honestly.
+		liveEngines := d.workspaces.Engines()
+		wsIDs := make([]string, 0, len(liveEngines))
+		for wsID := range liveEngines {
+			wsIDs = append(wsIDs, wsID)
+		}
+		sort.Strings(wsIDs)
+
+		views := make([]hostapi.PluginWorkspaceReconcileView, 0, len(wsIDs))
+		for _, wsID := range wsIDs {
+			eng := liveEngines[wsID]
+			recErr := eng.ReconcilePluginsDesired(ctx, disabled)
+			cat := eng.Plugins()
+			degraded := recErr != nil || cat.StateError != ""
+			failures := 0
+			for _, info := range cat.Plugins {
+				failures += info.Failures
+				if info.State == runtime.PluginFailed {
+					degraded = true
+				}
+			}
+			if recErr != nil && failures == 0 {
+				failures = 1
+			}
+			views = append(views, hostapi.PluginWorkspaceReconcileView{
+				WorkspaceID:        wsID,
+				ObservedGeneration: gen,
+				Degraded:           degraded,
+				FailureCount:       failures,
+			})
+		}
+		if herr := d.checkPostEffectHook(hostapi.MethodPluginsDesiredUpdate); herr != nil {
+			return nil, herr
+		}
+
+		return hostapi.PluginsDesiredUpdateResult{
+			PluginID:          pluginID,
+			Enabled:           p.Enabled,
+			DesiredGeneration: gen,
+			Digest:            newDigest,
+			Workspaces:        views,
+		}, nil
+	})
+}
+
+func (d *Daemon) openCredentialStore() (*config.FileCredentialStore, error) {
+	path, err := config.DefaultCredentialStorePath()
+	if err != nil {
+		return nil, err
+	}
+	return config.NewFileCredentialStore(path), nil
+}
+
+func (d *Daemon) resolveMCPConfigTarget(client *AuthenticatedClient, scope *hostapi.Scope, scopeKind string) (path string, resolvedKind string, eng *runtime.Engine, err error) {
+	switch scopeKind {
+	case hostapi.ConfigScopeGlobal:
+		gdir, gerr := config.GlobalDir()
+		if gerr != nil {
+			return "", "", nil, hostapi.NewError(hostapi.CodePreconditionFailed, "global configuration directory is unavailable")
+		}
+		return filepath.Join(gdir, config.MCPFileName), hostapi.ConfigScopeGlobal, nil, nil
+	case hostapi.ConfigScopeWorkspace:
+		if scope == nil || strings.TrimSpace(scope.WorkspaceID) == "" {
+			return "", "", nil, hostapi.NewError(hostapi.CodeInvalidArgument, "scope.workspaceId is required for workspace MCP config")
+		}
+		wsPath, wsEng, aerr := d.workspaces.AuthorizeWorkspace(client, scope.WorkspaceID)
+		if aerr != nil {
+			return "", "", nil, aerr
+		}
+		return filepath.Join(wsPath, ".lumencortex", config.MCPFileName), hostapi.ConfigScopeWorkspace, wsEng, nil
+	default:
+		return "", "", nil, hostapi.NewError(hostapi.CodeInvalidArgument, "scopeKind must be \"global\" or \"workspace\"")
+	}
+}
+
+func decodeStrictMCPServers(raw json.RawMessage) (map[string]mcp.Config, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil, hostapi.NewError(hostapi.CodeInvalidArgument, "servers object is required")
+	}
+	if len(trimmed) > mcp.MaxConfigBytes {
+		return nil, hostapi.NewError(hostapi.CodeInvalidArgument, "MCP servers payload exceeds runtime limit")
+	}
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	dec.DisallowUnknownFields()
+	var servers map[string]mcp.Config
+	if err := dec.Decode(&servers); err != nil {
+		return nil, hostapi.NewError(hostapi.CodeInvalidArgument, "invalid MCP servers JSON")
+	}
+	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		return nil, hostapi.NewError(hostapi.CodeInvalidArgument, "unexpected trailing data in MCP servers JSON")
+	}
+	if servers == nil {
+		return nil, hostapi.NewError(hostapi.CodeInvalidArgument, "servers must be a JSON object")
+	}
+	return servers, nil
+}
+
+func rejectWorkspaceGlobalOnlyKeys(f config.File) error {
+	var bad []string
+	if len(f.TrustedWorkspaces) > 0 {
+		bad = append(bad, "trustedWorkspaces")
+	}
+	if f.Concurrency != nil {
+		bad = append(bad, "concurrency")
+	}
+	if f.Execution != nil {
+		bad = append(bad, "execution")
+	}
+	if f.LSP != nil {
+		bad = append(bad, "lsp")
+	}
+	if len(bad) > 0 {
+		return hostapi.NewError(hostapi.CodeInvalidArgument, fmt.Sprintf("workspace configuration cannot set global-only keys: %s", strings.Join(bad, ", ")))
+	}
+	return nil
+}
+
+func mapConfigError(err error) *hostapi.Error {
+	if err == nil {
+		return nil
+	}
+	if he, ok := hostapi.AsError(err); ok {
+		return he
+	}
+	switch {
+	case errors.Is(err, config.ErrConflict):
+		return hostapi.NewError(hostapi.CodePreconditionFailed, "configuration file changed concurrently")
+	case errors.Is(err, config.ErrInvalidConfig):
+		var ve *config.ValidationError
+		if errors.As(err, &ve) {
+			return hostapi.NewError(hostapi.CodeInvalidArgument, ve.Error())
+		}
+		return hostapi.NewError(hostapi.CodeInvalidArgument, err.Error())
+	case errors.Is(err, config.ErrCredentialRedirect):
+		return hostapi.NewError(hostapi.CodeInvalidArgument, "workspace provider cannot redirect global credentials")
+	default:
+		return hostapi.NewError(hostapi.CodeInternal, "configuration operation failed")
+	}
+}
+
+func mapCredentialError(name string, err error) *hostapi.Error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, config.ErrInvalidConfig) {
+		return hostapi.NewError(hostapi.CodeInvalidArgument, fmt.Sprintf("invalid credential request for %q", name))
+	}
+	return hostapi.NewError(hostapi.CodePreconditionFailed, "credential store operation failed")
+}
+
+// isSecretRef reports whether v is a {env:NAME} or {secret:NAME} reference rather than a literal.
+func isSecretRef(v string) bool {
+	if _, ok := config.SecretName(v); ok {
+		return true
+	}
+	return strings.HasPrefix(v, "{env:") && strings.HasSuffix(v, "}") && len(v) > len("{env:}")
+}
+
+func redactConfigFile(f config.File) config.File {
+	if len(f.Providers) == 0 {
+		return f
+	}
+	out := f
+	out.Providers = make(map[string]config.Provider, len(f.Providers))
+	for id, prov := range f.Providers {
+		cp := prov
+		if len(prov.Settings.Headers) > 0 {
+			hdrs := make(map[string]string, len(prov.Settings.Headers))
+			for k, v := range prov.Settings.Headers {
+				if isSecretRef(v) {
+					hdrs[k] = v
+				} else {
+					hdrs[k] = "[redacted]"
+				}
+			}
+			cp.Settings.Headers = hdrs
+		}
+		out.Providers[id] = cp
+	}
+	return out
+}
+
+func redactMCPServers(servers map[string]mcp.Config) map[string]mcp.Config {
+	out := make(map[string]mcp.Config, len(servers))
+	for id, cfg := range servers {
+		cp := cfg
+		if len(cfg.Headers) > 0 {
+			hdrs := make(map[string]string, len(cfg.Headers))
+			for k, v := range cfg.Headers {
+				if isSecretRef(v) {
+					hdrs[k] = v
+				} else {
+					hdrs[k] = "[redacted]"
+				}
+			}
+			cp.Headers = hdrs
+		}
+		if len(cfg.Env) > 0 {
+			env := make(map[string]string, len(cfg.Env))
+			for k, v := range cfg.Env {
+				if isSecretRef(v) {
+					env[k] = v
+				} else {
+					env[k] = "[redacted]"
+				}
+			}
+			cp.Env = env
+		}
+		out[id] = cp
+	}
+	return out
+}

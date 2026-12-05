@@ -1,0 +1,196 @@
+package hostapi_test
+
+import (
+	"encoding/json"
+	"os"
+	"slices"
+	"testing"
+
+	"github.com/edynasty/LumenCortex/hostapi"
+)
+
+// Amendment A3 & P2-ENG-02: Every method in Catalog() MUST have an explicit IPC classification.
+// No daemon IPC router may auto-expose methods from Catalog().
+func TestIPCAllowlistCoversEntireCatalog(t *testing.T) {
+	cat := hostapi.Catalog()
+	var existingTotal, existingIPC, existingExcluded, v13Total, v13IPC int
+	seen := map[string]bool{}
+	for _, m := range cat {
+		if seen[m.Name] {
+			t.Fatalf("duplicate catalog method %q", m.Name)
+		}
+		seen[m.Name] = true
+		spec, ok := hostapi.LookupIPCMethod(m.Name)
+		if !ok {
+			t.Fatalf("catalog method %q has no explicit A3 IPC allowlist entry", m.Name)
+		}
+		if spec.Method != m.Name {
+			t.Fatalf("spec mismatch: key %q has Method %q", m.Name, spec.Method)
+		}
+		if spec.Exposure != hostapi.ExposureIPC && spec.Exposure != hostapi.ExposureEmbeddedOnly {
+			t.Fatalf("%s: invalid exposure %q", m.Name, spec.Exposure)
+		}
+		if m.Kind == hostapi.KindCommand && spec.Exposure == hostapi.ExposureIPC {
+			if spec.Mutation == hostapi.MutationNone || !spec.RequiresCommandID {
+				t.Fatalf("IPC command %s must classify a non-none MutationClass and RequiresCommandID=true (P2-ENG-02): %+v", m.Name, spec)
+			}
+		}
+		if m.Since == "1.3" {
+			v13Total++
+			if spec.Exposure == hostapi.ExposureIPC {
+				v13IPC++
+			}
+		} else {
+			existingTotal++
+			if spec.Exposure == hostapi.ExposureIPC {
+				existingIPC++
+			} else {
+				existingExcluded++
+			}
+		}
+	}
+	if existingTotal != 46 || existingIPC != 39 || existingExcluded != 7 {
+		t.Fatalf("existing method split=%d total (%d IPC, %d excluded), want 46 (39 IPC, 7 excluded)", existingTotal, existingIPC, existingExcluded)
+	}
+	if v13Total != 19 || v13IPC != 19 {
+		t.Fatalf("v1.3 method split=%d total (%d IPC), want 19/19 (17 HP-P2 + 2 CR-19)", v13Total, v13IPC)
+	}
+
+	wantExcluded := []string{
+		hostapi.MethodSessionMessages,
+		hostapi.MethodTaskState,
+		hostapi.MethodQueryEvents,
+		hostapi.MethodSubscribeEvents,
+		hostapi.MethodStartExecution,
+		hostapi.MethodCancelExecution,
+		hostapi.MethodApproveChecks,
+	}
+	slices.Sort(wantExcluded)
+	gotExcluded := make([]string, 0, len(wantExcluded))
+	for _, m := range hostapi.EmbeddedOnlyMethods() {
+		gotExcluded = append(gotExcluded, m.Name)
+		if hostapi.IPCMethodAllowed(m.Name) {
+			t.Fatalf("excluded method %s reported IPCMethodAllowed=true", m.Name)
+		}
+	}
+	slices.Sort(gotExcluded)
+	if !slices.Equal(gotExcluded, wantExcluded) {
+		t.Fatalf("embedded-only excluded methods=%v, want %v", gotExcluded, wantExcluded)
+	}
+
+	allowed := hostapi.IPCAllowlist()
+	for _, m := range allowed {
+		if !hostapi.IPCMethodAllowed(m.Name) || !seen[m.Name] {
+			t.Fatalf("unexpected method in IPCAllowlist: %s", m.Name)
+		}
+	}
+	// Unknown method fails closed.
+	if hostapi.IPCMethodAllowed("future.unknown") {
+		t.Fatal("unknown method reported IPCMethodAllowed=true")
+	}
+}
+
+func TestQuarantineCatalogIsReadOnly(t *testing.T) {
+	for _, name := range []string{hostapi.MethodQuarantineList, hostapi.MethodQuarantineInspect} {
+		method, ok := hostapi.LookupMethod(name)
+		if !ok || method.Kind != hostapi.KindQuery || method.Since != "1.3" || method.Capability != hostapi.CapQuarantineRead {
+			t.Errorf("%s is not a v1.3 vault query: %+v", name, method)
+		}
+		spec, ok := hostapi.LookupIPCMethod(name)
+		if !ok || spec.Exposure != hostapi.ExposureIPC || spec.Mutation != hostapi.MutationNone || spec.RequiresCommandID {
+			t.Errorf("%s is not a read-only IPC route: %+v", name, spec)
+		}
+	}
+	if _, ok := hostapi.LookupMethod(hostapi.MethodQuarantineRestore); ok {
+		t.Fatal("quarantine restore must not be a catalog method")
+	}
+	if _, ok := hostapi.LookupIPCMethod(hostapi.MethodQuarantineRestore); ok {
+		t.Fatal("quarantine restore must not be an IPC route")
+	}
+	_, unsupported := hostapi.UnsupportedCapabilities()[hostapi.CapQuarantineRestore]
+	if !unsupported || slices.Contains(hostapi.SupportedCapabilities(), hostapi.CapQuarantineRestore) {
+		t.Fatal("quarantine restore must be advertised exclusively as unsupported")
+	}
+}
+
+func TestMethodAvailableAt(t *testing.T) {
+	for _, test := range []struct {
+		since string
+		minor int
+		want  bool
+	}{
+		{"1.0", 0, true},
+		{"1.1", 1, true},
+		{"1.2", 2, true},
+		{"1.3", 2, false},
+		{"1.3", 3, true},
+		{"1.0", 3, true},
+		{"1.0", -1, false},
+		{"2.0", 3, false},
+		{"", 3, false},
+		{"1.3.0", 3, false},
+	} {
+		if got := hostapi.MethodAvailableAt(hostapi.Method{Since: test.since}, test.minor); got != test.want {
+			t.Errorf("MethodAvailableAt(since=%q, minor=%d) = %t, want %t", test.since, test.minor, got, test.want)
+		}
+	}
+}
+
+// SOL-P2-CONS-02 / NEON-P2-CONSOL-01: the capabilities Host API 1.3 added are exactly the 1.3 schema
+// names that no frozen 1.0, 1.1 or 1.2 schema lists (as supported or unsupported). Every handshake
+// transport filters 1.0-1.2 offers with IsV13AddedCapability, so a capability added in 1.3 and
+// missing here would leak into a frozen negotiation.
+func TestV13AddedCapabilitiesMatchFrozenSchemas(t *testing.T) {
+	frozen := map[string]bool{}
+	for _, path := range []string{schemaPath, schemaV11Path, schemaV12Path} {
+		for _, name := range schemaCapabilityNames(t, path) {
+			frozen[name] = true
+		}
+	}
+	current := schemaCapabilityNames(t, schemaV13Path)
+	added := 0
+	for _, name := range current {
+		if got, want := hostapi.IsV13AddedCapability(name), !frozen[name]; got != want {
+			t.Errorf("IsV13AddedCapability(%q) = %v, want %v", name, got, want)
+		}
+		if !frozen[name] {
+			added++
+		}
+	}
+	if !slices.Contains(current, hostapi.CapReceiptsAcknowledge) || !hostapi.IsV13AddedCapability(hostapi.CapReceiptsAcknowledge) {
+		t.Fatalf("%s is a Host API 1.3 addition", hostapi.CapReceiptsAcknowledge)
+	}
+	if added == 0 {
+		t.Fatal("the 1.3 schema adds no capability: the schema files were not read")
+	}
+	if hostapi.IsV13AddedCapability("future.unknown.v1") {
+		t.Fatal("an unknown capability is not a 1.3 addition")
+	}
+}
+
+func schemaCapabilityNames(t *testing.T, path string) []string {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Capabilities struct {
+			Supported   []string `json:"supported"`
+			Unsupported []struct {
+				Name string `json:"name"`
+			} `json:"unsupported"`
+		} `json:"capabilities"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("%s: %v", path, err)
+	}
+	names := slices.Clone(doc.Capabilities.Supported)
+	for _, u := range doc.Capabilities.Unsupported {
+		names = append(names, u.Name)
+	}
+	if len(names) == 0 {
+		t.Fatalf("%s lists no capability", path)
+	}
+	return names
+}

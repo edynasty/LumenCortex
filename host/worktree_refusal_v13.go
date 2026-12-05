@@ -7,23 +7,6 @@ import (
 	"github.com/edynasty/LumenCortex/runtime"
 )
 
-func isV13OnlyAddedCapability(name string) bool {
-	switch name {
-	case hostapi.CapSessionDeleteConfirm, hostapi.CapQuarantineRead, hostapi.CapQuarantineRestore:
-		return true
-	}
-	return false
-}
-
-// negotiatedMinor is the minor of the version a handshake answered.
-func negotiatedMinor(version string) int {
-	_, minor, err := hostapi.ParseVersion(version)
-	if err != nil {
-		return 0
-	}
-	return minor
-}
-
 // worktreeRefusalDetails refines an already-sanitized session.delete error into structured
 // Host API 1.3 refusal details without exposing raw host paths or internal error strings.
 func worktreeRefusalDetails(err error, code hostapi.Code) (hostapi.WorktreeRefusalDetails, bool) {

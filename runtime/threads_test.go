@@ -227,3 +227,63 @@ func TestHostNoteEdits(t *testing.T) {
 		t.Fatalf("%d concurrent adds accepted at %d user notes, want 1", accepted, taskstate.MaxNotes-1)
 	}
 }
+
+// DRM-12 / O-07 policy pin: ordinary Note add, edit, and removal update Task State only
+// and never rewrite historical session_messages (transcript execution evidence).
+func TestHostNoteEditDoesNotRewriteHistoricalTranscript(t *testing.T) {
+	useGlobalConfig(t, modelConfig(""))
+	engine, _ := gitEngine(t)
+	ctx := context.Background()
+	handle := newTestSession(t, engine, "pin note deletion policy")
+
+	p := &threadProvider{responses: []protocol.ProviderResponse{
+		toolCalls(tc("n1", "note_write", `{"text":"initial agent note"}`)),
+		{Message: protocol.Message{Role: "assistant", Content: "recorded note"}, FinishReason: "stop"},
+	}}
+	bindRef(engine, "a", p)
+	if r := run(t, engine, handle.ID, AgentOptions{MaxSteps: 3}); r.Status != "completed" {
+		t.Fatalf("run %+v", r)
+	}
+
+	beforeMsgs, err := engine.store.MessagesBefore(ctx, handle.ID, -1, 500)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(beforeMsgs) == 0 {
+		t.Fatal("expected persisted transcript rows before note edits")
+	}
+
+	info, err := engine.TaskState(ctx, handle.ID)
+	if err != nil || len(info.State.Notes) != 1 {
+		t.Fatalf("task state before edit: %+v %v", info, err)
+	}
+	agentNoteID := info.State.Notes[0].ID
+
+	// Add user note, rewrite agent note, then remove agent note.
+	if _, err := engine.EditTaskState(ctx, handle.ID, TaskStateEdit{Note: &ThreadNoteEdit{Text: "user note"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := engine.EditTaskState(ctx, handle.ID, TaskStateEdit{Note: &ThreadNoteEdit{ID: agentNoteID, Text: "edited agent note"}}); err != nil {
+		t.Fatal(err)
+	}
+	afterRemove, err := engine.EditTaskState(ctx, handle.ID, TaskStateEdit{Note: &ThreadNoteEdit{ID: agentNoteID, Remove: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(afterRemove.State.Notes) != 1 || afterRemove.State.Notes[0].Text != "user note" {
+		t.Fatalf("expected only user note remaining in Task State, got %+v", afterRemove.State.Notes)
+	}
+
+	afterMsgs, err := engine.store.MessagesBefore(ctx, handle.ID, -1, 500)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(afterMsgs) != len(beforeMsgs) {
+		t.Fatalf("transcript row count changed from %d to %d after note edit/remove", len(beforeMsgs), len(afterMsgs))
+	}
+	for i := range beforeMsgs {
+		if beforeMsgs[i].Seq != afterMsgs[i].Seq || beforeMsgs[i].Role != afterMsgs[i].Role || string(beforeMsgs[i].JSON) != string(afterMsgs[i].JSON) {
+			t.Fatalf("historical transcript row %d mutated by ordinary note edit/remove:\nbefore=%s\nafter=%s", i, beforeMsgs[i].JSON, afterMsgs[i].JSON)
+		}
+	}
+}

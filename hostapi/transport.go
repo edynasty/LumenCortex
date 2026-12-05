@@ -6,8 +6,8 @@ import (
 )
 
 // Transport carries encoded requests of the v1 catalog to one server. The Embedded adapter
-// (package host) implements it in process; a future daemon client implements the same interface over a
-// local socket. Both exchange the same JSON documents, so a client written against Transport does not
+// (package host) implements it in process; the daemon client uses it over local IPC. Both exchange
+// the same catalog request and response DTOs, so a client written against Transport does not
 // change when the host changes.
 //
 // Every error a Transport returns is an *Error. A transport failure after a command was sent is

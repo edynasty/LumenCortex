@@ -161,35 +161,40 @@ func (f *linearFixture) until(what string, cond func() bool) {
 	}
 }
 
+func (f *linearFixture) env() *callEnv {
+	cc := f.h.callContext()
+	return &callEnv{WorkspaceFacade: f.h.facade, cc: &cc}
+}
+
 func (f *linearFixture) inflight() (int, bool) {
-	if !f.h.grantsMu.TryLock() {
+	if !f.h.gate.mu.TryLock() {
 		return 0, false
 	}
-	defer f.h.grantsMu.Unlock()
+	defer f.h.gate.mu.Unlock()
 	n := 0
-	for _, c := range f.h.inflight {
+	for _, c := range f.h.gate.inflight {
 		n += c
 	}
 	return n, true
 }
 
 func (f *linearFixture) generation() (uint64, bool) {
-	if !f.h.grantsMu.TryLock() {
+	if !f.h.gate.mu.TryLock() {
 		return 0, false
 	}
-	defer f.h.grantsMu.Unlock()
-	return f.h.grantGeneration, true
+	defer f.h.gate.mu.Unlock()
+	return f.h.gate.generation, true
 }
 
 // startGuard captures execution.start's grant the way Call does and returns its real mutation guard.
 func (f *linearFixture) startGuard(sessionID string) (context.Context, func(context.Context, func() error) error) {
 	f.t.Helper()
-	gen, err := f.h.captureGrant(hostapi.CapExecutionStart)
+	gen, err := f.h.gate.Capture(hostapi.CapExecutionStart)
 	if err != nil {
 		f.t.Fatal(err)
 	}
 	ctx := context.WithValue(context.Background(), callGrantKey{}, gen)
-	guard, err := f.h.mutationGuard(ctx, hostapi.CapExecutionStart, hostapi.Scope{WorkspaceID: f.h.WorkspaceID(), SessionID: sessionID}, true)
+	guard, err := f.env().mutationGuard(ctx, hostapi.CapExecutionStart, hostapi.Scope{WorkspaceID: f.h.WorkspaceID(), SessionID: sessionID}, true)
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -200,7 +205,7 @@ func (f *linearFixture) start(ctx context.Context, sessionID string, guard func(
 	done := make(chan linearOutcome, 1)
 	go func() {
 		t0 := time.Now()
-		_, err := f.h.supervisor.StartHostRun(ctx, sessionID, runtime.AgentOptions{Input: "hi", Policy: "read-only", MaxSteps: 2}, nil, guard, func(runtime.HostRunSettlement) {})
+		_, err := f.h.facade.supervisor.StartHostRun(ctx, sessionID, runtime.AgentOptions{Input: "hi", Policy: "read-only", MaxSteps: 2}, nil, guard, func(runtime.HostRunSettlement) {})
 		done <- linearOutcome{err, time.Since(t0)}
 	}()
 	return done
@@ -388,7 +393,7 @@ func TestACommitAdmittedBeforeRevocationKeepsItsRun(t *testing.T) {
 		t.Fatal("SetGrants returned before the admitted commit finished")
 	}
 	deadline := time.Now().Add(linearBound)
-	for f.h.supervisor.Active(startID) {
+	for f.h.facade.supervisor.Active(startID) {
 		if time.Now().After(deadline) {
 			t.Fatal("the admitted Run did not finish")
 		}
@@ -412,16 +417,16 @@ func TestReplacedGenerationGetsNothingAfterSetGrants(t *testing.T) {
 	ctx := context.Background()
 	sessionID := f.session("stale generation")
 	scope := hostapi.Scope{WorkspaceID: f.h.WorkspaceID(), SessionID: sessionID}
-	gen, err := f.h.captureGrant(hostapi.CapSessionsWrite)
+	gen, err := f.h.gate.Capture(hostapi.CapSessionsWrite)
 	if err != nil {
 		t.Fatal(err)
 	}
 	gctx := context.WithValue(ctx, callGrantKey{}, gen)
-	guard, err := f.h.mutationGuard(gctx, hostapi.CapSessionsWrite, scope, true)
+	guard, err := f.env().mutationGuard(gctx, hostapi.CapSessionsWrite, scope, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	required, err := f.h.mutationGuard(context.WithValue(ctx, callGrantKey{}, uint64(0)), hostapi.CapSessionsWrite, scope, true, hostapi.CapExecutionStart)
+	required, err := f.env().mutationGuard(context.WithValue(ctx, callGrantKey{}, uint64(0)), hostapi.CapSessionsWrite, scope, true, hostapi.CapExecutionStart)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -442,7 +447,7 @@ func TestReplacedGenerationGetsNothingAfterSetGrants(t *testing.T) {
 	if err := required(ctx, func() error { ran = true; return nil }); hostapi.CodeOf(err) != hostapi.CodePermissionDenied || ran {
 		t.Fatalf("revoked required capability: ran=%v err=%v", ran, err)
 	}
-	if _, err := f.h.supervisor.Start(ctx, sessionID, runtime.AgentOptions{Policy: "read-only"}); err != nil {
+	if _, err := f.h.facade.supervisor.Start(ctx, sessionID, runtime.AgentOptions{Policy: "read-only"}); err != nil {
 		t.Fatal(err)
 	}
 	rctx, cancel := context.WithTimeout(ctx, linearBound)
@@ -462,13 +467,13 @@ func TestConcurrentGrantChangesAndCloseDrainAndStayClosed(t *testing.T) {
 	ctx := context.Background()
 	scope := hostapi.Scope{WorkspaceID: f.h.WorkspaceID()}
 
-	release, err := f.h.holdGrantGeneration(ctx, hostapi.CapSessionsWrite, 0)
+	release, err := f.h.gate.HoldGeneration(ctx, hostapi.CapSessionsWrite, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	release()
 	release()
-	guard, err := f.h.mutationGuard(ctx, hostapi.CapSessionsWrite, scope, false)
+	guard, err := f.env().mutationGuard(ctx, hostapi.CapSessionsWrite, scope, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -487,7 +492,7 @@ func TestConcurrentGrantChangesAndCloseDrainAndStayClosed(t *testing.T) {
 		go func() {
 			defer workers.Done()
 			for range 50 {
-				guard, err := f.h.mutationGuard(context.WithValue(ctx, callGrantKey{}, uint64(0)), hostapi.CapSessionsWrite, scope, false)
+				guard, err := f.env().mutationGuard(context.WithValue(ctx, callGrantKey{}, uint64(0)), hostapi.CapSessionsWrite, scope, false)
 				if err != nil {
 					continue
 				}
@@ -524,7 +529,7 @@ func TestConcurrentGrantChangesAndCloseDrainAndStayClosed(t *testing.T) {
 		t.Fatalf("%d steps left in flight", n)
 	}
 	f.h.SetGrants(nil)
-	if _, err := f.h.holdGrantGeneration(ctx, hostapi.CapSessionsWrite, 0); hostapi.CodeOf(err) != hostapi.CodeServerDraining {
+	if _, err := f.h.gate.HoldGeneration(ctx, hostapi.CapSessionsWrite, 0); hostapi.CodeOf(err) != hostapi.CodeServerDraining {
 		t.Fatalf("a closed server was reopened by SetGrants: %v", err)
 	}
 	if _, err := f.h.Call(ctx, hostapi.MethodListSessions, mustJSON(t, hostapi.ListSessionsRequest{Scope: scope})); hostapi.CodeOf(err) != hostapi.CodeServerDraining {

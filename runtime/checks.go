@@ -253,12 +253,12 @@ const (
 // the acceptance target a person's acceptance must name (nil with Refused set when it cannot be
 // accepted now).
 type CheckInfo struct {
-	Spec       CheckSpec    `json:"spec"`
-	SpecDigest string       `json:"specDigest"`
-	Approved   bool         `json:"approved"`
-	Satisfied  bool         `json:"satisfied"`
-	Deciding   *CheckResult `json:"deciding,omitempty"`
-	Newest     *CheckResult `json:"newest,omitempty"`
+	Spec       CheckSpec         `json:"spec"`
+	SpecDigest string            `json:"specDigest"`
+	Approved   bool              `json:"approved"`
+	Satisfied  bool              `json:"satisfied"`
+	Deciding   *CheckResult      `json:"deciding,omitempty"`
+	Newest     *CheckResult      `json:"newest,omitempty"`
 	Acceptance *AcceptanceTarget `json:"acceptance,omitempty"`
 	Refused    string            `json:"refused,omitempty"`
 }

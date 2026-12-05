@@ -652,12 +652,10 @@ func (e *Engine) promptTools(ctx context.Context, workspace, policy string, chil
 	// notebook, the thread readers and the wake-ups; nothing here executes them.
 	notebooks := toolset.NotebookStore(newNotebookAccess(e, sessionID, "report"))
 	if child {
-		// A child runs without MCP, without spawn tools and without threads of its own.
+		// A child runs without MCP, without spawn tools, and without wake-up schedules,
+		// while still receiving scoped thread readers matching Engine.Start (PROMPT-001).
 		registry = nil
-		if launchCognition != nil {
-			// Like prepareRun, the launch catalog includes scoped thread readers.
-			threads = threadReader{engine: e, sessionID: sessionID, workspace: workspace}
-		}
+		threads = threadReader{engine: e, sessionID: sessionID, workspace: workspace}
 	} else {
 		if subagents {
 			controller = reportSubagents{}

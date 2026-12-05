@@ -92,6 +92,24 @@ func init() {
 	registerV13(hostapi.WorktreeExpectation{}, hostapi.WorktreeRefusalDetails{},
 		hostapi.QuarantineListRequest{}, hostapi.QuarantineItemRequest{}, hostapi.QuarantineItemView{},
 		hostapi.QuarantineUsageView{}, hostapi.QuarantineVaultView{}, hostapi.QuarantineRestoreResult{})
+	registerV13(
+		hostapi.IPCCommandMeta{}, hostapi.IPCRequest{}, hostapi.IPCResponse{},
+		hostapi.WorkspaceOpenRequest{}, hostapi.WorkspaceOpenView{},
+		hostapi.WorkspaceReleaseRequest{}, hostapi.WorkspaceReleaseResult{},
+		hostapi.WorkspaceCloseRequest{}, hostapi.WorkspaceCloseResult{},
+		hostapi.WorkspaceListRequest{}, hostapi.WorkspaceListView{},
+		hostapi.DaemonHealthRequest{}, hostapi.DaemonHealthView{},
+		hostapi.DaemonDrainRequest{}, hostapi.DaemonDrainResult{},
+		hostapi.ConfigSchemaRequest{}, hostapi.ConfigSchemaView{},
+		hostapi.ConfigGetRequest{}, hostapi.ConfigView{},
+		hostapi.ConfigPatchRequest{}, hostapi.ConfigPatchResult{},
+		hostapi.ConfigTrustSetRequest{}, hostapi.ConfigTrustSetResult{},
+		hostapi.CredentialsStatusRequest{}, hostapi.CredentialsStatusView{},
+		hostapi.CredentialsSetRequest{}, hostapi.CredentialsDeleteRequest{}, hostapi.CredentialsMutationResult{},
+		hostapi.MCPConfigGetRequest{}, hostapi.MCPConfigUpdateRequest{}, hostapi.MCPConfigView{},
+		hostapi.PluginsDesiredUpdateRequest{}, hostapi.PluginsDesiredUpdateResult{},
+		hostapi.AcknowledgeReceiptRequest{}, hostapi.AcknowledgeReceiptResult{},
+	)
 	codes := hostapi.Codes()
 	names := make([]string, len(codes))
 	for i, c := range codes {
@@ -311,10 +329,10 @@ func generateSchema(minor int) map[string]any {
 	if minor >= 3 {
 		supported[hostapi.CapSessionDeleteConfirm] = true
 		requests["WorktreeExpectation"] = true
+		supported[hostapi.CapReceiptsDurable] = true
 	}
 	for _, m := range hostapi.Catalog() {
-		_, since, _ := hostapi.ParseVersion(m.Since)
-		if since > minor {
+		if !hostapi.MethodAvailableAt(m, minor) {
 			continue
 		}
 		methods = append(methods, m)
@@ -323,6 +341,9 @@ func generateSchema(minor int) map[string]any {
 	}
 	if !legacy {
 		requests["ExecutionLimits"], requests["StopTarget"] = true, true
+	}
+	if minor >= 3 {
+		requests["IPCCommandMeta"], requests["IPCRequest"] = true, true
 	}
 	supportedNames := make([]string, 0, len(supported))
 	for s := range supported {
@@ -418,6 +439,12 @@ func generateSchema(minor int) map[string]any {
 		define(dtos[name])
 	}
 	unsupported := hostapi.UnsupportedCapabilities()
+	if minor < 3 {
+		// Frozen v1.0, v1.1 and v1.2 schemas listed HP-P2 capabilities as unsupported.
+		unsupported[hostapi.CapReceiptsDurable] = "HP-P2: durable admission receipts"
+		unsupported[hostapi.CapDaemonDetach] = "HP-P2: local daemon host"
+		unsupported[hostapi.CapConfiguration] = "not in Host API v1"
+	}
 	unsupportedNames := make([]string, 0, len(unsupported))
 	for name := range unsupported {
 		if minor < 3 && name == hostapi.CapQuarantineRestore {
@@ -432,6 +459,12 @@ func generateSchema(minor int) map[string]any {
 	}
 	id := [...]string{hostapi.SchemaID, hostapi.SchemaV11ID, hostapi.SchemaV12ID, hostapi.SchemaV13ID}[minor]
 	version := [...]string{"1.0", "1.1", "1.2", "1.3"}[minor]
+	transports := []string{hostapi.TransportEmbedded}
+	durability := []string{hostapi.ReceiptDurabilityProcess}
+	if minor >= 3 {
+		transports = []string{hostapi.TransportEmbedded, hostapi.TransportDaemon}
+		durability = []string{hostapi.ReceiptDurabilityProcess, hostapi.ReceiptDurabilityDurable}
+	}
 	return map[string]any{
 		"$schema":    "https://json-schema.org/draft/2020-12/schema",
 		"$id":        id,
@@ -440,12 +473,12 @@ func generateSchema(minor int) map[string]any {
 		"errors":     codeSpecs,
 		"limits":     map[string]int{"maxRequestBytes": hostapi.MaxRequestBytes, "maxMessageContentBytes": hostapi.MaxMessageContentBytes, "maxPageBytes": hostapi.MaxPageBytes, "maxPageItems": hostapi.MaxPageItems, "maxEventDataBytes": hostapi.MaxEventDataBytes},
 		"events":     map[string]any{"supportedSchema": hostapi.SupportedEventSchema, "reliability": []string{hostapi.ReliabilityDurable, hostapi.ReliabilityLive}, "streamItemKinds": []string{hostapi.StreamEvent, hostapi.StreamGap}},
-		"transports": []string{hostapi.TransportEmbedded},
+		"transports": transports,
 		"capabilities": map[string]any{
 			"supported":   supportedNames,
 			"unsupported": unsupportedList,
 		},
-		"receiptDurability": []string{hostapi.ReceiptDurabilityProcess},
+		"receiptDurability": durability,
 		"$defs":             defs,
 	}
 }

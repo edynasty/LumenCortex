@@ -8,6 +8,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/edynasty/LumenCortex/internal/migrate"
@@ -16,13 +18,19 @@ import (
 var ErrNotFound = errors.New("session not found")
 
 type Store struct {
-	db   *sql.DB
-	ws   *migrate.Workspace
-	path string
+	db            *sql.DB
+	ws            *migrate.Workspace
+	path          string
+	dbIncarnation string
 	// checkProject and checkDefinitions are what WatchCheckDefinitions set: the project whose check
 	// approvals a write of one of the definition files revokes (ADR-0017). Set once before any run.
 	checkProject     string
 	checkDefinitions []string
+
+	// Host command receipt retention policy and periodic maintenance counter (WP-B1).
+	receiptPolicyMu sync.RWMutex
+	receiptPolicy   HostReceiptRetentionPolicy
+	receiptCommits  atomic.Int64
 }
 
 type Session struct {
@@ -91,10 +99,18 @@ func openStore(ctx context.Context, repositoryDir string, hooks ...migrate.StepH
 	if err != nil {
 		return nil, err
 	}
-	return &Store{db: ws.DB, ws: ws, path: filepath.Join(repositoryDir, "lumencortex.db")}, nil
+	inc, err := ensureDBIncarnation(ctx, ws.DB)
+	if err != nil {
+		return nil, errors.Join(err, ws.Close())
+	}
+	return &Store{db: ws.DB, ws: ws, path: filepath.Join(repositoryDir, "lumencortex.db"), dbIncarnation: inc}, nil
 }
 
 func (s *Store) Path() string { return s.path }
+
+// DBIncarnation returns this workspace database's immutable incarnation identifier stored in
+// metadata['db_incarnation'].
+func (s *Store) DBIncarnation() string { return s.dbIncarnation }
 
 // Close closes the database and releases the shared schema lock.
 func (s *Store) Close() error { return s.ws.Close() }

@@ -24,6 +24,10 @@ const (
 // saveLockWait bounds the wait for another Save of the same file.
 const saveLockWait = 5 * time.Second
 
+// ErrSaveUnpublished marks a Save failure that occurred strictly before the atomic rename publish
+// step (the temporary file was removed and the target file on disk was not modified, Opus O03).
+var ErrSaveUnpublished = errors.New("config save failed before atomic publish")
+
 // Save validates cfg against the schema and writes it to path. It is the only way core writes
 // lumencortex.json.
 //
@@ -49,7 +53,7 @@ func Save(path string, cfg File, expectedDigest string) (string, error) {
 	}
 	path, err = filepath.Abs(path)
 	if err != nil {
-		return "", fmt.Errorf("config save: %w", err)
+		return "", fmt.Errorf("config save: %w: %w", ErrSaveUnpublished, err)
 	}
 	// Writing through a symlink replaces its target, not the link.
 	if resolved, err := filepath.EvalSymlinks(path); err == nil {
@@ -57,7 +61,7 @@ func Save(path string, cfg File, expectedDigest string) (string, error) {
 	}
 	unlock, err := lockSave(path)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("%w: %w", ErrSaveUnpublished, err)
 	}
 	defer unlock()
 	if err := checkDigest(path, expectedDigest); err != nil {
@@ -65,11 +69,11 @@ func Save(path string, cfg File, expectedDigest string) (string, error) {
 	}
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, dirPerm); err != nil {
-		return "", fmt.Errorf("config save: %w", err)
+		return "", fmt.Errorf("config save: %w: %w", ErrSaveUnpublished, err)
 	}
 	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
 	if err != nil {
-		return "", fmt.Errorf("config save: %w", err)
+		return "", fmt.Errorf("config save: %w: %w", ErrSaveUnpublished, err)
 	}
 	committed := false
 	defer func() {
@@ -79,16 +83,16 @@ func Save(path string, cfg File, expectedDigest string) (string, error) {
 		}
 	}()
 	if err := tmp.Chmod(filePerm); err != nil {
-		return "", fmt.Errorf("config save: %w", err)
+		return "", fmt.Errorf("config save: %w: %w", ErrSaveUnpublished, err)
 	}
 	if _, err := tmp.Write(raw); err != nil {
-		return "", fmt.Errorf("config save: %w", err)
+		return "", fmt.Errorf("config save: %w: %w", ErrSaveUnpublished, err)
 	}
 	if err := tmp.Sync(); err != nil {
-		return "", fmt.Errorf("config save: %w", err)
+		return "", fmt.Errorf("config save: %w: %w", ErrSaveUnpublished, err)
 	}
 	if err := tmp.Close(); err != nil {
-		return "", fmt.Errorf("config save: %w", err)
+		return "", fmt.Errorf("config save: %w: %w", ErrSaveUnpublished, err)
 	}
 	if err := os.Rename(tmp.Name(), path); err != nil {
 		return "", fmt.Errorf("config save: %w", err)

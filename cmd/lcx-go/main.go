@@ -37,9 +37,12 @@ func run() error {
 		return err
 	}
 	// `db` administers the schema itself, so it must run before an Engine holds db.lock shared or
-	// migrates the database.
+	// migrates the database. `daemon` hosts or administers the local daemon outside any single cwd Engine.
 	if len(os.Args) > 1 && os.Args[1] == "db" {
 		return runDBCommand(ctx, lcx.Options{Workspace: workspace}, os.Args[2:])
+	}
+	if len(os.Args) > 1 && os.Args[1] == "daemon" {
+		return runDaemonCommand(ctx, os.Args[2:])
 	}
 	args := os.Args[1:]
 	var cogCfg cliCognitionConfig

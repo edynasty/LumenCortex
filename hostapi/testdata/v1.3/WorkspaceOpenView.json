@@ -1,0 +1,12 @@
+{
+  "workspace": {
+    "workspaceId": "string-2",
+    "path": "string-2",
+    "displayName": "string-2",
+    "trusted": true,
+    "stateMode": "string-2"
+  },
+  "attachmentId": "string-1",
+  "state": "string-1",
+  "dbIncarnation": "string-1"
+}

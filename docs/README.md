@@ -66,6 +66,6 @@ The authoritative implementation and evidence matrix is [Standalone readiness](s
 6. **Graph governance** — Go main exposes read-only Analyze / Plan / Validate. Model Curator is disabled before provider invocation until request-envelope admission exists; Apply and Cortex Epoch execution are not claimed in Go main.
 7. **Physical storage tiers and GC** — hot/warm/cold metadata exists, but separate physical stores and destructive cognitive garbage collection are not claimed.
 8. **Linux and Desktop release gates** — real Linux DAP, host/VM cgroup and UID Broker, and native interactive Wails acceptance require their own platform evidence.
-9. **Expanded Cognitive Core** — Scope / Time / Evidence and Experimental Experience have been developed and reviewed in local candidates, but those candidate commits are not part of Core `main`. See the [Cognitive Core capability matrix](cognitive-core/capabilities.md) and the finalization evidence before making merge or release claims.
+9. **Host Platform & Daemon integration** — Stable Host API v1.2 (`9ccc2007`) is independently accepted; HP-P2 Local Go Daemon (`7802fa87`) and Core 2.0 final-completion hardening (`feat/core-2.0-final-completion`) await independent non-author acceptance before `main` merge or release tagging. See [Validation](validation.md) for current baselines.
 
-Historical Node.js capabilities may be described in historical design documents, but they must not be presented as current Go production capabilities.
+Historical Node.js capabilities and pre-RC3 `208ad6b` snapshots may be described in historical design documents, but they must not be presented as current Go Core 2.0 production authority.

@@ -84,6 +84,45 @@ func TestHandshakeRefusesWhatTheServerCannotHonour(t *testing.T) {
 	}
 }
 
+func TestEmbeddedPinsFirstSuccessfulHandshake(t *testing.T) {
+	h := newHarness(t, nil, harnessOptions{})
+	server := h.newTransport(t)
+	ctx := context.Background()
+	handshake := func(offer string, required ...string) (hostapi.HandshakeResponse, error) {
+		t.Helper()
+		raw, _ := json.Marshal(hostapi.HandshakeRequest{HostAPI: offer, RequiredCapabilities: required})
+		out, err := server.Call(ctx, hostapi.MethodHandshake, raw)
+		if err != nil {
+			return hostapi.HandshakeResponse{}, err
+		}
+		var response hostapi.HandshakeResponse
+		if err := json.Unmarshal(out, &response); err != nil {
+			t.Fatal(err)
+		}
+		return response, nil
+	}
+	if _, err := handshake("1.3", hostapi.CapQuarantineRestore); hostapi.CodeOf(err) != hostapi.CodeNotSupported {
+		t.Fatalf("failed handshake: %v", err)
+	}
+	initial, err := handshake("1.0")
+	if err != nil || initial.HostAPI != "1.1" {
+		t.Fatalf("historical offer after failure: %+v %v", initial, err)
+	}
+	if _, err := handshake("1.3"); hostapi.CodeOf(err) != hostapi.CodeVersionIncompatible {
+		t.Fatalf("upgrade of pinned transport: %v", err)
+	}
+	if _, err := server.Call(ctx, hostapi.MethodQuarantineList, json.RawMessage(`{}`)); hostapi.CodeOf(err) != hostapi.CodeNotSupported {
+		t.Fatalf("newer call on pinned transport: %v", err)
+	}
+	again, err := handshake("1.1")
+	if err != nil || again.HostAPI != "1.1" || again.CommandNamespace != initial.CommandNamespace {
+		t.Fatalf("equivalent effective version: %+v %v", again, err)
+	}
+	if _, err := h.server.Call(ctx, hostapi.MethodHandshake, json.RawMessage(`{"hostApi":"1.2"}`)); hostapi.CodeOf(err) != hostapi.CodeVersionIncompatible {
+		t.Fatalf("downgrade of pinned transport: %v", err)
+	}
+}
+
 // A revoked grant is refused from the next call, and an open stream of it ends at its next item.
 func TestRevokedGrantTakesEffectImmediately(t *testing.T) {
 	h := newHarness(t, nil, harnessOptions{})
@@ -181,7 +220,7 @@ func TestScopeIsBoundToTheServedWorkspace(t *testing.T) {
 		hostapi.MethodUpdateSessionUI:      `{"scope":` + foreignSess + `,"title":"x"}`,
 		hostapi.MethodListSessionRows:      `{"scope":` + foreignWS + `}`,
 		hostapi.MethodGetSessionRow:        `{"scope":` + foreignSess + `}`,
-		hostapi.MethodPatchPresentation:   `{"scope":` + foreignSess + `,"title":"x"}`,
+		hostapi.MethodPatchPresentation:    `{"scope":` + foreignSess + `,"title":"x"}`,
 		hostapi.MethodDeleteSession:        `{"scope":` + foreignSess + `}`,
 		hostapi.MethodStartExecution:       `{"scope":` + foreignSess + `,"commandNamespace":"n","commandId":"c"}`,
 		hostapi.MethodCancelExecution:      `{"scope":` + foreignSess + `}`,
@@ -222,6 +261,12 @@ func TestScopeIsBoundToTheServedWorkspace(t *testing.T) {
 	}
 	for _, m := range hostapi.Catalog() {
 		if m.Kind == hostapi.KindStream || m.Name == hostapi.MethodHandshake {
+			continue
+		}
+		if hostapi.IsDaemonOnlyCapability(m.Capability) {
+			if _, e := h.raw(m.Name, `{}`); e == nil || e.Code != hostapi.CodeNotSupported {
+				t.Fatalf("daemon-only %s on Embedded: %v, want NOT_SUPPORTED", m.Name, e)
+			}
 			continue
 		}
 		body, ok := bodies[m.Name]

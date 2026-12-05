@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,6 +26,16 @@ var (
 	schema     *jsonschema.Schema
 	schemaErr  error
 )
+
+// SchemaBytes returns a defensive copy of Core's canonical embedded lumencortex.schema.json.
+func SchemaBytes() []byte {
+	return slices.Clone(docs.ConfigSchema)
+}
+
+// SchemaDigest returns the "sha256:..." digest of Core's canonical embedded lumencortex.schema.json.
+func SchemaDigest() string {
+	return Digest(docs.ConfigSchema)
+}
 
 func compiledSchema() (*jsonschema.Schema, error) {
 	schemaOnce.Do(func() {

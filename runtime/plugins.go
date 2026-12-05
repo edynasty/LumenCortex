@@ -2,9 +2,12 @@ package runtime
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -14,6 +17,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/internal/runlock"
 	"github.com/edynasty/LumenCortex/pluginapi"
 )
 
@@ -27,13 +32,30 @@ var (
 	ErrPluginCapability      = errors.New("unsupported plugin capability")
 	ErrPluginNotFound        = errors.New("plugin not found")
 	ErrPluginStateInvalid    = errors.New("plugin state file is invalid")
+	ErrPluginStateConflict   = errors.New("plugin state file changed concurrently")
 )
+
+// ValidPluginID reports whether id matches Core's plugin manifest identifier grammar.
+func ValidPluginID(id string) bool {
+	return pluginIDPattern.MatchString(strings.TrimSpace(id))
+}
+
+// PluginStateDocument describes the global plugins.json desired-state document and its CAS digest.
+type PluginStateDocument struct {
+	Path     string
+	Digest   string
+	Disabled []string
+}
 
 // PluginStateFileName is the global file that records disabled plugins.
 const PluginStateFileName = "plugins.json"
 
 // maxPluginStateBytes bounds the plugin state file.
 const maxPluginStateBytes = 64 << 10
+
+// defaultPluginLifecycleTimeout bounds every plugin Start, Stop, ListSessions, and LoadSession call
+// so a hung plugin cannot wedge Engine.Open, Engine.Close, or session import (PLUGIN-003).
+const defaultPluginLifecycleTimeout = 10 * time.Second
 
 var (
 	pluginIDPattern   = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,63}$`)
@@ -98,15 +120,58 @@ type pluginEntry struct {
 
 // PluginRegistry owns deterministic registration and lifecycle of in-process extensions.
 type PluginRegistry struct {
-	mu          sync.RWMutex
-	lifecycleMu sync.Mutex
-	plugins     map[string]*pluginEntry
-	started     bool
-	statePath   string
-	disabled    map[string]bool
-	stateErr    error
-	events      *eventBus
-	hooks       *hookDispatcher
+	mu               sync.RWMutex
+	lifecycleMu      sync.Mutex
+	lifecycleTimeout time.Duration
+	plugins          map[string]*pluginEntry
+	started          bool
+	statePath        string
+	disabled         map[string]bool
+	stateErr         error
+	events           *eventBus
+	hooks            *hookDispatcher
+}
+
+func (r *PluginRegistry) callTimeout() time.Duration {
+	r.mu.RLock()
+	d := r.lifecycleTimeout
+	r.mu.RUnlock()
+	if d <= 0 {
+		return defaultPluginLifecycleTimeout
+	}
+	return d
+}
+
+// runBounded executes one plugin lifecycle/import call under a bounded context deadline. If the
+// plugin blocks past the deadline (even ignoring ctx.Done), runBounded returns a timeout error
+// immediately so Engine.Open/Close/Reconcile and sibling plugins are never wedged (PLUGIN-003).
+func (r *PluginRegistry) runBounded(ctx context.Context, op string, fn func(context.Context) error) (err error, panicked bool, timedOut bool) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	callCtx, cancel := context.WithTimeout(ctx, r.callTimeout())
+	defer cancel()
+
+	type callResult struct {
+		err      error
+		panicked bool
+	}
+	done := make(chan callResult, 1)
+	go func() {
+		var p bool
+		cerr := recoverCallReport(func() error { return fn(callCtx) }, &p)
+		done <- callResult{err: cerr, panicked: p}
+	}()
+
+	select {
+	case res := <-done:
+		return res.err, res.panicked, false
+	case <-callCtx.Done():
+		if errors.Is(callCtx.Err(), context.DeadlineExceeded) {
+			return fmt.Errorf("%s timed out after %s: %w", op, r.callTimeout(), context.DeadlineExceeded), false, true
+		}
+		return fmt.Errorf("%s cancelled: %w", op, callCtx.Err()), false, false
+	}
 }
 
 func newPluginRegistry(events *eventBus, hooks *hookDispatcher, statePath string) *PluginRegistry {
@@ -244,7 +309,9 @@ func (r *PluginRegistry) start(ctx context.Context, id string) error {
 		capabilities[capability] = true
 	}
 	host := &pluginHost{pluginID: id, capabilities: capabilities, events: r.events, hooks: r.hooks}
-	if err := recoverCall(func() error { return entry.plugin.Start(ctx, host) }); err != nil {
+	if err, _, _ := r.runBounded(ctx, "start", func(callCtx context.Context) error {
+		return entry.plugin.Start(callCtx, host)
+	}); err != nil {
 		host.close()
 		r.hooks.removePlugin(id)
 		r.fail(id, fmt.Errorf("start: %w", err))
@@ -269,7 +336,9 @@ func (r *PluginRegistry) stop(ctx context.Context, id string, next PluginState) 
 		host.close()
 	}
 	r.hooks.removePlugin(id)
-	if err := recoverCall(func() error { return entry.plugin.Stop(ctx) }); err != nil {
+	if err, _, _ := r.runBounded(ctx, "stop", func(callCtx context.Context) error {
+		return entry.plugin.Stop(callCtx)
+	}); err != nil {
 		r.fail(id, fmt.Errorf("stop: %w", err))
 		return fmt.Errorf("stop plugin %s: %w", id, err)
 	}
@@ -298,31 +367,68 @@ func (r *PluginRegistry) StopAll(ctx context.Context) error {
 // SetEnabled records the plugin's enablement in the global state file and applies it now: an
 // enabled plugin is started (a start failure is returned and the plugin stays enabled but failed,
 // so the next Open retries it), a disabled one is stopped.
+// Opus F05: coordinates writes via the same advisory file lock used by SavePluginStateCAS, reading
+// current disk state under the lock and applying only this plugin's delta so concurrent CLI/Daemon
+// writers never suffer lost updates.
 func (r *PluginRegistry) SetEnabled(ctx context.Context, id string, enabled bool) error {
 	r.lifecycleMu.Lock()
 	defer r.lifecycleMu.Unlock()
-	r.mu.Lock()
+	r.mu.RLock()
 	entry := r.plugins[id]
 	if entry == nil {
-		r.mu.Unlock()
+		r.mu.RUnlock()
 		return fmt.Errorf("%w: %s", ErrPluginNotFound, id)
 	}
 	if r.stateErr != nil {
-		r.mu.Unlock()
-		return fmt.Errorf("%w: %v", ErrPluginStateInvalid, r.stateErr)
+		stateErr := r.stateErr
+		r.mu.RUnlock()
+		return fmt.Errorf("%w: %v", ErrPluginStateInvalid, stateErr)
 	}
-	disabled := make(map[string]bool, len(r.disabled)+1)
-	for k, v := range r.disabled {
-		disabled[k] = v
+	statePath := r.statePath
+	r.mu.RUnlock()
+
+	var disabled map[string]bool
+	if statePath != "" {
+		abs, err := filepath.Abs(statePath)
+		if err != nil {
+			return err
+		}
+		if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+			abs = resolved
+		}
+		unlock, err := lockPluginStateFile(abs)
+		if err != nil {
+			return err
+		}
+		diskDisabled, rerr := readPluginState(abs)
+		if rerr != nil {
+			unlock()
+			return rerr
+		}
+		if enabled {
+			delete(diskDisabled, id)
+		} else {
+			diskDisabled[id] = true
+		}
+		_, werr := writePluginStateAtomic(abs, diskDisabled)
+		unlock()
+		if werr != nil {
+			return werr
+		}
+		disabled = diskDisabled
 	}
-	if enabled {
-		delete(disabled, id)
-	} else {
-		disabled[id] = true
-	}
-	if err := writePluginState(r.statePath, disabled); err != nil {
-		r.mu.Unlock()
-		return err
+
+	r.mu.Lock()
+	if disabled == nil {
+		disabled = make(map[string]bool, len(r.disabled)+1)
+		for k, v := range r.disabled {
+			disabled[k] = v
+		}
+		if enabled {
+			delete(disabled, id)
+		} else {
+			disabled[id] = true
+		}
 	}
 	r.disabled = disabled
 	state := entry.state
@@ -337,6 +443,49 @@ func (r *PluginRegistry) SetEnabled(ctx context.Context, id string, enabled bool
 		r.setState(id, PluginDisabled)
 	}
 	return nil
+}
+
+// ReconcileDesired applies an already-persisted desired disabled map to this PluginRegistry WITHOUT
+// writing plugins.json. Used by the HP-P2 single-writer daemon coordinator so plugins.json is
+// written once under CAS and every open workspace Engine reconciles its own live plugins.
+func (r *PluginRegistry) ReconcileDesired(ctx context.Context, disabled map[string]bool) error {
+	r.lifecycleMu.Lock()
+	defer r.lifecycleMu.Unlock()
+
+	r.mu.Lock()
+	r.disabled = maps.Clone(disabled)
+	if r.disabled == nil {
+		r.disabled = map[string]bool{}
+	}
+	r.stateErr = nil
+	ids := r.sortedIDsLocked()
+	r.mu.Unlock()
+
+	var joined error
+	for _, id := range ids {
+		if ctx.Err() != nil {
+			return errors.Join(joined, ctx.Err())
+		}
+		r.mu.RLock()
+		entry := r.plugins[id]
+		state := entry.state
+		wantEnabled := !r.disabled[id]
+		r.mu.RUnlock()
+
+		switch {
+		case wantEnabled && state != PluginRunning:
+			if err := r.start(ctx, id); err != nil {
+				joined = errors.Join(joined, err)
+			}
+		case !wantEnabled && state == PluginRunning:
+			if err := r.stop(ctx, id, PluginDisabled); err != nil {
+				joined = errors.Join(joined, err)
+			}
+		case !wantEnabled:
+			r.setState(id, PluginDisabled)
+		}
+	}
+	return joined
 }
 
 func (r *PluginRegistry) setState(id string, state PluginState) {
@@ -458,6 +607,30 @@ func (r *PluginRegistry) call(pluginID string, fn func() error) error {
 	return err
 }
 
+// callBounded runs one context-bound plugin call (such as ListSessions/LoadSession) under the
+// registry's per-call timeout, marking the plugin failed on panic or deadline timeout (PLUGIN-003).
+// Opus O06: fails fast without spawning additional goroutines once a plugin has transitioned to
+// PluginFailed (bounding uncooperative in-process goroutines to <= 1 per hung plugin until HP-P4
+// out-of-process isolation; Go cannot forcibly kill an uncooperative in-process goroutine).
+func (r *PluginRegistry) callBounded(ctx context.Context, pluginID, op string, fn func(context.Context) error) error {
+	r.mu.RLock()
+	entry := r.plugins[pluginID]
+	failed := entry != nil && entry.state == PluginFailed
+	lastErr := ""
+	if entry != nil {
+		lastErr = entry.lastErr
+	}
+	r.mu.RUnlock()
+	if failed {
+		return fmt.Errorf("plugin %s %s refused: plugin is already failed (%s)", pluginID, op, lastErr)
+	}
+	err, panicked, timedOut := r.runBounded(ctx, op, fn)
+	if panicked || timedOut {
+		r.fail(pluginID, err)
+	}
+	return err
+}
+
 func recoverCall(fn func() error) error {
 	var panicked bool
 	return recoverCallReport(fn, &panicked)
@@ -507,8 +680,13 @@ func readPluginState(path string) (map[string]bool, error) {
 }
 
 func writePluginState(path string, disabled map[string]bool) error {
+	_, err := writePluginStateAtomic(path, disabled)
+	return err
+}
+
+func writePluginStateAtomic(path string, disabled map[string]bool) (string, error) {
 	if path == "" {
-		return errors.New("plugin state path is unavailable")
+		return "", errors.New("plugin state path is unavailable")
 	}
 	file := pluginStateFile{Version: 1, Disabled: []string{}}
 	for id, off := range disabled {
@@ -519,16 +697,147 @@ func writePluginState(path string, disabled map[string]bool) error {
 	sort.Strings(file.Disabled)
 	raw, err := json.MarshalIndent(file, "", "  ")
 	if err != nil {
-		return err
+		return "", err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
+	raw = append(raw, '\n')
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, append(raw, '\n'), 0o600); err != nil {
-		return err
+	tmp, err := os.CreateTemp(dir, ".plugins.json.tmp-*")
+	if err != nil {
+		return "", err
 	}
-	return os.Rename(tmp, path)
+	committed := false
+	defer func() {
+		if !committed {
+			_ = tmp.Close()
+			_ = os.Remove(tmp.Name())
+		}
+	}()
+	if err := tmp.Chmod(0o600); err != nil {
+		return "", err
+	}
+	if _, err := tmp.Write(raw); err != nil {
+		return "", err
+	}
+	if err := tmp.Sync(); err != nil {
+		return "", err
+	}
+	if err := tmp.Close(); err != nil {
+		return "", err
+	}
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		return "", err
+	}
+	committed = true
+	return config.Digest(raw), nil
+}
+
+// ReadPluginStateDocument reads plugins.json and returns its sorted disabled plugin list and CAS digest.
+// A missing file returns an empty document with an empty digest.
+func ReadPluginStateDocument(path string) (PluginStateDocument, error) {
+	doc := PluginStateDocument{Path: path, Disabled: []string{}}
+	if strings.TrimSpace(path) == "" {
+		return doc, nil
+	}
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return doc, nil
+	}
+	if err != nil {
+		return PluginStateDocument{}, err
+	}
+	if len(raw) > maxPluginStateBytes {
+		return PluginStateDocument{}, fmt.Errorf("%w: %s exceeds %d bytes", ErrPluginStateInvalid, path, maxPluginStateBytes)
+	}
+	var file pluginStateFile
+	if err := json.Unmarshal(raw, &file); err != nil {
+		return PluginStateDocument{}, fmt.Errorf("%w: %v", ErrPluginStateInvalid, err)
+	}
+	if file.Version != 1 {
+		return PluginStateDocument{}, fmt.Errorf("%w: unsupported version %d", ErrPluginStateInvalid, file.Version)
+	}
+	doc.Digest = config.Digest(raw)
+	seen := make(map[string]bool, len(file.Disabled))
+	for _, id := range file.Disabled {
+		if !seen[id] {
+			seen[id] = true
+			doc.Disabled = append(doc.Disabled, id)
+		}
+	}
+	sort.Strings(doc.Disabled)
+	return doc, nil
+}
+
+// SavePluginStateCAS atomically updates one plugin's desired enabled state in plugins.json under an
+// advisory file lock and optimistic CAS digest check (HP-P2 C7 single-writer coordinator).
+func SavePluginStateCAS(path, pluginID string, enabled bool, expectedDigest string) (string, map[string]bool, error) {
+	pluginID = strings.TrimSpace(pluginID)
+	if !ValidPluginID(pluginID) {
+		return "", nil, fmt.Errorf("invalid plugin id %q", pluginID)
+	}
+	if strings.TrimSpace(path) == "" {
+		return "", nil, errors.New("plugin state path is unavailable")
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", nil, err
+	}
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		abs = resolved
+	}
+	unlock, err := lockPluginStateFile(abs)
+	if err != nil {
+		return "", nil, err
+	}
+	defer unlock()
+
+	doc, err := ReadPluginStateDocument(abs)
+	if err != nil {
+		return "", nil, err
+	}
+	if doc.Digest != expectedDigest {
+		return "", nil, ErrPluginStateConflict
+	}
+	disabled := make(map[string]bool, len(doc.Disabled)+1)
+	for _, id := range doc.Disabled {
+		disabled[id] = true
+	}
+	if enabled {
+		delete(disabled, pluginID)
+	} else {
+		disabled[pluginID] = true
+	}
+	newDigest, err := writePluginStateAtomic(abs, disabled)
+	if err != nil {
+		return "", nil, err
+	}
+	return newDigest, disabled, nil
+}
+
+func lockPluginStateFile(path string) (func(), error) {
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		return nil, fmt.Errorf("plugin state lock: %w", err)
+	}
+	sum := sha256.Sum256([]byte("plugins:" + path))
+	dir := filepath.Join(cache, "lumencortex", "plugin-locks")
+	id := hex.EncodeToString(sum[:16])
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		l, err := runlock.TryAcquire(dir, id)
+		if err == nil {
+			return func() { _ = l.Release() }, nil
+		}
+		if !errors.Is(err, runlock.ErrHeld) {
+			return nil, fmt.Errorf("plugin state lock: %w", err)
+		}
+		if time.Now().After(deadline) {
+			return nil, fmt.Errorf("plugin state lock: %s is busy", path)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 }
 
 // pluginHost is the Host one started plugin receives; it is closed when the plugin stops.

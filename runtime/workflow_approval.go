@@ -134,10 +134,10 @@ type WorkflowGatePreconditions struct {
 // WorkflowGateApproval is a host's decision of one human workflow gate. Preconditions is nil for the
 // legacy approval, which decides the gate as it is; every new host approval names them.
 type WorkflowGateApproval struct {
-	SessionID   string
-	GateID      string
-	Actor       string
-	DecisionRef string
+	SessionID     string
+	GateID        string
+	Actor         string
+	DecisionRef   string
 	Preconditions *WorkflowGatePreconditions
 }
 
@@ -145,17 +145,17 @@ type WorkflowGateApproval struct {
 // applied in memory after the gate was re-verified. Commit is the bounded write (the next Task State
 // version, under the same lock and its version CAS); Abort releases the lock and writes nothing.
 type WorkflowGateCommit struct {
-	engine    *Engine
-	lock      *runlock.Lock
-	sessionID string
-	req       WorkflowGateApproval
-	state     taskstate.State
-	wf        *workflow.Runtime
-	transition *workflow.Transition
-	detail    map[string]any
+	engine       *Engine
+	lock         *runlock.Lock
+	sessionID    string
+	req          WorkflowGateApproval
+	state        taskstate.State
+	wf           *workflow.Runtime
+	transition   *workflow.Transition
+	detail       map[string]any
 	pendingEdits int
-	release   sync.Once
-	committed bool
+	release      sync.Once
+	committed    bool
 }
 
 // PrepareWorkflowGateApproval takes the session's run lock (ErrRunHeld while a run holds it), reads the

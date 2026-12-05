@@ -166,7 +166,7 @@ func TestConsumerStartRefusalsPreserveLegacyAndExactReceipt(t *testing.T) {
 	s := h.session("refusals")
 	for _, version := range []string{"1.0", "1.1"} {
 		raw, _ := json.Marshal(hostapi.HandshakeRequest{HostAPI: version})
-		out, err := h.server.Call(ctx, hostapi.MethodHandshake, raw)
+		out, err := h.newTransport(t).Call(ctx, hostapi.MethodHandshake, raw)
 		var hs hostapi.HandshakeResponse
 		if err != nil || json.Unmarshal(out, &hs) != nil || hs.HostAPI != "1.1" || strings.Contains(string(out), hostapi.CapStartRefusals) {
 			t.Fatalf("old handshake %s: %s %v", version, out, err)

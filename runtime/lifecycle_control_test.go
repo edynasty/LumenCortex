@@ -21,10 +21,14 @@ type lifecycleProvider struct {
 	calls    atomic.Int64
 	deadline chan bool
 	fail     bool
+	reply    string
 }
 
 func (*lifecycleProvider) Model() string { return "lifecycle" }
 func (p *lifecycleProvider) Complete(ctx context.Context, _ protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+	if p.reply != "" {
+		return finalResponse(p.reply), nil
+	}
 	n := p.calls.Add(1)
 	if n == 1 {
 		if p.deadline != nil {
@@ -106,18 +110,40 @@ func TestCancelledChildRetryWaitSendsNothingMore(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	p := &lifecycleProvider{entered: make(chan struct{}), fail: true}
+	p := &lifecycleProvider{entered: make(chan struct{}), reply: "parent ready"}
 	id := newParentSession(t, engine, p)
+	retryCfg := &config.Retry{BaseDelayMs: 60000, MaxDelayMs: 60000}
+	// Run the parent once so it owns a durable shared retry allowance that the child inherits.
+	if _, err := engine.RunAgent(context.Background(), id, AgentOptions{Retry: retryCfg}); err != nil {
+		t.Fatal(err)
+	}
+	p.reply = ""
+	p.fail = true
+	retryEvents, unsub := engine.events.subscribe(32)
+	defer unsub()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	c := &subagentController{supervisor: s, parentID: id, parentOpts: AgentOptions{Retry: &config.Retry{BaseDelayMs: 60000, MaxDelayMs: 60000}}}
+	c := &subagentController{supervisor: s, parentID: id, parentOpts: AgentOptions{Retry: retryCfg}}
 	v, err := c.Spawn(ctx, "inspect", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	awaitLifecycle(t, p.entered)
-	cancel()
 	child := v.(SubagentNode).SessionID
+	// Wait until the child actually enters the 60s retry backoff wait before cancelling.
+	deadline := time.After(10 * time.Second)
+	for {
+		select {
+		case ev := <-retryEvents:
+			if ev.SessionID == child && ev.Type == "provider.retry" {
+				goto enteredRetryWait
+			}
+		case <-deadline:
+			t.Fatal("child never entered provider.retry backoff wait")
+		}
+	}
+enteredRetryWait:
+	cancel()
 	waitInactive(t, s, child)
 	row, err := engine.store.Get(context.Background(), child)
 	if err != nil {

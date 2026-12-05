@@ -130,7 +130,7 @@ func sessionEpoch(value string) (int64, error) {
 
 // ---- checks.approveCurrent ----
 
-func handleApproveCurrentChecks(ctx context.Context, h *Embedded, raw json.RawMessage) (any, error) {
+func handleApproveCurrentChecks(ctx context.Context, h *callEnv, raw json.RawMessage) (any, error) {
 	var req hostapi.ApproveCurrentChecksRequest
 	if err := decode(raw, &req); err != nil {
 		return nil, err
@@ -143,7 +143,7 @@ func handleApproveCurrentChecks(ctx context.Context, h *Embedded, raw json.RawMe
 	}
 	prepared, err := h.engine.PrepareCheckSetApproval(ctx, runtime.ApproveChecksCurrentRequest{
 		SetDigest: req.SetDigest, ExpectedEpoch: req.ExpectedEpoch, ExpectedState: req.ExpectedState,
-		ApprovedBy: session.ApprovedByUser, Actor: h.principal.Name, DecisionRef: req.DecisionRef,
+		ApprovedBy: session.ApprovedByUser, Actor: h.cc.Principal.Name, DecisionRef: req.DecisionRef,
 	})
 	if err != nil {
 		return nil, approvalFailure(err)
@@ -153,10 +153,15 @@ func handleApproveCurrentChecks(ctx context.Context, h *Embedded, raw json.RawMe
 		return nil, err
 	}
 	if err := guard(ctx, func() error {
+		h.markEffectInProgress()
 		_, commitErr := prepared.Commit(ctx)
 		return commitErr
 	}); err != nil {
 		return nil, approvalFailure(err)
+	}
+	h.markEffectCommitted("", "")
+	if err := h.checkPostEffectHook(hostapi.MethodApproveCurrentChecks); err != nil {
+		return nil, err
 	}
 	state, err := h.engine.CheckApprovalState(ctx)
 	if err != nil {
@@ -167,7 +172,7 @@ func handleApproveCurrentChecks(ctx context.Context, h *Embedded, raw json.RawMe
 
 // ---- checks.sessionView ----
 
-func handleChecksSessionView(ctx context.Context, h *Embedded, raw json.RawMessage) (any, error) {
+func handleChecksSessionView(ctx context.Context, h *callEnv, raw json.RawMessage) (any, error) {
 	var req hostapi.SessionChecksRequest
 	if err := decode(raw, &req); err != nil {
 		return nil, err
@@ -184,7 +189,7 @@ func handleChecksSessionView(ctx context.Context, h *Embedded, raw json.RawMessa
 
 // ---- checks.acceptResult ----
 
-func handleAcceptCheckResult(ctx context.Context, h *Embedded, raw json.RawMessage) (any, error) {
+func handleAcceptCheckResult(ctx context.Context, h *callEnv, raw json.RawMessage) (any, error) {
 	var req hostapi.AcceptCheckResultRequest
 	if err := decode(raw, &req); err != nil {
 		return nil, err
@@ -204,7 +209,7 @@ func handleAcceptCheckResult(ctx context.Context, h *Embedded, raw json.RawMessa
 	prepared, err := h.engine.PrepareCheckAcceptance(ctx, runtime.AcceptCheckRequest{
 		SessionID: req.Scope.SessionID, CheckID: req.CheckID, ExpectedSpecDigest: req.ExpectedSpecDigest,
 		ExpectedApprovalEpoch: req.ExpectedApprovalEpoch, ExpectedFingerprint: req.ExpectedFingerprint,
-		Actor: h.principal.Name, DecisionRef: req.DecisionRef,
+		Actor: h.cc.Principal.Name, DecisionRef: req.DecisionRef,
 	})
 	if err != nil {
 		return nil, approvalFailure(err)
@@ -215,11 +220,16 @@ func handleAcceptCheckResult(ctx context.Context, h *Embedded, raw json.RawMessa
 	}
 	var result runtime.CheckResult
 	if err := guard(ctx, func() error {
+		h.markEffectInProgress()
 		var commitErr error
 		result, commitErr = prepared.Commit(ctx)
 		return commitErr
 	}); err != nil {
 		return nil, approvalFailure(err)
+	}
+	h.markEffectCommitted(req.Scope.SessionID, "")
+	if err := h.checkPostEffectHook(hostapi.MethodAcceptCheckResult); err != nil {
+		return nil, err
 	}
 	return acceptanceView(req.Scope.SessionID, result), nil
 }
@@ -232,7 +242,7 @@ func acceptanceView(sessionID string, r runtime.CheckResult) hostapi.CheckAccept
 
 // ---- workflow.summary ----
 
-func handleWorkflowSummary(ctx context.Context, h *Embedded, raw json.RawMessage) (any, error) {
+func handleWorkflowSummary(ctx context.Context, h *callEnv, raw json.RawMessage) (any, error) {
 	var req hostapi.WorkflowSummaryRequest
 	if err := decode(raw, &req); err != nil {
 		return nil, err
@@ -249,7 +259,7 @@ func handleWorkflowSummary(ctx context.Context, h *Embedded, raw json.RawMessage
 
 // ---- workflow.approveGate ----
 
-func handleApproveWorkflowGate(ctx context.Context, h *Embedded, raw json.RawMessage) (any, error) {
+func handleApproveWorkflowGate(ctx context.Context, h *callEnv, raw json.RawMessage) (any, error) {
 	var req hostapi.ApproveWorkflowGateRequest
 	if err := decode(raw, &req); err != nil {
 		return nil, err
@@ -271,7 +281,7 @@ func handleApproveWorkflowGate(ctx context.Context, h *Embedded, raw json.RawMes
 		return nil, err
 	}
 	prepared, err := h.engine.PrepareWorkflowGateApproval(ctx, runtime.WorkflowGateApproval{
-		SessionID: req.Scope.SessionID, GateID: req.GateID, Actor: h.principal.Name, DecisionRef: req.DecisionRef,
+		SessionID: req.Scope.SessionID, GateID: req.GateID, Actor: h.cc.Principal.Name, DecisionRef: req.DecisionRef,
 		Preconditions: &runtime.WorkflowGatePreconditions{WorkflowID: req.WorkflowID, Action: req.ActionID,
 			Revision: revision, RunID: req.ExpectedRunID, RunEpoch: epoch},
 	})
@@ -285,11 +295,16 @@ func handleApproveWorkflowGate(ctx context.Context, h *Embedded, raw json.RawMes
 	}
 	var view runtime.WorkflowView
 	if err := guard(ctx, func() error {
+		h.markEffectInProgress()
 		var commitErr error
 		view, commitErr = prepared.Commit(ctx)
 		return commitErr
 	}); err != nil {
 		return nil, approvalFailure(err)
+	}
+	h.markEffectCommitted(req.Scope.SessionID, "")
+	if err := h.checkPostEffectHook(hostapi.MethodApproveWorkflowGate); err != nil {
+		return nil, err
 	}
 	prepared.After(ctx)
 	return workflowView(view), nil

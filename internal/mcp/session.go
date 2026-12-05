@@ -13,6 +13,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/edynasty/LumenCortex/internal/shell"
 )
 
 // session is what the registry drives: the stdio client or the Streamable HTTP client.
@@ -46,8 +48,21 @@ type server struct {
 	cfg       Config
 	scope     string
 	current   session
+	removed   bool
 	starting  bool
 	startDone chan struct{}
+	// starts counts start attempts in flight, keyed by the generation they began in, and startIdle
+	// broadcasts when one settles. A stop or detach joins only the starts at or before the generation
+	// it took, so it never waits for a newer start that began after it.
+	startGens map[uint64]int
+	startIdle *sync.Cond
+	// startCleanupErr is the error closing a client a settled start could no longer attach because a
+	// stop, reconfigure or Close won the race. The joiner reports it once, so that close is not a
+	// silent cleanup.
+	startCleanupErr error
+	// gen changes whenever the running client is taken (stop, detach, reconfigure, idle, drop), so a
+	// start that finishes afterwards knows its client no longer describes the entry and closes it.
+	gen uint64
 	// lastUsed is when the last call or tool listing touched the server; the idle timer stops it.
 	lastUsed   time.Time
 	idleTimer  *time.Timer
@@ -60,6 +75,8 @@ type server struct {
 	// boundSessions are the server-side sessions this runtime opened through the configured start
 	// tool, closed when the server stops.
 	boundSessions []string
+	boundStarts   int
+	boundUnknown  bool
 	// lastStartAttempt is when a start was last tried, and lastStartFailed whether it failed: an
 	// automatic catalog discovery backs off after a failure so a broken server is not started on every
 	// run (an explicit call still retries immediately).
@@ -68,7 +85,85 @@ type server struct {
 }
 
 func newServer(registry *Registry, key, workspace string, cfg Config, scope string) *server {
-	return &server{registry: registry, key: key, workspace: workspace, cfg: cfg, scope: scope}
+	s := &server{
+		registry:  registry,
+		key:       key,
+		workspace: workspace,
+		cfg:       cfg,
+		scope:     scope,
+		startGens: make(map[uint64]int),
+	}
+	s.startIdle = sync.NewCond(&s.mu)
+	return s
+}
+
+// scopeOf returns the server's configuration scope.
+func (s *server) scopeOf() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.scope
+}
+
+// generation returns the server's current lifecycle generation.
+func (s *server) generation() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.gen
+}
+
+// joinStarts waits for the starts that began at or before generation before to settle, and returns the
+// error closing a client that start could no longer attach, once. A newer start (a Stop that is
+// followed by a legitimate new start) is not waited for: the caller only owns what it displaced.
+func (s *server) joinStarts(ctx context.Context, before uint64) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	stop := context.AfterFunc(ctx, func() {
+		s.mu.Lock()
+		s.startIdle.Broadcast()
+		s.mu.Unlock()
+	})
+	defer stop()
+	s.mu.Lock()
+	for s.pendingStartsLocked(before) > 0 && ctx.Err() == nil {
+		s.startIdle.Wait()
+	}
+	err := s.startCleanupErr
+	s.startCleanupErr = nil
+	s.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return ctx.Err()
+}
+
+func (s *server) pendingStartsLocked(before uint64) int {
+	total := 0
+	for gen, count := range s.startGens {
+		if gen <= before {
+			total += count
+		}
+	}
+	return total
+}
+
+// beginStartLocked records one start attempt at the current generation; the caller holds s.mu.
+func (s *server) beginStartLocked() uint64 {
+	gen := s.gen
+	s.startGens[gen]++
+	return gen
+}
+
+// settleStart records that the start attempt of one generation ended, waking a joiner.
+func (s *server) settleStart(gen uint64) {
+	s.mu.Lock()
+	if s.startGens[gen] > 1 {
+		s.startGens[gen]--
+	} else {
+		delete(s.startGens, gen)
+	}
+	s.startIdle.Broadcast()
+	s.mu.Unlock()
 }
 
 // configure replaces the configuration and scope. When the configuration that produced the running
@@ -91,6 +186,9 @@ func (s *server) configure(cfg Config, scope string) release {
 }
 
 func sameSpawnConfig(a, b Config) bool {
+	if (a.Session == nil) != (b.Session == nil) || (a.Session != nil && *a.Session != *b.Session) {
+		return false
+	}
 	if a.Command != b.Command || a.URL != b.URL || a.transport() != b.transport() ||
 		a.ProtocolMode != b.ProtocolMode || a.Disabled != b.Disabled ||
 		a.CallTimeoutSeconds != b.CallTimeoutSeconds || a.IdleTimeoutSeconds != b.IdleTimeoutSeconds ||
@@ -190,6 +288,10 @@ func (s *server) tools() ([]Tool, string) {
 // catalog timeout so a server that never answers cannot hold a run.
 func (s *server) ensure(ctx context.Context) (session, error) {
 	s.mu.Lock()
+	if s.removed {
+		s.mu.Unlock()
+		return nil, ErrNotConnected
+	}
 	if s.cfg.Disabled {
 		s.mu.Unlock()
 		return nil, fmt.Errorf("%w: %s", ErrServerDisabled, s.cfg.ID)
@@ -222,17 +324,47 @@ func (s *server) ensure(ctx context.Context) (session, error) {
 	}
 	s.starting = true
 	s.startDone = make(chan struct{})
+	gen := s.beginStartLocked()
 	done := s.startDone
 	cfg := s.cfg
 	workspace := s.workspace
 	s.mu.Unlock()
 
+	return s.finishStart(ctx, done, cfg, gen, workspace)
+}
+
+// finishStart runs one start attempt and settles it. The client is installed only when the entry is
+// still the one the attempt was made for; otherwise it is closed here, so a stop, reconfigure or Close
+// that raced the start never leaves a process behind, and the outcome of that close is reported by
+// whoever joins the start (a release, Stop or Close).
+func (s *server) finishStart(ctx context.Context, done chan struct{}, cfg Config, gen uint64, workspace string) (session, error) {
+	defer s.settleStart(gen)
 	started, err := s.start(ctx, cfg, workspace)
 
+	if errors.Is(err, shell.ErrCleanup) && s.registry != nil {
+		// Record before publishing completion to any joiner.
+		s.registry.recordFailure("", err)
+	}
 	s.mu.Lock()
 	s.starting = false
 	s.lastStartAttempt = time.Now()
 	s.lastStartFailed = err != nil
+	stale := err == nil && (s.removed || s.cfg.Disabled || s.gen != gen || !sameSpawnConfig(s.cfg, cfg))
+	if stale {
+		s.lastErr = ErrNotConnected.Error()
+		s.mu.Unlock()
+		closeErr := started.Close()
+		if closeErr != nil && s.registry != nil {
+			s.registry.recordFailure("", closeErr)
+		}
+		s.mu.Lock()
+		if closeErr != nil && s.registry == nil {
+			s.startCleanupErr = errors.Join(s.startCleanupErr, closeErr)
+		}
+		close(done)
+		s.mu.Unlock()
+		return nil, ErrNotConnected
+	}
 	if err == nil {
 		s.current = started
 		s.sem = make(chan struct{}, cfg.maxConcurrent())
@@ -247,6 +379,7 @@ func (s *server) ensure(ctx context.Context) (session, error) {
 	if err != nil {
 		return nil, err
 	}
+	s.recordCatalog(cfg, current.Tools())
 	return current, nil
 }
 
@@ -267,7 +400,6 @@ func (s *server) start(ctx context.Context, cfg Config, workspace string) (sessi
 		if err != nil {
 			return nil, err
 		}
-		s.recordCatalog(cfg, client.Tools())
 		return client, nil
 	default:
 		if path, err := exec.LookPath(cfg.Command); err != nil {
@@ -279,7 +411,6 @@ func (s *server) start(ctx context.Context, cfg Config, workspace string) (sessi
 		if err != nil {
 			return nil, err
 		}
-		s.recordCatalog(cfg, client.Tools())
 		return client, nil
 	}
 }
@@ -291,6 +422,10 @@ func (s *server) recordCatalog(cfg Config, tools []Tool) {
 		return
 	}
 	s.mu.Lock()
+	if s.removed || !sameSpawnConfig(s.cfg, cfg) {
+		s.mu.Unlock()
+		return
+	}
 	s.catalog = tools
 	s.catalogSet = true
 	scope := s.scope
@@ -369,19 +504,31 @@ func (s *server) callTool(ctx context.Context, toolName string, sessionID string
 	}
 
 	s.mu.Lock()
+	if s.current != client || !sameSpawnConfig(s.cfg, cfg) {
+		s.mu.Unlock()
+		return CallToolResult{}, ErrNotConnected
+	}
+	gen := s.gen
+	boundStart := cfg.Session != nil && cfg.Session.StartTool != "" && toolName == cfg.Session.StartTool
+	if boundStart {
+		s.boundStarts++
+	}
 	s.calls++
 	s.mu.Unlock()
 	result, callErr := client.CallTool(callCtx, toolName, args)
 	// A call is use whatever its outcome: the idle timer counts from its end, not from its start.
 	s.mu.Lock()
 	s.calls--
+	if boundStart && s.gen == gen {
+		s.boundStarts--
+		s.recordBoundStartLocked(cfg.Session, result, callErr)
+	}
 	s.touchLocked()
 	s.mu.Unlock()
 
 	switch {
 	case callErr == nil:
 		s.clearLastError()
-		s.noteBoundSession(cfg, toolName, result)
 		return result, nil
 	case errors.Is(callErr, context.DeadlineExceeded):
 		err = fmt.Errorf("mcp tool %s/%s timed out: %w", cfg.ID, toolName, callErr)
@@ -444,11 +591,22 @@ func (s *server) stopIdleTimerLocked() {
 // stopIdle closes a server that has not been used for its idle timeout. It is the only place a
 // server is stopped for inactivity; Stop and Close stop explicitly. A server with a call in flight is
 // in use: the timer is re-armed, and the call's end counts as its last use.
+//
+// The registry lock is taken before the server lock, and the release is put on the registry's chain in
+// the same critical section that takes the client: a concurrent Close either joins that close or sees
+// the server already stopped with a clean release, never the gap between them.
 func (s *server) stopIdle() {
+	if s.registry == nil {
+		s.stopIdleUnregistered()
+		return
+	}
+	s.registry.mu.Lock()
 	s.mu.Lock()
-	if s.current == nil {
+	if s.registry.closed || s.current == nil {
+		// Close already detached this server and put its release on the chain.
 		s.idleTimer = nil
 		s.mu.Unlock()
+		s.registry.mu.Unlock()
 		return
 	}
 	timeout := s.cfg.idleTimeout()
@@ -464,40 +622,101 @@ func (s *server) stopIdle() {
 		}
 		s.idleTimer = time.AfterFunc(wait, s.stopIdle)
 		s.mu.Unlock()
+		s.registry.mu.Unlock()
+		return
+	}
+	taken := s.takeLocked()
+	link := s.registry.linkLocked(s.scope, []release{taken})
+	s.mu.Unlock()
+	s.registry.mu.Unlock()
+	_ = s.registry.claim(link)
+	s.registry.publishStopped(s, "idle")
+}
+
+// stopIdleUnregistered is the idle stop of a server that has no registry (a lifecycle unit under
+// test): there is no chain to join, so the client is closed directly.
+func (s *server) stopIdleUnregistered() {
+	s.mu.Lock()
+	if s.current == nil {
+		s.idleTimer = nil
+		s.mu.Unlock()
+		return
+	}
+	timeout := s.cfg.idleTimeout()
+	elapsed := time.Since(s.lastUsed)
+	if s.calls > 0 || elapsed < timeout {
+		wait := timeout - elapsed
+		if s.calls > 0 {
+			wait = timeout
+		}
+		if s.idleTimer != nil {
+			s.idleTimer.Stop()
+		}
+		s.idleTimer = time.AfterFunc(wait, s.stopIdle)
+		s.mu.Unlock()
 		return
 	}
 	taken := s.takeLocked()
 	s.mu.Unlock()
 	_ = taken.close()
-	s.registry.publishStopped(s, "idle")
 }
 
 // dropClient forgets failed, a client whose process exited or whose connection died, without
 // reporting an idle stop. A client that is no longer current was already taken by whoever replaced it
-// — a late failure of a call on a crashed client must not drop the server started after it.
+// — a late failure of a call on a crashed client must not drop the server started after it. The client
+// is put on the registry's chain in the same critical section that forgets it, so a concurrent Close
+// joins its close instead of observing the server stopped before the release exists.
 func (s *server) dropClient(failed session) {
+	if s.registry == nil {
+		s.mu.Lock()
+		if s.current != failed {
+			s.mu.Unlock()
+			return
+		}
+		taken := s.takeLocked()
+		s.mu.Unlock()
+		_ = taken.close()
+		return
+	}
+	s.registry.mu.Lock()
+	if s.registry.closed {
+		s.registry.mu.Unlock()
+		return
+	}
 	s.mu.Lock()
 	if s.current != failed {
 		s.mu.Unlock()
+		s.registry.mu.Unlock()
 		return
 	}
-	s.current = nil
-	s.sem = nil
-	s.stopIdleTimerLocked()
+	taken := s.takeLocked()
+	link := s.registry.linkLocked(s.scope, []release{taken})
 	s.mu.Unlock()
-	_ = failed.Close()
+	s.registry.mu.Unlock()
+	_ = s.registry.claim(link)
 }
 
 // detach forgets the server's client without closing it, returning it with its server-side sessions
-// for the caller to close outside any lock.
+// for the caller to close outside any lock. It does not wait for a start that is in flight: the start
+// sees the removal and closes the client it could no longer attach, and the caller joins it through
+// the release (or Close joins it directly).
 func (s *server) detach() release {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.removed = true
+	return s.takeLocked()
+}
+
+// stopRelease takes the running client for a stop that must stay ordered with the registry's release
+// chain; the caller closes the returned release.
+func (s *server) stopRelease() release {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.takeLocked()
 }
 
 // stop closes the server, whatever its state, after closing the server-side sessions this runtime
-// opened through it.
+// opened through it and joining a start that raced the stop.
 func (s *server) stop() error {
 	s.mu.Lock()
 	taken := s.takeLocked()
@@ -506,21 +725,31 @@ func (s *server) stop() error {
 }
 
 // release is a client taken from its server to be closed outside every lock, with the server-side
-// sessions it opened and the definition whose binding closes them.
+// sessions it opened and the definition whose binding closes them. gen is the lifecycle generation the
+// take displaced: a start that began in it is the one this release must join.
 type release struct {
-	server *server
-	client session
-	cfg    Config
-	bound  []string
+	server       *server
+	client       session
+	cfg          Config
+	scope        string
+	bound        []string
+	boundUnknown bool
+	gen          uint64
 }
 
 // takeLocked takes the running client and the sessions it opened; the server is stopped from then on.
-// The caller holds s.mu.
+// The caller holds s.mu. The generation bump tells a start that finishes afterwards that its client no
+// longer describes the entry, so it closes that client instead of installing it; the release keeps the
+// old generation so it joins exactly the starts that raced it.
 func (s *server) takeLocked() release {
-	taken := release{server: s, client: s.current, cfg: s.cfg, bound: s.boundSessions}
+	taken := release{server: s, client: s.current, cfg: s.cfg, scope: s.scope, bound: s.boundSessions,
+		boundUnknown: s.boundUnknown || s.boundStarts != 0, gen: s.gen}
 	s.current = nil
 	s.sem = nil
 	s.boundSessions = nil
+	s.boundStarts = 0
+	s.boundUnknown = false
+	s.gen++
 	s.stopIdleTimerLocked()
 	return taken
 }
@@ -531,10 +760,23 @@ func (r release) close() error {
 	return r.closeContext(context.Background())
 }
 
+// closeContext closes the server-side sessions the client opened and then the client itself, joining
+// both outcomes: a stop tool that could not run and a transport that did not close are both cleanup
+// the registry must not report as verified.
 func (r release) closeContext(ctx context.Context) error {
-	if r.client == nil {
-		return nil
+	if r.server == nil {
+		return nil // unchanged configuration; no client or start was displaced
 	}
+	// A start that raced this detach closes the client it could no longer attach; join it first so
+	// this release is the last work on the server and its outcome is part of this close.
+	joinErr := r.server.joinStarts(ctx, r.gen)
+	if r.client == nil {
+		return joinErr
+	}
+	// A bounded close must also interrupt a stdio write to a server that
+	// stopped reading; limiting the response wait alone cannot unblock it.
+	ctx, cancel := context.WithTimeout(ctx, closeSessionTimeout)
+	defer cancel()
 	stdio, isStdio := r.client.(*Client)
 	if isStdio && ctx.Done() != nil {
 		// Close the retired client's pipe at the deadline to unblock any stop-tool write.
@@ -544,71 +786,82 @@ func (r release) closeContext(ctx context.Context) error {
 		})
 		defer stop()
 	}
-	if err := closeBoundSessions(ctx, r.client, r.cfg, r.bound); err != nil {
-		r.server.setLastError(err.Error())
+	boundErr := closeBoundSessions(ctx, r.client, r.cfg, r.bound)
+	if r.boundUnknown {
+		boundErr = errors.Join(boundErr, fmt.Errorf("mcp server %q: bound-session creation could not be verified", r.cfg.ID))
 	}
+	if boundErr != nil {
+		r.server.setLastError(boundErr.Error())
+	}
+	var closeErr error
 	if isStdio {
-		return stdio.close(ctx)
+		closeErr = stdio.close(ctx)
+	} else {
+		closeErr = r.client.Close()
 	}
-	return r.client.Close()
+	return errors.Join(joinErr, boundErr, closeErr)
 }
 
-// closeReleases closes taken clients outside any registry lock.
-func closeReleases(taken []release) {
-	for _, r := range taken {
-		_ = r.close()
-	}
-}
-
-// noteBoundSession remembers the server-side session id a start tool returned, so stop can close it.
-func (s *server) noteBoundSession(cfg Config, toolName string, result CallToolResult) {
-	binding := cfg.Session
-	if binding == nil || binding.StartTool == "" || toolName != binding.StartTool {
-		return
-	}
+// Record under the same lock as detach. A reply that could not be joined by
+// detach (or never supplied an ID) must not be mistaken for a clean release.
+func (s *server) recordBoundStartLocked(binding *SessionBinding, result CallToolResult, callErr error) {
 	id := sessionIDFromResult(result, binding.SessionIDField)
+	if callErr != nil || (!result.IsError && id == "") {
+		s.boundUnknown = true
+	}
 	if id == "" {
 		return
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	for _, existing := range s.boundSessions {
 		if existing == id {
 			return
 		}
 	}
 	if len(s.boundSessions) >= maxBoundSessions {
+		s.boundUnknown = true
 		return
 	}
 	s.boundSessions = append(s.boundSessions, id)
 }
 
-// maxBoundSessions bounds the ids one server remembers; a run that opens more than this is already
-// outside what the runtime can clean up, and the oldest entries are dropped first.
+// maxBoundSessions bounds retained IDs; overflow makes cleanup unverified.
 const maxBoundSessions = 16
 
 // closeBoundSessions asks the server to close the sessions it opened, with the binding that opened
-// them. Each call is bounded and a failure is ignored: the client is going away either way. The stop
-// tool is called only when the server's include list exposes it: the runtime calls no tool a run could
-// not. A host write cannot configure a stop tool outside the list and such an entry cannot start, so
-// this is a backstop; when it skips the stop, the returned error says which sessions were left open.
+// them. Each call is bounded; a stop call that fails, or a stop tool the include list does not expose,
+// means a bound session may still be open, so it is returned as cleanup the caller cannot call
+// verified. The stop tool is called only when the server's include list exposes it: the runtime calls
+// no tool a run could not. A host write cannot configure a stop tool outside the list and such an
+// entry cannot start, so this is a backstop; when it skips the stop, the returned error says which
+// sessions were left open.
 func closeBoundSessions(ctx context.Context, client session, cfg Config, ids []string) error {
 	binding := cfg.Session
-	if binding == nil || binding.StopTool == "" || len(ids) == 0 {
+	if len(ids) == 0 {
 		return nil
+	}
+	if binding == nil || binding.StopTool == "" {
+		return fmt.Errorf("mcp server %q: no stop tool for %d bound session(s)", cfg.ID, len(ids))
 	}
 	if !cfg.included(binding.StopTool) {
 		return fmt.Errorf("mcp server %q: session.stopTool %q is not in the include list; %d bound session(s) were left open", cfg.ID, binding.StopTool, len(ids))
 	}
+	errs := make([]error, 0, len(ids))
 	for _, id := range ids {
 		if err := ctx.Err(); err != nil {
-			return err
+			errs = append(errs, err)
+			break
 		}
 		stopCtx, cancel := context.WithTimeout(ctx, closeSessionTimeout)
-		_, _ = client.CallTool(stopCtx, binding.StopTool, map[string]any{binding.StopArgument: id})
+		result, err := client.CallTool(stopCtx, binding.StopTool, map[string]any{binding.StopArgument: id})
 		cancel()
+		if err == nil && result.IsError {
+			err = errors.New("stop tool reported failure")
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("mcp server %q: closing bound session %q: %w", cfg.ID, id, err))
+		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // closeSessionTimeout bounds one stop call made while a server is being closed.

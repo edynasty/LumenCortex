@@ -1,0 +1,147 @@
+//go:build darwin || linux
+
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/hostapi"
+	"github.com/edynasty/LumenCortex/hostclient"
+	"github.com/edynasty/LumenCortex/internal/daemon"
+)
+
+func TestDaemonCLIEndToEndEnsureClientRegisterAndStop(t *testing.T) {
+	base, err := os.MkdirTemp("/tmp", "lc-cli-d4-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(base) })
+
+	bin := filepath.Join(base, "lcx-go")
+	build := exec.Command("go", "build", "-o", bin, ".")
+	build.Env = append(os.Environ(), "CGO_ENABLED=1", "GOWORK=off", "GOPROXY=off", "GOSUMDB=off", "GOTOOLCHAIN=local")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build lcx-go: %v\n%s", err, out)
+	}
+
+	home := filepath.Join(base, "h")
+	rtDir := filepath.Join(base, "r")
+	stDir := filepath.Join(base, "s")
+	wsDir := filepath.Join(base, "ws")
+	for _, d := range []string{filepath.Join(home, "xdg", "lumencortex"), wsDir} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfgDoc := `{"model": "test/m0", "providers": {"test": {"settings": {"baseURL": "http://127.0.0.1:9/v1"}, "models": {"m0": {"modelID": "m0"}}}}}`
+	if err := os.WriteFile(filepath.Join(home, "xdg", "lumencortex", config.FileName), []byte(cfgDoc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	runCLI := func(args ...string) []byte {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, bin, args...)
+		cmd.Env = append(os.Environ(),
+			"HOME="+home,
+			"XDG_CONFIG_HOME="+filepath.Join(home, "xdg"),
+			"XDG_STATE_HOME="+filepath.Join(home, "xdg-state"),
+		)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("lcx-go %v failed: %v\n%s", args, err, out)
+		}
+		return out
+	}
+
+	// 1. Register an admin client via CLI.
+	regRaw := runCLI("daemon", "client", "register",
+		"--profile", "cli", "--runtime-dir", rtDir, "--state-dir", stDir,
+		"--client-id", "cli-admin", "--principal", "owner", "--grants", "all", "--workspaces", "*")
+	var regResp struct {
+		Client daemon.PublicClientView `json:"client"`
+		Token  string                  `json:"token"`
+	}
+	if err := json.Unmarshal(regRaw, &regResp); err != nil || regResp.Token == "" || regResp.Client.ClientID != "cli-admin" {
+		t.Fatalf("register output: %s (err=%v)", regRaw, err)
+	}
+
+	// 2. Client list never prints token.
+	listRaw := runCLI("daemon", "client", "list", "--profile", "cli", "--runtime-dir", rtDir, "--state-dir", stDir)
+	if strings.Contains(string(listRaw), regResp.Token) {
+		t.Fatal("daemon client list leaked plaintext token")
+	}
+
+	// 3. Ensure starts a detached real lcx-go daemon process!
+	ensureRaw := runCLI("daemon", "ensure", "--profile", "cli", "--runtime-dir", rtDir, "--state-dir", stDir, "--wait", "5s")
+	var ensureResp struct {
+		Started  bool                `json:"started"`
+		Endpoint daemon.EndpointInfo `json:"endpoint"`
+	}
+	if err := json.Unmarshal(ensureRaw, &ensureResp); err != nil || !ensureResp.Started || ensureResp.Endpoint.SocketPath == "" {
+		t.Fatalf("daemon ensure output: %s (err=%v)", ensureRaw, err)
+	}
+	t.Cleanup(func() {
+		// Ensure background daemon is terminated even if test fails mid-way.
+		_ = exec.Command(bin, "daemon", "stop", "--profile", "cli", "--runtime-dir", rtDir, "--state-dir", stDir, "--confirm").Run()
+	})
+
+	// Second ensure is idempotent (started=false, same instance ID).
+	ensure2Raw := runCLI("daemon", "ensure", "--profile", "cli", "--runtime-dir", rtDir, "--state-dir", stDir)
+	var ensure2Resp struct {
+		Started  bool                `json:"started"`
+		Endpoint daemon.EndpointInfo `json:"endpoint"`
+	}
+	if err := json.Unmarshal(ensure2Raw, &ensure2Resp); err != nil || ensure2Resp.Started || ensure2Resp.Endpoint.ServerInstanceID != ensureResp.Endpoint.ServerInstanceID {
+		t.Fatalf("second daemon ensure output: %s (err=%v)", ensure2Raw, err)
+	}
+
+	// 4. Connect with stdlib-only hostclient.IPCTransport, open workspace, check daemon health!
+	tr, err := hostclient.NewIPCTransport(hostclient.IPCConfig{
+		SocketPath: ensureResp.Endpoint.SocketPath,
+		Token:      regResp.Token,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tr.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cli, err := hostclient.Dial(ctx, tr, "cli-e2e", "1.0", hostapi.CapDaemonDetach, hostapi.CapDaemonAdmin)
+	if err != nil {
+		t.Fatalf("hostclient.Dial to real daemon process failed: %v", err)
+	}
+	wsOpen, err := cli.WorkspaceOpen(ctx, hostapi.WorkspaceOpenRequest{Path: wsDir})
+	if err != nil || wsOpen.Workspace.WorkspaceID == "" || wsOpen.State != hostapi.WorkspaceStateReady {
+		t.Fatalf("WorkspaceOpen failed: %+v err=%v", wsOpen, err)
+	}
+	health, err := cli.DaemonHealth(ctx)
+	if err != nil || health.State != hostapi.DaemonStateReady || health.WorkspaceCount != 1 {
+		t.Fatalf("DaemonHealth failed: %+v err=%v", health, err)
+	}
+
+	// 5. Stop daemon cleanly via CLI using admin token.
+	_ = runCLI("daemon", "stop", "--profile", "cli", "--runtime-dir", rtDir, "--state-dir", stDir, "--token", regResp.Token, "--confirm")
+
+	// Wait for daemon process to release single-instance lock cleanly.
+	paths, _ := daemon.ResolveProfilePaths("cli", rtDir, stDir)
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		_, running, _ := daemon.IsRunning(paths)
+		if !running {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatal("daemon was still running 5s after daemon stop")
+}

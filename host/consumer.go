@@ -12,13 +12,18 @@ import (
 	"github.com/edynasty/LumenCortex/runtime"
 )
 
-func handleGetSessionRow(ctx context.Context, h *Embedded, raw json.RawMessage) (any, error) {
+func handleGetSessionRow(ctx context.Context, h *callEnv, raw json.RawMessage) (any, error) {
 	var req hostapi.GetSessionRequest
 	if err := decode(raw, &req); err != nil {
 		return nil, err
 	}
 	if err := h.scope(req.Scope, true); err != nil {
 		return nil, err
+	}
+	if !h.cc.AllowEmbeddedLegacy {
+		if err := h.engine.HostSessionAccess(ctx, req.Scope.SessionID); err != nil {
+			return nil, err
+		}
 	}
 	_, info, err := h.engine.Session(ctx, req.Scope.SessionID)
 	if err != nil {
@@ -27,7 +32,7 @@ func handleGetSessionRow(ctx context.Context, h *Embedded, raw json.RawMessage) 
 	return sessionRow(info), nil
 }
 
-func handleListSessionRows(ctx context.Context, h *Embedded, raw json.RawMessage) (any, error) {
+func handleListSessionRows(ctx context.Context, h *callEnv, raw json.RawMessage) (any, error) {
 	var req hostapi.ListSessionsRequest
 	if err := decode(raw, &req); err != nil {
 		return nil, err
@@ -69,7 +74,7 @@ func handleListSessionRows(ctx context.Context, h *Embedded, raw json.RawMessage
 	return page, nil
 }
 
-func handlePatchPresentation(ctx context.Context, h *Embedded, raw json.RawMessage) (any, error) {
+func handlePatchPresentation(ctx context.Context, h *callEnv, raw json.RawMessage) (any, error) {
 	var req hostapi.UpdateSessionUIRequest
 	if err := decode(raw, &req); err != nil {
 		return nil, err
@@ -78,9 +83,19 @@ func handlePatchPresentation(ctx context.Context, h *Embedded, raw json.RawMessa
 	if err != nil {
 		return nil, err
 	}
+	if !h.cc.AllowEmbeddedLegacy {
+		if err := h.engine.HostSessionAccess(ctx, req.Scope.SessionID); err != nil {
+			return nil, err
+		}
+	}
 	if err := guard(ctx, func() error {
+		h.markEffectInProgress()
 		return h.engine.PatchHostPresentation(ctx, req.Scope.SessionID, req.Title, req.Pinned, req.Archived)
 	}); err != nil {
+		return nil, err
+	}
+	h.markEffectCommitted(req.Scope.SessionID, "")
+	if err := h.checkPostEffectHook(hostapi.MethodPatchPresentation); err != nil {
 		return nil, err
 	}
 	return hostapi.SessionPresentationPatched{SessionID: req.Scope.SessionID}, nil
@@ -130,10 +145,18 @@ func sessionRow(info runtime.SessionInfo) hostapi.SessionRow {
 	return v
 }
 
-// Identifiers in the narrow projection are not free-form fields, URLs or checkout paths.
+// Identifiers in the narrow projection are not free-form fields, URLs, credentials or checkout paths (V12-10).
 func consumerID(s string) string {
-	if len(s) > 256 || strings.HasPrefix(s, "/") || strings.Contains(s, ":/") {
+	if len(s) > 256 || strings.HasPrefix(s, "/") || strings.Contains(s, ":/") || strings.Contains(s, "..") {
 		return ""
+	}
+	if at := strings.IndexByte(s, '@'); at >= 0 {
+		if strings.ContainsRune(s[:at], ':') {
+			return "" // reject user:pass@host
+		}
+		if colon := strings.IndexByte(s[at+1:], ':'); colon >= 0 && strings.ContainsRune(s[at+1+colon:], '/') {
+			return "" // reject scp-style user@host:org/repo
+		}
 	}
 	for _, r := range s {
 		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("._-/:@+", r)) {

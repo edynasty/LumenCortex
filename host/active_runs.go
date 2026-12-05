@@ -10,7 +10,7 @@ import (
 	"github.com/edynasty/LumenCortex/internal/session"
 )
 
-func handleActiveRuns(ctx context.Context, h *Embedded, raw json.RawMessage) (any, error) {
+func handleActiveRuns(ctx context.Context, h *callEnv, raw json.RawMessage) (any, error) {
 	var req hostapi.ActiveRunsRequest
 	if err := decode(raw, &req); err != nil {
 		return nil, err

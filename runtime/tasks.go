@@ -344,8 +344,8 @@ func (s *RunSupervisor) materializeProposedTask(ctx context.Context, parentID, c
 // concurrency.maxChildrenPerParent running children. A failure before the child's row is inserted leaves nothing
 // behind. A refused or interrupted first Run preserves any checkout and its
 // attribution; the shared admission path owns the durable launch decision.
-func (s *RunSupervisor) startExecutionTask(ctx context.Context, parentID, objective, taskID, agentID string, parentOpts AgentOptions) (ExecutionTask, error) {
-	objective, err := taskstate.ValidTaskObjective(objective)
+func (s *RunSupervisor) startExecutionTask(ctx context.Context, parentID, objective, taskID, agentID string, parentOpts AgentOptions) (task ExecutionTask, err error) {
+	objective, err = taskstate.ValidTaskObjective(objective)
 	if err != nil {
 		return ExecutionTask{}, err
 	}
@@ -412,7 +412,7 @@ func (s *RunSupervisor) startExecutionTask(ctx context.Context, parentID, object
 		bootstrapHeld = false
 		return bootstrap.Release()
 	}
-	defer func() { _ = releaseBootstrap() }()
+	defer func() { err = errors.Join(err, releaseBootstrap()) }()
 	planned.Kind, planned.Provisioning = runtimeWorktreeProvisioning, true
 	relationMeta, _ := json.Marshal(map[string]any{"taskId": taskID, "base": base, "agent": agentID, "announceOnFirstRun": true})
 	edge.Metadata = relationMeta
@@ -452,28 +452,12 @@ func (s *RunSupervisor) startExecutionTask(ctx context.Context, parentID, object
 		if releaseErr := releaseBootstrap(); releaseErr != nil {
 			return ExecutionTask{}, errors.Join(cause, releaseErr)
 		}
-		if _, cleanErr := e.deleteSession(context.WithoutCancel(ctx), child, WorktreeCleanup{}, true, &receipt, nil); cleanErr != nil {
-			checkoutCreated := receipt.created.Path != ""
-			recommended := "verify_no_checkout_exists_then_discard_keep_branch"
-			if checkoutCreated {
-				recommended = "dispose_checkout_and_registration_locally_then_discard_keep_branch"
+		if _, cleanErr := e.deleteSession(context.WithoutCancel(ctx), child, WorktreeCleanup{}, true, &receipt, nil, nil); cleanErr != nil {
+			record := provisionLaunchAbort(child, parentID, receipt, cause, cleanErr)
+			abortErr := e.recordChildLaunchAbort(context.WithoutCancel(ctx), record)
+			if abortErr != nil {
+				abortErr = errors.Join(session.ErrChildLaunchUnsettled, abortErr)
 			}
-			abortErr := e.recordChildLaunchAbort(context.WithoutCancel(ctx), session.ChildLaunchAbort{
-				SessionID:                      child,
-				ParentSessionID:                parentID,
-				Stage:                          session.ChildLaunchAbortStageProvisionBinding,
-				Cause:                          cause.Error(),
-				CleanupError:                   cleanErr.Error(),
-				WorktreePath:                   cmp.Or(receipt.created.Path, planned.Path),
-				Branch:                         cmp.Or(receipt.created.Branch, planned.Branch),
-				Base:                           cmp.Or(receipt.created.Base, planned.Base),
-				Head:                           receipt.created.Head,
-				CheckoutCreated:                checkoutCreated,
-				BindingCommitted:               false,
-				RequiresLocalDisposal:          checkoutCreated,
-				RequiresRegistrationResolution: checkoutCreated,
-				RecommendedCleanup:             recommended,
-			})
 			return ExecutionTask{}, errors.Join(cause, fmt.Errorf("rollback of execution child %s not confirmed: %w", child, cleanErr), abortErr)
 		}
 		return ExecutionTask{}, cause
@@ -490,12 +474,12 @@ func (s *RunSupervisor) startExecutionTask(ctx context.Context, parentID, object
 	return e.executionTask(ctx, parentID, child, taskID)
 }
 
-func (e *Engine) recordChildLaunchAbort(ctx context.Context, record session.ChildLaunchAbort) error {
+func (e *Engine) recordChildLaunchAbort(ctx context.Context, record session.ChildLaunchAbort) (err error) {
 	lock, err := e.acquireRun(ctx, record.SessionID)
 	if err != nil {
 		return err
 	}
-	defer lock.Release()
+	defer func() { err = errors.Join(err, lock.Release()) }()
 	return e.store.RecordChildLaunchAbort(ctx, record)
 }
 

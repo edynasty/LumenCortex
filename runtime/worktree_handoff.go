@@ -45,6 +45,10 @@ func (e *Engine) WorktreeHandoffPlan(ctx context.Context, sessionID string) (Wor
 	if identity.Kind != RuntimeWorktree {
 		return WorktreeHandoffPlan{}, errors.New("session does not use a worktree runtime")
 	}
+	role, _, roleReason, err := e.worktreeRole(ctx, sessionID, identity)
+	if err != nil {
+		return WorktreeHandoffPlan{}, err
+	}
 
 	sourceRepo, err := repository.New(e.worktreeResourcePath(identity.Path))
 	if err != nil {
@@ -103,6 +107,10 @@ func (e *Engine) WorktreeHandoffPlan(ctx context.Context, sessionID string) (Wor
 		TargetDirty:      len(targetStatus.Files) > 0,
 	}
 	switch {
+	case role == WorktreeBorrower:
+		plan.BlockedReason = ErrWorktreeBorrowed.Error()
+	case role == WorktreeUncertain:
+		plan.BlockedReason = fmt.Sprintf("%s: %s", ErrWorktreeOwnership, roleReason)
 	case plan.SourceDirty:
 		plan.BlockedReason = "worktree has uncommitted changes"
 	case plan.TargetDirty:

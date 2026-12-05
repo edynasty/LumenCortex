@@ -83,9 +83,8 @@ type QuarantineVaultView struct {
 	Usage     QuarantineUsageView  `json:"usage"`
 }
 
-// QuarantineRestoreResult reports a restore. It moved files only: the Git worktree registration, the session and a
-// deleted branch are not recreated. RestoredPath is under this workspace's Core-managed worktree directory; it is the
-// item's original location when that was free, otherwise a recovery directory (Recovery=true).
+// QuarantineRestoreResult is the reserved restore result shape. The Host API does not serve a
+// restore method or return this result under DT04-CR-19 Sol Option A.
 type QuarantineRestoreResult struct {
 	QuarantineID string `json:"quarantineId"`
 	RestoredPath string `json:"restoredPath"`

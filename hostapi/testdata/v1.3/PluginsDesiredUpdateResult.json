@@ -1,0 +1,14 @@
+{
+  "pluginId": "string-1",
+  "enabled": true,
+  "desiredGeneration": 2,
+  "digest": "string-1",
+  "workspaces": [
+    {
+      "workspaceId": "string-3",
+      "observedGeneration": 4,
+      "degraded": true,
+      "failureCount": 4
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "params": {
+    "k": 1
+  },
+  "command": {
+    "commandNamespace": "string-3",
+    "commandId": "string-3",
+    "requiredCapabilities": [
+      "string-4"
+    ]
+  }
+}

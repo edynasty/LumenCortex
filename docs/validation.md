@@ -1,8 +1,21 @@
 # Validation status
 
-> **Go-only production policy (Owner decision, 2026-11-11):** Go is the sole production Runtime. Node.js test results and Node-only feature evidence below are historical reference only; they are not current Go production acceptance evidence or a Node/Go parity target. The expanded Cognitive Core P0 candidate is not part of Core `main` at `208ad6b`.
+> **Go-only production policy (Owner decision, 2026-11-11):** Go is the sole production Runtime. Node.js test results and Node-only feature evidence below are historical reference only; they are not current Go production acceptance evidence or a Node/Go parity target.
 
 This document separates architecture claims from evidence.
+
+## Current Go Core 2.0 validation standard (`lc-testing` & Toolchain)
+
+- **Go toolchain alignment (E8-09):** `go.mod` specifies minimum module version `go 1.23.0`; governed Hosted CI (`.github/workflows/go-runtime.yml`, `.github/workflows/release.yml`) validates with Go `1.27.x` and `CGO_ENABLED=1` for SQLite.
+- **Standard validation entrypoints (E8-14):**
+  - Layered verification protocol: `.agents/skills/lc-testing/` (`L0` Preflight, `L1` Focused, `L2` Package/Integration, `L3` Race/Reliability/Fault-Injection, `L4` Full Candidate WIDE + Clean Archive Gate + Governed Hosted CI).
+  - Pre-release static + full test script: `scripts/release-check.sh` (`--mode local` or `--mode release`).
+  - Cross-platform static checks: `GOOS=linux go build ./...`, `GOOS=windows go build ./...`, and `GOOS=windows go vet ./...`.
+  - Governed GitHub Actions workflows (4 active): `go-runtime.yml` (push to `main` / PR / `workflow_dispatch` with exact `candidate_sha`), `ci.yml`, `release.yml`, and `search-benchmark.yml`.
+- **Accepted Core baselines (evidence-backed):**
+  - Core `main` RC3 (`d0e631d4830ee82b2f1e91bc1367e8b1915928da`): `CORE_PASS_MAIN_INTEGRATED`.
+  - Host API 1.2 consumer baseline (`9ccc20075de0f07d472e2d250348a4cb66df616c`, `feat/core-host-contract-v1`): independently accepted by Opus 5.5 High + Gemini 4 Neon XHigh.
+  - HP-P2 Local Go Daemon candidate (`7802fa87095d4a5937e59c9b55f6e97211b7ae7a`, `feat/core-host-daemon-p2`): author self-verified (`HP_P2_READY_FOR_INDEPENDENT_ACCEPTANCE`, WIDE 48/48 packages / 4,505 PASS, 10/10 real-process FI-P2-01..10, 7/7 mutations KILLED, Hosted CI Run `46869844424` success); pending non-author Opus 5.5 High technical acceptance (`BLK-P2-TECH-GATE`).
 
 ## Historical Node.js reference-suite evidence
 

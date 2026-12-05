@@ -48,11 +48,11 @@ func resolveAPIKey(providerID, subject, ref string, r CredentialResolver) (strin
 		if v := os.Getenv(name); v != "" {
 			return v, nil
 		}
-		return "", fmt.Errorf("provider %s: environment variable %s is not set", providerID, name)
+		return "", fmt.Errorf("provider %s: environment variable %s is not set: %w", providerID, name, ErrCredentialNotFound)
 	}
 	if name, ok := SecretName(ref); ok {
 		if r == nil {
-			return "", fmt.Errorf("provider %s: secret %q cannot be resolved: no credential resolver was given", providerID, name)
+			return "", fmt.Errorf("provider %s: secret %q cannot be resolved: no credential resolver was given: %w", providerID, name, ErrCredentialNotFound)
 		}
 		v, err := r.Resolve(name)
 		if err != nil {
@@ -62,7 +62,7 @@ func resolveAPIKey(providerID, subject, ref string, r CredentialResolver) (strin
 			return "", fmt.Errorf("provider %s: resolving secret %q failed", providerID, name)
 		}
 		if v == "" {
-			return "", fmt.Errorf("provider %s: secret %q is empty", providerID, name)
+			return "", fmt.Errorf("provider %s: secret %q is empty: %w", providerID, name, ErrCredentialNotFound)
 		}
 		return v, nil
 	}

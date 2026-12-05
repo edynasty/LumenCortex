@@ -44,7 +44,7 @@ func (e *Engine) SubscribeRuntimeEventsFiltered(ctx context.Context, sessionID, 
 	if err := e.runtimeEventAccess(ctx, sessionID); err != nil {
 		return nil, nil, err
 	}
-	source, sub, unsubscribe := e.events.subscribeSessionLossFiltered(buffer, sessionID, eventType)
+	sub, unsubscribe := e.events.subscribeLossQueue(buffer, sessionID, eventType)
 	ctx, cancel := context.WithCancel(ctx)
 	output := make(chan Event, min(max(buffer, 1), 4096))
 	go func() {
@@ -52,32 +52,28 @@ func (e *Engine) SubscribeRuntimeEventsFiltered(ctx context.Context, sessionID, 
 		defer unsubscribe()
 		defer cancel()
 		for {
-			select {
-			case <-ctx.Done():
+			event, gaps, ok := sub.pop(ctx)
+			if !ok {
 				return
-			case event, ok := <-source:
-				if !ok {
-					return
-				}
-				if e.runtimeEventAccess(ctx, sessionID) != nil {
-					return
-				}
-				// A loss is reported before the next delivery, so a reader never mistakes the stream for
-				// complete: the missing range is the durable cursors it must read again.
-				if from, to, lost := e.events.takeLost(sub); lost > 0 {
-					gap := e.events.gapEvent(sessionID, from, to, lost)
-					select {
-					case output <- gap:
-					case <-ctx.Done():
-						return
-					}
-				}
-				// Subscriber backpressure stays here, never in the producer; the source is bounded.
+			}
+			if e.runtimeEventAccess(ctx, sessionID) != nil {
+				return
+			}
+			// A loss is reported before the next delivery, so a reader never mistakes the stream for
+			// complete: gaps were atomically extracted with event under sub.mu strictly preceding event.Seq.
+			for _, r := range gaps {
+				gap := e.events.gapEventRange(sessionID, r)
 				select {
-				case output <- event:
+				case output <- gap:
 				case <-ctx.Done():
 					return
 				}
+			}
+			// Subscriber backpressure stays here, never in the producer; the source queue is bounded.
+			select {
+			case output <- event:
+			case <-ctx.Done():
+				return
 			}
 		}
 	}()

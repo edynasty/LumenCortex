@@ -937,6 +937,7 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	start := session.RunStart{RunID: runID, Admission: opts.admission, Provider: &plan.resolved.ProviderID, Model: &plan.resolved.ModelID, TaskState: taskState, Results: results}
 	if opts.hostStart != nil {
 		start.CommitGuard = opts.hostStart.commit
+		start.HostReceipt = opts.hostStart.durableReceipt
 	}
 	start.Recovery = opts.recovery
 	if opts.resumeToolCeiling != nil {

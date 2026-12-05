@@ -48,6 +48,8 @@ type StateInfo struct {
 	// LegacyResidue is the legacy state directory when its lumencortex.db still exists but the
 	// external state is in use. It is never read, moved or deleted by T0-S1.
 	LegacyResidue string `json:"legacyResidue,omitempty"`
+	// DBIncarnation is the immutable per-database identifier persisted in metadata['db_incarnation'].
+	DBIncarnation string `json:"dbIncarnation,omitempty"`
 }
 
 const (
@@ -353,3 +355,30 @@ func gitProbeEnv() []string {
 // StateInfo reports which state this Engine opened: its mode, directory, the workspace it is bound
 // to, and a legacy database that still exists beside the external state.
 func (e *Engine) StateInfo() StateInfo { return e.state }
+
+// CanonicalWorkspacePath resolves path to the canonical directory spelling Core uses for workspace
+// identity, state-directory keying, and trust checks.
+func CanonicalWorkspacePath(path string) (string, error) {
+	if strings.TrimSpace(path) == "" {
+		return "", errors.New("workspace path is required")
+	}
+	canonical, err := canonicalPath(path)
+	if err != nil {
+		return "", err
+	}
+	fi, err := os.Stat(canonical)
+	if err != nil {
+		return "", err
+	}
+	if !fi.IsDir() {
+		return "", fmt.Errorf("workspace %q is not a directory", path)
+	}
+	return canonical, nil
+}
+
+// WorkspaceIDForCanonical returns the opaque Host API workspaceId ("ws_" + first 16 bytes of
+// SHA-256 of the canonical workspace path) matching host.WorkspaceFacade.WorkspaceID.
+func WorkspaceIDForCanonical(canonical string) string {
+	sum := sha256.Sum256([]byte(canonical))
+	return "ws_" + hex.EncodeToString(sum[:16])
+}

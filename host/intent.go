@@ -12,7 +12,7 @@ import (
 	"github.com/edynasty/LumenCortex/runtime"
 )
 
-func handleStartIntent(ctx context.Context, h *Embedded, raw json.RawMessage) (any, error) {
+func handleStartIntent(ctx context.Context, h *callEnv, raw json.RawMessage) (any, error) {
 	var req hostapi.StartIntentRequest
 	if err := decode(raw, &req); err != nil {
 		return nil, err
@@ -41,7 +41,7 @@ func handleStartIntent(ctx context.Context, h *Embedded, raw json.RawMessage) (a
 	}
 	req.DeniedToolIDs = canonicalStrings(protocol.CanonicalToolNames(req.DeniedToolIDs))
 	req.RequiredCapabilities = canonicalStrings(req.RequiredCapabilities)
-	limits := runtime.HostIntentLimits{PolicyCeiling: string(h.intentAuthority.Policy), DelegationCeiling: h.intentAuthority.Delegation}
+	limits := runtime.HostIntentLimits{PolicyCeiling: string(h.cc.IntentAuthority.Policy), DelegationCeiling: h.cc.IntentAuthority.Delegation}
 	if req.Limits != nil {
 		l := req.Limits
 		for _, v := range []*int{l.MaxSteps, l.MaxTokens, l.MaxToolCallsPerStep, l.MaxToolCalls, l.MaxModelRequests} {
@@ -66,6 +66,14 @@ func handleStartIntent(ctx context.Context, h *Embedded, raw json.RawMessage) (a
 	}
 	opts := runtime.AgentOptions{Input: req.Input, Agent: req.AgentID, ModelRef: config.ModelRef(req.ModelRef), Effort: config.Effort(req.Effort), Policy: string(req.Policy), Interactive: req.Mode == hostapi.ModeInteractive, Delegation: req.Delegation, ToolDenylist: req.DeniedToolIDs}
 	namespace, command := req.CommandNamespace, req.CommandID
+	if h.cc.CommandMeta != nil {
+		if namespace == "" {
+			namespace = h.cc.CommandMeta.CommandNamespace
+		}
+		if command == "" {
+			command = h.cc.CommandMeta.CommandID
+		}
+	}
 	req.CommandNamespace, req.CommandID = "", ""
 	return h.startHost(ctx, req.Scope, namespace, command, digestIntent(hostapi.MethodStartIntent, req), hostapi.CapExecutionIntent, req.RequiredCapabilities, opts, &limits)
 }

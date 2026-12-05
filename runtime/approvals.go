@@ -65,11 +65,11 @@ type CheckApprovalItem struct {
 // the newest approved set had and the configuration no longer has. Previous is that approval, active or
 // revoked; LastWrite the newest write of a definition file by a run since it.
 type CheckApprovalState struct {
-	ProjectID   string              `json:"projectId"`
-	ConfigScope string              `json:"configScope"`
-	SetDigest   string              `json:"setDigest"`
-	Approved    bool                `json:"approved"`
-	Epoch       int64               `json:"epoch,omitempty"`
+	ProjectID   string `json:"projectId"`
+	ConfigScope string `json:"configScope"`
+	SetDigest   string `json:"setDigest"`
+	Approved    bool   `json:"approved"`
+	Epoch       int64  `json:"epoch,omitempty"`
 	// ApprovalRevision is the epoch of the newest check set approval, active or revoked (0: none). It
 	// is the generation a host names in ApproveChecksCurrent; Previous is that record.
 	ApprovalRevision int64               `json:"approvalRevision,omitempty"`

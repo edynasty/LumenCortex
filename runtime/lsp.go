@@ -53,14 +53,7 @@ func (e *Engine) LSPStop(ctx context.Context, sessionID string) error {
 	if err != nil {
 		return err
 	}
-	e.lspMu.Lock()
-	manager := e.lspManagers[workspace]
-	delete(e.lspManagers, workspace)
-	e.lspMu.Unlock()
-	if manager == nil {
-		return nil
-	}
-	return manager.Close()
+	return e.retireLSPManager(context.Background(), workspace)
 }
 
 func (e *Engine) LSPHover(ctx context.Context, sessionID, path string, line, character int) (json.RawMessage, error) {
@@ -145,6 +138,9 @@ func (e *Engine) lspManagerFor(workspace string) (*lsp.Manager, error) {
 	settings.Workspace = workspace
 	e.lspMu.Lock()
 	defer e.lspMu.Unlock()
+	if e.lspClosing {
+		return nil, lsp.ErrClosed
+	}
 	if manager := e.lspManagers[workspace]; manager != nil {
 		manager.Configure(settings)
 		return manager, nil
@@ -260,11 +256,32 @@ func normalizeLSPPosition(value int) int {
 // worktree): the manager and its processes are dropped, and a later manager for the same path starts
 // from nothing.
 func (e *Engine) stopLSPWorkspace(ctx context.Context, workspace string) {
+	_ = e.retireLSPManager(ctx, workspace)
+}
+
+func (e *Engine) retireLSPManager(ctx context.Context, workspace string) error {
 	e.lspMu.Lock()
+	if e.lspClosing {
+		e.lspMu.Unlock()
+		return lsp.ErrClosed
+	}
 	manager := e.lspManagers[workspace]
 	delete(e.lspManagers, workspace)
-	e.lspMu.Unlock()
 	if manager != nil {
-		_ = manager.CloseContext(ctx)
+		e.lspRetiring.Add(1)
 	}
+	e.lspMu.Unlock()
+	if manager == nil {
+		return nil
+	}
+	defer e.lspRetiring.Done()
+	err := manager.CloseContext(ctx)
+	if err != nil {
+		e.lspMu.Lock()
+		if e.lspRetireErr == nil {
+			e.lspRetireErr = err
+		}
+		e.lspMu.Unlock()
+	}
+	return err
 }

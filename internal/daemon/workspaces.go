@@ -1,0 +1,744 @@
+package daemon
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/host"
+	"github.com/edynasty/LumenCortex/hostapi"
+	"github.com/edynasty/LumenCortex/internal/migrate"
+	"github.com/edynasty/LumenCortex/protocol"
+	"github.com/edynasty/LumenCortex/runtime"
+)
+
+// WorkspaceManagerConfig configures how the daemon opens Core Engines for canonical workspaces.
+type WorkspaceManagerConfig struct {
+	ProductVersion     string
+	ProviderFactory    func(config.ResolvedModel) (protocol.Provider, error)
+	CredentialResolver config.CredentialResolver
+	// OpenEngine overrides runtime.Open in tests when needed; nil uses runtime.Open with canonical
+	// workspace path and zero RepoDir override.
+	OpenEngine func(ctx context.Context, canonicalPath string) (*runtime.Engine, error)
+	// OnWorkspaceOpened, when set, runs after a workspace Engine is opened (before clients can
+	// submit commands to it) so the daemon can verify external receipt continuity (P2-FINAL-01).
+	OnWorkspaceOpened func(ctx context.Context, workspaceID string, eng *runtime.Engine) error
+}
+
+type managedAttachment struct {
+	ID       string
+	ClientID string
+}
+
+type managedWorkspace struct {
+	workspaceID   string
+	canonicalPath string
+	state         string
+	faultCode     hostapi.Code
+	faultErr      error
+	keepOpen      bool
+	dbIncarnation string
+
+	openDone chan struct{}
+
+	engine      *runtime.Engine
+	supervisor  *runtime.RunSupervisor
+	facade      *host.WorkspaceFacade
+	attachments map[string]managedAttachment
+}
+
+// WorkspaceManager owns the daemon's canonical workspace pool: at most one live Engine,
+// RunSupervisor, and WorkspaceFacade per canonical workspace path, shared across authenticated
+// clients with strict fault isolation and explicit lifecycle transitions.
+type WorkspaceManager struct {
+	cfg WorkspaceManagerConfig
+
+	mu        sync.Mutex
+	byID      map[string]*managedWorkspace
+	quiescing bool
+	stopping  bool
+}
+
+// NewWorkspaceManager constructs an empty WorkspaceManager.
+func NewWorkspaceManager(cfg WorkspaceManagerConfig) *WorkspaceManager {
+	return &WorkspaceManager{
+		cfg:  cfg,
+		byID: map[string]*managedWorkspace{},
+	}
+}
+
+// Open attaches clientID to the canonical workspace at rawPath, opening a single Engine +
+// RunSupervisor + WorkspaceFacade on first open (single-flight across concurrent aliases).
+func (m *WorkspaceManager) Open(ctx context.Context, client *AuthenticatedClient, rawPath string, keepOpen bool) (hostapi.WorkspaceOpenView, error) {
+	canonical, err := runtime.CanonicalWorkspacePath(rawPath)
+	if err != nil {
+		return hostapi.WorkspaceOpenView{}, markPreEffect(hostapi.NewError(hostapi.CodeInvalidArgument, "workspace path does not exist or is not a directory"))
+	}
+	wsID := runtime.WorkspaceIDForCanonical(canonical)
+	if !client.WorkspaceAllowed(canonical, wsID) {
+		return hostapi.WorkspaceOpenView{}, markPreEffect(hostapi.NewError(hostapi.CodePermissionDenied, "client is not authorized for this workspace"))
+	}
+
+	for {
+		m.mu.Lock()
+		if m.stopping {
+			m.mu.Unlock()
+			return hostapi.WorkspaceOpenView{}, markPreEffect(hostapi.NewError(hostapi.CodeServerDraining, "daemon is stopping"))
+		}
+		entry, exists := m.byID[wsID]
+		if exists {
+			switch entry.state {
+			case hostapi.WorkspaceStateOpening:
+				wait := entry.openDone
+				m.mu.Unlock()
+				select {
+				case <-wait:
+					continue
+				case <-ctx.Done():
+					// This caller only waited on another opener's single-flight attempt: it created no
+					// attachment and opened no Engine, so its own command provably had no effect.
+					return hostapi.WorkspaceOpenView{}, markPreEffect(hostapi.NewError(hostapi.CodeCancelled, ""))
+				}
+			case hostapi.WorkspaceStateStopping:
+				m.mu.Unlock()
+				return hostapi.WorkspaceOpenView{}, markPreEffect(hostapi.NewError(hostapi.CodeServerDraining, "workspace is stopping"))
+			case hostapi.WorkspaceStateReady, hostapi.WorkspaceStateQuiescing:
+				if keepOpen {
+					entry.keepOpen = true
+				}
+				attID := newAttachmentID()
+				entry.attachments[attID] = managedAttachment{ID: attID, ClientID: client.ClientID}
+				view := m.openViewLocked(entry, attID)
+				m.mu.Unlock()
+				return view, nil
+			default:
+				// Previously failed (open_failed / blocked_schema / needs_repair): allow retry by
+				// replacing the fault record with a fresh single-flight opening attempt.
+			}
+		}
+
+		opening := &managedWorkspace{
+			workspaceID:   wsID,
+			canonicalPath: canonical,
+			state:         hostapi.WorkspaceStateOpening,
+			keepOpen:      keepOpen,
+			openDone:      make(chan struct{}),
+			attachments:   map[string]managedAttachment{},
+		}
+		m.byID[wsID] = opening
+		m.mu.Unlock()
+
+		eng, sup, facade, dbInc, openErr := m.openWorkspaceRuntime(ctx, canonical)
+		if openErr != nil {
+			faultState, faultCode := classifyWorkspaceOpenFault(openErr)
+			m.mu.Lock()
+			opening.state = faultState
+			opening.faultCode = faultCode
+			opening.faultErr = openErr
+			close(opening.openDone)
+			m.mu.Unlock()
+			faultErr := error(faultErrorForOpen(faultCode, openErr))
+			var pre *preEffectError
+			if errors.As(openErr, &pre) {
+				faultErr = markPreEffect(faultErr)
+			}
+			return hostapi.WorkspaceOpenView{}, faultErr
+		}
+
+		m.mu.Lock()
+		if m.stopping {
+			delete(m.byID, wsID)
+			close(opening.openDone)
+			m.mu.Unlock()
+			_ = facade.Close()
+			sup.Close()
+			_ = eng.Close()
+			// Open can write state before scheduler activation; this is not a proven no-op.
+			return hostapi.WorkspaceOpenView{}, markEffectUncertain(hostapi.NewError(hostapi.CodeServerDraining, "daemon is stopping"))
+		}
+		opening.engine = eng
+		opening.supervisor = sup
+		opening.facade = facade
+		opening.dbIncarnation = dbInc
+		// The pool owns this exact Engine now, but no attachment or RPC can reach it
+		// until scheduler startup completes. Startup may do SQL or admit missed work;
+		// never run it while holding the pool mutex.
+		m.mu.Unlock()
+		startErr := eng.StartScheduler(ctx)
+		m.mu.Lock()
+		if m.stopping || startErr != nil {
+			// StopAll may already own teardown. Otherwise keep the failed open
+			// serialized until this caller joins teardown.
+			ownsTeardown := !m.stopping && m.byID[wsID] == opening
+			if ownsTeardown {
+				opening.state = hostapi.WorkspaceStateStopping
+			}
+			close(opening.openDone)
+			m.mu.Unlock()
+			if ownsTeardown {
+				_ = facade.Close()
+				sup.Close()
+				closeErr := eng.Close()
+				m.mu.Lock()
+				if m.byID[wsID] == opening {
+					if closeErr == nil {
+						delete(m.byID, wsID)
+					} else {
+						opening.faultErr = closeErr
+					}
+				}
+				m.mu.Unlock()
+			}
+			if startErr != nil {
+				return hostapi.WorkspaceOpenView{}, markEffectUncertain(hostapi.NewError(hostapi.CodeUnavailable, "workspace scheduler activation did not complete"))
+			}
+			return hostapi.WorkspaceOpenView{}, markEffectUncertain(hostapi.NewError(hostapi.CodeServerDraining, "daemon is stopping"))
+		}
+		if m.quiescing {
+			opening.state = hostapi.WorkspaceStateQuiescing
+			facade.SetQuiescing(true)
+		} else {
+			opening.state = hostapi.WorkspaceStateReady
+		}
+		attID := newAttachmentID()
+		opening.attachments[attID] = managedAttachment{ID: attID, ClientID: client.ClientID}
+		view := m.openViewLocked(opening, attID)
+		close(opening.openDone)
+		m.mu.Unlock()
+		return view, nil
+	}
+}
+
+func (m *WorkspaceManager) openWorkspaceRuntime(ctx context.Context, canonical string) (*runtime.Engine, *runtime.RunSupervisor, *host.WorkspaceFacade, string, error) {
+	var (
+		eng *runtime.Engine
+		err error
+	)
+	if m.cfg.OpenEngine != nil {
+		eng, err = m.cfg.OpenEngine(ctx, canonical)
+	} else {
+		// Never allow callers to supply RepoDir: Core always resolves canonical state dir.
+		eng, err = runtime.OpenContext(ctx, runtime.Options{
+			Workspace:       canonical,
+			ProviderFactory: m.cfg.ProviderFactory,
+			DeferScheduler:  true,
+		})
+	}
+	if err != nil {
+		// Only runtime.OpenContext's documented no-write refusals are pre-effect: each is returned while
+		// locating/binding the state or taking the schema lock, before the store, scheduler, jobs,
+		// plugins or MCP start. Any other failure may follow started subsystems (DT04-CR-18) and is
+		// left unclassified, which the durable command layer settles as outcome_unknown.
+		if isNoWriteEngineOpenRefusal(err) {
+			return nil, nil, nil, "", markPreEffect(err)
+		}
+		return nil, nil, nil, "", err
+	}
+	sup, err := runtime.NewRunSupervisor(eng)
+	if err != nil {
+		_ = eng.Close()
+		return nil, nil, nil, "", err
+	}
+	// CursorInstance binds daemon event cursors to the persistent db_incarnation stored in
+	// metadata['db_incarnation'], so cursors survive normal daemon restarts and reset on DB rebuild.
+	dbInc := eng.StateInfo().DBIncarnation
+	facade, err := host.NewWorkspaceFacade(host.FacadeConfig{
+		Engine:         eng,
+		Supervisor:     sup,
+		ProductVersion: m.cfg.ProductVersion,
+		CursorInstance: dbInc,
+	})
+	if err != nil {
+		sup.Close()
+		_ = eng.Close()
+		return nil, nil, nil, "", err
+	}
+	if m.cfg.OnWorkspaceOpened != nil {
+		if cerr := m.cfg.OnWorkspaceOpened(ctx, facade.WorkspaceID(), eng); cerr != nil {
+			_ = facade.Close()
+			sup.Close()
+			_ = eng.Close()
+			return nil, nil, nil, "", cerr
+		}
+	}
+	return eng, sup, facade, dbInc, nil
+}
+
+// Release removes one client attachment without closing the workspace or stopping active runs.
+func (m *WorkspaceManager) Release(client *AuthenticatedClient, wsID, attachmentID string) (hostapi.WorkspaceReleaseResult, error) {
+	if strings.TrimSpace(wsID) == "" || strings.TrimSpace(attachmentID) == "" {
+		return hostapi.WorkspaceReleaseResult{}, hostapi.NewError(hostapi.CodeInvalidArgument, "scope.workspaceId and attachmentId are required")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	entry, ok := m.byID[wsID]
+	if !ok {
+		return hostapi.WorkspaceReleaseResult{}, hostapi.NewError(hostapi.CodeNotFound, "workspace is not open")
+	}
+	if !client.WorkspaceAllowed(entry.canonicalPath, wsID) {
+		return hostapi.WorkspaceReleaseResult{}, hostapi.NewError(hostapi.CodePermissionDenied, "client is not authorized for this workspace")
+	}
+	att, ok := entry.attachments[attachmentID]
+	if !ok || att.ClientID != client.ClientID {
+		return hostapi.WorkspaceReleaseResult{}, hostapi.NewError(hostapi.CodeNotFound, "attachment not found")
+	}
+	delete(entry.attachments, attachmentID)
+	return hostapi.WorkspaceReleaseResult{
+		WorkspaceID:          wsID,
+		AttachmentID:         attachmentID,
+		RemainingAttachments: len(entry.attachments),
+	}, nil
+}
+
+// Close requests workspace close. When active execution work exists and !confirm, it transitions the
+// workspace to reversible quiescing and reports the inventory without destroying runs or jobs.
+// When idle or confirmed, arm registers cleanup before any irreversible teardown.
+// proven releases this command's intent when teardown succeeds or no effect starts.
+func (m *WorkspaceManager) Close(ctx context.Context, client *AuthenticatedClient, wsID string, confirm bool,
+	arm func(*runtime.Engine) error, proven func(*runtime.Engine)) (hostapi.WorkspaceCloseResult, error) {
+	if strings.TrimSpace(wsID) == "" {
+		return hostapi.WorkspaceCloseResult{}, hostapi.NewError(hostapi.CodeInvalidArgument, "scope.workspaceId is required")
+	}
+	m.mu.Lock()
+	entry, ok := m.byID[wsID]
+	if !ok {
+		m.mu.Unlock()
+		return hostapi.WorkspaceCloseResult{}, hostapi.NewError(hostapi.CodeNotFound, "workspace is not open")
+	}
+	if client != nil && !client.WorkspaceAllowed(entry.canonicalPath, wsID) {
+		m.mu.Unlock()
+		return hostapi.WorkspaceCloseResult{}, hostapi.NewError(hostapi.CodePermissionDenied, "client is not authorized for this workspace")
+	}
+	if entry.state == hostapi.WorkspaceStateOpening {
+		m.mu.Unlock()
+		return hostapi.WorkspaceCloseResult{}, hostapi.NewError(hostapi.CodePreconditionFailed, "workspace is currently opening")
+	}
+	if entry.state == hostapi.WorkspaceStateStopping {
+		m.mu.Unlock()
+		return hostapi.WorkspaceCloseResult{}, hostapi.NewError(hostapi.CodeServerDraining, "workspace is already stopping")
+	}
+	// Faulted workspace with no live Engine: remove entry cleanly.
+	if entry.engine == nil {
+		delete(m.byID, wsID)
+		m.mu.Unlock()
+		return hostapi.WorkspaceCloseResult{
+			WorkspaceID: wsID,
+			State:       hostapi.WorkspaceStateClosed,
+			Closed:      true,
+			Inventory:   hostapi.HostResourceInventoryView{ActiveRunSessions: []string{}},
+		}, nil
+	}
+	eng, sup, facade := entry.engine, entry.supervisor, entry.facade
+	m.mu.Unlock()
+
+	inv := eng.ResourceInventory(ctx)
+	invView := toInventoryView(inv)
+	if inv.HasActiveExecutionWork() && !confirm {
+		m.mu.Lock()
+		if m.byID[wsID] != entry || entry.state == hostapi.WorkspaceStateStopping {
+			m.mu.Unlock()
+			return hostapi.WorkspaceCloseResult{}, hostapi.NewError(hostapi.CodeServerDraining, "workspace is already stopping")
+		}
+		entry.state = hostapi.WorkspaceStateQuiescing
+		facade.SetQuiescing(true)
+		m.mu.Unlock()
+		return hostapi.WorkspaceCloseResult{
+			WorkspaceID: wsID,
+			State:       hostapi.WorkspaceStateQuiescing,
+			Closed:      false,
+			Unconfirmed: true,
+			Inventory:   invView,
+		}, nil
+	}
+
+	if err := arm(eng); err != nil {
+		return hostapi.WorkspaceCloseResult{}, err
+	}
+	m.mu.Lock()
+	if m.byID[wsID] != entry || entry.state == hostapi.WorkspaceStateStopping {
+		m.mu.Unlock()
+		proven(eng) // This command initiated no cleanup.
+		return hostapi.WorkspaceCloseResult{}, hostapi.NewError(hostapi.CodeServerDraining, "workspace is already stopping")
+	}
+	entry.state = hostapi.WorkspaceStateStopping
+	facade.SetQuiescing(true)
+	m.mu.Unlock()
+
+	res := m.teardownWorkspace(ctx, wsID, entry, eng, sup, facade, invView)
+	if res.Closed {
+		proven(eng)
+	}
+	return res, nil
+}
+
+// teardownWorkspace joins the exact Engine's shutdown, never inferring the
+// result from membership in the pool. Its caller already stopped admissions.
+func (m *WorkspaceManager) teardownWorkspace(
+	ctx context.Context,
+	wsID string,
+	entry *managedWorkspace,
+	eng *runtime.Engine,
+	sup *runtime.RunSupervisor,
+	facade *host.WorkspaceFacade,
+	invView hostapi.HostResourceInventoryView,
+) hostapi.WorkspaceCloseResult {
+	_ = facade.Close()
+	sup.Close()
+	res, shutErr := eng.Shutdown(ctx, runtime.ShutdownOptions{Confirm: true})
+	unconfirmed := shutErr != nil || res.State != runtime.ShutdownClosed
+
+	m.mu.Lock()
+	if cur, still := m.byID[wsID]; still && cur == entry {
+		delete(m.byID, wsID)
+	}
+	m.mu.Unlock()
+
+	return hostapi.WorkspaceCloseResult{
+		WorkspaceID: wsID,
+		State:       hostapi.WorkspaceStateClosed,
+		Closed:      !unconfirmed,
+		Unconfirmed: unconfirmed,
+		Inventory:   invView,
+	}
+}
+
+// holdsEngine reports whether eng is the live Engine of a workspace in the pool. An Engine that left
+// the pool was torn down or is tearing down, and nothing serves through it.
+func (m *WorkspaceManager) holdsEngine(eng *runtime.Engine) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, entry := range m.byID {
+		if entry.engine == eng {
+			return true
+		}
+	}
+	return false
+}
+
+// ResolveWorkspace implements WorkspaceResolver for IPCServer.
+func (m *WorkspaceManager) ResolveWorkspace(wsID string) (*host.WorkspaceFacade, string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	entry, ok := m.byID[wsID]
+	if !ok {
+		return nil, "", hostapi.NewError(hostapi.CodeNotFound, "workspace is not open")
+	}
+	switch entry.state {
+	case hostapi.WorkspaceStateReady, hostapi.WorkspaceStateQuiescing:
+		return entry.facade, entry.canonicalPath, nil
+	case hostapi.WorkspaceStateStopping:
+		return nil, "", hostapi.NewError(hostapi.CodeServerDraining, "workspace is stopping")
+	case hostapi.WorkspaceStateBlockedSchema:
+		return nil, "", hostapi.NewError(hostapi.CodeSchemaTooNew, "workspace database schema is newer than this daemon")
+	case hostapi.WorkspaceStateNeedsRepair:
+		return nil, "", hostapi.NewError(hostapi.CodePreconditionFailed, "workspace state requires manual repair")
+	case hostapi.WorkspaceStateOpening:
+		return nil, "", hostapi.NewError(hostapi.CodeUnavailable, "workspace is still opening")
+	default:
+		return nil, "", hostapi.NewError(hostapi.CodeUnavailable, "workspace failed to open")
+	}
+}
+
+// SetQuiescing toggles reversible quiesce across all open workspaces. Returns false if stopping.
+func (m *WorkspaceManager) SetQuiescing(quiesce bool) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.stopping {
+		return false
+	}
+	m.quiescing = quiesce
+	for _, entry := range m.byID {
+		if entry.facade == nil {
+			continue
+		}
+		if quiesce && entry.state == hostapi.WorkspaceStateReady {
+			entry.state = hostapi.WorkspaceStateQuiescing
+			entry.facade.SetQuiescing(true)
+		} else if !quiesce && entry.state == hostapi.WorkspaceStateQuiescing {
+			entry.state = hostapi.WorkspaceStateReady
+			entry.facade.SetQuiescing(false)
+		}
+	}
+	return true
+}
+
+// HasActiveExecutionWork reports whether any open workspace currently owns active runs or jobs.
+func (m *WorkspaceManager) HasActiveExecutionWork(ctx context.Context) bool {
+	m.mu.Lock()
+	engines := make([]*runtime.Engine, 0, len(m.byID))
+	for _, entry := range m.byID {
+		if entry.engine != nil {
+			engines = append(engines, entry.engine)
+		}
+	}
+	m.mu.Unlock()
+	for _, eng := range engines {
+		if eng.ResourceInventory(ctx).HasActiveExecutionWork() {
+			return true
+		}
+	}
+	return false
+}
+
+// StopAll transitions the workspace pool into irreversible stopping and tears down every open
+// workspace cleanly so all SQLite db.lock handles are released.
+func (m *WorkspaceManager) StopAll(ctx context.Context) (unconfirmed bool) {
+	m.mu.Lock()
+	m.stopping = true
+	m.quiescing = true
+	type target struct {
+		wsID   string
+		entry  *managedWorkspace
+		eng    *runtime.Engine
+		sup    *runtime.RunSupervisor
+		facade *host.WorkspaceFacade
+	}
+	var targets []target
+	for wsID, entry := range m.byID {
+		if entry.engine != nil {
+			entry.state = hostapi.WorkspaceStateStopping
+			if entry.facade != nil {
+				entry.facade.SetQuiescing(true)
+			}
+			targets = append(targets, target{wsID, entry, entry.engine, entry.supervisor, entry.facade})
+		} else if entry.state != hostapi.WorkspaceStateOpening {
+			delete(m.byID, wsID)
+		}
+	}
+	m.mu.Unlock()
+
+	for _, t := range targets {
+		inv := toInventoryView(t.eng.ResourceInventory(ctx))
+		res := m.teardownWorkspace(ctx, t.wsID, t.entry, t.eng, t.sup, t.facade, inv)
+		if res.Unconfirmed {
+			unconfirmed = true
+		}
+	}
+	return unconfirmed
+}
+
+// List returns managed workspace views visible to client (or all workspaces when client == nil).
+func (m *WorkspaceManager) List(ctx context.Context, client *AuthenticatedClient) []hostapi.ManagedWorkspaceView {
+	type snapshot struct {
+		wsID      string
+		canonical string
+		state     string
+		attCount  int
+		keepOpen  bool
+		dbInc     string
+		faultCode hostapi.Code
+		eng       *runtime.Engine
+	}
+	m.mu.Lock()
+	snaps := make([]snapshot, 0, len(m.byID))
+	for _, entry := range m.byID {
+		if client != nil && !client.WorkspaceAllowed(entry.canonicalPath, entry.workspaceID) {
+			continue
+		}
+		snaps = append(snaps, snapshot{
+			wsID:      entry.workspaceID,
+			canonical: entry.canonicalPath,
+			state:     entry.state,
+			attCount:  len(entry.attachments),
+			keepOpen:  entry.keepOpen,
+			dbInc:     entry.dbIncarnation,
+			faultCode: entry.faultCode,
+			eng:       entry.engine,
+		})
+	}
+	m.mu.Unlock()
+
+	out := make([]hostapi.ManagedWorkspaceView, 0, len(snaps))
+	for _, s := range snaps {
+		var wsView hostapi.WorkspaceView
+		wsView.WorkspaceID = s.wsID
+		invView := hostapi.HostResourceInventoryView{ActiveRunSessions: []string{}}
+		if s.eng != nil {
+			wsView = workspaceViewForEngine(s.wsID, s.eng)
+			invView = toInventoryView(s.eng.ResourceInventory(ctx))
+		}
+		out = append(out, hostapi.ManagedWorkspaceView{
+			Workspace:     wsView,
+			State:         s.state,
+			Attachments:   s.attCount,
+			KeepOpen:      s.keepOpen,
+			DBIncarnation: s.dbInc,
+			FaultCode:     s.faultCode,
+			Inventory:     invView,
+		})
+	}
+	slices.SortFunc(out, func(a, b hostapi.ManagedWorkspaceView) int {
+		return strings.Compare(a.Workspace.WorkspaceID, b.Workspace.WorkspaceID)
+	})
+	return out
+}
+
+// Counts returns total managed workspaces and faulted/degraded workspace count.
+func (m *WorkspaceManager) Counts() (total, degraded int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, entry := range m.byID {
+		total++
+		switch entry.state {
+		case hostapi.WorkspaceStateOpenFailed, hostapi.WorkspaceStateBlockedSchema, hostapi.WorkspaceStateNeedsRepair:
+			degraded++
+		}
+	}
+	return total, degraded
+}
+
+// Engines returns a snapshot of all currently open ready/quiescing Engines (used by C7 plugin
+// coordinator for multi-workspace desired-state reconciliation).
+func (m *WorkspaceManager) Engines() map[string]*runtime.Engine {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make(map[string]*runtime.Engine, len(m.byID))
+	for wsID, entry := range m.byID {
+		if entry.engine != nil && (entry.state == hostapi.WorkspaceStateReady || entry.state == hostapi.WorkspaceStateQuiescing) {
+			out[wsID] = entry.engine
+		}
+	}
+	return out
+}
+
+// AuthorizeWorkspace verifies client access to an open workspace and returns its canonical path and
+// Engine (if live). Used by C7 single-writer config/trust/MCP handlers.
+func (m *WorkspaceManager) AuthorizeWorkspace(client *AuthenticatedClient, wsID string) (string, *runtime.Engine, error) {
+	wsID = strings.TrimSpace(wsID)
+	if wsID == "" {
+		return "", nil, hostapi.NewError(hostapi.CodeInvalidArgument, "scope.workspaceId is required")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	entry, ok := m.byID[wsID]
+	if !ok {
+		return "", nil, hostapi.NewError(hostapi.CodeNotFound, "workspace is not open")
+	}
+	if client != nil && !client.WorkspaceAllowed(entry.canonicalPath, wsID) {
+		return "", nil, hostapi.NewError(hostapi.CodePermissionDenied, "client is not authorized for this workspace")
+	}
+	if entry.state == hostapi.WorkspaceStateStopping {
+		return "", nil, hostapi.NewError(hostapi.CodeServerDraining, "workspace is stopping")
+	}
+	return entry.canonicalPath, entry.engine, nil
+}
+
+func (m *WorkspaceManager) openViewLocked(entry *managedWorkspace, attID string) hostapi.WorkspaceOpenView {
+	return hostapi.WorkspaceOpenView{
+		Workspace:     workspaceViewForEngine(entry.workspaceID, entry.engine),
+		AttachmentID:  attID,
+		State:         entry.state,
+		DBIncarnation: entry.dbIncarnation,
+	}
+}
+
+func workspaceViewForEngine(wsID string, eng *runtime.Engine) hostapi.WorkspaceView {
+	info := eng.StateInfo()
+	cfg, err := config.Load(info.Workspace)
+	trusted := err == nil && cfg.Effective().Trusted
+	return hostapi.WorkspaceView{
+		WorkspaceID: wsID,
+		Path:        info.Workspace,
+		DisplayName: filepath.Base(info.Workspace),
+		StateMode:   string(info.Mode),
+		Trusted:     trusted,
+	}
+}
+
+func toInventoryView(inv runtime.HostResourceInventory) hostapi.HostResourceInventoryView {
+	sessions := inv.ActiveRunSessions
+	if sessions == nil {
+		sessions = []string{}
+	}
+	return hostapi.HostResourceInventoryView{
+		ActiveRunSessions:   sessions,
+		ActiveJobs:          inv.ActiveJobs,
+		AdmittingJobs:       inv.AdmittingJobs,
+		LSPServers:          inv.LSPServers,
+		MCPServers:          inv.MCPServers,
+		RunningPlugins:      inv.RunningPlugins,
+		ActiveDebugSessions: inv.ActiveDebugSessions,
+	}
+}
+
+func classifyWorkspaceOpenFault(err error) (string, hostapi.Code) {
+	switch {
+	case errors.Is(err, migrate.ErrSchemaTooNew):
+		return hostapi.WorkspaceStateBlockedSchema, hostapi.CodeSchemaTooNew
+	case errors.Is(err, runtime.ErrStateBindingMismatch), errors.Is(err, runtime.ErrRepositoryCarriedState):
+		return hostapi.WorkspaceStateNeedsRepair, hostapi.CodePreconditionFailed
+	default:
+		return hostapi.WorkspaceStateOpenFailed, hostapi.CodeUnavailable
+	}
+}
+
+func faultErrorForOpen(code hostapi.Code, err error) *hostapi.Error {
+	switch code {
+	case hostapi.CodeSchemaTooNew:
+		return hostapi.NewError(hostapi.CodeSchemaTooNew, "workspace database schema is newer than this daemon")
+	case hostapi.CodePreconditionFailed:
+		return hostapi.NewError(hostapi.CodePreconditionFailed, "workspace state binding or repository state requires repair")
+	default:
+		return hostapi.NewError(hostapi.CodeUnavailable, fmt.Sprintf("failed to open workspace: %v", sanitizeOpenError(err)))
+	}
+}
+
+func sanitizeOpenError(err error) string {
+	if err == nil {
+		return "unknown error"
+	}
+	return "workspace open failed"
+}
+
+// preEffectError marks a workspace.open refusal proven to precede every effect of THIS command: no
+// attachment was created and this call started no Engine subsystem (P2INC-OPUS-F04). The durable
+// command layer settles it as rejected even when the request context was cancelled.
+type preEffectError struct{ err error }
+
+func (e *preEffectError) Error() string { return e.err.Error() }
+func (e *preEffectError) Unwrap() error { return e.err }
+
+// effectUncertainError marks a failure that happened after this command may have produced an effect
+// (for example an Engine was opened, so its scheduler may have run, and then torn down). It overrides
+// code-based pre-effect classification so the receipt stays outcome_unknown.
+type effectUncertainError struct{ err error }
+
+func (e *effectUncertainError) Error() string { return e.err.Error() }
+func (e *effectUncertainError) Unwrap() error { return e.err }
+
+func markPreEffect(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &preEffectError{err: err}
+}
+
+func markEffectUncertain(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &effectUncertainError{err: err}
+}
+
+// isNoWriteEngineOpenRefusal reports runtime.OpenContext refusals documented as writing nothing and
+// opening no Engine: schema too new, schema lock unavailable, state bound to another workspace, and
+// repository-carried state.
+func isNoWriteEngineOpenRefusal(err error) bool {
+	return errors.Is(err, runtime.ErrSchemaTooNew) ||
+		errors.Is(err, runtime.ErrDatabaseInUse) ||
+		errors.Is(err, runtime.ErrStateBindingMismatch) ||
+		errors.Is(err, runtime.ErrRepositoryCarriedState)
+}
+
+func newAttachmentID() string {
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	return "att_" + hex.EncodeToString(b[:])
+}

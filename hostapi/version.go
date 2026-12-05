@@ -15,6 +15,13 @@ const (
 // APIVersion is "<major>.<minor>" of this package.
 var APIVersion = fmt.Sprintf("%d.%d", APIMajor, APIMinor)
 
+// WireProtocolVersion is the local daemon IPC wire version reported on TransportDaemon handshakes.
+// Embedded handshakes continue to report "".
+const WireProtocolVersion = "1.0"
+
+// IPCHostAPIVersionHeader carries the negotiated Host API version on daemon IPC requests.
+const IPCHostAPIVersionHeader = "LumenCortex-Host-API"
+
 // SchemaID names the machine-readable schema generated from this package (schema/host-api-v1.json).
 const SchemaID = "lc.hostapi.v1"
 
@@ -24,10 +31,10 @@ const SchemaV11ID = "lc.hostapi.v1.1"
 // SchemaV12ID names the additive consumer contract; 1.0 and 1.1 stay frozen.
 const SchemaV12ID = "lc.hostapi.v1.2"
 
-// SchemaV13ID names the additive Host API 1.3 schema; 1.0, 1.1, and 1.2 stay frozen.
+// SchemaV13ID names the additive HP-P2 and CR-19 Host API contract; 1.0, 1.1 and 1.2 stay frozen.
 const SchemaV13ID = "lc.hostapi.v1.3"
 
-// Transport kinds a handshake reports. Only TransportEmbedded exists in v1.
+// Transport kinds a handshake reports.
 const (
 	TransportEmbedded = "embedded"
 	TransportDaemon   = "daemon"

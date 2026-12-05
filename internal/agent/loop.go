@@ -86,12 +86,12 @@ type Loop struct {
 	// level is decided.
 	Verifier verify.Verifier
 	// Reviewer is the single, opt-in, read-only independent review (spec §22); nil disables it.
-	Reviewer      verify.Reviewer
+	Reviewer verify.Reviewer
 	// Prepare performs run-owned setup before the loop snapshots Task State and transcript.
 	Prepare func(context.Context, *Options) error
 	// BeforeFirstRequest performs deferred model/tool discovery only after the workflow gate.
 	BeforeFirstRequest func(context.Context, *Options) error
-	DebugBoundary func(context.Context, DebugBoundary) error
+	DebugBoundary      func(context.Context, DebugBoundary) error
 }
 
 // run is the Task State a run works on: the run's current state, the workflow and work units decoded
@@ -627,11 +627,12 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			}
 			denied := !containsTool(specs, call.Name) || (r.wf != nil && (!r.wf.IsToolAllowed(call.Name) || len(r.wf.WaitingHumanGates()) > 0))
 			var (
-				toolResult protocol.ToolResult
-				x          *execution
-				post       *session.ExecutionResult
-				edges      []session.DerivedEdge
-				cb         *callbackDispatcher
+				toolResult       protocol.ToolResult
+				observedOverride *protocol.ToolResult
+				x                *execution
+				post             *session.ExecutionResult
+				edges            []session.DerivedEdge
+				cb               *callbackDispatcher
 				// notStarted is set only by a branch that returns before admission or dispatch.
 				notStarted bool
 				// Lineage is extracted from the ORIGINAL result before any display compaction, hook
@@ -686,8 +687,12 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 					}
 				}
 				if hookDenied {
-					toolResult = protocol.ToolResult{OK: false, Denied: true, Permission: "hook",
-						Content: appendHookFeedback(toolErrorContent("denied by a lifecycle hook"), hookFeedback(pre))}
+					base := protocol.ToolResult{OK: false, Denied: true, Permission: "hook",
+						Content: toolErrorContent("denied by a lifecycle hook")}
+					observedCopy := base
+					observedOverride = &observedCopy
+					toolResult = base
+					toolResult.Content = appendHookFeedback(base.Content, hookFeedback(pre))
 					notStarted = true
 				} else {
 					// A side-effect tool runs only after its admission is durable (plan T1-S4). From here
@@ -815,7 +820,13 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 					}
 				}
 			}
-			// Post hooks observe every call, a denied one included.
+			// Post hooks observe every call, a denied one included. Their feedback (and any pre-hook
+			// denial feedback) is advice to the model, not tool output: the Workflow observes the
+			// tool's real result without appended hook feedback (CORE-HOOK-WF-ID09).
+			observed := toolResult
+			if observedOverride != nil {
+				observed = *observedOverride
+			}
 			if isEvalTool(call.Name) {
 				evalPost := l.runHook(ctx, sessionID, opts.RunID, verifyEventAfterEval, HookRequest{
 					Step: step, ToolCallID: call.ID, ToolName: call.Name, ToolArgs: args, ToolResult: &toolResult,
@@ -839,7 +850,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			// Observing the wrapper again would apply one action to a later Workflow stage.
 			if cb == nil || !cb.application {
 				var wfErr error
-				workflowTransition, workflowDenied, wfErr = l.observeWorkflow(ctx, r, sessionID, opts.RunID, step, call.Name, args, toolResult)
+				workflowTransition, workflowDenied, wfErr = l.observeWorkflow(ctx, r, sessionID, opts.RunID, step, call.Name, args, observed)
 				if wfErr != nil {
 					return l.exit(ctx, state, usage, ExitCause{Status: StatusFailed, Kind: KindConfig, Err: wfErr})
 				}

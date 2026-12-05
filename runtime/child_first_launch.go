@@ -1,13 +1,13 @@
 package runtime
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"time"
 
 	"github.com/edynasty/LumenCortex/internal/session"
-	"github.com/mattn/go-sqlite3"
 )
 
 type firstChildLaunchKey struct{}
@@ -41,11 +41,36 @@ func firstChildRunError(err error) error {
 	// A transaction statement rejected by a constraint trigger isn't a busy,
 	// I/O or commit-uncertain storage failure. The Store still checks that
 	// no Run or preparation request committed before it records an Abort.
-	var dbErr sqlite3.Error
-	if errors.As(err, &dbErr) && dbErr.ExtendedCode == sqlite3.ErrConstraintTrigger {
+	if isSQLiteTriggerConstraint(err) {
 		return fmt.Errorf("%w: %w", errFirstChildRunRefused, err)
 	}
 	return err
+}
+
+func provisionLaunchAbort(id, parentID string, receipt provisionReceipt, cause, cleanupErr error) session.ChildLaunchAbort {
+	checkoutCreated := receipt.created.Path != ""
+	recommended := "verify_no_checkout_exists_then_discard_keep_branch"
+	if checkoutCreated {
+		recommended = "dispose_checkout_and_registration_locally_then_discard_keep_branch"
+	}
+	record := session.ChildLaunchAbort{
+		SessionID:                      id,
+		ParentSessionID:                parentID,
+		Stage:                          session.ChildLaunchAbortStageProvisionBinding,
+		Cause:                          cause.Error(),
+		WorktreePath:                   cmp.Or(receipt.created.Path, receipt.planned.Path),
+		Branch:                         cmp.Or(receipt.created.Branch, receipt.planned.Branch),
+		Base:                           cmp.Or(receipt.created.Base, receipt.planned.Base),
+		Head:                           receipt.created.Head,
+		CheckoutCreated:                checkoutCreated,
+		RequiresLocalDisposal:          checkoutCreated,
+		RequiresRegistrationResolution: checkoutCreated,
+		RecommendedCleanup:             recommended,
+	}
+	if cleanupErr != nil {
+		record.CleanupError = cleanupErr.Error()
+	}
+	return record
 }
 
 // The Run lock still owns this attempt. Once preparation begins, even a

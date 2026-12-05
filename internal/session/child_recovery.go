@@ -30,7 +30,7 @@ type ChildRecoveryCommand struct {
 	Action    string `json:"action"`
 	// ConfirmWorktreeDigest is explicit Host acceptance of one measured retained checkout.
 	ConfirmWorktreeDigest string `json:"confirmWorktreeDigest,omitempty"`
-	parentDispatch *SpawnRef
+	parentDispatch        *SpawnRef
 }
 type ChildRecoveryResult struct {
 	SessionID  string `json:"sessionId"`

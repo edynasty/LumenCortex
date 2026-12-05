@@ -16,7 +16,29 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
+
+	"github.com/edynasty/LumenCortex/internal/runlock"
 )
+
+// ErrConfigConflict reports an optimistic CAS mismatch when saving mcp.json.
+var ErrConfigConflict = errors.New("mcp config file changed concurrently")
+
+// ErrScopeUnavailable reports that the registry has no global configuration layer (no global config
+// path was resolvable when it was created). Such a registry never loaded a global server, so it runs
+// none, and a global reload has nothing to apply to it.
+var ErrScopeUnavailable = errors.New("global mcp config path is unavailable")
+
+// ErrRegistryClosed reports an operation that would publish a configuration or start a server after
+// Close. Close is terminal: everything the registry ran is stopped, and nothing may start again.
+var ErrRegistryClosed = errors.New("mcp registry is closed")
+
+// maxReleaseFailures bounds the release failures a registry remembers. Every one of them keeps the
+// cleanup unverified, so they are never forgotten before Close; past the bound a marker error says
+// that more were dropped instead of letting an unbounded list grow.
+const maxReleaseFailures = 64
+
+var errReleaseFailuresOverflow = errors.New("mcp registry: additional release failures were not retained")
 
 const (
 	MaxServers     = 64
@@ -109,6 +131,52 @@ type Registry struct {
 	globalConfigs  map[string]Config
 	projectConfigs map[string]Config
 	servers        map[string]*server
+
+	// closed is set by Close: no server may be created, started or reconfigured afterwards, and
+	// closeDone closes once Close has joined every release it took and every one it inherited.
+	closed    bool
+	closeDone chan struct{}
+	closeErr  error
+	// chain is the tail of the release chain: clients detached from the lifecycle table, closed
+	// outside every lock. A later reload claims it before it reports, and Close claims it, so a
+	// detached client never outlives the operation that detached it or the shutdown that joined it.
+	chain *releaseLink
+	// failures are the release failures this registry has seen. They are never dropped before Close:
+	// a close that did not finish keeps the cleanup unverified, so a later reload of the same scope
+	// and Close itself keep reporting it instead of claiming a clean completion.
+	failures         []releaseFailure
+	failuresOverflow bool
+}
+
+// releaseFailure is one detached release that did not close cleanly, attributed to the operation
+// scope whose configuration change detached it.
+type releaseFailure struct {
+	scope string
+	err   error
+}
+
+// releaseLink is one operation's detached clients: the work a reload, stop or Close must finish
+// before it can report, and the node a later operation joins. Exactly one claimer closes it.
+type releaseLink struct {
+	prev  *releaseLink
+	scope string
+	rels  []release
+	done  chan struct{}
+	once  sync.Once
+	err   error
+}
+
+// completed reports whether the link's releases were closed.
+func (l *releaseLink) completed() bool {
+	if l == nil {
+		return true
+	}
+	select {
+	case <-l.done:
+		return true
+	default:
+		return false
+	}
 }
 
 func NewRegistry(workspace, configPath string) (*Registry, error) {
@@ -270,10 +338,58 @@ func (r *Registry) UpsertScope(scope string, cfg Config) error {
 	}
 
 	r.mu.Lock()
-	target, path, err := r.scopeLocked(scope)
+	if r.closed {
+		r.mu.Unlock()
+		return ErrRegistryClosed
+	}
+	_, path, err := r.scopeLocked(scope)
+	r.mu.Unlock()
+	if err != nil {
+		return err
+	}
+
+	// Opus F05: take the shared advisory file lock OUTSIDE r.mu, read fresh disk state, apply
+	// only this server's delta, and write atomically via CreateTemp+Sync+Rename so concurrent
+	// CLI/Embedded writers and Daemon SaveConfigFileCAS never suffer lost updates or deadlocks.
+	var diskConfigs map[string]Config
+	if path != "" {
+		diskConfigs, err = mutateConfigFileLocked(path, func(disk map[string]Config) error {
+			if _, exists := disk[cfg.ID]; !exists && len(disk) >= MaxServers {
+				return errors.New("mcp server configuration limit exceeded")
+			}
+			disk[cfg.ID] = cfg
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+	}
+
+	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		return ErrRegistryClosed
+	}
+	target, _, err := r.scopeLocked(scope)
 	if err != nil {
 		r.mu.Unlock()
 		return err
+	}
+	if diskConfigs != nil {
+		previous, existed := target[cfg.ID]
+		for k := range target {
+			delete(target, k)
+		}
+		for k, v := range diskConfigs {
+			target[k] = v
+		}
+		if existed {
+			r.rerecordCatalogs(previous, cfg, scope)
+		}
+		stopped := r.reconfigureLocked(cfg.ID)
+		link := r.linkLocked(scope, stopped)
+		r.mu.Unlock()
+		return r.claim(link)
 	}
 	if _, exists := target[cfg.ID]; !exists && len(target) >= MaxServers {
 		r.mu.Unlock()
@@ -287,12 +403,12 @@ func (r *Registry) UpsertScope(scope string, cfg Config) error {
 		r.rerecordCatalogs(previous, cfg, scope)
 	}
 	stopped := r.reconfigureLocked(cfg.ID)
-	saveErr := saveConfigFile(path, target)
+	link := r.linkLocked(scope, stopped)
 	r.mu.Unlock()
 	// A process the old entry started is closed outside the registry lock, after the sessions it opened:
-	// waiting for a server to exit must not block every other registry operation.
-	closeReleases(stopped)
-	return saveErr
+	// waiting for a server to exit must not block every other registry operation. The close's outcome
+	// is reported, not discarded, so a failed release keeps the cleanup unverified.
+	return r.claim(link)
 }
 
 func (r *Registry) Delete(id string) error {
@@ -302,27 +418,155 @@ func (r *Registry) Delete(id string) error {
 func (r *Registry) DeleteScope(scope, id string) error {
 	id = strings.TrimSpace(id)
 	r.mu.Lock()
-	target, path, err := r.scopeLocked(scope)
+	if r.closed {
+		r.mu.Unlock()
+		return ErrRegistryClosed
+	}
+	_, path, err := r.scopeLocked(scope)
+	r.mu.Unlock()
+	if err != nil {
+		return err
+	}
+
+	var diskConfigs map[string]Config
+	if path != "" {
+		diskConfigs, err = mutateConfigFileLocked(path, func(disk map[string]Config) error {
+			delete(disk, id)
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+	}
+
+	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		return ErrRegistryClosed
+	}
+	target, _, err := r.scopeLocked(scope)
 	if err != nil {
 		r.mu.Unlock()
 		return err
 	}
-	delete(target, id)
+	prev, existed := target[id]
+	if diskConfigs != nil {
+		for k := range target {
+			delete(target, k)
+		}
+		for k, v := range diskConfigs {
+			target[k] = v
+		}
+	} else {
+		delete(target, id)
+	}
 	stopped := r.stopServersLocked(id)
-	// The host deleted the definition: the catalogs its starts recorded go with it, so an identical
-	// entry written back by anything else is not offered from them before the host starts it again.
-	r.forgetCatalogs(id)
-	saveErr := saveConfigFile(path, target)
+	// Remove only the catalogs fingerprinted for this deleted entry so a shadowed server in the
+	// other scope keeps its own catalog intact (MCP-002).
+	if existed {
+		r.forgetCatalogsFor(prev, scope)
+	}
+	link := r.linkLocked(scope, stopped)
 	r.mu.Unlock()
-	closeReleases(stopped)
-	return saveErr
+	return r.claim(link)
+}
+
+// PrepareReloadScope publishes the in-memory configs of scope after an external single-writer CAS
+// save (HP-P2 C7 daemon coordinator) and detaches the servers the new document removed or changed.
+// It returns the finish that closes those detached clients exactly once, outside every registry lock,
+// so the caller can keep its own coordination lock out of the resource close. Until finish returns the
+// release is part of this registry's chain, which Close and every later reload join: a finish error is
+// the reload's unverified cleanup, and no reload of the scope reports nil while an earlier one's
+// detached cleanup is unresolved. ErrScopeUnavailable is returned before any state change and has no
+// finish; ErrRegistryClosed reports a reload that raced Close.
+func (r *Registry) PrepareReloadScope(scope string, configs map[string]Config) (func() error, error) {
+	// A scope this registry never had a layer for has nothing to apply, so it stays nil-equivalent even
+	// after Close; any other scope refuses a reload that raced shutdown.
+	r.mu.Lock()
+	target, _, err := r.scopeLocked(scope)
+	if err != nil {
+		r.mu.Unlock()
+		return nil, err
+	}
+	if r.closed {
+		r.mu.Unlock()
+		return nil, ErrRegistryClosed
+	}
+	next := make(map[string]Config, len(configs))
+	for id, cfg := range configs {
+		cfg.ID = id
+		cfg.Workspace = ""
+		cfg.Scope = ""
+		cfg.BlockedByTrust = false
+		next[id] = cfg
+	}
+	var stopped []release
+	for id, prev := range target {
+		after, stillExists := next[id]
+		if !stillExists {
+			r.forgetCatalogsFor(prev, scope)
+		} else {
+			r.rerecordCatalogs(prev, after, scope)
+		}
+	}
+	changedIDs := make(map[string]bool, len(target)+len(next))
+	for id := range target {
+		changedIDs[id] = true
+	}
+	for id := range next {
+		changedIDs[id] = true
+	}
+	if scope == ScopeGlobal {
+		r.globalConfigs = next
+	} else {
+		r.projectConfigs = next
+	}
+	for id := range changedIDs {
+		if _, existsGlobal := r.globalConfigs[id]; !existsGlobal {
+			if _, existsProject := r.projectConfigs[id]; !existsProject {
+				stopped = append(stopped, r.stopServersLocked(id)...)
+				continue
+			}
+		}
+		stopped = append(stopped, r.reconfigureLocked(id)...)
+	}
+	link := r.linkLocked(scope, stopped)
+	r.mu.Unlock()
+
+	var (
+		once      sync.Once
+		finishErr error
+	)
+	finish := func() error {
+		once.Do(func() {
+			// Claiming the chain closes this reload's clients and every earlier detached one, so a
+			// caller that never reached its own finish cannot leave cleanup unresolved; then the
+			// scope's retained failures decide whether the reload may report completion.
+			r.claimChain(link)
+			finishErr = errors.Join(r.failuresFor(scope)...)
+		})
+		return finishErr
+	}
+	return finish, nil
+}
+
+// ReloadScope replaces the in-memory configs for scope ("global" or "project") after an external
+// single-writer CAS save (HP-P2 C7 daemon coordinator), stopping removed or changed servers cleanly
+// outside the registry lock. A nil error means this scope's detached cleanup completed: the reload
+// joins every release it detached and every earlier one still outstanding in this registry.
+func (r *Registry) ReloadScope(scope string, configs map[string]Config) error {
+	finish, err := r.PrepareReloadScope(scope, configs)
+	if err != nil {
+		return err
+	}
+	return finish()
 }
 
 func (r *Registry) scopeLocked(scope string) (map[string]Config, string, error) {
 	switch scope {
 	case ScopeGlobal:
 		if r.globalConfigPath == "" {
-			return nil, "", errors.New("global mcp config path is unavailable")
+			return nil, "", ErrScopeUnavailable
 		}
 		return r.globalConfigs, r.globalConfigPath, nil
 	case ScopeProject, "":
@@ -346,7 +590,9 @@ func (r *Registry) reconfigureLocked(id string) []release {
 		if !ok {
 			cfg = Config{ID: id, Disabled: true}
 		}
-		stopped = append(stopped, srv.configure(cfg, scope))
+		if taken := srv.configure(cfg, scope); taken.server != nil {
+			stopped = append(stopped, taken)
+		}
 	}
 	return stopped
 }
@@ -365,14 +611,20 @@ func (r *Registry) stopServersLocked(id string) []release {
 }
 
 // serverLocked returns the lifecycle entry of a configured server in one workspace, creating it
-// without starting anything.
+// without starting anything. It returns nil once the registry is closed: nothing may be created that
+// Close has already stopped.
 func (r *Registry) serverLocked(cfg Config, scope, workspace string) *server {
+	if r.closed {
+		return nil
+	}
 	key := instanceKey(workspace, cfg.ID)
 	if existing := r.servers[key]; existing != nil {
 		// The effective entry can change without an edit through this registry (trust withdrawn moves
-		// an id to its global entry); the client the old entry started is closed outside the lock.
-		if stale := existing.configure(cfg, scope); stale.client != nil {
-			go stale.close()
+		// an id to its global entry); the client the old entry started is closed outside the lock, on
+		// the release chain, so Close and a later reload join it.
+		if stale := existing.configure(cfg, scope); stale.server != nil {
+			link := r.linkLocked(stale.scope, []release{stale})
+			go func() { _ = r.claimChain(link) }()
 		}
 		return existing
 	}
@@ -393,7 +645,7 @@ func (r *Registry) pruneServersLocked() {
 	candidates := make([]candidate, 0, len(r.servers))
 	for key, srv := range r.servers {
 		srv.mu.Lock()
-		running := srv.current != nil
+		running := srv.current != nil || len(srv.startGens) != 0 || srv.startCleanupErr != nil
 		used := srv.lastUsed.UnixNano()
 		srv.mu.Unlock()
 		if running {
@@ -406,6 +658,16 @@ func (r *Registry) pruneServersLocked() {
 		if len(r.servers) < maxTrackedServers {
 			return
 		}
+		// Recheck under the server lock: a caller holding a reference can
+		// start without r.mu. Mark it removed before dropping the registry's reference.
+		srv := r.servers[entry.key]
+		srv.mu.Lock()
+		if srv.current != nil || len(srv.startGens) != 0 || srv.startCleanupErr != nil {
+			srv.mu.Unlock()
+			continue
+		}
+		srv.removed = true
+		srv.mu.Unlock()
 		delete(r.servers, entry.key)
 	}
 }
@@ -433,6 +695,9 @@ func (r *Registry) server(id, workspace string) (*server, error) {
 	trusted := r.projectTrusted()
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.closed {
+		return nil, ErrRegistryClosed
+	}
 	cfg, scope, ok := r.resolveLocked(id, trusted)
 	_, projectDefined := r.projectConfigs[id]
 	if !ok {
@@ -470,13 +735,20 @@ func (r *Registry) Stop(id, workspace string) error {
 	key := instanceKey(workspace, strings.TrimSpace(id))
 	r.mu.Lock()
 	srv := r.servers[key]
-	r.mu.Unlock()
-	if srv == nil {
-		return nil
+	var link *releaseLink
+	if srv != nil {
+		// Taking the client under the registry lock keeps the stop ordered with a concurrent Close and
+		// with the release chain: only one of them takes this client, and the stop reports its close.
+		link = r.linkLocked(srv.scopeOf(), []release{srv.stopRelease()})
 	}
-	return srv.stop()
+	r.mu.Unlock()
+	return r.claim(link)
 }
 
+// StopWorkspace stops every server of one runtime workspace (a session worktree) and closes the
+// clients it detached. The caller's context does not abort that close: a detached client must not
+// outlive the call, and the close is bounded by each client's own grace. A close that does not finish
+// stays on the registry's release chain, so Close and a later reload report it.
 func (r *Registry) StopWorkspace(ctx context.Context, workspace string) {
 	workspace, err := r.runtimeWorkspace(workspace)
 	if err != nil {
@@ -491,16 +763,15 @@ func (r *Registry) StopWorkspace(ctx context.Context, workspace string) {
 			delete(r.servers, key)
 		}
 	}
-	r.mu.Unlock()
-	var wg sync.WaitGroup
+	releases := make([]release, 0, len(servers))
 	for _, srv := range servers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			_ = srv.detach().closeContext(ctx)
-		}()
+		releases = append(releases, srv.detach())
 	}
-	wg.Wait()
+	// One link for the workspace's servers: Close joins it, and its failures stay visible to a later
+	// reload or Close even though this call has no error to return.
+	link := r.linkLocked("", releases)
+	r.mu.Unlock()
+	_ = r.claim(link)
 }
 
 // Statuses lists the servers of the workspace that are running. It starts nothing; States is the full
@@ -646,6 +917,9 @@ func (r *Registry) ServerTools(workspace, id string) []Tool {
 	}
 	srv := r.serverLocked(cfg, scope, workspace)
 	r.mu.Unlock()
+	if srv == nil {
+		return nil
+	}
 	tools, _ := srv.tools()
 	return tools
 }
@@ -660,6 +934,10 @@ func (r *Registry) AgentTools(workspace string) ([]AgentTool, error) {
 	}
 	trusted := r.projectTrusted()
 	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		return nil, nil
+	}
 	configs := r.effectiveConfigsLocked(trusted)
 	servers := make([]*server, 0, len(configs))
 	resolved := make([]Config, 0, len(configs))
@@ -669,7 +947,11 @@ func (r *Registry) AgentTools(workspace string) ([]AgentTool, error) {
 		if cfg.Disabled || cfg.HostOnly || (cfg.Scope == ScopeProject && !trusted) || cfg.bindingError() != nil {
 			continue
 		}
-		servers = append(servers, r.serverLocked(cfg, cfg.Scope, workspace))
+		srv := r.serverLocked(cfg, cfg.Scope, workspace)
+		if srv == nil {
+			continue
+		}
+		servers = append(servers, srv)
 		resolved = append(resolved, cfg)
 	}
 	r.mu.Unlock()
@@ -741,34 +1023,181 @@ func (r *Registry) CallToolForSession(ctx context.Context, workspace, serverID, 
 	return srv.callTool(ctx, toolName, sessionID, args)
 }
 
-// Close stops every server at once and waits for all of them: each stop may wait its server's
-// closeGrace, which the servers then share instead of adding up.
+// linkLocked installs one operation's detached releases at the tail of the registry's release chain.
+// The caller holds r.mu and must claim the link outside every lock, so a release is never closed with
+// a registry lock held and a later reload or Close can join work whose caller was delayed. Completed
+// links are dropped here: their outcome is already retained in r.failures, so only in-flight work
+// keeps the chain long.
+func (r *Registry) linkLocked(scope string, rels []release) *releaseLink {
+	prev := r.chain
+	for prev != nil && prev.completed() {
+		prev = prev.prev
+	}
+	link := &releaseLink{prev: prev, scope: scope, rels: rels, done: make(chan struct{})}
+	r.chain = link
+	return link
+}
+
+// claim closes one link's releases exactly once, outside every lock, records the outcome and reports
+// it. Every path that stops a client goes through a release, so the bound sessions it opened are
+// closed with the transport, and a failure here is cleanup the registry cannot call verified. A
+// caller cancellation is not a release failure: the close still kills the client it owns.
+func (r *Registry) claim(link *releaseLink) error {
+	return r.claimContext(link, context.Background())
+}
+
+func (r *Registry) claimContext(link *releaseLink, ctx context.Context) error {
+	if link == nil {
+		return nil
+	}
+	link.once.Do(func() {
+		rels := link.rels
+		errs := make([]error, len(rels))
+		var wg sync.WaitGroup
+		for i := range rels {
+			wg.Add(1)
+			go func(i int) {
+				defer wg.Done()
+				errs[i] = rels[i].closeContext(ctx)
+			}(i)
+		}
+		wg.Wait()
+		link.rels = nil
+		// No release error is dropped: a caller cancellation can wrap a bound-session or transport
+		// failure, and a stop call that timed out leaves a session unconfirmed. Only a clean nil means
+		// the clients are gone.
+		link.err = errors.Join(errs...)
+		if link.err != nil {
+			r.recordFailure(link.scope, link.err)
+		}
+		close(link.done)
+		// A completed tail is no longer needed: its outcome is retained in r.failures. Drop it (and any
+		// completed predecessors) so repeated failed reloads cannot grow the chain without bound.
+		r.mu.Lock()
+		if r.chain == link {
+			prev := link.prev
+			for prev != nil && prev.completed() {
+				prev = prev.prev
+			}
+			r.chain = prev
+		}
+		r.mu.Unlock()
+	})
+	return link.err
+}
+
+// claimChain claims a link and every earlier detached release it depends on. A reload that returns
+// must not report completion while an earlier cleanup in the same registry is still in flight, and
+// claiming earlier links keeps progress when their caller is delayed.
+func (r *Registry) claimChain(tail *releaseLink) error {
+	var errs []error
+	for link := tail; link != nil; link = link.prev {
+		if err := r.claim(link); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// recordFailure retains one unverified release, attributed to the operation scope whose change
+// detached it, until Close. A reload of the same scope reports it again instead of claiming a clean
+// completion the registry cannot prove.
+func (r *Registry) recordFailure(scope string, err error) {
+	if err == nil {
+		return
+	}
+	r.mu.Lock()
+	if len(r.failures) < maxReleaseFailures {
+		r.failures = append(r.failures, releaseFailure{scope: scope, err: err})
+	} else {
+		r.failuresOverflow = true
+	}
+	r.mu.Unlock()
+}
+
+// failuresFor lists the retained release failures of one scope.
+func (r *Registry) failuresFor(scope string) []error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]error, 0, len(r.failures)+1)
+	for _, failure := range r.failures {
+		if failure.scope == scope || failure.scope == "" {
+			out = append(out, failure.err)
+		}
+	}
+	if r.failuresOverflow {
+		out = append(out, errReleaseFailuresOverflow)
+	}
+	return out
+}
+
+// failuresAll lists every retained release failure.
+func (r *Registry) failuresAll() []error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]error, 0, len(r.failures)+1)
+	for _, failure := range r.failures {
+		out = append(out, failure.err)
+	}
+	if r.failuresOverflow {
+		out = append(out, errReleaseFailuresOverflow)
+	}
+	return out
+}
+
+// Close stops every server at once and waits for all of them, then joins every detached release this
+// registry inherited from a reload, delete or workspace stop that was still closing. It reports the
+// transport and bound-session failures of every release it joined: a Close that returns nil is the
+// only proof that nothing this registry ran is still alive. Close is terminal; a second call joins the
+// first instead of stopping anything again.
 func (r *Registry) Close() error {
 	r.mu.Lock()
+	if r.closed {
+		done := r.closeDone
+		r.mu.Unlock()
+		if done != nil {
+			<-done
+		}
+		r.mu.Lock()
+		err := r.closeErr
+		r.mu.Unlock()
+		return err
+	}
+	r.closed = true
+	r.closeDone = make(chan struct{})
 	servers := r.servers
 	r.servers = make(map[string]*server)
+	releases := make([]release, 0, len(servers))
+	for _, srv := range servers {
+		// Detach, not stop: a start that is in flight must see the removal and close the client it can
+		// no longer attach instead of installing it after this Close took the table.
+		releases = append(releases, srv.detach())
+	}
+	link := r.linkLocked("", releases)
 	r.mu.Unlock()
-	var (
-		mu   sync.Mutex
-		errs []error
-		wg   sync.WaitGroup
-	)
+
+	// Join the starts that raced shutdown before claiming the chain, so the client each one had to
+	// discard is closed, and its outcome recorded, as part of this Close. The generation after the
+	// detach covers every start that could have begun; nothing new may start on a removed server.
+	var wg sync.WaitGroup
 	for _, srv := range servers {
 		wg.Add(1)
-		go func() {
+		go func(srv *server) {
 			defer wg.Done()
-			if err := srv.stop(); err != nil {
-				mu.Lock()
-				errs = append(errs, err)
-				mu.Unlock()
+			if err := srv.joinStarts(context.Background(), srv.generation()); err != nil {
+				r.recordFailure("", err)
 			}
-		}()
+		}(srv)
 	}
 	wg.Wait()
-	if len(errs) > 0 {
-		return errs[0]
-	}
-	return nil
+	r.claimChain(link)
+	err := errors.Join(r.failuresAll()...)
+
+	r.mu.Lock()
+	r.closeErr = err
+	close(r.closeDone)
+	r.mu.Unlock()
+	return err
 }
 
 func (r *Registry) runtimeWorkspace(workspace string) (string, error) {
@@ -789,15 +1218,168 @@ func (r *Registry) runtimeWorkspace(workspace string) (string, error) {
 	return filepath.Clean(abs), nil
 }
 
-func loadConfigFile(path string) (map[string]Config, error) {
-	configs := make(map[string]Config)
+func configDigest(raw []byte) string {
+	sum := sha256.Sum256(raw)
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+// ReadConfigDocument reads and validates an mcp.json file and returns its validated servers map and
+// "sha256:..." CAS digest. A missing file returns an empty map and empty digest.
+func ReadConfigDocument(path string) (map[string]Config, string, error) {
 	raw, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
-		return configs, nil
+		return map[string]Config{}, "", nil
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	configs, err := parseConfigBytes(raw)
+	if err != nil {
+		return nil, "", err
+	}
+	return configs, configDigest(raw), nil
+}
+
+// SaveConfigCAS validates servers and writes mcp.json atomically under an advisory lock and
+// optimistic CAS digest check (HP-P2 C7 single-writer coordinator).
+func SaveConfigCAS(path string, servers map[string]Config, expectedDigest string) (string, error) {
+	if strings.TrimSpace(path) == "" {
+		return "", errors.New("mcp config path is unavailable")
+	}
+	if len(servers) > MaxServers {
+		return "", errors.New("mcp server configuration limit exceeded")
+	}
+	clean := make(map[string]Config, len(servers))
+	for id, cfg := range servers {
+		id = strings.TrimSpace(id)
+		if cfg.ID == "" {
+			cfg.ID = id
+		}
+		cfg.ID = strings.TrimSpace(cfg.ID)
+		if cfg.ID != id || !serverIDPattern.MatchString(cfg.ID) {
+			return "", fmt.Errorf("invalid mcp server id %q", id)
+		}
+		cfg.Name = strings.TrimSpace(cfg.Name)
+		cfg.Command = strings.TrimSpace(cfg.Command)
+		cfg.URL = strings.TrimSpace(cfg.URL)
+		cfg.Workspace = ""
+		cfg.Scope = ""
+		cfg.BlockedByTrust = false
+		if cfg.ProtocolMode == "" {
+			cfg.ProtocolMode = ModeLegacy
+		}
+		if cfg.ProtocolMode != ModeLegacy && cfg.ProtocolMode != ModeModern {
+			return "", errors.New("unsupported mcp protocol mode")
+		}
+		if err := ValidateConfig(cfg); err != nil {
+			return "", err
+		}
+		if err := validateTools(cfg); err != nil {
+			return "", err
+		}
+		clean[cfg.ID] = cfg
+	}
+	raw, err := json.MarshalIndent(ConfigFile{Servers: clean}, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	raw = append(raw, '\n')
+	if len(raw) > MaxConfigBytes {
+		return "", errors.New("mcp configuration exceeds runtime limit")
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		abs = resolved
+	}
+	unlock, err := lockMCPConfigFile(abs)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
+
+	curDigest := ""
+	if curRaw, rerr := os.ReadFile(abs); rerr == nil {
+		curDigest = configDigest(curRaw)
+	} else if !os.IsNotExist(rerr) {
+		return "", rerr
+	}
+	if curDigest != expectedDigest {
+		return "", ErrConfigConflict
+	}
+	dir := filepath.Dir(abs)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	tmp, err := os.CreateTemp(dir, ".mcp.json.tmp-*")
+	if err != nil {
+		return "", err
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_ = tmp.Close()
+			_ = os.Remove(tmp.Name())
+		}
+	}()
+	if err := tmp.Chmod(0o600); err != nil {
+		return "", err
+	}
+	if _, err := tmp.Write(raw); err != nil {
+		return "", err
+	}
+	if err := tmp.Sync(); err != nil {
+		return "", err
+	}
+	if err := tmp.Close(); err != nil {
+		return "", err
+	}
+	if err := os.Rename(tmp.Name(), abs); err != nil {
+		return "", err
+	}
+	committed = true
+	return configDigest(raw), nil
+}
+
+func lockMCPConfigFile(path string) (func(), error) {
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		return nil, fmt.Errorf("mcp config lock: %w", err)
+	}
+	sum := sha256.Sum256([]byte("mcp:" + path))
+	dir := filepath.Join(cache, "lumencortex", "mcp-locks")
+	id := hex.EncodeToString(sum[:16])
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		l, err := runlock.TryAcquire(dir, id)
+		if err == nil {
+			return func() { _ = l.Release() }, nil
+		}
+		if !errors.Is(err, runlock.ErrHeld) {
+			return nil, fmt.Errorf("mcp config lock: %w", err)
+		}
+		if time.Now().After(deadline) {
+			return nil, fmt.Errorf("mcp config lock: %s is busy", path)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func loadConfigFile(path string) (map[string]Config, error) {
+	raw, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return make(map[string]Config), nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	return parseConfigBytes(raw)
+}
+
+func parseConfigBytes(raw []byte) (map[string]Config, error) {
+	configs := make(map[string]Config)
 	if len(raw) > MaxConfigBytes {
 		return nil, errors.New("mcp configuration exceeds runtime limit")
 	}
@@ -874,11 +1456,63 @@ func saveConfigFile(path string, configs map[string]Config) error {
 	if len(raw) > MaxConfigBytes {
 		return errors.New("mcp configuration exceeds runtime limit")
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, append(raw, '\n'), 0o600); err != nil {
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, ".mcp.json.tmp-*")
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	committed := false
+	defer func() {
+		if !committed {
+			_ = tmp.Close()
+			_ = os.Remove(tmp.Name())
+		}
+	}()
+	if err := tmp.Chmod(0o600); err != nil {
+		return err
+	}
+	if _, err := tmp.Write(append(raw, '\n')); err != nil {
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		return err
+	}
+	committed = true
+	return nil
+}
+
+// mutateConfigFileLocked holds the shared advisory file lock across read-current -> apply-delta ->
+// atomic write so legacy UpsertScope/DeleteScope coordinate cleanly with Daemon SaveConfigFileCAS (Opus F05).
+func mutateConfigFileLocked(path string, mutate func(disk map[string]Config) error) (map[string]Config, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		abs = resolved
+	}
+	unlock, err := lockMCPConfigFile(abs)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	disk, err := loadConfigFile(abs)
+	if err != nil {
+		return nil, err
+	}
+	if err := mutate(disk); err != nil {
+		return nil, err
+	}
+	if err := saveConfigFile(abs, disk); err != nil {
+		return nil, err
+	}
+	return disk, nil
 }
 
 func listingConfigs(configs map[string]Config, scope string, blocked bool) []Config {
@@ -983,6 +1617,12 @@ func catalogFingerprint(cfg Config, scope string) string {
 // a run can start exactly those and no other. A server that is disabled, blocked by trust or missing a
 // requirement is not listed: it could not start anyway. It starts nothing.
 func (r *Registry) MissingCatalogs(workspace string) []string {
+	r.mu.Lock()
+	closed := r.closed
+	r.mu.Unlock()
+	if closed {
+		return nil
+	}
 	states, err := r.States(workspace)
 	if err != nil {
 		return nil

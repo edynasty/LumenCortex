@@ -150,8 +150,11 @@ type Engine struct {
 	dapCancel        context.CancelFunc
 	// jobs is the background job queue of this process (ADR-0019 §3): the workers, the recovery of the
 	// jobs of a dead owner, and the retention sweep. It is closed before the store.
-	jobs  *jobs.Manager
-	lspMu sync.Mutex
+	jobs         *jobs.Manager
+	lspMu        sync.Mutex
+	lspClosing   bool
+	lspRetiring  sync.WaitGroup
+	lspRetireErr error
 	// noteMu makes the user-note limit check and the queueing of the add one step in this Engine.
 	noteMu        sync.Mutex
 	lspManagers   map[string]*lsp.Manager
@@ -310,6 +313,7 @@ func OpenContext(ctx context.Context, opts Options) (*Engine, error) {
 	if err != nil {
 		return nil, err
 	}
+	loc.StateInfo.DBIncarnation = store.DBIncarnation()
 	// The diagnostics log lives beside the database. A log that cannot be opened must not fail the
 	// Engine: it falls back to a discard logger and DiagnosticStats reports the reason.
 	diagLog, diagErr := openDiagnostics(repoDir, workspace)
@@ -499,6 +503,18 @@ func OpenContext(ctx context.Context, opts Options) (*Engine, error) {
 	// pass can fire them.
 	engine.bindScheduledJobs(engine)
 	engine.resumeDeletions(ctx)
+	// Reconcile orphaned durable host command receipts AFTER reconcileRunning & resumeDeletions so
+	// runs interrupted by SIGKILL and resumed privacy deletions settle their receipts durably before
+	// this Engine serves new Host traffic (HP-P2 / P2-ENG-02).
+	if _, err := store.ReconcileOrphanedHostReceipts(ctx); err != nil {
+		_ = engine.Close()
+		return nil, fmt.Errorf("reconcile host command receipts: %w", err)
+	}
+	// Enforce bounded durable host receipt retention & retired-namespace GC on startup (WP-B1).
+	if _, err := store.MaintainHostReceipts(ctx); err != nil {
+		_ = engine.Close()
+		return nil, fmt.Errorf("maintain host command receipts: %w", err)
+	}
 	if err := engine.recoverCognitiveRuns(ctx); err != nil {
 		_ = engine.Close()
 		return nil, fmt.Errorf("recover cognition: %w", err)
@@ -608,6 +624,7 @@ func (e *Engine) close() error {
 		closeErr = errors.Join(closeErr, e.plugins.StopAll(context.Background()))
 	}
 	e.lspMu.Lock()
+	e.lspClosing = true
 	managers := make([]*lsp.Manager, 0, len(e.lspManagers))
 	for _, manager := range e.lspManagers {
 		managers = append(managers, manager)
@@ -617,6 +634,8 @@ func (e *Engine) close() error {
 	for _, manager := range managers {
 		closeErr = errors.Join(closeErr, manager.Close())
 	}
+	e.lspRetiring.Wait()
+	closeErr = errors.Join(closeErr, e.lspRetireErr)
 	if e.mcpRegistry != nil {
 		closeErr = errors.Join(closeErr, e.mcpRegistry.Close())
 	}
@@ -644,6 +663,33 @@ func (e *Engine) Plugins() PluginCatalog { return e.plugins.Catalog() }
 // now. Other open Engines apply it when they next open.
 func (e *Engine) SetPluginEnabled(ctx context.Context, id string, enabled bool) error {
 	return e.plugins.SetEnabled(ctx, id, enabled)
+}
+
+// ReconcilePluginsDesired applies a persisted global desired disabled-plugin map to this Engine
+// without re-writing plugins.json (used by the HP-P2 daemon single-writer coordinator).
+func (e *Engine) ReconcilePluginsDesired(ctx context.Context, disabled map[string]bool) error {
+	if e.plugins == nil {
+		return nil
+	}
+	return e.plugins.ReconcileDesired(ctx, disabled)
+}
+
+// ReloadMCPConfig updates this Engine's in-memory MCP registry for scope ("global" or "project")
+// after the daemon single-writer commits mcp.json under CAS, stopping any removed or changed servers.
+func (e *Engine) ReloadMCPConfig(scope string, configs map[string]mcp.Config) error {
+	if e.mcpRegistry == nil {
+		return nil
+	}
+	return e.mcpRegistry.ReloadScope(scope, configs)
+}
+
+// PrepareReloadMCPConfig orders in-memory publication with the daemon's disk
+// CAS. Its returned release must run outside the daemon coordinator lock.
+func (e *Engine) PrepareReloadMCPConfig(scope string, configs map[string]mcp.Config) (func() error, error) {
+	if e.mcpRegistry == nil {
+		return nil, mcp.ErrScopeUnavailable
+	}
+	return e.mcpRegistry.PrepareReloadScope(scope, configs)
 }
 
 // Health reports the Engine's state. The agent limit is the configured one when the configuration

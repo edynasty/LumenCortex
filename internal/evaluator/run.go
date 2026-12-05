@@ -393,8 +393,8 @@ func (e *Evaluator) AcceptAt(ctx context.Context, spec Spec, actor, expectedFing
 
 // Refusal codes of AcceptanceTarget, stable in the host contract.
 const (
-	AcceptanceRefusedUnapproved   = "spec_unapproved"
-	AcceptanceRefusedInputChanged = "input_changed"
+	AcceptanceRefusedUnapproved    = "spec_unapproved"
+	AcceptanceRefusedInputChanged  = "input_changed"
 	AcceptanceRefusedNoFingerprint = "no_fingerprint"
 )
 

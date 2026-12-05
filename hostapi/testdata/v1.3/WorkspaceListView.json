@@ -1,0 +1,29 @@
+{
+  "workspaces": [
+    {
+      "workspace": {
+        "workspaceId": "string-4",
+        "path": "string-4",
+        "displayName": "string-4",
+        "trusted": true,
+        "stateMode": "string-4"
+      },
+      "state": "string-3",
+      "attachments": 4,
+      "keepOpen": true,
+      "dbIncarnation": "string-3",
+      "faultCode": "INVALID_ARGUMENT",
+      "inventory": {
+        "activeRunSessions": [
+          "string-5"
+        ],
+        "activeJobs": 5,
+        "admittingJobs": 5,
+        "lspServers": 5,
+        "mcpServers": 5,
+        "runningPlugins": 5,
+        "activeDebugSessions": 5
+      }
+    }
+  ]
+}

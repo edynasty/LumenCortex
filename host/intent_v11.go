@@ -24,7 +24,7 @@ func V11ToolPolicyHandlers() map[string]handler {
 // handleToolPolicyGet reads the workspace's effective tool policy. The read never mutates Core state:
 // an imported Desktop file that Core has not recorded yet is reported deny-only (source "legacy"), so
 // reading it cannot widen authority, and the import happens on the next authorized write.
-func handleToolPolicyGet(ctx context.Context, h *Embedded, raw json.RawMessage) (any, error) {
+func handleToolPolicyGet(ctx context.Context, h *callEnv, raw json.RawMessage) (any, error) {
 	var req hostapi.ToolPolicyRequest
 	if err := decode(raw, &req); err != nil {
 		return nil, err
@@ -43,7 +43,7 @@ func handleToolPolicyGet(ctx context.Context, h *Embedded, raw json.RawMessage) 
 // Preparation (reading the current policy and validating the imported Desktop file) runs before the
 // grant guard; only the bounded commit, the revision CAS and the atomic write, is covered by it, so a
 // revoked capability cannot commit a policy change.
-func handleToolPolicyUpdate(ctx context.Context, h *Embedded, raw json.RawMessage) (any, error) {
+func handleToolPolicyUpdate(ctx context.Context, h *callEnv, raw json.RawMessage) (any, error) {
 	var req hostapi.UpdateToolPolicyRequest
 	if err := decode(raw, &req); err != nil {
 		return nil, err
@@ -58,6 +58,7 @@ func handleToolPolicyUpdate(ctx context.Context, h *Embedded, raw json.RawMessag
 	}
 	var view hostapi.ToolPolicyView
 	if err := guard(ctx, func() error {
+		h.markEffectInProgress()
 		policy, err := h.engine.CommitToolPolicy(ctx, commit)
 		if err != nil {
 			return err
@@ -66,6 +67,10 @@ func handleToolPolicyUpdate(ctx context.Context, h *Embedded, raw json.RawMessag
 		return nil
 	}); err != nil {
 		return nil, toolPolicyError(err)
+	}
+	h.markEffectCommitted("", "")
+	if err := h.checkPostEffectHook(hostapi.MethodToolPolicyUpdate); err != nil {
+		return nil, err
 	}
 	return view, nil
 }

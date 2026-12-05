@@ -1,0 +1,1171 @@
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"mime"
+	"net"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/edynasty/LumenCortex/host"
+	"github.com/edynasty/LumenCortex/hostapi"
+)
+
+// ExpectedIPCHost is the strict Host header required on every local Unix socket HTTP/1.1 request
+// to defeat DNS-rebinding and cross-origin local requests (HP-06).
+const ExpectedIPCHost = "lumencortex.local"
+
+// WorkspaceResolver resolves a workspaceId to its live shared *host.WorkspaceFacade.
+type WorkspaceResolver interface {
+	ResolveWorkspace(workspaceID string) (*host.WorkspaceFacade, string /* canonicalPath */, error)
+}
+
+// DaemonMethodHandler handles one daemon-scoped Host API 1.3 method (workspace.*, daemon.*,
+// config.*, credentials.*, mcp.*, plugins.*).
+type DaemonMethodHandler func(ctx context.Context, client *AuthenticatedClient, req hostapi.IPCRequest) (any, *hostapi.CommandReceipt, error)
+
+// HandshakeHook supplies daemon-level handshake fields when a client calls POST /host/handshake
+// without a workspace scope (or with a workspace scope).
+type HandshakeHook func(ctx context.Context, client *AuthenticatedClient, req hostapi.HandshakeRequest) (hostapi.HandshakeResponse, error)
+
+// IPCServerConfig configures the strict HTTP/1.1-over-UDS server.
+type IPCServerConfig struct {
+	ServerInstanceID string
+	ProductVersion   string
+	Clients          *ClientStore
+	Tracker          *ConnTracker
+	Workspaces       WorkspaceResolver
+	Handshake        HandshakeHook
+	// DaemonHandlers maps daemon-scoped methods (workspace.*, daemon.*, config.*, credentials.*,
+	// mcp.*, plugins.*) to their implementations.
+	DaemonHandlers map[string]DaemonMethodHandler
+	// NamespaceForClient returns the active durable CommandNamespace for (clientID, workspaceID)
+	// without rotating it on ordinary workspace calls.
+	NamespaceForClient func(clientID, workspaceID string) string
+	// HandshakeNamespaceForClient returns the active durable CommandNamespace for host.handshake,
+	// rotating away from any namespace carrying a fenced workspace continuity record (P2-FINAL-01).
+	HandshakeNamespaceForClient func(clientID string) string
+	// WorkspaceContinuity binds workspace receipt namespaces to external global continuity (P2-FINAL-01).
+	WorkspaceContinuity host.WorkspaceContinuityCoordinator
+	// ResolveNamespace validates a client-supplied commandNamespace against the daemon's
+	// authoritative namespace registry and returns its status ("active"|"retired") and current active namespace.
+	ResolveNamespace func(ctx context.Context, clientID, namespace string) (status string, activeNamespace string, err error)
+	// RetireNamespace atomically retires a saturated daemon-issued namespace in global_receipts.db
+	// and mints a fresh active namespace so workspace traffic stays bounded (WP-B1).
+	RetireNamespace func(ctx context.Context, clientID, namespace string) (newActiveNamespace string, rotated bool, err error)
+	// ReclaimNamespace lets the namespace authority rotate a daemon-issued namespace of any principal
+	// that a workspace store selected as a store-wide reclaim victim (P2INC-OPUS-F05).
+	ReclaimNamespace func(ctx context.Context, namespace string) (principalID, activeNamespace string, rotated bool, err error)
+	// GlobalReceiptLookup resolves command.receipt calls whose scope.workspaceId is empty against
+	// the daemon's Global Control Receipt Domain (<stateDir>/global_receipts.db).
+	GlobalReceiptLookup func(ctx context.Context, client *AuthenticatedClient, req hostapi.ReceiptRequest) (hostapi.CommandReceipt, error)
+	// GlobalReceiptAcknowledge resolves execution.receipt.acknowledge calls whose scope.workspaceId is
+	// empty against the Global Control Receipt Domain (P2INC-OPUS-F03).
+	GlobalReceiptAcknowledge func(ctx context.Context, client *AuthenticatedClient, cmd *hostapi.IPCCommandMeta, req hostapi.AcknowledgeReceiptRequest) (hostapi.AcknowledgeReceiptResult, error)
+	// UnaryWriteTimeout overrides DefaultUnaryWriteTimeout when positive.
+	UnaryWriteTimeout time.Duration
+	// StreamWriteTimeout overrides DefaultStreamWriteTimeout when positive.
+	StreamWriteTimeout time.Duration
+	// PeerVerifier overrides OS peer-credential verification (tests only).
+	PeerVerifier func(net.Conn) (PeerCredentials, error)
+}
+
+// IPCServer serves the Host API 1.3 over a local Unix domain socket using strict HTTP/1.1 + JSON
+// and NDJSON streams.
+type IPCServer struct {
+	cfg            IPCServerConfig
+	unaryTimeout   time.Duration
+	streamTimeout  time.Duration
+	httpServer     *http.Server
+	mu             sync.RWMutex
+	daemonHandlers map[string]DaemonMethodHandler
+	draining       atomic.Bool
+}
+
+// NewIPCServer constructs an IPCServer ready to serve a Unix domain socket listener.
+func NewIPCServer(cfg IPCServerConfig) *IPCServer {
+	if cfg.Tracker == nil {
+		cfg.Tracker = NewConnTracker()
+	}
+	unaryTimeout := cfg.UnaryWriteTimeout
+	if unaryTimeout <= 0 {
+		unaryTimeout = DefaultUnaryWriteTimeout
+	}
+	streamTimeout := cfg.StreamWriteTimeout
+	if streamTimeout <= 0 {
+		streamTimeout = DefaultStreamWriteTimeout
+	}
+	handlers := make(map[string]DaemonMethodHandler, len(cfg.DaemonHandlers))
+	for k, v := range cfg.DaemonHandlers {
+		handlers[k] = v
+	}
+	s := &IPCServer{
+		cfg:            cfg,
+		unaryTimeout:   unaryTimeout,
+		streamTimeout:  streamTimeout,
+		daemonHandlers: handlers,
+	}
+	s.httpServer = &http.Server{
+		Handler:           s,
+		ReadHeaderTimeout: DefaultHeaderReadTimeout,
+		IdleTimeout:       DefaultIdleTimeout,
+		MaxHeaderBytes:    16 << 10,
+		ConnContext: func(ctx context.Context, c net.Conn) context.Context {
+			tc := &TrackedConn{conn: c}
+			if pc, ok := c.(*peerAuthedConn); ok {
+				tc.conn = pc.Conn
+				tc.creds = pc.creds
+			}
+			return context.WithValue(ctx, trackedConnKey{}, tc)
+		},
+	}
+	return s
+}
+
+// SetDaemonHandler registers or replaces one daemon-scoped method handler.
+func (s *IPCServer) SetDaemonHandler(method string, h DaemonMethodHandler) {
+	s.mu.Lock()
+	s.daemonHandlers[method] = h
+	s.mu.Unlock()
+}
+
+// SetDraining toggles server-wide draining refusal for new admissions.
+func (s *IPCServer) SetDraining(v bool) { s.draining.Store(v) }
+
+// Serve accepts Unix domain socket connections from ln, enforcing OS peer-credential checks before
+// HTTP parsing.
+func (s *IPCServer) Serve(ln net.Listener) error {
+	wrapped := &peerCredListener{Listener: ln, verify: s.cfg.PeerVerifier}
+	return s.httpServer.Serve(wrapped)
+}
+
+// Shutdown gracefully drains the HTTP server and severs remaining tracked connections on timeout.
+func (s *IPCServer) Shutdown(ctx context.Context) error {
+	s.draining.Store(true)
+	err := s.httpServer.Shutdown(ctx)
+	s.cfg.Tracker.SeverAll()
+	return err
+}
+
+// Close immediately closes the HTTP server and severs every tracked connection.
+func (s *IPCServer) Close() error {
+	s.draining.Store(true)
+	s.cfg.Tracker.SeverAll()
+	return s.httpServer.Close()
+}
+
+// ServeHTTP enforces strict HTTP/1.1, Host, forbidden browser/proxy headers, Content-Type,
+// MaxRequestBytes, bearer authentication, A3 IPC allowlist, and P2-ENG-03 outbound grant guards.
+func (s *IPCServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+
+	if r.Method != http.MethodPost {
+		writeHostError(w, hostapi.NewError(hostapi.CodeInvalidArgument, "IPC endpoints require POST"))
+		return
+	}
+	if !strings.EqualFold(strings.TrimSpace(r.Host), ExpectedIPCHost) {
+		writeHostError(w, hostapi.NewError(hostapi.CodePermissionDenied, "invalid IPC Host header"))
+		return
+	}
+	for _, forbidden := range []string{"Origin", "Referer", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "Forwarded"} {
+		if r.Header.Get(forbidden) != "" {
+			writeHostError(w, hostapi.NewError(hostapi.CodePermissionDenied, "browser or proxy headers are rejected on local IPC"))
+			return
+		}
+	}
+	ct := r.Header.Get("Content-Type")
+	mediaType, _, err := mime.ParseMediaType(ct)
+	if err != nil || !strings.EqualFold(mediaType, "application/json") {
+		writeHostError(w, hostapi.NewError(hostapi.CodeInvalidArgument, "Content-Type must be application/json"))
+		return
+	}
+
+	token, ok := parseBearerToken(r.Header.Get("Authorization"))
+	if !ok {
+		writeHostError(w, hostapi.NewError(hostapi.CodeNotAuthenticated, "missing or invalid Authorization bearer token"))
+		return
+	}
+	if s.cfg.Clients == nil {
+		writeHostError(w, hostapi.NewError(hostapi.CodeInternal, "daemon client store is not configured"))
+		return
+	}
+	client, err := s.cfg.Clients.Authenticate(token)
+	if err != nil {
+		writeHostError(w, hostapi.NewError(hostapi.CodeNotAuthenticated, "client authentication failed"))
+		return
+	}
+
+	rawBody, err := readBoundedBody(w, r)
+	if err != nil {
+		writeHostError(w, err)
+		return
+	}
+
+	switch {
+	case r.URL.Path == "/host/handshake":
+		s.handleRPC(w, r, client, hostapi.MethodHandshake, rawBody)
+	case strings.HasPrefix(r.URL.Path, "/host/v1/rpc/"):
+		method := strings.TrimPrefix(r.URL.Path, "/host/v1/rpc/")
+		s.handleRPC(w, r, client, method, rawBody)
+	case strings.HasPrefix(r.URL.Path, "/host/v1/stream/"):
+		method := strings.TrimPrefix(r.URL.Path, "/host/v1/stream/")
+		s.handleStream(w, r, client, method, rawBody)
+	default:
+		writeHostError(w, hostapi.NewError(hostapi.CodeNotFound, "unknown IPC route"))
+	}
+}
+
+func (s *IPCServer) handleRPC(w http.ResponseWriter, r *http.Request, client *AuthenticatedClient, method string, rawBody []byte) {
+	if s.draining.Load() && method != hostapi.MethodDaemonHealth && method != hostapi.MethodWorkspaceList {
+		writeHostError(w, hostapi.NewError(hostapi.CodeServerDraining, "daemon is shutting down"))
+		return
+	}
+	m, ok := hostapi.LookupMethod(method)
+	if !ok {
+		writeHostError(w, hostapi.NewError(hostapi.CodeNotSupported, fmt.Sprintf("method %q is not in Host API %s", method, hostapi.APIVersion)))
+		return
+	}
+	if !hostapi.IPCMethodAllowed(m.Name) {
+		writeHostError(w, hostapi.NewError(hostapi.CodeNotSupported, fmt.Sprintf("method %q is embedded-only and not exposed over daemon IPC", m.Name)))
+		return
+	}
+	if m.Kind != hostapi.KindQuery && m.Kind != hostapi.KindCommand {
+		writeHostError(w, hostapi.NewError(hostapi.CodeInvalidArgument, fmt.Sprintf("method %q is a %s method; use /host/v1/stream/%s", m.Name, m.Kind, m.Name)))
+		return
+	}
+
+	var envReq hostapi.IPCRequest
+	if err := host.DecodeStrict(rawBody, &envReq); err != nil {
+		writeHostError(w, err)
+		return
+	}
+	if len(envReq.Params) == 0 {
+		envReq.Params = json.RawMessage(`{}`)
+	}
+
+	tc, _ := r.Context().Value(trackedConnKey{}).(*TrackedConn)
+	var offer *string
+	if m.Name == hostapi.MethodHandshake {
+		var hs hostapi.HandshakeRequest
+		if err := host.DecodeStrict(envReq.Params, &hs); err != nil {
+			writeHostError(w, err)
+			return
+		}
+		offer = &hs.HostAPI
+	}
+	r, minor, err := admitIPCMethod(r, tc, m, offer)
+	if err != nil {
+		writeHostError(w, err)
+		return
+	}
+
+	// Enforce P2-ENG-01 / P2-ENG-02 business command identity on IPC mutations and Opus O05
+	// IPCCommandMeta.RequiredCapabilities on all RPCs carrying requiredCapabilities.
+	spec, hasSpec := hostapi.LookupIPCMethod(m.Name)
+	requireCmdID := hasSpec && spec.RequiresCommandID
+	if requireCmdID || (envReq.Command != nil && len(envReq.Command.RequiredCapabilities) > 0) {
+		if err := validateIPCCommandMeta(m.Name, envReq, client, minor, requireCmdID); err != nil {
+			writeHostError(w, err)
+			return
+		}
+	}
+
+	// Route 1: Daemon-level handshake (when no workspace scope or when custom hook handles it).
+	if m.Name == hostapi.MethodHandshake && s.cfg.Handshake != nil {
+		s.serveDaemonHandler(w, r, tc, client, m, envReq, func(ctx context.Context, cli *AuthenticatedClient, req hostapi.IPCRequest) (any, *hostapi.CommandReceipt, error) {
+			var hsReq hostapi.HandshakeRequest
+			if err := host.DecodeStrict(req.Params, &hsReq); err != nil {
+				return nil, nil, err
+			}
+			resp, err := s.cfg.Handshake(ctx, cli, hsReq)
+			return resp, nil, err
+		})
+		return
+	}
+
+	// Route 2: Daemon-scoped handlers (workspace.*, daemon.*, config.*, credentials.*, mcp.*, plugins.*).
+	s.mu.RLock()
+	dh, hasDaemonHandler := s.daemonHandlers[m.Name]
+	s.mu.RUnlock()
+	if hasDaemonHandler {
+		s.serveDaemonHandler(w, r, tc, client, m, envReq, dh)
+		return
+	}
+
+	// Route 3: Workspace-scoped Host API methods dispatched through shared *host.WorkspaceFacade.
+	wsID, err := extractWorkspaceID(envReq.Params)
+	if err != nil {
+		writeHostError(w, err)
+		return
+	}
+	if wsID == "" {
+		if m.Name == hostapi.MethodHandshake {
+			// Fallback handshake when no custom hook and no workspaceId was provided.
+			s.serveDaemonHandler(w, r, tc, client, m, envReq, s.defaultHandshake)
+			return
+		}
+		if m.Name == hostapi.MethodCommandReceipt && s.cfg.GlobalReceiptLookup != nil {
+			s.serveDaemonHandler(w, r, tc, client, m, envReq, func(ctx context.Context, cli *AuthenticatedClient, req hostapi.IPCRequest) (any, *hostapi.CommandReceipt, error) {
+				var rr hostapi.ReceiptRequest
+				if err := host.DecodeStrict(req.Params, &rr); err != nil {
+					return nil, nil, err
+				}
+				rec, err := s.cfg.GlobalReceiptLookup(ctx, cli, rr)
+				return rec, nil, err
+			})
+			return
+		}
+		if m.Name == hostapi.MethodAcknowledgeReceipt && s.cfg.GlobalReceiptAcknowledge != nil {
+			s.serveDaemonHandler(w, r, tc, client, m, envReq, func(ctx context.Context, cli *AuthenticatedClient, req hostapi.IPCRequest) (any, *hostapi.CommandReceipt, error) {
+				var ar hostapi.AcknowledgeReceiptRequest
+				if err := host.DecodeStrict(req.Params, &ar); err != nil {
+					return nil, nil, err
+				}
+				res, err := s.cfg.GlobalReceiptAcknowledge(ctx, cli, req.Command, ar)
+				return res, nil, err
+			})
+			return
+		}
+		writeHostError(w, hostapi.NewError(hostapi.CodeInvalidArgument, "scope.workspaceId is required"))
+		return
+	}
+	if s.cfg.Workspaces == nil {
+		writeHostError(w, hostapi.NewError(hostapi.CodeNotFound, "workspace resolver is not configured"))
+		return
+	}
+	facade, canonicalPath, err := s.cfg.Workspaces.ResolveWorkspace(wsID)
+	if err != nil {
+		writeHostError(w, err)
+		return
+	}
+	if !client.WorkspaceAllowed(canonicalPath, wsID) {
+		writeHostError(w, hostapi.NewError(hostapi.CodePermissionDenied, "client is not authorized for this workspace"))
+		return
+	}
+
+	var (
+		capturedGen   uint64
+		unbindConn    func()
+		bindFailed    bool
+		headerWritten bool
+	)
+	defer func() {
+		if unbindConn != nil {
+			unbindConn()
+		}
+	}()
+
+	var ns string
+	if s.cfg.NamespaceForClient != nil {
+		ns = s.cfg.NamespaceForClient(client.ClientID, wsID)
+	}
+	cc := &host.CallContext{
+		ClientID:            client.ClientID,
+		Principal:           client.Principal,
+		IntentAuthority:     client.IntentAuthority,
+		Gate:                client.Gate,
+		AllowEmbeddedLegacy: false,
+		TransportKind:       hostapi.TransportDaemon,
+		HostAPIMinor:        minor,
+		WireProtocol:        hostapi.WireProtocolVersion,
+		ServerInstanceID:    s.cfg.ServerInstanceID,
+		StrictGrantErrors:   true,
+		CommandMeta:         envReq.Command,
+		HandshakeNamespace:  ns,
+		WorkspaceContinuity: s.cfg.WorkspaceContinuity,
+		ResolveDaemonNamespace: func(ctx context.Context, namespace string) (string, string, error) {
+			if s.cfg.ResolveNamespace == nil {
+				return "", "", nil
+			}
+			return s.cfg.ResolveNamespace(ctx, client.ClientID, namespace)
+		},
+		RetireDaemonNamespace: func(ctx context.Context, namespace string) (string, bool, error) {
+			if s.cfg.RetireNamespace == nil {
+				return "", false, nil
+			}
+			return s.cfg.RetireNamespace(ctx, client.ClientID, namespace)
+		},
+		ReclaimDaemonNamespace: func(ctx context.Context, namespace string) (string, string, bool, error) {
+			if s.cfg.ReclaimNamespace == nil {
+				return "", "", false, errors.New("daemon namespace reclaim is not configured")
+			}
+			return s.cfg.ReclaimNamespace(ctx, namespace)
+		},
+		ObservedGeneration: func(gen uint64) {
+			capturedGen = gen
+			release, ok := s.cfg.Tracker.Bind(tc, client.ClientID, gen, nil)
+			if !ok {
+				bindFailed = true
+				return
+			}
+			unbindConn = release
+		},
+	}
+
+	err = facade.CallWithReceiptWriter(r.Context(), cc, m.Name, envReq.Params, func(out json.RawMessage, receipt *hostapi.CommandReceipt) error {
+		if bindFailed {
+			return hostapi.NewError(hostapi.CodePermissionDenied, "authorization changed")
+		}
+		if capturedGen == 0 {
+			return hostapi.NewError(hostapi.CodeInternal, "missing captured grant generation")
+		}
+		if offer != nil {
+			if err := bindIPCMinor(tc, minor); err != nil {
+				return err
+			}
+		}
+		return s.writeIPCResponse(w, tc, minor, out, receipt, &headerWritten)
+	})
+	if err != nil && !headerWritten {
+		writeHostError(w, host.ProjectError(minor, err))
+	}
+}
+
+func (s *IPCServer) serveDaemonHandler(
+	w http.ResponseWriter,
+	r *http.Request,
+	tc *TrackedConn,
+	client *AuthenticatedClient,
+	m hostapi.Method,
+	envReq hostapi.IPCRequest,
+	dh DaemonMethodHandler,
+) {
+	minor := effectiveIPCMinor(r.Context())
+	if !client.Gate.Permitted(m.Capability) {
+		writeHostError(w, hostapi.NewError(hostapi.CodePermissionDenied, fmt.Sprintf("capability %s is not granted", m.Capability)))
+		return
+	}
+	var reqCaps []string
+	if envReq.Command != nil && len(envReq.Command.RequiredCapabilities) > 0 {
+		var rerr error
+		reqCaps, rerr = canonicalRequiredCapabilities(envReq.Command.RequiredCapabilities)
+		if rerr != nil {
+			writeHostError(w, rerr)
+			return
+		}
+		if verr := verifyDaemonRequiredCapabilities(client, minor, reqCaps); verr != nil {
+			writeHostError(w, verr)
+			return
+		}
+	}
+	gen, err := client.Gate.Capture(m.Capability)
+	if err != nil {
+		writeHostError(w, err)
+		return
+	}
+	unbind, ok := s.cfg.Tracker.Bind(tc, client.ClientID, gen, nil)
+	if !ok {
+		writeHostError(w, hostapi.NewError(hostapi.CodePermissionDenied, "authorization changed"))
+		return
+	}
+	defer unbind()
+
+	resp, receipt, err := dh(r.Context(), client, envReq)
+	if err != nil {
+		// P2-FINAL-03 / Opus O05: verify grant generation and requiredCapabilities before returning
+		// error/reconciliation details so a client revoked or downgraded concurrently receives
+		// PERMISSION_DENIED with zero disclosure.
+		unlockErr, herr := client.Gate.HoldGeneration(context.WithoutCancel(r.Context()), m.Capability, gen, reqCaps...)
+		if herr != nil {
+			writeHostError(w, herr)
+			return
+		}
+		defer unlockErr()
+		writeHostError(w, host.ProjectError(minor, err))
+		return
+	}
+	out, err := json.Marshal(resp)
+	if err != nil {
+		writeHostError(w, hostapi.NewError(hostapi.CodeInternal, "failed to encode response"))
+		return
+	}
+	out, err = host.ProjectResponse(minor, m.Name, out)
+	if err != nil {
+		writeHostError(w, hostapi.NewError(hostapi.CodeInternal, "failed to project response"))
+		return
+	}
+	if len(out) > hostapi.MaxPageBytes {
+		writeHostError(w, hostapi.NewError(hostapi.CodePayloadTooLarge, "encoded response exceeds Host API limit"))
+		return
+	}
+	unlock, err := client.Gate.HoldGeneration(r.Context(), m.Capability, gen, reqCaps...)
+	if err != nil {
+		writeHostError(w, err)
+		return
+	}
+	defer unlock()
+	if m.Name == hostapi.MethodHandshake {
+		var hs hostapi.HandshakeResponse
+		if json.Unmarshal(out, &hs) != nil || hs.HostAPI != ipcVersion(minor) {
+			writeHostError(w, hostapi.NewError(hostapi.CodeInternal, "handshake returned a different Host API version"))
+			return
+		}
+		if err := bindIPCMinor(tc, minor); err != nil {
+			writeHostError(w, err)
+			return
+		}
+	}
+
+	var headerWritten bool
+	if err := s.writeIPCResponse(w, tc, minor, out, receipt, &headerWritten); err != nil && !headerWritten {
+		writeHostError(w, err)
+	}
+}
+
+func (s *IPCServer) writeIPCResponse(w http.ResponseWriter, tc *TrackedConn, minor int, result json.RawMessage, receipt *hostapi.CommandReceipt, headerWritten *bool) error {
+	var receiptJSON json.RawMessage
+	if receipt != nil {
+		raw, err := json.Marshal(receipt)
+		if err == nil {
+			receiptJSON, err = host.ProjectResponse(minor, hostapi.MethodCommandReceipt, raw)
+		}
+		if err != nil {
+			return hostapi.NewError(hostapi.CodeInternal, "failed to project receipt")
+		}
+	}
+	payload, err := json.Marshal(struct {
+		Result  json.RawMessage `json:"result"`
+		Receipt json.RawMessage `json:"receipt,omitempty"`
+	}{Result: result, Receipt: receiptJSON})
+	if err != nil {
+		return hostapi.NewError(hostapi.CodeInternal, "failed to encode IPC response")
+	}
+	if tc != nil && tc.conn != nil {
+		_ = tc.conn.SetWriteDeadline(time.Now().Add(s.unaryTimeout))
+		defer func() { _ = tc.conn.SetWriteDeadline(time.Time{}) }()
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if headerWritten != nil {
+		*headerWritten = true
+	}
+	w.WriteHeader(http.StatusOK)
+	if _, err := w.Write(payload); err != nil {
+		return err
+	}
+	if fl, ok := w.(http.Flusher); ok {
+		fl.Flush()
+	}
+	return nil
+}
+
+func (s *IPCServer) handleStream(w http.ResponseWriter, r *http.Request, client *AuthenticatedClient, method string, rawBody []byte) {
+	if s.draining.Load() {
+		writeHostError(w, hostapi.NewError(hostapi.CodeServerDraining, "daemon is shutting down"))
+		return
+	}
+	m, ok := hostapi.LookupMethod(method)
+	if !ok {
+		writeHostError(w, hostapi.NewError(hostapi.CodeNotSupported, fmt.Sprintf("method %q is not in Host API %s", method, hostapi.APIVersion)))
+		return
+	}
+	if !hostapi.IPCMethodAllowed(m.Name) {
+		writeHostError(w, hostapi.NewError(hostapi.CodeNotSupported, fmt.Sprintf("method %q is embedded-only and not exposed over daemon IPC", m.Name)))
+		return
+	}
+	if m.Kind != hostapi.KindStream {
+		writeHostError(w, hostapi.NewError(hostapi.CodeInvalidArgument, fmt.Sprintf("method %q is a %s method; use /host/v1/rpc/%s", m.Name, m.Kind, m.Name)))
+		return
+	}
+
+	var envReq hostapi.IPCRequest
+	if err := host.DecodeStrict(rawBody, &envReq); err != nil {
+		writeHostError(w, err)
+		return
+	}
+	tc, _ := r.Context().Value(trackedConnKey{}).(*TrackedConn)
+	r, minor, err := admitIPCMethod(r, tc, m, nil)
+	if err != nil {
+		writeHostError(w, err)
+		return
+	}
+	wsID, err := extractWorkspaceID(envReq.Params)
+	if err != nil {
+		writeHostError(w, err)
+		return
+	}
+	if wsID == "" {
+		writeHostError(w, hostapi.NewError(hostapi.CodeInvalidArgument, "scope.workspaceId is required"))
+		return
+	}
+	if s.cfg.Workspaces == nil {
+		writeHostError(w, hostapi.NewError(hostapi.CodeNotFound, "workspace resolver is not configured"))
+		return
+	}
+	facade, canonicalPath, err := s.cfg.Workspaces.ResolveWorkspace(wsID)
+	if err != nil {
+		writeHostError(w, err)
+		return
+	}
+	if !client.WorkspaceAllowed(canonicalPath, wsID) {
+		writeHostError(w, hostapi.NewError(hostapi.CodePermissionDenied, "client is not authorized for this workspace"))
+		return
+	}
+
+	releaseSlot, ok := s.cfg.Tracker.AcquireStream()
+	if !ok {
+		writeHostError(w, hostapi.NewError(hostapi.CodeCapacityExceeded, "maximum concurrent daemon streams reached"))
+		return
+	}
+	defer releaseSlot()
+
+	streamCtx, streamCancel := context.WithCancel(r.Context())
+	defer streamCancel()
+
+	var (
+		capturedGen uint64
+		unbindConn  func()
+		bindFailed  bool
+	)
+	defer func() {
+		if unbindConn != nil {
+			unbindConn()
+		}
+	}()
+
+	cc := &host.CallContext{
+		ClientID:            client.ClientID,
+		Principal:           client.Principal,
+		IntentAuthority:     client.IntentAuthority,
+		Gate:                client.Gate,
+		AllowEmbeddedLegacy: false,
+		TransportKind:       hostapi.TransportDaemon,
+		HostAPIMinor:        minor,
+		WireProtocol:        hostapi.WireProtocolVersion,
+		ServerInstanceID:    s.cfg.ServerInstanceID,
+		StrictGrantErrors:   true,
+		ObservedGeneration: func(gen uint64) {
+			capturedGen = gen
+			release, ok := s.cfg.Tracker.Bind(tc, client.ClientID, gen, streamCancel)
+			if !ok {
+				bindFailed = true
+				streamCancel()
+				return
+			}
+			unbindConn = release
+		},
+	}
+
+	stream, err := facade.OpenStream(streamCtx, cc, m.Name, envReq.Params)
+	if err != nil {
+		writeHostError(w, err)
+		return
+	}
+	defer stream.Close()
+	if bindFailed || capturedGen == 0 {
+		writeHostError(w, hostapi.NewError(hostapi.CodePermissionDenied, "authorization changed"))
+		return
+	}
+
+	// Stream header written inside generation guard.
+	unlockHead, err := client.Gate.HoldGeneration(streamCtx, m.Capability, capturedGen)
+	if err != nil {
+		writeHostError(w, err)
+		return
+	}
+	if tc != nil && tc.conn != nil {
+		_ = tc.conn.SetWriteDeadline(time.Now().Add(s.streamTimeout))
+	}
+	w.Header().Set("Content-Type", "application/x-ndjson")
+	w.WriteHeader(http.StatusOK)
+	flusher, _ := w.(http.Flusher)
+	if flusher != nil {
+		flusher.Flush()
+	}
+	unlockHead()
+
+	// Bounded per-stream queue decouples Core event bus delivery from slow IPC readers (HP-05).
+	type queueItem struct {
+		data []byte
+		err  error
+	}
+	q := newBoundedStreamQueue(s.cfg.Tracker, MaxStreamQueueItems, MaxStreamQueueBytes)
+	defer q.Close()
+
+	pumpDone := make(chan struct{})
+	go func() {
+		defer close(pumpDone)
+		for {
+			item, err := stream.Recv(streamCtx)
+			if err != nil {
+				q.PushError(err)
+				return
+			}
+			if !q.Push(item) {
+				// Slow client overflowed bounded per-stream or global stream budget: emit gap and close.
+				gapFrame, _ := json.Marshal(hostapi.ScopedStreamItem{
+					Kind: hostapi.StreamGap,
+					Gap:  &hostapi.StreamGapInfo{Lost: 1},
+				})
+				q.PushOverflow(gapFrame)
+				streamCancel()
+				return
+			}
+		}
+	}()
+
+	for {
+		data, recvErr, overflow, ok := q.Pop(streamCtx)
+		if !ok {
+			break
+		}
+		if recvErr != nil {
+			he, isHost := hostapi.AsError(host.ProjectError(minor, recvErr))
+			if !isHost {
+				he = hostapi.NewError(hostapi.CodeUnavailable, "stream ended; re-read state and history")
+			}
+			// Attempt to send one final error NDJSON frame if still authorized/open, then exit.
+			frame, _ := json.Marshal(struct {
+				Error *hostapi.Error `json:"error"`
+			}{Error: he})
+			if tc != nil && tc.conn != nil {
+				_ = tc.conn.SetWriteDeadline(time.Now().Add(s.streamTimeout))
+			}
+			_, _ = w.Write(append(frame, '\n'))
+			if flusher != nil {
+				flusher.Flush()
+			}
+			break
+		}
+		unlock, err := client.Gate.HoldGeneration(streamCtx, m.Capability, capturedGen)
+		if err != nil {
+			break
+		}
+		if tc != nil && tc.conn != nil {
+			_ = tc.conn.SetWriteDeadline(time.Now().Add(s.streamTimeout))
+		}
+		_, writeErr := w.Write(append(data, '\n'))
+		if writeErr == nil && flusher != nil {
+			flusher.Flush()
+		}
+		unlock()
+		if writeErr != nil || overflow {
+			break
+		}
+	}
+	streamCancel()
+	_ = stream.Close()
+	<-pumpDone
+}
+
+// defaultHandshake serves host.handshake when no workspace-specific or custom hook is wired.
+func (s *IPCServer) defaultHandshake(_ context.Context, client *AuthenticatedClient, req hostapi.IPCRequest) (any, *hostapi.CommandReceipt, error) {
+	var hs hostapi.HandshakeRequest
+	if err := host.DecodeStrict(req.Params, &hs); err != nil {
+		return nil, nil, err
+	}
+	minor, err := handshakeIPCMinor(hs.HostAPI)
+	if err != nil {
+		return nil, nil, err
+	}
+	caps := daemonHandshakeCapabilities(client.Gate, minor)
+	byName := make(map[string]hostapi.CapabilityStatus, len(caps))
+	for _, c := range caps {
+		byName[c.Name] = c
+	}
+	var unsupported, denied []string
+	for _, name := range hs.RequiredCapabilities {
+		c, ok := byName[name]
+		switch {
+		case !ok || !c.Supported || !c.Available:
+			unsupported = append(unsupported, name)
+		case !c.Permitted:
+			denied = append(denied, name)
+		}
+	}
+	if len(unsupported) > 0 {
+		return nil, nil, hostapi.NewError(hostapi.CodeNotSupported, "required capabilities are not supported").
+			WithDetails(map[string][]string{"capabilities": unsupported})
+	}
+	if len(denied) > 0 {
+		return nil, nil, hostapi.NewError(hostapi.CodePermissionDenied, "required capabilities are not granted").
+			WithDetails(map[string][]string{"capabilities": denied})
+	}
+	ns := "ns_" + s.cfg.ServerInstanceID
+	if s.cfg.HandshakeNamespaceForClient != nil {
+		if custom := s.cfg.HandshakeNamespaceForClient(client.ClientID); custom != "" {
+			ns = custom
+		}
+	} else if s.cfg.NamespaceForClient != nil {
+		if custom := s.cfg.NamespaceForClient(client.ClientID, ""); custom != "" {
+			ns = custom
+		}
+	}
+	return hostapi.HandshakeResponse{
+		HostAPI:          ipcVersion(minor),
+		WireProtocol:     hostapi.WireProtocolVersion,
+		ProductVersion:   s.cfg.ProductVersion,
+		Transport:        hostapi.TransportDaemon,
+		ServerInstanceID: s.cfg.ServerInstanceID,
+		CommandNamespace: ns,
+		Capabilities:     caps,
+	}, nil, nil
+}
+
+func daemonHandshakeCapabilities(gate *host.GrantGate, minor int) []hostapi.CapabilityStatus {
+	var out []hostapi.CapabilityStatus
+	for _, name := range hostapi.SupportedCapabilities() {
+		if (minor < 3 && hostapi.IsV13AddedCapability(name)) || (minor < 2 && name == hostapi.CapStartRefusals) {
+			continue
+		}
+		if minor < 3 {
+			switch name {
+			case hostapi.CapReceiptsDurable:
+				out = append(out, hostapi.CapabilityStatus{Name: name, Reason: "HP-P2: durable admission receipts"})
+				continue
+			case hostapi.CapDaemonDetach:
+				out = append(out, hostapi.CapabilityStatus{Name: name, Reason: "HP-P2: local daemon host"})
+				continue
+			case hostapi.CapConfiguration:
+				out = append(out, hostapi.CapabilityStatus{Name: name, Reason: "not in Host API v1"})
+				continue
+			}
+		}
+		if hostapi.IsEmbeddedOnlyCapability(name) {
+			out = append(out, hostapi.CapabilityStatus{Name: name, Reason: "embedded-only legacy capability"})
+			continue
+		}
+		out = append(out, hostapi.CapabilityStatus{
+			Name:      name,
+			Supported: true,
+			Available: true,
+			Permitted: gate.Permitted(name) && (name != hostapi.CapSessionDeleteConfirm || gate.Permitted(hostapi.CapSessionsDelete)),
+		})
+	}
+	unsup := hostapi.UnsupportedCapabilities()
+	unsupNames := make([]string, 0, len(unsup))
+	for name := range unsup {
+		if minor < 3 && hostapi.IsV13AddedCapability(name) {
+			continue
+		}
+		unsupNames = append(unsupNames, name)
+	}
+	slices.Sort(unsupNames)
+	for _, name := range unsupNames {
+		out = append(out, hostapi.CapabilityStatus{Name: name, Reason: unsup[name]})
+	}
+	return out
+}
+
+func canonicalRequiredCapabilities(raw []string) ([]string, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	out := make([]string, 0, len(raw))
+	for _, c := range raw {
+		trimmed := strings.TrimSpace(c)
+		if trimmed == "" || len(trimmed) > 128 || trimmed != c {
+			return nil, hostapi.NewError(hostapi.CodeInvalidArgument, "command.requiredCapabilities entries must be non-empty 1-128 byte capability names")
+		}
+		out = append(out, trimmed)
+	}
+	slices.Sort(out)
+	return slices.Compact(out), nil
+}
+
+func verifyDaemonRequiredCapabilities(client *AuthenticatedClient, minor int, reqCaps []string) error {
+	if len(reqCaps) == 0 {
+		return nil
+	}
+	caps := daemonHandshakeCapabilities(client.Gate, minor)
+	byName := make(map[string]hostapi.CapabilityStatus, len(caps))
+	for _, c := range caps {
+		byName[c.Name] = c
+	}
+	var unsupported, denied []string
+	for _, name := range reqCaps {
+		c, ok := byName[name]
+		switch {
+		case !ok || !c.Supported || !c.Available:
+			unsupported = append(unsupported, name)
+		case !c.Permitted:
+			denied = append(denied, name)
+		}
+	}
+	if len(unsupported) > 0 {
+		return hostapi.NewError(hostapi.CodeNotSupported, "required capabilities are not supported").
+			WithDetails(map[string][]string{"capabilities": unsupported})
+	}
+	if len(denied) > 0 {
+		return hostapi.NewError(hostapi.CodePermissionDenied, "required capabilities are not granted").
+			WithDetails(map[string][]string{"capabilities": denied})
+	}
+	return nil
+}
+
+func validateIPCCommandMeta(method string, req hostapi.IPCRequest, client *AuthenticatedClient, minor int, requireCommandID bool) error {
+	meta := req.Command
+	// Allow startIntent / legacy command DTOs that carry commandId directly in params if Command
+	// matches or fills it, but reject mismatches and require non-empty commandId on all IPC mutations.
+	var embedded struct {
+		CommandNamespace     string   `json:"commandNamespace"`
+		CommandID            string   `json:"commandId"`
+		RequiredCapabilities []string `json:"requiredCapabilities"`
+	}
+	_ = json.Unmarshal(req.Params, &embedded)
+
+	if meta != nil && len(meta.RequiredCapabilities) > 0 {
+		metaCaps, err := canonicalRequiredCapabilities(meta.RequiredCapabilities)
+		if err != nil {
+			return err
+		}
+		if len(embedded.RequiredCapabilities) > 0 {
+			embCaps, err := canonicalRequiredCapabilities(embedded.RequiredCapabilities)
+			if err != nil {
+				return err
+			}
+			if !slices.Equal(metaCaps, embCaps) {
+				return hostapi.NewError(hostapi.CodeInvalidArgument, "command.requiredCapabilities conflicts with params.requiredCapabilities")
+			}
+		}
+		if err := verifyDaemonRequiredCapabilities(client, minor, metaCaps); err != nil {
+			return err
+		}
+	}
+
+	if !requireCommandID {
+		return nil
+	}
+	if meta == nil {
+		if embedded.CommandID != "" && embedded.CommandNamespace != "" {
+			return nil
+		}
+		return hostapi.NewError(hostapi.CodeInvalidArgument, fmt.Sprintf("command metadata (commandNamespace and commandId) is required for IPC mutation %q", method))
+	}
+	if strings.TrimSpace(meta.CommandID) == "" || len(meta.CommandID) > 128 {
+		return hostapi.NewError(hostapi.CodeInvalidArgument, "command.commandId must be 1-128 bytes")
+	}
+	if strings.TrimSpace(meta.CommandNamespace) == "" || len(meta.CommandNamespace) > 128 {
+		return hostapi.NewError(hostapi.CodeInvalidArgument, "command.commandNamespace must be 1-128 bytes")
+	}
+	if embedded.CommandID != "" && embedded.CommandID != meta.CommandID {
+		return hostapi.NewError(hostapi.CodeInvalidArgument, "command.commandId conflicts with params.commandId")
+	}
+	if embedded.CommandNamespace != "" && embedded.CommandNamespace != meta.CommandNamespace {
+		return hostapi.NewError(hostapi.CodeInvalidArgument, "command.commandNamespace conflicts with params.commandNamespace")
+	}
+	return nil
+}
+
+func extractWorkspaceID(params json.RawMessage) (string, error) {
+	if len(params) == 0 {
+		return "", nil
+	}
+	var env struct {
+		Scope *hostapi.Scope `json:"scope"`
+	}
+	if err := json.Unmarshal(params, &env); err != nil {
+		return "", hostapi.NewError(hostapi.CodeInvalidArgument, "invalid JSON params")
+	}
+	if env.Scope == nil {
+		return "", nil
+	}
+	return env.Scope.WorkspaceID, nil
+}
+
+func parseBearerToken(header string) (string, bool) {
+	parts := strings.SplitN(strings.TrimSpace(header), " ", 2)
+	if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
+		return "", false
+	}
+	tok := strings.TrimSpace(parts[1])
+	if tok == "" {
+		return "", false
+	}
+	return tok, true
+}
+
+func readBoundedBody(w http.ResponseWriter, r *http.Request) ([]byte, error) {
+	r.Body = http.MaxBytesReader(w, r.Body, hostapi.MaxRequestBytes)
+	defer r.Body.Close()
+	data, err := io.ReadAll(r.Body)
+	if err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			return nil, hostapi.NewError(hostapi.CodePayloadTooLarge, "request body exceeds MaxRequestBytes")
+		}
+		return nil, hostapi.NewError(hostapi.CodeInvalidArgument, "failed to read request body")
+	}
+	if len(data) == 0 {
+		return nil, hostapi.NewError(hostapi.CodeInvalidArgument, "empty request body")
+	}
+	return data, nil
+}
+
+func writeHostError(w http.ResponseWriter, err error) {
+	he, ok := hostapi.AsError(err)
+	if !ok {
+		he = hostapi.NewError(hostapi.CodeInternal, "internal daemon error")
+	}
+	status := httpStatusForCode(he.Code)
+	raw, _ := json.Marshal(he)
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_, _ = w.Write(raw)
+}
+
+func httpStatusForCode(code hostapi.Code) int {
+	switch code {
+	case hostapi.CodeInvalidArgument:
+		return http.StatusBadRequest
+	case hostapi.CodeNotAuthenticated:
+		return http.StatusUnauthorized
+	case hostapi.CodePermissionDenied, hostapi.CodeWorkspaceUntrusted:
+		return http.StatusForbidden
+	case hostapi.CodeNotFound:
+		return http.StatusNotFound
+	case hostapi.CodePayloadTooLarge:
+		return http.StatusRequestEntityTooLarge
+	case hostapi.CodeRunHeld, hostapi.CodeLeaseConflict, hostapi.CodePreconditionFailed,
+		hostapi.CodeStaleEpoch, hostapi.CodeIdempotencyConflict, hostapi.CodeReconciliationRequired,
+		hostapi.CodeOutcomeUnknown, hostapi.CodeCursorExpired, hostapi.CodeCursorScopeMismatch,
+		hostapi.CodeSchemaTooNew:
+		return http.StatusConflict
+	case hostapi.CodeCapacityExceeded:
+		return http.StatusTooManyRequests
+	case hostapi.CodeNotSupported, hostapi.CodeVersionIncompatible:
+		return http.StatusNotImplemented
+	case hostapi.CodeServerDraining, hostapi.CodeUnavailable:
+		return http.StatusServiceUnavailable
+	case hostapi.CodeDeadlineExceeded:
+		return http.StatusGatewayTimeout
+	case hostapi.CodeCancelled:
+		return http.StatusRequestTimeout
+	default:
+		return http.StatusInternalServerError
+	}
+}
+
+// boundedStreamQueue enforces MaxStreamQueueItems, MaxStreamQueueBytes, and global
+// MaxGlobalStreamBytes without blocking Core's event bus.
+type boundedStreamQueue struct {
+	tracker  *ConnTracker
+	maxItems int
+	maxBytes int64
+
+	mu       sync.Mutex
+	notify   chan struct{}
+	items    [][]byte
+	bytes    int64
+	overflow []byte
+	termErr  error
+	closed   bool
+}
+
+func newBoundedStreamQueue(tracker *ConnTracker, maxItems int, maxBytes int64) *boundedStreamQueue {
+	return &boundedStreamQueue{
+		tracker:  tracker,
+		maxItems: maxItems,
+		maxBytes: maxBytes,
+		notify:   make(chan struct{}, 1),
+	}
+}
+
+func (q *boundedStreamQueue) signal() {
+	select {
+	case q.notify <- struct{}{}:
+	default:
+	}
+}
+
+func (q *boundedStreamQueue) Push(data []byte) bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.closed || q.termErr != nil || q.overflow != nil {
+		return false
+	}
+	n := int64(len(data))
+	if len(q.items) >= q.maxItems || q.bytes+n > q.maxBytes {
+		return false
+	}
+	if !q.tracker.TryReserveStreamBytes(n) {
+		return false
+	}
+	cp := append([]byte(nil), data...)
+	q.items = append(q.items, cp)
+	q.bytes += n
+	q.signal()
+	return true
+}
+
+func (q *boundedStreamQueue) PushOverflow(gapFrame []byte) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.closed {
+		return
+	}
+	q.overflow = append([]byte(nil), gapFrame...)
+	q.signal()
+}
+
+func (q *boundedStreamQueue) PushError(err error) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.closed || q.termErr != nil {
+		return
+	}
+	q.termErr = err
+	q.signal()
+}
+
+func (q *boundedStreamQueue) Pop(ctx context.Context) (data []byte, err error, overflow bool, ok bool) {
+	for {
+		q.mu.Lock()
+		if len(q.items) > 0 {
+			item := q.items[0]
+			q.items = q.items[1:]
+			n := int64(len(item))
+			q.bytes -= n
+			q.tracker.ReleaseStreamBytes(n)
+			q.mu.Unlock()
+			return item, nil, false, true
+		}
+		if q.overflow != nil {
+			frame := q.overflow
+			q.overflow = nil
+			q.closed = true
+			q.mu.Unlock()
+			return frame, nil, true, true
+		}
+		if q.termErr != nil {
+			e := q.termErr
+			q.termErr = nil
+			q.closed = true
+			q.mu.Unlock()
+			return nil, e, false, true
+		}
+		if q.closed {
+			q.mu.Unlock()
+			return nil, nil, false, false
+		}
+		q.mu.Unlock()
+
+		select {
+		case <-ctx.Done():
+			return nil, nil, false, false
+		case <-q.notify:
+		}
+	}
+}
+
+func (q *boundedStreamQueue) Close() {
+	q.mu.Lock()
+	if !q.closed {
+		q.closed = true
+		if q.bytes > 0 {
+			q.tracker.ReleaseStreamBytes(q.bytes)
+			q.bytes = 0
+		}
+		q.items = nil
+		q.signal()
+	}
+	q.mu.Unlock()
+}

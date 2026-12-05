@@ -1,0 +1,8 @@
+{
+  "scope": {
+    "workspaceId": "string-2",
+    "sessionId": "string-2"
+  },
+  "commandNamespace": "string-1",
+  "commandId": "string-1"
+}

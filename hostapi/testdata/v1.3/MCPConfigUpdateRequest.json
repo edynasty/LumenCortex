@@ -1,0 +1,11 @@
+{
+  "scope": {
+    "workspaceId": "string-3",
+    "sessionId": "string-3"
+  },
+  "scopeKind": "string-1",
+  "expectedDigest": "string-1",
+  "servers": {
+    "k": 1
+  }
+}

@@ -72,7 +72,10 @@ type Cite struct {
 // NormalizeNoteText validates note text and returns it trimmed.
 func NormalizeNoteText(text string) (string, error) {
 	text = strings.TrimSpace(text)
-	if text == "" || len(text) > MaxNoteTextBytes || !utf8.ValidString(text) || strings.ContainsRune(text, 0) {
+	if len(text) > MaxNoteTextBytes {
+		return "", fmt.Errorf("note text must be 1-%d UTF-8 bytes (got %d bytes)", MaxNoteTextBytes, len(text))
+	}
+	if text == "" || !utf8.ValidString(text) || strings.ContainsRune(text, 0) {
 		return "", fmt.Errorf("note text must be 1-%d bytes of text", MaxNoteTextBytes)
 	}
 	return text, nil

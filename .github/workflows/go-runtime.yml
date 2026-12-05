@@ -2,20 +2,76 @@ name: go-runtime
 
 on:
   push:
+    branches: [main]
+    paths-ignore:
+      - '*.md'
+      - 'docs/**/*.md'
+      - 'bench/**'
   pull_request:
+    branches: [main]
+    paths-ignore:
+      - '*.md'
+      - 'docs/**/*.md'
+      - 'bench/**'
   workflow_dispatch:
     inputs:
       candidate_sha:
-        description: Full SHA of the integrated evolution branch tip
+        description: Exact 40-hex commit SHA to verify on the dispatched ref
         required: true
         type: string
+      run_windows_process:
+        description: Also run native Windows process-tree and stale-owner checks
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: go-runtime-${{ github.event_name == 'workflow_dispatch' && format('candidate-{0}', inputs.candidate_sha) || github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
-    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
+      - name: Verify dispatched candidate SHA
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ inputs.candidate_sha }}
+          ACTUAL_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$EXPECTED_SHA" =~ ^[a-f0-9]{40}$ ]]; then
+            echo "::error::candidate_sha must be a 40-hex commit SHA (got: $EXPECTED_SHA)"
+            exit 1
+          fi
+          if [[ "$EXPECTED_SHA" != "$ACTUAL_SHA" ]]; then
+            echo "::error::dispatched ref tip ($ACTUAL_SHA) does not match candidate_sha ($EXPECTED_SHA)"
+            exit 1
+          fi
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.sha || '' }}
+          persist-credentials: false
+      - name: Record checked-out revision
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref }}
+          EXPECTED_SHA: ${{ inputs.candidate_sha }}
+        run: |
+          set -euo pipefail
+          printf 'event=%s ref=%s head=%s tree=%s\n' \
+            "$EVENT_NAME" "$REF_NAME" \
+            "$(git rev-parse HEAD)" "$(git rev-parse 'HEAD^{tree}')"
+          if [[ "$EVENT_NAME" == "workflow_dispatch" && "$(git rev-parse HEAD)" != "$EXPECTED_SHA" ]]; then
+            echo "::error::checked-out HEAD does not match candidate_sha"
+            exit 1
+          fi
       - uses: actions/setup-go@v6
         with:
           go-version: '1.27.x'
@@ -24,8 +80,7 @@ jobs:
       - run: go test -count=1 -timeout=30m ./...
       - run: go vet ./...
       - run: go build ./cmd/lcx-go
-      - name: Record native shell ownership cases on the evolution branch
-        if: github.event_name == 'push' && github.ref == 'refs/heads/feat/core-evolution-delivery'
+      - name: Record native Linux shell ownership cases
         shell: bash
         run: |
           set -euo pipefail
@@ -37,20 +92,17 @@ jobs:
             jq -c 'select(.Action == "pass" or .Action == "fail" or .Action == "skip" or .Action == "output" or .Action == "build-output")'
 
   windows-process:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && inputs.run_windows_process
     runs-on: windows-2022
-    timeout-minutes: 10
-    permissions:
-      contents: read
+    timeout-minutes: 15
     steps:
-      - name: Require the exact evolution branch revision
+      - name: Require exact candidate SHA
         shell: pwsh
         env:
           EXPECTED_SHA: ${{ inputs.candidate_sha }}
         run: |
-          if ($env:GITHUB_REF -cne 'refs/heads/feat/core-evolution-delivery' -or
-              $env:EXPECTED_SHA -cnotmatch '^[a-f0-9]{40}$' -or $env:EXPECTED_SHA -cne $env:GITHUB_SHA) {
-            throw 'Dispatch must name the exact evolution branch SHA.'
+          if ($env:EXPECTED_SHA -cnotmatch '^[a-f0-9]{40}$' -or $env:EXPECTED_SHA -cne $env:GITHUB_SHA) {
+            throw "Dispatch must name the exact 40-hex candidate SHA for the dispatched ref (expected=$($env:EXPECTED_SHA) actual=$($env:GITHUB_SHA))."
           }
       - uses: actions/checkout@v4
         with:
@@ -66,6 +118,7 @@ jobs:
           CGO_ENABLED: '1'
         run: |
           if ((git rev-parse HEAD) -cne $env:GITHUB_SHA -or (go env GOOS) -ne 'windows') { throw 'Wrong checkout or platform' }
+          Write-Host ("head={0} tree={1}" -f (git rev-parse HEAD), (git rev-parse 'HEAD^{tree}'))
           $tests = @('TestWindowsManagedProcessTree','TestWindowsManagedProcessTree/kill','TestWindowsManagedProcessTree/timeout','TestWindowsManagedProcessTree/owner_crash','TestWindowsDeadOwnerDoesNotSignalStoredPID')
           go test -p=1 -count=1 -timeout=2m -json -run '^(TestWindowsManagedProcessTree|TestWindowsDeadOwnerDoesNotSignalStoredPID)$' ./internal/shell ./internal/jobs | Tee-Object -FilePath "$env:RUNNER_TEMP/windows-process.jsonl"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

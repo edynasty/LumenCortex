@@ -1,5 +1,7 @@
 # Agent execution flow
 
+> **Historical design note (HARNESS-DOC-001):** Go is the sole production Runtime. Sections below describing legacy Node.js execution details or pre-RC3 graph promotion steps are historical reference only. For current Go Core 2.0 runtime, recovery, durable host receipt, and lifecycle hook isolation semantics, treat Go source (`internal/agent/`, `runtime/`, `host/`, `internal/daemon/`), `docs/adr/ADR-0024..0026`, and tests as authoritative.
+
 This document describes the runtime logic of one autonomous Agent run, including Workflow Contracts, cognitive retrieval, tool execution, mutation, persistence, cancellation, and resume.
 
 ## End-to-end logic

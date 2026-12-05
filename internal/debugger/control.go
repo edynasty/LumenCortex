@@ -129,6 +129,15 @@ func (m *Manager) ControlAndWait(ctx context.Context, c Control, w WaitOptions) 
 	if _, err = m.request(ctx, s, command, map[string]any{"threadId": c.ThreadID}); err != nil {
 		return Snapshot{}, StopInfo{}, err
 	}
+	// CORE-REQ-15: Advance configuring -> running once configurationDone succeeds (preserving any
+	// already-delivered stopped/terminated event).
+	if command == "configurationDone" {
+		m.mu.Lock()
+		if s.snapshot.State == "configuring" {
+			s.snapshot.State = "running"
+		}
+		m.mu.Unlock()
+	}
 	snapshot, err := m.Snapshot(c.SessionID, c.DebugID)
 	if err != nil {
 		return Snapshot{}, StopInfo{}, err

@@ -12,7 +12,7 @@
 // client ignores response fields it does not know, while the server refuses request fields it does not
 // know. Removing or changing the meaning of a field, code, method or capability requires a new major.
 //
-// Transports: v1 ships the Embedded transport (package host). The local daemon transport (HTTP/1.1 over
-// a Unix domain socket or a protected named pipe, HP-07) reuses the same catalog and DTOs and is not
-// part of v1; its capability is reported as unsupported until it exists.
+// Transports: Embedded and the HP-P2 local daemon (HTTP/1.1 over a Unix domain socket or a protected
+// named pipe) share the DTOs and catalog. Daemon IPC exposes only explicitly allowlisted methods;
+// capabilities may be transport-specific and are advertised by the handshake.
 package hostapi

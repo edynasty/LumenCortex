@@ -2,7 +2,9 @@ package session
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +18,11 @@ import (
 // BindingKey is the metadata row that ties a state database to one workspace (ADR-0016). It needs no
 // numbered migration: metadata has existed since schema 1.
 const BindingKey = "workspace_binding"
+
+// DBIncarnationKey is the immutable per-database identity row stored in metadata['db_incarnation'].
+// Daemon event cursors bind to it so cursors survive normal daemon restarts and reset cleanly when
+// the database file is rebuilt or replaced (HP-P2 / M-P2-06).
+const DBIncarnationKey = "db_incarnation"
 
 // bindingRequiredFromVersion is the first schema version whose databases are always created with a
 // binding. A database at this version or above with no binding is not one this Core created, so it is
@@ -81,7 +88,36 @@ func OpenBound(ctx context.Context, stateDir string, want Binding) (*Store, erro
 	if err := ensureBinding(ctx, store.db, store.ws.From, want); err != nil {
 		return nil, errors.Join(err, store.Close())
 	}
+	inc, err := ensureDBIncarnation(ctx, store.db)
+	if err != nil {
+		return nil, errors.Join(err, store.Close())
+	}
+	store.dbIncarnation = inc
 	return store, nil
+}
+
+func ensureDBIncarnation(ctx context.Context, db *sql.DB) (string, error) {
+	var existing string
+	err := db.QueryRowContext(ctx, `SELECT value FROM metadata WHERE key = ?`, DBIncarnationKey).Scan(&existing)
+	if err == nil && existing != "" {
+		return existing, nil
+	}
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", fmt.Errorf("read %s: %w", DBIncarnationKey, err)
+	}
+	var rnd [16]byte
+	if _, err := rand.Read(rnd[:]); err != nil {
+		return "", err
+	}
+	candidate := "inc_" + hex.EncodeToString(rnd[:])
+	if _, err := db.ExecContext(ctx,
+		`INSERT INTO metadata(key, value) VALUES(?, ?) ON CONFLICT(key) DO NOTHING`, DBIncarnationKey, candidate); err != nil {
+		return "", fmt.Errorf("write %s: %w", DBIncarnationKey, err)
+	}
+	if err := db.QueryRowContext(ctx, `SELECT value FROM metadata WHERE key = ?`, DBIncarnationKey).Scan(&existing); err != nil {
+		return "", fmt.Errorf("read back %s: %w", DBIncarnationKey, err)
+	}
+	return existing, nil
 }
 
 // testHookAfterMigrate, when non-nil, runs after OpenBound migrated the database and before it

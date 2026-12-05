@@ -132,6 +132,9 @@ func buildCatalog() []Method {
 	methods = append(methods, V11ProjectionCatalog()...)
 	methods = append(methods, V11ToolPolicyCatalog()...)
 	methods = append(methods, consumerCatalog...)
+	methods = append(methods, v13DaemonCatalog...)
+	methods = append(methods, v13ConfigCatalog...)
+	methods = append(methods, v13ReceiptCatalog...)
 	return append(methods, V13QuarantineCatalog()...)
 }
 
@@ -152,10 +155,15 @@ func LookupMethod(name string) (Method, bool) {
 	return Method{}, false
 }
 
+// MethodAvailableAt reports whether a v1 catalog entry is defined at the negotiated minor.
+// Transport exposure and capability grants must be checked separately.
+func MethodAvailableAt(m Method, minor int) bool {
+	major, since, err := ParseVersion(m.Since)
+	return err == nil && major == APIMajor && since <= minor
+}
+
 // Unsupported capabilities of v1 and the phase that delivers each (ADR-0026 frontier).
 var unsupported = map[string]string{
-	CapReceiptsDurable:    "HP-P2: durable admission receipts",
-	CapDaemonDetach:       "HP-P2: local daemon host",
 	CapTaskStateEdit:      "not in Host API v1; planned with the Task domain extension",
 	CapFilesWriteCAS:      "not in Host API v1 (CORE-REQ-02 writes are not implemented in Core)",
 	CapRecoveryChild:      "HP-P3: recovery and reconciliation through the host",
@@ -164,7 +172,6 @@ var unsupported = map[string]string{
 	CapLSP:                "HP-P4: LSP lifecycle",
 	CapPluginsManage:      "HP-P4: plugin lifecycle",
 	CapPluginsDeclarative: "HP-P4: declarative plugin contributions",
-	CapConfiguration:      "not in Host API v1",
 	CapCognitive:          "not in Host API v1",
 	CapQuarantineRestore:  "DT04-CR-19 Sol Option A: automated POSIX directory restore is not supported because POSIX rename cannot prove atomic source-identity authorization; perform trusted local filesystem recovery",
 }
@@ -179,9 +186,9 @@ func UnsupportedCapabilities() map[string]string {
 }
 
 // SupportedCapabilities lists the capabilities the v1 catalog implements, sorted, including the
-// process-scoped receipts that no method is named after.
+// process-scoped and durable receipts that no method is named after.
 func SupportedCapabilities() []string {
-	seen := map[string]bool{CapReceiptsProcess: true, CapStartRefusals: true, CapSessionDeleteConfirm: true}
+	seen := map[string]bool{CapReceiptsProcess: true, CapReceiptsDurable: true, CapStartRefusals: true, CapSessionDeleteConfirm: true}
 	for _, m := range catalog {
 		seen[m.Capability] = true
 	}

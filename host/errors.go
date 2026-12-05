@@ -91,7 +91,7 @@ var errorCodes = []struct {
 // mapError turns any error into the stable *hostapi.Error a client may see. The message is the code's
 // fixed text: Core's error strings can carry paths, provider bodies or other content, so they stay in the
 // server. An unmapped error is INTERNAL, and its text is kept under a DiagnosticID for the host's logs.
-func (h *Embedded) mapError(err error) *hostapi.Error {
+func (f *WorkspaceFacade) mapError(err error) *hostapi.Error {
 	if err == nil {
 		return nil
 	}
@@ -104,7 +104,7 @@ func (h *Embedded) mapError(err error) *hostapi.Error {
 		}
 	}
 	e := hostapi.NewError(hostapi.CodeInternal, "")
-	e.DiagnosticID = h.diag.put(err.Error())
+	e.DiagnosticID = f.diag.put(err.Error())
 	return e
 }
 

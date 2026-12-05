@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/edynasty/LumenCortex/host"
 	"github.com/edynasty/LumenCortex/hostapi"
 )
 
@@ -83,6 +84,7 @@ func TestCR19HostKeepBranchCannotDeleteIgnoredEntries(t *testing.T) {
 func TestCR19HostV13VersionAndCapabilityNegotiation(t *testing.T) {
 	h := newHarness(t, answer("done"), harnessOptions{git: true})
 	ctx := context.Background()
+	transports := map[string]*host.Embedded{"1.3": h.server}
 
 	handshake := func(ver string, required ...string) (hostapi.HandshakeResponse, error) {
 		raw, err := json.Marshal(hostapi.HandshakeRequest{
@@ -94,7 +96,12 @@ func TestCR19HostV13VersionAndCapabilityNegotiation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		out, err := h.server.Call(ctx, hostapi.MethodHandshake, raw)
+		server := transports[ver]
+		if server == nil {
+			server = h.newTransport(t)
+			transports[ver] = server
+		}
+		out, err := server.Call(ctx, hostapi.MethodHandshake, raw)
 		if err != nil {
 			return hostapi.HandshakeResponse{}, err
 		}

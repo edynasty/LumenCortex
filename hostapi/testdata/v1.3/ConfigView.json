@@ -1,0 +1,16 @@
+{
+  "schemaDigest": "string-1",
+  "globalDigest": "string-1",
+  "workspaceDigest": "string-1",
+  "configGeneration": 2,
+  "trusted": true,
+  "globalDocument": {
+    "k": 1
+  },
+  "workspaceDocument": {
+    "k": 1
+  },
+  "effective": {
+    "k": 1
+  }
+}

@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -84,11 +85,31 @@ func (s *Store) RemoveHostMetadataKey(ctx context.Context, sessionID, key string
 // PatchSessionPresentation applies only the named presentation fields in a single UPDATE.
 // Use the current row, not a read/replace cycle that could restore an older delegation preference.
 func (s *Store) PatchSessionPresentation(ctx context.Context, sessionID string, fields json.RawMessage) error {
-	return s.execMetadata(ctx, sessionID, `
+	return s.PatchSessionUI(ctx, sessionID, fields)
+}
+
+// PatchSessionUI applies an RFC 7396 merge patch to $.ui in a single atomic SQLite UPDATE.
+// Root JSON null (accepted by CheckHostMetadata) is normalized to {}, non-object roots (arrays or
+// scalars) fail closed with ErrInvalidMetadataValue, and an empty resulting $.ui removes the key.
+func (s *Store) PatchSessionUI(ctx context.Context, sessionID string, fields json.RawMessage) error {
+	if !json.Valid(fields) {
+		return fmt.Errorf("%w: ui patch", ErrInvalidMetadataValue)
+	}
+	patch := string(fields)
+	return s.execObjectMetadata(ctx, sessionID, `
 UPDATE sessions
-SET metadata_json = json_set(metadata_json, '$.ui', json_patch(coalesce(metadata_json -> '$.ui', '{}'), json(?))), updated_at = ?
-WHERE id = ?
-`, string(fields))
+SET metadata_json = CASE
+	WHEN json_patch(CASE WHEN json_type(metadata_json, '$.ui') = 'object' THEN metadata_json -> '$.ui' ELSE '{}' END, json(?)) = '{}'
+	THEN json_remove(CASE WHEN json_type(metadata_json) = 'null' THEN '{}' ELSE metadata_json END, '$.ui')
+	ELSE json_set(
+		CASE WHEN json_type(metadata_json) = 'null' THEN '{}' ELSE metadata_json END,
+		'$.ui',
+		json_patch(CASE WHEN json_type(metadata_json, '$.ui') = 'object' THEN metadata_json -> '$.ui' ELSE '{}' END, json(?))
+	)
+END,
+updated_at = ?
+WHERE id = ? AND json_type(metadata_json) IN ('object', 'null')
+`, patch, patch)
 }
 
 // SetCoreMetadataKey sets one core-owned metadata key (runtime, subagent or import).
@@ -121,24 +142,24 @@ func (s *Store) setMetadataKey(ctx context.Context, sessionID, key string, value
 	if !json.Valid(value) {
 		return fmt.Errorf("%w: key %q", ErrInvalidMetadataValue, key)
 	}
-	return s.execMetadata(ctx, sessionID, `
+	return s.execObjectMetadata(ctx, sessionID, `
 UPDATE sessions
-SET metadata_json = json_set(metadata_json, '$."' || ? || '"', json(?)), updated_at = ?
-WHERE id = ?
+SET metadata_json = json_set(CASE WHEN json_type(metadata_json) = 'null' THEN '{}' ELSE metadata_json END, '$."' || ? || '"', json(?)), updated_at = ?
+WHERE id = ? AND json_type(metadata_json) IN ('object', 'null')
 `, key, string(value))
 }
 
 func (s *Store) removeMetadataKey(ctx context.Context, sessionID, key string) error {
-	return s.execMetadata(ctx, sessionID, `
+	return s.execObjectMetadata(ctx, sessionID, `
 UPDATE sessions
-SET metadata_json = json_remove(metadata_json, '$."' || ? || '"'), updated_at = ?
-WHERE id = ?
+SET metadata_json = json_remove(CASE WHEN json_type(metadata_json) = 'null' THEN '{}' ELSE metadata_json END, '$."' || ? || '"'), updated_at = ?
+WHERE id = ? AND json_type(metadata_json) IN ('object', 'null')
 `, key)
 }
 
-// execMetadata runs a metadata UPDATE whose arguments are args, then the new
-// updated_at and the session id.
-func (s *Store) execMetadata(ctx context.Context, sessionID, query string, args ...any) error {
+// execObjectMetadata runs a metadata UPDATE gated on json_type(metadata_json) IN ('object', 'null'),
+// distinguishing missing sessions (ErrNotFound) from corrupt non-object roots (ErrInvalidMetadataValue).
+func (s *Store) execObjectMetadata(ctx context.Context, sessionID, query string, args ...any) error {
 	args = append(args, time.Now().UTC().Format(time.RFC3339Nano), sessionID)
 	result, err := s.db.ExecContext(ctx, query, args...)
 	if err != nil {
@@ -148,8 +169,15 @@ func (s *Store) execMetadata(ctx context.Context, sessionID, query string, args 
 	if err != nil {
 		return err
 	}
-	if n == 0 {
-		return ErrNotFound
+	if n > 0 {
+		return nil
 	}
-	return nil
+	var rootType string
+	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(json_type(metadata_json), '') FROM sessions WHERE id = ?`, sessionID).Scan(&rootType); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		return err
+	}
+	return fmt.Errorf("%w: session metadata root type %q is not an object", ErrInvalidMetadataValue, rootType)
 }

@@ -715,6 +715,16 @@ func (m *Manager) List(sessionID string) []Snapshot {
 	slices.SortFunc(out, func(a, b Snapshot) int { return a.StartedAt.Compare(b.StartedAt) })
 	return out
 }
+
+// ActiveCount returns the total number of active debug sessions managed by this Manager.
+func (m *Manager) ActiveCount() int {
+	if m == nil {
+		return 0
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.sessions)
+}
 func (m *Manager) lock(ctx context.Context, c Control) (*session, func(), error) {
 	s, err := m.lookup(c.SessionID, c.DebugID)
 	if err != nil {
@@ -777,6 +787,16 @@ func (m *Manager) Control(ctx context.Context, c Control) (Snapshot, error) {
 	}
 	if _, err = m.request(ctx, s, command, args); err != nil {
 		return Snapshot{}, err
+	}
+	// CORE-REQ-15: Per DAP spec, adapters may omit a "continued" event after configurationDone.
+	// Advance configuring -> running once configurationDone succeeds without overwriting a newer
+	// stopped/terminated state if an event already arrived.
+	if command == "configurationDone" {
+		m.mu.Lock()
+		if s.snapshot.State == "configuring" {
+			s.snapshot.State = "running"
+		}
+		m.mu.Unlock()
 	}
 	return m.Snapshot(c.SessionID, c.DebugID)
 }

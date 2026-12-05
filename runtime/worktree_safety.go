@@ -520,11 +520,10 @@ func describeBranch(w repository.GitWorktree) string {
 // written.
 type cleanupPlan struct {
 	remove, force, deleteBranch bool
-	recovered                   bool
 	// expectBranchHead, when set, deletes the branch only while it still points at this commit.
 	expectBranchHead string
 	result           WorktreeCleanupResult
-	// inspected is the state the plan was decided on; the quarantined checkout must still match it.
+	// inspected is the state the plan was decided on; a replan must still match it.
 	inspected WorktreeInspection
 }
 
@@ -900,15 +899,14 @@ func (e *Engine) leaseWorkspaceMode(ctx context.Context, sessionID string, exclu
 		err = fmt.Errorf("%w: the binding changed while the lease was taken", ErrWorktreeBusy)
 	}
 	if err != nil {
-		_ = lease.Release()
-		return "", nil, err
+		return "", nil, errors.Join(err, lease.Release())
 	}
 	return workspace, lease, nil
 }
 
 // cleanupOwnedWorktree inspects and plans under the owner's exclusive lease. A delete wraps the disk
-// step so it can authorize under the final Host guard before any request-triggered recovery move,
-// drain jobs, and commit the privacy fence after it, without dropping the lease.
+// step so it can check for interrupted quarantine, drain jobs and commit the privacy fence under the
+// final Host guard without dropping the lease.
 // The caller holds the session's run lock and releases the returned lease after its database work.
 func (e *Engine) cleanupOwnedWorktree(ctx context.Context, sessionID string, opts WorktreeCleanup, apply func(prepare func(context.Context) error, worktree func(context.Context) error) error, receipt *provisionReceipt) (cleanupPlan, *runlock.Lock, error) {
 	identity, err := e.recordedRuntime(ctx, sessionID)
@@ -933,19 +931,8 @@ func (e *Engine) cleanupOwnedWorktree(ctx context.Context, sessionID string, opt
 			}
 		}
 	}
-	// recovered: this request itself moved (or attempted to move) an interrupted cleanup's checkout back to its
-	// bound path. That is a filesystem effect, so no later refusal of the same request can ever be classified
-	// as provably pre-effect.
-	recovered := false
-	preflight := func(err error) error {
-		if !recovered {
-			return wrapPreflightError(err)
-		}
-		return markCleanupSideEffect(err, DeleteStagePreflight)
-	}
 	fail := func(err error) (cleanupPlan, *runlock.Lock, error) {
-		_ = lease.Release()
-		return cleanupPlan{}, nil, err
+		return cleanupPlan{}, nil, errors.Join(err, lease.Release())
 	}
 
 	// Read-only check under the exclusive lease for any interrupted quarantine recovery owed to this worktree.
@@ -1000,11 +987,11 @@ func (e *Engine) cleanupOwnedWorktree(ctx context.Context, sessionID string, opt
 	// prepare runs strictly inside the final Host authorization boundary (when apply != nil). If a historical
 	// interrupted cleanup left this worktree in sibling quarantine or vault staging, refuse pre-effect before
 	// any move so the checkout, staged entry, and control records remain untouched for trusted local recovery.
-	prepare := func(ctx context.Context) error {
+	prepare := func(context.Context) error {
 		if !pendingRecovery {
 			return nil
 		}
-		return preflight(&WorktreeRefusal{
+		return wrapPreflightError(&WorktreeRefusal{
 			Err: ErrWorktreeAutoMoveUnsupported,
 			Inspection: WorktreeInspection{
 				SessionID:   sessionID,
@@ -1020,18 +1007,18 @@ func (e *Engine) cleanupOwnedWorktree(ctx context.Context, sessionID string, opt
 	worktree := func(ctx context.Context) error {
 		if lease != nil && (plan.touchesDisk() || plan.result.Action == "removed") {
 			if err := e.checkWorkspaceJobs(ctx, identity.Path); err != nil {
-				return &CleanupEffectError{Stage: DeleteStageReplan, SideEffectStarted: recovered, Err: err}
+				return &CleanupEffectError{Stage: DeleteStageReplan, Err: err}
 			}
 			if apply != nil {
 				// A job's last write can land during the drain. Replan under the same lease so a
 				// cleanup authorized against the old state cannot destroy that write.
 				reinspected, err := inspect(ctx)
 				if err != nil {
-					return &CleanupEffectError{Stage: DeleteStageReplan, SideEffectStarted: recovered, Err: err}
+					return &CleanupEffectError{Stage: DeleteStageReplan, Err: err}
 				}
 				replan, err := planCleanup(reinspected, opts)
 				if err != nil {
-					return &CleanupEffectError{Stage: DeleteStageReplan, SideEffectStarted: recovered, Err: err}
+					return &CleanupEffectError{Stage: DeleteStageReplan, Err: err}
 				}
 				if inspectionDrifted(inspection, reinspected) {
 					stale := ErrWorktreeChanged
@@ -1039,9 +1026,8 @@ func (e *Engine) cleanupOwnedWorktree(ctx context.Context, sessionID string, opt
 						stale = ErrDiscardStale
 					}
 					return &CleanupEffectError{
-						Stage:             DeleteStageReplan,
-						SideEffectStarted: recovered,
-						Err:               &WorktreeRefusal{Err: stale, Inspection: reinspected},
+						Stage: DeleteStageReplan,
+						Err:   &WorktreeRefusal{Err: stale, Inspection: reinspected},
 					}
 				}
 				plan = replan
@@ -1050,11 +1036,7 @@ func (e *Engine) cleanupOwnedWorktree(ctx context.Context, sessionID string, opt
 		if receipt != nil && receipt.attempted {
 			plan.expectBranchHead = receipt.created.Head
 		}
-		err := e.executeCleanup(ctx, &plan)
-		if err != nil && recovered {
-			return markCleanupSideEffect(err, DeleteStageExecuteCleanup)
-		}
-		return err
+		return e.executeCleanup(ctx, &plan)
 	}
 	if apply != nil {
 		err = apply(prepare, worktree)
@@ -1064,24 +1046,14 @@ func (e *Engine) cleanupOwnedWorktree(ctx context.Context, sessionID string, opt
 		}
 	}
 	if err != nil {
-		// Unidirectional side-effect retention: once recovery or disk work occurred in this request, no error
-		// path (including preflight, replan, or privacy fence wrappers) may ever report SideEffectStarted=false.
 		var ce *CleanupEffectError
-		if errors.As(err, &ce) && ce != nil {
-			if recovered {
-				ce.SideEffectStarted = true
-			}
-			if ce.Stage == DeleteStagePrivacyFence && (recovered || plan.touchesDisk() || plan.result.DirectoryRemoved || plan.result.BranchDeleted) {
-				ce.SideEffectStarted = true
-				ce.DirectoryRemoved = ce.DirectoryRemoved || plan.result.DirectoryRemoved
-				ce.Quarantined = ce.Quarantined || plan.result.Quarantined
-			}
-		} else if recovered {
-			err = markCleanupSideEffect(err, DeleteStagePreflight)
+		if errors.As(err, &ce) && ce != nil && ce.Stage == DeleteStagePrivacyFence && plan.touchesDisk() {
+			ce.SideEffectStarted = true
+			ce.DirectoryRemoved = ce.DirectoryRemoved || plan.result.DirectoryRemoved
+			ce.Quarantined = ce.Quarantined || plan.result.Quarantined
 		}
 		return fail(err)
 	}
-	plan.recovered = recovered
 	return plan, lease, nil
 }
 
@@ -1103,12 +1075,12 @@ func (e *Engine) checkWorkspaceJobs(ctx context.Context, path string) error {
 // RemoveSessionWorktree unbinds the session from its worktree and, for the owner,
 // removes it under the ADR-0005 §5 matrix. It takes the session's run lock
 // (ErrRunHeld) and, for an owner, the worktree's exclusive lease (ErrWorktreeBusy).
-func (e *Engine) RemoveSessionWorktree(ctx context.Context, sessionID string, opts WorktreeCleanup) (WorktreeCleanupResult, error) {
+func (e *Engine) RemoveSessionWorktree(ctx context.Context, sessionID string, opts WorktreeCleanup) (result WorktreeCleanupResult, err error) {
 	lock, err := e.acquireRun(ctx, sessionID)
 	if err != nil {
 		return WorktreeCleanupResult{}, wrapPreflightError(err)
 	}
-	defer lock.Release()
+	defer func() { err = errors.Join(err, lock.Release()) }()
 	// A pending reservation is not a worktree the caller can unbind: it is refused whatever the cleanup options say.
 	if _, err := e.SessionRuntime(ctx, sessionID); err != nil {
 		return WorktreeCleanupResult{}, wrapPreflightError(err)
@@ -1117,14 +1089,14 @@ func (e *Engine) RemoveSessionWorktree(ctx context.Context, sessionID string, op
 	if err != nil {
 		return WorktreeCleanupResult{}, err
 	}
-	defer lease.Release()
+	defer func() { err = errors.Join(err, lease.Release()) }()
 	if plan.result.Action == "none" {
 		return plan.result, nil
 	}
 	if err := e.store.RemoveCoreMetadataKey(ctx, sessionID, session.MetadataKeyRuntime); err != nil {
 		return plan.result, &CleanupEffectError{
 			Stage:             DeleteStageExecuteCleanup,
-			SideEffectStarted: plan.recovered || plan.touchesDisk(),
+			SideEffectStarted: plan.touchesDisk(),
 			DirectoryRemoved:  plan.result.DirectoryRemoved,
 			Quarantined:       plan.result.Quarantined,
 			Err:               err,
@@ -1147,13 +1119,22 @@ func (e *Engine) RemoveSessionWorktree(ctx context.Context, sessionID string, op
 // being truncated it fails with ErrDeletionPending; either way the deletion stays pending. A nil error
 // means every local copy in the database files is gone.
 func (e *Engine) DeleteSession(ctx context.Context, sessionID string, opts WorktreeCleanup) (DeleteSessionResult, error) {
-	return e.deleteSession(ctx, sessionID, opts, false, nil, nil)
+	return e.deleteSession(ctx, sessionID, opts, false, nil, nil, nil)
 }
 
 // DeleteHostSession keeps the job stops, worktree cleanup and privacy fence in flight under the
 // captured grant. Once the fence commits, erasing the fenced content is Core's durable responsibility.
 func (e *Engine) DeleteHostSession(ctx context.Context, sessionID string, opts WorktreeCleanup, guard func(context.Context, func() error) error) (DeleteSessionResult, error) {
-	return e.deleteSession(ctx, sessionID, opts, false, nil, guard)
+	return e.deleteSession(ctx, sessionID, opts, false, nil, guard, nil)
+}
+
+// DeleteHostSessionWithReceipt implements P2-ENG-02 delete pre-effect reservation: BEFORE the first
+// irreversible job-cancel or worktree-cleanup side effect runs, receipt is durably reserved
+// (phase='reserved'); then BeginPrivacyDeletionWithReceipt atomically transitions the receipt to
+// phase='admitted', disposition='cleanup_pending' in the same SQLite transaction as the privacy
+// fence. A crash between reservation and privacy fence reconciles to outcome_unknown without replay.
+func (e *Engine) DeleteHostSessionWithReceipt(ctx context.Context, sessionID string, opts WorktreeCleanup, guard func(context.Context, func() error) error, receipt *session.HostCommandReceipt) (DeleteSessionResult, error) {
+	return e.deleteSession(ctx, sessionID, opts, false, nil, guard, receipt)
 }
 
 // Limit one admitted Host attempt, not the lifetime of a pending deletion. In-flight admission does
@@ -1170,7 +1151,7 @@ func runDeleteEffect(ctx context.Context, guard func(context.Context, func() err
 	return guard(ctx, func() error { return effect(ctx) })
 }
 
-func (e *Engine) deleteSession(ctx context.Context, sessionID string, opts WorktreeCleanup, unstartedOnly bool, receipt *provisionReceipt, guard func(context.Context, func() error) error) (DeleteSessionResult, error) {
+func (e *Engine) deleteSession(ctx context.Context, sessionID string, opts WorktreeCleanup, unstartedOnly bool, receipt *provisionReceipt, guard func(context.Context, func() error) error, hostReceipt *session.HostCommandReceipt) (DeleteSessionResult, error) {
 	if receipt != nil && !unstartedOnly {
 		return DeleteSessionResult{}, wrapPreflightError(ErrWorktreeOwnership)
 	}
@@ -1224,10 +1205,18 @@ func (e *Engine) deleteSession(ctx context.Context, sessionID string, opts Workt
 		effectEntered := false
 		err := runDeleteEffect(ctx, guard, func(ctx context.Context) error {
 			effectEntered = true
-			// Principle D5: request-triggered quarantine recovery (and any deferred inspection/planning)
-			// runs strictly inside the final Host authorization boundary before job drain or removal.
+			// Under Option A, historical quarantine is a read-only refusal, not a recovery move.
 			if err := prepare(ctx); err != nil {
 				return err
+			}
+			// P2-ENG-02: reserve before cancelling jobs or touching disk. After a crash, a
+			// reservation without a committed privacy fence never replays those effects.
+			if hostReceipt != nil {
+				resRec := *hostReceipt
+				resRec.SessionID = sessionID
+				if _, _, err := e.store.ReserveHostReceipt(ctx, resRec); err != nil {
+					return wrapPreflightError(err)
+				}
 			}
 			// The session's background jobs end before its worktree or content goes (ADR-0019 §3).
 			var stopErr error
@@ -1241,23 +1230,37 @@ func (e *Engine) deleteSession(ctx context.Context, sessionID string, opts Workt
 					}
 				}
 			}
+			markPostEffectUnknown := func(cause error) error {
+				if hostReceipt == nil || ClassifyCleanupError(cause).ProvablyPreEffect {
+					return cause
+				}
+				unk := *hostReceipt
+				unk.SessionID = sessionID
+				unk.Phase = session.HostReceiptSettled
+				unk.Outcome = "outcome_unknown"
+				unk.Disposition = session.HostDispositionOutcomeUnknown
+				if err := e.store.CommitHostReceipt(context.WithoutCancel(ctx), unk); err != nil {
+					return errors.Join(cause, fmt.Errorf("settle delete receipt as outcome_unknown: %w", err))
+				}
+				return cause
+			}
 			if stopErr != nil {
-				return &CleanupEffectError{Stage: DeleteStageJobDrain, SideEffectStarted: true, Err: stopErr}
+				return markPostEffectUnknown(&CleanupEffectError{Stage: DeleteStageJobDrain, SideEffectStarted: true, Err: stopErr})
 			}
 			if err := worktree(ctx); err != nil {
 				if cancelledJobs > 0 {
-					return markCleanupSideEffect(err, DeleteStageReplan)
+					err = markCleanupSideEffect(err, DeleteStageReplan)
 				}
-				return err
+				return markPostEffectUnknown(err)
 			}
 			var err error
-			deletion, _, err = e.store.BeginPrivacyDeletion(ctx, ids)
+			deletion, _, err = e.store.BeginPrivacyDeletionWithReceipt(ctx, ids, hostReceipt)
 			if err != nil {
-				return &CleanupEffectError{
+				return markPostEffectUnknown(&CleanupEffectError{
 					Stage:             DeleteStagePrivacyFence,
 					SideEffectStarted: cancelledJobs > 0,
 					Err:               err,
-				}
+				})
 			}
 			return nil
 		})
@@ -1271,9 +1274,9 @@ func (e *Engine) deleteSession(ctx context.Context, sessionID string, opts Workt
 	}
 	// The committed cleanup_pending fence owns the rest. A cancellation or failure must leave it
 	// recoverable by Core Open regardless of the Host grant that originally admitted the delete.
-	err = e.purgeDeletion(ctx, deletion)
+	err = errors.Join(e.purgeDeletion(ctx, deletion), lease.Release(), releaseAll())
 	if err != nil {
-		err = &CleanupEffectError{
+		return DeleteSessionResult{}, &CleanupEffectError{
 			Stage:             DeleteStagePurge,
 			SideEffectStarted: true,
 			DirectoryRemoved:  plan.result.DirectoryRemoved,
@@ -1281,10 +1284,6 @@ func (e *Engine) deleteSession(ctx context.Context, sessionID string, opts Workt
 			PrivacyFenced:     true,
 			Err:               err,
 		}
-	}
-	err = errors.Join(err, lease.Release(), releaseAll())
-	if err != nil {
-		return DeleteSessionResult{}, err
 	}
 	// Finalizing a settled purge is Core bookkeeping, not a new Host-authorized deletion.
 	e.removeRunLocks(ids)
@@ -1500,7 +1499,7 @@ func (e *Engine) temporaryDescendants(ctx context.Context, sessionID string) ([]
 			}
 			reason, err := e.descendantWorktreeReason(ctx, child)
 			if err != nil || reason != "" {
-				_ = childLock.Release()
+				err = errors.Join(err, childLock.Release())
 				if err != nil {
 					return temporary, locks, dependents, err
 				}

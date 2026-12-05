@@ -96,6 +96,8 @@ func TestJournalAndParentCheckpointHoldNoBodySentinels(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	stopEvents, stopUnsub := engine.Events(256)
+	defer stopUnsub()
 	controller := &subagentController{supervisor: supervisor, parentID: handle.ID}
 	spawned, err := controller.Spawn(context.Background(), "child goal "+journalSentinelChild, "audit", "")
 	if err != nil {
@@ -103,6 +105,24 @@ func TestJournalAndParentCheckpointHoldNoBodySentinels(t *testing.T) {
 	}
 	childID := spawned.(SubagentNode).SessionID
 	waitUntilIdle(t, supervisor, childID, 10*time.Second)
+	// Opus O08: checkpointSubagentStop commits the parent's "subagent.stopped" checkpoint and then
+	// publishes "subagent.stopped" after the child leaves supervisor.runs; wait deterministically
+	// on that event instead of racing the cleanup goroutine.
+	stopDeadline := time.After(10 * time.Second)
+	for {
+		select {
+		case ev := <-stopEvents:
+			if ev.Type == "subagent.stopped" && ev.SessionID == handle.ID {
+				var payload map[string]any
+				if json.Unmarshal(ev.Data, &payload) == nil && payload["childSessionId"] == childID {
+					goto childStopped
+				}
+			}
+		case <-stopDeadline:
+			t.Fatalf("timed out waiting for subagent.stopped event for child %s", childID)
+		}
+	}
+childStopped:
 
 	// The journal is scanned by SQL: every row, whatever its event. Every leak is reported, not
 	// just the first, so the failure names each copy a projection mistake would leave behind.

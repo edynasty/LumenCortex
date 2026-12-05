@@ -1,0 +1,5 @@
+{
+  "pluginId": "string-1",
+  "enabled": true,
+  "expectedDigest": "string-1"
+}

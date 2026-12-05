@@ -222,6 +222,34 @@ func isTrusted(workspace string, entries []string) bool {
 	return false
 }
 
+// ApplyWorkspaceTrust canonically adds or removes workspace from f.TrustedWorkspaces.
+// Existing entries that resolve to the same directory (e.g. symlink aliases) are deduplicated.
+func ApplyWorkspaceTrust(f *File, workspace string, trusted bool) error {
+	if f == nil {
+		return errors.New("config: file is required")
+	}
+	canon, err := canonical(workspace)
+	if err != nil {
+		return fmt.Errorf("config: canonical workspace %s: %w", workspace, err)
+	}
+	info, err := os.Stat(canon)
+	if err != nil || !info.IsDir() {
+		return fmt.Errorf("config: workspace %s is not a directory", workspace)
+	}
+	filtered := make([]string, 0, len(f.TrustedWorkspaces)+1)
+	for _, entry := range f.TrustedWorkspaces {
+		if filepath.IsAbs(entry) && sameDir(entry, canon) {
+			continue
+		}
+		filtered = append(filtered, entry)
+	}
+	if trusted {
+		filtered = append(filtered, canon)
+	}
+	f.TrustedWorkspaces = filtered
+	return nil
+}
+
 // Global and Workspace return the documents as read, for editing and Save. Workspace is the zero
 // Document when Load was given no workspace.
 func (c *Config) Global() Document    { return cloneDocument(c.global) }

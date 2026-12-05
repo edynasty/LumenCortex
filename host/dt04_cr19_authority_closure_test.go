@@ -19,7 +19,7 @@ func TestCR19AuthorityRealEmbeddedRevokedGrantNeverMovesQuarantinedCheckout(t *t
 	f := newLinearFixture(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*linearBound)
 	defer cancel()
-	ws := f.h.workspacePath
+	ws := f.h.facade.WorkspacePath()
 
 	// Add git repo fixture with ignored .env in worktree
 	for _, args := range [][]string{{"init", "-q"}, {"config", "user.email", "test@example.com"}, {"config", "user.name", "test"}} {
@@ -62,12 +62,12 @@ func TestCR19AuthorityRealEmbeddedRevokedGrantNeverMovesQuarantinedCheckout(t *t
 	}
 
 	// Capture grant before revocation, then revoke via real Embedded.SetGrants.
-	g, err := f.h.captureGrant(hostapi.CapSessionsDelete)
+	g, err := f.h.gate.Capture(hostapi.CapSessionsDelete)
 	if err != nil {
 		t.Fatal(err)
 	}
 	scope := hostapi.Scope{WorkspaceID: f.h.WorkspaceID(), SessionID: id}
-	guard, err := f.h.mutationGuard(context.WithValue(ctx, callGrantKey{}, g), hostapi.CapSessionsDelete, scope, true)
+	guard, err := f.env().mutationGuard(context.WithValue(ctx, callGrantKey{}, g), hostapi.CapSessionsDelete, scope, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,16 +92,16 @@ func TestCR19AuthorityRealEmbeddedRevokedGrantNeverMovesQuarantinedCheckout(t *t
 	// automated interrupted-cleanup recovery BEFORE any move (NOT_SUPPORTED, ProvablyPreEffect=true),
 	// leaving the quarantined checkout untouched at qPath for trusted local manual recovery.
 	f.h.SetGrants(append(allBut(hostapi.CapSessionsDelete), hostapi.CapSessionsDelete))
-	g2, err := f.h.captureGrant(hostapi.CapSessionsDelete)
+	g2, err := f.h.gate.Capture(hostapi.CapSessionsDelete)
 	if err != nil {
 		t.Fatal(err)
 	}
-	guard2, err := f.h.mutationGuard(context.WithValue(ctx, callGrantKey{}, g2), hostapi.CapSessionsDelete, scope, true)
+	guard2, err := f.env().mutationGuard(context.WithValue(ctx, callGrantKey{}, g2), hostapi.CapSessionsDelete, scope, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, delErr2 := f.engine.DeleteHostSession(ctx, id, runtime.WorktreeCleanup{}, guard2)
-	if !errors.Is(delErr2, runtime.ErrWorktreeAutoMoveUnsupported) || f.h.mapError(delErr2).Code != hostapi.CodeNotSupported {
+	if !errors.Is(delErr2, runtime.ErrWorktreeAutoMoveUnsupported) || f.h.facade.mapError(delErr2).Code != hostapi.CodeNotSupported {
 		t.Fatalf("authorized delete over pending quarantine recovery: %v, want ErrWorktreeAutoMoveUnsupported -> NOT_SUPPORTED", delErr2)
 	}
 	if _, err := os.Lstat(identity.Path); !os.IsNotExist(err) {

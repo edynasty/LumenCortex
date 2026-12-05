@@ -293,6 +293,23 @@ idempotently and without executing or resending anything.
 - Refusals (`ErrLegacyNodeDatabase`, `ErrSchemaTooNew`, a refused or no-op `db downgrade`) leave the database file and its WAL byte-identical. When a WAL exists the version is read through a read-only connection, because the last read-write connection to close would checkpoint the WAL into the main file and delete it; SQLite may create the derived `-shm` index.
 - Until the Node runtime is removed, it refuses a database whose `user_version` is 1 or greater, before it writes anything, so it can never write to a database Go has migrated.
 
+### Local daemon state
+
+`lcx-go daemon` keeps its persistent state in the profile state directory (`--state-dir`): `clients.json` (client identities, grants and revocations), `global_receipts.db` (the global control receipt domain: command namespaces, global command receipts, workspace receipt continuity and cleanup obligations) and `receipt_hmac.key`. Each workspace keeps its own command receipts in its `lumencortex.db`.
+
+- One daemon owns a state directory at a time. It holds `<state>/daemon-state.lock` exclusively from startup until it stops, independently of the runtime directory and endpoint: a second daemon is refused with `ErrDaemonStateInUse`. The kernel drops the lock when the owner dies. This proves exclusive access, not resource cleanup. `lcx-go daemon client` commands do not take the lock or run crash recovery; `client revoke` is principal-scoped and can run while a daemon serves.
+- `workspace.close` and `mcp.config.update` record obligations before touching the Engines they may affect. `cleanup_pending` keeps its unresolved slot until the owner proves completion (or proves no cleanup began), including waiting for detached MCP clients and Engine teardown. Ordinary ACK, receipt settlement and GC cannot release that obligation. The last verified release preserves a recorded result; without a result the receipt becomes `outcome_unknown`. If the owner disappears before completion can be recorded, or a legacy receipt has no verifiable owner, the successor preserves `cleanup_pending` and its quota. Reconcile with authorized, owned-resource evidence; restarting again or deleting receipt state is not proof.
+- Pruned workspace receipt history remains readable only while the global DB retains a verified proof for the original principal, workspace store, incarnation and receipt sequence. Retention keeps at most 4,096 such proofs without retaining their command namespaces. Missing, expired or invalid proofs require reconciliation; no historical proof allows command replay.
+
+Restoring from a backup: the workspace databases and `global_receipts.db` are separate SQLite databases, a backup of both is not one atomic snapshot, and no exactly-once guarantee spans them. The receipt continuity fence answers `RECONCILIATION_REQUIRED` to a workspace database restored to an earlier backup or rebuilt while the daemon state keeps its history, and to a `global_receipts.db` deleted while a workspace keeps its history. It cannot detect a restore of both to a mutually consistent earlier point. After such a restore, before any client reconnects:
+
+1. Disconnect every consumer and stop the daemon (`lcx-go daemon stop`).
+2. Restore the workspace databases and the daemon state directory.
+3. Revoke, in the restored state, every client identity that existed when the backup was taken: `lcx-go daemon client revoke <clientId>` (the daemon may stay stopped). A fresh handshake alone does not help: the restored state hands the same client its old command namespace back.
+4. Check the result: `lcx-go daemon client list` shows each old identity `revoked`.
+5. Register new client identities, give the new tokens to the consumers, then start the daemon and let them reconnect.
+6. Reconcile, from session/run state and the external systems, every external effect (files, processes, remote calls) that happened after the backup was taken. The restored receipts do not record those effects, and Core never replays them.
+
 ## Persistence data flow
 
 <p align="center">

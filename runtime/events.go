@@ -40,43 +40,309 @@ type EventStats struct {
 	PersistenceFailures uint64 `json:"persistenceFailures"`
 }
 
+const maxSubscriberLostRanges = 64
+
+type lostRange struct {
+	from      uint64
+	to        uint64
+	lost      int
+	maxSeq    uint64
+	maxDurOrd uint64
+	reset     bool
+}
+
+type queuedEvent struct {
+	event  Event
+	durOrd uint64
+}
+
 type subscriber struct {
+	mu        sync.Mutex
 	ch        chan Event
 	sessionID string
 	// filter is the exact event type this subscriber receives; "" receives every event. It is matched
 	// before a delivery enters the queue, so an excluded event never displaces a queued matching event,
 	// never adds to Dropped and never turns into a gap.
-	filter string
-	// lostFrom and lostTo delimit the durable cursors a full buffer made undeliverable since the
-	// subscriber last asked: a reader reports them as one gap and repairs it by resuming from its cursor.
-	lostFrom uint64
-	lostTo   uint64
-	lost     int
+	filter    string
+	trackLoss bool
+	// useQueue selects the single-mutex linearizable bounded FIFO queue (buf + notify) used by
+	// production SubscribeRuntimeEvents* streams (P2-FINAL-04). Enqueue, oldest-eviction, gap-range
+	// accounting, and consumer pop are atomic under mu with zero inter-select window.
+	useQueue bool
+	bufCap   int
+	buf      []queuedEvent
+	// Queue lifecycle (P2INC-OPUS-F01): notify is a wake-only token channel that is NEVER closed, so
+	// enqueue/pop may signal it at any time, including after close while queued events drain. done is
+	// closed exactly once, under mu, by the call that flips closed to true; a waiting pop observes it
+	// and returns once the queue is empty. Publishers, poppers, unsubscribe and bus close therefore
+	// never send on or close an already-closed channel.
+	notify chan struct{}
+	done   chan struct{}
+	closed bool
+
+	// nextDurOrd assigns a strictly increasing subscriber-local ordinal to every matching durable
+	// event (Cursor > 0). Two dropped durable events coalesce into one contiguous lostRange ONLY
+	// when the newly dropped event's ordinal equals last.maxDurOrd + 1, proving zero durable
+	// matching events were delivered in between.
+	nextDurOrd uint64
+	// durOrds maps Event.Seq -> durOrd for events currently buffered in legacy channel mode (ch).
+	durOrds map[uint64]uint64
+
+	// maxLostRanges bounds distinct disjoint lostRange records per subscriber (defaults to
+	// maxSubscriberLostRanges). Exceeding it transitions to explicit cursor-reset mode rather than
+	// fabricating an inaccurate exact lost count across delivered events.
+	maxLostRanges  int
+	lostRanges     []lostRange
+	sealLost       bool
+	lossOverflowed bool
+	resetFrom      uint64
+	resetTo        uint64
+	resetMaxSeq    uint64
 }
 
-// recordLost notes that one durable cursor was dropped for this subscriber. The caller holds b.mu.
-func (s *subscriber) recordLost(cursor uint64) {
-	if cursor == 0 {
+func (s *subscriber) lostCapLocked() int {
+	if s.maxLostRanges > 0 {
+		return s.maxLostRanges
+	}
+	return maxSubscriberLostRanges
+}
+
+func (s *subscriber) signalLocked() {
+	if s.notify == nil {
 		return
 	}
-	if s.lostFrom == 0 {
-		s.lostFrom = cursor
+	select {
+	case s.notify <- struct{}{}:
+	default:
 	}
-	s.lostTo = cursor
-	s.lost++
 }
 
-// takeLost returns and clears the losses recorded since the last call. b.mu makes it safe against
-// publish, which records a loss while it holds the same lock.
+func (s *subscriber) nextDurableOrdinalLocked(cursor uint64) uint64 {
+	if cursor == 0 {
+		return 0
+	}
+	s.nextDurOrd++
+	return s.nextDurOrd
+}
+
+// recordLostLocked records that one durable cursor with subscriber-local durable ordinal durOrd was
+// dropped for this subscriber. Caller holds s.mu.
+func (s *subscriber) recordLostLocked(cursor, seq, durOrd uint64) {
+	if !s.trackLoss || cursor == 0 {
+		return
+	}
+	if s.lossOverflowed {
+		if s.resetFrom == 0 || cursor < s.resetFrom {
+			s.resetFrom = cursor
+		}
+		if cursor > s.resetTo {
+			s.resetTo = cursor
+		}
+		if seq > s.resetMaxSeq {
+			s.resetMaxSeq = seq
+		}
+		return
+	}
+	canMerge := false
+	if len(s.lostRanges) > 0 && !s.sealLost {
+		last := s.lostRanges[len(s.lostRanges)-1]
+		if durOrd != 0 && last.maxDurOrd != 0 {
+			// Strict contiguity proof: coalesce ONLY when no matching durable event was delivered
+			// between last and this dropped event.
+			canMerge = durOrd == last.maxDurOrd+1
+		} else {
+			canMerge = true
+		}
+	}
+	if !canMerge {
+		s.sealLost = false
+		if len(s.lostRanges) >= s.lostCapLocked() {
+			// Metadata bound reached: switch to explicit cursor-reset mode (O(1) memory, never
+			// merges disjoint ranges across delivered events into a false exact lost count).
+			s.lossOverflowed = true
+			s.resetFrom = s.lostRanges[0].from
+			s.resetTo = cursor
+			s.resetMaxSeq = seq
+			s.lostRanges = nil
+			return
+		}
+		s.lostRanges = append(s.lostRanges, lostRange{
+			from:      cursor,
+			to:        cursor,
+			lost:      1,
+			maxSeq:    seq,
+			maxDurOrd: durOrd,
+		})
+		return
+	}
+	last := &s.lostRanges[len(s.lostRanges)-1]
+	last.to = cursor
+	last.lost++
+	last.maxSeq = seq
+	last.maxDurOrd = durOrd
+}
+
+// enqueueQueueLocked pushes e into a linearizable loss-tracking queue under s.mu, atomically
+// evicting the oldest queued item and recording its loss when full (P2-FINAL-04).
+func (s *subscriber) enqueueQueue(e Event) (dropped bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return false
+	}
+	ord := s.nextDurableOrdinalLocked(e.Cursor)
+	if len(s.buf) < s.bufCap {
+		if len(s.lostRanges) > 0 {
+			s.sealLost = true
+		}
+		s.buf = append(s.buf, queuedEvent{event: e, durOrd: ord})
+		s.signalLocked()
+		return false
+	}
+	evicted := s.buf[0]
+	copy(s.buf, s.buf[1:])
+	s.buf[len(s.buf)-1] = queuedEvent{event: e, durOrd: ord}
+	s.recordLostLocked(evicted.event.Cursor, evicted.event.Seq, evicted.durOrd)
+	s.signalLocked()
+	return true
+}
+
+// pop atomically pops the oldest queued event together with every lost range / explicit reset
+// strictly preceding that event under s.mu, sealing future drops so no subsequent eviction can ever
+// coalesce across the delivered event (P2-FINAL-04).
+func (s *subscriber) pop(ctx context.Context) (Event, []lostRange, bool) {
+	for {
+		s.mu.Lock()
+		if len(s.buf) > 0 {
+			item := s.buf[0]
+			copy(s.buf, s.buf[1:])
+			s.buf = s.buf[:len(s.buf)-1]
+			gaps := s.takeLostBeforeLocked(item.event.Seq)
+			if len(s.lostRanges) > 0 {
+				s.sealLost = true
+			}
+			if len(s.buf) > 0 {
+				s.signalLocked()
+			}
+			s.mu.Unlock()
+			return item.event, gaps, true
+		}
+		if s.closed {
+			s.mu.Unlock()
+			return Event{}, nil, false
+		}
+		notify, done := s.notify, s.done
+		s.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return Event{}, nil, false
+		case <-notify:
+		case <-done:
+		}
+	}
+}
+
+func (s *subscriber) closeSub() {
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
+	s.closed = true
+	if s.useQueue {
+		// Queued events stay deliverable (drain contract); only the lifecycle channel closes.
+		if s.done != nil {
+			close(s.done)
+		}
+	} else if s.ch != nil {
+		close(s.ch)
+	}
+	s.mu.Unlock()
+}
+
+func (s *subscriber) takeLostBeforeLocked(beforeSeq uint64) []lostRange {
+	if s.lossOverflowed {
+		if s.resetMaxSeq < beforeSeq {
+			out := []lostRange{{
+				from:   s.resetFrom,
+				to:     s.resetTo,
+				lost:   0,
+				maxSeq: s.resetMaxSeq,
+				reset:  true,
+			}}
+			s.lossOverflowed = false
+			s.resetFrom = 0
+			s.resetTo = 0
+			s.resetMaxSeq = 0
+			return out
+		}
+		// Reset spans across beforeSeq (possible only with direct channel consumption): still signal
+		// explicit cursor reset strictly before beforeSeq without fabricating an exact count.
+		out := []lostRange{{
+			from:   s.resetFrom,
+			to:     0,
+			lost:   0,
+			maxSeq: beforeSeq - 1,
+			reset:  true,
+		}}
+		s.resetFrom = 0
+		return out
+	}
+	if len(s.lostRanges) == 0 {
+		return nil
+	}
+	n := 0
+	for n < len(s.lostRanges) && s.lostRanges[n].maxSeq < beforeSeq {
+		n++
+	}
+	if n == 0 {
+		return nil
+	}
+	out := append([]lostRange(nil), s.lostRanges[:n]...)
+	remaining := copy(s.lostRanges, s.lostRanges[n:])
+	s.lostRanges = s.lostRanges[:remaining]
+	if len(s.lostRanges) == 0 {
+		s.sealLost = false
+	}
+	return out
+}
+
+// takeLost returns and clears the oldest loss range recorded since the last call.
 func (b *eventBus) takeLost(s *subscriber) (from, to uint64, lost int) {
 	if s == nil {
 		return 0, 0, 0
 	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	from, to, lost = s.lostFrom, s.lostTo, s.lost
-	s.lostFrom, s.lostTo, s.lost = 0, 0, 0
-	return from, to, lost
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.lossOverflowed {
+		from, to = s.resetFrom, s.resetTo
+		s.lossOverflowed = false
+		s.resetFrom = 0
+		s.resetTo = 0
+		s.resetMaxSeq = 0
+		return from, to, 0
+	}
+	if len(s.lostRanges) == 0 {
+		return 0, 0, 0
+	}
+	first := s.lostRanges[0]
+	remaining := copy(s.lostRanges, s.lostRanges[1:])
+	s.lostRanges = s.lostRanges[:remaining]
+	if len(s.lostRanges) == 0 {
+		s.sealLost = false
+	}
+	return first.from, first.to, first.lost
+}
+
+// takeLostBefore returns and removes every leading contiguous lost range (or explicit cursor reset)
+// whose events strictly preceded beforeSeq, keeping any later overflow range for the next delivery.
+func (b *eventBus) takeLostBefore(s *subscriber, beforeSeq uint64) []lostRange {
+	if s == nil || beforeSeq == 0 {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.takeLostBeforeLocked(beforeSeq)
 }
 
 // eventBus fans events out to subscribers without ever waiting for one (I11).
@@ -106,7 +372,7 @@ func (b *eventBus) subscribe(buffer int) (<-chan Event, func()) {
 }
 
 func (b *eventBus) subscribeSession(buffer int, sessionID string) (<-chan Event, func()) {
-	ch, _, unsubscribe := b.subscribeSessionLoss(buffer, sessionID)
+	ch, _, unsubscribe := b.subscribeSessionInternal(buffer, sessionID, "", false)
 	return ch, unsubscribe
 }
 
@@ -121,6 +387,49 @@ func (b *eventBus) subscribeSessionLoss(buffer int, sessionID string) (<-chan Ev
 // The selector is applied at queueing time, so ordinary excluded events have no delivery cost and
 // cannot manufacture a loss (HP1C-SOL-F03).
 func (b *eventBus) subscribeSessionLossFiltered(buffer int, sessionID, filter string) (<-chan Event, *subscriber, func()) {
+	return b.subscribeSessionInternal(buffer, sessionID, filter, true)
+}
+
+// subscribeLossQueue subscribes to matching events for sessionID using the single-mutex linearizable
+// bounded FIFO queue (s.pop(ctx)) with exact gap isolation and bounded cursor-reset mode (P2-FINAL-04).
+func (b *eventBus) subscribeLossQueue(buffer int, sessionID, filter string) (*subscriber, func()) {
+	if buffer <= 0 {
+		buffer = 128
+	}
+	buffer = min(buffer, 4096)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed {
+		s := &subscriber{sessionID: sessionID, filter: filter, trackLoss: true, useQueue: true, bufCap: buffer, closed: true}
+		return s, func() {}
+	}
+	b.nextSubID++
+	id := b.nextSubID
+	s := &subscriber{
+		sessionID: sessionID,
+		filter:    filter,
+		trackLoss: true,
+		useQueue:  true,
+		bufCap:    buffer,
+		buf:       make([]queuedEvent, 0, buffer),
+		notify:    make(chan struct{}, 1),
+		done:      make(chan struct{}),
+	}
+	b.subs[id] = s
+	return s, func() {
+		b.mu.Lock()
+		current, ok := b.subs[id]
+		if ok {
+			delete(b.subs, id)
+		}
+		b.mu.Unlock()
+		if ok {
+			current.closeSub()
+		}
+	}
+}
+
+func (b *eventBus) subscribeSessionInternal(buffer int, sessionID, filter string, trackLoss bool) (<-chan Event, *subscriber, func()) {
 	if buffer <= 0 {
 		buffer = 128
 	}
@@ -134,14 +443,26 @@ func (b *eventBus) subscribeSessionLossFiltered(buffer int, sessionID, filter st
 	}
 	b.nextSubID++
 	id := b.nextSubID
-	s := &subscriber{ch: make(chan Event, buffer), sessionID: sessionID, filter: filter}
+	s := &subscriber{
+		ch:        make(chan Event, buffer),
+		sessionID: sessionID,
+		filter:    filter,
+		trackLoss: trackLoss,
+		bufCap:    buffer,
+	}
+	if trackLoss {
+		s.durOrds = make(map[uint64]uint64, buffer+2)
+	}
 	b.subs[id] = s
 	return s.ch, s, func() {
 		b.mu.Lock()
-		defer b.mu.Unlock()
-		if current, ok := b.subs[id]; ok {
+		current, ok := b.subs[id]
+		if ok {
 			delete(b.subs, id)
-			close(current.ch)
+		}
+		b.mu.Unlock()
+		if ok {
+			current.closeSub()
 		}
 	}
 }
@@ -218,28 +539,71 @@ func (b *eventBus) publish(eventType, sessionID string, payload any) Event {
 		if s.filter != "" && s.filter != eventType {
 			continue
 		}
+		if s.useQueue {
+			if s.enqueueQueue(e) {
+				b.dropped.Add(1)
+			}
+			continue
+		}
+		s.mu.Lock()
+		if s.closed {
+			s.mu.Unlock()
+			continue
+		}
+		var ord uint64
+		if s.trackLoss {
+			ord = s.nextDurableOrdinalLocked(e.Cursor)
+			if ord != 0 {
+				if len(s.durOrds) > s.bufCap*4+16 {
+					// Trim stale consumed ordinals safely in legacy channel mode.
+					minKeep := uint64(0)
+					if e.Seq > uint64(s.bufCap*4) {
+						minKeep = e.Seq - uint64(s.bufCap*4)
+					}
+					for k := range s.durOrds {
+						if k < minKeep {
+							delete(s.durOrds, k)
+						}
+					}
+				}
+				s.durOrds[e.Seq] = ord
+			}
+		}
 		select {
 		case s.ch <- e:
+			if len(s.lostRanges) > 0 {
+				s.sealLost = true
+			}
+			s.mu.Unlock()
 			continue
 		default:
 		}
-		// The buffer is full. Discard this subscriber's oldest event rather than
-		// block the runtime or let a slow UI grow memory without bound. Only
-		// publish sends and the lock is held, so the retry below succeeds; the
-		// consumer may have drained the buffer meanwhile, in which case nothing
-		// was discarded.
+		droppedOne := false
 		select {
 		case dropped := <-s.ch:
+			droppedOne = true
 			b.dropped.Add(1)
-			s.recordLost(dropped.Cursor)
+			dropOrd := uint64(0)
+			if s.durOrds != nil {
+				dropOrd = s.durOrds[dropped.Seq]
+				delete(s.durOrds, dropped.Seq)
+			}
+			s.recordLostLocked(dropped.Cursor, dropped.Seq, dropOrd)
 		default:
 		}
 		select {
 		case s.ch <- e:
+			if !droppedOne && len(s.lostRanges) > 0 {
+				s.sealLost = true
+			}
 		default:
 			b.dropped.Add(1)
-			s.recordLost(e.Cursor)
+			if s.durOrds != nil {
+				delete(s.durOrds, e.Seq)
+			}
+			s.recordLostLocked(e.Cursor, e.Seq, ord)
 		}
+		s.mu.Unlock()
 	}
 	if eventType == "run.stopped" {
 		// Clear the session's run binding only when it still names the run this stop belongs to. A
@@ -266,7 +630,7 @@ func (b *eventBus) close() {
 	}
 	b.closed = true
 	for id, s := range b.subs {
-		close(s.ch)
+		s.closeSub()
 		delete(b.subs, id)
 	}
 }
@@ -326,7 +690,15 @@ const gapEventType = "hub.events.gap"
 // gapEvent is the subscriber-facing record of lost deliveries: the durable cursor range it must read
 // again. It is built for one subscriber, so it never enters the bus or another subscriber's stream.
 func (b *eventBus) gapEvent(sessionID string, from, to uint64, lost int) Event {
-	raw, _ := json.Marshal(map[string]any{"from": from, "to": to, "lost": lost})
+	return b.gapEventRange(sessionID, lostRange{from: from, to: to, lost: lost})
+}
+
+func (b *eventBus) gapEventRange(sessionID string, r lostRange) Event {
+	payload := map[string]any{"from": r.from, "to": r.to, "lost": r.lost}
+	if r.reset {
+		payload["reset"] = true
+	}
+	raw, _ := json.Marshal(payload)
 	id, _ := newRunID()
 	b.mu.Lock()
 	runID := b.runs[sessionID]

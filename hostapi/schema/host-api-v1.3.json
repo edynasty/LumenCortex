@@ -50,6 +50,44 @@
       ],
       "type": "object"
     },
+    "AcknowledgeReceiptRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "commandId": {
+          "type": "string"
+        },
+        "commandNamespace": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "commandId",
+        "commandNamespace",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "AcknowledgeReceiptResult": {
+      "properties": {
+        "acknowledged": {
+          "type": "boolean"
+        },
+        "alreadyAcknowledged": {
+          "type": "boolean"
+        },
+        "receipt": {
+          "$ref": "#/$defs/CommandReceipt"
+        }
+      },
+      "required": [
+        "acknowledged",
+        "receipt"
+      ],
+      "type": "object"
+    },
     "ActiveRunsRequest": {
       "additionalProperties": false,
       "properties": {
@@ -537,6 +575,159 @@
       ],
       "type": "object"
     },
+    "ConfigGetRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": null,
+      "type": "object"
+    },
+    "ConfigPatchRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "document": {
+          "description": "any JSON value"
+        },
+        "expectedDigest": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "scopeKind": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "document",
+        "expectedDigest",
+        "scopeKind"
+      ],
+      "type": "object"
+    },
+    "ConfigPatchResult": {
+      "properties": {
+        "configGeneration": {
+          "type": "integer"
+        },
+        "digest": {
+          "type": "string"
+        },
+        "scopeKind": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "configGeneration",
+        "digest",
+        "scopeKind"
+      ],
+      "type": "object"
+    },
+    "ConfigSchemaRequest": {
+      "additionalProperties": false,
+      "properties": {},
+      "required": null,
+      "type": "object"
+    },
+    "ConfigSchemaView": {
+      "properties": {
+        "digest": {
+          "type": "string"
+        },
+        "schema": {
+          "description": "any JSON value"
+        }
+      },
+      "required": [
+        "digest",
+        "schema"
+      ],
+      "type": "object"
+    },
+    "ConfigTrustSetRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "expectedGlobalDigest": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "trusted": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "expectedGlobalDigest",
+        "scope",
+        "trusted"
+      ],
+      "type": "object"
+    },
+    "ConfigTrustSetResult": {
+      "properties": {
+        "configGeneration": {
+          "type": "integer"
+        },
+        "globalDigest": {
+          "type": "string"
+        },
+        "trusted": {
+          "type": "boolean"
+        },
+        "workspaceId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "configGeneration",
+        "globalDigest",
+        "trusted",
+        "workspaceId"
+      ],
+      "type": "object"
+    },
+    "ConfigView": {
+      "properties": {
+        "configGeneration": {
+          "type": "integer"
+        },
+        "effective": {
+          "description": "any JSON value"
+        },
+        "globalDigest": {
+          "type": "string"
+        },
+        "globalDocument": {
+          "description": "any JSON value"
+        },
+        "schemaDigest": {
+          "type": "string"
+        },
+        "trusted": {
+          "type": "boolean"
+        },
+        "workspaceDigest": {
+          "type": "string"
+        },
+        "workspaceDocument": {
+          "description": "any JSON value"
+        }
+      },
+      "required": [
+        "configGeneration",
+        "effective",
+        "globalDigest",
+        "globalDocument",
+        "schemaDigest",
+        "trusted"
+      ],
+      "type": "object"
+    },
     "CreateSessionRequest": {
       "additionalProperties": false,
       "properties": {
@@ -553,6 +744,92 @@
       "required": [
         "goal",
         "scope"
+      ],
+      "type": "object"
+    },
+    "CredentialRefStatus": {
+      "properties": {
+        "configured": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "configured",
+        "name"
+      ],
+      "type": "object"
+    },
+    "CredentialsDeleteRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "CredentialsMutationResult": {
+      "properties": {
+        "configured": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "configured",
+        "name"
+      ],
+      "type": "object"
+    },
+    "CredentialsSetRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "value"
+      ],
+      "type": "object"
+    },
+    "CredentialsStatusRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": null,
+      "type": "object"
+    },
+    "CredentialsStatusView": {
+      "properties": {
+        "credentials": {
+          "items": {
+            "$ref": "#/$defs/CredentialRefStatus"
+          },
+          "type": "array"
+        },
+        "storeAvailable": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "credentials",
+        "storeAvailable"
       ],
       "type": "object"
     },
@@ -584,6 +861,99 @@
       },
       "required": [
         "reason"
+      ],
+      "type": "object"
+    },
+    "DaemonDrainRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "type": "string"
+        },
+        "confirm": {
+          "type": "boolean"
+        },
+        "waitMs": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "type": "object"
+    },
+    "DaemonDrainResult": {
+      "properties": {
+        "state": {
+          "type": "string"
+        },
+        "unconfirmed": {
+          "type": "boolean"
+        },
+        "workspaces": {
+          "items": {
+            "$ref": "#/$defs/ManagedWorkspaceView"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "state",
+        "workspaces"
+      ],
+      "type": "object"
+    },
+    "DaemonHealthRequest": {
+      "additionalProperties": false,
+      "properties": {},
+      "required": null,
+      "type": "object"
+    },
+    "DaemonHealthView": {
+      "properties": {
+        "activeStreams": {
+          "type": "integer"
+        },
+        "configGeneration": {
+          "type": "integer"
+        },
+        "degradedCount": {
+          "type": "integer"
+        },
+        "hostApi": {
+          "type": "string"
+        },
+        "productVersion": {
+          "type": "string"
+        },
+        "serverInstanceId": {
+          "type": "string"
+        },
+        "startedAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "wireProtocol": {
+          "type": "string"
+        },
+        "workspaceCount": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "activeStreams",
+        "configGeneration",
+        "degradedCount",
+        "hostApi",
+        "productVersion",
+        "serverInstanceId",
+        "startedAt",
+        "state",
+        "wireProtocol",
+        "workspaceCount"
       ],
       "type": "object"
     },
@@ -1136,6 +1506,92 @@
       ],
       "type": "object"
     },
+    "HostResourceInventoryView": {
+      "properties": {
+        "activeDebugSessions": {
+          "type": "integer"
+        },
+        "activeJobs": {
+          "type": "integer"
+        },
+        "activeRunSessions": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "admittingJobs": {
+          "type": "integer"
+        },
+        "lspServers": {
+          "type": "integer"
+        },
+        "mcpServers": {
+          "type": "integer"
+        },
+        "runningPlugins": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "activeDebugSessions",
+        "activeJobs",
+        "activeRunSessions",
+        "admittingJobs",
+        "lspServers",
+        "mcpServers",
+        "runningPlugins"
+      ],
+      "type": "object"
+    },
+    "IPCCommandMeta": {
+      "additionalProperties": false,
+      "properties": {
+        "commandId": {
+          "type": "string"
+        },
+        "commandNamespace": {
+          "type": "string"
+        },
+        "requiredCapabilities": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": null,
+      "type": "object"
+    },
+    "IPCRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "$ref": "#/$defs/IPCCommandMeta"
+        },
+        "params": {
+          "description": "any JSON value"
+        }
+      },
+      "required": [
+        "params"
+      ],
+      "type": "object"
+    },
+    "IPCResponse": {
+      "properties": {
+        "receipt": {
+          "$ref": "#/$defs/CommandReceipt"
+        },
+        "result": {
+          "description": "any JSON value"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "type": "object"
+    },
     "JobOutputView": {
       "properties": {
         "jobId": {
@@ -1336,6 +1792,125 @@
       },
       "required": [
         "scope"
+      ],
+      "type": "object"
+    },
+    "MCPConfigGetRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "scopeKind": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "scopeKind"
+      ],
+      "type": "object"
+    },
+    "MCPConfigUpdateRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "expectedDigest": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "scopeKind": {
+          "type": "string"
+        },
+        "servers": {
+          "description": "any JSON value"
+        }
+      },
+      "required": [
+        "expectedDigest",
+        "scopeKind",
+        "servers"
+      ],
+      "type": "object"
+    },
+    "MCPConfigView": {
+      "properties": {
+        "configGeneration": {
+          "type": "integer"
+        },
+        "digest": {
+          "type": "string"
+        },
+        "scopeKind": {
+          "type": "string"
+        },
+        "servers": {
+          "description": "any JSON value"
+        }
+      },
+      "required": [
+        "configGeneration",
+        "digest",
+        "scopeKind",
+        "servers"
+      ],
+      "type": "object"
+    },
+    "ManagedWorkspaceView": {
+      "properties": {
+        "attachments": {
+          "type": "integer"
+        },
+        "dbIncarnation": {
+          "type": "string"
+        },
+        "faultCode": {
+          "type": "string",
+          "x-open-enum": [
+            "INVALID_ARGUMENT",
+            "PAYLOAD_TOO_LARGE",
+            "NOT_FOUND",
+            "NOT_AUTHENTICATED",
+            "PERMISSION_DENIED",
+            "WORKSPACE_UNTRUSTED",
+            "RUN_HELD",
+            "CAPACITY_EXCEEDED",
+            "LEASE_CONFLICT",
+            "PRECONDITION_FAILED",
+            "STALE_EPOCH",
+            "IDEMPOTENCY_CONFLICT",
+            "RECONCILIATION_REQUIRED",
+            "OUTCOME_UNKNOWN",
+            "CURSOR_EXPIRED",
+            "CURSOR_SCOPE_MISMATCH",
+            "SCHEMA_TOO_NEW",
+            "NOT_SUPPORTED",
+            "VERSION_INCOMPATIBLE",
+            "SERVER_DRAINING",
+            "UNAVAILABLE",
+            "DEADLINE_EXCEEDED",
+            "CANCELLED",
+            "INTERNAL"
+          ]
+        },
+        "inventory": {
+          "$ref": "#/$defs/HostResourceInventoryView"
+        },
+        "keepOpen": {
+          "type": "boolean"
+        },
+        "state": {
+          "type": "string"
+        },
+        "workspace": {
+          "$ref": "#/$defs/WorkspaceView"
+        }
+      },
+      "required": [
+        "attachments",
+        "inventory",
+        "state",
+        "workspace"
       ],
       "type": "object"
     },
@@ -1668,6 +2243,77 @@
         "name",
         "state",
         "version"
+      ],
+      "type": "object"
+    },
+    "PluginWorkspaceReconcileView": {
+      "properties": {
+        "degraded": {
+          "type": "boolean"
+        },
+        "failureCount": {
+          "type": "integer"
+        },
+        "observedGeneration": {
+          "type": "integer"
+        },
+        "workspaceId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "observedGeneration",
+        "workspaceId"
+      ],
+      "type": "object"
+    },
+    "PluginsDesiredUpdateRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "expectedDigest": {
+          "type": "string"
+        },
+        "pluginId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "enabled",
+        "expectedDigest",
+        "pluginId"
+      ],
+      "type": "object"
+    },
+    "PluginsDesiredUpdateResult": {
+      "properties": {
+        "desiredGeneration": {
+          "type": "integer"
+        },
+        "digest": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "pluginId": {
+          "type": "string"
+        },
+        "workspaces": {
+          "items": {
+            "$ref": "#/$defs/PluginWorkspaceReconcileView"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "desiredGeneration",
+        "digest",
+        "enabled",
+        "pluginId",
+        "workspaces"
       ],
       "type": "object"
     },
@@ -3397,6 +4043,142 @@
       ],
       "type": "object"
     },
+    "WorkspaceCloseRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "confirm": {
+          "type": "boolean"
+        },
+        "expectedRevision": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "scope"
+      ],
+      "type": "object"
+    },
+    "WorkspaceCloseResult": {
+      "properties": {
+        "closed": {
+          "type": "boolean"
+        },
+        "inventory": {
+          "$ref": "#/$defs/HostResourceInventoryView"
+        },
+        "state": {
+          "type": "string"
+        },
+        "unconfirmed": {
+          "type": "boolean"
+        },
+        "workspaceId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "closed",
+        "inventory",
+        "state",
+        "workspaceId"
+      ],
+      "type": "object"
+    },
+    "WorkspaceListRequest": {
+      "additionalProperties": false,
+      "properties": {},
+      "required": null,
+      "type": "object"
+    },
+    "WorkspaceListView": {
+      "properties": {
+        "workspaces": {
+          "items": {
+            "$ref": "#/$defs/ManagedWorkspaceView"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "workspaces"
+      ],
+      "type": "object"
+    },
+    "WorkspaceOpenRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "keepOpen": {
+          "type": "boolean"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "WorkspaceOpenView": {
+      "properties": {
+        "attachmentId": {
+          "type": "string"
+        },
+        "dbIncarnation": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "workspace": {
+          "$ref": "#/$defs/WorkspaceView"
+        }
+      },
+      "required": [
+        "attachmentId",
+        "state",
+        "workspace"
+      ],
+      "type": "object"
+    },
+    "WorkspaceReleaseRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "attachmentId": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "attachmentId",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "WorkspaceReleaseResult": {
+      "properties": {
+        "attachmentId": {
+          "type": "string"
+        },
+        "remainingAttachments": {
+          "type": "integer"
+        },
+        "workspaceId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "attachmentId",
+        "remainingAttachments",
+        "workspaceId"
+      ],
+      "type": "object"
+    },
     "WorkspaceView": {
       "properties": {
         "displayName": {
@@ -3537,7 +4319,17 @@
       "checks.approval.write.v1",
       "checks.session.accept.v1",
       "checks.session.read.v1",
+      "commands.receipts.acknowledge.v1",
+      "commands.receipts.durable.v1",
       "commands.receipts.process.v1",
+      "config.mcp.write.v1",
+      "config.plugins.write.v1",
+      "config.trust.write.v1",
+      "configuration.v1",
+      "credentials.read.v1",
+      "credentials.write.v1",
+      "daemon.admin.v1",
+      "daemon.detach.v1",
       "events.session.detail.v1",
       "events.session.history.v1",
       "events.session.query.v1",
@@ -3576,18 +4368,6 @@
       {
         "name": "cognitive.v1",
         "reason": "not in Host API v1"
-      },
-      {
-        "name": "commands.receipts.durable.v1",
-        "reason": "HP-P2: durable admission receipts"
-      },
-      {
-        "name": "configuration.v1",
-        "reason": "not in Host API v1"
-      },
-      {
-        "name": "daemon.detach.v1",
-        "reason": "HP-P2: local daemon host"
       },
       {
         "name": "debug.dap.v1",
@@ -4184,6 +4964,159 @@
       "since": "1.2"
     },
     {
+      "name": "workspace.open",
+      "kind": "command",
+      "capability": "daemon.detach.v1",
+      "request": "WorkspaceOpenRequest",
+      "response": "WorkspaceOpenView",
+      "idempotent": false,
+      "since": "1.3"
+    },
+    {
+      "name": "workspace.release",
+      "kind": "command",
+      "capability": "daemon.detach.v1",
+      "request": "WorkspaceReleaseRequest",
+      "response": "WorkspaceReleaseResult",
+      "idempotent": true,
+      "since": "1.3"
+    },
+    {
+      "name": "workspace.close",
+      "kind": "command",
+      "capability": "daemon.admin.v1",
+      "request": "WorkspaceCloseRequest",
+      "response": "WorkspaceCloseResult",
+      "idempotent": false,
+      "since": "1.3"
+    },
+    {
+      "name": "workspace.list",
+      "kind": "query",
+      "capability": "daemon.detach.v1",
+      "request": "WorkspaceListRequest",
+      "response": "WorkspaceListView",
+      "idempotent": true,
+      "since": "1.3"
+    },
+    {
+      "name": "daemon.health",
+      "kind": "query",
+      "capability": "daemon.detach.v1",
+      "request": "DaemonHealthRequest",
+      "response": "DaemonHealthView",
+      "idempotent": true,
+      "since": "1.3"
+    },
+    {
+      "name": "daemon.drain",
+      "kind": "command",
+      "capability": "daemon.admin.v1",
+      "request": "DaemonDrainRequest",
+      "response": "DaemonDrainResult",
+      "idempotent": false,
+      "since": "1.3"
+    },
+    {
+      "name": "config.schema",
+      "kind": "query",
+      "capability": "configuration.v1",
+      "request": "ConfigSchemaRequest",
+      "response": "ConfigSchemaView",
+      "idempotent": true,
+      "since": "1.3"
+    },
+    {
+      "name": "config.get",
+      "kind": "query",
+      "capability": "configuration.v1",
+      "request": "ConfigGetRequest",
+      "response": "ConfigView",
+      "idempotent": true,
+      "since": "1.3"
+    },
+    {
+      "name": "config.patch",
+      "kind": "command",
+      "capability": "configuration.v1",
+      "request": "ConfigPatchRequest",
+      "response": "ConfigPatchResult",
+      "idempotent": false,
+      "since": "1.3"
+    },
+    {
+      "name": "config.trust.set",
+      "kind": "command",
+      "capability": "config.trust.write.v1",
+      "request": "ConfigTrustSetRequest",
+      "response": "ConfigTrustSetResult",
+      "idempotent": false,
+      "since": "1.3"
+    },
+    {
+      "name": "credentials.status",
+      "kind": "query",
+      "capability": "credentials.read.v1",
+      "request": "CredentialsStatusRequest",
+      "response": "CredentialsStatusView",
+      "idempotent": true,
+      "since": "1.3"
+    },
+    {
+      "name": "credentials.set",
+      "kind": "command",
+      "capability": "credentials.write.v1",
+      "request": "CredentialsSetRequest",
+      "response": "CredentialsMutationResult",
+      "idempotent": false,
+      "since": "1.3"
+    },
+    {
+      "name": "credentials.delete",
+      "kind": "command",
+      "capability": "credentials.write.v1",
+      "request": "CredentialsDeleteRequest",
+      "response": "CredentialsMutationResult",
+      "idempotent": false,
+      "since": "1.3"
+    },
+    {
+      "name": "mcp.config.get",
+      "kind": "query",
+      "capability": "configuration.v1",
+      "request": "MCPConfigGetRequest",
+      "response": "MCPConfigView",
+      "idempotent": true,
+      "since": "1.3"
+    },
+    {
+      "name": "mcp.config.update",
+      "kind": "command",
+      "capability": "config.mcp.write.v1",
+      "request": "MCPConfigUpdateRequest",
+      "response": "MCPConfigView",
+      "idempotent": false,
+      "since": "1.3"
+    },
+    {
+      "name": "plugins.desired.update",
+      "kind": "command",
+      "capability": "config.plugins.write.v1",
+      "request": "PluginsDesiredUpdateRequest",
+      "response": "PluginsDesiredUpdateResult",
+      "idempotent": false,
+      "since": "1.3"
+    },
+    {
+      "name": "execution.receipt.acknowledge",
+      "kind": "command",
+      "capability": "commands.receipts.acknowledge.v1",
+      "request": "AcknowledgeReceiptRequest",
+      "response": "AcknowledgeReceiptResult",
+      "idempotent": true,
+      "since": "1.3"
+    },
+    {
       "name": "worktree.quarantine.list",
       "kind": "query",
       "capability": "worktrees.quarantine.read.v1",
@@ -4203,9 +5136,11 @@
     }
   ],
   "receiptDurability": [
-    "process"
+    "process",
+    "durable"
   ],
   "transports": [
-    "embedded"
+    "embedded",
+    "daemon"
   ]
 }

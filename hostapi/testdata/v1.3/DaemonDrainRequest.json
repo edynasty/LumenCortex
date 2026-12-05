@@ -1,0 +1,5 @@
+{
+  "action": "string-1",
+  "confirm": true,
+  "waitMs": 2
+}

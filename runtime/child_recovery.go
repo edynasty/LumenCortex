@@ -1,11 +1,11 @@
 package runtime
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/edynasty/LumenCortex/internal/runlock"
 	"github.com/edynasty/LumenCortex/internal/session"
@@ -35,7 +35,7 @@ func (s *RunSupervisor) RecoverNativeChild(ctx context.Context, c ChildRecoveryC
 }
 
 // Internal callers do not acquire the Host's authority by entering dispatch.
-func (s *RunSupervisor) recoverNativeChild(ctx context.Context, c ChildRecoveryCommand) (ChildRecoveryResult, error) {
+func (s *RunSupervisor) recoverNativeChild(ctx context.Context, c ChildRecoveryCommand) (result ChildRecoveryResult, err error) {
 	e := s.engine
 	prior, found, err := e.store.ChildCommandResult(ctx, c)
 	if err != nil {
@@ -59,11 +59,11 @@ func (s *RunSupervisor) recoverNativeChild(ctx context.Context, c ChildRecoveryC
 			return ChildRecoveryResult{}, err
 		}
 	case ChildAbandon, ChildRestart, ChildReexplore:
-		lock, err := e.acquireRun(ctx, c.ChildID)
-		if err != nil {
-			return ChildRecoveryResult{}, err
+		lock, lockErr := e.acquireRun(ctx, c.ChildID)
+		if lockErr != nil {
+			return ChildRecoveryResult{}, lockErr
 		}
-		defer lock.Release()
+		defer func() { err = errors.Join(err, lock.Release()) }()
 		prior, found, err = e.store.ChildCommandResult(ctx, c)
 		if err != nil {
 			return ChildRecoveryResult{}, err
@@ -86,7 +86,7 @@ func (s *RunSupervisor) recoverNativeChild(ctx context.Context, c ChildRecoveryC
 	}
 	// BeginRun succeeded. Do not turn caller cancellation after commit into a
 	// second execution: the durable command is independently retrievable.
-	result, found, err := e.store.ChildCommandResult(context.WithoutCancel(ctx), c)
+	result, found, err = e.store.ChildCommandResult(context.WithoutCancel(ctx), c)
 	if err != nil {
 		return ChildRecoveryResult{}, err
 	}
@@ -174,7 +174,7 @@ func (e *Engine) admitChildRecovery(ctx context.Context, id string, opts AgentOp
 	return opts, nil
 }
 
-func (s *RunSupervisor) startChildSuccessor(ctx context.Context, c ChildRecoveryCommand, reserved string) error {
+func (s *RunSupervisor) startChildSuccessor(ctx context.Context, c ChildRecoveryCommand, reserved string) (err error) {
 	e := s.engine
 	old, err := e.store.ChildLaunch(ctx, c.ChildID)
 	if err != nil {
@@ -222,16 +222,11 @@ func (s *RunSupervisor) startChildSuccessor(ctx context.Context, c ChildRecovery
 		}
 	}
 	if reserved == "" {
-		lease, err := runlock.TryAcquire(e.runDir(), id)
-		if err != nil {
-			return err
+		lease, lockErr := runlock.TryAcquire(e.runDir(), id)
+		if lockErr != nil {
+			return lockErr
 		}
-		held := true
-		defer func() {
-			if held {
-				_ = lease.Release()
-			}
-		}()
+		defer func() { err = errors.Join(err, lease.Release()) }()
 		stored := old.Workspace
 		var runtime json.RawMessage
 		var plan SessionRuntime
@@ -268,43 +263,29 @@ func (s *RunSupervisor) startChildSuccessor(ctx context.Context, c ChildRecovery
 		if old.Kind == RelationExecution {
 			_, receipt, provisionErr := e.provisionWorktree(ctx, id, plan)
 			if provisionErr != nil {
-				releaseErr := lease.Release()
-				held = false
-				if releaseErr != nil {
-					return errors.Join(provisionErr, releaseErr)
+				// The durable command already names this successor. Keep that session and
+				// settle the abort under its bootstrap lock rather than deleting the row
+				// and leaving the command pointing at a missing successor.
+				var cleanupErr error
+				switch {
+				case receipt.created.Path != "":
+					cleanupErr = ErrWorktreeAutoMoveUnsupported
+				case receipt.attempted:
+					cleanupErr = ErrWorktreeOwnership
 				}
-				_, cleanErr := e.deleteSession(context.WithoutCancel(ctx), id, WorktreeCleanup{}, true, &receipt, nil)
-				var abortErr error
-				if cleanErr != nil {
-					checkoutCreated := receipt.created.Path != ""
-					recommended := "verify_no_checkout_exists_then_discard_keep_branch"
-					if checkoutCreated {
-						recommended = "dispose_checkout_and_registration_locally_then_discard_keep_branch"
-					}
-					abortErr = e.recordChildLaunchAbort(context.WithoutCancel(ctx), session.ChildLaunchAbort{
-						SessionID:                      id,
-						ParentSessionID:                c.ParentID,
-						Stage:                          session.ChildLaunchAbortStageProvisionBinding,
-						Cause:                          provisionErr.Error(),
-						CleanupError:                   cleanErr.Error(),
-						WorktreePath:                   cmp.Or(receipt.created.Path, plan.Path),
-						Branch:                         cmp.Or(receipt.created.Branch, plan.Branch),
-						Base:                           cmp.Or(receipt.created.Base, plan.Base),
-						Head:                           receipt.created.Head,
-						CheckoutCreated:                checkoutCreated,
-						BindingCommitted:               false,
-						RequiresLocalDisposal:          checkoutCreated,
-						RequiresRegistrationResolution: checkoutCreated,
-						RecommendedCleanup:             recommended,
-					})
+				record := provisionLaunchAbort(id, c.ParentID, receipt, provisionErr, cleanupErr)
+				abortCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+				defer cancel()
+				abortErr := e.store.RecordChildLaunchAbort(abortCtx, record)
+				if abortErr != nil {
+					abortErr = errors.Join(session.ErrChildLaunchUnsettled, abortErr)
 				}
-				return errors.Join(provisionErr, cleanErr, abortErr)
+				return errors.Join(provisionErr, cleanupErr, abortErr)
 			}
 		}
 		if err := lease.Release(); err != nil {
 			return err
 		}
-		held = false
 	}
 	_, err = s.startWithCapacity(ctx, id, opts, &capacity)
 	return err

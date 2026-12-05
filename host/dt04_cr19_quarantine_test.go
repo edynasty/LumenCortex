@@ -141,6 +141,7 @@ func TestCR19HostQuarantineListInspectAndRestoreRefused(t *testing.T) {
 func TestCR19HostQuarantineNegotiationAndGrants(t *testing.T) {
 	t.Run("1.2 consumer", func(t *testing.T) {
 		h := newHarness(t, answer("done"), harnessOptions{git: true})
+		h.server = h.newTransport(t)
 		raw, _ := json.Marshal(hostapi.HandshakeRequest{ClientName: "old", ClientVersion: "1", HostAPI: "1.2"})
 		if _, err := h.server.Call(context.Background(), hostapi.MethodHandshake, raw); err != nil {
 			t.Fatal(err)

@@ -31,8 +31,8 @@ func newestWithin[T any](entries []T, bytes int) []T {
 	return entries[i:]
 }
 
-func (h *Embedded) boundedLegacyMessages(ctx context.Context, id string, before int64, limit int) (hostapi.MessagePage, error) {
-	rows, more, err := h.engine.HostLegacyMessages(ctx, id, before, limit, hostapi.MaxMessageContentBytes, hostapi.MaxPageBytes)
+func (f *WorkspaceFacade) boundedLegacyMessages(ctx context.Context, id string, before int64, limit int) (hostapi.MessagePage, error) {
+	rows, more, err := f.engine.HostLegacyMessages(ctx, id, before, limit, hostapi.MaxMessageContentBytes, hostapi.MaxPageBytes)
 	if err != nil {
 		return hostapi.MessagePage{}, err
 	}
@@ -49,7 +49,7 @@ func (h *Embedded) boundedLegacyMessages(ctx context.Context, id string, before 
 	return out, nil
 }
 
-func handleMessageViews(ctx context.Context, h *Embedded, raw json.RawMessage) (any, error) {
+func handleMessageViews(ctx context.Context, h *callEnv, raw json.RawMessage) (any, error) {
 	var req hostapi.MessageViewsRequest
 	if err := decode(raw, &req); err != nil {
 		return nil, err
@@ -93,7 +93,7 @@ func handleMessageViews(ctx context.Context, h *Embedded, raw json.RawMessage) (
 	return out, nil
 }
 
-func handleTaskView(ctx context.Context, h *Embedded, raw json.RawMessage) (any, error) {
+func handleTaskView(ctx context.Context, h *callEnv, raw json.RawMessage) (any, error) {
 	var req hostapi.TaskViewRequest
 	if err := decode(raw, &req); err != nil {
 		return nil, err
@@ -157,7 +157,7 @@ func handleTaskView(ctx context.Context, h *Embedded, raw json.RawMessage) (any,
 	return out, nil
 }
 
-func handleTaskResult(ctx context.Context, h *Embedded, raw json.RawMessage) (any, error) {
+func handleTaskResult(ctx context.Context, h *callEnv, raw json.RawMessage) (any, error) {
 	var req hostapi.TaskResultRequest
 	if err := decode(raw, &req); err != nil {
 		return nil, err

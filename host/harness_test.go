@@ -154,6 +154,17 @@ func newHarness(t *testing.T, p *scripted, o harnessOptions) *harness {
 	return &harness{t: t, workspace: workspace, engine: engine, supervisor: supervisor, server: server, client: client, provider: p}
 }
 
+// newTransport gives a version probe its own logical transport on the same workspace.
+func (h *harness) newTransport(t *testing.T) *host.Embedded {
+	t.Helper()
+	server, err := host.NewEmbedded(host.Config{Engine: h.engine, Supervisor: h.supervisor, Principal: host.Principal{Name: "desktop-test"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = server.Close() })
+	return server
+}
+
 func (h *harness) session(goal string) hostapi.SessionView {
 	h.t.Helper()
 	v, err := h.client.CreateSession(context.Background(), hostapi.CreateSessionRequest{Scope: h.client.Workspace(), Goal: goal})

@@ -160,15 +160,15 @@ func Start(ctx context.Context, cfg Config) (*Client, error) {
 		_ = stdoutPipe.Close()
 		close(client.processDone)
 	}()
+	stop := context.AfterFunc(ctx, func() { _ = client.stdin.Close() })
+	defer stop()
 
 	if err := client.negotiate(ctx); err != nil {
-		_ = client.Close()
-		return nil, err
+		return nil, errors.Join(err, client.Close())
 	}
 	tools, err := client.ListTools(ctx)
 	if err != nil {
-		_ = client.Close()
-		return nil, err
+		return nil, errors.Join(err, client.Close())
 	}
 	client.toolsMu.Lock()
 	client.tools = tools

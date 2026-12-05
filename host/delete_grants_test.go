@@ -23,12 +23,12 @@ func TestHostDeleteGrantLinearization(t *testing.T) {
 			id := f.session(name)
 			ctx, cancel := context.WithTimeout(context.Background(), 2*linearBound)
 			defer cancel()
-			g, err := f.h.captureGrant(hostapi.CapSessionsDelete)
+			g, err := f.h.gate.Capture(hostapi.CapSessionsDelete)
 			if err != nil {
 				t.Fatal(err)
 			}
 			scope := hostapi.Scope{WorkspaceID: f.h.WorkspaceID(), SessionID: id}
-			guard, err := f.h.mutationGuard(context.WithValue(ctx, callGrantKey{}, g), hostapi.CapSessionsDelete, scope, true)
+			guard, err := f.env().mutationGuard(context.WithValue(ctx, callGrantKey{}, g), hostapi.CapSessionsDelete, scope, true)
 			if err != nil {
 				t.Fatal(err)
 			}

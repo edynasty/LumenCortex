@@ -104,10 +104,19 @@ func (r *Registry) rerecordCatalogs(before, after Config, scope string) {
 	}
 }
 
-// forgetCatalogs removes the catalogs recorded for a server id in every workspace. The caller holds
-// r.mu, so no edit of the entry interleaves.
-func (r *Registry) forgetCatalogs(id string) {
-	for _, path := range r.recordedCatalogPaths(id) {
+// forgetCatalogsFor removes only the recorded catalogs whose fingerprint matches (cfg, scope),
+// preserving catalogs recorded for a different scope shadowing the same server id (MCP-002).
+// The caller holds r.mu, so no edit of the entry interleaves.
+func (r *Registry) forgetCatalogsFor(cfg Config, scope string) {
+	if scope == "" {
+		scope = ScopeProject
+	}
+	want := catalogFingerprint(cfg, scope)
+	for _, path := range r.recordedCatalogPaths(cfg.ID) {
+		file, ok := readCatalogFile(path)
+		if !ok || file.ServerID != cfg.ID || file.Fingerprint != want {
+			continue
+		}
 		_ = os.Remove(path)
 	}
 }

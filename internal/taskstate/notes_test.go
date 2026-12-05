@@ -135,3 +135,16 @@ func TestNormalizeCitePaths(t *testing.T) {
 		}
 	}
 }
+
+func TestNormalizeNoteTextReportsActualByteLength(t *testing.T) {
+	// Multi-byte UTF-8 text exceeding MaxNoteTextBytes (512) reports exact UTF-8 byte count & limit (HARNESS-NOTE-WRITE-LIMIT).
+	over := strings.Repeat("中", 200) // 600 UTF-8 bytes
+	_, err := NormalizeNoteText(over)
+	if err == nil {
+		t.Fatal("expected error for oversized note text")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "512") || !strings.Contains(msg, "600") {
+		t.Fatalf("oversized note error %q must report both limit (512) and actual UTF-8 bytes (600)", msg)
+	}
+}
