@@ -18,12 +18,32 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/internal/session"
+	"github.com/edynasty/LumenCortex/protocol"
+	"github.com/edynasty/LumenCortex/runtime"
+)
+
+// NEVICalibrationSchemaVersion identifies the current schema version carrying mandatory explicit
+// empirical vs offline-simulation provenance (rejecting legacy v1/v2 artifacts on empirical paths;
+// Sol R5 P2-4).
+const NEVICalibrationSchemaVersion = "aci-nevi-calibration-v3"
+
+// CalibrationProvenance explicitly distinguishes real empirical dev_calibration artifacts from
+// offline simulation artifacts (never relying on an omitted boolean defaulting to empirical).
+type CalibrationProvenance string
+
+const (
+	CalibrationProvenanceEmpirical         CalibrationProvenance = "empirical_dev_calibration"
+	CalibrationProvenanceOfflineSimulation CalibrationProvenance = "offline_simulation_only"
 )
 
 // FrozenPhase3SimCalibrationSHA256 pins the exact deterministic SHA-256 digest of the canonical
-// offline Phase 3 NEVI calibration simulation artifact so code, tests, and evidence reports can
-// never drift out of sync (Sol R3 P2-5, Carbon R3-02).
-const FrozenPhase3SimCalibrationSHA256 = "6dbcc054b536feb97fc92a8823127f1cdb8992cc30e42cbb77a8a0c27a3348de"
+// offline Phase 3 NEVI calibration simulation artifact (`aci-nevi-calibration-v3`,
+// `provenance="offline_simulation_only"`, `simulationOnly=true`) so code, tests, and evidence
+// reports can never drift out of sync (Sol R3 P2-5, Carbon R3-02, Sol R5 P2-4).
+const FrozenPhase3SimCalibrationSHA256 = "f28df4289de650721680031bd0fd346ff04668382b32ab17d970019443392b2b"
 
 // NEVIModeControlledExploration is an explicit, research-only experimental exploration mode
 // (ACI-P3-03). It NEVER represents calibrated NEVI and is hard-blocked from production wiring.
@@ -169,17 +189,23 @@ type devSessionLaunchAttestation struct {
 	Attestation        string `json:"attestation"`
 }
 
-// DevSessionLaunchContext is minted by ExplorationEpisodeLedger.LaunchAndRegisterDevEpisode after
-// measuring and verifying the on-disk dev_calibration workspace. The sessionCreator callback MUST
-// create the fresh Core session from VerifiedWorkspaceDir and persist SessionMetadata verbatim
-// into session.Metadata (e.g. runtime.SessionOptions.Metadata) so the session row itself carries
-// cryptographic proof of which verified workspace spawned it (Sol R4 P1-3).
-type DevSessionLaunchContext struct {
-	Task                 Phase3TaskSpec
-	VerifiedWorkspaceDir string
-	InitialFilesSHA256   string
-	LaunchNonce          string
-	SessionMetadata      map[string]any
+// DevEpisodeLaunchOptions configures ExplorationEpisodeLedger.LaunchAndRegisterDevEpisode.
+// The trusted launcher ITSELF hashes WorkspaceDir against the pinned dev_calibration task, opens
+// Core runtime.Engine directly on that measured workspace, creates the fresh session with private
+// launch attestation metadata (never exposing the signed metadata to an untrusted creator), and
+// verifies Core's own `metadata(key='workspace_binding')` + `sessions.metadata_json` before
+// registering the episode (Sol R4 P1-3, Sol R5 P1-1).
+type DevEpisodeLaunchOptions struct {
+	TaskID          string
+	WorkspaceDir    string
+	StateDir        string
+	StratumKey      string
+	Goal            string
+	LaunchedAt      time.Time
+	ProviderFactory func(config.ResolvedModel) (protocol.Provider, error)
+	// RunSession, when non-nil, executes on the launcher-opened, workspace-bound Core engine and
+	// freshly minted sessionID before engine.Close().
+	RunSession func(ctx context.Context, engine *runtime.Engine, sessionID string) error
 }
 
 // TrustedTaskLaunchRecord is a cryptographically sealed task-launch attestation minted strictly at
@@ -464,6 +490,25 @@ func (l *ExplorationEpisodeLedger) verifySessionRowAttestationInSQLite(ctx conte
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	// 1. Verify Core's OWN authoritative workspace binding (`metadata.key = 'workspace_binding'`)
+	// matches the measured dev workspaceDir (blocks opening Core on a holdout workspace and
+	// smuggling signed session metadata; Sol R5 P1-1).
+	var rawBinding string
+	if err := db.QueryRowContext(ctx, `SELECT value FROM metadata WHERE key = ?`, session.BindingKey).Scan(&rawBinding); err != nil {
+		return "", "", fmt.Errorf("%w: sqlite db %q missing Core %s row: %v", ErrCalibrationSplitContamination, dbPath, session.BindingKey, err)
+	}
+	var binding struct {
+		CanonicalPath string `json:"canonicalPath"`
+	}
+	if err := json.Unmarshal([]byte(rawBinding), &binding); err != nil || strings.TrimSpace(binding.CanonicalPath) == "" {
+		return "", "", fmt.Errorf("%w: sqlite db %q has unreadable Core %s row", ErrCalibrationSplitContamination, dbPath, session.BindingKey)
+	}
+	if canonicalFilePath(binding.CanonicalPath) != canonicalFilePath(workspaceDir) {
+		return "", "", fmt.Errorf("%w: Core workspace_binding=%q does not match verified dev workspace=%q", ErrCalibrationSplitContamination, binding.CanonicalPath, workspaceDir)
+	}
+
+	// 2. Verify the session row exists and its persisted `metadata_json` carries the exact
+	// per-launch nonce and keyed attestation MAC.
 	var rawCreated, rawGoal string
 	var meta sql.NullString
 	err = db.QueryRowContext(ctx, `SELECT created_at, goal, metadata_json FROM sessions WHERE id = ?`, sessionID).Scan(&rawCreated, &rawGoal, &meta)
@@ -484,21 +529,19 @@ func (l *ExplorationEpisodeLedger) verifySessionRowAttestationInSQLite(ctx conte
 }
 
 // LaunchAndRegisterDevEpisode is the SOLE empirical task-launch and episode-registration boundary
-// (Sol R4 P1-3). It:
-//  1. Verifies taskID belongs to the pinned dev_calibration split;
-//  2. Walks and hashes workspaceDir on disk byte-for-byte against task.InitialFileSHA256;
-//  3. Mints a fresh per-launch 128-bit nonce and keyed MAC embedded in launchCtx.SessionMetadata;
-//  4. Invokes sessionCreator(ctx, launchCtx) to create the fresh Core session directly from that
-//     verified workspace;
-//  5. Reads back the persisted `sessions.metadata` row from Core SQLite to prove the returned
-//     sessionID was genuinely created by THIS measured launch (blocking holdout-session-ID pairing
-//     with genuine dev bytes from another workspace);
+// (Sol R4 P1-3, Sol R5 P1-1). It:
+//  1. Verifies TaskID belongs to the pinned dev_calibration split;
+//  2. Walks and hashes WorkspaceDir on disk byte-for-byte against task.InitialFileSHA256;
+//  3. Mints a private per-launch 128-bit nonce and keyed MAC (never exposed to an untrusted creator);
+//  4. Opens Core runtime.Engine ITSELF on that measured WorkspaceDir + StateDir and calls
+//     engine.NewSession with the private attestation metadata;
+//  5. Optionally runs opts.RunSession on that exact workspace-bound engine and sessionID, closes
+//     the engine, and reads back Core's `metadata(key='workspace_binding')` + `sessions.metadata_json`
+//     from SQLite to verify both workspace binding and launch attestation;
 //  6. Immutably registers the episode in the ledger and returns the sealed TrustedTaskLaunchRecord.
 func (l *ExplorationEpisodeLedger) LaunchAndRegisterDevEpisode(
 	ctx context.Context,
-	taskID, workspaceDir, stratumKey string,
-	launchedAt time.Time,
-	sessionCreator func(ctx context.Context, launchCtx DevSessionLaunchContext) (sessionID string, dbPath string, err error),
+	opts DevEpisodeLaunchOptions,
 ) (TrustedTaskLaunchRecord, ExplorationEpisodeRegistration, error) {
 	if l == nil {
 		return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf("%w: nil episode ledger", ErrCalibrationSplitContamination)
@@ -506,20 +549,17 @@ func (l *ExplorationEpisodeLedger) LaunchAndRegisterDevEpisode(
 	if l.simulationOnly {
 		return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf("%w: cannot launch empirical dev episode on a simulation-only ledger", ErrCalibrationSplitContamination)
 	}
-	if sessionCreator == nil {
-		return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf("%w: sessionCreator callback is required", ErrCalibrationRecordInvalid)
+	tid := strings.TrimSpace(opts.TaskID)
+	sk := strings.TrimSpace(opts.StratumKey)
+	stateDir := strings.TrimSpace(opts.StateDir)
+	if tid == "" || sk == "" || stateDir == "" {
+		return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf("%w: taskId, stratumKey, and stateDir are required", ErrCalibrationRecordInvalid)
 	}
-	tid := strings.TrimSpace(taskID)
-	sk := strings.TrimSpace(stratumKey)
-	if tid == "" || sk == "" {
-		return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf("%w: taskId and stratumKey are required", ErrCalibrationRecordInvalid)
-	}
-	task, ok := l.devTasks[tid]
-	wantInitSHA := l.devTaskInitSHA[tid]
-	if !ok || wantInitSHA == "" {
+	if _, ok := l.devTasks[tid]; !ok || l.devTaskInitSHA[tid] == "" {
 		return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf("%w: task %q is not a registered dev_calibration task in pinned manifest %s", ErrCalibrationSplitContamination, tid, l.manifestSHA256)
 	}
-	canonicalWS, gotInitSHA, err := hashWorkspaceInitialFilesOnDisk(workspaceDir)
+	wantInitSHA := l.devTaskInitSHA[tid]
+	canonicalWS, gotInitSHA, err := hashWorkspaceInitialFilesOnDisk(opts.WorkspaceDir)
 	if err != nil {
 		return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, err
 	}
@@ -533,34 +573,53 @@ func (l *ExplorationEpisodeLedger) LaunchAndRegisterDevEpisode(
 	}
 	launchNonce := hex.EncodeToString(nonceRaw[:])
 	attMAC := l.computeWorkspaceAttestation(tid, canonicalWS, gotInitSHA, launchNonce)
-	launchCtx := DevSessionLaunchContext{
-		Task:                 task,
-		VerifiedWorkspaceDir: canonicalWS,
-		InitialFilesSHA256:   gotInitSHA,
-		LaunchNonce:          launchNonce,
-		SessionMetadata: map[string]any{
-			devSessionLaunchMetadataKey: devSessionLaunchAttestation{
-				ManifestSHA256:     l.manifestSHA256,
-				SplitID:            string(CalibrationSplitDev),
-				TaskID:             tid,
-				WorkspaceDir:       canonicalWS,
-				InitialFilesSHA256: gotInitSHA,
-				LaunchNonce:        launchNonce,
-				Attestation:        attMAC,
-			},
+	privateMeta := map[string]any{
+		devSessionLaunchMetadataKey: devSessionLaunchAttestation{
+			ManifestSHA256:     l.manifestSHA256,
+			SplitID:            string(CalibrationSplitDev),
+			TaskID:             tid,
+			WorkspaceDir:       canonicalWS,
+			InitialFilesSHA256: gotInitSHA,
+			LaunchNonce:        launchNonce,
+			Attestation:        attMAC,
 		},
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	sid, dbPath, err := sessionCreator(ctx, launchCtx)
+	engine, err := runtime.Open(runtime.Options{
+		Workspace:       canonicalWS,
+		RepoDir:         stateDir,
+		ProviderFactory: opts.ProviderFactory,
+	})
 	if err != nil {
-		return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, err
+		return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf("nevi calibration: runtime.Open(%s): %w", canonicalWS, err)
 	}
-	sid = strings.TrimSpace(sid)
-	dbPath = canonicalFilePath(dbPath)
+	goal := strings.TrimSpace(opts.Goal)
+	if goal == "" {
+		goal = fmt.Sprintf("ACI Phase 3 dev_calibration episode (%s)", tid)
+	}
+	handle, err := engine.NewSession(ctx, runtime.SessionOptions{
+		Goal:     goal,
+		Metadata: privateMeta,
+	})
+	if err != nil {
+		_ = engine.Close()
+		return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf("nevi calibration: engine.NewSession: %w", err)
+	}
+	if opts.RunSession != nil {
+		if runErr := opts.RunSession(ctx, engine, handle.ID); runErr != nil {
+			_ = engine.Close()
+			return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, runErr
+		}
+	}
+	dbPath := canonicalFilePath(filepath.Join(engine.StateInfo().Path, "lumencortex.db"))
+	if closeErr := engine.Close(); closeErr != nil {
+		return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf("nevi calibration: engine.Close: %w", closeErr)
+	}
+	sid := strings.TrimSpace(handle.ID)
 	if sid == "" || dbPath == "" {
-		return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf("%w: sessionCreator returned empty sessionId or dbPath", ErrCalibrationRecordInvalid)
+		return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf("%w: launcher produced empty sessionId or dbPath", ErrCalibrationRecordInvalid)
 	}
 	if _, exists := l.bySession[sid]; exists {
 		return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf("%w: session %q already registered; cannot rebind or reuse sessionId across launches", ErrCalibrationSplitContamination, sid)
@@ -569,7 +628,7 @@ func (l *ExplorationEpisodeLedger) LaunchAndRegisterDevEpisode(
 	if err != nil {
 		return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, err
 	}
-	ts := launchedAt.UTC()
+	ts := opts.LaunchedAt.UTC()
 	if ts.IsZero() {
 		ts = time.Now().UTC()
 	}
@@ -771,9 +830,9 @@ func EvaluateControlledExplorationOpportunity(
 	if !found || !reg.Empirical {
 		return ControlledExplorationDecision{}, fmt.Errorf("%w: session %q is not empirically registered in pinned dev_calibration episode ledger", ErrCalibrationSplitContamination, sessionID)
 	}
-	// Verify that targetRec itself matches the registered empirical session's SQLite backing DB,
-	// creation timestamp, goal, and live persisted launch attestation (blocks substituting a
-	// holdout PublicSessionRecord with a spoofed Session.ID; Sol R4 P1-3).
+	// Verify Core workspace_binding + live SQLite launch attestation, then RELOAD the
+	// authoritative PublicSessionRecord directly from reg.DBPath so caller-substituted
+	// transcripts, tool outcomes, or task states can NEVER be evaluated (Sol R4 P1-3, Sol R5 P1-2).
 	if canonicalFilePath(targetRec.Session.Source) != reg.DBPath {
 		return ControlledExplorationDecision{}, fmt.Errorf("%w: target session source=%q does not match registered db=%q", ErrCalibrationSplitContamination, targetRec.Session.Source, reg.DBPath)
 	}
@@ -784,6 +843,26 @@ func EvaluateControlledExplorationOpportunity(
 		return ControlledExplorationDecision{}, fmt.Errorf("%w: target session goal mismatch against registered launch", ErrCalibrationSplitContamination)
 	}
 	if _, _, err := ledger.verifySessionRowAttestationInSQLite(ctx, reg.DBPath, reg.SessionID, reg.TaskID, reg.WorkspaceDir, reg.InitialFilesSHA256, reg.LaunchNonce, reg.Attestation); err != nil {
+		return ControlledExplorationDecision{}, err
+	}
+	loadedRecs, err := LoadPublicSessionRecordsFromSQLite(reg.DBPath, false)
+	if err != nil {
+		return ControlledExplorationDecision{}, fmt.Errorf("%w: reload authoritative session db %q: %v", ErrCalibrationSplitContamination, reg.DBPath, err)
+	}
+	var authRec *PublicSessionRecord
+	for _, r := range loadedRecs {
+		if r != nil && r.Session != nil && r.Session.ID == reg.SessionID {
+			authRec = r
+			break
+		}
+	}
+	if authRec == nil {
+		return ControlledExplorationDecision{}, fmt.Errorf("%w: registered session %q missing from authoritative db %q", ErrCalibrationSplitContamination, reg.SessionID, reg.DBPath)
+	}
+	if authRec.SessionFenced {
+		return ControlledExplorationDecision{}, fmt.Errorf("%w: registered session %q is fenced/withdrawn", ErrPublicSessionFenced, reg.SessionID)
+	}
+	if err := verifyCallerRecordMatchesAuthoritative(targetRec, authRec); err != nil {
 		return ControlledExplorationDecision{}, err
 	}
 
@@ -806,15 +885,14 @@ func EvaluateControlledExplorationOpportunity(
 		return out, nil
 	}
 
-	// 2. Execute the real GroundedACIPipeline under NEVIModeUncalibratedReal (fail-closed) so
-	// privacy/fencing, L2 snapshot consistency, L4 AvoidWhen/StructuredProbeArgs, applicability,
-	// and Gate 8 metadata/dedup are genuinely verified on the exact candidate content.
+	// 2. Execute the real GroundedACIPipeline under NEVIModeUncalibratedReal (fail-closed)
+	// strictly on the SQLite-reloaded authoritative record authRec (never caller-supplied state).
 	forcedCfg := pipelineCfg
 	forcedCfg.NEVIMode = NEVIModeUncalibratedReal
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	pipeRes, err := RunGroundedSessionPipeline(ctx, forcedCfg, targetRec)
+	pipeRes, err := RunGroundedSessionPipeline(ctx, forcedCfg, authRec)
 	if err != nil {
 		out.IneligibleReason = fmt.Sprintf("grounded_pipeline_failed:%v", err)
 		return out, nil
@@ -908,6 +986,80 @@ func EvaluateControlledExplorationOpportunity(
 		}
 	}
 	return out, nil
+}
+
+// verifyCallerRecordMatchesAuthoritative verifies that the caller-supplied PublicSessionRecord
+// matches the freshly reloaded authoritative SQLite record across transcript messages, tool calls,
+// committed task states, step bindings, and privacy/provenance flags so a caller can NEVER attach
+// a registered dev session header to holdout or fabricated evidence (Sol R5 P1-2).
+func verifyCallerRecordMatchesAuthoritative(caller, auth *PublicSessionRecord) error {
+	if caller == nil || caller.Session == nil || auth == nil || auth.Session == nil {
+		return fmt.Errorf("%w: nil session record in authoritative comparison", ErrCalibrationSplitContamination)
+	}
+	if caller.Session.ID != auth.Session.ID {
+		return fmt.Errorf("%w: caller sessionId=%q mismatches authoritative sessionId=%q", ErrCalibrationSplitContamination, caller.Session.ID, auth.Session.ID)
+	}
+	if caller.SessionFenced != auth.SessionFenced ||
+		caller.HasTaskStates != auth.HasTaskStates ||
+		caller.HasJournal != auth.HasJournal ||
+		caller.HasAgentSteps != auth.HasAgentSteps {
+		return fmt.Errorf("%w: caller session flags mismatch authoritative sqlite record for session %q", ErrCalibrationSplitContamination, auth.Session.ID)
+	}
+	if len(caller.Session.Msgs) != len(auth.Session.Msgs) ||
+		len(caller.Session.Calls) != len(auth.Session.Calls) ||
+		len(caller.TaskStates) != len(auth.TaskStates) ||
+		len(caller.AssistantSeqTaskStateBounds) != len(auth.AssistantSeqTaskStateBounds) ||
+		len(caller.Session.ProvenanceSources) != len(auth.Session.ProvenanceSources) {
+		return fmt.Errorf("%w: caller session transcript/calls/taskStates length mismatch against authoritative sqlite record for session %q", ErrCalibrationSplitContamination, auth.Session.ID)
+	}
+	compareJSON := func(label string, a, b any) error {
+		ba, err := json.Marshal(a)
+		if err != nil {
+			return fmt.Errorf("%w: marshal caller %s: %v", ErrCalibrationSplitContamination, label, err)
+		}
+		bb, err := json.Marshal(b)
+		if err != nil {
+			return fmt.Errorf("%w: marshal authoritative %s: %v", ErrCalibrationSplitContamination, label, err)
+		}
+		if string(ba) != string(bb) {
+			return fmt.Errorf("%w: caller %s tampered or diverged from authoritative sqlite record for session %q", ErrCalibrationSplitContamination, label, auth.Session.ID)
+		}
+		return nil
+	}
+	if len(caller.Session.Msgs) > 0 {
+		if err := compareJSON("messages", caller.Session.Msgs, auth.Session.Msgs); err != nil {
+			return err
+		}
+	}
+	if len(caller.Session.Calls) > 0 {
+		if err := compareJSON("calls", caller.Session.Calls, auth.Session.Calls); err != nil {
+			return err
+		}
+	}
+	if len(caller.TaskStates) > 0 {
+		if err := compareJSON("taskStates", caller.TaskStates, auth.TaskStates); err != nil {
+			return err
+		}
+	}
+	if len(caller.AssistantSeqTaskStateBounds) > 0 {
+		if err := compareJSON("assistantSeqTaskStateBounds", caller.AssistantSeqTaskStateBounds, auth.AssistantSeqTaskStateBounds); err != nil {
+			return err
+		}
+	}
+	if len(caller.Session.ProvenanceSources) > 0 {
+		if err := compareJSON("provenanceSources", caller.Session.ProvenanceSources, auth.Session.ProvenanceSources); err != nil {
+			return err
+		}
+	}
+	callerSteps, err := ConvertPublicSessionToACISteps(caller, PublicEvidenceOptions{})
+	if err != nil {
+		return fmt.Errorf("%w: convert caller steps: %v", ErrCalibrationSplitContamination, err)
+	}
+	authSteps, err := ConvertPublicSessionToACISteps(auth, PublicEvidenceOptions{})
+	if err != nil {
+		return fmt.Errorf("%w: convert authoritative steps: %v", ErrCalibrationSplitContamination, err)
+	}
+	return compareJSON("aciSteps", callerSteps, authSteps)
 }
 
 func assignPreRegisteredExplorationArm(cfg ControlledExplorationConfig, taskID, sessionID string) (ExplorationArm, float64) {
@@ -1067,8 +1219,9 @@ type StratumCalibrationEstimate struct {
 // ready for independent Holdout 4-arm evaluation (NEVER fitted on holdout records).
 type FrozenNEVICalibrationArtifact struct {
 	SchemaVersion     string                       `json:"schemaVersion"`
+	Provenance        CalibrationProvenance        `json:"provenance"`
 	FittedSplitID     CalibrationSplitID           `json:"fittedSplitId"`
-	SimulationOnly    bool                         `json:"simulationOnly,omitempty"`
+	SimulationOnly    bool                         `json:"simulationOnly"`
 	FittedAtUTC       string                       `json:"fittedAtUtc"`
 	TotalRecordsUsed  int                          `json:"totalRecordsUsed"`
 	InfraExcluded     int                          `json:"infraExcluded"`
@@ -1189,8 +1342,13 @@ func FitNEVICalibration(
 	if ts.IsZero() {
 		ts = time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC)
 	}
+	prov := CalibrationProvenanceEmpirical
+	if ledger.simulationOnly {
+		prov = CalibrationProvenanceOfflineSimulation
+	}
 	art := &FrozenNEVICalibrationArtifact{
-		SchemaVersion:    "aci-nevi-calibration-v2",
+		SchemaVersion:    NEVICalibrationSchemaVersion,
+		Provenance:       prov,
 		FittedSplitID:    CalibrationSplitDev,
 		SimulationOnly:   ledger.simulationOnly,
 		FittedAtUTC:      ts.Format(time.RFC3339),
@@ -1209,10 +1367,26 @@ func FitNEVICalibration(
 }
 
 // VerifyCalibrationArtifactHash cryptographically verifies that a FrozenNEVICalibrationArtifact
-// has not been modified after dev-split fitting and satisfies all safety/config invariants.
+// uses current schema v3 with explicit empirical vs offline-simulation provenance, has not been
+// modified after dev-split fitting, and satisfies all safety/config invariants (Sol R5 P2-4).
 func VerifyCalibrationArtifactHash(art *FrozenNEVICalibrationArtifact) error {
 	if art == nil || strings.TrimSpace(art.CalibrationSHA256) == "" {
 		return errors.New("nevi calibration: missing artifact or sha256")
+	}
+	if art.SchemaVersion != NEVICalibrationSchemaVersion {
+		return fmt.Errorf("%w: unsupported or legacy calibration schemaVersion=%q (required %q)", ErrCalibrationSplitContamination, art.SchemaVersion, NEVICalibrationSchemaVersion)
+	}
+	switch art.Provenance {
+	case CalibrationProvenanceEmpirical:
+		if art.SimulationOnly {
+			return fmt.Errorf("%w: provenance=%q conflicts with simulationOnly=true", ErrCalibrationSplitContamination, art.Provenance)
+		}
+	case CalibrationProvenanceOfflineSimulation:
+		if !art.SimulationOnly {
+			return fmt.Errorf("%w: provenance=%q conflicts with simulationOnly=false", ErrCalibrationSplitContamination, art.Provenance)
+		}
+	default:
+		return fmt.Errorf("%w: missing or invalid explicit calibration provenance=%q", ErrCalibrationSplitContamination, art.Provenance)
 	}
 	if art.FittedSplitID != CalibrationSplitDev {
 		return fmt.Errorf("%w: artifact fittedSplitId=%q", ErrCalibrationSplitContamination, art.FittedSplitID)
@@ -1235,37 +1409,41 @@ func VerifyCalibrationArtifactHash(art *FrozenNEVICalibrationArtifact) error {
 }
 
 // ConvertArtifactStratumToNEVIInput converts one calibrated stratum from a cryptographically
-// verified, digest-pinned EMPIRICAL FrozenNEVICalibrationArtifact into an ACINEVIInput interval
+// verified, digest-pinned EMPIRICAL v3 FrozenNEVICalibrationArtifact into an ACINEVIInput interval
 // using the artifact's own pinned TaskSuccessValueTokens (Sol R1 P2-8, Carbon R1 P1-2, Sol R2 P2-7,
-// Sol R4 P1-3). SimulationOnly artifacts are rejected fail-closed.
+// Sol R4 P1-3, Sol R5 P2-4). Legacy v1/v2 and SimulationOnly artifacts are rejected fail-closed.
 func ConvertArtifactStratumToNEVIInput(
 	art *FrozenNEVICalibrationArtifact,
 	expectedDigest string,
 	stratumKey string,
 ) (ACINEVIInput, error) {
-	if art != nil && art.SimulationOnly {
-		return ACINEVIInput{
-			UtilityUnit:        "equiv_token_budget_units",
-			BaseCompletionProb: ACIInterval{Known: false},
-			IncrementalValue:   ACIInterval{Known: false},
-		}, fmt.Errorf("%w: simulation-only calibration artifact cannot be converted as empirical NEVI input", ErrCalibrationSplitContamination)
+	unknown := ACINEVIInput{
+		UtilityUnit:        "equiv_token_budget_units",
+		BaseCompletionProb: ACIInterval{Known: false},
+		IncrementalValue:   ACIInterval{Known: false},
+	}
+	if art == nil || art.SchemaVersion != NEVICalibrationSchemaVersion || art.Provenance != CalibrationProvenanceEmpirical || art.SimulationOnly {
+		return unknown, fmt.Errorf("%w: empirical calibration artifact (schema=%s, provenance=%s, simulationOnly=false) required",
+			ErrCalibrationSplitContamination, NEVICalibrationSchemaVersion, CalibrationProvenanceEmpirical)
 	}
 	return convertArtifactStratumToNEVIInputInternal(art, expectedDigest, stratumKey)
 }
 
-// ConvertSimulatedArtifactStratumToNEVIInput explicitly converts one stratum from an offline
-// SimulationOnly calibration artifact for offline estimator validation (Sol R4 P1-3).
+// ConvertSimulatedArtifactStratumToNEVIInput explicitly converts one stratum from an offline v3
+// SimulationOnly calibration artifact for offline estimator validation (Sol R4 P1-3, Sol R5 P2-4).
 func ConvertSimulatedArtifactStratumToNEVIInput(
 	art *FrozenNEVICalibrationArtifact,
 	expectedDigest string,
 	stratumKey string,
 ) (ACINEVIInput, error) {
-	if art == nil || !art.SimulationOnly {
-		return ACINEVIInput{
-			UtilityUnit:        "equiv_token_budget_units",
-			BaseCompletionProb: ACIInterval{Known: false},
-			IncrementalValue:   ACIInterval{Known: false},
-		}, fmt.Errorf("%w: expected simulation-only calibration artifact", ErrCalibrationSplitContamination)
+	unknown := ACINEVIInput{
+		UtilityUnit:        "equiv_token_budget_units",
+		BaseCompletionProb: ACIInterval{Known: false},
+		IncrementalValue:   ACIInterval{Known: false},
+	}
+	if art == nil || art.SchemaVersion != NEVICalibrationSchemaVersion || art.Provenance != CalibrationProvenanceOfflineSimulation || !art.SimulationOnly {
+		return unknown, fmt.Errorf("%w: offline simulation calibration artifact (schema=%s, provenance=%s, simulationOnly=true) required",
+			ErrCalibrationSplitContamination, NEVICalibrationSchemaVersion, CalibrationProvenanceOfflineSimulation)
 	}
 	return convertArtifactStratumToNEVIInputInternal(art, expectedDigest, stratumKey)
 }

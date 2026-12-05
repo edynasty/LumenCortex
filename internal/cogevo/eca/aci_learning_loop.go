@@ -1317,9 +1317,14 @@ func evaluatePostRepairVerdict(
 			// Bind negative verification verdicts to the failing obligation (Sol R3 P1-1):
 			// an unrelated semantic completion gate failure (e.g., other_broken.py) must stay
 			// UNKNOWN and NEVER create a counterexample or L2 conflict against this repair.
-			if seq >= lastMutatingSeq && verificationFailureBoundToObligation(tsByVersion, st, calls, lastMutatingSeq, seq, sig, expectedErrClass, requiredRecheckCmd) {
-				hasAuthoritFail = true
-				failedSeq = seq
+			if seq >= lastMutatingSeq {
+				if verificationFailureBoundToObligation(tsByVersion, st, calls, lastMutatingSeq, seq, sig, expectedErrClass, requiredRecheckCmd) {
+					hasAuthoritFail = true
+					failedSeq = seq
+				} else if out, passSeq, ok := latestRecheckOutcome(calls, lastMutatingSeq, seq, requiredRecheckCmd); ok && out == monitor.OK && passSeq > failedSeq {
+					hasAuthoritFail = false
+					failedSeq = 0
+				}
 			}
 		default:
 			if st.EditActionDelta > 0 && hasPassed {
@@ -1334,7 +1339,11 @@ func evaluatePostRepairVerdict(
 					hasPassed = false
 					passedSeq = 0
 					hasAuthoritFail = true
-					failedSeq = seq
+					if callSeq := latestMatchingFailureCallSeq(calls, lastMutatingSeq, seq, sig, expectedErrClass); callSeq > 0 {
+						failedSeq = callSeq
+					} else {
+						failedSeq = seq
+					}
 				}
 			}
 		}
@@ -1345,30 +1354,65 @@ func evaluatePostRepairVerdict(
 				return "unknown", 0
 			}
 		}
-		// If the original failing obligation had an explicit command, verify that same command was
-		// re-run and succeeded strictly AFTER lastMutatingSeq (prevents unrelated semantic check
-		// from crediting replication while the original failing obligation remains broken; Sol R2 P1-1).
+		// If the original failing obligation had an explicit command, verify that the LATEST
+		// post-lastMutatingSeq run of that same command succeeded (Sol R2 P1-1, Sol R5 P1-3).
 		if strings.TrimSpace(requiredRecheckCmd) != "" {
-			rechecked := false
-			for _, c := range calls {
-				if c.Seq <= lastMutatingSeq || c.Seq > passedSeq || c.NotStarted || c.Outcome != monitor.OK {
-					continue
-				}
-				if cmd, ok := extractStrictJSONCommand(c.RawArgs); ok && cmd == requiredRecheckCmd {
-					rechecked = true
-					break
-				}
-			}
-			if !rechecked {
+			out, _, ok := latestRecheckOutcome(calls, lastMutatingSeq, passedSeq, requiredRecheckCmd)
+			if !ok || out != monitor.OK {
 				return "unknown", 0
 			}
 		}
 		return "passed", passedSeq
 	}
 	if hasAuthoritFail && failedSeq > 0 {
+		// A later passing rerun of the exact learned failure command strictly after failedSeq
+		// (with no intervening edit) supersedes the earlier failure (Sol R5 P1-3).
+		if out, passSeq, ok := latestRecheckOutcome(calls, lastMutatingSeq, 0, requiredRecheckCmd); ok && out == monitor.OK && passSeq > failedSeq {
+			return "unknown", 0
+		}
 		return "failed", failedSeq
 	}
 	return "unknown", 0
+}
+
+func latestMatchingFailureCallSeq(calls []monitor.Call, lastMutatingSeq, maxSeq int64, sig StructuralSignature, expectedErrClass string) int64 {
+	var best int64
+	for _, c := range calls {
+		if c.Seq <= lastMutatingSeq || c.NotStarted || c.Outcome != monitor.Failed {
+			continue
+		}
+		if maxSeq > 0 && c.Seq > maxSeq {
+			continue
+		}
+		dc := monitor.DiagnosticClass(c)
+		if matchesLearnedFailureText(sig, expectedErrClass, dc, c.Result) && c.Seq > best {
+			best = c.Seq
+		}
+	}
+	return best
+}
+
+func latestRecheckOutcome(calls []monitor.Call, lastMutatingSeq, maxSeq int64, requiredRecheckCmd string) (outcome monitor.Outcome, seq int64, found bool) {
+	reqCmd := strings.TrimSpace(requiredRecheckCmd)
+	if reqCmd == "" {
+		return 0, 0, false
+	}
+	for _, c := range calls {
+		if c.Seq <= lastMutatingSeq || c.NotStarted {
+			continue
+		}
+		if maxSeq > 0 && c.Seq > maxSeq {
+			continue
+		}
+		if cmd, ok := extractStrictJSONCommand(c.RawArgs); ok && cmd == reqCmd {
+			if !found || c.Seq >= seq {
+				outcome = c.Outcome
+				seq = c.Seq
+				found = true
+			}
+		}
+	}
+	return outcome, seq, found
 }
 
 func verificationFailureBoundToObligation(
@@ -1400,16 +1444,15 @@ func verificationFailureBoundToObligation(
 	}
 	reqCmd := strings.TrimSpace(requiredRecheckCmd)
 	if reqCmd != "" {
+		// When post-mutation tool executions of requiredRecheckCmd exist in the trace, the
+		// LATEST execution is authoritative over generic check-list strings: a later passing
+		// rerun supersedes an earlier transient failure, and a multi-check gate failing only on
+		// an unrelated check does not blame requiredRecheckCmd (Sol R5 P1-3).
+		if out, _, ok := latestRecheckOutcome(calls, lastMutatingSeq, seq, reqCmd); ok {
+			return out == monitor.Failed
+		}
 		for _, text := range candidates {
 			if strings.Contains(text, reqCmd) {
-				return true
-			}
-		}
-		for _, c := range calls {
-			if c.Seq <= lastMutatingSeq || c.Seq > seq || c.NotStarted || c.Outcome != monitor.Failed {
-				continue
-			}
-			if cmd, ok := extractStrictJSONCommand(c.RawArgs); ok && cmd == reqCmd {
 				return true
 			}
 		}

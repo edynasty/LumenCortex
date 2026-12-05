@@ -866,6 +866,54 @@ func TestACIPhase3_02_FullGroundedExperienceLearningLoop(t *testing.T) {
 		}
 	}
 
+	// Sol R5 P1-3 regression: after the final edit to fees.py, a transient failed run of
+	// test_reconcile.py followed by a PASSING rerun of test_reconcile.py (with NO intervening edit)
+	// and a final semantic gate failure ONLY on unrelated other_broken.py MUST stay UNKNOWN (no
+	// counterexample and no L2 conflict; passing rerun supersedes the earlier failed recheck)!
+	{
+		flakeFiles := buggyFiles()
+		flakeFiles["other_broken.py"] = "raise ValueError('unrelated_other_module_error')\n"
+		flakeFiles[".transient_fail_once"] = "1\n"
+		flakeFiles["test_reconcile.py"] = "import os\n" +
+			"from fees import split_fee_cents\n" +
+			"class ReconciliationDriftError(Exception): pass\n" +
+			"if sum(split_fee_cents(10000, 335, 3)) != 335:\n" +
+			"    raise ReconciliationDriftError('fee_conservation_drift')\n" +
+			"if os.path.exists('.transient_fail_once'):\n" +
+			"    os.remove('.transient_fail_once')\n" +
+			"    raise ReconciliationDriftError('transient_post_edit_recheck_flake')\n" +
+			"print('OK')\n"
+		flakeRec, _ := runSessionExpectGateFailTracked(
+			flakeFiles,
+			"Post-edit test_reconcile.py fails once then passes on rerun before unrelated other_broken.py gate failure",
+			"python3 other_broken.py",
+			[]protocol.ProviderResponse{
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "fl1", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 test_reconcile.py"}`)}}}},
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "fl2", Name: "read_file", Arguments: json.RawMessage(`{"path":"fees.py","start_line":1,"end_line":5}`)}}}},
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "fl3", Name: "replace_in_file", Arguments: json.RawMessage(`{"path":"fees.py","old_text":"    per_leg = total_fee // legs\n    # BUG: remainder_dropped_truncation\n    return [per_leg for _ in range(legs)]","new_text":"    per_leg, rem = divmod(total_fee, legs)\n    return [per_leg + (1 if i < rem else 0) for i in range(legs)]"}`)}}}},
+				// First post-edit recheck fails transiently (removes .transient_fail_once).
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "fl4", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 test_reconcile.py"}`)}}}},
+				// Second post-edit recheck (NO intervening edit!) PASSES.
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "fl5", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 test_reconcile.py"}`)}}}},
+				{Message: protocol.Message{Content: "Reconcile passed on rerun; finishing triggers unrelated other_broken.py gate."}},
+				{Message: protocol.Message{Content: "Unrelated semantic check failed."}},
+				{Message: protocol.Message{Content: "Still only unrelated other_broken.py failing."}},
+			},
+		)
+		flOut, err := eca.ReplicateLearnedPrecedent(ctx, artifact, flakeRec, eca.ReplicationEvidenceRequest{
+			LineageRoot:        "lineage_passing_rerun_supersedes_fail",
+			RequireIndependent: true,
+			SnapshotWorld:      snapshotFor(artifact),
+		})
+		if err != nil {
+			t.Fatalf("Sol R5 P1-3 regression returned err: %v", err)
+		}
+		if !flOut.FailureMatched || !flOut.ProbeMatched || !flOut.RepairAttempted ||
+			flOut.VerdictStatus != "unknown" || flOut.L2ConflictItemAdded || flOut.CounterexampleRecorded || flOut.LifecycleAfter != eca.SchemaCandidate {
+			t.Fatalf("Sol R5 P1-3 regression: passing rerun of test_reconcile.py must supersede earlier failed recheck and stay UNKNOWN without L2 conflict: %+v", flOut)
+		}
+	}
+
 	// Sol R3 P1-2 regression: routing a missing/fabricated origin session ID to a valid DB with no
 	// fence MUST fail closed (non-existent session row is NOT authorized)!
 	missingOriginArt := *artifact
@@ -1497,43 +1545,50 @@ func TestACIPhase3_03_NEVIColdStartAndControlledExplorationCalibration(t *testin
 		{Message: protocol.Message{Content: "Holdout."}},
 	})
 
-	// Sol R2 P1-3 + Sol R3 P1-3 + Sol R4 P1-3 regressions:
-	noopCreator := func(_ context.Context, _ eca.DevSessionLaunchContext) (string, string, error) {
-		return "sess_should_not_be_reached", dbPath, nil
-	}
+	// Sol R2 P1-3 + Sol R3 P1-3 + Sol R4 P1-3 + Sol R5 P1-1 regressions:
 	// (a) Literal holdout & TB2 task IDs MUST be rejected at LaunchAndRegisterDevEpisode!
 	wsDevScratch := t.TempDir()
 	writeFixtureFiles(t, wsDevScratch, dev01.InitialFiles)
-	if _, _, err := expLedger.LaunchAndRegisterDevEpisode(ctx, "P3-HOLD-01", wsHoldout, "applicable_precedent", launchAt, noopCreator); !errors.Is(err, eca.ErrCalibrationSplitContamination) {
+	if _, _, err := expLedger.LaunchAndRegisterDevEpisode(ctx, eca.DevEpisodeLaunchOptions{
+		TaskID:       "P3-HOLD-01",
+		WorkspaceDir: wsHoldout,
+		StateDir:     t.TempDir(),
+		StratumKey:   "applicable_precedent",
+		LaunchedAt:   launchAt,
+	}); !errors.Is(err, eca.ErrCalibrationSplitContamination) {
 		t.Fatalf("Sol R2 P1-3 regression: holdout task P3-HOLD-01 must be rejected, got %v", err)
 	}
-	if _, _, err := expLedger.LaunchAndRegisterDevEpisode(ctx, "cobol-modernization", wsDevScratch, "applicable_precedent", launchAt, noopCreator); !errors.Is(err, eca.ErrCalibrationSplitContamination) {
+	if _, _, err := expLedger.LaunchAndRegisterDevEpisode(ctx, eca.DevEpisodeLaunchOptions{
+		TaskID:       "cobol-modernization",
+		WorkspaceDir: wsDevScratch,
+		StateDir:     t.TempDir(),
+		StratumKey:   "applicable_precedent",
+		LaunchedAt:   launchAt,
+	}); !errors.Is(err, eca.ErrCalibrationSplitContamination) {
 		t.Fatalf("Sol R2 P1-3 regression: TB2 task cobol-modernization must be rejected, got %v", err)
 	}
 	// (b) Sol R3 P1-3: Relabeling a REAL P3-HOLD-01 workspace directory under taskID="P3-DEV-01" MUST fail closed!
-	if _, _, err := expLedger.LaunchAndRegisterDevEpisode(ctx, "P3-DEV-01", wsHoldout, "applicable_precedent", launchAt, noopCreator); !errors.Is(err, eca.ErrCalibrationSplitContamination) {
+	if _, _, err := expLedger.LaunchAndRegisterDevEpisode(ctx, eca.DevEpisodeLaunchOptions{
+		TaskID:       "P3-DEV-01",
+		WorkspaceDir: wsHoldout,
+		StateDir:     t.TempDir(),
+		StratumKey:   "applicable_precedent",
+		LaunchedAt:   launchAt,
+	}); !errors.Is(err, eca.ErrCalibrationSplitContamination) {
 		t.Fatalf("Sol R3 P1-3 regression: relabeling holdout workspace as P3-DEV-01 must fail closed with ErrCalibrationSplitContamination, got %v", err)
 	}
-	// (c) Sol R4 P1-3: Pairing a REAL holdout sessionID (created in wsHoldout) with genuine P3-DEV-01
-	// bytes in wsDevScratch MUST fail closed because holdoutRec's SQLite sessions.metadata lacks
-	// this launch's per-launch nonce & attestation MAC!
-	if _, _, err := expLedger.LaunchAndRegisterDevEpisode(ctx, "P3-DEV-01", wsDevScratch, "applicable_precedent", launchAt, func(_ context.Context, _ eca.DevSessionLaunchContext) (string, string, error) {
-		return holdoutRec.Session.ID, holdoutDB, nil
-	}); !errors.Is(err, eca.ErrCalibrationSplitContamination) {
-		t.Fatalf("Sol R4 P1-3 regression: pairing holdout sessionID with genuine P3-DEV-01 workspace bytes must fail closed with ErrCalibrationSplitContamination, got %v", err)
-	}
-	// (d) Sol R4 P1-3: RegisterSimulatedEpisode is FORBIDDEN on an empirical ledger!
+	// (c) Sol R4 P1-3: RegisterSimulatedEpisode is FORBIDDEN on an empirical ledger!
 	if _, err := expLedger.RegisterSimulatedEpisode("P3-DEV-01", "sess_sim_illegal", "applicable_precedent"); !errors.Is(err, eca.ErrCalibrationSplitContamination) {
 		t.Fatalf("Sol R4 P1-3 regression: RegisterSimulatedEpisode on empirical ledger must fail with ErrCalibrationSplitContamination, got %v", err)
 	}
-	// (e) Sol R3 P1-3: Forged caller struct literal TrustedTaskLaunchRecord (missing private seal) MUST fail closed!
+	// (d) Sol R3 P1-3: Forged caller struct literal TrustedTaskLaunchRecord (missing private seal) MUST fail closed!
 	forgedLaunch := eca.TrustedTaskLaunchRecord{
 		ManifestSHA256:     manifest.CorpusManifestSHA256,
 		SplitID:            eca.CalibrationSplitDev,
 		TaskID:             "P3-DEV-01",
-		SessionID:          "sess_forged_literal",
+		SessionID:          holdoutRec.Session.ID,
 		WorkspaceDir:       wsDevScratch,
-		DBPath:             dbPath,
+		DBPath:             holdoutDB,
 		InitialFilesSHA256: "forged",
 		LaunchNonce:        "forged",
 		Attestation:        "forged",
@@ -1556,55 +1611,109 @@ func TestACIPhase3_03_NEVIColdStartAndControlledExplorationCalibration(t *testin
 		t.Fatalf("Sol R2 P1-3 regression: unregistered session must be rejected, got %v", err)
 	}
 
-	// Launch a genuine P3-DEV-01 empirical session THROUGH LaunchAndRegisterDevEpisode so Core
-	// SQLite persists launchCtx.SessionMetadata verbatim inside sessions.metadata!
+	// Launch a genuine P3-DEV-01 empirical session THROUGH LaunchAndRegisterDevEpisode so the
+	// trusted launcher ITSELF opens Core runtime.Engine on wsTarget, injects private attestation
+	// metadata (never exposed to an untrusted creator), and verifies Core's metadata(workspace_binding)
+	// + sessions.metadata_json (Sol R5 P1-1).
 	wsTarget := t.TempDir()
+	if resolved, evalErr := filepath.EvalSymlinks(wsTarget); evalErr == nil {
+		wsTarget = resolved
+	}
 	writeFixtureFiles(t, wsTarget, dev01.InitialFiles)
-	var targetRec *eca.PublicSessionRecord
-	trustedTargetLaunch, _, err := expLedger.LaunchAndRegisterDevEpisode(
-		ctx, "P3-DEV-01", wsTarget, "applicable_precedent", launchAt,
-		func(_ context.Context, launchCtx eca.DevSessionLaunchContext) (string, string, error) {
-			stateDir := t.TempDir()
-			sid, tdb := runRealCoreOfflineSessionAdvanced(
-				t, launchCtx.VerifiedWorkspaceDir, stateDir,
-				"Target stalling session for exploration",
-				launchCtx.SessionMetadata, nil, false, false,
-				[]protocol.ProviderResponse{
-					{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "et1", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 -c \"from reconcile import verify_settlement; verify_settlement(99999, 275, 7)\""}`)}}}},
-					{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "et2", Name: "read_file", Arguments: json.RawMessage(`{"path":"fees.py","start_line":1,"end_line":5}`)}}}},
-					{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "et3", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 -c \"from reconcile import verify_settlement; verify_settlement(99999, 275, 7)\""}`)}}}},
-					{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "et4", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 -c \"from reconcile import verify_settlement; verify_settlement(99999, 275, 7)\""}`)}}}},
-					{Message: protocol.Message{Content: "Still failing."}},
-				},
-			)
-			recs, loadErr := eca.LoadPublicSessionRecordsFromSQLite(tdb, false)
-			if loadErr != nil {
-				return "", "", loadErr
-			}
-			for _, r := range recs {
-				if r.Session != nil && r.Session.ID == sid {
-					targetRec = r
-					break
-				}
-			}
-			return sid, tdb, nil
+	initP3GitRepo(t, wsTarget)
+	stateTarget := t.TempDir()
+	xdgTarget := t.TempDir()
+	if resolved, evalErr := filepath.EvalSymlinks(xdgTarget); evalErr == nil {
+		xdgTarget = resolved
+	}
+	lcTargetDir := filepath.Join(xdgTarget, "lumencortex")
+	if err := os.MkdirAll(lcTargetDir, 0o755); err != nil {
+		t.Fatalf("mkdir xdgTarget: %v", err)
+	}
+	rawTargetGlobal, _ := json.Marshal(map[string]any{
+		"trustedWorkspaces": []string{wsTarget},
+		"model":             "offline/scripted",
+		"providers": map[string]any{
+			"offline": map[string]any{
+				"settings": map[string]any{"baseURL": "http://127.0.0.1:9/v1"},
+				"models":   map[string]any{"scripted": map[string]any{"modelID": "scripted"}},
+			},
 		},
-	)
-	if err != nil || targetRec == nil {
-		t.Fatalf("LaunchAndRegisterDevEpisode(targetRec): err=%v targetRec=%v", err, targetRec)
+	})
+	if err := os.WriteFile(filepath.Join(lcTargetDir, config.FileName), rawTargetGlobal, 0o644); err != nil {
+		t.Fatalf("write xdgTarget config: %v", err)
+	}
+	t.Setenv("XDG_CONFIG_HOME", xdgTarget)
+	targetProv := &p3ScriptedProvider{
+		model: "scripted",
+		responses: []protocol.ProviderResponse{
+			{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "et1", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 -c \"from reconcile import verify_settlement; verify_settlement(99999, 275, 7)\""}`)}}}},
+			{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "et2", Name: "read_file", Arguments: json.RawMessage(`{"path":"fees.py","start_line":1,"end_line":5}`)}}}},
+			{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "et3", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 -c \"from reconcile import verify_settlement; verify_settlement(99999, 275, 7)\""}`)}}}},
+			{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "et4", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 -c \"from reconcile import verify_settlement; verify_settlement(99999, 275, 7)\""}`)}}}},
+			{Message: protocol.Message{Content: "Still failing."}},
+		},
+	}
+	trustedTargetLaunch, _, err := expLedger.LaunchAndRegisterDevEpisode(ctx, eca.DevEpisodeLaunchOptions{
+		TaskID:       "P3-DEV-01",
+		WorkspaceDir: wsTarget,
+		StateDir:     stateTarget,
+		StratumKey:   "applicable_precedent",
+		Goal:         "Target stalling session for exploration",
+		LaunchedAt:   launchAt,
+		ProviderFactory: func(config.ResolvedModel) (protocol.Provider, error) {
+			return targetProv, nil
+		},
+		RunSession: func(runCtx context.Context, eng *runtime.Engine, sid string) error {
+			_, runErr := eng.RunAgent(runCtx, sid, runtime.AgentOptions{
+				Policy:   "full",
+				ModelRef: "offline/scripted",
+				MaxSteps: 10,
+			})
+			return runErr
+		},
+	})
+	if err != nil {
+		t.Fatalf("LaunchAndRegisterDevEpisode(targetRec): err=%v", err)
+	}
+	targetRecs, err := eca.LoadPublicSessionRecordsFromSQLite(trustedTargetLaunch.DBPath, false)
+	if err != nil {
+		t.Fatalf("LoadPublicSessionRecordsFromSQLite(targetDB): %v", err)
+	}
+	var targetRec *eca.PublicSessionRecord
+	for _, r := range targetRecs {
+		if r.Session != nil && r.Session.ID == trustedTargetLaunch.SessionID {
+			targetRec = r
+			break
+		}
+	}
+	if targetRec == nil {
+		t.Fatalf("missing launched session %s in %s", trustedTargetLaunch.SessionID, trustedTargetLaunch.DBPath)
 	}
 	// Attempting to rebind its stratum MUST fail closed!
 	if _, err := expLedger.RegisterEpisode(trustedTargetLaunch, "different_stratum"); !errors.Is(err, eca.ErrCalibrationSplitContamination) {
 		t.Fatalf("Sol R2 P1-3 regression: changing stratum on registered session must fail closed, got %v", err)
 	}
 	// Sol R4 P1-3 regression: substituting a holdout PublicSessionRecord with targetRec's Session.ID
-	// (lacking targetRec's persisted launch attestation metadata) MUST fail closed!
+	// (different DB source) MUST fail closed!
 	spoofedTargetRec := *holdoutRec
 	spoofedSess := *holdoutRec.Session
 	spoofedSess.ID = targetRec.Session.ID
 	spoofedTargetRec.Session = &spoofedSess
 	if _, err := eca.EvaluateControlledExplorationOpportunity(ctx, expLedger, basePipeCfg, &spoofedTargetRec, 3); !errors.Is(err, eca.ErrCalibrationSplitContamination) {
 		t.Fatalf("Sol R4 P1-3 regression: substituting unattested holdout record under registered sessionId must fail closed, got %v", err)
+	}
+	// Sol R5 P1-2 regression: preserving targetRec's EXACT registered header (Session.ID, Source,
+	// Created, Thread.Goal) while swapping Msgs/Calls/TaskStates from holdoutRec MUST fail closed
+	// because EvaluateControlledExplorationOpportunity reloads and verifies against authoritative SQLite!
+	headerSpoofRec := *targetRec
+	headerSpoofSess := *targetRec.Session
+	headerSpoofSess.Msgs = holdoutRec.Session.Msgs
+	headerSpoofSess.Calls = holdoutRec.Session.Calls
+	headerSpoofRec.Session = &headerSpoofSess
+	headerSpoofRec.TaskStates = holdoutRec.TaskStates
+	if _, err := eca.EvaluateControlledExplorationOpportunity(ctx, expLedger, basePipeCfg, &headerSpoofRec, 3); !errors.Is(err, eca.ErrCalibrationSplitContamination) {
+		t.Fatalf("Sol R5 P1-2 regression: header-matching record with substituted holdout Msgs/Calls/TaskStates must fail closed with ErrCalibrationSplitContamination, got %v", err)
 	}
 
 	// Sol R2 P2-7 regression: Gate 8 must enforce pipelineCfg.ACIConfig.MaxHintMetadataTags == 0!
@@ -1645,6 +1754,32 @@ func TestACIPhase3_03_NEVIColdStartAndControlledExplorationCalibration(t *testin
 		t.Fatalf("Carbon R1 P1-2 regression: mid-session exploration must NEVER assign ArmNoMemoryControl")
 	}
 
+	// Sol R5 P1-1 regression: if Core's authoritative `metadata(key='workspace_binding')` in SQLite
+	// points to a holdout workspace (even when sessions.metadata_json still carries the valid launch
+	// attestation), BOTH RegisterEpisode AND EvaluateControlledExplorationOpportunity MUST fail closed!
+	{
+		rawTargetDB, err := sql.Open("sqlite3", trustedTargetLaunch.DBPath)
+		if err != nil {
+			t.Fatalf("open targetDB for workspace_binding tamper test: %v", err)
+		}
+		badBindingJSON, _ := json.Marshal(map[string]any{
+			"canonicalPath": wsHoldout,
+			"createdAt":     "2026-12-05T12:00:00Z",
+			"coreVersion":   "test",
+		})
+		if _, err := rawTargetDB.Exec(`UPDATE metadata SET value = ? WHERE key = ?`, string(badBindingJSON), session.BindingKey); err != nil {
+			rawTargetDB.Close()
+			t.Fatalf("tamper metadata workspace_binding: %v", err)
+		}
+		rawTargetDB.Close()
+		if _, err := expLedger.RegisterEpisode(trustedTargetLaunch, "applicable_precedent"); !errors.Is(err, eca.ErrCalibrationSplitContamination) {
+			t.Fatalf("Sol R5 P1-1 regression: mismatched Core workspace_binding must fail RegisterEpisode with ErrCalibrationSplitContamination, got %v", err)
+		}
+		if _, err := eca.EvaluateControlledExplorationOpportunity(ctx, expLedger, basePipeCfg, targetRec, 3); !errors.Is(err, eca.ErrCalibrationSplitContamination) {
+			t.Fatalf("Sol R5 P1-1 regression: mismatched Core workspace_binding must fail EvaluateControlledExplorationOpportunity with ErrCalibrationSplitContamination, got %v", err)
+		}
+	}
+
 	// 3. Deterministic offline multi-stratum calibration simulation (0 paid calls) with explicit paired harm!
 	fitSeed := "aci-p3-sim-seed-20261205"
 	fitCfg := eca.DefaultNEVICalibrationFitConfig(fitSeed)
@@ -1679,8 +1814,40 @@ func TestACIPhase3_03_NEVIColdStartAndControlledExplorationCalibration(t *testin
 	if err != nil {
 		t.Fatalf("SimulateNEVICalibrationOffline: %v", err)
 	}
-	if !art.SimulationOnly || !simLedger.IsSimulationOnly() {
-		t.Fatalf("Sol R4 P1-3 regression: offline simulation ledger & artifact must be tagged SimulationOnly=true")
+	if !art.SimulationOnly || !simLedger.IsSimulationOnly() || art.SchemaVersion != eca.NEVICalibrationSchemaVersion || art.Provenance != eca.CalibrationProvenanceOfflineSimulation {
+		t.Fatalf("Sol R4 P1-3 / Sol R5 P2-4 regression: offline simulation ledger & v3 artifact must carry SchemaVersion=%s, Provenance=%s, SimulationOnly=true; got %+v",
+			eca.NEVICalibrationSchemaVersion, eca.CalibrationProvenanceOfflineSimulation, art)
+	}
+	// Sol R5 P2-4 regression: a legacy `aci-nevi-calibration-v2` JSON artifact with omitted
+	// `simulationOnly` (e.g. a pre-v3 simulation artifact) MUST be rejected fail-closed by BOTH
+	// VerifyCalibrationArtifactHash AND empirical ConvertArtifactStratumToNEVIInput!
+	{
+		legacyPayload := map[string]any{
+			"schemaVersion":    "aci-nevi-calibration-v2",
+			"fittedSplitId":    art.FittedSplitID,
+			"fittedAtUtc":      art.FittedAtUTC,
+			"totalRecordsUsed": art.TotalRecordsUsed,
+			"infraExcluded":    art.InfraExcluded,
+			"config":           art.Config,
+			"strata":           art.Strata,
+		}
+		rawLegacyUnsigned, err := json.Marshal(legacyPayload)
+		if err != nil {
+			t.Fatalf("marshal legacy v2 payload: %v", err)
+		}
+		legacyDigest := sha256TestHex(string(rawLegacyUnsigned))
+		legacyPayload["calibrationSha256"] = legacyDigest
+		rawLegacySigned, _ := json.Marshal(legacyPayload)
+		var legacyArt eca.FrozenNEVICalibrationArtifact
+		if err := json.Unmarshal(rawLegacySigned, &legacyArt); err != nil {
+			t.Fatalf("unmarshal legacy v2 payload: %v", err)
+		}
+		if err := eca.VerifyCalibrationArtifactHash(&legacyArt); !errors.Is(err, eca.ErrCalibrationSplitContamination) {
+			t.Fatalf("Sol R5 P2-4 regression: legacy v2 artifact with omitted simulationOnly must fail VerifyCalibrationArtifactHash with ErrCalibrationSplitContamination, got %v", err)
+		}
+		if _, err := eca.ConvertArtifactStratumToNEVIInput(&legacyArt, legacyArt.CalibrationSHA256, "applicable_positive_lift"); !errors.Is(err, eca.ErrCalibrationSplitContamination) {
+			t.Fatalf("Sol R5 P2-4 regression: legacy v2 artifact must fail empirical ConvertArtifactStratumToNEVIInput with ErrCalibrationSplitContamination, got %v", err)
+		}
 	}
 	// Sol R4 P1-3 regression: simulation-only ledger MUST be rejected by EvaluateControlledExplorationOpportunity!
 	if _, err := eca.EvaluateControlledExplorationOpportunity(ctx, simLedger, basePipeCfg, targetRec, 3); !errors.Is(err, eca.ErrCalibrationSplitContamination) {
