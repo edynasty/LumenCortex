@@ -3,6 +3,9 @@ package eca
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -194,11 +197,14 @@ type LearnedPrecedentArtifact struct {
 }
 
 // RoutedSQLiteSnapshotWorld authorizes provenance closures whose sessions span multiple Core SQLite
-// databases (e.g., independent workspaces) while still querying each session against its own live
-// SQLiteSnapshotWorld (fail-closed if any session is missing, fenced, or withdrawn).
+// databases (e.g., independent workspaces) while verifying authoritative session row existence,
+// scanning all configured DBs for complete cross-DB transitive derived_origins/source_fences
+// closure, and enforcing single-snapshot composite FenceEpoch consistency in ValidateExposure
+// (Sol R2 P1-2, Sol R3 P1-2, Carbon R3-01).
 type RoutedSQLiteSnapshotWorld struct {
 	DBBySession   map[string]string
 	DefaultDBPath string
+	Immutable     bool
 	Obs           map[string]bool
 	Versions      map[string]string
 }
@@ -215,20 +221,76 @@ func (w *RoutedSQLiteSnapshotWorld) dbForSession(sid string) string {
 	return ""
 }
 
-func (w *RoutedSQLiteSnapshotWorld) AcquireSnapshot(ctx context.Context, keys SnapshotKeys) (*EvidenceSnapshot, error) {
+func (w *RoutedSQLiteSnapshotWorld) allDBPaths() []string {
 	if w == nil {
-		return nil, errors.New("routed snapshot world: nil receiver")
+		return nil
 	}
-	byDB := make(map[string][]string)
-	for _, sid := range keys.Sessions {
-		db := w.dbForSession(sid)
-		if db == "" {
-			return nil, fmt.Errorf("routed snapshot world: no backing db registered for session %q", sid)
+	seen := make(map[string]struct{})
+	if p := strings.TrimSpace(w.DefaultDBPath); p != "" {
+		seen[p] = struct{}{}
+	}
+	for _, raw := range w.DBBySession {
+		if p := strings.TrimSpace(raw); p != "" {
+			seen[p] = struct{}{}
 		}
-		byDB[db] = append(byDB[db], sid)
 	}
-	if len(byDB) == 0 && strings.TrimSpace(w.DefaultDBPath) != "" {
-		byDB[strings.TrimSpace(w.DefaultDBPath)] = nil
+	out := make([]string, 0, len(seen))
+	for p := range seen {
+		out = append(out, p)
+	}
+	slices.Sort(out)
+	return out
+}
+
+func verifySessionRowsExistInDB(ctx context.Context, dbPath string, immutable bool, sessionIDs []string) error {
+	if len(sessionIDs) == 0 {
+		return nil
+	}
+	db, err := openSQLiteSnapshotDB(dbPath, immutable)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, sid := range sessionIDs {
+		var cnt int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(1) FROM sessions WHERE id = ?`, sid).Scan(&cnt); err != nil {
+			return fmt.Errorf("verify session row %q in %s: %w", sid, dbPath, err)
+		}
+		if cnt == 0 {
+			return fmt.Errorf("%w: session %q does not exist in routed db %s", ErrSnapshotInconsistent, sid, dbPath)
+		}
+	}
+	return nil
+}
+
+type routedDBEpoch struct {
+	db         string
+	fenceEpoch uint64
+	storeEpoch uint64
+}
+
+func computeCompositeRoutedEpoch(entries []routedDBEpoch) uint64 {
+	var b strings.Builder
+	b.WriteString("routed-snapshot-epoch-v1\n")
+	for _, e := range entries {
+		fmt.Fprintf(&b, "%s=%d:%d\n", e.db, e.fenceEpoch, e.storeEpoch)
+	}
+	sum := sha256.Sum256([]byte(b.String()))
+	return binary.BigEndian.Uint64(sum[:8])
+}
+
+func (w *RoutedSQLiteSnapshotWorld) scanAllDBs(ctx context.Context, keys SnapshotKeys) (*EvidenceSnapshot, uint64, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, 0, err
+	}
+	dbs := w.allDBPaths()
+	if len(dbs) == 0 {
+		return nil, 0, fmt.Errorf("%w: routed snapshot world has no configured sqlite db paths", ErrSnapshotInconsistent)
 	}
 	merged := &EvidenceSnapshot{
 		Consistent:         true,
@@ -237,23 +299,23 @@ func (w *RoutedSQLiteSnapshotWorld) AcquireSnapshot(ctx context.Context, keys Sn
 		ObsExists:          make(map[string]bool),
 		Versions:           make(map[string]string),
 	}
-	dbs := make([]string, 0, len(byDB))
-	for db := range byDB {
-		dbs = append(dbs, db)
-	}
-	slices.Sort(dbs)
+	epochs := make([]routedDBEpoch, 0, len(dbs))
 	for _, db := range dbs {
-		sw := &SQLiteSnapshotWorld{DBPath: db, Obs: w.Obs, Versions: w.Versions}
-		sub, err := sw.AcquireSnapshot(ctx, SnapshotKeys{
-			Sessions: byDB[db],
-			Obs:      keys.Obs,
-			Items:    keys.Items,
-		})
-		if err != nil || sub == nil || !sub.Consistent {
-			return nil, fmt.Errorf("routed snapshot world (%s): %v", db, err)
+		sw := &SQLiteSnapshotWorld{
+			DBPath:    db,
+			Immutable: w.Immutable,
+			Obs:       w.Obs,
+			Versions:  w.Versions,
 		}
-		merged.Revision.StoreEpoch += sub.Revision.StoreEpoch
-		merged.Revision.FenceEpoch += sub.Revision.FenceEpoch
+		sub, err := sw.AcquireSnapshot(ctx, keys)
+		if err != nil || sub == nil || !sub.Consistent {
+			return nil, 0, fmt.Errorf("routed snapshot world (%s): %v", db, err)
+		}
+		epochs = append(epochs, routedDBEpoch{
+			db:         db,
+			fenceEpoch: sub.Revision.FenceEpoch,
+			storeEpoch: sub.Revision.StoreEpoch,
+		})
 		for k, v := range sub.FencedSessions {
 			if v {
 				merged.FencedSessions[k] = true
@@ -271,35 +333,80 @@ func (w *RoutedSQLiteSnapshotWorld) AcquireSnapshot(ctx context.Context, keys Sn
 			merged.Versions[k] = v
 		}
 	}
-	return merged, nil
+	composite := computeCompositeRoutedEpoch(epochs)
+	merged.Revision = SnapshotRevision{
+		StoreEpoch: composite,
+		FenceEpoch: composite,
+		CapturedAt: time.Now().UTC(),
+	}
+	return merged, composite, nil
 }
 
-func (w *RoutedSQLiteSnapshotWorld) ValidateExposure(ctx context.Context, _ SnapshotRevision, effectiveSources []string) error {
-	if w == nil {
-		return errors.New("routed snapshot world: nil receiver")
-	}
+func (w *RoutedSQLiteSnapshotWorld) verifyClosureRoutingAndExistence(ctx context.Context, sessions []string, fenced map[string]bool) error {
 	byDB := make(map[string][]string)
-	for _, sid := range effectiveSources {
+	for _, sid := range sessions {
 		db := w.dbForSession(sid)
 		if db == "" {
-			return fmt.Errorf("routed snapshot world: no backing db registered for session %q", sid)
+			return fmt.Errorf("%w: no backing db registered for session %q", ErrSnapshotInconsistent, sid)
+		}
+		if fenced != nil && fenced[sid] {
+			continue
 		}
 		byDB[db] = append(byDB[db], sid)
 	}
-	for db, sids := range byDB {
-		sw := &SQLiteSnapshotWorld{DBPath: db, Obs: w.Obs, Versions: w.Versions}
-		snap, err := sw.AcquireSnapshot(ctx, SnapshotKeys{Sessions: sids})
-		if err != nil || snap == nil || !snap.Consistent {
-			return fmt.Errorf("routed exposure snapshot (%s): %v", db, err)
-		}
-		for _, sid := range sids {
-			if snap.FencedSessions[sid] {
-				return fmt.Errorf("routed exposure: session %s is fenced/withdrawn", sid)
-			}
-		}
-		if err := sw.ValidateExposure(ctx, snap.Revision, sids); err != nil {
+	dbs := make([]string, 0, len(byDB))
+	for db := range byDB {
+		dbs = append(dbs, db)
+	}
+	slices.Sort(dbs)
+	for _, db := range dbs {
+		if err := verifySessionRowsExistInDB(ctx, db, w.Immutable, byDB[db]); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func (w *RoutedSQLiteSnapshotWorld) AcquireSnapshot(ctx context.Context, keys SnapshotKeys) (*EvidenceSnapshot, error) {
+	if w == nil {
+		return nil, errors.New("routed snapshot world: nil receiver")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	merged, _, err := w.scanAllDBs(ctx, keys)
+	if err != nil {
+		return nil, err
+	}
+	fullClosure := expandDerivedClosure(keys.Sessions, merged.SessionDerivedFrom)
+	if err := w.verifyClosureRoutingAndExistence(ctx, fullClosure, merged.FencedSessions); err != nil {
+		return nil, err
+	}
+	return merged, nil
+}
+
+func (w *RoutedSQLiteSnapshotWorld) ValidateExposure(ctx context.Context, rev SnapshotRevision, effectiveSources []string) error {
+	if w == nil {
+		return errors.New("routed snapshot world: nil receiver")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	merged, curComposite, err := w.scanAllDBs(ctx, SnapshotKeys{Sessions: effectiveSources})
+	if err != nil {
+		return err
+	}
+	if curComposite != rev.FenceEpoch {
+		return fmt.Errorf("%w: routed fence epoch moved %d -> %d", ErrSnapshotStale, rev.FenceEpoch, curComposite)
+	}
+	fullClosure := expandDerivedClosure(effectiveSources, merged.SessionDerivedFrom)
+	for _, sid := range fullClosure {
+		if merged.FencedSessions[sid] {
+			return fmt.Errorf("%w: routed exposure source %s is fenced/withdrawn", ErrSnapshotStale, sid)
+		}
+	}
+	if err := w.verifyClosureRoutingAndExistence(ctx, fullClosure, merged.FencedSessions); err != nil {
+		return err
 	}
 	return nil
 }
@@ -540,7 +647,7 @@ func LearnSchemaFromPublicSession(rec *PublicSessionRecord, opts GroundedLearnin
 	}, nil
 }
 
-// ReplicationEvidenceRequest supplies explicit scope metadata and optional snapshot authority when
+// ReplicationEvidenceRequest supplies explicit scope metadata and mandatory snapshot authority when
 // validating or revising a learned schema against a second, independent real Core SQLite session.
 type ReplicationEvidenceRequest struct {
 	LineageRoot             string
@@ -549,7 +656,7 @@ type ReplicationEvidenceRequest struct {
 	RequireIndependent      bool
 	AllowStrategyAfterValid bool
 	NullArmBaseline         *float64
-	SnapshotWorld           SnapshotWorld // optional: when provided, authorizes full origin+replication source closure before mutation
+	SnapshotWorld           SnapshotWorld // mandatory: authorizes full origin+replication source closure before mutation
 }
 
 // ReplicationOutcome summarizes the auditable state transition produced by ReplicateLearnedPrecedent.
@@ -572,10 +679,10 @@ type ReplicationOutcome struct {
 
 // ReplicateLearnedPrecedent validates or revises a LearnedPrecedentArtifact using a second real
 // Core SQLite session. It derives steps internally from repRec, enforces full provenance-closure
-// independence and optional SnapshotWorld authorization, requires strict causal ordering
-// (Matching Domain Failure -> Pre-Repair Matching Read-Only Probe -> Repair Mutation -> Post-Repair
-// Committed Authoritative Verdict), keeps UNKNOWN distinct from FAILED, and preserves repeated
-// counterexample attribution even after SchemaNeedsRevision.
+// independence and mandatory SnapshotWorld authorization, requires strict causal ordering
+// (Matching Domain Failure -> Pre-Repair Matching Read-Only Probe -> Target-Bound Repair Mutation ->
+// Obligation-Bound Post-Repair Committed Authoritative Verdict), keeps UNKNOWN distinct from
+// FAILED, and preserves repeated counterexample attribution even after SchemaNeedsRevision.
 func ReplicateLearnedPrecedent(ctx context.Context, artifact *LearnedPrecedentArtifact, repRec *PublicSessionRecord, req ReplicationEvidenceRequest) (ReplicationOutcome, error) {
 	if artifact == nil || artifact.Precedent.Schema == nil {
 		return ReplicationOutcome{}, errors.New("learning loop: nil artifact or schema")
@@ -777,8 +884,9 @@ func ReplicateLearnedPrecedent(ctx context.Context, artifact *LearnedPrecedentAr
 	}
 
 	// 4. Causal Step D: Determine authoritative post-repair verdict strictly AFTER lastMutatingSeq,
-	// tied to the failing obligation and keeping UNKNOWN strictly distinct from FAILED (Sol R2 P1-1).
-	verdict, verifySeq := evaluatePostRepairVerdict(repSteps, calls, firstRepairSeq, lastMutatingSeq, schema.Signature, artifact.Precedent.ErrorClass, requiredRecheckCmd)
+	// binding BOTH positive and negative verdicts to the failing obligation and keeping UNKNOWN
+	// strictly distinct from FAILED (Sol R2 P1-1, Sol R3 P1-1).
+	verdict, verifySeq := evaluatePostRepairVerdict(repRec, repSteps, calls, firstRepairSeq, lastMutatingSeq, schema.Signature, artifact.Precedent.ErrorClass, requiredRecheckCmd)
 	if verdict == "unknown" {
 		// Missing verification is UNKNOWN, NOT a failure: do NOT promote AND do NOT create an L2 conflict!
 		return ReplicationOutcome{
@@ -1126,6 +1234,7 @@ func extractSpecificErrorHead(classStr string) string {
 }
 
 func evaluatePostRepairVerdict(
+	repRec *PublicSessionRecord,
 	steps []ACIStepInput,
 	calls []monitor.Call,
 	firstRepairSeq, lastMutatingSeq int64,
@@ -1133,6 +1242,13 @@ func evaluatePostRepairVerdict(
 	expectedErrClass string,
 	requiredRecheckCmd string,
 ) (verdict string, verifySeq int64) {
+	tsByVersion := make(map[int64]*PublicTaskStateSnapshot)
+	if repRec != nil {
+		for i := range repRec.TaskStates {
+			ts := &repRec.TaskStates[i]
+			tsByVersion[ts.Version] = ts
+		}
+	}
 	var (
 		hasPassed       bool
 		passedSeq       int64
@@ -1157,8 +1273,13 @@ func evaluatePostRepairVerdict(
 		case ObsFalse:
 			hasPassed = false
 			passedSeq = 0
-			hasAuthoritFail = true
-			failedSeq = seq
+			// Bind negative verification verdicts to the failing obligation (Sol R3 P1-1):
+			// an unrelated semantic completion gate failure (e.g., other_broken.py) must stay
+			// UNKNOWN and NEVER create a counterexample or L2 conflict against this repair.
+			if seq >= lastMutatingSeq && verificationFailureBoundToObligation(tsByVersion, st, calls, lastMutatingSeq, seq, sig, expectedErrClass, requiredRecheckCmd) {
+				hasAuthoritFail = true
+				failedSeq = seq
+			}
 		default:
 			if st.EditActionDelta > 0 && hasPassed {
 				hasPassed = false
@@ -1207,6 +1328,48 @@ func evaluatePostRepairVerdict(
 		return "failed", failedSeq
 	}
 	return "unknown", 0
+}
+
+func verificationFailureBoundToObligation(
+	tsByVersion map[int64]*PublicTaskStateSnapshot,
+	st ACIStepInput,
+	calls []monitor.Call,
+	lastMutatingSeq, seq int64,
+	sig StructuralSignature,
+	expectedErrClass string,
+	requiredRecheckCmd string,
+) bool {
+	candidates := []string{st.ErrorClass, st.ProblemKey, st.ErrorDetail}
+	if st.EvidenceAudit != nil && st.EvidenceAudit.TaskStateVersion > 0 {
+		if ts, ok := tsByVersion[st.EvidenceAudit.TaskStateVersion]; ok && ts != nil && ts.State.Verification != nil {
+			v := ts.State.Verification
+			candidates = append(candidates, v.Feedback)
+			for _, att := range v.Attempts {
+				candidates = append(candidates, att.Feedback)
+				candidates = append(candidates, att.Checks...)
+			}
+		}
+	}
+	if matchesLearnedFailureText(sig, expectedErrClass, candidates...) {
+		return true
+	}
+	reqCmd := strings.TrimSpace(requiredRecheckCmd)
+	if reqCmd != "" {
+		for _, text := range candidates {
+			if strings.Contains(text, reqCmd) {
+				return true
+			}
+		}
+		for _, c := range calls {
+			if c.Seq <= lastMutatingSeq || c.Seq > seq || c.NotStarted || c.Outcome != monitor.Failed {
+				continue
+			}
+			if cmd, ok := extractStrictJSONCommand(c.RawArgs); ok && cmd == reqCmd {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func collectSessionSourceClosure(sessionID string, provSources []string) []string {

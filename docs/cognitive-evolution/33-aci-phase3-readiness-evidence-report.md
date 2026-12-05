@@ -52,7 +52,7 @@
 | **Case 1** | 真实 Core SQLite 自动形成 `DiagnosticRepairSchema`（含失败读/新建文件排除、重复键拒绝与显式前置校验） | **PASS** | `LearnSchemaFromPublicSession(originRec, opts)` 内部派生步骤并通过 `VerificationRecord=passed` 门禁；捕获 `OriginRepairPaths` 与 `OriginFailureCommand`；生成结构化只读 `ProbeArgs`（`LegacyUnstructured=false`）；失败的 `read_file("missing_nonexistent.py")` 与修复阶段 `write_file("generated_note.py")` 新建文件均绝不生成 `file_exists=present` 断言；重复键 JSON 参数被严格拒绝；非法显式路径 `../escape.py` 被 `ErrLearningInvalidSchema` 拒绝；单次验证严格保持 `SchemaCandidate`（`PassCount=1`, `CrossScopeRevalidated=false`） |
 | **Case 2** | 局部验证通过但无只读消歧探针（不可泛化） | **PASS** | 拒绝合成通用 Schema，精确返回 `ErrLearningNonGeneralizableNoProbe` |
 | **Case 3 / 3b** | 无权威验证拒绝 + 通过后再编辑作废 | **PASS** | 无 `VerificationRecord` 与“通过后再追加未验证 `replace_in_file`”均精确返回 `ErrLearningUnverified` |
-| **Case 4 / 4b** | 独立跨会话/跨谱系复现与因果/目标/溯源隔离回归 | **PASS** | 省略 `SnapshotWorld` 直接 fail-closed 返回 `ErrReplicationProvenanceInvalid`；通过 `RoutedSQLiteSnapshotWorld` 跨多 SQLite 库验证溯源；同谱系与带重叠 `ProvenanceSources` 的派生会话均被 `ErrReplicationNotIndependent` 拦截；无匹配失败的无关编辑返回 `unrelated_no_matching_failure`（0 升级、0 冲突）；仅编辑无关 `notes.py` 并通过 `notes.py` 语义检查被拒绝（`RepairAttempted=false, VerdictStatus="unknown"`）；编辑后遇到无关 `ValueError` 或缺失验证均保持 `VerdictStatus="unknown"`（0 升级、0 虚假 L2 冲突）；独立会话成功修复目标文件、重跑原失败命令并权威通过后升级为 `SchemaValidated`（`PassCount=2`, `CrossScopeRevalidated=true`） |
+| **Case 4 / 4b** | 独立跨会话/跨谱系复现与因果/目标/溯源隔离回归 | **PASS** | 省略 `SnapshotWorld` 直接 fail-closed 返回 `ErrReplicationProvenanceInvalid`；通过 `RoutedSQLiteSnapshotWorld` 跨多 SQLite 库验证溯源（实测核验 `sessions` 真实行存在性、跨库复合 `FenceEpoch` 在 `AcquireSnapshot -> ValidateExposure` 变更时触发 `ErrSnapshotStale`、以及 3-DB 多跳传递隐私围栏 `rep_sess -> mid_sess -> fenced_root_sess` 拦截）；同谱系与带重叠 `ProvenanceSources` 的派生会话均被 `ErrReplicationNotIndependent` 拦截；无匹配失败的无关编辑返回 `unrelated_no_matching_failure`（0 升级、0 冲突）；仅编辑无关 `notes.py` 并通过 `notes.py` 语义检查被拒绝（`RepairAttempted=false, VerdictStatus="unknown"`）；编辑后遇到无关 `ValueError`、缺失验证、或无关脚本经真实 Core 语义完成门禁产生的已提交 `VerificationRecord(status="failed")` 均保持 `VerdictStatus="unknown"`（0 升级、0 虚假 L2 冲突）；独立会话成功修复目标文件、重跑原失败命令并权威通过后升级为 `SchemaValidated`（`PassCount=2`, `CrossScopeRevalidated=true`） |
 | **Case 5** | 后续同根因新任务策略迁移（实时未校准静默 vs 研究假设迁移） | **PASS** | `NEVIModeUncalibratedReal` 严格停在 `ReasonNEVIUnknownOrInsufficient`；离线研究假设下输出 `SUGGEST_PRECEDENT`（`Level 3`, `ExecuteRepairAllowed=false`, Locator-Only） |
 | **Case 6** | 跨版本失效（`confirmed_stale`）与污染先例抑制 | **PASS** | `VersionConfirmedStale` 与 `Poisoned=true` 均确定性触发 `ACISuppressCandidate` 强抑制 |
 | **Case 7a** | 同症状但探针线索不匹配（`ProbeMatched=false`） | **PASS** | 精确返回 `inapplicable_probe_mismatch`，**不**降级原 Schema 且**不**产生虚假 L2 冲突项 |
@@ -63,11 +63,11 @@
 
 ## 3. ACI-P3-03：NEVI 冷启动与受控探索离线校准实测（`TestACIPhase3_03`）
 
-- **确定性离线校准摘要哈希**：`CalibrationSHA256 = 5c03df373f21f296e74f8115428160a7484555877bf26049c8a906d5fa34ec00`（`SchemaVersion = aci-nevi-calibration-v2`，预注册硬天花板 `PreregisteredMaxHarmRateUpper = 0.10`）
+- **确定性离线校准摘要哈希**：`CalibrationSHA256 = 1ef150c53cb254617170be513b56b0a15843e30c50497a816e9a8cd88669312b`（代码侧由独立常量 `FrozenPhase3SimCalibrationSHA256` 钉扎，`SchemaVersion = aci-nevi-calibration-v2`，预注册硬天花板 `PreregisteredMaxHarmRateUpper = 0.10`）
 - **生产防火墙、不可变注册账本、单一 Gate 8 预算源与 Episode 级锁臂**：
   - `NEVIModeUncalibratedReal` 在无有效校准数据时保持保守静默（`ReasonNEVIUnknownOrInsufficient`）；
   - `NEVIModeControlledExploration` 在 `ProductionMode == true`、非 `dev_calibration` split、或 `NoMemoryPropensity > 0`（禁止中途切换无记忆臂）下强制 fail-closed 拒绝；
-  - `ExplorationEpisodeLedger` 钉扎至 `FrozenPhase3CorpusManifestSHA256`：拒绝注册 `P3-HOLD-01` / TB2 `cobol-modernization`、拒绝同会话改绑 stratum 切臂、拒绝未注册会话；`EvaluateControlledExplorationOpportunity` 内部运行真实 `RunGroundedSessionPipeline(NEVIModeUncalibratedReal)`、直接复用 `pipelineCfg.ACIConfig.MaxHintMetadataTags`（回归验证 `MaxHintMetadataTags=0` 精确阻断）、绑定精确候选摘要，并在同一会话第 3、4 步实测锁定完全相同的 `(AssignedArm, AssignmentPropensity)`；
+  - `ExplorationEpisodeLedger` 钉扎至 `FrozenPhase3CorpusManifestSHA256` 并强制通过账本私密密钥封印的 `TrustedTaskLaunchRecord`（由 `IssueTrustedDevTaskLaunch` / `IssueTrustedDevTaskLaunchFromDir` 实测校验工作区 `InitialFileSHA256` 与 `dev_calibration` 题目完全匹配）注册 episode：回归验证拒绝 `P3-HOLD-01` / TB2 `cobol-modernization`、拒绝将 `P3-HOLD-01` 真实工作区伪标为 `P3-DEV-01`、拒绝调用方手工伪造结构体字面量、拒绝同会话改绑 stratum 切臂、拒绝未注册会话；`EvaluateControlledExplorationOpportunity` 内部运行真实 `RunGroundedSessionPipeline(NEVIModeUncalibratedReal)`、直接复用 `pipelineCfg.ACIConfig.MaxHintMetadataTags`（回归验证 `MaxHintMetadataTags=0` 精确阻断）、绑定精确候选摘要，并在同一会话第 3、4 步实测锁定完全相同的 `(AssignedArm, AssignmentPropensity)`；
   - `FitNEVICalibration` 强制非 `nil` `ledger`（拒绝 nil-ledger 绕过）、强制 `MaxAllowedHarmRateUpper <= 0.10`（拒绝 `1.0` 放宽与 `NaN`）、将 `InfraFailed` 干预 episode 按最坏情况保留计入有害率核算（防止 infra 失败掩盖高有害率），且 `ConvertArtifactStratumToNEVIInput` 严格使用封印的 `art.Config.TaskSuccessValueTokens`（无调用方覆盖参数）并校验精确摘要。
 - **五类分层离线仿真结果（0 付费调用，episode 级 Hajek IPW + 加权两样本 Hoeffding + Kish ESS + 显式配对有害率 $H=\mathbf{1}[\text{base}=1 \land \text{treat}=0]$）**：
 
@@ -77,7 +77,7 @@
 | `neutral_zero_lift` | `true` | `true` | `false` | 区间跨 0（半宽 $\ge$ 加权两样本 Hoeffding 下界） | `<= 0`（与 `NetLow` 零重复扣减） | `< 0.10` | 非正（保持静默） |
 | `false_analogy_harm` | `true` | `true` | **`true`** | 负收益 | 熔断 | **`0.328` (> 0.10)** | 强制 fail-closed 为 `NEVIStatusUnknown` |
 | `positive_lift_but_harmful` | `true` | `true` | **`true`** | **正净增益（> +15pp）** | 熔断（正增益不可掩盖有害率） | **`0.284` (> 0.10)** | 强制 fail-closed 为 `NEVIStatusUnknown` |
-| `cold_start_small_n` | `false` | `false` | `false` | 样本不足（`cold_start_insufficient_n`） | `0` | `1.000` | 保持未校准静默 |
+| `cold_start_small_n` | `false` | `false` | **`true`** | 样本不足（`cold_start_insufficient_n`） | `0` | `1.000` | 保持未校准静默 |
 | 缺失 `BaselinePassed` / `InfraFailed` 掩盖回归 | `true` | `false` / `true` | **`true`** | 不可识别配对有害率 / 恶意将失败标为 `InfraFailed` | 熔断 | **`1.000` / `> 0.10`** | 强制 fail-closed 为 `NEVIStatusUnknown` |
 
 ---
@@ -88,7 +88,7 @@
 - **冻结清单摘要**：`CorpusManifestSHA256 = 184c9c0bf3ab30238440ccd392ad48120b5b1fcd871eae709511d128cdaf06bf`（代码侧由独立常量 `FrozenPhase3CorpusManifestSHA256` 钉扎）
 - **诚实标记**：`EmpiricalPassRateVerified = false`、`AllowPaidNetwork = false`、`NoBaseModelWeakening = true`
 - **不相交性与独立钉扎封印验证**：与 Stage 1（20 题）0 重叠；与 TB2 W13（13 题）0 重叠；`dev_calibration` 与 `validation_holdout` 之间源码模块名 0 重叠；篡改 `InitialFiles` / `GoodPatchFiles` / `CheatOrWrongPatchFiles` / `ExternalVerifierCode` 均被 `VerifyCorpusManifestHash` 精确拒绝，且**篡改后同步重算内外摘要**的清单仍被 `VerifyPinnedCorpusManifest` / `VerifyPhase3TaskFromPinnedManifest` 精确拒绝。
-- **OS/审计沙箱化外部 Verifier 与双层反答案泄露验证**：16/16 任务全部通过独立沙箱 `python3 -I -B` Verifier（macOS Seatbelt + `sys.addaudithook` 读写/网络/进程约束 + `fd 3` 每运行 128-bit 随机完成哨兵 + `AllowedFailureExceptions` 白名单）三向检查（初始代码 `42` FAIL、正确修复 `0` + `PASS:<token>` PASS、捷径/错误补丁 `42` FAIL）；回归验证路径穿越（`../escape.py`）、工作区外写文件、工作区外读文件逃逸、提前 `sys.exit(0)`、语法错误与意外 `TypeError` 均作为基础设施异常（`99`/缺失哨兵）报错而绝不误计为通过或干净负例；所有先例草稿满足 `VerbatimLineLeaks = 0`、`Max5GramOverlap = 0.0000`（远低于 `0.15` 上限），并通过人工语义反泄露复核（Round 2 收紧 `P3-DEV-03`，Round 3 收紧 `P3-HOLD-02`、`P3-DEV-02` 及 `P3-HOLD-01/03/06` 为纯诊断框架）。
+- **双进程隔离 OS/审计沙箱化外部 Verifier 与双层反答案泄露验证**：16/16 任务全部通过独立**双进程隔离** `python3 -I -B` Verifier（**可信驱动进程 A** 驻留独立 `_trusted/` 目录，独占 `fd 3` 每运行 128-bit 随机完成哨兵与 `external_verifier.py` 且永不将任务工作区加入 `sys.path`；**非可信工作进程 B** 由进程 A 通过强制 fail-closed 的 macOS `/usr/bin/sandbox-exec` 拉起，在 OS 级 `deny network*`、`deny process-fork`、禁止工作区外 `file-write*`、禁止 `file-read*` 访问 `_trusted/`、`close_fds=True` 不继承 `fd 3` 与哨兵，并叠加 `sys.addaudithook` 限制，仅经专用 JSON-RPC 管道执行任务代码；配合 `AllowedFailureExceptions` 白名单）完成三向检查（初始代码 `42` FAIL、正确修复 `0` + `PASS:<token>` PASS、捷径/错误补丁 `42` FAIL）；回归验证路径穿越（`../escape.py`）、工作区外写文件、工作区外读文件逃逸、跨进程读取 `../_trusted/external_verifier.py`、遍历调用栈/直写 `fd 3` 伪造 `PASS:` 哨兵、提前 `sys.exit(0)` / `os._exit(0)`、语法错误与意外 `TypeError` 均作为基础设施异常（`99`/缺失哨兵）报错而绝不误计为通过或干净负例；所有先例草稿满足 `VerbatimLineLeaks = 0`、`Max5GramOverlap = 0.0000`（远低于 `0.15` 上限），并通过人工语义反泄露复核（Round 2 收紧 `P3-DEV-03`，Round 3 收紧 `P3-HOLD-02`、`P3-DEV-02` 及 `P3-HOLD-01/03/06` 为纯诊断框架）。
 
 | Task ID | Split | Category | 文件数 | 风险原型 (`riskRegime`) | 外部 Verifier 三向 | 反泄露 |
 |---|---|---|---:|---|---|---|

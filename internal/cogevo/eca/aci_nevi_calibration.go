@@ -2,17 +2,27 @@ package eca
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"math"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 )
+
+// FrozenPhase3SimCalibrationSHA256 pins the exact deterministic SHA-256 digest of the canonical
+// offline Phase 3 NEVI calibration simulation artifact so code, tests, and evidence reports can
+// never drift out of sync (Sol R3 P2-5, Carbon R3-02).
+const FrozenPhase3SimCalibrationSHA256 = "1ef150c53cb254617170be513b56b0a15843e30c50497a816e9a8cd88669312b"
 
 // NEVIModeControlledExploration is an explicit, research-only experimental exploration mode
 // (ACI-P3-03). It NEVER represents calibrated NEVI and is hard-blocked from production wiring.
@@ -146,30 +156,48 @@ type ControlledExplorationDecision struct {
 	ExecuteRepairAllowed     bool               `json:"executeRepairAllowed"` // ALWAYS false
 }
 
+// TrustedTaskLaunchRecord is a cryptographically sealed task-launch attestation binding one
+// SessionID to its verified dev_calibration task identity, pinned corpus manifest digest, and
+// ground-truth initial workspace file digest (Sol R3 P1-3). Because launchSeal is unexported and
+// keyed to the ledger's private random launchKey, callers outside eca cannot forge a launch record
+// or relabel a holdout workspace/session under a dev_calibration task ID.
+type TrustedTaskLaunchRecord struct {
+	ManifestSHA256     string             `json:"manifestSha256"`
+	SplitID            CalibrationSplitID `json:"splitId"`
+	TaskID             string             `json:"taskId"`
+	SessionID          string             `json:"sessionId"`
+	InitialFilesSHA256 string             `json:"initialFilesSha256"`
+	LaunchedAtUTC      string             `json:"launchedAtUtc"`
+	launchSeal         [32]byte
+}
+
 // ExplorationEpisodeRegistration is one immutable, pre-registered episode binding shared by
-// exploration execution and offline calibration fitting (Sol R2 P1-3).
+// exploration execution and offline calibration fitting (Sol R2 P1-3, Sol R3 P1-3).
 type ExplorationEpisodeRegistration struct {
-	ManifestSHA256 string             `json:"manifestSha256"`
-	SplitID        CalibrationSplitID `json:"splitId"`
-	TaskID         string             `json:"taskId"`
-	SessionID      string             `json:"sessionId"`
-	StratumKey     string             `json:"stratumKey"`
-	AssignedArm    ExplorationArm     `json:"assignedArm"`
-	Propensity     float64            `json:"propensity"`
+	ManifestSHA256     string             `json:"manifestSha256"`
+	SplitID            CalibrationSplitID `json:"splitId"`
+	TaskID             string             `json:"taskId"`
+	SessionID          string             `json:"sessionId"`
+	InitialFilesSHA256 string             `json:"initialFilesSha256"`
+	StratumKey         string             `json:"stratumKey"`
+	AssignedArm        ExplorationArm     `json:"assignedArm"`
+	Propensity         float64            `json:"propensity"`
 }
 
 // ExplorationEpisodeLedger binds exploration and calibration fitting to ONE independently pinned
-// dev_calibration corpus manifest and ONE immutable registration per SessionID, preventing holdout
-// task relabeling, nil-manifest TB2 smuggling, or stratum-driven mid-session arm switching (Sol R2 P1-3).
+// dev_calibration corpus manifest, ONE private task-launch authority key, and ONE immutable
+// registration per SessionID, preventing holdout workspace/session relabeling, nil-manifest TB2
+// smuggling, or stratum-driven mid-session arm switching (Sol R2 P1-3, Sol R3 P1-3).
 type ExplorationEpisodeLedger struct {
 	config         ControlledExplorationConfig
 	manifestSHA256 string
-	devTasks       map[string]bool
+	launchKey      [32]byte
+	devTaskInitSHA map[string]string
 	bySession      map[string]ExplorationEpisodeRegistration
 }
 
 // NewExplorationEpisodeLedger initializes a dev-only episode ledger pinned to an independently
-// supplied expectedManifestSHA256.
+// supplied expectedManifestSHA256 with a private per-ledger launch attestation key.
 func NewExplorationEpisodeLedger(cfg ControlledExplorationConfig, manifest *Phase3CorpusManifest, expectedManifestSHA256 string) (*ExplorationEpisodeLedger, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
@@ -180,39 +208,196 @@ func NewExplorationEpisodeLedger(cfg ControlledExplorationConfig, manifest *Phas
 	if err := VerifyPinnedCorpusManifest(*manifest, expectedManifestSHA256); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrCalibrationSplitContamination, err)
 	}
-	devTasks := make(map[string]bool, len(manifest.Tasks))
+	var launchKey [32]byte
+	if _, err := rand.Read(launchKey[:]); err != nil {
+		return nil, fmt.Errorf("nevi calibration: generate launch authority key: %w", err)
+	}
+	devTaskInitSHA := make(map[string]string, len(manifest.Tasks))
 	for _, t := range manifest.Tasks {
 		if t.Split == CalibrationSplitDev {
-			devTasks[t.TaskID] = true
+			devTaskInitSHA[t.TaskID] = aggregateDigestMapSHA256(t.InitialFileSHA256)
 		}
 	}
 	return &ExplorationEpisodeLedger{
 		config:         cfg,
 		manifestSHA256: manifest.CorpusManifestSHA256,
-		devTasks:       devTasks,
+		launchKey:      launchKey,
+		devTaskInitSHA: devTaskInitSHA,
 		bySession:      make(map[string]ExplorationEpisodeRegistration),
 	}, nil
 }
 
-// RegisterEpisode immutably binds one SessionID to one registered dev_calibration taskID and
-// stratumKey, assigning its arm strictly from (seed, split, taskID, sessionID) independent of
-// stratumKey so stratum changes can NEVER switch arms. Re-registering the same SessionID with a
-// different taskID or stratumKey fails closed.
-func (l *ExplorationEpisodeLedger) RegisterEpisode(taskID, sessionID, stratumKey string) (ExplorationEpisodeRegistration, error) {
+func aggregateDigestMapSHA256(digests map[string]string) string {
+	names := make([]string, 0, len(digests))
+	for fn := range digests {
+		names = append(names, fn)
+	}
+	sort.Strings(names)
+	var b strings.Builder
+	for _, fn := range names {
+		b.WriteString(fn)
+		b.WriteByte(':')
+		b.WriteString(digests[fn])
+		b.WriteByte('\n')
+	}
+	return sha256Hex(b.String())
+}
+
+func aggregateFileContentsSHA256(files map[string]string) string {
+	digests := make(map[string]string, len(files))
+	for fn, body := range files {
+		digests[fn] = sha256Hex(body)
+	}
+	return aggregateDigestMapSHA256(digests)
+}
+
+func (l *ExplorationEpisodeLedger) computeLaunchSeal(rec TrustedTaskLaunchRecord) [32]byte {
+	h := sha256.New()
+	h.Write(l.launchKey[:])
+	fmt.Fprintf(h, "|%s|%s|%s|%s|%s|%s",
+		rec.ManifestSHA256,
+		rec.SplitID,
+		rec.TaskID,
+		rec.SessionID,
+		rec.InitialFilesSHA256,
+		rec.LaunchedAtUTC,
+	)
+	var out [32]byte
+	copy(out[:], h.Sum(nil))
+	return out
+}
+
+// IssueTrustedDevTaskLaunch verifies that taskID belongs to the pinned dev_calibration split AND
+// that workspaceInitialFiles matches the pinned task's exact InitialFilesSHA256 byte-for-byte
+// before minting a sealed TrustedTaskLaunchRecord for sessionID (Sol R3 P1-3).
+func (l *ExplorationEpisodeLedger) IssueTrustedDevTaskLaunch(
+	taskID, sessionID string,
+	workspaceInitialFiles map[string]string,
+	launchedAt time.Time,
+) (TrustedTaskLaunchRecord, error) {
 	if l == nil {
-		return ExplorationEpisodeRegistration{}, fmt.Errorf("%w: nil episode ledger", ErrCalibrationSplitContamination)
+		return TrustedTaskLaunchRecord{}, fmt.Errorf("%w: nil episode ledger", ErrCalibrationSplitContamination)
 	}
 	tid := strings.TrimSpace(taskID)
 	sid := strings.TrimSpace(sessionID)
-	sk := strings.TrimSpace(stratumKey)
-	if tid == "" || sid == "" || sk == "" {
-		return ExplorationEpisodeRegistration{}, fmt.Errorf("%w: taskId, sessionId, and stratumKey are required", ErrCalibrationRecordInvalid)
+	if tid == "" || sid == "" {
+		return TrustedTaskLaunchRecord{}, fmt.Errorf("%w: taskId and sessionId are required", ErrCalibrationRecordInvalid)
 	}
-	if !l.devTasks[tid] {
-		return ExplorationEpisodeRegistration{}, fmt.Errorf("%w: task %q is not a registered dev_calibration task in pinned manifest %s", ErrCalibrationSplitContamination, tid, l.manifestSHA256)
+	wantInitSHA, ok := l.devTaskInitSHA[tid]
+	if !ok || wantInitSHA == "" {
+		return TrustedTaskLaunchRecord{}, fmt.Errorf("%w: task %q is not a registered dev_calibration task in pinned manifest %s", ErrCalibrationSplitContamination, tid, l.manifestSHA256)
+	}
+	if len(workspaceInitialFiles) == 0 {
+		return TrustedTaskLaunchRecord{}, fmt.Errorf("%w: empty workspace initial files for task %q", ErrCalibrationSplitContamination, tid)
+	}
+	gotInitSHA := aggregateFileContentsSHA256(workspaceInitialFiles)
+	if gotInitSHA != wantInitSHA {
+		return TrustedTaskLaunchRecord{}, fmt.Errorf("%w: workspace initial files digest=%s does not match pinned dev task %q digest=%s (holdout/tampered workspace relabeling blocked)",
+			ErrCalibrationSplitContamination, gotInitSHA, tid, wantInitSHA)
+	}
+	ts := launchedAt.UTC()
+	if ts.IsZero() {
+		ts = time.Now().UTC()
+	}
+	rec := TrustedTaskLaunchRecord{
+		ManifestSHA256:     l.manifestSHA256,
+		SplitID:            CalibrationSplitDev,
+		TaskID:             tid,
+		SessionID:          sid,
+		InitialFilesSHA256: gotInitSHA,
+		LaunchedAtUTC:      ts.Format(time.RFC3339Nano),
+	}
+	rec.launchSeal = l.computeLaunchSeal(rec)
+	return rec, nil
+}
+
+// IssueTrustedDevTaskLaunchFromDir hashes all non-hidden regular files in workspaceDir on disk
+// and delegates to IssueTrustedDevTaskLaunch so a holdout directory can never be relabeled as a
+// dev_calibration task (Sol R3 P1-3).
+func (l *ExplorationEpisodeLedger) IssueTrustedDevTaskLaunchFromDir(
+	taskID, sessionID, workspaceDir string,
+	launchedAt time.Time,
+) (TrustedTaskLaunchRecord, error) {
+	dir := strings.TrimSpace(workspaceDir)
+	if dir == "" {
+		return TrustedTaskLaunchRecord{}, fmt.Errorf("%w: empty workspaceDir", ErrCalibrationSplitContamination)
+	}
+	files := make(map[string]string)
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if path == dir {
+			return nil
+		}
+		rel, err := filepath.Rel(dir, path)
+		if err != nil {
+			return err
+		}
+		relSlash := filepath.ToSlash(rel)
+		base := d.Name()
+		if strings.HasPrefix(base, ".") || base == "__pycache__" {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.IsDir() {
+			return nil
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			return fmt.Errorf("symlink not allowed in task workspace: %s", relSlash)
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		files[relSlash] = string(raw)
+		return nil
+	})
+	if err != nil {
+		return TrustedTaskLaunchRecord{}, fmt.Errorf("%w: inspect workspaceDir %q: %v", ErrCalibrationSplitContamination, dir, err)
+	}
+	return l.IssueTrustedDevTaskLaunch(taskID, sessionID, files, launchedAt)
+}
+
+func (l *ExplorationEpisodeLedger) verifyTrustedLaunch(launch TrustedTaskLaunchRecord) error {
+	if l == nil {
+		return fmt.Errorf("%w: nil episode ledger", ErrCalibrationSplitContamination)
+	}
+	if launch.ManifestSHA256 != l.manifestSHA256 || launch.SplitID != CalibrationSplitDev {
+		return fmt.Errorf("%w: launch record manifest/split mismatch", ErrCalibrationSplitContamination)
+	}
+	wantInitSHA, ok := l.devTaskInitSHA[launch.TaskID]
+	if !ok || wantInitSHA == "" || launch.InitialFilesSHA256 != wantInitSHA {
+		return fmt.Errorf("%w: launch record task %q or initialFiles digest invalid for pinned dev_calibration manifest", ErrCalibrationSplitContamination, launch.TaskID)
+	}
+	if strings.TrimSpace(launch.SessionID) == "" || strings.TrimSpace(launch.LaunchedAtUTC) == "" {
+		return fmt.Errorf("%w: launch record missing sessionId or launchedAtUtc", ErrCalibrationRecordInvalid)
+	}
+	expectedSeal := l.computeLaunchSeal(launch)
+	if subtle.ConstantTimeCompare(launch.launchSeal[:], expectedSeal[:]) != 1 {
+		return fmt.Errorf("%w: launch record cryptographic seal invalid or forged", ErrCalibrationSplitContamination)
+	}
+	return nil
+}
+
+// RegisterEpisode immutably binds one SessionID strictly from a cryptographically verified
+// TrustedTaskLaunchRecord issued by this ledger, assigning its arm strictly from
+// (seed, split, taskID, sessionID) independent of stratumKey so stratum changes can NEVER switch
+// arms and holdout sessions can NEVER be relabeled as dev tasks (Sol R2 P1-3, Sol R3 P1-3).
+func (l *ExplorationEpisodeLedger) RegisterEpisode(launch TrustedTaskLaunchRecord, stratumKey string) (ExplorationEpisodeRegistration, error) {
+	if err := l.verifyTrustedLaunch(launch); err != nil {
+		return ExplorationEpisodeRegistration{}, err
+	}
+	tid := launch.TaskID
+	sid := launch.SessionID
+	sk := strings.TrimSpace(stratumKey)
+	if sk == "" {
+		return ExplorationEpisodeRegistration{}, fmt.Errorf("%w: stratumKey is required", ErrCalibrationRecordInvalid)
 	}
 	if existing, ok := l.bySession[sid]; ok {
-		if existing.TaskID != tid || existing.StratumKey != sk {
+		if existing.TaskID != tid || existing.StratumKey != sk || existing.InitialFilesSHA256 != launch.InitialFilesSHA256 {
 			return ExplorationEpisodeRegistration{}, fmt.Errorf("%w: session %q already immutably registered to (%s, %s); cannot rebind to (%s, %s)",
 				ErrCalibrationSplitContamination, sid, existing.TaskID, existing.StratumKey, tid, sk)
 		}
@@ -220,13 +405,14 @@ func (l *ExplorationEpisodeLedger) RegisterEpisode(taskID, sessionID, stratumKey
 	}
 	arm, prop := assignPreRegisteredExplorationArm(l.config, tid, sid)
 	reg := ExplorationEpisodeRegistration{
-		ManifestSHA256: l.manifestSHA256,
-		SplitID:        CalibrationSplitDev,
-		TaskID:         tid,
-		SessionID:      sid,
-		StratumKey:     sk,
-		AssignedArm:    arm,
-		Propensity:     prop,
+		ManifestSHA256:     l.manifestSHA256,
+		SplitID:            CalibrationSplitDev,
+		TaskID:             tid,
+		SessionID:          sid,
+		InitialFilesSHA256: launch.InitialFilesSHA256,
+		StratumKey:         sk,
+		AssignedArm:        arm,
+		Propensity:         prop,
 	}
 	l.bySession[sid] = reg
 	return reg, nil
@@ -1086,19 +1272,25 @@ func SimulateNEVICalibrationOffline(seed string, scenarios []DeterministicCalibr
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	var devTaskIDs []string
+	var devTasks []Phase3TaskSpec
 	for _, t := range manifest.Tasks {
 		if t.Split == CalibrationSplitDev {
-			devTaskIDs = append(devTaskIDs, t.TaskID)
+			devTasks = append(devTasks, t)
 		}
 	}
+	launchBaseTime := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
 	var logs []NEVIExplorationOutcomeRecord
 	for _, sc := range scenarios {
 		for i := 0; i < sc.Samples; i++ {
-			taskID := devTaskIDs[i%len(devTaskIDs)]
+			devTask := devTasks[i%len(devTasks)]
+			taskID := devTask.TaskID
 			sessionID := fmt.Sprintf("sess_sim_%s_%04d", sc.StratumKey, i)
 			digest := fmt.Sprintf("ev_%s_%04d", sc.StratumKey, i)
-			reg, err := ledger.RegisterEpisode(taskID, sessionID, sc.StratumKey)
+			launch, err := ledger.IssueTrustedDevTaskLaunch(taskID, sessionID, devTask.InitialFiles, launchBaseTime)
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			reg, err := ledger.RegisterEpisode(launch, sc.StratumKey)
 			if err != nil {
 				return nil, nil, nil, err
 			}

@@ -431,12 +431,20 @@ func VerifyPhase3TaskFromPinnedManifest(ctx context.Context, manifest Phase3Corp
 	return Phase3TaskVerificationReport{TaskID: tid}, fmt.Errorf("corpus seal: task %q not found in pinned manifest", tid)
 }
 
-// VerifyPhase3TaskWithExternalVerifier verifies payload digests BEFORE materialization, executes
-// the external Python verifier across initial/good/cheat in an OS- and audit-hook-sandboxed
-// interpreter (python3 -I -B, macOS Seatbelt network/write denial when available, audit-hook
-// read/write/network/process confinement, dedicated fd-3 completion sentinel defeating early
-// sys.exit(0), explicit allowlist of clean negative exceptions defeating unexpected TypeError
-// crashes, process-group SIGKILL timeout, 64 KiB output cap; Sol R1 P1-5/P1-6 + Sol R2 P1-5).
+// VerifyPhase3TaskWithExternalVerifier verifies payload digests BEFORE materialization and runs
+// a strict two-process isolated verification architecture (Sol R1 P1-5/P1-6, Sol R2 P1-5,
+// Sol R3 P1-4):
+//  1. OS confinement is MANDATORY (macOS /usr/bin/sandbox-exec; fails closed if unavailable).
+//  2. Process A (Trusted Verifier Driver) lives outside the untrusted workspace, exclusively owns
+//     fd 3 (verdict pipe), the per-run 128-bit completion sentinel, and external_verifier.py, and
+//     NEVER executes workspace task code in-process.
+//  3. Process B (OS-Confined Untrusted Worker) executes strictly under macOS Seatbelt
+//     (deny network*, deny process-fork, deny file-write* outside ws, deny file-read* on
+//     trustedDir) PLUS Python sys.addaudithook read/write/network/process/FFI confinement, with
+//     close_fds=True (no fd 3, no sentinel token, no verifier access).
+//  4. Process A communicates with Process B over a dedicated JSON-RPC pipe for workspace imports
+//     and calls; any worker crash/early exit, sandbox violation, or non-allowlisted exception
+//     (e.g. TypeError/SyntaxError/ImportError/SystemExit) fails closed as exit 99 infra error.
 func VerifyPhase3TaskWithExternalVerifier(ctx context.Context, t Phase3TaskSpec) (Phase3TaskVerificationReport, error) {
 	rep := Phase3TaskVerificationReport{
 		TaskID:             t.TaskID,
@@ -452,6 +460,14 @@ func VerifyPhase3TaskWithExternalVerifier(ctx context.Context, t Phase3TaskSpec)
 	rep.AntiLeakagePassed = leakErr == nil
 	if leakErr != nil {
 		return rep, leakErr
+	}
+
+	// Fail closed if OS-enforced confinement is unavailable (Sol R3 P1-4).
+	if goruntime.GOOS != "darwin" {
+		return rep, fmt.Errorf("verifier sandbox unavailable: OS confinement requires darwin sandbox-exec (got %s)", goruntime.GOOS)
+	}
+	if _, statErr := os.Stat("/usr/bin/sandbox-exec"); statErr != nil {
+		return rep, fmt.Errorf("verifier sandbox unavailable: /usr/bin/sandbox-exec not found: %w", statErr)
 	}
 
 	allowedExc := append([]string(nil), t.AllowedFailureExceptions...)
@@ -472,20 +488,26 @@ func VerifyPhase3TaskWithExternalVerifier(ctx context.Context, t Phase3TaskSpec)
 		root = resolved
 	}
 
-	verifierPath := filepath.Join(root, "external_verifier.py")
-	if err := os.WriteFile(verifierPath, []byte(t.ExternalVerifierCode), 0o600); err != nil {
+	trustedDir := filepath.Join(root, "_trusted")
+	if err := os.MkdirAll(trustedDir, 0o700); err != nil {
 		return rep, err
 	}
-	runnerPath := filepath.Join(root, "_sandbox_runner.py")
-	if err := os.WriteFile(runnerPath, []byte(pythonVerifierSandboxRunner), 0o600); err != nil {
+	workerDir := filepath.Join(root, "_worker_bin")
+	if err := os.MkdirAll(workerDir, 0o755); err != nil {
 		return rep, err
 	}
 
-	useSeatbelt := false
-	if goruntime.GOOS == "darwin" {
-		if _, statErr := os.Stat("/usr/bin/sandbox-exec"); statErr == nil {
-			useSeatbelt = true
-		}
+	verifierPath := filepath.Join(trustedDir, "external_verifier.py")
+	if err := os.WriteFile(verifierPath, []byte(t.ExternalVerifierCode), 0o600); err != nil {
+		return rep, err
+	}
+	driverPath := filepath.Join(trustedDir, "_trusted_verifier_driver.py")
+	if err := os.WriteFile(driverPath, []byte(pythonTrustedVerifierDriver), 0o600); err != nil {
+		return rep, err
+	}
+	workerPath := filepath.Join(workerDir, "_untrusted_worker.py")
+	if err := os.WriteFile(workerPath, []byte(pythonUntrustedWorker), 0o644); err != nil {
+		return rep, err
 	}
 
 	const (
@@ -499,16 +521,31 @@ func VerifyPhase3TaskWithExternalVerifier(ctx context.Context, t Phase3TaskSpec)
 		if err := os.MkdirAll(ws, 0o755); err != nil {
 			return verdictInfraError, "", err
 		}
+		modSet := make(map[string]struct{})
 		for fn, body := range t.InitialFiles {
 			if err := writeConfinedWorkspaceFile(ws, fn, body); err != nil {
 				return verdictInfraError, "", err
+			}
+			if strings.HasSuffix(fn, ".py") {
+				mod := strings.TrimSuffix(strings.ReplaceAll(fn, "/", "."), ".py")
+				modSet[mod] = struct{}{}
 			}
 		}
 		for fn, body := range overlay {
 			if err := writeConfinedWorkspaceFile(ws, fn, body); err != nil {
 				return verdictInfraError, "", err
 			}
+			if strings.HasSuffix(fn, ".py") {
+				mod := strings.TrimSuffix(strings.ReplaceAll(fn, "/", "."), ".py")
+				modSet[mod] = struct{}{}
+			}
 		}
+		wsMods := make([]string, 0, len(modSet))
+		for m := range modSet {
+			wsMods = append(wsMods, m)
+		}
+		sort.Strings(wsMods)
+		wsModsCSV := strings.Join(wsMods, ",")
 
 		var tokBytes [16]byte
 		if _, rerr := rand.Read(tokBytes[:]); rerr != nil {
@@ -525,24 +562,20 @@ func VerifyPhase3TaskWithExternalVerifier(ctx context.Context, t Phase3TaskSpec)
 		runCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		defer cancel()
 
-		pyArgs := []string{"-I", "-B", runnerPath, verifierPath, ws, allowedCSV, sentinelToken}
-		var cmd *exec.Cmd
-		if useSeatbelt {
-			seatbeltProfile := fmt.Sprintf(
-				`(version 1)(allow default)(deny network*)(deny file-write* (subpath "/"))(allow file-write* (subpath %q))(allow file-write* (literal "/dev/null"))`,
-				ws,
-			)
-			cmd = exec.Command("/usr/bin/sandbox-exec", append([]string{"-p", seatbeltProfile, "python3"}, pyArgs...)...)
-		} else {
-			cmd = exec.Command("python3", pyArgs...)
+		// Process A (Trusted Verifier Driver): holds fd 3 + sentinelToken + verifierPath;
+		// spawns OS-confined Process B (sandbox-exec) for all untrusted workspace code.
+		driverArgs := []string{
+			"-I", "-B", driverPath,
+			verifierPath, trustedDir, workerPath, ws, wsModsCSV, allowedCSV, sentinelToken,
 		}
-		cmd.Dir = ws
+		cmd := exec.Command("python3", driverArgs...)
+		cmd.Dir = trustedDir
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-		cmd.ExtraFiles = []*os.File{verdictW} // fd 3 inside child process
+		cmd.ExtraFiles = []*os.File{verdictW} // fd 3 exclusively in Trusted Process A
 		cmd.Env = []string{
 			"PATH=" + os.Getenv("PATH"),
-			"HOME=" + ws,
-			"TMPDIR=" + ws,
+			"HOME=" + trustedDir,
+			"TMPDIR=" + trustedDir,
 			"PYTHONDONTWRITEBYTECODE=1",
 			"LC_ALL=C",
 			"TZ=UTC",
@@ -583,7 +616,7 @@ func VerifyPhase3TaskWithExternalVerifier(ctx context.Context, t Phase3TaskSpec)
 			if verdictLine == "PASS:"+sentinelToken {
 				return verdictPass, out.String(), nil
 			}
-			return verdictInfraError, out.String(), fmt.Errorf("verifier %s exited 0 without completion sentinel (possible early sys.exit(0)); fd3=%q:\n%s", name, verdictLine, out.String())
+			return verdictInfraError, out.String(), fmt.Errorf("verifier %s exited 0 without completion sentinel; fd3=%q:\n%s", name, verdictLine, out.String())
 		}
 		var exitErr *exec.ExitError
 		if errors.As(waitErr, &exitErr) && exitErr.ExitCode() == 42 && strings.HasPrefix(verdictLine, "VERIFY_FAIL:"+sentinelToken+":") {
@@ -622,17 +655,266 @@ func VerifyPhase3TaskWithExternalVerifier(ctx context.Context, t Phase3TaskSpec)
 	return rep, nil
 }
 
-const pythonVerifierSandboxRunner = `import os, runpy, sys
+// Process A: Trusted Verifier Driver. Holds fd 3, sentinel token, and external_verifier.py in its
+// own address space; NEVER puts ws on sys.path or executes candidate task code in-process.
+const pythonTrustedVerifierDriver = `import base64, builtins, importlib.abc, importlib.machinery, json, os, runpy, subprocess, sys, types
+
+class _InfraFailure(BaseException):
+    def __init__(self, kind, msg):
+        super().__init__(msg)
+        self.kind = kind
+
+class _RemoteExceptionBase(Exception):
+    pass
+
+_EXC_CACHE = {}
+
+def _get_exc_class(name):
+    b = getattr(builtins, name, None)
+    if isinstance(b, type) and issubclass(b, Exception):
+        return b
+    cls = _EXC_CACHE.get(name)
+    if cls is None:
+        cls = type(name, (_RemoteExceptionBase,), {})
+        _EXC_CACHE[name] = cls
+    return cls
+
+class _RemoteHandle:
+    def __init__(self, rpc, hid):
+        object.__setattr__(self, "_rpc", rpc)
+        object.__setattr__(self, "_hid", hid)
+
+    def __call__(self, *args, **kwargs):
+        return self._rpc.call(self._hid, args, kwargs)
+
+    def __getattr__(self, name):
+        if name.startswith("__") and name.endswith("__"):
+            raise AttributeError(name)
+        return self._rpc.getattr_handle(self._hid, name)
+
+def _encode_arg(v):
+    if v is None or isinstance(v, (bool, int, float, str)):
+        return v
+    if isinstance(v, _RemoteHandle):
+        return {"__handle__": v._hid}
+    if isinstance(v, bytes):
+        return {"__bytes__": base64.b64encode(v).decode("ascii")}
+    if isinstance(v, tuple):
+        return {"__tuple__": [_encode_arg(x) for x in v]}
+    if isinstance(v, list):
+        return [_encode_arg(x) for x in v]
+    if isinstance(v, dict):
+        return {"__dict__": [[_encode_arg(k), _encode_arg(val)] for k, val in v.items()]}
+    raise _InfraFailure("UnsupportedArgType", f"cannot serialize verifier arg type {type(v).__name__}")
+
+def _decode_val(rpc, v):
+    if v is None or isinstance(v, (bool, int, float, str)):
+        return v
+    if isinstance(v, list):
+        return [_decode_val(rpc, x) for x in v]
+    if isinstance(v, dict):
+        if "__handle__" in v:
+            return _RemoteHandle(rpc, v["__handle__"])
+        if "__exc_type__" in v:
+            return _get_exc_class(v["__exc_type__"])
+        if "__bytes__" in v:
+            return base64.b64decode(v["__bytes__"].encode("ascii"))
+        if "__tuple__" in v:
+            return tuple(_decode_val(rpc, x) for x in v["__tuple__"])
+        if "__dict__" in v:
+            return {_decode_val(rpc, k): _decode_val(rpc, val) for k, val in v["__dict__"]}
+        return {k: _decode_val(rpc, val) for k, val in v.items()}
+    return v
+
+class _WorkerRPC:
+    def __init__(self, worker_path, ws_dir, trusted_dir):
+        ws_real = os.path.realpath(ws_dir)
+        trusted_real = os.path.realpath(trusted_dir)
+        worker_real = os.path.realpath(worker_path)
+        sb_ws = json.dumps(ws_real)
+        sb_trusted = json.dumps(trusted_real)
+        profile = (
+            f'(version 1)(allow default)(deny network*)(deny process-fork)'
+            f'(deny file-write* (subpath "/"))'
+            f'(allow file-write* (subpath {sb_ws}))'
+            f'(allow file-write* (literal "/dev/null"))'
+            f'(deny file-read* (subpath {sb_trusted}))'
+        )
+        req_r, req_w = os.pipe()
+        resp_r, resp_w = os.pipe()
+        os.set_inheritable(req_r, True)
+        os.set_inheritable(resp_w, True)
+        worker_env = {
+            "PATH": os.environ.get("PATH", ""),
+            "HOME": ws_real,
+            "TMPDIR": ws_real,
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "LC_ALL": "C",
+            "TZ": "UTC",
+            "NO_PROXY": "*",
+        }
+        cmd = [
+            "/usr/bin/sandbox-exec", "-p", profile,
+            sys.executable, "-I", "-B", worker_real, ws_real, str(req_r), str(resp_w),
+        ]
+        self._proc = subprocess.Popen(
+            cmd,
+            cwd=ws_real,
+            env=worker_env,
+            stdin=subprocess.DEVNULL,
+            stdout=sys.stderr,
+            stderr=sys.stderr,
+            close_fds=True,
+            pass_fds=(req_r, resp_w),
+        )
+        os.close(req_r)
+        os.close(resp_w)
+        self._req_w = os.fdopen(req_w, "w", encoding="utf-8", buffering=1)
+        self._resp_r = os.fdopen(resp_r, "r", encoding="utf-8")
+
+    def _roundtrip(self, payload):
+        try:
+            self._req_w.write(json.dumps(payload) + "\n")
+            self._req_w.flush()
+            line = self._resp_r.readline()
+        except OSError as exc:
+            raise _InfraFailure("WorkerPipeError", str(exc))
+        if not line:
+            rc = self._proc.poll()
+            raise _InfraFailure("WorkerExitedEarly", f"untrusted worker exited prematurely (rc={rc})")
+        try:
+            resp = json.loads(line)
+        except Exception as exc:
+            raise _InfraFailure("WorkerProtocolError", f"invalid worker response: {exc}")
+        if resp.get("ok"):
+            return _decode_val(self, resp.get("value"))
+        exc_name = resp.get("exc", "WorkerError")
+        msg = resp.get("msg", "")
+        if resp.get("infra"):
+            raise _InfraFailure(exc_name, msg)
+        raise _get_exc_class(exc_name)(msg)
+
+    def import_module(self, mod_name):
+        return self._roundtrip({"op": "import", "module": mod_name})
+
+    def getattr_mod(self, mod_name, attr_name):
+        return self._roundtrip({"op": "getattr_mod", "module": mod_name, "attr": attr_name})
+
+    def getattr_handle(self, hid, attr_name):
+        return self._roundtrip({"op": "getattr_handle", "hid": hid, "attr": attr_name})
+
+    def call(self, hid, args, kwargs):
+        return self._roundtrip({
+            "op": "call",
+            "hid": hid,
+            "args": [_encode_arg(a) for a in args],
+            "kwargs": {k: _encode_arg(v) for k, v in kwargs.items()},
+        })
+
+    def close(self):
+        try:
+            self._req_w.write(json.dumps({"op": "shutdown"}) + "\n")
+            self._req_w.flush()
+        except Exception:
+            pass
+        for fh in (self._req_w, self._resp_r):
+            try:
+                fh.close()
+            except Exception:
+                pass
+        try:
+            self._proc.wait(timeout=2)
+        except Exception:
+            try:
+                self._proc.kill()
+                self._proc.wait(timeout=2)
+            except Exception:
+                pass
+
+class _RemoteModuleLoader(importlib.abc.Loader):
+    def __init__(self, rpc):
+        self._rpc = rpc
+
+    def create_module(self, spec):
+        rpc = self._rpc
+        mod_name = spec.name
+        mod = types.ModuleType(mod_name)
+        mod.__file__ = f"<remote:{mod_name}>"
+        def _mod_getattr(attr):
+            if attr.startswith("__") and attr.endswith("__"):
+                raise AttributeError(attr)
+            return rpc.getattr_mod(mod_name, attr)
+        mod.__getattr__ = _mod_getattr
+        return mod
+
+    def exec_module(self, module):
+        self._rpc.import_module(module.__name__)
+
+class _RemoteWorkspaceFinder(importlib.abc.MetaPathFinder):
+    def __init__(self, ws_mods, rpc):
+        self._ws_mods = set(ws_mods)
+        self._loader = _RemoteModuleLoader(rpc)
+
+    def find_spec(self, fullname, path, target=None):
+        if fullname in self._ws_mods:
+            return importlib.machinery.ModuleSpec(fullname, self._loader)
+        return None
+
+def _main():
+    verifier_path = os.path.realpath(sys.argv[1])
+    trusted_dir = os.path.realpath(sys.argv[2])
+    worker_path = os.path.realpath(sys.argv[3])
+    ws_dir = os.path.realpath(sys.argv[4])
+    ws_mods = [m.strip() for m in sys.argv[5].split(",") if m.strip()]
+    allowed_exc = {x.strip() for x in sys.argv[6].split(",") if x.strip()}
+    token = sys.argv[7]
+    verdict_fd = os.fdopen(3, "w", encoding="utf-8")
+
+    rpc = _WorkerRPC(worker_path, ws_dir, trusted_dir)
+    sys.meta_path.insert(0, _RemoteWorkspaceFinder(ws_mods, rpc))
+    # Never give verifier_path a real filesystem path to ws_dir in sys.argv[1]:
+    sys.argv = [verifier_path, "__ISOLATED_REMOTE_WORKSPACE__"]
+    try:
+        runpy.run_path(verifier_path, run_name="__main__")
+    except (_InfraFailure, SyntaxError, ImportError, SystemExit) as exc:
+        kind = exc.kind if isinstance(exc, _InfraFailure) else type(exc).__name__
+        sys.stderr.write(f"{kind}: {exc}\n")
+        verdict_fd.write(f"INFRA_ERROR:{token}:{kind}\n")
+        verdict_fd.flush()
+        rpc.close()
+        os._exit(99)
+    except Exception as exc:
+        exc_name = type(exc).__name__
+        sys.stderr.write(f"{exc_name}: {exc}\n")
+        rpc.close()
+        if exc_name in allowed_exc:
+            verdict_fd.write(f"VERIFY_FAIL:{token}:{exc_name}\n")
+            verdict_fd.flush()
+            os._exit(42)
+        verdict_fd.write(f"INFRA_ERROR:{token}:{exc_name}\n")
+        verdict_fd.flush()
+        os._exit(99)
+    rpc.close()
+    verdict_fd.write(f"PASS:{token}\n")
+    verdict_fd.flush()
+    os._exit(0)
+
+_main()
+`
+
+// Process B: OS-Confined Untrusted Worker. Executed strictly under macOS Seatbelt with NO fd 3,
+// NO completion sentinel token, and NO access to external_verifier.py or trustedDir.
+const pythonUntrustedWorker = `import base64, importlib, json, os, sys
 
 class _SandboxViolation(BaseException):
     pass
 
 def _main():
-    verifier_path = os.path.realpath(sys.argv[1])
-    ws_dir = os.path.realpath(sys.argv[2])
-    allowed_exc = {x.strip() for x in sys.argv[3].split(",") if x.strip()}
-    token = sys.argv[4]
-    verdict_fd = os.fdopen(3, "w", encoding="utf-8")
+    ws_dir = os.path.realpath(sys.argv[1])
+    req_fd = int(sys.argv[2])
+    resp_fd = int(sys.argv[3])
+    req_f = os.fdopen(req_fd, "r", encoding="utf-8")
+    resp_f = os.fdopen(resp_fd, "w", encoding="utf-8", buffering=1)
 
     read_roots = [ws_dir]
     for p in (sys.prefix, sys.base_prefix, sys.exec_prefix, sys.base_exec_prefix, os.path.dirname(os.__file__)):
@@ -659,7 +941,7 @@ def _main():
         if not isinstance(path_arg, (str, bytes, os.PathLike)):
             return True
         rp = os.path.realpath(os.fsdecode(path_arg))
-        if rp in (verifier_path, "/dev/null", "/dev/urandom", "/dev/random"):
+        if rp in ("/dev/null", "/dev/urandom", "/dev/random"):
             return True
         for root in read_roots:
             if _is_under(rp, root):
@@ -686,28 +968,89 @@ def _main():
                 if not _read_allowed(path):
                     raise _SandboxViolation(f"sandbox blocked read outside allowed roots: {path}")
 
+    sys.path.insert(0, ws_dir)
     sys.addaudithook(_audit_hook)
-    sys.argv = [verifier_path, ws_dir]
-    try:
-        runpy.run_path(verifier_path, run_name="__main__")
-    except (_SandboxViolation, SyntaxError, ImportError, SystemExit) as exc:
-        sys.stderr.write(f"{type(exc).__name__}: {exc}\n")
-        verdict_fd.write(f"INFRA_ERROR:{token}:{type(exc).__name__}\n")
-        verdict_fd.flush()
-        os._exit(99)
-    except Exception as exc:
-        exc_name = type(exc).__name__
-        sys.stderr.write(f"{exc_name}: {exc}\n")
-        if exc_name in allowed_exc:
-            verdict_fd.write(f"VERIFY_FAIL:{token}:{exc_name}\n")
-            verdict_fd.flush()
-            os._exit(42)
-        verdict_fd.write(f"INFRA_ERROR:{token}:{exc_name}\n")
-        verdict_fd.flush()
-        os._exit(99)
-    verdict_fd.write(f"PASS:{token}\n")
-    verdict_fd.flush()
-    os._exit(0)
+
+    handles = {}
+    next_hid = [1]
+
+    def _new_handle(obj):
+        hid = next_hid[0]
+        next_hid[0] += 1
+        handles[hid] = obj
+        return {"__handle__": hid}
+
+    def _encode(v):
+        if v is None or isinstance(v, (bool, int, float, str)):
+            return v
+        if isinstance(v, bytes):
+            return {"__bytes__": base64.b64encode(v).decode("ascii")}
+        if isinstance(v, tuple):
+            return {"__tuple__": [_encode(x) for x in v]}
+        if isinstance(v, list):
+            return [_encode(x) for x in v]
+        if isinstance(v, dict):
+            return {"__dict__": [[_encode(k), _encode(val)] for k, val in v.items()]}
+        if isinstance(v, type) and issubclass(v, BaseException):
+            return {"__exc_type__": v.__name__}
+        return _new_handle(v)
+
+    def _decode(v):
+        if v is None or isinstance(v, (bool, int, float, str)):
+            return v
+        if isinstance(v, list):
+            return [_decode(x) for x in v]
+        if isinstance(v, dict):
+            if "__handle__" in v:
+                return handles[v["__handle__"]]
+            if "__bytes__" in v:
+                return base64.b64decode(v["__bytes__"].encode("ascii"))
+            if "__tuple__" in v:
+                return tuple(_decode(x) for x in v["__tuple__"])
+            if "__dict__" in v:
+                return {_decode(k): _decode(val) for k, val in v["__dict__"]}
+            return {k: _decode(val) for k, val in v.items()}
+        return v
+
+    modules = {}
+    for line in req_f:
+        line = line.strip()
+        if not line:
+            continue
+        req = json.loads(line)
+        op = req.get("op")
+        if op == "shutdown":
+            break
+        try:
+            if op == "import":
+                mname = req["module"]
+                if mname not in modules:
+                    modules[mname] = importlib.import_module(mname)
+                resp = {"ok": True, "value": None}
+            elif op == "getattr_mod":
+                mname = req["module"]
+                if mname not in modules:
+                    modules[mname] = importlib.import_module(mname)
+                val = getattr(modules[mname], req["attr"])
+                resp = {"ok": True, "value": _encode(val)}
+            elif op == "getattr_handle":
+                obj = handles[req["hid"]]
+                val = getattr(obj, req["attr"])
+                resp = {"ok": True, "value": _encode(val)}
+            elif op == "call":
+                fn = handles[req["hid"]]
+                args = [_decode(a) for a in req.get("args", [])]
+                kwargs = {k: _decode(v) for k, v in req.get("kwargs", {}).items()}
+                val = fn(*args, **kwargs)
+                resp = {"ok": True, "value": _encode(val)}
+            else:
+                resp = {"ok": False, "infra": True, "exc": "UnknownOp", "msg": str(op)}
+        except (_SandboxViolation, SyntaxError, ImportError, SystemExit) as exc:
+            resp = {"ok": False, "infra": True, "exc": type(exc).__name__, "msg": str(exc)}
+        except Exception as exc:
+            resp = {"ok": False, "infra": False, "exc": type(exc).__name__, "msg": str(exc)}
+        resp_f.write(json.dumps(resp) + "\n")
+        resp_f.flush()
 
 _main()
 `

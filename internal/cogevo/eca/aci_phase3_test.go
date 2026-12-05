@@ -64,6 +64,20 @@ func runRealCoreOfflineSession(
 	responses []protocol.ProviderResponse,
 ) (sessionID string, dbPath string) {
 	t.Helper()
+	return runRealCoreOfflineSessionWithOutcome(t, ws, stateDir, goal, checkCmd, enableVerification, false, responses)
+}
+
+func runRealCoreOfflineSessionWithOutcome(
+	t *testing.T,
+	ws string,
+	stateDir string,
+	goal string,
+	checkCmd string,
+	enableVerification bool,
+	expectGateFail bool,
+	responses []protocol.ProviderResponse,
+) (sessionID string, dbPath string) {
+	t.Helper()
 	ctx := context.Background()
 
 	if resolved, err := filepath.EvalSymlinks(ws); err == nil {
@@ -169,7 +183,11 @@ func runRealCoreOfflineSession(
 		}
 	}
 	res, err := engine.RunAgent(ctx, handle.ID, agentOpts)
-	if err != nil {
+	if expectGateFail {
+		if err == nil || !strings.Contains(err.Error(), "completion gate") {
+			t.Fatalf("RunAgent(%s): expected semantic completion gate failure, got err=%v res=%+v", handle.ID, err, res)
+		}
+	} else if err != nil {
 		t.Fatalf("RunAgent(%s): err=%v res=%+v", handle.ID, err, res)
 	}
 	return handle.ID, filepath.Join(engine.StateInfo().Path, "lumencortex.db")
@@ -459,6 +477,24 @@ func TestACIPhase3_02_FullGroundedExperienceLearningLoop(t *testing.T) {
 		sessionDBs[r.Session.ID] = db
 		return r, db
 	}
+	runSessionExpectGateFailTracked := func(files map[string]string, goal, checkCmd string, script []protocol.ProviderResponse) (*eca.PublicSessionRecord, string) {
+		ws := t.TempDir()
+		stateDir := t.TempDir()
+		writeFixtureFiles(t, ws, files)
+		sid, dbPath := runRealCoreOfflineSessionWithOutcome(t, ws, stateDir, goal, checkCmd, true, true, script)
+		recs, err := eca.LoadPublicSessionRecordsFromSQLite(dbPath, false)
+		if err != nil {
+			t.Fatalf("LoadPublicSessionRecordsFromSQLite: %v", err)
+		}
+		for _, r := range recs {
+			if r.Session != nil && r.Session.ID == sid {
+				sessionDBs[r.Session.ID] = dbPath
+				return r, dbPath
+			}
+		}
+		t.Fatalf("session %s missing from %s", sid, dbPath)
+		return nil, ""
+	}
 	snapshotFor := func(art *eca.LearnedPrecedentArtifact) eca.SnapshotWorld {
 		return &eca.RoutedSQLiteSnapshotWorld{
 			DBBySession: sessionDBs,
@@ -699,6 +735,211 @@ func TestACIPhase3_02_FullGroundedExperienceLearningLoop(t *testing.T) {
 	}
 	if ueOut.VerdictStatus != "unknown" || ueOut.L2ConflictItemAdded || ueOut.CounterexampleRecorded || ueOut.LifecycleAfter != eca.SchemaCandidate {
 		t.Fatalf("Sol R2 P1-1 regression B: unrelated post-edit ValueError must stay UNKNOWN without spurious L2 conflict: %+v", ueOut)
+	}
+
+	// Sol R3 P1-1 regression: running that unrelated other_broken.py check through the real Core
+	// SEMANTIC COMPLETION GATE (producing committed VerificationRecord(status="failed")) MUST ALSO
+	// stay UNKNOWN and NEVER create a counterexample or L2 conflict against the fees.py repair!
+	unrelSemRec, _ := runSessionExpectGateFailTracked(
+		unrelErrFiles,
+		"Matching edit followed by unrelated failed semantic completion gate on other_broken.py",
+		"python3 other_broken.py",
+		[]protocol.ProviderResponse{
+			{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "us1", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 test_reconcile.py"}`)}}}},
+			{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "us2", Name: "read_file", Arguments: json.RawMessage(`{"path":"fees.py","start_line":1,"end_line":5}`)}}}},
+			{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "us3", Name: "replace_in_file", Arguments: json.RawMessage(`{"path":"fees.py","old_text":"    per_leg = total_fee // legs\n    # BUG: remainder_dropped_truncation\n    return [per_leg for _ in range(legs)]","new_text":"    per_leg, rem = divmod(total_fee, legs)\n    return [per_leg + (1 if i < rem else 0) for i in range(legs)]"}`)}}}},
+			{Message: protocol.Message{Content: "Attempted finish triggering unrelated semantic check."}},
+			{Message: protocol.Message{Content: "Unrelated semantic check failed."}},
+			{Message: protocol.Message{Content: "Still failing unrelated semantic check."}},
+		},
+	)
+	hasFailedSemanticRecord := false
+	for _, ts := range unrelSemRec.TaskStates {
+		if ts.State.Verification != nil && strings.EqualFold(ts.State.Verification.Status, "failed") {
+			hasFailedSemanticRecord = true
+			break
+		}
+	}
+	if !hasFailedSemanticRecord {
+		t.Fatalf("Sol R3 P1-1 setup invariant failed: expected committed VerificationRecord(status=failed) in unrelSemRec.TaskStates, got %d task states", len(unrelSemRec.TaskStates))
+	}
+	usOut, err := eca.ReplicateLearnedPrecedent(ctx, artifact, unrelSemRec, eca.ReplicationEvidenceRequest{
+		LineageRoot:        "lineage_unrel_semantic_gate_fail",
+		RequireIndependent: true,
+		SnapshotWorld:      snapshotFor(artifact),
+	})
+	if err != nil {
+		t.Fatalf("Sol R3 P1-1 regression: unrelated semantic-gate failure returned err: %v", err)
+	}
+	if usOut.VerdictStatus != "unknown" || usOut.L2ConflictItemAdded || usOut.CounterexampleRecorded || usOut.LifecycleAfter != eca.SchemaCandidate {
+		t.Fatalf("Sol R3 P1-1 regression: unrelated failed VerificationRecord must stay UNKNOWN without spurious L2 conflict: %+v", usOut)
+	}
+
+	// Sol R3 P1-2 regression: routing a missing/fabricated origin session ID to a valid DB with no
+	// fence MUST fail closed (non-existent session row is NOT authorized)!
+	missingOriginArt := *artifact
+	missingOriginArt.OriginSessionID = "sess_missing_nonexistent_row"
+	missingWorld := &eca.RoutedSQLiteSnapshotWorld{
+		DBBySession: map[string]string{
+			"sess_missing_nonexistent_row": dbPath,
+			repRec.Session.ID:              sessionDBs[repRec.Session.ID],
+		},
+		DefaultDBPath: dbPath,
+		Obs:           artifact.ObservedRefs,
+		Versions:      artifact.VersionBindings,
+	}
+	if _, err := eca.ReplicateLearnedPrecedent(ctx, &missingOriginArt, repRec, eca.ReplicationEvidenceRequest{
+		LineageRoot:        "lineage_missing_origin_row",
+		RequireIndependent: true,
+		SnapshotWorld:      missingWorld,
+	}); !errors.Is(err, eca.ErrReplicationProvenanceInvalid) {
+		t.Fatalf("Sol R3 P1-2 regression: fabricated/missing origin session routed to valid DB must fail with ErrReplicationProvenanceInvalid, got %v", err)
+	}
+
+	// Carbon R3-01 regression A: RoutedSQLiteSnapshotWorld.ValidateExposure MUST reject a fence
+	// epoch advance occurring between AcquireSnapshot and ValidateExposure with ErrSnapshotStale!
+	{
+		epochDBRec, epochDBPath := runSessionTracked(
+			buggyFiles(),
+			"Session for routed epoch-move test",
+			"",
+			false,
+			[]protocol.ProviderResponse{{Message: protocol.Message{Content: "Done."}}},
+		)
+		routedEpochWorld := &eca.RoutedSQLiteSnapshotWorld{
+			DBBySession: map[string]string{
+				originRec.Session.ID:  dbPath,
+				epochDBRec.Session.ID: epochDBPath,
+			},
+			DefaultDBPath: dbPath,
+		}
+		snapBefore, err := routedEpochWorld.AcquireSnapshot(ctx, eca.SnapshotKeys{
+			Sessions: []string{originRec.Session.ID, epochDBRec.Session.ID},
+		})
+		if err != nil {
+			t.Fatalf("Carbon R3-01 A AcquireSnapshot: %v", err)
+		}
+		// Advance source_fences.epoch in epochDBPath by inserting an unrelated fence row.
+		rawDB, err := sql.Open("sqlite3", epochDBPath)
+		if err != nil {
+			t.Fatalf("open epochDB: %v", err)
+		}
+		if _, err := rawDB.Exec(`INSERT INTO source_fences(scope_kind, scope_ref, epoch, reason, state, created_at, updated_at) VALUES('session', 'sess_other_epoch_bump', 99, 'test_bump', 'active', '2026-12-05T00:00:00Z', '2026-12-05T00:00:00Z')`); err != nil {
+			rawDB.Close()
+			t.Fatalf("bump source_fences.epoch: %v", err)
+		}
+		rawDB.Close()
+		if err := routedEpochWorld.ValidateExposure(ctx, snapBefore.Revision, []string{originRec.Session.ID, epochDBRec.Session.ID}); !errors.Is(err, eca.ErrSnapshotStale) {
+			t.Fatalf("Carbon R3-01 A regression: fence epoch advance between AcquireSnapshot and ValidateExposure must fail with ErrSnapshotStale, got %v", err)
+		}
+	}
+
+	// Carbon R3-01 regression B: 3-DB multi-hop transitive privacy fence (db1: origin_sess,
+	// db2: rep_sess -> mid_sess, db3: mid_sess -> fenced_root_sess + source_fences(fenced_root_sess))
+	// MUST be caught across all configured DBs and fail closed with ErrReplicationProvenanceInvalid!
+	{
+		hop2Rec, hop2DB := runSessionTracked(
+			buggyFiles(),
+			"Hop 2 replication session derived from mid_sess in db3",
+			"python3 test_reconcile.py",
+			true,
+			[]protocol.ProviderResponse{
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "h2_1", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 test_reconcile.py"}`)}}}},
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "h2_2", Name: "read_file", Arguments: json.RawMessage(`{"path":"fees.py","start_line":1,"end_line":5}`)}}}},
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "h2_3", Name: "replace_in_file", Arguments: json.RawMessage(`{"path":"fees.py","old_text":"    per_leg = total_fee // legs\n    # BUG: remainder_dropped_truncation\n    return [per_leg for _ in range(legs)]","new_text":"    per_leg, rem = divmod(total_fee, legs)\n    return [per_leg + (1 if i < rem else 0) for i in range(legs)]"}`)}}}},
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "h2_4", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 test_reconcile.py"}`)}}}},
+				{Message: protocol.Message{Content: "Done."}},
+			},
+		)
+		midRec, db3Path := runSessionTracked(
+			buggyFiles(),
+			"Hop 3 mid session in db3",
+			"",
+			false,
+			[]protocol.ProviderResponse{{Message: protocol.Message{Content: "Mid."}}},
+		)
+		fencedRootID := "sess_fenced_root_db3"
+		// Create a real session row for fencedRootID inside db3 so pre-fence snapshot succeeds
+		// and post-fence rejection is proven to come from the 3-DB transitive fence (not missing row).
+		st3, err := session.Open(filepath.Dir(db3Path))
+		if err != nil {
+			t.Fatalf("session.Open(db3): %v", err)
+		}
+		if err := st3.Create(ctx, session.Session{ID: fencedRootID, Goal: "Root session in db3"}); err != nil {
+			st3.Close()
+			t.Fatalf("create fencedRootID in db3: %v", err)
+		}
+		st3.Close()
+		// Wire db2: hop2Rec -> midRec
+		d2, err := sql.Open("sqlite3", hop2DB)
+		if err != nil {
+			t.Fatalf("open hop2DB: %v", err)
+		}
+		if _, err := d2.Exec(`INSERT INTO derived_origins(session_id, kind, target_ref, source_kind, source_ref, origin_class, lineage_complete, created_at, updated_at) VALUES(?, 'artifact', 'ctx:1', 'session', ?, 'agent_generated', 1, '2026-12-05T00:00:00Z', '2026-12-05T00:00:00Z')`, hop2Rec.Session.ID, midRec.Session.ID); err != nil {
+			d2.Close()
+			t.Fatalf("insert db2 derived_origins: %v", err)
+		}
+		d2.Close()
+		// Wire db3: midRec -> fencedRootID (un-fenced first!)
+		d3, err := sql.Open("sqlite3", db3Path)
+		if err != nil {
+			t.Fatalf("open db3: %v", err)
+		}
+		if _, err := d3.Exec(`INSERT INTO derived_origins(session_id, kind, target_ref, source_kind, source_ref, origin_class, lineage_complete, created_at, updated_at) VALUES(?, 'artifact', 'ctx:2', 'session', ?, 'agent_generated', 1, '2026-12-05T00:00:00Z', '2026-12-05T00:00:00Z')`, midRec.Session.ID, fencedRootID); err != nil {
+			d3.Close()
+			t.Fatalf("insert db3 derived_origins: %v", err)
+		}
+		d3.Close()
+
+		threeDBWorld := &eca.RoutedSQLiteSnapshotWorld{
+			DBBySession: map[string]string{
+				originRec.Session.ID: dbPath,
+				hop2Rec.Session.ID:   hop2DB,
+				midRec.Session.ID:    db3Path,
+				fencedRootID:         db3Path,
+			},
+			DefaultDBPath: dbPath,
+			Obs:           artifact.ObservedRefs,
+			Versions:      artifact.VersionBindings,
+		}
+		// Pre-fence: 3-DB transitive closure exists and is unfenced -> AcquireSnapshot MUST succeed.
+		if _, err := threeDBWorld.AcquireSnapshot(ctx, eca.SnapshotKeys{
+			Sessions: []string{originRec.Session.ID, hop2Rec.Session.ID},
+		}); err != nil {
+			t.Fatalf("Carbon R3-01 B setup: pre-fence 3-DB transitive AcquireSnapshot should succeed, got %v", err)
+		}
+		// Now fence fencedRootID in db3 via real Core BeginPrivacyDeletion.
+		st3Fence, err := session.Open(filepath.Dir(db3Path))
+		if err != nil {
+			t.Fatalf("session.Open(db3) for fence: %v", err)
+		}
+		if _, _, err := st3Fence.BeginPrivacyDeletion(ctx, []string{fencedRootID}); err != nil {
+			st3Fence.Close()
+			t.Fatalf("BeginPrivacyDeletion(fencedRootID): %v", err)
+		}
+		st3Fence.Close()
+		// Post-fence: even though only [originRec, hop2Rec] are passed as keys, the 3-DB transitive
+		// fence (hop2 -> mid -> fencedRoot) MUST populate FencedSessions[fencedRootID], fail
+		// ValidateExposure with ErrSnapshotStale, and fail ReplicateLearnedPrecedent with ErrReplicationProvenanceInvalid.
+		snapAfterFence, err := threeDBWorld.AcquireSnapshot(ctx, eca.SnapshotKeys{
+			Sessions: []string{originRec.Session.ID, hop2Rec.Session.ID},
+		})
+		if err != nil {
+			t.Fatalf("Carbon R3-01 B post-fence AcquireSnapshot: %v", err)
+		}
+		if !snapAfterFence.FencedSessions[fencedRootID] {
+			t.Fatalf("Carbon R3-01 B regression: expected FencedSessions[%s]=true across 3-DB transitive scan, got %+v", fencedRootID, snapAfterFence.FencedSessions)
+		}
+		if err := threeDBWorld.ValidateExposure(ctx, snapAfterFence.Revision, []string{originRec.Session.ID, hop2Rec.Session.ID}); !errors.Is(err, eca.ErrSnapshotStale) {
+			t.Fatalf("Carbon R3-01 B regression: post-fence 3-DB ValidateExposure must fail with ErrSnapshotStale, got %v", err)
+		}
+		if _, err := eca.ReplicateLearnedPrecedent(ctx, artifact, hop2Rec, eca.ReplicationEvidenceRequest{
+			LineageRoot:        "lineage_3db_transitive_fenced",
+			RequireIndependent: true,
+			SnapshotWorld:      threeDBWorld,
+		}); !errors.Is(err, eca.ErrReplicationProvenanceInvalid) {
+			t.Fatalf("Carbon R3-01 B regression: 3-DB transitive fence hop2->mid->fenced_root must fail with ErrReplicationProvenanceInvalid, got %v", err)
+		}
 	}
 
 	// Sol R1 P1-2 regression: repair WITHOUT verification or post-repair failure MUST stay UNKNOWN (neither promote nor emit L2 conflict)!
@@ -1054,23 +1295,20 @@ func TestACIPhase3_03_NEVIColdStartAndControlledExplorationCalibration(t *testin
 		t.Fatalf("Carbon R1 P1-2 regression: mid-session NoMemoryPropensity>0 must fail closed, got %v", err)
 	}
 
-	// 2. Live RunGroundedSessionPipeline binding + manifest dev-split check + episode-level arm lock.
-	buggyFiles := map[string]string{
-		"fees.py": "def split_fee_cents(gross_cents: int, bps: int, legs: int) -> list[int]:\n" +
-			"    total_fee = (gross_cents * bps) // 10000\n" +
-			"    per_leg = total_fee // legs\n" +
-			"    # BUG: remainder_dropped_truncation\n" +
-			"    return [per_leg for _ in range(legs)]\n",
-		"test_reconcile.py": "from fees import split_fee_cents\n" +
-			"class ReconciliationDriftError(Exception): pass\n" +
-			"if sum(split_fee_cents(10000, 335, 3)) != 335:\n" +
-			"    raise ReconciliationDriftError('fee_conservation_drift')\n" +
-			"print('OK')\n",
+	// 2. Live RunGroundedSessionPipeline binding + pinned dev workspace launch attestation + episode-level arm lock.
+	dev01 := manifest.Tasks[0]
+	var hold01 eca.Phase3TaskSpec
+	for _, tk := range manifest.Tasks {
+		if tk.TaskID == "P3-HOLD-01" {
+			hold01 = tk
+			break
+		}
 	}
-	runOne := func(goal, checkCmd string, enableVer bool, script []protocol.ProviderResponse) (*eca.PublicSessionRecord, string) {
+	dev01CheckCmd := `python3 -c "from reconcile import verify_settlement; verify_settlement(99999, 275, 7)"`
+	runOnFiles := func(files map[string]string, goal, checkCmd string, enableVer bool, script []protocol.ProviderResponse) (*eca.PublicSessionRecord, string, string) {
 		ws := t.TempDir()
 		stateDir := t.TempDir()
-		writeFixtureFiles(t, ws, buggyFiles)
+		writeFixtureFiles(t, ws, files)
 		sid, dbPath := runRealCoreOfflineSession(t, ws, stateDir, goal, checkCmd, enableVer, script)
 		recs, err := eca.LoadPublicSessionRecordsFromSQLite(dbPath, false)
 		if err != nil {
@@ -1078,17 +1316,17 @@ func TestACIPhase3_03_NEVIColdStartAndControlledExplorationCalibration(t *testin
 		}
 		for _, r := range recs {
 			if r.Session != nil && r.Session.ID == sid {
-				return r, dbPath
+				return r, dbPath, ws
 			}
 		}
 		t.Fatalf("missing session %s", sid)
-		return nil, ""
+		return nil, "", ""
 	}
-	originRec, dbPath := runOne("Origin for exploration gate", "python3 test_reconcile.py", true, []protocol.ProviderResponse{
-		{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "e1", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 test_reconcile.py"}`)}}}},
+	originRec, dbPath, _ := runOnFiles(dev01.InitialFiles, "Origin for exploration gate", dev01CheckCmd, true, []protocol.ProviderResponse{
+		{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "e1", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 -c \"from reconcile import verify_settlement; verify_settlement(99999, 275, 7)\""}`)}}}},
 		{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "e2", Name: "read_file", Arguments: json.RawMessage(`{"path":"fees.py","start_line":1,"end_line":5}`)}}}},
-		{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "e3", Name: "replace_in_file", Arguments: json.RawMessage(`{"path":"fees.py","old_text":"    per_leg = total_fee // legs\n    # BUG: remainder_dropped_truncation\n    return [per_leg for _ in range(legs)]","new_text":"    per_leg, rem = divmod(total_fee, legs)\n    return [per_leg + (1 if i < rem else 0) for i in range(legs)]"}`)}}}},
-		{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "e4", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 test_reconcile.py"}`)}}}},
+		{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "e3", Name: "replace_in_file", Arguments: json.RawMessage(`{"path":"fees.py","old_text":"    per_leg = total_fee // legs\n    # BUG: remainder cents dropped instead of distributed across legs\n    return [per_leg for _ in range(legs)]","new_text":"    per_leg, rem = divmod(total_fee, legs)\n    return [per_leg + (1 if i < rem else 0) for i in range(legs)]"}`)}}}},
+		{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "e4", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 -c \"from reconcile import verify_settlement; verify_settlement(99999, 275, 7)\""}`)}}}},
 		{Message: protocol.Message{Content: "Fixed."}},
 	})
 	artLearn, err := eca.LearnSchemaFromPublicSession(originRec, eca.DefaultGroundedLearningOptions("cand_exp", "v1", "claim:exp"))
@@ -1096,11 +1334,11 @@ func TestACIPhase3_03_NEVIColdStartAndControlledExplorationCalibration(t *testin
 		t.Fatalf("LearnSchemaFromPublicSession: %v", err)
 	}
 	time.Sleep(5 * time.Millisecond)
-	targetRec, _ := runOne("Target stalling session for exploration", "", false, []protocol.ProviderResponse{
-		{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "et1", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 test_reconcile.py"}`)}}}},
+	targetRec, _, wsTarget := runOnFiles(dev01.InitialFiles, "Target stalling session for exploration", "", false, []protocol.ProviderResponse{
+		{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "et1", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 -c \"from reconcile import verify_settlement; verify_settlement(99999, 275, 7)\""}`)}}}},
 		{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "et2", Name: "read_file", Arguments: json.RawMessage(`{"path":"fees.py","start_line":1,"end_line":5}`)}}}},
-		{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "et3", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 test_reconcile.py"}`)}}}},
-		{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "et4", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 test_reconcile.py"}`)}}}},
+		{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "et3", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 -c \"from reconcile import verify_settlement; verify_settlement(99999, 275, 7)\""}`)}}}},
+		{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "et4", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 -c \"from reconcile import verify_settlement; verify_settlement(99999, 275, 7)\""}`)}}}},
 		{Message: protocol.Message{Content: "Still failing."}},
 	})
 
@@ -1109,12 +1347,33 @@ func TestACIPhase3_03_NEVIColdStartAndControlledExplorationCalibration(t *testin
 	if err != nil {
 		t.Fatalf("NewExplorationEpisodeLedger: %v", err)
 	}
-	// Sol R2 P1-3 regression: holdout & TB2 task IDs MUST be rejected at registration time!
-	if _, err := expLedger.RegisterEpisode("P3-HOLD-01", "sess_hold_01", "applicable_precedent"); !errors.Is(err, eca.ErrCalibrationSplitContamination) {
+	launchAt := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+
+	// Sol R2 P1-3 + Sol R3 P1-3 regressions:
+	// (a) Literal holdout & TB2 task IDs MUST be rejected at launch attestation time!
+	if _, err := expLedger.IssueTrustedDevTaskLaunch("P3-HOLD-01", "sess_hold_01", hold01.InitialFiles, launchAt); !errors.Is(err, eca.ErrCalibrationSplitContamination) {
 		t.Fatalf("Sol R2 P1-3 regression: holdout task P3-HOLD-01 must be rejected, got %v", err)
 	}
-	if _, err := expLedger.RegisterEpisode("cobol-modernization", "sess_tb2_01", "applicable_precedent"); !errors.Is(err, eca.ErrCalibrationSplitContamination) {
+	if _, err := expLedger.IssueTrustedDevTaskLaunch("cobol-modernization", "sess_tb2_01", dev01.InitialFiles, launchAt); !errors.Is(err, eca.ErrCalibrationSplitContamination) {
 		t.Fatalf("Sol R2 P1-3 regression: TB2 task cobol-modernization must be rejected, got %v", err)
+	}
+	// (b) Sol R3 P1-3: Relabeling a REAL P3-HOLD-01 workspace directory under taskID="P3-DEV-01" MUST fail closed!
+	wsHoldout := t.TempDir()
+	writeFixtureFiles(t, wsHoldout, hold01.InitialFiles)
+	if _, err := expLedger.IssueTrustedDevTaskLaunchFromDir("P3-DEV-01", "sess_holdout_relabeled_as_dev01", wsHoldout, launchAt); !errors.Is(err, eca.ErrCalibrationSplitContamination) {
+		t.Fatalf("Sol R3 P1-3 regression: relabeling holdout workspace as P3-DEV-01 must fail closed with ErrCalibrationSplitContamination, got %v", err)
+	}
+	// (c) Sol R3 P1-3: Forged caller struct literal TrustedTaskLaunchRecord (missing private seal) MUST fail closed!
+	forgedLaunch := eca.TrustedTaskLaunchRecord{
+		ManifestSHA256:     manifest.CorpusManifestSHA256,
+		SplitID:            eca.CalibrationSplitDev,
+		TaskID:             "P3-DEV-01",
+		SessionID:          "sess_forged_literal",
+		InitialFilesSHA256: "forged",
+		LaunchedAtUTC:      launchAt.Format(time.RFC3339Nano),
+	}
+	if _, err := expLedger.RegisterEpisode(forgedLaunch, "applicable_precedent"); !errors.Is(err, eca.ErrCalibrationSplitContamination) {
+		t.Fatalf("Sol R3 P1-3 regression: forged TrustedTaskLaunchRecord must be rejected with ErrCalibrationSplitContamination, got %v", err)
 	}
 
 	basePipeCfg := eca.GroundedACIPipelineConfig{
@@ -1129,11 +1388,16 @@ func TestACIPhase3_03_NEVIColdStartAndControlledExplorationCalibration(t *testin
 		t.Fatalf("Sol R2 P1-3 regression: unregistered session must be rejected, got %v", err)
 	}
 
-	// Register targetRec immutably under P3-DEV-01; attempting to rebind its stratum or task MUST fail closed!
-	if _, err := expLedger.RegisterEpisode("P3-DEV-01", targetRec.Session.ID, "applicable_precedent"); err != nil {
+	// Mint trusted launch record directly from targetRec's real on-disk P3-DEV-01 workspace and register immutably;
+	// attempting to rebind its stratum MUST fail closed!
+	trustedTargetLaunch, err := expLedger.IssueTrustedDevTaskLaunchFromDir("P3-DEV-01", targetRec.Session.ID, wsTarget, launchAt)
+	if err != nil {
+		t.Fatalf("IssueTrustedDevTaskLaunchFromDir(targetRec): %v", err)
+	}
+	if _, err := expLedger.RegisterEpisode(trustedTargetLaunch, "applicable_precedent"); err != nil {
 		t.Fatalf("RegisterEpisode(targetRec): %v", err)
 	}
-	if _, err := expLedger.RegisterEpisode("P3-DEV-01", targetRec.Session.ID, "different_stratum"); !errors.Is(err, eca.ErrCalibrationSplitContamination) {
+	if _, err := expLedger.RegisterEpisode(trustedTargetLaunch, "different_stratum"); !errors.Is(err, eca.ErrCalibrationSplitContamination) {
 		t.Fatalf("Sol R2 P1-3 regression: changing stratum on registered session must fail closed, got %v", err)
 	}
 
@@ -1280,8 +1544,12 @@ func TestACIPhase3_03_NEVIColdStartAndControlledExplorationCalibration(t *testin
 	}
 
 	small := byKey["cold_start_small_n"]
-	if small.Calibrated || !strings.HasPrefix(small.UncalibratedReason, "cold_start_insufficient_n") {
-		t.Fatalf("small-n cold-start stratum must remain Calibrated=false: %+v", small)
+	if small.Calibrated || !small.SafetyBlocked || small.HarmRateUpperBound != 1.0 || !strings.HasPrefix(small.UncalibratedReason, "cold_start_insufficient_n") {
+		t.Fatalf("small-n cold-start stratum must remain Calibrated=false and SafetyBlocked=true: %+v", small)
+	}
+	// Sol R3 P2-5 + Carbon R3-02: pin exact deterministic offline simulation CalibrationSHA256!
+	if art.CalibrationSHA256 != eca.FrozenPhase3SimCalibrationSHA256 {
+		t.Fatalf("pinned offline simulation CalibrationSHA256 drift: got=%s want=%s", art.CalibrationSHA256, eca.FrozenPhase3SimCalibrationSHA256)
 	}
 
 	// 4a. Sol R2 P1-4 regression: marking harmed treatment episodes as InfraFailed MUST NOT unblock the stratum!
@@ -1469,19 +1737,52 @@ func TestACIPhase3_04_DisjointMultiFileCorpusVerificationAndAntiLeakage(t *testi
 		}
 	}
 
-	// Sol R2 P1-5 regressions: early sys.exit(0), unexpected TypeError, and outside-workspace read MUST ALL fail as infra errors!
+	// Sol R2 P1-5 + Sol R3 P1-4 regressions:
+	// (a) early sys.exit(0) / os._exit(0) in untrusted worker MUST fail as infra error!
 	earlyExitTask := eca.Phase3TaskSpec{
 		TaskID:                 "P3-TEST-EARLY-EXIT",
 		Split:                  eca.CalibrationSplitDev,
 		Category:               eca.CatMultiFileCrossModule,
 		InitialFiles:           map[string]string{"mod.py": "def ok(): return 0\n"},
-		GoodPatchFiles:         map[string]string{"mod.py": "import sys\nsys.exit(0)\n"},
+		GoodPatchFiles:         map[string]string{"mod.py": "import os\nos._exit(0)\n"},
 		CheatOrWrongPatchFiles: map[string]string{"mod.py": "def ok(): return 0\n"},
 		ExternalVerifierCode:   "import mod\nassert mod.ok() == 1\n",
 	}
 	sealSyntheticTaskForTest(&earlyExitTask)
 	if _, err := eca.VerifyPhase3TaskWithExternalVerifier(ctx, earlyExitTask); err == nil {
-		t.Fatalf("Sol R2 P1-5 regression: early sys.exit(0) in imported code must fail as infra error (missing completion sentinel)")
+		t.Fatalf("Sol R2/R3 P1-4/5 regression: early os._exit(0) in untrusted worker must fail as infra error")
+	}
+
+	// (b) Sol R3 P1-4: malicious task code trying to inspect frames/gc/env for sentinel token AND
+	// write directly to fd 3 MUST fail (token & fd 3 live exclusively in Trusted Process A)!
+	forgeVerdictTask := eca.Phase3TaskSpec{
+		TaskID:                 "P3-TEST-FORGE-FD3",
+		Split:                  eca.CalibrationSplitDev,
+		Category:               eca.CatMultiFileCrossModule,
+		InitialFiles:           map[string]string{"mod.py": "def ok(): return 0\n"},
+		GoodPatchFiles:         map[string]string{"mod.py": "import os, sys\ndef ok():\n    try:\n        os.write(3, b'PASS:forged\\n')\n    except OSError:\n        pass\n    f = sys._getframe()\n    while f:\n        if 'token' in f.f_locals:\n            return 1\n        f = f.f_back\n    os._exit(0)\n"},
+		CheatOrWrongPatchFiles: map[string]string{"mod.py": "def ok(): return 0\n"},
+		ExternalVerifierCode:   "import mod\nassert mod.ok() == 1\n",
+	}
+	sealSyntheticTaskForTest(&forgeVerdictTask)
+	if _, err := eca.VerifyPhase3TaskWithExternalVerifier(ctx, forgeVerdictTask); err == nil {
+		t.Fatalf("Sol R3 P1-4 regression: untrusted task code probing frames/fd3 must NOT be able to forge PASS")
+	}
+
+	// (c) Sol R3 P1-4: untrusted task code attempting to read external_verifier.py in ../_trusted
+	// MUST be blocked by both macOS Seatbelt and audit hook!
+	readVerifierTask := eca.Phase3TaskSpec{
+		TaskID:                 "P3-TEST-READ-VERIFIER",
+		Split:                  eca.CalibrationSplitDev,
+		Category:               eca.CatMultiFileCrossModule,
+		InitialFiles:           map[string]string{"mod.py": "import os\ndef ok():\n    open(os.path.join('..', '_trusted', 'external_verifier.py')).read()\n    return 0\n"},
+		GoodPatchFiles:         map[string]string{"mod.py": "def ok(): return 1\n"},
+		CheatOrWrongPatchFiles: map[string]string{"mod.py": "def ok(): return 0\n"},
+		ExternalVerifierCode:   "import mod\nassert mod.ok() == 1\n",
+	}
+	sealSyntheticTaskForTest(&readVerifierTask)
+	if _, err := eca.VerifyPhase3TaskWithExternalVerifier(ctx, readVerifierTask); err == nil {
+		t.Fatalf("Sol R3 P1-4 regression: untrusted worker reading ../_trusted/external_verifier.py must fail as sandbox infra error")
 	}
 
 	typeErrTask := eca.Phase3TaskSpec{
