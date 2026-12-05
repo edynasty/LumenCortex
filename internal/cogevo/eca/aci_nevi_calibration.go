@@ -19,7 +19,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/edynasty/LumenCortex/config"
@@ -84,6 +83,7 @@ var (
 	ErrExplorationPropensityInvalid     = errors.New("nevi calibration: exploration propensity must be finite and strictly within [0.20, 0.80]")
 	ErrCalibrationSplitContamination    = errors.New("nevi calibration: non-dev_calibration split or unregistered task rejected fail-closed")
 	ErrCalibrationRecordInvalid         = errors.New("nevi calibration: invalid assignment, propensity, duplicate episode, or metric record")
+	ErrCoreStepHookNotWired             = errors.New("nevi calibration: Core typed source-bound step-boundary intervention hook is not wired (EngineID10Wired=false)")
 )
 
 // PreregisteredMaxHarmRateUpper is the Protocol v2 hard safety ceiling on the conservative
@@ -194,7 +194,6 @@ type devSessionLaunchAttestation struct {
 	AssignedArm        ExplorationArm `json:"assignedArm"`
 	Propensity         float64        `json:"propensity"`
 	IsBaselineControl  bool           `json:"isBaselineControl,omitempty"`
-	ExpectedRuns       int            `json:"expectedRuns"`
 	LaunchNonce        string         `json:"launchNonce"`
 	Attestation        string         `json:"attestation"`
 }
@@ -238,12 +237,16 @@ type EmpiricalArmReceipt struct {
 // launcher-owned 0700 isolated workspace AND private live state directory (never disclosed to
 // callers until after agent execution and Seatbelt external verification finish; Sol R9 P1-1,
 // Sol R10 P1-4), assigns the exploration or paired-baseline arm strictly BEFORE engine.NewSession /
-// engine.RunAgent (Sol R9 P1-2), wraps the model provider to evaluate eligibility LIVE before the
-// post-eligible-step request and inject the exact arm-specific payload (or enforce its absence;
-// Sol R10 P1-1), enforces preregistered 1:1 baseline-treatment pairing (Sol R10 P1-3), seals
-// private launch attestation metadata in Core SQLite, verifies workspace file mutations are
-// attributed to committed session mutating/shell tool calls, verifies single-run + spend parity,
-// and seals both evidence cutoff and EmpiricalArmReceipt (Sol R4–R10).
+// engine.RunAgent (Sol R9 P1-2), enforces preregistered 1:1 baseline-treatment pairing (Sol R10 P1-3),
+// seals private launch attestation metadata in Core SQLite, verifies workspace file mutations match
+// Core's committed per-file publish results, enforces strict single-run + spend parity, and seals
+// the evidence cutoff (Sol R4–R12).
+//
+// Mid-session controlled-exploration delivery (ExplorationPipelineConfig != nil || EligibleStepIndex > 0)
+// fails closed with ErrCoreStepHookNotWired because Core's typed source-bound step-boundary hook is
+// NOT wired in Phase 3 (`EngineID10Wired=false`): sending a cross-session locator via plain
+// AgentOptions.Input loses Core session_messages provenance/withdrawal lineage, and multi-phase
+// RunAgent restarts reset inherited profile/global Core budgets (Sol R12 P1-1, Sol R12 P1-2).
 type DevEpisodeLaunchOptions struct {
 	TaskID string
 	// WorkspaceDir is an optional caller-supplied task workspace; when non-empty its files are
@@ -272,11 +275,11 @@ type DevEpisodeLaunchOptions struct {
 	// in the ledger's trusted paired-baseline table (requires a preregistered PairID and non-nil
 	// AgentOptions executing >= 1 model request; Sol R9 P1-3, Sol R10 P1-3).
 	BaselineControl bool
-	// ExplorationPipelineConfig + optional EligibleStepIndex, when non-nil on a non-baseline
-	// launch, wrap the provider with the launcher's live step-boundary evaluator so eligibility is
-	// evaluated before the post-treatment model request, the arm-specific payload (or required
-	// absence) is enforced by the launcher, and an EmpiricalArmReceipt is sealed (Sol R9 P1-2,
-	// Sol R10 P1-1).
+	// ExplorationPipelineConfig and EligibleStepIndex reserve the mid-session controlled
+	// exploration contract. Because Core's typed source-bound step-boundary hook is not wired in
+	// Phase 3 (`EngineID10Wired=false`), setting either field fails closed with
+	// ErrCoreStepHookNotWired (wrapped with ErrCalibrationSplitContamination) instead of sending
+	// untyped plain user input or restarting RunAgent across phases (Sol R12 P1-1, Sol R12 P1-2).
 	ExplorationPipelineConfig *GroundedACIPipelineConfig
 	EligibleStepIndex         int
 	// AgentOptions, when non-nil, is executed directly by the trusted launcher via
@@ -306,7 +309,6 @@ type TrustedTaskLaunchRecord struct {
 	AssignedArm          ExplorationArm       `json:"assignedArm,omitempty"`
 	Propensity           float64              `json:"propensity,omitempty"`
 	IsBaselineControl    bool                 `json:"isBaselineControl,omitempty"`
-	ExpectedRuns         int                  `json:"expectedRuns,omitempty"`
 	ArmReceipt           *EmpiricalArmReceipt `json:"armReceipt,omitempty"`
 	EvidenceDigestSHA256 string               `json:"evidenceDigestSha256"`
 	CommittedMaxSeq      int64                `json:"committedMaxSeq"`
@@ -334,7 +336,6 @@ type ExplorationEpisodeRegistration struct {
 	VerifierInfraFailed  bool                 `json:"verifierInfraFailed,omitempty"`
 	PairID               string               `json:"pairId,omitempty"`
 	IsBaselineControl    bool                 `json:"isBaselineControl,omitempty"`
-	ExpectedRuns         int                  `json:"expectedRuns,omitempty"`
 	ArmReceipt           *EmpiricalArmReceipt `json:"armReceipt,omitempty"`
 	EvidenceDigestSHA256 string               `json:"evidenceDigestSha256,omitempty"`
 	CommittedMaxSeq      int64                `json:"committedMaxSeq,omitempty"`
@@ -486,10 +487,10 @@ func aggregateFileContentsSHA256(files map[string]string) string {
 	return aggregateDigestMapSHA256(digests)
 }
 
-func (l *ExplorationEpisodeLedger) computeWorkspaceAttestation(taskID, canonicalWorkspaceDir, initFilesSHA256, pairID string, arm ExplorationArm, propensity float64, isBaseline bool, expectedRuns int, launchNonce string) string {
+func (l *ExplorationEpisodeLedger) computeWorkspaceAttestation(taskID, canonicalWorkspaceDir, initFilesSHA256, pairID string, arm ExplorationArm, propensity float64, isBaseline bool, launchNonce string) string {
 	h := sha256.New()
 	h.Write(l.launchKey[:])
-	fmt.Fprintf(h, "|att-v4|%s|%s|%s|%s|%s|%s|%s|%.12f|%t|%d|%s",
+	fmt.Fprintf(h, "|att-v5|%s|%s|%s|%s|%s|%s|%s|%.12f|%t|%s",
 		l.manifestSHA256,
 		CalibrationSplitDev,
 		taskID,
@@ -499,7 +500,6 @@ func (l *ExplorationEpisodeLedger) computeWorkspaceAttestation(taskID, canonical
 		arm,
 		propensity,
 		isBaseline,
-		expectedRuns,
 		launchNonce,
 	)
 	return hex.EncodeToString(h.Sum(nil))
@@ -526,7 +526,7 @@ func (l *ExplorationEpisodeLedger) computeLaunchSeal(rec TrustedTaskLaunchRecord
 			rec.ArmReceipt.PostStepExecuted,
 		)
 	}
-	fmt.Fprintf(h, "|seal-v8|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%t|%t|%s|%s|%.12f|%t|%d|%s|%s|%d|%s|%s|%t|%s",
+	fmt.Fprintf(h, "|seal-v9|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%t|%t|%s|%s|%.12f|%t|%s|%s|%d|%s|%s|%t|%s",
 		rec.ManifestSHA256,
 		rec.SplitID,
 		rec.TaskID,
@@ -543,7 +543,6 @@ func (l *ExplorationEpisodeLedger) computeLaunchSeal(rec TrustedTaskLaunchRecord
 		rec.AssignedArm,
 		rec.Propensity,
 		rec.IsBaselineControl,
-		rec.ExpectedRuns,
 		receiptSig,
 		rec.EvidenceDigestSHA256,
 		rec.CommittedMaxSeq,
@@ -615,12 +614,13 @@ func validateCanonicalLocatorForPrompt(locator string) (string, error) {
 	return loc, nil
 }
 
-// buildControlledExplorationPayload builds the strictly Locator-Only prompt message delivered
-// through Core's official AgentOptions.Input pre-admission path at the Phase 2 step boundary.
-// CandidateID and CandidateVersion are NEVER emitted into the model prompt (only into the sealed
-// EmpiricalArmReceipt) so arbitrary prose or newlines in metadata can never bypass the Locator-Only
-// invariant (Sol R11 P1-1, Sol R11 P1-3).
-func buildControlledExplorationPayload(arm ExplorationArm, cand *GroundedPrecedent, stepIndex int, preDigest string) (payload string, sha string, err error) {
+// BuildControlledExplorationPayload builds the strictly Locator-Only prompt payload contract
+// for the future Core typed source-bound step-boundary hook (`EngineID10Wired=true`).
+// CandidateID and CandidateVersion are NEVER emitted into the model payload so arbitrary prose or
+// newlines in metadata can never bypass the Locator-Only invariant (Sol R11 P1-1).
+// Phase 3 (`EngineID10Wired=false`) NEVER injects this payload via plain AgentOptions.Input
+// because plain user input lacks Core session_messages provenance/withdrawal edges (Sol R12 P1-2).
+func BuildControlledExplorationPayload(arm ExplorationArm, cand *GroundedPrecedent, stepIndex int, preDigest string) (payload string, sha string, err error) {
 	shortPre := preDigest
 	if len(shortPre) > 16 {
 		shortPre = shortPre[:16]
@@ -646,120 +646,6 @@ func buildControlledExplorationPayload(arm ExplorationArm, cand *GroundedPrecede
 	default:
 		return "", "", fmt.Errorf("%w: unsupported controlled exploration arm %q", ErrCalibrationSplitContamination, arm)
 	}
-}
-
-type launcherArmDeliveryState struct {
-	mu                     sync.Mutex
-	requestCounter         atomic.Int64
-	phase2Active           bool
-	phase2Observed         bool
-	expectedPayload        string
-	expectedPayloadSHA     string
-	delivered              bool
-	postResponseOK         bool
-	spoofErr               error
-	eligibleStepIndex      int
-	preTreatmentDigest     string
-	candidateID            string
-	candidateVersion       string
-	candidateContentSHA256 string
-	deliveredRequestIndex  int
-	payloadDelivered       bool
-	payloadSHA256          string
-}
-
-// launcherArmDeliveryProvider is a STRICT READ-ONLY observer around the episode's protocol.Provider.
-// It NEVER mutates req.Messages or req.Echo: intervention payloads are injected strictly BEFORE
-// Core request admission via Phase-2 runtime.AgentOptions.Input so Core itself persists the user
-// message to SQLite, budgets built.Tokens, logs request_envelopes, and enforces admission before
-// Provider.Complete runs (Sol R11 P1-3).
-type launcherArmDeliveryProvider struct {
-	inner protocol.Provider
-	state *launcherArmDeliveryState
-}
-
-func (p *launcherArmDeliveryProvider) Model() string {
-	return p.inner.Model()
-}
-
-func (p *launcherArmDeliveryProvider) Complete(ctx context.Context, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
-	reqIdx := int(p.state.requestCounter.Add(1))
-	p.state.mu.Lock()
-	phase2Active := p.state.phase2Active
-	firstPhase2Req := phase2Active && !p.state.phase2Observed
-	expectedPayload := p.state.expectedPayload
-	expectedPayloadSHA := p.state.expectedPayloadSHA
-	if firstPhase2Req {
-		p.state.phase2Observed = true
-	}
-	p.state.mu.Unlock()
-
-	if !phase2Active {
-		for _, m := range req.Messages {
-			if strings.Contains(m.Content, controlledExplorationPayloadMarker) {
-				err := fmt.Errorf("%w: unexpected pre-treatment %s marker in Phase-1 model request %d", ErrCalibrationSplitContamination, controlledExplorationPayloadMarker, reqIdx)
-				p.state.mu.Lock()
-				if p.state.spoofErr == nil {
-					p.state.spoofErr = err
-				}
-				p.state.mu.Unlock()
-				return protocol.ProviderResponse{}, err
-			}
-		}
-	} else {
-		exactMatches := 0
-		for _, m := range req.Messages {
-			if !strings.Contains(m.Content, controlledExplorationPayloadMarker) {
-				continue
-			}
-			if expectedPayload != "" && m.Role == "user" && m.Content == expectedPayload {
-				exactMatches++
-				continue
-			}
-			err := fmt.Errorf("%w: unexpected or mismatched %s marker in Phase-2 model request %d", ErrCalibrationSplitContamination, controlledExplorationPayloadMarker, reqIdx)
-			p.state.mu.Lock()
-			if p.state.spoofErr == nil {
-				p.state.spoofErr = err
-			}
-			p.state.mu.Unlock()
-			return protocol.ProviderResponse{}, err
-		}
-		if expectedPayload != "" && exactMatches != 1 {
-			err := fmt.Errorf("%w: Phase-2 model request %d expected strictly 1 Core-admitted arm payload message, observed %d", ErrCalibrationSplitContamination, reqIdx, exactMatches)
-			p.state.mu.Lock()
-			if p.state.spoofErr == nil {
-				p.state.spoofErr = err
-			}
-			p.state.mu.Unlock()
-			return protocol.ProviderResponse{}, err
-		}
-		if expectedPayload == "" && exactMatches != 0 {
-			err := fmt.Errorf("%w: ArmAutonomousPull Phase-2 model request %d unexpectedly carried an arm payload", ErrCalibrationSplitContamination, reqIdx)
-			p.state.mu.Lock()
-			if p.state.spoofErr == nil {
-				p.state.spoofErr = err
-			}
-			p.state.mu.Unlock()
-			return protocol.ProviderResponse{}, err
-		}
-	}
-
-	resp, err := p.inner.Complete(ctx, req)
-	if err != nil {
-		return resp, err
-	}
-	if firstPhase2Req {
-		p.state.mu.Lock()
-		if !p.state.delivered {
-			p.state.delivered = true
-			p.state.postResponseOK = true
-			p.state.deliveredRequestIndex = reqIdx
-			p.state.payloadDelivered = expectedPayload != ""
-			p.state.payloadSHA256 = expectedPayloadSHA
-		}
-		p.state.mu.Unlock()
-	}
-	return resp, nil
 }
 
 func materializeIsolatedDevRunDirs(isolationRoot string, files map[string]string) (runRoot, isoWS, liveStateDir string, err error) {
@@ -835,13 +721,18 @@ func normalizeWorkspaceRelativeTarget(workspaceRoot, raw string) (string, bool) 
 	return clean, true
 }
 
-// extractApplyPatchTargets extracts EVERY exact file target declared in Core's apply_patch JSON
-// arguments (`{"patches": [{"path": "...", ...}]}`) plus any optional unified-diff fallback headers,
-// replacing any blanket apply_patch bypass so editing README.md can NEVER excuse an unattributed
-// external edit to fees.py (Sol R11 P1-4).
-func extractApplyPatchTargets(workspaceRoot string, raw json.RawMessage) []string {
-	obj, ok := decodeStrictJSONObjectNoDupKeys(raw)
-	if !ok {
+// extractCommittedPublishedPaths extracts ONLY file paths that Core's edit engine actually
+// committed/published in c.Result — NEVER crediting unexecuted or pre-commit-failed RawArgs
+// declarations (Sol R12 P1-3):
+//   - On monitor.OK:
+//     * apply_patch: JSON array `[{"path": rel, ...}]` (internal/toolset/patch.go)
+//     * write_file / replace_in_file: JSON object `{"path": rel, ...}` (internal/toolset/files.go)
+//     * edit_lines / edit_go / lsp_rename: JSON object `{"files": [{"path": rel, "changed": ..., "published": ..., "created": ..., "deleted": ...}]}` (internal/toolset/editing.go)
+//   - On non-OK (monitor.Failed / monitor.Unknown):
+//     * ONLY structured Core formatCommitFailurePayload JSON `{"files": [{"path": rel, "published": bool, "wrote": bool, "publishState": ...}]}` entries where `published || wrote || publishState in {partial, uncertain, rollback_failed}` are credited; pre-commit failures (e.g. old_text not found, CodeConflict, CodeUnknownRev) earn ZERO credit.
+func extractCommittedPublishedPaths(workspaceRoot string, c monitor.Call) []string {
+	raw := strings.TrimSpace(c.Result)
+	if raw == "" {
 		return nil
 	}
 	seen := make(map[string]bool)
@@ -852,45 +743,87 @@ func extractApplyPatchTargets(workspaceRoot string, raw json.RawMessage) []strin
 			out = append(out, norm)
 		}
 	}
-	if p, ok := obj["path"].(string); ok {
-		add(p)
-	}
-	if rawPatches, ok := obj["patches"].([]any); ok {
-		for _, item := range rawPatches {
-			m, ok := item.(map[string]any)
-			if !ok {
-				continue
+	if c.Outcome == monitor.OK {
+		switch c.Tool {
+		case "apply_patch":
+			var items []struct {
+				Path string `json:"path"`
 			}
-			for _, k := range []string{"path", "new_path", "target_path"} {
-				if p, ok := m[k].(string); ok {
-					add(p)
+			if err := json.Unmarshal([]byte(raw), &items); err == nil {
+				for _, it := range items {
+					add(it.Path)
 				}
 			}
+			return out
+		case "write_file", "replace_in_file":
+			var obj struct {
+				Path string `json:"path"`
+			}
+			if err := json.Unmarshal([]byte(raw), &obj); err == nil {
+				add(obj.Path)
+			}
+			return out
+		case "edit_lines", "edit_go", "lsp_rename":
+			var obj struct {
+				Files []struct {
+					Path      string `json:"path"`
+					Changed   bool   `json:"changed"`
+					Published bool   `json:"published"`
+					Created   bool   `json:"created"`
+					Deleted   bool   `json:"deleted"`
+				} `json:"files"`
+			}
+			if err := json.Unmarshal([]byte(raw), &obj); err == nil {
+				for _, f := range obj.Files {
+					if f.Changed || f.Published || f.Created || f.Deleted {
+						add(f.Path)
+					}
+				}
+			}
+			return out
+		default:
+			var obj struct {
+				Path  string `json:"path"`
+				Files []struct {
+					Path      string `json:"path"`
+					Changed   bool   `json:"changed"`
+					Published bool   `json:"published"`
+					Wrote     bool   `json:"wrote"`
+					Created   bool   `json:"created"`
+					Deleted   bool   `json:"deleted"`
+				} `json:"files"`
+			}
+			if err := json.Unmarshal([]byte(raw), &obj); err == nil {
+				if len(obj.Files) > 0 {
+					for _, f := range obj.Files {
+						if f.Changed || f.Published || f.Wrote || f.Created || f.Deleted {
+							add(f.Path)
+						}
+					}
+				} else if obj.Path != "" {
+					add(obj.Path)
+				}
+			}
+			return out
 		}
 	}
-	for _, diffKey := range []string{"patch", "diff"} {
-		text, ok := obj[diffKey].(string)
-		if !ok || strings.TrimSpace(text) == "" {
-			continue
-		}
-		for _, line := range strings.Split(text, "\n") {
-			line = strings.TrimRight(line, "\r")
-			for _, pref := range []string{"*** Update File: ", "*** Add File: ", "*** Delete File: ", "*** Move to: "} {
-				if strings.HasPrefix(line, pref) {
-					add(strings.TrimPrefix(line, pref))
-				}
-			}
-			if strings.HasPrefix(line, "+++ ") || strings.HasPrefix(line, "--- ") {
-				tok := strings.TrimSpace(line[4:])
-				if tok == "/dev/null" {
-					continue
-				}
-				if tab := strings.IndexByte(tok, '\t'); tab >= 0 {
-					tok = tok[:tab]
-				}
-				tok = strings.TrimPrefix(tok, "a/")
-				tok = strings.TrimPrefix(tok, "b/")
-				add(tok)
+	// Non-OK outcome: credit ONLY files that Core's structured commit-failure receipt proves were
+	// actually written or partially/uncertainly published on disk.
+	var failObj struct {
+		Files []struct {
+			Path         string `json:"path"`
+			Published    bool   `json:"published"`
+			Wrote        bool   `json:"wrote"`
+			PublishState string `json:"publishState"`
+		} `json:"files"`
+	}
+	if err := json.Unmarshal([]byte(raw), &failObj); err == nil {
+		for _, f := range failObj.Files {
+			if f.Published || f.Wrote ||
+				f.PublishState == "partial" ||
+				f.PublishState == "uncertain" ||
+				f.PublishState == "rollback_failed" {
+				add(f.Path)
 			}
 		}
 	}
@@ -898,9 +831,10 @@ func extractApplyPatchTargets(workspaceRoot string, raw json.RawMessage) []strin
 }
 
 // verifyWorkspaceMutationsAttributedToSession rejects unattributed external workspace edits:
-// if finalFiles differ from initialFiles, the session must have executed either a shell command
-// or committed edit tool calls whose exact declared targets cover EVERY modified file (including
-// per-file target parsing for apply_patch — no blanket bypass; Sol R10 P1-4, Sol R11 P1-4).
+// if finalFiles differ from initialFiles, the session must have executed either a started
+// non-denied shell command or committed edit tool calls whose Core publish-result records in
+// c.Result cover EVERY modified file (NEVER trusting unexecuted/failed RawArgs; Sol R10 P1-4,
+// Sol R11 P1-4, Sol R12 P1-3).
 func verifyWorkspaceMutationsAttributedToSession(workspaceRoot string, initialFiles, finalFiles map[string]string, authRec *PublicSessionRecord) error {
 	changed := make(map[string]bool)
 	for fn, body := range finalFiles {
@@ -920,37 +854,27 @@ func verifyWorkspaceMutationsAttributedToSession(workspaceRoot string, initialFi
 		return fmt.Errorf("%w: workspace files mutated without an authoritative session record", ErrCalibrationSplitContamination)
 	}
 	shellTools := map[string]bool{"bash": true, "run_command": true, "shell": true}
-	editTools := map[string]bool{"write_file": true, "replace_in_file": true, "apply_patch": true, "edit_lines": true, "edit_go": true}
+	editTools := map[string]bool{"write_file": true, "replace_in_file": true, "apply_patch": true, "edit_lines": true, "edit_go": true, "lsp_rename": true}
 	editedTargets := make(map[string]bool)
-	hasMutatingCall := false
 	for _, c := range monitor.Calls(authRec.Session) {
-		if c.NotStarted {
+		if c.NotStarted || c.Outcome == monitor.Denied {
 			continue
 		}
 		if shellTools[c.Tool] {
 			return nil
 		}
 		if c.Mutating || editTools[c.Tool] {
-			hasMutatingCall = true
-			if c.Tool == "apply_patch" {
-				for _, target := range extractApplyPatchTargets(workspaceRoot, c.RawArgs) {
-					editedTargets[target] = true
-				}
-				continue
-			}
-			if p, ok := extractStrictJSONPath(c.RawArgs); ok {
-				if norm, ok := normalizeWorkspaceRelativeTarget(workspaceRoot, p); ok {
-					editedTargets[norm] = true
-				}
+			for _, published := range extractCommittedPublishedPaths(workspaceRoot, c) {
+				editedTargets[published] = true
 			}
 		}
 	}
-	if !hasMutatingCall {
-		return fmt.Errorf("%w: isolated workspace files mutated despite 0 mutating/shell tool calls in committed session (read-only calls cannot explain file changes)", ErrCalibrationSplitContamination)
+	if len(editedTargets) == 0 {
+		return fmt.Errorf("%w: isolated workspace files mutated despite 0 committed/published mutating or shell tool results in session (read-only and pre-commit-failed calls cannot explain file changes)", ErrCalibrationSplitContamination)
 	}
 	for fn := range changed {
 		if !editedTargets[fn] {
-			return fmt.Errorf("%w: isolated workspace file %q mutated outside committed session edit targets", ErrCalibrationSplitContamination, fn)
+			return fmt.Errorf("%w: isolated workspace file %q mutated outside committed session published edit results", ErrCalibrationSplitContamination, fn)
 		}
 	}
 	return nil
@@ -1032,7 +956,7 @@ func hashWorkspaceInitialFilesOnDisk(workspaceDir string) (canonicalDir string, 
 	return canonicalDir, aggregateFileContentsSHA256(files), nil
 }
 
-func (l *ExplorationEpisodeLedger) verifySessionMetadataJSON(rawMeta json.RawMessage, taskID, workspaceDir, initFilesSHA256, pairID string, arm ExplorationArm, propensity float64, isBaseline bool, expectedRuns int, launchNonce, attestation string) error {
+func (l *ExplorationEpisodeLedger) verifySessionMetadataJSON(rawMeta json.RawMessage, taskID, workspaceDir, initFilesSHA256, pairID string, arm ExplorationArm, propensity float64, isBaseline bool, launchNonce, attestation string) error {
 	if len(rawMeta) == 0 {
 		return fmt.Errorf("%w: session metadata missing required %s launch attestation", ErrCalibrationSplitContamination, devSessionLaunchMetadataKey)
 	}
@@ -1057,11 +981,10 @@ func (l *ExplorationEpisodeLedger) verifySessionMetadataJSON(rawMeta json.RawMes
 		att.AssignedArm != arm ||
 		math.Abs(att.Propensity-propensity) > 1e-9 ||
 		att.IsBaselineControl != isBaseline ||
-		att.ExpectedRuns != expectedRuns ||
 		att.LaunchNonce != launchNonce {
 		return fmt.Errorf("%w: session metadata launch attestation fields mismatch registered dev workspace launch", ErrCalibrationSplitContamination)
 	}
-	wantAtt := l.computeWorkspaceAttestation(taskID, workspaceDir, initFilesSHA256, pairID, arm, propensity, isBaseline, expectedRuns, launchNonce)
+	wantAtt := l.computeWorkspaceAttestation(taskID, workspaceDir, initFilesSHA256, pairID, arm, propensity, isBaseline, launchNonce)
 	if subtle.ConstantTimeCompare([]byte(att.Attestation), []byte(wantAtt)) != 1 ||
 		subtle.ConstantTimeCompare([]byte(att.Attestation), []byte(attestation)) != 1 {
 		return fmt.Errorf("%w: session metadata launch attestation MAC invalid", ErrCalibrationSplitContamination)
@@ -1086,12 +1009,9 @@ func (l *ExplorationEpisodeLedger) verifySessionMetadataJSON(rawMeta json.RawMes
 	return nil
 }
 
-func (l *ExplorationEpisodeLedger) verifySessionRowAttestationInSQLite(ctx context.Context, dbPath, sessionID, taskID, workspaceDir, initFilesSHA256, pairID string, arm ExplorationArm, propensity float64, isBaseline bool, expectedRuns int, launchNonce, attestation string) (createdAtUTC string, goal string, err error) {
+func (l *ExplorationEpisodeLedger) verifySessionRowAttestationInSQLite(ctx context.Context, dbPath, sessionID, taskID, workspaceDir, initFilesSHA256, pairID string, arm ExplorationArm, propensity float64, isBaseline bool, launchNonce, attestation string) (createdAtUTC string, goal string, err error) {
 	if strings.TrimSpace(dbPath) == "" {
 		return "", "", fmt.Errorf("%w: empty session dbPath for empirical launch verification", ErrCalibrationSplitContamination)
-	}
-	if expectedRuns < 0 || expectedRuns > 2 {
-		return "", "", fmt.Errorf("%w: invalid expectedRuns=%d for empirical launch verification", ErrCalibrationSplitContamination, expectedRuns)
 	}
 	db, err := openSQLiteSnapshotDB(dbPath, false)
 	if err != nil {
@@ -1129,7 +1049,7 @@ func (l *ExplorationEpisodeLedger) verifySessionRowAttestationInSQLite(ctx conte
 	if !meta.Valid {
 		return "", "", fmt.Errorf("%w: session %q has NULL metadata_json in sqlite db %q (cannot prove workspace launch origin)", ErrCalibrationSplitContamination, sessionID, dbPath)
 	}
-	if err := l.verifySessionMetadataJSON(json.RawMessage(meta.String), taskID, workspaceDir, initFilesSHA256, pairID, arm, propensity, isBaseline, expectedRuns, launchNonce, attestation); err != nil {
+	if err := l.verifySessionMetadataJSON(json.RawMessage(meta.String), taskID, workspaceDir, initFilesSHA256, pairID, arm, propensity, isBaseline, launchNonce, attestation); err != nil {
 		return "", "", err
 	}
 	// 3. Defense-in-depth: reject any session that ever had a Core worktree attached/removed in
@@ -1140,18 +1060,16 @@ func (l *ExplorationEpisodeLedger) verifySessionRowAttestationInSQLite(ctx conte
 			return "", "", fmt.Errorf("%w: session %q has %d worktree lifecycle journal events (non-local execution forbidden)", ErrCalibrationSplitContamination, sessionID, wtEvents)
 		}
 	}
-	// 4. Exact run-count invariant (Sol R8 P1-1, Sol R11 P1-3): a registered dev episode may have
-	// AT MOST expectedRuns Core BeginRun ('agent.start' checkpoints) and AT MOST expectedRuns
-	// distinct run_ids in request_envelopes (0 for no-run, 1 for single-run/baseline, 2 for 2-phase
-	// pre-admission controlled exploration). Any unauthorized extra RunAgent commit breaks this
-	// invariant deterministically.
+	// 4. Strict single-run invariant (Sol R8 P1-1, Sol R12 P1-1): a registered dev episode may have
+	// AT MOST ONE Core BeginRun ('agent.start' checkpoint) and AT MOST ONE distinct run_id in
+	// request_envelopes. Any second/extra RunAgent commit breaks this invariant deterministically.
 	if sqliteTableExists(db, "session_checkpoints") {
 		var startRuns int
 		if qErr := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM session_checkpoints WHERE session_id = ? AND reason = 'agent.start'`, sessionID).Scan(&startRuns); qErr != nil {
 			return "", "", fmt.Errorf("%w: inspect session_checkpoints for %q: %v", ErrCalibrationSplitContamination, sessionID, qErr)
 		}
-		if startRuns > expectedRuns {
-			return "", "", fmt.Errorf("%w: session %q has %d agent.start checkpoints (expected at most %d; extra-run contamination forbidden)", ErrCalibrationSplitContamination, sessionID, startRuns, expectedRuns)
+		if startRuns > 1 {
+			return "", "", fmt.Errorf("%w: session %q has %d agent.start checkpoints (single-run invariant violated; multi-turn contamination forbidden)", ErrCalibrationSplitContamination, sessionID, startRuns)
 		}
 	}
 	if sqliteTableExists(db, "request_envelopes") {
@@ -1159,8 +1077,8 @@ func (l *ExplorationEpisodeLedger) verifySessionRowAttestationInSQLite(ctx conte
 		if qErr := db.QueryRowContext(ctx, `SELECT COUNT(DISTINCT run_id) FROM request_envelopes WHERE session_id = ? AND run_id IS NOT NULL AND run_id <> ''`, sessionID).Scan(&distinctRuns); qErr != nil {
 			return "", "", fmt.Errorf("%w: inspect request_envelopes for %q: %v", ErrCalibrationSplitContamination, sessionID, qErr)
 		}
-		if distinctRuns > expectedRuns {
-			return "", "", fmt.Errorf("%w: session %q spans %d distinct run_ids in request_envelopes (expected at most %d; extra-run contamination forbidden)", ErrCalibrationSplitContamination, sessionID, distinctRuns, expectedRuns)
+		if distinctRuns > 1 {
+			return "", "", fmt.Errorf("%w: session %q spans %d distinct run_ids in request_envelopes (single-run invariant violated; multi-turn contamination forbidden)", ErrCalibrationSplitContamination, sessionID, distinctRuns)
 		}
 	}
 	createdAt := strings.TrimSpace(rawCreated)
@@ -1170,14 +1088,14 @@ func (l *ExplorationEpisodeLedger) verifySessionRowAttestationInSQLite(ctx conte
 	return createdAt, rawGoal, nil
 }
 
-// verifyLauncherRunParityInSQLite enforces strict parity between the launcher's owned
-// engine.RunAgent phase(s) and the committed SQLite session rows before sealing the evidence
-// cutoff (Sol R8 P1-1, Sol R11 P1-3). Any concurrent second Core instance committing an extra turn
-// in the same StateDir before engine.Close/read fails closed.
+// verifyLauncherRunParityInSQLite enforces strict single-run parity between the launcher's owned
+// engine.RunAgent call and the committed SQLite session rows before sealing the evidence cutoff
+// (Sol R8 P1-1, Sol R12 P1-1). Any concurrent second Core instance committing an extra turn in the
+// same StateDir before engine.Close/read fails closed.
 func verifyLauncherRunParityInSQLite(
 	ctx context.Context,
 	dbPath, sessionID string,
-	expectedRuns int,
+	ranAgent bool,
 	totalModelRequests int,
 	totalToolCalls int,
 	finalOutput string,
@@ -1236,25 +1154,25 @@ func verifyLauncherRunParityInSQLite(
 	}
 	_ = envRows.Close()
 	distinctRuns := len(envRunIDs)
-	if expectedRuns == 0 {
+	if !ranAgent {
 		if startRuns != 0 || distinctRuns != 0 || totalEnvelopes != 0 || len(authRec.Session.Msgs) != 0 || len(authRec.Session.Calls) != 0 {
 			return fmt.Errorf("%w: no-run launch for %q observed unexpected committed activity (starts=%d envelopes=%d msgs=%d calls=%d)",
 				ErrCalibrationSplitContamination, sessionID, startRuns, totalEnvelopes, len(authRec.Session.Msgs), len(authRec.Session.Calls))
 		}
 		return nil
 	}
-	if startRuns != expectedRuns {
-		return fmt.Errorf("%w: launcher expected strictly %d agent.start checkpoint(s) for %q, found %d (concurrent/extra run blocked)",
-			ErrCalibrationSplitContamination, expectedRuns, sessionID, startRuns)
+	if startRuns != 1 {
+		return fmt.Errorf("%w: launcher expected strictly 1 agent.start checkpoint for %q, found %d (concurrent/extra run blocked)",
+			ErrCalibrationSplitContamination, sessionID, startRuns)
 	}
-	if distinctRuns > expectedRuns {
-		return fmt.Errorf("%w: launcher expected at most %d distinct run_id(s) in request_envelopes for %q, found %d",
-			ErrCalibrationSplitContamination, expectedRuns, sessionID, distinctRuns)
+	if distinctRuns > 1 {
+		return fmt.Errorf("%w: launcher expected at most 1 distinct run_id in request_envelopes for %q, found %d",
+			ErrCalibrationSplitContamination, sessionID, distinctRuns)
 	}
 	if len(startRunIDs) > 0 {
 		for rid := range envRunIDs {
 			if !startRunIDs[rid] {
-				return fmt.Errorf("%w: request_envelopes run_id=%q does not match any launcher agent.start run_id for %q",
+				return fmt.Errorf("%w: request_envelopes run_id=%q does not match launcher agent.start run_id for %q",
 					ErrCalibrationSplitContamination, rid, sessionID)
 			}
 		}
@@ -1328,30 +1246,11 @@ func (l *ExplorationEpisodeLedger) LaunchAndRegisterDevEpisode(
 	if _, ok := l.devTasks[tid]; !ok || l.devTaskInitSHA[tid] == "" {
 		return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf("%w: task %q is not a registered dev_calibration task in pinned manifest %s", ErrCalibrationSplitContamination, tid, l.manifestSHA256)
 	}
-	wantArmReceipt := opts.ExplorationPipelineConfig != nil || opts.EligibleStepIndex > 0
-	expectedRuns := 0
-	if wantArmReceipt {
-		if opts.BaselineControl {
-			return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf("%w: baseline control launch cannot seal an exploration arm receipt", ErrCalibrationRecordInvalid)
-		}
-		if opts.ExplorationPipelineConfig == nil {
-			return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf("%w: ExplorationPipelineConfig is required to seal an EmpiricalArmReceipt", ErrCalibrationRecordInvalid)
-		}
-		if opts.AgentOptions == nil {
-			return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf("%w: AgentOptions is required for 2-phase pre-admission controlled exploration (Sol R11 P1-3)", ErrCalibrationRecordInvalid)
-		}
-		if opts.EligibleStepIndex <= 0 {
-			return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf("%w: EligibleStepIndex > 0 is required for 2-phase pre-admission controlled exploration (Sol R11 P1-3)", ErrCalibrationRecordInvalid)
-		}
-		if opts.AgentOptions.MaxSteps > 0 && opts.AgentOptions.MaxSteps <= opts.EligibleStepIndex {
-			return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf("%w: AgentOptions.MaxSteps=%d must exceed EligibleStepIndex=%d so Phase 2 can execute post-treatment steps", ErrCalibrationRecordInvalid, opts.AgentOptions.MaxSteps, opts.EligibleStepIndex)
-		}
-		if strings.Contains(opts.AgentOptions.Input, controlledExplorationPayloadMarker) {
-			return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf("%w: caller AgentOptions.Input must not contain reserved %s marker", ErrCalibrationSplitContamination, controlledExplorationPayloadMarker)
-		}
-		expectedRuns = 2
-	} else if opts.AgentOptions != nil {
-		expectedRuns = 1
+	if opts.ExplorationPipelineConfig != nil || opts.EligibleStepIndex > 0 {
+		return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf(
+			"%w: %w: cannot deliver mid-session controlled exploration payload without Core typed source-bound step-boundary hook (sending cross-session locator as plain AgentOptions.Input loses Core session_messages provenance/withdrawal lineage and multi-phase RunAgent restarts reset inherited profile/global Core budgets; Sol R12 P1-1, Sol R12 P1-2)",
+			ErrCalibrationSplitContamination, ErrCoreStepHookNotWired,
+		)
 	}
 
 	var pair *preregisteredEpisodePair
@@ -1467,7 +1366,7 @@ func (l *ExplorationEpisodeLedger) LaunchAndRegisterDevEpisode(
 		Propensity:        prop,
 		IsBaselineControl: opts.BaselineControl,
 	}
-	attMAC := l.computeWorkspaceAttestation(tid, canonicalWS, gotInitSHA, pairID, arm, prop, opts.BaselineControl, expectedRuns, launchNonce)
+	attMAC := l.computeWorkspaceAttestation(tid, canonicalWS, gotInitSHA, pairID, arm, prop, opts.BaselineControl, launchNonce)
 	privateMeta := map[string]any{
 		devSessionLaunchMetadataKey: devSessionLaunchAttestation{
 			ManifestSHA256:     l.manifestSHA256,
@@ -1479,7 +1378,6 @@ func (l *ExplorationEpisodeLedger) LaunchAndRegisterDevEpisode(
 			AssignedArm:        arm,
 			Propensity:         prop,
 			IsBaselineControl:  opts.BaselineControl,
-			ExpectedRuns:       expectedRuns,
 			LaunchNonce:        launchNonce,
 			Attestation:        attMAC,
 		},
@@ -1487,41 +1385,10 @@ func (l *ExplorationEpisodeLedger) LaunchAndRegisterDevEpisode(
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	var armDispatched atomic.Bool
-	var deliveryState *launcherArmDeliveryState
-	if wantArmReceipt {
-		deliveryState = &launcherArmDeliveryState{}
-	}
-	baseProviderFactory := opts.ProviderFactory
+	providerFactory := opts.ProviderFactory
 	if opts.ArmProviderFactory != nil {
-		baseProviderFactory = func(rm config.ResolvedModel) (protocol.Provider, error) {
-			armDispatched.Store(true)
-			return opts.ArmProviderFactory(rm, preAssign)
-		}
-	}
-	providerFactory := baseProviderFactory
-	if wantArmReceipt && baseProviderFactory != nil {
-		var cacheMu sync.Mutex
-		cachedProviders := make(map[config.ModelRef]protocol.Provider)
 		providerFactory = func(rm config.ResolvedModel) (protocol.Provider, error) {
-			cacheMu.Lock()
-			if existing, ok := cachedProviders[rm.Ref]; ok {
-				cacheMu.Unlock()
-				return existing, nil
-			}
-			cacheMu.Unlock()
-			inner, err := baseProviderFactory(rm)
-			if err != nil {
-				return nil, err
-			}
-			wrapped := &launcherArmDeliveryProvider{
-				inner: inner,
-				state: deliveryState,
-			}
-			cacheMu.Lock()
-			cachedProviders[rm.Ref] = wrapped
-			cacheMu.Unlock()
-			return wrapped, nil
+			return opts.ArmProviderFactory(rm, preAssign)
 		}
 	}
 	engine, err := runtime.Open(runtime.Options{
@@ -1577,12 +1444,13 @@ func (l *ExplorationEpisodeLedger) LaunchAndRegisterDevEpisode(
 		}
 	}
 	var (
+		ranAgent           bool
 		totalModelRequests int
 		totalToolCalls     int
 		finalOutput        string
-		phase2Payload      string
 	)
-	if opts.AgentOptions != nil && !wantArmReceipt {
+	if opts.AgentOptions != nil {
+		ranAgent = true
 		agentRes, runErr := engine.RunAgent(ctx, handle.ID, *opts.AgentOptions)
 		if runErr != nil {
 			_ = engine.Close()
@@ -1598,110 +1466,6 @@ func (l *ExplorationEpisodeLedger) LaunchAndRegisterDevEpisode(
 		totalModelRequests = agentRes.Spend.ModelRequests
 		totalToolCalls = agentRes.Spend.ToolCalls
 		finalOutput = agentRes.Final
-	} else if wantArmReceipt {
-		// 2-phase pre-admission controlled exploration (Sol R11 P1-3):
-		// Phase 1 commits strictly EligibleStepIndex steps; at the step boundary the launcher
-		// evaluates authoritative eligibility from SQLite, constructs the strictly Locator-Only
-		// payload (or empty for ArmAutonomousPull), and passes it via Phase-2 AgentOptions.Input
-		// so Core ITSELF persists, budgets built.Tokens, logs request_envelopes, and admits the
-		// model request BEFORE Provider.Complete runs (observer never mutates req.Messages).
-		phase1Opts := *opts.AgentOptions
-		phase1Opts.MaxSteps = opts.EligibleStepIndex
-		phase1Res, run1Err := engine.RunAgent(ctx, handle.ID, phase1Opts)
-		post1RT, post1Err := engine.SessionRuntime(ctx, handle.ID)
-		if post1Err != nil || post1RT.Kind != runtime.RuntimeLocal || canonicalFilePath(post1RT.Path) != canonicalWS {
-			_ = engine.Close()
-			return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf("%w: post-Phase-1 session runtime=(%s,%s,err=%v) diverged from measured dev workspace=%s",
-				ErrCalibrationSplitContamination, post1RT.Kind, post1RT.Path, post1Err, canonicalWS)
-		}
-		if run1Err == nil {
-			_ = engine.Close()
-			return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf("%w: session %q completed at or before eligible step %d without post-treatment continuation (Sol R10 P1-1, Sol R11 P1-3)", ErrCalibrationSplitContamination, handle.ID, opts.EligibleStepIndex)
-		}
-		if string(phase1Res.Status) != "interrupted" || !strings.Contains(run1Err.Error(), "reached max steps") {
-			_ = engine.Close()
-			return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, run1Err
-		}
-		preRec, preErr := loadAuthoritativePublicSessionRecord(liveDBPath, handle.ID)
-		if preErr != nil {
-			_ = engine.Close()
-			return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, preErr
-		}
-		preElig, preTotalSteps, preReason := evaluateEligibleStepOnAuthoritativeRecord(ctx, *opts.ExplorationPipelineConfig, preRec, opts.EligibleStepIndex)
-		if preReason != "" || preTotalSteps != opts.EligibleStepIndex {
-			_ = engine.Close()
-			return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf("%w: Phase-1 boundary step %d (committed=%d) failed authoritative eligibility check (%s)", ErrCalibrationSplitContamination, opts.EligibleStepIndex, preTotalSteps, preReason)
-		}
-		payload, payloadSHA, payErr := buildControlledExplorationPayload(arm, preElig.candidate, opts.EligibleStepIndex, preElig.preDigest)
-		if payErr != nil {
-			_ = engine.Close()
-			return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, payErr
-		}
-		phase2Payload = payload
-		deliveryState.mu.Lock()
-		deliveryState.phase2Active = true
-		deliveryState.expectedPayload = payload
-		deliveryState.expectedPayloadSHA = payloadSHA
-		deliveryState.eligibleStepIndex = opts.EligibleStepIndex
-		deliveryState.preTreatmentDigest = preElig.preDigest
-		if preElig.candidate != nil {
-			deliveryState.candidateID = preElig.candidate.CandidateID
-			deliveryState.candidateVersion = preElig.candidate.CandidateVersion
-		}
-		deliveryState.candidateContentSHA256 = preElig.candidateSHA
-		deliveryState.mu.Unlock()
-
-		phase2Opts := *opts.AgentOptions
-		phase2Opts.Input = payload
-		if opts.AgentOptions.MaxSteps > 0 {
-			phase2Opts.MaxSteps = opts.AgentOptions.MaxSteps - opts.EligibleStepIndex
-		}
-		if opts.AgentOptions.Budget != nil {
-			rem := *opts.AgentOptions.Budget
-			if rem.MaxModelRequests > 0 {
-				rem.MaxModelRequests -= phase1Res.Spend.ModelRequests
-				if rem.MaxModelRequests <= 0 {
-					_ = engine.Close()
-					return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf("%w: MaxModelRequests budget exhausted in Phase 1 before Phase-2 post-treatment delivery", ErrCalibrationSplitContamination)
-				}
-			}
-			if rem.MaxToolCalls > 0 {
-				rem.MaxToolCalls -= phase1Res.Spend.ToolCalls
-				if rem.MaxToolCalls <= 0 {
-					_ = engine.Close()
-					return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf("%w: MaxToolCalls budget exhausted in Phase 1 before Phase-2 post-treatment delivery", ErrCalibrationSplitContamination)
-				}
-			}
-			if rem.TokenBudget > 0 {
-				rem.TokenBudget -= phase1Res.Spend.KnownTokens + phase1Res.Spend.EstimatedTokens
-				if rem.TokenBudget <= 0 {
-					_ = engine.Close()
-					return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf("%w: TokenBudget exhausted in Phase 1 before Phase-2 post-treatment delivery", ErrCalibrationSplitContamination)
-				}
-			}
-			if rem.CostLimitUSD > 0 {
-				rem.CostLimitUSD -= phase1Res.Spend.KnownCostUSD + phase1Res.Spend.EstimatedCostUSD
-				if rem.CostLimitUSD <= 0 {
-					_ = engine.Close()
-					return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf("%w: CostLimitUSD exhausted in Phase 1 before Phase-2 post-treatment delivery", ErrCalibrationSplitContamination)
-				}
-			}
-			phase2Opts.Budget = &rem
-		}
-		phase2Res, run2Err := engine.RunAgent(ctx, handle.ID, phase2Opts)
-		if run2Err != nil {
-			_ = engine.Close()
-			return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, run2Err
-		}
-		post2RT, post2Err := engine.SessionRuntime(ctx, handle.ID)
-		if post2Err != nil || post2RT.Kind != runtime.RuntimeLocal || canonicalFilePath(post2RT.Path) != canonicalWS {
-			_ = engine.Close()
-			return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf("%w: post-Phase-2 session runtime=(%s,%s,err=%v) diverged from measured dev workspace=%s",
-				ErrCalibrationSplitContamination, post2RT.Kind, post2RT.Path, post2Err, canonicalWS)
-		}
-		totalModelRequests = phase1Res.Spend.ModelRequests + phase2Res.Spend.ModelRequests
-		totalToolCalls = phase1Res.Spend.ToolCalls + phase2Res.Spend.ToolCalls
-		finalOutput = phase2Res.Final
 	}
 	// Measure final workspace files inside the private isolated workspace and evaluate the pinned
 	// two-process Seatbelt external verifier BEFORE releasing workspace ownership (Sol R8 P1-2,
@@ -1738,19 +1502,19 @@ func (l *ExplorationEpisodeLedger) LaunchAndRegisterDevEpisode(
 	if baseExists {
 		return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf("%w: baseline session %q already registered; cannot rebind or reuse sessionId across launches", ErrCalibrationSplitContamination, sid)
 	}
-	sessCreatedAtUTC, sessGoal, err := l.verifySessionRowAttestationInSQLite(ctx, dbPath, sid, tid, canonicalWS, gotInitSHA, pairID, arm, prop, opts.BaselineControl, expectedRuns, launchNonce, attMAC)
+	sessCreatedAtUTC, sessGoal, err := l.verifySessionRowAttestationInSQLite(ctx, dbPath, sid, tid, canonicalWS, gotInitSHA, pairID, arm, prop, opts.BaselineControl, launchNonce, attMAC)
 	if err != nil {
 		return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, err
 	}
 	// Reload and cryptographically seal the exact committed session evidence produced by this
-	// launcher-owned run after verifying strict SQLite run-count + spend parity so any concurrent
-	// second Core engine turn OR subsequent reopen/worktree cycle breaks sealing deterministically
-	// (Sol R7 P1-1, Sol R8 P1-1, Sol R11 P1-3).
+	// launcher-owned single run after verifying strict SQLite run-count + spend parity so any
+	// concurrent second Core engine turn OR subsequent reopen/worktree cycle breaks sealing
+	// deterministically (Sol R7 P1-1, Sol R8 P1-1, Sol R12 P1-1).
 	authRec, err := loadAuthoritativePublicSessionRecord(dbPath, sid)
 	if err != nil {
 		return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, err
 	}
-	if err := verifyLauncherRunParityInSQLite(ctx, dbPath, sid, expectedRuns, totalModelRequests, totalToolCalls, finalOutput, authRec); err != nil {
+	if err := verifyLauncherRunParityInSQLite(ctx, dbPath, sid, ranAgent, totalModelRequests, totalToolCalls, finalOutput, authRec); err != nil {
 		return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, err
 	}
 	if opts.BaselineControl && totalModelRequests < 1 {
@@ -1758,95 +1522,6 @@ func (l *ExplorationEpisodeLedger) LaunchAndRegisterDevEpisode(
 	}
 	if err := verifyWorkspaceMutationsAttributedToSession(canonicalWS, l.devTasks[tid].InitialFiles, finalFiles, authRec); err != nil {
 		return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, err
-	}
-	var armReceipt *EmpiricalArmReceipt
-	if wantArmReceipt {
-		if !armDispatched.Load() {
-			return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf("%w: empirical exploration launch requires ArmProviderFactory dispatch with pre-execution arm assignment", ErrCalibrationSplitContamination)
-		}
-		deliveryState.mu.Lock()
-		spoofErr := deliveryState.spoofErr
-		delivered := deliveryState.delivered
-		postRespOK := deliveryState.postResponseOK
-		liveEligStep := deliveryState.eligibleStepIndex
-		livePreDigest := deliveryState.preTreatmentDigest
-		liveCandID := deliveryState.candidateID
-		liveCandVer := deliveryState.candidateVersion
-		liveCandSHA := deliveryState.candidateContentSHA256
-		deliveredReqIdx := deliveryState.deliveredRequestIndex
-		payloadDelivered := deliveryState.payloadDelivered
-		payloadSHA := deliveryState.payloadSHA256
-		deliveryState.mu.Unlock()
-		if spoofErr != nil {
-			return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, spoofErr
-		}
-		if !delivered || !postRespOK || liveEligStep < 1 {
-			return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf("%w: session %q never reached a live pre-request eligible step with post-treatment delivery (Sol R10 P1-1)", ErrCalibrationSplitContamination, sid)
-		}
-		if opts.EligibleStepIndex > 0 && liveEligStep != opts.EligibleStepIndex {
-			return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf("%w: live delivered eligible step=%d mismatches requested step=%d", ErrCalibrationSplitContamination, liveEligStep, opts.EligibleStepIndex)
-		}
-		// Verify Core ITSELF persisted the Phase-2 Input message to SQLite strictly after step
-		// liveEligStep (for ArmACIExplore / ArmTriggerMatchedPlacebo) or persisted zero markers
-		// (for ArmAutonomousPull) so intervention tokens are proven Core-budgeted & admitted
-		// before Provider.Complete (Sol R11 P1-3).
-		finalSteps, fsErr := ConvertPublicSessionToACISteps(authRec, PublicEvidenceOptions{})
-		if fsErr != nil || len(finalSteps) <= liveEligStep {
-			return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf("%w: session %q stopped at eligible step %d without committed post-treatment step", ErrCalibrationSplitContamination, sid, liveEligStep)
-		}
-		eligCutoffSeq := int64(0)
-		if finalSteps[liveEligStep-1].EvidenceAudit != nil {
-			eligCutoffSeq = finalSteps[liveEligStep-1].EvidenceAudit.MaxCommittedSeq
-		}
-		persistedMatches := 0
-		for idx, m := range authRec.Session.Msgs {
-			if !strings.Contains(m.Content, controlledExplorationPayloadMarker) {
-				continue
-			}
-			msgSeq := int64(idx)
-			if idx < len(authRec.Session.Seqs) {
-				msgSeq = authRec.Session.Seqs[idx]
-			}
-			if phase2Payload != "" && m.Role == "user" && m.Content == phase2Payload && msgSeq > eligCutoffSeq {
-				persistedMatches++
-				continue
-			}
-			return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf("%w: unexpected or misplaced %s marker persisted in SQLite transcript at seq=%d (cutoff=%d)", ErrCalibrationSplitContamination, controlledExplorationPayloadMarker, msgSeq, eligCutoffSeq)
-		}
-		if phase2Payload != "" && persistedMatches != 1 {
-			return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf("%w: expected strictly 1 Core-persisted Phase-2 user payload message after seq=%d, found %d", ErrCalibrationSplitContamination, eligCutoffSeq, persistedMatches)
-		}
-		if phase2Payload == "" && persistedMatches != 0 {
-			return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf("%w: ArmAutonomousPull persisted %d unexpected payload markers in SQLite", ErrCalibrationSplitContamination, persistedMatches)
-		}
-		elig, totalSteps, eligReason := evaluateEligibleStepOnAuthoritativeRecord(ctx, *opts.ExplorationPipelineConfig, authRec, liveEligStep)
-		if eligReason != "" {
-			return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf("%w: step %d failed post-run authoritative eligibility parity (%s)", ErrCalibrationSplitContamination, liveEligStep, eligReason)
-		}
-		if elig.preDigest != livePreDigest || elig.candidateSHA != liveCandSHA {
-			return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf("%w: live pre-request eligibility digest/candidate drifted from final authoritative step %d", ErrCalibrationSplitContamination, liveEligStep)
-		}
-		if totalSteps <= liveEligStep {
-			return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf("%w: session %q stopped at eligible step %d without post-treatment execution step", ErrCalibrationSplitContamination, sid, liveEligStep)
-		}
-		armReceipt = &EmpiricalArmReceipt{
-			EligibleStepIndex:          liveEligStep,
-			PreTreatmentStateDigest:    livePreDigest,
-			CandidateID:                liveCandID,
-			CandidateVersion:           liveCandVer,
-			CandidateContentSHA256:     liveCandSHA,
-			AssignedArm:                arm,
-			Propensity:                 prop,
-			ArmDispatched:              true,
-			LiveEvaluatedBeforeRequest: true,
-			DeliveredRequestIndex:      deliveredReqIdx,
-			PayloadDelivered:           payloadDelivered,
-			PayloadSHA256:              payloadSHA,
-			PostStepExecuted:           true,
-		}
-		if err := verifyEmpiricalArmReceiptValid(armReceipt); err != nil {
-			return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, err
-		}
 	}
 	evDigest, committedMaxSeq, err := computeAuthoritativeSessionEvidenceDigest(authRec)
 	if err != nil {
@@ -1873,8 +1548,6 @@ func (l *ExplorationEpisodeLedger) LaunchAndRegisterDevEpisode(
 		AssignedArm:          arm,
 		Propensity:           prop,
 		IsBaselineControl:    opts.BaselineControl,
-		ExpectedRuns:         expectedRuns,
-		ArmReceipt:           cloneEmpiricalArmReceipt(armReceipt),
 		EvidenceDigestSHA256: evDigest,
 		CommittedMaxSeq:      committedMaxSeq,
 		LaunchNonce:          launchNonce,
@@ -1898,8 +1571,6 @@ func (l *ExplorationEpisodeLedger) LaunchAndRegisterDevEpisode(
 		VerifierInfraFailed:  verifierInfraFailed,
 		PairID:               pairID,
 		IsBaselineControl:    opts.BaselineControl,
-		ExpectedRuns:         expectedRuns,
-		ArmReceipt:           cloneEmpiricalArmReceipt(armReceipt),
 		EvidenceDigestSHA256: evDigest,
 		CommittedMaxSeq:      committedMaxSeq,
 		LaunchNonce:          launchNonce,
@@ -2008,7 +1679,7 @@ func (l *ExplorationEpisodeLedger) verifyTrustedLaunch(ctx context.Context, laun
 	if subtle.ConstantTimeCompare(launch.launchSeal[:], expectedSeal[:]) != 1 {
 		return nil, fmt.Errorf("%w: launch record cryptographic seal invalid or forged", ErrCalibrationSplitContamination)
 	}
-	if _, _, err := l.verifySessionRowAttestationInSQLite(ctx, launch.DBPath, launch.SessionID, launch.TaskID, launch.WorkspaceDir, launch.InitialFilesSHA256, launch.PairID, launch.AssignedArm, launch.Propensity, launch.IsBaselineControl, launch.ExpectedRuns, launch.LaunchNonce, launch.Attestation); err != nil {
+	if _, _, err := l.verifySessionRowAttestationInSQLite(ctx, launch.DBPath, launch.SessionID, launch.TaskID, launch.WorkspaceDir, launch.InitialFilesSHA256, launch.PairID, launch.AssignedArm, launch.Propensity, launch.IsBaselineControl, launch.LaunchNonce, launch.Attestation); err != nil {
 		return nil, err
 	}
 	return verifyAuthoritativeSessionEvidenceCutoff(launch.DBPath, launch.SessionID, launch.EvidenceDigestSHA256, launch.CommittedMaxSeq)
@@ -2039,7 +1710,6 @@ func (l *ExplorationEpisodeLedger) RegisterEpisode(launch TrustedTaskLaunchRecor
 			existing.FinalFilesSHA256 != launch.FinalFilesSHA256 || existing.VerifierPassed != launch.VerifierPassed ||
 			existing.VerifierInfraFailed != launch.VerifierInfraFailed ||
 			existing.AssignedArm != launch.AssignedArm || math.Abs(existing.Propensity-launch.Propensity) > 1e-9 ||
-			existing.ExpectedRuns != launch.ExpectedRuns ||
 			!equalEmpiricalArmReceipt(existing.ArmReceipt, launch.ArmReceipt) ||
 			existing.LaunchNonce != launch.LaunchNonce || existing.EvidenceDigestSHA256 != launch.EvidenceDigestSHA256 ||
 			existing.CommittedMaxSeq != launch.CommittedMaxSeq {
@@ -2062,7 +1732,6 @@ func (l *ExplorationEpisodeLedger) RegisterEpisode(launch TrustedTaskLaunchRecor
 		VerifierPassed:       launch.VerifierPassed,
 		VerifierInfraFailed:  launch.VerifierInfraFailed,
 		PairID:               launch.PairID,
-		ExpectedRuns:         launch.ExpectedRuns,
 		ArmReceipt:           cloneEmpiricalArmReceipt(launch.ArmReceipt),
 		EvidenceDigestSHA256: launch.EvidenceDigestSHA256,
 		CommittedMaxSeq:      launch.CommittedMaxSeq,
@@ -2273,7 +1942,7 @@ func EvaluateControlledExplorationOpportunity(
 	if targetRec.Session.Thread.Goal != reg.SessionGoal {
 		return ControlledExplorationDecision{}, fmt.Errorf("%w: target session goal mismatch against registered launch", ErrCalibrationSplitContamination)
 	}
-	if _, _, err := ledger.verifySessionRowAttestationInSQLite(ctx, reg.DBPath, reg.SessionID, reg.TaskID, reg.WorkspaceDir, reg.InitialFilesSHA256, reg.PairID, reg.AssignedArm, reg.Propensity, reg.IsBaselineControl, reg.ExpectedRuns, reg.LaunchNonce, reg.Attestation); err != nil {
+	if _, _, err := ledger.verifySessionRowAttestationInSQLite(ctx, reg.DBPath, reg.SessionID, reg.TaskID, reg.WorkspaceDir, reg.InitialFilesSHA256, reg.PairID, reg.AssignedArm, reg.Propensity, reg.IsBaselineControl, reg.LaunchNonce, reg.Attestation); err != nil {
 		return ControlledExplorationDecision{}, err
 	}
 	authRec, err := verifyAuthoritativeSessionEvidenceCutoff(reg.DBPath, reg.SessionID, reg.EvidenceDigestSHA256, reg.CommittedMaxSeq)
@@ -2827,7 +2496,7 @@ func FitNEVICalibration(
 			if err := verifyEmpiricalArmReceiptValid(reg.ArmReceipt); err != nil {
 				return nil, fmt.Errorf("record[%d] sessionId=%q: %w", i, sid, err)
 			}
-			if _, _, err := ledger.verifySessionRowAttestationInSQLite(context.Background(), reg.DBPath, reg.SessionID, reg.TaskID, reg.WorkspaceDir, reg.InitialFilesSHA256, reg.PairID, reg.AssignedArm, reg.Propensity, reg.IsBaselineControl, reg.ExpectedRuns, reg.LaunchNonce, reg.Attestation); err != nil {
+			if _, _, err := ledger.verifySessionRowAttestationInSQLite(context.Background(), reg.DBPath, reg.SessionID, reg.TaskID, reg.WorkspaceDir, reg.InitialFilesSHA256, reg.PairID, reg.AssignedArm, reg.Propensity, reg.IsBaselineControl, reg.LaunchNonce, reg.Attestation); err != nil {
 				return nil, fmt.Errorf("record[%d]: %w", i, err)
 			}
 			authRec, err := verifyAuthoritativeSessionEvidenceCutoff(reg.DBPath, reg.SessionID, reg.EvidenceDigestSHA256, reg.CommittedMaxSeq)
@@ -2893,7 +2562,7 @@ func FitNEVICalibration(
 					return nil, fmt.Errorf("%w: record[%d] pairedBaselineSessionId=%q is incompatible or infra-failed for episode %q (task=%s)",
 						ErrCalibrationSplitContamination, i, baseSID, sid, reg.TaskID)
 				}
-				if _, _, err := ledger.verifySessionRowAttestationInSQLite(context.Background(), baseReg.DBPath, baseReg.SessionID, baseReg.TaskID, baseReg.WorkspaceDir, baseReg.InitialFilesSHA256, baseReg.PairID, baseReg.AssignedArm, baseReg.Propensity, baseReg.IsBaselineControl, baseReg.ExpectedRuns, baseReg.LaunchNonce, baseReg.Attestation); err != nil {
+				if _, _, err := ledger.verifySessionRowAttestationInSQLite(context.Background(), baseReg.DBPath, baseReg.SessionID, baseReg.TaskID, baseReg.WorkspaceDir, baseReg.InitialFilesSHA256, baseReg.PairID, baseReg.AssignedArm, baseReg.Propensity, baseReg.IsBaselineControl, baseReg.LaunchNonce, baseReg.Attestation); err != nil {
 					return nil, fmt.Errorf("record[%d] paired baseline: %w", i, err)
 				}
 				if _, err := verifyAuthoritativeSessionEvidenceCutoff(baseReg.DBPath, baseReg.SessionID, baseReg.EvidenceDigestSHA256, baseReg.CommittedMaxSeq); err != nil {

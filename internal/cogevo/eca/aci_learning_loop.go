@@ -1490,14 +1490,24 @@ func latestGateEvalOutcomeForCommand(dbPath, sessionID string, afterAt, beforeAt
 	if !sqliteTableExists(db, "eval_results") || !sqliteTableExists(db, "artifacts") {
 		return "", time.Time{}, false
 	}
-	rows, err := db.Query(`SELECT status, artifacts_json, at FROM eval_results WHERE session_id = ? AND (work_unit_id IS NULL OR work_unit_id = '') AND episode_status = 'closed' AND provenance = 'runtime' ORDER BY seq ASC`, sessionID)
+	// Do NOT filter episode_status='closed' in SQL: a newer non-closed row or newer gate episode
+	// (e.g. scope_changed, spec_unapproved, or interrupted) MUST supersede any earlier closed
+	// failure instead of letting the earlier row masquerade as the current outcome (Sol R12 P1-4).
+	rows, err := db.Query(`SELECT status, episode_id, episode_status, artifacts_json, at FROM eval_results WHERE session_id = ? AND (work_unit_id IS NULL OR work_unit_id = '') AND provenance = 'runtime' ORDER BY seq ASC`, sessionID)
 	if err != nil {
 		return "", time.Time{}, false
 	}
 	defer rows.Close()
+	var (
+		epStatus         string
+		matchedEpisodeID string
+		latestEpisodeID  string
+		latestEpisodeAt  time.Time
+	)
 	for rows.Next() {
 		var rowStatus, artifactsJSON, rawAt string
-		if err := rows.Scan(&rowStatus, &artifactsJSON, &rawAt); err != nil {
+		var rawEpID, rawEpStatus sql.NullString
+		if err := rows.Scan(&rowStatus, &rawEpID, &rawEpStatus, &artifactsJSON, &rawAt); err != nil {
 			continue
 		}
 		evalAt, parseErr := time.Parse(time.RFC3339Nano, strings.TrimSpace(rawAt))
@@ -1509,6 +1519,11 @@ func latestGateEvalOutcomeForCommand(dbPath, sessionID string, afterAt, beforeAt
 		}
 		if !beforeAt.IsZero() && evalAt.After(beforeAt) {
 			continue
+		}
+		epID := strings.TrimSpace(rawEpID.String)
+		if epID != "" {
+			latestEpisodeID = epID
+			latestEpisodeAt = evalAt
 		}
 		var hashes []string
 		if err := json.Unmarshal([]byte(artifactsJSON), &hashes); err != nil || len(hashes) == 0 {
@@ -1532,23 +1547,30 @@ func latestGateEvalOutcomeForCommand(dbPath, sessionID string, afterAt, beforeAt
 		}
 		if matched {
 			status = strings.TrimSpace(rowStatus)
+			matchedEpisodeID = epID
+			epStatus = strings.TrimSpace(rawEpStatus.String)
 			at = evalAt
 			found = true
 		}
 	}
+	if found && ((latestEpisodeID != "" && matchedEpisodeID != latestEpisodeID) || epStatus != "closed") {
+		if latestEpisodeAt.After(at) {
+			at = latestEpisodeAt
+		}
+		return "non_closed", at, true
+	}
 	return status, at, found
 }
 
-// inspectClosedRuntimeGateEvalRows reads closed top-level runtime completion-gate rows from Core's
-// `eval_results` (`(work_unit_id IS NULL OR work_unit_id = '') AND episode_status = 'closed' AND
-// provenance = 'runtime'`) in [afterAt, beforeAt] restricted STRICTLY to the check IDs that
-// decided the current completion gate (`gateChecks`, from Verification.Attempts[len-1].Checks).
-// Work-unit checks and checks outside gateChecks are excluded; per check_id only the latest row in
-// the window is evaluated, separating individual `status = 'failed'` rows (collecting their log
-// artifacts for domain failure attribution) from `'error'`/`'spec_unapproved'` rows so Core's
-// aggregate VerificationRecord.Status = "failed" + timeout diagnostic tail or an unrelated
-// work-unit failure can NEVER create a false counterexample (Sol R10 P1-5, Sol R11 P1-5).
-func inspectClosedRuntimeGateEvalRows(dbPath, sessionID string, afterAt, beforeAt time.Time, gateChecks []string) (failedLogs []string, latestFailedAt time.Time, hasFailed, hasNonDomainErr bool, totalRows int) {
+// inspectCurrentGateAttemptEvalRows reads top-level runtime completion-gate rows from Core's
+// `eval_results` (`(work_unit_id IS NULL OR work_unit_id = '') AND provenance = 'runtime'`) in
+// [afterAt, beforeAt] WITHOUT pre-filtering `episode_status = 'closed'` in SQL, selects the latest
+// row per check_id (across ALL episode statuses) AND binds strictly to the latest gate episode_id
+// (when present). If the latest row for a check in `gateChecks` (Verification.Attempts[len-1].Checks)
+// has a non-closed episode_status (e.g. `scope_changed`, `interrupted`, `open`) or belongs to an
+// earlier episode, it stays UNKNOWN and NEVER falls back to an older closed failure row (Sol R10
+// P1-5, Sol R11 P1-5, Sol R12 P1-4).
+func inspectCurrentGateAttemptEvalRows(dbPath, sessionID string, afterAt, beforeAt time.Time, gateChecks []string) (failedLogs []string, latestFailedAt time.Time, hasFailed, hasNonDomainErr bool, totalRows int) {
 	if strings.TrimSpace(dbPath) == "" || strings.TrimSpace(sessionID) == "" || len(gateChecks) == 0 {
 		return nil, time.Time{}, false, false, 0
 	}
@@ -1570,24 +1592,24 @@ func inspectClosedRuntimeGateEvalRows(dbPath, sessionID string, afterAt, beforeA
 		return nil, time.Time{}, false, false, 0
 	}
 	hasArtifacts := sqliteTableExists(db, "artifacts")
-	rows, err := db.Query(`SELECT check_id, status, artifacts_json, at FROM eval_results WHERE session_id = ? AND (work_unit_id IS NULL OR work_unit_id = '') AND episode_status = 'closed' AND provenance = 'runtime' ORDER BY seq ASC`, sessionID)
+	rows, err := db.Query(`SELECT check_id, status, episode_id, episode_status, artifacts_json, at FROM eval_results WHERE session_id = ? AND (work_unit_id IS NULL OR work_unit_id = '') AND provenance = 'runtime' ORDER BY seq ASC`, sessionID)
 	if err != nil {
 		return nil, time.Time{}, false, false, 0
 	}
 	defer rows.Close()
 	type latestRow struct {
 		status        string
+		episodeID     string
+		episodeStatus string
 		artifactsJSON string
 		at            time.Time
 	}
 	latestByCheck := make(map[string]latestRow, len(allowed))
+	latestEpisodeID := ""
 	for rows.Next() {
 		var checkID, rowStatus, artifactsJSON, rawAt string
-		if err := rows.Scan(&checkID, &rowStatus, &artifactsJSON, &rawAt); err != nil {
-			continue
-		}
-		cid := strings.TrimSpace(checkID)
-		if !allowed[cid] {
+		var rawEpID, rawEpStatus sql.NullString
+		if err := rows.Scan(&checkID, &rowStatus, &rawEpID, &rawEpStatus, &artifactsJSON, &rawAt); err != nil {
 			continue
 		}
 		evalAt, parseErr := time.Parse(time.RFC3339Nano, strings.TrimSpace(rawAt))
@@ -1600,14 +1622,32 @@ func inspectClosedRuntimeGateEvalRows(dbPath, sessionID string, afterAt, beforeA
 		if !beforeAt.IsZero() && evalAt.After(beforeAt) {
 			continue
 		}
+		epID := strings.TrimSpace(rawEpID.String)
+		if epID != "" {
+			latestEpisodeID = epID
+		}
+		cid := strings.TrimSpace(checkID)
+		if !allowed[cid] {
+			continue
+		}
 		latestByCheck[cid] = latestRow{
 			status:        strings.TrimSpace(rowStatus),
+			episodeID:     epID,
+			episodeStatus: strings.TrimSpace(rawEpStatus.String),
 			artifactsJSON: artifactsJSON,
 			at:            evalAt,
 		}
 	}
 	totalRows = len(latestByCheck)
 	for _, lr := range latestByCheck {
+		if latestEpisodeID != "" && lr.episodeID != latestEpisodeID {
+			hasNonDomainErr = true
+			continue
+		}
+		if lr.episodeStatus != "closed" {
+			hasNonDomainErr = true
+			continue
+		}
 		switch lr.status {
 		case "failed":
 			hasFailed = true
@@ -1665,13 +1705,13 @@ func verificationFailureBoundToObligation(
 	}
 	reqCmd := strings.TrimSpace(requiredRecheckCmd)
 	if reqCmd != "" {
-		// Compare closed runtime completion-gate evaluations (line-1 "$ <spec.Command>" in
+		// Compare top-level runtime completion-gate evaluations (line-1 "$ <spec.Command>" in
 		// eval_results -> artifacts(kind='log'), immune to stdout/stderr diagnostic text) against
-		// post-mutation tool executions of reqCmd in causal timestamp order (Sol R5 P1-3,
-		// Sol R6 P1-2, Sol R7 P1-2, Sol R8 P1-3, Sol R9 P1-4):
+		// post-mutation tool executions of reqCmd in causal timestamp order (Sol R5–R12):
 		//  - A later closed runtime gate 'failed' of reqCmd supersedes an earlier tool rerun.
-		//  - A later closed runtime gate 'error' (e.g. timeout) is kept distinct from 'failed' and
-		//    NEVER creates a repair counterexample or L2 conflict.
+		//  - A later runtime gate 'error' (e.g. timeout) or non-closed episode ('scope_changed',
+		//    'interrupted', 'open') is kept distinct from 'failed' and NEVER creates a repair
+		//    counterexample or L2 conflict.
 		//  - An unrelated gate check (whose line 1 is another command) produces gateFound=false,
 		//    so an earlier passing tool rerun of reqCmd is NEVER overridden by same-exception or
 		//    diagnostic-text echoes from another check.
@@ -1681,7 +1721,7 @@ func verificationFailureBoundToObligation(
 			switch gateStatus {
 			case "failed":
 				return true, gateAt, false
-			case "error":
+			case "error", "non_closed":
 				return false, gateAt, true
 			default:
 				return false, gateAt, false
@@ -1692,11 +1732,11 @@ func verificationFailureBoundToObligation(
 		}
 	}
 	// Commandless / fallback attribution MUST bind strictly to the current completion gate's exact
-	// top-level closed runtime eval_results rows (matching Verification.Attempts[len-1].Checks and
-	// excluding work-unit checks). Aggregate VerificationRecord.Status + diagnostic text alone, or
-	// missing gate-check bindings, MUST stay UNKNOWN and NEVER establish a domain counterexample
-	// (Sol R9 P1-4, Sol R10 P1-5, Sol R11 P1-5).
-	failedLogs, latestFailedAt, hasFailed, hasNonDomainErr, totalRows := inspectClosedRuntimeGateEvalRows(dbPath, sessionID, lastMutAt, stepMaxAt, gateChecks)
+	// top-level runtime eval_results rows (matching Verification.Attempts[len-1].Checks, bound to
+	// the latest gate episode_id, excluding work-unit checks, and refusing any non-closed episode).
+	// Aggregate VerificationRecord.Status + diagnostic text alone, or missing/unbound gate rows,
+	// MUST stay UNKNOWN and NEVER establish a domain counterexample (Sol R9–R12).
+	failedLogs, latestFailedAt, hasFailed, hasNonDomainErr, totalRows := inspectCurrentGateAttemptEvalRows(dbPath, sessionID, lastMutAt, stepMaxAt, gateChecks)
 	if totalRows == 0 {
 		return false, stepMaxAt, verifyStatus == "error" || verifyStatus == "spec_unapproved"
 	}
