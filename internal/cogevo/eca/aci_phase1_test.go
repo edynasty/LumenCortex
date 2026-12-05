@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/edynasty/LumenCortex/internal/cogevo/monitor"
+	"github.com/edynasty/LumenCortex/internal/cogevo/sessionlog"
 	"github.com/edynasty/LumenCortex/internal/knowledge"
 )
 
@@ -1127,42 +1128,84 @@ func TestACIPhase1_14_DualAuditRemediationRegressions(t *testing.T) {
 	t.Run("SOL3_P2_SynthesizeSchemaProbeAcceptedAndUnboundRejected", func(t *testing.T) {
 		pre := []knowledge.Assertion{{Kind: "file_exists", Target: "pyproject.toml", Value: "present"}}
 		ver := knowledge.Assertion{Kind: "symbol_signature", Target: "tests/test_solver.py", Key: "suite", Value: "passed"}
-		calls := []monitor.Call{
-			{Batch: 1, Tool: "bash", Args: "pytest tests/test_solver.py", Result: "ModuleNotFoundError: No module named 'scipy'", Outcome: monitor.Failed},
-			{Batch: 2, Tool: "read_file", Args: "path: pyproject.toml", Result: "[project]\nname = \"solver\"\ndependencies = [\"numpy\"]\n", Outcome: monitor.OK},
-			{Batch: 3, Tool: "edit_file", Args: "path: pyproject.toml", Result: "ok", Outcome: monitor.OK, Mutating: true},
-			{Batch: 4, Tool: "bash", Args: "pytest tests/test_solver.py", Result: "3 passed", Outcome: monitor.OK},
-		}
-		ep, ok := ExtractContrastiveEpisode("src_l4_synth", calls, pre, ver)
-		if !ok {
-			t.Fatal("expected valid contrastive episode")
-		}
-		sc, err := SynthesizeSchema(ep)
-		if err != nil {
-			t.Fatalf("SynthesizeSchema: %v", err)
+
+		probeCases := []struct {
+			name string
+			tool string
+			args string
+		}{
+			{
+				name: "plain_read_file",
+				tool: "read_file",
+				args: "path: pyproject.toml",
+			},
+			{
+				name: "anchored_read_file_via_ArgsText",
+				tool: "read_file",
+				args: sessionlog.ArgsText(json.RawMessage(`{"path":"pyproject.toml","anchors":true}`)),
+			},
+			{
+				name: "ranged_anchored_read_file_via_ArgsText",
+				tool: "read_file",
+				args: sessionlog.ArgsText(json.RawMessage(`{"path":"pyproject.toml","start_line":1,"end_line":25,"anchors":true}`)),
+			},
+			{
+				name: "multiword_search_text_via_ArgsText",
+				tool: "search_text",
+				args: sessionlog.ArgsText(json.RawMessage(`{"query":"dependencies numpy","path":"pyproject.toml","limit":20}`)),
+			},
 		}
 
-		ctrl, _ := NewACIController(DefaultACIConfig(), nil)
-		cand := makeValidACICandidate("l4_synth_probe", "v1", "ModuleNotFoundError")
-		cand.SourceSessionIDs = []string{"src_l4_synth"}
-		cand.Locator = HintLocator{SessionID: "src_l4_synth", FirstSeq: 2, LastSeq: 2, Ordinal: 1}
-		cand.Schema = &sc
-		cand.RequiredDisambiguationCues = nil
-		dec := ctrl.EvaluateShadow(ACIStepInput{
-			StepIndex: 1, EvidenceHypothesisConflict: true, EvidenceRevision: 1, EvidenceDigest: "e1",
-			Candidate: cand,
-		})
-		if dec.Decision != ACINeedDisambiguation || dec.AuthorityLevel != AuthoritySuggestReadOnlyProbe || dec.ProbeSuggestion == nil {
-			t.Fatalf("valid SynthesizeSchema probe (%q) must yield NEED_DISAMBIGUATION, got %s (%s)",
-				sc.Probe.CommandTemplate, dec.Decision, dec.ReasonCode)
+		for idx, tc := range probeCases {
+			calls := []monitor.Call{
+				{Batch: 1, Tool: "bash", Args: "pytest tests/test_solver.py", Result: "ModuleNotFoundError: No module named 'scipy'", Outcome: monitor.Failed},
+				{Batch: 2, Tool: tc.tool, Args: tc.args, Result: "[project]\nname = \"solver\"\ndependencies = [\"numpy\"]\n", Outcome: monitor.OK},
+				{Batch: 3, Tool: "edit_file", Args: "path: pyproject.toml", Result: "ok", Outcome: monitor.OK, Mutating: true},
+				{Batch: 4, Tool: "bash", Args: "pytest tests/test_solver.py", Result: "3 passed", Outcome: monitor.OK},
+			}
+			srcID := "src_l4_synth_" + tc.name
+			ep, ok := ExtractContrastiveEpisode(srcID, calls, pre, ver)
+			if !ok {
+				t.Fatalf("%s: expected valid contrastive episode", tc.name)
+			}
+			sc, err := SynthesizeSchema(ep)
+			if err != nil {
+				t.Fatalf("%s: SynthesizeSchema: %v", tc.name, err)
+			}
+
+			ctrl, _ := NewACIController(DefaultACIConfig(), nil)
+			cand := makeValidACICandidate("l4_synth_"+tc.name, "v1", "ModuleNotFoundError")
+			cand.SourceSessionIDs = []string{srcID}
+			cand.Locator = HintLocator{SessionID: srcID, FirstSeq: int64(2 + idx), LastSeq: int64(2 + idx), Ordinal: 1}
+			cand.Schema = &sc
+			cand.RequiredDisambiguationCues = nil
+			dec := ctrl.EvaluateShadow(ACIStepInput{
+				StepIndex: 1, EvidenceHypothesisConflict: true, EvidenceRevision: 1, EvidenceDigest: "e1",
+				Candidate: cand,
+			})
+			if dec.Decision != ACINeedDisambiguation || dec.AuthorityLevel != AuthoritySuggestReadOnlyProbe || dec.ProbeSuggestion == nil {
+				t.Fatalf("%s: valid SynthesizeSchema probe (%s %q) must yield NEED_DISAMBIGUATION, got %s (%s)",
+					tc.name, sc.Probe.Tool, sc.Probe.CommandTemplate, dec.Decision, dec.ReasonCode)
+			}
 		}
 
-		// Unapproved argument key ("cmd: touch marker") MUST still be rejected.
-		candBadArg := makeValidACICandidate("bad_arg_key", "v1", "KeyError")
-		candBadArg.Schema.Probe.Tool = "read_file"
-		candBadArg.Schema.Probe.CommandTemplate = "cmd: touch marker"
-		if got := buildValidReadOnlyProbeSuggestion(candBadArg); got != nil {
-			t.Fatalf("unapproved arg key must be rejected, got %+v", got)
+		// Invalid tool-schema templates MUST be rejected fail-closed:
+		// unknown arg key, missing required key, invalid boolean, out-of-range integer, trailing unknown key.
+		invalidTemplates := []string{
+			"cmd: touch marker",
+			"path: pyproject.toml cmd: touch marker",
+			"anchors: true",
+			"anchors: maybe path: pyproject.toml",
+			"start_line: 0 path: pyproject.toml",
+			"read_file",
+		}
+		for _, bad := range invalidTemplates {
+			candBadArg := makeValidACICandidate("bad_arg_key", "v1", "KeyError")
+			candBadArg.Schema.Probe.Tool = "read_file"
+			candBadArg.Schema.Probe.CommandTemplate = bad
+			if got := buildValidReadOnlyProbeSuggestion(candBadArg); got != nil {
+				t.Fatalf("schema-invalid probe %q must be rejected, got %+v", bad, got)
+			}
 		}
 	})
 }

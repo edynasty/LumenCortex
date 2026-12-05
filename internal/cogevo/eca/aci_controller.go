@@ -3,10 +3,14 @@ package eca
 import (
 	"fmt"
 	"math"
+	"os"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/edynasty/LumenCortex/internal/knowledge"
+	"github.com/edynasty/LumenCortex/internal/toolset"
 )
 
 // ACICandidateEmissionKey identifies a specific candidate + version pair for exact deduplication
@@ -791,20 +795,139 @@ func buildValidReadOnlyProbeSuggestion(cand *ACICandidate) *ACIProbeSuggestion {
 	}
 }
 
-var allowedReadProbeArgKeys = map[string]map[string]bool{
-	"read_file":   {"path": true, "file_path": true, "file": true, "target": true, "start_line": true, "end_line": true, "offset": true, "limit": true, "max_bytes": true},
-	"read":        {"path": true, "file_path": true, "file": true, "target": true, "start_line": true, "end_line": true, "offset": true, "limit": true, "max_bytes": true},
-	"list_dir":    {"path": true, "dir": true, "directory": true, "depth": true, "max_depth": true},
-	"find_files":  {"path": true, "dir": true, "pattern": true, "glob": true, "name": true, "include": true, "exclude": true, "max_depth": true},
-	"glob":        {"path": true, "dir": true, "pattern": true, "glob": true, "include": true, "exclude": true},
-	"find":        {"path": true, "dir": true, "pattern": true, "glob": true, "name": true, "include": true, "exclude": true, "max_depth": true},
-	"search_text": {"path": true, "dir": true, "file": true, "file_path": true, "pattern": true, "query": true, "regex": true, "glob": true, "include": true, "fixed_strings": true, "case_insensitive": true},
-	"grep":        {"path": true, "dir": true, "file": true, "file_path": true, "pattern": true, "query": true, "regex": true, "glob": true, "include": true, "fixed_strings": true, "case_insensitive": true},
+type readProbePropSpec struct {
+	Type   string
+	HasMin bool
+	Min    int
+	HasMax bool
+	Max    int
+}
+
+type readProbeToolSchema struct {
+	Properties map[string]readProbePropSpec
+	Required   []string
+}
+
+var readProbeToolCanonical = map[string]string{
+	"read_file":   "read_file",
+	"list_dir":    "list_dir",
+	"find_files":  "find_files",
+	"search_text": "search_text",
+	"read":        "read_file",
+	"glob":        "find_files",
+	"find":        "find_files",
+	"grep":        "search_text",
+}
+
+var (
+	readProbeSchemasOnce sync.Once
+	readProbeSchemas     map[string]readProbeToolSchema
+)
+
+func loadReadProbeToolSchemas() map[string]readProbeToolSchema {
+	readProbeSchemasOnce.Do(func() {
+		schemas := make(map[string]readProbeToolSchema)
+		var ts *toolset.Set
+		for _, ws := range []string{os.TempDir(), "."} {
+			if ws == "" {
+				continue
+			}
+			if s, err := toolset.New(toolset.Options{Workspace: ws, Policy: toolset.PolicyReadOnly}); err == nil {
+				ts = s
+				break
+			}
+		}
+		if ts == nil {
+			readProbeSchemas = schemas
+			return
+		}
+		for _, spec := range ts.Specs(nil) {
+			if spec.Permission != "read" || !readProbeTools[spec.Name] {
+				continue
+			}
+			if parsed, ok := parseReadProbeToolSchema(spec.Parameters); ok {
+				schemas[spec.Name] = parsed
+			}
+		}
+		readProbeSchemas = schemas
+	})
+	return readProbeSchemas
+}
+
+func parseReadProbeToolSchema(params map[string]any) (readProbeToolSchema, bool) {
+	rawProps, ok := params["properties"].(map[string]any)
+	if !ok || len(rawProps) == 0 {
+		return readProbeToolSchema{}, false
+	}
+	props := make(map[string]readProbePropSpec, len(rawProps))
+	for name, raw := range rawProps {
+		m, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		typ, _ := m["type"].(string)
+		if typ == "" {
+			continue
+		}
+		ps := readProbePropSpec{Type: strings.ToLower(typ)}
+		if minVal, ok := schemaBoundInt(m["minimum"]); ok {
+			ps.HasMin = true
+			ps.Min = minVal
+		}
+		if maxVal, ok := schemaBoundInt(m["maximum"]); ok {
+			ps.HasMax = true
+			ps.Max = maxVal
+		}
+		props[strings.ToLower(name)] = ps
+	}
+	if len(props) == 0 {
+		return readProbeToolSchema{}, false
+	}
+	var required []string
+	switch req := params["required"].(type) {
+	case []string:
+		for _, r := range req {
+			if r = strings.ToLower(strings.TrimSpace(r)); r != "" {
+				required = append(required, r)
+			}
+		}
+	case []any:
+		for _, item := range req {
+			if r, ok := item.(string); ok {
+				if r = strings.ToLower(strings.TrimSpace(r)); r != "" {
+					required = append(required, r)
+				}
+			}
+		}
+	}
+	return readProbeToolSchema{Properties: props, Required: required}, true
+}
+
+func schemaBoundInt(v any) (int, bool) {
+	switch n := v.(type) {
+	case int:
+		return n, true
+	case int64:
+		return int(n), true
+	case float64:
+		return int(n), true
+	default:
+		return 0, false
+	}
+}
+
+func schemaForReadProbeTool(tool string) (readProbeToolSchema, bool) {
+	canonical, ok := readProbeToolCanonical[tool]
+	if !ok || !readProbeTools[tool] {
+		return readProbeToolSchema{}, false
+	}
+	schema, ok := loadReadProbeToolSchemas()[canonical]
+	return schema, ok
 }
 
 func isReadOnlyProbeCommandBoundToTool(tool, cmd string) bool {
-	allowedKeys, ok := allowedReadProbeArgKeys[tool]
-	if !ok || !readProbeTools[tool] {
+	schema, ok := schemaForReadProbeTool(tool)
+	if !ok {
 		return false
 	}
 	if strings.ContainsAny(cmd, "\r\n\x00;|&`$<>") {
@@ -814,13 +937,13 @@ func isReadOnlyProbeCommandBoundToTool(tool, cmd string) bool {
 	if len(fields) == 0 {
 		return false
 	}
-	// Form 1: Structured read-only argument template (produced by L4 SynthesizeSchema from Call.Args),
-	// e.g. "path: pyproject.toml", "path: {target_file} start_line: 1", "pattern: foo path: src/".
-	if isStructuredReadProbeArgs(fields, allowedKeys) {
+	// Form 1: Structured read-only argument template (produced by L4 SynthesizeSchema from sessionlog.ArgsText),
+	// validated directly against the selected read-only tool's Core toolset JSON schema (properties, types, bounds, required).
+	if isStructuredReadProbeArgs(fields, schema) {
 		return true
 	}
 	// Form 2: Tool-prefixed read-only command, e.g. "read_file {target_file}" or "read_file data/sample.csv".
-	if fields[0] != tool {
+	if fields[0] != tool || len(fields) < 2 {
 		return false
 	}
 	if tool == "find" {
@@ -834,40 +957,101 @@ func isReadOnlyProbeCommandBoundToTool(tool, cmd string) bool {
 	return true
 }
 
-func isStructuredReadProbeArgs(fields []string, allowedKeys map[string]bool) bool {
-	if len(fields) == 0 {
+func isStructuredReadProbeArgs(fields []string, schema readProbeToolSchema) bool {
+	if len(fields) == 0 || len(schema.Properties) == 0 {
 		return false
 	}
-	pairs := 0
+	seen := make(map[string]bool, len(schema.Properties))
 	for i := 0; i < len(fields); {
 		tok := fields[i]
-		// Supports "key: value" (standard sessionlog/ArgsText format) and "key=value".
+		// Supports "key: value" (sessionlog.ArgsText format) and "key=value".
 		if strings.HasSuffix(tok, ":") {
 			key := strings.ToLower(strings.TrimSuffix(tok, ":"))
-			if !allowedKeys[key] || i+1 >= len(fields) {
+			prop, ok := schema.Properties[key]
+			if !ok || seen[key] || i+1 >= len(fields) {
 				return false
 			}
-			val := strings.TrimSuffix(fields[i+1], ",")
-			if val == "" || strings.HasSuffix(val, ":") {
-				return false
+			i++
+			if prop.Type == "string" {
+				start := i
+				for i < len(fields) {
+					if strings.HasSuffix(fields[i], ":") {
+						break
+					}
+					if k, _, hasEq := strings.Cut(fields[i], "="); hasEq {
+						if _, known := schema.Properties[strings.ToLower(k)]; known {
+							break
+						}
+					}
+					i++
+				}
+				val := strings.TrimSpace(strings.TrimSuffix(strings.Join(fields[start:i], " "), ","))
+				if !validateReadProbePropValue(prop, val) {
+					return false
+				}
+			} else {
+				val := strings.TrimSuffix(fields[i], ",")
+				if !validateReadProbePropValue(prop, val) {
+					return false
+				}
+				i++
 			}
-			pairs++
-			i += 2
+			seen[key] = true
 			continue
 		}
 		if k, v, hasEq := strings.Cut(tok, "="); hasEq {
 			key := strings.ToLower(k)
-			val := strings.TrimSuffix(v, ",")
-			if !allowedKeys[key] || val == "" {
+			prop, ok := schema.Properties[key]
+			if !ok || seen[key] {
 				return false
 			}
-			pairs++
+			val := strings.TrimSuffix(v, ",")
+			if !validateReadProbePropValue(prop, val) {
+				return false
+			}
+			seen[key] = true
 			i++
 			continue
 		}
 		return false
 	}
-	return pairs > 0
+	for _, req := range schema.Required {
+		if !seen[req] {
+			return false
+		}
+	}
+	return len(seen) > 0
+}
+
+func validateReadProbePropValue(prop readProbePropSpec, val string) bool {
+	val = strings.TrimSpace(val)
+	if val == "" || strings.HasSuffix(val, ":") {
+		return false
+	}
+	switch prop.Type {
+	case "string":
+		return true
+	case "boolean":
+		lv := strings.ToLower(val)
+		return lv == "true" || lv == "false"
+	case "integer":
+		if len(val) >= 3 && strings.HasPrefix(val, "{") && strings.HasSuffix(val, "}") {
+			return true
+		}
+		n, err := strconv.Atoi(val)
+		if err != nil {
+			return false
+		}
+		if prop.HasMin && n < prop.Min {
+			return false
+		}
+		if prop.HasMax && n > prop.Max {
+			return false
+		}
+		return true
+	default:
+		return false
+	}
 }
 
 func isQualifiedForStrategyRecommendation(cand *ACICandidate) bool {
