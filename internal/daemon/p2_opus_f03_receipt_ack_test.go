@@ -304,7 +304,9 @@ func TestP2OpusF03AcknowledgeConcurrencyAndTransactionFailure(t *testing.T) {
 		t.Fatalf("recorded=%d already=%d, want 1/7", recorded.Load(), already.Load())
 	}
 	// A reply-lost success keeps its known outcome after acknowledgement (never downgraded/upgraded).
-	if r, _ := e.d.GlobalReceipts().Get(ctx, ns, "c-unk", id); r.Outcome != "succeeded" || r.Disposition != "" {
+	if r, _ := e.d.GlobalReceipts().Get(ctx, ns, "c-unk", id); r.Disposition != "" {
+		t.Fatalf("acknowledged reply-lost success = %+v", r)
+	} else if original, ok := session.AcknowledgedOutcome(r); !ok || original != "succeeded" {
 		t.Fatalf("acknowledged reply-lost success = %+v", r)
 	}
 	db := p2oGlobalDB(t, e.daemonState)

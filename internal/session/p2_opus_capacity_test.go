@@ -307,7 +307,7 @@ func TestP2OpusAcknowledgeOutcomeUnknownSemantics(t *testing.T) {
 			t.Fatalf("ack %s: %+v %v", id, res, err)
 		}
 		got, _ := s.GetHostReceipt(ctx, ns.Namespace, id, "pk", "ws")
-		if got.Outcome != wantOutcome || got.Disposition != "" || got.Phase != HostReceiptTombstone || got.IntentDigest != "sha256:"+id {
+		if original, ok := AcknowledgedOutcome(got); !ok || original != wantOutcome || got.Disposition != "" || got.Phase != HostReceiptTombstone || got.IntentDigest != "sha256:"+id {
 			t.Fatalf("acked %s = %+v", id, got)
 		}
 		// Idempotent.

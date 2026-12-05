@@ -64,7 +64,13 @@ func TestP2OpusInc04OfflineRevokeChurnStaysBoundedAndKeepsReceipts(t *testing.T)
 		if phase == session.HostReceiptSettled {
 			rec.ResultJSON = `{"ok":true}`
 		}
-		if err := g.Commit(ctx, rec); err != nil {
+		// A cleanup_pending receipt is committed with the Engine teardown it waits for (SOL-P2-CONS-01);
+		// the obligation's owner is this live process, so nothing releases it during the test.
+		var cleanupStateDirs []string
+		if disposition == session.HostDispositionCleanupPending {
+			cleanupStateDirs = []string{filepath.Join(base, "ws-state-"+id)}
+		}
+		if err := g.Commit(ctx, rec, cleanupStateDirs...); err != nil {
 			t.Fatal(err)
 		}
 	}
