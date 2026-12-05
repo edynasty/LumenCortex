@@ -36,7 +36,29 @@ const (
 	DeepSeekFaultEmptyFinalText        = "DEEPSEEK_CONTENT_EMPTY_FINAL_TEXT"
 	DeepSeekFaultLegacyFunctionCall    = "DEEPSEEK_CONTENT_LEGACY_FUNCTION_CALL"
 	DeepSeekFaultMalformedDSMLStop     = "DEEPSEEK_CONTENT_MALFORMED_DSML_STOP"
+	DeepSeekFaultToolCallTypeInvalid   = "DEEPSEEK_CONTENT_TOOL_CALL_TYPE_INVALID"
 )
+
+func isKnownDeepSeekContentFault(code string) bool {
+	switch code {
+	case DeepSeekFaultInvalidFinishReason,
+		DeepSeekFaultToolIDInvalid,
+		DeepSeekFaultToolIDDuplicate,
+		DeepSeekFaultToolDisabled,
+		DeepSeekFaultToolArgsNotObject,
+		DeepSeekFaultToolArgsDuplicateKey,
+		DeepSeekFaultToolArgsUnprojectable,
+		DeepSeekFaultToolCallsEmpty,
+		DeepSeekFaultUnexpectedToolCalls,
+		DeepSeekFaultEmptyFinalText,
+		DeepSeekFaultLegacyFunctionCall,
+		DeepSeekFaultMalformedDSMLStop,
+		DeepSeekFaultToolCallTypeInvalid:
+		return true
+	default:
+		return false
+	}
+}
 
 type deepSeekContentFaultError struct {
 	code string
@@ -313,23 +335,71 @@ func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { re
 type deepSeekWireAudit struct {
 	ReportedModel        string
 	ModelMatched         bool
-	SawDone              bool
-	SawFinishReason      bool
-	FinishReason         string
-	StreamErrorEvent     bool
-	MalformedChunk       bool
-	LegacyFunctionCall   bool
-	CredentialReflected  bool
-	RawUsage             json.RawMessage
-	StrippedHiddenFields []PreflightStrippedField
-	ChunkCount           int
-	UsedSSE              bool
+	SawDone                  bool
+	SawFinishReason          bool
+	UsageSeenAtOrAfterFinish bool
+	NonZeroReasoningUsage    bool
+	EarlierUsageInvalid      bool
+	InvalidToolCallType      bool
+	FinishReason             string
+	StreamErrorEvent         bool
+	MalformedChunk           bool
+	LegacyFunctionCall       bool
+	CredentialReflected      bool
+	RawUsage                 json.RawMessage
+	StrippedHiddenFields     []PreflightStrippedField
+	ChunkCount               int
+	UsedSSE                  bool
+}
+
+func auditDeepSeekToolCallTypes(rawCalls json.RawMessage, isDelta bool, seenIndices, seenFuncType map[int64]bool) bool {
+	if bytes.Equal(bytes.TrimSpace(rawCalls), []byte("null")) {
+		return false
+	}
+	var calls []json.RawMessage
+	if json.Unmarshal(rawCalls, &calls) != nil {
+		return true
+	}
+	for i, rawCall := range calls {
+		obj, err := parseObject(rawCall)
+		if err != nil {
+			return true
+		}
+		idx := int64(i)
+		if rawIdx, ok := obj["index"]; ok && !bytes.Equal(bytes.TrimSpace(rawIdx), []byte("null")) {
+			n, ok := nonNegInt(rawIdx)
+			if !ok {
+				return true
+			}
+			idx = n
+		}
+		if seenIndices != nil {
+			seenIndices[idx] = true
+		}
+		rawType, hasType := obj["type"]
+		if !hasType || bytes.Equal(bytes.TrimSpace(rawType), []byte("null")) {
+			if !isDelta {
+				return true
+			}
+			continue
+		}
+		var typ string
+		if json.Unmarshal(rawType, &typ) != nil || typ != "function" {
+			return true
+		}
+		if seenFuncType != nil {
+			seenFuncType[idx] = true
+		}
+	}
+	return false
 }
 
 func auditDeepSeekRawSSE(raw []byte, expectedModel, credential string) deepSeekWireAudit {
 	audit := deepSeekWireAudit{UsedSSE: true}
 	reader := bufio.NewReader(bytes.NewReader(raw))
 	modelMismatch := false
+	seenToolIndices := map[int64]bool{}
+	seenToolFuncType := map[int64]bool{}
 	for {
 		line, err := reader.ReadString('\n')
 		if len(line) > 0 {
@@ -349,6 +419,10 @@ func auditDeepSeekRawSSE(raw []byte, expectedModel, credential string) deepSeekW
 				if payload == "" {
 					// Empty data line.
 				} else if payload == "[DONE]" {
+					if audit.SawDone {
+						// Duplicate [DONE] violates single-terminator SSE framing.
+						audit.MalformedChunk = true
+					}
 					audit.SawDone = true
 				} else if audit.SawDone {
 					// Trailing non-empty data after [DONE] violates stream framing.
@@ -408,6 +482,9 @@ func auditDeepSeekRawSSE(raw []byte, expectedModel, credential string) deepSeekW
 									if json.Unmarshal(frRaw, &fr) != nil {
 										audit.MalformedChunk = true
 									} else if fr != "" {
+										if audit.SawFinishReason {
+											audit.MalformedChunk = true
+										}
 										audit.SawFinishReason = true
 										audit.FinishReason = fr
 									}
@@ -425,13 +502,26 @@ func auditDeepSeekRawSSE(raw []byte, expectedModel, credential string) deepSeekW
 										if fc, hasFC := subObj["function_call"]; hasFC && !bytes.Equal(bytes.TrimSpace(fc), []byte("null")) {
 											audit.LegacyFunctionCall = true
 										}
+										if tcRaw, hasTC := subObj["tool_calls"]; hasTC {
+											if auditDeepSeekToolCallTypes(tcRaw, subKey == "delta", seenToolIndices, seenToolFuncType) {
+												audit.InvalidToolCallType = true
+											}
+										}
 									}
 								}
 							}
 						}
 					}
 					if rawUsage, ok := obj["usage"]; ok && !bytes.Equal(bytes.TrimSpace(rawUsage), []byte("null")) {
+						obs, _, _, faults := parseDeepSeekUsageStrict(rawUsage)
+						if obs != nil && obs.Reasoning != nil && *obs.Reasoning != 0 {
+							audit.NonZeroReasoningUsage = true
+						}
+						if len(faults) > 0 {
+							audit.EarlierUsageInvalid = true
+						}
 						audit.RawUsage = slices.Clone(rawUsage)
+						audit.UsageSeenAtOrAfterFinish = audit.SawFinishReason
 					}
 				}
 			default:
@@ -445,6 +535,11 @@ func auditDeepSeekRawSSE(raw []byte, expectedModel, credential string) deepSeekW
 			}
 			audit.MalformedChunk = true
 			break
+		}
+	}
+	for idx := range seenToolIndices {
+		if !seenToolFuncType[idx] {
+			audit.InvalidToolCallType = true
 		}
 	}
 	if modelMismatch {
@@ -502,6 +597,7 @@ func auditDeepSeekRawJSON(raw []byte, expectedModel string) deepSeekWireAudit {
 	audit.SawFinishReason = true
 	audit.FinishReason = fr
 	audit.SawDone = true
+	audit.UsageSeenAtOrAfterFinish = len(audit.RawUsage) > 0
 
 	msgObj, err := parseObject(cObj["message"])
 	if err != nil {
@@ -513,6 +609,11 @@ func auditDeepSeekRawJSON(raw []byte, expectedModel string) deepSeekWireAudit {
 	}
 	if fc, ok := msgObj["function_call"]; ok && !bytes.Equal(bytes.TrimSpace(fc), []byte("null")) {
 		audit.LegacyFunctionCall = true
+	}
+	if tcRaw, ok := msgObj["tool_calls"]; ok {
+		if auditDeepSeekToolCallTypes(tcRaw, false, nil, nil) {
+			audit.InvalidToolCallType = true
+		}
 	}
 	return audit
 }
@@ -682,6 +783,9 @@ func executeDeepSeekViaCoreProvider(
 	// Usage audit runs early so confirmed usage is preserved on arm-local faults.
 	if len(wireAudit.RawUsage) > 0 {
 		obs, pu, keys, faults := parseDeepSeekUsageStrict(wireAudit.RawUsage)
+		if pu != nil {
+			pu.UsedSSE = wireAudit.UsedSSE
+		}
 		out.ObservedUsage = obs
 		out.Usage = pu
 		out.UsageKeys = keys
@@ -701,8 +805,14 @@ func executeDeepSeekViaCoreProvider(
 	if !wireAudit.ModelMatched {
 		return out, errMeterModel
 	}
-	if len(out.UsageFaults) > 0 || out.ObservedUsage == nil || out.Usage == nil {
+	if wireAudit.NonZeroReasoningUsage {
+		return out, errors.New("DEEPSEEK_THINKING_NOT_DISABLED")
+	}
+	if wireAudit.EarlierUsageInvalid || len(out.UsageFaults) > 0 || out.ObservedUsage == nil || out.Usage == nil {
 		return out, errMeterUsage
+	}
+	if wireAudit.UsedSSE && !wireAudit.UsageSeenAtOrAfterFinish {
+		return out, errors.New("DEEPSEEK_STREAM_INCOMPLETE_MISSING_TERMINATOR")
 	}
 	if out.ObservedUsage.Reasoning != nil && *out.ObservedUsage.Reasoning != 0 {
 		return out, errors.New("DEEPSEEK_THINKING_NOT_DISABLED")
@@ -741,6 +851,9 @@ func executeDeepSeekViaCoreProvider(
 	}
 	if wireAudit.LegacyFunctionCall {
 		return out, deepSeekContentFault(DeepSeekFaultLegacyFunctionCall)
+	}
+	if wireAudit.InvalidToolCallType {
+		return out, deepSeekContentFault(DeepSeekFaultToolCallTypeInvalid)
 	}
 
 	// Pass 2 (L1 structural validation on Core-assembled tool calls; L2 schema
@@ -806,10 +919,12 @@ func executeDeepSeekViaCoreProvider(
 	projectedUsage := map[string]any{
 		"prompt_tokens":     out.Usage.Prompt,
 		"completion_tokens": out.Usage.Completion,
-		"cached_tokens":     out.Usage.Cached,
-		"prompt_tokens_details": map[string]int64{
+	}
+	if out.Usage.CacheCounterObserved {
+		projectedUsage["cached_tokens"] = out.Usage.Cached
+		projectedUsage["prompt_tokens_details"] = map[string]int64{
 			"cached_tokens": out.Usage.Cached,
-		},
+		}
 	}
 	body, err := json.Marshal(map[string]any{
 		"model": projectedModel,

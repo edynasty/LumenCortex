@@ -49,6 +49,7 @@ type ProviderUsage struct {
 	Cached               int64 `json:"cached"`
 	CacheWrite           int64 `json:"cacheWrite,omitempty"`           // native Messages only; a disjoint subset of Prompt from Cached (cache reads)
 	CacheCounterObserved bool  `json:"cacheCounterObserved,omitempty"` // true when provider explicitly reported a cache counter field
+	UsedSSE              bool  `json:"usedSse,omitempty"`              // true when upstream delivered this completion over text/event-stream SSE
 	Completion           int64 `json:"completion"`
 	Reasoning            int64 `json:"reasoning"`
 	Extra                int64 `json:"extra"`

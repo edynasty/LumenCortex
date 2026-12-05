@@ -1084,6 +1084,37 @@ func (s deepseekStage1) preflightPassed(id, endpoint, model string) bool {
 		c.Approval.Endpoint == endpoint && c.Approval.ExpectedResponseModel == model
 }
 
+// stage1bPreflightPassed enforces Stage 1B's stricter preflight gate: exact
+// executable SHA-256 binding plus verified live SSE (text/event-stream) on
+// both synthetic preflight exchanges.
+func (s deepseekStage1) stage1bPreflightPassed(id, endpoint, model, bin string) bool {
+	if !s.preflightPassed(id, endpoint, model) {
+		return false
+	}
+	dir := filepath.Join(s.preflightRoot, sha256Hex([]byte(id)))
+	b, err := os.ReadFile(filepath.Join(dir, "claim.json"))
+	if err != nil {
+		return false
+	}
+	var c struct {
+		Approval deepseekPreflightApproval `json:"approval"`
+	}
+	if json.Unmarshal(b, &c) != nil || c.Approval.ExecutableSHA256 != bin {
+		return false
+	}
+	for _, slot := range []string{"1", "2"} {
+		rb, rerr := os.ReadFile(filepath.Join(dir, slot+"-result.json"))
+		if rerr != nil {
+			return false
+		}
+		var rec deepseekPreflightReceipt
+		if json.Unmarshal(rb, &rec) != nil || rec.Check != "OK" || !rec.UsedSSE {
+			return false
+		}
+	}
+	return true
+}
+
 func (s deepseekStage1) budget(a deepseekStage1Approval) (StageBudgetSpec, ProxyConfig, error) {
 	b := DefaultStage1BudgetSpec()
 	b.RecoveryTaskAllowance = 0
@@ -1491,7 +1522,7 @@ func (s deepseekStage1B) run(ctx context.Context, corpusRoot string) (dir string
 	if err != nil || sha256Hex(manifest) != a.CorpusManifestSHA256 {
 		return "", ErrHaikuStage1ApprovalInvalid
 	}
-	if !(deepseekStage1{preflightRoot: s.preflightRoot}).preflightPassed(a.PreflightAuthorizationID, a.Endpoint, a.ExpectedResponseModel) {
+	if !(deepseekStage1{preflightRoot: s.preflightRoot}).stage1bPreflightPassed(a.PreflightAuthorizationID, a.Endpoint, a.ExpectedResponseModel, a.ExecutableSHA256) {
 		return "", ErrHaikuStage1PreflightNotMet
 	}
 	if !s.canaryPassed(a.CanaryAuthorizationID, a.PreflightAuthorizationID, a.Endpoint, a.ExpectedResponseModel, a.ExecutableSHA256) {

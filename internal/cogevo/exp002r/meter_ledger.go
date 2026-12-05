@@ -348,7 +348,8 @@ func (p *AdmissionProxy) finalizeWithFault(idx, upstreamCode int, usage Provider
 	committed.Status = ledgerCompleted
 	if upstreamCode < 200 || upstreamCode >= 300 {
 		committed.Status = ledgerError
-	} else if isHaikuMessagesMeter(p.meter.Version) && isKnownHaikuContentFault(contentFaultCode) {
+	} else if (isHaikuMessagesMeter(p.meter.Version) && isKnownHaikuContentFault(contentFaultCode)) ||
+		(isDeepSeekOpenAIMeter(p.meter.Version) && isKnownDeepSeekContentFault(contentFaultCode)) {
 		committed.ContentFaultCode = contentFaultCode
 	}
 	committed.PromptTokens, committed.CachedTokens = usage.Prompt, usage.Cached
@@ -560,7 +561,9 @@ func validLedgerEntry(e LedgerEntry, meter MeterContract, halted bool) bool {
 	switch e.Status {
 	case ledgerCompleted, ledgerError:
 		u := e.ObservedUsage
-		validFault := e.ContentFaultCode == "" || (e.Status == ledgerCompleted && isHaikuMessagesMeter(meter.Version) && isKnownHaikuContentFault(e.ContentFaultCode))
+		validFault := e.ContentFaultCode == "" || (e.Status == ledgerCompleted &&
+			((isHaikuMessagesMeter(meter.Version) && isKnownHaikuContentFault(e.ContentFaultCode)) ||
+				(isDeepSeekOpenAIMeter(meter.Version) && isKnownDeepSeekContentFault(e.ContentFaultCode))))
 		return validFault && u != nil && !e.exceedsReservation() && e.HaltNote == "" &&
 			(e.Status == ledgerCompleted) == (e.UpstreamStatus >= 200 && e.UpstreamStatus < 300) &&
 			e.PromptTokens == u.Prompt && e.CachedTokens == u.Cached && e.CompletionTokens == u.Completion &&

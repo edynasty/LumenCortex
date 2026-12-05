@@ -254,6 +254,8 @@ type PairedForkRunReport struct {
 	ProxyTotalPromptTokens          int64                   `json:"proxyTotalPromptTokens"`
 	ProxyTotalCachedTokens          int64                   `json:"proxyTotalCachedTokens"`
 	CacheCounterObservedRequests    int                     `json:"cacheCounterObservedRequests,omitempty"`
+	CacheCounterObservedByBucket    map[string]int          `json:"cacheCounterObservedByBucket,omitempty"`
+	DeepSeekSSERequests             int                     `json:"deepseekSseRequests,omitempty"`
 	ProxyMessagesInput              *MessagesInputTotals    `json:"proxyMessagesInput,omitempty"`
 	CacheBreakdown                  *Stage1CacheBreakdown   `json:"cacheBreakdown,omitempty"`
 	ContentFaultCounts              map[string]int          `json:"contentFaultCounts,omitempty"`
@@ -687,11 +689,20 @@ func runPairedForkTasks(ctx context.Context, cfg ExecutorConfig, idx Stage1Corpu
 		report.ProxyMessagesInput = &MessagesInputTotals{CacheRead: snap.TotalCachedTokens}
 		faults := map[string]int{}
 		cacheObservedReqs := 0
+		cacheObservedByBucket := map[string]int{}
+		sseReqs := 0
 		for _, e := range snap.Ledger {
 			if e.Status == ledgerCompleted && e.ObservedUsage != nil {
 				report.ProxyMessagesInput.CacheWrite += e.ObservedUsage.CacheWrite
 				if e.ObservedUsage.CacheCounterObserved {
 					cacheObservedReqs++
+					cacheObservedByBucket["overall"]++
+					if e.Branch != "" {
+						cacheObservedByBucket[e.Branch]++
+					}
+				}
+				if e.ObservedUsage.UsedSSE {
+					sseReqs++
 				}
 				if e.ContentFaultCode != "" {
 					faults[e.ContentFaultCode]++
@@ -702,6 +713,8 @@ func runPairedForkTasks(ctx context.Context, cfg ExecutorConfig, idx Stage1Corpu
 		report.ProxyMessagesInput.NonCacheReadInput = report.ProxyMessagesInput.Uncached + report.ProxyMessagesInput.CacheWrite
 		if deepseekOpenAI {
 			report.CacheCounterObservedRequests = cacheObservedReqs
+			report.CacheCounterObservedByBucket = cacheObservedByBucket
+			report.DeepSeekSSERequests = sseReqs
 		}
 		report.CacheBreakdown = computeHaikuCacheBreakdown(snap.Ledger)
 		if len(faults) > 0 {

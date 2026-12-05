@@ -120,6 +120,7 @@ func LoadDeepSeekStage1BCanaryCorpus(canaryRoot string) (Stage1CorpusIndex, []St
 type Stage1BCanaryChainChecks struct {
 	T0BaselineReproduced             bool `json:"t0BaselineReproduced"`
 	PreforkPrecedentIsolated         bool `json:"preforkPrecedentIsolated"`
+	AllRequestsUsedSSE               bool `json:"allRequestsUsedSse"`
 	NormalTextReply                  bool `json:"normalTextReply"`
 	ToolCallExecuted                 bool `json:"toolCallExecuted"`
 	CompleteObservableTurn           bool `json:"completeObservableTurn"`
@@ -140,6 +141,7 @@ func (c Stage1BCanaryChainChecks) failedNames() []string {
 	}
 	check(c.T0BaselineReproduced, "t0_baseline_reproduced")
 	check(c.PreforkPrecedentIsolated, "prefork_precedent_isolated")
+	check(c.AllRequestsUsedSSE, "all_requests_used_sse")
 	check(c.NormalTextReply, "normal_text_reply")
 	check(c.ToolCallExecuted, "tool_call_executed")
 	check(c.CompleteObservableTurn, "complete_observable_turn")
@@ -228,6 +230,7 @@ func evaluateDeepSeekStage1BCanaryChecks(r PairedForkRunReport, ledgerPath strin
 	}
 
 	ledgerVerified := false
+	ledgerAllSSE := false
 	if ledgerPath != "" {
 		if st, err := readProxyState(ledgerPath); err == nil && !st.Halted &&
 			st.PreforkForwarded == 0 &&
@@ -244,8 +247,16 @@ func evaluateDeepSeekStage1BCanaryChecks(r PairedForkRunReport, ledgerPath strin
 			}, st.Meter, st.UpstreamID, st.MaxCostPicos)
 			replay.AuthorizationRefSHA256 = st.AuthorizationRefSHA256
 			ledgerVerified = validLedger(st, replay)
+			sseCount := 0
+			for _, e := range st.Ledger {
+				if e.Status == ledgerCompleted && e.ObservedUsage != nil && e.ObservedUsage.UsedSSE {
+					sseCount++
+				}
+			}
+			ledgerAllSSE = r.ProxyTotalRequests > 0 && sseCount == r.ProxyTotalRequests
 		}
 	}
+	c.AllRequestsUsedSSE = ledgerAllSSE && r.ProxyTotalRequests > 0 && r.DeepSeekSSERequests == r.ProxyTotalRequests
 	c.UsageAndLedgerDurable = ledgerVerified &&
 		r.CompletionErr() == nil &&
 		r.ProxyTotalRequests > 0 &&
@@ -495,7 +506,7 @@ func (c deepseekStage1BCanary) run(ctx context.Context, canaryRoot string) (dir 
 	if err != nil || sha256Hex(manifest) != a.CanaryManifestSHA256 {
 		return "", ErrDeepSeekCanaryApprovalInvalid
 	}
-	if !(deepseekStage1{preflightRoot: c.preflightRoot}).preflightPassed(a.PreflightAuthorizationID, a.Endpoint, a.ExpectedResponseModel) {
+	if !(deepseekStage1{preflightRoot: c.preflightRoot}).stage1bPreflightPassed(a.PreflightAuthorizationID, a.Endpoint, a.ExpectedResponseModel, a.ExecutableSHA256) {
 		return "", ErrDeepSeekCanaryPreflightNotMet
 	}
 	if _, err := CurrentSandboxInfo(); err != nil {
