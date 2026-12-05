@@ -2493,4 +2493,142 @@ func TestACIPhase2_05_DualAuditCounterexamplesClosed(t *testing.T) {
 			t.Fatalf("complete 2-tool step should apply end-of-step taskStateVersion=%d: %+v", vEnd, stepsFull[0])
 		}
 	})
+
+	t.Run("SolR6_P2_OriginToolNotStartedAbsentFromAgentStepsPreservesTaskState", func(t *testing.T) {
+		now := time.Now().UTC()
+		st, err := session.Open(t.TempDir())
+		if err != nil {
+			t.Fatalf("session.Open: %v", err)
+		}
+		defer st.Close()
+		sid := "sess_not_started_step_binding"
+		st.Create(ctx, session.Session{ID: sid, Goal: "Two-call turn with rejected args", Status: "running", CreatedAt: now.Add(-5 * time.Minute), UpdatedAt: now.Add(-5 * time.Minute)})
+		zero := int64(0)
+		// Step 1: 2 calls — tc_1 executes & completes work unit wu-1; tc_2 has invalid non-object args
+		// so Core commits OriginToolNotStarted for tc_2 and omits tc_2 from agent_steps.toolCalls.
+		st.AdmitRequest(ctx, session.RequestAdmission{
+			RequestID: "req_s1", SessionID: sid, Step: 1, Attempt: 1,
+			Purpose: session.PurposeMain, FirstSeq: &zero, LastSeq: &zero, ProjectionVersion: 1, LineageComplete: true,
+		})
+		seqA1, err := st.AppendAnswered(ctx, sid, "req_s1", protocol.Message{
+			Role: "assistant",
+			ToolCalls: []protocol.ToolCall{
+				{ID: "tc_1", Name: "edit_file", Arguments: json.RawMessage(`{"path":"parser.py"}`)},
+				{ID: "tc_2", Name: "read_file", Arguments: json.RawMessage(`["not_an_object"]`)},
+			},
+		})
+		if err != nil {
+			t.Fatalf("AppendAnswered s1: %v", err)
+		}
+		seqTool1, err := st.AppendMessage(ctx, sid, "tool", protocol.Message{Role: "tool", ToolCallID: "tc_1", Content: "edited parser.py"})
+		if err != nil {
+			t.Fatalf("append tc_1: %v", err)
+		}
+		st.Journal(ctx, "tool.end", map[string]any{"sessionId": sid, "data": map[string]any{"toolCallId": "tc_1", "ok": true, "denied": false}})
+		seqTool2, err := st.AppendMessage(ctx, sid, "tool", protocol.Message{
+			Role:       "tool",
+			ToolCallID: "tc_2",
+			Origin:     protocol.OriginToolNotStarted,
+			Content:    "invalid tool arguments: expected JSON object",
+		})
+		if err != nil {
+			t.Fatalf("append tc_2: %v", err)
+		}
+		tsDone := taskstate.State{
+			Brief: "wu-1 done",
+			WorkUnits: &taskstate.WorkUnitState{
+				Order: []string{"wu-1"},
+				Items: map[string]taskstate.WorkUnit{
+					"wu-1": {ID: "wu-1", Goal: "Fix parser", Status: taskstate.WorkCompleted},
+				},
+			},
+		}
+		rawDone, _ := tsDone.Encode()
+		vDone, _ := st.PutTaskState(ctx, sid, session.TaskStateWrite{Base: 0, Reason: "step", JSON: rawDone})
+		st.AppendStep(ctx, sid, 1, map[string]any{
+			"step":             1,
+			"taskStateVersion": vDone,
+			"projection":       map[string]any{"requestId": "req_s1"},
+			"toolCalls":        []map[string]any{{"id": "tc_1", "name": "edit_file"}}, // tc_2 omitted by Core loop.go
+		})
+		// Step 2: later turn makes no new task-state change (still vDone); must NOT falsely credit wu-1 as new progress!
+		st.AdmitRequest(ctx, session.RequestAdmission{
+			RequestID: "req_s2", SessionID: sid, Step: 2, Attempt: 1,
+			Purpose: session.PurposeMain, FirstSeq: &seqA1, LastSeq: &seqTool2, ProjectionVersion: 1, LineageComplete: true,
+		})
+		_, err = st.AppendAnswered(ctx, sid, "req_s2", protocol.Message{
+			Role:      "assistant",
+			ToolCalls: []protocol.ToolCall{{ID: "tc_3", Name: "bash", Arguments: json.RawMessage(`{"command":"pytest"}`)}},
+		})
+		if err != nil {
+			t.Fatalf("AppendAnswered s2: %v", err)
+		}
+		if _, err := st.AppendMessage(ctx, sid, "tool", protocol.Message{Role: "tool", ToolCallID: "tc_3", Content: "KeyError: 'account_id'"}); err != nil {
+			t.Fatalf("append tc_3: %v", err)
+		}
+		st.Journal(ctx, "tool.end", map[string]any{"sessionId": sid, "data": map[string]any{"toolCallId": "tc_3", "ok": false, "denied": false}})
+		st.AppendStep(ctx, sid, 2, map[string]any{
+			"step":             2,
+			"taskStateVersion": vDone,
+			"projection":       map[string]any{"requestId": "req_s2"},
+			"toolCalls":        []map[string]any{{"id": "tc_3", "name": "bash"}},
+		})
+
+		recs, err := LoadPublicSessionRecordsFromSQLite(st.Path(), false)
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		// 1. Full replay accepts step 1's binding (progress credited on step 1, NOT delayed to step 2).
+		stepsFull, err := ConvertPublicSessionToACISteps(recs[0], PublicEvidenceOptions{})
+		if err != nil {
+			t.Fatalf("Convert full: %v", err)
+		}
+		if len(stepsFull) != 2 ||
+			!stepsFull[0].ProgressObserved || stepsFull[0].ProgressState != ObsTrue || stepsFull[0].EvidenceAudit.TaskStateVersion != vDone ||
+			stepsFull[1].ProgressObserved || stepsFull[1].ProgressState != ObsFalse || stepsFull[1].EvidenceAudit.TaskStateVersion != vDone {
+			t.Fatalf("OriginToolNotStarted omission should preserve step 1 progress and prevent step 2 false credit: step0=%+v step1=%+v", stepsFull[0], stepsFull[1])
+		}
+		// 2. Cutoff before tc_2's OriginToolNotStarted result (MaxSeq == seqTool1) MUST reject step 1's end-of-step taskStateVersion!
+		stepsBeforeNotStarted, err := ConvertPublicSessionToACISteps(recs[0], PublicEvidenceOptions{MaxSeq: seqTool1})
+		if err != nil {
+			t.Fatalf("Convert mid-batch: %v", err)
+		}
+		if len(stepsBeforeNotStarted) != 1 || stepsBeforeNotStarted[0].ProgressObserved ||
+			stepsBeforeNotStarted[0].ProgressState != ObsUnknown || stepsBeforeNotStarted[0].EvidenceAudit.TaskStateVersion != 0 {
+			t.Fatalf("MaxSeq=%d before OriginToolNotStarted result MUST NOT import vDone=%d: %+v", seqTool1, vDone, stepsBeforeNotStarted[0])
+		}
+		// 3. Negative control: if tc_2 is NOT OriginToolNotStarted yet omitted from agent_steps.toolCalls, fail closed even on full replay!
+		stBad, _ := session.Open(t.TempDir())
+		defer stBad.Close()
+		sidBad := "sess_non_not_started_omission"
+		stBad.Create(ctx, session.Session{ID: sidBad, Goal: "Missing normal call", Status: "running", CreatedAt: now.Add(-5 * time.Minute), UpdatedAt: now.Add(-5 * time.Minute)})
+		stBad.AdmitRequest(ctx, session.RequestAdmission{
+			RequestID: "req_bad", SessionID: sidBad, Step: 1, Attempt: 1,
+			Purpose: session.PurposeMain, FirstSeq: &zero, LastSeq: &zero, ProjectionVersion: 1, LineageComplete: true,
+		})
+		stBad.AppendAnswered(ctx, sidBad, "req_bad", protocol.Message{
+			Role: "assistant",
+			ToolCalls: []protocol.ToolCall{
+				{ID: "tc_1", Name: "edit_file", Arguments: json.RawMessage(`{"path":"parser.py"}`)},
+				{ID: "tc_2", Name: "read_file", Arguments: json.RawMessage(`{"path":"a.py"}`)},
+			},
+		})
+		stBad.AppendMessage(ctx, sidBad, "tool", protocol.Message{Role: "tool", ToolCallID: "tc_1", Content: "edited parser.py"})
+		stBad.AppendMessage(ctx, sidBad, "tool", protocol.Message{Role: "tool", ToolCallID: "tc_2", Content: "normal result without OriginToolNotStarted"})
+		vBad, _ := stBad.PutTaskState(ctx, sidBad, session.TaskStateWrite{Base: 0, Reason: "step", JSON: rawDone})
+		stBad.AppendStep(ctx, sidBad, 1, map[string]any{
+			"step":             1,
+			"taskStateVersion": vBad,
+			"projection":       map[string]any{"requestId": "req_bad"},
+			"toolCalls":        []map[string]any{{"id": "tc_1", "name": "edit_file"}},
+		})
+		recsBad, _ := LoadPublicSessionRecordsFromSQLite(stBad.Path(), false)
+		stepsBad, err := ConvertPublicSessionToACISteps(recsBad[0], PublicEvidenceOptions{})
+		if err != nil {
+			t.Fatalf("Convert bad: %v", err)
+		}
+		if len(stepsBad) != 1 || stepsBad[0].ProgressObserved || stepsBad[0].EvidenceAudit.TaskStateVersion != 0 {
+			t.Fatalf("omitting a non-OriginToolNotStarted call from agent_steps.toolCalls MUST fail closed: %+v", stepsBad[0])
+		}
+	})
 }

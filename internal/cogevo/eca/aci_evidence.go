@@ -532,26 +532,44 @@ ORDER BY r.answered_seq ASC, a.step ASC`, sessionID)
 	return out, true, nil
 }
 
-// batchReachedEndOfStep verifies that a causal assistant batch has committed ALL of its expected
-// tool results within the current replay cutoff (no mid-batch MaxSeq truncation and no unmatched
-// tool calls), proving that an end-of-step agent_steps.taskStateVersion belongs to this prefix.
+// batchReachedEndOfStep verifies that a causal assistant batch has committed a matched tool
+// result within the current replay cutoff for EVERY assistant tool call (no mid-batch MaxSeq
+// truncation, no duplicate tool-result rows, and no unmatched tool calls), proving that an
+// end-of-step agent_steps.taskStateVersion belongs to this prefix.
+//
+// Core's loop.go skips appending a call to agent_steps.toolCalls ONLY when it refuses the call
+// before execution (invalid JSON arguments or an output-truncated call) and commits its tool
+// result with Origin == protocol.OriginToolNotStarted. Accordingly, a call present in
+// AssistantMsg.ToolCalls may be absent from binding.ExpectedToolCallIDs ONLY when its matched
+// committed result within the cutoff explicitly carries protocol.OriginToolNotStarted. Every
+// call listed in binding.ExpectedToolCallIDs must also belong to AssistantMsg.ToolCalls and
+// have a matched committed result within the cutoff.
 func batchReachedEndOfStep(b causalBatch, binding PublicStepTaskStateBinding) bool {
-	if b.UnmatchedCalls != 0 {
+	if b.UnmatchedCalls != 0 || len(b.DuplicateToolResultIDs) > 0 {
 		return false
 	}
-	if len(b.MatchedResults) != len(b.AssistantMsg.ToolCalls) {
-		return false
+	expectedSet := make(map[string]bool, len(binding.ExpectedToolCallIDs))
+	for _, id := range binding.ExpectedToolCallIDs {
+		if id == "" || expectedSet[id] || !b.MatchedResults[id] {
+			return false
+		}
+		expectedSet[id] = true
 	}
-	if len(binding.ExpectedToolCallIDs) != len(b.AssistantMsg.ToolCalls) {
-		return false
-	}
+	assistantSet := make(map[string]bool, len(b.AssistantMsg.ToolCalls))
 	for _, tc := range b.AssistantMsg.ToolCalls {
-		if !b.MatchedResults[tc.ID] {
+		if tc.ID == "" || assistantSet[tc.ID] || !b.MatchedResults[tc.ID] {
+			return false
+		}
+		assistantSet[tc.ID] = true
+		if !expectedSet[tc.ID] && b.MatchedResultOrigins[tc.ID] != protocol.OriginToolNotStarted {
 			return false
 		}
 	}
-	for _, id := range binding.ExpectedToolCallIDs {
-		if !b.MatchedResults[id] {
+	if len(b.MatchedResults) != len(assistantSet) {
+		return false
+	}
+	for id := range expectedSet {
+		if !assistantSet[id] {
 			return false
 		}
 	}
@@ -559,15 +577,17 @@ func batchReachedEndOfStep(b causalBatch, binding PublicStepTaskStateBinding) bo
 }
 
 type causalBatch struct {
-	BatchIndex      int
-	AssistantSeq    int64
-	MaxCommittedSeq int64
-	AssistantMsg    protocol.Message
-	Calls           []monitor.Call
-	JournalOutcomes map[string]corpus.CallOutcome
-	MatchedResults  map[string]bool
-	UnmatchedCalls  int
-	BatchTime       time.Time
+	BatchIndex             int
+	AssistantSeq           int64
+	MaxCommittedSeq        int64
+	AssistantMsg           protocol.Message
+	Calls                  []monitor.Call
+	JournalOutcomes        map[string]corpus.CallOutcome
+	MatchedResults         map[string]bool
+	MatchedResultOrigins   map[string]string
+	DuplicateToolResultIDs map[string]bool
+	UnmatchedCalls         int
+	BatchTime              time.Time
 }
 
 // ConvertPublicSessionToACISteps converts one PublicSessionRecord into a strictly causal,
@@ -1211,6 +1231,8 @@ func buildCausalBatches(sess *corpus.Session, msgs []protocol.Message, seqs []in
 		aMsg := msgs[i]
 		maxSeq := aSeq
 		matched := make(map[string]bool)
+		matchedOrigins := make(map[string]string)
+		dupResults := make(map[string]bool)
 		j := i + 1
 		for j < len(msgs) && msgs[j].Role == "tool" {
 			var tSeq int64 = int64(j)
@@ -1221,7 +1243,11 @@ func buildCausalBatches(sess *corpus.Session, msgs []protocol.Message, seqs []in
 				maxSeq = tSeq
 			}
 			if msgs[j].ToolCallID != "" {
+				if matched[msgs[j].ToolCallID] {
+					dupResults[msgs[j].ToolCallID] = true
+				}
 				matched[msgs[j].ToolCallID] = true
+				matchedOrigins[msgs[j].ToolCallID] = msgs[j].Origin
 			}
 			j++
 		}
@@ -1271,15 +1297,17 @@ func buildCausalBatches(sess *corpus.Session, msgs []protocol.Message, seqs []in
 			}
 		}
 		batches = append(batches, causalBatch{
-			BatchIndex:      len(batches) + 1,
-			AssistantSeq:    aSeq,
-			MaxCommittedSeq: maxSeq,
-			AssistantMsg:    aMsg,
-			Calls:           bCalls,
-			JournalOutcomes: batchJournal,
-			MatchedResults:  matched,
-			UnmatchedCalls:  unmatched,
-			BatchTime:       latestAt,
+			BatchIndex:             len(batches) + 1,
+			AssistantSeq:           aSeq,
+			MaxCommittedSeq:        maxSeq,
+			AssistantMsg:           aMsg,
+			Calls:                  bCalls,
+			JournalOutcomes:        batchJournal,
+			MatchedResults:         matched,
+			MatchedResultOrigins:   matchedOrigins,
+			DuplicateToolResultIDs: dupResults,
+			UnmatchedCalls:         unmatched,
+			BatchTime:              latestAt,
 		})
 		i = j
 	}
