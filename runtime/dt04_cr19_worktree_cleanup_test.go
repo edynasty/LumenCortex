@@ -98,10 +98,8 @@ func TestCR19ConfirmedKeepBranchRemovesTheConfirmedCheckout(t *testing.T) {
 				t.Fatal("refused KeepBranch modified the checkout or branch")
 			}
 
-			// After local directory disposal, KeepBranch prunes stale registration and keeps the branch.
-			if err := os.RemoveAll(identity.Path); err != nil {
-				t.Fatal(err)
-			}
+			// After local directory and Git registration disposal, KeepBranch keeps the branch.
+			gitIn(t, root, "worktree", "remove", "--force", identity.Path)
 			result, err := entry.run(engine, handle.ID, WorktreeCleanup{KeepBranch: true})
 			if err != nil || result.DirectoryRemoved || result.BranchDeleted || !result.BranchKept || result.Discarded {
 				t.Fatalf("result=%+v err=%v", result, err)
@@ -276,9 +274,15 @@ func TestCR19InterruptedQuarantineIsRecovered(t *testing.T) {
 	}
 }
 
-// CR19-AC09: a branch is deleted only at its inspected tip and never under another checkout (when !Exists).
+// CR19-AC09: a branch is deleted only at its inspected tip and never under another checkout (when !Exists && !Registered).
 func TestCR19BranchDeletionIsBoundToTheInspectedTip(t *testing.T) {
-	in := WorktreeInspection{Role: WorktreeOwner, Path: "/w/s", Branch: "lc/s", Exists: false, Registered: true, BranchExists: true, Head: "abc", StatusDigest: ""}
+	registeredIn := WorktreeInspection{Role: WorktreeOwner, Path: "/w/s", Branch: "lc/s", Exists: false, Registered: true, BranchExists: true, Head: "abc", StatusDigest: ""}
+	for _, opts := range []WorktreeCleanup{{}, discardOf(registeredIn)} {
+		if _, err := planCleanup(registeredIn, opts); !errors.Is(err, ErrWorktreeRegistrationPending) {
+			t.Fatalf("opts=%+v err=%v, want ErrWorktreeRegistrationPending while Registered=true", opts, err)
+		}
+	}
+	in := WorktreeInspection{Role: WorktreeOwner, Path: "/w/s", Branch: "lc/s", Exists: false, Registered: false, BranchExists: true, Head: "abc", StatusDigest: ""}
 	for _, opts := range []WorktreeCleanup{{}, discardOf(in)} {
 		plan, err := planCleanup(in, opts)
 		if err != nil || !plan.deleteBranch || plan.expectBranchHead != "abc" {
@@ -402,10 +406,8 @@ func TestCR19UnifiedExpectationPreconditionsAcrossModesAndEntries(t *testing.T) 
 				if !pathExists(identity.Path) || !branchExists(root, identity.Branch) {
 					t.Fatal("refused Default+Expect touched checkout or branch")
 				}
-				// After local directory disposal, Default+Expect succeeds truthfully.
-				if err := os.RemoveAll(identity.Path); err != nil {
-					t.Fatal(err)
-				}
+				// After local directory and Git registration disposal, Default+Expect succeeds truthfully.
+				gitIn(t, root, "worktree", "remove", "--force", identity.Path)
 				inGone := inspect(t, engine, handle.ID)
 				res, err := entry.run(engine, handle.ID, WorktreeCleanup{Expect: inGone.Expectation()})
 				if err != nil {

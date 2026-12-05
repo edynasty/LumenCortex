@@ -225,12 +225,6 @@ func (s *Service) GitPruneWorktrees(ctx context.Context) error {
 	return err
 }
 
-// GitPruneWorktreesNow drops missing worktree registrations immediately regardless of gc.worktreePruneExpire.
-func (s *Service) GitPruneWorktreesNow(ctx context.Context) error {
-	_, _, err := runBounded(ctx, s.workspace, MaxWorktreeOutputBytes, "git", "worktree", "prune", "--expire", "now")
-	return err
-}
-
 func (s *Service) checkBranchName(ctx context.Context, branch string) error {
 	if strings.TrimSpace(branch) == "" || strings.HasPrefix(branch, "-") {
 		return errors.New("invalid branch name")

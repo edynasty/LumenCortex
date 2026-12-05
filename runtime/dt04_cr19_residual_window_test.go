@@ -304,9 +304,7 @@ func TestCR19DeterministicDriftAtJobDrainAndServiceStop(t *testing.T) {
 	t.Run("branch_drift_during_job_drain_after_local_dir_removal", func(t *testing.T) {
 		engine, root := worktreeEngine(t)
 		handle, identity := attachedSession(t, engine, "default drain drift")
-		if err := os.RemoveAll(identity.Path); err != nil {
-			t.Fatal(err)
-		}
+		gitIn(t, root, "worktree", "remove", "--force", identity.Path)
 		ctx := context.Background()
 		lock, err := engine.acquireRun(ctx, handle.ID)
 		if err != nil {

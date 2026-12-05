@@ -74,9 +74,7 @@ func seedHistoricalControlVaultItem(t *testing.T, engine *Engine, handle *Sessio
 	if _, err := engine.writeControlMetaLocked(meta); err != nil {
 		t.Fatal(err)
 	}
-	if err := engine.repo.GitPruneWorktreesNow(ctx); err != nil {
-		t.Fatal(err)
-	}
+	gitIn(t, engine.workspace, "worktree", "prune", "--expire", "now")
 	return id
 }
 

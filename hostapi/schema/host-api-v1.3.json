@@ -3501,7 +3501,8 @@
             "session_has_dependents",
             "quarantine_vault_full",
             "quarantine_vault_unaccountable",
-            "worktree_auto_move_unsupported"
+            "worktree_auto_move_unsupported",
+            "worktree_registration_pending"
           ]
         },
         "role": {

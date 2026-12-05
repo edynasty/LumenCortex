@@ -215,9 +215,7 @@ func TestKilledHolderReleasesTheWorktreeLease(t *testing.T) {
 	if _, err := reopened.RemoveSessionWorktree(context.Background(), handle.ID, WorktreeCleanup{}); !errors.Is(err, ErrWorktreeAutoMoveUnsupported) {
 		t.Fatalf("remove over existing checkout after holder died: %v, want ErrWorktreeAutoMoveUnsupported", err)
 	}
-	if err := os.RemoveAll(identity.Path); err != nil {
-		t.Fatal(err)
-	}
+	gitIn(t, workspace, "worktree", "remove", "--force", identity.Path)
 	result, err := reopened.RemoveSessionWorktree(context.Background(), handle.ID, WorktreeCleanup{})
 	if err != nil || result.DirectoryRemoved || !result.BranchDeleted {
 		t.Fatalf("remove after holder died and local disposal: result=%+v err=%v", result, err)

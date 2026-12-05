@@ -42,9 +42,7 @@ func TestRetainedJobBlocksPeerWorktreeCleanup(t *testing.T) {
 		if _, err := peer.RemoveSessionWorktree(ctx, handle.ID, WorktreeCleanup{}); !errors.Is(err, ErrWorktreeAutoMoveUnsupported) {
 			t.Fatalf("removal after job ended over existing dir: %v, want ErrWorktreeAutoMoveUnsupported", err)
 		}
-		if err := os.RemoveAll(identity.Path); err != nil {
-			t.Fatal(err)
-		}
+		gitIn(t, engine.workspace, "worktree", "remove", "--force", identity.Path)
 		if res, err := peer.RemoveSessionWorktree(ctx, handle.ID, WorktreeCleanup{}); err != nil || res.DirectoryRemoved || !res.BranchDeleted {
 			t.Fatalf("removal after job ended and local disposal: %+v %v", res, err)
 		}
@@ -90,10 +88,8 @@ func TestCleanupRevalidatesDiscardAfterJobDrain(t *testing.T) {
 		t.Fatalf("draft after refused discard: %q %v", got, readErr)
 	}
 
-	// After local directory disposal, branch head drift during drain is still caught by replan.
-	if err := os.RemoveAll(identity.Path); err != nil {
-		t.Fatal(err)
-	}
+	// After local directory and Git registration disposal, branch head drift during drain is still caught by replan.
+	gitIn(t, root, "worktree", "remove", "--force", identity.Path)
 	inGone, err := engine.InspectSessionWorktree(ctx, handle.ID)
 	if err != nil {
 		t.Fatal(err)

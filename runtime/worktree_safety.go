@@ -42,8 +42,15 @@ var (
 	// ErrWorktreeAutoMoveUnsupported: automated worktree directory move, removal, or interrupted-cleanup
 	// recovery is refused before any filesystem move because POSIX rename cannot prove atomic
 	// source-identity authorization under same-UID concurrent processes (DT04-CR-19 Sol Option A).
-	// Remove or move the checkout directory locally and retry to prune registration/branch and unbind.
-	ErrWorktreeAutoMoveUnsupported = errors.New("automated worktree directory move/removal is not supported because POSIX rename cannot prove atomic source-identity authorization; remove or move the checkout directory locally and retry")
+	// Remove or move the checkout directory locally and resolve its Git worktree registration before retrying.
+	ErrWorktreeAutoMoveUnsupported = errors.New("automated worktree directory move/removal is not supported because POSIX rename cannot prove atomic source-identity authorization; remove or move the checkout directory locally and resolve its Git worktree registration before retrying")
+	// ErrWorktreeRegistrationPending: the target checkout directory is absent, but its Git worktree
+	// registration still exists. Per-session Delete/Remove never runs repository-wide `git worktree prune`
+	// because Git prune removes all eligible missing registrations across the entire repository (including
+	// unrelated detached HEAD references and other sessions' registrations). Inspect `git worktree list`
+	// locally, confirm whether repository-wide pruning is safe for every missing worktree in the repository,
+	// resolve the registration explicitly, and retry (DT04-CR-19 SOL-CR19-SCOPE-01 / OPUS-SCOPE-01).
+	ErrWorktreeRegistrationPending = errors.New("session worktree checkout is absent but its Git worktree registration still exists; per-session cleanup does not run repository-wide git worktree prune because prune affects all eligible missing registrations in the repository (including unrelated detached HEAD references); inspect git worktree list locally and resolve the registration before retrying")
 )
 
 // Worktree roles of a bound session.
@@ -512,8 +519,8 @@ func describeBranch(w repository.GitWorktree) string {
 // cleanupPlan is the disk work a cleanup will do; it is decided before anything is
 // written.
 type cleanupPlan struct {
-	remove, force, prune, deleteBranch bool
-	recovered                          bool
+	remove, force, deleteBranch bool
+	recovered                   bool
 	// expectBranchHead, when set, deletes the branch only while it still points at this commit.
 	expectBranchHead string
 	result           WorktreeCleanupResult
@@ -521,7 +528,7 @@ type cleanupPlan struct {
 	inspected WorktreeInspection
 }
 
-func (p cleanupPlan) touchesDisk() bool { return p.remove || p.prune || p.deleteBranch }
+func (p cleanupPlan) touchesDisk() bool { return p.remove || p.deleteBranch }
 
 func validateCleanupOptions(opts WorktreeCleanup) error {
 	if opts.KeepBranch && opts.Discard != nil {
@@ -681,6 +688,7 @@ func inspectionDrifted(before, after WorktreeInspection) bool {
 		before.Path != after.Path ||
 		before.Branch != after.Branch ||
 		before.Exists != after.Exists ||
+		before.Registered != after.Registered ||
 		before.BranchExists != after.BranchExists ||
 		before.CheckoutIdentity != after.CheckoutIdentity ||
 		before.Head != after.Head ||
@@ -732,7 +740,7 @@ func planCleanup(in WorktreeInspection, opts WorktreeCleanup) (cleanupPlan, erro
 	}
 
 	plan.result.Action = "removed"
-	plan.remove, plan.prune = in.Exists, !in.Exists
+	plan.remove = in.Exists
 	// A confirmation binds a checkout only through a complete inspection of it.
 	bindable := !in.Exists || (in.Unverifiable == "" && !in.IgnoredTruncated)
 	hasIgnored := len(in.IgnoredFiles) > 0 || in.IgnoredTruncated
@@ -784,18 +792,28 @@ func planCleanup(in WorktreeInspection, opts WorktreeCleanup) (cleanupPlan, erro
 		// DT04-CR-19 Sol Option A: refuse BEFORE any automated checkout directory move/removal because
 		// POSIX rename cannot provide atomic source-identity compare-and-rename under same-UID
 		// concurrency. Precondition checks above still run first so callers receive exact safety
-		// diagnostics; removing or moving the directory locally allows retry with !in.Exists.
+		// diagnostics; removing or moving the directory locally and resolving its Git registration
+		// allows retry with !in.Exists && !in.Registered.
 		return refuse(ErrWorktreeAutoMoveUnsupported)
+	}
+	if in.Registered {
+		// DT04-CR-19 SOL-CR19-SCOPE-01 / OPUS-SCOPE-01: refuse pre-effect while the target's Git
+		// worktree registration still exists. Per-session cleanup never executes repository-wide
+		// `git worktree prune --expire now` or unguarded `git worktree remove <missing-path>`.
+		return refuse(ErrWorktreeRegistrationPending)
 	}
 	return plan, nil
 }
 
-// executeCleanup does a plan's safe non-move disk work (stale worktree registration prune and expected-tip
-// branch deletion once the checkout directory is already absent). Automated directory moves are refused
-// pre-effect (DT04-CR-19 Sol Option A).
+// executeCleanup does a plan's safe target-scoped non-move disk work (expected-tip branch deletion once
+// both the checkout directory and its Git worktree registration are absent). Automated directory moves
+// and repository-wide worktree pruning are refused pre-effect (DT04-CR-19).
 func (e *Engine) executeCleanup(ctx context.Context, plan *cleanupPlan) error {
 	if plan.remove {
 		return wrapPreflightError(&WorktreeRefusal{Err: ErrWorktreeAutoMoveUnsupported, Inspection: plan.inspected})
+	}
+	if plan.inspected.Registered {
+		return wrapPreflightError(&WorktreeRefusal{Err: ErrWorktreeRegistrationPending, Inspection: plan.inspected})
 	}
 	if !plan.touchesDisk() {
 		return nil
@@ -813,17 +831,6 @@ func (e *Engine) executeCleanup(ctx context.Context, plan *cleanupPlan) error {
 	}
 	if err := ctx.Err(); err != nil {
 		return &CleanupEffectError{Stage: DeleteStageExecuteCleanup, SideEffectStarted: true, Err: err}
-	}
-	if plan.prune {
-		if err := e.repo.GitPruneWorktreesNow(ctx); err != nil {
-			return &CleanupEffectError{
-				Stage:             DeleteStageExecuteCleanup,
-				SideEffectStarted: true,
-				DirectoryRemoved:  plan.result.DirectoryRemoved,
-				Quarantined:       plan.result.Quarantined,
-				Err:               err,
-			}
-		}
 	}
 	if plan.deleteBranch {
 		if err := e.checkBranchNotCheckedOut(ctx, plan.result.Branch); err != nil {
@@ -1011,7 +1018,7 @@ func (e *Engine) cleanupOwnedWorktree(ctx context.Context, sessionID string, opt
 	}
 
 	worktree := func(ctx context.Context) error {
-		if lease != nil && plan.touchesDisk() {
+		if lease != nil && (plan.touchesDisk() || plan.result.Action == "removed") {
 			if err := e.checkWorkspaceJobs(ctx, identity.Path); err != nil {
 				return &CleanupEffectError{Stage: DeleteStageReplan, SideEffectStarted: recovered, Err: err}
 			}
@@ -1281,7 +1288,7 @@ func (e *Engine) deleteSession(ctx context.Context, sessionID string, opts Workt
 	}
 	// Finalizing a settled purge is Core bookkeeping, not a new Host-authorized deletion.
 	e.removeRunLocks(ids)
-	if plan.result.DirectoryRemoved || (plan.prune && plan.result.Action == "removed") {
+	if plan.result.DirectoryRemoved || (!plan.inspected.Exists && plan.result.Action == "removed") {
 		_ = runlock.Remove(e.runDir(), worktreeLeaseID(plan.result.Path))
 	}
 	result := DeleteSessionResult{SessionID: sessionID, Worktree: plan.result, DeletedChildren: children}

@@ -87,8 +87,8 @@ func boundKind(t *testing.T, engine *Engine, id string) string {
 }
 
 // discardWorktree verifies that automated checkout removal refuses pre-effect while the directory
-// exists on disk (DT04-CR-19 Sol Option A), then simulates trusted local directory disposal and
-// finishes the discard (stale worktree prune + expected-tip branch deletion + unbind).
+// exists on disk (DT04-CR-19 Sol Option A), then simulates trusted local directory and target-specific
+// Git worktree registration disposal and finishes the discard (expected-tip branch deletion + unbind).
 func discardWorktree(t *testing.T, engine *Engine, id string) WorktreeCleanupResult {
 	t.Helper()
 	in, err := engine.InspectSessionWorktree(context.Background(), id)
@@ -99,9 +99,7 @@ func discardWorktree(t *testing.T, engine *Engine, id string) WorktreeCleanupRes
 		if _, err := engine.RemoveSessionWorktree(context.Background(), id, WorktreeCleanup{Discard: &WorktreeDiscard{ExpectHead: in.Head, ExpectStatusDigest: in.StatusDigest}}); !errors.Is(err, ErrWorktreeAutoMoveUnsupported) {
 			t.Fatalf("discard over existing dir: %v, want ErrWorktreeAutoMoveUnsupported", err)
 		}
-		if err := os.RemoveAll(in.Path); err != nil {
-			t.Fatal(err)
-		}
+		gitIn(t, engine.workspace, "worktree", "remove", "--force", in.Path)
 		in, err = engine.InspectSessionWorktree(context.Background(), id)
 		if err != nil {
 			t.Fatal(err)
@@ -119,7 +117,9 @@ func discardWorktreeQuietly(engine *Engine, id string) {
 	in, err := engine.InspectSessionWorktree(context.Background(), id)
 	if err == nil {
 		if in.Exists {
-			_ = os.RemoveAll(in.Path)
+			cmd := exec.Command("git", "worktree", "remove", "--force", in.Path)
+			cmd.Dir = engine.workspace
+			_ = cmd.Run()
 			in, err = engine.InspectSessionWorktree(context.Background(), id)
 		}
 		if err == nil {
@@ -159,9 +159,7 @@ func TestDeleteSessionCleansItsWorktree(t *testing.T) {
 	if !pathExists(identity.Path) || !branchExists(root, identity.Branch) {
 		t.Fatal("refused delete touched worktree or branch")
 	}
-	if err := os.RemoveAll(identity.Path); err != nil {
-		t.Fatal(err)
-	}
+	gitIn(t, root, "worktree", "remove", "--force", identity.Path)
 	result, err := engine.DeleteSession(context.Background(), handle.ID, WorktreeCleanup{})
 	if err != nil {
 		t.Fatal(err)
@@ -319,9 +317,7 @@ func TestBorrowerLeaseOutlivesTheOwnersRun(t *testing.T) {
 	if _, err := engine.DeleteSession(context.Background(), owner.ID, WorktreeCleanup{}); !errors.Is(err, ErrWorktreeAutoMoveUnsupported) {
 		t.Fatalf("delete over existing checkout after borrower ended: %v, want ErrWorktreeAutoMoveUnsupported", err)
 	}
-	if err := os.RemoveAll(identity.Path); err != nil {
-		t.Fatal(err)
-	}
+	gitIn(t, engine.workspace, "worktree", "remove", "--force", identity.Path)
 	result, err := engine.DeleteSession(context.Background(), owner.ID, WorktreeCleanup{})
 	if err != nil {
 		t.Fatal(err)
@@ -374,9 +370,7 @@ func TestWorktreeCleanupMatrix(t *testing.T) {
 		if !pathExists(filepath.Join(identity.Path, "later.txt")) || !branchExists(root, identity.Branch) {
 			t.Fatal("refused discard modified worktree or branch")
 		}
-		if err := os.RemoveAll(identity.Path); err != nil {
-			t.Fatal(err)
-		}
+		gitIn(t, root, "worktree", "remove", "--force", identity.Path)
 		inGone, err := engine.InspectSessionWorktree(ctx, handle.ID)
 		if err != nil {
 			t.Fatal(err)
@@ -410,9 +404,7 @@ func TestWorktreeCleanupMatrix(t *testing.T) {
 		if !pathExists(identity.Path) || !branchExists(root, identity.Branch) {
 			t.Fatal("refused KeepBranch modified worktree or branch")
 		}
-		if err := os.RemoveAll(identity.Path); err != nil {
-			t.Fatal(err)
-		}
+		gitIn(t, root, "worktree", "remove", "--force", identity.Path)
 		result, err := engine.RemoveSessionWorktree(ctx, handle.ID, WorktreeCleanup{KeepBranch: true})
 		if err != nil || result.DirectoryRemoved || result.BranchDeleted || !result.BranchKept || !slices.Equal(result.Commits, []string{head}) {
 			t.Fatalf("keep branch after local disposal: result=%+v err=%v", result, err)
@@ -447,9 +439,7 @@ func TestWorktreeCleanupMatrix(t *testing.T) {
 		}
 		_, err := engine.RemoveSessionWorktree(ctx, handle.ID, WorktreeCleanup{})
 		refusal(t, err, ErrWorktreeAutoMoveUnsupported)
-		if err := os.RemoveAll(identity.Path); err != nil {
-			t.Fatal(err)
-		}
+		gitIn(t, root, "worktree", "remove", "--force", identity.Path)
 		result, err := engine.RemoveSessionWorktree(ctx, handle.ID, WorktreeCleanup{})
 		if err != nil || result.DirectoryRemoved || !result.BranchDeleted {
 			t.Fatalf("applied work after local disposal: result=%+v err=%v", result, err)
@@ -484,9 +474,15 @@ func TestWorktreeCleanupMatrix(t *testing.T) {
 
 		_, err = engine.DeleteSession(ctx, handle.ID, WorktreeCleanup{})
 		refusal(t, err, ErrWorktreeUnapplied)
+		_, err = engine.DeleteSession(ctx, handle.ID, WorktreeCleanup{KeepBranch: true})
+		refusal(t, err, ErrWorktreeRegistrationPending)
+		if !strings.Contains(gitIn(t, root, "worktree", "list", "--porcelain"), identity.Path) {
+			t.Fatal("refused KeepBranch pruned the missing worktree registration")
+		}
+		gitIn(t, root, "worktree", "prune", "--expire", "now")
 		result, err := engine.DeleteSession(ctx, handle.ID, WorktreeCleanup{KeepBranch: true})
 		if err != nil || !result.Worktree.BranchKept {
-			t.Fatalf("keep branch of a missing worktree: result=%+v err=%v", result, err)
+			t.Fatalf("keep branch of a missing worktree after resolving registration: result=%+v err=%v", result, err)
 		}
 		if !branchExists(root, identity.Branch) {
 			t.Fatal("the branch with unapplied commits was deleted")
@@ -625,11 +621,9 @@ func TestDeleteSessionDescendants(t *testing.T) {
 		t.Fatal("a refused deletion removed a child's worktree")
 	}
 
-	// The user disposes of the child's checkout directory locally, then deletes each dependent on its own;
+	// The user disposes of the child's checkout directory and Git registration locally, then deletes each dependent on its own;
 	// the finished temporary child then goes with its parent.
-	if err := os.RemoveAll(ownWorktree.Path); err != nil {
-		t.Fatal(err)
-	}
+	gitIn(t, engine.workspace, "worktree", "remove", "--force", ownWorktree.Path)
 	for _, id := range []string{ownsWorktree.ID, independent.ID} {
 		if _, err := engine.DeleteSession(ctx, id, WorktreeCleanup{}); err != nil {
 			t.Fatal(err)
@@ -698,9 +692,7 @@ func TestWorktreeLeaseAcrossEngines(t *testing.T) {
 	if _, err := engine.RemoveSessionWorktree(ctx, handle.ID, WorktreeCleanup{}); !errors.Is(err, ErrWorktreeAutoMoveUnsupported) {
 		t.Fatalf("remove over existing checkout after lease release: %v, want ErrWorktreeAutoMoveUnsupported", err)
 	}
-	if err := os.RemoveAll(identity.Path); err != nil {
-		t.Fatal(err)
-	}
+	gitIn(t, root, "worktree", "remove", "--force", identity.Path)
 	if _, err := engine.RemoveSessionWorktree(ctx, handle.ID, WorktreeCleanup{}); err != nil {
 		t.Fatal(err)
 	}
@@ -769,9 +761,7 @@ func TestConcurrentWorktreeUseAndDeletion(t *testing.T) {
 	if _, err := engine.DeleteSession(ctx, handle.ID, WorktreeCleanup{}); !errors.Is(err, ErrWorktreeAutoMoveUnsupported) {
 		t.Fatalf("delete over existing checkout after readers ended: %v, want ErrWorktreeAutoMoveUnsupported", err)
 	}
-	if err := os.RemoveAll(identity.Path); err != nil {
-		t.Fatal(err)
-	}
+	gitIn(t, root, "worktree", "remove", "--force", identity.Path)
 	if _, err := engine.DeleteSession(ctx, handle.ID, WorktreeCleanup{}); err != nil {
 		t.Fatal(err)
 	}
@@ -839,9 +829,7 @@ func TestIgnoredFilesStopTheSafeDefault(t *testing.T) {
 		if !pathExists(filepath.Join(identity.Path, ".env")) || !branchExists(root, identity.Branch) {
 			t.Fatal("refused KeepBranch modified checkout or branch")
 		}
-		if err := os.RemoveAll(identity.Path); err != nil {
-			t.Fatal(err)
-		}
+		gitIn(t, root, "worktree", "remove", "--force", identity.Path)
 		result, err := engine.RemoveSessionWorktree(ctx, handle.ID, WorktreeCleanup{KeepBranch: true})
 		if err != nil || result.DirectoryRemoved || !result.BranchKept || !branchExists(root, identity.Branch) {
 			t.Fatalf("KeepBranch after local disposal: result=%+v err=%v", result, err)

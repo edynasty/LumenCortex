@@ -37,10 +37,17 @@ func TestRefusedHostDeleteLeavesJobWorktreeAndSessionIntact(t *testing.T) {
 	if !pathExists(identity.Path) || !branchExists(root, identity.Branch) {
 		t.Fatal("refused delete removed the worktree or its branch")
 	}
-	// After the user disposes of the checkout directory locally, a revoked Host guard refuses before job cancel or branch deletion.
+	// After only the directory is removed while Git registration remains, pre-effect refusal fires before Host guard.
 	if err := os.RemoveAll(identity.Path); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := engine.DeleteHostSession(ctx, handle.ID, WorktreeCleanup{}, func(context.Context, func() error) error {
+		return refused
+	}); !errors.Is(err, ErrWorktreeRegistrationPending) {
+		t.Fatalf("delete with pending registration: %v, want ErrWorktreeRegistrationPending", err)
+	}
+	// After resolving the Git worktree registration locally, a revoked Host guard refuses before job cancel or branch deletion.
+	gitIn(t, root, "worktree", "prune", "--expire", "now")
 	if _, err := engine.DeleteHostSession(ctx, handle.ID, WorktreeCleanup{}, func(context.Context, func() error) error {
 		return refused
 	}); !errors.Is(err, refused) {
@@ -70,10 +77,8 @@ func TestAdmittedHostDeleteCommitsItsEffectsBeforePurge(t *testing.T) {
 	if err := engine.store.InsertJob(ctx, job, 0, 0); err != nil {
 		t.Fatal(err)
 	}
-	// User disposes of the checkout directory locally before admitted Host delete completes job cancel, prune, branch delete, and purge.
-	if err := os.RemoveAll(identity.Path); err != nil {
-		t.Fatal(err)
-	}
+	// User disposes of the checkout directory and Git registration locally before admitted Host delete completes job cancel, branch delete, and purge.
+	gitIn(t, root, "worktree", "remove", "--force", identity.Path)
 	result, err := engine.DeleteHostSession(ctx, handle.ID, WorktreeCleanup{}, func(_ context.Context, effect func() error) error {
 		if n := countRows(t, engine, `SELECT count(*) FROM source_fences WHERE scope_ref = ?`, handle.ID); n != 0 {
 			t.Fatalf("entered effect with %d existing fences", n)

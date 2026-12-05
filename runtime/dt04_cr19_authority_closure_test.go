@@ -463,11 +463,9 @@ func TestCR19Authority_AuthorizedRecoveryMonotonicallyRetainsSideEffectAcrossAll
 	})
 
 	t.Run("own_job_cancel_then_peer_job_replan_refusal_after_local_dir_removal", func(t *testing.T) {
-		e, _ := worktreeEngine(t)
+		e, root := worktreeEngine(t)
 		handle, identity := attachedSession(t, e, "replan peer busy")
-		if err := os.RemoveAll(identity.Path); err != nil {
-			t.Fatal(err)
-		}
+		gitIn(t, root, "worktree", "remove", "--force", identity.Path)
 		peer := newTestSession(t, e, "peer holder")
 		if err := e.store.InsertJob(ctx, session.Job{
 			ID:        "job_cr19_auth_own",

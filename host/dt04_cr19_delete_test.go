@@ -16,8 +16,8 @@ import (
 // keepBranch alone (what a 1.0-1.2 client can send) is refused with PRECONDITION_FAILED and the files stay.
 // Under Sol Option A, a confirmed discard over an existing checkout directory is also refused pre-effect with
 // NOT_SUPPORTED (leaving the checkout intact) until the user disposes of the checkout directory locally; once
-// the directory is absent, session.delete safely prunes registration, deletes the branch, and deletes the session
-// while truthfully reporting DirectoryRemoved=false.
+// the directory and its Git registration are resolved locally, session.delete safely deletes the branch and
+// session while truthfully reporting DirectoryRemoved=false.
 func TestCR19HostKeepBranchCannotDeleteIgnoredEntries(t *testing.T) {
 	h := newHarness(t, answer("done"), harnessOptions{git: true})
 	ctx := context.Background()
@@ -63,14 +63,20 @@ func TestCR19HostKeepBranchCannotDeleteIgnoredEntries(t *testing.T) {
 		t.Fatalf("the refused discard touched .env: %q %v", raw, err)
 	}
 
-	// Once the user disposes of the checkout directory locally, session.delete succeeds safely without
-	// falsely reporting DirectoryRemoved=true.
+	// Removing only the directory leaves the Git worktree registration pending, which refuses pre-effect
+	// (PRECONDITION_FAILED) rather than running repository-wide git worktree prune.
 	if err := os.RemoveAll(identity.Path); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := h.client.DeleteSession(ctx, hostapi.DeleteSessionRequest{Scope: h.client.Session(s.SessionID)}); hostapi.CodeOf(err) != hostapi.CodePreconditionFailed {
+		t.Fatalf("delete with pending registration: %v, want PRECONDITION_FAILED", err)
+	}
+	// Once the user resolves the target registration locally, session.delete succeeds safely without
+	// falsely reporting DirectoryRemoved=true.
+	gitRun(h.workspace, "worktree", "prune", "--expire", "now")
 	res, err := h.client.DeleteSession(ctx, hostapi.DeleteSessionRequest{Scope: h.client.Session(s.SessionID)})
 	if err != nil || res.WorktreeAction != "removed" || res.DirectoryRemoved || !res.BranchDeleted {
-		t.Fatalf("delete after local directory disposal: %+v %v", res, err)
+		t.Fatalf("delete after local directory and registration disposal: %+v %v", res, err)
 	}
 }
 
@@ -253,12 +259,39 @@ func TestCR19HostV13DeleteConfirmExpectRefusalsAndGrants(t *testing.T) {
 	if raw, err := os.ReadFile(env1); err != nil || string(raw) != "TOKEN=v13\n" {
 		t.Fatalf("refused KeepBranch+Expect touched .env: %q %v", raw, err)
 	}
-	// Once the user disposes of the checkout directory locally, KeepBranch+Expect succeeds safely,
-	// keeps the branch, and truthfully reports DirectoryRemoved=false.
+	// Removing only the directory leaves the Git registration pending: v1.3 KeepBranch+Expect refuses
+	// pre-effect with PRECONDITION_FAILED and sanitized WorktreeRefusalRegistrationPending (no raw path leak).
 	if err := os.RemoveAll(id1.Path); err != nil {
 		t.Fatal(err)
 	}
 	in1Gone, err := h.engine.InspectSessionWorktree(ctx, s1.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = h.client.DeleteSession(ctx, hostapi.DeleteSessionRequest{
+		Scope:      h.client.Session(s1.SessionID),
+		KeepBranch: true,
+		Expect: &hostapi.WorktreeExpectation{
+			RuntimeKind:  in1Gone.RuntimeKind,
+			Role:         in1Gone.Role,
+			Branch:       in1Gone.Branch,
+			Head:         in1Gone.Head,
+			StatusDigest: in1Gone.StatusDigest,
+		},
+	})
+	if hostapi.CodeOf(err) != hostapi.CodePreconditionFailed {
+		t.Fatalf("v1.3 KeepBranch+Expect with pending registration: err=%v, want PRECONDITION_FAILED", err)
+	}
+	if d, ok := hostapi.DecodeWorktreeRefusalDetails(err); !ok || d.Reason != hostapi.WorktreeRefusalRegistrationPending || d.Branch != in1Gone.Branch {
+		t.Fatalf("pending registration refusal details: ok=%v details=%+v err=%v", ok, d, err)
+	}
+	if he, _ := hostapi.AsError(err); strings.Contains(string(he.Details), id1.Path) || strings.Contains(he.Message, id1.Path) {
+		t.Fatalf("Host registration-pending refusal leaked raw filesystem path: msg=%q details=%s", he.Message, he.Details)
+	}
+	// Once the user resolves the target registration locally, KeepBranch+Expect succeeds safely,
+	// keeps the branch, and truthfully reports DirectoryRemoved=false.
+	gitRun(h.workspace, "worktree", "prune", "--expire", "now")
+	in1Gone, err = h.engine.InspectSessionWorktree(ctx, s1.SessionID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,7 +307,7 @@ func TestCR19HostV13DeleteConfirmExpectRefusalsAndGrants(t *testing.T) {
 		},
 	})
 	if err != nil || res1.WorktreeAction != "removed" || res1.DirectoryRemoved || !res1.BranchKept || res1.BranchDeleted || res1.Quarantined {
-		t.Fatalf("confirmed v1.3 KeepBranch+Expect after local dir disposal: res=%+v err=%v", res1, err)
+		t.Fatalf("confirmed v1.3 KeepBranch+Expect after local disposal: res=%+v err=%v", res1, err)
 	}
 
 	// Session 2: Default + Expect on existing clean checkout refuses NOT_SUPPORTED (WorktreeRefusalAutoMoveUnsupported),
@@ -307,9 +340,7 @@ func TestCR19HostV13DeleteConfirmExpectRefusalsAndGrants(t *testing.T) {
 	if d, ok := hostapi.DecodeWorktreeRefusalDetails(err); !ok || d.Reason != hostapi.WorktreeRefusalAutoMoveUnsupported {
 		t.Fatalf("Default+Expect refusal details: ok=%v details=%+v err=%v", ok, d, err)
 	}
-	if err := os.RemoveAll(id2.Path); err != nil {
-		t.Fatal(err)
-	}
+	gitRun(h.workspace, "worktree", "remove", "--force", id2.Path)
 	in2Gone, err := h.engine.InspectSessionWorktree(ctx, s2.SessionID)
 	if err != nil {
 		t.Fatal(err)

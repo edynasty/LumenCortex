@@ -43,6 +43,11 @@ const (
 	// recovery is refused before any filesystem move because POSIX rename cannot prove atomic source-identity
 	// authorization under same-UID concurrency (DT04-CR-19 Sol Option A).
 	WorktreeRefusalAutoMoveUnsupported WorktreeRefusalReason = "worktree_auto_move_unsupported"
+	// WorktreeRefusalRegistrationPending: the target checkout directory is absent, but its Git worktree
+	// registration still exists. Per-session cleanup never executes repository-wide `git worktree prune`;
+	// resolve the registration locally after inspecting `git worktree list` and retry (DT04-CR-19
+	// SOL-CR19-SCOPE-01 / OPUS-SCOPE-01, coordinated with COND-01 within existing Host API 1.3).
+	WorktreeRefusalRegistrationPending WorktreeRefusalReason = "worktree_registration_pending"
 )
 
 // WorktreeRefusalDetails refines a session.delete refusal when the caller expressly opts into

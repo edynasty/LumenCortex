@@ -78,6 +78,14 @@ func TestGoCLIWorktreeCommandsExposeSessionIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := runWorktreeCommand(context.Background(), engine, []string{"remove", handle.ID, "--discard", inspectedGone.Head, inspectedGone.StatusDigest}); !errors.Is(err, lcx.ErrWorktreeRegistrationPending) {
+		t.Fatalf("remove --discard while registration pending: err=%v, want ErrWorktreeRegistrationPending", err)
+	}
+	gitRun(t, root, "worktree", "prune", "--expire", "now")
+	inspectedGone, err = engine.InspectSessionWorktree(context.Background(), handle.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := runWorktreeCommand(context.Background(), engine, []string{"remove", handle.ID, "--discard", inspectedGone.Head, inspectedGone.StatusDigest}); err != nil {
 		t.Fatal(err)
 	}

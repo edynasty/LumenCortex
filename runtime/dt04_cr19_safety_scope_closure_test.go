@@ -275,7 +275,8 @@ func TestCR19ScopeClosure_SafeOperationsAndTruthfulResults(t *testing.T) {
 		t.Fatalf("owner checkout must remain intact after borrower delete: %v", err)
 	}
 
-	// 3. Owner after trusted local directory removal:
+	// 3. Owner after trusted local directory removal and registration resolution:
+	//    (a0) absent dir while Git registration still exists -> pre-effect refusal ErrWorktreeRegistrationPending
 	//    (a) unapplied branch + KeepBranch -> DirectoryRemoved=false, BranchDeleted=false, BranchKept=true
 	//    (b) applied branch + Default -> DirectoryRemoved=false, BranchDeleted=true
 	//    (c) missing branch + Default -> DirectoryRemoved=false, BranchDeleted=false
@@ -285,6 +286,10 @@ func TestCR19ScopeClosure_SafeOperationsAndTruthfulResults(t *testing.T) {
 	if err := os.RemoveAll(ownerWT.Path); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := engine.DeleteSession(ctx, ownerH.ID, WorktreeCleanup{KeepBranch: true}); !errors.Is(err, ErrWorktreeRegistrationPending) {
+		t.Fatalf("DeleteSession(owner missing dir while registered): %v, want ErrWorktreeRegistrationPending", err)
+	}
+	gitIn(t, engine.workspace, "worktree", "prune", "--expire", "now")
 	kbRes, err := engine.DeleteSession(ctx, ownerH.ID, WorktreeCleanup{KeepBranch: true})
 	if err != nil {
 		t.Fatalf("DeleteSession(owner missing dir, KeepBranch): %v", err)
@@ -296,11 +301,9 @@ func TestCR19ScopeClosure_SafeOperationsAndTruthfulResults(t *testing.T) {
 		t.Fatalf("KeepBranch must keep branch: head=%q err=%v", head, err)
 	}
 
-	// Applied branch + missing dir -> BranchDeleted=true, DirectoryRemoved=false.
+	// Applied branch + missing dir + resolved registration -> BranchDeleted=true, DirectoryRemoved=false.
 	appliedH, appliedWT := attachedSession(t, engine, "applied")
-	if err := os.RemoveAll(appliedWT.Path); err != nil {
-		t.Fatal(err)
-	}
+	gitIn(t, engine.workspace, "worktree", "remove", "--force", appliedWT.Path)
 	defRes, err := engine.DeleteSession(ctx, appliedH.ID, WorktreeCleanup{})
 	if err != nil {
 		t.Fatalf("DeleteSession(applied missing dir): %v", err)

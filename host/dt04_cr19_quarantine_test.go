@@ -162,6 +162,15 @@ func TestCR19HostQuarantineNegotiationAndGrants(t *testing.T) {
 		if err := os.RemoveAll(identity.Path); err != nil {
 			t.Fatal(err)
 		}
+		// Absent directory with pending Git registration refuses PRECONDITION_FAILED without 1.3 details on 1.2.
+		if _, e := h.raw(hostapi.MethodDeleteSession, `{"scope":`+sessScope(h, s.SessionID)+`}`); e == nil || e.Code != hostapi.CodePreconditionFailed || len(e.Details) != 0 {
+			t.Fatalf("1.2 delete with pending registration: %+v, want plain PRECONDITION_FAILED", e)
+		}
+		cmd := exec.Command("git", "worktree", "prune", "--expire", "now")
+		cmd.Dir = h.workspace
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git worktree prune: %v\n%s", err, out)
+		}
 		out, e := h.raw(hostapi.MethodDeleteSession, `{"scope":`+sessScope(h, s.SessionID)+`}`)
 		if e != nil || strings.Contains(string(out), "quarantined") || strings.Contains(string(out), "ignoredFiles") || !strings.Contains(string(out), `"worktreeAction":"removed"`) || strings.Contains(string(out), `"directoryRemoved":true`) {
 			t.Fatalf("1.2 delete response %s %v carries 1.3 fields, lied about directoryRemoved, or did not complete", out, e)

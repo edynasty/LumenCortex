@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -179,7 +180,8 @@ func TestCR19ScopeClosure_HostSafeDeleteTruthfulAfterLocalRemoval(t *testing.T) 
 		t.Fatalf("local DeleteSession res=%+v err=%v", localRes, err)
 	}
 
-	// Worktree owner after trusted local directory removal.
+	// Worktree owner after trusted local directory removal:
+	// first refuses PRECONDITION_FAILED while registration still exists, then succeeds once target registration is resolved.
 	owned := h.session("owned-removed-locally")
 	wt, err := h.engine.AttachWorktree(ctx, owned.SessionID, "HEAD")
 	if err != nil {
@@ -188,9 +190,18 @@ func TestCR19ScopeClosure_HostSafeDeleteTruthfulAfterLocalRemoval(t *testing.T) 
 	if err := os.RemoveAll(wt.Path); err != nil {
 		t.Fatal(err)
 	}
+	_, err = h.client.DeleteSession(ctx, hostapi.DeleteSessionRequest{Scope: h.client.Session(owned.SessionID)})
+	if hostapi.CodeOf(err) != hostapi.CodePreconditionFailed {
+		t.Fatalf("owned DeleteSession while registration pending err=%v, want PRECONDITION_FAILED", err)
+	}
+	cmd := exec.Command("git", "worktree", "prune", "--expire", "now")
+	cmd.Dir = h.workspace
+	if out, gerr := cmd.CombinedOutput(); gerr != nil {
+		t.Fatalf("git worktree prune: %v\n%s", gerr, out)
+	}
 	ownedRes, err := h.client.DeleteSession(ctx, hostapi.DeleteSessionRequest{Scope: h.client.Session(owned.SessionID)})
 	if err != nil {
-		t.Fatalf("owned DeleteSession after local removal err=%v", err)
+		t.Fatalf("owned DeleteSession after local removal and registration resolution err=%v", err)
 	}
 	if ownedRes.DirectoryRemoved || !ownedRes.BranchDeleted || ownedRes.Quarantined {
 		t.Fatalf("owned DeleteSession result not truthful: %+v", ownedRes)

@@ -47,6 +47,8 @@ func worktreeRefusalDetails(err error, code hostapi.Code) (hostapi.WorktreeRefus
 			reason = hostapi.WorktreeRefusalBorrowed
 		case errors.Is(err, runtime.ErrWorktreeUnbindable):
 			reason = hostapi.WorktreeRefusalUnbindable
+		case errors.Is(err, runtime.ErrWorktreeRegistrationPending):
+			reason = hostapi.WorktreeRefusalRegistrationPending
 		case errors.Is(err, runtime.ErrSessionHasDependents):
 			reason = hostapi.WorktreeRefusalDependents
 		}

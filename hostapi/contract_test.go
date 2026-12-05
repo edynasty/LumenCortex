@@ -120,6 +120,7 @@ var openEnums = map[reflect.Type][]string{
 		string(hostapi.WorktreeRefusalOwnership), string(hostapi.WorktreeRefusalBorrowed), string(hostapi.WorktreeRefusalChanged),
 		string(hostapi.WorktreeRefusalDiscardStale), string(hostapi.WorktreeRefusalUnbindable), string(hostapi.WorktreeRefusalDependents),
 		string(hostapi.WorktreeRefusalVaultFull), string(hostapi.WorktreeRefusalVaultUnaccountable), string(hostapi.WorktreeRefusalAutoMoveUnsupported),
+		string(hostapi.WorktreeRefusalRegistrationPending),
 	},
 	reflect.TypeOf(hostapi.Code("")): nil, // filled from Codes()
 }

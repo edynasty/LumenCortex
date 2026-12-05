@@ -470,9 +470,7 @@ func TestPersistedWorktreeSpellingThroughAnAliasStaysUsable(t *testing.T) {
 	}}); !errors.Is(err, ErrWorktreeAutoMoveUnsupported) {
 		t.Fatalf("historical worktree over existing dir: %v, want ErrWorktreeAutoMoveUnsupported", err)
 	}
-	if err := os.RemoveAll(identity.Path); err != nil {
-		t.Fatal(err)
-	}
+	gitIn(t, reopened.workspace, "worktree", "remove", "--force", identity.Path)
 	inGone, err := reopened.InspectSessionWorktree(ctx, handle.ID)
 	if err != nil {
 		t.Fatal(err)

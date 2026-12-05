@@ -36,15 +36,13 @@ func TestCR19CleanupErrorStageAndSideEffectClassification(t *testing.T) {
 	})
 
 	t.Run("2_post_job_cancel_replan_refusal_is_outcome_unknown_not_pre_effect", func(t *testing.T) {
-		engine, _ := worktreeEngine(t)
+		engine, root := worktreeEngine(t)
 		now := time.Now().UTC()
 
-		// Sub-case 2a: User removed checkout directory locally, CancelSession cancels >=1 job of this session,
+		// Sub-case 2a: User removed checkout directory and Git registration locally, CancelSession cancels >=1 job of this session,
 		// then replan fails in checkWorkspaceJobs (peer job still uses worktree) -> Stage=replan MUST be SideEffectStarted=true!
 		h2, id2 := attachedSession(t, engine, "replan after cancel")
-		if err := os.RemoveAll(id2.Path); err != nil {
-			t.Fatal(err)
-		}
+		gitIn(t, root, "worktree", "remove", "--force", id2.Path)
 		peer := newTestSession(t, engine, "peer job owner")
 		if err := engine.store.InsertJob(ctx, session.Job{
 			ID:        "job_cr19_own_cancel",
@@ -101,9 +99,7 @@ func TestCR19CleanupErrorStageAndSideEffectClassification(t *testing.T) {
 	t.Run("4_post_prune_branch_failure_sets_SideEffectStarted_and_DirectoryRemoved_false", func(t *testing.T) {
 		engine, root := worktreeEngine(t)
 		handle, identity := attachedSession(t, engine, "branch cas fail")
-		if err := os.RemoveAll(identity.Path); err != nil {
-			t.Fatal(err)
-		}
+		gitIn(t, root, "worktree", "remove", "--force", identity.Path)
 		// After preflight planning, advance refs/heads/<branch> at service-stop boundary so GitDeleteBranchAt CAS fails.
 		engine.testHookAfterStopServices = func(_ string) {
 			emptyTree := gitIn(t, root, "rev-parse", "HEAD^{tree}")
@@ -126,11 +122,9 @@ func TestCR19CleanupErrorStageAndSideEffectClassification(t *testing.T) {
 	})
 
 	t.Run("5_purge_failure_sets_PrivacyFenced_for_cleanup_pending_after_local_dir_removal", func(t *testing.T) {
-		engine, _ := worktreeEngine(t)
+		engine, root := worktreeEngine(t)
 		handle, identity := attachedSession(t, engine, "purge interrupted")
-		if err := os.RemoveAll(identity.Path); err != nil {
-			t.Fatal(err)
-		}
+		gitIn(t, root, "worktree", "remove", "--force", identity.Path)
 		pctx, cancel := context.WithCancel(ctx)
 		testHookPurgeStep = func() {
 			cancel()
@@ -153,11 +147,9 @@ func TestCR19CleanupErrorStageAndSideEffectClassification(t *testing.T) {
 	})
 
 	t.Run("7_host_guard_rejection_before_effect_is_provably_pre_effect", func(t *testing.T) {
-		engine, _ := worktreeEngine(t)
+		engine, root := worktreeEngine(t)
 		handle, identity := attachedSession(t, engine, "guard reject")
-		if err := os.RemoveAll(identity.Path); err != nil {
-			t.Fatal(err)
-		}
+		gitIn(t, root, "worktree", "remove", "--force", identity.Path)
 		denied := errors.New("grant revoked before admission")
 		_, err := engine.DeleteHostSession(ctx, handle.ID, WorktreeCleanup{}, func(context.Context, func() error) error {
 			return denied
