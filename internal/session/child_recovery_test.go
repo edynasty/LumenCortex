@@ -287,13 +287,16 @@ func TestChildRecoveryReservationRequiresOriginalCommand(t *testing.T) {
 	if err := s.ReserveChildSuccessor(ctx, c, "replacement", launch.Workspace, nil); err != nil {
 		t.Fatal(err)
 	}
-	a, err := s.AdmitLaunch(ctx, "replacement", "next", CognitionInherit, nil, c.ParentID)
+	if _, err := s.AdmitLaunch(ctx, "replacement", "next", CognitionInherit, nil, c.ParentID); !errors.Is(err, ErrRunAdmission) {
+		t.Fatalf("unbound replacement acquired a first-launch claim: %v", err)
+	}
+	a, err := s.AdmitSuccessorLaunch(ctx, "replacement", "next", CognitionInherit, c)
 	if err != nil {
 		t.Fatal(err)
 	}
 	start := RunStart{RunID: "next", Admission: &a}
 	if _, _, err := s.BeginRun(ctx, "replacement", start); !errors.Is(err, ErrRunAdmission) {
-		t.Fatalf("unbound replacement started: %v", err)
+		t.Fatalf("replacement started without its recovery command: %v", err)
 	}
 	start.Recovery = &c
 	r, _, err := s.BeginRun(ctx, "replacement", start)

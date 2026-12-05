@@ -41,13 +41,14 @@ func (e *Engine) WorktreeConflicts(ctx context.Context) ([]WorktreeConflict, err
 		if err != nil || identity.Kind != RuntimeWorktree {
 			continue
 		}
-		if _, err := os.Stat(identity.Path); err != nil {
+		workspace := e.worktreeResourcePath(identity.Path)
+		if _, err := os.Stat(workspace); err != nil {
 			if os.IsNotExist(err) {
 				continue
 			}
 			return nil, err
 		}
-		repoService, err := repository.New(identity.Path)
+		repoService, err := repository.New(workspace)
 		if err != nil {
 			return nil, err
 		}

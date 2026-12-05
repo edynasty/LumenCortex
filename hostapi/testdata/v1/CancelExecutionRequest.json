@@ -1,0 +1,9 @@
+{
+  "scope": {
+    "workspaceId": "string-2",
+    "sessionId": "string-2"
+  },
+  "preconditions": {
+    "runId": "string-2"
+  }
+}

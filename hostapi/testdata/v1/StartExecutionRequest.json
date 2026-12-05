@@ -1,0 +1,17 @@
+{
+  "commandNamespace": "string-1",
+  "commandId": "string-1",
+  "scope": {
+    "workspaceId": "string-2",
+    "sessionId": "string-2"
+  },
+  "input": "string-1",
+  "agentId": "string-1",
+  "modelRef": "string-1",
+  "effort": "string-1",
+  "policy": "read-only",
+  "interactive": true,
+  "requiredCapabilities": [
+    "string-2"
+  ]
+}

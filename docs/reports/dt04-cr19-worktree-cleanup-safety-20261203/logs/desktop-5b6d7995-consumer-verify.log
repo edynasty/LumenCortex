@@ -1,0 +1,621 @@
+=== RUN   TestAgentsListsTheCoreCatalog
+--- PASS: TestAgentsListsTheCoreCatalog (0.05s)
+=== RUN   TestSaveAgentCreatesAndUpdates
+--- PASS: TestSaveAgentCreatesAndUpdates (0.07s)
+=== RUN   TestSaveAgentRefusesBuiltinFixedFields
+=== RUN   TestSaveAgentRefusesBuiltinFixedFields/name
+=== RUN   TestSaveAgentRefusesBuiltinFixedFields/description
+=== RUN   TestSaveAgentRefusesBuiltinFixedFields/use
+=== RUN   TestSaveAgentRefusesBuiltinFixedFields/policy
+=== RUN   TestSaveAgentRefusesBuiltinFixedFields/delegation
+--- PASS: TestSaveAgentRefusesBuiltinFixedFields (0.01s)
+    --- PASS: TestSaveAgentRefusesBuiltinFixedFields/name (0.00s)
+    --- PASS: TestSaveAgentRefusesBuiltinFixedFields/description (0.00s)
+    --- PASS: TestSaveAgentRefusesBuiltinFixedFields/use (0.00s)
+    --- PASS: TestSaveAgentRefusesBuiltinFixedFields/policy (0.00s)
+    --- PASS: TestSaveAgentRefusesBuiltinFixedFields/delegation (0.00s)
+=== RUN   TestSaveAgentWritesNothingOnStaleDigestOrInvalidAgent
+--- PASS: TestSaveAgentWritesNothingOnStaleDigestOrInvalidAgent (0.01s)
+=== RUN   TestSaveAgentRefusesUnknownCatalogModel
+--- PASS: TestSaveAgentRefusesUnknownCatalogModel (0.02s)
+=== RUN   TestSaveAgentEnforcesTheCustomLimit
+--- PASS: TestSaveAgentEnforcesTheCustomLimit (0.27s)
+=== RUN   TestDeleteAgentRemovesOnlyCustomAgents
+--- PASS: TestDeleteAgentRemovesOnlyCustomAgents (0.04s)
+=== RUN   TestAgentsMarksWorkspaceDefinitionsReadOnly
+--- PASS: TestAgentsMarksWorkspaceDefinitionsReadOnly (0.21s)
+=== RUN   TestLegacyAgentProfilesImport
+--- PASS: TestLegacyAgentProfilesImport (0.03s)
+=== RUN   TestLegacyAgentProfilesImportSuffixesNamesAndReportsTheOverLimit
+--- PASS: TestLegacyAgentProfilesImportSuffixesNamesAndReportsTheOverLimit (0.03s)
+=== RUN   TestLegacyAgentProfilesCorruptFileIsLeftAlone
+--- PASS: TestLegacyAgentProfilesCorruptFileIsLeftAlone (0.00s)
+=== RUN   TestLegacyAgentProfilesOversizedFileIsReported
+--- PASS: TestLegacyAgentProfilesOversizedFileIsReported (0.00s)
+=== RUN   TestLegacyAgentProfilesImportSuffixesBuiltinAndWorkspaceNames
+--- PASS: TestLegacyAgentProfilesImportSuffixesBuiltinAndWorkspaceNames (0.32s)
+=== RUN   TestLegacyAgentProfilesImportClipsDescriptionToBytes
+--- PASS: TestLegacyAgentProfilesImportClipsDescriptionToBytes (0.05s)
+=== RUN   TestLegacyAgentProfilesImportRunsOnceWhenTheRenameFails
+--- PASS: TestLegacyAgentProfilesImportRunsOnceWhenTheRenameFails (0.05s)
+=== RUN   TestDismissAgentImportRecordsTheNoticeAndKeepsTheRecord
+--- PASS: TestDismissAgentImportRecordsTheNoticeAndKeepsTheRecord (0.03s)
+=== RUN   TestDismissAgentImportReadsOldRecordsAndNeedsARecord
+--- PASS: TestDismissAgentImportReadsOldRecordsAndNeedsARecord (0.01s)
+=== RUN   TestSaveAgentBothUseClearsDelegation
+--- PASS: TestSaveAgentBothUseClearsDelegation (0.05s)
+=== RUN   TestMigrateSubagentModelRepairsBothFiles
+--- PASS: TestMigrateSubagentModelRepairsBothFiles (0.19s)
+=== RUN   TestAgentOptionsForNamesTheAgentAndKeepsTheGrant
+=== RUN   TestAgentOptionsForNamesTheAgentAndKeepsTheGrant/the_user's_grant_is_passed_unchanged
+=== RUN   TestAgentOptionsForNamesTheAgentAndKeepsTheGrant/an_empty_policy_still_defaults_to_read-only
+=== RUN   TestAgentOptionsForNamesTheAgentAndKeepsTheGrant/a_propose_grant_survives
+--- PASS: TestAgentOptionsForNamesTheAgentAndKeepsTheGrant (0.00s)
+    --- PASS: TestAgentOptionsForNamesTheAgentAndKeepsTheGrant/the_user's_grant_is_passed_unchanged (0.00s)
+    --- PASS: TestAgentOptionsForNamesTheAgentAndKeepsTheGrant/an_empty_policy_still_defaults_to_read-only (0.00s)
+    --- PASS: TestAgentOptionsForNamesTheAgentAndKeepsTheGrant/a_propose_grant_survives (0.00s)
+=== RUN   TestStartAgentRefusesUnknownAndDelegationOnlyAgents
+--- PASS: TestStartAgentRefusesUnknownAndDelegationOnlyAgents (0.24s)
+=== RUN   TestStartAgentPinsTheCatalogAgent
+--- PASS: TestStartAgentPinsTheCatalogAgent (0.31s)
+=== RUN   TestAgentPresetsUseCoreDefinitionsAndOMPRoles
+--- PASS: TestAgentPresetsUseCoreDefinitionsAndOMPRoles (0.00s)
+=== RUN   TestAgentPresetsWithoutOMPConfigInheritModels
+--- PASS: TestAgentPresetsWithoutOMPConfigInheritModels (0.00s)
+=== RUN   TestAcceptRecordsAHumanResultAtTheCurrentFingerprint
+--- PASS: TestAcceptRecordsAHumanResultAtTheCurrentFingerprint (1.48s)
+=== RUN   TestCheckResultsPageAndArtifactsReadAsText
+--- PASS: TestCheckResultsPageAndArtifactsReadAsText (1.65s)
+=== RUN   TestAcceptOutsideGitIsRefused
+--- PASS: TestAcceptOutsideGitIsRefused (0.23s)
+=== RUN   TestSchemaIdentityWithCore
+--- PASS: TestSchemaIdentityWithCore (0.00s)
+=== RUN   TestConfigStateReportsCoreCatalogWithoutCredentials
+--- PASS: TestConfigStateReportsCoreCatalogWithoutCredentials (0.16s)
+=== RUN   TestConfigStateWithoutWorkspaceUsesGlobalConfigOnly
+--- PASS: TestConfigStateWithoutWorkspaceUsesGlobalConfigOnly (0.00s)
+=== RUN   TestGlobalProviderCatalogNeedsNoWorkspace
+--- PASS: TestGlobalProviderCatalogNeedsNoWorkspace (0.02s)
+=== RUN   TestSaveConcurrencyWritesTheGlobalFileOnly
+--- PASS: TestSaveConcurrencyWritesTheGlobalFileOnly (0.03s)
+=== RUN   TestSaveProviderCatalogScopePreservesUnmanagedFields
+=== RUN   TestSaveProviderCatalogScopePreservesUnmanagedFields/populated
+=== RUN   TestSaveProviderCatalogScopePreservesUnmanagedFields/explicit_empty
+--- PASS: TestSaveProviderCatalogScopePreservesUnmanagedFields (0.05s)
+    --- PASS: TestSaveProviderCatalogScopePreservesUnmanagedFields/populated (0.03s)
+    --- PASS: TestSaveProviderCatalogScopePreservesUnmanagedFields/explicit_empty (0.02s)
+=== RUN   TestSaveProviderCatalogScopeDeletesOmittedProvidersAndModels
+--- PASS: TestSaveProviderCatalogScopeDeletesOmittedProvidersAndModels (0.01s)
+=== RUN   TestSaveProviderCatalogScopeRenameKeepsUnmanagedFields
+=== RUN   TestSaveProviderCatalogScopeRenameKeepsUnmanagedFields/provider
+=== RUN   TestSaveProviderCatalogScopeRenameKeepsUnmanagedFields/model
+--- PASS: TestSaveProviderCatalogScopeRenameKeepsUnmanagedFields (0.10s)
+    --- PASS: TestSaveProviderCatalogScopeRenameKeepsUnmanagedFields/provider (0.02s)
+    --- PASS: TestSaveProviderCatalogScopeRenameKeepsUnmanagedFields/model (0.08s)
+=== RUN   TestSaveProviderCatalogScopeNewProviderInheritsNothing
+--- PASS: TestSaveProviderCatalogScopeNewProviderInheritsNothing (0.04s)
+=== RUN   TestSaveProviderCatalogScopeConflictLeavesFileUnchanged
+--- PASS: TestSaveProviderCatalogScopeConflictLeavesFileUnchanged (0.01s)
+=== RUN   TestSaveProviderCatalogScopeCreatesMissingFile
+--- PASS: TestSaveProviderCatalogScopeCreatesMissingFile (0.02s)
+=== RUN   TestSaveRejectsLiteralKeyWithoutEchoingIt
+--- PASS: TestSaveRejectsLiteralKeyWithoutEchoingIt (0.00s)
+=== RUN   TestSaveRefusesToOrphanModelReferences
+--- PASS: TestSaveRefusesToOrphanModelReferences (0.00s)
+=== RUN   TestWorkspaceScopeIsSeparateFromGlobal
+--- PASS: TestWorkspaceScopeIsSeparateFromGlobal (0.25s)
+=== RUN   TestTrustWorkspaceWritesCanonicalEntryAndEnablesWorkspaceProvider
+--- PASS: TestTrustWorkspaceWritesCanonicalEntryAndEnablesWorkspaceProvider (0.32s)
+=== RUN   TestTrustWorkspaceCreatesGlobalFileWhenMissing
+--- PASS: TestTrustWorkspaceCreatesGlobalFileWhenMissing (0.23s)
+=== RUN   TestDiscoveryUsesResolvedProviderHeadersAndKey
+--- PASS: TestDiscoveryUsesResolvedProviderHeadersAndKey (0.01s)
+=== RUN   TestOpenWorkspaceRefusesNewerSchemaWithCoreSentinel
+--- PASS: TestOpenWorkspaceRefusesNewerSchemaWithCoreSentinel (0.33s)
+=== RUN   TestBridgeResultsCarryNoCredentialsAcrossARun
+--- PASS: TestBridgeResultsCarryNoCredentialsAcrossARun (0.33s)
+=== RUN   TestConfigErrorsDoNotEchoSecrets
+=== RUN   TestConfigErrorsDoNotEchoSecrets/literal_key
+=== RUN   TestConfigErrorsDoNotEchoSecrets/invalid_header
+=== RUN   TestConfigErrorsDoNotEchoSecrets/truncated
+--- PASS: TestConfigErrorsDoNotEchoSecrets (0.00s)
+    --- PASS: TestConfigErrorsDoNotEchoSecrets/literal_key (0.00s)
+    --- PASS: TestConfigErrorsDoNotEchoSecrets/invalid_header (0.00s)
+    --- PASS: TestConfigErrorsDoNotEchoSecrets/truncated (0.00s)
+=== RUN   TestConcurrentSavesFromOneReadHaveExactlyOneWinner
+--- PASS: TestConcurrentSavesFromOneReadHaveExactlyOneWinner (0.05s)
+=== RUN   TestTrustThroughSymlinkStoresCanonicalPath
+--- PASS: TestTrustThroughSymlinkStoresCanonicalPath (0.44s)
+=== RUN   TestExecutionResourcesResetAndSessionIsolation
+--- PASS: TestExecutionResourcesResetAndSessionIsolation (0.94s)
+=== RUN   TestContextPathsStayInsideWorkspace
+--- PASS: TestContextPathsStayInsideWorkspace (0.00s)
+=== RUN   TestContextPathsRejectSymlinkEscape
+--- PASS: TestContextPathsRejectSymlinkEscape (0.00s)
+=== RUN   TestCreateSessionWithContextPersistsRelativeHints
+--- PASS: TestCreateSessionWithContextPersistsRelativeHints (0.08s)
+=== RUN   TestCR19DesktopV13ConsumerContractVerification
+=== RUN   TestCR19DesktopV13ConsumerContractVerification/handshake_1_3_and_no_false_daemon_capabilities
+=== RUN   TestCR19DesktopV13ConsumerContractVerification/keepBranch_expect_closes_residual_window_and_reports_actual_ignoredFiles
+=== RUN   TestCR19DesktopV13ConsumerContractVerification/default_discard_remove_consistency_and_grants
+--- PASS: TestCR19DesktopV13ConsumerContractVerification (7.77s)
+    --- PASS: TestCR19DesktopV13ConsumerContractVerification/handshake_1_3_and_no_false_daemon_capabilities (0.81s)
+    --- PASS: TestCR19DesktopV13ConsumerContractVerification/keepBranch_expect_closes_residual_window_and_reports_actual_ignoredFiles (2.05s)
+    --- PASS: TestCR19DesktopV13ConsumerContractVerification/default_discard_remove_consistency_and_grants (4.92s)
+=== RUN   TestProviderCredentialLifecycle
+--- PASS: TestProviderCredentialLifecycle (0.29s)
+=== RUN   TestProviderCredentialRejectsInvalidInput
+--- PASS: TestProviderCredentialRejectsInvalidInput (0.21s)
+=== RUN   TestSaveProviderCredentialRollsBackWhenConfigSaveFails
+--- PASS: TestSaveProviderCredentialRollsBackWhenConfigSaveFails (0.25s)
+=== RUN   TestCredentialNameShape
+--- PASS: TestCredentialNameShape (0.00s)
+=== RUN   TestSaveProviderCatalogScopeValidatesPackage
+--- PASS: TestSaveProviderCatalogScopeValidatesPackage (0.27s)
+=== RUN   TestProviderRunAndAPINeverLeakTheSecret
+--- PASS: TestProviderRunAndAPINeverLeakTheSecret (0.86s)
+=== RUN   TestDiscoveryAndConnectionRedactEchoedKeys
+--- PASS: TestDiscoveryAndConnectionRedactEchoedKeys (0.34s)
+=== RUN   TestCredentialResolverContract
+--- PASS: TestCredentialResolverContract (0.00s)
+=== RUN   TestSaveProviderCredentialSingleFieldClassification
+--- PASS: TestSaveProviderCredentialSingleFieldClassification (0.41s)
+=== RUN   TestSaveProviderCredentialRejectsInvalidPlaceholders
+--- PASS: TestSaveProviderCredentialRejectsInvalidPlaceholders (0.22s)
+=== RUN   TestSaveProviderCredentialEnvSwitchRollsBackWhenDeleteFails
+--- PASS: TestSaveProviderCredentialEnvSwitchRollsBackWhenDeleteFails (0.30s)
+=== RUN   TestProgramDebuggerRealLLDB
+    dap_debugger_real_test.go:229: REAL_LLDB: {"adapter":{"id":"lldb","language":"c","available":true,"version":"lldb-dap: LLVM (http://llvm.org/):","preset":true},"stop":{"reason":"breakpoint","threadId":53275977,"stopEpoch":1,"state":"stopped","topFrames":[{"id":524288,"name":"main","line":4,"path":"/private/var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T/TestProgramDebuggerRealLLDB3228392240/003/prog.c"},{"id":524289,"name":"start","line":1673,"path":"/usr/lib/dyld`start"}]},"cleanup":"disconnect"}
+--- PASS: TestProgramDebuggerRealLLDB (2.77s)
+=== RUN   TestProgramDebuggerHostWithoutAdapters
+--- PASS: TestProgramDebuggerHostWithoutAdapters (0.20s)
+=== RUN   TestProgramDebuggerEvaluateWithoutGrant
+    dap_debugger_real_test.go:335: NOT_GRANTED: read="7" refused=true
+--- PASS: TestProgramDebuggerEvaluateWithoutGrant (1.49s)
+=== RUN   TestProgramDebuggerStopInTheWaitPathCanDetach
+    dap_debugger_real_test.go:385: DETACHED: stop={Reason:detached ThreadID:0 StopEpoch:2 State:closed TopFrames:[] Exception:<nil>}, took 128ms
+--- PASS: TestProgramDebuggerStopInTheWaitPathCanDetach (4.48s)
+=== RUN   TestDebugHostConfigurationRejectsAmbiguousInput
+=== RUN   TestDebugHostConfigurationRejectsAmbiguousInput/unknown_authority_field
+=== RUN   TestDebugHostConfigurationRejectsAmbiguousInput/concatenated_documents
+=== RUN   TestDebugHostConfigurationRejectsAmbiguousInput/oversized
+=== RUN   TestDebugHostConfigurationRejectsAmbiguousInput/invalid_JSON
+--- PASS: TestDebugHostConfigurationRejectsAmbiguousInput (0.00s)
+    --- PASS: TestDebugHostConfigurationRejectsAmbiguousInput/unknown_authority_field (0.00s)
+    --- PASS: TestDebugHostConfigurationRejectsAmbiguousInput/concatenated_documents (0.00s)
+    --- PASS: TestDebugHostConfigurationRejectsAmbiguousInput/oversized (0.00s)
+    --- PASS: TestDebugHostConfigurationRejectsAmbiguousInput/invalid_JSON (0.00s)
+=== RUN   TestDebugHostConfigurationPreservesExplicitCatalog
+--- PASS: TestDebugHostConfigurationPreservesExplicitCatalog (0.00s)
+=== RUN   TestStopReasonReportsWhatCoreDid
+--- PASS: TestStopReasonReportsWhatCoreDid (0.00s)
+=== RUN   TestProgramDebugHostFollowsTheSettingAtOpen
+--- PASS: TestProgramDebugHostFollowsTheSettingAtOpen (0.56s)
+=== RUN   TestReopenAppliesTheDebugSettingOnlyWithoutARun
+--- PASS: TestReopenAppliesTheDebugSettingOnlyWithoutARun (1.05s)
+=== RUN   TestEditingLeasesAndLiveEvents
+    editing_test.go:196: EDIT_COMMITTED: {} diff="--- a/a.txt\n+++ b/a.txt\n@@ -0,0 +1 @@\n+alpha\n"
+--- PASS: TestEditingLeasesAndLiveEvents (0.54s)
+=== RUN   TestEditSnapshotClaimsOnlyWhatCoreAnswered
+--- PASS: TestEditSnapshotClaimsOnlyWhatCoreAnswered (0.24s)
+=== RUN   TestEvalPythonKernelLifecycle
+    eval_kernels_test.go:188: PYTHON_KERNEL: enforcement={Memory:supervised CPU:hard Disk:hard MemoryLimitBytes:2147483648 MemoryRuntimeCapBytes:0 MemoryPollMS:200 Notes:[cpu: RLIMIT_CPU via ulimit -t, enforced by the kernel (SIGXCPU) memory: per-worker process-group RSS, host-supervised every 200ms and killed on exceed or when it cannot be measured; not a kernel rlimit because macOS rejects RLIMIT_AS/RLIMIT_DATA with EINVAL, so the process may overshoot the bound by what it allocates within one poll interval. The total is at most MaxWorkers x MemoryBytes and is not enforced as an aggregate disk: RLIMIT_FSIZE via ulimit -f bounds one file; the workspace total is supervised and the artifacts have their own quota]} census={Owner:{SessionID:session_39f777f0771207b74b2f5c32 RunID: Component:eval ObjectID:86674831d79a4ff59bb8f881ef4bf1d3} PID:64211 TreePIDs:[] State:running StartedAt:2026-12-03T15:30:52Z CPUMS:40 RSSBytes:0 MemoryPeakBytes:0 MemoryEnforcement:supervised CPUEnforcement:hard DiskEnforcement:hard MemoryLimitBytes:2147483648 MemoryRuntimeCapBytes:0 MemoryPollMS:200 Notes:[cpu: RLIMIT_CPU via ulimit -t, enforced by the kernel (SIGXCPU) memory: per-worker process-group RSS, host-supervised every 200ms and killed on exceed or when it cannot be measured; not a kernel rlimit because macOS rejects RLIMIT_AS/RLIMIT_DATA with EINVAL, so the process may overshoot the bound by what it allocates within one poll interval. The total is at most MaxWorkers x MemoryBytes and is not enforced as an aggregate disk: RLIMIT_FSIZE via ulimit -f bounds one file; the workspace total is supervised and the artifacts have their own quota]}
+--- PASS: TestEvalPythonKernelLifecycle (2.08s)
+=== RUN   TestEvalKernelsReportHowAnInterruptStops
+--- PASS: TestEvalKernelsReportHowAnInterruptStops (0.78s)
+=== RUN   TestEvalInterruptStopsOnlyTheTargetExecution
+    eval_kernels_test.go:311: INTERRUPT: outcome={Status:interrupted RequestID:95819e9a2603a3bbbbfd9c9ca58ff5b9 Generation:1 ResultStatus:cancelled StateStatus:ok ActiveRequestID:} result=status:cancelled state:ok lost:false
+--- PASS: TestEvalInterruptStopsOnlyTheTargetExecution (0.97s)
+=== RUN   TestEvalLostWorkerIsReported
+    eval_kernels_test.go:347: LOST: status=crashed state=lost limit="" enforcement=""
+--- PASS: TestEvalLostWorkerIsReported (1.54s)
+=== RUN   TestEvalJavaScriptKernelPersistsAcrossCalls
+    eval_kernels_test.go:389: JS_KERNEL: enforcement={Memory:supervised CPU:hard Disk:hard MemoryLimitBytes:2147483648 MemoryRuntimeCapBytes:1287651328 MemoryPollMS:200 Notes:[cpu: RLIMIT_CPU via ulimit -t, enforced by the kernel (SIGXCPU) memory: per-worker process-group RSS, host-supervised every 200ms and killed on exceed or when it cannot be measured; not a kernel rlimit because macOS rejects RLIMIT_AS/RLIMIT_DATA with EINVAL, so the process may overshoot the bound by what it allocates within one poll interval. The total is at most MaxWorkers x MemoryBytes and is not enforced as an aggregate disk: RLIMIT_FSIZE via ulimit -f bounds one file; the workspace total is supervised and the artifacts have their own quota memory: V8 heap cap --max-old-space-size=1228 MiB is interpreter-enforced (exit 134 on exhaustion); external allocations such as Buffer stay under the RSS bound]} entries=[{Name:counter Type:number}]
+--- PASS: TestEvalJavaScriptKernelPersistsAcrossCalls (0.98s)
+=== RUN   TestEvalKernelsRequireHostOptIn
+--- PASS: TestEvalKernelsRequireHostOptIn (0.22s)
+=== RUN   TestDesktopEvalRequiresExplicitHostOptIn
+--- PASS: TestDesktopEvalRequiresExplicitHostOptIn (0.26s)
+=== RUN   TestExecutionNotebookCRUDAndPersistence
+--- PASS: TestExecutionNotebookCRUDAndPersistence (0.21s)
+=== RUN   TestExecutionNotebookImportExportFiles
+--- PASS: TestExecutionNotebookImportExportFiles (0.23s)
+=== RUN   TestExecutionNotebookRunNeedsTheNotebook
+--- PASS: TestExecutionNotebookRunNeedsTheNotebook (0.24s)
+=== RUN   TestReadWorkspaceFileReturnsTheFileOrCoresReason
+--- PASS: TestReadWorkspaceFileReturnsTheFileOrCoresReason (0.13s)
+=== RUN   TestSessionReadWorkspaceFileReadsTheSessionsCheckout
+--- PASS: TestSessionReadWorkspaceFileReadsTheSessionsCheckout (0.63s)
+=== RUN   TestReadWorkspaceFileWithoutAWorkspace
+--- PASS: TestReadWorkspaceFileWithoutAWorkspace (0.00s)
+=== RUN   TestListDirListsTheOpenWorkspace
+--- PASS: TestListDirListsTheOpenWorkspace (0.11s)
+=== RUN   TestListDirWithoutAWorkspace
+--- PASS: TestListDirWithoutAWorkspace (0.00s)
+=== RUN   TestRevealInFinderConfinesToTheListing
+--- PASS: TestRevealInFinderConfinesToTheListing (0.10s)
+=== RUN   TestHBS08R_StartProviderFactoryDoesNotDeadlockAQueuedWriter
+--- PASS: TestHBS08R_StartProviderFactoryDoesNotDeadlockAQueuedWriter (0.49s)
+=== RUN   TestHBS08R_ReconciledStartRefusalsKeepTheirTypedReason
+=== RUN   TestHBS08R_ReconciledStartRefusalsKeepTheirTypedReason/credential_missing
+=== RUN   TestHBS08R_ReconciledStartRefusalsKeepTheirTypedReason/invalid_configuration
+=== RUN   TestHBS08R_ReconciledStartRefusalsKeepTheirTypedReason/retired_configuration
+--- PASS: TestHBS08R_ReconciledStartRefusalsKeepTheirTypedReason (0.28s)
+    --- PASS: TestHBS08R_ReconciledStartRefusalsKeepTheirTypedReason/credential_missing (0.01s)
+    --- PASS: TestHBS08R_ReconciledStartRefusalsKeepTheirTypedReason/invalid_configuration (0.00s)
+    --- PASS: TestHBS08R_ReconciledStartRefusalsKeepTheirTypedReason/retired_configuration (0.00s)
+=== RUN   TestHBS08R_ComposerCreateRefusesWhatCoreCannotCarry
+--- PASS: TestHBS08R_ComposerCreateRefusesWhatCoreCannotCarry (0.66s)
+=== RUN   TestHBS08R_CreatedSessionKeepsItsIdentityWhenTheRowReadFails
+--- PASS: TestHBS08R_CreatedSessionKeepsItsIdentityWhenTheRowReadFails (0.12s)
+=== RUN   TestHostCreateSessionIsTheEnginesSession
+--- PASS: TestHostCreateSessionIsTheEnginesSession (0.13s)
+=== RUN   TestHostRevokedGrantRefusesWithoutFallback
+--- PASS: TestHostRevokedGrantRefusesWithoutFallback (0.09s)
+=== RUN   TestHostUnsupportedCapabilityIsRefused
+--- PASS: TestHostUnsupportedCapabilityIsRefused (0.12s)
+=== RUN   TestHostAdapterFollowsTheWorkspace
+--- PASS: TestHostAdapterFollowsTheWorkspace (0.22s)
+=== RUN   TestHostReadFileRevisionAndSymlinks
+--- PASS: TestHostReadFileRevisionAndSymlinks (0.16s)
+=== RUN   TestHostStopWithoutGrantLeavesTheRunRunning
+--- PASS: TestHostStopWithoutGrantLeavesTheRunRunning (0.32s)
+=== RUN   TestHostRunHeldReachesThePageAsCoresText
+--- PASS: TestHostRunHeldReachesThePageAsCoresText (0.00s)
+=== RUN   TestHostDeleteRefusesWithoutGrantAndNeverFallsBack
+--- PASS: TestHostDeleteRefusesWithoutGrantAndNeverFallsBack (1.39s)
+=== RUN   TestHostBaseline_APR01_HumanGateWaitsForApproval
+--- PASS: TestHostBaseline_APR01_HumanGateWaitsForApproval (0.33s)
+=== RUN   TestHostBaseline_PERM01_DisabledToolIsNotRun
+--- PASS: TestHostBaseline_PERM01_DisabledToolIsNotRun (0.57s)
+=== RUN   TestHostBaseline_PERM02_ReadOnlyPolicyRefusesWrites
+--- PASS: TestHostBaseline_PERM02_ReadOnlyPolicyRefusesWrites (0.28s)
+=== RUN   TestHostEventDetailIsCoresDetail
+--- PASS: TestHostEventDetailIsCoresDetail (0.31s)
+=== RUN   TestHubStreamOpensAtTheEndAndDeliversNewEvents
+--- PASS: TestHubStreamOpensAtTheEndAndDeliversNewEvents (0.24s)
+=== RUN   TestHubStreamResumesEveryEventAfterItsCursor
+--- PASS: TestHubStreamResumesEveryEventAfterItsCursor (1.09s)
+=== RUN   TestHubStreamRepairsAGapFromHistory
+--- PASS: TestHubStreamRepairsAGapFromHistory (0.23s)
+=== RUN   TestHubStreamReportsItsEnd
+--- PASS: TestHubStreamReportsItsEnd (0.27s)
+=== RUN   TestHubStreamEndsWhenItsAuthorizationIsRevoked
+--- PASS: TestHubStreamEndsWhenItsAuthorizationIsRevoked (0.24s)
+=== RUN   TestHubStreamStopsAtARequiredUnknownEvent
+--- PASS: TestHubStreamStopsAtARequiredUnknownEvent (0.24s)
+=== RUN   TestHostEventCursorOfAnotherFilterIsAReset
+--- PASS: TestHostEventCursorOfAnotherFilterIsAReset (0.29s)
+=== RUN   TestHostEventsHistoryIsCoresHistory
+--- PASS: TestHostEventsHistoryIsCoresHistory (0.27s)
+=== RUN   TestDesktopKnowsExactReviewedEventTypes
+--- PASS: TestDesktopKnowsExactReviewedEventTypes (0.00s)
+=== RUN   TestHostEventsHistoryRefusesANewerEventSchema
+--- PASS: TestHostEventsHistoryRefusesANewerEventSchema (0.00s)
+=== RUN   TestHostMessagePageIsCoresTranscript
+--- PASS: TestHostMessagePageIsCoresTranscript (0.47s)
+=== RUN   TestHostMessagePageTrimmedByBytesPagesEveryRowOnce
+--- PASS: TestHostMessagePageTrimmedByBytesPagesEveryRowOnce (4.90s)
+=== RUN   TestHostDeleteStaleDiscardAndRedelete
+--- PASS: TestHostDeleteStaleDiscardAndRedelete (2.15s)
+=== RUN   TestDesktopWorkspaceAliasRetargetKeepsTheBinding
+--- PASS: TestDesktopWorkspaceAliasRetargetKeepsTheBinding (0.46s)
+=== RUN   TestHostEventsHistoryIsScopedToTheSession
+--- PASS: TestHostEventsHistoryIsScopedToTheSession (0.20s)
+=== RUN   TestHubControlPlaneDrivesARealRun
+--- PASS: TestHubControlPlaneDrivesARealRun (0.44s)
+=== RUN   TestHubRunStartedByACommandOutlivesTheCall
+--- PASS: TestHubRunStartedByACommandOutlivesTheCall (0.59s)
+=== RUN   TestHubHandoffOfAWorktreeOwnerIsARefusal
+--- PASS: TestHubHandoffOfAWorktreeOwnerIsARefusal (0.59s)
+=== RUN   TestHubJournalAnswersAreOutcomesNotBridgeFailures
+--- PASS: TestHubJournalAnswersAreOutcomesNotBridgeFailures (0.00s)
+=== RUN   TestConversationTurnEndsWithAnOpenWorkUnit
+--- PASS: TestConversationTurnEndsWithAnOpenWorkUnit (1.03s)
+=== RUN   TestContinueAgentAfterCancelledToolLeavesPairedTranscript
+--- PASS: TestContinueAgentAfterCancelledToolLeavesPairedTranscript (0.63s)
+=== RUN   TestRunHeldElsewhereIsNotRecovered
+--- PASS: TestRunHeldElsewhereIsNotRecovered (0.40s)
+=== RUN   TestLSPStatusListsTheWorkspaceCatalogueWithoutStartingIt
+--- PASS: TestLSPStatusListsTheWorkspaceCatalogueWithoutStartingIt (0.20s)
+=== RUN   TestLSPServerStatusesCarriesEveryServer
+--- PASS: TestLSPServerStatusesCarriesEveryServer (0.00s)
+=== RUN   TestLSPServerStatusesZeroAndOneServer
+--- PASS: TestLSPServerStatusesZeroAndOneServer (0.00s)
+=== RUN   TestMCPStartRefusesProjectServerOfUntrustedWorkspace
+--- PASS: TestMCPStartRefusesProjectServerOfUntrustedWorkspace (0.19s)
+=== RUN   TestMCPConfigsFollowWorkspaceTrust
+--- PASS: TestMCPConfigsFollowWorkspaceTrust (0.17s)
+=== RUN   TestMCPUpsertConfigScopePersistsToolOverrides
+--- PASS: TestMCPUpsertConfigScopePersistsToolOverrides (0.17s)
+=== RUN   TestMCPAgentToolPermissionShape
+--- PASS: TestMCPAgentToolPermissionShape (0.00s)
+=== RUN   TestSessionModelPinningAcrossConfigurationChanges
+--- PASS: TestSessionModelPinningAcrossConfigurationChanges (0.64s)
+=== RUN   TestRejectedStartsReportCoreSentinelsAndLeaveTheSessionUnpinned
+=== RUN   TestRejectedStartsReportCoreSentinelsAndLeaveTheSessionUnpinned/unknown_model
+=== RUN   TestRejectedStartsReportCoreSentinelsAndLeaveTheSessionUnpinned/malformed_model
+=== RUN   TestRejectedStartsReportCoreSentinelsAndLeaveTheSessionUnpinned/no_tool_calling
+=== RUN   TestRejectedStartsReportCoreSentinelsAndLeaveTheSessionUnpinned/invalid_effort
+=== RUN   TestRejectedStartsReportCoreSentinelsAndLeaveTheSessionUnpinned/missing_key_variable
+=== RUN   TestRejectedStartsReportCoreSentinelsAndLeaveTheSessionUnpinned/invalid_policy
+--- PASS: TestRejectedStartsReportCoreSentinelsAndLeaveTheSessionUnpinned (0.39s)
+    --- PASS: TestRejectedStartsReportCoreSentinelsAndLeaveTheSessionUnpinned/unknown_model (0.01s)
+    --- PASS: TestRejectedStartsReportCoreSentinelsAndLeaveTheSessionUnpinned/malformed_model (0.01s)
+    --- PASS: TestRejectedStartsReportCoreSentinelsAndLeaveTheSessionUnpinned/no_tool_calling (0.01s)
+    --- PASS: TestRejectedStartsReportCoreSentinelsAndLeaveTheSessionUnpinned/invalid_effort (0.01s)
+    --- PASS: TestRejectedStartsReportCoreSentinelsAndLeaveTheSessionUnpinned/missing_key_variable (0.01s)
+    --- PASS: TestRejectedStartsReportCoreSentinelsAndLeaveTheSessionUnpinned/invalid_policy (0.00s)
+=== RUN   TestAutoEffortReachesCoreUnchanged
+--- PASS: TestAutoEffortReachesCoreUnchanged (0.43s)
+=== RUN   TestStartWithoutConfiguredModelIsUnknownModel
+--- PASS: TestStartWithoutConfiguredModelIsUnknownModel (0.31s)
+=== RUN   TestFrontendCoreErrorMarkersMatchCoreSentinels
+--- PASS: TestFrontendCoreErrorMarkersMatchCoreSentinels (0.00s)
+=== RUN   TestFrontendCoreLimitsMatchCore
+--- PASS: TestFrontendCoreLimitsMatchCore (0.00s)
+=== RUN   TestFrontendDesktopErrorMarkersMatchTheBridge
+--- PASS: TestFrontendDesktopErrorMarkersMatchTheBridge (0.00s)
+=== RUN   TestFrontendStartRefusalsMatchTheBridge
+--- PASS: TestFrontendStartRefusalsMatchTheBridge (0.00s)
+=== RUN   TestOpusTCResidualWindowAfterRereadIsCoreCR19
+    opus_tc_cr19_residual_window_test.go:33: delete outcome: err=<nil> refusal=&{Code:refused Message:PRECONDITION_FAILED: the state changed since it was read Inspection:<nil> Dependents:[]} result=<nil>
+    opus_tc_cr19_residual_window_test.go:34: after delete: checkout exists=true .env exists=true branch kept=true
+--- PASS: TestOpusTCResidualWindowAfterRereadIsCoreCR19 (1.21s)
+=== RUN   TestV12PresentationPatchesNeverLandInsideADelegationWrite
+=== RUN   TestV12PresentationPatchesNeverLandInsideADelegationWrite/clear_delegation_against_title
+=== RUN   TestV12PresentationPatchesNeverLandInsideADelegationWrite/clear_delegation_against_pin
+=== RUN   TestV12PresentationPatchesNeverLandInsideADelegationWrite/clear_delegation_against_archive
+=== RUN   TestV12PresentationPatchesNeverLandInsideADelegationWrite/clear_delegation_against_unarchive
+=== RUN   TestV12PresentationPatchesNeverLandInsideADelegationWrite/set_delegation_against_an_in-flight_title_patch
+=== RUN   TestV12PresentationPatchesNeverLandInsideADelegationWrite/the_next_Start_offers_start_task_under_the_stored_propose
+=== RUN   TestV12PresentationPatchesNeverLandInsideADelegationWrite/a_cleared_preference_stays_cleared_at_the_next_Start
+--- PASS: TestV12PresentationPatchesNeverLandInsideADelegationWrite (3.17s)
+    --- PASS: TestV12PresentationPatchesNeverLandInsideADelegationWrite/clear_delegation_against_title (0.32s)
+    --- PASS: TestV12PresentationPatchesNeverLandInsideADelegationWrite/clear_delegation_against_pin (0.32s)
+    --- PASS: TestV12PresentationPatchesNeverLandInsideADelegationWrite/clear_delegation_against_archive (0.32s)
+    --- PASS: TestV12PresentationPatchesNeverLandInsideADelegationWrite/clear_delegation_against_unarchive (0.30s)
+    --- PASS: TestV12PresentationPatchesNeverLandInsideADelegationWrite/set_delegation_against_an_in-flight_title_patch (0.31s)
+    --- PASS: TestV12PresentationPatchesNeverLandInsideADelegationWrite/the_next_Start_offers_start_task_under_the_stored_propose (0.35s)
+    --- PASS: TestV12PresentationPatchesNeverLandInsideADelegationWrite/a_cleared_preference_stays_cleared_at_the_next_Start (0.35s)
+=== RUN   TestV12ArchiveOfARunningSessionWritesNothing
+--- PASS: TestV12ArchiveOfARunningSessionWritesNothing (0.91s)
+=== RUN   TestEffectivePromptNeedsAnOpenWorkspace
+--- PASS: TestEffectivePromptNeedsAnOpenWorkspace (0.00s)
+=== RUN   TestEffectivePromptReportsProjectInstructionsByTrust
+--- PASS: TestEffectivePromptReportsProjectInstructionsByTrust (0.37s)
+=== RUN   TestEffectivePromptReportsToolsWithSourceAndReason
+--- PASS: TestEffectivePromptReportsToolsWithSourceAndReason (0.26s)
+=== RUN   TestEffectivePromptRefusesUnknownAgent
+--- PASS: TestEffectivePromptRefusesUnknownAgent (0.28s)
+=== RUN   TestR3B3_EventsHistoryRefusesUnknownRequiredEvent
+--- PASS: TestR3B3_EventsHistoryRefusesUnknownRequiredEvent (0.58s)
+=== RUN   TestR3B5_RealCoreWorkerMessageAckReflectsOnReread
+--- PASS: TestR3B5_RealCoreWorkerMessageAckReflectsOnReread (2.70s)
+=== RUN   TestR3A3_PreCancelledSwitchDoesNotRunCandidateScheduler
+--- PASS: TestR3A3_PreCancelledSwitchDoesNotRunCandidateScheduler (1.73s)
+=== RUN   TestR3A3_Core9ccc200_OpenStartsSchedulerBeforeReturn
+    r3_ownership_test.go:103: Core 9ccc200 lcx.Open one-shot shell marker exists before commit/supervisor: true
+--- PASS: TestR3A3_Core9ccc200_OpenStartsSchedulerBeforeReturn (1.69s)
+=== RUN   TestR3A4_DebugRebuildDoesNotKillActiveHubHandoff
+--- PASS: TestR3A4_DebugRebuildDoesNotKillActiveHubHandoff (0.39s)
+=== RUN   TestR3E_PreflightAllowsBareRepoAndDashShorthand
+=== RUN   TestR3E_PreflightAllowsBareRepoAndDashShorthand/git_dash_previous-branch_shorthand_succeeds
+=== RUN   TestR3E_PreflightAllowsBareRepoAndDashShorthand/bare_git_repository_succeeds
+=== RUN   TestR3E_PreflightAllowsBareRepoAndDashShorthand/option_flag_injection_is_still_rejected_before_writing
+--- PASS: TestR3E_PreflightAllowsBareRepoAndDashShorthand (2.93s)
+    --- PASS: TestR3E_PreflightAllowsBareRepoAndDashShorthand/git_dash_previous-branch_shorthand_succeeds (1.43s)
+    --- PASS: TestR3E_PreflightAllowsBareRepoAndDashShorthand/bare_git_repository_succeeds (0.85s)
+    --- PASS: TestR3E_PreflightAllowsBareRepoAndDashShorthand/option_flag_injection_is_still_rejected_before_writing (0.66s)
+=== RUN   TestR3E_SwitchAfterPreflightBeforeCreateHasZeroSideEffects
+--- PASS: TestR3E_SwitchAfterPreflightBeforeCreateHasZeroSideEffects (1.17s)
+=== RUN   TestR3E_SwitchAfterCreateBeforeAttachPreservesAIdentityAndNeverTouchesB
+--- PASS: TestR3E_SwitchAfterCreateBeforeAttachPreservesAIdentityAndNeverTouchesB (0.99s)
+=== RUN   TestR3E_SwitchDuringAttachLinearizesAndNeverTouchesB
+--- PASS: TestR3E_SwitchDuringAttachLinearizesAndNeverTouchesB (1.00s)
+=== RUN   TestR4DeleteRemoveRejectsStaleWorkspaceSameSessionID
+--- PASS: TestR4DeleteRemoveRejectsStaleWorkspaceSameSessionID (1.04s)
+=== RUN   TestR4DeleteRemoveRejectsABAGenerationMismatch
+--- PASS: TestR4DeleteRemoveRejectsABAGenerationMismatch (0.68s)
+=== RUN   TestR4DeleteRemoveRejectsCheckoutDriftAndOperationMismatch
+--- PASS: TestR4DeleteRemoveRejectsCheckoutDriftAndOperationMismatch (1.32s)
+=== RUN   TestR5DeleteRereadMatrixKeepBranch
+=== RUN   TestR5DeleteRereadMatrixKeepBranch/untracked_file
+=== RUN   TestR5DeleteRereadMatrixKeepBranch/tracked_file_modified
+=== RUN   TestR5DeleteRereadMatrixKeepBranch/HEAD_moved
+=== RUN   TestR5DeleteRereadMatrixKeepBranch/checkout_moved,_branch_unchanged
+--- PASS: TestR5DeleteRereadMatrixKeepBranch (4.03s)
+    --- PASS: TestR5DeleteRereadMatrixKeepBranch/untracked_file (0.96s)
+    --- PASS: TestR5DeleteRereadMatrixKeepBranch/tracked_file_modified (1.06s)
+    --- PASS: TestR5DeleteRereadMatrixKeepBranch/HEAD_moved (0.95s)
+    --- PASS: TestR5DeleteRereadMatrixKeepBranch/checkout_moved,_branch_unchanged (1.07s)
+=== RUN   TestR5DeleteRereadMatrixDefaultCleanup
+--- PASS: TestR5DeleteRereadMatrixDefaultCleanup (1.82s)
+=== RUN   TestR5DeleteRereadMatrixDiscard
+--- PASS: TestR5DeleteRereadMatrixDiscard (1.60s)
+=== RUN   TestR5DeleteRereadMatrixLocalToWorktree
+--- PASS: TestR5DeleteRereadMatrixLocalToWorktree (0.78s)
+=== RUN   TestR5DeleteRereadMatrixWorktreeToLocal
+--- PASS: TestR5DeleteRereadMatrixWorktreeToLocal (1.05s)
+=== RUN   TestR5DeleteRereadMatrixGrantRevokedAndEveryDeleteNeedsItsOwnRead
+--- PASS: TestR5DeleteRereadMatrixGrantRevokedAndEveryDeleteNeedsItsOwnRead (1.69s)
+=== RUN   TestR5DeleteRefusesIgnoredFileSeenByRereadBeforeDispatch
+--- PASS: TestR5DeleteRefusesIgnoredFileSeenByRereadBeforeDispatch (1.01s)
+=== RUN   TestR5DeleteKeepBranchAfterUnchangedRereadRemovesCheckoutAndKeepsBranch
+--- PASS: TestR5DeleteKeepBranchAfterUnchangedRereadRemovesCheckoutAndKeepsBranch (1.97s)
+=== RUN   TestR5DeleteRefusesConfirmationWithoutReread
+--- PASS: TestR5DeleteRefusesConfirmationWithoutReread (1.62s)
+=== RUN   TestR5DeleteRereadMustStartAfterTheConfirmationWasIssued
+--- PASS: TestR5DeleteRereadMustStartAfterTheConfirmationWasIssued (1.40s)
+=== RUN   TestR5HistoryRefusalsCarryStableHostCodes
+--- PASS: TestR5HistoryRefusalsCarryStableHostCodes (0.00s)
+=== RUN   TestR5TransientHistoryRefusalKeepsItsCode
+--- PASS: TestR5TransientHistoryRefusalKeepsItsCode (0.00s)
+=== RUN   TestR5DeleteRefusesChangedCheckoutBeforeDispatch
+--- PASS: TestR5DeleteRefusesChangedCheckoutBeforeDispatch (0.75s)
+=== RUN   TestR5DeleteRefusesDiscardForNonOwnerBeforeDispatch
+--- PASS: TestR5DeleteRefusesDiscardForNonOwnerBeforeDispatch (0.43s)
+=== RUN   TestR5DeleteRefusesDiscardDigestNotFromInspectionBeforeDispatch
+--- PASS: TestR5DeleteRefusesDiscardDigestNotFromInspectionBeforeDispatch (0.86s)
+=== RUN   TestR5DeleteRequiresInspectedHeadAndDigestForOwnerRemoval
+--- PASS: TestR5DeleteRequiresInspectedHeadAndDigestForOwnerRemoval (1.66s)
+=== RUN   TestR5RemoveRefusesChangedHeadBeforeDispatch
+--- PASS: TestR5RemoveRefusesChangedHeadBeforeDispatch (0.86s)
+=== RUN   TestR5RemoveRefusesLocalToWorktreeDriftBeforeDispatch
+--- PASS: TestR5RemoveRefusesLocalToWorktreeDriftBeforeDispatch (0.57s)
+=== RUN   TestR5DeleteRefusesWorktreeToLocalDriftBeforeDispatch
+--- PASS: TestR5DeleteRefusesWorktreeToLocalDriftBeforeDispatch (0.91s)
+=== RUN   TestR5RefusesOperationMismatchBeforeDispatch
+--- PASS: TestR5RefusesOperationMismatchBeforeDispatch (0.74s)
+=== RUN   TestR5DeleteRuntimeDriftComparesHostBranch
+=== RUN   TestR5DeleteRuntimeDriftComparesHostBranch/owner_on_the_inspected_branch
+=== RUN   TestR5DeleteRuntimeDriftComparesHostBranch/owner_re-bound_to_another_branch
+=== RUN   TestR5DeleteRuntimeDriftComparesHostBranch/owner_branch_unprovable
+=== RUN   TestR5DeleteRuntimeDriftComparesHostBranch/owner_branch_missing_from_the_inspection
+=== RUN   TestR5DeleteRuntimeDriftComparesHostBranch/local_target_stays_local
+=== RUN   TestR5DeleteRuntimeDriftComparesHostBranch/local_target_became_a_worktree
+=== RUN   TestR5DeleteRuntimeDriftComparesHostBranch/worktree_target_became_local
+=== RUN   TestR5DeleteRuntimeDriftComparesHostBranch/borrower_branch_changed
+=== RUN   TestR5DeleteRuntimeDriftComparesHostBranch/borrower_branch_unprovable_is_non-destructive
+=== RUN   TestR5DeleteRuntimeDriftComparesHostBranch/runtime_unprovable
+=== RUN   TestR5DeleteRuntimeDriftComparesHostBranch/unknown_runtime_kind
+--- PASS: TestR5DeleteRuntimeDriftComparesHostBranch (0.00s)
+    --- PASS: TestR5DeleteRuntimeDriftComparesHostBranch/owner_on_the_inspected_branch (0.00s)
+    --- PASS: TestR5DeleteRuntimeDriftComparesHostBranch/owner_re-bound_to_another_branch (0.00s)
+    --- PASS: TestR5DeleteRuntimeDriftComparesHostBranch/owner_branch_unprovable (0.00s)
+    --- PASS: TestR5DeleteRuntimeDriftComparesHostBranch/owner_branch_missing_from_the_inspection (0.00s)
+    --- PASS: TestR5DeleteRuntimeDriftComparesHostBranch/local_target_stays_local (0.00s)
+    --- PASS: TestR5DeleteRuntimeDriftComparesHostBranch/local_target_became_a_worktree (0.00s)
+    --- PASS: TestR5DeleteRuntimeDriftComparesHostBranch/worktree_target_became_local (0.00s)
+    --- PASS: TestR5DeleteRuntimeDriftComparesHostBranch/borrower_branch_changed (0.00s)
+    --- PASS: TestR5DeleteRuntimeDriftComparesHostBranch/borrower_branch_unprovable_is_non-destructive (0.00s)
+    --- PASS: TestR5DeleteRuntimeDriftComparesHostBranch/runtime_unprovable (0.00s)
+    --- PASS: TestR5DeleteRuntimeDriftComparesHostBranch/unknown_runtime_kind (0.00s)
+=== RUN   TestR5DeleteRefusesHostBranchNotNamedByInspectionBeforeDispatch
+--- PASS: TestR5DeleteRefusesHostBranchNotNamedByInspectionBeforeDispatch (0.65s)
+=== RUN   TestReasoningFormatsFollowThePackage
+--- PASS: TestReasoningFormatsFollowThePackage (0.00s)
+=== RUN   TestReasoningEffortsFollowTheFormat
+--- PASS: TestReasoningEffortsFollowTheFormat (0.00s)
+=== RUN   TestSaveProviderCatalogScopeRoundTripsReasoning
+--- PASS: TestSaveProviderCatalogScopeRoundTripsReasoning (0.02s)
+=== RUN   TestSaveProviderCatalogScopeRefusesReasoningCoreWouldReject
+=== RUN   TestSaveProviderCatalogScopeRefusesReasoningCoreWouldReject/format_of_another_package
+=== RUN   TestSaveProviderCatalogScopeRefusesReasoningCoreWouldReject/adaptive_with_none
+=== RUN   TestSaveProviderCatalogScopeRefusesReasoningCoreWouldReject/adaptive_with_minimal
+--- PASS: TestSaveProviderCatalogScopeRefusesReasoningCoreWouldReject (0.01s)
+    --- PASS: TestSaveProviderCatalogScopeRefusesReasoningCoreWouldReject/format_of_another_package (0.00s)
+    --- PASS: TestSaveProviderCatalogScopeRefusesReasoningCoreWouldReject/adaptive_with_none (0.00s)
+    --- PASS: TestSaveProviderCatalogScopeRefusesReasoningCoreWouldReject/adaptive_with_minimal (0.00s)
+=== RUN   TestSaveProviderCatalogScopeLeavesEmptyReasoningOut
+--- PASS: TestSaveProviderCatalogScopeLeavesEmptyReasoningOut (0.02s)
+=== RUN   TestWorkspaceUsesEmbeddedLumenCortexRuntime
+--- PASS: TestWorkspaceUsesEmbeddedLumenCortexRuntime (0.23s)
+=== RUN   TestStartAgentRunsLatestEmbeddedHarness
+--- PASS: TestStartAgentRunsLatestEmbeddedHarness (0.25s)
+=== RUN   TestCloseCancelsActiveAgentBeforeClosingEngine
+--- PASS: TestCloseCancelsActiveAgentBeforeClosingEngine (0.21s)
+=== RUN   TestProviderCatalogResolvesConfiguredModelAndEnvKey
+--- PASS: TestProviderCatalogResolvesConfiguredModelAndEnvKey (0.32s)
+=== RUN   TestWorkspaceStateReflectsCoreRunSupervisor
+--- PASS: TestWorkspaceStateReflectsCoreRunSupervisor (0.19s)
+=== RUN   TestListImportSessionsFiltersByWorkspace
+--- PASS: TestListImportSessionsFiltersByWorkspace (0.19s)
+=== RUN   TestPreviewImportWritesNothing
+--- PASS: TestPreviewImportWritesNothing (0.16s)
+=== RUN   TestImportSessionIsIdempotent
+--- PASS: TestImportSessionIsIdempotent (0.19s)
+=== RUN   TestListImportSessionsWithoutSourceDirectory
+--- PASS: TestListImportSessionsWithoutSourceDirectory (0.27s)
+=== RUN   TestSessionImportRequiresWorkspace
+--- PASS: TestSessionImportRequiresWorkspace (0.00s)
+=== RUN   TestDisablingImportPluginRemovesItsSource
+--- PASS: TestDisablingImportPluginRemovesItsSource (0.22s)
+=== RUN   TestSR01_DebugRebuildAbortsWhenRunAdmittedBeforeSwap
+--- PASS: TestSR01_DebugRebuildAbortsWhenRunAdmittedBeforeSwap (0.29s)
+=== RUN   TestSR01_DebugRebuildSwapFirstAdmitsStartOnNewGeneration
+--- PASS: TestSR01_DebugRebuildSwapFirstAdmitsStartOnNewGeneration (0.43s)
+=== RUN   TestSR01_WorkspaceLifecycleMatrix
+--- PASS: TestSR01_WorkspaceLifecycleMatrix (0.47s)
+=== RUN   TestSR01_ConcurrentOpenStartCloseStress
+--- PASS: TestSR01_ConcurrentOpenStartCloseStress (2.14s)
+=== RUN   TestSR06_WorktreePreflightRejectsInvalidRepoOrRefBeforeWritingSession
+=== RUN   TestSR06_WorktreePreflightRejectsInvalidRepoOrRefBeforeWritingSession/non-git_workspace
+=== RUN   TestSR06_WorktreePreflightRejectsInvalidRepoOrRefBeforeWritingSession/git_repo_with_no_commits_(missing_HEAD)
+=== RUN   TestSR06_WorktreePreflightRejectsInvalidRepoOrRefBeforeWritingSession/valid_git_repo_with_nonexistent_base_ref
+--- PASS: TestSR06_WorktreePreflightRejectsInvalidRepoOrRefBeforeWritingSession (0.59s)
+    --- PASS: TestSR06_WorktreePreflightRejectsInvalidRepoOrRefBeforeWritingSession/non-git_workspace (0.13s)
+    --- PASS: TestSR06_WorktreePreflightRejectsInvalidRepoOrRefBeforeWritingSession/git_repo_with_no_commits_(missing_HEAD) (0.19s)
+    --- PASS: TestSR06_WorktreePreflightRejectsInvalidRepoOrRefBeforeWritingSession/valid_git_repo_with_nonexistent_base_ref (0.28s)
+=== RUN   TestSR06_PostWriteAttachWorktreeFailureReturnsPersistedSessionAndProvisionError
+--- PASS: TestSR06_PostWriteAttachWorktreeFailureReturnsPersistedSessionAndProvisionError (0.33s)
+=== RUN   TestSR08_TopLevelHubRetryRefusalIsHonest
+--- PASS: TestSR08_TopLevelHubRetryRefusalIsHonest (0.11s)
+=== RUN   TestSR09_ControlHubRefusesDirectChildRetryAndStart
+=== RUN   TestSR09_ControlHubRefusesDirectChildRetryAndStart/child_retry
+=== RUN   TestSR09_ControlHubRefusesDirectChildRetryAndStart/child_start
+--- PASS: TestSR09_ControlHubRefusesDirectChildRetryAndStart (2.46s)
+    --- PASS: TestSR09_ControlHubRefusesDirectChildRetryAndStart/child_retry (0.00s)
+    --- PASS: TestSR09_ControlHubRefusesDirectChildRetryAndStart/child_start (0.00s)
+=== RUN   TestStartLostAnswerReconcilesFromTheReceipt
+--- PASS: TestStartLostAnswerReconcilesFromTheReceipt (0.46s)
+=== RUN   TestStopOutcomeSortsEveryTargetState
+=== RUN   TestStopOutcomeSortsEveryTargetState/empty_selection:_nothing_runs_here
+=== RUN   TestStopOutcomeSortsEveryTargetState/truncated_preview_is_reported_even_when_every_listed_run_was_requested
+=== RUN   TestStopOutcomeSortsEveryTargetState/partial:_one_requested,_one_replaced_since_the_preview,_one_ended
+=== RUN   TestStopOutcomeSortsEveryTargetState/not_admitted,_not_selected_and_foreign_are_not_stopped
+=== RUN   TestStopOutcomeSortsEveryTargetState/an_unknown_state,_or_active_here_left_after_an_apply,_is_unknown
+--- PASS: TestStopOutcomeSortsEveryTargetState (0.00s)
+    --- PASS: TestStopOutcomeSortsEveryTargetState/empty_selection:_nothing_runs_here (0.00s)
+    --- PASS: TestStopOutcomeSortsEveryTargetState/truncated_preview_is_reported_even_when_every_listed_run_was_requested (0.00s)
+    --- PASS: TestStopOutcomeSortsEveryTargetState/partial:_one_requested,_one_replaced_since_the_preview,_one_ended (0.00s)
+    --- PASS: TestStopOutcomeSortsEveryTargetState/not_admitted,_not_selected_and_foreign_are_not_stopped (0.00s)
+    --- PASS: TestStopOutcomeSortsEveryTargetState/an_unknown_state,_or_active_here_left_after_an_apply,_is_unknown (0.00s)
+=== RUN   TestDelegationGrantProposalStartAndDelivery
+--- PASS: TestDelegationGrantProposalStartAndDelivery (3.15s)
+=== RUN   TestCancelSubtreeStopsARunningTask
+--- PASS: TestCancelSubtreeStopsARunningTask (1.42s)
+=== RUN   TestResetContextDuringRunReturnsRunHeld
+--- PASS: TestResetContextDuringRunReturnsRunHeld (0.44s)
+=== RUN   TestBriefEditDuringRunReachesNextStep
+--- PASS: TestBriefEditDuringRunReachesNextStep (0.44s)
+=== RUN   TestTaskReferencesAndResolution
+--- PASS: TestTaskReferencesAndResolution (0.38s)
+=== RUN   TestTaskNotes
+--- PASS: TestTaskNotes (1.61s)
+=== RUN   TestThreadNotesFreshness
+--- PASS: TestThreadNotesFreshness (0.63s)
+=== RUN   TestToolPermissionsSaveThroughTheHostUnderARevision
+--- PASS: TestToolPermissionsSaveThroughTheHostUnderARevision (0.09s)
+=== RUN   TestToolPermissionsRejectInvalidAndOversizedLists
+--- PASS: TestToolPermissionsRejectInvalidAndOversizedLists (0.12s)
+=== RUN   TestToolPermissionsImportTheRetiredDesktopFile
+--- PASS: TestToolPermissionsImportTheRetiredDesktopFile (0.22s)
+=== RUN   TestToolPermissionsApplyToTheNextRun
+--- PASS: TestToolPermissionsApplyToTheNextRun (0.38s)
+=== RUN   TestWorktreeCleanupOutcomes
+=== RUN   TestWorktreeCleanupOutcomes/clean_worktree_is_removed
+=== RUN   TestWorktreeCleanupOutcomes/dirty_refuses,_keep_branch_refuses,_inspected_discard_removes
+=== RUN   TestWorktreeCleanupOutcomes/a_discard_of_changed_work_is_stale
+=== RUN   TestWorktreeCleanupOutcomes/unapplied_commits_refuse;_keep_branch_keeps_them
+=== RUN   TestWorktreeCleanupOutcomes/ignored_local_files_refuse_the_default
+=== RUN   TestWorktreeCleanupOutcomes/uncertain_ownership_is_retained_only
+=== RUN   TestWorktreeCleanupOutcomes/missing_directory_is_diagnosed_and_detachable
+=== RUN   TestWorktreeCleanupOutcomes/delete_session_is_a_different_operation
+--- PASS: TestWorktreeCleanupOutcomes (7.38s)
+    --- PASS: TestWorktreeCleanupOutcomes/clean_worktree_is_removed (0.56s)
+    --- PASS: TestWorktreeCleanupOutcomes/dirty_refuses,_keep_branch_refuses,_inspected_discard_removes (0.93s)
+    --- PASS: TestWorktreeCleanupOutcomes/a_discard_of_changed_work_is_stale (1.49s)
+    --- PASS: TestWorktreeCleanupOutcomes/unapplied_commits_refuse;_keep_branch_keeps_them (0.94s)
+    --- PASS: TestWorktreeCleanupOutcomes/ignored_local_files_refuse_the_default (0.83s)
+    --- PASS: TestWorktreeCleanupOutcomes/uncertain_ownership_is_retained_only (0.44s)
+    --- PASS: TestWorktreeCleanupOutcomes/missing_directory_is_diagnosed_and_detachable (0.45s)
+    --- PASS: TestWorktreeCleanupOutcomes/delete_session_is_a_different_operation (1.18s)
+=== RUN   TestBorrowerAndDependentsThroughDesktop
+--- PASS: TestBorrowerAndDependentsThroughDesktop (1.48s)
+=== RUN   TestDesktopWorktreeRuntimeLifecycle
+--- PASS: TestDesktopWorktreeRuntimeLifecycle (1.04s)
+=== RUN   TestSessionCheckoutScopesSearchFindAndReveal
+--- PASS: TestSessionCheckoutScopesSearchFindAndReveal (0.37s)
+PASS
+ok  	github.com/edynasty/LumenCortex-Desktop/internal/backend	139.390s

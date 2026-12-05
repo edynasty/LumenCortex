@@ -1,0 +1,11 @@
+{
+  "scope": {
+    "workspaceId": "string-2",
+    "sessionId": "string-2"
+  },
+  "keepBranch": true,
+  "discard": {
+    "expectHead": "string-3",
+    "expectStatusDigest": "string-3"
+  }
+}

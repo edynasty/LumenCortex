@@ -1,0 +1,573 @@
+{
+  "schema": "lc.host.desktop.frontier-overlay.v1",
+  "status": "DESIGN_SUPPLEMENT_READY_FOR_REVIEW",
+  "core_main": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+  "host_candidate": "e1b169e7ae6d69a9bf35dd12bd0d85ff516b581c",
+  "desktop_baseline": "5721539c755472fe6af64b59bb743c345a40cc4e",
+  "inherited_frontier": "../host-contract-v1-20261201/DESIGN_FRONTIER.json",
+  "inherited_nodes": [
+    {
+      "id": "HP-01",
+      "depends_on": [],
+      "state": "IMPLEMENTED",
+      "phase": "HP-P0"
+    },
+    {
+      "id": "HP-02",
+      "depends_on": [],
+      "state": "READY",
+      "phase": "HP-P2"
+    },
+    {
+      "id": "HP-03",
+      "depends_on": [],
+      "state": "FROZEN",
+      "phase": "HP-P4"
+    },
+    {
+      "id": "HP-04",
+      "depends_on": [],
+      "state": "IMPLEMENTED",
+      "phase": "HP-P0"
+    },
+    {
+      "id": "HP-05",
+      "depends_on": [
+        "HP-01",
+        "HP-04"
+      ],
+      "state": "IMPLEMENTED",
+      "phase": "HP-P1"
+    },
+    {
+      "id": "HP-06",
+      "depends_on": [
+        "HP-04"
+      ],
+      "state": "IMPLEMENTED",
+      "phase": "HP-P1"
+    },
+    {
+      "id": "HP-07",
+      "depends_on": [
+        "HP-02",
+        "HP-05"
+      ],
+      "state": "READY",
+      "phase": "HP-P2"
+    },
+    {
+      "id": "HP-08",
+      "depends_on": [
+        "HP-04",
+        "HP-05"
+      ],
+      "state": "IMPLEMENTED",
+      "phase": "HP-P1"
+    },
+    {
+      "id": "HP-09",
+      "depends_on": [
+        "HP-05",
+        "HP-08"
+      ],
+      "state": "IMPLEMENTED",
+      "phase": "HP-P1"
+    },
+    {
+      "id": "HP-10",
+      "depends_on": [
+        "HP-05"
+      ],
+      "state": "IMPLEMENTED",
+      "phase": "HP-P1"
+    },
+    {
+      "id": "HP-11",
+      "depends_on": [
+        "HP-10"
+      ],
+      "state": "IMPLEMENTED",
+      "phase": "HP-P1",
+      "remaining": "HP-P3: budgeted periodic re-verification of active subscriptions"
+    },
+    {
+      "id": "HP-12",
+      "depends_on": [
+        "HP-02",
+        "HP-05"
+      ],
+      "state": "IMPLEMENTED",
+      "phase": "HP-P1",
+      "remaining": "HP-P2: durable admission receipts"
+    },
+    {
+      "id": "HP-13",
+      "depends_on": [
+        "HP-02",
+        "HP-03"
+      ],
+      "state": "READY",
+      "phase": "HP-P2"
+    },
+    {
+      "id": "HP-14",
+      "depends_on": [
+        "HP-02",
+        "HP-13"
+      ],
+      "state": "FROZEN",
+      "phase": "HP-P3"
+    },
+    {
+      "id": "HP-15",
+      "depends_on": [
+        "HP-03",
+        "HP-14"
+      ],
+      "state": "FROZEN",
+      "phase": "HP-P3"
+    },
+    {
+      "id": "HP-16",
+      "depends_on": [
+        "HP-02",
+        "HP-07",
+        "HP-13"
+      ],
+      "state": "FROZEN",
+      "phase": "HP-P4"
+    },
+    {
+      "id": "HP-17",
+      "depends_on": [
+        "HP-13",
+        "HP-14"
+      ],
+      "state": "FROZEN",
+      "phase": "HP-P4"
+    },
+    {
+      "id": "HP-18",
+      "depends_on": [
+        "HP-02",
+        "HP-12"
+      ],
+      "state": "FROZEN",
+      "phase": "HP-P3"
+    },
+    {
+      "id": "HP-19",
+      "depends_on": [
+        "HP-02",
+        "HP-12",
+        "HP-18"
+      ],
+      "state": "READY",
+      "phase": "HP-P2"
+    },
+    {
+      "id": "HP-20",
+      "depends_on": [
+        "HP-13"
+      ],
+      "state": "READY",
+      "phase": "HP-P2"
+    },
+    {
+      "id": "HP-21",
+      "depends_on": [
+        "HP-03",
+        "HP-05",
+        "HP-15"
+      ],
+      "state": "FROZEN",
+      "phase": "HP-P4"
+    },
+    {
+      "id": "HP-22",
+      "depends_on": [
+        "HP-04",
+        "HP-05",
+        "HP-07",
+        "HP-11",
+        "HP-12",
+        "HP-13",
+        "HP-18",
+        "HP-19",
+        "HP-21"
+      ],
+      "state": "IMPLEMENTED",
+      "phase": "HP-P1",
+      "remaining": "P1 subset only (HP-G01..G07, HP-G22/G23 baseline); later gates per phase; one final full acceptance at HP-P5"
+    },
+    {
+      "id": "HP-23",
+      "depends_on": [
+        "HP-01"
+      ],
+      "state": "IMPLEMENTED",
+      "phase": "HP-P1"
+    },
+    {
+      "id": "HP-24",
+      "depends_on": [
+        "HP-05",
+        "HP-07",
+        "HP-22",
+        "HP-23"
+      ],
+      "state": "FROZEN",
+      "phase": "HP-P5"
+    }
+  ],
+  "inherited_phases": [
+    {
+      "id": "HP-P0",
+      "name": "Owner batch / contract freeze",
+      "depends_on": [],
+      "state": "IMPLEMENTED"
+    },
+    {
+      "id": "HP-P1",
+      "name": "Facade / Embedded / fixtures",
+      "depends_on": [
+        "HP-P0"
+      ],
+      "state": "IMPLEMENTED",
+      "target": "HOST_CONTRACT_V1_READY_FOR_INDEPENDENT_REVIEW"
+    },
+    {
+      "id": "HP-P2",
+      "name": "Daemon / local auth / durable admission",
+      "depends_on": [
+        "HP-P1"
+      ],
+      "state": "READY",
+      "note": "Needs HP-P1 independent review and Owner authorization."
+    },
+    {
+      "id": "HP-P3",
+      "name": "Replay / reconciliation / multi-workspace",
+      "depends_on": [
+        "HP-P2"
+      ],
+      "state": "FROZEN"
+    },
+    {
+      "id": "HP-P4",
+      "name": "PTY / LSP / DAP / plugins",
+      "depends_on": [
+        "HP-P3"
+      ],
+      "state": "FROZEN"
+    },
+    {
+      "id": "HP-P5",
+      "name": "Desktop cutover / retire product embedded path",
+      "depends_on": [
+        "HP-P4"
+      ],
+      "state": "FROZEN"
+    }
+  ],
+  "inherited_status_unchanged": true,
+  "supplemental_nodes": [
+    {
+      "id": "HB-S01",
+      "topic": "Scope completion and phased use-case coverage",
+      "inherited_decisions": [
+        "HP-05",
+        "HP-22",
+        "HP-23",
+        "HP-24"
+      ],
+      "depends_on": [
+        "HP-05",
+        "HP-22",
+        "HP-23",
+        "HP-24"
+      ],
+      "recommended": "A",
+      "status": "PROPOSED",
+      "delivery": "P1C; full P5 coverage",
+      "authority": "OWNER_SCOPE",
+      "implementation_authorized": false,
+      "detail": "HOST_CONTRACT_DESIGN_SUPPLEMENT.md",
+      "section_id": "HB-S01"
+    },
+    {
+      "id": "HB-S02",
+      "topic": "Nested public wire projections",
+      "inherited_decisions": [
+        "HP-04",
+        "HP-05",
+        "HP-06",
+        "HP-08",
+        "HP-10",
+        "HP-11"
+      ],
+      "depends_on": [
+        "HP-04",
+        "HP-05",
+        "HP-06",
+        "HP-08",
+        "HP-10",
+        "HP-11",
+        "HB-S01"
+      ],
+      "recommended": "A",
+      "status": "PROPOSED",
+      "delivery": "P1C and phased projection",
+      "authority": "DERIVED_CONTRACT",
+      "implementation_authorized": false,
+      "detail": "HOST_CONTRACT_DESIGN_SUPPLEMENT.md",
+      "section_id": "HB-S02"
+    },
+    {
+      "id": "HB-S03",
+      "topic": "Run intent, cancel scope, durable command identity",
+      "inherited_decisions": [
+        "HP-02",
+        "HP-12",
+        "HP-13",
+        "HP-18"
+      ],
+      "depends_on": [
+        "HP-02",
+        "HP-12",
+        "HP-13",
+        "HP-18",
+        "HB-S01"
+      ],
+      "recommended": "A",
+      "status": "PROPOSED",
+      "delivery": "P1C/P2/P3",
+      "authority": "DERIVED_SAFETY",
+      "implementation_authorized": false,
+      "detail": "HOST_CONTRACT_DESIGN_SUPPLEMENT.md",
+      "section_id": "HB-S03"
+    },
+    {
+      "id": "HB-S04",
+      "topic": "Approval, policy, configuration and credentials",
+      "inherited_decisions": [
+        "HP-09",
+        "HP-13",
+        "HP-15",
+        "HP-20"
+      ],
+      "depends_on": [
+        "HP-09",
+        "HP-13",
+        "HP-15",
+        "HP-20",
+        "HB-S01",
+        "HB-S03"
+      ],
+      "recommended": "A",
+      "status": "PROPOSED",
+      "delivery": "P1C/P2/P3",
+      "authority": "DERIVED_SAFETY",
+      "implementation_authorized": false,
+      "detail": "HOST_CONTRACT_DESIGN_SUPPLEMENT.md",
+      "section_id": "HB-S04"
+    },
+    {
+      "id": "HB-S05",
+      "topic": "Unknown state/event conservatism and optional text stream",
+      "inherited_decisions": [
+        "HP-08",
+        "HP-10",
+        "HP-11",
+        "HP-22"
+      ],
+      "depends_on": [
+        "HP-08",
+        "HP-10",
+        "HP-11",
+        "HP-22",
+        "HB-S02"
+      ],
+      "recommended": "A",
+      "status": "PROPOSED",
+      "delivery": "P1C/P3/P5",
+      "authority": "OWNER_PRODUCT_CLASSIFICATION",
+      "implementation_authorized": false,
+      "detail": "HOST_CONTRACT_DESIGN_SUPPLEMENT.md",
+      "section_id": "HB-S05"
+    },
+    {
+      "id": "HB-S06",
+      "topic": "Lifecycle and PTY/LSP/DAP resources",
+      "inherited_decisions": [
+        "HP-02",
+        "HP-14",
+        "HP-16",
+        "HP-17",
+        "HP-19"
+      ],
+      "depends_on": [
+        "HP-02",
+        "HP-14",
+        "HP-16",
+        "HP-17",
+        "HP-19",
+        "HB-S03",
+        "HB-S04"
+      ],
+      "recommended": "A",
+      "status": "PROPOSED",
+      "delivery": "P2/P3/P4/P5",
+      "authority": "DERIVED_LIFECYCLE",
+      "implementation_authorized": false,
+      "detail": "HOST_CONTRACT_DESIGN_SUPPLEMENT.md",
+      "section_id": "HB-S06"
+    },
+    {
+      "id": "HB-S07",
+      "topic": "Plugin and contribution registry",
+      "inherited_decisions": [
+        "HP-03",
+        "HP-15",
+        "HP-21",
+        "HP-24"
+      ],
+      "depends_on": [
+        "HP-03",
+        "HP-15",
+        "HP-21",
+        "HP-24",
+        "HB-S01",
+        "HB-S04"
+      ],
+      "recommended": "A",
+      "status": "PROPOSED",
+      "delivery": "P4",
+      "authority": "DERIVED_PLUGIN",
+      "implementation_authorized": false,
+      "detail": "HOST_CONTRACT_DESIGN_SUPPLEMENT.md",
+      "section_id": "HB-S07"
+    },
+    {
+      "id": "HB-S08",
+      "topic": "Real Desktop compatibility and final cutover",
+      "inherited_decisions": [
+        "HP-22",
+        "HP-23",
+        "HP-24"
+      ],
+      "depends_on": [
+        "HP-22",
+        "HP-23",
+        "HP-24",
+        "HB-S01",
+        "HB-S02",
+        "HB-S03",
+        "HB-S04",
+        "HB-S05",
+        "HB-S06",
+        "HB-S07"
+      ],
+      "recommended": "A",
+      "status": "PROPOSED",
+      "delivery": "all stages/P5",
+      "authority": "DERIVED_ACCEPTANCE",
+      "implementation_authorized": false,
+      "detail": "HOST_CONTRACT_DESIGN_SUPPLEMENT.md",
+      "section_id": "HB-S08"
+    }
+  ],
+  "decision_graph_acyclic": true,
+  "owner_frontier": [
+    "HB-S01",
+    "HB-S05"
+  ],
+  "independent_review_frontier": [
+    "HP-P1",
+    "HB-S01..08 consistency and scope"
+  ],
+  "recommended_delivery_phases": [
+    {
+      "id": "HP-P0",
+      "state": "INHERITED_IMPLEMENTED",
+      "depends_on": []
+    },
+    {
+      "id": "HP-P1",
+      "state": "IMPLEMENTED_SELF_VERIFIED_REVIEW_PENDING_AT_PIN",
+      "depends_on": [
+        "HP-P0"
+      ]
+    },
+    {
+      "id": "HP-P1C",
+      "state": "PROPOSED_NOT_AUTHORIZED",
+      "depends_on": [
+        "HP-P1"
+      ],
+      "additional_gates": [
+        "independent HP-P1 findings classified",
+        "supplement approved",
+        "separate implementation authorization"
+      ]
+    },
+    {
+      "id": "HP-P2",
+      "state": "RECOMMENDED_HOLD",
+      "depends_on": [
+        "HP-P1C"
+      ],
+      "additional_gates": [
+        "HP-P1 and P1C accepted",
+        "separate P2 authorization"
+      ]
+    },
+    {
+      "id": "HP-P3",
+      "state": "FROZEN_BASE_WITH_PROPOSED_SCOPE_DELTA",
+      "depends_on": [
+        "HP-P2"
+      ]
+    },
+    {
+      "id": "HP-P4",
+      "state": "FROZEN_BASE_WITH_PROPOSED_SCOPE_DELTA",
+      "depends_on": [
+        "HP-P3"
+      ]
+    },
+    {
+      "id": "HP-P5",
+      "state": "FROZEN_BASE_WITH_PROPOSED_SCOPE_DELTA",
+      "depends_on": [
+        "HP-P4"
+      ],
+      "additional_gates": [
+        "all used bindings resolved",
+        "no direct runtime or DB/config bypass",
+        "real old client and native Desktop acceptance"
+      ]
+    }
+  ],
+  "authorized_new_production_work": [],
+  "unchanged_independent_tracks": [
+    "TB2 on RC3",
+    "Desktop independent UI and fixtures"
+  ],
+  "explicit_separate_authorization": [
+    "CORE-REQ-02 write",
+    "CORE-REQ-06 unsaved-buffer overlay",
+    "product version/Tag/Release",
+    "optional text-delta capability"
+  ],
+  "out_of_scope": [
+    "remote",
+    "mobile",
+    "relay",
+    "cross-device sync",
+    "plugin marketplace",
+    "Node business backend",
+    "arbitrary process hot migration"
+  ]
+}

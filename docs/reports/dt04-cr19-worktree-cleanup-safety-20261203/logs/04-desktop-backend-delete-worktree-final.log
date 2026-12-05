@@ -1,0 +1,3 @@
+$ (Desktop 3170af81 + replace => candidate) go test -count=1 -run Delete|Worktree|KeepBranch|Discard|Remove|Inspect|R5 ./internal/backend
+ok  	github.com/edynasty/LumenCortex-Desktop/internal/backend	39.509s
+exit=0

@@ -1,0 +1,483 @@
+{
+  "date": "2026-12-01",
+  "method": "source read only; no upstream builds",
+  "sources": [
+    {
+      "repository": "stablyai/orca",
+      "revision": "3eda507b0d0e6b22b7595a0a5af9f5f8ee9888ca",
+      "path": "src/shared/plugins/manifest/plugin-manifest.ts",
+      "url": "https://github.com/stablyai/orca/blob/3eda507b0d0e6b22b7595a0a5af9f5f8ee9888ca/src/shared/plugins/manifest/plugin-manifest.ts",
+      "downloaded": true,
+      "sha256": "5e067ff99c0c3553a97ae974e53e6105b12639e4bb41f5701e9f857d5a999d89",
+      "lines": 306
+    },
+    {
+      "repository": "stablyai/orca",
+      "revision": "3eda507b0d0e6b22b7595a0a5af9f5f8ee9888ca",
+      "path": "src/shared/plugins/manifest/plugin-manifest-compatibility.ts",
+      "url": "https://github.com/stablyai/orca/blob/3eda507b0d0e6b22b7595a0a5af9f5f8ee9888ca/src/shared/plugins/manifest/plugin-manifest-compatibility.ts",
+      "downloaded": true,
+      "sha256": "8b9c30b12a76c7bfbe8bf6deb5c071587b11f4df15c2c13a9209be0c280e1da9",
+      "lines": 41
+    },
+    {
+      "repository": "stablyai/orca",
+      "revision": "3eda507b0d0e6b22b7595a0a5af9f5f8ee9888ca",
+      "path": "src/shared/plugins/contributions/plugin-execution-profile.ts",
+      "url": "https://github.com/stablyai/orca/blob/3eda507b0d0e6b22b7595a0a5af9f5f8ee9888ca/src/shared/plugins/contributions/plugin-execution-profile.ts",
+      "downloaded": true,
+      "sha256": "873fe87b0a573f5d80c6c33985103832af4bafea9d977a8f288f4f0dc6505432",
+      "lines": 79
+    },
+    {
+      "repository": "stablyai/orca",
+      "revision": "3eda507b0d0e6b22b7595a0a5af9f5f8ee9888ca",
+      "path": "src/shared/plugins/contributions/plugin-contribution-points.ts",
+      "url": "https://github.com/stablyai/orca/blob/3eda507b0d0e6b22b7595a0a5af9f5f8ee9888ca/src/shared/plugins/contributions/plugin-contribution-points.ts",
+      "downloaded": true,
+      "sha256": "9480ac4124dff6700fdc507a5c30ed6b1d3240e336bd2df4da696ed100d9862a",
+      "lines": 299
+    },
+    {
+      "repository": "stablyai/orca",
+      "revision": "3eda507b0d0e6b22b7595a0a5af9f5f8ee9888ca",
+      "path": "src/shared/plugins/workers/plugin-host-api.ts",
+      "url": "https://github.com/stablyai/orca/blob/3eda507b0d0e6b22b7595a0a5af9f5f8ee9888ca/src/shared/plugins/workers/plugin-host-api.ts",
+      "downloaded": true,
+      "sha256": "12cbf1e1765d5bd8af14111d41e3f4c0486094da022c37c0904948ca267f0407",
+      "lines": 348
+    },
+    {
+      "repository": "stablyai/orca",
+      "revision": "3eda507b0d0e6b22b7595a0a5af9f5f8ee9888ca",
+      "path": "src/shared/plugins/workers/plugin-host-method-spec.ts",
+      "url": "https://github.com/stablyai/orca/blob/3eda507b0d0e6b22b7595a0a5af9f5f8ee9888ca/src/shared/plugins/workers/plugin-host-method-spec.ts",
+      "downloaded": true,
+      "sha256": "cc110aa73ebaa8b48dc9fc32a3abd6527ab6a83fec7d538bb0106b4d03819dcb",
+      "lines": 72
+    },
+    {
+      "repository": "stablyai/orca",
+      "revision": "3eda507b0d0e6b22b7595a0a5af9f5f8ee9888ca",
+      "path": "src/shared/plugins/frames/plugin-protocol.ts",
+      "url": "https://github.com/stablyai/orca/blob/3eda507b0d0e6b22b7595a0a5af9f5f8ee9888ca/src/shared/plugins/frames/plugin-protocol.ts",
+      "downloaded": true,
+      "sha256": "8f3946d00a8afb28a357ea23297951a56222a96e86ba8447e287d42132f914eb",
+      "lines": 149
+    },
+    {
+      "repository": "stablyai/orca",
+      "revision": "3eda507b0d0e6b22b7595a0a5af9f5f8ee9888ca",
+      "path": "src/shared/plugins/capabilities/plugin-capability-gate.ts",
+      "url": "https://github.com/stablyai/orca/blob/3eda507b0d0e6b22b7595a0a5af9f5f8ee9888ca/src/shared/plugins/capabilities/plugin-capability-gate.ts",
+      "downloaded": true,
+      "sha256": "437fe468ec0427168815bfbec6a2edb9befca07ce6d8e14a1685461cc0608610",
+      "lines": 92
+    },
+    {
+      "repository": "stablyai/orca",
+      "revision": "3eda507b0d0e6b22b7595a0a5af9f5f8ee9888ca",
+      "path": "src/main/plugins/workers/host-api/plugin-host-methods.ts",
+      "url": "https://github.com/stablyai/orca/blob/3eda507b0d0e6b22b7595a0a5af9f5f8ee9888ca/src/main/plugins/workers/host-api/plugin-host-methods.ts",
+      "downloaded": true,
+      "sha256": "a5f70350f7371236f361335c2e8b96e41cbf8a6df1bede1c181634356d2bf2eb",
+      "lines": 231
+    },
+    {
+      "repository": "stablyai/orca",
+      "revision": "3eda507b0d0e6b22b7595a0a5af9f5f8ee9888ca",
+      "path": "src/main/plugins/workers/parent-process/plugin-host-process.ts",
+      "url": "https://github.com/stablyai/orca/blob/3eda507b0d0e6b22b7595a0a5af9f5f8ee9888ca/src/main/plugins/workers/parent-process/plugin-host-process.ts",
+      "downloaded": true,
+      "sha256": "0c9ae679c5434be6f4f813ad5cf3e5d413f1f838d250fc4735100cb450f22eb8",
+      "lines": 309
+    },
+    {
+      "repository": "stablyai/orca",
+      "revision": "3eda507b0d0e6b22b7595a0a5af9f5f8ee9888ca",
+      "path": "src/main/plugins/workers/parent-process/plugin-worker-env.ts",
+      "url": "https://github.com/stablyai/orca/blob/3eda507b0d0e6b22b7595a0a5af9f5f8ee9888ca/src/main/plugins/workers/parent-process/plugin-worker-env.ts",
+      "downloaded": true,
+      "sha256": "0e6178a944af3d2d94bb19e3eba86e2a195698e2151006024b462423d2662923",
+      "lines": 83
+    },
+    {
+      "repository": "stablyai/orca",
+      "revision": "3eda507b0d0e6b22b7595a0a5af9f5f8ee9888ca",
+      "path": "src/main/plugins/workers/worker-supervision/plugin-supervisor.ts",
+      "url": "https://github.com/stablyai/orca/blob/3eda507b0d0e6b22b7595a0a5af9f5f8ee9888ca/src/main/plugins/workers/worker-supervision/plugin-supervisor.ts",
+      "downloaded": true,
+      "sha256": "476d48281a6bc85814c4398c8d74104078ebbe3b6c08efc6c1073a431ceb0998",
+      "lines": 81
+    },
+    {
+      "repository": "stablyai/orca",
+      "revision": "3eda507b0d0e6b22b7595a0a5af9f5f8ee9888ca",
+      "path": "src/main/plugins/workers/worker-supervision/plugin-worker-startup.ts",
+      "url": "https://github.com/stablyai/orca/blob/3eda507b0d0e6b22b7595a0a5af9f5f8ee9888ca/src/main/plugins/workers/worker-supervision/plugin-worker-startup.ts",
+      "downloaded": true,
+      "sha256": "d38407c6dba33d73799b391e7269403b7bbd0b86702bf8f79d47bd53c7b321c8",
+      "lines": 138
+    },
+    {
+      "repository": "stablyai/orca",
+      "revision": "3eda507b0d0e6b22b7595a0a5af9f5f8ee9888ca",
+      "path": "src/main/plugins/panels/guest-isolation/plugin-frame-session-policies.ts",
+      "url": "https://github.com/stablyai/orca/blob/3eda507b0d0e6b22b7595a0a5af9f5f8ee9888ca/src/main/plugins/panels/guest-isolation/plugin-frame-session-policies.ts",
+      "downloaded": true,
+      "sha256": "32d76fea1ba935ad406ea1bcc452630cbe986056f0de491c8564a03840ac148c",
+      "lines": 37
+    },
+    {
+      "repository": "stablyai/orca",
+      "revision": "3eda507b0d0e6b22b7595a0a5af9f5f8ee9888ca",
+      "path": "src/main/plugins/panels/guest-isolation/plugin-frame-request-policy.ts",
+      "url": "https://github.com/stablyai/orca/blob/3eda507b0d0e6b22b7595a0a5af9f5f8ee9888ca/src/main/plugins/panels/guest-isolation/plugin-frame-request-policy.ts",
+      "downloaded": true,
+      "sha256": "1bbc980ccf85073dfcd63c05127c3b43019e24880cd6f6252ca60069d54c4866",
+      "lines": 36
+    },
+    {
+      "repository": "stablyai/orca",
+      "revision": "3eda507b0d0e6b22b7595a0a5af9f5f8ee9888ca",
+      "path": "src/renderer/src/components/plugins/presentation/plugin-consent-copy.ts",
+      "url": "https://github.com/stablyai/orca/blob/3eda507b0d0e6b22b7595a0a5af9f5f8ee9888ca/src/renderer/src/components/plugins/presentation/plugin-consent-copy.ts",
+      "downloaded": true,
+      "sha256": "7fd4023bbb5190cc02ea571b58c7d1d88c07848905b22a4d8100e893785779ca",
+      "lines": 69
+    },
+    {
+      "repository": "stablyai/orca",
+      "revision": "3eda507b0d0e6b22b7595a0a5af9f5f8ee9888ca",
+      "path": "src/main/plugins/storage/plugin-storage-store.ts",
+      "url": "https://github.com/stablyai/orca/blob/3eda507b0d0e6b22b7595a0a5af9f5f8ee9888ca/src/main/plugins/storage/plugin-storage-store.ts",
+      "downloaded": true,
+      "sha256": "7a1cc81d1c4357e075473b7794559101a5a6ad99aeb7482eba64f105a4247d1a",
+      "lines": 111
+    },
+    {
+      "repository": "stablyai/orca",
+      "revision": "3eda507b0d0e6b22b7595a0a5af9f5f8ee9888ca",
+      "path": "src/main/plugins/events/plugin-event-delivery.ts",
+      "url": "https://github.com/stablyai/orca/blob/3eda507b0d0e6b22b7595a0a5af9f5f8ee9888ca/src/main/plugins/events/plugin-event-delivery.ts",
+      "downloaded": true,
+      "sha256": "00afee67c8ad73a377bd621f8158f6887c132cefa52ddfc41b5eb546fb6256a7",
+      "lines": 102
+    },
+    {
+      "repository": "stablyai/orca",
+      "revision": "3eda507b0d0e6b22b7595a0a5af9f5f8ee9888ca",
+      "path": "src/main/orcad/host-runtime/orcad-entry.ts",
+      "url": "https://github.com/stablyai/orca/blob/3eda507b0d0e6b22b7595a0a5af9f5f8ee9888ca/src/main/orcad/host-runtime/orcad-entry.ts",
+      "downloaded": true,
+      "sha256": "284f74617754be0003f8c1fb5e600f27deb08c65154e6992655ce8b7e2043f09",
+      "lines": 27
+    },
+    {
+      "repository": "stablyai/orca",
+      "revision": "3eda507b0d0e6b22b7595a0a5af9f5f8ee9888ca",
+      "path": "src/main/orcad/host-lifecycle/orcad-lifecycle.ts",
+      "url": "https://github.com/stablyai/orca/blob/3eda507b0d0e6b22b7595a0a5af9f5f8ee9888ca/src/main/orcad/host-lifecycle/orcad-lifecycle.ts",
+      "downloaded": true,
+      "sha256": "f122a4d2c692dcee1619e576de0302df83a7455f8bf9a37508b742823b46c6ca",
+      "lines": 282
+    },
+    {
+      "repository": "getpaseo/paseo",
+      "revision": "0f3ed9118b848331aa5fe750df78d0764f7784d0",
+      "path": "packages/desktop/src/daemon/quit-lifecycle.ts",
+      "url": "https://github.com/getpaseo/paseo/blob/0f3ed9118b848331aa5fe750df78d0764f7784d0/packages/desktop/src/daemon/quit-lifecycle.ts",
+      "downloaded": true,
+      "sha256": "6e38764e0ade63da39e5861ada25aa8f969c7759297f2bc443a2ce33efee1085",
+      "lines": 167
+    },
+    {
+      "repository": "getpaseo/paseo",
+      "revision": "0f3ed9118b848331aa5fe750df78d0764f7784d0",
+      "path": "packages/server/src/server/daemon-instance.ts",
+      "url": "https://github.com/getpaseo/paseo/blob/0f3ed9118b848331aa5fe750df78d0764f7784d0/packages/server/src/server/daemon-instance.ts",
+      "downloaded": true,
+      "sha256": "de137b83c628649e5512119df2997d2d0992bec3a58c39acb417d88ba147f447",
+      "lines": 315
+    },
+    {
+      "repository": "getpaseo/paseo",
+      "revision": "0f3ed9118b848331aa5fe750df78d0764f7784d0",
+      "path": "packages/server/src/terminal/terminal-worker-ownership.ts",
+      "url": "https://github.com/getpaseo/paseo/blob/0f3ed9118b848331aa5fe750df78d0764f7784d0/packages/server/src/terminal/terminal-worker-ownership.ts",
+      "downloaded": true,
+      "sha256": "c9d2ab83e3a0a66563eeae7725dae18f8e003a8378f40e8da3ea541754fba541",
+      "lines": 89
+    },
+    {
+      "repository": "getpaseo/paseo",
+      "revision": "0f3ed9118b848331aa5fe750df78d0764f7784d0",
+      "path": "packages/server/src/server/daemon-worker.ts",
+      "url": "https://github.com/getpaseo/paseo/blob/0f3ed9118b848331aa5fe750df78d0764f7784d0/packages/server/src/server/daemon-worker.ts",
+      "downloaded": true,
+      "sha256": "2d80e20a6c26e77c63adbb1f05fc5c60672386a5c3318d097df0d20fa6143076",
+      "lines": 396
+    },
+    {
+      "repository": "getpaseo/paseo",
+      "revision": "0f3ed9118b848331aa5fe750df78d0764f7784d0",
+      "path": "packages/server/src/server/plugins/runtime.ts",
+      "url": "https://github.com/getpaseo/paseo/blob/0f3ed9118b848331aa5fe750df78d0764f7784d0/packages/server/src/server/plugins/runtime.ts",
+      "downloaded": true,
+      "sha256": "20e157be88014ff0a014f4f1a3b1bdabab15a957c80fa436262be0afbe07dce5",
+      "lines": 1919
+    },
+    {
+      "repository": "getpaseo/paseo",
+      "revision": "0f3ed9118b848331aa5fe750df78d0764f7784d0",
+      "path": "packages/server/src/server/plugins/plugin-process.ts",
+      "url": "https://github.com/getpaseo/paseo/blob/0f3ed9118b848331aa5fe750df78d0764f7784d0/packages/server/src/server/plugins/plugin-process.ts",
+      "downloaded": true,
+      "sha256": "67ef481aebc44189bf2adf9f81f21f06ff74cffa0883e7f3452471d9de1c4aba",
+      "lines": 1294
+    },
+    {
+      "repository": "getpaseo/paseo",
+      "revision": "0f3ed9118b848331aa5fe750df78d0764f7784d0",
+      "path": "packages/server/src/server/plugins/compiler-imports.ts",
+      "url": "https://github.com/getpaseo/paseo/blob/0f3ed9118b848331aa5fe750df78d0764f7784d0/packages/server/src/server/plugins/compiler-imports.ts",
+      "downloaded": true,
+      "sha256": "fc36be49841397f7954e5b25ef77fa4375b645b5e96f215031c9e5a08dcb9fb6",
+      "lines": 126
+    },
+    {
+      "repository": "getpaseo/paseo",
+      "revision": "0f3ed9118b848331aa5fe750df78d0764f7784d0",
+      "path": "packages/app/src/plugins/client-runtime.ts",
+      "url": "https://github.com/getpaseo/paseo/blob/0f3ed9118b848331aa5fe750df78d0764f7784d0/packages/app/src/plugins/client-runtime.ts",
+      "downloaded": true,
+      "sha256": "e6e048b9a90e79907d58aab3ac615035d920c602c2e0be2f85f9df09894ea732",
+      "lines": 72
+    },
+    {
+      "repository": "getpaseo/paseo",
+      "revision": "0f3ed9118b848331aa5fe750df78d0764f7784d0",
+      "path": "packages/app/src/plugins/uncaught-errors.ts",
+      "url": "https://github.com/getpaseo/paseo/blob/0f3ed9118b848331aa5fe750df78d0764f7784d0/packages/app/src/plugins/uncaught-errors.ts",
+      "downloaded": true,
+      "sha256": "ee99bf4666a9e3257da2dcf093f83f67abd84585aec25ea4cba041979c434704",
+      "lines": 112
+    },
+    {
+      "repository": "getpaseo/paseo",
+      "revision": "0f3ed9118b848331aa5fe750df78d0764f7784d0",
+      "path": "packages/app/src/plugins/evaluate.ts",
+      "url": "https://github.com/getpaseo/paseo/blob/0f3ed9118b848331aa5fe750df78d0764f7784d0/packages/app/src/plugins/evaluate.ts",
+      "downloaded": true,
+      "sha256": "de708bcd9462eda175337ccf85f7685435090b6c399ba707474ec138b234eb8e",
+      "lines": 703
+    },
+    {
+      "repository": "getpaseo/paseo",
+      "revision": "0f3ed9118b848331aa5fe750df78d0764f7784d0",
+      "path": "packages/plugin/src/server/provider.ts",
+      "url": "https://github.com/getpaseo/paseo/blob/0f3ed9118b848331aa5fe750df78d0764f7784d0/packages/plugin/src/server/provider.ts",
+      "downloaded": true,
+      "sha256": "e3d93bdd4e68ebaca4dba2366d6d976c8f801ba7b3e18d2fae411a7cb8437b05",
+      "lines": 1708
+    },
+    {
+      "repository": "getpaseo/paseo",
+      "revision": "0f3ed9118b848331aa5fe750df78d0764f7784d0",
+      "path": "packages/server/src/server/agent/plugin-provider.ts",
+      "url": "https://github.com/getpaseo/paseo/blob/0f3ed9118b848331aa5fe750df78d0764f7784d0/packages/server/src/server/agent/plugin-provider.ts",
+      "downloaded": true,
+      "sha256": "9a9f6e0cb66bd4c5fd4de44154cdbffa408633114badd1b419628c098b343b36",
+      "lines": 2453
+    },
+    {
+      "repository": "getpaseo/paseo",
+      "revision": "0f3ed9118b848331aa5fe750df78d0764f7784d0",
+      "path": "packages/server/src/server/plugins/manifest.ts",
+      "url": "https://github.com/getpaseo/paseo/blob/0f3ed9118b848331aa5fe750df78d0764f7784d0/packages/server/src/server/plugins/manifest.ts",
+      "downloaded": true,
+      "sha256": "51205af56fb879e398ecc5842b16190ce2bbb09e8e1125649a930d0e9084e3f6",
+      "lines": 48
+    },
+    {
+      "repository": "getpaseo/paseo",
+      "revision": "0f3ed9118b848331aa5fe750df78d0764f7784d0",
+      "path": "packages/protocol/src/plugin-requirements.ts",
+      "url": "https://github.com/getpaseo/paseo/blob/0f3ed9118b848331aa5fe750df78d0764f7784d0/packages/protocol/src/plugin-requirements.ts",
+      "downloaded": true,
+      "sha256": "b9df5d90d474609c685a93a8464c1eeda4fd0df42b2621bfa6b09e4340b2a87c",
+      "lines": 41
+    },
+    {
+      "repository": "getpaseo/paseo",
+      "revision": "0f3ed9118b848331aa5fe750df78d0764f7784d0",
+      "path": "packages/server/src/server/session/owned-subscriptions/index.ts",
+      "url": "https://github.com/getpaseo/paseo/blob/0f3ed9118b848331aa5fe750df78d0764f7784d0/packages/server/src/server/session/owned-subscriptions/index.ts",
+      "downloaded": true,
+      "sha256": "699f80dbc710c5966720a420d385b48f1d55735611a5fa5749cad75c4ab03fbb",
+      "lines": 491
+    },
+    {
+      "repository": "getpaseo/paseo",
+      "revision": "0f3ed9118b848331aa5fe750df78d0764f7784d0",
+      "path": "packages/protocol/src/validation/unknown-variants.ts",
+      "url": "https://github.com/getpaseo/paseo/blob/0f3ed9118b848331aa5fe750df78d0764f7784d0/packages/protocol/src/validation/unknown-variants.ts",
+      "downloaded": true,
+      "sha256": "605a37f42e238dca9577c30c7e26fceec9c9627018f82b89612d6c39e4f10fb1",
+      "lines": 135
+    },
+    {
+      "repository": "getpaseo/paseo",
+      "revision": "0f3ed9118b848331aa5fe750df78d0764f7784d0",
+      "path": "docs/protocol-compatibility.md",
+      "url": "https://github.com/getpaseo/paseo/blob/0f3ed9118b848331aa5fe750df78d0764f7784d0/docs/protocol-compatibility.md",
+      "downloaded": true,
+      "sha256": "190900733437d083a7d092f2c24f08e71aa28887e70348a000b101dac5f7be88",
+      "lines": 147
+    },
+    {
+      "repository": "getpaseo/paseo",
+      "revision": "0f3ed9118b848331aa5fe750df78d0764f7784d0",
+      "path": "packages/server/src/server/plugins/runtime-subscription.ts",
+      "url": "https://github.com/getpaseo/paseo/blob/0f3ed9118b848331aa5fe750df78d0764f7784d0/packages/server/src/server/plugins/runtime-subscription.ts",
+      "downloaded": true,
+      "sha256": "905c4d9dd7ae4af4af0dcbbee1f6d287c56430eb1e0acf935b905ebbb22b4550",
+      "lines": 56
+    },
+    {
+      "repository": "getpaseo/paseo",
+      "revision": "0f3ed9118b848331aa5fe750df78d0764f7784d0",
+      "path": "packages/server/src/server/plugins/subscription-handlers.ts",
+      "url": "https://github.com/getpaseo/paseo/blob/0f3ed9118b848331aa5fe750df78d0764f7784d0/packages/server/src/server/plugins/subscription-handlers.ts",
+      "downloaded": true,
+      "sha256": "a3e7b82a0db5e07413ddc32a49246d152a5f4b8b2d9b4570fb228338c1331be1",
+      "lines": 132
+    },
+    {
+      "repository": "getpaseo/paseo",
+      "revision": "0f3ed9118b848331aa5fe750df78d0764f7784d0",
+      "path": "packages/server/src/server/local-credential.ts",
+      "url": "https://github.com/getpaseo/paseo/blob/0f3ed9118b848331aa5fe750df78d0764f7784d0/packages/server/src/server/local-credential.ts",
+      "downloaded": true,
+      "sha256": "5c0e54dfcc30c7c6b39eff702cbb6831dcb9b05aaf188d02e13e7e3aba1c0352",
+      "lines": 81
+    },
+    {
+      "repository": "getpaseo/paseo",
+      "revision": "0f3ed9118b848331aa5fe750df78d0764f7784d0",
+      "path": "packages/server/src/server/private-files.ts",
+      "url": "https://github.com/getpaseo/paseo/blob/0f3ed9118b848331aa5fe750df78d0764f7784d0/packages/server/src/server/private-files.ts",
+      "downloaded": true,
+      "sha256": "f3fe47ac757126426f4759b768f4975c536cd4c1b54d22c66c9cb955bad5619e",
+      "lines": 82
+    },
+    {
+      "repository": "getpaseo/paseo",
+      "revision": "0f3ed9118b848331aa5fe750df78d0764f7784d0",
+      "path": "packages/server/src/server/session-admission-auth.ts",
+      "url": "https://github.com/getpaseo/paseo/blob/0f3ed9118b848331aa5fe750df78d0764f7784d0/packages/server/src/server/session-admission-auth.ts",
+      "downloaded": true,
+      "sha256": "f9b2ca3cff2a88aef215c944f37298341e42e1965f4954ec79b7857cb3c5fb78",
+      "lines": 32
+    },
+    {
+      "repository": "microsoft/vscode",
+      "revision": "a56913b9e9d509030cbdd1aef2ccebd176d1ca3b",
+      "path": "src/vs/workbench/services/extensions/common/extensionsRegistry.ts",
+      "url": "https://github.com/microsoft/vscode/blob/a56913b9e9d509030cbdd1aef2ccebd176d1ca3b/src/vs/workbench/services/extensions/common/extensionsRegistry.ts",
+      "downloaded": true,
+      "sha256": "faaa615c5b6e713ebc1fe19d0c142896e95367ea94cae95eaf65960d5be8d671",
+      "lines": 729
+    },
+    {
+      "repository": "microsoft/vscode",
+      "revision": "a56913b9e9d509030cbdd1aef2ccebd176d1ca3b",
+      "path": "src/vs/platform/extensions/common/extensionValidator.ts",
+      "url": "https://github.com/microsoft/vscode/blob/a56913b9e9d509030cbdd1aef2ccebd176d1ca3b/src/vs/platform/extensions/common/extensionValidator.ts",
+      "downloaded": true,
+      "sha256": "e8ae92aa491ab138b6f625acbbcbd7c53ff187098066ff13aebb64615202dde1",
+      "lines": 391
+    },
+    {
+      "repository": "microsoft/vscode",
+      "revision": "a56913b9e9d509030cbdd1aef2ccebd176d1ca3b",
+      "path": "src/vs/workbench/api/common/extHost.protocol.ts",
+      "url": "https://github.com/microsoft/vscode/blob/a56913b9e9d509030cbdd1aef2ccebd176d1ca3b/src/vs/workbench/api/common/extHost.protocol.ts",
+      "downloaded": true,
+      "sha256": "b6eaa0486c632ebab4168cd2a9cad3f35fceb95a11d102053bf826d387bfc16f",
+      "lines": 4477
+    },
+    {
+      "repository": "microsoft/vscode",
+      "revision": "a56913b9e9d509030cbdd1aef2ccebd176d1ca3b",
+      "path": "src/vs/workbench/api/common/extHostExtensionService.ts",
+      "url": "https://github.com/microsoft/vscode/blob/a56913b9e9d509030cbdd1aef2ccebd176d1ca3b/src/vs/workbench/api/common/extHostExtensionService.ts",
+      "downloaded": true,
+      "sha256": "c369a154a909de184aa6cfabce0e8e79118cb1301f8a3daa4d69a19150808679",
+      "lines": 1264
+    },
+    {
+      "repository": "microsoft/vscode",
+      "revision": "a56913b9e9d509030cbdd1aef2ccebd176d1ca3b",
+      "path": "src/vs/workbench/services/extensions/common/extensionHostKind.ts",
+      "url": "https://github.com/microsoft/vscode/blob/a56913b9e9d509030cbdd1aef2ccebd176d1ca3b/src/vs/workbench/services/extensions/common/extensionHostKind.ts",
+      "downloaded": true,
+      "sha256": "78724ff73353fd375b1d262dd96654801fedd03b4820b5ba8f60618e063eba8a",
+      "lines": 148
+    },
+    {
+      "repository": "microsoft/vscode",
+      "revision": "a56913b9e9d509030cbdd1aef2ccebd176d1ca3b",
+      "path": "src/vs/workbench/services/extensions/electron-browser/localProcessExtensionHost.ts",
+      "url": "https://github.com/microsoft/vscode/blob/a56913b9e9d509030cbdd1aef2ccebd176d1ca3b/src/vs/workbench/services/extensions/electron-browser/localProcessExtensionHost.ts",
+      "downloaded": true,
+      "sha256": "3bd933bea40c4778f8466284ecb5c2d60eadaa74e006bb4cf31be515d335bce6",
+      "lines": 656
+    },
+    {
+      "repository": "microsoft/vscode",
+      "revision": "a56913b9e9d509030cbdd1aef2ccebd176d1ca3b",
+      "path": "src/vs/workbench/services/extensions/common/abstractExtensionService.ts",
+      "url": "https://github.com/microsoft/vscode/blob/a56913b9e9d509030cbdd1aef2ccebd176d1ca3b/src/vs/workbench/services/extensions/common/abstractExtensionService.ts",
+      "downloaded": true,
+      "sha256": "5e32436b526619e1b23c0f0ec3960d64508e201e9a8d612c673f19171d0213bf",
+      "lines": 1614
+    },
+    {
+      "repository": "microsoft/vscode",
+      "revision": "a56913b9e9d509030cbdd1aef2ccebd176d1ca3b",
+      "path": "src/vs/workbench/services/extensions/electron-browser/nativeExtensionService.ts",
+      "url": "https://github.com/microsoft/vscode/blob/a56913b9e9d509030cbdd1aef2ccebd176d1ca3b/src/vs/workbench/services/extensions/electron-browser/nativeExtensionService.ts",
+      "downloaded": true,
+      "sha256": "6278c09fb01e5f732c407349cbf7d38ba81daaa43d4fc0a54d95775e9dce290b",
+      "lines": 773
+    },
+    {
+      "repository": "microsoft/vscode",
+      "revision": "a56913b9e9d509030cbdd1aef2ccebd176d1ca3b",
+      "path": "src/vs/workbench/services/extensionManagement/browser/extensionEnablementService.ts",
+      "url": "https://github.com/microsoft/vscode/blob/a56913b9e9d509030cbdd1aef2ccebd176d1ca3b/src/vs/workbench/services/extensionManagement/browser/extensionEnablementService.ts",
+      "downloaded": true,
+      "sha256": "077cc7b54ab6ce3e4901e1b6ca59616f495a1e420f913cbc7c1f67f50bb2edbe",
+      "lines": 1010
+    },
+    {
+      "repository": "microsoft/vscode",
+      "revision": "a56913b9e9d509030cbdd1aef2ccebd176d1ca3b",
+      "path": "src/vs/workbench/api/node/extHostExtensionService.ts",
+      "url": "https://github.com/microsoft/vscode/blob/a56913b9e9d509030cbdd1aef2ccebd176d1ca3b/src/vs/workbench/api/node/extHostExtensionService.ts",
+      "downloaded": true,
+      "sha256": "eb4df3ccfc8d8ab250a9f2d4bf9227472b6666a875cdbad7e344ca96a37ea02d",
+      "lines": 245
+    },
+    {
+      "repository": "microsoft/vscode",
+      "revision": "a56913b9e9d509030cbdd1aef2ccebd176d1ca3b",
+      "path": "src/vs/workbench/contrib/webview/browser/webviewElement.ts",
+      "url": "https://github.com/microsoft/vscode/blob/a56913b9e9d509030cbdd1aef2ccebd176d1ca3b/src/vs/workbench/contrib/webview/browser/webviewElement.ts",
+      "downloaded": true,
+      "sha256": "9d6f22273740f5f0cbe1d910f4cd18ccf0ed24c1e32b48628addb57bdb848e23",
+      "lines": 1128
+    }
+  ]
+}

@@ -1,0 +1,44 @@
+{
+  "sessions": [
+    {
+      "session": {
+        "sessionId": "string-4",
+        "status": "created",
+        "createdAt": "2026-12-01T00:00:00Z",
+        "updatedAt": "2026-12-01T00:00:00Z",
+        "goal": "string-4",
+        "modelRef": "string-4",
+        "agentId": "string-4",
+        "title": "string-4",
+        "pinned": true,
+        "archived": true,
+        "kind": "string-4",
+        "final": "string-5",
+        "errorKind": "string-4"
+      },
+      "provider": "string-3",
+      "model": "string-3",
+      "cause": {
+        "kind": "string-5",
+        "at": "2026-12-01T00:00:00Z"
+      },
+      "runtime": {
+        "kind": "string-5",
+        "branch": "string-5"
+      },
+      "delegation": "string-3",
+      "parentSessionId": "string-3",
+      "childMode": "string-3",
+      "usage": {
+        "requests": 7,
+        "promptTokens": 7,
+        "completionTokens": 7,
+        "totalTokens": 7,
+        "completeInputs": 7,
+        "completeOutputs": 7,
+        "reportedTotals": 7
+      }
+    }
+  ],
+  "nextPageToken": "string-1"
+}

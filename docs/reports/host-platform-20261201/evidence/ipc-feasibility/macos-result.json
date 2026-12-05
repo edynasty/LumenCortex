@@ -1,0 +1,28 @@
+{
+  "source_sha256": "b85759c64f9df20ed3956f93ee8ed4446e16ad323465e741510118e625576790",
+  "temporary_root": "/tmp/lc-host-ipc-feasibility-xzjp4mam",
+  "no_lc_code": true,
+  "no_external_go_modules": true,
+  "tcp_listener": false,
+  "go_version": "go version go1.26.5 darwin/arm64",
+  "go_version_exit": 0,
+  "command": [
+    "/opt/homebrew/bin/go",
+    "run",
+    "/tmp/lc-host-ipc-feasibility-xzjp4mam/ipc_feasibility.go"
+  ],
+  "environment_overrides": {
+    "GOTOOLCHAIN": "local",
+    "GOPROXY": "off",
+    "GO111MODULE": "off",
+    "GOWORK": "off",
+    "CGO_ENABLED": "0",
+    "GOCACHE": "/tmp/lc-host-ipc-feasibility-xzjp4mam/cache",
+    "LC_IPC_TEST_ROOT": "/tmp/lc-host-ipc-feasibility-xzjp4mam"
+  },
+  "exit_code": 0,
+  "stdout": "PASS http_unix_accept_receipt\nPASS incremental_ndjson_channel_synchronized\nPASS request_cancellation_stops_subscription\nPASS accepted_service_owned_worker_survives_disconnect_synthetic\nPASS bounded_body_64_bytes_accept_65_reject\nPASS explicit_cancel_stops_worker\nPASS server_listener_worker_cleanup\nLIMITS synthetic lifecycle only; no Core integration/auth/peer-UID/Windows/crash-recovery verification\n",
+  "stderr": "",
+  "duration_seconds": 6.612,
+  "temporary_root_removed": true
+}

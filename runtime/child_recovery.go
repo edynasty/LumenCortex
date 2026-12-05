@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -154,13 +155,6 @@ func (e *Engine) admitChildRecovery(ctx context.Context, id string, opts AgentOp
 		}
 		opts.proposalBudgetCeiling = &b
 	} else {
-		r, found, err := e.store.ChildCommandResult(ctx, c)
-		if err != nil {
-			return opts, err
-		}
-		if !found || r.SessionID != id || r.RunID != "" {
-			return opts, session.ErrRunAdmission
-		}
 		var admitErr error
 		opts, admitErr = e.admitCognitionRun(ctx, id, opts)
 		if admitErr != nil {
@@ -198,17 +192,24 @@ func (s *RunSupervisor) startChildSuccessor(ctx context.Context, c ChildRecovery
 	}
 	defer capacity.release()
 	id := reserved
+	if id != "" {
+		if err := e.store.CheckChildLaunch(ctx, id, nil); err != nil {
+			return err
+		}
+	}
 	if id == "" {
 		id, err = newSessionID()
 		if err != nil {
 			return err
 		}
 	}
-	// Verify source Effort before reserving an identity or creating a checkout.
 	opts := recoveryOptions(old)
 	opts.recovery = &c
-	if err := e.restoreChildEffort(ctx, c.ChildID, &opts); err != nil {
-		return err
+	if reserved == "" {
+		// Verify source effort before reserving an identity or creating a checkout.
+		if err := e.restoreChildEffort(ctx, c.ChildID, &opts); err != nil {
+			return err
+		}
 	}
 	if old.Kind == RelationExecution {
 		origin, err := e.store.Get(ctx, c.ChildID)
@@ -249,7 +250,7 @@ func (s *RunSupervisor) startChildSuccessor(ctx context.Context, c ChildRecovery
 			if err != nil {
 				return err
 			}
-			if launchBinding(parent) != stored {
+			if !launchBindingMatches(launchBinding(parent), stored) {
 				return ErrChildLaunchContract
 			}
 			if parent.Kind == RuntimeWorktree {
@@ -272,8 +273,32 @@ func (s *RunSupervisor) startChildSuccessor(ctx context.Context, c ChildRecovery
 				if releaseErr != nil {
 					return errors.Join(provisionErr, releaseErr)
 				}
-				_, cleanErr := e.deleteSession(context.WithoutCancel(ctx), id, WorktreeCleanup{}, true, &receipt)
-				return errors.Join(provisionErr, cleanErr)
+				_, cleanErr := e.deleteSession(context.WithoutCancel(ctx), id, WorktreeCleanup{}, true, &receipt, nil)
+				var abortErr error
+				if cleanErr != nil {
+					checkoutCreated := receipt.created.Path != ""
+					recommended := "verify_no_checkout_exists_then_discard_keep_branch"
+					if checkoutCreated {
+						recommended = "dispose_checkout_and_registration_locally_then_discard_keep_branch"
+					}
+					abortErr = e.recordChildLaunchAbort(context.WithoutCancel(ctx), session.ChildLaunchAbort{
+						SessionID:                      id,
+						ParentSessionID:                c.ParentID,
+						Stage:                          session.ChildLaunchAbortStageProvisionBinding,
+						Cause:                          provisionErr.Error(),
+						CleanupError:                   cleanErr.Error(),
+						WorktreePath:                   cmp.Or(receipt.created.Path, plan.Path),
+						Branch:                         cmp.Or(receipt.created.Branch, plan.Branch),
+						Base:                           cmp.Or(receipt.created.Base, plan.Base),
+						Head:                           receipt.created.Head,
+						CheckoutCreated:                checkoutCreated,
+						BindingCommitted:               false,
+						RequiresLocalDisposal:          checkoutCreated,
+						RequiresRegistrationResolution: checkoutCreated,
+						RecommendedCleanup:             recommended,
+					})
+				}
+				return errors.Join(provisionErr, cleanErr, abortErr)
 			}
 		}
 		if err := lease.Release(); err != nil {

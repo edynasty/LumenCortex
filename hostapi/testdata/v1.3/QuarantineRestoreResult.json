@@ -1,0 +1,6 @@
+{
+  "quarantineId": "string-1",
+  "restoredPath": "string-1",
+  "recovery": true,
+  "filesOnly": true
+}

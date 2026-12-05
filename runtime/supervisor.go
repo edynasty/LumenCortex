@@ -19,7 +19,9 @@ var (
 )
 
 type ActiveRun struct {
-	SessionID       string    `json:"sessionId"`
+	SessionID string `json:"sessionId"`
+	// RunID is the run the Start transaction committed, "" while the Start is still admitting it.
+	RunID           string    `json:"runId,omitempty"`
 	StartedAt       time.Time `json:"startedAt"`
 	CancelRequested bool      `json:"cancelRequested,omitempty"`
 }
@@ -27,8 +29,10 @@ type ActiveRun struct {
 type managedRun struct {
 	stop            context.CancelCauseFunc
 	done            chan struct{}
+	epoch           int64 // set with runID at handoff, under mu
 	startedAt       time.Time
 	cancelRequested bool
+	terminal        bool // execution has returned; cleanup may still hold the run lock
 	parentID        string
 	ownerRun        *managedRun
 	capacity        runCapacity
@@ -39,6 +43,9 @@ type managedRun struct {
 	// handoff moves to the target, so no unit is unowned while the work changes hands. Guarded by mu.
 	handoff    bool
 	leasesKept bool
+	// runID is the run the Start transaction committed, set once under mu before Start returns; "" while
+	// the run is still being admitted.
+	runID string
 }
 
 // hubRunRecord is what the Hub remembers of a session's most recent run: its run id and the options a
@@ -93,6 +100,9 @@ func NewRunSupervisor(engine *Engine) (*RunSupervisor, error) {
 	return sup, nil
 }
 
+// OwnsEngine requires instance identity; matching workspace paths are not authority.
+func (s *RunSupervisor) OwnsEngine(e *Engine) bool { return s != nil && e != nil && s.engine == e }
+
 // Start begins an agent run and returns once its goroutine has started.
 //
 //	take run lock → reserve capacity → admit posture → Reconcile → validate → execution Start → loop
@@ -111,16 +121,34 @@ func (s *RunSupervisor) Start(
 	return s.startWithCapacity(ctx, sessionID, opts, &capacity)
 }
 
-func (s *RunSupervisor) startWithCapacity(ctx context.Context, sessionID string, opts AgentOptions, capacity *runCapacity) (info SessionInfo, err error) {
+// StartRun is Start that also returns the id of the run its Start transaction committed: the durable run
+// identity (SR-01) a host binds later commands to, such as CancelRun.
+func (s *RunSupervisor) StartRun(ctx context.Context, sessionID string, opts AgentOptions) (SessionInfo, string, error) {
+	var capacity runCapacity
+	defer capacity.release()
+	return s.start(ctx, sessionID, opts, &capacity)
+}
+
+func (s *RunSupervisor) startWithCapacity(ctx context.Context, sessionID string, opts AgentOptions, capacity *runCapacity) (SessionInfo, error) {
+	info, _, err := s.start(ctx, sessionID, opts, capacity)
+	return info, err
+}
+
+func (s *RunSupervisor) start(ctx context.Context, sessionID string, opts AgentOptions, capacity *runCapacity) (info SessionInfo, runID string, err error) {
 	callerCtx := ctx
 	if err := callerCtx.Err(); err != nil {
-		return SessionInfo{}, err
+		return SessionInfo{}, "", err
 	}
 	if opts.sessionTask {
 		// A session task keeps the caller's values and deadline, but not its cancellation once Start commits.
 		if d, ok := ctx.Deadline(); ok && (opts.Deadline == nil || d.Before(*opts.Deadline)) {
 			opts.Deadline = &d
 		}
+		ctx = context.WithoutCancel(ctx)
+	}
+	if opts.hostStart != nil {
+		// The owner holds the execution deadline, independent of the transport.
+		// Only a separate preparation context is linked to request cancellation.
 		ctx = context.WithoutCancel(ctx)
 	}
 	base, cancelBase := executionContext(ctx, opts)
@@ -146,27 +174,59 @@ func (s *RunSupervisor) startWithCapacity(ctx context.Context, sessionID string,
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
-		return SessionInfo{}, ErrRunSupervisorClosed
+		return SessionInfo{}, "", ErrRunSupervisorClosed
 	}
 	s.mu.Unlock()
 
-	lock, err := s.engine.acquireRun(ctx, sessionID)
+	lockCtx := ctx
+	if opts.hostStart != nil {
+		lockCtx = callerCtx
+	}
+	lock, err := s.engine.acquireRun(lockCtx, sessionID)
 	if err != nil {
-		return SessionInfo{}, err
+		return SessionInfo{}, "", err
 	}
 	ctx, done := s.engine.trackRun(ctx, sessionID)
+	var run *managedRun // non-nil only after registration under s.mu
+	preparing := false
 	defer func() {
-		if !handedOff {
-			_ = lock.Release()
-			done()
+		if handedOff {
+			return
+		}
+		if err != nil && opts.admission != nil && opts.admission.FirstLaunch {
+			err = s.engine.settleFirstChildLaunch(ctx, opts.admission, preparing, err)
+		}
+		if run != nil {
+			s.mu.Lock()
+			if s.runs[sessionID] == run {
+				delete(s.runs, sessionID)
+			}
+			s.mu.Unlock()
+		}
+		done()
+		_ = lock.Release()
+		if run != nil {
+			cancel()
+			close(run.done)
+			s.stopping.Done()
 		}
 	}()
+	ownerCtx := ctx
+	if opts.hostStart != nil {
+		prep, stopPrep := context.WithCancelCause(ctx)
+		stopLink := context.AfterFunc(callerCtx, func() { stopPrep(context.Cause(callerCtx)) })
+		defer stopPrep(context.Canceled)
+		defer stopLink()
+		ctx = prep
+		opts.hostStart.owner = ownerCtx
+		opts.hostStart.request = callerCtx
+	}
 	if err := ctx.Err(); err != nil {
-		return SessionInfo{}, err
+		return SessionInfo{}, "", err
 	}
 	relation, err := s.engine.reserveRunCapacity(ctx, sessionID, capacity)
 	if err != nil {
-		return SessionInfo{}, err
+		return SessionInfo{}, "", err
 	}
 	if opts.recovery != nil {
 		opts, err = s.engine.admitChildRecovery(ctx, sessionID, opts)
@@ -174,10 +234,11 @@ func (s *RunSupervisor) startWithCapacity(ctx context.Context, sessionID string,
 		opts, err = s.engine.admitCognitionRun(ctx, sessionID, opts)
 	}
 	if err != nil {
-		return SessionInfo{}, err
+		return SessionInfo{}, "", err
 	}
+	ctx = withFirstChildLaunch(ctx, opts.admission)
 	if opts, err = s.engine.constrainChild(ctx, relation, opts); err != nil {
-		return SessionInfo{}, err
+		return SessionInfo{}, "", err
 	}
 	// The worktree lease (ADR-0005 §2) is held from here until the run has left the
 	// supervisor, so no process can remove the worktree while the run uses it.
@@ -186,7 +247,7 @@ func (s *RunSupervisor) startWithCapacity(ctx context.Context, sessionID string,
 	exclusive := opts.recovery != nil && opts.recovery.Action == ChildResume && opts.Policy == toolset.PolicyWorkspace
 	_, lease, err := s.engine.leaseWorkspaceMode(ctx, sessionID, exclusive)
 	if err != nil {
-		return SessionInfo{}, err
+		return SessionInfo{}, "", err
 	}
 	defer func() {
 		if !handedOff {
@@ -194,51 +255,38 @@ func (s *RunSupervisor) startWithCapacity(ctx context.Context, sessionID string,
 		}
 	}()
 
-	runCtx := ctx
-	run := &managedRun{
-		stop:      stop,
-		done:      make(chan struct{}),
-		startedAt: time.Now().UTC(),
-		parentID:  opts.parentSessionID,
-		ownerRun:  opts.ownerRun,
-	}
+	runCtx := ownerCtx
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
 		cancel()
-		return SessionInfo{}, ErrRunSupervisorClosed
+		return SessionInfo{}, "", ErrRunSupervisorClosed
 	}
 	if origin := opts.ownerRun; opts.recovery != nil && opts.recovery.IsParentResume() && (origin == nil || s.runs[opts.parentSessionID] != origin || origin.cancelRequested) {
 		s.mu.Unlock()
-		return SessionInfo{}, session.ErrRunAdmission
+		return SessionInfo{}, "", session.ErrRunAdmission
 	}
 	if opts.sessionTask {
 		if callerCtx.Err() != nil {
 			s.mu.Unlock()
-			return SessionInfo{}, callerCtx.Err()
+			return SessionInfo{}, "", callerCtx.Err()
 		}
 		// The launching run must still be the parent's active run, and not already cancelled.
 		if origin := opts.ownerRun; origin != nil && (s.runs[opts.parentSessionID] != origin || origin.cancelRequested) {
 			s.mu.Unlock()
-			return SessionInfo{}, context.Canceled
+			return SessionInfo{}, "", context.Canceled
 		}
+	}
+	run = &managedRun{
+		stop: stop, done: make(chan struct{}), startedAt: time.Now().UTC(),
+		parentID: opts.parentSessionID, ownerRun: opts.ownerRun,
+	}
+	if opts.sessionTask {
 		run.ownerRun = nil
 	}
 	s.runs[sessionID] = run
 	s.stopping.Add(1)
 	s.mu.Unlock()
-	defer func() {
-		if !handedOff {
-			s.mu.Lock()
-			if s.runs[sessionID] == run {
-				delete(s.runs, sessionID)
-			}
-			s.mu.Unlock()
-			cancel()
-			close(run.done)
-			s.stopping.Done()
-		}
-	}()
 
 	// Child lifetimes belong to this invocation, not every historical child of the session.
 	opts.ownerRun = run
@@ -252,11 +300,19 @@ func (s *RunSupervisor) startWithCapacity(ctx context.Context, sessionID string,
 	if opts.Delegation == DelegationIsolated && opts.parentSessionID == "" && opts.tasks == nil {
 		opts.tasks = &taskStarter{supervisor: s, parentID: sessionID, parentOpts: opts}
 	}
-	prepared, err := s.engine.prepareRun(runCtx, sessionID, opts)
+	if err := ctx.Err(); err != nil {
+		return SessionInfo{}, "", err
+	}
+	preparing = true
+	prepared, err := s.engine.prepareRun(ctx, sessionID, opts)
 	if err != nil {
-		return SessionInfo{}, err
+		return SessionInfo{}, "", err
 	}
 	prepared.finishOwned = func() { s.stopChildren(run) }
+	s.mu.Lock()
+	run.runID = prepared.runID
+	run.epoch = prepared.loopOpts.RecoveryOwner.Epoch
+	s.mu.Unlock()
 	// The Start transaction has committed: the session is durably running. Nothing
 	// fallible may sit between here and the goroutine that owns the run, so the
 	// returned info comes from the transaction itself.
@@ -270,24 +326,31 @@ func (s *RunSupervisor) startWithCapacity(ctx context.Context, sessionID string,
 
 	// The Hub's retry verb reuses the options of a session's most recent run; the record is bounded and
 	// process-local (a restart reconciles the session, and a retry after it needs explicit options).
+	if opts.hostStart != nil {
+		opts.hostStart.admission.RunID = prepared.runID
+		opts.hostStart.admission.Epoch = run.epoch
+	}
 	if tracked := s.engine.trackedRun(sessionID); tracked != nil && tracked.debug != nil {
-		opts.recovery = nil // A process-local Hub retry never inherits a Host recovery command.
+		opts.recovery = nil  // A process-local Hub retry never inherits a Host recovery command.
+		opts.hostStart = nil // the retry is a direct Core operation, not the original Host command
 		s.rememberRun(sessionID, tracked.debug.Snapshot().RunID, opts)
 	}
 
 	s.engine.events.publish("run.started", sessionID, map[string]any{
 		"startedAt": run.startedAt,
+		"runId":     prepared.runID,
 	})
 
 	go func() {
+		receipt := prepared.hostStart
 		var runErr error
+		var settled HostRunSettlement
 		// Cleanup order: the loop has already persisted the terminal status and
 		// published its terminal event; the lock is released before the run leaves
 		// the supervisor, so a host that sees the run stopped can Start again.
 		defer func() {
 			_ = lease.Release()
 			run.capacity.release()
-			_ = lock.Release()
 			// A finished or cancelled worker leaves no Task Lease behind: its units are ready for the next
 			// worker without waiting for the expiry. A run stopped for handoff keeps them only after cleanup
 			// records that decision under the supervisor lock.
@@ -312,6 +375,10 @@ func (s *RunSupervisor) startWithCapacity(ctx context.Context, sessionID string,
 				delete(s.runs, sessionID)
 			}
 			s.mu.Unlock()
+			_ = lock.Release()
+			if receipt != nil && receipt.settled != nil {
+				receipt.settled(settled)
+			}
 			if testHookAfterRunLeaves != nil {
 				testHookAfterRunLeaves()
 			}
@@ -320,7 +387,7 @@ func (s *RunSupervisor) startWithCapacity(ctx context.Context, sessionID string,
 				testHookBeforeRunStopped()
 			}
 
-			data := map[string]any{}
+			data := map[string]any{"runId": prepared.runID}
 			if runErr != nil {
 				data["error"] = runErr.Error()
 			}
@@ -342,9 +409,15 @@ func (s *RunSupervisor) startWithCapacity(ctx context.Context, sessionID string,
 			}
 		}()
 		_, runErr = prepared.execute(runCtx)
+		s.mu.Lock()
+		run.terminal = true
+		s.mu.Unlock()
+		if receipt != nil && receipt.settled != nil {
+			settled = receipt.captureSettlement(s.engine, sessionID, prepared.runID, run.epoch)
+		}
 	}()
 
-	return info, nil
+	return info, prepared.runID, nil
 }
 
 // stopChildren settles owned child runs before publishing the parent's stopped state.
@@ -369,6 +442,27 @@ func (s *RunSupervisor) stopChildren(owner *managedRun) {
 func (s *RunSupervisor) Cancel(sessionID string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.cancelLocked(sessionID)
+}
+
+// CancelRun is Cancel bound to one run: it stops the session's active run and its descendants only while
+// that run is runID, checked under the same lock as the stop, so a cancel aimed at an earlier run can
+// never stop its successor. active is the id of the session's run executing in this supervisor ("" when
+// none, or while a Start has not committed yet); cancelled reports that runID was asked to stop.
+func (s *RunSupervisor) CancelRun(sessionID, runID string) (active string, cancelled bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	run := s.runs[sessionID]
+	if run == nil {
+		return "", false
+	}
+	if runID == "" || run.runID != runID {
+		return run.runID, false
+	}
+	return run.runID, s.cancelLocked(sessionID)
+}
+
+func (s *RunSupervisor) cancelLocked(sessionID string) bool {
 	ids := map[string]bool{sessionID: true}
 	for changed := true; changed; {
 		changed = false
@@ -406,15 +500,26 @@ func (s *RunSupervisor) Active(sessionID string) bool {
 	return ok
 }
 
+// ActiveRun reports the session's run executing in this supervisor, if any.
+func (s *RunSupervisor) ActiveRun(sessionID string) (ActiveRun, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	run, ok := s.runs[sessionID]
+	if !ok {
+		return ActiveRun{}, false
+	}
+	return activeRun(sessionID, run), true
+}
+
+func activeRun(sessionID string, run *managedRun) ActiveRun {
+	return ActiveRun{SessionID: sessionID, RunID: run.runID, StartedAt: run.startedAt, CancelRequested: run.cancelRequested}
+}
+
 func (s *RunSupervisor) Runs() []ActiveRun {
 	s.mu.RLock()
 	out := make([]ActiveRun, 0, len(s.runs))
 	for sessionID, run := range s.runs {
-		out = append(out, ActiveRun{
-			SessionID:       sessionID,
-			StartedAt:       run.startedAt,
-			CancelRequested: run.cancelRequested,
-		})
+		out = append(out, activeRun(sessionID, run))
 	}
 	s.mu.RUnlock()
 

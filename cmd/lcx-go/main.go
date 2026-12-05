@@ -431,21 +431,85 @@ func runWorktreeCommand(ctx context.Context, engine *lcx.Engine, args []string) 
 			return err
 		}
 		return printJSON(result)
+	case "quarantine":
+		return runWorktreeQuarantineCommand(ctx, engine, args[1:])
 	default:
-		return fmt.Errorf("unknown worktree command %q (supported: status, inspect, attach, plan, apply, remove, conflicts)", args[0])
+		return fmt.Errorf("unknown worktree command %q (supported: status, inspect, attach, plan, apply, remove, conflicts, quarantine)", args[0])
 	}
 }
 
-const cleanupUsage = "[--keep-branch | --discard <head> <status-digest>]"
+func runWorktreeQuarantineCommand(ctx context.Context, engine *lcx.Engine, args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("usage: lcx-go worktree quarantine <list|inspect|prune> ... (restore and purge are refused)")
+	}
+	switch args[0] {
+	case "list":
+		if len(args) != 1 {
+			return fmt.Errorf("usage: lcx-go worktree quarantine list")
+		}
+		report, err := engine.QuarantineVault(ctx)
+		if err != nil {
+			return err
+		}
+		return printJSON(report)
+	case "inspect":
+		if len(args) != 2 {
+			return fmt.Errorf("usage: lcx-go worktree quarantine inspect <quarantine-id>")
+		}
+		item, err := engine.InspectQuarantinedWorktree(ctx, args[1])
+		if err != nil {
+			return err
+		}
+		return printJSON(item)
+	case "restore":
+		// Kept so an old script receives ErrQuarantineRestoreUnsupported rather than "unknown command":
+		// DT04-CR-19 Sol Option A refuses automated POSIX directory restore before any filesystem move.
+		if len(args) < 2 || len(args) > 3 {
+			return fmt.Errorf("usage: lcx-go worktree quarantine inspect <quarantine-id> (automated restore is not supported; use trusted local filesystem recovery)")
+		}
+		dest := ""
+		if len(args) == 3 {
+			dest = args[2]
+		}
+		restored, err := engine.RestoreQuarantinedWorktree(ctx, args[1], dest)
+		if err != nil {
+			return err
+		}
+		return printJSON(map[string]string{"id": args[1], "restoredPath": restored})
+	case "purge":
+		// Kept so an old script gets the reason rather than "unknown command": Core never destroys vaulted data.
+		if len(args) < 2 {
+			return fmt.Errorf("usage: lcx-go worktree quarantine inspect <quarantine-id> (purge is not supported)")
+		}
+		return engine.PurgeQuarantinedWorktree(ctx, args[1], "")
+	case "prune":
+		if len(args) != 1 {
+			return fmt.Errorf("usage: lcx-go worktree quarantine prune")
+		}
+		res, err := engine.PruneQuarantinedWorktrees(ctx)
+		if err != nil {
+			return err
+		}
+		return printJSON(res)
+	default:
+		return fmt.Errorf("unknown worktree quarantine command %q (supported: list, inspect, prune; restore and purge are refused)", args[0])
+	}
+}
 
-// parseCleanupFlags reads the ADR-0005 cleanup options. --discard repeats the head
-// and status digest printed by `worktree inspect`, so it destroys only what was shown.
+const cleanupUsage = "[--expect <head> <status-digest> | --keep-branch [<head> <status-digest>] | --discard <head> <status-digest>]"
+
+// parseCleanupFlags reads the ADR-0005 cleanup options. --expect, --keep-branch <head> <status-digest>,
+// and --discard repeat the head and status digest printed by `worktree inspect`, so they act only on what was shown.
 func parseCleanupFlags(args []string) (lcx.WorktreeCleanup, error) {
 	switch {
 	case len(args) == 0:
 		return lcx.WorktreeCleanup{}, nil
+	case len(args) == 3 && args[0] == "--expect":
+		return lcx.WorktreeCleanup{Expect: &lcx.WorktreeExpectation{Head: args[1], StatusDigest: args[2]}}, nil
 	case len(args) == 1 && args[0] == "--keep-branch":
 		return lcx.WorktreeCleanup{KeepBranch: true}, nil
+	case len(args) == 3 && args[0] == "--keep-branch":
+		return lcx.WorktreeCleanup{KeepBranch: true, Expect: &lcx.WorktreeExpectation{Head: args[1], StatusDigest: args[2]}}, nil
 	case len(args) == 3 && args[0] == "--discard":
 		return lcx.WorktreeCleanup{Discard: &lcx.WorktreeDiscard{ExpectHead: args[1], ExpectStatusDigest: args[2]}}, nil
 	}

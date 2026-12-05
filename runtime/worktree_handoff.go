@@ -46,7 +46,7 @@ func (e *Engine) WorktreeHandoffPlan(ctx context.Context, sessionID string) (Wor
 		return WorktreeHandoffPlan{}, errors.New("session does not use a worktree runtime")
 	}
 
-	sourceRepo, err := repository.New(identity.Path)
+	sourceRepo, err := repository.New(e.worktreeResourcePath(identity.Path))
 	if err != nil {
 		return WorktreeHandoffPlan{}, err
 	}

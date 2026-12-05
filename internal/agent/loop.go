@@ -87,6 +87,10 @@ type Loop struct {
 	Verifier verify.Verifier
 	// Reviewer is the single, opt-in, read-only independent review (spec §22); nil disables it.
 	Reviewer      verify.Reviewer
+	// Prepare performs run-owned setup before the loop snapshots Task State and transcript.
+	Prepare func(context.Context, *Options) error
+	// BeforeFirstRequest performs deferred model/tool discovery only after the workflow gate.
+	BeforeFirstRequest func(context.Context, *Options) error
 	DebugBoundary func(context.Context, DebugBoundary) error
 }
 
@@ -237,6 +241,11 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 	if pre := l.runHook(ctx, sessionID, opts.RunID, verify.EventSessionStart, HookRequest{}); pre.Denied() {
 		return l.exit(ctx, state, usage, ExitCause{Status: StatusInterrupted, Kind: "hook_denied", Err: errors.New(hookFeedback(pre))})
 	}
+	if l.Prepare != nil {
+		if err := l.Prepare(ctx, &opts); err != nil {
+			return l.exit(ctx, state, usage, ExitCause{Status: StatusFailed, Kind: KindStorage, Err: err})
+		}
+	}
 	ts, err := l.Store.TaskState(ctx, sessionID)
 	if err != nil {
 		return l.exit(ctx, state, usage, ExitCause{Status: StatusFailed, Kind: KindStorage, Err: err})
@@ -323,6 +332,11 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 		// No request is sent for a reply whose tool calls the budget could not execute (ADR-0019 §6).
 		if cause := spend.admitTools(opts.Budget); cause != nil {
 			return l.exit(ctx, state, usage, *cause)
+		}
+		if l.BeforeFirstRequest != nil && turn == 0 {
+			if err := l.BeforeFirstRequest(ctx, &opts); err != nil {
+				return l.exit(ctx, state, usage, ExitCause{Status: StatusFailed, Kind: KindStorage, Err: err})
+			}
 		}
 
 		allowlist := opts.ToolAllowlist

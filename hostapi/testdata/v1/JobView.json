@@ -1,0 +1,15 @@
+{
+  "jobId": "string-1",
+  "sessionId": "string-1",
+  "runId": "string-1",
+  "source": "string-1",
+  "state": "queued",
+  "command": "string-1",
+  "exitCode": 3,
+  "createdAt": "2026-12-01T00:00:00Z",
+  "startedAt": "2026-12-01T00:00:00Z",
+  "finishedAt": "2026-12-01T00:00:00Z",
+  "stdoutBytes": 2,
+  "stderrBytes": 2,
+  "outputTruncated": true
+}

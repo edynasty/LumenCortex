@@ -1,0 +1,17 @@
+{
+  "schema": "lc.host-platform.p1c-frontier.v1",
+  "supersedes_status_only": "../host-contract-v1-20261201/DESIGN_FRONTIER.json",
+  "status": "HP_P1C_IMPLEMENTATION_AUTHORIZED",
+  "rc3": "CORE_PASS_UNCHANGED",
+  "phases": [
+    {"id":"HP-P0","state":"INHERITED_IMPLEMENTED"},
+    {"id":"HP-P1","candidate":"e1b169e7ae6d69a9bf35dd12bd0d85ff516b581c","state":"REVISE_REQUIRED"},
+    {"id":"HP-P1C","depends_on":["HP-P1"],"state":"IMPLEMENTATION_AUTHORIZED","exit":"HP_P1C_READY_FOR_INDEPENDENT_ACCEPTANCE"},
+    {"id":"HP-P2","depends_on":["HP-P1C independent acceptance","separate Owner authorization"],"state":"HOLD"},
+    {"id":"HP-P3","depends_on":["HP-P2"],"state":"FROZEN_UNCHANGED"},
+    {"id":"HP-P4","depends_on":["HP-P3"],"state":"FROZEN_UNCHANGED"},
+    {"id":"HP-P5","depends_on":["HP-P4"],"state":"FROZEN_UNCHANGED"}
+  ],
+  "product_version":"Core and Desktop stay unified; no version release or tag authorized",
+  "host_api":"additive negotiated 1.1 with explicit safety amendments to the trusted Embedded 1.0 compatibility surface"
+}

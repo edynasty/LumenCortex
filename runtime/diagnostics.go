@@ -80,14 +80,15 @@ func (e *Engine) runFor(sessionID string) string {
 	return e.bridge.runs[sessionID]
 }
 
-// forgetRun drops the session's run id once the run stopped.
-func (e *Engine) forgetRun(sessionID string) {
-	if e.bridge == nil || sessionID == "" {
+// forgetRun drops the session's run id once the run that owns it stopped. A binding of another
+// (newer) run is not cleared by an older run's stop (HP1-F11).
+func (e *Engine) forgetRun(sessionID, runID string) {
+	if e.bridge == nil || sessionID == "" || runID == "" {
 		return
 	}
 	e.bridge.mu.Lock()
 	defer e.bridge.mu.Unlock()
-	if _, ok := e.bridge.runs[sessionID]; !ok {
+	if e.bridge.runs[sessionID] != runID {
 		return
 	}
 	delete(e.bridge.runs, sessionID)
@@ -287,7 +288,9 @@ func (e *Engine) logEvent(event Event) {
 	}
 	e.log.Log(context.Background(), level, event.Type, args...)
 	if event.Type == "run.stopped" {
-		e.forgetRun(event.SessionID)
+		// Drop the trace binding only when it still names the run that stopped: a successor's
+		// binding is not this event's to clear (HP1-F11).
+		e.forgetRun(event.SessionID, event.RunID)
 	}
 }
 

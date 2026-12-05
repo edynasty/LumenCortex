@@ -1,0 +1,151 @@
+// Standalone transport feasibility only. This is not LumenCortex production code.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+)
+
+func require(ok bool, message string) {
+	if !ok { panic(message) }
+}
+
+func main() {
+	ctx, finish := context.WithTimeout(context.Background(), 10*time.Second)
+	defer finish()
+	root := os.Getenv("LC_IPC_TEST_ROOT")
+	require(root != "", "test root required")
+	st, err := os.Stat(root)
+	require(err == nil && st.Mode().Perm() == 0700, "test directory must be private")
+	socket := filepath.Join(root, "h.sock")
+	listener, err := net.Listen("unix", socket)
+	require(err == nil, fmt.Sprintf("listen: %v", err))
+	defer listener.Close()
+	require(os.Chmod(socket, 0600) == nil, "chmod socket")
+	st, err = os.Stat(socket)
+	require(err == nil && st.Mode().Perm() == 0600, "socket mode")
+
+	// The synthetic worker's lifetime belongs to the service, never an HTTP request.
+	workerCtx, stopWorker := context.WithCancel(context.Background())
+	defer stopWorker()
+	workerDone := make(chan struct{})
+	workerPing := make(chan chan struct{})
+	var admitOnce sync.Once
+	second := make(chan struct{})
+	subscriptionDone := make(chan struct{})
+	var subscriptionDoneOnce sync.Once
+	mux := http.NewServeMux()
+	mux.HandleFunc("/accept", func(w http.ResponseWriter, r *http.Request) {
+		admitOnce.Do(func() {
+			go func() {
+				defer close(workerDone)
+				for {
+					select {
+					case ack := <-workerPing: close(ack)
+					case <-workerCtx.Done(): return
+					}
+				}
+			}()
+		})
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{"operationId": "synthetic-1", "state": "accepted"})
+	})
+	mux.HandleFunc("/events", func(w http.ResponseWriter, r *http.Request) {
+		defer subscriptionDoneOnce.Do(func() { close(subscriptionDone) })
+		w.Header().Set("Content-Type", "application/x-ndjson")
+		enc := json.NewEncoder(w)
+		if enc.Encode(map[string]int{"sequence": 1}) != nil { return }
+		if http.NewResponseController(w).Flush() != nil { return }
+		select { case <-second: case <-r.Context().Done(): return }
+		if enc.Encode(map[string]int{"sequence": 2}) != nil { return }
+		if http.NewResponseController(w).Flush() != nil { return }
+		<-r.Context().Done()
+	})
+	mux.HandleFunc("/cancel", func(w http.ResponseWriter, r *http.Request) {
+		stopWorker()
+		select {
+		case <-workerDone: w.WriteHeader(http.StatusNoContent)
+		case <-r.Context().Done(): return
+		}
+	})
+	mux.HandleFunc("/bounded", func(w http.ResponseWriter, r *http.Request) {
+		r.Body = http.MaxBytesReader(w, r.Body, 64)
+		defer r.Body.Close()
+		_, err := io.ReadAll(r.Body)
+		if err != nil {
+			var limit *http.MaxBytesError
+			if errors.As(err, &limit) { http.Error(w, "body too large", http.StatusRequestEntityTooLarge); return }
+			http.Error(w, "body error", http.StatusBadRequest); return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	server := &http.Server{Handler: mux, ReadHeaderTimeout: 2*time.Second}
+	serveDone := make(chan error, 1)
+	go func() { serveDone <- server.Serve(listener) }()
+	defer server.Close()
+	transport := &http.Transport{Proxy: nil, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", socket)
+	}}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Transport: transport}
+	call := func(method, path, body string) *http.Response {
+		req, err := http.NewRequestWithContext(ctx, method, "http://lc.local"+path, strings.NewReader(body))
+		require(err == nil, "request create")
+		resp, err := client.Do(req)
+		require(err == nil, fmt.Sprintf("request %s: %v", path, err))
+		return resp
+	}
+	resp := call("POST", "/accept", "")
+	var receipt map[string]string
+	require(json.NewDecoder(resp.Body).Decode(&receipt) == nil, "accept receipt")
+	resp.Body.Close()
+	require(receipt["operationId"] == "synthetic-1" && receipt["state"] == "accepted", "accept identity")
+	fmt.Println("PASS http_unix_accept_receipt")
+
+	streamCtx, cancelStream := context.WithCancel(ctx)
+	req, err := http.NewRequestWithContext(streamCtx, "GET", "http://lc.local/events", nil)
+	require(err == nil, "stream request")
+	resp, err = client.Do(req)
+	require(err == nil, fmt.Sprintf("stream: %v", err))
+	decoder := json.NewDecoder(resp.Body)
+	var event map[string]int
+	require(decoder.Decode(&event) == nil && event["sequence"] == 1, "incremental first event before second release")
+	close(second)
+	require(decoder.Decode(&event) == nil && event["sequence"] == 2, "incremental second event")
+	fmt.Println("PASS incremental_ndjson_channel_synchronized")
+	cancelStream()
+	resp.Body.Close()
+	select { case <-subscriptionDone: case <-ctx.Done(): panic("subscription did not stop") }
+	fmt.Println("PASS request_cancellation_stops_subscription")
+	ack := make(chan struct{})
+	select { case workerPing <- ack: case <-workerDone: panic("worker died with request"); case <-ctx.Done(): panic("worker ping timed out") }
+	select { case <-ack: case <-ctx.Done(): panic("worker ack timed out") }
+	fmt.Println("PASS accepted_service_owned_worker_survives_disconnect_synthetic")
+
+	resp = call("POST", "/bounded", "ok")
+	require(resp.StatusCode == http.StatusNoContent, "small body must pass")
+	resp.Body.Close()
+	resp = call("POST", "/bounded", strings.Repeat("x", 65))
+	require(resp.StatusCode == http.StatusRequestEntityTooLarge, "oversize body must be 413")
+	resp.Body.Close()
+	fmt.Println("PASS bounded_body_64_bytes_accept_65_reject")
+	resp = call("POST", "/cancel", "")
+	require(resp.StatusCode == http.StatusNoContent, "explicit cancel status")
+	resp.Body.Close()
+	select { case <-workerDone: default: panic("worker not stopped after cancel receipt") }
+	fmt.Println("PASS explicit_cancel_stops_worker")
+	require(server.Close() == nil, "server close")
+	require(errors.Is(<-serveDone, http.ErrServerClosed), "serve cleanup")
+	fmt.Println("PASS server_listener_worker_cleanup")
+	fmt.Println("LIMITS synthetic lifecycle only; no Core integration/auth/peer-UID/Windows/crash-recovery verification")
+}

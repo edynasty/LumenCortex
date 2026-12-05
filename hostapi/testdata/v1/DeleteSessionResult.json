@@ -1,0 +1,11 @@
+{
+  "sessionId": "string-1",
+  "deletedChildren": [
+    "string-2"
+  ],
+  "worktreeAction": "string-1",
+  "directoryRemoved": true,
+  "branchKept": true,
+  "branchDeleted": true,
+  "discarded": true
+}

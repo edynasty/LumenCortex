@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
@@ -92,11 +93,42 @@ func TestReservedWorkerKeepsItsModelRoute(t *testing.T) {
 			k := len(other.requests)
 			other.mu.Unlock()
 			if tc.refuse {
-				if !errors.Is(err, ErrChildLaunchContract) || n != 0 || k != 0 || task.SessionID != "" || builds.Load() != 0 {
+				if !errors.Is(err, ErrChildLaunchContract) || !errors.Is(err, ErrWorktreeAutoMoveUnsupported) || n != 0 || k != 0 || task.SessionID != "" || builds.Load() != 0 {
 					t.Fatalf("unapproved worker route: err=%v primary=%d other=%d builds=%d child=%t", err, n, k, builds.Load(), task.SessionID != "")
 				}
+				// Under DT04-CR-19 Sol Option A, the checkout created before the post-checkout route check
+				// is preserved intact on disk, owned by a single unschedulable aborted child with a
+				// persisted recovery obligation rather than auto-deleted.
+				children := allChildren(t, e, parent)
+				if worktreeCount(t, root) != before+1 || len(children) != 1 {
+					t.Fatalf("refused post-checkout launch: worktrees=%d (want %d), children=%d (want 1)", worktreeCount(t, root), before+1, len(children))
+				}
+				child := children[0].ChildSessionID
+				abortRec, abortErr := e.ChildLaunchAbort(context.Background(), child)
+				if abortErr != nil || abortRec == nil || abortRec.Stage != session.ChildLaunchAbortStageFirstRunRefused ||
+					abortRec.ParentSessionID != parent || !abortRec.CheckoutCreated || !abortRec.BindingCommitted ||
+					!abortRec.RequiresLocalDisposal || !abortRec.RequiresRegistrationResolution || abortRec.WorktreePath == "" || abortRec.Branch == "" {
+					t.Fatalf("expected persisted first_run_refused obligation, got (%+v, %v)", abortRec, abortErr)
+				}
+				in, inspectErr := e.InspectSessionWorktree(context.Background(), child)
+				if inspectErr != nil || in.Role != WorktreeOwner || in.Owner != child || !in.Exists || !in.Registered || !in.BranchExists {
+					t.Fatalf("retained child worktree attribution = (%+v, %v), want owner+exists+registered+branchExists", in, inspectErr)
+				}
+				// Failed child must remain unschedulable and its workspace unusable even if invoked directly.
+				if _, startErr := s.Start(context.Background(), child, AgentOptions{parentSessionID: parent}); !errors.Is(startErr, ErrChildLaunchAborted) {
+					t.Fatalf("aborted worker child remained schedulable: %v", startErr)
+				}
+				if _, rtErr := e.SessionRuntime(context.Background(), child); !errors.Is(rtErr, ErrChildLaunchAborted) {
+					t.Fatalf("aborted worker child runtime remained usable: %v", rtErr)
+				}
+				// Local disposal of only the target checkout + registration allows clean discard and branch CAS delete.
+				resolveOnlyTargetRegistration(t, root, abortRec.WorktreePath)
+				res, discardErr := e.DiscardUnstartedSession(context.Background(), child, WorktreeCleanup{})
+				if discardErr != nil || res.Worktree.DirectoryRemoved || !res.Worktree.BranchDeleted {
+					t.Fatalf("discard after local disposal = (%+v, %v), want clean branch delete", res, discardErr)
+				}
 				if worktreeCount(t, root) != before || len(allChildren(t, e, parent)) != 0 {
-					t.Fatal("refused launch left a child or registered checkout")
+					t.Fatalf("residual state after local disposal + discard: worktrees=%d (want %d), children=%d", worktreeCount(t, root), before, len(allChildren(t, e, parent)))
 				}
 			} else if err != nil || n == 0 || k == 0 {
 				t.Fatalf("recorded fallback no longer works: err=%v primary=%d other=%d", err, n, k)

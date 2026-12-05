@@ -13,6 +13,9 @@ import (
 // ErrProtectedPath reports that a file tool was pointed at LumenCortex's own state (ADR-0016).
 var ErrProtectedPath = errors.New("path is LumenCortex state and is not reachable by file tools")
 
+// ErrPathEscape reports a path that leaves the workspace, directly or through a symlink.
+var ErrPathEscape = errors.New("path escapes workspace")
+
 // Protected names the state that read_file, list_dir, write_file, replace_in_file and apply_patch
 // must never reach, by any path that leads to it: absolute or relative, through .. or a symlink, as
 // a hard link, or by a path swapped in between the check and the open.
@@ -53,7 +56,7 @@ func (s *Set) resolve(input string, allowMissing bool) (string, string, error) {
 	candidate = filepath.Clean(candidate)
 	rel, err := filepath.Rel(s.workspace, candidate)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", "", fmt.Errorf("path escapes workspace: %s", input)
+		return "", "", fmt.Errorf("%w: %s", ErrPathEscape, input)
 	}
 	check := candidate
 	if allowMissing {
@@ -78,7 +81,7 @@ func (s *Set) resolve(input string, allowMissing bool) (string, string, error) {
 	}
 	realRel, err := filepath.Rel(s.realWorkspace, real)
 	if err != nil || realRel == ".." || strings.HasPrefix(realRel, ".."+string(filepath.Separator)) {
-		return "", "", fmt.Errorf("path escapes workspace through symlink: %s", input)
+		return "", "", fmt.Errorf("%w through symlink: %s", ErrPathEscape, input)
 	}
 	// The part of the path that does not exist yet is appended to the resolved part, so the guard
 	// sees where a new file would really land.

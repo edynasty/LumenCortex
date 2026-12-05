@@ -1,0 +1,308 @@
+{
+  "schema": "lc.host-platform.design-frontier.v1",
+  "status": "PROPOSED",
+  "baseline": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+  "owner_frontier": [
+    "HP-01",
+    "HP-02",
+    "HP-03",
+    "HP-04"
+  ],
+  "ready_for_implementation": [],
+  "authorization": "research_and_docs_only",
+  "closed_inherited": [
+    "RC3 accepted scoped Core implementation",
+    "seven final findings",
+    "main publication"
+  ],
+  "locked_inherited": [
+    "ADR-0012",
+    "ADR-0021",
+    "ADR-0023",
+    "ADR-0024",
+    "ADR-0025",
+    "Core/Desktop unified product version",
+    "LC-D12",
+    "LC-D13",
+    "LC-D15",
+    "LC-D16"
+  ],
+  "notes": [
+    "Inherited lists identify authoritative groups, not a replacement of the 61-row traceability index.",
+    "Historical pending words in frozen snapshots are not current statuses.",
+    "No production implementation becomes authorized by this design file."
+  ],
+  "nodes": [
+    {
+      "id": "HP-01",
+      "depends_on": [],
+      "state": "PROPOSED",
+      "authority": "OWNER_BATCH_REQUIRED"
+    },
+    {
+      "id": "HP-02",
+      "depends_on": [],
+      "state": "PROPOSED",
+      "authority": "OWNER_BATCH_REQUIRED"
+    },
+    {
+      "id": "HP-03",
+      "depends_on": [],
+      "state": "PROPOSED",
+      "authority": "OWNER_BATCH_REQUIRED"
+    },
+    {
+      "id": "HP-04",
+      "depends_on": [],
+      "state": "PROPOSED",
+      "authority": "OWNER_BATCH_REQUIRED"
+    },
+    {
+      "id": "HP-05",
+      "depends_on": [
+        "HP-01",
+        "HP-04"
+      ],
+      "state": "PROPOSED",
+      "authority": "ARCHITECT_RECOMMENDATION"
+    },
+    {
+      "id": "HP-06",
+      "depends_on": [
+        "HP-04"
+      ],
+      "state": "PROPOSED",
+      "authority": "ARCHITECT_RECOMMENDATION"
+    },
+    {
+      "id": "HP-07",
+      "depends_on": [
+        "HP-02",
+        "HP-05"
+      ],
+      "state": "PROPOSED",
+      "authority": "ARCHITECT_RECOMMENDATION"
+    },
+    {
+      "id": "HP-08",
+      "depends_on": [
+        "HP-04",
+        "HP-05"
+      ],
+      "state": "PROPOSED",
+      "authority": "ARCHITECT_RECOMMENDATION"
+    },
+    {
+      "id": "HP-09",
+      "depends_on": [
+        "HP-05",
+        "HP-08"
+      ],
+      "state": "PROPOSED",
+      "authority": "ARCHITECT_RECOMMENDATION"
+    },
+    {
+      "id": "HP-10",
+      "depends_on": [
+        "HP-05"
+      ],
+      "state": "PROPOSED",
+      "authority": "ARCHITECT_RECOMMENDATION"
+    },
+    {
+      "id": "HP-11",
+      "depends_on": [
+        "HP-10"
+      ],
+      "state": "PROPOSED",
+      "authority": "ARCHITECT_RECOMMENDATION"
+    },
+    {
+      "id": "HP-12",
+      "depends_on": [
+        "HP-02",
+        "HP-05"
+      ],
+      "state": "PROPOSED",
+      "authority": "ARCHITECT_RECOMMENDATION"
+    },
+    {
+      "id": "HP-13",
+      "depends_on": [
+        "HP-02",
+        "HP-03"
+      ],
+      "state": "PROPOSED",
+      "authority": "ARCHITECT_RECOMMENDATION"
+    },
+    {
+      "id": "HP-14",
+      "depends_on": [
+        "HP-02",
+        "HP-13"
+      ],
+      "state": "PROPOSED",
+      "authority": "ARCHITECT_RECOMMENDATION"
+    },
+    {
+      "id": "HP-15",
+      "depends_on": [
+        "HP-03",
+        "HP-14"
+      ],
+      "state": "PROPOSED",
+      "authority": "ARCHITECT_RECOMMENDATION"
+    },
+    {
+      "id": "HP-16",
+      "depends_on": [
+        "HP-02",
+        "HP-07",
+        "HP-13"
+      ],
+      "state": "PROPOSED",
+      "authority": "ARCHITECT_RECOMMENDATION"
+    },
+    {
+      "id": "HP-17",
+      "depends_on": [
+        "HP-13",
+        "HP-14"
+      ],
+      "state": "PROPOSED",
+      "authority": "ARCHITECT_RECOMMENDATION"
+    },
+    {
+      "id": "HP-18",
+      "depends_on": [
+        "HP-02",
+        "HP-12"
+      ],
+      "state": "PROPOSED",
+      "authority": "ARCHITECT_RECOMMENDATION"
+    },
+    {
+      "id": "HP-19",
+      "depends_on": [
+        "HP-02",
+        "HP-12",
+        "HP-18"
+      ],
+      "state": "PROPOSED",
+      "authority": "ARCHITECT_RECOMMENDATION"
+    },
+    {
+      "id": "HP-20",
+      "depends_on": [
+        "HP-13"
+      ],
+      "state": "PROPOSED",
+      "authority": "ARCHITECT_RECOMMENDATION"
+    },
+    {
+      "id": "HP-21",
+      "depends_on": [
+        "HP-03",
+        "HP-05",
+        "HP-15"
+      ],
+      "state": "PROPOSED",
+      "authority": "ARCHITECT_RECOMMENDATION"
+    },
+    {
+      "id": "HP-22",
+      "depends_on": [
+        "HP-04",
+        "HP-05",
+        "HP-07",
+        "HP-11",
+        "HP-12",
+        "HP-13",
+        "HP-18",
+        "HP-19",
+        "HP-21"
+      ],
+      "state": "PROPOSED",
+      "authority": "ARCHITECT_RECOMMENDATION"
+    },
+    {
+      "id": "HP-23",
+      "depends_on": [
+        "HP-01"
+      ],
+      "state": "PROPOSED",
+      "authority": "ARCHITECT_RECOMMENDATION"
+    },
+    {
+      "id": "HP-24",
+      "depends_on": [
+        "HP-05",
+        "HP-07",
+        "HP-22",
+        "HP-23"
+      ],
+      "state": "PROPOSED",
+      "authority": "ARCHITECT_RECOMMENDATION"
+    }
+  ],
+  "phases": [
+    {
+      "id": "HP-P0",
+      "name": "Owner batch / contract freeze",
+      "depends_on": [
+        "HP-01",
+        "HP-02",
+        "HP-03",
+        "HP-04"
+      ]
+    },
+    {
+      "id": "HP-P1",
+      "name": "Facade / Embedded / fixtures",
+      "depends_on": [
+        "HP-P0"
+      ]
+    },
+    {
+      "id": "HP-P2",
+      "name": "Daemon / local auth / durable admission",
+      "depends_on": [
+        "HP-P1"
+      ]
+    },
+    {
+      "id": "HP-P3",
+      "name": "Replay / reconciliation / multi-workspace",
+      "depends_on": [
+        "HP-P2"
+      ]
+    },
+    {
+      "id": "HP-P4",
+      "name": "PTY / LSP / DAP / plugins",
+      "depends_on": [
+        "HP-P3"
+      ]
+    },
+    {
+      "id": "HP-P5",
+      "name": "Desktop cutover / retire product embedded path",
+      "depends_on": [
+        "HP-P4"
+      ]
+    }
+  ],
+  "independent_tracks": [
+    "TB2 on accepted RC3 baseline",
+    "Desktop UI development against approved facade fixtures"
+  ],
+  "out_of_scope": [
+    "remote",
+    "mobile",
+    "relay",
+    "cross-device sync",
+    "plugin marketplace",
+    "Node business backend",
+    "arbitrary process hot migration"
+  ]
+}

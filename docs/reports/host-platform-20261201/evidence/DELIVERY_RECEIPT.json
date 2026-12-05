@@ -1,0 +1,50 @@
+{
+  "schema": "lc.host-platform.documentation-delivery.v1",
+  "recorded_at": "2026-12-01T04:18:29.024388+00:00",
+  "status": "DOCS_WRITTEN_NO_COMMIT",
+  "branch": "docs/core-host-platform-20261201",
+  "head": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+  "tracked_files_changed": [
+    "docs/reports/README.md",
+    "docs/reports/README.zh-CN.md"
+  ],
+  "untracked_scope": "docs/reports/host-platform-20261201/",
+  "before_after_unchanged": {
+    "core": {
+      "head": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+      "tree": "4d54c1941362fa81f0e6c0064db493ea86a09451",
+      "status": "M AGENTS.md",
+      "branch": "main",
+      "agents_sha256": "84bb06cd73eb37997966e2d2e3cb8e8b181b27f97ff367d209f327bee818d1a0"
+    },
+    "desktop_main": {
+      "head": "4a6c2f3ebae95f7832f32f2bcac3471047fae508",
+      "tree": "a9875277e6ac3772597b171d52e96921abe6cec3",
+      "status": "M AGENTS.md\n M README.md\n M docs/architecture.md\n D frontend/dist/.keep\n?? .omp/\n?? LumenCortex-Desktop\n?? build/darwin/Info.dev.plist\n?? build/darwin/Info.plist\n?? frontend/package.json.md5\n?? frontend/wailsjs/",
+      "branch": "main",
+      "agents_sha256": "bc4a80714c2230269d55b885a4ff1a7db33f5492e52353cedd303f8d0ae4628b"
+    },
+    "desktop_workbench": {
+      "head": "06e59fc782382ce404f5ba75c6cb0bf550d44427",
+      "tree": "0a30d7f469e0bf2ee00c5c168e7172f404d4df69",
+      "status": "",
+      "branch": "feat/desktop-2.0-workbench",
+      "agents_sha256": "18c0db09001114e5b81f171c38c95404c7cfd826fcb9747aa0cd5ac6dfa8c11a"
+    },
+    "desktop_harness": {
+      "head": "86ef5c3380f6dec75a421aacb139b52fe89b4013",
+      "tree": "b876d070081c2eeb55b6bbe5238831328a0f75f9",
+      "status": "",
+      "branch": "feat/desktop-2.0-harness",
+      "agents_sha256": "18c0db09001114e5b81f171c38c95404c7cfd826fcb9747aa0cd5ac6dfa8c11a"
+    }
+  },
+  "index_sha256": {
+    "docs/reports/README.md": "eea8462dd18579033e735a22e8a0491d72cc129573a5ce28f662211ff51c23ff",
+    "docs/reports/README.zh-CN.md": "c441e10364357ad8ed8ca9d3ca012aeba778f436fff33db09e44fa80617864e9"
+  },
+  "commit_push_merge_tag_release": false,
+  "production_code_changes": false,
+  "go_mod_changes": false,
+  "note": "This receipt checks document delivery and preservation of existing worktrees, not architecture approval or production acceptance."
+}

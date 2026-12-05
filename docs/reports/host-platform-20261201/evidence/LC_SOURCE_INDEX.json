@@ -1,0 +1,2712 @@
+{
+  "schema_version": 1,
+  "title": "LumenCortex Core / Desktop architecture source evidence index",
+  "created_at_utc": "2026-12-01T04:12:32.167Z",
+  "purpose": "Pin source objects used by the architecture investigation; establish native byte identity separately from targeted symbol/contract review.",
+  "audit_scope": {
+    "mode": "read-only source investigation and fixed Git-object hashing",
+    "review_depth": "Related symbols, call paths and contract behavior; this is not an exhaustive line-by-line audit of every indexed file.",
+    "index_inclusion_does_not_assert": "Passing tests, absence of defects, complete runtime coverage, or production acceptance.",
+    "hash_coverage": "Entire source Git blob, using exact bytes returned by native git show at the full revision.",
+    "copied_audit_sources": "Scratch copies were used only to select known paths and inspection focus. No scratch-copy byte hash is used as a native source digest.",
+    "exclusions": [
+      "No production source writes",
+      "No repository commit, merge, push or tag",
+      "No tests or builds",
+      "No database or credential files read"
+    ]
+  },
+  "collection": {
+    "transport": "CodeBridge native bash; explicitly bounded source-file allowlist",
+    "native_cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex",
+    "batch_observed_at_utc": [
+      "2026-12-01T04:11:39.223446+00:00",
+      "2026-12-01T04:11:53.130705+00:00",
+      "2026-12-01T04:12:07.517758+00:00"
+    ],
+    "commands": [
+      "git -C <repository_absolute_path> show <revision>:<relative_path>",
+      "git -C <repository_absolute_path> rev-parse <revision>:<relative_path>"
+    ],
+    "content_sha256": "SHA-256 of exact git show stdout bytes computed on native Mac",
+    "git_blob_verification": "Compared git rev-parse blob OID with SHA-1 of ASCII('blob '+byte_count)+'\\0'+exact content bytes for every entry",
+    "git_blob_verification_result": "60/60 match",
+    "batch_exit_codes": [
+      0,
+      0,
+      0
+    ],
+    "output_truncated": false
+  },
+  "repositories": [
+    {
+      "id": "core",
+      "absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+      "tree": "4d54c1941362fa81f0e6c0064db493ea86a09451",
+      "branch_at_observation": "main",
+      "revision_source": "Native read-only git rev-parse HEAD, then all entries pinned to this full revision regardless of later branch movement",
+      "source_selection": "Accepted Core RC3 baseline",
+      "working_tree_at_identity_check": "M AGENTS.md (pre-existing owner change; content not read or modified in this collection)",
+      "indexed_file_count": 47
+    },
+    {
+      "id": "harness",
+      "absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-harness",
+      "revision": "86ef5c3380f6dec75a421aacb139b52fe89b4013",
+      "tree": "b876d070081c2eeb55b6bbe5238831328a0f75f9",
+      "branch_at_observation": "feat/desktop-2.0-harness",
+      "revision_source": "Native read-only git rev-parse HEAD, then all entries pinned to this full revision regardless of later branch movement",
+      "source_selection": "Desktop development worktree snapshot",
+      "working_tree_at_identity_check": "clean",
+      "indexed_file_count": 11
+    },
+    {
+      "id": "workbench",
+      "absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-workbench",
+      "revision": "06e59fc782382ce404f5ba75c6cb0bf550d44427",
+      "tree": "0a30d7f469e0bf2ee00c5c168e7172f404d4df69",
+      "branch_at_observation": "feat/desktop-2.0-workbench",
+      "revision_source": "Native read-only git rev-parse HEAD, then all entries pinned to this full revision regardless of later branch movement",
+      "source_selection": "Desktop development worktree snapshot",
+      "working_tree_at_identity_check": "clean",
+      "indexed_file_count": 2
+    }
+  ],
+  "entry_count": 60,
+  "entries": [
+    {
+      "repository": "core",
+      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+      "relative_path": "runtime/engine.go",
+      "git_blob_oid": "a64c7ef7a0abc8f9324500ec7ff3cf584c7a82db",
+      "git_blob_algorithm": "sha1",
+      "content_sha256": "e087531a9ddf0d57a26e5f2e6bf208df3f5220e311d55fdb0a77547d2f65c0ca",
+      "byte_count": 33957,
+      "line_count": 878,
+      "key_symbols": [
+        {
+          "name": "Options",
+          "kind": "declaration",
+          "line": 87
+        },
+        {
+          "name": "Engine",
+          "kind": "declaration",
+          "line": 110
+        },
+        {
+          "name": "SessionOptions",
+          "kind": "declaration",
+          "line": 254
+        },
+        {
+          "name": "OpenContext",
+          "kind": "function",
+          "line": 283
+        },
+        {
+          "name": "Close",
+          "kind": "function",
+          "line": 544
+        },
+        {
+          "name": "SetPluginEnabled",
+          "kind": "function",
+          "line": 626
+        },
+        {
+          "name": "NewSession",
+          "kind": "function",
+          "line": 696
+        }
+      ],
+      "purpose": "Engine 初始化、依赖所有权、关闭、公共 Session 与插件入口",
+      "audit_scope": "targeted_related_symbols_and_contract_behavior; not_exhaustive_line_by_line_audit",
+      "content_source": "native git show <full revision>:<relative path>; no working-tree or copied-file bytes"
+    },
+    {
+      "repository": "core",
+      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+      "relative_path": "runtime/supervisor.go",
+      "git_blob_oid": "a71fdb9fb5eadf6b12352e3499ba496e2726b30f",
+      "git_blob_algorithm": "sha1",
+      "content_sha256": "2a183c8380a41c13b6358ef6e08e417c565358c64ad3cb6938194b70542a2c82",
+      "byte_count": 14547,
+      "line_count": 458,
+      "key_symbols": [
+        {
+          "name": "RunSupervisor",
+          "kind": "declaration",
+          "line": 60
+        },
+        {
+          "name": "NewRunSupervisor",
+          "kind": "function",
+          "line": 80
+        },
+        {
+          "name": "Start",
+          "kind": "function",
+          "line": 104
+        },
+        {
+          "name": "Cancel",
+          "kind": "function",
+          "line": 369
+        },
+        {
+          "name": "hostCancelled",
+          "kind": "function",
+          "line": 395
+        },
+        {
+          "name": "Runs",
+          "kind": "function",
+          "line": 409
+        },
+        {
+          "name": "Close",
+          "kind": "function",
+          "line": 430
+        }
+      ],
+      "purpose": "宿主 Run 生命周期、取消、活跃 Run 与关闭",
+      "audit_scope": "targeted_related_symbols_and_contract_behavior; not_exhaustive_line_by_line_audit",
+      "content_source": "native git show <full revision>:<relative path>; no working-tree or copied-file bytes"
+    },
+    {
+      "repository": "core",
+      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+      "relative_path": "runtime/shutdown.go",
+      "git_blob_oid": "c4de8018c4899134855bb57f2af151f263188f22",
+      "git_blob_algorithm": "sha1",
+      "content_sha256": "50812df54550dbec2e66dba011d5b89372d9830523d12e8fafcd8c6b943c32c8",
+      "byte_count": 6839,
+      "line_count": 180,
+      "key_symbols": [
+        {
+          "name": "ShutdownOptions",
+          "kind": "declaration",
+          "line": 28
+        },
+        {
+          "name": "ShutdownJob",
+          "kind": "declaration",
+          "line": 33
+        },
+        {
+          "name": "ShutdownInventory",
+          "kind": "declaration",
+          "line": 43
+        },
+        {
+          "name": "ShutdownResult",
+          "kind": "declaration",
+          "line": 54
+        },
+        {
+          "name": "Shutdown",
+          "kind": "function",
+          "line": 64
+        },
+        {
+          "name": "awaitShutdown",
+          "kind": "function",
+          "line": 124
+        },
+        {
+          "name": "ownedShutdownJobs",
+          "kind": "function",
+          "line": 166
+        }
+      ],
+      "purpose": "优雅关闭、排空边界与结果",
+      "audit_scope": "targeted_related_symbols_and_contract_behavior; not_exhaustive_line_by_line_audit",
+      "content_source": "native git show <full revision>:<relative path>; no working-tree or copied-file bytes"
+    },
+    {
+      "repository": "core",
+      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+      "relative_path": "runtime/events.go",
+      "git_blob_oid": "f6c8760d29fa4750d805498e8c565e65ea190300",
+      "git_blob_algorithm": "sha1",
+      "content_sha256": "c738d4ecff854ec11e8ee0f49c33be697bcb7de45e1fd9c8791222ebe09a5e07",
+      "byte_count": 9091,
+      "line_count": 309,
+      "key_symbols": [
+        {
+          "name": "Event",
+          "kind": "declaration",
+          "line": 17
+        },
+        {
+          "name": "EventStats",
+          "kind": "declaration",
+          "line": 35
+        },
+        {
+          "name": "subscriber",
+          "kind": "declaration",
+          "line": 41
+        },
+        {
+          "name": "newEventBus",
+          "kind": "function",
+          "line": 94
+        },
+        {
+          "name": "subscribe",
+          "kind": "function",
+          "line": 98
+        },
+        {
+          "name": "subscribeSession",
+          "kind": "function",
+          "line": 102
+        },
+        {
+          "name": "subscribeSessionLoss",
+          "kind": "function",
+          "line": 110
+        },
+        {
+          "name": "durableEvent",
+          "kind": "function",
+          "line": 248
+        }
+      ],
+      "purpose": "运行期 live event alias、订阅缓冲与丢失边界",
+      "audit_scope": "targeted_related_symbols_and_contract_behavior; not_exhaustive_line_by_line_audit",
+      "content_source": "native git show <full revision>:<relative path>; no working-tree or copied-file bytes"
+    },
+    {
+      "repository": "core",
+      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+      "relative_path": "runtime/runtime_events.go",
+      "git_blob_oid": "d01422d38e5fb0ad990f106af593ee6161741306",
+      "git_blob_algorithm": "sha1",
+      "content_sha256": "44d5e7c0d6f28d339abbcd884be923a86205bc348d57461ade9dadd59ed2fc03",
+      "byte_count": 4232,
+      "line_count": 131,
+      "key_symbols": [
+        {
+          "name": "RuntimeEventQuery",
+          "kind": "declaration",
+          "line": 12
+        },
+        {
+          "name": "RuntimeEventPage",
+          "kind": "declaration",
+          "line": 13
+        },
+        {
+          "name": "QueryRuntimeEvents",
+          "kind": "function",
+          "line": 18
+        },
+        {
+          "name": "ResumeRuntimeEvents",
+          "kind": "function",
+          "line": 26
+        },
+        {
+          "name": "SubscribeRuntimeEvents",
+          "kind": "function",
+          "line": 34
+        },
+        {
+          "name": "RunSnapshot",
+          "kind": "declaration",
+          "line": 95
+        },
+        {
+          "name": "GetRunSnapshot",
+          "kind": "function",
+          "line": 104
+        }
+      ],
+      "purpose": "持久事件查询、恢复与 Run 状态投影",
+      "audit_scope": "targeted_related_symbols_and_contract_behavior; not_exhaustive_line_by_line_audit",
+      "content_source": "native git show <full revision>:<relative path>; no working-tree or copied-file bytes"
+    },
+    {
+      "repository": "core",
+      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+      "relative_path": "runtime/plugins.go",
+      "git_blob_oid": "a0709ac88c6a8dab35870f92f5622dede533d1ae",
+      "git_blob_algorithm": "sha1",
+      "content_sha256": "6aa7b48fc1a1830c94f9bd73bd5d823fb99b31826075ea02ba7c48bddfed0b9b",
+      "byte_count": 21816,
+      "line_count": 704,
+      "key_symbols": [
+        {
+          "name": "PluginRegistry",
+          "kind": "declaration",
+          "line": 100
+        },
+        {
+          "name": "newPluginRegistry",
+          "kind": "function",
+          "line": 112
+        },
+        {
+          "name": "validatePluginManifest",
+          "kind": "function",
+          "line": 124
+        },
+        {
+          "name": "Register",
+          "kind": "function",
+          "line": 161
+        },
+        {
+          "name": "StartAll",
+          "kind": "function",
+          "line": 210
+        },
+        {
+          "name": "StopAll",
+          "kind": "function",
+          "line": 280
+        },
+        {
+          "name": "SetEnabled",
+          "kind": "function",
+          "line": 301
+        },
+        {
+          "name": "SubscribeEvents",
+          "kind": "function",
+          "line": 545
+        }
+      ],
+      "purpose": "严格 manifest 校验、每 Engine Registry、全局偏好应用、Host 扩展边界",
+      "audit_scope": "targeted_related_symbols_and_contract_behavior; not_exhaustive_line_by_line_audit",
+      "content_source": "native git show <full revision>:<relative path>; no working-tree or copied-file bytes"
+    },
+    {
+      "repository": "core",
+      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+      "relative_path": "runtime/capabilities.go",
+      "git_blob_oid": "f539b720c61b5c4b8c84845305fc2e9e9b95f6d2",
+      "git_blob_algorithm": "sha1",
+      "content_sha256": "15fd24f8d9e020ef0984c09322ae2498e4810576a59e10e67e96aaeeed1653ad",
+      "byte_count": 33221,
+      "line_count": 838,
+      "key_symbols": [
+        {
+          "name": "CapabilityAvailability",
+          "kind": "declaration",
+          "line": 58
+        },
+        {
+          "name": "CapabilityRequirements",
+          "kind": "declaration",
+          "line": 65
+        },
+        {
+          "name": "CapabilityConstraints",
+          "kind": "declaration",
+          "line": 79
+        },
+        {
+          "name": "Capability",
+          "kind": "declaration",
+          "line": 94
+        },
+        {
+          "name": "CapabilityQuery",
+          "kind": "declaration",
+          "line": 117
+        },
+        {
+          "name": "Capabilities",
+          "kind": "function",
+          "line": 141
+        },
+        {
+          "name": "builtinCapabilities",
+          "kind": "function",
+          "line": 193
+        },
+        {
+          "name": "lspCapabilities",
+          "kind": "function",
+          "line": 267
+        }
+      ],
+      "purpose": "工具目录及可用性投影、MCP 开关与发现边界",
+      "audit_scope": "targeted_related_symbols_and_contract_behavior; not_exhaustive_line_by_line_audit",
+      "content_source": "native git show <full revision>:<relative path>; no working-tree or copied-file bytes"
+    },
+    {
+      "repository": "core",
+      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+      "relative_path": "runtime/launch_contract.go",
+      "git_blob_oid": "dff348d7841c704e0586c04ef3c75e4857770e9d",
+      "git_blob_algorithm": "sha1",
+      "content_sha256": "a2555949d80602e3dd9cdde5f8ae74135abe7c06c3b59a63c8d904d74457dd47",
+      "byte_count": 12436,
+      "line_count": 325,
+      "key_symbols": [
+        {
+          "name": "snapshotChildLaunch",
+          "kind": "function",
+          "line": 29
+        }
+      ],
+      "purpose": "子会话启动契约、工具与执行权限上限",
+      "audit_scope": "targeted_related_symbols_and_contract_behavior; not_exhaustive_line_by_line_audit",
+      "content_source": "native git show <full revision>:<relative path>; no working-tree or copied-file bytes"
+    },
+    {
+      "repository": "core",
+      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+      "relative_path": "runtime/child_recovery.go",
+      "git_blob_oid": "2278577eebfd4d73b25e49d4d91e7da3acbd23dc",
+      "git_blob_algorithm": "sha1",
+      "content_sha256": "1e0c75332cada3a0a8c25f26fffb93c74b41a8e6eaac4d75feb45ed5b90fefc4",
+      "byte_count": 8486,
+      "line_count": 286,
+      "key_symbols": [
+        {
+          "name": "ChildRecoveryCommand",
+          "kind": "declaration",
+          "line": 14
+        },
+        {
+          "name": "ChildRecoveryResult",
+          "kind": "declaration",
+          "line": 15
+        },
+        {
+          "name": "RecoverNativeChild",
+          "kind": "function",
+          "line": 29
+        },
+        {
+          "name": "recoverNativeChild",
+          "kind": "function",
+          "line": 37
+        },
+        {
+          "name": "recoveryOptions",
+          "kind": "function",
+          "line": 121
+        },
+        {
+          "name": "admitChildRecovery",
+          "kind": "function",
+          "line": 129
+        }
+      ],
+      "purpose": "原生子会话恢复准入与执行",
+      "audit_scope": "targeted_related_symbols_and_contract_behavior; not_exhaustive_line_by_line_audit",
+      "content_source": "native git show <full revision>:<relative path>; no working-tree or copied-file bytes"
+    },
+    {
+      "repository": "core",
+      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+      "relative_path": "runtime/hub.go",
+      "git_blob_oid": "95eb48e3914a0116be2caf4452075a316284e222",
+      "git_blob_algorithm": "sha1",
+      "content_sha256": "ea87f9fe8577fc87951211c742eb656fdef5db90843800d43878f43c508186c2",
+      "byte_count": 8785,
+      "line_count": 291,
+      "key_symbols": [
+        {
+          "name": "HubTaskSpec",
+          "kind": "declaration",
+          "line": 16
+        },
+        {
+          "name": "HubTask",
+          "kind": "declaration",
+          "line": 22
+        },
+        {
+          "name": "HubSnapshot",
+          "kind": "declaration",
+          "line": 35
+        },
+        {
+          "name": "ConfigureHub",
+          "kind": "function",
+          "line": 43
+        },
+        {
+          "name": "Hub",
+          "kind": "function",
+          "line": 214
+        },
+        {
+          "name": "admitHubTask",
+          "kind": "function",
+          "line": 233
+        },
+        {
+          "name": "publishHubResult",
+          "kind": "function",
+          "line": 265
+        }
+      ],
+      "purpose": "工作区 Hub 任务状态与快照",
+      "audit_scope": "targeted_related_symbols_and_contract_behavior; not_exhaustive_line_by_line_audit",
+      "content_source": "native git show <full revision>:<relative path>; no working-tree or copied-file bytes"
+    },
+    {
+      "repository": "core",
+      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+      "relative_path": "runtime/hub_leases.go",
+      "git_blob_oid": "826b1443a8fb0b88d2dee112501febb6f8c510dd",
+      "git_blob_algorithm": "sha1",
+      "content_sha256": "eb85d3996364818c93d5815d401e7caf21de1c4216c33ef0fee97e257340d95f",
+      "byte_count": 8266,
+      "line_count": 222,
+      "key_symbols": [
+        {
+          "name": "HubTaskLease",
+          "kind": "declaration",
+          "line": 18
+        },
+        {
+          "name": "DefaultHubTaskLeaseTTL",
+          "kind": "declaration",
+          "line": 22
+        },
+        {
+          "name": "HubLeaseRequest",
+          "kind": "declaration",
+          "line": 32
+        },
+        {
+          "name": "RenewHubTaskLeases",
+          "kind": "function",
+          "line": 109
+        },
+        {
+          "name": "ReleaseHubTaskLease",
+          "kind": "function",
+          "line": 123
+        },
+        {
+          "name": "HubTaskLeases",
+          "kind": "function",
+          "line": 143
+        },
+        {
+          "name": "RecoverExpiredHubTaskLeases",
+          "kind": "function",
+          "line": 155
+        },
+        {
+          "name": "TransferHubTaskLeases",
+          "kind": "function",
+          "line": 171
+        }
+      ],
+      "purpose": "Hub 任务 Lease 获取、释放与过期恢复",
+      "audit_scope": "targeted_related_symbols_and_contract_behavior; not_exhaustive_line_by_line_audit",
+      "content_source": "native git show <full revision>:<relative path>; no working-tree or copied-file bytes"
+    },
+    {
+      "repository": "core",
+      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+      "relative_path": "runtime/workspace_file.go",
+      "git_blob_oid": "e1459b78ddaae6fb5472fb31efd69e4ce45a26a1",
+      "git_blob_algorithm": "sha1",
+      "content_sha256": "50b48b030554f0cf80279a58f47547e5d546f65dd3af8f7713a195cf46e0c6af",
+      "byte_count": 3108,
+      "line_count": 77,
+      "key_symbols": [
+        {
+          "name": "ErrFileTooLarge",
+          "kind": "declaration",
+          "line": 14
+        },
+        {
+          "name": "ErrNotRegularFile",
+          "kind": "declaration",
+          "line": 17
+        },
+        {
+          "name": "WorkspaceFile",
+          "kind": "declaration",
+          "line": 24
+        },
+        {
+          "name": "ReadWorkspaceFile",
+          "kind": "function",
+          "line": 46
+        },
+        {
+          "name": "SessionReadWorkspaceFile",
+          "kind": "function",
+          "line": 52
+        },
+        {
+          "name": "readWorkspaceFile",
+          "kind": "function",
+          "line": 60
+        }
+      ],
+      "purpose": "Workspace 文件读写、CAS 前置条件和外部编辑边界",
+      "audit_scope": "targeted_related_symbols_and_contract_behavior; not_exhaustive_line_by_line_audit",
+      "content_source": "native git show <full revision>:<relative path>; no working-tree or copied-file bytes"
+    },
+    {
+      "repository": "core",
+      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+      "relative_path": "runtime/editing.go",
+      "git_blob_oid": "1c8df6f258eee086c8469a0969bf1949bb4f9cc1",
+      "git_blob_algorithm": "sha1",
+      "content_sha256": "3257871d65e16b7f156ca0a8a7c5a8f59bd5e22f1dbd44a79cbaa752212df867",
+      "byte_count": 5793,
+      "line_count": 151,
+      "key_symbols": [
+        {
+          "name": "WriteLease",
+          "kind": "declaration",
+          "line": 20
+        },
+        {
+          "name": "WriteLeaseRequest",
+          "kind": "declaration",
+          "line": 25
+        },
+        {
+          "name": "AcquireWriteLease",
+          "kind": "function",
+          "line": 35
+        },
+        {
+          "name": "RenewWriteLease",
+          "kind": "function",
+          "line": 47
+        },
+        {
+          "name": "ReleaseWriteLease",
+          "kind": "function",
+          "line": 60
+        },
+        {
+          "name": "WriteLeases",
+          "kind": "function",
+          "line": 73
+        }
+      ],
+      "purpose": "写租约公开 API 与内部 editing 类型边界",
+      "audit_scope": "targeted_related_symbols_and_contract_behavior; not_exhaustive_line_by_line_audit",
+      "content_source": "native git show <full revision>:<relative path>; no working-tree or copied-file bytes"
+    },
+    {
+      "repository": "core",
+      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+      "relative_path": "runtime/lsp.go",
+      "git_blob_oid": "59640225cd2dc1ed83ffc131ebc5a9d41a1a6afb",
+      "git_blob_algorithm": "sha1",
+      "content_sha256": "338f229c36618584d3db82cdf9298f2997c639a35c2cbd5d7f1a8fb6e609679e",
+      "byte_count": 8912,
+      "line_count": 270,
+      "key_symbols": [
+        {
+          "name": "LSPConfig",
+          "kind": "declaration",
+          "line": 14
+        },
+        {
+          "name": "LSPStatus",
+          "kind": "declaration",
+          "line": 15
+        },
+        {
+          "name": "LSPDiagnostic",
+          "kind": "declaration",
+          "line": 16
+        },
+        {
+          "name": "LSPServerStatus",
+          "kind": "declaration",
+          "line": 17
+        },
+        {
+          "name": "LSPStatus",
+          "kind": "function",
+          "line": 22
+        },
+        {
+          "name": "LSPStart",
+          "kind": "function",
+          "line": 36
+        },
+        {
+          "name": "LSPStop",
+          "kind": "function",
+          "line": 51
+        },
+        {
+          "name": "LSPHover",
+          "kind": "function",
+          "line": 66
+        }
+      ],
+      "purpose": "LSP 公共宿主 API、状态及生命周期转发",
+      "audit_scope": "targeted_related_symbols_and_contract_behavior; not_exhaustive_line_by_line_audit",
+      "content_source": "native git show <full revision>:<relative path>; no working-tree or copied-file bytes"
+    },
+    {
+      "repository": "core",
+      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+      "relative_path": "runtime/dap_debugger.go",
+      "git_blob_oid": "a3d889637d83abb57e2c1f69a6a32e8b895385cd",
+      "git_blob_algorithm": "sha1",
+      "content_sha256": "2f2662fc58a010b571a88bf8f0cda175c09fc1858f5cd82ec8daf8f2cf4a4a15",
+      "byte_count": 10698,
+      "line_count": 290,
+      "key_symbols": [
+        {
+          "name": "DebugAdapter",
+          "kind": "declaration",
+          "line": 13
+        },
+        {
+          "name": "DebugSnapshot",
+          "kind": "declaration",
+          "line": 14
+        },
+        {
+          "name": "DebugStartOptions",
+          "kind": "declaration",
+          "line": 15
+        },
+        {
+          "name": "DebugControl",
+          "kind": "declaration",
+          "line": 16
+        },
+        {
+          "name": "DebugBreakpoint",
+          "kind": "declaration",
+          "line": 17
+        },
+        {
+          "name": "DebugWaitOptions",
+          "kind": "declaration",
+          "line": 18
+        },
+        {
+          "name": "DebugStopInfo",
+          "kind": "declaration",
+          "line": 19
+        },
+        {
+          "name": "DebugFrameSummary",
+          "kind": "declaration",
+          "line": 20
+        }
+      ],
+      "purpose": "DAP 公共宿主 API 与调试生命周期",
+      "audit_scope": "targeted_related_symbols_and_contract_behavior; not_exhaustive_line_by_line_audit",
+      "content_source": "native git show <full revision>:<relative path>; no working-tree or copied-file bytes"
+    },
+    {
+      "repository": "core",
+      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+      "relative_path": "runtime/agent.go",
+      "git_blob_oid": "2c7621da1c7df9d47651db55729b5a71db78f4fa",
+      "git_blob_algorithm": "sha1",
+      "content_sha256": "f00d94c47f16d6740a0bc978e391cde793a2a350c9b783f2323016d9681b4a25",
+      "byte_count": 61943,
+      "line_count": 1422,
+      "key_symbols": [
+        {
+          "name": "AgentOptions",
+          "kind": "declaration",
+          "line": 26
+        },
+        {
+          "name": "AgentResult",
+          "kind": "declaration",
+          "line": 211
+        },
+        {
+          "name": "RunAgent",
+          "kind": "function",
+          "line": 231
+        }
+      ],
+      "purpose": "公共 AgentOptions、RunAgent 与内部执行耦合",
+      "audit_scope": "targeted_related_symbols_and_contract_behavior; not_exhaustive_line_by_line_audit",
+      "content_source": "native git show <full revision>:<relative path>; no working-tree or copied-file bytes"
+    },
+    {
+      "repository": "core",
+      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+      "relative_path": "runtime/tasks.go",
+      "git_blob_oid": "8ee391fe1fa4fb89e1d168f7d1b04f3751704da9",
+      "git_blob_algorithm": "sha1",
+      "content_sha256": "2905c4ecf2bc0cf6c4d92daf96c1e7d57264e84e84c6bd2dfb2df682be486f3e",
+      "byte_count": 33203,
+      "line_count": 873,
+      "key_symbols": [
+        {
+          "name": "ExecutionTask",
+          "kind": "declaration",
+          "line": 55
+        },
+        {
+          "name": "taskStarter",
+          "kind": "declaration",
+          "line": 140
+        },
+        {
+          "name": "StartTask",
+          "kind": "function",
+          "line": 146
+        },
+        {
+          "name": "taskStarterFor",
+          "kind": "function",
+          "line": 157
+        },
+        {
+          "name": "StartProposedTask",
+          "kind": "function",
+          "line": 169
+        },
+        {
+          "name": "startExecutionTask",
+          "kind": "function",
+          "line": 346
+        },
+        {
+          "name": "CancelSubtree",
+          "kind": "function",
+          "line": 649
+        }
+      ],
+      "purpose": "Task 与子会话派发、恢复/取消树关系",
+      "audit_scope": "targeted_related_symbols_and_contract_behavior; not_exhaustive_line_by_line_audit",
+      "content_source": "native git show <full revision>:<relative path>; no working-tree or copied-file bytes"
+    },
+    {
+      "repository": "core",
+      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+      "relative_path": "runtime/jobs.go",
+      "git_blob_oid": "7273e95346b87b6e62f35d15e2989c34cb9e7a83",
+      "git_blob_algorithm": "sha1",
+      "content_sha256": "f9ae1a7b9d7ed7e0b6af472aa9786226e926e22d3ba2e8a3f9a48fcaca863c31",
+      "byte_count": 21506,
+      "line_count": 625,
+      "key_symbols": [
+        {
+          "name": "JobInfo",
+          "kind": "declaration",
+          "line": 23
+        },
+        {
+          "name": "CancelJob",
+          "kind": "function",
+          "line": 231
+        },
+        {
+          "name": "CancelRunJobs",
+          "kind": "function",
+          "line": 262
+        },
+        {
+          "name": "runJobs",
+          "kind": "declaration",
+          "line": 322
+        },
+        {
+          "name": "Promote",
+          "kind": "function",
+          "line": 336
+        },
+        {
+          "name": "runJobInfo",
+          "kind": "function",
+          "line": 477
+        },
+        {
+          "name": "runJobs",
+          "kind": "function",
+          "line": 492
+        }
+      ],
+      "purpose": "Run 所属 Job、取消与 foreground promotion 的宿主适配",
+      "audit_scope": "targeted_related_symbols_and_contract_behavior; not_exhaustive_line_by_line_audit",
+      "content_source": "native git show <full revision>:<relative path>; no working-tree or copied-file bytes"
+    },
+    {
+      "repository": "core",
+      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+      "relative_path": "runtime/revoke.go",
+      "git_blob_oid": "efe5d03a3e9c623423d36285c9b87a7b6a698241",
+      "git_blob_algorithm": "sha1",
+      "content_sha256": "dd46378c47abac1e7dd33533808a61a07371e11afe833d9c3ba41eec274402f3",
+      "byte_count": 6367,
+      "line_count": 178,
+      "key_symbols": [
+        {
+          "name": "RevokeSource",
+          "kind": "function",
+          "line": 40
+        }
+      ],
+      "purpose": "撤销源与活跃执行清理",
+      "audit_scope": "targeted_related_symbols_and_contract_behavior; not_exhaustive_line_by_line_audit",
+      "content_source": "native git show <full revision>:<relative path>; no working-tree or copied-file bytes"
+    },
+    {
+      "repository": "core",
+      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+      "relative_path": "runtime/worktree.go",
+      "git_blob_oid": "3884c574e30ac9b6612a3d61350b69205364b80a",
+      "git_blob_algorithm": "sha1",
+      "content_sha256": "f366ffcb10ca9fd47639e2d22d5dae024c7fa376564a65d040eb5ca3f1a224ee",
+      "byte_count": 8051,
+      "line_count": 236,
+      "key_symbols": [
+        {
+          "name": "SessionRuntime",
+          "kind": "declaration",
+          "line": 23
+        },
+        {
+          "name": "SessionRuntime",
+          "kind": "function",
+          "line": 40
+        },
+        {
+          "name": "recordedRuntime",
+          "kind": "function",
+          "line": 50
+        },
+        {
+          "name": "AttachWorktree",
+          "kind": "function",
+          "line": 94
+        },
+        {
+          "name": "plannedWorktree",
+          "kind": "function",
+          "line": 124
+        },
+        {
+          "name": "provisionWorktree",
+          "kind": "function",
+          "line": 150
+        },
+        {
+          "name": "announceWorktree",
+          "kind": "function",
+          "line": 183
+        },
+        {
+          "name": "validateManagedWorktreePath",
+          "kind": "function",
+          "line": 218
+        }
+      ],
+      "purpose": "Session workspace/worktree 绑定与宿主 API",
+      "audit_scope": "targeted_related_symbols_and_contract_behavior; not_exhaustive_line_by_line_audit",
+      "content_source": "native git show <full revision>:<relative path>; no working-tree or copied-file bytes"
+    },
+    {
+      "repository": "core",
+      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+      "relative_path": "runtime/worktree_safety.go",
+      "git_blob_oid": "7d669657dadf44ae7221174b10178e8e4d8f1b8f",
+      "git_blob_algorithm": "sha1",
+      "content_sha256": "af8f378c2a31a4e8fcb171435a8c3935b434abbbfea91ce85c909291a263dece",
+      "byte_count": 34285,
+      "line_count": 921,
+      "key_symbols": [
+        {
+          "name": "WorktreeCleanup",
+          "kind": "declaration",
+          "line": 87
+        },
+        {
+          "name": "WorktreeCleanupResult",
+          "kind": "declaration",
+          "line": 104
+        },
+        {
+          "name": "DeleteSessionResult",
+          "kind": "declaration",
+          "line": 170
+        },
+        {
+          "name": "DeleteSession",
+          "kind": "function",
+          "line": 624
+        }
+      ],
+      "purpose": "Worktree 验证、安全拒绝和 Session 删除清理",
+      "audit_scope": "targeted_related_symbols_and_contract_behavior; not_exhaustive_line_by_line_audit",
+      "content_source": "native git show <full revision>:<relative path>; no working-tree or copied-file bytes"
+    },
+    {
+      "repository": "core",
+      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+      "relative_path": "runtime/hub_control.go",
+      "git_blob_oid": "20e5154d9201dbbd4a48ae4e574fdd1e244307ff",
+      "git_blob_algorithm": "sha1",
+      "content_sha256": "9fc1da17cdd02ee2afd03026041d98ca674280962b3999cceaa3e66da5fc2fe9",
+      "byte_count": 31393,
+      "line_count": 796,
+      "key_symbols": [
+        {
+          "name": "testHookHubCommandApplied",
+          "kind": "declaration",
+          "line": 80
+        },
+        {
+          "name": "HubSpend",
+          "kind": "declaration",
+          "line": 84
+        },
+        {
+          "name": "HubTool",
+          "kind": "declaration",
+          "line": 94
+        },
+        {
+          "name": "HubAgent",
+          "kind": "declaration",
+          "line": 101
+        },
+        {
+          "name": "HubView",
+          "kind": "declaration",
+          "line": 132
+        },
+        {
+          "name": "HubCommand",
+          "kind": "declaration",
+          "line": 144
+        },
+        {
+          "name": "HubCommandResult",
+          "kind": "declaration",
+          "line": 155
+        },
+        {
+          "name": "HubArgs",
+          "kind": "declaration",
+          "line": 167
+        }
+      ],
+      "purpose": "Hub 控制命令、权限和视图",
+      "audit_scope": "targeted_related_symbols_and_contract_behavior; not_exhaustive_line_by_line_audit",
+      "content_source": "native git show <full revision>:<relative path>; no working-tree or copied-file bytes"
+    },
+    {
+      "repository": "core",
+      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+      "relative_path": "runtime/approvals.go",
+      "git_blob_oid": "01422b3f3c5dd3914f0c323d35345b3cc9638def",
+      "git_blob_algorithm": "sha1",
+      "content_sha256": "e482d5cc42926d0348cec2ce5c4858156c76c2653e30788dde0b313ad903200d",
+      "byte_count": 13481,
+      "line_count": 317,
+      "key_symbols": [
+        {
+          "name": "ErrApprovalStale",
+          "kind": "declaration",
+          "line": 25
+        },
+        {
+          "name": "ErrApprovalInvalid",
+          "kind": "declaration",
+          "line": 28
+        },
+        {
+          "name": "ApprovalRecord",
+          "kind": "declaration",
+          "line": 48
+        },
+        {
+          "name": "CheckApprovalItem",
+          "kind": "declaration",
+          "line": 55
+        },
+        {
+          "name": "CheckApprovalState",
+          "kind": "declaration",
+          "line": 67
+        },
+        {
+          "name": "ApproveChecksRequest",
+          "kind": "declaration",
+          "line": 84
+        },
+        {
+          "name": "ApproveBindingRequest",
+          "kind": "declaration",
+          "line": 94
+        },
+        {
+          "name": "RevokeApprovalRequest",
+          "kind": "declaration",
+          "line": 107
+        }
+      ],
+      "purpose": "批准请求与既有授权语义",
+      "audit_scope": "targeted_related_symbols_and_contract_behavior; not_exhaustive_line_by_line_audit",
+      "content_source": "native git show <full revision>:<relative path>; no working-tree or copied-file bytes"
+    },
+    {
+      "repository": "core",
+      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+      "relative_path": "runtime/child_reconciliation.go",
+      "git_blob_oid": "237016c52a00f3f9bc976dba180b1ecbf53528e5",
+      "git_blob_algorithm": "sha1",
+      "content_sha256": "344da6111171da6bca71c4e24545e5763905d58a3fe3913e744ce2f707c5cf61",
+      "byte_count": 2369,
+      "line_count": 64,
+      "key_symbols": [
+        {
+          "name": "ChildReconciliation",
+          "kind": "declaration",
+          "line": 11
+        },
+        {
+          "name": "ReconcileNativeChild",
+          "kind": "function",
+          "line": 23
+        },
+        {
+          "name": "ListNativeChildUnknownEffects",
+          "kind": "function",
+          "line": 49
+        }
+      ],
+      "purpose": "恢复前 reconciliation 与不明外部效应查询",
+      "audit_scope": "targeted_related_symbols_and_contract_behavior; not_exhaustive_line_by_line_audit",
+      "content_source": "native git show <full revision>:<relative path>; no working-tree or copied-file bytes"
+    },
+    {
+      "repository": "core",
+      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+      "relative_path": "runtime/child_recovery_grant.go",
+      "git_blob_oid": "773680d8ba942eb70514f065757902a4e24dace2",
+      "git_blob_algorithm": "sha1",
+      "content_sha256": "e75458827177a4261073e7f25ce0ea044b70743e8a9af7547481253d0d01f963",
+      "byte_count": 1440,
+      "line_count": 46,
+      "key_symbols": [
+        {
+          "name": "AuthorizeNativeChildRecovery",
+          "kind": "function",
+          "line": 13
+        }
+      ],
+      "purpose": "子恢复授权与能力约束",
+      "audit_scope": "targeted_related_symbols_and_contract_behavior; not_exhaustive_line_by_line_audit",
+      "content_source": "native git show <full revision>:<relative path>; no working-tree or copied-file bytes"
+    },
+    {
+      "repository": "core",
+      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+      "relative_path": "runtime/cognitive_lifecycle.go",
+      "git_blob_oid": "7fa771bd5eae6c086e755941412523acdee36bc1",
+      "git_blob_algorithm": "sha1",
+      "content_sha256": "487f67289ed8a6cbd57df3228b5c3e95758d274595e1191e949ed0b52827f57a",
+      "byte_count": 8815,
+      "line_count": 293,
+      "key_symbols": [
+        {
+          "name": "SetCognitiveLifecycle",
+          "kind": "function",
+          "line": 15
+        },
+        {
+          "name": "CognitiveMemoryMaintenance",
+          "kind": "declaration",
+          "line": 172
+        },
+        {
+          "name": "MaintainCognitiveMemory",
+          "kind": "function",
+          "line": 179
+        },
+        {
+          "name": "CognitiveMemoryInfo",
+          "kind": "declaration",
+          "line": 267
+        },
+        {
+          "name": "CognitiveMemory",
+          "kind": "function",
+          "line": 278
+        }
+      ],
+      "purpose": "Cognitive 生命周期仍由 Core 拥有",
+      "audit_scope": "targeted_related_symbols_and_contract_behavior; not_exhaustive_line_by_line_audit",
+      "content_source": "native git show <full revision>:<relative path>; no working-tree or copied-file bytes"
+    },
+    {
+      "repository": "core",
+      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+      "relative_path": "runtime/cognition_posture.go",
+      "git_blob_oid": "1f5bc18e69b7f71ec0d2d3edff48c51040d2440f",
+      "git_blob_algorithm": "sha1",
+      "content_sha256": "7449c258619653a7eca6fc29a2d525c0cc7fd20c8c60f48d411a7f7ac9350d2f",
+      "byte_count": 2582,
+      "line_count": 68,
+      "key_symbols": [
+        {
+          "name": "CognitionMode",
+          "kind": "declaration",
+          "line": 12
+        },
+        {
+          "name": "ErrCognitionPostureConflict",
+          "kind": "declaration",
+          "line": 22
+        },
+        {
+          "name": "ErrRunCognitionDisabled",
+          "kind": "declaration",
+          "line": 23
+        },
+        {
+          "name": "cognitionRunKey",
+          "kind": "declaration",
+          "line": 28
+        },
+        {
+          "name": "withCognitionRun",
+          "kind": "function",
+          "line": 30
+        },
+        {
+          "name": "cognitionReadAllowed",
+          "kind": "function",
+          "line": 34
+        },
+        {
+          "name": "admitCognitionRun",
+          "kind": "function",
+          "line": 41
+        }
+      ],
+      "purpose": "认知姿态投影及执行策略边界",
+      "audit_scope": "targeted_related_symbols_and_contract_behavior; not_exhaustive_line_by_line_audit",
+      "content_source": "native git show <full revision>:<relative path>; no working-tree or copied-file bytes"
+    },
+    {
+      "repository": "core",
+      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+      "relative_path": "runtime/projection.go",
+      "git_blob_oid": "d31d87551963ba98cd45712849dc960a777d720b",
+      "git_blob_algorithm": "sha1",
+      "content_sha256": "a5603b132cccee21f54f01e65bfcf541e4d81a79642b0f8d593741cb2114ab2a",
+      "byte_count": 1733,
+      "line_count": 38,
+      "key_symbols": [
+        {
+          "name": "projectRun",
+          "kind": "function",
+          "line": 21
+        }
+      ],
+      "purpose": "公开 runtime 状态与内部类型投影",
+      "audit_scope": "targeted_related_symbols_and_contract_behavior; not_exhaustive_line_by_line_audit",
+      "content_source": "native git show <full revision>:<relative path>; no working-tree or copied-file bytes"
+    },
+    {
+      "repository": "core",
+      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+      "relative_path": "runtime/taskstate.go",
+      "git_blob_oid": "2d960169149cced05d38a6043d51949c2448582e",
+      "git_blob_algorithm": "sha1",
+      "content_sha256": "243bee3c2b6b442085c090c758eec6d39c9ccfda9d19e102dbc1fd7dda9cbd6c",
+      "byte_count": 17350,
+      "line_count": 456,
+      "key_symbols": [
+        {
+          "name": "TaskStateEdit",
+          "kind": "declaration",
+          "line": 24
+        },
+        {
+          "name": "TaskStateInfo",
+          "kind": "declaration",
+          "line": 35
+        },
+        {
+          "name": "TaskState",
+          "kind": "function",
+          "line": 53
+        },
+        {
+          "name": "EditTaskState",
+          "kind": "function",
+          "line": 85
+        },
+        {
+          "name": "loadTaskState",
+          "kind": "function",
+          "line": 175
+        },
+        {
+          "name": "putTaskState",
+          "kind": "function",
+          "line": 204
+        },
+        {
+          "name": "startTaskState",
+          "kind": "function",
+          "line": 357
+        },
+        {
+          "name": "agentTaskStateChange",
+          "kind": "function",
+          "line": 444
+        }
+      ],
+      "purpose": "Task state 公开投影及治理动作",
+      "audit_scope": "targeted_related_symbols_and_contract_behavior; not_exhaustive_line_by_line_audit",
+      "content_source": "native git show <full revision>:<relative path>; no working-tree or copied-file bytes"
+    },
+    {
+      "repository": "core",
+      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+      "relative_path": "runtime/inspector.go",
+      "git_blob_oid": "e3cf93b6f5d3b6345e46343e189dd33cff20727e",
+      "git_blob_algorithm": "sha1",
+      "content_sha256": "fd4f19589213b61dd853c96d226506346c1ab7b73b2300f940e2ed53744ec40f",
+      "byte_count": 3186,
+      "line_count": 102,
+      "key_symbols": [
+        {
+          "name": "WorkerTree",
+          "kind": "declaration",
+          "line": 14
+        },
+        {
+          "name": "GetWorkerTree",
+          "kind": "function",
+          "line": 21
+        },
+        {
+          "name": "RuntimeEventDetails",
+          "kind": "declaration",
+          "line": 47
+        },
+        {
+          "name": "GetRuntimeEventDetails",
+          "kind": "function",
+          "line": 55
+        }
+      ],
+      "purpose": "Worker tree、timeline、event details 与快照边界",
+      "audit_scope": "targeted_related_symbols_and_contract_behavior; not_exhaustive_line_by_line_audit",
+      "content_source": "native git show <full revision>:<relative path>; no working-tree or copied-file bytes"
+    },
+    {
+      "repository": "core",
+      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+      "relative_path": "runtime/repository.go",
+      "git_blob_oid": "e760743ff82f42af108f659a8fee38d2a1b10ab8",
+      "git_blob_algorithm": "sha1",
+      "content_sha256": "b94ec1aa38fab20790a48046b9f0eb0a82224001d3f4374cbbca85974bd6f12c",
+      "byte_count": 5380,
+      "line_count": 153,
+      "key_symbols": [
+        {
+          "name": "DirListing",
+          "kind": "declaration",
+          "line": 13
+        },
+        {
+          "name": "ListDir",
+          "kind": "function",
+          "line": 27
+        },
+        {
+          "name": "sessionRepository",
+          "kind": "function",
+          "line": 61
+        },
+        {
+          "name": "writeSessionRepository",
+          "kind": "function",
+          "line": 74
+        },
+        {
+          "name": "SessionListDir",
+          "kind": "function",
+          "line": 107
+        }
+      ],
+      "purpose": "文件目录访问与工作区边界",
+      "audit_scope": "targeted_related_symbols_and_contract_behavior; not_exhaustive_line_by_line_audit",
+      "content_source": "native git show <full revision>:<relative path>; no working-tree or copied-file bytes"
+    },
+    {
+      "repository": "core",
+      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+      "relative_path": "runtime/transcript.go",
+      "git_blob_oid": "db4b1b3ecde7e8635cae34c77dff962a4416f608",
+      "git_blob_algorithm": "sha1",
+      "content_sha256": "8940463be30801d86c16f08c74bce1b241962acc1321aa5558176b3b9d395be4",
+      "byte_count": 7172,
+      "line_count": 190,
+      "key_symbols": [
+        {
+          "name": "threadTranscript",
+          "kind": "declaration",
+          "line": 37
+        },
+        {
+          "name": "transcriptMessage",
+          "kind": "declaration",
+          "line": 51
+        },
+        {
+          "name": "projectMessage",
+          "kind": "function",
+          "line": 174
+        }
+      ],
+      "purpose": "Session transcript 与公开消息历史投影",
+      "audit_scope": "targeted_related_symbols_and_contract_behavior; not_exhaustive_line_by_line_audit",
+      "content_source": "native git show <full revision>:<relative path>; no working-tree or copied-file bytes"
+    },
+    {
+      "repository": "core",
+      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+      "relative_path": "internal/session/runtime_events.go",
+      "git_blob_oid": "91f417b556e960942c4eefad43be36f7ca3850c3",
+      "git_blob_algorithm": "sha1",
+      "content_sha256": "42ddc23e1a33ab337483eed683b49ae0eaee09c7797a212af9ef618169ceb231",
+      "byte_count": 6814,
+      "line_count": 195,
+      "key_symbols": [
+        {
+          "name": "MaxRuntimeEventsPerSession",
+          "kind": "declaration",
+          "line": 15
+        },
+        {
+          "name": "ErrEventCursorExpired",
+          "kind": "declaration",
+          "line": 17
+        },
+        {
+          "name": "RuntimeEventQuery",
+          "kind": "declaration",
+          "line": 19
+        },
+        {
+          "name": "RuntimeEventPage",
+          "kind": "declaration",
+          "line": 30
+        },
+        {
+          "name": "AppendRuntimeEvent",
+          "kind": "function",
+          "line": 40
+        },
+        {
+          "name": "QueryRuntimeEvents",
+          "kind": "function",
+          "line": 114
+        }
+      ],
+      "purpose": "持久事件写入、序列、游标与查询实现",
+      "audit_scope": "targeted_related_symbols_and_contract_behavior; not_exhaustive_line_by_line_audit",
+      "content_source": "native git show <full revision>:<relative path>; no working-tree or copied-file bytes"
+    },
+    {
+      "repository": "core",
+      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+      "relative_path": "internal/session/reconcile.go",
+      "git_blob_oid": "2f29b1d16e49ca384ab15fe515aa32d646b24bc5",
+      "git_blob_algorithm": "sha1",
+      "content_sha256": "59c5cfd251387d50ba067abccfa702c566fef7145be8e6974c8a7252c9f28354",
+      "byte_count": 13212,
+      "line_count": 386,
+      "key_symbols": [
+        {
+          "name": "Reconcile",
+          "kind": "function",
+          "line": 42
+        },
+        {
+          "name": "ReconcileOnOpen",
+          "kind": "function",
+          "line": 173
+        },
+        {
+          "name": "RunningSessionIDs",
+          "kind": "function",
+          "line": 206
+        },
+        {
+          "name": "CreateDerivedSession",
+          "kind": "function",
+          "line": 297
+        }
+      ],
+      "purpose": "打开后恢复、运行状态协调与历史效应边界",
+      "audit_scope": "targeted_related_symbols_and_contract_behavior; not_exhaustive_line_by_line_audit",
+      "content_source": "native git show <full revision>:<relative path>; no working-tree or copied-file bytes"
+    },
+    {
+      "repository": "core",
+      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+      "relative_path": "internal/session/start.go",
+      "git_blob_oid": "c3c15e2592054a183c9f40e65eb02643522f1a0f",
+      "git_blob_algorithm": "sha1",
+      "content_sha256": "adf61ba638e818a3672f443eda9d669b2aa475313e32057dfa5af0338ba15990",
+      "byte_count": 12759,
+      "line_count": 311,
+      "key_symbols": [
+        {
+          "name": "RunStart",
+          "kind": "declaration",
+          "line": 15
+        },
+        {
+          "name": "BeginRun",
+          "kind": "function",
+          "line": 82
+        }
+      ],
+      "purpose": "Run 原子准入及持久起始状态",
+      "audit_scope": "targeted_related_symbols_and_contract_behavior; not_exhaustive_line_by_line_audit",
+      "content_source": "native git show <full revision>:<relative path>; no working-tree or copied-file bytes"
+    },
+    {
+      "repository": "core",
+      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+      "relative_path": "internal/session/store.go",
+      "git_blob_oid": "8652017166f079654b4f36176536c08d35e47891",
+      "git_blob_algorithm": "sha1",
+      "content_sha256": "046a4fa7b59e80eb98b2913300491a510aa63bb0dc0cb3d8761dfb3e01ac6691",
+      "byte_count": 16914,
+      "line_count": 498,
+      "key_symbols": [
+        {
+          "name": "Store",
+          "kind": "declaration",
+          "line": 18
+        },
+        {
+          "name": "Open",
+          "kind": "function",
+          "line": 70
+        },
+        {
+          "name": "OpenContext",
+          "kind": "function",
+          "line": 77
+        },
+        {
+          "name": "openStore",
+          "kind": "function",
+          "line": 82
+        },
+        {
+          "name": "Close",
+          "kind": "function",
+          "line": 100
+        },
+        {
+          "name": "Create",
+          "kind": "function",
+          "line": 109
+        },
+        {
+          "name": "Get",
+          "kind": "function",
+          "line": 136
+        }
+      ],
+      "purpose": "Session Store 所有权、连接和生命周期",
+      "audit_scope": "targeted_related_symbols_and_contract_behavior; not_exhaustive_line_by_line_audit",
+      "content_source": "native git show <full revision>:<relative path>; no working-tree or copied-file bytes"
+    },
+    {
+      "repository": "core",
+      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+      "relative_path": "internal/session/approvals.go",
+      "git_blob_oid": "dfe5c135986fa5d241cdc7ab1df34c5a0083cfa4",
+      "git_blob_algorithm": "sha1",
+      "content_sha256": "ff6bd3e7fc5452dace2a7cd7d9930a9877e017cae2b552b2a09f6d976692b98f",
+      "byte_count": 16404,
+      "line_count": 443,
+      "key_symbols": [
+        {
+          "name": "ErrApprovalInvalid",
+          "kind": "declaration",
+          "line": 33
+        },
+        {
+          "name": "ApprovedSpec",
+          "kind": "declaration",
+          "line": 36
+        },
+        {
+          "name": "CheckSetApproval",
+          "kind": "declaration",
+          "line": 43
+        },
+        {
+          "name": "BindingApproval",
+          "kind": "declaration",
+          "line": 55
+        },
+        {
+          "name": "ApprovalRecord",
+          "kind": "declaration",
+          "line": 68
+        },
+        {
+          "name": "validApprover",
+          "kind": "function",
+          "line": 96
+        },
+        {
+          "name": "nextApprovalEpoch",
+          "kind": "function",
+          "line": 160
+        },
+        {
+          "name": "ApproveCheckSet",
+          "kind": "function",
+          "line": 170
+        }
+      ],
+      "purpose": "审批持久对象与结算约束",
+      "audit_scope": "targeted_related_symbols_and_contract_behavior; not_exhaustive_line_by_line_audit",
+      "content_source": "native git show <full revision>:<relative path>; no working-tree or copied-file bytes"
+    },
+    {
+      "repository": "core",
+      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+      "relative_path": "pluginapi/pluginapi.go",
+      "git_blob_oid": "302ddc045ccf23da0e8de555a8a63c6e96394f2c",
+      "git_blob_algorithm": "sha1",
+      "content_sha256": "8a131682da5f3594bbb16a5e7cc12bafbc2daba0072be7c15480fbf13484384f",
+      "byte_count": 6349,
+      "line_count": 133,
+      "key_symbols": [
+        {
+          "name": "Manifest",
+          "kind": "declaration",
+          "line": 47
+        },
+        {
+          "name": "Plugin",
+          "kind": "declaration",
+          "line": 62
+        },
+        {
+          "name": "Host",
+          "kind": "declaration",
+          "line": 69
+        },
+        {
+          "name": "Event",
+          "kind": "declaration",
+          "line": 80
+        }
+      ],
+      "purpose": "Plugin API v1、Manifest/Host/Event 和信任边界",
+      "audit_scope": "targeted_related_symbols_and_contract_behavior; not_exhaustive_line_by_line_audit",
+      "content_source": "native git show <full revision>:<relative path>; no working-tree or copied-file bytes"
+    },
+    {
+      "repository": "core",
+      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+      "relative_path": "pluginapi/sessionimport.go",
+      "git_blob_oid": "71620a984567375de6aec7f57b72f6cee7fc20d7",
+      "git_blob_algorithm": "sha1",
+      "content_sha256": "42f417916e72f9d77192f0b788995a07af09fa2f20b3c714f1c1d29a9c6eece9",
+      "byte_count": 6431,
+      "line_count": 155,
+      "key_symbols": [
+        {
+          "name": "SessionImportSource",
+          "kind": "declaration",
+          "line": 14
+        },
+        {
+          "name": "ImportBundle",
+          "kind": "declaration",
+          "line": 62
+        },
+        {
+          "name": "ImportTranscript",
+          "kind": "declaration",
+          "line": 80
+        }
+      ],
+      "purpose": "导入插件纯数据边界与 Core 保留的事务责任",
+      "audit_scope": "targeted_related_symbols_and_contract_behavior; not_exhaustive_line_by_line_audit",
+      "content_source": "native git show <full revision>:<relative path>; no working-tree or copied-file bytes"
+    },
+    {
+      "repository": "core",
+      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+      "relative_path": "protocol/agent.go",
+      "git_blob_oid": "5d3cecc092423245a229b841dc386eba15dee939",
+      "git_blob_algorithm": "sha1",
+      "content_sha256": "63bf1eab6da42fd0672917b60204853880e03e05b87030cfefeb321157524e16",
+      "byte_count": 10397,
+      "line_count": 191,
+      "key_symbols": [
+        {
+          "name": "Message",
+          "kind": "declaration",
+          "line": 81
+        },
+        {
+          "name": "ToolCall",
+          "kind": "declaration",
+          "line": 91
+        },
+        {
+          "name": "ToolSpec",
+          "kind": "declaration",
+          "line": 97
+        },
+        {
+          "name": "ToolResult",
+          "kind": "declaration",
+          "line": 105
+        },
+        {
+          "name": "ToolOutput",
+          "kind": "declaration",
+          "line": 123
+        },
+        {
+          "name": "Usage",
+          "kind": "declaration",
+          "line": 128
+        },
+        {
+          "name": "ProviderRequest",
+          "kind": "declaration",
+          "line": 136
+        },
+        {
+          "name": "ProviderResponse",
+          "kind": "declaration",
+          "line": 167
+        }
+      ],
+      "purpose": "当前 agent 协议类型及稳定 DTO 隔离依据",
+      "audit_scope": "targeted_related_symbols_and_contract_behavior; not_exhaustive_line_by_line_audit",
+      "content_source": "native git show <full revision>:<relative path>; no working-tree or copied-file bytes"
+    },
+    {
+      "repository": "core",
+      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+      "relative_path": "go.mod",
+      "git_blob_oid": "cbbde0e822843244d967a0b78fbfae3310f3b660",
+      "git_blob_algorithm": "sha1",
+      "content_sha256": "a7439bba1af6604261b71d1e96c0cad2ef5a3b3b5ea3771ea7cc1439c536da0c",
+      "byte_count": 217,
+      "line_count": 12,
+      "key_symbols": [],
+      "purpose": "Core Go 模块路径、语言版本与依赖基线",
+      "audit_scope": "targeted_related_symbols_and_contract_behavior; not_exhaustive_line_by_line_audit",
+      "content_source": "native git show <full revision>:<relative path>; no working-tree or copied-file bytes",
+      "module_declarations": [
+        "module github.com/edynasty/LumenCortex",
+        "go 1.23.0"
+      ]
+    },
+    {
+      "repository": "core",
+      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+      "relative_path": "docs/adr/0012-core-plugin-platform.md",
+      "git_blob_oid": "4d9956620c338be0a80dcf8bae5cbf2ecf3bb651",
+      "git_blob_algorithm": "sha1",
+      "content_sha256": "803d1243315d4066f953070c60b47ac6177f11899fd25fac30c470c2b3d9cdf8",
+      "byte_count": 14625,
+      "line_count": 238,
+      "key_symbols": [],
+      "purpose": "已接受 Plugin Platform 决策与后续 amendment",
+      "audit_scope": "targeted_related_symbols_and_contract_behavior; not_exhaustive_line_by_line_audit",
+      "content_source": "native git show <full revision>:<relative path>; no working-tree or copied-file bytes",
+      "key_sections": [
+        {
+          "heading": "ADR-0012: Core plugin platform and session import sources",
+          "line": 1
+        },
+        {
+          "heading": "Context",
+          "line": 9
+        },
+        {
+          "heading": "Decisions",
+          "line": 22
+        },
+        {
+          "heading": "D1 — A public contract package, a Core-owned registry",
+          "line": 24
+        },
+        {
+          "heading": "D2 — Versioning and capability negotiation",
+          "line": 33
+        },
+        {
+          "heading": "D3 — Lifecycle, enablement and isolation",
+          "line": 43
+        },
+        {
+          "heading": "D4 — Plugins reach Core only through `Host`; Core keeps data and transactions",
+          "line": 61
+        },
+        {
+          "heading": "D5 — Session import source capability",
+          "line": 68
+        },
+        {
+          "heading": "D6 — Listeners observe, hooks intervene",
+          "line": 102
+        },
+        {
+          "heading": "D7 — Not a sandbox, not a marketplace",
+          "line": 121
+        }
+      ]
+    },
+    {
+      "repository": "core",
+      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+      "relative_path": "docs/adr/0021-capability-registry-and-mcp-lifecycle.md",
+      "git_blob_oid": "acedbebf0d96b1c9adf550ef0a974642eb1540e6",
+      "git_blob_algorithm": "sha1",
+      "content_sha256": "de7c5556f3c21d70425d614626a96d732e972e9b79535bba47cdca07a4c007ce",
+      "byte_count": 16507,
+      "line_count": 243,
+      "key_symbols": [],
+      "purpose": "已接受 capability catalog 与 MCP 生命周期、限额和开关权威",
+      "audit_scope": "targeted_related_symbols_and_contract_behavior; not_exhaustive_line_by_line_audit",
+      "content_source": "native git show <full revision>:<relative path>; no working-tree or copied-file bytes",
+      "key_sections": [
+        {
+          "heading": "ADR-0021: Unified capability registry, on-demand MCP lifecycle and server templates",
+          "line": 1
+        },
+        {
+          "heading": "Context",
+          "line": 11
+        },
+        {
+          "heading": "Decisions",
+          "line": 28
+        },
+        {
+          "heading": "D1 — One registry, four sources",
+          "line": 30
+        },
+        {
+          "heading": "D2 — Availability is computed, never probed by starting",
+          "line": 65
+        },
+        {
+          "heading": "D3 — On-demand lifecycle",
+          "line": 74
+        },
+        {
+          "heading": "D4 — Exposure: include lists and namespacing",
+          "line": 124
+        },
+        {
+          "heading": "D5 — Session binding for long-lived resources",
+          "line": 145
+        },
+        {
+          "heading": "D6 — Templates are data, disabled, and credential-free",
+          "line": 162
+        },
+        {
+          "heading": "D7 — Third-party code runs out of process",
+          "line": 173
+        }
+      ]
+    },
+    {
+      "repository": "core",
+      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+      "relative_path": "docs/adr/0025-subagent-recovery-contract.md",
+      "git_blob_oid": "4f1e9a2303a5637c290c0137c21250393359482f",
+      "git_blob_algorithm": "sha1",
+      "content_sha256": "3ec8896a343d5f1aa06a3084263c0a879010370c0db590fddced32634729a2d1",
+      "byte_count": 12363,
+      "line_count": 63,
+      "key_symbols": [],
+      "purpose": "已冻结 Subagent Recovery 契约及权限边界",
+      "audit_scope": "targeted_related_symbols_and_contract_behavior; not_exhaustive_line_by_line_audit",
+      "content_source": "native git show <full revision>:<relative path>; no working-tree or copied-file bytes",
+      "key_sections": [
+        {
+          "heading": "ADR-0025: Subagent launch, recovery and result delivery",
+          "line": 1
+        },
+        {
+          "heading": "Ownership and lifetime",
+          "line": 7
+        },
+        {
+          "heading": "Launch and recovery",
+          "line": 13
+        },
+        {
+          "heading": "Delivery and stable context",
+          "line": 27
+        },
+        {
+          "heading": "Compatibility and acceptance",
+          "line": 33
+        },
+        {
+          "heading": "Inspecting an effect",
+          "line": 49
+        },
+        {
+          "heading": "Continuing an interrupted child",
+          "line": 57
+        }
+      ]
+    },
+    {
+      "repository": "core",
+      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+      "relative_path": "docs/adr/0016-external-state-and-workspace-binding.md",
+      "git_blob_oid": "15d1b5e5a23075324b979a3309d47be8a24ec9ae",
+      "git_blob_algorithm": "sha1",
+      "content_sha256": "05580e2dd27483b74d49a8bb6ff14ebafc757fa8dbf365915572e60111fad8f2",
+      "byte_count": 9756,
+      "line_count": 161,
+      "key_symbols": [],
+      "purpose": "外部状态目录及 workspace identity 的既有决策",
+      "audit_scope": "targeted_related_symbols_and_contract_behavior; not_exhaustive_line_by_line_audit",
+      "content_source": "native git show <full revision>:<relative path>; no working-tree or copied-file bytes",
+      "key_sections": [
+        {
+          "heading": "ADR-0016: External state, workspace binding and the protected-path guard",
+          "line": 1
+        },
+        {
+          "heading": "Context",
+          "line": 9
+        },
+        {
+          "heading": "Decisions",
+          "line": 25
+        },
+        {
+          "heading": "D1 — Core decides where state lives",
+          "line": 27
+        },
+        {
+          "heading": "D2 — The state database is bound to its workspace",
+          "line": 53
+        },
+        {
+          "heading": "D3 — Repository-carried databases are refused",
+          "line": 72
+        },
+        {
+          "heading": "D4 — Configuration is not state",
+          "line": 80
+        },
+        {
+          "heading": "D5 — Protected-path guard for the file tools",
+          "line": 85
+        },
+        {
+          "heading": "Not provided",
+          "line": 119
+        },
+        {
+          "heading": "Alternatives considered",
+          "line": 128
+        }
+      ]
+    },
+    {
+      "repository": "core",
+      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+      "relative_path": "docs/adr/0019-execution-runtime.md",
+      "git_blob_oid": "e38714b5de9389f7d90c56ae85aeba974f59e464",
+      "git_blob_algorithm": "sha1",
+      "content_sha256": "d1bc409f8fb08a8e56f3c583ee549ab82ac2e3757b35f982949d2363b9f6bebb",
+      "byte_count": 29102,
+      "line_count": 364,
+      "key_symbols": [],
+      "purpose": "执行 Runtime 的原有职责与决策",
+      "audit_scope": "targeted_related_symbols_and_contract_behavior; not_exhaustive_line_by_line_audit",
+      "content_source": "native git show <full revision>:<relative path>; no working-tree or copied-file bytes",
+      "key_sections": [
+        {
+          "heading": "ADR-0019: Execution runtime — tool timeouts, run deadlines, background jobs, timers, diagnostics, run budgets (schema v8)",
+          "line": 1
+        },
+        {
+          "heading": "Context",
+          "line": 23
+        },
+        {
+          "heading": "Decision",
+          "line": 36
+        },
+        {
+          "heading": "Overview",
+          "line": 38
+        },
+        {
+          "heading": "0. The command tool is `bash`; the agent has no Git tools",
+          "line": 61
+        },
+        {
+          "heading": "1. Foreground tool timeout (RUNTIME-001)",
+          "line": 84
+        },
+        {
+          "heading": "2. Run deadline (RUNTIME-001)",
+          "line": 105
+        },
+        {
+          "heading": "3. Background jobs and the durable queue (RUNTIME-002/003)",
+          "line": 130
+        },
+        {
+          "heading": "4. Timers and scheduled tasks (RUNTIME-004)",
+          "line": 206
+        },
+        {
+          "heading": "5. Diagnostics log (OBS-001)",
+          "line": 243
+        }
+      ]
+    },
+    {
+      "repository": "core",
+      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+      "relative_path": "docs/adr/0023-unified-cognitive-lifecycle.md",
+      "git_blob_oid": "f87269da61d15d7c09a6d86756d9853031eb60de",
+      "git_blob_algorithm": "sha1",
+      "content_sha256": "39a51378d57f4d60085d8bd491ce8fd582e72b7d5b54ecc46e6600bc2e11e6eb",
+      "byte_count": 9449,
+      "line_count": 76,
+      "key_symbols": [],
+      "purpose": "统一 Cognitive 生命周期原则，防止新宿主替代核心目标",
+      "audit_scope": "targeted_related_symbols_and_contract_behavior; not_exhaustive_line_by_line_audit",
+      "content_source": "native git show <full revision>:<relative path>; no working-tree or copied-file bytes",
+      "key_sections": [
+        {
+          "heading": "ADR-0023: Unified cognitive lifecycle and observed application",
+          "line": 1
+        },
+        {
+          "heading": "Context",
+          "line": 13
+        },
+        {
+          "heading": "Session posture on continuation",
+          "line": 15
+        },
+        {
+          "heading": "Decision",
+          "line": 29
+        },
+        {
+          "heading": "Invariants",
+          "line": 42
+        },
+        {
+          "heading": "Alternatives considered",
+          "line": 51
+        },
+        {
+          "heading": "Persistence and compatibility",
+          "line": 58
+        },
+        {
+          "heading": "v1.0 integration clarification (2026-11-16)",
+          "line": 64
+        },
+        {
+          "heading": "Consequences and validation",
+          "line": 72
+        }
+      ]
+    },
+    {
+      "repository": "harness",
+      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-harness",
+      "revision": "86ef5c3380f6dec75a421aacb139b52fe89b4013",
+      "relative_path": "internal/backend/runtime.go",
+      "git_blob_oid": "4646640b8f0ab3c165d1670870486af7a3a1b9fc",
+      "git_blob_algorithm": "sha1",
+      "content_sha256": "b35d75bb28a399788ce7e32605d230cf33dc34d4d1da3ecf4ed37b4b4e2e9f94",
+      "byte_count": 16139,
+      "line_count": 513,
+      "key_symbols": [
+        {
+          "name": "Runtime",
+          "kind": "declaration",
+          "line": 30
+        },
+        {
+          "name": "Event",
+          "kind": "declaration",
+          "line": 46
+        },
+        {
+          "name": "New",
+          "kind": "function",
+          "line": 87
+        },
+        {
+          "name": "OpenWorkspace",
+          "kind": "function",
+          "line": 114
+        },
+        {
+          "name": "Close",
+          "kind": "function",
+          "line": 157
+        },
+        {
+          "name": "StartAgent",
+          "kind": "function",
+          "line": 397
+        },
+        {
+          "name": "Events",
+          "kind": "function",
+          "line": 489
+        }
+      ],
+      "purpose": "Desktop 当前直接嵌入 Engine/RunSupervisor 的依赖与关闭行为",
+      "audit_scope": "targeted_related_symbols_and_contract_behavior; not_exhaustive_line_by_line_audit",
+      "content_source": "native git show <full revision>:<relative path>; no working-tree or copied-file bytes"
+    },
+    {
+      "repository": "harness",
+      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-harness",
+      "revision": "86ef5c3380f6dec75a421aacb139b52fe89b4013",
+      "relative_path": "terminal.go",
+      "git_blob_oid": "c48a1e29e84d2a3433478190d9c845d728d5a765",
+      "git_blob_algorithm": "sha1",
+      "content_sha256": "89418552621554dc27445a3ca73b6eb98775baf3b69bdaacf39a9b162dd5e54e",
+      "byte_count": 6801,
+      "line_count": 283,
+      "key_symbols": [
+        {
+          "name": "terminalManager",
+          "kind": "declaration",
+          "line": 60
+        },
+        {
+          "name": "Start",
+          "kind": "function",
+          "line": 83
+        },
+        {
+          "name": "Write",
+          "kind": "function",
+          "line": 132
+        },
+        {
+          "name": "Close",
+          "kind": "function",
+          "line": 149
+        },
+        {
+          "name": "CloseAll",
+          "kind": "function",
+          "line": 162
+        }
+      ],
+      "purpose": "Desktop 当前 PTY 的进程所有权与关闭行为",
+      "audit_scope": "targeted_related_symbols_and_contract_behavior; not_exhaustive_line_by_line_audit",
+      "content_source": "native git show <full revision>:<relative path>; no working-tree or copied-file bytes"
+    },
+    {
+      "repository": "harness",
+      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-harness",
+      "revision": "86ef5c3380f6dec75a421aacb139b52fe89b4013",
+      "relative_path": "quit.go",
+      "git_blob_oid": "2e2cf81ca87e4348296ddf1ba53b99e8f140f5d1",
+      "git_blob_algorithm": "sha1",
+      "content_sha256": "be0e1fae70f1a145830a157895b8f9bfd33c5c4dfbba74128925d9abcce7f19a",
+      "byte_count": 2660,
+      "line_count": 85,
+      "key_symbols": [
+        {
+          "name": "quitPrompt",
+          "kind": "declaration",
+          "line": 14
+        },
+        {
+          "name": "quitPromptFor",
+          "kind": "function",
+          "line": 16
+        },
+        {
+          "name": "onBeforeClose",
+          "kind": "function",
+          "line": 36
+        },
+        {
+          "name": "confirmQuit",
+          "kind": "function",
+          "line": 60
+        }
+      ],
+      "purpose": "Desktop 退出判定与清理入口",
+      "audit_scope": "targeted_related_symbols_and_contract_behavior; not_exhaustive_line_by_line_audit",
+      "content_source": "native git show <full revision>:<relative path>; no working-tree or copied-file bytes"
+    },
+    {
+      "repository": "harness",
+      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-harness",
+      "revision": "86ef5c3380f6dec75a421aacb139b52fe89b4013",
+      "relative_path": "internal/backend/hub_events.go",
+      "git_blob_oid": "478339ce715da7f07c8e32f73d0cc86d6d556b26",
+      "git_blob_algorithm": "sha1",
+      "content_sha256": "eea6bb1cff2d18a734bc5c311122ec91133c3f05297e40662d41ed3ca905d07f",
+      "byte_count": 6717,
+      "line_count": 192,
+      "key_symbols": [
+        {
+          "name": "HubEventGap",
+          "kind": "declaration",
+          "line": 38
+        },
+        {
+          "name": "HubEventNotice",
+          "kind": "declaration",
+          "line": 46
+        },
+        {
+          "name": "SubscribeHubEvents",
+          "kind": "function",
+          "line": 64
+        }
+      ],
+      "purpose": "Hub live events、gap 和 Desktop 恢复适配",
+      "audit_scope": "targeted_related_symbols_and_contract_behavior; not_exhaustive_line_by_line_audit",
+      "content_source": "native git show <full revision>:<relative path>; no working-tree or copied-file bytes"
+    },
+    {
+      "repository": "harness",
+      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-harness",
+      "revision": "86ef5c3380f6dec75a421aacb139b52fe89b4013",
+      "relative_path": "go.mod",
+      "git_blob_oid": "bc341b037ac66934e5e33396a1336e9f9cd0c55f",
+      "git_blob_algorithm": "sha1",
+      "content_sha256": "1fd8706d668ed57034095eb352504046965f5a7bb211590dcba0dbcc58b321dc",
+      "byte_count": 1709,
+      "line_count": 43,
+      "key_symbols": [],
+      "purpose": "Desktop harness 对 Core Go 模块的依赖",
+      "audit_scope": "targeted_related_symbols_and_contract_behavior; not_exhaustive_line_by_line_audit",
+      "content_source": "native git show <full revision>:<relative path>; no working-tree or copied-file bytes",
+      "module_declarations": [
+        "module github.com/edynasty/LumenCortex-Desktop",
+        "go 1.25.0"
+      ]
+    },
+    {
+      "repository": "harness",
+      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-harness",
+      "revision": "86ef5c3380f6dec75a421aacb139b52fe89b4013",
+      "relative_path": "app.go",
+      "git_blob_oid": "6916619dec39669d7b3a26c8cfa4784457f28a29",
+      "git_blob_algorithm": "sha1",
+      "content_sha256": "4d6efb2b39fa72ce2a9bb6b6ccd29fed40974659c4e9c7fbe941829f7095a300",
+      "byte_count": 23165,
+      "line_count": 617,
+      "key_symbols": [
+        {
+          "name": "App",
+          "kind": "declaration",
+          "line": 11
+        },
+        {
+          "name": "NewApp",
+          "kind": "function",
+          "line": 40
+        },
+        {
+          "name": "startup",
+          "kind": "function",
+          "line": 54
+        },
+        {
+          "name": "shutdown",
+          "kind": "function",
+          "line": 60
+        },
+        {
+          "name": "OpenWorkspace",
+          "kind": "function",
+          "line": 113
+        },
+        {
+          "name": "ApplySessionWorktree",
+          "kind": "function",
+          "line": 186
+        },
+        {
+          "name": "StartAgent",
+          "kind": "function",
+          "line": 300
+        },
+        {
+          "name": "ApproveWorkflowGate",
+          "kind": "function",
+          "line": 320
+        }
+      ],
+      "purpose": "Wails App 桥接、UI 生命周期与 backend 转发",
+      "audit_scope": "targeted_related_symbols_and_contract_behavior; not_exhaustive_line_by_line_audit",
+      "content_source": "native git show <full revision>:<relative path>; no working-tree or copied-file bytes"
+    },
+    {
+      "repository": "harness",
+      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-harness",
+      "revision": "86ef5c3380f6dec75a421aacb139b52fe89b4013",
+      "relative_path": "internal/backend/runtime_events.go",
+      "git_blob_oid": "22073b6ab6645721c524f8d28a77897511b2b0f5",
+      "git_blob_algorithm": "sha1",
+      "content_sha256": "769ebdbbda531f4a71a40e939379ddac6d6c8eb5d9d6405ccc2e574c4e53b1c0",
+      "byte_count": 1787,
+      "line_count": 58,
+      "key_symbols": [
+        {
+          "name": "RuntimeEventQuery",
+          "kind": "declaration",
+          "line": 8
+        },
+        {
+          "name": "RuntimeEventPage",
+          "kind": "declaration",
+          "line": 9
+        },
+        {
+          "name": "RunSnapshot",
+          "kind": "declaration",
+          "line": 10
+        },
+        {
+          "name": "ResumeRuntimeEvents",
+          "kind": "function",
+          "line": 21
+        },
+        {
+          "name": "GetRunSnapshot",
+          "kind": "function",
+          "line": 28
+        }
+      ],
+      "purpose": "Desktop 对 Core runtime event/snapshot 类型的直接 alias 和转发",
+      "audit_scope": "targeted_related_symbols_and_contract_behavior; not_exhaustive_line_by_line_audit",
+      "content_source": "native git show <full revision>:<relative path>; no working-tree or copied-file bytes"
+    },
+    {
+      "repository": "harness",
+      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-harness",
+      "revision": "86ef5c3380f6dec75a421aacb139b52fe89b4013",
+      "relative_path": "internal/backend/editing.go",
+      "git_blob_oid": "32ecd3d37ec93a4ec28fddd3bf0079fca1b70938",
+      "git_blob_algorithm": "sha1",
+      "content_sha256": "05ebc147316e07d13c0ab3b9e22de0e52d560e485616a1f67e80d5540cb838a5",
+      "byte_count": 3286,
+      "line_count": 91,
+      "key_symbols": [
+        {
+          "name": "WriteLease",
+          "kind": "declaration",
+          "line": 13
+        },
+        {
+          "name": "WriteLeaseRequest",
+          "kind": "declaration",
+          "line": 14
+        },
+        {
+          "name": "WriteLeases",
+          "kind": "function",
+          "line": 17
+        },
+        {
+          "name": "AcquireWriteLease",
+          "kind": "function",
+          "line": 34
+        },
+        {
+          "name": "ReleaseWriteLease",
+          "kind": "function",
+          "line": 43
+        }
+      ],
+      "purpose": "Desktop 对 Core WriteLease 的直接类型依赖",
+      "audit_scope": "targeted_related_symbols_and_contract_behavior; not_exhaustive_line_by_line_audit",
+      "content_source": "native git show <full revision>:<relative path>; no working-tree or copied-file bytes"
+    },
+    {
+      "repository": "harness",
+      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-harness",
+      "revision": "86ef5c3380f6dec75a421aacb139b52fe89b4013",
+      "relative_path": "internal/backend/lsp.go",
+      "git_blob_oid": "7466b50b240b265188d934651d0163683f4964bd",
+      "git_blob_algorithm": "sha1",
+      "content_sha256": "a13df135f2d230c6dfc22c3bff4a965239899a5c0a2de24dfcb886ddcf5d61cb",
+      "byte_count": 3165,
+      "line_count": 105,
+      "key_symbols": [
+        {
+          "name": "LSPConfig",
+          "kind": "declaration",
+          "line": 10
+        },
+        {
+          "name": "LSPStatus",
+          "kind": "declaration",
+          "line": 11
+        },
+        {
+          "name": "LSPDiagnostic",
+          "kind": "declaration",
+          "line": 12
+        },
+        {
+          "name": "LSPServerStatus",
+          "kind": "declaration",
+          "line": 18
+        },
+        {
+          "name": "StartLSP",
+          "kind": "function",
+          "line": 61
+        },
+        {
+          "name": "StopLSP",
+          "kind": "function",
+          "line": 71
+        },
+        {
+          "name": "LSPStatus",
+          "kind": "function",
+          "line": 83
+        },
+        {
+          "name": "LSPDiagnostics",
+          "kind": "function",
+          "line": 97
+        }
+      ],
+      "purpose": "Desktop LSP adapter 与 Core API 耦合",
+      "audit_scope": "targeted_related_symbols_and_contract_behavior; not_exhaustive_line_by_line_audit",
+      "content_source": "native git show <full revision>:<relative path>; no working-tree or copied-file bytes"
+    },
+    {
+      "repository": "harness",
+      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-harness",
+      "revision": "86ef5c3380f6dec75a421aacb139b52fe89b4013",
+      "relative_path": "internal/backend/dap_debugger.go",
+      "git_blob_oid": "0df1e0dcebc7489387dc80c2b2899b58c0158870",
+      "git_blob_algorithm": "sha1",
+      "content_sha256": "5bd67cbe9057836655a85c4211f2fe0c5c0559ed81a4c441c64c358f4590b048",
+      "byte_count": 13581,
+      "line_count": 369,
+      "key_symbols": [
+        {
+          "name": "ProgramDebugSnapshot",
+          "kind": "declaration",
+          "line": 16
+        },
+        {
+          "name": "ProgramDebugStart",
+          "kind": "declaration",
+          "line": 17
+        },
+        {
+          "name": "ProgramDebugControl",
+          "kind": "declaration",
+          "line": 18
+        },
+        {
+          "name": "ProgramDebugGrant",
+          "kind": "declaration",
+          "line": 19
+        },
+        {
+          "name": "ProgramDebugBreakpoint",
+          "kind": "declaration",
+          "line": 20
+        },
+        {
+          "name": "ProgramDebugSession",
+          "kind": "declaration",
+          "line": 21
+        },
+        {
+          "name": "ProgramDebugStopInfo",
+          "kind": "declaration",
+          "line": 22
+        },
+        {
+          "name": "ProgramDebugWait",
+          "kind": "declaration",
+          "line": 23
+        }
+      ],
+      "purpose": "Desktop DAP adapter 与 Core API 耦合",
+      "audit_scope": "targeted_related_symbols_and_contract_behavior; not_exhaustive_line_by_line_audit",
+      "content_source": "native git show <full revision>:<relative path>; no working-tree or copied-file bytes"
+    },
+    {
+      "repository": "harness",
+      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-harness",
+      "revision": "86ef5c3380f6dec75a421aacb139b52fe89b4013",
+      "relative_path": "scripts/with-local-core.sh",
+      "git_blob_oid": "460b00603b61b9091fd6438f649507f9e9db14fa",
+      "git_blob_algorithm": "sha1",
+      "content_sha256": "dde7b04cb1dc236d71e54599dd0edaee873ef329eb1af71a0579682d4925a0c7",
+      "byte_count": 977,
+      "line_count": 27,
+      "key_symbols": [],
+      "purpose": "本地 Core 替换构建路径与既有 Embedded Adapter 迁移条件",
+      "audit_scope": "targeted_related_symbols_and_contract_behavior; not_exhaustive_line_by_line_audit",
+      "content_source": "native git show <full revision>:<relative path>; no working-tree or copied-file bytes"
+    },
+    {
+      "repository": "workbench",
+      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-workbench",
+      "revision": "06e59fc782382ce404f5ba75c6cb0bf550d44427",
+      "relative_path": "internal/backend/runtime.go",
+      "git_blob_oid": "d460e3a1690a1bf6442010447333d3ed25e25121",
+      "git_blob_algorithm": "sha1",
+      "content_sha256": "c5144e1325a2f16659f3f222926d22cf2edc73d326726d2446c1239f684a820d",
+      "byte_count": 15838,
+      "line_count": 503,
+      "key_symbols": [
+        {
+          "name": "Runtime",
+          "kind": "declaration",
+          "line": 30
+        },
+        {
+          "name": "Event",
+          "kind": "declaration",
+          "line": 46
+        },
+        {
+          "name": "New",
+          "kind": "function",
+          "line": 86
+        },
+        {
+          "name": "OpenWorkspace",
+          "kind": "function",
+          "line": 113
+        },
+        {
+          "name": "Close",
+          "kind": "function",
+          "line": 148
+        },
+        {
+          "name": "StartAgent",
+          "kind": "function",
+          "line": 388
+        },
+        {
+          "name": "Events",
+          "kind": "function",
+          "line": 479
+        }
+      ],
+      "purpose": "Desktop workbench 当前嵌入方式及与 harness 比较",
+      "audit_scope": "targeted_related_symbols_and_contract_behavior; not_exhaustive_line_by_line_audit",
+      "content_source": "native git show <full revision>:<relative path>; no working-tree or copied-file bytes"
+    },
+    {
+      "repository": "workbench",
+      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-workbench",
+      "revision": "06e59fc782382ce404f5ba75c6cb0bf550d44427",
+      "relative_path": "go.mod",
+      "git_blob_oid": "bc341b037ac66934e5e33396a1336e9f9cd0c55f",
+      "git_blob_algorithm": "sha1",
+      "content_sha256": "1fd8706d668ed57034095eb352504046965f5a7bb211590dcba0dbcc58b321dc",
+      "byte_count": 1709,
+      "line_count": 43,
+      "key_symbols": [],
+      "purpose": "Desktop workbench 的 Core 模块依赖基线",
+      "audit_scope": "targeted_related_symbols_and_contract_behavior; not_exhaustive_line_by_line_audit",
+      "content_source": "native git show <full revision>:<relative path>; no working-tree or copied-file bytes",
+      "module_declarations": [
+        "module github.com/edynasty/LumenCortex-Desktop",
+        "go 1.25.0"
+      ]
+    }
+  ]
+}

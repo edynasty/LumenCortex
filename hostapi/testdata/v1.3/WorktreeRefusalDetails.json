@@ -1,0 +1,14 @@
+{
+  "reason": "worktree_dirty",
+  "runtimeKind": "string-1",
+  "role": "string-1",
+  "branch": "string-1",
+  "checkoutIdentity": "string-1",
+  "head": "string-1",
+  "statusDigest": "string-1",
+  "dirtyCount": 2,
+  "ignoredCount": 2,
+  "ignoredTruncated": true,
+  "unappliedCount": 2,
+  "unbindable": true
+}

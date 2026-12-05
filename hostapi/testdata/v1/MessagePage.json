@@ -1,0 +1,16 @@
+{
+  "messages": [
+    {
+      "seq": 4,
+      "role": "string-3",
+      "content": {
+        "k": 1
+      },
+      "contentBytes": 4,
+      "contentOmitted": true,
+      "withheld": true
+    }
+  ],
+  "hasMore": true,
+  "nextBefore": 2
+}

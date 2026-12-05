@@ -37,5 +37,6 @@ ADR 用来记录重要架构决定、选择原因和长期约束。英文文件�
 | 0023 | 统一认知生命周期与实际应用证据（候选） | [中文](0023-unified-cognitive-lifecycle.zh-CN.md) |
 | 0024 | 候选级上下文确定性投影、因果修复下界与精确预算守卫（候选实施） | [中文](0024-candidate-context-projection-and-budget-guards.zh-CN.md) |
 | 0025 | 子 Agent 的启动、恢复与结果交付（架构方向已接受，实施另行验收） | [中文](0025-subagent-recovery-contract.zh-CN.md) |
+| 0026 | Host Platform 与稳定 Host 契约 v1（已授权 HP-P0/HP-P1，实施另行验收） | [中文](0026-host-platform-and-stable-host-contract.zh-CN.md) |
 
 模板：[ADR 中文模板](0000-template.zh-CN.md)。新增 ADR 使用下一个编号；取代旧决策时必须双向链接。普通 Bug 修复不需要 ADR。

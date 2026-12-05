@@ -12,10 +12,10 @@ import (
 	"github.com/edynasty/LumenCortex/internal/toolset"
 )
 
-// TestHubHandoffThroughASymlinkedWorkspaceReleasesTheSourcesWriteLeases pins FFINAL-HUB-01: a workspace
-// opened through a symlink stores a write lease with Root as the workspace was spelled and Target with its
-// symlinks resolved. The handoff must release the stopped source's leases by that stored identity, so the
-// handoff succeeds, the target owns the task and can write, and a lease of an unrelated holder survives.
+// TestHubHandoffThroughASymlinkedWorkspaceReleasesTheSourcesWriteLeases pins FFINAL-HUB-01 and HP1C-SOL-F02:
+// a workspace opened through a symlink stores a write lease with the canonical workspace as Root and Target
+// with its symlinks resolved. The handoff must release the stopped source's leases by that stored identity, so
+// the handoff succeeds, the target owns the task and can write, and a lease of an unrelated holder survives.
 func TestHubHandoffThroughASymlinkedWorkspaceReleasesTheSourcesWriteLeases(t *testing.T) {
 	useGlobalConfig(t, withConcurrency(8, 4))
 	base := t.TempDir()
@@ -47,15 +47,15 @@ func TestHubHandoffThroughASymlinkedWorkspaceReleasesTheSourcesWriteLeases(t *te
 	const observer = "observer-agent"
 	ctx := context.Background()
 
-	// Acquire, list and release through the symlinked workspace: the stored lease names the real path
-	// while its root keeps the alias, which is the identity the handoff has to release.
+	// Acquire, list and release through the symlinked workspace: the stored lease names the canonical
+	// workspace, which is the identity the handoff has to release.
 	scratch, err := e.AcquireWriteLease(ctx, WriteLeaseRequest{Path: "scratch.txt", Holder: source})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if scratch.Root != alias || scratch.Target != filepath.Join(realWorkspace, "scratch.txt") {
+	if scratch.Root != realWorkspace || scratch.Target != filepath.Join(realWorkspace, "scratch.txt") {
 		t.Fatalf("lease identity through the symlinked workspace: root %q target %q (want root %q, target under %q)",
-			scratch.Root, scratch.Target, alias, realWorkspace)
+			scratch.Root, scratch.Target, realWorkspace, realWorkspace)
 	}
 	if !holdsWriteLease(leaseList(t, e), source, scratch.Target) {
 		t.Fatalf("the acquired lease is not listed: %+v", leaseList(t, e))

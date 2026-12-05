@@ -97,8 +97,9 @@ type AgentOptions struct {
 	// Enabled false runs none, and no model request is made for a review.
 	Review *ReviewOptions `json:"review,omitempty"`
 	// Debug configures safe-boundary observation; it never grants tool authority.
-	Debug    *AgentDebugOptions `json:"debug,omitempty"`
-	ownerRun *managedRun
+	Debug     *AgentDebugOptions `json:"debug,omitempty"`
+	ownerRun  *managedRun
+	hostStart *hostRunStart
 	// sessionTask marks an execution child launched under its parent Session, not the creating Turn.
 	sessionTask bool
 
@@ -228,7 +229,7 @@ type AgentResult struct {
 // session's run lock for the whole call and returns ErrRunHeld, having written
 // nothing, when another Engine holds it. RunSupervisor.Start is the asynchronous
 // entry point with the same contract.
-func (e *Engine) RunAgent(ctx context.Context, sessionID string, opts AgentOptions) (AgentResult, error) {
+func (e *Engine) RunAgent(ctx context.Context, sessionID string, opts AgentOptions) (_ AgentResult, err error) {
 	ctx, cancel := executionContext(ctx, opts)
 	defer cancel()
 	lock, err := e.acquireRun(ctx, sessionID)
@@ -250,6 +251,13 @@ func (e *Engine) RunAgent(ctx context.Context, sessionID string, opts AgentOptio
 	if opts, err = e.admitCognitionRun(ctx, sessionID, opts); err != nil {
 		return AgentResult{}, err
 	}
+	preparing, committed := false, false
+	defer func() {
+		if !committed && err != nil && opts.admission != nil && opts.admission.FirstLaunch {
+			err = e.settleFirstChildLaunch(ctx, opts.admission, preparing, err)
+		}
+	}()
+	ctx = withFirstChildLaunch(ctx, opts.admission)
 	if opts, err = e.constrainChild(ctx, relation, opts); err != nil {
 		return AgentResult{}, err
 	}
@@ -258,10 +266,15 @@ func (e *Engine) RunAgent(ctx context.Context, sessionID string, opts AgentOptio
 		return AgentResult{}, err
 	}
 	defer lease.Release()
+	if err := ctx.Err(); err != nil {
+		return AgentResult{}, err
+	}
+	preparing = true
 	run, err := e.prepareRun(ctx, sessionID, opts)
 	if err != nil {
 		return AgentResult{}, err
 	}
+	committed = true
 	return run.execute(ctx)
 }
 
@@ -274,6 +287,7 @@ type preparedRun struct {
 	// info is the session as the Start transaction committed it: running, with the
 	// new identity and the previous outcome cleared.
 	info        SessionInfo
+	hostStart   *hostRunStart
 	finishOwned func()
 	// delivery is the pending record the Start committed, nil without a delivery contract.
 	delivery *DeliveryResult
@@ -441,6 +455,7 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 		if err != nil {
 			return nil, err
 		}
+		ctx = withFirstChildLaunch(ctx, opts.admission)
 	}
 	if _, err := e.store.Reconcile(ctx, sessionID); err != nil {
 		return nil, err
@@ -492,6 +507,16 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	if policy == "" {
 		policy = toolset.PolicyReadOnly
 	}
+	originalGrant := agent.AgentGrant{Policy: policy, Delegation: delegation}
+	var intent *HostIntentLimits
+	if opts.hostStart != nil {
+		intent = opts.hostStart.limits
+	}
+	if intent != nil {
+		originalGrant = intent.requested
+		policy = agent.CapPolicy(policy, intent.PolicyCeiling)
+		delegation = agent.CapDelegation(delegation, intent.DelegationCeiling)
+	}
 	child := opts.parentSessionID != ""
 	defaultAgent, parentAgent := config.AgentDefault, ""
 	if child {
@@ -508,6 +533,16 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	cfg, err := config.Load(e.workspace)
 	if err != nil {
 		return nil, err
+	}
+	toolPolicy, err := e.ToolPolicy(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if toolPolicy.LegacyChanged {
+		return nil, ErrToolPolicySourceChanged
+	}
+	if len(toolPolicy.DisabledToolIDs) > 0 {
+		opts.ToolDenylist = sortedUnion(opts.ToolDenylist, toolPolicy.DisabledToolIDs)
 	}
 	plan, err := resolveModelPlan(cfg, startRequest{
 		model: opts.ModelRef, storedModel: config.ModelRef(row.ModelRef), effort: opts.Effort,
@@ -531,6 +566,9 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 		}
 	}
 	if err := plan.bindClients(e.providerFactory); err != nil {
+		return nil, err
+	}
+	if err := intent.constrainModel(plan, &opts); err != nil {
 		return nil, err
 	}
 	// The agent's ceilings only narrow what the host granted (ADR-0009).
@@ -561,6 +599,9 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	// (plan T4-S3): that runs commands, so only once the seeds were accepted, and the decisions commit
 	// with the Start's Task State version. A pass of those checks counts for the rest of this run.
 	taskState, results, pendingDelivery, err := e.startTaskState(ctx, sessionID, runID, opts, func(ctx context.Context, state *taskstate.State) error {
+		if opts.hostStart != nil {
+			return nil // bound checks run only under the admitted owner
+		}
 		return e.decideConstraints(ctx, runID, state, checks)
 	})
 	if err != nil {
@@ -608,7 +649,7 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	// discovers the missing catalogs here, once per server, in parallel and under a bounded wait. A
 	// server whose catalog is already recorded costs nothing: this is a no-op in the steady state
 	// (ADR-0021 §3).
-	if mcpRegistry != nil {
+	if mcpRegistry != nil && opts.hostStart == nil {
 		e.discoverMCPCatalogs(ctx, mcpRegistry, agentWorkspace, opts.ToolAllowlist, opts.ToolDenylist)
 	}
 	execution := cfg.Effective().Execution
@@ -732,15 +773,33 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	if ceiling := opts.proposalBudgetCeiling; ceiling != nil {
 		budget = intersectProposalBudget(budget, *ceiling)
 	}
-	if plan.needsAuto(opts.Effort) {
-		auto, err := e.resolveAutoEffort(ctx, sessionID, runID, opts.Input, plan.auto, budget, row.Retry != nil && row.Retry.Pending)
+	budget = intent.constrainBudget(plan.resolved.Profile, budget)
+	needsAuto := plan.needsAuto(opts.Effort)
+	var turn autoTurn
+	if needsAuto && opts.hostStart != nil {
+		turn, err = e.readAutoTurn(ctx, sessionID, opts.Input)
 		if err != nil {
 			return nil, err
+		}
+	}
+	resolveAuto := func(ctx context.Context) error {
+		if !needsAuto {
+			return nil
+		}
+		var auto autoResolution
+		var err error
+		if opts.hostStart != nil {
+			cappedOutput := intent != nil && intent.MaxTokens > 0
+			auto, err = e.resolveAutoTurn(ctx, sessionID, runID, turn, plan.auto, budget, cappedOutput || row.Retry != nil && row.Retry.Pending)
+		} else {
+			auto, err = e.resolveAutoEffort(ctx, sessionID, runID, opts.Input, plan.auto, budget, row.Retry != nil && row.Retry.Pending)
+		}
+		if err != nil {
+			return err
 		}
 		decisions = append(decisions, auto.decision)
 		_, autoSource, _ = agent.AutoDecisionLevel(auto.decision)
 		if opts.Effort == config.EffortAuto {
-			// An auto override applies the one level to every candidate.
 			effortOverride, effortDefault, effortCeiling, candidateEfforts = "", auto.level, auto.ceiling, nil
 		}
 		if effortDefault == config.EffortAuto {
@@ -750,6 +809,12 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 			if c.Default == config.EffortAuto {
 				candidateEfforts[ref] = agent.CandidateEffort{Default: auto.level, AutoCeiling: auto.ceiling}
 			}
+		}
+		return nil
+	}
+	if opts.hostStart == nil {
+		if err := resolveAuto(ctx); err != nil {
+			return nil, err
 		}
 	}
 	if text := plan.instructions; strings.TrimSpace(text) != "" {
@@ -802,6 +867,9 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 		}
 	}
 	loopOpts.Budget = budget
+	if intent != nil {
+		opts.hostStart.admission.Effective = intent.effective(plan, opts, &loopOpts, originalGrant)
+	}
 	var retry config.Retry
 	if global := execution.Retry; global != nil {
 		retry = *global
@@ -841,7 +909,7 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 			return nil, hookErr
 		}
 		if pre.Denied() {
-			return nil, errors.New("subagent start denied: " + pre.FeedbackText())
+			return nil, fmt.Errorf("%w: %s", errChildLaunchHookDenied, pre.FeedbackText())
 		}
 	}
 
@@ -850,7 +918,8 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	// text. Cognition that cannot be read is reported and left out: the run starts without it.
 	var knowledgeNotice *protocol.Message
 	var knowledgeSources []string
-	if cognitionOn && !maintenance && opts.parentSessionID == "" {
+	inheritKnowledge := cognitionOn && !maintenance && opts.parentSessionID == ""
+	if inheritKnowledge && opts.hostStart == nil {
 		notice, sources, ok, err := e.knowledgeIndexRow(ctx, sessionID, runID, agentWorkspace, row.Goal+" "+opts.Input, checks)
 		switch {
 		case err != nil && ctx.Err() != nil:
@@ -866,6 +935,9 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	// State to the running transition. The earlier body-free admission alone is
 	// never a started/source Run.
 	start := session.RunStart{RunID: runID, Admission: opts.admission, Provider: &plan.resolved.ProviderID, Model: &plan.resolved.ModelID, TaskState: taskState, Results: results}
+	if opts.hostStart != nil {
+		start.CommitGuard = opts.hostStart.commit
+	}
 	start.Recovery = opts.recovery
 	if opts.resumeToolCeiling != nil {
 		// Compare the verified ceiling against the registry actually bound to
@@ -915,7 +987,13 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	}
 	committed, seqs, err := e.store.BeginRun(ctx, sessionID, start)
 	if err != nil {
+		if opts.admission.FirstLaunch {
+			err = firstChildRunError(err)
+		}
 		return nil, err
+	}
+	if opts.hostStart != nil {
+		ctx = withCognitionRun(opts.hostStart.owner, cognitionOn)
 	}
 	if opts.announceExecutionLaunch && committed.RunEpoch == 1 {
 		e.announceSession(ctx, sessionID, committed.Goal)
@@ -971,6 +1049,7 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 		engine:          e,
 		sessionID:       sessionID,
 		info:            sessionInfo(committed),
+		hostStart:       opts.hostStart,
 		delivery:        pendingDelivery,
 		loopOpts:        loopOpts,
 		runID:           runID,
@@ -981,7 +1060,22 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 		experienceTools: cognitionOn && !maintenance,
 		evalEnabled:     opts.EvalEnabled,
 		loop: agent.Loop{
-			Models:              plan.models,
+			Models: plan.models,
+			Prepare: hostPreparation(opts.hostStart, func(ctx context.Context, loopOpts *agent.Options) error {
+				return e.prepareAdmittedHost(ctx, loopOpts.RecoveryOwner, row.Goal+" "+opts.Input, agentWorkspace, checks, inheritKnowledge)
+			}),
+			BeforeFirstRequest: hostPreparation(opts.hostStart, func(ctx context.Context, loopOpts *agent.Options) error {
+				if mcpRegistry != nil {
+					e.discoverMCPCatalogs(ctx, mcpRegistry, agentWorkspace, opts.ToolAllowlist, opts.ToolDenylist)
+				}
+				if err := resolveAuto(ctx); err != nil {
+					return err
+				}
+				loopOpts.Effort, loopOpts.EffortDefault = effortOverride, effortDefault
+				loopOpts.EffortAutoCeiling, loopOpts.EffortAutoSource = effortCeiling, autoSource
+				loopOpts.CandidateEfforts, loopOpts.Decisions = candidateEfforts, decisions
+				return ctx.Err()
+			}),
 			Health:              e.health,
 			Store:               agentStore{store: e.store, owner: loopOpts.RecoveryOwner},
 			Tools:               tools,
@@ -1057,51 +1151,23 @@ func (e *Engine) WorkflowSummary(ctx context.Context, sessionID string) (any, er
 	return wf.Summary(), nil
 }
 
-// ApproveWorkflowGate approves a human gate of the session's workflow. It takes
-// the session's run lock and returns ErrRunHeld while a run holds it. It writes
-// the next Task State version (reason user) only: the session's status stays
-// (waiting_gate) and the host continues with a Start.
+// ApproveWorkflowGate approves a human gate of the session's workflow. It takes the session's run lock
+// and returns ErrRunHeld while a run holds it. It writes the next Task State version (reason user) only:
+// the session's status stays (waiting_gate) and the host continues with a Start.
+//
+// The legacy approval decides the gate as it is; a host approval that must refuse a stale view uses
+// PrepareWorkflowGateApproval with WorkflowGatePreconditions instead.
 func (e *Engine) ApproveWorkflowGate(ctx context.Context, sessionID, gateID, actor string) (any, error) {
-	lock, err := e.acquireRun(ctx, sessionID)
+	commit, err := e.PrepareWorkflowGateApproval(ctx, WorkflowGateApproval{SessionID: sessionID, GateID: gateID, Actor: actor})
 	if err != nil {
 		return nil, err
 	}
-	defer lock.Release()
-	state, err := e.loadTaskState(ctx, sessionID)
-	if err != nil {
+	defer commit.Abort()
+	if _, err := commit.Commit(ctx); err != nil {
 		return nil, err
 	}
-	wf, err := state.RestoreWorkflow()
-	if err != nil {
-		return nil, err
-	}
-	if wf == nil {
-		return nil, errNoWorkflow
-	}
-	beforeAction := wf.CurrentAction
-	transition, err := wf.Approve(gateID, actor)
-	if err != nil {
-		return nil, err
-	}
-	// A human gate changes authority-bearing workflow state even when the
-	// action remains the same (for example a terminal action awaiting approval).
-	detail := map[string]any{"from": beforeAction, "to": wf.CurrentAction, "gate": gateID}
-	pre, hookErr := e.DispatchExecutionHook(ctx, LifecycleRequest{Event: LifecycleBeforeWorkflowTransition, SessionID: sessionID, Detail: detail})
-	if hookErr != nil {
-		return nil, hookErr
-	}
-	if pre.Denied() {
-		return nil, errors.New("workflow transition denied: " + pre.FeedbackText())
-	}
-	state.SetWorkflow(wf)
-	if _, err := e.putTaskState(ctx, sessionID, taskstate.ReasonUser, state, 0, nil); err != nil {
-		return nil, err
-	}
-	e.events.publish("workflow.approved", sessionID, map[string]any{
-		"gate": gateID, "actor": actor, "transition": transition, "workflow": wf.Summary(),
-	})
-	_, _ = e.DispatchExecutionHook(ctx, LifecycleRequest{Event: LifecycleAfterWorkflowTransition, SessionID: sessionID, Detail: detail})
-	return wf.Summary(), nil
+	commit.After(ctx)
+	return commit.Summary(), nil
 }
 
 func rawMessagePtr(value []byte) *json.RawMessage {

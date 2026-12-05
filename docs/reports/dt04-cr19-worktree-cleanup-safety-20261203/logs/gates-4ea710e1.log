@@ -1,0 +1,27 @@
+commit=4ea710e1f3e3357f9a058ad5b74ffdd02bbd8819
+tree=e54b578d40662bef20dee6157a9737b8c32dcd46
+--- gofmt ---
+gofmt_exit=0
+--- go mod verify ---
+all modules verified
+mod_verify_exit=0
+--- go build ./... ---
+build_exit=0
+--- go vet ./... ---
+vet_exit=0
+--- GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build ./... ---
+linux_build_exit=0
+--- GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./... ---
+windows_build_exit=0
+--- GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go vet (CR-19 touched packages) ---
+linux_vet_cr19_exit=0
+--- GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go vet (CR-19 touched packages) ---
+windows_vet_cr19_exit=0
+--- GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go vet ./... (full, expected pre-existing cgo sqlite3 test limitation) ---
+# github.com/edynasty/LumenCortex/internal/migrate
+# [github.com/edynasty/LumenCortex/internal/migrate]
+vet: internal/migrate/worktree_confirmation_crash_test.go:176:27: undefined: sqlite3.Error
+# github.com/edynasty/LumenCortex/internal/session
+# [github.com/edynasty/LumenCortex/internal/session]
+vet: internal/session/checkpoint_write_lock_test.go:124:22: undefined: sqlite3.SQLITE_TRANSACTION
+linux_vet_full_exit=1

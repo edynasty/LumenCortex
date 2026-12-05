@@ -1,0 +1,51 @@
+$ go test -count=1 -v -timeout=10m ./host
+=== RUN   TestMessagePagesAreBoundedAndNeverSkipARow
+--- PASS: TestMessagePagesAreBoundedAndNeverSkipARow (0.87s)
+=== RUN   TestAnotherEnginesWritesConvergeThroughAuthoritativeReads
+--- PASS: TestAnotherEnginesWritesConvergeThroughAuthoritativeReads (0.20s)
+=== RUN   TestHandshakeReportsSupportAvailabilityAndPermissionSeparately
+--- PASS: TestHandshakeReportsSupportAvailabilityAndPermissionSeparately (0.13s)
+=== RUN   TestHandshakeRefusesWhatTheServerCannotHonour
+--- PASS: TestHandshakeRefusesWhatTheServerCannotHonour (0.13s)
+=== RUN   TestRevokedGrantTakesEffectImmediately
+--- PASS: TestRevokedGrantTakesEffectImmediately (0.14s)
+=== RUN   TestRequestsDecodeStrictly
+--- PASS: TestRequestsDecodeStrictly (0.13s)
+=== RUN   TestScopeIsBoundToTheServedWorkspace
+--- PASS: TestScopeIsBoundToTheServedWorkspace (0.13s)
+=== RUN   TestCoreErrorsMapToStableCodesWithoutLeakingText
+--- PASS: TestCoreErrorsMapToStableCodesWithoutLeakingText (0.13s)
+=== RUN   TestSessionsThroughTheHostAreCoreSessions
+--- PASS: TestSessionsThroughTheHostAreCoreSessions (0.20s)
+=== RUN   TestStartExecutionIsAdmittedOnceAndSettlesFromCoreState
+--- PASS: TestStartExecutionIsAdmittedOnceAndSettlesFromCoreState (0.17s)
+=== RUN   TestConcurrentDuplicateStartsAdmitOneRun
+--- PASS: TestConcurrentDuplicateStartsAdmitOneRun (0.17s)
+=== RUN   TestRejectedStartIsReceiptedAndNeverRetried
+--- PASS: TestRejectedStartIsReceiptedAndNeverRetried (0.14s)
+=== RUN   TestCancelIsBoundToTheRunAndSettlesCancelled
+--- PASS: TestCancelIsBoundToTheRunAndSettlesCancelled (0.15s)
+=== RUN   TestClosingTheAdapterDrainsCallsButRunsEndWithTheirSupervisor
+--- PASS: TestClosingTheAdapterDrainsCallsButRunsEndWithTheirSupervisor (0.14s)
+=== RUN   TestJobsThroughTheHostAreCoreJobs
+--- PASS: TestJobsThroughTheHostAreCoreJobs (0.14s)
+=== RUN   TestTaskStateAndReadOnlyViewsMatchCore
+--- PASS: TestTaskStateAndReadOnlyViewsMatchCore (0.18s)
+=== RUN   TestWorkspaceTrustIsReportedNotGranted
+--- PASS: TestWorkspaceTrustIsReportedNotGranted (0.26s)
+=== RUN   TestApprovalRecordsThePrincipalAndCoreRechecksTheDigest
+--- PASS: TestApprovalRecordsThePrincipalAndCoreRechecksTheDigest (0.26s)
+=== RUN   TestNewEmbeddedRefusesAnIncompleteConfiguration
+--- PASS: TestNewEmbeddedRefusesAnIncompleteConfiguration (0.13s)
+=== RUN   TestDurableHistoryAppliesOnceAndMatchesCore
+--- PASS: TestDurableHistoryAppliesOnceAndMatchesCore (0.18s)
+=== RUN   TestCursorsAreScopedAndOpaque
+--- PASS: TestCursorsAreScopedAndOpaque (0.19s)
+=== RUN   TestTrackerDegradesSafelyOnUnknowns
+--- PASS: TestTrackerDegradesSafelyOnUnknowns (0.00s)
+=== RUN   TestFrozenV1ClientRunsAgainstCore
+--- PASS: TestFrozenV1ClientRunsAgainstCore (0.17s)
+=== RUN   TestFrozenV1ClientImportsOnlyTheContract
+--- PASS: TestFrozenV1ClientImportsOnlyTheContract (0.00s)
+PASS
+ok  	github.com/edynasty/LumenCortex/host	4.870s

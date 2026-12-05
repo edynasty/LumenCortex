@@ -1,0 +1,11 @@
+{
+  "scope": {
+    "workspaceId": "string-2",
+    "sessionId": "string-2"
+  },
+  "checkId": "string-1",
+  "expectedSpecDigest": "string-1",
+  "expectedApprovalEpoch": 2,
+  "expectedFingerprint": "string-1",
+  "decisionRef": "string-1"
+}

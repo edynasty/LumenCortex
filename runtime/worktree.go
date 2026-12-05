@@ -35,14 +35,21 @@ type SessionRuntime struct {
 	Provisioning bool `json:"provisioning,omitempty"`
 }
 
-// SessionRuntime is the operational reader: a planned binding that is not confirmed is refused, so no live caller can
-// use its path or branch. Descriptive and guarded-cleanup readers use recordedRuntime.
+// SessionRuntime is the operational reader. Pending provisioning, aborted
+// children and unresolved first launches block ordinary use of the binding.
+// Descriptive and guarded-cleanup readers use recordedRuntime.
 func (e *Engine) SessionRuntime(ctx context.Context, sessionID string) (SessionRuntime, error) {
 	r, err := e.recordedRuntime(ctx, sessionID)
-	if err == nil && r.Provisioning {
+	if err != nil {
+		return SessionRuntime{}, err
+	}
+	if r.Provisioning {
 		return SessionRuntime{}, fmt.Errorf("%w: worktree for %s is not ready", ErrWorktreeMissing, sessionID)
 	}
-	return r, err
+	if err := e.store.CheckChildLaunch(ctx, sessionID, firstChildLaunchFrom(ctx)); err != nil {
+		return SessionRuntime{}, err
+	}
+	return r, nil
 }
 
 // recordedRuntime decodes the binding the session row records, including a planned one. Only descriptive or guarded
@@ -111,7 +118,10 @@ func (e *Engine) AttachWorktree(ctx context.Context, sessionID, base string) (Se
 	identity, receipt, err := e.provisionWorktree(ctx, sessionID, planned)
 	if err != nil {
 		if receipt.created.Path != "" {
-			_ = e.repo.GitRemoveWorktree(context.Background(), receipt.created.Path, true)
+			// DT04-CR-19 Sol Option A: Core never invokes automated directory removal/move as a rollback
+			// compensation because POSIX cannot prove atomic source-identity authorization. Leave the
+			// created checkout intact on disk for trusted local disposal.
+			return SessionRuntime{}, fmt.Errorf("%w (created checkout preserved at %s for manual local disposal; %w)", err, receipt.created.Path, ErrWorktreeAutoMoveUnsupported)
 		}
 		return SessionRuntime{}, err
 	}
@@ -194,10 +204,8 @@ func (e *Engine) agentWorkspace(ctx context.Context, sessionID string) (string, 
 	if identity.Kind == RuntimeLocal {
 		return e.workspace, nil
 	}
-	if err := e.validateManagedWorktreePath(identity.Path); err != nil {
-		return "", err
-	}
-	info, err := os.Stat(identity.Path)
+	path := e.worktreeResourcePath(identity.Path)
+	info, err := os.Stat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		missing := &WorktreeMissingError{SessionID: sessionID, Path: identity.Path, Branch: identity.Branch}
 		if identity.Branch != "" {
@@ -212,25 +220,40 @@ func (e *Engine) agentWorkspace(ctx context.Context, sessionID string) (string, 
 	if !info.IsDir() {
 		return "", errors.New("session worktree is not a directory")
 	}
-	return identity.Path, nil
+	return path, nil
 }
 
+// validateManagedWorktreePath allows historical spellings through aliases of the managed
+// parent only. A checkout itself cannot alias another directory. Missing checkouts are
+// still valid bindings for provisioning, inspection and prune.
 func (e *Engine) validateManagedWorktreePath(path string) error {
 	path = strings.TrimSpace(path)
 	if path == "" {
 		return errors.New("worktree path is required")
 	}
-	root, err := filepath.Abs(e.worktreeRoot)
-	if err != nil {
-		return err
-	}
+	root := e.worktreeRoot
 	candidate, err := filepath.Abs(path)
 	if err != nil {
 		return err
 	}
-	rel, err := filepath.Rel(root, candidate)
-	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	if candidate == root || !sameDirectory(filepath.Dir(candidate), root) {
 		return errors.New("worktree path is outside the managed worktree root")
 	}
+	for _, dir := range [...]string{root, e.worktreeResourcePath(candidate)} {
+		info, err := os.Lstat(dir)
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+		case err != nil:
+			return err
+		case !info.IsDir():
+			return fmt.Errorf("managed worktree path is not a directory: %s", dir)
+		}
+	}
 	return nil
+}
+
+// worktreeResourcePath is the I/O spelling for a validated binding. Persisted metadata
+// and its launch contract retain their original spelling.
+func (e *Engine) worktreeResourcePath(path string) string {
+	return filepath.Join(e.worktreeRoot, filepath.Base(path))
 }

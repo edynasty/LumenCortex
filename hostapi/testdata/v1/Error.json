@@ -1,0 +1,9 @@
+{
+  "code": "INVALID_ARGUMENT",
+  "message": "string-1",
+  "retry": "never",
+  "diagnosticId": "string-1",
+  "details": {
+    "k": 1
+  }
+}

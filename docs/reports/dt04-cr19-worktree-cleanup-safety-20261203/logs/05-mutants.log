@@ -1,0 +1,162 @@
+m0-unmutated-baseline SURVIVED []
+m1-bare-keepbranch-deletes-ignored KILLED ['--- FAIL: TestCR19BareKeepBranchNeverDeletesIgnoredEntries (1.55s)', '--- FAIL: TestIgnoredFilesStopTheSafeDefault (2.03s)']
+m2-no-tree-witness KILLED ['--- FAIL: TestCR19ConfirmationsGoStaleOnEveryProtectedChange (3.56s)', '--- FAIL: TestCR19ReplacedCheckoutDoesNotInheritTheConfirmation (0.86s)']
+m3-quarantine-not-verified KILLED ['--- FAIL: TestCR19WriteBeforeRemovalIsCaughtInQuarantine (3.23s)', 'FAIL']
+m4-move-back-over-recreated-path SURVIVED []
+m5-no-quarantine-recovery KILLED ['--- FAIL: TestCR19InterruptedQuarantineIsRecovered (0.69s)', 'FAIL']
+m6-branch-deleted-under-another-checkout KILLED ['--- FAIL: TestCR19BranchDeletionIsBoundToTheInspectedTip (0.75s)', 'FAIL']
+m7-branch-delete-without-cas KILLED ['--- FAIL: TestCR19BranchDeletionIsBoundToTheInspectedTip (0.00s)', 'FAIL']
+m8-unbindable-inspection-honoured KILLED ['--- FAIL: TestCR19IncompleteInspectionRefusesConfirmations (0.00s)', 'FAIL']
+m9-expect-mismatch-ignored KILLED ['--- FAIL: TestCR19ConfirmationsGoStaleOnEveryProtectedChange (3.12s)', 'FAIL']
+m10-witness-limit-ignored KILLED ['--- FAIL: TestWorktreeDigestPastTheBoundIsUnverifiable (0.34s)', 'FAIL']
+m11-host-mapping-dropped KILLED ['--- FAIL: TestCR19HostKeepBranchCannotDeleteIgnoredEntries (0.54s)', 'FAIL']
+[
+  {
+    "mutant": "m0-unmutated-baseline",
+    "file": "runtime/worktree_safety.go",
+    "tests": "TestCR19|TestWorktreeDigest|TestIgnoredFilesStopTheSafeDefault",
+    "exit": 0,
+    "verdict": "SURVIVED",
+    "evidence": []
+  },
+  {
+    "mutant": "m1-bare-keepbranch-deletes-ignored",
+    "file": "runtime/worktree_safety.go",
+    "tests": "TestCR19BareKeepBranch|TestIgnoredFilesStopTheSafeDefault",
+    "exit": 1,
+    "verdict": "KILLED",
+    "evidence": [
+      "--- FAIL: TestCR19BareKeepBranchNeverDeletesIgnoredEntries (1.55s)",
+      "--- FAIL: TestIgnoredFilesStopTheSafeDefault (2.03s)",
+      "FAIL",
+      "FAIL\tgithub.com/edynasty/LumenCortex/runtime\t4.163s",
+      "FAIL"
+    ]
+  },
+  {
+    "mutant": "m2-no-tree-witness",
+    "file": "internal/repository/worktree.go",
+    "tests": "TestCR19ConfirmationsGoStale|TestCR19ReplacedCheckout",
+    "exit": 1,
+    "verdict": "KILLED",
+    "evidence": [
+      "--- FAIL: TestCR19ConfirmationsGoStaleOnEveryProtectedChange (3.56s)",
+      "--- FAIL: TestCR19ReplacedCheckoutDoesNotInheritTheConfirmation (0.86s)",
+      "FAIL",
+      "FAIL\tgithub.com/edynasty/LumenCortex/runtime\t4.973s",
+      "FAIL"
+    ]
+  },
+  {
+    "mutant": "m3-quarantine-not-verified",
+    "file": "runtime/worktree_safety.go",
+    "tests": "TestCR19WriteBeforeRemoval",
+    "exit": 1,
+    "verdict": "KILLED",
+    "evidence": [
+      "--- FAIL: TestCR19WriteBeforeRemovalIsCaughtInQuarantine (3.23s)",
+      "FAIL",
+      "FAIL\tgithub.com/edynasty/LumenCortex/runtime\t3.884s",
+      "FAIL"
+    ]
+  },
+  {
+    "mutant": "m4-move-back-over-recreated-path",
+    "file": "runtime/worktree_safety.go",
+    "tests": "TestCR19RecreatedPath",
+    "exit": 0,
+    "verdict": "SURVIVED",
+    "evidence": []
+  },
+  {
+    "mutant": "m5-no-quarantine-recovery",
+    "file": "runtime/worktree_safety.go",
+    "tests": "TestCR19InterruptedQuarantine",
+    "exit": 1,
+    "verdict": "KILLED",
+    "evidence": [
+      "--- FAIL: TestCR19InterruptedQuarantineIsRecovered (0.69s)",
+      "FAIL",
+      "FAIL\tgithub.com/edynasty/LumenCortex/runtime\t1.281s",
+      "FAIL"
+    ]
+  },
+  {
+    "mutant": "m6-branch-deleted-under-another-checkout",
+    "file": "runtime/worktree_safety.go",
+    "tests": "TestCR19BranchDeletion",
+    "exit": 1,
+    "verdict": "KILLED",
+    "evidence": [
+      "--- FAIL: TestCR19BranchDeletionIsBoundToTheInspectedTip (0.75s)",
+      "FAIL",
+      "FAIL\tgithub.com/edynasty/LumenCortex/runtime\t1.344s",
+      "FAIL"
+    ]
+  },
+  {
+    "mutant": "m7-branch-delete-without-cas",
+    "file": "runtime/worktree_safety.go",
+    "tests": "TestCR19BranchDeletion",
+    "exit": 1,
+    "verdict": "KILLED",
+    "evidence": [
+      "--- FAIL: TestCR19BranchDeletionIsBoundToTheInspectedTip (0.00s)",
+      "FAIL",
+      "FAIL\tgithub.com/edynasty/LumenCortex/runtime\t0.582s",
+      "FAIL"
+    ]
+  },
+  {
+    "mutant": "m8-unbindable-inspection-honoured",
+    "file": "runtime/worktree_safety.go",
+    "tests": "TestCR19IncompleteInspection",
+    "exit": 1,
+    "verdict": "KILLED",
+    "evidence": [
+      "--- FAIL: TestCR19IncompleteInspectionRefusesConfirmations (0.00s)",
+      "FAIL",
+      "FAIL\tgithub.com/edynasty/LumenCortex/runtime\t0.609s",
+      "FAIL"
+    ]
+  },
+  {
+    "mutant": "m9-expect-mismatch-ignored",
+    "file": "runtime/worktree_safety.go",
+    "tests": "TestCR19ConfirmationsGoStale",
+    "exit": 1,
+    "verdict": "KILLED",
+    "evidence": [
+      "--- FAIL: TestCR19ConfirmationsGoStaleOnEveryProtectedChange (3.12s)",
+      "FAIL",
+      "FAIL\tgithub.com/edynasty/LumenCortex/runtime\t3.667s",
+      "FAIL"
+    ]
+  },
+  {
+    "mutant": "m10-witness-limit-ignored",
+    "file": "internal/repository/worktree_tree_witness.go",
+    "tests": "TestWorktreeDigestPastTheBound",
+    "exit": 1,
+    "verdict": "KILLED",
+    "evidence": [
+      "--- FAIL: TestWorktreeDigestPastTheBoundIsUnverifiable (0.34s)",
+      "FAIL",
+      "FAIL\tgithub.com/edynasty/LumenCortex/internal/repository\t0.720s",
+      "FAIL"
+    ]
+  },
+  {
+    "mutant": "m11-host-mapping-dropped",
+    "file": "host/errors.go",
+    "tests": "TestCR19Host",
+    "exit": 1,
+    "verdict": "KILLED",
+    "evidence": [
+      "--- FAIL: TestCR19HostKeepBranchCannotDeleteIgnoredEntries (0.54s)",
+      "FAIL",
+      "FAIL\tgithub.com/edynasty/LumenCortex/host\t1.072s",
+      "FAIL"
+    ]
+  }
+]

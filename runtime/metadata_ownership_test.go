@@ -203,6 +203,10 @@ func TestWorktreeBindingKeepsHostMetadata(t *testing.T) {
 	}
 
 	renameUI(t, engine, handle.ID, "While attached")
+	if _, err := engine.RemoveSessionWorktree(context.Background(), handle.ID, WorktreeCleanup{}); !errors.Is(err, ErrWorktreeAutoMoveUnsupported) {
+		t.Fatalf("remove over existing checkout: %v, want ErrWorktreeAutoMoveUnsupported", err)
+	}
+	gitIn(t, engine.workspace, "worktree", "remove", "--force", identity.Path)
 	if _, err := engine.RemoveSessionWorktree(context.Background(), handle.ID, WorktreeCleanup{}); err != nil {
 		t.Fatal(err)
 	}

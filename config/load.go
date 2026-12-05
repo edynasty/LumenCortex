@@ -128,6 +128,8 @@ type Effective struct {
 	Concurrency Concurrency
 	// Execution is the global file's execution limits with their defaults applied.
 	Execution Execution
+	// WorktreeQuarantine is the global file's quarantine vault limits with their defaults applied.
+	WorktreeQuarantine WorktreeQuarantine
 	// LSP is the global file's language server settings with their defaults applied.
 	LSP    LSP
 	Checks map[string]Check

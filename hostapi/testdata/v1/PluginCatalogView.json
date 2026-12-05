@@ -1,0 +1,21 @@
+{
+  "pluginApiVersion": 2,
+  "plugins": [
+    {
+      "id": "string-3",
+      "name": "string-3",
+      "version": "string-3",
+      "description": "string-3",
+      "icon": "string-3",
+      "apiVersion": 4,
+      "capabilities": [
+        "string-4"
+      ],
+      "builtin": true,
+      "enabled": true,
+      "state": "string-3",
+      "failures": 4
+    }
+  ],
+  "stateReadable": true
+}

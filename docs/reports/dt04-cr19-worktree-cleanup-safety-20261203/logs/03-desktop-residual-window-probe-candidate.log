@@ -1,0 +1,6 @@
+=== RUN   TestOpusTCResidualWindowAfterRereadIsCoreCR19
+    z_opus_tc_cr19_test.go:33: delete outcome: err=<nil> refusal=&{Code:refused Message:PRECONDITION_FAILED: the state changed since it was read Inspection:<nil> Dependents:[]} result=<nil>
+    z_opus_tc_cr19_test.go:34: after delete: checkout exists=true .env exists=true branch kept=true
+--- PASS: TestOpusTCResidualWindowAfterRereadIsCoreCR19 (0.87s)
+PASS
+ok  	github.com/edynasty/LumenCortex-Desktop/internal/backend	2.503s

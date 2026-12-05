@@ -1,0 +1,13 @@
+{
+  "scope": {
+    "workspaceId": "string-2",
+    "sessionId": "string-2"
+  },
+  "targets": [
+    {
+      "sessionId": "string-3",
+      "runId": "string-3",
+      "sessionEpoch": "string-3"
+    }
+  ]
+}

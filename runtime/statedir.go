@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/edynasty/LumenCortex/internal/editing"
 	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/internal/toolset"
 )
@@ -156,7 +157,7 @@ func externalStateDir(canonical string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(root, workspaceKey(canonical)), nil
+	return editing.CanonicalPath(filepath.Join(root, workspaceKey(canonical))), nil
 }
 
 // stateLocation is the decision of where an Engine's state lives, made without creating anything.
@@ -182,12 +183,16 @@ func databaseExists(dir string) (bool, error) {
 	}
 }
 
-// locateState returns the absolute workspace and decides which directory holds its state:
+// locateState returns the canonical workspace and decides which directory holds its state:
 //
-//   - Options.RepoDir, when set, is used as given (tests and self-checks);
-//   - otherwise the external state when its database exists;
-//   - otherwise <workspace>/.lumencortex when it holds lumencortex.db (legacy, opened in place);
+//   - Options.RepoDir, when set, uses the directory the caller named (tests and self-checks);
+//   - otherwise <canonical workspace>/.lumencortex when it holds lumencortex.db (legacy, opened in
+//     place);
 //   - otherwise the external directory, created by Open.
+//
+// Every spelling of one directory resolves to the same canonical workspace and the same state key.
+// The Engine keeps that canonical path as its one resource root, so an alias retargeted after Open
+// cannot move its reads, configuration or Git worktrees to another directory.
 //
 // A legacy or RepoDir database that Git tracks is refused. It writes nothing.
 func locateState(ctx context.Context, opts Options) (string, stateLocation, error) {
@@ -213,17 +218,20 @@ func locateState(ctx context.Context, opts Options) (string, stateLocation, erro
 	loc := stateLocation{
 		StateInfo: StateInfo{Mode: StateExternal, Path: external, Workspace: canonical},
 		external:  external,
-		legacy:    filepath.Join(workspace, legacyDirName),
+		legacy:    filepath.Join(canonical, legacyDirName),
 	}
 
 	if opts.RepoDir != "" {
-		if loc.Path, err = filepath.Abs(opts.RepoDir); err != nil {
+		abs, err := filepath.Abs(opts.RepoDir)
+		if err != nil {
 			return "", stateLocation{}, err
 		}
+		// Pin an existing parent even when the state directory has not been created yet.
+		loc.Path = editing.CanonicalPath(abs)
 		if sameDirectory(loc.Path, loc.legacy) {
 			loc.Mode = StateLegacy
 		}
-		return workspace, loc, loc.refuseCarried(ctx)
+		return canonical, loc, loc.refuseCarried(ctx)
 	}
 
 	externalExists, err := databaseExists(external)
@@ -241,9 +249,9 @@ func locateState(ctx context.Context, opts Options) (string, stateLocation, erro
 		}
 	case legacyExists:
 		loc.Mode, loc.Path = StateLegacy, loc.legacy
-		return workspace, loc, loc.refuseCarried(ctx)
+		return canonical, loc, loc.refuseCarried(ctx)
 	}
-	return workspace, loc, nil
+	return canonical, loc, nil
 }
 
 // protected is the state the file tools must not reach: this workspace's external state directory,

@@ -8,10 +8,10 @@ import (
 	"testing"
 )
 
-// TestWriteLeaseByListedTargetThroughASymlinkedWorkspace pins FFINAL-EDIT-01: a workspace opened through a
-// symlink lists a lease with Root as the workspace was spelled and Target with its symlinks resolved. A host
-// renews and releases the lease by passing that Target back (Desktop's Editing panel releases with
-// {path: lease.target, holder}), so the lease API must accept it as inside the workspace, leave another
+// TestWriteLeaseByListedTargetThroughASymlinkedWorkspace pins FFINAL-EDIT-01 and HP1C-SOL-F02: a workspace
+// opened through a symlink lists a lease with the canonical workspace as Root and Target with its symlinks
+// resolved. A host renews and releases the lease by passing that Target back (Desktop's Editing panel releases
+// with {path: lease.target, holder}), so the lease API must accept it as inside the workspace, leave another
 // holder's lease alone, and still refuse a path that is really outside the workspace.
 func TestWriteLeaseByListedTargetThroughASymlinkedWorkspace(t *testing.T) {
 	base := t.TempDir()
@@ -49,8 +49,8 @@ func TestWriteLeaseByListedTargetThroughASymlinkedWorkspace(t *testing.T) {
 		t.Fatal(err)
 	}
 	listed := listedLease(t, e, "session-a", filepath.Join(realWorkspace, "a.txt"))
-	if listed.Root != alias {
-		t.Fatalf("listed lease root %q, want the workspace as spelled (%q)", listed.Root, alias)
+	if listed.Root != realWorkspace {
+		t.Fatalf("listed lease root %q, want the canonical workspace (%q)", listed.Root, realWorkspace)
 	}
 
 	// Renew by the listed Target, as a host holding the listed lease does.

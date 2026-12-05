@@ -1,0 +1,162 @@
+{
+  "requirement": "DT04-CR-19",
+  "status": "DT04_CR19_CORE_READY_FOR_INDEPENDENT_REVIEW",
+  "implementer": "Gemini 4 Neon High (final contract closure on top of Opus 5.5 first pass 3a31c69f/12917fc2)",
+  "independentPass": "NOT_CLAIMED",
+  "baseline": {
+    "commit": "9ccc20075de0f07d472e2d250348a4cb66df616c",
+    "tree": "e593758203bd14fa50c567178dd4fd956f8f8f9b"
+  },
+  "priorFirstPass": {
+    "implementer": "Claude Opus 5.5",
+    "codeCommit": "3a31c69fa9abf394793a34aff9ad53cad9dac6d8",
+    "codeTree": "10326f103cd786bde27515763d7e3431409df045",
+    "evidenceCommit": "12917fc285bd1b580972c82ce777cb6db1f26610"
+  },
+  "candidate": {
+    "branch": "fix/core-dt04-cr19-worktree-cleanup-safety-20261203",
+    "codeCommit": "4ea710e1f3e3357f9a058ad5b74ffdd02bbd8819",
+    "codeTree": "e54b578d40662bef20dee6157a9737b8c32dcd46"
+  },
+  "host": {
+    "os": "darwin/arm64",
+    "go": "go version go1.26.5 darwin/arm64",
+    "git": "git version 2.54.0 (Apple Git-157)"
+  },
+  "frozenContractVerification": {
+    "hostApiV10ToV12DiffEmpty": true,
+    "hostApiV13Added": [
+      "hostapi/schema/host-api-v1.3.json",
+      "hostapi/testdata/v1.3/WorktreeExpectation.json",
+      "hostapi/testdata/v1.3/WorktreeRefusalDetails.json"
+    ]
+  },
+  "redBaseline": {
+    "log": "logs/01-red-base-9ccc2007.log",
+    "base": "9ccc20075de0f07d472e2d250348a4cb66df616c",
+    "failingTests": 5
+  },
+  "desktopConsumer": {
+    "desktopCommit": "5b6d7995c5831752c2a55bfd34fddecd71d4c311",
+    "command": "env -u GOFLAGS go test -v -count=1 -race ./internal/backend",
+    "exit": 0,
+    "durationSeconds": 139.39,
+    "log": "logs/desktop-5b6d7995-consumer-verify.log",
+    "includedProbes": [
+      "TestOpusTCResidualWindowAfterRereadIsCoreCR19 (unmodified)",
+      "TestCR19DesktopV13ConsumerContractVerification (isolated test-only)"
+    ],
+    "priorOpusDesktopCheck": {
+      "desktopCommit": "3170af81d405e6759393d28a1433185f511e779c",
+      "logs": [
+        "logs/03-desktop-residual-window-probe-final.log",
+        "logs/04-desktop-backend-delete-worktree-final.log"
+      ]
+    },
+    "note": "isolated git-archive copy with go.mod replace to candidate; Desktop repo untouched; not Desktop Gate A sign-off"
+  },
+  "mutation": {
+    "script": "probes/mutants_v2.py",
+    "logs": [
+      "logs/mutants-v2.log",
+      "logs/mutants-v2-rerun3.log"
+    ],
+    "totalMutants": 20,
+    "killed": 20,
+    "verdicts": {
+      "m0-unmutated-baseline": "SURVIVED",
+      "m1-bare-keepbranch-deletes-ignored": "KILLED",
+      "m2-no-tree-witness": "KILLED",
+      "m3-quarantine-not-verified": "KILLED",
+      "m4-move-over-existing-destination": "KILLED",
+      "m5-no-quarantine-recovery": "KILLED",
+      "m6-branch-deleted-under-another-checkout": "KILLED",
+      "m7-branch-delete-without-cas": "KILLED",
+      "m8-unbindable-inspection-honoured": "KILLED",
+      "m9-expect-mismatch-ignored": "KILLED",
+      "m10-witness-limit-ignored": "KILLED",
+      "m11-host-mapping-dropped": "KILLED",
+      "m12-confirmation-applied-to-uncertain-binding": "KILLED",
+      "m13-confirmation-applied-without-a-worktree": "KILLED",
+      "m14-default-expect-widens-to-delete-ignored": "KILLED",
+      "m15-host-v12-leaks-v13-delete-confirm-cap": "KILLED",
+      "m16-host-v13-client-drops-delete-confirm-guard": "KILLED",
+      "m17-post-move-vault-witness-check-disabled": "KILLED",
+      "m18-vault-safe-gc-deletes-drifted-entry": "KILLED",
+      "m19-vault-quota-check-disabled": "KILLED",
+      "m20-receipt-stage-ignores-side-effect-flag": "KILLED"
+    },
+    "priorOpusMutationLog": "logs/06-mutants-final.log (13/13 killed on 3a31c69f)"
+  },
+  "gates": {
+    "gofmt": {
+      "exit": 0,
+      "log": "logs/gates-4ea710e1.log"
+    },
+    "modVerify": {
+      "exit": 0,
+      "log": "logs/gates-4ea710e1.log"
+    },
+    "buildDarwin": {
+      "exit": 0,
+      "log": "logs/gates-4ea710e1.log"
+    },
+    "vetDarwin": {
+      "exit": 0,
+      "log": "logs/gates-4ea710e1.log"
+    },
+    "buildLinuxAmd64Cgo0": {
+      "exit": 0,
+      "log": "logs/gates-4ea710e1.log"
+    },
+    "buildWindowsAmd64Cgo0": {
+      "exit": 0,
+      "log": "logs/gates-4ea710e1.log"
+    },
+    "vetLinuxCr19PackagesCgo0": {
+      "exit": 0,
+      "log": "logs/gates-4ea710e1.log"
+    },
+    "vetWindowsCr19PackagesCgo0": {
+      "exit": 0,
+      "log": "logs/gates-4ea710e1.log"
+    },
+    "vetLinuxFullCgo0": {
+      "exit": 1,
+      "log": "logs/gates-4ea710e1.log",
+      "note": "pre-existing cgo-only sqlite3 test limitation in internal/migrate and internal/session; identical on 9ccc2007; zero issues in any CR-19 package"
+    },
+    "testFullNormal": {
+      "exit": 0,
+      "command": "env -u GOFLAGS go test -count=1 -timeout 45m ./...",
+      "runtimeDurationSeconds": 887.531,
+      "log": "logs/go-test-normal-final.log"
+    },
+    "testFullRace": {
+      "exit": 0,
+      "command": "env -u GOFLAGS go test -race -count=1 -timeout 60m ./...",
+      "runtimeDurationSeconds": 1194.665,
+      "log": "logs/go-test-race-final.log"
+    },
+    "releaseCheckLocal": {
+      "exit": 0,
+      "command": "env -u GOFLAGS ./scripts/release-check.sh --mode local --allow-dirty --skip-tests",
+      "log": "logs/release-check-final.log"
+    }
+  },
+  "testChanges": [
+    {
+      "file": "runtime/dt04_cr19_worktree_cleanup_test.go",
+      "line": 364,
+      "test": "TestCR19IncompleteInspectionRefusesConfirmations",
+      "reason": "Planner Ruling #4 unified WorktreeExpectation across Default, KeepBranch, and Discard; Default+Expect is now valid and fails closed with ErrWorktreeIgnored without widening Default, while empty Expect and conflicting Discard+Expect fail with ErrInvalidCleanupOptions."
+    }
+  ],
+  "notRun": [
+    "native linux test execution (cross-built and CR-19 packages cross-vetted only)",
+    "native windows test execution (cross-built and CR-19 packages cross-vetted only)",
+    "hosted CI",
+    "scripts/release-check.sh --mode release (no release tag authorized)",
+    "combined CR-19 + HP-P2 3f1d3adf integrated build (frozen HP-P2 worktree intentionally untouched)"
+  ]
+}

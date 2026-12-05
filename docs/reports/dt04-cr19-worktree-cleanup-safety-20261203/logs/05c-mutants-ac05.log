@@ -1,0 +1,31 @@
+m12-confirmation-applied-to-uncertain-binding KILLED ['--- FAIL: TestCR19OwnerConfirmationIsRefusedAfterTheRoleChanges (3.62s)', '--- FAIL: TestCR19ConfirmationNeedsTheOwnerBinding (0.00s)']
+m13-confirmation-applied-without-a-worktree KILLED ['--- FAIL: TestCR19ConfirmationNeedsTheOwnerBinding (0.00s)', 'FAIL']
+[
+  {
+    "mutant": "m12-confirmation-applied-to-uncertain-binding",
+    "file": "runtime/worktree_safety.go",
+    "tests": "TestCR19OwnerConfirmation|TestCR19ConfirmationNeedsTheOwner",
+    "exit": 1,
+    "verdict": "KILLED",
+    "evidence": [
+      "--- FAIL: TestCR19OwnerConfirmationIsRefusedAfterTheRoleChanges (3.62s)",
+      "--- FAIL: TestCR19ConfirmationNeedsTheOwnerBinding (0.00s)",
+      "FAIL",
+      "FAIL\tgithub.com/edynasty/LumenCortex/runtime\t4.198s",
+      "FAIL"
+    ]
+  },
+  {
+    "mutant": "m13-confirmation-applied-without-a-worktree",
+    "file": "runtime/worktree_safety.go",
+    "tests": "TestCR19ConfirmationNeedsTheOwner",
+    "exit": 1,
+    "verdict": "KILLED",
+    "evidence": [
+      "--- FAIL: TestCR19ConfirmationNeedsTheOwnerBinding (0.00s)",
+      "FAIL",
+      "FAIL\tgithub.com/edynasty/LumenCortex/runtime\t0.635s",
+      "FAIL"
+    ]
+  }
+]

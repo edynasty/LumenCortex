@@ -11,3 +11,9 @@ func rootIdentity(string) (uint64, uint64, error) {
 func readObservedFile(string, witnessRoot, string, *int64) (observedFile, error) {
 	return observedFile{}, refuse("platform_unsupported")
 }
+
+// entryIdentity has no portable device, inode or ctime here; the witness keeps path, mode, size and mtime.
+func entryIdentity(string) string { return "" }
+
+// rootEntryIdentity has no portable directory identity here.
+func rootEntryIdentity(string) string { return "" }

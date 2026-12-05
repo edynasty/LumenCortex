@@ -1,0 +1,13 @@
+{
+  "sessionId": "string-1",
+  "checkId": "string-1",
+  "seq": 2,
+  "status": "string-1",
+  "provenance": "string-1",
+  "fingerprint": "string-1",
+  "specDigest": "string-1",
+  "approvalEpoch": 2,
+  "episodeId": "string-1",
+  "episodeStatus": "string-1",
+  "at": "2026-12-01T00:00:00Z"
+}

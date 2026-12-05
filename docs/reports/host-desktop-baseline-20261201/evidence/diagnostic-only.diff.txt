@@ -1,0 +1,22 @@
+--- internal/backend/lifecycle_test.go
++++ internal/backend/lifecycle_test.go
+@@ -116,6 +116,7 @@
+ 	roles := make([]string, len(got))
+ 	for i, m := range got {
+ 		roles[i] = m.Role
++		t.Logf("HB03 row=%d role=%s origin=%s tool_call_id=%s content=%s", i, m.Role, m.Origin, m.ToolCallID, m.Content)
+ 	}
+ 	if want := "user,assistant,tool,user,assistant"; strings.Join(roles, ",") != want {
+ 		t.Fatalf("roles = %v, want %s", roles, want)
+--- internal/backend/tasks_test.go
++++ internal/backend/tasks_test.go
+@@ -204,6 +204,9 @@
+ 		if err := json.Unmarshal(m.JSON, &row); err != nil {
+ 			t.Fatal(err)
+ 		}
++		if row.Origin == protocol.OriginRuntimeNotice || row.Origin == protocol.OriginTaskResult {
++			t.Logf("HB04 origin=%s content=%s", row.Origin, row.Content)
++		}
+ 		if row.Origin != protocol.OriginTaskResult {
+ 			continue
+ 		}

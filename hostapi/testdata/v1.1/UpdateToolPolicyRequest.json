@@ -1,0 +1,10 @@
+{
+  "scope": {
+    "workspaceId": "string-2",
+    "sessionId": "string-2"
+  },
+  "expectedRevision": 2,
+  "disabledToolIds": [
+    "string-2"
+  ]
+}

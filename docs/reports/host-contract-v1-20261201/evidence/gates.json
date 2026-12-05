@@ -1,0 +1,49 @@
+{
+  "commit": "6a826de1c11eda2f292ee59e2ae3a47f0b4358c5",
+  "tree": "cdfd4574615f8a5f3e4e0475b56960bd5e1b6a03",
+  "go": "go version go1.26.5 darwin/arm64",
+  "platform": "Darwin arm64",
+  "finished": "2026-12-01T06:50:04Z",
+  "gates": [
+    {
+      "name": "gofmt",
+      "exit": 0,
+      "seconds": "0s"
+    },
+    {
+      "name": "build",
+      "exit": 0,
+      "seconds": "3s"
+    },
+    {
+      "name": "vet",
+      "exit": 0,
+      "seconds": "2s"
+    },
+    {
+      "name": "contract",
+      "exit": 0,
+      "seconds": "1s"
+    },
+    {
+      "name": "embedded",
+      "exit": 0,
+      "seconds": "5s"
+    },
+    {
+      "name": "race",
+      "exit": 0,
+      "seconds": "11s"
+    },
+    {
+      "name": "lifecycle",
+      "exit": 0,
+      "seconds": "93s"
+    },
+    {
+      "name": "toolset",
+      "exit": 0,
+      "seconds": "45s"
+    }
+  ]
+}

@@ -83,6 +83,9 @@ func recoveryChain(ctx context.Context, q rowQuerier, c ChildRecoveryCommand) (*
 		} else if fenced {
 			return nil, false, ErrFenced
 		}
+		if err := checkChildLaunch(ctx, q, id, nil); err != nil {
+			return nil, false, err
+		}
 		if depth > 0 {
 			if status == "closed" {
 				return nil, false, ErrRunAdmission
@@ -326,21 +329,10 @@ func commitChildAdmission(ctx context.Context, conn *sql.Conn, a RunAdmission, s
 		if a.RecoveryCommand != "" {
 			return ErrRunAdmission
 		}
-		if a.ParentID != "" {
-			// The reserved successor is not a normal first Start: only its
-			// reserving Host command may commit the first Run.
-			var pending bool
-			if err := conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM child_recovery_commands WHERE result_session=? AND action IN ('restart','re-explore') AND result_run='')`, a.SessionID).Scan(&pending); err != nil {
-				return err
-			}
-			if pending {
-				return ErrRunAdmission
-			}
-		}
 		return nil
 	}
 	if c.Action == ChildRestart || c.Action == ChildReexplore {
-		if c.ParentID != a.ParentID || c.ChildID == a.SessionID || a.RecoveryCommand != "" {
+		if c.ParentID != a.ParentID || c.ChildID == a.SessionID || !a.FirstLaunch || a.RecoveryCommand != c.CommandID {
 			return ErrRunAdmission
 		}
 		_, on, _, err := checkRecovery(ctx, conn, *c)
@@ -397,13 +389,17 @@ func (s *Store) ChildCommandResult(ctx context.Context, c ChildRecoveryCommand) 
 		return ChildRecoveryResult{}, false, err
 	}
 	defer tx.Rollback()
-	if _, _, err := recoveryChain(ctx, tx, c); err != nil {
+	return childCommandResult(ctx, tx, c)
+}
+
+func childCommandResult(ctx context.Context, q rowQuerier, c ChildRecoveryCommand) (ChildRecoveryResult, bool, error) {
+	if _, _, err := recoveryChain(ctx, q, c); err != nil {
 		return ChildRecoveryResult{}, false, err
 	}
 	var stored ChildRecoveryCommand
 	stored.CommandID = c.CommandID
 	var r ChildRecoveryResult
-	err = tx.QueryRowContext(ctx, `SELECT child_id,parent_id,previous_run,previous_epoch,action,result_session,result_run,fault_debit,COALESCE(confirm_worktree_digest,'') FROM child_recovery_commands WHERE command_id=?`, c.CommandID).Scan(&stored.ChildID, &stored.ParentID, &stored.RunID, &stored.Epoch, &stored.Action, &r.SessionID, &r.RunID, &r.FaultDebit, &stored.ConfirmWorktreeDigest)
+	err := q.QueryRowContext(ctx, `SELECT child_id,parent_id,previous_run,previous_epoch,action,result_session,result_run,fault_debit,COALESCE(confirm_worktree_digest,'') FROM child_recovery_commands WHERE command_id=?`, c.CommandID).Scan(&stored.ChildID, &stored.ParentID, &stored.RunID, &stored.Epoch, &stored.Action, &r.SessionID, &r.RunID, &r.FaultDebit, &stored.ConfirmWorktreeDigest)
 	if errors.Is(err, sql.ErrNoRows) {
 		return r, false, nil
 	}

@@ -1,0 +1,72 @@
+{
+  "schema": "lc.host-platform.baseline-and-scope.v1",
+  "date": "2026-12-01",
+  "timezone": "Asia/Shanghai",
+  "core_baseline": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+  "core_tree": "4d54c1941362fa81f0e6c0064db493ea86a09451",
+  "documentation_worktree": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-host-platform-design",
+  "documentation_branch": "docs/core-host-platform-20261201",
+  "authorized": [
+    "research",
+    "read-only source audit",
+    "architecture design",
+    "uncommitted documents",
+    "non-intrusive feasibility"
+  ],
+  "not_authorized": [
+    "production code changes",
+    "new production dependencies",
+    "daemon implementation",
+    "commit",
+    "push",
+    "merge",
+    "tag",
+    "release"
+  ],
+  "observed_repositories": {
+    "core": {
+      "path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "expected_head": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+      "head": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+      "tree": "4d54c1941362fa81f0e6c0064db493ea86a09451",
+      "status": "M AGENTS.md",
+      "branch": "main",
+      "agents_sha256": "84bb06cd73eb37997966e2d2e3cb8e8b181b27f97ff367d209f327bee818d1a0"
+    },
+    "desktop_main": {
+      "path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Desktop",
+      "expected_head": "4a6c2f3ebae95f7832f32f2bcac3471047fae508",
+      "head": "4a6c2f3ebae95f7832f32f2bcac3471047fae508",
+      "tree": "a9875277e6ac3772597b171d52e96921abe6cec3",
+      "status": "M AGENTS.md\n M README.md\n M docs/architecture.md\n D frontend/dist/.keep\n?? .omp/\n?? LumenCortex-Desktop\n?? build/darwin/Info.dev.plist\n?? build/darwin/Info.plist\n?? frontend/package.json.md5\n?? frontend/wailsjs/",
+      "branch": "main",
+      "agents_sha256": "bc4a80714c2230269d55b885a4ff1a7db33f5492e52353cedd303f8d0ae4628b"
+    },
+    "desktop_workbench": {
+      "path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-workbench",
+      "expected_head": "06e59fc782382ce404f5ba75c6cb0bf550d44427",
+      "head": "06e59fc782382ce404f5ba75c6cb0bf550d44427",
+      "tree": "0a30d7f469e0bf2ee00c5c168e7172f404d4df69",
+      "status": "",
+      "branch": "feat/desktop-2.0-workbench",
+      "agents_sha256": "18c0db09001114e5b81f171c38c95404c7cfd826fcb9747aa0cd5ac6dfa8c11a"
+    },
+    "desktop_harness": {
+      "path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-harness",
+      "expected_head": "86ef5c3380f6dec75a421aacb139b52fe89b4013",
+      "head": "86ef5c3380f6dec75a421aacb139b52fe89b4013",
+      "tree": "b876d070081c2eeb55b6bbe5238831328a0f75f9",
+      "status": "",
+      "branch": "feat/desktop-2.0-harness",
+      "agents_sha256": "18c0db09001114e5b81f171c38c95404c7cfd826fcb9747aa0cd5ac6dfa8c11a"
+    },
+    "acceptance_dirs": [
+      "bench/evidence/core-post-a4-20261129/final-remediation/rc3-final-l4",
+      "bench/evidence/core-post-a4-20261129/final-remediation/sol-final-closeout",
+      "bench/evidence/core-post-a4-20261129/final-remediation/rc3-final-delta-review",
+      "bench/evidence/core-post-a4-20261129/final-remediation/main-publication"
+    ]
+  },
+  "observed_baseline_status": "unchanged from initial inspection",
+  "note": "git status is trimmed for transport, so the first leading space is absent. Hashes are native-file hashes; no credential contents or databases were read."
+}

@@ -431,6 +431,17 @@ func (m *Manager) Output(ctx context.Context, id string, maxBytes int) (Output, 
 // Cancel ends a job. A queued job becomes cancelled at once; a running job's process group is killed
 // and the job ends cancelled; a terminal job is returned unchanged.
 func (m *Manager) Cancel(ctx context.Context, id string) (Job, error) {
+	return m.CancelGuarded(ctx, id, nil)
+}
+
+// CancelGuarded runs the queued CAS or running stop request under the admission guard.
+func (m *Manager) CancelGuarded(ctx context.Context, id string, guard func(context.Context, func() error) error) (Job, error) {
+	commit := func(effect func() error) error {
+		if guard != nil {
+			return guard(ctx, effect)
+		}
+		return effect()
+	}
 	job, err := m.store.GetJob(ctx, id)
 	if err != nil {
 		return Job{}, err
@@ -441,8 +452,11 @@ func (m *Manager) Cancel(ctx context.Context, id string) (Job, error) {
 	if job.State == session.JobQueued {
 		now := m.now()
 		reason := "cancelled"
-		moved, err := m.store.UpdateJob(ctx, id, session.JobQueued, session.JobChange{
-			State: session.JobCancelled, Error: &reason, FinishedAt: &now,
+		var moved bool
+		err := commit(func() error {
+			var err error
+			moved, err = m.store.UpdateJob(ctx, id, session.JobQueued, session.JobChange{State: session.JobCancelled, Error: &reason, FinishedAt: &now})
+			return err
 		})
 		if err != nil {
 			return Job{}, err
@@ -461,8 +475,10 @@ func (m *Manager) Cancel(ctx context.Context, id string) (Job, error) {
 			return job, m.waitLocalCleanup(ctx, job, time.Now().Add(10*time.Second))
 		}
 	}
-	_, err = m.cancelRunning(ctx, job, stopReason{kind: stopCancel, message: "cancelled"})
-	if err != nil {
+	if err := commit(func() error {
+		_, err := m.cancelRunning(ctx, job, stopReason{kind: stopCancel, message: "cancelled"})
+		return err
+	}); err != nil {
 		return Job{}, err
 	}
 	// The worker that owns a running job records its final state; wait for it to land. A job whose owner

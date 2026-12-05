@@ -1,0 +1,44 @@
+{
+  "messages": [
+    {
+      "seq": 4,
+      "kind": "string-3",
+      "origin": "string-3",
+      "contentState": "string-3",
+      "contentType": "string-3",
+      "text": "string-3",
+      "textBytes": 4,
+      "rowBytes": 4,
+      "toolCalls": [
+        {
+          "id": "string-5",
+          "name": "string-5",
+          "argsBytes": 6
+        }
+      ],
+      "toolCallId": "string-3",
+      "toolName": "string-3",
+      "toolOutputBytes": 4,
+      "notice": {
+        "notificationId": "string-5",
+        "source": "string-5",
+        "sourceId": "string-5",
+        "status": "string-5",
+        "generation": 6,
+        "pull": "string-5"
+      },
+      "taskResult": {
+        "taskId": "string-5",
+        "sessionId": "string-5",
+        "status": "string-5",
+        "withdrawn": true,
+        "errorKind": "string-5",
+        "notificationId": "string-5"
+      },
+      "omitted": "string-3"
+    }
+  ],
+  "hasMore": true,
+  "nextBefore": 2,
+  "contentState": "string-1"
+}

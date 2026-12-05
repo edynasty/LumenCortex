@@ -1,0 +1,473 @@
+package hostapi_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"flag"
+	"go/build"
+	"os"
+	"reflect"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/edynasty/LumenCortex/hostapi"
+)
+
+// updateSchema regenerates only the current additive schema; 1.0, 1.1 and 1.2 are frozen.
+var updateSchema = flag.Bool("update-schema", false, "regenerate the Host API 1.3 schema only")
+
+const schemaPath = "schema/host-api-v1.json"
+const schemaV11Path = "schema/host-api-v1.1.json"
+const schemaV12Path = "schema/host-api-v1.2.json"
+const schemaV13Path = "schema/host-api-v1.3.json"
+
+// dtos are the named types of the contract, by the names the catalog uses. Every type the catalog
+// names must be here, and every type reachable from them must belong to this package or be one of the
+// standard encodings allowed below.
+var dtos = map[string]reflect.Type{}
+
+func register(vs ...any) {
+	for _, v := range vs {
+		t := reflect.TypeOf(v)
+		dtos[t.Name()] = t
+	}
+}
+
+var v11DTOs = map[string]bool{}
+
+var v12DTOs = map[string]bool{}
+
+var v13DTOs = map[string]bool{}
+
+func registerV13(vs ...any) {
+	register(vs...)
+	for _, v := range vs {
+		v13DTOs[reflect.TypeOf(v).Name()] = true
+	}
+}
+
+func registerV12(vs ...any) {
+	register(vs...)
+	for _, v := range vs {
+		v12DTOs[reflect.TypeOf(v).Name()] = true
+	}
+}
+
+func registerV11(vs ...any) {
+	register(vs...)
+	for _, v := range vs {
+		v11DTOs[reflect.TypeOf(v).Name()] = true
+	}
+}
+
+func init() {
+	register(
+		hostapi.HandshakeRequest{}, hostapi.HandshakeResponse{}, hostapi.DescribeWorkspaceRequest{}, hostapi.WorkspaceView{},
+		hostapi.CreateSessionRequest{}, hostapi.SessionView{}, hostapi.ListSessionsRequest{}, hostapi.SessionPage{},
+		hostapi.GetSessionRequest{}, hostapi.MessagesRequest{}, hostapi.MessagePage{}, hostapi.UpdateSessionUIRequest{},
+		hostapi.DeleteSessionRequest{}, hostapi.DeleteSessionResult{}, hostapi.StartExecutionRequest{}, hostapi.CommandReceipt{},
+		hostapi.CancelExecutionRequest{}, hostapi.CancelExecutionResult{}, hostapi.GetExecutionRequest{}, hostapi.RunView{},
+		hostapi.ReceiptRequest{}, hostapi.ListJobsRequest{}, hostapi.JobPage{}, hostapi.JobRequest{}, hostapi.JobView{},
+		hostapi.JobOutputView{}, hostapi.TaskStateRequest{}, hostapi.TaskStateView{}, hostapi.QueryEventsRequest{},
+		hostapi.EventPage{}, hostapi.SubscribeEventsRequest{}, hostapi.StreamItem{}, hostapi.ToolCapabilitiesRequest{},
+		hostapi.ToolCapabilityList{}, hostapi.ReadFileRequest{}, hostapi.FileView{}, hostapi.CheckApprovalRequest{},
+		hostapi.CheckApprovalView{}, hostapi.ApproveChecksRequest{}, hostapi.PluginsRequest{}, hostapi.PluginCatalogView{},
+		hostapi.SubagentTreeRequest{}, hostapi.SubagentTree{},
+		// Shapes that are not a method's top-level type.
+		hostapi.Error{}, hostapi.CursorExpiredDetails{}, hostapi.EventEnvelope{},
+	)
+	registerV11(
+		hostapi.StopRunRequest{}, hostapi.PreviewStopSubtreeRequest{}, hostapi.StopSubtreeRequest{}, hostapi.StopSubtreeResult{},
+		hostapi.StartIntentRequest{}, hostapi.ActiveRunsRequest{}, hostapi.ActiveRunsView{},
+		hostapi.EventsHistoryRequest{}, hostapi.EventsHistoryPage{}, hostapi.SubscribeEventsScopedRequest{}, hostapi.ScopedStreamItem{},
+		hostapi.ScopedStreamOpen{}, hostapi.EventDetailRequest{}, hostapi.EventDetailView{}, hostapi.CursorResetDetails{},
+		hostapi.ApproveCurrentChecksRequest{}, hostapi.SessionChecksRequest{}, hostapi.SessionChecksView{},
+		hostapi.AcceptCheckResultRequest{}, hostapi.CheckAcceptanceView{}, hostapi.WorkflowSummaryRequest{}, hostapi.WorkflowView{}, hostapi.ApproveWorkflowGateRequest{},
+		hostapi.MessageViewsRequest{}, hostapi.MessageViewsPage{}, hostapi.TaskViewRequest{}, hostapi.TaskView{}, hostapi.TaskResultRequest{}, hostapi.TaskResultView{},
+		hostapi.ToolPolicyRequest{}, hostapi.ToolPolicyView{}, hostapi.UpdateToolPolicyRequest{},
+	)
+	registerV12(hostapi.SessionRow{}, hostapi.SessionRowPage{}, hostapi.SessionPresentationPatched{}, hostapi.StartRefusalDetails{})
+	registerV13(hostapi.WorktreeExpectation{}, hostapi.WorktreeRefusalDetails{},
+		hostapi.QuarantineListRequest{}, hostapi.QuarantineItemRequest{}, hostapi.QuarantineItemView{},
+		hostapi.QuarantineUsageView{}, hostapi.QuarantineVaultView{}, hostapi.QuarantineRestoreResult{})
+	codes := hostapi.Codes()
+	names := make([]string, len(codes))
+	for i, c := range codes {
+		names[i] = string(c)
+	}
+	openEnums[reflect.TypeOf(hostapi.Code(""))] = names
+}
+
+// openEnums are the string enums of v1 with their defined values. They are open: a client must accept
+// a value it does not know and treat it conservatively (unknown status is not terminal, unknown job
+// state may be active, unknown code follows its retry class or INTERNAL's).
+var openEnums = map[reflect.Type][]string{
+	reflect.TypeOf(hostapi.SessionStatus("")): {"created", "running", "waiting_gate", "interrupted", "failed", "completed"},
+	reflect.TypeOf(hostapi.JobState("")):      {"queued", "running", "completed", "failed", "timed_out", "cancelled", "outcome_unknown"},
+	reflect.TypeOf(hostapi.ReceiptPhase("")):  {"rejected", "admitted", "settled"},
+	reflect.TypeOf(hostapi.Outcome("")):       {"succeeded", "failed", "cancelled", "outcome_unknown"},
+	reflect.TypeOf(hostapi.Policy("")):        {"read-only", "workspace", "full"},
+	reflect.TypeOf(hostapi.Retry("")):         {"never", "same_command", "after_refresh", "after_reconcile"},
+	reflect.TypeOf(hostapi.StartRefusalReason("")): {
+		string(hostapi.StartUnknownModel), string(hostapi.StartModelWithoutTools), string(hostapi.StartUnknownAgent),
+		string(hostapi.StartAgentIneligible), string(hostapi.StartInvalidEffort), string(hostapi.StartIntentUnsupported),
+		string(hostapi.StartPolicyChanged), string(hostapi.StartInvalidConfig), string(hostapi.StartCredentialMissing), string(hostapi.StartRetiredConfig),
+	},
+	reflect.TypeOf(hostapi.WorktreeRefusalReason("")): {
+		string(hostapi.WorktreeRefusalDirty), string(hostapi.WorktreeRefusalUnapplied), string(hostapi.WorktreeRefusalIgnored),
+		string(hostapi.WorktreeRefusalOwnership), string(hostapi.WorktreeRefusalBorrowed), string(hostapi.WorktreeRefusalChanged),
+		string(hostapi.WorktreeRefusalDiscardStale), string(hostapi.WorktreeRefusalUnbindable), string(hostapi.WorktreeRefusalDependents),
+		string(hostapi.WorktreeRefusalVaultFull), string(hostapi.WorktreeRefusalVaultUnaccountable), string(hostapi.WorktreeRefusalAutoMoveUnsupported),
+		string(hostapi.WorktreeRefusalRegistrationPending),
+	},
+	reflect.TypeOf(hostapi.Code("")): nil, // filled from Codes()
+}
+
+var (
+	timeType = reflect.TypeOf(time.Time{})
+	rawType  = reflect.TypeOf(json.RawMessage{})
+)
+
+// HP-G01: the contract never exposes a Core type. Every reachable field type is this package's own, a
+// basic kind, time.Time or json.RawMessage; no pointer to an Engine, store, database, provider or an
+// internal state structure can be named by a client.
+func TestDTOsExposeNoCoreTypes(t *testing.T) {
+	seen := map[reflect.Type]bool{}
+	var walk func(path string, typ reflect.Type)
+	walk = func(path string, typ reflect.Type) {
+		switch typ.Kind() {
+		case reflect.Pointer, reflect.Slice, reflect.Array:
+			if typ == rawType {
+				return
+			}
+			walk(path, typ.Elem())
+			return
+		case reflect.Map:
+			walk(path+"[key]", typ.Key())
+			walk(path+"[]", typ.Elem())
+			return
+		case reflect.Interface, reflect.Func, reflect.Chan, reflect.UnsafePointer, reflect.Uintptr, reflect.Complex64, reflect.Complex128:
+			t.Fatalf("%s: kind %s cannot be part of a wire contract", path, typ.Kind())
+		}
+		if typ == timeType {
+			return
+		}
+		if pkg := typ.PkgPath(); pkg != "" && pkg != "github.com/edynasty/LumenCortex/hostapi" {
+			t.Fatalf("%s: type %s comes from %s", path, typ, pkg)
+		}
+		if typ.Kind() != reflect.Struct || seen[typ] {
+			return
+		}
+		seen[typ] = true
+		for i := 0; i < typ.NumField(); i++ {
+			f := typ.Field(i)
+			if !f.IsExported() {
+				t.Fatalf("%s.%s: unexported field in a DTO", path, f.Name)
+			}
+			if f.Tag.Get("json") == "" || f.Tag.Get("json") == "-" {
+				t.Fatalf("%s.%s: DTO field without a JSON name", path, f.Name)
+			}
+			walk(path+"."+f.Name, f.Type)
+		}
+	}
+	for _, m := range hostapi.Catalog() {
+		for _, name := range []string{m.Request, m.Response} {
+			typ, ok := dtos[name]
+			if !ok {
+				t.Fatalf("catalog method %s names unregistered type %s", m.Name, name)
+			}
+			walk(name, typ)
+		}
+	}
+	for name, typ := range dtos {
+		walk(name, typ)
+	}
+}
+
+// hostapi and hostclient compile against the standard library and hostapi only, so a host built on
+// them cannot reach Core internals and keeps compiling when Core moves behind a daemon.
+func TestContractPackagesImportOnlyTheStandardLibrary(t *testing.T) {
+	for dir, allowed := range map[string][]string{".": nil, "../hostclient": {"github.com/edynasty/LumenCortex/hostapi"}} {
+		pkg, err := build.ImportDir(dir, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, imp := range pkg.Imports {
+			first, _, _ := strings.Cut(imp, "/")
+			if !strings.Contains(first, ".") {
+				continue // standard library
+			}
+			ok := false
+			for _, a := range allowed {
+				ok = ok || imp == a
+			}
+			if !ok {
+				t.Fatalf("%s imports %s", pkg.ImportPath, imp)
+			}
+		}
+	}
+}
+
+// The catalog is closed and consistent: unique names, known kinds, every method's capability supported,
+// no capability both supported and unsupported, and every code with a fixed retry class and message.
+func TestCatalogIsConsistent(t *testing.T) {
+	names := map[string]bool{}
+	supported := map[string]bool{}
+	for _, c := range hostapi.SupportedCapabilities() {
+		supported[c] = true
+	}
+	for _, m := range hostapi.Catalog() {
+		if names[m.Name] {
+			t.Fatalf("duplicate method %s", m.Name)
+		}
+		names[m.Name] = true
+		if m.Kind != hostapi.KindQuery && m.Kind != hostapi.KindCommand && m.Kind != hostapi.KindStream {
+			t.Fatalf("%s: kind %q", m.Name, m.Kind)
+		}
+		if !supported[m.Capability] || (m.Since != "1.0" && m.Since != "1.1" && m.Since != "1.2" && m.Since != "1.3") {
+			t.Fatalf("%s: capability %s since %s", m.Name, m.Capability, m.Since)
+		}
+		if got, ok := hostapi.LookupMethod(m.Name); !ok || got != m {
+			t.Fatalf("lookup %s", m.Name)
+		}
+	}
+	for c, reason := range hostapi.UnsupportedCapabilities() {
+		if supported[c] || reason == "" {
+			t.Fatalf("capability %s is both supported and unsupported, or has no reason", c)
+		}
+	}
+	for _, c := range hostapi.Codes() {
+		e := hostapi.NewError(c, "")
+		if e.Message == "" || e.Retry != c.DefaultRetry() || e.Retry == "" {
+			t.Fatalf("code %s: %+v", c, e)
+		}
+	}
+	if hostapi.Code("FUTURE_CODE").Known() {
+		t.Fatal("an unknown code is known")
+	}
+	if c := hostapi.CodeOf(os.ErrNotExist); c != hostapi.CodeInternal {
+		t.Fatalf("a foreign error maps to %s", c)
+	}
+}
+
+// Unknown enum values are tolerated and handled conservatively.
+func TestUnknownEnumValuesAreConservative(t *testing.T) {
+	if s := hostapi.SessionStatus("paused"); s.Known() || s.Terminal() {
+		t.Fatal("an unknown session status is known or terminal")
+	}
+	if s := hostapi.JobState("suspended"); s.Known() || !s.Active() {
+		t.Fatal("an unknown job state is known or inactive")
+	}
+	var v hostapi.SessionView
+	if err := json.Unmarshal([]byte(`{"sessionId":"s","status":"paused","goal":"g","kind":"fork","futureField":{"x":1}}`), &v); err != nil {
+		t.Fatalf("a response with unknown fields and values does not decode: %v", err)
+	}
+	if v.Status != "paused" || v.Kind != "fork" {
+		t.Fatalf("decoded %+v", v)
+	}
+}
+
+// HP-G02/HP-G05: the machine-readable schema is generated from the Go DTOs and must equal the committed
+// file. A change to any DTO, enum, code, method or limit fails here until the schema is regenerated
+// with -update-schema and the diff reviewed.
+func TestSchemaMatchesTheDTOs(t *testing.T) {
+	for _, spec := range []struct {
+		path  string
+		minor int
+	}{{schemaPath, 0}, {schemaV11Path, 1}, {schemaV12Path, 2}, {schemaV13Path, 3}} {
+		t.Run(spec.path, func(t *testing.T) {
+			got, err := json.MarshalIndent(generateSchema(spec.minor), "", "  ")
+			if err != nil {
+				t.Fatal(err)
+			}
+			got = append(got, '\n')
+			if *updateSchema && spec.minor == hostapi.APIMinor {
+				if err := os.WriteFile(spec.path, got, 0o644); err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			want, err := os.ReadFile(spec.path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(got, want) {
+				t.Fatalf("%s is out of date with the DTOs", spec.path)
+			}
+		})
+	}
+}
+
+func generateSchema(minor int) map[string]any {
+	legacy := minor == 0
+	requests := map[string]bool{"Scope": true, "Preconditions": true, "WorktreeDiscard": true}
+	methods := make([]hostapi.Method, 0)
+	supported := map[string]bool{hostapi.CapReceiptsProcess: true}
+	if minor >= 2 {
+		supported[hostapi.CapStartRefusals] = true
+	}
+	if minor >= 3 {
+		supported[hostapi.CapSessionDeleteConfirm] = true
+		requests["WorktreeExpectation"] = true
+	}
+	for _, m := range hostapi.Catalog() {
+		_, since, _ := hostapi.ParseVersion(m.Since)
+		if since > minor {
+			continue
+		}
+		methods = append(methods, m)
+		requests[m.Request] = true
+		supported[m.Capability] = true
+	}
+	if !legacy {
+		requests["ExecutionLimits"], requests["StopTarget"] = true, true
+	}
+	supportedNames := make([]string, 0, len(supported))
+	for s := range supported {
+		supportedNames = append(supportedNames, s)
+	}
+	sort.Strings(supportedNames)
+	codes := hostapi.Codes()
+	codeSpecs := make([]map[string]string, 0, len(codes))
+	for _, c := range codes {
+		codeSpecs = append(codeSpecs, map[string]string{"code": string(c), "retry": string(c.DefaultRetry()), "message": hostapi.NewError(c, "").Message})
+	}
+	defs := map[string]any{}
+	var define func(typ reflect.Type) map[string]any
+	define = func(typ reflect.Type) map[string]any {
+		if typ == timeType {
+			return map[string]any{"type": "string", "format": "date-time"}
+		}
+		if typ == rawType {
+			return map[string]any{"description": "any JSON value"}
+		}
+		if values, ok := openEnums[typ]; ok {
+			return map[string]any{"type": "string", "x-open-enum": values}
+		}
+		switch typ.Kind() {
+		case reflect.Pointer:
+			return define(typ.Elem())
+		case reflect.Slice, reflect.Array:
+			return map[string]any{"type": "array", "items": define(typ.Elem())}
+		case reflect.Map:
+			return map[string]any{"type": "object", "additionalProperties": define(typ.Elem())}
+		case reflect.String:
+			return map[string]any{"type": "string"}
+		case reflect.Bool:
+			return map[string]any{"type": "boolean"}
+		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64, reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+			return map[string]any{"type": "integer"}
+		case reflect.Float32, reflect.Float64:
+			return map[string]any{"type": "number"}
+		case reflect.Struct:
+			name := typ.Name()
+			if _, ok := defs[name]; !ok {
+				defs[name] = nil // reserve against recursion
+				props := map[string]any{}
+				var required []string
+				for i := 0; i < typ.NumField(); i++ {
+					f := typ.Field(i)
+					jname, opts, _ := strings.Cut(f.Tag.Get("json"), ",")
+					if legacy && isV11Field(name, jname) {
+						continue
+					}
+					if minor < 3 && isV13Field(name, jname) {
+						continue
+					}
+					props[jname] = define(f.Type)
+					if !legacy && name == "ExecutionLimits" {
+						maximum := int64(hostapi.MaxIntentCount)
+						if jname == "tokenBudget" {
+							maximum = hostapi.MaxIntentTokenBudget
+						}
+						if jname == "costLimit" {
+							maximum = hostapi.MaxIntentCostMicrosUSD
+						}
+						props[jname] = map[string]any{"type": "integer", "minimum": 1, "maximum": maximum}
+					}
+					if !legacy && name == "StartIntentRequest" && jname == "mode" {
+						props[jname] = map[string]any{"type": "string", "enum": []string{hostapi.ModeInteractive, hostapi.ModeNonInteractive}}
+					}
+					if !strings.Contains(opts, "omitempty") {
+						required = append(required, jname)
+					}
+				}
+				sort.Strings(required)
+				d := map[string]any{"type": "object", "properties": props, "required": required}
+				if requests[name] {
+					// Requests are decoded strictly: an unknown field is INVALID_ARGUMENT.
+					d["additionalProperties"] = false
+				}
+				defs[name] = d
+			}
+			return map[string]any{"$ref": "#/$defs/" + name}
+		}
+		panic("unsupported kind " + typ.Kind().String())
+	}
+	names := make([]string, 0, len(dtos))
+	for name := range dtos {
+		if (legacy && v11DTOs[name]) || (minor < 2 && v12DTOs[name]) || (minor < 3 && v13DTOs[name]) {
+			continue
+		}
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		define(dtos[name])
+	}
+	unsupported := hostapi.UnsupportedCapabilities()
+	unsupportedNames := make([]string, 0, len(unsupported))
+	for name := range unsupported {
+		if minor < 3 && name == hostapi.CapQuarantineRestore {
+			continue
+		}
+		unsupportedNames = append(unsupportedNames, name)
+	}
+	sort.Strings(unsupportedNames)
+	unsupportedList := make([]map[string]string, 0, len(unsupported))
+	for _, name := range unsupportedNames {
+		unsupportedList = append(unsupportedList, map[string]string{"name": name, "reason": unsupported[name]})
+	}
+	id := [...]string{hostapi.SchemaID, hostapi.SchemaV11ID, hostapi.SchemaV12ID, hostapi.SchemaV13ID}[minor]
+	version := [...]string{"1.0", "1.1", "1.2", "1.3"}[minor]
+	return map[string]any{
+		"$schema":    "https://json-schema.org/draft/2020-12/schema",
+		"$id":        id,
+		"hostApi":    version,
+		"methods":    methods,
+		"errors":     codeSpecs,
+		"limits":     map[string]int{"maxRequestBytes": hostapi.MaxRequestBytes, "maxMessageContentBytes": hostapi.MaxMessageContentBytes, "maxPageBytes": hostapi.MaxPageBytes, "maxPageItems": hostapi.MaxPageItems, "maxEventDataBytes": hostapi.MaxEventDataBytes},
+		"events":     map[string]any{"supportedSchema": hostapi.SupportedEventSchema, "reliability": []string{hostapi.ReliabilityDurable, hostapi.ReliabilityLive}, "streamItemKinds": []string{hostapi.StreamEvent, hostapi.StreamGap}},
+		"transports": []string{hostapi.TransportEmbedded},
+		"capabilities": map[string]any{
+			"supported":   supportedNames,
+			"unsupported": unsupportedList,
+		},
+		"receiptDurability": []string{hostapi.ReceiptDurabilityProcess},
+		"$defs":             defs,
+	}
+}
+
+func isV11Field(dto, name string) bool {
+	switch dto {
+	case "CommandReceipt":
+		return name == "sessionEpoch" || name == "settlementKind" || name == "effectiveIntent"
+	case "CheckApprovalView":
+		return name == "approvalRevision"
+	case "TaskStateView":
+		return name == "notificationsTruncated"
+	}
+	return false
+}
+
+func isV13Field(dto, name string) bool {
+	switch dto {
+	case "DeleteSessionRequest":
+		return name == "expect" || name == "requiredCapabilities"
+	case "DeleteSessionResult":
+		return name == "ignoredFiles" || name == "quarantined" || name == "quarantineId"
+	}
+	return false
+}

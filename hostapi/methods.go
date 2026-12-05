@@ -1,0 +1,194 @@
+package hostapi
+
+import "sort"
+
+// Method names of the v1 catalog.
+const (
+	MethodHandshake         = "host.handshake"
+	MethodDescribeWorkspace = "workspace.describe"
+	MethodCreateSession     = "session.create"
+	MethodListSessions      = "session.list"
+	MethodGetSession        = "session.get"
+	MethodSessionMessages   = "session.messages"
+	MethodUpdateSessionUI   = "session.updateUi"
+	MethodDeleteSession     = "session.delete"
+	MethodStartExecution    = "execution.start"
+	MethodCancelExecution   = "execution.cancel"
+	MethodGetExecution      = "execution.get"
+	MethodCommandReceipt    = "execution.receipt"
+	MethodListJobs          = "jobs.list"
+	MethodGetJob            = "jobs.get"
+	MethodJobOutput         = "jobs.output"
+	MethodCancelJob         = "jobs.cancel"
+	MethodTaskState         = "task.state.get"
+	MethodQueryEvents       = "events.query"
+	MethodSubscribeEvents   = "events.subscribe"
+	MethodToolCapabilities  = "tools.capabilities"
+	MethodReadFile          = "files.read"
+	MethodCheckApproval     = "checks.get"
+	MethodApproveChecks     = "checks.approve"
+	MethodPlugins           = "plugins.list"
+	MethodSubagentTree      = "subagents.tree"
+)
+
+// Capability names. A capability groups methods for discovery and grants.
+const (
+	CapHandshake        = "host.handshake.v1"
+	CapWorkspace        = "workspace.describe.v1"
+	CapSessionsRead     = "sessions.read.v1"
+	CapSessionsWrite    = "sessions.write.v1"
+	CapSessionsDelete   = "sessions.delete.v1"
+	CapExecutionStart   = "execution.start.v1"
+	CapExecutionCancel  = "execution.cancel.v1"
+	CapExecutionRead    = "execution.read.v1"
+	CapReceiptsProcess  = "commands.receipts.process.v1"
+	CapJobsRead         = "jobs.read.v1"
+	CapJobsCancel       = "jobs.cancel.v1"
+	CapTaskStateRead    = "tasks.state.read.v1"
+	CapEventsQuery      = "events.session.query.v1"
+	CapEventsSubscribe  = "events.session.subscribe.v1"
+	CapToolCapabilities = "tools.capabilities.v1"
+	CapFilesRead        = "files.read.v1"
+	CapChecksRead       = "checks.approval.read.v1"
+	CapChecksApprove    = "checks.approval.write.v1"
+	CapPluginsCatalog   = "plugins.catalog.v1"
+	CapSubagentsRead    = "agents.subagents.read.v1"
+
+	// Defined names of capabilities v1 does not implement. They are reported with Supported=false and
+	// the phase that delivers them; a client requiring one gets NOT_SUPPORTED.
+	CapReceiptsDurable    = "commands.receipts.durable.v1"
+	CapDaemonDetach       = "daemon.detach.v1"
+	CapTaskStateEdit      = "tasks.state.edit.v1"
+	CapFilesWriteCAS      = "files.write.cas.v1"
+	CapRecoveryChild      = "recovery.native-child.v1"
+	CapTerminalAttach     = "terminal.attach.v1"
+	CapDebugDAP           = "debug.dap.v1"
+	CapLSP                = "lsp.v1"
+	CapPluginsManage      = "plugins.manage.v1"
+	CapPluginsDeclarative = "plugins.declarative.v1"
+	CapConfiguration      = "configuration.v1"
+	CapCognitive          = "cognitive.v1"
+)
+
+// MethodKind classifies a method.
+type MethodKind string
+
+const (
+	KindQuery   MethodKind = "query"
+	KindCommand MethodKind = "command"
+	KindStream  MethodKind = "stream"
+)
+
+// Method describes one catalog entry. Request and Response name the DTO types of this package.
+// Idempotent commands carry a CommandID; the others must not be resent automatically after an
+// unknown failure.
+type Method struct {
+	Name       string     `json:"name"`
+	Kind       MethodKind `json:"kind"`
+	Capability string     `json:"capability"`
+	Request    string     `json:"request"`
+	Response   string     `json:"response"`
+	Idempotent bool       `json:"idempotent"`
+	Since      string     `json:"since"`
+}
+
+var catalog = buildCatalog()
+
+func buildCatalog() []Method {
+	methods := []Method{
+		{MethodHandshake, KindQuery, CapHandshake, "HandshakeRequest", "HandshakeResponse", true, "1.0"},
+		{MethodDescribeWorkspace, KindQuery, CapWorkspace, "DescribeWorkspaceRequest", "WorkspaceView", true, "1.0"},
+		{MethodCreateSession, KindCommand, CapSessionsWrite, "CreateSessionRequest", "SessionView", false, "1.0"},
+		{MethodListSessions, KindQuery, CapSessionsRead, "ListSessionsRequest", "SessionPage", true, "1.0"},
+		{MethodGetSession, KindQuery, CapSessionsRead, "GetSessionRequest", "SessionView", true, "1.0"},
+		{MethodSessionMessages, KindQuery, CapSessionsRead, "MessagesRequest", "MessagePage", true, "1.0"},
+		{MethodUpdateSessionUI, KindCommand, CapSessionsWrite, "UpdateSessionUIRequest", "SessionView", true, "1.0"},
+		{MethodDeleteSession, KindCommand, CapSessionsDelete, "DeleteSessionRequest", "DeleteSessionResult", false, "1.0"},
+		{MethodStartExecution, KindCommand, CapExecutionStart, "StartExecutionRequest", "CommandReceipt", true, "1.0"},
+		{MethodCancelExecution, KindCommand, CapExecutionCancel, "CancelExecutionRequest", "CancelExecutionResult", true, "1.0"},
+		{MethodGetExecution, KindQuery, CapExecutionRead, "GetExecutionRequest", "RunView", true, "1.0"},
+		{MethodCommandReceipt, KindQuery, CapExecutionRead, "ReceiptRequest", "CommandReceipt", true, "1.0"},
+		{MethodListJobs, KindQuery, CapJobsRead, "ListJobsRequest", "JobPage", true, "1.0"},
+		{MethodGetJob, KindQuery, CapJobsRead, "JobRequest", "JobView", true, "1.0"},
+		{MethodJobOutput, KindQuery, CapJobsRead, "JobRequest", "JobOutputView", true, "1.0"},
+		{MethodCancelJob, KindCommand, CapJobsCancel, "JobRequest", "JobView", true, "1.0"},
+		{MethodTaskState, KindQuery, CapTaskStateRead, "TaskStateRequest", "TaskStateView", true, "1.0"},
+		{MethodQueryEvents, KindQuery, CapEventsQuery, "QueryEventsRequest", "EventPage", true, "1.0"},
+		{MethodSubscribeEvents, KindStream, CapEventsSubscribe, "SubscribeEventsRequest", "StreamItem", true, "1.0"},
+		{MethodToolCapabilities, KindQuery, CapToolCapabilities, "ToolCapabilitiesRequest", "ToolCapabilityList", true, "1.0"},
+		{MethodReadFile, KindQuery, CapFilesRead, "ReadFileRequest", "FileView", true, "1.0"},
+		{MethodCheckApproval, KindQuery, CapChecksRead, "CheckApprovalRequest", "CheckApprovalView", true, "1.0"},
+		{MethodApproveChecks, KindCommand, CapChecksApprove, "ApproveChecksRequest", "CheckApprovalView", false, "1.0"},
+		{MethodPlugins, KindQuery, CapPluginsCatalog, "PluginsRequest", "PluginCatalogView", true, "1.0"},
+		{MethodSubagentTree, KindQuery, CapSubagentsRead, "SubagentTreeRequest", "SubagentTree", true, "1.0"},
+		{MethodStopRun, KindCommand, CapStopRun, "StopRunRequest", "CancelExecutionResult", false, "1.1"},
+		{MethodPreviewStopSubtree, KindQuery, CapStopSubtree, "PreviewStopSubtreeRequest", "StopSubtreeResult", true, "1.1"},
+		{MethodStopSubtree, KindCommand, CapStopSubtree, "StopSubtreeRequest", "StopSubtreeResult", false, "1.1"},
+		{MethodStartIntent, KindCommand, CapExecutionIntent, "StartIntentRequest", "CommandReceipt", true, "1.1"},
+		{MethodActiveRuns, KindQuery, CapActiveRuns, "ActiveRunsRequest", "ActiveRunsView", true, "1.1"},
+	}
+	methods = append(methods, v11EventCatalog...)
+	methods = append(methods, V11ApprovalCatalog()...)
+	methods = append(methods, V11ProjectionCatalog()...)
+	methods = append(methods, V11ToolPolicyCatalog()...)
+	methods = append(methods, consumerCatalog...)
+	return append(methods, V13QuarantineCatalog()...)
+}
+
+// Catalog returns a copy of the v1 method catalog, in a stable order.
+func Catalog() []Method {
+	out := make([]Method, len(catalog))
+	copy(out, catalog)
+	return out
+}
+
+// LookupMethod finds a catalog entry.
+func LookupMethod(name string) (Method, bool) {
+	for _, m := range catalog {
+		if m.Name == name {
+			return m, true
+		}
+	}
+	return Method{}, false
+}
+
+// Unsupported capabilities of v1 and the phase that delivers each (ADR-0026 frontier).
+var unsupported = map[string]string{
+	CapReceiptsDurable:    "HP-P2: durable admission receipts",
+	CapDaemonDetach:       "HP-P2: local daemon host",
+	CapTaskStateEdit:      "not in Host API v1; planned with the Task domain extension",
+	CapFilesWriteCAS:      "not in Host API v1 (CORE-REQ-02 writes are not implemented in Core)",
+	CapRecoveryChild:      "HP-P3: recovery and reconciliation through the host",
+	CapTerminalAttach:     "HP-P4: PTY hosting",
+	CapDebugDAP:           "HP-P4: DAP lifecycle",
+	CapLSP:                "HP-P4: LSP lifecycle",
+	CapPluginsManage:      "HP-P4: plugin lifecycle",
+	CapPluginsDeclarative: "HP-P4: declarative plugin contributions",
+	CapConfiguration:      "not in Host API v1",
+	CapCognitive:          "not in Host API v1",
+	CapQuarantineRestore:  "DT04-CR-19 Sol Option A: automated POSIX directory restore is not supported because POSIX rename cannot prove atomic source-identity authorization; perform trusted local filesystem recovery",
+}
+
+// UnsupportedCapabilities returns the defined but unimplemented capability names and their reasons.
+func UnsupportedCapabilities() map[string]string {
+	out := make(map[string]string, len(unsupported))
+	for k, v := range unsupported {
+		out[k] = v
+	}
+	return out
+}
+
+// SupportedCapabilities lists the capabilities the v1 catalog implements, sorted, including the
+// process-scoped receipts that no method is named after.
+func SupportedCapabilities() []string {
+	seen := map[string]bool{CapReceiptsProcess: true, CapStartRefusals: true, CapSessionDeleteConfirm: true}
+	for _, m := range catalog {
+		seen[m.Capability] = true
+	}
+	out := make([]string, 0, len(seen))
+	for k := range seen {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}

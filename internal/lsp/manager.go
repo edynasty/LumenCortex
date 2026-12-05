@@ -330,6 +330,10 @@ func (m *Manager) Start(ctx context.Context, cfg Config) (Status, error) {
 // Stop stops every server of the workspace and leaves the manager usable: the next request starts a
 // server again.
 func (m *Manager) Stop() error {
+	return m.stop(context.Background())
+}
+
+func (m *Manager) stop(ctx context.Context) error {
 	type stopping struct {
 		srv    *server
 		client *Client
@@ -351,7 +355,7 @@ func (m *Manager) Stop() error {
 	m.mu.Unlock()
 	var err error
 	for _, stop := range stops {
-		err = errors.Join(err, stop.client.Close())
+		err = errors.Join(err, stop.client.close(ctx))
 		m.logger.Info("lsp server stopped", "language", stop.srv.language, "workspace", m.workspace,
 			"error_code", "")
 		m.emit(Event{Type: "stopped", Language: stop.srv.language, Workspace: m.workspace})
@@ -362,11 +366,16 @@ func (m *Manager) Stop() error {
 // Close stops every server (shutdown, exit, then kill) and waits for the processes: no child of a
 // closed manager is left running.
 func (m *Manager) Close() error {
+	return m.CloseContext(context.Background())
+}
+
+// CloseContext limits graceful shutdown by ctx; it still terminates and reaps the owned servers.
+func (m *Manager) CloseContext(ctx context.Context) error {
 	m.closeOnce.Do(func() {
 		m.mu.Lock()
 		m.closed = true
 		m.mu.Unlock()
-		m.closeErr = m.Stop()
+		m.closeErr = m.stop(ctx)
 		m.watch.Wait()
 	})
 	return m.closeErr

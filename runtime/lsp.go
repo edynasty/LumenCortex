@@ -259,12 +259,12 @@ func normalizeLSPPosition(value int) int {
 // stopLSPWorkspace closes the language servers of a workspace that is going away (a deleted
 // worktree): the manager and its processes are dropped, and a later manager for the same path starts
 // from nothing.
-func (e *Engine) stopLSPWorkspace(workspace string) {
+func (e *Engine) stopLSPWorkspace(ctx context.Context, workspace string) {
 	e.lspMu.Lock()
 	manager := e.lspManagers[workspace]
 	delete(e.lspManagers, workspace)
 	e.lspMu.Unlock()
 	if manager != nil {
-		_ = manager.Close()
+		_ = manager.CloseContext(ctx)
 	}
 }

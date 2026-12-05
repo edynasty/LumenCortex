@@ -81,6 +81,16 @@ func (s *Store) RemoveHostMetadataKey(ctx context.Context, sessionID, key string
 	return s.removeMetadataKey(ctx, sessionID, key)
 }
 
+// PatchSessionPresentation applies only the named presentation fields in a single UPDATE.
+// Use the current row, not a read/replace cycle that could restore an older delegation preference.
+func (s *Store) PatchSessionPresentation(ctx context.Context, sessionID string, fields json.RawMessage) error {
+	return s.execMetadata(ctx, sessionID, `
+UPDATE sessions
+SET metadata_json = json_set(metadata_json, '$.ui', json_patch(coalesce(metadata_json -> '$.ui', '{}'), json(?))), updated_at = ?
+WHERE id = ?
+`, string(fields))
+}
+
 // SetCoreMetadataKey sets one core-owned metadata key (runtime, subagent or import).
 func (s *Store) SetCoreMetadataKey(ctx context.Context, sessionID, key string, value json.RawMessage) error {
 	if !IsCoreMetadataKey(key) {

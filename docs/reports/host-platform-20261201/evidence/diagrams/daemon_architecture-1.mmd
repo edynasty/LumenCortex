@@ -1,0 +1,13 @@
+flowchart TD
+  UI[Desktop WebView 与工作台] --> BR[Desktop Go Bridge 与 Host Client]
+  CLI[CLI Host Client] --> IPC[本地 HTTP IPC]
+  BR --> IPC
+  IPC --> DH[Go Daemon 与 Host Facade]
+  DH --> EM[Workspace Engine 管理]
+  EM --> E1[Workspace A Engine]
+  EM --> E2[Workspace B Engine]
+  E1 --> P1[既有 Store 与 Event Store]
+  E2 --> P2[既有 Store 与 Event Store]
+  E1 --> R1[Run Job Task Recovery Cognitive]
+  E2 --> R2[Run Job Task Recovery Cognitive]
+  EM --> X[受控 LSP DAP MCP 与 PTY]

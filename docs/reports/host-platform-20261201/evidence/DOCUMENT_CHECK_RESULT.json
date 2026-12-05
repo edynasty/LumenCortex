@@ -1,0 +1,16 @@
+{
+  "status": "PASS",
+  "scope": "documentation consistency only; no production acceptance",
+  "json_files": 9,
+  "local_links": 96,
+  "json_examples": 3,
+  "decisions": 24,
+  "owner_decisions": 4,
+  "decision_graph_acyclic": true,
+  "gates": 24,
+  "lc_source_entries": 60,
+  "upstream_hashed_files": 106,
+  "feasibility_source_digest_matches": true,
+  "manifest_entries_checked": 0,
+  "errors": []
+}

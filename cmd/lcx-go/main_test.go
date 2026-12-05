@@ -17,6 +17,9 @@ func TestGoCLIWorktreeCommandsExposeSessionIsolation(t *testing.T) {
 		t.Skip("git not installed")
 	}
 	root := t.TempDir()
+	if resolved, err := filepath.EvalSymlinks(root); err == nil {
+		root = resolved
+	}
 	initCLIGitRepo(t, root)
 
 	engine, err := lcx.Open(lcx.Options{Workspace: root})
@@ -60,7 +63,30 @@ func TestGoCLIWorktreeCommandsExposeSessionIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := runWorktreeCommand(context.Background(), engine, []string{"remove", handle.ID, "--discard", inspected.Head, inspected.StatusDigest}); err != nil {
+	// Under DT04-CR-19 Sol Option A, automated removal over an existing directory refuses pre-effect and
+	// preserves draft.txt intact until the user disposes of the checkout directory locally.
+	if err := runWorktreeCommand(context.Background(), engine, []string{"remove", handle.ID, "--discard", inspected.Head, inspected.StatusDigest}); !errors.Is(err, lcx.ErrWorktreeAutoMoveUnsupported) {
+		t.Fatalf("remove --discard over existing directory: err=%v, want ErrWorktreeAutoMoveUnsupported", err)
+	}
+	if raw, err := os.ReadFile(filepath.Join(runtime.Path, "draft.txt")); err != nil || string(raw) != "unsaved\n" {
+		t.Fatalf("refused remove altered draft.txt: %q %v", raw, err)
+	}
+	if err := os.RemoveAll(runtime.Path); err != nil {
+		t.Fatal(err)
+	}
+	inspectedGone, err := engine.InspectSessionWorktree(context.Background(), handle.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runWorktreeCommand(context.Background(), engine, []string{"remove", handle.ID, "--discard", inspectedGone.Head, inspectedGone.StatusDigest}); !errors.Is(err, lcx.ErrWorktreeRegistrationPending) {
+		t.Fatalf("remove --discard while registration pending: err=%v, want ErrWorktreeRegistrationPending", err)
+	}
+	gitRun(t, root, "worktree", "prune", "--expire", "now")
+	inspectedGone, err = engine.InspectSessionWorktree(context.Background(), handle.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runWorktreeCommand(context.Background(), engine, []string{"remove", handle.ID, "--discard", inspectedGone.Head, inspectedGone.StatusDigest}); err != nil {
 		t.Fatal(err)
 	}
 	after, err := engine.SessionRuntime(context.Background(), handle.ID)
@@ -148,7 +174,6 @@ func initCLIGitRepo(t *testing.T, root string) {
 	run("add", "README.md")
 	run("commit", "-m", "initial")
 }
-
 
 func TestParseAgentCommandArgsWorktreeFlagsAndEnv(t *testing.T) {
 	t.Run("default local session", func(t *testing.T) {

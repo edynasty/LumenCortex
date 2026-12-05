@@ -1,0 +1,20 @@
+{
+  "quarantineId": "string-1",
+  "state": "string-1",
+  "sessionId": "string-1",
+  "branch": "string-1",
+  "head": "string-1",
+  "mode": "string-1",
+  "statusDigest": "string-1",
+  "treeWitnessDigest": "string-1",
+  "checkoutIdentity": "string-1",
+  "ignoredCount": 2,
+  "admittedEntries": 2,
+  "admittedBytes": 2,
+  "currentEntries": 2,
+  "currentBytes": 2,
+  "unaccountable": true,
+  "quarantinedAt": "2026-12-01T00:00:00Z",
+  "driftedAt": "2026-12-01T00:00:00Z",
+  "dispositionDue": true
+}

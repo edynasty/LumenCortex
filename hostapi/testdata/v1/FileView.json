@@ -1,0 +1,9 @@
+{
+  "path": "string-1",
+  "revision": "string-1",
+  "size": 2,
+  "binary": true,
+  "content": "string-1",
+  "bom": true,
+  "eol": "string-1"
+}

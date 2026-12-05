@@ -386,6 +386,10 @@ func (c *Client) Status() Status {
 }
 
 func (c *Client) Close() error {
+	return c.close(context.Background())
+}
+
+func (c *Client) close(ctx context.Context) error {
 	c.closeOnce.Do(func() {
 		c.closed.Store(true)
 		_ = c.stdin.Close()
@@ -395,6 +399,7 @@ func (c *Client) Close() error {
 			// signalled.
 			select {
 			case <-c.done:
+			case <-ctx.Done():
 			case <-time.After(closeGrace):
 			}
 		}

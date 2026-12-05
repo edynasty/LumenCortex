@@ -1,6 +1,6 @@
 # ADR-0005: Session worktree ownership, leases and deletion
 
-- **Status:** Accepted (owner decisions D5 and Decision 3, 2026-10-15); implemented by W1, amended by the W1 follow-up (ignored files, discard digest, target lease for Apply)
+- **Status:** Accepted (owner decisions D5 and Decision 3, 2026-10-15); implemented by W1, amended by the W1 follow-up (ignored files, discard digest, target lease for Apply), by DT04-CR-19 (2026-12-03: unified `Expect` preconditions across Default/KeepBranch/Discard, Host API 1.3 `sessions.delete.confirm.v1`, tree witness + opaque `CheckoutIdentity`, branch deletion at the inspected tip, and stage/side-effect `CleanupEffectError` classification), by the 2026-12-04 vault disposition & metadata authority closures (no Core deletion of vaulted data; read-only drift projection; Core-private write-once `<repoDir>/quarantine-meta/<id>.json` verified against live `CheckoutRootIdentity`), and **amended 2026-12-05 by DT04-CR-19 Final Safety Scope Closure (Sol Option A)**: because POSIX `renameat` / `renameat2(RENAME_NOREPLACE)` / `renameatx_np(RENAME_EXCL)` cannot provide atomic source-identity compare-and-rename under same-UID external writers, Core explicitly contracts automated checkout/vault directory moves, automated interrupted-quarantine recovery moves, and automated vault restore (CLI and Host API 1.3 `worktree.quarantine.restore`) to fail closed pre-effect (`ErrWorktreeAutoMoveUnsupported` / `ErrQuarantineRestoreUnsupported`, Host `NOT_SUPPORTED` + `worktree_auto_move_unsupported`) before the first untrusted filesystem move, while preserving all non-destructive operations, post-local-removal session/branch cleanup, and read-only vault visibility/diagnostics.
 - **Date:** 2026-10-15
 - **Owners:** project owner
 - **Supersedes:** none. Amends design §4.2, §4.3, §7 and §8.2 (adds W1/W2 ahead of M3.1)
@@ -77,28 +77,34 @@ Runs in the main workspace (local runtime) do not take this lease. Apply's targe
 
 **Unapplied commits** are `git cherry <main checkout HEAD> <worktree HEAD>`: commits whose patch is not in the main checkout's current HEAD. This is deliberately conservative: work applied only to another branch counts as unapplied.
 
-**Options**: `WorktreeCleanup{KeepBranch bool; Discard *WorktreeDiscard{ExpectHead, ExpectStatusDigest}}`.
+**Options**: `WorktreeCleanup{KeepBranch bool; Expect *WorktreeExpectation{RuntimeKind, Role, Path, Branch, CheckoutIdentity, Head, StatusDigest, HasIgnored}; Discard *WorktreeDiscard{ExpectHead, ExpectStatusDigest}}`.
 
-- `KeepBranch` and `Discard` are mutually exclusive.
-- `Discard` is performed only if a fresh inspection under the exclusive lease returns the same HEAD and digest; otherwise → `ErrDiscardStale`. A confirmation therefore never destroys work the user was not shown.
+- `KeepBranch` and `Discard` are mutually exclusive. `Expect` is accepted uniformly across `Default`, `KeepBranch`, and `Discard` (and on both `DeleteSession` and `RemoveSessionWorktree`), binding cleanup to user-confirmed target preconditions without widening mode authority (`Default+Expect` still refuses dirty files, unapplied commits, and ignored files). Empty `Expect` or conflicting `Discard+Expect` fails with `ErrInvalidCleanupOptions`.
+- `Discard` is performed only if a fresh inspection under the exclusive lease returns the same HEAD and digest (plus any accompanying `Expect` fields); otherwise → `ErrDiscardStale`. A confirmation therefore never destroys work the user was not shown.
+- `KeepBranch` deletes ignored entries only under a complete `Expect` witness (`Head` and `StatusDigest`, checked under the exclusive lease; `ErrWorktreeChanged` when stale). A bare `KeepBranch`, which is all a Host API 1.0–1.2 client can send, is refused with `ErrWorktreeIgnored` when the checkout has ignored entries or `IgnoredTruncated` (DT04-CR-19). Host API 1.3 (`sessions.delete.confirm.v1`) carries `Expect`, reports actual deleted `IgnoredFiles` and `Quarantined`, and delivers sanitized `WorktreeRefusalDetails` on opt-in without leaking raw host paths.
+- The status digest covers both Git listings, the listed paths, and a tree witness: the checkout directory's device and inode (exposed externally only as opaque `CheckoutIdentity`) and, for every entry below it (ignored directories included, links not followed), its path, mode, size, mtime, inode and ctime. A truncated ignored listing, or a tree past the witness bound (2^19 entries, depth 256), cannot bind a confirmation: `Discard` and checkout-bound `Expect` are refused with `ErrWorktreeUnbindable`.
 
-### 5. Cleanup matrix
+### 5. Cleanup matrix (Amended 2026-12-05 — Sol Option A Safety Scope Closure)
 
 Applies to `RemoveSessionWorktree` (the session stays, unbound) and to `DeleteSession` (the session is deleted).
 
+Because POSIX offers no atomic source-identity compare-and-rename primitive under same-UID concurrent processes, Core **refuses pre-effect** (`ErrWorktreeAutoMoveUnsupported`, `ProvablyPreEffect=true`, `SideEffectStarted=false`, Host `NOT_SUPPORTED` / `worktree_auto_move_unsupported`) for any plan that would move or remove an existing checkout directory or perform automated recovery of an interrupted sibling quarantine / `.staging-` vault entry. All preconditions (`dirty`, `unapplied`, `ignored`, `Expect`/`Discard` staleness, `uncertain`/`borrower`, `busy`, `dependents`, Host grants) continue to run before the capability boundary.
+
 | Owner's worktree | default | `KeepBranch` | `Discard` (matching) |
 |---|---|---|---|
-| clean, no unapplied commits, no ignored entries | remove directory, delete branch | remove directory, keep branch | remove directory, delete branch |
-| unapplied commits | `ErrWorktreeUnapplied` | remove directory, keep branch | force remove, delete branch |
-| ignored entries (`.env`, `node_modules/`, build output) | `ErrWorktreeIgnored` | remove directory with them, keep branch | force remove, delete branch |
-| dirty (tracked or untracked) | `ErrWorktreeDirty` | `ErrWorktreeDirty` | force remove, delete branch |
-| directory missing, branch absent | prune | prune | prune |
-| directory missing, branch has unapplied commits | `ErrWorktreeUnapplied` | prune, keep branch | prune, delete branch |
-| directory missing, branch applied | prune, delete branch | prune, keep branch | prune, delete branch |
-| uncertain ownership | `ErrWorktreeOwnership` | touch nothing on disk; unbind/delete; report the retained path | `ErrWorktreeOwnership` |
-| borrower | unbind only | unbind only | `ErrWorktreeBorrowed` |
+| directory exists, clean, no unapplied commits, no ignored entries | `ErrWorktreeAutoMoveUnsupported` (pre-effect; remove directory locally, then retry) | `ErrWorktreeAutoMoveUnsupported` (pre-effect) | `ErrWorktreeAutoMoveUnsupported` (pre-effect) |
+| directory exists, unapplied commits | `ErrWorktreeUnapplied` | `ErrWorktreeAutoMoveUnsupported` (pre-effect) | `ErrWorktreeAutoMoveUnsupported` (pre-effect) |
+| directory exists, ignored entries | `ErrWorktreeIgnored` | `ErrWorktreeIgnored`; with matching `Expect`: `ErrWorktreeAutoMoveUnsupported` (pre-effect) | `ErrWorktreeAutoMoveUnsupported` (pre-effect) |
+| directory exists, dirty (tracked or untracked) | `ErrWorktreeDirty` | `ErrWorktreeDirty` | `ErrWorktreeAutoMoveUnsupported` (pre-effect) |
+| interrupted sibling `.lc-quarantine-*` or vault `.staging-*` pending | `ErrWorktreeAutoMoveUnsupported` (pre-effect; files & control record preserved) | `ErrWorktreeAutoMoveUnsupported` (pre-effect) | `ErrWorktreeAutoMoveUnsupported` (pre-effect) |
+| directory missing (removed locally), Git registration still exists | `ErrWorktreeRegistrationPending` (pre-effect; inspect `git worktree list` and resolve registration locally, then retry) | `ErrWorktreeRegistrationPending` (pre-effect) | `ErrWorktreeRegistrationPending` (pre-effect) |
+| directory missing & registration absent, branch absent | no disk change (`DirectoryRemoved=false`, `BranchDeleted=false`) | no disk change (`DirectoryRemoved=false`, `BranchDeleted=false`) | no disk change (`DirectoryRemoved=false`, `BranchDeleted=false`) |
+| directory missing & registration absent, branch has unapplied commits | `ErrWorktreeUnapplied` | keep branch (`DirectoryRemoved=false`, `BranchKept=true`) | delete branch at inspected tip (`DirectoryRemoved=false`, `BranchDeleted=true`) |
+| directory missing & registration absent, branch applied | delete branch at inspected tip (`DirectoryRemoved=false`, `BranchDeleted=true`) | keep branch (`DirectoryRemoved=false`, `BranchKept=true`) | delete branch at inspected tip (`DirectoryRemoved=false`, `BranchDeleted=true`) |
+| uncertain ownership | `ErrWorktreeOwnership` | touch nothing on disk; unbind/delete; report the retained path (`DirectoryRemoved=false`) | `ErrWorktreeOwnership` |
+| borrower | unbind only (`DirectoryRemoved=false`) | unbind only (`DirectoryRemoved=false`) | `ErrWorktreeBorrowed` |
 
-Refusals are typed errors (`*WorktreeRefusal`) that carry the inspection (files, ignored entries, commits, HEAD, digest), so a host can show what to do next. When several rows apply, the first refusal in the order dirty → unapplied → ignored is returned, and the inspection lists all of them. Results list the ignored entries that were deleted.
+Refusals are typed errors (`*WorktreeRefusal`) that carry the inspection (files, ignored entries, commits, HEAD, digest), so a host can show what to do next. When several rows apply, the first refusal in the order dirty → unapplied → ignored → auto-move-unsupported → registration-pending is returned, and the inspection lists all of them. Core never silently converts a refused delete into an unbind or retain, never executes repository-wide `git worktree prune` during per-session Delete/Remove, never reports `DirectoryRemoved=true` when the directory exists or was already absent, and never reports `BranchDeleted=true` when no branch was deleted.
 
 ### 6. Child sessions (owner Decision 3)
 
@@ -109,16 +115,31 @@ There is no blanket cascade. Deleting a session classifies its descendants (`ses
 
 The user handles a dependent explicitly: finish it, or clean it up or delete it on its own. Retained execution tasks keep their own rows and provenance.
 
+An execution child or native recovery successor claims its first Run through the durable
+Run admission under its run lock, before preparation can have effects. A worktree plan is
+recorded before Git provisioning and is unusable until its binding commits. Once a bound
+child claims an attempt, `BeginRun` commits the first Run, epoch and any successor command
+result together. An explicit transient refusal before preparation may release its own claim;
+an interrupted or failed settlement never makes the child eligible again. On definitive
+refusal, the Abort metadata and checkpoint commit together. Until that commit, an unresolved
+admission at epoch zero is neither a started Run nor a recorded Abort. Its binding and
+command still identify the retained resources; restart never replays the attempt. Inspect
+the recorded binding, resolve any owned checkout and its target Git registration locally,
+then use the guarded unstarted discard or privacy deletion. A recovery command cannot
+allocate a replacement for its aborted or unresolved successor.
+
 ### 7. Execution and partial failure
 
 SQLite, Git and the filesystem cannot be updated atomically, and deletion does not claim to be all-or-nothing. It runs in phases:
 
 1. **Locks:** the run locks of the session and its temporary descendants, then the exclusive lease. Any conflict → error; nothing written.
 2. **Preflight:** a fresh inspection, the descendant classification, the matrix and the discard check. Any refusal → typed error; nothing written.
-3. **Disk:**
-   - stop the LSP and MCP processes for the path;
-   - `git worktree remove` (`--force` only for a matching `Discard`), or `git worktree prune` when the directory is missing;
-   - delete the branch when the plan says so.
+3. **Disk (Sol Option A — No Automated Checkout or Vault Moves):**
+   - Core **never** calls `git worktree move`, `git worktree remove`, or vault staging/publish/recovery/restore renames on any user checkout or quarantine vault item. Any cleanup plan with `plan.remove == true` or any historical interrupted sibling quarantine / vault `.staging-` record is refused **pre-effect** (`ErrWorktreeAutoMoveUnsupported`, `ProvablyPreEffect=true`, `SideEffectStarted=false`) strictly inside the final Host authorization guard (when invoked through Host) without touching disk, user files, branches, vault items, or control records.
+   - Similarly, `AttachWorktree` never invokes automated `git worktree remove` rollback if binding persistence fails after checkout creation; it preserves the created directory intact and returns `ErrWorktreeAutoMoveUnsupported` guidance for local disposal.
+   - When the checkout directory is already absent on disk (e.g. removed locally by the user) while its Git worktree registration still exists, Core **never** executes repository-wide `git worktree prune --expire now` (which removes all eligible missing registrations across the entire repository, including unrelated detached HEAD references and other sessions' metadata) and never falls back to an unguarded `git worktree remove <missing-path>`. Instead, Core refuses **pre-effect** (`ErrWorktreeRegistrationPending`, `ProvablyPreEffect=true`, `SideEffectStarted=false`, Host `PRECONDITION_FAILED` / `worktree_registration_pending`) before job cancellation, service shutdown, privacy fencing, or session deletion, preserving the Session, binding, branch, and all Git registrations and returning truthful local-maintenance guidance (`SOL-CR19-SCOPE-01` / `OPUS-SCOPE-01`). Once both the checkout directory and its Git worktree registration are absent, Core stops workspace LSP/MCP services and deletes the target branch (if the plan authorizes it) only at the inspected tip (`update-ref -d` with the old value) and never while another worktree has it checked out, truthfully reporting `DirectoryRemoved=false` and the exact `BranchDeleted`/`BranchKept` outcome.
+   - **Historical Vault Retention & Read-Only Visibility:** Existing items inside `<worktreeRoot>/.lc-quarantine-vault/` (including `.staging-`, legacy wrapper/purging items, drifted items, and unrecognized entries) and their Core-private write-once control records `<repoDir>/quarantine-meta/<entryID>.json` remain **read-only, discoverable, accounted, and preserved**. Vault root reads use `openDirNoFollow` (`O_RDONLY|O_DIRECTORY|O_NONBLOCK|O_CLOEXEC|O_NOFOLLOW`) + `readDirNamesFromFD` so a FIFO or symlink at `.lc-quarantine-vault` fails closed without blocking under `vaultLock` (`NEON-AC-OBS-01`). `PurgeQuarantinedWorktree` is refused (`ErrQuarantinePurgeRefused`); `PruneQuarantinedWorktrees` deletes nothing (neither inside the vault nor in `quarantine-meta/`) and reports items past `reminderDays` as due for user disposition. Automated restore (`RestoreQuarantinedWorktree`, `RestoreWorkspaceQuarantinedWorktree`, CLI `worktree quarantine restore`) validates input and item existence/ownership read-only and refuses pre-effect with `ErrQuarantineRestoreUnsupported` before any destination open, mkdir, rename, or control-record deletion. Host API 1.3 exposes read-only `worktree.quarantine.list|inspect` (`worktrees.quarantine.read.v1`) scoped strictly to control-verified items of the served workspace; `worktree.quarantine.restore` (`worktrees.quarantine.restore.v1`) is explicitly listed as unsupported and rejected at admission with `NOT_SUPPORTED`.
+   - Failures at every stage are wrapped in `CleanupEffectError` (`ClassifyCleanupError`) recording exact `DeleteStage` and side effects (`SideEffectStarted`, `DirectoryRemoved`, `Quarantined`, `QuarantineKept`, `PrivacyFenced`) so durable receipt ledgers classify `rejected` vs `outcome_unknown` vs `cleanup_pending` by execution stage rather than error sentinel alone.
 4. **Database:** one transaction that deletes the session and its temporary descendants (`DeleteSession`), or removes the `runtime` key (`RemoveSessionWorktree`).
 5. Journal entry; lock files removed (`DeleteSession`); locks released.
 
@@ -134,7 +155,7 @@ A `Discard` interrupted after the directory was removed needs a fresh authorizat
 
 ## Invariants
 
-- No Core operation removes a worktree directory or branch that holds uncommitted changes, unapplied commits or ignored files, except under an explicit `KeepBranch` (which keeps the commits on the branch and is refused for uncommitted changes) or a `Discard` whose expected state matches the state found under the exclusive lease. The safe default never destroys anything Git cannot restore.
+- Core does not automatically remove or move a checkout directory. For a checkout already removed locally and with its target Git registration resolved, only the authorized branch action may proceed, at the inspected tip; `KeepBranch` retains the branch.
 - At most one Apply writes the main checkout at a time, across sessions and processes.
 - No borrower or uncertain binding causes removal of a worktree directory or branch.
 - No worktree is removed, discarded or applied while any agent run or worktree-writing host operation, in any process, holds its lease.
@@ -142,8 +163,9 @@ A `Discard` interrupted after the directory was removed needs a fresh authorizat
 
 ## Limits
 
-- `git worktree remove` deletes **ignored** files without `--force`, although `git status` reports the tree clean. Core therefore lists them and refuses the default. `KeepBranch` and `Discard` remove them, and the list is capped at `MaxStatusBytes` (`IgnoredTruncated`).
-- The digest uses mtime and size; an edit within the filesystem's mtime granularity that keeps the size is not detected.
+- `git worktree remove` can delete **ignored** files without `--force`, even when `git status` is clean. Core lists ignored entries (bounded by `MaxStatusBytes`, with `IgnoredTruncated`) for a refusal or confirmation. Neither a matching `Expect` nor `Discard` authorizes automatic directory removal or movement under Sol Option A.
+- The tree witness uses metadata, not contents. On darwin and Linux an in-place rewrite changes the inode's ctime, which an unprivileged writer cannot set back; on other platforms only path, mode, size and mtime are covered.
+- **Sol Option A Safety Scope Closure (2026-12-05):** No POSIX, Darwin, or Linux rename primitive provides atomic source-identity compare-and-rename (`(dev, ino)` CAS) or atomic destination-parent ancestry pinning under same-UID external writers, and compensation rollback after a non-CAS rename cannot restore authorization or prevent third-object kidnapping / cross-workspace stranding (`NEON-AC-01`–`04`, `SOL-CR19-AC-02`). Rather than relaxing the frozen source-identity and cross-workspace authorization invariants or relying on non-atomic compensation, Core explicitly refuses automated checkout removal/quarantine admission, automated interrupted-recovery moves, and automated vault restore before the first filesystem move. Per-session cleanup also never runs repository-wide `git worktree prune --expire now`, refusing missing-checkout sessions with `ErrWorktreeRegistrationPending` while their Git worktree registration still exists (`SOL-CR19-SCOPE-01` / `OPUS-SCOPE-01`). Automated directory migration/restore is explicitly deferred to a future architecture only if an isolated trust boundary or kernel-enforced atomic authority exists. Until then, users remove unwanted checkout directories and resolve target Git worktree registrations (or inspect/recover historical vault directories) locally, after which Core performs target-scoped tip-CAS branch deletion and session deletion.
 - A worktree is **not an operating-system sandbox**. The lease coordinates LumenCortex processes; it cannot stop an external process or a user editing the directory. Trusted commands such as `shell` and evaluator checks run with the user's filesystem and network access.
 - The "unapplied" test compares against the main checkout's current HEAD only.
 - flock on network filesystems is unreliable (design R2).
@@ -158,7 +180,7 @@ A `Discard` interrupted after the directory was removed needs a fresh authorizat
 ## Consequences
 
 - `RemoveSessionWorktree` and `DeleteSession` take `WorktreeCleanup` and return results. Desktop W2 is paired: a delete/remove dialog built on `InspectSessionWorktree`, and removal of Desktop's in-process guard.
-- New CLI commands: `lcx-go worktree inspect`, `worktree remove [--keep-branch | --discard HEAD DIGEST]` and `session-delete` with the same flags.
+- New CLI commands: `lcx-go worktree inspect`, `worktree remove [--expect HEAD DIGEST | --keep-branch [HEAD DIGEST] | --discard HEAD DIGEST]`, `worktree quarantine <list|inspect|restore|prune>` (`purge` is kept only to print the refusal), and `session-delete` with the same cleanup flags.
 - No schema change. `owner` is a field inside the existing `runtime` core key, and older rows are classified by the rule in §1.
 
 ## Validation (W1)

@@ -55,6 +55,8 @@ type RunStart struct {
 	removedTools removedRecoveryTools // descriptive only; not read by admission
 	// WorktreeDigest is the measured state under the execution child's lease, never Host input.
 	WorktreeDigest string
+	// CommitGuard authorizes the already prepared transaction at its commit boundary.
+	CommitGuard func(context.Context, func() error) error
 }
 
 // BeginRun is the Start transaction. The caller holds the session's run lock and
@@ -132,6 +134,9 @@ func (s *Store) BeginRun(ctx context.Context, sessionID string, start RunStart) 
 	} else {
 		if err := bindPosture(ctx, conn, &admission, nil, ""); err != nil {
 			return Session{}, nil, err
+		}
+		if admission.FirstLaunch {
+			return Session{}, nil, ErrRunAdmission
 		}
 	}
 	if err := commitChildAdmission(ctx, conn, admission, start); err != nil {
@@ -228,17 +233,7 @@ func (s *Store) BeginRun(ctx context.Context, sessionID string, start RunStart) 
 		}
 		seqs = append(seqs, next)
 		if row.Origin == protocol.OriginKnowledge {
-			edges := make([]DerivedEdge, 0, len(start.NoticeSources))
-			for _, id := range start.NoticeSources {
-				var seq int64
-				if err := conn.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq), -1) FROM session_messages WHERE session_id = ?`, id).Scan(&seq); err != nil {
-					return Session{}, nil, err
-				}
-				edges = append(edges, DerivedEdge{Kind: "message", TargetRef: fmt.Sprintf("message:%s:%d", sessionID, next),
-					SourceKind: SourceSession, SourceRef: id, OriginClass: OriginAgentGen,
-					DerivedFrom: fmt.Sprintf("session:%s@%d", id, seq), LineageComplete: true})
-			}
-			if err := insertEdges(ctx, conn, sessionID, "", "", edges); err != nil {
+			if err := insertNoticeSources(ctx, conn, sessionID, next, start.NoticeSources); err != nil {
 				return Session{}, nil, err
 			}
 		}
@@ -302,10 +297,82 @@ func (s *Store) BeginRun(ctx context.Context, sessionID string, start RunStart) 
 	if err != nil {
 		return Session{}, nil, err
 	}
-	if _, err := conn.ExecContext(context.WithoutCancel(ctx), `COMMIT`); err != nil {
+	commit := func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		_, err := conn.ExecContext(context.WithoutCancel(ctx), `COMMIT`)
+		return err
+	}
+	if start.CommitGuard == nil {
+		err = commit()
+	} else {
+		err = start.CommitGuard(ctx, commit)
+	}
+	if err != nil {
 		return Session{}, nil, err
 	}
 	committed = true
 	row.StartRecoveryNotice = recoveryAdded
 	return row, seqs, nil
+}
+
+func insertNoticeSources(ctx context.Context, conn *sql.Conn, id string, seq int64, sources []string) error {
+	edges := make([]DerivedEdge, 0, len(sources))
+	for _, source := range sources {
+		var last int64
+		if err := conn.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq), -1) FROM session_messages WHERE session_id = ?`, source).Scan(&last); err != nil {
+			return err
+		}
+		edges = append(edges, DerivedEdge{Kind: "message", TargetRef: fmt.Sprintf("message:%s:%d", id, seq), SourceKind: SourceSession, SourceRef: source, OriginClass: OriginAgentGen, DerivedFrom: fmt.Sprintf("session:%s@%d", source, last), LineageComplete: true})
+	}
+	return insertEdges(ctx, conn, id, "", "", edges)
+}
+
+// FinalizeAdmittedSetup applies decisions that required executing approved checks. Publish only
+// while the same Run still owns the session and no source or consumer fence prevents the write.
+func (s *Store) FinalizeAdmittedSetup(ctx context.Context, owner RunOwner, state *TaskStateWrite, notice protocol.Message, sources []string) (int64, error) {
+	seq := int64(-1)
+	err := s.writeTx(ctx, func(conn *sql.Conn) error {
+		if err := requireNoticeOwner(ctx, conn, owner); err != nil {
+			return err
+		}
+		if _, fenced, err := consumerFence(ctx, conn, owner.SessionID); err != nil {
+			return err
+		} else if fenced {
+			return ErrFenced
+		}
+		if state != nil {
+			version, err := putTaskState(ctx, conn, owner.SessionID, *state)
+			if err != nil {
+				return err
+			}
+			if _, err := conn.ExecContext(ctx, `UPDATE sessions SET context_base_version=? WHERE id=?`, version, owner.SessionID); err != nil {
+				return err
+			}
+		}
+		if notice.Origin == "" {
+			return nil
+		}
+		for _, source := range sources {
+			if err := sessionExists(ctx, conn, source); err != nil {
+				return err
+			}
+			if _, fenced, err := sessionFence(ctx, conn, source); err != nil {
+				return err
+			} else if fenced {
+				return ErrFenced
+			}
+		}
+		raw, err := json.Marshal(notice)
+		if err != nil {
+			return err
+		}
+		seq, err = appendMessageRow(ctx, conn, owner.SessionID, notice.Role, raw)
+		if err != nil {
+			return err
+		}
+		return insertNoticeSources(ctx, conn, owner.SessionID, seq, sources)
+	})
+	return seq, err
 }

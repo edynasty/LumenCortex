@@ -47,6 +47,8 @@ type RunAdmission struct {
 	ParentID        string        `json:"parentId,omitempty"`
 	ParentRun       string        `json:"parentRun,omitempty"`
 	RecoveryCommand string        `json:"recoveryCommand,omitempty"`
+	// FirstLaunch makes this admission the exclusive claim of an unstarted native child.
+	FirstLaunch bool `json:"firstLaunch,omitempty"`
 }
 
 // AdmitRun creates the Run and fixes its posture in the same BEGIN IMMEDIATE
@@ -61,6 +63,21 @@ func (s *Store) AdmitRun(ctx context.Context, id, runID string, mode CognitionMo
 // launchParent is set only by Core's child launcher, never by a host Start.
 // An approved deferred proposal may first start after its parent run has ended.
 func (s *Store) AdmitLaunch(ctx context.Context, id, runID string, mode CognitionMode, parent *RunAdmission, launchParent string) (RunAdmission, error) {
+	return s.admitLaunch(ctx, id, runID, mode, parent, launchParent, nil)
+}
+
+// AdmitSuccessorLaunch binds the first launch claim to the original recovery command.
+func (s *Store) AdmitSuccessorLaunch(ctx context.Context, id, runID string, mode CognitionMode, c ChildRecoveryCommand) (RunAdmission, error) {
+	if (c.Action != ChildRestart && c.Action != ChildReexplore) || c.valid() != nil {
+		return RunAdmission{}, ErrRunAdmission
+	}
+	if c.ConfirmWorktreeDigest != "" && !isHostRecovery(ctx, c) {
+		return RunAdmission{}, ErrRunAdmission
+	}
+	return s.admitLaunch(ctx, id, runID, mode, nil, c.ParentID, &c)
+}
+
+func (s *Store) admitLaunch(ctx context.Context, id, runID string, mode CognitionMode, parent *RunAdmission, launchParent string, successor *ChildRecoveryCommand) (RunAdmission, error) {
 	if err := checkID("run id", runID); err != nil {
 		return RunAdmission{}, err
 	}
@@ -69,8 +86,26 @@ func (s *Store) AdmitLaunch(ctx context.Context, id, runID string, mode Cognitio
 	}
 	a := RunAdmission{SessionID: id, RunID: runID, Requested: mode}
 	err := s.writeTx(ctx, func(conn *sql.Conn) error {
+		if successor != nil {
+			r, found, err := childCommandResult(ctx, conn, *successor)
+			if err != nil {
+				return err
+			}
+			if !found || r.SessionID != id || r.RunID != "" {
+				return ErrRunAdmission
+			}
+			a.RecoveryCommand = successor.CommandID
+		}
 		if err := bindPosture(ctx, conn, &a, parent, launchParent); err != nil {
 			return err
+		}
+		if successor != nil && !a.FirstLaunch {
+			return ErrRunAdmission
+		}
+		if successor != nil {
+			if _, _, _, err := checkRecovery(ctx, conn, *successor); err != nil {
+				return err
+			}
 		}
 		return recordRunAdmission(ctx, conn, a)
 	})
@@ -99,16 +134,21 @@ func bindPosture(ctx context.Context, conn rowQuerier, a *RunAdmission, parent *
 	if err != nil {
 		return err
 	}
-	var marked, related, status string
-	err = conn.QueryRowContext(ctx, `SELECT COALESCE(json_extract(metadata_json,'$.subagent.parentSessionId'),''),
-			COALESCE((SELECT parent_session_id FROM session_relations WHERE child_session_id=s.id),''),status
-			FROM sessions s WHERE id=?`, id).Scan(&marked, &related, &status)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrNotFound
-	}
+	h, err := readChildLaunchState(ctx, conn, id)
 	if err != nil {
 		return err
 	}
+	if err := h.check(id, nil); err != nil {
+		return err
+	}
+	marked, related, status := h.marked, h.parent, h.status
+	if (h.replacement && h.successor == "") || h.successor != a.RecoveryCommand {
+		return ErrRunAdmission
+	}
+	if h.first && (marked == "" || status != "created" || (parent == nil && launchParent == "")) {
+		return ErrChildLaunchContract
+	}
+	a.FirstLaunch = h.first
 	if err := checkChildRelation(marked, related, previous); err != nil {
 		return err
 	}
@@ -275,6 +315,16 @@ func checkRunAdmission(ctx context.Context, q rowQuerier, id, runID string, a Ru
 	if a.SessionID != id || a.RunID != runID {
 		return ErrRunAdmission
 	}
+	h, err := readChildLaunchState(ctx, q, id)
+	if err != nil {
+		return err
+	}
+	if err := h.check(id, &a); err != nil {
+		return err
+	}
+	if h.first != a.FirstLaunch || (a.FirstLaunch && (!h.attempt.Valid || h.status != "created")) {
+		return ErrRunAdmission
+	}
 	var raw string
 	if err := q.QueryRowContext(ctx, `SELECT json FROM session_checkpoints WHERE session_id=? AND reason='agent.admission' ORDER BY seq DESC LIMIT 1`, id).Scan(&raw); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -315,11 +365,14 @@ func (s *Store) PreviewCognition(ctx context.Context, id string) (bool, error) {
 	if err != nil || id == "" {
 		return on, err
 	}
-	var status, marked, related string
-	err = tx.QueryRowContext(ctx, `SELECT s.status, COALESCE(json_extract(s.metadata_json,'$.subagent.parentSessionId'),''), COALESCE((SELECT parent_session_id FROM session_relations WHERE child_session_id=s.id),'') FROM sessions s WHERE s.id=?`, id).Scan(&status, &marked, &related)
+	h, err := readChildLaunchState(ctx, tx, id)
 	if err != nil {
 		return false, err
 	}
+	if h.aborted || h.attempt.Valid {
+		return false, nil
+	}
+	status, marked, related := h.status, h.marked, h.parent
 	previous, err := executedPosture(ctx, tx, id)
 	if err != nil {
 		return false, err

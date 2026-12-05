@@ -56,14 +56,22 @@ type autoTurn struct {
 // its envelope (ADR-0018). Only the judge paths write, and only to request_envelopes: the session row
 // and the transcript are written by BeginRun alone.
 func (e *Engine) resolveAutoEffort(ctx context.Context, sessionID, runID, input string, auto *autoPlan, budget config.Budget, pendingRecovery bool) (autoResolution, error) {
+	turn, err := e.readAutoTurn(ctx, sessionID, input)
+	if err != nil {
+		return autoResolution{}, err
+	}
+	return e.resolveAutoTurn(ctx, sessionID, runID, turn, auto, budget, pendingRecovery)
+}
+
+func (e *Engine) readAutoTurn(ctx context.Context, sessionID, input string) (autoTurn, error) {
 	rows, err := e.store.RecentMessages(ctx, sessionID, 500)
 	if err != nil {
-		return autoResolution{}, err
+		return autoTurn{}, err
 	}
-	turn, err := classifyTurn(rows, input)
-	if err != nil {
-		return autoResolution{}, err
-	}
+	return classifyTurn(rows, input)
+}
+
+func (e *Engine) resolveAutoTurn(ctx context.Context, sessionID, runID string, turn autoTurn, auto *autoPlan, budget config.Budget, pendingRecovery bool) (autoResolution, error) {
 	if turn.newInput == "" && turn.inProgress {
 		raw, err := e.store.LatestStep(ctx, sessionID)
 		if err != nil {

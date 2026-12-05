@@ -1,0 +1,20 @@
+# macOS stdlib HTTP-over-UDS feasibility
+go version go1.26.5 darwin/arm64
+command: /opt/homebrew/bin/go run /tmp/lc-host-ipc-feasibility-xzjp4mam/ipc_feasibility.go
+exit_code: 0
+duration_seconds: 6.612
+source_sha256: b85759c64f9df20ed3956f93ee8ed4446e16ad323465e741510118e625576790
+temporary_root_removed: true
+
+PASS http_unix_accept_receipt
+PASS incremental_ndjson_channel_synchronized
+PASS request_cancellation_stops_subscription
+PASS accepted_service_owned_worker_survives_disconnect_synthetic
+PASS bounded_body_64_bytes_accept_65_reject
+PASS explicit_cancel_stops_worker
+PASS server_listener_worker_cleanup
+LIMITS synthetic lifecycle only; no Core integration/auth/peer-UID/Windows/crash-recovery verification
+
+stderr: <empty>
+
+This is transport and synthetic lifecycle feasibility only. It does not verify Core integration, client authentication, peer UID checks, Windows Named Pipe behavior, daemon crash recovery, durable idempotency, or production readiness.

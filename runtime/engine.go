@@ -115,19 +115,22 @@ type Engine struct {
 	closeErr      error
 	jobAdmissions int
 	// jobAdmissionRevision changes whenever an admission starts or finishes, under runsMu.
-	jobAdmissionRevision uint64
-	workspace            string
-	repoDir              string
-	state                StateInfo
-	protected            toolset.Protected
-	worktreeRoot         string
-	afterEffectSample    func() // per-Engine fault-injection boundary, before the receipt transaction
-	store                *session.Store
-	resources            *resource.Manager
-	repo                 *repository.Service
-	events               *eventBus
-	plugins              *PluginRegistry
-	hooks                *hookDispatcher
+	jobAdmissionRevision      uint64
+	workspace                 string
+	repoDir                   string
+	state                     StateInfo
+	protected                 toolset.Protected
+	worktreeRoot              string
+	quarantineVault           QuarantineVaultConfig
+	renameAtNoReplaceFn       func(fromDirFD int, fromName string, toDirFD int, toName string, fromPath, toPath string) error
+	testHookAfterStopServices func(path string)
+	afterEffectSample         func() // per-Engine fault-injection boundary, before the receipt transaction
+	store                     *session.Store
+	resources                 *resource.Manager
+	repo                      *repository.Service
+	events                    *eventBus
+	plugins                   *PluginRegistry
+	hooks                     *hookDispatcher
 	// lifecycleHooks are separate from plugin hooks and never grant authority.
 	lifecycleHooksMu sync.RWMutex
 	lifecycleHooks   *verify.Registry
@@ -272,7 +275,10 @@ func Open(opts Options) (*Engine, error) {
 
 // OpenContext opens the workspace engine. Core decides where its state lives (ADR-0016): the
 // external state of the workspace, the legacy <workspace>/.lumencortex database opened in place
-// when that is all there is, or Options.RepoDir. The state is bound to the canonical workspace path;
+// when that is all there is, or Options.RepoDir. The state is bound to the canonical workspace path,
+// and every resource of the Engine (the state, configuration, file guard, shell, editing engine,
+// MCP and skill roots, Git worktree root and default checkout) is rooted at that same canonical
+// path: an alias retargeted after Open cannot move them to another directory.
 // ErrStateBindingMismatch refuses a database bound to another workspace and
 // ErrRepositoryCarriedState one that Git tracks, in both cases without opening a new empty state.
 // Every Engine holds <state>/db.lock shared from Open to Close, and an older schema is migrated
@@ -285,6 +291,9 @@ func OpenContext(ctx context.Context, opts Options) (*Engine, error) {
 	if err != nil {
 		return nil, err
 	}
+	// One canonical authority root: locateState resolves the opened spelling to the canonical
+	// workspace the state is bound to, and every resource below is rooted there, so an alias
+	// retargeted after Open cannot move its reads, configuration or worktrees.
 	repoDir := loc.Path
 	worktreeRoot := filepath.Join(filepath.Dir(workspace), "."+filepath.Base(workspace)+".lumencortex-worktrees")
 	if loc.Mode == StateExternal {
@@ -797,6 +806,27 @@ func (e *Engine) Session(ctx context.Context, id string) (*SessionHandle, Sessio
 		return nil, SessionInfo{}, err
 	}
 	return &SessionHandle{engine: e, ID: id}, sessionInfo(v), nil
+}
+
+// RunIdentity is the durable identity of a session's current run (SR-01): the run id the newest Start
+// committed and the session epoch it advanced to, with the session's status and error read in the same
+// row, so the status belongs to that run. RunID and Epoch are zero before the first Start. Run ids are
+// unique, so RunID alone names one run; Epoch orders the runs of one session.
+type RunIdentity struct {
+	RunID  string          `json:"runId,omitempty"`
+	Epoch  int64           `json:"epoch,omitempty"`
+	Status string          `json:"status"`
+	Error  json.RawMessage `json:"error,omitempty"`
+}
+
+// RunIdentity reads the session's durable run identity from its row, not from any process's memory: it
+// names the newest run even when another Engine started it.
+func (e *Engine) RunIdentity(ctx context.Context, sessionID string) (RunIdentity, error) {
+	v, err := e.store.Get(ctx, sessionID)
+	if err != nil {
+		return RunIdentity{}, err
+	}
+	return RunIdentity{RunID: v.CurrentRunID, Epoch: v.RunEpoch, Status: v.Status, Error: v.Error}, nil
 }
 
 func (e *Engine) ListSessions(ctx context.Context, limit, offset int) ([]SessionInfo, error) {

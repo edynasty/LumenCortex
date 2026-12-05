@@ -1,0 +1,37 @@
+{
+  "sessionId": "string-1",
+  "present": true,
+  "workflowId": "string-1",
+  "title": "string-1",
+  "currentAction": "string-1",
+  "currentTitle": "string-1",
+  "workflowStatus": "string-1",
+  "sessionStatus": "created",
+  "terminal": true,
+  "canFinish": true,
+  "allowedTools": [
+    "string-2"
+  ],
+  "pendingGates": [
+    {
+      "id": "string-3",
+      "type": "string-3",
+      "title": "string-3",
+      "description": "string-3",
+      "waitingForApproval": true
+    }
+  ],
+  "waitingGates": [
+    {
+      "id": "string-3",
+      "type": "string-3",
+      "title": "string-3",
+      "description": "string-3",
+      "waitingForApproval": true
+    }
+  ],
+  "revision": "string-1",
+  "pendingEdits": 2,
+  "runId": "string-1",
+  "runEpoch": "string-1"
+}

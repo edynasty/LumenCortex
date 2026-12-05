@@ -1,0 +1,10 @@
+{
+  "revision": 2,
+  "disabledToolIds": [
+    "string-2"
+  ],
+  "source": "string-1",
+  "legacyPath": "string-1",
+  "legacyDigest": "string-1",
+  "legacyChanged": true
+}

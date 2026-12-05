@@ -1,0 +1,21 @@
+=== RUN   TestCR19ProbeBareKeepBranchAfterTheCheck
+    cr19_red_probe_test.go:34: LOSS: .env deleted by KeepBranch (err=<nil> result={Action:removed Path:/private/var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T/lcx-runtime-test-785238408/tmp/TestCR19ProbeBareKeepBranchAfterTheCheck2889056613/.001.lumencortex-worktrees/session_352d940c1947cc584ba98730 Branch:lumencortex/352d940c1947cc58 DirectoryRemoved:true BranchDeleted:false BranchKept:true Discarded:false Commits:[] IgnoredFiles:[.env]})
+--- FAIL: TestCR19ProbeBareKeepBranchAfterTheCheck (0.75s)
+=== RUN   TestCR19ProbeDiscardAfterNestedIgnoredFile
+    cr19_red_probe_test.go:47: LOSS: a discard confirmed before the change destroyed the checkout (err=<nil>)
+--- FAIL: TestCR19ProbeDiscardAfterNestedIgnoredFile (0.58s)
+=== RUN   TestCR19ProbeDiscardAfterSameSizeRewrite
+    cr19_red_probe_test.go:47: LOSS: a discard confirmed before the change destroyed the checkout (err=<nil>)
+--- FAIL: TestCR19ProbeDiscardAfterSameSizeRewrite (0.59s)
+=== RUN   TestCR19ProbeDiscardAfterCheckoutReplaced
+    cr19_red_probe_test.go:47: LOSS: a discard confirmed before the change destroyed the checkout (err=<nil>)
+--- FAIL: TestCR19ProbeDiscardAfterCheckoutReplaced (0.59s)
+FAIL
+FAIL	github.com/edynasty/LumenCortex/runtime	3.108s
+FAIL
+=== RUN   TestCR19HostKeepBranchCannotDeleteIgnoredEntries
+    dt04_cr19_delete_test.go:43: keepBranch over ignored entries: <nil>, want PRECONDITION_FAILED
+--- FAIL: TestCR19HostKeepBranchCannotDeleteIgnoredEntries (0.63s)
+FAIL
+FAIL	github.com/edynasty/LumenCortex/host	1.171s
+FAIL

@@ -32,7 +32,7 @@ func TestSessionWorktreeLifecycleAndAgentWorkspace(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not installed")
 	}
-	root := t.TempDir()
+	root := physical(t, t.TempDir())
 	initGitRepo(t, root)
 
 	engine, err := Open(Options{Workspace: root})

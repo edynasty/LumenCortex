@@ -1,0 +1,9 @@
+{
+  "sessionId": "string-1",
+  "status": "created",
+  "runId": "string-1",
+  "sessionEpoch": "string-1",
+  "activeHere": true,
+  "cancelRequested": true,
+  "startedAt": "2026-12-01T00:00:00Z"
+}

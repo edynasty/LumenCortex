@@ -1,0 +1,19 @@
+{
+  "commandNamespace": "string-1",
+  "commandId": "string-1",
+  "phase": "rejected",
+  "outcome": "succeeded",
+  "dispositionRef": "string-1",
+  "sessionId": "string-1",
+  "runId": "string-1",
+  "durability": "string-1",
+  "error": {
+    "code": "INVALID_ARGUMENT",
+    "message": "string-3",
+    "retry": "never",
+    "diagnosticId": "string-3",
+    "details": {
+      "k": 1
+    }
+  }
+}

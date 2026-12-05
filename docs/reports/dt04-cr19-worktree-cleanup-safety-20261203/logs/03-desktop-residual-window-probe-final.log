@@ -1,0 +1,8 @@
+$ (Desktop 3170af81 + replace => candidate) go test -race -count=1 -v -run ^TestOpusTCResidualWindowAfterRereadIsCoreCR19$ ./internal/backend
+=== RUN   TestOpusTCResidualWindowAfterRereadIsCoreCR19
+    z_opus_tc_cr19_test.go:33: delete outcome: err=<nil> refusal=&{Code:refused Message:PRECONDITION_FAILED: the state changed since it was read Inspection:<nil> Dependents:[]} result=<nil>
+    z_opus_tc_cr19_test.go:34: after delete: checkout exists=true .env exists=true branch kept=true
+--- PASS: TestOpusTCResidualWindowAfterRereadIsCoreCR19 (1.50s)
+PASS
+ok  	github.com/edynasty/LumenCortex-Desktop/internal/backend	3.514s
+exit=0

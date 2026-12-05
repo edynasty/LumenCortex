@@ -39,8 +39,12 @@ func TestRetainedJobBlocksPeerWorktreeCleanup(t *testing.T) {
 			t.Fatal(err)
 		}
 		waitJobState(t, engine, job.ID, session.JobCancelled, 20*time.Second)
-		if _, err := peer.RemoveSessionWorktree(ctx, handle.ID, WorktreeCleanup{}); err != nil {
-			t.Fatalf("removal after the job ended: %v", err)
+		if _, err := peer.RemoveSessionWorktree(ctx, handle.ID, WorktreeCleanup{}); !errors.Is(err, ErrWorktreeAutoMoveUnsupported) {
+			t.Fatalf("removal after job ended over existing dir: %v, want ErrWorktreeAutoMoveUnsupported", err)
+		}
+		gitIn(t, engine.workspace, "worktree", "remove", "--force", identity.Path)
+		if res, err := peer.RemoveSessionWorktree(ctx, handle.ID, WorktreeCleanup{}); err != nil || res.DirectoryRemoved || !res.BranchDeleted {
+			t.Fatalf("removal after job ended and local disposal: %+v %v", res, err)
 		}
 	})
 
@@ -61,11 +65,11 @@ func TestRetainedJobBlocksPeerWorktreeCleanup(t *testing.T) {
 	})
 }
 
-// The last write of a job can land after the first inspection, while its worktree is drained. The cleanup
-// re-inspects under the same lease after the drain, so a discard authorized by the old digest is refused and the
-// new bytes survive. The fixture is a disposable temporary worktree.
+// The last change can land after the first inspection, while its worktree is drained. Under Sol Option A,
+// existing checkout directories refuse pre-effect before draining; once the directory is locally disposed,
+// cleanup still re-inspects under the same lease after drain so a branch tip advance refuses Discard with ErrDiscardStale.
 func TestCleanupRevalidatesDiscardAfterJobDrain(t *testing.T) {
-	engine, _ := worktreeEngine(t)
+	engine, root := worktreeEngine(t)
 	handle, identity := attachedSession(t, engine, "discard drain")
 	ctx := context.Background()
 	draft := filepath.Join(identity.Path, "draft.txt")
@@ -76,14 +80,34 @@ func TestCleanupRevalidatesDiscardAfterJobDrain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := engine.RemoveSessionWorktree(ctx, handle.ID, WorktreeCleanup{Discard: &WorktreeDiscard{ExpectHead: in.Head, ExpectStatusDigest: in.StatusDigest}}); !errors.Is(err, ErrWorktreeAutoMoveUnsupported) {
+		t.Fatalf("discard over existing dir: %v, want ErrWorktreeAutoMoveUnsupported", err)
+	}
+	got, readErr := os.ReadFile(draft)
+	if readErr != nil || string(got) != "first draft\n" {
+		t.Fatalf("draft after refused discard: %q %v", got, readErr)
+	}
+
+	// After local directory and Git registration disposal, branch head drift during drain is still caught by replan.
+	gitIn(t, root, "worktree", "remove", "--force", identity.Path)
+	inGone, err := engine.InspectSessionWorktree(ctx, handle.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	lock, err := engine.acquireRun(ctx, handle.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer lock.Release()
-	discard := WorktreeCleanup{Discard: &WorktreeDiscard{ExpectHead: in.Head, ExpectStatusDigest: in.StatusDigest}}
-	_, lease, err := engine.cleanupOwnedWorktree(ctx, handle.ID, discard, func() error {
-		return os.WriteFile(draft, []byte("new work written during drain\n"), 0600)
+	discard := WorktreeCleanup{Discard: &WorktreeDiscard{ExpectHead: inGone.Head, ExpectStatusDigest: inGone.StatusDigest}}
+	_, lease, err := engine.cleanupOwnedWorktree(ctx, handle.ID, discard, func(prepare func(context.Context) error, worktree func(context.Context) error) error {
+		if err := prepare(ctx); err != nil {
+			return err
+		}
+		emptyTree := gitIn(t, root, "rev-parse", "HEAD^{tree}")
+		newCommit := gitIn(t, root, "commit-tree", emptyTree, "-p", inGone.Head, "-m", "commit during drain")
+		gitIn(t, root, "update-ref", "refs/heads/"+identity.Branch, newCommit)
+		return worktree(ctx)
 	}, nil)
 	if lease != nil {
 		_ = lease.Release()
@@ -91,8 +115,7 @@ func TestCleanupRevalidatesDiscardAfterJobDrain(t *testing.T) {
 	if !errors.Is(err, ErrDiscardStale) {
 		t.Fatalf("discard after the drain: %v, want ErrDiscardStale", err)
 	}
-	got, readErr := os.ReadFile(draft)
-	if readErr != nil || string(got) != "new work written during drain\n" {
-		t.Fatalf("new work after the refused discard: %q %v", got, readErr)
+	if !branchExists(root, identity.Branch) {
+		t.Fatal("branch deleted despite stale discard")
 	}
 }

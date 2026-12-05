@@ -1,0 +1,18 @@
+{
+  "cursor": "string-1",
+  "id": "string-1",
+  "type": "string-1",
+  "schemaVersion": 2,
+  "reliability": "string-1",
+  "sessionId": "string-1",
+  "runId": "string-1",
+  "workerId": "string-1",
+  "taskId": "string-1",
+  "phase": "string-1",
+  "at": "2026-12-01T00:00:00Z",
+  "data": {
+    "k": 1
+  },
+  "dataBytes": 2,
+  "dataOmitted": true
+}

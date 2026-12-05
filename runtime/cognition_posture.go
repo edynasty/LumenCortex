@@ -22,8 +22,21 @@ const (
 var ErrCognitionPostureConflict = session.ErrCognitionPostureConflict
 var ErrRunCognitionDisabled = session.ErrRunCognitionDisabled
 var ErrChildLaunchContract = session.ErrChildLaunchContract
+var ErrChildLaunchAborted = session.ErrChildLaunchAborted
+var ErrChildLaunchUnsettled = session.ErrChildLaunchUnsettled
 var ErrOrphanChild = session.ErrOrphanChild
 var ErrSessionStarted = session.ErrSessionStarted
+
+// ChildLaunchAbort is the durable recovery and local-disposal obligation recorded when an
+// execution child's first launch aborts after creating a worktree checkout that Core preserves
+// on disk under DT04-CR-19 Sol Option A.
+type ChildLaunchAbort = session.ChildLaunchAbort
+
+// ChildLaunchAbort returns the persisted launch-abort recovery obligation for sessionID,
+// or nil if the session has not recorded one.
+func (e *Engine) ChildLaunchAbort(ctx context.Context, sessionID string) (*ChildLaunchAbort, error) {
+	return e.store.ChildLaunchAbort(ctx, sessionID)
+}
 
 type cognitionRunKey struct{}
 
@@ -50,7 +63,12 @@ func (e *Engine) admitCognitionRun(ctx context.Context, id string, opts AgentOpt
 	if err != nil {
 		return opts, err
 	}
-	a, err := e.store.AdmitLaunch(ctx, id, runID, opts.Cognition, opts.parentAdmission, opts.parentSessionID)
+	var a session.RunAdmission
+	if opts.recovery != nil {
+		a, err = e.store.AdmitSuccessorLaunch(ctx, id, runID, opts.Cognition, *opts.recovery)
+	} else {
+		a, err = e.store.AdmitLaunch(ctx, id, runID, opts.Cognition, opts.parentAdmission, opts.parentSessionID)
+	}
 	if err != nil {
 		return opts, err
 	}
@@ -64,5 +82,5 @@ func (e *Engine) admitCognitionRun(ctx context.Context, id string, opts AgentOpt
 // Active, previously executed and parent sessions are refused. Worktree safety,
 // privacy fencing, pending cleanup and error reporting are unchanged.
 func (e *Engine) DiscardUnstartedSession(ctx context.Context, id string, cleanup WorktreeCleanup) (DeleteSessionResult, error) {
-	return e.deleteSession(ctx, id, cleanup, true, nil)
+	return e.deleteSession(ctx, id, cleanup, true, nil, nil)
 }
