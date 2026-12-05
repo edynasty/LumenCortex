@@ -1,11 +1,11 @@
 # 28. ACI 未来四臂评测方法设计（Future 4-Arm Evaluation Protocol）
 
-- **文档状态**：`FUTURE_EVALUATION_DESIGN_ONLY`（**本阶段 0 笔付费运行**；仅供后续独立评审与授权决策参考）
-- **关联架构**：`docs/cognitive-evolution/27-aci-phase1-architecture-design.md`
+- **文档状态**：`FUTURE_EVALUATION_DESIGN_ONLY`（**本阶段 0 笔付费运行**；仅供后续独立评审与授权决策参考；Phase 2 增补自适应轨迹分叉与因果有效 Placebo 触发配对规范）
+- **关联架构**：`docs/cognitive-evolution/27-aci-phase1-architecture-design.md`、`docs/cognitive-evolution/30-aci-phase2-grounded-pipeline-design.md`
 - **日期**：2026-12-05
 
 > [!WARNING]
-> **严格禁止自授权付费实验**：本文档只定义未来如果重启真实模型验证时必须满足的实验设计与方法论门禁。**ACI Phase 1 不执行任何真实模型调用，不重启 EXP-002-R，也不把当前 7 题样本作为独立验证集。**
+> **严格禁止自授权付费实验**：本文档只定义未来如果重启真实模型验证时必须满足的实验设计与方法论门禁。**ACI Phase 1/2 均不执行任何真实模型调用，不重启 EXP-002-R，也不把当前 7 题样本作为独立验证集。**
 
 ---
 
@@ -45,13 +45,30 @@
 | **Arm 3：`Adaptive Cognitive Intervention (ACI)`** | **开启**（永不封杀自主检索） | **开启**（默认静默 + 自适应触发 + L2 抑制 + 已有证据优先消歧 + 区间 NEVI + Locator-Only 去重） | 仅在 ACI 状态机输出 `NEED_DISAMBIGUATION` 或 `SUGGEST_PRECEDENT` 时于对应步骤 $t^*$ 触发 | 完整 ACI 自适应策略相对无记忆与自主拉取的净增量 |
 | **Arm 4：`Trigger-matched Placebo`** | **开启**（与 ACI 工具面完全一致） | 配对运行相同触发监控 | 仅在配对条件触发的相同时间点 $t^*$ 注入**无任务信息、与 ACI 实际输出严格对齐**的中性控制消息 | 剥离触发时机、Token 负载与注意力打断效应 |
 
-### 3.1 `Trigger-matched Placebo` 的四维对齐契约（修正 Stage 1B 缺陷）
+### 3.1 `Trigger-matched Placebo` 的四维对齐契约与轨迹分叉因果配对方案（Phase 2 深化）
 
-未来 `Trigger-matched Placebo` 严禁退回“固定 `t0` + 等字节”，必须同时在四个维度对齐：
-1. **触发时机对齐（Trigger Timing）**：仅当实时公开状态满足与 ACI 相同的触发门禁时才在第 $t^*$ 步发射；未触发的任务中，Placebo 与 Autonomous Pull 一样保持 `0` 注入。
-2. **工具面对齐（Tool Availability）**：与 Arm 2/3 暴露完全一致的工具集合与工具描述，防止系统提示前缀失配。
-3. **实际 Token 数对齐（Actual Token Count）**：按目标模型实际 tokenizer 校准控制提示的 Token 长度（误差控制在 `±2` tokens 以内），而非仅按 UTF-8 字节数对齐。
-4. **注意力打断结构对齐（Attention Disruption）**：模拟与 ACI 提示相同的消息角色、信封结构与只读检查提示结构，但不携带任何指向真实先例或根因线索的信息，从而精准剥离“打断模型思路”的注意力税。
+未来 `Trigger-matched Placebo` 严禁退回“固定 `t0` + 等字节”，更**严禁根据未来 Arm 3（ACI）的运行结果倒推或事后复制 Arm 4 的触发点**。
+
+#### 为什么必须显式处理自适应轨迹分叉（Trajectory Divergence）
+一旦 Arm 3（ACI）在步骤 $t^*$ 注入一次自适应提示，模型在第 $t^*+1$ 步起的行动轨迹、工具调用和失败序列就会与 Arm 2 / Arm 4 发生不可逆分叉（post-treatment divergence）。若采用“先跑 Arm 3 记录其触发步号 $\{t^*_1, t^*_2, \dots\}$，再在 Arm 4 的相同步号强行注入 Placebo”的**事后倒推（retroactive yoking）**：
+1. 违反因果顺序（使用同一测试样本未来的处理后结果决定另一臂的处理时机）；
+2. 在第 $t^*_2$ 步时，Arm 4 早已处于与 Arm 3 截然不同的任务状态（例如 Arm 4 此时正在正常推进而并未停滞），强行注入会制造人为的无关打断偏差，污染 `Arm 3 - Arm 4` 的因果估计。
+
+#### 预注册、因果有效的双层配对方案（零未来泄露）
+1. **主配对机制——在线因果触发孪生（Online Causal Trigger Twin，强制主臂）**：
+   - Arm 4 运行与 Arm 3 **完全相同的、仅依赖本臂历史已提交公开证据的在线触发谓词**（同一 `ACISessionMonitor`、同一停滞/重复失败/冲突触发逻辑、同一验证恢复重置规则、同一去重与预算上限），**零跨臂读取、零未来前瞻**。
+   - 当 Arm 4 自身在步骤 $t^\dagger$ 首次满足触发条件时，才注入与 ACI 对应权限层级（Level 1/2）在四维上严格对齐的中性控制消息；若 Arm 4 全程正常推进未触发，则与 Arm 2 一样保持 `0` 注入。
+   - 触发后的首次干预点 $t_1$ 在两臂均满足**干预前同分布**（因为首次干预前两臂在随机化与同初始快照下策略完全相同，不存在处理后分叉）。
+2. **可选辅助灵敏度分析——独立开发集预注册配对表（Independent-Split Pre-Registered Schedule，仅作辅助）**：
+   - 如需额外检查固定频率打断税，任何步号调度分布**必须**仅从与测试集完全不相交的独立先导/开发集预注册锁定，严禁使用测试集 Arm 3 的任何触发步号。
+3. **四维对齐契约（每次触发均强制校验）**：
+   - **触发机制对齐（Causal Trigger Parity）**：同一在线因果触发谓词与预算上限，禁止事后倒推。
+   - **工具面对齐（Tool Availability）**：与 Arm 2/3 暴露完全一致的工具集合与工具描述，防止系统提示前缀失配。
+   - **实际 Token 数对齐（Actual Token Count）**：按目标模型实际 tokenizer 校准控制提示的 Token 长度（误差控制在 `±2` tokens 以内），而非仅按 UTF-8 字节数对齐。
+   - **注意力打断结构对齐（Attention Disruption）**：模拟与 ACI 提示相同的消息角色、信封结构与只读检查提示结构，但不携带任何指向真实先例或根因线索的信息，从而精准剥离“打断模型思路”的注意力税。
+4. **主/次因果估计量（Estimands）分离声明**：
+   - **主估计量（Intent-to-Treat, ITT）**：全任务集上的任务级 Reward、TOTAL TOKENS、EFFECTIVE TIME、ACTUAL COST USD 对比（无条件于处理后是否触发，完全免受轨迹分叉选择偏倚）。
+   - **次级探索量（Triggered-Subset Conditional）**：按“是否触发首次干预（$T_1 < \infty$）”分层分析，明确标注为**处理后条件/探索性分析**（因首次干预后的多次触发受轨迹分叉影响，仅作机制诊断而不替代 ITT 主结论）。
 
 ---
 

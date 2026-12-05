@@ -33,6 +33,10 @@ type Call struct {
 	Batch   int
 	Tool    string
 	Args    string // the arguments as sessionlog.ArgsText renders them
+	// RawArgs preserves the authoritative, unflattened JSON tool arguments from Core Session Store
+	// (protocol.ToolCall.Arguments) without losing field boundaries or scalar types (ACI-P2-01).
+	// Nil only when a caller constructs a synthetic Call without structured JSON arguments.
+	RawArgs json.RawMessage
 	Result  string // the result content as the model saw it
 	Outcome Outcome
 	// Mutating: the call may have changed the workspace (any tool not known to be read-only).
@@ -104,6 +108,7 @@ func actionArgs(raw json.RawMessage) string {
 func Calls(s *corpus.Session) []Call {
 	type open struct {
 		tool, args string
+		rawArgs    json.RawMessage
 		batch      int
 	}
 	pending := map[string]open{}
@@ -112,7 +117,11 @@ func Calls(s *corpus.Session) []Call {
 		switch m.Role {
 		case "assistant":
 			for _, c := range m.ToolCalls {
-				pending[c.ID] = open{c.Name, actionArgs(c.Arguments), i + 1}
+				var rawCopy json.RawMessage
+				if len(c.Arguments) > 0 {
+					rawCopy = append(json.RawMessage(nil), c.Arguments...)
+				}
+				pending[c.ID] = open{c.Name, actionArgs(c.Arguments), rawCopy, i + 1}
 			}
 		case "tool":
 			o, ok := pending[m.ToolCallID]
@@ -120,7 +129,7 @@ func Calls(s *corpus.Session) []Call {
 				continue
 			}
 			delete(pending, m.ToolCallID)
-			c := Call{ID: m.ToolCallID, Seq: s.Seqs[i], Batch: o.batch, Tool: o.tool, Args: o.args, Result: m.Content, Mutating: !readOnly[o.tool],
+			c := Call{ID: m.ToolCallID, Seq: s.Seqs[i], Batch: o.batch, Tool: o.tool, Args: o.args, RawArgs: o.rawArgs, Result: m.Content, Mutating: !readOnly[o.tool],
 				NotStarted: m.Origin == protocol.OriginToolNotStarted || strings.HasPrefix(strings.TrimPrefix(m.Content, "[error]\n"), ompNotExecuted)}
 			if oc, ok := s.Calls[m.ToolCallID]; ok && oc.Known {
 				c.At = oc.At

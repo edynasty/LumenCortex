@@ -56,6 +56,7 @@ const (
 	ReasonFalseAnalogyAvoidWhen             ACIReasonCode = "REASON_FALSE_ANALOGY_AVOID_WHEN"
 	ReasonSymptomOnlyInsufficient           ACIReasonCode = "REASON_SYMPTOM_ONLY_INSUFFICIENT"
 	ReasonNeedReadOnlyProbe                 ACIReasonCode = "REASON_NEED_READONLY_PROBE"
+	ReasonLegacyProbeNeedsRevalidation      ACIReasonCode = "REASON_LEGACY_PROBE_NEEDS_REVALIDATION"
 	ReasonDisambiguationInsufficient        ACIReasonCode = "REASON_DISAMBIGUATION_EVIDENCE_INSUFFICIENT"
 	ReasonNEVIUnknownOrInsufficient         ACIReasonCode = "REASON_NEVI_UNKNOWN_OR_INSUFFICIENT"
 	ReasonNEVINegativeConservative          ACIReasonCode = "REASON_NEVI_NEGATIVE_CONSERVATIVE"
@@ -417,6 +418,39 @@ type ACICandidate struct {
 	NEVIInput ACINEVIInput `json:"neviInput"`
 }
 
+// ACIObservationState explicitly distinguishes observed truth, observed falsity, and unobservable/missing
+// records so missing historical data NEVER masquerades as zero-value negative observations (ACI-P2-02).
+type ACIObservationState string
+
+const (
+	ObsUnknown ACIObservationState = "UNKNOWN"
+	ObsTrue    ACIObservationState = "OBSERVED_TRUE"
+	ObsFalse   ACIObservationState = "OBSERVED_FALSE"
+)
+
+// ACIFieldAudit documents the exact provenance, observability, causal boundary, uncertainty, and
+// privacy scope for one field of an ACIStepInput extracted from real public records (ACI-P2-02).
+type ACIFieldAudit struct {
+	Field               string `json:"field"`
+	AuthoritativeSource string `json:"authoritativeSource"`
+	ExtractionRule      string `json:"extractionRule"`
+	Observable          bool   `json:"observable"`
+	Status              string `json:"status"` // "OBSERVED" | "UNKNOWN" | "MISSING_RECORD"
+	CommittedBoundary   string `json:"committedBoundary"`
+	UncertaintyNote     string `json:"uncertaintyNote,omitempty"`
+	PrivacyScope        string `json:"privacyScope"`
+}
+
+// ACIStepEvidenceAudit attaches machine-auditable source mapping to one converted ACIStepInput.
+type ACIStepEvidenceAudit struct {
+	SessionID         string          `json:"sessionId"`
+	BatchIndex        int             `json:"batchIndex"`
+	MaxCommittedSeq   int64           `json:"maxCommittedSeq"`
+	TaskStateVersion  int64           `json:"taskStateVersion"`
+	CommittedAtUTC    string          `json:"committedAtUtc,omitempty"`
+	Fields            []ACIFieldAudit `json:"fields"`
+}
+
 // ACIStepInput contains strictly public, causal observations up to the current step.
 // Future outcomes, hidden verifiers, and hidden model reasoning are structurally excluded.
 type ACIStepInput struct {
@@ -430,6 +464,17 @@ type ACIStepInput struct {
 	VerifyPassed               bool   `json:"verifyPassed"`
 	VerifyImproved             bool   `json:"verifyImproved"`
 	EvidenceHypothesisConflict bool   `json:"evidenceHypothesisConflict,omitempty"`
+
+	// Explicit tri-state observation semantics (ACI-P2-02): when populated, distinguishes
+	// OBSERVED_FALSE ("no progress / no failure") from UNKNOWN ("cannot observe / missing record").
+	ProgressState       ACIObservationState `json:"progressState,omitempty"`
+	FailureState        ACIObservationState `json:"failureState,omitempty"`
+	VerifyRanState      ACIObservationState `json:"verifyRanState,omitempty"`
+	VerifyPassedState   ACIObservationState `json:"verifyPassedState,omitempty"`
+	VerifyImprovedState ACIObservationState `json:"verifyImprovedState,omitempty"`
+
+	// Machine-auditable source mapping produced by the Phase 2 public evidence adapter.
+	EvidenceAudit *ACIStepEvidenceAudit `json:"evidenceAudit,omitempty"`
 
 	// Failure classification (ACI-01: infra vs domain strictly separated).
 	FailureObserved     bool           `json:"failureObserved"`
@@ -465,12 +510,14 @@ type ACIStepInput struct {
 }
 
 // ACIProbeSuggestion describes a read-only disambiguation probe recommendation (Level 2 authority).
+// ProbeArgs is the validated, versioned, provenance-bound machine authority; CommandTemplate is display-only.
 type ACIProbeSuggestion struct {
-	Tool                string   `json:"tool"`
-	CommandTemplate     string   `json:"commandTemplate"`
-	ExpectedCue         string   `json:"expectedCue"`
-	ExpectedCueFeatures []string `json:"expectedCueFeatures"`
-	SideEffectFree      bool     `json:"sideEffectFree"`
+	Tool                string               `json:"tool"`
+	ProbeArgs           *StructuredProbeArgs `json:"probeArgs"`
+	CommandTemplate     string               `json:"commandTemplate"` // display-only summary
+	ExpectedCue         string               `json:"expectedCue"`
+	ExpectedCueFeatures []string             `json:"expectedCueFeatures"`
+	SideEffectFree      bool                 `json:"sideEffectFree"`
 }
 
 // ACIShadowDecision is the complete, explainable Shadow Mode output for one causal step.

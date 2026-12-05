@@ -53,14 +53,21 @@ func (s StructuralSignature) Key() string {
 }
 
 // DisambiguatingProbe is a mandatory read-only check derived from real probe observations
-// (Astra P4-10 cue_from_observation, P5-L4-01/03/04) and evaluated via EvaluateDisambiguatingProbe.
+// (Astra P4-10 cue_from_observation, P5-L4-01/03/04, ACI-P2-01 structured ProbeArgs) and
+// evaluated via EvaluateDisambiguatingProbe.
+//
+// CommandTemplate is DISPLAY-ONLY and MUST NOT be parsed as machine-authoritative tool parameters.
+// ProbeArgs is the versioned, typed, schema-validated machine authority extracted directly from
+// raw JSON tool arguments (protocol.ToolCall.Arguments / monitor.Call.RawArgs).
 type DisambiguatingProbe struct {
-	Tool                string   `json:"tool"`
-	CommandTemplate     string   `json:"commandTemplate"`
-	ExpectedCue         string   `json:"expectedCue"`                   // highest-specificity discriminating cue from actual probe observation
-	ExpectedCueFeatures []string `json:"expectedCueFeatures,omitempty"` // structured discriminating features (P5-L4-01)
-	ProbeObserved       bool     `json:"probeObserved"`                 // MUST be true; rejects synthetic fallback cues (P5-L4-03)
-	SideEffectFree      bool     `json:"sideEffectFree"`
+	Tool                string               `json:"tool"`
+	CommandTemplate     string               `json:"commandTemplate"`               // display-only human summary; NEVER machine-authoritative
+	ProbeArgs           *StructuredProbeArgs `json:"probeArgs,omitempty"`           // authoritative typed probe args (ACI-P2-01)
+	LegacyUnstructured  bool                 `json:"legacyUnstructured,omitempty"`  // true when synthesized/loaded without raw structured JSON args -> needs revalidation
+	ExpectedCue         string               `json:"expectedCue"`                   // highest-specificity discriminating cue from actual probe observation
+	ExpectedCueFeatures []string             `json:"expectedCueFeatures,omitempty"` // structured discriminating features (P5-L4-01)
+	ProbeObserved       bool                 `json:"probeObserved"`                 // MUST be true; rejects synthetic fallback cues (P5-L4-03)
+	SideEffectFree      bool                 `json:"sideEffectFree"`
 }
 
 // ParameterizedRepair expresses bounded conditional strategy steps (high-risk ALWAYS host-gated).
@@ -158,6 +165,19 @@ func (s DiagnosticRepairSchema) Validate() error {
 	}
 	if !readProbeTools[s.Probe.Tool] || !s.Probe.SideEffectFree || !s.Probe.ProbeObserved || strings.TrimSpace(s.Probe.CommandTemplate) == "" || strings.TrimSpace(s.Probe.ExpectedCue) == "" {
 		return ErrUnobservedProbe
+	}
+	if s.Probe.ProbeArgs != nil {
+		var expectedSources []string
+		if len(s.ProvenanceSessions) > 0 || len(s.Counterexamples) > 0 {
+			prov, err := collectSchemaProvenanceClosure(s)
+			if err != nil {
+				return fmt.Errorf("probe args provenance closure invalid: %w", err)
+			}
+			expectedSources = prov
+		}
+		if err := ValidateStructuredProbeArgs(s.Probe.ProbeArgs, s.Probe.Tool, s.DefinitionVersion, expectedSources); err != nil {
+			return fmt.Errorf("structured probe args invalid: %w", err)
+		}
 	}
 	if !knowledge.SafeExperienceText(s.Probe.CommandTemplate, 256) || !knowledge.SafeExperienceText(s.Probe.ExpectedCue, 256) {
 		return errors.New("unsafe probe template or cue")
@@ -718,15 +738,33 @@ func SynthesizeSchema(ep *ContrastiveEpisode) (DiagnosticRepairSchema, error) {
 
 	sig := classifyStructure(failCall, diagLine, diagClass)
 	repairStep := sanitizeAndParameterize(ep.Calls[ep.RepairIdx].Tool + " on " + ep.Calls[ep.RepairIdx].Args)
-	probeTool := ep.Calls[ep.ProbeIdx].Tool
+	probeCall := ep.Calls[ep.ProbeIdx]
+	probeTool := probeCall.Tool
 	if !readProbeTools[probeTool] {
 		return DiagnosticRepairSchema{}, ErrUnobservedProbe
 	}
-	probeTemplate := sanitizeAndParameterize(ep.Calls[ep.ProbeIdx].Args)
-	if probeTemplate == "" {
-		probeTemplate = "read_file {target_file}"
+	var (
+		structuredProbeArgs *StructuredProbeArgs
+		legacyUnstructured  bool
+		probeTemplate       string
+	)
+	if len(strings.TrimSpace(string(probeCall.RawArgs))) > 0 {
+		pa, err := ExtractStructuredProbeArgs(probeTool, probeCall.RawArgs, 1, []string{ep.SessionID})
+		if err != nil {
+			return DiagnosticRepairSchema{}, fmt.Errorf("extract structured probe args: %w", err)
+		}
+		structuredProbeArgs = pa
+		probeTemplate = RenderDisplayProbeTemplate(pa)
+	} else {
+		// Legacy synthetic call without raw structured JSON arguments: preserve display template only
+		// and mark LegacyUnstructured=true so ACI NEVER guesses or fabricates machine parameters.
+		legacyUnstructured = true
+		probeTemplate = sanitizeAndParameterize(probeCall.Args)
+		if probeTemplate == "" {
+			probeTemplate = "read_file {target_file}"
+		}
 	}
-	cueFeatures := deriveObservedCueFeatures(ep.Calls[ep.ProbeIdx].Result)
+	cueFeatures := deriveObservedCueFeatures(probeCall.Result)
 	if len(cueFeatures) == 0 {
 		return DiagnosticRepairSchema{}, ErrUnobservedProbe
 	}
@@ -760,6 +798,8 @@ func SynthesizeSchema(ep *ContrastiveEpisode) (DiagnosticRepairSchema, error) {
 		Probe: DisambiguatingProbe{
 			Tool:                probeTool,
 			CommandTemplate:     sanitizeOptionalText(probeTemplate, 240),
+			ProbeArgs:           structuredProbeArgs,
+			LegacyUnstructured:  legacyUnstructured,
 			ExpectedCue:         sanitizeOptionalText(expectedCue, 240),
 			ExpectedCueFeatures: cueFeatures,
 			ProbeObserved:       true,
@@ -884,6 +924,13 @@ func ApplyInterventionalFeedbackWithPolicy(s *DiagnosticRepairSchema, fb Interve
 	sessionID := fb.SessionID
 	now := fb.ObservedAt
 	cleanCtx := sanitizeOptionalText(fb.DistinguishingContext, 200)
+	defer func() {
+		if s.Probe.ProbeArgs != nil {
+			if prov, err := collectSchemaProvenanceClosure(*s); err == nil {
+				_ = RebindStructuredProbeArgsProvenance(s.Probe.ProbeArgs, s.DefinitionVersion, prov)
+			}
+		}
+	}()
 	recordProvenance := func() {
 		if sessionID != "" && !slices.Contains(s.ProvenanceSessions, sessionID) {
 			s.ProvenanceSessions = append(s.ProvenanceSessions, sessionID)

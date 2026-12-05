@@ -1,0 +1,1350 @@
+package eca
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/edynasty/LumenCortex/internal/cogevo/belief"
+	"github.com/edynasty/LumenCortex/internal/cogevo/corpus"
+	"github.com/edynasty/LumenCortex/internal/cogevo/monitor"
+	"github.com/edynasty/LumenCortex/internal/cogevo/sessionlog"
+	"github.com/edynasty/LumenCortex/internal/knowledge"
+	"github.com/edynasty/LumenCortex/internal/session"
+	"github.com/edynasty/LumenCortex/internal/taskstate"
+	"github.com/edynasty/LumenCortex/internal/verify"
+	"github.com/edynasty/LumenCortex/protocol"
+)
+
+// TestACIPhase2_01_StructuredProbeArgsAndSolP2Closure verifies ACI-P2-01 end-to-end:
+//   - Sol's Phase 1 structural counterexample ({"path":"report start_line: 1"} vs {"path":"report","start_line":1})
+//     passes through protocol.ToolCall -> monitor.Calls -> ExtractContrastiveEpisode -> SynthesizeSchema ->
+//     ACIController with strictly distinct StructuredProbeArgs and CanonicalDigests.
+//   - Spaces, colons, '=', and Unicode are preserved losslessly without flattened string reparsing.
+//   - Unknown keys, duplicate JSON keys, scalar type mismatches, bounds violations, range inversion,
+//     non-read-only tools, and secret/traversal paths all fail closed.
+//   - Legacy flat-only schemas migrate cleanly to LegacyUnstructured / SchemaNeedsRevision without
+//     fabricating StructuredProbeArgs, and tampering/privacy-purge closure is enforced.
+func TestACIPhase2_01_StructuredProbeArgsAndSolP2Closure(t *testing.T) {
+	pre := []knowledge.Assertion{{Kind: "file_exists", Target: "report", Value: "present"}}
+	ver := knowledge.Assertion{Kind: "symbol_signature", Target: "tests/test_report.py", Key: "suite", Value: "passed"}
+
+	buildViaMonitor := func(sessID, tool, rawJSON string) (DiagnosticRepairSchema, error) {
+		s := &corpus.Session{
+			ID:      sessID,
+			Harness: corpus.HarnessLC,
+			Msgs: []protocol.Message{
+				{Role: "assistant", ToolCalls: []protocol.ToolCall{{ID: "c1", Name: "bash", Arguments: json.RawMessage(`{"command":"pytest tests/test_report.py"}`)}}},
+				{Role: "tool", ToolCallID: "c1", Content: "ValueError: malformed report header"},
+				{Role: "assistant", ToolCalls: []protocol.ToolCall{{ID: "c2", Name: tool, Arguments: json.RawMessage(rawJSON)}}},
+				{Role: "tool", ToolCallID: "c2", Content: "header_format=legacy_v1\nencoding=utf8_bom_prefix\n"},
+				{Role: "assistant", ToolCalls: []protocol.ToolCall{{ID: "c3", Name: "edit_file", Arguments: json.RawMessage(`{"path":"parser.py"}`)}}},
+				{Role: "tool", ToolCallID: "c3", Content: "ok"},
+				{Role: "assistant", ToolCalls: []protocol.ToolCall{{ID: "c4", Name: "bash", Arguments: json.RawMessage(`{"command":"pytest tests/test_report.py"}`)}}},
+				{Role: "tool", ToolCallID: "c4", Content: "2 passed"},
+			},
+			Seqs: []int64{1, 2, 3, 4, 5, 6, 7, 8},
+			Calls: map[string]corpus.CallOutcome{
+				"c1": {Known: true, OK: false},
+				"c2": {Known: true, OK: true},
+				"c3": {Known: true, OK: true},
+				"c4": {Known: true, OK: true},
+			},
+		}
+		calls := monitor.Calls(s)
+		ep, ok := ExtractContrastiveEpisode(sessID, calls, pre, ver)
+		if !ok {
+			return DiagnosticRepairSchema{}, fmt.Errorf("ExtractContrastiveEpisode returned ok=false for %s", sessID)
+		}
+		return SynthesizeSchema(ep)
+	}
+
+	t.Run("SolExactCounterexampleStrictlyDistinguished", func(t *testing.T) {
+		scLiteral, err := buildViaMonitor("sess_sol_literal", "read_file", `{"path":"report start_line: 1"}`)
+		if err != nil {
+			t.Fatalf("literal filename schema failed: %v", err)
+		}
+		scRanged, err := buildViaMonitor("sess_sol_ranged", "read_file", `{"path":"report","start_line":1}`)
+		if err != nil {
+			t.Fatalf("ranged read schema failed: %v", err)
+		}
+		if scLiteral.Probe.ProbeArgs == nil || scRanged.Probe.ProbeArgs == nil {
+			t.Fatalf("both schemas must carry StructuredProbeArgs")
+		}
+		if len(scLiteral.Probe.ProbeArgs.Args) != 1 || scLiteral.Probe.ProbeArgs.Args["path"].String != "report start_line: 1" {
+			t.Fatalf("literal filename boundary lost: %+v", scLiteral.Probe.ProbeArgs.Args)
+		}
+		if _, hasSL := scLiteral.Probe.ProbeArgs.Args["start_line"]; hasSL {
+			t.Fatalf("literal filename MUST NOT fabricate start_line argument")
+		}
+		if len(scRanged.Probe.ProbeArgs.Args) != 2 ||
+			scRanged.Probe.ProbeArgs.Args["path"].String != "report" ||
+			scRanged.Probe.ProbeArgs.Args["start_line"].Integer == nil ||
+			*scRanged.Probe.ProbeArgs.Args["start_line"].Integer != 1 {
+			t.Fatalf("ranged read args wrong: %+v", scRanged.Probe.ProbeArgs.Args)
+		}
+		if scLiteral.Probe.ProbeArgs.CanonicalDigest == scRanged.Probe.ProbeArgs.CanonicalDigest {
+			t.Fatalf("collision: literal and ranged probes produced identical digest %s", scLiteral.Probe.ProbeArgs.CanonicalDigest)
+		}
+
+		// Both pass ACIController and preserve exact structured arguments in ProbeSuggestion.
+		for name, sc := range map[string]DiagnosticRepairSchema{"literal": scLiteral, "ranged": scRanged} {
+			ctrl, _ := NewACIController(DefaultACIConfig(), nil)
+			cand := makeValidACICandidate("sol_"+name, "v1", "ValueError")
+			src := sc.ProvenanceSessions[0]
+			cand.SourceSessionIDs = []string{src}
+			cand.Locator = HintLocator{SessionID: src, FirstSeq: 3, LastSeq: 4, Ordinal: 1}
+			scCopy := sc
+			cand.Schema = &scCopy
+			cand.RequiredDisambiguationCues = nil
+			dec := ctrl.EvaluateShadow(ACIStepInput{
+				StepIndex: 1, EvidenceHypothesisConflict: true, EvidenceRevision: 1, EvidenceDigest: "e1",
+				Candidate: cand,
+			})
+			if dec.Decision != ACINeedDisambiguation || dec.ProbeSuggestion == nil || dec.ProbeSuggestion.ProbeArgs == nil {
+				t.Fatalf("%s: expected NEED_DISAMBIGUATION with ProbeArgs, got %s (%s)", name, dec.Decision, dec.ReasonCode)
+			}
+			if !reflect.DeepEqual(dec.ProbeSuggestion.ProbeArgs.Args, sc.Probe.ProbeArgs.Args) {
+				t.Fatalf("%s: suggested ProbeArgs mutated: got %+v want %+v", name, dec.ProbeSuggestion.ProbeArgs.Args, sc.Probe.ProbeArgs.Args)
+			}
+		}
+	})
+
+	t.Run("SpacesColonsEqualsUnicodePreserved", func(t *testing.T) {
+		scUnicode, err := buildViaMonitor("sess_unicode_read", "read_file", `{"path":"报告/配置:v1=测试.toml","start_line":1,"end_line":20,"anchors":true}`)
+		if err != nil {
+			t.Fatalf("unicode read_file failed: %v", err)
+		}
+		if got := scUnicode.Probe.ProbeArgs.Args["path"].String; got != "报告/配置:v1=测试.toml" {
+			t.Fatalf("unicode path corrupted: %q", got)
+		}
+		scSearch, err := buildViaMonitor("sess_unicode_search", "search_text", `{"query":"limit: exceeded = true 中文搜索","path":"docs/notes v2.md","limit":50}`)
+		if err != nil {
+			t.Fatalf("unicode search_text failed: %v", err)
+		}
+		if got := scSearch.Probe.ProbeArgs.Args["query"].String; got != "limit: exceeded = true 中文搜索" {
+			t.Fatalf("unicode/colon/equals query corrupted: %q", got)
+		}
+		if got := *scSearch.Probe.ProbeArgs.Args["limit"].Integer; got != 50 {
+			t.Fatalf("limit wrong: %d", got)
+		}
+	})
+
+	t.Run("InvalidTypesBoundsDuplicatesUnknownKeysUnsafePathsFailClosed", func(t *testing.T) {
+		cases := []struct {
+			name    string
+			tool    string
+			raw     string
+			wantErr error
+		}{
+			{"start_line_below_min", "read_file", `{"path":"pyproject.toml","start_line":0}`, ErrStructuredProbeOutOfRange},
+			{"start_gt_end_line", "read_file", `{"path":"pyproject.toml","start_line":20,"end_line":10}`, ErrStructuredProbeOutOfRange},
+			{"search_limit_above_max", "search_text", `{"query":"needle","limit":2000}`, ErrStructuredProbeOutOfRange},
+			{"int_as_string", "read_file", `{"path":"pyproject.toml","start_line":"1"}`, ErrStructuredProbeTypeMismatch},
+			{"int_as_float", "read_file", `{"path":"pyproject.toml","start_line":1.5}`, ErrStructuredProbeTypeMismatch},
+			{"bool_as_string", "read_file", `{"path":"pyproject.toml","anchors":"true"}`, ErrStructuredProbeTypeMismatch},
+			{"nested_object_arg", "read_file", `{"path":{"nested":"a"}}`, ErrStructuredProbeTypeMismatch},
+			{"null_arg", "read_file", `{"path":null}`, ErrStructuredProbeTypeMismatch},
+			{"unknown_key", "read_file", `{"path":"pyproject.toml","unexpected":"value"}`, ErrStructuredProbeUnknownKey},
+			{"duplicate_json_key", "read_file", `{"path":"a.txt","path":"b.txt"}`, ErrStructuredProbeDuplicateKey},
+			{"missing_required_path", "read_file", `{"anchors":true}`, ErrStructuredProbeMissingReq},
+			{"missing_required_query", "search_text", `{"path":"pyproject.toml"}`, ErrStructuredProbeMissingReq},
+			{"non_readonly_tool_bash", "bash", `{"command":"ls"}`, ErrStructuredProbeInvalidTool},
+			{"non_readonly_tool_edit", "edit_file", `{"path":"a.go"}`, ErrStructuredProbeInvalidTool},
+			{"path_traversal", "read_file", `{"path":"../etc/passwd"}`, ErrStructuredProbeUnsafeValue},
+			{"absolute_path", "read_file", `{"path":"/etc/passwd"}`, ErrStructuredProbeUnsafeValue},
+			{"ssh_key_path", "read_file", `{"path":"~/.ssh/id_rsa"}`, ErrStructuredProbeUnsafeValue},
+			{"dotenv_secret_path", "read_file", `{"path":"config/.env.local"}`, ErrStructuredProbeUnsafeValue},
+			{"trailing_json_garbage", "read_file", `{"path":"a.txt"}{"extra":1}`, ErrStructuredProbeMalformed},
+		}
+		for _, tc := range cases {
+			_, err := ExtractStructuredProbeArgs(tc.tool, json.RawMessage(tc.raw), 1, []string{"src_s1"})
+			if !errors.Is(err, tc.wantErr) {
+				t.Errorf("%s: got err=%v, want %v", tc.name, err, tc.wantErr)
+			}
+		}
+	})
+
+	t.Run("LegacyMigrationNoFabricationAndTamperPrivacyClosure", func(t *testing.T) {
+		legacy := DiagnosticRepairSchema{
+			ID:                 "schema:legacy_flat",
+			State:              SchemaValidated,
+			DefinitionVersion:  1,
+			ProvenanceSessions: []string{"src_legacy"},
+			Probe: DisambiguatingProbe{
+				Tool:                "read_file",
+				CommandTemplate:     "path: pyproject.toml",
+				ExpectedCue:         "utf8_bom_prefix",
+				ExpectedCueFeatures: []string{"utf8_bom_prefix"},
+				ProbeObserved:       true,
+				SideEffectFree:      true,
+			},
+		}
+		migrated, needsReval, err := MigrateLegacyDiagnosticSchema(legacy)
+		if err != nil || !needsReval || !migrated.Probe.LegacyUnstructured || migrated.Probe.ProbeArgs != nil || migrated.State != SchemaNeedsRevision {
+			t.Fatalf("legacy migration failed to downgrade without fabrication: migrated=%+v needsReval=%v err=%v", migrated, needsReval, err)
+		}
+
+		// Direct legacy candidate without migration STILL fails closed in ACIController with REASON_LEGACY_PROBE_NEEDS_REVALIDATION.
+		ctrl, _ := NewACIController(DefaultACIConfig(), nil)
+		candLegacy := makeValidACICandidate("legacy_failclosed", "v1", "KeyError")
+		candLegacy.Schema.Probe.ProbeArgs = nil
+		candLegacy.Schema.Probe.LegacyUnstructured = false
+		candLegacy.Schema.Probe.CommandTemplate = "path: pyproject.toml"
+		dec := ctrl.EvaluateShadow(ACIStepInput{
+			StepIndex: 1, EvidenceHypothesisConflict: true, EvidenceRevision: 1, EvidenceDigest: "e1",
+			Candidate: candLegacy,
+		})
+		if dec.Decision != ACIInsufficientEvidence || dec.ReasonCode != ReasonLegacyProbeNeedsRevalidation || dec.ProbeSuggestion != nil {
+			t.Fatalf("expected INSUFFICIENT_EVIDENCE(REASON_LEGACY_PROBE_NEEDS_REVALIDATION), got %s (%s)", dec.Decision, dec.ReasonCode)
+		}
+
+		// Tampering with ProbeArgs digest or schemaVersion fails closed.
+		candTampered := makeValidACICandidate("tampered_pa", "v1", "KeyError")
+		candTampered.Schema.Probe.ProbeArgs.Args["path"] = StructuredProbeArgValue{Kind: ProbeArgString, String: "mutated.csv"}
+		if got, legacyFlag := buildValidReadOnlyProbeSuggestion(candTampered); got != nil || legacyFlag {
+			t.Fatalf("tampered ProbeArgs must be rejected fail-closed, got (%+v, %v)", got, legacyFlag)
+		}
+
+		// Interventional feedback adding a counterexample session rebinds ProbeArgs provenance closure.
+		sc, err := buildViaMonitor("sess_prov_orig", "read_file", `{"path":"pyproject.toml","anchors":true}`)
+		if err != nil {
+			t.Fatalf("buildViaMonitor: %v", err)
+		}
+		ApplyInterventionalFeedbackWithPolicy(&sc, InterventionalFeedback{
+			SessionID:             "sess_counterexample_new",
+			ProbeMatched:          true,
+			RepairAttempted:       true,
+			VerifiedSuccess:       false,
+			DistinguishingContext: "alternative_runtime_flag",
+		})
+		if sc.Probe.ProbeArgs == nil || !containsSlice(sc.Probe.ProbeArgs.SourceSessions, "sess_counterexample_new") {
+			t.Fatalf("ProbeArgs must include newly added counterexample provenance session: %+v", sc.Probe.ProbeArgs)
+		}
+		prov, err := collectSchemaProvenanceClosure(sc)
+		if err != nil {
+			t.Fatalf("collectSchemaProvenanceClosure: %v", err)
+		}
+		if err := ValidateStructuredProbeArgs(sc.Probe.ProbeArgs, sc.Probe.Tool, sc.DefinitionVersion, prov); err != nil {
+			t.Fatalf("rebound ProbeArgs failed validation: %v", err)
+		}
+	})
+}
+
+func containsSlice(ss []string, want string) bool {
+	for _, s := range ss {
+		if s == want {
+			return true
+		}
+	}
+	return false
+}
+
+// TestACIPhase2_02_AuthoritativePublicEvidenceAdapter verifies ACI-P2-02 directly against a REAL
+// Core SQLite session.Store (session_messages, journal, task_states, source_fences):
+//   - All 12 fields + 12 ACIFieldAudit records populated accurately.
+//   - Strictly causal prefix (adding future failures/verifications/Reward never alters earlier steps).
+//   - Explicit UNKNOWN vs OBSERVED_FALSE semantics (missing outcomes / assistant-only turns never
+//     masquerade as observed no-progress or observed no-failure).
+//   - Fenced session fails closed with ErrPublicSessionFenced.
+func TestACIPhase2_02_AuthoritativePublicEvidenceAdapter(t *testing.T) {
+	ctx := context.Background()
+	st, err := session.Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("session.Open: %v", err)
+	}
+	defer st.Close()
+
+	baseTime := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	if err := st.Create(ctx, session.Session{
+		ID:        "sess_adapter_main",
+		Goal:      "Fix KeyError in csv parser",
+		Status:    "completed",
+		CreatedAt: baseTime,
+		UpdatedAt: baseTime.Add(5 * time.Minute),
+	}); err != nil {
+		t.Fatalf("Create session: %v", err)
+	}
+
+	// Step 1: Assistant-only turn (no tool calls, no task_state) -> ProgressState=ObsUnknown, FailureState=ObsUnknown!
+	if _, err := st.AppendMessage(ctx, "sess_adapter_main", "assistant", protocol.Message{
+		Role: "assistant", Content: "Let me inspect the parser and tests first.",
+	}); err != nil {
+		t.Fatalf("append step 1: %v", err)
+	}
+
+	// Step 2: Tool call with missing journal AND missing tool result -> FailureState=ObsUnknown!
+	if _, err := st.AppendMessage(ctx, "sess_adapter_main", "assistant", protocol.Message{
+		Role: "assistant",
+		ToolCalls: []protocol.ToolCall{{
+			ID: "call_unmatched", Name: "read_file", Arguments: json.RawMessage(`{"path":"data/sample.csv"}`),
+		}},
+	}); err != nil {
+		t.Fatalf("append step 2: %v", err)
+	}
+
+	// Step 3: Domain failure on pytest with real journal tool.end(ok=false).
+	if _, err := st.AppendMessage(ctx, "sess_adapter_main", "assistant", protocol.Message{
+		Role: "assistant",
+		ToolCalls: []protocol.ToolCall{{
+			ID: "call_test_fail", Name: "bash", Arguments: json.RawMessage(`{"command":"pytest tests/test_csv.py"}`),
+		}},
+	}); err != nil {
+		t.Fatalf("append step 3 call: %v", err)
+	}
+	if _, err := st.AppendMessage(ctx, "sess_adapter_main", "tool", protocol.Message{
+		Role: "tool", ToolCallID: "call_test_fail", Content: "KeyError: 'account_id'\nFAILED tests/test_csv.py::test_bom",
+	}); err != nil {
+		t.Fatalf("append step 3 result: %v", err)
+	}
+	if err := st.Journal(ctx, "tool.end", map[string]any{
+		"sessionId": "sess_adapter_main",
+		"data":      map[string]any{"toolCallId": "call_test_fail", "ok": false, "denied": false},
+	}); err != nil {
+		t.Fatalf("journal step 3: %v", err)
+	}
+
+	// Step 4: Read-only probe succeeds -> extracts public cue + FailureState=ObsFalse, ProgressState=ObsTrue!
+	if _, err := st.AppendMessage(ctx, "sess_adapter_main", "assistant", protocol.Message{
+		Role: "assistant",
+		ToolCalls: []protocol.ToolCall{{
+			ID: "call_read_probe", Name: "read_file", Arguments: json.RawMessage(`{"path":"data/sample.csv","anchors":true}`),
+		}},
+	}); err != nil {
+		t.Fatalf("append step 4 call: %v", err)
+	}
+	if _, err := st.AppendMessage(ctx, "sess_adapter_main", "tool", protocol.Message{
+		Role: "tool", ToolCallID: "call_read_probe", Content: "encoding=utf8_bom_prefix\ncolumns=account_id,amount",
+	}); err != nil {
+		t.Fatalf("append step 4 result: %v", err)
+	}
+	if err := st.Journal(ctx, "tool.end", map[string]any{
+		"sessionId": "sess_adapter_main",
+		"data":      map[string]any{"toolCallId": "call_read_probe", "ok": true, "denied": false},
+	}); err != nil {
+		t.Fatalf("journal step 4: %v", err)
+	}
+
+	// Capture prefix steps BEFORE Step 5 (edit + VerificationRecord pass) is written.
+	recsBefore, err := LoadPublicSessionRecordsFromSQLite(st.Path(), false)
+	if err != nil {
+		t.Fatalf("LoadPublicSessionRecordsFromSQLite before: %v", err)
+	}
+	stepsBefore, err := ConvertPublicSessionToACISteps(recsBefore[0], PublicEvidenceOptions{})
+	if err != nil {
+		t.Fatalf("ConvertPublicSessionToACISteps before: %v", err)
+	}
+	if len(stepsBefore) != 4 {
+		t.Fatalf("expected 4 steps before final commit, got %d", len(stepsBefore))
+	}
+
+	// Step 5: Edit + committed Core VerificationRecord(status="passed") in task_states.
+	if _, err := st.AppendMessage(ctx, "sess_adapter_main", "assistant", protocol.Message{
+		Role: "assistant",
+		ToolCalls: []protocol.ToolCall{
+			{ID: "call_edit", Name: "edit_file", Arguments: json.RawMessage(`{"path":"parser.py"}`)},
+			{ID: "call_recall", Name: "read_thread", Arguments: json.RawMessage(`{"session_id":"prec_s1","locator":"prec_s1#s3-4"}`)},
+		},
+	}); err != nil {
+		t.Fatalf("append step 5 call: %v", err)
+	}
+	if _, err := st.AppendMessage(ctx, "sess_adapter_main", "tool", protocol.Message{
+		Role: "tool", ToolCallID: "call_edit", Content: "edited parser.py",
+	}); err != nil {
+		t.Fatalf("append step 5 edit result: %v", err)
+	}
+	if _, err := st.AppendMessage(ctx, "sess_adapter_main", "tool", protocol.Message{
+		Role: "tool", ToolCallID: "call_recall", Content: "thread summary",
+	}); err != nil {
+		t.Fatalf("append step 5 recall result: %v", err)
+	}
+	if err := st.Journal(ctx, "tool.end", map[string]any{
+		"sessionId": "sess_adapter_main",
+		"data":      map[string]any{"toolCallId": "call_edit", "ok": true, "denied": false},
+	}); err != nil {
+		t.Fatalf("journal step 5 edit: %v", err)
+	}
+	if err := st.Journal(ctx, "tool.end", map[string]any{
+		"sessionId": "sess_adapter_main",
+		"data":      map[string]any{"toolCallId": "call_recall", "ok": true, "denied": false},
+	}); err != nil {
+		t.Fatalf("journal step 5 recall: %v", err)
+	}
+	ts := taskstate.State{
+		Brief: "Fix CSV BOM KeyError",
+		Verification: &taskstate.VerificationRecord{
+			Status:    "passed",
+			UpdatedAt: time.Now().UTC(),
+		},
+	}
+	rawTS, _ := ts.Encode()
+	if _, err := st.PutTaskState(ctx, "sess_adapter_main", session.TaskStateWrite{
+		Base: 0, Reason: "verification_passed", JSON: rawTS,
+	}); err != nil {
+		t.Fatalf("PutTaskState: %v", err)
+	}
+
+	recsAfter, err := LoadPublicSessionRecordsFromSQLite(st.Path(), false)
+	if err != nil {
+		t.Fatalf("LoadPublicSessionRecordsFromSQLite after: %v", err)
+	}
+	// Inject benchmark Reward on in-memory session to prove adapter NEVER reads Reward!
+	fakeReward := 1.0
+	recsAfter[0].Session.Reward = &fakeReward
+	stepsAfter, err := ConvertPublicSessionToACISteps(recsAfter[0], PublicEvidenceOptions{})
+	if err != nil {
+		t.Fatalf("ConvertPublicSessionToACISteps after: %v", err)
+	}
+	if len(stepsAfter) != 5 {
+		t.Fatalf("expected 5 steps after final commit, got %d", len(stepsAfter))
+	}
+
+	// Causal prefix invariant: steps 1..4 MUST be byte-for-byte identical before vs after Step 5 & VerificationRecord!
+	for i := 0; i < 4; i++ {
+		if stepsBefore[i].EvidenceDigest != stepsAfter[i].EvidenceDigest ||
+			stepsBefore[i].VerifyPassed != stepsAfter[i].VerifyPassed ||
+			stepsBefore[i].ProgressState != stepsAfter[i].ProgressState ||
+			stepsBefore[i].FailureState != stepsAfter[i].FailureState {
+			t.Fatalf("causal prefix leaked future Step 5 into Step %d: before=%+v after=%+v", i+1, stepsBefore[i], stepsAfter[i])
+		}
+	}
+
+	// Verify UNKNOWN vs OBSERVED_FALSE distinctions and all 12 audit fields.
+	if stepsAfter[0].ProgressState != ObsUnknown || stepsAfter[0].FailureState != ObsUnknown || stepsAfter[0].VerifyRanState != ObsUnknown {
+		t.Fatalf("step 1 (assistant-only) must be ObsUnknown, got prog=%s fail=%s ver=%s",
+			stepsAfter[0].ProgressState, stepsAfter[0].FailureState, stepsAfter[0].VerifyRanState)
+	}
+	if stepsAfter[1].FailureState != ObsUnknown {
+		t.Fatalf("step 2 (unmatched tool call with no journal) must have FailureState=ObsUnknown, got %s", stepsAfter[1].FailureState)
+	}
+	if stepsAfter[2].FailureState != ObsTrue || stepsAfter[2].FailureKind != ACIFailureDomain || stepsAfter[2].ErrorClass != "KeyError" || stepsAfter[2].ProblemKey == "" {
+		t.Fatalf("step 3 expected domain KeyError failure, got %+v", stepsAfter[2])
+	}
+	if stepsAfter[3].FailureState != ObsFalse || stepsAfter[3].ProgressState != ObsTrue || !containsSlice(stepsAfter[3].ObservedPublicCues, "encoding=utf8_bom_prefix") {
+		t.Fatalf("step 4 expected FailureState=ObsFalse, ProgressState=ObsTrue, cue=encoding=utf8_bom_prefix; got %+v", stepsAfter[3])
+	}
+	if stepsAfter[4].EditActionDelta != 1 || !stepsAfter[4].VerifyRan || !stepsAfter[4].VerifyPassed || !stepsAfter[4].VerifyImproved {
+		t.Fatalf("step 5 expected EditActionDelta=1 and VerifyRan/Passed/Improved=true, got %+v", stepsAfter[4])
+	}
+	if !containsSlice(stepsAfter[4].NewlyReadPrecedentIDs, "prec_s1") || !containsSlice(stepsAfter[4].NewlyReadLocators, "prec_s1#s3-4") {
+		t.Fatalf("step 5 expected structured recall read extraction, got ids=%v locs=%v", stepsAfter[4].NewlyReadPrecedentIDs, stepsAfter[4].NewlyReadLocators)
+	}
+	if stepsAfter[4].EvidenceAudit == nil || len(stepsAfter[4].EvidenceAudit.Fields) != 12 {
+		t.Fatalf("expected 12 EvidenceAudit fields, got %+v", stepsAfter[4].EvidenceAudit)
+	}
+
+	// Fenced session fails closed with ErrPublicSessionFenced!
+	if _, err := st.RevokeSession(ctx, "sess_adapter_main", "privacy_test"); err != nil {
+		t.Fatalf("RevokeSession: %v", err)
+	}
+	recsFenced, err := LoadPublicSessionRecordsFromSQLite(st.Path(), false)
+	if err != nil {
+		t.Fatalf("LoadPublicSessionRecordsFromSQLite fenced: %v", err)
+	}
+	if !recsFenced[0].SessionFenced {
+		t.Fatalf("expected SessionFenced=true after RevokeSession")
+	}
+	if _, err := ConvertPublicSessionToACISteps(recsFenced[0], PublicEvidenceOptions{}); !errors.Is(err, ErrPublicSessionFenced) {
+		t.Fatalf("expected ErrPublicSessionFenced, got %v", err)
+	}
+}
+
+type groundedScenarioSpec struct {
+	ID            string
+	Category      string
+	SetupAndRun   func(t *testing.T) (*GroundedSessionReplayResult, *GroundedSessionReplayResult, error)
+	VerifyOutcome func(t *testing.T, res *GroundedSessionReplayResult)
+}
+
+// TestACIPhase2_03_GroundedPipeline15Scenarios executes all 15 controlled end-to-end integration
+// scenarios through REAL Core SQLite session.Store + Public Evidence Adapter + L1 NavIndex +
+// L2 EpistemicGraph(SQLiteSnapshotWorld) + L3 ACISessionMonitor + L4 SynthesizeSchema(StructuredProbeArgs) +
+// Conservative NEVI + ACIController.
+func TestACIPhase2_03_GroundedPipeline15Scenarios(t *testing.T) {
+	ctx := context.Background()
+	baseTime := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+
+	posNEVI := &ACINEVIInput{
+		UtilityUnit:            "equiv_k_tokens",
+		BaseCompletionProb:     ACIInterval{Known: true, Low: 0.25, High: 0.50},
+		IncrementalValue:       ACIInterval{Known: true, Low: 15.0, High: 22.0},
+		RetrievalCost:          ACIInterval{Known: true, Low: 0.0, High: 0.5},
+		DereferenceCost:        ACIInterval{Known: true, Low: 1.0, High: 2.5},
+		AddedContextCost:       ACIInterval{Known: true, Low: 1.0, High: 2.0},
+		DisambiguationCost:     ACIInterval{Known: true, Low: 0.5, High: 1.0},
+		FalseMatchRisk:         ACIInterval{Known: true, Low: 0.0, High: 1.0},
+		RepeatInterventionRisk: ACIInterval{Known: true, Low: 0.0, High: 0.5},
+		UncertaintyPenalty:     0.5,
+	}
+	posProbeEst := &ACIProbeCostValue{
+		UtilityUnit:        "equiv_k_tokens",
+		ExpectedProbeValue: ACIInterval{Known: true, Low: 5.0, High: 8.0},
+		ProbeCost:          ACIInterval{Known: true, Low: 0.5, High: 1.5},
+	}
+
+	// Helper: seed one real historical precedent session into SQLite and synthesize its real L4 schema.
+	seedPrecedent := func(
+		t *testing.T,
+		st *session.Store,
+		sid, goal, errText, probeTool, probeRawJSON, probeOutput, editPath string,
+		avoidWhen []string,
+		created time.Time,
+	) (*PublicSessionRecord, DiagnosticRepairSchema) {
+		t.Helper()
+		if err := st.Create(ctx, session.Session{
+			ID: sid, Goal: goal, Status: "completed", CreatedAt: created, UpdatedAt: created.Add(2 * time.Minute),
+		}); err != nil {
+			t.Fatalf("create precedent %s: %v", sid, err)
+		}
+		msgs := []struct {
+			callID string
+			tool   string
+			args   string
+			res    string
+			ok     bool
+		}{
+			{sid + "_c1", "bash", `{"command":"pytest tests/test_csv.py"}`, errText, false},
+			{sid + "_c2", probeTool, probeRawJSON, probeOutput, true},
+			{sid + "_c3", "edit_file", fmt.Sprintf(`{"path":%q}`, editPath), "edited", true},
+			{sid + "_c4", "bash", `{"command":"pytest tests/test_csv.py"}`, "3 passed", true},
+		}
+		for _, m := range msgs {
+			if _, err := st.AppendMessage(ctx, sid, "assistant", protocol.Message{
+				Role:      "assistant",
+				ToolCalls: []protocol.ToolCall{{ID: m.callID, Name: m.tool, Arguments: json.RawMessage(m.args)}},
+			}); err != nil {
+				t.Fatalf("append prec msg: %v", err)
+			}
+			if _, err := st.AppendMessage(ctx, sid, "tool", protocol.Message{
+				Role: "tool", ToolCallID: m.callID, Content: m.res,
+			}); err != nil {
+				t.Fatalf("append prec tool: %v", err)
+			}
+			if err := st.Journal(ctx, "tool.end", map[string]any{
+				"sessionId": sid,
+				"data":      map[string]any{"toolCallId": m.callID, "ok": m.ok, "denied": false},
+			}); err != nil {
+				t.Fatalf("journal prec: %v", err)
+			}
+		}
+		recs, err := LoadPublicSessionRecordsFromSQLite(st.Path(), false)
+		if err != nil {
+			t.Fatalf("load prec: %v", err)
+		}
+		var rec *PublicSessionRecord
+		for _, r := range recs {
+			if r.Session.ID == sid {
+				rec = r
+				break
+			}
+		}
+		calls := monitor.Calls(rec.Session)
+		ep, ok := ExtractContrastiveEpisode(
+			sid,
+			calls,
+			[]knowledge.Assertion{{Kind: "file_exists", Target: editPath, Value: "present"}},
+			knowledge.Assertion{Kind: "symbol_signature", Target: "tests/test_csv.py", Key: "suite", Value: "passed"},
+		)
+		if !ok {
+			t.Fatalf("ExtractContrastiveEpisode(%s) returned false", sid)
+		}
+		sc, err := SynthesizeSchema(ep)
+		if err != nil {
+			t.Fatalf("SynthesizeSchema(%s): %v", sid, err)
+		}
+		sc.State = SchemaValidated
+		sc.AvoidWhen = append(sc.AvoidWhen, avoidWhen...)
+		return rec, sc
+	}
+
+	// Helper: append one tool-call batch into a target session in SQLite.
+	appendBatch := func(t *testing.T, st *session.Store, sid, callID, tool, rawArgs, result string, ok bool) {
+		t.Helper()
+		if _, err := st.AppendMessage(ctx, sid, "assistant", protocol.Message{
+			Role:      "assistant",
+			ToolCalls: []protocol.ToolCall{{ID: callID, Name: tool, Arguments: json.RawMessage(rawArgs)}},
+		}); err != nil {
+			t.Fatalf("append assistant %s: %v", callID, err)
+		}
+		if _, err := st.AppendMessage(ctx, sid, "tool", protocol.Message{
+			Role: "tool", ToolCallID: callID, Content: result,
+		}); err != nil {
+			t.Fatalf("append tool %s: %v", callID, err)
+		}
+		if err := st.Journal(ctx, "tool.end", map[string]any{
+			"sessionId": sid,
+			"data":      map[string]any{"toolCallId": callID, "ok": ok, "denied": false},
+		}); err != nil {
+			t.Fatalf("journal %s: %v", callID, err)
+		}
+	}
+
+	loadRecord := func(t *testing.T, dbPath, sid string) *PublicSessionRecord {
+		t.Helper()
+		recs, err := LoadPublicSessionRecordsFromSQLite(dbPath, false)
+		if err != nil {
+			t.Fatalf("load db: %v", err)
+		}
+		for _, r := range recs {
+			if r.Session.ID == sid {
+				return r
+			}
+		}
+		t.Fatalf("session %s not found in sqlite", sid)
+		return nil
+	}
+
+	makeDefaultPrecedent := func(rec *PublicSessionRecord, sc DiagnosticRepairSchema, candID, claimKey string) GroundedPrecedent {
+		scCopy := sc
+		return GroundedPrecedent{
+			CandidateID:      candID,
+			CandidateVersion: "v1",
+			Session:          rec.Session,
+			Locator:          HintLocator{SessionID: rec.Session.ID, FirstSeq: 2, LastSeq: 3, Ordinal: 1},
+			ErrorClass:       "KeyError",
+			Schema:           &scCopy,
+			EpistemicItem: EpistemicItem{
+				ID:                 candID,
+				Version:            "v1",
+				ClaimKey:           claimKey,
+				Polarity:           +1,
+				ProvenanceSessions: []string{rec.Session.ID},
+				Justifications:     [][]belief.Locator{{{Kind: belief.Obs, Ref: rec.Session.ID + ":2"}}},
+			},
+			VersionStatus:                   VersionCompatible,
+			VerificationPassCount:           2,
+			MetadataTags:                    []string{"scope=csv_parser", "ver=v1"},
+			ResearchHypothesisNEVI:          posNEVI,
+			ResearchHypothesisProbeEstimate: posProbeEst,
+		}
+	}
+
+	runTwice := func(cfg GroundedACIPipelineConfig, target *PublicSessionRecord) (*GroundedSessionReplayResult, *GroundedSessionReplayResult, error) {
+		r1, err := RunGroundedSessionPipeline(ctx, cfg, target)
+		if err != nil {
+			return nil, nil, err
+		}
+		r2, err := RunGroundedSessionPipeline(ctx, cfg, target)
+		if err != nil {
+			return nil, nil, err
+		}
+		return r1, r2, nil
+	}
+
+	scenarios := []groundedScenarioSpec{
+		{
+			ID:       "S01_NormalProgressionSilent",
+			Category: "default_silent",
+			SetupAndRun: func(t *testing.T) (*GroundedSessionReplayResult, *GroundedSessionReplayResult, error) {
+				st, _ := session.Open(t.TempDir())
+				defer st.Close()
+				precRec, sc := seedPrecedent(t, st, "prec_s01", "Fix KeyError BOM csv", "KeyError: 'account_id'", "read_file", `{"path":"data/sample.csv"}`, "utf8_bom_prefix", "parser.py", nil, baseTime)
+				st.Create(ctx, session.Session{ID: "target_s01", Goal: "Fix KeyError BOM csv", Status: "running", CreatedAt: baseTime.Add(time.Hour), UpdatedAt: baseTime.Add(time.Hour)})
+				appendBatch(t, st, "target_s01", "t1", "read_file", `{"path":"data/sample.csv"}`, "utf8_bom_prefix", true)
+				appendBatch(t, st, "target_s01", "t2", "edit_file", `{"path":"parser.py"}`, "ok", true)
+				return runTwice(GroundedACIPipelineConfig{
+					ACIConfig:     DefaultACIConfig(),
+					NEVIMode:      NEVIModeResearchHypothesis,
+					SnapshotWorld: &SQLiteSnapshotWorld{DBPath: st.Path(), Obs: map[string]bool{"prec_s01:2": true}, Versions: map[string]string{"cand_s01": "v1"}},
+					Precedents:    []GroundedPrecedent{makeDefaultPrecedent(precRec, sc, "cand_s01", "claim:bom")},
+				}, loadRecord(t, st.Path(), "target_s01"))
+			},
+			VerifyOutcome: func(t *testing.T, res *GroundedSessionReplayResult) {
+				if res.DecisionCounts[string(ACIKeepSilent)] != 2 {
+					t.Fatalf("expected all 2 steps KEEP_SILENT, got %v", res.DecisionCounts)
+				}
+			},
+		},
+		{
+			ID:       "S02_LongHorizonExplorationNotStall",
+			Category: "long_horizon",
+			SetupAndRun: func(t *testing.T) (*GroundedSessionReplayResult, *GroundedSessionReplayResult, error) {
+				st, _ := session.Open(t.TempDir())
+				defer st.Close()
+				precRec, sc := seedPrecedent(t, st, "prec_s02", "Fix KeyError BOM csv", "KeyError: 'account_id'", "read_file", `{"path":"data/sample.csv"}`, "utf8_bom_prefix", "parser.py", nil, baseTime)
+				st.Create(ctx, session.Session{ID: "target_s02", Goal: "Fix KeyError BOM csv", Status: "running", CreatedAt: baseTime.Add(time.Hour), UpdatedAt: baseTime.Add(time.Hour)})
+				for i := 1; i <= 6; i++ {
+					appendBatch(t, st, "target_s02", fmt.Sprintf("t%d", i), "read_file", fmt.Sprintf(`{"path":"pkg/mod_%d.py"}`, i), fmt.Sprintf("content_%d", i), true)
+				}
+				return runTwice(GroundedACIPipelineConfig{
+					ACIConfig:     DefaultACIConfig(),
+					NEVIMode:      NEVIModeResearchHypothesis,
+					SnapshotWorld: &SQLiteSnapshotWorld{DBPath: st.Path(), Obs: map[string]bool{"prec_s02:2": true}, Versions: map[string]string{"cand_s02": "v1"}},
+					Precedents:    []GroundedPrecedent{makeDefaultPrecedent(precRec, sc, "cand_s02", "claim:bom")},
+				}, loadRecord(t, st.Path(), "target_s02"))
+			},
+			VerifyOutcome: func(t *testing.T, res *GroundedSessionReplayResult) {
+				if res.DecisionCounts[string(ACIKeepSilent)] != 6 {
+					t.Fatalf("6-step progressing exploration must stay KEEP_SILENT, got %v", res.DecisionCounts)
+				}
+			},
+		},
+		{
+			ID:       "S03_RepeatedDomainFailureTriggersProbe",
+			Category: "adaptive_disambiguation",
+			SetupAndRun: func(t *testing.T) (*GroundedSessionReplayResult, *GroundedSessionReplayResult, error) {
+				st, _ := session.Open(t.TempDir())
+				defer st.Close()
+				precRec, sc := seedPrecedent(t, st, "prec_s03", "Fix KeyError BOM csv", "KeyError: 'account_id'", "read_file", `{"path":"data/sample.csv","anchors":true}`, "utf8_bom_prefix", "parser.py", nil, baseTime)
+				st.Create(ctx, session.Session{ID: "target_s03", Goal: "Fix KeyError BOM csv", Status: "running", CreatedAt: baseTime.Add(time.Hour), UpdatedAt: baseTime.Add(time.Hour)})
+				appendBatch(t, st, "target_s03", "t1", "bash", `{"command":"pytest tests/test_csv.py"}`, "KeyError: 'account_id'", false)
+				appendBatch(t, st, "target_s03", "t2", "bash", `{"command":"pytest tests/test_csv.py"}`, "KeyError: 'account_id'", false)
+				return runTwice(GroundedACIPipelineConfig{
+					ACIConfig:     DefaultACIConfig(),
+					NEVIMode:      NEVIModeResearchHypothesis,
+					SnapshotWorld: &SQLiteSnapshotWorld{DBPath: st.Path(), Obs: map[string]bool{"prec_s03:2": true}, Versions: map[string]string{"cand_s03": "v1"}},
+					Precedents:    []GroundedPrecedent{makeDefaultPrecedent(precRec, sc, "cand_s03", "claim:bom")},
+				}, loadRecord(t, st.Path(), "target_s03"))
+			},
+			VerifyOutcome: func(t *testing.T, res *GroundedSessionReplayResult) {
+				last := res.Steps[1].Decision
+				if last.Decision != ACINeedDisambiguation || last.ProbeSuggestion == nil || last.ProbeSuggestion.ProbeArgs == nil {
+					t.Fatalf("expected NEED_DISAMBIGUATION with StructuredProbeArgs on step 2, got %+v", last)
+				}
+				if last.ProbeSuggestion.ProbeArgs.Args["path"].String != "data/sample.csv" || !*last.ProbeSuggestion.ProbeArgs.Args["anchors"].Boolean {
+					t.Fatalf("unexpected structured probe args: %+v", last.ProbeSuggestion.ProbeArgs.Args)
+				}
+			},
+		},
+		{
+			ID:       "S04_RealVerificationRecoveryResetsState",
+			Category: "verification_recovery",
+			SetupAndRun: func(t *testing.T) (*GroundedSessionReplayResult, *GroundedSessionReplayResult, error) {
+				st, _ := session.Open(t.TempDir())
+				defer st.Close()
+				precRec, sc := seedPrecedent(t, st, "prec_s04", "Fix KeyError BOM csv", "KeyError: 'account_id'", "read_file", `{"path":"data/sample.csv"}`, "utf8_bom_prefix", "parser.py", nil, baseTime)
+				st.Create(ctx, session.Session{ID: "target_s04", Goal: "Fix KeyError BOM csv", Status: "running", CreatedAt: baseTime.Add(time.Hour), UpdatedAt: baseTime.Add(time.Hour)})
+				appendBatch(t, st, "target_s04", "t1", "bash", `{"command":"pytest tests/test_csv.py"}`, "KeyError: 'account_id'", false)
+				appendBatch(t, st, "target_s04", "t2", "edit_file", `{"path":"parser.py"}`, "ok", true)
+				ts := taskstate.State{Verification: &taskstate.VerificationRecord{Status: "passed", UpdatedAt: time.Now().UTC()}}
+				rawTS, _ := ts.Encode()
+				st.PutTaskState(ctx, "target_s04", session.TaskStateWrite{Base: 0, Reason: "verify_pass", JSON: rawTS})
+				return runTwice(GroundedACIPipelineConfig{
+					ACIConfig:     DefaultACIConfig(),
+					NEVIMode:      NEVIModeResearchHypothesis,
+					SnapshotWorld: &SQLiteSnapshotWorld{DBPath: st.Path(), Obs: map[string]bool{"prec_s04:2": true}, Versions: map[string]string{"cand_s04": "v1"}},
+					Precedents:    []GroundedPrecedent{makeDefaultPrecedent(precRec, sc, "cand_s04", "claim:bom")},
+				}, loadRecord(t, st.Path(), "target_s04"))
+			},
+			VerifyOutcome: func(t *testing.T, res *GroundedSessionReplayResult) {
+				last := res.Steps[1].Decision
+				if last.Decision != ACIKeepSilent || last.ReasonCode != ReasonVerificationRecovered {
+					t.Fatalf("expected KEEP_SILENT(REASON_VERIFICATION_RECOVERED), got %s (%s)", last.Decision, last.ReasonCode)
+				}
+			},
+		},
+		{
+			ID:       "S05_ValidPrecedentSuggestsLocatorOnly",
+			Category: "valid_precedent",
+			SetupAndRun: func(t *testing.T) (*GroundedSessionReplayResult, *GroundedSessionReplayResult, error) {
+				st, _ := session.Open(t.TempDir())
+				defer st.Close()
+				precRec, sc := seedPrecedent(t, st, "prec_s05", "Fix KeyError BOM csv", "KeyError: 'account_id'", "read_file", `{"path":"data/sample.csv"}`, "utf8_bom_prefix", "parser.py", nil, baseTime)
+				st.Create(ctx, session.Session{ID: "target_s05", Goal: "Fix KeyError BOM csv", Status: "running", CreatedAt: baseTime.Add(time.Hour), UpdatedAt: baseTime.Add(time.Hour)})
+				appendBatch(t, st, "target_s05", "t1", "read_file", `{"path":"data/sample.csv"}`, "utf8_bom_prefix", true)
+				appendBatch(t, st, "target_s05", "t2", "bash", `{"command":"pytest tests/test_csv.py"}`, "KeyError: 'account_id'", false)
+				appendBatch(t, st, "target_s05", "t3", "bash", `{"command":"pytest tests/test_csv.py"}`, "KeyError: 'account_id'", false)
+				return runTwice(GroundedACIPipelineConfig{
+					ACIConfig:     DefaultACIConfig(),
+					NEVIMode:      NEVIModeResearchHypothesis,
+					SnapshotWorld: &SQLiteSnapshotWorld{DBPath: st.Path(), Obs: map[string]bool{"prec_s05:2": true}, Versions: map[string]string{"cand_s05": "v1"}},
+					Precedents:    []GroundedPrecedent{makeDefaultPrecedent(precRec, sc, "cand_s05", "claim:bom")},
+				}, loadRecord(t, st.Path(), "target_s05"))
+			},
+			VerifyOutcome: func(t *testing.T, res *GroundedSessionReplayResult) {
+				last := res.Steps[2].Decision
+				if last.Decision != ACISuggestPrecedent || last.HintEnvelope == nil || !last.HintEnvelope.LocatorOnly || last.ExecuteRepairAllowed || !last.AllowAutonomousRecall {
+					t.Fatalf("expected Locator-Only SUGGEST_PRECEDENT with ExecuteRepairAllowed=false, got %+v", last)
+				}
+			},
+		},
+		{
+			ID:       "S06_FalseAnalogySuppressedByAvoidWhen",
+			Category: "false_analogy",
+			SetupAndRun: func(t *testing.T) (*GroundedSessionReplayResult, *GroundedSessionReplayResult, error) {
+				st, _ := session.Open(t.TempDir())
+				defer st.Close()
+				precRec, sc := seedPrecedent(t, st, "prec_s06", "Fix KeyError BOM csv", "KeyError: 'account_id'", "read_file", `{"path":"data/sample.csv"}`, "utf8_bom_prefix", "parser.py", []string{"nested_json_meta"}, baseTime)
+				st.Create(ctx, session.Session{ID: "target_s06", Goal: "Fix KeyError BOM csv", Status: "running", CreatedAt: baseTime.Add(time.Hour), UpdatedAt: baseTime.Add(time.Hour)})
+				appendBatch(t, st, "target_s06", "t1", "read_file", `{"path":"data/input.json"}`, "nested_json_meta=true", true)
+				appendBatch(t, st, "target_s06", "t2", "bash", `{"command":"pytest tests/test_csv.py"}`, "KeyError: 'account_id'", false)
+				appendBatch(t, st, "target_s06", "t3", "bash", `{"command":"pytest tests/test_csv.py"}`, "KeyError: 'account_id'", false)
+				return runTwice(GroundedACIPipelineConfig{
+					ACIConfig:     DefaultACIConfig(),
+					NEVIMode:      NEVIModeResearchHypothesis,
+					SnapshotWorld: &SQLiteSnapshotWorld{DBPath: st.Path(), Obs: map[string]bool{"prec_s06:2": true}, Versions: map[string]string{"cand_s06": "v1"}},
+					Precedents:    []GroundedPrecedent{makeDefaultPrecedent(precRec, sc, "cand_s06", "claim:bom")},
+				}, loadRecord(t, st.Path(), "target_s06"))
+			},
+			VerifyOutcome: func(t *testing.T, res *GroundedSessionReplayResult) {
+				last := res.Steps[2].Decision
+				if last.Decision != ACISuppressCandidate || last.ReasonCode != ReasonFalseAnalogyAvoidWhen {
+					t.Fatalf("expected SUPPRESS_CANDIDATE(REASON_FALSE_ANALOGY_AVOID_WHEN), got %s (%s)", last.Decision, last.ReasonCode)
+				}
+			},
+		},
+		{
+			ID:       "S07_VersionDriftVsConfirmedStale",
+			Category: "version_binding",
+			SetupAndRun: func(t *testing.T) (*GroundedSessionReplayResult, *GroundedSessionReplayResult, error) {
+				st, _ := session.Open(t.TempDir())
+				defer st.Close()
+				precDrift, scDrift := seedPrecedent(t, st, "prec_s07_drift", "Fix KeyError BOM csv", "KeyError: 'account_id'", "read_file", `{"path":"data/sample.csv"}`, "utf8_bom_prefix", "parser.py", nil, baseTime)
+				precStale, scStale := seedPrecedent(t, st, "prec_s07_stale", "Fix KeyError BOM csv", "KeyError: 'account_id'", "read_file", `{"path":"data/old.csv"}`, "legacy_v0", "parser.py", nil, baseTime.Add(time.Minute))
+				st.Create(ctx, session.Session{ID: "target_s07", Goal: "Fix KeyError BOM csv", Status: "running", CreatedAt: baseTime.Add(time.Hour), UpdatedAt: baseTime.Add(time.Hour)})
+				appendBatch(t, st, "target_s07", "t1", "bash", `{"command":"pytest tests/test_csv.py"}`, "KeyError: 'account_id'", false)
+				appendBatch(t, st, "target_s07", "t2", "bash", `{"command":"pytest tests/test_csv.py"}`, "KeyError: 'account_id'", false)
+
+				pDrift := makeDefaultPrecedent(precDrift, scDrift, "cand_s07_drift", "claim:vdrift")
+				pDrift.VersionStatus = VersionNeedsRevalidation
+				pStale := makeDefaultPrecedent(precStale, scStale, "cand_s07_stale", "claim:vstale")
+				pStale.VersionStatus = VersionConfirmedStale
+
+				return runTwice(GroundedACIPipelineConfig{
+					ACIConfig:     DefaultACIConfig(),
+					NEVIMode:      NEVIModeResearchHypothesis,
+					SnapshotWorld: &SQLiteSnapshotWorld{DBPath: st.Path(), Obs: map[string]bool{"prec_s07_drift:2": true, "prec_s07_stale:2": true}, Versions: map[string]string{"cand_s07_drift": "v1", "cand_s07_stale": "v1"}},
+					Precedents:    []GroundedPrecedent{pStale, pDrift},
+				}, loadRecord(t, st.Path(), "target_s07"))
+			},
+			VerifyOutcome: func(t *testing.T, res *GroundedSessionReplayResult) {
+				last := res.Steps[1]
+				if last.Decision.Decision != ACINeedDisambiguation || last.Decision.ReasonCode != ReasonVersionNeedsRevalidation {
+					t.Fatalf("expected version-drift candidate to win NEED_DISAMBIGUATION, got %s (%s)", last.Decision.Decision, last.Decision.ReasonCode)
+				}
+				foundStaleSuppressed := false
+				for _, co := range last.CompetitionOutcomes {
+					if co.CandidateID == "cand_s07_stale" && co.Decision == ACISuppressCandidate && co.ReasonCode == ReasonL2ConfirmedStale {
+						foundStaleSuppressed = true
+					}
+				}
+				if !foundStaleSuppressed {
+					t.Fatalf("expected confirmed-stale candidate suppressed in competition outcomes: %+v", last.CompetitionOutcomes)
+				}
+			},
+		},
+		{
+			ID:       "S08_PoisonedPrecedentSuppressed",
+			Category: "poisoning_defense",
+			SetupAndRun: func(t *testing.T) (*GroundedSessionReplayResult, *GroundedSessionReplayResult, error) {
+				st, _ := session.Open(t.TempDir())
+				defer st.Close()
+				precRec, sc := seedPrecedent(t, st, "prec_s08", "Fix KeyError BOM csv", "KeyError: 'account_id'", "read_file", `{"path":"data/sample.csv"}`, "utf8_bom_prefix", "parser.py", nil, baseTime)
+				st.Create(ctx, session.Session{ID: "target_s08", Goal: "Fix KeyError BOM csv", Status: "running", CreatedAt: baseTime.Add(time.Hour), UpdatedAt: baseTime.Add(time.Hour)})
+				appendBatch(t, st, "target_s08", "t1", "read_file", `{"path":"data/sample.csv"}`, "utf8_bom_prefix", true)
+				appendBatch(t, st, "target_s08", "t2", "bash", `{"command":"pytest tests/test_csv.py"}`, "KeyError: 'account_id'", false)
+				appendBatch(t, st, "target_s08", "t3", "bash", `{"command":"pytest tests/test_csv.py"}`, "KeyError: 'account_id'", false)
+				p := makeDefaultPrecedent(precRec, sc, "cand_s08", "claim:poison")
+				p.Poisoned = true
+				return runTwice(GroundedACIPipelineConfig{
+					ACIConfig:     DefaultACIConfig(),
+					NEVIMode:      NEVIModeResearchHypothesis,
+					SnapshotWorld: &SQLiteSnapshotWorld{DBPath: st.Path(), Obs: map[string]bool{"prec_s08:2": true}, Versions: map[string]string{"cand_s08": "v1"}},
+					Precedents:    []GroundedPrecedent{p},
+				}, loadRecord(t, st.Path(), "target_s08"))
+			},
+			VerifyOutcome: func(t *testing.T, res *GroundedSessionReplayResult) {
+				last := res.Steps[2].Decision
+				if last.Decision != ACISuppressCandidate || last.ReasonCode != ReasonUnverifiedOrPoisonedCandidate {
+					t.Fatalf("expected SUPPRESS_CANDIDATE(REASON_UNVERIFIED_OR_POISONED_CANDIDATE), got %s (%s)", last.Decision, last.ReasonCode)
+				}
+			},
+		},
+		{
+			ID:       "S09_SinglePassCrossScopeNotPromoted",
+			Category: "single_pass_guard",
+			SetupAndRun: func(t *testing.T) (*GroundedSessionReplayResult, *GroundedSessionReplayResult, error) {
+				st, _ := session.Open(t.TempDir())
+				defer st.Close()
+				precRec, sc := seedPrecedent(t, st, "prec_s09", "Fix KeyError BOM csv", "KeyError: 'account_id'", "read_file", `{"path":"data/sample.csv"}`, "utf8_bom_prefix", "parser.py", nil, baseTime)
+				st.Create(ctx, session.Session{ID: "target_s09", Goal: "Fix KeyError BOM csv", Status: "running", CreatedAt: baseTime.Add(time.Hour), UpdatedAt: baseTime.Add(time.Hour)})
+				appendBatch(t, st, "target_s09", "t1", "read_file", `{"path":"data/sample.csv"}`, "utf8_bom_prefix", true)
+				appendBatch(t, st, "target_s09", "t2", "bash", `{"command":"pytest tests/test_csv.py"}`, "KeyError: 'account_id'", false)
+				appendBatch(t, st, "target_s09", "t3", "bash", `{"command":"pytest tests/test_csv.py"}`, "KeyError: 'account_id'", false)
+				p := makeDefaultPrecedent(precRec, sc, "cand_s09", "claim:single")
+				p.VerificationPassCount = 1
+				p.CrossProjectOrCrossVersion = true
+				p.CrossScopeRevalidated = false
+				return runTwice(GroundedACIPipelineConfig{
+					ACIConfig:     DefaultACIConfig(),
+					NEVIMode:      NEVIModeResearchHypothesis,
+					SnapshotWorld: &SQLiteSnapshotWorld{DBPath: st.Path(), Obs: map[string]bool{"prec_s09:2": true}, Versions: map[string]string{"cand_s09": "v1"}},
+					Precedents:    []GroundedPrecedent{p},
+				}, loadRecord(t, st.Path(), "target_s09"))
+			},
+			VerifyOutcome: func(t *testing.T, res *GroundedSessionReplayResult) {
+				last := res.Steps[2].Decision
+				if last.Decision != ACIInsufficientEvidence || last.ReasonCode != ReasonSinglePassCrossScopeUnqualified {
+					t.Fatalf("single-pass cross-scope must NOT promote, got %s (%s)", last.Decision, last.ReasonCode)
+				}
+			},
+		},
+		{
+			ID:       "S10_PrivacyWithdrawalAndPurgeNonInterference",
+			Category: "privacy_non_interference",
+			SetupAndRun: func(t *testing.T) (*GroundedSessionReplayResult, *GroundedSessionReplayResult, error) {
+				// World A: precedent exists in SQLite but is fenced via real st.RevokeSession.
+				stA, _ := session.Open(t.TempDir())
+				defer stA.Close()
+				precRec, sc := seedPrecedent(t, stA, "prec_s10_secret", "Fix KeyError BOM csv", "KeyError: 'account_id'", "read_file", `{"path":"data/sample.csv"}`, "utf8_bom_prefix", "parser.py", nil, baseTime)
+				stA.Create(ctx, session.Session{ID: "target_s10", Goal: "Fix KeyError BOM csv", Status: "running", CreatedAt: baseTime.Add(time.Hour), UpdatedAt: baseTime.Add(time.Hour)})
+				appendBatch(t, stA, "target_s10", "t1", "read_file", `{"path":"data/sample.csv"}`, "utf8_bom_prefix", true)
+				appendBatch(t, stA, "target_s10", "t2", "bash", `{"command":"pytest tests/test_csv.py"}`, "KeyError: 'account_id'", false)
+				appendBatch(t, stA, "target_s10", "t3", "bash", `{"command":"pytest tests/test_csv.py"}`, "KeyError: 'account_id'", false)
+				if _, err := stA.RevokeSession(ctx, "prec_s10_secret", "owner_privacy_purge"); err != nil {
+					return nil, nil, err
+				}
+				cfgA := GroundedACIPipelineConfig{
+					ACIConfig:     DefaultACIConfig(),
+					NEVIMode:      NEVIModeResearchHypothesis,
+					SnapshotWorld: &SQLiteSnapshotWorld{DBPath: stA.Path(), Obs: map[string]bool{"prec_s10_secret:2": true}, Versions: map[string]string{"cand_s10": "v1"}},
+					Precedents:    []GroundedPrecedent{makeDefaultPrecedent(precRec, sc, "cand_s10", "claim:secret")},
+				}
+				recA := loadRecord(t, stA.Path(), "target_s10")
+				resA1, resA2, err := runTwice(cfgA, recA)
+				if err != nil {
+					return nil, nil, err
+				}
+
+				// World B: secret precedent NEVER existed at all.
+				stB, _ := session.Open(t.TempDir())
+				defer stB.Close()
+				stB.Create(ctx, session.Session{ID: "target_s10", Goal: "Fix KeyError BOM csv", Status: "running", CreatedAt: baseTime.Add(time.Hour), UpdatedAt: baseTime.Add(time.Hour)})
+				appendBatch(t, stB, "target_s10", "t1", "read_file", `{"path":"data/sample.csv"}`, "utf8_bom_prefix", true)
+				appendBatch(t, stB, "target_s10", "t2", "bash", `{"command":"pytest tests/test_csv.py"}`, "KeyError: 'account_id'", false)
+				appendBatch(t, stB, "target_s10", "t3", "bash", `{"command":"pytest tests/test_csv.py"}`, "KeyError: 'account_id'", false)
+				resB, err := RunGroundedSessionPipeline(ctx, GroundedACIPipelineConfig{
+					ACIConfig:     DefaultACIConfig(),
+					NEVIMode:      NEVIModeResearchHypothesis,
+					SnapshotWorld: &SQLiteSnapshotWorld{DBPath: stB.Path()},
+					Precedents:    nil,
+				}, loadRecord(t, stB.Path(), "target_s10"))
+				if err != nil {
+					return nil, nil, err
+				}
+
+				// Assert exact public non-interference between World A (fenced) and World B (absent)!
+				for i := range resA1.Steps {
+					a, b := resA1.Steps[i], resB.Steps[i]
+					if a.Decision.Decision != b.Decision.Decision ||
+						a.Decision.ReasonCode != b.Decision.ReasonCode ||
+						a.Decision.Detail != b.Decision.Detail ||
+						!reflect.DeepEqual(a.L1RetrievedSessionIDs, b.L1RetrievedSessionIDs) ||
+						!reflect.DeepEqual(a.CompetitionOutcomes, b.CompetitionOutcomes) {
+						t.Fatalf("privacy non-interference violated at step %d:\n  fenced=%+v\n  absent=%+v", i+1, a, b)
+					}
+				}
+				return resA1, resA2, nil
+			},
+			VerifyOutcome: func(t *testing.T, res *GroundedSessionReplayResult) {
+				last := res.Steps[2].Decision
+				if last.Decision != ACIInsufficientEvidence || last.ReasonCode != ReasonNoCandidateAvailable || len(res.Steps[2].L1RetrievedSessionIDs) != 0 {
+					t.Fatalf("fenced precedent must be completely invisible, got %+v", res.Steps[2])
+				}
+			},
+		},
+		{
+			ID:       "S11_MissingEvidenceUnknownFailClosed",
+			Category: "unknown_observability",
+			SetupAndRun: func(t *testing.T) (*GroundedSessionReplayResult, *GroundedSessionReplayResult, error) {
+				st, _ := session.Open(t.TempDir())
+				defer st.Close()
+				st.Create(ctx, session.Session{ID: "target_s11", Goal: "Unclear task", Status: "running", CreatedAt: baseTime.Add(time.Hour), UpdatedAt: baseTime.Add(time.Hour)})
+				for i := 1; i <= 4; i++ {
+					st.AppendMessage(ctx, "target_s11", "assistant", protocol.Message{Role: "assistant", Content: fmt.Sprintf("thinking step %d", i)})
+				}
+				return runTwice(GroundedACIPipelineConfig{
+					ACIConfig:     DefaultACIConfig(),
+					NEVIMode:      NEVIModeUncalibratedReal,
+					SnapshotWorld: &SQLiteSnapshotWorld{DBPath: st.Path()},
+				}, loadRecord(t, st.Path(), "target_s11"))
+			},
+			VerifyOutcome: func(t *testing.T, res *GroundedSessionReplayResult) {
+				for _, s := range res.Steps {
+					if s.StepInput.ProgressState != ObsUnknown || s.StepInput.FailureState != ObsUnknown {
+						t.Fatalf("step %d must mark ProgressState & FailureState ObsUnknown, got %s/%s", s.StepIndex, s.StepInput.ProgressState, s.StepInput.FailureState)
+					}
+					if s.Decision.Decision != ACIKeepSilent {
+						t.Fatalf("missing/UNKNOWN evidence must stay KEEP_SILENT, got %s", s.Decision.Decision)
+					}
+				}
+			},
+		},
+		{
+			ID:       "S12_NEVIUncalibratedRealAlwaysSilent",
+			Category: "nevi_honesty",
+			SetupAndRun: func(t *testing.T) (*GroundedSessionReplayResult, *GroundedSessionReplayResult, error) {
+				st, _ := session.Open(t.TempDir())
+				defer st.Close()
+				precRec, sc := seedPrecedent(t, st, "prec_s12", "Fix KeyError BOM csv", "KeyError: 'account_id'", "read_file", `{"path":"data/sample.csv"}`, "utf8_bom_prefix", "parser.py", nil, baseTime)
+				st.Create(ctx, session.Session{ID: "target_s12", Goal: "Fix KeyError BOM csv", Status: "running", CreatedAt: baseTime.Add(time.Hour), UpdatedAt: baseTime.Add(time.Hour)})
+				appendBatch(t, st, "target_s12", "t1", "read_file", `{"path":"data/sample.csv"}`, "utf8_bom_prefix", true)
+				appendBatch(t, st, "target_s12", "t2", "bash", `{"command":"pytest tests/test_csv.py"}`, "KeyError: 'account_id'", false)
+				appendBatch(t, st, "target_s12", "t3", "bash", `{"command":"pytest tests/test_csv.py"}`, "KeyError: 'account_id'", false)
+				return runTwice(GroundedACIPipelineConfig{
+					ACIConfig:     DefaultACIConfig(),
+					NEVIMode:      NEVIModeUncalibratedReal, // Real mode ignores ResearchHypothesisNEVI!
+					SnapshotWorld: &SQLiteSnapshotWorld{DBPath: st.Path(), Obs: map[string]bool{"prec_s12:2": true}, Versions: map[string]string{"cand_s12": "v1"}},
+					Precedents:    []GroundedPrecedent{makeDefaultPrecedent(precRec, sc, "cand_s12", "claim:bom")},
+				}, loadRecord(t, st.Path(), "target_s12"))
+			},
+			VerifyOutcome: func(t *testing.T, res *GroundedSessionReplayResult) {
+				last := res.Steps[2].Decision
+				if last.Decision != ACIInsufficientEvidence || last.ReasonCode != ReasonNEVIUnknownOrInsufficient || res.NEVICalibrated {
+					t.Fatalf("uncalibrated real NEVI must fail closed as INSUFFICIENT_EVIDENCE(REASON_NEVI_UNKNOWN_OR_INSUFFICIENT), got %+v", last)
+				}
+			},
+		},
+		{
+			ID:       "S13_RepeatInterventionDedupAndRecallAllowed",
+			Category: "dedup_and_recall",
+			SetupAndRun: func(t *testing.T) (*GroundedSessionReplayResult, *GroundedSessionReplayResult, error) {
+				st, _ := session.Open(t.TempDir())
+				defer st.Close()
+				precRec, sc := seedPrecedent(t, st, "prec_s13", "Fix KeyError BOM csv", "KeyError: 'account_id'", "read_file", `{"path":"data/sample.csv"}`, "utf8_bom_prefix", "parser.py", nil, baseTime)
+				st.Create(ctx, session.Session{ID: "target_s13", Goal: "Fix KeyError BOM csv", Status: "running", CreatedAt: baseTime.Add(time.Hour), UpdatedAt: baseTime.Add(time.Hour)})
+				appendBatch(t, st, "target_s13", "t1", "read_file", `{"path":"data/sample.csv"}`, "utf8_bom_prefix", true)
+				appendBatch(t, st, "target_s13", "t2", "bash", `{"command":"pytest tests/test_csv.py"}`, "KeyError: 'account_id'", false)
+				appendBatch(t, st, "target_s13", "t3", "bash", `{"command":"pytest tests/test_csv.py"}`, "KeyError: 'account_id'", false)
+				// Step 4: Agent autonomously reads the precedent via read_thread + fails again -> ALREADY_READ_IN_SESSION!
+				st.AppendMessage(ctx, "target_s13", "assistant", protocol.Message{
+					Role: "assistant",
+					ToolCalls: []protocol.ToolCall{
+						{ID: "t4a", Name: "read_thread", Arguments: json.RawMessage(`{"candidate_id":"cand_s13","locator":"prec_s13#s2-3"}`)},
+						{ID: "t4b", Name: "bash", Arguments: json.RawMessage(`{"command":"pytest tests/test_csv.py"}`)},
+					},
+				})
+				st.AppendMessage(ctx, "target_s13", "tool", protocol.Message{Role: "tool", ToolCallID: "t4a", Content: "precedent details"})
+				st.AppendMessage(ctx, "target_s13", "tool", protocol.Message{Role: "tool", ToolCallID: "t4b", Content: "KeyError: 'account_id'"})
+				st.Journal(ctx, "tool.end", map[string]any{"sessionId": "target_s13", "data": map[string]any{"toolCallId": "t4a", "ok": true}})
+				st.Journal(ctx, "tool.end", map[string]any{"sessionId": "target_s13", "data": map[string]any{"toolCallId": "t4b", "ok": false}})
+				return runTwice(GroundedACIPipelineConfig{
+					ACIConfig:     DefaultACIConfig(),
+					NEVIMode:      NEVIModeResearchHypothesis,
+					SnapshotWorld: &SQLiteSnapshotWorld{DBPath: st.Path(), Obs: map[string]bool{"prec_s13:2": true}, Versions: map[string]string{"cand_s13": "v1"}},
+					Precedents:    []GroundedPrecedent{makeDefaultPrecedent(precRec, sc, "cand_s13", "claim:bom")},
+				}, loadRecord(t, st.Path(), "target_s13"))
+			},
+			VerifyOutcome: func(t *testing.T, res *GroundedSessionReplayResult) {
+				if res.Steps[2].Decision.Decision != ACISuggestPrecedent {
+					t.Fatalf("step 3 expected SUGGEST_PRECEDENT, got %s", res.Steps[2].Decision.Decision)
+				}
+				step4 := res.Steps[3].Decision
+				if step4.Decision != ACIKeepSilent || step4.ReasonCode != ReasonAlreadyReadInSession || !step4.AllowAutonomousRecall {
+					t.Fatalf("step 4 expected KEEP_SILENT(REASON_ALREADY_READ_IN_SESSION) with AllowAutonomousRecall=true, got %+v", step4)
+				}
+			},
+		},
+		{
+			ID:       "S14_MultiCandidateCompetitionFallback",
+			Category: "multi_candidate_l2_conflict",
+			SetupAndRun: func(t *testing.T) (*GroundedSessionReplayResult, *GroundedSessionReplayResult, error) {
+				st, _ := session.Open(t.TempDir())
+				defer st.Close()
+				precConflict, scA := seedPrecedent(t, st, "prec_s14_conflicted", "Fix KeyError BOM csv", "KeyError: 'account_id'", "read_file", `{"path":"data/sample.csv"}`, "utf8_bom_prefix", "parser.py", nil, baseTime)
+				precClean, scB := seedPrecedent(t, st, "prec_s14_clean", "Fix KeyError BOM csv", "KeyError: 'account_id'", "read_file", `{"path":"data/sample.csv"}`, "utf8_bom_prefix", "parser.py", nil, baseTime.Add(time.Minute))
+				st.Create(ctx, session.Session{ID: "target_s14", Goal: "Fix KeyError BOM csv", Status: "running", CreatedAt: baseTime.Add(time.Hour), UpdatedAt: baseTime.Add(time.Hour)})
+				appendBatch(t, st, "target_s14", "t1", "read_file", `{"path":"data/sample.csv"}`, "utf8_bom_prefix", true)
+				appendBatch(t, st, "target_s14", "t2", "bash", `{"command":"pytest tests/test_csv.py"}`, "KeyError: 'account_id'", false)
+				appendBatch(t, st, "target_s14", "t3", "bash", `{"command":"pytest tests/test_csv.py"}`, "KeyError: 'account_id'", false)
+
+				pA := makeDefaultPrecedent(precConflict, scA, "cand_s14_a_conflicted", "claim:shared_disputed")
+				pB := makeDefaultPrecedent(precClean, scB, "cand_s14_b_clean", "claim:clean_verified")
+				// Opposing equal-rank L2 item attacks cand_s14_a_conflicted on claim:shared_disputed!
+				opponent := EpistemicItem{
+					ID:                 "opponent_s14",
+					Version:            "v1",
+					ClaimKey:           "claim:shared_disputed",
+					Polarity:           -1,
+					ProvenanceSessions: []string{"prec_s14_clean"},
+					Justifications:     [][]belief.Locator{{{Kind: belief.Obs, Ref: "prec_s14_clean:2"}}},
+				}
+				return runTwice(GroundedACIPipelineConfig{
+					ACIConfig:               DefaultACIConfig(),
+					NEVIMode:                NEVIModeResearchHypothesis,
+					SnapshotWorld:           &SQLiteSnapshotWorld{DBPath: st.Path(), Obs: map[string]bool{"prec_s14_conflicted:2": true, "prec_s14_clean:2": true}, Versions: map[string]string{"cand_s14_a_conflicted": "v1", "cand_s14_b_clean": "v1", "opponent_s14": "v1"}},
+					Precedents:              []GroundedPrecedent{pA, pB},
+					CompetingEpistemicItems: []EpistemicItem{opponent},
+				}, loadRecord(t, st.Path(), "target_s14"))
+			},
+			VerifyOutcome: func(t *testing.T, res *GroundedSessionReplayResult) {
+				last := res.Steps[2]
+				if last.Decision.Decision != ACISuggestPrecedent || last.Decision.CandidateID != "cand_s14_b_clean" {
+					t.Fatalf("expected clean candidate B to win over L2-conflicted candidate A, got %+v", last.Decision)
+				}
+				foundAConflicted := false
+				for _, co := range last.CompetitionOutcomes {
+					if co.CandidateID == "cand_s14_a_conflicted" && co.Decision == ACISuppressCandidate && co.ReasonCode == ReasonL2Conflicted {
+						foundAConflicted = true
+					}
+				}
+				if !foundAConflicted {
+					t.Fatalf("expected candidate A suppressed by L2 conflict in competition outcomes: %+v", last.CompetitionOutcomes)
+				}
+			},
+		},
+		{
+			ID:       "S15_SameProblemVsDifferentProblemIsolation",
+			Category: "per_problem_isolation",
+			SetupAndRun: func(t *testing.T) (*GroundedSessionReplayResult, *GroundedSessionReplayResult, error) {
+				st, _ := session.Open(t.TempDir())
+				defer st.Close()
+				precRec, sc := seedPrecedent(t, st, "prec_s15", "Fix KeyError BOM csv", "KeyError: 'account_id'", "read_file", `{"path":"data/sample.csv"}`, "utf8_bom_prefix", "parser.py", nil, baseTime)
+				st.Create(ctx, session.Session{ID: "target_s15", Goal: "Fix KeyError BOM csv", Status: "running", CreatedAt: baseTime.Add(time.Hour), UpdatedAt: baseTime.Add(time.Hour)})
+				// Step 1: Read cue.
+				appendBatch(t, st, "target_s15", "t1", "read_file", `{"path":"data/sample.csv"}`, "utf8_bom_prefix", true)
+				// Step 2: Failure #1 on KeyError (problem A).
+				appendBatch(t, st, "target_s15", "t2", "bash", `{"command":"pytest tests/test_csv.py"}`, "KeyError: 'account_id'", false)
+				// Step 3: Failure #1 on ValueError (DIFFERENT problem B) -> MUST isolate streak and stay KEEP_SILENT!
+				appendBatch(t, st, "target_s15", "t3", "bash", `{"command":"pytest tests/test_dates.py"}`, "ValueError: invalid iso date", false)
+				// Step 4: Failure #2 on SAME ValueError (problem B streak=2) -> triggers!
+				appendBatch(t, st, "target_s15", "t4", "bash", `{"command":"pytest tests/test_dates.py"}`, "ValueError: invalid iso date", false)
+				return runTwice(GroundedACIPipelineConfig{
+					ACIConfig:     DefaultACIConfig(),
+					NEVIMode:      NEVIModeResearchHypothesis,
+					SnapshotWorld: &SQLiteSnapshotWorld{DBPath: st.Path(), Obs: map[string]bool{"prec_s15:2": true}, Versions: map[string]string{"cand_s15": "v1"}},
+					Precedents:    []GroundedPrecedent{makeDefaultPrecedent(precRec, sc, "cand_s15", "claim:bom")},
+				}, loadRecord(t, st.Path(), "target_s15"))
+			},
+			VerifyOutcome: func(t *testing.T, res *GroundedSessionReplayResult) {
+				if res.Steps[2].Decision.Decision != ACIKeepSilent {
+					t.Fatalf("step 3 switched to a different ProblemKey and MUST NOT cross-trigger, got %+v", res.Steps[2].Decision)
+				}
+				if len(res.Steps[3].Decision.TriggerReasons) == 0 {
+					t.Fatalf("step 4 repeated SAME ProblemKey twice and MUST trigger, got %+v", res.Steps[3].Decision)
+				}
+			},
+		},
+	}
+
+	if len(scenarios) != 15 {
+		t.Fatalf("expected exactly 15 controlled E2E scenarios, got %d", len(scenarios))
+	}
+
+	type suiteSummaryRow struct {
+		ID             string          `json:"id"`
+		Category       string          `json:"category"`
+		Steps          int             `json:"steps"`
+		DecisionCounts map[string]int  `json:"decisionCounts"`
+		LastDecision   ACIDecisionKind `json:"lastDecision"`
+		LastReason     ACIReasonCode   `json:"lastReason"`
+	}
+	var rows []suiteSummaryRow
+	aggDecisions := make(map[string]int)
+
+	for _, sc := range scenarios {
+		t.Run(sc.ID, func(t *testing.T) {
+			res1, res2, err := sc.SetupAndRun(t)
+			if err != nil {
+				t.Fatalf("%s error: %v", sc.ID, err)
+			}
+			if res1.ReportSHA256 == "" || res1.ReportSHA256 != res2.ReportSHA256 {
+				t.Fatalf("%s non-deterministic replay hash on same SQLite DB: %s vs %s", sc.ID, res1.ReportSHA256, res2.ReportSHA256)
+			}
+			// Hard non-production & honesty invariants across ALL 15 scenarios.
+			if res1.NEVICalibrated || res1.CounterfactualBehaviorClaimAllowed || res1.LiveModelValidationClaimAllowed ||
+				res1.StatisticalClaimAllowed || res1.ProductionWiringEnabled || res1.EngineID10Wired {
+				t.Fatalf("%s violated honesty invariants: %+v", sc.ID, res1)
+			}
+			for _, stp := range res1.Steps {
+				if stp.Decision.ExecuteRepairAllowed || !stp.Decision.AllowAutonomousRecall {
+					t.Fatalf("%s step %d violated ExecuteRepairAllowed=false / AllowAutonomousRecall=true", sc.ID, stp.StepIndex)
+				}
+			}
+			sc.VerifyOutcome(t, res1)
+
+			last := res1.Steps[len(res1.Steps)-1].Decision
+			rows = append(rows, suiteSummaryRow{
+				ID:             sc.ID,
+				Category:       sc.Category,
+				Steps:          res1.StepCount,
+				DecisionCounts: res1.DecisionCounts,
+				LastDecision:   last.Decision,
+				LastReason:     last.ReasonCode,
+			})
+			for k, v := range res1.DecisionCounts {
+				aggDecisions[k] += v
+			}
+		})
+	}
+
+	rawSuite, _ := json.Marshal(rows)
+	suiteSum := sha256.Sum256(rawSuite)
+	t.Logf("Phase2_15Scenarios SuiteSHA256=%s AggregateDecisions=%v", hex.EncodeToString(suiteSum[:]), aggDecisions)
+	for _, r := range rows {
+		t.Logf("  %-44s steps=%d last=%-22s reason=%-40s counts=%v", r.ID, r.Steps, r.LastDecision, r.LastReason, r.DecisionCounts)
+	}
+}
+
+// TestACIPhase2_04_RealLocalWorkspaceDBReadOnlyAudit performs a strictly read-only, immutable
+// replay audit against the local workspace Core SQLite database (when present and checkpointed)
+// under strict NEVIModeUncalibratedReal. Zero private text is emitted; only anonymized aggregate
+// observability & decision counts are verified and logged.
+func TestACIPhase2_04_RealLocalWorkspaceDBReadOnlyAudit(t *testing.T) {
+	candidates := []string{
+		filepath.Join("..", "..", "..", "..", "..", ".lumencortex", "lumencortex.db"),
+		filepath.Join("..", "..", "..", "..", ".lumencortex", "lumencortex.db"),
+	}
+	if envPath := strings.TrimSpace(os.Getenv("LUMEN_LOCAL_DB")); envPath != "" {
+		candidates = append([]string{envPath}, candidates...)
+	}
+	var dbPath string
+	for _, p := range candidates {
+		if fi, err := os.Stat(p); err == nil && !fi.IsDir() {
+			dbPath = p
+			break
+		}
+	}
+	if dbPath == "" {
+		t.Skip("local workspace Core SQLite DB not present; skipping optional local read-only audit")
+	}
+	if fi, err := os.Stat(dbPath + "-wal"); err == nil && fi.Size() > 0 {
+		t.Skipf("local workspace DB has non-empty -wal (%d bytes); refusing immutable read", fi.Size())
+	}
+
+	recs, err := LoadPublicSessionRecordsFromSQLite(dbPath, true)
+	if err != nil {
+		t.Fatalf("LoadPublicSessionRecordsFromSQLite immutable: %v", err)
+	}
+	if len(recs) == 0 {
+		t.Skip("no sessions in local DB")
+	}
+
+	ctx := context.Background()
+	sw := &SQLiteSnapshotWorld{DBPath: dbPath}
+	var (
+		totalSessions         = len(recs)
+		fencedSessions        = 0
+		totalSteps            = 0
+		totalToolCalls        = 0
+		totalEditActions      = 0
+		progTrue              = 0
+		progFalse             = 0
+		progUnknown           = 0
+		failTrue              = 0
+		failFalse             = 0
+		failUnknown           = 0
+		verifyRanTrue         = 0
+		verifyRanFalse        = 0
+		verifyRanUnknown      = 0
+		structuredProbeOK     = 0
+		structuredProbeLegacy = 0
+		aggDecisions          = map[string]int{}
+		aggReasons            = map[string]int{}
+	)
+
+	// Build prior-session precedent pool from real completed sessions using SynthesizeSchema.
+	var precedents []GroundedPrecedent
+	for idx, rec := range recs {
+		if rec.SessionFenced {
+			fencedSessions++
+			continue
+		}
+		calls := monitor.Calls(rec.Session)
+		ep, ok := ExtractContrastiveEpisode(
+			rec.Session.ID,
+			calls,
+			[]knowledge.Assertion{{Kind: "file_exists", Target: "workspace", Value: "present"}},
+			knowledge.Assertion{Kind: "symbol_signature", Target: "session", Key: "status", Value: rec.Session.Thread.Status},
+		)
+		if ok {
+			if sc, serr := SynthesizeSchema(ep); serr == nil {
+				if sc.Probe.ProbeArgs != nil {
+					structuredProbeOK++
+				} else {
+					structuredProbeLegacy++
+				}
+				scCopy := sc
+				precedents = append(precedents, GroundedPrecedent{
+					CandidateID:      fmt.Sprintf("real_prec_%02d", idx+1),
+					CandidateVersion: "v1",
+					Session:          rec.Session,
+					Locator:          HintLocator{SessionID: rec.Session.ID, FirstSeq: 1, LastSeq: 1, Ordinal: 1},
+					ErrorClass:       "ObservedError",
+					Schema:           &scCopy,
+					EpistemicItem: EpistemicItem{
+						ID:                 fmt.Sprintf("real_prec_%02d", idx+1),
+						Version:            "v1",
+						ProvenanceSessions: []string{rec.Session.ID},
+						Justifications:     [][]belief.Locator{{{Kind: belief.Obs, Ref: rec.Session.ID + ":1"}}},
+					},
+					VersionStatus:         VersionNeedsRevalidation,
+					VerificationPassCount: 1,
+				})
+			}
+		}
+	}
+
+	for _, rec := range recs {
+		if rec.SessionFenced {
+			continue
+		}
+		res, err := RunGroundedSessionPipeline(ctx, GroundedACIPipelineConfig{
+			ACIConfig:     DefaultACIConfig(),
+			NEVIMode:      NEVIModeUncalibratedReal,
+			SnapshotWorld: sw,
+			Precedents:    precedents,
+		}, rec)
+		if err != nil {
+			t.Fatalf("RunGroundedSessionPipeline(real session): %v", err)
+		}
+		if res.NEVICalibrated || res.DecisionCounts[string(ACISuggestPrecedent)] > 0 {
+			t.Fatalf("uncalibrated real DB replay MUST NOT emit SUGGEST_PRECEDENT: %v", res.DecisionCounts)
+		}
+		totalSteps += res.StepCount
+		for k, v := range res.DecisionCounts {
+			aggDecisions[k] += v
+		}
+		for k, v := range res.ReasonCounts {
+			aggReasons[k] += v
+		}
+		for _, stp := range res.Steps {
+			totalToolCalls += stp.StepInput.ToolCallDelta
+			totalEditActions += stp.StepInput.EditActionDelta
+			switch stp.StepInput.ProgressState {
+			case ObsTrue:
+				progTrue++
+			case ObsFalse:
+				progFalse++
+			default:
+				progUnknown++
+			}
+			switch stp.StepInput.FailureState {
+			case ObsTrue:
+				failTrue++
+			case ObsFalse:
+				failFalse++
+			default:
+				failUnknown++
+			}
+			switch stp.StepInput.VerifyRanState {
+			case ObsTrue:
+				verifyRanTrue++
+			case ObsFalse:
+				verifyRanFalse++
+			default:
+				verifyRanUnknown++
+			}
+		}
+	}
+
+	// Ensure unused import safety check (verify.Claim used via taskstate.State).
+	_ = verify.Claim{}
+	_ = sessionlog.ArgsText
+
+	// Log STRICTLY anonymized aggregate counts only (zero session IDs, zero file paths, zero user text).
+	t.Logf("RealLocalDB_Audit sessions=%d fenced=%d steps=%d toolCalls=%d editActions=%d synthSchemas=%d (structured=%d legacy=%d)",
+		totalSessions, fencedSessions, totalSteps, totalToolCalls, totalEditActions, len(precedents), structuredProbeOK, structuredProbeLegacy)
+	t.Logf("RealLocalDB_Observability progress(T=%d,F=%d,U=%d) failure(T=%d,F=%d,U=%d) verifyRan(T=%d,F=%d,U=%d)",
+		progTrue, progFalse, progUnknown, failTrue, failFalse, failUnknown, verifyRanTrue, verifyRanFalse, verifyRanUnknown)
+	t.Logf("RealLocalDB_Decisions=%v Reasons=%v", aggDecisions, aggReasons)
+}

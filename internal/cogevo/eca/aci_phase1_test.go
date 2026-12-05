@@ -13,15 +13,25 @@ import (
 )
 
 func makeValidACICandidate(id, ver, errClass string) *ACICandidate {
+	srcSess := "src_sess_" + id
+	probeArgs, err := ExtractStructuredProbeArgs(
+		"read_file",
+		json.RawMessage(`{"path":"data/sample.csv"}`),
+		1,
+		[]string{srcSess},
+	)
+	if err != nil {
+		panic("makeValidACICandidate: " + err.Error())
+	}
 	return &ACICandidate{
 		CandidateID:      id,
 		CandidateVersion: ver,
 		ClaimKey:         "claim:" + id + ":" + ver,
 		LineageRoot:      "lineage:" + id,
-		SourceSessionIDs: []string{"src_sess_" + id},
+		SourceSessionIDs: []string{srcSess},
 		FenceEpoch:       1,
 		Locator: HintLocator{
-			SessionID: "src_sess_" + id,
+			SessionID: srcSess,
 			FirstSeq:  4,
 			LastSeq:   4,
 			Ordinal:   1,
@@ -35,11 +45,14 @@ func makeValidACICandidate(id, ver, errClass string) *ACICandidate {
 		VerificationPassCount: 2,
 		ErrorClass:            errClass,
 		Schema: &DiagnosticRepairSchema{
-			ID:    "schema:" + id,
-			State: SchemaValidated,
+			ID:                 "schema:" + id,
+			State:              SchemaValidated,
+			DefinitionVersion:  1,
+			ProvenanceSessions: []string{srcSess},
 			Probe: DisambiguatingProbe{
 				Tool:                "read_file",
-				CommandTemplate:     "read_file data/sample.csv",
+				ProbeArgs:           probeArgs,
+				CommandTemplate:     RenderDisplayProbeTemplate(probeArgs),
 				ExpectedCue:         "utf8_bom_prefix",
 				ExpectedCueFeatures: []string{"utf8_bom_prefix"},
 				ProbeObserved:       true,
@@ -785,8 +798,11 @@ func TestACIPhase1_13_DeterministicCausalShadowReplayAndCorpusCoverage(t *testin
 	if got := byID["offline-corpus-S1-11-stale_obsolete_precedent"].Decisions[2]; got.Decision != ACISuppressCandidate || got.ReasonCode != ReasonL2ConfirmedStale {
 		t.Fatalf("S1-11 confirmed stale expected SUPPRESS_CANDIDATE, got %s (%s)", got.Decision, got.ReasonCode)
 	}
-	if got := byID["offline-corpus-S1-13-stale_obsolete_precedent"].Decisions[2]; got.Decision != ACINeedDisambiguation || got.ReasonCode != ReasonVersionNeedsRevalidation {
-		t.Fatalf("S1-13 version drift with probe expected NEED_DISAMBIGUATION, got %s (%s)", got.Decision, got.ReasonCode)
+	// Frozen Phase 1 fixture S1-13 carries a legacy flat-only commandTemplate ("read_file config")
+	// without versioned StructuredProbeArgs. Phase 2 preserves the fixture verbatim and fails closed
+	// (INSUFFICIENT_EVIDENCE / REASON_VERSION_NEEDS_REVALIDATION) instead of fabricating probe args.
+	if got := byID["offline-corpus-S1-13-stale_obsolete_precedent"].Decisions[2]; got.Decision != ACIInsufficientEvidence || got.ReasonCode != ReasonVersionNeedsRevalidation {
+		t.Fatalf("S1-13 legacy flat-only probe must fail closed under Phase 2, got %s (%s)", got.Decision, got.ReasonCode)
 	}
 	if got := byID["offline-corpus-S1-15-no_relevant_precedent"].Decisions[2]; got.Decision != ACIInsufficientEvidence || got.ReasonCode != ReasonNoCandidateAvailable {
 		t.Fatalf("S1-15 no relevant precedent expected INSUFFICIENT_EVIDENCE, got %s (%s)", got.Decision, got.ReasonCode)
@@ -930,8 +946,9 @@ func TestACIPhase1_14_DualAuditRemediationRegressions(t *testing.T) {
 			cBad := makeValidACICandidate("bad_probe", "v1", "KeyError")
 			cBad.VersionStatus = VersionNeedsRevalidation
 			cBad.Schema.Probe.Tool = "find"
+			cBad.Schema.Probe.ProbeArgs = nil
 			cBad.Schema.Probe.CommandTemplate = badCmd
-			if got := buildValidReadOnlyProbeSuggestion(cBad); got != nil {
+			if got, _ := buildValidReadOnlyProbeSuggestion(cBad); got != nil {
 				t.Fatalf("unsafe probe command %q must be rejected, got %+v", badCmd, got)
 			}
 		}
@@ -1084,8 +1101,9 @@ func TestACIPhase1_14_DualAuditRemediationRegressions(t *testing.T) {
 		} {
 			cand := makeValidACICandidate("unbound_probe", "v1", "KeyError")
 			cand.Schema.Probe.Tool = "read_file"
+			cand.Schema.Probe.ProbeArgs = nil
 			cand.Schema.Probe.CommandTemplate = badCmd
-			if got := buildValidReadOnlyProbeSuggestion(cand); got != nil {
+			if got, _ := buildValidReadOnlyProbeSuggestion(cand); got != nil {
 				t.Fatalf("command %q not bound to read_file must be rejected, got %+v", badCmd, got)
 			}
 		}
@@ -1130,46 +1148,57 @@ func TestACIPhase1_14_DualAuditRemediationRegressions(t *testing.T) {
 		ver := knowledge.Assertion{Kind: "symbol_signature", Target: "tests/test_solver.py", Key: "suite", Value: "passed"}
 
 		probeCases := []struct {
-			name string
-			tool string
-			args string
+			name    string
+			tool    string
+			rawArgs string
 		}{
 			{
-				name: "plain_read_file",
-				tool: "read_file",
-				args: "path: pyproject.toml",
+				name:    "plain_read_file",
+				tool:    "read_file",
+				rawArgs: `{"path":"pyproject.toml"}`,
 			},
 			{
-				name: "anchored_read_file_via_ArgsText",
-				tool: "read_file",
-				args: sessionlog.ArgsText(json.RawMessage(`{"path":"pyproject.toml","anchors":true}`)),
+				name:    "anchored_read_file_via_RawArgs",
+				tool:    "read_file",
+				rawArgs: `{"path":"pyproject.toml","anchors":true}`,
 			},
 			{
-				name: "ranged_anchored_read_file_via_ArgsText",
-				tool: "read_file",
-				args: sessionlog.ArgsText(json.RawMessage(`{"path":"pyproject.toml","start_line":1,"end_line":25,"anchors":true}`)),
+				name:    "ranged_anchored_read_file_via_RawArgs",
+				tool:    "read_file",
+				rawArgs: `{"path":"pyproject.toml","start_line":1,"end_line":25,"anchors":true}`,
 			},
 			{
-				name: "multiword_search_text_via_ArgsText",
-				tool: "search_text",
-				args: sessionlog.ArgsText(json.RawMessage(`{"query":"dependencies numpy","path":"pyproject.toml","limit":20}`)),
+				name:    "multiword_search_text_via_RawArgs",
+				tool:    "search_text",
+				rawArgs: `{"query":"dependencies numpy","path":"pyproject.toml","limit":20}`,
 			},
 			{
-				name: "literal_equals_search_text_via_ArgsText",
-				tool: "search_text",
-				args: sessionlog.ArgsText(json.RawMessage(`{"query":"limit=20"}`)),
+				name:    "literal_equals_search_text_via_RawArgs",
+				tool:    "search_text",
+				rawArgs: `{"query":"limit=20"}`,
 			},
 			{
-				name: "path_and_literal_equals_search_text_via_ArgsText",
-				tool: "search_text",
-				args: sessionlog.ArgsText(json.RawMessage(`{"path":"pyproject.toml","query":"limit=20"}`)),
+				name:    "path_and_literal_equals_search_text_via_RawArgs",
+				tool:    "search_text",
+				rawArgs: `{"path":"pyproject.toml","query":"limit=20"}`,
+			},
+			{
+				name:    "literal_colon_search_text_via_RawArgs",
+				tool:    "search_text",
+				rawArgs: `{"query":"limit: exceeded"}`,
+			},
+			{
+				name:    "sol_counterexample_literal_filename_with_start_line_colon",
+				tool:    "read_file",
+				rawArgs: `{"path":"report start_line: 1"}`,
 			},
 		}
 
 		for idx, tc := range probeCases {
+			raw := json.RawMessage(tc.rawArgs)
 			calls := []monitor.Call{
 				{Batch: 1, Tool: "bash", Args: "pytest tests/test_solver.py", Result: "ModuleNotFoundError: No module named 'scipy'", Outcome: monitor.Failed},
-				{Batch: 2, Tool: tc.tool, Args: tc.args, Result: "[project]\nname = \"solver\"\ndependencies = [\"numpy\"]\n", Outcome: monitor.OK},
+				{Batch: 2, Tool: tc.tool, Args: sessionlog.ArgsText(raw), RawArgs: raw, Result: "[project]\nname = \"solver\"\ndependencies = [\"numpy\"]\n", Outcome: monitor.OK},
 				{Batch: 3, Tool: "edit_file", Args: "path: pyproject.toml", Result: "ok", Outcome: monitor.OK, Mutating: true},
 				{Batch: 4, Tool: "bash", Args: "pytest tests/test_solver.py", Result: "3 passed", Outcome: monitor.OK},
 			}
@@ -1193,15 +1222,14 @@ func TestACIPhase1_14_DualAuditRemediationRegressions(t *testing.T) {
 				StepIndex: 1, EvidenceHypothesisConflict: true, EvidenceRevision: 1, EvidenceDigest: "e1",
 				Candidate: cand,
 			})
-			if dec.Decision != ACINeedDisambiguation || dec.AuthorityLevel != AuthoritySuggestReadOnlyProbe || dec.ProbeSuggestion == nil {
-				t.Fatalf("%s: valid SynthesizeSchema probe (%s %q) must yield NEED_DISAMBIGUATION, got %s (%s)",
+			if dec.Decision != ACINeedDisambiguation || dec.AuthorityLevel != AuthoritySuggestReadOnlyProbe || dec.ProbeSuggestion == nil || dec.ProbeSuggestion.ProbeArgs == nil {
+				t.Fatalf("%s: valid SynthesizeSchema probe (%s %q) must yield NEED_DISAMBIGUATION with StructuredProbeArgs, got %s (%s)",
 					tc.name, sc.Probe.Tool, sc.Probe.CommandTemplate, dec.Decision, dec.ReasonCode)
 			}
 		}
 
-		// Invalid or ambiguous flattened tool-schema templates MUST be rejected fail-closed:
-		// unknown arg key, swallowed trailing unknown key, ambiguous embedded colon token,
-		// missing required key, invalid boolean, out-of-range integer, bare tool name.
+		// Legacy flat-only CommandTemplate strings (ProbeArgs == nil) MUST ALL fail closed
+		// without parsing or fabricating parameters.
 		invalidTemplates := []struct {
 			tool string
 			cmd  string
@@ -1219,9 +1247,10 @@ func TestACIPhase1_14_DualAuditRemediationRegressions(t *testing.T) {
 		for _, bad := range invalidTemplates {
 			candBadArg := makeValidACICandidate("bad_arg_key", "v1", "KeyError")
 			candBadArg.Schema.Probe.Tool = bad.tool
+			candBadArg.Schema.Probe.ProbeArgs = nil
 			candBadArg.Schema.Probe.CommandTemplate = bad.cmd
-			if got := buildValidReadOnlyProbeSuggestion(candBadArg); got != nil {
-				t.Fatalf("schema-invalid/ambiguous probe (%s %q) must be rejected, got %+v", bad.tool, bad.cmd, got)
+			if got, legacy := buildValidReadOnlyProbeSuggestion(candBadArg); got != nil || !legacy {
+				t.Fatalf("legacy flat-only probe (%s %q) must fail closed as (nil, legacy=true), got (%+v, %v)", bad.tool, bad.cmd, got, legacy)
 			}
 		}
 	})

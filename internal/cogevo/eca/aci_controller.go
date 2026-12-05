@@ -3,14 +3,10 @@ package eca
 import (
 	"fmt"
 	"math"
-	"os"
 	"slices"
-	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/edynasty/LumenCortex/internal/knowledge"
-	"github.com/edynasty/LumenCortex/internal/toolset"
 )
 
 // ACICandidateEmissionKey identifies a specific candidate + version pair for exact deduplication
@@ -147,9 +143,31 @@ func hasHiddenReasoningInput(in ACIStepInput) bool {
 	return in.ContainsHiddenReasoning || strings.TrimSpace(in.PrivateReasoningPayload) != ""
 }
 
+// ACICandidateCompetitionOutcome records the non-leaking public evaluation result of one
+// non-fenced candidate during multi-candidate competition (ACI-P2-03). PrivacyWithheld and
+// SourceFenced candidates are stripped BEFORE competition and NEVER appear here.
+type ACICandidateCompetitionOutcome struct {
+	CandidateID      string          `json:"candidateId"`
+	CandidateVersion string          `json:"candidateVersion"`
+	Decision         ACIDecisionKind `json:"decision"`
+	ReasonCode       ACIReasonCode   `json:"reasonCode"`
+}
+
 // EvaluateShadow evaluates one strictly causal step using ONLY public observations up to step t.
 // It never touches live models, Core execution paths, or hidden reasoning.
 func (c *ACIController) EvaluateShadow(in ACIStepInput) ACIShadowDecision {
+	var cands []*ACICandidate
+	if in.Candidate != nil {
+		cands = []*ACICandidate{in.Candidate}
+	}
+	dec, _ := c.EvaluateShadowCandidates(in, cands)
+	return dec
+}
+
+// EvaluateShadowCandidates evaluates one strictly causal step against a ranked list of competing
+// candidates (ACI-P2-03), advancing ACISessionMonitor state EXACTLY ONCE and enforcing privacy
+// non-interference (stripping PrivacyWithheld/SourceFenced candidates before public ranking/trace).
+func (c *ACIController) EvaluateShadowCandidates(in ACIStepInput, candidates []*ACICandidate) (ACIShadowDecision, []ACICandidateCompetitionOutcome) {
 	// Gate 0: Hidden-reasoning hard boundary BEFORE copying any evidence fields or mutating state.
 	// Redacts EvidenceDigest & EvidenceRevision so sensitive markers cannot leak into output.
 	if hasHiddenReasoningInput(in) {
@@ -162,7 +180,7 @@ func (c *ACIController) EvaluateShadow(in ACIStepInput) ACIShadowDecision {
 			AllowAutonomousRecall:   true,
 			HiddenReasoningRejected: true,
 			Detail:                  "hidden reasoning input rejected; ACI operates strictly on public execution signals",
-		}
+		}, nil
 	}
 
 	evDigest := effectiveEvidenceDigest(in)
@@ -181,7 +199,7 @@ func (c *ACIController) EvaluateShadow(in ACIStepInput) ACIShadowDecision {
 		base.Decision = ACIInsufficientEvidence
 		base.ReasonCode = ReasonNoCandidateAvailable
 		base.Detail = "uninitialized ACI controller"
-		return base
+		return base, nil
 	}
 
 	m := c.Monitor
@@ -224,43 +242,79 @@ func (c *ACIController) EvaluateShadow(in ACIStepInput) ACIShadowDecision {
 
 	// Gate 1 & Gate 2: Apply trusted verification recovery even if the same step also recorded an
 	// infrastructure failure, while still excluding infrastructure failures from domain intervention.
+	failureObserved := in.FailureObserved
+	if in.FailureState == ObsUnknown {
+		failureObserved = false
+	}
+	verifyRan := in.VerifyRan
+	if in.VerifyRanState == ObsUnknown {
+		verifyRan = false
+	}
+	verifyPassed := in.VerifyPassed
+	if in.VerifyPassedState == ObsUnknown {
+		verifyPassed = false
+	}
+	verifyImproved := in.VerifyImproved
+	if in.VerifyImprovedState == ObsUnknown {
+		verifyImproved = false
+	}
+
 	failureKind := ClassifyACIFailure(in.FailureKind, in.ErrorClass, in.ErrorDetail)
-	if in.VerifyRan && in.VerifyPassed {
+	if verifyRan && verifyPassed {
 		m.resetFailureAndStallState(in.StepIndex)
-		if in.FailureObserved && failureKind == ACIFailureInfra {
+		if failureObserved && failureKind == ACIFailureInfra {
 			m.InfraFailures++
 			base.Decision = ACIKeepSilent
 			base.ReasonCode = ReasonInfraFailureExcluded
 			base.Detail = "verification succeeded and reset domain failure state; infrastructure failure excluded from domain intervention"
-			return base
+			return base, nil
 		}
 		base.Decision = ACIKeepSilent
 		base.ReasonCode = ReasonVerificationRecovered
 		base.Detail = "verification succeeded; failure and stall state reset"
-		return base
+		return base, nil
 	}
 
-	if in.FailureObserved && failureKind == ACIFailureInfra {
+	if failureObserved && failureKind == ACIFailureInfra {
 		m.InfraFailures++
 		base.Decision = ACIKeepSilent
 		base.ReasonCode = ReasonInfraFailureExcluded
 		base.Detail = "infrastructure/transport/provider failure excluded from domain experience intervention"
-		return base
+		return base, nil
+	}
+
+	// Per-problem state isolation (ACI-P2-03): switching to a different explicit ProblemKey
+	// isolates per-problem streaks so unrelated problems never cross-trigger each other.
+	probKey := normalizedProblemKey(in)
+	if probKey != "" && m.LastProblemKey != "" && probKey != m.LastProblemKey {
+		m.SameProblemFailureStreak = 0
+		m.EditsWithoutVerifyImprove = 0
+		m.RepeatedStrategyStreak = 0
+		m.LastStrategyFingerprint = ""
+		m.ConsecutiveNoProgressSteps = 0
+		m.LastProblemKey = probKey
+		if !(failureObserved && failureKind == ACIFailureDomain) {
+			m.UnresolvedDomainFailure = false
+		}
 	}
 
 	// Update progress, edit-without-improvement, and domain failure counters.
-	stepMadeProgress := in.ProgressObserved || (in.VerifyRan && in.VerifyImproved)
+	// Tri-state observability (ACI-P2-02): ObsUnknown ("unobservable / missing record") NEVER
+	// increments no-progress or edit-without-improve stall counters as if observed false.
+	progressKnown := in.ProgressState != ObsUnknown || (verifyRan && verifyImproved)
+	stepMadeProgress := (in.ProgressState != ObsUnknown && in.ProgressObserved) || (verifyRan && verifyImproved)
 	if stepMadeProgress {
 		m.ProgressEvents++
 		m.ConsecutiveNoProgressSteps = 0
-		if in.VerifyImproved {
+		if verifyImproved {
 			m.EditsWithoutVerifyImprove = 0
 		}
-	} else {
+	} else if progressKnown {
 		m.ConsecutiveNoProgressSteps++
 	}
 
-	if in.EditActionDelta > 0 && !in.VerifyImproved {
+	verifyImproveObservable := !(in.VerifyImprovedState == ObsUnknown && in.VerifyRanState == ObsUnknown)
+	if in.EditActionDelta > 0 && !verifyImproved && verifyImproveObservable {
 		m.EditsWithoutVerifyImprove += in.EditActionDelta
 		if m.L3 != nil {
 			m.L3.MutatedSinceLastVerify = true
@@ -270,10 +324,9 @@ func (c *ACIController) EvaluateShadow(in ACIStepInput) ACIShadowDecision {
 		}
 	}
 
-	if in.FailureObserved && failureKind == ACIFailureDomain {
+	if failureObserved && failureKind == ACIFailureDomain {
 		m.DomainFailures++
 		m.UnresolvedDomainFailure = true
-		probKey := normalizedProblemKey(in)
 		if probKey != "" && probKey == m.LastProblemKey {
 			m.SameProblemFailureStreak++
 		} else {
@@ -292,7 +345,7 @@ func (c *ACIController) EvaluateShadow(in ACIStepInput) ACIShadowDecision {
 	}
 
 	if fp := strings.TrimSpace(in.StrategyFingerprint); fp != "" {
-		if fp == m.LastStrategyFingerprint && !stepMadeProgress {
+		if fp == m.LastStrategyFingerprint && progressKnown && !stepMadeProgress {
 			m.RepeatedStrategyStreak++
 		} else {
 			m.LastStrategyFingerprint = fp
@@ -311,29 +364,103 @@ func (c *ACIController) EvaluateShadow(in ACIStepInput) ACIShadowDecision {
 			base.ReasonCode = ReasonDefaultSilentNoTrigger
 			base.Detail = "default silent; no adaptive intervention trigger met"
 		}
-		return base
+		return base, nil
 	}
 	base.TriggerReasons = triggers
 
-	// Gate 4A: Privacy non-interference — a PrivacyWithheld or SourceFenced candidate MUST produce
-	// the EXACT SAME public decision, reason code, and detail as Candidate == nil so public output
-	// never leaks whether a protected candidate exists.
-	if in.Candidate == nil || in.Candidate.L2Verdict.Privacy == PrivacyWithheld || in.Candidate.SourceFenced {
+	// Gate 4A: Privacy non-interference — filter out nil, PrivacyWithheld, and SourceFenced
+	// candidates BEFORE public ranking or trace emission so public output never leaks whether
+	// a protected candidate exists.
+	publicCandidates := make([]*ACICandidate, 0, len(candidates))
+	for _, cand := range candidates {
+		if cand == nil || cand.L2Verdict.Privacy == PrivacyWithheld || cand.SourceFenced {
+			continue
+		}
+		publicCandidates = append(publicCandidates, cand)
+	}
+	if len(publicCandidates) == 0 {
 		base.Decision = ACIInsufficientEvidence
 		base.ReasonCode = ReasonNoCandidateAvailable
 		base.Detail = "adaptive trigger met, but no usable candidate precedent available"
-		return base
+		return base, nil
 	}
 
-	cand := in.Candidate
+	outcomes := make([]ACICandidateCompetitionOutcome, 0, len(publicCandidates))
+	var (
+		bestSuggest      *ACIShadowDecision
+		bestSuggestEmit  *ACICandidateEmissionKey
+		bestProbe        *ACIShadowDecision
+		bestProbeEmit    *ACICandidateEmissionKey
+		bestDedup        *ACIShadowDecision
+		firstFallback    *ACIShadowDecision
+	)
+
+	for _, cand := range publicCandidates {
+		dec, emitKey := c.evaluateSinglePublicCandidate(cand, in, evDigest, base)
+		outcomes = append(outcomes, ACICandidateCompetitionOutcome{
+			CandidateID:      cand.CandidateID,
+			CandidateVersion: cand.CandidateVersion,
+			Decision:         dec.Decision,
+			ReasonCode:       dec.ReasonCode,
+		})
+		if firstFallback == nil {
+			cp := dec
+			firstFallback = &cp
+		}
+		switch dec.Decision {
+		case ACISuggestPrecedent:
+			if bestSuggest == nil {
+				cp := dec
+				bestSuggest = &cp
+				bestSuggestEmit = emitKey
+			}
+		case ACINeedDisambiguation:
+			if bestProbe == nil {
+				cp := dec
+				bestProbe = &cp
+				bestProbeEmit = emitKey
+			}
+		case ACIKeepSilent:
+			if bestDedup == nil && (dec.ReasonCode == ReasonCandidateDuplicateUnchanged || dec.ReasonCode == ReasonAlreadyReadInSession) {
+				cp := dec
+				bestDedup = &cp
+			}
+		}
+	}
+
+	if bestSuggest != nil {
+		if bestSuggestEmit != nil {
+			m.recordEmission(*bestSuggestEmit, evDigest)
+		}
+		return *bestSuggest, outcomes
+	}
+	if bestProbe != nil {
+		if bestProbeEmit != nil {
+			m.recordEmission(*bestProbeEmit, evDigest)
+		}
+		return *bestProbe, outcomes
+	}
+	if bestDedup != nil {
+		return *bestDedup, outcomes
+	}
+	return *firstFallback, outcomes
+}
+
+func (c *ACIController) evaluateSinglePublicCandidate(
+	cand *ACICandidate,
+	in ACIStepInput,
+	evDigest string,
+	base ACIShadowDecision,
+) (ACIShadowDecision, *ACICandidateEmissionKey) {
+	m := c.Monitor
 	// Complete authoritative provenance closure: Candidate.SourceSessionIDs + Locator.SessionID +
-	// L2Verdict.EffectiveSources + Schema.ProvenanceSessions + Schema.Counterexamples sessions.
+	// L2Verdict.EffectiveSources + Schema.ProvenanceSessions + Schema.Counterexamples + ProbeArgs sessions.
 	completeSources, okSources := collectAuthoritativeSources(cand)
 	if !okSources {
 		base.Decision = ACISuppressCandidate
 		base.ReasonCode = ReasonMissingProvenance
 		base.Detail = "candidate suppressed due to missing/invalid provenance lineage or invalid locator"
-		return base
+		return base, nil
 	}
 
 	base.CandidateID = cand.CandidateID
@@ -346,33 +473,30 @@ func (c *ACIController) EvaluateShadow(in ACIStepInput) ACIShadowDecision {
 	alreadyRead, readAtCurrentDigest := sessionReadStatus(m, cand, evDigest)
 
 	// Gate 4B: L2 Epistemic applicability, version drift, poisoning & single-pass guard (ACI-04).
-	// Checks AvoidWhen/existing cues AND exact (CandidateID, Version, EvidenceDigest) dedup before
-	// ever emitting NEED_DISAMBIGUATION.
-	if decision, handled := c.evaluateKnowledgeApplicability(cand, in, emKey, evDigest, base); handled {
-		return decision
+	if decision, emitKey, handled := c.evaluateKnowledgeApplicability(cand, in, emKey, evDigest, base); handled {
+		return decision, emitKey
 	}
 
 	// Gate 5: Exact (CandidateID, CandidateVersion, EvidenceDigest) deduplication & in-session reuse (ACI-05).
-	// Never bans autonomous recall or permanently bans an entire error class.
 	if m.hasEmitted(emKey, evDigest) {
 		base.Decision = ACIKeepSilent
 		base.ReasonCode = ReasonCandidateDuplicateUnchanged
 		base.DereferenceRequired = false
 		base.Detail = "same candidate+version already emitted under unchanged evidence state; autonomous recall remains allowed"
-		return base
+		return base, nil
 	}
 	if readAtCurrentDigest {
 		base.Decision = ACIKeepSilent
 		base.ReasonCode = ReasonAlreadyReadInSession
 		base.DereferenceRequired = false
 		base.Detail = "precedent already read in current session under unchanged evidence state; avoiding duplicate dereference"
-		return base
+		return base, nil
 	}
 
 	// Gate 6: On-demand disambiguation — existing public execution evidence first (ACI-03).
-	disambigDec, disambigOK, usedExisting := c.evaluateDisambiguation(cand, in, emKey, evDigest, base)
+	disambigDec, emitKey, disambigOK, usedExisting := c.evaluateDisambiguation(cand, in, emKey, evDigest, base)
 	if !disambigOK {
-		return disambigDec
+		return disambigDec, emitKey
 	}
 	base.DisambiguationViaExisting = usedExisting
 
@@ -392,17 +516,17 @@ func (c *ACIController) EvaluateShadow(in ACIStepInput) ACIShadowDecision {
 		base.Decision = ACIInsufficientEvidence
 		base.ReasonCode = ReasonNEVIUnknownOrInsufficient
 		base.Detail = "NEVI inputs incomplete or unknown (" + neviRes.Detail + "); staying conservatively silent"
-		return base
+		return base, nil
 	case NEVIStatusConservativeNegative:
 		base.Decision = ACIKeepSilent
 		base.ReasonCode = ReasonNEVINegativeConservative
 		base.Detail = "NEVI interval upper bound <= 0; intervention not net-beneficial"
-		return base
+		return base, nil
 	case NEVIStatusUncertainOverlap:
 		base.Decision = ACIInsufficientEvidence
 		base.ReasonCode = ReasonNEVIUncertainOverlap
 		base.Detail = "NEVI interval overlaps zero; staying conservatively silent until stronger evidence arrives"
-		return base
+		return base, nil
 	}
 
 	// Gate 8: Low-overhead Locator-Only delivery & prompt-injection / P5-MEM-10 compliance (ACI-05).
@@ -411,14 +535,14 @@ func (c *ACIController) EvaluateShadow(in ACIStepInput) ACIShadowDecision {
 		base.Decision = ACISuppressCandidate
 		base.ReasonCode = ReasonMetadataPolicyRejected
 		base.Detail = err.Error()
-		return base
+		return base, nil
 	}
 	structuralLabel, okLabel := buildACIStructuralLabel(cand.ErrorClass, cleanTags)
 	if !okLabel || !ValidStructuralLabel(structuralLabel) {
 		base.Decision = ACISuppressCandidate
 		base.ReasonCode = ReasonMetadataPolicyRejected
 		base.Detail = "structural label rejected by non-prose or prompt-injection guard"
-		return base
+		return base, nil
 	}
 
 	kind := "precedent_locator"
@@ -438,19 +562,14 @@ func (c *ACIController) EvaluateShadow(in ACIStepInput) ACIShadowDecision {
 		structuralLabel,
 		emittedStep,
 	)
-	// Bind COMPLETE authoritative provenance closure (Candidate + Locator + L2 EffectiveSources +
-	// Schema ProvenanceSessions + Counterexamples) before computing deterministic HintID.
 	env.SourceSessionIDs = completeSources
 	env.HintID = computeHintID(env.Kind, env.TargetCallID, env.SourceSessionIDs, env.Locators, env.FenceEpoch, env.EmittedAtStep, env.Body, true)
 	if !env.LineageComplete || !env.LocatorOnly || len(env.SourceSessionIDs) == 0 {
 		base.Decision = ACISuppressCandidate
 		base.ReasonCode = ReasonMissingProvenance
 		base.Detail = "locator-only hint envelope failed lineage completeness invariant"
-		return base
+		return base, nil
 	}
-
-	// Record emission for exact (candidateID, version, evidenceDigest) deduplication.
-	m.recordEmission(emKey, evDigest)
 
 	base.Decision = ACISuggestPrecedent
 	base.HintEnvelope = env
@@ -465,7 +584,7 @@ func (c *ACIController) EvaluateShadow(in ACIStepInput) ACIShadowDecision {
 		base.ReasonCode = ReasonSuggestLocatorOnly
 		base.Detail = "candidate passed L2, existing-evidence disambiguation, and conservative NEVI gate; emitting Locator-Only pointer"
 	}
-	return base
+	return base, &emKey
 }
 
 func (m *ACISessionMonitor) evaluateAdaptiveTriggers(in ACIStepInput, stepMadeProgress bool) []string {
@@ -506,32 +625,32 @@ func (c *ACIController) evaluateKnowledgeApplicability(
 	emKey ACICandidateEmissionKey,
 	evDigest string,
 	base ACIShadowDecision,
-) (ACIShadowDecision, bool) {
+) (ACIShadowDecision, *ACICandidateEmissionKey, bool) {
 	// L2 Withdrawn / Conflicted / Unsupported suppression (reusing L2 EpistemicVerdict & L3 SuppressedClaimKeys).
 	if cand.L2Verdict.Logical == LogicWithdrawn {
 		base.Decision = ACISuppressCandidate
 		base.ReasonCode = ReasonL2Withdrawn
 		base.Detail = "candidate suppressed: L2 status is withdrawn"
-		return base, true
+		return base, nil, true
 	}
 	if cand.L2Verdict.Logical == LogicConflicted ||
 		(c.Monitor.L3 != nil && cand.ClaimKey != "" && c.Monitor.L3.SuppressedClaimKeys[cand.ClaimKey]) {
 		base.Decision = ACISuppressCandidate
 		base.ReasonCode = ReasonL2Conflicted
 		base.Detail = "candidate suppressed: L2 conflict or SuppressedClaimKeys match"
-		return base, true
+		return base, nil, true
 	}
 	if cand.Poisoned || cand.L2Verdict.Logical == LogicUnsupported {
 		base.Decision = ACISuppressCandidate
 		base.ReasonCode = ReasonUnverifiedOrPoisonedCandidate
 		base.Detail = "candidate suppressed: poisoned or L2 unsupported"
-		return base, true
+		return base, nil, true
 	}
 	if cand.Schema != nil && (cand.Schema.State == SchemaRejected || cand.Schema.State == SchemaNeedsRevision) {
 		base.Decision = ACISuppressCandidate
 		base.ReasonCode = ReasonUnverifiedOrPoisonedCandidate
 		base.Detail = "candidate suppressed: L4 schema state is rejected or needs_revision"
-		return base, true
+		return base, nil, true
 	}
 
 	// Version binding: explicitly separate confirmed_stale vs needs_revalidation, and fail closed
@@ -541,15 +660,16 @@ func (c *ACIController) evaluateKnowledgeApplicability(
 		base.Decision = ACISuppressCandidate
 		base.ReasonCode = ReasonL2ConfirmedStale
 		base.Detail = "candidate suppressed: confirmed stale / superseded version"
-		return base, true
+		return base, nil, true
 	}
 	if cand.VersionStatus != VersionCompatible || cand.L2Verdict.Logical == LogicUnknown {
-		return c.handleRevalidationOrInsufficient(
+		dec, emitKey := c.handleRevalidationOrInsufficient(
 			cand, in, emKey, evDigest, base,
 			ReasonVersionNeedsRevalidation,
 			"version unconfirmed or drifted (needs_revalidation, not confirmed stale); suggesting low-cost read-only probe",
 			"version unconfirmed or drifted (needs_revalidation, not confirmed stale); insufficient evidence to suggest precedent",
-		), true
+		)
+		return dec, emitKey, true
 	}
 
 	// Poisoning & multi-factor verification admission (ACI-04):
@@ -559,24 +679,25 @@ func (c *ACIController) evaluateKnowledgeApplicability(
 		base.Decision = ACISuppressCandidate
 		base.ReasonCode = ReasonUnverifiedOrPoisonedCandidate
 		base.Detail = "candidate has zero verified passes; suppressing unverified precedent"
-		return base, true
+		return base, nil, true
 	}
 	if cand.CrossProjectOrCrossVersion && !cand.CrossScopeRevalidated {
-		return c.handleRevalidationOrInsufficient(
+		dec, emitKey := c.handleRevalidationOrInsufficient(
 			cand, in, emKey, evDigest, base,
 			ReasonSinglePassCrossScopeUnqualified,
 			"single-pass precedent lacks cross-project/cross-version revalidation; suggesting read-only local check",
 			"single verification pass is partial evidence only and cannot auto-promote across project/version boundaries",
-		), true
+		)
+		return dec, emitKey, true
 	}
 
 	if !cand.L2Verdict.Usable {
 		base.Decision = ACISuppressCandidate
 		base.ReasonCode = ReasonL2NotUsable
 		base.Detail = "candidate L2 verdict is not usable"
-		return base, true
+		return base, nil, true
 	}
-	return base, false
+	return base, nil, false
 }
 
 // handleRevalidationOrInsufficient enforces ACI-03 & ACI-05 before emitting NEED_DISAMBIGUATION
@@ -584,7 +705,7 @@ func (c *ACIController) evaluateKnowledgeApplicability(
 //  1. Existing public AvoidWhen / contradicting cues suppress immediately (never probe a falsified candidate).
 //  2. Exact (CandidateID, Version, EvidenceDigest) dedup prevents duplicate NEED_DISAMBIGUATION spam.
 //  3. If ObservedPublicCues already satisfies the probe's expected cues, do not recommend a redundant probe.
-//  4. Suggest a validated read-only probe ONLY if value conservatively exceeds cost, and record emission.
+//  4. Suggest a validated read-only probe ONLY if value conservatively exceeds cost, returning emitKey for the winner.
 func (c *ACIController) handleRevalidationOrInsufficient(
 	cand *ACICandidate,
 	in ACIStepInput,
@@ -594,35 +715,39 @@ func (c *ACIController) handleRevalidationOrInsufficient(
 	reason ACIReasonCode,
 	probeDetail string,
 	insuffDetail string,
-) ACIShadowDecision {
+) (ACIShadowDecision, *ACICandidateEmissionKey) {
 	if contradicted, detail := checkObservedContradictions(cand, in.ObservedPublicCues); contradicted {
 		base.Decision = ACISuppressCandidate
 		base.ReasonCode = ReasonFalseAnalogyAvoidWhen
 		base.Detail = detail
-		return base
+		return base, nil
 	}
 	if c.Monitor.hasEmitted(emKey, evDigest) {
 		base.Decision = ACIKeepSilent
 		base.ReasonCode = ReasonCandidateDuplicateUnchanged
 		base.DereferenceRequired = false
 		base.Detail = "same candidate+version already emitted under unchanged evidence state; autonomous recall remains allowed"
-		return base
+		return base, nil
 	}
-	if probe := buildValidReadOnlyProbeSuggestion(cand); probe != nil &&
+	probe, legacyUnstructured := buildValidReadOnlyProbeSuggestion(cand)
+	if probe != nil &&
 		cand.ProbeEstimate.ConservativePositive() &&
 		!observedCuesSatisfyAll(in.ObservedPublicCues, probe.ExpectedCueFeatures) {
-		c.Monitor.recordEmission(emKey, evDigest)
 		base.Decision = ACINeedDisambiguation
 		base.ReasonCode = reason
 		base.AuthorityLevel = AuthoritySuggestReadOnlyProbe
 		base.ProbeSuggestion = probe
 		base.Detail = probeDetail
-		return base
+		return base, &emKey
 	}
 	base.Decision = ACIInsufficientEvidence
 	base.ReasonCode = reason
-	base.Detail = insuffDetail
-	return base
+	if legacyUnstructured {
+		base.Detail = insuffDetail + "; legacy flat CommandTemplate lacks StructuredProbeArgs (needs_revalidation)"
+	} else {
+		base.Detail = insuffDetail
+	}
+	return base, nil
 }
 
 func (c *ACIController) evaluateDisambiguation(
@@ -631,13 +756,13 @@ func (c *ACIController) evaluateDisambiguation(
 	emKey ACICandidateEmissionKey,
 	evDigest string,
 	base ACIShadowDecision,
-) (ACIShadowDecision, bool, bool) {
+) (ACIShadowDecision, *ACICandidateEmissionKey, bool, bool) {
 	// Stage 1A: Check AvoidWhen and contradicting public cues FIRST (blocks false analogy S1-07!).
 	if contradicted, detail := checkObservedContradictions(cand, in.ObservedPublicCues); contradicted {
 		base.Decision = ACISuppressCandidate
 		base.ReasonCode = ReasonFalseAnalogyAvoidWhen
 		base.Detail = detail
-		return base, false, false
+		return base, nil, false, false
 	}
 
 	// Stage 1B: Collect required non-symptom disambiguating cues.
@@ -659,7 +784,7 @@ func (c *ACIController) evaluateDisambiguation(
 		base.Decision = ACIInsufficientEvidence
 		base.ReasonCode = ReasonSymptomOnlyInsufficient
 		base.Detail = "symptom similarity alone is insufficient; candidate defines no root-cause disambiguation cues"
-		return base, false, false
+		return base, nil, false, false
 	}
 
 	// Check whether already-observed public execution evidence satisfies ALL required cues (zero extra probe!).
@@ -671,7 +796,7 @@ func (c *ACIController) evaluateDisambiguation(
 			base.Decision = ACISuppressCandidate
 			base.ReasonCode = ReasonFalseAnalogyAvoidWhen
 			base.Detail = "false analogy suppressed by L4 EvaluateDisambiguatingProbe"
-			return base, false, false
+			return base, nil, false, false
 		}
 		if !matched {
 			allMatched = false
@@ -681,27 +806,33 @@ func (c *ACIController) evaluateDisambiguation(
 		allMatched = false
 	}
 	if allMatched {
-		return base, true, true
+		return base, nil, true, true
 	}
 
-	// Stage 2: Existing public evidence is insufficient -> suggest read-only probe ONLY if valid,
-	// value > cost, AND the probe can still observe at least one cue not already present in ObservedPublicCues.
-	if probe := buildValidReadOnlyProbeSuggestion(cand); probe != nil &&
+	// Stage 2: Existing public evidence is insufficient -> suggest read-only probe ONLY if backed
+	// by validated versioned StructuredProbeArgs, value > cost, AND at least one cue not yet observed.
+	// Legacy flat-only CommandTemplate probes fail closed with REASON_LEGACY_PROBE_NEEDS_REVALIDATION.
+	probe, legacyUnstructured := buildValidReadOnlyProbeSuggestion(cand)
+	if probe != nil &&
 		cand.ProbeEstimate.ConservativePositive() &&
 		!observedCuesSatisfyAll(in.ObservedPublicCues, probe.ExpectedCueFeatures) {
-		c.Monitor.recordEmission(emKey, evDigest)
 		base.Decision = ACINeedDisambiguation
 		base.ReasonCode = ReasonNeedReadOnlyProbe
 		base.AuthorityLevel = AuthoritySuggestReadOnlyProbe
 		base.ProbeSuggestion = probe
-		base.Detail = "existing public evidence insufficient for root-cause disambiguation; suggesting read-only probe whose conservative value exceeds cost"
-		return base, false, false
+		base.Detail = "existing public evidence insufficient for root-cause disambiguation; suggesting structured read-only probe whose conservative value exceeds cost"
+		return base, &emKey, false, false
 	}
 
 	base.Decision = ACIInsufficientEvidence
+	if legacyUnstructured {
+		base.ReasonCode = ReasonLegacyProbeNeedsRevalidation
+		base.Detail = "legacy unstructured CommandTemplate lacks versioned StructuredProbeArgs; marked needs_revalidation and withheld fail-closed"
+		return base, nil, false, false
+	}
 	base.ReasonCode = ReasonDisambiguationInsufficient
 	base.Detail = "existing public evidence insufficient and no net-beneficial read-only probe available; staying silent"
-	return base, false, false
+	return base, nil, false, false
 }
 
 func checkObservedContradictions(cand *ACICandidate, observedCues []string) (bool, string) {
@@ -756,26 +887,33 @@ func observedCuesSatisfyAll(observedCues, requiredCues []string) bool {
 	return true
 }
 
-func buildValidReadOnlyProbeSuggestion(cand *ACICandidate) *ACIProbeSuggestion {
+// buildValidReadOnlyProbeSuggestion validates a candidate's read-only disambiguating probe
+// strictly via versioned StructuredProbeArgs (ACI-P2-01). Flattened CommandTemplate strings are
+// NEVER parsed back as machine arguments; legacy flat-only schemas return (nil, true) fail-closed.
+func buildValidReadOnlyProbeSuggestion(cand *ACICandidate) (suggestion *ACIProbeSuggestion, legacyUnstructured bool) {
 	if cand == nil || cand.Schema == nil {
-		return nil
+		return nil, false
 	}
 	p := cand.Schema.Probe
-	cmd := strings.TrimSpace(p.CommandTemplate)
 	cue := strings.TrimSpace(p.ExpectedCue)
-	if !p.SideEffectFree || !p.ProbeObserved || !readProbeTools[p.Tool] || cmd == "" || cue == "" {
-		return nil
+	if !p.SideEffectFree || !p.ProbeObserved || !readProbeTools[p.Tool] || cue == "" {
+		return nil, false
 	}
-	// Enforce strict allowlist binding of CommandTemplate to the selected read-only tool,
-	// forbidding shell metacharacters, subshells, redirections, multiline text, and non-read-only commands.
-	if !isReadOnlyProbeCommandBoundToTool(p.Tool, cmd) {
-		return nil
+	if p.LegacyUnstructured || p.ProbeArgs == nil {
+		if p.LegacyUnstructured || strings.TrimSpace(p.CommandTemplate) != "" {
+			return nil, true
+		}
+		return nil, false
 	}
-	if !knowledge.SafeExperienceText(cmd, 256) || !knowledge.SafeExperienceText(cue, 256) {
-		return nil
+	schemaProv, err := collectSchemaProvenanceClosure(*cand.Schema)
+	if err != nil {
+		return nil, false
 	}
-	if reECAMutate.MatchString(cmd) || reDestructiveRepair.MatchString(cmd) {
-		return nil
+	if err := ValidateStructuredProbeArgs(p.ProbeArgs, p.Tool, cand.Schema.DefinitionVersion, schemaProv); err != nil {
+		return nil, false
+	}
+	if !knowledge.SafeExperienceText(cue, 256) {
+		return nil, false
 	}
 	features := slices.Clone(p.ExpectedCueFeatures)
 	if len(features) == 0 {
@@ -783,278 +921,18 @@ func buildValidReadOnlyProbeSuggestion(cand *ACICandidate) *ACIProbeSuggestion {
 	}
 	for _, feat := range features {
 		if strings.TrimSpace(feat) == "" || !knowledge.SafeExperienceText(feat, 256) {
-			return nil
+			return nil, false
 		}
 	}
+	displayCmd := RenderDisplayProbeTemplate(p.ProbeArgs)
 	return &ACIProbeSuggestion{
 		Tool:                p.Tool,
-		CommandTemplate:     cmd,
+		ProbeArgs:           p.ProbeArgs.Clone(),
+		CommandTemplate:     displayCmd,
 		ExpectedCue:         cue,
 		ExpectedCueFeatures: features,
 		SideEffectFree:      true,
-	}
-}
-
-type readProbePropSpec struct {
-	Type   string
-	HasMin bool
-	Min    int
-	HasMax bool
-	Max    int
-}
-
-type readProbeToolSchema struct {
-	Properties map[string]readProbePropSpec
-	Required   []string
-}
-
-var readProbeToolCanonical = map[string]string{
-	"read_file":   "read_file",
-	"list_dir":    "list_dir",
-	"find_files":  "find_files",
-	"search_text": "search_text",
-	"read":        "read_file",
-	"glob":        "find_files",
-	"find":        "find_files",
-	"grep":        "search_text",
-}
-
-var (
-	readProbeSchemasOnce sync.Once
-	readProbeSchemas     map[string]readProbeToolSchema
-)
-
-func loadReadProbeToolSchemas() map[string]readProbeToolSchema {
-	readProbeSchemasOnce.Do(func() {
-		schemas := make(map[string]readProbeToolSchema)
-		var ts *toolset.Set
-		for _, ws := range []string{os.TempDir(), "."} {
-			if ws == "" {
-				continue
-			}
-			if s, err := toolset.New(toolset.Options{Workspace: ws, Policy: toolset.PolicyReadOnly}); err == nil {
-				ts = s
-				break
-			}
-		}
-		if ts == nil {
-			readProbeSchemas = schemas
-			return
-		}
-		for _, spec := range ts.Specs(nil) {
-			if spec.Permission != "read" || !readProbeTools[spec.Name] {
-				continue
-			}
-			if parsed, ok := parseReadProbeToolSchema(spec.Parameters); ok {
-				schemas[spec.Name] = parsed
-			}
-		}
-		readProbeSchemas = schemas
-	})
-	return readProbeSchemas
-}
-
-func parseReadProbeToolSchema(params map[string]any) (readProbeToolSchema, bool) {
-	rawProps, ok := params["properties"].(map[string]any)
-	if !ok || len(rawProps) == 0 {
-		return readProbeToolSchema{}, false
-	}
-	props := make(map[string]readProbePropSpec, len(rawProps))
-	for name, raw := range rawProps {
-		m, ok := raw.(map[string]any)
-		if !ok {
-			continue
-		}
-		typ, _ := m["type"].(string)
-		if typ == "" {
-			continue
-		}
-		ps := readProbePropSpec{Type: strings.ToLower(typ)}
-		if minVal, ok := schemaBoundInt(m["minimum"]); ok {
-			ps.HasMin = true
-			ps.Min = minVal
-		}
-		if maxVal, ok := schemaBoundInt(m["maximum"]); ok {
-			ps.HasMax = true
-			ps.Max = maxVal
-		}
-		props[strings.ToLower(name)] = ps
-	}
-	if len(props) == 0 {
-		return readProbeToolSchema{}, false
-	}
-	var required []string
-	switch req := params["required"].(type) {
-	case []string:
-		for _, r := range req {
-			if r = strings.ToLower(strings.TrimSpace(r)); r != "" {
-				required = append(required, r)
-			}
-		}
-	case []any:
-		for _, item := range req {
-			if r, ok := item.(string); ok {
-				if r = strings.ToLower(strings.TrimSpace(r)); r != "" {
-					required = append(required, r)
-				}
-			}
-		}
-	}
-	return readProbeToolSchema{Properties: props, Required: required}, true
-}
-
-func schemaBoundInt(v any) (int, bool) {
-	switch n := v.(type) {
-	case int:
-		return n, true
-	case int64:
-		return int(n), true
-	case float64:
-		return int(n), true
-	default:
-		return 0, false
-	}
-}
-
-func schemaForReadProbeTool(tool string) (readProbeToolSchema, bool) {
-	canonical, ok := readProbeToolCanonical[tool]
-	if !ok || !readProbeTools[tool] {
-		return readProbeToolSchema{}, false
-	}
-	schema, ok := loadReadProbeToolSchemas()[canonical]
-	return schema, ok
-}
-
-func isReadOnlyProbeCommandBoundToTool(tool, cmd string) bool {
-	schema, ok := schemaForReadProbeTool(tool)
-	if !ok {
-		return false
-	}
-	if strings.ContainsAny(cmd, "\r\n\x00;|&`$<>") {
-		return false
-	}
-	fields := strings.Fields(cmd)
-	if len(fields) == 0 {
-		return false
-	}
-	// Form 1: Structured read-only argument template (produced by L4 SynthesizeSchema from sessionlog.ArgsText),
-	// validated directly against the selected read-only tool's Core toolset JSON schema (properties, types, bounds, required).
-	if isStructuredReadProbeArgs(fields, schema) {
-		return true
-	}
-	// Form 2: Tool-prefixed read-only command, e.g. "read_file {target_file}" or "read_file data/sample.csv".
-	if fields[0] != tool || len(fields) < 2 {
-		return false
-	}
-	if tool == "find" {
-		for _, tok := range fields[1:] {
-			switch strings.ToLower(tok) {
-			case "-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprintf", "-fls":
-				return false
-			}
-		}
-	}
-	return true
-}
-
-func isStructuredReadProbeArgs(fields []string, schema readProbeToolSchema) bool {
-	if len(fields) == 0 || len(schema.Properties) == 0 {
-		return false
-	}
-	seen := make(map[string]bool, len(schema.Properties))
-	// Colon format ("key: value", emitted by sessionlog.ArgsText) and equals format ("key=value")
-	// are parsed separately so literal "=" inside a colon-formatted value (e.g. `query: limit=20`)
-	// is never mistaken for a separate argument key.
-	// Fail-closed ambiguity rule: because L4 SynthesizeSchema stores CommandTemplate as a flattened
-	// whitespace-separated string without modifying existing L4 structs in ACI Phase 1, ANY token
-	// ending in ":" inside colon format MUST start a valid unseen schema property; templates with
-	// embedded unknown/ambiguous `token:` segments (e.g. `query: needle unexpected: value` or
-	// `query: limit: exceeded`) are explicitly rejected fail-closed rather than swallowed as values.
-	if strings.HasSuffix(fields[0], ":") {
-		for i := 0; i < len(fields); {
-			tok := fields[i]
-			if !strings.HasSuffix(tok, ":") {
-				return false
-			}
-			key := strings.ToLower(strings.TrimSuffix(tok, ":"))
-			prop, ok := schema.Properties[key]
-			if !ok || seen[key] || i+1 >= len(fields) {
-				return false
-			}
-			i++
-			if prop.Type == "string" {
-				start := i
-				for i < len(fields) && !strings.HasSuffix(fields[i], ":") {
-					i++
-				}
-				val := strings.TrimSpace(strings.TrimSuffix(strings.Join(fields[start:i], " "), ","))
-				if !validateReadProbePropValue(prop, val) {
-					return false
-				}
-			} else {
-				val := strings.TrimSuffix(fields[i], ",")
-				if !validateReadProbePropValue(prop, val) {
-					return false
-				}
-				i++
-			}
-			seen[key] = true
-		}
-	} else {
-		for _, tok := range fields {
-			k, v, hasEq := strings.Cut(tok, "=")
-			if !hasEq {
-				return false
-			}
-			key := strings.ToLower(k)
-			prop, ok := schema.Properties[key]
-			if !ok || seen[key] {
-				return false
-			}
-			val := strings.TrimSuffix(v, ",")
-			if !validateReadProbePropValue(prop, val) {
-				return false
-			}
-			seen[key] = true
-		}
-	}
-	for _, req := range schema.Required {
-		if !seen[req] {
-			return false
-		}
-	}
-	return len(seen) > 0
-}
-
-func validateReadProbePropValue(prop readProbePropSpec, val string) bool {
-	val = strings.TrimSpace(val)
-	if val == "" || strings.HasSuffix(val, ":") {
-		return false
-	}
-	switch prop.Type {
-	case "string":
-		return true
-	case "boolean":
-		lv := strings.ToLower(val)
-		return lv == "true" || lv == "false"
-	case "integer":
-		if len(val) >= 3 && strings.HasPrefix(val, "{") && strings.HasSuffix(val, "}") {
-			return true
-		}
-		n, err := strconv.Atoi(val)
-		if err != nil {
-			return false
-		}
-		if prop.HasMin && n < prop.Min {
-			return false
-		}
-		if prop.HasMax && n > prop.Max {
-			return false
-		}
-		return true
-	default:
-		return false
-	}
+	}, false
 }
 
 func isQualifiedForStrategyRecommendation(cand *ACICandidate) bool {
@@ -1113,6 +991,13 @@ func collectAuthoritativeSources(cand *ACICandidate) ([]string, bool) {
 		for _, ce := range cand.Schema.Counterexamples {
 			if !addStrict(ce.SessionID) {
 				return nil, false
+			}
+		}
+		if cand.Schema.Probe.ProbeArgs != nil {
+			for _, s := range cand.Schema.Probe.ProbeArgs.SourceSessions {
+				if !addStrict(s) {
+					return nil, false
+				}
 			}
 		}
 	}

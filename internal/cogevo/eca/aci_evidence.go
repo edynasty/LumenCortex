@@ -1,0 +1,1291 @@
+package eca
+
+import (
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/edynasty/LumenCortex/internal/cogevo/corpus"
+	"github.com/edynasty/LumenCortex/internal/cogevo/monitor"
+	"github.com/edynasty/LumenCortex/internal/cogevo/sessionlog"
+	"github.com/edynasty/LumenCortex/internal/knowledge"
+	"github.com/edynasty/LumenCortex/internal/taskstate"
+	"github.com/edynasty/LumenCortex/internal/threadctx"
+	"github.com/edynasty/LumenCortex/protocol"
+
+	_ "github.com/mattn/go-sqlite3"
+)
+
+// ErrPublicSessionFenced is returned fail-closed when a session (or any transitive derived
+// ancestor in source_fences / derived_origins / session_relations) is privacy-fenced.
+var ErrPublicSessionFenced = errors.New("public evidence adapter: session or ancestor is privacy-fenced")
+
+// PublicTaskStateSnapshot is one committed task_states row read strictly read-only from Core SQLite.
+type PublicTaskStateSnapshot struct {
+	Version        int64
+	CreatedAt      time.Time
+	Reason         string
+	State          taskstate.State
+	CommittedAtSeq int64 // optional explicit seq binding when known (0 = use causal timestamp boundary)
+}
+
+// PublicSessionRecord bundles the read-only public records of one LumenCortex session loaded
+// directly from Core's existing SQLite tables (sessions, session_messages, task_states, journal,
+// source_fences, derived_origins, session_relations). No second fact store is created.
+type PublicSessionRecord struct {
+	Session       *corpus.Session
+	TaskStates    []PublicTaskStateSnapshot
+	SessionFenced bool
+	FenceEpoch    uint64
+	HasTaskStates bool
+	HasJournal    bool
+}
+
+// PublicEvidenceOptions configures optional causal bounds and cue extraction for the adapter.
+type PublicEvidenceOptions struct {
+	// MaxSeq optionally truncates extraction to committed messages with seq <= MaxSeq.
+	// Zero means include all committed messages in the session sequentially batch-by-batch.
+	MaxSeq int64
+	// AllowFencedSelf permits inspecting a fenced session's own anonymized metadata ONLY for
+	// offline aggregate audits; default false fails closed with ErrPublicSessionFenced.
+	AllowFencedSelf bool
+}
+
+// LoadPublicSessionRecordsFromSQLite reads public execution records strictly read-only from an
+// existing Core SQLite database without modifying the database or creating a second fact store.
+// When immutable is true, a non-empty -wal file is refused and immutable=1 is enforced (matching
+// corpus.LoadDB for frozen evidence files). When immutable is false, mode=ro&_busy_timeout=5000
+// is used so live-WAL test session.Store databases can be read read-only without writes.
+func LoadPublicSessionRecordsFromSQLite(dbPath string, immutable bool) ([]*PublicSessionRecord, error) {
+	if strings.TrimSpace(dbPath) == "" {
+		return nil, errors.New("public evidence adapter: empty sqlite db path")
+	}
+	if immutable {
+		if fi, err := os.Stat(dbPath + "-wal"); err == nil && fi.Size() > 0 {
+			return nil, fmt.Errorf("%s: write-ahead log of %d bytes is not read under immutable=1; load a checkpointed copy", dbPath, fi.Size())
+		} else if err != nil && !os.IsNotExist(err) {
+			return nil, err
+		}
+	}
+	escaped := (&url.URL{Path: dbPath}).EscapedPath()
+	dsn := "file:" + escaped + "?mode=ro&_busy_timeout=5000"
+	if immutable {
+		dsn = "file:" + escaped + "?mode=ro&immutable=1"
+	}
+	db, err := sql.Open("sqlite3", dsn)
+	if err != nil {
+		return nil, err
+	}
+	defer db.Close()
+
+	fenceEpoch, directFenced, derivedFrom, err := loadSQLitePrivacyGraph(db)
+	if err != nil {
+		return nil, fmt.Errorf("%s: load privacy graph: %w", dbPath, err)
+	}
+
+	hasTaskStatesTable := sqliteTableExists(db, "task_states")
+	hasJournalTable := sqliteTableExists(db, "journal")
+
+	query := `
+SELECT s.id, s.created_at, s.updated_at, s.status, s.goal, substr(COALESCE(s.final, ''), 1, ?),
+       CASE WHEN json_valid(s.metadata_json) THEN COALESCE(json_extract(s.metadata_json, '$.purpose'), '') ELSE '' END
+FROM sessions s
+ORDER BY s.created_at ASC, s.id ASC`
+	rows, err := db.Query(query, threadctx.MaxFinalBytes)
+	if err != nil {
+		return nil, fmt.Errorf("%s: query sessions: %w", dbPath, err)
+	}
+	var records []*PublicSessionRecord
+	for rows.Next() {
+		var (
+			id, created, updated, status, goal, final, purpose string
+		)
+		if err := rows.Scan(&id, &created, &updated, &status, &goal, &final, &purpose); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		if purpose == "maintenance" {
+			continue
+		}
+		sess := &corpus.Session{
+			ID:      id,
+			Source:  dbPath,
+			Harness: corpus.HarnessLC,
+			Thread: threadctx.Thread{
+				ID:     id,
+				Status: status,
+				Goal:   goal,
+				Final:  final,
+			},
+			Calls: make(map[string]corpus.CallOutcome),
+		}
+		sess.Created, _ = time.Parse(time.RFC3339Nano, created)
+		sess.Thread.UpdatedAt, _ = time.Parse(time.RFC3339Nano, updated)
+		records = append(records, &PublicSessionRecord{
+			Session:       sess,
+			SessionFenced: isTransitivelyFenced(id, directFenced, derivedFrom),
+			FenceEpoch:    fenceEpoch,
+		})
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	for _, rec := range records {
+		sid := rec.Session.ID
+		// 1. Committed session_messages ordered strictly by seq ASC.
+		mrows, err := db.Query(`SELECT seq, role, json FROM session_messages WHERE session_id = ? ORDER BY seq ASC`, sid)
+		if err != nil {
+			return nil, fmt.Errorf("%s: query session_messages(%s): %w", dbPath, sid, err)
+		}
+		var rawRows []sessionlog.Row
+		for mrows.Next() {
+			var r sessionlog.Row
+			if err := mrows.Scan(&r.Seq, &r.Role, &r.JSON); err != nil {
+				mrows.Close()
+				return nil, err
+			}
+			rawRows = append(rawRows, r)
+		}
+		mrows.Close()
+		if err := mrows.Err(); err != nil {
+			return nil, err
+		}
+		rec.Session.Msgs, rec.Session.Seqs, _ = sessionlog.DecodeRows(rawRows)
+
+		// 2. Committed journal(tool.end) authoritative call outcomes.
+		if hasJournalTable {
+			outcomes, err := loadSessionJournalOutcomes(db, sid)
+			if err != nil {
+				return nil, fmt.Errorf("%s: query journal(%s): %w", dbPath, sid, err)
+			}
+			rec.Session.Calls = outcomes
+			rec.HasJournal = len(outcomes) > 0
+		}
+
+		// 3. Committed task_states versions ordered strictly by version ASC.
+		if hasTaskStatesTable {
+			snaps, err := loadSessionTaskStates(db, sid)
+			if err != nil {
+				return nil, fmt.Errorf("%s: query task_states(%s): %w", dbPath, sid, err)
+			}
+			rec.TaskStates = snaps
+			rec.HasTaskStates = len(snaps) > 0
+			if len(snaps) > 0 {
+				latest := snaps[len(snaps)-1].State
+				rec.Session.Thread.Brief = latest.Brief
+				rec.Session.Thread.Resolution = string(latest.Resolution.State)
+				rec.Session.Thread.Notes = latest.Notes
+				rec.Session.Beliefs.Claims = len(latest.Claims)
+				if latest.Verification != nil {
+					rec.Session.Beliefs.Verification = 1
+				}
+				if latest.WorkUnits != nil {
+					rec.Session.Beliefs.WorkUnits = len(latest.WorkUnits.Order)
+				}
+			}
+		}
+
+		// Propagate transitive derived provenance sources onto corpus.Session for L1 NavIndex.
+		if parents := derivedFrom[sid]; len(parents) > 0 {
+			rec.Session.ProvenanceSources = slices.Clone(parents)
+		}
+		rec.Session.Finish()
+	}
+
+	return records, nil
+}
+
+func sqliteTableExists(db *sql.DB, table string) bool {
+	var cnt int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&cnt); err != nil {
+		return false
+	}
+	return cnt > 0
+}
+
+func loadSQLitePrivacyGraph(db *sql.DB) (uint64, map[string]bool, map[string][]string, error) {
+	fenced := make(map[string]bool)
+	derived := make(map[string][]string)
+	var epoch uint64
+
+	if sqliteTableExists(db, "source_fences") {
+		if err := db.QueryRow(`SELECT COALESCE(MAX(epoch), 0) FROM source_fences`).Scan(&epoch); err != nil {
+			return 0, nil, nil, err
+		}
+		rows, err := db.Query(`SELECT DISTINCT scope_ref FROM source_fences WHERE scope_kind = 'session'`)
+		if err != nil {
+			return 0, nil, nil, err
+		}
+		for rows.Next() {
+			var sid string
+			if err := rows.Scan(&sid); err != nil {
+				rows.Close()
+				return 0, nil, nil, err
+			}
+			if sid != "" {
+				fenced[sid] = true
+			}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return 0, nil, nil, err
+		}
+		rows.Close()
+	}
+
+	addDerived := func(child, parent string) {
+		if child == "" || parent == "" {
+			return
+		}
+		if !slices.Contains(derived[child], parent) {
+			derived[child] = append(derived[child], parent)
+		}
+	}
+
+	if sqliteTableExists(db, "derived_origins") {
+		rows, err := db.Query(`
+SELECT DISTINCT session_id, source_ref FROM derived_origins WHERE source_kind = 'session'
+UNION
+SELECT DISTINCT substr(target_ref, 9), session_id FROM derived_origins WHERE kind = 'child_session' AND target_ref LIKE 'session:%'`)
+		if err != nil {
+			return 0, nil, nil, err
+		}
+		for rows.Next() {
+			var child, parent string
+			if err := rows.Scan(&child, &parent); err != nil {
+				rows.Close()
+				return 0, nil, nil, err
+			}
+			addDerived(child, parent)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return 0, nil, nil, err
+		}
+		rows.Close()
+	}
+
+	if sqliteTableExists(db, "session_relations") {
+		rows, err := db.Query(`SELECT DISTINCT child_session_id, parent_session_id FROM session_relations`)
+		if err != nil {
+			return 0, nil, nil, err
+		}
+		for rows.Next() {
+			var child, parent string
+			if err := rows.Scan(&child, &parent); err != nil {
+				rows.Close()
+				return 0, nil, nil, err
+			}
+			addDerived(child, parent)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return 0, nil, nil, err
+		}
+		rows.Close()
+	}
+
+	return epoch, fenced, derived, nil
+}
+
+func isTransitivelyFenced(sessionID string, directFenced map[string]bool, derivedFrom map[string][]string) bool {
+	if sessionID == "" {
+		return false
+	}
+	visited := map[string]bool{sessionID: true}
+	queue := []string{sessionID}
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		if directFenced[cur] {
+			return true
+		}
+		for _, parent := range derivedFrom[cur] {
+			if !visited[parent] {
+				visited[parent] = true
+				queue = append(queue, parent)
+			}
+		}
+	}
+	return false
+}
+
+func loadSessionJournalOutcomes(db *sql.DB, sessionID string) (map[string]corpus.CallOutcome, error) {
+	rows, err := db.Query(`SELECT at, payload_json FROM journal WHERE event = 'tool.end' AND json_extract(payload_json, '$.sessionId') = ?`, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[string]corpus.CallOutcome)
+	for rows.Next() {
+		var at, payload string
+		if err := rows.Scan(&at, &payload); err != nil {
+			return nil, err
+		}
+		var p struct {
+			Data struct {
+				ToolCallID string `json:"toolCallId"`
+				OK         bool   `json:"ok"`
+				Denied     bool   `json:"denied"`
+			} `json:"data"`
+		}
+		if json.Unmarshal([]byte(payload), &p) != nil || p.Data.ToolCallID == "" {
+			continue
+		}
+		t, _ := time.Parse(time.RFC3339Nano, at)
+		out[p.Data.ToolCallID] = corpus.CallOutcome{Known: true, OK: p.Data.OK, Denied: p.Data.Denied, At: t}
+	}
+	return out, rows.Err()
+}
+
+func loadSessionTaskStates(db *sql.DB, sessionID string) ([]PublicTaskStateSnapshot, error) {
+	rows, err := db.Query(`SELECT version, created_at, reason, json FROM task_states WHERE session_id = ? ORDER BY version ASC`, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []PublicTaskStateSnapshot
+	for rows.Next() {
+		var (
+			ver          int64
+			created, rsn string
+			raw          string
+		)
+		if err := rows.Scan(&ver, &created, &rsn, &raw); err != nil {
+			return nil, err
+		}
+		st, err := taskstate.Decode(ver, []byte(raw))
+		if err != nil {
+			continue
+		}
+		t, _ := time.Parse(time.RFC3339Nano, created)
+		out = append(out, PublicTaskStateSnapshot{
+			Version:   ver,
+			CreatedAt: t,
+			Reason:    rsn,
+			State:     st,
+		})
+	}
+	return out, rows.Err()
+}
+
+type causalBatch struct {
+	BatchIndex      int
+	AssistantSeq    int64
+	MaxCommittedSeq int64
+	AssistantMsg    protocol.Message
+	Calls           []monitor.Call
+	MatchedResults  map[string]bool
+	UnmatchedCalls  int
+	BatchTime       time.Time
+}
+
+// ConvertPublicSessionToACISteps converts one PublicSessionRecord into a strictly causal,
+// auditable sequence of ACIStepInput values using ONLY committed public execution records up to
+// each batch boundary. Future messages, future task_states, benchmark Reward, hidden verifiers,
+// and hidden reasoning are structurally excluded.
+func ConvertPublicSessionToACISteps(rec *PublicSessionRecord, opts PublicEvidenceOptions) ([]ACIStepInput, error) {
+	if rec == nil || rec.Session == nil {
+		return nil, errors.New("public evidence adapter: nil session record")
+	}
+	if rec.SessionFenced && !opts.AllowFencedSelf {
+		return nil, fmt.Errorf("%w: session=%s", ErrPublicSessionFenced, rec.Session.ID)
+	}
+
+	// Build a strictly truncated view of the session if opts.MaxSeq > 0 so future rows cannot
+	// even enter monitor.Calls() or digest calculations.
+	sess := rec.Session
+	msgs := sess.Msgs
+	seqs := sess.Seqs
+	if opts.MaxSeq > 0 {
+		var cutMsgs []protocol.Message
+		var cutSeqs []int64
+		for i, m := range msgs {
+			var seq int64 = int64(i)
+			if i < len(seqs) {
+				seq = seqs[i]
+			}
+			if seq <= opts.MaxSeq {
+				cutMsgs = append(cutMsgs, m)
+				cutSeqs = append(cutSeqs, seq)
+			}
+		}
+		msgs = cutMsgs
+		seqs = cutSeqs
+	}
+
+	// Extract causal batches strictly by assistant request boundaries.
+	batches := buildCausalBatches(sess, msgs, seqs)
+	if len(batches) == 0 {
+		return nil, nil
+	}
+
+	// Sort TaskStates ascending by version defensively (never mutating caller slice).
+	taskStates := slices.Clone(rec.TaskStates)
+	sort.Slice(taskStates, func(i, j int) bool { return taskStates[i].Version < taskStates[j].Version })
+
+	var (
+		steps               []ACIStepInput
+		evRevision          int64
+		prevDigest          string
+		prevTaskStateVer    int64
+		prevVerifyUpdatedAt time.Time
+		prevVerifyStatus    string
+		prevVerifyAttempts  int
+		prevCompletedUnits  int
+		prevConfirmedClaims int
+		priorFailureOpen    bool
+		seenReadTargets     = make(map[string]bool)
+		seenCallSigs        = make(map[string]bool)
+		cumulativeCues      = make([]string, 0, 16)
+		cumulativeCueSet    = make(map[string]bool)
+		prefixHasher        = sha256.New()
+	)
+
+	addCue := func(cue string) {
+		cue = strings.TrimSpace(cue)
+		if cue == "" || cumulativeCueSet[cue] || !knowledge.SafeExperienceText(cue, 256) {
+			return
+		}
+		cumulativeCueSet[cue] = true
+		cumulativeCues = append(cumulativeCues, cue)
+	}
+
+	for bIdx, b := range batches {
+		stepNum := bIdx + 1
+		// Select the latest causally committed TaskStateSnapshot at or before this batch.
+		curTS, tsCausalKnown := selectCausalTaskState(taskStates, b, bIdx == len(batches)-1)
+		tsVersion := int64(0)
+		if tsCausalKnown && curTS != nil {
+			tsVersion = curTS.Version
+		}
+		tsAdvanced := tsCausalKnown && curTS != nil && curTS.Version > prevTaskStateVer
+
+		// 1-3. Request / ToolCall / EditAction deltas (directly observed from committed messages).
+		modelReqDelta := 1
+		toolCallDelta := len(b.AssistantMsg.ToolCalls)
+		if len(b.Calls) > toolCallDelta {
+			toolCallDelta = len(b.Calls)
+		}
+		editActionDelta := 0
+		for _, c := range b.Calls {
+			if c.Mutating {
+				editActionDelta++
+			}
+		}
+
+		// Collect target paths, read-only cues, recall reads, verification calls, and failures strictly within this batch.
+		var (
+			batchTargets         []string
+			batchFailedCalls     []monitor.Call
+			batchUnknownCalls    = b.UnmatchedCalls
+			batchOKCalls         int
+			batchVerifyCalls     []monitor.Call
+			batchReadNewTarget   bool
+			batchRepeatedAll     = len(b.Calls) > 0 && b.UnmatchedCalls == 0
+			newlyReadIDs         []string
+			newlyReadLocators    []string
+			batchStrategyParts   []string
+			hasObservedToolState bool
+		)
+
+		for _, c := range b.Calls {
+			target := extractPublicTargetFromCall(c)
+			if target != "" && !slices.Contains(batchTargets, target) {
+				batchTargets = append(batchTargets, target)
+			}
+			callSig := canonicalCallSignature(c)
+			batchStrategyParts = append(batchStrategyParts, callSig)
+			if !seenCallSigs[callSig] {
+				batchRepeatedAll = false
+				seenCallSigs[callSig] = true
+			}
+
+			// Recall / read_thread tracking for ACI-05 dedup (structured RawArgs only).
+			rIDs, rLocs := extractRecallReadsFromCall(c)
+			for _, id := range rIDs {
+				if !slices.Contains(newlyReadIDs, id) {
+					newlyReadIDs = append(newlyReadIDs, id)
+				}
+			}
+			for _, loc := range rLocs {
+				if !slices.Contains(newlyReadLocators, loc) {
+					newlyReadLocators = append(newlyReadLocators, loc)
+				}
+			}
+
+			// Determine authoritative outcome observability strictly from journal(tool.end) or
+			// explicit non-Unknown monitor.Outcome. Never treat monitor.Unknown (missing journal
+			// row in a historical DB) as observed OK or observed non-failure!
+			jOut, hasJournalOut := sess.Calls[c.ID]
+			outcomeKnown := (hasJournalOut && jOut.Known) || c.Outcome != monitor.Unknown
+			if outcomeKnown {
+				hasObservedToolState = true
+			}
+			if !outcomeKnown {
+				batchUnknownCalls++
+			} else if c.Outcome == monitor.Failed || c.Outcome == monitor.Denied || (hasJournalOut && jOut.Known && (!jOut.OK || jOut.Denied)) {
+				batchFailedCalls = append(batchFailedCalls, c)
+			} else {
+				batchOKCalls++
+				// Read-only probe results yield public observed cues.
+				if readProbeTools[c.Tool] {
+					if target != "" && !seenReadTargets[target] {
+						seenReadTargets[target] = true
+						batchReadNewTarget = true
+					}
+					for _, cue := range extractPublicCuesFromProbeResult(c.Result) {
+						addCue(cue)
+					}
+				}
+			}
+
+			if isPublicVerificationCall(c) {
+				batchVerifyCalls = append(batchVerifyCalls, c)
+			}
+
+			// Update causal prefix digest strictly with committed batch call metadata + bounded result hash.
+			rHash := sha256.Sum256([]byte(c.Result))
+			fmt.Fprintf(prefixHasher, "seq=%d|tool=%s|sig=%s|out=%d|r=%x\n", b.MaxCommittedSeq, c.Tool, callSig, c.Outcome, rHash[:8])
+		}
+
+		// 5. Verification signals: authoritative task_states.VerificationRecord first, then public test runner calls.
+		var (
+			verifyRan           bool
+			verifyPassed        bool
+			verifyImproved      bool
+			verifyRanState      = ObsUnknown
+			verifyPassedState   = ObsUnknown
+			verifyImprovedState = ObsUnknown
+			verifySource        = "none"
+			verifyRule          = "no committed VerificationRecord or public test-runner call observable"
+			verifyStatusAudit   = "MISSING_RECORD"
+			verifyFailedDetail  string
+		)
+
+		if tsCausalKnown && curTS != nil && curTS.State.Verification != nil {
+			vr := curTS.State.Verification
+			vrChanged := !vr.UpdatedAt.Equal(prevVerifyUpdatedAt) ||
+				vr.Status != prevVerifyStatus ||
+				len(vr.Attempts) != prevVerifyAttempts ||
+				(tsAdvanced && prevVerifyStatus == "")
+			if vrChanged && vr.Status != "" {
+				verifyRan = true
+				verifyRanState = ObsTrue
+				verifySource = fmt.Sprintf("task_states[v%d].verification", curTS.Version)
+				verifyRule = "committed Core VerificationRecord status change"
+				verifyStatusAudit = "OBSERVED"
+				switch strings.ToLower(strings.TrimSpace(vr.Status)) {
+				case "passed":
+					verifyPassed = true
+					verifyPassedState = ObsTrue
+					if priorFailureOpen || strings.ToLower(prevVerifyStatus) == "failed" {
+						verifyImproved = true
+						verifyImprovedState = ObsTrue
+					} else {
+						verifyImproved = false
+						verifyImprovedState = ObsFalse
+					}
+				case "failed", "incomplete", "blocked":
+					verifyPassed = false
+					verifyPassedState = ObsFalse
+					verifyImproved = false
+					verifyImprovedState = ObsFalse
+					verifyFailedDetail = strings.TrimSpace(vr.Feedback)
+				default:
+					verifyPassed = false
+					verifyPassedState = ObsUnknown
+					verifyImproved = false
+					verifyImprovedState = ObsUnknown
+				}
+				prevVerifyUpdatedAt = vr.UpdatedAt
+				prevVerifyStatus = vr.Status
+				prevVerifyAttempts = len(vr.Attempts)
+			}
+		}
+
+		if verifyRanState == ObsUnknown && len(batchVerifyCalls) > 0 {
+			lastV := batchVerifyCalls[len(batchVerifyCalls)-1]
+			jOut, hasJ := sess.Calls[lastV.ID]
+			outcomeKnown := (hasJ && jOut.Known) || lastV.Outcome != monitor.Unknown
+			if outcomeKnown {
+				verifyRan = true
+				verifyRanState = ObsTrue
+				verifySource = "session_messages(tool=bash/test)+journal(tool.end)"
+				verifyRule = "committed public test-runner command outcome"
+				verifyStatusAudit = "OBSERVED"
+				failed := lastV.Outcome == monitor.Failed || lastV.Outcome == monitor.Denied || (hasJ && jOut.Known && (!jOut.OK || jOut.Denied))
+				if !failed {
+					verifyPassed = true
+					verifyPassedState = ObsTrue
+					if priorFailureOpen {
+						verifyImproved = true
+						verifyImprovedState = ObsTrue
+					} else {
+						verifyImproved = false
+						verifyImprovedState = ObsFalse
+					}
+				} else {
+					verifyPassed = false
+					verifyPassedState = ObsFalse
+					verifyImproved = false
+					verifyImprovedState = ObsFalse
+					verifyFailedDetail = lastV.Result
+				}
+			} else {
+				// Verification command was issued in session_messages, but authoritative journal
+				// outcome is missing -> VerifyRan is observed true, VerifyPassed/Improved remain UNKNOWN.
+				verifyRan = true
+				verifyRanState = ObsTrue
+				verifyPassed = false
+				verifyPassedState = ObsUnknown
+				verifyImproved = false
+				verifyImprovedState = ObsUnknown
+				verifySource = "session_messages(tool=bash/test) [missing journal outcome]"
+				verifyRule = "public test-runner command invoked, but journal(tool.end) outcome is missing"
+				verifyStatusAudit = "UNKNOWN"
+			}
+		}
+
+		if verifyRanState == ObsUnknown && len(b.Calls) > 0 && hasObservedToolState {
+			verifyRan = false
+			verifyRanState = ObsFalse
+			verifyPassed = false
+			verifyPassedState = ObsUnknown
+			verifyImproved = false
+			verifyImprovedState = ObsFalse
+			verifySource = "session_messages+task_states"
+			verifyRule = "batch tool calls observed; no verification command or VerificationRecord committed in this batch"
+			verifyStatusAudit = "OBSERVED"
+		}
+
+		// 6. Failure observation & strict infra vs domain classification.
+		var (
+			failureObserved  bool
+			failureState     = ObsUnknown
+			failureKind      = ACIFailureNone
+			errClass         string
+			errDetail        string
+			failSource       = "none"
+			failRule         = "no committed tool outcome or VerificationRecord observable in this batch"
+			failStatusAudit  = "UNKNOWN"
+		)
+
+		if len(batchFailedCalls) > 0 {
+			lastFail := batchFailedCalls[len(batchFailedCalls)-1]
+			errClass, errDetail = extractPublicErrorSignature(lastFail.Result)
+			failureKind = ClassifyACIFailure(ACIFailureNone, errClass, errDetail)
+			if failureKind == ACIFailureNone {
+				failureKind = ACIFailureDomain
+				if errClass == "" {
+					errClass = "ToolFailure:" + lastFail.Tool
+				}
+			}
+			failureObserved = true
+			failureState = ObsTrue
+			failSource = "journal(tool.end)+session_messages(role=tool)"
+			failRule = "committed non-OK tool call classified into infra vs domain"
+			failStatusAudit = "OBSERVED"
+		} else if verifyRan && !verifyPassed && verifyPassedState == ObsFalse {
+			errClass, errDetail = extractPublicErrorSignature(verifyFailedDetail)
+			if errClass == "" {
+				errClass = "VerificationFailed"
+			}
+			failureKind = ClassifyACIFailure(ACIFailureNone, errClass, errDetail)
+			if failureKind == ACIFailureNone {
+				failureKind = ACIFailureDomain
+			}
+			failureObserved = true
+			failureState = ObsTrue
+			failSource = verifySource
+			failRule = "committed VerificationRecord failure"
+			failStatusAudit = "OBSERVED"
+		} else if len(b.Calls) > 0 && batchUnknownCalls == 0 && batchOKCalls > 0 {
+			failureObserved = false
+			failureState = ObsFalse
+			failureKind = ACIFailureNone
+			failSource = "journal(tool.end)+session_messages(role=tool)"
+			failRule = "all committed batch tool calls succeeded (OK)"
+			failStatusAudit = "OBSERVED"
+		} else if verifyRan && verifyPassed {
+			failureObserved = false
+			failureState = ObsFalse
+			failureKind = ACIFailureNone
+			failSource = verifySource
+			failRule = "committed verification passed with no failed batch tool calls"
+			failStatusAudit = "OBSERVED"
+		}
+
+		// 4. Progress observation: strictly distinguish OBSERVED_TRUE, OBSERVED_FALSE, and UNKNOWN.
+		var (
+			progressObserved  bool
+			progressState     = ObsUnknown
+			progSource        = "none"
+			progRule          = "no tool call or committed task_state progress delta observable"
+			progStatusAudit   = "UNKNOWN"
+			taskStateProgInc  bool
+		)
+		if tsCausalKnown && curTS != nil {
+			completedUnits := countCompletedWorkUnits(curTS.State.WorkUnits)
+			confirmedClaims := countConfirmedClaims(curTS.State)
+			if completedUnits > prevCompletedUnits || confirmedClaims > prevConfirmedClaims {
+				taskStateProgInc = true
+				prevCompletedUnits = completedUnits
+				prevConfirmedClaims = confirmedClaims
+			}
+			if curTS.Version > prevTaskStateVer {
+				prevTaskStateVer = curTS.Version
+			}
+		}
+
+		switch {
+		case (verifyRan && verifyPassed) || (verifyRan && verifyImproved) || taskStateProgInc:
+			progressObserved = true
+			progressState = ObsTrue
+			progSource = "task_states/verification"
+			progRule = "committed verification pass/improvement or task_state progress/workUnit completion"
+			progStatusAudit = "OBSERVED"
+		case failureObserved && failureKind == ACIFailureDomain:
+			progressObserved = false
+			progressState = ObsFalse
+			progSource = failSource
+			progRule = "domain failure observed without verification improvement"
+			progStatusAudit = "OBSERVED"
+		case len(b.Calls) > 0 && batchUnknownCalls == 0 && batchOKCalls > 0 && (batchReadNewTarget || (editActionDelta > 0 && !batchRepeatedAll)):
+			progressObserved = true
+			progressState = ObsTrue
+			progSource = "session_messages+journal(tool.end)"
+			progRule = "new public file/probe target read or non-repeating mutating edit succeeded"
+			progStatusAudit = "OBSERVED"
+		case len(b.Calls) > 0 && batchUnknownCalls == 0 && batchRepeatedAll:
+			progressObserved = false
+			progressState = ObsFalse
+			progSource = "session_messages+journal(tool.end)"
+			progRule = "repeated identical tool calls without new read target or verification improvement"
+			progStatusAudit = "OBSERVED"
+		case len(b.Calls) > 0 && batchUnknownCalls == 0 && batchOKCalls > 0:
+			// Non-repeating read-only exploration without failure (e.g. searching new patterns).
+			progressObserved = true
+			progressState = ObsTrue
+			progSource = "session_messages+journal(tool.end)"
+			progRule = "non-repeating public tool exploration succeeded without failure"
+			progStatusAudit = "OBSERVED"
+		default:
+			progressObserved = false
+			progressState = ObsUnknown
+			progSource = "none"
+			progRule = "assistant-only turn or missing tool outcomes; cannot distinguish progress from stall"
+			progStatusAudit = "UNKNOWN"
+		}
+
+		// Track whether a domain failure is currently open for subsequent VerifyImproved detection.
+		if verifyRan && verifyPassed {
+			priorFailureOpen = false
+		} else if failureObserved && failureKind == ACIFailureDomain {
+			priorFailureOpen = true
+		}
+
+		// 7. ProblemKey: deterministic structural key from public failure class + targets.
+		problemKey := ""
+		probStatusAudit := "UNKNOWN"
+		if failureObserved && failureKind == ACIFailureDomain {
+			problemKey = computePublicProblemKey(errClass, batchTargets)
+			if problemKey != "" {
+				probStatusAudit = "OBSERVED"
+			}
+		}
+
+		// 8. StrategyFingerprint: deterministic digest of sorted batch tool signatures.
+		strategyFP := ""
+		stratStatusAudit := "UNKNOWN"
+		if len(batchStrategyParts) > 0 {
+			sort.Strings(batchStrategyParts)
+			h := sha256.Sum256([]byte(strings.Join(batchStrategyParts, "|")))
+			strategyFP = "strat:" + hex.EncodeToString(h[:8])
+			stratStatusAudit = "OBSERVED"
+		}
+
+		// 9. EvidenceRevision & EvidenceDigest strictly from committed causal prefix.
+		fmt.Fprintf(prefixHasher, "ts_ver=%d|cues=%s\n", tsVersion, strings.Join(cumulativeCues, ","))
+		curDigest := hex.EncodeToString(prefixHasher.Sum(nil))[:24]
+		if curDigest != prevDigest || evRevision == 0 {
+			evRevision++
+			prevDigest = curDigest
+		}
+
+		committedBoundary := fmt.Sprintf("session_messages.seq<=%d,task_states.version<=%d", b.MaxCommittedSeq, tsVersion)
+		tsUTC := ""
+		if !b.BatchTime.IsZero() {
+			tsUTC = b.BatchTime.UTC().Format(time.RFC3339Nano)
+		}
+
+		audit := &ACIStepEvidenceAudit{
+			SessionID:        sess.ID,
+			BatchIndex:       stepNum,
+			MaxCommittedSeq:  b.MaxCommittedSeq,
+			TaskStateVersion: tsVersion,
+			CommittedAtUTC:   tsUTC,
+			Fields: []ACIFieldAudit{
+				{
+					Field:               "ModelRequestDelta",
+					AuthoritativeSource: "session_messages(role=assistant)",
+					ExtractionRule:      "1 per committed assistant request batch",
+					Observable:          true,
+					Status:              "OBSERVED",
+					CommittedBoundary:   committedBoundary,
+					PrivacyScope:        "public_non_fenced_session",
+				},
+				{
+					Field:               "ToolCallDelta",
+					AuthoritativeSource: "session_messages(role=assistant).tool_calls",
+					ExtractionRule:      "count of structured tool calls emitted in batch",
+					Observable:          true,
+					Status:              "OBSERVED",
+					CommittedBoundary:   committedBoundary,
+					PrivacyScope:        "public_non_fenced_session",
+				},
+				{
+					Field:               "EditActionDelta",
+					AuthoritativeSource: "monitor.Calls(Mutating)",
+					ExtractionRule:      "count of mutating tool calls in batch",
+					Observable:          true,
+					Status:              "OBSERVED",
+					CommittedBoundary:   committedBoundary,
+					PrivacyScope:        "public_non_fenced_session",
+				},
+				{
+					Field:               "ProgressObserved",
+					AuthoritativeSource: progSource,
+					ExtractionRule:      progRule,
+					Observable:          progressState != ObsUnknown,
+					Status:              progStatusAudit,
+					CommittedBoundary:   committedBoundary,
+					UncertaintyNote:     uncertaintyNoteFor(progressState, "progress unobservable without committed tool outcomes or task_state delta"),
+					PrivacyScope:        "public_non_fenced_session",
+				},
+				{
+					Field:               "VerifyRan/VerifyPassed/VerifyImproved",
+					AuthoritativeSource: verifySource,
+					ExtractionRule:      verifyRule,
+					Observable:          verifyRanState != ObsUnknown,
+					Status:              verifyStatusAudit,
+					CommittedBoundary:   committedBoundary,
+					UncertaintyNote:     uncertaintyNoteFor(verifyRanState, "no causal VerificationRecord or test-runner call observable"),
+					PrivacyScope:        "public_non_fenced_session",
+				},
+				{
+					Field:               "FailureKind",
+					AuthoritativeSource: failSource,
+					ExtractionRule:      failRule,
+					Observable:          failureState != ObsUnknown,
+					Status:              failStatusAudit,
+					CommittedBoundary:   committedBoundary,
+					UncertaintyNote:     uncertaintyNoteFor(failureState, "missing tool.end journal and unmatched tool results"),
+					PrivacyScope:        "public_non_fenced_session",
+				},
+				{
+					Field:               "ProblemKey",
+					AuthoritativeSource: "public error signature + relative targets",
+					ExtractionRule:      "normalized class + sorted relative target hash on domain failure",
+					Observable:          problemKey != "",
+					Status:              probStatusAudit,
+					CommittedBoundary:   committedBoundary,
+					PrivacyScope:        "public_non_fenced_session",
+				},
+				{
+					Field:               "StrategyFingerprint",
+					AuthoritativeSource: "session_messages(tool_calls)",
+					ExtractionRule:      "sha256 prefix of sorted canonical (tool, arg-keys/target) signatures",
+					Observable:          strategyFP != "",
+					Status:              stratStatusAudit,
+					CommittedBoundary:   committedBoundary,
+					PrivacyScope:        "public_non_fenced_session",
+				},
+				{
+					Field:               "EvidenceRevision/EvidenceDigest",
+					AuthoritativeSource: "committed causal prefix (session_messages+task_states+cues)",
+					ExtractionRule:      "monotonic revision + prefix sha256 digest (strictly zero future data)",
+					Observable:          true,
+					Status:              "OBSERVED",
+					CommittedBoundary:   committedBoundary,
+					PrivacyScope:        "public_non_fenced_session",
+				},
+				{
+					Field:               "ObservedPublicCues",
+					AuthoritativeSource: "committed OK read-only probe results",
+					ExtractionRule:      "sanitized SafeExperienceText cue lines from committed read-only probes",
+					Observable:          true,
+					Status:              "OBSERVED",
+					CommittedBoundary:   committedBoundary,
+					PrivacyScope:        "public_non_fenced_session",
+				},
+				{
+					Field:               "NewlyReadPrecedentIDs/Locators",
+					AuthoritativeSource: "committed recall/read_thread RawArgs JSON",
+					ExtractionRule:      "explicit structured session_id/thread_id/id/locator fields only",
+					Observable:          true,
+					Status:              "OBSERVED",
+					CommittedBoundary:   committedBoundary,
+					PrivacyScope:        "public_non_fenced_session",
+				},
+				{
+					Field:               "BudgetKnown",
+					AuthoritativeSource: "none (Core session_messages stores no live budget ratio)",
+					ExtractionRule:      "explicitly BudgetKnown=false when unrecorded; never zero-filled",
+					Observable:          false,
+					Status:              "MISSING_RECORD",
+					CommittedBoundary:   committedBoundary,
+					UncertaintyNote:     "remaining step/token budget ratio is not persisted in Core SQLite tables",
+					PrivacyScope:        "public_non_fenced_session",
+				},
+			},
+		}
+
+		steps = append(steps, ACIStepInput{
+			StepIndex:             stepNum,
+			TimestampUTC:          tsUTC,
+			ModelRequestDelta:     modelReqDelta,
+			ToolCallDelta:         toolCallDelta,
+			EditActionDelta:       editActionDelta,
+			ProgressObserved:      progressObserved,
+			VerifyRan:             verifyRan,
+			VerifyPassed:          verifyPassed,
+			VerifyImproved:        verifyImproved,
+			ProgressState:         progressState,
+			FailureState:          failureState,
+			VerifyRanState:        verifyRanState,
+			VerifyPassedState:     verifyPassedState,
+			VerifyImprovedState:   verifyImprovedState,
+			EvidenceAudit:         audit,
+			FailureObserved:       failureObserved,
+			FailureKind:           failureKind,
+			ProblemKey:            problemKey,
+			ErrorClass:            errClass,
+			ErrorDetail:           errDetail,
+			StrategyFingerprint:   strategyFP,
+			BudgetKnown:           false,
+			EvidenceRevision:      evRevision,
+			EvidenceDigest:        curDigest,
+			ObservedPublicCues:    slices.Clone(cumulativeCues),
+			NewlyReadPrecedentIDs: newlyReadIDs,
+			NewlyReadLocators:     newlyReadLocators,
+		})
+	}
+
+	return steps, nil
+}
+
+func buildCausalBatches(sess *corpus.Session, msgs []protocol.Message, seqs []int64) []causalBatch {
+	// Map calls extracted by monitor.Calls on a shallow truncated session copy so each batch sees
+	// exact monitor.Call structs (including RawArgs and journal-backed Outcome) strictly within
+	// the truncated prefix.
+	subSess := &corpus.Session{
+		ID:      sess.ID,
+		Harness: sess.Harness,
+		Msgs:    msgs,
+		Seqs:    seqs,
+		Calls:   sess.Calls,
+	}
+	allCalls := monitor.Calls(subSess)
+	callsByBatch := make(map[int][]monitor.Call)
+	for _, c := range allCalls {
+		callsByBatch[c.Batch] = append(callsByBatch[c.Batch], c)
+	}
+
+	var batches []causalBatch
+	for i := 0; i < len(msgs); {
+		if msgs[i].Role != "assistant" {
+			i++
+			continue
+		}
+		var aSeq int64 = int64(i)
+		if i < len(seqs) {
+			aSeq = seqs[i]
+		}
+		aMsg := msgs[i]
+		maxSeq := aSeq
+		matched := make(map[string]bool)
+		j := i + 1
+		for j < len(msgs) && msgs[j].Role == "tool" {
+			var tSeq int64 = int64(j)
+			if j < len(seqs) {
+				tSeq = seqs[j]
+			}
+			if tSeq > maxSeq {
+				maxSeq = tSeq
+			}
+			if msgs[j].ToolCallID != "" {
+				matched[msgs[j].ToolCallID] = true
+			}
+			j++
+		}
+		// monitor.Calls uses 1-based message index (i+1) as Call.Batch (Astra CE-08).
+		bCalls := callsByBatch[i+1]
+		unmatched := 0
+		for _, tc := range aMsg.ToolCalls {
+			jOut, hasJ := sess.Calls[tc.ID]
+			if !matched[tc.ID] && !(hasJ && jOut.Known) {
+				unmatched++
+			}
+		}
+		var latestAt time.Time
+		for _, c := range bCalls {
+			if out, ok := sess.Calls[c.ID]; ok && !out.At.IsZero() && out.At.After(latestAt) {
+				latestAt = out.At
+			}
+		}
+		batches = append(batches, causalBatch{
+			BatchIndex:      len(batches) + 1,
+			AssistantSeq:    aSeq,
+			MaxCommittedSeq: maxSeq,
+			AssistantMsg:    aMsg,
+			Calls:           bCalls,
+			MatchedResults:  matched,
+			UnmatchedCalls:  unmatched,
+			BatchTime:       latestAt,
+		})
+		i = j
+	}
+	return batches
+}
+
+// selectCausalTaskState picks the latest TaskStateSnapshot causally committed at or before batch b.
+// It NEVER leaks a future TaskStateSnapshot backward into an earlier batch. On the final committed
+// batch (isLastBatch), Core's completion gate may commit a final VerificationRecord immediately
+// after the last tool.end timestamp, so committed session task_states with no later CommittedAtSeq
+// belong to the final batch without ever leaking into earlier batches.
+func selectCausalTaskState(snaps []PublicTaskStateSnapshot, b causalBatch, isLastBatch bool) (*PublicTaskStateSnapshot, bool) {
+	if len(snaps) == 0 {
+		return nil, false
+	}
+	var chosen *PublicTaskStateSnapshot
+	for i := range snaps {
+		s := &snaps[i]
+		if s.CommittedAtSeq > 0 {
+			if s.CommittedAtSeq <= b.MaxCommittedSeq {
+				chosen = s
+			}
+			continue
+		}
+		if isLastBatch {
+			chosen = s
+			continue
+		}
+		if !b.BatchTime.IsZero() && !s.CreatedAt.IsZero() {
+			if !s.CreatedAt.After(b.BatchTime) {
+				chosen = s
+			}
+		}
+	}
+	return chosen, chosen != nil
+}
+
+func countCompletedWorkUnits(wu *taskstate.WorkUnitState) int {
+	if wu == nil {
+		return 0
+	}
+	n := 0
+	for _, u := range wu.Items {
+		if u.Status == taskstate.WorkCompleted {
+			n++
+		}
+	}
+	return n
+}
+
+func countConfirmedClaims(st taskstate.State) int {
+	n := 0
+	for _, c := range st.Claims {
+		if strings.EqualFold(string(c.Status), "confirmed") {
+			n++
+		}
+	}
+	return n
+}
+
+func uncertaintyNoteFor(st ACIObservationState, note string) string {
+	if st == ObsUnknown {
+		return note
+	}
+	return ""
+}
+
+func extractPublicTargetFromCall(c monitor.Call) string {
+	if len(c.RawArgs) > 0 {
+		var m map[string]any
+		if json.Unmarshal(c.RawArgs, &m) == nil {
+			for _, k := range []string{"path", "file", "target", "dir"} {
+				if v, ok := m[k].(string); ok {
+					v = strings.TrimSpace(v)
+					if v != "" {
+						return sanitizeRelativeTarget(v)
+					}
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func sanitizeRelativeTarget(p string) string {
+	p = strings.TrimSpace(p)
+	if p == "" || !isSafeRelativeWorkspaceProbePath(p) {
+		return ""
+	}
+	return filepath.ToSlash(p)
+}
+
+func canonicalCallSignature(c monitor.Call) string {
+	canonical := c.Tool
+	if mapped, ok := readProbeToolCanonical[c.Tool]; ok {
+		canonical = mapped
+	}
+	if len(c.RawArgs) > 0 {
+		var m map[string]any
+		if json.Unmarshal(c.RawArgs, &m) == nil && len(m) > 0 {
+			keys := make([]string, 0, len(m))
+			for k := range m {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			var parts []string
+			for _, k := range keys {
+				if k == "path" || k == "query" || k == "pattern" || k == "cmd" || k == "command" {
+					valHash := sha256.Sum256([]byte(fmt.Sprint(m[k])))
+					parts = append(parts, fmt.Sprintf("%s#%x", k, valHash[:4]))
+				} else {
+					parts = append(parts, k)
+				}
+			}
+			return canonical + ":" + strings.Join(parts, ",")
+		}
+	}
+	argHash := sha256.Sum256([]byte(strings.TrimSpace(c.Args)))
+	return fmt.Sprintf("%s:%x", canonical, argHash[:4])
+}
+
+func extractRecallReadsFromCall(c monitor.Call) (ids []string, locators []string) {
+	tool := strings.ToLower(strings.TrimSpace(c.Tool))
+	switch tool {
+	case "recall", "read_thread", "read_knowledge", "recall_experiences", "read_session":
+	default:
+		return nil, nil
+	}
+	if len(c.RawArgs) == 0 {
+		return nil, nil
+	}
+	var m map[string]any
+	if json.Unmarshal(c.RawArgs, &m) != nil {
+		return nil, nil
+	}
+	for _, k := range []string{"precedent_id", "candidate_id", "session_id", "thread_id", "id"} {
+		if v, ok := m[k].(string); ok && reSafeLocatorID.MatchString(strings.TrimSpace(v)) {
+			ids = append(ids, strings.TrimSpace(v))
+		}
+	}
+	if v, ok := m["locator"].(string); ok {
+		v = strings.TrimSpace(v)
+		if v != "" && knowledge.SafeExperienceText(v, 160) {
+			locators = append(locators, v)
+		}
+	}
+	return ids, locators
+}
+
+var rePublicVerifyCmd = regexp.MustCompile(`(?i)\b(go\s+test|pytest|python3?\s+-m\s+pytest|python3?\s+-m\s+unittest|npm\s+test|pnpm\s+test|cargo\s+test|vitest|jest|ctest|make\s+test)\b`)
+
+func isPublicVerificationCall(c monitor.Call) bool {
+	if c.Tool != "bash" && c.Tool != "run_command" && c.Tool != "shell" {
+		return false
+	}
+	if rePublicVerifyCmd.MatchString(c.Args) {
+		return true
+	}
+	if len(c.RawArgs) > 0 {
+		var m map[string]any
+		if json.Unmarshal(c.RawArgs, &m) == nil {
+			for _, k := range []string{"command", "cmd"} {
+				if v, ok := m[k].(string); ok && rePublicVerifyCmd.MatchString(v) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+var rePublicErrorClass = regexp.MustCompile(`\b([A-Z][A-Za-z0-9_]*(?:Error|Exception|Panic|Failure|Fault)|FAIL)\b`)
+
+func extractPublicErrorSignature(result string) (errClass string, errDetail string) {
+	result = strings.TrimSpace(result)
+	if result == "" {
+		return "", ""
+	}
+	// Check infra failure patterns first so transport/provider failures are classified accurately.
+	lower := strings.ToLower(result)
+	for _, tok := range infraFailureTokens {
+		if strings.Contains(lower, tok) {
+			return "InfraFailure", tok
+		}
+	}
+	if m := rePublicErrorClass.FindStringSubmatch(result); len(m) > 1 {
+		errClass = m[1]
+	}
+	for _, line := range strings.Split(result, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if errClass == "" || strings.Contains(line, errClass) || strings.Contains(strings.ToLower(line), "error") || strings.Contains(strings.ToLower(line), "fail") {
+			if len(line) > 120 {
+				line = cutUTF8Head(line, 120)
+			}
+			if knowledge.SafeExperienceText(line, 128) {
+				errDetail = line
+				break
+			}
+		}
+	}
+	return errClass, errDetail
+}
+
+func computePublicProblemKey(errClass string, targets []string) string {
+	cls := normalizeStructuralClassToken(errClass)
+	if cls == "" {
+		cls = "domain_failure"
+	}
+	sorted := slices.Clone(targets)
+	sort.Strings(sorted)
+	raw := cls + "|" + strings.Join(sorted, ",")
+	h := sha256.Sum256([]byte(raw))
+	return fmt.Sprintf("prob:%s:%x", cls, h[:6])
+}
+
+func extractPublicCuesFromProbeResult(result string) []string {
+	result = strings.TrimSpace(result)
+	if result == "" {
+		return nil
+	}
+	features := deriveObservedCueFeatures(result)
+	out := make([]string, 0, len(features))
+	for _, f := range features {
+		f = strings.TrimSpace(f)
+		if f != "" && knowledge.SafeExperienceText(f, 256) && !slices.Contains(out, f) {
+			out = append(out, f)
+		}
+	}
+	return out
+}
