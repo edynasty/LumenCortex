@@ -2215,4 +2215,57 @@ func TestStage1BDeepSeekPathBCompatibilityAndDiagnostics(t *testing.T) {
 			t.Fatalf("ExactTokenSavingsClaimAllowed MUST be false after an extra-token overrun, got %v", rep.ExactTokenSavingsClaimAllowed)
 		}
 	})
+
+	t.Run("conflicting_sse_overrun_through_canary_proxy_disables_exact_token_savings_claim", func(t *testing.T) {
+		canaryRoot := filepath.Join(filepath.Dir(locateStage1CorpusRoot(t)), "stage1b-canary-corpus")
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+			_, _ = io.WriteString(w, strings.Join([]string{
+				sseEvent(`{"id":"cs1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"role":"assistant","reasoning_content":"conflict overrun thought"},"finish_reason":null}]}`),
+				sseEvent(`{"id":"cs1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"role":"assistant","content":"Done."},"finish_reason":null}]}`),
+				sseEvent(`{"id":"cs1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`),
+				sseEvent(`{"id":"cs1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[],"usage":{"prompt_tokens":100,"completion_tokens":5,"total_tokens":16490}}`),
+				sseEvent(`{"id":"cs1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[],"usage":{"prompt_tokens":100,"completion_tokens":5,"total_tokens":105}}`),
+				sseEvent(`[DONE]`),
+			}, ""))
+		}))
+		defer srv.Close()
+
+		idx, specs, err := LoadDeepSeekStage1BCanaryCorpus(canaryRoot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir := t.TempDir()
+		b := DefaultDeepSeekStage1BCanaryBudgetSpec()
+		cfg := ProxyConfig{
+			Open: OpenCreate, RunID: "pathb-conflict-uncertain-claim-check", RegistryDir: filepath.Join(dir, "reg"),
+			AuthorizationRef: "auth-conflict-uncertain-claim", AllowedModel: deepseekPreflightModel, Stage: b.Stage,
+			MaxRequests: b.MaxRequests, MaxRequestsPerTask: b.MaxRequestsPerTask,
+			PreforkMaxRequests: b.PreforkMaxRequests, BranchMaxRequests: b.BranchMaxRequests,
+			PreforkMaxSteps: b.PreforkMaxSteps, MaxStepsPerBranch: b.MaxStepsPerBranch,
+			MaxTokens: b.MaxTokens, MaxTokensPerBranch: b.MaxTokensPerBranch, MaxCostUSD: b.MaxCostUSD,
+			WorstCaseInputUSDPer1M: b.WorstCaseInputUSDPer1M, WorstCaseOutputUSDPer1M: b.WorstCaseOutputUSDPer1M,
+			ThinkingReserveTokens: deepseekExtraReserveMax,
+			MaxConcurrency: 1, RequestTimeout: 10 * time.Second,
+		}
+		proxy, err := newStage1DeepSeekThinkingFixtureProxy(srv.URL, srv.Certificate(), deepseekPreflightModel, filepath.Join(dir, "ledger.json"), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rep, _ := runPairedForkTasks(context.Background(), ExecutorConfig{
+			CorpusRoot:   canaryRoot,
+			Proxy:        proxy,
+			WorkRootDir:  filepath.Join(dir, "work"),
+			Budget:       b,
+			RandomSeed:   deepseekStage1BCanarySeed,
+			ForkProtocol: ForkProtocolStage1BBaselineT0,
+		}, idx, specs, 11)
+		if !rep.ProxyHalted || rep.ProxyUnconfirmedRequests != 1 || rep.ProxyTotalUnattributedExtraTok != 0 {
+			t.Fatalf("expected halted uncertain request with 0 settled extra, got halted=%v unconfirmed=%d settledExtra=%d",
+				rep.ProxyHalted, rep.ProxyUnconfirmedRequests, rep.ProxyTotalUnattributedExtraTok)
+		}
+		if rep.ExactTokenSavingsClaimAllowed == nil || *rep.ExactTokenSavingsClaimAllowed {
+			t.Fatalf("ExactTokenSavingsClaimAllowed MUST be false when usage is unconfirmed/halted after conflicting SSE overrun, got %v", rep.ExactTokenSavingsClaimAllowed)
+		}
+	})
 }

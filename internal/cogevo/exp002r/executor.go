@@ -760,7 +760,7 @@ func runPairedForkTasks(ctx context.Context, cfg ExecutorConfig, idx Stage1Corpu
 			if len(usageAnomalies) > 0 {
 				report.UsageAnomalyCounts = usageAnomalies
 			}
-			allowExact := !anyExtraObserved
+			allowExact := !anyExtraObserved && unconfirmed == 0 && !snap.Halted && snap.UncertainLockedTokens == 0 && observedOverrunTokens == 0
 			report.ExactTokenSavingsClaimAllowed = &allowExact
 			report.RouteIdentityStatus = RouteIdentityUnverified
 			report.ExploratoryScopeNote = "exploratory_engineering_pilot_under_combo_routing_non_statistical"
