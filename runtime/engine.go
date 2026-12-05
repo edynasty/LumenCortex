@@ -105,6 +105,11 @@ type Options struct {
 	// Cognition says how this Engine maintains the project's cognition once EnableCognition was called
 	// (R1b/T5a); nil uses the default model, no background maintenance and the default bounds.
 	Cognition *CognitionOptions
+	// DeferScheduler leaves the workspace scheduler stopped when Open or OpenContext returns:
+	// neither missed-occurrence handling nor the scheduling loop runs until the caller calls
+	// Engine.StartScheduler after committing workspace ownership. When false (the default),
+	// Open and OpenContext start the scheduler before returning.
+	DeferScheduler bool
 }
 
 type Engine struct {
@@ -495,9 +500,11 @@ func OpenContext(ctx context.Context, opts Options) (*Engine, error) {
 		_ = engine.Close()
 		return nil, fmt.Errorf("recover cognition: %w", err)
 	}
-	if err := engine.schedules.Start(ctx); err != nil {
-		_ = engine.Close()
-		return nil, fmt.Errorf("start the scheduler: %w", err)
+	if !opts.DeferScheduler {
+		if err := engine.schedules.Start(ctx); err != nil {
+			_ = engine.Close()
+			return nil, fmt.Errorf("start the scheduler: %w", err)
+		}
 	}
 	return engine, nil
 }
@@ -560,6 +567,9 @@ func (e *Engine) Close() error {
 func (e *Engine) beginShutdownLocked() <-chan struct{} {
 	if e.shutdownDone == nil {
 		e.closing = true
+		if e.schedules != nil {
+			e.schedules.BeginClose()
+		}
 		e.shutdownDone = make(chan struct{})
 		done := e.shutdownDone
 		go func() {

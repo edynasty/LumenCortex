@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/schedule"
 	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/protocol"
@@ -854,4 +855,638 @@ func TestWakeupToolFiltersSurviveAHostUpdate(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("after a host update")
+}
+
+// seedScheduleRow inserts a real durable scheduled_tasks row directly into the workspace's SQLite
+// store so tests can set exact overdue/due timestamps without sleeping past missedGrace.
+func seedScheduleRow(t *testing.T, stateDir string, row session.ScheduledTask) {
+	t.Helper()
+	store, err := session.Open(stateDir)
+	if err != nil {
+		t.Fatalf("open schedule store %s: %v", stateDir, err)
+	}
+	defer store.Close()
+	if err := store.CreateSchedule(context.Background(), row); err != nil {
+		t.Fatalf("CreateSchedule(%s): %v", row.ID, err)
+	}
+}
+
+func readScheduleRow(t *testing.T, stateDir, id string) session.ScheduledTask {
+	t.Helper()
+	store, err := session.Open(stateDir)
+	if err != nil {
+		t.Fatalf("open schedule store %s: %v", stateDir, err)
+	}
+	defer store.Close()
+	row, err := store.GetSchedule(context.Background(), id)
+	if err != nil {
+		t.Fatalf("GetSchedule(%s): %v", id, err)
+	}
+	return row
+}
+
+func countStoredJobs(t *testing.T, stateDir string) int {
+	t.Helper()
+	store, err := session.Open(stateDir)
+	if err != nil {
+		t.Fatalf("open job store %s: %v", stateDir, err)
+	}
+	defer store.Close()
+	jobs, err := store.ListJobs(context.Background(), session.JobFilter{})
+	if err != nil {
+		t.Fatalf("ListJobs: %v", err)
+	}
+	return len(jobs)
+}
+
+// DT04-CR-18 (R3-SOL-03): an uncommitted candidate Engine opened with DeferScheduler (e.g. during a
+// failed A->B workspace switch) must never run applyMissed, mutate fire_count or one-shot state,
+// admit scheduled jobs or start the scheduling loop across Open and Close. Once the caller commits
+// ownership and calls StartScheduler, the real schedules are consumed normally.
+func TestDeferredSchedulerFailedCandidateAtoBHasZeroSideEffectsAndOwnerConsumes(t *testing.T) {
+	useGlobalConfig(t, modelConfig(""))
+	ctx := context.Background()
+
+	wsA, stateA := t.TempDir(), t.TempDir()
+	wsB, stateB := t.TempDir(), t.TempDir()
+
+	// Initialize B's bound database and a real session for the overdue agent schedule.
+	initB, err := Open(Options{Workspace: wsB, RepoDir: stateB, DeferScheduler: true})
+	if err != nil {
+		t.Fatalf("init B: %v", err)
+	}
+	agentSession, err := initB.NewSession(ctx, SessionOptions{Goal: "deferred agent schedule"})
+	if err != nil {
+		t.Fatalf("new session B: %v", err)
+	}
+	if err := initB.Close(); err != nil {
+		t.Fatalf("close init B: %v", err)
+	}
+
+	now := time.Now().UTC().Truncate(time.Second)
+	overdueAt := now.Add(-2 * time.Minute)
+	dueNowAt := now.Add(-5 * time.Second)
+	markerRunOnce := filepath.Join(wsB, "run-once.marker")
+	markerSkip := filepath.Join(wsB, "skip.marker")
+	markerTick := filepath.Join(wsB, "tick.marker")
+
+	seedScheduleRow(t, stateB, session.ScheduledTask{
+		ID:           "sched_b_overdue_run_once",
+		Name:         "overdue run once",
+		Kind:         string(schedule.KindShell),
+		Payload:      json.RawMessage(fmt.Sprintf(`{"command":%q}`, "printf fired > "+markerRunOnce)),
+		TriggerKind:  string(schedule.TriggerOnce),
+		RunAt:        &overdueAt,
+		MissedPolicy: string(schedule.MissedRunOnce),
+		Enabled:      true,
+		NextRunAt:    &overdueAt,
+		CreatedAt:    overdueAt,
+		UpdatedAt:    overdueAt,
+	})
+	seedScheduleRow(t, stateB, session.ScheduledTask{
+		ID:           "sched_b_overdue_skip",
+		Name:         "overdue skip",
+		Kind:         string(schedule.KindShell),
+		Payload:      json.RawMessage(fmt.Sprintf(`{"command":%q}`, "printf skipped > "+markerSkip)),
+		TriggerKind:  string(schedule.TriggerOnce),
+		RunAt:        &overdueAt,
+		MissedPolicy: string(schedule.MissedSkip),
+		Enabled:      true,
+		NextRunAt:    &overdueAt,
+		CreatedAt:    overdueAt,
+		UpdatedAt:    overdueAt,
+	})
+	seedScheduleRow(t, stateB, session.ScheduledTask{
+		ID:           "sched_b_due_tick",
+		Name:         "due within grace",
+		Kind:         string(schedule.KindShell),
+		Payload:      json.RawMessage(fmt.Sprintf(`{"command":%q}`, "printf tick > "+markerTick)),
+		TriggerKind:  string(schedule.TriggerOnce),
+		RunAt:        &dueNowAt,
+		MissedPolicy: string(schedule.MissedSkip),
+		Enabled:      true,
+		NextRunAt:    &dueNowAt,
+		CreatedAt:    dueNowAt,
+		UpdatedAt:    dueNowAt,
+	})
+	seedScheduleRow(t, stateB, session.ScheduledTask{
+		ID:           "sched_b_overdue_agent",
+		Name:         "overdue agent",
+		Kind:         string(schedule.KindAgent),
+		SessionID:    agentSession.ID,
+		Payload:      json.RawMessage(`{"prompt":"run after owner commit","policy":"read-only"}`),
+		TriggerKind:  string(schedule.TriggerOnce),
+		RunAt:        &overdueAt,
+		MissedPolicy: string(schedule.MissedRunOnce),
+		Enabled:      true,
+		NextRunAt:    &overdueAt,
+		CreatedAt:    overdueAt,
+		UpdatedAt:    overdueAt,
+	})
+
+	assertUntouched := func(phase string) {
+		t.Helper()
+		for _, tc := range []struct {
+			id   string
+			want time.Time
+		}{
+			{"sched_b_overdue_run_once", overdueAt},
+			{"sched_b_overdue_skip", overdueAt},
+			{"sched_b_due_tick", dueNowAt},
+			{"sched_b_overdue_agent", overdueAt},
+		} {
+			row := readScheduleRow(t, stateB, tc.id)
+			if row.FireCount != 0 || !row.Enabled || row.LastStatus != "" || row.LastRef != "" || row.LastFiredAt != nil || row.NextRunAt == nil || !row.NextRunAt.Equal(tc.want) {
+				t.Fatalf("%s: schedule %s mutated: %+v", phase, tc.id, row)
+			}
+		}
+		if got := countStoredJobs(t, stateB); got != 0 {
+			t.Fatalf("%s: B admitted %d jobs before owner commit, want 0", phase, got)
+		}
+		for _, m := range []string{markerRunOnce, markerSkip, markerTick} {
+			if _, err := os.Stat(m); err == nil {
+				t.Fatalf("%s: marker %s was created before owner commit", phase, m)
+			}
+		}
+	}
+
+	// Workspace A is the current owner.
+	ownerA, err := Open(Options{Workspace: wsA, RepoDir: stateA})
+	if err != nil {
+		t.Fatalf("open owner A: %v", err)
+	}
+	defer ownerA.Close()
+
+	// Failed candidate A -> B: open B with DeferScheduler, attach a RunSupervisor as hosts do
+	// before handshake, then abort and close B without ever committing ownership or calling StartScheduler.
+	candidateProvider := &answeringProvider{}
+	candidateB, err := OpenContext(ctx, Options{
+		Workspace:      wsB,
+		RepoDir:        stateB,
+		DeferScheduler: true,
+		ProviderFactory: func(config.ResolvedModel) (protocol.Provider, error) {
+			return candidateProvider, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("open candidate B: %v", err)
+	}
+	candidateSup, err := NewRunSupervisor(candidateB)
+	if err != nil {
+		_ = candidateB.Close()
+		t.Fatalf("candidate supervisor: %v", err)
+	}
+	// Give any erroneously started loop a window to tick before closing the aborted candidate.
+	time.Sleep(150 * time.Millisecond)
+	assertUntouched("while candidate B is open")
+	if got := candidateProvider.count(); got != 0 {
+		t.Fatalf("candidate B provider called %d times, want 0", got)
+	}
+	candidateSup.Close()
+	if err := candidateB.Close(); err != nil {
+		t.Fatalf("close candidate B: %v", err)
+	}
+	assertUntouched("after aborted candidate B closed")
+	if got := candidateProvider.count(); got != 0 {
+		t.Fatalf("candidate B provider called %d times after close, want 0", got)
+	}
+	// Workspace A remains the live owner.
+	if _, err := ownerA.Schedules(ctx); err != nil {
+		t.Fatalf("owner A unhealthy after failed candidate B: %v", err)
+	}
+
+	// Successful owner commit A -> B: open B deferred, attach RunSupervisor, close A, commit B and
+	// start B's scheduler explicitly.
+	ownerProvider := &answeringProvider{}
+	ownerB, err := OpenContext(ctx, Options{
+		Workspace:      wsB,
+		RepoDir:        stateB,
+		DeferScheduler: true,
+		ProviderFactory: func(config.ResolvedModel) (protocol.Provider, error) {
+			return ownerProvider, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("open owner B: %v", err)
+	}
+	defer ownerB.Close()
+	ownerSup, err := NewRunSupervisor(ownerB)
+	if err != nil {
+		t.Fatalf("owner B supervisor: %v", err)
+	}
+	defer ownerSup.Close()
+
+	assertUntouched("before owner B StartScheduler")
+	if err := ownerA.Close(); err != nil {
+		t.Fatalf("close previous owner A: %v", err)
+	}
+	if err := ownerB.StartScheduler(ctx); err != nil {
+		t.Fatalf("owner B StartScheduler: %v", err)
+	}
+
+	// Verify MissedSkip advanced without firing, MissedRunOnce shell & agent fired, and the loop
+	// fired the within-grace one-shot task.
+	waitForMarker := func(path, want string) {
+		t.Helper()
+		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(15 * time.Millisecond) {
+			if raw, err := os.ReadFile(path); err == nil && string(raw) == want {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("marker %s never reached %q", path, want)
+			}
+		}
+	}
+	waitForMarker(markerRunOnce, "fired")
+	waitForMarker(markerTick, "tick")
+	if _, err := os.Stat(markerSkip); err == nil {
+		t.Fatalf("skip marker %s must not exist", markerSkip)
+	}
+
+	// Wait for the overdue agent schedule's run to reach the local scripted provider and complete.
+	for deadline := time.Now().Add(10 * time.Second); ownerProvider.count() < 1; time.Sleep(15 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			cur, curErr := ownerB.Schedule(ctx, "sched_b_overdue_agent")
+			t.Fatalf("overdue agent schedule never ran after StartScheduler: sched=%+v err=%v", cur, curErr)
+		}
+	}
+	waitUntilIdle(t, ownerSup, agentSession.ID, 10*time.Second)
+
+	rRunOnce, err := ownerB.Schedule(ctx, "sched_b_overdue_run_once")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rRunOnce.FireCount != 1 || rRunOnce.LastStatus != session.ScheduleStatusFired || rRunOnce.LastRef == "" || rRunOnce.NextRunAt != nil {
+		t.Fatalf("overdue run_once after StartScheduler = %+v", rRunOnce)
+	}
+	rSkip, err := ownerB.Schedule(ctx, "sched_b_overdue_skip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rSkip.FireCount != 0 || rSkip.LastStatus != session.ScheduleStatusMissed || rSkip.Enabled || rSkip.NextRunAt != nil {
+		t.Fatalf("overdue skip after StartScheduler = %+v", rSkip)
+	}
+	rTick, err := ownerB.Schedule(ctx, "sched_b_due_tick")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rTick.FireCount != 1 || rTick.LastStatus != session.ScheduleStatusFired || rTick.LastRef == "" || rTick.NextRunAt != nil {
+		t.Fatalf("due tick after StartScheduler = %+v", rTick)
+	}
+	rAgent, err := ownerB.Schedule(ctx, "sched_b_overdue_agent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rAgent.FireCount != 1 || rAgent.LastStatus != session.ScheduleStatusFired || rAgent.NextRunAt != nil {
+		t.Fatalf("overdue agent after StartScheduler = %+v", rAgent)
+	}
+	jobs, err := ownerB.Jobs(ctx, JobQuery{})
+	if err != nil {
+		t.Fatalf("Jobs: %v", err)
+	}
+	if len(jobs) != 2 {
+		t.Fatalf("admitted scheduled jobs = %d, want 2 (%+v)", len(jobs), jobs)
+	}
+}
+
+// StartScheduler must handle cancellation before start, duplicate sequential/concurrent starts,
+// closed Engines (never-started and started-then-closed), nil receivers/contexts, and preserve the
+// running loop after the StartScheduler caller context is later cancelled.
+func TestEngineStartSchedulerIdempotentCancelledAndClosed(t *testing.T) {
+	ctx := context.Background()
+
+	seedOverdueShell := func(t *testing.T, ws, stateDir, id, marker string) time.Time {
+		t.Helper()
+		initEng, err := Open(Options{Workspace: ws, RepoDir: stateDir, DeferScheduler: true})
+		if err != nil {
+			t.Fatalf("init: %v", err)
+		}
+		if err := initEng.Close(); err != nil {
+			t.Fatalf("close init: %v", err)
+		}
+		at := time.Now().UTC().Truncate(time.Second).Add(-2 * time.Minute)
+		seedScheduleRow(t, stateDir, session.ScheduledTask{
+			ID:           id,
+			Name:         id,
+			Kind:         string(schedule.KindShell),
+			Payload:      json.RawMessage(fmt.Sprintf(`{"command":%q}`, "printf ok > "+marker)),
+			TriggerKind:  string(schedule.TriggerOnce),
+			RunAt:        &at,
+			MissedPolicy: string(schedule.MissedRunOnce),
+			Enabled:      true,
+			NextRunAt:    &at,
+			CreatedAt:    at,
+			UpdatedAt:    at,
+		})
+		return at
+	}
+
+	t.Run("cancelled_before_start_then_live_start", func(t *testing.T) {
+		ws, stateDir := t.TempDir(), t.TempDir()
+		marker := filepath.Join(ws, "first.marker")
+		at := seedOverdueShell(t, ws, stateDir, "sched_cancel_then_live", marker)
+
+		engine, err := Open(Options{Workspace: ws, RepoDir: stateDir, DeferScheduler: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer engine.Close()
+
+		cancelledCtx, cancel := context.WithCancel(ctx)
+		cancel()
+		if err := engine.StartScheduler(cancelledCtx); !errors.Is(err, context.Canceled) {
+			t.Fatalf("StartScheduler(cancelled) = %v, want context.Canceled", err)
+		}
+		expiredCtx, cancelExpired := context.WithDeadline(ctx, time.Now().Add(-time.Second))
+		defer cancelExpired()
+		if err := engine.StartScheduler(expiredCtx); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("StartScheduler(expired) = %v, want context.DeadlineExceeded", err)
+		}
+
+		// Nothing was mutated or admitted while StartScheduler was cancelled.
+		row := readScheduleRow(t, stateDir, "sched_cancel_then_live")
+		if row.FireCount != 0 || row.LastStatus != "" || !row.Enabled || row.NextRunAt == nil || !row.NextRunAt.Equal(at) {
+			t.Fatalf("schedule mutated after cancelled StartScheduler: %+v", row)
+		}
+		if got := countStoredJobs(t, stateDir); got != 0 {
+			t.Fatalf("admitted jobs after cancelled StartScheduler = %d, want 0", got)
+		}
+
+		// Live start succeeds; cancelling its context immediately afterward must NOT stop the loop.
+		startCtx, cancelStart := context.WithCancel(ctx)
+		if err := engine.StartScheduler(startCtx); err != nil {
+			t.Fatalf("StartScheduler(live) = %v", err)
+		}
+		cancelStart()
+
+		info, err := engine.Schedule(ctx, "sched_cancel_then_live")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.FireCount != 1 || info.LastStatus != session.ScheduleStatusFired {
+			t.Fatalf("overdue task after live StartScheduler = %+v", info)
+		}
+
+		// Create a new due one-shot task to prove the background loop survived cancelStart().
+		secondMarker := filepath.Join(ws, "second.marker")
+		if _, err := engine.CreateSchedule(ctx, ScheduleRequest{
+			Name:    "after-caller-cancel",
+			Kind:    "shell",
+			Command: "printf alive > " + secondMarker,
+			Trigger: ScheduleTrigger{Kind: "once", At: time.Now().UTC().Format(time.RFC3339)},
+		}); err != nil {
+			t.Fatalf("CreateSchedule: %v", err)
+		}
+		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(15 * time.Millisecond) {
+			if raw, err := os.ReadFile(secondMarker); err == nil && string(raw) == "alive" {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("scheduler loop died after StartScheduler caller ctx was cancelled")
+			}
+		}
+	})
+
+	t.Run("duplicate_start_sequential_and_concurrent", func(t *testing.T) {
+		ws, stateDir := t.TempDir(), t.TempDir()
+		marker := filepath.Join(ws, "dup.marker")
+		seedOverdueShell(t, ws, stateDir, "sched_dup", marker)
+
+		engine, err := Open(Options{Workspace: ws, RepoDir: stateDir, DeferScheduler: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer engine.Close()
+
+		const callers = 8
+		gate := make(chan struct{})
+		errs := make([]error, callers)
+		var wg sync.WaitGroup
+		for i := range callers {
+			wg.Add(1)
+			go func(idx int) {
+				defer wg.Done()
+				<-gate
+				errs[idx] = engine.StartScheduler(ctx)
+			}(i)
+		}
+		close(gate)
+		wg.Wait()
+		for i, err := range errs {
+			if err != nil {
+				t.Fatalf("concurrent StartScheduler[%d] = %v, want nil", i, err)
+			}
+		}
+		// Sequential repeat (including with nil context) is a no-op.
+		if err := engine.StartScheduler(ctx); err != nil {
+			t.Fatalf("sequential repeat StartScheduler = %v, want nil", err)
+		}
+		if err := engine.StartScheduler(nil); err != nil {
+			t.Fatalf("repeat StartScheduler(nil) = %v, want nil", err)
+		}
+		info, err := engine.Schedule(ctx, "sched_dup")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.FireCount != 1 || info.LastStatus != session.ScheduleStatusFired {
+			t.Fatalf("duplicate StartScheduler fired %+v, want fireCount=1", info)
+		}
+		jobs, err := engine.Jobs(ctx, JobQuery{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(jobs) != 1 {
+			t.Fatalf("duplicate StartScheduler admitted %d jobs, want 1", len(jobs))
+		}
+	})
+
+	t.Run("closed_without_start_and_closed_after_start", func(t *testing.T) {
+		ws1, state1 := t.TempDir(), t.TempDir()
+		marker1 := filepath.Join(ws1, "closed-unstarted.marker")
+		at1 := seedOverdueShell(t, ws1, state1, "sched_closed_unstarted", marker1)
+
+		e1, err := Open(Options{Workspace: ws1, RepoDir: state1, DeferScheduler: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := e1.Close(); err != nil {
+			t.Fatalf("Close unstarted: %v", err)
+		}
+		if err := e1.StartScheduler(ctx); !errors.Is(err, schedule.ErrClosed) {
+			t.Fatalf("StartScheduler after Close(unstarted) = %v, want schedule.ErrClosed", err)
+		}
+		row := readScheduleRow(t, state1, "sched_closed_unstarted")
+		if row.FireCount != 0 || row.LastStatus != "" || !row.Enabled || row.NextRunAt == nil || !row.NextRunAt.Equal(at1) {
+			t.Fatalf("closed unstarted Engine mutated schedule: %+v", row)
+		}
+		if got := countStoredJobs(t, state1); got != 0 {
+			t.Fatalf("closed unstarted Engine admitted %d jobs, want 0", got)
+		}
+
+		ws2, state2 := t.TempDir(), t.TempDir()
+		e2, err := Open(Options{Workspace: ws2, RepoDir: state2, DeferScheduler: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := e2.StartScheduler(ctx); err != nil {
+			t.Fatalf("StartScheduler: %v", err)
+		}
+		if err := e2.Close(); err != nil {
+			t.Fatalf("Close started: %v", err)
+		}
+		if err := e2.StartScheduler(ctx); !errors.Is(err, schedule.ErrClosed) {
+			t.Fatalf("StartScheduler after Close(started) = %v, want schedule.ErrClosed", err)
+		}
+
+		var nilEngine *Engine
+		if err := nilEngine.StartScheduler(ctx); !errors.Is(err, schedule.ErrClosed) {
+			t.Fatalf("nil Engine StartScheduler = %v, want schedule.ErrClosed", err)
+		}
+	})
+}
+
+// Concurrent StartScheduler and Engine.Close calls must never panic, race, leak goroutines or touch
+// SQLite after Close returns.
+func TestEngineStartSchedulerCloseRace(t *testing.T) {
+	ctx := context.Background()
+	for i := range 15 {
+		ws, stateDir := t.TempDir(), t.TempDir()
+		initEng, err := Open(Options{Workspace: ws, RepoDir: stateDir, DeferScheduler: true})
+		if err != nil {
+			t.Fatalf("iter %d init: %v", i, err)
+		}
+		if err := initEng.Close(); err != nil {
+			t.Fatalf("iter %d close init: %v", i, err)
+		}
+		at := time.Now().UTC().Truncate(time.Second).Add(-2 * time.Minute)
+		seedScheduleRow(t, stateDir, session.ScheduledTask{
+			ID:           fmt.Sprintf("sched_race_%d", i),
+			Name:         "race",
+			Kind:         string(schedule.KindShell),
+			Payload:      json.RawMessage(`{"command":"true"}`),
+			TriggerKind:  string(schedule.TriggerOnce),
+			RunAt:        &at,
+			MissedPolicy: string(schedule.MissedRunOnce),
+			Enabled:      true,
+			NextRunAt:    &at,
+			CreatedAt:    at,
+			UpdatedAt:    at,
+		})
+
+		engine, err := Open(Options{Workspace: ws, RepoDir: stateDir, DeferScheduler: true})
+		if err != nil {
+			t.Fatalf("iter %d open: %v", i, err)
+		}
+		gate := make(chan struct{})
+		var wg sync.WaitGroup
+		for range 4 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-gate
+				err := engine.StartScheduler(ctx)
+				if err != nil && !errors.Is(err, schedule.ErrClosed) {
+					t.Errorf("iter %d unexpected StartScheduler error: %v", i, err)
+				}
+			}()
+		}
+		for range 2 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-gate
+				if err := engine.Close(); err != nil {
+					t.Errorf("iter %d Close error: %v", i, err)
+				}
+			}()
+		}
+		close(gate)
+		wg.Wait()
+		if err := engine.StartScheduler(ctx); !errors.Is(err, schedule.ErrClosed) {
+			t.Fatalf("iter %d StartScheduler after Close = %v, want schedule.ErrClosed", i, err)
+		}
+	}
+}
+
+// Default Open / OpenContext (DeferScheduler == false) preserves existing CLI and direct-embedding
+// behavior: missed reconciliation and the scheduling loop start before Open returns.
+func TestEngineDefaultOpenPreservesImmediateSchedulerStart(t *testing.T) {
+	ctx := context.Background()
+	ws, stateDir := t.TempDir(), t.TempDir()
+	initEng, err := Open(Options{Workspace: ws, RepoDir: stateDir, DeferScheduler: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := initEng.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	at := time.Now().UTC().Truncate(time.Second).Add(-2 * time.Minute)
+	marker := filepath.Join(ws, "default-open.marker")
+	seedScheduleRow(t, stateDir, session.ScheduledTask{
+		ID:           "sched_default_run_once",
+		Name:         "default run once",
+		Kind:         string(schedule.KindShell),
+		Payload:      json.RawMessage(fmt.Sprintf(`{"command":%q}`, "printf default > "+marker)),
+		TriggerKind:  string(schedule.TriggerOnce),
+		RunAt:        &at,
+		MissedPolicy: string(schedule.MissedRunOnce),
+		Enabled:      true,
+		NextRunAt:    &at,
+		CreatedAt:    at,
+		UpdatedAt:    at,
+	})
+	seedScheduleRow(t, stateDir, session.ScheduledTask{
+		ID:           "sched_default_skip",
+		Name:         "default skip",
+		Kind:         string(schedule.KindShell),
+		Payload:      json.RawMessage(`{"command":"true"}`),
+		TriggerKind:  string(schedule.TriggerOnce),
+		RunAt:        &at,
+		MissedPolicy: string(schedule.MissedSkip),
+		Enabled:      true,
+		NextRunAt:    &at,
+		CreatedAt:    at,
+		UpdatedAt:    at,
+	})
+
+	engine, err := Open(Options{Workspace: ws, RepoDir: stateDir})
+	if err != nil {
+		t.Fatalf("default Open: %v", err)
+	}
+	defer engine.Close()
+
+	// Immediately upon return from default Open (no StartScheduler call), applyMissed already ran.
+	rRunOnce, err := engine.Schedule(ctx, "sched_default_run_once")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rRunOnce.FireCount != 1 || rRunOnce.LastStatus != session.ScheduleStatusFired || rRunOnce.LastRef == "" {
+		t.Fatalf("default Open did not fire overdue run_once before return: %+v", rRunOnce)
+	}
+	rSkip, err := engine.Schedule(ctx, "sched_default_skip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rSkip.FireCount != 0 || rSkip.LastStatus != session.ScheduleStatusMissed || rSkip.Enabled {
+		t.Fatalf("default Open did not mark overdue skip as missed before return: %+v", rSkip)
+	}
+	// Calling StartScheduler on a non-deferred Engine is a safe no-op.
+	if err := engine.StartScheduler(ctx); err != nil {
+		t.Fatalf("StartScheduler on default Engine = %v, want nil", err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(15 * time.Millisecond) {
+		if raw, err := os.ReadFile(marker); err == nil && string(raw) == "default" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("default Open scheduled command never ran")
+		}
+	}
+	if err := engine.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.StartScheduler(ctx); !errors.Is(err, schedule.ErrClosed) {
+		t.Fatalf("StartScheduler after default Engine Close = %v, want schedule.ErrClosed", err)
+	}
 }

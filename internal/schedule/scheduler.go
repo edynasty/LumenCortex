@@ -45,10 +45,13 @@ type Scheduler struct {
 	clock       func() time.Time
 	minInterval time.Duration
 
-	mu      sync.Mutex
-	started bool
-	closed  bool
-	cancel  context.CancelFunc
+	mu          sync.Mutex
+	starting    bool
+	started     bool
+	closed      bool
+	startDone   chan struct{}
+	startCancel context.CancelFunc
+	cancel      context.CancelFunc
 	// deferred holds the tasks this process could not run because no agent runner was registered,
 	// with the time to try them again. It is bounded by the number of tasks and pruned as it expires.
 	deferred map[string]time.Time
@@ -97,56 +100,118 @@ func New(opts Options) (*Scheduler, error) {
 func (s *Scheduler) now() time.Time { return s.clock().UTC() }
 
 // Start applies the missed policy to the tasks that came due while no scheduler ran (more than
-// missedGrace ago), then starts the scheduler goroutine. A second Start is a no-op. The goroutine lives
-// until Close; ctx supplies values only, not a lifetime.
+// missedGrace ago), then starts the scheduler goroutine. A second Start is a no-op; concurrent
+// Start calls wait for the single in-flight start. ctx bounds startup and cancellation before the
+// loop begins; once Start succeeds, the goroutine lives until Close and ctx supplies values only.
 func (s *Scheduler) Start(ctx context.Context) error {
-	s.mu.Lock()
-	if s.closed {
-		s.mu.Unlock()
-		return ErrClosed
+	if ctx == nil {
+		ctx = context.Background()
 	}
-	if s.started {
+	for {
+		s.mu.Lock()
+		if s.closed {
+			s.mu.Unlock()
+			return ErrClosed
+		}
+		if s.started {
+			s.mu.Unlock()
+			return nil
+		}
+		if err := ctx.Err(); err != nil {
+			s.mu.Unlock()
+			return err
+		}
+		if s.starting {
+			wait := s.startDone
+			s.mu.Unlock()
+			select {
+			case <-wait:
+				continue
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		startDone := make(chan struct{})
+		runCtx, cancelRun := context.WithCancel(context.WithoutCancel(ctx))
+		stopWatch := context.AfterFunc(ctx, cancelRun)
+		s.starting = true
+		s.startDone = startDone
+		s.startCancel = cancelRun
 		s.mu.Unlock()
+
+		err := s.applyMissed(runCtx)
+		stopped := stopWatch()
+
+		s.mu.Lock()
+		s.starting = false
+		s.startDone = nil
+		s.startCancel = nil
+		if s.closed {
+			close(startDone)
+			s.mu.Unlock()
+			cancelRun()
+			return ErrClosed
+		}
+		if err != nil {
+			close(startDone)
+			s.mu.Unlock()
+			cancelRun()
+			if !stopped && ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return err
+		}
+		if !stopped || ctx.Err() != nil {
+			close(startDone)
+			s.mu.Unlock()
+			cancelRun()
+			return ctx.Err()
+		}
+		select {
+		case <-s.kick:
+		default:
+		}
+		s.started = true
+		s.cancel = cancelRun
+		close(startDone)
+		s.mu.Unlock()
+		go s.loop(runCtx)
 		return nil
 	}
-	s.mu.Unlock()
-
-	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	if err := s.applyMissed(runCtx); err != nil {
-		cancel()
-		return err
-	}
-	s.mu.Lock()
-	if s.closed {
-		s.mu.Unlock()
-		cancel()
-		return ErrClosed
-	}
-	s.started = true
-	s.cancel = cancel
-	s.mu.Unlock()
-	go s.loop(runCtx)
-	return nil
 }
 
-// Close stops the scheduler goroutine and its timer and waits for it to leave. A firing in progress
-// finishes or is cancelled first, so nothing of this scheduler runs after Close returns.
-func (s *Scheduler) Close() error {
+// BeginClose marks the scheduler closed and cancels any in-flight startup or loop without waiting
+// for goroutines to leave. Close must still be called to wait for teardown to finish.
+func (s *Scheduler) BeginClose() {
 	s.mu.Lock()
-	if s.closed {
-		started := s.started
-		s.mu.Unlock()
-		if started {
-			// Another caller is closing: wait for the same goroutine, so both return after it left.
-			<-s.done
-		}
-		return nil
-	}
 	s.closed = true
-	cancel, started := s.cancel, s.started
+	cancel, startCancel := s.cancel, s.startCancel
 	s.mu.Unlock()
+	if startCancel != nil {
+		startCancel()
+	}
 	if cancel != nil {
 		cancel()
+	}
+}
+
+// Close stops the scheduler goroutine and its timer and waits for any in-flight Start or loop to
+// leave. A firing in progress finishes or is cancelled first, so nothing of this scheduler runs
+// after Close returns.
+func (s *Scheduler) Close() error {
+	s.mu.Lock()
+	s.closed = true
+	cancel, startCancel := s.cancel, s.startCancel
+	startDone, started := s.startDone, s.started
+	s.mu.Unlock()
+	if startCancel != nil {
+		startCancel()
+	}
+	if cancel != nil {
+		cancel()
+	}
+	if startDone != nil {
+		<-startDone
 	}
 	if started {
 		<-s.done
@@ -178,12 +243,18 @@ func (s *Scheduler) applyMissed(ctx context.Context) error {
 		return err
 	}
 	for _, row := range due {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		t := fromRow(row)
 		if t.NextRunAt == nil {
 			continue
 		}
 		if t.MissedPolicy == MissedRunOnce {
 			s.fire(ctx, t, now)
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			continue
 		}
 		next, err := nextSlot(t, now)
@@ -216,6 +287,9 @@ func (s *Scheduler) applyMissed(ctx context.Context) error {
 func (s *Scheduler) loop(ctx context.Context) {
 	defer close(s.done)
 	for {
+		if ctx.Err() != nil {
+			return
+		}
 		s.tick(ctx)
 		if ctx.Err() != nil {
 			return

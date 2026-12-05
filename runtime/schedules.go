@@ -299,6 +299,29 @@ func scheduleInfo(t schedule.Task) ScheduleInfo {
 	return info
 }
 
+// StartScheduler runs missed-occurrence reconciliation and starts the Engine's background scheduler
+// loop. Callers that opened the Engine with Options.DeferScheduler invoke this only after committing
+// workspace ownership so uncommitted candidate Engines never consume or advance stored schedules or
+// admit scheduled jobs. Repeated calls on an open Engine are idempotent no-ops; a cancelled context
+// before startup returns ctx.Err() without mutating schedules or starting the loop; a closing or
+// closed Engine returns schedule.ErrClosed. Once StartScheduler succeeds, the loop lives until Close
+// regardless of whether ctx is later cancelled.
+func (e *Engine) StartScheduler(ctx context.Context) error {
+	if e == nil || e.schedules == nil {
+		return schedule.ErrClosed
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	e.runsMu.Lock()
+	closing := e.closing
+	e.runsMu.Unlock()
+	if closing {
+		return schedule.ErrClosed
+	}
+	return e.schedules.Start(ctx)
+}
+
 // Schedules lists every scheduled task, oldest first.
 func (e *Engine) Schedules(ctx context.Context) ([]ScheduleInfo, error) {
 	tasks, err := e.schedules.List(ctx)
