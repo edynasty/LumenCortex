@@ -276,9 +276,6 @@ func TestNotebooksArePurgedWithTheirSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.OweCheckpoint(); err != nil {
-		t.Fatal(err)
-	}
 	for {
 		done, err := store.PurgeStep(ctx, deletion)
 		if err != nil {

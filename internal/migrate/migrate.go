@@ -457,7 +457,8 @@ func finishScrub(ctx context.Context, conn *sql.Conn, stateDir string, kind mark
 			return err
 		}
 	}
-	return checkpointAndClearMarker(ctx, conn, stateDir)
+	_, err := checkpointAndClearMarker(ctx, conn, stateDir)
+	return err
 }
 
 // StepHook runs inside the transaction of the migration that reaches Version, after its body and
@@ -566,12 +567,19 @@ func Downgrade(ctx context.Context, stateDir string, set *Set, to int) (from, no
 	if err := backup(ctx, conn, stateDir, v); err != nil {
 		return v, v, err
 	}
-	if err := createMarker(stateDir, markerCheckpoint); err != nil {
+	kind, err := readMarker(stateDir)
+	if err != nil {
+		return v, v, err
+	}
+	if kind == markerNone {
+		kind = markerCheckpoint
+	}
+	if err := createMarker(stateDir, kind); err != nil {
 		return v, v, err
 	}
 	defer func() {
 		if err != nil {
-			finishAfterFailure(conn, stateDir, markerCheckpoint)
+			finishAfterFailure(conn, stateDir, kind)
 		}
 	}()
 	if _, err := conn.ExecContext(ctx, `BEGIN IMMEDIATE`); err != nil {
@@ -591,7 +599,7 @@ func Downgrade(ctx context.Context, stateDir string, set *Set, to int) (from, no
 		rollback(conn)
 		return v, v, err
 	}
-	if err := checkpointAndClearMarker(ctx, conn, stateDir); err != nil {
+	if err := finishScrub(ctx, conn, stateDir, kind); err != nil {
 		return v, to, err
 	}
 	return v, to, nil

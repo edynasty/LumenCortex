@@ -40,8 +40,9 @@ import (
 //     cleaned: an edge committed later that cites a deleted id is refused, and the edges of other
 //     sessions that cite it resolve to source_missing. An explicit re-import of the source
 //     supersedes a finished deletion (ImportSessions).
-//  3. The caller owes the checkpoint marker before the first batch (OweCheckpoint), so an Open after
-//     a crash also retries the truncation.
+//  3. Each erasing step ensures a durable checkpoint marker before changing disk state. A workspace
+//     lock orders erasure commits against WAL truncation and marker removal across processes. The
+//     fence, not the marker, tracks the deletion's remaining batches and rebuild after a crash.
 
 const (
 	// ReasonPrivacyDelete is the reason of the fences a privacy deletion commits.
@@ -288,10 +289,6 @@ func (s *Store) PendingPrivacyDeletions(ctx context.Context) ([]PrivacyDeletion,
 // finished and its fences stay cleanup_pending. A later step retries.
 var ErrCleanupPending = errors.New("privacy deletion not finished: the WAL could not be truncated yet (another reader holds the database)")
 
-// OweCheckpoint records durably, before the first batch of a deletion, that the WAL must be truncated
-// once the content is gone: until then it can hold page images of the removed rows.
-func (s *Store) OweCheckpoint() error { return migrate.OweCheckpoint(filepath.Dir(s.path)) }
-
 // PurgeStep runs one bounded batch of the deletion d in one write transaction with secure_delete on,
 // so the cells it frees are zeroed and not merely unlinked. done is true when the deletion is
 // finished: the session rows are gone, the file is rebuilt, the WAL is truncated and the fences of
@@ -312,6 +309,11 @@ func (s *Store) PurgeStep(ctx context.Context, d PrivacyDeletion) (done bool, er
 	if len(d.IDs) == 0 || d.IDs[0] != d.Root {
 		return false, invalid("privacy deletion without its root")
 	}
+	checkpoint, err := migrate.LockCheckpoint(ctx, filepath.Dir(s.path))
+	if err != nil {
+		return false, err
+	}
+	defer func() { err = errors.Join(err, checkpoint.Close()) }()
 	conn, err := s.db.Conn(ctx)
 	if err != nil {
 		return false, err
@@ -345,6 +347,9 @@ func (s *Store) PurgeStep(ctx context.Context, d PrivacyDeletion) (done bool, er
 		if cursor.Rebuild || cursor.Settle {
 			rebuild, settle = cursor.Rebuild, cursor.Settle
 			return nil
+		}
+		if err := checkpoint.OweCheckpoint(); err != nil {
+			return fmt.Errorf("publish checkpoint before erasing session data: %w", err)
 		}
 		// The text of the derived candidates goes first, in the first step: from then on no row holds
 		// it, whatever the rest of the cleanup still owes.
@@ -418,6 +423,9 @@ func (s *Store) PurgeStep(ctx context.Context, d PrivacyDeletion) (done bool, er
 		return done, err
 	}
 	if rebuild {
+		if err := checkpoint.OweCheckpoint(); err != nil {
+			return false, fmt.Errorf("publish checkpoint before rebuilding database: %w", err)
+		}
 		if _, err := conn.ExecContext(ctx, `VACUUM`); err != nil {
 			return false, fmt.Errorf("rebuild database after a privacy deletion: %w", err)
 		}
@@ -430,7 +438,7 @@ func (s *Store) PurgeStep(ctx context.Context, d PrivacyDeletion) (done bool, er
 			return false, err
 		}
 	}
-	complete, err := migrate.SettleCheckpoint(ctx, conn, filepath.Dir(s.path))
+	complete, err := checkpoint.SettleCheckpoint(ctx, conn)
 	if err != nil {
 		return false, fmt.Errorf("truncate the WAL after a privacy deletion: %w", err)
 	}

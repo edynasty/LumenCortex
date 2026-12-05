@@ -14,9 +14,8 @@ import (
 	"github.com/edynasty/LumenCortex/internal/runlock"
 )
 
-// pendingMarker marks a schema change whose post-change WAL checkpoint did not complete, so the main
-// file or its WAL may still hold stripped bytes. Every Open that holds db.lock shared retries the
-// checkpoint and removes the marker once it completes.
+// pendingMarker is a durable obligation to truncate WAL frames that may hold scrubbed bytes.
+// Schema changes may also owe an exclusive rebuild. A marker never represents a completed purge.
 const pendingMarker = "checkpoint.pending"
 
 // Workspace is an open workspace database that holds <stateDir>/db.lock shared. Close releases both.
@@ -228,34 +227,48 @@ const (
 	// markerCheckpoint: only the WAL truncation is missing. Any Open under the shared lock retries it.
 	markerCheckpoint markerKind = "checkpoint"
 	// markerVacuum: reasoning was stripped from a database whose free space may still hold older
-	// copies; a rebuild (VACUUM) and the checkpoint are owed, which needs the exclusive lock. An
-	// unreadable marker counts as this kind, the conservative choice.
+	// copies; a rebuild (VACUUM) and the checkpoint are owed, which needs the exclusive lock.
+	// Unrecognized marker contents count as this kind, the conservative choice.
 	markerVacuum markerKind = "vacuum"
 )
 
-// completePending retries a post-change WAL checkpoint when an earlier change left a checkpoint
-// marker behind. The marker is removed only when the checkpoint reports completion. A marker that
-// owes the rebuild is left to the exclusive path.
-func completePending(ctx context.Context, q querier, stateDir string) error {
+// completePending retries a checkpoint under the same lock used by the privacy writer. The
+// caller holds db.lock shared. Pin the connection after acquiring the checkpoint lock so both
+// the checkpoint and its connection-local busy_timeout use one connection.
+func completePending(ctx context.Context, db *sql.DB, stateDir string) (err error) {
+	// An absent marker means there is nothing for this Open to recover. A later publisher
+	// must still complete or leave its durable marker for the next Open.
 	kind, err := readMarker(stateDir)
 	if err != nil || kind != markerCheckpoint {
 		return err
 	}
-	return checkpointAndClearMarker(ctx, q, stateDir)
-}
-
-// checkpointAndClearMarker runs the checkpoint after a schema change and clears the marker only when
-// the checkpoint completes. An incomplete checkpoint (a reader in a process that ignores db.lock)
-// keeps the marker; the schema change itself still succeeded.
-func checkpointAndClearMarker(ctx context.Context, q querier, stateDir string) error {
-	complete, err := truncateCheckpoint(ctx, q)
+	checkpoint, err := LockCheckpoint(ctx, stateDir)
 	if err != nil {
 		return err
 	}
-	if complete {
-		return removeMarker(stateDir)
+	defer func() { err = errors.Join(err, checkpoint.Close()) }()
+	kind, err = readMarker(stateDir)
+	if err != nil || kind != markerCheckpoint {
+		return err
 	}
-	return nil
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	_, err = checkpointAndClearMarker(ctx, conn, stateDir)
+	return err
+}
+
+// checkpointAndClearMarker holds the published obligation through truncation and removal.
+// Callers hold either db.lock exclusively (after any owed rebuild), or the checkpoint lock
+// under shared db.lock and have confirmed that no schema rebuild is owed.
+func checkpointAndClearMarker(ctx context.Context, q querier, stateDir string) (bool, error) {
+	complete, err := truncateCheckpoint(ctx, q)
+	if err != nil || !complete {
+		return false, err
+	}
+	return true, removeMarker(stateDir)
 }
 
 // truncateCheckpoint runs PRAGMA wal_checkpoint(TRUNCATE) and reads its result row
@@ -291,17 +304,22 @@ func readMarker(stateDir string) (markerKind, error) {
 	return markerVacuum, nil
 }
 
-// createMarker durably writes <stateDir>/checkpoint.pending with the given kind: the content goes to
-// a temporary file that is fsynced and renamed over the marker, then the directory is fsynced. The
-// replacement is atomic, so a crash never leaves a half-written marker, and the marker survives a
-// crash after the first migration transaction.
+// createMarker publishes a marker under exclusive db.lock or under the checkpoint lock.
+// Only one publisher can use the temp name. After an interrupted publication, the next publisher
+// can reuse it. Sync the file before atomic replacement and the directory before erasing writes.
 func createMarker(stateDir string, kind markerKind) error {
 	final := filepath.Join(stateDir, pendingMarker)
 	tmp := final + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	// An interrupted writer can leave this private scratch name behind. Remove the name,
+	// then use O_EXCL rather than truncating any preexisting file through it.
+	if err := os.Remove(tmp); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}
+	defer os.Remove(tmp)
 	if _, err := f.WriteString(string(kind) + "\n"); err != nil {
 		f.Close()
 		return err
@@ -327,27 +345,64 @@ func removeMarker(stateDir string) error {
 	return syncDir(stateDir)
 }
 
-// OweCheckpoint durably records that a WAL truncation is owed (the checkpoint marker) before content
-// is removed outside a schema change, as a privacy deletion does: until the checkpoint completes, the
-// WAL can hold page images of the removed rows. A marker that already owes a rebuild is kept.
-func OweCheckpoint(stateDir string) error {
-	kind, err := readMarker(stateDir)
-	if err != nil || kind != markerNone {
-		return err
-	}
-	return createMarker(stateDir, markerCheckpoint)
+// CheckpointLock guards one privacy erasure step or checkpoint settlement in a workspace.
+// Callers already hold db.lock shared. Acquire this before taking a pooled connection or
+// beginning a transaction; never hold it while waiting for a run lock, a grant or another workspace.
+// The lock file is stable and must not be unlinked. Process death releases the OS lock.
+type CheckpointLock struct {
+	stateDir string
+	lock     *runlock.Lock
 }
 
-// SettleCheckpoint runs the owed WAL truncation through q and removes the checkpoint marker when it
-// completes. complete is false when a reader blocked it; the marker stays and every later Open retries.
-// A marker that owes a rebuild is left to the exclusive path of the next Open.
-func SettleCheckpoint(ctx context.Context, q querier, stateDir string) (complete bool, err error) {
-	kind, err := readMarker(stateDir)
+const checkpointLockID = "checkpoint"
+
+// LockCheckpoint waits up to LockWait for the workspace's checkpoint authority.
+func LockCheckpoint(ctx context.Context, stateDir string) (*CheckpointLock, error) {
+	ctx, cancel := context.WithTimeout(ctx, LockWait)
+	defer cancel()
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, fmt.Errorf("acquire checkpoint lock: %w", err)
+		}
+		lock, err := runlock.TryAcquire(stateDir, checkpointLockID)
+		if err == nil {
+			return &CheckpointLock{stateDir: stateDir, lock: lock}, nil
+		}
+		if !errors.Is(err, runlock.ErrHeld) {
+			return nil, fmt.Errorf("acquire checkpoint lock: %w", err)
+		}
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("acquire checkpoint lock: %w", ctx.Err())
+		case <-time.After(retryDelay):
+		}
+	}
+}
+
+func (c *CheckpointLock) Close() error { return c.lock.Release() }
+
+// OweCheckpoint durably records the obligation before this step's erasing write. Do not release
+// the lock until commit/rollback (or until VACUUM and its progress update have ended).
+func (c *CheckpointLock) OweCheckpoint() error {
+	kind, err := readMarker(c.stateDir)
+	if err != nil {
+		return err
+	}
+	if kind != markerNone {
+		// Preserve a stronger rebuild obligation. Also re-sync the directory: this marker may
+		// have been renamed by a process that failed to sync the directory before exiting.
+		return syncDir(c.stateDir)
+	}
+	return createMarker(c.stateDir, markerCheckpoint)
+}
+
+// SettleCheckpoint truncates the WAL without consuming a schema rebuild obligation. A blocked
+// checkpoint keeps the marker. A successful checkpoint discharges only the writes ordered before
+// it; the next erasing step must publish again before it writes.
+func (c *CheckpointLock) SettleCheckpoint(ctx context.Context, conn *sql.Conn) (bool, error) {
+	kind, err := readMarker(c.stateDir)
 	if err != nil || kind == markerVacuum {
 		return false, err
 	}
-	if complete, err = truncateCheckpoint(ctx, q); err != nil || !complete {
-		return complete, err
-	}
-	return true, removeMarker(stateDir)
+	return checkpointAndClearMarker(ctx, conn, c.stateDir)
 }

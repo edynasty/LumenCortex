@@ -46,9 +46,6 @@ func TestCognitionExpandedFenceDoesNotPurgeUnrelatedMaintenance(t *testing.T) {
 	if slices.Contains(d.Derived, "mU") {
 		t.Error("unrelated maintenance was included in destructive purge")
 	}
-	if err := s.OweCheckpoint(); err != nil {
-		t.Fatal(err)
-	}
 	for n := 0; ; n++ {
 		if n > 1000 {
 			t.Fatal("purge did not finish")
