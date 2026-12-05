@@ -38,8 +38,10 @@ const (
 	deepseekDisabledFixtureMaxOutput = 4096
 	deepseekPreflightMaxReq1Bytes    = 2048
 	deepseekPreflightMaxReq2Bytes    = 32768
-	deepseekStage1EchoPolicy         = "in_memory_core_echo_arm_isolated_non_persistent"
-	RouteIdentityUnverified          = "ROUTE_IDENTITY_UNVERIFIED"
+	deepseekStage1EchoPolicy           = "in_memory_core_echo_arm_isolated_non_persistent"
+	deepseekPreflightVerdictPass       = "PROTOCOL_PASS"
+	deepseekPreflightVerdictPassNoEcho = "PROTOCOL_PASS_NO_ECHO"
+	RouteIdentityUnverified            = "ROUTE_IDENTITY_UNVERIFIED"
 	deepseekPreflightApprovalSchema  = "exp002r-deepseek-preflight-approval-v1"
 	deepseekPreflightStateDir        = ".lumen-exp002r-deepseek-preflight"
 	deepseekStage1ApprovalSchema     = "exp002r-deepseek-stage1-approval-v1"
@@ -877,10 +879,13 @@ func (p deepseekPreflight) run(ctx context.Context) (dir string, err error) {
 	}
 	ctx, cancel := context.WithDeadline(ctx, a.ExpiresAt)
 	defer cancel()
+	req1EchoObserved := false
 	defer func() {
-		verdict, reason := "PROTOCOL_PASS", ""
+		verdict, reason := deepseekPreflightVerdictPass, ""
 		if err != nil {
 			verdict, reason = "STOPPED", err.Error()
+		} else if !req1EchoObserved {
+			verdict = deepseekPreflightVerdictPassNoEcho
 		}
 		if p.save(dir, "terminal", struct {
 			Verdict string `json:"verdict"`
@@ -918,12 +923,23 @@ func (p deepseekPreflight) run(ctx context.Context) (dir string, err error) {
 		var reqEcho []protocol.Echo
 		echoSentBytes := 0
 		if slot == 1 {
-			if prevEcho.IsZero() || prevEcho.Kind() != config.ReasoningEchoContent || len(prevEcho.Data()) == 0 {
-				return dir, errors.New("PREFLIGHT_MISSING_PREV_ECHO")
+			if req1EchoObserved {
+				if prevEcho.IsZero() || prevEcho.Kind() != config.ReasoningEchoContent || len(prevEcho.Data()) == 0 {
+					return dir, errors.New("PREFLIGHT_MISSING_PREV_ECHO")
+				}
+				// Aligned with [0:system, 1:user, 2:assistant, 3:tool] in RAM only.
+				reqEcho = []protocol.Echo{{}, {}, cloneProtocolEcho(prevEcho), {}}
+				echoSentBytes = len(prevEcho.Data())
+			} else {
+				if !prevEcho.IsZero() {
+					clearProtocolEcho(&prevEcho)
+					return dir, errors.New("PREFLIGHT_UNEXPECTED_PREV_ECHO")
+				}
+				// Upstream omitted reasoning_content on Req 1: send the public
+				// tool call and tool result without fabricating reasoning_content.
+				reqEcho = nil
+				echoSentBytes = 0
 			}
-			// Aligned with [0:system, 1:user, 2:assistant, 3:tool] in RAM only.
-			reqEcho = []protocol.Echo{{}, {}, cloneProtocolEcho(prevEcho), {}}
-			echoSentBytes = len(prevEcho.Data())
 		}
 		outboundBody, err := buildDeepSeekCoreWirePreviewWithEcho(payload, reqEcho)
 		if err != nil || len(outboundBody) > limit {
@@ -965,6 +981,9 @@ func (p deepseekPreflight) run(ctx context.Context) (dir string, err error) {
 		if result.Check != "OK" {
 			clearProtocolEcho(&nextEcho)
 			return dir, errors.New(result.Check)
+		}
+		if slot == 0 {
+			req1EchoObserved = result.EchoObserved && result.EchoBytes > 0
 		}
 		clearProtocolEcho(&prevEcho)
 		toolID, assistantText, prevEcho = nextID, nextText, nextEcho
@@ -1088,16 +1107,34 @@ func (p deepseekPreflight) request(ctx context.Context, a deepseekPreflightAppro
 			receipt.Check = "CONTENT_PROTOCOL_INVALID"
 			return receipt, "", "", protocol.Echo{}
 		}
-		if res.Echo.IsZero() || res.Echo.Kind() != config.ReasoningEchoContent || len(res.Echo.Data()) == 0 || !res.EchoObserved || res.EchoBytes <= 0 {
+		if !res.Echo.IsZero() || res.EchoObserved || res.EchoBytes > 0 {
+			if res.Echo.IsZero() || res.Echo.Kind() != config.ReasoningEchoContent || len(res.Echo.Data()) == 0 || !res.EchoObserved || res.EchoBytes != len(res.Echo.Data()) {
+				clearProtocolEcho(&res.Echo)
+				receipt.ContentFaults = []string{"req1_invalid_thinking_echo"}
+				receipt.Check = "THINKING_ECHO_INVALID"
+				return receipt, "", "", protocol.Echo{}
+			}
+			receipt.Check = "OK"
+			return receipt, tc.ID, res.Message.Content, res.Echo
+		}
+		// Optional Echo alignment with LC Core: when upstream omits
+		// reasoning_content on Req 1, require verified SSE + HTTP 200 + Usage
+		// and continue without fabricating Echo.
+		if res.HTTPStatus != http.StatusOK || !res.UsedSSE || res.Usage == nil || res.ObservedUsage == nil {
 			clearProtocolEcho(&res.Echo)
-			receipt.ContentFaults = []string{"req1_missing_thinking_echo"}
-			receipt.Check = "THINKING_ECHO_MISSING"
+			receipt.ContentFaults = []string{"req1_no_echo_requires_sse"}
+			receipt.Check = "SSE_REQUIRED_WITHOUT_ECHO"
 			return receipt, "", "", protocol.Echo{}
 		}
 		receipt.Check = "OK"
-		return receipt, tc.ID, res.Message.Content, res.Echo
+		return receipt, tc.ID, res.Message.Content, protocol.Echo{}
 	}
 	clearProtocolEcho(&res.Echo)
+	if len(reqEcho) == 0 && (res.HTTPStatus != http.StatusOK || !res.UsedSSE || res.Usage == nil || res.ObservedUsage == nil) {
+		receipt.ContentFaults = []string{"req2_no_echo_requires_sse"}
+		receipt.Check = "SSE_REQUIRED_WITHOUT_ECHO"
+		return receipt, "", "", protocol.Echo{}
+	}
 	if res.FinishReason != "stop" || len(res.Message.ToolCalls) != 0 || strings.TrimSpace(res.Message.Content) == "" {
 		receipt.ContentFaults = []string{"req2_expected_nonempty_final_text"}
 		receipt.Check = "CONTENT_PROTOCOL_INVALID"
@@ -1341,13 +1378,24 @@ func (s deepseekStage1) preflightPassed(id, endpoint, model string) bool {
 }
 
 // stage1bPreflightPassed enforces Stage 1B's stricter preflight gate: exact
-// executable SHA-256 binding plus verified live SSE (text/event-stream) on
-// both synthetic preflight exchanges.
+// executable SHA-256 binding, verified live SSE (text/event-stream) on both
+// synthetic preflight exchanges, and strict consistency between the terminal
+// verdict and Core Echo evidence:
+//   - PROTOCOL_PASS requires non-empty Req 1 Echo and exact byte-for-byte Req 2 replay.
+//   - PROTOCOL_PASS_NO_ECHO requires zero Echo on Req 1/Req 2 plus verified HTTP 200,
+//     SSE, complete Usage, tool_calls->stop round-trip on Req 1 and Req 2.
 func (s deepseekStage1) stage1bPreflightPassed(id, endpoint, model, bin string) bool {
-	if !s.preflightPassed(id, endpoint, model) {
+	dir := filepath.Join(s.preflightRoot, sha256Hex([]byte(id)))
+	tb, err := os.ReadFile(filepath.Join(dir, "terminal.json"))
+	if err != nil {
 		return false
 	}
-	dir := filepath.Join(s.preflightRoot, sha256Hex([]byte(id)))
+	var t struct {
+		Verdict string `json:"verdict"`
+	}
+	if json.Unmarshal(tb, &t) != nil || (t.Verdict != deepseekPreflightVerdictPass && t.Verdict != deepseekPreflightVerdictPassNoEcho) {
+		return false
+	}
 	b, err := os.ReadFile(filepath.Join(dir, "claim.json"))
 	if err != nil {
 		return false
@@ -1355,7 +1403,11 @@ func (s deepseekStage1) stage1bPreflightPassed(id, endpoint, model, bin string) 
 	var c struct {
 		Approval deepseekPreflightApproval `json:"approval"`
 	}
-	if json.Unmarshal(b, &c) != nil || c.Approval.ExecutableSHA256 != bin {
+	if json.Unmarshal(b, &c) != nil ||
+		c.Approval.AuthorizationID != id ||
+		c.Approval.Endpoint != endpoint ||
+		c.Approval.ExpectedResponseModel != model ||
+		c.Approval.ExecutableSHA256 != bin {
 		return false
 	}
 	var recs [2]deepseekPreflightReceipt
@@ -1368,12 +1420,20 @@ func (s deepseekStage1) stage1bPreflightPassed(id, endpoint, model, bin string) 
 			return false
 		}
 	}
-	// Require verified thinking-enabled Core Echo round-trip proof: Request 1
-	// observed non-empty Core Echo and Request 2 replayed exact matching bytes.
-	if !recs[0].EchoObserved || recs[0].EchoBytes <= 0 || recs[1].EchoSentBytes != recs[0].EchoBytes {
+	switch t.Verdict {
+	case deepseekPreflightVerdictPass:
+		// Full Echo round-trip verdict MUST prove non-empty Req 1 Echo and exact Req 2 replay.
+		return recs[0].EchoObserved && recs[0].EchoBytes > 0 && recs[1].EchoSentBytes == recs[0].EchoBytes
+	case deepseekPreflightVerdictPassNoEcho:
+		// No-Echo verdict MUST NOT masquerade as Echo present and MUST prove
+		// complete HTTP 200 + SSE + Usage + tool_calls->stop round-trip.
+		return !recs[0].EchoObserved && recs[0].EchoBytes == 0 && recs[1].EchoSentBytes == 0 &&
+			recs[0].HTTPStatus == http.StatusOK && recs[1].HTTPStatus == http.StatusOK &&
+			recs[0].Usage != nil && recs[1].Usage != nil &&
+			recs[0].FinishReason == "tool_calls" && recs[1].FinishReason == "stop"
+	default:
 		return false
 	}
-	return true
 }
 
 func (s deepseekStage1) budget(a deepseekStage1Approval) (StageBudgetSpec, ProxyConfig, error) {

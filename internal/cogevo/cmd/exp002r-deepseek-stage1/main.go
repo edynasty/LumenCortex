@@ -7,9 +7,11 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 
 	"github.com/edynasty/LumenCortex/internal/cogevo/exp002r"
@@ -41,7 +43,8 @@ func run(args []string) int {
 			fmt.Fprintf(os.Stderr, "%v; journal=%q\n", err, dir)
 			return 1
 		}
-		fmt.Fprintf(os.Stdout, "PROTOCOL_PASS; actual cost pending reconciliation; journal=%q\n", dir)
+		verdict := readTerminalVerdict(dir)
+		fmt.Fprintf(os.Stdout, "%s; actual cost pending reconciliation; journal=%q\n", verdict, dir)
 		return 0
 	case args[0] == "stage1-describe" && len(args) == 2:
 		if err := exp002r.DescribeDeepSeekStage1(os.Stdout, args[1]); err != nil {
@@ -95,4 +98,18 @@ func run(args []string) int {
 		fmt.Fprintln(os.Stderr, usage)
 		return 64
 	}
+}
+
+func readTerminalVerdict(dir string) string {
+	b, err := os.ReadFile(filepath.Join(dir, "terminal.json"))
+	if err != nil {
+		return "UNKNOWN"
+	}
+	var t struct {
+		Verdict string `json:"verdict"`
+	}
+	if json.Unmarshal(b, &t) != nil || t.Verdict == "" {
+		return "UNKNOWN"
+	}
+	return t.Verdict
 }

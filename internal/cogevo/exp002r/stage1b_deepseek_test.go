@@ -1409,16 +1409,31 @@ func TestStage1BDeepSeekSolDeltaRegressions(t *testing.T) {
 		}
 	})
 
-	// --- P1-3: Preflight Request 1 without reasoning_content fails closed with THINKING_ECHO_MISSING ---
-	t.Run("preflight_req1_without_echo_fails_closed", func(t *testing.T) {
+	// --- Optional Echo alignment (Owner 2026-12-05): Req 1 without reasoning_content
+	// completes Req 2 without fabricating reasoning_content, marks terminal as
+	// PROTOCOL_PASS_NO_ECHO (never PROTOCOL_PASS), and fails closed if Req 2 fails
+	// SSE/HTTP200/Usage/public-text checks. ---
+	t.Run("preflight_no_echo_roundtrip_passes_as_protocol_pass_no_echo", func(t *testing.T) {
 		var calls atomic.Int32
+		var req2Body []byte
 		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			calls.Add(1)
+			n := calls.Add(1)
+			body, _ := io.ReadAll(r.Body)
 			w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+			if n == 1 {
+				_, _ = io.WriteString(w, strings.Join([]string{
+					sseEvent(`{"id":"pf1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_no_echo","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"PREFLIGHT.txt\"}"}}]},"finish_reason":null}]}`),
+					sseEvent(`{"id":"pf1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`),
+					sseEvent(`{"id":"pf1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[],"usage":{"prompt_tokens":364,"completion_tokens":78,"total_tokens":442,"completion_tokens_details":{"reasoning_tokens":37}}}`),
+					sseEvent(`[DONE]`),
+				}, ""))
+				return
+			}
+			req2Body = body
 			_, _ = io.WriteString(w, strings.Join([]string{
-				sseEvent(`{"id":"pf1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_no_echo","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"PREFLIGHT.txt\"}"}}]},"finish_reason":null}]}`),
-				sseEvent(`{"id":"pf1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`),
-				sseEvent(`{"id":"pf1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[],"usage":{"prompt_tokens":120,"completion_tokens":20,"total_tokens":140}}`),
+				sseEvent(`{"id":"pf2","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"role":"assistant","content":"PREFLIGHT_OK"},"finish_reason":null}]}`),
+				sseEvent(`{"id":"pf2","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`),
+				sseEvent(`{"id":"pf2","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[],"usage":{"prompt_tokens":420,"completion_tokens":18,"total_tokens":438,"completion_tokens_details":{"reasoning_tokens":8}}}`),
 				sseEvent(`[DONE]`),
 			}, ""))
 		}))
@@ -1459,12 +1474,139 @@ func TestStage1BDeepSeekSolDeltaRegressions(t *testing.T) {
 			roots:  &tls.Config{RootCAs: roots},
 			record: writeExclusiveRecord,
 		}
-		_, runErr := pf.run(context.Background())
-		if runErr == nil || runErr.Error() != "THINKING_ECHO_MISSING" {
-			t.Fatalf("expected THINKING_ECHO_MISSING when req1 omits reasoning_content, got %v", runErr)
+		dir, runErr := pf.run(context.Background())
+		if runErr != nil {
+			t.Fatalf("expected no-Echo SSE tool round-trip to succeed, got %v", runErr)
 		}
-		if calls.Load() != 1 {
-			t.Fatalf("preflight MUST stop after req1 missing Echo without issuing req2; calls=%d", calls.Load())
+		if calls.Load() != 2 {
+			t.Fatalf("expected 2 requests for no-Echo tool round-trip, got %d", calls.Load())
+		}
+		if bytes.Contains(req2Body, []byte(`"reasoning_content"`)) {
+			t.Fatalf("req2 MUST NOT fabricate reasoning_content when req1 had no Echo: %s", string(req2Body))
+		}
+		if !bytes.Contains(req2Body, []byte(`"call_no_echo"`)) || !bytes.Contains(req2Body, []byte(`"role":"tool"`)) {
+			t.Fatalf("req2 MUST carry public tool call and tool result: %s", string(req2Body))
+		}
+		tb, err := os.ReadFile(filepath.Join(dir, "terminal.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var term struct {
+			Verdict string `json:"verdict"`
+		}
+		if err := json.Unmarshal(tb, &term); err != nil || term.Verdict != deepseekPreflightVerdictPassNoEcho {
+			t.Fatalf("expected verdict %q, got %q (%s)", deepseekPreflightVerdictPassNoEcho, term.Verdict, string(tb))
+		}
+		var r1, r2 deepseekPreflightReceipt
+		if b, err := os.ReadFile(filepath.Join(dir, "1-result.json")); err != nil || json.Unmarshal(b, &r1) != nil {
+			t.Fatalf("read 1-result.json: %v", err)
+		}
+		if b, err := os.ReadFile(filepath.Join(dir, "2-result.json")); err != nil || json.Unmarshal(b, &r2) != nil {
+			t.Fatalf("read 2-result.json: %v", err)
+		}
+		if r1.EchoObserved || r1.EchoBytes != 0 || r2.EchoSentBytes != 0 || !r1.UsedSSE || !r2.UsedSSE {
+			t.Fatalf("unexpected no-Echo receipts: r1=%+v r2=%+v", r1, r2)
+		}
+		if !(deepseekStage1{preflightRoot: root}).stage1bPreflightPassed(approval.AuthorizationID, approval.Endpoint, approval.ExpectedResponseModel, binSHA) {
+			t.Fatalf("stage1bPreflightPassed MUST accept valid PROTOCOL_PASS_NO_ECHO round-trip")
+		}
+		// Anti-masquerade: PROTOCOL_PASS without Echo MUST still be rejected.
+		if err := os.WriteFile(filepath.Join(dir, "terminal.json"), []byte(`{"verdict":"PROTOCOL_PASS"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if (deepseekStage1{preflightRoot: root}).stage1bPreflightPassed(approval.AuthorizationID, approval.Endpoint, approval.ExpectedResponseModel, binSHA) {
+			t.Fatalf("stage1bPreflightPassed MUST reject PROTOCOL_PASS when Echo was absent")
+		}
+	})
+
+	t.Run("preflight_no_echo_req2_non_sse_or_empty_text_fails_closed", func(t *testing.T) {
+		for _, tc := range []struct {
+			name     string
+			wantErr  string
+			req2Resp func(w http.ResponseWriter)
+		}{
+			{
+				name:    "req2_non_sse_json",
+				wantErr: "SSE_REQUIRED_WITHOUT_ECHO",
+				req2Resp: func(w http.ResponseWriter) {
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = io.WriteString(w, `{"model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"PREFLIGHT_OK"}}],"usage":{"prompt_tokens":420,"completion_tokens":18,"total_tokens":438}}`)
+				},
+			},
+			{
+				name:    "req2_empty_public_text",
+				wantErr: "CONTENT_PROTOCOL_INVALID",
+				req2Resp: func(w http.ResponseWriter) {
+					w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+					_, _ = io.WriteString(w, strings.Join([]string{
+						sseEvent(`{"id":"pf2","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"role":"assistant","content":"   "},"finish_reason":null}]}`),
+						sseEvent(`{"id":"pf2","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`),
+						sseEvent(`{"id":"pf2","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[],"usage":{"prompt_tokens":420,"completion_tokens":2,"total_tokens":422}}`),
+						sseEvent(`[DONE]`),
+					}, ""))
+				},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				var calls atomic.Int32
+				srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if calls.Add(1) == 1 {
+						w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+						_, _ = io.WriteString(w, strings.Join([]string{
+							sseEvent(`{"id":"pf1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_no_echo_fail","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"PREFLIGHT.txt\"}"}}]},"finish_reason":null}]}`),
+							sseEvent(`{"id":"pf1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`),
+							sseEvent(`{"id":"pf1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[],"usage":{"prompt_tokens":364,"completion_tokens":78,"total_tokens":442,"completion_tokens_details":{"reasoning_tokens":37}}}`),
+							sseEvent(`[DONE]`),
+						}, ""))
+						return
+					}
+					tc.req2Resp(w)
+				}))
+				defer srv.Close()
+
+				roots := x509.NewCertPool()
+				roots.AddCert(srv.Certificate())
+				root := filepath.Join(t.TempDir(), "ds-pf-no-echo-"+tc.name)
+				if err := os.Mkdir(root, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				binSHA, err := preflightExecutableSHA256()
+				if err != nil {
+					t.Fatal(err)
+				}
+				now := time.Now().UTC()
+				approval := deepseekPreflightApproval{
+					Schema:                  deepseekPreflightApprovalSchema,
+					AuthorizationID:         "ds-pf-no-echo-fail-" + tc.name,
+					RiskAcceptance:          haikuRiskAcceptance,
+					ExecutableSHA256:        binSHA,
+					Endpoint:                srv.URL + deepseekPreflightRoute,
+					ExpectedResponseModel:   deepseekPreflightModel,
+					IssuedAt:                now.Add(-time.Minute),
+					ExpiresAt:               now.Add(time.Hour),
+					BudgetUSDCents:          20,
+					ReserveUSDCents:         [2]int64{10, 10},
+					ObservedInputStopTokens: [2]int64{4096, 16384},
+				}
+				rawA, _ := json.Marshal(approval)
+				if err := os.WriteFile(filepath.Join(root, "approval.json"), rawA, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				pf := deepseekPreflight{
+					root:   root,
+					now:    func() time.Time { return now },
+					key:    func() string { return testCred },
+					roots:  &tls.Config{RootCAs: roots},
+					record: writeExclusiveRecord,
+				}
+				dir, runErr := pf.run(context.Background())
+				if runErr == nil || runErr.Error() != tc.wantErr {
+					t.Fatalf("expected %q, got %v", tc.wantErr, runErr)
+				}
+				if (deepseekStage1{preflightRoot: root}).stage1bPreflightPassed(approval.AuthorizationID, approval.Endpoint, approval.ExpectedResponseModel, binSHA) {
+					t.Fatalf("stage1bPreflightPassed MUST reject failed no-Echo req2 (%s)", dir)
+				}
+			})
 		}
 	})
 
