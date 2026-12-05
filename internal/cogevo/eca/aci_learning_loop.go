@@ -1333,8 +1333,13 @@ func evaluatePostRepairVerdict(
 			}
 			// Without an authoritative VerificationRecord=failed, ONLY a post-repair domain failure
 			// matching the learned failure signature counts as a counterexample failure (unrelated
-			// errors stay UNKNOWN and never emit spurious L2 conflicts; Sol R2 P1-1).
+			// errors stay UNKNOWN and never emit spurious L2 conflicts; Sol R2 P1-1). If the exact
+			// learned command already passed on its latest post-edit run, a different command
+			// raising the same exception class must NOT override that passing rerun (Sol R6 P1-2).
 			if st.FailureState == ObsTrue && st.FailureKind == ACIFailureDomain && seq > lastMutatingSeq {
+				if out, _, ok := latestRecheckOutcome(calls, lastMutatingSeq, seq, requiredRecheckCmd); ok && out == monitor.OK {
+					break
+				}
 				if matchesLearnedFailureText(sig, expectedErrClass, st.ErrorClass, st.ProblemKey, st.ErrorDetail) {
 					hasPassed = false
 					passedSeq = 0
@@ -1439,17 +1444,24 @@ func verificationFailureBoundToObligation(
 			}
 		}
 	}
-	if matchesLearnedFailureText(sig, expectedErrClass, candidates...) {
-		return true
-	}
 	reqCmd := strings.TrimSpace(requiredRecheckCmd)
 	if reqCmd != "" {
-		// When post-mutation tool executions of requiredRecheckCmd exist in the trace, the
-		// LATEST execution is authoritative over generic check-list strings: a later passing
-		// rerun supersedes an earlier transient failure, and a multi-check gate failing only on
-		// an unrelated check does not blame requiredRecheckCmd (Sol R5 P1-3).
+		// When the learned obligation has an exact command, consult the LATEST post-mutation
+		// execution of that exact command BEFORE falling back to generic exception-class text.
+		// If the latest post-edit run of requiredRecheckCmd PASSED, a later gate failure on a
+		// different check that happens to emit the same exception class MUST NOT override the
+		// passing rerun unless the gate failure itself explicitly identifies requiredRecheckCmd
+		// (Sol R5 P1-3, Sol R6 P1-2).
 		if out, _, ok := latestRecheckOutcome(calls, lastMutatingSeq, seq, reqCmd); ok {
-			return out == monitor.Failed
+			if out == monitor.Failed {
+				return true
+			}
+			for _, text := range candidates {
+				if strings.Contains(text, reqCmd) {
+					return true
+				}
+			}
+			return false
 		}
 		for _, text := range candidates {
 			if strings.Contains(text, reqCmd) {
@@ -1457,7 +1469,7 @@ func verificationFailureBoundToObligation(
 			}
 		}
 	}
-	return false
+	return matchesLearnedFailureText(sig, expectedErrClass, candidates...)
 }
 
 func collectSessionSourceClosure(sessionID string, provSources []string) []string {

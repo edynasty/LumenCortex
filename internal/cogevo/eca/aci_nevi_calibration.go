@@ -192,20 +192,24 @@ type devSessionLaunchAttestation struct {
 // DevEpisodeLaunchOptions configures ExplorationEpisodeLedger.LaunchAndRegisterDevEpisode.
 // The trusted launcher ITSELF hashes WorkspaceDir against the pinned dev_calibration task, opens
 // Core runtime.Engine directly on that measured workspace, creates the fresh session with private
-// launch attestation metadata (never exposing the signed metadata to an untrusted creator), and
-// verifies Core's own `metadata(key='workspace_binding')` + `sessions.metadata_json` before
-// registering the episode (Sol R4 P1-3, Sol R5 P1-1).
+// launch attestation metadata (never exposing the signed metadata or the engine handle to an
+// untrusted caller), confirms Core's effective SessionRuntime is RuntimeLocal on that exact
+// canonical workspace (rejecting worktree attachment), optionally executes engine.RunAgent with
+// AgentOptions, and verifies Core's `metadata(key='workspace_binding')` + `sessions.metadata_json`
+// (including absence of any worktree runtime override) before registering the episode
+// (Sol R4 P1-3, Sol R5 P1-1, Sol R6 P1-1).
 type DevEpisodeLaunchOptions struct {
-	TaskID          string
-	WorkspaceDir    string
-	StateDir        string
-	StratumKey      string
-	Goal            string
-	LaunchedAt      time.Time
-	ProviderFactory func(config.ResolvedModel) (protocol.Provider, error)
-	// RunSession, when non-nil, executes on the launcher-opened, workspace-bound Core engine and
-	// freshly minted sessionID before engine.Close().
-	RunSession func(ctx context.Context, engine *runtime.Engine, sessionID string) error
+	TaskID               string
+	WorkspaceDir         string
+	StateDir             string
+	StratumKey           string
+	Goal                 string
+	LaunchedAt           time.Time
+	ProviderFactory      func(config.ResolvedModel) (protocol.Provider, error)
+	ApproveProjectChecks bool
+	// AgentOptions, when non-nil, is executed directly by the trusted launcher via
+	// engine.RunAgent(ctx, sessionID, *AgentOptions) on the measured local dev workspace.
+	AgentOptions *runtime.AgentOptions
 }
 
 // TrustedTaskLaunchRecord is a cryptographically sealed task-launch attestation minted strictly at
@@ -475,6 +479,23 @@ func (l *ExplorationEpisodeLedger) verifySessionMetadataJSON(rawMeta json.RawMes
 		subtle.ConstantTimeCompare([]byte(att.Attestation), []byte(attestation)) != 1 {
 		return fmt.Errorf("%w: session metadata launch attestation MAC invalid", ErrCalibrationSplitContamination)
 	}
+	// Reject any attached Core worktree runtime override in sessions.metadata_json["runtime"]
+	// (prevents running the session inside an alternate Git worktree checkout while the DB's
+	// workspace_binding still names the measured dev directory; Sol R6 P1-1).
+	if rawRT, hasRT := top[session.MetadataKeyRuntime]; hasRT && len(rawRT) > 0 && string(rawRT) != "null" {
+		var rt runtime.SessionRuntime
+		if err := json.Unmarshal(rawRT, &rt); err != nil {
+			return fmt.Errorf("%w: unreadable session %s binding: %v", ErrCalibrationSplitContamination, session.MetadataKeyRuntime, err)
+		}
+		if rt.Kind != "" && rt.Kind != runtime.RuntimeLocal {
+			return fmt.Errorf("%w: session runtime kind=%q (path=%q) is not local measured dev workspace %q",
+				ErrCalibrationSplitContamination, rt.Kind, rt.Path, workspaceDir)
+		}
+		if strings.TrimSpace(rt.Path) != "" && canonicalFilePath(rt.Path) != canonicalFilePath(workspaceDir) {
+			return fmt.Errorf("%w: session runtime path=%q does not match measured dev workspace %q",
+				ErrCalibrationSplitContamination, rt.Path, workspaceDir)
+		}
+	}
 	return nil
 }
 
@@ -607,10 +628,48 @@ func (l *ExplorationEpisodeLedger) LaunchAndRegisterDevEpisode(
 		_ = engine.Close()
 		return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf("nevi calibration: engine.NewSession: %w", err)
 	}
-	if opts.RunSession != nil {
-		if runErr := opts.RunSession(ctx, engine, handle.ID); runErr != nil {
+	// Verify Core's effective execution workspace for this session is RuntimeLocal on canonicalWS
+	// before admitting any check approval or agent run (never expose *runtime.Engine to callers;
+	// Sol R6 P1-1).
+	sessRT, rtErr := engine.SessionRuntime(ctx, handle.ID)
+	if rtErr != nil {
+		_ = engine.Close()
+		return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf("%w: inspect session runtime: %v", ErrCalibrationSplitContamination, rtErr)
+	}
+	if sessRT.Kind != runtime.RuntimeLocal || canonicalFilePath(sessRT.Path) != canonicalWS {
+		_ = engine.Close()
+		return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf("%w: session effective runtime=(%s,%s) mismatches measured dev workspace=%s",
+			ErrCalibrationSplitContamination, sessRT.Kind, sessRT.Path, canonicalWS)
+	}
+	if opts.ApproveProjectChecks {
+		st, stErr := engine.CheckApprovalState(ctx)
+		if stErr != nil {
+			_ = engine.Close()
+			return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf("nevi calibration: CheckApprovalState: %w", stErr)
+		}
+		if len(st.Checks) > 0 {
+			approved, appErr := engine.ApproveChecks(ctx, runtime.ApproveChecksRequest{
+				SetDigest:  st.SetDigest,
+				ApprovedBy: runtime.ApprovedByUser,
+				Actor:      "aci-phase3-trusted-launcher",
+			})
+			if appErr != nil || !approved.Approved {
+				_ = engine.Close()
+				return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf("nevi calibration: ApproveChecks failed: err=%v approved=%v", appErr, approved.Approved)
+			}
+		}
+	}
+	if opts.AgentOptions != nil {
+		if _, runErr := engine.RunAgent(ctx, handle.ID, *opts.AgentOptions); runErr != nil {
 			_ = engine.Close()
 			return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, runErr
+		}
+		// Re-verify effective runtime did not switch to a worktree during the run.
+		postRT, postErr := engine.SessionRuntime(ctx, handle.ID)
+		if postErr != nil || postRT.Kind != runtime.RuntimeLocal || canonicalFilePath(postRT.Path) != canonicalWS {
+			_ = engine.Close()
+			return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf("%w: post-run session runtime=(%s,%s,err=%v) diverged from measured dev workspace=%s",
+				ErrCalibrationSplitContamination, postRT.Kind, postRT.Path, postErr, canonicalWS)
 		}
 	}
 	dbPath := canonicalFilePath(filepath.Join(engine.StateInfo().Path, "lumencortex.db"))

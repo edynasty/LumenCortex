@@ -866,13 +866,15 @@ func TestACIPhase3_02_FullGroundedExperienceLearningLoop(t *testing.T) {
 		}
 	}
 
-	// Sol R5 P1-3 regression: after the final edit to fees.py, a transient failed run of
-	// test_reconcile.py followed by a PASSING rerun of test_reconcile.py (with NO intervening edit)
-	// and a final semantic gate failure ONLY on unrelated other_broken.py MUST stay UNKNOWN (no
-	// counterexample and no L2 conflict; passing rerun supersedes the earlier failed recheck)!
+	// Sol R5 P1-3 + Sol R6 P1-2 regression: after the final edit to fees.py, a transient failed run
+	// of test_reconcile.py followed by a PASSING rerun of test_reconcile.py (with NO intervening
+	// edit) and a final semantic gate failure ONLY on unrelated other_broken.py — EVEN WHEN
+	// other_broken.py emits the SAME ReconciliationDriftError exception class — MUST stay UNKNOWN
+	// (no counterexample and no L2 conflict; passing exact-command rerun supersedes earlier fail)!
 	{
 		flakeFiles := buggyFiles()
-		flakeFiles["other_broken.py"] = "raise ValueError('unrelated_other_module_error')\n"
+		flakeFiles["other_broken.py"] = "class ReconciliationDriftError(Exception): pass\n" +
+			"raise ReconciliationDriftError('unrelated_other_module_drift')\n"
 		flakeFiles[".transient_fail_once"] = "1\n"
 		flakeFiles["test_reconcile.py"] = "import os\n" +
 			"from fees import split_fee_cents\n" +
@@ -1664,13 +1666,10 @@ func TestACIPhase3_03_NEVIColdStartAndControlledExplorationCalibration(t *testin
 		ProviderFactory: func(config.ResolvedModel) (protocol.Provider, error) {
 			return targetProv, nil
 		},
-		RunSession: func(runCtx context.Context, eng *runtime.Engine, sid string) error {
-			_, runErr := eng.RunAgent(runCtx, sid, runtime.AgentOptions{
-				Policy:   "full",
-				ModelRef: "offline/scripted",
-				MaxSteps: 10,
-			})
-			return runErr
+		AgentOptions: &runtime.AgentOptions{
+			Policy:   "full",
+			ModelRef: "offline/scripted",
+			MaxSteps: 10,
 		},
 	})
 	if err != nil {
@@ -1752,6 +1751,58 @@ func TestACIPhase3_03_NEVIColdStartAndControlledExplorationCalibration(t *testin
 	}
 	if decStep3.AssignedArm == eca.ArmNoMemoryControl {
 		t.Fatalf("Carbon R1 P1-2 regression: mid-session exploration must NEVER assign ArmNoMemoryControl")
+	}
+
+	// Sol R6 P1-1 regression: if Core's session metadata attaches an alternate Git worktree runtime
+	// (`sessions.metadata_json["runtime"] = {"kind":"worktree","path":wsHoldout}`), EVEN WHILE
+	// `metadata(key='workspace_binding')` still names the measured dev directory and the launch MAC
+	// is intact, BOTH RegisterEpisode AND EvaluateControlledExplorationOpportunity MUST fail closed!
+	{
+		rawTargetDB, err := sql.Open("sqlite3", trustedTargetLaunch.DBPath)
+		if err != nil {
+			t.Fatalf("open targetDB for worktree runtime tamper test: %v", err)
+		}
+		var origMeta string
+		if err := rawTargetDB.QueryRow(`SELECT metadata_json FROM sessions WHERE id = ?`, trustedTargetLaunch.SessionID).Scan(&origMeta); err != nil {
+			rawTargetDB.Close()
+			t.Fatalf("read original sessions.metadata_json: %v", err)
+		}
+		var metaMap map[string]any
+		if err := json.Unmarshal([]byte(origMeta), &metaMap); err != nil {
+			rawTargetDB.Close()
+			t.Fatalf("unmarshal original sessions.metadata_json: %v", err)
+		}
+		metaMap[session.MetadataKeyRuntime] = runtime.SessionRuntime{
+			Kind:   runtime.RuntimeWorktree,
+			Path:   wsHoldout,
+			Branch: "lumencortex/holdout-attack",
+			Base:   "HEAD",
+			Owner:  trustedTargetLaunch.SessionID,
+		}
+		tamperedMeta, _ := json.Marshal(metaMap)
+		if _, err := rawTargetDB.Exec(`UPDATE sessions SET metadata_json = ? WHERE id = ?`, string(tamperedMeta), trustedTargetLaunch.SessionID); err != nil {
+			rawTargetDB.Close()
+			t.Fatalf("tamper sessions.metadata_json runtime: %v", err)
+		}
+		rawTargetDB.Close()
+
+		if _, err := expLedger.RegisterEpisode(trustedTargetLaunch, "applicable_precedent"); !errors.Is(err, eca.ErrCalibrationSplitContamination) {
+			t.Fatalf("Sol R6 P1-1 regression: attached worktree runtime in sessions.metadata_json must fail RegisterEpisode with ErrCalibrationSplitContamination, got %v", err)
+		}
+		if _, err := eca.EvaluateControlledExplorationOpportunity(ctx, expLedger, basePipeCfg, targetRec, 3); !errors.Is(err, eca.ErrCalibrationSplitContamination) {
+			t.Fatalf("Sol R6 P1-1 regression: attached worktree runtime in sessions.metadata_json must fail EvaluateControlledExplorationOpportunity with ErrCalibrationSplitContamination, got %v", err)
+		}
+
+		// Restore original metadata_json so the subsequent Sol R5 P1-1 workspace_binding test is isolated.
+		rawRestoreDB, err := sql.Open("sqlite3", trustedTargetLaunch.DBPath)
+		if err != nil {
+			t.Fatalf("reopen targetDB to restore metadata_json: %v", err)
+		}
+		if _, err := rawRestoreDB.Exec(`UPDATE sessions SET metadata_json = ? WHERE id = ?`, origMeta, trustedTargetLaunch.SessionID); err != nil {
+			rawRestoreDB.Close()
+			t.Fatalf("restore sessions.metadata_json: %v", err)
+		}
+		rawRestoreDB.Close()
 	}
 
 	// Sol R5 P1-1 regression: if Core's authoritative `metadata(key='workspace_binding')` in SQLite
