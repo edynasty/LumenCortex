@@ -924,12 +924,41 @@ func ApplyInterventionalFeedbackWithPolicy(s *DiagnosticRepairSchema, fb Interve
 	sessionID := fb.SessionID
 	now := fb.ObservedAt
 	cleanCtx := sanitizeOptionalText(fb.DistinguishingContext, 200)
-	defer func() {
-		if s.Probe.ProbeArgs != nil {
-			if prov, err := collectSchemaProvenanceClosure(*s); err == nil {
-				_ = RebindStructuredProbeArgsProvenance(s.Probe.ProbeArgs, s.DefinitionVersion, prov)
+	// Pre-validate existing StructuredProbeArgs (digest, version, provenance) BEFORE mutating s so
+	// feedback can NEVER bless tampered probe arguments with a freshly computed digest.
+	origProbePresent := s.Probe.ProbeArgs != nil
+	origProbeValid := false
+	if origProbePresent {
+		if origProv, err := collectSchemaProvenanceClosure(*s); err == nil {
+			if ValidateStructuredProbeArgs(s.Probe.ProbeArgs, s.Probe.Tool, s.DefinitionVersion, origProv) == nil {
+				origProbeValid = true
 			}
 		}
+	}
+	defer func() {
+		if !origProbePresent || s.Probe.ProbeArgs == nil {
+			return
+		}
+		if !origProbeValid {
+			// Fail closed without recomputing digest: tampered/invalid probe remains rejected.
+			s.State = SchemaNeedsRevision
+			return
+		}
+		prov, err := collectSchemaProvenanceClosure(*s)
+		if err != nil {
+			s.Probe.ProbeArgs = nil
+			s.Probe.LegacyUnstructured = true
+			s.State = SchemaNeedsRevision
+			return
+		}
+		rebound := s.Probe.ProbeArgs.Clone()
+		if err := RebindStructuredProbeArgsProvenance(rebound, s.DefinitionVersion, prov); err != nil {
+			s.Probe.ProbeArgs = nil
+			s.Probe.LegacyUnstructured = true
+			s.State = SchemaNeedsRevision
+			return
+		}
+		s.Probe.ProbeArgs = rebound
 	}()
 	recordProvenance := func() {
 		if sessionID != "" && !slices.Contains(s.ProvenanceSessions, sessionID) {

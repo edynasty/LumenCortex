@@ -53,6 +53,12 @@ type GroundedPrecedent struct {
 	MetadataTags               []string `json:"metadataTags,omitempty"`
 	AllowStrategyRecommendation bool    `json:"allowStrategyRecommendation,omitempty"`
 
+	// Proven causal availability timestamp override (optional). When zero, availability is derived
+	// as the maximum committed timestamp across Session.Created, Session.Thread.UpdatedAt,
+	// Session.Calls[].At, and Schema.Counterexamples[].ObservedAt. Precedents with unproven (zero)
+	// availability or availability strictly after the target session start are excluded fail-closed.
+	AvailableAt time.Time `json:"-"`
+
 	// Explicit test-only research hypotheses (ignored under NEVIModeUncalibratedReal).
 	ResearchHypothesisNEVI          *ACINEVIInput      `json:"-"`
 	ResearchHypothesisProbeEstimate *ACIProbeCostValue `json:"-"`
@@ -145,11 +151,15 @@ func RunGroundedSessionPipeline(
 		return nil, err
 	}
 
-	// 3. Filter causally eligible precedents (strictly excluding target session and future sessions).
+	// 3. Filter causally eligible precedents with strict provenance closure & availability cutoff.
+	// Never admit a precedent whose transcript, tool outcomes, or synthesized schema became available
+	// strictly after the target session's causal cutoff, or whose availability timestamp is unproven.
+	targetCutoff := resolveTargetCausalCutoff(target, steps)
 	eligiblePrecedents := make([]GroundedPrecedent, 0, len(cfg.Precedents))
 	precedentSessions := make([]*corpus.Session, 0, len(cfg.Precedents))
 	seenSessIDs := make(map[string]bool)
 	bySessionID := make(map[string][]GroundedPrecedent)
+	closureByCandidate := make(map[string][]string)
 	for _, p := range cfg.Precedents {
 		if p.Session == nil || p.Session.ID == "" {
 			continue
@@ -157,13 +167,17 @@ func RunGroundedSessionPipeline(
 		if p.Session.ID == target.Session.ID {
 			continue
 		}
-		// Causal temporal guard: when both timestamps are recorded, never retrieve a precedent
-		// created strictly after the target session started.
-		if !target.Session.Created.IsZero() && !p.Session.Created.IsZero() && p.Session.Created.After(target.Session.Created) {
+		availAt, okAvail := resolvePrecedentAvailableAt(p)
+		if !okAvail || targetCutoff.IsZero() || availAt.After(targetCutoff) {
+			continue
+		}
+		closure, okClosure := collectPrecedentProvenanceClosure(p)
+		if !okClosure || len(closure) == 0 || slices.Contains(closure, target.Session.ID) {
 			continue
 		}
 		eligiblePrecedents = append(eligiblePrecedents, p)
 		bySessionID[p.Session.ID] = append(bySessionID[p.Session.ID], p)
+		closureByCandidate[precedentKey(p)] = closure
 		if !seenSessIDs[p.Session.ID] {
 			seenSessIDs[p.Session.ID] = true
 			precedentSessions = append(precedentSessions, p.Session)
@@ -179,6 +193,9 @@ func RunGroundedSessionPipeline(
 	}
 
 	// 4. Build unified L2 EpistemicGraph over all eligible precedents + competing epistemic items.
+	// Bind EVERY precedent's complete provenance closure (including schema counterexamples and
+	// StructuredProbeArgs sources) into EpistemicItem.ProvenanceSessions BEFORE building the graph
+	// so L2 privacy evaluation can never miss a fenced co-source.
 	epistemicItems := make([]EpistemicItem, 0, len(eligiblePrecedents)+len(cfg.CompetingEpistemicItems))
 	seenItemIDs := make(map[string]bool)
 	claimKeyByItemID := make(map[string]string)
@@ -187,6 +204,7 @@ func RunGroundedSessionPipeline(
 		if item.ID == "" {
 			item.ID = p.CandidateID
 		}
+		item.ProvenanceSessions = mergeUniqueSortedStrings(item.ProvenanceSessions, closureByCandidate[precedentKey(p)])
 		if !seenItemIDs[item.ID] {
 			seenItemIDs[item.ID] = true
 			epistemicItems = append(epistemicItems, item)
@@ -243,39 +261,124 @@ func RunGroundedSessionPipeline(
 		Steps:                              make([]GroundedStepResult, 0, len(steps)),
 	}
 
-	// 6. Step-by-step strictly causal execution.
+	// 6. Step-by-step strictly causal execution using ONE verified consistent snapshot per step.
 	for _, step := range steps {
-		// Acquire fresh L2 Snapshot + evaluate EpistemicGraph + verify exposure gate.
-		// When the precedent & epistemic pool is empty, reuse initSnap without reopening SQLite per step.
 		var (
-			verdicts       map[string]EpistemicVerdict
-			snapRev        SnapshotRevision
-			snapConsistent bool
-			liveFenced     map[string]bool
-			liveDerived    map[string][]string
+			verdicts            map[string]EpistemicVerdict
+			snapRev             SnapshotRevision
+			snapConsistent      bool
+			retrievedSessionIDs []string
+			candidates          []*ACICandidate
 		)
+		l1Query := buildPublicL1Query(target.Session.Thread.Goal, step)
+
 		if graph == nil && len(precedentSessions) == 0 {
 			snapRev = initSnap.Revision
 			snapConsistent = initSnap.Consistent
-			liveFenced = initSnap.FencedSessions
-			liveDerived = initSnap.SessionDerivedFrom
 		} else {
-			stepSnap, snapErr := cfg.SnapshotWorld.AcquireSnapshot(ctx, SnapshotKeys{})
+			var keys SnapshotKeys
+			if graph != nil {
+				keys = graph.CollectKeys()
+			}
+			stepSnap, snapErr := cfg.SnapshotWorld.AcquireSnapshot(ctx, keys)
 			if snapErr == nil && stepSnap != nil && stepSnap.Consistent {
 				snapRev = stepSnap.Revision
-				liveFenced = stepSnap.FencedSessions
-				liveDerived = stepSnap.SessionDerivedFrom
+				var evalErr error
 				if graph != nil {
-					v, rev, evalErr := EvalWithExposureGate(ctx, graph, cfg.SnapshotWorld)
-					if evalErr == nil {
-						verdicts = v
-						snapRev = rev
-						snapConsistent = true
+					if graph.oversized {
+						evalErr = ErrSupportBoundExceeded
 					} else {
-						snapConsistent = false
+						verdicts, _, evalErr = evalSnapshotCoreWithBounds(graph, stepSnap, true, MaxGraphDistinctSessions, MaxSourceClosureEntries)
 					}
-				} else {
-					snapConsistent = true
+				}
+				if evalErr == nil {
+					// Authorize EVERY source in the complete provenance closure against this single snapshot.
+					liveAuth := func(sid string) bool {
+						if sid == "" || sid == target.Session.ID {
+							return false
+						}
+						return !isTransitivelyFenced(sid, stepSnap.FencedSessions, stepSnap.SessionDerivedFrom)
+					}
+
+					var rawRetrieved []string
+					if l1Query != "" && len(precedentSessions) > 0 {
+						navRes, navErr := nav.Navigate(ctx, l1Query, liveAuth)
+						if navErr == nil {
+							rawRetrieved = extractRankedNavSessionIDs(navRes)
+						}
+					}
+
+					// Filter candidates & collect every exposed provenance source BEFORE exposure-gate verification.
+					exposedSourceSet := make(map[string]bool)
+					var preCandidates []*ACICandidate
+					var filteredSessionIDs []string
+					for _, sid := range rawRetrieved {
+						if !liveAuth(sid) {
+							continue
+						}
+						sidHasAuthorized := false
+						for _, p := range bySessionID[sid] {
+							closure := closureByCandidate[precedentKey(p)]
+							closureOK := len(closure) > 0
+							for _, src := range closure {
+								if !liveAuth(src) {
+									closureOK = false
+									break
+								}
+							}
+							if !closureOK {
+								continue
+							}
+							itemID := p.EpistemicItem.ID
+							if itemID == "" {
+								itemID = p.CandidateID
+							}
+							v, okV := verdicts[itemID]
+							if !okV || !v.SnapshotConsistent || v.Privacy == PrivacyWithheld {
+								continue
+							}
+							for _, src := range closure {
+								exposedSourceSet[src] = true
+							}
+							for _, src := range v.EffectiveSources {
+								exposedSourceSet[src] = true
+							}
+							cand := materializeGroundedCandidate(p, closure, verdicts, snapRev, true, cfg.NEVIMode)
+							if cand.SourceFenced || cand.L2Verdict.Privacy == PrivacyWithheld {
+								continue
+							}
+							preCandidates = append(preCandidates, cand)
+							sidHasAuthorized = true
+						}
+						if sidHasAuthorized && !slices.Contains(filteredSessionIDs, sid) {
+							filteredSessionIDs = append(filteredSessionIDs, sid)
+						}
+					}
+					for _, v := range verdicts {
+						if v.Usable {
+							for _, src := range v.EffectiveSources {
+								exposedSourceSet[src] = true
+							}
+						}
+					}
+					exposedSources := make([]string, 0, len(exposedSourceSet))
+					for src := range exposedSourceSet {
+						exposedSources = append(exposedSources, src)
+					}
+					sort.Strings(exposedSources)
+
+					// Unconditional exposure gate over the EXACT same snapshot revision + complete closure.
+					if expErr := cfg.SnapshotWorld.ValidateExposure(ctx, stepSnap.Revision, exposedSources); expErr == nil {
+						snapConsistent = true
+						retrievedSessionIDs = filteredSessionIDs
+						candidates = preCandidates
+					} else {
+						// Fail closed completely on stale/revoked snapshot: leak ZERO session IDs or candidates.
+						snapConsistent = false
+						verdicts = nil
+						retrievedSessionIDs = nil
+						candidates = nil
+					}
 				}
 			}
 		}
@@ -286,38 +389,11 @@ func RunGroundedSessionPipeline(
 			ctrl.Monitor.RefreshL2Verdicts(nil, nil)
 		}
 
-		// Live privacy authorization callback backed by the fresh snapshot (blocks mid-session fences!).
-		liveAuth := func(sid string) bool {
-			if sid == "" || sid == target.Session.ID {
-				return false
-			}
-			return !isTransitivelyFenced(sid, liveFenced, liveDerived)
-		}
-
-		// L1 NavIndex retrieval using strictly public step-t query (no future data, no hidden reasoning).
-		l1Query := buildPublicL1Query(target.Session.Thread.Goal, step)
-		var retrievedSessionIDs []string
-		if l1Query != "" && len(precedentSessions) > 0 {
-			navRes, navErr := nav.Navigate(ctx, l1Query, liveAuth)
-			if navErr == nil {
-				retrievedSessionIDs = extractRankedNavSessionIDs(navRes)
-			}
-		}
-
-		// Materialize competing ACICandidates in L1 rank order with real L2 verdicts and honest NEVI.
-		var candidates []*ACICandidate
-		for _, sid := range retrievedSessionIDs {
-			for _, p := range bySessionID[sid] {
-				cand := materializeGroundedCandidate(p, verdicts, snapRev, snapConsistent, cfg.NEVIMode)
-				candidates = append(candidates, cand)
-			}
-		}
-
 		dec, outcomes := ctrl.EvaluateShadowCandidates(step, candidates)
 		res.DecisionCounts[string(dec.Decision)]++
 		res.ReasonCounts[string(dec.ReasonCode)]++
 
-		// Zero wall-clock CapturedAt on SnapshotRevision for byte-deterministic replay hashing.
+		// Zero wall-clock CapturedAt on SnapshotRevision for deterministic audit recording.
 		detRev := snapRev
 		detRev.CapturedAt = time.Time{}
 
@@ -334,7 +410,19 @@ func RunGroundedSessionPipeline(
 		})
 	}
 
-	raw, err := json.Marshal(res)
+	// Compute ReportSHA256 over the public non-interfering projection (stripping global DB
+	// FenceEpoch/StoreEpoch counters so unrelated revocations/purges never leak through the public digest).
+	pubHashView := *res
+	pubHashView.ReportSHA256 = ""
+	pubHashView.Steps = make([]GroundedStepResult, len(res.Steps))
+	for i, st := range res.Steps {
+		stCopy := st
+		stCopy.L2SnapshotRevision = SnapshotRevision{
+			WorkspaceFingerprint: st.L2SnapshotRevision.WorkspaceFingerprint,
+		}
+		pubHashView.Steps[i] = stCopy
+	}
+	raw, err := json.Marshal(&pubHashView)
 	if err != nil {
 		return nil, err
 	}
@@ -385,32 +473,54 @@ func extractRankedNavSessionIDs(navRes NavResult) []string {
 	return out
 }
 
-func materializeGroundedCandidate(
-	p GroundedPrecedent,
-	verdicts map[string]EpistemicVerdict,
-	snapRev SnapshotRevision,
-	snapConsistent bool,
-	neviMode ACINEVIPolicyMode,
-) *ACICandidate {
-	itemID := p.EpistemicItem.ID
-	if itemID == "" {
-		itemID = p.CandidateID
+func precedentKey(p GroundedPrecedent) string {
+	return p.CandidateID + "\x00" + p.CandidateVersion
+}
+
+func resolveTargetCausalCutoff(target *PublicSessionRecord, steps []ACIStepInput) time.Time {
+	if target != nil && target.Session != nil && !target.Session.Created.IsZero() {
+		return target.Session.Created
 	}
-	verdict, ok := verdicts[itemID]
-	if !ok || !snapConsistent {
-		verdict = EpistemicVerdict{
-			Logical:            LogicUnknown,
-			Privacy:            PrivacyClear,
-			Usable:             false,
-			SnapshotConsistent: snapConsistent,
-			SnapshotVerified:   false,
-			Revision:           snapRev,
+	for _, st := range steps {
+		if st.TimestampUTC != "" {
+			if ts, err := time.Parse(time.RFC3339Nano, st.TimestampUTC); err == nil && !ts.IsZero() {
+				return ts
+			}
 		}
 	}
+	return time.Time{}
+}
 
-	// Merge authoritative provenance closure.
+// resolvePrecedentAvailableAt returns the proven latest completion/availability timestamp across
+// the precedent session, its tool outcomes, its schema counterexamples, and any explicit AvailableAt.
+// Missing (zero) availability returns ok=false so unproven precedents are excluded fail-closed.
+func resolvePrecedentAvailableAt(p GroundedPrecedent) (time.Time, bool) {
+	var latest time.Time
+	consider := func(t time.Time) {
+		if !t.IsZero() && t.After(latest) {
+			latest = t
+		}
+	}
+	if p.Session != nil {
+		consider(p.Session.Created)
+		consider(p.Session.Thread.UpdatedAt)
+		for _, out := range p.Session.Calls {
+			consider(out.At)
+		}
+	}
+	consider(p.AvailableAt)
+	if p.Schema != nil {
+		for _, ce := range p.Schema.Counterexamples {
+			consider(ce.ObservedAt)
+		}
+	}
+	return latest, !latest.IsZero()
+}
+
+func collectPrecedentProvenanceClosure(p GroundedPrecedent) ([]string, bool) {
 	var sources []string
 	addSrc := func(s string) {
+		s = strings.TrimSpace(s)
 		if s != "" && !slices.Contains(sources, s) {
 			sources = append(sources, s)
 		}
@@ -425,10 +535,61 @@ func materializeGroundedCandidate(
 	for _, s := range p.EpistemicItem.ProvenanceSessions {
 		addSrc(s)
 	}
-	for _, s := range verdict.EffectiveSources {
-		addSrc(s)
+	if p.Schema != nil {
+		schemaProv, err := collectSchemaProvenanceClosure(*p.Schema)
+		if err != nil {
+			return nil, false
+		}
+		for _, s := range schemaProv {
+			addSrc(s)
+		}
 	}
 	sort.Strings(sources)
+	return sources, len(sources) > 0
+}
+
+func mergeUniqueSortedStrings(a, b []string) []string {
+	out := make([]string, 0, len(a)+len(b))
+	for _, list := range [][]string{a, b} {
+		for _, s := range list {
+			s = strings.TrimSpace(s)
+			if s != "" && !slices.Contains(out, s) {
+				out = append(out, s)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func materializeGroundedCandidate(
+	p GroundedPrecedent,
+	closure []string,
+	verdicts map[string]EpistemicVerdict,
+	snapRev SnapshotRevision,
+	snapConsistent bool,
+	neviMode ACINEVIPolicyMode,
+) *ACICandidate {
+	itemID := p.EpistemicItem.ID
+	if itemID == "" {
+		itemID = p.CandidateID
+	}
+	verdict, ok := verdicts[itemID]
+	if !ok || !snapConsistent || !verdict.SnapshotConsistent {
+		verdict = EpistemicVerdict{
+			Logical:            LogicUnknown,
+			Privacy:            PrivacyWithheld,
+			Usable:             false,
+			SnapshotConsistent: false,
+			SnapshotVerified:   false,
+			Revision:           snapRev,
+		}
+	} else {
+		verdict.SnapshotVerified = true
+	}
+
+	// Merge authoritative provenance closure.
+	sources := mergeUniqueSortedStrings(closure, verdict.EffectiveSources)
 
 	// Strict NEVI honesty separation:
 	// - NEVIModeUncalibratedReal: NEVER fabricates positive BaseCompletionProb or IncrementalValue!

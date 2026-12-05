@@ -55,14 +55,14 @@
 2. 在第 $t^*_2$ 步时，Arm 4 早已处于与 Arm 3 截然不同的任务状态（例如 Arm 4 此时正在正常推进而并未停滞），强行注入会制造人为的无关打断偏差，污染 `Arm 3 - Arm 4` 的因果估计。
 
 #### 预注册、因果有效的双层配对方案（零未来泄露）
-1. **主配对机制——在线因果触发孪生（Online Causal Trigger Twin，强制主臂）**：
-   - Arm 4 运行与 Arm 3 **完全相同的、仅依赖本臂历史已提交公开证据的在线触发谓词**（同一 `ACISessionMonitor`、同一停滞/重复失败/冲突触发逻辑、同一验证恢复重置规则、同一去重与预算上限），**零跨臂读取、零未来前瞻**。
-   - 当 Arm 4 自身在步骤 $t^\dagger$ 首次满足触发条件时，才注入与 ACI 对应权限层级（Level 1/2）在四维上严格对齐的中性控制消息；若 Arm 4 全程正常推进未触发，则与 Arm 2 一样保持 `0` 注入。
-   - 触发后的首次干预点 $t_1$ 在两臂均满足**干预前同分布**（因为首次干预前两臂在随机化与同初始快照下策略完全相同，不存在处理后分叉）。
+1. **主配对机制——全链路在线因果触发孪生（Full-Pipeline Online Causal Trigger Twin，强制主臂）**：
+   - Arm 4 必须针对同一冻结的预任务先例库，在线运行与 Arm 3 **完全一致的完整 Shadow ACI 决策管线**（`Public Evidence Adapter -> L3 ACISessionMonitor -> L1 NavIndex -> L2 EpistemicGraph(SnapshotWorld) -> L4 AvoidWhen/StructuredProbeArgs -> Conservative NEVI -> ACIController`），仅依赖本臂历史已提交公开证据，**零跨臂读取、零未来前瞻**。
+   - **完整发送门禁对齐（严禁仅按 Gate 3 停滞触发）**：Arm 4 仅在自身完整 Shadow ACI 决策输出 `Decision ∈ {NEED_DISAMBIGUATION, SUGGEST_PRECEDENT}` 的步骤 $t^\dagger$ 注入中性控制消息，且权限层级（Level 1 对应 `NEED_DISAMBIGUATION` / `SUGGEST_PRECEDENT` 定位提示，Level 2 对应 `SUGGEST_PRECEDENT` 已验证策略建议）由其自身 Shadow ACI 决策确定性决定；若其 Shadow ACI 输出 `KEEP_SILENT`、`INSUFFICIENT_EVIDENCE` 或 `SUPPRESS_CANDIDATE`（例如 `no_relevant_precedent`、`confirmed_stale`、`false_analogy`、`poisoned` 任务中 Gate 3 虽触发但下游门禁已静默抑制的场景），Arm 4 **必须同步保持 `0` 注入**，防止在 4/5 风险原型上制造虚假安慰剂偏差。
+   - 触发后的首次干预点 $t_1$（定义为首次 `Decision ∈ {NEED_DISAMBIGUATION, SUGGEST_PRECEDENT}`）在两臂均满足**干预前同分布**（因为首次干预前两臂在随机化、相同初始先例快照与相同完整 Shadow 决策管线下策略完全一致，不存在处理后分叉）。
 2. **可选辅助灵敏度分析——独立开发集预注册配对表（Independent-Split Pre-Registered Schedule，仅作辅助）**：
    - 如需额外检查固定频率打断税，任何步号调度分布**必须**仅从与测试集完全不相交的独立先导/开发集预注册锁定，严禁使用测试集 Arm 3 的任何触发步号。
 3. **四维对齐契约（每次触发均强制校验）**：
-   - **触发机制对齐（Causal Trigger Parity）**：同一在线因果触发谓词与预算上限，禁止事后倒推。
+   - **发送门禁与触发对齐（Causal Emission-Gate Parity）**：同一完整 Shadow ACI 管线（含 L1/L2/L4/NEVI 抑制与去重逻辑，仅在 `NEED_DISAMBIGUATION` 或 `SUGGEST_PRECEDENT` 发射）与预算上限，禁止事后倒推，也禁止仅凭 Gate 3 停滞即发射。
    - **工具面对齐（Tool Availability）**：与 Arm 2/3 暴露完全一致的工具集合与工具描述，防止系统提示前缀失配。
    - **实际 Token 数对齐（Actual Token Count）**：按目标模型实际 tokenizer 校准控制提示的 Token 长度（误差控制在 `±2` tokens 以内），而非仅按 UTF-8 字节数对齐。
    - **注意力打断结构对齐（Attention Disruption）**：模拟与 ACI 提示相同的消息角色、信封结构与只读检查提示结构，但不携带任何指向真实先例或根因线索的信息，从而精准剥离“打断模型思路”的注意力税。

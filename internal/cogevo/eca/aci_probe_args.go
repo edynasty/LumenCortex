@@ -566,11 +566,17 @@ func ValidateStructuredProbeArgs(pa *StructuredProbeArgs, expectedTool string, e
 	return nil
 }
 
-// RebindStructuredProbeArgsProvenance updates SchemaVersion, SourceSessions, and CanonicalDigest
-// when a schema incorporates new provenance (e.g. counterexamples or independent replication).
+// RebindStructuredProbeArgsProvenance validates the existing StructuredProbeArgs (including its
+// original CanonicalDigest so tampered arguments can NEVER be blessed with a fresh digest), then
+// updates SchemaVersion, SourceSessions, and CanonicalDigest on a clone and publishes only after
+// full validation succeeds.
 func RebindStructuredProbeArgsProvenance(pa *StructuredProbeArgs, schemaVersion int64, sourceSessions []string) error {
 	if pa == nil {
 		return ErrStructuredProbeMissingRaw
+	}
+	// Verify existing probe integrity BEFORE allowing any version/provenance rebind.
+	if err := ValidateStructuredProbeArgs(pa, pa.CanonicalTool, pa.SchemaVersion, nil); err != nil {
+		return err
 	}
 	if schemaVersion <= 0 {
 		return fmt.Errorf("%w: schemaVersion=%d", ErrStructuredProbeVersion, schemaVersion)
@@ -579,17 +585,15 @@ func RebindStructuredProbeArgsProvenance(pa *StructuredProbeArgs, schemaVersion 
 	if err != nil {
 		return err
 	}
-	_, schema, ok := canonicalReadProbeTool(pa.CanonicalTool)
-	if !ok {
-		return fmt.Errorf("%w: %q", ErrStructuredProbeInvalidTool, pa.CanonicalTool)
-	}
-	pa.ContractVersion = ProbeArgsContractV1
-	pa.SchemaVersion = schemaVersion
-	pa.SourceSessions = norm
-	if err := validateStructuredProbeArgsFields(pa, schema); err != nil {
+	clone := pa.Clone()
+	clone.ContractVersion = ProbeArgsContractV1
+	clone.SchemaVersion = schemaVersion
+	clone.SourceSessions = norm
+	clone.CanonicalDigest = computeStructuredProbeArgsDigest(clone)
+	if err := ValidateStructuredProbeArgs(clone, clone.CanonicalTool, schemaVersion, norm); err != nil {
 		return err
 	}
-	pa.CanonicalDigest = computeStructuredProbeArgsDigest(pa)
+	*pa = *clone
 	return nil
 }
 

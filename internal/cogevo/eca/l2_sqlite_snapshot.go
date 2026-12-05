@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"fmt"
 	"maps"
+	"net/url"
+	"os"
 	"time"
 
 	"github.com/edynasty/LumenCortex/internal/cogevo/belief"
@@ -26,6 +28,7 @@ import (
 // Core Engine boundary requirement registered under IDEP-P5-2/IDEP-P5-3.
 type SQLiteSnapshotWorld struct {
 	DBPath                 string
+	Immutable              bool
 	Files                  map[string]belief.FileState
 	Checks                 map[string]belief.CheckState
 	Obs                    map[string]bool
@@ -36,11 +39,27 @@ type SQLiteSnapshotWorld struct {
 	OnAfterAcquire         func()
 }
 
+func openSQLiteSnapshotDB(dbPath string, immutable bool) (*sql.DB, error) {
+	if immutable {
+		if fi, err := os.Stat(dbPath + "-wal"); err == nil && fi.Size() > 0 {
+			return nil, fmt.Errorf("%w: %s has non-empty -wal (%d bytes) under immutable=1", ErrSnapshotInconsistent, dbPath, fi.Size())
+		} else if err != nil && !os.IsNotExist(err) {
+			return nil, err
+		}
+	}
+	escaped := (&url.URL{Path: dbPath}).EscapedPath()
+	dsn := "file:" + escaped + "?mode=ro&_busy_timeout=5000"
+	if immutable {
+		dsn = "file:" + escaped + "?mode=ro&immutable=1"
+	}
+	return sql.Open("sqlite3", dsn)
+}
+
 func (w *SQLiteSnapshotWorld) AcquireSnapshot(ctx context.Context, _ SnapshotKeys) (*EvidenceSnapshot, error) {
 	if w == nil || w.DBPath == "" {
 		return nil, fmt.Errorf("%w: empty sqlite db path", ErrSnapshotInconsistent)
 	}
-	db, err := sql.Open("sqlite3", fmt.Sprintf("file:%s?mode=ro&_busy_timeout=5000", w.DBPath))
+	db, err := openSQLiteSnapshotDB(w.DBPath, w.Immutable)
 	if err != nil {
 		return nil, err
 	}
@@ -157,7 +176,7 @@ func (w *SQLiteSnapshotWorld) ValidateExposure(ctx context.Context, rev Snapshot
 		}
 	}
 
-	db, err := sql.Open("sqlite3", fmt.Sprintf("file:%s?mode=ro&_busy_timeout=5000", w.DBPath))
+	db, err := openSQLiteSnapshotDB(w.DBPath, w.Immutable)
 	if err != nil {
 		return err
 	}
