@@ -56,9 +56,6 @@ func TestCognitionPurgeVacuumFailureRetainsPendingAndRetries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.OweCheckpoint(); err != nil {
-		t.Fatal(err)
-	}
 	for n := 0; ; n++ {
 		if n > 100 {
 			t.Fatal("purge did not reach rebuild")

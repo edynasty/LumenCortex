@@ -56,6 +56,7 @@ func newGuardFixture(t *testing.T) *guardFixture {
 	}
 	f.legacy = filepath.Join(f.ws, ".lumencortex")
 	for _, rel := range []string{"lumencortex.db", "lumencortex.db-wal", "lumencortex.db-shm", "db.lock", "bind.lock",
+		"checkpoint.lock",
 		"checkpoint.pending", "runs/s1.lock", "backups/b.sql", "legacy-state-123/lumencortex.db"} {
 		f.protected[filepath.Join(f.legacy, filepath.FromSlash(rel))] = stateContent
 	}
@@ -469,6 +470,7 @@ func TestCaseVariantCannotCreateState(t *testing.T) {
 			".LUMENCORTEX/lumencortex.db",
 			".LumenCortex/lumencortex.db-journal",
 			".LUMENCORTEX/checkpoint.pending",
+			".LUMENCORTEX/checkpoint.lock",
 			".LUMENCORTEX/bind.lock",
 			strings.ToUpper(insideExt) + "/lumencortex.db-wal",
 		} {

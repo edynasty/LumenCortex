@@ -747,9 +747,9 @@ var testHookPurgeStep func()
 var ErrDeletionPending = session.ErrCleanupPending
 
 // purgeDeletion runs the cleanup of a committed deletion to its end: every batch, the rebuild and the
-// WAL truncation (session.PurgeStep). The checkpoint marker is owed before the first batch, so an Open
-// after a crash also retries the truncation. A reader that blocks the truncation ends it with
-// ErrDeletionPending and the deletion stays cleanup_pending. The caller holds the run locks of d.IDs;
+// WAL truncation (session.PurgeStep). Each erasing step publishes its own checkpoint obligation
+// before it writes. A reader that blocks truncation ends the purge with ErrDeletionPending and
+// it stays cleanup_pending. The caller holds the run locks of d.IDs;
 // this function also stops and locks every derived maintainer before erasing its content.
 // The output files of the jobs whose rows it purged are removed when it returns, however it ends; a
 // failure there is logged and leaves them to the next resume or sweep, never undoes the deletion.
@@ -777,9 +777,6 @@ func (e *Engine) purgeDeletion(ctx context.Context, d session.PrivacyDeletion) (
 		}
 	}()
 	if err != nil {
-		return err
-	}
-	if err := e.store.OweCheckpoint(); err != nil {
 		return err
 	}
 	if e.jobs != nil {
