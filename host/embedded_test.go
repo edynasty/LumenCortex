@@ -118,7 +118,7 @@ func TestEmbeddedPinsFirstSuccessfulHandshake(t *testing.T) {
 	if err != nil || again.HostAPI != "1.1" || again.CommandNamespace != initial.CommandNamespace {
 		t.Fatalf("equivalent effective version: %+v %v", again, err)
 	}
-	if _, err := h.server.Call(ctx, hostapi.MethodHandshake, json.RawMessage(`{"hostApi":"1.2"}`)); hostapi.CodeOf(err) != hostapi.CodeVersionIncompatible {
+	if _, err := h.server.Call(ctx, hostapi.MethodHandshake, json.RawMessage(`{"clientName":"unified","hostApi":"1.2"}`)); hostapi.CodeOf(err) != hostapi.CodeVersionIncompatible {
 		t.Fatalf("downgrade of pinned transport: %v", err)
 	}
 }
