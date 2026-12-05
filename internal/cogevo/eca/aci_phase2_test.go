@@ -347,16 +347,39 @@ func TestACIPhase2_02_AuthoritativePublicEvidenceAdapter(t *testing.T) {
 		t.Fatalf("expected 4 steps before final commit, got %d", len(stepsBefore))
 	}
 
+	// Helper: commit an assistant turn through Core's real AdmitRequest + AppendAnswered path so
+	// request_envelopes.answered_seq matches session_messages.seq exactly as in internal/agent/loop.go:404.
+	commitAnsweredAssistant := func(t *testing.T, st *session.Store, sid, reqID string, step int, msg protocol.Message) int64 {
+		t.Helper()
+		zero := int64(0)
+		if _, err := st.AdmitRequest(ctx, session.RequestAdmission{
+			RequestID:         reqID,
+			SessionID:         sid,
+			Step:              step,
+			Attempt:           1,
+			Purpose:           session.PurposeMain,
+			FirstSeq:          &zero,
+			LastSeq:           &zero,
+			ProjectionVersion: 1,
+			LineageComplete:   true,
+		}); err != nil {
+			t.Fatalf("AdmitRequest(%s): %v", reqID, err)
+		}
+		ansSeq, err := st.AppendAnswered(ctx, sid, reqID, msg)
+		if err != nil {
+			t.Fatalf("AppendAnswered(%s): %v", reqID, err)
+		}
+		return ansSeq
+	}
+
 	// Step 5: Edit + committed Core VerificationRecord(status="passed") in task_states.
-	if _, err := st.AppendMessage(ctx, "sess_adapter_main", "assistant", protocol.Message{
+	commitAnsweredAssistant(t, st, "sess_adapter_main", "req_adapter_s5", 5, protocol.Message{
 		Role: "assistant",
 		ToolCalls: []protocol.ToolCall{
 			{ID: "call_edit", Name: "edit_file", Arguments: json.RawMessage(`{"path":"parser.py"}`)},
 			{ID: "call_recall", Name: "read_thread", Arguments: json.RawMessage(`{"session_id":"prec_s1","locator":"prec_s1#s3-4"}`)},
 		},
-	}); err != nil {
-		t.Fatalf("append step 5 call: %v", err)
-	}
+	})
 	if _, err := st.AppendMessage(ctx, "sess_adapter_main", "tool", protocol.Message{
 		Role: "tool", ToolCallID: "call_edit", Content: "edited parser.py",
 	}); err != nil {
@@ -379,13 +402,6 @@ func TestACIPhase2_02_AuthoritativePublicEvidenceAdapter(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("journal step 5 recall: %v", err)
 	}
-	// Record committed agent_steps for steps 1..4 (taskStateVersion=0) and step 5 (taskStateVersion=v1)
-	// matching Core's real loop.go:544-545 + finish() Update(Status="completed") completion path!
-	for stepIdx := int64(1); stepIdx <= 4; stepIdx++ {
-		if err := st.AppendStep(ctx, "sess_adapter_main", stepIdx, map[string]any{"step": stepIdx, "taskStateVersion": 0}); err != nil {
-			t.Fatalf("AppendStep %d: %v", stepIdx, err)
-		}
-	}
 	ts := taskstate.State{
 		Brief: "Fix CSV BOM KeyError",
 		Verification: &taskstate.VerificationRecord{
@@ -400,7 +416,12 @@ func TestACIPhase2_02_AuthoritativePublicEvidenceAdapter(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PutTaskState: %v", err)
 	}
-	if err := st.AppendStep(ctx, "sess_adapter_main", 5, map[string]any{"step": 5, "taskStateVersion": tsVer}); err != nil {
+	if err := st.AppendStep(ctx, "sess_adapter_main", 5, map[string]any{
+		"step":             5,
+		"taskStateVersion": tsVer,
+		"projection":       map[string]any{"requestId": "req_adapter_s5"},
+		"toolCalls":        []map[string]any{{"id": "call_edit", "name": "edit_file"}, {"id": "call_recall", "name": "read_thread"}},
+	}); err != nil {
 		t.Fatalf("AppendStep 5: %v", err)
 	}
 	completedStatus := "completed"
@@ -833,16 +854,30 @@ func TestACIPhase2_03_GroundedPipeline15Scenarios(t *testing.T) {
 				targetStart := time.Now().UTC()
 				st.Create(ctx, session.Session{ID: "target_s04", Goal: "Fix KeyError BOM csv", Status: "running", CreatedAt: targetStart, UpdatedAt: targetStart})
 				appendBatch(t, st, "target_s04", "t1", "bash", `{"command":"pytest tests/test_csv.py"}`, "KeyError: 'account_id'", false)
-				st.AppendStep(ctx, "target_s04", 1, map[string]any{"step": 1, "taskStateVersion": 0})
 				appendBatch(t, st, "target_s04", "t2", "edit_file", `{"path":"parser.py"}`, "ok", true)
-				st.AppendStep(ctx, "target_s04", 2, map[string]any{"step": 2, "taskStateVersion": 0})
-				// Step 3: Real Core completion path (verifygate.go:187-191 -> loop.go:544-569 -> session/agent.go:50-56):
-				// final assistant turn -> PutTaskState(passed) -> AppendStep(step=3, taskStateVersion=v1) -> Update(Status="completed").
-				st.AppendMessage(ctx, "target_s04", "assistant", protocol.Message{Role: "assistant", Content: "Stripped UTF-8 BOM in parser.py and verified tests pass."})
+				// Step 3: Real Core completion path (loop.go:404 -> verifygate.go:187-191 -> loop.go:544-569 -> session/agent.go:50-56):
+				// AdmitRequest + AppendAnswered -> PutTaskState(passed) -> AppendStep(projection.requestId, taskStateVersion=v1) -> Update(Status="completed").
+				zeroSeq := int64(0)
+				if _, err := st.AdmitRequest(ctx, session.RequestAdmission{
+					RequestID: "req_s04_s3", SessionID: "target_s04", Step: 3, Attempt: 1,
+					Purpose: session.PurposeMain, FirstSeq: &zeroSeq, LastSeq: &zeroSeq,
+					ProjectionVersion: 1, LineageComplete: true,
+				}); err != nil {
+					t.Fatalf("AdmitRequest target_s04: %v", err)
+				}
+				if _, err := st.AppendAnswered(ctx, "target_s04", "req_s04_s3", protocol.Message{
+					Role: "assistant", Content: "Stripped UTF-8 BOM in parser.py and verified tests pass.",
+				}); err != nil {
+					t.Fatalf("AppendAnswered target_s04: %v", err)
+				}
 				ts := taskstate.State{Verification: &taskstate.VerificationRecord{Status: "passed", UpdatedAt: time.Now().UTC()}}
 				rawTS, _ := ts.Encode()
 				tsVer, _ := st.PutTaskState(ctx, "target_s04", session.TaskStateWrite{Base: 0, Reason: "verify_pass", JSON: rawTS})
-				st.AppendStep(ctx, "target_s04", 3, map[string]any{"step": 3, "taskStateVersion": tsVer})
+				st.AppendStep(ctx, "target_s04", 3, map[string]any{
+					"step":             3,
+					"taskStateVersion": tsVer,
+					"projection":       map[string]any{"requestId": "req_s04_s3"},
+				})
 				completedStatus := "completed"
 				finalMsg := "Stripped UTF-8 BOM in parser.py and verified tests pass."
 				if err := st.Update(ctx, "target_s04", session.Patch{Status: &completedStatus, Final: &finalMsg}); err != nil {
@@ -2214,7 +2249,23 @@ func TestACIPhase2_05_DualAuditCounterexamplesClosed(t *testing.T) {
 
 	t.Run("SolR4_P1_CompletedSessionVerificationSurvivesSessionUpdateAndEarlyPassDoesNotClearLaterFailures", func(t *testing.T) {
 		now := time.Now().UTC()
-		// Part A: Normal Core completion path (PutTaskState -> AppendStep -> Update(completed)) preserves recovery!
+		admitAndAnswer := func(t *testing.T, st *session.Store, sid, reqID string, step int, msg protocol.Message) int64 {
+			t.Helper()
+			zero := int64(0)
+			if _, err := st.AdmitRequest(ctx, session.RequestAdmission{
+				RequestID: reqID, SessionID: sid, Step: step, Attempt: 1,
+				Purpose: session.PurposeMain, FirstSeq: &zero, LastSeq: &zero,
+				ProjectionVersion: 1, LineageComplete: true,
+			}); err != nil {
+				t.Fatalf("AdmitRequest(%s): %v", reqID, err)
+			}
+			seq, err := st.AppendAnswered(ctx, sid, reqID, msg)
+			if err != nil {
+				t.Fatalf("AppendAnswered(%s): %v", reqID, err)
+			}
+			return seq
+		}
+		// Part A: Normal Core completion path (AdmitRequest/AppendAnswered -> PutTaskState -> AppendStep -> Update(completed)) preserves recovery!
 		stA, err := session.Open(t.TempDir())
 		if err != nil {
 			t.Fatalf("session.Open A: %v", err)
@@ -2224,18 +2275,18 @@ func TestACIPhase2_05_DualAuditCounterexamplesClosed(t *testing.T) {
 		if err := stA.Create(ctx, session.Session{ID: sidA, Goal: "Fix KeyError BOM csv", Status: "running", CreatedAt: now.Add(-5 * time.Minute), UpdatedAt: now.Add(-5 * time.Minute)}); err != nil {
 			t.Fatalf("Create A: %v", err)
 		}
-		stA.AppendMessage(ctx, sidA, "assistant", protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{{ID: "ca1", Name: "bash", Arguments: json.RawMessage(`{"command":"pytest"}`)}}})
+		admitAndAnswer(t, stA, sidA, "req_a1", 1, protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{{ID: "ca1", Name: "bash", Arguments: json.RawMessage(`{"command":"pytest"}`)}}})
 		stA.AppendMessage(ctx, sidA, "tool", protocol.Message{Role: "tool", ToolCallID: "ca1", Content: "KeyError: 'account_id'"})
 		stA.Journal(ctx, "tool.end", map[string]any{"sessionId": sidA, "data": map[string]any{"toolCallId": "ca1", "ok": false, "denied": false}})
-		stA.AppendStep(ctx, sidA, 1, map[string]any{"step": 1, "taskStateVersion": 0})
-		stA.AppendMessage(ctx, sidA, "assistant", protocol.Message{Role: "assistant", Content: "Done and verified."})
+		stA.AppendStep(ctx, sidA, 1, map[string]any{"step": 1, "taskStateVersion": 0, "projection": map[string]any{"requestId": "req_a1"}, "toolCalls": []map[string]any{{"id": "ca1", "name": "bash"}}})
+		admitAndAnswer(t, stA, sidA, "req_a2", 2, protocol.Message{Role: "assistant", Content: "Done and verified."})
 		tsPass := taskstate.State{Verification: &taskstate.VerificationRecord{Status: "passed", UpdatedAt: time.Now().UTC()}}
 		rawPass, _ := tsPass.Encode()
 		vPass, err := stA.PutTaskState(ctx, sidA, session.TaskStateWrite{Base: 0, Reason: "step", JSON: rawPass})
 		if err != nil {
 			t.Fatalf("PutTaskState A: %v", err)
 		}
-		stA.AppendStep(ctx, sidA, 2, map[string]any{"step": 2, "taskStateVersion": vPass})
+		stA.AppendStep(ctx, sidA, 2, map[string]any{"step": 2, "taskStateVersion": vPass, "projection": map[string]any{"requestId": "req_a2"}})
 		// Core finish() updates sessions.status & advances sessions.updated_at AFTER PutTaskState!
 		completed := "completed"
 		finalText := "Done and verified."
@@ -2270,14 +2321,15 @@ func TestACIPhase2_05_DualAuditCounterexamplesClosed(t *testing.T) {
 		defer stB.Close()
 		sidB := "sess_step1_pass_then_failures"
 		stB.Create(ctx, session.Session{ID: sidB, Goal: "Fix KeyError BOM csv", Status: "running", CreatedAt: now.Add(-5 * time.Minute), UpdatedAt: now.Add(-5 * time.Minute)})
-		stB.AppendMessage(ctx, sidB, "assistant", protocol.Message{Role: "assistant", Content: "Initial verification passed."})
+		admitAndAnswer(t, stB, sidB, "req_b1", 1, protocol.Message{Role: "assistant", Content: "Initial verification passed."})
 		vEarly, _ := stB.PutTaskState(ctx, sidB, session.TaskStateWrite{Base: 0, Reason: "step", JSON: rawPass})
-		stB.AppendStep(ctx, sidB, 1, map[string]any{"step": 1, "taskStateVersion": vEarly})
+		stB.AppendStep(ctx, sidB, 1, map[string]any{"step": 1, "taskStateVersion": vEarly, "projection": map[string]any{"requestId": "req_b1"}})
 		for idx, cid := range []string{"cb2", "cb3"} {
-			stB.AppendMessage(ctx, sidB, "assistant", protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{{ID: cid, Name: "bash", Arguments: json.RawMessage(`{"command":"pytest"}`)}}})
+			reqID := fmt.Sprintf("req_b%d", idx+2)
+			admitAndAnswer(t, stB, sidB, reqID, idx+2, protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{{ID: cid, Name: "bash", Arguments: json.RawMessage(`{"command":"pytest"}`)}}})
 			stB.AppendMessage(ctx, sidB, "tool", protocol.Message{Role: "tool", ToolCallID: cid, Content: "KeyError: 'account_id'"})
 			stB.Journal(ctx, "tool.end", map[string]any{"sessionId": sidB, "data": map[string]any{"toolCallId": cid, "ok": false, "denied": false}})
-			stB.AppendStep(ctx, sidB, int64(idx+2), map[string]any{"step": int64(idx + 2), "taskStateVersion": vEarly})
+			stB.AppendStep(ctx, sidB, int64(idx+2), map[string]any{"step": int64(idx + 2), "taskStateVersion": vEarly, "projection": map[string]any{"requestId": reqID}, "toolCalls": []map[string]any{{"id": cid, "name": "bash"}}})
 		}
 		stB.Update(ctx, sidB, session.Patch{Status: &completed})
 		recsB, _ := LoadPublicSessionRecordsFromSQLite(stB.Path(), false)
@@ -2288,6 +2340,157 @@ func TestACIPhase2_05_DualAuditCounterexamplesClosed(t *testing.T) {
 		if len(stepsB) != 3 || !stepsB[0].VerifyPassed || stepsB[1].VerifyPassed || stepsB[2].VerifyPassed ||
 			stepsB[1].FailureState != ObsTrue || stepsB[2].FailureState != ObsTrue {
 			t.Fatalf("early step-1 pass must stay on step 1 and NEVER clear step 2/3 failures: %+v", stepsB)
+		}
+	})
+
+	t.Run("SolR5_P1_1_ResumeStepOrdinalSkewCannotBindLaterPassToEarlierAssistant", func(t *testing.T) {
+		now := time.Now().UTC()
+		st, err := session.Open(t.TempDir())
+		if err != nil {
+			t.Fatalf("session.Open: %v", err)
+		}
+		defer st.Close()
+		sid := "sess_resume_ordinal_skew"
+		st.Create(ctx, session.Session{ID: sid, Goal: "Fix KeyError", Status: "running", CreatedAt: now.Add(-5 * time.Minute), UpdatedAt: now.Add(-5 * time.Minute)})
+		zero := int64(0)
+		// Run 1: AppendAnswered commits assistant message A (seq=0), then stops BEFORE recordStep writes step 1!
+		st.AdmitRequest(ctx, session.RequestAdmission{
+			RequestID: "req_A", SessionID: sid, Step: 1, Attempt: 1,
+			Purpose: session.PurposeMain, FirstSeq: &zero, LastSeq: &zero, ProjectionVersion: 1, LineageComplete: true,
+		})
+		seqA, err := st.AppendAnswered(ctx, sid, "req_A", protocol.Message{Role: "assistant", Content: "Interrupted attempt A"})
+		if err != nil {
+			t.Fatalf("AppendAnswered A: %v", err)
+		}
+		// Run 2 (resume): NextStep still returns 1! Assistant message B (seq=1) completes and writes step=1 with passing VerificationRecord!
+		st.AdmitRequest(ctx, session.RequestAdmission{
+			RequestID: "req_B", SessionID: sid, Step: 1, Attempt: 1,
+			Purpose: session.PurposeMain, FirstSeq: &zero, LastSeq: &seqA, ProjectionVersion: 1, LineageComplete: true,
+		})
+		seqB, err := st.AppendAnswered(ctx, sid, "req_B", protocol.Message{Role: "assistant", Content: "Resumed completion B"})
+		if err != nil {
+			t.Fatalf("AppendAnswered B: %v", err)
+		}
+		tsPass := taskstate.State{Verification: &taskstate.VerificationRecord{Status: "passed", UpdatedAt: time.Now().UTC()}}
+		rawPass, _ := tsPass.Encode()
+		vPass, _ := st.PutTaskState(ctx, sid, session.TaskStateWrite{Base: 0, Reason: "step", JSON: rawPass})
+		st.AppendStep(ctx, sid, 1, map[string]any{"step": 1, "taskStateVersion": vPass, "projection": map[string]any{"requestId": "req_B"}})
+		completed := "completed"
+		st.Update(ctx, sid, session.Patch{Status: &completed})
+
+		recs, err := LoadPublicSessionRecordsFromSQLite(st.Path(), false)
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		// Full replay: message A (seqA) MUST NOT receive B's pass; ONLY message B (seqB) receives B's pass!
+		stepsFull, err := ConvertPublicSessionToACISteps(recs[0], PublicEvidenceOptions{})
+		if err != nil {
+			t.Fatalf("Convert full: %v", err)
+		}
+		if len(stepsFull) != 2 || stepsFull[0].VerifyPassed || stepsFull[0].VerifyPassedState != ObsUnknown ||
+			!stepsFull[1].VerifyPassed || stepsFull[1].VerifyPassedState != ObsTrue {
+			t.Fatalf("resume ordinal skew bound B's pass to A (seqA=%d, seqB=%d): step0=%+v step1=%+v", seqA, seqB, stepsFull[0], stepsFull[1])
+		}
+		// Bounded replay excluding B (MaxSeq: seqA): message A MUST remain VerifyPassed=false / ObsUnknown!
+		if seqA == 0 {
+			// Insert a user message at seq 0? Here seqA==0, so test MaxSeq on a non-zero seqA scenario too:
+			// Check full-prefix isolation on step 0 already verified above; also verify explicit seqA>0 below.
+		}
+		// Also test with a prior user message so seqA == 1 > 0 and MaxSeq: seqA truly truncates out seqB!
+		st2, _ := session.Open(t.TempDir())
+		defer st2.Close()
+		sid2 := "sess_resume_skew_trunc"
+		st2.Create(ctx, session.Session{ID: sid2, Goal: "Fix KeyError", Status: "running", CreatedAt: now.Add(-5 * time.Minute), UpdatedAt: now.Add(-5 * time.Minute)})
+		st2.AppendMessage(ctx, sid2, "user", protocol.Message{Role: "user", Content: "Please fix"})
+		st2.AdmitRequest(ctx, session.RequestAdmission{
+			RequestID: "req_A2", SessionID: sid2, Step: 1, Attempt: 1,
+			Purpose: session.PurposeMain, FirstSeq: &zero, LastSeq: &zero, ProjectionVersion: 1, LineageComplete: true,
+		})
+		seqA2, _ := st2.AppendAnswered(ctx, sid2, "req_A2", protocol.Message{Role: "assistant", Content: "Interrupted A2"})
+		st2.AdmitRequest(ctx, session.RequestAdmission{
+			RequestID: "req_B2", SessionID: sid2, Step: 1, Attempt: 1,
+			Purpose: session.PurposeMain, FirstSeq: &zero, LastSeq: &seqA2, ProjectionVersion: 1, LineageComplete: true,
+		})
+		st2.AppendAnswered(ctx, sid2, "req_B2", protocol.Message{Role: "assistant", Content: "Completed B2"})
+		vPass2, _ := st2.PutTaskState(ctx, sid2, session.TaskStateWrite{Base: 0, Reason: "step", JSON: rawPass})
+		st2.AppendStep(ctx, sid2, 1, map[string]any{"step": 1, "taskStateVersion": vPass2, "projection": map[string]any{"requestId": "req_B2"}})
+		recs2, _ := LoadPublicSessionRecordsFromSQLite(st2.Path(), false)
+		stepsTrunc, err := ConvertPublicSessionToACISteps(recs2[0], PublicEvidenceOptions{MaxSeq: seqA2})
+		if err != nil {
+			t.Fatalf("Convert trunc: %v", err)
+		}
+		if len(stepsTrunc) != 1 || stepsTrunc[0].VerifyPassed || stepsTrunc[0].VerifyPassedState != ObsUnknown {
+			t.Fatalf("MaxSeq excluding resumed B MUST NOT bind B's pass to A: %+v", stepsTrunc)
+		}
+	})
+
+	t.Run("SolR5_P1_2_MidBatchMaxSeqCutoffCannotImportEndOfStepTaskState", func(t *testing.T) {
+		now := time.Now().UTC()
+		st, err := session.Open(t.TempDir())
+		if err != nil {
+			t.Fatalf("session.Open: %v", err)
+		}
+		defer st.Close()
+		sid := "sess_mid_batch_cutoff"
+		st.Create(ctx, session.Session{ID: sid, Goal: "Two-tool batch", Status: "running", CreatedAt: now.Add(-5 * time.Minute), UpdatedAt: now.Add(-5 * time.Minute)})
+		zero := int64(0)
+		st.AdmitRequest(ctx, session.RequestAdmission{
+			RequestID: "req_two_tools", SessionID: sid, Step: 1, Attempt: 1,
+			Purpose: session.PurposeMain, FirstSeq: &zero, LastSeq: &zero, ProjectionVersion: 1, LineageComplete: true,
+		})
+		_, err = st.AppendAnswered(ctx, sid, "req_two_tools", protocol.Message{
+			Role: "assistant",
+			ToolCalls: []protocol.ToolCall{
+				{ID: "tc_1", Name: "bash", Arguments: json.RawMessage(`{"command":"pytest"}`)},
+				{ID: "tc_2", Name: "edit_file", Arguments: json.RawMessage(`{"path":"parser.py"}`)},
+			},
+		})
+		if err != nil {
+			t.Fatalf("AppendAnswered: %v", err)
+		}
+		seqTool1, err := st.AppendMessage(ctx, sid, "tool", protocol.Message{Role: "tool", ToolCallID: "tc_1", Content: "KeyError: 'account_id'"})
+		if err != nil {
+			t.Fatalf("append tc_1: %v", err)
+		}
+		st.Journal(ctx, "tool.end", map[string]any{"sessionId": sid, "data": map[string]any{"toolCallId": "tc_1", "ok": false, "denied": false}})
+		// Tool 2 commits a passing verification / task_state change at seqTool2 (> seqTool1)!
+		if _, err := st.AppendMessage(ctx, sid, "tool", protocol.Message{Role: "tool", ToolCallID: "tc_2", Content: "edited parser.py"}); err != nil {
+			t.Fatalf("append tc_2: %v", err)
+		}
+		st.Journal(ctx, "tool.end", map[string]any{"sessionId": sid, "data": map[string]any{"toolCallId": "tc_2", "ok": true, "denied": false}})
+		tsEnd := taskstate.State{
+			Brief:        "Completed by tool 2",
+			Verification: &taskstate.VerificationRecord{Status: "passed", UpdatedAt: time.Now().UTC()},
+		}
+		rawEnd, _ := tsEnd.Encode()
+		vEnd, _ := st.PutTaskState(ctx, sid, session.TaskStateWrite{Base: 0, Reason: "tool:edit_file", JSON: rawEnd})
+		st.AppendStep(ctx, sid, 1, map[string]any{
+			"step":             1,
+			"taskStateVersion": vEnd,
+			"projection":       map[string]any{"requestId": "req_two_tools"},
+			"toolCalls":        []map[string]any{{"id": "tc_1", "name": "bash"}, {"id": "tc_2", "name": "edit_file"}},
+		})
+
+		recs, err := LoadPublicSessionRecordsFromSQLite(st.Path(), false)
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		// Mid-batch MaxSeq at seqTool1 (excludes tc_2!): MUST NOT apply end-of-step taskStateVersion vEnd!
+		stepsMid, err := ConvertPublicSessionToACISteps(recs[0], PublicEvidenceOptions{MaxSeq: seqTool1})
+		if err != nil {
+			t.Fatalf("Convert mid-batch: %v", err)
+		}
+		if len(stepsMid) != 1 || stepsMid[0].VerifyPassed || stepsMid[0].VerifyPassedState != ObsUnknown ||
+			stepsMid[0].EvidenceAudit.TaskStateVersion != 0 || stepsMid[0].FailureState != ObsTrue {
+			t.Fatalf("mid-batch MaxSeq=%d MUST NOT import end-of-step taskStateVersion=%d: %+v", seqTool1, vEnd, stepsMid[0])
+		}
+		// Full untruncated replay (both tc_1 and tc_2 committed): end-of-step taskStateVersion vEnd applies cleanly!
+		stepsFull, err := ConvertPublicSessionToACISteps(recs[0], PublicEvidenceOptions{})
+		if err != nil {
+			t.Fatalf("Convert full: %v", err)
+		}
+		if len(stepsFull) != 1 || !stepsFull[0].VerifyPassed || stepsFull[0].EvidenceAudit.TaskStateVersion != vEnd {
+			t.Fatalf("complete 2-tool step should apply end-of-step taskStateVersion=%d: %+v", vEnd, stepsFull[0])
 		}
 	})
 }

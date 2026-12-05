@@ -37,21 +37,31 @@ type PublicTaskStateSnapshot struct {
 	CreatedAt      time.Time
 	Reason         string
 	State          taskstate.State
-	CommittedAtSeq int64 // optional explicit transcript seq binding (0 = requires committed agent_steps.taskStateVersion binding; otherwise UNKNOWN)
+	CommittedAtSeq int64 // optional explicit transcript seq binding (0 = requires committed agent_steps+request_envelopes answered_seq binding; otherwise UNKNOWN)
+}
+
+// PublicStepTaskStateBinding binds a committed agent_steps.taskStateVersion strictly to the
+// authoritative answered assistant message seq from Core's request_envelopes(purpose='main',
+// state='answered', answered_seq) joined on agent_steps.json->$.projection.requestId, together
+// with the exact tool call IDs executed in that step so mid-batch cutoffs fail closed.
+type PublicStepTaskStateBinding struct {
+	TaskStateVersion    int64
+	ExpectedToolCallIDs []string
 }
 
 // PublicSessionRecord bundles the read-only public records of one LumenCortex session loaded
 // directly from Core's existing SQLite tables (sessions, session_messages, task_states, journal,
-// agent_steps, source_fences, derived_origins, session_relations). No second fact store is created.
+// agent_steps, request_envelopes, source_fences, derived_origins, session_relations). No second
+// fact store is created.
 type PublicSessionRecord struct {
-	Session               *corpus.Session
-	TaskStates            []PublicTaskStateSnapshot
-	StepTaskStateVersions map[int]int64 // 1-based assistant step -> committed agent_steps.taskStateVersion (contiguous, monotone; nil if unaligned)
-	SessionFenced         bool
-	FenceEpoch            uint64
-	HasTaskStates         bool
-	HasJournal            bool
-	HasAgentSteps         bool
+	Session                     *corpus.Session
+	TaskStates                  []PublicTaskStateSnapshot
+	AssistantSeqTaskStateBounds map[int64]PublicStepTaskStateBinding // authoritative request_envelopes.answered_seq -> end-of-step binding (nil if unavailable/ambiguous)
+	SessionFenced               bool
+	FenceEpoch                  uint64
+	HasTaskStates               bool
+	HasJournal                  bool
+	HasAgentSteps               bool
 }
 
 // PublicEvidenceOptions configures optional causal bounds for the adapter.
@@ -127,6 +137,7 @@ func LoadPublicSessionRecordsFromSQLite(dbPath string, immutable bool) ([]*Publi
 	hasTaskStatesTable := sqliteTableExists(db, "task_states")
 	hasJournalTable := sqliteTableExists(db, "journal")
 	hasAgentStepsTable := sqliteTableExists(db, "agent_steps")
+	hasRequestEnvelopesTable := sqliteTableExists(db, "request_envelopes")
 
 	query := `
 SELECT s.id, s.created_at, s.updated_at, s.status, s.goal, substr(COALESCE(s.final, ''), 1, ?),
@@ -229,16 +240,17 @@ ORDER BY s.created_at ASC, s.id ASC`
 			}
 		}
 
-		// 4. Committed agent_steps step -> taskStateVersion bindings (Core loop.go:544-545).
-		// Trusted ONLY when steps are contiguous 1..K (K <= non-hint assistant turns) with
-		// monotonically non-decreasing taskStateVersion; otherwise nil (fail-closed).
-		if hasAgentStepsTable {
-			stepVers, hasSteps, err := loadSessionAgentStepTaskStateVersions(db, sid, countNonHintAssistantMessages(rec.Session.Msgs))
+		// 4. Committed agent_steps + request_envelopes authoritative answered_seq -> taskStateVersion
+		// bindings (Core loop.go:404-429,544-545,895-905; session/requests.go:373).
+		// Never binds by ordinal step index; every step MUST join to a unique answered main
+		// request_envelopes.answered_seq, and versions must be monotone across answered_seq.
+		if hasAgentStepsTable && hasRequestEnvelopesTable {
+			bindings, hasSteps, err := loadSessionAssistantSeqTaskStateBindings(db, sid)
 			if err != nil {
-				return nil, fmt.Errorf("%s: query agent_steps(%s): %w", dbPath, sid, err)
+				return nil, fmt.Errorf("%s: query agent_steps/request_envelopes(%s): %w", dbPath, sid, err)
 			}
 			rec.HasAgentSteps = hasSteps
-			rec.StepTaskStateVersions = stepVers
+			rec.AssistantSeqTaskStateBounds = bindings
 		}
 
 		// Propagate transitive derived provenance sources onto corpus.Session for L1 NavIndex.
@@ -425,58 +437,125 @@ func loadSessionTaskStates(db *sql.DB, sessionID string) ([]PublicTaskStateSnaps
 	return out, rows.Err()
 }
 
-func countNonHintAssistantMessages(msgs []protocol.Message) int {
-	n := 0
-	for _, m := range msgs {
-		if m.Role == "assistant" && m.Origin != OriginCognitiveHint {
-			n++
-		}
-	}
-	return n
-}
-
-func loadSessionAgentStepTaskStateVersions(db *sql.DB, sessionID string, totalAssistantTurns int) (map[int]int64, bool, error) {
-	rows, err := db.Query(`SELECT step, json FROM agent_steps WHERE session_id = ? ORDER BY step ASC`, sessionID)
-	if err != nil {
+func loadSessionAssistantSeqTaskStateBindings(db *sql.DB, sessionID string) (map[int64]PublicStepTaskStateBinding, bool, error) {
+	var totalRows int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM agent_steps WHERE session_id = ?`, sessionID).Scan(&totalRows); err != nil {
 		return nil, false, err
 	}
+	if totalRows == 0 {
+		return nil, false, nil
+	}
+	rows, err := db.Query(`
+SELECT a.json, r.answered_seq
+FROM agent_steps a
+JOIN request_envelopes r
+  ON r.session_id = a.session_id
+ AND r.request_id = json_extract(a.json, '$.projection.requestId')
+WHERE a.session_id = ?
+  AND r.purpose = 'main'
+  AND r.state = 'answered'
+  AND r.answered_seq IS NOT NULL
+ORDER BY r.answered_seq ASC, a.step ASC`, sessionID)
+	if err != nil {
+		return nil, true, err
+	}
 	defer rows.Close()
-	out := make(map[int]int64)
-	hasAny := false
-	expectedStep := int64(1)
-	prevVer := int64(0)
-	aligned := true
+
+	out := make(map[int64]PublicStepTaskStateBinding)
+	ambiguous := make(map[int64]bool)
 	for rows.Next() {
 		var (
-			step int64
-			raw  string
+			raw         string
+			answeredSeq int64
 		)
-		if err := rows.Scan(&step, &raw); err != nil {
-			return nil, false, err
+		if err := rows.Scan(&raw, &answeredSeq); err != nil {
+			return nil, true, err
 		}
-		hasAny = true
-		if step != expectedStep || step <= 0 || int(step) > totalAssistantTurns {
-			aligned = false
+		if answeredSeq < 0 {
+			continue
+		}
+		if _, dup := out[answeredSeq]; dup {
+			ambiguous[answeredSeq] = true
 			continue
 		}
 		var rec struct {
 			TaskState int64 `json:"taskStateVersion"`
+			ToolCalls []struct {
+				ID string `json:"id"`
+			} `json:"toolCalls"`
 		}
-		if err := json.Unmarshal([]byte(raw), &rec); err != nil || rec.TaskState < 0 || rec.TaskState < prevVer {
-			aligned = false
+		if err := json.Unmarshal([]byte(raw), &rec); err != nil || rec.TaskState < 0 {
+			ambiguous[answeredSeq] = true
 			continue
 		}
-		out[int(step)] = rec.TaskState
-		prevVer = rec.TaskState
-		expectedStep++
+		var tcIDs []string
+		tcValid := true
+		for _, tc := range rec.ToolCalls {
+			id := strings.TrimSpace(tc.ID)
+			if id == "" {
+				tcValid = false
+				break
+			}
+			tcIDs = append(tcIDs, id)
+		}
+		if !tcValid {
+			ambiguous[answeredSeq] = true
+			continue
+		}
+		out[answeredSeq] = PublicStepTaskStateBinding{
+			TaskStateVersion:    rec.TaskState,
+			ExpectedToolCallIDs: tcIDs,
+		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, false, err
+		return nil, true, err
 	}
-	if !hasAny || !aligned || len(out) == 0 {
-		return nil, hasAny, nil
+	for seq := range ambiguous {
+		delete(out, seq)
+	}
+	if len(out) == 0 {
+		return nil, true, nil
+	}
+	// Verify monotonicity of TaskStateVersion across increasing answered_seq; fail closed on regression.
+	seqs := make([]int64, 0, len(out))
+	for seq := range out {
+		seqs = append(seqs, seq)
+	}
+	sort.Slice(seqs, func(i, j int) bool { return seqs[i] < seqs[j] })
+	prevVer := int64(0)
+	for _, seq := range seqs {
+		if out[seq].TaskStateVersion < prevVer {
+			return nil, true, nil
+		}
+		prevVer = out[seq].TaskStateVersion
 	}
 	return out, true, nil
+}
+
+// batchReachedEndOfStep verifies that a causal assistant batch has committed ALL of its expected
+// tool results within the current replay cutoff (no mid-batch MaxSeq truncation and no unmatched
+// tool calls), proving that an end-of-step agent_steps.taskStateVersion belongs to this prefix.
+func batchReachedEndOfStep(b causalBatch, binding PublicStepTaskStateBinding) bool {
+	if b.UnmatchedCalls != 0 {
+		return false
+	}
+	if len(b.MatchedResults) != len(b.AssistantMsg.ToolCalls) {
+		return false
+	}
+	if len(binding.ExpectedToolCallIDs) != len(b.AssistantMsg.ToolCalls) {
+		return false
+	}
+	for _, tc := range b.AssistantMsg.ToolCalls {
+		if !b.MatchedResults[tc.ID] {
+			return false
+		}
+	}
+	for _, id := range binding.ExpectedToolCallIDs {
+		if !b.MatchedResults[id] {
+			return false
+		}
+	}
+	return true
 }
 
 type causalBatch struct {
@@ -579,16 +658,18 @@ func ConvertPublicSessionToACISteps(rec *PublicSessionRecord, opts PublicEvidenc
 		cumulativeCues = append(cumulativeCues, cue)
 	}
 
-	// Validate any caller-provided StepTaskStateVersions defensively for monotonicity before use.
-	var stepTaskVersions map[int]int64
-	if len(rec.StepTaskStateVersions) > 0 {
+	// Validate any caller-provided AssistantSeqTaskStateBounds defensively for monotonicity.
+	var seqTaskBounds map[int64]PublicStepTaskStateBinding
+	if len(rec.AssistantSeqTaskStateBounds) > 0 {
 		valid := true
+		bSeqs := make([]int64, 0, len(rec.AssistantSeqTaskStateBounds))
+		for s := range rec.AssistantSeqTaskStateBounds {
+			bSeqs = append(bSeqs, s)
+		}
+		sort.Slice(bSeqs, func(i, j int) bool { return bSeqs[i] < bSeqs[j] })
 		prevV := int64(0)
-		for stepIdx := 1; stepIdx <= len(batches); stepIdx++ {
-			v, ok := rec.StepTaskStateVersions[stepIdx]
-			if !ok {
-				continue
-			}
+		for _, s := range bSeqs {
+			v := rec.AssistantSeqTaskStateBounds[s].TaskStateVersion
 			if v < 0 || v < prevV {
 				valid = false
 				break
@@ -596,21 +677,25 @@ func ConvertPublicSessionToACISteps(rec *PublicSessionRecord, opts PublicEvidenc
 			prevV = v
 		}
 		if valid {
-			stepTaskVersions = rec.StepTaskStateVersions
+			seqTaskBounds = rec.AssistantSeqTaskStateBounds
 		}
 	}
 
 	for bIdx, b := range batches {
 		stepNum := bIdx + 1
-		// Select the latest TaskStateSnapshot causally bound to this committed step/transcript
-		// prefix via EITHER:
+		// Select the latest TaskStateSnapshot causally bound to this committed transcript prefix
+		// via EITHER:
 		//   (1) explicit CommittedAtSeq > 0 && CommittedAtSeq <= b.MaxCommittedSeq, OR
-		//   (2) Core's authoritative agent_steps[stepNum].taskStateVersion binding.
-		// Unbound task_states (neither CommittedAtSeq nor agent_steps binding) NEVER borrow
-		// journal timestamps or sessions.updated_at; their causal position remains strictly UNKNOWN.
+		//   (2) Core's authoritative request_envelopes.answered_seq == b.AssistantSeq joined to
+		//       agent_steps.taskStateVersion ONLY when the batch reached its complete end-of-step
+		//       boundary within the replay cutoff (all expected tool results matched, zero
+		//       mid-batch truncation).
+		// Unbound or mid-batch-truncated task_states stay strictly UNKNOWN.
 		boundStepVer := int64(0)
-		if stepTaskVersions != nil {
-			boundStepVer = stepTaskVersions[stepNum]
+		if seqTaskBounds != nil {
+			if binding, ok := seqTaskBounds[b.AssistantSeq]; ok && binding.TaskStateVersion > 0 && batchReachedEndOfStep(b, binding) {
+				boundStepVer = binding.TaskStateVersion
+			}
 		}
 		curTS, tsCausalKnown := selectCausalTaskState(taskStates, b.MaxCommittedSeq, boundStepVer)
 		tsVersion := int64(0)
