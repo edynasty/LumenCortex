@@ -965,6 +965,11 @@ func isStructuredReadProbeArgs(fields []string, schema readProbeToolSchema) bool
 	// Colon format ("key: value", emitted by sessionlog.ArgsText) and equals format ("key=value")
 	// are parsed separately so literal "=" inside a colon-formatted value (e.g. `query: limit=20`)
 	// is never mistaken for a separate argument key.
+	// Fail-closed ambiguity rule: because L4 SynthesizeSchema stores CommandTemplate as a flattened
+	// whitespace-separated string without modifying existing L4 structs in ACI Phase 1, ANY token
+	// ending in ":" inside colon format MUST start a valid unseen schema property; templates with
+	// embedded unknown/ambiguous `token:` segments (e.g. `query: needle unexpected: value` or
+	// `query: limit: exceeded`) are explicitly rejected fail-closed rather than swallowed as values.
 	if strings.HasSuffix(fields[0], ":") {
 		for i := 0; i < len(fields); {
 			tok := fields[i]
@@ -979,19 +984,7 @@ func isStructuredReadProbeArgs(fields []string, schema readProbeToolSchema) bool
 			i++
 			if prop.Type == "string" {
 				start := i
-				for i < len(fields) {
-					if strings.HasSuffix(fields[i], ":") {
-						nextKey := strings.ToLower(strings.TrimSuffix(fields[i], ":"))
-						if key == "query" || key == "pattern" {
-							// Literal search/pattern text may contain colons (e.g. "error: timeout" or "def foo():");
-							// break only when starting another valid unseen schema key that has a value token.
-							if _, known := schema.Properties[nextKey]; known && !seen[nextKey] && i+1 < len(fields) {
-								break
-							}
-						} else {
-							break
-						}
-					}
+				for i < len(fields) && !strings.HasSuffix(fields[i], ":") {
 					i++
 				}
 				val := strings.TrimSpace(strings.TrimSuffix(strings.Join(fields[start:i], " "), ","))
@@ -1035,7 +1028,7 @@ func isStructuredReadProbeArgs(fields []string, schema readProbeToolSchema) bool
 
 func validateReadProbePropValue(prop readProbePropSpec, val string) bool {
 	val = strings.TrimSpace(val)
-	if val == "" {
+	if val == "" || strings.HasSuffix(val, ":") {
 		return false
 	}
 	switch prop.Type {

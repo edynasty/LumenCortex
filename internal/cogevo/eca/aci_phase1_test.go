@@ -1160,9 +1160,9 @@ func TestACIPhase1_14_DualAuditRemediationRegressions(t *testing.T) {
 				args: sessionlog.ArgsText(json.RawMessage(`{"query":"limit=20"}`)),
 			},
 			{
-				name: "literal_colon_and_equals_search_text_via_ArgsText",
+				name: "path_and_literal_equals_search_text_via_ArgsText",
 				tool: "search_text",
-				args: sessionlog.ArgsText(json.RawMessage(`{"path":"pyproject.toml","query":"error: limit=20"}`)),
+				args: sessionlog.ArgsText(json.RawMessage(`{"path":"pyproject.toml","query":"limit=20"}`)),
 			},
 		}
 
@@ -1199,22 +1199,29 @@ func TestACIPhase1_14_DualAuditRemediationRegressions(t *testing.T) {
 			}
 		}
 
-		// Invalid tool-schema templates MUST be rejected fail-closed:
-		// unknown arg key, missing required key, invalid boolean, out-of-range integer, trailing unknown key.
-		invalidTemplates := []string{
-			"cmd: touch marker",
-			"path: pyproject.toml cmd: touch marker",
-			"anchors: true",
-			"anchors: maybe path: pyproject.toml",
-			"start_line: 0 path: pyproject.toml",
-			"read_file",
+		// Invalid or ambiguous flattened tool-schema templates MUST be rejected fail-closed:
+		// unknown arg key, swallowed trailing unknown key, ambiguous embedded colon token,
+		// missing required key, invalid boolean, out-of-range integer, bare tool name.
+		invalidTemplates := []struct {
+			tool string
+			cmd  string
+		}{
+			{tool: "read_file", cmd: "cmd: touch marker"},
+			{tool: "read_file", cmd: "path: pyproject.toml cmd: touch marker"},
+			{tool: "read_file", cmd: "anchors: true"},
+			{tool: "read_file", cmd: "anchors: maybe path: pyproject.toml"},
+			{tool: "read_file", cmd: "start_line: 0 path: pyproject.toml"},
+			{tool: "read_file", cmd: "read_file"},
+			{tool: "search_text", cmd: "query: needle unexpected: value"},
+			{tool: "search_text", cmd: "query: limit: exceeded"},
+			{tool: "search_text", cmd: "limit: 2000 query: needle"},
 		}
 		for _, bad := range invalidTemplates {
 			candBadArg := makeValidACICandidate("bad_arg_key", "v1", "KeyError")
-			candBadArg.Schema.Probe.Tool = "read_file"
-			candBadArg.Schema.Probe.CommandTemplate = bad
+			candBadArg.Schema.Probe.Tool = bad.tool
+			candBadArg.Schema.Probe.CommandTemplate = bad.cmd
 			if got := buildValidReadOnlyProbeSuggestion(candBadArg); got != nil {
-				t.Fatalf("schema-invalid probe %q must be rejected, got %+v", bad, got)
+				t.Fatalf("schema-invalid/ambiguous probe (%s %q) must be rejected, got %+v", bad.tool, bad.cmd, got)
 			}
 		}
 	})
