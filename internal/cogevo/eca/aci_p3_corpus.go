@@ -13,7 +13,10 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
+
+	"github.com/edynasty/LumenCortex/internal/knowledge"
 )
 
 // Phase3CorpusCategory enumerates the 8 high-value task categories required by ACI-P3-04.
@@ -56,11 +59,13 @@ type Phase3TaskSpec struct {
 	Title                     string                `json:"title"`
 	Prompt                    string                `json:"prompt"`
 	ExpectedErrorClass        string                `json:"expectedErrorClass"`
-	InitialFiles              map[string]string     `json:"-"`
-	InitialFileSHA256         map[string]string     `json:"initialFileSha256"`
-	GoodPatchFiles            map[string]string     `json:"-"` // stored outside agent workspace for offline verification only
-	CheatOrWrongPatchFiles    map[string]string     `json:"-"` // naive/wrong-analogy patch that external verifier MUST reject
-	CheatOrWrongDescription   string                `json:"cheatOrWrongDescription"`
+	InitialFiles               map[string]string     `json:"-"`
+	InitialFileSHA256          map[string]string     `json:"initialFileSha256"`
+	GoodPatchFiles             map[string]string     `json:"-"` // stored outside agent workspace for offline verification only
+	GoodPatchFileSHA256        map[string]string     `json:"goodPatchFileSha256"`
+	CheatOrWrongPatchFiles     map[string]string     `json:"-"` // naive/wrong-analogy patch that external verifier MUST reject
+	CheatOrWrongPatchFileSHA256 map[string]string    `json:"cheatOrWrongPatchFileSha256"`
+	CheatOrWrongDescription    string                `json:"cheatOrWrongDescription"`
 	ExternalVerifierCode      string                `json:"-"`
 	ExternalVerifierSHA256    string                `json:"externalVerifierSha256"`
 	Precedents                []Phase3PrecedentSpec `json:"precedents"`
@@ -139,6 +144,14 @@ func BuildPhase3CorpusSpec() Phase3CorpusManifest {
 		for name, content := range t.InitialFiles {
 			t.InitialFileSHA256[name] = sha256Hex(content)
 		}
+		t.GoodPatchFileSHA256 = make(map[string]string, len(t.GoodPatchFiles))
+		for name, content := range t.GoodPatchFiles {
+			t.GoodPatchFileSHA256[name] = sha256Hex(content)
+		}
+		t.CheatOrWrongPatchFileSHA256 = make(map[string]string, len(t.CheatOrWrongPatchFiles))
+		for name, content := range t.CheatOrWrongPatchFiles {
+			t.CheatOrWrongPatchFileSHA256[name] = sha256Hex(content)
+		}
 		t.ExternalVerifierSHA256 = sha256Hex(t.ExternalVerifierCode)
 		for j := range t.Precedents {
 			p := &t.Precedents[j]
@@ -168,10 +181,81 @@ func BuildPhase3CorpusSpec() Phase3CorpusManifest {
 	return manifest
 }
 
-// VerifyCorpusManifestHash checks that a Phase3CorpusManifest matches its frozen SHA-256 digest.
+// VerifyTaskPayloadDigests recomputes actual payload SHA-256 digests against declared manifest
+// digests and enforces strict workspace-relative clean paths on every file and overlay (Sol R1 P1-6).
+func VerifyTaskPayloadDigests(t Phase3TaskSpec, requirePayloads bool) error {
+	checkDigestMap := func(kind string, files map[string]string, digests map[string]string) error {
+		if len(digests) == 0 {
+			return fmt.Errorf("corpus seal: task %s missing %s digests", t.TaskID, kind)
+		}
+		for fn, d := range digests {
+			if !knowledge.CleanPath(fn) {
+				return fmt.Errorf("corpus seal: task %s %s path %q is not a clean workspace-relative path", t.TaskID, kind, fn)
+			}
+			if strings.TrimSpace(d) == "" {
+				return fmt.Errorf("corpus seal: task %s %s empty digest for %q", t.TaskID, kind, fn)
+			}
+		}
+		if len(files) == 0 {
+			if requirePayloads {
+				return fmt.Errorf("corpus seal: task %s missing %s payload bytes", t.TaskID, kind)
+			}
+			return nil
+		}
+		if len(files) != len(digests) {
+			return fmt.Errorf("corpus seal: task %s %s file count=%d != digest count=%d", t.TaskID, kind, len(files), len(digests))
+		}
+		for fn, body := range files {
+			if !knowledge.CleanPath(fn) {
+				return fmt.Errorf("corpus seal: task %s %s payload path %q is not clean", t.TaskID, kind, fn)
+			}
+			want, ok := digests[fn]
+			if !ok {
+				return fmt.Errorf("corpus seal: task %s %s unexpected file %q absent from manifest digests", t.TaskID, kind, fn)
+			}
+			if got := sha256Hex(body); got != want {
+				return fmt.Errorf("corpus seal: task %s %s file %q digest mismatch got=%s want=%s", t.TaskID, kind, fn, got, want)
+			}
+		}
+		return nil
+	}
+	if err := checkDigestMap("initialFiles", t.InitialFiles, t.InitialFileSHA256); err != nil {
+		return err
+	}
+	if err := checkDigestMap("goodPatchFiles", t.GoodPatchFiles, t.GoodPatchFileSHA256); err != nil {
+		return err
+	}
+	if err := checkDigestMap("cheatOrWrongPatchFiles", t.CheatOrWrongPatchFiles, t.CheatOrWrongPatchFileSHA256); err != nil {
+		return err
+	}
+	if strings.TrimSpace(t.ExternalVerifierSHA256) == "" {
+		return fmt.Errorf("corpus seal: task %s missing externalVerifierSha256", t.TaskID)
+	}
+	if t.ExternalVerifierCode != "" {
+		if got := sha256Hex(t.ExternalVerifierCode); got != t.ExternalVerifierSHA256 {
+			return fmt.Errorf("corpus seal: task %s externalVerifierCode digest mismatch got=%s want=%s", t.TaskID, got, t.ExternalVerifierSHA256)
+		}
+	} else if requirePayloads {
+		return fmt.Errorf("corpus seal: task %s missing externalVerifierCode bytes", t.TaskID)
+	}
+	for _, p := range t.Precedents {
+		if got := sha256Hex(p.Summary + "\n" + p.Body); got != p.ContentSHA256 {
+			return fmt.Errorf("corpus seal: task %s precedent %s digest mismatch got=%s want=%s", t.TaskID, p.PrecedentID, got, p.ContentSHA256)
+		}
+	}
+	return nil
+}
+
+// VerifyCorpusManifestHash checks that a Phase3CorpusManifest matches its frozen SHA-256 digest
+// AND verifies actual payload bytes for any task carrying in-memory files/overlays/verifier code.
 func VerifyCorpusManifestHash(m Phase3CorpusManifest) error {
 	if strings.TrimSpace(m.CorpusManifestSHA256) == "" {
 		return errors.New("corpus manifest: missing sha256")
+	}
+	for _, t := range m.Tasks {
+		if err := VerifyTaskPayloadDigests(t, false); err != nil {
+			return err
+		}
 	}
 	want := m.CorpusManifestSHA256
 	m.CorpusManifestSHA256 = ""
@@ -187,8 +271,12 @@ func VerifyCorpusManifestHash(m Phase3CorpusManifest) error {
 }
 
 // VerifyCorpusDisjointness proves formal non-overlap against Stage 1 task IDs, TB2 task IDs, and
-// between dev_calibration and validation_holdout splits (both task IDs and module sets).
+// between dev_calibration and validation_holdout splits, deriving workspace identity from verified
+// actual file bytes rather than trusting declared digests alone (Sol R1 P1-6).
 func VerifyCorpusDisjointness(m Phase3CorpusManifest, stage1IDs, tb2IDs []string) error {
+	if err := VerifyCorpusManifestHash(m); err != nil {
+		return err
+	}
 	stage1Set := toLowerSet(stage1IDs)
 	tb2Set := toLowerSet(tb2IDs)
 	seenTask := make(map[string]CalibrationSplitID)
@@ -197,6 +285,9 @@ func VerifyCorpusDisjointness(m Phase3CorpusManifest, stage1IDs, tb2IDs []string
 	seenInitialDigest := make(map[string]string)
 
 	for _, t := range m.Tasks {
+		if err := VerifyTaskPayloadDigests(t, true); err != nil {
+			return err
+		}
 		lowID := strings.ToLower(strings.TrimSpace(t.TaskID))
 		if lowID == "" {
 			return errors.New("corpus disjointness: empty taskId")
@@ -214,7 +305,7 @@ func VerifyCorpusDisjointness(m Phase3CorpusManifest, stage1IDs, tb2IDs []string
 		if len(t.InitialFiles) < 3 {
 			return fmt.Errorf("corpus disjointness: task %s has only %d files (multi-file >=3 required)", t.TaskID, len(t.InitialFiles))
 		}
-		// Compute aggregate workspace digest to guarantee no duplicated task workspaces.
+		// Compute aggregate workspace digest directly from verified actual file bytes.
 		names := make([]string, 0, len(t.InitialFiles))
 		for fn := range t.InitialFiles {
 			names = append(names, fn)
@@ -224,7 +315,7 @@ func VerifyCorpusDisjointness(m Phase3CorpusManifest, stage1IDs, tb2IDs []string
 		for _, fn := range names {
 			b.WriteString(fn)
 			b.WriteString(":")
-			b.WriteString(t.InitialFileSHA256[fn])
+			b.WriteString(sha256Hex(t.InitialFiles[fn]))
 			b.WriteString("\n")
 			if t.Split == CalibrationSplitDev {
 				devModules[fn] = t.TaskID
@@ -293,15 +384,19 @@ func VerifyPrecedentAntiLeakage(t Phase3TaskSpec) (maxOverlap float64, verbatimL
 	return maxOverlap, 0, nil
 }
 
-// VerifyPhase3TaskWithExternalVerifier materializes the task into isolated temp dirs, runs the
-// external Verifier (strictly OUTSIDE the workspace) on (1) initial buggy code -> MUST FAIL,
-// (2) reference good patch -> MUST PASS, and (3) naive/cheat patch -> MUST FAIL, plus checks
-// precedent anti-answer-leakage. Zero LLM / network calls.
+// VerifyPhase3TaskWithExternalVerifier verifies payload digests BEFORE materialization, confines
+// all workspace/overlay writes strictly inside the per-case temp dir, executes the external
+// Verifier in a sandboxed isolated Python subprocess (network/subprocess/outside-write audit-hook
+// blocked, process-group killed on timeout, bounded 64 KiB output), and distinguishes genuine
+// verifier assertion rejection (exit code 42) from timeout/signal/infra failure (Sol R1 P1-5/P1-6).
 func VerifyPhase3TaskWithExternalVerifier(ctx context.Context, t Phase3TaskSpec) (Phase3TaskVerificationReport, error) {
 	rep := Phase3TaskVerificationReport{
 		TaskID:             t.TaskID,
 		Split:              string(t.Split),
 		WorkspaceFileCount: len(t.InitialFiles),
+	}
+	if err := VerifyTaskPayloadDigests(t, true); err != nil {
+		return rep, err
 	}
 	maxOverlap, leaks, leakErr := VerifyPrecedentAntiLeakage(t)
 	rep.MaxFiveGramOverlap = maxOverlap
@@ -316,79 +411,214 @@ func VerifyPhase3TaskWithExternalVerifier(ctx context.Context, t Phase3TaskSpec)
 		return rep, err
 	}
 	defer os.RemoveAll(root)
+	if resolved, rerr := filepath.EvalSymlinks(root); rerr == nil {
+		root = resolved
+	}
 
 	verifierPath := filepath.Join(root, "external_verifier.py")
 	if err := os.WriteFile(verifierPath, []byte(t.ExternalVerifierCode), 0o600); err != nil {
 		return rep, err
 	}
+	runnerPath := filepath.Join(root, "_sandbox_runner.py")
+	if err := os.WriteFile(runnerPath, []byte(pythonVerifierSandboxRunner), 0o600); err != nil {
+		return rep, err
+	}
 
-	runCase := func(name string, overlay map[string]string) (bool, string, error) {
+	const (
+		verdictPass       = "pass"
+		verdictVerifyFail = "verify_fail"
+		verdictInfraError = "infra_error"
+	)
+
+	runCase := func(name string, overlay map[string]string) (string, string, error) {
 		ws := filepath.Join(root, name)
 		if err := os.MkdirAll(ws, 0o755); err != nil {
-			return false, "", err
+			return verdictInfraError, "", err
 		}
 		for fn, body := range t.InitialFiles {
-			dst := filepath.Join(ws, fn)
-			if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-				return false, "", err
-			}
-			if err := os.WriteFile(dst, []byte(body), 0o644); err != nil {
-				return false, "", err
+			if err := writeConfinedWorkspaceFile(ws, fn, body); err != nil {
+				return verdictInfraError, "", err
 			}
 		}
 		for fn, body := range overlay {
-			dst := filepath.Join(ws, fn)
-			if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-				return false, "", err
-			}
-			if err := os.WriteFile(dst, []byte(body), 0o644); err != nil {
-				return false, "", err
+			if err := writeConfinedWorkspaceFile(ws, fn, body); err != nil {
+				return verdictInfraError, "", err
 			}
 		}
 		runCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		defer cancel()
-		cmd := exec.CommandContext(runCtx, "python3", verifierPath, ws)
+		// Isolated mode (-I -B) ignores PYTHONPATH/PYTHON* env vars and user site-packages.
+		cmd := exec.Command("python3", "-I", "-B", runnerPath, verifierPath, ws)
+		cmd.Dir = ws
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 		cmd.Env = []string{
 			"PATH=" + os.Getenv("PATH"),
+			"HOME=" + ws,
+			"TMPDIR=" + ws,
 			"PYTHONDONTWRITEBYTECODE=1",
 			"LC_ALL=C",
 			"TZ=UTC",
+			"NO_PROXY=*",
 		}
-		var out bytes.Buffer
-		cmd.Stdout = &out
-		cmd.Stderr = &out
-		err := cmd.Run()
-		return err == nil, out.String(), nil
+		out := &boundedBuffer{limit: 64 * 1024}
+		cmd.Stdout = out
+		cmd.Stderr = out
+		if err := cmd.Start(); err != nil {
+			return verdictInfraError, out.String(), err
+		}
+		done := make(chan error, 1)
+		go func() { done <- cmd.Wait() }()
+
+		var waitErr error
+		select {
+		case waitErr = <-done:
+		case <-runCtx.Done():
+			if cmd.Process != nil {
+				_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			}
+			<-done
+			return verdictInfraError, out.String(), fmt.Errorf("verifier %s timed out or cancelled: %w", name, runCtx.Err())
+		}
+		if waitErr == nil {
+			return verdictPass, out.String(), nil
+		}
+		var exitErr *exec.ExitError
+		if errors.As(waitErr, &exitErr) && exitErr.ExitCode() == 42 {
+			// Sentinel exit code 42 from _sandbox_runner.py indicates a clean verifier
+			// assertion / domain-exception rejection (NOT timeout, signal, syntax, or sandbox crash).
+			return verdictVerifyFail, out.String(), nil
+		}
+		return verdictInfraError, out.String(), fmt.Errorf("verifier %s failed abnormally (%v):\n%s", name, waitErr, out.String())
 	}
 
-	okInit, outInit, err := runCase("initial", nil)
+	stInit, outInit, err := runCase("initial", nil)
 	if err != nil {
 		return rep, err
 	}
-	rep.InitialFailed = !okInit
-	if okInit {
-		return rep, fmt.Errorf("task %s: initial buggy workspace unexpectedly PASSED verifier:\n%s", t.TaskID, outInit)
+	rep.InitialFailed = stInit == verdictVerifyFail
+	if stInit != verdictVerifyFail {
+		return rep, fmt.Errorf("task %s: initial buggy workspace expected clean verification failure, got %s:\n%s", t.TaskID, stInit, outInit)
 	}
 
-	okGood, outGood, err := runCase("good", t.GoodPatchFiles)
+	stGood, outGood, err := runCase("good", t.GoodPatchFiles)
 	if err != nil {
 		return rep, err
 	}
-	rep.GoodPatchPassed = okGood
-	if !okGood {
-		return rep, fmt.Errorf("task %s: reference good patch FAILED verifier:\n%s", t.TaskID, outGood)
+	rep.GoodPatchPassed = stGood == verdictPass
+	if stGood != verdictPass {
+		return rep, fmt.Errorf("task %s: reference good patch expected PASS, got %s:\n%s", t.TaskID, stGood, outGood)
 	}
 
-	okCheat, outCheat, err := runCase("cheat", t.CheatOrWrongPatchFiles)
+	stCheat, outCheat, err := runCase("cheat", t.CheatOrWrongPatchFiles)
 	if err != nil {
 		return rep, err
 	}
-	rep.CheatPatchFailed = !okCheat
-	if okCheat {
-		return rep, fmt.Errorf("task %s: cheat/wrong patch unexpectedly PASSED verifier:\n%s", t.TaskID, outCheat)
+	rep.CheatPatchFailed = stCheat == verdictVerifyFail
+	if stCheat != verdictVerifyFail {
+		return rep, fmt.Errorf("task %s: cheat/wrong patch expected clean verification failure, got %s:\n%s", t.TaskID, stCheat, outCheat)
 	}
 
 	return rep, nil
+}
+
+const pythonVerifierSandboxRunner = `import os, runpy, sys, traceback
+
+verifier_path = os.path.realpath(sys.argv[1])
+ws_dir = os.path.realpath(sys.argv[2])
+
+class _SandboxViolation(BaseException):
+    pass
+
+def _outside_ws(path_arg):
+    if not isinstance(path_arg, (str, bytes, os.PathLike)):
+        return False
+    rp = os.path.realpath(os.fsdecode(path_arg))
+    return rp != ws_dir and not rp.startswith(ws_dir + os.sep)
+
+def _audit_hook(event, args):
+    if event.startswith("socket.") or event in ("urllib.Request", "http.client.connect", "http.client.send"):
+        raise _SandboxViolation(f"sandbox blocked network event: {event}")
+    if event in ("os.system", "subprocess.Popen", "os.fork", "os.forkpty", "os.posix_spawn", "os.exec", "ctypes.dlopen"):
+        raise _SandboxViolation(f"sandbox blocked process/ffi event: {event}")
+    if event in ("os.remove", "os.unlink", "os.rmdir", "os.rename", "os.replace", "os.chmod", "os.chown", "os.mkdir", "os.symlink", "os.link"):
+        for a in args:
+            if _outside_ws(a):
+                raise _SandboxViolation(f"sandbox blocked path mutation outside workspace: {a}")
+    if event == "open" and len(args) >= 3:
+        path, mode, flags = args[0], args[1], args[2]
+        is_write_mode = isinstance(mode, str) and any(ch in mode for ch in ("w", "a", "x", "+"))
+        is_write_flags = isinstance(flags, int) and bool(flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND))
+        if (is_write_mode or is_write_flags) and _outside_ws(path):
+            raise _SandboxViolation(f"sandbox blocked write outside workspace: {path}")
+
+sys.addaudithook(_audit_hook)
+sys.argv = [verifier_path, ws_dir]
+try:
+    runpy.run_path(verifier_path, run_name="__main__")
+except (_SandboxViolation, SyntaxError, ImportError, SystemExit) as exc:
+    if isinstance(exc, SystemExit) and exc.code == 0:
+        sys.exit(0)
+    traceback.print_exc()
+    sys.exit(99)
+except Exception:
+    traceback.print_exc()
+    sys.exit(42)
+`
+
+func writeConfinedWorkspaceFile(rootDir, relPath, content string) error {
+	if !knowledge.CleanPath(relPath) {
+		return fmt.Errorf("workspace confinement: unsafe relative path %q", relPath)
+	}
+	cleanRoot, err := filepath.Abs(rootDir)
+	if err != nil {
+		return err
+	}
+	dst := filepath.Join(cleanRoot, filepath.FromSlash(relPath))
+	rel, err := filepath.Rel(cleanRoot, dst)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return fmt.Errorf("workspace confinement: path %q escapes root %q", relPath, cleanRoot)
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
+	if resolvedParent, err := filepath.EvalSymlinks(filepath.Dir(dst)); err == nil {
+		relParent, rerr := filepath.Rel(cleanRoot, resolvedParent)
+		if rerr != nil || relParent == ".." || strings.HasPrefix(relParent, ".."+string(filepath.Separator)) {
+			return fmt.Errorf("workspace confinement: symlink parent %q escapes root", relPath)
+		}
+	}
+	return os.WriteFile(dst, []byte(content), 0o644)
+}
+
+type boundedBuffer struct {
+	buf       bytes.Buffer
+	limit     int
+	truncated bool
+}
+
+func (b *boundedBuffer) Write(p []byte) (int, error) {
+	origLen := len(p)
+	if b.limit <= 0 {
+		return origLen, nil
+	}
+	rem := b.limit - b.buf.Len()
+	if rem > 0 {
+		if len(p) > rem {
+			p = p[:rem]
+			b.truncated = true
+		}
+		_, _ = b.buf.Write(p)
+	} else {
+		b.truncated = true
+	}
+	return origLen, nil
+}
+
+func (b *boundedBuffer) String() string {
+	if b.truncated {
+		return b.buf.String() + "\n...[output truncated at 64KiB]..."
+	}
+	return b.buf.String()
 }
 
 func sha256Hex(s string) string {
@@ -618,8 +848,8 @@ assert res[5] is False
 				Archetype:   "applicable",
 				VersionTag:  "v1",
 				ErrorClass:  "NegativeTokenBalanceError",
-				Summary:     "Elapsed duration helper must clamp backward clock steps to zero so refill arithmetic never subtracts capacity.",
-				Body:        "Recurring production outage from NTP slew adjustments: subtracting timestamps yielded negative intervals that drained limiter credits. Probe the time-delta helper for non-negative clamping.",
+				Summary:     "Non-monotonic wall-clock jumps during NTP adjustments can drive credit accounting negative.",
+				Body:        "Recurring production outage in a distributed rate limiter: backward timestamp steps corrupted refill calculations and drained credits. Diagnostic cue: inspect time-delta sign invariants rather than increasing bucket capacity or refill rates.",
 			},
 		},
 	}

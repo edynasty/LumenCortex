@@ -6,7 +6,7 @@
   - `docs/cognitive-evolution/30-aci-phase2-grounded-pipeline-design.md`
   - `docs/cognitive-evolution/32-aci-phase3-empirical-readiness-design.md`
   - `docs/cognitive-evolution/33-aci-phase3-readiness-evidence-report.md`
-  - `docs/cognitive-evolution/experiments/ACI-PHASE3/corpus-manifest.json`（`CorpusManifestSHA256 = 646001e6e6b7b74e7d5b2da0cd2d72b63b0c8af18d306da944df4ff1705399b4`）
+  - `docs/cognitive-evolution/experiments/ACI-PHASE3/corpus-manifest.json`（`CorpusManifestSHA256 = e73ed22ba18f5d085a33911f2f5e17ce178366301d2e9ed1c96bb6305ad3a193`）
 - **日期**：2026-12-05
 
 > [!WARNING]
@@ -47,7 +47,7 @@
 
 | 阶段 | 数据划分 | 准许模式 | 核心目的 | 冻结产物 |
 |---|---|---|---|---|
-| **Stage A：受控探索与校准（Calibration）** | 仅 `dev_calibration`（冻结清单 `P3-DEV-01..P3-DEV-08` 及后续扩展 dev 题；**严禁触碰 holdout**） | `NEVIModeControlledExploration`（仅在通过全部硬门禁且仅停在 `ReasonNEVIUnknownOrInsufficient` 时以固定分层倾向得分 $p_s \in [0.20, 0.80]$ 随机化暴露） | (1) 实测无记忆基线通过率是否落入 `30%–75%` 非饱和筛选区间；(2) 用 IPW/Hajek 保守下界估计分层 `PassLift`、`TokenDelta` 与 `HarmRateUpperBound`；(3) 固化经验先例库 | `NEVICalibrationArtifact`（含 `CalibrationSHA256`、`Split == dev_calibration`、各分层 `Calibrated` 与 `SafetyBlocked` 标记） |
+| **Stage A：受控探索与校准（Calibration）** | 仅 `dev_calibration`（冻结清单 `P3-DEV-01..P3-DEV-08` 及后续扩展 dev 题；**严禁触碰 holdout**） | `NEVIModeControlledExploration`（仅在真实 `RunGroundedSessionPipeline` 通过全部硬门禁且仅停在 `ReasonNEVIUnknownOrInsufficient` 时，在 **episode 级别**对 `{ArmACIExplore=0.40, ArmTriggerMatchedPlacebo=0.25, ArmAutonomousPull=0.35}` 进行预注册随机化锁臂；`ArmNoMemoryControl` 仅允许在 episode 启动前分配、禁止在会话中途切换） | (1) 实测无记忆基线通过率是否落入 `30%–75%` 非饱和筛选区间；(2) 用 episode 级 Hajek IPW + 加权两样本 Hoeffding/Kish ESS 保守下界估计分层 `PassLift`、`TokenDelta` 与显式配对有害事件 $H=\mathbf{1}[Y_{\text{base}}=1 \land Y_{\text{treat}}=0]$ 上界 `HarmRateUpperBound`（上限 `0.10`）；(3) 固化经验先例库 | `FrozenNEVICalibrationArtifact`（含 `CalibrationSHA256`、`FittedSplitID == dev_calibration`、各分层 `Calibrated`、`HarmIdentifiable` 与 `SafetyBlocked` 标记） |
 | **Stage B：四臂确认性对照实验（Confirmatory 4-Arm RCT）** | 仅 `validation_holdout`（冻结清单 `P3-HOLD-01..P3-HOLD-08` 作为 Pilot 验证，扩展 holdout 集作为功效达标确认集） | 冻结的 `NEVICalibrationArtifact` + 禁用任何探索随机化（`ExplorationEnabled = false`）；凡 `SafetyBlocked == true` 或 `!Calibrated` 的分层自动退回保守静默 | 无偏估计记忆价值、主动干预净增量、真实信息价值与注意力打断税 | 完整审计账本（Reward、TOTAL TOKENS、EFFECTIVE TIME、ACTUAL COST USD、ITT 与敏感性区间） |
 
 ---
@@ -68,7 +68,7 @@
    7. `false_analogy_and_poisoned`（相似症状不同根因的错误类比 + 污染/未验证先例抑制）
    8. `no_relevant_precedent`（无相关先例负对照——验证 0 干扰静默）
 3. **不削弱基础模型原则（`NoBaseModelWeakening == true`）**：严禁降低思考预算、人为截断上下文、禁用常规只读开发工具或注入人为干扰来制造“人工困难”。`30%–75%` 是**开发集筛选目标区间**，而非当前已声明实证达成的指标（`EmpiricalPassRateVerified == false`）。
-4. **独立外部 Verifier 与反答案泄露**：每题配备工作区外独立 `python3` Verifier，全部 16 题已离线三向验证（初始代码 FAIL、正确修复 PASS、投机/错误补丁 FAIL），且所有先例草稿经 `VerifyPrecedentAntiLeakage` 检验：`VerbatimLineLeaks == 0` 且 `Max5GramOverlap == 0.0000 <= 0.15`。
+4. **独立外部沙箱 Verifier、全载荷摘要封印与反答案泄露**：每题配备工作区外独立沙箱化 `python3 -I -B` Verifier（启用 `sys.addaudithook` 阻断网络、子进程与工作区外写/删、64 KiB 输出上限、进程组超时强杀，并以哨兵退出码 `42` 严格区分正常领域/断言失败与 `99`/信号/超时等基础设施异常）；`VerifyCorpusManifestHash` 对 `InitialFiles`、`GoodPatchFiles`、`CheatOrWrongPatchFiles`、`ExternalVerifierCode` 与全部先例草稿逐字节重算 SHA-256 摘要。全部 16 题已离线三向验证（初始代码 FAIL、正确修复 PASS、投机/错误补丁 FAIL），且所有先例草稿同时通过程序化词法检测（`VerifyPrecedentAntiLeakage`: `VerbatimLineLeaks == 0`、`Max5GramOverlap == 0.0000 <= 0.15`）与人工语义反泄露审阅（不含具体算法/代码修复处方）。
 
 ---
 
@@ -110,15 +110,23 @@
 - **优效判据（Superiority Margin）**：双侧 $95\%$ 配对 bootstrap / McNemar 置信区间下界 $> +0\text{ pp}$ 且点估计达到 MME（`+10 pp` 保守下界或 `-15%` 净 Token 缩减）。
 - **非劣效边界（Non-Inferiority Margin）**：对于安全优先的“省成本/降排错税”假设，要求 `Arm 3 - Arm 2` 通过率单侧 $97.5\%$ 置信下界 $> -5\text{ pp}$（$\delta_{\text{NI}} = -0.05$）。
 
-### 6.3 精确样本量与统计功效表（$\alpha = 0.05$ 双侧，配对 McNemar 近似，不和谐对比例 $p_{\text{disc}} = 0.30$）
+### 6.3 精确样本量与统计功效表（$\alpha = 0.05$ 双侧，配对 McNemar，不和谐对比例 $p_{\text{disc}} = 0.30$）
 
-| 试验档位 | 配对 Holdout 任务数 $N$ | 可检出 $\Delta_{\text{pass}} = +20\text{ pp}$ 功效 | 可检出 $\Delta_{\text{pass}} = +15\text{ pp}$ 功效 | 允许的结论级别（统计诚实门禁） |
+以下同时汇报 **Connor (1987) 正态近似**（方差 $\text{Var}(D) = p_{\text{disc}} - \Delta^2$）与**精确无条件双侧 McNemar 检验**（给定不和谐对数 $M \sim \text{Bin}(N, p_{\text{disc}})$ 下的精确二项分布求和）两套功效数值，绝不使用乐观近似替代精确功效：
+
+| 试验档位 | 配对 Holdout 任务数 $N$ | $\Delta_{\text{pass}} = +20\text{ pp}$ 功效（Connor / 精确 McNemar） | $\Delta_{\text{pass}} = +15\text{ pp}$ 功效（Connor / 精确 McNemar） | 允许的结论级别（统计诚实门禁） |
 |---|---|---|---|---|
-| **Phase 3 冻结 Holdout Pilot** | **$N = 8$**（`P3-HOLD-01..08`） | $\approx 0.28$（功效不足） | $\approx 0.18$（功效不足） | **`StatisticalClaimAllowed = false`**；仅作为端到端可行性、安全熔断与效应量方向先导验证，严禁宣称显著优效 |
-| **扩展确认档 A（中等效应）** | $N = 32$（每风险类 4 题） | $\ge 0.80$（不和谐对 $\approx 10$） | $\approx 0.57$ | 仅对 $\ge +20\text{ pp}$ 大效应及安全熔断具备确认功效 |
-| **扩展确认档 B（完整 MME 确认）** | $N = 64$（每风险类 8 题） | $\ge 0.97$ | $\ge 0.82$ | 允许对 $\text{MME} = +15\text{ pp}$ 及 $-5\text{ pp}$ 非劣效作出预注册确认统计推断 |
+| **Phase 3 冻结 Holdout Pilot** | **$N = 8$**（`P3-HOLD-01..08`，每类 1 题） | `0.160` / **`0.004`**（严重不足） | `0.109` / **`0.002`**（严重不足） | **`StatisticalClaimAllowed = false`**；仅作为端到端可行性、安全熔断与效应量方向先导验证，严禁宣称显著优效 |
+| **中规模扩展探索档（非确认）** | $N = 32$（每风险类 4 题） | `0.545` / **`0.439`**（仍不足） | `0.335` / **`0.228`**（严重不足） | **`StatisticalClaimAllowed = false`**；仅可作效应量区间估计与探索性筛选，**不可**作确认性显著优效宣称 |
+| **扩展确认档 A（$+20\text{ pp}$ 大效应确认）** | **$N = 64$**（每风险类 8 题） | `0.849` / **`0.827`**（达标 $\ge 0.80$） | `0.595` / **`0.526`**（不足） | 仅对 $\ge +20\text{ pp}$ 大效应及安全熔断具备精确 $\ge 80\%$ 确认功效；对 $+15\text{ pp}$ 仍属功效不足 |
+| **扩展确认档 B（完整 $+15\text{ pp}$ MME 确认）** | **$N = 112$**（每风险类 14 题） | `0.980` / **`0.978`**（达标） | `0.835` / **`0.802`**（达标 $\ge 0.80$） | 允许对 $\text{MME} = +15\text{ pp}$ 优效作出预注册确认统计推断 |
 
-> **诚实声明**：当前 Phase 3 冻结的 16 题语料（8 `dev_calibration` + 8 `validation_holdout`）提供了全 8 类风险覆盖与零泄露端到端验证底座，但 $N=8$ holdout **明确不满足确认性优效统计功效**；若未来要发表显著性统计结论，必须在保持同一契约与零重叠前提下扩充 holdout 至 $N \ge 32$（针对 $+20\text{ pp}$）或 $N \ge 64$（针对 $+15\text{ pp}$）。
+> **非劣效（$-5\text{ pp}$）样本量假设显式披露**（单侧 $\alpha = 0.025$，$80\%$ 功效，$p_{\text{disc}} = 0.30$）：
+> - 若真实通过率差为 $\Delta_{\text{true}} = 0\text{ pp}$（零增益仅省成本），验证 $-5\text{ pp}$ 非劣效需 **$N \ge 942$**；
+> - 若真实通过率差为 $\Delta_{\text{true}} = +10\text{ pp}$，需 **$N \ge 102$**（档 B $N = 112$ 可覆盖）；
+> - 若真实通过率差为 $\Delta_{\text{true}} = +15\text{ pp}$，需 **$N \ge 55$**（档 A $N = 64$ 与档 B $N = 112$ 均可覆盖）。
+>
+> **诚实声明**：当前 Phase 3 冻结的 16 题语料（8 `dev_calibration` + 8 `validation_holdout`）提供了全 8 类风险覆盖与零泄露端到端验证底座，但 $N=8$ holdout **明确不满足确认性优效统计功效**；若未来要发表显著性统计结论，必须在保持同一契约与零重叠前提下扩充 holdout 至 **$N = 64$**（仅针对 $+20\text{ pp}$ 大效应）或 **$N = 112$**（针对 $+15\text{ pp}$ MME 完整确认）。
 
 ---
 
@@ -160,7 +168,7 @@
 |---|---|
 | **Model & Route** | 固定为 `deepseek-v4.1-flash-1017`（复用现有 Sub2API key，遵循 Owner 2026-11-02/03 裁决：严禁新建/轮换 key、严禁修改配额、不使用 Claude） |
 | **Core Commit SHA** | 启动时实际运行的 `LumenCortex-Core` 完整 40 位 commit SHA |
-| **Corpus Manifest SHA-256** | `646001e6e6b7b74e7d5b2da0cd2d72b63b0c8af18d306da944df4ff1705399b4`（`docs/cognitive-evolution/experiments/ACI-PHASE3/corpus-manifest.json`） |
+| **Corpus Manifest SHA-256** | `e73ed22ba18f5d085a33911f2f5e17ce178366301d2e9ed1c96bb6305ad3a193`（`docs/cognitive-evolution/experiments/ACI-PHASE3/corpus-manifest.json`） |
 | **Calibration Artifact SHA-256** | Stage A 冻结后产出并写入 Stage B 启动配置（Stage A 运行前为 `UNSET_STAGE_A_PENDING`） |
 | **预算与费用计量规则** | 按 Owner 2026-11-03 裁决：新阶段不设人工美元/请求硬帽，保留单 trial 超时与防死循环守卫；真实花费严格取自经审批的 Sub2API 账单，**严禁**将 `models.dev` 参考价当作实际成本 |
 | **Live-Wiring 前置工程门禁** | 当前 `EngineID10Wired == false`（Phase 3 严格未修改 Core 生产路径）。在启动任何真实在线 Stage A/B 前，须在独立授权的最小 Core/Runner 接线变更中完成 `32-aci-phase3-empirical-readiness-design.md` §1.4 定义的**最小只读 step-boundary hook 接线**并通过 `-race` 验证 |

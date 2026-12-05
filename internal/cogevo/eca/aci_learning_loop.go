@@ -1,9 +1,12 @@
 package eca
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 	"time"
@@ -20,7 +23,8 @@ var (
 	ErrLearningNoContrastiveEpisode    = errors.New("learning loop: session lacks causally closed Failure->Repair->Resolution contrastive episode")
 	ErrLearningNonGeneralizableNoProbe = errors.New("learning loop: verified repair lacks a disambiguating read-only probe and is non-generalizable")
 	ErrLearningInvalidSchema           = errors.New("learning loop: synthesized DiagnosticRepairSchema failed structural validation")
-	ErrReplicationNotIndependent       = errors.New("learning loop: replication session must be distinct from origin session and lineage")
+	ErrReplicationNotIndependent       = errors.New("learning loop: replication session must be distinct from origin session, provenance closure, and lineage")
+	ErrReplicationProvenanceInvalid    = errors.New("learning loop: replication or origin provenance closure failed snapshot authorization")
 )
 
 // FieldObservabilitySummary reports exact step-level observation counts for one ACIStepEvidenceAudit field.
@@ -35,9 +39,9 @@ type FieldObservabilitySummary struct {
 	CoverageRatio float64 `json:"coverageRatio"`
 }
 
-// ObservabilityCoverageReport captures per-field audit coverage and authoritative Core SQLite
-// artifact presence for a real or historical session (ACI-P3-01).
-type ObservabilityCoverageReport struct {
+// SessionObservabilityReport quantifies real Core observability across all 12 ACIStepEvidenceAudit
+// fields, tri-state observation flags, and underlying Core SQLite authoritative tables (ACI-P3-01).
+type SessionObservabilityReport struct {
 	SessionID                    string                      `json:"sessionId"`
 	SessionFenced                bool                        `json:"sessionFenced"`
 	StepCount                    int                         `json:"stepCount"`
@@ -53,10 +57,10 @@ type ObservabilityCoverageReport struct {
 	Fields                       []FieldObservabilitySummary `json:"fields"`
 }
 
-// MeasurePublicSessionObservability measures exact per-field observation coverage across all
-// ACIStepEvidenceAudit fields plus authoritative Core SQLite table presence (ACI-P3-01).
-func MeasurePublicSessionObservability(rec *PublicSessionRecord, steps []ACIStepInput) ObservabilityCoverageReport {
-	rep := ObservabilityCoverageReport{
+// MeasurePublicSessionObservability inspects a real PublicSessionRecord and its derived ACIStepInput
+// sequence to produce an exact per-field observability coverage report (ACI-P3-01).
+func MeasurePublicSessionObservability(rec *PublicSessionRecord, steps []ACIStepInput) SessionObservabilityReport {
+	rep := SessionObservabilityReport{
 		StepCount: len(steps),
 	}
 	if rec != nil {
@@ -76,7 +80,7 @@ func MeasurePublicSessionObservability(rec *PublicSessionRecord, steps []ACIStep
 			calls := monitor.Calls(rec.Session)
 			rep.TotalToolCalls = len(calls)
 			for _, c := range calls {
-				if len(c.RawArgs) > 0 && json.Valid(c.RawArgs) {
+				if isStrictJSONObject(c.RawArgs) {
 					rep.StructuredRawArgsCalls++
 				}
 			}
@@ -174,37 +178,47 @@ func DefaultGroundedLearningOptions(candidateID, version, claimKey string) Groun
 // Core SQLite Session -> Public Evidence Adapter -> ContrastiveEpisode -> DiagnosticRepairSchema
 // -> L2 EpistemicItem -> GroundedPrecedent (+ any competing counterexample L2 items).
 type LearnedPrecedentArtifact struct {
-	OriginSessionID         string              `json:"originSessionId"`
-	OriginLineageRoot       string              `json:"originLineageRoot"`
-	OriginTaskStateVersion  int64               `json:"originTaskStateVersion"`
-	OriginVerifySeq         int64               `json:"originVerifySeq"`
-	Precedent               GroundedPrecedent   `json:"precedent"`
-	CompetingEpistemicItems []EpistemicItem     `json:"competingEpistemicItems,omitempty"`
-	ObservedRefs            map[string]bool     `json:"observedRefs"`
-	VersionBindings         map[string]string   `json:"versionBindings"`
-	ReplicatedSessions      []string            `json:"replicatedSessions,omitempty"`
-	CounterexampleSessions  []string            `json:"counterexampleSessions,omitempty"`
+	OriginSessionID         string            `json:"originSessionId"`
+	OriginLineageRoot       string            `json:"originLineageRoot"`
+	OriginProvenanceClosure []string          `json:"originProvenanceClosure"`
+	OriginTaskStateVersion  int64             `json:"originTaskStateVersion"`
+	OriginVerifySeq         int64             `json:"originVerifySeq"`
+	Precedent               GroundedPrecedent `json:"precedent"`
+	CompetingEpistemicItems []EpistemicItem   `json:"competingEpistemicItems,omitempty"`
+	ObservedRefs            map[string]bool   `json:"observedRefs"`
+	VersionBindings         map[string]string `json:"versionBindings"`
+	ReplicatedSessions      []string          `json:"replicatedSessions,omitempty"`
+	CounterexampleSessions  []string          `json:"counterexampleSessions,omitempty"`
 }
 
 // LearnSchemaFromPublicSession executes the offline grounded experience formation stage strictly
-// from committed Core SQLite evidence (no hand-crafted schemas, no shell-text verification fakes):
+// from committed Core SQLite evidence (no hand-crafted schemas, no detached caller steps, no
+// post-verification unverified mutations):
 //
 //	Failure -> Hypothesis -> Disambiguating Probe -> Repair -> Committed Verification
 //	  -> ContrastiveEpisode -> DiagnosticRepairSchema (with StructuredProbeArgs)
 //	  -> L2 EpistemicItem -> GroundedPrecedent (SchemaCandidate, VerificationPassCount=1).
-func LearnSchemaFromPublicSession(rec *PublicSessionRecord, steps []ACIStepInput, opts GroundedLearningOptions) (*LearnedPrecedentArtifact, error) {
+func LearnSchemaFromPublicSession(rec *PublicSessionRecord, opts GroundedLearningOptions) (*LearnedPrecedentArtifact, error) {
 	if rec == nil || rec.Session == nil {
 		return nil, errors.New("learning loop: nil session record")
 	}
 	if rec.SessionFenced {
 		return nil, fmt.Errorf("%w: session=%s", ErrPublicSessionFenced, rec.Session.ID)
 	}
+
+	// Derive step sequence internally from rec so detached/mismatched steps can NEVER bless an
+	// unverified session (Sol R1 P1-1).
+	steps, err := ConvertPublicSessionToACISteps(rec, PublicEvidenceOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("learning loop: derive public steps: %w", err)
+	}
 	if len(steps) == 0 {
 		return nil, ErrLearningNoContrastiveEpisode
 	}
 
-	// 1. Require authoritative committed terminal VerificationRecord == passed bound to task_states
-	// (no subsequent failed verification or unrecovered domain failure after that pass).
+	// 1. Require authoritative committed terminal VerificationRecord == passed bound to task_states.
+	// Any subsequent failed verification, unrecovered domain failure, OR unverified mutation
+	// (EditActionDelta > 0) strictly invalidates the earlier pass (Carbon R1 P1-1 / Sol R1 P1-1).
 	var (
 		verifyStepIdx     = -1
 		verifyTaskVersion int64
@@ -213,7 +227,7 @@ func LearnSchemaFromPublicSession(rec *PublicSessionRecord, steps []ACIStepInput
 	for i, st := range steps {
 		switch st.VerifyPassedState {
 		case ObsTrue:
-			if st.VerifyPassed && st.EvidenceAudit.TaskStateVersion > 0 {
+			if st.VerifyPassed && st.EvidenceAudit != nil && st.EvidenceAudit.TaskStateVersion > 0 && st.EvidenceAudit.MaxCommittedSeq > 0 {
 				verifyStepIdx = i
 				verifyTaskVersion = st.EvidenceAudit.TaskStateVersion
 				verifyStepSeq = st.EvidenceAudit.MaxCommittedSeq
@@ -223,23 +237,47 @@ func LearnSchemaFromPublicSession(rec *PublicSessionRecord, steps []ACIStepInput
 			verifyTaskVersion = 0
 			verifyStepSeq = 0
 		default:
-			if st.FailureState == ObsTrue && st.FailureKind == ACIFailureDomain {
+			if (st.FailureState == ObsTrue && st.FailureKind == ACIFailureDomain) || st.EditActionDelta > 0 {
 				verifyStepIdx = -1
 				verifyTaskVersion = 0
 				verifyStepSeq = 0
 			}
 		}
 	}
-	if verifyStepIdx < 0 {
+	if verifyStepIdx < 0 || verifyStepSeq <= 0 {
 		return nil, fmt.Errorf("%w: session=%s", ErrLearningUnverified, rec.Session.ID)
 	}
 
-	// 2. Extract causally closed ContrastiveEpisode directly from real monitor.Calls(rec.Session).
-	calls := monitor.Calls(rec.Session)
-	preconditions := opts.Preconditions
-	if len(preconditions) == 0 {
+	// 2. Bound calls strictly to <= verifyStepSeq and reject any mutating call committed after
+	// verifyStepSeq so an earlier genuine pass can never authorize a trailing unverified repair.
+	allCalls := monitor.Calls(rec.Session)
+	var calls []monitor.Call
+	for _, c := range allCalls {
+		if c.Seq > verifyStepSeq {
+			if !c.NotStarted && (c.Mutating || editTools[c.Tool]) {
+				return nil, fmt.Errorf("%w: session=%s has unverified post-pass mutation at seq=%d > verifySeq=%d", ErrLearningUnverified, rec.Session.ID, c.Seq, verifyStepSeq)
+			}
+			continue
+		}
+		calls = append(calls, c)
+	}
+
+	var preconditions []knowledge.Assertion
+	if len(opts.Preconditions) > 0 {
+		if len(opts.Preconditions) > 3 {
+			return nil, fmt.Errorf("%w: explicit preconditions exceed max 3", ErrLearningInvalidSchema)
+		}
+		preconditions = make([]knowledge.Assertion, len(opts.Preconditions))
+		for i, a := range opts.Preconditions {
+			if err := a.Validate(); err != nil {
+				return nil, fmt.Errorf("%w: invalid explicit precondition[%d]: %v", ErrLearningInvalidSchema, i, err)
+			}
+			preconditions[i] = a
+		}
+	} else {
 		preconditions = deriveGroundedPreconditions(calls)
 	}
+
 	verifyAssertion := knowledge.Assertion{
 		Kind:   knowledge.AssertConfigValue,
 		Target: "verification/task_state.json",
@@ -249,6 +287,13 @@ func LearnSchemaFromPublicSession(rec *PublicSessionRecord, steps []ACIStepInput
 	ep, ok := ExtractContrastiveEpisode(rec.Session.ID, calls, preconditions, verifyAssertion)
 	if !ok || ep == nil {
 		return nil, fmt.Errorf("%w: session=%s", ErrLearningNoContrastiveEpisode, rec.Session.ID)
+	}
+	// Ensure no unverified workspace mutation occurred after the episode's resolution call up to verifyStepSeq.
+	resolveSeq := calls[ep.VerifyPassIdx].Seq
+	for _, c := range calls {
+		if c.Seq > resolveSeq && !c.NotStarted && (editTools[c.Tool] || (c.Mutating && !isReadOnlyRepairCommand(c))) {
+			return nil, fmt.Errorf("%w: session=%s has unverified mutation at seq=%d after resolution seq=%d", ErrLearningUnverified, rec.Session.ID, c.Seq, resolveSeq)
+		}
 	}
 	if strings.TrimSpace(opts.LineageRoot) != "" {
 		ep.LineageRoot = strings.TrimSpace(opts.LineageRoot)
@@ -271,13 +316,12 @@ func LearnSchemaFromPublicSession(rec *PublicSessionRecord, steps []ACIStepInput
 		return nil, fmt.Errorf("%w: session=%s missing structured probe args", ErrLearningNonGeneralizableNoProbe, rec.Session.ID)
 	}
 
-	// Record proven revision availability from committed timestamps in rec.
 	availAt := provenRecordAvailability(rec)
 	if !availAt.IsZero() {
 		schema.LastObservedAt = availAt
 	}
 
-	// 5. Compute committed message sequence bounds for Locator-Only delivery.
+	// 5. Compute committed message sequence bounds & full origin provenance closure.
 	firstSeq, lastSeq := int64(0), verifyStepSeq
 	if len(rec.Session.Seqs) > 0 {
 		firstSeq = rec.Session.Seqs[0]
@@ -310,12 +354,13 @@ func LearnSchemaFromPublicSession(rec *PublicSessionRecord, steps []ACIStepInput
 		lineageRoot = canonicalSessionLineage(rec.Session.ID)
 	}
 
+	originClosure := collectSessionSourceClosure(rec.Session.ID, rec.Session.ProvenanceSources)
 	obsRef := fmt.Sprintf("%s:%d", rec.Session.ID, verifyStepSeq)
 	item := EpistemicItem{
 		ID:                 candID,
 		ClaimKey:           claimKey,
 		Version:            candVer,
-		ProvenanceSessions: []string{rec.Session.ID},
+		ProvenanceSessions: slices.Clone(originClosure),
 		Polarity:           +1,
 		Justifications:     [][]belief.Locator{{{Kind: belief.Obs, Ref: obsRef}}},
 	}
@@ -332,36 +377,37 @@ func LearnSchemaFromPublicSession(rec *PublicSessionRecord, steps []ACIStepInput
 	}
 
 	prec := GroundedPrecedent{
-		CandidateID:                candID,
-		CandidateVersion:           candVer,
-		Session:                    rec.Session,
-		Locator:                    HintLocator{SessionID: rec.Session.ID, FirstSeq: firstSeq, LastSeq: lastSeq, Ordinal: 1},
-		ErrorClass:                 errClass,
-		Schema:                     &schema,
-		EpistemicItem:              item,
-		VersionStatus:              verStatus,
-		VerificationPassCount:      1, // Single pass NEVER auto-promotes to cross-scope Level 3!
-		CrossProjectOrCrossVersion: opts.CrossProjectOrCrossVersion,
-		CrossScopeRevalidated:      false,
-		RequiredDisambiguationCues: reqCues,
-		MetadataTags:               slices.Clone(opts.MetadataTags),
+		CandidateID:                 candID,
+		CandidateVersion:            candVer,
+		Session:                     rec.Session,
+		Locator:                     HintLocator{SessionID: rec.Session.ID, FirstSeq: firstSeq, LastSeq: lastSeq, Ordinal: 1},
+		ErrorClass:                  errClass,
+		Schema:                      &schema,
+		EpistemicItem:               item,
+		VersionStatus:               verStatus,
+		VerificationPassCount:       1, // Single pass NEVER auto-promotes to cross-scope Level 3!
+		CrossProjectOrCrossVersion:  opts.CrossProjectOrCrossVersion,
+		CrossScopeRevalidated:       false,
+		RequiredDisambiguationCues:  reqCues,
+		MetadataTags:                slices.Clone(opts.MetadataTags),
 		AllowStrategyRecommendation: false,
-		AvailableAt:                availAt,
+		AvailableAt:                 availAt,
 	}
 
 	return &LearnedPrecedentArtifact{
-		OriginSessionID:        rec.Session.ID,
-		OriginLineageRoot:      lineageRoot,
-		OriginTaskStateVersion: verifyTaskVersion,
-		OriginVerifySeq:        verifyStepSeq,
-		Precedent:              prec,
-		ObservedRefs:           map[string]bool{obsRef: true},
-		VersionBindings:        map[string]string{candID: candVer},
+		OriginSessionID:         rec.Session.ID,
+		OriginLineageRoot:       lineageRoot,
+		OriginProvenanceClosure: originClosure,
+		OriginTaskStateVersion:  verifyTaskVersion,
+		OriginVerifySeq:         verifyStepSeq,
+		Precedent:               prec,
+		ObservedRefs:            map[string]bool{obsRef: true},
+		VersionBindings:         map[string]string{candID: candVer},
 	}, nil
 }
 
-// ReplicationEvidenceRequest supplies explicit scope metadata when validating or revising a
-// learned schema against a second, independent real Core SQLite session.
+// ReplicationEvidenceRequest supplies explicit scope metadata and optional snapshot authority when
+// validating or revising a learned schema against a second, independent real Core SQLite session.
 type ReplicationEvidenceRequest struct {
 	LineageRoot             string
 	ContextSummary          string
@@ -369,15 +415,18 @@ type ReplicationEvidenceRequest struct {
 	RequireIndependent      bool
 	AllowStrategyAfterValid bool
 	NullArmBaseline         *float64
+	SnapshotWorld           SnapshotWorld // optional: when provided, authorizes full origin+replication source closure before mutation
 }
 
 // ReplicationOutcome summarizes the auditable state transition produced by ReplicateLearnedPrecedent.
 type ReplicationOutcome struct {
 	SessionID              string               `json:"sessionId"`
 	IndependentLineage     bool                 `json:"independentLineage"`
+	FailureMatched         bool                 `json:"failureMatched"`
 	ProbeMatched           bool                 `json:"probeMatched"`
 	ProbeReason            string               `json:"probeReason"`
 	RepairAttempted        bool                 `json:"repairAttempted"`
+	VerdictStatus          string               `json:"verdictStatus"` // "passed" | "failed" | "unknown" | "unrelated_no_matching_failure" | "inapplicable_probe_mismatch"
 	VerifiedSuccess        bool                 `json:"verifiedSuccess"`
 	LifecycleBefore        SchemaLifecycleState `json:"lifecycleBefore"`
 	LifecycleAfter         SchemaLifecycleState `json:"lifecycleAfter"`
@@ -388,9 +437,12 @@ type ReplicationOutcome struct {
 }
 
 // ReplicateLearnedPrecedent validates or revises a LearnedPrecedentArtifact using a second real
-// Core SQLite session (independent replication, false-analogy counterexample, or L2 epistemic
-// revision). All evidence is read from repRec + repSteps; provenance closures grow monotonically.
-func ReplicateLearnedPrecedent(artifact *LearnedPrecedentArtifact, repRec *PublicSessionRecord, repSteps []ACIStepInput, req ReplicationEvidenceRequest) (ReplicationOutcome, error) {
+// Core SQLite session. It derives steps internally from repRec, enforces full provenance-closure
+// independence and optional SnapshotWorld authorization, requires strict causal ordering
+// (Matching Domain Failure -> Pre-Repair Matching Read-Only Probe -> Repair Mutation -> Post-Repair
+// Committed Authoritative Verdict), keeps UNKNOWN distinct from FAILED, and preserves repeated
+// counterexample attribution even after SchemaNeedsRevision.
+func ReplicateLearnedPrecedent(ctx context.Context, artifact *LearnedPrecedentArtifact, repRec *PublicSessionRecord, req ReplicationEvidenceRequest) (ReplicationOutcome, error) {
 	if artifact == nil || artifact.Precedent.Schema == nil {
 		return ReplicationOutcome{}, errors.New("learning loop: nil artifact or schema")
 	}
@@ -401,77 +453,225 @@ func ReplicateLearnedPrecedent(artifact *LearnedPrecedentArtifact, repRec *Publi
 		return ReplicationOutcome{}, fmt.Errorf("%w: replication session=%s", ErrPublicSessionFenced, repRec.Session.ID)
 	}
 
+	repSteps, err := ConvertPublicSessionToACISteps(repRec, PublicEvidenceOptions{})
+	if err != nil {
+		return ReplicationOutcome{}, fmt.Errorf("learning loop: derive replication steps: %w", err)
+	}
+
 	repLineage := strings.TrimSpace(req.LineageRoot)
 	if repLineage == "" {
 		repLineage = canonicalSessionLineage(repRec.Session.ID)
 	}
-	independent := repRec.Session.ID != artifact.OriginSessionID &&
+
+	// Build full provenance source closures (including Session.ProvenanceSources) BEFORE any mutation.
+	repClosure := collectSessionSourceClosure(repRec.Session.ID, repRec.Session.ProvenanceSources)
+	existingClosure := collectExistingArtifactClosure(artifact)
+
+	// Authorize full closure against current SnapshotWorld when supplied, and expand transitive
+	// derived ancestors so a derived session can never masquerade as independent (Sol R1 P1-2).
+	if req.SnapshotWorld != nil {
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		allKeys := mergeUniqueStrings(existingClosure, repClosure)
+		snap, snapErr := req.SnapshotWorld.AcquireSnapshot(ctx, SnapshotKeys{Sessions: allKeys})
+		if snapErr != nil || snap == nil || !snap.Consistent {
+			return ReplicationOutcome{}, fmt.Errorf("%w: snapshot acquire failed: %v", ErrReplicationProvenanceInvalid, snapErr)
+		}
+		repClosure = expandDerivedClosure(repClosure, snap.SessionDerivedFrom)
+		existingClosure = expandDerivedClosure(existingClosure, snap.SessionDerivedFrom)
+		fullAuthClosure := mergeUniqueStrings(existingClosure, repClosure)
+		for _, sid := range fullAuthClosure {
+			if snap.FencedSessions[sid] {
+				return ReplicationOutcome{}, fmt.Errorf("%w: source session %s is fenced/withdrawn", ErrReplicationProvenanceInvalid, sid)
+			}
+		}
+		if valErr := req.SnapshotWorld.ValidateExposure(ctx, snap.Revision, fullAuthClosure); valErr != nil {
+			return ReplicationOutcome{}, fmt.Errorf("%w: exposure validation failed: %v", ErrReplicationProvenanceInvalid, valErr)
+		}
+	}
+
+	closureOverlap := slicesOverlap(existingClosure, repClosure)
+	independent := !closureOverlap &&
+		repRec.Session.ID != artifact.OriginSessionID &&
 		!hasProvenanceLineage(artifact.Precedent.Schema.ProvenanceSessions, artifact.Precedent.Schema.OriginLineageRoots, repRec.Session.ID, repLineage)
 	if req.RequireIndependent && !independent {
 		return ReplicationOutcome{}, fmt.Errorf("%w: origin=%s replication=%s", ErrReplicationNotIndependent, artifact.OriginSessionID, repRec.Session.ID)
 	}
 
-	// Extract committed probe outputs and repair/verification evidence directly from repRec + repSteps.
+	schema := artifact.Precedent.Schema
+	beforeLife := schema.State
 	calls := monitor.Calls(repRec.Session)
-	var probeChunks []string
-	repairAttempted := false
+
+	// 1. Causal Step A: Locate an observed domain failure matching the schema signature / error class.
+	failSeq := findMatchingFailureSeq(calls, repSteps, schema.Signature, artifact.Precedent.ErrorClass)
+	if failSeq <= 0 {
+		return ReplicationOutcome{
+			SessionID:             repRec.Session.ID,
+			IndependentLineage:    independent,
+			FailureMatched:        false,
+			ProbeMatched:          false,
+			ProbeReason:           "no_matching_domain_failure",
+			VerdictStatus:         "unrelated_no_matching_failure",
+			LifecycleBefore:       beforeLife,
+			LifecycleAfter:        beforeLife,
+			VerificationPassCount: artifact.Precedent.VerificationPassCount,
+			CrossScopeRevalidated: artifact.Precedent.CrossScopeRevalidated,
+		}, nil
+	}
+
+	// 2. Causal Step B: Find the first edit repair & last mutating call strictly AFTER failSeq.
+	var (
+		firstRepairSeq  int64
+		lastMutatingSeq int64
+		repairAttempted bool
+	)
 	for _, c := range calls {
-		if c.Outcome == monitor.OK && readProbeTools[c.Tool] && strings.TrimSpace(c.Result) != "" {
-			probeChunks = append(probeChunks, c.Result)
+		if c.Seq <= failSeq || c.NotStarted {
+			continue
 		}
-		if !c.NotStarted && editTools[c.Tool] {
+		if editTools[c.Tool] {
+			if firstRepairSeq == 0 {
+				firstRepairSeq = c.Seq
+			}
 			repairAttempted = true
+			if c.Seq > lastMutatingSeq {
+				lastMutatingSeq = c.Seq
+			}
+		} else if c.Mutating && !isReadOnlyRepairCommand(c) && repairAttempted {
+			if c.Seq > lastMutatingSeq {
+				lastMutatingSeq = c.Seq
+			}
 		}
 	}
-	probeOut := strings.Join(probeChunks, "\n")
-	probeMatched, probeReason := EvaluateDisambiguatingProbe(*artifact.Precedent.Schema, probeOut, req.ContextSummary)
 
-	var (
-		verifiedSuccess bool
-		verifySeq       int64
-	)
-	for _, st := range repSteps {
-		if st.EditActionDelta > 0 {
-			repairAttempted = true
+	// 3. Causal Step C: Collect ONLY successful read-only probe outputs matching the schema's probe
+	// tool (and target path when structured) strictly AFTER failSeq and BEFORE firstRepairSeq.
+	expectedProbeTool := strings.TrimSpace(schema.Probe.Tool)
+	expectedProbePath := ""
+	if schema.Probe.ProbeArgs != nil {
+		if pv, ok := schema.Probe.ProbeArgs.Args["path"]; ok && pv.Kind == ProbeArgString {
+			expectedProbePath = strings.TrimSpace(pv.String)
 		}
-		switch st.VerifyPassedState {
-		case ObsTrue:
-			if st.VerifyPassed && st.EvidenceAudit.TaskStateVersion > 0 {
-				verifiedSuccess = true
-				verifySeq = st.EvidenceAudit.MaxCommittedSeq
-			}
-		case ObsFalse:
-			verifiedSuccess = false
-			if st.EvidenceAudit.MaxCommittedSeq > 0 {
-				verifySeq = st.EvidenceAudit.MaxCommittedSeq
-			}
-		default:
-			if st.FailureState == ObsTrue && st.FailureKind == ACIFailureDomain {
-				verifiedSuccess = false
-			}
-			if st.EvidenceAudit.MaxCommittedSeq > verifySeq {
-				verifySeq = st.EvidenceAudit.MaxCommittedSeq
+	}
+	var probeChunks []string
+	for _, c := range calls {
+		if c.Seq <= failSeq || c.NotStarted || c.Outcome != monitor.OK {
+			continue
+		}
+		if firstRepairSeq > 0 && c.Seq >= firstRepairSeq {
+			break
+		}
+		if !readProbeTools[c.Tool] || strings.TrimSpace(c.Result) == "" {
+			continue
+		}
+		if expectedProbeTool != "" && c.Tool != expectedProbeTool {
+			continue
+		}
+		if expectedProbePath != "" {
+			if callPath, ok := extractStrictJSONPath(c.RawArgs); ok && callPath != "" && callPath != expectedProbePath {
+				continue
 			}
 		}
+		probeChunks = append(probeChunks, c.Result)
+	}
+	probeOut := strings.Join(probeChunks, "\n")
+
+	// Allow counterexample cue attribution even when schema was already demoted to SchemaNeedsRevision
+	// (Carbon R1 P2-3), while keeping positive promotion strictly gated on Candidate/Validated below.
+	evalSchema := *schema
+	if beforeLife == SchemaNeedsRevision {
+		evalSchema.State = SchemaCandidate
+	}
+	probeMatched, probeReason := EvaluateDisambiguatingProbe(evalSchema, probeOut, req.ContextSummary)
+
+	if !probeMatched {
+		return ReplicationOutcome{
+			SessionID:             repRec.Session.ID,
+			IndependentLineage:    independent,
+			FailureMatched:        true,
+			ProbeMatched:          false,
+			ProbeReason:           probeReason,
+			RepairAttempted:       repairAttempted,
+			VerdictStatus:         "inapplicable_probe_mismatch",
+			LifecycleBefore:       beforeLife,
+			LifecycleAfter:        beforeLife,
+			VerificationPassCount: artifact.Precedent.VerificationPassCount,
+			CrossScopeRevalidated: artifact.Precedent.CrossScopeRevalidated,
+		}, nil
+	}
+	if !repairAttempted {
+		return ReplicationOutcome{
+			SessionID:             repRec.Session.ID,
+			IndependentLineage:    independent,
+			FailureMatched:        true,
+			ProbeMatched:          true,
+			ProbeReason:           probeReason,
+			RepairAttempted:       false,
+			VerdictStatus:         "unknown",
+			LifecycleBefore:       beforeLife,
+			LifecycleAfter:        beforeLife,
+			VerificationPassCount: artifact.Precedent.VerificationPassCount,
+			CrossScopeRevalidated: artifact.Precedent.CrossScopeRevalidated,
+		}, nil
+	}
+
+	// 4. Causal Step D: Determine authoritative post-repair verdict strictly AFTER lastMutatingSeq,
+	// keeping UNKNOWN strictly distinct from FAILED (Sol R1 P1-2 / Carbon R1 P1-1).
+	verdict, verifySeq := evaluatePostRepairVerdict(repSteps, calls, firstRepairSeq, lastMutatingSeq)
+	if verdict == "unknown" {
+		// Missing verification is UNKNOWN, NOT a failure: do NOT promote AND do NOT create an L2 conflict!
+		return ReplicationOutcome{
+			SessionID:             repRec.Session.ID,
+			IndependentLineage:    independent,
+			FailureMatched:        true,
+			ProbeMatched:          true,
+			ProbeReason:           probeReason,
+			RepairAttempted:       true,
+			VerdictStatus:         "unknown",
+			VerifiedSuccess:       false,
+			LifecycleBefore:       beforeLife,
+			LifecycleAfter:        beforeLife,
+			VerificationPassCount: artifact.Precedent.VerificationPassCount,
+			CrossScopeRevalidated: artifact.Precedent.CrossScopeRevalidated,
+		}, nil
+	}
+
+	verifiedSuccess := verdict == "passed"
+	// Positive promotion is forbidden once a schema is already in SchemaNeedsRevision / SchemaRejected.
+	if verifiedSuccess && beforeLife != SchemaCandidate && beforeLife != SchemaValidated {
+		return ReplicationOutcome{
+			SessionID:             repRec.Session.ID,
+			IndependentLineage:    independent,
+			FailureMatched:        true,
+			ProbeMatched:          true,
+			ProbeReason:           "ineligible_schema_state:" + string(beforeLife),
+			RepairAttempted:       true,
+			VerdictStatus:         "passed",
+			VerifiedSuccess:       true,
+			LifecycleBefore:       beforeLife,
+			LifecycleAfter:        beforeLife,
+			VerificationPassCount: artifact.Precedent.VerificationPassCount,
+			CrossScopeRevalidated: artifact.Precedent.CrossScopeRevalidated,
+		}, nil
 	}
 
 	obsAt := provenRecordAvailability(repRec)
-	beforeLife := artifact.Precedent.Schema.State
-	ceBefore := len(artifact.Precedent.Schema.Counterexamples)
+	ceBefore := len(schema.Counterexamples)
 
-	ApplyInterventionalFeedbackWithPolicy(artifact.Precedent.Schema, InterventionalFeedback{
+	ApplyInterventionalFeedbackWithPolicy(schema, InterventionalFeedback{
 		SessionID:             repRec.Session.ID,
 		LineageRoot:           repLineage,
-		ProbeMatched:          probeMatched,
-		RepairAttempted:       repairAttempted,
+		ProbeMatched:          true,
+		RepairAttempted:       true,
 		VerifiedSuccess:       verifiedSuccess,
 		DistinguishingContext: req.DistinguishingContext,
 		ObservedAt:            obsAt,
 		NullArmBaselineMean:   req.NullArmBaseline,
 	})
 
-	afterLife := artifact.Precedent.Schema.State
-	ceRecorded := len(artifact.Precedent.Schema.Counterexamples) > ceBefore
+	afterLife := schema.State
+	ceRecorded := len(schema.Counterexamples) > ceBefore
 	obsRef := fmt.Sprintf("%s:%d", repRec.Session.ID, verifySeq)
 	if artifact.ObservedRefs == nil {
 		artifact.ObservedRefs = make(map[string]bool)
@@ -482,7 +682,7 @@ func ReplicateLearnedPrecedent(artifact *LearnedPrecedentArtifact, repRec *Publi
 	}
 
 	// Monotonically sync AvoidWhenCues from the updated schema.
-	for _, aw := range artifact.Precedent.Schema.AvoidWhen {
+	for _, aw := range schema.AvoidWhen {
 		if aw != "" && !slices.Contains(artifact.Precedent.AvoidWhenCues, aw) {
 			artifact.Precedent.AvoidWhenCues = append(artifact.Precedent.AvoidWhenCues, aw)
 		}
@@ -491,22 +691,27 @@ func ReplicateLearnedPrecedent(artifact *LearnedPrecedentArtifact, repRec *Publi
 	out := ReplicationOutcome{
 		SessionID:              repRec.Session.ID,
 		IndependentLineage:     independent,
-		ProbeMatched:           probeMatched,
+		FailureMatched:         true,
+		ProbeMatched:           true,
 		ProbeReason:            probeReason,
-		RepairAttempted:        repairAttempted,
+		RepairAttempted:        true,
+		VerdictStatus:          verdict,
 		VerifiedSuccess:        verifiedSuccess,
 		LifecycleBefore:        beforeLife,
 		LifecycleAfter:         afterLife,
 		CounterexampleRecorded: ceRecorded,
 	}
 
-	if probeMatched && repairAttempted && verifiedSuccess && independent {
+	if verifiedSuccess && independent {
 		artifact.Precedent.VerificationPassCount++
 		if !slices.Contains(artifact.ReplicatedSessions, repRec.Session.ID) {
 			artifact.ReplicatedSessions = append(artifact.ReplicatedSessions, repRec.Session.ID)
 		}
-		if !slices.Contains(artifact.Precedent.EpistemicItem.ProvenanceSessions, repRec.Session.ID) {
-			artifact.Precedent.EpistemicItem.ProvenanceSessions = append(artifact.Precedent.EpistemicItem.ProvenanceSessions, repRec.Session.ID)
+		// Publish the FULL source closure (including derived provenance sources) into EpistemicItem.
+		for _, sid := range repClosure {
+			if !slices.Contains(artifact.Precedent.EpistemicItem.ProvenanceSessions, sid) {
+				artifact.Precedent.EpistemicItem.ProvenanceSessions = append(artifact.Precedent.EpistemicItem.ProvenanceSessions, sid)
+			}
 		}
 		artifact.Precedent.EpistemicItem.Justifications = append(
 			artifact.Precedent.EpistemicItem.Justifications,
@@ -518,9 +723,9 @@ func ReplicateLearnedPrecedent(artifact *LearnedPrecedentArtifact, repRec *Publi
 				artifact.Precedent.AllowStrategyRecommendation = true
 			}
 		}
-	} else if probeMatched && repairAttempted && !verifiedSuccess {
-		// Counterexample triggers L2 epistemic revision via a competing Polarity=-1 EpistemicItem
-		// on the same ClaimKey, backed by the counterexample session's committed observation.
+	} else if !verifiedSuccess {
+		// Authoritative post-repair failure triggers L2 epistemic revision via a competing Polarity=-1
+		// EpistemicItem carrying the FULL replication provenance closure.
 		if !slices.Contains(artifact.CounterexampleSessions, repRec.Session.ID) {
 			artifact.CounterexampleSessions = append(artifact.CounterexampleSessions, repRec.Session.ID)
 		}
@@ -529,7 +734,7 @@ func ReplicateLearnedPrecedent(artifact *LearnedPrecedentArtifact, repRec *Publi
 			ID:                 conflictID,
 			ClaimKey:           artifact.Precedent.EpistemicItem.ClaimKey,
 			Version:            artifact.Precedent.CandidateVersion,
-			ProvenanceSessions: []string{repRec.Session.ID},
+			ProvenanceSessions: slices.Clone(repClosure),
 			Polarity:           -1,
 			Justifications:     [][]belief.Locator{{{Kind: belief.Obs, Ref: obsRef}}},
 		})
@@ -545,23 +750,46 @@ func ReplicateLearnedPrecedent(artifact *LearnedPrecedentArtifact, repRec *Publi
 	return out, nil
 }
 
+func isStrictJSONObject(raw json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return false
+	}
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	var obj map[string]any
+	if err := dec.Decode(&obj); err != nil || obj == nil {
+		return false
+	}
+	var trailing any
+	return errors.Is(dec.Decode(&trailing), io.EOF)
+}
+
+func extractStrictJSONPath(raw json.RawMessage) (string, bool) {
+	if !isStrictJSONObject(raw) {
+		return "", false
+	}
+	var obj map[string]any
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return "", false
+	}
+	p, ok := obj["path"].(string)
+	if !ok {
+		return "", false
+	}
+	return strings.TrimSpace(p), true
+}
+
 func deriveGroundedPreconditions(calls []monitor.Call) []knowledge.Assertion {
 	var out []knowledge.Assertion
 	seen := make(map[string]struct{})
 	for _, c := range calls {
-		if c.NotStarted || len(c.RawArgs) == 0 {
+		// Derive workspace file-presence assertions ONLY from committed successful observations
+		// with strict JSON object args (never from failed reads of missing files; Sol R1 P2-7).
+		if c.NotStarted || c.Outcome != monitor.OK {
 			continue
 		}
-		var obj map[string]any
-		if err := json.Unmarshal(c.RawArgs, &obj); err != nil {
-			continue
-		}
-		rawPath, ok := obj["path"].(string)
-		if !ok {
-			continue
-		}
-		p := strings.TrimSpace(rawPath)
-		if p == "" {
+		p, ok := extractStrictJSONPath(c.RawArgs)
+		if !ok || p == "" {
 			continue
 		}
 		if _, dup := seen[p]; dup {
@@ -582,6 +810,193 @@ func deriveGroundedPreconditions(calls []monitor.Call) []knowledge.Assertion {
 		}
 	}
 	return out
+}
+
+func findMatchingFailureSeq(calls []monitor.Call, steps []ACIStepInput, sig StructuralSignature, expectedErrClass string) int64 {
+	wantFamily := strings.ToLower(strings.TrimSpace(sig.ErrorFamily))
+	wantClass := strings.ToLower(strings.TrimSpace(expectedErrClass))
+	wantExcHead := extractSpecificErrorHead(wantClass)
+	if wantExcHead == "" {
+		wantExcHead = extractSpecificErrorHead(wantFamily)
+	}
+	matchesText := func(candidates ...string) bool {
+		for _, raw := range candidates {
+			low := strings.ToLower(strings.TrimSpace(raw))
+			if low == "" {
+				continue
+			}
+			if wantClass != "" && (low == wantClass || strings.Contains(low, wantClass)) {
+				return true
+			}
+			if wantFamily != "" && (low == wantFamily || strings.Contains(low, wantFamily)) {
+				return true
+			}
+			if wantExcHead != "" && strings.Contains(low, wantExcHead) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, c := range calls {
+		if c.NotStarted || c.Outcome != monitor.Failed {
+			continue
+		}
+		dc := monitor.DiagnosticClass(c)
+		if matchesText(dc, c.Result) {
+			return c.Seq
+		}
+	}
+	for _, st := range steps {
+		if st.FailureState == ObsTrue && st.FailureKind == ACIFailureDomain && st.EvidenceAudit != nil && st.EvidenceAudit.MaxCommittedSeq > 0 {
+			if matchesText(st.ErrorClass, st.ProblemKey, st.ErrorDetail) {
+				return st.EvidenceAudit.MaxCommittedSeq
+			}
+		}
+	}
+	return 0
+}
+
+func extractSpecificErrorHead(classStr string) string {
+	idx := strings.IndexByte(classStr, ':')
+	if idx <= 0 {
+		return ""
+	}
+	head := strings.TrimSpace(classStr[:idx])
+	if len(head) < 6 {
+		return ""
+	}
+	switch head {
+	case "error", "failed", "failure", "domain_error", "runtime", "exception", "stderr":
+		return ""
+	}
+	return head
+}
+
+func evaluatePostRepairVerdict(steps []ACIStepInput, calls []monitor.Call, firstRepairSeq, lastMutatingSeq int64) (verdict string, verifySeq int64) {
+	var (
+		hasPassed       bool
+		passedSeq       int64
+		hasAuthoritFail bool
+		failedSeq       int64
+	)
+	for _, st := range steps {
+		if st.EvidenceAudit == nil || st.EvidenceAudit.MaxCommittedSeq <= 0 {
+			continue
+		}
+		seq := st.EvidenceAudit.MaxCommittedSeq
+		if seq < firstRepairSeq {
+			continue
+		}
+		switch st.VerifyPassedState {
+		case ObsTrue:
+			if st.VerifyPassed && st.EvidenceAudit.TaskStateVersion > 0 && seq >= lastMutatingSeq {
+				hasPassed = true
+				passedSeq = seq
+				hasAuthoritFail = false
+			}
+		case ObsFalse:
+			hasPassed = false
+			passedSeq = 0
+			hasAuthoritFail = true
+			failedSeq = seq
+		default:
+			if st.EditActionDelta > 0 && hasPassed {
+				// Any post-pass mutation invalidates an earlier pass!
+				hasPassed = false
+				passedSeq = 0
+			}
+			if st.FailureState == ObsTrue && st.FailureKind == ACIFailureDomain && seq > firstRepairSeq {
+				hasPassed = false
+				passedSeq = 0
+				hasAuthoritFail = true
+				failedSeq = seq
+			}
+		}
+	}
+	if hasPassed && passedSeq > 0 {
+		for _, c := range calls {
+			if c.Seq > passedSeq && !c.NotStarted && (c.Mutating || editTools[c.Tool]) {
+				return "unknown", 0
+			}
+		}
+		return "passed", passedSeq
+	}
+	if hasAuthoritFail && failedSeq > 0 {
+		return "failed", failedSeq
+	}
+	return "unknown", 0
+}
+
+func collectSessionSourceClosure(sessionID string, provSources []string) []string {
+	var out []string
+	if id := strings.TrimSpace(sessionID); id != "" {
+		out = append(out, id)
+	}
+	for _, s := range provSources {
+		if t := strings.TrimSpace(s); t != "" && !slices.Contains(out, t) {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+func collectExistingArtifactClosure(artifact *LearnedPrecedentArtifact) []string {
+	var out []string
+	add := func(ids ...string) {
+		for _, id := range ids {
+			if t := strings.TrimSpace(id); t != "" && !slices.Contains(out, t) {
+				out = append(out, t)
+			}
+		}
+	}
+	add(artifact.OriginSessionID)
+	add(artifact.OriginProvenanceClosure...)
+	if artifact.Precedent.Schema != nil {
+		add(artifact.Precedent.Schema.ProvenanceSessions...)
+	}
+	add(artifact.Precedent.EpistemicItem.ProvenanceSessions...)
+	for _, ce := range artifact.CompetingEpistemicItems {
+		add(ce.ProvenanceSessions...)
+	}
+	return out
+}
+
+func expandDerivedClosure(seeds []string, derived map[string][]string) []string {
+	if len(derived) == 0 {
+		return slices.Clone(seeds)
+	}
+	out := slices.Clone(seeds)
+	queue := slices.Clone(seeds)
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		for _, parent := range derived[cur] {
+			if p := strings.TrimSpace(parent); p != "" && !slices.Contains(out, p) {
+				out = append(out, p)
+				queue = append(queue, p)
+			}
+		}
+	}
+	return out
+}
+
+func mergeUniqueStrings(a, b []string) []string {
+	out := slices.Clone(a)
+	for _, s := range b {
+		if t := strings.TrimSpace(s); t != "" && !slices.Contains(out, t) {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+func slicesOverlap(a, b []string) bool {
+	for _, x := range a {
+		if slices.Contains(b, x) {
+			return true
+		}
+	}
+	return false
 }
 
 func provenRecordAvailability(rec *PublicSessionRecord) time.Time {

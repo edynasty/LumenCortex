@@ -58,19 +58,23 @@ ACI Phase 3 从认知架构建设转向**实证验证准备（Empirical Validati
 
 核心实现位于 `internal/cogevo/eca/aci_learning_loop.go`：
 
-1. **观测覆盖度量化（`MeasurePublicSessionObservability`）**：对任意经 `LoadPublicSessionRecordsFromSQLite` 读取的真实会话，统计全部 12 项 `ACIStepEvidenceAudit` 字段与 5 项三态标志（`progress`/`failure`/`verify_ran`/`verify_passed`/`verify_improved`）的精确 `Observed` / `Unknown` / `Unavailable` 计数与底层表存在标记。
-2. **真实 SQLite 经验形成（`LearnSchemaFromPublicSession`）**：
-   - **终态权威验证门禁**：必须存在因果绑定到具体步号的已提交 `VerificationRecord(status="passed")`，否则返回 `ErrLearningUnverified`；
-   - **对比轨迹提取**：直接调用 `monitor.Calls(rec.Session)` + 真实 `ExtractContrastiveEpisode` 提取 `Failure -> (Probe) -> Repair -> Resolution` 闭环，无有效对比轨迹返回 `ErrLearningNoContrastiveEpisode`；
-   - **可泛化性门禁**：`RequireDisambiguatingProbe == true` 时，若会话虽局部通过验证但未执行结构化只读消歧探针（`ProbeIdx < 0` 或无结构化 JSON `RawArgs`），拒绝形成通用 Schema（`ErrLearningNonGeneralizableNoProbe`）；
-   - **真实 L4 Schema 合成**：调用 `SynthesizeSchema(ep)` 并校验 `schema.Validate()`，前置条件优先取调用方显式断言，否则严格从该会话已执行结构化 `RawArgs.path` 派生有界（`1..3`）`knowledge.AssertFileExists` 断言，**严禁手工伪造 Schema**；
+1. **观测覆盖度量化（`MeasurePublicSessionObservability`）**：对任意经 `LoadPublicSessionRecordsFromSQLite` 读取的真实会话，统计全部 12 项 `ACIStepEvidenceAudit` 字段与 5 项三态标志（`progress`/`failure`/`verify_ran`/`verify_passed`/`verify_improved`）的精确 `Observed` / `Unknown` / `Unavailable` 计数与底层表存在标记；结构化参数统计严格要求 `RawArgs` 解析为 JSON 对象（拒绝 `[]` 等非对象 JSON）。
+2. **真实 SQLite 经验形成（`LearnSchemaFromPublicSession(rec, opts)`）**：
+   - **禁止外部游离步序列**：不再接受调用方传入的外部 `steps`，改为内部直接由 `ConvertPublicSessionToACISteps(rec)` 派生，防止用会话 A 的通过步背书未验证的会话 B；
+   - **终态权威验证与后置变更失效门禁**：按序追踪已提交权威 `VerificationRecord(status="passed")`，任何发生在验证之后的 `EditActionDelta > 0` / `VerifyPassedState == ObsFalse` / 领域失败或变更工具调用均立即作废先前通过状态（返回 `ErrLearningUnverified`）；
+   - **因果有界对比轨迹提取**：仅在 `Seq <= verifyStepSeq` 的已提交工具调用前缀上运行 `ExtractContrastiveEpisode`，并拒绝 `ResolveIdx` 之后再出现的未验证变更，无有效对比轨迹返回 `ErrLearningNoContrastiveEpisode`；
+   - **可泛化性门禁**：`RequireDisambiguatingProbe == true` 时，若会话虽局部通过验证但未执行结构化只读消歧探针（`ProbeIdx < 0` 或无结构化 JSON 对象 `RawArgs`），拒绝形成通用 Schema（`ErrLearningNonGeneralizableNoProbe`）；
+   - **真实 L4 Schema 合成与前置条件校验**：调用 `SynthesizeSchema(ep)` 并校验 `schema.Validate()`；调用方显式提供的 `Preconditions` 必须逐条通过 `knowledge.Validate()` 并深拷贝，未提供时仅从 `Outcome == monitor.OK` 的成功只读调用 `RawArgs.path` 派生有界（`1..3`）`knowledge.AssertFileExists` 断言（失败读绝不生成 `present` 断言），完整保留源会话及 `ProvenanceSources` 闭包；
    - **单次验证不直接升级**：新形成的先例严格保持 `SchemaCandidate`、`VerificationPassCount == 1`、`CrossScopeRevalidated == false`。
-3. **独立复现、反例 L2 认知修订与策略迁移（`ReplicateLearnedPrecedent`）**：
-   - **独立性校验**：强制复现会话 `SessionID != OriginSessionID` 且 `LineageRoot != OriginLineageRoot`，拒绝同源重复刷分（`ErrReplicationNotIndependent`）；
-   - **结构化探针输出判定**：依据复现会话中对应只读探针的真实结构化输出区分支持（`Matched == true`）与反例/错误类比（`Matched == false`）；
-   - **支持复现路径**：要求复现会话具备自身独立已提交 `VerificationRecord(status="passed")`，经 `ApplyInterventionalFeedbackWithPolicy` 推进 `VerificationPassCount` 并仅在独立跨作用域复现后设置 `CrossScopeRevalidated = true`，随后可在新目标任务通过 `RunGroundedSessionPipeline` 产出 `SUGGEST_PRECEDENT` / `NEED_DISAMBIGUATION` 迁移建议；
-   - **反例 / 错误类比路径**：调用 `ApplyInterventionalFeedbackWithPolicy` 记录反例、附加 `AvoidWhen` 反模式边界条件并使 `Schema.State = SchemaNeedsRevision`，同时向 `L2 EpistemicGraph` 写入与原 `ClaimKey` 竞争的反向权威证据项（`Polarity = -1`），使 L2 修订为 `StatusConflicted`，在后续同症状任务中触发 `ACISuppressCandidate (ReasonL2Conflicted)` 强抑制；
-   - **真实隐私撤回与清除**：调用 Core 真实 `session.Store.BeginPrivacyDeletion` + `PurgeStep` 后，`SQLiteSnapshotWorld` 实时判定源证据缺失/撤回，同一目标任务输出与零先例对照管线**逐字节一致的 `ReportSHA256`**（严格无干扰）。
+3. **独立复现、反例 L2 认知修订与策略迁移（`ReplicateLearnedPrecedent(ctx, artifact, repRec, req)`）**：
+   - **内部派生 + 全闭包独立性 + 可选 SnapshotWorld 授权**：内部由 `repRec` 派生步骤，合并 `SessionID + Session.ProvenanceSources` 全来源闭包；传入 `req.SnapshotWorld` 时先对原先例与复现会话的传递派生闭包完成快照与暴露授权检查（任一源已被围栏/撤回则立即返回 `ErrReplicationProvenanceInvalid`，零状态变更）；任何来源闭包或谱系重叠均返回 `ErrReplicationNotIndependent`；
+   - **严格因果四步链**：强制按序验证 `匹配领域失败 (failSeq) -> 修复前匹配的成功只读探针 (failSeq < probeSeq < firstRepairSeq，且匹配探针工具与结构化路径) -> 修复编辑 (firstRepairSeq..lastMutatingSeq) -> 修复后权威裁决 (verifySeq >= lastMutatingSeq)`：
+     - 无匹配领域失败 -> 返回 `unrelated_no_matching_failure`（零升级、零冲突）；
+     - 探针线索不匹配（`ProbeMatched == false`）-> 返回 `inapplicable_probe_mismatch`（零升级、零冲突，不污染原 Schema）；
+     - 探针匹配且已编辑但缺少修复后权威验证或失败证据 -> 返回 `verdictStatus = "unknown"`（严格区分 `UNKNOWN` 与 `FAILED`，零升级、零 L2 冲突）；
+     - 探针匹配、已编辑且修复后权威验证通过（仅当原状态为 `SchemaCandidate`/`SchemaValidated`）-> 推进 `VerificationPassCount`、发布完整复现来源闭包，仅在独立跨作用域复现后设置 `CrossScopeRevalidated = true`；
+     - 探针匹配、已编辑且修复后出现权威失败（`VerifyPassedState == ObsFalse` 或修复后领域失败）-> 记录反例、写入 `AvoidWhen`、将 `Schema.State` 转为 `SchemaNeedsRevision`，并向 `L2 EpistemicGraph` 写入带完整来源闭包的竞争反向项（`Polarity = -1`）；即使 Schema 已处于 `SchemaNeedsRevision`，后续新反例仍继续完成探针归因、追加新 `AvoidWhen` 与新 L2 冲突项；
+   - **真实隐私撤回与清除**：调用 Core 真实 `session.Store.BeginPrivacyDeletion` + `PurgeStep` 后，`SQLiteSnapshotWorld` 实时拦截对已撤回源的复现与检索，同一目标任务输出与零先例对照管线**逐字节一致的 `ReportSHA256`**（严格无干扰）。
 
 ---
 
@@ -80,15 +84,16 @@ ACI Phase 3 从认知架构建设转向**实证验证准备（Empirical Validati
 
 1. **生产默认不变**：`NEVIModeUncalibratedReal` 在无有效校准数据时继续严格保守静默（`ReasonNEVIUnknownOrInsufficient`），**绝不**通过降低阈值或硬编码乐观先验绕过门禁。
 2. **研究专用受控探索模式（`NEVIModeControlledExploration`）**：
-   - **硬生产防火墙**：`ProductionRuntime == true` 或 `Split != "dev_calibration"` 立即 fail-closed 拒绝；
-   - **固定后置门禁**：`EvaluateControlledExplorationOpportunity` 先运行完整的 `NEVIModeUncalibratedReal` 决策；**仅当**全部硬门禁（隐私、权限边界、L2 冲突/过时、L4 `AvoidWhen`/结构化探针、Applicability、Gate 8 重复读取/去重元数据检查）全部通过，且**唯一**阻断点为 `ReasonNEVIUnknownOrInsufficient` 时，才进入探索抽样；
-   - **预注册分层随机化**：倾向得分 $p_s \in [0.20, 0.80]$，基于 `(ExperimentSeed, StratumKey, TaskID, SessionID, StepIndex)` 的确定性 SHA-256 哈希抽样，每次机会均完整记录 `Propensity`、`DecisionStateDigest`、`AssignedIntervene`、`Adopted`、外部 Verifier 结果与 Token/Cost 计量。
-3. **严格 Split 防火墙与保守 IPW/Hajek 校准器（`FitNEVICalibration`）**：
-   - 拒绝任何非 `dev_calibration` 划分（包括 `validation_holdout`、Stage 1、TB2）及重复 `(TaskID, SessionID, StepIndex)` 决策记录；
-   - 样本量不足冷启动最小阈值（`MinSamplesPerArm`）时自动保持 `Calibrated = false`（诚实静默）；
-   - 使用 Hajek 逆概率加权（IPW）估计干预/对照通过率差 `PassLift`、Token 增量与有害率 `HarmRate`，采用保守标准误 + 有限样本 Hoeffding/Wilson 边界计算 `PassLiftInterval`、`TokenDeltaInterval` 与 `HarmRateUpperBound`；
-   - 任一分层若 `HarmRateUpperBound > MaxAllowedHarmRateUpper` 自动置 `SafetyBlocked = true`，其 `ToConservativeNEVIInput()` 强制退回 `NEVIStatusUnknown`（阻断干预）；
-   - 输出带防篡改 `CalibrationSHA256` 的 `NEVICalibrationArtifact`，并通过 `SimulateNEVICalibrationOffline` 完成全离线、0 付费调用的确定性校准验证（正收益分层校准通过、零收益分层保守非正、高危害分层自动 `SafetyBlocked`）。
+   - **硬生产防火墙与 Manifest 划分校验**：`ProductionMode == true`、非 `dev_calibration` 划分、或 `taskID` 不在经 SHA-256 校验的 `Phase3CorpusManifest` `dev_calibration` 列表中时立即 fail-closed 拒绝；禁止中途分配 `ArmNoMemoryControl`（`NoMemoryPropensity` 必须为 `0`）；
+   - **真实全链路后置门禁**：`EvaluateControlledExplorationOpportunity` 直接在函数内部以强制 `NEVIModeUncalibratedReal` 执行真实 `RunGroundedSessionPipeline`，并绑定到精确评估通过的候选对象及其 `CandidateContentSHA256`（不信任调用方合成的 `GroundedStepResult` 或可替换候选）；**仅当**全部硬门禁通过且**唯一**阻断点为 `ReasonNEVIUnknownOrInsufficient` 时才进入探索分配；
+   - **Episode 级预注册锁臂随机化**：按 `(RandomizationSeed, SplitID, TaskID, SessionID, StratumKey)` 的确定性 SHA-256 哈希在 `{ArmACIExplore=0.40, ArmTriggerMatchedPlacebo=0.25, ArmAutonomousPull=0.35}` 间做 **episode 级锁臂**（同一会话的多步机会永不中途切换实验臂）。
+3. **严格 Split 防火墙、显式配对有害率与保守 IPW/Hajek 校准器（`FitNEVICalibration`）**：
+   - 校验配置全部参数有限且合法（含 `MaxAllowedHarmRateUpper = 0.10` 与文档 `28`/`33` 严格一致，拒绝 `NaN`/`Inf`）；
+   - 拒绝任何非 `dev_calibration` 划分（含伪标为 dev 的 `P3-HOLD-*` / `S1-*` 任务 ID）、拒绝按 `(TaskID, SessionID)` 重复的 episode（彻底阻断步级伪重复与多臂复用）、并逐条复核每条记录的 `(AssignedArm, Propensity)` 与预注册种子一致；
+   - 样本量（独立 episode 数）不足冷启动阈值（`MinSamplesPerArmPerStratum = 20`）时保持 `Calibrated = false`；
+   - 采用 episode 级 Hajek IPW + **Kish 有效样本量（ESS）** + **正确加权两样本 Hoeffding 差值下界** $\sqrt{\frac{1}{2}\ln(2/\alpha)(\sum w_{t,i}^2 + \sum w_{c,j}^2)}$（绝不人为乘 `0.5` 缩窄）计算 `PassLiftInterval`；
+   - 单独对显式配对有害事件 $H = \mathbf{1}[\text{BaselinePassed} \land \neg\text{VerifierPassed}]$ 估计 `HarmRatePoint` 与单侧保守上界 `HarmRateUpperBound`（缺少配对 `BaselinePassed` 时置 `HarmIdentifiable = false`、`HarmRateUpperBound = 1.0`、`SafetyBlocked = true`）；**即使净通过率增益为正**，只要 `HarmRateUpperBound > 0.10` 仍强制置 `SafetyBlocked = true`；
+   - 通过摘要钉扎的 `ConvertArtifactStratumToNEVIInput(art, expectedDigest, stratumKey, vTaskTokens)` 转换 NEVI 输入，先验 `VerifyCalibrationArtifactHash` + 精确摘要匹配 + `Calibrated && HarmIdentifiable && !SafetyBlocked`，并消除 `FalseMatchRisk` 对负向 `PassLift` 的重复扣除（保证 `EvaluateACINEVI(in).NetLow == ConservativeNEVILowTok`）。
 
 ---
 
@@ -98,8 +103,8 @@ ACI Phase 3 从认知架构建设转向**实证验证准备（Empirical Validati
 
 - **规模与划分**：16 道独立多文件 Python 任务（每题 3–4 个真实交互模块文件），严格拆分为 8 题 `dev_calibration`（`P3-DEV-01..08`）与 8 题 `validation_holdout`（`P3-HOLD-01..08`），各覆盖全部 8 类问题/风险原型。
 - **三重不相交验证（`VerifyCorpusDisjointness`）**：与 Stage 1（20 题）不相交、与 TB2 W13（13 题）不相交、且 `dev_calibration` 与 `validation_holdout` 之间源码模块与测试文件 0 重叠。
-- **独立外部 Verifier（`VerifyPhase3TaskWithExternalVerifier`）**：每题 Verifier 运行在工作区之外的独立目录（通过 `PYTHONPATH` 加载被测工作区），离线验证三向行为：初始缺陷 FAIL、正确多文件修复 PASS、常见捷径/局部作弊补丁 FAIL。
-- **程序化反答案泄露检测（`VerifyPrecedentAntiLeakage`）**：对每题非空先例草稿检验：
-  - 与 `GoodPatch` 及 `VerifierScript` 的逐行精确匹配泄露数 `VerbatimLineLeaks == 0`；
-  - 词级 5-gram 包含率 `MaxFiveGramOverlap <= 0.15`（实际全集 `0.0000`）。
+- **独立外部沙箱 Verifier 与全载荷摘要封印（`VerifyPhase3TaskWithExternalVerifier` / `VerifyTaskPayloadDigests`）**：每题 Verifier 运行在工作区外独立沙箱化 `python3 -I -B` 中（`sys.addaudithook` 阻断网络、子进程/FFI 与工作区外写/删、强制干净相对路径防 `../` 逃逸、64 KiB 有界输出、进程组超时强杀，哨兵退出码 `42` 严格区分领域断言失败与 `99`/超时/信号等基础设施异常）；`VerifyCorpusManifestHash` 逐字节校验 `InitialFiles`、`GoodPatchFiles`、`CheatOrWrongPatchFiles`、`ExternalVerifierCode` 与全部先例草稿摘要，确保载荷无法在摘要不变的情况下被篡改。
+- **双层反答案泄露检测（`VerifyPrecedentAntiLeakage` + 语义审阅）**：对每题非空先例草稿执行：
+  - 程序化词法检测：与 `GoodPatch` 及 `VerifierScript` 的逐行精确匹配泄露数 `VerbatimLineLeaks == 0`，词级 5-gram 包含率 `MaxFiveGramOverlap <= 0.15`（实际全集 `0.0000`）；
+  - 人工语义反泄露审阅：确保所有先例仅提供可迁移的诊断不变量与排查方向，不直接给出目标题的算法修复处方（Round 2 已收紧 `P3-DEV-03` 为纯诊断框架）。
 - **诚实标记**：`EmpiricalPassRateVerified = false`、`AllowPaidNetwork = false`、`NoBaseModelWeakening = true`（`30%–75%` 仅标注为开发集筛选目标，绝不宣称已实测达成）。

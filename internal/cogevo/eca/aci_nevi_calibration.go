@@ -1,6 +1,7 @@
 package eca
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -23,15 +24,16 @@ const NEVIModeControlledExploration ACINEVIPolicyMode = "CONTROLLED_EXPLORATION_
 type CalibrationSplitID string
 
 const (
-	CalibrationSplitDev      CalibrationSplitID = "dev_calibration"
-	CalibrationSplitHoldout  CalibrationSplitID = "validation_holdout"
-	CalibrationSplitStage1   CalibrationSplitID = "stage1_pilot"
-	CalibrationSplitTB2      CalibrationSplitID = "tb2_benchmark"
+	CalibrationSplitDev     CalibrationSplitID = "dev_calibration"
+	CalibrationSplitHoldout CalibrationSplitID = "validation_holdout"
+	CalibrationSplitStage1  CalibrationSplitID = "stage1_pilot"
+	CalibrationSplitTB2     CalibrationSplitID = "tb2_benchmark"
 )
 
-// ExplorationArm identifies the four mutually exclusive experimental treatment assignments in
-// controlled calibration exploration (strictly separating active intervention, autonomous pull,
-// no-memory baseline, and trigger-matched placebo).
+// ExplorationArm identifies the mutually exclusive experimental treatment assignments in
+// controlled calibration exploration. Mid-session opportunity randomization operates strictly over
+// {ArmACIExplore, ArmTriggerMatchedPlacebo, ArmAutonomousPull} (ArmNoMemoryControl MUST be
+// assigned at episode start before autonomous recall tools are exposed).
 type ExplorationArm string
 
 const (
@@ -45,42 +47,44 @@ var (
 	ErrExplorationForbiddenInProduction = errors.New("nevi calibration: controlled exploration is strictly forbidden in production mode")
 	ErrExplorationSplitNotAllowed       = errors.New("nevi calibration: controlled exploration is permitted ONLY on dev_calibration split")
 	ErrExplorationPropensityInvalid     = errors.New("nevi calibration: exploration propensity must be finite and strictly within [0.20, 0.80]")
-	ErrCalibrationSplitContamination    = errors.New("nevi calibration: non-dev_calibration split record rejected fail-closed (holdout/stage1/tb2 leakage blocked)")
-	ErrCalibrationRecordInvalid         = errors.New("nevi calibration: invalid propensity, metric, or missing outcome record")
+	ErrCalibrationSplitContamination    = errors.New("nevi calibration: non-dev_calibration split or unregistered task rejected fail-closed")
+	ErrCalibrationRecordInvalid         = errors.New("nevi calibration: invalid assignment, propensity, duplicate episode, or metric record")
 )
 
-// ControlledExplorationConfig defines the pre-registered randomization and safety bounds for
-// dev-split NEVI cold-start exploration (ACI-P3-03).
+// ControlledExplorationConfig defines the pre-registered episode-level randomization and safety
+// bounds for dev-split NEVI cold-start exploration (ACI-P3-03).
 type ControlledExplorationConfig struct {
 	ResearchOnly        bool               `json:"researchOnly"`
 	ProductionMode      bool               `json:"productionMode"` // MUST be false
 	SplitID             CalibrationSplitID `json:"splitId"`        // MUST be dev_calibration
 	RandomizationSeed   string             `json:"randomizationSeed"`
-	ExplorePropensity   float64            `json:"explorePropensity"`   // P(ArmACIExplore | eligible), bounded in [0.20, 0.80]
-	PlaceboPropensity   float64            `json:"placeboPropensity"`   // P(ArmTriggerMatchedPlacebo | eligible)
-	PullPropensity      float64            `json:"pullPropensity"`      // P(ArmAutonomousPull | eligible)
-	NoMemoryPropensity  float64            `json:"noMemoryPropensity"`  // P(ArmNoMemoryControl | eligible)
+	ExplorePropensity   float64            `json:"explorePropensity"`   // P(ArmACIExplore | eligible episode), in [0.20, 0.80]
+	PlaceboPropensity   float64            `json:"placeboPropensity"`   // P(ArmTriggerMatchedPlacebo | eligible episode)
+	PullPropensity      float64            `json:"pullPropensity"`      // P(ArmAutonomousPull | eligible episode)
+	NoMemoryPropensity  float64            `json:"noMemoryPropensity"`  // MUST be 0 for mid-session opportunity exploration (assigned at episode start only)
 	MaxHintMetadataTags int                `json:"maxHintMetadataTags"` // defaults to 4
 }
 
-// DefaultControlledExplorationConfig returns a balanced 4-arm pre-registered randomization design
-// (0.25 each across No-Memory, Autonomous-Pull, ACI-Explore, Trigger-Matched-Placebo) restricted
-// strictly to research-only dev_calibration.
+// DefaultControlledExplorationConfig returns a pre-registered episode-level exploration design
+// over {ArmACIExplore=0.40, ArmTriggerMatchedPlacebo=0.25, ArmAutonomousPull=0.35} restricted
+// strictly to research-only dev_calibration. NoMemoryPropensity is 0 because No-Memory cannot be
+// switched on mid-session after autonomous recall tools have already been exposed.
 func DefaultControlledExplorationConfig(seed string) ControlledExplorationConfig {
 	return ControlledExplorationConfig{
 		ResearchOnly:        true,
 		ProductionMode:      false,
 		SplitID:             CalibrationSplitDev,
 		RandomizationSeed:   seed,
-		ExplorePropensity:   0.25,
+		ExplorePropensity:   0.40,
 		PlaceboPropensity:   0.25,
-		PullPropensity:      0.25,
-		NoMemoryPropensity:  0.25,
+		PullPropensity:      0.35,
+		NoMemoryPropensity:  0.0,
 		MaxHintMetadataTags: 4,
 	}
 }
 
-// Validate enforces production firewall, dev-split isolation, and positivity/overlap bounds.
+// Validate enforces production firewall, dev-split isolation, episode-start boundary for no-memory,
+// and positivity/overlap bounds.
 func (c ControlledExplorationConfig) Validate() error {
 	if c.ProductionMode || !c.ResearchOnly {
 		return ErrExplorationForbiddenInProduction
@@ -96,21 +100,23 @@ func (c ControlledExplorationConfig) Validate() error {
 			return ErrExplorationPropensityInvalid
 		}
 	}
+	if c.NoMemoryPropensity != 0 {
+		return fmt.Errorf("%w: mid-session opportunity exploration cannot assign ArmNoMemoryControl (noMemoryPropensity=%.4f must be 0)", ErrExplorationPropensityInvalid, c.NoMemoryPropensity)
+	}
 	if c.ExplorePropensity < 0.20 || c.ExplorePropensity > 0.80 {
 		return fmt.Errorf("%w: explorePropensity=%.4f", ErrExplorationPropensityInvalid, c.ExplorePropensity)
 	}
-	// Require positive control mass (AutonomousPull + NoMemoryControl) to preserve an un-intervened baseline.
-	if c.PullPropensity+c.NoMemoryPropensity < 0.20 {
-		return fmt.Errorf("%w: baseline control propensity %.4f < 0.20", ErrExplorationPropensityInvalid, c.PullPropensity+c.NoMemoryPropensity)
+	if c.PullPropensity < 0.20 {
+		return fmt.Errorf("%w: baseline ArmAutonomousPull propensity %.4f < 0.20", ErrExplorationPropensityInvalid, c.PullPropensity)
 	}
-	sum := c.ExplorePropensity + c.PlaceboPropensity + c.PullPropensity + c.NoMemoryPropensity
+	sum := c.ExplorePropensity + c.PlaceboPropensity + c.PullPropensity
 	if math.Abs(sum-1.0) > 1e-6 {
 		return fmt.Errorf("%w: arm propensities must sum to 1.0, got %.6f", ErrExplorationPropensityInvalid, sum)
 	}
 	return nil
 }
 
-// ControlledExplorationDecision records an auditable pre-treatment eligibility check and arm
+// ControlledExplorationDecision records an auditable, episode-locked eligibility check and arm
 // assignment for one candidate intervention opportunity.
 type ControlledExplorationDecision struct {
 	Eligible                 bool               `json:"eligible"`
@@ -121,6 +127,7 @@ type ControlledExplorationDecision struct {
 	ProductionWiringEnabled  bool               `json:"productionWiringEnabled"` // ALWAYS false
 	SplitID                  CalibrationSplitID `json:"splitId"`
 	TaskID                   string             `json:"taskId"`
+	SessionID                string             `json:"sessionId"`
 	StepIndex                int                `json:"stepIndex"`
 	StratumKey               string             `json:"stratumKey"`
 	PreTreatmentStateDigest  string             `json:"preTreatmentStateDigest"`
@@ -128,6 +135,7 @@ type ControlledExplorationDecision struct {
 	AssignmentPropensity     float64            `json:"assignmentPropensity,omitempty"`
 	CandidateID              string             `json:"candidateId,omitempty"`
 	CandidateVersion         string             `json:"candidateVersion,omitempty"`
+	CandidateContentSHA256   string             `json:"candidateContentSha256,omitempty"`
 	ProposedAuthorityLevel   ACIAuthorityLevel  `json:"proposedAuthorityLevel"`
 	EmitInterventionPayload  bool               `json:"emitInterventionPayload"`
 	EmitPlaceboPayload       bool               `json:"emitPlaceboPayload"`
@@ -135,19 +143,37 @@ type ControlledExplorationDecision struct {
 	ExecuteRepairAllowed     bool               `json:"executeRepairAllowed"` // ALWAYS false
 }
 
-// EvaluateControlledExplorationOpportunity checks whether a step evaluated under conservative
-// NEVIModeUncalibratedReal passed ALL hard gates (privacy/fencing, L2, L4, applicability, dedup,
-// and Gate 8 metadata/prompt-injection validation) and was blocked SOLELY by uncalibrated NEVI.
-// Only then does it assign a pre-registered randomized exploration arm with logged propensity.
+// EvaluateControlledExplorationOpportunity binds exploration eligibility strictly to:
+//  1. A cryptographically verified Phase3CorpusManifest confirming taskID belongs to dev_calibration;
+//  2. Live execution of the full GroundedACIPipeline under NEVIModeUncalibratedReal on targetRec
+//     (so NO synthetic decision, swapped candidate, or hard-gate bypass is possible);
+//  3. Episode-level deterministic arm locking on (seed, split, taskID, sessionID, stratumKey) so a
+//     session NEVER switches arms mid-trajectory (Sol R1 P1-3 / Carbon R1 P1-2).
 func EvaluateControlledExplorationOpportunity(
+	ctx context.Context,
 	cfg ControlledExplorationConfig,
+	manifest *Phase3CorpusManifest,
 	taskID string,
 	stratumKey string,
-	step GroundedStepResult,
-	candidate *GroundedPrecedent,
+	pipelineCfg GroundedACIPipelineConfig,
+	targetRec *PublicSessionRecord,
+	stepIndex int,
 ) (ControlledExplorationDecision, error) {
 	if err := cfg.Validate(); err != nil {
 		return ControlledExplorationDecision{}, err
+	}
+	if manifest == nil {
+		return ControlledExplorationDecision{}, fmt.Errorf("%w: nil corpus manifest", ErrCalibrationSplitContamination)
+	}
+	if err := VerifyCorpusManifestHash(*manifest); err != nil {
+		return ControlledExplorationDecision{}, fmt.Errorf("%w: %v", ErrCalibrationSplitContamination, err)
+	}
+
+	tid := strings.TrimSpace(taskID)
+	sk := strings.TrimSpace(stratumKey)
+	sessionID := ""
+	if targetRec != nil && targetRec.Session != nil {
+		sessionID = strings.TrimSpace(targetRec.Session.ID)
 	}
 	out := ControlledExplorationDecision{
 		NEVIMode:                NEVIModeControlledExploration,
@@ -155,21 +181,55 @@ func EvaluateControlledExplorationOpportunity(
 		ExplorationOnly:         true,
 		ProductionWiringEnabled: false,
 		SplitID:                 cfg.SplitID,
-		TaskID:                  strings.TrimSpace(taskID),
-		StepIndex:               step.StepIndex,
-		StratumKey:              strings.TrimSpace(stratumKey),
-		PreTreatmentStateDigest: step.StepInput.EvidenceDigest,
+		TaskID:                  tid,
+		SessionID:               sessionID,
+		StepIndex:               stepIndex,
+		StratumKey:              sk,
 		ProposedAuthorityLevel:  AuthorityNone,
 		AutonomousRecallAllowed: true,
 		ExecuteRepairAllowed:    false,
 	}
 
-	if out.TaskID == "" || out.StratumKey == "" || out.PreTreatmentStateDigest == "" {
-		out.IneligibleReason = "missing_task_stratum_or_pretreatment_digest"
+	// 1. Verify taskID is registered in the frozen manifest strictly under dev_calibration.
+	taskSplit, found := lookupManifestTaskSplit(*manifest, tid)
+	if !found {
+		return ControlledExplorationDecision{}, fmt.Errorf("%w: task %q not found in frozen manifest", ErrCalibrationSplitContamination, tid)
+	}
+	if taskSplit != CalibrationSplitDev {
+		return ControlledExplorationDecision{}, fmt.Errorf("%w: task %q belongs to split %q, not dev_calibration", ErrCalibrationSplitContamination, tid, taskSplit)
+	}
+	if sessionID == "" || sk == "" || stepIndex <= 0 {
+		out.IneligibleReason = "missing_session_stratum_or_step_index"
 		return out, nil
 	}
-	if step.NEVIMode != NEVIModeUncalibratedReal {
-		out.IneligibleReason = "must_enter_from_uncalibrated_real_hard_gate_check"
+
+	// 2. Execute the real GroundedACIPipeline under NEVIModeUncalibratedReal (fail-closed) so
+	// privacy/fencing, L2 snapshot consistency, L4 AvoidWhen/StructuredProbeArgs, applicability,
+	// and Gate 8 metadata/dedup are genuinely verified on the exact candidate content.
+	forcedCfg := pipelineCfg
+	forcedCfg.NEVIMode = NEVIModeUncalibratedReal
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	pipeRes, err := RunGroundedSessionPipeline(ctx, forcedCfg, targetRec)
+	if err != nil {
+		out.IneligibleReason = fmt.Sprintf("grounded_pipeline_failed:%v", err)
+		return out, nil
+	}
+	var step *GroundedStepResult
+	for i := range pipeRes.Steps {
+		if pipeRes.Steps[i].StepIndex == stepIndex {
+			step = &pipeRes.Steps[i]
+			break
+		}
+	}
+	if step == nil {
+		out.IneligibleReason = "step_not_found_in_grounded_pipeline"
+		return out, nil
+	}
+	out.PreTreatmentStateDigest = step.StepInput.EvidenceDigest
+	if out.PreTreatmentStateDigest == "" {
+		out.IneligibleReason = "missing_pretreatment_state_digest"
 		return out, nil
 	}
 	if !step.L2SnapshotConsistent {
@@ -180,12 +240,22 @@ func EvaluateControlledExplorationOpportunity(
 		out.IneligibleReason = fmt.Sprintf("blocked_by_hard_gate:%s(%s)", step.Decision.Decision, step.Decision.ReasonCode)
 		return out, nil
 	}
+
+	// Bind directly to the exact evaluated candidate inside forcedCfg.Precedents.
+	var candidate *GroundedPrecedent
+	for i := range forcedCfg.Precedents {
+		p := &forcedCfg.Precedents[i]
+		if p.CandidateID == step.Decision.CandidateID && p.CandidateVersion == step.Decision.CandidateVersion {
+			candidate = p
+			break
+		}
+	}
 	if candidate == nil || candidate.CandidateID == "" || candidate.Poisoned || candidate.VersionStatus == VersionConfirmedStale {
-		out.IneligibleReason = "invalid_poisoned_or_stale_candidate"
+		out.IneligibleReason = "evaluated_candidate_missing_poisoned_or_stale"
 		return out, nil
 	}
-	if candidate.CandidateID != step.Decision.CandidateID || candidate.CandidateVersion != step.Decision.CandidateVersion {
-		out.IneligibleReason = "candidate_identity_mismatch"
+	if !candidate.Locator.Valid() {
+		out.IneligibleReason = "invalid_candidate_locator_envelope"
 		return out, nil
 	}
 	maxTags := cfg.MaxHintMetadataTags
@@ -202,17 +272,17 @@ func EvaluateControlledExplorationOpportunity(
 		return out, nil
 	}
 
-	// All hard gates passed -> deterministic pre-registered stratified randomization.
-	arm, prop := assignPreRegisteredExplorationArm(cfg, out.TaskID, out.StepIndex, out.StratumKey, out.PreTreatmentStateDigest)
+	// 3. Episode-locked deterministic pre-registered stratified randomization (independent of
+	// stepIndex and state digest so a session NEVER changes arms mid-trajectory).
+	arm, prop := assignPreRegisteredExplorationArm(cfg, tid, sessionID, sk)
 	out.Eligible = true
 	out.AssignedArm = arm
 	out.AssignmentPropensity = prop
 	out.CandidateID = candidate.CandidateID
 	out.CandidateVersion = candidate.CandidateVersion
+	out.CandidateContentSHA256 = groundedCandidateContentDigest(*candidate)
+
 	switch arm {
-	case ArmNoMemoryControl:
-		out.AutonomousRecallAllowed = false
-		out.ProposedAuthorityLevel = AuthorityNone
 	case ArmAutonomousPull:
 		out.AutonomousRecallAllowed = true
 		out.ProposedAuthorityLevel = AuthorityNone
@@ -242,39 +312,77 @@ func EvaluateControlledExplorationOpportunity(
 	return out, nil
 }
 
-func assignPreRegisteredExplorationArm(cfg ControlledExplorationConfig, taskID string, stepIndex int, stratumKey, digest string) (ExplorationArm, float64) {
+func assignPreRegisteredExplorationArm(cfg ControlledExplorationConfig, taskID, sessionID, stratumKey string) (ExplorationArm, float64) {
 	h := sha256.New()
-	fmt.Fprintf(h, "%s|%s|%s|%d|%s|%s", cfg.RandomizationSeed, cfg.SplitID, taskID, stepIndex, stratumKey, digest)
+	fmt.Fprintf(h, "%s|%s|%s|%s|%s", cfg.RandomizationSeed, cfg.SplitID, taskID, sessionID, stratumKey)
 	sum := h.Sum(nil)
 	u := float64(binary.BigEndian.Uint64(sum[:8])) / float64(^uint64(0))
 
 	c1 := cfg.ExplorePropensity
 	c2 := c1 + cfg.PlaceboPropensity
-	c3 := c2 + cfg.PullPropensity
 	switch {
 	case u < c1:
 		return ArmACIExplore, cfg.ExplorePropensity
 	case u < c2:
 		return ArmTriggerMatchedPlacebo, cfg.PlaceboPropensity
-	case u < c3:
-		return ArmAutonomousPull, cfg.PullPropensity
 	default:
-		return ArmNoMemoryControl, cfg.NoMemoryPropensity
+		return ArmAutonomousPull, cfg.PullPropensity
 	}
 }
 
-// NEVIExplorationOutcomeRecord is one logged dev-calibration observation combining pre-treatment
-// state, assignment propensity, adoption telemetry, independent external Verifier outcome, and
+func lookupManifestTaskSplit(m Phase3CorpusManifest, taskID string) (CalibrationSplitID, bool) {
+	for _, t := range m.Tasks {
+		if t.TaskID == taskID {
+			return t.Split, true
+		}
+	}
+	return "", false
+}
+
+func groundedCandidateContentDigest(p GroundedPrecedent) string {
+	payload := struct {
+		CandidateID                 string                  `json:"candidateId"`
+		CandidateVersion            string                  `json:"candidateVersion"`
+		Locator                     HintLocator             `json:"locator"`
+		ErrorClass                  string                  `json:"errorClass"`
+		Schema                      *DiagnosticRepairSchema `json:"schema,omitempty"`
+		VersionStatus               ACIVersionStatus        `json:"versionStatus"`
+		VerificationPassCount       int                     `json:"verificationPassCount"`
+		CrossScopeRevalidated       bool                    `json:"crossScopeRevalidated"`
+		MetadataTags                []string                `json:"metadataTags,omitempty"`
+		AllowStrategyRecommendation bool                    `json:"allowStrategyRecommendation"`
+	}{
+		CandidateID:                 p.CandidateID,
+		CandidateVersion:            p.CandidateVersion,
+		Locator:                     p.Locator,
+		ErrorClass:                  p.ErrorClass,
+		Schema:                      p.Schema,
+		VersionStatus:               p.VersionStatus,
+		VerificationPassCount:       p.VerificationPassCount,
+		CrossScopeRevalidated:       p.CrossScopeRevalidated,
+		MetadataTags:                p.MetadataTags,
+		AllowStrategyRecommendation: p.AllowStrategyRecommendation,
+	}
+	raw, _ := json.Marshal(payload)
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
+// NEVIExplorationOutcomeRecord is one episode-level dev-calibration observation combining
+// pre-treatment state, episode-locked assignment propensity, adoption telemetry, paired baseline
+// outcome (for explicit harm-event identification), independent external Verifier outcome, and
 // primary efficiency/cost metrics (ACI-P3-03).
 type NEVIExplorationOutcomeRecord struct {
 	SplitID                 CalibrationSplitID `json:"splitId"`
 	TaskID                  string             `json:"taskId"`
+	SessionID               string             `json:"sessionId"`
 	StepIndex               int                `json:"stepIndex"`
 	StratumKey              string             `json:"stratumKey"`
 	PreTreatmentStateDigest string             `json:"preTreatmentStateDigest"`
 	AssignedArm             ExplorationArm     `json:"assignedArm"`
 	Propensity              float64            `json:"propensity"`
 	Adopted                 bool               `json:"adopted"`
+	BaselinePassed          *bool              `json:"baselinePassed,omitempty"` // paired un-intervened baseline pass outcome for harm event H = 1[base=true & treat=false]
 	VerifierPassed          bool               `json:"verifierPassed"`
 	TotalTokens             int64              `json:"totalTokens"`
 	EffectiveTimeMS         int64              `json:"effectiveTimeMs"`
@@ -286,47 +394,75 @@ type NEVIExplorationOutcomeRecord struct {
 // NEVICalibrationFitConfig defines conservative statistical confidence & minimum-sample rules for
 // transforming dev_calibration exploration logs into frozen NEVI parameter intervals.
 type NEVICalibrationFitConfig struct {
-	Alpha                     float64 `json:"alpha"`                     // two-sided significance level, default 0.05
-	MinSamplesPerArmPerStratum int    `json:"minSamplesPerArmPerStratum"` // cold-start guard, default 20
-	TaskSuccessValueTokens    float64 `json:"taskSuccessValueTokens"`    // unified token equivalent V_task (>0)
-	MaxAllowedHarmRateUpper   float64 `json:"maxAllowedHarmRateUpper"`   // safety cap on U_harm
-	BaselineControlArm        ExplorationArm `json:"baselineControlArm"` // ArmAutonomousPull (default) or ArmNoMemoryControl
+	Alpha                      float64                     `json:"alpha"`                      // two-sided significance level, default 0.05
+	MinSamplesPerArmPerStratum int                         `json:"minSamplesPerArmPerStratum"` // cold-start guard (independent episodes), default 20
+	TaskSuccessValueTokens     float64                     `json:"taskSuccessValueTokens"`     // unified token equivalent V_task (>0)
+	MaxAllowedHarmRateUpper    float64                     `json:"maxAllowedHarmRateUpper"`    // safety cap on U_harm (unified 0.10 across code & docs 28/33)
+	BaselineControlArm         ExplorationArm              `json:"baselineControlArm"`         // ArmAutonomousPull (default)
+	ExplorationConfig          ControlledExplorationConfig `json:"explorationConfig"`          // preregistered assignment config used to verify every record's arm & propensity
+	CorpusManifestSHA256       string                      `json:"corpusManifestSha256,omitempty"`
 }
 
-// DefaultNEVICalibrationFitConfig returns conservative cold-start calibration parameters.
-func DefaultNEVICalibrationFitConfig() NEVICalibrationFitConfig {
+// DefaultNEVICalibrationFitConfig returns conservative cold-start calibration parameters aligned
+// verbatim with Protocol v2 (`28-aci-future-4arm-evaluation-design.md`, cap = 0.10).
+func DefaultNEVICalibrationFitConfig(seed string) NEVICalibrationFitConfig {
 	return NEVICalibrationFitConfig{
 		Alpha:                      0.05,
 		MinSamplesPerArmPerStratum: 20,
 		TaskSuccessValueTokens:     20000.0,
-		MaxAllowedHarmRateUpper:    0.05,
+		MaxAllowedHarmRateUpper:    0.10,
 		BaselineControlArm:         ArmAutonomousPull,
+		ExplorationConfig:          DefaultControlledExplorationConfig(seed),
 	}
 }
 
-// StratumCalibrationEstimate captures the Hajek IPW point estimates and conservative confidence
-// intervals for one risk/problem stratum fitted exclusively on dev_calibration logs.
+// Validate checks every statistical and safety bound in NEVICalibrationFitConfig fail-closed.
+func (cfg NEVICalibrationFitConfig) Validate() error {
+	if math.IsNaN(cfg.Alpha) || math.IsInf(cfg.Alpha, 0) || cfg.Alpha <= 0 || cfg.Alpha >= 0.5 {
+		return errors.New("nevi calibration: alpha must be finite and in (0, 0.5)")
+	}
+	if cfg.MinSamplesPerArmPerStratum <= 0 {
+		return errors.New("nevi calibration: minSamplesPerArmPerStratum must be > 0")
+	}
+	if math.IsNaN(cfg.TaskSuccessValueTokens) || math.IsInf(cfg.TaskSuccessValueTokens, 0) || cfg.TaskSuccessValueTokens <= 0 {
+		return errors.New("nevi calibration: taskSuccessValueTokens must be finite and > 0")
+	}
+	if math.IsNaN(cfg.MaxAllowedHarmRateUpper) || math.IsInf(cfg.MaxAllowedHarmRateUpper, 0) || cfg.MaxAllowedHarmRateUpper <= 0 || cfg.MaxAllowedHarmRateUpper > 1.0 {
+		return errors.New("nevi calibration: maxAllowedHarmRateUpper must be finite and in (0, 1]")
+	}
+	if cfg.BaselineControlArm != ArmAutonomousPull {
+		return fmt.Errorf("nevi calibration: baselineControlArm must be %q, got %q", ArmAutonomousPull, cfg.BaselineControlArm)
+	}
+	return cfg.ExplorationConfig.Validate()
+}
+
+// StratumCalibrationEstimate captures the episode-level Hajek IPW point estimates and conservative
+// finite-sample intervals for one risk/problem stratum fitted exclusively on dev_calibration logs.
 type StratumCalibrationEstimate struct {
-	StratumKey             string      `json:"stratumKey"`
-	Calibrated             bool        `json:"calibrated"`
-	UncalibratedReason     string      `json:"uncalibratedReason,omitempty"`
-	TreatCount             int         `json:"treatCount"`
-	ControlCount           int         `json:"controlCount"`
-	PlaceboCount           int         `json:"placeboCount"`
-	AdoptionRate           float64     `json:"adoptionRate"`
-	ControlPassRate        float64     `json:"controlPassRate"`
-	TreatPassRate          float64     `json:"treatPassRate"`
-	PassLiftPoint          float64     `json:"passLiftPoint"`
-	PassLiftInterval       ACIInterval `json:"passLiftInterval"`       // [L_deltaP, U_deltaP]
-	HarmRateUpperBound     float64     `json:"harmRateUpperBound"`     // conservative upper bound on max(0, P_ctrl - P_treat)
-	TokenDeltaPoint        float64     `json:"tokenDeltaPoint"`        // E[Tok(treat)] - E[Tok(ctrl)]
-	TokenDeltaInterval     ACIInterval `json:"tokenDeltaInterval"`     // [L_tok, U_tok]
-	EffectiveTimeDeltaMS   float64     `json:"effectiveTimeDeltaMs"`
-	ActualCostKnownRatio   float64     `json:"actualCostKnownRatio"`
-	ActualCostDeltaUSD     float64     `json:"actualCostDeltaUsd"`
-	ConservativeNEVILowTok float64     `json:"conservativeNeviLowTok"` // L_deltaP * V_task - U_tok (if >0 -> net positive)
-	ConservativeNEVIHighTok float64    `json:"conservativeNeviHighTok"`
-	SafetyBlocked          bool        `json:"safetyBlocked"`
+	StratumKey              string      `json:"stratumKey"`
+	Calibrated              bool        `json:"calibrated"`
+	UncalibratedReason      string      `json:"uncalibratedReason,omitempty"`
+	TreatCount              int         `json:"treatCount"`
+	ControlCount            int         `json:"controlCount"`
+	PlaceboCount            int         `json:"placeboCount"`
+	TreatKishESS            float64     `json:"treatKishEss"`
+	ControlKishESS          float64     `json:"controlKishEss"`
+	AdoptionRate            float64     `json:"adoptionRate"`
+	ControlPassRate         float64     `json:"controlPassRate"`
+	TreatPassRate           float64     `json:"treatPassRate"`
+	PassLiftPoint           float64     `json:"passLiftPoint"`
+	PassLiftInterval        ACIInterval `json:"passLiftInterval"`   // [L_deltaP, U_deltaP]
+	HarmIdentifiable        bool        `json:"harmIdentifiable"`   // true ONLY when paired baseline outcomes identify H = 1[base=true & treat=false]
+	HarmRatePoint           float64     `json:"harmRatePoint"`      // Hajek IPW P(base=true & treat=false | treat)
+	HarmRateUpperBound      float64     `json:"harmRateUpperBound"` // separate conservative upper bound on harm event H (1.0 if unidentifiable)
+	TokenDeltaPoint         float64     `json:"tokenDeltaPoint"`    // E[Tok(treat)] - E[Tok(ctrl)]
+	TokenDeltaInterval      ACIInterval `json:"tokenDeltaInterval"` // [L_tok, U_tok]
+	EffectiveTimeDeltaMS    float64     `json:"effectiveTimeDeltaMs"`
+	ActualCostKnownRatio    float64     `json:"actualCostKnownRatio"`
+	ActualCostDeltaUSD      float64     `json:"actualCostDeltaUsd"`
+	ConservativeNEVILowTok  float64     `json:"conservativeNeviLowTok"` // L_deltaP * V_task - max(0, U_tok)
+	ConservativeNEVIHighTok float64     `json:"conservativeNeviHighTok"`
+	SafetyBlocked           bool        `json:"safetyBlocked"`
 }
 
 // FrozenNEVICalibrationArtifact is the immutable, SHA-256 hashed output of dev-split calibration
@@ -342,45 +478,79 @@ type FrozenNEVICalibrationArtifact struct {
 	CalibrationSHA256 string                       `json:"calibrationSha256"`
 }
 
-// FitNEVICalibration fits conservative IPW/Hajek benefit, harm, and cost intervals strictly from
-// dev_calibration logs. Any record from validation_holdout, stage1_pilot, or tb2 is rejected
-// fail-closed to prevent test-set threshold snooping (ACI-P3-03).
-func FitNEVICalibration(records []NEVIExplorationOutcomeRecord, cfg NEVICalibrationFitConfig, fittedAt time.Time) (*FrozenNEVICalibrationArtifact, error) {
-	if cfg.Alpha <= 0 || cfg.Alpha >= 0.5 {
-		return nil, errors.New("nevi calibration: alpha must be in (0, 0.5)")
+// FitNEVICalibration fits conservative episode-level IPW/Hajek benefit, explicit paired harm, and
+// cost intervals strictly from dev_calibration logs.
+//
+// Enforces:
+//  1. Fail-closed validation of cfg & preregistered ExplorationConfig;
+//  2. Corpus manifest split verification when manifest is provided (rejects relabeled holdout tasks);
+//  3. Re-verification of every record's deterministic (AssignedArm, Propensity) against ExplorationConfig;
+//  4. Episode-level deduplication on (TaskID, SessionID) independent of arm and stepIndex;
+//  5. Weighted two-sample Hoeffding difference bound (no *0.5 shrinkage) + Kish ESS;
+//  6. Explicit paired harm-event upper bound H = 1[BaselinePassed && !VerifierPassed] (blocks even
+//     when net lift is positive if harmUpper > MaxAllowedHarmRateUpper, or fails closed if unidentifiable).
+func FitNEVICalibration(
+	records []NEVIExplorationOutcomeRecord,
+	cfg NEVICalibrationFitConfig,
+	manifest *Phase3CorpusManifest,
+	fittedAt time.Time,
+) (*FrozenNEVICalibrationArtifact, error) {
+	if err := cfg.Validate(); err != nil {
+		return nil, err
 	}
-	if cfg.MinSamplesPerArmPerStratum <= 0 {
-		cfg.MinSamplesPerArmPerStratum = 20
-	}
-	if cfg.TaskSuccessValueTokens <= 0 || math.IsNaN(cfg.TaskSuccessValueTokens) || math.IsInf(cfg.TaskSuccessValueTokens, 0) {
-		return nil, errors.New("nevi calibration: taskSuccessValueTokens must be finite and > 0")
-	}
-	if cfg.BaselineControlArm == "" {
-		cfg.BaselineControlArm = ArmAutonomousPull
+	var allowedDevTasks map[string]bool
+	if manifest != nil {
+		if err := VerifyCorpusManifestHash(*manifest); err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrCalibrationSplitContamination, err)
+		}
+		cfg.CorpusManifestSHA256 = manifest.CorpusManifestSHA256
+		allowedDevTasks = make(map[string]bool, len(manifest.Tasks))
+		for _, t := range manifest.Tasks {
+			if t.Split == CalibrationSplitDev {
+				allowedDevTasks[t.TaskID] = true
+			}
+		}
 	}
 
 	byStratum := make(map[string][]NEVIExplorationOutcomeRecord)
-	seenDecision := make(map[string]bool, len(records))
+	seenEpisode := make(map[string]bool, len(records))
 	infraExcluded := 0
 	for i, r := range records {
 		if r.SplitID != CalibrationSplitDev {
 			return nil, fmt.Errorf("%w: record[%d] has split=%q", ErrCalibrationSplitContamination, i, r.SplitID)
 		}
-		if strings.TrimSpace(r.StratumKey) == "" || strings.TrimSpace(r.TaskID) == "" {
-			return nil, fmt.Errorf("%w: record[%d] missing taskId/stratumKey", ErrCalibrationRecordInvalid, i)
+		tid := strings.TrimSpace(r.TaskID)
+		sid := strings.TrimSpace(r.SessionID)
+		sk := strings.TrimSpace(r.StratumKey)
+		if tid == "" || sid == "" || sk == "" {
+			return nil, fmt.Errorf("%w: record[%d] missing taskId, sessionId, or stratumKey", ErrCalibrationRecordInvalid, i)
 		}
-		switch r.AssignedArm {
-		case ArmNoMemoryControl, ArmAutonomousPull, ArmACIExplore, ArmTriggerMatchedPlacebo:
-		default:
-			return nil, fmt.Errorf("%w: record[%d] unknown arm=%q", ErrCalibrationRecordInvalid, i, r.AssignedArm)
+		// Reject holdout/Stage1/TB2 task IDs even if someone mislabels SplitID="dev_calibration"!
+		if allowedDevTasks != nil {
+			if !allowedDevTasks[tid] {
+				return nil, fmt.Errorf("%w: record[%d] taskId=%q is not a registered dev_calibration task", ErrCalibrationSplitContamination, i, tid)
+			}
+		} else {
+			upper := strings.ToUpper(tid)
+			if strings.HasPrefix(upper, "P3-HOLD-") || strings.HasPrefix(upper, "S1-") {
+				return nil, fmt.Errorf("%w: record[%d] non-dev taskId=%q rejected", ErrCalibrationSplitContamination, i, tid)
+			}
 		}
-		dupKey := fmt.Sprintf("%s#%d#%s", r.TaskID, r.StepIndex, r.AssignedArm)
-		if seenDecision[dupKey] {
-			return nil, fmt.Errorf("%w: record[%d] duplicate decision key=%q", ErrCalibrationRecordInvalid, i, dupKey)
+
+		// Dedupe strictly at the independent episode level (TaskID, SessionID) independent of arm/step.
+		epKey := tid + "#" + sid
+		if seenEpisode[epKey] {
+			return nil, fmt.Errorf("%w: record[%d] duplicate episode key=%q (step-level pseudoreplication or multi-arm reuse blocked)", ErrCalibrationRecordInvalid, i, epKey)
 		}
-		seenDecision[dupKey] = true
-		if math.IsNaN(r.Propensity) || math.IsInf(r.Propensity, 0) || r.Propensity <= 0 || r.Propensity >= 1 {
-			return nil, fmt.Errorf("%w: record[%d] propensity=%.6f", ErrCalibrationRecordInvalid, i, r.Propensity)
+		seenEpisode[epKey] = true
+
+		// Verify assignment and propensity strictly against the pre-registered exploration ledger!
+		wantArm, wantProp := assignPreRegisteredExplorationArm(cfg.ExplorationConfig, tid, sid, sk)
+		if r.AssignedArm != wantArm {
+			return nil, fmt.Errorf("%w: record[%d] assignedArm=%q does not match preregistered arm=%q", ErrCalibrationRecordInvalid, i, r.AssignedArm, wantArm)
+		}
+		if math.IsNaN(r.Propensity) || math.IsInf(r.Propensity, 0) || math.Abs(r.Propensity-wantProp) > 1e-9 {
+			return nil, fmt.Errorf("%w: record[%d] propensity=%.6f does not match preregistered propensity=%.6f", ErrCalibrationRecordInvalid, i, r.Propensity, wantProp)
 		}
 		if r.TotalTokens < 0 || r.EffectiveTimeMS < 0 || (r.CostKnown && (math.IsNaN(r.ActualCostUSD) || math.IsInf(r.ActualCostUSD, 0) || r.ActualCostUSD < 0)) {
 			return nil, fmt.Errorf("%w: record[%d] negative or non-finite cost metric", ErrCalibrationRecordInvalid, i)
@@ -389,7 +559,7 @@ func FitNEVICalibration(records []NEVIExplorationOutcomeRecord, cfg NEVICalibrat
 			infraExcluded++
 			continue
 		}
-		byStratum[r.StratumKey] = append(byStratum[r.StratumKey], r)
+		byStratum[sk] = append(byStratum[sk], r)
 	}
 
 	keys := make([]string, 0, len(byStratum))
@@ -398,10 +568,11 @@ func FitNEVICalibration(records []NEVIExplorationOutcomeRecord, cfg NEVICalibrat
 	}
 	sort.Strings(keys)
 
-	z := normalQuantileTwoSided(cfg.Alpha)
+	zTwoSided := normalQuantileTwoSided(cfg.Alpha)
+	zOneSided := normalQuantileOneSided(cfg.Alpha)
 	strata := make([]StratumCalibrationEstimate, 0, len(keys))
 	for _, k := range keys {
-		est := fitSingleStratum(k, byStratum[k], cfg, z)
+		est := fitSingleStratum(k, byStratum[k], cfg, zTwoSided, zOneSided)
 		strata = append(strata, est)
 	}
 
@@ -410,7 +581,7 @@ func FitNEVICalibration(records []NEVIExplorationOutcomeRecord, cfg NEVICalibrat
 		ts = time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC)
 	}
 	art := &FrozenNEVICalibrationArtifact{
-		SchemaVersion:    "aci-nevi-calibration-v1",
+		SchemaVersion:    "aci-nevi-calibration-v2",
 		FittedSplitID:    CalibrationSplitDev,
 		FittedAtUTC:      ts.Format(time.RFC3339),
 		TotalRecordsUsed: len(records) - infraExcluded,
@@ -428,10 +599,16 @@ func FitNEVICalibration(records []NEVIExplorationOutcomeRecord, cfg NEVICalibrat
 }
 
 // VerifyCalibrationArtifactHash cryptographically verifies that a FrozenNEVICalibrationArtifact
-// has not been modified after dev-split fitting.
+// has not been modified after dev-split fitting and satisfies all safety/config invariants.
 func VerifyCalibrationArtifactHash(art *FrozenNEVICalibrationArtifact) error {
 	if art == nil || strings.TrimSpace(art.CalibrationSHA256) == "" {
 		return errors.New("nevi calibration: missing artifact or sha256")
+	}
+	if art.FittedSplitID != CalibrationSplitDev {
+		return fmt.Errorf("%w: artifact fittedSplitId=%q", ErrCalibrationSplitContamination, art.FittedSplitID)
+	}
+	if err := art.Config.Validate(); err != nil {
+		return fmt.Errorf("nevi calibration: invalid artifact config: %w", err)
 	}
 	copyArt := *art
 	copyArt.CalibrationSHA256 = ""
@@ -447,42 +624,89 @@ func VerifyCalibrationArtifactHash(art *FrozenNEVICalibrationArtifact) error {
 	return nil
 }
 
-// ToConservativeNEVIInput converts one calibrated stratum estimate into an ACINEVIInput interval
-// for frozen Holdout evaluation. Uncalibrated or safety-blocked strata return Known=false so ACI
-// stays conservatively silent. Cost overhead is conservatively floored at 0 (never crediting
-// negative token delta on top of pass-rate lift).
-func (s StratumCalibrationEstimate) ToConservativeNEVIInput(vTaskTokens float64) ACINEVIInput {
-	if !s.Calibrated || s.SafetyBlocked || vTaskTokens <= 0 {
-		return ACINEVIInput{
-			UtilityUnit:        "equiv_token_budget_units",
-			BaseCompletionProb: ACIInterval{Known: false},
-			IncrementalValue:   ACIInterval{Known: false},
+// ConvertArtifactStratumToNEVIInput converts one calibrated stratum from a cryptographically
+// verified, digest-pinned FrozenNEVICalibrationArtifact into an ACINEVIInput interval (Sol R1 P2-8,
+// Carbon R1 P1-2). Never converts unverified standalone estimates, preserves Known=false intervals,
+// rejects non-finite inputs, and eliminates double subtraction of negative pass-lift.
+func ConvertArtifactStratumToNEVIInput(
+	art *FrozenNEVICalibrationArtifact,
+	expectedDigest string,
+	stratumKey string,
+	vTaskTokens float64,
+) (ACINEVIInput, error) {
+	unknown := ACINEVIInput{
+		UtilityUnit:        "equiv_token_budget_units",
+		BaseCompletionProb: ACIInterval{Known: false},
+		IncrementalValue:   ACIInterval{Known: false},
+	}
+	if err := VerifyCalibrationArtifactHash(art); err != nil {
+		return unknown, err
+	}
+	if strings.TrimSpace(expectedDigest) == "" || art.CalibrationSHA256 != strings.TrimSpace(expectedDigest) {
+		return unknown, fmt.Errorf("nevi calibration: pinned digest mismatch got=%q want=%q", art.CalibrationSHA256, expectedDigest)
+	}
+	if math.IsNaN(vTaskTokens) || math.IsInf(vTaskTokens, 0) || vTaskTokens <= 0 {
+		return unknown, errors.New("nevi calibration: vTaskTokens must be finite and > 0")
+	}
+
+	var est *StratumCalibrationEstimate
+	for i := range art.Strata {
+		if art.Strata[i].StratumKey == stratumKey {
+			est = &art.Strata[i]
+			break
 		}
 	}
-	baseProb := clamp01(s.ControlPassRate)
+	if est == nil {
+		return unknown, nil
+	}
+	// Fail closed to UNKNOWN for uncalibrated, unidentifiable-harm, safety-blocked, unknown-interval,
+	// or non-finite strata.
+	if !est.Calibrated || !est.HarmIdentifiable || est.SafetyBlocked || est.HarmRateUpperBound > art.Config.MaxAllowedHarmRateUpper {
+		return unknown, nil
+	}
+	if !est.PassLiftInterval.Known || !est.TokenDeltaInterval.Known {
+		return unknown, nil
+	}
+	for _, f := range []float64{
+		est.ControlPassRate,
+		est.PassLiftInterval.Low, est.PassLiftInterval.High,
+		est.TokenDeltaInterval.Low, est.TokenDeltaInterval.High,
+		est.HarmRateUpperBound,
+	} {
+		if math.IsNaN(f) || math.IsInf(f, 0) {
+			return unknown, errors.New("nevi calibration: non-finite stratum interval")
+		}
+	}
+	if est.PassLiftInterval.Low > est.PassLiftInterval.High || est.TokenDeltaInterval.Low > est.TokenDeltaInterval.High {
+		return unknown, errors.New("nevi calibration: inverted stratum interval")
+	}
+
+	baseProb := clamp01(est.ControlPassRate)
 	zeroKnown := ACIInterval{Low: 0, High: 0, Known: true}
-	costLow := math.Max(0, s.TokenDeltaInterval.Low)
-	costHigh := math.Max(costLow, s.TokenDeltaInterval.High)
-	harmRiskHigh := math.Max(0, s.HarmRateUpperBound*vTaskTokens)
+	costLow := math.Max(0, est.TokenDeltaInterval.Low)
+	costHigh := math.Max(costLow, est.TokenDeltaInterval.High)
+	// IncrementalValue.Low already reflects full conservative PassLiftInterval.Low * V_task;
+	// HarmRateUpperBound is enforced separately via the hard SafetyBlocked circuit breaker above,
+	// avoiding double subtraction inside EvaluateACINEVI (Carbon R1 P1-2).
 	return ACINEVIInput{
 		UtilityUnit:        "equiv_token_budget_units",
 		BaseCompletionProb: ACIInterval{Low: baseProb, High: baseProb, Known: true},
 		IncrementalValue: ACIInterval{
-			Low:   s.PassLiftInterval.Low * vTaskTokens,
-			High:  s.PassLiftInterval.High * vTaskTokens,
+			Low:   est.PassLiftInterval.Low * vTaskTokens,
+			High:  est.PassLiftInterval.High * vTaskTokens,
 			Known: true,
 		},
 		RetrievalCost:          zeroKnown,
 		DereferenceCost:        zeroKnown,
 		AddedContextCost:       ACIInterval{Low: costLow, High: costHigh, Known: true},
 		DisambiguationCost:     zeroKnown,
-		FalseMatchRisk:         ACIInterval{Low: 0, High: harmRiskHigh, Known: true},
+		FalseMatchRisk:         zeroKnown,
 		RepeatInterventionRisk: zeroKnown,
 		UncertaintyPenalty:     0,
-	}
+	}, nil
 }
 
-func fitSingleStratum(stratumKey string, recs []NEVIExplorationOutcomeRecord, cfg NEVICalibrationFitConfig, z float64) StratumCalibrationEstimate {
+func fitSingleStratum(stratumKey string, recs []NEVIExplorationOutcomeRecord, cfg NEVICalibrationFitConfig, zTwoSided, zOneSided float64) StratumCalibrationEstimate {
 	var treat, ctrl, placebo []NEVIExplorationOutcomeRecord
 	for _, r := range recs {
 		switch r.AssignedArm {
@@ -496,10 +720,12 @@ func fitSingleStratum(stratumKey string, recs []NEVIExplorationOutcomeRecord, cf
 	}
 
 	est := StratumCalibrationEstimate{
-		StratumKey:   stratumKey,
-		TreatCount:   len(treat),
-		ControlCount: len(ctrl),
-		PlaceboCount: len(placebo),
+		StratumKey:         stratumKey,
+		TreatCount:         len(treat),
+		ControlCount:       len(ctrl),
+		PlaceboCount:       len(placebo),
+		HarmRateUpperBound: 1.0,
+		SafetyBlocked:      true,
 	}
 	if len(treat) < cfg.MinSamplesPerArmPerStratum || len(ctrl) < cfg.MinSamplesPerArmPerStratum {
 		est.Calibrated = false
@@ -507,29 +733,47 @@ func fitSingleStratum(stratumKey string, recs []NEVIExplorationOutcomeRecord, cf
 		return est
 	}
 
-	// Hajek IPW weighted means & conservative sandwich SEs for pass rate, tokens, effective time, and cost.
-	pTreat, sePTreat, adoptRate := hajekBinaryIPW(treat)
-	pCtrl, sePCtrl, _ := hajekBinaryIPW(ctrl)
+	// Hajek IPW weighted means, sandwich SEs, and effective squared-weight sums (1 / Kish ESS).
+	pTreat, sePTreat, adoptRate, sumW2Treat := hajekBinaryIPW(treat)
+	pCtrl, sePCtrl, _, sumW2Ctrl := hajekBinaryIPW(ctrl)
 	tokTreat, seTokTreat := hajekContinuousIPW(treat, func(r NEVIExplorationOutcomeRecord) float64 { return float64(r.TotalTokens) })
 	tokCtrl, seTokCtrl := hajekContinuousIPW(ctrl, func(r NEVIExplorationOutcomeRecord) float64 { return float64(r.TotalTokens) })
 	timeTreat, _ := hajekContinuousIPW(treat, func(r NEVIExplorationOutcomeRecord) float64 { return float64(r.EffectiveTimeMS) })
 	timeCtrl, _ := hajekContinuousIPW(ctrl, func(r NEVIExplorationOutcomeRecord) float64 { return float64(r.EffectiveTimeMS) })
 
-	// Conservative finite-sample Hoeffding floor for binary proportions ensures non-degenerate CI even at 0/1 extremes.
-	hoeffdingTreat := math.Sqrt(math.Log(4.0/cfg.Alpha) / (2.0 * float64(len(treat))))
-	hoeffdingCtrl := math.Sqrt(math.Log(4.0/cfg.Alpha) / (2.0 * float64(len(ctrl))))
+	// Exact weighted two-sample Hoeffding difference bound:
+	// sqrt( 0.5 * ln(2/alpha) * (sum(w_T^2) + sum(w_C^2)) ) without invalid *0.5 shrinkage (Carbon R1 P1-2).
+	hoeffdingDiff := math.Sqrt(0.5 * math.Log(2.0/cfg.Alpha) * (sumW2Treat + sumW2Ctrl))
 	seLift := math.Hypot(sePTreat, sePCtrl)
-	halfLift := math.Max(z*seLift, math.Hypot(hoeffdingTreat, hoeffdingCtrl)*0.5)
+	halfLift := math.Max(zTwoSided*seLift, hoeffdingDiff)
 
 	lift := pTreat - pCtrl
 	liftLow := math.Max(-1.0, lift-halfLift)
 	liftHigh := math.Min(1.0, lift+halfLift)
-	harmUpper := math.Max(0.0, -liftLow) // conservative upper bound on harm (P_ctrl - P_treat)
+
+	// Explicit paired harm event H_i = 1[BaselinePassed_i == true && VerifierPassed_i == false]
+	// bounded separately from net pass lift (Sol R1 P1-4). If paired baseline outcomes are absent
+	// on any treatment episode, harm is unidentifiable and the stratum MUST fail closed (SafetyBlocked=true).
+	harmIdentifiable := true
+	for _, r := range treat {
+		if r.BaselinePassed == nil {
+			harmIdentifiable = false
+			break
+		}
+	}
+	harmPoint := 1.0
+	harmUpper := 1.0
+	if harmIdentifiable {
+		pHarm, seHarm, _ := hajekHarmIPW(treat)
+		hoeffdingHarm := math.Sqrt(0.5 * math.Log(1.0/cfg.Alpha) * sumW2Treat)
+		harmPoint = pHarm
+		harmUpper = clamp01(pHarm + math.Max(zOneSided*seHarm, hoeffdingHarm))
+	}
 
 	tokDelta := tokTreat - tokCtrl
 	seTokDelta := math.Hypot(seTokTreat, seTokCtrl)
-	tokLow := tokDelta - z*seTokDelta
-	tokHigh := tokDelta + z*seTokDelta
+	tokLow := tokDelta - zTwoSided*seTokDelta
+	tokHigh := tokDelta + zTwoSided*seTokDelta
 
 	// Actual cost coverage & delta (only over records with CostKnown == true).
 	var costTreatRecs, costCtrlRecs []NEVIExplorationOutcomeRecord
@@ -561,11 +805,19 @@ func fitSingleStratum(stratumKey string, recs []NEVIExplorationOutcomeRecord, cf
 	neviHigh := liftHigh*cfg.TaskSuccessValueTokens - math.Max(0, tokLow)
 
 	est.Calibrated = true
+	if sumW2Treat > 0 {
+		est.TreatKishESS = 1.0 / sumW2Treat
+	}
+	if sumW2Ctrl > 0 {
+		est.ControlKishESS = 1.0 / sumW2Ctrl
+	}
 	est.AdoptionRate = adoptRate
 	est.ControlPassRate = pCtrl
 	est.TreatPassRate = pTreat
 	est.PassLiftPoint = lift
 	est.PassLiftInterval = ACIInterval{Low: liftLow, High: liftHigh, Known: true}
+	est.HarmIdentifiable = harmIdentifiable
+	est.HarmRatePoint = harmPoint
 	est.HarmRateUpperBound = harmUpper
 	est.TokenDeltaPoint = tokDelta
 	est.TokenDeltaInterval = ACIInterval{Low: tokLow, High: tokHigh, Known: true}
@@ -574,18 +826,21 @@ func fitSingleStratum(stratumKey string, recs []NEVIExplorationOutcomeRecord, cf
 	est.ActualCostDeltaUSD = costDelta
 	est.ConservativeNEVILowTok = neviLow
 	est.ConservativeNEVIHighTok = neviHigh
-	est.SafetyBlocked = harmUpper > cfg.MaxAllowedHarmRateUpper && liftLow <= 0
+	// Hard harm circuit breaker: blocks whenever harm is unidentifiable OR exceeds cap,
+	// regardless of whether net lift is positive (Sol R1 P1-4).
+	est.SafetyBlocked = !harmIdentifiable || harmUpper > cfg.MaxAllowedHarmRateUpper
 	return est
 }
 
-func hajekBinaryIPW(recs []NEVIExplorationOutcomeRecord) (mean float64, se float64, adoptRate float64) {
+func hajekBinaryIPW(recs []NEVIExplorationOutcomeRecord) (mean float64, se float64, adoptRate float64, sumNormW2 float64) {
 	if len(recs) == 0 {
-		return 0, 0, 0
+		return 0, 0, 0, 0
 	}
-	var sumW, sumWY, sumWA float64
+	var sumW, sumWY, sumWA, sumW2 float64
 	for _, r := range recs {
 		w := 1.0 / r.Propensity
 		sumW += w
+		sumW2 += w * w
 		if r.VerifierPassed {
 			sumWY += w
 		}
@@ -595,6 +850,7 @@ func hajekBinaryIPW(recs []NEVIExplorationOutcomeRecord) (mean float64, se float
 	}
 	mean = sumWY / sumW
 	adoptRate = sumWA / sumW
+	sumNormW2 = sumW2 / (sumW * sumW)
 	var sumW2Var float64
 	for _, r := range recs {
 		w := 1.0 / r.Propensity
@@ -605,12 +861,43 @@ func hajekBinaryIPW(recs []NEVIExplorationOutcomeRecord) (mean float64, se float
 		d := y - mean
 		sumW2Var += w * w * d * d
 	}
-	// Effective Hajek variance: sum(w_i^2 (y_i - mu)^2) / (sum w_i)^2
 	variance := sumW2Var / (sumW * sumW)
 	if variance < 0 {
 		variance = 0
 	}
-	return mean, math.Sqrt(variance), adoptRate
+	return mean, math.Sqrt(variance), adoptRate, sumNormW2
+}
+
+func hajekHarmIPW(recs []NEVIExplorationOutcomeRecord) (mean float64, se float64, sumNormW2 float64) {
+	if len(recs) == 0 {
+		return 1, 0, 0
+	}
+	var sumW, sumWH, sumW2 float64
+	for _, r := range recs {
+		w := 1.0 / r.Propensity
+		sumW += w
+		sumW2 += w * w
+		if r.BaselinePassed != nil && *r.BaselinePassed && !r.VerifierPassed {
+			sumWH += w
+		}
+	}
+	mean = sumWH / sumW
+	sumNormW2 = sumW2 / (sumW * sumW)
+	var sumW2Var float64
+	for _, r := range recs {
+		w := 1.0 / r.Propensity
+		h := 0.0
+		if r.BaselinePassed != nil && *r.BaselinePassed && !r.VerifierPassed {
+			h = 1.0
+		}
+		d := h - mean
+		sumW2Var += w * w * d * d
+	}
+	variance := sumW2Var / (sumW * sumW)
+	if variance < 0 {
+		variance = 0
+	}
+	return mean, math.Sqrt(variance), sumNormW2
 }
 
 func hajekContinuousIPW(recs []NEVIExplorationOutcomeRecord, val func(NEVIExplorationOutcomeRecord) float64) (mean float64, se float64) {
@@ -638,7 +925,6 @@ func hajekContinuousIPW(recs []NEVIExplorationOutcomeRecord, val func(NEVIExplor
 }
 
 func normalQuantileTwoSided(alpha float64) float64 {
-	// Conservative standard normal quantiles for common pre-registered alpha levels.
 	switch {
 	case alpha <= 0.01:
 		return 2.576
@@ -648,6 +934,19 @@ func normalQuantileTwoSided(alpha float64) float64 {
 		return 1.645
 	default:
 		return 1.960
+	}
+}
+
+func normalQuantileOneSided(alpha float64) float64 {
+	switch {
+	case alpha <= 0.01:
+		return 2.326
+	case alpha <= 0.05:
+		return 1.645
+	case alpha <= 0.10:
+		return 1.282
+	default:
+		return 1.645
 	}
 }
 
@@ -661,61 +960,76 @@ func clamp01(v float64) float64 {
 	return v
 }
 
-// DeterministicCalibrationSimScenario specifies one synthetic offline stratum used purely to
-// validate estimator unbiasedness, cold-start silence, and harm-stratum suppression (0 paid calls).
+// DeterministicCalibrationSimScenario specifies one synthetic offline stratum with explicit
+// baseline pass probability, conditional help probability P(treat=1 | base=0), and conditional
+// harm probability P(treat=0 | base=1) used purely to validate estimator coverage, cold-start
+// silence, and harm-stratum suppression (0 paid calls).
 type DeterministicCalibrationSimScenario struct {
 	StratumKey        string
 	Samples           int
 	ControlPassProb   float64
-	TreatPassProb     float64
+	HelpGivenFailProb float64 // P(treat passes | baseline failed)
+	HarmGivenPassProb float64 // P(treat fails | baseline passed) -> explicit paired harm rate = ControlPassProb * HarmGivenPassProb
 	PlaceboPassProb   float64
 	ControlMeanTokens float64
 	TreatTokenDelta   float64
 	AdoptionProb      float64
 }
 
-// SimulateNEVICalibrationOffline generates deterministic propensity-assigned dev_calibration logs
+// SimulateNEVICalibrationOffline generates deterministic episode-locked dev_calibration logs
 // across the provided strata and fits a FrozenNEVICalibrationArtifact (strictly offline, 0 network).
 func SimulateNEVICalibrationOffline(seed string, scenarios []DeterministicCalibrationSimScenario, fitCfg NEVICalibrationFitConfig) (*FrozenNEVICalibrationArtifact, []NEVIExplorationOutcomeRecord, error) {
-	expCfg := DefaultControlledExplorationConfig(seed)
-	if err := expCfg.Validate(); err != nil {
+	if err := fitCfg.Validate(); err != nil {
 		return nil, nil, err
 	}
+	expCfg := fitCfg.ExplorationConfig
 	var logs []NEVIExplorationOutcomeRecord
 	for _, sc := range scenarios {
 		for i := 0; i < sc.Samples; i++ {
 			taskID := fmt.Sprintf("sim_%s_%04d", sc.StratumKey, i)
+			sessionID := fmt.Sprintf("sess_sim_%s_%04d", sc.StratumKey, i)
 			digest := fmt.Sprintf("ev_%s_%04d", sc.StratumKey, i)
-			arm, prop := assignPreRegisteredExplorationArm(expCfg, taskID, 3, sc.StratumKey, digest)
-			uPass := detUniform01(seed, sc.StratumKey, i, "pass")
+			arm, prop := assignPreRegisteredExplorationArm(expCfg, taskID, sessionID, sc.StratumKey)
+
+			uBase := detUniform01(seed, sc.StratumKey, i, "base")
+			uTreatDelta := detUniform01(seed, sc.StratumKey, i, "treat_delta")
+			uPlacebo := detUniform01(seed, sc.StratumKey, i, "placebo")
 			uAdopt := detUniform01(seed, sc.StratumKey, i, "adopt")
 			uNoise := (detUniform01(seed, sc.StratumKey, i, "tok") - 0.5) * 400.0
 
-			passProb := sc.ControlPassProb
+			basePassed := uBase < sc.ControlPassProb
+			passed := basePassed
 			tok := sc.ControlMeanTokens + uNoise
 			adopted := false
 			switch arm {
 			case ArmACIExplore:
-				passProb = sc.TreatPassProb
+				if basePassed {
+					passed = !(uTreatDelta < sc.HarmGivenPassProb)
+				} else {
+					passed = uTreatDelta < sc.HelpGivenFailProb
+				}
 				tok = sc.ControlMeanTokens + sc.TreatTokenDelta + uNoise
 				adopted = uAdopt < sc.AdoptionProb
 			case ArmTriggerMatchedPlacebo:
-				passProb = sc.PlaceboPassProb
+				passed = uPlacebo < sc.PlaceboPassProb
 				tok = sc.ControlMeanTokens + 150.0 + uNoise
 			}
 			if tok < 100 {
 				tok = 100
 			}
+			bp := basePassed
 			logs = append(logs, NEVIExplorationOutcomeRecord{
 				SplitID:                 CalibrationSplitDev,
 				TaskID:                  taskID,
+				SessionID:               sessionID,
 				StepIndex:               3,
 				StratumKey:              sc.StratumKey,
 				PreTreatmentStateDigest: digest,
 				AssignedArm:             arm,
 				Propensity:              prop,
 				Adopted:                 adopted,
-				VerifierPassed:          uPass < passProb,
+				BaselinePassed:          &bp,
+				VerifierPassed:          passed,
 				TotalTokens:             int64(math.Round(tok)),
 				EffectiveTimeMS:         int64(math.Round(tok * 0.45)),
 				ActualCostUSD:           tok * 0.0000003,
@@ -723,7 +1037,7 @@ func SimulateNEVICalibrationOffline(seed string, scenarios []DeterministicCalibr
 			})
 		}
 	}
-	art, err := FitNEVICalibration(logs, fitCfg, time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC))
+	art, err := FitNEVICalibration(logs, fitCfg, nil, time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC))
 	if err != nil {
 		return nil, nil, err
 	}
