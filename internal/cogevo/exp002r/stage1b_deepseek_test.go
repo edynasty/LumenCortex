@@ -352,6 +352,16 @@ func TestStage1BDeepSeekSSECoreProviderBridge(t *testing.T) {
 	if _, _, err := projectStage1DeepSeekResponse(http.StatusOK, "text/event-stream", []byte(sseCollidingIdxHidden), deepseekPreflightModel, deepseekPreflightModel, cred); err == nil || err.Error() != "DEEPSEEK_HIDDEN_REASONING_DETECTED" {
 		t.Fatalf("expected global DEEPSEEK_HIDDEN_REASONING_DETECTED on colliding-index SSE split tool calls, got %v", err)
 	}
+	// SSE hidden key split across an ID change at the same index (Core-equivalent index assembly) MUST halt globally.
+	sseSplitAcrossIDChange := strings.Join([]string{
+		sseEvent(`{"id":"chatcmpl-12e","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_s1","type":7,"function":{"name":"read_file","arguments":"{\"reasoning_"}}]},"finish_reason":null}]}`),
+		sseEvent(`{"id":"chatcmpl-12e","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_s2","type":"function","function":{"arguments":"content\":\"leak\"}"}}]},"finish_reason":"tool_calls"}]}`),
+		sseEvent(`{"id":"chatcmpl-12e","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[],"usage":{"prompt_tokens":100,"completion_tokens":16,"total_tokens":116}}`),
+		sseEvent(`[DONE]`),
+	}, "")
+	if _, _, err := projectStage1DeepSeekResponse(http.StatusOK, "text/event-stream", []byte(sseSplitAcrossIDChange), deepseekPreflightModel, deepseekPreflightModel, cred); err == nil || err.Error() != "DEEPSEEK_HIDDEN_REASONING_DETECTED" {
+		t.Fatalf("expected global DEEPSEEK_HIDDEN_REASONING_DETECTED when hidden key splits across ID change at same index, got %v", err)
+	}
 }
 
 func TestStage1BDeepSeekContentFaultPersistedInLedger(t *testing.T) {

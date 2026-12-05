@@ -403,6 +403,7 @@ func auditDeepSeekToolCalls(
 	seenIndices, seenFuncType map[int64]bool,
 	seenToolID map[int64]string,
 	rawToolArgs map[int64]*strings.Builder,
+	indexRawToolArgs map[int64]*strings.Builder,
 	completedArgs *[]string,
 	audit *deepSeekWireAudit,
 ) {
@@ -474,6 +475,14 @@ func auditDeepSeekToolCalls(
 							}
 							sb.WriteString(argStr)
 						}
+						if isDelta && indexRawToolArgs != nil {
+							idxSB := indexRawToolArgs[idx]
+							if idxSB == nil {
+								idxSB = &strings.Builder{}
+								indexRawToolArgs[idx] = idxSB
+							}
+							idxSB.WriteString(argStr)
+						}
 					} else if hasHiddenToolArgKey(rawArgs) {
 						audit.HiddenToolArgKey = true
 					}
@@ -508,6 +517,7 @@ func auditDeepSeekRawSSE(raw []byte, expectedModel, credential string) deepSeekW
 	seenToolFuncType := map[int64]bool{}
 	seenToolID := map[int64]string{}
 	rawToolArgs := map[int64]*strings.Builder{}
+	indexRawToolArgs := map[int64]*strings.Builder{}
 	var completedArgs []string
 	for {
 		line, err := reader.ReadString('\n')
@@ -629,7 +639,7 @@ func auditDeepSeekRawSSE(raw []byte, expectedModel, credential string) deepSeekW
 											audit.LegacyFunctionCall = true
 										}
 										if tcRaw, hasTC := subObj["tool_calls"]; hasTC {
-											auditDeepSeekToolCalls(tcRaw, subKey == "delta", seenToolIndices, seenToolFuncType, seenToolID, rawToolArgs, &completedArgs, &audit)
+											auditDeepSeekToolCalls(tcRaw, subKey == "delta", seenToolIndices, seenToolFuncType, seenToolID, rawToolArgs, indexRawToolArgs, &completedArgs, &audit)
 										}
 									}
 								}
@@ -672,6 +682,11 @@ func auditDeepSeekRawSSE(raw []byte, expectedModel, credential string) deepSeekW
 		}
 	}
 	for _, sb := range rawToolArgs {
+		if hasHiddenToolArgKeyAny(sb.String()) {
+			audit.HiddenToolArgKey = true
+		}
+	}
+	for _, sb := range indexRawToolArgs {
 		if hasHiddenToolArgKeyAny(sb.String()) {
 			audit.HiddenToolArgKey = true
 		}
@@ -757,7 +772,7 @@ func auditDeepSeekRawJSON(raw []byte, expectedModel string) deepSeekWireAudit {
 		audit.LegacyFunctionCall = true
 	}
 	if tcRaw, ok := msgObj["tool_calls"]; ok {
-		auditDeepSeekToolCalls(tcRaw, false, nil, nil, nil, nil, nil, &audit)
+		auditDeepSeekToolCalls(tcRaw, false, nil, nil, nil, nil, nil, nil, &audit)
 	}
 	return audit
 }
