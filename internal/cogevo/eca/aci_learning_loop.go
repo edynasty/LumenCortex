@@ -1539,6 +1539,71 @@ func latestGateEvalOutcomeForCommand(dbPath, sessionID string, afterAt, beforeAt
 	return status, at, found
 }
 
+// inspectClosedRuntimeGateEvalRows reads closed runtime completion-gate rows from Core's
+// `eval_results` (`episode_status = 'closed' AND provenance = 'runtime'`) in [afterAt, beforeAt].
+// It separates individual check `status = 'failed'` rows (collecting their log artifacts for domain
+// failure attribution) from non-domain `'error'`/`'spec_unapproved'` rows so Core's aggregate
+// VerificationRecord.Status = "failed" + diagnostic tail from a timed-out check can NEVER create a
+// false counterexample even when requiredRecheckCmd is empty (Sol R10 P1-5).
+func inspectClosedRuntimeGateEvalRows(dbPath, sessionID string, afterAt, beforeAt time.Time) (failedLogs []string, latestFailedAt time.Time, hasFailed, hasNonDomainErr bool, totalRows int) {
+	if strings.TrimSpace(dbPath) == "" || strings.TrimSpace(sessionID) == "" {
+		return nil, time.Time{}, false, false, 0
+	}
+	db, err := openSQLiteSnapshotDB(dbPath, false)
+	if err != nil {
+		return nil, time.Time{}, false, false, 0
+	}
+	defer db.Close()
+	if !sqliteTableExists(db, "eval_results") {
+		return nil, time.Time{}, false, false, 0
+	}
+	hasArtifacts := sqliteTableExists(db, "artifacts")
+	rows, err := db.Query(`SELECT status, artifacts_json, at FROM eval_results WHERE session_id = ? AND episode_status = 'closed' AND provenance = 'runtime' ORDER BY seq ASC`, sessionID)
+	if err != nil {
+		return nil, time.Time{}, false, false, 0
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var rowStatus, artifactsJSON, rawAt string
+		if err := rows.Scan(&rowStatus, &artifactsJSON, &rawAt); err != nil {
+			continue
+		}
+		evalAt, parseErr := time.Parse(time.RFC3339Nano, strings.TrimSpace(rawAt))
+		if parseErr != nil {
+			continue
+		}
+		if !afterAt.IsZero() && evalAt.Before(afterAt) {
+			continue
+		}
+		if !beforeAt.IsZero() && evalAt.After(beforeAt) {
+			continue
+		}
+		totalRows++
+		st := strings.TrimSpace(rowStatus)
+		switch st {
+		case "failed":
+			hasFailed = true
+			if evalAt.After(latestFailedAt) {
+				latestFailedAt = evalAt
+			}
+			if hasArtifacts {
+				var hashes []string
+				if json.Unmarshal([]byte(artifactsJSON), &hashes) == nil {
+					for _, h := range hashes {
+						var data []byte
+						if qErr := db.QueryRow(`SELECT data FROM artifacts WHERE session_id = ? AND hash = ? AND kind = 'log'`, sessionID, h).Scan(&data); qErr == nil && len(data) > 0 {
+							failedLogs = append(failedLogs, string(data))
+						}
+					}
+				}
+			}
+		case "error", "spec_unapproved":
+			hasNonDomainErr = true
+		}
+	}
+	return failedLogs, latestFailedAt, hasFailed, hasNonDomainErr, totalRows
+}
+
 func verificationFailureBoundToObligation(
 	dbPath, sessionID string,
 	tsByVersion map[int64]*PublicTaskStateSnapshot,
@@ -1600,8 +1665,20 @@ func verificationFailureBoundToObligation(
 			return toolOut == monitor.Failed, toolAt, false
 		}
 	}
-	// Verification gate infra errors (timeouts) and unapproved specs are NEVER domain repair
-	// failures even when no exact command was recorded (Sol R9 P1-4).
+	// Check underlying closed runtime eval_results statuses BEFORE any aggregate-status or
+	// diagnostic-text fallback: Core sets aggregate VerificationRecord.Status="failed" when a
+	// blocking check times out (status='error'), so aggregate status + diagnostic text alone must
+	// NEVER establish a domain failure (Sol R9 P1-4, Sol R10 P1-5).
+	failedLogs, latestFailedAt, hasFailed, hasNonDomainErr, totalRows := inspectClosedRuntimeGateEvalRows(dbPath, sessionID, lastMutAt, stepMaxAt)
+	if totalRows > 0 {
+		if !hasFailed {
+			return false, stepMaxAt, hasNonDomainErr
+		}
+		if matchesLearnedFailureText(sig, expectedErrClass, failedLogs...) {
+			return true, latestFailedAt, false
+		}
+		return false, latestFailedAt, hasNonDomainErr
+	}
 	if verifyStatus == "error" || verifyStatus == "spec_unapproved" {
 		return false, stepMaxAt, true
 	}
