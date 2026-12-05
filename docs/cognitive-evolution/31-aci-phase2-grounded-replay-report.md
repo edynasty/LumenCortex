@@ -55,7 +55,7 @@ Executed by `TestACIPhase2_04_RealLocalWorkspaceDBReadOnlyAudit` using `LoadPubl
 | `SynthesizeSchema` outputs | `0` | No verified recovery pairs without observed verification records |
 | `ProgressState` distribution | `OBSERVED_TRUE=0`, `OBSERVED_FALSE=0`, `UNKNOWN=2,374` | Missing `task_states` honestly marked `UNKNOWN`, never zero-filled |
 | `FailureState` distribution | `OBSERVED_TRUE=0`, `OBSERVED_FALSE=0`, `UNKNOWN=2,374` | Missing `journal(tool.end)` outcomes honestly marked `UNKNOWN`, never guessed as OK or failure |
-| `VerifyRanState` distribution | `OBSERVED_TRUE=109`, `OBSERVED_FALSE=0`, `UNKNOWN=2,265` | Strict shell command-head parser recognizes real test-runner invocations (`VerifyPassed` stays `UNKNOWN` without committed `VerificationRecord`) |
+| `VerifyRanState` distribution | `OBSERVED_TRUE=0`, `OBSERVED_FALSE=0`, `UNKNOWN=2,374` | Shell command text is a request, not execution evidence (e.g., `true \|\| pytest` never executes `pytest`); without committed `task_states.VerificationRecord`, `VerifyRan`/`VerifyPassed`/`VerifyImproved` remain strictly `UNKNOWN` |
 | ACI Decisions (`NEVIModeUncalibratedReal`) | `KEEP_SILENT: 2,374 / 2,374` (`REASON_DEFAULT_SILENT_NO_TRIGGER: 2,374`) | **Zero fabricated stalls, zero `SUGGEST_PRECEDENT`, 100% fail-closed** |
 
 **Key Real-DB Finding**: Real workspace SQLite sessions often lack `journal(tool.end)` and `task_states` rows. Under Phase 2's tri-state `ACIObservationState` (`UNKNOWN` / `OBSERVED_TRUE` / `OBSERVED_FALSE`), the adapter and L3 monitor refuse to fabricate failures or zero-progress stalls from absent telemetry, preventing false-positive interventions on sparse real logs.
@@ -126,8 +126,11 @@ Verified by `TestACIPhase2_01_StructuredProbeArgsAndSolP2Closure` and `TestACIPh
    - Rejects duplicate JSON keys, unknown fields, type/bound mismatches, `start_line > end_line`, missing required fields, non-read-only tools, secret/traversal paths, and tampered `Provenance`/`SchemaVersion`.
 3. **Legacy Unstructured Schema Migration**:
    - `MigrateLegacyDiagnosticSchema` marks flat-only schemas `LegacyUnstructured=true` + `SchemaNeedsRevision` without inventing `ProbeArgs`; ACI fails closed with `REASON_LEGACY_PROBE_NEEDS_REVALIDATION`.
-4. **Provenance Binding & Tamper-Resistance Across L4 Feedback**:
-   - `ApplyInterventionalFeedbackWithPolicy` pre-validates the existing `ProbeArgs` digest, version, and provenance closure BEFORE mutating `s` (so tampered arguments can NEVER be blessed with a freshly computed digest), rebinds on a clone only after validation succeeds, and fails closed to `SchemaNeedsRevision` on any tamper or provenance-closure error; `collectAuthoritativeSources` and `RunGroundedSessionPipeline` enforce the complete provenance closure (including schema counterexamples and `ProbeArgs.SourceSessions`) against a single verified snapshot before L1/L2/competition exposure.
+4. **Provenance Binding, Pre-L1 Privacy Non-Interference & Causal Revision Bounds**:
+   - `ApplyInterventionalFeedbackWithPolicy` pre-validates the existing `ProbeArgs` digest, version, and provenance closure BEFORE mutating `s` (so tampered arguments can NEVER be blessed with a freshly computed digest), records `LastObservedAt` (or `HasUnboundedRevision=true` if `ObservedAt` is zero), monotonically preserves all `SourceSessions` across rebinding, and fails closed to `SchemaNeedsRevision` on any tamper or provenance-closure error.
+   - `collectSchemaProvenanceClosure`, `collectPrecedentProvenanceClosure`, and `collectAuthoritativeSources` all include `ProbeArgs.SourceSessions` alongside `ProvenanceSessions` and `Counterexamples`.
+   - `RunGroundedSessionPipeline` authorizes EVERY precedent's complete provenance closure and L2 `Privacy != PrivacyWithheld` against the step's verified snapshot **BEFORE** constructing/indexing `NavIndex` (so a fenced co-source can never enter L1 indexing, IDF counts, or `TopK=1` ranking displacement), and enforces proven revision availability (`Schema.LastObservedAt` / `AvailableAt <= targetCutoff`) for every revised, promoted, or cross-session schema.
+   - `ConvertPublicSessionToACISteps` binds `task_states` to intermediate/truncated prefixes strictly by `CommittedAtSeq <= batch.MaxCommittedSeq` (never borrowing a later `journal(tool.end)` timestamp), and keeps shell calls without committed `VerificationRecord` strictly `VerifyRanState=UNKNOWN`.
 
 ---
 

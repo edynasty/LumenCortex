@@ -231,20 +231,21 @@ func RunGroundedSessionPipeline(
 		}
 	}
 
-	// 5. Build initial L1 NavIndex respecting current SQLite/SnapshotWorld fences & derived edges.
-	initSnap, err := cfg.SnapshotWorld.AcquireSnapshot(ctx, SnapshotKeys{})
-	if err != nil {
-		return nil, fmt.Errorf("grounded aci pipeline: acquire initial snapshot: %w", err)
+	// 5. Acquire initial snapshot only for empty-precedent fast-path; when precedents exist,
+	// L1 NavIndex is built STRICTLY AFTER complete-closure & L2 privacy authorization on each
+	// step's verified snapshot (cached by authorized session set + fence epoch) so fenced
+	// co-sources can NEVER enter L1 indexing, IDF counts, or TopK ranking!
+	var initSnap *EvidenceSnapshot
+	if graph == nil && len(precedentSessions) == 0 {
+		initSnap, err = cfg.SnapshotWorld.AcquireSnapshot(ctx, SnapshotKeys{})
+		if err != nil {
+			return nil, fmt.Errorf("grounded aci pipeline: acquire initial snapshot: %w", err)
+		}
 	}
-	navCfg := cfg.NavConfig
-	if navCfg.DerivedFrom == nil && len(initSnap.SessionDerivedFrom) > 0 {
-		navCfg.DerivedFrom = initSnap.SessionDerivedFrom
-	}
-	initEpoch := initSnap.Revision.FenceEpoch
-	if initEpoch == 0 {
-		initEpoch = 1
-	}
-	nav := NewNavIndex(navCfg, precedentSessions, nil, initSnap.FencedSessions, initEpoch)
+	var (
+		cachedNavKey string
+		cachedNav    *NavIndex
+	)
 
 	res := &GroundedSessionReplayResult{
 		SessionID:                          target.Session.ID,
@@ -292,7 +293,9 @@ func RunGroundedSessionPipeline(
 					}
 				}
 				if evalErr == nil {
-					// Authorize EVERY source in the complete provenance closure against this single snapshot.
+					// Authorize EVERY source in the complete provenance closure (including ProbeArgs
+					// sources, Schema.ProvenanceSessions, Counterexamples, Locator, and EpistemicItem)
+					// against this single snapshot BEFORE building/indexing/ranking L1 NavIndex!
 					liveAuth := func(sid string) bool {
 						if sid == "" || sid == target.Session.ID {
 							return false
@@ -300,24 +303,15 @@ func RunGroundedSessionPipeline(
 						return !isTransitivelyFenced(sid, stepSnap.FencedSessions, stepSnap.SessionDerivedFrom)
 					}
 
-					var rawRetrieved []string
-					if l1Query != "" && len(precedentSessions) > 0 {
-						navRes, navErr := nav.Navigate(ctx, l1Query, liveAuth)
-						if navErr == nil {
-							rawRetrieved = extractRankedNavSessionIDs(navRes)
-						}
-					}
-
-					// Filter candidates & collect every exposed provenance source BEFORE exposure-gate verification.
-					exposedSourceSet := make(map[string]bool)
-					var preCandidates []*ACICandidate
-					var filteredSessionIDs []string
-					for _, sid := range rawRetrieved {
-						if !liveAuth(sid) {
+					authorizedBySession := make(map[string][]GroundedPrecedent)
+					authorizedSessions := make([]*corpus.Session, 0, len(precedentSessions))
+					authorizedSessionIDs := make([]string, 0, len(precedentSessions))
+					for _, ps := range precedentSessions {
+						if ps == nil || !liveAuth(ps.ID) {
 							continue
 						}
-						sidHasAuthorized := false
-						for _, p := range bySessionID[sid] {
+						var authPrecs []GroundedPrecedent
+						for _, p := range bySessionID[ps.ID] {
 							closure := closureByCandidate[precedentKey(p)]
 							closureOK := len(closure) > 0
 							for _, src := range closure {
@@ -337,6 +331,56 @@ func RunGroundedSessionPipeline(
 							if !okV || !v.SnapshotConsistent || v.Privacy == PrivacyWithheld {
 								continue
 							}
+							authPrecs = append(authPrecs, p)
+						}
+						if len(authPrecs) > 0 {
+							authorizedBySession[ps.ID] = authPrecs
+							authorizedSessions = append(authorizedSessions, ps)
+							authorizedSessionIDs = append(authorizedSessionIDs, ps.ID)
+						}
+					}
+
+					var rawRetrieved []string
+					if l1Query != "" && len(authorizedSessions) > 0 {
+						sortedAuthIDs := slices.Clone(authorizedSessionIDs)
+						sort.Strings(sortedAuthIDs)
+						epoch := stepSnap.Revision.FenceEpoch
+						if epoch == 0 {
+							epoch = 1
+						}
+						navKey := fmt.Sprintf("e=%d|%s", epoch, strings.Join(sortedAuthIDs, ","))
+						if cachedNav == nil || cachedNavKey != navKey {
+							stepNavCfg := cfg.NavConfig
+							if stepNavCfg.DerivedFrom == nil && len(stepSnap.SessionDerivedFrom) > 0 {
+								stepNavCfg.DerivedFrom = stepSnap.SessionDerivedFrom
+							}
+							cachedNav = NewNavIndex(stepNavCfg, authorizedSessions, nil, stepSnap.FencedSessions, epoch)
+							cachedNavKey = navKey
+						}
+						navRes, navErr := cachedNav.Navigate(ctx, l1Query, liveAuth)
+						if navErr == nil {
+							rawRetrieved = extractRankedNavSessionIDs(navRes)
+						}
+					}
+
+					// Materialize strictly from pre-authorized precedents & collect EVERY exposed source
+					// in the complete lineage BEFORE exposure-gate verification.
+					exposedSourceSet := make(map[string]bool)
+					var preCandidates []*ACICandidate
+					var filteredSessionIDs []string
+					for _, sid := range rawRetrieved {
+						authPrecs := authorizedBySession[sid]
+						if len(authPrecs) == 0 {
+							continue
+						}
+						sidHasAuthorized := false
+						for _, p := range authPrecs {
+							closure := closureByCandidate[precedentKey(p)]
+							itemID := p.EpistemicItem.ID
+							if itemID == "" {
+								itemID = p.CandidateID
+							}
+							v := verdicts[itemID]
 							for _, src := range closure {
 								exposedSourceSet[src] = true
 							}
@@ -492,8 +536,9 @@ func resolveTargetCausalCutoff(target *PublicSessionRecord, steps []ACIStepInput
 }
 
 // resolvePrecedentAvailableAt returns the proven latest completion/availability timestamp across
-// the precedent session, its tool outcomes, its schema counterexamples, and any explicit AvailableAt.
-// Missing (zero) availability returns ok=false so unproven precedents are excluded fail-closed.
+// the precedent session, its tool outcomes, its schema revision/feedback/counterexamples, and any
+// explicit AvailableAt. Missing (zero) availability or unproven revised/promoted schema availability
+// returns ok=false so unproven precedents are excluded fail-closed.
 func resolvePrecedentAvailableAt(p GroundedPrecedent) (time.Time, bool) {
 	var latest time.Time
 	consider := func(t time.Time) {
@@ -510,8 +555,37 @@ func resolvePrecedentAvailableAt(p GroundedPrecedent) (time.Time, bool) {
 	}
 	consider(p.AvailableAt)
 	if p.Schema != nil {
+		if p.Schema.HasUnboundedRevision {
+			return time.Time{}, false
+		}
+		consider(p.Schema.LastObservedAt)
 		for _, ce := range p.Schema.Counterexamples {
 			consider(ce.ObservedAt)
+		}
+		// Any schema revised, promoted, or citing provenance outside p.Session.ID MUST carry a
+		// proven schema-revision availability timestamp (Schema.LastObservedAt or AvailableAt).
+		needsRevisionBound := p.Schema.DefinitionVersion > 1 ||
+			p.Schema.State == SchemaValidated ||
+			len(p.Schema.ProvenanceSessions) > 1 ||
+			len(p.Schema.Counterexamples) > 0
+		if !needsRevisionBound && p.Session != nil {
+			for _, sid := range p.Schema.ProvenanceSessions {
+				if sid != "" && sid != p.Session.ID {
+					needsRevisionBound = true
+					break
+				}
+			}
+			if !needsRevisionBound && p.Schema.Probe.ProbeArgs != nil {
+				for _, sid := range p.Schema.Probe.ProbeArgs.SourceSessions {
+					if sid != "" && sid != p.Session.ID {
+						needsRevisionBound = true
+						break
+					}
+				}
+			}
+		}
+		if needsRevisionBound && p.Schema.LastObservedAt.IsZero() && p.AvailableAt.IsZero() {
+			return time.Time{}, false
 		}
 	}
 	return latest, !latest.IsZero()
@@ -519,21 +593,36 @@ func resolvePrecedentAvailableAt(p GroundedPrecedent) (time.Time, bool) {
 
 func collectPrecedentProvenanceClosure(p GroundedPrecedent) ([]string, bool) {
 	var sources []string
-	addSrc := func(s string) {
+	addSrc := func(s string) bool {
 		s = strings.TrimSpace(s)
-		if s != "" && !slices.Contains(sources, s) {
+		if s == "" {
+			return true
+		}
+		if !reSafeLocatorID.MatchString(s) {
+			return false
+		}
+		if !slices.Contains(sources, s) {
 			sources = append(sources, s)
 		}
+		return true
 	}
 	if p.Session != nil {
-		addSrc(p.Session.ID)
+		if !addSrc(p.Session.ID) {
+			return nil, false
+		}
 		for _, ps := range p.Session.ProvenanceSources {
-			addSrc(ps)
+			if !addSrc(ps) {
+				return nil, false
+			}
 		}
 	}
-	addSrc(p.Locator.SessionID)
+	if !addSrc(p.Locator.SessionID) {
+		return nil, false
+	}
 	for _, s := range p.EpistemicItem.ProvenanceSessions {
-		addSrc(s)
+		if !addSrc(s) {
+			return nil, false
+		}
 	}
 	if p.Schema != nil {
 		schemaProv, err := collectSchemaProvenanceClosure(*p.Schema)
@@ -541,7 +630,18 @@ func collectPrecedentProvenanceClosure(p GroundedPrecedent) ([]string, bool) {
 			return nil, false
 		}
 		for _, s := range schemaProv {
-			addSrc(s)
+			if !addSrc(s) {
+				return nil, false
+			}
+		}
+		// Explicitly include ProbeArgs.SourceSessions so probe-only co-sources can NEVER bypass
+		// L1/L2 authorization or exposure validation!
+		if p.Schema.Probe.ProbeArgs != nil {
+			for _, s := range p.Schema.Probe.ProbeArgs.SourceSessions {
+				if strings.TrimSpace(s) == "" || !addSrc(s) {
+					return nil, false
+				}
+			}
 		}
 	}
 	sort.Strings(sources)

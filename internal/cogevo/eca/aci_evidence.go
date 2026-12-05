@@ -497,7 +497,6 @@ func ConvertPublicSessionToACISteps(rec *PublicSessionRecord, opts PublicEvidenc
 		prevCompletedUnits  int
 		prevConfirmedClaims int
 		priorFailureOpen    bool
-		effectiveBatchTime  time.Time
 		seenReadTargets     = make(map[string]bool)
 		seenCallSigs        = make(map[string]bool)
 		cumulativeCues      = make([]string, 0, 16)
@@ -516,14 +515,11 @@ func ConvertPublicSessionToACISteps(rec *PublicSessionRecord, opts PublicEvidenc
 
 	for bIdx, b := range batches {
 		stepNum := bIdx + 1
-		// Carry effectiveBatchTime monotonically forward across assistant-only turns so
-		// previously established task_states never regress back to version 0.
-		if !b.BatchTime.IsZero() && b.BatchTime.After(effectiveBatchTime) {
-			effectiveBatchTime = b.BatchTime
-		}
-		// Select the latest causally committed TaskStateSnapshot strictly at or before this batch.
-		// Never attach future task_states merely because this is the last retained batch.
-		curTS, tsCausalKnown := selectCausalTaskState(taskStates, b.MaxCommittedSeq, effectiveBatchTime)
+		// Select the latest TaskStateSnapshot causally bound to this transcript prefix via
+		// CommittedAtSeq <= b.MaxCommittedSeq. Unbound task_states (CommittedAtSeq == 0) are NEVER
+		// attached using later journal timestamps; they remain UNKNOWN on intermediate/truncated
+		// prefixes and are emitted only as a dedicated terminal step on untruncated sessions.
+		curTS, tsCausalKnown := selectCausalTaskState(taskStates, b.MaxCommittedSeq)
 		tsVersion := int64(0)
 		if tsCausalKnown && curTS != nil {
 			tsVersion = curTS.Version
@@ -550,7 +546,7 @@ func ConvertPublicSessionToACISteps(rec *PublicSessionRecord, opts PublicEvidenc
 			batchPolicyOrSkippedCalls int
 			batchUnknownCalls         = b.UnmatchedCalls
 			batchOKCalls              int
-			batchVerifyCalls          []monitor.Call
+			batchHasShellCall         bool
 			batchReadNewTarget        bool
 			batchRepeatedAll          = len(b.Calls) > 0 && b.UnmatchedCalls == 0
 			newlyReadIDs              []string
@@ -613,8 +609,8 @@ func ConvertPublicSessionToACISteps(rec *PublicSessionRecord, opts PublicEvidenc
 				}
 			}
 
-			if isPublicVerificationCall(c) {
-				batchVerifyCalls = append(batchVerifyCalls, c)
+			if isShellExecutionTool(c.Tool) {
+				batchHasShellCall = true
 			}
 
 			// Update causal prefix digest strictly with committed batch call metadata + bounded result hash.
@@ -622,7 +618,8 @@ func ConvertPublicSessionToACISteps(rec *PublicSessionRecord, opts PublicEvidenc
 			fmt.Fprintf(prefixHasher, "seq=%d|tool=%s|sig=%s|out=%d|r=%x\n", b.MaxCommittedSeq, c.Tool, callSig, c.Outcome, rHash[:8])
 		}
 
-		// 5. Verification signals: authoritative task_states.VerificationRecord first, then public test runner calls.
+		// 5. Verification signals: authoritative committed task_states.VerificationRecord only;
+		// shell command text is a request, not execution evidence.
 		var (
 			verifyRan           bool
 			verifyPassed        bool
@@ -677,22 +674,20 @@ func ConvertPublicSessionToACISteps(rec *PublicSessionRecord, opts PublicEvidenc
 			}
 		}
 
-		if verifyRanState == ObsUnknown && len(batchVerifyCalls) > 0 {
-			// A recognized test-runner executable was invoked in session_messages, but without an
-			// authoritative committed task_states.VerificationRecord we NEVER promote a bare shell
-			// exit status to VerifyPassed=true or clear an unresolved failure streak.
-			verifyRan = true
-			verifyRanState = ObsTrue
+		if verifyRanState == ObsUnknown && batchHasShellCall {
+			// Shell command text in session_messages is a request, NOT execution evidence
+			// (e.g., "true || pytest" never executes pytest). Without an authoritative committed
+			// task_states.VerificationRecord, VerifyRan/Passed/Improved remain strictly UNKNOWN.
+			verifyRan = false
+			verifyRanState = ObsUnknown
 			verifyPassed = false
 			verifyPassedState = ObsUnknown
 			verifyImproved = false
 			verifyImprovedState = ObsUnknown
-			verifySource = "session_messages(tool=bash/test) [no VerificationRecord]"
-			verifyRule = "recognized test-runner invocation observed; VerifyPassed/Improved remain UNKNOWN without committed VerificationRecord"
+			verifySource = "session_messages(tool=shell) [no VerificationRecord]"
+			verifyRule = "shell command text is a request, not execution evidence; VerifyRan/Passed/Improved remain UNKNOWN without committed VerificationRecord"
 			verifyStatusAudit = "UNKNOWN"
-		}
-
-		if verifyRanState == ObsUnknown && len(b.Calls) > 0 && hasObservedToolState {
+		} else if verifyRanState == ObsUnknown && len(b.Calls) > 0 && hasObservedToolState {
 			verifyRan = false
 			verifyRanState = ObsFalse
 			verifyPassed = false
@@ -700,7 +695,7 @@ func ConvertPublicSessionToACISteps(rec *PublicSessionRecord, opts PublicEvidenc
 			verifyImproved = false
 			verifyImprovedState = ObsFalse
 			verifySource = "session_messages+task_states"
-			verifyRule = "batch tool calls observed; no verification command or VerificationRecord committed in this batch"
+			verifyRule = "non-shell batch tool calls observed; no committed VerificationRecord in this batch"
 			verifyStatusAudit = "OBSERVED"
 		}
 
@@ -1264,26 +1259,19 @@ func buildCausalBatches(sess *corpus.Session, msgs []protocol.Message, seqs []in
 	return batches
 }
 
-// selectCausalTaskState picks the latest TaskStateSnapshot causally proven to be committed
-// at or before (maxCommittedSeq, effectiveBatchTime). It NEVER imports future snapshots or
-// assumes the final retained batch owns later task_states.
-func selectCausalTaskState(snaps []PublicTaskStateSnapshot, maxCommittedSeq int64, effectiveBatchTime time.Time) (*PublicTaskStateSnapshot, bool) {
+// selectCausalTaskState picks the latest TaskStateSnapshot causally bound to the transcript
+// prefix via CommittedAtSeq > 0 && CommittedAtSeq <= maxCommittedSeq. It NEVER uses later journal
+// timestamps to prove task_state precedence and NEVER assumes the final retained batch owns
+// unbound task_states.
+func selectCausalTaskState(snaps []PublicTaskStateSnapshot, maxCommittedSeq int64) (*PublicTaskStateSnapshot, bool) {
 	if len(snaps) == 0 {
 		return nil, false
 	}
 	var chosen *PublicTaskStateSnapshot
 	for i := range snaps {
 		s := &snaps[i]
-		if s.CommittedAtSeq > 0 {
-			if s.CommittedAtSeq <= maxCommittedSeq {
-				chosen = s
-			}
-			continue
-		}
-		if !effectiveBatchTime.IsZero() && !s.CreatedAt.IsZero() {
-			if !s.CreatedAt.After(effectiveBatchTime) {
-				chosen = s
-			}
+		if s.CommittedAtSeq > 0 && s.CommittedAtSeq <= maxCommittedSeq {
+			chosen = s
 		}
 	}
 	return chosen, chosen != nil
@@ -1401,169 +1389,8 @@ func extractRecallReadsFromCall(c monitor.Call) (ids []string, locators []string
 	return ids, locators
 }
 
-func isPublicVerificationCall(c monitor.Call) bool {
-	if c.Tool != "bash" && c.Tool != "run_command" && c.Tool != "shell" {
-		return false
-	}
-	if len(c.RawArgs) > 0 {
-		var m map[string]any
-		if json.Unmarshal(c.RawArgs, &m) == nil {
-			for _, k := range []string{"command", "cmd"} {
-				if v, ok := m[k].(string); ok {
-					return commandContainsVerificationInvocation(v)
-				}
-			}
-		}
-	}
-	return commandContainsVerificationInvocation(c.Args)
-}
-
-// commandContainsVerificationInvocation parses top-level shell segments (respecting single and
-// double quotes) and checks ONLY actual executable command heads so commands like "echo pytest"
-// or "rg 'go test'" are NEVER misclassified as test invocations.
-func commandContainsVerificationInvocation(cmd string) bool {
-	for _, seg := range splitShellCommandSegments(cmd) {
-		toks := splitShellWords(seg)
-		if isVerificationCommandTokens(toks) {
-			return true
-		}
-	}
-	return false
-}
-
-func splitShellCommandSegments(cmd string) []string {
-	var segs []string
-	var cur strings.Builder
-	inSingle, inDouble, escaped := false, false, false
-	for i := 0; i < len(cmd); i++ {
-		ch := cmd[i]
-		if escaped {
-			cur.WriteByte(ch)
-			escaped = false
-			continue
-		}
-		if ch == '\\' && !inSingle {
-			cur.WriteByte(ch)
-			escaped = true
-			continue
-		}
-		if ch == '\'' && !inDouble {
-			inSingle = !inSingle
-			cur.WriteByte(ch)
-			continue
-		}
-		if ch == '"' && !inSingle {
-			inDouble = !inDouble
-			cur.WriteByte(ch)
-			continue
-		}
-		if !inSingle && !inDouble {
-			if ch == ';' || ch == '\n' {
-				segs = append(segs, cur.String())
-				cur.Reset()
-				continue
-			}
-			if (ch == '&' || ch == '|') && i+1 < len(cmd) && cmd[i+1] == ch {
-				segs = append(segs, cur.String())
-				cur.Reset()
-				i++
-				continue
-			}
-			if ch == '|' {
-				segs = append(segs, cur.String())
-				cur.Reset()
-				continue
-			}
-		}
-		cur.WriteByte(ch)
-	}
-	if cur.Len() > 0 {
-		segs = append(segs, cur.String())
-	}
-	return segs
-}
-
-func splitShellWords(seg string) []string {
-	var words []string
-	var cur strings.Builder
-	inSingle, inDouble, escaped, hasWord := false, false, false, false
-	for i := 0; i < len(seg); i++ {
-		ch := seg[i]
-		if escaped {
-			cur.WriteByte(ch)
-			escaped = false
-			hasWord = true
-			continue
-		}
-		if ch == '\\' && !inSingle {
-			escaped = true
-			hasWord = true
-			continue
-		}
-		if ch == '\'' && !inDouble {
-			inSingle = !inSingle
-			hasWord = true
-			continue
-		}
-		if ch == '"' && !inSingle {
-			inDouble = !inDouble
-			hasWord = true
-			continue
-		}
-		if !inSingle && !inDouble && (ch == ' ' || ch == '\t' || ch == '\r') {
-			if hasWord {
-				words = append(words, cur.String())
-				cur.Reset()
-				hasWord = false
-			}
-			continue
-		}
-		cur.WriteByte(ch)
-		hasWord = true
-	}
-	if hasWord {
-		words = append(words, cur.String())
-	}
-	return words
-}
-
-func isVerificationCommandTokens(toks []string) bool {
-	// Skip leading environment variable assignments (FOO=bar) and env/time wrappers.
-	idx := 0
-	for idx < len(toks) {
-		t := toks[idx]
-		if t == "env" || t == "time" || t == "command" {
-			idx++
-			for idx < len(toks) && strings.HasPrefix(toks[idx], "-") {
-				if (toks[idx] == "-u" || toks[idx] == "-C") && idx+1 < len(toks) {
-					idx += 2
-					continue
-				}
-				idx++
-			}
-			continue
-		}
-		if eq := strings.IndexByte(t, '='); eq > 0 && !strings.HasPrefix(t, "-") && !strings.ContainsAny(t[:eq], "/.") {
-			idx++
-			continue
-		}
-		break
-	}
-	if idx >= len(toks) {
-		return false
-	}
-	head := strings.ToLower(filepath.Base(toks[idx]))
-	rest := toks[idx+1:]
-	switch head {
-	case "pytest", "vitest", "jest", "ctest":
-		return true
-	case "go", "cargo", "npm", "pnpm", "yarn", "make":
-		return len(rest) > 0 && strings.ToLower(rest[0]) == "test"
-	case "python", "python3":
-		return len(rest) >= 2 && rest[0] == "-m" && (strings.ToLower(rest[1]) == "pytest" || strings.ToLower(rest[1]) == "unittest")
-	default:
-		return false
-	}
+func isShellExecutionTool(tool string) bool {
+	return tool == "bash" || tool == "run_command" || tool == "shell"
 }
 
 var rePublicErrorClass = regexp.MustCompile(`\b([A-Z][A-Za-z0-9_]*(?:Error|Exception|Panic|Failure|Fault)|FAIL)\b`)

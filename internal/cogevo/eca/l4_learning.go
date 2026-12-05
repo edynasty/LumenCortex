@@ -153,6 +153,8 @@ type DiagnosticRepairSchema struct {
 	OriginLineageRoots       []string               `json:"originLineageRoots,omitempty"`       // canonical lineage roots preventing sibling subagent self-promotion (P6-AUD-L4-03)
 	HasExplicitOriginLineage bool                   `json:"hasExplicitOriginLineage,omitempty"` // true iff SynthesizeSchema received an explicit non-empty ep.LineageRoot (fail-closed promotion boundary)
 	Counterexamples          []CounterexampleRecord `json:"counterexamples,omitempty"`
+	LastObservedAt           time.Time              `json:"lastObservedAt,omitempty"`       // proven latest timestamp of feedback/revision availability (ACI-P2)
+	HasUnboundedRevision     bool                   `json:"hasUnboundedRevision,omitempty"` // true iff a revision occurred without a proven ObservedAt timestamp (fail-closed in causal replay)
 	Posterior                BanditPosterior        `json:"posterior"`
 	CompetingBranchIDs       []string               `json:"competingBranchIds,omitempty"`
 }
@@ -961,6 +963,11 @@ func ApplyInterventionalFeedbackWithPolicy(s *DiagnosticRepairSchema, fb Interve
 		s.Probe.ProbeArgs = rebound
 	}()
 	recordProvenance := func() {
+		if now.IsZero() {
+			s.HasUnboundedRevision = true
+		} else if now.After(s.LastObservedAt) {
+			s.LastObservedAt = now
+		}
 		if sessionID != "" && !slices.Contains(s.ProvenanceSessions, sessionID) {
 			s.ProvenanceSessions = append(s.ProvenanceSessions, sessionID)
 		}

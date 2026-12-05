@@ -502,7 +502,7 @@ func TestACIPhase2_02_AuthoritativePublicEvidenceAdapter(t *testing.T) {
 			},
 		},
 		TaskStates: []PublicTaskStateSnapshot{
-			{Version: 1, CreatedAt: now.Add(-6 * time.Minute)},
+			{Version: 1, CommittedAtSeq: 2, CreatedAt: now.Add(-6 * time.Minute)},
 		},
 		HasJournal:    true,
 		HasTaskStates: true,
@@ -524,11 +524,11 @@ func TestACIPhase2_02_AuthoritativePublicEvidenceAdapter(t *testing.T) {
 		t.Fatalf("assistant-only Batch 3 MUST retain monotone TaskStateVersion=1, got b2=%d b3=%d",
 			edgeSteps[1].EvidenceAudit.TaskStateVersion, edgeSteps[2].EvidenceAudit.TaskStateVersion)
 	}
-	if edgeSteps[3].VerifyRan || edgeSteps[3].VerifyPassed || edgeSteps[3].VerifyRanState == ObsTrue {
-		t.Fatalf("echo pytest MUST NOT be treated as verification run/pass, got %+v", edgeSteps[3])
+	if edgeSteps[3].VerifyRan || edgeSteps[3].VerifyPassed || edgeSteps[3].VerifyRanState != ObsUnknown {
+		t.Fatalf("echo pytest shell command without VerificationRecord MUST keep VerifyRanState=ObsUnknown, got %+v", edgeSteps[3])
 	}
-	if edgeSteps[4].VerifyRanState != ObsTrue || edgeSteps[4].VerifyPassed || edgeSteps[4].VerifyPassedState != ObsUnknown {
-		t.Fatalf("bare pytest without committed VerificationRecord must keep VerifyPassedState=ObsUnknown, got %+v", edgeSteps[4])
+	if edgeSteps[4].VerifyRan || edgeSteps[4].VerifyRanState != ObsUnknown || edgeSteps[4].VerifyPassed || edgeSteps[4].VerifyPassedState != ObsUnknown {
+		t.Fatalf("bare pytest shell request without committed VerificationRecord MUST keep VerifyRanState & VerifyPassedState=ObsUnknown, got %+v", edgeSteps[4])
 	}
 
 	// Fenced session ALWAYS fails closed with ErrPublicSessionFenced (zero exceptions);
@@ -658,6 +658,7 @@ func TestACIPhase2_03_GroundedPipeline15Scenarios(t *testing.T) {
 			t.Fatalf("SynthesizeSchema(%s): %v", sid, err)
 		}
 		sc.State = SchemaValidated
+		sc.LastObservedAt = created.Add(3 * time.Minute)
 		sc.AvoidWhen = append(sc.AvoidWhen, avoidWhen...)
 		return rec, sc
 	}
@@ -1553,6 +1554,7 @@ func TestACIPhase2_05_DualAuditCounterexamplesClosed(t *testing.T) {
 			t.Fatalf("SynthesizeSchema: %v", err)
 		}
 		sc.State = SchemaValidated
+		sc.LastObservedAt = precCreated.Add(2 * time.Minute)
 		return st, precRec, sc, targetRec
 	}
 
@@ -1731,6 +1733,296 @@ func TestACIPhase2_05_DualAuditCounterexamplesClosed(t *testing.T) {
 		}
 		if err := RebindStructuredProbeArgsProvenance(sc.Probe.ProbeArgs, sc.DefinitionVersion, []string{"prec_tamper"}); !errors.Is(err, ErrStructuredProbeDigest) {
 			t.Fatalf("direct RebindStructuredProbeArgsProvenance blessed tampered probe! got %v", err)
+		}
+	})
+
+	t.Run("SolR2_P1_1_LateJournalTimestampCannotImportFutureTaskState", func(t *testing.T) {
+		now := time.Now().UTC()
+		// Tool result committed at seq 2, standalone VerificationRecord=passed committed at T+1s,
+		// and journal tool.end stamped LATER at T+2s -> bounded replay MaxSeq:2 MUST NOT import
+		// the unbound VerificationRecord using the later journal timestamp!
+		rec := &PublicSessionRecord{
+			Session: &corpus.Session{
+				ID:      "sess_late_journal",
+				Harness: corpus.HarnessLC,
+				Created: now.Add(-10 * time.Minute),
+				Msgs: []protocol.Message{
+					{Role: "user", Content: "Fix KeyError"},
+					{Role: "assistant", ToolCalls: []protocol.ToolCall{{ID: "c1", Name: "bash", Arguments: json.RawMessage(`{"command":"pytest"}`)}}},
+					{Role: "tool", ToolCallID: "c1", Content: "KeyError: 'account_id'"},
+					{Role: "assistant", ToolCalls: []protocol.ToolCall{{ID: "c2", Name: "edit_file", Arguments: json.RawMessage(`{"path":"a.py"}`)}}},
+					{Role: "tool", ToolCallID: "c2", Content: "edited"},
+				},
+				Seqs: []int64{0, 1, 2, 3, 4},
+				Calls: map[string]corpus.CallOutcome{
+					"c1": {Known: true, OK: false, At: now.Add(2 * time.Second)},
+					"c2": {Known: true, OK: true, At: now.Add(3 * time.Second)},
+				},
+			},
+			TaskStates: []PublicTaskStateSnapshot{
+				{
+					Version:        1,
+					CommittedAtSeq: 0, // unbound in SQLite task_states table!
+					CreatedAt:      now.Add(1 * time.Second),
+					State:          taskstate.State{Verification: &taskstate.VerificationRecord{Status: "passed", UpdatedAt: now.Add(1 * time.Second)}},
+				},
+			},
+			HasJournal:    true,
+			HasTaskStates: true,
+		}
+		steps, err := ConvertPublicSessionToACISteps(rec, PublicEvidenceOptions{MaxSeq: 2})
+		if err != nil {
+			t.Fatalf("ConvertPublicSessionToACISteps: %v", err)
+		}
+		if len(steps) != 1 {
+			t.Fatalf("expected 1 step for MaxSeq=2, got %d", len(steps))
+		}
+		if steps[0].VerifyPassed || steps[0].VerifyPassedState == ObsTrue || steps[0].FailureState != ObsTrue {
+			t.Fatalf("late journal timestamp imported future unbound VerificationRecord into MaxSeq=2 prefix: %+v", steps[0])
+		}
+	})
+
+	t.Run("SolR2_P1_2a_ProbeOnlyFencedCoSourceBlocked", func(t *testing.T) {
+		now := time.Now().UTC()
+		st, precRec, sc, targetRec := seedStoreAndTarget(t, "prec_probeonly_pub", "target_probeonly", now.Add(-10*time.Minute), now.Add(time.Hour))
+		defer st.Close()
+		if err := st.Create(ctx, session.Session{ID: "fenced_probe_only", Goal: "secret", Status: "completed", CreatedAt: now.Add(-15 * time.Minute), UpdatedAt: now.Add(-14 * time.Minute)}); err != nil {
+			t.Fatalf("create fenced_probe_only: %v", err)
+		}
+		if _, err := st.RevokeSession(ctx, "fenced_probe_only", "privacy_fence"); err != nil {
+			t.Fatalf("revoke fenced_probe_only: %v", err)
+		}
+		// Inject fenced_probe_only ONLY into ProbeArgs.SourceSessions (absent from Schema.ProvenanceSessions
+		// and EpistemicItem.ProvenanceSessions). Even with already-observed matching cues and positive NEVI,
+		// the pipeline MUST block this candidate before L1/L2/competition/delivery!
+		sc.Probe.ProbeArgs.SourceSessions = append(sc.Probe.ProbeArgs.SourceSessions, "fenced_probe_only")
+		prec := GroundedPrecedent{
+			CandidateID:      "cand_probeonly",
+			CandidateVersion: "v1",
+			Session:          precRec.Session,
+			Locator:          HintLocator{SessionID: precRec.Session.ID, FirstSeq: 2, LastSeq: 3, Ordinal: 1},
+			ErrorClass:       "KeyError",
+			Schema:           &sc,
+			EpistemicItem: EpistemicItem{
+				ID: "cand_probeonly", ClaimKey: "claim:probeonly", Version: "v1",
+				Polarity:           +1,
+				ProvenanceSessions: []string{precRec.Session.ID},
+				Justifications:     [][]belief.Locator{{{Kind: belief.Obs, Ref: precRec.Session.ID + ":2"}}},
+			},
+			VersionStatus:                   VersionCompatible,
+			VerificationPassCount:           2,
+			MetadataTags:                    []string{"scope=csv_parser", "ver=v1"},
+			ResearchHypothesisNEVI:          posNEVI,
+			ResearchHypothesisProbeEstimate: posProbeEst,
+		}
+		res, err := RunGroundedSessionPipeline(ctx, GroundedACIPipelineConfig{
+			ACIConfig:     DefaultACIConfig(),
+			NEVIMode:      NEVIModeResearchHypothesis,
+			SnapshotWorld: &SQLiteSnapshotWorld{DBPath: st.Path(), Obs: map[string]bool{precRec.Session.ID + ":2": true}, Versions: map[string]string{"cand_probeonly": "v1"}},
+			Precedents:    []GroundedPrecedent{prec},
+		}, targetRec)
+		if err != nil {
+			t.Fatalf("pipeline: %v", err)
+		}
+		last := res.Steps[len(res.Steps)-1]
+		if last.Decision.Decision != ACIInsufficientEvidence || last.Decision.ReasonCode != ReasonNoCandidateAvailable ||
+			len(last.L1RetrievedSessionIDs) != 0 || len(last.CompetitionOutcomes) != 0 || last.Decision.HintEnvelope != nil {
+			t.Fatalf("probe-only fenced co-source leaked into competition/delivery: %+v", last)
+		}
+	})
+
+	t.Run("SolR2_P1_2b_TopK1FencedCoSourceDoesNotDisplacePublicHit", func(t *testing.T) {
+		now := time.Now().UTC()
+		st, precPub, scPub, targetRec := seedStoreAndTarget(t, "prec_public_win", "target_topk1", now.Add(-10*time.Minute), now.Add(time.Hour))
+		defer st.Close()
+		// Add a second precedent that matches the query even MORE strongly (extra matching keywords in Goal),
+		// whose own Session.ID is unfenced, but whose schema has a fenced co-source!
+		if err := st.Create(ctx, session.Session{
+			ID: "prec_fenced_rank1", Goal: "Fix KeyError BOM csv KeyError account_id utf8_bom_prefix", Status: "completed",
+			CreatedAt: now.Add(-9 * time.Minute), UpdatedAt: now.Add(-8 * time.Minute),
+		}); err != nil {
+			t.Fatalf("create prec_fenced_rank1: %v", err)
+		}
+		if err := st.Create(ctx, session.Session{
+			ID: "fenced_co_topk", Goal: "secret", Status: "completed",
+			CreatedAt: now.Add(-15 * time.Minute), UpdatedAt: now.Add(-14 * time.Minute),
+		}); err != nil {
+			t.Fatalf("create fenced_co_topk: %v", err)
+		}
+		if _, err := st.RevokeSession(ctx, "fenced_co_topk", "privacy_fence"); err != nil {
+			t.Fatalf("revoke fenced_co_topk: %v", err)
+		}
+		recsAll, _ := LoadPublicSessionRecordsFromSQLite(st.Path(), false)
+		var precFencedRank1 *PublicSessionRecord
+		for _, r := range recsAll {
+			if r.Session.ID == "prec_fenced_rank1" {
+				precFencedRank1 = r
+			}
+		}
+		scFenced := scPub
+		if scPub.Probe.ProbeArgs != nil {
+			scFenced.Probe.ProbeArgs = scPub.Probe.ProbeArgs.Clone()
+		}
+		ApplyInterventionalFeedbackWithPolicy(&scFenced, InterventionalFeedback{
+			SessionID:             "fenced_co_topk",
+			ProbeMatched:          true,
+			RepairAttempted:       true,
+			VerifiedSuccess:       false,
+			DistinguishingContext: "guard_x",
+			ObservedAt:            now.Add(-5 * time.Minute),
+		})
+		scFenced.State = SchemaValidated
+
+		pPub := GroundedPrecedent{
+			CandidateID:      "cand_pub",
+			CandidateVersion: "v1",
+			Session:          precPub.Session,
+			Locator:          HintLocator{SessionID: precPub.Session.ID, FirstSeq: 2, LastSeq: 3, Ordinal: 1},
+			ErrorClass:       "KeyError",
+			Schema:           &scPub,
+			EpistemicItem: EpistemicItem{
+				ID: "cand_pub", ClaimKey: "claim:pub", Version: "v1",
+				Polarity:           +1,
+				ProvenanceSessions: []string{precPub.Session.ID},
+				Justifications:     [][]belief.Locator{{{Kind: belief.Obs, Ref: precPub.Session.ID + ":2"}}},
+			},
+			VersionStatus:                   VersionCompatible,
+			VerificationPassCount:           2,
+			MetadataTags:                    []string{"scope=csv_parser", "ver=v1"},
+			ResearchHypothesisNEVI:          posNEVI,
+			ResearchHypothesisProbeEstimate: posProbeEst,
+		}
+		pFenced := GroundedPrecedent{
+			CandidateID:      "cand_fenced_rank1",
+			CandidateVersion: "v1",
+			Session:          precFencedRank1.Session,
+			Locator:          HintLocator{SessionID: precFencedRank1.Session.ID, FirstSeq: 0, LastSeq: 0, Ordinal: 1},
+			ErrorClass:       "KeyError",
+			Schema:           &scFenced,
+			EpistemicItem: EpistemicItem{
+				ID: "cand_fenced_rank1", ClaimKey: "claim:fenced", Version: "v1",
+				Polarity:           +1,
+				ProvenanceSessions: []string{precFencedRank1.Session.ID},
+				Justifications:     [][]belief.Locator{{{Kind: belief.Obs, Ref: precPub.Session.ID + ":2"}}},
+			},
+			VersionStatus:                   VersionCompatible,
+			VerificationPassCount:           2,
+			MetadataTags:                    []string{"scope=csv_parser", "ver=v1"},
+			ResearchHypothesisNEVI:          posNEVI,
+			ResearchHypothesisProbeEstimate: posProbeEst,
+		}
+
+		navTop1 := NavConfig{TopK: 1}
+		sw := &SQLiteSnapshotWorld{
+			DBPath:   st.Path(),
+			Obs:      map[string]bool{precPub.Session.ID + ":2": true},
+			Versions: map[string]string{"cand_pub": "v1", "cand_fenced_rank1": "v1"},
+		}
+		resWithFenced, err := RunGroundedSessionPipeline(ctx, GroundedACIPipelineConfig{
+			ACIConfig:     DefaultACIConfig(),
+			NavConfig:     navTop1,
+			NEVIMode:      NEVIModeResearchHypothesis,
+			SnapshotWorld: sw,
+			Precedents:    []GroundedPrecedent{pFenced, pPub},
+		}, targetRec)
+		if err != nil {
+			t.Fatalf("pipeline with fenced co-source: %v", err)
+		}
+		resPublicOnly, err := RunGroundedSessionPipeline(ctx, GroundedACIPipelineConfig{
+			ACIConfig:     DefaultACIConfig(),
+			NavConfig:     navTop1,
+			NEVIMode:      NEVIModeResearchHypothesis,
+			SnapshotWorld: sw,
+			Precedents:    []GroundedPrecedent{pPub},
+		}, targetRec)
+		if err != nil {
+			t.Fatalf("pipeline public only: %v", err)
+		}
+		lastWith := resWithFenced.Steps[len(resWithFenced.Steps)-1]
+		if lastWith.Decision.Decision != ACISuggestPrecedent || lastWith.Decision.CandidateID != "cand_pub" {
+			t.Fatalf("TopK=1 fenced co-source displaced public candidate! got %+v", lastWith.Decision)
+		}
+		if resWithFenced.ReportSHA256 != resPublicOnly.ReportSHA256 {
+			t.Fatalf("TopK=1 privacy non-interference violated: withFenced=%s publicOnly=%s",
+				resWithFenced.ReportSHA256, resPublicOnly.ReportSHA256)
+		}
+	})
+
+	t.Run("SolR2_P1_4_PostTargetFeedbackPromotionExcluded", func(t *testing.T) {
+		now := time.Now().UTC()
+		targetStart := now.Add(time.Hour)
+		st, precRec, sc, targetRec := seedStoreAndTarget(t, "prec_old_rev", "target_rev", now.Add(-10*time.Minute), targetStart)
+		defer st.Close()
+		// Start from raw Candidate schema, then apply successful independent feedback AFTER target starts!
+		sc.State = SchemaCandidate
+		sc.LastObservedAt = time.Time{}
+		ApplyInterventionalFeedbackWithPolicy(&sc, InterventionalFeedback{
+			SessionID:             "sess_future_indep",
+			LineageRoot:           "lin:future_indep",
+			ProbeMatched:          true,
+			RepairAttempted:       true,
+			VerifiedSuccess:       true,
+			HostApproved:          true,
+			DistinguishingContext: "post_target_validation",
+			ObservedAt:            targetStart.Add(5 * time.Minute),
+		})
+		// Omit GroundedPrecedent.AvailableAt: pipeline MUST detect Schema.LastObservedAt > targetStart!
+		prec := GroundedPrecedent{
+			CandidateID:      "cand_future_rev",
+			CandidateVersion: "v2",
+			Session:          precRec.Session,
+			Locator:          HintLocator{SessionID: precRec.Session.ID, FirstSeq: 2, LastSeq: 3, Ordinal: 1},
+			ErrorClass:       "KeyError",
+			Schema:           &sc,
+			EpistemicItem: EpistemicItem{
+				ID: "cand_future_rev", ClaimKey: "claim:future_rev", Version: "v2",
+				Polarity:           +1,
+				ProvenanceSessions: []string{precRec.Session.ID},
+				Justifications:     [][]belief.Locator{{{Kind: belief.Obs, Ref: precRec.Session.ID + ":2"}}},
+			},
+			VersionStatus:                   VersionCompatible,
+			VerificationPassCount:           2,
+			MetadataTags:                    []string{"scope=csv_parser", "ver=v2"},
+			ResearchHypothesisNEVI:          posNEVI,
+			ResearchHypothesisProbeEstimate: posProbeEst,
+		}
+		res, err := RunGroundedSessionPipeline(ctx, GroundedACIPipelineConfig{
+			ACIConfig:     DefaultACIConfig(),
+			NEVIMode:      NEVIModeResearchHypothesis,
+			SnapshotWorld: &SQLiteSnapshotWorld{DBPath: st.Path(), Obs: map[string]bool{precRec.Session.ID + ":2": true}, Versions: map[string]string{"cand_future_rev": "v2"}},
+			Precedents:    []GroundedPrecedent{prec},
+		}, targetRec)
+		if err != nil {
+			t.Fatalf("pipeline: %v", err)
+		}
+		last := res.Steps[len(res.Steps)-1]
+		if last.Decision.Decision != ACIInsufficientEvidence || last.Decision.ReasonCode != ReasonNoCandidateAvailable || len(last.L1RetrievedSessionIDs) != 0 {
+			t.Fatalf("post-target schema feedback promotion MUST be excluded fail-closed, got %+v", last)
+		}
+	})
+
+	t.Run("SolR2_P2_2_ShortCircuitShellTrueOrPytestStaysUnknown", func(t *testing.T) {
+		now := time.Now().UTC()
+		rec := &PublicSessionRecord{
+			Session: &corpus.Session{
+				ID:      "sess_shortcircuit",
+				Harness: corpus.HarnessLC,
+				Created: now.Add(-5 * time.Minute),
+				Msgs: []protocol.Message{
+					{Role: "assistant", ToolCalls: []protocol.ToolCall{{ID: "c1", Name: "bash", Arguments: json.RawMessage(`{"command":"true || pytest"}`)}}},
+					{Role: "tool", ToolCallID: "c1", Content: ""},
+				},
+				Seqs:  []int64{0, 1},
+				Calls: map[string]corpus.CallOutcome{"c1": {Known: true, OK: true, At: now.Add(-4 * time.Minute)}},
+			},
+			HasJournal: true,
+		}
+		steps, err := ConvertPublicSessionToACISteps(rec, PublicEvidenceOptions{})
+		if err != nil {
+			t.Fatalf("ConvertPublicSessionToACISteps: %v", err)
+		}
+		if len(steps) != 1 || steps[0].VerifyRan || steps[0].VerifyRanState != ObsUnknown || steps[0].VerifyPassedState != ObsUnknown {
+			t.Fatalf("true || pytest MUST keep VerifyRanState & VerifyPassedState == ObsUnknown, got %+v", steps[0])
 		}
 	})
 }

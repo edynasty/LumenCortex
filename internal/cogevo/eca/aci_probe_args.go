@@ -581,7 +581,12 @@ func RebindStructuredProbeArgsProvenance(pa *StructuredProbeArgs, schemaVersion 
 	if schemaVersion <= 0 {
 		return fmt.Errorf("%w: schemaVersion=%d", ErrStructuredProbeVersion, schemaVersion)
 	}
-	norm, err := normalizeProvenanceSessions(sourceSessions)
+	// Monotonic provenance closure: rebinding may add new provenance sessions but MUST NEVER
+	// drop any existing SourceSessions already bound to the probe.
+	mergedSources := make([]string, 0, len(pa.SourceSessions)+len(sourceSessions))
+	mergedSources = append(mergedSources, pa.SourceSessions...)
+	mergedSources = append(mergedSources, sourceSessions...)
+	norm, err := normalizeProvenanceSessions(mergedSources)
 	if err != nil {
 		return err
 	}
@@ -632,10 +637,14 @@ func RenderDisplayProbeTemplate(pa *StructuredProbeArgs) string {
 }
 
 // collectSchemaProvenanceClosure gathers all provenance sessions bound to a DiagnosticRepairSchema
-// (ProvenanceSessions + Counterexamples, failing closed if any counterexample lacks a valid SessionID).
+// (ProvenanceSessions + Counterexamples + ProbeArgs.SourceSessions, failing closed on any invalid ID).
 func collectSchemaProvenanceClosure(s DiagnosticRepairSchema) ([]string, error) {
 	seen := make(map[string]bool)
-	out := make([]string, 0, len(s.ProvenanceSessions)+len(s.Counterexamples))
+	capHint := len(s.ProvenanceSessions) + len(s.Counterexamples)
+	if s.Probe.ProbeArgs != nil {
+		capHint += len(s.Probe.ProbeArgs.SourceSessions)
+	}
+	out := make([]string, 0, capHint)
 	add := func(id string) error {
 		if !reSafeLocatorID.MatchString(id) {
 			return fmt.Errorf("%w: invalid provenance session id", ErrStructuredProbeProvenance)
@@ -654,6 +663,13 @@ func collectSchemaProvenanceClosure(s DiagnosticRepairSchema) ([]string, error) 
 	for _, ce := range s.Counterexamples {
 		if err := add(ce.SessionID); err != nil {
 			return nil, err
+		}
+	}
+	if s.Probe.ProbeArgs != nil {
+		for _, sid := range s.Probe.ProbeArgs.SourceSessions {
+			if err := add(sid); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if len(out) == 0 {
