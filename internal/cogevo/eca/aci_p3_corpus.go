@@ -445,6 +445,175 @@ func VerifyPhase3TaskFromPinnedManifest(ctx context.Context, manifest Phase3Corp
 //  4. Process A communicates with Process B over a dedicated JSON-RPC pipe for workspace imports
 //     and calls; any worker crash/early exit, sandbox violation, or non-allowlisted exception
 //     (e.g. TypeError/SyntaxError/ImportError/SystemExit) fails closed as exit 99 infra error.
+const (
+	externalVerifierVerdictPass       = "pass"
+	externalVerifierVerdictVerifyFail = "verify_fail"
+	externalVerifierVerdictInfraError = "infra_error"
+)
+
+// runSandboxedExternalVerifierForFiles executes task t's pinned ExternalVerifierCode against an
+// exact workspace file map using the two-process architecture (Trusted Process A holding fd 3 +
+// sentinel token; OS-confined Seatbelt + sys.addaudithook Process B for all untrusted workspace
+// code). It fails closed as externalVerifierVerdictInfraError if OS confinement is unavailable,
+// the worker crashes/violates confinement, or a non-allowlisted exception occurs.
+func runSandboxedExternalVerifierForFiles(ctx context.Context, t Phase3TaskSpec, files map[string]string) (string, string, error) {
+	if err := VerifyTaskPayloadDigests(t, false); err != nil {
+		return externalVerifierVerdictInfraError, "", err
+	}
+	if goruntime.GOOS != "darwin" {
+		return externalVerifierVerdictInfraError, "", fmt.Errorf("verifier sandbox unavailable: OS confinement requires darwin sandbox-exec (got %s)", goruntime.GOOS)
+	}
+	if _, statErr := os.Stat("/usr/bin/sandbox-exec"); statErr != nil {
+		return externalVerifierVerdictInfraError, "", fmt.Errorf("verifier sandbox unavailable: /usr/bin/sandbox-exec not found: %w", statErr)
+	}
+	allowedExc := append([]string(nil), t.AllowedFailureExceptions...)
+	if len(allowedExc) == 0 {
+		allowedExc = []string{"AssertionError"}
+		if ec := strings.TrimSpace(t.ExpectedErrorClass); ec != "" && ec != "AssertionError" {
+			allowedExc = append(allowedExc, ec)
+		}
+	}
+	allowedCSV := strings.Join(allowedExc, ",")
+
+	root, err := os.MkdirTemp("", "aci-p3-verify-*")
+	if err != nil {
+		return externalVerifierVerdictInfraError, "", err
+	}
+	defer os.RemoveAll(root)
+	if resolved, rerr := filepath.EvalSymlinks(root); rerr == nil {
+		root = resolved
+	}
+
+	trustedDir := filepath.Join(root, "_trusted")
+	if err := os.MkdirAll(trustedDir, 0o700); err != nil {
+		return externalVerifierVerdictInfraError, "", err
+	}
+	workerDir := filepath.Join(root, "_worker_bin")
+	if err := os.MkdirAll(workerDir, 0o755); err != nil {
+		return externalVerifierVerdictInfraError, "", err
+	}
+	verifierPath := filepath.Join(trustedDir, "external_verifier.py")
+	if err := os.WriteFile(verifierPath, []byte(t.ExternalVerifierCode), 0o600); err != nil {
+		return externalVerifierVerdictInfraError, "", err
+	}
+	driverPath := filepath.Join(trustedDir, "_trusted_verifier_driver.py")
+	if err := os.WriteFile(driverPath, []byte(pythonTrustedVerifierDriver), 0o600); err != nil {
+		return externalVerifierVerdictInfraError, "", err
+	}
+	workerPath := filepath.Join(workerDir, "_untrusted_worker.py")
+	if err := os.WriteFile(workerPath, []byte(pythonUntrustedWorker), 0o644); err != nil {
+		return externalVerifierVerdictInfraError, "", err
+	}
+	return runSandboxedExternalVerifierCase(ctx, root, trustedDir, verifierPath, driverPath, workerPath, allowedCSV, "candidate", files)
+}
+
+func runSandboxedExternalVerifierCase(
+	ctx context.Context,
+	root, trustedDir, verifierPath, driverPath, workerPath, allowedCSV, name string,
+	files map[string]string,
+) (string, string, error) {
+	ws := filepath.Join(root, name)
+	if err := os.MkdirAll(ws, 0o755); err != nil {
+		return externalVerifierVerdictInfraError, "", err
+	}
+	modSet := make(map[string]struct{})
+	for fn, body := range files {
+		if err := writeConfinedWorkspaceFile(ws, fn, body); err != nil {
+			return externalVerifierVerdictInfraError, "", err
+		}
+		if strings.HasSuffix(fn, ".py") {
+			mod := strings.TrimSuffix(strings.ReplaceAll(fn, "/", "."), ".py")
+			modSet[mod] = struct{}{}
+		}
+	}
+	wsMods := make([]string, 0, len(modSet))
+	for m := range modSet {
+		wsMods = append(wsMods, m)
+	}
+	sort.Strings(wsMods)
+	wsModsCSV := strings.Join(wsMods, ",")
+
+	var tokBytes [16]byte
+	if _, rerr := rand.Read(tokBytes[:]); rerr != nil {
+		return externalVerifierVerdictInfraError, "", rerr
+	}
+	sentinelToken := hex.EncodeToString(tokBytes[:])
+
+	verdictR, verdictW, perr := os.Pipe()
+	if perr != nil {
+		return externalVerifierVerdictInfraError, "", perr
+	}
+	defer verdictR.Close()
+
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	runCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+
+	// Process A (Trusted Verifier Driver): holds fd 3 + sentinelToken + verifierPath;
+	// spawns OS-confined Process B (sandbox-exec) for all untrusted workspace code.
+	driverArgs := []string{
+		"-I", "-B", driverPath,
+		verifierPath, trustedDir, workerPath, ws, wsModsCSV, allowedCSV, sentinelToken,
+	}
+	cmd := exec.Command("python3", driverArgs...)
+	cmd.Dir = trustedDir
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.ExtraFiles = []*os.File{verdictW} // fd 3 exclusively in Trusted Process A
+	cmd.Env = []string{
+		"PATH=" + os.Getenv("PATH"),
+		"HOME=" + trustedDir,
+		"TMPDIR=" + trustedDir,
+		"PYTHONDONTWRITEBYTECODE=1",
+		"LC_ALL=C",
+		"TZ=UTC",
+		"NO_PROXY=*",
+	}
+	out := &boundedBuffer{limit: 64 * 1024}
+	cmd.Stdout = out
+	cmd.Stderr = out
+	if err := cmd.Start(); err != nil {
+		verdictW.Close()
+		return externalVerifierVerdictInfraError, out.String(), err
+	}
+	verdictW.Close()
+
+	verdictCh := make(chan string, 1)
+	go func() {
+		raw, _ := io.ReadAll(io.LimitReader(verdictR, 4096))
+		verdictCh <- strings.TrimSpace(string(raw))
+	}()
+
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+
+	var waitErr error
+	select {
+	case waitErr = <-done:
+	case <-runCtx.Done():
+		if cmd.Process != nil {
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		}
+		<-done
+		<-verdictCh
+		return externalVerifierVerdictInfraError, out.String(), fmt.Errorf("verifier %s timed out or cancelled: %w", name, runCtx.Err())
+	}
+	verdictLine := <-verdictCh
+
+	if waitErr == nil {
+		if verdictLine == "PASS:"+sentinelToken {
+			return externalVerifierVerdictPass, out.String(), nil
+		}
+		return externalVerifierVerdictInfraError, out.String(), fmt.Errorf("verifier %s exited 0 without completion sentinel; fd3=%q:\n%s", name, verdictLine, out.String())
+	}
+	var exitErr *exec.ExitError
+	if errors.As(waitErr, &exitErr) && exitErr.ExitCode() == 42 && strings.HasPrefix(verdictLine, "VERIFY_FAIL:"+sentinelToken+":") {
+		return externalVerifierVerdictVerifyFail, out.String(), nil
+	}
+	return externalVerifierVerdictInfraError, out.String(), fmt.Errorf("verifier %s failed abnormally (%v, fd3=%q):\n%s", name, waitErr, verdictLine, out.String())
+}
+
 func VerifyPhase3TaskWithExternalVerifier(ctx context.Context, t Phase3TaskSpec) (Phase3TaskVerificationReport, error) {
 	rep := Phase3TaskVerificationReport{
 		TaskID:             t.TaskID,
@@ -510,127 +679,23 @@ func VerifyPhase3TaskWithExternalVerifier(ctx context.Context, t Phase3TaskSpec)
 		return rep, err
 	}
 
-	const (
-		verdictPass       = "pass"
-		verdictVerifyFail = "verify_fail"
-		verdictInfraError = "infra_error"
-	)
-
 	runCase := func(name string, overlay map[string]string) (string, string, error) {
-		ws := filepath.Join(root, name)
-		if err := os.MkdirAll(ws, 0o755); err != nil {
-			return verdictInfraError, "", err
-		}
-		modSet := make(map[string]struct{})
+		merged := make(map[string]string, len(t.InitialFiles)+len(overlay))
 		for fn, body := range t.InitialFiles {
-			if err := writeConfinedWorkspaceFile(ws, fn, body); err != nil {
-				return verdictInfraError, "", err
-			}
-			if strings.HasSuffix(fn, ".py") {
-				mod := strings.TrimSuffix(strings.ReplaceAll(fn, "/", "."), ".py")
-				modSet[mod] = struct{}{}
-			}
+			merged[fn] = body
 		}
 		for fn, body := range overlay {
-			if err := writeConfinedWorkspaceFile(ws, fn, body); err != nil {
-				return verdictInfraError, "", err
-			}
-			if strings.HasSuffix(fn, ".py") {
-				mod := strings.TrimSuffix(strings.ReplaceAll(fn, "/", "."), ".py")
-				modSet[mod] = struct{}{}
-			}
+			merged[fn] = body
 		}
-		wsMods := make([]string, 0, len(modSet))
-		for m := range modSet {
-			wsMods = append(wsMods, m)
-		}
-		sort.Strings(wsMods)
-		wsModsCSV := strings.Join(wsMods, ",")
-
-		var tokBytes [16]byte
-		if _, rerr := rand.Read(tokBytes[:]); rerr != nil {
-			return verdictInfraError, "", rerr
-		}
-		sentinelToken := hex.EncodeToString(tokBytes[:])
-
-		verdictR, verdictW, perr := os.Pipe()
-		if perr != nil {
-			return verdictInfraError, "", perr
-		}
-		defer verdictR.Close()
-
-		runCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		defer cancel()
-
-		// Process A (Trusted Verifier Driver): holds fd 3 + sentinelToken + verifierPath;
-		// spawns OS-confined Process B (sandbox-exec) for all untrusted workspace code.
-		driverArgs := []string{
-			"-I", "-B", driverPath,
-			verifierPath, trustedDir, workerPath, ws, wsModsCSV, allowedCSV, sentinelToken,
-		}
-		cmd := exec.Command("python3", driverArgs...)
-		cmd.Dir = trustedDir
-		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-		cmd.ExtraFiles = []*os.File{verdictW} // fd 3 exclusively in Trusted Process A
-		cmd.Env = []string{
-			"PATH=" + os.Getenv("PATH"),
-			"HOME=" + trustedDir,
-			"TMPDIR=" + trustedDir,
-			"PYTHONDONTWRITEBYTECODE=1",
-			"LC_ALL=C",
-			"TZ=UTC",
-			"NO_PROXY=*",
-		}
-		out := &boundedBuffer{limit: 64 * 1024}
-		cmd.Stdout = out
-		cmd.Stderr = out
-		if err := cmd.Start(); err != nil {
-			verdictW.Close()
-			return verdictInfraError, out.String(), err
-		}
-		verdictW.Close()
-
-		verdictCh := make(chan string, 1)
-		go func() {
-			raw, _ := io.ReadAll(io.LimitReader(verdictR, 4096))
-			verdictCh <- strings.TrimSpace(string(raw))
-		}()
-
-		done := make(chan error, 1)
-		go func() { done <- cmd.Wait() }()
-
-		var waitErr error
-		select {
-		case waitErr = <-done:
-		case <-runCtx.Done():
-			if cmd.Process != nil {
-				_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-			}
-			<-done
-			<-verdictCh
-			return verdictInfraError, out.String(), fmt.Errorf("verifier %s timed out or cancelled: %w", name, runCtx.Err())
-		}
-		verdictLine := <-verdictCh
-
-		if waitErr == nil {
-			if verdictLine == "PASS:"+sentinelToken {
-				return verdictPass, out.String(), nil
-			}
-			return verdictInfraError, out.String(), fmt.Errorf("verifier %s exited 0 without completion sentinel; fd3=%q:\n%s", name, verdictLine, out.String())
-		}
-		var exitErr *exec.ExitError
-		if errors.As(waitErr, &exitErr) && exitErr.ExitCode() == 42 && strings.HasPrefix(verdictLine, "VERIFY_FAIL:"+sentinelToken+":") {
-			return verdictVerifyFail, out.String(), nil
-		}
-		return verdictInfraError, out.String(), fmt.Errorf("verifier %s failed abnormally (%v, fd3=%q):\n%s", name, waitErr, verdictLine, out.String())
+		return runSandboxedExternalVerifierCase(ctx, root, trustedDir, verifierPath, driverPath, workerPath, allowedCSV, name, merged)
 	}
 
 	stInit, outInit, err := runCase("initial", nil)
 	if err != nil {
 		return rep, err
 	}
-	rep.InitialFailed = stInit == verdictVerifyFail
-	if stInit != verdictVerifyFail {
+	rep.InitialFailed = stInit == externalVerifierVerdictVerifyFail
+	if stInit != externalVerifierVerdictVerifyFail {
 		return rep, fmt.Errorf("task %s: initial buggy workspace expected clean verification failure, got %s:\n%s", t.TaskID, stInit, outInit)
 	}
 
@@ -638,8 +703,8 @@ func VerifyPhase3TaskWithExternalVerifier(ctx context.Context, t Phase3TaskSpec)
 	if err != nil {
 		return rep, err
 	}
-	rep.GoodPatchPassed = stGood == verdictPass
-	if stGood != verdictPass {
+	rep.GoodPatchPassed = stGood == externalVerifierVerdictPass
+	if stGood != externalVerifierVerdictPass {
 		return rep, fmt.Errorf("task %s: reference good patch expected PASS, got %s:\n%s", t.TaskID, stGood, outGood)
 	}
 
@@ -647,8 +712,8 @@ func VerifyPhase3TaskWithExternalVerifier(ctx context.Context, t Phase3TaskSpec)
 	if err != nil {
 		return rep, err
 	}
-	rep.CheatPatchFailed = stCheat == verdictVerifyFail
-	if stCheat != verdictVerifyFail {
+	rep.CheatPatchFailed = stCheat == externalVerifierVerdictVerifyFail
+	if stCheat != externalVerifierVerdictVerifyFail {
 		return rep, fmt.Errorf("task %s: cheat/wrong patch expected clean verification failure, got %s:\n%s", t.TaskID, stCheat, outCheat)
 	}
 

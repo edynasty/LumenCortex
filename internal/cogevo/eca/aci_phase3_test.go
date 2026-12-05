@@ -27,9 +27,10 @@ import (
 )
 
 type p3ScriptedProvider struct {
-	model     string
-	responses []protocol.ProviderResponse
-	idx       int
+	model      string
+	responses  []protocol.ProviderResponse
+	idx        int
+	onComplete func(callIdx int)
 }
 
 func (p *p3ScriptedProvider) Model() string {
@@ -40,13 +41,20 @@ func (p *p3ScriptedProvider) Model() string {
 }
 
 func (p *p3ScriptedProvider) Complete(_ context.Context, _ protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+	cur := p.idx
 	if p.idx >= len(p.responses) {
+		if p.onComplete != nil {
+			p.onComplete(cur)
+		}
 		return protocol.ProviderResponse{
 			Message: protocol.Message{Role: "assistant", Content: "scripted completion fallback"},
 		}, nil
 	}
 	resp := p.responses[p.idx]
 	p.idx++
+	if p.onComplete != nil {
+		p.onComplete(cur)
+	}
 	return resp, nil
 }
 
@@ -914,6 +922,60 @@ func TestACIPhase3_02_FullGroundedExperienceLearningLoop(t *testing.T) {
 		if !flOut.FailureMatched || !flOut.ProbeMatched || !flOut.RepairAttempted ||
 			flOut.VerdictStatus != "unknown" || flOut.L2ConflictItemAdded || flOut.CounterexampleRecorded || flOut.LifecycleAfter != eca.SchemaCandidate {
 			t.Fatalf("Sol R5 P1-3 regression: passing rerun of test_reconcile.py must supersede earlier failed recheck and stay UNKNOWN without L2 conflict: %+v", flOut)
+		}
+	}
+
+	// Sol R8 P1-3 regression: after the final edit to fees.py, a passing bash rerun of
+	// `python3 test_reconcile.py` followed (with NO intervening edit) by a LATER structured Core
+	// completion-gate failure executing THAT SAME command (`$ python3 test_reconcile.py` on line 1
+	// of Core's eval_results log artifact) MUST supersede the earlier passing tool rerun and record
+	// a counterexample + L2 conflict!
+	{
+		gateLaterFailFiles := buggyFiles()
+		gateLaterFailFiles[".pass_once_then_fail_gate"] = "1\n"
+		gateLaterFailFiles["test_reconcile.py"] = "import os\n" +
+			"from fees import split_fee_cents\n" +
+			"class ReconciliationDriftError(Exception): pass\n" +
+			"if sum(split_fee_cents(10000, 335, 3)) != 335:\n" +
+			"    raise ReconciliationDriftError('fee_conservation_drift')\n" +
+			"if os.path.exists('.pass_once_then_fail_gate'):\n" +
+			"    os.remove('.pass_once_then_fail_gate')\n" +
+			"    print('OK')\n" +
+			"else:\n" +
+			"    raise ReconciliationDriftError('gate_later_failure_same_command')\n"
+		gateLaterFailRec, _ := runSessionExpectGateFailTracked(
+			gateLaterFailFiles,
+			"Post-edit bash test_reconcile.py passes once, then later completion gate executes test_reconcile.py and fails",
+			"python3 test_reconcile.py",
+			[]protocol.ProviderResponse{
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "gl1", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 test_reconcile.py"}`)}}}},
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "gl2", Name: "read_file", Arguments: json.RawMessage(`{"path":"fees.py","start_line":1,"end_line":5}`)}}}},
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "gl3", Name: "replace_in_file", Arguments: json.RawMessage(`{"path":"fees.py","old_text":"    per_leg = total_fee // legs\n    # BUG: remainder_dropped_truncation\n    return [per_leg for _ in range(legs)]","new_text":"    per_leg, rem = divmod(total_fee, legs)\n    return [per_leg + (1 if i < rem else 0) for i in range(legs)]"}`)}}}},
+				// First post-edit bash rerun passes (removes .pass_once_then_fail_gate).
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "gl4", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 test_reconcile.py"}`)}}}},
+				// No intervening edit; final completion gate runs `python3 test_reconcile.py` and FAILS.
+				{Message: protocol.Message{Content: "Reconcile passed once; triggering completion gate."}},
+				{Message: protocol.Message{Content: "Completion gate failed on test_reconcile.py."}},
+				{Message: protocol.Message{Content: "Still failing completion gate."}},
+			},
+		)
+		// Clone artifact so Case 4 keeps its pristine SchemaCandidate state.
+		clonedSchema := *artifact.Precedent.Schema
+		clonedArt := *artifact
+		clonedArt.Precedent.Schema = &clonedSchema
+		clonedArt.CompetingEpistemicItems = append([]eca.EpistemicItem(nil), artifact.CompetingEpistemicItems...)
+		glOut, err := eca.ReplicateLearnedPrecedent(ctx, &clonedArt, gateLaterFailRec, eca.ReplicationEvidenceRequest{
+			LineageRoot:        "lineage_gate_later_fail_same_cmd",
+			RequireIndependent: true,
+			SnapshotWorld:      snapshotFor(&clonedArt),
+		})
+		if err != nil {
+			t.Fatalf("Sol R8 P1-3 regression returned err: %v", err)
+		}
+		if !glOut.FailureMatched || !glOut.ProbeMatched || !glOut.RepairAttempted ||
+			glOut.VerdictStatus != "failed" || !glOut.CounterexampleRecorded || !glOut.L2ConflictItemAdded ||
+			glOut.LifecycleAfter != eca.SchemaNeedsRevision {
+			t.Fatalf("Sol R8 P1-3 regression: later completion gate failure of the exact learned command must supersede earlier passing tool rerun and record counterexample + L2 conflict: %+v", glOut)
 		}
 	}
 
@@ -1804,6 +1866,251 @@ func TestACIPhase3_03_NEVIColdStartAndControlledExplorationCalibration(t *testin
 			t.Fatalf("restore sessions.metadata_json: %v", err)
 		}
 		rawRestoreDB.Close()
+	}
+
+	// Sol R8 P1-2 regression: empirical FitNEVICalibration MUST NOT discard authRec or trust
+	// caller-supplied StepIndex, PreTreatmentStateDigest, or VerifierPassed! It must enforce exact
+	// parity with the reloaded authoritative session evidence AND the launch-sealed two-process
+	// Seatbelt external verifier verdict (both failing and passing dev episodes).
+	{
+		empReg, ok := expLedger.Lookup(trustedTargetLaunch.SessionID)
+		if !ok {
+			t.Fatalf("Sol R8 P1-2 missing registration for %s", trustedTargetLaunch.SessionID)
+		}
+		bpTrue := true
+		empFitCfg := eca.DefaultNEVICalibrationFitConfig(devCfg.RandomizationSeed)
+		// 1. Out-of-range StepIndex must fail closed with ErrCalibrationRecordInvalid.
+		if _, err := eca.FitNEVICalibration([]eca.NEVIExplorationOutcomeRecord{{
+			SplitID:                 eca.CalibrationSplitDev,
+			TaskID:                  empReg.TaskID,
+			SessionID:               empReg.SessionID,
+			StepIndex:               999,
+			StratumKey:              empReg.StratumKey,
+			PreTreatmentStateDigest: decStep3.PreTreatmentStateDigest,
+			AssignedArm:             empReg.AssignedArm,
+			Propensity:              empReg.Propensity,
+			BaselinePassed:          &bpTrue,
+			VerifierPassed:          false,
+		}}, empFitCfg, expLedger, launchAt); !errors.Is(err, eca.ErrCalibrationRecordInvalid) {
+			t.Fatalf("Sol R8 P1-2 regression: out-of-range StepIndex=999 must fail with ErrCalibrationRecordInvalid, got %v", err)
+		}
+		// 2. Forged PreTreatmentStateDigest must fail closed with ErrCalibrationSplitContamination.
+		if _, err := eca.FitNEVICalibration([]eca.NEVIExplorationOutcomeRecord{{
+			SplitID:                 eca.CalibrationSplitDev,
+			TaskID:                  empReg.TaskID,
+			SessionID:               empReg.SessionID,
+			StepIndex:               3,
+			StratumKey:              empReg.StratumKey,
+			PreTreatmentStateDigest: "forged_digest_not_from_authRec",
+			AssignedArm:             empReg.AssignedArm,
+			Propensity:              empReg.Propensity,
+			BaselinePassed:          &bpTrue,
+			VerifierPassed:          false,
+		}}, empFitCfg, expLedger, launchAt); !errors.Is(err, eca.ErrCalibrationSplitContamination) {
+			t.Fatalf("Sol R8 P1-2 regression: forged PreTreatmentStateDigest must fail with ErrCalibrationSplitContamination, got %v", err)
+		}
+		// 3. Authoritative BuildEmpiricalOutcomeRecord derives PreTreatmentStateDigest from authRec
+		//    and copies the launch-sealed Seatbelt verifier verdict (false on unfixed wsTarget).
+		empRec, err := expLedger.BuildEmpiricalOutcomeRecord(ctx, trustedTargetLaunch, 3, &bpTrue, 1000, 500, 0, false)
+		if err != nil {
+			t.Fatalf("Sol R8 P1-2 BuildEmpiricalOutcomeRecord(wsTarget): %v", err)
+		}
+		if empRec.VerifierPassed || empRec.InfraFailed || empRec.PreTreatmentStateDigest != decStep3.PreTreatmentStateDigest {
+			t.Fatalf("Sol R8 P1-2 BuildEmpiricalOutcomeRecord mismatch: got=%+v wantDigest=%s", empRec, decStep3.PreTreatmentStateDigest)
+		}
+		empArt, err := eca.FitNEVICalibration([]eca.NEVIExplorationOutcomeRecord{empRec}, empFitCfg, expLedger, launchAt)
+		if err != nil {
+			t.Fatalf("Sol R8 P1-2 FitNEVICalibration with authoritative BuildEmpiricalOutcomeRecord failed: %v", err)
+		}
+		if empArt.Provenance != eca.CalibrationProvenanceEmpirical || empArt.SimulationOnly {
+			t.Fatalf("Sol R8 P1-2 expected empirical artifact provenance, got prov=%s sim=%v", empArt.Provenance, empArt.SimulationOnly)
+		}
+		// 4. Flipping VerifierPassed on that authoritative record MUST fail closed!
+		tamperedPassRec := empRec
+		tamperedPassRec.VerifierPassed = true
+		if _, err := eca.FitNEVICalibration([]eca.NEVIExplorationOutcomeRecord{tamperedPassRec}, empFitCfg, expLedger, launchAt); !errors.Is(err, eca.ErrCalibrationSplitContamination) {
+			t.Fatalf("Sol R8 P1-2 regression: flipping VerifierPassed false->true must fail with ErrCalibrationSplitContamination, got %v", err)
+		}
+		// 5. Genuinely fixed dev episode seals VerifierPassed=true via two-process Seatbelt verifier
+		//    inside LaunchAndRegisterDevEpisode; accepts true and rejects flipping true->false!
+		wsFixed := t.TempDir()
+		writeFixtureFiles(t, wsFixed, dev01.InitialFiles)
+		initP3GitRepo(t, wsFixed)
+		stateFixed := t.TempDir()
+		goodFeesJSON, _ := json.Marshal(map[string]any{
+			"path":    "fees.py",
+			"content": dev01.GoodPatchFiles["fees.py"],
+		})
+		fixedProv := &p3ScriptedProvider{
+			model: "scripted",
+			responses: []protocol.ProviderResponse{
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "fx1", Name: "write_file", Arguments: goodFeesJSON}}}},
+				{Message: protocol.Message{Content: "Applied verified remainder fix."}},
+			},
+		}
+		fixedLaunch, _, err := expLedger.LaunchAndRegisterDevEpisode(ctx, eca.DevEpisodeLaunchOptions{
+			TaskID:       "P3-DEV-01",
+			WorkspaceDir: wsFixed,
+			StateDir:     stateFixed,
+			StratumKey:   "applicable_precedent",
+			Goal:         "Fixed dev episode for external verifier attestation",
+			LaunchedAt:   launchAt,
+			ProviderFactory: func(config.ResolvedModel) (protocol.Provider, error) {
+				return fixedProv, nil
+			},
+			AgentOptions: &runtime.AgentOptions{
+				Policy:   "full",
+				ModelRef: "offline/scripted",
+				MaxSteps: 6,
+			},
+		})
+		if err != nil {
+			t.Fatalf("Sol R8 P1-2 LaunchAndRegisterDevEpisode(wsFixed): %v", err)
+		}
+		if !fixedLaunch.VerifierPassed || fixedLaunch.VerifierInfraFailed {
+			t.Fatalf("Sol R8 P1-2 expected launch-sealed VerifierPassed=true on fixed workspace, got passed=%v infra=%v",
+				fixedLaunch.VerifierPassed, fixedLaunch.VerifierInfraFailed)
+		}
+		fixedRec, err := expLedger.BuildEmpiricalOutcomeRecord(ctx, fixedLaunch, 1, &bpTrue, 900, 400, 0, false)
+		if err != nil {
+			t.Fatalf("Sol R8 P1-2 BuildEmpiricalOutcomeRecord(wsFixed): %v", err)
+		}
+		if !fixedRec.VerifierPassed {
+			t.Fatalf("Sol R8 P1-2 expected fixedRec.VerifierPassed=true")
+		}
+		if _, err := eca.FitNEVICalibration([]eca.NEVIExplorationOutcomeRecord{fixedRec}, empFitCfg, expLedger, launchAt); err != nil {
+			t.Fatalf("Sol R8 P1-2 FitNEVICalibration(wsFixed) failed: %v", err)
+		}
+		tamperedFailRec := fixedRec
+		tamperedFailRec.VerifierPassed = false
+		if _, err := eca.FitNEVICalibration([]eca.NEVIExplorationOutcomeRecord{tamperedFailRec}, empFitCfg, expLedger, launchAt); !errors.Is(err, eca.ErrCalibrationSplitContamination) {
+			t.Fatalf("Sol R8 P1-2 regression: flipping VerifierPassed true->false must fail with ErrCalibrationSplitContamination, got %v", err)
+		}
+	}
+
+	// Sol R8 P1-1 regressions:
+	//  A. Reusing a StateDir that already contains lumencortex.db MUST fail closed.
+	//  B. A concurrent second Core engine committing another local turn into the same StateDir in
+	//     the post-RunAgent / pre-seal window MUST be caught by single-run checkpoint/envelope/spend
+	//     parity and fail LaunchAndRegisterDevEpisode with ErrCalibrationSplitContamination!
+	{
+		wsReuse := t.TempDir()
+		writeFixtureFiles(t, wsReuse, dev01.InitialFiles)
+		if _, _, err := expLedger.LaunchAndRegisterDevEpisode(ctx, eca.DevEpisodeLaunchOptions{
+			TaskID:       "P3-DEV-01",
+			WorkspaceDir: wsReuse,
+			StateDir:     stateTarget, // already has lumencortex.db!
+			StratumKey:   "applicable_precedent",
+			LaunchedAt:   launchAt,
+		}); !errors.Is(err, eca.ErrCalibrationSplitContamination) {
+			t.Fatalf("Sol R8 P1-1A regression: reusing non-fresh StateDir with existing lumencortex.db must fail with ErrCalibrationSplitContamination, got %v", err)
+		}
+
+		wsRace := t.TempDir()
+		writeFixtureFiles(t, wsRace, dev01.InitialFiles)
+		initP3GitRepo(t, wsRace)
+		stateRace := t.TempDir()
+		raceDone := make(chan struct{})
+		raceCommitted := make(chan bool, 1)
+		raceProv := &p3ScriptedProvider{
+			model: "scripted",
+			responses: []protocol.ProviderResponse{
+				{Message: protocol.Message{Content: "Primary launcher turn finished."}},
+			},
+			onComplete: func(callIdx int) {
+				if callIdx != 0 {
+					return
+				}
+				go func() {
+					defer close(raceDone)
+					dbFile := filepath.Join(stateRace, "lumencortex.db")
+					// Discover the single launched session ID and inject a second local Core RunAgent
+					// turn right after primary RunAgent releases its run lock (while launcher runs
+					// external verifier / before sealing).
+					var sid string
+					deadline := time.Now().Add(3 * time.Second)
+					for time.Now().Before(deadline) && sid == "" {
+						db, oerr := sql.Open("sqlite3", dbFile)
+						if oerr == nil {
+							_ = db.QueryRow(`SELECT id FROM sessions LIMIT 1`).Scan(&sid)
+							db.Close()
+						}
+						if sid == "" {
+							time.Sleep(5 * time.Millisecond)
+						}
+					}
+					if sid == "" {
+						raceCommitted <- false
+						return
+					}
+					eng2, oerr := runtime.Open(runtime.Options{
+						Workspace: wsRace,
+						RepoDir:   stateRace,
+						ProviderFactory: func(config.ResolvedModel) (protocol.Provider, error) {
+							return &p3ScriptedProvider{
+								model: "scripted",
+								responses: []protocol.ProviderResponse{
+									{Message: protocol.Message{Content: "Concurrent second local Core turn injected before seal."}},
+								},
+							}, nil
+						},
+					})
+					if oerr != nil {
+						raceCommitted <- false
+						return
+					}
+					defer eng2.Close()
+					for time.Now().Before(deadline) {
+						_, rerr := eng2.RunAgent(ctx, sid, runtime.AgentOptions{
+							Policy:   "full",
+							ModelRef: "offline/scripted",
+							MaxSteps: 2,
+						})
+						if rerr == nil {
+							raceCommitted <- true
+							return
+						}
+						if errors.Is(rerr, runtime.ErrRunHeld) {
+							time.Sleep(2 * time.Millisecond)
+							continue
+						}
+						break
+					}
+					raceCommitted <- false
+				}()
+			},
+		}
+		raceLaunch, _, raceErr := expLedger.LaunchAndRegisterDevEpisode(ctx, eca.DevEpisodeLaunchOptions{
+			TaskID:       "P3-DEV-01",
+			WorkspaceDir: wsRace,
+			StateDir:     stateRace,
+			StratumKey:   "applicable_precedent",
+			Goal:         "Concurrent second local turn race test",
+			LaunchedAt:   launchAt,
+			ProviderFactory: func(config.ResolvedModel) (protocol.Provider, error) {
+				return raceProv, nil
+			},
+			AgentOptions: &runtime.AgentOptions{
+				Policy:   "full",
+				ModelRef: "offline/scripted",
+				MaxSteps: 4,
+			},
+		})
+		<-raceDone
+		committed := <-raceCommitted
+		if !committed {
+			t.Fatalf("Sol R8 P1-1B setup invariant failed: concurrent second Core engine did not commit second local turn")
+		}
+		if raceErr != nil {
+			if !errors.Is(raceErr, eca.ErrCalibrationSplitContamination) {
+				t.Fatalf("Sol R8 P1-1B expected ErrCalibrationSplitContamination when concurrent second turn commits before seal, got %v", raceErr)
+			}
+		} else {
+			// If scheduler delivered the 2nd local turn strictly AFTER seal, subsequent verification MUST still fail closed!
+			if _, regErr := expLedger.RegisterEpisode(raceLaunch, "applicable_precedent"); !errors.Is(regErr, eca.ErrCalibrationSplitContamination) {
+				t.Fatalf("Sol R8 P1-1B expected ErrCalibrationSplitContamination on post-seal second local turn, got %v", regErr)
+			}
+		}
 	}
 
 	// Sol R7 P1-1 regression: reopen Core on the same state directory AFTER registration, attach

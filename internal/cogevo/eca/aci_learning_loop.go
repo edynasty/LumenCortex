@@ -1290,11 +1290,18 @@ func evaluatePostRepairVerdict(
 			tsByVersion[ts.Version] = ts
 		}
 	}
+	var dbPath, sessionID string
+	if repRec != nil && repRec.Session != nil {
+		dbPath = strings.TrimSpace(repRec.Session.Source)
+		sessionID = strings.TrimSpace(repRec.Session.ID)
+	}
+	lastMutAt := callAtBySeq(calls, lastMutatingSeq)
 	var (
 		hasPassed       bool
 		passedSeq       int64
 		hasAuthoritFail bool
 		failedSeq       int64
+		failedAt        time.Time
 	)
 	for _, st := range steps {
 		if st.EvidenceAudit == nil || st.EvidenceAudit.MaxCommittedSeq <= 0 {
@@ -1310,20 +1317,26 @@ func evaluatePostRepairVerdict(
 				hasPassed = true
 				passedSeq = seq
 				hasAuthoritFail = false
+				failedSeq = 0
+				failedAt = time.Time{}
 			}
 		case ObsFalse:
 			hasPassed = false
 			passedSeq = 0
-			// Bind negative verification verdicts to the failing obligation (Sol R3 P1-1):
+			// Bind negative verification verdicts to the failing obligation (Sol R3 P1-1, Sol R8 P1-3):
 			// an unrelated semantic completion gate failure (e.g., other_broken.py) must stay
-			// UNKNOWN and NEVER create a counterexample or L2 conflict against this repair.
+			// UNKNOWN and NEVER create a counterexample or L2 conflict against this repair, whereas
+			// a structured Core eval_results gate failure of the exact learned command AFTER an
+			// earlier passing tool rerun DOES supersede that rerun and records the counterexample.
 			if seq >= lastMutatingSeq {
-				if verificationFailureBoundToObligation(tsByVersion, st, calls, lastMutatingSeq, seq, sig, expectedErrClass, requiredRecheckCmd) {
+				if bound, evAt := verificationFailureBoundToObligation(dbPath, sessionID, tsByVersion, st, calls, lastMutatingSeq, lastMutAt, seq, sig, expectedErrClass, requiredRecheckCmd); bound {
 					hasAuthoritFail = true
 					failedSeq = seq
-				} else if out, passSeq, ok := latestRecheckOutcome(calls, lastMutatingSeq, seq, requiredRecheckCmd); ok && out == monitor.OK && passSeq > failedSeq {
+					failedAt = evAt
+				} else if out, passSeq, passAt, ok := latestRecheckOutcome(calls, lastMutatingSeq, seq, requiredRecheckCmd); ok && out == monitor.OK && passSeq > failedSeq && (failedAt.IsZero() || (!passAt.IsZero() && passAt.After(failedAt))) {
 					hasAuthoritFail = false
 					failedSeq = 0
+					failedAt = time.Time{}
 				}
 			}
 		default:
@@ -1337,7 +1350,7 @@ func evaluatePostRepairVerdict(
 			// learned command already passed on its latest post-edit run, a different command
 			// raising the same exception class must NOT override that passing rerun (Sol R6 P1-2).
 			if st.FailureState == ObsTrue && st.FailureKind == ACIFailureDomain && seq > lastMutatingSeq {
-				if out, _, ok := latestRecheckOutcome(calls, lastMutatingSeq, seq, requiredRecheckCmd); ok && out == monitor.OK {
+				if out, _, _, ok := latestRecheckOutcome(calls, lastMutatingSeq, seq, requiredRecheckCmd); ok && out == monitor.OK {
 					break
 				}
 				if matchesLearnedFailureText(sig, expectedErrClass, st.ErrorClass, st.ProblemKey, st.ErrorDetail) {
@@ -1346,8 +1359,10 @@ func evaluatePostRepairVerdict(
 					hasAuthoritFail = true
 					if callSeq := latestMatchingFailureCallSeq(calls, lastMutatingSeq, seq, sig, expectedErrClass); callSeq > 0 {
 						failedSeq = callSeq
+						failedAt = callAtBySeq(calls, callSeq)
 					} else {
 						failedSeq = seq
+						failedAt = time.Time{}
 					}
 				}
 			}
@@ -1360,24 +1375,51 @@ func evaluatePostRepairVerdict(
 			}
 		}
 		// If the original failing obligation had an explicit command, verify that the LATEST
-		// post-lastMutatingSeq run of that same command succeeded (Sol R2 P1-1, Sol R5 P1-3).
+		// post-lastMutatingSeq execution (comparing structured Core gate eval_results vs tool
+		// calls in causal timestamp order) succeeded (Sol R2 P1-1, Sol R5 P1-3, Sol R8 P1-3).
 		if strings.TrimSpace(requiredRecheckCmd) != "" {
-			out, _, ok := latestRecheckOutcome(calls, lastMutatingSeq, passedSeq, requiredRecheckCmd)
-			if !ok || out != monitor.OK {
+			toolOut, _, toolAt, toolFound := latestRecheckOutcome(calls, lastMutatingSeq, passedSeq, requiredRecheckCmd)
+			gateFailed, gateAt, gateFound := latestGateEvalOutcomeForCommand(dbPath, sessionID, lastMutAt, time.Time{}, requiredRecheckCmd)
+			if gateFound && (!toolFound || (!gateAt.IsZero() && (toolAt.IsZero() || !gateAt.Before(toolAt)))) {
+				if gateFailed {
+					return "unknown", 0
+				}
+			} else if !toolFound || toolOut != monitor.OK {
 				return "unknown", 0
 			}
 		}
 		return "passed", passedSeq
 	}
 	if hasAuthoritFail && failedSeq > 0 {
-		// A later passing rerun of the exact learned failure command strictly after failedSeq
-		// (with no intervening edit) supersedes the earlier failure (Sol R5 P1-3).
-		if out, passSeq, ok := latestRecheckOutcome(calls, lastMutatingSeq, 0, requiredRecheckCmd); ok && out == monitor.OK && passSeq > failedSeq {
+		// A strictly later passing rerun of the exact learned failure command (with no
+		// intervening edit and no subsequent structured gate failure of that command) supersedes
+		// the earlier failure (Sol R5 P1-3, Sol R8 P1-3).
+		gateFailed, gateAt, gateFound := latestGateEvalOutcomeForCommand(dbPath, sessionID, lastMutAt, time.Time{}, requiredRecheckCmd)
+		if out, passSeq, passAt, ok := latestRecheckOutcome(calls, lastMutatingSeq, 0, requiredRecheckCmd); ok && out == monitor.OK && passSeq > failedSeq {
+			if failedAt.IsZero() || (!passAt.IsZero() && passAt.After(failedAt)) {
+				if !(gateFound && gateFailed && !gateAt.IsZero() && (passAt.IsZero() || !gateAt.Before(passAt))) {
+					return "unknown", 0
+				}
+			}
+		}
+		if gateFound && !gateFailed && !gateAt.IsZero() && !failedAt.IsZero() && gateAt.After(failedAt) {
 			return "unknown", 0
 		}
 		return "failed", failedSeq
 	}
 	return "unknown", 0
+}
+
+func callAtBySeq(calls []monitor.Call, seq int64) time.Time {
+	if seq <= 0 {
+		return time.Time{}
+	}
+	for _, c := range calls {
+		if c.Seq == seq {
+			return c.At
+		}
+	}
+	return time.Time{}
 }
 
 func latestMatchingFailureCallSeq(calls []monitor.Call, lastMutatingSeq, maxSeq int64, sig StructuralSignature, expectedErrClass string) int64 {
@@ -1397,10 +1439,10 @@ func latestMatchingFailureCallSeq(calls []monitor.Call, lastMutatingSeq, maxSeq 
 	return best
 }
 
-func latestRecheckOutcome(calls []monitor.Call, lastMutatingSeq, maxSeq int64, requiredRecheckCmd string) (outcome monitor.Outcome, seq int64, found bool) {
+func latestRecheckOutcome(calls []monitor.Call, lastMutatingSeq, maxSeq int64, requiredRecheckCmd string) (outcome monitor.Outcome, seq int64, at time.Time, found bool) {
 	reqCmd := strings.TrimSpace(requiredRecheckCmd)
 	if reqCmd == "" {
-		return 0, 0, false
+		return 0, 0, time.Time{}, false
 	}
 	for _, c := range calls {
 		if c.Seq <= lastMutatingSeq || c.NotStarted {
@@ -1413,49 +1455,131 @@ func latestRecheckOutcome(calls []monitor.Call, lastMutatingSeq, maxSeq int64, r
 			if !found || c.Seq >= seq {
 				outcome = c.Outcome
 				seq = c.Seq
+				at = c.At
 				found = true
 			}
 		}
 	}
-	return outcome, seq, found
+	return outcome, seq, at, found
+}
+
+// latestGateEvalOutcomeForCommand inspects Core's persisted `eval_results` and content-addressed
+// `artifacts(kind='log')` strictly read-only to find the latest completion-gate execution whose
+// structured command header line (line 1 written by internal/evaluator/run.go: `"$ " + spec.Command`,
+// strictly before any stdout/stderr diagnostic text) matches requiredRecheckCmd verbatim
+// (Sol R7 P1-2, Sol R8 P1-3).
+func latestGateEvalOutcomeForCommand(dbPath, sessionID string, afterAt, beforeAt time.Time, requiredRecheckCmd string) (failed bool, at time.Time, found bool) {
+	reqCmd := strings.TrimSpace(requiredRecheckCmd)
+	if reqCmd == "" || strings.TrimSpace(dbPath) == "" || strings.TrimSpace(sessionID) == "" {
+		return false, time.Time{}, false
+	}
+	db, err := openSQLiteSnapshotDB(dbPath, false)
+	if err != nil {
+		return false, time.Time{}, false
+	}
+	defer db.Close()
+	if !sqliteTableExists(db, "eval_results") || !sqliteTableExists(db, "artifacts") {
+		return false, time.Time{}, false
+	}
+	rows, err := db.Query(`SELECT status, artifacts_json, at FROM eval_results WHERE session_id = ? ORDER BY seq ASC`, sessionID)
+	if err != nil {
+		return false, time.Time{}, false
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var status, artifactsJSON, rawAt string
+		if err := rows.Scan(&status, &artifactsJSON, &rawAt); err != nil {
+			continue
+		}
+		evalAt, parseErr := time.Parse(time.RFC3339Nano, strings.TrimSpace(rawAt))
+		if parseErr == nil {
+			if !afterAt.IsZero() && evalAt.Before(afterAt) {
+				continue
+			}
+			if !beforeAt.IsZero() && evalAt.After(beforeAt) {
+				continue
+			}
+		}
+		var hashes []string
+		if err := json.Unmarshal([]byte(artifactsJSON), &hashes); err != nil || len(hashes) == 0 {
+			continue
+		}
+		matched := false
+		for _, h := range hashes {
+			var data []byte
+			if qErr := db.QueryRow(`SELECT data FROM artifacts WHERE session_id = ? AND hash = ? AND kind = 'log'`, sessionID, h).Scan(&data); qErr != nil || len(data) == 0 {
+				continue
+			}
+			firstLine := string(data)
+			if nl := strings.IndexByte(firstLine, '\n'); nl >= 0 {
+				firstLine = firstLine[:nl]
+			}
+			firstLine = strings.TrimRight(firstLine, "\r")
+			if strings.HasPrefix(firstLine, "$ ") && strings.TrimSpace(strings.TrimPrefix(firstLine, "$ ")) == reqCmd {
+				matched = true
+				break
+			}
+		}
+		if matched {
+			failed = strings.TrimSpace(status) != "passed"
+			at = evalAt
+			found = true
+		}
+	}
+	return failed, at, found
 }
 
 func verificationFailureBoundToObligation(
+	dbPath, sessionID string,
 	tsByVersion map[int64]*PublicTaskStateSnapshot,
 	st ACIStepInput,
 	calls []monitor.Call,
-	lastMutatingSeq, seq int64,
+	lastMutatingSeq int64,
+	lastMutAt time.Time,
+	seq int64,
 	sig StructuralSignature,
 	expectedErrClass string,
 	requiredRecheckCmd string,
-) bool {
+) (bool, time.Time) {
 	candidates := []string{st.ErrorClass, st.ProblemKey, st.ErrorDetail}
+	var stepMaxAt time.Time
 	if st.EvidenceAudit != nil && st.EvidenceAudit.TaskStateVersion > 0 {
-		if ts, ok := tsByVersion[st.EvidenceAudit.TaskStateVersion]; ok && ts != nil && ts.State.Verification != nil {
-			v := ts.State.Verification
-			// Inspect ONLY the current/latest failed verification attempt (Attempts is oldest-first
-			// and Feedback is the last bounded failure feedback; never bind a current unrelated
-			// gate failure via a stale pre-edit historical attempt — Sol R4 P1-1).
-			candidates = append(candidates, v.Feedback)
-			if n := len(v.Attempts); n > 0 {
-				lastAtt := v.Attempts[n-1]
-				candidates = append(candidates, lastAtt.Feedback)
-				candidates = append(candidates, lastAtt.Checks...)
+		if ts, ok := tsByVersion[st.EvidenceAudit.TaskStateVersion]; ok && ts != nil {
+			stepMaxAt = ts.CreatedAt
+			if ts.State.Verification != nil {
+				v := ts.State.Verification
+				// Inspect ONLY the current/latest failed verification attempt (Attempts is oldest-first
+				// and Feedback is the last bounded failure feedback; never bind a current unrelated
+				// gate failure via a stale pre-edit historical attempt — Sol R4 P1-1).
+				candidates = append(candidates, v.Feedback)
+				if n := len(v.Attempts); n > 0 {
+					lastAtt := v.Attempts[n-1]
+					candidates = append(candidates, lastAtt.Feedback)
+					candidates = append(candidates, lastAtt.Checks...)
+				}
 			}
 		}
 	}
 	reqCmd := strings.TrimSpace(requiredRecheckCmd)
 	if reqCmd != "" {
-		// When the learned obligation has an exact command and we observed post-mutation tool
-		// executions of that exact command in the trace, its LATEST execution is strictly
-		// authoritative: a passing rerun CANNOT be overridden by an unrelated gate check raising
-		// the same exception class OR mentioning reqCmd in unstructured diagnostic output
-		// (Sol R5 P1-3, Sol R6 P1-2, Sol R7 P1-2).
-		if out, _, ok := latestRecheckOutcome(calls, lastMutatingSeq, seq, reqCmd); ok {
-			return out == monitor.Failed
+		// Compare structured Core completion-gate evaluations (line-1 "$ <spec.Command>" in
+		// eval_results -> artifacts(kind='log'), immune to stdout/stderr diagnostic text) against
+		// post-mutation tool executions of reqCmd in causal timestamp order (Sol R5 P1-3,
+		// Sol R6 P1-2, Sol R7 P1-2, Sol R8 P1-3):
+		//  - A later structured gate execution of reqCmd supersedes an earlier tool rerun.
+		//  - An unrelated gate check (whose line 1 is another command) produces gateFound=false,
+		//    so an earlier passing tool rerun of reqCmd is NEVER overridden by same-exception or
+		//    diagnostic-text echoes from another check.
+		gateFailed, gateAt, gateFound := latestGateEvalOutcomeForCommand(dbPath, sessionID, lastMutAt, stepMaxAt, reqCmd)
+		toolOut, _, toolAt, toolFound := latestRecheckOutcome(calls, lastMutatingSeq, seq, reqCmd)
+		if gateFound && (!toolFound || (!gateAt.IsZero() && (toolAt.IsZero() || !gateAt.Before(toolAt)))) {
+			return gateFailed, gateAt
+		}
+		if toolFound {
+			return toolOut == monitor.Failed, toolAt
 		}
 	}
-	return matchesLearnedFailureText(sig, expectedErrClass, candidates...)
+	return matchesLearnedFailureText(sig, expectedErrClass, candidates...), time.Time{}
 }
 
 func collectSessionSourceClosure(sessionID string, provSources []string) []string {
