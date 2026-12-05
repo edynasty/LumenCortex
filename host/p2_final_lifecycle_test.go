@@ -9,6 +9,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"slices"
 	"testing"
 
 	"github.com/edynasty/LumenCortex/hostapi"
@@ -64,8 +65,10 @@ func TestP2FinalLifecycleFacadeHandshakeKeepsV13CapabilitiesOutOfFrozenVersions(
 				}
 			}
 		}
-		if len(added) == 0 {
-			t.Fatalf("%s 1.3 handshake lists no 1.3 capability", transport)
+		// Named explicitly, not only through the list under test: the acknowledgement is the 1.3
+		// addition the frozen handshakes leaked.
+		if !slices.Contains(added, hostapi.CapReceiptsAcknowledge) {
+			t.Fatalf("%s 1.3 handshake: %s is not listed as a 1.3 addition (added %v)", transport, hostapi.CapReceiptsAcknowledge, added)
 		}
 		for offer, want := range map[string]string{"1.0": "1.1", "1.1": "1.1", "1.2": "1.2"} {
 			resp, err := p2flHandshake(t, call, hostapi.HandshakeRequest{ClientName: "p2fl", HostAPI: offer})
@@ -73,7 +76,7 @@ func TestP2FinalLifecycleFacadeHandshakeKeepsV13CapabilitiesOutOfFrozenVersions(
 				t.Fatalf("%s %s handshake: %+v %v (want %s)", transport, offer, resp, err, want)
 			}
 			for _, c := range resp.Capabilities {
-				if hostapi.IsV13AddedCapability(c.Name) || (want == "1.1" && c.Name == hostapi.CapStartRefusals) {
+				if hostapi.IsV13AddedCapability(c.Name) || c.Name == hostapi.CapReceiptsAcknowledge || (want == "1.1" && c.Name == hostapi.CapStartRefusals) {
 					t.Errorf("%s %s lists %s: %+v", transport, offer, c.Name, c)
 				}
 			}
