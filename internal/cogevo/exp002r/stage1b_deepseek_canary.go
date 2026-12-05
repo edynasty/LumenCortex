@@ -161,6 +161,7 @@ type DeepSeekStage1BCanaryReport struct {
 	ForkProtocol              string                   `json:"forkProtocol"`
 	CanaryOnlyNotFormalSample bool                     `json:"canaryOnlyNotFormalSample"`
 	StatisticalClaimAllowed   bool                     `json:"statisticalClaimAllowed"`
+	RouteIdentityStatus       string                   `json:"routeIdentityStatus,omitempty"`
 	CanaryVerdict             string                   `json:"canaryVerdict"`
 	FullChainChecks           Stage1BCanaryChainChecks `json:"fullChainChecks"`
 	FailedChecks              []string                 `json:"failedChecks,omitempty"`
@@ -471,6 +472,7 @@ func (c deepseekStage1BCanary) budget(a deepseekStage1BCanaryApproval) (StageBud
 		MaxCostUSD:              b.MaxCostUSD,
 		WorstCaseInputUSDPer1M:  b.WorstCaseInputUSDPer1M,
 		WorstCaseOutputUSDPer1M: b.WorstCaseOutputUSDPer1M,
+		ThinkingReserveTokens:   deepseekExtraReserveMax,
 		MaxConcurrency:          1,
 		RequestTimeout:          time.Duration(b.RequestTimeoutSeconds) * time.Second,
 	}, nil
@@ -589,6 +591,7 @@ func (c deepseekStage1BCanary) run(ctx context.Context, canaryRoot string) (dir 
 		ForkProtocol:              ForkProtocolStage1BBaselineT0,
 		CanaryOnlyNotFormalSample: true,
 		StatisticalClaimAllowed:   false,
+		RouteIdentityStatus:       RouteIdentityUnverified,
 		CanaryVerdict:             verdict,
 		FullChainChecks:           checks,
 		FailedChecks:              failed,

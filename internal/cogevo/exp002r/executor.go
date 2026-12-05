@@ -38,6 +38,7 @@ type ProviderChatResponse struct {
 	Usage                   struct {
 		PromptTokens        int64 `json:"prompt_tokens"`
 		CompletionTokens    int64 `json:"completion_tokens"`
+		ExtraTokens         int64 `json:"extra_tokens,omitempty"`
 		TotalTokens         int64 `json:"total_tokens"`
 		PromptTokensDetails struct {
 			CachedTokens int64 `json:"cached_tokens"`
@@ -64,7 +65,8 @@ type ArmRunResult struct {
 	PromptTokens               int64                 `json:"promptTokens"`
 	CachedTokens               int64                 `json:"cachedTokens"`
 	CompletionTokens           int64                 `json:"completionTokens"`
-	ReasoningTokens            int64                 `json:"reasoningTokens,omitempty"` // subset of CompletionTokens; never double-counted
+	ReasoningTokens            int64                 `json:"reasoningTokens,omitempty"`         // subset of CompletionTokens; never double-counted
+	UnattributedExtraTokens    int64                 `json:"unattributedExtraTokens,omitempty"` // conservative extra when wire_total > prompt+completion; never auto-attributed to reasoning
 	TotalTokens                int64                 `json:"totalTokens"`
 	ActualCostStatus           string                `json:"actualCostStatus"`
 	EstimatedCatalogCostUSD    float64               `json:"estimatedCatalogCostUsd"`
@@ -264,9 +266,16 @@ type PairedForkRunReport struct {
 	CacheBreakdown                  *Stage1CacheBreakdown   `json:"cacheBreakdown,omitempty"`
 	ContentFaultCounts              map[string]int          `json:"contentFaultCounts,omitempty"`
 	ToolArgSchemaErrorCounts        map[string]int          `json:"toolArgSchemaErrorCounts,omitempty"`
-	ProxyTotalCompletionTok         int64                   `json:"proxyTotalCompletionTokens"`
-	ProxyTotalReasoningTokens       int64                   `json:"proxyTotalReasoningTokens,omitempty"` // subset of ProxyTotalCompletionTok; never double-counted
-	ProxyTotalTokens                int64                   `json:"proxyTotalTokens"` // confirmed settled tokens ONLY; 0 does NOT mean zero spend when ProxyHalted/ProxyUncertainLockedTokens/ProxyObservedOverrunTokens > 0
+	ProxyTotalCompletionTok          int64                   `json:"proxyTotalCompletionTokens"`
+	ProxyTotalReasoningTokens        int64                   `json:"proxyTotalReasoningTokens,omitempty"` // subset of ProxyTotalCompletionTok; never double-counted
+	ProxyTotalUnattributedExtraTok   int64                   `json:"proxyTotalUnattributedExtraTokens,omitempty"`
+	UnattributedExtraRequests        int                     `json:"unattributedExtraRequests,omitempty"`
+	ReasoningCounterObservedRequests int                     `json:"reasoningCounterObservedRequests,omitempty"`
+	UsageAnomalyCounts               map[string]int          `json:"usageAnomalyCounts,omitempty"`
+	ExactTokenSavingsClaimAllowed    *bool                   `json:"exactTokenSavingsClaimAllowed,omitempty"`
+	RouteIdentityStatus              string                  `json:"routeIdentityStatus,omitempty"`
+	ExploratoryScopeNote             string                  `json:"exploratoryScopeNote,omitempty"`
+	ProxyTotalTokens                 int64                   `json:"proxyTotalTokens"` // confirmed settled tokens ONLY; 0 does NOT mean zero spend when ProxyHalted/ProxyUncertainLockedTokens/ProxyObservedOverrunTokens > 0
 	ProxySettledEstCostUSD          float64                 `json:"proxySettledEstCostUsd"`
 	ProxyHalted                     bool                    `json:"proxyHalted"`
 	ProxyHaltReason                 string                  `json:"proxyHaltReason,omitempty"`
@@ -702,11 +711,23 @@ func runPairedForkTasks(ctx context.Context, cfg ExecutorConfig, idx Stage1Corpu
 		cacheObservedReqs := 0
 		cacheObservedByBucket := map[string]int{}
 		sseReqs := 0
+		unattributedExtraReqs := 0
+		reasoningObservedReqs := 0
+		usageAnomalies := map[string]int{}
 		var reasoningTok int64
 		for _, e := range snap.Ledger {
 			if e.Status == ledgerCompleted && e.ObservedUsage != nil {
 				report.ProxyMessagesInput.CacheWrite += e.ObservedUsage.CacheWrite
 				reasoningTok += e.ObservedUsage.Reasoning
+				if e.ObservedUsage.Extra > 0 {
+					unattributedExtraReqs++
+				}
+				if e.ObservedUsage.ReasoningCounterObserved {
+					reasoningObservedReqs++
+				}
+				for _, flag := range e.ObservedUsage.usageAnomalyFlags() {
+					usageAnomalies[flag]++
+				}
 				if e.ObservedUsage.CacheCounterObserved {
 					cacheObservedReqs++
 					cacheObservedByBucket["overall"]++
@@ -729,6 +750,16 @@ func runPairedForkTasks(ctx context.Context, cfg ExecutorConfig, idx Stage1Corpu
 			report.CacheCounterObservedByBucket = cacheObservedByBucket
 			report.DeepSeekSSERequests = sseReqs
 			report.ProxyTotalReasoningTokens = reasoningTok
+			report.ProxyTotalUnattributedExtraTok = snap.TotalExtraTokens
+			report.UnattributedExtraRequests = unattributedExtraReqs
+			report.ReasoningCounterObservedRequests = reasoningObservedReqs
+			if len(usageAnomalies) > 0 {
+				report.UsageAnomalyCounts = usageAnomalies
+			}
+			allowExact := snap.TotalExtraTokens == 0 && unattributedExtraReqs == 0
+			report.ExactTokenSavingsClaimAllowed = &allowExact
+			report.RouteIdentityStatus = RouteIdentityUnverified
+			report.ExploratoryScopeNote = "exploratory_engineering_pilot_under_combo_routing_non_statistical"
 		}
 		report.CacheBreakdown = computeHaikuCacheBreakdown(snap.Ledger)
 		if len(faults) > 0 {
@@ -1033,7 +1064,7 @@ func executeOnePairedTask(
 				break
 			}
 			preforkReqs++
-			preforkTok += resp.Usage.PromptTokens + resp.Usage.CompletionTokens
+			preforkTok += resp.Usage.PromptTokens + resp.Usage.CompletionTokens + resp.Usage.ExtraTokens
 			if resp.HiddenReasoningStripped {
 				preforkHidden++
 			}
@@ -1360,11 +1391,13 @@ func executeOnePairedTask(
 			cTok := min(pTok, resp.Usage.PromptTokensDetails.CachedTokens)
 			compTok := resp.Usage.CompletionTokens
 			rTok := min(compTok, resp.Usage.CompletionTokensDetails.ReasoningTokens)
+			extraTok := resp.Usage.ExtraTokens
 			res.PromptTokens += pTok
 			res.CachedTokens += cTok
 			res.CompletionTokens += compTok
 			res.ReasoningTokens += rTok
-			res.TotalTokens += pTok + compTok
+			res.UnattributedExtraTokens += extraTok
+			res.TotalTokens += pTok + compTok + extraTok
 
 			// The response is recorded even when it arrived after the arm deadline; an
 			// expired armCtx then runs none of its tool calls.
@@ -1413,7 +1446,7 @@ func executeOnePairedTask(
 
 		res.EffectiveTimeMs = time.Since(armStart).Milliseconds()
 		res.EstimatedCatalogCostUSD = (float64(res.PromptTokens)/1e6)*cfg.RefInputUSDPer1M +
-			(float64(res.CompletionTokens)/1e6)*cfg.RefOutputUSDPer1M
+			(float64(res.CompletionTokens+res.UnattributedExtraTokens)/1e6)*cfg.RefOutputUSDPer1M
 
 		// Persist isolated arm session transcript strictly inside armDir (never visible to sibling arms).
 		if sessRaw, merr := json.MarshalIndent(armMsgs, "", "  "); merr == nil {

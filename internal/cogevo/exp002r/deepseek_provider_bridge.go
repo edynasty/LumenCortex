@@ -1076,8 +1076,10 @@ type deepSeekBridgeResult struct {
 	ObservedUsage        *DeepSeekPreflightUsage
 	UsageKeys            []string
 	UsageFaults          []string
+	UsageAnomalyFlags    []string
 	StrippedHiddenFields []PreflightStrippedField
 	Message              OpenAIMessage
+	ToolCallCount        int
 	OutboundRequestBytes []byte
 	Echo                 protocol.Echo `json:"-"` // in-memory run memory ONLY; never persisted or logged
 	EchoObserved         bool
@@ -1104,9 +1106,12 @@ func executeDeepSeekViaCoreProvider(
 	maxOutputTokens int,
 	timeout time.Duration,
 ) (out deepSeekBridgeResult, err error) {
+	var coreResp protocol.ProviderResponse
+	var coreErr error
 	defer func() {
 		if err != nil {
 			clearProtocolEcho(&out.Echo)
+			clearProtocolEcho(&coreResp.Echo)
 		}
 	}()
 	if endpoint == nil || transport == nil || credential == "" {
@@ -1155,7 +1160,7 @@ func executeDeepSeekViaCoreProvider(
 	}
 
 	protoReq := openAIChatRequestToCoreProtocol(in, reqEcho)
-	coreResp, coreErr := coreClient.Complete(ctx, protoReq)
+	coreResp, coreErr = coreClient.Complete(ctx, protoReq)
 
 	auditRT.mu.Lock()
 	out.HTTPStatus = auditRT.httpStatus
@@ -1234,6 +1239,15 @@ func executeDeepSeekViaCoreProvider(
 	out.ReportedModel = wireAudit.ReportedModel
 	out.FinishReason = wireAudit.FinishReason
 	out.StrippedHiddenFields = wireAudit.StrippedHiddenFields
+	out.ToolCallCount = len(coreResp.Message.ToolCalls)
+	// Safe non-sensitive Echo metadata is populated before usage/protocol early
+	// returns so diagnostics still observe Echo presence/size on usage faults,
+	// while out.Echo itself is ONLY assigned after all security checks pass and
+	// defer zeroes coreResp.Echo on any error.
+	if thinkingEnabled && !coreResp.Echo.IsZero() && coreResp.Echo.Kind() == config.ReasoningEchoContent && len(coreResp.Echo.Data()) > 0 {
+		out.EchoObserved = true
+		out.EchoBytes = len(coreResp.Echo.Data())
+	}
 
 	// Usage audit runs early so confirmed usage is preserved on arm-local faults.
 	if len(wireAudit.RawUsage) > 0 {
@@ -1245,6 +1259,9 @@ func executeDeepSeekViaCoreProvider(
 		out.Usage = pu
 		out.UsageKeys = keys
 		out.UsageFaults = faults
+		if obs != nil {
+			out.UsageAnomalyFlags = slices.Clone(obs.UsageAnomalyFlags)
+		}
 	}
 
 	// Strict fail-closed protocol/security checks (NEVER settled as arm-local):
@@ -1293,6 +1310,9 @@ func executeDeepSeekViaCoreProvider(
 	}
 	if maxOutputTokens > 0 && out.Usage.Completion > int64(maxOutputTokens) {
 		return out, errors.New("OBSERVED_OUTPUT_EXCEEDED_MAX_TOKENS")
+	}
+	if maxOutputTokens > 0 && out.Usage.Extra > int64(deepseekExtraReserveMax) {
+		return out, errors.New("OBSERVED_EXTRA_TOKENS_EXCEEDED_RESERVATION")
 	}
 
 	if coreErr != nil {
@@ -1391,6 +1411,10 @@ func executeDeepSeekViaCoreProvider(
 	projectedUsage := map[string]any{
 		"prompt_tokens":     out.Usage.Prompt,
 		"completion_tokens": out.Usage.Completion,
+		"total_tokens":      out.Usage.Total,
+	}
+	if out.Usage.Extra > 0 {
+		projectedUsage["extra_tokens"] = out.Usage.Extra
 	}
 	if out.Usage.CacheCounterObserved {
 		projectedUsage["cached_tokens"] = out.Usage.Cached

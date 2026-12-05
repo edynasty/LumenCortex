@@ -43,17 +43,35 @@ type TokenBounds struct {
 
 // ProviderUsage is exactly the mock-reported counts, not a bill or part of the
 // local quota until it settles. Cached and Reasoning are subsets of Prompt and
-// Completion, respectively. Extra is distinct, if explicitly reported.
+// Completion, respectively. Extra is distinct, if explicitly reported (or
+// conservatively booked as unattributed_extra_tokens when wire_total_tokens >
+// prompt_tokens + completion_tokens).
 type ProviderUsage struct {
-	Prompt               int64 `json:"prompt"`
-	Cached               int64 `json:"cached"`
-	CacheWrite           int64 `json:"cacheWrite,omitempty"`           // native Messages only; a disjoint subset of Prompt from Cached (cache reads)
-	CacheCounterObserved bool  `json:"cacheCounterObserved,omitempty"` // true when provider explicitly reported a cache counter field
-	UsedSSE              bool  `json:"usedSse,omitempty"`              // true when upstream delivered this completion over text/event-stream SSE
-	Completion           int64 `json:"completion"`
-	Reasoning            int64 `json:"reasoning"`
-	Extra                int64 `json:"extra"`
-	Total                int64 `json:"total"`
+	Prompt                   int64 `json:"prompt"`
+	Cached                   int64 `json:"cached"`
+	CacheWrite               int64 `json:"cacheWrite,omitempty"`               // native Messages only; a disjoint subset of Prompt from Cached (cache reads)
+	CacheCounterObserved     bool  `json:"cacheCounterObserved,omitempty"`     // true when provider explicitly reported a cache counter field
+	ReasoningCounterObserved bool  `json:"reasoningCounterObserved,omitempty"` // true when provider explicitly reported reasoning_tokens
+	UsedSSE                  bool  `json:"usedSse,omitempty"`                  // true when upstream delivered this completion over text/event-stream SSE
+	Completion               int64 `json:"completion"`
+	Reasoning                int64 `json:"reasoning"`
+	Extra                    int64 `json:"extra"`
+	Total                    int64 `json:"total"`
+	WireTotal                int64 `json:"wireTotal,omitempty"`
+	ComputedTotal            int64 `json:"computedTotal,omitempty"`
+	AuxCostFieldObserved     bool  `json:"auxCostFieldObserved,omitempty"`
+	WireTotalExceedsSum      bool  `json:"wireTotalExceedsSum,omitempty"`
+}
+
+func (u ProviderUsage) usageAnomalyFlags() []string {
+	var flags []string
+	if u.AuxCostFieldObserved {
+		flags = append(flags, "aux_cost_field_present")
+	}
+	if u.WireTotalExceedsSum {
+		flags = append(flags, "wire_total_exceeds_sum")
+	}
+	return flags
 }
 
 // decimalUnits converts the legacy float configuration API once, using its

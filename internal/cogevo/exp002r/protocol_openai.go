@@ -90,6 +90,7 @@ type openAIResponse struct {
 	Usage *struct {
 		PromptTokens        int64 `json:"prompt_tokens"`
 		CompletionTokens    int64 `json:"completion_tokens"`
+		ExtraTokens         int64 `json:"extra_tokens,omitempty"`
 		CachedTokens        int64 `json:"cached_tokens,omitempty"`
 		PromptTokensDetails *struct {
 			CachedTokens int64 `json:"cached_tokens"`
@@ -780,7 +781,8 @@ func parseOpenAIChatResponseWithToolMode(contentType string, raw []byte, expecte
 	if wire.Usage != nil {
 		out.Usage.PromptTokens = max(0, wire.Usage.PromptTokens)
 		out.Usage.CompletionTokens = max(0, wire.Usage.CompletionTokens)
-		out.Usage.TotalTokens = out.Usage.PromptTokens + out.Usage.CompletionTokens
+		out.Usage.ExtraTokens = max(0, wire.Usage.ExtraTokens)
+		out.Usage.TotalTokens = out.Usage.PromptTokens + out.Usage.CompletionTokens + out.Usage.ExtraTokens
 		var cached int64 = max(0, wire.Usage.CachedTokens)
 		if wire.Usage.PromptTokensDetails != nil && wire.Usage.PromptTokensDetails.CachedTokens > cached {
 			cached = wire.Usage.PromptTokensDetails.CachedTokens

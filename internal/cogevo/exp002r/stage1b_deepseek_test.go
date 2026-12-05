@@ -1539,3 +1539,495 @@ func TestStage1BDeepSeekSolDeltaRegressions(t *testing.T) {
 		_ = resp2.Body.Close()
 	})
 }
+
+func TestStage1BDeepSeekPathBCompatibilityAndDiagnostics(t *testing.T) {
+	const testCred = "sk-deepseek-pathb-test-secret-0123456789"
+
+	t.Run("preflight_e2e_pathb_sub2api_usage_and_echo_roundtrip", func(t *testing.T) {
+		var calls atomic.Int32
+		var req2EchoMatched atomic.Bool
+		const req1Thought = "PATHB_SECRET_THOUGHT_STEP_1"
+		const req2Thought = "PATHB_SECRET_THOUGHT_STEP_2"
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			n := calls.Add(1)
+			raw, _ := io.ReadAll(r.Body)
+			w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+			w.Header().Set("X-Request-Id", fmt.Sprintf("sub2-req-%d", n))
+			w.Header().Set("X-Client-Request-Id", fmt.Sprintf("client-req-%d", n))
+			if n == 1 {
+				_, _ = io.WriteString(w, strings.Join([]string{
+					sseEvent(fmt.Sprintf(`{"id":"pb1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"role":"assistant","reasoning_content":%q},"finish_reason":null}]}`, req1Thought)),
+					sseEvent(`{"id":"pb1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_pb1","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"PREFLIGHT.txt\"}"}}]},"finish_reason":null}]}`),
+					sseEvent(`{"id":"pb1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`),
+					sseEvent(`{"id":"pb1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[],"usage":{"prompt_tokens":355,"completion_tokens":41,"total_tokens":1096,"cost":0.00042}}`),
+					sseEvent(`[DONE]`),
+				}, ""))
+				return
+			}
+			var wire struct {
+				Messages []struct {
+					Role             string `json:"role"`
+					ReasoningContent string `json:"reasoning_content"`
+				} `json:"messages"`
+			}
+			if json.Unmarshal(raw, &wire) == nil && len(wire.Messages) == 4 && wire.Messages[2].Role == "assistant" && wire.Messages[2].ReasoningContent == req1Thought {
+				req2EchoMatched.Store(true)
+			}
+			_, _ = io.WriteString(w, strings.Join([]string{
+				sseEvent(fmt.Sprintf(`{"id":"pb2","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"role":"assistant","reasoning_content":%q},"finish_reason":null}]}`, req2Thought)),
+				sseEvent(`{"id":"pb2","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"role":"assistant","content":"PREFLIGHT_OK"},"finish_reason":null}]}`),
+				sseEvent(`{"id":"pb2","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`),
+				sseEvent(`{"id":"pb2","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[],"usage":{"prompt_tokens":450,"completion_tokens":30,"total_tokens":680,"cost":0.00031}}`),
+				sseEvent(`[DONE]`),
+			}, ""))
+		}))
+		defer srv.Close()
+
+		roots := x509.NewCertPool()
+		roots.AddCert(srv.Certificate())
+		binSHA, err := preflightExecutableSHA256()
+		if err != nil {
+			t.Fatal(err)
+		}
+		root := filepath.Join(t.TempDir(), "ds-pf-pathb")
+		if err := os.Mkdir(root, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC()
+		approval := deepseekPreflightApproval{
+			Schema:                  deepseekPreflightApprovalSchema,
+			AuthorizationID:         "ds-pf-pathb-ok-001",
+			RiskAcceptance:          haikuRiskAcceptance,
+			ExecutableSHA256:        binSHA,
+			Endpoint:                srv.URL + deepseekPreflightRoute,
+			ExpectedResponseModel:   deepseekPreflightModel,
+			IssuedAt:                now.Add(-time.Minute),
+			ExpiresAt:               now.Add(time.Hour),
+			BudgetUSDCents:          20,
+			ReserveUSDCents:         [2]int64{10, 10},
+			ObservedInputStopTokens: [2]int64{4096, 16384},
+		}
+		rawA, _ := json.Marshal(approval)
+		if err := os.WriteFile(filepath.Join(root, "approval.json"), rawA, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		pf := deepseekPreflight{
+			root:   root,
+			now:    func() time.Time { return now },
+			key:    func() string { return testCred },
+			roots:  &tls.Config{RootCAs: roots},
+			record: writeExclusiveRecord,
+		}
+		claimDir, runErr := pf.run(context.Background())
+		if runErr != nil {
+			t.Fatalf("expected Path B preflight pass, got %v", runErr)
+		}
+		if calls.Load() != 2 || !req2EchoMatched.Load() {
+			t.Fatalf("expected 2 calls with req2 Echo replay match, calls=%d matched=%v", calls.Load(), req2EchoMatched.Load())
+		}
+		var r1, r2 deepseekPreflightReceipt
+		b1, _ := os.ReadFile(filepath.Join(claimDir, "1-result.json"))
+		b2, _ := os.ReadFile(filepath.Join(claimDir, "2-result.json"))
+		if json.Unmarshal(b1, &r1) != nil || json.Unmarshal(b2, &r2) != nil {
+			t.Fatalf("failed to decode preflight receipts")
+		}
+		if r1.Check != "OK" || r2.Check != "OK" || !r1.EchoObserved || r1.EchoBytes != len(req1Thought) || r2.EchoSentBytes != len(req1Thought) || r1.ToolCallCount != 1 {
+			t.Fatalf("unexpected preflight Echo/tool receipt fields: r1=%+v r2=%+v", r1, r2)
+		}
+		if r1.RouteIdentityStatus != RouteIdentityUnverified || r2.RouteIdentityStatus != RouteIdentityUnverified {
+			t.Fatalf("expected ROUTE_IDENTITY_UNVERIFIED on preflight receipts: r1=%q r2=%q", r1.RouteIdentityStatus, r2.RouteIdentityStatus)
+		}
+		if r1.ActualCostStatus != "UNKNOWN_PENDING_RECONCILIATION" || r1.Usage == nil || r1.Usage.UnattributedExtra != 700 || r1.Usage.WireTotal == nil || *r1.Usage.WireTotal != 1096 || r1.Usage.ComputedTotal != 396 || r1.Usage.Reasoning != nil || r1.Usage.ReasoningCounterPresent {
+			t.Fatalf("unexpected Path B usage receipt: %+v", r1.Usage)
+		}
+		if !(deepseekStage1{preflightRoot: root}).stage1bPreflightPassed(approval.AuthorizationID, approval.Endpoint, approval.ExpectedResponseModel, binSHA) {
+			t.Fatalf("stage1bPreflightPassed must accept passed Path B thinking preflight")
+		}
+		// Zero hidden reasoning text on disk.
+		_ = filepath.Walk(root, func(p string, info os.FileInfo, werr error) error {
+			if werr != nil || info.IsDir() {
+				return nil
+			}
+			data, _ := os.ReadFile(p)
+			if bytes.Contains(data, []byte(req1Thought)) || bytes.Contains(data, []byte(req2Thought)) || bytes.Contains(data, []byte(testCred)) {
+				t.Fatalf("secret or hidden reasoning leaked into %s", p)
+			}
+			return nil
+		})
+	})
+
+	t.Run("preflight_usage_error_preserves_safe_diagnostics_and_zero_echo_leak", func(t *testing.T) {
+		var calls atomic.Int32
+		const errThought = "PATHB_SECRET_THOUGHT_ON_USAGE_ERROR"
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+			w.Header().Set("X-Request-Id", "diag-req-id-001")
+			w.Header().Set("X-Client-Request-Id", "diag-client-id-001")
+			_, _ = io.WriteString(w, strings.Join([]string{
+				sseEvent(fmt.Sprintf(`{"id":"pbe","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"role":"assistant","reasoning_content":%q},"finish_reason":null}]}`, errThought)),
+				sseEvent(`{"id":"pbe","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_err1","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"PREFLIGHT.txt\"}"}}]},"finish_reason":null}]}`),
+				sseEvent(`{"id":"pbe","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`),
+				sseEvent(`{"id":"pbe","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[],"usage":{"prompt_tokens":355,"completion_tokens":41,"total_tokens":999,"unexpected_key":123}}`),
+				sseEvent(`[DONE]`),
+			}, ""))
+		}))
+		defer srv.Close()
+
+		roots := x509.NewCertPool()
+		roots.AddCert(srv.Certificate())
+		binSHA, err := preflightExecutableSHA256()
+		if err != nil {
+			t.Fatal(err)
+		}
+		root := filepath.Join(t.TempDir(), "ds-pf-diag")
+		if err := os.Mkdir(root, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC()
+		approval := deepseekPreflightApproval{
+			Schema:                  deepseekPreflightApprovalSchema,
+			AuthorizationID:         "ds-pf-pathb-diag-001",
+			RiskAcceptance:          haikuRiskAcceptance,
+			ExecutableSHA256:        binSHA,
+			Endpoint:                srv.URL + deepseekPreflightRoute,
+			ExpectedResponseModel:   deepseekPreflightModel,
+			IssuedAt:                now.Add(-time.Minute),
+			ExpiresAt:               now.Add(time.Hour),
+			BudgetUSDCents:          20,
+			ReserveUSDCents:         [2]int64{10, 10},
+			ObservedInputStopTokens: [2]int64{4096, 16384},
+		}
+		rawA, _ := json.Marshal(approval)
+		if err := os.WriteFile(filepath.Join(root, "approval.json"), rawA, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		pf := deepseekPreflight{
+			root:   root,
+			now:    func() time.Time { return now },
+			key:    func() string { return testCred },
+			roots:  &tls.Config{RootCAs: roots},
+			record: writeExclusiveRecord,
+		}
+		claimDir, runErr := pf.run(context.Background())
+		if runErr == nil || runErr.Error() != "USAGE_MISSING_OR_INVALID" {
+			t.Fatalf("expected USAGE_MISSING_OR_INVALID, got %v", runErr)
+		}
+		if calls.Load() != 1 {
+			t.Fatalf("must halt after req1 without retrying; calls=%d", calls.Load())
+		}
+		var r1 deepseekPreflightReceipt
+		b1, _ := os.ReadFile(filepath.Join(claimDir, "1-result.json"))
+		if json.Unmarshal(b1, &r1) != nil {
+			t.Fatalf("decode 1-result.json failed")
+		}
+		if !r1.EchoObserved || r1.EchoBytes != len(errThought) || r1.ToolCallCount != 1 || r1.ResponseMedia != "text/event-stream" ||
+			r1.RouteIdentityStatus != RouteIdentityUnverified || r1.ResponseMetadata["x-request-id"] != "diag-req-id-001" ||
+			r1.ResponseMetadata["x-client-request-id"] != "diag-client-id-001" ||
+			r1.Usage == nil || r1.Usage.WireTotal == nil || *r1.Usage.WireTotal != 999 {
+			t.Fatalf("safe diagnostics missing on usage error receipt: %+v usage=%+v", r1, r1.Usage)
+		}
+		_ = filepath.Walk(root, func(p string, info os.FileInfo, werr error) error {
+			if werr != nil || info.IsDir() {
+				return nil
+			}
+			data, _ := os.ReadFile(p)
+			if bytes.Contains(data, []byte(errThought)) || bytes.Contains(data, []byte(testCred)) {
+				t.Fatalf("secret or hidden reasoning leaked into %s on usage error", p)
+			}
+			return nil
+		})
+	})
+
+	t.Run("preflight_rejects_unbounded_unattributed_extra_tokens", func(t *testing.T) {
+		var calls atomic.Int32
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+			_, _ = io.WriteString(w, strings.Join([]string{
+				sseEvent(`{"id":"pbo","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"role":"assistant","reasoning_content":"overrun thought"},"finish_reason":null}]}`),
+				sseEvent(`{"id":"pbo","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_over1","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"PREFLIGHT.txt\"}"}}]},"finish_reason":null}]}`),
+				sseEvent(`{"id":"pbo","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`),
+				sseEvent(fmt.Sprintf(`{"id":"pbo","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[],"usage":{"prompt_tokens":355,"completion_tokens":41,"total_tokens":%d,"cost":0.01}}`, 355+41+deepseekExtraReserveMax+1)),
+				sseEvent(`[DONE]`),
+			}, ""))
+		}))
+		defer srv.Close()
+
+		roots := x509.NewCertPool()
+		roots.AddCert(srv.Certificate())
+		binSHA, _ := preflightExecutableSHA256()
+		root := filepath.Join(t.TempDir(), "ds-pf-overrun")
+		_ = os.Mkdir(root, 0o700)
+		now := time.Now().UTC()
+		approval := deepseekPreflightApproval{
+			Schema:                  deepseekPreflightApprovalSchema,
+			AuthorizationID:         "ds-pf-pathb-over-001",
+			RiskAcceptance:          haikuRiskAcceptance,
+			ExecutableSHA256:        binSHA,
+			Endpoint:                srv.URL + deepseekPreflightRoute,
+			ExpectedResponseModel:   deepseekPreflightModel,
+			IssuedAt:                now.Add(-time.Minute),
+			ExpiresAt:               now.Add(time.Hour),
+			BudgetUSDCents:          20,
+			ReserveUSDCents:         [2]int64{10, 10},
+			ObservedInputStopTokens: [2]int64{4096, 16384},
+		}
+		rawA, _ := json.Marshal(approval)
+		_ = os.WriteFile(filepath.Join(root, "approval.json"), rawA, 0o600)
+		pf := deepseekPreflight{
+			root:   root,
+			now:    func() time.Time { return now },
+			key:    func() string { return testCred },
+			roots:  &tls.Config{RootCAs: roots},
+			record: writeExclusiveRecord,
+		}
+		_, runErr := pf.run(context.Background())
+		if runErr == nil || runErr.Error() != "OBSERVED_EXTRA_TOKENS_EXCEEDED_RESERVATION" {
+			t.Fatalf("expected OBSERVED_EXTRA_TOKENS_EXCEEDED_RESERVATION, got %v", runErr)
+		}
+		if calls.Load() != 1 {
+			t.Fatalf("must stop after req1 overrun, calls=%d", calls.Load())
+		}
+	})
+
+	t.Run("proxy_conservative_billing_overrun_halt_and_canary_report_guards", func(t *testing.T) {
+		var seq atomic.Int32
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			n := seq.Add(1)
+			w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+			total := int64(200 + 50 + 300) // extra = 300 <= deepseekExtraReserveMax
+			if n == 2 {
+				total = int64(200 + 50 + deepseekExtraReserveMax + 1) // extra exceeds Bounds.Extra
+			}
+			_, _ = io.WriteString(w, strings.Join([]string{
+				sseEvent(`{"id":"px1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"role":"assistant","reasoning_content":"proxy pathb thought"},"finish_reason":null}]}`),
+				sseEvent(`{"id":"px1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"role":"assistant","content":"ok"},"finish_reason":null}]}`),
+				sseEvent(`{"id":"px1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`),
+				sseEvent(fmt.Sprintf(`{"id":"px1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[],"usage":{"prompt_tokens":200,"completion_tokens":50,"total_tokens":%d,"cost":0.0005}}`, total)),
+				sseEvent(`[DONE]`),
+			}, ""))
+		}))
+		defer srv.Close()
+
+		dir := t.TempDir()
+		ledgerPath := filepath.Join(dir, "ledger.json")
+		cfg := ProxyConfig{
+			Open: OpenCreate, RunID: "pathb-proxy-billing", RegistryDir: filepath.Join(dir, "reg"),
+			AuthorizationRef: "auth-pb-1", AllowedModel: deepseekPreflightModel, Stage: "stage1b",
+			MaxRequests: 4, MaxRequestsPerTask: 4, PreforkMaxSteps: 1, MaxStepsPerBranch: 4,
+			MaxTokens: 200_000, MaxTokensPerBranch: 100_000, MaxCostUSD: 1.0,
+			WorstCaseInputUSDPer1M: 0.56, WorstCaseOutputUSDPer1M: 0.84,
+			ThinkingReserveTokens: deepseekExtraReserveMax,
+			MaxConcurrency: 1, RequestTimeout: 10 * time.Second,
+		}
+		proxy, err := newStage1DeepSeekThinkingFixtureProxy(srv.URL, srv.Certificate(), deepseekPreflightModel, ledgerPath, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ps := httptest.NewServer(proxy)
+		defer ps.Close()
+
+		reqPayload, err := BuildOpenAIChatRequest(Stage1DeepSeekModelConfig(), []ObservableMessage{
+			{Seq: 1, Role: "system", Content: DefaultSystemPrompt},
+			{Seq: 2, Role: "user", Content: "check conservative billing"},
+		}, StandardToolNames())
+		if err != nil {
+			t.Fatal(err)
+		}
+		rawReq, _ := json.Marshal(reqPayload)
+
+		// Request 1: extra=300 settles conservatively at output rate (840_000 picos/tok).
+		h1, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, ps.URL+deepseekPreflightRoute, bytes.NewReader(rawReq))
+		h1.Header.Set("Content-Type", "application/json")
+		h1.Header.Set("X-Request-ID", "req-pb-1")
+		h1.Header.Set("X-Exp-Tag", "exp002r/stage1b/silent_control/T1/s1")
+		resp1, err := http.DefaultClient.Do(h1)
+		if err != nil || resp1.StatusCode != http.StatusOK {
+			t.Fatalf("req1 failed: err=%v resp=%v", err, resp1)
+		}
+		body1, _ := io.ReadAll(resp1.Body)
+		_ = resp1.Body.Close()
+
+		parsed1, err := ParseOpenAIChatResponse("application/json", body1, deepseekPreflightModel, StandardOpenAITools(nil))
+		if err != nil || parsed1.Usage.ExtraTokens != 300 || parsed1.Usage.TotalTokens != 550 {
+			t.Fatalf("projected usage must carry extra_tokens=300 total=550: parsed=%+v err=%v", parsed1.Usage, err)
+		}
+		snap1 := proxy.StateSnapshot()
+		wantCostPicos := int64(200)*560_000 + int64(50+300)*840_000
+		if snap1.TotalExtraTokens != 300 || snap1.TotalTokens != 550 || snap1.SettledEstCostPicos != wantCostPicos {
+			t.Fatalf("unexpected conservative ledger settlement: extra=%d total=%d cost=%d wantCost=%d",
+				snap1.TotalExtraTokens, snap1.TotalTokens, snap1.SettledEstCostPicos, wantCostPicos)
+		}
+		stDisk, err := readProxyState(ledgerPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		replay := newProxyState(cfg, stDisk.Meter, stDisk.UpstreamID, stDisk.MaxCostPicos)
+		replay.AuthorizationRefSHA256 = stDisk.AuthorizationRefSHA256
+		if !validLedger(stDisk, replay) {
+			t.Fatalf("persisted Path B ledger failed validLedger replay")
+		}
+
+		// Request 2: extra > Bounds.Extra MUST halt proxy fail-closed as ledgerOverrun.
+		h2, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, ps.URL+deepseekPreflightRoute, bytes.NewReader(rawReq))
+		h2.Header.Set("Content-Type", "application/json")
+		h2.Header.Set("X-Request-ID", "req-pb-2")
+		h2.Header.Set("X-Exp-Tag", "exp002r/stage1b/silent_control/T1/s2")
+		resp2, err := http.DefaultClient.Do(h2)
+		if err != nil || resp2.StatusCode != http.StatusBadGateway {
+			t.Fatalf("expected 502 overrun halt on extra > Bounds.Extra, got err=%v resp=%v", err, resp2)
+		}
+		_ = resp2.Body.Close()
+		snap2 := proxy.StateSnapshot()
+		if !snap2.Halted || snap2.HaltReason != "UPSTREAM_REPORTED_USAGE_EXCEEDS_RESERVATION" || proxy.activeEchoEntryCount() != 0 {
+			t.Fatalf("expected proxy overrun halt with zero Echo: halted=%v reason=%q echoEntries=%d",
+				snap2.Halted, snap2.HaltReason, proxy.activeEchoEntryCount())
+		}
+	})
+
+	t.Run("stage1b_canary_pathb_report_disables_exact_token_savings_claim", func(t *testing.T) {
+		canaryRoot := filepath.Join(filepath.Dir(locateStage1CorpusRoot(t)), "stage1b-canary-corpus")
+		var callSeq atomic.Int32
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			n := callSeq.Add(1)
+			raw, _ := io.ReadAll(r.Body)
+			var wire struct {
+				Messages []struct {
+					Role string `json:"role"`
+				} `json:"messages"`
+			}
+			_ = json.Unmarshal(raw, &wire)
+			w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+			usage := `{"prompt_tokens":420,"completion_tokens":48,"total_tokens":968,"cost":0.00051}`
+			// Turn 1 of each arm edits src/quota_window.py; Turn 2 finishes.
+			assistants := 0
+			for _, m := range wire.Messages {
+				if m.Role == "assistant" {
+					assistants++
+				}
+			}
+			if assistants == 0 {
+				editArgs, _ := json.Marshal(map[string]string{
+					"path":    "src/quota_window.py",
+					"old_str": "cutoff <= ts <= now",
+					"new_str": "cutoff < ts <= now",
+				})
+				delta, _ := json.Marshal(map[string]any{
+					"role": "assistant",
+					"tool_calls": []map[string]any{{
+						"index": 0,
+						"id":    fmt.Sprintf("call_pb_c_%d", n),
+						"type":  "function",
+						"function": map[string]string{
+							"name":      "edit_file",
+							"arguments": string(editArgs),
+						},
+					}},
+				})
+				_, _ = io.WriteString(w, strings.Join([]string{
+					sseEvent(fmt.Sprintf(`{"id":"c-%d","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"role":"assistant","reasoning_content":"canary thought %d"},"finish_reason":null}]}`, n, n)),
+					sseEvent(fmt.Sprintf(`{"id":"c-%d","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":%s,"finish_reason":null}]}`, n, string(delta))),
+					sseEvent(fmt.Sprintf(`{"id":"c-%d","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`, n)),
+					sseEvent(fmt.Sprintf(`{"id":"c-%d","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[],"usage":%s}`, n, usage)),
+					sseEvent(`[DONE]`),
+				}, ""))
+				return
+			}
+			_, _ = io.WriteString(w, strings.Join([]string{
+				sseEvent(fmt.Sprintf(`{"id":"c-%d","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"role":"assistant","reasoning_content":"canary final thought %d"},"finish_reason":null}]}`, n, n)),
+				sseEvent(fmt.Sprintf(`{"id":"c-%d","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"role":"assistant","content":"Fixed cutoff boundary."},"finish_reason":null}]}`, n)),
+				sseEvent(fmt.Sprintf(`{"id":"c-%d","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`, n)),
+				sseEvent(fmt.Sprintf(`{"id":"c-%d","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[],"usage":%s}`, n, usage)),
+				sseEvent(`[DONE]`),
+			}, ""))
+		}))
+		defer srv.Close()
+
+		roots := x509.NewCertPool()
+		roots.AddCert(srv.Certificate())
+		binSHA, _ := preflightExecutableSHA256()
+		now := time.Now().UTC()
+
+		// Seed a passed SSE+Echo preflight journal.
+		pfRoot := filepath.Join(t.TempDir(), "pf")
+		pfAuthID := "ds-pf-pb-canary-001"
+		pfDir := filepath.Join(pfRoot, sha256Hex([]byte(pfAuthID)))
+		_ = os.MkdirAll(pfDir, 0o700)
+		pfClaim, _ := json.Marshal(struct {
+			Approval deepseekPreflightApproval `json:"approval"`
+		}{Approval: deepseekPreflightApproval{
+			AuthorizationID:       pfAuthID,
+			ExecutableSHA256:      binSHA,
+			Endpoint:              srv.URL + deepseekPreflightRoute,
+			ExpectedResponseModel: deepseekPreflightModel,
+		}})
+		_ = os.WriteFile(filepath.Join(pfDir, "claim.json"), pfClaim, 0o600)
+		_ = os.WriteFile(filepath.Join(pfDir, "terminal.json"), []byte(`{"verdict":"PROTOCOL_PASS"}`), 0o600)
+		r1b, _ := json.Marshal(deepseekPreflightReceipt{Check: "OK", UsedSSE: true, EchoObserved: true, EchoBytes: 24})
+		r2b, _ := json.Marshal(deepseekPreflightReceipt{Check: "OK", UsedSSE: true, EchoSentBytes: 24})
+		_ = os.WriteFile(filepath.Join(pfDir, "1-result.json"), r1b, 0o600)
+		_ = os.WriteFile(filepath.Join(pfDir, "2-result.json"), r2b, 0o600)
+
+		canaryStateRoot := filepath.Join(t.TempDir(), "canary")
+		_ = os.Mkdir(canaryStateRoot, 0o700)
+		manifest, err := os.ReadFile(filepath.Join(canaryRoot, "MANIFEST.sha256"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		approval := deepseekStage1BCanaryApproval{
+			Schema:                   deepseekStage1BCanaryApprovalSchema,
+			AuthorizationID:          "ds-canary-pb-001",
+			RiskAcceptance:           haikuRiskAcceptance,
+			ExecutableSHA256:         binSHA,
+			Endpoint:                 srv.URL + deepseekPreflightRoute,
+			ExpectedResponseModel:    deepseekPreflightModel,
+			CanaryManifestSHA256:     sha256Hex(manifest),
+			PreflightAuthorizationID: pfAuthID,
+			IssuedAt:                 now.Add(-time.Minute),
+			ExpiresAt:                now.Add(time.Hour),
+			MaxTokens:                250_000,
+			MaxTokensPerBranch:       80_000,
+			MaxCostUSD:               1.00,
+			WorstCaseInputUSDPer1M:   0.56,
+			WorstCaseOutputUSDPer1M:  0.84,
+		}
+		rawA, _ := json.Marshal(approval)
+		_ = os.WriteFile(filepath.Join(canaryStateRoot, "approval.json"), rawA, 0o600)
+
+		runner := deepseekStage1BCanary{
+			root:          canaryStateRoot,
+			preflightRoot: pfRoot,
+			now:           func() time.Time { return now },
+			key:           func() string { return testCred },
+			roots:         roots,
+			record:        writeExclusiveRecord,
+		}
+		claimDir, runErr := runner.run(context.Background(), canaryRoot)
+		if runErr != nil {
+			t.Fatalf("canary run failed under Path B usage: %v", runErr)
+		}
+		var rep DeepSeekStage1BCanaryReport
+		rb, err := os.ReadFile(filepath.Join(claimDir, "report.json"))
+		if err != nil || json.Unmarshal(rb, &rep) != nil {
+			t.Fatalf("read/decode canary report failed: %v", err)
+		}
+		if rep.CanaryVerdict != CanaryVerdictFullChainPass || rep.StatisticalClaimAllowed || rep.RouteIdentityStatus != RouteIdentityUnverified {
+			t.Fatalf("unexpected canary report header: verdict=%s stat=%v route=%s", rep.CanaryVerdict, rep.StatisticalClaimAllowed, rep.RouteIdentityStatus)
+		}
+		rr := rep.RunReport
+		if rr.ExactTokenSavingsClaimAllowed == nil || *rr.ExactTokenSavingsClaimAllowed {
+			t.Fatalf("ExactTokenSavingsClaimAllowed MUST be false when unattributed_extra_tokens > 0, got %v", rr.ExactTokenSavingsClaimAllowed)
+		}
+		if rr.ProxyTotalUnattributedExtraTok != int64(rr.ProxyTotalRequests)*500 || rr.UnattributedExtraRequests != rr.ProxyTotalRequests || rr.ReasoningCounterObservedRequests != 0 {
+			t.Fatalf("unexpected Path B report extra/reasoning aggregates: extra=%d extraReqs=%d totalReqs=%d reasonReqs=%d",
+				rr.ProxyTotalUnattributedExtraTok, rr.UnattributedExtraRequests, rr.ProxyTotalRequests, rr.ReasoningCounterObservedRequests)
+		}
+		if rr.UsageAnomalyCounts["aux_cost_field_present"] != rr.ProxyTotalRequests || rr.UsageAnomalyCounts["wire_total_exceeds_sum"] != rr.ProxyTotalRequests {
+			t.Fatalf("unexpected UsageAnomalyCounts: %+v", rr.UsageAnomalyCounts)
+		}
+		if rr.RouteIdentityStatus != RouteIdentityUnverified || rr.ExploratoryScopeNote == "" || rr.ActualCostStatus != ActualCostUnknown {
+			t.Fatalf("unexpected route/scope/cost status: route=%q scope=%q cost=%q", rr.RouteIdentityStatus, rr.ExploratoryScopeNote, rr.ActualCostStatus)
+		}
+	})
+}

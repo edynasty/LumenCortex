@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/netip"
@@ -31,10 +32,13 @@ const (
 	deepseekPreflightRoute          = "/v1/chat/completions"
 	deepseekPreflightMaxOutput       = 1024
 	deepseekStage1MaxOutput          = 8192
+	deepseekExtraReserveMax          = 16384
+	deepseekAuxCostMaxValue          = 10000.0
 	deepseekDisabledFixtureMaxOutput = 4096
 	deepseekPreflightMaxReq1Bytes    = 2048
 	deepseekPreflightMaxReq2Bytes    = 32768
 	deepseekStage1EchoPolicy         = "in_memory_core_echo_arm_isolated_non_persistent"
+	RouteIdentityUnverified          = "ROUTE_IDENTITY_UNVERIFIED"
 	deepseekPreflightApprovalSchema  = "exp002r-deepseek-preflight-approval-v1"
 	deepseekPreflightStateDir        = ".lumen-exp002r-deepseek-preflight"
 	deepseekStage1ApprovalSchema     = "exp002r-deepseek-stage1-approval-v1"
@@ -70,15 +74,23 @@ func deepseekModelApproved(model string) bool {
 }
 
 // DeepSeekPreflightUsage records parsed DeepSeek/OpenAI usage counts without
-// ever inventing zero for an omitted cache field.
+// ever inventing zero for an omitted optional counter (cache or reasoning), and
+// preserves raw wire_total_tokens alongside computed_total_tokens and
+// unattributed_extra_tokens when the gateway reports wire_total > prompt+completion.
 type DeepSeekPreflightUsage struct {
-	Prompt              int64  `json:"prompt_tokens"`
-	Completion          int64  `json:"completion_tokens"`
-	Total               int64  `json:"total_tokens"`
-	Cached              *int64 `json:"cached_tokens,omitempty"`
-	CacheMiss           *int64 `json:"cache_miss_tokens,omitempty"`
-	Reasoning           *int64 `json:"reasoning_tokens,omitempty"`
-	CacheCounterPresent bool   `json:"cache_counter_present"`
+	Prompt                  int64    `json:"prompt_tokens"`
+	Completion              int64    `json:"completion_tokens"`
+	Total                   int64    `json:"total_tokens"`
+	WireTotal               *int64   `json:"wire_total_tokens,omitempty"`
+	ComputedTotal           int64    `json:"computed_total_tokens,omitempty"`
+	UnattributedExtra       int64    `json:"unattributed_extra_tokens,omitempty"`
+	Cached                  *int64   `json:"cached_tokens,omitempty"`
+	CacheMiss               *int64   `json:"cache_miss_tokens,omitempty"`
+	Reasoning               *int64   `json:"reasoning_tokens,omitempty"`
+	CacheCounterPresent     bool     `json:"cache_counter_present"`
+	ReasoningCounterPresent bool     `json:"reasoning_counter_present"`
+	AuxCostFieldObserved    bool     `json:"aux_cost_field_observed,omitempty"`
+	UsageAnomalyFlags       []string `json:"usage_anomaly_flags,omitempty"`
 }
 
 type deepseekPreflightApproval struct {
@@ -108,11 +120,13 @@ type deepseekPreflightReceipt struct {
 	Usage                *DeepSeekPreflightUsage  `json:"usage,omitempty"`
 	UsageKeys            []string                 `json:"usage_keys,omitempty"`
 	UsageFaults          []string                 `json:"usage_faults,omitempty"`
+	UsageAnomalyFlags    []string                 `json:"usage_anomaly_flags,omitempty"`
 	ContentFaults        []string                 `json:"content_faults,omitempty"`
 	StrippedHiddenFields []PreflightStrippedField `json:"stripped_hidden_fields,omitempty"`
 	EchoObserved         bool                     `json:"echo_observed,omitempty"`
 	EchoBytes            int                      `json:"echo_bytes,omitempty"`
 	EchoSentBytes        int                      `json:"echo_sent_bytes,omitempty"`
+	RouteIdentityStatus  string                   `json:"route_identity_status,omitempty"`
 	ActualCostStatus     string                   `json:"actual_cost_status"`
 	Check                string                   `json:"check"`
 }
@@ -310,9 +324,11 @@ func parseDeepSeekUsageStrict(raw json.RawMessage) (*DeepSeekPreflightUsage, *Pr
 	slices.Sort(keys)
 
 	var faults []string
+	var anomalies []string
 	var (
 		prompt, completion, total                      int64
 		hasPrompt, hasComp, hasTotal                   bool
+		auxCostObserved                                bool
 		topCached, hitTokens, missTokens, detailCached *int64
 		reasoningTokens                                *int64
 	)
@@ -320,6 +336,11 @@ func parseDeepSeekUsageStrict(raw json.RawMessage) (*DeepSeekPreflightUsage, *Pr
 	addFault := func(code string) {
 		if !slices.Contains(faults, code) {
 			faults = append(faults, code)
+		}
+	}
+	addAnomaly := func(code string) {
+		if !slices.Contains(anomalies, code) {
+			anomalies = append(anomalies, code)
 		}
 	}
 
@@ -442,6 +463,21 @@ func parseDeepSeekUsageStrict(raw json.RawMessage) (*DeepSeekPreflightUsage, *Pr
 					addFault("completion_tokens_details_unknown_key")
 				}
 			}
+		case "cost":
+			// Auxiliary provider/gateway field only (Owner Path B §3.1): strictly
+			// allow null or finite non-negative JSON number in [0, 10000]. Never
+			// trust as actual USD billing, never assume currency/unit, and never
+			// persist raw arbitrary objects or text.
+			trimmed := bytes.TrimSpace(val)
+			if bytes.Equal(trimmed, []byte("null")) {
+				auxCostObserved = true
+				addAnomaly("aux_cost_field_present")
+			} else if validNonNegBoundedJSONNumber(trimmed, deepseekAuxCostMaxValue) {
+				auxCostObserved = true
+				addAnomaly("aux_cost_field_present")
+			} else {
+				addFault("cost_invalid")
+			}
 		default:
 			addFault("unknown_usage_key")
 		}
@@ -496,30 +532,70 @@ func parseDeepSeekUsageStrict(raw json.RawMessage) (*DeepSeekPreflightUsage, *Pr
 	}
 
 	sumTotal, sumOK := checkedAdd(prompt, completion)
+	var unattributedExtra int64
+	conservativeTotal := sumTotal
+	var wireTotalPtr *int64
+	if hasTotal {
+		v := total
+		wireTotalPtr = &v
+	}
 	if hasPrompt && hasComp {
 		if !sumOK {
 			addFault("total_tokens_overflow")
-		} else if hasTotal && total != sumTotal {
-			addFault("total_tokens_mismatch")
+		} else if hasTotal {
+			if total < sumTotal {
+				addFault("total_tokens_less_than_sum")
+			} else if total > sumTotal {
+				// Owner Path B §3.2: retain unattributed_extra_tokens without
+				// auto-attributing to reasoning_tokens, and budget conservatively
+				// using max(wire_total_tokens, computed_total_tokens).
+				unattributedExtra = total - sumTotal
+				conservativeTotal = total
+				addAnomaly("wire_total_exceeds_sum")
+			}
 		}
 	}
+	slices.Sort(anomalies)
 
 	if !hasPrompt || !hasComp || !sumOK {
-		return nil, nil, keys, faults
+		var diag *DeepSeekPreflightUsage
+		if hasPrompt || hasComp || hasTotal {
+			diag = &DeepSeekPreflightUsage{
+				Prompt:                  prompt,
+				Completion:              completion,
+				WireTotal:               wireTotalPtr,
+				Cached:                  resolvedCached,
+				CacheMiss:               missTokens,
+				Reasoning:               reasoningTokens,
+				CacheCounterPresent:     resolvedCached != nil,
+				ReasoningCounterPresent: reasoningTokens != nil,
+				AuxCostFieldObserved:    auxCostObserved,
+				UsageAnomalyFlags:       slices.Clone(anomalies),
+			}
+		}
+		return diag, nil, keys, faults
 	}
 
-	// On cold-start turns, Sub2API DeepSeek SSE usage legitimately omits
-	// prompt_tokens_details when cached_tokens is 0. Keep obs.Cached == nil and
-	// CacheCounterPresent == false (never fabricate a reported cache counter),
-	// while settling pu.Cached = 0 with CacheCounterObserved = false.
+	// On cold-start or gateway-projected turns, optional cache/reasoning counters
+	// may be omitted. Keep obs.Cached / obs.Reasoning nil and *Present == false
+	// (never fabricate a reported zero counter).
 	obs := &DeepSeekPreflightUsage{
-		Prompt:              prompt,
-		Completion:          completion,
-		Total:               sumTotal,
-		Cached:              resolvedCached,
-		CacheMiss:           missTokens,
-		Reasoning:           reasoningTokens,
-		CacheCounterPresent: resolvedCached != nil,
+		Prompt:                  prompt,
+		Completion:              completion,
+		Total:                   conservativeTotal,
+		WireTotal:               wireTotalPtr,
+		ComputedTotal:           sumTotal,
+		UnattributedExtra:       unattributedExtra,
+		Cached:                  resolvedCached,
+		CacheMiss:               missTokens,
+		Reasoning:               reasoningTokens,
+		CacheCounterPresent:     resolvedCached != nil,
+		ReasoningCounterPresent: reasoningTokens != nil,
+		AuxCostFieldObserved:    auxCostObserved,
+		UsageAnomalyFlags:       slices.Clone(anomalies),
+	}
+	if len(faults) > 0 {
+		return obs, nil, keys, faults
 	}
 	var cachedVal int64
 	if resolvedCached != nil {
@@ -530,14 +606,31 @@ func parseDeepSeekUsageStrict(raw json.RawMessage) (*DeepSeekPreflightUsage, *Pr
 		reasoningVal = *reasoningTokens
 	}
 	pu := &ProviderUsage{
-		Prompt:               prompt,
-		Cached:               cachedVal,
-		CacheCounterObserved: resolvedCached != nil,
-		Completion:           completion,
-		Reasoning:            reasoningVal,
-		Total:                sumTotal,
+		Prompt:                   prompt,
+		Cached:                   cachedVal,
+		CacheCounterObserved:     resolvedCached != nil,
+		ReasoningCounterObserved: reasoningTokens != nil,
+		Completion:               completion,
+		Reasoning:                reasoningVal,
+		Extra:                    unattributedExtra,
+		Total:                    conservativeTotal,
+		WireTotal:                total,
+		ComputedTotal:            sumTotal,
+		AuxCostFieldObserved:     auxCostObserved,
+		WireTotalExceedsSum:      unattributedExtra > 0,
 	}
 	return obs, pu, keys, faults
+}
+
+func validNonNegBoundedJSONNumber(trimmed []byte, maxVal float64) bool {
+	if len(trimmed) == 0 || trimmed[0] < '0' || trimmed[0] > '9' || !json.Valid(trimmed) {
+		return false
+	}
+	v, err := strconv.ParseFloat(string(trimmed), 64)
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v < 0 || v > maxVal {
+		return false
+	}
+	return true
 }
 
 // inspectDeepSeekHiddenFields detects any non-empty hidden reasoning fields
@@ -847,7 +940,11 @@ func (p deepseekPreflight) run(ctx context.Context) (dir string, err error) {
 }
 
 func (p deepseekPreflight) request(ctx context.Context, a deepseekPreflightApproval, key, id string, slot int, payload OpenAIChatRequest, reqEcho []protocol.Echo) (deepseekPreflightReceipt, string, string, protocol.Echo) {
-	receipt := deepseekPreflightReceipt{RequestID: id, ActualCostStatus: "UNKNOWN_PENDING_RECONCILIATION"}
+	receipt := deepseekPreflightReceipt{
+		RequestID:           id,
+		RouteIdentityStatus: RouteIdentityUnverified,
+		ActualCostStatus:    "UNKNOWN_PENDING_RECONCILIATION",
+	}
 	u, err := parseStage1DeepSeekEndpoint(a.Endpoint)
 	if err != nil {
 		receipt.Check = "ENDPOINT_INVALID"
@@ -890,10 +987,11 @@ func (p deepseekPreflight) request(ctx context.Context, a deepseekPreflightAppro
 	receipt.Usage = res.ObservedUsage
 	receipt.UsageKeys = res.UsageKeys
 	receipt.UsageFaults = res.UsageFaults
+	receipt.UsageAnomalyFlags = res.UsageAnomalyFlags
 	receipt.StrippedHiddenFields = res.StrippedHiddenFields
 	receipt.EchoObserved = res.EchoObserved
 	receipt.EchoBytes = res.EchoBytes
-	receipt.ToolCallCount = len(res.Message.ToolCalls)
+	receipt.ToolCallCount = res.ToolCallCount
 	if callErr != nil {
 		clearProtocolEcho(&res.Echo)
 		switch {
@@ -919,6 +1017,26 @@ func (p deepseekPreflight) request(ctx context.Context, a deepseekPreflightAppro
 		clearProtocolEcho(&res.Echo)
 		receipt.Check = "OBSERVED_INPUT_EXCEEDED_STOP_THRESHOLD"
 		return receipt, "", "", protocol.Echo{}
+	}
+	if res.Usage != nil {
+		if res.Usage.Extra > deepseekExtraReserveMax {
+			clearProtocolEcho(&res.Echo)
+			receipt.Check = "OBSERVED_EXTRA_TOKENS_EXCEEDED_RESERVATION"
+			return receipt, "", "", protocol.Echo{}
+		}
+		// Conservative local worst-case tariff check (not supplier billing):
+		// prompt at 0.56/1M, completion + unattributed_extra at 0.84/1M.
+		tariff := MeterContract{
+			InputPicosPerToken:  560_000,
+			OutputPicosPerToken: 840_000,
+		}
+		costPicos, costOK := tariff.cost(res.Usage.Prompt, res.Usage.Completion, res.Usage.Extra)
+		const picosPerCent = picosPerUSD / 100
+		if !costOK || a.ReserveUSDCents[slot] > math.MaxInt64/picosPerCent || costPicos > a.ReserveUSDCents[slot]*picosPerCent {
+			clearProtocolEcho(&res.Echo)
+			receipt.Check = "OBSERVED_USAGE_EXCEEDED_RESERVE"
+			return receipt, "", "", protocol.Echo{}
+		}
 	}
 	if slot == 0 {
 		if res.FinishReason != "tool_calls" || len(res.Message.ToolCalls) != 1 {
@@ -974,9 +1092,16 @@ func newStage1DeepSeekThinkingFixtureProxy(raw string, cert *x509.Certificate, e
 	return newStage1DeepSeekFixtureProxyWithMeter(raw, cert, expectedResponseModel, deepseekThinkingFixtureMeter, statePath, cfg)
 }
 
+func deepseekThinkingReserveValid(meterVersion string, reserve int64) bool {
+	if isDeepSeekThinkingMeter(meterVersion) {
+		return reserve >= 0 && reserve <= deepseekExtraReserveMax
+	}
+	return reserve == 0
+}
+
 func newStage1DeepSeekFixtureProxyWithMeter(raw string, cert *x509.Certificate, expectedResponseModel, meterVersion, statePath string, cfg ProxyConfig) (*AdmissionProxy, error) {
 	endpoint, err := url.Parse(raw)
-	if err != nil || cert == nil || cfg.Open != OpenCreate || cfg.ThinkingReserveTokens != 0 ||
+	if err != nil || cert == nil || cfg.Open != OpenCreate || !deepseekThinkingReserveValid(meterVersion, cfg.ThinkingReserveTokens) ||
 		!deepseekModelApproved(expectedResponseModel) ||
 		endpoint.Scheme != "https" || endpoint.User != nil || endpoint.Path != "" || endpoint.RawQuery != "" || endpoint.ForceQuery || strings.Contains(raw, "#") {
 		return nil, ErrUntrustedUpstream
@@ -1003,7 +1128,7 @@ func newStage1DeepSeekFixtureProxyWithMeter(raw string, cert *x509.Certificate, 
 
 func newStage1DeepSeekLiveProxy(raw, credential, expectedResponseModel string, roots *x509.CertPool, statePath string, cfg ProxyConfig) (*AdmissionProxy, error) {
 	endpoint, err := parseStage1DeepSeekEndpoint(raw)
-	if err != nil || cfg.Open != OpenCreate || cfg.ThinkingReserveTokens != 0 ||
+	if err != nil || cfg.Open != OpenCreate || !deepseekThinkingReserveValid(deepseekLiveMeter, cfg.ThinkingReserveTokens) ||
 		!deepseekModelApproved(expectedResponseModel) || len(credential) < 16 || !haikuCredential.MatchString(credential) {
 		return nil, ErrUntrustedUpstream
 	}
@@ -1255,6 +1380,7 @@ func (s deepseekStage1) budget(a deepseekStage1Approval) (StageBudgetSpec, Proxy
 		MaxCostUSD:              b.MaxCostUSD,
 		WorstCaseInputUSDPer1M:  b.WorstCaseInputUSDPer1M,
 		WorstCaseOutputUSDPer1M: b.WorstCaseOutputUSDPer1M,
+		ThinkingReserveTokens:   deepseekExtraReserveMax,
 		MaxConcurrency:          1,
 		RequestTimeout:          time.Duration(b.RequestTimeoutSeconds) * time.Second,
 	}, nil
@@ -1385,8 +1511,8 @@ func DefaultDeepSeekStage1BBudgetSpec() StageBudgetSpec {
 		RecoveryReserveRequests: 0,
 		MaxRequests:             765,
 		MaxRequestsPerTask:      45,
-		MaxTokens:               12_000_000,
-		MaxTokensPerBranch:      120_000,
+		MaxTokens:               20_000_000,
+		MaxTokensPerBranch:      600_000,
 		MaxCostUSD:              15.00,
 		WorstCaseInputUSDPer1M:  0.56,
 		WorstCaseOutputUSDPer1M: 0.84,
@@ -1606,6 +1732,7 @@ func (s deepseekStage1B) budget(a deepseekStage1BApproval) (StageBudgetSpec, Pro
 		MaxCostUSD:              b.MaxCostUSD,
 		WorstCaseInputUSDPer1M:  b.WorstCaseInputUSDPer1M,
 		WorstCaseOutputUSDPer1M: b.WorstCaseOutputUSDPer1M,
+		ThinkingReserveTokens:   deepseekExtraReserveMax,
 		MaxConcurrency:          1,
 		RequestTimeout:          time.Duration(b.RequestTimeoutSeconds) * time.Second,
 	}, nil
