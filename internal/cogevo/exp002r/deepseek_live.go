@@ -1129,11 +1129,19 @@ func (p deepseekPreflight) request(ctx context.Context, a deepseekPreflightAppro
 		receipt.Check = "OK"
 		return receipt, tc.ID, res.Message.Content, protocol.Echo{}
 	}
+	req2SawEcho := !res.Echo.IsZero() || res.EchoObserved || res.EchoBytes > 0
 	clearProtocolEcho(&res.Echo)
-	if len(reqEcho) == 0 && (res.HTTPStatus != http.StatusOK || !res.UsedSSE || res.Usage == nil || res.ObservedUsage == nil) {
-		receipt.ContentFaults = []string{"req2_no_echo_requires_sse"}
-		receipt.Check = "SSE_REQUIRED_WITHOUT_ECHO"
-		return receipt, "", "", protocol.Echo{}
+	if len(reqEcho) == 0 {
+		if req2SawEcho {
+			receipt.ContentFaults = []string{"req2_unexpected_echo_on_no_echo_path"}
+			receipt.Check = "UNEXPECTED_ECHO_ON_NO_ECHO_PATH"
+			return receipt, "", "", protocol.Echo{}
+		}
+		if res.HTTPStatus != http.StatusOK || !res.UsedSSE || res.Usage == nil || res.ObservedUsage == nil {
+			receipt.ContentFaults = []string{"req2_no_echo_requires_sse"}
+			receipt.Check = "SSE_REQUIRED_WITHOUT_ECHO"
+			return receipt, "", "", protocol.Echo{}
+		}
 	}
 	if res.FinishReason != "stop" || len(res.Message.ToolCalls) != 0 || strings.TrimSpace(res.Message.Content) == "" {
 		receipt.ContentFaults = []string{"req2_expected_nonempty_final_text"}
@@ -1425,15 +1433,51 @@ func (s deepseekStage1) stage1bPreflightPassed(id, endpoint, model, bin string) 
 		// Full Echo round-trip verdict MUST prove non-empty Req 1 Echo and exact Req 2 replay.
 		return recs[0].EchoObserved && recs[0].EchoBytes > 0 && recs[1].EchoSentBytes == recs[0].EchoBytes
 	case deepseekPreflightVerdictPassNoEcho:
-		// No-Echo verdict MUST NOT masquerade as Echo present and MUST prove
-		// complete HTTP 200 + SSE + Usage + tool_calls->stop round-trip.
-		return !recs[0].EchoObserved && recs[0].EchoBytes == 0 && recs[1].EchoSentBytes == 0 &&
+		// No-Echo verdict MUST NOT masquerade as Echo present on either turn and
+		// MUST prove complete HTTP 200 + SSE + valid Usage + tool_calls(1)->stop(0).
+		return !recs[0].EchoObserved && recs[0].EchoBytes == 0 && recs[0].EchoSentBytes == 0 &&
+			!recs[1].EchoObserved && recs[1].EchoBytes == 0 && recs[1].EchoSentBytes == 0 &&
 			recs[0].HTTPStatus == http.StatusOK && recs[1].HTTPStatus == http.StatusOK &&
-			recs[0].Usage != nil && recs[1].Usage != nil &&
-			recs[0].FinishReason == "tool_calls" && recs[1].FinishReason == "stop"
+			validDeepSeekNoEchoPreflightReceiptUsage(recs[0]) && validDeepSeekNoEchoPreflightReceiptUsage(recs[1]) &&
+			recs[0].FinishReason == "tool_calls" && recs[0].ToolCallCount == 1 &&
+			recs[1].FinishReason == "stop" && recs[1].ToolCallCount == 0
 	default:
 		return false
 	}
+}
+
+func validDeepSeekNoEchoPreflightReceiptUsage(r deepseekPreflightReceipt) bool {
+	if len(r.UsageFaults) > 0 || len(r.ContentFaults) > 0 || len(r.StrippedHiddenFields) > 0 || r.Usage == nil {
+		return false
+	}
+	u := r.Usage
+	if u.Prompt <= 0 || u.Completion <= 0 || u.Total <= 0 {
+		return false
+	}
+	sum, ok := checkedAdd(u.Prompt, u.Completion)
+	if !ok || u.ComputedTotal != sum {
+		return false
+	}
+	if u.UnattributedExtra < 0 || u.UnattributedExtra > deepseekExtraReserveMax {
+		return false
+	}
+	tot, ok := checkedAdd(sum, u.UnattributedExtra)
+	if !ok || u.Total != tot {
+		return false
+	}
+	if u.WireTotal != nil && *u.WireTotal != u.Total {
+		return false
+	}
+	if u.Reasoning != nil && (*u.Reasoning < 0 || *u.Reasoning > u.Completion) {
+		return false
+	}
+	if u.Cached != nil && (*u.Cached < 0 || *u.Cached > u.Prompt) {
+		return false
+	}
+	if u.CacheMiss != nil && (*u.CacheMiss < 0 || *u.CacheMiss > u.Prompt) {
+		return false
+	}
+	return true
 }
 
 func (s deepseekStage1) budget(a deepseekStage1Approval) (StageBudgetSpec, ProxyConfig, error) {

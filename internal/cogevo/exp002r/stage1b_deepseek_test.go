@@ -1517,6 +1517,38 @@ func TestStage1BDeepSeekSolDeltaRegressions(t *testing.T) {
 		if (deepseekStage1{preflightRoot: root}).stage1bPreflightPassed(approval.AuthorizationID, approval.Endpoint, approval.ExpectedResponseModel, binSHA) {
 			t.Fatalf("stage1bPreflightPassed MUST reject PROTOCOL_PASS when Echo was absent")
 		}
+		// Restore PROTOCOL_PASS_NO_ECHO and verify gate rejects contradictory/incomplete receipts (Sol P1 & P2).
+		if err := os.WriteFile(filepath.Join(dir, "terminal.json"), []byte(`{"verdict":"PROTOCOL_PASS_NO_ECHO"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		origR1, _ := os.ReadFile(filepath.Join(dir, "1-result.json"))
+		origR2, _ := os.ReadFile(filepath.Join(dir, "2-result.json"))
+		for _, mut := range []struct {
+			name string
+			slot string
+			edit func(*deepseekPreflightReceipt)
+		}{
+			{"req2_observed_echo", "2", func(r *deepseekPreflightReceipt) { r.EchoObserved = true; r.EchoBytes = 12 }},
+			{"req1_empty_usage", "1", func(r *deepseekPreflightReceipt) { r.Usage = &DeepSeekPreflightUsage{} }},
+			{"req2_usage_fault", "2", func(r *deepseekPreflightReceipt) { r.UsageFaults = []string{"unknown_usage_key"} }},
+			{"req1_wrong_tool_count", "1", func(r *deepseekPreflightReceipt) { r.ToolCallCount = 0 }},
+			{"req2_wrong_tool_count", "2", func(r *deepseekPreflightReceipt) { r.ToolCallCount = 1 }},
+		} {
+			_ = os.WriteFile(filepath.Join(dir, "1-result.json"), origR1, 0o600)
+			_ = os.WriteFile(filepath.Join(dir, "2-result.json"), origR2, 0o600)
+			target := filepath.Join(dir, mut.slot+"-result.json")
+			var rec deepseekPreflightReceipt
+			rawRec, _ := os.ReadFile(target)
+			_ = json.Unmarshal(rawRec, &rec)
+			mut.edit(&rec)
+			badBytes, _ := json.Marshal(rec)
+			_ = os.WriteFile(target, badBytes, 0o600)
+			if (deepseekStage1{preflightRoot: root}).stage1bPreflightPassed(approval.AuthorizationID, approval.Endpoint, approval.ExpectedResponseModel, binSHA) {
+				t.Fatalf("stage1bPreflightPassed MUST reject mutated no-Echo receipt %q", mut.name)
+			}
+		}
+		_ = os.WriteFile(filepath.Join(dir, "1-result.json"), origR1, 0o600)
+		_ = os.WriteFile(filepath.Join(dir, "2-result.json"), origR2, 0o600)
 	})
 
 	t.Run("preflight_no_echo_req2_non_sse_or_empty_text_fails_closed", func(t *testing.T) {
@@ -1525,6 +1557,20 @@ func TestStage1BDeepSeekSolDeltaRegressions(t *testing.T) {
 			wantErr  string
 			req2Resp func(w http.ResponseWriter)
 		}{
+			{
+				name:    "req2_unexpected_echo",
+				wantErr: "UNEXPECTED_ECHO_ON_NO_ECHO_PATH",
+				req2Resp: func(w http.ResponseWriter) {
+					w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+					_, _ = io.WriteString(w, strings.Join([]string{
+						sseEvent(`{"id":"pf2","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"role":"assistant","reasoning_content":"unexpected req2 thought"},"finish_reason":null}]}`),
+						sseEvent(`{"id":"pf2","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"content":"PREFLIGHT_OK"},"finish_reason":null}]}`),
+						sseEvent(`{"id":"pf2","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`),
+						sseEvent(`{"id":"pf2","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[],"usage":{"prompt_tokens":420,"completion_tokens":18,"total_tokens":438}}`),
+						sseEvent(`[DONE]`),
+					}, ""))
+				},
+			},
 			{
 				name:    "req2_non_sse_json",
 				wantErr: "SSE_REQUIRED_WITHOUT_ECHO",
