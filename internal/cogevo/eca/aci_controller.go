@@ -962,10 +962,15 @@ func isStructuredReadProbeArgs(fields []string, schema readProbeToolSchema) bool
 		return false
 	}
 	seen := make(map[string]bool, len(schema.Properties))
-	for i := 0; i < len(fields); {
-		tok := fields[i]
-		// Supports "key: value" (sessionlog.ArgsText format) and "key=value".
-		if strings.HasSuffix(tok, ":") {
+	// Colon format ("key: value", emitted by sessionlog.ArgsText) and equals format ("key=value")
+	// are parsed separately so literal "=" inside a colon-formatted value (e.g. `query: limit=20`)
+	// is never mistaken for a separate argument key.
+	if strings.HasSuffix(fields[0], ":") {
+		for i := 0; i < len(fields); {
+			tok := fields[i]
+			if !strings.HasSuffix(tok, ":") {
+				return false
+			}
 			key := strings.ToLower(strings.TrimSuffix(tok, ":"))
 			prop, ok := schema.Properties[key]
 			if !ok || seen[key] || i+1 >= len(fields) {
@@ -976,10 +981,14 @@ func isStructuredReadProbeArgs(fields []string, schema readProbeToolSchema) bool
 				start := i
 				for i < len(fields) {
 					if strings.HasSuffix(fields[i], ":") {
-						break
-					}
-					if k, _, hasEq := strings.Cut(fields[i], "="); hasEq {
-						if _, known := schema.Properties[strings.ToLower(k)]; known {
+						nextKey := strings.ToLower(strings.TrimSuffix(fields[i], ":"))
+						if key == "query" || key == "pattern" {
+							// Literal search/pattern text may contain colons (e.g. "error: timeout" or "def foo():");
+							// break only when starting another valid unseen schema key that has a value token.
+							if _, known := schema.Properties[nextKey]; known && !seen[nextKey] && i+1 < len(fields) {
+								break
+							}
+						} else {
 							break
 						}
 					}
@@ -997,9 +1006,13 @@ func isStructuredReadProbeArgs(fields []string, schema readProbeToolSchema) bool
 				i++
 			}
 			seen[key] = true
-			continue
 		}
-		if k, v, hasEq := strings.Cut(tok, "="); hasEq {
+	} else {
+		for _, tok := range fields {
+			k, v, hasEq := strings.Cut(tok, "=")
+			if !hasEq {
+				return false
+			}
 			key := strings.ToLower(k)
 			prop, ok := schema.Properties[key]
 			if !ok || seen[key] {
@@ -1010,10 +1023,7 @@ func isStructuredReadProbeArgs(fields []string, schema readProbeToolSchema) bool
 				return false
 			}
 			seen[key] = true
-			i++
-			continue
 		}
-		return false
 	}
 	for _, req := range schema.Required {
 		if !seen[req] {
@@ -1025,7 +1035,7 @@ func isStructuredReadProbeArgs(fields []string, schema readProbeToolSchema) bool
 
 func validateReadProbePropValue(prop readProbePropSpec, val string) bool {
 	val = strings.TrimSpace(val)
-	if val == "" || strings.HasSuffix(val, ":") {
+	if val == "" {
 		return false
 	}
 	switch prop.Type {

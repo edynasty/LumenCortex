@@ -1154,6 +1154,16 @@ func TestACIPhase1_14_DualAuditRemediationRegressions(t *testing.T) {
 				tool: "search_text",
 				args: sessionlog.ArgsText(json.RawMessage(`{"query":"dependencies numpy","path":"pyproject.toml","limit":20}`)),
 			},
+			{
+				name: "literal_equals_search_text_via_ArgsText",
+				tool: "search_text",
+				args: sessionlog.ArgsText(json.RawMessage(`{"query":"limit=20"}`)),
+			},
+			{
+				name: "literal_colon_and_equals_search_text_via_ArgsText",
+				tool: "search_text",
+				args: sessionlog.ArgsText(json.RawMessage(`{"path":"pyproject.toml","query":"error: limit=20"}`)),
+			},
 		}
 
 		for idx, tc := range probeCases {
