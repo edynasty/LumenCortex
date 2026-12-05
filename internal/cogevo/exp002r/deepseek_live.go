@@ -1471,10 +1471,22 @@ func validDeepSeekNoEchoPreflightReceiptUsage(r deepseekPreflightReceipt) bool {
 	if u.Reasoning != nil && (*u.Reasoning < 0 || *u.Reasoning > u.Completion) {
 		return false
 	}
+	if u.ReasoningCounterPresent != (u.Reasoning != nil) {
+		return false
+	}
 	if u.Cached != nil && (*u.Cached < 0 || *u.Cached > u.Prompt) {
 		return false
 	}
 	if u.CacheMiss != nil && (*u.CacheMiss < 0 || *u.CacheMiss > u.Prompt) {
+		return false
+	}
+	if u.Cached != nil && u.CacheMiss != nil {
+		cacheSum, ok := checkedAdd(*u.Cached, *u.CacheMiss)
+		if !ok || cacheSum != u.Prompt {
+			return false
+		}
+	}
+	if u.CacheCounterPresent != (u.Cached != nil || u.CacheMiss != nil) {
 		return false
 	}
 	return true

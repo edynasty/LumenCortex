@@ -1533,6 +1533,12 @@ func TestStage1BDeepSeekSolDeltaRegressions(t *testing.T) {
 			{"req2_usage_fault", "2", func(r *deepseekPreflightReceipt) { r.UsageFaults = []string{"unknown_usage_key"} }},
 			{"req1_wrong_tool_count", "1", func(r *deepseekPreflightReceipt) { r.ToolCallCount = 0 }},
 			{"req2_wrong_tool_count", "2", func(r *deepseekPreflightReceipt) { r.ToolCallCount = 1 }},
+			{"req1_contradictory_cache_split", "1", func(r *deepseekPreflightReceipt) {
+				one := int64(1)
+				r.Usage.Cached = &one
+				r.Usage.CacheMiss = &one
+				r.Usage.CacheCounterPresent = true
+			}},
 		} {
 			_ = os.WriteFile(filepath.Join(dir, "1-result.json"), origR1, 0o600)
 			_ = os.WriteFile(filepath.Join(dir, "2-result.json"), origR2, 0o600)
