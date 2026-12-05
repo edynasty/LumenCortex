@@ -15,7 +15,6 @@ import (
 	"github.com/edynasty/LumenCortex/host"
 	"github.com/edynasty/LumenCortex/hostapi"
 	"github.com/edynasty/LumenCortex/internal/mcp"
-	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/runtime"
 )
 
@@ -141,7 +140,7 @@ func (d *Daemon) handleConfigPatch(ctx context.Context, client *AuthenticatedCli
 		}
 		gen := d.BumpConfigGeneration()
 		d.coordMu.Unlock()
-		effect.MarkCommitted("")
+		effect.MarkCommitted()
 		if herr := d.checkPostEffectHook(hostapi.MethodConfigPatch); herr != nil {
 			return nil, herr
 		}
@@ -194,7 +193,7 @@ func (d *Daemon) handleConfigTrustSet(ctx context.Context, client *Authenticated
 		}
 		gen := d.BumpConfigGeneration()
 		d.coordMu.Unlock()
-		effect.MarkCommitted("")
+		effect.MarkCommitted()
 		if herr := d.checkPostEffectHook(hostapi.MethodConfigTrustSet); herr != nil {
 			return nil, herr
 		}
@@ -269,7 +268,7 @@ func (d *Daemon) handleCredentialsSet(ctx context.Context, client *Authenticated
 		if serr != nil {
 			return nil, mapCredentialError(name, serr)
 		}
-		effect.MarkCommitted("")
+		effect.MarkCommitted()
 		if herr := d.checkPostEffectHook(hostapi.MethodCredentialsSet); herr != nil {
 			return nil, herr
 		}
@@ -302,7 +301,7 @@ func (d *Daemon) handleCredentialsDelete(ctx context.Context, client *Authentica
 		if derr != nil {
 			return nil, mapCredentialError(name, derr)
 		}
-		effect.MarkCommitted("")
+		effect.MarkCommitted()
 		if herr := d.checkPostEffectHook(hostapi.MethodCredentialsDelete); herr != nil {
 			return nil, herr
 		}
@@ -371,23 +370,27 @@ func (d *Daemon) handleMCPConfigUpdate(ctx context.Context, client *Authenticate
 		d.coordMu.Unlock()
 		// WP-B2: mcp.json is already durably written on disk; any reload/encode error from here
 		// onward MUST preserve settled/outcome_unknown (or cleanup_pending) truth, NEVER rejected.
-		effect.MarkCommitted("")
+		effect.MarkCommitted()
 
-		// Reconcile affected live Engines so removed or modified MCP servers stop immediately.
-		reloadFailed := false
+		// Reconcile affected live Engines so removed or modified MCP servers stop immediately. An
+		// Engine that cannot apply the new document may keep running servers it removes or changes:
+		// the receipt stays cleanup_pending until each such Engine's teardown is verified
+		// (SOL-P2-CONS-01 / NEON-P2-CONSOL-04). An Engine without a global layer never ran a global
+		// server, so a global document leaves nothing running in it to clean up.
+		var failed []*runtime.Engine
 		if scopeKind == hostapi.ConfigScopeGlobal {
 			for _, eng := range d.workspaces.Engines() {
-				if rerr := eng.ReloadMCPConfig(mcp.ScopeGlobal, servers); rerr != nil {
-					reloadFailed = true
+				if rerr := eng.ReloadMCPConfig(mcp.ScopeGlobal, servers); rerr != nil && !errors.Is(rerr, mcp.ErrScopeUnavailable) {
+					failed = append(failed, eng)
 				}
 			}
 		} else if wsEng != nil {
 			if rerr := wsEng.ReloadMCPConfig(mcp.ScopeProject, servers); rerr != nil {
-				reloadFailed = true
+				failed = append(failed, wsEng)
 			}
 		}
-		if reloadFailed {
-			effect.MarkCommitted(session.HostDispositionCleanupPending)
+		if len(failed) > 0 {
+			effect.markCleanupPending(d.cleanup, failed...)
 		}
 		if herr := d.checkPostEffectHook(hostapi.MethodMCPConfigUpdate); herr != nil {
 			return nil, herr
@@ -462,7 +465,7 @@ func (d *Daemon) handlePluginsDesiredUpdate(ctx context.Context, client *Authent
 		d.coordMu.Unlock()
 		// WP-B2: plugins.json is already durably written on disk; reconcile or context errors from
 		// here onward MUST preserve settled truth (never regress to rejected).
-		effect.MarkCommitted("")
+		effect.MarkCommitted()
 
 		// Reconcile every currently open Engine in deterministic workspaceId order WITHOUT
 		// re-writing plugins.json; report per-workspace degraded/failure counts honestly.

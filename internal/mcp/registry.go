@@ -24,6 +24,11 @@ import (
 // ErrConfigConflict reports an optimistic CAS mismatch when saving mcp.json.
 var ErrConfigConflict = errors.New("mcp config file changed concurrently")
 
+// ErrScopeUnavailable reports that the registry has no global configuration layer (no global config
+// path was resolvable when it was created). Such a registry never loaded a global server, so it runs
+// none, and a global reload has nothing to apply to it.
+var ErrScopeUnavailable = errors.New("global mcp config path is unavailable")
+
 const (
 	MaxServers     = 64
 	MaxConfigBytes = 1 << 20
@@ -449,7 +454,7 @@ func (r *Registry) scopeLocked(scope string) (map[string]Config, string, error) 
 	switch scope {
 	case ScopeGlobal:
 		if r.globalConfigPath == "" {
-			return nil, "", errors.New("global mcp config path is unavailable")
+			return nil, "", ErrScopeUnavailable
 		}
 		return r.globalConfigs, r.globalConfigPath, nil
 	case ScopeProject, "":

@@ -153,6 +153,11 @@ var (
 	// ErrHostNamespaceRotatedByReclaim: store-wide reclaim retired the requester's own active
 	// namespace; the command was not admitted and must be resent in the fresh namespace.
 	ErrHostNamespaceRotatedByReclaim = fmt.Errorf("%w: rotated by store-wide reclaim", ErrHostNamespaceUnknown)
+	// ErrHostNamespaceAbsent is the ErrHostNamespaceUnknown refusal for a namespace the daemon's
+	// control domain holds no record of at all (pruned under the retired-namespace bound, or never
+	// issued), as opposed to one it fenced or refused. Every command still fails closed; only a read
+	// of a receipt the workspace already holds tells it apart (NEON-P2-CONSOL-03).
+	ErrHostNamespaceAbsent = fmt.Errorf("%w: the control domain holds no record of it", ErrHostNamespaceUnknown)
 
 	// ErrHostReceiptNotAcknowledgeable: the receipt is not a settled outcome-unknown receipt (still in
 	// flight, rejected, or settled with a known outcome and no reconciliation duty).
@@ -882,13 +887,38 @@ type HostReceiptAcknowledgement struct {
 	Receipt HostCommandReceipt
 }
 
-// IsAcknowledgedOutcomeUnknown reports the durable shape of an acknowledged outcome-unknown receipt:
-// a payload-preserving tombstone whose disposition no longer carries the reconciliation duty and
-// whose outcome is still the original truth ('outcome_unknown', or 'succeeded' when the effect was
-// known to commit but its reply was lost). Compaction never produces a tombstone with outcome
-// 'outcome_unknown', so that combination identifies an acknowledgement.
+// Durable outcome values of an acknowledged outcome-unknown receipt (SOL-P2-CONS-03 /
+// NEON-P2-CONSOL-02). Only AcknowledgeHostReceiptOutcomeUnknownIn writes them: no settlement,
+// recovery or compaction path produces them, so an ordinary tombstone (a clean session.delete, a
+// compacted clean receipt) can never look acknowledged. Each keeps the original outcome: unknown, or
+// succeeded when the effect was known to have committed but its reply was lost.
+const (
+	hostOutcomeAcknowledgedUnknown   = "acknowledged_outcome_unknown"
+	hostOutcomeAcknowledgedSucceeded = "acknowledged_succeeded"
+)
+
+// AcknowledgedOutcome reports whether rec is an acknowledged outcome-unknown receipt and, if so, its
+// original outcome ('outcome_unknown' or 'succeeded'). The durable shape is a payload-preserving
+// tombstone without disposition (no reconciliation duty left) whose outcome is one of the
+// acknowledgement-only values above.
+func AcknowledgedOutcome(rec HostCommandReceipt) (original string, ok bool) {
+	if rec.Phase != HostReceiptTombstone || rec.Disposition != HostDispositionNone {
+		return "", false
+	}
+	switch rec.Outcome {
+	case hostOutcomeAcknowledgedUnknown:
+		return "outcome_unknown", true
+	case hostOutcomeAcknowledgedSucceeded:
+		return "succeeded", true
+	default:
+		return "", false
+	}
+}
+
+// IsAcknowledgedOutcomeUnknown reports the durable shape of an acknowledged outcome-unknown receipt.
 func IsAcknowledgedOutcomeUnknown(rec HostCommandReceipt) bool {
-	return rec.Phase == HostReceiptTombstone && rec.Outcome == "outcome_unknown" && rec.Disposition == HostDispositionNone
+	_, ok := AcknowledgedOutcome(rec)
+	return ok
 }
 
 // AcknowledgeHostReceiptOutcomeUnknownIn records, inside an open BEGIN IMMEDIATE transaction, that the
@@ -901,15 +931,17 @@ func IsAcknowledgedOutcomeUnknown(rec HostCommandReceipt) bool {
 //   - Only phase='settled' with disposition='outcome_unknown' is acknowledgeable. In-flight rows
 //     (reserved/admitted), rejected rows and clean settled rows return ErrHostReceiptNotAcknowledgeable;
 //     cleanup_pending returns ErrHostReceiptCleanupPending and is never released here.
-//   - Acknowledging confirms the unknown result, NOT the original execution: the stored outcome is
-//     kept ('succeeded' stays, anything else becomes/stays 'outcome_unknown'; never 'failed' or a
-//     fabricated success). The row keeps its identity, method, intent digest, session/run binding and
+//   - Acknowledging confirms the unknown result, NOT the original execution: the stored outcome keeps
+//     the original truth ('succeeded' stays succeeded, anything else stays unknown; never 'failed' or a
+//     fabricated success) in an acknowledgement-only value, so a clean tombstone is never mistaken
+//     for an acknowledgement. The row keeps its identity, method, intent digest, session/run binding and
 //     sanitized payload, so replay of the command id still returns the fenced receipt and is never
 //     executed again.
 //   - The row becomes a tombstone without disposition: it no longer counts against the unresolved
 //     bounds, and like any clean row it is reclaimable once its namespace is retired. No extra row or
 //     audit table is written; updated_at and the tombstone shape are the durable audit record.
-//   - Idempotent: a repeated call returns AlreadyAcknowledged.
+//   - Idempotent: a repeated call returns AlreadyAcknowledged. Every other tombstone (clean deletion,
+//     compacted history) returns ErrHostReceiptNotAcknowledgeable.
 func AcknowledgeHostReceiptOutcomeUnknownIn(ctx context.Context, conn *sql.Conn, namespace, commandID, principalID, workspaceID, at string) (HostReceiptAcknowledgement, error) {
 	var out HostReceiptAcknowledgement
 	if err := checkHostID("namespace", namespace); err != nil {
@@ -950,9 +982,7 @@ func AcknowledgeHostReceiptOutcomeUnknownIn(ctx context.Context, conn *sql.Conn,
 	if workspaceID != "" && rec.WorkspaceID != workspaceID {
 		return out, ErrHostNamespaceUnknown
 	}
-	if rec.Phase == HostReceiptTombstone && rec.Disposition == HostDispositionNone && (rec.Outcome == "outcome_unknown" || rec.Outcome == "succeeded") {
-		// Already acknowledged (an acknowledged reply-lost success has the same durable shape as a
-		// compacted success): no reconciliation duty is left, so the call is an idempotent no-op.
+	if _, ok := AcknowledgedOutcome(rec); ok {
 		out.AlreadyAcknowledged = true
 		out.Receipt = rec
 		return out, nil
@@ -963,14 +993,14 @@ func AcknowledgeHostReceiptOutcomeUnknownIn(ctx context.Context, conn *sql.Conn,
 	if rec.Phase != HostReceiptSettled || rec.Disposition != HostDispositionOutcomeUnknown {
 		return out, ErrHostReceiptNotAcknowledgeable
 	}
-	outcome := rec.Outcome
-	if outcome != "succeeded" {
-		outcome = "outcome_unknown"
+	acknowledged := hostOutcomeAcknowledgedUnknown
+	if rec.Outcome == "succeeded" {
+		acknowledged = hostOutcomeAcknowledgedSucceeded
 	}
 	if _, err := conn.ExecContext(ctx, `UPDATE host_command_receipts
 		SET phase = 'tombstone', outcome = ?, disposition = '', updated_at = ?
 		WHERE namespace = ? AND command_id = ? AND phase = 'settled' AND disposition = 'outcome_unknown'`,
-		outcome, at, namespace, commandID); err != nil {
+		acknowledged, at, namespace, commandID); err != nil {
 		return out, err
 	}
 	rec, _, err = getHostReceiptRow(ctx, conn, namespace, commandID)

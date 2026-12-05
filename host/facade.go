@@ -106,6 +106,8 @@ type WorkspaceFacade struct {
 	diag               diagRing
 	testEncodeHook     func(method string, resp any) error
 	testPostEffectHook func(method string) error
+	// testRejectCommitHook runs just before a pre-effect refusal is durably settled as rejected.
+	testRejectCommitHook func(method string)
 
 	ctx       context.Context
 	cancel    context.CancelFunc

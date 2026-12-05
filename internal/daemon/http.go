@@ -722,12 +722,12 @@ func (s *IPCServer) defaultHandshake(_ context.Context, client *AuthenticatedCli
 	if minor < 2 {
 		version = "1.1"
 		caps = slices.DeleteFunc(caps, func(c hostapi.CapabilityStatus) bool {
-			return c.Name == hostapi.CapStartRefusals || isV13AddedCap(c.Name)
+			return c.Name == hostapi.CapStartRefusals || hostapi.IsV13AddedCapability(c.Name)
 		})
 	} else if minor == 2 {
 		version = "1.2"
 		caps = slices.DeleteFunc(caps, func(c hostapi.CapabilityStatus) bool {
-			return isV13AddedCap(c.Name)
+			return hostapi.IsV13AddedCapability(c.Name)
 		})
 	}
 	if minor < 3 {
@@ -811,16 +811,6 @@ func daemonHandshakeCapabilities(gate *host.GrantGate) []hostapi.CapabilityStatu
 		out = append(out, hostapi.CapabilityStatus{Name: name, Reason: unsup[name]})
 	}
 	return out
-}
-
-func isV13AddedCap(name string) bool {
-	switch name {
-	case hostapi.CapDaemonAdmin, hostapi.CapCredentialsRead, hostapi.CapCredentialsWrite,
-		hostapi.CapConfigTrustWrite, hostapi.CapConfigMCPWrite, hostapi.CapConfigPluginsWrite:
-		return true
-	default:
-		return false
-	}
 }
 
 func canonicalRequiredCapabilities(raw []string) ([]string, error) {

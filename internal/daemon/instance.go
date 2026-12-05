@@ -23,12 +23,18 @@ const (
 	endpointFileName   = "endpoint.json"
 	socketFileName     = "daemon.sock"
 	daemonLockID       = "daemon"
+	// daemonStateLockID names <stateDir>/daemon-state.lock: the exclusive owner of a persistent
+	// daemon state directory (SOL-P2-CONS-E01).
+	daemonStateLockID = "daemon-state"
 )
 
 var (
 	ErrDaemonAlreadyRunning = errors.New("daemon: another daemon instance already holds this profile")
-	ErrSocketPathTooLong    = errors.New("daemon: Unix domain socket path exceeds OS sun_path limit")
-	ErrInsecureRuntimePath  = errors.New("daemon: runtime or state path failed ownership/permission verification")
+	// ErrDaemonStateInUse reports that another daemon owns the persistent state directory, even when
+	// it serves another runtime directory (SOL-P2-CONS-E01).
+	ErrDaemonStateInUse    = errors.New("daemon: another daemon instance owns this state directory")
+	ErrSocketPathTooLong   = errors.New("daemon: Unix domain socket path exceeds OS sun_path limit")
+	ErrInsecureRuntimePath = errors.New("daemon: runtime or state path failed ownership/permission verification")
 )
 
 var validProfileName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$`)
@@ -119,18 +125,21 @@ type EndpointInfo struct {
 	StartedAt        time.Time `json:"startedAt"`
 }
 
-// Instance holds the exclusive single-instance daemon lock, the bound Unix domain socket listener,
-// and the published endpoint.json rendezvous metadata.
+// Instance holds the exclusive single-instance daemon lock, the exclusive ownership of the persistent
+// state directory, the bound Unix domain socket listener, and the published endpoint.json rendezvous
+// metadata.
 type Instance struct {
-	Paths    ProfilePaths
-	Endpoint EndpointInfo
-	Listener net.Listener
-	lock     *runlock.Lock
+	Paths     ProfilePaths
+	Endpoint  EndpointInfo
+	Listener  net.Listener
+	lock      *runlock.Lock
+	stateLock *runlock.Lock
 }
 
-// AcquireInstance acquires the single-instance daemon lock, validates private directory ownership
-// and Unix sun_path length (zero TCP fallback), safely cleans up any stale socket left by a dead
-// process, binds the 0600 Unix domain socket, and atomically writes endpoint.json.
+// AcquireInstance acquires the single-instance daemon lock and the exclusive ownership of the
+// persistent state directory, validates private directory ownership and Unix sun_path length (zero
+// TCP fallback), safely cleans up any stale socket left by a dead process, binds the 0600 Unix domain
+// socket, and atomically writes endpoint.json.
 func AcquireInstance(paths ProfilePaths) (*Instance, error) {
 	if runtime.GOOS == "windows" {
 		return nil, ErrWindowsIPCNotAuthorized
@@ -157,6 +166,25 @@ func AcquireInstance(paths ProfilePaths) (*Instance, error) {
 	defer func() {
 		if releaseLock {
 			_ = lock.Release()
+		}
+	}()
+
+	// The runtime lock only fences one endpoint. Startup recovery (orphaned receipts, cleanup
+	// obligations, revoked namespaces) rewrites the persistent state directory, which another
+	// runtime directory may name too, so a daemon also owns the state directory exclusively until it
+	// stops; a crashed owner releases it with its process (SOL-P2-CONS-E01). Administrative tools
+	// that open the state without owning it never run that recovery.
+	stateLock, err := runlock.TryAcquire(paths.StateDir, daemonStateLockID)
+	if err != nil {
+		if errors.Is(err, runlock.ErrHeld) {
+			return nil, ErrDaemonStateInUse
+		}
+		return nil, fmt.Errorf("daemon: acquire state directory lock: %w", err)
+	}
+	releaseStateLock := true
+	defer func() {
+		if releaseStateLock {
+			_ = stateLock.Release()
 		}
 	}()
 
@@ -205,16 +233,18 @@ func AcquireInstance(paths ProfilePaths) (*Instance, error) {
 
 	closeListener = false
 	releaseLock = false
+	releaseStateLock = false
 	return &Instance{
-		Paths:    paths,
-		Endpoint: ep,
-		Listener: ln,
-		lock:     lock,
+		Paths:     paths,
+		Endpoint:  ep,
+		Listener:  ln,
+		lock:      lock,
+		stateLock: stateLock,
 	}, nil
 }
 
 // Close closes the socket listener, removes endpoint.json and daemon.sock owned by this instance,
-// and releases the kernel single-instance lock.
+// and releases the state directory ownership, then the kernel single-instance lock.
 func (i *Instance) Close() error {
 	if i == nil {
 		return nil
@@ -231,6 +261,10 @@ func (i *Instance) Close() error {
 	}
 	if err := os.Remove(i.Paths.SocketPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 		errs = append(errs, err)
+	}
+	if i.stateLock != nil {
+		errs = append(errs, i.stateLock.Release())
+		i.stateLock = nil
 	}
 	if i.lock != nil {
 		errs = append(errs, i.lock.Release())

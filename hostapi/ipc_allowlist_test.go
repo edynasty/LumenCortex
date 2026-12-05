@@ -1,6 +1,8 @@
 package hostapi_test
 
 import (
+	"encoding/json"
+	"os"
 	"slices"
 	"testing"
 
@@ -91,4 +93,63 @@ func TestIPCAllowlistCoversEntireCatalog(t *testing.T) {
 	if hostapi.IPCMethodAllowed("future.unknown") {
 		t.Fatal("unknown method reported IPCMethodAllowed=true")
 	}
+}
+
+// SOL-P2-CONS-02 / NEON-P2-CONSOL-01: the capabilities Host API 1.3 added are exactly the 1.3 schema
+// names that no frozen 1.0, 1.1 or 1.2 schema lists (as supported or unsupported). Every handshake
+// transport filters 1.0-1.2 offers with IsV13AddedCapability, so a capability added in 1.3 and
+// missing here would leak into a frozen negotiation.
+func TestV13AddedCapabilitiesMatchFrozenSchemas(t *testing.T) {
+	frozen := map[string]bool{}
+	for _, path := range []string{schemaPath, schemaV11Path, schemaV12Path} {
+		for _, name := range schemaCapabilityNames(t, path) {
+			frozen[name] = true
+		}
+	}
+	current := schemaCapabilityNames(t, schemaV13Path)
+	added := 0
+	for _, name := range current {
+		if got, want := hostapi.IsV13AddedCapability(name), !frozen[name]; got != want {
+			t.Errorf("IsV13AddedCapability(%q) = %v, want %v", name, got, want)
+		}
+		if !frozen[name] {
+			added++
+		}
+	}
+	if !slices.Contains(current, hostapi.CapReceiptsAcknowledge) || !hostapi.IsV13AddedCapability(hostapi.CapReceiptsAcknowledge) {
+		t.Fatalf("%s is a Host API 1.3 addition", hostapi.CapReceiptsAcknowledge)
+	}
+	if added == 0 {
+		t.Fatal("the 1.3 schema adds no capability: the schema files were not read")
+	}
+	if hostapi.IsV13AddedCapability("future.unknown.v1") {
+		t.Fatal("an unknown capability is not a 1.3 addition")
+	}
+}
+
+func schemaCapabilityNames(t *testing.T, path string) []string {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Capabilities struct {
+			Supported   []string `json:"supported"`
+			Unsupported []struct {
+				Name string `json:"name"`
+			} `json:"unsupported"`
+		} `json:"capabilities"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("%s: %v", path, err)
+	}
+	names := slices.Clone(doc.Capabilities.Supported)
+	for _, u := range doc.Capabilities.Unsupported {
+		names = append(names, u.Name)
+	}
+	if len(names) == 0 {
+		t.Fatalf("%s lists no capability", path)
+	}
+	return names
 }

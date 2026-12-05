@@ -37,12 +37,12 @@ func handleHandshake(ctx context.Context, h *callEnv, raw json.RawMessage) (any,
 		// Before 1.2 the server reported 1.1 even to a 1.0 client. Preserve that answer.
 		version = "1.1"
 		caps = slices.DeleteFunc(caps, func(c hostapi.CapabilityStatus) bool {
-			return c.Name == hostapi.CapStartRefusals || isV13OnlyAddedCapability(c.Name)
+			return c.Name == hostapi.CapStartRefusals || hostapi.IsV13AddedCapability(c.Name)
 		})
 	} else if minor == 2 {
 		version = "1.2"
 		caps = slices.DeleteFunc(caps, func(c hostapi.CapabilityStatus) bool {
-			return isV13OnlyAddedCapability(c.Name)
+			return hostapi.IsV13AddedCapability(c.Name)
 		})
 	}
 	byName := make(map[string]hostapi.CapabilityStatus, len(caps))
@@ -87,19 +87,6 @@ func handleHandshake(ctx context.Context, h *callEnv, raw json.RawMessage) (any,
 		HostAPI: version, WireProtocol: h.cc.WireProtocol, ProductVersion: h.product, Transport: transport,
 		ServerInstanceID: instID, CommandNamespace: ns, Workspace: ws, Capabilities: caps,
 	}, nil
-}
-
-// isV13OnlyAddedCapability identifies capabilities that did not exist in v1.0/v1.1/v1.2 handshakes.
-// CapDaemonDetach, CapReceiptsDurable and CapConfiguration existed in v1.0-v1.2 as unsupported, so
-// they stay listed (with Supported=false on Embedded).
-func isV13OnlyAddedCapability(name string) bool {
-	switch name {
-	case hostapi.CapDaemonAdmin, hostapi.CapCredentialsRead, hostapi.CapCredentialsWrite,
-		hostapi.CapConfigTrustWrite, hostapi.CapConfigMCPWrite, hostapi.CapConfigPluginsWrite:
-		return true
-	default:
-		return false
-	}
 }
 
 // capabilities is the handshake's capability list: every implemented capability (supported,

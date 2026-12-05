@@ -300,8 +300,8 @@ func TestP2Final02AdmissionBoundsWorkspaceAndGlobal(t *testing.T) {
 			t.Fatalf("AcknowledgeRetiredOutcomeUnknown: acked=%v err=%v", acked, err)
 		}
 		tomb, err := g2.Get(ctx, ns1.Namespace, "unk-1-0", "cli-rot")
-		if err != nil || tomb.Phase != session.HostReceiptTombstone || tomb.Outcome != "outcome_unknown" || tomb.Disposition != "" {
-			t.Fatalf("acknowledged receipt = %+v err=%v, want tombstone/outcome_unknown/empty-disp", tomb, err)
+		if original, ok := session.AcknowledgedOutcome(tomb); err != nil || !ok || original != "outcome_unknown" {
+			t.Fatalf("acknowledged receipt = %+v err=%v, want an acknowledged tombstone keeping outcome_unknown", tomb, err)
 		}
 		pubTomb := globalReceiptToPublic(tomb)
 		if pubTomb.Outcome != hostapi.OutcomeUnknown {

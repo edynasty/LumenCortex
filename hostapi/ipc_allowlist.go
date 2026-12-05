@@ -174,6 +174,24 @@ func IsDaemonOnlyCapability(name string) bool {
 	}
 }
 
+// IsV13AddedCapability reports whether Host API 1.3 introduced name. Handshakes that negotiate a
+// frozen 1.0, 1.1 or 1.2 contract never list such a capability and refuse it as a required
+// capability with NOT_SUPPORTED (SOL-P2-CONS-02 / NEON-P2-CONSOL-01). CapDaemonDetach,
+// CapReceiptsDurable and CapConfiguration are not 1.3 additions: the frozen schemas already listed
+// them as unsupported, so those handshakes keep listing them that way. This is the one list every
+// transport filters with; TestV13AddedCapabilitiesMatchFrozenSchemas derives it from the frozen
+// schema files.
+func IsV13AddedCapability(name string) bool {
+	switch name {
+	case CapDaemonAdmin, CapCredentialsRead, CapCredentialsWrite,
+		CapConfigTrustWrite, CapConfigMCPWrite, CapConfigPluginsWrite,
+		CapReceiptsAcknowledge:
+		return true
+	default:
+		return false
+	}
+}
+
 // IsEmbeddedOnlyCapability reports whether name belongs exclusively to Embedded-only legacy methods
 // and must be reported as Supported=false on daemon IPC handshakes.
 func IsEmbeddedOnlyCapability(name string) bool {

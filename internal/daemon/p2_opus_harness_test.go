@@ -34,8 +34,10 @@ type p2oEnv struct {
 	base, wsDir, daemonState string
 	qp                       *p2oProvider
 	openEngine               func(context.Context, string) (*runtime.Engine, error)
-	d                        *Daemon
-	cli                      *http.Client
+	// cleanupRetry is passed to Config.CleanupRetry on the next start.
+	cleanupRetry time.Duration
+	d            *Daemon
+	cli          *http.Client
 }
 
 func p2oNewEnv(t *testing.T, openEngine func(context.Context, string) (*runtime.Engine, error)) *p2oEnv {
@@ -82,6 +84,7 @@ func (e *p2oEnv) start(t *testing.T) {
 		StateDir:        e.daemonState,
 		ProviderFactory: func(config.ResolvedModel) (protocol.Provider, error) { return e.qp, nil },
 		OpenEngine:      e.openEngine,
+		CleanupRetry:    e.cleanupRetry,
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -276,7 +276,7 @@ func (g *GlobalReceiptStore) Verify(ctx context.Context, info host.WorkspaceCont
 			_ = conn.QueryRowContext(ctx, `SELECT namespace FROM host_command_namespaces
 				WHERE principal_id = ? AND workspace_id = ? AND status = 'active'
 				ORDER BY created_at DESC LIMIT 1`, info.PrincipalID, GlobalControlWorkspace).Scan(&activeNS)
-			semanticErr = session.ErrHostNamespaceUnknown
+			semanticErr = session.ErrHostNamespaceAbsent
 			return nil
 		}
 		if qErr != nil {
@@ -830,7 +830,7 @@ func (g *GlobalReceiptStore) LookupNamespace(ctx context.Context, namespace, pri
 		_ = g.db.QueryRowContext(ctx, `SELECT namespace FROM host_command_namespaces
 			WHERE principal_id = ? AND workspace_id = ? AND status = 'active'
 			ORDER BY created_at DESC LIMIT 1`, principalID, GlobalControlWorkspace).Scan(&activeNS)
-		return "", activeNS, session.ErrHostNamespaceUnknown
+		return "", activeNS, session.ErrHostNamespaceAbsent
 	}
 	if qErr != nil {
 		return "", "", qErr
@@ -1022,15 +1022,24 @@ func (g *GlobalReceiptStore) AcknowledgeRetiredOutcomeUnknown(ctx context.Contex
 
 // Commit settles or rejects a global control receipt atomically (preserving monotonicity) and
 // runs bounded retention/auto-rotation/GC under the same BEGIN IMMEDIATE transaction (WP-B1).
-func (g *GlobalReceiptStore) Commit(ctx context.Context, rec session.HostCommandReceipt) error {
+// A cleanup_pending receipt is committed together with one durable cleanup obligation per Engine
+// state directory whose teardown it waits for, and refused without one: an obligation Core cannot
+// verify would hold the unresolved budget forever (SOL-P2-CONS-01).
+func (g *GlobalReceiptStore) Commit(ctx context.Context, rec session.HostCommandReceipt, cleanupStateDirs ...string) error {
 	if rec.WorkspaceID == "" {
 		rec.WorkspaceID = GlobalControlWorkspace
+	}
+	if (rec.Disposition == session.HostDispositionCleanupPending) != (len(cleanupStateDirs) > 0) {
+		return errors.New("daemon: a cleanup_pending global receipt needs the Engine teardowns it waits for, and only it")
 	}
 	policy := g.RetentionPolicy()
 	n := g.commits.Add(1)
 	checkMaintain := rec.Phase == session.HostReceiptSettled || rec.Phase == session.HostReceiptRejected || rec.Phase == session.HostReceiptTombstone
 	return g.writeTx(ctx, func(conn *sql.Conn) error {
 		if err := session.RecordHostReceiptIn(ctx, conn, rec); err != nil {
+			return err
+		}
+		if err := insertCleanupObligationsIn(ctx, conn, rec.Namespace, rec.CommandID, cleanupStateDirs); err != nil {
 			return err
 		}
 		if !checkMaintain {
@@ -1225,7 +1234,9 @@ func pruneGlobalRetiredIn(ctx context.Context, conn *sql.Conn, maxRetiredReceipt
 // LookupNamespace, Reserve, FilterRetiredNamespaces), which all fail closed for unknown names, and
 // namespaces are minted only as fresh random gns_ tokens, so deletion cannot make an old command
 // executable again. Its workspace_receipt_continuity rows cascade with it: they fence only that
-// namespace, which is already unusable once it is unknown.
+// namespace, which is already unusable once it is unknown. A workspace that still holds receipts of
+// the namespace refuses every command in it but keeps those receipts readable to the principal
+// recorded on its local mirror (ErrHostNamespaceAbsent, NEON-P2-CONSOL-03).
 func pruneGlobalEmptyRetiredNamespacesIn(ctx context.Context, conn *sql.Conn, maxRetiredNamespaces int) (int, error) {
 	if maxRetiredNamespaces < 0 {
 		maxRetiredNamespaces = 0
@@ -1335,6 +1346,15 @@ CREATE TABLE IF NOT EXISTS workspace_receipt_continuity (
   PRIMARY KEY (namespace, workspace_id)
 ) STRICT;
 CREATE INDEX IF NOT EXISTS idx_global_ws_continuity_ws ON workspace_receipt_continuity(workspace_id, status);
+CREATE TABLE IF NOT EXISTS global_cleanup_obligations (
+  namespace  TEXT NOT NULL,
+  command_id TEXT NOT NULL,
+  state_dir  TEXT NOT NULL CHECK(length(state_dir) BETWEEN 1 AND 4096),
+  owner_pid  INTEGER NOT NULL CHECK(owner_pid > 0),
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (namespace, command_id, state_dir),
+  FOREIGN KEY (namespace, command_id) REFERENCES host_command_receipts(namespace, command_id) ON DELETE CASCADE
+) STRICT;
 `
 	_, err := db.ExecContext(ctx, ddl)
 	return err

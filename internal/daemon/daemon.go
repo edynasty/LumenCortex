@@ -32,6 +32,9 @@ type Config struct {
 	OpenEngine func(ctx context.Context, canonicalPath string) (*runtime.Engine, error)
 	// PeerVerifier overrides OS peer-credential verification in tests.
 	PeerVerifier func(net.Conn) (PeerCredentials, error)
+	// CleanupRetry is the first delay before Core re-verifies an unverified cleanup obligation of a
+	// cleanup_pending global receipt (doubling on each failed attempt). Zero uses the default.
+	CleanupRetry time.Duration
 }
 
 // Daemon is the single-instance local Go daemon hosting shared canonical workspace Engines and
@@ -43,6 +46,7 @@ type Daemon struct {
 	clients        *ClientStore
 	globalReceipts *GlobalReceiptStore
 	workspaces     *WorkspaceManager
+	cleanup        *cleanupTracker
 	ipc            *IPCServer
 
 	flightMu     sync.Mutex
@@ -130,6 +134,14 @@ func Start(cfg Config) (*Daemon, error) {
 		_ = globalReceipts.Close()
 		_ = inst.Close()
 		return nil, fmt.Errorf("daemon: reconcile revoked client namespaces: %w", err)
+	}
+	d.cleanup = newCleanupTracker(globalReceipts, wsMgr.holdsEngine, cfg.CleanupRetry)
+	// Discharge the cleanup obligations of earlier daemons that the restart rule verifies, before
+	// any request is served (SOL-P2-CONS-01).
+	if err := d.cleanup.start(context.Background()); err != nil {
+		_ = globalReceipts.Close()
+		_ = inst.Close()
+		return nil, fmt.Errorf("daemon: verify cleanup obligations: %w", err)
 	}
 
 	d.ipc = NewIPCServer(IPCServerConfig{
@@ -271,6 +283,7 @@ func (d *Daemon) Shutdown(ctx context.Context) error {
 		cancel()
 
 		d.workspaces.StopAll(ctx)
+		d.cleanup.close(ctx)
 		_ = d.globalReceipts.Close()
 		shutErr = d.instance.Close()
 		<-d.serveDone
@@ -334,6 +347,7 @@ func globalReceiptToPublic(rec session.HostCommandReceipt) hostapi.CommandReceip
 		Durability:       hostapi.ReceiptDurabilityDurable,
 		DispositionRef:   rec.Disposition,
 	}
+	outcome := rec.Outcome
 	switch rec.Phase {
 	case session.HostReceiptReserved:
 		out.Phase = hostapi.PhaseAdmitted
@@ -354,17 +368,17 @@ func globalReceiptToPublic(rec session.HostCommandReceipt) hostapi.CommandReceip
 		}
 	case session.HostReceiptTombstone:
 		out.Phase = hostapi.PhaseSettled
-		if rec.Outcome == "" {
-			out.Outcome = hostapi.OutcomeSucceeded
-		}
-		if session.IsAcknowledgedOutcomeUnknown(rec) {
+		if original, ok := session.AcknowledgedOutcome(rec); ok {
+			outcome = original
 			out.DispositionRef = hostapi.ReceiptDispositionOutcomeUnknownAcknowledged
+		} else if outcome == "" {
+			out.Outcome = hostapi.OutcomeSucceeded
 		}
 		if out.DispositionRef == "" {
 			out.DispositionRef = "tombstone"
 		}
 	}
-	switch rec.Outcome {
+	switch outcome {
 	case "succeeded":
 		out.Outcome = hostapi.OutcomeSucceeded
 	case "failed":
@@ -387,6 +401,9 @@ type GlobalEffect struct {
 	inProgress  bool
 	committed   bool
 	disposition string
+	// cleanup names the Engines whose teardown a cleanup_pending receipt waits for. The cleanup
+	// tracker holds them from markCleanupPending until the receipt commit is known.
+	cleanup []*runtime.Engine
 }
 
 // MarkInProgress records that the handler has entered an irreversible disk/lifecycle write.
@@ -397,14 +414,22 @@ func (e *GlobalEffect) MarkInProgress() {
 }
 
 // MarkCommitted records that the irreversible side effect has landed on disk or in daemon state.
-// Optional disposition (e.g. session.HostDispositionCleanupPending) is preserved on receipt settlement.
-func (e *GlobalEffect) MarkCommitted(disposition string) {
+func (e *GlobalEffect) MarkCommitted() {
 	if e != nil {
 		e.inProgress = true
 		e.committed = true
-		if disposition != "" {
-			e.disposition = disposition
-		}
+	}
+}
+
+// markCleanupPending records a committed side effect whose cleanup is not yet verified: each of the
+// engines must finish its teardown before Core releases the receipt (SOL-P2-CONS-01). The receipt is
+// committed with one durable obligation per Engine, and the tracker verifies and discharges them.
+func (e *GlobalEffect) markCleanupPending(tracker *cleanupTracker, engines ...*runtime.Engine) {
+	e.MarkCommitted()
+	e.disposition = session.HostDispositionCleanupPending
+	for _, eng := range engines {
+		tracker.hold(eng)
+		e.cleanup = append(e.cleanup, eng)
 	}
 }
 
@@ -527,6 +552,29 @@ func (d *Daemon) RunGlobalDurable(
 	}
 
 	effect := &GlobalEffect{}
+	// commit settles the receipt. A cleanup_pending receipt is committed with one durable obligation
+	// per Engine the effect names, and only a committed one hands them to the cleanup tracker; every
+	// other exit releases the tracker's holds (SOL-P2-CONS-01).
+	attached := false
+	defer func() {
+		if !attached {
+			d.cleanup.release(effect.cleanup)
+		}
+	}()
+	commit := func(rec session.HostCommandReceipt) error {
+		var stateDirs []string
+		if rec.Disposition == session.HostDispositionCleanupPending {
+			stateDirs = engineStateDirs(effect.cleanup)
+		}
+		if err := d.globalReceipts.Commit(context.WithoutCancel(ctx), rec, stateDirs...); err != nil {
+			return err
+		}
+		if len(stateDirs) > 0 {
+			d.cleanup.attach(effect.cleanup, rec.Namespace, rec.CommandID)
+			attached = true
+		}
+		return nil
+	}
 	resp, execErr := execFn(effect)
 	if execErr != nil {
 		// WP-B2: Never falsely settle as 'rejected' once an irreversible global side effect
@@ -544,7 +592,7 @@ func (d *Daemon) RunGlobalDurable(
 			unkRec.Phase = session.HostReceiptSettled
 			unkRec.Outcome = outcome
 			unkRec.Disposition = disp
-			if cerr := d.globalReceipts.Commit(context.WithoutCancel(ctx), unkRec); cerr != nil {
+			if cerr := commit(unkRec); cerr != nil {
 				return nil, nil, hostapi.NewError(hostapi.CodeOutcomeUnknown, "global command side effect may have committed, and durable receipt settlement failed; reconcile via command.receipt")
 			}
 			pub := globalReceiptToPublic(unkRec)
@@ -558,7 +606,7 @@ func (d *Daemon) RunGlobalDurable(
 		rejRec := baseRec
 		rejRec.Phase = session.HostReceiptRejected
 		rejRec.ErrorJSON = string(errRaw)
-		if cerr := d.globalReceipts.Commit(context.WithoutCancel(ctx), rejRec); cerr != nil {
+		if cerr := commit(rejRec); cerr != nil {
 			// P2INC-OPUS-F04: the refusal is not durably recorded, so command.receipt cannot report it
 			// (the reservation stays in flight and startup recovery settles it outcome_unknown). Never
 			// answer with a rejection the durable record does not hold.
@@ -576,12 +624,17 @@ func (d *Daemon) RunGlobalDurable(
 		rawOut, encErr = json.Marshal(resp)
 	}
 	if encErr != nil || len(rawOut) > hostapi.MaxPageBytes {
-		// V12-04: global side effect ALREADY committed; never mark rejected.
+		// V12-04: global side effect ALREADY committed; never mark rejected. An unverified cleanup
+		// stays cleanup_pending: its release then leaves outcome_unknown, because no result was
+		// recorded for the caller (SOL-P2-CONS-01).
 		unkRec := baseRec
 		unkRec.Phase = session.HostReceiptSettled
 		unkRec.Outcome = "succeeded"
 		unkRec.Disposition = session.HostDispositionOutcomeUnknown
-		_ = d.globalReceipts.Commit(context.WithoutCancel(ctx), unkRec)
+		if effect.disposition == session.HostDispositionCleanupPending {
+			unkRec.Disposition = session.HostDispositionCleanupPending
+		}
+		_ = commit(unkRec)
 		return nil, nil, hostapi.NewError(hostapi.CodeOutcomeUnknown, "global command committed, but response encoding failed; reconcile via command.receipt")
 	}
 
@@ -590,7 +643,7 @@ func (d *Daemon) RunGlobalDurable(
 	settledRec.Outcome = "succeeded"
 	settledRec.Disposition = effect.disposition
 	settledRec.ResultJSON = string(rawOut)
-	if cerr := d.globalReceipts.Commit(context.WithoutCancel(ctx), settledRec); cerr != nil {
+	if cerr := commit(settledRec); cerr != nil {
 		// P2-FINAL-03 (SOL-P2-F03): global side effect ALREADY committed, but durable receipt
 		// settlement write failed. Never return INTERNAL or fabricate unpersisted settled receipt
 		// details; preserve the 'reserved' row & replay fence and return honest OUTCOME_UNKNOWN
@@ -653,7 +706,7 @@ func (d *Daemon) handleWorkspaceOpen(ctx context.Context, client *AuthenticatedC
 		if err != nil {
 			return nil, err
 		}
-		effect.MarkCommitted("")
+		effect.MarkCommitted()
 		if herr := d.checkPostEffectHook(hostapi.MethodWorkspaceOpen); herr != nil {
 			return nil, herr
 		}
@@ -673,7 +726,7 @@ func (d *Daemon) handleWorkspaceRelease(ctx context.Context, client *Authenticat
 		if err != nil {
 			return nil, err
 		}
-		effect.MarkCommitted("")
+		effect.MarkCommitted()
 		if herr := d.checkPostEffectHook(hostapi.MethodWorkspaceRelease); herr != nil {
 			return nil, herr
 		}
@@ -689,15 +742,21 @@ func (d *Daemon) handleWorkspaceClose(ctx context.Context, client *Authenticated
 	digest := PlainIntentDigest(hostapi.MethodWorkspaceClose, client.ClientID, req.Params)
 	return d.RunGlobalDurable(ctx, client, hostapi.MethodWorkspaceClose, req, digest, func(effect *GlobalEffect) (any, error) {
 		effect.MarkInProgress()
-		res, err := d.workspaces.Close(ctx, client, p.Scope.WorkspaceID, p.Confirm)
+		res, unfinished, err := d.workspaces.Close(ctx, client, p.Scope.WorkspaceID, p.Confirm)
 		if err != nil {
 			return nil, err
 		}
-		disp := ""
-		if res.State == hostapi.WorkspaceStateClosed && res.Unconfirmed {
-			disp = session.HostDispositionCleanupPending
+		if unfinished != nil {
+			// The workspace left the pool with its teardown unconfirmed: Core keeps the obligation
+			// and verifies that Engine's teardown before it releases the receipt (SOL-P2-CONS-01).
+			effect.markCleanupPending(d.cleanup, unfinished)
+		} else {
+			effect.MarkCommitted()
+			if res.State == hostapi.WorkspaceStateClosed {
+				// An Engine an mcp.config.update obligation waits for may just have left the pool.
+				d.cleanup.poke()
+			}
 		}
-		effect.MarkCommitted(disp)
 		if herr := d.checkPostEffectHook(hostapi.MethodWorkspaceClose); herr != nil {
 			return nil, herr
 		}
@@ -752,7 +811,7 @@ func (d *Daemon) handleDaemonDrain(ctx context.Context, client *AuthenticatedCli
 			d.quiescing = true
 			d.mu.Unlock()
 			d.workspaces.SetQuiescing(true)
-			effect.MarkCommitted("")
+			effect.MarkCommitted()
 			if herr := d.checkPostEffectHook(hostapi.MethodDaemonDrain); herr != nil {
 				return nil, herr
 			}
@@ -770,7 +829,7 @@ func (d *Daemon) handleDaemonDrain(ctx context.Context, client *AuthenticatedCli
 			d.quiescing = false
 			d.mu.Unlock()
 			d.workspaces.SetQuiescing(false)
-			effect.MarkCommitted("")
+			effect.MarkCommitted()
 			if herr := d.checkPostEffectHook(hostapi.MethodDaemonDrain); herr != nil {
 				return nil, herr
 			}
@@ -788,7 +847,7 @@ func (d *Daemon) handleDaemonDrain(ctx context.Context, client *AuthenticatedCli
 				}
 				d.mu.Unlock()
 				d.workspaces.SetQuiescing(true)
-				effect.MarkCommitted("")
+				effect.MarkCommitted()
 				if herr := d.checkPostEffectHook(hostapi.MethodDaemonDrain); herr != nil {
 					return nil, herr
 				}
@@ -802,7 +861,7 @@ func (d *Daemon) handleDaemonDrain(ctx context.Context, client *AuthenticatedCli
 			d.stopping = true
 			d.quiescing = true
 			d.mu.Unlock()
-			effect.MarkCommitted("")
+			effect.MarkCommitted()
 			wsSnap := d.workspaces.List(ctx, client)
 			// Trigger asynchronous shutdown right after returning the stopping confirmation so the
 			// caller receives a clean response before the listener closes.

@@ -229,59 +229,51 @@ func (f *WorkspaceFacade) continuityInfo(ctx context.Context, namespace, princip
 // workspace SQLite host_command_namespaces table ONLY when external continuity proof confirms the
 // workspace database has not been restored to an older backup or rebuilt (P2-FINAL-01).
 func (f *WorkspaceFacade) syncNamespaceFromDaemon(ctx context.Context, cc *CallContext, namespace string) error {
+	_, err := f.verifyDaemonNamespace(ctx, cc, namespace)
+	return err
+}
+
+// verifyDaemonNamespace is syncNamespaceFromDaemon that also reports absent: the refusal is because
+// the daemon's control domain holds no record of the namespace at all (session.ErrHostNamespaceAbsent:
+// pruned under the retired-namespace bound, or never issued). A fenced, foreign or otherwise refused
+// namespace never reports absent.
+func (f *WorkspaceFacade) verifyDaemonNamespace(ctx context.Context, cc *CallContext, namespace string) (absent bool, err error) {
 	if cc == nil {
-		return nil
+		return false, nil
 	}
-	if cc.WorkspaceContinuity != nil {
-		info, err := f.continuityInfo(ctx, namespace, cc.ClientID)
-		if err != nil {
-			return f.mapError(err)
+	var status, activeNS string
+	switch {
+	case cc.WorkspaceContinuity != nil:
+		info, ierr := f.continuityInfo(ctx, namespace, cc.ClientID)
+		if ierr != nil {
+			return false, f.mapError(ierr)
 		}
-		status, activeNS, err := cc.WorkspaceContinuity.Verify(ctx, info)
-		if err != nil {
-			if errors.Is(err, session.ErrHostNamespaceUnknown) {
-				// Fail closed locally as well so a stale active mirror can never survive.
-				_ = f.engine.RetireHostNamespaceIfPresent(context.WithoutCancel(ctx), namespace, cc.ClientID, f.workspaceID)
-				if activeNS == "" {
-					activeNS = f.activeDurableNamespace(ctx, cc)
-				}
-				return reconcile(activeNS)
-			}
-			if errors.Is(err, session.ErrHostReceiptForbidden) {
-				return hostapi.NewError(hostapi.CodePermissionDenied, "command namespace belongs to another client")
-			}
-			return f.mapError(err)
-		}
-		if status == session.HostNamespaceActive || status == session.HostNamespaceRetired {
-			if serr := f.engine.SyncHostNamespace(ctx, namespace, cc.ClientID, f.workspaceID, status); serr != nil {
-				return f.mapDurableReceiptError(ctx, cc, serr)
-			}
-		}
-		return nil
+		status, activeNS, err = cc.WorkspaceContinuity.Verify(ctx, info)
+	case cc.ResolveDaemonNamespace != nil:
+		status, activeNS, err = cc.ResolveDaemonNamespace(ctx, namespace)
+	default:
+		return false, nil
 	}
-	if cc.ResolveDaemonNamespace == nil {
-		return nil
-	}
-	status, activeNS, err := cc.ResolveDaemonNamespace(ctx, namespace)
 	if err != nil {
 		if errors.Is(err, session.ErrHostNamespaceUnknown) {
+			// Fail closed locally as well so a stale active mirror can never survive.
 			_ = f.engine.RetireHostNamespaceIfPresent(context.WithoutCancel(ctx), namespace, cc.ClientID, f.workspaceID)
 			if activeNS == "" {
 				activeNS = f.activeDurableNamespace(ctx, cc)
 			}
-			return reconcile(activeNS)
+			return errors.Is(err, session.ErrHostNamespaceAbsent), reconcile(activeNS)
 		}
 		if errors.Is(err, session.ErrHostReceiptForbidden) {
-			return hostapi.NewError(hostapi.CodePermissionDenied, "command namespace belongs to another client")
+			return false, hostapi.NewError(hostapi.CodePermissionDenied, "command namespace belongs to another client")
 		}
-		return f.mapError(err)
+		return false, f.mapError(err)
 	}
 	if status == session.HostNamespaceActive || status == session.HostNamespaceRetired {
 		if serr := f.engine.SyncHostNamespace(ctx, namespace, cc.ClientID, f.workspaceID, status); serr != nil {
-			return f.mapDurableReceiptError(ctx, cc, serr)
+			return false, f.mapDurableReceiptError(ctx, cc, serr)
 		}
 	}
-	return nil
+	return false, nil
 }
 
 // reconcileRetiredDaemonNamespaces synchronizes verified globally-retired (or fenced/pruned)
@@ -578,6 +570,7 @@ func durableToPublicReceipt(rec session.HostCommandReceipt) hostapi.CommandRecei
 	if rec.RunEpoch > 0 {
 		out.SessionEpoch = strconv.FormatInt(rec.RunEpoch, 10)
 	}
+	outcome := rec.Outcome
 	switch rec.Phase {
 	case session.HostReceiptReserved:
 		out.Phase = hostapi.PhaseAdmitted
@@ -593,11 +586,11 @@ func durableToPublicReceipt(rec session.HostCommandReceipt) hostapi.CommandRecei
 		out.Error = decodeSanitizedError(rec.ErrorJSON)
 	case session.HostReceiptTombstone:
 		out.Phase = hostapi.PhaseSettled
-		if rec.Outcome == "" {
-			out.Outcome = hostapi.OutcomeSucceeded
-		}
-		if session.IsAcknowledgedOutcomeUnknown(rec) {
+		if original, ok := session.AcknowledgedOutcome(rec); ok {
+			outcome = original
 			out.DispositionRef = hostapi.ReceiptDispositionOutcomeUnknownAcknowledged
+		} else if outcome == "" {
+			out.Outcome = hostapi.OutcomeSucceeded
 		}
 		if out.DispositionRef == "" {
 			out.DispositionRef = "tombstone"
@@ -605,7 +598,7 @@ func durableToPublicReceipt(rec session.HostCommandReceipt) hostapi.CommandRecei
 	default:
 		out.Phase = hostapi.ReceiptPhase(rec.Phase)
 	}
-	switch rec.Outcome {
+	switch outcome {
 	case "succeeded":
 		out.Outcome = hostapi.OutcomeSucceeded
 	case "failed":
@@ -741,19 +734,28 @@ func (h *callEnv) durableStartHost(
 			cp := *he
 			storedErr = cp.WithDetails(hostapi.StartRefusalDetails{Reason: refusal})
 		}
-		rejRec := baseRec
-		rejRec.Phase = session.HostReceiptRejected
-		rejRec.ErrorJSON = encodeSanitizedError(storedErr)
-		_ = h.engine.CommitHostReceipt(context.WithoutCancel(ctx), rejRec)
-		h.maybeRotateSaturatedDaemonNamespace(ctx, h.cc, namespace)
-		if refusal != "" {
-			generation, _ := ctx.Value(callGrantKey{}).(uint64)
+		rejectErr := h.commitRejectedReceipt(ctx, baseRec, storedErr)
+		if rejectErr == nil {
+			h.maybeRotateSaturatedDaemonNamespace(ctx, h.cc, namespace)
+		}
+		generation, _ := ctx.Value(callGrantKey{}).(uint64)
+		if rejectErr == nil && refusal != "" {
 			release, gerr := h.holdGrantGeneration(ctx, capability, generation, hostapi.CapStartRefusals)
 			if gerr != nil {
 				return hostapi.CommandReceipt{}, gerr
 			}
 			defer release()
 			return hostapi.CommandReceipt{}, storedErr
+		}
+		// Revocation first, as on the other durable workspace paths: a caller whose grant changed
+		// gets the revocation, never the refusal. When the refusal is not durably recorded the reply
+		// is the OUTCOME_UNKNOWN the in-flight receipt supports, without the unpersisted refusal or its
+		// details (NEW-OPUS-OBS-01 / NEON-P2-CONSOL-05).
+		if authErr := h.checkOutboundGrant(ctx, h.cc.Gate, capability, generation, required...); authErr != nil {
+			return hostapi.CommandReceipt{}, authErr
+		}
+		if rejectErr != nil {
+			return hostapi.CommandReceipt{}, rejectErr
 		}
 		return hostapi.CommandReceipt{}, he
 	}
@@ -824,11 +826,20 @@ func (h *callEnv) durableLookupReceipt(ctx context.Context, req hostapi.ReceiptR
 	}
 	releaseFlight()
 
-	if err := h.syncNamespaceFromDaemon(ctx, h.cc, req.CommandNamespace); err != nil {
-		return hostapi.CommandReceipt{}, err
+	absent, verr := h.verifyDaemonNamespace(ctx, h.cc, req.CommandNamespace)
+	if verr != nil && !absent {
+		return hostapi.CommandReceipt{}, verr
 	}
+	// NEON-P2-CONSOL-03: a retired namespace the control domain pruned under its retired-namespace
+	// bound (it held no global receipt) may still own receipts in this workspace. The namespace is
+	// retired locally and refuses every new or replayed command; the caller may still read its own
+	// receipts here, bound by the principal recorded on the local mirror. Anything else stays the
+	// RECONCILIATION_REQUIRED refusal.
 	rec, err := h.engine.GetHostReceipt(ctx, req.CommandNamespace, req.CommandID, principalID, h.workspaceID)
 	if err != nil {
+		if verr != nil {
+			return hostapi.CommandReceipt{}, verr
+		}
 		return hostapi.CommandReceipt{}, h.mapDurableReceiptError(ctx, h.cc, err)
 	}
 	if req.Scope.SessionID != "" && rec.SessionID != "" && req.Scope.SessionID != rec.SessionID {
@@ -939,13 +950,15 @@ func (f *WorkspaceFacade) callDurableDeleteSession(
 			}
 			return hostapi.NewError(hostapi.CodeOutcomeUnknown, "session deletion outcome could not be verified; reconcile via command.receipt")
 		}
-		rejRec := baseRec
-		rejRec.Phase = session.HostReceiptRejected
-		rejRec.ErrorJSON = encodeSanitizedError(he)
-		_ = f.engine.CommitHostReceipt(context.WithoutCancel(ctx), rejRec)
-		f.maybeRotateSaturatedDaemonNamespace(ctx, env.cc, ns)
+		rejectErr := f.commitRejectedReceipt(ctx, baseRec, he)
+		if rejectErr == nil {
+			f.maybeRotateSaturatedDaemonNamespace(ctx, env.cc, ns)
+		}
 		if authErr := f.checkOutboundGrant(ctx, env.cc.Gate, hostapi.CapSessionsDelete, grant, reqCaps...); authErr != nil {
 			return authErr
+		}
+		if rejectErr != nil {
+			return rejectErr
 		}
 		return he
 	}
@@ -1065,13 +1078,15 @@ func (f *WorkspaceFacade) callDurableWorkspaceMutation(
 			return hostapi.NewError(hostapi.CodeOutcomeUnknown, "command side effect may have committed before an error occurred; reconcile via command.receipt").WithDetails(pub)
 		}
 		he := f.mapError(execErr)
-		rejRec := baseRec
-		rejRec.Phase = session.HostReceiptRejected
-		rejRec.ErrorJSON = encodeSanitizedError(he)
-		_ = f.engine.CommitHostReceipt(context.WithoutCancel(ctx), rejRec)
-		f.maybeRotateSaturatedDaemonNamespace(ctx, env.cc, ns)
+		rejectErr := f.commitRejectedReceipt(ctx, baseRec, he)
+		if rejectErr == nil {
+			f.maybeRotateSaturatedDaemonNamespace(ctx, env.cc, ns)
+		}
 		if authErr := f.checkOutboundGrant(ctx, env.cc.Gate, m.Capability, grant, reqCaps...); authErr != nil {
 			return authErr
+		}
+		if rejectErr != nil {
+			return rejectErr
 		}
 		return he
 	}
@@ -1118,6 +1133,23 @@ func (f *WorkspaceFacade) callDurableWorkspaceMutation(
 	f.maybeRotateSaturatedDaemonNamespace(ctx, env.cc, ns)
 	pubReceipt := durableToPublicReceipt(settledRec)
 	return f.deliverGuardedResponse(ctx, env.cc.Gate, m.Capability, grant, reqCaps, out, &pubReceipt, write)
+}
+
+// commitRejectedReceipt durably settles a provably pre-effect refusal as 'rejected'. When that write
+// fails, the reservation stays in flight (restart recovery settles it outcome_unknown and replay
+// answers OUTCOME_UNKNOWN), so the caller must not answer with a refusal the durable record does not
+// hold: the returned error is the OUTCOME_UNKNOWN to send after the outbound grant check
+// (NEW-OPUS-OBS-01 / NEON-P2-CONSOL-05, the workspace form of the global P2INC-OPUS-F04 rule).
+func (f *WorkspaceFacade) commitRejectedReceipt(ctx context.Context, rec session.HostCommandReceipt, he *hostapi.Error) error {
+	rec.Phase = session.HostReceiptRejected
+	rec.ErrorJSON = encodeSanitizedError(he)
+	if f.testRejectCommitHook != nil {
+		f.testRejectCommitHook(rec.Method)
+	}
+	if err := f.engine.CommitHostReceipt(context.WithoutCancel(ctx), rec); err != nil {
+		return hostapi.NewError(hostapi.CodeOutcomeUnknown, "the command was refused, but its durable receipt could not be settled; reconcile via command.receipt")
+	}
+	return nil
 }
 
 func (f *WorkspaceFacade) deliverReplayedMutation(

@@ -552,7 +552,7 @@ func TestP2Final02WorkspaceReceiptAdmissionAtCapacityAndRecovery(t *testing.T) {
 		t.Fatalf("AcknowledgeRetiredHostReceiptOutcomeUnknown: acked=%v err=%v", acked, err)
 	}
 	gotAck, err := store2.GetHostReceipt(ctx, nsA.Namespace, "ws-unk-0", "cli-r", "ws-r")
-	if err != nil || gotAck.Phase != HostReceiptTombstone || gotAck.Outcome != "outcome_unknown" || gotAck.Disposition != "" {
+	if original, ok := AcknowledgedOutcome(gotAck); err != nil || !ok || original != "outcome_unknown" {
 		t.Fatalf("acked workspace receipt = %+v err=%v", gotAck, err)
 	}
 	if _, created, err := store2.ReserveHostReceipt(ctx, HostCommandReceipt{

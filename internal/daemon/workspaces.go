@@ -265,28 +265,30 @@ func (m *WorkspaceManager) Release(client *AuthenticatedClient, wsID, attachment
 
 // Close requests workspace close. When active execution work exists and !confirm, it transitions the
 // workspace to reversible quiescing and reports the inventory without destroying runs or jobs.
-// When idle or confirmed, it performs an irreversible teardown releasing db.lock cleanly.
-func (m *WorkspaceManager) Close(ctx context.Context, client *AuthenticatedClient, wsID string, confirm bool) (hostapi.WorkspaceCloseResult, error) {
+// When idle or confirmed, it performs an irreversible teardown releasing db.lock cleanly. A teardown
+// that is not confirmed closed also returns its Engine: the workspace leaves the pool, and the caller
+// owns the unfinished teardown (SOL-P2-CONS-01).
+func (m *WorkspaceManager) Close(ctx context.Context, client *AuthenticatedClient, wsID string, confirm bool) (hostapi.WorkspaceCloseResult, *runtime.Engine, error) {
 	if strings.TrimSpace(wsID) == "" {
-		return hostapi.WorkspaceCloseResult{}, hostapi.NewError(hostapi.CodeInvalidArgument, "scope.workspaceId is required")
+		return hostapi.WorkspaceCloseResult{}, nil, hostapi.NewError(hostapi.CodeInvalidArgument, "scope.workspaceId is required")
 	}
 	m.mu.Lock()
 	entry, ok := m.byID[wsID]
 	if !ok {
 		m.mu.Unlock()
-		return hostapi.WorkspaceCloseResult{}, hostapi.NewError(hostapi.CodeNotFound, "workspace is not open")
+		return hostapi.WorkspaceCloseResult{}, nil, hostapi.NewError(hostapi.CodeNotFound, "workspace is not open")
 	}
 	if client != nil && !client.WorkspaceAllowed(entry.canonicalPath, wsID) {
 		m.mu.Unlock()
-		return hostapi.WorkspaceCloseResult{}, hostapi.NewError(hostapi.CodePermissionDenied, "client is not authorized for this workspace")
+		return hostapi.WorkspaceCloseResult{}, nil, hostapi.NewError(hostapi.CodePermissionDenied, "client is not authorized for this workspace")
 	}
 	if entry.state == hostapi.WorkspaceStateOpening {
 		m.mu.Unlock()
-		return hostapi.WorkspaceCloseResult{}, hostapi.NewError(hostapi.CodePreconditionFailed, "workspace is currently opening")
+		return hostapi.WorkspaceCloseResult{}, nil, hostapi.NewError(hostapi.CodePreconditionFailed, "workspace is currently opening")
 	}
 	if entry.state == hostapi.WorkspaceStateStopping {
 		m.mu.Unlock()
-		return hostapi.WorkspaceCloseResult{}, hostapi.NewError(hostapi.CodeServerDraining, "workspace is already stopping")
+		return hostapi.WorkspaceCloseResult{}, nil, hostapi.NewError(hostapi.CodeServerDraining, "workspace is already stopping")
 	}
 	// Faulted workspace with no live Engine: remove entry cleanly.
 	if entry.engine == nil {
@@ -297,7 +299,7 @@ func (m *WorkspaceManager) Close(ctx context.Context, client *AuthenticatedClien
 			State:       hostapi.WorkspaceStateClosed,
 			Closed:      true,
 			Inventory:   hostapi.HostResourceInventoryView{ActiveRunSessions: []string{}},
-		}, nil
+		}, nil, nil
 	}
 	eng, sup, facade := entry.engine, entry.supervisor, entry.facade
 	m.mu.Unlock()
@@ -317,12 +319,15 @@ func (m *WorkspaceManager) Close(ctx context.Context, client *AuthenticatedClien
 			Closed:      false,
 			Unconfirmed: true,
 			Inventory:   invView,
-		}, nil
+		}, nil, nil
 	}
 
-	return m.teardownWorkspace(ctx, wsID, entry, eng, sup, facade, invView)
+	res, unfinished := m.teardownWorkspace(ctx, wsID, entry, eng, sup, facade, invView)
+	return res, unfinished, nil
 }
 
+// teardownWorkspace tears the workspace down and removes it from the pool. It returns the Engine
+// when the teardown is not confirmed closed, and nil otherwise.
 func (m *WorkspaceManager) teardownWorkspace(
 	ctx context.Context,
 	wsID string,
@@ -331,7 +336,7 @@ func (m *WorkspaceManager) teardownWorkspace(
 	sup *runtime.RunSupervisor,
 	facade *host.WorkspaceFacade,
 	invView hostapi.HostResourceInventoryView,
-) (hostapi.WorkspaceCloseResult, error) {
+) (hostapi.WorkspaceCloseResult, *runtime.Engine) {
 	m.mu.Lock()
 	if cur, still := m.byID[wsID]; !still || cur != entry {
 		m.mu.Unlock()
@@ -357,13 +362,30 @@ func (m *WorkspaceManager) teardownWorkspace(
 	}
 	m.mu.Unlock()
 
-	return hostapi.WorkspaceCloseResult{
+	out := hostapi.WorkspaceCloseResult{
 		WorkspaceID: wsID,
 		State:       hostapi.WorkspaceStateClosed,
 		Closed:      !unconfirmed,
 		Unconfirmed: unconfirmed,
 		Inventory:   invView,
-	}, nil
+	}
+	if unconfirmed {
+		return out, eng
+	}
+	return out, nil
+}
+
+// holdsEngine reports whether eng is the live Engine of a workspace in the pool. An Engine that left
+// the pool was torn down or is tearing down, and nothing serves through it.
+func (m *WorkspaceManager) holdsEngine(eng *runtime.Engine) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, entry := range m.byID {
+		if entry.engine == eng {
+			return true
+		}
+	}
+	return false
 }
 
 // ResolveWorkspace implements WorkspaceResolver for IPCServer.

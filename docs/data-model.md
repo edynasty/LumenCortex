@@ -293,6 +293,22 @@ idempotently and without executing or resending anything.
 - Refusals (`ErrLegacyNodeDatabase`, `ErrSchemaTooNew`, a refused or no-op `db downgrade`) leave the database file and its WAL byte-identical. When a WAL exists the version is read through a read-only connection, because the last read-write connection to close would checkpoint the WAL into the main file and delete it; SQLite may create the derived `-shm` index.
 - Until the Node runtime is removed, it refuses a database whose `user_version` is 1 or greater, before it writes anything, so it can never write to a database Go has migrated.
 
+### Local daemon state
+
+`lcx-go daemon` keeps its persistent state in the profile state directory (`--state-dir`): `clients.json` (client identities, grants and revocations), `global_receipts.db` (the global control receipt domain: command namespaces, global command receipts, workspace receipt continuity and cleanup obligations) and `receipt_hmac.key`. Each workspace keeps its own command receipts in its `lumencortex.db`.
+
+- One daemon owns a state directory at a time. It holds `<state>/daemon-state.lock` exclusively from startup until it stops, independently of the runtime directory and endpoint it serves: a second daemon on the same state directory is refused with `ErrDaemonStateInUse`, even with another `--runtime-dir`. The kernel drops the lock when the owner dies, and the next daemon to start runs crash recovery (orphaned reservations, revoked namespaces, cleanup obligations). `lcx-go daemon client` commands never take the lock and never run that recovery; `client revoke` retires only the revoked client's active command namespace, so it is safe while a daemon runs.
+- A `cleanup_pending` global receipt (`workspace.close` whose teardown was not confirmed, `mcp.config.update` an open Engine could not apply) keeps its unresolved slot until Core verifies the cleanup: in the running daemon once the Engine has left the workspace pool and its teardown finished without error; after a restart once the daemon process that owned the Engine no longer exists. Phase, outcome, result and command identity never change. A receipt whose original response was never recorded becomes `outcome_unknown` and needs the client's acknowledgement. Neither an acknowledgement nor retention GC releases `cleanup_pending`.
+
+Restoring from a backup: the workspace databases and `global_receipts.db` are separate SQLite databases, a backup of both is not one atomic snapshot, and no exactly-once guarantee spans them. The receipt continuity fence answers `RECONCILIATION_REQUIRED` to a workspace database restored to an earlier backup or rebuilt while the daemon state keeps its history, and to a `global_receipts.db` deleted while a workspace keeps its history. It cannot detect a restore of both to a mutually consistent earlier point. After such a restore, before any client reconnects:
+
+1. Disconnect every consumer and stop the daemon (`lcx-go daemon stop`).
+2. Restore the workspace databases and the daemon state directory.
+3. Revoke, in the restored state, every client identity that existed when the backup was taken: `lcx-go daemon client revoke <clientId>` (the daemon may stay stopped). A fresh handshake alone does not help: the restored state hands the same client its old command namespace back.
+4. Check the result: `lcx-go daemon client list` shows each old identity `revoked`.
+5. Register new client identities, give the new tokens to the consumers, then start the daemon and let them reconnect.
+6. Reconcile, from session/run state and the external systems, every external effect (files, processes, remote calls) that happened after the backup was taken. The restored receipts do not record those effects, and Core never replays them.
+
 ## Persistence data flow
 
 <p align="center">
