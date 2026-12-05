@@ -111,7 +111,10 @@ func (e *Engine) AttachWorktree(ctx context.Context, sessionID, base string) (Se
 	identity, receipt, err := e.provisionWorktree(ctx, sessionID, planned)
 	if err != nil {
 		if receipt.created.Path != "" {
-			_ = e.repo.GitRemoveWorktree(context.Background(), receipt.created.Path, true)
+			// DT04-CR-19 Sol Option A: Core never invokes automated directory removal/move as a rollback
+			// compensation because POSIX cannot prove atomic source-identity authorization. Leave the
+			// created checkout intact on disk for trusted local disposal.
+			return SessionRuntime{}, fmt.Errorf("%w (created checkout preserved at %s for manual local disposal; %w)", err, receipt.created.Path, ErrWorktreeAutoMoveUnsupported)
 		}
 		return SessionRuntime{}, err
 	}

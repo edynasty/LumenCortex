@@ -25,16 +25,32 @@ func TestRefusedHostDeleteLeavesJobWorktreeAndSessionIntact(t *testing.T) {
 		t.Fatal(err)
 	}
 	refused := errors.New("host grant replaced")
+	// While the checkout directory exists on disk, Sol Option A refuses pre-effect before entering the Host guard.
 	if _, err := engine.DeleteHostSession(ctx, handle.ID, WorktreeCleanup{}, func(context.Context, func() error) error {
 		return refused
-	}); !errors.Is(err, refused) {
-		t.Fatalf("delete was not refused: %v", err)
+	}); !errors.Is(err, ErrWorktreeAutoMoveUnsupported) {
+		t.Fatalf("delete over existing checkout: %v, want ErrWorktreeAutoMoveUnsupported", err)
 	}
 	if row, err := engine.store.GetJob(ctx, job.ID); err != nil || row.State != session.JobQueued || row.CancelRequested {
 		t.Fatalf("refused delete changed the job: %+v, %v", row, err)
 	}
 	if !pathExists(identity.Path) || !branchExists(root, identity.Branch) {
 		t.Fatal("refused delete removed the worktree or its branch")
+	}
+	// After the user disposes of the checkout directory locally, a revoked Host guard refuses before job cancel or branch deletion.
+	if err := os.RemoveAll(identity.Path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := engine.DeleteHostSession(ctx, handle.ID, WorktreeCleanup{}, func(context.Context, func() error) error {
+		return refused
+	}); !errors.Is(err, refused) {
+		t.Fatalf("delete was not refused by Host guard: %v", err)
+	}
+	if row, err := engine.store.GetJob(ctx, job.ID); err != nil || row.State != session.JobQueued || row.CancelRequested {
+		t.Fatalf("refused delete changed the job: %+v, %v", row, err)
+	}
+	if !branchExists(root, identity.Branch) {
+		t.Fatal("refused delete removed the worktree's branch")
 	}
 	if _, _, err := engine.Session(ctx, handle.ID); err != nil {
 		t.Fatalf("refused delete changed the session: %v", err)
@@ -54,6 +70,10 @@ func TestAdmittedHostDeleteCommitsItsEffectsBeforePurge(t *testing.T) {
 	if err := engine.store.InsertJob(ctx, job, 0, 0); err != nil {
 		t.Fatal(err)
 	}
+	// User disposes of the checkout directory locally before admitted Host delete completes job cancel, prune, branch delete, and purge.
+	if err := os.RemoveAll(identity.Path); err != nil {
+		t.Fatal(err)
+	}
 	result, err := engine.DeleteHostSession(ctx, handle.ID, WorktreeCleanup{}, func(_ context.Context, effect func() error) error {
 		if n := countRows(t, engine, `SELECT count(*) FROM source_fences WHERE scope_ref = ?`, handle.ID); n != 0 {
 			t.Fatalf("entered effect with %d existing fences", n)
@@ -65,14 +85,14 @@ func TestAdmittedHostDeleteCommitsItsEffectsBeforePurge(t *testing.T) {
 			t.Fatalf("effect released before cancelling its job: %+v, %v", row, err)
 		}
 		if pathExists(identity.Path) || branchExists(root, identity.Branch) {
-			t.Fatal("effect released before removing its checkout and branch")
+			t.Fatal("effect released before removing its branch")
 		}
 		if states := privacyStates(t, engine, handle.ID); !slices.Equal(states, []string{"cleanup_pending"}) {
 			t.Fatalf("effect released without the durable purge handoff: %v", states)
 		}
 		return nil
 	})
-	if err != nil || !result.Worktree.DirectoryRemoved || !result.Worktree.BranchDeleted {
+	if err != nil || result.Worktree.DirectoryRemoved || !result.Worktree.BranchDeleted {
 		t.Fatalf("delete: %+v, %v", result, err)
 	}
 	if states := privacyStates(t, engine, handle.ID); !slices.Equal(states, []string{"cleaned"}) {

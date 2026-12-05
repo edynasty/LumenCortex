@@ -86,13 +86,26 @@ func boundKind(t *testing.T, engine *Engine, id string) string {
 	return identity.Kind
 }
 
-// discardWorktree removes the session's worktree with a discard of exactly the
-// inspected state.
+// discardWorktree verifies that automated checkout removal refuses pre-effect while the directory
+// exists on disk (DT04-CR-19 Sol Option A), then simulates trusted local directory disposal and
+// finishes the discard (stale worktree prune + expected-tip branch deletion + unbind).
 func discardWorktree(t *testing.T, engine *Engine, id string) WorktreeCleanupResult {
 	t.Helper()
 	in, err := engine.InspectSessionWorktree(context.Background(), id)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if in.Exists {
+		if _, err := engine.RemoveSessionWorktree(context.Background(), id, WorktreeCleanup{Discard: &WorktreeDiscard{ExpectHead: in.Head, ExpectStatusDigest: in.StatusDigest}}); !errors.Is(err, ErrWorktreeAutoMoveUnsupported) {
+			t.Fatalf("discard over existing dir: %v, want ErrWorktreeAutoMoveUnsupported", err)
+		}
+		if err := os.RemoveAll(in.Path); err != nil {
+			t.Fatal(err)
+		}
+		in, err = engine.InspectSessionWorktree(context.Background(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 	result, err := engine.RemoveSessionWorktree(context.Background(), id, WorktreeCleanup{Discard: &WorktreeDiscard{ExpectHead: in.Head, ExpectStatusDigest: in.StatusDigest}})
 	if err != nil {
@@ -105,7 +118,13 @@ func discardWorktree(t *testing.T, engine *Engine, id string) WorktreeCleanupRes
 func discardWorktreeQuietly(engine *Engine, id string) {
 	in, err := engine.InspectSessionWorktree(context.Background(), id)
 	if err == nil {
-		_, _ = engine.RemoveSessionWorktree(context.Background(), id, WorktreeCleanup{Discard: &WorktreeDiscard{ExpectHead: in.Head, ExpectStatusDigest: in.StatusDigest}})
+		if in.Exists {
+			_ = os.RemoveAll(in.Path)
+			in, err = engine.InspectSessionWorktree(context.Background(), id)
+		}
+		if err == nil {
+			_, _ = engine.RemoveSessionWorktree(context.Background(), id, WorktreeCleanup{Discard: &WorktreeDiscard{ExpectHead: in.Head, ExpectStatusDigest: in.StatusDigest}})
+		}
 	}
 }
 
@@ -134,11 +153,20 @@ func TestDeleteSessionCleansItsWorktree(t *testing.T) {
 		t.Fatal("a worktree use should leave its lease file")
 	}
 
+	if _, err := engine.DeleteSession(context.Background(), handle.ID, WorktreeCleanup{}); !errors.Is(err, ErrWorktreeAutoMoveUnsupported) {
+		t.Fatalf("delete over existing checkout: %v, want ErrWorktreeAutoMoveUnsupported", err)
+	}
+	if !pathExists(identity.Path) || !branchExists(root, identity.Branch) {
+		t.Fatal("refused delete touched worktree or branch")
+	}
+	if err := os.RemoveAll(identity.Path); err != nil {
+		t.Fatal(err)
+	}
 	result, err := engine.DeleteSession(context.Background(), handle.ID, WorktreeCleanup{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !result.Worktree.DirectoryRemoved || !result.Worktree.BranchDeleted || result.Worktree.Action != "removed" {
+	if result.Worktree.DirectoryRemoved || !result.Worktree.BranchDeleted || result.Worktree.Action != "removed" {
 		t.Fatalf("result=%+v", result)
 	}
 	if pathExists(identity.Path) || branchExists(root, identity.Branch) {
@@ -288,11 +316,17 @@ func TestBorrowerLeaseOutlivesTheOwnersRun(t *testing.T) {
 
 	close(release)
 	waitUntilIdle(t, supervisor, child, 10*time.Second)
+	if _, err := engine.DeleteSession(context.Background(), owner.ID, WorktreeCleanup{}); !errors.Is(err, ErrWorktreeAutoMoveUnsupported) {
+		t.Fatalf("delete over existing checkout after borrower ended: %v, want ErrWorktreeAutoMoveUnsupported", err)
+	}
+	if err := os.RemoveAll(identity.Path); err != nil {
+		t.Fatal(err)
+	}
 	result, err := engine.DeleteSession(context.Background(), owner.ID, WorktreeCleanup{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(result.DeletedChildren, []string{child}) || !result.Worktree.DirectoryRemoved {
+	if !slices.Equal(result.DeletedChildren, []string{child}) || result.Worktree.DirectoryRemoved || !result.Worktree.BranchDeleted {
 		t.Fatalf("result=%+v", result)
 	}
 	if _, _, err := engine.Session(context.Background(), child); !errors.Is(err, session.ErrNotFound) {
@@ -335,9 +369,21 @@ func TestWorktreeCleanupMatrix(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		result, err := engine.DeleteSession(ctx, handle.ID, WorktreeCleanup{Discard: &WorktreeDiscard{ExpectHead: in.Head, ExpectStatusDigest: in.StatusDigest}})
-		if err != nil || !result.Worktree.Discarded || !result.Worktree.DirectoryRemoved || !result.Worktree.BranchDeleted {
-			t.Fatalf("discard: result=%+v err=%v", result, err)
+		_, err = engine.DeleteSession(ctx, handle.ID, WorktreeCleanup{Discard: &WorktreeDiscard{ExpectHead: in.Head, ExpectStatusDigest: in.StatusDigest}})
+		refusal(t, err, ErrWorktreeAutoMoveUnsupported)
+		if !pathExists(filepath.Join(identity.Path, "later.txt")) || !branchExists(root, identity.Branch) {
+			t.Fatal("refused discard modified worktree or branch")
+		}
+		if err := os.RemoveAll(identity.Path); err != nil {
+			t.Fatal(err)
+		}
+		inGone, err := engine.InspectSessionWorktree(ctx, handle.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := engine.DeleteSession(ctx, handle.ID, WorktreeCleanup{Discard: &WorktreeDiscard{ExpectHead: inGone.Head, ExpectStatusDigest: inGone.StatusDigest}})
+		if err != nil || !result.Worktree.Discarded || result.Worktree.DirectoryRemoved || !result.Worktree.BranchDeleted {
+			t.Fatalf("discard after local disposal: result=%+v err=%v", result, err)
 		}
 		if pathExists(identity.Path) || branchExists(root, identity.Branch) {
 			t.Fatal("discard left the worktree behind")
@@ -359,12 +405,20 @@ func TestWorktreeCleanupMatrix(t *testing.T) {
 			t.Fatal("a refused removal changed state")
 		}
 
+		_, err = engine.RemoveSessionWorktree(ctx, handle.ID, WorktreeCleanup{KeepBranch: true})
+		refusal(t, err, ErrWorktreeAutoMoveUnsupported)
+		if !pathExists(identity.Path) || !branchExists(root, identity.Branch) {
+			t.Fatal("refused KeepBranch modified worktree or branch")
+		}
+		if err := os.RemoveAll(identity.Path); err != nil {
+			t.Fatal(err)
+		}
 		result, err := engine.RemoveSessionWorktree(ctx, handle.ID, WorktreeCleanup{KeepBranch: true})
-		if err != nil || !result.DirectoryRemoved || result.BranchDeleted || !result.BranchKept || !slices.Equal(result.Commits, []string{head}) {
-			t.Fatalf("keep branch: result=%+v err=%v", result, err)
+		if err != nil || result.DirectoryRemoved || result.BranchDeleted || !result.BranchKept || !slices.Equal(result.Commits, []string{head}) {
+			t.Fatalf("keep branch after local disposal: result=%+v err=%v", result, err)
 		}
 		if pathExists(identity.Path) || !branchExists(root, identity.Branch) || gitIn(t, root, "rev-parse", identity.Branch) != head {
-			t.Fatal("KeepBranch must remove the directory and keep the branch at its commit")
+			t.Fatal("KeepBranch must keep the branch at its commit")
 		}
 		if boundKind(t, engine, handle.ID) != RuntimeLocal {
 			t.Fatal("the session is still bound after removal")
@@ -376,7 +430,7 @@ func TestWorktreeCleanupMatrix(t *testing.T) {
 		handle, identity := attachedSession(t, engine, "commits")
 		commitIn(t, identity.Path, "feature.txt", "feature\n")
 		result := discardWorktree(t, engine, handle.ID)
-		if !result.Discarded || !result.BranchDeleted || len(result.Commits) != 1 {
+		if !result.Discarded || result.DirectoryRemoved || !result.BranchDeleted || len(result.Commits) != 1 {
 			t.Fatalf("result=%+v", result)
 		}
 		if branchExists(root, identity.Branch) {
@@ -391,9 +445,14 @@ func TestWorktreeCleanupMatrix(t *testing.T) {
 		if _, err := engine.ApplySessionWorktree(ctx, handle.ID); err != nil {
 			t.Fatal(err)
 		}
+		_, err := engine.RemoveSessionWorktree(ctx, handle.ID, WorktreeCleanup{})
+		refusal(t, err, ErrWorktreeAutoMoveUnsupported)
+		if err := os.RemoveAll(identity.Path); err != nil {
+			t.Fatal(err)
+		}
 		result, err := engine.RemoveSessionWorktree(ctx, handle.ID, WorktreeCleanup{})
-		if err != nil || !result.DirectoryRemoved || !result.BranchDeleted {
-			t.Fatalf("applied work: result=%+v err=%v", result, err)
+		if err != nil || result.DirectoryRemoved || !result.BranchDeleted {
+			t.Fatalf("applied work after local disposal: result=%+v err=%v", result, err)
 		}
 		if branchExists(root, identity.Branch) || !pathExists(filepath.Join(root, "feature.txt")) {
 			t.Fatal("the applied commit must be in the main checkout and the branch gone")
@@ -566,8 +625,11 @@ func TestDeleteSessionDescendants(t *testing.T) {
 		t.Fatal("a refused deletion removed a child's worktree")
 	}
 
-	// The user deals with each dependent on its own; the finished temporary child then
-	// goes with its parent.
+	// The user disposes of the child's checkout directory locally, then deletes each dependent on its own;
+	// the finished temporary child then goes with its parent.
+	if err := os.RemoveAll(ownWorktree.Path); err != nil {
+		t.Fatal(err)
+	}
 	for _, id := range []string{ownsWorktree.ID, independent.ID} {
 		if _, err := engine.DeleteSession(ctx, id, WorktreeCleanup{}); err != nil {
 			t.Fatal(err)
@@ -631,6 +693,12 @@ func TestWorktreeLeaseAcrossEngines(t *testing.T) {
 		t.Fatal("a Start refused by the lease wrote rows")
 	}
 	if err := exclusive.Release(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := engine.RemoveSessionWorktree(ctx, handle.ID, WorktreeCleanup{}); !errors.Is(err, ErrWorktreeAutoMoveUnsupported) {
+		t.Fatalf("remove over existing checkout after lease release: %v, want ErrWorktreeAutoMoveUnsupported", err)
+	}
+	if err := os.RemoveAll(identity.Path); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := engine.RemoveSessionWorktree(ctx, handle.ID, WorktreeCleanup{}); err != nil {
@@ -698,6 +766,12 @@ func TestConcurrentWorktreeUseAndDeletion(t *testing.T) {
 		}
 	}
 
+	if _, err := engine.DeleteSession(ctx, handle.ID, WorktreeCleanup{}); !errors.Is(err, ErrWorktreeAutoMoveUnsupported) {
+		t.Fatalf("delete over existing checkout after readers ended: %v, want ErrWorktreeAutoMoveUnsupported", err)
+	}
+	if err := os.RemoveAll(identity.Path); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := engine.DeleteSession(ctx, handle.ID, WorktreeCleanup{}); err != nil {
 		t.Fatal(err)
 	}
@@ -752,7 +826,7 @@ func TestIgnoredFilesStopTheSafeDefault(t *testing.T) {
 		}
 	})
 
-	t.Run("keep branch removes them only as confirmed", func(t *testing.T) {
+	t.Run("keep branch refuses existing dir and succeeds after local disposal", func(t *testing.T) {
 		engine, root, handle, identity := ignoredWorktree(t)
 		_, err := engine.RemoveSessionWorktree(ctx, handle.ID, WorktreeCleanup{KeepBranch: true})
 		refusal(t, err, ErrWorktreeIgnored)
@@ -760,12 +834,17 @@ func TestIgnoredFilesStopTheSafeDefault(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		result, err := engine.RemoveSessionWorktree(ctx, handle.ID, WorktreeCleanup{KeepBranch: true, Expect: &WorktreeExpectation{Head: in.Head, StatusDigest: in.StatusDigest}})
-		if err != nil || !result.DirectoryRemoved || !slices.Equal(result.IgnoredFiles, []string{".env", "node_modules/"}) {
-			t.Fatalf("result=%+v err=%v", result, err)
+		_, err = engine.RemoveSessionWorktree(ctx, handle.ID, WorktreeCleanup{KeepBranch: true, Expect: &WorktreeExpectation{Head: in.Head, StatusDigest: in.StatusDigest}})
+		refusal(t, err, ErrWorktreeAutoMoveUnsupported)
+		if !pathExists(filepath.Join(identity.Path, ".env")) || !branchExists(root, identity.Branch) {
+			t.Fatal("refused KeepBranch modified checkout or branch")
 		}
-		if pathExists(identity.Path) || !branchExists(root, identity.Branch) {
-			t.Fatal("a confirmed KeepBranch must remove the directory and keep the branch")
+		if err := os.RemoveAll(identity.Path); err != nil {
+			t.Fatal(err)
+		}
+		result, err := engine.RemoveSessionWorktree(ctx, handle.ID, WorktreeCleanup{KeepBranch: true})
+		if err != nil || result.DirectoryRemoved || !result.BranchKept || !branchExists(root, identity.Branch) {
+			t.Fatalf("KeepBranch after local disposal: result=%+v err=%v", result, err)
 		}
 	})
 
@@ -781,7 +860,7 @@ func TestIgnoredFilesStopTheSafeDefault(t *testing.T) {
 		_, err = engine.DeleteSession(ctx, handle.ID, WorktreeCleanup{Discard: &WorktreeDiscard{ExpectHead: in.Head, ExpectStatusDigest: in.StatusDigest}})
 		refusal(t, err, ErrDiscardStale)
 		result := discardWorktree(t, engine, handle.ID)
-		if !result.Discarded || !result.DirectoryRemoved || len(result.IgnoredFiles) != 2 || branchExists(root, identity.Branch) {
+		if !result.Discarded || result.DirectoryRemoved || !result.BranchDeleted || branchExists(root, identity.Branch) {
 			t.Fatalf("result=%+v", result)
 		}
 	})

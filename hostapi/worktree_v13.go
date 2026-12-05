@@ -39,6 +39,10 @@ const (
 	WorktreeRefusalVaultFull    WorktreeRefusalReason = "quarantine_vault_full"
 	// WorktreeRefusalVaultUnaccountable: some vault data cannot be measured, so no new admission is granted.
 	WorktreeRefusalVaultUnaccountable WorktreeRefusalReason = "quarantine_vault_unaccountable"
+	// WorktreeRefusalAutoMoveUnsupported: automated worktree directory move/removal or interrupted-cleanup
+	// recovery is refused before any filesystem move because POSIX rename cannot prove atomic source-identity
+	// authorization under same-UID concurrency (DT04-CR-19 Sol Option A).
+	WorktreeRefusalAutoMoveUnsupported WorktreeRefusalReason = "worktree_auto_move_unsupported"
 )
 
 // WorktreeRefusalDetails refines a session.delete refusal when the caller expressly opts into

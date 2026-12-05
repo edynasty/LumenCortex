@@ -8,8 +8,10 @@ import (
 	"github.com/edynasty/LumenCortex/runtime"
 )
 
-// Host API 1.3 vault management (DT04-CR-19). Every method is scoped to this server's workspace: an item another
-// workspace admitted is NOT_FOUND, and no response carries a vault path. A restore's destination is Core's choice.
+// Host API 1.3 read-only vault visibility (DT04-CR-19 Sol Option A). Every method is scoped to this server's
+// workspace: an item another workspace admitted is NOT_FOUND, and no response carries a vault path. Automated
+// Host Restore is unsupported (worktrees.quarantine.restore.v1 is advertised as supported=false and omitted
+// from the catalog).
 
 func quarantineItemView(item runtime.QuarantinedWorktree) hostapi.QuarantineItemView {
 	return hostapi.QuarantineItemView{
@@ -65,30 +67,4 @@ func handleQuarantineInspect(ctx context.Context, h *Embedded, raw json.RawMessa
 		return nil, err
 	}
 	return quarantineItemView(item), nil
-}
-
-func handleQuarantineRestore(ctx context.Context, h *Embedded, raw json.RawMessage) (any, error) {
-	var req hostapi.QuarantineItemRequest
-	if err := decode(raw, &req); err != nil {
-		return nil, err
-	}
-	if req.QuarantineID == "" {
-		return nil, hostapi.NewError(hostapi.CodeInvalidArgument, "quarantineId is required")
-	}
-	guard, err := h.mutationGuard(ctx, hostapi.CapQuarantineRestore, req.Scope, false)
-	if err != nil {
-		return nil, err
-	}
-	var out hostapi.QuarantineRestoreResult
-	if err := guard(ctx, func() error {
-		restored, recovery, err := h.engine.RestoreWorkspaceQuarantinedWorktree(ctx, req.QuarantineID)
-		if err != nil {
-			return err
-		}
-		out = hostapi.QuarantineRestoreResult{QuarantineID: req.QuarantineID, RestoredPath: restored, Recovery: recovery, FilesOnly: true}
-		return nil
-	}); err != nil {
-		return nil, err
-	}
-	return out, nil
 }

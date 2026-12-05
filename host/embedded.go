@@ -282,7 +282,6 @@ var handlers = map[string]handler{
 	hostapi.MethodSubagentTree:         handleSubagentTree,
 	hostapi.MethodQuarantineList:       handleQuarantineList,
 	hostapi.MethodQuarantineInspect:    handleQuarantineInspect,
-	hostapi.MethodQuarantineRestore:    handleQuarantineRestore,
 }
 
 // Call implements hostapi.Transport.

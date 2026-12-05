@@ -465,10 +465,22 @@ func TestPersistedWorktreeSpellingThroughAnAliasStaysUsable(t *testing.T) {
 	if _, err := reopened.CancelJob(ctx, job.ID); err != nil {
 		t.Fatal(err)
 	}
-	result, err := reopened.RemoveSessionWorktree(ctx, handle.ID, WorktreeCleanup{Discard: &WorktreeDiscard{
+	if _, err := reopened.RemoveSessionWorktree(ctx, handle.ID, WorktreeCleanup{Discard: &WorktreeDiscard{
 		ExpectHead: in.Head, ExpectStatusDigest: in.StatusDigest,
+	}}); !errors.Is(err, ErrWorktreeAutoMoveUnsupported) {
+		t.Fatalf("historical worktree over existing dir: %v, want ErrWorktreeAutoMoveUnsupported", err)
+	}
+	if err := os.RemoveAll(identity.Path); err != nil {
+		t.Fatal(err)
+	}
+	inGone, err := reopened.InspectSessionWorktree(ctx, handle.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := reopened.RemoveSessionWorktree(ctx, handle.ID, WorktreeCleanup{Discard: &WorktreeDiscard{
+		ExpectHead: inGone.Head, ExpectStatusDigest: inGone.StatusDigest,
 	}})
-	if err != nil || !result.DirectoryRemoved || result.Path != legacy.Path || pathExists(identity.Path) {
-		t.Fatalf("historical worktree did not clean up in place: %+v, %v", result, err)
+	if err != nil || result.DirectoryRemoved || !result.BranchDeleted || result.Path != legacy.Path || pathExists(identity.Path) {
+		t.Fatalf("historical worktree did not clean up after local disposal: %+v, %v", result, err)
 	}
 }

@@ -2,17 +2,22 @@ package hostapi
 
 import "time"
 
-// Host API 1.3 management of Core's recoverable worktree quarantine vault (ADR-0005, DT04-CR-19). A removed checkout
-// is retained in the vault until the user takes it back out; Core never deletes vaulted data on its own and offers no
-// permanent deletion through the Host API. These methods are served only to a consumer that negotiated 1.3.
+// Host API 1.3 read-only visibility over Core's recoverable worktree quarantine vault (ADR-0005, DT04-CR-19
+// Sol Option A). Existing and historical vaulted checkouts remain retained and inspectable read-only; Core
+// never deletes vaulted data and does not support automated POSIX directory restore through the Host API
+// (worktrees.quarantine.restore.v1 is explicitly advertised as unsupported). These methods are served only
+// to a consumer that negotiated 1.3.
 const (
 	MethodQuarantineList    = "worktree.quarantine.list"
 	MethodQuarantineInspect = "worktree.quarantine.inspect"
+	// MethodQuarantineRestore is reserved for a future atomic source-identity restore capability; it is not
+	// registered in the Host API 1.3 catalog under DT04-CR-19 Sol Option A.
 	MethodQuarantineRestore = "worktree.quarantine.restore"
 
 	// CapQuarantineRead lists and inspects this workspace's vault items and the vault's usage.
 	CapQuarantineRead = "worktrees.quarantine.read.v1"
-	// CapQuarantineRestore moves one of this workspace's vault items back out, to a destination Core chooses.
+	// CapQuarantineRestore is advertised as unsupported under DT04-CR-19 Sol Option A because POSIX rename
+	// cannot prove atomic source-identity authorization under same-UID concurrency.
 	CapQuarantineRestore = "worktrees.quarantine.restore.v1"
 )
 
@@ -88,11 +93,11 @@ type QuarantineRestoreResult struct {
 	FilesOnly    bool   `json:"filesOnly"`
 }
 
-// V13QuarantineCatalog is the Host API 1.3 vault management surface.
+// V13QuarantineCatalog is the Host API 1.3 read-only vault visibility surface.
+// MethodQuarantineRestore is intentionally omitted under DT04-CR-19 Sol Option A.
 func V13QuarantineCatalog() []Method {
 	return []Method{
 		{MethodQuarantineList, KindQuery, CapQuarantineRead, "QuarantineListRequest", "QuarantineVaultView", true, "1.3"},
 		{MethodQuarantineInspect, KindQuery, CapQuarantineRead, "QuarantineItemRequest", "QuarantineItemView", true, "1.3"},
-		{MethodQuarantineRestore, KindCommand, CapQuarantineRestore, "QuarantineItemRequest", "QuarantineRestoreResult", false, "1.3"},
 	}
 }

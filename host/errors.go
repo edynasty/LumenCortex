@@ -60,6 +60,7 @@ var errorCodes = []struct {
 	{runtime.ErrSessionHasDependents, hostapi.CodePreconditionFailed},
 	{runtime.ErrQuarantineRestoreConflict, hostapi.CodePreconditionFailed},
 	{runtime.ErrQuarantineRestoreUnsupported, hostapi.CodeNotSupported},
+	{runtime.ErrWorktreeAutoMoveUnsupported, hostapi.CodeNotSupported},
 	{session.ErrJobsStillActive, hostapi.CodePreconditionFailed},
 	{session.ErrRunSuperseded, hostapi.CodeStaleEpoch},
 

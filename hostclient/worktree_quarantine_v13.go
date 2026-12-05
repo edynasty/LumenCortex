@@ -31,8 +31,9 @@ func (c *Client) QuarantineInspect(ctx context.Context, req hostapi.QuarantineIt
 	return callAs[hostapi.QuarantineItemView](ctx, c, hostapi.MethodQuarantineInspect, req)
 }
 
-// QuarantineRestore moves one of this workspace's vault items back out. It restores files only. It is not idempotent:
-// after an unknown failure, list the vault instead of resending.
+// QuarantineRestore requests a restore of one vault item. Under DT04-CR-19 Sol Option A,
+// worktrees.quarantine.restore.v1 is advertised as unsupported, so requireV13 refuses locally
+// with NOT_SUPPORTED before sending an RPC.
 func (c *Client) QuarantineRestore(ctx context.Context, req hostapi.QuarantineItemRequest) (hostapi.QuarantineRestoreResult, error) {
 	if err := c.requireV13(hostapi.CapQuarantineRestore); err != nil {
 		return hostapi.QuarantineRestoreResult{}, err

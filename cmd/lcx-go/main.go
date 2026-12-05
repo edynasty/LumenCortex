@@ -440,7 +440,7 @@ func runWorktreeCommand(ctx context.Context, engine *lcx.Engine, args []string) 
 
 func runWorktreeQuarantineCommand(ctx context.Context, engine *lcx.Engine, args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: lcx-go worktree quarantine <list|inspect|restore|prune> ...")
+		return fmt.Errorf("usage: lcx-go worktree quarantine <list|inspect|prune> ... (restore and purge are refused)")
 	}
 	switch args[0] {
 	case "list":
@@ -462,8 +462,10 @@ func runWorktreeQuarantineCommand(ctx context.Context, engine *lcx.Engine, args 
 		}
 		return printJSON(item)
 	case "restore":
+		// Kept so an old script receives ErrQuarantineRestoreUnsupported rather than "unknown command":
+		// DT04-CR-19 Sol Option A refuses automated POSIX directory restore before any filesystem move.
 		if len(args) < 2 || len(args) > 3 {
-			return fmt.Errorf("usage: lcx-go worktree quarantine restore <quarantine-id> [dest-path]")
+			return fmt.Errorf("usage: lcx-go worktree quarantine inspect <quarantine-id> (automated restore is not supported; use trusted local filesystem recovery)")
 		}
 		dest := ""
 		if len(args) == 3 {
@@ -477,7 +479,7 @@ func runWorktreeQuarantineCommand(ctx context.Context, engine *lcx.Engine, args 
 	case "purge":
 		// Kept so an old script gets the reason rather than "unknown command": Core never destroys vaulted data.
 		if len(args) < 2 {
-			return fmt.Errorf("usage: lcx-go worktree quarantine restore <quarantine-id> [dest-path] (purge is not supported)")
+			return fmt.Errorf("usage: lcx-go worktree quarantine inspect <quarantine-id> (purge is not supported)")
 		}
 		return engine.PurgeQuarantinedWorktree(ctx, args[1], "")
 	case "prune":
@@ -490,7 +492,7 @@ func runWorktreeQuarantineCommand(ctx context.Context, engine *lcx.Engine, args 
 		}
 		return printJSON(res)
 	default:
-		return fmt.Errorf("unknown worktree quarantine command %q (supported: list, inspect, restore, prune)", args[0])
+		return fmt.Errorf("unknown worktree quarantine command %q (supported: list, inspect, prune; restore and purge are refused)", args[0])
 	}
 }
 

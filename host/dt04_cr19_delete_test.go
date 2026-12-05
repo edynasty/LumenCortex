@@ -6,16 +6,18 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
 	"github.com/edynasty/LumenCortex/hostapi"
 )
 
-// DT04-CR-19, CR19-AC20: the frozen session.delete shape cannot destroy ignored entries. keepBranch alone (what a
-// 1.0-1.2 client can send) is refused with PRECONDITION_FAILED and the files stay; a discard bound to the inspected
-// head and status digest is still honoured.
+// DT04-CR-19, CR19-AC20 + Sol Option A: the frozen session.delete shape cannot destroy ignored entries.
+// keepBranch alone (what a 1.0-1.2 client can send) is refused with PRECONDITION_FAILED and the files stay.
+// Under Sol Option A, a confirmed discard over an existing checkout directory is also refused pre-effect with
+// NOT_SUPPORTED (leaving the checkout intact) until the user disposes of the checkout directory locally; once
+// the directory is absent, session.delete safely prunes registration, deletes the branch, and deletes the session
+// while truthfully reporting DirectoryRemoved=false.
 func TestCR19HostKeepBranchCannotDeleteIgnoredEntries(t *testing.T) {
 	h := newHarness(t, answer("done"), harnessOptions{git: true})
 	ctx := context.Background()
@@ -53,15 +55,22 @@ func TestCR19HostKeepBranchCannotDeleteIgnoredEntries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err := h.client.DeleteSession(ctx, hostapi.DeleteSessionRequest{Scope: h.client.Session(s.SessionID), Discard: &hostapi.WorktreeDiscard{ExpectHead: in.Head, ExpectStatusDigest: in.StatusDigest}})
-	if err != nil || res.WorktreeAction != "removed" || !res.DirectoryRemoved || !res.Discarded {
-		t.Fatalf("confirmed discard: %+v %v", res, err)
+	_, err = h.client.DeleteSession(ctx, hostapi.DeleteSessionRequest{Scope: h.client.Session(s.SessionID), Discard: &hostapi.WorktreeDiscard{ExpectHead: in.Head, ExpectStatusDigest: in.StatusDigest}})
+	if hostapi.CodeOf(err) != hostapi.CodeNotSupported {
+		t.Fatalf("confirmed discard over existing directory: %v, want NOT_SUPPORTED", err)
 	}
-	if _, err := os.Stat(identity.Path); !os.IsNotExist(err) {
-		t.Fatalf("the confirmed discard left the checkout: %v", err)
+	if raw, err := os.ReadFile(env); err != nil || string(raw) != "TOKEN=keep\n" {
+		t.Fatalf("the refused discard touched .env: %q %v", raw, err)
 	}
-	if !slices.Contains(res.IgnoredFiles, ".env") {
-		t.Fatalf("confirmed discard must report deleted ignored files, got %+v", res.IgnoredFiles)
+
+	// Once the user disposes of the checkout directory locally, session.delete succeeds safely without
+	// falsely reporting DirectoryRemoved=true.
+	if err := os.RemoveAll(identity.Path); err != nil {
+		t.Fatal(err)
+	}
+	res, err := h.client.DeleteSession(ctx, hostapi.DeleteSessionRequest{Scope: h.client.Session(s.SessionID)})
+	if err != nil || res.WorktreeAction != "removed" || res.DirectoryRemoved || !res.BranchDeleted {
+		t.Fatalf("delete after local directory disposal: %+v %v", res, err)
 	}
 }
 
@@ -125,18 +134,25 @@ func TestCR19HostV13VersionAndCapabilityNegotiation(t *testing.T) {
 		t.Fatalf("1.2 requiring 1.3 capability: %v, want NOT_SUPPORTED", err)
 	}
 
-	// 1.3 client gets 1.3, sees CapSessionDeleteConfirm usable, and NEVER sees unimplemented HP-P2 capabilities as supported.
-	r13, err := handshake("1.3", hostapi.CapSessionDeleteConfirm)
+	// 1.3 client gets 1.3, sees CapSessionDeleteConfirm and CapQuarantineRead usable, and sees
+	// CapQuarantineRestore + unimplemented HP-P2 capabilities explicitly advertised as supported=false.
+	r13, err := handshake("1.3", hostapi.CapSessionDeleteConfirm, hostapi.CapQuarantineRead)
 	if err != nil || r13.HostAPI != "1.3" {
 		t.Fatalf("1.3 handshake: %+v %v", r13, err)
 	}
 	if c, ok := hasCap(r13.Capabilities, hostapi.CapSessionDeleteConfirm); !ok || !c.Usable() {
 		t.Fatalf("1.3 client should see CapSessionDeleteConfirm usable: %+v %v", c, ok)
 	}
-	for _, unimpl := range []string{hostapi.CapDaemonDetach, hostapi.CapReceiptsDurable, hostapi.CapConfiguration} {
+	if c, ok := hasCap(r13.Capabilities, hostapi.CapQuarantineRead); !ok || !c.Usable() {
+		t.Fatalf("1.3 client should see CapQuarantineRead usable: %+v %v", c, ok)
+	}
+	for _, unimpl := range []string{hostapi.CapQuarantineRestore, hostapi.CapDaemonDetach, hostapi.CapReceiptsDurable, hostapi.CapConfiguration} {
 		if c, ok := hasCap(r13.Capabilities, unimpl); !ok || c.Supported {
 			t.Fatalf("Embedded must never falsely advertise %s as supported: %+v %v", unimpl, c, ok)
 		}
+	}
+	if _, err := handshake("1.3", hostapi.CapQuarantineRestore); hostapi.CodeOf(err) != hostapi.CodeNotSupported {
+		t.Fatalf("1.3 requiring unsupported CapQuarantineRestore: %v, want NOT_SUPPORTED", err)
 	}
 }
 
@@ -217,19 +233,54 @@ func TestCR19HostV13DeleteConfirmExpectRefusalsAndGrants(t *testing.T) {
 		t.Fatalf("empty Expect: %v, want INVALID_ARGUMENT", err)
 	}
 
-	// Confirmed KeepBranch + Expect succeeds, keeps branch, vaults checkout, and reports IgnoredFiles.
-	res1, err := h.client.DeleteSession(ctx, hostapi.DeleteSessionRequest{
+	// Confirmed KeepBranch + Expect over an existing checkout directory refuses pre-effect under Sol Option A
+	// with NOT_SUPPORTED and WorktreeRefusalAutoMoveUnsupported (no raw path leak, .env intact).
+	_, err = h.client.DeleteSession(ctx, hostapi.DeleteSessionRequest{
 		Scope:      h.client.Session(s1.SessionID),
 		KeepBranch: true,
 		Expect:     exp1,
 	})
-	if err != nil || res1.WorktreeAction != "removed" || !res1.DirectoryRemoved || !res1.BranchKept || res1.BranchDeleted || !res1.Quarantined || !slices.Contains(res1.IgnoredFiles, ".env") {
-		t.Fatalf("confirmed v1.3 KeepBranch+Expect: res=%+v err=%v", res1, err)
+	if hostapi.CodeOf(err) != hostapi.CodeNotSupported {
+		t.Fatalf("confirmed v1.3 KeepBranch+Expect on existing dir: err=%v, want NOT_SUPPORTED", err)
+	}
+	details, ok = hostapi.DecodeWorktreeRefusalDetails(err)
+	if !ok || details.Reason != hostapi.WorktreeRefusalAutoMoveUnsupported || details.CheckoutIdentity != in1.CheckoutIdentity {
+		t.Fatalf("unexpected auto-move refusal details: ok=%v details=%+v err=%v", ok, details, err)
+	}
+	if he, _ := hostapi.AsError(err); strings.Contains(string(he.Details), id1.Path) || strings.Contains(he.Message, id1.Path) {
+		t.Fatalf("Host auto-move refusal leaked raw filesystem path: msg=%q details=%s", he.Message, he.Details)
+	}
+	if raw, err := os.ReadFile(env1); err != nil || string(raw) != "TOKEN=v13\n" {
+		t.Fatalf("refused KeepBranch+Expect touched .env: %q %v", raw, err)
+	}
+	// Once the user disposes of the checkout directory locally, KeepBranch+Expect succeeds safely,
+	// keeps the branch, and truthfully reports DirectoryRemoved=false.
+	if err := os.RemoveAll(id1.Path); err != nil {
+		t.Fatal(err)
+	}
+	in1Gone, err := h.engine.InspectSessionWorktree(ctx, s1.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res1, err := h.client.DeleteSession(ctx, hostapi.DeleteSessionRequest{
+		Scope:      h.client.Session(s1.SessionID),
+		KeepBranch: true,
+		Expect: &hostapi.WorktreeExpectation{
+			RuntimeKind:  in1Gone.RuntimeKind,
+			Role:         in1Gone.Role,
+			Branch:       in1Gone.Branch,
+			Head:         in1Gone.Head,
+			StatusDigest: in1Gone.StatusDigest,
+		},
+	})
+	if err != nil || res1.WorktreeAction != "removed" || res1.DirectoryRemoved || !res1.BranchKept || res1.BranchDeleted || res1.Quarantined {
+		t.Fatalf("confirmed v1.3 KeepBranch+Expect after local dir disposal: res=%+v err=%v", res1, err)
 	}
 
-	// Session 2: Default + Expect on clean checkout succeeds.
+	// Session 2: Default + Expect on existing clean checkout refuses NOT_SUPPORTED (WorktreeRefusalAutoMoveUnsupported),
+	// then succeeds cleanly after local directory disposal with DirectoryRemoved=false and BranchDeleted=true.
 	s2 := h.session("cr19 v13 default")
-	_, err = h.engine.AttachWorktree(ctx, s2.SessionID, "HEAD")
+	id2, err := h.engine.AttachWorktree(ctx, s2.SessionID, "HEAD")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +289,7 @@ func TestCR19HostV13DeleteConfirmExpectRefusalsAndGrants(t *testing.T) {
 		t.Fatal(err)
 	}
 	hasNoIgnored := false
-	res2, err := h.client.DeleteSession(ctx, hostapi.DeleteSessionRequest{
+	_, err = h.client.DeleteSession(ctx, hostapi.DeleteSessionRequest{
 		Scope: h.client.Session(s2.SessionID),
 		Expect: &hostapi.WorktreeExpectation{
 			RuntimeKind:      in2.RuntimeKind,
@@ -250,8 +301,31 @@ func TestCR19HostV13DeleteConfirmExpectRefusalsAndGrants(t *testing.T) {
 			HasIgnored:       &hasNoIgnored,
 		},
 	})
-	if err != nil || res2.WorktreeAction != "removed" || !res2.DirectoryRemoved || !res2.BranchDeleted {
-		t.Fatalf("confirmed v1.3 Default+Expect: res=%+v err=%v", res2, err)
+	if hostapi.CodeOf(err) != hostapi.CodeNotSupported {
+		t.Fatalf("confirmed v1.3 Default+Expect on existing dir: err=%v, want NOT_SUPPORTED", err)
+	}
+	if d, ok := hostapi.DecodeWorktreeRefusalDetails(err); !ok || d.Reason != hostapi.WorktreeRefusalAutoMoveUnsupported {
+		t.Fatalf("Default+Expect refusal details: ok=%v details=%+v err=%v", ok, d, err)
+	}
+	if err := os.RemoveAll(id2.Path); err != nil {
+		t.Fatal(err)
+	}
+	in2Gone, err := h.engine.InspectSessionWorktree(ctx, s2.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res2, err := h.client.DeleteSession(ctx, hostapi.DeleteSessionRequest{
+		Scope: h.client.Session(s2.SessionID),
+		Expect: &hostapi.WorktreeExpectation{
+			RuntimeKind:  in2Gone.RuntimeKind,
+			Role:         in2Gone.Role,
+			Branch:       in2Gone.Branch,
+			Head:         in2Gone.Head,
+			StatusDigest: in2Gone.StatusDigest,
+		},
+	})
+	if err != nil || res2.WorktreeAction != "removed" || res2.DirectoryRemoved || !res2.BranchDeleted {
+		t.Fatalf("confirmed v1.3 Default+Expect after local dir disposal: res=%+v err=%v", res2, err)
 	}
 
 	// Grant enforcement: revoking CapSessionDeleteConfirm denies Expect while keeping basic CapSessionsDelete usable.

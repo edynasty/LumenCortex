@@ -63,7 +63,22 @@ func TestGoCLIWorktreeCommandsExposeSessionIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := runWorktreeCommand(context.Background(), engine, []string{"remove", handle.ID, "--discard", inspected.Head, inspected.StatusDigest}); err != nil {
+	// Under DT04-CR-19 Sol Option A, automated removal over an existing directory refuses pre-effect and
+	// preserves draft.txt intact until the user disposes of the checkout directory locally.
+	if err := runWorktreeCommand(context.Background(), engine, []string{"remove", handle.ID, "--discard", inspected.Head, inspected.StatusDigest}); !errors.Is(err, lcx.ErrWorktreeAutoMoveUnsupported) {
+		t.Fatalf("remove --discard over existing directory: err=%v, want ErrWorktreeAutoMoveUnsupported", err)
+	}
+	if raw, err := os.ReadFile(filepath.Join(runtime.Path, "draft.txt")); err != nil || string(raw) != "unsaved\n" {
+		t.Fatalf("refused remove altered draft.txt: %q %v", raw, err)
+	}
+	if err := os.RemoveAll(runtime.Path); err != nil {
+		t.Fatal(err)
+	}
+	inspectedGone, err := engine.InspectSessionWorktree(context.Background(), handle.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runWorktreeCommand(context.Background(), engine, []string{"remove", handle.ID, "--discard", inspectedGone.Head, inspectedGone.StatusDigest}); err != nil {
 		t.Fatal(err)
 	}
 	after, err := engine.SessionRuntime(context.Background(), handle.ID)

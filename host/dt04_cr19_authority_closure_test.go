@@ -2,6 +2,7 @@ package host
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -87,7 +88,9 @@ func TestCR19AuthorityRealEmbeddedRevokedGrantNeverMovesQuarantinedCheckout(t *t
 		t.Fatalf("revoked Embedded grant with zero moves must classify ProvablyPreEffect=true: %+v", cls)
 	}
 
-	// Now re-grant and verify an authorized delete recovers the checkout and completes (or refuses with SideEffectStarted=true).
+	// Now re-grant and verify under DT04-CR-19 Sol Option A that even an authorized delete refuses
+	// automated interrupted-cleanup recovery BEFORE any move (NOT_SUPPORTED, ProvablyPreEffect=true),
+	// leaving the quarantined checkout untouched at qPath for trusted local manual recovery.
 	f.h.SetGrants(append(allBut(hostapi.CapSessionsDelete), hostapi.CapSessionsDelete))
 	g2, err := f.h.captureGrant(hostapi.CapSessionsDelete)
 	if err != nil {
@@ -98,14 +101,17 @@ func TestCR19AuthorityRealEmbeddedRevokedGrantNeverMovesQuarantinedCheckout(t *t
 		t.Fatal(err)
 	}
 	_, delErr2 := f.engine.DeleteHostSession(ctx, id, runtime.WorktreeCleanup{}, guard2)
-	if delErr2 == nil {
-		t.Fatal("expected bare default delete after recovery to refuse ignored .env")
+	if !errors.Is(delErr2, runtime.ErrWorktreeAutoMoveUnsupported) || f.h.mapError(delErr2).Code != hostapi.CodeNotSupported {
+		t.Fatalf("authorized delete over pending quarantine recovery: %v, want ErrWorktreeAutoMoveUnsupported -> NOT_SUPPORTED", delErr2)
 	}
-	if _, err := os.Lstat(filepath.Join(identity.Path, ".env")); err != nil {
-		t.Fatalf("authorized delete did not recover checkout: %v", err)
+	if _, err := os.Lstat(identity.Path); !os.IsNotExist(err) {
+		t.Fatalf("authorized delete must NOT automatically move checkout back to bound path: %v", err)
+	}
+	if raw, err := os.ReadFile(filepath.Join(qPath, ".env")); err != nil || string(raw) != "TOKEN=keep\n" {
+		t.Fatalf("quarantined checkout was altered: %q %v", raw, err)
 	}
 	cls2 := runtime.ClassifyCleanupError(delErr2)
-	if cls2.ProvablyPreEffect || !cls2.SideEffectStarted {
-		t.Fatalf("authorized recovery followed by refusal must NOT be ProvablyPreEffect: %+v", cls2)
+	if cls2.Stage != runtime.DeleteStagePreflight || cls2.SideEffectStarted || !cls2.ProvablyPreEffect {
+		t.Fatalf("pre-effect refusal of automated recovery must classify ProvablyPreEffect=true: %+v", cls2)
 	}
 }

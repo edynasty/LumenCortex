@@ -20,4 +20,9 @@
 ## 实现原理
 先确认所有权，再执行破坏性操作。数据库和磁盘状态必须一起核对；无法证明安全时拒绝删除。子 Session、部分失败和 Worktree 丢失有单独规则，见英文原文。
 
-DT04-CR-19 修订（2026-12-03）：Worktree 含被忽略文件时，单独的 `KeepBranch`（Host API 1.0–1.2 客户端只能发送这一形式）会被拒绝；只有附带与检查结果一致的 `Expect`（HEAD 和状态摘要）才会删除这些文件。状态摘要包含整棵目录树的元数据见证，删除前先把 Checkout 隔离改名并再次核对，分支只在检查时的提交上删除。详见英文原文。
+DT04-CR-19 修订（2026-12-03）：Worktree 含被忽略文件时，单独的 `KeepBranch`（Host API 1.0–1.2 客户端只能发送这一形式）会被拒绝；只有附带与检查结果一致的 `Expect`（HEAD 和状态摘要）才会进入后续判断。状态摘要包含整棵目录树的元数据见证，分支只在检查时的提交上删除。
+
+DT04-CR-19 Final Safety Scope Closure 修订（2026-12-05，Sol Option A）：由于 POSIX `renameat` / `renameat2(RENAME_NOREPLACE)` / `renameatx_np(RENAME_EXCL)` 在同 UID 非协作并发进程下无法提供原子的源身份 compare-and-rename，也不能用事后补偿回滚替代授权，Core 不再放松源身份与跨 Workspace 授权契约，而是显式收缩无法证明安全的自动迁移能力：
+- 凡涉及移动或删除现存 Checkout 目录、自动恢复历史中断隔离/Vault `.staging-` 目录，以及 CLI/Host 自动 Vault Restore 的入口，均在第一次不可信文件移动之前 fail-closed 拒绝（`ErrWorktreeAutoMoveUnsupported` / `ErrQuarantineRestoreUnsupported`，Host 返回 `NOT_SUPPORTED` 与 `worktree_auto_move_unsupported`，`ProvablyPreEffect=true`、`SideEffectStarted=false`），保留全部用户数据、Checkout、分支及控制记录。
+- Host API 1.3 保留按 Workspace 隔离的只读 `worktree.quarantine.list` 与 `worktree.quarantine.inspect`（`worktrees.quarantine.read.v1`），移除并显式标记 `worktree.quarantine.restore`（`worktrees.quarantine.restore.v1`）为不支持。
+- 保留全部安全无迁移操作：普通 Session 生命周期、无 Checkout 文件移动的 Session 删除（Local、Borrower、Uncertain+`KeepBranch`）、以及用户在本地手动移除 Checkout 目录后的安全 Worktree Prune、按检查 Tip CAS 删除分支与 Session 删除（如实回报 `DirectoryRemoved=false` 与 `BranchDeleted`/`BranchKept`）。详见英文原文。

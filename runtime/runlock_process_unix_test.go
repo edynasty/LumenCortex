@@ -212,9 +212,15 @@ func TestKilledHolderReleasesTheWorktreeLease(t *testing.T) {
 		t.Fatal(err)
 	}
 	reopened := openEngineAt(t, workspace)
+	if _, err := reopened.RemoveSessionWorktree(context.Background(), handle.ID, WorktreeCleanup{}); !errors.Is(err, ErrWorktreeAutoMoveUnsupported) {
+		t.Fatalf("remove over existing checkout after holder died: %v, want ErrWorktreeAutoMoveUnsupported", err)
+	}
+	if err := os.RemoveAll(identity.Path); err != nil {
+		t.Fatal(err)
+	}
 	result, err := reopened.RemoveSessionWorktree(context.Background(), handle.ID, WorktreeCleanup{})
-	if err != nil || !result.DirectoryRemoved {
-		t.Fatalf("remove after the holder died: result=%+v err=%v", result, err)
+	if err != nil || result.DirectoryRemoved || !result.BranchDeleted {
+		t.Fatalf("remove after holder died and local disposal: result=%+v err=%v", result, err)
 	}
 	if _, err := os.Stat(identity.Path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("worktree survived: %v", err)

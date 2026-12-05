@@ -119,7 +119,7 @@ var openEnums = map[reflect.Type][]string{
 		string(hostapi.WorktreeRefusalDirty), string(hostapi.WorktreeRefusalUnapplied), string(hostapi.WorktreeRefusalIgnored),
 		string(hostapi.WorktreeRefusalOwnership), string(hostapi.WorktreeRefusalBorrowed), string(hostapi.WorktreeRefusalChanged),
 		string(hostapi.WorktreeRefusalDiscardStale), string(hostapi.WorktreeRefusalUnbindable), string(hostapi.WorktreeRefusalDependents),
-		string(hostapi.WorktreeRefusalVaultFull),
+		string(hostapi.WorktreeRefusalVaultFull), string(hostapi.WorktreeRefusalVaultUnaccountable), string(hostapi.WorktreeRefusalAutoMoveUnsupported),
 	},
 	reflect.TypeOf(hostapi.Code("")): nil, // filled from Codes()
 }
@@ -419,6 +419,9 @@ func generateSchema(minor int) map[string]any {
 	unsupported := hostapi.UnsupportedCapabilities()
 	unsupportedNames := make([]string, 0, len(unsupported))
 	for name := range unsupported {
+		if minor < 3 && name == hostapi.CapQuarantineRestore {
+			continue
+		}
 		unsupportedNames = append(unsupportedNames, name)
 	}
 	sort.Strings(unsupportedNames)

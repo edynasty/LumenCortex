@@ -166,6 +166,7 @@ var unsupported = map[string]string{
 	CapPluginsDeclarative: "HP-P4: declarative plugin contributions",
 	CapConfiguration:      "not in Host API v1",
 	CapCognitive:          "not in Host API v1",
+	CapQuarantineRestore:  "DT04-CR-19 Sol Option A: automated POSIX directory restore is not supported because POSIX rename cannot prove atomic source-identity authorization; perform trusted local filesystem recovery",
 }
 
 // UnsupportedCapabilities returns the defined but unimplemented capability names and their reasons.

@@ -2,7 +2,6 @@ package runtime
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -40,6 +39,11 @@ var (
 	// and has no expired, witness-verified entries safe to reclaim. Cleanup fails closed rather than
 	// dropping recoverability or evicting drifted checkouts.
 	ErrQuarantineVaultFull = errors.New("worktree quarantine vault capacity exceeded")
+	// ErrWorktreeAutoMoveUnsupported: automated worktree directory move, removal, or interrupted-cleanup
+	// recovery is refused before any filesystem move because POSIX rename cannot prove atomic
+	// source-identity authorization under same-UID concurrent processes (DT04-CR-19 Sol Option A).
+	// Remove or move the checkout directory locally and retry to prune registration/branch and unbind.
+	ErrWorktreeAutoMoveUnsupported = errors.New("automated worktree directory move/removal is not supported because POSIX rename cannot prove atomic source-identity authorization; remove or move the checkout directory locally and retry")
 )
 
 // Worktree roles of a bound session.
@@ -777,14 +781,22 @@ func planCleanup(in WorktreeInspection, opts WorktreeCleanup) (cleanupPlan, erro
 		plan.expectBranchHead = in.Head
 	}
 	if plan.remove {
-		plan.result.IgnoredFiles = in.IgnoredFiles
+		// DT04-CR-19 Sol Option A: refuse BEFORE any automated checkout directory move/removal because
+		// POSIX rename cannot provide atomic source-identity compare-and-rename under same-UID
+		// concurrency. Precondition checks above still run first so callers receive exact safety
+		// diagnostics; removing or moving the directory locally allows retry with !in.Exists.
+		return refuse(ErrWorktreeAutoMoveUnsupported)
 	}
 	return plan, nil
 }
 
-// executeCleanup does a plan's disk work. Each step is safe to repeat: a failure
-// leaves the binding in place, and a retry inspects the directory as missing.
+// executeCleanup does a plan's safe non-move disk work (stale worktree registration prune and expected-tip
+// branch deletion once the checkout directory is already absent). Automated directory moves are refused
+// pre-effect (DT04-CR-19 Sol Option A).
 func (e *Engine) executeCleanup(ctx context.Context, plan *cleanupPlan) error {
+	if plan.remove {
+		return wrapPreflightError(&WorktreeRefusal{Err: ErrWorktreeAutoMoveUnsupported, Inspection: plan.inspected})
+	}
 	if !plan.touchesDisk() {
 		return nil
 	}
@@ -792,14 +804,6 @@ func (e *Engine) executeCleanup(ctx context.Context, plan *cleanupPlan) error {
 		return wrapPreflightError(err)
 	}
 	path := e.worktreeResourcePath(plan.result.Path)
-	if plan.remove {
-		if err := e.checkVaultNoReplaceSupport(); err != nil {
-			if errors.Is(err, ErrQuarantineRestoreUnsupported) || errors.Is(err, ErrQuarantineRestoreConflict) {
-				return wrapPreflightError(&WorktreeRefusal{Err: err, Inspection: plan.inspected})
-			}
-			return wrapPreflightError(err)
-		}
-	}
 	e.stopLSPWorkspace(ctx, path)
 	if e.mcpRegistry != nil {
 		e.mcpRegistry.StopWorkspace(ctx, path)
@@ -809,34 +813,6 @@ func (e *Engine) executeCleanup(ctx context.Context, plan *cleanupPlan) error {
 	}
 	if err := ctx.Err(); err != nil {
 		return &CleanupEffectError{Stage: DeleteStageExecuteCleanup, SideEffectStarted: true, Err: err}
-	}
-	if plan.remove {
-		ignored, quarantineID, err := e.removeQuarantined(ctx, path, plan)
-		if err != nil {
-			if quarantineID != "" {
-				plan.result.DirectoryRemoved = true
-				plan.result.IgnoredFiles = ignored
-				plan.result.Quarantined = true
-				plan.result.QuarantineID = quarantineID
-				return &CleanupEffectError{
-					Stage:             DeleteStageExecuteCleanup,
-					SideEffectStarted: true,
-					DirectoryRemoved:  true,
-					Quarantined:       true,
-					Err:               err,
-				}
-			}
-			return &CleanupEffectError{
-				Stage:             DeleteStageExecuteCleanup,
-				SideEffectStarted: true,
-				QuarantineKept:    errors.Is(err, ErrWorktreeOwnership),
-				Err:               err,
-			}
-		}
-		plan.result.DirectoryRemoved = true
-		plan.result.IgnoredFiles = ignored
-		plan.result.Quarantined = quarantineID != ""
-		plan.result.QuarantineID = quarantineID
 	}
 	if plan.prune {
 		if err := e.repo.GitPruneWorktreesNow(ctx); err != nil {
@@ -966,12 +942,18 @@ func (e *Engine) cleanupOwnedWorktree(ctx context.Context, sessionID string, opt
 	}
 
 	// Read-only check under the exclusive lease for any interrupted quarantine recovery owed to this worktree.
-	// Principle D5: never execute request-triggered recovery moves before the final Host authorization guard.
+	// Principle D5 + DT04-CR-19 Sol Option A: never execute automated recovery moves; check read-only here and
+	// refuse pre-effect inside prepare (strictly inside the final Host authorization boundary).
 	pendingRecovery := false
 	if lease != nil {
 		pendingRecovery, err = e.hasPendingQuarantineRecovery(ctx, identity.Path)
 		if err != nil {
 			return fail(wrapPreflightError(err))
+		}
+		if apply == nil {
+			if err := e.checkWorkspaceJobs(ctx, identity.Path); err != nil {
+				return fail(wrapPreflightError(err))
+			}
 		}
 	}
 
@@ -1008,34 +990,24 @@ func (e *Engine) cleanupOwnedWorktree(ctx context.Context, sessionID string, opt
 		}
 	}
 
-	// prepare runs strictly inside the final Host authorization boundary (when apply != nil). If an interrupted
-	// cleanup left this worktree quarantined, recovery, inspection, and planning happen only after authorization.
+	// prepare runs strictly inside the final Host authorization boundary (when apply != nil). If a historical
+	// interrupted cleanup left this worktree in sibling quarantine or vault staging, refuse pre-effect before
+	// any move so the checkout, staged entry, and control records remain untouched for trusted local recovery.
 	prepare := func(ctx context.Context) error {
 		if !pendingRecovery {
 			return nil
 		}
-		moved, err := e.recoverQuarantine(ctx, identity.Path)
-		if moved {
-			recovered = true
-		}
-		if err != nil {
-			recovered = true
-			return &CleanupEffectError{
-				Stage:             DeleteStagePreflight,
-				SideEffectStarted: true,
-				QuarantineKept:    errors.Is(err, ErrWorktreeOwnership),
-				Err:               err,
-			}
-		}
-		inspection, err = inspect(ctx)
-		if err != nil {
-			return preflight(err)
-		}
-		plan, err = planCleanup(inspection, opts)
-		if err != nil {
-			return preflight(err)
-		}
-		return nil
+		return preflight(&WorktreeRefusal{
+			Err: ErrWorktreeAutoMoveUnsupported,
+			Inspection: WorktreeInspection{
+				SessionID:   sessionID,
+				RuntimeKind: string(RuntimeWorktree),
+				Role:        WorktreeOwner,
+				Owner:       sessionID,
+				Path:        identity.Path,
+				Branch:      identity.Branch,
+			},
+		})
 	}
 
 	worktree := func(ctx context.Context) error {
@@ -1317,30 +1289,12 @@ func (e *Engine) deleteSession(ctx context.Context, sessionID string, opts Workt
 	return result, nil
 }
 
-// Removal goes through a two-phase recoverable quarantine vault (DT04-CR-19).
-//  1. The checkout is moved to a fresh quarantine name beside it; from then on a writer resolving
-//     the bound path no longer reaches it.
-//  2. verifyQuarantine proves the checkout still matches the plan's HEAD, StatusDigest, and identity.
-//  3. Instead of unlinking immediately (which would destroy late writes from an external process
-//     already holding an open FD or cwd inside the checkout), the checkout is atomically renamed
-//     into the bounded recoverable quarantine vault (.lc-quarantine-vault) and its standalone tree
-//     witness is verified after the move. Any late write before commit rolls back to the bound path;
-//     any late write after detach lands intact in the vault, marks the entry drifted, and is never
-//     auto-deleted by safe GC.
+// quarantinePrefix marks historical sibling quarantine directories left by earlier builds before
+// DT04-CR-19 Sol Option A contracted automated checkout moves. Core detects them read-only and never
+// automatically moves or deletes them.
 const quarantinePrefix = ".lc-quarantine-"
 
-// testHookQuarantined, when set, runs after the checkout moved to its quarantine and before it is verified.
-var testHookQuarantined func(path, quarantine string)
-
-func quarantinePath(path string) (string, error) {
-	var b [8]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", err
-	}
-	return filepath.Join(filepath.Dir(path), quarantinePrefix+filepath.Base(path)+"-"+hex.EncodeToString(b[:])), nil
-}
-
-// isQuarantineOf reports whether name is a quarantine name quarantinePath gives path.
+// isQuarantineOf reports whether name is a historical sibling quarantine name for path.
 func isQuarantineOf(name, path string) bool {
 	suffix, ok := strings.CutPrefix(name, quarantinePrefix+filepath.Base(path)+"-")
 	if !ok || len(suffix) != 16 {
@@ -1350,84 +1304,8 @@ func isQuarantineOf(name, path string) bool {
 	return err == nil
 }
 
-// removeQuarantined detaches the checkout at path into the recoverable quarantine vault as plan
-// decided and returns the ignored entries removed with the checkout plus the vault entry ID.
-func (e *Engine) removeQuarantined(ctx context.Context, path string, plan *cleanupPlan) ([]string, string, error) {
-	quarantine, err := quarantinePath(path)
-	if err != nil {
-		return nil, "", err
-	}
-	if err := e.repo.GitMoveWorktree(ctx, path, quarantine); err != nil {
-		return nil, "", fmt.Errorf("quarantine the worktree before removal: %w", err)
-	}
-	if testHookQuarantined != nil {
-		testHookQuarantined(path, quarantine)
-	}
-	restore := func(cause error) error {
-		if _, statErr := os.Lstat(quarantine); errors.Is(statErr, os.ErrNotExist) {
-			return cause
-		}
-		if err := e.moveBack(context.WithoutCancel(ctx), quarantine, path); err != nil {
-			return errors.Join(cause, err)
-		}
-		return cause
-	}
-	status, err := e.verifyQuarantine(ctx, quarantine, plan)
-	if err != nil {
-		return nil, "", restore(err)
-	}
-	entryID, err := e.stageAndCommitToVault(ctx, path, quarantine, plan, status)
-	if err != nil {
-		return nil, "", restore(err)
-	}
-	if err := e.repo.GitPruneWorktreesNow(ctx); err != nil {
-		return status.Ignored, entryID, err
-	}
-	return status.Ignored, entryID, nil
-}
-
-// verifyQuarantine proves the quarantined checkout is the one the plan was decided on.
-func (e *Engine) verifyQuarantine(ctx context.Context, quarantine string, plan *cleanupPlan) (repository.WorktreeStatus, error) {
-	repo, err := repository.New(quarantine)
-	if err != nil {
-		return repository.WorktreeStatus{}, err
-	}
-	status, err := repo.GitWorktreeStatus(ctx)
-	if err != nil {
-		return status, err
-	}
-	head, err := repo.GitHead(ctx)
-	if err != nil {
-		return status, err
-	}
-	in := plan.inspected
-	if head == in.Head && status.Digest == in.StatusDigest && status.Unverifiable == in.Unverifiable &&
-		status.IgnoredTruncated == in.IgnoredTruncated && status.RootIdentity == in.CheckoutIdentity {
-		return status, nil
-	}
-	changed := in
-	changed.Head, changed.StatusDigest, changed.Unverifiable = head, status.Digest, status.Unverifiable
-	changed.CheckoutIdentity, changed.TreeWitness = status.RootIdentity, status.TreeWitness
-	changed.DirtyFiles, changed.IgnoredFiles, changed.IgnoredTruncated = status.Files, status.Ignored, status.IgnoredTruncated
-	stale := ErrWorktreeChanged
-	if plan.result.Discarded {
-		stale = ErrDiscardStale
-	}
-	return status, &WorktreeRefusal{Err: stale, Inspection: changed}
-}
-
-// moveBack returns a quarantined checkout to its bound path. A path that was recreated meanwhile is never replaced or
-// nested into (GitMoveWorktree refuses an existing destination): the checkout stays in quarantine, and the binding then
-// inspects as uncertain until someone resolves it.
-func (e *Engine) moveBack(ctx context.Context, quarantine, path string) error {
-	if err := e.repo.GitMoveWorktree(ctx, quarantine, path); err != nil {
-		return fmt.Errorf("%w: the checkout was kept at %s: %v", ErrWorktreeOwnership, quarantine, err)
-	}
-	return nil
-}
-
-// hasPendingQuarantineRecovery reports read-only whether an interrupted removal left a checkout for bound in
-// vault staging or a sibling quarantine directory. It performs zero filesystem mutations.
+// hasPendingQuarantineRecovery reports read-only whether a historical interrupted removal left a checkout
+// for bound in vault staging or a sibling quarantine directory. It performs zero filesystem mutations.
 func (e *Engine) hasPendingQuarantineRecovery(ctx context.Context, bound string) (bool, error) {
 	path := e.worktreeResourcePath(bound)
 	staged, err := e.hasPendingStagedVaultEntry(ctx, path)
@@ -1447,33 +1325,6 @@ func (e *Engine) hasPendingQuarantineRecovery(ctx context.Context, bound string)
 		}
 	}
 	return false, nil
-}
-
-// recoverQuarantine returns a checkout an interrupted removal left in quarantine and reports whether it moved one.
-// The caller holds the worktree's exclusive lease, so no cleanup of this checkout is in flight.
-func (e *Engine) recoverQuarantine(ctx context.Context, bound string) (bool, error) {
-	path := e.worktreeResourcePath(bound)
-	moved, err := e.recoverStagedVaultEntries(ctx, path)
-	if err != nil {
-		return moved, err
-	}
-	worktrees, err := e.repo.GitWorktrees(ctx)
-	if err != nil {
-		return moved, err
-	}
-	for _, w := range worktrees {
-		if !isQuarantineOf(filepath.Base(w.Path), path) || !sameDirectory(filepath.Dir(w.Path), e.worktreeRoot) {
-			continue
-		}
-		if info, err := os.Lstat(w.Path); err != nil || !info.IsDir() {
-			continue // a removed quarantine's registration; prune drops it
-		}
-		if err := e.moveBack(ctx, w.Path, path); err != nil {
-			return moved, err
-		}
-		moved = true
-	}
-	return moved, nil
 }
 
 // checkBranchNotCheckedOut refuses to delete a branch another registered worktree has checked out: deleting the ref

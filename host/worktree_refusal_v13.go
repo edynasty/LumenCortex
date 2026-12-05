@@ -57,6 +57,10 @@ func worktreeRefusalDetails(err error, code hostapi.Code) (hostapi.WorktreeRefus
 		case errors.Is(err, runtime.ErrQuarantineVaultFull):
 			reason = hostapi.WorktreeRefusalVaultFull
 		}
+	case hostapi.CodeNotSupported:
+		if errors.Is(err, runtime.ErrWorktreeAutoMoveUnsupported) {
+			reason = hostapi.WorktreeRefusalAutoMoveUnsupported
+		}
 	}
 	if reason == "" {
 		return hostapi.WorktreeRefusalDetails{}, false

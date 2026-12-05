@@ -7,7 +7,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 )
@@ -56,12 +55,6 @@ func readFile(t *testing.T, path string) string {
 	return string(raw)
 }
 
-func withQuarantineHook(t *testing.T, hook func(path, quarantine string)) {
-	t.Helper()
-	testHookQuarantined = hook
-	t.Cleanup(func() { testHookQuarantined = nil })
-}
-
 // CR19-AC01, AC20: the reproduced loss. The user saw no ignored entries and chose KeepBranch; a .env written after
 // that check is refused and kept, on both entry points, with the frozen request shape (no confirmation field).
 func TestCR19BareKeepBranchNeverDeletesIgnoredEntries(t *testing.T) {
@@ -90,26 +83,31 @@ func TestCR19BareKeepBranchNeverDeletesIgnoredEntries(t *testing.T) {
 	}
 }
 
-// CR19-AC12, AC19: a KeepBranch confirmed against the inspected checkout removes it, keeps the branch, and reports
-// exactly the ignored entries it deleted.
+// CR19-AC12, AC19 + Sol Option A: while the checkout directory exists on disk, even a confirmed KeepBranch
+// refuses pre-effect with ErrWorktreeAutoMoveUnsupported without moving the checkout or deleting the branch.
+// After the user disposes of the directory locally, KeepBranch succeeds truthfully (DirectoryRemoved=false, BranchKept=true).
 func TestCR19ConfirmedKeepBranchRemovesTheConfirmedCheckout(t *testing.T) {
 	for _, entry := range cleanupEntries {
 		t.Run(entry.name, func(t *testing.T) {
 			engine, root, handle, identity := ignoredWorktree(t)
 			commitIn(t, identity.Path, "feature.txt", "feature\n")
 			head := gitIn(t, identity.Path, "rev-parse", "HEAD")
-			result, err := entry.run(engine, handle.ID, confirmed(inspect(t, engine, handle.ID)))
-			if err != nil || !result.DirectoryRemoved || result.BranchDeleted || !result.BranchKept || result.Discarded {
+			_, err := entry.run(engine, handle.ID, confirmed(inspect(t, engine, handle.ID)))
+			refusal(t, err, ErrWorktreeAutoMoveUnsupported)
+			if readFile(t, filepath.Join(identity.Path, ".env")) != "TOKEN=local\n" || gitIn(t, root, "rev-parse", identity.Branch) != head {
+				t.Fatal("refused KeepBranch modified the checkout or branch")
+			}
+
+			// After local directory disposal, KeepBranch prunes stale registration and keeps the branch.
+			if err := os.RemoveAll(identity.Path); err != nil {
+				t.Fatal(err)
+			}
+			result, err := entry.run(engine, handle.ID, WorktreeCleanup{KeepBranch: true})
+			if err != nil || result.DirectoryRemoved || result.BranchDeleted || !result.BranchKept || result.Discarded {
 				t.Fatalf("result=%+v err=%v", result, err)
 			}
-			if !slices.Equal(result.IgnoredFiles, []string{".env", "node_modules/"}) || !slices.Equal(result.Commits, []string{head}) {
-				t.Fatalf("the result must state what was deleted and kept: %+v", result)
-			}
-			if pathExists(identity.Path) || gitIn(t, root, "rev-parse", identity.Branch) != head {
-				t.Fatal("KeepBranch must remove the directory and keep the branch at its tip")
-			}
-			if out := gitIn(t, root, "worktree", "list", "--porcelain"); strings.Contains(out, quarantinePrefix) || strings.Contains(out, identity.Path) {
-				t.Fatalf("registration left behind:\n%s", out)
+			if !slices.Equal(result.Commits, []string{head}) || gitIn(t, root, "rev-parse", identity.Branch) != head {
+				t.Fatalf("KeepBranch after local disposal: %+v", result)
 			}
 		})
 	}
@@ -213,8 +211,8 @@ func TestCR19ReplacedCheckoutDoesNotInheritTheConfirmation(t *testing.T) {
 	}
 }
 
-// CR19-AC07: a write that lands between the last check under the lease and the removal is caught in quarantine;
-// the checkout goes back to its path with the write.
+// CR19-AC07 + Sol Option A: every mode (default, keep branch, confirmed keep branch, discard) refuses pre-effect
+// while the checkout directory exists, so zero automated moves occur and every file & branch stays untouched.
 func TestCR19WriteBeforeRemovalIsCaughtInQuarantine(t *testing.T) {
 	for _, mode := range []string{"default", "keep branch", "confirmed keep branch", "discard"} {
 		t.Run(mode, func(t *testing.T) {
@@ -228,84 +226,40 @@ func TestCR19WriteBeforeRemovalIsCaughtInQuarantine(t *testing.T) {
 			}
 			in := inspect(t, engine, handle.ID)
 			opts := map[string]WorktreeCleanup{"default": {}, "keep branch": {KeepBranch: true}, "confirmed keep branch": confirmed(in), "discard": discardOf(in)}[mode]
-			want := map[string]error{"discard": ErrDiscardStale}[mode]
-			if want == nil {
-				want = ErrWorktreeChanged
-			}
-			withQuarantineHook(t, func(path, quarantine string) {
-				if pathExists(path) {
-					t.Error("the bound path still resolves to the checkout in quarantine")
-				}
-				if err := os.WriteFile(filepath.Join(quarantine, ".env"), []byte("TOKEN=late\n"), 0o600); err != nil {
-					t.Error(err)
-				}
-			})
 			_, err := engine.DeleteSession(context.Background(), handle.ID, opts)
-			refusal(t, err, want)
-			if readFile(t, filepath.Join(identity.Path, ".env")) != "TOKEN=late\n" || !branchExists(root, identity.Branch) || boundKind(t, engine, handle.ID) != RuntimeWorktree {
-				t.Fatal("the late write was lost or the checkout was not restored")
-			}
-			if out := gitIn(t, root, "worktree", "list", "--porcelain"); strings.Contains(out, quarantinePrefix) {
-				t.Fatalf("the restored checkout is still registered in quarantine:\n%s", out)
+			refusal(t, err, ErrWorktreeAutoMoveUnsupported)
+			if !pathExists(identity.Path) || !branchExists(root, identity.Branch) || boundKind(t, engine, handle.ID) != RuntimeWorktree {
+				t.Fatal("refused cleanup moved the checkout or modified the binding/branch")
 			}
 		})
 	}
 }
 
-// CR19-AC07: a writer that recreates the bound path while the checkout is quarantined keeps its files; when the
-// checkout also changed it stays in quarantine instead of being nested or overwritten.
+// CR19-AC07 + Sol Option A: Core never moves a checkout to sibling quarantine or back, so neither the bound path
+// nor any historical sibling quarantine is ever overwritten.
 func TestCR19RecreatedPathIsNeverOverwritten(t *testing.T) {
-	t.Run("checkout unchanged", func(t *testing.T) {
-		engine, _ := worktreeEngine(t)
-		handle, identity := attachedSession(t, engine, "recreated")
-		withQuarantineHook(t, func(path, _ string) {
-			if err := os.MkdirAll(path, 0o755); err != nil {
-				t.Error(err)
-			}
-			if err := os.WriteFile(filepath.Join(path, "editor-save.txt"), []byte("saved\n"), 0o644); err != nil {
-				t.Error(err)
-			}
-		})
-		result, err := engine.DeleteSession(context.Background(), handle.ID, WorktreeCleanup{})
-		if err != nil || !result.Worktree.DirectoryRemoved {
-			t.Fatalf("result=%+v err=%v", result, err)
-		}
-		if readFile(t, filepath.Join(identity.Path, "editor-save.txt")) != "saved\n" {
-			t.Fatal("the recreated path lost the writer's file")
-		}
-	})
-	t.Run("checkout changed", func(t *testing.T) {
-		engine, root := worktreeEngine(t)
-		handle, identity := attachedSession(t, engine, "recreated and changed")
-		var kept string
-		withQuarantineHook(t, func(path, quarantine string) {
-			kept = quarantine
-			if err := os.WriteFile(filepath.Join(quarantine, "late.txt"), []byte("late\n"), 0o644); err != nil {
-				t.Error(err)
-			}
-			if err := os.MkdirAll(path, 0o755); err != nil {
-				t.Error(err)
-			}
-		})
-		_, err := engine.DeleteSession(context.Background(), handle.ID, WorktreeCleanup{})
-		if !errors.Is(err, ErrWorktreeChanged) || !errors.Is(err, ErrWorktreeOwnership) {
-			t.Fatalf("err=%v, want the change and the kept quarantine", err)
-		}
-		testHookQuarantined = nil
-		if readFile(t, filepath.Join(kept, "late.txt")) != "late\n" || !branchExists(root, identity.Branch) {
-			t.Fatal("the quarantined checkout was not kept")
-		}
-		if _, err := engine.DeleteSession(context.Background(), handle.ID, WorktreeCleanup{}); !errors.Is(err, ErrWorktreeOwnership) {
-			t.Fatalf("a retry must refuse while the path is occupied: %v", err)
-		}
-		if readFile(t, filepath.Join(kept, "late.txt")) != "late\n" {
-			t.Fatal("the retry touched the quarantined checkout")
-		}
-	})
+	engine, root := worktreeEngine(t)
+	handle, identity := attachedSession(t, engine, "recreated")
+	q := filepath.Join(engine.worktreeRoot, quarantinePrefix+filepath.Base(identity.Path)+"-deadbeef01234567")
+	gitIn(t, root, "worktree", "move", identity.Path, q)
+	if err := os.MkdirAll(identity.Path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(identity.Path, "editor-save.txt"), []byte("saved\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := engine.DeleteSession(context.Background(), handle.ID, WorktreeCleanup{})
+	refusal(t, err, ErrWorktreeAutoMoveUnsupported)
+	if readFile(t, filepath.Join(identity.Path, "editor-save.txt")) != "saved\n" {
+		t.Fatal("the recreated path lost the writer's file")
+	}
+	if !pathExists(q) || !branchExists(root, identity.Branch) {
+		t.Fatal("the sibling quarantine or branch was lost")
+	}
 }
 
-// CR19-AC18: a cleanup that died with the checkout in quarantine is recovered before anything else, and the matrix
-// then applies to the recovered checkout.
+// CR19-AC18 + Sol Option A: a historical interrupted sibling quarantine is NEVER auto-moved; Core refuses pre-effect
+// with ErrWorktreeAutoMoveUnsupported and leaves the quarantined checkout intact for manual local recovery.
 func TestCR19InterruptedQuarantineIsRecovered(t *testing.T) {
 	engine, root := worktreeEngine(t)
 	handle, identity := attachedSession(t, engine, "crashed in quarantine")
@@ -313,21 +267,18 @@ func TestCR19InterruptedQuarantineIsRecovered(t *testing.T) {
 	if err := os.WriteFile(draft, []byte("unsaved\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	quarantine, err := quarantinePath(identity.Path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	gitIn(t, root, "worktree", "move", identity.Path, quarantine) // the dead cleanup's first step
-	_, err = engine.DeleteSession(context.Background(), handle.ID, WorktreeCleanup{KeepBranch: true})
-	refusal(t, err, ErrWorktreeDirty)
-	if readFile(t, draft) != "unsaved\n" || pathExists(quarantine) {
-		t.Fatal("the checkout was not moved back from quarantine")
+	quarantine := filepath.Join(engine.worktreeRoot, quarantinePrefix+filepath.Base(identity.Path)+"-0123456789abcdef")
+	gitIn(t, root, "worktree", "move", identity.Path, quarantine) // the historical dead cleanup's first step
+	_, err := engine.DeleteSession(context.Background(), handle.ID, WorktreeCleanup{KeepBranch: true})
+	refusal(t, err, ErrWorktreeAutoMoveUnsupported)
+	if readFile(t, filepath.Join(quarantine, "draft.txt")) != "unsaved\n" || pathExists(identity.Path) {
+		t.Fatal("the quarantined checkout was unexpectedly moved or altered")
 	}
 }
 
-// CR19-AC09: a branch is deleted only at its inspected tip and never under another checkout.
+// CR19-AC09: a branch is deleted only at its inspected tip and never under another checkout (when !Exists).
 func TestCR19BranchDeletionIsBoundToTheInspectedTip(t *testing.T) {
-	in := WorktreeInspection{Role: WorktreeOwner, Path: "/w/s", Branch: "lc/s", Exists: true, Registered: true, BranchExists: true, Head: "abc", StatusDigest: "d"}
+	in := WorktreeInspection{Role: WorktreeOwner, Path: "/w/s", Branch: "lc/s", Exists: false, Registered: true, BranchExists: true, Head: "abc", StatusDigest: ""}
 	for _, opts := range []WorktreeCleanup{{}, discardOf(in)} {
 		plan, err := planCleanup(in, opts)
 		if err != nil || !plan.deleteBranch || plan.expectBranchHead != "abc" {
@@ -437,7 +388,7 @@ func TestCR19ConfirmationNeedsTheOwnerBinding(t *testing.T) {
 // Workpack A: unified confirmation preconditions across Default, KeepBranch, and Discard on both
 // DeleteSession and RemoveSessionWorktree.
 func TestCR19UnifiedExpectationPreconditionsAcrossModesAndEntries(t *testing.T) {
-	t.Run("default with matching Expect removes clean checkout and refuses drift", func(t *testing.T) {
+	t.Run("default with matching Expect refuses existing dir and succeeds after local disposal", func(t *testing.T) {
 		for _, entry := range cleanupEntries {
 			t.Run(entry.name+"/match", func(t *testing.T) {
 				engine, root := worktreeEngine(t)
@@ -446,12 +397,22 @@ func TestCR19UnifiedExpectationPreconditionsAcrossModesAndEntries(t *testing.T) 
 				if in.RuntimeKind != string(RuntimeWorktree) || in.CheckoutIdentity == "" || in.TreeWitness == "" {
 					t.Fatalf("inspection missing runtimeKind/checkoutIdentity/treeWitness: %+v", in)
 				}
-				res, err := entry.run(engine, handle.ID, WorktreeCleanup{Expect: in.Expectation()})
-				if err != nil {
-					t.Fatalf("Default+Expect on clean matching checkout failed: %v", err)
+				_, err := entry.run(engine, handle.ID, WorktreeCleanup{Expect: in.Expectation()})
+				refusal(t, err, ErrWorktreeAutoMoveUnsupported)
+				if !pathExists(identity.Path) || !branchExists(root, identity.Branch) {
+					t.Fatal("refused Default+Expect touched checkout or branch")
 				}
-				if !res.DirectoryRemoved || !res.BranchDeleted || branchExists(root, identity.Branch) {
-					t.Fatalf("unexpected Default+Expect result: %+v", res)
+				// After local directory disposal, Default+Expect succeeds truthfully.
+				if err := os.RemoveAll(identity.Path); err != nil {
+					t.Fatal(err)
+				}
+				inGone := inspect(t, engine, handle.ID)
+				res, err := entry.run(engine, handle.ID, WorktreeCleanup{Expect: inGone.Expectation()})
+				if err != nil {
+					t.Fatalf("Default+Expect after local disposal failed: %v", err)
+				}
+				if res.DirectoryRemoved || !res.BranchDeleted || branchExists(root, identity.Branch) {
+					t.Fatalf("unexpected Default+Expect result after local disposal: %+v", res)
 				}
 			})
 			t.Run(entry.name+"/refuses_ignored_without_widening_default", func(t *testing.T) {
@@ -485,16 +446,14 @@ func TestCR19UnifiedExpectationPreconditionsAcrossModesAndEntries(t *testing.T) 
 					Expect:     &WorktreeExpectation{Branch: in.Branch, Role: WorktreeOwner},
 				})
 				refusal(t, err, ErrWorktreeIgnored)
-				// Valid Discard+Expect succeeds
-				res, err := entry.run(engine, handle.ID, WorktreeCleanup{
+				// Valid Discard+Expect while checkout exists refuses pre-effect with ErrWorktreeAutoMoveUnsupported
+				_, err = entry.run(engine, handle.ID, WorktreeCleanup{
 					Discard: &WorktreeDiscard{ExpectHead: in.Head, ExpectStatusDigest: in.StatusDigest},
 					Expect:  in.Expectation(),
 				})
-				if err != nil || !res.Discarded || !res.DirectoryRemoved || !res.BranchDeleted {
-					t.Fatalf("Discard+Expect failed: res=%+v err=%v", res, err)
-				}
-				if _, statErr := os.Lstat(identity.Path); !errors.Is(statErr, os.ErrNotExist) {
-					t.Fatalf("checkout still exists after Discard+Expect: %v", statErr)
+				refusal(t, err, ErrWorktreeAutoMoveUnsupported)
+				if readFile(t, filepath.Join(identity.Path, ".env")) != "TOKEN=local\n" {
+					t.Fatal("checkout modified after refused Discard+Expect")
 				}
 			})
 		}
