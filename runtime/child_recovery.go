@@ -155,13 +155,6 @@ func (e *Engine) admitChildRecovery(ctx context.Context, id string, opts AgentOp
 		}
 		opts.proposalBudgetCeiling = &b
 	} else {
-		r, found, err := e.store.ChildCommandResult(ctx, c)
-		if err != nil {
-			return opts, err
-		}
-		if !found || r.SessionID != id || r.RunID != "" {
-			return opts, session.ErrRunAdmission
-		}
 		var admitErr error
 		opts, admitErr = e.admitCognitionRun(ctx, id, opts)
 		if admitErr != nil {
@@ -199,17 +192,24 @@ func (s *RunSupervisor) startChildSuccessor(ctx context.Context, c ChildRecovery
 	}
 	defer capacity.release()
 	id := reserved
+	if id != "" {
+		if err := e.store.CheckChildLaunch(ctx, id, nil); err != nil {
+			return err
+		}
+	}
 	if id == "" {
 		id, err = newSessionID()
 		if err != nil {
 			return err
 		}
 	}
-	// Verify source Effort before reserving an identity or creating a checkout.
 	opts := recoveryOptions(old)
 	opts.recovery = &c
-	if err := e.restoreChildEffort(ctx, c.ChildID, &opts); err != nil {
-		return err
+	if reserved == "" {
+		// Verify source effort before reserving an identity or creating a checkout.
+		if err := e.restoreChildEffort(ctx, c.ChildID, &opts); err != nil {
+			return err
+		}
 	}
 	if old.Kind == RelationExecution {
 		origin, err := e.store.Get(ctx, c.ChildID)

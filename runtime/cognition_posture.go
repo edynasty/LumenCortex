@@ -23,6 +23,7 @@ var ErrCognitionPostureConflict = session.ErrCognitionPostureConflict
 var ErrRunCognitionDisabled = session.ErrRunCognitionDisabled
 var ErrChildLaunchContract = session.ErrChildLaunchContract
 var ErrChildLaunchAborted = session.ErrChildLaunchAborted
+var ErrChildLaunchUnsettled = session.ErrChildLaunchUnsettled
 var ErrOrphanChild = session.ErrOrphanChild
 var ErrSessionStarted = session.ErrSessionStarted
 
@@ -62,7 +63,12 @@ func (e *Engine) admitCognitionRun(ctx context.Context, id string, opts AgentOpt
 	if err != nil {
 		return opts, err
 	}
-	a, err := e.store.AdmitLaunch(ctx, id, runID, opts.Cognition, opts.parentAdmission, opts.parentSessionID)
+	var a session.RunAdmission
+	if opts.recovery != nil {
+		a, err = e.store.AdmitSuccessorLaunch(ctx, id, runID, opts.Cognition, *opts.recovery)
+	} else {
+		a, err = e.store.AdmitLaunch(ctx, id, runID, opts.Cognition, opts.parentAdmission, opts.parentSessionID)
+	}
 	if err != nil {
 		return opts, err
 	}

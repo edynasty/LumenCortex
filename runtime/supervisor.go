@@ -187,10 +187,28 @@ func (s *RunSupervisor) start(ctx context.Context, sessionID string, opts AgentO
 		return SessionInfo{}, "", err
 	}
 	ctx, done := s.engine.trackRun(ctx, sessionID)
+	var run *managedRun // non-nil only after registration under s.mu
+	preparing := false
 	defer func() {
-		if !handedOff {
-			_ = lock.Release()
-			done()
+		if handedOff {
+			return
+		}
+		if err != nil && opts.admission != nil && opts.admission.FirstLaunch {
+			err = s.engine.settleFirstChildLaunch(ctx, opts.admission, preparing, err)
+		}
+		if run != nil {
+			s.mu.Lock()
+			if s.runs[sessionID] == run {
+				delete(s.runs, sessionID)
+			}
+			s.mu.Unlock()
+		}
+		done()
+		_ = lock.Release()
+		if run != nil {
+			cancel()
+			close(run.done)
+			s.stopping.Done()
 		}
 	}()
 	ownerCtx := ctx
@@ -218,6 +236,7 @@ func (s *RunSupervisor) start(ctx context.Context, sessionID string, opts AgentO
 	if err != nil {
 		return SessionInfo{}, "", err
 	}
+	ctx = withFirstChildLaunch(ctx, opts.admission)
 	if opts, err = s.engine.constrainChild(ctx, relation, opts); err != nil {
 		return SessionInfo{}, "", err
 	}
@@ -237,13 +256,6 @@ func (s *RunSupervisor) start(ctx context.Context, sessionID string, opts AgentO
 	}()
 
 	runCtx := ownerCtx
-	run := &managedRun{
-		stop:      stop,
-		done:      make(chan struct{}),
-		startedAt: time.Now().UTC(),
-		parentID:  opts.parentSessionID,
-		ownerRun:  opts.ownerRun,
-	}
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
@@ -264,23 +276,17 @@ func (s *RunSupervisor) start(ctx context.Context, sessionID string, opts AgentO
 			s.mu.Unlock()
 			return SessionInfo{}, "", context.Canceled
 		}
+	}
+	run = &managedRun{
+		stop: stop, done: make(chan struct{}), startedAt: time.Now().UTC(),
+		parentID: opts.parentSessionID, ownerRun: opts.ownerRun,
+	}
+	if opts.sessionTask {
 		run.ownerRun = nil
 	}
 	s.runs[sessionID] = run
 	s.stopping.Add(1)
 	s.mu.Unlock()
-	defer func() {
-		if !handedOff {
-			s.mu.Lock()
-			if s.runs[sessionID] == run {
-				delete(s.runs, sessionID)
-			}
-			s.mu.Unlock()
-			cancel()
-			close(run.done)
-			s.stopping.Done()
-		}
-	}()
 
 	// Child lifetimes belong to this invocation, not every historical child of the session.
 	opts.ownerRun = run
@@ -294,6 +300,10 @@ func (s *RunSupervisor) start(ctx context.Context, sessionID string, opts AgentO
 	if opts.Delegation == DelegationIsolated && opts.parentSessionID == "" && opts.tasks == nil {
 		opts.tasks = &taskStarter{supervisor: s, parentID: sessionID, parentOpts: opts}
 	}
+	if err := ctx.Err(); err != nil {
+		return SessionInfo{}, "", err
+	}
+	preparing = true
 	prepared, err := s.engine.prepareRun(ctx, sessionID, opts)
 	if err != nil {
 		return SessionInfo{}, "", err

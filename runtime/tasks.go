@@ -287,10 +287,8 @@ func (s *RunSupervisor) materializeProposedTask(ctx context.Context, parentID, c
 		if row, err = s.engine.store.Get(ctx, child); err != nil {
 			return ExecutionTask{}, err
 		}
-		if aborted, abortErr := s.engine.store.ChildLaunchAbort(ctx, child); abortErr != nil {
-			return ExecutionTask{}, abortErr
-		} else if aborted != nil {
-			return ExecutionTask{}, fmt.Errorf("proposal %s child %s cannot be scheduled: %w", task.ID, child, ErrChildLaunchAborted)
+		if err := s.engine.store.CheckChildLaunch(ctx, child, nil); err != nil {
+			return ExecutionTask{}, err
 		}
 		if row.Status != "created" {
 			return s.engine.executionTask(ctx, parentID, child, task.ID)
@@ -331,13 +329,11 @@ func (s *RunSupervisor) materializeProposedTask(ctx context.Context, parentID, c
 	if err != nil {
 		return ExecutionTask{}, err
 	}
-	if err := s.engine.delegationAgent(agentID, config.AgentInfo.TaskEligible); err != nil {
-		return ExecutionTask{}, err
-	}
 	ref, err := s.engine.childModelRef(ctx, parentID, agentID)
 	if err != nil {
 		return ExecutionTask{}, err
 	}
+	// The shared first-launch attempt checks the current route against the reservation.
 	if _, err := s.Start(ctx, child, executionOptions(opts, ref, units, parentID, agentID)); err != nil {
 		return ExecutionTask{}, err
 	}
@@ -346,8 +342,8 @@ func (s *RunSupervisor) materializeProposedTask(ctx context.Context, parentID, c
 
 // startExecutionTask creates and starts one execution child of parentID. It refuses beyond
 // concurrency.maxChildrenPerParent running children. A failure before the child's row is inserted leaves nothing
-// behind. After the insert, a child whose binding is not confirmed stays identifiable and unexecutable; a failed start
-// after a committed binding is discarded through DiscardUnstartedSession.
+// behind. A refused or interrupted first Run preserves any checkout and its
+// attribution; the shared admission path owns the durable launch decision.
 func (s *RunSupervisor) startExecutionTask(ctx context.Context, parentID, objective, taskID, agentID string, parentOpts AgentOptions) (ExecutionTask, error) {
 	objective, err := taskstate.ValidTaskObjective(objective)
 	if err != nil {
@@ -486,30 +482,7 @@ func (s *RunSupervisor) startExecutionTask(ctx context.Context, parentID, object
 		return ExecutionTask{}, err
 	}
 	if _, err := s.startWithCapacity(ctx, child, childOpts, &capacity); err != nil {
-		if errors.Is(err, ErrRunHeld) || errors.Is(err, ErrSessionStarted) {
-			return ExecutionTask{}, err
-		}
-		_, cleanupErr := e.DiscardUnstartedSession(context.WithoutCancel(ctx), child, WorktreeCleanup{})
-		var abortErr error
-		if cleanupErr != nil && !errors.Is(cleanupErr, ErrSessionStarted) {
-			abortErr = e.recordChildLaunchAbort(context.WithoutCancel(ctx), session.ChildLaunchAbort{
-				SessionID:                      child,
-				ParentSessionID:                parentID,
-				Stage:                          session.ChildLaunchAbortStageFirstRunRefused,
-				Cause:                          err.Error(),
-				CleanupError:                   cleanupErr.Error(),
-				WorktreePath:                   identity.Path,
-				Branch:                         identity.Branch,
-				Base:                           identity.Base,
-				Head:                           identity.Head,
-				CheckoutCreated:                true,
-				BindingCommitted:               true,
-				RequiresLocalDisposal:          true,
-				RequiresRegistrationResolution: true,
-				RecommendedCleanup:             "dispose_checkout_and_registration_locally_then_discard",
-			})
-		}
-		return ExecutionTask{}, errors.Join(err, cleanupErr, abortErr)
+		return ExecutionTask{}, err
 	}
 	payload := map[string]any{"childSessionId": child, "taskId": taskID, "base": base, "branch": identity.Branch, "agent": agentID}
 	_, _ = e.store.AppendCheckpoint(context.Background(), parentID, "task.started", payload)
@@ -532,8 +505,8 @@ func (e *Engine) executionTask(ctx context.Context, parentID, child, taskID stri
 		return ExecutionTask{}, err
 	}
 	if err := requireStartedChild(row); err != nil {
-		if aborted, abortErr := e.store.ChildLaunchAbort(ctx, child); abortErr == nil && aborted != nil {
-			return ExecutionTask{}, fmt.Errorf("%w: execution child %s", ErrChildLaunchAborted, child)
+		if launchErr := e.store.CheckChildLaunch(ctx, child, nil); launchErr != nil {
+			return ExecutionTask{}, launchErr
 		}
 		return ExecutionTask{}, err
 	}

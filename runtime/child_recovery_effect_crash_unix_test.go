@@ -22,6 +22,15 @@ import (
 func runEffectProbe(t *testing.T, q recoveryProbe, e *Engine, s *RunSupervisor) {
 	t.Helper()
 	ctx := context.Background()
+	if q.Mode == "first_child_prepare" {
+		bindRef(e, "b62", &workerFake{})
+		testHookBeforeBeginRun = func() { probeHold(q.Mode) }
+		defer func() { testHookBeforeBeginRun = nil }()
+		if _, err := s.StartProposedTask(ctx, q.Parent, "t1"); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
 	if strings.HasPrefix(q.Mode, "spawn_") {
 		useGlobalConfig(t, catalogWithAgents(delegationAgents))
 		p := &scriptedParent{call: tc("spawn-once", "spawn_subagent", `{"goal":"inspect","agent":"audit"}`)}
@@ -65,6 +74,43 @@ func runEffectProbe(t *testing.T, q recoveryProbe, e *Engine, s *RunSupervisor) 
 		t.Fatal(err)
 	}
 	waitInactive(t, s, task.SessionID)
+}
+
+// Killing the Run owner after the durable claim, but before BeginRun, leaves
+// neither a started Run nor an invented Abort. Reopen must honor that claim.
+func TestFirstChildLaunchOwnerDeath(t *testing.T) {
+	useGlobalConfig(t, catalogWithAgents(delegationAgents))
+	root, _ := taskRepo(t)
+	e, s := openTaskEngine(t, root)
+	defer e.Close()
+	defer s.Close()
+	parent := newFirstLaunchProposal(t, e, s)
+	s.Close()
+	if err := e.Close(); err != nil {
+		t.Fatal(err)
+	}
+	p := startRecoveryProbe(t, recoveryProbe{Mode: "first_child_prepare", Root: root, Parent: parent})
+	p.expect(t, "first_child_prepare")
+	killHolder(t, p.cmd)
+	reopened, rs := openTaskEngine(t, root)
+	defer reopened.Close()
+	defer rs.Close()
+	children := allChildren(t, reopened, parent)
+	if len(children) != 1 {
+		t.Fatalf("owner death lost the original reservation: %+v", children)
+	}
+	child := children[0].ChildSessionID
+	ctx := context.Background()
+	if a, err := reopened.ChildLaunchAbort(ctx, child); err != nil || a != nil {
+		t.Fatalf("owner death fabricated an Abort: %+v, %v", a, err)
+	}
+	assertFirstLaunchHeld(t, reopened, rs, parent, child)
+	if got, err := rs.StartProposedTask(ctx, parent, "t1"); !errors.Is(err, ErrChildLaunchUnsettled) || got.SessionID != "" {
+		t.Fatalf("reopen did not preserve the lost owner's decision: %+v, %v", got, err)
+	}
+	if in, err := reopened.InspectSessionWorktree(ctx, child); err != nil || in.Owner != child || !in.Exists || !in.Registered {
+		t.Fatalf("owner death lost checkout attribution: %+v, %v", in, err)
+	}
 }
 
 func TestRecoverNativeWorkerAtEffectCrash(t *testing.T) {

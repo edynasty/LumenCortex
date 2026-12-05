@@ -229,7 +229,7 @@ type AgentResult struct {
 // session's run lock for the whole call and returns ErrRunHeld, having written
 // nothing, when another Engine holds it. RunSupervisor.Start is the asynchronous
 // entry point with the same contract.
-func (e *Engine) RunAgent(ctx context.Context, sessionID string, opts AgentOptions) (AgentResult, error) {
+func (e *Engine) RunAgent(ctx context.Context, sessionID string, opts AgentOptions) (_ AgentResult, err error) {
 	ctx, cancel := executionContext(ctx, opts)
 	defer cancel()
 	lock, err := e.acquireRun(ctx, sessionID)
@@ -251,6 +251,13 @@ func (e *Engine) RunAgent(ctx context.Context, sessionID string, opts AgentOptio
 	if opts, err = e.admitCognitionRun(ctx, sessionID, opts); err != nil {
 		return AgentResult{}, err
 	}
+	preparing, committed := false, false
+	defer func() {
+		if !committed && err != nil && opts.admission != nil && opts.admission.FirstLaunch {
+			err = e.settleFirstChildLaunch(ctx, opts.admission, preparing, err)
+		}
+	}()
+	ctx = withFirstChildLaunch(ctx, opts.admission)
 	if opts, err = e.constrainChild(ctx, relation, opts); err != nil {
 		return AgentResult{}, err
 	}
@@ -259,10 +266,15 @@ func (e *Engine) RunAgent(ctx context.Context, sessionID string, opts AgentOptio
 		return AgentResult{}, err
 	}
 	defer lease.Release()
+	if err := ctx.Err(); err != nil {
+		return AgentResult{}, err
+	}
+	preparing = true
 	run, err := e.prepareRun(ctx, sessionID, opts)
 	if err != nil {
 		return AgentResult{}, err
 	}
+	committed = true
 	return run.execute(ctx)
 }
 
@@ -443,6 +455,7 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 		if err != nil {
 			return nil, err
 		}
+		ctx = withFirstChildLaunch(ctx, opts.admission)
 	}
 	if _, err := e.store.Reconcile(ctx, sessionID); err != nil {
 		return nil, err
@@ -896,7 +909,7 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 			return nil, hookErr
 		}
 		if pre.Denied() {
-			return nil, errors.New("subagent start denied: " + pre.FeedbackText())
+			return nil, fmt.Errorf("%w: %s", errChildLaunchHookDenied, pre.FeedbackText())
 		}
 	}
 
@@ -974,6 +987,9 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	}
 	committed, seqs, err := e.store.BeginRun(ctx, sessionID, start)
 	if err != nil {
+		if opts.admission.FirstLaunch {
+			err = firstChildRunError(err)
+		}
 		return nil, err
 	}
 	if opts.hostStart != nil {

@@ -135,6 +135,9 @@ func (s *Store) BeginRun(ctx context.Context, sessionID string, start RunStart) 
 		if err := bindPosture(ctx, conn, &admission, nil, ""); err != nil {
 			return Session{}, nil, err
 		}
+		if admission.FirstLaunch {
+			return Session{}, nil, ErrRunAdmission
+		}
 	}
 	if err := commitChildAdmission(ctx, conn, admission, start); err != nil {
 		return Session{}, nil, err

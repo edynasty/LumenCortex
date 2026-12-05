@@ -35,23 +35,21 @@ type SessionRuntime struct {
 	Provisioning bool `json:"provisioning,omitempty"`
 }
 
-// SessionRuntime is the operational reader: a planned binding that is not confirmed and an
-// execution child whose first launch aborted after creating a checkout are both refused, so
-// no live caller can use their path or branch. Descriptive and guarded-cleanup readers use
-// recordedRuntime.
+// SessionRuntime is the operational reader. Pending provisioning, aborted
+// children and unresolved first launches block ordinary use of the binding.
+// Descriptive and guarded-cleanup readers use recordedRuntime.
 func (e *Engine) SessionRuntime(ctx context.Context, sessionID string) (SessionRuntime, error) {
 	r, err := e.recordedRuntime(ctx, sessionID)
-	if err == nil && r.Provisioning {
+	if err != nil {
+		return SessionRuntime{}, err
+	}
+	if r.Provisioning {
 		return SessionRuntime{}, fmt.Errorf("%w: worktree for %s is not ready", ErrWorktreeMissing, sessionID)
 	}
-	if err == nil {
-		if aborted, abortErr := e.store.ChildLaunchAbort(ctx, sessionID); abortErr != nil {
-			return SessionRuntime{}, abortErr
-		} else if aborted != nil {
-			return SessionRuntime{}, fmt.Errorf("%w: worktree for %s is retained for local disposal", ErrChildLaunchAborted, sessionID)
-		}
+	if err := e.store.CheckChildLaunch(ctx, sessionID, firstChildLaunchFrom(ctx)); err != nil {
+		return SessionRuntime{}, err
 	}
-	return r, err
+	return r, nil
 }
 
 // recordedRuntime decodes the binding the session row records, including a planned one. Only descriptive or guarded

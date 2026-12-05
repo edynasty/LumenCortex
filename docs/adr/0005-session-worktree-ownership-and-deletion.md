@@ -115,6 +115,19 @@ There is no blanket cascade. Deleting a session classifies its descendants (`ses
 
 The user handles a dependent explicitly: finish it, or clean it up or delete it on its own. Retained execution tasks keep their own rows and provenance.
 
+An execution child or native recovery successor claims its first Run through the durable
+Run admission under its run lock, before preparation can have effects. A worktree plan is
+recorded before Git provisioning and is unusable until its binding commits. Once a bound
+child claims an attempt, `BeginRun` commits the first Run, epoch and any successor command
+result together. An explicit transient refusal before preparation may release its own claim;
+an interrupted or failed settlement never makes the child eligible again. On definitive
+refusal, the Abort metadata and checkpoint commit together. Until that commit, an unresolved
+admission at epoch zero is neither a started Run nor a recorded Abort. Its binding and
+command still identify the retained resources; restart never replays the attempt. Inspect
+the recorded binding, resolve any owned checkout and its target Git registration locally,
+then use the guarded unstarted discard or privacy deletion. A recovery command cannot
+allocate a replacement for its aborted or unresolved successor.
+
 ### 7. Execution and partial failure
 
 SQLite, Git and the filesystem cannot be updated atomically, and deletion does not claim to be all-or-nothing. It runs in phases:
@@ -142,7 +155,7 @@ A `Discard` interrupted after the directory was removed needs a fresh authorizat
 
 ## Invariants
 
-- No Core operation removes a worktree directory or branch that holds uncommitted changes, unapplied commits or ignored files, except under an explicit `KeepBranch` (which keeps the commits on the branch, is refused for uncommitted changes, and deletes ignored entries only under a matching `Expect`) or a `Discard` whose expected state matches the state found under the exclusive lease and again in quarantine. The safe default never destroys anything Git cannot restore.
+- Core does not automatically remove or move a checkout directory. For a checkout already removed locally and with its target Git registration resolved, only the authorized branch action may proceed, at the inspected tip; `KeepBranch` retains the branch.
 - At most one Apply writes the main checkout at a time, across sessions and processes.
 - No borrower or uncertain binding causes removal of a worktree directory or branch.
 - No worktree is removed, discarded or applied while any agent run or worktree-writing host operation, in any process, holds its lease.
@@ -150,7 +163,7 @@ A `Discard` interrupted after the directory was removed needs a fresh authorizat
 
 ## Limits
 
-- `git worktree remove` deletes **ignored** files without `--force`, although `git status` reports the tree clean. Core therefore lists them and refuses the default and a bare `KeepBranch`. A matching `Expect` or `Discard` removes them; the list is capped at `MaxStatusBytes` (`IgnoredTruncated`), and a truncated list binds no confirmation.
+- `git worktree remove` can delete **ignored** files without `--force`, even when `git status` is clean. Core lists ignored entries (bounded by `MaxStatusBytes`, with `IgnoredTruncated`) for a refusal or confirmation. Neither a matching `Expect` nor `Discard` authorizes automatic directory removal or movement under Sol Option A.
 - The tree witness uses metadata, not contents. On darwin and Linux an in-place rewrite changes the inode's ctime, which an unprivileged writer cannot set back; on other platforms only path, mode, size and mtime are covered.
 - **Sol Option A Safety Scope Closure (2026-12-05):** No POSIX, Darwin, or Linux rename primitive provides atomic source-identity compare-and-rename (`(dev, ino)` CAS) or atomic destination-parent ancestry pinning under same-UID external writers, and compensation rollback after a non-CAS rename cannot restore authorization or prevent third-object kidnapping / cross-workspace stranding (`NEON-AC-01`–`04`, `SOL-CR19-AC-02`). Rather than relaxing the frozen source-identity and cross-workspace authorization invariants or relying on non-atomic compensation, Core explicitly refuses automated checkout removal/quarantine admission, automated interrupted-recovery moves, and automated vault restore before the first filesystem move. Per-session cleanup also never runs repository-wide `git worktree prune --expire now`, refusing missing-checkout sessions with `ErrWorktreeRegistrationPending` while their Git worktree registration still exists (`SOL-CR19-SCOPE-01` / `OPUS-SCOPE-01`). Automated directory migration/restore is explicitly deferred to a future architecture only if an isolated trust boundary or kernel-enforced atomic authority exists. Until then, users remove unwanted checkout directories and resolve target Git worktree registrations (or inspect/recover historical vault directories) locally, after which Core performs target-scoped tip-CAS branch deletion and session deletion.
 - A worktree is **not an operating-system sandbox**. The lease coordinates LumenCortex processes; it cannot stop an external process or a user editing the directory. Trusted commands such as `shell` and evaluator checks run with the user's filesystem and network access.

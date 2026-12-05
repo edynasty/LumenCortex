@@ -11,9 +11,8 @@ import (
 )
 
 const (
-	// CheckpointChildLaunchAborted is the durable checkpoint reason written when an execution
-	// child aborts before its first Run after creating a worktree checkout that Core preserves
-	// on disk under DT04-CR-19 Sol Option A. Protected by pruneCheckpoints.
+	// CheckpointChildLaunchAborted records a refused child launch and any
+	// local-disposal obligation. Protected by pruneCheckpoints.
 	CheckpointChildLaunchAborted = "child.launch_aborted"
 
 	// ChildLaunchAbortStageProvisionBinding records an abort after Git created the checkout
@@ -26,15 +25,12 @@ const (
 	maxLaunchAbortTextBytes = 1024
 )
 
-// ErrChildLaunchAborted reports a child session whose first launch aborted before its first Run
-// after creating a worktree checkout that Core cannot safely auto-remove (DT04-CR-19 Sol Option A).
-// The child remains unschedulable with explicit resource attribution and a persisted local-disposal
-// obligation until its checkout and Git worktree registration are resolved locally and the
-// unstarted session is discarded or deleted.
-var ErrChildLaunchAborted = fmt.Errorf("%w: child launch aborted before first run; dispose checkout locally and discard session", ErrChildLaunchContract)
+// ErrChildLaunchAborted reports a refused first launch. The session stays
+// unschedulable until discarded; any checkout it created must be disposed locally.
+var ErrChildLaunchAborted = fmt.Errorf("%w: child launch aborted before first run; inspect retained resources before discarding", ErrChildLaunchContract)
 
-// ChildLaunchAbort is the durable recovery and local-disposal obligation persisted for an
-// unstarted execution child whose launch aborted after worktree creation.
+// ChildLaunchAbort records a refused first launch and any local-disposal
+// obligation for an unstarted child.
 type ChildLaunchAbort struct {
 	SessionID                      string    `json:"sessionId"`
 	ParentSessionID                string    `json:"parentSessionId"`
@@ -53,11 +49,10 @@ type ChildLaunchAbort struct {
 	AbortedAt                      time.Time `json:"abortedAt"`
 }
 
-// RecordChildLaunchAbort durably fences an unstarted child session whose launch aborted after
-// worktree creation, persisting resource attribution and the local-disposal obligation both in
-// Core-owned session metadata ($.subagent.launchAbort) and in a prune-protected checkpoint.
-// The caller holds the child session's run lock. A child that already started is refused with
-// ErrSessionStarted; $.runtime and run_epoch are never modified.
+// RecordChildLaunchAbort records a definitive first-launch refusal and any
+// local-disposal obligation in Core metadata and a prune-protected checkpoint.
+// The caller holds the child's run lock. An already started child or one with
+// a recorded request is refused; $.runtime and run_epoch are never modified.
 func (s *Store) RecordChildLaunchAbort(ctx context.Context, record ChildLaunchAbort) error {
 	if err := checkID("child session id", record.SessionID); err != nil {
 		return err
@@ -154,20 +149,6 @@ func (s *Store) ChildLaunchAbort(ctx context.Context, sessionID string) (*ChildL
 		return nil, fmt.Errorf("decode child launch abort record: %w", err)
 	}
 	return &rec, nil
-}
-
-// hasChildLaunchAbort reports whether sessionID carries a durable launch-abort fence in
-// either Core-owned metadata or session_checkpoints.
-func hasChildLaunchAbort(ctx context.Context, q rowQuerier, id string) (bool, error) {
-	var aborted bool
-	err := q.QueryRowContext(ctx, `SELECT
-		json_type(s.metadata_json, '$.subagent.launchAbort') IS NOT NULL
-		OR EXISTS(SELECT 1 FROM session_checkpoints WHERE session_id = s.id AND reason = ?)
-		FROM sessions s WHERE s.id = ?`, CheckpointChildLaunchAborted, id).Scan(&aborted)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, ErrNotFound
-	}
-	return aborted, err
 }
 
 func boundLaunchAbortText(s string) string {
