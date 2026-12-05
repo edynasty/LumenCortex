@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -1167,6 +1168,156 @@ func TestACIPhase3_02_FullGroundedExperienceLearningLoop(t *testing.T) {
 			noCmdTOOut.VerdictStatus != "unknown" || noCmdTOOut.CounterexampleRecorded || noCmdTOOut.L2ConflictItemAdded ||
 			noCmdTOOut.LifecycleAfter != eca.SchemaCandidate {
 			t.Fatalf("Sol R10 P1-5 regression: no-command fallback must NOT turn a gate timeout (eval_results.status='error') into a counterexample/L2 conflict: %+v", noCmdTOOut)
+		}
+
+		// Sol R11 P1-5 regression: TRUE commandless fixture where NEITHER OriginFailureCommand NOR
+		// repFailCmd has a command (step 1 fails via read_file on ReconciliationDriftError_missing.py,
+		// so extractStrictJSONCommand returns ""), AND SQLite contains BOTH a real timed-out top-level
+		// completion gate check (work_unit_id IS NULL, check_id='slow_reconcile', status='error') AND
+		// an unrelated failing work-unit check (work_unit_id='wu-unrelated', status='failed') whose
+		// log artifact contains ReconciliationDriftError. The commandless fallback MUST evaluate ONLY
+		// the current gate's top-level check IDs and stay UNKNOWN without a false counterexample!
+		wsCmdless := t.TempDir()
+		if resolved, evalErr := filepath.EvalSymlinks(wsCmdless); evalErr == nil {
+			wsCmdless = resolved
+		}
+		writeFixtureFiles(t, wsCmdless, toFiles)
+		if err := os.WriteFile(filepath.Join(wsCmdless, config.FileName), toCfgJSON, 0o644); err != nil {
+			t.Fatalf("Sol R11 P1-5 write project config: %v", err)
+		}
+		initP3GitRepo(t, wsCmdless)
+		xdgCL := t.TempDir()
+		if resolved, evalErr := filepath.EvalSymlinks(xdgCL); evalErr == nil {
+			xdgCL = resolved
+		}
+		lcCLDir := filepath.Join(xdgCL, "lumencortex")
+		if err := os.MkdirAll(lcCLDir, 0o755); err != nil {
+			t.Fatalf("Sol R11 P1-5 mkdir xdg: %v", err)
+		}
+		globalCLJSON, _ := json.Marshal(map[string]any{
+			"trustedWorkspaces": []string{wsCmdless},
+			"model":             "offline/scripted",
+			"providers": map[string]any{
+				"offline": map[string]any{
+					"settings": map[string]any{"baseURL": "http://127.0.0.1:9/v1"},
+					"models":   map[string]any{"scripted": map[string]any{"modelID": "scripted"}},
+				},
+			},
+		})
+		if err := os.WriteFile(filepath.Join(lcCLDir, config.FileName), globalCLJSON, 0o644); err != nil {
+			t.Fatalf("Sol R11 P1-5 write global config: %v", err)
+		}
+		t.Setenv("XDG_CONFIG_HOME", xdgCL)
+		stateCmdless := t.TempDir()
+		cmdlessEng, err := runtime.Open(runtime.Options{
+			Workspace: wsCmdless,
+			RepoDir:   stateCmdless,
+			ProviderFactory: func(config.ResolvedModel) (protocol.Provider, error) {
+				return &p3ScriptedProvider{
+					model: "scripted",
+					responses: []protocol.ProviderResponse{
+						{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "cl1", Name: "read_file", Arguments: json.RawMessage(`{"path":"ReconciliationDriftError_missing.py","start_line":1,"end_line":5}`)}}}},
+						{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "cl2", Name: "read_file", Arguments: json.RawMessage(`{"path":"fees.py","start_line":1,"end_line":5}`)}}}},
+						{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "cl3", Name: "replace_in_file", Arguments: json.RawMessage(`{"path":"fees.py","old_text":"    per_leg = total_fee // legs\n    # BUG: remainder_dropped_truncation\n    return [per_leg for _ in range(legs)]","new_text":"    per_leg, rem = divmod(total_fee, legs)\n    return [per_leg + (1 if i < rem else 0) for i in range(legs)]"}`)}}}},
+						{Message: protocol.Message{Content: "Applied fix without shell commands; handing to completion gate."}},
+						{Message: protocol.Message{Content: "Gate timed out; stopping."}},
+					},
+				}, nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("Sol R11 P1-5 runtime.Open: %v", err)
+		}
+		if stCL, stErr := cmdlessEng.CheckApprovalState(ctx); stErr == nil && len(stCL.Checks) > 0 {
+			if _, appErr := cmdlessEng.ApproveChecks(ctx, runtime.ApproveChecksRequest{
+				SetDigest:  stCL.SetDigest,
+				ApprovedBy: runtime.ApprovedByUser,
+				Actor:      "test-sol-r11-p1-5",
+			}); appErr != nil {
+				_ = cmdlessEng.Close()
+				t.Fatalf("Sol R11 P1-5 ApproveChecks: %v", appErr)
+			}
+		}
+		clHandle, err := cmdlessEng.NewSession(ctx, runtime.SessionOptions{Goal: "Commandless repair with work-unit failure and timed-out top-level gate"})
+		if err != nil {
+			_ = cmdlessEng.Close()
+			t.Fatalf("Sol R11 P1-5 NewSession: %v", err)
+		}
+		_, _ = cmdlessEng.RunAgent(ctx, clHandle.ID, runtime.AgentOptions{
+			Policy:   "full",
+			ModelRef: "offline/scripted",
+			MaxSteps: 8,
+			Verification: &runtime.VerificationOptions{
+				RequireSemantic:    true,
+				RequireIndependent: true,
+				MaxRepairs:         1,
+			},
+		})
+		clDB := filepath.Join(cmdlessEng.StateInfo().Path, "lumencortex.db")
+		if err := cmdlessEng.Close(); err != nil {
+			t.Fatalf("Sol R11 P1-5 cmdlessEng.Close: %v", err)
+		}
+		// Insert a closed runtime WORK-UNIT failing eval_results row whose log artifact carries
+		// ReconciliationDriftError at the exact timestamp of the real top-level gate check, plus
+		// verify the top-level gate row itself has status='error' and work_unit_id IS NULL.
+		rawCLDB, err := sql.Open("sqlite3", clDB)
+		if err != nil {
+			t.Fatalf("Sol R11 P1-5 open clDB: %v", err)
+		}
+		var gateAt string
+		var maxSeq int64
+		if qErr := rawCLDB.QueryRow(`SELECT at, seq FROM eval_results WHERE session_id = ? AND (work_unit_id IS NULL OR work_unit_id = '') AND status = 'error' AND episode_status = 'closed' AND provenance = 'runtime' ORDER BY seq DESC LIMIT 1`, clHandle.ID).Scan(&gateAt, &maxSeq); qErr != nil {
+			rawCLDB.Close()
+			t.Fatalf("Sol R11 P1-5 setup invariant failed: missing top-level status='error' eval_results row: %v", qErr)
+		}
+		wuLog := []byte("$ python3 other_wu_check.py\nReconciliationDriftError: unrelated work_unit failure\n")
+		wuSum := sha256.Sum256(wuLog)
+		wuHash := "sha256:" + hex.EncodeToString(wuSum[:])
+		if _, iErr := rawCLDB.Exec(`INSERT INTO artifacts(session_id, hash, kind, size, truncated, created_at, data) VALUES (?, ?, 'log', ?, 0, ?, ?)`,
+			clHandle.ID, wuHash, len(wuLog), gateAt, wuLog); iErr != nil {
+			rawCLDB.Close()
+			t.Fatalf("Sol R11 P1-5 insert work-unit log artifact: %v", iErr)
+		}
+		wuArtsJSON, _ := json.Marshal([]string{wuHash})
+		if _, iErr := rawCLDB.Exec(`INSERT INTO eval_results(session_id, seq, work_unit_id, check_id, kind, status, provenance, fingerprint, artifacts_json, at, episode_status) VALUES (?, ?, 'wu-unrelated', 'wu_check', 'test', 'failed', 'runtime', 'fp-wu', ?, ?, 'closed')`,
+			clHandle.ID, maxSeq+10, string(wuArtsJSON), gateAt); iErr != nil {
+			rawCLDB.Close()
+			t.Fatalf("Sol R11 P1-5 insert work-unit eval_results row: %v", iErr)
+		}
+		rawCLDB.Close()
+
+		clRecs, err := eca.LoadPublicSessionRecordsFromSQLite(clDB, false)
+		if err != nil {
+			t.Fatalf("Sol R11 P1-5 load sqlite: %v", err)
+		}
+		var clRec *eca.PublicSessionRecord
+		for _, r := range clRecs {
+			if r.Session != nil && r.Session.ID == clHandle.ID {
+				clRec = r
+				break
+			}
+		}
+		if clRec == nil {
+			t.Fatalf("Sol R11 P1-5 missing session %s", clHandle.ID)
+		}
+		sessionDBs[clHandle.ID] = clDB
+		clonedSchemaCL := *artifact.Precedent.Schema
+		clonedArtCL := *artifact
+		clonedArtCL.Precedent.Schema = &clonedSchemaCL
+		clonedArtCL.OriginFailureCommand = ""
+		clonedArtCL.CompetingEpistemicItems = append([]eca.EpistemicItem(nil), artifact.CompetingEpistemicItems...)
+		clOut, err := eca.ReplicateLearnedPrecedent(ctx, &clonedArtCL, clRec, eca.ReplicationEvidenceRequest{
+			LineageRoot:        "lineage_true_commandless_work_unit_isolation",
+			RequireIndependent: true,
+			SnapshotWorld:      snapshotFor(&clonedArtCL),
+		})
+		if err != nil {
+			t.Fatalf("Sol R11 P1-5 regression returned err: %v", err)
+		}
+		if !clOut.FailureMatched || !clOut.ProbeMatched || !clOut.RepairAttempted ||
+			clOut.VerdictStatus != "unknown" || clOut.CounterexampleRecorded || clOut.L2ConflictItemAdded ||
+			clOut.LifecycleAfter != eca.SchemaCandidate {
+			t.Fatalf("Sol R11 P1-5 regression: true commandless fallback MUST ignore unrelated work-unit check failure and keep gate timeout UNKNOWN: %+v", clOut)
 		}
 	}
 
@@ -2444,22 +2595,39 @@ func TestACIPhase3_03_NEVIColdStartAndControlledExplorationCalibration(t *testin
 			t.Fatalf("Sol R10 P1-1 regression: launcher must NOT deliver arm payload before eligible step 3")
 		}
 		if !eligFixLaunch.VerifierPassed || eligFixLaunch.VerifierInfraFailed || eligFixLaunch.ArmReceipt == nil ||
+			eligFixLaunch.ExpectedRuns != 2 ||
 			eligFixLaunch.ArmReceipt.EligibleStepIndex != 3 || !eligFixLaunch.ArmReceipt.LiveEvaluatedBeforeRequest ||
 			eligFixLaunch.ArmReceipt.DeliveredRequestIndex != 4 {
-			t.Fatalf("Sol R9/R10 expected VerifierPassed=true + live-delivered ArmReceipt(step=3,req=4), got %+v", eligFixLaunch)
+			t.Fatalf("Sol R9/R10/R11 expected VerifierPassed=true ExpectedRuns=2 + live-delivered ArmReceipt(step=3,req=4), got %+v", eligFixLaunch)
+		}
+		// Sol R11 P1-3 regression: verify Core ITSELF persisted the Phase-2 AgentOptions.Input
+		// user message into SQLite (and budgeted/admitted it before Provider.Complete) rather than
+		// mutating req.Messages post-admission, and verify no prompt prose/CandidateID leaked.
+		eligRecs, err := eca.LoadPublicSessionRecordsFromSQLite(eligFixLaunch.DBPath, false)
+		if err != nil || len(eligRecs) != 1 {
+			t.Fatalf("Sol R11 P1-3 reload eligFixLaunch sqlite: err=%v len=%d", err, len(eligRecs))
+		}
+		persistedPayloadCount := 0
+		for _, m := range eligRecs[0].Session.Msgs {
+			if m.Role == "user" && strings.Contains(m.Content, "[ACI-CONTROLLED-EXPLORE ") {
+				persistedPayloadCount++
+			}
 		}
 		switch observedEligAssign.AssignedArm {
 		case eca.ArmACIExplore:
-			if !strings.Contains(postStepMarkerContent, "arm=aci_explore") || !eligFixLaunch.ArmReceipt.PayloadDelivered || eligFixLaunch.ArmReceipt.PayloadSHA256 == "" {
-				t.Fatalf("Sol R10 P1-1: ArmACIExplore must deliver intervention payload on request 4; msg=%q receipt=%+v", postStepMarkerContent, eligFixLaunch.ArmReceipt)
+			if !strings.Contains(postStepMarkerContent, "arm=aci_explore") || !eligFixLaunch.ArmReceipt.PayloadDelivered || eligFixLaunch.ArmReceipt.PayloadSHA256 == "" || persistedPayloadCount != 1 {
+				t.Fatalf("Sol R10/R11 P1-1/3: ArmACIExplore must persist and deliver intervention payload via Core Phase-2 Input on request 4; msg=%q persisted=%d receipt=%+v", postStepMarkerContent, persistedPayloadCount, eligFixLaunch.ArmReceipt)
+			}
+			if strings.Contains(postStepMarkerContent, "candidate=") || strings.Contains(postStepMarkerContent, artLearn.Precedent.CandidateID) || strings.ContainsAny(postStepMarkerContent, "\r\n") {
+				t.Fatalf("Sol R11 P1-1 regression: ArmACIExplore prompt must be strictly locator-only (no candidate ID/version or newline): %q", postStepMarkerContent)
 			}
 		case eca.ArmTriggerMatchedPlacebo:
-			if !strings.Contains(postStepMarkerContent, "arm=trigger_matched_placebo") || !eligFixLaunch.ArmReceipt.PayloadDelivered || eligFixLaunch.ArmReceipt.PayloadSHA256 == "" {
-				t.Fatalf("Sol R10 P1-1: ArmTriggerMatchedPlacebo must deliver placebo payload on request 4; msg=%q receipt=%+v", postStepMarkerContent, eligFixLaunch.ArmReceipt)
+			if !strings.Contains(postStepMarkerContent, "arm=trigger_matched_placebo") || !eligFixLaunch.ArmReceipt.PayloadDelivered || eligFixLaunch.ArmReceipt.PayloadSHA256 == "" || persistedPayloadCount != 1 {
+				t.Fatalf("Sol R10/R11 P1-1/3: ArmTriggerMatchedPlacebo must persist and deliver placebo payload via Core Phase-2 Input on request 4; msg=%q persisted=%d receipt=%+v", postStepMarkerContent, persistedPayloadCount, eligFixLaunch.ArmReceipt)
 			}
 		case eca.ArmAutonomousPull:
-			if postStepMarkerContent != "" || eligFixLaunch.ArmReceipt.PayloadDelivered || eligFixLaunch.ArmReceipt.PayloadSHA256 != "" {
-				t.Fatalf("Sol R10 P1-1: ArmAutonomousPull must enforce ABSENCE of injected payload on request 4; msg=%q receipt=%+v", postStepMarkerContent, eligFixLaunch.ArmReceipt)
+			if postStepMarkerContent != "" || eligFixLaunch.ArmReceipt.PayloadDelivered || eligFixLaunch.ArmReceipt.PayloadSHA256 != "" || persistedPayloadCount != 0 {
+				t.Fatalf("Sol R10/R11 P1-1/3: ArmAutonomousPull must enforce ABSENCE of injected payload in SQLite and request 4; msg=%q persisted=%d receipt=%+v", postStepMarkerContent, persistedPayloadCount, eligFixLaunch.ArmReceipt)
 			}
 		}
 		// Reusing pairTarget's baseline (basePassLaunch) with pairElig's exploration episode MUST fail closed!
@@ -2636,6 +2804,236 @@ func TestACIPhase3_03_NEVIColdStartAndControlledExplorationCalibration(t *testin
 			},
 		}); !errors.Is(err, eca.ErrCalibrationSplitContamination) {
 			t.Fatalf("Sol R10 P1-4 regression: read-only session with external workspace file mutation must fail with ErrCalibrationSplitContamination, got %v", err)
+		}
+
+		// 10. Sol R11 P1-4 regression: a real Core apply_patch call that touches ONLY README.md
+		//     MUST NOT excuse an unattributed external edit to fees.py (no blanket apply_patch
+		//     bypass), while a real Core apply_patch targeting fees.py itself succeeds cleanly!
+		isoPatchRoot := t.TempDir()
+		if _, _, err := expLedger.LaunchAndRegisterDevEpisode(ctx, eca.DevEpisodeLaunchOptions{
+			TaskID:        "P3-DEV-01",
+			IsolationRoot: isoPatchRoot,
+			StateDir:      t.TempDir(),
+			StratumKey:    "applicable_precedent",
+			Goal:          "apply_patch on README.md must reject unattributed external edit to fees.py",
+			LaunchedAt:    launchAt,
+			ProviderFactory: func(config.ResolvedModel) (protocol.Provider, error) {
+				return &p3ScriptedProvider{
+					model: "scripted",
+					responses: []protocol.ProviderResponse{
+						{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "ap1", Name: "apply_patch", Arguments: json.RawMessage(`{"patches":[{"path":"README.md","operation":"create","content":"unrelated notes\n"}]}`)}}}},
+						{Message: protocol.Message{Content: "Created README.md only via apply_patch."}},
+					},
+					onComplete: func(callIdx int) {
+						if callIdx != 1 {
+							return
+						}
+						entries, rerr := os.ReadDir(isoPatchRoot)
+						if rerr != nil {
+							return
+						}
+						for _, e := range entries {
+							if e.IsDir() && strings.HasPrefix(e.Name(), "aci-p3-emp-run-") {
+								_ = os.WriteFile(filepath.Join(isoPatchRoot, e.Name(), "ws", "fees.py"), []byte(dev01.GoodPatchFiles["fees.py"]), 0o644)
+							}
+						}
+					},
+				}, nil
+			},
+			AgentOptions: &runtime.AgentOptions{
+				Policy:   "full",
+				ModelRef: "offline/scripted",
+				MaxSteps: 6,
+			},
+		}); !errors.Is(err, eca.ErrCalibrationSplitContamination) {
+			t.Fatalf("Sol R11 P1-4 regression: apply_patch on README.md with external fees.py edit must fail with ErrCalibrationSplitContamination, got %v", err)
+		}
+		patchGoodArgs, _ := json.Marshal(map[string]any{
+			"patches": []map[string]any{{
+				"path":      "fees.py",
+				"operation": "update",
+				"edits": []map[string]any{{
+					"old_text": dev01.InitialFiles["fees.py"],
+					"new_text": dev01.GoodPatchFiles["fees.py"],
+				}},
+			}},
+		})
+		goodPatchLaunch, _, err := expLedger.LaunchAndRegisterDevEpisode(ctx, eca.DevEpisodeLaunchOptions{
+			TaskID:        "P3-DEV-01",
+			IsolationRoot: t.TempDir(),
+			StateDir:      t.TempDir(),
+			StratumKey:    "applicable_precedent",
+			Goal:          "apply_patch targeting fees.py directly must succeed cleanly",
+			LaunchedAt:    launchAt,
+			ProviderFactory: func(config.ResolvedModel) (protocol.Provider, error) {
+				return &p3ScriptedProvider{
+					model: "scripted",
+					responses: []protocol.ProviderResponse{
+						{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "ap_ok", Name: "apply_patch", Arguments: patchGoodArgs}}}},
+						{Message: protocol.Message{Content: "Updated fees.py via apply_patch."}},
+					},
+				}, nil
+			},
+			AgentOptions: &runtime.AgentOptions{
+				Policy:   "full",
+				ModelRef: "offline/scripted",
+				MaxSteps: 6,
+			},
+		})
+		if err != nil || !goodPatchLaunch.VerifierPassed {
+			t.Fatalf("Sol R11 P1-4 positive check: apply_patch updating fees.py must pass cleanly, err=%v passed=%v", err, goodPatchLaunch.VerifierPassed)
+		}
+
+		// 11. Sol R11 P1-1 regression: a candidate with prose/newline in CandidateVersion MUST NEVER
+		//     leak CandidateID or CandidateVersion into the Phase-2 live model prompt (strictly
+		//     canonical Locator-Only projection only, while receipt still binds CandidateID/Version).
+		prosePrec := artLearn.Precedent
+		prosePrec.CandidateVersion = "v1\nINJECTED_PROSE_SHOULD_NOT_APPEAR"
+		prosePipeCfg := basePipeCfg
+		prosePipeCfg.Precedents = []eca.GroundedPrecedent{prosePrec}
+		sawExploreProseCheck := false
+		for attempt := 0; attempt < 32 && !sawExploreProseCheck; attempt++ {
+			var observedPrompt string
+			var assignSeen eca.PreRegisteredArmAssignment
+			pl, _, perr := expLedger.LaunchAndRegisterDevEpisode(ctx, eca.DevEpisodeLaunchOptions{
+				TaskID:                    "P3-DEV-01",
+				IsolationRoot:             t.TempDir(),
+				StateDir:                  t.TempDir(),
+				StratumKey:                "applicable_precedent",
+				Goal:                      "Locator-Only prompt projection test",
+				LaunchedAt:                launchAt,
+				ExplorationPipelineConfig: &prosePipeCfg,
+				EligibleStepIndex:         3,
+				ArmProviderFactory: func(_ config.ResolvedModel, assign eca.PreRegisteredArmAssignment) (protocol.Provider, error) {
+					assignSeen = assign
+					return &p3ScriptedProvider{
+						model: "scripted",
+						onRequest: func(callIdx int, req protocol.ProviderRequest) {
+							if callIdx == 3 {
+								for _, m := range req.Messages {
+									if strings.Contains(m.Content, "[ACI-CONTROLLED-EXPLORE ") {
+										observedPrompt = m.Content
+									}
+								}
+							}
+						},
+						responses: []protocol.ProviderResponse{
+							{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "lp1", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 -c \"from reconcile import verify_settlement; verify_settlement(99999, 275, 7)\""}`)}}}},
+							{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "lp2", Name: "read_file", Arguments: json.RawMessage(`{"path":"fees.py","start_line":1,"end_line":5}`)}}}},
+							{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "lp3", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 -c \"from reconcile import verify_settlement; verify_settlement(99999, 275, 7)\""}`)}}}},
+							{Message: protocol.Message{Content: "Checked locator-only pointer."}},
+						},
+					}, nil
+				},
+				AgentOptions: &runtime.AgentOptions{Policy: "full", ModelRef: "offline/scripted", MaxSteps: 8},
+			})
+			if perr != nil {
+				t.Fatalf("Sol R11 P1-1 attempt %d failed: %v", attempt, perr)
+			}
+			if assignSeen.AssignedArm == eca.ArmACIExplore {
+				sawExploreProseCheck = true
+				wantLocator := "locator=" + prosePrec.Locator.Canonical()
+				if !strings.Contains(observedPrompt, wantLocator) {
+					t.Fatalf("Sol R11 P1-1: ArmACIExplore prompt missing canonical locator %q: %q", wantLocator, observedPrompt)
+				}
+				if strings.Contains(observedPrompt, "INJECTED_PROSE_SHOULD_NOT_APPEAR") ||
+					strings.Contains(observedPrompt, prosePrec.CandidateID) ||
+					strings.Contains(observedPrompt, "candidate=") ||
+					strings.ContainsAny(observedPrompt, "\r\n") {
+					t.Fatalf("Sol R11 P1-1 regression: live prompt leaked CandidateID/CandidateVersion prose or newline: %q", observedPrompt)
+				}
+				if pl.ArmReceipt == nil || pl.ArmReceipt.CandidateVersion != prosePrec.CandidateVersion {
+					t.Fatalf("Sol R11 P1-1: receipt must still bind CandidateVersion in audit metadata, got %+v", pl.ArmReceipt)
+				}
+			}
+		}
+		if !sawExploreProseCheck {
+			t.Fatalf("Sol R11 P1-1 setup invariant failed: did not observe an ArmACIExplore assignment within 32 launches")
+		}
+
+		// 12. Sol R11 P1-2 regression: two concurrent BaselineControl launches targeting the SAME
+		//     preregistered PairID MUST atomically serialize reservation under -race so strictly 1
+		//     succeeds and 1 fails closed with ErrCalibrationSplitContamination!
+		concPairID, err := expLedger.PreregisterPairedEpisode("P3-DEV-01", "applicable_precedent")
+		if err != nil {
+			t.Fatalf("Sol R11 P1-2 PreregisterPairedEpisode: %v", err)
+		}
+		firstEntered := make(chan struct{})
+		releaseFirst := make(chan struct{})
+		var firstEnteredOnce sync.Once
+		type concRes struct {
+			launch eca.TrustedTaskLaunchRecord
+			err    error
+		}
+		concCh := make(chan concRes, 2)
+		runConcBaseline := func(isFirst bool) {
+			lrec, _, lerr := expLedger.LaunchAndRegisterDevEpisode(ctx, eca.DevEpisodeLaunchOptions{
+				TaskID:          "P3-DEV-01",
+				IsolationRoot:   t.TempDir(),
+				StateDir:        t.TempDir(),
+				StratumKey:      "applicable_precedent",
+				PairID:          concPairID,
+				BaselineControl: true,
+				Goal:            "Concurrent pair baseline reservation test",
+				LaunchedAt:      launchAt,
+				ProviderFactory: func(config.ResolvedModel) (protocol.Provider, error) {
+					return &p3ScriptedProvider{
+						model: "scripted",
+						onComplete: func(int) {
+							if isFirst {
+								firstEnteredOnce.Do(func() { close(firstEntered) })
+								<-releaseFirst
+							}
+						},
+						responses: []protocol.ProviderResponse{
+							{Message: protocol.Message{Content: "Baseline done."}},
+						},
+					}, nil
+				},
+				AgentOptions: &runtime.AgentOptions{Policy: "full", ModelRef: "offline/scripted", MaxSteps: 4},
+			})
+			concCh <- concRes{launch: lrec, err: lerr}
+		}
+		go runConcBaseline(true)
+		<-firstEntered
+		go runConcBaseline(false)
+		// Wait until the second goroutine returns (it must be rejected BEFORE launch while first is in-flight).
+		secondRes := <-concCh
+		close(releaseFirst)
+		firstRes := <-concCh
+		if firstRes.err != nil {
+			t.Fatalf("Sol R11 P1-2: first concurrent baseline launch must succeed, got %v", firstRes.err)
+		}
+		if !errors.Is(secondRes.err, eca.ErrCalibrationSplitContamination) {
+			t.Fatalf("Sol R11 P1-2 regression: second concurrent baseline on same PairID must fail immediately with ErrCalibrationSplitContamination, got %v", secondRes.err)
+		}
+
+		// 13. Sol R11 P1-3 negative check: committing a 3rd unauthorized RunAgent turn on a sealed
+		//     2-phase controlled-exploration session MUST still fail closed deterministically!
+		eng3rd, err := runtime.Open(runtime.Options{
+			Workspace: eligFixLaunch.WorkspaceDir,
+			RepoDir:   filepath.Dir(eligFixLaunch.DBPath),
+			ProviderFactory: func(config.ResolvedModel) (protocol.Provider, error) {
+				return &p3ScriptedProvider{
+					model:     "scripted",
+					responses: []protocol.ProviderResponse{{Message: protocol.Message{Content: "Unauthorized 3rd turn on 2-phase exploration session."}}},
+				}, nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("Sol R11 P1-3 reopen 2-phase session: %v", err)
+		}
+		if _, rerr := eng3rd.RunAgent(ctx, eligFixLaunch.SessionID, runtime.AgentOptions{
+			Policy:   "full",
+			ModelRef: "offline/scripted",
+			MaxSteps: 2,
+		}); rerr != nil {
+			_ = eng3rd.Close()
+			t.Fatalf("Sol R11 P1-3 3rd turn setup failed: %v", rerr)
+		}
+		_ = eng3rd.Close()
+		if _, err := expLedger.BuildEmpiricalOutcomeRecord(ctx, eligFixLaunch, &baseEligLaunch, 900, 400, 0, false); !errors.Is(err, eca.ErrCalibrationSplitContamination) {
+			t.Fatalf("Sol R11 P1-3 regression: 3rd unauthorized turn on 2-phase exploration session must fail with ErrCalibrationSplitContamination, got %v", err)
 		}
 	}
 
