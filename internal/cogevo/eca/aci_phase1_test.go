@@ -1054,4 +1054,70 @@ func TestACIPhase1_14_DualAuditRemediationRegressions(t *testing.T) {
 			t.Fatalf("host-gated high-risk repair must NOT promote to Level 3: %+v", decHG)
 		}
 	})
+
+	t.Run("SOL2_P1_UnattributedCounterexampleFailsLineage", func(t *testing.T) {
+		ctrl, _ := NewACIController(DefaultACIConfig(), nil)
+		cand := makeValidACICandidate("unattributed_ce", "v1", "KeyError")
+		cand.Schema.Counterexamples = []CounterexampleRecord{{
+			SessionID:             "",
+			DistinguishingContext: "observed mismatch in unattributed session",
+		}}
+		dec := ctrl.EvaluateShadow(ACIStepInput{
+			StepIndex: 1, EvidenceHypothesisConflict: true, EvidenceRevision: 1, EvidenceDigest: "e1",
+			ObservedPublicCues: []string{"utf8_bom_prefix"}, Candidate: cand,
+		})
+		if dec.Decision != ACISuppressCandidate || dec.ReasonCode != ReasonMissingProvenance {
+			t.Fatalf("unattributed counterexample must fail lineage validation, got %s (%s)", dec.Decision, dec.ReasonCode)
+		}
+	})
+
+	t.Run("SOL2_P2_ProbeCommandBoundToReadOnlyTool", func(t *testing.T) {
+		for _, badCmd := range []string{
+			"touch aci-probe-marker",
+			"read_file data/sample.csv; touch marker",
+			"read_file data/sample.csv && rm -rf /",
+			"read_file $(whoami)",
+		} {
+			cand := makeValidACICandidate("unbound_probe", "v1", "KeyError")
+			cand.Schema.Probe.Tool = "read_file"
+			cand.Schema.Probe.CommandTemplate = badCmd
+			if got := buildValidReadOnlyProbeSuggestion(cand); got != nil {
+				t.Fatalf("command %q not bound to read_file must be rejected, got %+v", badCmd, got)
+			}
+		}
+	})
+
+	t.Run("SOL2_P2_CompatiblePathDoesNotSuggestRedundantProbe", func(t *testing.T) {
+		ctrl, _ := NewACIController(DefaultACIConfig(), nil)
+		cand := makeValidACICandidate("redundant_probe_compat", "v1", "KeyError")
+		// Probe only checks utf8_bom_prefix (already observed), while another required cue is missing.
+		cand.RequiredDisambiguationCues = []string{"utf8_bom_prefix", "unobserved_extra_cue"}
+		dec := ctrl.EvaluateShadow(ACIStepInput{
+			StepIndex: 1, EvidenceHypothesisConflict: true, EvidenceRevision: 1, EvidenceDigest: "e1",
+			ObservedPublicCues: []string{"utf8_bom_prefix"}, Candidate: cand,
+		})
+		if dec.Decision != ACIInsufficientEvidence || dec.ProbeSuggestion != nil {
+			t.Fatalf("must not suggest probe whose cues are already observed, got %s (%s)", dec.Decision, dec.ReasonCode)
+		}
+	})
+
+	t.Run("SOL2_P2_LocatorRereadNotMaskedByStaleIDDigest", func(t *testing.T) {
+		ctrl, _ := NewACIController(DefaultACIConfig(), nil)
+		cand := makeValidACICandidate("loc_reread", "v1", "KeyError")
+		// Read by ID at digest A:
+		ctrl.EvaluateShadow(ACIStepInput{
+			StepIndex: 1, EvidenceRevision: 1, EvidenceDigest: "A",
+			NewlyReadPrecedentIDs: []string{"loc_reread"},
+		})
+		// Reread by Locator at digest B:
+		dec := ctrl.EvaluateShadow(ACIStepInput{
+			StepIndex: 2, EvidenceHypothesisConflict: true, EvidenceRevision: 2, EvidenceDigest: "B",
+			NewlyReadLocators:  []string{cand.Locator.Canonical()},
+			ObservedPublicCues: []string{"utf8_bom_prefix"},
+			Candidate:          cand,
+		})
+		if dec.Decision != ACIKeepSilent || dec.ReasonCode != ReasonAlreadyReadInSession {
+			t.Fatalf("locator reread at B must suppress despite stale ID digest A, got %s (%s)", dec.Decision, dec.ReasonCode)
+		}
+	})
 }

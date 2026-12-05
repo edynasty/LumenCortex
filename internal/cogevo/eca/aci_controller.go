@@ -339,7 +339,7 @@ func (c *ACIController) EvaluateShadow(in ACIStepInput) ACIShadowDecision {
 		CandidateID:      cand.CandidateID,
 		CandidateVersion: cand.CandidateVersion,
 	}
-	readDig, alreadyRead := lookupSessionReadDigest(m, cand)
+	alreadyRead, readAtCurrentDigest := sessionReadStatus(m, cand, evDigest)
 
 	// Gate 4B: L2 Epistemic applicability, version drift, poisoning & single-pass guard (ACI-04).
 	// Checks AvoidWhen/existing cues AND exact (CandidateID, Version, EvidenceDigest) dedup before
@@ -357,7 +357,7 @@ func (c *ACIController) EvaluateShadow(in ACIStepInput) ACIShadowDecision {
 		base.Detail = "same candidate+version already emitted under unchanged evidence state; autonomous recall remains allowed"
 		return base
 	}
-	if alreadyRead && readDig == evDigest {
+	if readAtCurrentDigest {
 		base.Decision = ACIKeepSilent
 		base.ReasonCode = ReasonAlreadyReadInSession
 		base.DereferenceRequired = false
@@ -680,8 +680,11 @@ func (c *ACIController) evaluateDisambiguation(
 		return base, true, true
 	}
 
-	// Stage 2: Existing public evidence is insufficient -> suggest read-only probe ONLY if valid & value > cost.
-	if probe := buildValidReadOnlyProbeSuggestion(cand); probe != nil && cand.ProbeEstimate.ConservativePositive() {
+	// Stage 2: Existing public evidence is insufficient -> suggest read-only probe ONLY if valid,
+	// value > cost, AND the probe can still observe at least one cue not already present in ObservedPublicCues.
+	if probe := buildValidReadOnlyProbeSuggestion(cand); probe != nil &&
+		cand.ProbeEstimate.ConservativePositive() &&
+		!observedCuesSatisfyAll(in.ObservedPublicCues, probe.ExpectedCueFeatures) {
 		c.Monitor.recordEmission(emKey, evDigest)
 		base.Decision = ACINeedDisambiguation
 		base.ReasonCode = ReasonNeedReadOnlyProbe
@@ -759,9 +762,12 @@ func buildValidReadOnlyProbeSuggestion(cand *ACICandidate) *ACIProbeSuggestion {
 	if !p.SideEffectFree || !p.ProbeObserved || !readProbeTools[p.Tool] || cmd == "" || cue == "" {
 		return nil
 	}
-	// Enforce full L4 probe safety contract: single-line, SafeExperienceText bounds/secret filter,
-	// and non-mutating / non-destructive command checks (rejects e.g. `find . -delete`).
-	if strings.ContainsAny(cmd, "\r\n") || !knowledge.SafeExperienceText(cmd, 256) || !knowledge.SafeExperienceText(cue, 256) {
+	// Enforce strict allowlist binding of CommandTemplate to the selected read-only tool,
+	// forbidding shell metacharacters, subshells, redirections, multiline text, and non-read-only commands.
+	if !isReadOnlyProbeCommandBoundToTool(p.Tool, cmd) {
+		return nil
+	}
+	if !knowledge.SafeExperienceText(cmd, 256) || !knowledge.SafeExperienceText(cue, 256) {
 		return nil
 	}
 	if reECAMutate.MatchString(cmd) || reDestructiveRepair.MatchString(cmd) {
@@ -783,6 +789,29 @@ func buildValidReadOnlyProbeSuggestion(cand *ACICandidate) *ACIProbeSuggestion {
 		ExpectedCueFeatures: features,
 		SideEffectFree:      true,
 	}
+}
+
+func isReadOnlyProbeCommandBoundToTool(tool, cmd string) bool {
+	if !readProbeTools[tool] {
+		return false
+	}
+	if strings.ContainsAny(cmd, "\r\n\x00;|&`$<>") {
+		return false
+	}
+	fields := strings.Fields(cmd)
+	if len(fields) == 0 || fields[0] != tool {
+		return false
+	}
+	if tool == "find" {
+		for _, tok := range fields[1:] {
+			lower := strings.ToLower(tok)
+			switch lower {
+			case "-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprintf", "-fls":
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func isQualifiedForStrategyRecommendation(cand *ACICandidate) bool {
@@ -839,7 +868,7 @@ func collectAuthoritativeSources(cand *ACICandidate) ([]string, bool) {
 			}
 		}
 		for _, ce := range cand.Schema.Counterexamples {
-			if ce.SessionID != "" && !addStrict(ce.SessionID) {
+			if !addStrict(ce.SessionID) {
 				return nil, false
 			}
 		}
@@ -866,14 +895,12 @@ func buildACIStructuralLabel(errClass string, cleanTags []string) (string, bool)
 	return strings.Join(parts, ","), true
 }
 
-func lookupSessionReadDigest(m *ACISessionMonitor, cand *ACICandidate) (string, bool) {
-	if dig, ok := m.ReadPrecedentDigest[cand.CandidateID]; ok {
-		return dig, true
-	}
-	if dig, ok := m.ReadLocatorDigest[cand.Locator.Canonical()]; ok {
-		return dig, true
-	}
-	return "", false
+func sessionReadStatus(m *ACISessionMonitor, cand *ACICandidate, currentDigest string) (everRead bool, readAtCurrentDigest bool) {
+	digID, okID := m.ReadPrecedentDigest[cand.CandidateID]
+	digLoc, okLoc := m.ReadLocatorDigest[cand.Locator.Canonical()]
+	everRead = okID || okLoc
+	readAtCurrentDigest = (okID && digID == currentDigest) || (okLoc && digLoc == currentDigest)
+	return everRead, readAtCurrentDigest
 }
 
 func effectiveEvidenceDigest(in ACIStepInput) string {
