@@ -341,6 +341,7 @@ type deepSeekWireAudit struct {
 	NonZeroReasoningUsage    bool
 	EarlierUsageInvalid      bool
 	InvalidToolCallType      bool
+	HiddenToolArgKey         bool
 	FinishReason             string
 	StreamErrorEvent         bool
 	MalformedChunk           bool
@@ -352,46 +353,112 @@ type deepSeekWireAudit struct {
 	UsedSSE                  bool
 }
 
-func auditDeepSeekToolCallTypes(rawCalls json.RawMessage, isDelta bool, seenIndices, seenFuncType map[int64]bool) bool {
+func deepSeekDeltaHasPayload(subObj map[string]json.RawMessage) bool {
+	for k, rawVal := range subObj {
+		v := bytes.TrimSpace(rawVal)
+		if len(v) == 0 || bytes.Equal(v, []byte("null")) {
+			continue
+		}
+		switch k {
+		case "content", "refusal", "role":
+			var s string
+			if json.Unmarshal(v, &s) != nil || s != "" {
+				return true
+			}
+		case "tool_calls":
+			var arr []json.RawMessage
+			if json.Unmarshal(v, &arr) != nil || len(arr) > 0 {
+				return true
+			}
+		default:
+			return true
+		}
+	}
+	return false
+}
+
+func auditDeepSeekToolCalls(
+	rawCalls json.RawMessage,
+	isDelta bool,
+	seenIndices, seenFuncType map[int64]bool,
+	rawToolArgs map[int64]*strings.Builder,
+	audit *deepSeekWireAudit,
+) {
 	if bytes.Equal(bytes.TrimSpace(rawCalls), []byte("null")) {
-		return false
+		return
 	}
 	var calls []json.RawMessage
 	if json.Unmarshal(rawCalls, &calls) != nil {
-		return true
+		audit.InvalidToolCallType = true
+		if hasHiddenToolArgKey(rawCalls) {
+			audit.HiddenToolArgKey = true
+		}
+		return
 	}
 	for i, rawCall := range calls {
 		obj, err := parseObject(rawCall)
 		if err != nil {
-			return true
+			audit.InvalidToolCallType = true
+			if hasHiddenToolArgKey(rawCall) {
+				audit.HiddenToolArgKey = true
+			}
+			continue
+		}
+		if hidden := inspectDeepSeekHiddenFields(obj); len(hidden) > 0 {
+			audit.StrippedHiddenFields = append(audit.StrippedHiddenFields, hidden...)
 		}
 		idx := int64(i)
 		if rawIdx, ok := obj["index"]; ok && !bytes.Equal(bytes.TrimSpace(rawIdx), []byte("null")) {
 			n, ok := nonNegInt(rawIdx)
 			if !ok {
-				return true
+				audit.InvalidToolCallType = true
+			} else {
+				idx = n
 			}
-			idx = n
 		}
 		if seenIndices != nil {
 			seenIndices[idx] = true
 		}
+		if rawFn, hasFn := obj["function"]; hasFn && !bytes.Equal(bytes.TrimSpace(rawFn), []byte("null")) {
+			if fnObj, ferr := parseObject(rawFn); ferr == nil {
+				if hidden := inspectDeepSeekHiddenFields(fnObj); len(hidden) > 0 {
+					audit.StrippedHiddenFields = append(audit.StrippedHiddenFields, hidden...)
+				}
+				if rawArgs, hasArgs := fnObj["arguments"]; hasArgs && !bytes.Equal(bytes.TrimSpace(rawArgs), []byte("null")) {
+					var argStr string
+					if json.Unmarshal(rawArgs, &argStr) == nil {
+						if rawToolArgs != nil {
+							sb := rawToolArgs[idx]
+							if sb == nil {
+								sb = &strings.Builder{}
+								rawToolArgs[idx] = sb
+							}
+							sb.WriteString(argStr)
+						}
+					} else if hasHiddenToolArgKey(rawArgs) {
+						audit.HiddenToolArgKey = true
+					}
+				}
+			} else if hasHiddenToolArgKey(rawFn) {
+				audit.HiddenToolArgKey = true
+			}
+		}
 		rawType, hasType := obj["type"]
 		if !hasType || bytes.Equal(bytes.TrimSpace(rawType), []byte("null")) {
 			if !isDelta {
-				return true
+				audit.InvalidToolCallType = true
 			}
 			continue
 		}
 		var typ string
 		if json.Unmarshal(rawType, &typ) != nil || typ != "function" {
-			return true
+			audit.InvalidToolCallType = true
+			continue
 		}
 		if seenFuncType != nil {
 			seenFuncType[idx] = true
 		}
 	}
-	return false
 }
 
 func auditDeepSeekRawSSE(raw []byte, expectedModel, credential string) deepSeekWireAudit {
@@ -400,6 +467,7 @@ func auditDeepSeekRawSSE(raw []byte, expectedModel, credential string) deepSeekW
 	modelMismatch := false
 	seenToolIndices := map[int64]bool{}
 	seenToolFuncType := map[int64]bool{}
+	rawToolArgs := map[int64]*strings.Builder{}
 	for {
 		line, err := reader.ReadString('\n')
 		if len(line) > 0 {
@@ -428,6 +496,8 @@ func auditDeepSeekRawSSE(raw []byte, expectedModel, credential string) deepSeekW
 					// Trailing non-empty data after [DONE] violates stream framing.
 					audit.MalformedChunk = true
 				} else {
+					alreadyFinished := audit.SawFinishReason
+					alreadyHadFinalUsage := audit.UsageSeenAtOrAfterFinish
 					audit.ChunkCount++
 					if credential != "" && (strings.Contains(payload, credential) || jsonStringsContain([]byte(payload), credential)) {
 						audit.CredentialReflected = true
@@ -499,13 +569,26 @@ func auditDeepSeekRawSSE(raw []byte, expectedModel, credential string) deepSeekW
 										if hidden := inspectDeepSeekHiddenFields(subObj); len(hidden) > 0 {
 											audit.StrippedHiddenFields = append(audit.StrippedHiddenFields, hidden...)
 										}
+										if rawContent, hasContent := subObj["content"]; hasContent && !bytes.Equal(bytes.TrimSpace(rawContent), []byte("null")) {
+											var s string
+											if json.Unmarshal(rawContent, &s) != nil {
+												audit.MalformedChunk = true
+											}
+										}
+										if rawRole, hasRole := subObj["role"]; hasRole && !bytes.Equal(bytes.TrimSpace(rawRole), []byte("null")) {
+											var s string
+											if json.Unmarshal(rawRole, &s) != nil {
+												audit.MalformedChunk = true
+											}
+										}
+										if (alreadyFinished || alreadyHadFinalUsage) && deepSeekDeltaHasPayload(subObj) {
+											audit.MalformedChunk = true
+										}
 										if fc, hasFC := subObj["function_call"]; hasFC && !bytes.Equal(bytes.TrimSpace(fc), []byte("null")) {
 											audit.LegacyFunctionCall = true
 										}
 										if tcRaw, hasTC := subObj["tool_calls"]; hasTC {
-											if auditDeepSeekToolCallTypes(tcRaw, subKey == "delta", seenToolIndices, seenToolFuncType) {
-												audit.InvalidToolCallType = true
-											}
+											auditDeepSeekToolCalls(tcRaw, subKey == "delta", seenToolIndices, seenToolFuncType, rawToolArgs, &audit)
 										}
 									}
 								}
@@ -540,6 +623,12 @@ func auditDeepSeekRawSSE(raw []byte, expectedModel, credential string) deepSeekW
 	for idx := range seenToolIndices {
 		if !seenToolFuncType[idx] {
 			audit.InvalidToolCallType = true
+		}
+	}
+	for _, sb := range rawToolArgs {
+		args := strings.TrimSpace(sb.String())
+		if args != "" && hasHiddenToolArgKey(json.RawMessage(args)) {
+			audit.HiddenToolArgKey = true
 		}
 	}
 	if modelMismatch {
@@ -607,12 +696,29 @@ func auditDeepSeekRawJSON(raw []byte, expectedModel string) deepSeekWireAudit {
 	if hidden := inspectDeepSeekHiddenFields(msgObj); len(hidden) > 0 {
 		audit.StrippedHiddenFields = append(audit.StrippedHiddenFields, hidden...)
 	}
+	if rawContent, hasContent := msgObj["content"]; hasContent && !bytes.Equal(bytes.TrimSpace(rawContent), []byte("null")) {
+		var s string
+		if json.Unmarshal(rawContent, &s) != nil {
+			audit.MalformedChunk = true
+		}
+	}
+	if rawRole, hasRole := msgObj["role"]; hasRole && !bytes.Equal(bytes.TrimSpace(rawRole), []byte("null")) {
+		var s string
+		if json.Unmarshal(rawRole, &s) != nil {
+			audit.MalformedChunk = true
+		}
+	}
 	if fc, ok := msgObj["function_call"]; ok && !bytes.Equal(bytes.TrimSpace(fc), []byte("null")) {
 		audit.LegacyFunctionCall = true
 	}
 	if tcRaw, ok := msgObj["tool_calls"]; ok {
-		if auditDeepSeekToolCallTypes(tcRaw, false, nil, nil) {
-			audit.InvalidToolCallType = true
+		rawToolArgs := map[int64]*strings.Builder{}
+		auditDeepSeekToolCalls(tcRaw, false, nil, nil, rawToolArgs, &audit)
+		for _, sb := range rawToolArgs {
+			args := strings.TrimSpace(sb.String())
+			if args != "" && hasHiddenToolArgKey(json.RawMessage(args)) {
+				audit.HiddenToolArgKey = true
+			}
 		}
 	}
 	return audit
@@ -823,15 +929,22 @@ func executeDeepSeekViaCoreProvider(
 		}
 		return out, errors.New("DEEPSEEK_HIDDEN_REASONING_DETECTED")
 	}
+	if wireAudit.HiddenToolArgKey {
+		return out, errors.New("DEEPSEEK_HIDDEN_REASONING_DETECTED")
+	}
 	if maxOutputTokens > 0 && out.Usage.Completion > int64(maxOutputTokens) {
 		return out, errors.New("OBSERVED_OUTPUT_EXCEEDED_MAX_TOKENS")
 	}
 
 	if coreErr != nil {
 		var pErr *protocol.ProviderError
-		if errors.As(coreErr, &pErr) && pErr.Reason == protocol.ReasonMalformedResponse &&
-			strings.Contains(pErr.Error(), "malformed tool-call delimiters") {
-			return out, deepSeekContentFault(DeepSeekFaultMalformedDSMLStop)
+		if errors.As(coreErr, &pErr) && pErr.Reason == protocol.ReasonMalformedResponse {
+			if strings.Contains(pErr.Error(), "malformed tool-call delimiters") {
+				return out, deepSeekContentFault(DeepSeekFaultMalformedDSMLStop)
+			}
+			if wireAudit.InvalidToolCallType {
+				return out, deepSeekContentFault(DeepSeekFaultToolCallTypeInvalid)
+			}
 		}
 		return out, errors.New("DEEPSEEK_CORE_PROVIDER_ERROR")
 	}

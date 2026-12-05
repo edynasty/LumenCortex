@@ -244,7 +244,8 @@ func TestStage1BDeepSeekSSECoreProviderBridge(t *testing.T) {
 		t.Fatalf("expected global DEEPSEEK_HIDDEN_REASONING_DETECTED on hidden nested tool arg key, got %v", err)
 	}
 
-	// 11. P1-1: Usage before finish_reason MUST fail closed; duplicate [DONE] MUST fail closed.
+	// 11. P1-1: Usage before finish_reason MUST fail closed; duplicate [DONE] and
+	// post-finish / post-usage content or tool-call deltas MUST fail closed.
 	sseUsageBeforeFinish := strings.Join([]string{
 		sseEvent(`{"id":"chatcmpl-10","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"role":"assistant","content":"Done."},"finish_reason":null}]}`),
 		sseEvent(`{"id":"chatcmpl-10","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[],"usage":{"prompt_tokens":100,"completion_tokens":5,"total_tokens":105}}`),
@@ -258,6 +259,33 @@ func TestStage1BDeepSeekSSECoreProviderBridge(t *testing.T) {
 	if _, _, err := projectStage1DeepSeekResponse(http.StatusOK, "text/event-stream", []byte(sseDupDone), deepseekPreflightModel, deepseekPreflightModel, cred); err == nil || err.Error() != "DEEPSEEK_STREAM_MALFORMED" {
 		t.Fatalf("expected DEEPSEEK_STREAM_MALFORMED on duplicate [DONE], got %v", err)
 	}
+	sseContentAfterFinalUsage := strings.Join([]string{
+		sseEvent(`{"id":"chatcmpl-10b","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"role":"assistant","content":"Done."},"finish_reason":"stop"}]}`),
+		sseEvent(`{"id":"chatcmpl-10b","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[],"usage":{"prompt_tokens":100,"completion_tokens":5,"total_tokens":105,"prompt_tokens_details":{"cached_tokens":64}}}`),
+		sseEvent(`{"id":"chatcmpl-10b","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"content":" extra after usage"},"finish_reason":null}]}`),
+		sseEvent(`[DONE]`),
+	}, "")
+	if _, _, err := projectStage1DeepSeekResponse(http.StatusOK, "text/event-stream", []byte(sseContentAfterFinalUsage), deepseekPreflightModel, deepseekPreflightModel, cred); err == nil || err.Error() != "DEEPSEEK_STREAM_MALFORMED" {
+		t.Fatalf("expected DEEPSEEK_STREAM_MALFORMED on content delta after final usage, got %v", err)
+	}
+	sseContentAfterFinishBeforeUsage := strings.Join([]string{
+		sseEvent(`{"id":"chatcmpl-10c","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"role":"assistant","content":"Done."},"finish_reason":"stop"}]}`),
+		sseEvent(`{"id":"chatcmpl-10c","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"content":" extra after finish"},"finish_reason":null}]}`),
+		sseEvent(`{"id":"chatcmpl-10c","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[],"usage":{"prompt_tokens":100,"completion_tokens":5,"total_tokens":105}}`),
+		sseEvent(`[DONE]`),
+	}, "")
+	if _, _, err := projectStage1DeepSeekResponse(http.StatusOK, "text/event-stream", []byte(sseContentAfterFinishBeforeUsage), deepseekPreflightModel, deepseekPreflightModel, cred); err == nil || err.Error() != "DEEPSEEK_STREAM_MALFORMED" {
+		t.Fatalf("expected DEEPSEEK_STREAM_MALFORMED on content delta after finish_reason, got %v", err)
+	}
+	sseToolCallAfterFinish := strings.Join([]string{
+		sseEvent(`{"id":"chatcmpl-10d","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"role":"assistant","content":"Done."},"finish_reason":"stop"}]}`),
+		sseEvent(`{"id":"chatcmpl-10d","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_late_1","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"a.py\"}"}}]},"finish_reason":null}]}`),
+		sseEvent(`{"id":"chatcmpl-10d","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[],"usage":{"prompt_tokens":100,"completion_tokens":5,"total_tokens":105}}`),
+		sseEvent(`[DONE]`),
+	}, "")
+	if _, _, err := projectStage1DeepSeekResponse(http.StatusOK, "text/event-stream", []byte(sseToolCallAfterFinish), deepseekPreflightModel, deepseekPreflightModel, cred); err == nil || err.Error() != "DEEPSEEK_STREAM_MALFORMED" {
+		t.Fatalf("expected DEEPSEEK_STREAM_MALFORMED on tool_calls delta after finish_reason, got %v", err)
+	}
 
 	// 12. P1-2: Earlier usage chunk with reasoning_tokens>0 MUST halt globally even if later chunk reports 0.
 	sseEarlierReasoning := strings.Join([]string{
@@ -269,7 +297,9 @@ func TestStage1BDeepSeekSSECoreProviderBridge(t *testing.T) {
 		t.Fatalf("expected DEEPSEEK_THINKING_NOT_DISABLED when earlier usage chunk has reasoning_tokens>0, got %v", err)
 	}
 
-	// 13. P1-3: Malformed tool_calls[*].type MUST settle as DeepSeekFaultToolCallTypeInvalid, never normalized.
+	// 13. P1-3: Malformed tool_calls[*].type (wrong string OR non-string like 7) MUST
+	// settle arm-locally as DeepSeekFaultToolCallTypeInvalid with usage, never normalized
+	// and never halting globally; hidden keys in raw tool args MUST still halt globally.
 	sseBadToolType := strings.Join([]string{
 		sseEvent(`{"id":"chatcmpl-12","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_badtype_1","type":"invalid","function":{"name":"read_file","arguments":"{\"path\":\"src/app.py\"}"}}]},"finish_reason":"tool_calls"}]}`),
 		sseEvent(`{"id":"chatcmpl-12","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[],"usage":{"prompt_tokens":100,"completion_tokens":12,"total_tokens":112}}`),
@@ -279,19 +309,51 @@ func TestStage1BDeepSeekSSECoreProviderBridge(t *testing.T) {
 	if !errors.Is(errBadType, errDeepSeekContent) || extractDeepSeekContentFault(errBadType) != DeepSeekFaultToolCallTypeInvalid || uBadType == nil {
 		t.Fatalf("expected DeepSeekFaultToolCallTypeInvalid on invalid SSE tool_calls.type, got err=%v usage=%+v", errBadType, uBadType)
 	}
+	sseNonStringToolType := strings.Join([]string{
+		sseEvent(`{"id":"chatcmpl-12b","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_badtype_num","type":7,"function":{"name":"read_file","arguments":"{\"path\":\"src/app.py\"}"}}]},"finish_reason":"tool_calls"}]}`),
+		sseEvent(`{"id":"chatcmpl-12b","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[],"usage":{"prompt_tokens":100,"completion_tokens":12,"total_tokens":112}}`),
+		sseEvent(`[DONE]`),
+	}, "")
+	_, uNonStrType, errNonStrType := projectStage1DeepSeekResponse(http.StatusOK, "text/event-stream", []byte(sseNonStringToolType), deepseekPreflightModel, deepseekPreflightModel, cred)
+	if !errors.Is(errNonStrType, errDeepSeekContent) || extractDeepSeekContentFault(errNonStrType) != DeepSeekFaultToolCallTypeInvalid || uNonStrType == nil || uNonStrType.Total != 112 {
+		t.Fatalf("expected arm-local DeepSeekFaultToolCallTypeInvalid on non-string SSE tool_calls.type=7, got err=%v usage=%+v", errNonStrType, uNonStrType)
+	}
+	sseNonStringToolTypeHidden := strings.Join([]string{
+		sseEvent(`{"id":"chatcmpl-12c","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_badtype_hid","type":7,"function":{"name":"read_file","arguments":"{\"path\":\"a\",\"meta\":{\"reasoning_content\":\"leak\"}}"}}]},"finish_reason":"tool_calls"}]}`),
+		sseEvent(`{"id":"chatcmpl-12c","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[],"usage":{"prompt_tokens":100,"completion_tokens":12,"total_tokens":112}}`),
+		sseEvent(`[DONE]`),
+	}, "")
+	if _, _, err := projectStage1DeepSeekResponse(http.StatusOK, "text/event-stream", []byte(sseNonStringToolTypeHidden), deepseekPreflightModel, deepseekPreflightModel, cred); err == nil || err.Error() != "DEEPSEEK_HIDDEN_REASONING_DETECTED" {
+		t.Fatalf("expected global DEEPSEEK_HIDDEN_REASONING_DETECTED when non-string tool_calls.type also carries hidden reasoning key, got %v", err)
+	}
 	jsonBadToolType := `{"model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"finish_reason":"tool_calls","message":{"role":"assistant","tool_calls":[{"id":"call_badtype_2","type":"invalid","function":{"name":"read_file","arguments":"{\"path\":\"src/app.py\"}"}}]}}],"usage":{"prompt_tokens":100,"completion_tokens":12,"total_tokens":112}}`
 	_, _, errJSONBadType := projectStage1DeepSeekResponse(http.StatusOK, "application/json", []byte(jsonBadToolType), deepseekPreflightModel, deepseekPreflightModel, cred)
 	if !errors.Is(errJSONBadType, errDeepSeekContent) || extractDeepSeekContentFault(errJSONBadType) != DeepSeekFaultToolCallTypeInvalid {
 		t.Fatalf("expected DeepSeekFaultToolCallTypeInvalid on invalid JSON tool_calls.type, got err=%v", errJSONBadType)
 	}
+	jsonNonStringToolType := `{"model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"finish_reason":"tool_calls","message":{"role":"assistant","tool_calls":[{"id":"call_badtype_3","type":7,"function":{"name":"read_file","arguments":"{\"path\":\"src/app.py\"}"}}]}}],"usage":{"prompt_tokens":100,"completion_tokens":12,"total_tokens":112}}`
+	_, uJSONNonStr, errJSONNonStr := projectStage1DeepSeekResponse(http.StatusOK, "application/json", []byte(jsonNonStringToolType), deepseekPreflightModel, deepseekPreflightModel, cred)
+	if !errors.Is(errJSONNonStr, errDeepSeekContent) || extractDeepSeekContentFault(errJSONNonStr) != DeepSeekFaultToolCallTypeInvalid || uJSONNonStr == nil {
+		t.Fatalf("expected DeepSeekFaultToolCallTypeInvalid on non-string JSON tool_calls.type=7, got err=%v usage=%+v", errJSONNonStr, uJSONNonStr)
+	}
 }
 
 func TestStage1BDeepSeekContentFaultPersistedInLedger(t *testing.T) {
+	var hits atomic.Int32
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := hits.Add(1)
 		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+		if n == 1 {
+			_, _ = io.WriteString(w, strings.Join([]string{
+				sseEvent(`{"id":"cf-1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"role":"assistant","content":"</｜｜DSML｜｜ parameter>\n</｜｜DSML｜｜ invoke>\n</｜｜DSML｜｜ calls>"},"finish_reason":"stop"}]}`),
+				sseEvent(`{"id":"cf-1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[],"usage":{"prompt_tokens":120,"completion_tokens":14,"total_tokens":134}}`),
+				sseEvent(`[DONE]`),
+			}, ""))
+			return
+		}
 		_, _ = io.WriteString(w, strings.Join([]string{
-			sseEvent(`{"id":"cf-1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"role":"assistant","content":"</｜｜DSML｜｜ parameter>\n</｜｜DSML｜｜ invoke>\n</｜｜DSML｜｜ calls>"},"finish_reason":"stop"}]}`),
-			sseEvent(`{"id":"cf-1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[],"usage":{"prompt_tokens":120,"completion_tokens":14,"total_tokens":134}}`),
+			sseEvent(`{"id":"cf-2","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_numtype_1","type":7,"function":{"name":"read_file","arguments":"{\"path\":\"a.py\"}"}}]},"finish_reason":"tool_calls"}]}`),
+			sseEvent(`{"id":"cf-2","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[],"usage":{"prompt_tokens":120,"completion_tokens":16,"total_tokens":136}}`),
 			sseEvent(`[DONE]`),
 		}, ""))
 	}))
@@ -329,7 +391,7 @@ func TestStage1BDeepSeekContentFaultPersistedInLedger(t *testing.T) {
 		Stage1DeepSeekModelConfig(),
 		[]ObservableMessage{
 			{Seq: 1, Role: "system", Content: DefaultSystemPrompt},
-			{Seq: 2, Role: "user", Content: "test dsml fault persistence"},
+			{Seq: 2, Role: "user", Content: "test dsml and non-string tool type fault persistence"},
 		},
 		StandardToolNames(),
 	)
@@ -337,27 +399,31 @@ func TestStage1BDeepSeekContentFaultPersistedInLedger(t *testing.T) {
 		t.Fatal(err)
 	}
 	rawBody, _ := json.Marshal(reqPayload)
-	httpReq, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, ps.URL+deepseekPreflightRoute, strings.NewReader(string(rawBody)))
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("X-Request-ID", "req-ds-cf-1")
-	httpReq.Header.Set("X-Exp-Tag", "exp002r/deepseek_stage1b_synthetic_canary/silent_control/S1B-CANARY-01/s1")
-	resp, err := http.DefaultClient.Do(httpReq)
-	if err != nil {
-		t.Fatalf("proxy request failed: %v", err)
-	}
-	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusBadGateway {
-		t.Fatalf("expected 502 settled content fault, got %d", resp.StatusCode)
+	for i, reqID := range []string{"req-ds-cf-1", "req-ds-cf-2"} {
+		httpReq, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, ps.URL+deepseekPreflightRoute, strings.NewReader(string(rawBody)))
+		httpReq.Header.Set("Content-Type", "application/json")
+		httpReq.Header.Set("X-Request-ID", reqID)
+		httpReq.Header.Set("X-Exp-Tag", fmt.Sprintf("exp002r/deepseek_stage1b_synthetic_canary/silent_control/S1B-CANARY-01/s%d", i+1))
+		resp, err := http.DefaultClient.Do(httpReq)
+		if err != nil {
+			t.Fatalf("proxy request %s failed: %v", reqID, err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusBadGateway {
+			t.Fatalf("expected 502 settled content fault for %s, got %d", reqID, resp.StatusCode)
+		}
 	}
 	st, err := readProxyState(ledgerPath)
 	if err != nil {
 		t.Fatalf("readProxyState: %v", err)
 	}
 	if st.Halted {
-		t.Fatalf("arm-local DeepSeek content fault must NOT halt proxy: %q", st.HaltReason)
+		t.Fatalf("arm-local DeepSeek content faults must NOT halt proxy: %q", st.HaltReason)
 	}
-	if len(st.Ledger) != 1 || st.Ledger[0].Status != ledgerCompleted || st.Ledger[0].ContentFaultCode != DeepSeekFaultMalformedDSMLStop || !st.Ledger[0].ObservedUsage.UsedSSE {
-		t.Fatalf("expected persisted ContentFaultCode=%s and UsedSSE=true, got %+v", DeepSeekFaultMalformedDSMLStop, st.Ledger)
+	if len(st.Ledger) != 2 ||
+		st.Ledger[0].Status != ledgerCompleted || st.Ledger[0].ContentFaultCode != DeepSeekFaultMalformedDSMLStop || !st.Ledger[0].ObservedUsage.UsedSSE ||
+		st.Ledger[1].Status != ledgerCompleted || st.Ledger[1].ContentFaultCode != DeepSeekFaultToolCallTypeInvalid || !st.Ledger[1].ObservedUsage.UsedSSE {
+		t.Fatalf("expected persisted DSML + ToolCallTypeInvalid faults with UsedSSE=true, got %+v", st.Ledger)
 	}
 	replay := newProxyState(ProxyConfig{
 		RunID: st.RunID, Stage: st.Stage, MaxRequests: st.MaxRequests,
