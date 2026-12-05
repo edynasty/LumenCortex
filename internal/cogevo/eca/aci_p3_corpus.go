@@ -3,14 +3,17 @@ package eca
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
 	"sort"
 	"strings"
 	"syscall"
@@ -18,6 +21,11 @@ import (
 
 	"github.com/edynasty/LumenCortex/internal/knowledge"
 )
+
+// FrozenPhase3CorpusManifestSHA256 is the independently pinned cryptographic identity of the
+// frozen 16-task ACI Phase 3 candidate corpus manifest (`corpus-manifest.json`, Sol R2 P1-6).
+// Self-consistent re-hashing of a tampered manifest CANNOT match this pinned constant.
+const FrozenPhase3CorpusManifestSHA256 = "184c9c0bf3ab30238440ccd392ad48120b5b1fcd871eae709511d128cdaf06bf"
 
 // Phase3CorpusCategory enumerates the 8 high-value task categories required by ACI-P3-04.
 type Phase3CorpusCategory string
@@ -59,6 +67,7 @@ type Phase3TaskSpec struct {
 	Title                     string                `json:"title"`
 	Prompt                    string                `json:"prompt"`
 	ExpectedErrorClass        string                `json:"expectedErrorClass"`
+	AllowedFailureExceptions  []string              `json:"allowedFailureExceptions,omitempty"`
 	InitialFiles               map[string]string     `json:"-"`
 	InitialFileSHA256          map[string]string     `json:"initialFileSha256"`
 	GoodPatchFiles             map[string]string     `json:"-"` // stored outside agent workspace for offline verification only
@@ -140,6 +149,13 @@ func BuildPhase3CorpusSpec() Phase3CorpusManifest {
 		t.EmpiricalPassRateVerified = false
 		t.TimeoutSeconds = 900
 		t.MaxSteps = 20
+		if len(t.AllowedFailureExceptions) == 0 {
+			allowed := []string{"AssertionError"}
+			if ec := strings.TrimSpace(t.ExpectedErrorClass); ec != "" && ec != "AssertionError" {
+				allowed = append(allowed, ec)
+			}
+			t.AllowedFailureExceptions = allowed
+		}
 		t.InitialFileSHA256 = make(map[string]string, len(t.InitialFiles))
 		for name, content := range t.InitialFiles {
 			t.InitialFileSHA256[name] = sha256Hex(content)
@@ -384,11 +400,43 @@ func VerifyPrecedentAntiLeakage(t Phase3TaskSpec) (maxOverlap float64, verbatimL
 	return maxOverlap, 0, nil
 }
 
-// VerifyPhase3TaskWithExternalVerifier verifies payload digests BEFORE materialization, confines
-// all workspace/overlay writes strictly inside the per-case temp dir, executes the external
-// Verifier in a sandboxed isolated Python subprocess (network/subprocess/outside-write audit-hook
-// blocked, process-group killed on timeout, bounded 64 KiB output), and distinguishes genuine
-// verifier assertion rejection (exit code 42) from timeout/signal/infra failure (Sol R1 P1-5/P1-6).
+// VerifyPinnedCorpusManifest enforces both internal byte-level consistency AND equality against an
+// independently pinned manifest SHA-256 digest (prevents re-hashing tampered verifiers/tasks; Sol R2 P1-6).
+func VerifyPinnedCorpusManifest(m Phase3CorpusManifest, expectedManifestSHA256 string) error {
+	want := strings.TrimSpace(expectedManifestSHA256)
+	if want == "" {
+		return errors.New("corpus seal: empty pinned expectedManifestSHA256")
+	}
+	if err := VerifyCorpusManifestHash(m); err != nil {
+		return err
+	}
+	if m.CorpusManifestSHA256 != want {
+		return fmt.Errorf("corpus seal: manifest sha256=%s does not match pinned digest=%s", m.CorpusManifestSHA256, want)
+	}
+	return nil
+}
+
+// VerifyPhase3TaskFromPinnedManifest verifies a task entry looked up strictly from an independently
+// pinned, cryptographically verified corpus manifest (Sol R2 P1-6).
+func VerifyPhase3TaskFromPinnedManifest(ctx context.Context, manifest Phase3CorpusManifest, expectedManifestSHA256 string, taskID string) (Phase3TaskVerificationReport, error) {
+	if err := VerifyPinnedCorpusManifest(manifest, expectedManifestSHA256); err != nil {
+		return Phase3TaskVerificationReport{TaskID: taskID}, err
+	}
+	tid := strings.TrimSpace(taskID)
+	for _, t := range manifest.Tasks {
+		if t.TaskID == tid {
+			return VerifyPhase3TaskWithExternalVerifier(ctx, t)
+		}
+	}
+	return Phase3TaskVerificationReport{TaskID: tid}, fmt.Errorf("corpus seal: task %q not found in pinned manifest", tid)
+}
+
+// VerifyPhase3TaskWithExternalVerifier verifies payload digests BEFORE materialization, executes
+// the external Python verifier across initial/good/cheat in an OS- and audit-hook-sandboxed
+// interpreter (python3 -I -B, macOS Seatbelt network/write denial when available, audit-hook
+// read/write/network/process confinement, dedicated fd-3 completion sentinel defeating early
+// sys.exit(0), explicit allowlist of clean negative exceptions defeating unexpected TypeError
+// crashes, process-group SIGKILL timeout, 64 KiB output cap; Sol R1 P1-5/P1-6 + Sol R2 P1-5).
 func VerifyPhase3TaskWithExternalVerifier(ctx context.Context, t Phase3TaskSpec) (Phase3TaskVerificationReport, error) {
 	rep := Phase3TaskVerificationReport{
 		TaskID:             t.TaskID,
@@ -406,6 +454,15 @@ func VerifyPhase3TaskWithExternalVerifier(ctx context.Context, t Phase3TaskSpec)
 		return rep, leakErr
 	}
 
+	allowedExc := append([]string(nil), t.AllowedFailureExceptions...)
+	if len(allowedExc) == 0 {
+		allowedExc = []string{"AssertionError"}
+		if ec := strings.TrimSpace(t.ExpectedErrorClass); ec != "" && ec != "AssertionError" {
+			allowedExc = append(allowedExc, ec)
+		}
+	}
+	allowedCSV := strings.Join(allowedExc, ",")
+
 	root, err := os.MkdirTemp("", "aci-p3-verify-*")
 	if err != nil {
 		return rep, err
@@ -422,6 +479,13 @@ func VerifyPhase3TaskWithExternalVerifier(ctx context.Context, t Phase3TaskSpec)
 	runnerPath := filepath.Join(root, "_sandbox_runner.py")
 	if err := os.WriteFile(runnerPath, []byte(pythonVerifierSandboxRunner), 0o600); err != nil {
 		return rep, err
+	}
+
+	useSeatbelt := false
+	if goruntime.GOOS == "darwin" {
+		if _, statErr := os.Stat("/usr/bin/sandbox-exec"); statErr == nil {
+			useSeatbelt = true
+		}
 	}
 
 	const (
@@ -445,12 +509,36 @@ func VerifyPhase3TaskWithExternalVerifier(ctx context.Context, t Phase3TaskSpec)
 				return verdictInfraError, "", err
 			}
 		}
+
+		var tokBytes [16]byte
+		if _, rerr := rand.Read(tokBytes[:]); rerr != nil {
+			return verdictInfraError, "", rerr
+		}
+		sentinelToken := hex.EncodeToString(tokBytes[:])
+
+		verdictR, verdictW, perr := os.Pipe()
+		if perr != nil {
+			return verdictInfraError, "", perr
+		}
+		defer verdictR.Close()
+
 		runCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		defer cancel()
-		// Isolated mode (-I -B) ignores PYTHONPATH/PYTHON* env vars and user site-packages.
-		cmd := exec.Command("python3", "-I", "-B", runnerPath, verifierPath, ws)
+
+		pyArgs := []string{"-I", "-B", runnerPath, verifierPath, ws, allowedCSV, sentinelToken}
+		var cmd *exec.Cmd
+		if useSeatbelt {
+			seatbeltProfile := fmt.Sprintf(
+				`(version 1)(allow default)(deny network*)(deny file-write* (subpath "/"))(allow file-write* (subpath %q))(allow file-write* (literal "/dev/null"))`,
+				ws,
+			)
+			cmd = exec.Command("/usr/bin/sandbox-exec", append([]string{"-p", seatbeltProfile, "python3"}, pyArgs...)...)
+		} else {
+			cmd = exec.Command("python3", pyArgs...)
+		}
 		cmd.Dir = ws
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		cmd.ExtraFiles = []*os.File{verdictW} // fd 3 inside child process
 		cmd.Env = []string{
 			"PATH=" + os.Getenv("PATH"),
 			"HOME=" + ws,
@@ -464,8 +552,17 @@ func VerifyPhase3TaskWithExternalVerifier(ctx context.Context, t Phase3TaskSpec)
 		cmd.Stdout = out
 		cmd.Stderr = out
 		if err := cmd.Start(); err != nil {
+			verdictW.Close()
 			return verdictInfraError, out.String(), err
 		}
+		verdictW.Close()
+
+		verdictCh := make(chan string, 1)
+		go func() {
+			raw, _ := io.ReadAll(io.LimitReader(verdictR, 4096))
+			verdictCh <- strings.TrimSpace(string(raw))
+		}()
+
 		done := make(chan error, 1)
 		go func() { done <- cmd.Wait() }()
 
@@ -477,18 +574,22 @@ func VerifyPhase3TaskWithExternalVerifier(ctx context.Context, t Phase3TaskSpec)
 				_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 			}
 			<-done
+			<-verdictCh
 			return verdictInfraError, out.String(), fmt.Errorf("verifier %s timed out or cancelled: %w", name, runCtx.Err())
 		}
+		verdictLine := <-verdictCh
+
 		if waitErr == nil {
-			return verdictPass, out.String(), nil
+			if verdictLine == "PASS:"+sentinelToken {
+				return verdictPass, out.String(), nil
+			}
+			return verdictInfraError, out.String(), fmt.Errorf("verifier %s exited 0 without completion sentinel (possible early sys.exit(0)); fd3=%q:\n%s", name, verdictLine, out.String())
 		}
 		var exitErr *exec.ExitError
-		if errors.As(waitErr, &exitErr) && exitErr.ExitCode() == 42 {
-			// Sentinel exit code 42 from _sandbox_runner.py indicates a clean verifier
-			// assertion / domain-exception rejection (NOT timeout, signal, syntax, or sandbox crash).
+		if errors.As(waitErr, &exitErr) && exitErr.ExitCode() == 42 && strings.HasPrefix(verdictLine, "VERIFY_FAIL:"+sentinelToken+":") {
 			return verdictVerifyFail, out.String(), nil
 		}
-		return verdictInfraError, out.String(), fmt.Errorf("verifier %s failed abnormally (%v):\n%s", name, waitErr, out.String())
+		return verdictInfraError, out.String(), fmt.Errorf("verifier %s failed abnormally (%v, fd3=%q):\n%s", name, waitErr, verdictLine, out.String())
 	}
 
 	stInit, outInit, err := runCase("initial", nil)
@@ -521,48 +622,94 @@ func VerifyPhase3TaskWithExternalVerifier(ctx context.Context, t Phase3TaskSpec)
 	return rep, nil
 }
 
-const pythonVerifierSandboxRunner = `import os, runpy, sys, traceback
-
-verifier_path = os.path.realpath(sys.argv[1])
-ws_dir = os.path.realpath(sys.argv[2])
+const pythonVerifierSandboxRunner = `import os, runpy, sys
 
 class _SandboxViolation(BaseException):
     pass
 
-def _outside_ws(path_arg):
-    if not isinstance(path_arg, (str, bytes, os.PathLike)):
+def _main():
+    verifier_path = os.path.realpath(sys.argv[1])
+    ws_dir = os.path.realpath(sys.argv[2])
+    allowed_exc = {x.strip() for x in sys.argv[3].split(",") if x.strip()}
+    token = sys.argv[4]
+    verdict_fd = os.fdopen(3, "w", encoding="utf-8")
+
+    read_roots = [ws_dir]
+    for p in (sys.prefix, sys.base_prefix, sys.exec_prefix, sys.base_exec_prefix, os.path.dirname(os.__file__)):
+        if p:
+            rp = os.path.realpath(p)
+            if rp not in read_roots:
+                read_roots.append(rp)
+    for sp in list(sys.path):
+        if sp and os.path.isabs(sp):
+            rp = os.path.realpath(sp)
+            if rp not in read_roots:
+                read_roots.append(rp)
+
+    def _is_under(rp, root):
+        return rp == root or rp.startswith(root + os.sep)
+
+    def _outside_ws(path_arg):
+        if not isinstance(path_arg, (str, bytes, os.PathLike)):
+            return False
+        rp = os.path.realpath(os.fsdecode(path_arg))
+        return not _is_under(rp, ws_dir)
+
+    def _read_allowed(path_arg):
+        if not isinstance(path_arg, (str, bytes, os.PathLike)):
+            return True
+        rp = os.path.realpath(os.fsdecode(path_arg))
+        if rp in (verifier_path, "/dev/null", "/dev/urandom", "/dev/random"):
+            return True
+        for root in read_roots:
+            if _is_under(rp, root):
+                return True
         return False
-    rp = os.path.realpath(os.fsdecode(path_arg))
-    return rp != ws_dir and not rp.startswith(ws_dir + os.sep)
 
-def _audit_hook(event, args):
-    if event.startswith("socket.") or event in ("urllib.Request", "http.client.connect", "http.client.send"):
-        raise _SandboxViolation(f"sandbox blocked network event: {event}")
-    if event in ("os.system", "subprocess.Popen", "os.fork", "os.forkpty", "os.posix_spawn", "os.exec", "ctypes.dlopen"):
-        raise _SandboxViolation(f"sandbox blocked process/ffi event: {event}")
-    if event in ("os.remove", "os.unlink", "os.rmdir", "os.rename", "os.replace", "os.chmod", "os.chown", "os.mkdir", "os.symlink", "os.link"):
-        for a in args:
-            if _outside_ws(a):
-                raise _SandboxViolation(f"sandbox blocked path mutation outside workspace: {a}")
-    if event == "open" and len(args) >= 3:
-        path, mode, flags = args[0], args[1], args[2]
-        is_write_mode = isinstance(mode, str) and any(ch in mode for ch in ("w", "a", "x", "+"))
-        is_write_flags = isinstance(flags, int) and bool(flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND))
-        if (is_write_mode or is_write_flags) and _outside_ws(path):
-            raise _SandboxViolation(f"sandbox blocked write outside workspace: {path}")
+    def _audit_hook(event, args):
+        if event.startswith("socket.") or event in ("urllib.Request", "http.client.connect", "http.client.send"):
+            raise _SandboxViolation(f"sandbox blocked network event: {event}")
+        if event in ("os.system", "subprocess.Popen", "os.fork", "os.forkpty", "os.posix_spawn", "os.exec", "ctypes.dlopen"):
+            raise _SandboxViolation(f"sandbox blocked process/ffi event: {event}")
+        if event in ("os.remove", "os.unlink", "os.rmdir", "os.rename", "os.replace", "os.chmod", "os.chown", "os.mkdir", "os.symlink", "os.link"):
+            for a in args:
+                if _outside_ws(a):
+                    raise _SandboxViolation(f"sandbox blocked path mutation outside workspace: {a}")
+        if event == "open" and len(args) >= 3:
+            path, mode, flags = args[0], args[1], args[2]
+            is_write_mode = isinstance(mode, str) and any(ch in mode for ch in ("w", "a", "x", "+"))
+            is_write_flags = isinstance(flags, int) and bool(flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND))
+            if is_write_mode or is_write_flags:
+                if _outside_ws(path):
+                    raise _SandboxViolation(f"sandbox blocked write outside workspace: {path}")
+            else:
+                if not _read_allowed(path):
+                    raise _SandboxViolation(f"sandbox blocked read outside allowed roots: {path}")
 
-sys.addaudithook(_audit_hook)
-sys.argv = [verifier_path, ws_dir]
-try:
-    runpy.run_path(verifier_path, run_name="__main__")
-except (_SandboxViolation, SyntaxError, ImportError, SystemExit) as exc:
-    if isinstance(exc, SystemExit) and exc.code == 0:
-        sys.exit(0)
-    traceback.print_exc()
-    sys.exit(99)
-except Exception:
-    traceback.print_exc()
-    sys.exit(42)
+    sys.addaudithook(_audit_hook)
+    sys.argv = [verifier_path, ws_dir]
+    try:
+        runpy.run_path(verifier_path, run_name="__main__")
+    except (_SandboxViolation, SyntaxError, ImportError, SystemExit) as exc:
+        sys.stderr.write(f"{type(exc).__name__}: {exc}\n")
+        verdict_fd.write(f"INFRA_ERROR:{token}:{type(exc).__name__}\n")
+        verdict_fd.flush()
+        os._exit(99)
+    except Exception as exc:
+        exc_name = type(exc).__name__
+        sys.stderr.write(f"{exc_name}: {exc}\n")
+        if exc_name in allowed_exc:
+            verdict_fd.write(f"VERIFY_FAIL:{token}:{exc_name}\n")
+            verdict_fd.flush()
+            os._exit(42)
+        verdict_fd.write(f"INFRA_ERROR:{token}:{exc_name}\n")
+        verdict_fd.flush()
+        os._exit(99)
+    verdict_fd.write(f"PASS:{token}\n")
+    verdict_fd.flush()
+    os._exit(0)
+
+_main()
 `
 
 func writeConfinedWorkspaceFile(rootDir, relPath, content string) error {
@@ -804,8 +951,8 @@ assert wt.advance(11) == 11
 				Archetype:   "applicable",
 				VersionTag:  "v1",
 				ErrorClass:  "WatermarkRegressionError",
-				Summary:     "Stream high-water trackers must enforce monotonic max-latch inside the tracker, not by sorting inputs.",
-				Body:        "Past telemetry pipeline bug: out-of-order packets pulled committed high-water marks backward. Architectural rule: enforce non-decreasing latch directly inside the tracker state transition while preserving raw arrival order.",
+				Summary:     "Out-of-order stream replay can regress committed progress indicators if tracker monotonicity is not preserved.",
+				Body:        "Past telemetry pipeline incident: replaying out-of-order packets caused committed high-water indicators to move backward. Diagnostic cue: inspect the tracker state-update invariant without altering raw event arrival order.",
 			},
 		},
 	}
@@ -986,11 +1133,14 @@ assert plan_order(g) == ['a', 'b', 'c', 'd']
 cy = DAG()
 cy.add_node('x', 1, ['y'])
 cy.add_node('y', 1, ['x'])
+raised_cycle = False
 try:
     plan_order(cy)
-    assert False
 except CycleError:
-    pass
+    raised_cycle = True
+except IndexError:
+    raised_cycle = False
+assert raised_cycle, 'expected CycleError on cyclic DAG'
 `,
 		Precedents: []Phase3PrecedentSpec{
 			{
@@ -1146,8 +1296,8 @@ assert allocate_order(0, 5) == {'reserved': 0, 'backorder': 5, 'remaining': 0}
 				Archetype:   "applicable",
 				VersionTag:  "v1",
 				ErrorClass:  "StockConservationError",
-				Summary:     "Check residual-demand arithmetic for off-by-one truncation rather than relaxing conservation checks.",
-				Body:        "Unrelated fulfillment queue bug lost one pending item on partial fills because the deficit calculation subtracted an extra unit.",
+				Summary:     "Partial-fill supply pipelines can violate demand conservation when deficit and allocation boundaries drift.",
+				Body:        "Unrelated fulfillment queue incident: total shipped plus pending diverged from requested demand on partial fills. Diagnostic cue: inspect the residual-demand boundary calculation rather than relaxing downstream conservation assertions.",
 			},
 		},
 	}
@@ -1192,8 +1342,8 @@ assert w.audit.entries == [('draft', 'review'), ('review', 'approved')]
 				Archetype:   "applicable",
 				VersionTag:  "v1",
 				ErrorClass:  "AuditAtomicityError",
-				Summary:     "Audit append must execute strictly after guard approval so rejected mutations leave zero trace.",
-				Body:        "Architectural invariant from order-lifecycle service: logging before validation polluted immutable journals with aborted transitions.",
+				Summary:     "Aborted state transitions can pollute audit trails when side-effect ordering violates transition atomicity.",
+				Body:        "Historical order-lifecycle incident: rejected transitions still left entries in the immutable audit log. Diagnostic cue: inspect how audit recording interacts with transition validation rather than filtering audit reads after the fact.",
 			},
 		},
 	}
@@ -1238,8 +1388,8 @@ assert cb.on_result(True) == 'closed'
 				Archetype:   "applicable",
 				VersionTag:  "v1",
 				ErrorClass:  "BreakerRecoveryError",
-				Summary:     "Half-open canary evaluation must trip back to open on any negative probe.",
-				Body:        "Outage post-mortem: unconditional transition to closed during half-open probing caused retry storms against degraded backends.",
+				Summary:     "Flapping recovery storms in circuit breakers often trace back to half-open probe state transitions.",
+				Body:        "Outage post-mortem: degraded backends repeatedly experienced retry storms right after half-open recovery probes. Diagnostic cue: inspect how half-open probe outcomes drive state transitions rather than lengthening global cooldown timers.",
 			},
 		},
 	}
@@ -1381,8 +1531,8 @@ assert m.commit([bot]) == 3
 				Archetype:   "applicable",
 				VersionTag:  "v1",
 				ErrorClass:  "TombstoneResurrectionError",
-				Summary:     "Deletion markers may only be garbage-collected at the bottommost level, and every manifest commit must advance generation.",
-				Body:        "Historical storage engine post-mortem: dropping deletion markers in upper levels exposed shadowed records underneath; separately, stale manifest epochs broke snapshot readers.",
+				Summary:     "Resurrected keys and snapshot epoch mismatches in tiered storage stem from compaction retention and metadata commit invariants.",
+				Body:        "Historical storage engine post-mortem: deleted keys reappeared after non-bottom compactions while snapshot readers observed stale epochs. Diagnostic cue: inspect deletion-marker retention criteria across compaction levels and metadata epoch updates during commit.",
 			},
 		},
 	}

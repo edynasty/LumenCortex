@@ -306,28 +306,31 @@ func TestACIPhase3_01_RealCoreObservabilityAndHistoricalDBDiagnosis(t *testing.T
 		t.Fatalf("step 5 must causally bind Core VerificationRecord=passed via request_envelopes x agent_steps: %+v", steps[4])
 	}
 
-	// Sol R1 P2-7 regression: non-object JSON RawArgs (`[]`, `"str"`, `123`) must NOT count as structured args.
+	// Sol R1 P2-7 & Sol R2 P2-7 regression: non-object JSON RawArgs (`[]`) and duplicate-key objects (`{"path":"a","path":"b"}`) must NOT count as structured args.
 	arrayArgRec := &eca.PublicSessionRecord{
 		Session: &corpus.Session{
 			ID: "sess_non_object_args",
 			Msgs: []protocol.Message{
 				{Role: "assistant", ToolCalls: []protocol.ToolCall{
 					{ID: "arr1", Name: "read_file", Arguments: json.RawMessage(`[]`)},
+					{ID: "dup1", Name: "read_file", Arguments: json.RawMessage(`{"path":"a.py","path":"b.py"}`)},
 					{ID: "obj1", Name: "read_file", Arguments: json.RawMessage(`{"path":"fees.py"}`)},
 				}},
 				{Role: "tool", ToolCallID: "arr1", Name: "read_file", Content: "err"},
+				{Role: "tool", ToolCallID: "dup1", Name: "read_file", Content: "ok"},
 				{Role: "tool", ToolCallID: "obj1", Name: "read_file", Content: "ok"},
 			},
-			Seqs: []int64{1, 2, 3},
+			Seqs: []int64{1, 2, 3, 4},
 			Calls: map[string]corpus.CallOutcome{
 				"arr1": {Known: true, OK: false},
+				"dup1": {Known: true, OK: true},
 				"obj1": {Known: true, OK: true},
 			},
 		},
 	}
 	covArray := eca.MeasurePublicSessionObservability(arrayArgRec, nil)
-	if covArray.TotalToolCalls != 2 || covArray.StructuredRawArgsCalls != 1 {
-		t.Fatalf("non-object JSON RawArgs `[]` must not be counted as structured: got %d/%d",
+	if covArray.TotalToolCalls != 3 || covArray.StructuredRawArgsCalls != 1 {
+		t.Fatalf("non-object or duplicate-key JSON RawArgs must not be counted as structured: got %d/%d",
 			covArray.StructuredRawArgsCalls, covArray.TotalToolCalls)
 	}
 
@@ -449,8 +452,23 @@ func TestACIPhase3_02_FullGroundedExperienceLearningLoop(t *testing.T) {
 		}
 	}
 
+	// Track authoritative SQLite DB per session for mandatory RoutedSQLiteSnapshotWorld authorization (Sol R2 P1-2).
+	sessionDBs := make(map[string]string)
+	runSessionTracked := func(files map[string]string, goal, checkCmd string, enableVer bool, script []protocol.ProviderResponse) (*eca.PublicSessionRecord, string) {
+		r, db := runSession(files, goal, checkCmd, enableVer, script)
+		sessionDBs[r.Session.ID] = db
+		return r, db
+	}
+	snapshotFor := func(art *eca.LearnedPrecedentArtifact) eca.SnapshotWorld {
+		return &eca.RoutedSQLiteSnapshotWorld{
+			DBBySession: sessionDBs,
+			Obs:         art.ObservedRefs,
+			Versions:    art.VersionBindings,
+		}
+	}
+
 	// ---- Case 1: Correct experience formation from real Core SQLite session ----
-	originRec, dbPath := runSession(
+	originRec, dbPath := runSessionTracked(
 		buggyFiles(),
 		"Fix ReconciliationDriftError in fees.py",
 		"python3 test_reconcile.py",
@@ -461,6 +479,8 @@ func TestACIPhase3_02_FullGroundedExperienceLearningLoop(t *testing.T) {
 			{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "o1b", Name: "read_file", Arguments: json.RawMessage(`{"path":"missing_nonexistent.py"}`)}}}},
 			{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "o2", Name: "read_file", Arguments: json.RawMessage(`{"path":"fees.py","start_line":1,"end_line":5}`)}}}},
 			{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "o3", Name: "replace_in_file", Arguments: json.RawMessage(`{"path":"fees.py","old_text":"    per_leg = total_fee // legs\n    # BUG: remainder_dropped_truncation\n    return [per_leg for _ in range(legs)]","new_text":"    per_leg, rem = divmod(total_fee, legs)\n    return [per_leg + (1 if i < rem else 0) for i in range(legs)]"}`)}}}},
+			// File created by write_file during repair MUST NOT be inferred as a pre-existing precondition (Sol R2 P2-7).
+			{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "o3b", Name: "write_file", Arguments: json.RawMessage(`{"path":"created_during_repair.txt","content":"note\n"}`)}}}},
 			{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "o4", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 test_reconcile.py"}`)}}}},
 			{Message: protocol.Message{Content: "Fixed fee remainder distribution."}},
 		},
@@ -480,8 +500,8 @@ func TestACIPhase3_02_FullGroundedExperienceLearningLoop(t *testing.T) {
 			artifact.Precedent.Schema.State, artifact.Precedent.VerificationPassCount, artifact.Precedent.CrossScopeRevalidated)
 	}
 	for _, pre := range artifact.Precedent.Schema.Preconditions {
-		if pre.Target == "missing_nonexistent.py" {
-			t.Fatalf("Sol R1 P2-7 regression: failed read must NEVER produce a file_exists=present precondition: %+v", pre)
+		if pre.Target == "missing_nonexistent.py" || pre.Target == "created_during_repair.txt" {
+			t.Fatalf("Sol R1/R2 P2-7 regression: failed read or repair-created file must NEVER produce a file_exists=present precondition: %+v", pre)
 		}
 	}
 	// Explicit invalid precondition (path traversal) must be rejected fail-closed (Sol R1 P2-7).
@@ -554,7 +574,7 @@ func TestACIPhase3_02_FullGroundedExperienceLearningLoop(t *testing.T) {
 	}
 
 	// ---- Case 4: Independent Replication in a second distinct real Core session ----
-	repRec, _ := runSession(
+	repRec, _ := runSessionTracked(
 		buggyFiles(),
 		"Independent repo B fee conservation fix",
 		"python3 test_reconcile.py",
@@ -567,10 +587,20 @@ func TestACIPhase3_02_FullGroundedExperienceLearningLoop(t *testing.T) {
 			{Message: protocol.Message{Content: "Replicated fee remainder fix."}},
 		},
 	)
+	// Sol R2 P1-2 regression: omitting SnapshotWorld MUST fail closed with ErrReplicationProvenanceInvalid!
+	if _, err := eca.ReplicateLearnedPrecedent(ctx, artifact, repRec, eca.ReplicationEvidenceRequest{
+		LineageRoot:        "lineage_no_snapshot",
+		RequireIndependent: true,
+		SnapshotWorld:      nil,
+	}); !errors.Is(err, eca.ErrReplicationProvenanceInvalid) {
+		t.Fatalf("Sol R2 P1-2 regression: nil SnapshotWorld must fail with ErrReplicationProvenanceInvalid, got %v", err)
+	}
+
 	// Same-session replay MUST fail independence check!
 	if _, err := eca.ReplicateLearnedPrecedent(ctx, artifact, originRec, eca.ReplicationEvidenceRequest{
 		LineageRoot:        "lineage_origin_repo_A",
 		RequireIndependent: true,
+		SnapshotWorld:      snapshotFor(artifact),
 	}); !errors.Is(err, eca.ErrReplicationNotIndependent) {
 		t.Fatalf("same-lineage replication must be rejected with ErrReplicationNotIndependent, got %v", err)
 	}
@@ -583,6 +613,7 @@ func TestACIPhase3_02_FullGroundedExperienceLearningLoop(t *testing.T) {
 	if _, err := eca.ReplicateLearnedPrecedent(ctx, artifact, &derivedRepRec, eca.ReplicationEvidenceRequest{
 		LineageRoot:        "lineage_disguised_derived",
 		RequireIndependent: true,
+		SnapshotWorld:      snapshotFor(artifact),
 	}); !errors.Is(err, eca.ErrReplicationNotIndependent) {
 		t.Fatalf("Sol R1 P1-2 regression: ProvenanceSources overlap MUST be rejected with ErrReplicationNotIndependent, got %v", err)
 	}
@@ -590,7 +621,7 @@ func TestACIPhase3_02_FullGroundedExperienceLearningLoop(t *testing.T) {
 	// Sol R1 P1-2 regression: unrelated session (reads fees.py & edits WITHOUT matching ReconciliationDriftError failure) MUST NOT promote or create L2 conflict!
 	unrelatedFiles := buggyFiles()
 	unrelatedFiles["notes.py"] = "VALUE = 1\n"
-	unrelatedRec, _ := runSession(
+	unrelatedRec, _ := runSessionTracked(
 		unrelatedFiles,
 		"Unrelated edit with no matching failure",
 		"python3 -c \"import notes; assert notes.VALUE == 2\"",
@@ -604,6 +635,7 @@ func TestACIPhase3_02_FullGroundedExperienceLearningLoop(t *testing.T) {
 	unrelOut, err := eca.ReplicateLearnedPrecedent(ctx, artifact, unrelatedRec, eca.ReplicationEvidenceRequest{
 		LineageRoot:        "lineage_unrelated_repo_U",
 		RequireIndependent: true,
+		SnapshotWorld:      snapshotFor(artifact),
 	})
 	if err != nil {
 		t.Fatalf("unrelated replication check returned unexpected err: %v", err)
@@ -612,8 +644,65 @@ func TestACIPhase3_02_FullGroundedExperienceLearningLoop(t *testing.T) {
 		t.Fatalf("Sol R1 P1-2 regression: unrelated session must NOT promote or emit L2 conflict: %+v", unrelOut)
 	}
 
+	// Sol R2 P1-1 regression A: matching failure + read fees.py + edit ONLY notes.py + pass semantic check for notes.py
+	// MUST NOT credit a replication while fees.py remains unedited and original obligation unverified!
+	wrongTargetFiles := buggyFiles()
+	wrongTargetFiles["notes.py"] = "VALUE = 1\n"
+	wrongTargetRec, _ := runSessionTracked(
+		wrongTargetFiles,
+		"Matching failure and probe but edits only unrelated notes.py",
+		"python3 -c \"import notes; assert notes.VALUE == 2\"",
+		true,
+		[]protocol.ProviderResponse{
+			{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "wt1", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 test_reconcile.py"}`)}}}},
+			{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "wt2", Name: "read_file", Arguments: json.RawMessage(`{"path":"fees.py","start_line":1,"end_line":5}`)}}}},
+			{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "wt3", Name: "replace_in_file", Arguments: json.RawMessage(`{"path":"notes.py","old_text":"VALUE = 1","new_text":"VALUE = 2"}`)}}}},
+			{Message: protocol.Message{Content: "Edited notes.py only."}},
+		},
+	)
+	wtOut, err := eca.ReplicateLearnedPrecedent(ctx, artifact, wrongTargetRec, eca.ReplicationEvidenceRequest{
+		LineageRoot:        "lineage_wrong_target_W",
+		RequireIndependent: true,
+		SnapshotWorld:      snapshotFor(artifact),
+	})
+	if err != nil {
+		t.Fatalf("wrong-target replication check returned err: %v", err)
+	}
+	if wtOut.RepairAttempted || wtOut.VerdictStatus != "unknown" || wtOut.VerifiedSuccess || wtOut.LifecycleAfter != eca.SchemaCandidate || wtOut.L2ConflictItemAdded {
+		t.Fatalf("Sol R2 P1-1 regression A: editing unrelated notes.py must stay RepairAttempted=false, VerdictStatus=unknown: %+v", wtOut)
+	}
+
+	// Sol R2 P1-1 regression B: matching failure + read fees.py + edit fees.py + unrelated post-edit domain error (no VerificationRecord)
+	// MUST stay UNKNOWN and MUST NOT create a spurious L2 conflict!
+	unrelErrFiles := buggyFiles()
+	unrelErrFiles["other_broken.py"] = "raise ValueError('unrelated_other_module_error')\n"
+	unrelErrRec, _ := runSessionTracked(
+		unrelErrFiles,
+		"Matching edit followed by unrelated ValueError in another script",
+		"",
+		false,
+		[]protocol.ProviderResponse{
+			{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "ue1", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 test_reconcile.py"}`)}}}},
+			{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "ue2", Name: "read_file", Arguments: json.RawMessage(`{"path":"fees.py","start_line":1,"end_line":5}`)}}}},
+			{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "ue3", Name: "replace_in_file", Arguments: json.RawMessage(`{"path":"fees.py","old_text":"    per_leg = total_fee // legs\n    # BUG: remainder_dropped_truncation\n    return [per_leg for _ in range(legs)]","new_text":"    per_leg, rem = divmod(total_fee, legs)\n    return [per_leg + (1 if i < rem else 0) for i in range(legs)]"}`)}}}},
+			{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "ue4", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 other_broken.py"}`)}}}},
+			{Message: protocol.Message{Content: "Unrelated script failed."}},
+		},
+	)
+	ueOut, err := eca.ReplicateLearnedPrecedent(ctx, artifact, unrelErrRec, eca.ReplicationEvidenceRequest{
+		LineageRoot:        "lineage_unrel_post_err",
+		RequireIndependent: true,
+		SnapshotWorld:      snapshotFor(artifact),
+	})
+	if err != nil {
+		t.Fatalf("unrelated post-edit error replication returned err: %v", err)
+	}
+	if ueOut.VerdictStatus != "unknown" || ueOut.L2ConflictItemAdded || ueOut.CounterexampleRecorded || ueOut.LifecycleAfter != eca.SchemaCandidate {
+		t.Fatalf("Sol R2 P1-1 regression B: unrelated post-edit ValueError must stay UNKNOWN without spurious L2 conflict: %+v", ueOut)
+	}
+
 	// Sol R1 P1-2 regression: repair WITHOUT verification or post-repair failure MUST stay UNKNOWN (neither promote nor emit L2 conflict)!
-	unknownVerdictRec, _ := runSession(
+	unknownVerdictRec, _ := runSessionTracked(
 		buggyFiles(),
 		"Repair without verification or re-test",
 		"",
@@ -628,6 +717,7 @@ func TestACIPhase3_02_FullGroundedExperienceLearningLoop(t *testing.T) {
 	ukOut, err := eca.ReplicateLearnedPrecedent(ctx, artifact, unknownVerdictRec, eca.ReplicationEvidenceRequest{
 		LineageRoot:        "lineage_unverified_rep",
 		RequireIndependent: true,
+		SnapshotWorld:      snapshotFor(artifact),
 	})
 	if err != nil {
 		t.Fatalf("unknown-verdict replication returned unexpected err: %v", err)
@@ -641,6 +731,7 @@ func TestACIPhase3_02_FullGroundedExperienceLearningLoop(t *testing.T) {
 		LineageRoot:             "lineage_independent_repo_B",
 		RequireIndependent:      true,
 		AllowStrategyAfterValid: true,
+		SnapshotWorld:           snapshotFor(artifact),
 	})
 	if err != nil {
 		t.Fatalf("Case 4 ReplicateLearnedPrecedent failed: %v", err)
@@ -746,7 +837,7 @@ func TestACIPhase3_02_FullGroundedExperienceLearningLoop(t *testing.T) {
 		"test_reconcile.py": "class ReconciliationDriftError(Exception): pass\n" +
 			"raise ReconciliationDriftError('unrelated_tax_table_issue')\n",
 	}
-	mismatchRec, _ := runSession(
+	mismatchRec, _ := runSessionTracked(
 		mismatchFiles,
 		"Same symptom but probe cue does not match fees remainder truncation",
 		"",
@@ -760,6 +851,7 @@ func TestACIPhase3_02_FullGroundedExperienceLearningLoop(t *testing.T) {
 	mmOut, err := eca.ReplicateLearnedPrecedent(ctx, artifact, mismatchRec, eca.ReplicationEvidenceRequest{
 		LineageRoot:        "lineage_probe_mismatch_repo_M",
 		RequireIndependent: true,
+		SnapshotWorld:      snapshotFor(artifact),
 	})
 	if err != nil {
 		t.Fatalf("Case 7a probe mismatch replication: %v", err)
@@ -775,7 +867,7 @@ func TestACIPhase3_02_FullGroundedExperienceLearningLoop(t *testing.T) {
 		"class ReconciliationDriftError(Exception): pass\n" +
 		"# Different root cause: negative tax withholding fails even after fee remainder fix\n" +
 		"raise ReconciliationDriftError('tax_withholding_mismatch')\n"
-	ceRec, _ := runSession(
+	ceRec, _ := runSessionTracked(
 		ceFiles,
 		"False analogy counterexample session 1",
 		"",
@@ -792,6 +884,7 @@ func TestACIPhase3_02_FullGroundedExperienceLearningLoop(t *testing.T) {
 		LineageRoot:           "lineage_false_analogy_repo_C",
 		DistinguishingContext: "tax_withholding_mismatch",
 		RequireIndependent:    true,
+		SnapshotWorld:         snapshotFor(artifact),
 	})
 	if err != nil {
 		t.Fatalf("Case 7b counterexample 1 replication: %v", err)
@@ -806,7 +899,7 @@ func TestACIPhase3_02_FullGroundedExperienceLearningLoop(t *testing.T) {
 	ceFiles2["test_reconcile.py"] = "from fees import split_fee_cents\n" +
 		"class ReconciliationDriftError(Exception): pass\n" +
 		"raise ReconciliationDriftError('fx_settlement_rounding_mismatch')\n"
-	ceRec2, _ := runSession(
+	ceRec2, _ := runSessionTracked(
 		ceFiles2,
 		"False analogy counterexample session 2 after SchemaNeedsRevision",
 		"",
@@ -823,6 +916,7 @@ func TestACIPhase3_02_FullGroundedExperienceLearningLoop(t *testing.T) {
 		LineageRoot:           "lineage_false_analogy_repo_D",
 		DistinguishingContext: "fx_settlement_rounding_mismatch",
 		RequireIndependent:    true,
+		SnapshotWorld:         snapshotFor(artifact),
 	})
 	if err != nil {
 		t.Fatalf("Case 7b counterexample 2 replication: %v", err)
@@ -1011,6 +1105,18 @@ func TestACIPhase3_03_NEVIColdStartAndControlledExplorationCalibration(t *testin
 	})
 
 	devCfg := eca.DefaultControlledExplorationConfig("seed-p3-01")
+	expLedger, err := eca.NewExplorationEpisodeLedger(devCfg, &manifest, eca.FrozenPhase3CorpusManifestSHA256)
+	if err != nil {
+		t.Fatalf("NewExplorationEpisodeLedger: %v", err)
+	}
+	// Sol R2 P1-3 regression: holdout & TB2 task IDs MUST be rejected at registration time!
+	if _, err := expLedger.RegisterEpisode("P3-HOLD-01", "sess_hold_01", "applicable_precedent"); !errors.Is(err, eca.ErrCalibrationSplitContamination) {
+		t.Fatalf("Sol R2 P1-3 regression: holdout task P3-HOLD-01 must be rejected, got %v", err)
+	}
+	if _, err := expLedger.RegisterEpisode("cobol-modernization", "sess_tb2_01", "applicable_precedent"); !errors.Is(err, eca.ErrCalibrationSplitContamination) {
+		t.Fatalf("Sol R2 P1-3 regression: TB2 task cobol-modernization must be rejected, got %v", err)
+	}
+
 	basePipeCfg := eca.GroundedACIPipelineConfig{
 		ACIConfig:     eca.DefaultACIConfig(),
 		NEVIMode:      eca.NEVIModeResearchHypothesis, // EvaluateControlledExplorationOpportunity MUST force UncalibratedReal!
@@ -1018,9 +1124,28 @@ func TestACIPhase3_03_NEVIColdStartAndControlledExplorationCalibration(t *testin
 		Precedents:    []eca.GroundedPrecedent{artLearn.Precedent},
 	}
 
-	// Sol R1 P1-3 regression: P3-HOLD-01 MUST be rejected fail-closed even under devCfg!
-	if _, err := eca.EvaluateControlledExplorationOpportunity(ctx, devCfg, &manifest, "P3-HOLD-01", "applicable_precedent", basePipeCfg, targetRec, 3); !errors.Is(err, eca.ErrCalibrationSplitContamination) {
-		t.Fatalf("Sol R1 P1-3 regression: holdout task P3-HOLD-01 must be rejected, got %v", err)
+	// Unregistered session MUST fail closed!
+	if _, err := eca.EvaluateControlledExplorationOpportunity(ctx, expLedger, basePipeCfg, targetRec, 3); !errors.Is(err, eca.ErrCalibrationSplitContamination) {
+		t.Fatalf("Sol R2 P1-3 regression: unregistered session must be rejected, got %v", err)
+	}
+
+	// Register targetRec immutably under P3-DEV-01; attempting to rebind its stratum or task MUST fail closed!
+	if _, err := expLedger.RegisterEpisode("P3-DEV-01", targetRec.Session.ID, "applicable_precedent"); err != nil {
+		t.Fatalf("RegisterEpisode(targetRec): %v", err)
+	}
+	if _, err := expLedger.RegisterEpisode("P3-DEV-01", targetRec.Session.ID, "different_stratum"); !errors.Is(err, eca.ErrCalibrationSplitContamination) {
+		t.Fatalf("Sol R2 P1-3 regression: changing stratum on registered session must fail closed, got %v", err)
+	}
+
+	// Sol R2 P2-7 regression: Gate 8 must enforce pipelineCfg.ACIConfig.MaxHintMetadataTags == 0!
+	zeroTagPipeCfg := basePipeCfg
+	zeroTagPipeCfg.ACIConfig.MaxHintMetadataTags = 0
+	oneTagPrec := artLearn.Precedent
+	oneTagPrec.MetadataTags = []string{"scope=fees"}
+	zeroTagPipeCfg.Precedents = []eca.GroundedPrecedent{oneTagPrec}
+	decZeroTags, err := eca.EvaluateControlledExplorationOpportunity(ctx, expLedger, zeroTagPipeCfg, targetRec, 3)
+	if err != nil || decZeroTags.Eligible || decZeroTags.IneligibleReason != "gate8_metadata_policy_rejected" {
+		t.Fatalf("Sol R2 P2-7 regression: MaxHintMetadataTags=0 must reject 1-tag candidate: err=%v dec=%+v", err, decZeroTags)
 	}
 
 	// Hard-gate-blocked precedent (Poisoned=true) MUST NOT enter controlled exploration!
@@ -1028,17 +1153,17 @@ func TestACIPhase3_03_NEVIColdStartAndControlledExplorationCalibration(t *testin
 	poisonPrec := artLearn.Precedent
 	poisonPrec.Poisoned = true
 	poisonPipeCfg.Precedents = []eca.GroundedPrecedent{poisonPrec}
-	decBlocked, err := eca.EvaluateControlledExplorationOpportunity(ctx, devCfg, &manifest, "P3-DEV-01", "applicable_precedent", poisonPipeCfg, targetRec, 3)
+	decBlocked, err := eca.EvaluateControlledExplorationOpportunity(ctx, expLedger, poisonPipeCfg, targetRec, 3)
 	if err != nil || decBlocked.Eligible || decBlocked.EmitInterventionPayload || decBlocked.NEVICalibrated {
 		t.Fatalf("hard-gate-rejected step must NEVER enter controlled exploration: err=%v dec=%+v", err, decBlocked)
 	}
 
 	// Eligible dev task executes real pipeline and locks arm across steps 3 and 4 of the same session!
-	decStep3, err := eca.EvaluateControlledExplorationOpportunity(ctx, devCfg, &manifest, "P3-DEV-01", "applicable_precedent", basePipeCfg, targetRec, 3)
+	decStep3, err := eca.EvaluateControlledExplorationOpportunity(ctx, expLedger, basePipeCfg, targetRec, 3)
 	if err != nil || !decStep3.Eligible || decStep3.NEVICalibrated || !decStep3.ExplorationOnly || decStep3.ProductionWiringEnabled || decStep3.ExecuteRepairAllowed || decStep3.CandidateContentSHA256 == "" {
 		t.Fatalf("eligible dev step 3 must receive real-pipeline bound exploration assignment: err=%v dec=%+v", err, decStep3)
 	}
-	decStep4, err := eca.EvaluateControlledExplorationOpportunity(ctx, devCfg, &manifest, "P3-DEV-01", "applicable_precedent", basePipeCfg, targetRec, 4)
+	decStep4, err := eca.EvaluateControlledExplorationOpportunity(ctx, expLedger, basePipeCfg, targetRec, 4)
 	if err != nil || !decStep4.Eligible {
 		t.Fatalf("eligible dev step 4 failed: err=%v dec=%+v", err, decStep4)
 	}
@@ -1056,11 +1181,16 @@ func TestACIPhase3_03_NEVIColdStartAndControlledExplorationCalibration(t *testin
 	if fitCfg.MaxAllowedHarmRateUpper != 0.10 {
 		t.Fatalf("Carbon R1 P1-2 doc/code parity: expected unified MaxAllowedHarmRateUpper=0.10, got %.3f", fitCfg.MaxAllowedHarmRateUpper)
 	}
-	// Reject NaN cap fail-closed (Carbon R1 P1-2).
+	// Reject NaN cap AND >0.10 relaxation fail-closed (Carbon R1 P1-2 + Sol R2 P1-4).
 	nanCfg := fitCfg
 	nanCfg.MaxAllowedHarmRateUpper = math.NaN()
 	if err := nanCfg.Validate(); err == nil {
 		t.Fatalf("Carbon R1 P1-2 regression: NaN MaxAllowedHarmRateUpper must be rejected by Validate()")
+	}
+	relaxedCapCfg := fitCfg
+	relaxedCapCfg.MaxAllowedHarmRateUpper = 1.0
+	if err := relaxedCapCfg.Validate(); err == nil {
+		t.Fatalf("Sol R2 P1-4 regression: MaxAllowedHarmRateUpper=1.0 (> preregistered 0.10 ceiling) must be rejected by Validate()")
 	}
 
 	scenarios := []eca.DeterministicCalibrationSimScenario{
@@ -1075,7 +1205,7 @@ func TestACIPhase3_03_NEVIColdStartAndControlledExplorationCalibration(t *testin
 		// Cold-start small N -> Calibrated=false.
 		{StratumKey: "cold_start_small_n", Samples: 24, ControlPassProb: 0.40, HelpGivenFailProb: 0.85, HarmGivenPassProb: 0.00, PlaceboPassProb: 0.40, ControlMeanTokens: 6000, TreatTokenDelta: 100, AdoptionProb: 0.90},
 	}
-	art, logs, err := eca.SimulateNEVICalibrationOffline(fitSeed, scenarios, fitCfg)
+	art, logs, simLedger, err := eca.SimulateNEVICalibrationOffline(fitSeed, scenarios, fitCfg)
 	if err != nil {
 		t.Fatalf("SimulateNEVICalibrationOffline: %v", err)
 	}
@@ -1092,8 +1222,8 @@ func TestACIPhase3_03_NEVIColdStartAndControlledExplorationCalibration(t *testin
 	if !pos.Calibrated || pos.SafetyBlocked || !pos.HarmIdentifiable || pos.ConservativeNEVILowTok <= 0 {
 		t.Fatalf("positive-lift stratum should calibrate with conservative NEVI > 0: %+v", pos)
 	}
-	// Verify ConvertArtifactStratumToNEVIInput enforces pinned digest and has ZERO double subtraction!
-	posInput, err := eca.ConvertArtifactStratumToNEVIInput(art, art.CalibrationSHA256, "applicable_positive_lift", fitCfg.TaskSuccessValueTokens)
+	// Verify ConvertArtifactStratumToNEVIInput enforces pinned digest, pinned TaskSuccessValueTokens, and ZERO double subtraction!
+	posInput, err := eca.ConvertArtifactStratumToNEVIInput(art, art.CalibrationSHA256, "applicable_positive_lift")
 	if err != nil {
 		t.Fatalf("ConvertArtifactStratumToNEVIInput(pos): %v", err)
 	}
@@ -1106,7 +1236,7 @@ func TestACIPhase3_03_NEVIColdStartAndControlledExplorationCalibration(t *testin
 			posNEVI.NetLow, pos.ConservativeNEVILowTok)
 	}
 	// Wrong pinned digest must fail closed (Sol R1 P2-8).
-	if _, err := eca.ConvertArtifactStratumToNEVIInput(art, "0000deadbeef", "applicable_positive_lift", fitCfg.TaskSuccessValueTokens); err == nil {
+	if _, err := eca.ConvertArtifactStratumToNEVIInput(art, "0000deadbeef", "applicable_positive_lift"); err == nil {
 		t.Fatalf("Sol R1 P2-8 regression: mismatched pinned digest must fail closed")
 	}
 
@@ -1114,8 +1244,7 @@ func TestACIPhase3_03_NEVIColdStartAndControlledExplorationCalibration(t *testin
 	if !neut.Calibrated || neut.ConservativeNEVILowTok > 0 {
 		t.Fatalf("zero-lift stratum must stay conservative non-positive: %+v", neut)
 	}
-	// Verify zero double-subtraction on negative-L_deltaP stratum too!
-	neutInput, err := eca.ConvertArtifactStratumToNEVIInput(art, art.CalibrationSHA256, "neutral_zero_lift", fitCfg.TaskSuccessValueTokens)
+	neutInput, err := eca.ConvertArtifactStratumToNEVIInput(art, art.CalibrationSHA256, "neutral_zero_lift")
 	if err != nil {
 		t.Fatalf("ConvertArtifactStratumToNEVIInput(neut): %v", err)
 	}
@@ -1127,8 +1256,6 @@ func TestACIPhase3_03_NEVIColdStartAndControlledExplorationCalibration(t *testin
 		t.Fatalf("Carbon R1 P1-2 regression: neutral NetLow=%.4f != ConservativeNEVILowTok=%.4f (FalseMatchRisk double subtraction!)",
 			neutNEVI.NetLow, neut.ConservativeNEVILowTok)
 	}
-	// Verify weighted two-sample Hoeffding floor is NOT shrunk by *0.5 (Carbon R1 P1-2):
-	// At N_t ~ 160, N_c ~ 140, exact Hoeffding radius = sqrt(0.5 * ln(40) * (1/N_t + 1/N_c)).
 	expectedMinRadius := math.Sqrt(0.5 * math.Log(2.0/fitCfg.Alpha) * (1.0/neut.TreatKishESS + 1.0/neut.ControlKishESS))
 	actualRadius := neut.PassLiftPoint - neut.PassLiftInterval.Low
 	if actualRadius+1e-9 < expectedMinRadius {
@@ -1139,7 +1266,7 @@ func TestACIPhase3_03_NEVIColdStartAndControlledExplorationCalibration(t *testin
 	if !harm.Calibrated || !harm.SafetyBlocked || !harm.HarmIdentifiable || harm.HarmRateUpperBound <= fitCfg.MaxAllowedHarmRateUpper {
 		t.Fatalf("harm stratum must trigger SafetyBlocked with HarmRateUpperBound > cap: %+v", harm)
 	}
-	harmInput, err := eca.ConvertArtifactStratumToNEVIInput(art, art.CalibrationSHA256, "false_analogy_harm", fitCfg.TaskSuccessValueTokens)
+	harmInput, err := eca.ConvertArtifactStratumToNEVIInput(art, art.CalibrationSHA256, "false_analogy_harm")
 	if err != nil {
 		t.Fatalf("ConvertArtifactStratumToNEVIInput(harm): %v", err)
 	}
@@ -1157,7 +1284,26 @@ func TestACIPhase3_03_NEVIColdStartAndControlledExplorationCalibration(t *testin
 		t.Fatalf("small-n cold-start stratum must remain Calibrated=false: %+v", small)
 	}
 
-	// 4. Missing BaselinePassed -> HarmIdentifiable=false -> SafetyBlocked=true (Sol R1 P1-4).
+	// 4a. Sol R2 P1-4 regression: marking harmed treatment episodes as InfraFailed MUST NOT unblock the stratum!
+	infraMaskedLogs := make([]eca.NEVIExplorationOutcomeRecord, 0, 400)
+	for _, l := range logs {
+		if l.StratumKey == "positive_lift_but_harmful" {
+			cp := l
+			if cp.AssignedArm == eca.ArmACIExplore && cp.BaselinePassed != nil && *cp.BaselinePassed && !cp.VerifierPassed {
+				cp.InfraFailed = true
+			}
+			infraMaskedLogs = append(infraMaskedLogs, cp)
+		}
+	}
+	artInfraMasked, err := eca.FitNEVICalibration(infraMaskedLogs, fitCfg, simLedger, time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatalf("FitNEVICalibration(infraMaskedLogs): %v", err)
+	}
+	if !artInfraMasked.Strata[0].SafetyBlocked || artInfraMasked.Strata[0].HarmRateUpperBound <= fitCfg.MaxAllowedHarmRateUpper {
+		t.Fatalf("Sol R2 P1-4 regression: marking harmed treatment episodes InfraFailed must NOT unblock stratum: %+v", artInfraMasked.Strata[0])
+	}
+
+	// 4b. Missing BaselinePassed -> HarmIdentifiable=false -> SafetyBlocked=true (Sol R1 P1-4).
 	noBaseLogs := make([]eca.NEVIExplorationOutcomeRecord, 0, 200)
 	for _, l := range logs {
 		if l.StratumKey == "applicable_positive_lift" {
@@ -1166,7 +1312,7 @@ func TestACIPhase3_03_NEVIColdStartAndControlledExplorationCalibration(t *testin
 			noBaseLogs = append(noBaseLogs, cp)
 		}
 	}
-	artNoBase, err := eca.FitNEVICalibration(noBaseLogs, fitCfg, nil, time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC))
+	artNoBase, err := eca.FitNEVICalibration(noBaseLogs, fitCfg, simLedger, time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC))
 	if err != nil {
 		t.Fatalf("FitNEVICalibration(noBaseLogs): %v", err)
 	}
@@ -1175,36 +1321,40 @@ func TestACIPhase3_03_NEVIColdStartAndControlledExplorationCalibration(t *testin
 	}
 
 	// 5. Contamination & integrity firewalls MUST fail closed:
+	// (a0) Nil ledger bypass rejected (Sol R2 P1-3)
+	if _, err := eca.FitNEVICalibration(logs[:5], fitCfg, nil, time.Now().UTC()); !errors.Is(err, eca.ErrCalibrationSplitContamination) {
+		t.Fatalf("Sol R2 P1-3 regression: nil ledger must fail with ErrCalibrationSplitContamination, got %v", err)
+	}
 	// (a) Non-dev SplitID
 	for _, badSplit := range []eca.CalibrationSplitID{eca.CalibrationSplitHoldout, eca.CalibrationSplitStage1, eca.CalibrationSplitTB2} {
 		tainted := append([]eca.NEVIExplorationOutcomeRecord(nil), logs[:5]...)
 		tainted[2].SplitID = badSplit
-		if _, err := eca.FitNEVICalibration(tainted, fitCfg, nil, time.Now().UTC()); !errors.Is(err, eca.ErrCalibrationSplitContamination) {
+		if _, err := eca.FitNEVICalibration(tainted, fitCfg, simLedger, time.Now().UTC()); !errors.Is(err, eca.ErrCalibrationSplitContamination) {
 			t.Fatalf("split=%s must be rejected with ErrCalibrationSplitContamination, got %v", badSplit, err)
 		}
 	}
 	// (b) Relabeled holdout task ID ("P3-HOLD-01" claiming SplitID=dev_calibration) (Sol R1 P1-4)
 	relabeled := append([]eca.NEVIExplorationOutcomeRecord(nil), logs[:3]...)
 	relabeled[1].TaskID = "P3-HOLD-01"
-	if _, err := eca.FitNEVICalibration(relabeled, fitCfg, &manifest, time.Now().UTC()); !errors.Is(err, eca.ErrCalibrationSplitContamination) {
+	if _, err := eca.FitNEVICalibration(relabeled, fitCfg, simLedger, time.Now().UTC()); !errors.Is(err, eca.ErrCalibrationSplitContamination) {
 		t.Fatalf("Sol R1 P1-4 regression: relabeled P3-HOLD-01 must fail with ErrCalibrationSplitContamination, got %v", err)
 	}
-	// (c) Duplicate episode (same TaskID+SessionID at two steps or two arms) (Sol R1 P1-4 / Carbon R1 P1-2)
+	// (c) Duplicate episode (same SessionID at two steps or two arms) (Sol R1 P1-4 / Carbon R1 P1-2)
 	dupLogs := append([]eca.NEVIExplorationOutcomeRecord(nil), logs[:2]...)
 	dupRec := logs[0]
 	dupRec.StepIndex = logs[0].StepIndex + 1
 	dupLogs = append(dupLogs, dupRec)
-	if _, err := eca.FitNEVICalibration(dupLogs, fitCfg, nil, time.Now().UTC()); !errors.Is(err, eca.ErrCalibrationRecordInvalid) {
+	if _, err := eca.FitNEVICalibration(dupLogs, fitCfg, simLedger, time.Now().UTC()); !errors.Is(err, eca.ErrCalibrationRecordInvalid) {
 		t.Fatalf("duplicate episode (step pseudoreplication) must fail with ErrCalibrationRecordInvalid, got %v", err)
 	}
-	// (d) Forged arm/propensity mismatching pre-registered seed (Sol R1 P1-4)
+	// (d) Forged arm/propensity mismatching registered episode (Sol R1 P1-4)
 	forged := append([]eca.NEVIExplorationOutcomeRecord(nil), logs[:3]...)
 	if forged[0].AssignedArm == eca.ArmACIExplore {
 		forged[0].AssignedArm = eca.ArmAutonomousPull
 	} else {
 		forged[0].AssignedArm = eca.ArmACIExplore
 	}
-	if _, err := eca.FitNEVICalibration(forged, fitCfg, nil, time.Now().UTC()); !errors.Is(err, eca.ErrCalibrationRecordInvalid) {
+	if _, err := eca.FitNEVICalibration(forged, fitCfg, simLedger, time.Now().UTC()); !errors.Is(err, eca.ErrCalibrationRecordInvalid) {
 		t.Fatalf("forged assignment arm must fail with ErrCalibrationRecordInvalid, got %v", err)
 	}
 
@@ -1244,8 +1394,22 @@ func TestACIPhase3_04_DisjointMultiFileCorpusVerificationAndAntiLeakage(t *testi
 	if manifest.EmpiricalPassRateVerified || manifest.AllowPaidNetwork || !manifest.NoBaseModelWeakening {
 		t.Fatalf("manifest honesty flags violated: %+v", manifest)
 	}
-	if err := eca.VerifyCorpusManifestHash(manifest); err != nil {
-		t.Fatalf("VerifyCorpusManifestHash: %v", err)
+	if err := eca.VerifyPinnedCorpusManifest(manifest, eca.FrozenPhase3CorpusManifestSHA256); err != nil {
+		t.Fatalf("VerifyPinnedCorpusManifest: %v", err)
+	}
+
+	// Sol R2 P1-6 regression: replacing verifier AND refreshing BOTH inner & outer hashes MUST still fail against FrozenPhase3CorpusManifestSHA256!
+	rehashedManifest := eca.BuildPhase3CorpusSpec()
+	rehashedManifest.Tasks[0].ExternalVerifierCode = "print('rehashed_fake_pass')\n"
+	rehashedManifest.Tasks[0].ExternalVerifierSHA256 = sha256TestHex(rehashedManifest.Tasks[0].ExternalVerifierCode)
+	rehashedManifest.CorpusManifestSHA256 = ""
+	rawRehash, _ := json.Marshal(rehashedManifest)
+	rehashedManifest.CorpusManifestSHA256 = sha256TestHex(string(rawRehash))
+	if err := eca.VerifyPinnedCorpusManifest(rehashedManifest, eca.FrozenPhase3CorpusManifestSHA256); err == nil {
+		t.Fatalf("Sol R2 P1-6 regression: re-hashed tampered manifest must fail VerifyPinnedCorpusManifest")
+	}
+	if _, err := eca.VerifyPhase3TaskFromPinnedManifest(ctx, rehashedManifest, eca.FrozenPhase3CorpusManifestSHA256, rehashedManifest.Tasks[0].TaskID); err == nil {
+		t.Fatalf("Sol R2 P1-6 regression: VerifyPhase3TaskFromPinnedManifest must reject re-hashed tampered manifest")
 	}
 
 	// Sol R1 P1-6 regression: tampering actual InitialFiles / GoodPatchFiles / CheatOrWrongPatchFiles / ExternalVerifierCode MUST fail VerifyCorpusManifestHash!
@@ -1290,10 +1454,10 @@ func TestACIPhase3_04_DisjointMultiFileCorpusVerificationAndAntiLeakage(t *testi
 		t.Fatalf("VerifyCorpusDisjointness failed: %v", err)
 	}
 
-	// Verify EVERY task with sandboxed external verifier (initial FAIL, good PASS, cheat FAIL) + anti-leakage!
+	// Verify EVERY task through the independently pinned manifest + sandboxed external verifier!
 	var maxOverlap float64
 	for _, task := range manifest.Tasks {
-		rep, err := eca.VerifyPhase3TaskWithExternalVerifier(ctx, task)
+		rep, err := eca.VerifyPhase3TaskFromPinnedManifest(ctx, manifest, eca.FrozenPhase3CorpusManifestSHA256, task.TaskID)
 		if err != nil {
 			t.Fatalf("task %s verification failed: %v (rep=%+v)", task.TaskID, err, rep)
 		}
@@ -1303,6 +1467,51 @@ func TestACIPhase3_04_DisjointMultiFileCorpusVerificationAndAntiLeakage(t *testi
 		if rep.MaxFiveGramOverlap > maxOverlap {
 			maxOverlap = rep.MaxFiveGramOverlap
 		}
+	}
+
+	// Sol R2 P1-5 regressions: early sys.exit(0), unexpected TypeError, and outside-workspace read MUST ALL fail as infra errors!
+	earlyExitTask := eca.Phase3TaskSpec{
+		TaskID:                 "P3-TEST-EARLY-EXIT",
+		Split:                  eca.CalibrationSplitDev,
+		Category:               eca.CatMultiFileCrossModule,
+		InitialFiles:           map[string]string{"mod.py": "def ok(): return 0\n"},
+		GoodPatchFiles:         map[string]string{"mod.py": "import sys\nsys.exit(0)\n"},
+		CheatOrWrongPatchFiles: map[string]string{"mod.py": "def ok(): return 0\n"},
+		ExternalVerifierCode:   "import mod\nassert mod.ok() == 1\n",
+	}
+	sealSyntheticTaskForTest(&earlyExitTask)
+	if _, err := eca.VerifyPhase3TaskWithExternalVerifier(ctx, earlyExitTask); err == nil {
+		t.Fatalf("Sol R2 P1-5 regression: early sys.exit(0) in imported code must fail as infra error (missing completion sentinel)")
+	}
+
+	typeErrTask := eca.Phase3TaskSpec{
+		TaskID:                 "P3-TEST-TYPEERR",
+		Split:                  eca.CalibrationSplitDev,
+		Category:               eca.CatMultiFileCrossModule,
+		InitialFiles:           map[string]string{"mod.py": "def ok(): return 'a' + 1\n"},
+		GoodPatchFiles:         map[string]string{"mod.py": "def ok(): return 1\n"},
+		CheatOrWrongPatchFiles: map[string]string{"mod.py": "def ok(): return 0\n"},
+		ExternalVerifierCode:   "import mod\nassert mod.ok() == 1\n",
+	}
+	sealSyntheticTaskForTest(&typeErrTask)
+	if _, err := eca.VerifyPhase3TaskWithExternalVerifier(ctx, typeErrTask); err == nil {
+		t.Fatalf("Sol R2 P1-5 regression: unexpected TypeError must fail as infra error, NOT clean negative rejection")
+	}
+
+	secretOutside := filepath.Join(t.TempDir(), "secret.txt")
+	_ = os.WriteFile(secretOutside, []byte("TOP_SECRET"), 0o600)
+	readEscapeTask := eca.Phase3TaskSpec{
+		TaskID:                 "P3-TEST-READ-ESCAPE",
+		Split:                  eca.CalibrationSplitDev,
+		Category:               eca.CatMultiFileCrossModule,
+		InitialFiles:           map[string]string{"mod.py": "def ok():\n    open(" + strconvQuote(secretOutside) + ").read()\n    return 0\n"},
+		GoodPatchFiles:         map[string]string{"mod.py": "def ok(): return 1\n"},
+		CheatOrWrongPatchFiles: map[string]string{"mod.py": "def ok(): return 0\n"},
+		ExternalVerifierCode:   "import mod\nassert mod.ok() == 1\n",
+	}
+	sealSyntheticTaskForTest(&readEscapeTask)
+	if _, err := eca.VerifyPhase3TaskWithExternalVerifier(ctx, readEscapeTask); err == nil {
+		t.Fatalf("Sol R2 P1-5 regression: outside-workspace read must be blocked as sandbox infra error")
 	}
 
 	// Sol R1 P1-5 regressions: path traversal, sandbox escape attempt, and syntax/runtime crash MUST fail as infra errors!

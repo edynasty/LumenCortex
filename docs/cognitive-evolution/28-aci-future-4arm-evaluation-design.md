@@ -6,7 +6,7 @@
   - `docs/cognitive-evolution/30-aci-phase2-grounded-pipeline-design.md`
   - `docs/cognitive-evolution/32-aci-phase3-empirical-readiness-design.md`
   - `docs/cognitive-evolution/33-aci-phase3-readiness-evidence-report.md`
-  - `docs/cognitive-evolution/experiments/ACI-PHASE3/corpus-manifest.json`（`CorpusManifestSHA256 = e73ed22ba18f5d085a33911f2f5e17ce178366301d2e9ed1c96bb6305ad3a193`）
+  - `docs/cognitive-evolution/experiments/ACI-PHASE3/corpus-manifest.json`（`CorpusManifestSHA256 = 184c9c0bf3ab30238440ccd392ad48120b5b1fcd871eae709511d128cdaf06bf`）
 - **日期**：2026-12-05
 
 > [!WARNING]
@@ -47,7 +47,7 @@
 
 | 阶段 | 数据划分 | 准许模式 | 核心目的 | 冻结产物 |
 |---|---|---|---|---|
-| **Stage A：受控探索与校准（Calibration）** | 仅 `dev_calibration`（冻结清单 `P3-DEV-01..P3-DEV-08` 及后续扩展 dev 题；**严禁触碰 holdout**） | `NEVIModeControlledExploration`（仅在真实 `RunGroundedSessionPipeline` 通过全部硬门禁且仅停在 `ReasonNEVIUnknownOrInsufficient` 时，在 **episode 级别**对 `{ArmACIExplore=0.40, ArmTriggerMatchedPlacebo=0.25, ArmAutonomousPull=0.35}` 进行预注册随机化锁臂；`ArmNoMemoryControl` 仅允许在 episode 启动前分配、禁止在会话中途切换） | (1) 实测无记忆基线通过率是否落入 `30%–75%` 非饱和筛选区间；(2) 用 episode 级 Hajek IPW + 加权两样本 Hoeffding/Kish ESS 保守下界估计分层 `PassLift`、`TokenDelta` 与显式配对有害事件 $H=\mathbf{1}[Y_{\text{base}}=1 \land Y_{\text{treat}}=0]$ 上界 `HarmRateUpperBound`（上限 `0.10`）；(3) 固化经验先例库 | `FrozenNEVICalibrationArtifact`（含 `CalibrationSHA256`、`FittedSplitID == dev_calibration`、各分层 `Calibrated`、`HarmIdentifiable` 与 `SafetyBlocked` 标记） |
+| **Stage A：受控探索与校准（Calibration）** | 仅 `dev_calibration`（冻结清单 `P3-DEV-01..P3-DEV-08` 及后续扩展 dev 题；**严禁触碰 holdout**） | `NEVIModeControlledExploration`（由钉扎至已验证 `CorpusManifestSHA256` 的不可变 `ExplorationEpisodeLedger` 强制为每个 `SessionID` 锁定唯一 `(TaskID, StratumKey, AssignedArm, Propensity)`，且仅在真实 `RunGroundedSessionPipeline` 通过全部硬门禁且仅停在 `ReasonNEVIUnknownOrInsufficient` 时，在 **episode 级别**对 `{ArmACIExplore=0.40, ArmTriggerMatchedPlacebo=0.25, ArmAutonomousPull=0.35}` 分配且不随 stratum 改写切臂；`ArmNoMemoryControl` 仅允许在 episode 启动前分配、禁止在会话中途切换） | (1) 实测无记忆基线通过率是否落入 `30%–75%` 非饱和筛选区间；(2) 用 episode 级 Hajek IPW + 加权两样本 Hoeffding/Kish ESS 保守下界估计分层 `PassLift`、`TokenDelta` 与显式配对有害事件 $H=\mathbf{1}[Y_{\text{base}}=1 \land Y_{\text{treat}}=0]$ 上界 `HarmRateUpperBound`（预注册硬天花板 `PreregisteredMaxHarmRateUpper = 0.10`，且 `InfraFailed` 干预 episode 按最坏情况保留计入有害率核算）；(3) 固化经验先例库 | `FrozenNEVICalibrationArtifact`（含 `CalibrationSHA256`、`FittedSplitID == dev_calibration`、各分层 `Calibrated`、`HarmIdentifiable` 与 `SafetyBlocked` 标记） |
 | **Stage B：四臂确认性对照实验（Confirmatory 4-Arm RCT）** | 仅 `validation_holdout`（冻结清单 `P3-HOLD-01..P3-HOLD-08` 作为 Pilot 验证，扩展 holdout 集作为功效达标确认集） | 冻结的 `NEVICalibrationArtifact` + 禁用任何探索随机化（`ExplorationEnabled = false`）；凡 `SafetyBlocked == true` 或 `!Calibrated` 的分层自动退回保守静默 | 无偏估计记忆价值、主动干预净增量、真实信息价值与注意力打断税 | 完整审计账本（Reward、TOTAL TOKENS、EFFECTIVE TIME、ACTUAL COST USD、ITT 与敏感性区间） |
 
 ---
@@ -68,7 +68,7 @@
    7. `false_analogy_and_poisoned`（相似症状不同根因的错误类比 + 污染/未验证先例抑制）
    8. `no_relevant_precedent`（无相关先例负对照——验证 0 干扰静默）
 3. **不削弱基础模型原则（`NoBaseModelWeakening == true`）**：严禁降低思考预算、人为截断上下文、禁用常规只读开发工具或注入人为干扰来制造“人工困难”。`30%–75%` 是**开发集筛选目标区间**，而非当前已声明实证达成的指标（`EmpiricalPassRateVerified == false`）。
-4. **独立外部沙箱 Verifier、全载荷摘要封印与反答案泄露**：每题配备工作区外独立沙箱化 `python3 -I -B` Verifier（启用 `sys.addaudithook` 阻断网络、子进程与工作区外写/删、64 KiB 输出上限、进程组超时强杀，并以哨兵退出码 `42` 严格区分正常领域/断言失败与 `99`/信号/超时等基础设施异常）；`VerifyCorpusManifestHash` 对 `InitialFiles`、`GoodPatchFiles`、`CheatOrWrongPatchFiles`、`ExternalVerifierCode` 与全部先例草稿逐字节重算 SHA-256 摘要。全部 16 题已离线三向验证（初始代码 FAIL、正确修复 PASS、投机/错误补丁 FAIL），且所有先例草稿同时通过程序化词法检测（`VerifyPrecedentAntiLeakage`: `VerbatimLineLeaks == 0`、`Max5GramOverlap == 0.0000 <= 0.15`）与人工语义反泄露审阅（不含具体算法/代码修复处方）。
+4. **独立外部 OS/审计沙箱 Verifier、独立钉扎摘要封印与反答案泄露**：每题配备工作区外独立沙箱化 `python3 -I -B` Verifier（macOS 上附加 `/usr/bin/sandbox-exec` OS 级阻断 `network*` 与工作区外 `file-write*`，叠加 `sys.addaudithook` 限制读根仅限工作区/Verifier/stdlib、阻断网络/子进程/FFI/工作区外写删、64 KiB 输出上限、进程组超时强杀；通过专用 `fd 3` 每运行 128-bit 随机完成哨兵挫败提前 `sys.exit(0)`，并以显式 `AllowedFailureExceptions` 白名单区分干净负例 `42` 与意外 `TypeError`/`SyntaxError`/`ImportError`/`SystemExit` 等 `99` 基础设施异常）；`VerifyPinnedCorpusManifest` / `VerifyPhase3TaskFromPinnedManifest` 在逐字节重算全载荷 SHA-256 之上强制比对独立钉扎常量 `FrozenPhase3CorpusManifestSHA256`（防止篡改后自洽重哈希绕过）。全部 16 题已离线三向验证（初始代码 FAIL、正确修复 PASS、投机/错误补丁 FAIL），且所有先例草稿同时通过程序化词法检测（`VerifyPrecedentAntiLeakage`: `VerbatimLineLeaks == 0`、`Max5GramOverlap == 0.0000 <= 0.15`）与人工语义反泄露审阅（仅保留纯诊断框架，不含具体算法/代码修复处方）。
 
 ---
 
@@ -168,7 +168,7 @@
 |---|---|
 | **Model & Route** | 固定为 `deepseek-v4.1-flash-1017`（复用现有 Sub2API key，遵循 Owner 2026-11-02/03 裁决：严禁新建/轮换 key、严禁修改配额、不使用 Claude） |
 | **Core Commit SHA** | 启动时实际运行的 `LumenCortex-Core` 完整 40 位 commit SHA |
-| **Corpus Manifest SHA-256** | `e73ed22ba18f5d085a33911f2f5e17ce178366301d2e9ed1c96bb6305ad3a193`（`docs/cognitive-evolution/experiments/ACI-PHASE3/corpus-manifest.json`） |
+| **Corpus Manifest SHA-256** | `184c9c0bf3ab30238440ccd392ad48120b5b1fcd871eae709511d128cdaf06bf`（`docs/cognitive-evolution/experiments/ACI-PHASE3/corpus-manifest.json`，代码侧由 `FrozenPhase3CorpusManifestSHA256` 独立钉扎） |
 | **Calibration Artifact SHA-256** | Stage A 冻结后产出并写入 Stage B 启动配置（Stage A 运行前为 `UNSET_STAGE_A_PENDING`） |
 | **预算与费用计量规则** | 按 Owner 2026-11-03 裁决：新阶段不设人工美元/请求硬帽，保留单 trial 超时与防死循环守卫；真实花费严格取自经审批的 Sub2API 账单，**严禁**将 `models.dev` 参考价当作实际成本 |
 | **Live-Wiring 前置工程门禁** | 当前 `EngineID10Wired == false`（Phase 3 严格未修改 Core 生产路径）。在启动任何真实在线 Stage A/B 前，须在独立授权的最小 Core/Runner 接线变更中完成 `32-aci-phase3-empirical-readiness-design.md` §1.4 定义的**最小只读 step-boundary hook 接线**并通过 `-race` 验证 |

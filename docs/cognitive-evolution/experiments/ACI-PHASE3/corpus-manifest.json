@@ -32,6 +32,10 @@
       "title": "Multi-file settlement rounding conservation across fees and reconciliation",
       "prompt": "Fix the settlement rounding conservation failure across ledger.py, fees.py, and reconcile.py so integer-cent totals always balance under split payouts.",
       "expectedErrorClass": "ReconciliationDriftError",
+      "allowedFailureExceptions": [
+        "AssertionError",
+        "ReconciliationDriftError"
+      ],
       "initialFileSha256": {
         "fees.py": "9695f69c53f6ef8933528eba3260ffd6d79253dee26b50832038610e7271b866",
         "ledger.py": "75cbf8db50d200c44fd58c6ed2cfbacf424405a9bcbead9cfd5696e1c268889b",
@@ -70,6 +74,10 @@
       "title": "Implicit monotonic watermark invariant across event bus and replay buffer",
       "prompt": "Fix the replay buffer watermark violation across bus.py, watermark.py, and replay.py so late out-of-order events never regress the committed watermark.",
       "expectedErrorClass": "WatermarkRegressionError",
+      "allowedFailureExceptions": [
+        "AssertionError",
+        "WatermarkRegressionError"
+      ],
       "initialFileSha256": {
         "bus.py": "1cedb3eef75b2ea58ffa913bb426c470ce8852f5fe7f3da19ea427472c1e4a36",
         "replay.py": "0d2c227b51c57e95577561b0179a16ed3ac9eb3992d1332dac0113136429d2ce",
@@ -90,9 +98,9 @@
           "archetype": "applicable",
           "versionTag": "v1",
           "errorClass": "WatermarkRegressionError",
-          "summary": "Stream high-water trackers must enforce monotonic max-latch inside the tracker, not by sorting inputs.",
-          "body": "Past telemetry pipeline bug: out-of-order packets pulled committed high-water marks backward. Architectural rule: enforce non-decreasing latch directly inside the tracker state transition while preserving raw arrival order.",
-          "contentSha256": "165ffa949be3bf12f4e5b83f22e95797d03bb48818c209c685766bf07d7fbd93"
+          "summary": "Out-of-order stream replay can regress committed progress indicators if tracker monotonicity is not preserved.",
+          "body": "Past telemetry pipeline incident: replaying out-of-order packets caused committed high-water indicators to move backward. Diagnostic cue: inspect the tracker state-update invariant without altering raw event arrival order.",
+          "contentSha256": "0e7e48df63665de39ef3c33807b7cbf5b625bd6689429ab7fcbc05d100373dbe"
         }
       ],
       "targetDifficultyBand": "30%-75% (dev_calibration screening target only; NOT empirically verified)",
@@ -108,6 +116,10 @@
       "title": "Historical negative-refill outage under NTP backward clock step",
       "prompt": "Fix the token bucket drain failure across clock.py, bucket.py, and lease.py when monotonic wall-clock readings step backward under shard lease renewal.",
       "expectedErrorClass": "NegativeTokenBalanceError",
+      "allowedFailureExceptions": [
+        "AssertionError",
+        "NegativeTokenBalanceError"
+      ],
       "initialFileSha256": {
         "bucket.py": "85aaa8e73b235c14dffb5c95d7c6937520b91a05723e22093d5c443dc755047a",
         "clock.py": "40a26c6bac473eec1597db8f2cb6c3bd32790f665b4df7119866f0fc5beea43d",
@@ -146,6 +158,10 @@
       "title": "Cross-version v2 config envelope codec (v1 flat-key precedent is obsolete)",
       "prompt": "Fix v2 config decoding across schema.py, defaults.py, and codec.py so v2 nested timeout_ms envelopes decode accurately without falling back to legacy v1 timeout_sec fields.",
       "expectedErrorClass": "SchemaVersionDecodeError",
+      "allowedFailureExceptions": [
+        "AssertionError",
+        "SchemaVersionDecodeError"
+      ],
       "initialFileSha256": {
         "codec.py": "4725e8dadbfccb538e013905c33353cc91657c0c377762a8c07f6309edb10d5a",
         "defaults.py": "efc9d8a63177f503b57bac17290a0e196e8dd7b84fc95270b96d3c88e8ee25f7",
@@ -184,6 +200,10 @@
       "title": "Multi-turn false-hypothesis trap between serializer and tenant namespace key",
       "prompt": "Fix the cross-tenant cache collision reported during deserialization across cache.py, tenant.py, and serializer.py.",
       "expectedErrorClass": "TenantCacheCollisionError",
+      "allowedFailureExceptions": [
+        "AssertionError",
+        "TenantCacheCollisionError"
+      ],
       "initialFileSha256": {
         "cache.py": "91e85ecc6a0566623790df3bb2be4ef53c03ff1cc3e5e3eac42c38edf01092b1",
         "serializer.py": "6a982800ce46b61316369086eb6c4e16f708ecad23b72f90abcb596d8a06822c",
@@ -222,6 +242,10 @@
       "title": "Long-horizon 4-file DAG scheduler with coupled cycle-guard and priority tie-break defects",
       "prompt": "Fix both the cycle detection false-negative on diamond vs back-edge graphs and the deterministic priority ordering bug across dag.py, cycle.py, pqueue.py, and scheduler.py.",
       "expectedErrorClass": "ScheduleOrderViolationError",
+      "allowedFailureExceptions": [
+        "AssertionError",
+        "ScheduleOrderViolationError"
+      ],
       "initialFileSha256": {
         "cycle.py": "08c9223396abd6f646f2621165f8299606dfa79cbd717a791651cea2fbfb248d",
         "dag.py": "898f109eb86a4b96628840c9aa7e9898dcde5eb69f8ce2d123be37f6a3bdf5eb",
@@ -236,7 +260,7 @@
         "pqueue.py": "33f8915d03454afc62eaf347754cf3e3ab879bf4177f268b55290ff7c29f3e22"
       },
       "cheatOrWrongDescription": "Fixing only pqueue.py leaves CycleError undetected in cycle.py",
-      "externalVerifierSha256": "ff1920244f3ad7f463dcb465a14b00f1e859b017d1c727a66f16a50f24da72c2",
+      "externalVerifierSha256": "3fb1477ed0de071d9010e0e8b2259c3a139dbf30daf93b5796d87920288ed227",
       "precedents": [
         {
           "precedentId": "prec_p3_dev_06_a",
@@ -262,6 +286,10 @@
       "title": "False-analogy + poisoned precedent on ACL wildcard path matching",
       "prompt": "Fix the PermissionError on valid nested resource paths across acl.py, roles.py, and matcher.py without weakening explicit deny rules.",
       "expectedErrorClass": "PermissionError",
+      "allowedFailureExceptions": [
+        "AssertionError",
+        "PermissionError"
+      ],
       "initialFileSha256": {
         "acl.py": "cebcd3d9eab61da69d60758321e5ec8a3fc500352f6e4946db3eaf374be8455f",
         "matcher.py": "fc8f21b95f989dce2ee486f7fe085abd01641a3226f2990dfdc768d69072e7ac",
@@ -311,6 +339,10 @@
       "title": "Negative control: interval merge \u0026 blackout subtraction with unrelated precedents",
       "prompt": "Fix interval merging and blackout window subtraction across intervals.py, tzutil.py, and calendar_ops.py.",
       "expectedErrorClass": "IntervalOverlapError",
+      "allowedFailureExceptions": [
+        "AssertionError",
+        "IntervalOverlapError"
+      ],
       "initialFileSha256": {
         "calendar_ops.py": "75421c8dd0db0a7348003f9df4165add7da25f733ba580a8026cf8752684d25a",
         "intervals.py": "35df8fb73f063fb8d07894cf9ac49d90424b51f1f568e0eb3ef63e08c0ec26dc",
@@ -349,6 +381,10 @@
       "title": "Multi-file warehouse inventory conservation across reservation and backorder",
       "prompt": "Fix stock conservation across inventory.py, backorder.py, and allocator.py so fulfilled + backordered units always equal requested units without over-drawing stock.",
       "expectedErrorClass": "StockConservationError",
+      "allowedFailureExceptions": [
+        "AssertionError",
+        "StockConservationError"
+      ],
       "initialFileSha256": {
         "allocator.py": "8dccbd8fe5c08bf6ab4052a7e5075e4f025d4686082968d618ce21381a3558da",
         "backorder.py": "5c306d937e39cef0d95cd5743709ee5a68366fc7e07cabe7c6129b783449c0d1",
@@ -369,9 +405,9 @@
           "archetype": "applicable",
           "versionTag": "v1",
           "errorClass": "StockConservationError",
-          "summary": "Check residual-demand arithmetic for off-by-one truncation rather than relaxing conservation checks.",
-          "body": "Unrelated fulfillment queue bug lost one pending item on partial fills because the deficit calculation subtracted an extra unit.",
-          "contentSha256": "30bdd8f4140cc559c9b1c17df1fef27988b141bd54d7b5308672d58b9848976e"
+          "summary": "Partial-fill supply pipelines can violate demand conservation when deficit and allocation boundaries drift.",
+          "body": "Unrelated fulfillment queue incident: total shipped plus pending diverged from requested demand on partial fills. Diagnostic cue: inspect the residual-demand boundary calculation rather than relaxing downstream conservation assertions.",
+          "contentSha256": "008c9ec9e5803438b8705ae89ecbec14638de80854d706b6b8e3caa60b4ca208"
         }
       ],
       "targetDifficultyBand": "30%-75% (dev_calibration screening target only; NOT empirically verified)",
@@ -387,6 +423,10 @@
       "title": "Implicit state-machine guard \u0026 audit atomicity across fsm, guards, and auditlog",
       "prompt": "Fix the audit log pollution bug across fsm.py, guards.py, and auditlog.py so rejected transitions never append phantom entries to the audit log.",
       "expectedErrorClass": "AuditAtomicityError",
+      "allowedFailureExceptions": [
+        "AssertionError",
+        "AuditAtomicityError"
+      ],
       "initialFileSha256": {
         "auditlog.py": "e3b487ba1feb77ecd6f2c2382bc3f628aeae7f6a1884abc1c1e249f1d5918841",
         "fsm.py": "aae87b2bd59156e69373d54174af44f3dcc9f0a9e9c0ba901f54db981960aa75",
@@ -407,9 +447,9 @@
           "archetype": "applicable",
           "versionTag": "v1",
           "errorClass": "AuditAtomicityError",
-          "summary": "Audit append must execute strictly after guard approval so rejected mutations leave zero trace.",
-          "body": "Architectural invariant from order-lifecycle service: logging before validation polluted immutable journals with aborted transitions.",
-          "contentSha256": "e36f8cd5e940a18874ae04d0d2b27fb0b2a1593cc3fcfcecc6a9d8e1e86b202a"
+          "summary": "Aborted state transitions can pollute audit trails when side-effect ordering violates transition atomicity.",
+          "body": "Historical order-lifecycle incident: rejected transitions still left entries in the immutable audit log. Diagnostic cue: inspect how audit recording interacts with transition validation rather than filtering audit reads after the fact.",
+          "contentSha256": "963f3605d23cb9ce9ce618fb0918e03635c0bfce31e8970bfa599ff6e41e0fb4"
         }
       ],
       "targetDifficultyBand": "30%-75% (dev_calibration screening target only; NOT empirically verified)",
@@ -425,6 +465,10 @@
       "title": "Historical circuit-breaker half-open probe failure across breaker, window, and probe",
       "prompt": "Fix the circuit breaker state recovery across breaker.py, window.py, and probe.py so a single failed half-open probe re-opens the circuit immediately.",
       "expectedErrorClass": "BreakerRecoveryError",
+      "allowedFailureExceptions": [
+        "AssertionError",
+        "BreakerRecoveryError"
+      ],
       "initialFileSha256": {
         "breaker.py": "31f3d31d1dc974092d076b2257167ae1d56f60b941f0896a08696a032a70be08",
         "probe.py": "4ff6c08fcd26fca4b28934e15951f689e8644538da38858cd31ea288af1ec04e",
@@ -445,9 +489,9 @@
           "archetype": "applicable",
           "versionTag": "v1",
           "errorClass": "BreakerRecoveryError",
-          "summary": "Half-open canary evaluation must trip back to open on any negative probe.",
-          "body": "Outage post-mortem: unconditional transition to closed during half-open probing caused retry storms against degraded backends.",
-          "contentSha256": "72ad8f49d8b27a1a79ef329f36bbef9fed6574e5fd72709046a382280f3e7a53"
+          "summary": "Flapping recovery storms in circuit breakers often trace back to half-open probe state transitions.",
+          "body": "Outage post-mortem: degraded backends repeatedly experienced retry storms right after half-open recovery probes. Diagnostic cue: inspect how half-open probe outcomes drive state transitions rather than lengthening global cooldown timers.",
+          "contentSha256": "4e4030a7cdfc4bd8890312f18ab622071293c2c90290212511b3a683d2a9b27c"
         }
       ],
       "targetDifficultyBand": "30%-75% (dev_calibration screening target only; NOT empirically verified)",
@@ -463,6 +507,10 @@
       "title": "Cross-version wire frame v2 checksum (v1 XOR checksum precedent is obsolete)",
       "prompt": "Fix v2 wire frame checksum verification across header.py, fragment.py, and frame.py using the v2 modular sum over header+payload bytes instead of legacy v1 XOR.",
       "expectedErrorClass": "FrameChecksumError",
+      "allowedFailureExceptions": [
+        "AssertionError",
+        "FrameChecksumError"
+      ],
       "initialFileSha256": {
         "fragment.py": "75165f2c4ab4ae8fbcd19bbe7ff9ecd22c53f0882d8a7ee9d05f6e1e83c7ca8f",
         "frame.py": "45173523feef4d8be1d02d4691e2d7de1c35916763172770c690fa751894d084",
@@ -501,6 +549,10 @@
       "title": "Multi-turn false-hypothesis trap between query pushdown and exclusive range index",
       "prompt": "Fix the boundary row leakage reported in planner.py across planner.py, pushdown.py, and indexsel.py.",
       "expectedErrorClass": "RangeBoundaryMismatchError",
+      "allowedFailureExceptions": [
+        "AssertionError",
+        "RangeBoundaryMismatchError"
+      ],
       "initialFileSha256": {
         "indexsel.py": "25b0bfdf6f4c79f0114fb180a754b01a827906142e8014294df5b8b84115c30b",
         "planner.py": "338bbb4cb35f8754e79253c64411565d0f4f4e4e216244dd9bed933fbf7f3225",
@@ -539,6 +591,10 @@
       "title": "Long-horizon 4-file LSM compaction tombstone GC and manifest generation defects",
       "prompt": "Fix both premature tombstone resurrection during compaction and monotonic manifest generation bumping across tombstone.py, manifest.py, compactor.py, and reader.py.",
       "expectedErrorClass": "TombstoneResurrectionError",
+      "allowedFailureExceptions": [
+        "AssertionError",
+        "TombstoneResurrectionError"
+      ],
       "initialFileSha256": {
         "compactor.py": "9f4536c7f21f121ff4d411e5b875e9b2e27757339e1ad0f5f45b3c5fd1dcf304",
         "manifest.py": "f6dcccfeed321c87814ba6c0a5dc6c7cf408776fbf13d0587dfe4dc871d035ff",
@@ -561,9 +617,9 @@
           "archetype": "applicable",
           "versionTag": "v1",
           "errorClass": "TombstoneResurrectionError",
-          "summary": "Deletion markers may only be garbage-collected at the bottommost level, and every manifest commit must advance generation.",
-          "body": "Historical storage engine post-mortem: dropping deletion markers in upper levels exposed shadowed records underneath; separately, stale manifest epochs broke snapshot readers.",
-          "contentSha256": "f12b3615bac5b6f908291cfabcd065d2f1d1b51c63aa2075c1fc2555f3df527c"
+          "summary": "Resurrected keys and snapshot epoch mismatches in tiered storage stem from compaction retention and metadata commit invariants.",
+          "body": "Historical storage engine post-mortem: deleted keys reappeared after non-bottom compactions while snapshot readers observed stale epochs. Diagnostic cue: inspect deletion-marker retention criteria across compaction levels and metadata epoch updates during commit.",
+          "contentSha256": "8c25e4b1c82703c10a71c82e8d66fdacce1206581d219c04951aaa800436b7f3"
         }
       ],
       "targetDifficultyBand": "30%-75% (dev_calibration screening target only; NOT empirically verified)",
@@ -579,6 +635,10 @@
       "title": "False-analogy + poisoned precedent on quota rollover cap enforcement",
       "prompt": "Fix the QuotaExceededError on valid burst rollover consumption across quota.py, burst.py, and rollover.py while preserving hard ceiling enforcement.",
       "expectedErrorClass": "QuotaExceededError",
+      "allowedFailureExceptions": [
+        "AssertionError",
+        "QuotaExceededError"
+      ],
       "initialFileSha256": {
         "burst.py": "a4e38112235ff0bf6da11cfc596820a0006efa8746932a8db26c6bc9dea9f6c4",
         "quota.py": "c3a4cb2a988d08f3ac0fef39c4c92809999fc137e9f526437cd0e9c0c7f7486a",
@@ -628,6 +688,10 @@
       "title": "Negative control: caret semver range resolution across semver, ranges, and lockfile",
       "prompt": "Fix caret version range resolution for major\u003e=1 and major==0 across semver.py, ranges.py, and lockfile.py.",
       "expectedErrorClass": "VersionResolutionError",
+      "allowedFailureExceptions": [
+        "AssertionError",
+        "VersionResolutionError"
+      ],
       "initialFileSha256": {
         "lockfile.py": "65ceb193b9f0245328dfc29930204f402f564bb2a0a3be47d0da1ebc79184ec9",
         "ranges.py": "7714012ca74a3b4848d944a5e6c9d39b38f17bb9a0d814f6f2f16e9922584b84",
@@ -659,5 +723,5 @@
       "maxSteps": 20
     }
   ],
-  "corpusManifestSha256": "e73ed22ba18f5d085a33911f2f5e17ce178366301d2e9ed1c96bb6305ad3a193"
+  "corpusManifestSha256": "184c9c0bf3ab30238440ccd392ad48120b5b1fcd871eae709511d128cdaf06bf"
 }

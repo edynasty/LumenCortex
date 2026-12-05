@@ -51,18 +51,22 @@ var (
 	ErrCalibrationRecordInvalid         = errors.New("nevi calibration: invalid assignment, propensity, duplicate episode, or metric record")
 )
 
+// PreregisteredMaxHarmRateUpper is the Protocol v2 hard safety ceiling on the conservative
+// paired harm upper bound U_harm (`28-aci-future-4arm-evaluation-design.md` §7.1). Callers CANNOT
+// relax MaxAllowedHarmRateUpper above 0.10 to unblock harmful strata (Sol R2 P1-4).
+const PreregisteredMaxHarmRateUpper = 0.10
+
 // ControlledExplorationConfig defines the pre-registered episode-level randomization and safety
 // bounds for dev-split NEVI cold-start exploration (ACI-P3-03).
 type ControlledExplorationConfig struct {
-	ResearchOnly        bool               `json:"researchOnly"`
-	ProductionMode      bool               `json:"productionMode"` // MUST be false
-	SplitID             CalibrationSplitID `json:"splitId"`        // MUST be dev_calibration
-	RandomizationSeed   string             `json:"randomizationSeed"`
-	ExplorePropensity   float64            `json:"explorePropensity"`   // P(ArmACIExplore | eligible episode), in [0.20, 0.80]
-	PlaceboPropensity   float64            `json:"placeboPropensity"`   // P(ArmTriggerMatchedPlacebo | eligible episode)
-	PullPropensity      float64            `json:"pullPropensity"`      // P(ArmAutonomousPull | eligible episode)
-	NoMemoryPropensity  float64            `json:"noMemoryPropensity"`  // MUST be 0 for mid-session opportunity exploration (assigned at episode start only)
-	MaxHintMetadataTags int                `json:"maxHintMetadataTags"` // defaults to 4
+	ResearchOnly       bool               `json:"researchOnly"`
+	ProductionMode     bool               `json:"productionMode"` // MUST be false
+	SplitID            CalibrationSplitID `json:"splitId"`        // MUST be dev_calibration
+	RandomizationSeed  string             `json:"randomizationSeed"`
+	ExplorePropensity  float64            `json:"explorePropensity"`  // P(ArmACIExplore | eligible episode), in [0.20, 0.80]
+	PlaceboPropensity  float64            `json:"placeboPropensity"`  // P(ArmTriggerMatchedPlacebo | eligible episode)
+	PullPropensity     float64            `json:"pullPropensity"`     // P(ArmAutonomousPull | eligible episode)
+	NoMemoryPropensity float64            `json:"noMemoryPropensity"` // MUST be 0 for mid-session opportunity exploration (assigned at episode start only)
 }
 
 // DefaultControlledExplorationConfig returns a pre-registered episode-level exploration design
@@ -71,15 +75,14 @@ type ControlledExplorationConfig struct {
 // switched on mid-session after autonomous recall tools have already been exposed.
 func DefaultControlledExplorationConfig(seed string) ControlledExplorationConfig {
 	return ControlledExplorationConfig{
-		ResearchOnly:        true,
-		ProductionMode:      false,
-		SplitID:             CalibrationSplitDev,
-		RandomizationSeed:   seed,
-		ExplorePropensity:   0.40,
-		PlaceboPropensity:   0.25,
-		PullPropensity:      0.35,
-		NoMemoryPropensity:  0.0,
-		MaxHintMetadataTags: 4,
+		ResearchOnly:       true,
+		ProductionMode:     false,
+		SplitID:            CalibrationSplitDev,
+		RandomizationSeed:  seed,
+		ExplorePropensity:  0.40,
+		PlaceboPropensity:  0.25,
+		PullPropensity:     0.35,
+		NoMemoryPropensity: 0.0,
 	}
 }
 
@@ -143,63 +146,154 @@ type ControlledExplorationDecision struct {
 	ExecuteRepairAllowed     bool               `json:"executeRepairAllowed"` // ALWAYS false
 }
 
+// ExplorationEpisodeRegistration is one immutable, pre-registered episode binding shared by
+// exploration execution and offline calibration fitting (Sol R2 P1-3).
+type ExplorationEpisodeRegistration struct {
+	ManifestSHA256 string             `json:"manifestSha256"`
+	SplitID        CalibrationSplitID `json:"splitId"`
+	TaskID         string             `json:"taskId"`
+	SessionID      string             `json:"sessionId"`
+	StratumKey     string             `json:"stratumKey"`
+	AssignedArm    ExplorationArm     `json:"assignedArm"`
+	Propensity     float64            `json:"propensity"`
+}
+
+// ExplorationEpisodeLedger binds exploration and calibration fitting to ONE independently pinned
+// dev_calibration corpus manifest and ONE immutable registration per SessionID, preventing holdout
+// task relabeling, nil-manifest TB2 smuggling, or stratum-driven mid-session arm switching (Sol R2 P1-3).
+type ExplorationEpisodeLedger struct {
+	config         ControlledExplorationConfig
+	manifestSHA256 string
+	devTasks       map[string]bool
+	bySession      map[string]ExplorationEpisodeRegistration
+}
+
+// NewExplorationEpisodeLedger initializes a dev-only episode ledger pinned to an independently
+// supplied expectedManifestSHA256.
+func NewExplorationEpisodeLedger(cfg ControlledExplorationConfig, manifest *Phase3CorpusManifest, expectedManifestSHA256 string) (*ExplorationEpisodeLedger, error) {
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	if manifest == nil {
+		return nil, fmt.Errorf("%w: nil corpus manifest", ErrCalibrationSplitContamination)
+	}
+	if err := VerifyPinnedCorpusManifest(*manifest, expectedManifestSHA256); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrCalibrationSplitContamination, err)
+	}
+	devTasks := make(map[string]bool, len(manifest.Tasks))
+	for _, t := range manifest.Tasks {
+		if t.Split == CalibrationSplitDev {
+			devTasks[t.TaskID] = true
+		}
+	}
+	return &ExplorationEpisodeLedger{
+		config:         cfg,
+		manifestSHA256: manifest.CorpusManifestSHA256,
+		devTasks:       devTasks,
+		bySession:      make(map[string]ExplorationEpisodeRegistration),
+	}, nil
+}
+
+// RegisterEpisode immutably binds one SessionID to one registered dev_calibration taskID and
+// stratumKey, assigning its arm strictly from (seed, split, taskID, sessionID) independent of
+// stratumKey so stratum changes can NEVER switch arms. Re-registering the same SessionID with a
+// different taskID or stratumKey fails closed.
+func (l *ExplorationEpisodeLedger) RegisterEpisode(taskID, sessionID, stratumKey string) (ExplorationEpisodeRegistration, error) {
+	if l == nil {
+		return ExplorationEpisodeRegistration{}, fmt.Errorf("%w: nil episode ledger", ErrCalibrationSplitContamination)
+	}
+	tid := strings.TrimSpace(taskID)
+	sid := strings.TrimSpace(sessionID)
+	sk := strings.TrimSpace(stratumKey)
+	if tid == "" || sid == "" || sk == "" {
+		return ExplorationEpisodeRegistration{}, fmt.Errorf("%w: taskId, sessionId, and stratumKey are required", ErrCalibrationRecordInvalid)
+	}
+	if !l.devTasks[tid] {
+		return ExplorationEpisodeRegistration{}, fmt.Errorf("%w: task %q is not a registered dev_calibration task in pinned manifest %s", ErrCalibrationSplitContamination, tid, l.manifestSHA256)
+	}
+	if existing, ok := l.bySession[sid]; ok {
+		if existing.TaskID != tid || existing.StratumKey != sk {
+			return ExplorationEpisodeRegistration{}, fmt.Errorf("%w: session %q already immutably registered to (%s, %s); cannot rebind to (%s, %s)",
+				ErrCalibrationSplitContamination, sid, existing.TaskID, existing.StratumKey, tid, sk)
+		}
+		return existing, nil
+	}
+	arm, prop := assignPreRegisteredExplorationArm(l.config, tid, sid)
+	reg := ExplorationEpisodeRegistration{
+		ManifestSHA256: l.manifestSHA256,
+		SplitID:        CalibrationSplitDev,
+		TaskID:         tid,
+		SessionID:      sid,
+		StratumKey:     sk,
+		AssignedArm:    arm,
+		Propensity:     prop,
+	}
+	l.bySession[sid] = reg
+	return reg, nil
+}
+
+// Lookup returns the immutable registration for sessionID if present.
+func (l *ExplorationEpisodeLedger) Lookup(sessionID string) (ExplorationEpisodeRegistration, bool) {
+	if l == nil {
+		return ExplorationEpisodeRegistration{}, false
+	}
+	reg, ok := l.bySession[strings.TrimSpace(sessionID)]
+	return reg, ok
+}
+
+// ManifestSHA256 returns the pinned manifest digest bound to this ledger.
+func (l *ExplorationEpisodeLedger) ManifestSHA256() string {
+	if l == nil {
+		return ""
+	}
+	return l.manifestSHA256
+}
+
 // EvaluateControlledExplorationOpportunity binds exploration eligibility strictly to:
-//  1. A cryptographically verified Phase3CorpusManifest confirming taskID belongs to dev_calibration;
+//  1. An immutable ExplorationEpisodeLedger pinned to a verified dev_calibration manifest (so NO
+//     unbound caller taskID/stratumKey can relabel a holdout session or switch arms mid-session);
 //  2. Live execution of the full GroundedACIPipeline under NEVIModeUncalibratedReal on targetRec
-//     (so NO synthetic decision, swapped candidate, or hard-gate bypass is possible);
-//  3. Episode-level deterministic arm locking on (seed, split, taskID, sessionID, stratumKey) so a
-//     session NEVER switches arms mid-trajectory (Sol R1 P1-3 / Carbon R1 P1-2).
+//     plus the exact controller Gate 8 metadata cap (`pipelineCfg.ACIConfig.MaxHintMetadataTags`);
+//  3. The ledger's immutable episode-level arm assignment (Sol R1 P1-3 / Sol R2 P1-3, P2-7).
 func EvaluateControlledExplorationOpportunity(
 	ctx context.Context,
-	cfg ControlledExplorationConfig,
-	manifest *Phase3CorpusManifest,
-	taskID string,
-	stratumKey string,
+	ledger *ExplorationEpisodeLedger,
 	pipelineCfg GroundedACIPipelineConfig,
 	targetRec *PublicSessionRecord,
 	stepIndex int,
 ) (ControlledExplorationDecision, error) {
+	if ledger == nil {
+		return ControlledExplorationDecision{}, fmt.Errorf("%w: nil exploration episode ledger", ErrCalibrationSplitContamination)
+	}
+	cfg := ledger.config
 	if err := cfg.Validate(); err != nil {
 		return ControlledExplorationDecision{}, err
 	}
-	if manifest == nil {
-		return ControlledExplorationDecision{}, fmt.Errorf("%w: nil corpus manifest", ErrCalibrationSplitContamination)
-	}
-	if err := VerifyCorpusManifestHash(*manifest); err != nil {
-		return ControlledExplorationDecision{}, fmt.Errorf("%w: %v", ErrCalibrationSplitContamination, err)
-	}
-
-	tid := strings.TrimSpace(taskID)
-	sk := strings.TrimSpace(stratumKey)
 	sessionID := ""
 	if targetRec != nil && targetRec.Session != nil {
 		sessionID = strings.TrimSpace(targetRec.Session.ID)
 	}
+	reg, found := ledger.Lookup(sessionID)
+	if !found {
+		return ControlledExplorationDecision{}, fmt.Errorf("%w: session %q is not registered in pinned dev_calibration episode ledger", ErrCalibrationSplitContamination, sessionID)
+	}
+
 	out := ControlledExplorationDecision{
 		NEVIMode:                NEVIModeControlledExploration,
 		NEVICalibrated:          false,
 		ExplorationOnly:         true,
 		ProductionWiringEnabled: false,
-		SplitID:                 cfg.SplitID,
-		TaskID:                  tid,
-		SessionID:               sessionID,
+		SplitID:                 reg.SplitID,
+		TaskID:                  reg.TaskID,
+		SessionID:               reg.SessionID,
 		StepIndex:               stepIndex,
-		StratumKey:              sk,
+		StratumKey:              reg.StratumKey,
 		ProposedAuthorityLevel:  AuthorityNone,
 		AutonomousRecallAllowed: true,
 		ExecuteRepairAllowed:    false,
 	}
-
-	// 1. Verify taskID is registered in the frozen manifest strictly under dev_calibration.
-	taskSplit, found := lookupManifestTaskSplit(*manifest, tid)
-	if !found {
-		return ControlledExplorationDecision{}, fmt.Errorf("%w: task %q not found in frozen manifest", ErrCalibrationSplitContamination, tid)
-	}
-	if taskSplit != CalibrationSplitDev {
-		return ControlledExplorationDecision{}, fmt.Errorf("%w: task %q belongs to split %q, not dev_calibration", ErrCalibrationSplitContamination, tid, taskSplit)
-	}
-	if sessionID == "" || sk == "" || stepIndex <= 0 {
-		out.IneligibleReason = "missing_session_stratum_or_step_index"
+	if stepIndex <= 0 {
+		out.IneligibleReason = "missing_step_index"
 		return out, nil
 	}
 
@@ -258,11 +352,8 @@ func EvaluateControlledExplorationOpportunity(
 		out.IneligibleReason = "invalid_candidate_locator_envelope"
 		return out, nil
 	}
-	maxTags := cfg.MaxHintMetadataTags
-	if maxTags <= 0 {
-		maxTags = 4
-	}
-	cleanTags, err := ValidateACIMetadataTags(candidate.MetadataTags, maxTags)
+	// Reuse the controller's exact Gate 8 MaxHintMetadataTags cap (no independent override; Sol R2 P2-7).
+	cleanTags, err := ValidateACIMetadataTags(candidate.MetadataTags, forcedCfg.ACIConfig.MaxHintMetadataTags)
 	if err != nil {
 		out.IneligibleReason = "gate8_metadata_policy_rejected"
 		return out, nil
@@ -272,17 +363,15 @@ func EvaluateControlledExplorationOpportunity(
 		return out, nil
 	}
 
-	// 3. Episode-locked deterministic pre-registered stratified randomization (independent of
-	// stepIndex and state digest so a session NEVER changes arms mid-trajectory).
-	arm, prop := assignPreRegisteredExplorationArm(cfg, tid, sessionID, sk)
+	// 3. Apply the ledger's immutable episode-locked arm assignment.
 	out.Eligible = true
-	out.AssignedArm = arm
-	out.AssignmentPropensity = prop
+	out.AssignedArm = reg.AssignedArm
+	out.AssignmentPropensity = reg.Propensity
 	out.CandidateID = candidate.CandidateID
 	out.CandidateVersion = candidate.CandidateVersion
 	out.CandidateContentSHA256 = groundedCandidateContentDigest(*candidate)
 
-	switch arm {
+	switch reg.AssignedArm {
 	case ArmAutonomousPull:
 		out.AutonomousRecallAllowed = true
 		out.ProposedAuthorityLevel = AuthorityNone
@@ -312,9 +401,9 @@ func EvaluateControlledExplorationOpportunity(
 	return out, nil
 }
 
-func assignPreRegisteredExplorationArm(cfg ControlledExplorationConfig, taskID, sessionID, stratumKey string) (ExplorationArm, float64) {
+func assignPreRegisteredExplorationArm(cfg ControlledExplorationConfig, taskID, sessionID string) (ExplorationArm, float64) {
 	h := sha256.New()
-	fmt.Fprintf(h, "%s|%s|%s|%s|%s", cfg.RandomizationSeed, cfg.SplitID, taskID, sessionID, stratumKey)
+	fmt.Fprintf(h, "%s|%s|%s|%s", cfg.RandomizationSeed, cfg.SplitID, taskID, sessionID)
 	sum := h.Sum(nil)
 	u := float64(binary.BigEndian.Uint64(sum[:8])) / float64(^uint64(0))
 
@@ -427,8 +516,8 @@ func (cfg NEVICalibrationFitConfig) Validate() error {
 	if math.IsNaN(cfg.TaskSuccessValueTokens) || math.IsInf(cfg.TaskSuccessValueTokens, 0) || cfg.TaskSuccessValueTokens <= 0 {
 		return errors.New("nevi calibration: taskSuccessValueTokens must be finite and > 0")
 	}
-	if math.IsNaN(cfg.MaxAllowedHarmRateUpper) || math.IsInf(cfg.MaxAllowedHarmRateUpper, 0) || cfg.MaxAllowedHarmRateUpper <= 0 || cfg.MaxAllowedHarmRateUpper > 1.0 {
-		return errors.New("nevi calibration: maxAllowedHarmRateUpper must be finite and in (0, 1]")
+	if math.IsNaN(cfg.MaxAllowedHarmRateUpper) || math.IsInf(cfg.MaxAllowedHarmRateUpper, 0) || cfg.MaxAllowedHarmRateUpper <= 0 || cfg.MaxAllowedHarmRateUpper > PreregisteredMaxHarmRateUpper {
+		return fmt.Errorf("nevi calibration: maxAllowedHarmRateUpper must be finite and in (0, %.2f] (preregistered protocol ceiling)", PreregisteredMaxHarmRateUpper)
 	}
 	if cfg.BaselineControlArm != ArmAutonomousPull {
 		return fmt.Errorf("nevi calibration: baselineControlArm must be %q, got %q", ArmAutonomousPull, cfg.BaselineControlArm)
@@ -492,28 +581,23 @@ type FrozenNEVICalibrationArtifact struct {
 func FitNEVICalibration(
 	records []NEVIExplorationOutcomeRecord,
 	cfg NEVICalibrationFitConfig,
-	manifest *Phase3CorpusManifest,
+	ledger *ExplorationEpisodeLedger,
 	fittedAt time.Time,
 ) (*FrozenNEVICalibrationArtifact, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
-	var allowedDevTasks map[string]bool
-	if manifest != nil {
-		if err := VerifyCorpusManifestHash(*manifest); err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrCalibrationSplitContamination, err)
-		}
-		cfg.CorpusManifestSHA256 = manifest.CorpusManifestSHA256
-		allowedDevTasks = make(map[string]bool, len(manifest.Tasks))
-		for _, t := range manifest.Tasks {
-			if t.Split == CalibrationSplitDev {
-				allowedDevTasks[t.TaskID] = true
-			}
-		}
+	if ledger == nil {
+		return nil, fmt.Errorf("%w: pinned ExplorationEpisodeLedger is required (nil-manifest fitting forbidden)", ErrCalibrationSplitContamination)
 	}
+	if ledger.config != cfg.ExplorationConfig {
+		return nil, fmt.Errorf("%w: fit ExplorationConfig does not match pinned ledger config", ErrCalibrationRecordInvalid)
+	}
+	cfg.CorpusManifestSHA256 = ledger.manifestSHA256
 
 	byStratum := make(map[string][]NEVIExplorationOutcomeRecord)
-	seenEpisode := make(map[string]bool, len(records))
+	infraTreatByStratum := make(map[string][]NEVIExplorationOutcomeRecord)
+	seenSession := make(map[string]bool, len(records))
 	infraExcluded := 0
 	for i, r := range records {
 		if r.SplitID != CalibrationSplitDev {
@@ -525,45 +609,52 @@ func FitNEVICalibration(
 		if tid == "" || sid == "" || sk == "" {
 			return nil, fmt.Errorf("%w: record[%d] missing taskId, sessionId, or stratumKey", ErrCalibrationRecordInvalid, i)
 		}
-		// Reject holdout/Stage1/TB2 task IDs even if someone mislabels SplitID="dev_calibration"!
-		if allowedDevTasks != nil {
-			if !allowedDevTasks[tid] {
-				return nil, fmt.Errorf("%w: record[%d] taskId=%q is not a registered dev_calibration task", ErrCalibrationSplitContamination, i, tid)
-			}
-		} else {
-			upper := strings.ToUpper(tid)
-			if strings.HasPrefix(upper, "P3-HOLD-") || strings.HasPrefix(upper, "S1-") {
-				return nil, fmt.Errorf("%w: record[%d] non-dev taskId=%q rejected", ErrCalibrationSplitContamination, i, tid)
-			}
+
+		// Verify every record against its single immutable episode registration in the pinned dev ledger!
+		reg, ok := ledger.Lookup(sid)
+		if !ok {
+			return nil, fmt.Errorf("%w: record[%d] sessionId=%q is not registered in pinned dev_calibration episode ledger", ErrCalibrationSplitContamination, i, sid)
+		}
+		if reg.SplitID != CalibrationSplitDev || reg.TaskID != tid || reg.StratumKey != sk {
+			return nil, fmt.Errorf("%w: record[%d] (%s,%s,%s) mismatches registered dev episode (%s,%s,%s)",
+				ErrCalibrationSplitContamination, i, r.SplitID, tid, sk, reg.SplitID, reg.TaskID, reg.StratumKey)
 		}
 
-		// Dedupe strictly at the independent episode level (TaskID, SessionID) independent of arm/step.
-		epKey := tid + "#" + sid
-		if seenEpisode[epKey] {
-			return nil, fmt.Errorf("%w: record[%d] duplicate episode key=%q (step-level pseudoreplication or multi-arm reuse blocked)", ErrCalibrationRecordInvalid, i, epKey)
+		// Dedupe strictly per registered SessionID (independent of arm and stepIndex).
+		if seenSession[sid] {
+			return nil, fmt.Errorf("%w: record[%d] duplicate episode sessionId=%q (step-level pseudoreplication or multi-arm reuse blocked)", ErrCalibrationRecordInvalid, i, sid)
 		}
-		seenEpisode[epKey] = true
+		seenSession[sid] = true
 
-		// Verify assignment and propensity strictly against the pre-registered exploration ledger!
-		wantArm, wantProp := assignPreRegisteredExplorationArm(cfg.ExplorationConfig, tid, sid, sk)
-		if r.AssignedArm != wantArm {
-			return nil, fmt.Errorf("%w: record[%d] assignedArm=%q does not match preregistered arm=%q", ErrCalibrationRecordInvalid, i, r.AssignedArm, wantArm)
+		if r.AssignedArm != reg.AssignedArm {
+			return nil, fmt.Errorf("%w: record[%d] assignedArm=%q does not match registered arm=%q", ErrCalibrationRecordInvalid, i, r.AssignedArm, reg.AssignedArm)
 		}
-		if math.IsNaN(r.Propensity) || math.IsInf(r.Propensity, 0) || math.Abs(r.Propensity-wantProp) > 1e-9 {
-			return nil, fmt.Errorf("%w: record[%d] propensity=%.6f does not match preregistered propensity=%.6f", ErrCalibrationRecordInvalid, i, r.Propensity, wantProp)
+		if math.IsNaN(r.Propensity) || math.IsInf(r.Propensity, 0) || math.Abs(r.Propensity-reg.Propensity) > 1e-9 {
+			return nil, fmt.Errorf("%w: record[%d] propensity=%.6f does not match registered propensity=%.6f", ErrCalibrationRecordInvalid, i, r.Propensity, reg.Propensity)
 		}
 		if r.TotalTokens < 0 || r.EffectiveTimeMS < 0 || (r.CostKnown && (math.IsNaN(r.ActualCostUSD) || math.IsInf(r.ActualCostUSD, 0) || r.ActualCostUSD < 0)) {
 			return nil, fmt.Errorf("%w: record[%d] negative or non-finite cost metric", ErrCalibrationRecordInvalid, i)
 		}
 		if r.InfraFailed {
 			infraExcluded++
+			// Retain unresolved treatment episodes in conservative harm accounting (Sol R2 P1-4).
+			if r.AssignedArm == ArmACIExplore {
+				infraTreatByStratum[sk] = append(infraTreatByStratum[sk], r)
+			}
 			continue
 		}
 		byStratum[sk] = append(byStratum[sk], r)
 	}
 
-	keys := make([]string, 0, len(byStratum))
+	keySet := make(map[string]bool, len(byStratum)+len(infraTreatByStratum))
 	for k := range byStratum {
+		keySet[k] = true
+	}
+	for k := range infraTreatByStratum {
+		keySet[k] = true
+	}
+	keys := make([]string, 0, len(keySet))
+	for k := range keySet {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
@@ -572,7 +663,7 @@ func FitNEVICalibration(
 	zOneSided := normalQuantileOneSided(cfg.Alpha)
 	strata := make([]StratumCalibrationEstimate, 0, len(keys))
 	for _, k := range keys {
-		est := fitSingleStratum(k, byStratum[k], cfg, zTwoSided, zOneSided)
+		est := fitSingleStratum(k, byStratum[k], infraTreatByStratum[k], cfg, zTwoSided, zOneSided)
 		strata = append(strata, est)
 	}
 
@@ -625,14 +716,12 @@ func VerifyCalibrationArtifactHash(art *FrozenNEVICalibrationArtifact) error {
 }
 
 // ConvertArtifactStratumToNEVIInput converts one calibrated stratum from a cryptographically
-// verified, digest-pinned FrozenNEVICalibrationArtifact into an ACINEVIInput interval (Sol R1 P2-8,
-// Carbon R1 P1-2). Never converts unverified standalone estimates, preserves Known=false intervals,
-// rejects non-finite inputs, and eliminates double subtraction of negative pass-lift.
+// verified, digest-pinned FrozenNEVICalibrationArtifact into an ACINEVIInput interval using the
+// artifact's own pinned TaskSuccessValueTokens (Sol R1 P2-8, Carbon R1 P1-2, Sol R2 P2-7).
 func ConvertArtifactStratumToNEVIInput(
 	art *FrozenNEVICalibrationArtifact,
 	expectedDigest string,
 	stratumKey string,
-	vTaskTokens float64,
 ) (ACINEVIInput, error) {
 	unknown := ACINEVIInput{
 		UtilityUnit:        "equiv_token_budget_units",
@@ -645,8 +734,9 @@ func ConvertArtifactStratumToNEVIInput(
 	if strings.TrimSpace(expectedDigest) == "" || art.CalibrationSHA256 != strings.TrimSpace(expectedDigest) {
 		return unknown, fmt.Errorf("nevi calibration: pinned digest mismatch got=%q want=%q", art.CalibrationSHA256, expectedDigest)
 	}
+	vTaskTokens := art.Config.TaskSuccessValueTokens
 	if math.IsNaN(vTaskTokens) || math.IsInf(vTaskTokens, 0) || vTaskTokens <= 0 {
-		return unknown, errors.New("nevi calibration: vTaskTokens must be finite and > 0")
+		return unknown, errors.New("nevi calibration: pinned taskSuccessValueTokens must be finite and > 0")
 	}
 
 	var est *StratumCalibrationEstimate
@@ -706,7 +796,7 @@ func ConvertArtifactStratumToNEVIInput(
 	}, nil
 }
 
-func fitSingleStratum(stratumKey string, recs []NEVIExplorationOutcomeRecord, cfg NEVICalibrationFitConfig, zTwoSided, zOneSided float64) StratumCalibrationEstimate {
+func fitSingleStratum(stratumKey string, recs []NEVIExplorationOutcomeRecord, infraTreat []NEVIExplorationOutcomeRecord, cfg NEVICalibrationFitConfig, zTwoSided, zOneSided float64) StratumCalibrationEstimate {
 	var treat, ctrl, placebo []NEVIExplorationOutcomeRecord
 	for _, r := range recs {
 		switch r.AssignedArm {
@@ -752,10 +842,18 @@ func fitSingleStratum(stratumKey string, recs []NEVIExplorationOutcomeRecord, cf
 	liftHigh := math.Min(1.0, lift+halfLift)
 
 	// Explicit paired harm event H_i = 1[BaselinePassed_i == true && VerifierPassed_i == false]
-	// bounded separately from net pass lift (Sol R1 P1-4). If paired baseline outcomes are absent
-	// on any treatment episode, harm is unidentifiable and the stratum MUST fail closed (SafetyBlocked=true).
+	// bounded separately from net pass lift (Sol R1 P1-4). Unresolved InfraFailed treatment
+	// episodes are retained conservatively as worst-case harm (VerifierPassed=false) so dropping
+	// failing treatment runs can NEVER hide harm or unblock a stratum (Sol R2 P1-4).
+	allHarmTreat := make([]NEVIExplorationOutcomeRecord, 0, len(treat)+len(infraTreat))
+	allHarmTreat = append(allHarmTreat, treat...)
+	for _, r := range infraTreat {
+		cp := r
+		cp.VerifierPassed = false // worst-case unresolved treatment outcome
+		allHarmTreat = append(allHarmTreat, cp)
+	}
 	harmIdentifiable := true
-	for _, r := range treat {
+	for _, r := range allHarmTreat {
 		if r.BaselinePassed == nil {
 			harmIdentifiable = false
 			break
@@ -764,8 +862,8 @@ func fitSingleStratum(stratumKey string, recs []NEVIExplorationOutcomeRecord, cf
 	harmPoint := 1.0
 	harmUpper := 1.0
 	if harmIdentifiable {
-		pHarm, seHarm, _ := hajekHarmIPW(treat)
-		hoeffdingHarm := math.Sqrt(0.5 * math.Log(1.0/cfg.Alpha) * sumW2Treat)
+		pHarm, seHarm, sumW2Harm := hajekHarmIPW(allHarmTreat)
+		hoeffdingHarm := math.Sqrt(0.5 * math.Log(1.0/cfg.Alpha) * sumW2Harm)
 		harmPoint = pHarm
 		harmUpper = clamp01(pHarm + math.Max(zOneSided*seHarm, hoeffdingHarm))
 	}
@@ -977,19 +1075,34 @@ type DeterministicCalibrationSimScenario struct {
 }
 
 // SimulateNEVICalibrationOffline generates deterministic episode-locked dev_calibration logs
-// across the provided strata and fits a FrozenNEVICalibrationArtifact (strictly offline, 0 network).
-func SimulateNEVICalibrationOffline(seed string, scenarios []DeterministicCalibrationSimScenario, fitCfg NEVICalibrationFitConfig) (*FrozenNEVICalibrationArtifact, []NEVIExplorationOutcomeRecord, error) {
+// registered against the pinned Phase 3 dev_calibration corpus ledger and fits a
+// FrozenNEVICalibrationArtifact (strictly offline, 0 network).
+func SimulateNEVICalibrationOffline(seed string, scenarios []DeterministicCalibrationSimScenario, fitCfg NEVICalibrationFitConfig) (*FrozenNEVICalibrationArtifact, []NEVIExplorationOutcomeRecord, *ExplorationEpisodeLedger, error) {
 	if err := fitCfg.Validate(); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	expCfg := fitCfg.ExplorationConfig
+	manifest := BuildPhase3CorpusSpec()
+	ledger, err := NewExplorationEpisodeLedger(fitCfg.ExplorationConfig, &manifest, manifest.CorpusManifestSHA256)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	var devTaskIDs []string
+	for _, t := range manifest.Tasks {
+		if t.Split == CalibrationSplitDev {
+			devTaskIDs = append(devTaskIDs, t.TaskID)
+		}
+	}
 	var logs []NEVIExplorationOutcomeRecord
 	for _, sc := range scenarios {
 		for i := 0; i < sc.Samples; i++ {
-			taskID := fmt.Sprintf("sim_%s_%04d", sc.StratumKey, i)
+			taskID := devTaskIDs[i%len(devTaskIDs)]
 			sessionID := fmt.Sprintf("sess_sim_%s_%04d", sc.StratumKey, i)
 			digest := fmt.Sprintf("ev_%s_%04d", sc.StratumKey, i)
-			arm, prop := assignPreRegisteredExplorationArm(expCfg, taskID, sessionID, sc.StratumKey)
+			reg, err := ledger.RegisterEpisode(taskID, sessionID, sc.StratumKey)
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			arm, prop := reg.AssignedArm, reg.Propensity
 
 			uBase := detUniform01(seed, sc.StratumKey, i, "base")
 			uTreatDelta := detUniform01(seed, sc.StratumKey, i, "treat_delta")
@@ -1037,11 +1150,11 @@ func SimulateNEVICalibrationOffline(seed string, scenarios []DeterministicCalibr
 			})
 		}
 	}
-	art, err := FitNEVICalibration(logs, fitCfg, nil, time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC))
+	art, err := FitNEVICalibration(logs, fitCfg, ledger, time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC))
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	return art, logs, nil
+	return art, logs, ledger, nil
 }
 
 func detUniform01(seed, stratum string, idx int, salt string) float64 {

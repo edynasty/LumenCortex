@@ -183,12 +183,125 @@ type LearnedPrecedentArtifact struct {
 	OriginProvenanceClosure []string          `json:"originProvenanceClosure"`
 	OriginTaskStateVersion  int64             `json:"originTaskStateVersion"`
 	OriginVerifySeq         int64             `json:"originVerifySeq"`
+	OriginRepairPaths       []string          `json:"originRepairPaths,omitempty"`
+	OriginFailureCommand    string            `json:"originFailureCommand,omitempty"`
 	Precedent               GroundedPrecedent `json:"precedent"`
 	CompetingEpistemicItems []EpistemicItem   `json:"competingEpistemicItems,omitempty"`
 	ObservedRefs            map[string]bool   `json:"observedRefs"`
 	VersionBindings         map[string]string `json:"versionBindings"`
 	ReplicatedSessions      []string          `json:"replicatedSessions,omitempty"`
 	CounterexampleSessions  []string          `json:"counterexampleSessions,omitempty"`
+}
+
+// RoutedSQLiteSnapshotWorld authorizes provenance closures whose sessions span multiple Core SQLite
+// databases (e.g., independent workspaces) while still querying each session against its own live
+// SQLiteSnapshotWorld (fail-closed if any session is missing, fenced, or withdrawn).
+type RoutedSQLiteSnapshotWorld struct {
+	DBBySession   map[string]string
+	DefaultDBPath string
+	Obs           map[string]bool
+	Versions      map[string]string
+}
+
+func (w *RoutedSQLiteSnapshotWorld) dbForSession(sid string) string {
+	if w != nil && w.DBBySession != nil {
+		if p := strings.TrimSpace(w.DBBySession[sid]); p != "" {
+			return p
+		}
+	}
+	if w != nil {
+		return strings.TrimSpace(w.DefaultDBPath)
+	}
+	return ""
+}
+
+func (w *RoutedSQLiteSnapshotWorld) AcquireSnapshot(ctx context.Context, keys SnapshotKeys) (*EvidenceSnapshot, error) {
+	if w == nil {
+		return nil, errors.New("routed snapshot world: nil receiver")
+	}
+	byDB := make(map[string][]string)
+	for _, sid := range keys.Sessions {
+		db := w.dbForSession(sid)
+		if db == "" {
+			return nil, fmt.Errorf("routed snapshot world: no backing db registered for session %q", sid)
+		}
+		byDB[db] = append(byDB[db], sid)
+	}
+	if len(byDB) == 0 && strings.TrimSpace(w.DefaultDBPath) != "" {
+		byDB[strings.TrimSpace(w.DefaultDBPath)] = nil
+	}
+	merged := &EvidenceSnapshot{
+		Consistent:         true,
+		FencedSessions:     make(map[string]bool),
+		SessionDerivedFrom: make(map[string][]string),
+		ObsExists:          make(map[string]bool),
+		Versions:           make(map[string]string),
+	}
+	dbs := make([]string, 0, len(byDB))
+	for db := range byDB {
+		dbs = append(dbs, db)
+	}
+	slices.Sort(dbs)
+	for _, db := range dbs {
+		sw := &SQLiteSnapshotWorld{DBPath: db, Obs: w.Obs, Versions: w.Versions}
+		sub, err := sw.AcquireSnapshot(ctx, SnapshotKeys{
+			Sessions: byDB[db],
+			Obs:      keys.Obs,
+			Items:    keys.Items,
+		})
+		if err != nil || sub == nil || !sub.Consistent {
+			return nil, fmt.Errorf("routed snapshot world (%s): %v", db, err)
+		}
+		merged.Revision.StoreEpoch += sub.Revision.StoreEpoch
+		merged.Revision.FenceEpoch += sub.Revision.FenceEpoch
+		for k, v := range sub.FencedSessions {
+			if v {
+				merged.FencedSessions[k] = true
+			}
+		}
+		for k, v := range sub.SessionDerivedFrom {
+			merged.SessionDerivedFrom[k] = mergeUniqueStrings(merged.SessionDerivedFrom[k], v)
+		}
+		for k, v := range sub.ObsExists {
+			if v {
+				merged.ObsExists[k] = true
+			}
+		}
+		for k, v := range sub.Versions {
+			merged.Versions[k] = v
+		}
+	}
+	return merged, nil
+}
+
+func (w *RoutedSQLiteSnapshotWorld) ValidateExposure(ctx context.Context, _ SnapshotRevision, effectiveSources []string) error {
+	if w == nil {
+		return errors.New("routed snapshot world: nil receiver")
+	}
+	byDB := make(map[string][]string)
+	for _, sid := range effectiveSources {
+		db := w.dbForSession(sid)
+		if db == "" {
+			return fmt.Errorf("routed snapshot world: no backing db registered for session %q", sid)
+		}
+		byDB[db] = append(byDB[db], sid)
+	}
+	for db, sids := range byDB {
+		sw := &SQLiteSnapshotWorld{DBPath: db, Obs: w.Obs, Versions: w.Versions}
+		snap, err := sw.AcquireSnapshot(ctx, SnapshotKeys{Sessions: sids})
+		if err != nil || snap == nil || !snap.Consistent {
+			return fmt.Errorf("routed exposure snapshot (%s): %v", db, err)
+		}
+		for _, sid := range sids {
+			if snap.FencedSessions[sid] {
+				return fmt.Errorf("routed exposure: session %s is fenced/withdrawn", sid)
+			}
+		}
+		if err := sw.ValidateExposure(ctx, snap.Revision, sids); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // LearnSchemaFromPublicSession executes the offline grounded experience formation stage strictly
@@ -262,6 +375,13 @@ func LearnSchemaFromPublicSession(rec *PublicSessionRecord, opts GroundedLearnin
 		calls = append(calls, c)
 	}
 
+	firstRepairCallSeq := int64(0)
+	for _, c := range calls {
+		if !c.NotStarted && (editTools[c.Tool] || (c.Mutating && c.Outcome == monitor.OK && !isReadOnlyRepairCommand(c))) {
+			firstRepairCallSeq = c.Seq
+			break
+		}
+	}
 	var preconditions []knowledge.Assertion
 	if len(opts.Preconditions) > 0 {
 		if len(opts.Preconditions) > 3 {
@@ -275,7 +395,7 @@ func LearnSchemaFromPublicSession(rec *PublicSessionRecord, opts GroundedLearnin
 			preconditions[i] = a
 		}
 	} else {
-		preconditions = deriveGroundedPreconditions(calls)
+		preconditions = deriveGroundedPreconditions(calls, firstRepairCallSeq)
 	}
 
 	verifyAssertion := knowledge.Assertion{
@@ -394,12 +514,26 @@ func LearnSchemaFromPublicSession(rec *PublicSessionRecord, opts GroundedLearnin
 		AvailableAt:                 availAt,
 	}
 
+	var originRepairPaths []string
+	for idx := ep.FailIdx + 1; idx < ep.VerifyPassIdx && idx < len(calls); idx++ {
+		c := calls[idx]
+		if c.NotStarted || c.Outcome != monitor.OK || !editTools[c.Tool] {
+			continue
+		}
+		if p, ok := extractStrictJSONPath(c.RawArgs); ok && p != "" && !slices.Contains(originRepairPaths, p) {
+			originRepairPaths = append(originRepairPaths, p)
+		}
+	}
+	originFailCmd, _ := extractStrictJSONCommand(calls[ep.FailIdx].RawArgs)
+
 	return &LearnedPrecedentArtifact{
 		OriginSessionID:         rec.Session.ID,
 		OriginLineageRoot:       lineageRoot,
 		OriginProvenanceClosure: originClosure,
 		OriginTaskStateVersion:  verifyTaskVersion,
 		OriginVerifySeq:         verifyStepSeq,
+		OriginRepairPaths:       originRepairPaths,
+		OriginFailureCommand:    originFailCmd,
 		Precedent:               prec,
 		ObservedRefs:            map[string]bool{obsRef: true},
 		VersionBindings:         map[string]string{candID: candVer},
@@ -467,28 +601,29 @@ func ReplicateLearnedPrecedent(ctx context.Context, artifact *LearnedPrecedentAr
 	repClosure := collectSessionSourceClosure(repRec.Session.ID, repRec.Session.ProvenanceSources)
 	existingClosure := collectExistingArtifactClosure(artifact)
 
-	// Authorize full closure against current SnapshotWorld when supplied, and expand transitive
-	// derived ancestors so a derived session can never masquerade as independent (Sol R1 P1-2).
-	if req.SnapshotWorld != nil {
-		if ctx == nil {
-			ctx = context.Background()
+	// Mandatory live SnapshotWorld authorization over the full provenance closure BEFORE any
+	// mutation (Sol R2 P1-2: nil SnapshotWorld fails closed so purged origins can NEVER be revised).
+	if req.SnapshotWorld == nil {
+		return ReplicationOutcome{}, fmt.Errorf("%w: SnapshotWorld is required for provenance closure authorization", ErrReplicationProvenanceInvalid)
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	allKeys := mergeUniqueStrings(existingClosure, repClosure)
+	snap, snapErr := req.SnapshotWorld.AcquireSnapshot(ctx, SnapshotKeys{Sessions: allKeys})
+	if snapErr != nil || snap == nil || !snap.Consistent {
+		return ReplicationOutcome{}, fmt.Errorf("%w: snapshot acquire failed: %v", ErrReplicationProvenanceInvalid, snapErr)
+	}
+	repClosure = expandDerivedClosure(repClosure, snap.SessionDerivedFrom)
+	existingClosure = expandDerivedClosure(existingClosure, snap.SessionDerivedFrom)
+	fullAuthClosure := mergeUniqueStrings(existingClosure, repClosure)
+	for _, sid := range fullAuthClosure {
+		if snap.FencedSessions[sid] {
+			return ReplicationOutcome{}, fmt.Errorf("%w: source session %s is fenced/withdrawn", ErrReplicationProvenanceInvalid, sid)
 		}
-		allKeys := mergeUniqueStrings(existingClosure, repClosure)
-		snap, snapErr := req.SnapshotWorld.AcquireSnapshot(ctx, SnapshotKeys{Sessions: allKeys})
-		if snapErr != nil || snap == nil || !snap.Consistent {
-			return ReplicationOutcome{}, fmt.Errorf("%w: snapshot acquire failed: %v", ErrReplicationProvenanceInvalid, snapErr)
-		}
-		repClosure = expandDerivedClosure(repClosure, snap.SessionDerivedFrom)
-		existingClosure = expandDerivedClosure(existingClosure, snap.SessionDerivedFrom)
-		fullAuthClosure := mergeUniqueStrings(existingClosure, repClosure)
-		for _, sid := range fullAuthClosure {
-			if snap.FencedSessions[sid] {
-				return ReplicationOutcome{}, fmt.Errorf("%w: source session %s is fenced/withdrawn", ErrReplicationProvenanceInvalid, sid)
-			}
-		}
-		if valErr := req.SnapshotWorld.ValidateExposure(ctx, snap.Revision, fullAuthClosure); valErr != nil {
-			return ReplicationOutcome{}, fmt.Errorf("%w: exposure validation failed: %v", ErrReplicationProvenanceInvalid, valErr)
-		}
+	}
+	if valErr := req.SnapshotWorld.ValidateExposure(ctx, snap.Revision, fullAuthClosure); valErr != nil {
+		return ReplicationOutcome{}, fmt.Errorf("%w: exposure validation failed: %v", ErrReplicationProvenanceInvalid, valErr)
 	}
 
 	closureOverlap := slicesOverlap(existingClosure, repClosure)
@@ -504,7 +639,7 @@ func ReplicateLearnedPrecedent(ctx context.Context, artifact *LearnedPrecedentAr
 	calls := monitor.Calls(repRec.Session)
 
 	// 1. Causal Step A: Locate an observed domain failure matching the schema signature / error class.
-	failSeq := findMatchingFailureSeq(calls, repSteps, schema.Signature, artifact.Precedent.ErrorClass)
+	failSeq, repFailCmd := findMatchingFailureSeqAndCmd(calls, repSteps, schema.Signature, artifact.Precedent.ErrorClass)
 	if failSeq <= 0 {
 		return ReplicationOutcome{
 			SessionID:             repRec.Session.ID,
@@ -520,7 +655,26 @@ func ReplicateLearnedPrecedent(ctx context.Context, artifact *LearnedPrecedentAr
 		}, nil
 	}
 
-	// 2. Causal Step B: Find the first edit repair & last mutating call strictly AFTER failSeq.
+	// Determine expected probe & repair target paths so unrelated file edits (e.g., notes.py)
+	// NEVER qualify as attempting the learned repair (Sol R2 P1-1).
+	expectedProbeTool := strings.TrimSpace(schema.Probe.Tool)
+	expectedProbePath := ""
+	if schema.Probe.ProbeArgs != nil {
+		if pv, ok := schema.Probe.ProbeArgs.Args["path"]; ok && pv.Kind == ProbeArgString {
+			expectedProbePath = strings.TrimSpace(pv.String)
+		}
+	}
+	allowedRepairPaths := slices.Clone(artifact.OriginRepairPaths)
+	if len(allowedRepairPaths) == 0 && expectedProbePath != "" {
+		allowedRepairPaths = []string{expectedProbePath}
+	}
+
+	requiredRecheckCmd := repFailCmd
+	if requiredRecheckCmd == "" {
+		requiredRecheckCmd = artifact.OriginFailureCommand
+	}
+
+	// 2. Causal Step B: Require a SUCCESSFUL edit targeting the learned repair path strictly AFTER failSeq.
 	var (
 		firstRepairSeq  int64
 		lastMutatingSeq int64
@@ -531,14 +685,27 @@ func ReplicateLearnedPrecedent(ctx context.Context, artifact *LearnedPrecedentAr
 			continue
 		}
 		if editTools[c.Tool] {
-			if firstRepairSeq == 0 {
-				firstRepairSeq = c.Seq
+			if c.Outcome == monitor.OK {
+				matchesTarget := len(allowedRepairPaths) == 0
+				if !matchesTarget {
+					if cp, ok := extractStrictJSONPath(c.RawArgs); ok && cp != "" && slices.Contains(allowedRepairPaths, cp) {
+						matchesTarget = true
+					}
+				}
+				if matchesTarget {
+					if firstRepairSeq == 0 {
+						firstRepairSeq = c.Seq
+					}
+					repairAttempted = true
+				}
 			}
-			repairAttempted = true
-			if c.Seq > lastMutatingSeq {
+			if repairAttempted && c.Seq > lastMutatingSeq {
 				lastMutatingSeq = c.Seq
 			}
 		} else if c.Mutating && !isReadOnlyRepairCommand(c) && repairAttempted {
+			if cmd, ok := extractStrictJSONCommand(c.RawArgs); ok && requiredRecheckCmd != "" && cmd == requiredRecheckCmd {
+				continue
+			}
 			if c.Seq > lastMutatingSeq {
 				lastMutatingSeq = c.Seq
 			}
@@ -547,13 +714,6 @@ func ReplicateLearnedPrecedent(ctx context.Context, artifact *LearnedPrecedentAr
 
 	// 3. Causal Step C: Collect ONLY successful read-only probe outputs matching the schema's probe
 	// tool (and target path when structured) strictly AFTER failSeq and BEFORE firstRepairSeq.
-	expectedProbeTool := strings.TrimSpace(schema.Probe.Tool)
-	expectedProbePath := ""
-	if schema.Probe.ProbeArgs != nil {
-		if pv, ok := schema.Probe.ProbeArgs.Args["path"]; ok && pv.Kind == ProbeArgString {
-			expectedProbePath = strings.TrimSpace(pv.String)
-		}
-	}
 	var probeChunks []string
 	for _, c := range calls {
 		if c.Seq <= failSeq || c.NotStarted || c.Outcome != monitor.OK {
@@ -617,8 +777,8 @@ func ReplicateLearnedPrecedent(ctx context.Context, artifact *LearnedPrecedentAr
 	}
 
 	// 4. Causal Step D: Determine authoritative post-repair verdict strictly AFTER lastMutatingSeq,
-	// keeping UNKNOWN strictly distinct from FAILED (Sol R1 P1-2 / Carbon R1 P1-1).
-	verdict, verifySeq := evaluatePostRepairVerdict(repSteps, calls, firstRepairSeq, lastMutatingSeq)
+	// tied to the failing obligation and keeping UNKNOWN strictly distinct from FAILED (Sol R2 P1-1).
+	verdict, verifySeq := evaluatePostRepairVerdict(repSteps, calls, firstRepairSeq, lastMutatingSeq, schema.Signature, artifact.Precedent.ErrorClass, requiredRecheckCmd)
 	if verdict == "unknown" {
 		// Missing verification is UNKNOWN, NOT a failure: do NOT promote AND do NOT create an L2 conflict!
 		return ReplicationOutcome{
@@ -750,26 +910,102 @@ func ReplicateLearnedPrecedent(ctx context.Context, artifact *LearnedPrecedentAr
 	return out, nil
 }
 
-func isStrictJSONObject(raw json.RawMessage) bool {
+func decodeStrictJSONObjectNoDupKeys(raw json.RawMessage) (map[string]any, bool) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || trimmed[0] != '{' {
-		return false
+		return nil, false
 	}
 	dec := json.NewDecoder(bytes.NewReader(trimmed))
-	var obj map[string]any
-	if err := dec.Decode(&obj); err != nil || obj == nil {
-		return false
+	tok, err := dec.Token()
+	if err != nil {
+		return nil, false
 	}
-	var trailing any
-	return errors.Is(dec.Decode(&trailing), io.EOF)
+	delim, ok := tok.(json.Delim)
+	if !ok || delim != '{' {
+		return nil, false
+	}
+	obj, ok := parseJSONObjectNoDup(dec)
+	if !ok {
+		return nil, false
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return nil, false
+	}
+	return obj, true
+}
+
+func parseJSONObjectNoDup(dec *json.Decoder) (map[string]any, bool) {
+	obj := make(map[string]any)
+	for dec.More() {
+		kt, err := dec.Token()
+		if err != nil {
+			return nil, false
+		}
+		key, ok := kt.(string)
+		if !ok {
+			return nil, false
+		}
+		if _, dup := obj[key]; dup {
+			return nil, false
+		}
+		val, ok := parseJSONValueNoDup(dec)
+		if !ok {
+			return nil, false
+		}
+		obj[key] = val
+	}
+	endTok, err := dec.Token()
+	if err != nil {
+		return nil, false
+	}
+	endDelim, ok := endTok.(json.Delim)
+	if !ok || endDelim != '}' {
+		return nil, false
+	}
+	return obj, true
+}
+
+func parseJSONValueNoDup(dec *json.Decoder) (any, bool) {
+	tok, err := dec.Token()
+	if err != nil {
+		return nil, false
+	}
+	if d, ok := tok.(json.Delim); ok {
+		switch d {
+		case '{':
+			return parseJSONObjectNoDup(dec)
+		case '[':
+			var arr []any
+			for dec.More() {
+				v, ok := parseJSONValueNoDup(dec)
+				if !ok {
+					return nil, false
+				}
+				arr = append(arr, v)
+			}
+			endTok, err := dec.Token()
+			if err != nil {
+				return nil, false
+			}
+			if ed, ok := endTok.(json.Delim); !ok || ed != ']' {
+				return nil, false
+			}
+			return arr, true
+		default:
+			return nil, false
+		}
+	}
+	return tok, true
+}
+
+func isStrictJSONObject(raw json.RawMessage) bool {
+	_, ok := decodeStrictJSONObjectNoDupKeys(raw)
+	return ok
 }
 
 func extractStrictJSONPath(raw json.RawMessage) (string, bool) {
-	if !isStrictJSONObject(raw) {
-		return "", false
-	}
-	var obj map[string]any
-	if err := json.Unmarshal(raw, &obj); err != nil {
+	obj, ok := decodeStrictJSONObjectNoDupKeys(raw)
+	if !ok {
 		return "", false
 	}
 	p, ok := obj["path"].(string)
@@ -779,13 +1015,28 @@ func extractStrictJSONPath(raw json.RawMessage) (string, bool) {
 	return strings.TrimSpace(p), true
 }
 
-func deriveGroundedPreconditions(calls []monitor.Call) []knowledge.Assertion {
+func extractStrictJSONCommand(raw json.RawMessage) (string, bool) {
+	obj, ok := decodeStrictJSONObjectNoDupKeys(raw)
+	if !ok {
+		return "", false
+	}
+	cmd, ok := obj["command"].(string)
+	if !ok {
+		return "", false
+	}
+	return strings.TrimSpace(cmd), true
+}
+
+func deriveGroundedPreconditions(calls []monitor.Call, firstRepairSeq int64) []knowledge.Assertion {
 	var out []knowledge.Assertion
 	seen := make(map[string]struct{})
 	for _, c := range calls {
-		// Derive workspace file-presence assertions ONLY from committed successful observations
-		// with strict JSON object args (never from failed reads of missing files; Sol R1 P2-7).
-		if c.NotStarted || c.Outcome != monitor.OK {
+		// Derive workspace file-presence assertions ONLY from committed, successful, PRE-REPAIR
+		// read-only observations (never from failed reads or write_file creation; Sol R2 P2-7).
+		if c.NotStarted || c.Outcome != monitor.OK || !readProbeTools[c.Tool] {
+			continue
+		}
+		if firstRepairSeq > 0 && c.Seq >= firstRepairSeq {
 			continue
 		}
 		p, ok := extractStrictJSONPath(c.RawArgs)
@@ -812,48 +1063,50 @@ func deriveGroundedPreconditions(calls []monitor.Call) []knowledge.Assertion {
 	return out
 }
 
-func findMatchingFailureSeq(calls []monitor.Call, steps []ACIStepInput, sig StructuralSignature, expectedErrClass string) int64 {
+func matchesLearnedFailureText(sig StructuralSignature, expectedErrClass string, candidates ...string) bool {
 	wantFamily := strings.ToLower(strings.TrimSpace(sig.ErrorFamily))
 	wantClass := strings.ToLower(strings.TrimSpace(expectedErrClass))
 	wantExcHead := extractSpecificErrorHead(wantClass)
 	if wantExcHead == "" {
 		wantExcHead = extractSpecificErrorHead(wantFamily)
 	}
-	matchesText := func(candidates ...string) bool {
-		for _, raw := range candidates {
-			low := strings.ToLower(strings.TrimSpace(raw))
-			if low == "" {
-				continue
-			}
-			if wantClass != "" && (low == wantClass || strings.Contains(low, wantClass)) {
-				return true
-			}
-			if wantFamily != "" && (low == wantFamily || strings.Contains(low, wantFamily)) {
-				return true
-			}
-			if wantExcHead != "" && strings.Contains(low, wantExcHead) {
-				return true
-			}
+	for _, raw := range candidates {
+		low := strings.ToLower(strings.TrimSpace(raw))
+		if low == "" {
+			continue
 		}
-		return false
+		if wantClass != "" && (low == wantClass || strings.Contains(low, wantClass)) {
+			return true
+		}
+		if wantFamily != "" && (low == wantFamily || strings.Contains(low, wantFamily)) {
+			return true
+		}
+		if wantExcHead != "" && strings.Contains(low, wantExcHead) {
+			return true
+		}
 	}
+	return false
+}
+
+func findMatchingFailureSeqAndCmd(calls []monitor.Call, steps []ACIStepInput, sig StructuralSignature, expectedErrClass string) (int64, string) {
 	for _, c := range calls {
 		if c.NotStarted || c.Outcome != monitor.Failed {
 			continue
 		}
 		dc := monitor.DiagnosticClass(c)
-		if matchesText(dc, c.Result) {
-			return c.Seq
+		if matchesLearnedFailureText(sig, expectedErrClass, dc, c.Result) {
+			cmd, _ := extractStrictJSONCommand(c.RawArgs)
+			return c.Seq, cmd
 		}
 	}
 	for _, st := range steps {
 		if st.FailureState == ObsTrue && st.FailureKind == ACIFailureDomain && st.EvidenceAudit != nil && st.EvidenceAudit.MaxCommittedSeq > 0 {
-			if matchesText(st.ErrorClass, st.ProblemKey, st.ErrorDetail) {
-				return st.EvidenceAudit.MaxCommittedSeq
+			if matchesLearnedFailureText(sig, expectedErrClass, st.ErrorClass, st.ProblemKey, st.ErrorDetail) {
+				return st.EvidenceAudit.MaxCommittedSeq, ""
 			}
 		}
 	}
-	return 0
+	return 0, ""
 }
 
 func extractSpecificErrorHead(classStr string) string {
@@ -872,7 +1125,14 @@ func extractSpecificErrorHead(classStr string) string {
 	return head
 }
 
-func evaluatePostRepairVerdict(steps []ACIStepInput, calls []monitor.Call, firstRepairSeq, lastMutatingSeq int64) (verdict string, verifySeq int64) {
+func evaluatePostRepairVerdict(
+	steps []ACIStepInput,
+	calls []monitor.Call,
+	firstRepairSeq, lastMutatingSeq int64,
+	sig StructuralSignature,
+	expectedErrClass string,
+	requiredRecheckCmd string,
+) (verdict string, verifySeq int64) {
 	var (
 		hasPassed       bool
 		passedSeq       int64
@@ -901,21 +1161,43 @@ func evaluatePostRepairVerdict(steps []ACIStepInput, calls []monitor.Call, first
 			failedSeq = seq
 		default:
 			if st.EditActionDelta > 0 && hasPassed {
-				// Any post-pass mutation invalidates an earlier pass!
 				hasPassed = false
 				passedSeq = 0
 			}
-			if st.FailureState == ObsTrue && st.FailureKind == ACIFailureDomain && seq > firstRepairSeq {
-				hasPassed = false
-				passedSeq = 0
-				hasAuthoritFail = true
-				failedSeq = seq
+			// Without an authoritative VerificationRecord=failed, ONLY a post-repair domain failure
+			// matching the learned failure signature counts as a counterexample failure (unrelated
+			// errors stay UNKNOWN and never emit spurious L2 conflicts; Sol R2 P1-1).
+			if st.FailureState == ObsTrue && st.FailureKind == ACIFailureDomain && seq > lastMutatingSeq {
+				if matchesLearnedFailureText(sig, expectedErrClass, st.ErrorClass, st.ProblemKey, st.ErrorDetail) {
+					hasPassed = false
+					passedSeq = 0
+					hasAuthoritFail = true
+					failedSeq = seq
+				}
 			}
 		}
 	}
 	if hasPassed && passedSeq > 0 {
 		for _, c := range calls {
 			if c.Seq > passedSeq && !c.NotStarted && (c.Mutating || editTools[c.Tool]) {
+				return "unknown", 0
+			}
+		}
+		// If the original failing obligation had an explicit command, verify that same command was
+		// re-run and succeeded strictly AFTER lastMutatingSeq (prevents unrelated semantic check
+		// from crediting replication while the original failing obligation remains broken; Sol R2 P1-1).
+		if strings.TrimSpace(requiredRecheckCmd) != "" {
+			rechecked := false
+			for _, c := range calls {
+				if c.Seq <= lastMutatingSeq || c.Seq > passedSeq || c.NotStarted || c.Outcome != monitor.OK {
+					continue
+				}
+				if cmd, ok := extractStrictJSONCommand(c.RawArgs); ok && cmd == requiredRecheckCmd {
+					rechecked = true
+					break
+				}
+			}
+			if !rechecked {
 				return "unknown", 0
 			}
 		}
