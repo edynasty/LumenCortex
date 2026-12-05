@@ -145,4 +145,15 @@
   - `2c44b14fbaacdeb520f54cbc4c798d496af749e1`：修复 Codex GPT-6.2 Sol 发现的 1 项 P1 阻塞项（在 `projectStage1HaikuResponse` 前置全响应 Pass 1 fail-closed 预扫，防止前序畸形内容块遮蔽后续隐藏推理/私有字段/未知语义块）。
 - **已验收二进制**：`/tmp/exp002r-haiku-preflight-2c44b14f`（SHA-256 `075d44d24ce002a38cb27a801e08215818c3a6ead54ec2fa34b19c219b10272f`，`CGO_ENABLED=1`，`darwin/arm64`，含 `spawn_bootstrap`；`describe` 保持 655 B `8aa07873…`；Canary 6/6；Stage 1 123/123）。
 - **独立复核裁决**：OMP `local/combo/gpt-6.2-sol`（Agent `b57fdc7b-0633-4189-b080-10ce7f5220fa`）增量复核 **`PASS`**（6/6 定向离线 `-race` 测试 6.509s 通过；0 项未闭环 P0/P1；1 项 P3 非阻塞观测登记跟踪）。
-- **合并授权申请（Part A 合成 Canary + 条件放行 Part B 新一轮 20 题 Stage 1）**：见 [`EXP002R_HAIKU_CONSOLIDATION_AND_AUTH_REQUEST.md`](experiments/EXP-002-R/EXP002R_HAIKU_CONSOLIDATION_AND_AUTH_REQUEST.md)。当前保持 **0 笔新增线上调用**，等待 Owner 签批。
+- **合并授权申请（Part A 合成 Canary + 条件放行 Part B 新一轮 20 题 Stage 1）**：见 [`EXP002R_HAIKU_CONSOLIDATION_AND_AUTH_REQUEST.md`](experiments/EXP-002-R/EXP002R_HAIKU_CONSOLIDATION_AND_AUTH_REQUEST.md)（勘误：该文档正文中 Preflight #3 授权 ID 尾段误笔录为 `...78f605`，实际落盘及 Canary 绑定均为准确值 `haiku-preflight-0b03ecb8a379c3de2a5e571cdccfb1c1`）。
+
+---
+
+## 13. 2026-12-05 Part A 合成 Canary 实测与离线诊断（Part B 按约未启动）
+
+- **授权与执行**：依据 Owner 批准的合并授权方案 1，执行 Part A 独立 1 题合成 Canary（授权 ID `haiku-canary-20261205-56d217e4b23b91ad`，二进制 `075d44d24ce002a38cb27a801e08215818c3a6ead54ec2fa34b19c219b10272f`，不可变证据目录 `~/.lumen-exp002r-haiku-canary/866d3ff7a4f4fc8cb5b5a9a170022c366c1d22293636f5394667372e6d37264c/`）。
+- **核心结果**：裁决 **`CANARY_INCOMPLETE_OR_FAILED`**（9 链路 6 PASS / 3 FAIL）；**按停机条件未启动 Part B 20 题 Stage 1（0 笔 / $0.00）**，当前严格停止全部付费调用。
+  - **突破**：首次在线跑通 `prefork → 真实 t* 分叉 → 沙箱恢复 → Verifier 通过` 闭环，`silent_control`（5 req / 4 tool calls）与 `inject_hint`（4 req / 5 tool calls，解析先例 `prec_canary_01_hist#1@1`）两臂均 `VERIFIER_PASS:CANARY-01`；11/11 笔上游 `HTTP 200` 精确结算（`42,366` tokens，本地最坏预留 `$0.030379`，`ActualCostStatus = UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING`），零停机、零未确认请求、零隐藏推理。
+  - **Prompt Cache 实测**：全部 11 笔绝对未缓存输入仅 **`2` token/笔**（合计 `22 / 40,286 = 0.055%`）；冷启动 `0.00%`（`cw=2,305`）；分叉首轮合计 `92.74%`（`silent_control-s1` `82.00%`、`inject_hint-s1` `97.16%`、`placebo_hint-s1` **`98.87%`** 超过 98% 目标）；臂后续轮次 `87.63%`（峰值 `97.26%`）；总体 `83.70%`。
+  - **唯一故障与离线诊断**：`seq=11`（`CANARY-01-placebo_hint-s1`）上游 `HTTP 200`、Pass 1 预扫与块形态/工具名校验全部通过，仅 `stage1_haiku.go:614` 调用 `validateOpenAIToolCall` 命中单一固定诊断码 **`TOOL_ARGS_INVALID`** 并返回臂级 `HTTP 502` 终止整臂。源码诊断发现该校验把 4 类模型参数错误折叠为单码，且与 Core `provider/anthropic/wire.go` 及 EXP-002-R 自有 `tools.go`（`ToolDispositionUnsupportedCapability`）职责错位——把模型侧工具参数失误当作致命 `HTTP 502` `infra_incomplete` 杀死整臂。
+- **统一实验与诊断报告（含方案 A/B 决策项）**：见 [`EXP002R_HAIKU_CANARY_EXECUTION_AND_DIAGNOSIS_REPORT.md`](experiments/EXP-002-R/EXP002R_HAIKU_CANARY_EXECUTION_AND_DIAGNOSIS_REPORT.md)。
