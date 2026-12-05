@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
+	"database/sql"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
@@ -22,7 +23,7 @@ import (
 // FrozenPhase3SimCalibrationSHA256 pins the exact deterministic SHA-256 digest of the canonical
 // offline Phase 3 NEVI calibration simulation artifact so code, tests, and evidence reports can
 // never drift out of sync (Sol R3 P2-5, Carbon R3-02).
-const FrozenPhase3SimCalibrationSHA256 = "1ef150c53cb254617170be513b56b0a15843e30c50497a816e9a8cd88669312b"
+const FrozenPhase3SimCalibrationSHA256 = "6dbcc054b536feb97fc92a8823127f1cdb8992cc30e42cbb77a8a0c27a3348de"
 
 // NEVIModeControlledExploration is an explicit, research-only experimental exploration mode
 // (ACI-P3-03). It NEVER represents calibrated NEVI and is hard-blocked from production wiring.
@@ -156,49 +157,90 @@ type ControlledExplorationDecision struct {
 	ExecuteRepairAllowed     bool               `json:"executeRepairAllowed"` // ALWAYS false
 }
 
-// TrustedTaskLaunchRecord is a cryptographically sealed task-launch attestation binding one
-// SessionID to its verified dev_calibration task identity, pinned corpus manifest digest, and
-// ground-truth initial workspace file digest (Sol R3 P1-3). Because launchSeal is unexported and
-// keyed to the ledger's private random launchKey, callers outside eca cannot forge a launch record
-// or relabel a holdout workspace/session under a dev_calibration task ID.
+const devSessionLaunchMetadataKey = "aci_phase3_launch"
+
+type devSessionLaunchAttestation struct {
+	ManifestSHA256     string `json:"manifestSha256"`
+	SplitID            string `json:"splitId"`
+	TaskID             string `json:"taskId"`
+	WorkspaceDir       string `json:"workspaceDir"`
+	InitialFilesSHA256 string `json:"initialFilesSha256"`
+	LaunchNonce        string `json:"launchNonce"`
+	Attestation        string `json:"attestation"`
+}
+
+// DevSessionLaunchContext is minted by ExplorationEpisodeLedger.LaunchAndRegisterDevEpisode after
+// measuring and verifying the on-disk dev_calibration workspace. The sessionCreator callback MUST
+// create the fresh Core session from VerifiedWorkspaceDir and persist SessionMetadata verbatim
+// into session.Metadata (e.g. runtime.SessionOptions.Metadata) so the session row itself carries
+// cryptographic proof of which verified workspace spawned it (Sol R4 P1-3).
+type DevSessionLaunchContext struct {
+	Task                 Phase3TaskSpec
+	VerifiedWorkspaceDir string
+	InitialFilesSHA256   string
+	LaunchNonce          string
+	SessionMetadata      map[string]any
+}
+
+// TrustedTaskLaunchRecord is a cryptographically sealed task-launch attestation minted strictly at
+// the trusted empirical launch boundary (LaunchAndRegisterDevEpisode), binding one freshly created
+// Core SessionID + SQLite DB + persisted Session.Metadata nonce/MAC to its verified dev_calibration
+// task identity, canonical workspace path, and ground-truth initial workspace file digest
+// (Sol R3 P1-3, Sol R4 P1-3).
 type TrustedTaskLaunchRecord struct {
-	ManifestSHA256     string             `json:"manifestSha256"`
-	SplitID            CalibrationSplitID `json:"splitId"`
-	TaskID             string             `json:"taskId"`
-	SessionID          string             `json:"sessionId"`
-	InitialFilesSHA256 string             `json:"initialFilesSha256"`
-	LaunchedAtUTC      string             `json:"launchedAtUtc"`
-	launchSeal         [32]byte
+	ManifestSHA256      string             `json:"manifestSha256"`
+	SplitID             CalibrationSplitID `json:"splitId"`
+	TaskID              string             `json:"taskId"`
+	SessionID           string             `json:"sessionId"`
+	WorkspaceDir        string             `json:"workspaceDir"`
+	DBPath              string             `json:"dbPath"`
+	SessionCreatedAtUTC string             `json:"sessionCreatedAtUtc"`
+	SessionGoal         string             `json:"sessionGoal"`
+	InitialFilesSHA256  string             `json:"initialFilesSha256"`
+	LaunchNonce         string             `json:"launchNonce"`
+	Attestation         string             `json:"attestation"`
+	Empirical           bool               `json:"empirical"`
+	LaunchedAtUTC       string             `json:"launchedAtUtc"`
+	launchSeal          [32]byte
 }
 
 // ExplorationEpisodeRegistration is one immutable, pre-registered episode binding shared by
-// exploration execution and offline calibration fitting (Sol R2 P1-3, Sol R3 P1-3).
+// exploration execution and calibration fitting (Sol R2 P1-3, Sol R3 P1-3, Sol R4 P1-3).
 type ExplorationEpisodeRegistration struct {
-	ManifestSHA256     string             `json:"manifestSha256"`
-	SplitID            CalibrationSplitID `json:"splitId"`
-	TaskID             string             `json:"taskId"`
-	SessionID          string             `json:"sessionId"`
-	InitialFilesSHA256 string             `json:"initialFilesSha256"`
-	StratumKey         string             `json:"stratumKey"`
-	AssignedArm        ExplorationArm     `json:"assignedArm"`
-	Propensity         float64            `json:"propensity"`
+	ManifestSHA256      string             `json:"manifestSha256"`
+	SplitID             CalibrationSplitID `json:"splitId"`
+	TaskID              string             `json:"taskId"`
+	SessionID           string             `json:"sessionId"`
+	WorkspaceDir        string             `json:"workspaceDir,omitempty"`
+	DBPath              string             `json:"dbPath,omitempty"`
+	SessionCreatedAtUTC string             `json:"sessionCreatedAtUtc,omitempty"`
+	SessionGoal         string             `json:"sessionGoal,omitempty"`
+	InitialFilesSHA256  string             `json:"initialFilesSha256"`
+	LaunchNonce         string             `json:"launchNonce,omitempty"`
+	Attestation         string             `json:"attestation,omitempty"`
+	Empirical           bool               `json:"empirical"`
+	StratumKey          string             `json:"stratumKey"`
+	AssignedArm         ExplorationArm     `json:"assignedArm"`
+	Propensity          float64            `json:"propensity"`
 }
 
 // ExplorationEpisodeLedger binds exploration and calibration fitting to ONE independently pinned
 // dev_calibration corpus manifest, ONE private task-launch authority key, and ONE immutable
-// registration per SessionID, preventing holdout workspace/session relabeling, nil-manifest TB2
-// smuggling, or stratum-driven mid-session arm switching (Sol R2 P1-3, Sol R3 P1-3).
+// registration per SessionID. Empirical ledgers (NewExplorationEpisodeLedger) accept ONLY sessions
+// created through LaunchAndRegisterDevEpisode whose Core SQLite sessions.metadata persists the
+// ledger's per-launch nonce/MAC, completely separated from offline simulation ledgers
+// (NewOfflineSimulationEpisodeLedger) (Sol R2 P1-3, Sol R3 P1-3, Sol R4 P1-3).
 type ExplorationEpisodeLedger struct {
 	config         ControlledExplorationConfig
 	manifestSHA256 string
+	simulationOnly bool
 	launchKey      [32]byte
+	devTasks       map[string]Phase3TaskSpec
 	devTaskInitSHA map[string]string
 	bySession      map[string]ExplorationEpisodeRegistration
 }
 
-// NewExplorationEpisodeLedger initializes a dev-only episode ledger pinned to an independently
-// supplied expectedManifestSHA256 with a private per-ledger launch attestation key.
-func NewExplorationEpisodeLedger(cfg ControlledExplorationConfig, manifest *Phase3CorpusManifest, expectedManifestSHA256 string) (*ExplorationEpisodeLedger, error) {
+func newEpisodeLedger(cfg ControlledExplorationConfig, manifest *Phase3CorpusManifest, expectedManifestSHA256 string, simulationOnly bool) (*ExplorationEpisodeLedger, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
@@ -212,19 +254,41 @@ func NewExplorationEpisodeLedger(cfg ControlledExplorationConfig, manifest *Phas
 	if _, err := rand.Read(launchKey[:]); err != nil {
 		return nil, fmt.Errorf("nevi calibration: generate launch authority key: %w", err)
 	}
+	devTasks := make(map[string]Phase3TaskSpec, len(manifest.Tasks))
 	devTaskInitSHA := make(map[string]string, len(manifest.Tasks))
 	for _, t := range manifest.Tasks {
 		if t.Split == CalibrationSplitDev {
+			devTasks[t.TaskID] = t
 			devTaskInitSHA[t.TaskID] = aggregateDigestMapSHA256(t.InitialFileSHA256)
 		}
 	}
 	return &ExplorationEpisodeLedger{
 		config:         cfg,
 		manifestSHA256: manifest.CorpusManifestSHA256,
+		simulationOnly: simulationOnly,
 		launchKey:      launchKey,
+		devTasks:       devTasks,
 		devTaskInitSHA: devTaskInitSHA,
 		bySession:      make(map[string]ExplorationEpisodeRegistration),
 	}, nil
+}
+
+// NewExplorationEpisodeLedger initializes a strictly empirical dev-only episode ledger pinned to
+// expectedManifestSHA256. Sessions can enter ONLY via LaunchAndRegisterDevEpisode.
+func NewExplorationEpisodeLedger(cfg ControlledExplorationConfig, manifest *Phase3CorpusManifest, expectedManifestSHA256 string) (*ExplorationEpisodeLedger, error) {
+	return newEpisodeLedger(cfg, manifest, expectedManifestSHA256, false)
+}
+
+// NewOfflineSimulationEpisodeLedger initializes an offline-simulation-only episode ledger pinned
+// to expectedManifestSHA256. It is strictly rejected by EvaluateControlledExplorationOpportunity
+// and tags fitted artifacts with SimulationOnly=true (Sol R4 P1-3).
+func NewOfflineSimulationEpisodeLedger(cfg ControlledExplorationConfig, manifest *Phase3CorpusManifest, expectedManifestSHA256 string) (*ExplorationEpisodeLedger, error) {
+	return newEpisodeLedger(cfg, manifest, expectedManifestSHA256, true)
+}
+
+// IsSimulationOnly reports whether this ledger is restricted to offline simulation fixtures.
+func (l *ExplorationEpisodeLedger) IsSimulationOnly() bool {
+	return l != nil && l.simulationOnly
 }
 
 func aggregateDigestMapSHA256(digests map[string]string) string {
@@ -251,15 +315,36 @@ func aggregateFileContentsSHA256(files map[string]string) string {
 	return aggregateDigestMapSHA256(digests)
 }
 
+func (l *ExplorationEpisodeLedger) computeWorkspaceAttestation(taskID, canonicalWorkspaceDir, initFilesSHA256, launchNonce string) string {
+	h := sha256.New()
+	h.Write(l.launchKey[:])
+	fmt.Fprintf(h, "|att-v1|%s|%s|%s|%s|%s|%s",
+		l.manifestSHA256,
+		CalibrationSplitDev,
+		taskID,
+		canonicalWorkspaceDir,
+		initFilesSHA256,
+		launchNonce,
+	)
+	return hex.EncodeToString(h.Sum(nil))
+}
+
 func (l *ExplorationEpisodeLedger) computeLaunchSeal(rec TrustedTaskLaunchRecord) [32]byte {
 	h := sha256.New()
 	h.Write(l.launchKey[:])
-	fmt.Fprintf(h, "|%s|%s|%s|%s|%s|%s",
+	fmt.Fprintf(h, "|seal-v3|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%t|%s",
 		rec.ManifestSHA256,
 		rec.SplitID,
 		rec.TaskID,
 		rec.SessionID,
+		rec.WorkspaceDir,
+		rec.DBPath,
+		rec.SessionCreatedAtUTC,
+		rec.SessionGoal,
 		rec.InitialFilesSHA256,
+		rec.LaunchNonce,
+		rec.Attestation,
+		rec.Empirical,
 		rec.LaunchedAtUTC,
 	)
 	var out [32]byte
@@ -267,70 +352,41 @@ func (l *ExplorationEpisodeLedger) computeLaunchSeal(rec TrustedTaskLaunchRecord
 	return out
 }
 
-// IssueTrustedDevTaskLaunch verifies that taskID belongs to the pinned dev_calibration split AND
-// that workspaceInitialFiles matches the pinned task's exact InitialFilesSHA256 byte-for-byte
-// before minting a sealed TrustedTaskLaunchRecord for sessionID (Sol R3 P1-3).
-func (l *ExplorationEpisodeLedger) IssueTrustedDevTaskLaunch(
-	taskID, sessionID string,
-	workspaceInitialFiles map[string]string,
-	launchedAt time.Time,
-) (TrustedTaskLaunchRecord, error) {
-	if l == nil {
-		return TrustedTaskLaunchRecord{}, fmt.Errorf("%w: nil episode ledger", ErrCalibrationSplitContamination)
+func canonicalFilePath(p string) string {
+	trimmed := strings.TrimSpace(p)
+	if trimmed == "" {
+		return ""
 	}
-	tid := strings.TrimSpace(taskID)
-	sid := strings.TrimSpace(sessionID)
-	if tid == "" || sid == "" {
-		return TrustedTaskLaunchRecord{}, fmt.Errorf("%w: taskId and sessionId are required", ErrCalibrationRecordInvalid)
+	if abs, err := filepath.Abs(trimmed); err == nil {
+		trimmed = abs
 	}
-	wantInitSHA, ok := l.devTaskInitSHA[tid]
-	if !ok || wantInitSHA == "" {
-		return TrustedTaskLaunchRecord{}, fmt.Errorf("%w: task %q is not a registered dev_calibration task in pinned manifest %s", ErrCalibrationSplitContamination, tid, l.manifestSHA256)
+	if resolved, err := filepath.EvalSymlinks(trimmed); err == nil {
+		trimmed = resolved
 	}
-	if len(workspaceInitialFiles) == 0 {
-		return TrustedTaskLaunchRecord{}, fmt.Errorf("%w: empty workspace initial files for task %q", ErrCalibrationSplitContamination, tid)
-	}
-	gotInitSHA := aggregateFileContentsSHA256(workspaceInitialFiles)
-	if gotInitSHA != wantInitSHA {
-		return TrustedTaskLaunchRecord{}, fmt.Errorf("%w: workspace initial files digest=%s does not match pinned dev task %q digest=%s (holdout/tampered workspace relabeling blocked)",
-			ErrCalibrationSplitContamination, gotInitSHA, tid, wantInitSHA)
-	}
-	ts := launchedAt.UTC()
-	if ts.IsZero() {
-		ts = time.Now().UTC()
-	}
-	rec := TrustedTaskLaunchRecord{
-		ManifestSHA256:     l.manifestSHA256,
-		SplitID:            CalibrationSplitDev,
-		TaskID:             tid,
-		SessionID:          sid,
-		InitialFilesSHA256: gotInitSHA,
-		LaunchedAtUTC:      ts.Format(time.RFC3339Nano),
-	}
-	rec.launchSeal = l.computeLaunchSeal(rec)
-	return rec, nil
+	return trimmed
 }
 
-// IssueTrustedDevTaskLaunchFromDir hashes all non-hidden regular files in workspaceDir on disk
-// and delegates to IssueTrustedDevTaskLaunch so a holdout directory can never be relabeled as a
-// dev_calibration task (Sol R3 P1-3).
-func (l *ExplorationEpisodeLedger) IssueTrustedDevTaskLaunchFromDir(
-	taskID, sessionID, workspaceDir string,
-	launchedAt time.Time,
-) (TrustedTaskLaunchRecord, error) {
+func hashWorkspaceInitialFilesOnDisk(workspaceDir string) (canonicalDir string, initSHA string, err error) {
 	dir := strings.TrimSpace(workspaceDir)
 	if dir == "" {
-		return TrustedTaskLaunchRecord{}, fmt.Errorf("%w: empty workspaceDir", ErrCalibrationSplitContamination)
+		return "", "", fmt.Errorf("%w: empty workspaceDir", ErrCalibrationSplitContamination)
+	}
+	absDir, err := filepath.Abs(dir)
+	if err != nil {
+		return "", "", fmt.Errorf("%w: resolve workspaceDir %q: %v", ErrCalibrationSplitContamination, dir, err)
+	}
+	if resolved, evalErr := filepath.EvalSymlinks(absDir); evalErr == nil {
+		absDir = resolved
 	}
 	files := make(map[string]string)
-	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
+	walkErr := filepath.WalkDir(absDir, func(path string, d fs.DirEntry, werr error) error {
+		if werr != nil {
+			return werr
 		}
-		if path == dir {
+		if path == absDir {
 			return nil
 		}
-		rel, err := filepath.Rel(dir, path)
+		rel, err := filepath.Rel(absDir, path)
 		if err != nil {
 			return err
 		}
@@ -355,51 +411,230 @@ func (l *ExplorationEpisodeLedger) IssueTrustedDevTaskLaunchFromDir(
 		files[relSlash] = string(raw)
 		return nil
 	})
-	if err != nil {
-		return TrustedTaskLaunchRecord{}, fmt.Errorf("%w: inspect workspaceDir %q: %v", ErrCalibrationSplitContamination, dir, err)
+	if walkErr != nil {
+		return "", "", fmt.Errorf("%w: inspect workspaceDir %q: %v", ErrCalibrationSplitContamination, dir, walkErr)
 	}
-	return l.IssueTrustedDevTaskLaunch(taskID, sessionID, files, launchedAt)
+	if len(files) == 0 {
+		return "", "", fmt.Errorf("%w: empty workspaceDir %q", ErrCalibrationSplitContamination, dir)
+	}
+	return absDir, aggregateFileContentsSHA256(files), nil
 }
 
-func (l *ExplorationEpisodeLedger) verifyTrustedLaunch(launch TrustedTaskLaunchRecord) error {
-	if l == nil {
-		return fmt.Errorf("%w: nil episode ledger", ErrCalibrationSplitContamination)
+func (l *ExplorationEpisodeLedger) verifySessionMetadataJSON(rawMeta json.RawMessage, taskID, workspaceDir, initFilesSHA256, launchNonce, attestation string) error {
+	if len(rawMeta) == 0 {
+		return fmt.Errorf("%w: session metadata missing required %s launch attestation", ErrCalibrationSplitContamination, devSessionLaunchMetadataKey)
 	}
-	if launch.ManifestSHA256 != l.manifestSHA256 || launch.SplitID != CalibrationSplitDev {
-		return fmt.Errorf("%w: launch record manifest/split mismatch", ErrCalibrationSplitContamination)
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(rawMeta, &top); err != nil {
+		return fmt.Errorf("%w: parse session metadata json: %v", ErrCalibrationSplitContamination, err)
 	}
-	wantInitSHA, ok := l.devTaskInitSHA[launch.TaskID]
-	if !ok || wantInitSHA == "" || launch.InitialFilesSHA256 != wantInitSHA {
-		return fmt.Errorf("%w: launch record task %q or initialFiles digest invalid for pinned dev_calibration manifest", ErrCalibrationSplitContamination, launch.TaskID)
+	rawAtt, ok := top[devSessionLaunchMetadataKey]
+	if !ok || len(rawAtt) == 0 {
+		return fmt.Errorf("%w: session metadata missing %s attestation (holdout/unattested session pairing blocked)", ErrCalibrationSplitContamination, devSessionLaunchMetadataKey)
 	}
-	if strings.TrimSpace(launch.SessionID) == "" || strings.TrimSpace(launch.LaunchedAtUTC) == "" {
-		return fmt.Errorf("%w: launch record missing sessionId or launchedAtUtc", ErrCalibrationRecordInvalid)
+	var att devSessionLaunchAttestation
+	if err := json.Unmarshal(rawAtt, &att); err != nil {
+		return fmt.Errorf("%w: parse %s attestation: %v", ErrCalibrationSplitContamination, devSessionLaunchMetadataKey, err)
 	}
-	expectedSeal := l.computeLaunchSeal(launch)
-	if subtle.ConstantTimeCompare(launch.launchSeal[:], expectedSeal[:]) != 1 {
-		return fmt.Errorf("%w: launch record cryptographic seal invalid or forged", ErrCalibrationSplitContamination)
+	if att.ManifestSHA256 != l.manifestSHA256 ||
+		att.SplitID != string(CalibrationSplitDev) ||
+		att.TaskID != taskID ||
+		att.WorkspaceDir != workspaceDir ||
+		att.InitialFilesSHA256 != initFilesSHA256 ||
+		att.LaunchNonce != launchNonce {
+		return fmt.Errorf("%w: session metadata launch attestation fields mismatch registered dev workspace launch", ErrCalibrationSplitContamination)
+	}
+	wantAtt := l.computeWorkspaceAttestation(taskID, workspaceDir, initFilesSHA256, launchNonce)
+	if subtle.ConstantTimeCompare([]byte(att.Attestation), []byte(wantAtt)) != 1 ||
+		subtle.ConstantTimeCompare([]byte(att.Attestation), []byte(attestation)) != 1 {
+		return fmt.Errorf("%w: session metadata launch attestation MAC invalid", ErrCalibrationSplitContamination)
 	}
 	return nil
 }
 
-// RegisterEpisode immutably binds one SessionID strictly from a cryptographically verified
-// TrustedTaskLaunchRecord issued by this ledger, assigning its arm strictly from
-// (seed, split, taskID, sessionID) independent of stratumKey so stratum changes can NEVER switch
-// arms and holdout sessions can NEVER be relabeled as dev tasks (Sol R2 P1-3, Sol R3 P1-3).
-func (l *ExplorationEpisodeLedger) RegisterEpisode(launch TrustedTaskLaunchRecord, stratumKey string) (ExplorationEpisodeRegistration, error) {
-	if err := l.verifyTrustedLaunch(launch); err != nil {
-		return ExplorationEpisodeRegistration{}, err
+func (l *ExplorationEpisodeLedger) verifySessionRowAttestationInSQLite(ctx context.Context, dbPath, sessionID, taskID, workspaceDir, initFilesSHA256, launchNonce, attestation string) (createdAtUTC string, goal string, err error) {
+	if strings.TrimSpace(dbPath) == "" {
+		return "", "", fmt.Errorf("%w: empty session dbPath for empirical launch verification", ErrCalibrationSplitContamination)
 	}
-	tid := launch.TaskID
-	sid := launch.SessionID
+	db, err := openSQLiteSnapshotDB(dbPath, false)
+	if err != nil {
+		return "", "", fmt.Errorf("%w: open session db %q: %v", ErrCalibrationSplitContamination, dbPath, err)
+	}
+	defer db.Close()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var rawCreated, rawGoal string
+	var meta sql.NullString
+	err = db.QueryRowContext(ctx, `SELECT created_at, goal, metadata_json FROM sessions WHERE id = ?`, sessionID).Scan(&rawCreated, &rawGoal, &meta)
+	if err != nil {
+		return "", "", fmt.Errorf("%w: session %q not found in sqlite db %q: %v", ErrCalibrationSplitContamination, sessionID, dbPath, err)
+	}
+	if !meta.Valid {
+		return "", "", fmt.Errorf("%w: session %q has NULL metadata_json in sqlite db %q (cannot prove workspace launch origin)", ErrCalibrationSplitContamination, sessionID, dbPath)
+	}
+	if err := l.verifySessionMetadataJSON(json.RawMessage(meta.String), taskID, workspaceDir, initFilesSHA256, launchNonce, attestation); err != nil {
+		return "", "", err
+	}
+	createdAt := strings.TrimSpace(rawCreated)
+	if parsed, parseErr := time.Parse(time.RFC3339Nano, createdAt); parseErr == nil {
+		createdAt = parsed.UTC().Format(time.RFC3339Nano)
+	}
+	return createdAt, rawGoal, nil
+}
+
+// LaunchAndRegisterDevEpisode is the SOLE empirical task-launch and episode-registration boundary
+// (Sol R4 P1-3). It:
+//  1. Verifies taskID belongs to the pinned dev_calibration split;
+//  2. Walks and hashes workspaceDir on disk byte-for-byte against task.InitialFileSHA256;
+//  3. Mints a fresh per-launch 128-bit nonce and keyed MAC embedded in launchCtx.SessionMetadata;
+//  4. Invokes sessionCreator(ctx, launchCtx) to create the fresh Core session directly from that
+//     verified workspace;
+//  5. Reads back the persisted `sessions.metadata` row from Core SQLite to prove the returned
+//     sessionID was genuinely created by THIS measured launch (blocking holdout-session-ID pairing
+//     with genuine dev bytes from another workspace);
+//  6. Immutably registers the episode in the ledger and returns the sealed TrustedTaskLaunchRecord.
+func (l *ExplorationEpisodeLedger) LaunchAndRegisterDevEpisode(
+	ctx context.Context,
+	taskID, workspaceDir, stratumKey string,
+	launchedAt time.Time,
+	sessionCreator func(ctx context.Context, launchCtx DevSessionLaunchContext) (sessionID string, dbPath string, err error),
+) (TrustedTaskLaunchRecord, ExplorationEpisodeRegistration, error) {
+	if l == nil {
+		return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf("%w: nil episode ledger", ErrCalibrationSplitContamination)
+	}
+	if l.simulationOnly {
+		return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf("%w: cannot launch empirical dev episode on a simulation-only ledger", ErrCalibrationSplitContamination)
+	}
+	if sessionCreator == nil {
+		return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf("%w: sessionCreator callback is required", ErrCalibrationRecordInvalid)
+	}
+	tid := strings.TrimSpace(taskID)
 	sk := strings.TrimSpace(stratumKey)
-	if sk == "" {
-		return ExplorationEpisodeRegistration{}, fmt.Errorf("%w: stratumKey is required", ErrCalibrationRecordInvalid)
+	if tid == "" || sk == "" {
+		return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf("%w: taskId and stratumKey are required", ErrCalibrationRecordInvalid)
+	}
+	task, ok := l.devTasks[tid]
+	wantInitSHA := l.devTaskInitSHA[tid]
+	if !ok || wantInitSHA == "" {
+		return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf("%w: task %q is not a registered dev_calibration task in pinned manifest %s", ErrCalibrationSplitContamination, tid, l.manifestSHA256)
+	}
+	canonicalWS, gotInitSHA, err := hashWorkspaceInitialFilesOnDisk(workspaceDir)
+	if err != nil {
+		return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, err
+	}
+	if gotInitSHA != wantInitSHA {
+		return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf("%w: workspace initial files digest=%s does not match pinned dev task %q digest=%s (holdout/tampered workspace relabeling blocked)",
+			ErrCalibrationSplitContamination, gotInitSHA, tid, wantInitSHA)
+	}
+	var nonceRaw [16]byte
+	if _, err := rand.Read(nonceRaw[:]); err != nil {
+		return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf("nevi calibration: generate launch nonce: %w", err)
+	}
+	launchNonce := hex.EncodeToString(nonceRaw[:])
+	attMAC := l.computeWorkspaceAttestation(tid, canonicalWS, gotInitSHA, launchNonce)
+	launchCtx := DevSessionLaunchContext{
+		Task:                 task,
+		VerifiedWorkspaceDir: canonicalWS,
+		InitialFilesSHA256:   gotInitSHA,
+		LaunchNonce:          launchNonce,
+		SessionMetadata: map[string]any{
+			devSessionLaunchMetadataKey: devSessionLaunchAttestation{
+				ManifestSHA256:     l.manifestSHA256,
+				SplitID:            string(CalibrationSplitDev),
+				TaskID:             tid,
+				WorkspaceDir:       canonicalWS,
+				InitialFilesSHA256: gotInitSHA,
+				LaunchNonce:        launchNonce,
+				Attestation:        attMAC,
+			},
+		},
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	sid, dbPath, err := sessionCreator(ctx, launchCtx)
+	if err != nil {
+		return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, err
+	}
+	sid = strings.TrimSpace(sid)
+	dbPath = canonicalFilePath(dbPath)
+	if sid == "" || dbPath == "" {
+		return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf("%w: sessionCreator returned empty sessionId or dbPath", ErrCalibrationRecordInvalid)
+	}
+	if _, exists := l.bySession[sid]; exists {
+		return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf("%w: session %q already registered; cannot rebind or reuse sessionId across launches", ErrCalibrationSplitContamination, sid)
+	}
+	sessCreatedAtUTC, sessGoal, err := l.verifySessionRowAttestationInSQLite(ctx, dbPath, sid, tid, canonicalWS, gotInitSHA, launchNonce, attMAC)
+	if err != nil {
+		return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, err
+	}
+	ts := launchedAt.UTC()
+	if ts.IsZero() {
+		ts = time.Now().UTC()
+	}
+	launch := TrustedTaskLaunchRecord{
+		ManifestSHA256:      l.manifestSHA256,
+		SplitID:             CalibrationSplitDev,
+		TaskID:              tid,
+		SessionID:           sid,
+		WorkspaceDir:        canonicalWS,
+		DBPath:              dbPath,
+		SessionCreatedAtUTC: sessCreatedAtUTC,
+		SessionGoal:         sessGoal,
+		InitialFilesSHA256:  gotInitSHA,
+		LaunchNonce:         launchNonce,
+		Attestation:         attMAC,
+		Empirical:           true,
+		LaunchedAtUTC:       ts.Format(time.RFC3339Nano),
+	}
+	launch.launchSeal = l.computeLaunchSeal(launch)
+	arm, prop := assignPreRegisteredExplorationArm(l.config, tid, sid)
+	reg := ExplorationEpisodeRegistration{
+		ManifestSHA256:      l.manifestSHA256,
+		SplitID:             CalibrationSplitDev,
+		TaskID:              tid,
+		SessionID:           sid,
+		WorkspaceDir:        canonicalWS,
+		DBPath:              dbPath,
+		SessionCreatedAtUTC: sessCreatedAtUTC,
+		SessionGoal:         sessGoal,
+		InitialFilesSHA256:  gotInitSHA,
+		LaunchNonce:         launchNonce,
+		Attestation:         attMAC,
+		Empirical:           true,
+		StratumKey:          sk,
+		AssignedArm:         arm,
+		Propensity:          prop,
+	}
+	l.bySession[sid] = reg
+	return launch, reg, nil
+}
+
+// RegisterSimulatedEpisode registers one synthetic dev_calibration episode strictly on an
+// offline-simulation-only ledger created via NewOfflineSimulationEpisodeLedger (Sol R4 P1-3).
+// Calling this on an empirical ledger fails closed with ErrCalibrationSplitContamination.
+func (l *ExplorationEpisodeLedger) RegisterSimulatedEpisode(taskID, sessionID, stratumKey string) (ExplorationEpisodeRegistration, error) {
+	if l == nil {
+		return ExplorationEpisodeRegistration{}, fmt.Errorf("%w: nil episode ledger", ErrCalibrationSplitContamination)
+	}
+	if !l.simulationOnly {
+		return ExplorationEpisodeRegistration{}, fmt.Errorf("%w: simulated episode registration is forbidden on an empirical ledger", ErrCalibrationSplitContamination)
+	}
+	tid := strings.TrimSpace(taskID)
+	sid := strings.TrimSpace(sessionID)
+	sk := strings.TrimSpace(stratumKey)
+	if tid == "" || sid == "" || sk == "" {
+		return ExplorationEpisodeRegistration{}, fmt.Errorf("%w: taskId, sessionId, and stratumKey are required", ErrCalibrationRecordInvalid)
+	}
+	wantInitSHA, ok := l.devTaskInitSHA[tid]
+	if !ok || wantInitSHA == "" {
+		return ExplorationEpisodeRegistration{}, fmt.Errorf("%w: task %q is not a registered dev_calibration task in pinned manifest %s", ErrCalibrationSplitContamination, tid, l.manifestSHA256)
 	}
 	if existing, ok := l.bySession[sid]; ok {
-		if existing.TaskID != tid || existing.StratumKey != sk || existing.InitialFilesSHA256 != launch.InitialFilesSHA256 {
-			return ExplorationEpisodeRegistration{}, fmt.Errorf("%w: session %q already immutably registered to (%s, %s); cannot rebind to (%s, %s)",
-				ErrCalibrationSplitContamination, sid, existing.TaskID, existing.StratumKey, tid, sk)
+		if existing.TaskID != tid || existing.StratumKey != sk || existing.InitialFilesSHA256 != wantInitSHA {
+			return ExplorationEpisodeRegistration{}, fmt.Errorf("%w: simulated session %q already registered to (%s, %s); cannot rebind",
+				ErrCalibrationSplitContamination, sid, existing.TaskID, existing.StratumKey)
 		}
 		return existing, nil
 	}
@@ -409,10 +644,80 @@ func (l *ExplorationEpisodeLedger) RegisterEpisode(launch TrustedTaskLaunchRecor
 		SplitID:            CalibrationSplitDev,
 		TaskID:             tid,
 		SessionID:          sid,
-		InitialFilesSHA256: launch.InitialFilesSHA256,
+		InitialFilesSHA256: wantInitSHA,
+		Empirical:          false,
 		StratumKey:         sk,
 		AssignedArm:        arm,
 		Propensity:         prop,
+	}
+	l.bySession[sid] = reg
+	return reg, nil
+}
+
+func (l *ExplorationEpisodeLedger) verifyTrustedLaunch(ctx context.Context, launch TrustedTaskLaunchRecord) error {
+	if l == nil {
+		return fmt.Errorf("%w: nil episode ledger", ErrCalibrationSplitContamination)
+	}
+	if l.simulationOnly || !launch.Empirical {
+		return fmt.Errorf("%w: empirical launch record required on empirical ledger", ErrCalibrationSplitContamination)
+	}
+	if launch.ManifestSHA256 != l.manifestSHA256 || launch.SplitID != CalibrationSplitDev {
+		return fmt.Errorf("%w: launch record manifest/split mismatch", ErrCalibrationSplitContamination)
+	}
+	wantInitSHA, ok := l.devTaskInitSHA[launch.TaskID]
+	if !ok || wantInitSHA == "" || launch.InitialFilesSHA256 != wantInitSHA {
+		return fmt.Errorf("%w: launch record task %q or initialFiles digest invalid for pinned dev_calibration manifest", ErrCalibrationSplitContamination, launch.TaskID)
+	}
+	if strings.TrimSpace(launch.SessionID) == "" || strings.TrimSpace(launch.LaunchedAtUTC) == "" ||
+		strings.TrimSpace(launch.WorkspaceDir) == "" || strings.TrimSpace(launch.DBPath) == "" ||
+		strings.TrimSpace(launch.LaunchNonce) == "" || strings.TrimSpace(launch.Attestation) == "" {
+		return fmt.Errorf("%w: launch record missing required session/workspace/attestation fields", ErrCalibrationRecordInvalid)
+	}
+	expectedSeal := l.computeLaunchSeal(launch)
+	if subtle.ConstantTimeCompare(launch.launchSeal[:], expectedSeal[:]) != 1 {
+		return fmt.Errorf("%w: launch record cryptographic seal invalid or forged", ErrCalibrationSplitContamination)
+	}
+	_, _, err := l.verifySessionRowAttestationInSQLite(ctx, launch.DBPath, launch.SessionID, launch.TaskID, launch.WorkspaceDir, launch.InitialFilesSHA256, launch.LaunchNonce, launch.Attestation)
+	return err
+}
+
+// RegisterEpisode verifies a sealed TrustedTaskLaunchRecord produced by LaunchAndRegisterDevEpisode
+// (and its backing SQLite session attestation) and rejects any attempt to forge a record or rebind
+// an already-registered empirical session to a different stratum/task (Sol R2 P1-3, Sol R3 P1-3, Sol R4 P1-3).
+func (l *ExplorationEpisodeLedger) RegisterEpisode(launch TrustedTaskLaunchRecord, stratumKey string) (ExplorationEpisodeRegistration, error) {
+	if err := l.verifyTrustedLaunch(context.Background(), launch); err != nil {
+		return ExplorationEpisodeRegistration{}, err
+	}
+	tid := launch.TaskID
+	sid := launch.SessionID
+	sk := strings.TrimSpace(stratumKey)
+	if sk == "" {
+		return ExplorationEpisodeRegistration{}, fmt.Errorf("%w: stratumKey is required", ErrCalibrationRecordInvalid)
+	}
+	if existing, ok := l.bySession[sid]; ok {
+		if existing.TaskID != tid || existing.StratumKey != sk || existing.InitialFilesSHA256 != launch.InitialFilesSHA256 || existing.LaunchNonce != launch.LaunchNonce {
+			return ExplorationEpisodeRegistration{}, fmt.Errorf("%w: session %q already immutably registered to (%s, %s); cannot rebind to (%s, %s)",
+				ErrCalibrationSplitContamination, sid, existing.TaskID, existing.StratumKey, tid, sk)
+		}
+		return existing, nil
+	}
+	arm, prop := assignPreRegisteredExplorationArm(l.config, tid, sid)
+	reg := ExplorationEpisodeRegistration{
+		ManifestSHA256:      l.manifestSHA256,
+		SplitID:             CalibrationSplitDev,
+		TaskID:              tid,
+		SessionID:           sid,
+		WorkspaceDir:        launch.WorkspaceDir,
+		DBPath:              launch.DBPath,
+		SessionCreatedAtUTC: launch.SessionCreatedAtUTC,
+		SessionGoal:         launch.SessionGoal,
+		InitialFilesSHA256:  launch.InitialFilesSHA256,
+		LaunchNonce:         launch.LaunchNonce,
+		Attestation:         launch.Attestation,
+		Empirical:           true,
+		StratumKey:          sk,
+		AssignedArm:         arm,
+		Propensity:          prop,
 	}
 	l.bySession[sid] = reg
 	return reg, nil
@@ -451,6 +756,9 @@ func EvaluateControlledExplorationOpportunity(
 	if ledger == nil {
 		return ControlledExplorationDecision{}, fmt.Errorf("%w: nil exploration episode ledger", ErrCalibrationSplitContamination)
 	}
+	if ledger.simulationOnly {
+		return ControlledExplorationDecision{}, fmt.Errorf("%w: simulation-only ledger cannot drive empirical controlled exploration", ErrCalibrationSplitContamination)
+	}
 	cfg := ledger.config
 	if err := cfg.Validate(); err != nil {
 		return ControlledExplorationDecision{}, err
@@ -460,8 +768,23 @@ func EvaluateControlledExplorationOpportunity(
 		sessionID = strings.TrimSpace(targetRec.Session.ID)
 	}
 	reg, found := ledger.Lookup(sessionID)
-	if !found {
-		return ControlledExplorationDecision{}, fmt.Errorf("%w: session %q is not registered in pinned dev_calibration episode ledger", ErrCalibrationSplitContamination, sessionID)
+	if !found || !reg.Empirical {
+		return ControlledExplorationDecision{}, fmt.Errorf("%w: session %q is not empirically registered in pinned dev_calibration episode ledger", ErrCalibrationSplitContamination, sessionID)
+	}
+	// Verify that targetRec itself matches the registered empirical session's SQLite backing DB,
+	// creation timestamp, goal, and live persisted launch attestation (blocks substituting a
+	// holdout PublicSessionRecord with a spoofed Session.ID; Sol R4 P1-3).
+	if canonicalFilePath(targetRec.Session.Source) != reg.DBPath {
+		return ControlledExplorationDecision{}, fmt.Errorf("%w: target session source=%q does not match registered db=%q", ErrCalibrationSplitContamination, targetRec.Session.Source, reg.DBPath)
+	}
+	if reg.SessionCreatedAtUTC != "" && targetRec.Session.Created.UTC().Format(time.RFC3339Nano) != reg.SessionCreatedAtUTC {
+		return ControlledExplorationDecision{}, fmt.Errorf("%w: target session created_at mismatch against registered launch", ErrCalibrationSplitContamination)
+	}
+	if targetRec.Session.Thread.Goal != reg.SessionGoal {
+		return ControlledExplorationDecision{}, fmt.Errorf("%w: target session goal mismatch against registered launch", ErrCalibrationSplitContamination)
+	}
+	if _, _, err := ledger.verifySessionRowAttestationInSQLite(ctx, reg.DBPath, reg.SessionID, reg.TaskID, reg.WorkspaceDir, reg.InitialFilesSHA256, reg.LaunchNonce, reg.Attestation); err != nil {
+		return ControlledExplorationDecision{}, err
 	}
 
 	out := ControlledExplorationDecision{
@@ -745,6 +1068,7 @@ type StratumCalibrationEstimate struct {
 type FrozenNEVICalibrationArtifact struct {
 	SchemaVersion     string                       `json:"schemaVersion"`
 	FittedSplitID     CalibrationSplitID           `json:"fittedSplitId"`
+	SimulationOnly    bool                         `json:"simulationOnly,omitempty"`
 	FittedAtUTC       string                       `json:"fittedAtUtc"`
 	TotalRecordsUsed  int                          `json:"totalRecordsUsed"`
 	InfraExcluded     int                          `json:"infraExcluded"`
@@ -805,6 +1129,14 @@ func FitNEVICalibration(
 			return nil, fmt.Errorf("%w: record[%d] (%s,%s,%s) mismatches registered dev episode (%s,%s,%s)",
 				ErrCalibrationSplitContamination, i, r.SplitID, tid, sk, reg.SplitID, reg.TaskID, reg.StratumKey)
 		}
+		if !ledger.simulationOnly {
+			if !reg.Empirical {
+				return nil, fmt.Errorf("%w: record[%d] sessionId=%q lacks empirical launch attestation", ErrCalibrationSplitContamination, i, sid)
+			}
+			if _, _, err := ledger.verifySessionRowAttestationInSQLite(context.Background(), reg.DBPath, reg.SessionID, reg.TaskID, reg.WorkspaceDir, reg.InitialFilesSHA256, reg.LaunchNonce, reg.Attestation); err != nil {
+				return nil, fmt.Errorf("record[%d]: %w", i, err)
+			}
+		}
 
 		// Dedupe strictly per registered SessionID (independent of arm and stepIndex).
 		if seenSession[sid] {
@@ -860,6 +1192,7 @@ func FitNEVICalibration(
 	art := &FrozenNEVICalibrationArtifact{
 		SchemaVersion:    "aci-nevi-calibration-v2",
 		FittedSplitID:    CalibrationSplitDev,
+		SimulationOnly:   ledger.simulationOnly,
 		FittedAtUTC:      ts.Format(time.RFC3339),
 		TotalRecordsUsed: len(records) - infraExcluded,
 		InfraExcluded:    infraExcluded,
@@ -902,9 +1235,42 @@ func VerifyCalibrationArtifactHash(art *FrozenNEVICalibrationArtifact) error {
 }
 
 // ConvertArtifactStratumToNEVIInput converts one calibrated stratum from a cryptographically
-// verified, digest-pinned FrozenNEVICalibrationArtifact into an ACINEVIInput interval using the
-// artifact's own pinned TaskSuccessValueTokens (Sol R1 P2-8, Carbon R1 P1-2, Sol R2 P2-7).
+// verified, digest-pinned EMPIRICAL FrozenNEVICalibrationArtifact into an ACINEVIInput interval
+// using the artifact's own pinned TaskSuccessValueTokens (Sol R1 P2-8, Carbon R1 P1-2, Sol R2 P2-7,
+// Sol R4 P1-3). SimulationOnly artifacts are rejected fail-closed.
 func ConvertArtifactStratumToNEVIInput(
+	art *FrozenNEVICalibrationArtifact,
+	expectedDigest string,
+	stratumKey string,
+) (ACINEVIInput, error) {
+	if art != nil && art.SimulationOnly {
+		return ACINEVIInput{
+			UtilityUnit:        "equiv_token_budget_units",
+			BaseCompletionProb: ACIInterval{Known: false},
+			IncrementalValue:   ACIInterval{Known: false},
+		}, fmt.Errorf("%w: simulation-only calibration artifact cannot be converted as empirical NEVI input", ErrCalibrationSplitContamination)
+	}
+	return convertArtifactStratumToNEVIInputInternal(art, expectedDigest, stratumKey)
+}
+
+// ConvertSimulatedArtifactStratumToNEVIInput explicitly converts one stratum from an offline
+// SimulationOnly calibration artifact for offline estimator validation (Sol R4 P1-3).
+func ConvertSimulatedArtifactStratumToNEVIInput(
+	art *FrozenNEVICalibrationArtifact,
+	expectedDigest string,
+	stratumKey string,
+) (ACINEVIInput, error) {
+	if art == nil || !art.SimulationOnly {
+		return ACINEVIInput{
+			UtilityUnit:        "equiv_token_budget_units",
+			BaseCompletionProb: ACIInterval{Known: false},
+			IncrementalValue:   ACIInterval{Known: false},
+		}, fmt.Errorf("%w: expected simulation-only calibration artifact", ErrCalibrationSplitContamination)
+	}
+	return convertArtifactStratumToNEVIInputInternal(art, expectedDigest, stratumKey)
+}
+
+func convertArtifactStratumToNEVIInputInternal(
 	art *FrozenNEVICalibrationArtifact,
 	expectedDigest string,
 	stratumKey string,
@@ -1268,7 +1634,7 @@ func SimulateNEVICalibrationOffline(seed string, scenarios []DeterministicCalibr
 		return nil, nil, nil, err
 	}
 	manifest := BuildPhase3CorpusSpec()
-	ledger, err := NewExplorationEpisodeLedger(fitCfg.ExplorationConfig, &manifest, manifest.CorpusManifestSHA256)
+	ledger, err := NewOfflineSimulationEpisodeLedger(fitCfg.ExplorationConfig, &manifest, manifest.CorpusManifestSHA256)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -1278,7 +1644,6 @@ func SimulateNEVICalibrationOffline(seed string, scenarios []DeterministicCalibr
 			devTasks = append(devTasks, t)
 		}
 	}
-	launchBaseTime := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
 	var logs []NEVIExplorationOutcomeRecord
 	for _, sc := range scenarios {
 		for i := 0; i < sc.Samples; i++ {
@@ -1286,11 +1651,7 @@ func SimulateNEVICalibrationOffline(seed string, scenarios []DeterministicCalibr
 			taskID := devTask.TaskID
 			sessionID := fmt.Sprintf("sess_sim_%s_%04d", sc.StratumKey, i)
 			digest := fmt.Sprintf("ev_%s_%04d", sc.StratumKey, i)
-			launch, err := ledger.IssueTrustedDevTaskLaunch(taskID, sessionID, devTask.InitialFiles, launchBaseTime)
-			if err != nil {
-				return nil, nil, nil, err
-			}
-			reg, err := ledger.RegisterEpisode(launch, sc.StratumKey)
+			reg, err := ledger.RegisterSimulatedEpisode(taskID, sessionID, sc.StratumKey)
 			if err != nil {
 				return nil, nil, nil, err
 			}

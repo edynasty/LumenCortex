@@ -202,11 +202,12 @@ type LearnedPrecedentArtifact struct {
 // closure, and enforcing single-snapshot composite FenceEpoch consistency in ValidateExposure
 // (Sol R2 P1-2, Sol R3 P1-2, Carbon R3-01).
 type RoutedSQLiteSnapshotWorld struct {
-	DBBySession   map[string]string
-	DefaultDBPath string
-	Immutable     bool
-	Obs           map[string]bool
-	Versions      map[string]string
+	DBBySession    map[string]string
+	DefaultDBPath  string
+	Immutable      bool
+	Obs            map[string]bool
+	Versions       map[string]string
+	OnAfterAcquire func()
 }
 
 func (w *RoutedSQLiteSnapshotWorld) dbForSession(sid string) string {
@@ -274,12 +275,49 @@ type routedDBEpoch struct {
 	storeEpoch uint64
 }
 
-func computeCompositeRoutedEpoch(entries []routedDBEpoch) uint64 {
+func computeCompositeRoutedEpoch(
+	entries []routedDBEpoch,
+	derived map[string][]string,
+	fenced map[string]bool,
+	dbBySession map[string]string,
+	defaultDB string,
+) uint64 {
 	var b strings.Builder
-	b.WriteString("routed-snapshot-epoch-v1\n")
+	b.WriteString("routed-snapshot-epoch-v2\n")
 	for _, e := range entries {
-		fmt.Fprintf(&b, "%s=%d:%d\n", e.db, e.fenceEpoch, e.storeEpoch)
+		fmt.Fprintf(&b, "db:%s=%d:%d\n", e.db, e.fenceEpoch, e.storeEpoch)
 	}
+	fencedKeys := make([]string, 0, len(fenced))
+	for k, v := range fenced {
+		if v {
+			fencedKeys = append(fencedKeys, k)
+		}
+	}
+	slices.Sort(fencedKeys)
+	for _, k := range fencedKeys {
+		fmt.Fprintf(&b, "fence:%s\n", k)
+	}
+	derivedKeys := make([]string, 0, len(derived))
+	for k := range derived {
+		derivedKeys = append(derivedKeys, k)
+	}
+	slices.Sort(derivedKeys)
+	for _, child := range derivedKeys {
+		parents := slices.Clone(derived[child])
+		slices.Sort(parents)
+		for _, parent := range parents {
+			fmt.Fprintf(&b, "edge:%s->%s\n", child, parent)
+		}
+	}
+	routeKeys := make([]string, 0, len(dbBySession))
+	for k := range dbBySession {
+		routeKeys = append(routeKeys, k)
+	}
+	slices.Sort(routeKeys)
+	for _, k := range routeKeys {
+		fmt.Fprintf(&b, "route:%s=%s\n", k, strings.TrimSpace(dbBySession[k]))
+	}
+	fmt.Fprintf(&b, "default_db:%s\n", strings.TrimSpace(defaultDB))
 	sum := sha256.Sum256([]byte(b.String()))
 	return binary.BigEndian.Uint64(sum[:8])
 }
@@ -333,7 +371,7 @@ func (w *RoutedSQLiteSnapshotWorld) scanAllDBs(ctx context.Context, keys Snapsho
 			merged.Versions[k] = v
 		}
 	}
-	composite := computeCompositeRoutedEpoch(epochs)
+	composite := computeCompositeRoutedEpoch(epochs, merged.SessionDerivedFrom, merged.FencedSessions, w.DBBySession, w.DefaultDBPath)
 	merged.Revision = SnapshotRevision{
 		StoreEpoch: composite,
 		FenceEpoch: composite,
@@ -381,6 +419,9 @@ func (w *RoutedSQLiteSnapshotWorld) AcquireSnapshot(ctx context.Context, keys Sn
 	fullClosure := expandDerivedClosure(keys.Sessions, merged.SessionDerivedFrom)
 	if err := w.verifyClosureRoutingAndExistence(ctx, fullClosure, merged.FencedSessions); err != nil {
 		return nil, err
+	}
+	if w.OnAfterAcquire != nil {
+		w.OnAfterAcquire()
 	}
 	return merged, nil
 }
@@ -1343,10 +1384,14 @@ func verificationFailureBoundToObligation(
 	if st.EvidenceAudit != nil && st.EvidenceAudit.TaskStateVersion > 0 {
 		if ts, ok := tsByVersion[st.EvidenceAudit.TaskStateVersion]; ok && ts != nil && ts.State.Verification != nil {
 			v := ts.State.Verification
+			// Inspect ONLY the current/latest failed verification attempt (Attempts is oldest-first
+			// and Feedback is the last bounded failure feedback; never bind a current unrelated
+			// gate failure via a stale pre-edit historical attempt — Sol R4 P1-1).
 			candidates = append(candidates, v.Feedback)
-			for _, att := range v.Attempts {
-				candidates = append(candidates, att.Feedback)
-				candidates = append(candidates, att.Checks...)
+			if n := len(v.Attempts); n > 0 {
+				lastAtt := v.Attempts[n-1]
+				candidates = append(candidates, lastAtt.Feedback)
+				candidates = append(candidates, lastAtt.Checks...)
 			}
 		}
 	}

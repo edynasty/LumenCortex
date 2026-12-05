@@ -811,7 +811,43 @@ class _WorkerRPC:
             "kwargs": {k: _encode_arg(v) for k, v in kwargs.items()},
         })
 
-    def close(self):
+    def close_strict(self):
+        try:
+            self._req_w.write(json.dumps({"op": "shutdown"}) + "\n")
+            self._req_w.flush()
+            ack_line = self._resp_r.readline()
+        except Exception as exc:
+            self.close_best_effort()
+            raise _InfraFailure("WorkerShutdownIOError", f"shutdown rpc failed: {exc}")
+        if not ack_line:
+            self.close_best_effort()
+            raise _InfraFailure("WorkerShutdownNoAck", "worker closed stdout without acknowledging shutdown")
+        try:
+            ack = json.loads(ack_line)
+        except Exception as exc:
+            self.close_best_effort()
+            raise _InfraFailure("WorkerShutdownBadAck", f"invalid shutdown ack: {exc}")
+        if not (isinstance(ack, dict) and ack.get("ok") is True and ack.get("shutdown") is True):
+            self.close_best_effort()
+            raise _InfraFailure("WorkerShutdownRejected", f"unexpected shutdown ack: {ack}")
+        for fh in (self._req_w, self._resp_r):
+            try:
+                fh.close()
+            except Exception:
+                pass
+        try:
+            rc = self._proc.wait(timeout=2)
+        except Exception as exc:
+            try:
+                self._proc.kill()
+                self._proc.wait(timeout=2)
+            except Exception:
+                pass
+            raise _InfraFailure("WorkerShutdownTimeout", f"worker did not exit cleanly within timeout: {exc}")
+        if rc != 0:
+            raise _InfraFailure("WorkerNonZeroExit", f"worker exited with non-zero status {rc} during shutdown")
+
+    def close_best_effort(self):
         try:
             self._req_w.write(json.dumps({"op": "shutdown"}) + "\n")
             self._req_w.flush()
@@ -881,12 +917,18 @@ def _main():
         sys.stderr.write(f"{kind}: {exc}\n")
         verdict_fd.write(f"INFRA_ERROR:{token}:{kind}\n")
         verdict_fd.flush()
-        rpc.close()
+        rpc.close_best_effort()
         os._exit(99)
     except Exception as exc:
         exc_name = type(exc).__name__
         sys.stderr.write(f"{exc_name}: {exc}\n")
-        rpc.close()
+        try:
+            rpc.close_strict()
+        except _InfraFailure as shutdown_exc:
+            sys.stderr.write(f"{shutdown_exc.kind}: {shutdown_exc}\n")
+            verdict_fd.write(f"INFRA_ERROR:{token}:{shutdown_exc.kind}\n")
+            verdict_fd.flush()
+            os._exit(99)
         if exc_name in allowed_exc:
             verdict_fd.write(f"VERIFY_FAIL:{token}:{exc_name}\n")
             verdict_fd.flush()
@@ -894,7 +936,13 @@ def _main():
         verdict_fd.write(f"INFRA_ERROR:{token}:{exc_name}\n")
         verdict_fd.flush()
         os._exit(99)
-    rpc.close()
+    try:
+        rpc.close_strict()
+    except _InfraFailure as shutdown_exc:
+        sys.stderr.write(f"{shutdown_exc.kind}: {shutdown_exc}\n")
+        verdict_fd.write(f"INFRA_ERROR:{token}:{shutdown_exc.kind}\n")
+        verdict_fd.flush()
+        os._exit(99)
     verdict_fd.write(f"PASS:{token}\n")
     verdict_fd.flush()
     os._exit(0)
@@ -1020,6 +1068,8 @@ def _main():
         req = json.loads(line)
         op = req.get("op")
         if op == "shutdown":
+            resp_f.write(json.dumps({"ok": True, "shutdown": True}) + "\n")
+            resp_f.flush()
             break
         try:
             if op == "import":
