@@ -1160,25 +1160,22 @@ func TestStage1BDeepSeekThinkingEchoStoreNonSerializableAndIsolated(t *testing.T
 func TestStage1BDeepSeekSolDeltaRegressions(t *testing.T) {
 	const testCred = "sk-deepseek-sol-regression-cred-9988"
 
-	// --- P1-2a: Split credential across delta.reasoning_content on malformed DSML ---
+	// --- P1-2a: Split credential across delta.reasoning_content on real malformed DSML ---
 	t.Run("split_cred_in_reasoning_with_malformed_dsml_halts_globally", func(t *testing.T) {
+		const malformedDSMLClosing = "</｜｜DSML｜｜ parameter>\n</｜｜DSML｜｜ invoke>\n</｜｜DSML｜｜ calls>"
 		half1 := testCred[:len(testCred)/2]
 		half2 := testCred[len(testCred)/2:]
-		sseBody := strings.Join([]string{
-			sseEvent(fmt.Sprintf(`{"id":"c1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"role":"assistant","reasoning_content":%q},"finish_reason":null}]}`, "prefix "+half1)),
-			sseEvent(fmt.Sprintf(`{"id":"c1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"reasoning_content":%q},"finish_reason":null}]}`, half2+" suffix")),
-			sseEvent(`{"id":"c1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"content":"<｜DSML｜function_calls><｜DSML｜invoke name=\"read_file\">"},"finish_reason":null}]}`),
-			sseEvent(`{"id":"c1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`),
-			sseEvent(`{"id":"c1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[],"usage":{"prompt_tokens":100,"completion_tokens":32,"total_tokens":132,"completion_tokens_details":{"reasoning_tokens":16}}}`),
-			sseEvent(`[DONE]`),
-		}, "")
-		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
-			_, _ = io.WriteString(w, sseBody)
-		}))
-		defer srv.Close()
-
-		ep, _ := url.Parse(srv.URL + deepseekPreflightRoute)
+		buildSSE := func(r1, r2 string) string {
+			return strings.Join([]string{
+				sseEvent(fmt.Sprintf(`{"id":"c1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"role":"assistant","reasoning_content":%q},"finish_reason":null}]}`, r1)),
+				sseEvent(fmt.Sprintf(`{"id":"c1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"reasoning_content":%q},"finish_reason":null}]}`, r2)),
+				sseEvent(fmt.Sprintf(`{"id":"c1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"content":%q},"finish_reason":null}]}`, malformedDSMLClosing)),
+				sseEvent(`{"id":"c1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`),
+				sseEvent(`{"id":"c1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[],"usage":{"prompt_tokens":100,"completion_tokens":32,"total_tokens":132,"completion_tokens_details":{"reasoning_tokens":16}}}`),
+				sseEvent(`[DONE]`),
+			}, "")
+		}
+		ep, _ := url.Parse("https://local-dsml.invalid" + deepseekPreflightRoute)
 		reqPayload, err := BuildOpenAIChatRequest(Stage1DeepSeekModelConfig(), []ObservableMessage{
 			{Seq: 1, Role: "system", Content: DefaultSystemPrompt},
 			{Seq: 2, Role: "user", Content: "split cred in reasoning + dsml"},
@@ -1186,13 +1183,51 @@ func TestStage1BDeepSeekSolDeltaRegressions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		res, err := executeDeepSeekViaCoreProvider(context.Background(), ep, srv.Client().Transport, testCred,
-			deepseekPreflightModel, deepseekPreflightModel, "req-p1-2a", "exp002r/test/p1-2a", reqPayload, nil, StandardToolNames(), 8192, 10*time.Second)
+		// Control check: without credential, the exact fixture triggers Core's DSML rejection (arm-local fault).
+		_, controlErr := executeDeepSeekViaCoreProvider(context.Background(), ep,
+			staticResponseRoundTripper{status: http.StatusOK, contentType: "text/event-stream; charset=utf-8", body: []byte(buildSSE("safe part 1", "safe part 2"))},
+			testCred, deepseekPreflightModel, deepseekPreflightModel, "req-p1-2a-ctrl", "exp002r/test/p1-2a-ctrl", reqPayload, nil, StandardToolNames(), 8192, 10*time.Second)
+		if !errors.Is(controlErr, errDeepSeekContent) || extractDeepSeekContentFault(controlErr) != DeepSeekFaultMalformedDSMLStop {
+			t.Fatalf("control fixture must exercise Core DSML rejection (%s), got err=%v", DeepSeekFaultMalformedDSMLStop, controlErr)
+		}
+		// With split credential across delta.reasoning_content, bridge MUST halt globally before DSML settlement.
+		res, err := executeDeepSeekViaCoreProvider(context.Background(), ep,
+			staticResponseRoundTripper{status: http.StatusOK, contentType: "text/event-stream; charset=utf-8", body: []byte(buildSSE("prefix "+half1, half2+" suffix"))},
+			testCred, deepseekPreflightModel, deepseekPreflightModel, "req-p1-2a", "exp002r/test/p1-2a", reqPayload, nil, StandardToolNames(), 8192, 10*time.Second)
 		if err == nil || err.Error() != "DEEPSEEK_RESPONSE_CREDENTIAL_REFLECTION" || errors.Is(err, errDeepSeekContent) {
 			t.Fatalf("expected global DEEPSEEK_RESPONSE_CREDENTIAL_REFLECTION, got err=%v", err)
 		}
 		if !res.Echo.IsZero() {
 			t.Fatalf("expected Echo cleared on error")
+		}
+	})
+
+	// --- P1-2c: Split credential across delta.content with intervening message.content + real DSML ---
+	t.Run("split_cred_in_delta_content_with_intervening_message_and_dsml_halts_globally", func(t *testing.T) {
+		const malformedDSMLClosing = "</｜｜DSML｜｜ parameter>\n</｜｜DSML｜｜ invoke>\n</｜｜DSML｜｜ calls>"
+		half1 := testCred[:len(testCred)/2]
+		half2 := testCred[len(testCred)/2:]
+		sseBody := strings.Join([]string{
+			sseEvent(fmt.Sprintf(`{"id":"c2","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"role":"assistant","content":%q},"finish_reason":null}]}`, "prefix "+half1)),
+			sseEvent(`{"id":"c2","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"message":{"content":"INTERVENING_BREAKER"},"finish_reason":null}]}`),
+			sseEvent(fmt.Sprintf(`{"id":"c2","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"content":%q},"finish_reason":null}]}`, half2+" "+malformedDSMLClosing)),
+			sseEvent(`{"id":"c2","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`),
+			sseEvent(`{"id":"c2","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[],"usage":{"prompt_tokens":100,"completion_tokens":32,"total_tokens":132,"completion_tokens_details":{"reasoning_tokens":16}}}`),
+			sseEvent(`[DONE]`),
+		}, "")
+		ep, _ := url.Parse("https://local-dsml-delta.invalid" + deepseekPreflightRoute)
+		reqPayload, err := BuildOpenAIChatRequest(Stage1DeepSeekModelConfig(), []ObservableMessage{
+			{Seq: 1, Role: "system", Content: DefaultSystemPrompt},
+			{Seq: 2, Role: "user", Content: "split cred in delta.content with intervening message.content + dsml"},
+		}, StandardToolNames())
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = executeDeepSeekViaCoreProvider(context.Background(), ep,
+			staticResponseRoundTripper{status: http.StatusOK, contentType: "text/event-stream; charset=utf-8", body: []byte(sseBody)},
+			testCred, deepseekPreflightModel, deepseekPreflightModel, "req-p1-2c", "exp002r/test/p1-2c", reqPayload, nil, StandardToolNames(), 8192, 10*time.Second)
+		if err == nil || err.Error() != "DEEPSEEK_RESPONSE_CREDENTIAL_REFLECTION" || errors.Is(err, errDeepSeekContent) {
+			t.Fatalf("expected global DEEPSEEK_RESPONSE_CREDENTIAL_REFLECTION despite intervening message.content, got err=%v", err)
 		}
 	})
 

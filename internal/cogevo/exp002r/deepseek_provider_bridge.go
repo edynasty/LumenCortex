@@ -752,10 +752,12 @@ func auditDeepSeekRawSSE(raw []byte, expectedModel, credential string, thinkingE
 	indexRawToolArgs := map[int64]*strings.Builder{}
 	var completedArgs []string
 	var joinedReasoning []byte
-	var joinedContent []byte
+	var joinedDeltaContent []byte
+	var joinedMessageContent []byte
 	defer func() {
 		clear(joinedReasoning)
-		clear(joinedContent)
+		clear(joinedDeltaContent)
+		clear(joinedMessageContent)
 	}()
 	for {
 		line, err := reader.ReadString('\n')
@@ -874,7 +876,11 @@ func auditDeepSeekRawSSE(raw []byte, expectedModel, credential string, thinkingE
 											if json.Unmarshal(rawContent, &s) != nil {
 												audit.MalformedChunk = true
 											} else if credential != "" && len(s) > 0 {
-												joinedContent = append(joinedContent, s...)
+												if subKey == "delta" {
+													joinedDeltaContent = append(joinedDeltaContent, s...)
+												} else {
+													joinedMessageContent = append(joinedMessageContent, s...)
+												}
 											}
 										}
 										if rawRole, hasRole := subObj["role"]; hasRole && !bytes.Equal(bytes.TrimSpace(rawRole), []byte("null")) {
@@ -955,7 +961,9 @@ func auditDeepSeekRawSSE(raw []byte, expectedModel, credential string, thinkingE
 	}
 	if credential != "" {
 		credBytes := []byte(credential)
-		if bytes.Contains(joinedReasoning, credBytes) || bytes.Contains(joinedContent, credBytes) {
+		if bytes.Contains(joinedReasoning, credBytes) ||
+			bytes.Contains(joinedDeltaContent, credBytes) ||
+			bytes.Contains(joinedMessageContent, credBytes) {
 			audit.CredentialReflected = true
 		}
 	}
