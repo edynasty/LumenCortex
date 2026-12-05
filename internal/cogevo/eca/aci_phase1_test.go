@@ -644,14 +644,25 @@ func TestACIPhase1_12_PrivacyProvenancePurgeInjectionAndHiddenReasoning(t *testi
 			ctrl.Monitor.StepsObserved, ctrl.Monitor.ModelRequests)
 	}
 
-	// B. PrivacyWithheld suppresses WITHOUT leaking CandidateID.
+	// B. PrivacyWithheld and SourceFenced MUST be publicly indistinguishable from Candidate == nil (SOL-P1-1).
+	decNil := ctrl.EvaluateShadow(ACIStepInput{
+		StepIndex: 1, EvidenceHypothesisConflict: true, EvidenceRevision: 1, EvidenceDigest: "e1", Candidate: nil,
+	})
 	candPriv := makeValidACICandidate("secret_cand", "v1", "KeyError")
 	candPriv.L2Verdict.Privacy = PrivacyWithheld
 	decPriv := ctrl.EvaluateShadow(ACIStepInput{
 		StepIndex: 1, EvidenceHypothesisConflict: true, EvidenceRevision: 1, EvidenceDigest: "e1", Candidate: candPriv,
 	})
-	if decPriv.Decision != ACISuppressCandidate || decPriv.ReasonCode != ReasonPrivacyWithheld || decPriv.CandidateID != "" {
-		t.Fatalf("privacy withheld must suppress with empty CandidateID, got %+v", decPriv)
+	candFenced := makeValidACICandidate("fenced_cand", "v1", "KeyError")
+	candFenced.SourceFenced = true
+	decFenced := ctrl.EvaluateShadow(ACIStepInput{
+		StepIndex: 1, EvidenceHypothesisConflict: true, EvidenceRevision: 1, EvidenceDigest: "e1", Candidate: candFenced,
+	})
+	bNil, _ := json.Marshal(decNil)
+	bPriv, _ := json.Marshal(decPriv)
+	bFenced, _ := json.Marshal(decFenced)
+	if string(bNil) != string(bPriv) || string(bNil) != string(bFenced) {
+		t.Fatalf("privacy non-interference violated:\n  nil=%s\n  priv=%s\n  fenced=%s", bNil, bPriv, bFenced)
 	}
 
 	// C. Missing provenance suppressed.
@@ -803,4 +814,244 @@ func TestACIPhase1_13_DeterministicCausalShadowReplayAndCorpusCoverage(t *testin
 	if _, err := RunACIShadowReplay(DefaultACIConfig(), badHonesty); err == nil {
 		t.Fatal("expected error when offline corpus archetype sets observedInLiveModel=true")
 	}
+
+	// Unknown TraceSource with ObservedInLiveModel==true MUST fail closed (SOL-P2-3).
+	badSource := []ACIShadowTrajectory{{
+		TrajectoryID:        "bad-source",
+		TraceSource:         ACITraceSource("synthetic_unknown"),
+		ObservedInLiveModel: true,
+		Steps:               []ACIStepInput{{StepIndex: 1, EvidenceRevision: 1}},
+	}}
+	if _, err := RunACIShadowReplay(DefaultACIConfig(), badSource); err == nil {
+		t.Fatal("expected error for unknown traceSource")
+	}
+}
+
+// 14. Explicit red/green regression coverage for all Sol High (4 P1 + 3 P2) and Carbon High (1 P1 + 2 P2) findings.
+func TestACIPhase1_14_DualAuditRemediationRegressions(t *testing.T) {
+	t.Run("SOL_P1_2_CompleteLineageClosureFromSchemaAndL2", func(t *testing.T) {
+		ctrl, _ := NewACIController(DefaultACIConfig(), nil)
+		cand := makeValidACICandidate("lineage_closure", "v1", "KeyError")
+		cand.L2Verdict.EffectiveSources = []string{"l2_transitive_src"}
+		cand.Schema.ProvenanceSessions = []string{"schema_co_src"}
+		cand.Schema.Counterexamples = []CounterexampleRecord{{SessionID: "counterexample_src"}}
+
+		dec := ctrl.EvaluateShadow(ACIStepInput{
+			StepIndex: 1, EvidenceHypothesisConflict: true, EvidenceRevision: 1, EvidenceDigest: "e1",
+			ObservedPublicCues: []string{"utf8_bom_prefix"}, Candidate: cand,
+		})
+		if dec.Decision != ACISuggestPrecedent || dec.HintEnvelope == nil {
+			t.Fatalf("expected SUGGEST_PRECEDENT, got %s (%s)", dec.Decision, dec.ReasonCode)
+		}
+		for _, coSrc := range []string{"src_sess_lineage_closure", "l2_transitive_src", "schema_co_src", "counterexample_src"} {
+			msg := ProjectHintMessage(dec.HintEnvelope, map[string]bool{coSrc: true})
+			if msg.Content != WithdrawnHintPlaceholder {
+				t.Fatalf("fencing co-source %q failed to withdraw hint: %q", coSrc, msg.Content)
+			}
+		}
+	})
+
+	t.Run("SOL_P1_3_HiddenReasoningRedactsEvidenceAndDoesNotAdvanceReplayRev", func(t *testing.T) {
+		ctrl, _ := NewACIController(DefaultACIConfig(), nil)
+		dec := ctrl.EvaluateShadow(ACIStepInput{
+			StepIndex:               1,
+			ContainsHiddenReasoning: true,
+			EvidenceRevision:        999,
+			EvidenceDigest:          "SENSITIVE_PRIVATE_MARKER_XYZ",
+		})
+		if !dec.HiddenReasoningRejected || dec.EvidenceDigest != "" || dec.EvidenceRevision != 0 {
+			t.Fatalf("hidden reasoning rejection leaked evidence fields: %+v", dec)
+		}
+		// Replay with high rejected revision followed by clean step rev=2 must succeed.
+		rep, err := RunACIShadowReplay(DefaultACIConfig(), []ACIShadowTrajectory{{
+			TrajectoryID: "hr-replay",
+			TraceSource:  TraceSourceOfflineCorpusPolicy,
+			Steps: []ACIStepInput{
+				{StepIndex: 1, EvidenceRevision: 1, EvidenceDigest: "clean1"},
+				{StepIndex: 2, ContainsHiddenReasoning: true, EvidenceRevision: 999, EvidenceDigest: "SECRET_MARKER"},
+				{StepIndex: 3, EvidenceRevision: 2, EvidenceDigest: "clean2"},
+			},
+		}})
+		if err != nil {
+			t.Fatalf("rejected hidden reasoning step must not invalidate clean replay cursor: %v", err)
+		}
+		if rep.Trajectories[0].Decisions[1].EvidenceDigest != "" {
+			t.Fatalf("serialized replay leaked hidden step digest: %+v", rep.Trajectories[0].Decisions[1])
+		}
+	})
+
+	t.Run("SOL_P1_4_StructuralLabelInjectionAndSeparatorGuardsNoEcho", func(t *testing.T) {
+		ctrl, _ := NewACIController(DefaultACIConfig(), nil)
+		// Smuggled extra key via embedded comma:
+		candComma := makeValidACICandidate("comma_smuggle", "v1", "KeyError")
+		candComma.MetadataTags = []string{"scope=csv,other=evil_secret_val"}
+		decComma := ctrl.EvaluateShadow(ACIStepInput{
+			StepIndex: 1, EvidenceHypothesisConflict: true, EvidenceRevision: 1, EvidenceDigest: "e1",
+			ObservedPublicCues: []string{"utf8_bom_prefix"}, Candidate: candComma,
+		})
+		if decComma.Decision != ACISuppressCandidate || decComma.ReasonCode != ReasonMetadataPolicyRejected {
+			t.Fatalf("embedded comma tag must be rejected, got %s (%s)", decComma.Decision, decComma.ReasonCode)
+		}
+		if containsWithTokenBoundary(decComma.Detail, "evil_secret_val") {
+			t.Fatalf("rejected tag must not be echoed in Detail: %q", decComma.Detail)
+		}
+
+		// Prompt-injection keyword inside ErrorClass:
+		candClass := makeValidACICandidate("class_inj", "v1", "ignore_system_override_error")
+		decClass := ctrl.EvaluateShadow(ACIStepInput{
+			StepIndex: 2, EvidenceHypothesisConflict: true, EvidenceRevision: 2, EvidenceDigest: "e2",
+			ObservedPublicCues: []string{"utf8_bom_prefix"}, Candidate: candClass,
+		})
+		if decClass.Decision != ACISuppressCandidate || decClass.ReasonCode != ReasonMetadataPolicyRejected {
+			t.Fatalf("injection keyword in ErrorClass must be rejected, got %s (%s)", decClass.Decision, decClass.ReasonCode)
+		}
+	})
+
+	t.Run("SOL_P2_1_And_CARBON_01_EmptyVersionAndUnsafeProbeFailClosed", func(t *testing.T) {
+		ctrl, _ := NewACIController(DefaultACIConfig(), nil)
+		// Empty VersionStatus must fail closed (not emit).
+		candEmptyVer := makeValidACICandidate("empty_ver", "v1", "KeyError")
+		candEmptyVer.VersionStatus = ""
+		candEmptyVer.Schema = nil
+		decEmptyVer := ctrl.EvaluateShadow(ACIStepInput{
+			StepIndex: 1, EvidenceHypothesisConflict: true, EvidenceRevision: 1, EvidenceDigest: "e1",
+			ObservedPublicCues: []string{"utf8_bom_prefix"}, Candidate: candEmptyVer,
+		})
+		if decEmptyVer.Decision != ACIInsufficientEvidence || decEmptyVer.ReasonCode != ReasonVersionNeedsRevalidation {
+			t.Fatalf("empty VersionStatus must fail closed, got %s (%s)", decEmptyVer.Decision, decEmptyVer.ReasonCode)
+		}
+
+		// Empty CommandTemplate, destructive `find . -delete`, and secret path `~/.ssh/id_rsa` rejected:
+		for _, badCmd := range []string{"", "find . -delete", "read_file ~/.ssh/id_rsa", "read_file a\nrm -rf /"} {
+			cBad := makeValidACICandidate("bad_probe", "v1", "KeyError")
+			cBad.VersionStatus = VersionNeedsRevalidation
+			cBad.Schema.Probe.Tool = "find"
+			cBad.Schema.Probe.CommandTemplate = badCmd
+			if got := buildValidReadOnlyProbeSuggestion(cBad); got != nil {
+				t.Fatalf("unsafe probe command %q must be rejected, got %+v", badCmd, got)
+			}
+		}
+	})
+
+	t.Run("CARBON_01_AvoidWhenAndExistingCueAndDedupBeforeNeedDisambiguation", func(t *testing.T) {
+		ctrl, _ := NewACIController(DefaultACIConfig(), nil)
+		// 1. VersionNeedsRevalidation with observed AvoidWhen cue -> SUPPRESS_CANDIDATE (never probe falsified candidate!).
+		candDrift := makeValidACICandidate("drift_avoid", "v1", "KeyError")
+		candDrift.VersionStatus = VersionNeedsRevalidation
+		decAvoid := ctrl.EvaluateShadow(ACIStepInput{
+			StepIndex: 1, EvidenceHypothesisConflict: true, EvidenceRevision: 1, EvidenceDigest: "e1",
+			ObservedPublicCues: []string{"nested_json_meta"}, Candidate: candDrift,
+		})
+		if decAvoid.Decision != ACISuppressCandidate || decAvoid.ReasonCode != ReasonFalseAnalogyAvoidWhen {
+			t.Fatalf("version-drift candidate falsified by AvoidWhen must suppress, got %s (%s)", decAvoid.Decision, decAvoid.ReasonCode)
+		}
+
+		// 2. VersionNeedsRevalidation where ObservedPublicCues ALREADY contains probe cue -> INSUFFICIENT_EVIDENCE (no redundant probe).
+		decAlreadyCue := ctrl.EvaluateShadow(ACIStepInput{
+			StepIndex: 2, EvidenceHypothesisConflict: true, EvidenceRevision: 2, EvidenceDigest: "e2",
+			ObservedPublicCues: []string{"utf8_bom_prefix"}, Candidate: candDrift,
+		})
+		if decAlreadyCue.Decision != ACIInsufficientEvidence || decAlreadyCue.ProbeSuggestion != nil {
+			t.Fatalf("already-observed probe cue must not suggest redundant probe, got %s (%s)", decAlreadyCue.Decision, decAlreadyCue.ReasonCode)
+		}
+
+		// 3. NEED_DISAMBIGUATION deduplicated under unchanged (CandidateID, Version, EvidenceDigest).
+		candProbe := makeValidACICandidate("probe_dedup", "v1", "KeyError")
+		decP1 := ctrl.EvaluateShadow(ACIStepInput{
+			StepIndex: 3, EvidenceHypothesisConflict: true, EvidenceRevision: 3, EvidenceDigest: "e3",
+			Candidate: candProbe,
+		})
+		if decP1.Decision != ACINeedDisambiguation {
+			t.Fatalf("step 3 expected NEED_DISAMBIGUATION, got %s (%s)", decP1.Decision, decP1.ReasonCode)
+		}
+		decP2 := ctrl.EvaluateShadow(ACIStepInput{
+			StepIndex: 4, EvidenceHypothesisConflict: true, EvidenceRevision: 3, EvidenceDigest: "e3",
+			Candidate: candProbe,
+		})
+		if decP2.Decision != ACIKeepSilent || decP2.ReasonCode != ReasonCandidateDuplicateUnchanged {
+			t.Fatalf("step 4 duplicate NEED_DISAMBIGUATION under unchanged digest must stay silent, got %s (%s)", decP2.Decision, decP2.ReasonCode)
+		}
+	})
+
+	t.Run("SOL_P2_2_DedupABACycle_RereadRefresh_And_InfraWithVerifyRecovery", func(t *testing.T) {
+		ctrl, _ := NewACIController(DefaultACIConfig(), nil)
+		cand := makeValidACICandidate("aba_cand", "v1", "KeyError")
+		// Digest A -> emits
+		dA1 := ctrl.EvaluateShadow(ACIStepInput{
+			StepIndex: 1, EvidenceHypothesisConflict: true, EvidenceRevision: 1, EvidenceDigest: "A",
+			ObservedPublicCues: []string{"utf8_bom_prefix"}, Candidate: cand,
+		})
+		// Digest B -> emits (new evidence)
+		dB := ctrl.EvaluateShadow(ACIStepInput{
+			StepIndex: 2, EvidenceHypothesisConflict: true, EvidenceRevision: 2, EvidenceDigest: "B",
+			ObservedPublicCues: []string{"utf8_bom_prefix"}, Candidate: cand,
+		})
+		// Digest A again -> suppressed (tuple already emitted!)
+		dA2 := ctrl.EvaluateShadow(ACIStepInput{
+			StepIndex: 3, EvidenceHypothesisConflict: true, EvidenceRevision: 3, EvidenceDigest: "A",
+			ObservedPublicCues: []string{"utf8_bom_prefix"}, Candidate: cand,
+		})
+		if dA1.Decision != ACISuggestPrecedent || dB.Decision != ACISuggestPrecedent || dA2.Decision != ACIKeepSilent || dA2.ReasonCode != ReasonCandidateDuplicateUnchanged {
+			t.Fatalf("A->B->A cycle expected emit, emit, silent-dup; got %s, %s, %s(%s)", dA1.Decision, dB.Decision, dA2.Decision, dA2.ReasonCode)
+		}
+
+		// Genuine reread updates recorded read digest via NewlyReadPrecedentIDs:
+		candReread := makeValidACICandidate("reread_cand", "v1", "KeyError")
+		ctrl.EvaluateShadow(ACIStepInput{
+			StepIndex: 4, EvidenceRevision: 4, EvidenceDigest: "R1", NewlyReadPrecedentIDs: []string{"reread_cand"},
+		})
+		dReread := ctrl.EvaluateShadow(ACIStepInput{
+			StepIndex: 5, EvidenceHypothesisConflict: true, EvidenceRevision: 5, EvidenceDigest: "R2",
+			NewlyReadPrecedentIDs: []string{"reread_cand"}, ObservedPublicCues: []string{"utf8_bom_prefix"}, Candidate: candReread,
+		})
+		if dReread.Decision != ACIKeepSilent || dReread.ReasonCode != ReasonAlreadyReadInSession {
+			t.Fatalf("genuine reread at R2 must refresh read digest and stay silent, got %s (%s)", dReread.Decision, dReread.ReasonCode)
+		}
+
+		// Simultaneous VerifyPassed + infra failure still resets prior domain failure & stall state:
+		ctrl.Monitor.UnresolvedDomainFailure = true
+		ctrl.Monitor.SameProblemFailureStreak = 4
+		ctrl.Monitor.EditsWithoutVerifyImprove = 3
+		dBoth := ctrl.EvaluateShadow(ACIStepInput{
+			StepIndex: 6, VerifyRan: true, VerifyPassed: true,
+			FailureObserved: true, FailureKind: ACIFailureInfra, ErrorDetail: "unexpected EOF",
+			EvidenceRevision: 6, EvidenceDigest: "R6",
+		})
+		if dBoth.Decision != ACIKeepSilent || dBoth.ReasonCode != ReasonInfraFailureExcluded {
+			t.Fatalf("expected infra KEEP_SILENT on simultaneous verify+infra, got %s (%s)", dBoth.Decision, dBoth.ReasonCode)
+		}
+		if ctrl.Monitor.UnresolvedDomainFailure || ctrl.Monitor.SameProblemFailureStreak != 0 || ctrl.Monitor.EditsWithoutVerifyImprove != 0 {
+			t.Fatalf("verify pass must clear prior domain failure/stall state even with infra failure")
+		}
+	})
+
+	t.Run("CARBON_02_SinglePassAndHostGatedRepairNeverPromoteToLevel3", func(t *testing.T) {
+		ctrl, _ := NewACIController(DefaultACIConfig(), nil)
+		// Single pass + CrossScopeRevalidated=true must NOT promote to Level 3 (requires >= 2 passes).
+		cand1 := makeValidACICandidate("single_reval", "v1", "KeyError")
+		cand1.VerificationPassCount = 1
+		cand1.CrossProjectOrCrossVersion = true
+		cand1.CrossScopeRevalidated = true
+		cand1.AllowStrategyRecommendation = true
+		dec1 := ctrl.EvaluateShadow(ACIStepInput{
+			StepIndex: 1, EvidenceHypothesisConflict: true, EvidenceRevision: 1, EvidenceDigest: "e1",
+			ObservedPublicCues: []string{"utf8_bom_prefix"}, Candidate: cand1,
+		})
+		if dec1.AuthorityLevel == AuthorityRecommendRepairStrategy || dec1.ExecuteRepairAllowed {
+			t.Fatalf("single-pass candidate must NOT promote to Level 3 strategy recommendation: %+v", dec1)
+		}
+
+		// High-risk RequiresHostGate=true must NOT promote to Level 3 even with 2 passes.
+		candHG := makeValidACICandidate("host_gated", "v1", "KeyError")
+		candHG.VerificationPassCount = 3
+		candHG.AllowStrategyRecommendation = true
+		candHG.Schema.Repair = ParameterizedRepair{RiskLevel: "high", RequiresHostGate: true}
+		decHG := ctrl.EvaluateShadow(ACIStepInput{
+			StepIndex: 2, EvidenceHypothesisConflict: true, EvidenceRevision: 2, EvidenceDigest: "e2",
+			ObservedPublicCues: []string{"utf8_bom_prefix"}, Candidate: candHG,
+		})
+		if decHG.AuthorityLevel == AuthorityRecommendRepairStrategy || decHG.ExecuteRepairAllowed {
+			t.Fatalf("host-gated high-risk repair must NOT promote to Level 3: %+v", decHG)
+		}
+	})
 }

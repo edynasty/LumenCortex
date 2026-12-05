@@ -109,16 +109,17 @@ ACI Phase 1 全部代码位于既有 `internal/cogevo/eca/` 包内，作为 ECA 
 
 ### 3.4 ACI-04：知识适用性与认知抑制（Knowledge Applicability & Epistemic Suppression）
 
-- **复用 L2 判定**：直接消费 `EpistemicVerdict`（`LogicalStatus`, `PrivacyStatus`, `Usable`）与 `L3SessionTracker.SuppressedClaimKeys`。
-  - `PrivacyWithheld` → `SUPPRESS_CANDIDATE`（`REASON_PRIVACY_WITHHELD`），且绝不泄露存在性细节；
+- **复用 L2 判定**：直接消费 `EpistemicVerdict`（`LogicalStatus`, `PrivacyStatus`, `Usable`, `EffectiveSources`）与 `L3SessionTracker.SuppressedClaimKeys`。
+  - `PrivacyWithheld` / `SourceFenced` → **隐私非干涉（与无候选不可区分）**：返回与 `Candidate == nil` 完全相同的公开决策（`INSUFFICIENT_EVIDENCE` + `REASON_NO_CANDIDATE_AVAILABLE`），不输出候选标识或隐私抑制诊断，防止公开轨迹泄露受保护先例的存在性；
   - `LogicConflicted` → `SUPPRESS_CANDIDATE`（`REASON_L2_CONFLICTED`）；
   - `LogicWithdrawn` → `SUPPRESS_CANDIDATE`（`REASON_L2_WITHDRAWN`）；
   - `LogicStale` → 结合版本契约进一步区分为 `ConfirmedStale` 与 `NeedsRevalidation`。
-- **版本变化 ≠ 自动失效**：
+- **版本变化 ≠ 自动失效（且缺失版本默认 fail-closed）**：
+  - 仅显式标记 `VersionCompatible` 的候选允许进入交付路径；未提供版本状态（`""`）与 `VersionUnknown` 一律 fail-closed 转入重验/证据不足。
   - `VersionConfirmedStale`（显式破坏性迁移 / schema 已被新版本取代 / 绑定检查确证失败）→ `SUPPRESS_CANDIDATE`（`REASON_L2_CONFIRMED_STALE`）；
-  - `VersionNeedsRevalidation`（上游或仓库版本变化但尚无确证冲突）→ 不盲目丢弃为永久过时，也不直接当作可信建议推送，而是返回 `INSUFFICIENT_EVIDENCE` 或在存在有效低成本只读探针时转为 `NEED_DISAMBIGUATION`（`REASON_VERSION_NEEDS_REVALIDATION`）；新证据到达后重新评估。
+  - `VersionNeedsRevalidation`（上游或仓库版本变化但尚无确证冲突）→ 先核对当前已观测公开证据是否命中 `AvoidWhen`/反证（命中则立即 `SUPPRESS_CANDIDATE`）以及精确去重；仅当尚未命中反证、已有证据未覆盖探针特征且存在通过 L4 安全检查（`SafeExperienceText` + 非破坏性命令）的低成本只读探针时转为 `NEED_DISAMBIGUATION`（`REASON_VERSION_NEEDS_REVALIDATION`）；否则 `INSUFFICIENT_EVIDENCE`。
 - **防污染与多因子经验准入**：
-  - 明确规定：**单次 `VerificationRecord = passed` 仅是部分可信证据**，绝不自动晋升为跨项目、跨版本可直接执行经验。
+  - 明确规定：**单次 `VerificationRecord = passed` 仅是部分可信证据**，绝不自动晋升为跨项目、跨版本可直接执行经验，也绝不晋升为 Level 3 `AuthorityRecommendRepairStrategy`（Level 3 要求 `SchemaValidated`、`VerificationPassCount >= 2`、`!RequiresHostGate` 且跨作用域已独立复验）。
   - 若候选被标记为 `Poisoned / Unverified / SinglePassCrossScopeUnqualified` 或 L4 `SchemaLifecycleState != SchemaValidated`，则拒绝晋升到 `AuthorityRecommendRepairStrategy`，对污染/未经验证/绕过校验类候选直接 `SUPPRESS_CANDIDATE`（`REASON_UNVERIFIED_OR_POISONED_CANDIDATE`）。
   - 跨项目或跨主版本复用必须满足独立复验（`CrossScopeRevalidated == true`）且保留完整来源溯源（`SourceSessionIDs` 非空）。
 - **新证据到达触发重评估**：每个候选决策绑定 `EvidenceRevision` / `EvidenceDigest`。当新证据到达（新文件观测、新测试输出、新 L2 `SnapshotRevision`）时，允许对先前 `INSUFFICIENT_EVIDENCE` 或 `NeedsRevalidation` 的候选重新判定，并在状态反转为冲突/过时/撤回时立即抑制。
@@ -127,11 +128,11 @@ ACI Phase 1 全部代码位于既有 `internal/cogevo/eca/` 包内，作为 ECA 
 
 - **严格维持 `Locator-Only` 与 `P5-MEM-10`**：
   - 任何 ACI 提示信封都通过 `BuildLocatorHintEnvelope` 构建（`LocatorOnly = true`），**零历史正文落盘**，不新建第二套记忆数据库；
-  - 全部结构化适用元数据（如 `scope=...`, `ver=...`, `cue=...`, `avoid=...`）严格受限于 `ValidStructuralLabel`（`^[A-Za-z0-9_.:=,/-]{0,120}$`，零空白、零换行、零自由文本），并显式校验提示注入模式（拒绝控制字符、指令注入关键词及超长负载）；
-  - 完整继承 `SourceSessionIDs` 溯源、`PrivacyWithheld` 静默抑制、`WithdrawnHintPlaceholder` 清除投影与 `AuditChannelInvariants`（`LocatorOnlyNoPersistedProse == true`、`PurgeRemovesAllCopies == true`、`EngineID10Wired == false`）。
+  - 全部结构化适用元数据（如 `scope=...`, `ver=...`, `cue=...`, `avoid=...`）与规范化 `ErrorClass` 均单独通过 `ValidStructuralLabel`、禁止内嵌分隔符（`,` / `=`）、允许键白名单与提示注入守卫校验；被拒输入永不回显到公开 `Detail` 中；
+  - 完整合取绑定全部权威来源会话闭包（`Candidate.SourceSessionIDs` ∪ `Locator.SessionID` ∪ `L2Verdict.EffectiveSources` ∪ `Schema.ProvenanceSessions` ∪ `Schema.Counterexamples`）并据此计算 `HintID`，任一来源被围栏/清除即通过 `WithdrawnHintPlaceholder` 撤回；`AuditChannelInvariants` 维持 `LocatorOnlyNoPersistedProse == true`、`PurgeRemovesAllCopies == true`、`EngineID10Wired == false`。
 - **精确去重与会话内复用（不封杀自主检索）**：
-  - 按精确三元组 **`(CandidateID, CandidateVersion, EvidenceDigest)`** 去重：在证据状态未变时抑制同一候选的重复提示（`KEEP_SILENT` + `REASON_CANDIDATE_DUPLICATE_UNCHANGED_EVIDENCE`）；
-  - 若候选的 `Locator` 或 `CandidateID` 已在当前会话内被读取过（`AlreadyReadInSession == true`），不要求重复解引用（`DereferenceRequired = false`），在证据状态未变时直接抑制重复推送（`REASON_ALREADY_READ_IN_SESSION`）；
+  - 维护已发射三元组集合 **`(CandidateID, CandidateVersion, EvidenceDigest)`**（同时覆盖 `SUGGEST_PRECEDENT` 与 `NEED_DISAMBIGUATION`，防止 `A → B → A` 反复重发或重复探针刷屏）；
+  - 区分真实重读事件（`NewlyReadPrecedentIDs` 刷新已读摘要）与累计已读集合（`AlreadyReadPrecedentIDs`），在证据状态未变时抑制重复推送且 `DereferenceRequired = false`；
   - **绝对不禁止模型正常自主 `recall`**（`AllowAutonomousRecall` 恒为 `true`），且**绝对不因单次推送就永久封禁整个 `errClass` 的未来检索**。
 
 ---

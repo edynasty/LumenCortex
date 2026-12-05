@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -446,6 +447,12 @@ type ACIStepInput struct {
 	EvidenceRevision        int64    `json:"evidenceRevision"`
 	EvidenceDigest          string   `json:"evidenceDigest"`
 	ObservedPublicCues      []string `json:"observedPublicCues,omitempty"`
+	// NewlyReadPrecedentIDs / NewlyReadLocators record precedents actively read during this step,
+	// updating the session's recorded read digest to the current evidence state.
+	NewlyReadPrecedentIDs []string `json:"newlyReadPrecedentIds,omitempty"`
+	NewlyReadLocators     []string `json:"newlyReadLocators,omitempty"`
+	// AlreadyReadPrecedentIDs / AlreadyReadLocators record cumulative precedents known to have been
+	// read earlier in the session without overwriting an existing read digest.
 	AlreadyReadPrecedentIDs []string `json:"alreadyReadPrecedentIds,omitempty"`
 	AlreadyReadLocators     []string `json:"alreadyReadLocators,omitempty"`
 
@@ -517,26 +524,42 @@ var forbiddenMetadataInjectionSubstrings = []string{
 	"instruction",
 }
 
+var reSafeMetadataTokenValue = regexp.MustCompile(`^[A-Za-z0-9_.:/-]{1,64}$`)
+
+// isSafeACIMetadataToken validates a single non-prose metadata value (or class token) against
+// embedded separators (',' / '=') and prompt-injection substrings without echoing raw input.
+func isSafeACIMetadataToken(val string) bool {
+	if !reSafeMetadataTokenValue.MatchString(val) {
+		return false
+	}
+	lower := strings.ToLower(val)
+	for _, bad := range forbiddenMetadataInjectionSubstrings {
+		if strings.Contains(lower, bad) {
+			return false
+		}
+	}
+	return true
+}
+
 // ValidateACIMetadataTags enforces P5-MEM-10 non-prose structural labeling and prompt-injection guards
 // on bounded applicability metadata attached alongside Locator-Only hints (ACI-05).
+// Rejected input is NEVER echoed in error messages.
 func ValidateACIMetadataTags(tags []string, maxTags int) ([]string, error) {
 	if len(tags) > maxTags {
-		return nil, fmt.Errorf("aci metadata: %d tags exceeds max %d", len(tags), maxTags)
+		return nil, errors.New("aci metadata: tag count exceeds configured maximum")
 	}
 	clean := make([]string, 0, len(tags))
 	for _, raw := range tags {
 		if raw == "" || !ValidStructuralLabel(raw) {
-			return nil, fmt.Errorf("aci metadata: tag %q violates ValidStructuralLabel", raw)
+			return nil, errors.New("aci metadata: tag rejected by structural label guard")
+		}
+		// Forbid embedded commas or multiple '=' so a single tag cannot smuggle unapproved fields.
+		if strings.Contains(raw, ",") {
+			return nil, errors.New("aci metadata: tag rejected due to embedded separator")
 		}
 		k, v, ok := strings.Cut(raw, "=")
-		if !ok || !allowedACIMetadataKeys[k] || v == "" {
-			return nil, fmt.Errorf("aci metadata: tag %q must use allowlisted key=value format", raw)
-		}
-		lower := strings.ToLower(raw)
-		for _, bad := range forbiddenMetadataInjectionSubstrings {
-			if strings.Contains(lower, bad) {
-				return nil, fmt.Errorf("aci metadata: tag %q rejected by prompt-injection guard (%s)", raw, bad)
-			}
+		if !ok || !allowedACIMetadataKeys[k] || strings.Contains(v, "=") || !isSafeACIMetadataToken(v) {
+			return nil, errors.New("aci metadata: tag rejected by allowlist or prompt-injection guard")
 		}
 		if !slices.Contains(clean, raw) {
 			clean = append(clean, raw)

@@ -91,6 +91,12 @@ func RunACIShadowReplay(cfg ACIConfig, trajectories []ACIShadowTrajectory) (ACIS
 		}
 		seenTraj[traj.TrajectoryID] = true
 
+		if traj.TraceSource != TraceSourceStage1BPublicLedger && traj.TraceSource != TraceSourceOfflineCorpusPolicy {
+			return ACIShadowReplayReport{}, fmt.Errorf(
+				"shadow replay: trajectory %q has unknown traceSource %q",
+				traj.TrajectoryID, traj.TraceSource,
+			)
+		}
 		if traj.TraceSource == TraceSourceOfflineCorpusPolicy && traj.ObservedInLiveModel {
 			return ACIShadowReplayReport{}, fmt.Errorf(
 				"shadow replay: offline corpus trajectory %q MUST NOT set observedInLiveModel=true",
@@ -125,13 +131,25 @@ func RunACIShadowReplay(cfg ACIConfig, trajectories []ACIShadowTrajectory) (ACIS
 					traj.TrajectoryID, step.StepIndex, prevStep,
 				)
 			}
+			prevStep = step.StepIndex
+
+			// Rejected hidden-reasoning steps MUST NOT validate against or advance the clean evidence
+			// revision cursor so a poisoned/rejected step cannot invalidate subsequent clean steps.
+			if hasHiddenReasoningInput(step) {
+				dec := ctrl.EvaluateShadow(step)
+				tRes.Decisions = append(tRes.Decisions, dec)
+				tRes.DecisionCounts[dec.Decision]++
+				report.AggregateDecisionCounts[dec.Decision]++
+				report.TotalSteps++
+				continue
+			}
+
 			if step.EvidenceRevision < prevRev {
 				return ACIShadowReplayReport{}, fmt.Errorf(
 					"shadow replay: trajectory %q violates monotonic evidence revision (%d < %d)",
 					traj.TrajectoryID, step.EvidenceRevision, prevRev,
 				)
 			}
-			prevStep = step.StepIndex
 			prevRev = step.EvidenceRevision
 
 			dec := ctrl.EvaluateShadow(step)

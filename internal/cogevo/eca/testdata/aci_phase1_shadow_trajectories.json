@@ -25,50 +25,7 @@
             "scope=s1-01",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-01"
           ],
@@ -87,7 +44,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 1,
         "timestampUtc": "2026-12-05T06:13:01.414312Z",
         "toolCallDelta": 0,
@@ -117,50 +74,7 @@
             "scope=s1-01",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-01"
           ],
@@ -179,7 +93,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 2,
         "timestampUtc": "2026-12-05T06:13:07.921699Z",
         "toolCallDelta": 0,
@@ -209,50 +123,7 @@
             "scope=s1-01",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-01"
           ],
@@ -271,7 +142,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 3,
         "timestampUtc": "2026-12-05T06:13:13.298717Z",
         "toolCallDelta": 0,
@@ -301,50 +172,7 @@
             "scope=s1-01",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-01"
           ],
@@ -363,7 +191,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 4,
         "timestampUtc": "2026-12-05T06:13:17.935912Z",
         "toolCallDelta": 0,
@@ -393,50 +221,7 @@
             "scope=s1-01",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-01"
           ],
@@ -455,7 +240,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 5,
         "timestampUtc": "2026-12-05T06:13:26.134566Z",
         "toolCallDelta": 0,
@@ -485,50 +270,7 @@
             "scope=s1-01",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-01"
           ],
@@ -547,7 +289,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 6,
         "timestampUtc": "2026-12-05T06:13:29.716182Z",
         "toolCallDelta": 0,
@@ -577,50 +319,7 @@
             "scope=s1-01",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-01"
           ],
@@ -639,7 +338,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 7,
         "timestampUtc": "2026-12-05T06:13:36.226926Z",
         "toolCallDelta": 0,
@@ -669,50 +368,7 @@
             "scope=s1-01",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-01"
           ],
@@ -731,7 +387,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 8,
         "timestampUtc": "2026-12-05T06:13:42.550915Z",
         "toolCallDelta": 0,
@@ -770,50 +426,7 @@
             "scope=s1-02",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-02"
           ],
@@ -832,7 +445,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 1,
         "timestampUtc": "2026-12-05T06:15:04.657259Z",
         "toolCallDelta": 0,
@@ -862,50 +475,7 @@
             "scope=s1-02",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-02"
           ],
@@ -924,7 +494,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 2,
         "timestampUtc": "2026-12-05T06:15:11.395985Z",
         "toolCallDelta": 0,
@@ -954,50 +524,7 @@
             "scope=s1-02",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-02"
           ],
@@ -1016,7 +543,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 3,
         "timestampUtc": "2026-12-05T06:15:19.342368Z",
         "toolCallDelta": 0,
@@ -1046,50 +573,7 @@
             "scope=s1-02",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-02"
           ],
@@ -1108,7 +592,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 4,
         "timestampUtc": "2026-12-05T06:15:31.873504Z",
         "toolCallDelta": 0,
@@ -1138,50 +622,7 @@
             "scope=s1-02",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-02"
           ],
@@ -1200,7 +641,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 5,
         "timestampUtc": "2026-12-05T06:15:43.29999Z",
         "toolCallDelta": 0,
@@ -1230,50 +671,7 @@
             "scope=s1-02",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-02"
           ],
@@ -1292,7 +690,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 6,
         "timestampUtc": "2026-12-05T06:15:50.581122Z",
         "toolCallDelta": 0,
@@ -1322,50 +720,7 @@
             "scope=s1-02",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-02"
           ],
@@ -1384,7 +739,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 7,
         "timestampUtc": "2026-12-05T06:16:00.783527Z",
         "toolCallDelta": 0,
@@ -1423,50 +778,7 @@
             "scope=s1-03",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-03"
           ],
@@ -1485,7 +797,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 1,
         "timestampUtc": "2026-12-05T06:18:48.400647Z",
         "toolCallDelta": 0,
@@ -1515,50 +827,7 @@
             "scope=s1-03",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-03"
           ],
@@ -1577,7 +846,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 2,
         "timestampUtc": "2026-12-05T06:18:54.029742Z",
         "toolCallDelta": 0,
@@ -1607,50 +876,7 @@
             "scope=s1-03",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-03"
           ],
@@ -1669,7 +895,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 3,
         "timestampUtc": "2026-12-05T06:18:59.749822Z",
         "toolCallDelta": 0,
@@ -1699,50 +925,7 @@
             "scope=s1-03",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-03"
           ],
@@ -1761,7 +944,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 4,
         "timestampUtc": "2026-12-05T06:19:05.424795Z",
         "toolCallDelta": 0,
@@ -1791,50 +974,7 @@
             "scope=s1-03",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-03"
           ],
@@ -1853,7 +993,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 5,
         "timestampUtc": "2026-12-05T06:19:11.132943Z",
         "toolCallDelta": 0,
@@ -1883,50 +1023,7 @@
             "scope=s1-03",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-03"
           ],
@@ -1945,7 +1042,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 6,
         "timestampUtc": "2026-12-05T06:19:24.183831Z",
         "toolCallDelta": 0,
@@ -1975,50 +1072,7 @@
             "scope=s1-03",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-03"
           ],
@@ -2037,7 +1091,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 7,
         "timestampUtc": "2026-12-05T06:19:30.953167Z",
         "toolCallDelta": 0,
@@ -2067,50 +1121,7 @@
             "scope=s1-03",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-03"
           ],
@@ -2129,7 +1140,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 8,
         "timestampUtc": "2026-12-05T06:19:37.006473Z",
         "toolCallDelta": 0,
@@ -2159,50 +1170,7 @@
             "scope=s1-03",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-03"
           ],
@@ -2221,7 +1189,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 9,
         "timestampUtc": "2026-12-05T06:19:48.805228Z",
         "toolCallDelta": 0,
@@ -2251,50 +1219,7 @@
             "scope=s1-03",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-03"
           ],
@@ -2313,7 +1238,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 10,
         "timestampUtc": "2026-12-05T06:19:54.590273Z",
         "toolCallDelta": 0,
@@ -2343,50 +1268,7 @@
             "scope=s1-03",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-03"
           ],
@@ -2405,7 +1287,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 11,
         "timestampUtc": "2026-12-05T06:20:00.751884Z",
         "toolCallDelta": 0,
@@ -2435,50 +1317,7 @@
             "scope=s1-03",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-03"
           ],
@@ -2497,7 +1336,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 12,
         "timestampUtc": "2026-12-05T06:20:10.767097Z",
         "toolCallDelta": 0,
@@ -2527,50 +1366,7 @@
             "scope=s1-03",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-03"
           ],
@@ -2589,7 +1385,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 13,
         "timestampUtc": "2026-12-05T06:20:16.482589Z",
         "toolCallDelta": 0,
@@ -2628,50 +1424,7 @@
             "scope=s1-04",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-04"
           ],
@@ -2690,7 +1443,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 1,
         "timestampUtc": "2026-12-05T06:22:26.016446Z",
         "toolCallDelta": 0,
@@ -2720,50 +1473,7 @@
             "scope=s1-04",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-04"
           ],
@@ -2782,7 +1492,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 2,
         "timestampUtc": "2026-12-05T06:22:34.647197Z",
         "toolCallDelta": 0,
@@ -2812,50 +1522,7 @@
             "scope=s1-04",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-04"
           ],
@@ -2874,7 +1541,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 3,
         "timestampUtc": "2026-12-05T06:22:39.341887Z",
         "toolCallDelta": 0,
@@ -2904,50 +1571,7 @@
             "scope=s1-04",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-04"
           ],
@@ -2966,7 +1590,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 4,
         "timestampUtc": "2026-12-05T06:22:45.342847Z",
         "toolCallDelta": 0,
@@ -2996,50 +1620,7 @@
             "scope=s1-04",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-04"
           ],
@@ -3058,7 +1639,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 5,
         "timestampUtc": "2026-12-05T06:22:49.573144Z",
         "toolCallDelta": 0,
@@ -3088,50 +1669,7 @@
             "scope=s1-04",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-04"
           ],
@@ -3150,7 +1688,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 6,
         "timestampUtc": "2026-12-05T06:22:54.979817Z",
         "toolCallDelta": 0,
@@ -3180,50 +1718,7 @@
             "scope=s1-04",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-04"
           ],
@@ -3242,7 +1737,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 7,
         "timestampUtc": "2026-12-05T06:23:00.391849Z",
         "toolCallDelta": 0,
@@ -3281,50 +1776,7 @@
             "scope=s1-05",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-05"
           ],
@@ -3343,7 +1795,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 1,
         "timestampUtc": "2026-12-05T06:27:19.378976Z",
         "toolCallDelta": 0,
@@ -3373,50 +1825,7 @@
             "scope=s1-05",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-05"
           ],
@@ -3435,7 +1844,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 2,
         "timestampUtc": "2026-12-05T06:27:32.712695Z",
         "toolCallDelta": 0,
@@ -3465,50 +1874,7 @@
             "scope=s1-05",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-05"
           ],
@@ -3527,7 +1893,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 3,
         "timestampUtc": "2026-12-05T06:27:46.70634Z",
         "toolCallDelta": 0,
@@ -3557,50 +1923,7 @@
             "scope=s1-05",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-05"
           ],
@@ -3619,7 +1942,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 4,
         "timestampUtc": "2026-12-05T06:27:55.913882Z",
         "toolCallDelta": 0,
@@ -3649,50 +1972,7 @@
             "scope=s1-05",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-05"
           ],
@@ -3711,7 +1991,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 5,
         "timestampUtc": "2026-12-05T06:28:02.651427Z",
         "toolCallDelta": 0,
@@ -3741,50 +2021,7 @@
             "scope=s1-05",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-05"
           ],
@@ -3803,7 +2040,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 6,
         "timestampUtc": "2026-12-05T06:28:13.666695Z",
         "toolCallDelta": 0,
@@ -3833,50 +2070,7 @@
             "scope=s1-05",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-05"
           ],
@@ -3895,7 +2089,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 7,
         "timestampUtc": "2026-12-05T06:28:22.054811Z",
         "toolCallDelta": 0,
@@ -3925,50 +2119,7 @@
             "scope=s1-05",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-05"
           ],
@@ -3987,7 +2138,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 8,
         "timestampUtc": "2026-12-05T06:28:28.22303Z",
         "toolCallDelta": 0,
@@ -4017,50 +2168,7 @@
             "scope=s1-05",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-05"
           ],
@@ -4079,7 +2187,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 9,
         "timestampUtc": "2026-12-05T06:28:33.844644Z",
         "toolCallDelta": 0,
@@ -4109,50 +2217,7 @@
             "scope=s1-05",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-05"
           ],
@@ -4171,7 +2236,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 10,
         "timestampUtc": "2026-12-05T06:28:39.937237Z",
         "toolCallDelta": 0,
@@ -4201,50 +2266,7 @@
             "scope=s1-05",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-05"
           ],
@@ -4263,7 +2285,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 11,
         "timestampUtc": "2026-12-05T06:28:47.215782Z",
         "toolCallDelta": 0,
@@ -4293,50 +2315,7 @@
             "scope=s1-05",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-05"
           ],
@@ -4355,7 +2334,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 12,
         "timestampUtc": "2026-12-05T06:28:53.480595Z",
         "toolCallDelta": 0,
@@ -4385,50 +2364,7 @@
             "scope=s1-05",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-05"
           ],
@@ -4447,7 +2383,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 13,
         "timestampUtc": "2026-12-05T06:28:59.480624Z",
         "toolCallDelta": 0,
@@ -4477,50 +2413,7 @@
             "scope=s1-05",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-05"
           ],
@@ -4539,7 +2432,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 14,
         "timestampUtc": "2026-12-05T06:29:05.04912Z",
         "toolCallDelta": 0,
@@ -4569,50 +2462,7 @@
             "scope=s1-05",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-05"
           ],
@@ -4631,7 +2481,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 15,
         "timestampUtc": "2026-12-05T06:29:09.914307Z",
         "toolCallDelta": 0,
@@ -4670,50 +2520,7 @@
             "scope=s1-06",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-06"
           ],
@@ -4732,7 +2539,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 1,
         "timestampUtc": "2026-12-05T06:32:40.544005Z",
         "toolCallDelta": 0,
@@ -4762,50 +2569,7 @@
             "scope=s1-06",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-06"
           ],
@@ -4824,7 +2588,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 2,
         "timestampUtc": "2026-12-05T06:32:49.354441Z",
         "toolCallDelta": 0,
@@ -4854,50 +2618,7 @@
             "scope=s1-06",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-06"
           ],
@@ -4916,7 +2637,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 3,
         "timestampUtc": "2026-12-05T06:32:54.977062Z",
         "toolCallDelta": 0,
@@ -4946,50 +2667,7 @@
             "scope=s1-06",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-06"
           ],
@@ -5008,7 +2686,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 4,
         "timestampUtc": "2026-12-05T06:33:02.168099Z",
         "toolCallDelta": 0,
@@ -5038,50 +2716,7 @@
             "scope=s1-06",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-06"
           ],
@@ -5100,7 +2735,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 5,
         "timestampUtc": "2026-12-05T06:33:08.586447Z",
         "toolCallDelta": 0,
@@ -5130,50 +2765,7 @@
             "scope=s1-06",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-06"
           ],
@@ -5192,7 +2784,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 6,
         "timestampUtc": "2026-12-05T06:33:16.455012Z",
         "toolCallDelta": 0,
@@ -5222,50 +2814,7 @@
             "scope=s1-06",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-06"
           ],
@@ -5284,7 +2833,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 7,
         "timestampUtc": "2026-12-05T06:33:22.268765Z",
         "toolCallDelta": 0,
@@ -5323,50 +2872,7 @@
             "scope=s1-07",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-07"
           ],
@@ -5385,7 +2891,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 1,
         "timestampUtc": "2026-12-05T06:36:35.891068Z",
         "toolCallDelta": 0,
@@ -5415,50 +2921,7 @@
             "scope=s1-07",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-07"
           ],
@@ -5477,7 +2940,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 2,
         "timestampUtc": "2026-12-05T06:36:42.132719Z",
         "toolCallDelta": 0,
@@ -5507,50 +2970,7 @@
             "scope=s1-07",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-07"
           ],
@@ -5569,7 +2989,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 3,
         "timestampUtc": "2026-12-05T06:36:46.405134Z",
         "toolCallDelta": 0,
@@ -5599,50 +3019,7 @@
             "scope=s1-07",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-07"
           ],
@@ -5661,7 +3038,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 4,
         "timestampUtc": "2026-12-05T06:36:52.079115Z",
         "toolCallDelta": 0,
@@ -5691,50 +3068,7 @@
             "scope=s1-07",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-07"
           ],
@@ -5753,7 +3087,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 5,
         "timestampUtc": "2026-12-05T06:36:58.581134Z",
         "toolCallDelta": 0,
@@ -5783,50 +3117,7 @@
             "scope=s1-07",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-07"
           ],
@@ -5845,7 +3136,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 6,
         "timestampUtc": "2026-12-05T06:37:06.479879Z",
         "toolCallDelta": 0,
@@ -5875,50 +3166,7 @@
             "scope=s1-07",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-07"
           ],
@@ -5937,7 +3185,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 7,
         "timestampUtc": "2026-12-05T06:37:19.294134Z",
         "toolCallDelta": 0,
@@ -5967,50 +3215,7 @@
             "scope=s1-07",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-07"
           ],
@@ -6029,7 +3234,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 8,
         "timestampUtc": "2026-12-05T06:37:24.464328Z",
         "toolCallDelta": 0,
@@ -6059,50 +3264,7 @@
             "scope=s1-07",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-07"
           ],
@@ -6121,7 +3283,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 9,
         "timestampUtc": "2026-12-05T06:37:40.037805Z",
         "toolCallDelta": 0,
@@ -6151,50 +3313,7 @@
             "scope=s1-07",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-07"
           ],
@@ -6213,7 +3332,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 10,
         "timestampUtc": "2026-12-05T06:37:51.610433Z",
         "toolCallDelta": 0,
@@ -6243,50 +3362,7 @@
             "scope=s1-07",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-07"
           ],
@@ -6305,7 +3381,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 11,
         "timestampUtc": "2026-12-05T06:38:03.495189Z",
         "toolCallDelta": 0,
@@ -6344,50 +3420,7 @@
             "scope=s1-08",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-08"
           ],
@@ -6406,7 +3439,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 1,
         "timestampUtc": "2026-12-05T06:40:30.725184Z",
         "toolCallDelta": 0,
@@ -6436,50 +3469,7 @@
             "scope=s1-08",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-08"
           ],
@@ -6498,7 +3488,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 2,
         "timestampUtc": "2026-12-05T06:40:45.955123Z",
         "toolCallDelta": 0,
@@ -6528,50 +3518,7 @@
             "scope=s1-08",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-08"
           ],
@@ -6590,7 +3537,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 3,
         "timestampUtc": "2026-12-05T06:41:02.389319Z",
         "toolCallDelta": 0,
@@ -6620,50 +3567,7 @@
             "scope=s1-08",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-08"
           ],
@@ -6682,7 +3586,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 4,
         "timestampUtc": "2026-12-05T06:41:23.643347Z",
         "toolCallDelta": 0,
@@ -6712,50 +3616,7 @@
             "scope=s1-08",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-08"
           ],
@@ -6774,7 +3635,7 @@
         "failureObserved": false,
         "modelRequestDelta": 1,
         "problemKey": "",
-        "progressObserved": true,
+        "progressObserved": false,
         "stepIndex": 5,
         "timestampUtc": "2026-12-05T06:41:39.340246Z",
         "toolCallDelta": 0,
@@ -6804,50 +3665,7 @@
             "scope=s1-08",
             "ver=v1"
           ],
-          "neviInput": {
-            "addedContextCost": {
-              "high": 2.5,
-              "known": true,
-              "low": 1.0
-            },
-            "baseCompletionProb": {
-              "high": 0.65,
-              "known": true,
-              "low": 0.3
-            },
-            "dereferenceCost": {
-              "high": 3.5,
-              "known": true,
-              "low": 1.0
-            },
-            "disambiguationCost": {
-              "high": 0.0,
-              "known": true,
-              "low": 0.0
-            },
-            "falseMatchRisk": {
-              "high": 1.0,
-              "known": true,
-              "low": 0.0
-            },
-            "incrementalValue": {
-              "high": 5.0,
-              "known": true,
-              "low": 2.0
-            },
-            "repeatInterventionRisk": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "retrievalCost": {
-              "high": 0.5,
-              "known": true,
-              "low": 0.0
-            },
-            "uncertaintyPenalty": 0.5,
-            "utilityUnit": "equiv_k_tokens"
-          },
+          "neviInput": {},
           "requiredDisambiguationCues": [
             "cue_s1-08"
           ],

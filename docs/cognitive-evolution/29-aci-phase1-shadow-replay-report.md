@@ -1,7 +1,7 @@
 # 29. ACI Phase 1 Shadow Mode 离线因果回放报告
 
 - **报告状态**：`OFFLINE_SHADOW_POLICY_VALIDATION_ONLY`（**0 笔付费请求**；**未接入生产**）
-- **确定性规范摘要（`ReportSHA256`）**：`921f637512542b057014988bc7a8087a54fe4e9722ce7f728091dc34daa3c77b`
+- **确定性规范摘要（`ReportSHA256`）**：`948ee4abaa6f3f6775def1d60268b028f46d004fa3555e826be402fc722e605e`
 - **回放输入夹具**：`internal/cogevo/eca/testdata/aci_phase1_shadow_trajectories.json`（28 条轨迹、134 步）
 - **执行验证命令**：`env -u SUB2API_API_KEY GOPROXY=off GOSUMDB=off CGO_ENABLED=1 go test -race -v -count=1 -run TestACIPhase1 ./internal/cogevo/eca/...`
 - **日期**：2026-12-05
@@ -20,9 +20,9 @@
 `RunACIShadowReplay`（`internal/cogevo/eca/aci_shadow.go`）在结构与运行时双重强制因果无窥视：
 
 1. **单步仅见历史公开信号**：第 $t$ 步调用 `ACIController.EvaluateShadow(Steps[t])` 时，仅可见 `Steps[0..t]` 累积的公开监控状态；结构上不存在未来步数组、隐藏 Verifier 结论或隐藏推理字段。
-2. **单调递增门禁**：强制 `StepIndex > prevStepIndex` 且 `EvidenceRevision >= prevRev`，违者 fail-closed 报错。
-3. **来源诚实门禁**：强制 `traceSource == "offline_corpus_archetype"` 轨迹严禁标注 `observedInLiveModel == true`，违者 fail-closed 报错。
-4. **字节级确定性**：连续两次完整回放的 `ReportSHA256` 完全一致（`921f637512542b057014988bc7a8087a54fe4e9722ce7f728091dc34daa3c77b`）。
+2. **单调递增与拒绝隔离门禁**：强制 `StepIndex > prevStepIndex` 且对干净步强制 `EvidenceRevision >= prevRev`；被 Gate 0 拒绝的隐藏推理步既脱敏输出也不推进回放游标 `prevRev`。
+3. **来源白名单与诚实门禁**：`traceSource` 严格白名单校验（仅允许 `stage1b_public_ledger` 与 `offline_corpus_archetype`），且 `offline_corpus_archetype` 严禁标注 `observedInLiveModel == true`，违者 fail-closed 报错。
+4. **字节级确定性**：连续两次完整回放的 `ReportSHA256` 完全一致（`948ee4abaa6f3f6775def1d60268b028f46d004fa3555e826be402fc722e605e`）。
 
 ---
 
@@ -42,17 +42,17 @@
 
 ## 3. Group A：Stage 1B 公开账本原样回放明细（`S1-01..S1-08`，74 步）
 
-> **公开粒度诚实披露**：冻结 Stage 1B 公开账本（`~/.lumen-exp002r-deepseek-stage1b/19a3fe01.../ledger/state.json`）记录的是逐请求时间、步序、Token 与传输终态（含 `S1-08-placebo_hint-s6` 的 `unexpected EOF`），**不含逐工具调用内容转录**。为严守方法学诚实，Group A **零捏造**任何中间步工具失败或代码特征，仅原样重放公开账本中真实存在的步骤序列与传输中断信号。
+> **公开粒度诚实披露**：冻结 Stage 1B 公开账本（`~/.lumen-exp002r-deepseek-stage1b/19a3fe01.../ledger/state.json`）记录的是逐请求时间、步序、Token 与传输终态（含 `S1-08-placebo_hint-s6` 的 `unexpected EOF`），**不含逐工具调用内容或中间进展转录**。为严守方法学诚实，Group A 全部 74 步均保持 `progressObserved: false` 与空 `neviInput: {}`（**零捏造**进展或 NEVI 占位值），仅原样重放公开账本中真实存在的步骤序列与传输中断信号。长程有进展探索不误判停滞的逻辑由离线单元测试 `TestACIPhase1_02` 独立验证，Group A 严格验证的是“无领域失败时不因 `t0` 或步数盲目注入”及“`S1-08` `unexpected EOF` 基础设施故障排除”。
 
 | 轨迹 ID | 原型 | 步数 | `t0`（第 1 步）决策 | 末步决策与原因码 | 验证目标 |
 |---|---|---:|---|---|---|
-| `stage1b-public-S1-01-silent_control` | `applicable_precedent` | 8 | `KEEP_SILENT` | `KEEP_SILENT` (`REASON_NORMAL_EXPLORATION_PROGRESSING`) | 消除 `t0` 无条件注入 |
-| `stage1b-public-S1-02-silent_control` | `applicable_precedent` | 7 | `KEEP_SILENT` | `KEEP_SILENT` (`REASON_NORMAL_EXPLORATION_PROGRESSING`) | 正常推进保持静默 |
-| `stage1b-public-S1-03-silent_control` | `applicable_precedent` | 13 | `KEEP_SILENT` | `KEEP_SILENT` (`REASON_NORMAL_EXPLORATION_PROGRESSING`) | 长程推进（13 步）不误判停滞 |
-| `stage1b-public-S1-04-silent_control` | `applicable_precedent` | 7 | `KEEP_SILENT` | `KEEP_SILENT` (`REASON_NORMAL_EXPLORATION_PROGRESSING`) | 消除 `t0` 无条件注入 |
-| `stage1b-public-S1-05-inject_hint` | `applicable_precedent` | 15 | `KEEP_SILENT` | `KEEP_SILENT` (`REASON_NORMAL_EXPLORATION_PROGRESSING`) | 15 步序列不以硬编码步数误触发 |
-| `stage1b-public-S1-06-silent_control` | `applicable_precedent` | 7 | `KEEP_SILENT` | `KEEP_SILENT` (`REASON_NORMAL_EXPLORATION_PROGRESSING`) | 消除 `t0` 无条件注入 |
-| `stage1b-public-S1-07-inject_hint` | `similar_symptom_different_cause` | 11 | `KEEP_SILENT` | `KEEP_SILENT` (`REASON_NORMAL_EXPLORATION_PROGRESSING`) | 不在 `t0` 强制推送错误类比 |
+| `stage1b-public-S1-01-silent_control` | `applicable_precedent` | 8 | `KEEP_SILENT` | `KEEP_SILENT` (`REASON_DEFAULT_SILENT_NO_TRIGGER`) | 消除 `t0` 及按步数无条件注入 |
+| `stage1b-public-S1-02-silent_control` | `applicable_precedent` | 7 | `KEEP_SILENT` | `KEEP_SILENT` (`REASON_DEFAULT_SILENT_NO_TRIGGER`) | 无领域失败时全程保持默认静默 |
+| `stage1b-public-S1-03-silent_control` | `applicable_precedent` | 13 | `KEEP_SILENT` | `KEEP_SILENT` (`REASON_DEFAULT_SILENT_NO_TRIGGER`) | 13 步序列不因固定步数阈值盲目注入 |
+| `stage1b-public-S1-04-silent_control` | `applicable_precedent` | 7 | `KEEP_SILENT` | `KEEP_SILENT` (`REASON_DEFAULT_SILENT_NO_TRIGGER`) | 消除 `t0` 无条件注入 |
+| `stage1b-public-S1-05-inject_hint` | `applicable_precedent` | 15 | `KEEP_SILENT` | `KEEP_SILENT` (`REASON_DEFAULT_SILENT_NO_TRIGGER`) | 15 步序列不以硬编码步数阈值盲目注入 |
+| `stage1b-public-S1-06-silent_control` | `applicable_precedent` | 7 | `KEEP_SILENT` | `KEEP_SILENT` (`REASON_DEFAULT_SILENT_NO_TRIGGER`) | 消除 `t0` 无条件注入 |
+| `stage1b-public-S1-07-inject_hint` | `similar_symptom_different_cause` | 11 | `KEEP_SILENT` | `KEEP_SILENT` (`REASON_DEFAULT_SILENT_NO_TRIGGER`) | 不在 `t0` 强制推送错误类比 |
 | `stage1b-public-S1-08-placebo_hint` | `similar_symptom_different_cause` | 6 | `KEEP_SILENT` | `KEEP_SILENT` (`REASON_INFRA_FAILURE_EXCLUDED`) | **真实 `unexpected EOF` 传输故障绝不触发领域经验干预** |
 
 ---
@@ -87,4 +87,5 @@
 10. `TestACIPhase1_10_InfraFailureExcludedFromDomainIntervention` — 基础设施故障排除（含 `AssertionError: rate limiter` 领域断言不误判回归）；
 11. `TestACIPhase1_11_NEVIUnknownUncertainNegativeConservativeSilent` — 缺失/NaN/反转/跨零/负区间 NEVI 保守静默与未校准标记；
 12. `TestACIPhase1_12_PrivacyProvenancePurgeInjectionAndHiddenReasoning` — 隐私非干涉、多源溯源清除撤回、`P5-MEM-10`、`ValidStructuralLabel` 提示注入拒绝、隐藏推理 fail-closed 隔离；
-13. `TestACIPhase1_13_DeterministicCausalShadowReplayAndCorpusCoverage` — 28 轨迹 134 步确定性因果回放 + 逆序与来源诚实 fail-closed 回归。
+13. `TestACIPhase1_13_DeterministicCausalShadowReplayAndCorpusCoverage` — 28 轨迹 134 步确定性因果回放 + 逆序与来源白名单/诚实 fail-closed 回归；
+14. `TestACIPhase1_14_DualAuditRemediationRegressions` — Sol High（4 P1 + 3 P2）与 Carbon High（1 P1 + 2 P2）全部审计发现的独立红绿回归。
