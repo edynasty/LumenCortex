@@ -15,6 +15,9 @@ import (
 // ErrClosed reports an operation on a scheduler that was closed.
 var ErrClosed = errors.New("scheduler is closed")
 
+// Settlement may wait out one SQLite busy interval; it does not extend action execution.
+const settlementTimeout = 6 * time.Second
+
 // Options configures a Scheduler. Only Store and Actions are required.
 type Options struct {
 	// Store is the scheduled_tasks table (session.Store).
@@ -34,9 +37,8 @@ type Options struct {
 }
 
 // Scheduler fires the workspace's due scheduled tasks: one goroutine, one time.Timer reset to the
-// earliest due task, and a compare-and-set claim per occurrence so two processes sharing the database
-// never run the same occurrence. Firings are serial in this process, so one task never runs twice at
-// once here; Actions.Active covers the case where the previous firing is still running.
+// earliest due task, and a durable CAS claim per occurrence. Firings are serial in this process;
+// Actions.Active covers the case where the previous known firing is still running.
 type Scheduler struct {
 	store       Store
 	actions     Actions
@@ -251,7 +253,7 @@ func (s *Scheduler) applyMissed(ctx context.Context) error {
 			continue
 		}
 		if t.MissedPolicy == MissedRunOnce {
-			s.fire(ctx, t, now)
+			s.fire(ctx, row, t, now)
 			if err := ctx.Err(); err != nil {
 				return err
 			}
@@ -263,7 +265,7 @@ func (s *Scheduler) applyMissed(ctx context.Context) error {
 			continue
 		}
 		disable := next == nil
-		claimed, err := s.store.MarkScheduleMissed(ctx, t.ID, *t.NextRunAt, next, disable)
+		claimed, err := s.store.MarkScheduleMissed(ctx, row, next, disable)
 		if err != nil {
 			if errors.Is(err, session.ErrNotFound) {
 				continue
@@ -328,7 +330,7 @@ func (s *Scheduler) tick(ctx context.Context) {
 		if s.isDeferred(row.ID, now) {
 			continue
 		}
-		s.fire(ctx, fromRow(row), now)
+		s.fire(ctx, row, fromRow(row), now)
 	}
 	s.pruneDeferred(now)
 }
@@ -336,17 +338,17 @@ func (s *Scheduler) tick(ctx context.Context) {
 // fire claims one occurrence and runs it. The claim is the only place an occurrence is taken: a
 // scheduler that loses the compare-and-set (another process fired it, or a later tick already
 // advanced the row) returns without running anything.
-func (s *Scheduler) fire(ctx context.Context, t Task, now time.Time) {
-	if t.NextRunAt == nil {
+func (s *Scheduler) fire(ctx context.Context, row session.ScheduledTask, t Task, now time.Time) {
+	if t.NextRunAt == nil || ctx.Err() != nil {
 		return
 	}
-	from, previousFired := *t.NextRunAt, t.LastFiredAt
+	from := *t.NextRunAt
 	next, err := nextSlot(t, now)
 	if err != nil {
 		// The stored trigger yields no further slot (a corrupted expression or an unknown zone). The
 		// task cannot be rescheduled, so it is disabled with the reason instead of staying due and
 		// failing on every tick.
-		disabled, disableErr := s.store.DisableSchedule(ctx, t.ID, from, session.ScheduleStatusFailed, err.Error())
+		disabled, disableErr := s.store.DisableSchedule(ctx, row, session.ScheduleStatusFailed, err.Error())
 		if disableErr != nil {
 			s.log.Warn("schedule: disabling an unschedulable task failed", "schedule_id", t.ID, "error", disableErr)
 			return
@@ -357,7 +359,7 @@ func (s *Scheduler) fire(ctx context.Context, t Task, now time.Time) {
 		}
 		return
 	}
-	claimed, err := s.store.ClaimSchedule(ctx, t.ID, from, next, now)
+	claim, claimed, err := s.store.ClaimSchedule(ctx, row, next, now)
 	if err != nil {
 		s.log.Warn("schedule: claiming a firing failed", "schedule_id", t.ID, "error", err)
 		return
@@ -366,58 +368,62 @@ func (s *Scheduler) fire(ctx context.Context, t Task, now time.Time) {
 		return
 	}
 	t.NextRunAt, t.LastFiredAt, t.FireCount = next, &now, t.FireCount+1
-	s.run(ctx, t, now, from, previousFired)
+	s.run(ctx, claim, t, now, from)
 }
 
 // run performs a claimed firing: overlap check, then the action, then the recorded outcome.
-func (s *Scheduler) run(ctx context.Context, t Task, now time.Time, claimedFrom time.Time, previousFired *time.Time) {
+func (s *Scheduler) run(ctx context.Context, claim session.ScheduleClaim, t Task, now, claimedFrom time.Time) {
 	started := time.Now()
+	if ctx.Err() != nil {
+		// No action has been dispatched. Restore only this claim's occurrence.
+		s.revert(ctx, claim, t.ID, &claimedFrom)
+		return
+	}
 	if err := payloadProblem(t); err != nil {
-		s.record(ctx, t, session.ScheduleStatusFailed, "", err.Error(), started)
+		s.record(ctx, claim, t, session.ScheduleStatusFailed, t.LastRef, err.Error(), started)
 		return
 	}
 	if t.LastRef != "" {
 		active, err := s.actions.Active(ctx, t, t.LastRef)
+		if ctx.Err() != nil {
+			s.revert(ctx, claim, t.ID, &claimedFrom)
+			return
+		}
 		if err != nil {
-			s.record(ctx, t, session.ScheduleStatusFailed, t.LastRef, "checking the previous firing: "+err.Error(), started)
+			s.record(ctx, claim, t, session.ScheduleStatusFailed, t.LastRef, "checking the previous firing: "+err.Error(), started)
 			return
 		}
 		if active {
-			s.overlap(ctx, t, previousFired, started)
+			s.overlap(ctx, claim, t, started)
 			return
 		}
 	}
-	var (
-		ref string
-		err error
-	)
+	var ref string
+	var err error
 	if t.Kind == KindAgent {
 		ref, err = s.actions.RunAgent(ctx, t)
 	} else {
 		ref, err = s.actions.RunShell(ctx, t)
 	}
-	if errors.Is(err, ErrBusy) {
-		s.overlap(ctx, t, previousFired, started)
+	// A stable admission ID is stronger than a subsequent response or cancellation error.
+	if ref != "" {
+		s.record(ctx, claim, t, session.ScheduleStatusFired, ref, "", started)
 		return
 	}
-	if errors.Is(err, ErrNoRunner) {
-		// No runner in this process: give the occurrence back so the task stays due, and wait for a
-		// Wake or the retry delay instead of spinning on it.
-		ok, revertErr := s.store.RevertScheduleClaim(ctx, t.ID, t.NextRunAt, &claimedFrom, previousFired)
-		if revertErr != nil {
-			s.log.Warn("schedule: giving a claim back failed", "schedule_id", t.ID, "error", revertErr)
-			return
-		}
-		if ok {
+	var refused notAdmitted
+	switch {
+	case errors.Is(err, ErrBusy):
+		s.overlap(ctx, claim, t, started)
+	case errors.Is(err, ErrNoRunner):
+		if s.revert(ctx, claim, t.ID, &claimedFrom) {
 			s.deferUntil(t.ID, now.Add(noRunnerRetry))
 		}
-		return
+	case errors.As(err, &refused):
+		s.record(ctx, claim, t, session.ScheduleStatusFailed, t.LastRef, err.Error(), started)
+	default:
+		// No positive proof of admission or refusal. The claim already persisted outcome_unknown.
+		s.record(ctx, claim, t, session.ScheduleStatusOutcomeUnknown, t.LastRef, "action admission could not be confirmed", started)
 	}
-	if err != nil {
-		s.record(ctx, t, session.ScheduleStatusFailed, "", err.Error(), started)
-		return
-	}
-	s.record(ctx, t, session.ScheduleStatusFired, ref, "", started)
 }
 
 // overlap handles a claimed occurrence whose previous firing or session is still running. A recurring
@@ -425,15 +431,23 @@ func (s *Scheduler) run(ctx context.Context, t Task, now time.Time, claimedFrom 
 // wake-up that comes due while the run that scheduled it still holds the session) would never fire if
 // it were skipped: its claim is given back with next_run_at busyRetry from now, so it stays pending,
 // in the database where every scheduler sees it, and fires once the session is free.
-func (s *Scheduler) overlap(ctx context.Context, t Task, previousFired *time.Time, started time.Time) {
+func (s *Scheduler) overlap(ctx context.Context, claim session.ScheduleClaim, t Task, started time.Time) {
 	if t.NextRunAt != nil {
-		s.record(ctx, t, session.ScheduleStatusSkippedOverlap, t.LastRef, "", started)
+		s.record(ctx, claim, t, session.ScheduleStatusSkippedOverlap, t.LastRef, "", started)
 		return
 	}
 	retry := s.now().Add(busyRetry)
-	if _, err := s.store.RevertScheduleClaim(ctx, t.ID, nil, &retry, previousFired); err != nil {
-		s.log.Warn("schedule: deferring a busy one-shot task failed", "schedule_id", t.ID, "error", err)
+	s.revert(ctx, claim, t.ID, &retry)
+}
+
+func (s *Scheduler) revert(ctx context.Context, claim session.ScheduleClaim, id string, retry *time.Time) bool {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settlementTimeout)
+	defer cancel()
+	ok, err := s.store.RevertScheduleClaim(ctx, claim, retry)
+	if err != nil {
+		s.log.Warn("schedule: restoring a claim failed; outcome remains unconfirmed", "schedule_id", id, "error", err)
 	}
+	return ok
 }
 
 func payloadProblem(t Task) error {
@@ -454,11 +468,14 @@ func payloadProblem(t Task) error {
 
 // record writes the outcome of a firing, logs it with its correlation fields and notifies the host. A
 // task that vanished meanwhile is not an error: a deleted session takes its tasks with it.
-func (s *Scheduler) record(ctx context.Context, t Task, status, ref, errText string, elapsed time.Time) {
-	if err := s.store.RecordScheduleResult(ctx, t.ID, status, ref, errText); err != nil {
-		if !errors.Is(err, session.ErrNotFound) {
-			s.log.Warn("schedule: recording a firing failed", "schedule_id", t.ID, "error", err)
-		}
+func (s *Scheduler) record(ctx context.Context, claim session.ScheduleClaim, t Task, status, ref, errText string, elapsed time.Time) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settlementTimeout)
+	defer cancel()
+	ok, err := s.store.RecordScheduleResult(ctx, claim, status, ref, errText)
+	if err != nil {
+		s.log.Warn("schedule: recording a firing failed", "schedule_id", t.ID, "ref", ref, "error", err)
+	}
+	if !ok || err != nil {
 		return
 	}
 	t.LastStatus, t.LastRef, t.LastError = status, ref, errText
@@ -483,6 +500,8 @@ func (s *Scheduler) logFiring(t Task, status, ref, errText string, elapsed time.
 	case session.ScheduleStatusFailed:
 		attrs = append(attrs, "error_code", "schedule_failed", "error", errText)
 		s.log.Warn("schedule: firing failed", attrs...)
+	case session.ScheduleStatusOutcomeUnknown:
+		s.log.Warn("schedule: action admission could not be confirmed", attrs...)
 	case session.ScheduleStatusSkippedOverlap:
 		s.log.Info("schedule: firing skipped, the previous one is still active", attrs...)
 	default:
@@ -613,10 +632,8 @@ func firstRunAt(t Task, now time.Time) (*time.Time, error) {
 }
 
 // Update applies a patch and stores the result. Enabling a disabled task, or changing its trigger,
-// recomputes next_run_at from the current time; disabling clears it. The write is a compare-and-set on
-// the next_run_at the patch was applied to: when a firing (of this scheduler or another process's)
-// moved the row in between, the patch is applied again to the row as it now is, so an update never
-// hands a claimed occurrence back to fire a second time.
+// recomputes next_run_at from the current time; disabling clears it. If a concurrent claim or edit
+// invalidates the snapshot, the patch is applied again to the current row.
 func (s *Scheduler) Update(ctx context.Context, id string, patch Patch) (Task, error) {
 	for range maxUpdateAttempts {
 		row, err := s.store.GetSchedule(ctx, id)
@@ -631,7 +648,7 @@ func (s *Scheduler) Update(ctx context.Context, id string, patch Patch) (Task, e
 		if err != nil {
 			return Task{}, err
 		}
-		updated, err := s.store.UpdateSchedule(ctx, next, row.NextRunAt)
+		updated, err := s.store.UpdateSchedule(ctx, next, row)
 		if err != nil {
 			return Task{}, err
 		}

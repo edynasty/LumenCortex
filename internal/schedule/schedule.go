@@ -191,32 +191,40 @@ type Patch struct {
 	Agent        *AgentPayload
 }
 
-// Store is the part of session.Store the scheduler uses: the rows, and the compare-and-set writes
-// that make a firing exactly-once across processes.
+// Store is the scheduler's durable task state and occurrence-level compare-and-set operations.
 type Store interface {
 	CreateSchedule(ctx context.Context, t session.ScheduledTask) error
 	GetSchedule(ctx context.Context, id string) (session.ScheduledTask, error)
 	ListSchedules(ctx context.Context) ([]session.ScheduledTask, error)
-	UpdateSchedule(ctx context.Context, t session.ScheduledTask, from *time.Time) (bool, error)
+	UpdateSchedule(ctx context.Context, t, previous session.ScheduledTask) (bool, error)
 	DeleteSchedule(ctx context.Context, id string) error
 	DueSchedules(ctx context.Context, at time.Time) ([]session.ScheduledTask, error)
 	EarliestScheduleDue(ctx context.Context) (*time.Time, error)
-	ClaimSchedule(ctx context.Context, id string, from time.Time, next *time.Time, firedAt time.Time) (bool, error)
-	RevertScheduleClaim(ctx context.Context, id string, claimed, restoreNext, restoreFiredAt *time.Time) (bool, error)
-	MarkScheduleMissed(ctx context.Context, id string, from time.Time, next *time.Time, disable bool) (bool, error)
-	RecordScheduleResult(ctx context.Context, id, status, ref, errText string) error
-	DisableSchedule(ctx context.Context, id string, from time.Time, status, errText string) (bool, error)
+	ClaimSchedule(ctx context.Context, row session.ScheduledTask, next *time.Time, firedAt time.Time) (session.ScheduleClaim, bool, error)
+	RevertScheduleClaim(ctx context.Context, claim session.ScheduleClaim, restoreNext *time.Time) (bool, error)
+	MarkScheduleMissed(ctx context.Context, row session.ScheduledTask, next *time.Time, disable bool) (bool, error)
+	RecordScheduleResult(ctx context.Context, claim session.ScheduleClaim, status, ref, errText string) (bool, error)
+	DisableSchedule(ctx context.Context, row session.ScheduledTask, status, errText string) (bool, error)
 	RecordScheduleObserved(ctx context.Context, id, ref, status string) (bool, error)
 }
 
 // Actions is what a firing does, bound by the runtime: the job queue for a shell task and the
 // RunSupervisor for an agent task.
+// The action returns a durable Job or Run ID on admission. An unclassified error (including
+// cancellation) is not proof of non-admission. ErrBusy and ErrNoRunner are explicit refusals.
 type Actions interface {
 	RunShell(ctx context.Context, t Task) (ref string, err error)
 	RunAgent(ctx context.Context, t Task) (ref string, err error)
 	// Active reports whether the job or run the previous firing started (ref) is still running.
 	Active(ctx context.Context, t Task, ref string) (bool, error)
 }
+
+// NotAdmitted marks a refusal backed by the action's admission boundary, not its caller's error.
+func NotAdmitted(err error) error { return notAdmitted{err} }
+
+type notAdmitted struct{ error }
+
+func (e notAdmitted) Unwrap() error { return e.error }
 
 // newID returns a schedule id. The prefix keeps the table readable and the id inside the schema's
 // 64-character bound.

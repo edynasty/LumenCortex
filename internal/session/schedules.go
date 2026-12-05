@@ -12,9 +12,8 @@ import (
 )
 
 // Scheduled tasks (ADR-0019 §4, schema 0008). One row per timer; each Engine that opens the workspace
-// runs one scheduler over the table, and a firing is claimed by one UPDATE guarded by the next_run_at
-// the scheduler read (compare-and-set), so two processes sharing the database never fire the same
-// occurrence twice. The SQL lives here like every other table's; internal/schedule decides when to call it.
+// owns a scheduler over the table. A firing is claimed by a compare-and-set on the slot and row
+// revision. SQL lives here; internal/schedule decides when to claim, dispatch and settle.
 
 // Task kinds, trigger kinds and missed policies the table accepts.
 const (
@@ -36,6 +35,7 @@ const (
 	ScheduleStatusMissed         = "missed"
 	ScheduleStatusSkippedOverlap = "skipped_overlap"
 	ScheduleStatusFailed         = "failed"
+	ScheduleStatusOutcomeUnknown = "outcome_unknown"
 )
 
 // Column bounds, from 0008_schedules.sql.
@@ -59,6 +59,15 @@ const (
 const scheduleTimeFormat = "2006-01-02T15:04:05.000000000Z"
 
 func scheduleTime(t time.Time) string { return t.UTC().Format(scheduleTimeFormat) }
+
+// Every claim or edit gets a new revision even when the wall clock repeats or moves backward.
+func scheduleRevision(previous time.Time) time.Time {
+	now := time.Now().UTC()
+	if !now.After(previous) {
+		return previous.Add(time.Nanosecond)
+	}
+	return now
+}
 
 func scheduleTimePtr(t *time.Time) any {
 	if t == nil {
@@ -321,12 +330,11 @@ func (s *Store) ListSchedules(ctx context.Context) ([]ScheduledTask, error) {
 }
 
 // UpdateSchedule writes the editable columns of a task: its name, kind and session, payload, trigger,
-// missed policy, enablement and next_run_at. It is a compare-and-set on from, the next_run_at the
-// caller read: updated is false when a firing, a missed occurrence or another update moved the row
-// since, and the caller re-reads it, so an update never writes back a slot a firing already claimed.
+// missed policy, enablement and next_run_at. The CAS binds the snapshot the patch was applied to;
+// a firing or an edit invalidates it even when the next slot did not change.
 // The last-firing columns and fire_count are written only by the firing paths below, so an update
 // cannot erase what a concurrent firing recorded.
-func (s *Store) UpdateSchedule(ctx context.Context, t ScheduledTask, from *time.Time) (updated bool, err error) {
+func (s *Store) UpdateSchedule(ctx context.Context, t, previous ScheduledTask) (updated bool, err error) {
 	if err := t.validate(); err != nil {
 		return false, err
 	}
@@ -334,11 +342,11 @@ func (s *Store) UpdateSchedule(ctx context.Context, t ScheduledTask, from *time.
 		name = ?, kind = ?, session_id = NULLIF(?, ''), payload_json = ?, trigger_kind = ?, run_at = ?,
 		interval_ms = ?, cron_expr = NULLIF(?, ''), timezone = ?, missed_policy = ?, enabled = ?,
 		next_run_at = ?, updated_at = ?
-		WHERE schedule_id = ? AND next_run_at IS ?`,
+		WHERE schedule_id = ? AND next_run_at IS ? AND updated_at = ?`,
 		t.Name, t.Kind, t.SessionID, string(t.Payload), t.TriggerKind, scheduleTimePtr(t.RunAt),
 		scheduleIntervalMS(t.Interval), t.Cron, scheduleTimezone(t.Timezone), t.MissedPolicy,
-		boolInt(t.Enabled), scheduleTimePtr(t.NextRunAt), scheduleTime(time.Now().UTC()), t.ID,
-		scheduleTimePtr(from))
+		boolInt(t.Enabled), scheduleTimePtr(t.NextRunAt), scheduleTime(scheduleRevision(previous.UpdatedAt)), t.ID,
+		scheduleTimePtr(previous.NextRunAt), scheduleTime(previous.UpdatedAt))
 	if err != nil {
 		return false, scheduleWriteError(err, t)
 	}
@@ -409,39 +417,51 @@ func (s *Store) EarliestScheduleDue(ctx context.Context) (*time.Time, error) {
 	return parseScheduleTime(raw), nil
 }
 
-// ClaimSchedule takes the occurrence whose next_run_at is from, moving the task to next (nil for a
-// one-shot's last firing) and counting the firing. claimed is false when another scheduler (in this
-// process or another) already moved the row: the caller must then not run the task.
-func (s *Store) ClaimSchedule(ctx context.Context, id string, from time.Time, next *time.Time, firedAt time.Time) (bool, error) {
-	if err := checkID("schedule id", id); err != nil {
-		return false, err
-	}
-	res, err := s.db.ExecContext(ctx, `UPDATE scheduled_tasks SET
-		next_run_at = ?, last_fired_at = ?, fire_count = fire_count + 1, updated_at = ?
-		WHERE schedule_id = ? AND next_run_at IS ? AND enabled = 1`,
-		scheduleTimePtr(next), scheduleTime(firedAt), scheduleTime(firedAt), id, scheduleTime(from))
-	if err != nil {
-		return false, err
-	}
-	n, err := res.RowsAffected()
-	return n == 1, err
+// ScheduleClaim is the authority to settle one claimed occurrence, not a Job or Run receipt.
+type ScheduleClaim struct {
+	id             string
+	next           *time.Time
+	revision       time.Time
+	previousFired  *time.Time
+	previousStatus string
+	previousError  string
 }
 
-// RevertScheduleClaim gives back a claim the task could not use: next_run_at becomes restoreNext (the
-// slot it was claimed from when no agent runner is in this process, so the task stays due; a later
-// retry time for a one-shot whose session is busy), last_fired_at returns to restoreFiredAt and
-// fire_count loses the claim. claimed is the next_run_at the claim wrote. It is false when the row
-// moved on.
-func (s *Store) RevertScheduleClaim(ctx context.Context, id string, claimed, restoreNext, restoreFiredAt *time.Time) (bool, error) {
-	if err := checkID("schedule id", id); err != nil {
-		return false, err
+// ClaimSchedule advances the slot and records an uncertain outcome in the same statement. If the
+// caller dies, loses the acknowledgment or cannot persist a result, the consumed slot is not
+// silently reported as unfired or replayed. last_ref still names the previous known action for overlap.
+func (s *Store) ClaimSchedule(ctx context.Context, row ScheduledTask, next *time.Time, firedAt time.Time) (ScheduleClaim, bool, error) {
+	if err := checkID("schedule id", row.ID); err != nil {
+		return ScheduleClaim{}, false, err
 	}
+	revision := scheduleRevision(row.UpdatedAt)
 	res, err := s.db.ExecContext(ctx, `UPDATE scheduled_tasks SET
-		next_run_at = ?, last_fired_at = ?, fire_count = CASE WHEN fire_count > 0 THEN fire_count - 1 ELSE 0 END,
-		updated_at = ?
-		WHERE schedule_id = ? AND next_run_at IS ?`,
-		scheduleTimePtr(restoreNext), scheduleTimePtr(restoreFiredAt), scheduleTime(time.Now().UTC()),
-		id, scheduleTimePtr(claimed))
+		next_run_at = ?, last_fired_at = ?, fire_count = fire_count + 1, updated_at = ?,
+		last_status = ?, last_error = NULL
+		WHERE schedule_id = ? AND next_run_at IS ? AND next_run_at IS NOT NULL AND updated_at = ? AND enabled = 1
+		AND last_status IS NULLIF(?, '') AND last_error IS NULLIF(?, '')`,
+		scheduleTimePtr(next), scheduleTime(firedAt), scheduleTime(revision), ScheduleStatusOutcomeUnknown,
+		row.ID, scheduleTimePtr(row.NextRunAt), scheduleTime(row.UpdatedAt), row.LastStatus, row.LastError)
+	if err != nil {
+		return ScheduleClaim{}, false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil || n != 1 {
+		return ScheduleClaim{}, false, err
+	}
+	return ScheduleClaim{row.ID, next, revision, row.LastFiredAt, row.LastStatus, row.LastError}, true, nil
+}
+
+// RevertScheduleClaim gives a slot back only after the caller has proved non-admission. The exact
+// claim revision fences a concurrent edit, re-claim, or settlement, including a one-shot's NULL slot.
+func (s *Store) RevertScheduleClaim(ctx context.Context, claim ScheduleClaim, restoreNext *time.Time) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `UPDATE scheduled_tasks SET
+		next_run_at = ?, last_fired_at = ?, fire_count = fire_count - 1,
+		last_status = NULLIF(?, ''), last_error = NULLIF(?, ''), updated_at = ?
+		WHERE schedule_id = ? AND next_run_at IS ? AND updated_at = ? AND last_status = ?`,
+		scheduleTimePtr(restoreNext), scheduleTimePtr(claim.previousFired), claim.previousStatus, claim.previousError,
+		scheduleTime(scheduleRevision(claim.revision)),
+		claim.id, scheduleTimePtr(claim.next), scheduleTime(claim.revision), ScheduleStatusOutcomeUnknown)
 	if err != nil {
 		return false, err
 	}
@@ -451,19 +471,19 @@ func (s *Store) RevertScheduleClaim(ctx context.Context, id string, claimed, res
 
 // MarkScheduleMissed advances a due task past an occurrence no scheduler ran, without firing it:
 // next_run_at becomes next (nil for a one-shot, which is disabled too) and last_status becomes
-// "missed". It is a compare-and-set on from, so a firing another process claimed first wins.
-func (s *Store) MarkScheduleMissed(ctx context.Context, id string, from time.Time, next *time.Time, disable bool) (bool, error) {
-	if err := checkID("schedule id", id); err != nil {
+// "missed". A concurrent claim or edit invalidates the snapshot.
+func (s *Store) MarkScheduleMissed(ctx context.Context, row ScheduledTask, next *time.Time, disable bool) (bool, error) {
+	if err := checkID("schedule id", row.ID); err != nil {
 		return false, err
 	}
 	set := `next_run_at = ?, last_status = ?, last_error = NULL, updated_at = ?`
-	args := []any{scheduleTimePtr(next), ScheduleStatusMissed, scheduleTime(time.Now().UTC())}
+	args := []any{scheduleTimePtr(next), ScheduleStatusMissed, scheduleTime(scheduleRevision(row.UpdatedAt))}
 	if disable {
 		set = `enabled = 0, ` + set
 	}
-	args = append(args, id, scheduleTime(from))
+	args = append(args, row.ID, scheduleTimePtr(row.NextRunAt), scheduleTime(row.UpdatedAt))
 	res, err := s.db.ExecContext(ctx, `UPDATE scheduled_tasks SET `+set+
-		` WHERE schedule_id = ? AND next_run_at IS ? AND enabled = 1`, args...)
+		` WHERE schedule_id = ? AND next_run_at IS ? AND updated_at = ? AND enabled = 1`, args...)
 	if err != nil {
 		return false, err
 	}
@@ -474,8 +494,8 @@ func (s *Store) MarkScheduleMissed(ctx context.Context, id string, from time.Tim
 // DisableSchedule stops a task whose stored trigger yields no next occurrence: it clears next_run_at,
 // disables the row and records the reason, guarded by the slot the scheduler read. claimed is false when
 // the row moved on.
-func (s *Store) DisableSchedule(ctx context.Context, id string, from time.Time, status, errText string) (bool, error) {
-	if err := checkID("schedule id", id); err != nil {
+func (s *Store) DisableSchedule(ctx context.Context, row ScheduledTask, status, errText string) (bool, error) {
+	if err := checkID("schedule id", row.ID); err != nil {
 		return false, err
 	}
 	if err := checkScheduleStatus(status); err != nil {
@@ -486,8 +506,9 @@ func (s *Store) DisableSchedule(ctx context.Context, id string, from time.Time, 
 	}
 	res, err := s.db.ExecContext(ctx, `UPDATE scheduled_tasks SET
 		enabled = 0, next_run_at = NULL, last_status = ?, last_error = NULLIF(?, ''), updated_at = ?
-		WHERE schedule_id = ? AND next_run_at IS ?`,
-		status, errText, scheduleTime(time.Now().UTC()), id, scheduleTime(from))
+		WHERE schedule_id = ? AND next_run_at IS ? AND updated_at = ? AND enabled = 1`,
+		status, errText, scheduleTime(scheduleRevision(row.UpdatedAt)), row.ID,
+		scheduleTimePtr(row.NextRunAt), scheduleTime(row.UpdatedAt))
 	if err != nil {
 		return false, err
 	}
@@ -495,36 +516,28 @@ func (s *Store) DisableSchedule(ctx context.Context, id string, from time.Time, 
 	return n == 1, err
 }
 
-// RecordScheduleResult writes the outcome of a firing: its status word, the ref of the job or run it
-// started, and an error text. A task deleted in the meantime is ErrNotFound, not an error the
-// scheduler must retry.
-func (s *Store) RecordScheduleResult(ctx context.Context, id, status, ref, errText string) error {
-	if err := checkID("schedule id", id); err != nil {
-		return err
-	}
+// RecordScheduleResult settles only the current claim. A deleted or superseded occurrence is not
+// an error, but its stale result must not be published as the current schedule state.
+func (s *Store) RecordScheduleResult(ctx context.Context, claim ScheduleClaim, status, ref, errText string) (bool, error) {
 	if err := checkScheduleStatus(status); err != nil {
-		return err
+		return false, err
 	}
 	if len(ref) > MaxScheduleRefBytes {
-		return invalid("schedule ref must be at most %d bytes", MaxScheduleRefBytes)
+		return false, invalid("schedule ref must be at most %d bytes", MaxScheduleRefBytes)
 	}
 	if len(errText) > MaxScheduleErrorBytes {
 		errText = errText[:MaxScheduleErrorBytes]
 	}
 	res, err := s.db.ExecContext(ctx, `UPDATE scheduled_tasks SET
 		last_status = ?, last_ref = NULLIF(?, ''), last_error = NULLIF(?, ''), updated_at = ?
-		WHERE schedule_id = ?`, status, ref, errText, scheduleTime(time.Now().UTC()), id)
+		WHERE schedule_id = ? AND next_run_at IS ? AND updated_at = ? AND last_status = ?`,
+		status, ref, errText, scheduleTime(scheduleRevision(claim.revision)),
+		claim.id, scheduleTimePtr(claim.next), scheduleTime(claim.revision), ScheduleStatusOutcomeUnknown)
 	if err != nil {
-		return err
+		return false, err
 	}
 	n, err := res.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if n == 0 {
-		return ErrNotFound
-	}
-	return nil
+	return n == 1, err
 }
 
 // RecordScheduleObserved records the terminal status of the job or run a firing started, when ref is
@@ -540,8 +553,9 @@ func (s *Store) RecordScheduleObserved(ctx context.Context, id, ref, status stri
 	if ref == "" || len(ref) > MaxScheduleRefBytes {
 		return false, invalid("schedule ref must be 1-%d bytes", MaxScheduleRefBytes)
 	}
-	res, err := s.db.ExecContext(ctx, `UPDATE scheduled_tasks SET last_status = ?, last_error = NULL, updated_at = ?
-		WHERE schedule_id = ? AND last_ref = ?`, status, scheduleTime(time.Now().UTC()), id, ref)
+	res, err := s.db.ExecContext(ctx, `UPDATE scheduled_tasks SET last_status = ?, last_error = NULL,
+		updated_at = MAX(updated_at, ?) WHERE schedule_id = ? AND last_ref = ? AND last_status IS NOT ?`,
+		status, scheduleTime(time.Now().UTC()), id, ref, ScheduleStatusOutcomeUnknown)
 	if err != nil {
 		return false, err
 	}

@@ -705,7 +705,7 @@ func TestActionFailureIsRecorded(t *testing.T) {
 	store := openScheduleStore(t, filepath.Join(t.TempDir(), ".lumencortex"))
 	defer store.Close()
 	actions := newFakeActions()
-	actions.runErr = errors.New("queue is full")
+	actions.runErr = NotAdmitted(errors.New("queue is full"))
 	s := newTestScheduler(t, store, actions, clock, nil)
 	if err := s.Start(ctx); err != nil {
 		t.Fatalf("start: %v", err)

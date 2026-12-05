@@ -85,30 +85,42 @@ type scheduleActions struct{ engine *Engine }
 
 // RunShell fires a shell task into the job queue.
 func (a scheduleActions) RunShell(ctx context.Context, t schedule.Task) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", schedule.NotAdmitted(err) // The Job admission path has not been entered.
+	}
 	jobs := a.engine.scheduledJobQueue()
 	if jobs == nil {
-		return "", errJobQueueUnavailable
+		return "", schedule.NotAdmitted(errJobQueueUnavailable)
 	}
 	if t.Shell == nil {
-		return "", errors.New("shell schedule has no command")
+		return "", schedule.NotAdmitted(errors.New("shell schedule has no command"))
 	}
-	return jobs.SubmitScheduled(ctx, t.ID, t.SessionID, t.Shell.Command,
+	ref, err := jobs.SubmitScheduled(ctx, t.ID, t.SessionID, t.Shell.Command,
 		time.Duration(t.Shell.TimeoutSeconds)*time.Second)
+	if errors.Is(err, session.ErrJobQueueFull) {
+		// InsertJob returns this from the transaction before inserting a job.
+		return "", schedule.NotAdmitted(err)
+	}
+	return ref, err
 }
 
 // RunAgent starts a run on the task's session with its prompt, its policy and the tool filters it
 // carries (a wake-up's are its scheduling run's). Without a supervisor the task stays due
 // (schedule.ErrNoRunner).
 func (a scheduleActions) RunAgent(ctx context.Context, t schedule.Task) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", schedule.NotAdmitted(err) // No Run preparation or admission has started.
+	}
 	runner := a.engine.agentRunnerRef()
 	if runner == nil {
 		return "", schedule.ErrNoRunner
 	}
 	if t.Agent == nil {
-		return "", errors.New("agent schedule has no prompt")
+		return "", schedule.NotAdmitted(errors.New("agent schedule has no prompt"))
 	}
-	if _, err := runner.Start(ctx, t.SessionID, AgentOptions{Input: t.Agent.Prompt, Policy: t.Agent.Policy,
-		ToolAllowlist: t.Agent.ToolAllowlist, ToolDenylist: t.Agent.ToolDenylist}); err != nil {
+	_, runID, err := runner.StartRun(ctx, t.SessionID, AgentOptions{Input: t.Agent.Prompt, Policy: t.Agent.Policy,
+		ToolAllowlist: t.Agent.ToolAllowlist, ToolDenylist: t.Agent.ToolDenylist})
+	if err != nil {
 		if errors.Is(err, ErrRunHeld) || errors.Is(err, ErrAgentLimitExceeded) {
 			// The session is running (the run that scheduled a wake-up, another Engine, another
 			// process), or this Engine already runs as many agents as it may: the start is refused
@@ -116,9 +128,12 @@ func (a scheduleActions) RunAgent(ctx context.Context, t schedule.Task) (string,
 			// and retries a one-shot.
 			return "", schedule.ErrBusy
 		}
+		if errors.Is(err, ErrRunSupervisorClosed) {
+			return "", schedule.ErrNoRunner
+		}
 		return "", err
 	}
-	return t.SessionID, nil
+	return runID, nil
 }
 
 // Active reports whether the previous firing is still running: the job of a shell task, or the run on
@@ -141,15 +156,18 @@ func (a scheduleActions) Active(ctx context.Context, t schedule.Task, ref string
 	return false, nil
 }
 
-// scheduleFired publishes and journals one firing's outcome. It is the scheduler's Notify callback and
-// runs on the scheduler goroutine, so it never blocks: the event bus drops for a slow subscriber.
+// scheduleFired publishes and journals one firing's outcome. The event bus drops for slow subscribers.
 func (e *Engine) scheduleFired(event string, t schedule.Task) {
 	if event == "fired" {
+		ref := t.LastRef
+		if t.LastStatus == session.ScheduleStatusOutcomeUnknown {
+			ref = "" // The stored ref, if any, is a previous action's overlap reference.
+		}
 		e.events.publish("schedule.fired", t.SessionID, map[string]any{
 			"scheduleId": t.ID,
 			"kind":       string(t.Kind),
 			"status":     t.LastStatus,
-			"ref":        t.LastRef,
+			"ref":        ref,
 		})
 	} else {
 		// An occurrence nobody ran fires nothing: the row advanced, and hosts refresh it.
@@ -283,6 +301,9 @@ func scheduleInfo(t schedule.Task) ScheduleInfo {
 		FireCount:    t.FireCount,
 		CreatedAt:    t.CreatedAt,
 		UpdatedAt:    t.UpdatedAt,
+	}
+	if t.LastStatus == session.ScheduleStatusOutcomeUnknown {
+		info.LastRef = "" // An overlap reference is not the identity of an unconfirmed admission.
 	}
 	switch t.Trigger.Kind {
 	case schedule.TriggerOnce:

@@ -217,8 +217,12 @@ so it goes through the normal claim. The expression and zone are columns of the 
 (`cron_expr`, `timezone`), so a task means the same thing after a restart and in another process.
 
 - One scheduler goroutine per Engine with one `time.Timer` set to the earliest due task; no per-task timers.
-- A firing is claimed by `UPDATE … SET next_run_at = <next> WHERE schedule_id = ? AND next_run_at = <read>`:
-  two Engines on one database never fire the same occurrence twice.
+- A firing claims its slot by comparing both `next_run_at` and the row revision. The claim advances
+  the schedule and marks the occurrence `outcome_unknown` until the scheduler can durably record its
+  admission result. Only a proven non-admission may restore a claimed slot, and only if that claim
+  remains current. Cancellation or loss of a response does not authorize replay. `fired` means a
+  Job or Run was admitted, not that it completed; its identity is recorded in `last_ref`. While the
+  outcome is unknown, any retained `last_ref` is from a prior firing and only supports overlap checks.
 - Overlap: when the previous firing's job or run is still active, the occurrence is skipped
   (`skipped_overlap`), never run concurrently. An agent task whose session is running (the run lock is
   held, by this process or another), or whose Engine already runs `concurrency.maxAgents` agents, is the
