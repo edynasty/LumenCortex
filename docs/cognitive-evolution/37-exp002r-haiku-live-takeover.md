@@ -157,3 +157,21 @@
   - **Prompt Cache 实测**：全部 11 笔绝对未缓存输入仅 **`2` token/笔**（合计 `22 / 40,286 = 0.055%`）；冷启动 `0.00%`（`cw=2,305`）；分叉首轮合计 `92.74%`（`silent_control-s1` `82.00%`、`inject_hint-s1` `97.16%`、`placebo_hint-s1` **`98.87%`** 超过 98% 目标）；臂后续轮次 `87.63%`（峰值 `97.26%`）；总体 `83.70%`。
   - **唯一故障与离线诊断**：`seq=11`（`CANARY-01-placebo_hint-s1`）上游 `HTTP 200`、Pass 1 预扫与块形态/工具名校验全部通过，仅 `stage1_haiku.go:614` 调用 `validateOpenAIToolCall` 命中单一固定诊断码 **`TOOL_ARGS_INVALID`** 并返回臂级 `HTTP 502` 终止整臂。源码诊断发现该校验把 4 类模型参数错误折叠为单码，且与 Core `provider/anthropic/wire.go` 及 EXP-002-R 自有 `tools.go`（`ToolDispositionUnsupportedCapability`）职责错位——把模型侧工具参数失误当作致命 `HTTP 502` `infra_incomplete` 杀死整臂。
 - **统一实验与诊断报告（含方案 A/B 决策项）**：见 [`EXP002R_HAIKU_CANARY_EXECUTION_AND_DIAGNOSIS_REPORT.md`](experiments/EXP-002-R/EXP002R_HAIKU_CANARY_EXECUTION_AND_DIAGNOSIS_REPORT.md)。
+
+---
+
+## 14. 2026-12-05 方案 A 工具错误分层改造、Canary 通关与 20 题 Stage 1 实测收官
+
+- **代码提交与独立复核**：
+  - `115166002349cc15408c7960ac359b459f0d1d73`（已推送）：按 Owner 方案 A 完成 L1/L2/L3 工具错误语义分层（L1 协议/安全失败关闭 vs L2 `TOOL_ARG_*` 由 `tools.go` 零副作用返回 `ToolDispositionUnsupportedCapability` 供模型自纠；非 Haiku `validateOpenAIToolCall` 零放松），并在 4 断点 Prompt Cache 不变基础上补齐 6 项缓存/输出指标（`uncached`、`cacheWrite`、`cacheRead`、`nonCacheReadInput`、`output`、真实命中率）。
+  - `d32aef6d8b9ea3edbd9eb439d02f4251c3c7308f`（已推送）：修复 OMP `local/combo/gpt-6.2-sol` 首轮发现的唯一 P1 测试字面量回归（`stage1_haiku_test.go:112` 补齐 `NonCacheReadInput`）。
+  - **独立验收**：OMP `local/combo/gpt-6.2-sol`（Agent `09d2d7f3-3ba1-443a-8bc0-dc3daa620fbc`）二轮复验 **`PASS`**；二进制 `/tmp/exp002r-haiku-preflight-d32aef6d`（SHA-256 `9b63f0b949679dc827b1c01b58e4929730b434db9372568efe9928bd7ec3e4e5`，`CGO_ENABLED=1`，含 `spawn_bootstrap`，`describe` 655 B `8aa07873…` 合法复用 Preflight #3）。
+- **Part A 新合成 Canary（`CANARY_FULL_CHAIN_PASS`，9/9）**：
+  - 授权 `haiku-canary-20261205-385325be5b986ee3`，不可变证据目录 `~/.lumen-exp002r-haiku-canary/a6f64d266454db4ba8e1bf7954f8901263b0a68cf033ddb7192e88a5c1270483/`。
+  - **9/9 全链路通过，3/3 臂均 `VERIFIER_PASS:CANARY-01`**；15 笔 `HTTP 200`、`60,183` tokens、本地最坏预留 `$0.042471`（目录阶梯估算 `$0.013971`）、总体缓存命中 **`86.05%`**（分叉首轮 `91.41%`、臂后续 `89.30%`）、0 次 L1 故障、2 次 L2 `TOOL_ARG_MISSING_REQUIRED`（`inject_hint` / `silent_control` 各 1 次）均自纠成功。
+- **Part B 冻结 20 题 Stage 1（`STAGE1_COMPLETED`，20/20 尝试，0 代理停机，0 有效分叉）**：
+  - 授权 `haiku-stage1-20261205-e4d5f32f2df6c4fb`，不可变证据目录 `~/.lumen-exp002r-haiku-stage1/a6eb4930204981a3b4a4fa329be80e07f63f5e1b9b09118c1d9b5a09497a468c/`。
+  - 151/151 笔上游 `HTTP 200`（`559,046` tokens、本地最坏预留 `$0.404338`、目录阶梯估算 `$0.133252`、总体缓存命中 **`88.98%`**、热 prefork `89.37%`、零停机/零未确认/零隐藏推理）；L2 `TOOL_ARG_MISSING_REQUIRED` 共 `43` 次（`41` 次为空 `{}`，`2` 次为 `S1-09` `edit_file` 缺参）全部软着陆未停机；仅 `S1-19` `seq=141` 出现 1 次 L1 `TOOL_DISABLED` 并被单题隔离。
+  - **有效分叉数 = `0`**（13 `forkless_task` + 6 `unmatched_no_precedent` + 1 `prefork_infra_error`）：离线轨迹证实 20 题中 Haiku 在编辑 `src/*.py` 前从未先运行 `unittest`（10 题直接修完一次跑通；6 题改后触发与原先例不匹配的次生报错；2 题因空 `{}` 参数耗尽 10 步；1 题第 10 步测通耗尽步数；另发现 4 题在 prefork 主动调用 `recall`/`read_precedent` 存在跨臂盲化污染风险）。
+  - 维持 **`StatisticalClaimAllowed = false`** 与 **`ActualCostStatus = UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING`**，停止全部付费调用，待 Owner 决定后续协议修订方向。
+- **最终统一交付报告**：见 [`EXP002R_OPTIONA_CANARY_AND_STAGE1_FINAL_REPORT.md`](experiments/EXP-002-R/EXP002R_OPTIONA_CANARY_AND_STAGE1_FINAL_REPORT.md)。
