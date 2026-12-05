@@ -42,6 +42,9 @@ type ProviderChatResponse struct {
 		PromptTokensDetails struct {
 			CachedTokens int64 `json:"cached_tokens"`
 		} `json:"prompt_tokens_details"`
+		CompletionTokensDetails struct {
+			ReasoningTokens int64 `json:"reasoning_tokens,omitempty"`
+		} `json:"completion_tokens_details,omitempty"`
 	} `json:"usage"`
 }
 
@@ -61,6 +64,7 @@ type ArmRunResult struct {
 	PromptTokens               int64                 `json:"promptTokens"`
 	CachedTokens               int64                 `json:"cachedTokens"`
 	CompletionTokens           int64                 `json:"completionTokens"`
+	ReasoningTokens            int64                 `json:"reasoningTokens,omitempty"` // subset of CompletionTokens; never double-counted
 	TotalTokens                int64                 `json:"totalTokens"`
 	ActualCostStatus           string                `json:"actualCostStatus"`
 	EstimatedCatalogCostUSD    float64               `json:"estimatedCatalogCostUsd"`
@@ -261,6 +265,7 @@ type PairedForkRunReport struct {
 	ContentFaultCounts              map[string]int          `json:"contentFaultCounts,omitempty"`
 	ToolArgSchemaErrorCounts        map[string]int          `json:"toolArgSchemaErrorCounts,omitempty"`
 	ProxyTotalCompletionTok         int64                   `json:"proxyTotalCompletionTokens"`
+	ProxyTotalReasoningTokens       int64                   `json:"proxyTotalReasoningTokens,omitempty"` // subset of ProxyTotalCompletionTok; never double-counted
 	ProxyTotalTokens                int64                   `json:"proxyTotalTokens"` // confirmed settled tokens ONLY; 0 does NOT mean zero spend when ProxyHalted/ProxyUncertainLockedTokens/ProxyObservedOverrunTokens > 0
 	ProxySettledEstCostUSD          float64                 `json:"proxySettledEstCostUsd"`
 	ProxyHalted                     bool                    `json:"proxyHalted"`
@@ -460,6 +465,7 @@ func RunStage1PairedFork(ctx context.Context, cfg ExecutorConfig) (PairedForkRun
 	if cfg.Proxy == nil {
 		return PairedForkRunReport{}, errors.New("AdmissionProxy and ProxyBaseURL are required outside the in-process Stage 1 proxy path")
 	}
+	defer cfg.Proxy.ClearAllEcho()
 	manifestCount, err := VerifyCorpusManifest(cfg.CorpusRoot)
 	if err != nil {
 		return PairedForkRunReport{}, fmt.Errorf("corpus manifest verification failed: %w", err)
@@ -478,6 +484,7 @@ func runPairedForkTasks(ctx context.Context, cfg ExecutorConfig, idx Stage1Corpu
 	if cfg.Proxy == nil {
 		return PairedForkRunReport{}, errors.New("AdmissionProxy and ProxyBaseURL are required outside the in-process Stage 1 proxy path")
 	}
+	defer cfg.Proxy.ClearAllEcho()
 	haikuMessages := isHaikuMessagesMeter(cfg.Proxy.meter.Version)
 	haikuLive := cfg.Proxy.meter.Version == haikuLiveMeter
 	deepseekOpenAI := isDeepSeekOpenAIMeter(cfg.Proxy.meter.Version)
@@ -691,9 +698,11 @@ func runPairedForkTasks(ctx context.Context, cfg ExecutorConfig, idx Stage1Corpu
 		cacheObservedReqs := 0
 		cacheObservedByBucket := map[string]int{}
 		sseReqs := 0
+		var reasoningTok int64
 		for _, e := range snap.Ledger {
 			if e.Status == ledgerCompleted && e.ObservedUsage != nil {
 				report.ProxyMessagesInput.CacheWrite += e.ObservedUsage.CacheWrite
+				reasoningTok += e.ObservedUsage.Reasoning
 				if e.ObservedUsage.CacheCounterObserved {
 					cacheObservedReqs++
 					cacheObservedByBucket["overall"]++
@@ -715,6 +724,7 @@ func runPairedForkTasks(ctx context.Context, cfg ExecutorConfig, idx Stage1Corpu
 			report.CacheCounterObservedRequests = cacheObservedReqs
 			report.CacheCounterObservedByBucket = cacheObservedByBucket
 			report.DeepSeekSSERequests = sseReqs
+			report.ProxyTotalReasoningTokens = reasoningTok
 		}
 		report.CacheBreakdown = computeHaikuCacheBreakdown(snap.Ledger)
 		if len(faults) > 0 {
@@ -1077,6 +1087,8 @@ func executeOnePairedTask(
 		preforkInfraErr = true
 		triggerReason = "prefork_interrupted_or_stopped"
 	}
+	// Release any prefork in-memory Echo immediately; ForkSnapshot and arms never inherit it.
+	cfg.Proxy.ClearArmEcho(spec.TaskID, "prefork")
 
 	// S1-F01: If pre-registered t* fork condition was NOT met (normal stop, no matching precedent,
 	// or prefork infrastructure error), DO NOT create any arm, DO NOT send any branch request, and
@@ -1235,6 +1247,8 @@ func executeOnePairedTask(
 	}
 
 	for slotIdx, arm := range armOrder {
+		// Guarantee zero residual Echo before starting this arm and immediate release when it ends.
+		cfg.Proxy.ClearArmEcho(spec.TaskID, arm)
 		blindSlot := fmt.Sprintf("slot_%d", slotIdx)
 		armDir := slotDirs[slotIdx]
 		armWS := filepath.Join(armDir, "workspace")
@@ -1341,9 +1355,11 @@ func executeOnePairedTask(
 			pTok := resp.Usage.PromptTokens
 			cTok := min(pTok, resp.Usage.PromptTokensDetails.CachedTokens)
 			compTok := resp.Usage.CompletionTokens
+			rTok := min(compTok, resp.Usage.CompletionTokensDetails.ReasoningTokens)
 			res.PromptTokens += pTok
 			res.CachedTokens += cTok
 			res.CompletionTokens += compTok
+			res.ReasoningTokens += rTok
 			res.TotalTokens += pTok + compTok
 
 			// The response is recorded even when it arrived after the arm deadline; an
@@ -1389,6 +1405,7 @@ func executeOnePairedTask(
 			}
 		}
 		cancelArm()
+		cfg.Proxy.ClearArmEcho(spec.TaskID, arm)
 
 		res.EffectiveTimeMs = time.Since(armStart).Milliseconds()
 		res.EstimatedCatalogCostUSD = (float64(res.PromptTokens)/1e6)*cfg.RefInputUSDPer1M +

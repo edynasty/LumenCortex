@@ -21,15 +21,19 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/protocol"
 )
 
 const (
 	deepseekPreflightModel          = "combo/deepseek-v4.1-flash"
 	deepseekPreflightRoute          = "/v1/chat/completions"
-	deepseekPreflightMaxOutput      = 256
-	deepseekStage1MaxOutput         = 2048
+	deepseekPreflightMaxOutput      = 1024
+	deepseekStage1MaxOutput         = 8192
 	deepseekPreflightMaxReq1Bytes   = 2048
-	deepseekPreflightMaxReq2Bytes   = 8192
+	deepseekPreflightMaxReq2Bytes   = 32768
+	deepseekStage1EchoPolicy        = "in_memory_core_echo_arm_isolated_non_persistent"
 	deepseekPreflightApprovalSchema = "exp002r-deepseek-preflight-approval-v1"
 	deepseekPreflightStateDir       = ".lumen-exp002r-deepseek-preflight"
 	deepseekStage1ApprovalSchema    = "exp002r-deepseek-stage1-approval-v1"
@@ -100,6 +104,9 @@ type deepseekPreflightReceipt struct {
 	UsageFaults          []string                 `json:"usage_faults,omitempty"`
 	ContentFaults        []string                 `json:"content_faults,omitempty"`
 	StrippedHiddenFields []PreflightStrippedField `json:"stripped_hidden_fields,omitempty"`
+	EchoObserved         bool                     `json:"echo_observed,omitempty"`
+	EchoBytes            int                      `json:"echo_bytes,omitempty"`
+	EchoSentBytes        int                      `json:"echo_sent_bytes,omitempty"`
 	ActualCostStatus     string                   `json:"actual_cost_status"`
 	Check                string                   `json:"check"`
 }
@@ -124,14 +131,12 @@ type deepseekStage1Approval struct {
 }
 
 // buildDeepSeekPreflightChatRequest constructs the OpenAIChatRequest shared by
-// DeepSeek preflight and the Core provider/openai bridge.
+// DeepSeek preflight and the Core provider/openai bridge using the frozen
+// thinking-enabled Stage 1B model contract (thinking=enabled, reasoning_effort=high,
+// temperature omitted).
 func buildDeepSeekPreflightChatRequest(toolCallID, assistantText string) (OpenAIChatRequest, int, error) {
-	cfg := ModelConfig{
-		Model:           deepseekPreflightModel,
-		Temperature:     0,
-		Thinking:        ThinkingDisabled,
-		MaxOutputTokens: deepseekPreflightMaxOutput,
-	}
+	cfg := Stage1DeepSeekModelConfig()
+	cfg.MaxOutputTokens = deepseekPreflightMaxOutput
 	msgs := []ObservableMessage{
 		{Seq: 1, Role: "system", Content: preflightSystemPrompt},
 		{Seq: 2, Role: "user", Content: preflightUserPrompt},
@@ -184,18 +189,30 @@ func buildDeepSeekPreflightRequest(toolCallID, assistantText string) ([]byte, er
 }
 
 // buildStage1DeepSeekRequest enforces the frozen Stage 1 / Stage 1B OpenAI
-// internal request contract (temperature:0, thinking:{"type":"disabled"},
-// max_tokens<=2048, complete observable history with L2 tool-arg replay
-// support) and bounds reservation against the actual outbound Core streaming
-// wire payload.
+// internal request contract (thinking:{"type":"enabled"}, reasoning_effort:"high",
+// temperature omitted, max_tokens<=8192, complete observable history with L2
+// tool-arg replay support) and bounds reservation against the actual outbound
+// Core streaming wire payload.
 func buildStage1DeepSeekRequest(raw []byte, meter MeterContract) ([]byte, TokenBounds, error) {
+	return buildStage1DeepSeekRequestWithEcho(raw, meter, nil)
+}
+
+func buildStage1DeepSeekRequestWithEcho(raw []byte, meter MeterContract, reqEcho []protocol.Echo) ([]byte, TokenBounds, error) {
 	canonical, bound, err := meter.request(raw)
 	if err != nil {
 		return nil, TokenBounds{}, err
 	}
+	obj, perr := parseObject(raw)
+	if perr != nil {
+		return nil, TokenBounds{}, errors.New("INVALID_DEEPSEEK_STAGE1_REQUEST")
+	}
+	if _, hasTemp := obj["temperature"]; hasTemp {
+		return nil, TokenBounds{}, errors.New("INVALID_DEEPSEEK_STAGE1_REQUEST")
+	}
 	var in OpenAIChatRequest
 	if json.Unmarshal(raw, &in) != nil || in.MaxTokens > deepseekStage1MaxOutput ||
-		in.Thinking.Type != ThinkingDisabled || in.Stream || in.Temperature == nil || *in.Temperature != 0 {
+		in.Thinking.Type != ThinkingEnabled || in.ReasoningEffort != string(config.EffortHigh) ||
+		in.Stream || in.Temperature != nil {
 		return nil, TokenBounds{}, errors.New("INVALID_DEEPSEEK_STAGE1_REQUEST")
 	}
 	var history []ObservableMessage
@@ -216,9 +233,11 @@ func buildStage1DeepSeekRequest(raw []byte, meter MeterContract) ([]byte, TokenB
 	if len(history) < 2 || history[0].Role != "system" || history[1].Role != "user" {
 		return nil, TokenBounds{}, ErrProtocolViolation
 	}
-	if wirePreview, werr := buildDeepSeekCoreWirePreview(in); werr == nil {
-		bound.Input = max(bound.Input, int64(len(wirePreview))+32)
+	wirePreview, werr := buildDeepSeekCoreWirePreviewWithEcho(in, reqEcho)
+	if werr != nil {
+		return nil, TokenBounds{}, werr
 	}
+	bound.Input = max(bound.Input, int64(len(wirePreview))+32)
 	return canonical, bound, nil
 }
 
@@ -507,11 +526,22 @@ func parseDeepSeekUsageStrict(raw json.RawMessage) (*DeepSeekPreflightUsage, *Pr
 }
 
 // inspectDeepSeekHiddenFields detects any non-empty hidden reasoning fields
-// while ignoring absent, null, or zero-length "" placeholders emitted when
-// thinking is disabled. Returns non-empty hidden field names + byte sizes.
+// while ignoring absent, null, or zero-length "" placeholders.
 func inspectDeepSeekHiddenFields(obj map[string]json.RawMessage) []PreflightStrippedField {
+	return inspectDeepSeekHiddenFieldsWithMode(obj, false)
+}
+
+// inspectDeepSeekHiddenFieldsWithMode detects unexpected hidden reasoning fields.
+// When allowReasoningContent is true (ONLY for choices[0].delta / choices[0].message
+// in thinking-enabled mode, where Core captures reasoning_content exclusively into
+// in-memory protocol.Echo), "reasoning_content" is skipped while all other hidden
+// field names remain rejected fail-closed.
+func inspectDeepSeekHiddenFieldsWithMode(obj map[string]json.RawMessage, allowReasoningContent bool) []PreflightStrippedField {
 	var found []PreflightStrippedField
 	for _, key := range preflightHiddenFieldNames {
+		if allowReasoningContent && key == "reasoning_content" {
+			continue
+		}
 		raw, present := obj[key]
 		if !present {
 			continue
@@ -555,10 +585,12 @@ func projectStage1DeepSeekResponse(status int, contentType string, raw []byte, e
 		"",
 		"",
 		sampleReq,
+		nil,
 		StandardToolNames(),
 		0,
 		15*time.Second,
 	)
+	clearProtocolEcho(&res.Echo)
 	if err != nil {
 		return nil, res.Usage, err
 	}
@@ -591,9 +623,13 @@ func DescribeDeepSeekPreflight(w io.Writer) error {
 	if err != nil {
 		return err
 	}
+	preflightModelCfg := Stage1DeepSeekModelConfig()
+	preflightModelCfg.MaxOutputTokens = deepseekPreflightMaxOutput
 	return json.NewEncoder(w).Encode(struct {
 		Schema              string          `json:"schema"`
 		Model               string          `json:"model"`
+		ModelConfig         ModelConfig     `json:"model_config"`
+		EchoPolicy          string          `json:"echo_policy"`
 		ExecutableSHA256    string          `json:"executable_sha256"`
 		FirstSHA256         string          `json:"first_sha256"`
 		SecondExampleSHA256 string          `json:"second_example_sha256"`
@@ -604,6 +640,8 @@ func DescribeDeepSeekPreflight(w io.Writer) error {
 	}{
 		Schema:              deepseekPreflightApprovalSchema,
 		Model:               deepseekPreflightModel,
+		ModelConfig:         preflightModelCfg,
+		EchoPolicy:          deepseekStage1EchoPolicy,
 		ExecutableSHA256:    executable,
 		FirstSHA256:         sha256Hex(first),
 		SecondExampleSHA256: sha256Hex(second),
@@ -721,6 +759,8 @@ func (p deepseekPreflight) run(ctx context.Context) (dir string, err error) {
 	}
 	var reserved int64
 	var toolID, assistantText string
+	var prevEcho protocol.Echo
+	defer clearProtocolEcho(&prevEcho)
 	for slot, cents := range a.ReserveUSDCents {
 		if ctx.Err() != nil {
 			return dir, errors.New("PREFLIGHT_CANCELLED")
@@ -735,8 +775,20 @@ func (p deepseekPreflight) run(ctx context.Context) (dir string, err error) {
 		if err != nil {
 			return dir, ErrPreflightRequestBytesRefused
 		}
-		body, err := buildDeepSeekCoreWirePreview(payload)
-		if err != nil || len(body) > limit {
+		publicBody, err := buildDeepSeekCoreWirePreview(payload)
+		if err != nil {
+			return dir, ErrPreflightRequestBytesRefused
+		}
+		var reqEcho []protocol.Echo
+		echoSentBytes := 0
+		if slot == 1 && !prevEcho.IsZero() && prevEcho.Kind() == config.ReasoningEchoContent {
+			// Aligned with [0:system, 1:user, 2:assistant, 3:tool] in RAM only.
+			reqEcho = []protocol.Echo{{}, {}, cloneProtocolEcho(prevEcho), {}}
+			echoSentBytes = len(prevEcho.Data())
+		}
+		outboundBody, err := buildDeepSeekCoreWirePreviewWithEcho(payload, reqEcho)
+		if err != nil || len(outboundBody) > limit {
+			clearEchoSlice(reqEcho)
 			return dir, ErrPreflightRequestBytesRefused
 		}
 		id := fmt.Sprintf("exp002r-deepseek-%s-%d", filepath.Base(dir)[:32], slot+1)
@@ -745,35 +797,43 @@ func (p deepseekPreflight) run(ctx context.Context) (dir string, err error) {
 			RequestID       string    `json:"request_id"`
 			BodySHA256      string    `json:"body_sha256"`
 			InputBytes      int       `json:"input_bytes"`
+			EchoSentBytes   int       `json:"echo_sent_bytes,omitempty"`
 			MaxOutputTokens int       `json:"max_output_tokens"`
 			ReservedAtUTC   time.Time `json:"reserved_at_utc"`
 			ReserveUSDCents int64     `json:"reserve_usd_cents"`
-		}{id, sha256Hex(body), len(body), deepseekPreflightMaxOutput, p.now().UTC(), cents}) != nil {
+		}{id, sha256Hex(publicBody), len(outboundBody), echoSentBytes, deepseekPreflightMaxOutput, p.now().UTC(), cents}) != nil {
+			clearEchoSlice(reqEcho)
 			return dir, errors.New("PREFLIGHT_RESERVATION_NOT_DURABLE")
 		}
 		reserved += cents
 		if !p.now().Before(a.ExpiresAt) {
+			clearEchoSlice(reqEcho)
 			return dir, errors.New("PREFLIGHT_APPROVAL_EXPIRED")
 		}
-		result, nextID, nextText := p.request(ctx, a, key, id, slot, payload)
+		result, nextID, nextText, nextEcho := p.request(ctx, a, key, id, slot, payload, reqEcho)
+		clearEchoSlice(reqEcho)
+		result.EchoSentBytes = echoSentBytes
 		result.ObservedAtUTC = p.now().UTC()
 		if p.save(dir, prefix+"-result", result) != nil {
+			clearProtocolEcho(&nextEcho)
 			return dir, errors.New("PREFLIGHT_RESULT_NOT_DURABLE")
 		}
 		if result.Check != "OK" {
+			clearProtocolEcho(&nextEcho)
 			return dir, errors.New(result.Check)
 		}
-		toolID, assistantText = nextID, nextText
+		clearProtocolEcho(&prevEcho)
+		toolID, assistantText, prevEcho = nextID, nextText, nextEcho
 	}
 	return dir, nil
 }
 
-func (p deepseekPreflight) request(ctx context.Context, a deepseekPreflightApproval, key, id string, slot int, payload OpenAIChatRequest) (deepseekPreflightReceipt, string, string) {
+func (p deepseekPreflight) request(ctx context.Context, a deepseekPreflightApproval, key, id string, slot int, payload OpenAIChatRequest, reqEcho []protocol.Echo) (deepseekPreflightReceipt, string, string, protocol.Echo) {
 	receipt := deepseekPreflightReceipt{RequestID: id, ActualCostStatus: "UNKNOWN_PENDING_RECONCILIATION"}
 	u, err := parseStage1DeepSeekEndpoint(a.Endpoint)
 	if err != nil {
 		receipt.Check = "ENDPOINT_INVALID"
-		return receipt, "", ""
+		return receipt, "", "", protocol.Echo{}
 	}
 	host := u.Host
 	if u.Port() == "" {
@@ -798,6 +858,7 @@ func (p deepseekPreflight) request(ctx context.Context, a deepseekPreflightAppro
 		id,
 		"exp002r/preflight/deepseek",
 		payload,
+		reqEcho,
 		[]string{preflightTool},
 		deepseekPreflightMaxOutput,
 		120*time.Second,
@@ -812,8 +873,11 @@ func (p deepseekPreflight) request(ctx context.Context, a deepseekPreflightAppro
 	receipt.UsageKeys = res.UsageKeys
 	receipt.UsageFaults = res.UsageFaults
 	receipt.StrippedHiddenFields = res.StrippedHiddenFields
+	receipt.EchoObserved = res.EchoObserved
+	receipt.EchoBytes = res.EchoBytes
 	receipt.ToolCallCount = len(res.Message.ToolCalls)
 	if callErr != nil {
+		clearProtocolEcho(&res.Echo)
 		switch {
 		case res.HTTPStatus == 0:
 			receipt.Check = "TRANSPORT_ERROR"
@@ -831,44 +895,49 @@ func (p deepseekPreflight) request(ctx context.Context, a deepseekPreflightAppro
 		default:
 			receipt.Check = callErr.Error()
 		}
-		return receipt, "", ""
+		return receipt, "", "", protocol.Echo{}
 	}
 	if res.ObservedUsage != nil && res.ObservedUsage.Prompt > a.ObservedInputStopTokens[slot] {
+		clearProtocolEcho(&res.Echo)
 		receipt.Check = "OBSERVED_INPUT_EXCEEDED_STOP_THRESHOLD"
-		return receipt, "", ""
+		return receipt, "", "", protocol.Echo{}
 	}
 	if slot == 0 {
 		if res.FinishReason != "tool_calls" || len(res.Message.ToolCalls) != 1 {
+			clearProtocolEcho(&res.Echo)
 			receipt.ContentFaults = []string{"req1_expected_single_tool_call"}
 			receipt.Check = "CONTENT_PROTOCOL_INVALID"
-			return receipt, "", ""
+			return receipt, "", "", protocol.Echo{}
 		}
 		tc := res.Message.ToolCalls[0]
 		schemas := openAIToolSchemas(StandardOpenAITools([]string{preflightTool}))
 		call := ToolCall{ID: tc.ID, Name: tc.Function.Name, Args: json.RawMessage(tc.Function.Arguments)}
 		if tc.Type != "function" || tc.Function.Name != preflightTool || validateOpenAIToolCall(call, schemas[preflightTool]) != nil {
+			clearProtocolEcho(&res.Echo)
 			receipt.ContentFaults = []string{"req1_tool_call_schema_invalid"}
 			receipt.Check = "CONTENT_PROTOCOL_INVALID"
-			return receipt, "", ""
+			return receipt, "", "", protocol.Echo{}
 		}
 		var args struct {
 			Path string `json:"path"`
 		}
 		if json.Unmarshal([]byte(tc.Function.Arguments), &args) != nil || args.Path != "PREFLIGHT.txt" {
+			clearProtocolEcho(&res.Echo)
 			receipt.ContentFaults = []string{"req1_tool_call_path_mismatch"}
 			receipt.Check = "CONTENT_PROTOCOL_INVALID"
-			return receipt, "", ""
+			return receipt, "", "", protocol.Echo{}
 		}
 		receipt.Check = "OK"
-		return receipt, tc.ID, res.Message.Content
+		return receipt, tc.ID, res.Message.Content, res.Echo
 	}
+	clearProtocolEcho(&res.Echo)
 	if res.FinishReason != "stop" || len(res.Message.ToolCalls) != 0 || strings.TrimSpace(res.Message.Content) == "" {
 		receipt.ContentFaults = []string{"req2_expected_nonempty_final_text"}
 		receipt.Check = "CONTENT_PROTOCOL_INVALID"
-		return receipt, "", ""
+		return receipt, "", "", protocol.Echo{}
 	}
 	receipt.Check = "OK"
-	return receipt, "", ""
+	return receipt, "", "", protocol.Echo{}
 }
 
 // --- DeepSeek Stage 1 Live Entry Point ---
@@ -929,6 +998,7 @@ func openStage1DeepSeekProxy(endpoint *url.URL, transport *http.Transport, crede
 	p.expectedResponseModel = expectedResponseModel
 	p.deepseekEndpoint = endpoint
 	p.deepseekTransport = transport
+	p.armEcho = newDeepSeekArmEchoStore()
 	return p, nil
 }
 
@@ -971,6 +1041,7 @@ func DescribeDeepSeekStage1(w io.Writer, corpusRoot string) error {
 		Schema                string          `json:"schema"`
 		Model                 string          `json:"model"`
 		ModelConfig           ModelConfig     `json:"model_config"`
+		EchoPolicy            string          `json:"echo_policy"`
 		ExecutableSHA256      string          `json:"executable_sha256"`
 		CorpusManifestSHA256  string          `json:"corpus_manifest_sha256"`
 		CorpusFilesVerified   int             `json:"corpus_files_verified"`
@@ -988,6 +1059,7 @@ func DescribeDeepSeekStage1(w io.Writer, corpusRoot string) error {
 		Schema:                deepseekStage1ApprovalSchema,
 		Model:                 deepseekPreflightModel,
 		ModelConfig:           Stage1DeepSeekModelConfig(),
+		EchoPolicy:            deepseekStage1EchoPolicy,
 		ExecutableSHA256:      executable,
 		CorpusManifestSHA256:  sha256Hex(manifest),
 		CorpusFilesVerified:   verifiedFiles,
@@ -1348,6 +1420,7 @@ func DescribeDeepSeekStage1B(w io.Writer, corpusRoot string) error {
 		StatisticalClaimAllowed bool            `json:"statistical_claim_allowed"`
 		Model                   string          `json:"model"`
 		ModelConfig             ModelConfig     `json:"model_config"`
+		EchoPolicy              string          `json:"echo_policy"`
 		ExecutableSHA256        string          `json:"executable_sha256"`
 		CorpusManifestSHA256    string          `json:"corpus_manifest_sha256"`
 		CorpusFilesVerified     int             `json:"corpus_files_verified"`
@@ -1367,6 +1440,7 @@ func DescribeDeepSeekStage1B(w io.Writer, corpusRoot string) error {
 		StatisticalClaimAllowed: false,
 		Model:                   deepseekPreflightModel,
 		ModelConfig:             Stage1DeepSeekModelConfig(),
+		EchoPolicy:              deepseekStage1EchoPolicy,
 		ExecutableSHA256:        executable,
 		CorpusManifestSHA256:    sha256Hex(manifest),
 		CorpusFilesVerified:     verifiedFiles,

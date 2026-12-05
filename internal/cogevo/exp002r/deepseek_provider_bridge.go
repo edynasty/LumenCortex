@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -258,10 +260,195 @@ func (s staticResponseRoundTripper) RoundTrip(*http.Request) (*http.Response, er
 	}, nil
 }
 
+// deepSeekArmEchoStore holds LC Core protocol.Echo values strictly in running
+// RAM for the active experimental arm's current tool turn (Owner Thinking-Enabled
+// Cognitive Experiment boundary):
+//   - Never serializable (MarshalJSON / MarshalText fail closed with ErrEchoNotSerializable).
+//   - Keyed strictly by arm scope (stage/taskID/arm), so arms never share Echo.
+//   - Aligned by both message index and public assistant fingerprint, and only
+//     replayed for assistant messages strictly after the last user message
+//     (matching LC Core's run-memory Echo turn scope).
+//   - Zeroed and deleted immediately when the arm finishes or the run stops.
+type deepSeekEchoEntry struct {
+	msgIndex    int
+	fingerprint string
+	echo        protocol.Echo
+}
+
+type deepSeekArmEchoStore struct {
+	mu   sync.Mutex
+	arms map[string][]deepSeekEchoEntry
+}
+
+func newDeepSeekArmEchoStore() *deepSeekArmEchoStore {
+	return &deepSeekArmEchoStore{arms: make(map[string][]deepSeekEchoEntry)}
+}
+
+func (s *deepSeekArmEchoStore) MarshalJSON() ([]byte, error) {
+	return nil, protocol.ErrEchoNotSerializable
+}
+
+func (s *deepSeekArmEchoStore) MarshalText() ([]byte, error) {
+	return nil, protocol.ErrEchoNotSerializable
+}
+
+func (s *deepSeekArmEchoStore) String() string {
+	return "deepseek_arm_echo_store(in-memory-only)"
+}
+
+func deepSeekAssistantFingerprint(m OpenAIMessage) string {
+	h := sha256.New()
+	fmt.Fprintf(h, "r%d:%s;c%d:%s;t%d:", len(m.Role), m.Role, len(m.Content), m.Content, len(m.ToolCalls))
+	for _, tc := range m.ToolCalls {
+		fmt.Fprintf(h, "i%d:%s;y%d:%s;n%d:%s;a%d:%s;",
+			len(tc.ID), tc.ID,
+			len(tc.Type), tc.Type,
+			len(tc.Function.Name), tc.Function.Name,
+			len(tc.Function.Arguments), tc.Function.Arguments,
+		)
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func cloneProtocolEcho(e protocol.Echo) protocol.Echo {
+	if e.IsZero() {
+		return protocol.Echo{}
+	}
+	return protocol.NewEcho(e.Kind(), e.Data(), e.Tokens())
+}
+
+func clearProtocolEcho(e *protocol.Echo) {
+	if e == nil || e.IsZero() {
+		return
+	}
+	clear(e.Data())
+	*e = protocol.Echo{}
+}
+
+func clearEchoSlice(echos []protocol.Echo) {
+	for i := range echos {
+		clearProtocolEcho(&echos[i])
+	}
+}
+
+func (s *deepSeekArmEchoStore) Store(scope string, msgIndex int, msg OpenAIMessage, echo protocol.Echo) {
+	if s == nil || scope == "" || msgIndex < 0 || msg.Role != "assistant" ||
+		echo.IsZero() || echo.Kind() != config.ReasoningEchoContent {
+		return
+	}
+	entry := deepSeekEchoEntry{
+		msgIndex:    msgIndex,
+		fingerprint: deepSeekAssistantFingerprint(msg),
+		echo:        cloneProtocolEcho(echo),
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.arms == nil {
+		s.arms = make(map[string][]deepSeekEchoEntry)
+	}
+	list := s.arms[scope]
+	for i := range list {
+		if list[i].msgIndex == msgIndex {
+			clearProtocolEcho(&list[i].echo)
+			list[i] = entry
+			s.arms[scope] = list
+			return
+		}
+	}
+	s.arms[scope] = append(list, entry)
+}
+
+func (s *deepSeekArmEchoStore) BuildRequestEcho(scope string, msgs []OpenAIMessage) []protocol.Echo {
+	if s == nil || scope == "" || len(msgs) == 0 {
+		return nil
+	}
+	lastUserIdx := -1
+	for i, m := range msgs {
+		if m.Role == "user" {
+			lastUserIdx = i
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entries := s.arms[scope]
+	if len(entries) == 0 {
+		return nil
+	}
+	out := make([]protocol.Echo, len(msgs))
+	anyEcho := false
+	for _, entry := range entries {
+		if entry.msgIndex <= lastUserIdx || entry.msgIndex < 0 || entry.msgIndex >= len(msgs) {
+			continue
+		}
+		m := msgs[entry.msgIndex]
+		if m.Role != "assistant" || entry.echo.IsZero() || entry.echo.Kind() != config.ReasoningEchoContent {
+			continue
+		}
+		if deepSeekAssistantFingerprint(m) != entry.fingerprint {
+			continue
+		}
+		out[entry.msgIndex] = cloneProtocolEcho(entry.echo)
+		anyEcho = true
+	}
+	if !anyEcho {
+		return nil
+	}
+	return out
+}
+
+func (s *deepSeekArmEchoStore) ClearArm(scope string) {
+	if s == nil || scope == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entries := s.arms[scope]
+	for i := range entries {
+		clearProtocolEcho(&entries[i].echo)
+	}
+	delete(s.arms, scope)
+}
+
+func (s *deepSeekArmEchoStore) ClearAll() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for scope, entries := range s.arms {
+		for i := range entries {
+			clearProtocolEcho(&entries[i].echo)
+		}
+		delete(s.arms, scope)
+	}
+}
+
+func (s *deepSeekArmEchoStore) ActiveArmCount() int {
+	if s == nil {
+		return 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.arms)
+}
+
+func (s *deepSeekArmEchoStore) ActiveEntryCount() int {
+	if s == nil {
+		return 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	total := 0
+	for _, entries := range s.arms {
+		total += len(entries)
+	}
+	return total
+}
+
 // openAIChatRequestToCoreProtocol translates an EXP-002-R OpenAIChatRequest
-// into LC Core's protocol.ProviderRequest with thinking explicitly disabled
-// (config.EffortNone) and zero hidden reasoning echo.
-func openAIChatRequestToCoreProtocol(in OpenAIChatRequest) protocol.ProviderRequest {
+// into LC Core's protocol.ProviderRequest, forwarding thinking effort and
+// in-memory Core Echo aligned to current-turn assistant messages.
+func openAIChatRequestToCoreProtocol(in OpenAIChatRequest, reqEcho []protocol.Echo) protocol.ProviderRequest {
 	msgs := make([]protocol.Message, 0, len(in.Messages))
 	for _, m := range in.Messages {
 		pm := protocol.Message{
@@ -287,24 +474,40 @@ func openAIChatRequestToCoreProtocol(in OpenAIChatRequest) protocol.ProviderRequ
 			Parameters:  td.Function.Parameters,
 		})
 	}
+	effort := string(config.EffortNone)
+	if in.Thinking.Type == ThinkingEnabled {
+		effort = in.ReasoningEffort
+	}
 	return protocol.ProviderRequest{
 		Messages:        msgs,
+		Echo:            reqEcho,
 		Tools:           tools,
 		Temperature:     in.Temperature,
 		MaxTokens:       in.MaxTokens,
-		ReasoningEffort: string(config.EffortNone),
+		ReasoningEffort: effort,
 	}
 }
 
 // buildDeepSeekCoreWirePreview builds the exact outbound streaming JSON payload
-// that LC Core's provider/openai.Client sends to Sub2API (zero network calls).
+// (without in-memory Echo) that LC Core's provider/openai.Client sends to Sub2API.
 func buildDeepSeekCoreWirePreview(in OpenAIChatRequest) ([]byte, error) {
+	return buildDeepSeekCoreWirePreviewWithEcho(in, nil)
+}
+
+// buildDeepSeekCoreWirePreviewWithEcho builds the exact outbound streaming JSON
+// payload (including aligned in-memory Echo when provided) with zero network calls.
+func buildDeepSeekCoreWirePreviewWithEcho(in OpenAIChatRequest, reqEcho []protocol.Echo) ([]byte, error) {
 	var captured []byte
+	var oversized bool
 	rt := roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		raw, err := io.ReadAll(io.LimitReader(req.Body, MaxBodyBytes+1))
 		_ = req.Body.Close()
 		if err != nil {
 			return nil, err
+		}
+		if len(raw) > MaxBodyBytes {
+			oversized = true
+			return nil, errors.New("REQUEST_BODY_TOO_LARGE")
 		}
 		captured = raw
 		return nil, errors.New("preview_only_no_network")
@@ -321,7 +524,10 @@ func buildDeepSeekCoreWirePreview(in OpenAIChatRequest) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	_, _ = client.Complete(context.Background(), openAIChatRequestToCoreProtocol(in))
+	_, _ = client.Complete(context.Background(), openAIChatRequestToCoreProtocol(in, reqEcho))
+	if oversized {
+		return nil, errors.New("REQUEST_BODY_TOO_LARGE")
+	}
 	if len(captured) == 0 {
 		return nil, errors.New("DEEPSEEK_WIRE_PREVIEW_FAILED")
 	}
@@ -360,7 +566,7 @@ func deepSeekDeltaHasPayload(subObj map[string]json.RawMessage) bool {
 			continue
 		}
 		switch k {
-		case "content", "refusal", "role":
+		case "content", "refusal", "role", "reasoning_content":
 			var s string
 			if json.Unmarshal(v, &s) != nil || s != "" {
 				return true
@@ -509,7 +715,7 @@ func auditDeepSeekToolCalls(
 	}
 }
 
-func auditDeepSeekRawSSE(raw []byte, expectedModel, credential string) deepSeekWireAudit {
+func auditDeepSeekRawSSE(raw []byte, expectedModel, credential string, thinkingEnabled bool) deepSeekWireAudit {
 	audit := deepSeekWireAudit{UsedSSE: true}
 	reader := bufio.NewReader(bytes.NewReader(raw))
 	modelMismatch := false
@@ -617,8 +823,17 @@ func auditDeepSeekRawSSE(raw []byte, expectedModel, credential string) deepSeekW
 											audit.MalformedChunk = true
 											continue
 										}
-										if hidden := inspectDeepSeekHiddenFields(subObj); len(hidden) > 0 {
+										allowRC := thinkingEnabled && subKey == "delta"
+										if hidden := inspectDeepSeekHiddenFieldsWithMode(subObj, allowRC); len(hidden) > 0 {
 											audit.StrippedHiddenFields = append(audit.StrippedHiddenFields, hidden...)
+										}
+										if allowRC {
+											if rawRC, hasRC := subObj["reasoning_content"]; hasRC && !bytes.Equal(bytes.TrimSpace(rawRC), []byte("null")) {
+												var s string
+												if json.Unmarshal(rawRC, &s) != nil {
+													audit.MalformedChunk = true
+												}
+											}
 										}
 										if rawContent, hasContent := subObj["content"]; hasContent && !bytes.Equal(bytes.TrimSpace(rawContent), []byte("null")) {
 											var s string
@@ -697,7 +912,7 @@ func auditDeepSeekRawSSE(raw []byte, expectedModel, credential string) deepSeekW
 	return audit
 }
 
-func auditDeepSeekRawJSON(raw []byte, expectedModel string) deepSeekWireAudit {
+func auditDeepSeekRawJSON(raw []byte, expectedModel string, thinkingEnabled bool) deepSeekWireAudit {
 	audit := deepSeekWireAudit{UsedSSE: false}
 	top, err := parseObject(raw)
 	if err != nil {
@@ -753,8 +968,16 @@ func auditDeepSeekRawJSON(raw []byte, expectedModel string) deepSeekWireAudit {
 		audit.MalformedChunk = true
 		return audit
 	}
-	if hidden := inspectDeepSeekHiddenFields(msgObj); len(hidden) > 0 {
+	if hidden := inspectDeepSeekHiddenFieldsWithMode(msgObj, thinkingEnabled); len(hidden) > 0 {
 		audit.StrippedHiddenFields = append(audit.StrippedHiddenFields, hidden...)
+	}
+	if thinkingEnabled {
+		if rawRC, hasRC := msgObj["reasoning_content"]; hasRC && !bytes.Equal(bytes.TrimSpace(rawRC), []byte("null")) {
+			var s string
+			if json.Unmarshal(rawRC, &s) != nil {
+				audit.MalformedChunk = true
+			}
+		}
 	}
 	if rawContent, hasContent := msgObj["content"]; hasContent && !bytes.Equal(bytes.TrimSpace(rawContent), []byte("null")) {
 		var s string
@@ -792,13 +1015,16 @@ type deepSeekBridgeResult struct {
 	StrippedHiddenFields []PreflightStrippedField
 	Message              OpenAIMessage
 	OutboundRequestBytes []byte
+	Echo                 protocol.Echo `json:"-"` // in-memory run memory ONLY; never persisted or logged
+	EchoObserved         bool
+	EchoBytes            int
 }
 
 // executeDeepSeekViaCoreProvider executes one DeepSeek OpenAI Chat Completions
 // request through LC Core's production provider/openai.Client (SSE streaming
-// with stream_options.include_usage=true and explicit thinking disabled, plus
-// audited JSON fallback), enforcing every EXP-002-R security, completeness,
-// hidden-reasoning, usage, and L1/L2/L3 invariant.
+// with stream_options.include_usage=true and Core Echo replay when thinking is
+// enabled, plus audited JSON fallback), enforcing every EXP-002-R security,
+// completeness, hidden-reasoning boundary, usage, and L1/L2/L3 invariant.
 func executeDeepSeekViaCoreProvider(
 	ctx context.Context,
 	endpoint *url.URL,
@@ -809,11 +1035,16 @@ func executeDeepSeekViaCoreProvider(
 	reqID string,
 	expTag string,
 	in OpenAIChatRequest,
+	reqEcho []protocol.Echo,
 	allowedTools []string,
 	maxOutputTokens int,
 	timeout time.Duration,
-) (deepSeekBridgeResult, error) {
-	var out deepSeekBridgeResult
+) (out deepSeekBridgeResult, err error) {
+	defer func() {
+		if err != nil {
+			clearProtocolEcho(&out.Echo)
+		}
+	}()
 	if endpoint == nil || transport == nil || credential == "" {
 		return out, ErrUntrustedUpstream
 	}
@@ -823,6 +1054,7 @@ func executeDeepSeekViaCoreProvider(
 	if timeout <= 0 {
 		timeout = 120 * time.Second
 	}
+	thinkingEnabled := in.Thinking.Type == ThinkingEnabled
 
 	auditRT := &deepSeekAuditingRoundTripper{
 		transport:        transport,
@@ -858,7 +1090,7 @@ func executeDeepSeekViaCoreProvider(
 		return out, err
 	}
 
-	protoReq := openAIChatRequestToCoreProtocol(in)
+	protoReq := openAIChatRequestToCoreProtocol(in, reqEcho)
 	coreResp, coreErr := coreClient.Complete(ctx, protoReq)
 
 	auditRT.mu.Lock()
@@ -927,9 +1159,9 @@ func executeDeepSeekViaCoreProvider(
 	// Audit the exact captured wire bytes for EXP-002-R invariants.
 	var wireAudit deepSeekWireAudit
 	if nonStreamingJSON {
-		wireAudit = auditDeepSeekRawJSON(rawResp, expectedModel)
+		wireAudit = auditDeepSeekRawJSON(rawResp, expectedModel, thinkingEnabled)
 	} else {
-		wireAudit = auditDeepSeekRawSSE(rawResp, expectedModel, credential)
+		wireAudit = auditDeepSeekRawSSE(rawResp, expectedModel, credential, thinkingEnabled)
 	}
 	if wireAudit.CredentialReflected || assembledResponseContainsCredential(coreResp, credential) {
 		return out, errors.New("DEEPSEEK_RESPONSE_CREDENTIAL_REFLECTION")
@@ -964,7 +1196,7 @@ func executeDeepSeekViaCoreProvider(
 	if !wireAudit.ModelMatched {
 		return out, errMeterModel
 	}
-	if wireAudit.NonZeroReasoningUsage {
+	if !thinkingEnabled && wireAudit.NonZeroReasoningUsage {
 		return out, errors.New("DEEPSEEK_THINKING_NOT_DISABLED")
 	}
 	if wireAudit.EarlierUsageInvalid || len(out.UsageFaults) > 0 || out.ObservedUsage == nil || out.Usage == nil {
@@ -973,14 +1205,24 @@ func executeDeepSeekViaCoreProvider(
 	if wireAudit.UsedSSE && !wireAudit.UsageSeenAtOrAfterFinish {
 		return out, errors.New("DEEPSEEK_STREAM_INCOMPLETE_MISSING_TERMINATOR")
 	}
-	if out.ObservedUsage.Reasoning != nil && *out.ObservedUsage.Reasoning != 0 {
+	if !thinkingEnabled && out.ObservedUsage.Reasoning != nil && *out.ObservedUsage.Reasoning != 0 {
 		return out, errors.New("DEEPSEEK_THINKING_NOT_DISABLED")
 	}
-	if len(wireAudit.StrippedHiddenFields) > 0 || !coreResp.Echo.IsZero() || coreResp.Echo.Kind() != "" || len(coreResp.Echo.Data()) > 0 {
-		if len(out.StrippedHiddenFields) == 0 {
-			out.StrippedHiddenFields = []PreflightStrippedField{{Name: "reasoning_content", Bytes: len(coreResp.Echo.Data())}}
-		}
+	if len(wireAudit.StrippedHiddenFields) > 0 {
 		return out, errors.New("DEEPSEEK_HIDDEN_REASONING_DETECTED")
+	}
+	if !thinkingEnabled {
+		if !coreResp.Echo.IsZero() || coreResp.Echo.Kind() != "" || len(coreResp.Echo.Data()) > 0 {
+			out.StrippedHiddenFields = []PreflightStrippedField{{Name: "reasoning_content", Bytes: len(coreResp.Echo.Data())}}
+			return out, errors.New("DEEPSEEK_HIDDEN_REASONING_DETECTED")
+		}
+	} else if !coreResp.Echo.IsZero() || coreResp.Echo.Kind() != "" || len(coreResp.Echo.Data()) > 0 {
+		if coreResp.Echo.Kind() != config.ReasoningEchoContent {
+			return out, errors.New("DEEPSEEK_HIDDEN_REASONING_DETECTED")
+		}
+		out.Echo = coreResp.Echo
+		out.EchoObserved = true
+		out.EchoBytes = len(coreResp.Echo.Data())
 	}
 	if wireAudit.HiddenToolArgKey {
 		return out, errors.New("DEEPSEEK_HIDDEN_REASONING_DETECTED")
@@ -1090,6 +1332,11 @@ func executeDeepSeekViaCoreProvider(
 		projectedUsage["cached_tokens"] = out.Usage.Cached
 		projectedUsage["prompt_tokens_details"] = map[string]int64{
 			"cached_tokens": out.Usage.Cached,
+		}
+	}
+	if out.ObservedUsage != nil && out.ObservedUsage.Reasoning != nil {
+		projectedUsage["completion_tokens_details"] = map[string]int64{
+			"reasoning_tokens": *out.ObservedUsage.Reasoning,
 		}
 	}
 	body, err := json.Marshal(map[string]any{

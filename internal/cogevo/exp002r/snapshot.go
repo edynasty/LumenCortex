@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+
+	"github.com/edynasty/LumenCortex/config"
 )
 
 // ErrUnsupportedSnapshotObject is returned fail-closed when a workspace contains symlinks,
@@ -73,13 +75,17 @@ type TaskRuntimeState struct {
 	MutatedFiles    []string `json:"mutatedFiles,omitempty"`
 }
 
-// ThinkingDisabled is the only DeepSeek thinking mode Stage 1 supports (Owner D-1).
-// It is sent explicitly as "thinking":{"type":"disabled"}: the vendor default is
-// thinking ON, so omitting the field would not disable it.
-const ThinkingDisabled = "disabled"
+// ThinkingDisabled explicitly disables thinking ("thinking":{"type":"disabled"}).
+// ThinkingEnabled explicitly enables thinking ("thinking":{"type":"enabled"})
+// paired with a frozen ThinkingEffort (e.g. DeepSeek official default "high").
+const (
+	ThinkingDisabled = "disabled"
+	ThinkingEnabled  = "enabled"
+)
 
 // ModelConfig captures identical model & reasoning settings shared across all arms (Owner §6).
-// There is no effort field: any thinking-effort setting conflicts with disabled thinking.
+// ThinkingEffort is omitted when thinking is disabled (keeping Gate A and Haiku JSON byte-identical)
+// and frozen when thinking is enabled (e.g. "high" for DeepSeek Stage 1B).
 // When TemperatureOmitted is true, no temperature field is sent on the wire and JSON output
 // omits "temperature" in favor of "temperatureOmitted":true and
 // "temperatureMode":"provider_default_omitted" so reports and snapshot hashes never claim 0.
@@ -88,6 +94,7 @@ type ModelConfig struct {
 	Temperature        float64 `json:"temperature"`
 	TemperatureOmitted bool    `json:"temperatureOmitted,omitempty"`
 	Thinking           string  `json:"thinking"`
+	ThinkingEffort     string  `json:"thinkingEffort,omitempty"`
 	MaxOutputTokens    int     `json:"maxOutputTokens"`
 }
 
@@ -98,12 +105,14 @@ func (m ModelConfig) MarshalJSON() ([]byte, error) {
 			TemperatureOmitted bool   `json:"temperatureOmitted"`
 			TemperatureMode    string `json:"temperatureMode"`
 			Thinking           string `json:"thinking"`
+			ThinkingEffort     string `json:"thinkingEffort,omitempty"`
 			MaxOutputTokens    int    `json:"maxOutputTokens"`
 		}{
 			Model:              m.Model,
 			TemperatureOmitted: true,
 			TemperatureMode:    "provider_default_omitted",
 			Thinking:           m.Thinking,
+			ThinkingEffort:     m.ThinkingEffort,
 			MaxOutputTokens:    m.MaxOutputTokens,
 		})
 	}
@@ -111,11 +120,13 @@ func (m ModelConfig) MarshalJSON() ([]byte, error) {
 		Model           string  `json:"model"`
 		Temperature     float64 `json:"temperature"`
 		Thinking        string  `json:"thinking"`
+		ThinkingEffort  string  `json:"thinkingEffort,omitempty"`
 		MaxOutputTokens int     `json:"maxOutputTokens"`
 	}{
 		Model:           m.Model,
 		Temperature:     m.Temperature,
 		Thinking:        m.Thinking,
+		ThinkingEffort:  m.ThinkingEffort,
 		MaxOutputTokens: m.MaxOutputTokens,
 	})
 }
@@ -127,6 +138,7 @@ func (m *ModelConfig) UnmarshalJSON(data []byte) error {
 		TemperatureOmitted bool     `json:"temperatureOmitted"`
 		TemperatureMode    string   `json:"temperatureMode"`
 		Thinking           string   `json:"thinking"`
+		ThinkingEffort     string   `json:"thinkingEffort"`
 		MaxOutputTokens    int      `json:"maxOutputTokens"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
@@ -136,10 +148,14 @@ func (m *ModelConfig) UnmarshalJSON(data []byte) error {
 	if omitted && raw.Temperature != nil {
 		return errors.New("contradictory modelConfig: temperature and temperatureOmitted both set")
 	}
+	if raw.Thinking == ThinkingDisabled && raw.ThinkingEffort != "" {
+		return errors.New("contradictory modelConfig: thinkingEffort set with thinking disabled")
+	}
 	*m = ModelConfig{
 		Model:              raw.Model,
 		TemperatureOmitted: omitted,
 		Thinking:           raw.Thinking,
+		ThinkingEffort:     raw.ThinkingEffort,
 		MaxOutputTokens:    raw.MaxOutputTokens,
 	}
 	if raw.Temperature != nil {
@@ -163,10 +179,18 @@ func Stage1HaikuModelConfig() ModelConfig {
 	return ModelConfig{Model: haikuPreflightModel, TemperatureOmitted: true, Thinking: ThinkingDisabled, MaxOutputTokens: haikuFixtureMaxOutput}
 }
 
-// Stage1DeepSeekModelConfig is the frozen model configuration shared identically
-// by pre-fork and all three arms for live DeepSeek OpenAI Chat Completions runs.
+// Stage1DeepSeekModelConfig is the frozen thinking-enabled model configuration
+// shared identically across all three arms for live DeepSeek Stage 1B runs
+// (Owner Thinking-Enabled Cognitive Experiment decision: combo/deepseek-v4.1-flash,
+// thinking=enabled, reasoning_effort=high, temperature omitted to match provider/OMP default).
 func Stage1DeepSeekModelConfig() ModelConfig {
-	return ModelConfig{Model: deepseekPreflightModel, Temperature: 0, Thinking: ThinkingDisabled, MaxOutputTokens: deepseekStage1MaxOutput}
+	return ModelConfig{
+		Model:              deepseekPreflightModel,
+		TemperatureOmitted: true,
+		Thinking:           ThinkingEnabled,
+		ThinkingEffort:     string(config.EffortHigh),
+		MaxOutputTokens:    deepseekStage1MaxOutput,
+	}
 }
 
 // ToolConfig captures identical tool availability & sandbox rules shared across all arms (Owner §6).

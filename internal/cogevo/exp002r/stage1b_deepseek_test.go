@@ -1,6 +1,7 @@
 package exp002r
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -10,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,6 +19,9 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/protocol"
 )
 
 func sseEvent(payload string) string {
@@ -174,18 +179,41 @@ func TestStage1BDeepSeekSSECoreProviderBridge(t *testing.T) {
 		t.Fatalf("expected error on SSE stream error event")
 	}
 
-	// 7. SSE hidden reasoning_content delta MUST halt globally.
-	sseHidden := strings.Join([]string{
+	// 7. Thinking-enabled SSE delta.reasoning_content is captured into Core Echo
+	// (NEVER leaked into ProjectedBody), while unexpected hidden fields (e.g. thinking)
+	// or disabled-thinking reasoning_content STILL halt globally.
+	sseThinking := strings.Join([]string{
 		sseEvent(`{"id":"chatcmpl-4","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"role":"assistant","reasoning_content":"secret cot"},"finish_reason":null}]}`),
 		sseEvent(`{"id":"chatcmpl-4","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"content":"Done."},"finish_reason":"stop"}]}`),
-		sseEvent(`{"id":"chatcmpl-4","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[],"usage":{"prompt_tokens":100,"completion_tokens":5,"total_tokens":105}}`),
+		sseEvent(`{"id":"chatcmpl-4","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[],"usage":{"prompt_tokens":100,"completion_tokens":15,"total_tokens":115,"completion_tokens_details":{"reasoning_tokens":10}}}`),
 		sseEvent(`[DONE]`),
 	}, "")
-	if _, _, err := projectStage1DeepSeekResponse(http.StatusOK, "text/event-stream", []byte(sseHidden), deepseekPreflightModel, deepseekPreflightModel, cred); err == nil || err.Error() != "DEEPSEEK_HIDDEN_REASONING_DETECTED" {
-		t.Fatalf("expected DEEPSEEK_HIDDEN_REASONING_DETECTED on SSE reasoning_content, got %v", err)
+	thinkBody, uThink, errThink := projectStage1DeepSeekResponse(http.StatusOK, "text/event-stream", []byte(sseThinking), deepseekPreflightModel, deepseekPreflightModel, cred)
+	if errThink != nil || uThink == nil || uThink.Reasoning != 10 || uThink.Completion != 15 || uThink.Total != 115 {
+		t.Fatalf("expected thinking SSE to settle reasoning_tokens=10 inside completion=15 (total=115), got err=%v usage=%+v", errThink, uThink)
+	}
+	if bytes.Contains(thinkBody, []byte("secret cot")) || bytes.Contains(thinkBody, []byte("reasoning_content")) {
+		t.Fatalf("ProjectedBody MUST NOT leak reasoning_content: %s", thinkBody)
+	}
+	sseUnexpectedHidden := strings.Replace(sseThinking, `"reasoning_content":"secret cot"`, `"thinking":"secret cot"`, 1)
+	if _, _, err := projectStage1DeepSeekResponse(http.StatusOK, "text/event-stream", []byte(sseUnexpectedHidden), deepseekPreflightModel, deepseekPreflightModel, cred); err == nil || err.Error() != "DEEPSEEK_HIDDEN_REASONING_DETECTED" {
+		t.Fatalf("expected DEEPSEEK_HIDDEN_REASONING_DETECTED on unexpected SSE thinking field, got %v", err)
+	}
+	// Explicitly verify disabled-thinking mode still halts on reasoning_content and reasoning_tokens>0.
+	disabledURL, _ := url.Parse("https://local-disabled.invalid" + deepseekPreflightRoute)
+	disabledReq, err := BuildOpenAIChatRequest(
+		ModelConfig{Model: deepseekPreflightModel, Temperature: 0, Thinking: ThinkingDisabled, MaxOutputTokens: 256},
+		[]ObservableMessage{{Seq: 1, Role: "system", Content: DefaultSystemPrompt}, {Seq: 2, Role: "user", Content: "probe"}},
+		StandardToolNames(),
+	)
+	if err != nil {
+		t.Fatalf("BuildOpenAIChatRequest(disabled): %v", err)
+	}
+	if _, err := executeDeepSeekViaCoreProvider(context.Background(), disabledURL, staticResponseRoundTripper{status: http.StatusOK, contentType: "text/event-stream", body: []byte(sseThinking)}, cred, deepseekPreflightModel, deepseekPreflightModel, "", "", disabledReq, nil, StandardToolNames(), 0, 15*time.Second); err == nil || err.Error() != "DEEPSEEK_THINKING_NOT_DISABLED" {
+		t.Fatalf("expected disabled-thinking mode to reject reasoning_tokens>0 with DEEPSEEK_THINKING_NOT_DISABLED, got %v", err)
 	}
 
-	// 8. Credential split across two SSE text chunks MUST halt globally.
+	// 8. Credential split across two SSE text chunks OR two reasoning_content chunks MUST halt globally.
 	credHalf1 := cred[:16]
 	credHalf2 := cred[16:]
 	sseSplitCred := strings.Join([]string{
@@ -196,6 +224,16 @@ func TestStage1BDeepSeekSSECoreProviderBridge(t *testing.T) {
 	}, "")
 	if _, _, err := projectStage1DeepSeekResponse(http.StatusOK, "text/event-stream", []byte(sseSplitCred), deepseekPreflightModel, deepseekPreflightModel, cred); err == nil || err.Error() != "DEEPSEEK_RESPONSE_CREDENTIAL_REFLECTION" {
 		t.Fatalf("expected DEEPSEEK_RESPONSE_CREDENTIAL_REFLECTION on split-chunk credential, got %v", err)
+	}
+	sseSplitCredRC := strings.Join([]string{
+		sseEvent(fmt.Sprintf(`{"id":"chatcmpl-5b","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"role":"assistant","reasoning_content":%q},"finish_reason":null}]}`, credHalf1)),
+		sseEvent(fmt.Sprintf(`{"id":"chatcmpl-5b","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"reasoning_content":%q},"finish_reason":null}]}`, credHalf2)),
+		sseEvent(`{"id":"chatcmpl-5b","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"content":"Done."},"finish_reason":"stop"}]}`),
+		sseEvent(`{"id":"chatcmpl-5b","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[],"usage":{"prompt_tokens":100,"completion_tokens":15,"total_tokens":115,"completion_tokens_details":{"reasoning_tokens":10}}}`),
+		sseEvent(`[DONE]`),
+	}, "")
+	if _, _, err := projectStage1DeepSeekResponse(http.StatusOK, "text/event-stream", []byte(sseSplitCredRC), deepseekPreflightModel, deepseekPreflightModel, cred); err == nil || err.Error() != "DEEPSEEK_RESPONSE_CREDENTIAL_REFLECTION" {
+		t.Fatalf("expected DEEPSEEK_RESPONSE_CREDENTIAL_REFLECTION on split-chunk reasoning_content credential, got %v", err)
 	}
 
 	// 9. Malformed DSML stop text MUST settle as arm-local content fault with usage.
@@ -287,14 +325,34 @@ func TestStage1BDeepSeekSSECoreProviderBridge(t *testing.T) {
 		t.Fatalf("expected DEEPSEEK_STREAM_MALFORMED on tool_calls delta after finish_reason, got %v", err)
 	}
 
-	// 12. P1-2: Earlier usage chunk with reasoning_tokens>0 MUST halt globally even if later chunk reports 0.
-	sseEarlierReasoning := strings.Join([]string{
-		sseEvent(`{"id":"chatcmpl-11","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"role":"assistant","content":"Done."},"finish_reason":"stop"}],"usage":{"prompt_tokens":100,"completion_tokens":5,"total_tokens":105,"completion_tokens_details":{"reasoning_tokens":1}}}`),
+	sseReasoningAfterFinish := strings.Join([]string{
+		sseEvent(`{"id":"chatcmpl-10e","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"role":"assistant","content":"Done."},"finish_reason":"stop"}]}`),
+		sseEvent(`{"id":"chatcmpl-10e","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"reasoning_content":"late thought"},"finish_reason":null}]}`),
+		sseEvent(`{"id":"chatcmpl-10e","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[],"usage":{"prompt_tokens":100,"completion_tokens":5,"total_tokens":105}}`),
+		sseEvent(`[DONE]`),
+	}, "")
+	if _, _, err := projectStage1DeepSeekResponse(http.StatusOK, "text/event-stream", []byte(sseReasoningAfterFinish), deepseekPreflightModel, deepseekPreflightModel, cred); err == nil || err.Error() != "DEEPSEEK_STREAM_MALFORMED" {
+		t.Fatalf("expected DEEPSEEK_STREAM_MALFORMED on non-empty reasoning_content delta after finish_reason, got %v", err)
+	}
+
+	// 12. P1-2: Earlier usage chunk with invalid reasoning_tokens > completion_tokens MUST halt
+	// fail-closed even if a later chunk reports valid usage; disabled-thinking mode still rejects
+	// earlier reasoning_tokens > 0 with DEEPSEEK_THINKING_NOT_DISABLED.
+	sseEarlierInvalidReasoning := strings.Join([]string{
+		sseEvent(`{"id":"chatcmpl-11","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"role":"assistant","content":"Done."},"finish_reason":"stop"}],"usage":{"prompt_tokens":100,"completion_tokens":5,"total_tokens":105,"completion_tokens_details":{"reasoning_tokens":9}}}`),
 		sseEvent(`{"id":"chatcmpl-11","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[],"usage":{"prompt_tokens":100,"completion_tokens":5,"total_tokens":105,"completion_tokens_details":{"reasoning_tokens":0}}}`),
 		sseEvent(`[DONE]`),
 	}, "")
-	if _, _, err := projectStage1DeepSeekResponse(http.StatusOK, "text/event-stream", []byte(sseEarlierReasoning), deepseekPreflightModel, deepseekPreflightModel, cred); err == nil || err.Error() != "DEEPSEEK_THINKING_NOT_DISABLED" {
-		t.Fatalf("expected DEEPSEEK_THINKING_NOT_DISABLED when earlier usage chunk has reasoning_tokens>0, got %v", err)
+	if _, _, err := projectStage1DeepSeekResponse(http.StatusOK, "text/event-stream", []byte(sseEarlierInvalidReasoning), deepseekPreflightModel, deepseekPreflightModel, cred); err != errMeterUsage {
+		t.Fatalf("expected errMeterUsage when earlier usage chunk has reasoning_tokens > completion_tokens, got %v", err)
+	}
+	sseEarlierReasoningDisabled := strings.Join([]string{
+		sseEvent(`{"id":"chatcmpl-11b","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"role":"assistant","content":"Done."},"finish_reason":"stop"}],"usage":{"prompt_tokens":100,"completion_tokens":5,"total_tokens":105,"completion_tokens_details":{"reasoning_tokens":1}}}`),
+		sseEvent(`{"id":"chatcmpl-11b","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[],"usage":{"prompt_tokens":100,"completion_tokens":5,"total_tokens":105,"completion_tokens_details":{"reasoning_tokens":0}}}`),
+		sseEvent(`[DONE]`),
+	}, "")
+	if _, err := executeDeepSeekViaCoreProvider(context.Background(), disabledURL, staticResponseRoundTripper{status: http.StatusOK, contentType: "text/event-stream", body: []byte(sseEarlierReasoningDisabled)}, cred, deepseekPreflightModel, deepseekPreflightModel, "", "", disabledReq, nil, StandardToolNames(), 0, 15*time.Second); err == nil || err.Error() != "DEEPSEEK_THINKING_NOT_DISABLED" {
+		t.Fatalf("expected DEEPSEEK_THINKING_NOT_DISABLED in disabled mode when earlier usage has reasoning_tokens>0, got %v", err)
 	}
 
 	// 13. P1-3: Malformed tool_calls[*].type (wrong string OR non-string like 7) MUST
@@ -467,33 +525,59 @@ func TestStage1BDeepSeekContentFaultPersistedInLedger(t *testing.T) {
 }
 
 func TestStage1BDeepSeekPreflightSSEOffline(t *testing.T) {
+	const req1EchoSentinel = "PREFLIGHT_PRIVATE_REASONING_ECHO_SENTINEL_115_TOKENS"
+	const req2EchoSentinel = "PREFLIGHT_REQ2_PRIVATE_REASONING_ECHO_SENTINEL"
 	var hits atomic.Int32
+	var req2EchoMatched atomic.Bool
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		n := hits.Add(1)
 		rawReq, _ := io.ReadAll(r.Body)
-		var wire map[string]any
+		var wire struct {
+			Stream          bool     `json:"stream"`
+			ReasoningEffort string   `json:"reasoning_effort"`
+			Temperature     *float64 `json:"temperature"`
+			Thinking        *struct {
+				Type string `json:"type"`
+			} `json:"thinking"`
+			Messages []struct {
+				Role             string `json:"role"`
+				ReasoningContent string `json:"reasoning_content"`
+			} `json:"messages"`
+		}
 		if err := json.Unmarshal(rawReq, &wire); err != nil {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		if wire["stream"] != true {
+		if !wire.Stream || wire.Thinking == nil || wire.Thinking.Type != "enabled" || wire.ReasoningEffort != "high" || wire.Temperature != nil {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
 		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 		if n == 1 {
 			_, _ = io.WriteString(w, strings.Join([]string{
-				sseEvent(`{"id":"pf-1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_pf_sse_1","type":"function","function":{"name":"read_file","arguments":"{\"path\":"}}]},"finish_reason":null}]}`),
+				sseEvent(fmt.Sprintf(`{"id":"pf-1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"role":"assistant","reasoning_content":%q},"finish_reason":null}]}`, req1EchoSentinel)),
+				sseEvent(`{"id":"pf-1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_pf_sse_1","type":"function","function":{"name":"read_file","arguments":"{\"path\":"}}]},"finish_reason":null}]}`),
 				sseEvent(`{"id":"pf-1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"PREFLIGHT.txt\"}"}}]},"finish_reason":null}]}`),
 				sseEvent(`{"id":"pf-1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`),
-				sseEvent(`{"id":"pf-1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[],"usage":{"prompt_tokens":320,"completion_tokens":20,"total_tokens":340}}`),
+				sseEvent(`{"id":"pf-1","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[],"usage":{"prompt_tokens":364,"completion_tokens":156,"total_tokens":520,"completion_tokens_details":{"reasoning_tokens":115}}}`),
 				sseEvent(`[DONE]`),
 			}, ""))
 			return
 		}
+		// Request 2 MUST echo Request 1's reasoning_content ONLY on messages[2] (assistant).
+		if len(wire.Messages) == 4 &&
+			wire.Messages[0].ReasoningContent == "" &&
+			wire.Messages[1].ReasoningContent == "" &&
+			wire.Messages[2].Role == "assistant" &&
+			wire.Messages[2].ReasoningContent == req1EchoSentinel &&
+			wire.Messages[3].Role == "tool" &&
+			wire.Messages[3].ReasoningContent == "" {
+			req2EchoMatched.Store(true)
+		}
 		_, _ = io.WriteString(w, strings.Join([]string{
-			sseEvent(`{"id":"pf-2","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"role":"assistant","content":"OK"},"finish_reason":"stop"}]}`),
-			sseEvent(`{"id":"pf-2","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[],"usage":{"prompt_tokens":384,"completion_tokens":2,"total_tokens":386,"prompt_tokens_details":{"cached_tokens":256},"completion_tokens_details":{"reasoning_tokens":0}}}`),
+			sseEvent(fmt.Sprintf(`{"id":"pf-2","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"role":"assistant","reasoning_content":%q},"finish_reason":null}]}`, req2EchoSentinel)),
+			sseEvent(`{"id":"pf-2","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"content":"OK"},"finish_reason":"stop"}]}`),
+			sseEvent(`{"id":"pf-2","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[],"usage":{"prompt_tokens":440,"completion_tokens":48,"total_tokens":488,"prompt_tokens_details":{"cached_tokens":256},"completion_tokens_details":{"reasoning_tokens":40}}}`),
 			sseEvent(`[DONE]`),
 		}, ""))
 	}))
@@ -538,12 +622,17 @@ func TestStage1BDeepSeekPreflightSSEOffline(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SSE preflight failed: %v (dir=%s)", err, dir)
 	}
+	if !req2EchoMatched.Load() {
+		t.Fatalf("Preflight Request 2 MUST replay Request 1's reasoning_content Echo on aligned assistant message")
+	}
 	raw1, err := os.ReadFile(filepath.Join(dir, "1-result.json"))
 	if err != nil {
 		t.Fatalf("read 1-result.json: %v", err)
 	}
 	var r1 deepseekPreflightReceipt
-	if err := json.Unmarshal(raw1, &r1); err != nil || !r1.UsedSSE || r1.Usage == nil || r1.Usage.CacheCounterPresent {
+	if err := json.Unmarshal(raw1, &r1); err != nil || !r1.UsedSSE || r1.Usage == nil || r1.Usage.CacheCounterPresent ||
+		r1.Usage.Reasoning == nil || *r1.Usage.Reasoning != 115 || r1.Usage.Completion != 156 || r1.Usage.Total != 520 ||
+		!r1.EchoObserved || r1.EchoBytes != len(req1EchoSentinel) || r1.EchoSentBytes != 0 {
 		t.Fatalf("unexpected req1 receipt: %+v err=%v", r1, err)
 	}
 	raw2, err := os.ReadFile(filepath.Join(dir, "2-result.json"))
@@ -551,9 +640,25 @@ func TestStage1BDeepSeekPreflightSSEOffline(t *testing.T) {
 		t.Fatalf("read 2-result.json: %v", err)
 	}
 	var r2 deepseekPreflightReceipt
-	if err := json.Unmarshal(raw2, &r2); err != nil || !r2.UsedSSE || r2.Usage == nil || !r2.Usage.CacheCounterPresent || r2.Usage.Cached == nil || *r2.Usage.Cached != 256 {
+	if err := json.Unmarshal(raw2, &r2); err != nil || !r2.UsedSSE || r2.Usage == nil || !r2.Usage.CacheCounterPresent || r2.Usage.Cached == nil || *r2.Usage.Cached != 256 ||
+		r2.Usage.Reasoning == nil || *r2.Usage.Reasoning != 40 || r2.Usage.Completion != 48 || r2.Usage.Total != 488 ||
+		!r2.EchoObserved || r2.EchoBytes != len(req2EchoSentinel) || r2.EchoSentBytes != len(req1EchoSentinel) {
 		t.Fatalf("unexpected req2 receipt: %+v err=%v", r2, err)
 	}
+	// Verify ZERO Echo sentinel text persisted anywhere in the Preflight journal directory.
+	_ = filepath.WalkDir(dir, func(path string, d os.DirEntry, werr error) error {
+		if werr != nil || d.IsDir() {
+			return nil
+		}
+		b, rerr := os.ReadFile(path)
+		if rerr != nil {
+			t.Fatalf("read %s: %v", path, rerr)
+		}
+		if bytes.Contains(b, []byte(req1EchoSentinel)) || bytes.Contains(b, []byte(req2EchoSentinel)) {
+			t.Fatalf("Echo sentinel leaked to disk in %s", path)
+		}
+		return nil
+	})
 }
 
 func TestStage1BDeepSeekCanaryAndStage1BGatingOffline(t *testing.T) {
@@ -575,27 +680,36 @@ func TestStage1BDeepSeekCanaryAndStage1BGatingOffline(t *testing.T) {
 	var mu sync.Mutex
 	var reqCount int
 	var armTurns = map[string]int{}
+	var echoReplayVerified = map[string]int{}
+	var crossArmEchoLeak atomic.Bool
+	var echoSentinels []string
 
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rawReq, _ := io.ReadAll(r.Body)
 		var wire struct {
-			Model         string `json:"model"`
-			Stream        bool   `json:"stream"`
-			StreamOptions *struct {
+			Model           string `json:"model"`
+			Stream          bool   `json:"stream"`
+			ReasoningEffort string `json:"reasoning_effort"`
+			StreamOptions   *struct {
 				IncludeUsage bool `json:"include_usage"`
 			} `json:"stream_options"`
 			Thinking *struct {
 				Type string `json:"type"`
 			} `json:"thinking"`
-			Temperature *float64        `json:"temperature"`
-			Messages    []OpenAIMessage `json:"messages"`
+			Temperature *float64 `json:"temperature"`
+			Messages    []struct {
+				Role             string           `json:"role"`
+				Content          string           `json:"content"`
+				ToolCalls        []OpenAIToolCall `json:"tool_calls,omitempty"`
+				ReasoningContent string           `json:"reasoning_content,omitempty"`
+			} `json:"messages"`
 		}
 		if err := json.Unmarshal(rawReq, &wire); err != nil {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
 		if !wire.Stream || wire.StreamOptions == nil || !wire.StreamOptions.IncludeUsage ||
-			wire.Thinking == nil || wire.Thinking.Type != "disabled" || wire.Temperature == nil || *wire.Temperature != 0 {
+			wire.Thinking == nil || wire.Thinking.Type != "enabled" || wire.ReasoningEffort != "high" || wire.Temperature != nil {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
@@ -615,15 +729,49 @@ func TestStage1BDeepSeekCanaryAndStage1BGatingOffline(t *testing.T) {
 		turn := armTurns[armKey]
 		mu.Unlock()
 
+		// Verify strict arm-isolated Echo replay on every turn > 1:
+		// every prior assistant message in this arm MUST carry ONLY this arm's own Echo sentinel,
+		// and NEVER a sibling arm's sentinel, and user/tool/system messages MUST have empty Echo.
+		expectedAssistants := 0
+		for _, m := range wire.Messages {
+			if m.Role != "assistant" {
+				if m.ReasoningContent != "" {
+					crossArmEchoLeak.Store(true)
+				}
+				continue
+			}
+			expectedAssistants++
+			wantSentinel := fmt.Sprintf("ECHO_SENTINEL_%s_TURN_%d", armKey, expectedAssistants)
+			if m.ReasoningContent != wantSentinel {
+				crossArmEchoLeak.Store(true)
+			}
+			for _, otherArm := range []string{"silent_control", "inject_hint", "placebo_hint"} {
+				if otherArm != armKey && strings.Contains(m.ReasoningContent, otherArm) {
+					crossArmEchoLeak.Store(true)
+				}
+			}
+		}
+		if turn > 1 && expectedAssistants == turn-1 {
+			mu.Lock()
+			echoReplayVerified[armKey]++
+			mu.Unlock()
+		}
+
+		turnSentinel := fmt.Sprintf("ECHO_SENTINEL_%s_TURN_%d", armKey, turn)
+		mu.Lock()
+		echoSentinels = append(echoSentinels, turnSentinel)
+		mu.Unlock()
+
 		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
-		usageChunk := `{"prompt_tokens":512,"completion_tokens":24,"total_tokens":536,"prompt_tokens_details":{"cached_tokens":256},"completion_tokens_details":{"reasoning_tokens":0}}`
+		usageChunk := `{"prompt_tokens":512,"completion_tokens":64,"total_tokens":576,"prompt_tokens_details":{"cached_tokens":256},"completion_tokens_details":{"reasoning_tokens":40}}`
 		if callSeq == 1 {
-			// Cold start on first request: omit prompt_tokens_details.
-			usageChunk = `{"prompt_tokens":512,"completion_tokens":24,"total_tokens":536}`
+			// Cold start on first request: omit prompt_tokens_details, still include reasoning_tokens.
+			usageChunk = `{"prompt_tokens":512,"completion_tokens":64,"total_tokens":576,"completion_tokens_details":{"reasoning_tokens":40}}`
 		}
 
 		writeSSE := func(deltaJSON, finishReason string) {
 			_, _ = io.WriteString(w, strings.Join([]string{
+				sseEvent(fmt.Sprintf(`{"id":"s1b-%d","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"role":"assistant","reasoning_content":%q},"finish_reason":null}]}`, callSeq, turnSentinel)),
 				sseEvent(fmt.Sprintf(`{"id":"s1b-%d","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":%s,"finish_reason":null}]}`, callSeq, deltaJSON)),
 				sseEvent(fmt.Sprintf(`{"id":"s1b-%d","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"delta":{},"finish_reason":%q}]}`, callSeq, finishReason)),
 				sseEvent(fmt.Sprintf(`{"id":"s1b-%d","object":"chat.completion.chunk","model":"combo/deepseek-v4.1-flash","choices":[],"usage":%s}`, callSeq, usageChunk)),
@@ -801,7 +949,40 @@ func TestStage1BDeepSeekCanaryAndStage1BGatingOffline(t *testing.T) {
 		if a.OutcomeCategory != OutcomeVerifierPassed {
 			t.Fatalf("expected canary arm %s verifier pass, got %s (stop=%s)", armName, a.OutcomeCategory, a.StopReason)
 		}
+		if a.ReasoningTokens != int64(a.Requests)*40 || a.CompletionTokens != int64(a.Requests)*64 || a.TotalTokens != a.PromptTokens+a.CompletionTokens {
+			t.Fatalf("arm %s reasoning/completion/total accounting wrong (must not double-count): %+v", armName, a)
+		}
 	}
+	if crossArmEchoLeak.Load() {
+		t.Fatalf("detected cross-arm or misaligned Echo leak during canary execution")
+	}
+	if echoReplayVerified[ArmSilentControl] != 3 || echoReplayVerified[ArmInjectHint] != 1 || echoReplayVerified[ArmPlaceboHint] != 1 {
+		t.Fatalf("unexpected Echo multi-turn replay counts: %v", echoReplayVerified)
+	}
+	if cr.RunReport.ProxyTotalReasoningTokens != int64(cr.RunReport.ProxyTotalRequests)*40 ||
+		cr.RunReport.ProxyTotalTokens != cr.RunReport.ProxyTotalPromptTokens+cr.RunReport.ProxyTotalCompletionTok {
+		t.Fatalf("report reasoning/total metering wrong: reasoning=%d prompt=%d comp=%d total=%d",
+			cr.RunReport.ProxyTotalReasoningTokens, cr.RunReport.ProxyTotalPromptTokens, cr.RunReport.ProxyTotalCompletionTok, cr.RunReport.ProxyTotalTokens)
+	}
+	// Verify ZERO Echo sentinel text persisted anywhere in canaryDir (ledger, report, claim, terminal).
+	_ = filepath.WalkDir(canaryDir, func(path string, d os.DirEntry, werr error) error {
+		if werr != nil || d.IsDir() {
+			return nil
+		}
+		b, rerr := os.ReadFile(path)
+		if rerr != nil {
+			t.Fatalf("read %s: %v", path, rerr)
+		}
+		for _, sent := range echoSentinels {
+			if bytes.Contains(b, []byte(sent)) {
+				t.Fatalf("Echo sentinel %q leaked to disk in %s", sent, path)
+			}
+		}
+		if bytes.Contains(b, []byte("reasoning_content")) {
+			t.Fatalf("reasoning_content key leaked to disk in %s", path)
+		}
+		return nil
+	})
 
 	// Verify Stage 1B runner refuses when CanaryAuthorizationID has not passed,
 	// and accepts matching passed Preflight + Canary.
@@ -853,5 +1034,82 @@ func TestStage1BDeepSeekCanaryAndStage1BGatingOffline(t *testing.T) {
 	}
 	if s1bRunner.canaryPassed(canaryAuthID, pfAuthID, srv.URL+deepseekPreflightRoute, deepseekPreflightModel, strings.Repeat("0", 64)) {
 		t.Fatalf("expected canaryPassed=false on executable SHA mismatch")
+	}
+}
+
+func TestStage1BDeepSeekThinkingEchoStoreNonSerializableAndIsolated(t *testing.T) {
+	store := newDeepSeekArmEchoStore()
+
+	// 1. Store MUST fail closed on JSON and text serialization.
+	if _, err := json.Marshal(store); !errors.Is(err, protocol.ErrEchoNotSerializable) {
+		t.Fatalf("json.Marshal(store) = %v, want ErrEchoNotSerializable", err)
+	}
+	if _, err := store.MarshalText(); !errors.Is(err, protocol.ErrEchoNotSerializable) {
+		t.Fatalf("store.MarshalText() = %v, want ErrEchoNotSerializable", err)
+	}
+
+	msgA1 := OpenAIMessage{
+		Role: "assistant",
+		ToolCalls: []OpenAIToolCall{{
+			ID: "call_a1", Type: "function",
+			Function: OpenAIFunctionCall{Name: "read_file", Arguments: `{"path":"a.py"}`},
+		}},
+	}
+	msgB1 := OpenAIMessage{
+		Role: "assistant",
+		ToolCalls: []OpenAIToolCall{{
+			ID: "call_b1", Type: "function",
+			Function: OpenAIFunctionCall{Name: "read_file", Arguments: `{"path":"b.py"}`},
+		}},
+	}
+
+	echoSilent := protocol.NewEcho(config.ReasoningEchoContent, []byte("SILENT_PRIVATE_THOUGHT"), 10)
+	echoInject := protocol.NewEcho(config.ReasoningEchoContent, []byte("INJECT_PRIVATE_THOUGHT"), 10)
+	store.Store("stage1b/T1/silent_control", 2, msgA1, echoSilent)
+	store.Store("stage1b/T1/inject_hint", 2, msgB1, echoInject)
+
+	// 2. String() must never leak Echo bytes.
+	if strings.Contains(store.String(), "SILENT_PRIVATE_THOUGHT") || strings.Contains(store.String(), "INJECT_PRIVATE_THOUGHT") {
+		t.Fatalf("store.String() leaked Echo content: %s", store.String())
+	}
+
+	// 3. Arm isolation: silent_control sees ONLY silent Echo; placebo_hint sees nil.
+	msgsSilent := []OpenAIMessage{
+		{Role: "system", Content: "sys"},
+		{Role: "user", Content: "u1"},
+		msgA1,
+		{Role: "tool", ToolCallID: "call_a1", Name: "read_file", Content: "ok"},
+	}
+	builtSilent := store.BuildRequestEcho("stage1b/T1/silent_control", msgsSilent)
+	if len(builtSilent) != 4 || string(builtSilent[2].Data()) != "SILENT_PRIVATE_THOUGHT" || !builtSilent[0].IsZero() || !builtSilent[1].IsZero() || !builtSilent[3].IsZero() {
+		t.Fatalf("unexpected silent_control Echo: %+v", builtSilent)
+	}
+	clearEchoSlice(builtSilent)
+
+	if builtPlacebo := store.BuildRequestEcho("stage1b/T1/placebo_hint", msgsSilent); builtPlacebo != nil {
+		t.Fatalf("placebo_hint must receive nil Echo, got %+v", builtPlacebo)
+	}
+
+	// 4. Cross-turn scope: a subsequent user message drops prior-turn Echo (matches LC Core TestRunMemoryEchoScope).
+	msgsNewTurn := append(append([]OpenAIMessage{}, msgsSilent...), OpenAIMessage{Role: "user", Content: "next turn"})
+	if builtNewTurn := store.BuildRequestEcho("stage1b/T1/silent_control", msgsNewTurn); builtNewTurn != nil {
+		t.Fatalf("Echo before latest user message MUST be dropped, got %+v", builtNewTurn)
+	}
+
+	// 5. Fingerprint mismatch drops Echo.
+	msgsMutated := append([]OpenAIMessage{}, msgsSilent...)
+	msgsMutated[2] = msgB1
+	if builtMutated := store.BuildRequestEcho("stage1b/T1/silent_control", msgsMutated); builtMutated != nil {
+		t.Fatalf("mismatched assistant message must not receive Echo, got %+v", builtMutated)
+	}
+
+	// 6. ClearArm zeroes and drops only that arm; ClearAll releases everything.
+	store.ClearArm("stage1b/T1/silent_control")
+	if store.ActiveArmCount() != 1 || store.BuildRequestEcho("stage1b/T1/silent_control", msgsSilent) != nil {
+		t.Fatalf("ClearArm failed: activeArms=%d", store.ActiveArmCount())
+	}
+	store.ClearAll()
+	if store.ActiveArmCount() != 0 || store.ActiveEntryCount() != 0 {
+		t.Fatalf("ClearAll failed: activeArms=%d entries=%d", store.ActiveArmCount(), store.ActiveEntryCount())
 	}
 }

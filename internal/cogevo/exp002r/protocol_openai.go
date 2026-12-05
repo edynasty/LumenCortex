@@ -11,7 +11,9 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/cogevo/eca"
+	coreopenai "github.com/edynasty/LumenCortex/provider/openai"
 )
 
 var (
@@ -58,21 +60,22 @@ type OpenAIMessage struct {
 	Name       string           `json:"name,omitempty"`
 }
 
-// OpenAIThinking is DeepSeek's thinking-mode toggle. Stage 1 only ever sends
-// {"type":"disabled"}; there is no effort field (Owner D-1).
+// OpenAIThinking is DeepSeek's thinking-mode toggle ({"type":"disabled"} for
+// Gate A/legacy or {"type":"enabled"} paired with ReasoningEffort for DeepSeek Stage 1B).
 type OpenAIThinking struct {
 	Type string `json:"type"`
 }
 
 // OpenAIChatRequest is the standard non-streaming OpenAI Chat Completions request payload.
 type OpenAIChatRequest struct {
-	Model       string                 `json:"model"`
-	Temperature *float64               `json:"temperature,omitempty"`
-	MaxTokens   int                    `json:"max_tokens"`
-	Thinking    OpenAIThinking         `json:"thinking"`
-	Stream      bool                   `json:"stream"`
-	Messages    []OpenAIMessage        `json:"messages"`
-	Tools       []OpenAIToolDefinition `json:"tools,omitempty"`
+	Model           string                 `json:"model"`
+	Temperature     *float64               `json:"temperature,omitempty"`
+	MaxTokens       int                    `json:"max_tokens"`
+	Thinking        OpenAIThinking         `json:"thinking"`
+	ReasoningEffort string                 `json:"reasoning_effort,omitempty"`
+	Stream          bool                   `json:"stream"`
+	Messages        []OpenAIMessage        `json:"messages"`
+	Tools           []OpenAIToolDefinition `json:"tools,omitempty"`
 }
 
 // Only fields used by the public protocol are decoded. Unknown metadata at
@@ -91,6 +94,9 @@ type openAIResponse struct {
 		PromptTokensDetails *struct {
 			CachedTokens int64 `json:"cached_tokens"`
 		} `json:"prompt_tokens_details,omitempty"`
+		CompletionTokensDetails *struct {
+			ReasoningTokens int64 `json:"reasoning_tokens"`
+		} `json:"completion_tokens_details,omitempty"`
 	} `json:"usage,omitempty"`
 	Error opaqueField `json:"error,omitempty"`
 }
@@ -638,11 +644,28 @@ func validateCompleteObservableHistoryWithMode(messages []ObservableMessage, sch
 	return nil
 }
 
+func isValidDeepSeekEnabledEffort(effort string) bool {
+	return effort != "" && effort != string(config.EffortNone) &&
+		coreopenai.EffortEncoding(config.ReasoningDeepSeek, effort) != ""
+}
+
 // BuildOpenAIChatRequest projects only valid complete observable history onto the
 // non-streaming wire. The model config is used verbatim: no implicit defaults.
 func BuildOpenAIChatRequest(modelCfg ModelConfig, messages []ObservableMessage, enabledTools []string) (OpenAIChatRequest, error) {
-	if modelCfg.Model == "" || modelCfg.Thinking != ThinkingDisabled || modelCfg.MaxOutputTokens <= 0 ||
+	if modelCfg.Model == "" || modelCfg.MaxOutputTokens <= 0 ||
 		(modelCfg.TemperatureOmitted && modelCfg.Temperature != 0) {
+		return OpenAIChatRequest{}, ErrUnsupportedModelConfig
+	}
+	switch modelCfg.Thinking {
+	case ThinkingDisabled:
+		if modelCfg.ThinkingEffort != "" {
+			return OpenAIChatRequest{}, ErrUnsupportedModelConfig
+		}
+	case ThinkingEnabled:
+		if modelCfg.Model != deepseekPreflightModel || !modelCfg.TemperatureOmitted || !isValidDeepSeekEnabledEffort(modelCfg.ThinkingEffort) {
+			return OpenAIChatRequest{}, ErrUnsupportedModelConfig
+		}
+	default:
 		return OpenAIChatRequest{}, ErrUnsupportedModelConfig
 	}
 	tools := StandardOpenAITools(enabledTools)
@@ -666,13 +689,14 @@ func BuildOpenAIChatRequest(modelCfg ModelConfig, messages []ObservableMessage, 
 		temp = &t
 	}
 	return OpenAIChatRequest{
-		Model:       modelCfg.Model,
-		Temperature: temp,
-		MaxTokens:   modelCfg.MaxOutputTokens,
-		Thinking:    OpenAIThinking{Type: modelCfg.Thinking},
-		Stream:      false,
-		Messages:    wireMsgs,
-		Tools:       tools,
+		Model:           modelCfg.Model,
+		Temperature:     temp,
+		MaxTokens:       modelCfg.MaxOutputTokens,
+		Thinking:        OpenAIThinking{Type: modelCfg.Thinking},
+		ReasoningEffort: modelCfg.ThinkingEffort,
+		Stream:          false,
+		Messages:        wireMsgs,
+		Tools:           tools,
 	}, nil
 }
 
@@ -765,6 +789,13 @@ func parseOpenAIChatResponseWithToolMode(contentType string, raw []byte, expecte
 			cached = out.Usage.PromptTokens
 		}
 		out.Usage.PromptTokensDetails.CachedTokens = cached
+		if wire.Usage.CompletionTokensDetails != nil {
+			rt := max(0, wire.Usage.CompletionTokensDetails.ReasoningTokens)
+			if rt > out.Usage.CompletionTokens {
+				rt = out.Usage.CompletionTokens
+			}
+			out.Usage.CompletionTokensDetails.ReasoningTokens = rt
+		}
 	}
 	return out, nil
 }

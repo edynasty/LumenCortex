@@ -347,6 +347,7 @@ func DescribeDeepSeekStage1BCanary(w io.Writer, canaryRoot string) error {
 		StatisticalClaimAllowed   bool            `json:"statistical_claim_allowed"`
 		Model                     string          `json:"model"`
 		ModelConfig               ModelConfig     `json:"model_config"`
+		EchoPolicy                string          `json:"echo_policy"`
 		ExecutableSHA256          string          `json:"executable_sha256"`
 		CanaryManifestSHA256      string          `json:"canary_manifest_sha256"`
 		CanaryFilesVerified       int             `json:"canary_files_verified"`
@@ -371,6 +372,7 @@ func DescribeDeepSeekStage1BCanary(w io.Writer, canaryRoot string) error {
 		StatisticalClaimAllowed:   false,
 		Model:                     deepseekPreflightModel,
 		ModelConfig:               Stage1DeepSeekModelConfig(),
+		EchoPolicy:                deepseekStage1EchoPolicy,
 		ExecutableSHA256:          executable,
 		CanaryManifestSHA256:      sha256Hex(manifest),
 		CanaryFilesVerified:       verifiedFiles,

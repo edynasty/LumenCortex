@@ -34,8 +34,8 @@ func TestDeepSeekWireUnifiedWithStage1AndPreflight(t *testing.T) {
 		if string(obj["model"]) != `"`+deepseekPreflightModel+`"` {
 			t.Fatalf("%s model = %s", name, obj["model"])
 		}
-		if string(obj["temperature"]) != "0" {
-			t.Fatalf("%s temperature = %s, want 0", name, obj["temperature"])
+		if _, hasTemp := obj["temperature"]; hasTemp {
+			t.Fatalf("%s temperature must be omitted (provider_default_omitted), got %s", name, obj["temperature"])
 		}
 		if string(obj["stream"]) != "true" {
 			t.Fatalf("%s stream = %s, want true", name, obj["stream"])
@@ -45,11 +45,11 @@ func TestDeepSeekWireUnifiedWithStage1AndPreflight(t *testing.T) {
 			t.Fatalf("%s stream_options = %s, want {\"include_usage\":true}", name, obj["stream_options"])
 		}
 		thinking, err := parseObject(obj["thinking"])
-		if err != nil || string(thinking["type"]) != `"disabled"` {
-			t.Fatalf("%s thinking = %s", name, obj["thinking"])
+		if err != nil || string(thinking["type"]) != `"enabled"` {
+			t.Fatalf("%s thinking = %s, want {\"type\":\"enabled\"}", name, obj["thinking"])
 		}
-		if string(obj["reasoning_effort"]) != `"none"` {
-			t.Fatalf("%s reasoning_effort = %s, want \"none\"", name, obj["reasoning_effort"])
+		if string(obj["reasoning_effort"]) != `"high"` {
+			t.Fatalf("%s reasoning_effort = %s, want \"high\"", name, obj["reasoning_effort"])
 		}
 		for _, forbidden := range []string{"thinking_effort", "top_p", "top_k"} {
 			if _, ok := obj[forbidden]; ok {
@@ -149,13 +149,28 @@ func TestDeepSeekProjectionHandlesHiddenReasoningAndReflection(t *testing.T) {
 		t.Fatalf("ParseOpenAIChatResponse unexpected: %+v err=%v", parsed, err)
 	}
 
-	// Non-empty reasoning_content on message MUST halt.
-	hiddenResp := strings.Replace(cleanResp, `"reasoning_content":""`, `"reasoning_content":"secret thought"`, 1)
-	if _, _, err := projectStage1DeepSeekResponse(http.StatusOK, "application/json", []byte(hiddenResp), deepseekPreflightModel, deepseekPreflightModel, cred); err == nil || err.Error() != "DEEPSEEK_HIDDEN_REASONING_DETECTED" {
-		t.Fatalf("expected DEEPSEEK_HIDDEN_REASONING_DETECTED, got %v", err)
+	// Non-empty reasoning_content on choices[0].message in thinking-enabled mode
+	// MUST be captured into Core Echo (in-memory only) and NEVER appear in ProjectedBody.
+	thinkingResp := strings.Replace(cleanResp, `"reasoning_content":""`, `"reasoning_content":"secret thought"`, 1)
+	thinkingBody, thinkingUsage, err := projectStage1DeepSeekResponse(http.StatusOK, "application/json", []byte(thinkingResp), deepseekPreflightModel, deepseekPreflightModel, cred)
+	if err != nil || thinkingUsage == nil {
+		t.Fatalf("expected thinking-enabled reasoning_content to project cleanly without leaking, got err=%v usage=%+v", err, thinkingUsage)
+	}
+	if bytes.Contains(thinkingBody, []byte("secret thought")) || bytes.Contains(thinkingBody, []byte("reasoning_content")) {
+		t.Fatalf("ProjectedBody MUST NOT contain reasoning_content or its text: %s", thinkingBody)
+	}
+	parsedThinking, err := ParseOpenAIChatResponse("application/json", thinkingBody, deepseekPreflightModel, StandardOpenAITools(nil))
+	if err != nil || parsedThinking.HiddenReasoningStripped || parsedThinking.Content != "Done." {
+		t.Fatalf("unexpected parsed thinking projection: %+v err=%v", parsedThinking, err)
 	}
 
-	// Non-empty reasoning_content directly under choices[0] MUST halt.
+	// Non-standard hidden field (e.g. "thinking") on message MUST still halt globally.
+	unexpectedHiddenResp := strings.Replace(cleanResp, `"reasoning_content":""`, `"thinking":"secret thought"`, 1)
+	if _, _, err := projectStage1DeepSeekResponse(http.StatusOK, "application/json", []byte(unexpectedHiddenResp), deepseekPreflightModel, deepseekPreflightModel, cred); err == nil || err.Error() != "DEEPSEEK_HIDDEN_REASONING_DETECTED" {
+		t.Fatalf("expected DEEPSEEK_HIDDEN_REASONING_DETECTED on unexpected hidden field, got %v", err)
+	}
+
+	// Non-empty reasoning_content directly under choices[0] MUST still halt globally.
 	choiceHiddenResp := strings.Replace(cleanResp, `"index":0,`, `"index":0,"reasoning_content":"choice secret",`, 1)
 	if _, _, err := projectStage1DeepSeekResponse(http.StatusOK, "application/json", []byte(choiceHiddenResp), deepseekPreflightModel, deepseekPreflightModel, cred); err == nil || err.Error() != "DEEPSEEK_HIDDEN_REASONING_DETECTED" {
 		t.Fatalf("expected choice-level DEEPSEEK_HIDDEN_REASONING_DETECTED, got %v", err)
@@ -173,16 +188,31 @@ func TestDeepSeekProjectionHandlesHiddenReasoningAndReflection(t *testing.T) {
 		t.Fatalf("expected errMeterUsage on conflicting cache counters, got err=%v", err)
 	}
 
-	// Non-zero reasoning_tokens MUST halt.
+	// Non-zero reasoning_tokens <= completion_tokens MUST succeed without double-counting.
 	reasonTokResp := strings.Replace(cleanResp, `"reasoning_tokens":0`, `"reasoning_tokens":3`, 1)
-	if _, _, err := projectStage1DeepSeekResponse(http.StatusOK, "application/json", []byte(reasonTokResp), deepseekPreflightModel, deepseekPreflightModel, cred); err == nil || err.Error() != "DEEPSEEK_THINKING_NOT_DISABLED" {
-		t.Fatalf("expected DEEPSEEK_THINKING_NOT_DISABLED, got %v", err)
+	reasonBody, uReason, err := projectStage1DeepSeekResponse(http.StatusOK, "application/json", []byte(reasonTokResp), deepseekPreflightModel, deepseekPreflightModel, cred)
+	if err != nil || uReason == nil || uReason.Reasoning != 3 || uReason.Completion != 5 || uReason.Total != 105 {
+		t.Fatalf("expected valid reasoning_tokens=3 subset of completion=5 (total=105), got err=%v usage=%+v", err, uReason)
+	}
+	parsedReason, err := ParseOpenAIChatResponse("application/json", reasonBody, deepseekPreflightModel, StandardOpenAITools(nil))
+	if err != nil || parsedReason.Usage.CompletionTokensDetails.ReasoningTokens != 3 || parsedReason.Usage.CompletionTokens != 5 || parsedReason.Usage.TotalTokens != 105 {
+		t.Fatalf("expected parsed reasoning_tokens=3 without double counting, got %+v err=%v", parsedReason.Usage, err)
 	}
 
-	// Reflected credential MUST halt.
+	// reasoning_tokens > completion_tokens MUST fail closed with errMeterUsage.
+	badReasonTokResp := strings.Replace(cleanResp, `"reasoning_tokens":0`, `"reasoning_tokens":6`, 1)
+	if _, _, err := projectStage1DeepSeekResponse(http.StatusOK, "application/json", []byte(badReasonTokResp), deepseekPreflightModel, deepseekPreflightModel, cred); err != errMeterUsage {
+		t.Fatalf("expected errMeterUsage when reasoning_tokens > completion_tokens, got %v", err)
+	}
+
+	// Reflected credential in content OR reasoning_content MUST halt.
 	reflectedResp := strings.Replace(cleanResp, `"Done."`, `"`+cred+`"`, 1)
 	if _, _, err := projectStage1DeepSeekResponse(http.StatusOK, "application/json", []byte(reflectedResp), deepseekPreflightModel, deepseekPreflightModel, cred); err == nil || err.Error() != "DEEPSEEK_RESPONSE_CREDENTIAL_REFLECTION" {
 		t.Fatalf("expected DEEPSEEK_RESPONSE_CREDENTIAL_REFLECTION, got %v", err)
+	}
+	reflectedRC := strings.Replace(cleanResp, `"reasoning_content":""`, `"reasoning_content":"leak `+cred+`"`, 1)
+	if _, _, err := projectStage1DeepSeekResponse(http.StatusOK, "application/json", []byte(reflectedRC), deepseekPreflightModel, deepseekPreflightModel, cred); err == nil || err.Error() != "DEEPSEEK_RESPONSE_CREDENTIAL_REFLECTION" {
+		t.Fatalf("expected DEEPSEEK_RESPONSE_CREDENTIAL_REFLECTION inside reasoning_content, got %v", err)
 	}
 }
 
@@ -358,15 +388,28 @@ func TestStage1DeepSeekOfflinePairedFork(t *testing.T) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		if wire["model"] != deepseekPreflightModel || wire["stream"] != true {
+		if wire["model"] != deepseekPreflightModel || wire["stream"] != true || wire["reasoning_effort"] != "high" {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
-		// Adapt Core provider/openai streaming wire request to Gate A's non-streaming mock.
+		if _, hasTemp := wire["temperature"]; hasTemp {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		// Adapt Core provider/openai thinking-enabled streaming wire request to Gate A's non-streaming mock.
 		wire["model"] = FixedModelID
 		wire["stream"] = false
+		wire["temperature"] = 0
+		wire["thinking"] = map[string]string{"type": ThinkingDisabled}
 		delete(wire, "stream_options")
 		delete(wire, "reasoning_effort")
+		if msgs, ok := wire["messages"].([]any); ok {
+			for _, rawMsg := range msgs {
+				if m, ok := rawMsg.(map[string]any); ok {
+					delete(m, "reasoning_content")
+				}
+			}
+		}
 		rewritten, err := json.Marshal(wire)
 		if err != nil {
 			w.WriteHeader(http.StatusInternalServerError)
@@ -478,7 +521,10 @@ func TestStage1DeepSeekOfflinePairedFork(t *testing.T) {
 	if !rep.AllCrossArmIsolated || !rep.AllPlaceboEqualBytes || rep.HiddenReasoningResponses != 0 {
 		t.Fatalf("invariants failed: iso=%v placebo=%v hidden=%d", rep.AllCrossArmIsolated, rep.AllPlaceboEqualBytes, rep.HiddenReasoningResponses)
 	}
-	if rep.ModelConfig.Model != deepseekPreflightModel || rep.ModelConfig.Temperature != 0 || rep.ModelConfig.TemperatureOmitted {
+	if rep.ModelConfig.Model != deepseekPreflightModel || !rep.ModelConfig.TemperatureOmitted || rep.ModelConfig.Thinking != ThinkingEnabled || rep.ModelConfig.ThinkingEffort != "high" {
 		t.Fatalf("unexpected ModelConfig: %+v", rep.ModelConfig)
+	}
+	if proxy.activeEchoArmCount() != 0 || proxy.activeEchoEntryCount() != 0 {
+		t.Fatalf("expected zero residual Echo after run, got arms=%d entries=%d", proxy.activeEchoArmCount(), proxy.activeEchoEntryCount())
 	}
 }

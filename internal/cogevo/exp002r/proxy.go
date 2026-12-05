@@ -19,6 +19,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/edynasty/LumenCortex/protocol"
 )
 
 const (
@@ -214,8 +216,9 @@ type AdmissionProxy struct {
 	sem                   chan struct{}
 	credential            string          // live Owner-approved path only: in-memory, never persisted
 	expectedResponseModel string          // live DeepSeek path only: approved response.model literal
-	deepseekEndpoint      *url.URL        // live/fixture DeepSeek path only: outbound endpoint for provider/openai.Client
-	deepseekTransport     *http.Transport // live/fixture DeepSeek path only: pinned TLS transport
+	deepseekEndpoint      *url.URL              // live/fixture DeepSeek path only: outbound endpoint for provider/openai.Client
+	deepseekTransport     *http.Transport       // live/fixture DeepSeek path only: pinned TLS transport
+	armEcho               *deepSeekArmEchoStore // live/fixture DeepSeek path only: in-memory, arm-isolated, non-serializable Core Echo
 	inFlight              atomic.Int64
 	maxInFlight           atomic.Int64
 	stopped               atomic.Bool
@@ -367,11 +370,46 @@ func openFixtureProxy(statePath string, cfg ProxyConfig, version, route, model, 
 // Stop halts new admissions and reports any failure to durably record the stop.
 // Once a state transaction starts, a failed write leaves its restart guard.
 func (p *AdmissionProxy) Stop(reason string) error {
+	p.ClearAllEcho()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.state.OwnerStopped = true
 	p.stopLocked(reason)
 	return p.persistLocked()
+}
+
+func (p *AdmissionProxy) armEchoScope(taskID, branch string) string {
+	return p.cfg.Stage + "/" + taskID + "/" + branch
+}
+
+// ClearArmEcho zeroes and removes all in-memory Core Echo entries for one arm.
+func (p *AdmissionProxy) ClearArmEcho(taskID, branch string) {
+	if p == nil || p.armEcho == nil {
+		return
+	}
+	p.armEcho.ClearArm(p.armEchoScope(taskID, branch))
+}
+
+// ClearAllEcho zeroes and removes all in-memory Core Echo entries across all arms.
+func (p *AdmissionProxy) ClearAllEcho() {
+	if p == nil || p.armEcho == nil {
+		return
+	}
+	p.armEcho.ClearAll()
+}
+
+func (p *AdmissionProxy) activeEchoArmCount() int {
+	if p == nil || p.armEcho == nil {
+		return 0
+	}
+	return p.armEcho.ActiveArmCount()
+}
+
+func (p *AdmissionProxy) activeEchoEntryCount() int {
+	if p == nil || p.armEcho == nil {
+		return 0
+	}
+	return p.armEcho.ActiveEntryCount()
 }
 
 func (p *AdmissionProxy) stopLocked(reason string) {
@@ -502,10 +540,19 @@ func (p *AdmissionProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	meter := p.meter
 	var canonical []byte
 	var bound TokenBounds
+	var deepSeekReqEcho []protocol.Echo
+	defer clearEchoSlice(deepSeekReqEcho)
+	armScope := pt.Stage + "/" + pt.TaskID + "/" + pt.Branch
 	if isHaikuMessagesMeter(meter.Version) {
 		canonical, bound, err = buildStage1HaikuRequest(raw, meter)
 	} else if isDeepSeekOpenAIMeter(meter.Version) {
-		canonical, bound, err = buildStage1DeepSeekRequest(raw, meter)
+		if p.armEcho != nil {
+			var parsed OpenAIChatRequest
+			if json.Unmarshal(raw, &parsed) == nil {
+				deepSeekReqEcho = p.armEcho.BuildRequestEcho(armScope, parsed.Messages)
+			}
+		}
+		canonical, bound, err = buildStage1DeepSeekRequestWithEcho(raw, meter, deepSeekReqEcho)
 	} else {
 		canonical, bound, err = meter.request(raw)
 	}
@@ -557,7 +604,7 @@ func (p *AdmissionProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer p.inFlight.Add(-1)
 	if isDeepSeekOpenAIMeter(meter.Version) && p.deepseekEndpoint != nil && p.deepseekTransport != nil {
-		p.serveDeepSeekViaCoreProvider(ctx, w, idx, canonical, reqID, expTag, meter)
+		p.serveDeepSeekViaCoreProvider(ctx, w, idx, canonical, reqID, expTag, armScope, deepSeekReqEcho, meter)
 		return
 	}
 	resp, err := p.upstream(upReq)
@@ -673,7 +720,7 @@ func (p *AdmissionProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(body)
 }
 
-func (p *AdmissionProxy) serveDeepSeekViaCoreProvider(ctx context.Context, w http.ResponseWriter, idx int, canonical []byte, reqID, expTag string, meter MeterContract) {
+func (p *AdmissionProxy) serveDeepSeekViaCoreProvider(ctx context.Context, w http.ResponseWriter, idx int, canonical []byte, reqID, expTag, armScope string, reqEcho []protocol.Echo, meter MeterContract) {
 	var in OpenAIChatRequest
 	if err := json.Unmarshal(canonical, &in); err != nil {
 		p.uncertain(idx, 0, "INVALID_DEEPSEEK_CANONICAL_REQUEST")
@@ -694,10 +741,12 @@ func (p *AdmissionProxy) serveDeepSeekViaCoreProvider(ctx context.Context, w htt
 		reqID,
 		expTag,
 		in,
+		reqEcho,
 		StandardToolNames(),
 		0, // proxy finalize enforces Bounds.Output with ledgerOverrun semantics
 		p.cfg.RequestTimeout,
 	)
+	defer clearProtocolEcho(&res.Echo)
 	if errors.Is(err, errDeepSeekContent) && res.Usage != nil {
 		if code, reason := p.finalizeWithFault(idx, res.HTTPStatus, *res.Usage, extractDeepSeekContentFault(err)); code != 0 {
 			writeProxyError(w, code, reason)
@@ -724,6 +773,13 @@ func (p *AdmissionProxy) serveDeepSeekViaCoreProvider(ctx context.Context, w htt
 	if code, reason := p.finalize(idx, res.HTTPStatus, *res.Usage); code != 0 {
 		writeProxyError(w, code, reason)
 		return
+	}
+	if p.armEcho != nil {
+		if len(res.Message.ToolCalls) > 0 && !res.Echo.IsZero() {
+			p.armEcho.Store(armScope, len(in.Messages), res.Message, res.Echo)
+		} else if len(res.Message.ToolCalls) == 0 {
+			p.armEcho.ClearArm(armScope)
+		}
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write(res.ProjectedBody)
