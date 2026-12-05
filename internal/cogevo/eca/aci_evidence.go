@@ -1016,15 +1016,40 @@ func ConvertPublicSessionToACISteps(rec *PublicSessionRecord, opts PublicEvidenc
 		})
 	}
 
-	// Represent post-turn terminal task_states (e.g. Core completion-gate VerificationRecord
-	// committed strictly after the final assistant batch) as a dedicated terminal observation step
-	// ONLY on untruncated replays (opts.MaxSeq == 0 && !wasTruncated), never retroactively attaching
-	// future task_states to an earlier retained assistant batch.
+	// Represent post-turn terminal task_states (e.g. Core completion-gate VerificationRecord) as a
+	// dedicated terminal observation step ONLY when BOTH:
+	//   1. The replay is untruncated (opts.MaxSeq == 0 && !wasTruncated), AND
+	//   2. Committed evidence proves lastTS (and its VerificationRecord, if present) was committed
+	//      STRICTLY AFTER the final assistant batch (lastTS.CreatedAt > max(sessions.updated_at,
+	//      sess.Created, all journal(tool.end).At)).
+	// An earlier unbound task_state (committed before later failing batches) or a record without
+	// committed transcript-bound timestamps MUST NOT be promoted to terminal recovery; its causal
+	// position remains UNKNOWN.
 	if !wasTruncated && opts.MaxSeq == 0 && len(taskStates) > 0 {
 		lastTS := &taskStates[len(taskStates)-1]
-		if lastTS.Version > prevTaskStateVer && lastTS.CommittedAtSeq == 0 {
+		finalTranscriptBound := sess.Thread.UpdatedAt
+		if !finalTranscriptBound.IsZero() {
+			if !sess.Created.IsZero() && sess.Created.After(finalTranscriptBound) {
+				finalTranscriptBound = sess.Created
+			}
+			for _, jOut := range sess.Calls {
+				if jOut.Known && !jOut.At.IsZero() && jOut.At.After(finalTranscriptBound) {
+					finalTranscriptBound = jOut.At
+				}
+			}
+			for _, b := range batches {
+				if !b.BatchTime.IsZero() && b.BatchTime.After(finalTranscriptBound) {
+					finalTranscriptBound = b.BatchTime
+				}
+			}
+		}
+		provenPostFinalBatch := !finalTranscriptBound.IsZero() &&
+			!lastTS.CreatedAt.IsZero() &&
+			lastTS.CreatedAt.After(finalTranscriptBound)
+		if lastTS.Version > prevTaskStateVer && lastTS.CommittedAtSeq == 0 && provenPostFinalBatch {
 			hasNewVerify := false
-			if vr := lastTS.State.Verification; vr != nil && vr.Status != "" {
+			if vr := lastTS.State.Verification; vr != nil && vr.Status != "" &&
+				!vr.UpdatedAt.IsZero() && vr.UpdatedAt.After(finalTranscriptBound) {
 				hasNewVerify = !vr.UpdatedAt.Equal(prevVerifyUpdatedAt) ||
 					vr.Status != prevVerifyStatus ||
 					len(vr.Attempts) != prevVerifyAttempts ||

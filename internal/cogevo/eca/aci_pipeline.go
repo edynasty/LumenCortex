@@ -154,13 +154,39 @@ func RunGroundedSessionPipeline(
 	// 3. Filter causally eligible precedents with strict provenance closure & availability cutoff.
 	// Never admit a precedent whose transcript, tool outcomes, or synthesized schema became available
 	// strictly after the target session's causal cutoff, or whose availability timestamp is unproven.
+	// Reject duplicate (CandidateID, CandidateVersion) keys or duplicate precedent epistemic item IDs
+	// fail-closed before graph construction, and carry each accepted precedent's own immutable
+	// provenance closure directly through L2, pre-L1 authorization, ranking, and delivery.
+	type boundGroundedPrecedent struct {
+		precedent GroundedPrecedent
+		closure   []string
+		itemID    string
+	}
 	targetCutoff := resolveTargetCausalCutoff(target, steps)
-	eligiblePrecedents := make([]GroundedPrecedent, 0, len(cfg.Precedents))
+	eligiblePrecedents := make([]boundGroundedPrecedent, 0, len(cfg.Precedents))
 	precedentSessions := make([]*corpus.Session, 0, len(cfg.Precedents))
 	seenSessIDs := make(map[string]bool)
-	bySessionID := make(map[string][]GroundedPrecedent)
-	closureByCandidate := make(map[string][]string)
+	seenCandKeys := make(map[string]bool)
+	seenPrecItemIDs := make(map[string]bool)
+	bySessionID := make(map[string][]boundGroundedPrecedent)
 	for _, p := range cfg.Precedents {
+		candKey := precedentKey(p)
+		if p.CandidateID != "" {
+			if seenCandKeys[candKey] {
+				return nil, fmt.Errorf("grounded aci pipeline: duplicate candidate key %q", candKey)
+			}
+			seenCandKeys[candKey] = true
+		}
+		itemID := p.EpistemicItem.ID
+		if itemID == "" {
+			itemID = p.CandidateID
+		}
+		if itemID != "" {
+			if seenPrecItemIDs[itemID] {
+				return nil, fmt.Errorf("grounded aci pipeline: duplicate precedent epistemic item id %q", itemID)
+			}
+			seenPrecItemIDs[itemID] = true
+		}
 		if p.Session == nil || p.Session.ID == "" {
 			continue
 		}
@@ -175,9 +201,13 @@ func RunGroundedSessionPipeline(
 		if !okClosure || len(closure) == 0 || slices.Contains(closure, target.Session.ID) {
 			continue
 		}
-		eligiblePrecedents = append(eligiblePrecedents, p)
-		bySessionID[p.Session.ID] = append(bySessionID[p.Session.ID], p)
-		closureByCandidate[precedentKey(p)] = closure
+		bp := boundGroundedPrecedent{
+			precedent: p,
+			closure:   closure,
+			itemID:    itemID,
+		}
+		eligiblePrecedents = append(eligiblePrecedents, bp)
+		bySessionID[p.Session.ID] = append(bySessionID[p.Session.ID], bp)
 		if !seenSessIDs[p.Session.ID] {
 			seenSessIDs[p.Session.ID] = true
 			precedentSessions = append(precedentSessions, p.Session)
@@ -185,26 +215,26 @@ func RunGroundedSessionPipeline(
 	}
 	for sid := range bySessionID {
 		sort.SliceStable(bySessionID[sid], func(i, j int) bool {
-			if bySessionID[sid][i].CandidateID != bySessionID[sid][j].CandidateID {
-				return bySessionID[sid][i].CandidateID < bySessionID[sid][j].CandidateID
+			if bySessionID[sid][i].precedent.CandidateID != bySessionID[sid][j].precedent.CandidateID {
+				return bySessionID[sid][i].precedent.CandidateID < bySessionID[sid][j].precedent.CandidateID
 			}
-			return bySessionID[sid][i].CandidateVersion < bySessionID[sid][j].CandidateVersion
+			return bySessionID[sid][i].precedent.CandidateVersion < bySessionID[sid][j].precedent.CandidateVersion
 		})
 	}
 
 	// 4. Build unified L2 EpistemicGraph over all eligible precedents + competing epistemic items.
-	// Bind EVERY precedent's complete provenance closure (including schema counterexamples and
+	// Bind EVERY precedent's own complete provenance closure (including schema counterexamples and
 	// StructuredProbeArgs sources) into EpistemicItem.ProvenanceSessions BEFORE building the graph
 	// so L2 privacy evaluation can never miss a fenced co-source.
 	epistemicItems := make([]EpistemicItem, 0, len(eligiblePrecedents)+len(cfg.CompetingEpistemicItems))
 	seenItemIDs := make(map[string]bool)
 	claimKeyByItemID := make(map[string]string)
-	for _, p := range eligiblePrecedents {
-		item := p.EpistemicItem
+	for _, bp := range eligiblePrecedents {
+		item := bp.precedent.EpistemicItem
 		if item.ID == "" {
-			item.ID = p.CandidateID
+			item.ID = bp.itemID
 		}
-		item.ProvenanceSessions = mergeUniqueSortedStrings(item.ProvenanceSessions, closureByCandidate[precedentKey(p)])
+		item.ProvenanceSessions = mergeUniqueSortedStrings(item.ProvenanceSessions, bp.closure)
 		if !seenItemIDs[item.ID] {
 			seenItemIDs[item.ID] = true
 			epistemicItems = append(epistemicItems, item)
@@ -303,18 +333,17 @@ func RunGroundedSessionPipeline(
 						return !isTransitivelyFenced(sid, stepSnap.FencedSessions, stepSnap.SessionDerivedFrom)
 					}
 
-					authorizedBySession := make(map[string][]GroundedPrecedent)
+					authorizedBySession := make(map[string][]boundGroundedPrecedent)
 					authorizedSessions := make([]*corpus.Session, 0, len(precedentSessions))
 					authorizedSessionIDs := make([]string, 0, len(precedentSessions))
 					for _, ps := range precedentSessions {
 						if ps == nil || !liveAuth(ps.ID) {
 							continue
 						}
-						var authPrecs []GroundedPrecedent
-						for _, p := range bySessionID[ps.ID] {
-							closure := closureByCandidate[precedentKey(p)]
-							closureOK := len(closure) > 0
-							for _, src := range closure {
+						var authPrecs []boundGroundedPrecedent
+						for _, bp := range bySessionID[ps.ID] {
+							closureOK := len(bp.closure) > 0
+							for _, src := range bp.closure {
 								if !liveAuth(src) {
 									closureOK = false
 									break
@@ -323,15 +352,11 @@ func RunGroundedSessionPipeline(
 							if !closureOK {
 								continue
 							}
-							itemID := p.EpistemicItem.ID
-							if itemID == "" {
-								itemID = p.CandidateID
-							}
-							v, okV := verdicts[itemID]
+							v, okV := verdicts[bp.itemID]
 							if !okV || !v.SnapshotConsistent || v.Privacy == PrivacyWithheld {
 								continue
 							}
-							authPrecs = append(authPrecs, p)
+							authPrecs = append(authPrecs, bp)
 						}
 						if len(authPrecs) > 0 {
 							authorizedBySession[ps.ID] = authPrecs
@@ -374,20 +399,15 @@ func RunGroundedSessionPipeline(
 							continue
 						}
 						sidHasAuthorized := false
-						for _, p := range authPrecs {
-							closure := closureByCandidate[precedentKey(p)]
-							itemID := p.EpistemicItem.ID
-							if itemID == "" {
-								itemID = p.CandidateID
-							}
-							v := verdicts[itemID]
-							for _, src := range closure {
+						for _, bp := range authPrecs {
+							v := verdicts[bp.itemID]
+							for _, src := range bp.closure {
 								exposedSourceSet[src] = true
 							}
 							for _, src := range v.EffectiveSources {
 								exposedSourceSet[src] = true
 							}
-							cand := materializeGroundedCandidate(p, closure, verdicts, snapRev, true, cfg.NEVIMode)
+							cand := materializeGroundedCandidate(bp.precedent, bp.closure, verdicts, snapRev, true, cfg.NEVIMode)
 							if cand.SourceFenced || cand.L2Verdict.Privacy == PrivacyWithheld {
 								continue
 							}
