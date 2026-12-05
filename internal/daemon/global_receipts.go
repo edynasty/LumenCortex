@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/edynasty/LumenCortex/host"
+	"github.com/edynasty/LumenCortex/hostapi"
 	"github.com/edynasty/LumenCortex/internal/session"
 	_ "github.com/mattn/go-sqlite3"
 )
@@ -83,7 +84,8 @@ func openGlobalReceiptStore(ctx context.Context, stateDir string, exclusiveStart
 		}
 		_ = f.Close()
 	}
-	dsn := fmt.Sprintf("file:%s?_journal_mode=WAL&_foreign_keys=on&_busy_timeout=5000&_synchronous=NORMAL", filepath.ToSlash(dbPath))
+	// WAL FULL makes committed pre-effect intent durable across system crashes.
+	dsn := fmt.Sprintf("file:%s?_journal_mode=WAL&_foreign_keys=on&_busy_timeout=5000&_synchronous=FULL", filepath.ToSlash(dbPath))
 	db, err := sql.Open("sqlite3", dsn)
 	if err != nil {
 		return nil, err
@@ -276,8 +278,8 @@ func (g *GlobalReceiptStore) Verify(ctx context.Context, info host.WorkspaceCont
 			_ = conn.QueryRowContext(ctx, `SELECT namespace FROM host_command_namespaces
 				WHERE principal_id = ? AND workspace_id = ? AND status = 'active'
 				ORDER BY created_at DESC LIMIT 1`, info.PrincipalID, GlobalControlWorkspace).Scan(&activeNS)
-			semanticErr = session.ErrHostNamespaceAbsent
-			return nil
+			semanticErr, qErr = verifyPrunedWorkspaceIn(ctx, conn, info)
+			return qErr
 		}
 		if qErr != nil {
 			return qErr
@@ -307,9 +309,9 @@ func (g *GlobalReceiptStore) Verify(ctx context.Context, info host.WorkspaceCont
 			info.Namespace, info.WorkspaceID).Scan(&cPrincipal, &cStoreID, &cInc, &cCommitted, &cPending, &cStatus)
 		at := time.Now().UTC().Format(time.RFC3339Nano)
 		if errors.Is(cErr, sql.ErrNoRows) {
-			if nsStatus == session.HostNamespaceRetired {
-				// Retired namespace without continuity record (e.g. never touched this workspace):
-				// pass through retired status so lookup fails closed on missing receipts.
+			if nsStatus == session.HostNamespaceRetired && info.CurrentSeq == 0 {
+				// A retired namespace that never touched this workspace may not
+				// acquire a new binding. Existing history requires positive proof.
 				status = nsStatus
 				return nil
 			}
@@ -580,7 +582,10 @@ func (g *GlobalReceiptStore) ReconcileWorkspaceOnOpen(
 	}
 	var bindings []binding
 	rows, err := g.db.QueryContext(ctx, `SELECT namespace, principal_id, store_id, db_incarnation, committed_seq, pending_seq, status
-		FROM workspace_receipt_continuity WHERE workspace_id = ?`, workspaceID)
+		FROM workspace_receipt_continuity WHERE workspace_id = ?
+		UNION ALL
+		SELECT namespace, principal_id, store_id, db_incarnation, min_seq, min_seq, 'pruned'
+		FROM pruned_workspace_receipt_continuity WHERE workspace_id = ?`, workspaceID, workspaceID)
 	if err != nil {
 		return err
 	}
@@ -613,7 +618,7 @@ func (g *GlobalReceiptStore) ReconcileWorkspaceOnOpen(
 			toFence = append(toFence, b)
 			continue
 		}
-		if wsSeq >= b.pendingSeq && b.committedSeq < wsSeq {
+		if b.status != "pruned" && wsSeq >= b.pendingSeq && b.committedSeq < wsSeq {
 			toHeal = append(toHeal, healItem{namespace: b.namespace, seq: wsSeq})
 		}
 	}
@@ -624,6 +629,9 @@ func (g *GlobalReceiptStore) ReconcileWorkspaceOnOpen(
 			for _, b := range toFence {
 				if _, err := conn.ExecContext(ctx, `UPDATE workspace_receipt_continuity SET status = 'fenced', updated_at = ?
 					WHERE namespace = ? AND workspace_id = ?`, at, b.namespace, workspaceID); err != nil {
+					return err
+				}
+				if _, err := conn.ExecContext(ctx, `DELETE FROM pruned_workspace_receipt_continuity WHERE namespace = ? AND workspace_id = ?`, b.namespace, workspaceID); err != nil {
 					return err
 				}
 			}
@@ -760,6 +768,9 @@ func (g *GlobalReceiptStore) RetireActiveForPrincipal(ctx context.Context, princ
 	policy := g.RetentionPolicy()
 	return g.writeTx(ctx, func(conn *sql.Conn) error {
 		at := time.Now().UTC().Format(time.RFC3339Nano)
+		if err := revokeWorkspaceHistoryIn(ctx, conn, principalID); err != nil {
+			return err
+		}
 		if _, err := conn.ExecContext(ctx, `UPDATE host_command_namespaces SET status = 'retired', retired_at = ?
 			WHERE principal_id = ? AND workspace_id = ? AND status = 'active'`, at, principalID, GlobalControlWorkspace); err != nil {
 			return err
@@ -798,6 +809,9 @@ func (g *GlobalReceiptStore) RetireActiveForRevokedOrUnknownPrincipals(ctx conte
 		}
 		rows.Close()
 		if err := rows.Err(); err != nil {
+			return err
+		}
+		if err := revokeUnknownWorkspaceHistoryIn(ctx, conn, activeSet); err != nil {
 			return err
 		}
 		at := time.Now().UTC().Format(time.RFC3339Nano)
@@ -1036,6 +1050,17 @@ func (g *GlobalReceiptStore) Commit(ctx context.Context, rec session.HostCommand
 	n := g.commits.Add(1)
 	checkMaintain := rec.Phase == session.HostReceiptSettled || rec.Phase == session.HostReceiptRejected || rec.Phase == session.HostReceiptTombstone
 	return g.writeTx(ctx, func(conn *sql.Conn) error {
+		// Generic settlement must not modify an armed or legacy cleanup receipt.
+		cur, found, err := scanGlobalReceipt(ctx, conn, rec.Namespace, rec.CommandID)
+		if err != nil {
+			return err
+		}
+		if found && cur.Disposition == session.HostDispositionCleanupPending {
+			return session.ErrHostReceiptCleanupPending
+		}
+		if len(cleanupStateDirs) != 0 && (!found || cur.Phase != session.HostReceiptReserved || cur.Disposition != "") {
+			return session.ErrHostReceiptConflict
+		}
 		if err := session.RecordHostReceiptIn(ctx, conn, rec); err != nil {
 			return err
 		}
@@ -1228,30 +1253,17 @@ func pruneGlobalRetiredIn(ctx context.Context, conn *sql.Conn, maxRetiredReceipt
 	return deletedReceipts, deletedNamespaces, err
 }
 
-// pruneGlobalEmptyRetiredNamespacesIn deletes retired namespace rows that own no receipt row at all
-// and fall outside the newest maxRetiredNamespaces retired namespaces. It never deletes a receipt
-// or an active namespace. A deleted namespace is unknown to every authority check (Verify,
-// LookupNamespace, Reserve, FilterRetiredNamespaces), which all fail closed for unknown names, and
-// namespaces are minted only as fresh random gns_ tokens, so deletion cannot make an old command
-// executable again. Its workspace_receipt_continuity rows cascade with it: they fence only that
-// namespace, which is already unusable once it is unknown. A workspace that still holds receipts of
-// the namespace refuses every command in it but keeps those receipts readable to the principal
-// recorded on its local mirror (ErrHostNamespaceAbsent, NEON-P2-CONSOL-03).
+// pruneGlobalEmptyRetiredNamespacesIn removes only empty retired namespaces.
+// Copy bounded positive workspace proofs in the same transaction as deletion.
+// A proof can authorize existing receipt history, never a command namespace.
 func pruneGlobalEmptyRetiredNamespacesIn(ctx context.Context, conn *sql.Conn, maxRetiredNamespaces int) (int, error) {
 	if maxRetiredNamespaces < 0 {
 		maxRetiredNamespaces = 0
 	}
-	res, err := conn.ExecContext(ctx, `DELETE FROM host_command_namespaces
-		WHERE status = 'retired'
-		  AND NOT EXISTS (
-			SELECT 1 FROM host_command_receipts r WHERE r.namespace = host_command_namespaces.namespace
-		  )
-		  AND namespace NOT IN (
-			SELECT namespace FROM host_command_namespaces
-			WHERE status = 'retired'
-			ORDER BY COALESCE(retired_at, created_at) DESC, namespace DESC
-			LIMIT ?
-		  )`, maxRetiredNamespaces)
+	if err := capturePrunedWorkspaceIn(ctx, conn, maxRetiredNamespaces); err != nil {
+		return 0, err
+	}
+	res, err := conn.ExecContext(ctx, `DELETE FROM host_command_namespaces WHERE namespace IN (`+prunableGlobalNamespaces+`)`, maxRetiredNamespaces)
 	if err != nil {
 		return 0, err
 	}
@@ -1259,14 +1271,16 @@ func pruneGlobalEmptyRetiredNamespacesIn(ctx context.Context, conn *sql.Conn, ma
 	return int(n), nil
 }
 
-// ReconcileOrphaned marks any surviving 'reserved' global receipts after a crash as 'settled' with
-// disposition 'outcome_unknown' so replay never silently re-runs a global mutation.
+// ReconcileOrphaned fences interrupted work. Legacy reservations for cleanup
+// commands may already have entered teardown without recording an obligation.
 func (g *GlobalReceiptStore) ReconcileOrphaned(ctx context.Context) (int, error) {
 	n := 0
 	err := g.writeTx(ctx, func(conn *sql.Conn) error {
 		res, err := conn.ExecContext(ctx, `UPDATE host_command_receipts
-			SET phase = 'settled', disposition = 'outcome_unknown', updated_at = ?
-			WHERE phase = 'reserved'`, time.Now().UTC().Format(time.RFC3339Nano))
+			SET phase = 'settled', disposition = CASE
+				WHEN disposition = 'cleanup_pending' OR method IN (?, ?) THEN 'cleanup_pending'
+				ELSE 'outcome_unknown' END, updated_at = ?
+			WHERE phase = 'reserved'`, hostapi.MethodWorkspaceClose, hostapi.MethodMCPConfigUpdate, time.Now().UTC().Format(time.RFC3339Nano))
 		if err != nil {
 			return err
 		}
@@ -1355,7 +1369,7 @@ CREATE TABLE IF NOT EXISTS global_cleanup_obligations (
   PRIMARY KEY (namespace, command_id, state_dir),
   FOREIGN KEY (namespace, command_id) REFERENCES host_command_receipts(namespace, command_id) ON DELETE CASCADE
 ) STRICT;
-`
+` + prunedWorkspaceDDL
 	_, err := db.ExecContext(ctx, ddl)
 	return err
 }

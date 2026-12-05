@@ -44,6 +44,9 @@ func (h *callEnv) durableAcknowledgeReceipt(ctx context.Context, req hostapi.Ack
 		return hostapi.AcknowledgeReceiptResult{}, err
 	}
 	releaseFlight()
+	if pruned, err := h.verifyDaemonNamespace(ctx, h.cc, req.CommandNamespace); err != nil && !pruned {
+		return hostapi.AcknowledgeReceiptResult{}, err
+	}
 	if req.Scope.SessionID != "" {
 		rec, gerr := h.engine.GetHostReceipt(ctx, req.CommandNamespace, req.CommandID, principalID, h.workspaceID)
 		if gerr != nil {

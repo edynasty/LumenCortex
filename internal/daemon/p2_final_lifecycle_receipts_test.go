@@ -359,4 +359,7 @@ func TestP2FinalLifecycleWorkspaceHistoryOfPrunedNamespace(t *testing.T) {
 	e.start(t)
 	e.mustOpen(t, tokA, current.Namespace, "reopen")
 	readable("after restart", a.Receipt)
+	if again, he := p2oAck(t, e, tokA, scope, old.Namespace, "unresolved"); he != nil || !again.AlreadyAcknowledged || again.Receipt != a.Receipt {
+		t.Fatalf("ACK replay after legitimate prune and restart: %+v %v", again, he)
+	}
 }

@@ -52,8 +52,13 @@ type Client struct {
 	closed    atomic.Bool
 	closing   atomic.Bool
 	closeOnce sync.Once
+	closeErr  error
 	done      chan struct{}
 }
+
+// startupCleanupError distinguishes failure to reap an owned client from an
+// ordinary initialize error (which by itself says nothing about cleanup).
+type startupCleanupError struct{ error }
 
 func Start(ctx context.Context, cfg Config) (*Client, error) {
 	if strings.TrimSpace(cfg.Command) == "" {
@@ -113,13 +118,21 @@ func Start(ctx context.Context, cfg Config) (*Client, error) {
 	}
 	initCtx, initCancel := context.WithTimeout(ctx, initTimeout)
 	defer initCancel()
+	// A blocked initialize/initialized write must not keep Manager.Close
+	// waiting for a start whose timeout has already elapsed.
+	stop := context.AfterFunc(initCtx, func() { _ = c.stdin.Close() })
+	defer stop()
 	var initializeResult json.RawMessage
 	if err := c.Request(initCtx, "initialize", c.initializeParams(), &initializeResult); err != nil {
-		c.Close()
+		if cleanupErr := c.Close(); cleanupErr != nil {
+			err = errors.Join(err, &startupCleanupError{cleanupErr})
+		}
 		return nil, fmt.Errorf("lsp initialize: %w", err)
 	}
 	if err := c.Notify("initialized", map[string]any{}); err != nil {
-		c.Close()
+		if cleanupErr := c.Close(); cleanupErr != nil {
+			err = errors.Join(err, &startupCleanupError{cleanupErr})
+		}
 		return nil, err
 	}
 	return c, nil
@@ -413,7 +426,6 @@ func (c *Client) Close() error {
 }
 
 func (c *Client) close(ctx context.Context) error {
-	var closeErr error
 	c.closeOnce.Do(func() {
 		if !c.closed.Load() {
 			c.closing.Store(true)
@@ -438,15 +450,15 @@ func (c *Client) close(ctx context.Context) error {
 		if c.cmd != nil {
 			// Wait reports the process's own exit status, and the kill this call just caused as the
 			// command context's error: neither is a failure of the close.
-			closeErr = c.cmd.Wait()
+			c.closeErr = c.cmd.Wait()
 			var exit *exec.ExitError
-			if errors.As(closeErr, &exit) || errors.Is(closeErr, context.Canceled) {
-				closeErr = nil
+			if errors.As(c.closeErr, &exit) || errors.Is(c.closeErr, context.Canceled) {
+				c.closeErr = nil
 			}
 		}
 		c.failAllPending(ErrClosed)
 	})
-	return closeErr
+	return c.closeErr
 }
 
 func (c *Client) removePending(id int64) bool {

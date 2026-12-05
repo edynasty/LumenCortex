@@ -153,11 +153,10 @@ var (
 	// ErrHostNamespaceRotatedByReclaim: store-wide reclaim retired the requester's own active
 	// namespace; the command was not admitted and must be resent in the fresh namespace.
 	ErrHostNamespaceRotatedByReclaim = fmt.Errorf("%w: rotated by store-wide reclaim", ErrHostNamespaceUnknown)
-	// ErrHostNamespaceAbsent is the ErrHostNamespaceUnknown refusal for a namespace the daemon's
-	// control domain holds no record of at all (pruned under the retired-namespace bound, or never
-	// issued), as opposed to one it fenced or refused. Every command still fails closed; only a read
-	// of a receipt the workspace already holds tells it apart (NEON-P2-CONSOL-03).
+	// Absence is not evidence of a valid prune or of workspace lineage.
 	ErrHostNamespaceAbsent = fmt.Errorf("%w: the control domain holds no record of it", ErrHostNamespaceUnknown)
+	// ErrHostNamespacePruned is a verified, read/ACK-only workspace proof.
+	ErrHostNamespacePruned = fmt.Errorf("%w: verified history of a pruned namespace", ErrHostNamespaceUnknown)
 
 	// ErrHostReceiptNotAcknowledgeable: the receipt is not a settled outcome-unknown receipt (still in
 	// flight, rejected, or settled with a known outcome and no reconciliation duty).

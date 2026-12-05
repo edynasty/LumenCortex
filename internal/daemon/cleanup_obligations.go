@@ -7,39 +7,14 @@ import (
 	"sync"
 	"time"
 
-	"github.com/edynasty/LumenCortex/internal/procrt"
+	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/runtime"
 )
 
-// Cleanup obligations of cleanup_pending global receipts (SOL-P2-CONS-01 / NEON-P2-CONSOL-04).
-//
-// workspace.close with an unconfirmed teardown and mcp.config.update with an Engine that could not
-// apply the new document commit a settled receipt whose side effect is durable but whose cleanup is
-// not verified. The receipt counts against the unresolved budget, and neither a generic
-// acknowledgement nor retention GC releases it. Core keeps the obligation instead: the receipt is
-// committed with one durable row per Engine whose teardown it waits for (that Engine's workspace
-// state directory and the pid of the daemon process that owned it), and a row is discharged only on
-// verified evidence:
-//
-//   - In the owning daemon, once the Engine has left the workspace pool and its teardown reports
-//     runtime.ShutdownClosed (finished, no cleanup error). An Engine still in the pool keeps serving,
-//     so its obligation waits; a teardown that finished with an error is not verifiable in this
-//     process and waits for a restart.
-//   - After a restart (the exclusive daemon state lock proves the previous daemon released the
-//     state), once the owning process no longer exists: a process that ends drops its in-process
-//     Engines and the kernel releases their locks, and the crash guards of the processes they
-//     started (shell commands, jobs, MCP servers) end those with it. A live owner pid (the same
-//     process, or a reused pid) keeps the obligation protected and re-verified.
-//
-// When a receipt's last row is discharged its disposition is released: cleared when the original
-// response was recorded, outcome_unknown when it was not (the caller never received a result, so
-// only its explicit acknowledgement settles it). Phase, outcome, result, intent and command identity
-// never change.
-//
-// A cleanup_pending global receipt without obligation rows predates obligation tracking: Commit
-// refuses to write one, so no daemon of this binary leaves one behind. Its writer was an earlier
-// daemon process, which the exclusive state ownership taken at startup proves has released the
-// state, so startup releases it by the restart rule, the same way.
+// Global cleanup intent is durable before effects. Only the initiating daemon can
+// tie an obligation to an exact Engine and a verified cleanup (or a proven no-op).
+// Rows from earlier daemons, including ownerless legacy receipts, stay visible as
+// cleanup_pending: neither the state lock nor a PID proves resource completion.
 
 // cleanupRetryDefault is the first delay before Core re-verifies an unverified obligation; each
 // failed attempt doubles it up to cleanupRetryMax.
@@ -65,6 +40,66 @@ func insertCleanupObligationsIn(ctx context.Context, conn *sql.Conn, namespace, 
 		}
 	}
 	return nil
+}
+
+// armCleanup atomically protects a reservation and the exact set of Engines it
+// may affect. No effect may run if this transaction does not commit.
+func (g *GlobalReceiptStore) armCleanup(ctx context.Context, rec session.HostCommandReceipt, stateDirs []string) error {
+	return g.writeTx(ctx, func(conn *sql.Conn) error {
+		res, err := conn.ExecContext(ctx, `UPDATE host_command_receipts SET disposition = 'cleanup_pending', updated_at = ?
+			WHERE namespace = ? AND command_id = ? AND principal_id = ? AND method = ? AND intent_digest = ?
+			AND phase = 'reserved' AND disposition = ''`, time.Now().UTC().Format(time.RFC3339Nano),
+			rec.Namespace, rec.CommandID, rec.PrincipalID, rec.Method, rec.IntentDigest)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil || n != 1 {
+			return session.ErrHostReceiptConflict
+		}
+		return insertCleanupObligationsIn(ctx, conn, rec.Namespace, rec.CommandID, stateDirs)
+	})
+}
+
+// settleCleanup records the command result and removes only proven obligations.
+func (g *GlobalReceiptStore) settleCleanup(ctx context.Context, rec session.HostCommandReceipt, verified []string) error {
+	return g.writeTx(ctx, func(conn *sql.Conn) error {
+		var phase, disposition string
+		if err := conn.QueryRowContext(ctx, `SELECT phase, disposition FROM host_command_receipts WHERE namespace = ? AND command_id = ?`,
+			rec.Namespace, rec.CommandID).Scan(&phase, &disposition); err != nil {
+			return err
+		}
+		if phase != session.HostReceiptReserved || disposition != session.HostDispositionCleanupPending {
+			return session.ErrHostReceiptConflict
+		}
+		for _, dir := range verified {
+			res, err := conn.ExecContext(ctx, `DELETE FROM global_cleanup_obligations WHERE namespace = ? AND command_id = ? AND state_dir = ?`,
+				rec.Namespace, rec.CommandID, dir)
+			if err != nil {
+				return err
+			}
+			if n, err := res.RowsAffected(); err != nil || n != 1 {
+				return session.ErrHostReceiptConflict
+			}
+		}
+		var pending bool
+		if err := conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM global_cleanup_obligations WHERE namespace = ? AND command_id = ?)`,
+			rec.Namespace, rec.CommandID).Scan(&pending); err != nil {
+			return err
+		}
+		if pending != (rec.Disposition == session.HostDispositionCleanupPending) {
+			return session.ErrHostReceiptConflict
+		}
+		if !pending {
+			if _, err := conn.ExecContext(ctx, `UPDATE host_command_receipts SET disposition = '' WHERE namespace = ? AND command_id = ?`, rec.Namespace, rec.CommandID); err != nil {
+				return err
+			}
+		}
+		if err := session.RecordHostReceiptIn(ctx, conn, rec); err != nil {
+			return err
+		}
+		_, err := maintainGlobalIn(ctx, conn, g.RetentionPolicy())
+		return err
+	})
 }
 
 // CleanupObligations lists every recorded cleanup obligation.
@@ -109,37 +144,22 @@ func (g *GlobalReceiptStore) DischargeCleanup(ctx context.Context, namespace, co
 			return nil
 		}
 		res, err = conn.ExecContext(ctx, `UPDATE host_command_receipts
-			SET disposition = CASE WHEN COALESCE(result_json, '') = '' THEN 'outcome_unknown' ELSE '' END, updated_at = ?
+			SET phase = CASE WHEN phase = 'reserved' THEN 'settled' ELSE phase END,
+			outcome = CASE WHEN phase = 'reserved' THEN 'outcome_unknown' ELSE outcome END,
+			disposition = CASE WHEN COALESCE(result_json, '') = '' THEN 'outcome_unknown' ELSE '' END, updated_at = ?
 			WHERE namespace = ? AND command_id = ? AND disposition = 'cleanup_pending'`,
 			time.Now().UTC().Format(time.RFC3339Nano), namespace, commandID)
 		if err != nil {
 			return err
 		}
 		n, _ := res.RowsAffected()
+		if n != 1 {
+			return session.ErrHostReceiptConflict
+		}
 		released = n > 0
 		return nil
 	})
 	return released, err
-}
-
-// releaseUntrackedCleanup releases every cleanup_pending global receipt that has no obligation row
-// (see the comment at the top of this file), as the discharge of a last obligation would. Only daemon
-// startup, under the exclusive state ownership and before any request is served, calls it.
-func (g *GlobalReceiptStore) releaseUntrackedCleanup(ctx context.Context) (int64, error) {
-	var n int64
-	err := g.writeTx(ctx, func(conn *sql.Conn) error {
-		res, err := conn.ExecContext(ctx, `UPDATE host_command_receipts
-			SET disposition = CASE WHEN COALESCE(result_json, '') = '' THEN 'outcome_unknown' ELSE '' END, updated_at = ?
-			WHERE disposition = 'cleanup_pending' AND NOT EXISTS (SELECT 1 FROM global_cleanup_obligations o
-				WHERE o.namespace = host_command_receipts.namespace AND o.command_id = host_command_receipts.command_id)`,
-			time.Now().UTC().Format(time.RFC3339Nano))
-		if err != nil {
-			return err
-		}
-		n, err = res.RowsAffected()
-		return err
-	})
-	return n, err
 }
 
 type cleanupKey struct{ namespace, commandID string }
@@ -149,22 +169,16 @@ type cleanupEngine struct {
 	stateDir string
 	// holds counts effects that named this Engine and have not yet reported their receipt commit.
 	holds int
-	// keys are the committed receipts waiting for this Engine's verified teardown.
+	// keys wait for exact Engine teardown; proven keys already have positive
+	// proof specific to this command (e.g. a completed MCP reload).
 	keys     []cleanupKey
+	proven   []cleanupKey
 	verified bool
-	// unverifiable: the teardown finished with an error; only a restart can verify it.
+	// A terminal Engine shutdown error is not a proof and cannot be retried.
 	unverifiable bool
 	inFlight     bool
 	delay        time.Duration
 	next         time.Time
-}
-
-// cleanupOrphan is a durable obligation recorded by an earlier daemon (a previous process, or a
-// previous Daemon in this one), verified only by the restart rule.
-type cleanupOrphan struct {
-	CleanupObligation
-	delay time.Duration
-	next  time.Time
 }
 
 // cleanupTracker verifies and discharges cleanup obligations for one Daemon.
@@ -176,7 +190,6 @@ type cleanupTracker struct {
 
 	mu      sync.Mutex
 	engines map[*runtime.Engine]*cleanupEngine
-	orphans []*cleanupOrphan
 	closed  bool
 
 	ctx    context.Context
@@ -201,24 +214,10 @@ func newCleanupTracker(store *GlobalReceiptStore, inPool func(*runtime.Engine) b
 	}
 }
 
-// start loads the obligations earlier daemons recorded, discharges those the restart rule verifies
-// now, and starts re-verifying the rest. It runs before the daemon serves any request.
-func (t *cleanupTracker) start(ctx context.Context) error {
-	if _, err := t.store.releaseUntrackedCleanup(ctx); err != nil {
-		return err
-	}
-	recorded, err := t.store.CleanupObligations(ctx)
-	if err != nil {
-		return err
-	}
-	now := time.Now()
-	for _, o := range recorded {
-		t.orphans = append(t.orphans, &cleanupOrphan{CleanupObligation: o, delay: t.retry, next: now})
-	}
-	t.verifyOrphans(ctx, now)
+// start deliberately does not adopt another daemon's cleanup obligations.
+func (t *cleanupTracker) start() {
 	t.wg.Add(1)
 	go t.loop()
-	return nil
 }
 
 // close stops re-verification and runs one last pass over the in-process Engines, which have all
@@ -237,7 +236,7 @@ func (t *cleanupTracker) close(ctx context.Context) {
 	t.mu.Lock()
 	var due []*runtime.Engine
 	for eng, e := range t.engines {
-		if len(e.keys) > 0 && !e.unverifiable {
+		if len(e.proven) > 0 || (len(e.keys) > 0 && !e.unverifiable) {
 			due = append(due, eng)
 		}
 	}
@@ -266,46 +265,36 @@ func (t *cleanupTracker) hold(eng *runtime.Engine) {
 	e.holds++
 }
 
-// release drops the holds of an effect whose receipt was not committed cleanup_pending.
-func (t *cleanupTracker) release(engines []*runtime.Engine) {
+// release drops the in-memory holds after that command's obligations settled.
+func (t *cleanupTracker) release(eng *runtime.Engine) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	for _, eng := range engines {
-		if e := t.engines[eng]; e != nil {
-			e.holds--
-			t.forgetLocked(eng, e)
-		}
-	}
+	e := t.engines[eng]
+	e.holds--
+	t.forgetLocked(eng, e)
 }
 
-// attach hands the obligations of a committed cleanup_pending receipt to the tracker. An Engine
-// already verified is discharged at once; the others are verified from one retry delay on.
-func (t *cleanupTracker) attach(engines []*runtime.Engine, namespace, commandID string) {
-	key := cleanupKey{namespace, commandID}
-	var verified []*runtime.Engine
+// attach hands a still-durable obligation to the tracker. A per-command proof
+// (successful reload or no effect) is not a proof for other commands.
+func (t *cleanupTracker) attach(eng *runtime.Engine, key cleanupKey, proven bool) {
 	t.mu.Lock()
-	for _, eng := range engines {
-		e := t.engines[eng]
-		if e == nil {
-			continue
-		}
-		e.holds--
+	e := t.engines[eng]
+	e.holds--
+	if proven || e.verified {
+		e.proven = append(e.proven, key)
+		e.next = time.Now()
+	} else {
 		e.keys = append(e.keys, key)
-		if e.verified {
-			verified = append(verified, eng)
-		} else if e.next.IsZero() {
+		if e.next.IsZero() {
 			e.next = time.Now().Add(e.delay)
 		}
 	}
 	t.mu.Unlock()
-	for _, eng := range verified {
-		t.discharge(t.ctx, eng)
-	}
 	t.signal()
 }
 
 func (t *cleanupTracker) forgetLocked(eng *runtime.Engine, e *cleanupEngine) {
-	if e.holds <= 0 && len(e.keys) == 0 {
+	if e.holds == 0 && len(e.keys) == 0 && len(e.proven) == 0 && !e.inFlight {
 		delete(t.engines, eng)
 	}
 }
@@ -343,7 +332,6 @@ func (t *cleanupTracker) loop() {
 		case <-timer.C:
 		}
 		now := time.Now()
-		t.verifyOrphans(t.ctx, now)
 		next := t.verifyDueEngines(now)
 		if !timer.Stop() {
 			select {
@@ -362,7 +350,7 @@ func (t *cleanupTracker) verifyDueEngines(now time.Time) time.Time {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	for eng, e := range t.engines {
-		if len(e.keys) == 0 || e.unverifiable || e.inFlight {
+		if e.inFlight || (len(e.proven) == 0 && (len(e.keys) == 0 || e.unverifiable)) {
 			continue
 		}
 		if e.next.After(now) {
@@ -378,120 +366,57 @@ func (t *cleanupTracker) verifyDueEngines(now time.Time) time.Time {
 			t.verifyEngine(t.ctx, eng)
 		}()
 	}
-	for _, o := range t.orphans {
-		if o.next.Before(next) {
-			next = o.next
-		}
-	}
 	return next
 }
 
-// verifyEngine verifies one in-process Engine's teardown and discharges its receipts once verified.
-// An Engine still in the pool is serving: its obligation waits for the workspace to close.
+// verifyEngine holds inFlight through the durable writes: an overlapping attach
+// or release cannot evict this entry and orphan a key whose discharge fails.
 func (t *cleanupTracker) verifyEngine(ctx context.Context, eng *runtime.Engine) {
 	t.mu.Lock()
 	e := t.engines[eng]
-	verified := e != nil && e.verified
-	t.mu.Unlock()
 	if e == nil {
-		return
-	}
-	unverifiable := false
-	if !verified && !t.inPool(eng) {
-		// The Engine left the pool, so nothing serves through it: finishing its teardown is the
-		// confirmed close the obligation is about. A finished teardown is joined, not repeated.
-		res, err := eng.Shutdown(ctx, runtime.ShutdownOptions{Confirm: true})
-		switch {
-		case err == nil && res.State == runtime.ShutdownClosed:
-			verified = true
-		case res.State == runtime.ShutdownUnconfirmed:
-			unverifiable = true
-		}
-	}
-	t.mu.Lock()
-	e.inFlight = false
-	switch {
-	case verified:
-		e.verified = true
-	case unverifiable:
-		e.unverifiable = true
-	default:
-		e.next = time.Now().Add(e.delay)
-		e.delay = min(2*e.delay, cleanupRetryMax)
-	}
-	t.mu.Unlock()
-	if !verified && !unverifiable {
-		t.signal()
-	}
-	if verified {
-		t.discharge(ctx, eng)
-	}
-}
-
-// discharge records each receipt of a verified Engine; a store failure keeps the receipt for the
-// next pass.
-func (t *cleanupTracker) discharge(ctx context.Context, eng *runtime.Engine) {
-	t.mu.Lock()
-	e := t.engines[eng]
-	if e == nil || !e.verified {
 		t.mu.Unlock()
 		return
 	}
-	keys, dir := e.keys, e.stateDir
-	e.keys = nil
+	e.inFlight = true
+	verified, unverifiable := e.verified, e.unverifiable
+	needsShutdown := len(e.keys) > 0 && !verified && !unverifiable
+	t.mu.Unlock()
+
+	if needsShutdown && !t.inPool(eng) {
+		res, err := eng.Shutdown(ctx, runtime.ShutdownOptions{Confirm: true})
+		verified = err == nil && res.State == runtime.ShutdownClosed
+		unverifiable = res.State == runtime.ShutdownUnconfirmed
+	}
+
+	t.mu.Lock()
+	e.verified, e.unverifiable = verified, unverifiable
+	keys := e.proven
+	e.proven = nil
+	if verified {
+		keys = append(keys, e.keys...)
+		e.keys = nil
+	}
 	t.mu.Unlock()
 
 	var failed []cleanupKey
-	for _, k := range keys {
-		if _, err := t.store.DischargeCleanup(context.WithoutCancel(ctx), k.namespace, k.commandID, dir); err != nil {
-			failed = append(failed, k)
+	for _, key := range keys {
+		if _, err := t.store.DischargeCleanup(context.WithoutCancel(ctx), key.namespace, key.commandID, e.stateDir); err != nil {
+			failed = append(failed, key)
 		}
 	}
 	t.mu.Lock()
-	e.keys = append(e.keys, failed...)
-	if len(failed) > 0 {
+	if len(e.proven) > 0 {
+		e.next = time.Now()
+	} else {
 		e.next = time.Now().Add(e.delay)
+		e.delay = min(2*e.delay, cleanupRetryMax)
 	}
+	e.proven = append(e.proven, failed...)
+	e.inFlight = false
 	t.forgetLocked(eng, e)
 	t.mu.Unlock()
-	if len(failed) > 0 {
-		t.signal()
-	}
-}
-
-// verifyOrphans applies the restart rule to every due obligation of an earlier daemon.
-func (t *cleanupTracker) verifyOrphans(ctx context.Context, now time.Time) {
-	t.mu.Lock()
-	var due []*cleanupOrphan
-	for _, o := range t.orphans {
-		if !o.next.After(now) {
-			due = append(due, o)
-		}
-	}
-	t.mu.Unlock()
-	if len(due) == 0 {
-		return
-	}
-	done := map[*cleanupOrphan]bool{}
-	for _, o := range due {
-		if !procrt.ProcessAlive(o.OwnerPID) {
-			if _, err := t.store.DischargeCleanup(context.WithoutCancel(ctx), o.Namespace, o.CommandID, o.StateDir); err == nil {
-				done[o] = true
-				continue
-			}
-		}
-		o.next = now.Add(o.delay)
-		o.delay = min(2*o.delay, cleanupRetryMax)
-	}
-	t.mu.Lock()
-	kept := t.orphans[:0]
-	for _, o := range t.orphans {
-		if !done[o] {
-			kept = append(kept, o)
-		}
-	}
-	t.orphans = kept
-	t.mu.Unlock()
+	t.signal()
 }
 
 // engineStateDirs lists the workspace state directory of each Engine.

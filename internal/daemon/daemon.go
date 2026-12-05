@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -136,13 +137,7 @@ func Start(cfg Config) (*Daemon, error) {
 		return nil, fmt.Errorf("daemon: reconcile revoked client namespaces: %w", err)
 	}
 	d.cleanup = newCleanupTracker(globalReceipts, wsMgr.holdsEngine, cfg.CleanupRetry)
-	// Discharge the cleanup obligations of earlier daemons that the restart rule verifies, before
-	// any request is served (SOL-P2-CONS-01).
-	if err := d.cleanup.start(context.Background()); err != nil {
-		_ = globalReceipts.Close()
-		_ = inst.Close()
-		return nil, fmt.Errorf("daemon: verify cleanup obligations: %w", err)
-	}
+	d.cleanup.start()
 
 	d.ipc = NewIPCServer(IPCServerConfig{
 		ServerInstanceID: inst.Endpoint.ServerInstanceID,
@@ -401,9 +396,12 @@ type GlobalEffect struct {
 	inProgress  bool
 	committed   bool
 	disposition string
-	// cleanup names the Engines whose teardown a cleanup_pending receipt waits for. The cleanup
-	// tracker holds them from markCleanupPending until the receipt commit is known.
-	cleanup []*runtime.Engine
+	base        session.HostCommandReceipt
+	store       *GlobalReceiptStore
+	tracker     *cleanupTracker
+	cleanup     []*runtime.Engine
+	verified    []*runtime.Engine
+	armErr      error
 }
 
 // MarkInProgress records that the handler has entered an irreversible disk/lifecycle write.
@@ -421,15 +419,28 @@ func (e *GlobalEffect) MarkCommitted() {
 	}
 }
 
-// markCleanupPending records a committed side effect whose cleanup is not yet verified: each of the
-// engines must finish its teardown before Core releases the receipt (SOL-P2-CONS-01). The receipt is
-// committed with one durable obligation per Engine, and the tracker verifies and discharges them.
-func (e *GlobalEffect) markCleanupPending(tracker *cleanupTracker, engines ...*runtime.Engine) {
-	e.MarkCommitted()
-	e.disposition = session.HostDispositionCleanupPending
+// armCleanup must commit before touching live resources or publishing their new
+// configuration. The receipt reservation by itself is not resource authority.
+func (e *GlobalEffect) armCleanup(ctx context.Context, engines ...*runtime.Engine) error {
+	if len(engines) == 0 {
+		return nil
+	}
+	e.armErr = e.store.armCleanup(ctx, e.base, engineStateDirs(engines))
+	if e.armErr != nil {
+		return e.armErr
+	}
 	for _, eng := range engines {
-		tracker.hold(eng)
-		e.cleanup = append(e.cleanup, eng)
+		e.tracker.hold(eng)
+	}
+	e.cleanup = engines
+	e.disposition = session.HostDispositionCleanupPending
+	return nil
+}
+
+func (e *GlobalEffect) verifyCleanup(eng *runtime.Engine) {
+	e.verified = append(e.verified, eng)
+	if len(e.verified) == len(e.cleanup) {
+		e.disposition = ""
 	}
 }
 
@@ -551,31 +562,30 @@ func (d *Daemon) RunGlobalDurable(
 		}
 	}
 
-	effect := &GlobalEffect{}
-	// commit settles the receipt. A cleanup_pending receipt is committed with one durable obligation
-	// per Engine the effect names, and only a committed one hands them to the cleanup tracker; every
-	// other exit releases the tracker's holds (SOL-P2-CONS-01).
-	attached := false
-	defer func() {
-		if !attached {
-			d.cleanup.release(effect.cleanup)
-		}
-	}()
+	effect := &GlobalEffect{base: baseRec, store: d.globalReceipts, tracker: d.cleanup}
 	commit := func(rec session.HostCommandReceipt) error {
-		var stateDirs []string
-		if rec.Disposition == session.HostDispositionCleanupPending {
-			stateDirs = engineStateDirs(effect.cleanup)
+		settleCtx := context.WithoutCancel(ctx)
+		if len(effect.cleanup) == 0 {
+			return d.globalReceipts.Commit(settleCtx, rec)
 		}
-		if err := d.globalReceipts.Commit(context.WithoutCancel(ctx), rec, stateDirs...); err != nil {
-			return err
+		err := d.globalReceipts.settleCleanup(settleCtx, rec, engineStateDirs(effect.verified))
+		key := cleanupKey{rec.Namespace, rec.CommandID}
+		for _, eng := range effect.cleanup {
+			proven := slices.Contains(effect.verified, eng)
+			if err == nil && proven {
+				d.cleanup.release(eng)
+			} else {
+				d.cleanup.attach(eng, key, proven)
+			}
 		}
-		if len(stateDirs) > 0 {
-			d.cleanup.attach(effect.cleanup, rec.Namespace, rec.CommandID)
-			attached = true
-		}
-		return nil
+		return err
 	}
 	resp, execErr := execFn(effect)
+	if effect.armErr != nil {
+		// Leave the reservation in place, without claiming that the failed
+		// registration (or a refusal) was persisted. No effect was started.
+		return nil, nil, hostapi.NewError(hostapi.CodeOutcomeUnknown, "could not establish durable cleanup authority; reconcile via command.receipt")
+	}
 	if execErr != nil {
 		// WP-B2: Never falsely settle as 'rejected' once an irreversible global side effect
 		// committed or entered an ambiguous write phase.
@@ -741,21 +751,15 @@ func (d *Daemon) handleWorkspaceClose(ctx context.Context, client *Authenticated
 	}
 	digest := PlainIntentDigest(hostapi.MethodWorkspaceClose, client.ClientID, req.Params)
 	return d.RunGlobalDurable(ctx, client, hostapi.MethodWorkspaceClose, req, digest, func(effect *GlobalEffect) (any, error) {
-		effect.MarkInProgress()
-		res, unfinished, err := d.workspaces.Close(ctx, client, p.Scope.WorkspaceID, p.Confirm)
+		res, err := d.workspaces.Close(ctx, client, p.Scope.WorkspaceID, p.Confirm, func(eng *runtime.Engine) error {
+			return effect.armCleanup(ctx, eng)
+		}, effect.verifyCleanup)
 		if err != nil {
 			return nil, err
 		}
-		if unfinished != nil {
-			// The workspace left the pool with its teardown unconfirmed: Core keeps the obligation
-			// and verifies that Engine's teardown before it releases the receipt (SOL-P2-CONS-01).
-			effect.markCleanupPending(d.cleanup, unfinished)
-		} else {
-			effect.MarkCommitted()
-			if res.State == hostapi.WorkspaceStateClosed {
-				// An Engine an mcp.config.update obligation waits for may just have left the pool.
-				d.cleanup.poke()
-			}
+		effect.MarkCommitted()
+		if res.State == hostapi.WorkspaceStateClosed {
+			d.cleanup.poke() // Another command may be waiting for this Engine.
 		}
 		if herr := d.checkPostEffectHook(hostapi.MethodWorkspaceClose); herr != nil {
 			return nil, herr

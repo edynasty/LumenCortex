@@ -345,7 +345,7 @@ func (d *Daemon) handleMCPConfigUpdate(ctx context.Context, client *Authenticate
 	if err := host.DecodeStrict(req.Params, &p); err != nil {
 		return nil, nil, err
 	}
-	path, scopeKind, wsEng, err := d.resolveMCPConfigTarget(client, p.Scope, p.ScopeKind)
+	_, scopeKind, _, err := d.resolveMCPConfigTarget(client, p.Scope, p.ScopeKind)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -357,40 +357,62 @@ func (d *Daemon) handleMCPConfigUpdate(ctx context.Context, client *Authenticate
 	digest := PlainIntentDigest(hostapi.MethodMCPConfigUpdate, client.ClientID, req.Params)
 	return d.RunGlobalDurable(ctx, client, hostapi.MethodMCPConfigUpdate, req, digest, func(effect *GlobalEffect) (any, error) {
 		d.coordMu.Lock()
+		// Bind a workspace update to the currently authorized Engine, not an
+		// earlier incarnation that may have closed while the command was reserved.
+		path, _, wsEng, err := d.resolveMCPConfigTarget(client, p.Scope, scopeKind)
+		if err != nil {
+			d.coordMu.Unlock()
+			return nil, err
+		}
+		var engines []*runtime.Engine
+		scope := mcp.ScopeProject
+		if scopeKind == hostapi.ConfigScopeGlobal {
+			scope = mcp.ScopeGlobal
+			for _, eng := range d.workspaces.Engines() {
+				engines = append(engines, eng)
+			}
+		} else if wsEng != nil {
+			engines = append(engines, wsEng)
+		}
+		if err := effect.armCleanup(ctx, engines...); err != nil {
+			d.coordMu.Unlock()
+			return nil, err
+		}
 		effect.MarkInProgress()
 		newDigest, serr := mcp.SaveConfigCAS(path, servers, p.ExpectedDigest)
 		if serr != nil {
 			d.coordMu.Unlock()
+			// SaveConfigCAS errors all precede publication (the final rename).
+			for _, eng := range engines {
+				effect.verifyCleanup(eng)
+			}
 			if errors.Is(serr, mcp.ErrConfigConflict) {
 				return nil, hostapi.NewError(hostapi.CodePreconditionFailed, "MCP configuration changed concurrently")
 			}
 			return nil, hostapi.NewError(hostapi.CodeInvalidArgument, serr.Error())
 		}
 		gen := d.BumpConfigGeneration()
-		d.coordMu.Unlock()
-		// WP-B2: mcp.json is already durably written on disk; any reload/encode error from here
-		// onward MUST preserve settled/outcome_unknown (or cleanup_pending) truth, NEVER rejected.
-		effect.MarkCommitted()
-
-		// Reconcile affected live Engines so removed or modified MCP servers stop immediately. An
-		// Engine that cannot apply the new document may keep running servers it removes or changes:
-		// the receipt stays cleanup_pending until each such Engine's teardown is verified
-		// (SOL-P2-CONS-01 / NEON-P2-CONSOL-04). An Engine without a global layer never ran a global
-		// server, so a global document leaves nothing running in it to clean up.
-		var failed []*runtime.Engine
-		if scopeKind == hostapi.ConfigScopeGlobal {
-			for _, eng := range d.workspaces.Engines() {
-				if rerr := eng.ReloadMCPConfig(mcp.ScopeGlobal, servers); rerr != nil && !errors.Is(rerr, mcp.ErrScopeUnavailable) {
-					failed = append(failed, eng)
-				}
-			}
-		} else if wsEng != nil {
-			if rerr := wsEng.ReloadMCPConfig(mcp.ScopeProject, servers); rerr != nil {
-				failed = append(failed, wsEng)
+		// Order live publication with disk CAS. No release waits under coordMu.
+		type prepared struct {
+			engine *runtime.Engine
+			finish func() error
+		}
+		releases := make([]prepared, 0, len(engines))
+		for _, eng := range engines {
+			finish, err := eng.PrepareReloadMCPConfig(scope, servers)
+			if errors.Is(err, mcp.ErrScopeUnavailable) {
+				effect.verifyCleanup(eng)
+			} else if err == nil {
+				releases = append(releases, prepared{eng, finish})
 			}
 		}
-		if len(failed) > 0 {
-			effect.markCleanupPending(d.cleanup, failed...)
+		d.coordMu.Unlock()
+		effect.MarkCommitted()
+
+		for _, release := range releases {
+			if err := release.finish(); err == nil {
+				effect.verifyCleanup(release.engine)
+			}
 		}
 		if herr := d.checkPostEffectHook(hostapi.MethodMCPConfigUpdate); herr != nil {
 			return nil, herr

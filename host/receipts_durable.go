@@ -233,11 +233,9 @@ func (f *WorkspaceFacade) syncNamespaceFromDaemon(ctx context.Context, cc *CallC
 	return err
 }
 
-// verifyDaemonNamespace is syncNamespaceFromDaemon that also reports absent: the refusal is because
-// the daemon's control domain holds no record of the namespace at all (session.ErrHostNamespaceAbsent:
-// pruned under the retired-namespace bound, or never issued). A fenced, foreign or otherwise refused
-// namespace never reports absent.
-func (f *WorkspaceFacade) verifyDaemonNamespace(ctx context.Context, cc *CallContext, namespace string) (absent bool, err error) {
+// verifyDaemonNamespace reports verified pruned history separately from other
+// refusals. Every refusal, including known prune, still blocks business commands.
+func (f *WorkspaceFacade) verifyDaemonNamespace(ctx context.Context, cc *CallContext, namespace string) (pruned bool, err error) {
 	if cc == nil {
 		return false, nil
 	}
@@ -261,7 +259,7 @@ func (f *WorkspaceFacade) verifyDaemonNamespace(ctx context.Context, cc *CallCon
 			if activeNS == "" {
 				activeNS = f.activeDurableNamespace(ctx, cc)
 			}
-			return errors.Is(err, session.ErrHostNamespaceAbsent), reconcile(activeNS)
+		return errors.Is(err, session.ErrHostNamespacePruned), reconcile(activeNS)
 		}
 		if errors.Is(err, session.ErrHostReceiptForbidden) {
 			return false, hostapi.NewError(hostapi.CodePermissionDenied, "command namespace belongs to another client")
@@ -826,15 +824,12 @@ func (h *callEnv) durableLookupReceipt(ctx context.Context, req hostapi.ReceiptR
 	}
 	releaseFlight()
 
-	absent, verr := h.verifyDaemonNamespace(ctx, h.cc, req.CommandNamespace)
-	if verr != nil && !absent {
+	pruned, verr := h.verifyDaemonNamespace(ctx, h.cc, req.CommandNamespace)
+	if verr != nil && !pruned {
 		return hostapi.CommandReceipt{}, verr
 	}
-	// NEON-P2-CONSOL-03: a retired namespace the control domain pruned under its retired-namespace
-	// bound (it held no global receipt) may still own receipts in this workspace. The namespace is
-	// retired locally and refuses every new or replayed command; the caller may still read its own
-	// receipts here, bound by the principal recorded on the local mirror. Anything else stays the
-	// RECONCILIATION_REQUIRED refusal.
+	// A verified prune permits only existing history, bound to this workspace
+	// and authenticated principal. An absent control record alone never suffices.
 	rec, err := h.engine.GetHostReceipt(ctx, req.CommandNamespace, req.CommandID, principalID, h.workspaceID)
 	if err != nil {
 		if verr != nil {

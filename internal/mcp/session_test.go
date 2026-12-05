@@ -43,8 +43,11 @@ func TestBoundSessionStopOutsideIncludeIsReported(t *testing.T) {
 	srv.current = client
 	srv.boundSessions = []string{"cmp_1", "cmp_2"}
 	srv.mu.Unlock()
-	if err := srv.stop(); err != nil {
-		t.Fatal(err)
+	// The sessions that could not be stopped are unverified cleanup, so the release reports them
+	// instead of claiming the server closed cleanly.
+	err := srv.stop()
+	if err == nil || !strings.Contains(err.Error(), "computer_stop") || !strings.Contains(err.Error(), "2") {
+		t.Fatalf("stop error = %v, want the skipped stop tool and the 2 sessions left open", err)
 	}
 	if len(client.called) != 0 || !client.closed {
 		t.Fatalf("called=%v closed=%v, want no tool called and the client closed", client.called, client.closed)

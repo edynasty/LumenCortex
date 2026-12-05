@@ -144,6 +144,9 @@ type Engine struct {
 	// jobs of a dead owner, and the retention sweep. It is closed before the store.
 	jobs  *jobs.Manager
 	lspMu sync.Mutex
+	lspClosing bool
+	lspRetiring sync.WaitGroup
+	lspRetireErr error
 	// noteMu makes the user-note limit check and the queueing of the add one step in this Engine.
 	noteMu        sync.Mutex
 	lspManagers   map[string]*lsp.Manager
@@ -608,6 +611,7 @@ func (e *Engine) close() error {
 		closeErr = errors.Join(closeErr, e.plugins.StopAll(context.Background()))
 	}
 	e.lspMu.Lock()
+	e.lspClosing = true
 	managers := make([]*lsp.Manager, 0, len(e.lspManagers))
 	for _, manager := range e.lspManagers {
 		managers = append(managers, manager)
@@ -617,6 +621,8 @@ func (e *Engine) close() error {
 	for _, manager := range managers {
 		closeErr = errors.Join(closeErr, manager.Close())
 	}
+	e.lspRetiring.Wait()
+	closeErr = errors.Join(closeErr, e.lspRetireErr)
 	if e.mcpRegistry != nil {
 		closeErr = errors.Join(closeErr, e.mcpRegistry.Close())
 	}
@@ -662,6 +668,15 @@ func (e *Engine) ReloadMCPConfig(scope string, configs map[string]mcp.Config) er
 		return nil
 	}
 	return e.mcpRegistry.ReloadScope(scope, configs)
+}
+
+// PrepareReloadMCPConfig orders in-memory publication with the daemon's disk
+// CAS. Its returned release must run outside the daemon coordinator lock.
+func (e *Engine) PrepareReloadMCPConfig(scope string, configs map[string]mcp.Config) (func() error, error) {
+	if e.mcpRegistry == nil {
+		return nil, mcp.ErrScopeUnavailable
+	}
+	return e.mcpRegistry.PrepareReloadScope(scope, configs)
 }
 
 // Health reports the Engine's state. The agent limit is the configured one when the configuration

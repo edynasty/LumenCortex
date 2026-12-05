@@ -294,8 +294,10 @@ func TestP2FinalLifecycleInPoolObligationReleasedByVerifiedClose(t *testing.T) {
 	}
 	req := hostapi.IPCRequest{Params: json.RawMessage(`{}`), Command: &hostapi.IPCCommandMeta{CommandNamespace: ns, CommandID: "in-pool"}}
 	if _, _, err := e.d.RunGlobalDurable(ctx, client, hostapi.MethodMCPConfigUpdate, req, "sha256:in-pool", func(effect *GlobalEffect) (any, error) {
-		effect.MarkInProgress()
-		effect.markCleanupPending(e.d.cleanup, eng)
+		if err := effect.armCleanup(ctx, eng); err != nil {
+			return nil, err
+		}
+		effect.MarkCommitted()
 		return map[string]bool{"applied": false}, nil
 	}); err != nil {
 		t.Fatal(err)
@@ -377,11 +379,8 @@ func TestP2FinalLifecycleConcurrentCleanupsDischargeIndependently(t *testing.T) 
 	}
 }
 
-// Legacy rows: a cleanup_pending global receipt written before obligations were recorded has no
-// obligation row. It stays protected while the daemon that found it runs, and the next exclusive
-// daemon startup releases it: clean when its result was recorded, outcome_unknown (which only an
-// explicit acknowledgement settles) when it was not.
-func TestP2FinalLifecycleUntrackedCleanupReleasedAtExclusiveStartup(t *testing.T) {
+// Legacy cleanup without an owner or resource proof survives exclusive startup.
+func TestP2FinalLifecycleUntrackedCleanupRemainsProtectedAtStartup(t *testing.T) {
 	e := p2flEnv(t)
 	e.d.GlobalReceipts().SetRetentionPolicy(session.HostReceiptRetentionPolicy{
 		MaxActiveReceiptsPerNamespace: 32, MaxRetiredReceipts: 8, MaxRetiredNamespaces: 8,
@@ -417,24 +416,19 @@ func TestP2FinalLifecycleUntrackedCleanupReleasedAtExclusiveStartup(t *testing.T
 	e.d.GlobalReceipts().SetRetentionPolicy(p2flPolicy)
 	clean := p2flGlobal(t, e.d, ns, "close-0", ownerID)
 	unknown := p2flGlobal(t, e.d, ns, "close-1", ownerID)
-	if clean.Disposition != "" || clean.ResultJSON == "" || clean.Outcome != "succeeded" {
-		t.Fatalf("an untracked row with a recorded result is released clean: %+v", clean)
+	if clean.Disposition != session.HostDispositionCleanupPending || clean.ResultJSON == "" || clean.Outcome != "succeeded" {
+		t.Fatalf("an ownerless obligation with a result stays protected: %+v", clean)
 	}
-	if unknown.Disposition != session.HostDispositionOutcomeUnknown || unknown.Outcome != "succeeded" {
-		t.Fatalf("an untracked row without a result is released as outcome_unknown: %+v", unknown)
+	if unknown.Disposition != session.HostDispositionCleanupPending || unknown.ResultJSON != "" || unknown.Outcome != "succeeded" {
+		t.Fatalf("an ownerless obligation without a result stays protected: %+v", unknown)
 	}
-	if _, he := p2oAck(t, e, tok, hostapi.Scope{}, ns, "close-0"); p2oDetailReason(he) != "not_outcome_unknown" {
-		t.Fatalf("a clean release is not acknowledgeable: %v", he)
+	for _, id := range []string{"close-0", "close-1"} {
+		if _, he := p2oAck(t, e, tok, hostapi.Scope{}, ns, id); p2oDetailReason(he) != "cleanup_pending" {
+			t.Fatalf("ACK must not clear ownerless cleanup %s: %v", id, he)
+		}
 	}
-	ns2 := e.handshake(t, tok)
-	if _, he := e.openWS(t, tok, ns2, "still-blocked"); p2oDetailCapacity(he) != "unresolved" {
-		t.Fatalf("the unknown outcome still holds its slot until acknowledged: %v", he)
-	}
-	if res, he := p2oAck(t, e, tok, hostapi.Scope{}, ns, "close-1"); he != nil || !res.Acknowledged {
-		t.Fatalf("an explicit acknowledgement settles the unknown outcome: %+v %v", res, he)
-	}
-	if _, he := e.openWS(t, tok, ns2, "after-ack"); he != nil {
-		t.Fatalf("admission after acknowledgement: %v", he)
+	if _, he := e.openWS(t, tok, ns, "still-blocked"); p2oDetailCapacity(he) != "unresolved" {
+		t.Fatalf("ownerless obligations still hold their slots: %v", he)
 	}
 }
 
@@ -580,11 +574,9 @@ func TestP2FinalLifecycleStateDirOwnershipIsExclusive(t *testing.T) {
 }
 
 // Real processes: a daemon child holds an unverified workspace.close obligation and owns the state.
-// A second daemon process on another runtime directory is refused. After the owner is SIGKILLed,
-// the kernel releases its ownership, and the next daemon (on the other runtime directory) proves
-// the restart rule: the owning process is gone, so the obligation is discharged at startup and
-// admission recovers, without any acknowledgement.
-func TestP2FinalLifecycleRealProcessCrashReleasesObligationAndOwnership(t *testing.T) {
+// Another runtime directory cannot acquire the state until SIGKILL; exclusive
+// state ownership then transfers, but cleanup authority does not.
+func TestP2FinalLifecycleRealProcessCrashTransfersOwnershipNotCleanup(t *testing.T) {
 	ctx := context.Background()
 	base, rtDir, stDir, wsDir := setupFIEnv(t)
 	ownerID, tok := registerFIClient(t, stDir, "p2fl-owner")
@@ -664,11 +656,11 @@ func TestP2FinalLifecycleRealProcessCrashReleasesObligationAndOwnership(t *testi
 	}
 	defer d2.Shutdown(ctx)
 	rec, err := d2.GlobalReceipts().Get(ctx, ns, "close", ownerID)
-	if err != nil || rec.Disposition != "" || rec.Phase != session.HostReceiptSettled || rec.Outcome != "succeeded" || rec.ResultJSON == "" {
-		t.Fatalf("the crashed owner's obligation is discharged at startup: %+v %v", rec, err)
+	if err != nil || rec.Disposition != session.HostDispositionCleanupPending || rec.Phase != session.HostReceiptSettled || rec.Outcome != "succeeded" || rec.ResultJSON == "" {
+		t.Fatalf("the crashed owner's unverified obligation must survive startup: %+v %v", rec, err)
 	}
-	if obs, err := d2.GlobalReceipts().CleanupObligations(ctx); err != nil || len(obs) != 0 {
-		t.Fatalf("no obligation left: %+v %v", obs, err)
+	if obs, err := d2.GlobalReceipts().CleanupObligations(ctx); err != nil || len(obs) != 1 {
+		t.Fatalf("exactly one outstanding obligation: %+v %v", obs, err)
 	}
 	d2.GlobalReceipts().SetRetentionPolicy(p2flPolicy)
 	cli2 := newDurableUnixClient(d2.Endpoint().SocketPath)
@@ -678,7 +670,7 @@ func TestP2FinalLifecycleRealProcessCrashReleasesObligationAndOwnership(t *testi
 		t.Fatal(he)
 	}
 	if _, he, _ := callDaemonRPC[hostapi.WorkspaceOpenView](t, cli2, peer, hostapi.MethodWorkspaceOpen,
-		hostapi.WorkspaceOpenRequest{Path: wsDir}, &hostapi.IPCCommandMeta{CommandNamespace: phs.CommandNamespace, CommandID: "peer-open"}); he != nil {
-		t.Fatalf("admission after the restart release: %v", he)
+		hostapi.WorkspaceOpenRequest{Path: wsDir}, &hostapi.IPCCommandMeta{CommandNamespace: phs.CommandNamespace, CommandID: "peer-open"}); p2oDetailCapacity(he) != "unresolved" {
+		t.Fatalf("the successor still enforces the unresolved budget: %v", he)
 	}
 }

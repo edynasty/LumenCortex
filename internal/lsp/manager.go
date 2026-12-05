@@ -57,6 +57,10 @@ type Manager struct {
 	tickerPeriod  time.Duration
 
 	watch     sync.WaitGroup
+	// Registered under mu before detaching or starting a client. Close seals
+	// admissions and joins these operations before reporting success.
+	retiring  sync.WaitGroup
+	retireErr error
 	closeOnce sync.Once
 	closeErr  error
 }
@@ -310,15 +314,25 @@ func (m *Manager) Start(ctx context.Context, cfg Config) (Status, error) {
 	// An explicit start restarts: the host may name another command for the same language, and a
 	// server started with the previous one must not keep answering.
 	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return Status{}, ErrClosed
+	}
 	previous := srv.client
 	srv.client = nil
 	if previous != nil {
+		m.retiring.Add(1)
 		srv.state = StateStopped
 		srv.pid = 0
 	}
 	m.mu.Unlock()
 	if previous != nil {
-		_ = previous.Close()
+		err := previous.Close()
+		m.noteReleaseError(err)
+		m.retiring.Done()
+		if err != nil {
+			return Status{}, err
+		}
 	}
 	client, err := m.client(ctx, srv, true, byHost)
 	if err != nil {
@@ -330,7 +344,17 @@ func (m *Manager) Start(ctx context.Context, cfg Config) (Status, error) {
 // Stop stops every server of the workspace and leaves the manager usable: the next request starts a
 // server again.
 func (m *Manager) Stop() error {
-	return m.stop(context.Background())
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return ErrClosed
+	}
+	m.retiring.Add(1)
+	m.mu.Unlock()
+	err := m.stop(context.Background())
+	m.noteReleaseError(err)
+	m.retiring.Done()
+	return err
 }
 
 func (m *Manager) stop(ctx context.Context) error {
@@ -377,8 +401,20 @@ func (m *Manager) CloseContext(ctx context.Context) error {
 		m.mu.Unlock()
 		m.closeErr = m.stop(ctx)
 		m.watch.Wait()
+		m.retiring.Wait()
+		m.closeErr = errors.Join(m.closeErr, m.retireErr)
 	})
 	return m.closeErr
+}
+
+func (m *Manager) noteReleaseError(err error) {
+	if err != nil {
+		m.mu.Lock()
+		if m.retireErr == nil {
+			m.retireErr = err
+		}
+		m.mu.Unlock()
+	}
 }
 
 // The request methods of a Manager are the host's: a host API asked for them, so they start the server
@@ -612,8 +648,11 @@ func (m *Manager) client(ctx context.Context, srv *server, force bool, from orig
 	srv.starting++
 	victim, victimClient, err := m.reserveLocked(srv)
 	startTimeout := m.startTimeout
+	cfg := srv.config
 	if err != nil {
 		srv.starting--
+	} else {
+		m.retiring.Add(1)
 	}
 	m.mu.Unlock()
 	if err != nil {
@@ -623,14 +662,17 @@ func (m *Manager) client(ctx context.Context, srv *server, force bool, from orig
 		m.mu.Lock()
 		srv.starting--
 		m.mu.Unlock()
+		m.retiring.Done()
 	}()
 	if victimClient != nil {
-		_ = victimClient.Close()
+		if err := victimClient.Close(); err != nil {
+			m.noteReleaseError(err)
+			return nil, err
+		}
 		m.logger.Info("lsp server evicted for the server limit", "language", victim.language,
 			"workspace", m.workspace, "error_code", "server_limit")
 		m.emit(Event{Type: "evicted", Language: victim.language, Workspace: m.workspace, ErrorCode: "server_limit"})
 	}
-	cfg := srv.config
 	cfg.Workspace = m.workspace
 	cfg.StartTimeout = startTimeout
 	startCtx, cancel := context.WithTimeout(ctx, startTimeout)
@@ -645,11 +687,15 @@ func (m *Manager) client(ctx context.Context, srv *server, force bool, from orig
 	m.emit(Event{Type: "started", Language: srv.language, Workspace: m.workspace})
 	client, err := Start(startCtx, cfg)
 	if err != nil {
+		var cleanupErr *startupCleanupError
+		if errors.As(err, &cleanupErr) {
+			m.noteReleaseError(cleanupErr)
+		}
 		m.markFailed(srv, err)
 		return nil, fmt.Errorf("%w: %s: %w", ErrUnavailable, srv.language, err)
 	}
 	if err := m.install(srv, client, started, from == byRun); err != nil {
-		_ = client.Close()
+		m.noteReleaseError(client.Close())
 		return nil, err
 	}
 	return client, nil
@@ -701,9 +747,9 @@ func (m *Manager) install(srv *server, client *Client, started time.Time, byRun 
 	srv.nextAttempt = time.Time{}
 	srv.pid = client.Status().PID
 	m.ensureTickerLocked()
+	m.watch.Add(1)
 	m.mu.Unlock()
 
-	m.watch.Add(1)
 	go func() {
 		defer m.watch.Done()
 		<-client.Done()
@@ -747,7 +793,7 @@ func (m *Manager) clientExited(srv *server, client *Client) {
 		Message: lastError})
 	// The process is gone; closing the client reaps it (cmd.Wait) so no zombie is left behind. The
 	// shutdown/exit handshake fails immediately on the dead pipes.
-	_ = client.Close()
+	m.noteReleaseError(client.Close())
 }
 
 // markFailed records a start that did not reach initialize: the language is unavailable until its
@@ -920,17 +966,23 @@ func (m *Manager) reclaimIdle() {
 		srv.pid = 0
 		srv.lastError = ""
 	}
+	if len(stops) > 0 {
+		m.retiring.Add(1)
+	}
 	if len(stops) > 0 && m.liveLocked() == 0 {
 		m.stopTickerLocked()
 	}
 	m.mu.Unlock()
 
 	for _, stop := range stops {
-		_ = stop.client.Close()
+		m.noteReleaseError(stop.client.Close())
 		m.logger.Info("lsp server stopped after idle", "language", stop.srv.language,
 			"workspace", m.workspace, "duration_ms", stop.unused.Milliseconds(), "error_code", "")
 		m.emit(Event{Type: "idle_stop", Language: stop.srv.language, Workspace: m.workspace,
 			Duration: stop.unused})
+	}
+	if len(stops) != 0 {
+		m.retiring.Done()
 	}
 }
 
