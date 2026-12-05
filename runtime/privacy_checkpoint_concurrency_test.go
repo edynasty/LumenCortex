@@ -58,10 +58,12 @@ func TestPrivacyCheckpointConcurrentDeletes(t *testing.T) {
 		testHookPurgeStep = nil
 	}()
 	aDone := make(chan error, 1)
-	wg.Go(func() {
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
 		_, err := a.DeleteSession(ctx, first.ID, WorktreeCleanup{})
 		aDone <- err
-	})
+	}()
 	awaitBatch := func(want int) {
 		t.Helper()
 		select {
