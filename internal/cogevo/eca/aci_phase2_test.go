@@ -379,6 +379,13 @@ func TestACIPhase2_02_AuthoritativePublicEvidenceAdapter(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("journal step 5 recall: %v", err)
 	}
+	// Record committed agent_steps for steps 1..4 (taskStateVersion=0) and step 5 (taskStateVersion=v1)
+	// matching Core's real loop.go:544-545 + finish() Update(Status="completed") completion path!
+	for stepIdx := int64(1); stepIdx <= 4; stepIdx++ {
+		if err := st.AppendStep(ctx, "sess_adapter_main", stepIdx, map[string]any{"step": stepIdx, "taskStateVersion": 0}); err != nil {
+			t.Fatalf("AppendStep %d: %v", stepIdx, err)
+		}
+	}
 	ts := taskstate.State{
 		Brief: "Fix CSV BOM KeyError",
 		Verification: &taskstate.VerificationRecord{
@@ -387,10 +394,19 @@ func TestACIPhase2_02_AuthoritativePublicEvidenceAdapter(t *testing.T) {
 		},
 	}
 	rawTS, _ := ts.Encode()
-	if _, err := st.PutTaskState(ctx, "sess_adapter_main", session.TaskStateWrite{
+	tsVer, err := st.PutTaskState(ctx, "sess_adapter_main", session.TaskStateWrite{
 		Base: 0, Reason: "verification_passed", JSON: rawTS,
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatalf("PutTaskState: %v", err)
+	}
+	if err := st.AppendStep(ctx, "sess_adapter_main", 5, map[string]any{"step": 5, "taskStateVersion": tsVer}); err != nil {
+		t.Fatalf("AppendStep 5: %v", err)
+	}
+	completedStatus := "completed"
+	finalNote := "Fixed CSV BOM KeyError"
+	if err := st.Update(ctx, "sess_adapter_main", session.Patch{Status: &completedStatus, Final: &finalNote}); err != nil {
+		t.Fatalf("Update completed: %v", err)
 	}
 
 	recsAfter, err := LoadPublicSessionRecordsFromSQLite(st.Path(), false)
@@ -404,8 +420,8 @@ func TestACIPhase2_02_AuthoritativePublicEvidenceAdapter(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ConvertPublicSessionToACISteps after: %v", err)
 	}
-	if len(stepsAfter) != 6 {
-		t.Fatalf("expected 6 steps after final commit (5 assistant batches + 1 terminal task_state verification step), got %d", len(stepsAfter))
+	if len(stepsAfter) != 5 {
+		t.Fatalf("expected 5 steps after final commit (with step 5 bound to taskStateVersion=%d via agent_steps), got %d", tsVer, len(stepsAfter))
 	}
 
 	// Causal prefix invariant: steps 1..4 MUST be byte-for-byte identical before vs after Step 5 & VerificationRecord!
@@ -454,19 +470,14 @@ func TestACIPhase2_02_AuthoritativePublicEvidenceAdapter(t *testing.T) {
 	if stepsAfter[3].FailureState != ObsFalse || stepsAfter[3].ProgressState != ObsTrue || !containsSlice(stepsAfter[3].ObservedPublicCues, "encoding=utf8_bom_prefix") {
 		t.Fatalf("step 4 expected FailureState=ObsFalse, ProgressState=ObsTrue, cue=encoding=utf8_bom_prefix; got %+v", stepsAfter[3])
 	}
-	if stepsAfter[4].EditActionDelta != 1 {
-		t.Fatalf("step 5 expected EditActionDelta=1, got %+v", stepsAfter[4])
+	if stepsAfter[4].EditActionDelta != 1 || !stepsAfter[4].VerifyRan || !stepsAfter[4].VerifyPassed || !stepsAfter[4].VerifyImproved {
+		t.Fatalf("step 5 expected EditActionDelta=1 and agent_steps-bound VerificationRecord recovery surviving Update(completed), got %+v", stepsAfter[4])
 	}
 	if !containsSlice(stepsAfter[4].NewlyReadPrecedentIDs, "prec_s1") || !containsSlice(stepsAfter[4].NewlyReadLocators, "prec_s1#s3-4") {
 		t.Fatalf("step 5 expected structured recall read extraction, got ids=%v locs=%v", stepsAfter[4].NewlyReadPrecedentIDs, stepsAfter[4].NewlyReadLocators)
 	}
-	// Step 6 is the dedicated post-turn terminal VerificationRecord observation (ModelRequestDelta=0).
-	if stepsAfter[5].ModelRequestDelta != 0 || !stepsAfter[5].VerifyRan || !stepsAfter[5].VerifyPassed || !stepsAfter[5].VerifyImproved {
-		t.Fatalf("step 6 expected terminal VerificationRecord recovery, got %+v", stepsAfter[5])
-	}
-	if stepsAfter[4].EvidenceAudit == nil || len(stepsAfter[4].EvidenceAudit.Fields) != 12 ||
-		stepsAfter[5].EvidenceAudit == nil || len(stepsAfter[5].EvidenceAudit.Fields) != 12 {
-		t.Fatalf("expected 12 EvidenceAudit fields on steps 5 & 6")
+	if stepsAfter[4].EvidenceAudit == nil || len(stepsAfter[4].EvidenceAudit.Fields) != 12 {
+		t.Fatalf("expected 12 EvidenceAudit fields on step 5")
 	}
 
 	// Out-of-order delayed tool result, assistant-only TaskState monotonicity, Denied exclusion, and echo pytest guard.
@@ -822,10 +833,21 @@ func TestACIPhase2_03_GroundedPipeline15Scenarios(t *testing.T) {
 				targetStart := time.Now().UTC()
 				st.Create(ctx, session.Session{ID: "target_s04", Goal: "Fix KeyError BOM csv", Status: "running", CreatedAt: targetStart, UpdatedAt: targetStart})
 				appendBatch(t, st, "target_s04", "t1", "bash", `{"command":"pytest tests/test_csv.py"}`, "KeyError: 'account_id'", false)
+				st.AppendStep(ctx, "target_s04", 1, map[string]any{"step": 1, "taskStateVersion": 0})
 				appendBatch(t, st, "target_s04", "t2", "edit_file", `{"path":"parser.py"}`, "ok", true)
+				st.AppendStep(ctx, "target_s04", 2, map[string]any{"step": 2, "taskStateVersion": 0})
+				// Step 3: Real Core completion path (verifygate.go:187-191 -> loop.go:544-569 -> session/agent.go:50-56):
+				// final assistant turn -> PutTaskState(passed) -> AppendStep(step=3, taskStateVersion=v1) -> Update(Status="completed").
+				st.AppendMessage(ctx, "target_s04", "assistant", protocol.Message{Role: "assistant", Content: "Stripped UTF-8 BOM in parser.py and verified tests pass."})
 				ts := taskstate.State{Verification: &taskstate.VerificationRecord{Status: "passed", UpdatedAt: time.Now().UTC()}}
 				rawTS, _ := ts.Encode()
-				st.PutTaskState(ctx, "target_s04", session.TaskStateWrite{Base: 0, Reason: "verify_pass", JSON: rawTS})
+				tsVer, _ := st.PutTaskState(ctx, "target_s04", session.TaskStateWrite{Base: 0, Reason: "verify_pass", JSON: rawTS})
+				st.AppendStep(ctx, "target_s04", 3, map[string]any{"step": 3, "taskStateVersion": tsVer})
+				completedStatus := "completed"
+				finalMsg := "Stripped UTF-8 BOM in parser.py and verified tests pass."
+				if err := st.Update(ctx, "target_s04", session.Patch{Status: &completedStatus, Final: &finalMsg}); err != nil {
+					t.Fatalf("Update completed target_s04: %v", err)
+				}
 				return runTwice(GroundedACIPipelineConfig{
 					ACIConfig:     DefaultACIConfig(),
 					NEVIMode:      NEVIModeResearchHypothesis,
@@ -835,11 +857,12 @@ func TestACIPhase2_03_GroundedPipeline15Scenarios(t *testing.T) {
 			},
 			VerifyOutcome: func(t *testing.T, res *GroundedSessionReplayResult) {
 				if len(res.Steps) != 3 {
-					t.Fatalf("expected 3 steps (2 assistant batches + 1 terminal VerificationRecord step), got %d", len(res.Steps))
+					t.Fatalf("expected 3 steps (2 tool batches + 1 completion-verified step surviving Update(completed)), got %d", len(res.Steps))
 				}
 				last := res.Steps[2].Decision
-				if last.Decision != ACIKeepSilent || last.ReasonCode != ReasonVerificationRecovered {
-					t.Fatalf("expected terminal step KEEP_SILENT(REASON_VERIFICATION_RECOVERED), got %s (%s)", last.Decision, last.ReasonCode)
+				if last.Decision != ACIKeepSilent || last.ReasonCode != ReasonVerificationRecovered || !res.Steps[2].StepInput.VerifyPassed || !res.Steps[2].StepInput.VerifyImproved {
+					t.Fatalf("expected completion step KEEP_SILENT(REASON_VERIFICATION_RECOVERED), got %s (%s) verifyPassed=%t verifyImproved=%t",
+						last.Decision, last.ReasonCode, res.Steps[2].StepInput.VerifyPassed, res.Steps[2].StepInput.VerifyImproved)
 				}
 			},
 		},
@@ -2186,6 +2209,85 @@ func TestACIPhase2_05_DualAuditCounterexamplesClosed(t *testing.T) {
 			if dec.ReasonCode == ReasonVerificationRecovered {
 				t.Fatalf("earlier unbound pass MUST NOT trigger ReasonVerificationRecovered after later failures: %+v", dec)
 			}
+		}
+	})
+
+	t.Run("SolR4_P1_CompletedSessionVerificationSurvivesSessionUpdateAndEarlyPassDoesNotClearLaterFailures", func(t *testing.T) {
+		now := time.Now().UTC()
+		// Part A: Normal Core completion path (PutTaskState -> AppendStep -> Update(completed)) preserves recovery!
+		stA, err := session.Open(t.TempDir())
+		if err != nil {
+			t.Fatalf("session.Open A: %v", err)
+		}
+		defer stA.Close()
+		sidA := "sess_completed_recovery"
+		if err := stA.Create(ctx, session.Session{ID: sidA, Goal: "Fix KeyError BOM csv", Status: "running", CreatedAt: now.Add(-5 * time.Minute), UpdatedAt: now.Add(-5 * time.Minute)}); err != nil {
+			t.Fatalf("Create A: %v", err)
+		}
+		stA.AppendMessage(ctx, sidA, "assistant", protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{{ID: "ca1", Name: "bash", Arguments: json.RawMessage(`{"command":"pytest"}`)}}})
+		stA.AppendMessage(ctx, sidA, "tool", protocol.Message{Role: "tool", ToolCallID: "ca1", Content: "KeyError: 'account_id'"})
+		stA.Journal(ctx, "tool.end", map[string]any{"sessionId": sidA, "data": map[string]any{"toolCallId": "ca1", "ok": false, "denied": false}})
+		stA.AppendStep(ctx, sidA, 1, map[string]any{"step": 1, "taskStateVersion": 0})
+		stA.AppendMessage(ctx, sidA, "assistant", protocol.Message{Role: "assistant", Content: "Done and verified."})
+		tsPass := taskstate.State{Verification: &taskstate.VerificationRecord{Status: "passed", UpdatedAt: time.Now().UTC()}}
+		rawPass, _ := tsPass.Encode()
+		vPass, err := stA.PutTaskState(ctx, sidA, session.TaskStateWrite{Base: 0, Reason: "step", JSON: rawPass})
+		if err != nil {
+			t.Fatalf("PutTaskState A: %v", err)
+		}
+		stA.AppendStep(ctx, sidA, 2, map[string]any{"step": 2, "taskStateVersion": vPass})
+		// Core finish() updates sessions.status & advances sessions.updated_at AFTER PutTaskState!
+		completed := "completed"
+		finalText := "Done and verified."
+		if err := stA.Update(ctx, sidA, session.Patch{Status: &completed, Final: &finalText}); err != nil {
+			t.Fatalf("Update completed A: %v", err)
+		}
+		recsA, err := LoadPublicSessionRecordsFromSQLite(stA.Path(), false)
+		if err != nil {
+			t.Fatalf("Load A: %v", err)
+		}
+		stepsA, err := ConvertPublicSessionToACISteps(recsA[0], PublicEvidenceOptions{})
+		if err != nil {
+			t.Fatalf("Convert A: %v", err)
+		}
+		if len(stepsA) != 2 || !stepsA[1].VerifyRan || !stepsA[1].VerifyPassed || !stepsA[1].VerifyImproved {
+			t.Fatalf("completed session verification recovery MUST survive sessions.Update(completed), got %+v", stepsA)
+		}
+		// Bounded MaxSeq truncation to Step 1 MUST NOT see Step 2's pass!
+		stepsATrunc, err := ConvertPublicSessionToACISteps(recsA[0], PublicEvidenceOptions{MaxSeq: stepsA[0].EvidenceAudit.MaxCommittedSeq})
+		if err != nil {
+			t.Fatalf("Convert A trunc: %v", err)
+		}
+		if len(stepsATrunc) != 1 || stepsATrunc[0].VerifyPassed || stepsATrunc[0].FailureState != ObsTrue {
+			t.Fatalf("bounded Step 1 prefix MUST NOT import Step 2 pass: %+v", stepsATrunc)
+		}
+
+		// Part B: Earlier step-1 pass followed by step-2 & step-3 domain failures with no newer task_state MUST NOT clear failure streak!
+		stB, err := session.Open(t.TempDir())
+		if err != nil {
+			t.Fatalf("session.Open B: %v", err)
+		}
+		defer stB.Close()
+		sidB := "sess_step1_pass_then_failures"
+		stB.Create(ctx, session.Session{ID: sidB, Goal: "Fix KeyError BOM csv", Status: "running", CreatedAt: now.Add(-5 * time.Minute), UpdatedAt: now.Add(-5 * time.Minute)})
+		stB.AppendMessage(ctx, sidB, "assistant", protocol.Message{Role: "assistant", Content: "Initial verification passed."})
+		vEarly, _ := stB.PutTaskState(ctx, sidB, session.TaskStateWrite{Base: 0, Reason: "step", JSON: rawPass})
+		stB.AppendStep(ctx, sidB, 1, map[string]any{"step": 1, "taskStateVersion": vEarly})
+		for idx, cid := range []string{"cb2", "cb3"} {
+			stB.AppendMessage(ctx, sidB, "assistant", protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{{ID: cid, Name: "bash", Arguments: json.RawMessage(`{"command":"pytest"}`)}}})
+			stB.AppendMessage(ctx, sidB, "tool", protocol.Message{Role: "tool", ToolCallID: cid, Content: "KeyError: 'account_id'"})
+			stB.Journal(ctx, "tool.end", map[string]any{"sessionId": sidB, "data": map[string]any{"toolCallId": cid, "ok": false, "denied": false}})
+			stB.AppendStep(ctx, sidB, int64(idx+2), map[string]any{"step": int64(idx + 2), "taskStateVersion": vEarly})
+		}
+		stB.Update(ctx, sidB, session.Patch{Status: &completed})
+		recsB, _ := LoadPublicSessionRecordsFromSQLite(stB.Path(), false)
+		stepsB, err := ConvertPublicSessionToACISteps(recsB[0], PublicEvidenceOptions{})
+		if err != nil {
+			t.Fatalf("Convert B: %v", err)
+		}
+		if len(stepsB) != 3 || !stepsB[0].VerifyPassed || stepsB[1].VerifyPassed || stepsB[2].VerifyPassed ||
+			stepsB[1].FailureState != ObsTrue || stepsB[2].FailureState != ObsTrue {
+			t.Fatalf("early step-1 pass must stay on step 1 and NEVER clear step 2/3 failures: %+v", stepsB)
 		}
 	})
 }

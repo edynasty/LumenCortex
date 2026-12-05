@@ -37,19 +37,21 @@ type PublicTaskStateSnapshot struct {
 	CreatedAt      time.Time
 	Reason         string
 	State          taskstate.State
-	CommittedAtSeq int64 // optional explicit seq binding when known (0 = use causal timestamp boundary)
+	CommittedAtSeq int64 // optional explicit transcript seq binding (0 = requires committed agent_steps.taskStateVersion binding; otherwise UNKNOWN)
 }
 
 // PublicSessionRecord bundles the read-only public records of one LumenCortex session loaded
 // directly from Core's existing SQLite tables (sessions, session_messages, task_states, journal,
-// source_fences, derived_origins, session_relations). No second fact store is created.
+// agent_steps, source_fences, derived_origins, session_relations). No second fact store is created.
 type PublicSessionRecord struct {
-	Session       *corpus.Session
-	TaskStates    []PublicTaskStateSnapshot
-	SessionFenced bool
-	FenceEpoch    uint64
-	HasTaskStates bool
-	HasJournal    bool
+	Session               *corpus.Session
+	TaskStates            []PublicTaskStateSnapshot
+	StepTaskStateVersions map[int]int64 // 1-based assistant step -> committed agent_steps.taskStateVersion (contiguous, monotone; nil if unaligned)
+	SessionFenced         bool
+	FenceEpoch            uint64
+	HasTaskStates         bool
+	HasJournal            bool
+	HasAgentSteps         bool
 }
 
 // PublicEvidenceOptions configures optional causal bounds for the adapter.
@@ -124,6 +126,7 @@ func LoadPublicSessionRecordsFromSQLite(dbPath string, immutable bool) ([]*Publi
 
 	hasTaskStatesTable := sqliteTableExists(db, "task_states")
 	hasJournalTable := sqliteTableExists(db, "journal")
+	hasAgentStepsTable := sqliteTableExists(db, "agent_steps")
 
 	query := `
 SELECT s.id, s.created_at, s.updated_at, s.status, s.goal, substr(COALESCE(s.final, ''), 1, ?),
@@ -224,6 +227,18 @@ ORDER BY s.created_at ASC, s.id ASC`
 					rec.Session.Beliefs.WorkUnits = len(latest.WorkUnits.Order)
 				}
 			}
+		}
+
+		// 4. Committed agent_steps step -> taskStateVersion bindings (Core loop.go:544-545).
+		// Trusted ONLY when steps are contiguous 1..K (K <= non-hint assistant turns) with
+		// monotonically non-decreasing taskStateVersion; otherwise nil (fail-closed).
+		if hasAgentStepsTable {
+			stepVers, hasSteps, err := loadSessionAgentStepTaskStateVersions(db, sid, countNonHintAssistantMessages(rec.Session.Msgs))
+			if err != nil {
+				return nil, fmt.Errorf("%s: query agent_steps(%s): %w", dbPath, sid, err)
+			}
+			rec.HasAgentSteps = hasSteps
+			rec.StepTaskStateVersions = stepVers
 		}
 
 		// Propagate transitive derived provenance sources onto corpus.Session for L1 NavIndex.
@@ -410,6 +425,60 @@ func loadSessionTaskStates(db *sql.DB, sessionID string) ([]PublicTaskStateSnaps
 	return out, rows.Err()
 }
 
+func countNonHintAssistantMessages(msgs []protocol.Message) int {
+	n := 0
+	for _, m := range msgs {
+		if m.Role == "assistant" && m.Origin != OriginCognitiveHint {
+			n++
+		}
+	}
+	return n
+}
+
+func loadSessionAgentStepTaskStateVersions(db *sql.DB, sessionID string, totalAssistantTurns int) (map[int]int64, bool, error) {
+	rows, err := db.Query(`SELECT step, json FROM agent_steps WHERE session_id = ? ORDER BY step ASC`, sessionID)
+	if err != nil {
+		return nil, false, err
+	}
+	defer rows.Close()
+	out := make(map[int]int64)
+	hasAny := false
+	expectedStep := int64(1)
+	prevVer := int64(0)
+	aligned := true
+	for rows.Next() {
+		var (
+			step int64
+			raw  string
+		)
+		if err := rows.Scan(&step, &raw); err != nil {
+			return nil, false, err
+		}
+		hasAny = true
+		if step != expectedStep || step <= 0 || int(step) > totalAssistantTurns {
+			aligned = false
+			continue
+		}
+		var rec struct {
+			TaskState int64 `json:"taskStateVersion"`
+		}
+		if err := json.Unmarshal([]byte(raw), &rec); err != nil || rec.TaskState < 0 || rec.TaskState < prevVer {
+			aligned = false
+			continue
+		}
+		out[int(step)] = rec.TaskState
+		prevVer = rec.TaskState
+		expectedStep++
+	}
+	if err := rows.Err(); err != nil {
+		return nil, false, err
+	}
+	if !hasAny || !aligned || len(out) == 0 {
+		return nil, hasAny, nil
+	}
+	return out, true, nil
+}
+
 type causalBatch struct {
 	BatchIndex      int
 	AssistantSeq    int64
@@ -456,7 +525,6 @@ func ConvertPublicSessionToACISteps(rec *PublicSessionRecord, opts PublicEvidenc
 			}
 		}
 	}
-	wasTruncated := false
 	if opts.MaxSeq > 0 {
 		var cutMsgs []protocol.Message
 		var cutSeqs []int64
@@ -468,8 +536,6 @@ func ConvertPublicSessionToACISteps(rec *PublicSessionRecord, opts PublicEvidenc
 			if seq <= opts.MaxSeq {
 				cutMsgs = append(cutMsgs, m)
 				cutSeqs = append(cutSeqs, seq)
-			} else {
-				wasTruncated = true
 			}
 		}
 		msgs = cutMsgs
@@ -513,13 +579,40 @@ func ConvertPublicSessionToACISteps(rec *PublicSessionRecord, opts PublicEvidenc
 		cumulativeCues = append(cumulativeCues, cue)
 	}
 
+	// Validate any caller-provided StepTaskStateVersions defensively for monotonicity before use.
+	var stepTaskVersions map[int]int64
+	if len(rec.StepTaskStateVersions) > 0 {
+		valid := true
+		prevV := int64(0)
+		for stepIdx := 1; stepIdx <= len(batches); stepIdx++ {
+			v, ok := rec.StepTaskStateVersions[stepIdx]
+			if !ok {
+				continue
+			}
+			if v < 0 || v < prevV {
+				valid = false
+				break
+			}
+			prevV = v
+		}
+		if valid {
+			stepTaskVersions = rec.StepTaskStateVersions
+		}
+	}
+
 	for bIdx, b := range batches {
 		stepNum := bIdx + 1
-		// Select the latest TaskStateSnapshot causally bound to this transcript prefix via
-		// CommittedAtSeq <= b.MaxCommittedSeq. Unbound task_states (CommittedAtSeq == 0) are NEVER
-		// attached using later journal timestamps; they remain UNKNOWN on intermediate/truncated
-		// prefixes and are emitted only as a dedicated terminal step on untruncated sessions.
-		curTS, tsCausalKnown := selectCausalTaskState(taskStates, b.MaxCommittedSeq)
+		// Select the latest TaskStateSnapshot causally bound to this committed step/transcript
+		// prefix via EITHER:
+		//   (1) explicit CommittedAtSeq > 0 && CommittedAtSeq <= b.MaxCommittedSeq, OR
+		//   (2) Core's authoritative agent_steps[stepNum].taskStateVersion binding.
+		// Unbound task_states (neither CommittedAtSeq nor agent_steps binding) NEVER borrow
+		// journal timestamps or sessions.updated_at; their causal position remains strictly UNKNOWN.
+		boundStepVer := int64(0)
+		if stepTaskVersions != nil {
+			boundStepVer = stepTaskVersions[stepNum]
+		}
+		curTS, tsCausalKnown := selectCausalTaskState(taskStates, b.MaxCommittedSeq, boundStepVer)
 		tsVersion := int64(0)
 		if tsCausalKnown && curTS != nil {
 			tsVersion = curTS.Version
@@ -1016,189 +1109,13 @@ func ConvertPublicSessionToACISteps(rec *PublicSessionRecord, opts PublicEvidenc
 		})
 	}
 
-	// Represent post-turn terminal task_states (e.g. Core completion-gate VerificationRecord) as a
-	// dedicated terminal observation step ONLY when BOTH:
-	//   1. The replay is untruncated (opts.MaxSeq == 0 && !wasTruncated), AND
-	//   2. Committed evidence proves lastTS (and its VerificationRecord, if present) was committed
-	//      STRICTLY AFTER the final assistant batch (lastTS.CreatedAt > max(sessions.updated_at,
-	//      sess.Created, all journal(tool.end).At)).
-	// An earlier unbound task_state (committed before later failing batches) or a record without
-	// committed transcript-bound timestamps MUST NOT be promoted to terminal recovery; its causal
-	// position remains UNKNOWN.
-	if !wasTruncated && opts.MaxSeq == 0 && len(taskStates) > 0 {
-		lastTS := &taskStates[len(taskStates)-1]
-		finalTranscriptBound := sess.Thread.UpdatedAt
-		if !finalTranscriptBound.IsZero() {
-			if !sess.Created.IsZero() && sess.Created.After(finalTranscriptBound) {
-				finalTranscriptBound = sess.Created
-			}
-			for _, jOut := range sess.Calls {
-				if jOut.Known && !jOut.At.IsZero() && jOut.At.After(finalTranscriptBound) {
-					finalTranscriptBound = jOut.At
-				}
-			}
-			for _, b := range batches {
-				if !b.BatchTime.IsZero() && b.BatchTime.After(finalTranscriptBound) {
-					finalTranscriptBound = b.BatchTime
-				}
-			}
-		}
-		provenPostFinalBatch := !finalTranscriptBound.IsZero() &&
-			!lastTS.CreatedAt.IsZero() &&
-			lastTS.CreatedAt.After(finalTranscriptBound)
-		if lastTS.Version > prevTaskStateVer && lastTS.CommittedAtSeq == 0 && provenPostFinalBatch {
-			hasNewVerify := false
-			if vr := lastTS.State.Verification; vr != nil && vr.Status != "" &&
-				!vr.UpdatedAt.IsZero() && vr.UpdatedAt.After(finalTranscriptBound) {
-				hasNewVerify = !vr.UpdatedAt.Equal(prevVerifyUpdatedAt) ||
-					vr.Status != prevVerifyStatus ||
-					len(vr.Attempts) != prevVerifyAttempts ||
-					prevVerifyStatus == ""
-			}
-			completedUnits := countCompletedWorkUnits(lastTS.State.WorkUnits)
-			confirmedClaims := countConfirmedClaims(lastTS.State)
-			hasNewProg := completedUnits > prevCompletedUnits || confirmedClaims > prevConfirmedClaims
-			if hasNewVerify || hasNewProg {
-				stepNum := len(steps) + 1
-				lastSeq := batches[len(batches)-1].MaxCommittedSeq
-				var (
-					vRan, vPassed, vImproved                bool
-					vRanSt, vPassedSt, vImprovedSt          = ObsUnknown, ObsUnknown, ObsUnknown
-					vSrc, vRule, vAudit, vFailDetail        = "none", "no terminal VerificationRecord", "MISSING_RECORD", ""
-					fObs                                    bool
-					fSt                                     = ObsUnknown
-					fKind                                   = ACIFailureNone
-					eClass, eDetail                         string
-					fSrc, fRule, fAudit                     = "none", "no terminal failure observed", "UNKNOWN"
-					pObs                                    bool
-					pSt                                     = ObsUnknown
-					pSrc, pRule, pAudit                     = "none", "no terminal progress delta", "UNKNOWN"
-				)
-				if hasNewVerify && lastTS.State.Verification != nil {
-					vr := lastTS.State.Verification
-					vRan = true
-					vRanSt = ObsTrue
-					vSrc = fmt.Sprintf("task_states[v%d].verification", lastTS.Version)
-					vRule = "terminal committed Core VerificationRecord after final assistant batch"
-					vAudit = "OBSERVED"
-					switch strings.ToLower(strings.TrimSpace(vr.Status)) {
-					case "passed":
-						vPassed = true
-						vPassedSt = ObsTrue
-						if priorFailureOpen || strings.ToLower(prevVerifyStatus) == "failed" {
-							vImproved = true
-							vImprovedSt = ObsTrue
-						} else {
-							vImproved = false
-							vImprovedSt = ObsFalse
-						}
-						fObs = false
-						fSt = ObsFalse
-						fSrc = vSrc
-						fRule = "terminal VerificationRecord passed"
-						fAudit = "OBSERVED"
-					case "failed", "incomplete", "blocked":
-						vPassed = false
-						vPassedSt = ObsFalse
-						vImproved = false
-						vImprovedSt = ObsFalse
-						vFailDetail = strings.TrimSpace(vr.Feedback)
-						eClass, eDetail = extractPublicErrorSignature(vFailDetail)
-						if eClass == "" {
-							eClass = "VerificationFailed"
-						}
-						fKind = ClassifyACIFailure(ACIFailureNone, eClass, eDetail)
-						if fKind == ACIFailureNone {
-							fKind = ACIFailureDomain
-						}
-						fObs = true
-						fSt = ObsTrue
-						fSrc = vSrc
-						fRule = "terminal VerificationRecord failed"
-						fAudit = "OBSERVED"
-					}
-				}
-				if (vRan && vPassed) || (vRan && vImproved) || hasNewProg {
-					pObs = true
-					pSt = ObsTrue
-					pSrc = fmt.Sprintf("task_states[v%d]", lastTS.Version)
-					pRule = "terminal committed VerificationRecord pass or task_state progress delta"
-					pAudit = "OBSERVED"
-				} else if fObs && fKind == ACIFailureDomain {
-					pObs = false
-					pSt = ObsFalse
-					pSrc = fSrc
-					pRule = "terminal VerificationRecord failed without improvement"
-					pAudit = "OBSERVED"
-				}
-				fmt.Fprintf(prefixHasher, "terminal_ts_ver=%d|cues=%s\n", lastTS.Version, strings.Join(cumulativeCues, ","))
-				curDigest := hex.EncodeToString(prefixHasher.Sum(nil))[:24]
-				if curDigest != prevDigest || evRevision == 0 {
-					evRevision++
-					prevDigest = curDigest
-				}
-				tsUTC := ""
-				if !lastTS.CreatedAt.IsZero() {
-					tsUTC = lastTS.CreatedAt.UTC().Format(time.RFC3339Nano)
-				}
-				committedBoundary := fmt.Sprintf("terminal_task_states.version=%d,session_messages.seq<=%d", lastTS.Version, lastSeq)
-				termAudit := &ACIStepEvidenceAudit{
-					SessionID:        sess.ID,
-					BatchIndex:       stepNum,
-					MaxCommittedSeq:  lastSeq,
-					TaskStateVersion: lastTS.Version,
-					CommittedAtUTC:   tsUTC,
-					Fields: []ACIFieldAudit{
-						{Field: "ModelRequestDelta", AuthoritativeSource: "terminal_task_states", ExtractionRule: "0 for post-turn terminal task_state observation", Observable: true, Status: "OBSERVED", CommittedBoundary: committedBoundary, PrivacyScope: "public_non_fenced_session"},
-						{Field: "ToolCallDelta", AuthoritativeSource: "terminal_task_states", ExtractionRule: "0 for post-turn terminal task_state observation", Observable: true, Status: "OBSERVED", CommittedBoundary: committedBoundary, PrivacyScope: "public_non_fenced_session"},
-						{Field: "EditActionDelta", AuthoritativeSource: "terminal_task_states", ExtractionRule: "0 for post-turn terminal task_state observation", Observable: true, Status: "OBSERVED", CommittedBoundary: committedBoundary, PrivacyScope: "public_non_fenced_session"},
-						{Field: "ProgressObserved", AuthoritativeSource: pSrc, ExtractionRule: pRule, Observable: pSt != ObsUnknown, Status: pAudit, CommittedBoundary: committedBoundary, PrivacyScope: "public_non_fenced_session"},
-						{Field: "VerifyRan/VerifyPassed/VerifyImproved", AuthoritativeSource: vSrc, ExtractionRule: vRule, Observable: vRanSt != ObsUnknown, Status: vAudit, CommittedBoundary: committedBoundary, PrivacyScope: "public_non_fenced_session"},
-						{Field: "FailureObserved/FailureKind", AuthoritativeSource: fSrc, ExtractionRule: fRule, Observable: fSt != ObsUnknown, Status: fAudit, CommittedBoundary: committedBoundary, PrivacyScope: "public_non_fenced_session"},
-						{Field: "ProblemKey", AuthoritativeSource: "terminal_task_states", ExtractionRule: "terminal verification failure class when domain failure observed", Observable: false, Status: "UNKNOWN", CommittedBoundary: committedBoundary, PrivacyScope: "public_non_fenced_session"},
-						{Field: "StrategyFingerprint", AuthoritativeSource: "terminal_task_states", ExtractionRule: "no tool calls in post-turn terminal observation", Observable: false, Status: "UNKNOWN", CommittedBoundary: committedBoundary, PrivacyScope: "public_non_fenced_session"},
-						{Field: "EvidenceRevision/EvidenceDigest", AuthoritativeSource: "causal_prefix_hasher", ExtractionRule: "monotone revision over committed causal prefix + terminal task_state", Observable: true, Status: "OBSERVED", CommittedBoundary: committedBoundary, PrivacyScope: "public_non_fenced_session"},
-						{Field: "ObservedPublicCues", AuthoritativeSource: "causal_prefix", ExtractionRule: "cumulative cues carried from committed prefix", Observable: true, Status: "OBSERVED", CommittedBoundary: committedBoundary, PrivacyScope: "public_non_fenced_session"},
-						{Field: "NewlyReadPrecedentIDs/Locators", AuthoritativeSource: "terminal_task_states", ExtractionRule: "none in post-turn terminal observation", Observable: true, Status: "OBSERVED", CommittedBoundary: committedBoundary, PrivacyScope: "public_non_fenced_session"},
-						{Field: "BudgetKnown/BudgetRemainingRatio", AuthoritativeSource: "none", ExtractionRule: "explicitly marked BudgetKnown=false when unpersisted in Core SQLite", Observable: false, Status: "MISSING_RECORD", CommittedBoundary: committedBoundary, UncertaintyNote: "remaining step/token budget ratio is not persisted in Core SQLite tables", PrivacyScope: "public_non_fenced_session"},
-					},
-				}
-				steps = append(steps, ACIStepInput{
-					StepIndex:           stepNum,
-					TimestampUTC:        tsUTC,
-					ModelRequestDelta:   0,
-					ToolCallDelta:       0,
-					EditActionDelta:     0,
-					ProgressObserved:    pObs,
-					VerifyRan:           vRan,
-					VerifyPassed:        vPassed,
-					VerifyImproved:      vImproved,
-					ProgressState:       pSt,
-					FailureState:        fSt,
-					VerifyRanState:      vRanSt,
-					VerifyPassedState:   vPassedSt,
-					VerifyImprovedState: vImprovedSt,
-					EvidenceAudit:       termAudit,
-					FailureObserved:     fObs,
-					FailureKind:         fKind,
-					ErrorClass:          eClass,
-					ErrorDetail:         eDetail,
-					BudgetKnown:         false,
-					EvidenceRevision:    evRevision,
-					EvidenceDigest:      curDigest,
-					ObservedPublicCues:  slices.Clone(cumulativeCues),
-				})
-			}
-		}
-	}
-
 	return steps, nil
 }
 
 func buildCausalBatches(sess *corpus.Session, msgs []protocol.Message, seqs []int64, toolResultSeqByCallID map[string]int64) []causalBatch {
 	var batches []causalBatch
 	for i := 0; i < len(msgs); {
-		if msgs[i].Role != "assistant" {
+		if msgs[i].Role != "assistant" || msgs[i].Origin == OriginCognitiveHint {
 			i++
 			continue
 		}
@@ -1284,18 +1201,22 @@ func buildCausalBatches(sess *corpus.Session, msgs []protocol.Message, seqs []in
 	return batches
 }
 
-// selectCausalTaskState picks the latest TaskStateSnapshot causally bound to the transcript
-// prefix via CommittedAtSeq > 0 && CommittedAtSeq <= maxCommittedSeq. It NEVER uses later journal
-// timestamps to prove task_state precedence and NEVER assumes the final retained batch owns
-// unbound task_states.
-func selectCausalTaskState(snaps []PublicTaskStateSnapshot, maxCommittedSeq int64) (*PublicTaskStateSnapshot, bool) {
+// selectCausalTaskState picks the latest TaskStateSnapshot causally bound to the current
+// committed step/transcript prefix via EITHER:
+//   - explicit transcript seq binding: CommittedAtSeq > 0 && CommittedAtSeq <= maxCommittedSeq, OR
+//   - Core's authoritative agent_steps step binding: boundStepVersion > 0 && Version <= boundStepVersion.
+// Unbound task_states (neither CommittedAtSeq nor agent_steps binding) NEVER borrow journal
+// timestamps or sessions.updated_at and remain strictly UNKNOWN.
+func selectCausalTaskState(snaps []PublicTaskStateSnapshot, maxCommittedSeq int64, boundStepVersion int64) (*PublicTaskStateSnapshot, bool) {
 	if len(snaps) == 0 {
 		return nil, false
 	}
 	var chosen *PublicTaskStateSnapshot
 	for i := range snaps {
 		s := &snaps[i]
-		if s.CommittedAtSeq > 0 && s.CommittedAtSeq <= maxCommittedSeq {
+		bySeq := s.CommittedAtSeq > 0 && s.CommittedAtSeq <= maxCommittedSeq
+		byStep := boundStepVersion > 0 && s.Version > 0 && s.Version <= boundStepVersion
+		if bySeq || byStep {
 			chosen = s
 		}
 	}

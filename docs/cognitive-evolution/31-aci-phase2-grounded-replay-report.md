@@ -72,7 +72,7 @@ Executed by `TestACIPhase2_03_GroundedPipeline15Scenarios`. Every scenario creat
 
 - **Deterministic Suite Digest (`SuiteSHA256`)**: `b8a7e9906c512b74985450191f2aa4368a1b8d36c1b81a1942b9874f0bbf2635`
 - **Per-Scenario Byte Determinism**: All 15/15 scenarios verified `res1.ReportSHA256 == res2.ReportSHA256` across back-to-back replays of the same SQLite DB.
-- **Total Grounded Steps**: `48` (including `S04`'s dedicated post-turn terminal `VerificationRecord` step with `ModelRequestDelta=0`)
+- **Total Grounded Steps**: `48` (including `S04`'s completion-verified step 3 bound via Core `agent_steps.taskStateVersion` and surviving `sessions.Update(Status="completed")`)
   - `KEEP_SILENT`: `37`
   - `SUGGEST_PRECEDENT`: `4`
   - `INSUFFICIENT_EVIDENCE`: `3`
@@ -84,7 +84,7 @@ Executed by `TestACIPhase2_03_GroundedPipeline15Scenarios`. Every scenario creat
 | 1 | `S01_NormalProgressionSilent` | 2 | `KEEP_SILENT` | `REASON_NORMAL_EXPLORATION_PROGRESSING` | Real `task_states` `WorkCompleted` delta marks `ProgressState=OBSERVED_TRUE` |
 | 2 | `S02_LongHorizonExplorationNotStall` | 6 | `KEEP_SILENT` | `REASON_NORMAL_EXPLORATION_PROGRESSING` | Multi-step read/search exploration with zero failures is never misclassified as stall |
 | 3 | `S03_RepeatedDomainFailureTriggersProbe` | 2 | `NEED_DISAMBIGUATION` | `REASON_NEED_READONLY_PROBE` | Repeated `journal(tool.end)` failures trigger validated L4 `StructuredProbeArgs` (`read_file` with `anchors=true`) |
-| 4 | `S04_RealVerificationRecoveryResetsState` | 3 | `KEEP_SILENT` | `REASON_VERIFICATION_RECOVERED` | Dedicated post-turn terminal `task_states.VerificationRecord` (`passed=true`, `ModelRequestDelta=0`) resets failure streak cleanly without leaking backward |
+| 4 | `S04_RealVerificationRecoveryResetsState` | 3 | `KEEP_SILENT` | `REASON_VERIFICATION_RECOVERED` | Core completion path (`PutTaskState(passed)` -> `AppendStep(step=3, taskStateVersion=v1)` -> `Update(Status="completed")`) binds `VerificationRecord` to step 3 and resets failure streak across session completion |
 | 5 | `S05_ValidPrecedentSuggestsLocatorOnly` | 3 | `SUGGEST_PRECEDENT` | `REASON_SUGGEST_LOCATOR_ONLY` | Real L1/L2/L4 multi-scope precedent emits locator-only suggestion (`ExecuteRepairAllowed=false`, `Calibrated=false`) |
 | 6 | `S06_FalseAnalogySuppressedByAvoidWhen` | 3 | `SUPPRESS_CANDIDATE` | `REASON_FALSE_ANALOGY_AVOID_WHEN` | L4 `AvoidWhen` signature suppresses false-analogy precedent |
 | 7 | `S07_VersionDriftVsConfirmedStale` | 2 | `NEED_DISAMBIGUATION` | `REASON_VERSION_NEEDS_REVALIDATION` | Version-drifted candidate requires read-only probe while confirmed-stale competitor is suppressed (`REASON_L2_CONFIRMED_STALE`) |
@@ -130,7 +130,7 @@ Verified by `TestACIPhase2_01_StructuredProbeArgsAndSolP2Closure` and `TestACIPh
    - `ApplyInterventionalFeedbackWithPolicy` pre-validates the existing `ProbeArgs` digest, version, and provenance closure BEFORE mutating `s` (so tampered arguments can NEVER be blessed with a freshly computed digest), records `LastObservedAt` (or `HasUnboundedRevision=true` if `ObservedAt` is zero), monotonically preserves all `SourceSessions` across rebinding, and fails closed to `SchemaNeedsRevision` on any tamper or provenance-closure error.
    - `collectSchemaProvenanceClosure`, `collectPrecedentProvenanceClosure`, and `collectAuthoritativeSources` all include `ProbeArgs.SourceSessions` alongside `ProvenanceSessions` and `Counterexamples`.
    - `RunGroundedSessionPipeline` rejects duplicate `(CandidateID, CandidateVersion)` keys and duplicate precedent epistemic item IDs fail-closed before graph construction, carries each accepted precedent's own immutable provenance closure directly through L2/L1/delivery, authorizes EVERY precedent's complete provenance closure and L2 `Privacy != PrivacyWithheld` against the step's verified snapshot **BEFORE** constructing/indexing `NavIndex` (so a fenced co-source can never enter L1 indexing, IDF counts, or `TopK=1` ranking displacement), and enforces proven revision availability (`Schema.LastObservedAt` / `AvailableAt <= targetCutoff`) for every revised, promoted, or cross-session schema.
-   - `ConvertPublicSessionToACISteps` binds `task_states` to intermediate/truncated prefixes strictly by `CommittedAtSeq <= batch.MaxCommittedSeq` (never borrowing a later `journal(tool.end)` timestamp), emits an unbound terminal `task_states` step ONLY when committed evidence proves both `lastTS.CreatedAt` and `Verification.UpdatedAt` are strictly after `finalTranscriptBound = max(sessions.updated_at, sess.Created, all journal(tool.end).At)` (so an earlier unbound pass can never be replayed as terminal recovery after later failures), and keeps shell calls without committed `VerificationRecord` strictly `VerifyRanState=UNKNOWN`.
+   - `ConvertPublicSessionToACISteps` binds `task_states` strictly to committed transcript/step boundaries via `CommittedAtSeq <= batch.MaxCommittedSeq` or Core's authoritative contiguous, monotonic `agent_steps[step].taskStateVersion` (never borrowing `journal(tool.end).At` or `sessions.updated_at`), so completed Core sessions retain verification recovery after `sessions.Update(Status="completed")`, earlier passes never clear later failures, unbound `task_states` stay `UNKNOWN`, and shell calls without committed `VerificationRecord` remain strictly `VerifyRanState=UNKNOWN`.
 
 ---
 
