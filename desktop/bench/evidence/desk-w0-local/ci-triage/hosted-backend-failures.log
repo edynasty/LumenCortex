@@ -1,0 +1,4 @@
+backend	Run go test -race -count=1 -timeout=5m ./internal/backend .	2026-12-06T13:41:11.2413200Z --- FAIL: TestHubStreamRepairsAGapFromHistory (0.15s)
+backend	Run go test -race -count=1 -timeout=5m ./internal/backend .	2026-12-06T13:41:11.2426440Z     host_events_test.go:229: no gap was reported: <nil>
+backend	Run go test -race -count=1 -timeout=5m ./internal/backend .	2026-12-06T13:41:11.2428260Z --- FAIL: TestContinueAgentAfterCancelledToolLeavesPairedTranscript (0.26s)
+backend	Run go test -race -count=1 -timeout=5m ./internal/backend .	2026-12-06T13:41:11.2430880Z     lifecycle_test.go:107: run is active in another process or engine (RUN_HELD: the session already has an active run)

@@ -1,0 +1,62 @@
+=== RUN   TestCheckResultsPageAndArtifactsReadAsText
+--- PASS: TestCheckResultsPageAndArtifactsReadAsText (1.28s)
+=== RUN   TestHubStreamRepairsAGapFromHistory
+--- PASS: TestHubStreamRepairsAGapFromHistory (0.20s)
+=== RUN   TestContinueAgentAfterCancelledToolLeavesPairedTranscript
+--- PASS: TestContinueAgentAfterCancelledToolLeavesPairedTranscript (0.32s)
+=== RUN   TestCheckResultsPageAndArtifactsReadAsText
+--- PASS: TestCheckResultsPageAndArtifactsReadAsText (1.15s)
+=== RUN   TestHubStreamRepairsAGapFromHistory
+--- PASS: TestHubStreamRepairsAGapFromHistory (0.22s)
+=== RUN   TestContinueAgentAfterCancelledToolLeavesPairedTranscript
+--- PASS: TestContinueAgentAfterCancelledToolLeavesPairedTranscript (0.32s)
+=== RUN   TestCheckResultsPageAndArtifactsReadAsText
+--- PASS: TestCheckResultsPageAndArtifactsReadAsText (1.05s)
+=== RUN   TestHubStreamRepairsAGapFromHistory
+--- PASS: TestHubStreamRepairsAGapFromHistory (0.21s)
+=== RUN   TestContinueAgentAfterCancelledToolLeavesPairedTranscript
+--- PASS: TestContinueAgentAfterCancelledToolLeavesPairedTranscript (0.33s)
+=== RUN   TestCheckResultsPageAndArtifactsReadAsText
+--- PASS: TestCheckResultsPageAndArtifactsReadAsText (1.08s)
+=== RUN   TestHubStreamRepairsAGapFromHistory
+--- PASS: TestHubStreamRepairsAGapFromHistory (0.19s)
+=== RUN   TestContinueAgentAfterCancelledToolLeavesPairedTranscript
+--- PASS: TestContinueAgentAfterCancelledToolLeavesPairedTranscript (0.32s)
+=== RUN   TestCheckResultsPageAndArtifactsReadAsText
+--- PASS: TestCheckResultsPageAndArtifactsReadAsText (1.06s)
+=== RUN   TestHubStreamRepairsAGapFromHistory
+--- PASS: TestHubStreamRepairsAGapFromHistory (0.19s)
+=== RUN   TestContinueAgentAfterCancelledToolLeavesPairedTranscript
+--- PASS: TestContinueAgentAfterCancelledToolLeavesPairedTranscript (0.32s)
+=== RUN   TestCheckResultsPageAndArtifactsReadAsText
+--- PASS: TestCheckResultsPageAndArtifactsReadAsText (1.05s)
+=== RUN   TestHubStreamRepairsAGapFromHistory
+--- PASS: TestHubStreamRepairsAGapFromHistory (0.20s)
+=== RUN   TestContinueAgentAfterCancelledToolLeavesPairedTranscript
+--- PASS: TestContinueAgentAfterCancelledToolLeavesPairedTranscript (0.32s)
+=== RUN   TestCheckResultsPageAndArtifactsReadAsText
+--- PASS: TestCheckResultsPageAndArtifactsReadAsText (1.00s)
+=== RUN   TestHubStreamRepairsAGapFromHistory
+--- PASS: TestHubStreamRepairsAGapFromHistory (0.19s)
+=== RUN   TestContinueAgentAfterCancelledToolLeavesPairedTranscript
+--- PASS: TestContinueAgentAfterCancelledToolLeavesPairedTranscript (0.32s)
+=== RUN   TestCheckResultsPageAndArtifactsReadAsText
+--- PASS: TestCheckResultsPageAndArtifactsReadAsText (1.02s)
+=== RUN   TestHubStreamRepairsAGapFromHistory
+--- PASS: TestHubStreamRepairsAGapFromHistory (0.20s)
+=== RUN   TestContinueAgentAfterCancelledToolLeavesPairedTranscript
+--- PASS: TestContinueAgentAfterCancelledToolLeavesPairedTranscript (0.30s)
+=== RUN   TestCheckResultsPageAndArtifactsReadAsText
+--- PASS: TestCheckResultsPageAndArtifactsReadAsText (1.07s)
+=== RUN   TestHubStreamRepairsAGapFromHistory
+--- PASS: TestHubStreamRepairsAGapFromHistory (0.20s)
+=== RUN   TestContinueAgentAfterCancelledToolLeavesPairedTranscript
+--- PASS: TestContinueAgentAfterCancelledToolLeavesPairedTranscript (0.33s)
+=== RUN   TestCheckResultsPageAndArtifactsReadAsText
+--- PASS: TestCheckResultsPageAndArtifactsReadAsText (1.08s)
+=== RUN   TestHubStreamRepairsAGapFromHistory
+--- PASS: TestHubStreamRepairsAGapFromHistory (0.19s)
+=== RUN   TestContinueAgentAfterCancelledToolLeavesPairedTranscript
+--- PASS: TestContinueAgentAfterCancelledToolLeavesPairedTranscript (0.32s)
+PASS
+ok  	github.com/edynasty/LumenCortex-Desktop/internal/backend	17.661s

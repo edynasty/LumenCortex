@@ -102,6 +102,8 @@ func TestContinueAgentAfterCancelledToolLeavesPairedTranscript(t *testing.T) {
 		t.Fatalf("Stop reported no active run: %v %v", cancelled, err)
 	}
 	waitIdle(t, r, ctx)
+	// The session projection can become terminal before the supervisor releases the run lock.
+	waitUntil(t, "the cancelled run to release its lock", func() bool { return !r.supervisor.Active(session.ID) })
 
 	if _, err := r.ContinueAgent(ctx, session.ID, "now check the result", cfg); err != nil {
 		t.Fatal(err)

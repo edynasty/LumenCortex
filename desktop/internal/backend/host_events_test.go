@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 
 	"github.com/edynasty/LumenCortex/hostapi"
@@ -198,24 +197,35 @@ func TestHubStreamRepairsAGapFromHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	gate := make(chan struct{})
-	var blocking atomic.Bool
+	release := sync.OnceFunc(func() { close(gate) })
 	rec := &hubRecorder{}
 	deliver := func(n HubEventNotice) {
-		if blocking.Load() {
-			<-gate
-		}
 		rec.deliver(n)
+		if n.Opened {
+			<-gate // Keep the Desktop reader from draining the real Host subscription.
+		}
 	}
 	subscribeHub(t, r, session.ID, "", 1, deliver)
+	t.Cleanup(release) // Unblock delivery before the subscription's cleanup waits for it.
 	ns := rec.await(t, "the opening notice", func(ns []HubEventNotice) bool { _, ok := opened(ns); return ok })
 	open, _ := opened(ns)
-	blocking.Store(true)
 	for i := range 10 {
 		attach(t, r, session.ID, fmt.Sprintf("attach-%d", i))
 	}
-	close(gate)
 	want := historyAfter(t, r, session.ID, open.Cursor)
-	ns = rec.await(t, "the gap repair", func(ns []HubEventNotice) bool { return len(rec.applied()) >= len(want) })
+	release()
+	// History can already have delivered every row before the stream reports its gap.
+	ns = rec.await(t, "the gap repair", func(ns []HubEventNotice) bool {
+		if len(rec.applied()) < len(want) {
+			return false
+		}
+		for _, n := range ns {
+			if n.Gap != nil {
+				return true
+			}
+		}
+		return false
+	})
 	var gap *HubEventGap
 	for _, n := range ns {
 		if n.Gap != nil {

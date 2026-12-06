@@ -15,3 +15,15 @@ Scope: Wave 0 only; `GATE-UNIFIED-4F3ACECD`. Desktop base `5b6d7995c5831752c2a55
 See [raw receipts and checksums](../../bench/evidence/desk-w0-local). `scripts/wave0/freeze-prior-wails.sh` builds the Desktop base with the historical fetchable `9ccc2007` Core pin (not evidence for the new gates). `scripts/wave0/freeze-ipc.sh` builds the supported exact-pin IPC client and a separate earlier IPC SDK client. The manifest records hashes of actual local arm64 binaries; the recipes fix source and toolchain inputs, not OS signing metadata or byte-for-byte cross-machine reproducibility. Do not run older binaries against an active new writer's state or remove their locks.
 
 Local consumer evidence is not hosted Linux/Intel/universal verification or independent acceptance. Neon and Opus must review this exact candidate; Planner owns the final HB-S08 ruling. No Core or main changes, release, or tag.
+
+## Hosted CI triage
+
+[Run 47655758492](https://github.com/edynasty/LumenCortex-Desktop/actions/runs/47655758492) tested implementation commit `5437eb7f57f70c800df4e5765f334918f79cad03` (tree `3e51070a9724a1fc56b667534b8b17c3d95e4ba5`). Frontend checks, hosted universal macOS packaging, the ordinary Go suite, vet, and the real daemon IPC step passed. The backend race job and Linux visual QA job failed.
+
+| Finding | Evidence and disposition |
+| --- | --- |
+| `DESK-W0-CI-01` · P2 | `TestHubStreamRepairsAGapFromHistory` asserted on gap delivery as soon as history rows had arrived. The test now holds the Desktop reader on its opening notice while producing the burst and waits separately for the real Host gap and all rows. Exact history order and no duplicates remain required. |
+| `DESK-W0-CI-02` · P2 | `TestContinueAgentAfterCancelledToolLeavesPairedTranscript` saw a terminal projection before the prior run released its lock (`RUN_HELD`). The test now waits for supervisor teardown before the single Continue call, without retrying the command. Transcript assertions are unchanged. |
+| `DESK-W0-CI-03` · P3, pre-existing | Linux Playwright passed 258/260. The model-fallback status and bilingual narrow-inspector cases failed identically on the untouched Desktop base fixture. Neither test is changed or suppressed. This is not a green Linux visual matrix. |
+
+The scoped race command passed ten repetitions of each changed test and the related check-result continuation test. [Raw receipts](../../bench/evidence/desk-w0-local) preserve the original hosted failures and local verification. The backend follow-up changes only tests, not the Core pin or application binaries. Independent acceptance remains open.
