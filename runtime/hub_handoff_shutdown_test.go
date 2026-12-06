@@ -8,8 +8,10 @@ import (
 	"time"
 )
 
-// A shutdown after the claim moves must keep the store open until the failed
-// target Start returns the claim. Reopening must show the source as its owner.
+// A shutdown before target admission commits must keep the store open until the
+// in-flight handoff exits cleanly, and MUST prove no Task Lease moved before commit.
+// Reopening must show the source holding its exact original lease identity and
+// the target never admitted.
 func TestHubShutdownWaitsForHandoffRollback(t *testing.T) {
 	useGlobalConfig(t, withConcurrency(8, 4))
 	dir := t.TempDir()
@@ -21,14 +23,14 @@ func TestHubShutdownWaitsForHandoffRollback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	moved, release := make(chan struct{}), make(chan struct{})
+	reached, release := make(chan struct{}), make(chan struct{})
 	var releaseOnce sync.Once
 	unblock := func() { releaseOnce.Do(func() { close(release) }) }
 	t.Cleanup(func() {
 		unblock()
 		sup.Close()
 		e.Close()
-		testHookAfterHandoffLeaseTransfer = nil
+		testHookBeforeHandoffStart = nil
 	})
 	p := &handoffProvider{hold: true, gate: make(chan struct{})}
 	source := newParentSession(t, e, p)
@@ -41,24 +43,28 @@ func TestHubShutdownWaitsForHandoffRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.waitRequest(t)
-	if _, err := e.ClaimHubTask(ctx, HubLeaseRequest{Root: source, Unit: "u1", Holder: source, TTL: time.Minute}); err != nil {
+	origLease, err := e.ClaimHubTask(ctx, HubLeaseRequest{Root: source, Unit: "u1", Holder: source, TTL: time.Minute})
+	if err != nil {
 		t.Fatal(err)
 	}
-	testHookAfterHandoffLeaseTransfer = func() { close(moved); <-release }
+	testHookBeforeHandoffStart = func() { close(reached); <-release }
 	result := make(chan error, 1)
 	go func() {
-		_, err := sup.Handoff(ctx, HubHandoff{Source: source, Target: target, Note: "shutdown after transfer"})
+		_, err := sup.Handoff(ctx, HubHandoff{Source: source, Target: target, Note: "shutdown before target commit"})
 		result <- err
 	}()
 	select {
-	case <-moved:
+	case <-reached:
 	case <-time.After(10 * time.Second):
-		t.Fatal("handoff did not transfer the claim")
+		t.Fatal("handoff did not reach pre-commit start boundary")
 	}
+	// Crucial Option A invariant: BEFORE BeginRun commits, ZERO leases have moved to target
+	// (source still holds u1 under its exact original LeaseID).
 	leases, err := e.store.TaskLeases(ctx, source)
-	if err != nil || len(leases) != 1 || leases[0].Holder != target {
-		t.Fatalf("claim before shutdown: %+v, %v", leases, err)
+	if err != nil || len(leases) != 1 || leases[0].Holder != source || leases[0].LeaseID != origLease.LeaseID {
+		t.Fatalf("lease moved before commit: got=%+v (err=%v), want holder=%s leaseId=%s", leases, err, source, origLease.LeaseID)
 	}
+	preCommitLease := leases[0]
 	closed := make(chan error, 1)
 	go func() { closed <- e.Close() }()
 	deadline := time.Now().Add(5 * time.Second)
@@ -79,12 +85,12 @@ func TestHubShutdownWaitsForHandoffRollback(t *testing.T) {
 	go func() { sup.Close(); close(joined) }()
 	select {
 	case err := <-closed:
-		t.Fatalf("Engine.Close returned before handoff rollback: %v", err)
+		t.Fatalf("Engine.Close returned before in-flight handoff finished: %v", err)
 	case <-time.After(100 * time.Millisecond):
 	}
 	select {
 	case <-joined:
-		t.Fatal("concurrent supervisor Close returned before handoff rollback")
+		t.Fatal("concurrent supervisor Close returned before in-flight handoff finished")
 	case <-time.After(100 * time.Millisecond):
 	}
 	unblock()
@@ -94,7 +100,7 @@ func TestHubShutdownWaitsForHandoffRollback(t *testing.T) {
 			t.Fatalf("handoff during shutdown: %v", err)
 		}
 	case <-time.After(10 * time.Second):
-		t.Fatal("handoff did not finish rollback")
+		t.Fatal("handoff did not finish shutdown refusal")
 	}
 	select {
 	case err := <-closed:
@@ -115,11 +121,31 @@ func TestHubShutdownWaitsForHandoffRollback(t *testing.T) {
 	}
 	defer reopened.Close()
 	leases, err = reopened.store.TaskLeases(ctx, source)
-	if err != nil || len(leases) != 1 || leases[0].Holder != source {
-		t.Fatalf("claim after reopen: %+v, %v; want source %s", leases, err, source)
+	if err != nil || len(leases) != 1 || leases[0].Holder != source ||
+		leases[0].LeaseID != preCommitLease.LeaseID || !leases[0].UpdatedAt.Equal(preCommitLease.UpdatedAt) || !leases[0].ExpiresAt.Equal(preCommitLease.ExpiresAt) {
+		t.Fatalf("claim after reopen: %+v, %v; want untouched pre-commit %+v", leases, err, preCommitLease)
 	}
-	page, err := reopened.QueryRuntimeEvents(ctx, RuntimeEventQuery{SessionID: source, Type: "run.stopped", Limit: 10})
-	if err != nil || len(page.Events) != 1 {
-		t.Fatalf("source stop after reopen: %+v, %v", page.Events, err)
+	targetRow, err := reopened.store.Get(ctx, target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if targetRow.Status == "running" || targetRow.RunEpoch != 0 {
+		t.Fatalf("refused handoff admitted target: status=%q epoch=%d", targetRow.Status, targetRow.RunEpoch)
+	}
+	page, err := reopened.QueryRuntimeEvents(ctx, RuntimeEventQuery{SessionID: source, Limit: 200})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stoppedCount int
+	for _, ev := range page.Events {
+		if ev.Type == "run.stopped" {
+			stoppedCount++
+		}
+		if ev.Type == "task.lease.transferred" || ev.Type == "agent.handoff" {
+			t.Fatalf("refused pre-commit shutdown handoff published %s", ev.Type)
+		}
+	}
+	if stoppedCount != 1 {
+		t.Fatalf("source run.stopped after reopen = %d, want 1", stoppedCount)
 	}
 }

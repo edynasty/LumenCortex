@@ -97,9 +97,10 @@ type AgentOptions struct {
 	// Enabled false runs none, and no model request is made for a review.
 	Review *ReviewOptions `json:"review,omitempty"`
 	// Debug configures safe-boundary observation; it never grants tool authority.
-	Debug     *AgentDebugOptions `json:"debug,omitempty"`
-	ownerRun  *managedRun
-	hostStart *hostRunStart
+	Debug         *AgentDebugOptions `json:"debug,omitempty"`
+	ownerRun      *managedRun
+	hostStart     *hostRunStart
+	handoffLeases *session.TaskLeaseTransfer
 	// sessionTask marks an execution child launched under its parent Session, not the creating Turn.
 	sessionTask bool
 
@@ -939,6 +940,7 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 		start.CommitGuard = opts.hostStart.commit
 		start.HostReceipt = opts.hostStart.durableReceipt
 	}
+	start.TaskLeaseTransfer = opts.handoffLeases
 	start.Recovery = opts.recovery
 	if opts.resumeToolCeiling != nil {
 		// Compare the verified ceiling against the registry actually bound to

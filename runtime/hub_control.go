@@ -177,6 +177,10 @@ type HubArgs struct {
 	Target string `json:"target,omitempty"`
 	// Note is the handoff note the target reads; the runtime also writes it into Task State.
 	Note string `json:"note,omitempty"`
+	// Mode selects explicit handoff semantics: "conversation" or "task_transfer".
+	Mode HubHandoffMode `json:"mode,omitempty"`
+	// Leases binds a task_transfer handoff to exact live Task Lease identities.
+	Leases []HubTaskLeaseRef `json:"leases,omitempty"`
 }
 
 // View builds the root's Hub projection. It holds no lock across a command: every part is read from the
@@ -541,7 +545,15 @@ func (s *RunSupervisor) applyHubCommand(ctx context.Context, c HubCommand) (HubC
 		}
 		return s.hubResult(ctx, c, HubAccepted, "steer queued")
 	case HubVerbHandoff:
-		target, err := s.Handoff(ctx, HubHandoff{Source: c.SessionID, Target: args.Target, Agent: args.Agent, Note: args.Note, CommandID: c.CommandID})
+		target, err := s.Handoff(ctx, HubHandoff{
+			Source:    c.SessionID,
+			Target:    args.Target,
+			Agent:     args.Agent,
+			Note:      args.Note,
+			CommandID: c.CommandID,
+			Mode:      args.Mode,
+			Leases:    args.Leases,
+		})
 		if err != nil {
 			return rejectedHub(c, err), err
 		}
@@ -607,6 +619,7 @@ func (s *RunSupervisor) hubRetry(ctx context.Context, c HubCommand) (HubCommandR
 	opts.Input = ""
 	opts.subagents, opts.tasks, opts.ownerRun = nil, nil, nil
 	opts.admission, opts.parentAdmission = nil, nil
+	opts.handoffLeases = nil
 	opts.Debug = nil
 	if _, err := s.Start(ctx, c.SessionID, opts); err != nil {
 		return rejectedHub(c, err), err
@@ -720,6 +733,7 @@ func (s *RunSupervisor) rememberRun(sessionID, runID string, opts AgentOptions) 
 	}
 	opts.subagents, opts.tasks, opts.ownerRun = nil, nil, nil
 	opts.admission, opts.parentAdmission = nil, nil
+	opts.handoffLeases = nil
 	opts.Debug = nil
 	s.mu.Lock()
 	defer s.mu.Unlock()

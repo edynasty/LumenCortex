@@ -17,6 +17,13 @@ import (
 // HubTaskLease is one claim of a work unit.
 type HubTaskLease = session.TaskLease
 
+// HubTaskLeaseRef names one exact live Task Lease (root, unit, holder, lease ID, expiry,
+// and UpdatedAt version token) for exact-CAS task-lease handoff.
+type HubTaskLeaseRef = session.TaskLeaseRef
+
+// HubTransferredTaskLease records the exact before/after identity of one transferred Task Lease.
+type HubTransferredTaskLease = session.TransferredTaskLease
+
 // DefaultHubTaskLeaseTTL is how long a claim survives without renewal. A worker renews at every model
 // step boundary, so the value bounds how long a crashed worker's unit stays unavailable.
 const DefaultHubTaskLeaseTTL = 15 * time.Minute
@@ -165,10 +172,16 @@ func (e *Engine) RecoverExpiredHubTaskLeases(ctx context.Context, root string) (
 	return expired, nil
 }
 
-// TransferHubTaskLeases moves every claim of from to to: the handoff of a work unit's ownership. The
-// moved claims take the receiver's full lease lifetime, because the receiver's first renewal is its
-// first model step. It reports how many moved.
+// TransferHubTaskLeases moves every live claim of from to to: the handoff of a work unit's ownership.
+// Expired rows are never moved or resurrected. The moved claims take the receiver's full lease lifetime,
+// because the receiver's first renewal is its first model step. It reports how many moved.
 func (e *Engine) TransferHubTaskLeases(ctx context.Context, from, to string) (int, error) {
+	if err := e.runtimeEventAccess(ctx, from); err != nil {
+		return 0, err
+	}
+	if err := e.runtimeEventAccess(ctx, to); err != nil {
+		return 0, err
+	}
 	n, err := e.store.MoveTaskLeases(ctx, from, to, DefaultHubTaskLeaseTTL)
 	if err != nil {
 		return 0, err
@@ -177,6 +190,58 @@ func (e *Engine) TransferHubTaskLeases(ctx context.Context, from, to string) (in
 		e.events.publish("task.lease.transferred", from, map[string]any{"from": from, "to": to, "count": n, "ttlMs": DefaultHubTaskLeaseTTL.Milliseconds()})
 	}
 	return n, nil
+}
+
+// TransferHubTaskLeasesExact atomically verifies and transfers the exact live leases named in refs
+// from from to to, binding root, unit, holder, lease ID, expiry, and UpdatedAt version token.
+func (e *Engine) TransferHubTaskLeasesExact(ctx context.Context, from, to string, refs []HubTaskLeaseRef) ([]HubTransferredTaskLease, error) {
+	if err := e.runtimeEventAccess(ctx, from); err != nil {
+		return nil, err
+	}
+	if err := e.runtimeEventAccess(ctx, to); err != nil {
+		return nil, err
+	}
+	for _, ref := range refs {
+		if err := e.runtimeEventAccess(ctx, ref.RootID); err != nil {
+			return nil, err
+		}
+	}
+	moved, err := e.store.TransferTaskLeases(ctx, session.TaskLeaseTransfer{
+		From:   from,
+		To:     to,
+		TTL:    DefaultHubTaskLeaseTTL,
+		Leases: refs,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(moved) > 0 {
+		e.publishLeaseTransferred(from, to, moved)
+	}
+	return moved, nil
+}
+
+// RollbackHubTaskLeaseTransfer reverses only the exact lease transfers recorded in moved.
+// Pre-existing target leases and leases renewed/reclaimed after transfer are never touched.
+func (e *Engine) RollbackHubTaskLeaseTransfer(ctx context.Context, moved []HubTransferredTaskLease) (int, error) {
+	return e.store.RollbackTaskLeases(ctx, moved)
+}
+
+func (e *Engine) publishLeaseTransferred(from, to string, moved []HubTransferredTaskLease) {
+	if len(moved) == 0 {
+		return
+	}
+	units := make([]string, 0, len(moved))
+	for _, m := range moved {
+		units = append(units, m.After.UnitID)
+	}
+	e.events.publish("task.lease.transferred", from, map[string]any{
+		"from":  from,
+		"to":    to,
+		"count": len(moved),
+		"units": units,
+		"ttlMs": DefaultHubTaskLeaseTTL.Milliseconds(),
+	})
 }
 
 // renewHeldLeases is the step-boundary renewal of the run's claims. It runs on the run goroutine and
