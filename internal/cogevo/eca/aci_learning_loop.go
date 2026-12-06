@@ -1816,18 +1816,36 @@ func boundChecksSupersededInEvalResults(dbPath, sessionID string, afterAt, faile
 	return anyUpdated
 }
 
-// hasUnsettledCompletionProposalAfter returns true when Core committed a non-empty text-only
-// assistant completion proposal strictly after afterSeq (`len(ToolCalls)==0 && Content!=""`) that
-// never completed `Loop.recordStep` (absent from Core's authoritative AssistantSeqTaskStateBounds).
-// This distinguishes an interruption occurring AFTER a retry entered the completion gate (e.g.
-// cancelled/deadline inside Evaluator.runCommand before storing a result or emitting
-// checks.blocked_final) from a cancellation BEFORE reaching the completion gate (e.g. cancelled
-// during a model call or tool call, where no unsettled text-only completion proposal exists after
-// afterSeq) (Sol R16 P1).
-func hasUnsettledCompletionProposalAfter(repRec *PublicSessionRecord, afterSeq int64) bool {
-	if repRec == nil || repRec.Session == nil || afterSeq <= 0 || len(repRec.AssistantSeqTaskStateBounds) == 0 {
+type unsettledCompletionProposal struct {
+	Seq   int64
+	RunID string
+	Step  int64
+}
+
+func isPreGateDebugBoundary(boundary string) bool {
+	switch strings.TrimSpace(boundary) {
+	case "BeforeModelCall", "AfterModelCall", "BeforeDelivery":
+		return true
+	default:
 		return false
 	}
+}
+
+func isPreGateLifecycleDenied(errMsg string) bool {
+	msg := strings.TrimSpace(errMsg)
+	return strings.HasPrefix(msg, "lifecycle BeforeDelivery denied:") ||
+		strings.HasPrefix(msg, "lifecycle BeforeModelCall denied:")
+}
+
+// unsettledCompletionProposalsByRun finds committed non-empty text-only assistant completion
+// proposals strictly after afterSeq (`len(ToolCalls)==0 && Content!=""`) that never completed
+// `Loop.recordStep`, joined strictly to Core's authoritative `request_envelopes` table so each
+// unsettled proposal is bound to its exact `(run_id, step)` (Carbon R17-P1-1, Sol R17 P1).
+func unsettledCompletionProposalsByRun(db *sql.DB, sessionID string, repRec *PublicSessionRecord, afterSeq int64) map[string]unsettledCompletionProposal {
+	if db == nil || repRec == nil || repRec.Session == nil || afterSeq <= 0 || !sqliteTableExists(db, "request_envelopes") {
+		return nil
+	}
+	textOnlyAssistantSeq := make(map[int64]bool)
 	msgs := repRec.Session.Msgs
 	seqs := repRec.Session.Seqs
 	for i, m := range msgs {
@@ -1840,7 +1858,200 @@ func hasUnsettledCompletionProposalAfter(repRec *PublicSessionRecord, afterSeq i
 		}
 		if m.Role == "assistant" && len(m.ToolCalls) == 0 && strings.TrimSpace(m.Content) != "" {
 			if _, completed := repRec.AssistantSeqTaskStateBounds[seq]; !completed {
-				return true
+				textOnlyAssistantSeq[seq] = true
+			}
+		}
+	}
+	if len(textOnlyAssistantSeq) == 0 {
+		return nil
+	}
+	hasStepsTable := sqliteTableExists(db, "agent_steps")
+	query := `SELECT r.answered_seq, COALESCE(r.run_id, ''), COALESCE(r.step, 0), 0
+		FROM request_envelopes r
+		WHERE r.session_id = ? AND r.purpose = 'main' AND r.state = 'answered' AND r.answered_seq > ?
+		ORDER BY r.answered_seq ASC`
+	if hasStepsTable {
+		query = `SELECT r.answered_seq, COALESCE(r.run_id, ''), COALESCE(r.step, 0),
+			EXISTS(
+				SELECT 1 FROM agent_steps a
+				WHERE a.session_id = r.session_id
+				  AND json_extract(a.json, '$.projection.requestId') = r.request_id
+			) AS has_step
+			FROM request_envelopes r
+			WHERE r.session_id = ? AND r.purpose = 'main' AND r.state = 'answered' AND r.answered_seq > ?
+			ORDER BY r.answered_seq ASC`
+	}
+	rows, err := db.Query(query, sessionID, afterSeq)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	out := make(map[string]unsettledCompletionProposal)
+	for rows.Next() {
+		var (
+			seq     int64
+			runID   string
+			step    int64
+			hasStep int
+		)
+		if err := rows.Scan(&seq, &runID, &step, &hasStep); err != nil {
+			continue
+		}
+		runID = strings.TrimSpace(runID)
+		if runID == "" || hasStep != 0 || !textOnlyAssistantSeq[seq] {
+			continue
+		}
+		if prev, exists := out[runID]; !exists || seq > prev.Seq {
+			out[runID] = unsettledCompletionProposal{Seq: seq, RunID: runID, Step: step}
+		}
+	}
+	return out
+}
+
+// hasSameRunInterruptedCompletionGateProposal returns true ONLY when a run that committed an
+// unsettled text-only completion proposal strictly after verdictSeq ITSELF exited with
+// `cancelled`/`deadline` AFTER passing pre-delivery debug/hook boundaries (`BeforeModelCall`,
+// `AfterModelCall`, `BeforeDelivery`). This guarantees:
+//   - Cross-run non-cancellation exits (`semantic_unverified` on MaxRepairs exhaustion,
+//     `output_limit` on FinishLength) are NEVER paired with another run's pre-gate cancellation
+//     (Carbon R17-P1-1).
+//   - A retry paused at `BeforeDelivery`/`AfterModelCall` and cancelled before resuming (or denied
+//     by a `BeforeDelivery` lifecycle hook) does NOT supersede a prior valid verdict (Sol R17 P1),
+//     whereas a retry that passed (or resumed past) `BeforeDelivery` and cancelled inside a required
+//     check DOES supersede stale passes/failures with `"unknown"` (Sol R16 P1).
+func hasSameRunInterruptedCompletionGateProposal(db *sql.DB, sessionID string, repRec *PublicSessionRecord, verdictSeq int64, cutoff, evCutoff time.Time) bool {
+	proposalsByRun := unsettledCompletionProposalsByRun(db, sessionID, repRec, verdictSeq)
+	if len(proposalsByRun) == 0 {
+		return false
+	}
+	hasRuntimeEvents := sqliteTableExists(db, "runtime_events")
+	hasSessions := sqliteTableExists(db, "sessions")
+	for runID, prop := range proposalsByRun {
+		inProposalStep := prop.Step <= 0
+		preGatePaused := false
+		preGateDenied := false
+		sawInterrupted := false
+		if hasRuntimeEvents {
+			rows, err := db.Query(`SELECT type, event_json FROM runtime_events WHERE session_id = ? AND run_id = ? ORDER BY cursor ASC`, sessionID, runID)
+			if err == nil {
+				for rows.Next() {
+					var evType, evJSON string
+					if rows.Scan(&evType, &evJSON) != nil {
+						continue
+					}
+					var env struct {
+						At    time.Time       `json:"at"`
+						Phase string          `json:"phase"`
+						Data  json.RawMessage `json:"data"`
+					}
+					if json.Unmarshal([]byte(evJSON), &env) != nil {
+						continue
+					}
+					switch evType {
+					case "llm.complete":
+						var data struct {
+							Step int64 `json:"step"`
+						}
+						if json.Unmarshal(env.Data, &data) == nil && prop.Step > 0 && data.Step == prop.Step {
+							inProposalStep = true
+							preGatePaused = false
+							preGateDenied = false
+						}
+					case "agent.paused":
+						var data struct {
+							Boundary string `json:"boundary"`
+							Step     int64  `json:"step"`
+						}
+						if json.Unmarshal(env.Data, &data) == nil && (prop.Step <= 0 || data.Step == prop.Step) && isPreGateDebugBoundary(data.Boundary) {
+							inProposalStep = true
+							preGatePaused = true
+						}
+					case "debug.agent.state":
+						var data struct {
+							Status string `json:"status"`
+							Phase  string `json:"phase"`
+							Step   int64  `json:"step"`
+						}
+						if json.Unmarshal(env.Data, &data) == nil {
+							phase := strings.TrimSpace(data.Phase)
+							if phase == "" {
+								phase = strings.TrimSpace(env.Phase)
+							}
+							switch strings.TrimSpace(data.Status) {
+							case "paused":
+								if (prop.Step <= 0 || data.Step == prop.Step) && isPreGateDebugBoundary(phase) {
+									inProposalStep = true
+									preGatePaused = true
+								}
+							case "running":
+								if inProposalStep {
+									preGatePaused = false
+								}
+							}
+						}
+					case "agent.resumed":
+						if inProposalStep {
+							preGatePaused = false
+						}
+					case "hook.BeforeDelivery":
+						var data struct {
+							Decision string `json:"decision"`
+							Error    string `json:"error"`
+						}
+						if inProposalStep && json.Unmarshal(env.Data, &data) == nil {
+							if strings.TrimSpace(data.Decision) == "deny" || strings.TrimSpace(data.Error) != "" {
+								preGateDenied = true
+							}
+						}
+					case "hook.AfterModelCall":
+						var data struct {
+							Error string `json:"error"`
+						}
+						if inProposalStep && json.Unmarshal(env.Data, &data) == nil && strings.TrimSpace(data.Error) != "" {
+							preGateDenied = true
+						}
+					case "session.interrupted":
+						var data struct {
+							Kind  string `json:"kind"`
+							Error string `json:"error"`
+						}
+						if json.Unmarshal(env.Data, &data) == nil {
+							kind := strings.TrimSpace(data.Kind)
+							if kind == "cancelled" || kind == "deadline" {
+								if isPreGateLifecycleDenied(data.Error) {
+									preGateDenied = true
+								} else if !preGatePaused && !preGateDenied {
+									if evCutoff.IsZero() || env.At.IsZero() || !env.At.Before(evCutoff) {
+										sawInterrupted = true
+									}
+								}
+							}
+						}
+					}
+				}
+				rows.Close()
+			}
+		}
+		if sawInterrupted {
+			return true
+		}
+		if !preGatePaused && !preGateDenied && hasSessions {
+			var errJSON sql.NullString
+			if qErr := db.QueryRow(`SELECT error_json FROM sessions WHERE id = ? AND current_run_id = ?`, sessionID, runID).Scan(&errJSON); qErr == nil && strings.TrimSpace(errJSON.String) != "" {
+				var cause struct {
+					Kind    string `json:"kind"`
+					Message string `json:"message"`
+					At      string `json:"at"`
+				}
+				if json.Unmarshal([]byte(errJSON.String), &cause) == nil {
+					kind := strings.TrimSpace(cause.Kind)
+					if (kind == "cancelled" || kind == "deadline") && !isPreGateLifecycleDenied(cause.Message) {
+						causeAt, parseErr := time.Parse(time.RFC3339Nano, strings.TrimSpace(cause.At))
+						if parseErr != nil || cutoff.IsZero() || !causeAt.Before(cutoff) {
+							return true
+						}
+					}
+				}
 			}
 		}
 	}
@@ -1853,11 +2064,12 @@ func hasUnsettledCompletionProposalAfter(repRec *PublicSessionRecord, afterSeq i
 //   - host check-approval revocation causing Core's approval gate to return `spec_unapproved` and
 //     exit immediately via `checks.blocked_final` + `session.failed(kind='spec_unapproved')` +
 //     `sessions.error_json` (Sol R14 P1-2, Sol R15 P1-2); and
-//   - cancellation/deadline (`cancelled`/`deadline` in `sessions.error_json` or
-//     `journal(event='session.interrupted')`) bound to an unsettled completion proposal strictly
-//     after verdictSeq (e.g. cancelled inside Evaluator.runCommand before storing an eval_results
-//     row or emitting checks.blocked_final; Sol R16 P1), while NOT invalidating a valid verdict
-//     when cancellation occurred before reaching the completion gate.
+//   - same-run cancellation/deadline (`cancelled`/`deadline` in `runtime_events` or
+//     `sessions.error_json` matching `sessions.current_run_id`) bound via `request_envelopes.run_id`
+//     to an unsettled completion proposal strictly after verdictSeq AFTER passing pre-delivery
+//     debug/hook boundaries (`BeforeDelivery`/`AfterModelCall`; Sol R16 P1, Sol R17 P1, Carbon
+//     R17-P1-1), while NOT invalidating a valid verdict on pre-gate/BeforeDelivery cancellation or
+//     cross-run non-cancellation exits (`semantic_unverified`, `output_limit`).
 //
 // When the latest committed completion-gate attempt did not produce a settled verdict, callers MUST
 // return "unknown" rather than retaining a stale pass (which would falsely promote the schema) or a
@@ -1874,13 +2086,17 @@ func laterUnboundOrUnapprovedGateDecision(dbPath, sessionID string, repRec *Publ
 	if evCutoff.IsZero() {
 		evCutoff = verdictStepAt
 	}
-	unsettledProposal := hasUnsettledCompletionProposalAfter(repRec, verdictSeq)
 	db, err := openSQLiteSnapshotDB(dbPath, false)
 	if err != nil {
 		return false
 	}
 	defer db.Close()
-	// 1. Check persisted terminal session error cause (`sessions.error_json`, written by Loop.finish).
+	// 1. Check same-run interrupted completion-gate proposals (`request_envelopes` + `runtime_events`).
+	if hasSameRunInterruptedCompletionGateProposal(db, sessionID, repRec, verdictSeq, cutoff, evCutoff) {
+		return true
+	}
+	// 2. Check persisted terminal session error cause (`sessions.error_json`, written by Loop.finish)
+	//    for unapproved / gate-infrastructure failure kinds.
 	if sqliteTableExists(db, "sessions") {
 		var errJSON sql.NullString
 		if qErr := db.QueryRow(`SELECT error_json FROM sessions WHERE id = ?`, sessionID).Scan(&errJSON); qErr == nil && strings.TrimSpace(errJSON.String) != "" {
@@ -1889,32 +2105,23 @@ func laterUnboundOrUnapprovedGateDecision(dbPath, sessionID string, repRec *Publ
 				At   string `json:"at"`
 			}
 			if json.Unmarshal([]byte(errJSON.String), &cause) == nil {
-				kind := strings.TrimSpace(cause.Kind)
-				switch kind {
+				switch strings.TrimSpace(cause.Kind) {
 				case "spec_unapproved", "config", "storage", "fenced":
 					causeAt, parseErr := time.Parse(time.RFC3339Nano, strings.TrimSpace(cause.At))
 					if parseErr != nil || cutoff.IsZero() || !causeAt.Before(cutoff) {
 						return true
 					}
-				case "cancelled", "deadline":
-					if unsettledProposal {
-						causeAt, parseErr := time.Parse(time.RFC3339Nano, strings.TrimSpace(cause.At))
-						if parseErr != nil || cutoff.IsZero() || !causeAt.Before(cutoff) {
-							return true
-						}
-					}
 				}
 			}
 		}
 	}
-	// 2. Check persisted Core journal events (`session.failed` with unapproved/gate-infra kind,
-	//    `session.interrupted` with cancelled/deadline bound to an unsettled completion proposal,
+	// 3. Check persisted Core journal events (`session.failed` with unapproved/gate-infra kind,
 	//    or a strictly later `checks.blocked_final` that has ZERO top-level runtime `eval_results`
 	//    rows in `(cutoff, blockedAt]` proving the gate decision never executed a check).
 	if !sqliteTableExists(db, "journal") {
 		return false
 	}
-	rows, err := db.Query(`SELECT at, event, payload_json FROM journal WHERE event IN ('checks.blocked_final', 'session.failed', 'session.interrupted') AND json_extract(payload_json, '$.sessionId') = ? ORDER BY seq ASC`, sessionID)
+	rows, err := db.Query(`SELECT at, event, payload_json FROM journal WHERE event IN ('checks.blocked_final', 'session.failed') AND json_extract(payload_json, '$.sessionId') = ? ORDER BY seq ASC`, sessionID)
 	if err != nil {
 		return false
 	}
@@ -1957,24 +2164,6 @@ func laterUnboundOrUnapprovedGateDecision(dbPath, sessionID string, repRec *Publ
 			if json.Unmarshal([]byte(payloadJSON), &payload) == nil {
 				switch strings.TrimSpace(payload.Data.Kind) {
 				case "spec_unapproved", "config", "storage", "fenced":
-					return true
-				}
-			}
-		case "session.interrupted":
-			if !unsettledProposal {
-				continue
-			}
-			if !evCutoff.IsZero() && evAt.Before(evCutoff) {
-				continue
-			}
-			var payload struct {
-				Data struct {
-					Kind string `json:"kind"`
-				} `json:"data"`
-			}
-			if json.Unmarshal([]byte(payloadJSON), &payload) == nil {
-				switch strings.TrimSpace(payload.Data.Kind) {
-				case "cancelled", "deadline":
 					return true
 				}
 			}

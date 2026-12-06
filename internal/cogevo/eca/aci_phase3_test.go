@@ -2374,6 +2374,737 @@ func TestACIPhase3_02_FullGroundedExperienceLearningLoop(t *testing.T) {
 			t.Fatalf("Sol R16 P1 Part B regression: Turn 2 cancelled DURING required check MUST supersede Turn 1's stale pass and block schema promotion: %+v", cicOut)
 		}
 
+		// Sol R17 P1 Part C: Cancellation while paused at the `BeforeDelivery` breakpoint
+		// (Turn 2 commits text-only reply before BeforeDelivery, pauses at BeforeDelivery, then
+		// cancels without resuming -> 0 required checks run, no step recorded -> MUST preserve
+		// Turn 1's valid pass and promote to SchemaValidated!).
+		wsBD := t.TempDir()
+		bdFiles := buggyFiles()
+		bdFiles["test_reconcile.py"] = "import sys\nsys.dont_write_bytecode = True\n" + bdFiles["test_reconcile.py"]
+		writeFixtureFiles(t, wsBD, bdFiles)
+		initP3GitRepo(t, wsBD)
+		if err := os.WriteFile(filepath.Join(wsBD, config.FileName), []byte(`{"checks":{"reconcile":{"kind":"semantic","command":"python3 test_reconcile.py","required":true,"files":[]}}}`), 0o644); err != nil {
+			t.Fatalf("Sol R17 P1 Part C write checks config: %v", err)
+		}
+		bdXDG := t.TempDir()
+		if resolved, rErr := filepath.EvalSymlinks(bdXDG); rErr == nil {
+			bdXDG = resolved
+		}
+		bdLCDir := filepath.Join(bdXDG, "lumencortex")
+		if err := os.MkdirAll(bdLCDir, 0o755); err != nil {
+			t.Fatalf("Sol R17 P1 Part C mkdir xdg: %v", err)
+		}
+		bdGlobalCfg, _ := json.Marshal(map[string]any{
+			"trustedWorkspaces": []string{wsBD},
+			"model":             "offline/scripted",
+			"providers": map[string]any{
+				"offline": map[string]any{
+					"settings": map[string]any{"baseURL": "http://127.0.0.1:9/v1"},
+					"models":   map[string]any{"scripted": map[string]any{"modelID": "scripted"}},
+				},
+			},
+		})
+		if err := os.WriteFile(filepath.Join(bdLCDir, config.FileName), bdGlobalCfg, 0o644); err != nil {
+			t.Fatalf("Sol R17 P1 Part C write global config: %v", err)
+		}
+		t.Setenv("XDG_CONFIG_HOME", bdXDG)
+		bdStateDir := t.TempDir()
+		bdProv := &p3ScriptedProvider{
+			model: "scripted",
+			responses: []protocol.ProviderResponse{
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "bd1", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 test_reconcile.py"}`)}}}},
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "bd2", Name: "read_file", Arguments: json.RawMessage(`{"path":"fees.py","start_line":1,"end_line":5}`)}}}},
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "bd3", Name: "replace_in_file", Arguments: json.RawMessage(`{"path":"fees.py","old_text":"    per_leg = total_fee // legs\n    # BUG: remainder_dropped_truncation\n    return [per_leg for _ in range(legs)]","new_text":"    per_leg, rem = divmod(total_fee, legs)\n    return [per_leg + (1 if i < rem else 0) for i in range(legs)]"}`)}}}},
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "bd4", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 test_reconcile.py"}`)}}}},
+				{Message: protocol.Message{Content: "Fixed fee conservation; Turn 1 completion gate passes."}},
+				{Message: protocol.Message{Content: "Turn 2 reply committed before BeforeDelivery pause; cancelled before gate runs."}},
+			},
+		}
+		bdEng, err := runtime.Open(runtime.Options{
+			Workspace: wsBD,
+			RepoDir:   bdStateDir,
+			ProviderFactory: func(config.ResolvedModel) (protocol.Provider, error) {
+				return bdProv, nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("Sol R17 P1 Part C runtime.Open: %v", err)
+		}
+		bdCheckState, err := bdEng.CheckApprovalState(ctx)
+		if err != nil || len(bdCheckState.Checks) == 0 {
+			bdEng.Close()
+			t.Fatalf("Sol R17 P1 Part C CheckApprovalState: err=%v checks=%d", err, len(bdCheckState.Checks))
+		}
+		if _, err := bdEng.ApproveChecks(ctx, runtime.ApproveChecksRequest{
+			SetDigest:  bdCheckState.SetDigest,
+			ApprovedBy: runtime.ApprovedByUser,
+			Actor:      "aci-phase3-sol-r17-p1-before-delivery",
+		}); err != nil {
+			bdEng.Close()
+			t.Fatalf("Sol R17 P1 Part C ApproveChecks: %v", err)
+		}
+		bdHandle, err := bdEng.NewSession(ctx, runtime.SessionOptions{Goal: "Sol R17 P1 Part C BeforeDelivery cancel preserves valid pass"})
+		if err != nil {
+			bdEng.Close()
+			t.Fatalf("Sol R17 P1 Part C NewSession: %v", err)
+		}
+		if _, err := bdEng.RunAgent(ctx, bdHandle.ID, runtime.AgentOptions{
+			Policy:   "full",
+			ModelRef: "offline/scripted",
+			MaxSteps: 8,
+			Verification: &runtime.VerificationOptions{
+				RequireSemantic: true,
+				MaxRepairs:      2,
+			},
+		}); err != nil {
+			bdEng.Close()
+			t.Fatalf("Sol R17 P1 Part C Turn 1 pass err: %v", err)
+		}
+		time.Sleep(5 * time.Millisecond)
+		bdEvents, bdUnsub := bdEng.Events(256)
+		bdTurn2Ctx, bdTurn2Cancel := context.WithCancel(ctx)
+		bdDone := make(chan error, 1)
+		go func() {
+			_, runErr := bdEng.RunAgent(bdTurn2Ctx, bdHandle.ID, runtime.AgentOptions{
+				Policy:   "full",
+				ModelRef: "offline/scripted",
+				MaxSteps: 4,
+				Input:    "Pause at BeforeDelivery and cancel before completion gate runs.",
+				Verification: &runtime.VerificationOptions{
+					RequireSemantic: true,
+					MaxRepairs:      2,
+				},
+				Debug: &runtime.AgentDebugOptions{
+					Breakpoints: []runtime.AgentDebugBreakpoint{{ID: "bp-before-delivery", Event: "BeforeDelivery", Enabled: true}},
+				},
+			})
+			bdDone <- runErr
+		}()
+		bdPaused := false
+		bdTimer := time.NewTimer(10 * time.Second)
+	waitBDPause:
+		for {
+			select {
+			case ev := <-bdEvents:
+				if ev.SessionID == bdHandle.ID && ev.Type == "agent.paused" {
+					var pdata struct {
+						Boundary string `json:"boundary"`
+					}
+					if json.Unmarshal(ev.Data, &pdata) == nil && pdata.Boundary == "BeforeDelivery" {
+						bdPaused = true
+						break waitBDPause
+					}
+				}
+			case err := <-bdDone:
+				bdTimer.Stop()
+				bdUnsub()
+				bdTurn2Cancel()
+				bdEng.Close()
+				t.Fatalf("Sol R17 P1 Part C Turn 2 exited before BeforeDelivery pause: %v", err)
+			case <-bdTimer.C:
+				break waitBDPause
+			}
+		}
+		bdTimer.Stop()
+		bdTurn2Cancel()
+		bdTurn2Err := <-bdDone
+		bdUnsub()
+		bdDB := filepath.Join(bdEng.StateInfo().Path, "lumencortex.db")
+		bdEng.Close()
+		if !bdPaused {
+			t.Fatalf("Sol R17 P1 Part C never observed agent.paused(BeforeDelivery)")
+		}
+		if bdTurn2Err == nil || !errors.Is(bdTurn2Err, context.Canceled) {
+			t.Fatalf("Sol R17 P1 Part C expected context.Canceled on BeforeDelivery cancel, got: %v", bdTurn2Err)
+		}
+		rawBDDB, err := sql.Open("sqlite3", bdDB)
+		if err != nil {
+			t.Fatalf("Sol R17 P1 Part C open bdDB: %v", err)
+		}
+		var bdEvalCount, bdPauseEvents int
+		if err := rawBDDB.QueryRow(`SELECT COUNT(*) FROM eval_results WHERE session_id = ? AND provenance = 'runtime'`, bdHandle.ID).Scan(&bdEvalCount); err != nil {
+			rawBDDB.Close()
+			t.Fatalf("Sol R17 P1 Part C count eval_results: %v", err)
+		}
+		if err := rawBDDB.QueryRow(`SELECT COUNT(*) FROM runtime_events WHERE session_id = ? AND type = 'debug.agent.state' AND json_extract(event_json, '$.data.status') = 'paused' AND json_extract(event_json, '$.data.phase') = 'BeforeDelivery'`, bdHandle.ID).Scan(&bdPauseEvents); err != nil {
+			rawBDDB.Close()
+			t.Fatalf("Sol R17 P1 Part C count debug.agent.state paused: %v", err)
+		}
+		rawBDDB.Close()
+		if bdEvalCount != 1 || bdPauseEvents < 1 {
+			t.Fatalf("Sol R17 P1 Part C expected evalCount=1 and debug.agent.state(paused,BeforeDelivery)>=1, got eval=%d paused=%d", bdEvalCount, bdPauseEvents)
+		}
+		bdRecs, err := eca.LoadPublicSessionRecordsFromSQLite(bdDB, false)
+		if err != nil {
+			t.Fatalf("Sol R17 P1 Part C load bdDB: %v", err)
+		}
+		var bdRec *eca.PublicSessionRecord
+		for _, r := range bdRecs {
+			if r.Session != nil && r.Session.ID == bdHandle.ID {
+				bdRec = r
+				break
+			}
+		}
+		if bdRec == nil {
+			t.Fatalf("Sol R17 P1 Part C missing session %s", bdHandle.ID)
+		}
+		sessionDBs[bdHandle.ID] = bdDB
+		clonedSchemaBD := *artifact.Precedent.Schema
+		clonedArtBD := *artifact
+		clonedArtBD.Precedent.Schema = &clonedSchemaBD
+		clonedArtBD.CompetingEpistemicItems = append([]eca.EpistemicItem(nil), artifact.CompetingEpistemicItems...)
+		bdOut, err := eca.ReplicateLearnedPrecedent(ctx, &clonedArtBD, bdRec, eca.ReplicationEvidenceRequest{
+			LineageRoot:           "lineage_sol_r17_p1_before_delivery_cancel",
+			DistinguishingContext: "before_delivery_pause_cancel_preserves_pass",
+			RequireIndependent:    true,
+			SnapshotWorld:         snapshotFor(&clonedArtBD),
+		})
+		if err != nil {
+			t.Fatalf("Sol R17 P1 Part C replication err: %v", err)
+		}
+		if bdOut.VerdictStatus != "passed" || !bdOut.VerifiedSuccess || bdOut.LifecycleAfter != eca.SchemaValidated {
+			t.Fatalf("Sol R17 P1 Part C regression: Turn 2 cancelled while paused at BeforeDelivery MUST preserve Turn 1's valid pass: %+v", bdOut)
+		}
+
+		// Sol R17 P1 Part D (positive control): Turn 2 pauses at BeforeDelivery, RESUMES via
+		// ControlAgentDebug(Action="continue"), enters Evaluator.runCommand, and cancels while the
+		// required check is executing -> MUST STILL supersede Turn 1's stale pass with UNKNOWN!
+		wsBDR := t.TempDir()
+		sigDirBDR := t.TempDir()
+		armFileBDR := filepath.Join(sigDirBDR, "arm_bdr_block")
+		startedFileBDR := filepath.Join(sigDirBDR, "bdr_check_started")
+		armPyBDR, _ := json.Marshal(armFileBDR)
+		startedPyBDR, _ := json.Marshal(startedFileBDR)
+		bdrFiles := buggyFiles()
+		bdrFiles["test_reconcile.py"] = "import os, sys, time\n" +
+			"sys.dont_write_bytecode = True\n" +
+			"if os.path.exists(" + string(armPyBDR) + "):\n" +
+			"    with open(" + string(startedPyBDR) + ", 'w') as f:\n" +
+			"        f.write('started')\n" +
+			"    time.sleep(30)\n" +
+			"from fees import split_fee_cents\n" +
+			"class ReconciliationDriftError(Exception): pass\n" +
+			"if sum(split_fee_cents(10000, 335, 3)) != 335:\n" +
+			"    raise ReconciliationDriftError('fee_conservation_drift')\n" +
+			"print('OK')\n"
+		writeFixtureFiles(t, wsBDR, bdrFiles)
+		initP3GitRepo(t, wsBDR)
+		if err := os.WriteFile(filepath.Join(wsBDR, config.FileName), []byte(`{"checks":{"reconcile":{"kind":"semantic","command":"python3 test_reconcile.py","required":true,"files":[]}}}`), 0o644); err != nil {
+			t.Fatalf("Sol R17 P1 Part D write checks config: %v", err)
+		}
+		bdrXDG := t.TempDir()
+		if resolved, rErr := filepath.EvalSymlinks(bdrXDG); rErr == nil {
+			bdrXDG = resolved
+		}
+		bdrLCDir := filepath.Join(bdrXDG, "lumencortex")
+		if err := os.MkdirAll(bdrLCDir, 0o755); err != nil {
+			t.Fatalf("Sol R17 P1 Part D mkdir xdg: %v", err)
+		}
+		bdrGlobalCfg, _ := json.Marshal(map[string]any{
+			"trustedWorkspaces": []string{wsBDR},
+			"model":             "offline/scripted",
+			"providers": map[string]any{
+				"offline": map[string]any{
+					"settings": map[string]any{"baseURL": "http://127.0.0.1:9/v1"},
+					"models":   map[string]any{"scripted": map[string]any{"modelID": "scripted"}},
+				},
+			},
+		})
+		if err := os.WriteFile(filepath.Join(bdrLCDir, config.FileName), bdrGlobalCfg, 0o644); err != nil {
+			t.Fatalf("Sol R17 P1 Part D write global config: %v", err)
+		}
+		t.Setenv("XDG_CONFIG_HOME", bdrXDG)
+		bdrStateDir := t.TempDir()
+		bdrProv := &p3ScriptedProvider{
+			model: "scripted",
+			responses: []protocol.ProviderResponse{
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "bdr1", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 test_reconcile.py"}`)}}}},
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "bdr2", Name: "read_file", Arguments: json.RawMessage(`{"path":"fees.py","start_line":1,"end_line":5}`)}}}},
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "bdr3", Name: "replace_in_file", Arguments: json.RawMessage(`{"path":"fees.py","old_text":"    per_leg = total_fee // legs\n    # BUG: remainder_dropped_truncation\n    return [per_leg for _ in range(legs)]","new_text":"    per_leg, rem = divmod(total_fee, legs)\n    return [per_leg + (1 if i < rem else 0) for i in range(legs)]"}`)}}}},
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "bdr4", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 test_reconcile.py"}`)}}}},
+				{Message: protocol.Message{Content: "Fixed fee conservation; Turn 1 completion gate passes."}},
+				{Message: protocol.Message{Content: "Turn 2 resumes past BeforeDelivery and cancels inside required check."}},
+			},
+		}
+		bdrEng, err := runtime.Open(runtime.Options{
+			Workspace: wsBDR,
+			RepoDir:   bdrStateDir,
+			ProviderFactory: func(config.ResolvedModel) (protocol.Provider, error) {
+				return bdrProv, nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("Sol R17 P1 Part D runtime.Open: %v", err)
+		}
+		bdrCheckState, err := bdrEng.CheckApprovalState(ctx)
+		if err != nil || len(bdrCheckState.Checks) == 0 {
+			bdrEng.Close()
+			t.Fatalf("Sol R17 P1 Part D CheckApprovalState: err=%v checks=%d", err, len(bdrCheckState.Checks))
+		}
+		if _, err := bdrEng.ApproveChecks(ctx, runtime.ApproveChecksRequest{
+			SetDigest:  bdrCheckState.SetDigest,
+			ApprovedBy: runtime.ApprovedByUser,
+			Actor:      "aci-phase3-sol-r17-p1-resumed-in-check",
+		}); err != nil {
+			bdrEng.Close()
+			t.Fatalf("Sol R17 P1 Part D ApproveChecks: %v", err)
+		}
+		bdrHandle, err := bdrEng.NewSession(ctx, runtime.SessionOptions{Goal: "Sol R17 P1 Part D resumed BeforeDelivery in-check cancel clears stale pass"})
+		if err != nil {
+			bdrEng.Close()
+			t.Fatalf("Sol R17 P1 Part D NewSession: %v", err)
+		}
+		if _, err := bdrEng.RunAgent(ctx, bdrHandle.ID, runtime.AgentOptions{
+			Policy:   "full",
+			ModelRef: "offline/scripted",
+			MaxSteps: 8,
+			Verification: &runtime.VerificationOptions{
+				RequireSemantic: true,
+				MaxRepairs:      2,
+			},
+		}); err != nil {
+			bdrEng.Close()
+			t.Fatalf("Sol R17 P1 Part D Turn 1 pass err: %v", err)
+		}
+		if err := os.WriteFile(armFileBDR, []byte("block"), 0o644); err != nil {
+			bdrEng.Close()
+			t.Fatalf("Sol R17 P1 Part D write armFileBDR: %v", err)
+		}
+		time.Sleep(5 * time.Millisecond)
+		bdrEvents, bdrUnsub := bdrEng.Events(256)
+		bdrTurn2Ctx, bdrTurn2Cancel := context.WithCancel(ctx)
+		bdrDone := make(chan error, 1)
+		go func() {
+			_, runErr := bdrEng.RunAgent(bdrTurn2Ctx, bdrHandle.ID, runtime.AgentOptions{
+				Policy:   "full",
+				ModelRef: "offline/scripted",
+				MaxSteps: 4,
+				Input:    "Pause at BeforeDelivery, resume into gate, cancel during check.",
+				Verification: &runtime.VerificationOptions{
+					RequireSemantic: true,
+					MaxRepairs:      2,
+				},
+				Debug: &runtime.AgentDebugOptions{
+					Breakpoints: []runtime.AgentDebugBreakpoint{{ID: "bp-before-delivery-resume", Event: "BeforeDelivery", Enabled: true}},
+				},
+			})
+			bdrDone <- runErr
+		}()
+		var (
+			bdrRunID    string
+			bdrRevision uint64
+			bdrPaused   bool
+		)
+		bdrTimer := time.NewTimer(10 * time.Second)
+	waitBDRPause:
+		for {
+			select {
+			case ev := <-bdrEvents:
+				if ev.SessionID == bdrHandle.ID && ev.Type == "agent.paused" {
+					var pdata struct {
+						RunID    string `json:"runId"`
+						Boundary string `json:"boundary"`
+						Revision uint64 `json:"revision"`
+					}
+					if json.Unmarshal(ev.Data, &pdata) == nil && pdata.Boundary == "BeforeDelivery" {
+						bdrRunID = pdata.RunID
+						if bdrRunID == "" {
+							bdrRunID = ev.RunID
+						}
+						bdrRevision = pdata.Revision
+						bdrPaused = true
+						break waitBDRPause
+					}
+				}
+			case err := <-bdrDone:
+				bdrTimer.Stop()
+				bdrUnsub()
+				bdrTurn2Cancel()
+				bdrEng.Close()
+				t.Fatalf("Sol R17 P1 Part D Turn 2 exited before BeforeDelivery pause: %v", err)
+			case <-bdrTimer.C:
+				break waitBDRPause
+			}
+		}
+		bdrTimer.Stop()
+		if !bdrPaused {
+			bdrUnsub()
+			bdrTurn2Cancel()
+			<-bdrDone
+			bdrEng.Close()
+			t.Fatalf("Sol R17 P1 Part D never observed agent.paused(BeforeDelivery)")
+		}
+		if _, err := bdrEng.ControlAgentDebug(ctx, runtime.AgentDebugCommand{
+			SessionID: bdrHandle.ID,
+			RunID:     bdrRunID,
+			Revision:  bdrRevision,
+			Action:    "continue",
+		}); err != nil {
+			bdrUnsub()
+			bdrTurn2Cancel()
+			<-bdrDone
+			bdrEng.Close()
+			t.Fatalf("Sol R17 P1 Part D ControlAgentDebug continue err: %v", err)
+		}
+		bdrStarted := false
+		bdrWaitDeadline := time.Now().Add(10 * time.Second)
+		for time.Now().Before(bdrWaitDeadline) {
+			if _, sErr := os.Stat(startedFileBDR); sErr == nil {
+				bdrStarted = true
+				break
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		bdrTurn2Cancel()
+		bdrTurn2Err := <-bdrDone
+		bdrUnsub()
+		bdrDB := filepath.Join(bdrEng.StateInfo().Path, "lumencortex.db")
+		bdrEng.Close()
+		if !bdrStarted {
+			t.Fatalf("Sol R17 P1 Part D resumed check never started (err=%v)", bdrTurn2Err)
+		}
+		if bdrTurn2Err == nil || !errors.Is(bdrTurn2Err, context.Canceled) {
+			t.Fatalf("Sol R17 P1 Part D expected context.Canceled after resume in check, got: %v", bdrTurn2Err)
+		}
+		bdrRecs, err := eca.LoadPublicSessionRecordsFromSQLite(bdrDB, false)
+		if err != nil {
+			t.Fatalf("Sol R17 P1 Part D load bdrDB: %v", err)
+		}
+		var bdrRec *eca.PublicSessionRecord
+		for _, r := range bdrRecs {
+			if r.Session != nil && r.Session.ID == bdrHandle.ID {
+				bdrRec = r
+				break
+			}
+		}
+		if bdrRec == nil {
+			t.Fatalf("Sol R17 P1 Part D missing session %s", bdrHandle.ID)
+		}
+		sessionDBs[bdrHandle.ID] = bdrDB
+		clonedSchemaBDR := *artifact.Precedent.Schema
+		clonedArtBDR := *artifact
+		clonedArtBDR.Precedent.Schema = &clonedSchemaBDR
+		clonedArtBDR.CompetingEpistemicItems = append([]eca.EpistemicItem(nil), artifact.CompetingEpistemicItems...)
+		bdrOut, err := eca.ReplicateLearnedPrecedent(ctx, &clonedArtBDR, bdrRec, eca.ReplicationEvidenceRequest{
+			LineageRoot:           "lineage_sol_r17_p1_before_delivery_resumed_cancel",
+			DistinguishingContext: "before_delivery_resumed_in_check_cancel_blocks_pass",
+			RequireIndependent:    true,
+			SnapshotWorld:         snapshotFor(&clonedArtBDR),
+		})
+		if err != nil {
+			t.Fatalf("Sol R17 P1 Part D replication err: %v", err)
+		}
+		if bdrOut.VerdictStatus != "unknown" || bdrOut.VerifiedSuccess || bdrOut.LifecycleAfter != eca.SchemaCandidate {
+			t.Fatalf("Sol R17 P1 Part D regression: resumed BeforeDelivery cancelled in required check MUST clear stale pass: %+v", bdrOut)
+		}
+
+		// Carbon R17-P1-1 Part E (Reproducer A — failed path + MaxRepairs exhaustion + Turn 2
+		// pre-gate cancellation): Turn 1 (MaxRepairs=1) fails closed twice; Proposal #2 exits
+		// semantic_unverified before recordStep (leaving an unmapped assistant seq in Turn 1).
+		// Turn 2 cancels inside Provider.Complete (0 Turn 2 proposals). Cross-run pairing MUST NOT
+		// erase Turn 1's proven failed counterexample / L2 conflict!
+		wsMaxRep := t.TempDir()
+		mrFiles := buggyFiles()
+		mrFiles["test_reconcile.py"] = "import sys\nsys.dont_write_bytecode = True\n" + mrFiles["test_reconcile.py"]
+		writeFixtureFiles(t, wsMaxRep, mrFiles)
+		initP3GitRepo(t, wsMaxRep)
+		if err := os.WriteFile(filepath.Join(wsMaxRep, config.FileName), []byte(`{"checks":{"reconcile":{"kind":"semantic","command":"python3 test_reconcile.py","required":true,"files":[]}}}`), 0o644); err != nil {
+			t.Fatalf("Carbon R17-P1-1 Part E write checks config: %v", err)
+		}
+		mrXDG := t.TempDir()
+		if resolved, rErr := filepath.EvalSymlinks(mrXDG); rErr == nil {
+			mrXDG = resolved
+		}
+		mrLCDir := filepath.Join(mrXDG, "lumencortex")
+		if err := os.MkdirAll(mrLCDir, 0o755); err != nil {
+			t.Fatalf("Carbon R17-P1-1 Part E mkdir xdg: %v", err)
+		}
+		mrGlobalCfg, _ := json.Marshal(map[string]any{
+			"trustedWorkspaces": []string{wsMaxRep},
+			"model":             "offline/scripted",
+			"providers": map[string]any{
+				"offline": map[string]any{
+					"settings": map[string]any{"baseURL": "http://127.0.0.1:9/v1"},
+					"models":   map[string]any{"scripted": map[string]any{"modelID": "scripted"}},
+				},
+			},
+		})
+		if err := os.WriteFile(filepath.Join(mrLCDir, config.FileName), mrGlobalCfg, 0o644); err != nil {
+			t.Fatalf("Carbon R17-P1-1 Part E write global config: %v", err)
+		}
+		t.Setenv("XDG_CONFIG_HOME", mrXDG)
+		mrStateDir := t.TempDir()
+		var cancelMRTurn2 context.CancelFunc
+		mrProv := &p3ScriptedProvider{
+			model: "scripted",
+			responses: []protocol.ProviderResponse{
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "mr1", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 test_reconcile.py"}`)}}}},
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "mr2", Name: "read_file", Arguments: json.RawMessage(`{"path":"fees.py","start_line":1,"end_line":5}`)}}}},
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "mr3", Name: "replace_in_file", Arguments: json.RawMessage(`{"path":"fees.py","old_text":"    per_leg = total_fee // legs\n    # BUG: remainder_dropped_truncation\n    return [per_leg for _ in range(legs)]","new_text":"    per_leg = total_fee // legs\n    # still broken\n    return [per_leg for _ in range(legs)]"}`)}}}},
+				{Message: protocol.Message{Content: "Turn 1 Proposal #1: reconcile fails closed (attempt 1, recordStep runs)."}},
+				{Message: protocol.Message{Content: "Turn 1 Proposal #2: reconcile fails closed (MaxRepairs=1 exhausted -> semantic_unverified before recordStep)."}},
+				{Message: protocol.Message{Content: "Turn 2 pre-gate cancelled during Complete; must never be committed."}},
+			},
+			onRequest: func(callIdx int, _ protocol.ProviderRequest) {
+				if callIdx == 5 && cancelMRTurn2 != nil {
+					cancelMRTurn2()
+				}
+			},
+		}
+		mrEng, err := runtime.Open(runtime.Options{
+			Workspace: wsMaxRep,
+			RepoDir:   mrStateDir,
+			ProviderFactory: func(config.ResolvedModel) (protocol.Provider, error) {
+				return mrProv, nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("Carbon R17-P1-1 Part E runtime.Open: %v", err)
+		}
+		mrCheckState, err := mrEng.CheckApprovalState(ctx)
+		if err != nil || len(mrCheckState.Checks) == 0 {
+			mrEng.Close()
+			t.Fatalf("Carbon R17-P1-1 Part E CheckApprovalState: err=%v checks=%d", err, len(mrCheckState.Checks))
+		}
+		if _, err := mrEng.ApproveChecks(ctx, runtime.ApproveChecksRequest{
+			SetDigest:  mrCheckState.SetDigest,
+			ApprovedBy: runtime.ApprovedByUser,
+			Actor:      "aci-phase3-carbon-r17-max-repairs",
+		}); err != nil {
+			mrEng.Close()
+			t.Fatalf("Carbon R17-P1-1 Part E ApproveChecks: %v", err)
+		}
+		mrHandle, err := mrEng.NewSession(ctx, runtime.SessionOptions{Goal: "Carbon R17-P1-1 Part E MaxRepairs exhaustion + Turn 2 pre-gate cancel preserves counterexample"})
+		if err != nil {
+			mrEng.Close()
+			t.Fatalf("Carbon R17-P1-1 Part E NewSession: %v", err)
+		}
+		if _, err := mrEng.RunAgent(ctx, mrHandle.ID, runtime.AgentOptions{
+			Policy:   "full",
+			ModelRef: "offline/scripted",
+			MaxSteps: 10,
+			Verification: &runtime.VerificationOptions{
+				RequireSemantic: true,
+				MaxRepairs:      1,
+			},
+		}); err == nil {
+			mrEng.Close()
+			t.Fatalf("Carbon R17-P1-1 Part E expected Turn 1 semantic_unverified error, got nil")
+		}
+		time.Sleep(5 * time.Millisecond)
+		mrTurn2Ctx, mrTurn2Cancel := context.WithCancel(ctx)
+		cancelMRTurn2 = mrTurn2Cancel
+		if _, err := mrEng.RunAgent(mrTurn2Ctx, mrHandle.ID, runtime.AgentOptions{
+			Policy:   "full",
+			ModelRef: "offline/scripted",
+			MaxSteps: 4,
+			Input:    "Follow-up cancelled before gate.",
+			Verification: &runtime.VerificationOptions{
+				RequireSemantic: true,
+				MaxRepairs:      1,
+			},
+		}); err == nil || !errors.Is(err, context.Canceled) {
+			mrTurn2Cancel()
+			mrEng.Close()
+			t.Fatalf("Carbon R17-P1-1 Part E expected Turn 2 context.Canceled, got: %v", err)
+		}
+		mrTurn2Cancel()
+		mrDB := filepath.Join(mrEng.StateInfo().Path, "lumencortex.db")
+		mrEng.Close()
+		mrRecs, err := eca.LoadPublicSessionRecordsFromSQLite(mrDB, false)
+		if err != nil {
+			t.Fatalf("Carbon R17-P1-1 Part E load mrDB: %v", err)
+		}
+		var mrRec *eca.PublicSessionRecord
+		for _, r := range mrRecs {
+			if r.Session != nil && r.Session.ID == mrHandle.ID {
+				mrRec = r
+				break
+			}
+		}
+		if mrRec == nil {
+			t.Fatalf("Carbon R17-P1-1 Part E missing session %s", mrHandle.ID)
+		}
+		sessionDBs[mrHandle.ID] = mrDB
+		clonedSchemaMR := *artifact.Precedent.Schema
+		clonedArtMR := *artifact
+		clonedArtMR.Precedent.Schema = &clonedSchemaMR
+		clonedArtMR.CompetingEpistemicItems = append([]eca.EpistemicItem(nil), artifact.CompetingEpistemicItems...)
+		mrOut, err := eca.ReplicateLearnedPrecedent(ctx, &clonedArtMR, mrRec, eca.ReplicationEvidenceRequest{
+			LineageRoot:           "lineage_carbon_r17_max_repairs_cross_run",
+			DistinguishingContext: "max_repairs_exhaustion_plus_turn2_pregate_cancel_preserves_fail",
+			RequireIndependent:    true,
+			SnapshotWorld:         snapshotFor(&clonedArtMR),
+		})
+		if err != nil {
+			t.Fatalf("Carbon R17-P1-1 Part E replication err: %v", err)
+		}
+		if !mrOut.FailureMatched || !mrOut.ProbeMatched || !mrOut.RepairAttempted ||
+			mrOut.VerdictStatus != "failed" || mrOut.VerifiedSuccess ||
+			!mrOut.CounterexampleRecorded || !mrOut.L2ConflictItemAdded {
+			t.Fatalf("Carbon R17-P1-1 Part E regression: Turn 1 MaxRepairs exhaustion + Turn 2 pre-gate cancel MUST preserve failed counterexample and L2 conflict: %+v", mrOut)
+		}
+
+		// Carbon R17-P1-1 Part F (Reproducer B — 3-turn cross-run pairing on passed path):
+		// Turn 1 passes semantic gate; Turn 2 cancels in Provider.Complete (0 proposals);
+		// Turn 3 returns truncated FinishLength reply (output_limit exit before recordStep).
+		// Turn 3's unmapped output_limit reply MUST NEVER pair with Turn 2's cancelled event!
+		ws3T := t.TempDir()
+		t3Files := buggyFiles()
+		t3Files["test_reconcile.py"] = "import sys\nsys.dont_write_bytecode = True\n" + t3Files["test_reconcile.py"]
+		writeFixtureFiles(t, ws3T, t3Files)
+		initP3GitRepo(t, ws3T)
+		if err := os.WriteFile(filepath.Join(ws3T, config.FileName), []byte(`{"checks":{"reconcile":{"kind":"semantic","command":"python3 test_reconcile.py","required":true,"files":[]}}}`), 0o644); err != nil {
+			t.Fatalf("Carbon R17-P1-1 Part F write checks config: %v", err)
+		}
+		t3XDG := t.TempDir()
+		if resolved, rErr := filepath.EvalSymlinks(t3XDG); rErr == nil {
+			t3XDG = resolved
+		}
+		t3LCDir := filepath.Join(t3XDG, "lumencortex")
+		if err := os.MkdirAll(t3LCDir, 0o755); err != nil {
+			t.Fatalf("Carbon R17-P1-1 Part F mkdir xdg: %v", err)
+		}
+		t3GlobalCfg, _ := json.Marshal(map[string]any{
+			"trustedWorkspaces": []string{ws3T},
+			"model":             "offline/scripted",
+			"providers": map[string]any{
+				"offline": map[string]any{
+					"settings": map[string]any{"baseURL": "http://127.0.0.1:9/v1"},
+					"models":   map[string]any{"scripted": map[string]any{"modelID": "scripted"}},
+				},
+			},
+		})
+		if err := os.WriteFile(filepath.Join(t3LCDir, config.FileName), t3GlobalCfg, 0o644); err != nil {
+			t.Fatalf("Carbon R17-P1-1 Part F write global config: %v", err)
+		}
+		t.Setenv("XDG_CONFIG_HOME", t3XDG)
+		t3StateDir := t.TempDir()
+		var cancelT3Turn2 context.CancelFunc
+		t3Turn2Called := false
+		t3Prov := &p3ScriptedProvider{
+			model: "scripted",
+			responses: []protocol.ProviderResponse{
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "t31", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 test_reconcile.py"}`)}}}},
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "t32", Name: "read_file", Arguments: json.RawMessage(`{"path":"fees.py","start_line":1,"end_line":5}`)}}}},
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "t33", Name: "replace_in_file", Arguments: json.RawMessage(`{"path":"fees.py","old_text":"    per_leg = total_fee // legs\n    # BUG: remainder_dropped_truncation\n    return [per_leg for _ in range(legs)]","new_text":"    per_leg, rem = divmod(total_fee, legs)\n    return [per_leg + (1 if i < rem else 0) for i in range(legs)]"}`)}}}},
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "t34", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 test_reconcile.py"}`)}}}},
+				{Message: protocol.Message{Content: "Fixed fee conservation; Turn 1 completion gate passes."}},
+				{FinishReason: protocol.FinishLength, Message: protocol.Message{Content: "Turn 3 truncated follow-up hitting output_limit before recordStep."}},
+			},
+			onRequest: func(callIdx int, _ protocol.ProviderRequest) {
+				if callIdx == 5 && !t3Turn2Called && cancelT3Turn2 != nil {
+					t3Turn2Called = true
+					cancelT3Turn2()
+				}
+			},
+		}
+		t3Eng, err := runtime.Open(runtime.Options{
+			Workspace: ws3T,
+			RepoDir:   t3StateDir,
+			ProviderFactory: func(config.ResolvedModel) (protocol.Provider, error) {
+				return t3Prov, nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("Carbon R17-P1-1 Part F runtime.Open: %v", err)
+		}
+		t3CheckState, err := t3Eng.CheckApprovalState(ctx)
+		if err != nil || len(t3CheckState.Checks) == 0 {
+			t3Eng.Close()
+			t.Fatalf("Carbon R17-P1-1 Part F CheckApprovalState: err=%v checks=%d", err, len(t3CheckState.Checks))
+		}
+		if _, err := t3Eng.ApproveChecks(ctx, runtime.ApproveChecksRequest{
+			SetDigest:  t3CheckState.SetDigest,
+			ApprovedBy: runtime.ApprovedByUser,
+			Actor:      "aci-phase3-carbon-r17-3turn-output-limit",
+		}); err != nil {
+			t3Eng.Close()
+			t.Fatalf("Carbon R17-P1-1 Part F ApproveChecks: %v", err)
+		}
+		t3Handle, err := t3Eng.NewSession(ctx, runtime.SessionOptions{Goal: "Carbon R17-P1-1 Part F 3-turn cancel + FinishLength preserves Turn 1 pass"})
+		if err != nil {
+			t3Eng.Close()
+			t.Fatalf("Carbon R17-P1-1 Part F NewSession: %v", err)
+		}
+		if _, err := t3Eng.RunAgent(ctx, t3Handle.ID, runtime.AgentOptions{
+			Policy:   "full",
+			ModelRef: "offline/scripted",
+			MaxSteps: 8,
+			Verification: &runtime.VerificationOptions{
+				RequireSemantic: true,
+				MaxRepairs:      2,
+			},
+		}); err != nil {
+			t3Eng.Close()
+			t.Fatalf("Carbon R17-P1-1 Part F Turn 1 pass err: %v", err)
+		}
+		time.Sleep(5 * time.Millisecond)
+		t3Turn2Ctx, t3Turn2Cancel := context.WithCancel(ctx)
+		cancelT3Turn2 = t3Turn2Cancel
+		if _, err := t3Eng.RunAgent(t3Turn2Ctx, t3Handle.ID, runtime.AgentOptions{
+			Policy:   "full",
+			ModelRef: "offline/scripted",
+			MaxSteps: 4,
+			Input:    "Turn 2 cancelled before gate.",
+			Verification: &runtime.VerificationOptions{
+				RequireSemantic: true,
+				MaxRepairs:      2,
+			},
+		}); err == nil || !errors.Is(err, context.Canceled) {
+			t3Turn2Cancel()
+			t3Eng.Close()
+			t.Fatalf("Carbon R17-P1-1 Part F expected Turn 2 context.Canceled, got: %v", err)
+		}
+		t3Turn2Cancel()
+		time.Sleep(5 * time.Millisecond)
+		if _, err := t3Eng.RunAgent(ctx, t3Handle.ID, runtime.AgentOptions{
+			Policy:   "full",
+			ModelRef: "offline/scripted",
+			MaxSteps: 4,
+			Input:    "Turn 3 truncated reply hitting output_limit.",
+			Verification: &runtime.VerificationOptions{
+				RequireSemantic: true,
+				MaxRepairs:      2,
+			},
+		}); err == nil {
+			t3Eng.Close()
+			t.Fatalf("Carbon R17-P1-1 Part F expected Turn 3 output_limit error, got nil")
+		}
+		t3DB := filepath.Join(t3Eng.StateInfo().Path, "lumencortex.db")
+		t3Eng.Close()
+		t3Recs, err := eca.LoadPublicSessionRecordsFromSQLite(t3DB, false)
+		if err != nil {
+			t.Fatalf("Carbon R17-P1-1 Part F load t3DB: %v", err)
+		}
+		var t3Rec *eca.PublicSessionRecord
+		for _, r := range t3Recs {
+			if r.Session != nil && r.Session.ID == t3Handle.ID {
+				t3Rec = r
+				break
+			}
+		}
+		if t3Rec == nil {
+			t.Fatalf("Carbon R17-P1-1 Part F missing session %s", t3Handle.ID)
+		}
+		sessionDBs[t3Handle.ID] = t3DB
+		clonedSchemaT3 := *artifact.Precedent.Schema
+		clonedArtT3 := *artifact
+		clonedArtT3.Precedent.Schema = &clonedSchemaT3
+		clonedArtT3.CompetingEpistemicItems = append([]eca.EpistemicItem(nil), artifact.CompetingEpistemicItems...)
+		t3Out, err := eca.ReplicateLearnedPrecedent(ctx, &clonedArtT3, t3Rec, eca.ReplicationEvidenceRequest{
+			LineageRoot:           "lineage_carbon_r17_3turn_output_limit",
+			DistinguishingContext: "turn2_pregate_cancel_plus_turn3_output_limit_preserves_pass",
+			RequireIndependent:    true,
+			SnapshotWorld:         snapshotFor(&clonedArtT3),
+		})
+		if err != nil {
+			t.Fatalf("Carbon R17-P1-1 Part F replication err: %v", err)
+		}
+		if t3Out.VerdictStatus != "passed" || !t3Out.VerifiedSuccess || t3Out.LifecycleAfter != eca.SchemaValidated {
+			t.Fatalf("Carbon R17-P1-1 Part F regression: Turn 2 pre-gate cancel + Turn 3 FinishLength output_limit MUST preserve Turn 1's valid pass: %+v", t3Out)
+		}
+
 		// Sol R15 P1-1 regression (exact-command obligation: a later non-closed episode containing
 		// ONLY an unrelated check with episode_status='scope_changed' MUST NOT erase an exact-command
 		// closed failure on `reconcile`!):
