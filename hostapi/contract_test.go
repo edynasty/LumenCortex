@@ -510,6 +510,12 @@ func isV13Field(dto, name string) bool {
 }
 
 func isV14Field(dto, name string) bool {
+	if name == "resourceRevision" {
+		switch dto {
+		case "WorkspaceView", "SessionView", "RunView", "TaskView", "TaskStateView", "EventEnvelope":
+			return true
+		}
+	}
 	switch dto {
 	case "RunView":
 		return name == "owner"

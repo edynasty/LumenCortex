@@ -1225,6 +1225,9 @@
         "reliability": {
           "type": "string"
         },
+        "resourceRevision": {
+          "type": "string"
+        },
         "runId": {
           "type": "string"
         },
@@ -2599,6 +2602,9 @@
         "owner": {
           "type": "string"
         },
+        "resourceRevision": {
+          "type": "string"
+        },
         "runId": {
           "type": "string"
         },
@@ -2954,6 +2960,9 @@
         },
         "pinned": {
           "type": "boolean"
+        },
+        "resourceRevision": {
+          "type": "string"
         },
         "sessionId": {
           "type": "string"
@@ -3550,6 +3559,9 @@
         "readyForReview": {
           "type": "boolean"
         },
+        "resourceRevision": {
+          "type": "string"
+        },
         "revision": {
           "type": "string"
         },
@@ -3627,6 +3639,9 @@
           "type": "string"
         },
         "resolutionBy": {
+          "type": "string"
+        },
+        "resourceRevision": {
           "type": "string"
         },
         "revision": {
@@ -4194,6 +4209,9 @@
           "type": "string"
         },
         "path": {
+          "type": "string"
+        },
+        "resourceRevision": {
           "type": "string"
         },
         "stateMode": {

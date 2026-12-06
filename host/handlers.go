@@ -172,10 +172,12 @@ func (f *WorkspaceFacade) workspaceView() (hostapi.WorkspaceView, error) {
 	// the view never claims more than Core would grant.
 	cfg, err := config.Load(f.workspacePath)
 	trusted := err == nil && cfg.Effective().Trusted
-	return hostapi.WorkspaceView{
+	v := hostapi.WorkspaceView{
 		WorkspaceID: f.workspaceID, Path: f.workspacePath, DisplayName: filepath.Base(f.workspacePath),
 		Trusted: trusted, StateMode: string(f.engine.StateInfo().Mode),
-	}, nil
+	}
+	v.ResourceRevision = WorkspaceResourceRevision(v, f.engine.StateInfo().DBIncarnation)
+	return v, nil
 }
 
 func handleDescribeWorkspace(_ context.Context, h *callEnv, raw json.RawMessage) (any, error) {
@@ -209,6 +211,7 @@ func sessionView(info runtime.SessionInfo) hostapi.SessionView {
 			v.Title, v.Pinned, v.Archived = ui.Title, ui.Pinned, ui.Archived
 		}
 	}
+	v.ResourceRevision = SessionResourceRevision(v)
 	return v
 }
 
@@ -649,6 +652,7 @@ func handleGetExecution(ctx context.Context, h *callEnv, raw json.RawMessage) (a
 	if obs.Epoch > 0 {
 		v.SessionEpoch = strconv.FormatInt(obs.Epoch, 10)
 	}
+	v.ResourceRevision = RunResourceRevision(v)
 	return v, nil
 }
 
@@ -787,6 +791,7 @@ func handleTaskState(ctx context.Context, h *callEnv, raw json.RawMessage) (any,
 			return nil, err
 		}
 	}
+	v.ResourceRevision = TaskResourceRevision(ts.SessionID, ts.Version, ts.PendingEdits, "", ts.ReadyForReview, false, ts.Unavailable)
 	return v, nil
 }
 

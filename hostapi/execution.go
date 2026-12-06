@@ -129,8 +129,10 @@ type RunView struct {
 	SessionEpoch    string        `json:"sessionEpoch,omitempty"`
 	ActiveHere      bool          `json:"activeHere"`
 	Owner           string        `json:"owner,omitempty"`
-	CancelRequested bool          `json:"cancelRequested,omitempty"`
-	StartedAt       *time.Time    `json:"startedAt,omitempty"`
+	CancelRequested bool       `json:"cancelRequested,omitempty"`
+	StartedAt       *time.Time `json:"startedAt,omitempty"`
+	// ResourceRevision (Host API 1.4) is an opaque equality token for this run observation; never ordered.
+	ResourceRevision string `json:"resourceRevision,omitempty"`
 }
 
 // ---- jobs ----

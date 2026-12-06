@@ -71,6 +71,8 @@ type WorkspaceView struct {
 	DisplayName string `json:"displayName"`
 	Trusted     bool   `json:"trusted"`
 	StateMode   string `json:"stateMode,omitempty"`
+	// ResourceRevision (Host API 1.4) is an opaque equality/CAS token; never compare by ordering.
+	ResourceRevision string `json:"resourceRevision,omitempty"`
 }
 
 // DescribeWorkspaceRequest reads the workspace view.
@@ -128,6 +130,8 @@ type SessionView struct {
 	Kind      string  `json:"kind"`
 	Final     *string `json:"final,omitempty"`
 	ErrorKind string  `json:"errorKind,omitempty"`
+	// ResourceRevision (Host API 1.4) is an opaque equality token for this session view; never ordered.
+	ResourceRevision string `json:"resourceRevision,omitempty"`
 }
 
 // CreateSessionRequest creates a session. Input is the first transcript row; empty uses Goal. The

@@ -947,13 +947,15 @@ func workspaceViewForEngine(wsID string, eng *runtime.Engine) hostapi.WorkspaceV
 	info := eng.StateInfo()
 	cfg, err := config.Load(info.Workspace)
 	trusted := err == nil && cfg.Effective().Trusted
-	return hostapi.WorkspaceView{
+	v := hostapi.WorkspaceView{
 		WorkspaceID: wsID,
 		Path:        info.Workspace,
 		DisplayName: filepath.Base(info.Workspace),
 		StateMode:   string(info.Mode),
 		Trusted:     trusted,
 	}
+	v.ResourceRevision = host.WorkspaceResourceRevision(v, info.DBIncarnation)
+	return v
 }
 
 func toInventoryView(inv runtime.HostResourceInventory) hostapi.HostResourceInventoryView {

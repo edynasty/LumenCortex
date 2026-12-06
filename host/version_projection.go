@@ -53,13 +53,34 @@ func ProjectResponse(minor int, method string, raw json.RawMessage) (json.RawMes
 			remove = []string{"approvalRevision"}
 		}
 	case "TaskStateView":
+		remove = []string{"resourceRevision"}
 		if minor < 1 {
-			remove = []string{"notificationsTruncated"}
+			remove = append(remove, "notificationsTruncated")
 		}
+	case "TaskView":
+		remove = []string{"resourceRevision"}
+	case "WorkspaceView":
+		remove = []string{"resourceRevision"}
+	case "SessionView":
+		remove = []string{"resourceRevision"}
 	case "RunView":
-		remove = []string{"owner"}
+		remove = []string{"owner", "resourceRevision"}
+	case "HandshakeResponse", "WorkspaceOpenView":
+		return projectNestedField(raw, "workspace", "resourceRevision")
+	case "WorkspaceListView":
+		return projectNestedSliceField(raw, "workspaces", "workspace", "resourceRevision")
+	case "SessionPage":
+		return projectSliceFields(raw, "sessions", "resourceRevision")
+	case "SessionRow":
+		return projectNestedField(raw, "session", "resourceRevision")
+	case "SessionRowPage":
+		return projectNestedSliceField(raw, "sessions", "session", "resourceRevision")
+	case "EventPage", "EventsHistoryPage":
+		return projectSliceFields(raw, "events", "resourceRevision")
+	case "EventDetailView":
+		return projectNestedField(raw, "event", "resourceRevision")
 	case "ActiveRunsView":
-		return projectActiveRuns(raw)
+		return projectSliceFields(raw, "runs", "activeHere", "owner")
 	}
 	if len(remove) == 0 {
 		return raw, nil
@@ -74,7 +95,7 @@ func ProjectResponse(minor int, method string, raw json.RawMessage) (json.RawMes
 	return json.Marshal(fields)
 }
 
-func projectActiveRuns(raw json.RawMessage) (json.RawMessage, error) {
+func projectNestedField(raw json.RawMessage, nestedKey string, removeKeys ...string) (json.RawMessage, error) {
 	if string(raw) == "null" {
 		return raw, nil
 	}
@@ -82,23 +103,93 @@ func projectActiveRuns(raw json.RawMessage) (json.RawMessage, error) {
 	if err := json.Unmarshal(raw, &obj); err != nil {
 		return nil, err
 	}
-	runsRaw, ok := obj["runs"]
-	if !ok || string(runsRaw) == "null" {
+	nestedRaw, ok := obj[nestedKey]
+	if !ok || string(nestedRaw) == "null" {
 		return raw, nil
 	}
-	var runs []map[string]json.RawMessage
-	if err := json.Unmarshal(runsRaw, &runs); err != nil {
+	var nested map[string]json.RawMessage
+	if err := json.Unmarshal(nestedRaw, &nested); err != nil {
 		return nil, err
 	}
-	for i := range runs {
-		delete(runs[i], "activeHere")
-		delete(runs[i], "owner")
+	for _, k := range removeKeys {
+		delete(nested, k)
 	}
-	encodedRuns, err := json.Marshal(runs)
+	encoded, err := json.Marshal(nested)
 	if err != nil {
 		return nil, err
 	}
-	obj["runs"] = encodedRuns
+	obj[nestedKey] = encoded
+	return json.Marshal(obj)
+}
+
+func projectSliceFields(raw json.RawMessage, sliceKey string, removeKeys ...string) (json.RawMessage, error) {
+	if string(raw) == "null" {
+		return raw, nil
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return nil, err
+	}
+	sliceRaw, ok := obj[sliceKey]
+	if !ok || string(sliceRaw) == "null" {
+		return raw, nil
+	}
+	var items []map[string]json.RawMessage
+	if err := json.Unmarshal(sliceRaw, &items); err != nil {
+		return nil, err
+	}
+	for i := range items {
+		for _, k := range removeKeys {
+			delete(items[i], k)
+		}
+	}
+	encoded, err := json.Marshal(items)
+	if err != nil {
+		return nil, err
+	}
+	obj[sliceKey] = encoded
+	return json.Marshal(obj)
+}
+
+func projectNestedSliceField(raw json.RawMessage, sliceKey, nestedKey string, removeKeys ...string) (json.RawMessage, error) {
+	if string(raw) == "null" {
+		return raw, nil
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return nil, err
+	}
+	sliceRaw, ok := obj[sliceKey]
+	if !ok || string(sliceRaw) == "null" {
+		return raw, nil
+	}
+	var items []map[string]json.RawMessage
+	if err := json.Unmarshal(sliceRaw, &items); err != nil {
+		return nil, err
+	}
+	for i := range items {
+		nestedRaw, ok := items[i][nestedKey]
+		if !ok || string(nestedRaw) == "null" {
+			continue
+		}
+		var nested map[string]json.RawMessage
+		if err := json.Unmarshal(nestedRaw, &nested); err != nil {
+			return nil, err
+		}
+		for _, k := range removeKeys {
+			delete(nested, k)
+		}
+		encoded, err := json.Marshal(nested)
+		if err != nil {
+			return nil, err
+		}
+		items[i][nestedKey] = encoded
+	}
+	encodedSlice, err := json.Marshal(items)
+	if err != nil {
+		return nil, err
+	}
+	obj[sliceKey] = encodedSlice
 	return json.Marshal(obj)
 }
 
