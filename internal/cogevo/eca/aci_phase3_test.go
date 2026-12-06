@@ -1811,8 +1811,350 @@ func TestACIPhase3_02_FullGroundedExperienceLearningLoop(t *testing.T) {
 			t.Fatalf("Sol R14 P1-2 regression: unapproved Step B gate decision MUST supersede Step A's closed failure and stay UNKNOWN with 0 counterexamples/L2 conflicts: %+v", revOut)
 		}
 
-		// Sol R14 P1-3 regression (unrelated later closed episode containing ONLY an unrelated
-		// timed-out check MUST NOT erase a valid commandless counterexample bound to `reconcile`!):
+		// Sol R15 P1-2 regression (revoked check approval after a PASSING Turn 1 -> spec_unapproved
+		// on Turn 2 without any new eval_results row or TaskState verification snapshot MUST NOT
+		// leave a stale pass that promotes the schema!):
+		wsPassRev := t.TempDir()
+		passRevFiles := buggyFiles()
+		passRevFiles["test_reconcile.py"] = "import sys; sys.dont_write_bytecode = True\n" + passRevFiles["test_reconcile.py"]
+		writeFixtureFiles(t, wsPassRev, passRevFiles)
+		initP3GitRepo(t, wsPassRev)
+		passRevCfgPath := filepath.Join(wsPassRev, config.FileName)
+		if err := os.WriteFile(passRevCfgPath, []byte(`{"checks":{"reconcile":{"kind":"semantic","command":"python3 test_reconcile.py","required":true,"files":[]}}}`), 0o644); err != nil {
+			t.Fatalf("Sol R15 P1-2 write checks config: %v", err)
+		}
+		passRevXDG := t.TempDir()
+		if resolved, rErr := filepath.EvalSymlinks(passRevXDG); rErr == nil {
+			passRevXDG = resolved
+		}
+		passRevLCDir := filepath.Join(passRevXDG, "lumencortex")
+		if err := os.MkdirAll(passRevLCDir, 0o755); err != nil {
+			t.Fatalf("Sol R15 P1-2 mkdir xdg: %v", err)
+		}
+		passRevGlobalCfg, _ := json.Marshal(map[string]any{
+			"trustedWorkspaces": []string{wsPassRev},
+			"model":             "offline/scripted",
+			"providers": map[string]any{
+				"offline": map[string]any{
+					"settings": map[string]any{"baseURL": "http://127.0.0.1:9/v1"},
+					"models":   map[string]any{"scripted": map[string]any{"modelID": "scripted"}},
+				},
+			},
+		})
+		if err := os.WriteFile(filepath.Join(passRevLCDir, config.FileName), passRevGlobalCfg, 0o644); err != nil {
+			t.Fatalf("Sol R15 P1-2 write global config: %v", err)
+		}
+		t.Setenv("XDG_CONFIG_HOME", passRevXDG)
+		passRevStateDir := t.TempDir()
+		passRevProv := &p3ScriptedProvider{
+			model: "scripted",
+			responses: []protocol.ProviderResponse{
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "pr1", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 test_reconcile.py"}`)}}}},
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "pr2", Name: "read_file", Arguments: json.RawMessage(`{"path":"fees.py","start_line":1,"end_line":5}`)}}}},
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "pr3", Name: "replace_in_file", Arguments: json.RawMessage(`{"path":"fees.py","old_text":"    per_leg = total_fee // legs\n    # BUG: remainder_dropped_truncation\n    return [per_leg for _ in range(legs)]","new_text":"    per_leg, rem = divmod(total_fee, legs)\n    return [per_leg + (1 if i < rem else 0) for i in range(legs)]"}`)}}}},
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "pr4", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 test_reconcile.py"}`)}}}},
+				{Message: protocol.Message{Content: "Fixed fee conservation; Turn 1 completion gate passes."}},
+				{Message: protocol.Message{Content: "Retrying completion gate on Turn 2 after host revoked check approval without editing."}},
+			},
+		}
+		passRevEng, err := runtime.Open(runtime.Options{
+			Workspace: wsPassRev,
+			RepoDir:   passRevStateDir,
+			ProviderFactory: func(config.ResolvedModel) (protocol.Provider, error) {
+				return passRevProv, nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("Sol R15 P1-2 runtime.Open: %v", err)
+		}
+		passRevCheckState, err := passRevEng.CheckApprovalState(ctx)
+		if err != nil || len(passRevCheckState.Checks) == 0 {
+			passRevEng.Close()
+			t.Fatalf("Sol R15 P1-2 CheckApprovalState: err=%v checks=%d", err, len(passRevCheckState.Checks))
+		}
+		if _, err := passRevEng.ApproveChecks(ctx, runtime.ApproveChecksRequest{
+			SetDigest:  passRevCheckState.SetDigest,
+			ApprovedBy: runtime.ApprovedByUser,
+			Actor:      "aci-phase3-sol-r15-p1-2",
+		}); err != nil {
+			passRevEng.Close()
+			t.Fatalf("Sol R15 P1-2 ApproveChecks: %v", err)
+		}
+		passRevHandle, err := passRevEng.NewSession(ctx, runtime.SessionOptions{Goal: "Sol R15 P1-2 unapproved retry after pass must not promote"})
+		if err != nil {
+			passRevEng.Close()
+			t.Fatalf("Sol R15 P1-2 NewSession: %v", err)
+		}
+		if _, err := passRevEng.RunAgent(ctx, passRevHandle.ID, runtime.AgentOptions{
+			Policy:   "full",
+			ModelRef: "offline/scripted",
+			MaxSteps: 8,
+			Verification: &runtime.VerificationOptions{
+				RequireSemantic: true,
+				MaxRepairs:      2,
+			},
+		}); err != nil {
+			passRevEng.Close()
+			t.Fatalf("Sol R15 P1-2 expected Turn 1 to pass semantic completion gate, got: %v", err)
+		}
+		passRevDB := filepath.Join(passRevEng.StateInfo().Path, "lumencortex.db")
+		// Positive control BEFORE revocation: Turn 1 alone passes and promotes SchemaCandidate -> SchemaValidated.
+		rawPassRevPreDB, err := sql.Open("sqlite3", passRevDB)
+		if err != nil {
+			passRevEng.Close()
+			t.Fatalf("Sol R15 P1-2 open passRevDB pre: %v", err)
+		}
+		var passRevEvalBefore int
+		if err := rawPassRevPreDB.QueryRow(`SELECT COUNT(*) FROM eval_results WHERE session_id = ? AND provenance = 'runtime'`, passRevHandle.ID).Scan(&passRevEvalBefore); err != nil {
+			rawPassRevPreDB.Close()
+			passRevEng.Close()
+			t.Fatalf("Sol R15 P1-2 count eval_results pre: %v", err)
+		}
+		rawPassRevPreDB.Close()
+		if passRevEvalBefore != 1 {
+			passRevEng.Close()
+			t.Fatalf("Sol R15 P1-2 expected 1 eval_results row after passing Turn 1, got %d", passRevEvalBefore)
+		}
+		passRevPreRecs, err := eca.LoadPublicSessionRecordsFromSQLite(passRevDB, false)
+		if err != nil {
+			passRevEng.Close()
+			t.Fatalf("Sol R15 P1-2 load passRevDB pre: %v", err)
+		}
+		var passRevPreRec *eca.PublicSessionRecord
+		for _, r := range passRevPreRecs {
+			if r.Session != nil && r.Session.ID == passRevHandle.ID {
+				passRevPreRec = r
+				break
+			}
+		}
+		if passRevPreRec == nil {
+			passRevEng.Close()
+			t.Fatalf("Sol R15 P1-2 missing pre session %s", passRevHandle.ID)
+		}
+		sessionDBs[passRevHandle.ID] = passRevDB
+		clonedSchemaPRPre := *artifact.Precedent.Schema
+		clonedArtPRPre := *artifact
+		clonedArtPRPre.Precedent.Schema = &clonedSchemaPRPre
+		clonedArtPRPre.CompetingEpistemicItems = append([]eca.EpistemicItem(nil), artifact.CompetingEpistemicItems...)
+		passRevPreOut, err := eca.ReplicateLearnedPrecedent(ctx, &clonedArtPRPre, passRevPreRec, eca.ReplicationEvidenceRequest{
+			LineageRoot:           "lineage_sol_r15_p1_2_pre_revoke_pass",
+			DistinguishingContext: "pre_revoke_turn1_pass_promotes",
+			RequireIndependent:    true,
+			SnapshotWorld:         snapshotFor(&clonedArtPRPre),
+		})
+		if err != nil {
+			passRevEng.Close()
+			t.Fatalf("Sol R15 P1-2 pre-revoke replication err: %v", err)
+		}
+		if passRevPreOut.VerdictStatus != "passed" || !passRevPreOut.VerifiedSuccess || passRevPreOut.LifecycleAfter != eca.SchemaValidated {
+			passRevEng.Close()
+			t.Fatalf("Sol R15 P1-2 expected Turn 1 pass to promote schema before revocation, got: %+v", passRevPreOut)
+		}
+		// Revoke check approval and retry completion on Turn 2 without editing.
+		time.Sleep(5 * time.Millisecond)
+		if err := os.WriteFile(passRevCfgPath, []byte(`{"checks":{"reconcile":{"kind":"semantic","command":"python3 test_reconcile.py","required":true,"files":[]},"extra_unapproved":{"kind":"test","command":"python3 -c \"print(1)\""}}}`), 0o644); err != nil {
+			passRevEng.Close()
+			t.Fatalf("Sol R15 P1-2 revoke check approval: %v", err)
+		}
+		if _, err := passRevEng.RunAgent(ctx, passRevHandle.ID, runtime.AgentOptions{
+			Policy:   "full",
+			ModelRef: "offline/scripted",
+			MaxSteps: 4,
+			Input:    "Retry completion gate without editing after check approval was revoked.",
+			Verification: &runtime.VerificationOptions{
+				RequireSemantic: true,
+				MaxRepairs:      2,
+			},
+		}); err == nil || !strings.Contains(strings.ToLower(err.Error()), "approv") {
+			passRevEng.Close()
+			t.Fatalf("Sol R15 P1-2 expected unapproved checks error on Turn 2, got: %v", err)
+		}
+		passRevEng.Close()
+		rawPassRevPostDB, err := sql.Open("sqlite3", passRevDB)
+		if err != nil {
+			t.Fatalf("Sol R15 P1-2 open passRevDB post: %v", err)
+		}
+		var passRevEvalAfter int
+		if err := rawPassRevPostDB.QueryRow(`SELECT COUNT(*) FROM eval_results WHERE session_id = ? AND provenance = 'runtime'`, passRevHandle.ID).Scan(&passRevEvalAfter); err != nil {
+			rawPassRevPostDB.Close()
+			t.Fatalf("Sol R15 P1-2 count eval_results post: %v", err)
+		}
+		rawPassRevPostDB.Close()
+		if passRevEvalAfter != passRevEvalBefore {
+			t.Fatalf("Sol R15 P1-2 expected 0 new eval_results rows on unapproved Turn 2 (before=%d after=%d)", passRevEvalBefore, passRevEvalAfter)
+		}
+		passRevPostRecs, err := eca.LoadPublicSessionRecordsFromSQLite(passRevDB, false)
+		if err != nil {
+			t.Fatalf("Sol R15 P1-2 load passRevDB post: %v", err)
+		}
+		var passRevPostRec *eca.PublicSessionRecord
+		for _, r := range passRevPostRecs {
+			if r.Session != nil && r.Session.ID == passRevHandle.ID {
+				passRevPostRec = r
+				break
+			}
+		}
+		if passRevPostRec == nil {
+			t.Fatalf("Sol R15 P1-2 missing post session %s", passRevHandle.ID)
+		}
+		clonedSchemaPRPost := *artifact.Precedent.Schema
+		clonedArtPRPost := *artifact
+		clonedArtPRPost.Precedent.Schema = &clonedSchemaPRPost
+		clonedArtPRPost.CompetingEpistemicItems = append([]eca.EpistemicItem(nil), artifact.CompetingEpistemicItems...)
+		passRevPostOut, err := eca.ReplicateLearnedPrecedent(ctx, &clonedArtPRPost, passRevPostRec, eca.ReplicationEvidenceRequest{
+			LineageRoot:           "lineage_sol_r15_p1_2_post_revoke_pass",
+			DistinguishingContext: "post_revoke_must_not_promote",
+			RequireIndependent:    true,
+			SnapshotWorld:         snapshotFor(&clonedArtPRPost),
+		})
+		if err != nil {
+			t.Fatalf("Sol R15 P1-2 post-revoke replication err: %v", err)
+		}
+		if !passRevPostOut.FailureMatched || !passRevPostOut.ProbeMatched || !passRevPostOut.RepairAttempted ||
+			passRevPostOut.VerdictStatus != "unknown" || passRevPostOut.VerifiedSuccess ||
+			passRevPostOut.CounterexampleRecorded || passRevPostOut.L2ConflictItemAdded ||
+			passRevPostOut.LifecycleAfter != eca.SchemaCandidate {
+			t.Fatalf("Sol R15 P1-2 regression: unapproved Turn 2 retry MUST supersede Turn 1's stale pass and block schema promotion: %+v", passRevPostOut)
+		}
+
+		// Sol R15 P1-1 regression (exact-command obligation: a later non-closed episode containing
+		// ONLY an unrelated check with episode_status='scope_changed' MUST NOT erase an exact-command
+		// closed failure on `reconcile`!):
+		wsUnrelCmd := t.TempDir()
+		writeFixtureFiles(t, wsUnrelCmd, revFiles)
+		initP3GitRepo(t, wsUnrelCmd)
+		if err := os.WriteFile(filepath.Join(wsUnrelCmd, config.FileName), []byte(`{"checks":{"reconcile":{"kind":"test","command":"python3 test_reconcile.py"}}}`), 0o644); err != nil {
+			t.Fatalf("Sol R15 P1-1 write checks config: %v", err)
+		}
+		unrelCmdXDG := t.TempDir()
+		if resolved, rErr := filepath.EvalSymlinks(unrelCmdXDG); rErr == nil {
+			unrelCmdXDG = resolved
+		}
+		unrelCmdLCDir := filepath.Join(unrelCmdXDG, "lumencortex")
+		if err := os.MkdirAll(unrelCmdLCDir, 0o755); err != nil {
+			t.Fatalf("Sol R15 P1-1 mkdir xdg: %v", err)
+		}
+		unrelCmdGlobalCfg, _ := json.Marshal(map[string]any{
+			"trustedWorkspaces": []string{wsUnrelCmd},
+			"model":             "offline/scripted",
+			"providers": map[string]any{
+				"offline": map[string]any{
+					"settings": map[string]any{"baseURL": "http://127.0.0.1:9/v1"},
+					"models":   map[string]any{"scripted": map[string]any{"modelID": "scripted"}},
+				},
+			},
+		})
+		if err := os.WriteFile(filepath.Join(unrelCmdLCDir, config.FileName), unrelCmdGlobalCfg, 0o644); err != nil {
+			t.Fatalf("Sol R15 P1-1 write global config: %v", err)
+		}
+		t.Setenv("XDG_CONFIG_HOME", unrelCmdXDG)
+		unrelCmdStateDir := t.TempDir()
+		unrelCmdProv := &p3ScriptedProvider{
+			model: "scripted",
+			responses: []protocol.ProviderResponse{
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "uc1", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 test_reconcile.py"}`)}}}},
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "uc2", Name: "read_file", Arguments: json.RawMessage(`{"path":"fees.py","start_line":1,"end_line":5}`)}}}},
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "uc3", Name: "replace_in_file", Arguments: json.RawMessage(`{"path":"fees.py","old_text":"    per_leg = total_fee // legs\n    # BUG: remainder_dropped_truncation\n    return [per_leg for _ in range(legs)]","new_text":"    per_leg, rem = divmod(total_fee, legs)\n    return [per_leg + (1 if i < rem else 0) for i in range(legs)]"}`)}}}},
+				{Message: protocol.Message{Content: "Applied repair; awaiting exact-command Step A failure."}},
+			},
+		}
+		unrelCmdEng, err := runtime.Open(runtime.Options{
+			Workspace: wsUnrelCmd,
+			RepoDir:   unrelCmdStateDir,
+			ProviderFactory: func(config.ResolvedModel) (protocol.Provider, error) {
+				return unrelCmdProv, nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("Sol R15 P1-1 runtime.Open: %v", err)
+		}
+		unrelCmdCheckState, err := unrelCmdEng.CheckApprovalState(ctx)
+		if err != nil || len(unrelCmdCheckState.Checks) == 0 {
+			unrelCmdEng.Close()
+			t.Fatalf("Sol R15 P1-1 CheckApprovalState: err=%v checks=%d", err, len(unrelCmdCheckState.Checks))
+		}
+		if _, err := unrelCmdEng.ApproveChecks(ctx, runtime.ApproveChecksRequest{
+			SetDigest:  unrelCmdCheckState.SetDigest,
+			ApprovedBy: runtime.ApprovedByUser,
+			Actor:      "aci-phase3-sol-r15-p1-1",
+		}); err != nil {
+			unrelCmdEng.Close()
+			t.Fatalf("Sol R15 P1-1 ApproveChecks: %v", err)
+		}
+		unrelCmdHandle, err := unrelCmdEng.NewSession(ctx, runtime.SessionOptions{Goal: "Sol R15 P1-1 unrelated scope_changed episode preserves exact-command counterexample"})
+		if err != nil {
+			unrelCmdEng.Close()
+			t.Fatalf("Sol R15 P1-1 NewSession: %v", err)
+		}
+		if _, err := unrelCmdEng.RunAgent(ctx, unrelCmdHandle.ID, runtime.AgentOptions{
+			Policy:   "full",
+			ModelRef: "offline/scripted",
+			MaxSteps: 8,
+			Verification: &runtime.VerificationOptions{
+				MaxRepairs: 0,
+			},
+		}); err == nil {
+			unrelCmdEng.Close()
+			t.Fatalf("Sol R15 P1-1 expected Turn 1 to fail closed completion gate")
+		}
+		unrelCmdDB := filepath.Join(unrelCmdEng.StateInfo().Path, "lumencortex.db")
+		unrelCmdEng.Close()
+		rawUnrelCmdDB, err := sql.Open("sqlite3", unrelCmdDB)
+		if err != nil {
+			t.Fatalf("Sol R15 P1-1 open unrelCmdDB: %v", err)
+		}
+		var maxUnrelCmdSeq int64
+		if err := rawUnrelCmdDB.QueryRow(`SELECT COALESCE(MAX(seq), 0) FROM eval_results WHERE session_id = ?`, unrelCmdHandle.ID).Scan(&maxUnrelCmdSeq); err != nil {
+			rawUnrelCmdDB.Close()
+			t.Fatalf("Sol R15 P1-1 max seq: %v", err)
+		}
+		laterCmdAt := time.Now().UTC().Add(10 * time.Millisecond).Format(time.RFC3339Nano)
+		if _, err := rawUnrelCmdDB.Exec(`INSERT INTO eval_results(session_id, seq, work_unit_id, check_id, kind, status, provenance, fingerprint, artifacts_json, at, episode_id, episode_status) VALUES (?, ?, NULL, 'unrelated_slow_check', 'test', 'error', 'runtime', 'fp-unrelated-scope-changed', '[]', ?, 'ep-unrelated-scope-changed', 'scope_changed')`,
+			unrelCmdHandle.ID, maxUnrelCmdSeq+10, laterCmdAt); err != nil {
+			rawUnrelCmdDB.Close()
+			t.Fatalf("Sol R15 P1-1 insert unrelated scope_changed row: %v", err)
+		}
+		rawUnrelCmdDB.Close()
+		unrelCmdRecs, err := eca.LoadPublicSessionRecordsFromSQLite(unrelCmdDB, false)
+		if err != nil {
+			t.Fatalf("Sol R15 P1-1 load unrelCmdDB: %v", err)
+		}
+		var unrelCmdRec *eca.PublicSessionRecord
+		for _, r := range unrelCmdRecs {
+			if r.Session != nil && r.Session.ID == unrelCmdHandle.ID {
+				unrelCmdRec = r
+				break
+			}
+		}
+		if unrelCmdRec == nil {
+			t.Fatalf("Sol R15 P1-1 missing session %s", unrelCmdHandle.ID)
+		}
+		sessionDBs[unrelCmdHandle.ID] = unrelCmdDB
+		clonedSchemaUnrelCmd := *artifact.Precedent.Schema
+		clonedArtUnrelCmd := *artifact
+		clonedArtUnrelCmd.Precedent.Schema = &clonedSchemaUnrelCmd
+		clonedArtUnrelCmd.CompetingEpistemicItems = append([]eca.EpistemicItem(nil), artifact.CompetingEpistemicItems...)
+		unrelCmdOut, err := eca.ReplicateLearnedPrecedent(ctx, &clonedArtUnrelCmd, unrelCmdRec, eca.ReplicationEvidenceRequest{
+			LineageRoot:           "lineage_sol_r15_p1_1_unrelated_scope_changed",
+			DistinguishingContext: "exact_command_failure_preserved_despite_unrelated_scope_changed",
+			RequireIndependent:    true,
+			SnapshotWorld:         snapshotFor(&clonedArtUnrelCmd),
+		})
+		if err != nil {
+			t.Fatalf("Sol R15 P1-1 replication err: %v", err)
+		}
+		if !unrelCmdOut.FailureMatched || !unrelCmdOut.ProbeMatched || !unrelCmdOut.RepairAttempted ||
+			unrelCmdOut.VerdictStatus != "failed" || !unrelCmdOut.CounterexampleRecorded || !unrelCmdOut.L2ConflictItemAdded ||
+			unrelCmdOut.LifecycleAfter != eca.SchemaNeedsRevision {
+			t.Fatalf("Sol R15 P1-1 regression: unrelated non-closed (scope_changed) episode MUST NOT erase an exact-command counterexample bound to reconcile: %+v", unrelCmdOut)
+		}
+
+		// Sol R14 P1-3 & Sol R15 P2-3 true commandless regression (both OriginFailureCommand=="" AND
+		// replication failure comes from read_file rather than bash, so repFailCmd=="" and execution
+		// genuinely enters inspectCurrentGateAttemptEvalRows + boundChecksSupersededInEvalResults!):
+		// Neither a later closed nor a later scope_changed episode containing ONLY an unrelated
+		// timed-out check (`unrelated_slow_check`) may erase a valid commandless counterexample bound
+		// to `reconcile`.
 		wsUnrel := t.TempDir()
 		writeFixtureFiles(t, wsUnrel, revFiles)
 		initP3GitRepo(t, wsUnrel)
@@ -1845,7 +2187,9 @@ func TestACIPhase3_02_FullGroundedExperienceLearningLoop(t *testing.T) {
 		unrelProv := &p3ScriptedProvider{
 			model: "scripted",
 			responses: []protocol.ProviderResponse{
-				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "ur1", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 test_reconcile.py"}`)}}}},
+				// Failed read_file (zero shell commands!) ensures repFailCmd == "" so both command
+				// sources are empty and the true commandless path executes (Sol R15 P2-3).
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "ur1", Name: "read_file", Arguments: json.RawMessage(`{"path":"ReconciliationDriftError_missing.py","start_line":1,"end_line":5}`)}}}},
 				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "ur2", Name: "read_file", Arguments: json.RawMessage(`{"path":"fees.py","start_line":1,"end_line":5}`)}}}},
 				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "ur3", Name: "replace_in_file", Arguments: json.RawMessage(`{"path":"fees.py","old_text":"    per_leg = total_fee // legs\n    # BUG: remainder_dropped_truncation\n    return [per_leg for _ in range(legs)]","new_text":"    per_leg, rem = divmod(total_fee, legs)\n    return [per_leg + (1 if i < rem else 0) for i in range(legs)]"}`)}}}},
 				{Message: protocol.Message{Content: "Applied repair; awaiting Step A commandless failure."}},
@@ -1930,7 +2274,7 @@ func TestACIPhase3_02_FullGroundedExperienceLearningLoop(t *testing.T) {
 		clonedSchemaUnrel := *artifact.Precedent.Schema
 		clonedArtUnrel := *artifact
 		clonedArtUnrel.Precedent.Schema = &clonedSchemaUnrel
-		clonedArtUnrel.OriginFailureCommand = "" // commandless obligation!
+		clonedArtUnrel.OriginFailureCommand = "" // true commandless obligation (repFailCmd == "" too)!
 		clonedArtUnrel.CompetingEpistemicItems = append([]eca.EpistemicItem(nil), artifact.CompetingEpistemicItems...)
 		unrelOut, err := eca.ReplicateLearnedPrecedent(ctx, &clonedArtUnrel, unrelRec, eca.ReplicationEvidenceRequest{
 			LineageRoot:           "lineage_sol_r14_p1_3_unrelated_timeout",
@@ -1945,6 +2289,36 @@ func TestACIPhase3_02_FullGroundedExperienceLearningLoop(t *testing.T) {
 			unrelOut.VerdictStatus != "failed" || !unrelOut.CounterexampleRecorded || !unrelOut.L2ConflictItemAdded ||
 			unrelOut.LifecycleAfter != eca.SchemaNeedsRevision {
 			t.Fatalf("Sol R14 P1-3 regression: unrelated closed timeout episode MUST NOT erase a valid commandless counterexample bound to reconcile: %+v", unrelOut)
+		}
+		// Flip the unrelated row to episode_status='scope_changed': commandless counterexample
+		// bound to `reconcile` MUST STILL be preserved!
+		rawUnrelSCDB, err := sql.Open("sqlite3", unrelDB)
+		if err != nil {
+			t.Fatalf("Sol R14 P1-3 open unrelDB for scope_changed flip: %v", err)
+		}
+		if _, err := rawUnrelSCDB.Exec(`UPDATE eval_results SET episode_status = 'scope_changed' WHERE session_id = ? AND check_id = 'unrelated_slow_check'`, unrelHandle.ID); err != nil {
+			rawUnrelSCDB.Close()
+			t.Fatalf("Sol R14 P1-3 flip unrelated row to scope_changed: %v", err)
+		}
+		rawUnrelSCDB.Close()
+		clonedSchemaUnrelSC := *artifact.Precedent.Schema
+		clonedArtUnrelSC := *artifact
+		clonedArtUnrelSC.Precedent.Schema = &clonedSchemaUnrelSC
+		clonedArtUnrelSC.OriginFailureCommand = ""
+		clonedArtUnrelSC.CompetingEpistemicItems = append([]eca.EpistemicItem(nil), artifact.CompetingEpistemicItems...)
+		unrelSCOut, err := eca.ReplicateLearnedPrecedent(ctx, &clonedArtUnrelSC, unrelRec, eca.ReplicationEvidenceRequest{
+			LineageRoot:           "lineage_sol_r14_p1_3_unrelated_scope_changed_cmdless",
+			DistinguishingContext: "commandless_failure_preserved_despite_unrelated_scope_changed",
+			RequireIndependent:    true,
+			SnapshotWorld:         snapshotFor(&clonedArtUnrelSC),
+		})
+		if err != nil {
+			t.Fatalf("Sol R14 P1-3 scope_changed commandless replication err: %v", err)
+		}
+		if !unrelSCOut.FailureMatched || !unrelSCOut.ProbeMatched || !unrelSCOut.RepairAttempted ||
+			unrelSCOut.VerdictStatus != "failed" || !unrelSCOut.CounterexampleRecorded || !unrelSCOut.L2ConflictItemAdded ||
+			unrelSCOut.LifecycleAfter != eca.SchemaNeedsRevision {
+			t.Fatalf("Sol R14 P1-3/R15 P2-3 regression: unrelated scope_changed episode MUST NOT erase a valid commandless counterexample bound to reconcile: %+v", unrelSCOut)
 		}
 	}
 

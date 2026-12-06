@@ -1299,6 +1299,7 @@ func evaluatePostRepairVerdict(
 	var (
 		hasPassed       bool
 		passedSeq       int64
+		passedStepAt    time.Time
 		hasAuthoritFail bool
 		failedSeq       int64
 		failedAt        time.Time
@@ -1318,6 +1319,10 @@ func evaluatePostRepairVerdict(
 			if st.VerifyPassed && st.EvidenceAudit.TaskStateVersion > 0 && seq >= lastMutatingSeq {
 				hasPassed = true
 				passedSeq = seq
+				passedStepAt = time.Time{}
+				if ts, ok := tsByVersion[st.EvidenceAudit.TaskStateVersion]; ok && ts != nil && !ts.CreatedAt.IsZero() {
+					passedStepAt = ts.CreatedAt
+				}
 				hasAuthoritFail = false
 				failedSeq = 0
 				failedAt = time.Time{}
@@ -1327,6 +1332,7 @@ func evaluatePostRepairVerdict(
 		case ObsFalse:
 			hasPassed = false
 			passedSeq = 0
+			passedStepAt = time.Time{}
 			// Bind negative verification verdicts to the failing obligation (Sol R3–R14):
 			//  - an unrelated semantic completion gate failure (e.g., other_broken.py) stays UNKNOWN;
 			//  - a closed runtime gate failure (status='failed') of the exact learned command AFTER an
@@ -1373,6 +1379,7 @@ func evaluatePostRepairVerdict(
 			if st.EditActionDelta > 0 && hasPassed {
 				hasPassed = false
 				passedSeq = 0
+				passedStepAt = time.Time{}
 			}
 			// Without an authoritative VerificationRecord=failed, ONLY a post-repair domain failure
 			// matching the learned failure signature counts as a counterexample failure (unrelated
@@ -1386,6 +1393,7 @@ func evaluatePostRepairVerdict(
 				if matchesLearnedFailureText(sig, expectedErrClass, st.ErrorClass, st.ProblemKey, st.ErrorDetail) {
 					hasPassed = false
 					passedSeq = 0
+					passedStepAt = time.Time{}
 					hasAuthoritFail = true
 					failedCheckIDs = nil
 					if callSeq := latestMatchingFailureCallSeq(calls, lastMutatingSeq, seq, sig, expectedErrClass); callSeq > 0 {
@@ -1407,6 +1415,7 @@ func evaluatePostRepairVerdict(
 				return "unknown", 0
 			}
 		}
+		passedAt := passedStepAt
 		// If the original failing obligation had an explicit command, verify that the LATEST
 		// post-lastMutatingSeq execution (comparing closed runtime gate eval_results vs tool
 		// calls in causal timestamp order) explicitly PASSED (Sol R2 P1-1, Sol R5 P1-3,
@@ -1418,9 +1427,20 @@ func evaluatePostRepairVerdict(
 				if gateStatus != "passed" {
 					return "unknown", 0
 				}
+				if !gateAt.IsZero() && (passedAt.IsZero() || gateAt.After(passedAt)) {
+					passedAt = gateAt
+				}
 			} else if !toolFound || toolOut != monitor.OK {
 				return "unknown", 0
+			} else if !toolAt.IsZero() && (passedAt.IsZero() || toolAt.After(passedAt)) {
+				passedAt = toolAt
 			}
+		}
+		// Symmetrically guard positive verdicts against later unapproved/unbound committed
+		// completion-gate decisions (e.g. host revoked check approval -> spec_unapproved before any
+		// check executes; Sol R15 P1-2) so a stale earlier pass can NEVER promote the schema.
+		if laterUnboundOrUnapprovedGateDecision(dbPath, sessionID, passedStepAt, passedAt) {
+			return "unknown", 0
 		}
 		return "passed", passedSeq
 	}
@@ -1529,25 +1549,21 @@ func latestGateEvalOutcomeForCommand(dbPath, sessionID string, afterAt, beforeAt
 		return "", time.Time{}, "", false
 	}
 	// Do NOT filter episode_status='closed' in SQL: a newer non-closed row for the matched
-	// command/check_id or a newer non-closed gate episode (e.g. scope_changed, spec_unapproved,
-	// interrupted) MUST supersede any earlier closed failure instead of letting the earlier row
-	// masquerade as the current outcome (Sol R12 P1-4, Sol R14 P1-3).
-	rows, err := db.Query(`SELECT check_id, status, episode_id, episode_status, artifacts_json, at FROM eval_results WHERE session_id = ? AND (work_unit_id IS NULL OR work_unit_id = '') AND provenance = 'runtime' ORDER BY seq ASC`, sessionID)
+	// command/check_id (e.g. scope_changed, spec_unapproved, interrupted) MUST supersede any
+	// earlier closed outcome for THAT obligation, while unrelated checks in separate non-closed
+	// episodes MUST NOT erase an obligation-bound outcome (Sol R12 P1-4, Sol R15 P1-1). Genuinely
+	// unbound gate decisions (zero eval_results rows, e.g. revoked check approval) are handled
+	// separately by laterUnboundOrUnapprovedGateDecision.
+	rows, err := db.Query(`SELECT check_id, status, episode_status, artifacts_json, at FROM eval_results WHERE session_id = ? AND (work_unit_id IS NULL OR work_unit_id = '') AND provenance = 'runtime' ORDER BY seq ASC`, sessionID)
 	if err != nil {
 		return "", time.Time{}, "", false
 	}
 	defer rows.Close()
-	var (
-		epStatus            string
-		matchedEpisodeID    string
-		latestEpisodeID     string
-		latestEpisodeStatus string
-		latestEpisodeAt     time.Time
-	)
+	var epStatus string
 	for rows.Next() {
 		var rowCheckID, rowStatus, artifactsJSON, rawAt string
-		var rawEpID, rawEpStatus sql.NullString
-		if err := rows.Scan(&rowCheckID, &rowStatus, &rawEpID, &rawEpStatus, &artifactsJSON, &rawAt); err != nil {
+		var rawEpStatus sql.NullString
+		if err := rows.Scan(&rowCheckID, &rowStatus, &rawEpStatus, &artifactsJSON, &rawAt); err != nil {
 			continue
 		}
 		evalAt, parseErr := time.Parse(time.RFC3339Nano, strings.TrimSpace(rawAt))
@@ -1561,13 +1577,7 @@ func latestGateEvalOutcomeForCommand(dbPath, sessionID string, afterAt, beforeAt
 			continue
 		}
 		cid := strings.TrimSpace(rowCheckID)
-		epID := strings.TrimSpace(rawEpID.String)
 		curEpStatus := strings.TrimSpace(rawEpStatus.String)
-		if epID != "" {
-			latestEpisodeID = epID
-			latestEpisodeStatus = curEpStatus
-			latestEpisodeAt = evalAt
-		}
 		matched := false
 		var hashes []string
 		if json.Unmarshal([]byte(artifactsJSON), &hashes) == nil && len(hashes) > 0 {
@@ -1594,16 +1604,12 @@ func latestGateEvalOutcomeForCommand(dbPath, sessionID string, afterAt, beforeAt
 		if matched {
 			status = strings.TrimSpace(rowStatus)
 			checkID = cid
-			matchedEpisodeID = epID
 			epStatus = curEpStatus
 			at = evalAt
 			found = true
 		}
 	}
-	if found && (epStatus != "closed" || (latestEpisodeID != "" && matchedEpisodeID != latestEpisodeID && latestEpisodeStatus != "closed")) {
-		if latestEpisodeAt.After(at) {
-			at = latestEpisodeAt
-		}
+	if found && epStatus != "closed" {
 		return "non_closed", at, checkID, true
 	}
 	return status, at, checkID, found
@@ -1810,19 +1816,25 @@ func boundChecksSupersededInEvalResults(dbPath, sessionID string, afterAt, faile
 }
 
 // laterUnboundOrUnapprovedGateDecision detects committed completion-gate decisions occurring AFTER
-// Step A's recorded failure that NEVER executed a check (and therefore wrote zero eval_results rows
-// and zero TaskState verification snapshots), such as host check-approval revocation causing Core's
-// approval gate to return `spec_unapproved` and exit immediately via `checks.blocked_final` +
-// `session.failed(kind='spec_unapproved')` + `sessions.error_json` (Sol R14 P1-2). When the latest
-// committed completion-gate decision cannot be bound to an executed check evaluation, callers MUST
-// return "unknown" rather than retaining a stale counterexample from Step A.
-func laterUnboundOrUnapprovedGateDecision(dbPath, sessionID string, failedStepAt, failedAt time.Time) bool {
+// Step A's recorded pass or failure that NEVER executed a check (and therefore wrote zero
+// eval_results rows and zero TaskState verification snapshots), such as host check-approval
+// revocation causing Core's approval gate to return `spec_unapproved` and exit immediately via
+// `checks.blocked_final` + `session.failed(kind='spec_unapproved')` + `sessions.error_json`
+// (Sol R14 P1-2, Sol R15 P1-2). When the latest committed completion-gate decision cannot be bound
+// to an executed check evaluation, callers MUST return "unknown" rather than retaining a stale pass
+// (which would falsely promote the schema) or a stale failure (which would emit a false
+// counterexample).
+func laterUnboundOrUnapprovedGateDecision(dbPath, sessionID string, verdictStepAt, verdictAt time.Time) bool {
 	if strings.TrimSpace(dbPath) == "" || strings.TrimSpace(sessionID) == "" {
 		return false
 	}
-	cutoff := failedStepAt
+	cutoff := verdictStepAt
 	if cutoff.IsZero() {
-		cutoff = failedAt
+		cutoff = verdictAt
+	}
+	evCutoff := verdictAt
+	if evCutoff.IsZero() {
+		evCutoff = verdictStepAt
 	}
 	db, err := openSQLiteSnapshotDB(dbPath, false)
 	if err != nil {
@@ -1886,7 +1898,7 @@ func laterUnboundOrUnapprovedGateDecision(dbPath, sessionID string, failedStepAt
 		}
 		switch event {
 		case "session.failed":
-			if !failedAt.IsZero() && evAt.Before(failedAt) {
+			if !evCutoff.IsZero() && evAt.Before(evCutoff) {
 				continue
 			}
 			var payload struct {
