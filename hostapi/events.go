@@ -34,8 +34,8 @@ type EventEnvelope struct {
 	Phase         string          `json:"phase,omitempty"`
 	At            time.Time       `json:"at"`
 	Data          json.RawMessage `json:"data,omitempty"`
-	DataBytes   int  `json:"dataBytes,omitempty"`
-	DataOmitted bool `json:"dataOmitted,omitempty"`
+	DataBytes     int             `json:"dataBytes,omitempty"`
+	DataOmitted   bool            `json:"dataOmitted,omitempty"`
 	// ResourceRevision (Host API 1.4) is an opaque equality token for durable events; never ordered.
 	ResourceRevision string `json:"resourceRevision,omitempty"`
 }

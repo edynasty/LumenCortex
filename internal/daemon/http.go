@@ -508,6 +508,14 @@ func (s *IPCServer) serveDaemonHandler(
 func prepareIPCResponse(minor int, method string, result json.RawMessage, receipt *hostapi.CommandReceipt) (json.RawMessage, []byte, error) {
 	projectedResult, err := host.ProjectResponse(minor, method, result)
 	if err != nil {
+		if hostapi.CodeOf(err) == hostapi.CodePayloadTooLarge {
+			if receipt != nil {
+				// The canonical receipt is already durable. This is a delivery
+				// failure, not a business refusal or permission to resubmit.
+				return nil, nil, hostapi.NewError(hostapi.CodeOutcomeUnknown, "command settled, but the result exceeds the negotiated API limit; reconcile via command.receipt")
+			}
+			return nil, nil, err
+		}
 		return nil, nil, hostapi.NewError(hostapi.CodeInternal, "failed to project response")
 	}
 	if len(projectedResult) > hostapi.MaxPageBytes {

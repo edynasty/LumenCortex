@@ -258,24 +258,26 @@ type SessionCursorItem struct {
 	UpdatedAtRaw string
 }
 
-// ListKeyset pages sessions newest-first using deterministic keyset ordering
-// (updated_at DESC, id DESC) without offset drift under concurrent inserts/updates (V12-02).
+// ListKeyset selects and hydrates a bounded window in one SQLite read snapshot.
+// Across requests a mutable ordering can still move rows; consumers reconcile by ID.
 func (s *Store) ListKeyset(ctx context.Context, beforeUpdatedAtRaw, beforeID string, limit int) ([]SessionCursorItem, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 50
 	}
-	var (
-		rows *sql.Rows
-		err  error
-	)
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	var rows *sql.Rows
 	if beforeUpdatedAtRaw == "" && beforeID == "" {
-		rows, err = s.db.QueryContext(ctx, `
+		rows, err = tx.QueryContext(ctx, `
 SELECT id, updated_at FROM sessions
 ORDER BY updated_at DESC, id DESC
 LIMIT ?
 `, limit)
 	} else {
-		rows, err = s.db.QueryContext(ctx, `
+		rows, err = tx.QueryContext(ctx, `
 SELECT id, updated_at FROM sessions
 WHERE (updated_at < ? OR (updated_at = ? AND id < ?))
 ORDER BY updated_at DESC, id DESC
@@ -307,14 +309,14 @@ LIMIT ?
 	}
 	out := make([]SessionCursorItem, 0, len(keys))
 	for _, k := range keys {
-		v, err := s.Get(ctx, k.id)
-		if errors.Is(err, ErrNotFound) {
-			continue
-		}
+		v, err := getSession(ctx, tx, k.id)
 		if err != nil {
 			return nil, err
 		}
 		out = append(out, SessionCursorItem{Session: v, UpdatedAtRaw: k.updatedAtRaw})
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
 	}
 	return out, nil
 }

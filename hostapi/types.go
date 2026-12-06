@@ -132,9 +132,10 @@ type SessionView struct {
 	ErrorKind string  `json:"errorKind,omitempty"`
 	// ResourceRevision (Host API 1.4) is an opaque equality token for this session view; never ordered.
 	ResourceRevision string `json:"resourceRevision,omitempty"`
-	// ContentOmitted, OmittedFields, and OriginalBytes (Host API 1.4, V12-04) report when a list
-	// projection omitted oversized text fields (e.g. goal/final/title) so pagination never stalls on
-	// PAYLOAD_TOO_LARGE; the full record remains readable via session.get / session.rows.get.
+	// ContentOmitted, OmittedFields, and OriginalBytes (Host API 1.4, V12-04) mark
+	// bounded text omissions, including in Get, List and mutation results. Get is
+	// not an unbounded full-content endpoint. The revision describes the full
+	// projection; omission never modifies stored content.
 	ContentOmitted bool     `json:"contentOmitted,omitempty"`
 	OmittedFields  []string `json:"omittedFields,omitempty"`
 	OriginalBytes  int      `json:"originalBytes,omitempty"`

@@ -155,16 +155,82 @@ func TestP3WP4KeysetPaginationNoDuplicatesOrSkipsUnderConcurrentInsertsAndTies(t
 		t.Fatalf("keyset session.rows.list order mismatch:\ngot:  %v\nwant: %v", rowsSeen, expectedRows)
 	}
 
-	// Cross-method token reuse and legacy offset token ("p2") must be rejected with INVALID_ARGUMENT.
-	if _, err := h.client.ListSessionRows(ctx, hostapi.ListSessionsRequest{Scope: h.client.Workspace(), PageToken: firstListToken}); codeOf(t, err) != hostapi.CodeInvalidArgument {
-		t.Fatalf("using session.list token on session.rows.list: err=%v, want INVALID_ARGUMENT", err)
+	// Wrong method is a scope mismatch, not an offset or a usable keyset position.
+	if _, err := h.client.ListSessionRows(ctx, hostapi.ListSessionsRequest{Scope: h.client.Workspace(), PageToken: firstListToken}); codeOf(t, err) != hostapi.CodeCursorScopeMismatch {
+		t.Fatalf("using session.list token on session.rows.list: err=%v, want CURSOR_SCOPE_MISMATCH", err)
 	}
-	if _, err := h.client.ListSessions(ctx, hostapi.ListSessionsRequest{Scope: h.client.Workspace(), PageToken: firstRowToken}); codeOf(t, err) != hostapi.CodeInvalidArgument {
-		t.Fatalf("using session.rows.list token on session.list: err=%v, want INVALID_ARGUMENT", err)
+	if _, err := h.client.ListSessions(ctx, hostapi.ListSessionsRequest{Scope: h.client.Workspace(), PageToken: firstRowToken}); codeOf(t, err) != hostapi.CodeCursorScopeMismatch {
+		t.Fatalf("using session.rows.list token on session.list: err=%v, want CURSOR_SCOPE_MISMATCH", err)
 	}
 	legacyOffsetTok := base64.RawURLEncoding.EncodeToString([]byte("p2"))
-	if _, err := h.client.ListSessions(ctx, hostapi.ListSessionsRequest{Scope: h.client.Workspace(), PageToken: legacyOffsetTok}); codeOf(t, err) != hostapi.CodeInvalidArgument {
-		t.Fatalf("legacy offset token on session.list: err=%v, want INVALID_ARGUMENT", err)
+	if _, err := h.client.ListSessions(ctx, hostapi.ListSessionsRequest{Scope: h.client.Workspace(), PageToken: legacyOffsetTok}); codeOf(t, err) != hostapi.CodeCursorExpired {
+		t.Fatalf("legacy offset token on session.list: err=%v, want CURSOR_EXPIRED", err)
+	}
+}
+
+func TestSolP3KeysetRescanConvergesAfterForeignDeleteAndUpdate(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	for _, rows := range []bool{false, true} {
+		name := hostapi.MethodListSessions
+		if rows {
+			name = hostapi.MethodListSessionRows
+		}
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t, nil, harnessOptions{})
+			peer, err := session.Open(h.engine.StateInfo().Path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer peer.Close()
+			at := time.Now().UTC().Add(-time.Hour)
+			for i, id := range []string{"tail", "moves", "deleted", "head"} {
+				if err := peer.Create(ctx, session.Session{ID: id, Goal: id, Status: "created", UpdatedAt: at.Add(time.Duration(i) * time.Second)}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			page := func(token string, limit int) ([]string, string) {
+				t.Helper()
+				var ids []string
+				req := hostapi.ListSessionsRequest{Scope: h.client.Workspace(), Limit: limit, PageToken: token}
+				if rows {
+					p, err := h.client.ListSessionRows(ctx, req)
+					if err != nil {
+						t.Fatal(err)
+					}
+					for _, row := range p.Sessions {
+						ids = append(ids, row.Session.SessionID)
+					}
+					return ids, p.NextPageToken
+				}
+				p, err := h.client.ListSessions(ctx, req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, row := range p.Sessions {
+					ids = append(ids, row.SessionID)
+				}
+				return ids, p.NextPageToken
+			}
+			first, token := page("", 1)
+			if !slices.Equal(first, []string{"head"}) || token == "" {
+				t.Fatalf("first page = %v, continuation present = %v", first, token != "")
+			}
+			if err := peer.Delete(ctx, "deleted"); err != nil {
+				t.Fatal(err)
+			}
+			if err := peer.PatchSessionPresentation(ctx, "moves", json.RawMessage(`{"title":"new title"}`)); err != nil {
+				t.Fatal(err)
+			}
+			tail, next := page(token, 1)
+			if !slices.Equal(tail, []string{"tail"}) || next != "" {
+				t.Fatalf("continuation after peer write = %v, next = %q", tail, next)
+			}
+			all, _ := page("", 10)
+			if !slices.Equal(all, []string{"moves", "head", "tail"}) {
+				t.Fatalf("rescan did not converge: %v", all)
+			}
+		})
 	}
 }
 
@@ -191,10 +257,13 @@ func TestP3WP4OversizedRecordBoundedOmissionNeverStallsPagination(t *testing.T) 
 		}
 	}
 
-	// Read full giant session revision via session.get (canonical full-record revision).
+	// Get may also omit oversized content; its revision still describes the full projection.
 	fullGiant, err := h.client.GetSession(ctx, "giant-mid")
 	if err != nil {
 		t.Fatalf("GetSession(giant-mid): %v", err)
+	}
+	if !fullGiant.ContentOmitted || len(fullGiant.OmittedFields) == 0 {
+		t.Fatal("v1.4 Get did not identify the omitted content")
 	}
 
 	// 1. Page through session.list with Limit=10: must NOT stall with PAYLOAD_TOO_LARGE, must visit all 3!
@@ -243,38 +312,31 @@ func TestP3WP4OversizedRecordBoundedOmissionNeverStallsPagination(t *testing.T) 
 		t.Fatalf("giant SessionRow missing omission metadata: %+v", gotRows[1].Session)
 	}
 
-	// 3. Host API 1.3 client: paging past giant-mid still succeeds cleanly WITHOUT leaking v1.4 omission fields!
+	// Legacy pages may return complete rows only; a giant row gives an explicit limit error.
 	srv13 := h.newTransport(t)
 	hsRaw, _ := json.Marshal(hostapi.HandshakeRequest{ClientName: "v13-pager", ClientVersion: "1.0", HostAPI: "1.3"})
 	if _, err := srv13.Call(ctx, hostapi.MethodHandshake, hsRaw); err != nil {
 		t.Fatalf("1.3 handshake: %v", err)
 	}
-	seen13 := []string{}
-	token = ""
-	for i := 0; i < 10; i++ {
-		reqRaw, _ := json.Marshal(hostapi.ListSessionsRequest{Scope: h.client.Workspace(), Limit: 10, PageToken: token})
-		respRaw, err := srv13.Call(ctx, hostapi.MethodListSessionRows, reqRaw)
-		if err != nil {
-			t.Fatalf("1.3 session.rows.list page %d failed: %v", i, err)
-		}
-		for _, forbidden := range []string{`"contentOmitted"`, `"omittedFields"`, `"originalBytes"`, `"resourceRevision"`} {
-			if bytes.Contains(respRaw, []byte(forbidden)) {
-				t.Fatalf("1.3 session.rows.list leaked v1.4 field %s", forbidden)
-			}
-		}
-		var page hostapi.SessionRowPage
-		if err := json.Unmarshal(respRaw, &page); err != nil {
-			t.Fatalf("unmarshal 1.3 page: %v", err)
-		}
-		for _, r := range page.Sessions {
-			seen13 = append(seen13, r.Session.SessionID)
-		}
-		if page.NextPageToken == "" {
-			break
-		}
-		token = page.NextPageToken
+	reqRaw, _ := json.Marshal(hostapi.ListSessionsRequest{Scope: h.client.Workspace(), Limit: 10})
+	respRaw, err := srv13.Call(ctx, hostapi.MethodListSessionRows, reqRaw)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !slices.Equal(seen13, []string{"newest-ok", "giant-mid", "oldest-ok"}) {
-		t.Fatalf("1.3 paging past giant row saw %v, want [newest-ok giant-mid oldest-ok]", seen13)
+	for _, forbidden := range []string{`"contentOmitted"`, `"omittedFields"`, `"originalBytes"`, `"resourceRevision"`} {
+		if bytes.Contains(respRaw, []byte(forbidden)) {
+			t.Fatalf("1.3 leaked %s", forbidden)
+		}
+	}
+	var page hostapi.SessionRowPage
+	if err := json.Unmarshal(respRaw, &page); err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Sessions) != 1 || page.Sessions[0].Session.SessionID != "newest-ok" || page.NextPageToken == "" {
+		t.Fatalf("legacy complete prefix or continuation lost: %+v", page)
+	}
+	reqRaw, _ = json.Marshal(hostapi.ListSessionsRequest{Scope: h.client.Workspace(), Limit: 10, PageToken: page.NextPageToken})
+	if raw, err := srv13.Call(ctx, hostapi.MethodListSessionRows, reqRaw); hostapi.CodeOf(err) != hostapi.CodePayloadTooLarge || len(raw) != 0 {
+		t.Fatalf("legacy giant row did not fail closed: %v", err)
 	}
 }

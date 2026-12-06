@@ -37,6 +37,9 @@ func ProjectResponse(minor int, method string, raw json.RawMessage) (json.RawMes
 	if !ok {
 		return raw, nil
 	}
+	if err := requireCompleteLegacySession(m.Response, raw); err != nil {
+		return nil, err
+	}
 	var remove []string
 	switch m.Response {
 	case "CommandReceipt":
@@ -93,6 +96,55 @@ func ProjectResponse(minor int, method string, raw json.RawMessage) (json.RawMes
 		delete(fields, key)
 	}
 	return json.Marshal(fields)
+}
+
+func requireCompleteLegacySession(response string, raw json.RawMessage) error {
+	type sessionShape struct {
+		ContentOmitted bool `json:"contentOmitted"`
+	}
+	var omitted bool
+	switch response {
+	case "SessionView":
+		var v sessionShape
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return err
+		}
+		omitted = v.ContentOmitted
+	case "SessionRow":
+		var v struct {
+			Session sessionShape `json:"session"`
+		}
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return err
+		}
+		omitted = v.Session.ContentOmitted
+	case "SessionPage":
+		var v struct {
+			Sessions []sessionShape `json:"sessions"`
+		}
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return err
+		}
+		for _, s := range v.Sessions {
+			omitted = omitted || s.ContentOmitted
+		}
+	case "SessionRowPage":
+		var v struct {
+			Sessions []struct {
+				Session sessionShape `json:"session"`
+			} `json:"sessions"`
+		}
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return err
+		}
+		for _, s := range v.Sessions {
+			omitted = omitted || s.Session.ContentOmitted
+		}
+	}
+	if omitted {
+		return hostapi.NewError(hostapi.CodePayloadTooLarge, "complete Session response exceeds the negotiated API limit")
+	}
+	return nil
 }
 
 func projectNestedField(raw json.RawMessage, nestedKey string, removeKeys ...string) (json.RawMessage, error) {

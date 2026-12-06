@@ -50,7 +50,7 @@ func handleListSessionRows(ctx context.Context, h *callEnv, raw json.RawMessage)
 	if err := h.scope(req.Scope, false); err != nil {
 		return nil, err
 	}
-	beforeUpdatedAt, beforeID, err := parseKeysetPageToken(sessionRowsPageTag, req.PageToken)
+	beforeUpdatedAt, beforeID, err := h.parseKeysetPageToken(sessionRowsPageTag, req.PageToken)
 	if err != nil {
 		return nil, err
 	}
@@ -66,7 +66,10 @@ func handleListSessionRows(ctx context.Context, h *callEnv, raw json.RawMessage)
 	for i, item := range items {
 		if i == limit {
 			prev := items[i-1]
-			page.NextPageToken = keysetPageToken(sessionRowsPageTag, prev.UpdatedAtRaw, prev.Info.ID)
+			page.NextPageToken, err = h.keysetPageToken(sessionRowsPageTag, prev.UpdatedAtRaw, prev.Info.ID)
+			if err != nil {
+				return nil, err
+			}
 			break
 		}
 		row := sessionRow(item.Info)
@@ -94,7 +97,10 @@ func handleListSessionRows(ctx context.Context, h *callEnv, raw json.RawMessage)
 			continue
 		}
 		prev := items[i-1]
-		page.NextPageToken = keysetPageToken(sessionRowsPageTag, prev.UpdatedAtRaw, prev.Info.ID)
+		page.NextPageToken, err = h.keysetPageToken(sessionRowsPageTag, prev.UpdatedAtRaw, prev.Info.ID)
+		if err != nil {
+			return nil, err
+		}
 		break
 	}
 	return page, nil

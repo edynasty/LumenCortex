@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/hostapi"
@@ -270,38 +271,67 @@ func handleCreateSession(ctx context.Context, h *callEnv, raw json.RawMessage) (
 const (
 	sessionListPageTag       = "sessions"
 	sessionRowsPageTag       = "rows"
-	sessionPageOverheadBytes = 256
+	sessionPageTokenMaxBytes = 384 // accommodates a 128-byte Session ID and full scope/position
+	sessionPageOverheadBytes = sessionPageTokenMaxBytes + 64
 )
 
-// Session page tokens are opaque method-bound keyset positions ("k1:<tag>\x00<updatedAtRaw>\x00<id>");
-// they match SQLite's exact (updated_at DESC, id DESC) ordering without offset drift (V12-02).
-func keysetPageToken(tag, updatedAtRaw, sessionID string) string {
-	payload := "k1:" + tag + "\x00" + updatedAtRaw + "\x00" + sessionID
-	return base64.RawURLEncoding.EncodeToString([]byte(payload))
+// Tokens bind the exact SQLite sort position to the membership scope. Both
+// lists currently have no membership filter beyond method and canonical workspace.
+func (h *callEnv) keysetPageToken(tag, updatedAtRaw, sessionID string) (string, error) {
+	if !validSessionPageKey(updatedAtRaw, sessionID) {
+		return "", hostapi.NewError(hostapi.CodePayloadTooLarge, "session position cannot fit in a bounded page token")
+	}
+	payload := strings.Join([]string{"k2", tag, h.workspaceID, h.engine.StateInfo().DBIncarnation, updatedAtRaw, sessionID}, "\x00")
+	token := base64.RawURLEncoding.EncodeToString([]byte(payload))
+	if len(token) > sessionPageTokenMaxBytes {
+		return "", hostapi.NewError(hostapi.CodePayloadTooLarge, "session page token exceeds its size limit")
+	}
+	return token, nil
 }
 
-func parseKeysetPageToken(expectedTag, tok string) (updatedAtRaw, sessionID string, err error) {
-	if tok == "" {
+func validSessionPageKey(raw, id string) bool {
+	_, err := time.Parse(time.RFC3339Nano, raw)
+	return err == nil && len(raw) <= 40 && len(id) > 0 && !strings.ContainsRune(id, 0)
+}
+
+func (h *callEnv) parseKeysetPageToken(tag, token string) (string, string, error) {
+	if token == "" {
 		return "", "", nil
 	}
-	raw, err := base64.RawURLEncoding.DecodeString(tok)
+	invalid := hostapi.NewError(hostapi.CodeInvalidArgument, "invalid session page token")
+	reset := hostapi.NewError(hostapi.CodeCursorExpired, "session page token expired; restart at the first page")
+	if len(token) > sessionPageTokenMaxBytes || strings.ContainsAny(token, "\r\n") {
+		return "", "", invalid
+	}
+	raw, err := base64.RawURLEncoding.Strict().DecodeString(token)
 	if err != nil {
-		return "", "", hostapi.NewError(hostapi.CodeInvalidArgument, "pageToken is not a token of this server")
+		return "", "", invalid
 	}
 	s := string(raw)
-	if !strings.HasPrefix(s, "k1:") {
-		return "", "", hostapi.NewError(hostapi.CodeInvalidArgument, "pageToken is not a token of this server")
+	if strings.HasPrefix(s, "p") {
+		if n, err := strconv.Atoi(s[1:]); err == nil && n >= 0 && strconv.Itoa(n) == s[1:] {
+			return "", "", reset
+		}
 	}
-	parts := strings.Split(s[len("k1:"):], "\x00")
-	if len(parts) != 3 || parts[0] != expectedTag || parts[1] == "" || parts[2] == "" {
-		return "", "", hostapi.NewError(hostapi.CodeInvalidArgument, "pageToken is not a token of this server")
+	p := strings.Split(s, "\x00")
+	if len(p) == 3 && p[0] == "k1:"+tag && validSessionPageKey(p[1], p[2]) {
+		return "", "", reset
 	}
-	return parts[1], parts[2], nil
+	if len(p) != 6 || p[0] != "k2" || !validSessionPageKey(p[4], p[5]) {
+		return "", "", invalid
+	}
+	if p[1] != tag || p[2] != h.workspaceID {
+		return "", "", hostapi.NewError(hostapi.CodeCursorScopeMismatch, "")
+	}
+	if p[3] != h.engine.StateInfo().DBIncarnation {
+		return "", "", reset
+	}
+	return p[4], p[5], nil
 }
 
 // omitOversizedSessionFields bounds a single oversized SessionView so list pagination never stalls
 // on PAYLOAD_TOO_LARGE (V12-04). It preserves the canonical ResourceRevision of the full record and
-// records omission metadata (projected away for Host API < 1.4).
+// records omission metadata (required to deliver the result to a v1.4 reader).
 func omitOversizedSessionFields(v hostapi.SessionView, encode func(hostapi.SessionView) ([]byte, error), maxBytes int) (hostapi.SessionView, []byte, error) {
 	encoded, err := encode(v)
 	if err != nil {
@@ -363,7 +393,7 @@ func handleListSessions(ctx context.Context, h *callEnv, raw json.RawMessage) (a
 	if err := h.scope(req.Scope, false); err != nil {
 		return nil, err
 	}
-	beforeUpdatedAt, beforeID, err := parseKeysetPageToken(sessionListPageTag, req.PageToken)
+	beforeUpdatedAt, beforeID, err := h.parseKeysetPageToken(sessionListPageTag, req.PageToken)
 	if err != nil {
 		return nil, err
 	}
@@ -378,7 +408,10 @@ func handleListSessions(ctx context.Context, h *callEnv, raw json.RawMessage) (a
 	for i, item := range items {
 		if i == limit {
 			prev := items[i-1]
-			page.NextPageToken = keysetPageToken(sessionListPageTag, prev.UpdatedAtRaw, prev.Info.ID)
+			page.NextPageToken, err = h.keysetPageToken(sessionListPageTag, prev.UpdatedAtRaw, prev.Info.ID)
+			if err != nil {
+				return nil, err
+			}
 			break
 		}
 		v := sessionView(item.Info)
@@ -403,7 +436,10 @@ func handleListSessions(ctx context.Context, h *callEnv, raw json.RawMessage) (a
 			continue
 		}
 		prev := items[i-1]
-		page.NextPageToken = keysetPageToken(sessionListPageTag, prev.UpdatedAtRaw, prev.Info.ID)
+		page.NextPageToken, err = h.keysetPageToken(sessionListPageTag, prev.UpdatedAtRaw, prev.Info.ID)
+		if err != nil {
+			return nil, err
+		}
 		break
 	}
 	return page, nil
