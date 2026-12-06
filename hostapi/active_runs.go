@@ -21,4 +21,8 @@ type ObservedRun struct {
 	RunID           string `json:"runId"`
 	SessionEpoch    string `json:"sessionEpoch"`
 	CancelRequested bool   `json:"cancelRequested"`
+	// ActiveHere and Owner (Host API 1.4) distinguish runs executed by this server from live
+	// foreign-owner runs observed in SQLite + OS run locks.
+	ActiveHere *bool  `json:"activeHere,omitempty"`
+	Owner      string `json:"owner,omitempty"`
 }

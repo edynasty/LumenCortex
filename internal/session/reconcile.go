@@ -202,6 +202,13 @@ func (s *Store) ReconcileOnOpen(ctx context.Context, id string) error {
 	})
 }
 
+// RunningSessionInfo is one session whose durable status is "running".
+type RunningSessionInfo struct {
+	ID           string
+	CurrentRunID string
+	RunEpoch     int64
+}
+
 // RunningSessionIDs lists the sessions whose durable status is "running".
 func (s *Store) RunningSessionIDs(ctx context.Context) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT id FROM sessions WHERE status = 'running' ORDER BY id`)
@@ -218,6 +225,39 @@ func (s *Store) RunningSessionIDs(ctx context.Context) ([]string, error) {
 		ids = append(ids, id)
 	}
 	return ids, rows.Err()
+}
+
+// RunningSessions returns up to limit sessions whose durable status is "running", ordered newest
+// first, and whether more running sessions exist beyond limit.
+func (s *Store) RunningSessions(ctx context.Context, limit int) ([]RunningSessionInfo, bool, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 200
+	}
+	rows, err := s.db.QueryContext(ctx, `
+SELECT id, COALESCE(current_run_id, ''), run_epoch
+FROM sessions
+WHERE status = 'running'
+ORDER BY updated_at DESC, id DESC
+LIMIT ?
+`, limit+1)
+	if err != nil {
+		return nil, false, err
+	}
+	defer rows.Close()
+	out := make([]RunningSessionInfo, 0, limit)
+	hasMore := false
+	for rows.Next() {
+		if len(out) == limit {
+			hasMore = true
+			break
+		}
+		var r RunningSessionInfo
+		if err := rows.Scan(&r.ID, &r.CurrentRunID, &r.RunEpoch); err != nil {
+			return nil, false, err
+		}
+		out = append(out, r)
+	}
+	return out, hasMore, rows.Err()
 }
 
 // CreateWithMessage inserts the session and its first transcript row in one

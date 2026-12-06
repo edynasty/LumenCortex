@@ -118,14 +118,21 @@ func callDaemonRPC[T any](t *testing.T, cli *http.Client, token, method string, 
 	req.Host = ExpectedIPCHost
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+token)
+	doClient := cli
 	if method == hostapi.MethodHandshake {
 		// This matrix helper makes independent offers; binding across requests is
-		// exercised separately on a single keep-alive socket.
+		// exercised separately on a single keep-alive socket. Use a fresh one-shot
+		// transport so we do not reuse an idle socket already pinned to a different minor.
 		req.Close = true
+		if tr, ok := cli.Transport.(*http.Transport); ok && tr != nil {
+			trCopy := tr.Clone()
+			trCopy.DisableKeepAlives = true
+			doClient = &http.Client{Transport: trCopy, Timeout: cli.Timeout}
+		}
 	} else {
 		req.Header.Set(hostapi.IPCHostAPIVersionHeader, hostapi.APIVersion)
 	}
-	resp, err := cli.Do(req)
+	resp, err := doClient.Do(req)
 	if err != nil {
 		t.Fatalf("RPC %s transport error: %v", method, err)
 	}

@@ -9,7 +9,7 @@ import (
 // The Host API version this package defines. APIMinor grows with additive, negotiated changes only.
 const (
 	APIMajor = 1
-	APIMinor = 3
+	APIMinor = 4
 )
 
 // APIVersion is "<major>.<minor>" of this package.
@@ -33,6 +33,9 @@ const SchemaV12ID = "lc.hostapi.v1.2"
 
 // SchemaV13ID names the additive HP-P2 and CR-19 Host API contract; 1.0, 1.1 and 1.2 stay frozen.
 const SchemaV13ID = "lc.hostapi.v1.3"
+
+// SchemaV14ID names the additive HP-P3 foundation contract; 1.0, 1.1, 1.2 and 1.3 stay frozen.
+const SchemaV14ID = "lc.hostapi.v1.4"
 
 // Transport kinds a handshake reports.
 const (

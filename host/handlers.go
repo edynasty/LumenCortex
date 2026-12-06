@@ -39,6 +39,9 @@ func handleHandshake(_ context.Context, h *callEnv, raw json.RawMessage) (any, e
 	case minor == 2:
 		// A 1.2 client must stay on 1.2 and never see 1.3-only capabilities.
 		version = "1.2"
+	case minor == 3:
+		// A 1.3 client must stay on 1.3 and never see 1.4-only fields or capabilities.
+		version = "1.3"
 	}
 	_, effective, _ := hostapi.ParseVersion(version)
 	if h.cc.embeddedPinned && h.cc.HostAPIMinor != effective {
@@ -630,17 +633,21 @@ func handleGetExecution(ctx context.Context, h *callEnv, raw json.RawMessage) (a
 	if err := h.engine.HostSessionAccess(ctx, req.Scope.SessionID); err != nil {
 		return nil, err
 	}
-	id, err := h.engine.RunIdentity(ctx, req.Scope.SessionID)
+	obs, err := h.engine.ObserveRun(ctx, h.supervisor, req.Scope.SessionID)
 	if err != nil {
 		return nil, err
 	}
-	v := hostapi.RunView{SessionID: req.Scope.SessionID, Status: hostapi.SessionStatus(id.Status), RunID: id.RunID}
-	if id.Epoch > 0 {
-		v.SessionEpoch = strconv.FormatInt(id.Epoch, 10)
+	v := hostapi.RunView{
+		SessionID:       req.Scope.SessionID,
+		Status:          hostapi.SessionStatus(obs.Status),
+		RunID:           obs.RunID,
+		ActiveHere:      obs.ActiveHere,
+		Owner:           obs.Owner,
+		CancelRequested: obs.CancelRequested,
+		StartedAt:       obs.StartedAt,
 	}
-	if active, ok := h.supervisor.ActiveRun(req.Scope.SessionID); id.Status == "running" && ok && active.RunID != "" && active.RunID == id.RunID {
-		started := active.StartedAt
-		v.ActiveHere, v.CancelRequested, v.StartedAt = true, active.CancelRequested, &started
+	if obs.Epoch > 0 {
+		v.SessionEpoch = strconv.FormatInt(obs.Epoch, 10)
 	}
 	return v, nil
 }

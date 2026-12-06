@@ -15,13 +15,14 @@ import (
 	"github.com/edynasty/LumenCortex/hostapi"
 )
 
-// updateSchema regenerates only the current additive schema; 1.0, 1.1 and 1.2 are frozen.
-var updateSchema = flag.Bool("update-schema", false, "regenerate the Host API 1.3 schema only")
+// updateSchema regenerates only the current additive schema; 1.0, 1.1, 1.2 and 1.3 are frozen.
+var updateSchema = flag.Bool("update-schema", false, "regenerate the Host API 1.4 schema only")
 
 const schemaPath = "schema/host-api-v1.json"
 const schemaV11Path = "schema/host-api-v1.1.json"
 const schemaV12Path = "schema/host-api-v1.2.json"
 const schemaV13Path = "schema/host-api-v1.3.json"
+const schemaV14Path = "schema/host-api-v1.4.json"
 
 // dtos are the named types of the contract, by the names the catalog uses. Every type the catalog
 // names must be here, and every type reachable from them must belong to this package or be one of the
@@ -244,7 +245,7 @@ func TestCatalogIsConsistent(t *testing.T) {
 		if m.Kind != hostapi.KindQuery && m.Kind != hostapi.KindCommand && m.Kind != hostapi.KindStream {
 			t.Fatalf("%s: kind %q", m.Name, m.Kind)
 		}
-		if !supported[m.Capability] || (m.Since != "1.0" && m.Since != "1.1" && m.Since != "1.2" && m.Since != "1.3") {
+		if !supported[m.Capability] || (m.Since != "1.0" && m.Since != "1.1" && m.Since != "1.2" && m.Since != "1.3" && m.Since != "1.4") {
 			t.Fatalf("%s: capability %s since %s", m.Name, m.Capability, m.Since)
 		}
 		if got, ok := hostapi.LookupMethod(m.Name); !ok || got != m {
@@ -294,7 +295,7 @@ func TestSchemaMatchesTheDTOs(t *testing.T) {
 	for _, spec := range []struct {
 		path  string
 		minor int
-	}{{schemaPath, 0}, {schemaV11Path, 1}, {schemaV12Path, 2}, {schemaV13Path, 3}} {
+	}{{schemaPath, 0}, {schemaV11Path, 1}, {schemaV12Path, 2}, {schemaV13Path, 3}, {schemaV14Path, 4}} {
 		t.Run(spec.path, func(t *testing.T) {
 			got, err := json.MarshalIndent(generateSchema(spec.minor), "", "  ")
 			if err != nil {
@@ -397,6 +398,9 @@ func generateSchema(minor int) map[string]any {
 					if minor < 3 && isV13Field(name, jname) {
 						continue
 					}
+					if minor < 4 && isV14Field(name, jname) {
+						continue
+					}
 					props[jname] = define(f.Type)
 					if !legacy && name == "ExecutionLimits" {
 						maximum := int64(hostapi.MaxIntentCount)
@@ -457,8 +461,8 @@ func generateSchema(minor int) map[string]any {
 	for _, name := range unsupportedNames {
 		unsupportedList = append(unsupportedList, map[string]string{"name": name, "reason": unsupported[name]})
 	}
-	id := [...]string{hostapi.SchemaID, hostapi.SchemaV11ID, hostapi.SchemaV12ID, hostapi.SchemaV13ID}[minor]
-	version := [...]string{"1.0", "1.1", "1.2", "1.3"}[minor]
+	id := [...]string{hostapi.SchemaID, hostapi.SchemaV11ID, hostapi.SchemaV12ID, hostapi.SchemaV13ID, hostapi.SchemaV14ID}[minor]
+	version := [...]string{"1.0", "1.1", "1.2", "1.3", "1.4"}[minor]
 	transports := []string{hostapi.TransportEmbedded}
 	durability := []string{hostapi.ReceiptDurabilityProcess}
 	if minor >= 3 {
@@ -501,6 +505,16 @@ func isV13Field(dto, name string) bool {
 		return name == "expect" || name == "requiredCapabilities"
 	case "DeleteSessionResult":
 		return name == "ignoredFiles" || name == "quarantined" || name == "quarantineId"
+	}
+	return false
+}
+
+func isV14Field(dto, name string) bool {
+	switch dto {
+	case "RunView":
+		return name == "owner"
+	case "ObservedRun":
+		return name == "activeHere" || name == "owner"
 	}
 	return false
 }

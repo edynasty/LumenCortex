@@ -109,15 +109,26 @@ type GetExecutionRequest struct {
 	Scope Scope `json:"scope"`
 }
 
+// Observed Run ownership values (Host API 1.4, open string enum).
+const (
+	// RunOwnerLocal means this server's RunSupervisor owns the live Run.
+	RunOwnerLocal = "local"
+	// RunOwnerForeign means another live Engine/process holds the session's OS run lock.
+	RunOwnerForeign = "foreign"
+	// RunOwnerUnknown means durable state is "running" outside this server without a proven live owner lock.
+	RunOwnerUnknown = "unknown"
+)
+
 // RunView is a session's run state. RunID and SessionEpoch are the durable current run (the newest
 // Start). ActiveHere reports a run this server is executing now; a run of another process is visible
-// only through Status.
+// through Status (and Owner in Host API 1.4+).
 type RunView struct {
 	SessionID       string        `json:"sessionId"`
 	Status          SessionStatus `json:"status"`
 	RunID           string        `json:"runId,omitempty"`
 	SessionEpoch    string        `json:"sessionEpoch,omitempty"`
 	ActiveHere      bool          `json:"activeHere"`
+	Owner           string        `json:"owner,omitempty"`
 	CancelRequested bool          `json:"cancelRequested,omitempty"`
 	StartedAt       *time.Time    `json:"startedAt,omitempty"`
 }

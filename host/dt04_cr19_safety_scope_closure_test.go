@@ -117,7 +117,7 @@ func TestCR19ScopeClosure_HostQuarantineRestoreRemovedAndReadOnlyPreserved(t *te
 
 	// Handshake response must advertise read capability and explicitly report restore as unsupported.
 	raw, _ := json.Marshal(hostapi.HandshakeRequest{ClientName: "scope-closure-test", ClientVersion: "1.0.0", HostAPI: "1.3"})
-	respRaw, herr := h.server.Call(ctx, hostapi.MethodHandshake, raw)
+	respRaw, herr := h.newTransport(t).Call(ctx, hostapi.MethodHandshake, raw)
 	if herr != nil {
 		t.Fatalf("Handshake: %+v", herr)
 	}

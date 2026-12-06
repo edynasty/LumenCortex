@@ -30,7 +30,7 @@ func capabilityAvailableAt(name string, minor int) bool {
 // current result must be stored before projection so later replay can use the caller's version.
 // For an attached IPC envelope receipt, pass MethodCommandReceipt as the method.
 func ProjectResponse(minor int, method string, raw json.RawMessage) (json.RawMessage, error) {
-	if minor >= 3 || len(raw) == 0 {
+	if minor >= 4 || len(raw) == 0 {
 		return raw, nil
 	}
 	m, ok := hostapi.LookupMethod(method)
@@ -40,9 +40,14 @@ func ProjectResponse(minor int, method string, raw json.RawMessage) (json.RawMes
 	var remove []string
 	switch m.Response {
 	case "CommandReceipt":
-		return projectReceipt(minor, raw)
+		if minor < 3 {
+			return projectReceipt(minor, raw)
+		}
+		return raw, nil
 	case "DeleteSessionResult":
-		remove = []string{"ignoredFiles", "quarantined", "quarantineId"}
+		if minor < 3 {
+			remove = []string{"ignoredFiles", "quarantined", "quarantineId"}
+		}
 	case "CheckApprovalView":
 		if minor < 1 {
 			remove = []string{"approvalRevision"}
@@ -51,6 +56,10 @@ func ProjectResponse(minor int, method string, raw json.RawMessage) (json.RawMes
 		if minor < 1 {
 			remove = []string{"notificationsTruncated"}
 		}
+	case "RunView":
+		remove = []string{"owner"}
+	case "ActiveRunsView":
+		return projectActiveRuns(raw)
 	}
 	if len(remove) == 0 {
 		return raw, nil
@@ -63,6 +72,34 @@ func ProjectResponse(minor int, method string, raw json.RawMessage) (json.RawMes
 		delete(fields, key)
 	}
 	return json.Marshal(fields)
+}
+
+func projectActiveRuns(raw json.RawMessage) (json.RawMessage, error) {
+	if string(raw) == "null" {
+		return raw, nil
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return nil, err
+	}
+	runsRaw, ok := obj["runs"]
+	if !ok || string(runsRaw) == "null" {
+		return raw, nil
+	}
+	var runs []map[string]json.RawMessage
+	if err := json.Unmarshal(runsRaw, &runs); err != nil {
+		return nil, err
+	}
+	for i := range runs {
+		delete(runs[i], "activeHere")
+		delete(runs[i], "owner")
+	}
+	encodedRuns, err := json.Marshal(runs)
+	if err != nil {
+		return nil, err
+	}
+	obj["runs"] = encodedRuns
+	return json.Marshal(obj)
 }
 
 func projectReceipt(minor int, raw json.RawMessage) (json.RawMessage, error) {
