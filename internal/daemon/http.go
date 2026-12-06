@@ -418,12 +418,7 @@ func (s *IPCServer) handleRPC(w http.ResponseWriter, r *http.Request, client *Au
 		if capturedGen == 0 {
 			return hostapi.NewError(hostapi.CodeInternal, "missing captured grant generation")
 		}
-		if offer != nil {
-			if err := bindIPCMinor(tc, minor); err != nil {
-				return err
-			}
-		}
-		return s.writeIPCResponse(w, tc, minor, out, receipt, &headerWritten)
+		return s.writeIPCResponse(w, tc, minor, m.Name, out, receipt, offer != nil, &headerWritten)
 	})
 	if err != nil && !headerWritten {
 		writeHostError(w, host.ProjectError(minor, err))
@@ -485,16 +480,13 @@ func (s *IPCServer) serveDaemonHandler(
 	}
 	out, err := json.Marshal(resp)
 	if err != nil {
+		unlockErr, herr := client.Gate.HoldGeneration(context.WithoutCancel(r.Context()), m.Capability, gen, reqCaps...)
+		if herr != nil {
+			writeHostError(w, herr)
+			return
+		}
+		defer unlockErr()
 		writeHostError(w, hostapi.NewError(hostapi.CodeInternal, "failed to encode response"))
-		return
-	}
-	out, err = host.ProjectResponse(minor, m.Name, out)
-	if err != nil {
-		writeHostError(w, hostapi.NewError(hostapi.CodeInternal, "failed to project response"))
-		return
-	}
-	if len(out) > hostapi.MaxPageBytes {
-		writeHostError(w, hostapi.NewError(hostapi.CodePayloadTooLarge, "encoded response exceeds Host API limit"))
 		return
 	}
 	unlock, err := client.Gate.HoldGeneration(r.Context(), m.Capability, gen, reqCaps...)
@@ -503,25 +495,24 @@ func (s *IPCServer) serveDaemonHandler(
 		return
 	}
 	defer unlock()
-	if m.Name == hostapi.MethodHandshake {
-		var hs hostapi.HandshakeResponse
-		if json.Unmarshal(out, &hs) != nil || hs.HostAPI != ipcVersion(minor) {
-			writeHostError(w, hostapi.NewError(hostapi.CodeInternal, "handshake returned a different Host API version"))
-			return
-		}
-		if err := bindIPCMinor(tc, minor); err != nil {
-			writeHostError(w, err)
-			return
-		}
-	}
 
 	var headerWritten bool
-	if err := s.writeIPCResponse(w, tc, minor, out, receipt, &headerWritten); err != nil && !headerWritten {
+	if err := s.writeIPCResponse(w, tc, minor, m.Name, out, receipt, m.Name == hostapi.MethodHandshake, &headerWritten); err != nil && !headerWritten {
 		writeHostError(w, err)
 	}
 }
 
-func (s *IPCServer) writeIPCResponse(w http.ResponseWriter, tc *TrackedConn, minor int, result json.RawMessage, receipt *hostapi.CommandReceipt, headerWritten *bool) error {
+// prepareIPCResponse applies the canonical Host API version projection and response size bound to
+// both the method result and any attached envelope receipt before publishing on the wire.
+// It never mutates persisted SQLite receipts, ResultJSON, cleanup obligations, namespaces, or capacity.
+func prepareIPCResponse(minor int, method string, result json.RawMessage, receipt *hostapi.CommandReceipt) (json.RawMessage, []byte, error) {
+	projectedResult, err := host.ProjectResponse(minor, method, result)
+	if err != nil {
+		return nil, nil, hostapi.NewError(hostapi.CodeInternal, "failed to project response")
+	}
+	if len(projectedResult) > hostapi.MaxPageBytes {
+		return nil, nil, hostapi.NewError(hostapi.CodePayloadTooLarge, "encoded response exceeds Host API limit")
+	}
 	var receiptJSON json.RawMessage
 	if receipt != nil {
 		raw, err := json.Marshal(receipt)
@@ -529,15 +520,32 @@ func (s *IPCServer) writeIPCResponse(w http.ResponseWriter, tc *TrackedConn, min
 			receiptJSON, err = host.ProjectResponse(minor, hostapi.MethodCommandReceipt, raw)
 		}
 		if err != nil {
-			return hostapi.NewError(hostapi.CodeInternal, "failed to project receipt")
+			return nil, nil, hostapi.NewError(hostapi.CodeInternal, "failed to project receipt")
 		}
 	}
 	payload, err := json.Marshal(struct {
 		Result  json.RawMessage `json:"result"`
 		Receipt json.RawMessage `json:"receipt,omitempty"`
-	}{Result: result, Receipt: receiptJSON})
+	}{Result: projectedResult, Receipt: receiptJSON})
 	if err != nil {
-		return hostapi.NewError(hostapi.CodeInternal, "failed to encode IPC response")
+		return nil, nil, hostapi.NewError(hostapi.CodeInternal, "failed to encode IPC response")
+	}
+	return projectedResult, payload, nil
+}
+
+func (s *IPCServer) writeIPCResponse(w http.ResponseWriter, tc *TrackedConn, minor int, method string, result json.RawMessage, receipt *hostapi.CommandReceipt, bindHandshake bool, headerWritten *bool) error {
+	projectedResult, payload, err := prepareIPCResponse(minor, method, result, receipt)
+	if err != nil {
+		return err
+	}
+	if bindHandshake {
+		var hs hostapi.HandshakeResponse
+		if json.Unmarshal(projectedResult, &hs) != nil || hs.HostAPI != ipcVersion(minor) {
+			return hostapi.NewError(hostapi.CodeInternal, "handshake returned a different Host API version")
+		}
+		if err := bindIPCMinor(tc, minor); err != nil {
+			return err
+		}
 	}
 	if tc != nil && tc.conn != nil {
 		_ = tc.conn.SetWriteDeadline(time.Now().Add(s.unaryTimeout))
