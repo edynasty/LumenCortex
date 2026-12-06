@@ -45,7 +45,7 @@ func TestStageA_WireObserverCrossRequestCorrelationAndDuplicateRoundTrip(t *test
 		Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
 		Body:       io.NopCloser(bytes.NewBufferString(body)),
 	}
-	obs5.attachResponse(resp, "text/event-stream")
+	obs5.attachResponse(resp, "text/event-stream", nil)
 	if _, err := io.ReadAll(resp.Body); err != nil {
 		t.Fatalf("read wrapped body: %v", err)
 	}
@@ -85,7 +85,7 @@ func TestStageA_WireObserverCrossRequestCorrelationAndDuplicateRoundTrip(t *test
 		Header:     http.Header{"Content-Type": []string{"application/json"}},
 		Body:       io.NopCloser(bytes.NewBufferString(`{"id":"j1","model":"deepseek-v4.1-flash","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":80,"completion_tokens":1,"total_tokens":140}}`)),
 	}
-	obsJSON.attachResponse(jsonResp, "application/json")
+	obsJSON.attachResponse(jsonResp, "application/json", nil)
 	if _, err := io.ReadAll(jsonResp.Body); err != nil {
 		t.Fatalf("read json body: %v", err)
 	}

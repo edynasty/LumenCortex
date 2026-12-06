@@ -1508,7 +1508,23 @@ func stageARunGatewayFailure(t *testing.T, ctx context.Context, wire *stageAWire
 			t.Fatalf("gateway failure not bound to attempt: %+v (launch error %v)", a, err)
 		}
 		// The loopback fixture positively attests that this rejected request consumed no tokens.
-		if err := s.ReconcileUnconfirmedRequestUsage(ctx, eca.StageARequestSettlement{RequestID: a.OriginalRequestID, PromptTokens: int64Ptr(0), CompletionTokens: int64Ptr(0), CacheInclusiveInPrompt: true, UsageConfirmed: true}); err != nil {
+		z := int64(0)
+		httpStatus := http.StatusBadGateway
+		streamMode := false
+		if class == eca.StageAFailureSSETruncation {
+			httpStatus = http.StatusOK
+			streamMode = true
+		}
+		if err := s.ReconcileUnconfirmedRequestUsage(ctx, eca.StageARequestSettlement{
+			RequestID: a.OriginalRequestID, PromptTokens: &z, CompletionTokens: &z,
+			CacheInclusiveInPrompt: true, UsageConfirmed: true,
+			WireUsageEvidence: &eca.StageAWireUsageEvidence{
+				RequestID: a.OriginalRequestID, RouteID: s.Spec().RouteID, ExpectedModelID: eca.StageAModelDeepSeekV41Flash,
+				HTTPStatus: httpStatus, StreamMode: streamMode, StreamComplete: false,
+				WirePromptTokens: &z, WireCompletionTokens: &z, WireTotalTokens: &z,
+				SourceEvidenceRef: "loopback-fixture:zero-token-failure",
+			},
+		}); err != nil {
 			t.Fatal(err)
 		}
 		return a.OriginalRequestID

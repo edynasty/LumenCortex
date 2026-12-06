@@ -2,6 +2,7 @@ package eca
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,26 +11,34 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
 const (
 	stageAMaxWireObserveBytes = 8 << 20
+	stageAMaxTrailingDrain    = 64 << 10
+	stageATrailingDrainWait   = 500 * time.Millisecond
+	stageAMaxSourceRefLen     = 160
 
-	stageAPositiveDiscrepancyNote = "raw wire total_tokens strictly exceeded prompt_tokens + completion_tokens; root cause unconfirmed; extra_tokens not attributed to reasoning or cache"
+	// StageADiscrepancyCodePositiveTotalUnconfirmed is the ONLY fixed anomaly code permitted on
+	// StageAWireUsageEvidence when PositiveTotalDiscrepancy == true. Arbitrary free-text notes are
+	// rejected so opaque or sensitive text can never enter durable accounting ledgers.
+	StageADiscrepancyCodePositiveTotalUnconfirmed = "POSITIVE_TOTAL_DISCREPANCY_CAUSE_UNCONFIRMED"
 )
 
 // StageAWireUsageEvidence captures minimal, trusted raw-wire numeric counters and request/route
 // correlation metadata observed on the exact Stage A HTTP round-trip (or validated from trusted
 // correlation evidence during unconfirmed-usage reconciliation). It NEVER records hidden reasoning
-// text, prompt text, assistant text, or full request/response bodies.
+// text, prompt text, assistant text, raw opaque upstream response IDs, arbitrary free-text notes,
+// or full request/response bodies.
 type StageAWireUsageEvidence struct {
 	RequestID                string `json:"requestId"`
 	RouteID                  string `json:"routeId"`
 	ExpectedModelID          string `json:"expectedModelId"`
 	ObservedResponseModel    string `json:"observedResponseModel,omitempty"`
-	ObservedResponseID       string `json:"observedResponseId,omitempty"`
+	ObservedResponseIDSHA256 string `json:"observedResponseIdSha256,omitempty"`
 	HTTPStatus               int    `json:"httpStatus,omitempty"`
 	StreamMode               bool   `json:"streamMode"`
 	StreamComplete           bool   `json:"streamComplete"`
@@ -41,8 +50,8 @@ type StageAWireUsageEvidence struct {
 	WireReasoningTokens      *int64 `json:"wireReasoningTokens,omitempty"`
 	PositiveTotalDiscrepancy bool   `json:"positiveTotalDiscrepancy"`
 	ExtraTokens              int64  `json:"extraTokens"`
+	DiscrepancyCode          string `json:"discrepancyCode,omitempty"`
 	SourceEvidenceRef        string `json:"sourceEvidenceRef,omitempty"`
-	DiscrepancyNote          string `json:"discrepancyNote,omitempty"`
 }
 
 // StageAUsageReconciliationRecord is an append-only audit trail entry persisted whenever an
@@ -70,7 +79,8 @@ type stageAWireObserverKey struct{}
 
 // stageAWireUsageObserver observes the raw HTTP response stream for one single Stage A model
 // request. It binds strictly to (requestID, routeID, expectedModelID), extracts ONLY wire usage
-// counters and protocol completion/identity markers, and discards message/reasoning text.
+// counters and protocol completion/identity markers, hashes opaque upstream response IDs, and
+// discards all message/reasoning text.
 type stageAWireUsageObserver struct {
 	mu sync.Mutex
 
@@ -90,8 +100,8 @@ type stageAWireUsageObserver struct {
 	sawErrorEvent   bool
 	sawNonNullUsage bool
 
-	observedModel string
-	observedID    string
+	observedModel    string
+	observedIDSHA256 string
 
 	promptTokens     *int64
 	completionTokens *int64
@@ -134,7 +144,7 @@ func (o *stageAWireUsageObserver) beginRoundTrip(requestID, routeID, expectedMod
 	return nil
 }
 
-func (o *stageAWireUsageObserver) attachResponse(resp *http.Response, requestAccept string) {
+func (o *stageAWireUsageObserver) attachResponse(resp *http.Response, requestAccept string, rtCancel context.CancelFunc) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if resp == nil {
@@ -149,7 +159,7 @@ func (o *stageAWireUsageObserver) attachResponse(resp *http.Response, requestAcc
 		o.markInvalidLocked("nil HTTP response body")
 		return
 	}
-	resp.Body = &stageAWireTeeReadCloser{body: resp.Body, obs: o}
+	resp.Body = &stageAWireTeeReadCloser{body: resp.Body, obs: o, rtCancel: rtCancel}
 }
 
 func (o *stageAWireUsageObserver) markInvalidLocked(reason string) {
@@ -160,8 +170,9 @@ func (o *stageAWireUsageObserver) markInvalidLocked(reason string) {
 }
 
 type stageAWireTeeReadCloser struct {
-	body io.ReadCloser
-	obs  *stageAWireUsageObserver
+	body     io.ReadCloser
+	obs      *stageAWireUsageObserver
+	rtCancel context.CancelFunc
 }
 
 func (t *stageAWireTeeReadCloser) Read(p []byte) (int, error) {
@@ -180,8 +191,55 @@ func (t *stageAWireTeeReadCloser) Read(p []byte) (int, error) {
 }
 
 func (t *stageAWireTeeReadCloser) Close() error {
+	// Before closing an SSE body where Core stopped immediately at [DONE], perform a bounded
+	// trailing-byte audit on the current goroutine using rtCancel as a race-safe timeout so any
+	// trailing error chunk or malformed framing after [DONE] is observed and rejected.
+	if t.obs.needsTrailingSSEAudit() {
+		var timer *time.Timer
+		if t.rtCancel != nil {
+			timer = time.AfterFunc(stageATrailingDrainWait, t.rtCancel)
+		}
+		var buf [4096]byte
+		var drained int
+		for drained < stageAMaxTrailingDrain {
+			n, err := t.body.Read(buf[:])
+			if n > 0 {
+				drained += n
+				t.obs.consumeBytes(buf[:n])
+			}
+			if err != nil {
+				if errors.Is(err, io.EOF) {
+					t.obs.finishEOF()
+				} else if !errors.Is(err, context.Canceled) {
+					t.obs.recordReadErr(err)
+				}
+				break
+			}
+		}
+		if timer != nil {
+			timer.Stop()
+		}
+		if drained >= stageAMaxTrailingDrain {
+			t.obs.markInvalid("trailing SSE bytes after [DONE] exceeded bounded audit cap")
+		}
+	}
 	t.obs.finishClose()
+	if t.rtCancel != nil {
+		t.rtCancel()
+	}
 	return t.body.Close()
+}
+
+func (o *stageAWireUsageObserver) needsTrailingSSEAudit() bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.streamMode && o.sawDone && !o.eofSeen && !o.invalid && o.readErr == nil && !o.closed
+}
+
+func (o *stageAWireUsageObserver) markInvalid(reason string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.markInvalidLocked(reason)
 }
 
 func (o *stageAWireUsageObserver) consumeBytes(chunk []byte) {
@@ -268,18 +326,34 @@ func (o *stageAWireUsageObserver) processSSELineLocked(rawLine []byte) {
 	if trimmed == "" || strings.HasPrefix(trimmed, ":") {
 		return
 	}
-	if !strings.HasPrefix(trimmed, "data:") {
+	// Any non-empty, non-comment SSE line after [DONE] is a framing/protocol anomaly.
+	if o.sawDone {
+		o.markInvalidLocked("unexpected trailing SSE frame after [DONE]")
 		return
 	}
-	payload := strings.TrimSpace(strings.TrimPrefix(trimmed, "data:"))
-	if payload == "" {
+	switch {
+	case strings.HasPrefix(trimmed, "event:"):
+		evName := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(trimmed, "event:")))
+		if evName == "error" {
+			o.sawErrorEvent = true
+			o.markInvalidLocked("SSE error event")
+		}
 		return
-	}
-	if payload == "[DONE]" {
-		o.sawDone = true
+	case strings.HasPrefix(trimmed, "id:"), strings.HasPrefix(trimmed, "retry:"):
 		return
+	case strings.HasPrefix(trimmed, "data:"):
+		payload := strings.TrimSpace(strings.TrimPrefix(trimmed, "data:"))
+		if payload == "" {
+			return
+		}
+		if payload == "[DONE]" {
+			o.sawDone = true
+			return
+		}
+		o.parseResponseObjectLocked([]byte(payload), true)
+	default:
+		o.markInvalidLocked("malformed SSE framing line")
 	}
-	o.parseResponseObjectLocked([]byte(payload), true)
 }
 
 func (o *stageAWireUsageObserver) parseResponseObjectLocked(raw []byte, isStream bool) {
@@ -298,10 +372,13 @@ func (o *stageAWireUsageObserver) parseResponseObjectLocked(raw []byte, isStream
 			}
 			id = strings.TrimSpace(id)
 			if id != "" {
-				if o.observedID != "" && o.observedID != id {
-					return fmt.Errorf("conflicting response id %q vs %q", o.observedID, id)
+				// Store ONLY the SHA-256 digest of opaque upstream response IDs so arbitrary text
+				// can never enter durable accounting ledgers.
+				digest := ComputeStageASHA256Digest([]byte(id))
+				if o.observedIDSHA256 != "" && o.observedIDSHA256 != digest {
+					return errors.New("conflicting response id across chunks")
 				}
-				o.observedID = id
+				o.observedIDSHA256 = digest
 			}
 		case "model":
 			if isJSONNull(val) {
@@ -330,24 +407,10 @@ func (o *stageAWireUsageObserver) parseResponseObjectLocked(raw []byte, isStream
 			if isJSONNull(val) {
 				return nil
 			}
-			// Extract ONLY finish_reason; never store delta/message content or reasoning_content.
-			var choices []struct {
-				FinishReason *string `json:"finish_reason"`
-			}
-			if err := json.Unmarshal(val, &choices); err != nil {
-				return fmt.Errorf("invalid choices array: %w", err)
-			}
-			for _, ch := range choices {
-				if ch.FinishReason != nil {
-					fr := strings.TrimSpace(*ch.FinishReason)
-					switch fr {
-					case "":
-					case "insufficient_system_resource", "aborted", "content_filter":
-						return fmt.Errorf("disallowed interrupted/filtered finish_reason %q", fr)
-					default:
-						o.sawFinishReason = true
-					}
-				}
+			// Walk each choice strictly to catch duplicate keys (e.g., duplicate finish_reason
+			// in the same choice) while never storing delta/message content or reasoning_content.
+			if err := o.parseChoicesArrayLocked(val); err != nil {
+				return err
 			}
 		case "usage":
 			if isJSONNull(val) {
@@ -368,6 +431,56 @@ func (o *stageAWireUsageObserver) parseResponseObjectLocked(raw []byte, isStream
 	}
 }
 
+func (o *stageAWireUsageObserver) parseChoicesArrayLocked(raw json.RawMessage) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	tok, err := dec.Token()
+	if err != nil {
+		return fmt.Errorf("invalid choices array: %w", err)
+	}
+	delim, ok := tok.(json.Delim)
+	if !ok || delim != '[' {
+		return errors.New("expected JSON array for choices")
+	}
+	for dec.More() {
+		var elem json.RawMessage
+		if err := dec.Decode(&elem); err != nil {
+			return fmt.Errorf("invalid choice element: %w", err)
+		}
+		if err := decodeStrictJSONObject(elem, func(key string, val json.RawMessage) error {
+			if key != "finish_reason" || isJSONNull(val) {
+				return nil
+			}
+			var fr string
+			if err := json.Unmarshal(val, &fr); err != nil {
+				return fmt.Errorf("invalid finish_reason: %w", err)
+			}
+			fr = strings.TrimSpace(fr)
+			switch fr {
+			case "":
+			case "insufficient_system_resource", "aborted", "content_filter":
+				return fmt.Errorf("disallowed interrupted/filtered finish_reason %q", fr)
+			default:
+				o.sawFinishReason = true
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+	}
+	endTok, err := dec.Token()
+	if err != nil {
+		return fmt.Errorf("unterminated choices array: %w", err)
+	}
+	if endDelim, ok := endTok.(json.Delim); !ok || endDelim != ']' {
+		return errors.New("expected closing array delimiter for choices")
+	}
+	if extraTok, err := dec.Token(); err != io.EOF {
+		return fmt.Errorf("unexpected trailing token in choices: %v", extraTok)
+	}
+	return nil
+}
+
 func (o *stageAWireUsageObserver) parseUsageObjectLocked(raw json.RawMessage) error {
 	return decodeStrictJSONObject(raw, func(key string, val json.RawMessage) error {
 		switch key {
@@ -382,8 +495,6 @@ func (o *stageAWireUsageObserver) parseUsageObjectLocked(raw json.RawMessage) er
 		case "prompt_cache_miss_tokens":
 			return mergeStrictWireCounter(&o.cacheMissTokens, "prompt_cache_miss_tokens", val)
 		case "cached_tokens", "cache_read_input_tokens", "cache_creation_input_tokens":
-			// Non-standard top-level cache fields on OpenAI-compatible chat/completions are rejected
-			// as ambiguous/conflicting cache accounting rather than silently ignored.
 			if !isJSONNull(val) {
 				return fmt.Errorf("unsupported ambiguous top-level cache counter %q", key)
 			}
@@ -554,10 +665,12 @@ type stageAWireSettlementCheck struct {
 //   - When Core reports InvalidTotals == 0, normal equal-total confirmation requires wire agreement
 //     and zero protocol/model-drift anomalies.
 //   - When Core reports InvalidTotals == 1, confirmation is granted ONLY when ALL 8 positive total
-//     discrepancy conditions hold on the raw wire observation (strictly WireTotal > Prompt + Comp).
+//     discrepancy conditions hold on the raw wire observation, including an explicit observed wire
+//     model equal to expectedModelID and strictly WireTotal > Prompt + Comp.
 //   - Any negative discrepancy (normalized by Core's max()), missing/invalid/overflowing raw
-//     counters, duplicate/conflicting fields, cache conflict, incomplete SSE stream, cross-request
-//     mismatch, or model/route drift MUST return Confirmed=false.
+//     counters, duplicate/conflicting fields, cache conflict, incomplete/trailing-error SSE stream,
+//     cross-request mismatch, missing/drifted response model on positive discrepancy, or reasoning
+//     > completion MUST return Confirmed=false.
 func (o *stageAWireUsageObserver) evaluateSettlement(
 	requestID, routeID, expectedModelID string,
 	coreUsage protocol.Usage,
@@ -648,8 +761,12 @@ func (o *stageAWireUsageObserver) evaluateSettlement(
 	}
 
 	// Path 2: Bounded Positive Total Discrepancy Compatibility (InvalidTotals == 1).
-	// Core's Usage.TotalTokens was normalized via max(); we MUST evaluate raw o.totalTokens!
+	// Core's Usage.TotalTokens was normalized via max(); we MUST evaluate raw o.totalTokens AND
+	// require an explicit observed response model matching the pinned expectedModelID!
 	if coreUsage.InputUsage.InvalidTotals != 1 {
+		return stageAWireSettlementCheck{}
+	}
+	if o.observedModel == "" || o.observedModel != o.expectedModelID {
 		return stageAWireSettlementCheck{}
 	}
 	if o.totalTokens == nil {
@@ -665,7 +782,7 @@ func (o *stageAWireUsageObserver) evaluateSettlement(
 		return stageAWireSettlementCheck{}
 	}
 	p, c := wirePrompt, wireComp
-	ev := o.buildEvidenceLocked(effectiveCacheRead, wireReasoning, true, extra, stageAPositiveDiscrepancyNote)
+	ev := o.buildEvidenceLocked(effectiveCacheRead, wireReasoning, true, extra, StageADiscrepancyCodePositiveTotalUnconfirmed)
 	return stageAWireSettlementCheck{
 		Confirmed:                true,
 		PromptTokens:             &p,
@@ -683,20 +800,20 @@ func (o *stageAWireUsageObserver) buildEvidenceLocked(
 	cacheRead, reasoning *int64,
 	positiveDiscrepancy bool,
 	extra int64,
-	note string,
+	discrepancyCode string,
 ) StageAWireUsageEvidence {
 	ev := StageAWireUsageEvidence{
 		RequestID:                o.requestID,
 		RouteID:                  o.routeID,
 		ExpectedModelID:          o.expectedModelID,
 		ObservedResponseModel:    o.observedModel,
-		ObservedResponseID:       o.observedID,
+		ObservedResponseIDSHA256: o.observedIDSHA256,
 		HTTPStatus:               o.httpStatus,
 		StreamMode:               o.streamMode,
 		StreamComplete:           o.isStreamCompleteLocked(),
 		PositiveTotalDiscrepancy: positiveDiscrepancy,
 		ExtraTokens:              extra,
-		DiscrepancyNote:          note,
+		DiscrepancyCode:          discrepancyCode,
 	}
 	if o.promptTokens != nil {
 		v := *o.promptTokens
@@ -725,15 +842,46 @@ func (o *stageAWireUsageObserver) buildEvidenceLocked(
 	return ev
 }
 
+// ValidateStageASourceEvidenceRef restricts durable provenance references to a bounded, structured
+// ASCII identifier format so unconstrained text or hidden reasoning can never be persisted.
+func ValidateStageASourceEvidenceRef(ref string) error {
+	trimmed := strings.TrimSpace(ref)
+	if trimmed == "" {
+		return nil
+	}
+	if trimmed != ref {
+		return fmt.Errorf("%w: sourceEvidenceRef must not contain leading/trailing whitespace", ErrStageAPreregistrationInvalid)
+	}
+	if len(trimmed) > stageAMaxSourceRefLen {
+		return fmt.Errorf("%w: sourceEvidenceRef exceeds %d bytes", ErrStageAPreregistrationInvalid, stageAMaxSourceRefLen)
+	}
+	for i := 0; i < len(trimmed); i++ {
+		c := trimmed[i]
+		ok := (c >= 'a' && c <= 'z') ||
+			(c >= 'A' && c <= 'Z') ||
+			(c >= '0' && c <= '9') ||
+			c == '.' || c == '_' || c == '/' || c == ':' || c == '@' || c == '#' || c == '=' || c == '-'
+		if !ok {
+			return fmt.Errorf("%w: sourceEvidenceRef contains disallowed character %q", ErrStageAPreregistrationInvalid, c)
+		}
+	}
+	return nil
+}
+
 // ValidateStageAWireUsageEvidence validates trusted raw-wire usage evidence supplied for a Stage A
-// request settlement or unconfirmed-usage reconciliation. It enforces all 8 positive-discrepancy
-// invariants and rejects any correlation mismatch, model drift, negative/missing counters, cache
-// conflict, or arithmetic overflow.
+// request settlement or unconfirmed-usage reconciliation. It enforces:
+//   - exact (RequestID, RouteID, ExpectedModelID) binding and no model drift;
+//   - mandatory non-empty ObservedResponseModel == modelID for positive discrepancies;
+//   - presence-and-value parity for ReasoningTokens and CacheReadTokens;
+//   - validated cache read+miss consistency against PromptTokens;
+//   - fixed DiscrepancyCode, SHA-256-only ObservedResponseIDSHA256, and validated SourceEvidenceRef;
+//   - zero-token failed-request attestation when requestStatus == StageARequestFailed and counts == 0.
 func ValidateStageAWireUsageEvidence(
 	ev *StageAWireUsageEvidence,
 	requestID, routeID, modelID string,
+	requestStatus StageARequestStatus,
 	promptTokens, completionTokens int64,
-	cacheReadTokens, reasoningTokens *int64,
+	cacheReadTokens, cacheWriteTokens, reasoningTokens *int64,
 	extraTokens int64,
 	positiveDiscrepancy bool,
 ) error {
@@ -749,14 +897,18 @@ func ValidateStageAWireUsageEvidence(
 	if strings.TrimSpace(ev.ExpectedModelID) == "" || strings.TrimSpace(ev.ExpectedModelID) != strings.TrimSpace(modelID) {
 		return fmt.Errorf("%w: wire evidence expectedModelId=%q mismatches %q", ErrStageAPreregistrationInvalid, ev.ExpectedModelID, modelID)
 	}
-	if obsModel := strings.TrimSpace(ev.ObservedResponseModel); obsModel != "" && obsModel != strings.TrimSpace(modelID) {
+	if ev.ObservedResponseIDSHA256 != "" && !isValidSHA256Hex(ev.ObservedResponseIDSHA256) {
+		return fmt.Errorf("%w: observedResponseIdSha256 must be a 64-hex SHA-256 digest", ErrStageAPreregistrationInvalid)
+	}
+	if err := ValidateStageASourceEvidenceRef(ev.SourceEvidenceRef); err != nil {
+		return err
+	}
+	obsModel := strings.TrimSpace(ev.ObservedResponseModel)
+	if obsModel != "" && obsModel != strings.TrimSpace(modelID) {
 		return fmt.Errorf("%w: wire evidence observedResponseModel=%q drifts from %q", ErrStageAPreregistrationInvalid, obsModel, modelID)
 	}
-	if ev.HTTPStatus != http.StatusOK {
-		return fmt.Errorf("%w: wire evidence httpStatus=%d must be 200", ErrStageAUnconfirmedAccountingLocked, ev.HTTPStatus)
-	}
-	if !ev.StreamComplete {
-		return fmt.Errorf("%w: wire evidence streamComplete must be true", ErrStageAUnconfirmedAccountingLocked)
+	if cacheWriteTokens != nil {
+		return fmt.Errorf("%w: OpenAI-compatible wire evidence does not attest cacheWriteTokens", ErrStageAPreregistrationInvalid)
 	}
 	if ev.WirePromptTokens == nil || ev.WireCompletionTokens == nil || ev.WireTotalTokens == nil {
 		return fmt.Errorf("%w: wire evidence requires explicit wirePromptTokens, wireCompletionTokens, and wireTotalTokens", ErrStageAUnconfirmedAccountingLocked)
@@ -772,13 +924,18 @@ func ValidateStageAWireUsageEvidence(
 	if err != nil {
 		return err
 	}
-	if ev.WireCacheReadTokens != nil {
-		if *ev.WireCacheReadTokens < 0 || *ev.WireCacheReadTokens > promptTokens {
-			return fmt.Errorf("%w: invalid wire cacheReadTokens", ErrStageAPreregistrationInvalid)
-		}
-		if cacheReadTokens != nil && *cacheReadTokens != *ev.WireCacheReadTokens {
-			return fmt.Errorf("%w: wire cacheReadTokens mismatches settlement cacheReadTokens", ErrStageAPreregistrationInvalid)
-		}
+	// Presence-and-value parity for optional counters persisted to the ledger.
+	if !equalInt64Ptr(ev.WireReasoningTokens, reasoningTokens) {
+		return fmt.Errorf("%w: wire reasoningTokens must match settlement reasoningTokens in both presence and value", ErrStageAPreregistrationInvalid)
+	}
+	if ev.WireReasoningTokens != nil && (*ev.WireReasoningTokens < 0 || *ev.WireReasoningTokens > completionTokens) {
+		return fmt.Errorf("%w: invalid wire reasoningTokens", ErrStageAPreregistrationInvalid)
+	}
+	if !equalInt64Ptr(ev.WireCacheReadTokens, cacheReadTokens) {
+		return fmt.Errorf("%w: wire cacheReadTokens must match settlement cacheReadTokens in both presence and value", ErrStageAPreregistrationInvalid)
+	}
+	if ev.WireCacheReadTokens != nil && (*ev.WireCacheReadTokens < 0 || *ev.WireCacheReadTokens > promptTokens) {
+		return fmt.Errorf("%w: invalid wire cacheReadTokens", ErrStageAPreregistrationInvalid)
 	}
 	if ev.WireCacheMissTokens != nil {
 		if *ev.WireCacheMissTokens < 0 || *ev.WireCacheMissTokens > promptTokens {
@@ -789,19 +946,43 @@ func ValidateStageAWireUsageEvidence(
 			if err != nil || *sum != promptTokens {
 				return fmt.Errorf("%w: wire cache read+miss conflicts with promptTokens", ErrStageAPreregistrationInvalid)
 			}
+		} else if cacheReadTokens != nil {
+			sum, err := sumStageATokens(*cacheReadTokens, *ev.WireCacheMissTokens)
+			if err != nil || *sum != promptTokens {
+				return fmt.Errorf("%w: settlement cacheRead + wire cacheMiss conflicts with promptTokens", ErrStageAPreregistrationInvalid)
+			}
 		}
 	}
-	if ev.WireReasoningTokens != nil {
-		if *ev.WireReasoningTokens < 0 || *ev.WireReasoningTokens > completionTokens {
-			return fmt.Errorf("%w: invalid wire reasoningTokens", ErrStageAPreregistrationInvalid)
+
+	// Failed-request zero-usage attestation (e.g., HTTP 502 / truncated stream that billed 0 tokens).
+	isZeroFailedAttestation := requestStatus == StageARequestFailed &&
+		promptTokens == 0 && completionTokens == 0 && extraTokens == 0 &&
+		!positiveDiscrepancy && *ev.WireTotalTokens == 0 &&
+		cacheReadTokens == nil && reasoningTokens == nil &&
+		ev.WireCacheMissTokens == nil &&
+		(ev.HTTPStatus != http.StatusOK || !ev.StreamComplete)
+	if isZeroFailedAttestation {
+		if ev.PositiveTotalDiscrepancy || ev.ExtraTokens != 0 || ev.DiscrepancyCode != "" {
+			return fmt.Errorf("%w: zero-usage failed attestation cannot carry discrepancy metadata", ErrStageAPreregistrationInvalid)
 		}
-		if reasoningTokens != nil && *reasoningTokens != *ev.WireReasoningTokens {
-			return fmt.Errorf("%w: wire reasoningTokens mismatches settlement reasoningTokens", ErrStageAPreregistrationInvalid)
-		}
+		return nil
+	}
+
+	if ev.HTTPStatus != http.StatusOK {
+		return fmt.Errorf("%w: wire evidence httpStatus=%d must be 200", ErrStageAUnconfirmedAccountingLocked, ev.HTTPStatus)
+	}
+	if !ev.StreamComplete {
+		return fmt.Errorf("%w: wire evidence streamComplete must be true", ErrStageAUnconfirmedAccountingLocked)
 	}
 	if positiveDiscrepancy {
+		if obsModel != strings.TrimSpace(modelID) {
+			return fmt.Errorf("%w: positive discrepancy requires explicit observedResponseModel=%q", ErrStageAUnconfirmedAccountingLocked, modelID)
+		}
 		if !ev.PositiveTotalDiscrepancy {
 			return fmt.Errorf("%w: wire evidence positiveTotalDiscrepancy must be true", ErrStageAPreregistrationInvalid)
+		}
+		if ev.DiscrepancyCode != "" && ev.DiscrepancyCode != StageADiscrepancyCodePositiveTotalUnconfirmed {
+			return fmt.Errorf("%w: unsupported discrepancyCode %q", ErrStageAPreregistrationInvalid, ev.DiscrepancyCode)
 		}
 		if *ev.WireTotalTokens <= *baseSum {
 			return fmt.Errorf("%w: positive discrepancy requires raw wireTotalTokens (%d) > prompt+completion (%d)",
@@ -814,8 +995,8 @@ func ValidateStageAWireUsageEvidence(
 		}
 		return nil
 	}
-	if ev.PositiveTotalDiscrepancy {
-		return fmt.Errorf("%w: wire evidence positiveTotalDiscrepancy=true conflicts with settlement positiveTotalDiscrepancy=false", ErrStageAPreregistrationInvalid)
+	if ev.PositiveTotalDiscrepancy || ev.DiscrepancyCode != "" {
+		return fmt.Errorf("%w: non-discrepancy wire evidence cannot set positiveTotalDiscrepancy or discrepancyCode", ErrStageAPreregistrationInvalid)
 	}
 	if *ev.WireTotalTokens != *baseSum || extraTokens != 0 || ev.ExtraTokens != 0 {
 		return fmt.Errorf("%w: non-discrepancy wire evidence requires wireTotalTokens == prompt+completion and extraTokens == 0", ErrStageAPreregistrationInvalid)
@@ -853,4 +1034,12 @@ func equalInt64Ptr(a, b *int64) bool {
 		return false
 	}
 	return *a == *b
+}
+
+func addCheckedInt64(dst *int64, delta int64) bool {
+	if delta < 0 || delta > (1<<63-1)-*dst {
+		return false
+	}
+	*dst += delta
+	return true
 }

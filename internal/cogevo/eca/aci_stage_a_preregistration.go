@@ -3297,20 +3297,23 @@ func (s *StageAStore) settleRequest(ctx context.Context, st StageARequestSettlem
 		return fmt.Errorf("%w: success requires a recorded forwarding", ErrStageAPreregistrationInvalid)
 	}
 	var wireEvidenceJSON string
+	if err := ValidateStageASourceEvidenceRef(st.SourceEvidenceRef); err != nil {
+		return err
+	}
 	if st.PositiveTotalDiscrepancy || st.WireUsageEvidence != nil {
 		if !st.UsageConfirmed {
 			return fmt.Errorf("%w: wire usage discrepancy evidence requires usageConfirmed=true", ErrStageAPreregistrationInvalid)
 		}
 		if err := ValidateStageAWireUsageEvidence(
-			st.WireUsageEvidence, st.RequestID, rowRouteID, rowModelID,
-			*st.PromptTokens, *st.CompletionTokens, st.CacheReadTokens, st.ReasoningTokens,
+			st.WireUsageEvidence, st.RequestID, rowRouteID, rowModelID, st.Status,
+			*st.PromptTokens, *st.CompletionTokens, st.CacheReadTokens, st.CacheWriteTokens, st.ReasoningTokens,
 			st.ExtraTokens, st.PositiveTotalDiscrepancy,
 		); err != nil {
 			return err
 		}
 		evCopy := cloneWireUsageEvidence(st.WireUsageEvidence)
-		if evCopy.PositiveTotalDiscrepancy && strings.TrimSpace(evCopy.DiscrepancyNote) == "" {
-			evCopy.DiscrepancyNote = stageAPositiveDiscrepancyNote
+		if evCopy.PositiveTotalDiscrepancy {
+			evCopy.DiscrepancyCode = StageADiscrepancyCodePositiveTotalUnconfirmed
 		}
 		rawEv, err := json.Marshal(evCopy)
 		if err != nil {
@@ -3413,27 +3416,31 @@ func (s *StageAStore) ReconcileUnconfirmedRequestUsage(ctx context.Context, st S
 	if boolToInt(st.CacheInclusiveInPrompt) != cacheInclusive {
 		return fmt.Errorf("%w: usage accounting convention cannot change during reconciliation", ErrStageAPreregistrationInvalid)
 	}
-	// Metered requests with positive ExtraTokens, or any caller claiming PositiveTotalDiscrepancy
-	// or supplying WireUsageEvidence, MUST pass strict wire-usage validation bound to request/route/model.
+	if err := ValidateStageASourceEvidenceRef(st.SourceEvidenceRef); err != nil {
+		return err
+	}
+	// Every metered request unlock (regardless of ExtraTokens) AND any caller claiming
+	// PositiveTotalDiscrepancy or supplying WireUsageEvidence MUST pass strict request-bound
+	// wire-usage evidence validation.
 	var wireEvidenceJSON string
-	needsWireValidation := st.PositiveTotalDiscrepancy || st.WireUsageEvidence != nil || (metered == 1 && st.ExtraTokens > 0)
+	needsWireValidation := metered == 1 || st.PositiveTotalDiscrepancy || st.WireUsageEvidence != nil
 	if needsWireValidation {
 		if metered == 1 && st.ExtraTokens > 0 && !st.PositiveTotalDiscrepancy {
 			return fmt.Errorf("%w: metered reconciliation with extraTokens=%d requires positiveTotalDiscrepancy=true and wire evidence", ErrStageAPreregistrationInvalid, st.ExtraTokens)
 		}
 		if err := ValidateStageAWireUsageEvidence(
-			st.WireUsageEvidence, st.RequestID, rowRouteID, rowModelID,
-			*st.PromptTokens, *st.CompletionTokens, st.CacheReadTokens, st.ReasoningTokens,
+			st.WireUsageEvidence, st.RequestID, rowRouteID, rowModelID, StageARequestStatus(status),
+			*st.PromptTokens, *st.CompletionTokens, st.CacheReadTokens, st.CacheWriteTokens, st.ReasoningTokens,
 			st.ExtraTokens, st.PositiveTotalDiscrepancy,
 		); err != nil {
 			return err
 		}
 		evCopy := cloneWireUsageEvidence(st.WireUsageEvidence)
-		if evCopy.PositiveTotalDiscrepancy && strings.TrimSpace(evCopy.DiscrepancyNote) == "" {
-			evCopy.DiscrepancyNote = stageAPositiveDiscrepancyNote
+		if evCopy.PositiveTotalDiscrepancy {
+			evCopy.DiscrepancyCode = StageADiscrepancyCodePositiveTotalUnconfirmed
 		}
-		if strings.TrimSpace(evCopy.SourceEvidenceRef) == "" && strings.TrimSpace(st.SourceEvidenceRef) != "" {
-			evCopy.SourceEvidenceRef = strings.TrimSpace(st.SourceEvidenceRef)
+		if evCopy.SourceEvidenceRef == "" && st.SourceEvidenceRef != "" {
+			evCopy.SourceEvidenceRef = st.SourceEvidenceRef
 		}
 		rawEv, err := json.Marshal(evCopy)
 		if err != nil {
@@ -3831,37 +3838,51 @@ func (s *StageAStore) computeAccountingSummaryLocked(ctx context.Context, q quer
 		}
 
 		if pTok.Valid {
-			promptSum += pTok.Int64
+			if !addCheckedInt64(&promptSum, pTok.Int64) {
+				return StageAAccountingSummary{}, fmt.Errorf("%w: accounting promptTokens summary overflow", ErrStageAPreregistrationInvalid)
+			}
 		} else {
 			promptKnownAll = false
 		}
 		if cTok.Valid {
-			compSum += cTok.Int64
+			if !addCheckedInt64(&compSum, cTok.Int64) {
+				return StageAAccountingSummary{}, fmt.Errorf("%w: accounting completionTokens summary overflow", ErrStageAPreregistrationInvalid)
+			}
 		} else {
 			compKnownAll = false
 		}
 		if crTok.Valid {
 			cacheReadKnownAny = true
-			cacheReadSum += crTok.Int64
+			if !addCheckedInt64(&cacheReadSum, crTok.Int64) {
+				return StageAAccountingSummary{}, fmt.Errorf("%w: accounting cacheReadTokens summary overflow", ErrStageAPreregistrationInvalid)
+			}
 		} else {
 			cacheReadKnownAll = false
 		}
 		if cwTok.Valid {
 			cacheWriteKnownAny = true
-			cacheWriteSum += cwTok.Int64
+			if !addCheckedInt64(&cacheWriteSum, cwTok.Int64) {
+				return StageAAccountingSummary{}, fmt.Errorf("%w: accounting cacheWriteTokens summary overflow", ErrStageAPreregistrationInvalid)
+			}
 		} else {
 			cacheWriteKnownAll = false
 		}
 		if rTok.Valid {
 			reasonKnownCount++
-			reasonSum += rTok.Int64
+			if !addCheckedInt64(&reasonSum, rTok.Int64) {
+				return StageAAccountingSummary{}, fmt.Errorf("%w: accounting reasoningTokens summary overflow", ErrStageAPreregistrationInvalid)
+			}
 		} else {
 			reasonUnknownCount++
 		}
-		sum.ExtraTokens += extraTok
+		if !addCheckedInt64(&sum.ExtraTokens, extraTok) {
+			return StageAAccountingSummary{}, fmt.Errorf("%w: accounting extraTokens summary overflow", ErrStageAPreregistrationInvalid)
+		}
 		if tTok.Valid && uConf == 1 {
 			totKnownCount++
-			totSum += tTok.Int64
+			if !addCheckedInt64(&totSum, tTok.Int64) {
+				return StageAAccountingSummary{}, fmt.Errorf("%w: accounting totalTokens summary overflow", ErrStageAPreregistrationInvalid)
+			}
 		} else {
 			totUnknownCount++
 		}
@@ -3877,7 +3898,9 @@ func (s *StageAStore) computeAccountingSummaryLocked(ctx context.Context, q quer
 		}
 		if effMS.Valid {
 			effKnownCount++
-			effSum += effMS.Int64
+			if !addCheckedInt64(&effSum, effMS.Int64) {
+				return StageAAccountingSummary{}, fmt.Errorf("%w: accounting effectiveTimeMs summary overflow", ErrStageAPreregistrationInvalid)
+			}
 		} else {
 			effUnknownCount++
 		}
@@ -4529,11 +4552,14 @@ func (t stageATransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err := t.store.markRequestForwarded(req.Context(), id, true); err != nil {
 		return nil, err
 	}
-	req = req.Clone(req.Context())
+	rtCtx, rtCancel := context.WithCancel(req.Context())
+	req = req.Clone(rtCtx)
 	req.Header.Set("X-Request-ID", id)
 	resp, err := http.DefaultTransport.RoundTrip(req)
 	if err == nil && resp != nil {
-		obs.attachResponse(resp, req.Header.Get("Accept"))
+		obs.attachResponse(resp, req.Header.Get("Accept"), rtCancel)
+	} else {
+		rtCancel()
 	}
 	return resp, err
 }

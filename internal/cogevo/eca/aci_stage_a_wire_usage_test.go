@@ -97,8 +97,9 @@ func TestStageA_PositiveTokenDiscrepancy_Real80Plus1Equals140AndCoreStrictUnchan
 	placeboText := "placebo-payload-for-real-80-1-140"
 
 	// Exact wire shape observed from live https://ai.edynasty.asia/v1 on 2026-12-06, including
-	// reasoning_content to prove hidden reasoning text is NEVER persisted in wire evidence.
-	realChunk := `{"id":"f1ab7bf8db0d45bc8eb79a6bdf972c8b","model":"deepseek-v4.1-flash","choices":[{"index":0,"delta":{"reasoning_content":"SECRET_REASONING_NEVER_STORE"},"finish_reason":"length"}],"usage":{"completion_tokens":1,"completion_tokens_details":{"reasoning_tokens":1},"cost":0.00001,"prompt_tokens":80,"total_tokens":140}}`
+	// reasoning_content AND a marker inside opaque response id to prove neither hidden reasoning
+	// nor raw upstream response id text is ever persisted in wire evidence or SQLite.
+	realChunk := `{"id":"SECRET_ID_MARKER_f1ab7bf8db0d45bc8eb79a6bdf972c8b","model":"deepseek-v4.1-flash","choices":[{"index":0,"delta":{"reasoning_content":"SECRET_REASONING_NEVER_STORE"},"finish_reason":"length"}],"usage":{"completion_tokens":1,"completion_tokens_details":{"reasoning_tokens":1},"cost":0.00001,"prompt_tokens":80,"total_tokens":140}}`
 	equalChunk := `{"id":"eq-resp-1","model":"deepseek-v4.1-flash","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":80,"completion_tokens":20,"total_tokens":100}}`
 	cachedPosChunk := `{"id":"cache-pos-1","model":"deepseek-v4.1-flash","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":80,"prompt_tokens_details":{"cached_tokens":32},"completion_tokens":5,"total_tokens":110}}`
 	negChunk := `{"id":"neg-resp-1","model":"deepseek-v4.1-flash","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":80,"completion_tokens":1,"total_tokens":70}}`
@@ -174,22 +175,22 @@ func TestStageA_PositiveTokenDiscrepancy_Real80Plus1Equals140AndCoreStrictUnchan
 			r.Sub2APIActualCostUSD != nil {
 			t.Fatalf("req[%d] unexpected counters: %+v", i, r)
 		}
+		wantIDSHA := eca.ComputeStageASHA256Digest([]byte("SECRET_ID_MARKER_f1ab7bf8db0d45bc8eb79a6bdf972c8b"))
 		if r.WireUsageEvidence == nil || !r.WireUsageEvidence.PositiveTotalDiscrepancy ||
 			r.WireUsageEvidence.RequestID != r.RequestID ||
 			r.WireUsageEvidence.RouteID != r.RouteID ||
 			r.WireUsageEvidence.ExpectedModelID != eca.StageAModelDeepSeekV41Flash ||
 			r.WireUsageEvidence.ObservedResponseModel != eca.StageAModelDeepSeekV41Flash ||
+			r.WireUsageEvidence.ObservedResponseIDSHA256 != wantIDSHA ||
+			r.WireUsageEvidence.DiscrepancyCode != eca.StageADiscrepancyCodePositiveTotalUnconfirmed ||
 			r.WireUsageEvidence.WireTotalTokens == nil || *r.WireUsageEvidence.WireTotalTokens != 140 ||
 			r.WireUsageEvidence.ExtraTokens != 59 {
 			t.Fatalf("req[%d] unexpected wire evidence: %+v", i, r.WireUsageEvidence)
 		}
-		if strings.Contains(r.WireUsageEvidence.DiscrepancyNote, "SECRET_REASONING") {
-			t.Fatalf("hidden reasoning leaked into wire evidence")
-		}
 	}
 	rawDB, err := os.ReadFile(dbPath)
-	if err == nil && strings.Contains(string(rawDB), "SECRET_REASONING_NEVER_STORE") {
-		t.Fatalf("hidden reasoning text leaked into SQLite database")
+	if err == nil && (strings.Contains(string(rawDB), "SECRET_REASONING_NEVER_STORE") || strings.Contains(string(rawDB), "SECRET_ID_MARKER")) {
+		t.Fatalf("hidden reasoning or raw opaque response id text leaked into SQLite database")
 	}
 	sum, err := store.AccountingSummary(ctx)
 	if err != nil {
@@ -327,6 +328,34 @@ func TestStageA_PositiveTokenDiscrepancy_StrictRejectionMatrix(t *testing.T) {
 			name:    "reasoning_tokens_exceeds_completion",
 			handler: sseSingleChunkHandler(`{"id":"c17","model":"deepseek-v4.1-flash","choices":[{"index":0,"delta":{"content":"x"},"finish_reason":"stop"}],"usage":{"prompt_tokens":80,"completion_tokens":1,"completion_tokens_details":{"reasoning_tokens":2},"total_tokens":140}}`, true),
 		},
+		{
+			name:    "duplicate_finish_reason_inside_choice_aborted_then_stop",
+			handler: sseSingleChunkHandler(`{"id":"c18","model":"deepseek-v4.1-flash","choices":[{"index":0,"delta":{"content":"x"},"finish_reason":"aborted","finish_reason":"stop"}],"usage":{"prompt_tokens":80,"completion_tokens":1,"total_tokens":140}}`, true),
+		},
+		{
+			name: "trailing_error_chunk_flushed_after_done",
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				flusher, _ := w.(http.Flusher)
+				fmt.Fprint(w, `data: {"id":"c19","model":"deepseek-v4.1-flash","choices":[{"index":0,"delta":{"content":"x"},"finish_reason":"length"}],"usage":{"prompt_tokens":80,"completion_tokens":1,"total_tokens":140}}`+"\n\n")
+				fmt.Fprint(w, "data: [DONE]\n\n")
+				if flusher != nil {
+					flusher.Flush()
+				}
+				fmt.Fprint(w, `data: {"error":{"type":"server_error","message":"late failure after DONE"}}`+"\n\n")
+				if flusher != nil {
+					flusher.Flush()
+				}
+			},
+		},
+		{
+			name:    "positive_discrepancy_missing_observed_model",
+			handler: sseSingleChunkHandler(`{"id":"c20","choices":[{"index":0,"delta":{"content":"x"},"finish_reason":"length"}],"usage":{"prompt_tokens":80,"completion_tokens":1,"total_tokens":140}}`, true),
+		},
+		{
+			name:    "positive_discrepancy_null_observed_model",
+			handler: sseSingleChunkHandler(`{"id":"c21","model":null,"choices":[{"index":0,"delta":{"content":"x"},"finish_reason":"length"}],"usage":{"prompt_tokens":80,"completion_tokens":1,"total_tokens":140}}`, true),
+		},
 	}
 
 	for _, tc := range cases {
@@ -446,13 +475,13 @@ func TestStageA_ReconciliationAuditIdempotencyMultiLockAndLegacyUpgrade(t *testi
 		t.Fatalf("OpenStageAStore after legacy schema: %v", err)
 	}
 
-	p80, c1, r1, t140, t70 := int64(80), int64(1), int64(1), int64(140), int64(70)
+	p80, c1, r1, t140, t70, cr10, cm75 := int64(80), int64(1), int64(1), int64(140), int64(70), int64(10), int64(75)
 	validEv := &eca.StageAWireUsageEvidence{
 		RequestID:                meteredReqID,
 		RouteID:                  spec.RouteID,
 		ExpectedModelID:          eca.StageAModelDeepSeekV41Flash,
 		ObservedResponseModel:    eca.StageAModelDeepSeekV41Flash,
-		ObservedResponseID:       "f1ab7bf8db0d45bc8eb79a6bdf972c8b",
+		ObservedResponseIDSHA256: eca.ComputeStageASHA256Digest([]byte("f1ab7bf8db0d45bc8eb79a6bdf972c8b")),
 		HTTPStatus:               http.StatusOK,
 		StreamMode:               true,
 		StreamComplete:           true,
@@ -462,23 +491,97 @@ func TestStageA_ReconciliationAuditIdempotencyMultiLockAndLegacyUpgrade(t *testi
 		WireReasoningTokens:      &r1,
 		PositiveTotalDiscrepancy: true,
 		ExtraTokens:              59,
+		DiscrepancyCode:          eca.StageADiscrepancyCodePositiveTotalUnconfirmed,
 		SourceEvidenceRef:        "correlation-proxy.jsonl#L1",
 	}
 
-	// Reject bad correlation / negative discrepancy / missing evidence on metered request.
+	// Reject bad correlation, missing evidence on ANY metered unlock (even ExtraTokens=0),
+	// optional counter parity mismatch (reasoning/cache), missing observed model, arbitrary text,
+	// or negative discrepancy.
 	badCases := []eca.StageARequestSettlement{
+		{
+			// P1-1: metered unlock with ExtraTokens=0 and NO wire evidence MUST be rejected!
+			RequestID: meteredReqID, PromptTokens: &p80, CompletionTokens: &c1,
+			CacheInclusiveInPrompt: true, ExtraTokens: 0, PositiveTotalDiscrepancy: false, UsageConfirmed: true,
+			WireUsageEvidence: nil,
+		},
 		{
 			RequestID: meteredReqID, PromptTokens: &p80, CompletionTokens: &c1, ReasoningTokens: &r1,
 			CacheInclusiveInPrompt: true, ExtraTokens: 59, PositiveTotalDiscrepancy: true, UsageConfirmed: true,
 			WireUsageEvidence: nil, // missing evidence
 		},
 		{
+			// P1-2a: WireReasoningTokens=nil cannot write ReasoningTokens=1 into ledger!
+			RequestID: meteredReqID, PromptTokens: &p80, CompletionTokens: &c1, ReasoningTokens: &r1,
+			CacheInclusiveInPrompt: true, ExtraTokens: 59, PositiveTotalDiscrepancy: true, UsageConfirmed: true,
+			WireUsageEvidence: &eca.StageAWireUsageEvidence{
+				RequestID: meteredReqID, RouteID: spec.RouteID, ExpectedModelID: eca.StageAModelDeepSeekV41Flash,
+				ObservedResponseModel: eca.StageAModelDeepSeekV41Flash,
+				HTTPStatus: 200, StreamComplete: true, WirePromptTokens: &p80, WireCompletionTokens: &c1, WireTotalTokens: &t140,
+				WireReasoningTokens: nil, PositiveTotalDiscrepancy: true, ExtraTokens: 59,
+			},
+		},
+		{
+			// P1-2b: WireCacheMiss=75 with nil WireCacheRead cannot write CacheRead=10 (75+10!=80)!
+			RequestID: meteredReqID, PromptTokens: &p80, CompletionTokens: &c1, CacheReadTokens: &cr10,
+			CacheInclusiveInPrompt: true, ExtraTokens: 59, PositiveTotalDiscrepancy: true, UsageConfirmed: true,
+			WireUsageEvidence: &eca.StageAWireUsageEvidence{
+				RequestID: meteredReqID, RouteID: spec.RouteID, ExpectedModelID: eca.StageAModelDeepSeekV41Flash,
+				ObservedResponseModel: eca.StageAModelDeepSeekV41Flash,
+				HTTPStatus: 200, StreamComplete: true, WirePromptTokens: &p80, WireCompletionTokens: &c1, WireTotalTokens: &t140,
+				WireCacheMissTokens: &cm75, PositiveTotalDiscrepancy: true, ExtraTokens: 59,
+			},
+		},
+		{
+			// P1-4: positive discrepancy reconciliation requires explicit non-empty ObservedResponseModel!
+			RequestID: meteredReqID, PromptTokens: &p80, CompletionTokens: &c1, ReasoningTokens: &r1,
+			CacheInclusiveInPrompt: true, ExtraTokens: 59, PositiveTotalDiscrepancy: true, UsageConfirmed: true,
+			WireUsageEvidence: &eca.StageAWireUsageEvidence{
+				RequestID: meteredReqID, RouteID: spec.RouteID, ExpectedModelID: eca.StageAModelDeepSeekV41Flash,
+				ObservedResponseModel: "",
+				HTTPStatus: 200, StreamComplete: true, WirePromptTokens: &p80, WireCompletionTokens: &c1, WireTotalTokens: &t140,
+				WireReasoningTokens: &r1, PositiveTotalDiscrepancy: true, ExtraTokens: 59,
+			},
+		},
+		{
+			// P2-2a: arbitrary prose in SourceEvidenceRef MUST be rejected!
+			RequestID: meteredReqID, PromptTokens: &p80, CompletionTokens: &c1, ReasoningTokens: &r1,
+			CacheInclusiveInPrompt: true, ExtraTokens: 59, PositiveTotalDiscrepancy: true, UsageConfirmed: true,
+			SourceEvidenceRef: "arbitrary prose with spaces\nand hidden text",
+			WireUsageEvidence: validEv,
+		},
+		{
+			// P2-2b: arbitrary DiscrepancyCode MUST be rejected!
+			RequestID: meteredReqID, PromptTokens: &p80, CompletionTokens: &c1, ReasoningTokens: &r1,
+			CacheInclusiveInPrompt: true, ExtraTokens: 59, PositiveTotalDiscrepancy: true, UsageConfirmed: true,
+			WireUsageEvidence: &eca.StageAWireUsageEvidence{
+				RequestID: meteredReqID, RouteID: spec.RouteID, ExpectedModelID: eca.StageAModelDeepSeekV41Flash,
+				ObservedResponseModel: eca.StageAModelDeepSeekV41Flash,
+				HTTPStatus: 200, StreamComplete: true, WirePromptTokens: &p80, WireCompletionTokens: &c1, WireTotalTokens: &t140,
+				WireReasoningTokens: &r1, PositiveTotalDiscrepancy: true, ExtraTokens: 59,
+				DiscrepancyCode: "FREE_TEXT_NOTE_NOT_ALLOWED",
+			},
+		},
+		{
+			// P2-2c: non-SHA256 ObservedResponseIDSHA256 MUST be rejected!
+			RequestID: meteredReqID, PromptTokens: &p80, CompletionTokens: &c1, ReasoningTokens: &r1,
+			CacheInclusiveInPrompt: true, ExtraTokens: 59, PositiveTotalDiscrepancy: true, UsageConfirmed: true,
+			WireUsageEvidence: &eca.StageAWireUsageEvidence{
+				RequestID: meteredReqID, RouteID: spec.RouteID, ExpectedModelID: eca.StageAModelDeepSeekV41Flash,
+				ObservedResponseModel: eca.StageAModelDeepSeekV41Flash,
+				ObservedResponseIDSHA256: "raw-unhashed-response-id",
+				HTTPStatus: 200, StreamComplete: true, WirePromptTokens: &p80, WireCompletionTokens: &c1, WireTotalTokens: &t140,
+				WireReasoningTokens: &r1, PositiveTotalDiscrepancy: true, ExtraTokens: 59,
+			},
+		},
+		{
 			RequestID: meteredReqID, PromptTokens: &p80, CompletionTokens: &c1, ReasoningTokens: &r1,
 			CacheInclusiveInPrompt: true, ExtraTokens: 59, PositiveTotalDiscrepancy: true, UsageConfirmed: true,
 			WireUsageEvidence: &eca.StageAWireUsageEvidence{
 				RequestID: "wrong-request-id", RouteID: spec.RouteID, ExpectedModelID: eca.StageAModelDeepSeekV41Flash,
+				ObservedResponseModel: eca.StageAModelDeepSeekV41Flash,
 				HTTPStatus: 200, StreamComplete: true, WirePromptTokens: &p80, WireCompletionTokens: &c1, WireTotalTokens: &t140,
-				PositiveTotalDiscrepancy: true, ExtraTokens: 59,
+				WireReasoningTokens: &r1, PositiveTotalDiscrepancy: true, ExtraTokens: 59,
 			},
 		},
 		{
@@ -488,7 +591,7 @@ func TestStageA_ReconciliationAuditIdempotencyMultiLockAndLegacyUpgrade(t *testi
 				RequestID: meteredReqID, RouteID: spec.RouteID, ExpectedModelID: eca.StageAModelDeepSeekV41Flash,
 				ObservedResponseModel: "deepseek-v4.1-flash-economy",
 				HTTPStatus: 200, StreamComplete: true, WirePromptTokens: &p80, WireCompletionTokens: &c1, WireTotalTokens: &t140,
-				PositiveTotalDiscrepancy: true, ExtraTokens: 59,
+				WireReasoningTokens: &r1, PositiveTotalDiscrepancy: true, ExtraTokens: 59,
 			},
 		},
 		{
@@ -496,6 +599,7 @@ func TestStageA_ReconciliationAuditIdempotencyMultiLockAndLegacyUpgrade(t *testi
 			CacheInclusiveInPrompt: true, ExtraTokens: 0, PositiveTotalDiscrepancy: true, UsageConfirmed: true,
 			WireUsageEvidence: &eca.StageAWireUsageEvidence{
 				RequestID: meteredReqID, RouteID: spec.RouteID, ExpectedModelID: eca.StageAModelDeepSeekV41Flash,
+				ObservedResponseModel: eca.StageAModelDeepSeekV41Flash,
 				HTTPStatus: 200, StreamComplete: true, WirePromptTokens: &p80, WireCompletionTokens: &c1, WireTotalTokens: &t70,
 				PositiveTotalDiscrepancy: true, ExtraTokens: 0,
 			},
@@ -603,5 +707,65 @@ func TestStageA_ReconciliationAuditIdempotencyMultiLockAndLegacyUpgrade(t *testi
 	// Verify store is unlocked after restart and can reserve handshake slot 2 cleanly.
 	if _, err := reopened2.BeginHandshakeRun(ctx, auth, 2, now); err != nil {
 		t.Fatalf("expected unlocked store after restart reconciliation, got %v", err)
+	}
+}
+
+func TestStageA_AccountingSummaryOverflowDoesNotWrapNegative(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now().UTC()
+	manifest := eca.BuildPhase3CorpusSpec()
+	dbPath := filepath.Join(t.TempDir(), "stage-a-summary-overflow.db")
+	_ = stageATestXDG(t)
+	store, spec, err := eca.PreregisterStageAOptionA(ctx, dbPath, &manifest, eca.FrozenPhase3CorpusManifestSHA256, stageATestPreregRequest(t, "summary-overflow", now))
+	if err != nil {
+		t.Fatalf("PreregisterStageAOptionA: %v", err)
+	}
+	defer func() { _ = store.Close() }()
+	auth := stageATestOwnerAuth(spec, now)
+	hs, err := store.BeginHandshakeRun(ctx, auth, 1, now)
+	if err != nil {
+		t.Fatalf("BeginHandshakeRun: %v", err)
+	}
+
+	// Exact Sol P2-1 counterexample: 5 individually valid 80/1/2305843009213693951 requests
+	// whose sum overflows int64 MUST return an explicit overflow error instead of wrapping negative.
+	const hugeTotal int64 = 2305843009213693951
+	p80, c1 := int64(80), int64(1)
+	extra := hugeTotal - p80 - c1
+	for i := 0; i < 5; i++ {
+		reqID := fmt.Sprintf("req-huge-%d", i)
+		if err := store.RecordRequestStart(ctx, eca.StageARequestStart{
+			RequestID: reqID, AttemptID: hs.AttemptID, CacheInclusiveInPrompt: true, StartedAt: now,
+		}); err != nil {
+			t.Fatalf("RecordRequestStart %d: %v", i, err)
+		}
+		if err := store.MarkRequestForwarded(ctx, reqID); err != nil {
+			t.Fatalf("MarkRequestForwarded %d: %v", i, err)
+		}
+		tot := hugeTotal
+		if err := store.SettleRequest(ctx, eca.StageARequestSettlement{
+			RequestID: reqID, Status: eca.StageARequestSucceeded,
+			PromptTokens: &p80, CompletionTokens: &c1, ExtraTokens: extra,
+			CacheInclusiveInPrompt: true, PositiveTotalDiscrepancy: true, UsageConfirmed: true,
+			WireUsageEvidence: &eca.StageAWireUsageEvidence{
+				RequestID: reqID, RouteID: spec.RouteID, ExpectedModelID: eca.StageAModelDeepSeekV41Flash,
+				ObservedResponseModel: eca.StageAModelDeepSeekV41Flash,
+				HTTPStatus: http.StatusOK, StreamMode: true, StreamComplete: true,
+				WirePromptTokens: &p80, WireCompletionTokens: &c1, WireTotalTokens: &tot,
+				PositiveTotalDiscrepancy: true, ExtraTokens: extra,
+				DiscrepancyCode: eca.StageADiscrepancyCodePositiveTotalUnconfirmed,
+			},
+			FinishedAt: now,
+		}); err != nil {
+			t.Fatalf("SettleRequest %d: %v", i, err)
+		}
+	}
+
+	sum, err := store.AccountingSummary(ctx)
+	if err == nil {
+		t.Fatalf("expected explicit overflow error from AccountingSummary, got wrapped summary: %+v", sum)
+	}
+	if !errors.Is(err, eca.ErrStageAPreregistrationInvalid) || !strings.Contains(err.Error(), "overflow") {
+		t.Fatalf("expected overflow error, got %v", err)
 	}
 }
