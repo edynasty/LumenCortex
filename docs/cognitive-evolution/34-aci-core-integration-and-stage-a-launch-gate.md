@@ -45,21 +45,21 @@
   - 默认 `ExperimentalACIEnabled == false`（请求中段探索投递仍返回 `ErrCoreStepHookNotWired`）。启动器在所有路径拒绝调用方注入 `AgentOptions.ExperimentalACI`；没有安装自身 hook 时要求零 `OriginCognitiveHint` 行。
 
 ### 1.3 `CORE-ACI-03`：持久验证门禁进入事件（Durable Verification Gate Entry）
-- **代码落点**：`internal/agent/verifygate.go`、`internal/agent/loop.go`、`internal/agent/send.go`、`internal/session/store.go`、`internal/cogevo/eca/aci_learning_loop.go`。
-- **全入口去重同步落盘与逐 Run 遥测覆盖证明**：
+- **代码落点**：`internal/agent/verifygate.go`、`internal/agent/loop.go`、`runtime/agent.go`、`internal/cogevo/eca/aci_learning_loop.go`。
+- **按提议记录门禁进入、检查决策及完成接受**：
   - `Loop.ensureGateEntered` 按单次完成提议（`(step, requestId)` 键 `r.lastGateKey`）去重，在全部真实验证/完成门禁入口至多发出 **1 条**最小无正文持久事件 `checks.gate_entered`：(a) `Loop.decideRequired`（有必选检查配置时严格在 `SetApproved` / `Decide` 之前；检查集被清空或审批失效时同步补发）；(b) `Loop.verificationGate` 入口（覆盖无必选检查时的可选语义检查 `engineVerifier`、显式 `Verifier`、`Reviewer`、`RequiredClaims` 及验证钩子，严格在 `BeforeVerification` / `Verify` 之前）；(c) `Loop.completionHooks`（仅当 `hasCompletionHooks()` 检测到已注册 `Stop` / `Completion` 钩子时在钩子执行前发出；无检查、无语义验证且无完成钩子的普通运行保持 `0` 条误发，严守 `GateStateNotEntered`）。
-  - 事件经 `runtime/events.go` 同步落盘 `runtime_events` 并经 `journalPayloadStrings` 白名单（含 `gateAttemptId`、`hintId`、`requestId`）落盘 `journal`，字段绑定 `runId`、`step`、`requestId`、`attempt`、`gateAttemptId`、`id`、`phase`，**0 敏感命令正文、0 隐藏推理**；同时 `llm.complete` 携带布尔标记 `gateTelemetry: true` 与 `requestId`，供 `runHasProvenGateTelemetryCoverage` 逐 `run_id` 校验从 `llm.complete` 到终态事件的未裁剪连续游标窗口。
+  - `checks.gate_decided` 记录该请求实际采用的必选检查状态（含复用结果）；可选语义检查的审批/基础设施状态随 `verification.gate` 记录。两者均不存检查正文。Core 写入 `session.complete` 前已完成终态提交；ECA 仅在其持久记录与已回答的 `(sessionId, runId, requestId, seq, taskStateVersion)` 匹配且 `verified=true` 时使用验证通过记录晋升 schema。门后钩子拒绝时，即使已有 `agent_steps` 与通过的验证快照，也不算接受。
 - **7 类验证门禁状态精确区分、多检查聚合与旧库/混合库 `UNKNOWN` 兼容**：
   - `ClassifyVerificationGateState(dbPath, sessionID)` 与 `inspectGateEntryOutcome` 共享单一判定逻辑，不依赖错误字符串猜测，精确区分全部 7 类状态：
     1. `GateStateNotEntered`（未进入验证门）
     2. `GateStateIncomplete`（已进入验证门但未完成/中断/崩溃，含 `AfterVerification`/`Stop`/`Completion` 钩子内取消或钩子退回后触达 `max_steps` / `output_limit`）
-    3. `GateStatePassed`（最新检查 episode 全部通过、语义门未失败且完成门终态闭合）
+    3. `GateStatePassed`（选中提议实际采用的检查通过，且该提议有完成终态）
     4. `GateStateFailed`（验证失败，含多检查 episode 存在 `failed`、可选语义/Verifier/Reviewer/Claims 失败及 `MaxRepairs` 耗尽的 `semantic_unverified`）
     5. `GateStateHostCancelDeny`（Host 撤销审批 `spec_unapproved` / 钩子拒绝 `hook_denied`，按目标 `run_id` 严格隔离）
     6. `GateStateTimeoutPaused`（运行/检查超时 `deadline`、多检查 episode 含 `eval_results.status='error'` 或当前目标 `run_id` 未恢复调试暂停）
     7. `GateStateStaleCrossRun`（跨 run 单次或多次尝试进入门禁未结算，或非关闭 episode 令先前 run 已结算 verdict 失效）
-  - **多检查 Episode 最坏优先级聚合与 `journal` 序号回退**：`eval_results` 按最新 `episode_id` 聚合全部检查（优先级 `spec_unapproved > error > failed > passed`），杜绝末尾单行 `passed` 掩盖同轮失败或超时；`durableGateEntry` 同步记录 `JournalSeq`，当 `Cursor == 0` 或 `runtime_event_retention` 已裁剪至 `ge.Cursor` 时严格回退扫描 `journal WHERE seq > ge.JournalSeq`，绝不误扫 `cursor > 0` 的门前事件。
-  - **历史旧库与混合库向后兼容**：缺失 `checks.gate_entered` 的旧数据库在 `ClassifyVerificationGateState` 中显式返回 `GateStateLegacyUnknown`（`HasDurableGateTelemetry == false`）；在 `hasSameRunInterruptedCompletionGateProposal` 中，仅当未匹配 `checks.gate_entered` 的提议所在 `run_id` 自身通过 `runHasProvenGateTelemetryCoverage` 证明具备完整未裁剪遥测流时才判定为门前中断（State 1），任何旧库或逐 run 遥测未证实的混合/裁剪库均自动回退至 Phase 3 保守 fail-closed `UNKNOWN` 语义。
+  - **按提议聚合与 `journal` 回退**：审批失效、非闭合、基础设施错误、检查失败分别影响对应提议；不继承历史 `eval_results` 的状态。运行事件裁剪后从 `ge.JournalSeq` 之后回退，只消费同一 `run_id` 的事件，在换轮 `session.running` 或下一次进入事件处停止；旧行没有运行标识时不得用其终态结算门禁。
+  - **门前证据与旧库兼容**：`llm.complete.gateTelemetry` 仅表示代码版本，不能证明进入事件未丢失。只有相同已回答提议的 `checks.pre_gate_interrupted`，或可信的门前暂停/拒绝记录，才能证明门前退出。否则同轮取消或超时且缺失进入事件时回退保守 `UNKNOWN`。旧库仍无权从未绑定的记录推断通过或晋升。
 
 ### 1.4 `CORE-ACI-04`：全链路离线集成与回归验证证据
 全部验证在 **`env -u SUB2API_API_KEY GOPROXY=off GOSUMDB=off CGO_ENABLED=1`** 严格离线无付费调用环境下执行：
@@ -84,8 +84,14 @@
 | P2-2 已暴露复述 | `TestCognitiveHintExposedEchoIsIsolatedNotErased`：清除直接提示后保留助手复述，但会话仍隔离；修正零字节保证范围，不改写助手正文。 |
 | P2-3 预算耗尽 | `TestStepBoundarySkipsExhaustedBudget`：旧循环在工具或模型调用上限耗尽后仍产生 1 次观察、1 条提示；现路径均为 0。 |
 | CORE-ACI-03 P1-1 多检查聚合 / 语义门 / 门后钩子中断 | `TestCOREACI03_P1_1_MultiCheckSemanticAndPostEventHookRegressions`：`a_fail+z_pass` 与 `a_err+z_pass` 双检查混合 episode 分别归类为 `completed_failed` 与 `timeout_pause_or_resume`（旧标量末行误判为 `completed_passed`）；必选执行检查通过但 `RequireSemantic` 失败归类为 `completed_failed`；修复 `session.complete` 事件名；`AfterVerification`/`Stop`/`Completion` 钩子内取消/超时及 `Stop` 钩子退回触达 `max_steps` 均不再误判为 `completed_passed`。 |
-| CORE-ACI-03 P1-2 全门禁入口发射与逐 Run 遥测覆盖 | `TestCOREACI03_GateEnteredEmissionAcrossVerifierClaimsAndCompletionHooks` + `TestCOREACI03_P1_2_OptionalSemanticGateStatesAndCrossTurnReplication`：无必选检查的可选语义/`Verifier`/`Stop` 钩子入口均精确发出单次去重 `checks.gate_entered`（普通无门禁运行保持 `0` 条）；两回合可选语义检查中途取消阻断陈旧 Turn 1 `passed` 晋升（保持 `unknown` + `SchemaCandidate`）；剥离 Turn 2 遥测证明的混合库拒绝将 `!matched` 误作门前中断，严格回退保守 `unknown`。 |
+| CORE-ACI-03 P1-2 全门禁入口发射与缺失遥测 | `TestCOREACI03_GateEnteredEmissionAcrossVerifierClaimsAndCompletionHooks` + `TestCOREACI03_P1_2_OptionalSemanticGateStatesAndCrossTurnReplication`：无必选检查的可选语义/`Verifier`/`Stop` 钩子入口均精确发出单次去重 `checks.gate_entered`（普通无门禁运行保持 `0` 条）；可选语义检查中途取消、以及缺失门前证据的混合库均阻断陈旧回合的 schema 晋升。 |
 | CORE-ACI-03 P2-1 跨 Run 隔离 / 多尝试失效 / Journal 序号回退 | `TestCOREACI03_P2_1_RunScopedDenyPauseMultiAttemptCrossRunAndJournalFallback`：Run 1 的 `BeforeDelivery` 拒绝或未恢复断点暂停不再污染后续干净/未暂停的 Run 2；Run 1 结算后 Run 2 连续 2 次门禁尝试未结算仍准确判定 `stale_cross_run_or_obligation`；`Cursor == 0` 仅存 `journal` 时按 `seq > ge.JournalSeq` 回退，绝不误扫 `cursor=1` 门前事件。 |
+| Round 2 · P1-1 完成拒绝 | `TestACIPhase3_02/P1-1_StopDenialThenMaxSteps_NoPromotion`：修复通过检查后被 `Stop` 拒绝，并到达 `MaxSteps`；没有完成接受记录，候选 schema 不得晋升。 |
+| Round 2 · P1-2 检查归属 | `TestCOREACI03_P1_2_OldFailingRequiredCheckRemovedAndReapproved_StopRunPasses`：删除并重新审批前一轮的失败检查后，下一轮仅通过 `Stop` 钩子完成，零新增检查结果，判为 `completed_passed`。同轮复用通过结果由 `TestCOREACI03_P1_2_PositiveInRunReusedCheckEvidenceStaysPassed` 覆盖。 |
+| Round 2 · P1-3 崩溃与 Journal 回退 | `TestCOREACI03_P1_3_CrashedGateEntryWithLaterGatelessRun_StaysIncomplete`：在真实 Core 运行生成的临时数据库中重建 A 的崩溃及裁剪窗口（保留进入记录、移除结算记录）；B 的无门禁终态不得结算 A。 |
+| Round 2 · P1-4 缺失进入事件 | `TestACIPhase3_02/P1-4_GateCancelAfterPass_MixedCloneUnknown`：保留被取消提议的 `llm.complete` 和终态但移除进入事件；没有正面门前证据时，陈旧通过结果降为 `unknown`。 |
+
+Round 2 自验：四条回归均在基线 `378e4b45ceadfdff51f025f2dfe5956010b80382` 失败，在修复后通过。`go build ./...`、`go vet ./...`、Agent / ECA 全套竞态测试及 Runtime 门禁、恢复、投影和日志白名单定向竞态测试通过。最终仅调整 P1-4 测试夹具，使其执行与原失败完全相同的检查命令；调整后重跑该用例，基线错误晋升、修复返回 `unknown`。
 
 修复自验：`go vet ./...`、`go build ./...`、Protocol / Session / Agent / ECA 全套 `-race -count=1` 和 Runtime 读回、撤销、投影、日志白名单定向竞态测试通过；0 次付费调用。独立复验待另外两个 Agent 执行，未授权 Stage A。
 

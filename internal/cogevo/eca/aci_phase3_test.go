@@ -3327,6 +3327,18 @@ func TestACIPhase3_02_FullGroundedExperienceLearningLoop(t *testing.T) {
 			legSQL.Close()
 			t.Fatalf("Part G legacy delete journal checks.gate_entered: %v", err)
 		}
+		// CORE-ACI-03 positive pre-gate evidence is also CORE-ACI-03 telemetry: a legacy pre-fix DB
+		// has neither the gate-entry rows nor the positive `checks.pre_gate_interrupted` record, so
+		// strip the latter too (runtime_events is the production read path; the journal copy is
+		// removed for symmetry).
+		if _, err := legSQL.Exec(`DELETE FROM runtime_events WHERE type = 'checks.pre_gate_interrupted'`); err != nil {
+			legSQL.Close()
+			t.Fatalf("Part G legacy delete runtime_events checks.pre_gate_interrupted: %v", err)
+		}
+		if _, err := legSQL.Exec(`DELETE FROM journal WHERE event = 'checks.pre_gate_interrupted'`); err != nil {
+			legSQL.Close()
+			t.Fatalf("Part G legacy delete journal checks.pre_gate_interrupted: %v", err)
+		}
 		legSQL.Close()
 		legRecs, err := eca.LoadPublicSessionRecordsFromSQLite(legacyDB, false)
 		if err != nil {
@@ -3934,6 +3946,469 @@ func TestACIPhase3_02_FullGroundedExperienceLearningLoop(t *testing.T) {
 		repOut.LifecycleAfter != eca.SchemaValidated || repOut.VerificationPassCount != 2 || !repOut.CrossScopeRevalidated {
 		t.Fatalf("Case 4 independent replication must promote to SchemaValidated (PassCount=2, CrossScopeRevalidated=true): %+v", repOut)
 	}
+
+	// P1-1 regression: one real Core run performs failure (step 1), read-only probe (step 2), repair
+	// (step 3) and a completing proposal that PASSES the approved check (step 4). A Stop hook
+	// registered before the run denies that passing completion, and MaxSteps=4 then ends the run.
+	// The denied proposal still flushes a VerifyPassed TaskState snapshot, so the pass MUST NOT count
+	// unless Core committed completion for that same answered request (session.complete run/seq/version).
+	// The clone starts at SchemaCandidate with one qualifying pass so a false promotion is visible.
+	t.Run("P1-1_StopDenialThenMaxSteps_NoPromotion", func(t *testing.T) {
+		wsDenied := t.TempDir()
+		if resolved, rErr := filepath.EvalSymlinks(wsDenied); rErr == nil {
+			wsDenied = resolved
+		}
+		deniedFiles := buggyFiles()
+		deniedFiles["test_reconcile.py"] = "import sys\nsys.dont_write_bytecode = True\n" + deniedFiles["test_reconcile.py"]
+		writeFixtureFiles(t, wsDenied, deniedFiles)
+		initP3GitRepo(t, wsDenied)
+		if err := os.WriteFile(filepath.Join(wsDenied, config.FileName), []byte(`{"checks":{"reconcile":{"kind":"semantic","command":"python3 test_reconcile.py","required":true,"files":[]}}}`), 0o644); err != nil {
+			t.Fatalf("P1-1 write checks config: %v", err)
+		}
+		deniedXDG := t.TempDir()
+		if resolved, rErr := filepath.EvalSymlinks(deniedXDG); rErr == nil {
+			deniedXDG = resolved
+		}
+		deniedLCDir := filepath.Join(deniedXDG, "lumencortex")
+		if err := os.MkdirAll(deniedLCDir, 0o755); err != nil {
+			t.Fatalf("P1-1 mkdir xdg: %v", err)
+		}
+		deniedGlobalCfg, _ := json.Marshal(map[string]any{
+			"trustedWorkspaces": []string{wsDenied},
+			"model":             "offline/scripted",
+			"providers": map[string]any{
+				"offline": map[string]any{
+					"settings": map[string]any{"baseURL": "http://127.0.0.1:9/v1"},
+					"models":   map[string]any{"scripted": map[string]any{"modelID": "scripted"}},
+				},
+			},
+		})
+		if err := os.WriteFile(filepath.Join(deniedLCDir, config.FileName), deniedGlobalCfg, 0o644); err != nil {
+			t.Fatalf("P1-1 write global config: %v", err)
+		}
+		t.Setenv("XDG_CONFIG_HOME", deniedXDG)
+		deniedStateDir := t.TempDir()
+		deniedProv := &p3ScriptedProvider{model: "scripted", responses: []protocol.ProviderResponse{
+			{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "sd1", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 test_reconcile.py"}`)}}}},
+			{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "sd2", Name: "read_file", Arguments: json.RawMessage(`{"path":"fees.py","start_line":1,"end_line":5}`)}}}},
+			{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "sd3", Name: "replace_in_file", Arguments: json.RawMessage(`{"path":"fees.py","old_text":"    per_leg = total_fee // legs\n    # BUG: remainder_dropped_truncation\n    return [per_leg for _ in range(legs)]","new_text":"    per_leg, rem = divmod(total_fee, legs)\n    return [per_leg + (1 if i < rem else 0) for i in range(legs)]"}`)}}}},
+			{Message: protocol.Message{Content: "Fixed fee remainder distribution; the approved check passes but the Stop hook denies completion."}},
+		}}
+		deniedEng, err := runtime.Open(runtime.Options{
+			Workspace: wsDenied,
+			RepoDir:   deniedStateDir,
+			ProviderFactory: func(config.ResolvedModel) (protocol.Provider, error) {
+				return deniedProv, nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("P1-1 runtime.Open: %v", err)
+		}
+		deniedCheckState, err := deniedEng.CheckApprovalState(ctx)
+		if err != nil || len(deniedCheckState.Checks) == 0 {
+			deniedEng.Close()
+			t.Fatalf("P1-1 CheckApprovalState: err=%v checks=%d", err, len(deniedCheckState.Checks))
+		}
+		if _, err := deniedEng.ApproveChecks(ctx, runtime.ApproveChecksRequest{
+			SetDigest:  deniedCheckState.SetDigest,
+			ApprovedBy: runtime.ApprovedByUser,
+			Actor:      "aci-phase3-p1-1-stop-denied-max-steps",
+		}); err != nil {
+			deniedEng.Close()
+			t.Fatalf("P1-1 ApproveChecks: %v", err)
+		}
+		deniedHandle, err := deniedEng.NewSession(ctx, runtime.SessionOptions{Goal: "P1-1 Stop denial plus MaxSteps must not promote a prior passing obligation"})
+		if err != nil {
+			deniedEng.Close()
+			t.Fatalf("P1-1 NewSession: %v", err)
+		}
+		// Register the Stop hook BEFORE the first run: steps 1-3 are the failure/probe/repair, step 4
+		// is the completing proposal that passes the approved check, and the denial plus MaxSteps=4
+		// end the run without Core ever committing completion for that proposal.
+		if err := deniedEng.RegisterLifecycleHook(&p3LifecycleHook{
+			id:     "p1-1-deny-stop",
+			events: []runtime.LifecycleEvent{runtime.LifecycleStop},
+			fn: func(_ context.Context, _ runtime.LifecycleRequest) (runtime.LifecycleResult, error) {
+				return runtime.LifecycleResult{Decision: runtime.HookDeny, Feedback: "add release notes before stopping"}, nil
+			},
+		}); err != nil {
+			deniedEng.Close()
+			t.Fatalf("P1-1 RegisterLifecycleHook: %v", err)
+		}
+		_, deniedRunErr := deniedEng.RunAgent(ctx, deniedHandle.ID, runtime.AgentOptions{
+			Policy:   "full",
+			ModelRef: "offline/scripted",
+			MaxSteps: 4,
+			Verification: &runtime.VerificationOptions{
+				RequireSemantic: true,
+				MaxRepairs:      2,
+			},
+		})
+		deniedDB := filepath.Join(deniedEng.StateInfo().Path, "lumencortex.db")
+		if err := deniedEng.Close(); err != nil {
+			t.Fatalf("P1-1 Close: %v", err)
+		}
+		if deniedRunErr == nil {
+			t.Fatalf("P1-1 expected the run to end at MaxSteps after the Stop denial")
+		}
+		rawDenied, err := sql.Open("sqlite3", deniedDB)
+		if err != nil {
+			t.Fatalf("P1-1 open sqlite: %v", err)
+		}
+		var deniedRun2 string
+		if err := rawDenied.QueryRow(`SELECT COALESCE(current_run_id, '') FROM sessions WHERE id = ?`, deniedHandle.ID).Scan(&deniedRun2); err != nil {
+			rawDenied.Close()
+			t.Fatalf("P1-1 read current_run_id: %v", err)
+		}
+		var deniedGateEntries, deniedStopDenials, deniedMaxSteps int
+		_ = rawDenied.QueryRow(`SELECT COUNT(*) FROM runtime_events WHERE session_id = ? AND run_id = ? AND type = 'checks.gate_entered'`, deniedHandle.ID, deniedRun2).Scan(&deniedGateEntries)
+		_ = rawDenied.QueryRow(`SELECT COUNT(*) FROM runtime_events WHERE session_id = ? AND run_id = ? AND type = 'hook.Stop' AND json_extract(event_json, '$.data.decision') = 'deny'`, deniedHandle.ID, deniedRun2).Scan(&deniedStopDenials)
+		_ = rawDenied.QueryRow(`SELECT COUNT(*) FROM runtime_events WHERE session_id = ? AND run_id = ? AND type = 'session.interrupted' AND json_extract(event_json, '$.data.kind') = 'max_steps'`, deniedHandle.ID, deniedRun2).Scan(&deniedMaxSteps)
+		rawDenied.Close()
+		if deniedRun2 == "" || deniedGateEntries < 1 || deniedStopDenials < 1 || deniedMaxSteps != 1 {
+			t.Fatalf("P1-1 setup invariant failed: run=%q gateEntries=%d stopDenials=%d maxSteps=%d", deniedRun2, deniedGateEntries, deniedStopDenials, deniedMaxSteps)
+		}
+		deniedRecs, err := eca.LoadPublicSessionRecordsFromSQLite(deniedDB, false)
+		if err != nil {
+			t.Fatalf("P1-1 load sqlite: %v", err)
+		}
+		var deniedRec *eca.PublicSessionRecord
+		for _, r := range deniedRecs {
+			if r.Session != nil && r.Session.ID == deniedHandle.ID {
+				deniedRec = r
+				break
+			}
+		}
+		if deniedRec == nil {
+			t.Fatalf("P1-1 missing session %s", deniedHandle.ID)
+		}
+		sessionDBs[deniedHandle.ID] = deniedDB
+		t.Cleanup(func() { delete(sessionDBs, deniedHandle.ID) })
+		clonedSchemaDenied := *artifact.Precedent.Schema
+		clonedSchemaDenied.State = eca.SchemaCandidate
+		clonedArtDenied := *artifact
+		clonedArtDenied.Precedent.Schema = &clonedSchemaDenied
+		clonedArtDenied.Precedent.VerificationPassCount = 1
+		clonedArtDenied.ObservedRefs = make(map[string]bool, len(artifact.ObservedRefs))
+		for k, v := range artifact.ObservedRefs {
+			clonedArtDenied.ObservedRefs[k] = v
+		}
+		clonedArtDenied.VersionBindings = make(map[string]string, len(artifact.VersionBindings))
+		for k, v := range artifact.VersionBindings {
+			clonedArtDenied.VersionBindings[k] = v
+		}
+		clonedArtDenied.CompetingEpistemicItems = append([]eca.EpistemicItem(nil), artifact.CompetingEpistemicItems...)
+		deniedOut, err := eca.ReplicateLearnedPrecedent(ctx, &clonedArtDenied, deniedRec, eca.ReplicationEvidenceRequest{
+			LineageRoot:           "lineage_p1_1_stop_denied_max_steps",
+			DistinguishingContext: "stop_denied_then_max_steps_must_not_promote",
+			RequireIndependent:    true,
+			SnapshotWorld:         snapshotFor(&clonedArtDenied),
+		})
+		if err != nil {
+			t.Fatalf("P1-1 replication err: %v", err)
+		}
+		if !deniedOut.FailureMatched || !deniedOut.ProbeMatched || !deniedOut.RepairAttempted {
+			t.Fatalf("P1-1 stages must be reached (failure/probe/repair): %+v", deniedOut)
+		}
+		if deniedOut.VerdictStatus != "unknown" || deniedOut.VerifiedSuccess ||
+			deniedOut.CounterexampleRecorded || deniedOut.L2ConflictItemAdded ||
+			deniedOut.VerificationPassCount != 1 ||
+			deniedOut.LifecycleAfter != eca.SchemaCandidate {
+			t.Fatalf("P1-1 regression: a Stop-denied completion followed by MaxSteps MUST NOT promote the passing obligation: %+v", deniedOut)
+		}
+	})
+
+	// P1-4 regression: after a real passed completion (Turn 1), a Run 2 that entered the completion
+	// gate and was cancelled before settling MUST keep the replication UNKNOWN. A cloned DB that
+	// preserves llm.complete(gateTelemetry=true) and the cancellation but removes ONLY Run 2's
+	// checks.gate_entered rows (runtime_events + journal) MUST still fail closed to UNKNOWN: an
+	// unbroken event window is NOT positive proof that the run never entered the gate.
+	// The clone starts at SchemaCandidate with one qualifying pass so any false promotion is visible.
+	t.Run("P1-4_GateCancelAfterPass_MixedCloneUnknown", func(t *testing.T) {
+		wsGateCancel := t.TempDir()
+		if resolved, rErr := filepath.EvalSymlinks(wsGateCancel); rErr == nil {
+			wsGateCancel = resolved
+		}
+		gcFiles := buggyFiles()
+		gcSignalDir := t.TempDir()
+		gcArm := filepath.Join(gcSignalDir, "hold_gate")
+		gcWaiting := filepath.Join(gcSignalDir, "gate_waiting")
+		armPy, _ := json.Marshal(gcArm)
+		waitingPy, _ := json.Marshal(gcWaiting)
+		gcFiles["test_reconcile.py"] = "import os, sys, time\nsys.dont_write_bytecode = True\n" +
+			"if os.path.exists(" + string(armPy) + "):\n" +
+			"    with open(" + string(waitingPy) + ", 'w') as f:\n" +
+			"        f.write('started')\n" +
+			"    time.sleep(30)\n" + gcFiles["test_reconcile.py"]
+		writeFixtureFiles(t, wsGateCancel, gcFiles)
+		initP3GitRepo(t, wsGateCancel)
+		gcCmd := "python3 test_reconcile.py"
+		gcCfg, _ := json.Marshal(map[string]any{"checks": map[string]any{
+			"reconcile": map[string]any{"kind": "semantic", "command": gcCmd, "required": true, "files": []string{}},
+		}})
+		if err := os.WriteFile(filepath.Join(wsGateCancel, config.FileName), gcCfg, 0o644); err != nil {
+			t.Fatalf("P1-4 write checks config: %v", err)
+		}
+		gcXDG := t.TempDir()
+		if resolved, rErr := filepath.EvalSymlinks(gcXDG); rErr == nil {
+			gcXDG = resolved
+		}
+		gcLCDir := filepath.Join(gcXDG, "lumencortex")
+		if err := os.MkdirAll(gcLCDir, 0o755); err != nil {
+			t.Fatalf("P1-4 mkdir xdg: %v", err)
+		}
+		gcGlobalCfg, _ := json.Marshal(map[string]any{
+			"trustedWorkspaces": []string{wsGateCancel},
+			"model":             "offline/scripted",
+			"providers": map[string]any{
+				"offline": map[string]any{
+					"settings": map[string]any{"baseURL": "http://127.0.0.1:9/v1"},
+					"models":   map[string]any{"scripted": map[string]any{"modelID": "scripted"}},
+				},
+			},
+		})
+		if err := os.WriteFile(filepath.Join(gcLCDir, config.FileName), gcGlobalCfg, 0o644); err != nil {
+			t.Fatalf("P1-4 write global config: %v", err)
+		}
+		t.Setenv("XDG_CONFIG_HOME", gcXDG)
+		gcStateDir := t.TempDir()
+		gcProv := &p3ScriptedProvider{model: "scripted", responses: []protocol.ProviderResponse{
+			{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "gc1", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 test_reconcile.py"}`)}}}},
+			{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "gc2", Name: "read_file", Arguments: json.RawMessage(`{"path":"fees.py","start_line":1,"end_line":5}`)}}}},
+			{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "gc3", Name: "replace_in_file", Arguments: json.RawMessage(`{"path":"fees.py","old_text":"    per_leg = total_fee // legs\n    # BUG: remainder_dropped_truncation\n    return [per_leg for _ in range(legs)]","new_text":"    per_leg, rem = divmod(total_fee, legs)\n    return [per_leg + (1 if i < rem else 0) for i in range(legs)]"}`)}}}},
+			{Message: protocol.Message{Content: "Fixed fee remainder distribution; Turn 1 completion gate passes."}},
+			{Message: protocol.Message{Content: "Turn 2 completion proposal cancelled inside the completion gate."}},
+		}}
+		gcEng, err := runtime.Open(runtime.Options{
+			Workspace: wsGateCancel,
+			RepoDir:   gcStateDir,
+			ProviderFactory: func(config.ResolvedModel) (protocol.Provider, error) {
+				return gcProv, nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("P1-4 runtime.Open: %v", err)
+		}
+		gcCheckState, err := gcEng.CheckApprovalState(ctx)
+		if err != nil || len(gcCheckState.Checks) == 0 {
+			gcEng.Close()
+			t.Fatalf("P1-4 CheckApprovalState: err=%v checks=%d", err, len(gcCheckState.Checks))
+		}
+		if _, err := gcEng.ApproveChecks(ctx, runtime.ApproveChecksRequest{
+			SetDigest:  gcCheckState.SetDigest,
+			ApprovedBy: runtime.ApprovedByUser,
+			Actor:      "aci-phase3-p1-4-gate-cancel",
+		}); err != nil {
+			gcEng.Close()
+			t.Fatalf("P1-4 ApproveChecks: %v", err)
+		}
+		gcHandle, err := gcEng.NewSession(ctx, runtime.SessionOptions{Goal: "P1-4 gate cancel after a passed completion must not resurrect the pass"})
+		if err != nil {
+			gcEng.Close()
+			t.Fatalf("P1-4 NewSession: %v", err)
+		}
+		if _, err := gcEng.RunAgent(ctx, gcHandle.ID, runtime.AgentOptions{
+			Policy:   "full",
+			ModelRef: "offline/scripted",
+			MaxSteps: 8,
+			Verification: &runtime.VerificationOptions{
+				RequireSemantic: true,
+				MaxRepairs:      2,
+			},
+		}); err != nil {
+			gcEng.Close()
+			t.Fatalf("P1-4 Turn 1 pass err: %v", err)
+		}
+		time.Sleep(5 * time.Millisecond)
+		// Make the approved check block inside the gate so Run 2 can be cancelled AFTER
+		// checks.gate_entered was durably emitted but BEFORE any verdict settles.
+		if err := os.WriteFile(gcArm, []byte("1\n"), 0o644); err != nil {
+			gcEng.Close()
+			t.Fatalf("P1-4 arm cancellation fixture: %v", err)
+		}
+		gcRunCtx, gcCancel := context.WithCancel(ctx)
+		gcDone := make(chan error, 1)
+		go func() {
+			_, runErr := gcEng.RunAgent(gcRunCtx, gcHandle.ID, runtime.AgentOptions{
+				Policy:   "full",
+				ModelRef: "offline/scripted",
+				MaxSteps: 2,
+				Input:    "Cancel while the approved completion-gate check is still running.",
+				Verification: &runtime.VerificationOptions{
+					RequireSemantic: true,
+					MaxRepairs:      2,
+				},
+			})
+			gcDone <- runErr
+		}()
+		gcDeadline := time.Now().Add(20 * time.Second)
+		for {
+			if _, statErr := os.Stat(gcWaiting); statErr == nil {
+				break
+			}
+			if time.Now().After(gcDeadline) {
+				gcCancel()
+				<-gcDone
+				gcEng.Close()
+				t.Fatalf("P1-4 timed out waiting for the completion-gate check to start")
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		gcCancel()
+		gcTurn2Err := <-gcDone
+		gcDB := filepath.Join(gcEng.StateInfo().Path, "lumencortex.db")
+		if err := gcEng.Close(); err != nil {
+			t.Fatalf("P1-4 Close: %v", err)
+		}
+		if gcTurn2Err == nil || !errors.Is(gcTurn2Err, context.Canceled) {
+			t.Fatalf("P1-4 expected context.Canceled on Turn 2 gate cancel, got: %v", gcTurn2Err)
+		}
+		rawGC, err := sql.Open("sqlite3", gcDB)
+		if err != nil {
+			t.Fatalf("P1-4 open sqlite: %v", err)
+		}
+		var gcRun2 string
+		if err := rawGC.QueryRow(`SELECT COALESCE(current_run_id, '') FROM sessions WHERE id = ?`, gcHandle.ID).Scan(&gcRun2); err != nil {
+			rawGC.Close()
+			t.Fatalf("P1-4 read current_run_id: %v", err)
+		}
+		var gcRun2Gate, gcRun2GateJournal, gcRun2LLM, gcRun2Cancel, gcPriorGate int
+		_ = rawGC.QueryRow(`SELECT COUNT(*) FROM runtime_events WHERE session_id = ? AND run_id = ? AND type = 'checks.gate_entered'`, gcHandle.ID, gcRun2).Scan(&gcRun2Gate)
+		_ = rawGC.QueryRow(`SELECT COUNT(*) FROM journal WHERE event = 'checks.gate_entered' AND json_extract(payload_json, '$.sessionId') = ? AND COALESCE(json_extract(payload_json, '$.runId'), json_extract(payload_json, '$.data.runId')) = ?`, gcHandle.ID, gcRun2).Scan(&gcRun2GateJournal)
+		_ = rawGC.QueryRow(`SELECT COUNT(*) FROM runtime_events WHERE session_id = ? AND run_id = ? AND type = 'llm.complete' AND json_extract(event_json, '$.data.gateTelemetry') = 1`, gcHandle.ID, gcRun2).Scan(&gcRun2LLM)
+		_ = rawGC.QueryRow(`SELECT COUNT(*) FROM runtime_events WHERE session_id = ? AND run_id = ? AND type = 'session.interrupted' AND json_extract(event_json, '$.data.kind') = 'cancelled'`, gcHandle.ID, gcRun2).Scan(&gcRun2Cancel)
+		_ = rawGC.QueryRow(`SELECT COUNT(*) FROM runtime_events WHERE session_id = ? AND run_id <> ? AND type = 'checks.gate_entered'`, gcHandle.ID, gcRun2).Scan(&gcPriorGate)
+		rawGC.Close()
+		if gcRun2 == "" || gcRun2Gate < 1 || gcRun2GateJournal < 1 || gcRun2LLM < 1 || gcRun2Cancel != 1 || gcPriorGate < 1 {
+			t.Fatalf("P1-4 setup invariant failed: run2=%q gate=%d gateJournal=%d llm=%d cancel=%d priorGate=%d",
+				gcRun2, gcRun2Gate, gcRun2GateJournal, gcRun2LLM, gcRun2Cancel, gcPriorGate)
+		}
+		gcRecs, err := eca.LoadPublicSessionRecordsFromSQLite(gcDB, false)
+		if err != nil {
+			t.Fatalf("P1-4 load sqlite: %v", err)
+		}
+		var gcRec *eca.PublicSessionRecord
+		for _, r := range gcRecs {
+			if r.Session != nil && r.Session.ID == gcHandle.ID {
+				gcRec = r
+				break
+			}
+		}
+		if gcRec == nil {
+			t.Fatalf("P1-4 missing session %s", gcHandle.ID)
+		}
+		sessionDBs[gcHandle.ID] = gcDB
+		t.Cleanup(func() { delete(sessionDBs, gcHandle.ID) })
+		clonedSchemaGC := *artifact.Precedent.Schema
+		clonedSchemaGC.State = eca.SchemaCandidate
+		clonedArtGC := *artifact
+		clonedArtGC.Precedent.Schema = &clonedSchemaGC
+		clonedArtGC.Precedent.VerificationPassCount = 1
+		clonedArtGC.ObservedRefs = make(map[string]bool, len(artifact.ObservedRefs))
+		for k, v := range artifact.ObservedRefs {
+			clonedArtGC.ObservedRefs[k] = v
+		}
+		clonedArtGC.VersionBindings = make(map[string]string, len(artifact.VersionBindings))
+		for k, v := range artifact.VersionBindings {
+			clonedArtGC.VersionBindings[k] = v
+		}
+		clonedArtGC.CompetingEpistemicItems = append([]eca.EpistemicItem(nil), artifact.CompetingEpistemicItems...)
+		gcLiveOut, err := eca.ReplicateLearnedPrecedent(ctx, &clonedArtGC, gcRec, eca.ReplicationEvidenceRequest{
+			LineageRoot:           "lineage_p1_4_live_gate_cancel",
+			DistinguishingContext: "gate_cancel_after_pass_must_stay_unknown",
+			RequireIndependent:    true,
+			SnapshotWorld:         snapshotFor(&clonedArtGC),
+		})
+		if err != nil {
+			t.Fatalf("P1-4 live replication err: %v", err)
+		}
+		if !gcLiveOut.FailureMatched || !gcLiveOut.ProbeMatched || !gcLiveOut.RepairAttempted ||
+			gcLiveOut.VerdictStatus != "unknown" || gcLiveOut.VerifiedSuccess ||
+			gcLiveOut.CounterexampleRecorded || gcLiveOut.L2ConflictItemAdded ||
+			gcLiveOut.VerificationPassCount != 1 ||
+			gcLiveOut.LifecycleAfter != eca.SchemaCandidate {
+			t.Fatalf("P1-4 live gate cancel MUST stay UNKNOWN without promotion: %+v", gcLiveOut)
+		}
+		// Mixed legacy clone: drop ONLY Run 2's checks.gate_entered rows in runtime_events and the
+		// journal. Run 1's gate entry, llm.complete(gateTelemetry=true) and the cancellation remain,
+		// reproducing a legacy/mixed DB where the gate-entry evidence for Run 2 is missing.
+		gcClonePath := filepath.Join(t.TempDir(), "p1-4-gate-cancel-clone.db")
+		gcRaw, err := os.ReadFile(gcDB)
+		if err != nil {
+			t.Fatalf("P1-4 clone read: %v", err)
+		}
+		if err := os.WriteFile(gcClonePath, gcRaw, 0o600); err != nil {
+			t.Fatalf("P1-4 clone write: %v", err)
+		}
+		gcCloneSQL, err := sql.Open("sqlite3", gcClonePath)
+		if err != nil {
+			t.Fatalf("P1-4 clone open: %v", err)
+		}
+		if _, err := gcCloneSQL.Exec(`DELETE FROM runtime_events WHERE session_id = ? AND run_id = ? AND type = 'checks.gate_entered'`, gcHandle.ID, gcRun2); err != nil {
+			gcCloneSQL.Close()
+			t.Fatalf("P1-4 clone delete runtime gate entries: %v", err)
+		}
+		if _, err := gcCloneSQL.Exec(`DELETE FROM journal WHERE event = 'checks.gate_entered' AND json_extract(payload_json, '$.sessionId') = ? AND COALESCE(json_extract(payload_json, '$.runId'), json_extract(payload_json, '$.data.runId')) = ?`, gcHandle.ID, gcRun2); err != nil {
+			gcCloneSQL.Close()
+			t.Fatalf("P1-4 clone delete journal gate entries: %v", err)
+		}
+		var cloneGate, cloneLLM, cloneCancel, clonePriorGate int
+		_ = gcCloneSQL.QueryRow(`SELECT COUNT(*) FROM runtime_events WHERE session_id = ? AND run_id = ? AND type = 'checks.gate_entered'`, gcHandle.ID, gcRun2).Scan(&cloneGate)
+		_ = gcCloneSQL.QueryRow(`SELECT COUNT(*) FROM runtime_events WHERE session_id = ? AND run_id = ? AND type = 'llm.complete' AND json_extract(event_json, '$.data.gateTelemetry') = 1`, gcHandle.ID, gcRun2).Scan(&cloneLLM)
+		_ = gcCloneSQL.QueryRow(`SELECT COUNT(*) FROM runtime_events WHERE session_id = ? AND run_id = ? AND type = 'session.interrupted' AND json_extract(event_json, '$.data.kind') = 'cancelled'`, gcHandle.ID, gcRun2).Scan(&cloneCancel)
+		_ = gcCloneSQL.QueryRow(`SELECT COUNT(*) FROM runtime_events WHERE session_id = ? AND run_id <> ? AND type = 'checks.gate_entered'`, gcHandle.ID, gcRun2).Scan(&clonePriorGate)
+		gcCloneSQL.Close()
+		if cloneGate != 0 || cloneLLM != gcRun2LLM || cloneCancel != 1 || clonePriorGate != gcPriorGate {
+			t.Fatalf("P1-4 clone invariant failed: gate=%d llm=%d cancel=%d priorGate=%d", cloneGate, cloneLLM, cloneCancel, clonePriorGate)
+		}
+		gcCloneRecs, err := eca.LoadPublicSessionRecordsFromSQLite(gcClonePath, false)
+		if err != nil {
+			t.Fatalf("P1-4 clone load sqlite: %v", err)
+		}
+		var gcCloneRec *eca.PublicSessionRecord
+		for _, r := range gcCloneRecs {
+			if r.Session != nil && r.Session.ID == gcHandle.ID {
+				gcCloneRec = r
+				break
+			}
+		}
+		if gcCloneRec == nil {
+			t.Fatalf("P1-4 clone missing session %s", gcHandle.ID)
+		}
+		sessionDBs[gcHandle.ID] = gcClonePath
+		clonedSchemaGCMix := *artifact.Precedent.Schema
+		clonedSchemaGCMix.State = eca.SchemaCandidate
+		clonedArtGCMix := *artifact
+		clonedArtGCMix.Precedent.Schema = &clonedSchemaGCMix
+		clonedArtGCMix.Precedent.VerificationPassCount = 1
+		clonedArtGCMix.ObservedRefs = make(map[string]bool, len(artifact.ObservedRefs))
+		for k, v := range artifact.ObservedRefs {
+			clonedArtGCMix.ObservedRefs[k] = v
+		}
+		clonedArtGCMix.VersionBindings = make(map[string]string, len(artifact.VersionBindings))
+		for k, v := range artifact.VersionBindings {
+			clonedArtGCMix.VersionBindings[k] = v
+		}
+		clonedArtGCMix.CompetingEpistemicItems = append([]eca.EpistemicItem(nil), artifact.CompetingEpistemicItems...)
+		gcMixOut, err := eca.ReplicateLearnedPrecedent(ctx, &clonedArtGCMix, gcCloneRec, eca.ReplicationEvidenceRequest{
+			LineageRoot:           "lineage_p1_4_mixed_clone_run2_gate_entries_removed",
+			DistinguishingContext: "removed_run2_gate_entries_must_fail_closed",
+			RequireIndependent:    true,
+			SnapshotWorld:         snapshotFor(&clonedArtGCMix),
+		})
+		if err != nil {
+			t.Fatalf("P1-4 mixed clone replication err: %v", err)
+		}
+		if !gcMixOut.FailureMatched || !gcMixOut.ProbeMatched || !gcMixOut.RepairAttempted {
+			t.Fatalf("P1-4 mixed clone stages must be reached: %+v", gcMixOut)
+		}
+		if gcMixOut.VerdictStatus != "unknown" || gcMixOut.VerifiedSuccess ||
+			gcMixOut.CounterexampleRecorded || gcMixOut.L2ConflictItemAdded ||
+			gcMixOut.VerificationPassCount != 1 ||
+			gcMixOut.LifecycleAfter != eca.SchemaCandidate {
+			t.Fatalf("P1-4 regression: removing ONLY Run 2's gate-entry rows while preserving llm.complete(gateTelemetry=true) and the cancellation MUST fail closed to UNKNOWN, not resurrect the pass: %+v", gcMixOut)
+		}
+	})
 
 	// ---- Case 5: Subsequent Task Transfer on a real target Core session ----
 	time.Sleep(5 * time.Millisecond)

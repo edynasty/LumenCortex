@@ -1299,6 +1299,7 @@ func evaluatePostRepairVerdict(
 	var (
 		hasPassed       bool
 		passedSeq       int64
+		passedVersion   int64
 		passedStepAt    time.Time
 		hasAuthoritFail bool
 		failedSeq       int64
@@ -1319,6 +1320,7 @@ func evaluatePostRepairVerdict(
 			if st.VerifyPassed && st.EvidenceAudit.TaskStateVersion > 0 && seq >= lastMutatingSeq {
 				hasPassed = true
 				passedSeq = seq
+				passedVersion = st.EvidenceAudit.TaskStateVersion
 				passedStepAt = time.Time{}
 				if ts, ok := tsByVersion[st.EvidenceAudit.TaskStateVersion]; ok && ts != nil && !ts.CreatedAt.IsZero() {
 					passedStepAt = ts.CreatedAt
@@ -1410,6 +1412,9 @@ func evaluatePostRepairVerdict(
 		}
 	}
 	if hasPassed && passedSeq > 0 {
+		if !hasAcceptedVerification(dbPath, sessionID, passedSeq, passedVersion) {
+			return "unknown", 0
+		}
 		for _, c := range calls {
 			if c.Seq > passedSeq && !c.NotStarted && (c.Mutating || editTools[c.Tool]) {
 				return "unknown", 0
@@ -1617,7 +1622,7 @@ func latestGateEvalOutcomeForCommand(dbPath, sessionID string, afterAt, beforeAt
 }
 
 // inspectCurrentGateAttemptEvalRows reads top-level runtime completion-gate rows from Core's
-// `eval_results` (`(work_unit_id IS NULL OR work_unit_id = '') AND provenance = 'runtime'`) in
+// `eval_results` (top-level rows with `provenance = 'runtime'`) in
 // [afterAt, beforeAt] WITHOUT pre-filtering `episode_status = 'closed'` in SQL, selects the latest
 // row per check_id (across ALL episode statuses) AND binds strictly to the latest gate episode_id
 // (when present). If the latest row for a check in `gateChecks` (Verification.Attempts[len-1].Checks)
@@ -1828,10 +1833,10 @@ type unsettledCompletionProposal struct {
 type VerificationGateState string
 
 const (
-	GateStateNotEntered      VerificationGateState = "not_entered"
-	GateStateIncomplete      VerificationGateState = "entered_incomplete"
-	GateStatePassed          VerificationGateState = "completed_passed"
-	GateStateFailed          VerificationGateState = "completed_failed"
+	GateStateNotEntered     VerificationGateState = "not_entered"
+	GateStateIncomplete     VerificationGateState = "entered_incomplete"
+	GateStatePassed         VerificationGateState = "completed_passed"
+	GateStateFailed         VerificationGateState = "completed_failed"
 	GateStateHostCancelDeny VerificationGateState = "host_cancel_or_deny"
 	GateStateTimeoutPaused  VerificationGateState = "timeout_pause_or_resume"
 	GateStateStaleCrossRun  VerificationGateState = "stale_cross_run_or_obligation"
@@ -2016,7 +2021,37 @@ func loadDurableGateEntries(db *sql.DB, sessionID string) []durableGateEntry {
 	return entries
 }
 
+// A VerificationRecord is written before the completion hooks. Accept it only when
+// Core committed completion for the same answered request and task-state snapshot.
+func hasAcceptedVerification(dbPath, sessionID string, seq, version int64) bool {
+	if dbPath == "" || sessionID == "" || seq <= 0 || version <= 0 {
+		return false
+	}
+	db, err := openSQLiteSnapshotDB(dbPath, false)
+	if err != nil {
+		return false
+	}
+	defer db.Close()
+	var accepted bool
+	err = db.QueryRow(`SELECT EXISTS (
+		SELECT 1 FROM request_envelopes r JOIN journal j
+		  ON j.event = 'session.complete'
+		 AND json_extract(j.payload_json, '$.sessionId') = r.session_id
+		 AND json_extract(j.payload_json, '$.runId') = r.run_id
+		 AND json_extract(j.payload_json, '$.data.requestId') = r.request_id
+		 AND json_extract(j.payload_json, '$.data.seq') = r.answered_seq
+		 AND json_extract(j.payload_json, '$.data.taskStateVersion') = ?
+		 AND json_extract(j.payload_json, '$.data.verified') = 1
+		WHERE r.session_id = ? AND r.purpose = 'main' AND r.state = 'answered'
+		  AND r.answered_seq = ? AND r.run_id <> ''
+	)`, version, sessionID, seq).Scan(&accepted)
+	return err == nil && accepted
+}
+
 func gateEntryMatchesProposal(e durableGateEntry, prop unsettledCompletionProposal) bool {
+	if prop.RequestID != "" && e.RequestID != "" && e.RequestID != prop.RequestID {
+		return false
+	}
 	if prop.RequestID != "" && e.RequestID != "" && e.RequestID == prop.RequestID {
 		return e.RunID == "" || prop.RunID == "" || e.RunID == prop.RunID
 	}
@@ -2038,10 +2073,12 @@ type gateEntryOutcome struct {
 	BlockedFinal        bool
 	SawVerificationGate bool
 	VerificationPassed  bool
-	VerificationExhaust bool
 	SessionCompleted    bool
 	HookDeniedFeedback  bool
 	InterruptedKind     string
+	CheckFailed         bool
+	CheckInfra          bool
+	CheckNonClosed      bool
 }
 
 func runtimeEventsPrunedThrough(db *sql.DB, sessionID string) int64 {
@@ -2053,19 +2090,42 @@ func runtimeEventsPrunedThrough(db *sql.DB, sessionID string) int64 {
 	return pruned
 }
 
-func applyGateOutcomeEvent(out *gateEntryOutcome, evType string, rawData []byte) {
+func applyGateOutcomeEvent(out *gateEntryOutcome, ge durableGateEntry, evType string, rawData []byte) {
+	var binding struct {
+		RequestID string `json:"requestId"`
+		Step      int64  `json:"step"`
+	}
+	if json.Unmarshal(rawData, &binding) != nil ||
+		(binding.RequestID != "" && binding.RequestID != ge.RequestID) ||
+		(binding.Step > 0 && binding.Step != ge.Step) {
+		return
+	}
 	switch strings.TrimSpace(evType) {
+	case "checks.gate_decided":
+		var d struct {
+			Unapproved bool `json:"unapproved"`
+			NonClosed  bool `json:"nonClosed"`
+			Failed     bool `json:"failed"`
+			Infra      bool `json:"infra"`
+		}
+		if binding.RequestID != "" && json.Unmarshal(rawData, &d) == nil {
+			out.SpecUnapproved = out.SpecUnapproved || d.Unapproved
+			out.CheckNonClosed = out.CheckNonClosed || d.NonClosed
+			out.CheckFailed = out.CheckFailed || d.Failed
+			out.CheckInfra = out.CheckInfra || d.Infra
+		}
 	case "checks.blocked_final":
 		out.BlockedFinal = true
 	case "verification.gate":
 		var d struct {
-			Passed    bool `json:"passed"`
-			Exhausted bool `json:"exhausted"`
+			Passed    bool   `json:"passed"`
+			Class     string `json:"class"`
 		}
 		if json.Unmarshal(rawData, &d) == nil {
 			out.SawVerificationGate = true
 			out.VerificationPassed = d.Passed
-			out.VerificationExhaust = d.Exhausted
+			out.SpecUnapproved = out.SpecUnapproved || d.Class == "spec_unapproved"
+			out.CheckInfra = out.CheckInfra || d.Class == "error"
 		}
 	case "session.complete":
 		out.SessionCompleted = true
@@ -2105,12 +2165,9 @@ func applyGateOutcomeEvent(out *gateEntryOutcome, evType string, rawData []byte)
 	}
 }
 
-// inspectGateEntryOutcome determines whether a durable checks.gate_entered entry settled via
-// agent_steps or durable post-entry gate/exit events (including checks.blocked_final +
-// semantic_unverified on MaxRepairs exhaustion) vs being denied, interrupted (including post-event
-// hook cancellation/deadline inside AfterVerification/Stop/Completion), or crashed mid-check.
-// When ge.Cursor == 0 or runtime_event_retention pruned through ge.Cursor, it falls back to
-// journal WHERE seq > ge.JournalSeq instead of scanning pre-gate runtime_events at cursor > 0.
+// inspectGateEntryOutcome reads the matching proposal's checks and its durable
+// settlement. When retention removes the runtime window, use the same run's
+// journal strictly after the gate-entry row.
 func inspectGateEntryOutcome(db *sql.DB, sessionID string, ge durableGateEntry) gateEntryOutcome {
 	var out gateEntryOutcome
 	if db == nil || strings.TrimSpace(sessionID) == "" {
@@ -2120,8 +2177,6 @@ func inspectGateEntryOutcome(db *sql.DB, sessionID string, ge durableGateEntry) 
 		var exists int
 		if ge.RequestID != "" {
 			_ = db.QueryRow(`SELECT EXISTS(SELECT 1 FROM agent_steps WHERE session_id = ? AND json_extract(json, '$.projection.requestId') = ?)`, sessionID, ge.RequestID).Scan(&exists)
-		} else if ge.Step > 0 {
-			_ = db.QueryRow(`SELECT EXISTS(SELECT 1 FROM agent_steps WHERE session_id = ? AND step = ?)`, sessionID, ge.Step).Scan(&exists)
 		}
 		if exists != 0 {
 			out.StepRecorded = true
@@ -2129,16 +2184,8 @@ func inspectGateEntryOutcome(db *sql.DB, sessionID string, ge durableGateEntry) 
 	}
 	prunedThrough := runtimeEventsPrunedThrough(db, sessionID)
 	scannedRuntimeEvents := false
-	if ge.Cursor > 0 && ge.Cursor > prunedThrough && sqliteTableExists(db, "runtime_events") {
-		var (
-			rows *sql.Rows
-			err  error
-		)
-		if ge.RunID != "" {
-			rows, err = db.Query(`SELECT type, event_json FROM runtime_events WHERE session_id = ? AND run_id = ? AND cursor > ? ORDER BY cursor ASC`, sessionID, ge.RunID, ge.Cursor)
-		} else {
-			rows, err = db.Query(`SELECT type, event_json FROM runtime_events WHERE session_id = ? AND cursor > ? ORDER BY cursor ASC`, sessionID, ge.Cursor)
-		}
+	if ge.RunID != "" && ge.Cursor > 0 && ge.Cursor > prunedThrough && sqliteTableExists(db, "runtime_events") {
+		rows, err := db.Query(`SELECT type, event_json FROM runtime_events WHERE session_id = ? AND run_id = ? AND cursor > ? ORDER BY cursor ASC`, sessionID, ge.RunID, ge.Cursor)
 		if err == nil {
 			scannedRuntimeEvents = true
 			for rows.Next() {
@@ -2153,7 +2200,7 @@ func inspectGateEntryOutcome(db *sql.DB, sessionID string, ge durableGateEntry) 
 					Data json.RawMessage `json:"data"`
 				}
 				_ = json.Unmarshal([]byte(evJSON), &env)
-				applyGateOutcomeEvent(&out, evType, env.Data)
+				applyGateOutcomeEvent(&out, ge, evType, env.Data)
 			}
 			rows.Close()
 		}
@@ -2179,55 +2226,25 @@ func inspectGateEntryOutcome(db *sql.DB, sessionID string, ge durableGateEntry) 
 				if evRun == "" {
 					evRun = strings.TrimSpace(env.RunID)
 				}
+				// Never consume events from the next attempt or run. An absent run ID
+				// in old journal rows is not proof that a terminal event belongs here.
 				if evType == "session.running" || evType == "checks.gate_entered" {
-					if ge.RunID == "" || evRun == "" || evRun == ge.RunID || evType == "session.running" {
-						break
-					}
+					break
 				}
-				if ge.RunID != "" && evRun != "" && evRun != ge.RunID {
-					continue
+				if evRun == ge.RunID && ge.RunID != "" {
+					applyGateOutcomeEvent(&out, ge, evType, env.Data)
 				}
-				applyGateOutcomeEvent(&out, evType, env.Data)
 			}
 			rows.Close()
 		}
 	}
 	if out.StepRecorded {
 		out.Settled = true
-	} else if out.InterruptedKind != "cancelled" && out.InterruptedKind != "deadline" {
-		if out.SessionCompleted || out.SemanticUnverified || out.OutputLimit ||
-			(out.BlockedFinal && !out.SpecUnapproved) ||
-			(out.SawVerificationGate && out.VerificationExhaust && !out.VerificationPassed) {
-			out.Settled = true
-		}
+	} else if out.SessionCompleted || out.SemanticUnverified || out.OutputLimit {
+		// An evaluation result alone cannot settle a proposal that may still crash.
+		out.Settled = true
 	}
 	return out
-}
-
-func evalStatusRank(status string) int {
-	switch strings.TrimSpace(status) {
-	case "spec_unapproved":
-		return 4
-	case "error":
-		return 3
-	case "failed":
-		return 2
-	case "passed":
-		return 1
-	default:
-		return 2
-	}
-}
-
-func episodeStatusRank(epStatus string) int {
-	switch strings.TrimSpace(epStatus) {
-	case "spec_unapproved":
-		return 3
-	case "", "closed":
-		return 1
-	default:
-		return 2
-	}
 }
 
 // ClassifyVerificationGateState inspects durable Core SQLite telemetry (checks.gate_entered,
@@ -2247,107 +2264,24 @@ func ClassifyVerificationGateState(dbPath, sessionID string) (VerificationGateOb
 	entries := loadDurableGateEntries(db, obs.SessionID)
 	obs.GateEnteredCount = len(entries)
 	obs.HasDurableGateTelemetry = len(entries) > 0
-	var firstLastRunAt time.Time
 	if len(entries) > 0 {
 		last := entries[len(entries)-1]
 		obs.LatestGateAttemptID = last.GateAttemptID
 		obs.LatestGateRunID = last.RunID
 		obs.LatestGateStep = last.Step
 		obs.LatestGateRequestID = last.RequestID
-		for _, e := range entries {
-			if e.RunID != "" && e.RunID == last.RunID && !e.At.IsZero() {
-				if firstLastRunAt.IsZero() || e.At.Before(firstLastRunAt) {
-					firstLastRunAt = e.At
-				}
-			}
-		}
 	}
 
-	// Aggregate top-level runtime eval_results by the latest episode_id using worst-status precedence:
-	// spec_unapproved > error > failed > passed (CORE-ACI-03 P1-1).
-	type evalRowRec struct {
-		seq      int64
-		epID     string
-		checkID  string
-		status   string
-		epStatus string
-		at       time.Time
-	}
-	var (
-		evalRows        []evalRowRec
-		hasEval         bool
-		latestEvalSt    string
-		latestEvalEpSt  string
-		latestEvalAt    time.Time
-		hasPriorRunEval bool
-		hasLatestRunEval bool
-	)
+	// Historical evaluator rows indicate legacy telemetry or prior evidence only.
+	// They cannot decide a proposal: Decide may reuse results, or run no checks.
+	var hasEval, hasPriorRunEval bool
 	if sqliteTableExists(db, "eval_results") {
-		rows, qErr := db.Query(`SELECT seq, COALESCE(episode_id, ''), COALESCE(check_id, ''), status, COALESCE(episode_status, ''), at FROM eval_results WHERE session_id = ? AND (work_unit_id IS NULL OR work_unit_id = '') AND provenance = 'runtime' ORDER BY seq ASC`, obs.SessionID)
-		if qErr == nil {
-			for rows.Next() {
-				var (
-					seq                        int64
-					epID, checkID, st, ep, rawAt string
-				)
-				if rows.Scan(&seq, &epID, &checkID, &st, &ep, &rawAt) == nil {
-					var parsed time.Time
-					if p, pErr := time.Parse(time.RFC3339Nano, strings.TrimSpace(rawAt)); pErr == nil {
-						parsed = p
-					}
-					evalRows = append(evalRows, evalRowRec{
-						seq:      seq,
-						epID:     strings.TrimSpace(epID),
-						checkID:  strings.TrimSpace(checkID),
-						status:   strings.TrimSpace(st),
-						epStatus: strings.TrimSpace(ep),
-						at:       parsed,
-					})
-				}
-			}
-			rows.Close()
-		}
-	}
-	if len(evalRows) > 0 {
-		hasEval = true
-		lastRow := evalRows[len(evalRows)-1]
-		latestEpID := lastRow.epID
-		latestByCheck := make(map[string]evalRowRec)
-		for idx, r := range evalRows {
-			if !firstLastRunAt.IsZero() && !r.at.IsZero() {
-				if r.at.Before(firstLastRunAt) {
-					hasPriorRunEval = true
-				} else {
-					hasLatestRunEval = true
-				}
-			}
-			if latestEpID != "" {
-				if r.epID != latestEpID {
-					continue
-				}
-			} else if idx != len(evalRows)-1 {
-				continue
-			}
-			key := r.checkID
-			if key == "" {
-				key = fmt.Sprintf("seq:%d", r.seq)
-			}
-			latestByCheck[key] = r
-			if !r.at.IsZero() && (latestEvalAt.IsZero() || r.at.After(latestEvalAt)) {
-				latestEvalAt = r.at
-			}
-		}
-		bestRank := 0
-		bestEpRank := 0
-		for _, r := range latestByCheck {
-			if rk := evalStatusRank(r.status); rk > bestRank {
-				bestRank = rk
-				latestEvalSt = r.status
-			}
-			if erk := episodeStatusRank(r.epStatus); erk > bestEpRank {
-				bestEpRank = erk
-				latestEvalEpSt = r.epStatus
-			}
+		_ = db.QueryRow(`SELECT EXISTS(SELECT 1 FROM eval_results WHERE session_id = ? AND (work_unit_id IS NULL OR work_unit_id = '') AND provenance = 'runtime')`, obs.SessionID).Scan(&hasEval)
+		if len(entries) > 0 && entries[len(entries)-1].RunID != "" && sqliteTableExists(db, "session_checkpoints") {
+			_ = db.QueryRow(`SELECT EXISTS(SELECT 1 FROM eval_results e JOIN session_checkpoints c
+			  ON c.session_id = e.session_id AND c.reason = 'agent.start' AND json_extract(c.json, '$.runId') = ?
+			  WHERE e.session_id = ? AND (e.work_unit_id IS NULL OR e.work_unit_id = '')
+			    AND e.provenance = 'runtime' AND julianday(e.at) < julianday(c.at))`, entries[len(entries)-1].RunID, obs.SessionID).Scan(&hasPriorRunEval)
 		}
 	}
 
@@ -2382,6 +2316,7 @@ func ClassifyVerificationGateState(dbPath, sessionID string) (VerificationGateOb
 	if targetRunID != "" && sessRunID != "" && sessRunID != targetRunID {
 		targetErrKind = ""
 	}
+	targetCompleted := targetRunID != "" && targetRunID == sessRunID && sessStatus == "completed"
 
 	if sqliteTableExists(db, "runtime_events") {
 		var (
@@ -2498,45 +2433,30 @@ func ClassifyVerificationGateState(dbPath, sessionID string) (VerificationGateOb
 		switch {
 		case latestOutcome.InterruptedKind == "deadline" || targetErrKind == "deadline" || sawPaused:
 			obs.State = GateStateTimeoutPaused
-		case latestOutcome.InterruptedKind == "cancelled" || targetErrKind == "cancelled" || sessStatus == "interrupted":
-			obs.State = GateStateIncomplete
 		default:
 			obs.State = GateStateIncomplete
 		}
 		return obs, nil
 	}
-	if hasEval && latestEvalEpSt != "" && latestEvalEpSt != "closed" {
-		if latestEvalEpSt == "spec_unapproved" {
-			obs.State = GateStateHostCancelDeny
-			obs.StaleVerdictInvalidated = true
-			return obs, nil
-		}
+	if latestOutcome.CheckNonClosed {
 		obs.State = GateStateStaleCrossRun
 		obs.StaleVerdictInvalidated = true
 		return obs, nil
 	}
-	if hasPriorCrossRunVerdict && !hasLatestRunEval && sessStatus != "completed" {
-		obs.State = GateStateStaleCrossRun
-		obs.StaleVerdictInvalidated = true
+	if latestOutcome.CheckInfra {
+		obs.State = GateStateTimeoutPaused
 		return obs, nil
 	}
 	// Semantic / Verifier / Reviewer / RequiredClaims gate exhaustion or failure MUST NEVER classify
 	// as completed_passed even when execution checks passed in eval_results (CORE-ACI-03 P1-1).
-	if latestOutcome.SemanticUnverified || targetErrKind == "semantic_unverified" ||
-		(latestOutcome.SawVerificationGate && !latestOutcome.VerificationPassed && sessStatus != "completed") {
-		switch latestEvalSt {
-		case "spec_unapproved":
-			obs.State = GateStateHostCancelDeny
-		case "error":
-			obs.State = GateStateTimeoutPaused
-		default:
-			obs.State = GateStateFailed
-		}
+	if latestOutcome.SemanticUnverified || targetErrKind == "semantic_unverified" || latestOutcome.CheckFailed ||
+		(latestOutcome.SawVerificationGate && !latestOutcome.VerificationPassed && !targetCompleted) {
+		obs.State = GateStateFailed
 		return obs, nil
 	}
 	// Post-gate hook rejection (BeforeVerification/AfterVerification/Stop/Completion) or FinishLength
 	// output_limit or max_steps without terminal session completion MUST NEVER classify as completed_passed.
-	if latestOutcome.HookDeniedFeedback && sessStatus != "completed" {
+	if latestOutcome.HookDeniedFeedback {
 		if hasPriorCrossRunVerdict {
 			obs.State = GateStateStaleCrossRun
 			obs.StaleVerdictInvalidated = true
@@ -2549,30 +2469,11 @@ func ClassifyVerificationGateState(dbPath, sessionID string) (VerificationGateOb
 		obs.State = GateStateIncomplete
 		return obs, nil
 	}
-	if hasEval {
-		switch latestEvalSt {
-		case "passed":
-			if sessStatus == "completed" || latestOutcome.SessionCompleted {
-				obs.State = GateStatePassed
-			} else {
-				obs.State = GateStateIncomplete
-			}
-		case "failed":
-			obs.State = GateStateFailed
-		case "error":
-			obs.State = GateStateTimeoutPaused
-		case "spec_unapproved":
-			obs.State = GateStateHostCancelDeny
-		default:
-			obs.State = GateStateIncomplete
-		}
-		return obs, nil
-	}
 	if latestOutcome.BlockedFinal {
 		obs.State = GateStateFailed
 		return obs, nil
 	}
-	if sessStatus == "completed" || latestOutcome.SessionCompleted {
+	if latestOutcome.SessionCompleted {
 		obs.State = GateStatePassed
 		return obs, nil
 	}
@@ -2667,68 +2568,6 @@ func unsettledCompletionProposalsByRun(db *sql.DB, sessionID string, repRec *Pub
 	return out
 }
 
-// runHasProvenGateTelemetryCoverage verifies that runID itself ran under CORE-ACI-03 gate telemetry
-// AND persisted an unbroken cursor-ordered runtime_events window from prop's llm.complete
-// (carrying gateTelemetry=true) through the run's terminal event without retention pruning or
-// hub.state.error persistence failures (CORE-ACI-03 P1-2).
-func runHasProvenGateTelemetryCoverage(db *sql.DB, sessionID, runID string, prop unsettledCompletionProposal) bool {
-	if db == nil || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(runID) == "" || !sqliteTableExists(db, "runtime_events") {
-		return false
-	}
-	prunedThrough := runtimeEventsPrunedThrough(db, sessionID)
-	rows, err := db.Query(`SELECT cursor, type, event_json FROM runtime_events WHERE session_id = ? AND run_id = ? ORDER BY cursor ASC`, sessionID, runID)
-	if err != nil {
-		return false
-	}
-	defer rows.Close()
-	var (
-		llmCursor   int64
-		sawHubError bool
-		sawTerminal bool
-	)
-	for rows.Next() {
-		var (
-			cursor int64
-			evType string
-			evJSON string
-		)
-		if rows.Scan(&cursor, &evType, &evJSON) != nil {
-			continue
-		}
-		var env struct {
-			Data json.RawMessage `json:"data"`
-		}
-		if json.Unmarshal([]byte(evJSON), &env) != nil {
-			continue
-		}
-		switch evType {
-		case "llm.complete":
-			var d struct {
-				Step          int64  `json:"step"`
-				RequestID     string `json:"requestId"`
-				GateTelemetry bool   `json:"gateTelemetry"`
-			}
-			if json.Unmarshal(env.Data, &d) == nil && d.GateTelemetry {
-				reqMatch := prop.RequestID != "" && strings.TrimSpace(d.RequestID) == prop.RequestID
-				stepMatch := prop.RequestID == "" && prop.Step > 0 && d.Step == prop.Step
-				if reqMatch || stepMatch {
-					llmCursor = cursor
-					sawTerminal = false
-				}
-			}
-		case "hub.state.error":
-			if llmCursor > 0 {
-				sawHubError = true
-			}
-		case "session.interrupted", "session.failed", "session.complete":
-			if llmCursor > 0 && cursor > llmCursor {
-				sawTerminal = true
-			}
-		}
-	}
-	return llmCursor > 0 && llmCursor > prunedThrough && !sawHubError && sawTerminal
-}
-
 func legacyInterruptedProposalForRun(db *sql.DB, sessionID, runID string, prop unsettledCompletionProposal, cutoff, evCutoff time.Time) bool {
 	hasRuntimeEvents := sqliteTableExists(db, "runtime_events")
 	hasSessions := sqliteTableExists(db, "sessions")
@@ -2796,6 +2635,15 @@ func legacyInterruptedProposalForRun(db *sql.DB, sessionID, runID string, prop u
 					if inProposalStep && json.Unmarshal(env.Data, &data) == nil && strings.TrimSpace(data.Decision) == "deny" {
 						preGateDenied = true
 					}
+				case "checks.pre_gate_interrupted":
+					var d struct {
+						RequestID string `json:"requestId"`
+						Seq       int64  `json:"seq"`
+					}
+					if prop.RequestID != "" && json.Unmarshal(env.Data, &d) == nil && d.RequestID == prop.RequestID && d.Seq == prop.Seq {
+						rows.Close()
+						return false
+					}
 				case "session.interrupted":
 					var data struct {
 						Kind string `json:"kind"`
@@ -2843,24 +2691,25 @@ func legacyInterruptedProposalForRun(db *sql.DB, sessionID, runID string, prop u
 	if preGatePaused || preGateDenied || sessionCauseDenied {
 		return false
 	}
+	if !sawInterrupted && !sessionCauseMatched && sqliteTableExists(db, "journal") {
+		// Only same-run terminal records are evidence; old unbound rows are not.
+		_ = db.QueryRow(`SELECT EXISTS(SELECT 1 FROM journal WHERE event = 'session.interrupted'
+		  AND json_extract(payload_json, '$.sessionId') = ? AND json_extract(payload_json, '$.runId') = ?
+		  AND json_extract(payload_json, '$.data.kind') IN ('cancelled', 'deadline'))`, sessionID, runID).Scan(&sawInterrupted)
+	}
 	return sawInterrupted || sessionCauseMatched
 }
 
-// hasSameRunInterruptedCompletionGateProposal returns true when a run that committed an unsettled
-// text-only completion proposal strictly after verdictSeq ITSELF exited with `cancelled`/`deadline`
-// after entering the completion gate (or when per-run CORE-ACI-03 telemetry coverage is unproven and
-// no durable pre-delivery pause/denial was recorded).
+// A newer committed proposal supersedes the old verdict when its gate entered but
+// did not settle, or the same run was interrupted without positive pre-gate evidence.
 func hasSameRunInterruptedCompletionGateProposal(db *sql.DB, sessionID string, repRec *PublicSessionRecord, verdictSeq int64, cutoff, evCutoff time.Time) bool {
 	proposalsByRun := unsettledCompletionProposalsByRun(db, sessionID, repRec, verdictSeq)
 	if len(proposalsByRun) == 0 {
 		return false
 	}
-	// CORE-ACI-03: use durable `checks.gate_entered` entries paired with per-run telemetry coverage
-	// proof (`runHasProvenGateTelemetryCoverage`) so:
-	//  - matched entries inspect exact post-entry settlement/interruption;
-	//  - unmatched proposals ONLY treat `!matched` as State 1 (not entered gate) when THIS run's
-	//    unbroken CORE-ACI-03 event stream is proven; if unproven (legacy, mixed, or pruned DB),
-	//    fall back per-run to Phase 3's conservative fail-closed check (CORE-ACI-03 P1-2).
+	// A missing gate entry is not proof of a pre-gate exit. For unmatched
+	// proposals only positive boundary evidence can rule out an interruption
+	// inside the gate; an llm.complete and terminal pair is not sufficient.
 	gateEntries := loadDurableGateEntries(db, sessionID)
 	hasSessions := sqliteTableExists(db, "sessions")
 	for runID, prop := range proposalsByRun {
@@ -2902,9 +2751,6 @@ func hasSameRunInterruptedCompletionGateProposal(db *sql.DB, sessionID string, r
 			}
 			continue
 		}
-		if len(gateEntries) > 0 && runHasProvenGateTelemetryCoverage(db, sessionID, runID, prop) {
-			continue
-		}
 		if legacyInterruptedProposalForRun(db, sessionID, runID, prop, cutoff, evCutoff) {
 			return true
 		}
@@ -2918,14 +2764,9 @@ func hasSameRunInterruptedCompletionGateProposal(db *sql.DB, sessionID string, r
 //   - host check-approval revocation causing Core's approval gate to return `spec_unapproved` and
 //     exit immediately via `checks.blocked_final` + `session.failed(kind='spec_unapproved')` +
 //     `sessions.error_json` (Sol R14 P1-2, Sol R15 P1-2); and
-//   - same-run cancellation/deadline (`cancelled`/`deadline` in `runtime_events` or
-//     `sessions.error_json` matching `sessions.current_run_id`) bound via `request_envelopes.run_id`
-//     to an unsettled completion proposal strictly after verdictSeq (fail-closed unless Core durably
-//     persisted an unresumed pre-delivery pause via `debug.agent.state` or a pre-delivery denial
-//     via `hook.BeforeDelivery` / `sessions.error_json`; Owner-approved fail-closed boundary under
-//     0-Core-edits Phase 3 scope; Sol R16 P1, Sol R17 P1, Carbon R17-P1-1), while NEVER cross-run
-//     pairing non-cancellation exits (`semantic_unverified`, `output_limit`) with another run's
-//     cancellation.
+//   - same-run cancellation/deadline bound via request_envelopes to a later
+//     unsettled proposal, unless Core recorded positive pre-gate evidence.
+//     Terminal events from another run never decide that proposal.
 //
 // When the latest committed completion-gate attempt did not produce a settled verdict, callers MUST
 // return "unknown" rather than retaining a stale pass (which would falsely promote the schema) or a

@@ -1934,3 +1934,277 @@ func engRegisterCancelOnAfterModelCall(eng *runtime.Engine, cancel context.Cance
 		},
 	})
 }
+
+func coreACI03RuntimeEvalRowCount(t *testing.T, dbPath, sessionID string) int {
+	t.Helper()
+	db, err := sql.Open("sqlite3", dbPath)
+	if err != nil {
+		t.Fatalf("open %s: %v", dbPath, err)
+	}
+	defer db.Close()
+	var n int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM eval_results WHERE session_id = ? AND (work_unit_id IS NULL OR work_unit_id = '') AND provenance = 'runtime'`, sessionID).Scan(&n); err != nil {
+		t.Fatalf("count eval_results: %v", err)
+	}
+	return n
+}
+
+// TestCOREACI03_P1_2_OldFailingRequiredCheckRemovedAndReapproved_StopRunPasses pins the exact
+// host-repair scenario: Run 1 fails a required check, the host then removes that check and
+// re-approves the (now empty) set, and Run 2 enters the completion gate only through its Stop hook,
+// running ZERO new checks/eval rows before finishing. The latest Run 2 completion proposal was
+// allowed by the Stop hook, so the session MUST classify completed_passed; Run 1's stale failed
+// eval rows are prior evidence and must never be resurrected for Run 2's proposal.
+func TestCOREACI03_P1_2_OldFailingRequiredCheckRemovedAndReapproved_StopRunPasses(t *testing.T) {
+	ctx := context.Background()
+	eng, sid, dbPath, ws := setupCOREACI03ChecksEngine(t, map[string]any{
+		"legacy_required": map[string]any{"kind": "semantic", "command": "false", "required": true, "files": []string{}},
+	}, true, &p3ScriptedProvider{
+		model: "scripted",
+		responses: []protocol.ProviderResponse{
+			{Message: protocol.Message{Content: "Attempt 1 fails the old required check."}},
+			{Message: protocol.Message{Content: "Attempt 2 exhausts MaxRepairs=1."}},
+			{Message: protocol.Message{Content: "Run 2 completes: the Stop hook allows it with no checks."}},
+		},
+	})
+
+	// Run 1: the required check fails and the run ends semantic_unverified.
+	if _, err := eng.RunAgent(ctx, sid, runtime.AgentOptions{
+		Policy: "full", ModelRef: "offline/scripted", MaxSteps: 4,
+		Verification: &runtime.VerificationOptions{RequireSemantic: true, MaxRepairs: 1},
+	}); err == nil {
+		eng.Close()
+		t.Fatalf("Run 1 must fail the old required check")
+	}
+	if failedRows := coreACI03RuntimeEvalRowCount(t, dbPath, sid); failedRows == 0 {
+		eng.Close()
+		t.Fatalf("Run 1 must leave durable failed eval rows for the old required check")
+	}
+
+	// Host removes the old failing check and re-approves the resulting empty set.
+	if err := os.WriteFile(filepath.Join(ws, config.FileName), []byte(`{"checks":{}}`), 0o644); err != nil {
+		eng.Close()
+		t.Fatalf("rewrite project checks config: %v", err)
+	}
+	st, err := eng.CheckApprovalState(ctx)
+	if err != nil {
+		eng.Close()
+		t.Fatalf("CheckApprovalState after removing checks: %v", err)
+	}
+	if len(st.Checks) != 0 {
+		eng.Close()
+		t.Fatalf("host removal must leave zero configured checks, got %d", len(st.Checks))
+	}
+	if _, err := eng.ApproveChecks(ctx, runtime.ApproveChecksRequest{
+		SetDigest: st.SetDigest, ApprovedBy: runtime.ApprovedByUser, Actor: "core-aci-03-p1-2-host",
+	}); err != nil {
+		eng.Close()
+		t.Fatalf("ApproveChecks after host removal: %v", err)
+	}
+
+	// Run 2 reaches the completion gate through the Stop hook only.
+	if err := eng.RegisterLifecycleHook(&p3LifecycleHook{
+		id:     "p1-2-stop-allows",
+		events: []runtime.LifecycleEvent{runtime.LifecycleStop},
+		fn: func(_ context.Context, _ runtime.LifecycleRequest) (runtime.LifecycleResult, error) {
+			return runtime.LifecycleResult{Decision: runtime.HookContinue}, nil
+		},
+	}); err != nil {
+		eng.Close()
+		t.Fatalf("RegisterLifecycleHook: %v", err)
+	}
+	before := coreACI03RuntimeEvalRowCount(t, dbPath, sid)
+	if _, err := eng.RunAgent(ctx, sid, runtime.AgentOptions{
+		Policy: "full", ModelRef: "offline/scripted", MaxSteps: 3, Input: "Run 2 after the host removed the failing check",
+	}); err != nil {
+		eng.Close()
+		t.Fatalf("Run 2 must complete without checks: %v", err)
+	}
+	after := coreACI03RuntimeEvalRowCount(t, dbPath, sid)
+	eng.Close()
+	if after != before {
+		t.Fatalf("Run 2 must run zero new checks/eval rows, before=%d after=%d", before, after)
+	}
+
+	obs, err := eca.ClassifyVerificationGateState(dbPath, sid)
+	if err != nil || obs.State != eca.GateStatePassed || !obs.HasDurableGateTelemetry || obs.GateEnteredCount < 2 {
+		t.Fatalf("old failing required check removed+reapproved then zero-eval Stop run must classify completed_passed, got obs=%+v err=%v", obs, err)
+	}
+}
+
+// TestCOREACI03_P1_2_PositiveInRunReusedCheckEvidenceStaysPassed is the positive control for the
+// proposal-linked outcome: a run that enters the gate for its own proposal, decides one required
+// passing check, and lets the verification gate reuse that in-run verdict (exactly one eval row)
+// still classifies completed_passed.
+func TestCOREACI03_P1_2_PositiveInRunReusedCheckEvidenceStaysPassed(t *testing.T) {
+	ctx := context.Background()
+	eng, sid, dbPath, _ := setupCOREACI03ChecksEngine(t, map[string]any{
+		"reused_pass": map[string]any{"kind": "semantic", "command": "true", "required": true, "files": []string{}},
+	}, true, &p3ScriptedProvider{
+		model: "scripted",
+		responses: []protocol.ProviderResponse{
+			{Message: protocol.Message{Content: "Run 1 passes; the verification gate reuses the in-run check verdict."}},
+		},
+	})
+	if _, err := eng.RunAgent(ctx, sid, runtime.AgentOptions{
+		Policy: "full", ModelRef: "offline/scripted", MaxSteps: 3,
+		Verification: &runtime.VerificationOptions{RequireSemantic: true, MaxRepairs: 1},
+	}); err != nil {
+		eng.Close()
+		t.Fatalf("positive in-run reused-evidence run: %v", err)
+	}
+	rows := coreACI03RuntimeEvalRowCount(t, dbPath, sid)
+	eng.Close()
+	if rows != 1 {
+		t.Fatalf("decideRequired + verificationGate must decide the required check once and reuse it in-run, got %d eval rows", rows)
+	}
+	obs, err := eca.ClassifyVerificationGateState(dbPath, sid)
+	if err != nil || obs.State != eca.GateStatePassed || obs.GateEnteredCount != 1 || obs.LatestGateRequestID == "" {
+		t.Fatalf("in-run reused check evidence must classify completed_passed, got obs=%+v err=%v", obs, err)
+	}
+}
+
+// TestCOREACI03_P1_3_CrashedGateEntryWithLaterGatelessRun_StaysIncomplete pins the crash-retention
+// scenario. Run A enters the gate for its completion proposal, then the process dies before the
+// step record or any post-gate terminal event is written. The host later removes the checks, and
+// Run B completes without entering the gate at all. Run A's runtime_events are pruned by retention
+// while its durable gate-entry journal row survives. The classifier MUST keep that gate entry
+// unsettled (entered_incomplete) because Run B's completion belongs to a different run/proposal;
+// it must never settle Run A's gate with Run B's terminal status. No earlier gate exists, so
+// entered_incomplete (not stale_cross_run) is the exact expectation.
+func TestCOREACI03_P1_3_CrashedGateEntryWithLaterGatelessRun_StaysIncomplete(t *testing.T) {
+	ctx := context.Background()
+	eng, sid, dbPath, ws := setupCOREACI03ChecksEngine(t, map[string]any{
+		"runtime_pass": map[string]any{"kind": "semantic", "command": "true", "required": true, "files": []string{}},
+	}, true, &p3ScriptedProvider{
+		model: "scripted",
+		responses: []protocol.ProviderResponse{
+			{Message: protocol.Message{Content: "Run A passes the gate, then dies after gate entry."}},
+			{Message: protocol.Message{Content: "Run B completes without entering the gate."}},
+		},
+	})
+
+	// Run A: enters the gate for its completion proposal and settles it normally.
+	if _, err := eng.RunAgent(ctx, sid, runtime.AgentOptions{
+		Policy: "full", ModelRef: "offline/scripted", MaxSteps: 3,
+		Verification: &runtime.VerificationOptions{RequireSemantic: true, MaxRepairs: 1},
+	}); err != nil {
+		eng.Close()
+		t.Fatalf("Run A: %v", err)
+	}
+
+	// Host removes the checks and re-approves the empty set, so Run B completes with no gate.
+	if err := os.WriteFile(filepath.Join(ws, config.FileName), []byte(`{"checks":{}}`), 0o644); err != nil {
+		eng.Close()
+		t.Fatalf("rewrite project checks config: %v", err)
+	}
+	st, err := eng.CheckApprovalState(ctx)
+	if err != nil {
+		eng.Close()
+		t.Fatalf("CheckApprovalState: %v", err)
+	}
+	if len(st.Checks) != 0 {
+		eng.Close()
+		t.Fatalf("host removal must leave zero configured checks, got %d", len(st.Checks))
+	}
+	if _, err := eng.ApproveChecks(ctx, runtime.ApproveChecksRequest{
+		SetDigest: st.SetDigest, ApprovedBy: runtime.ApprovedByUser, Actor: "core-aci-03-p1-3-host",
+	}); err != nil {
+		eng.Close()
+		t.Fatalf("ApproveChecks: %v", err)
+	}
+	if _, err := eng.RunAgent(ctx, sid, runtime.AgentOptions{
+		Policy: "full", ModelRef: "offline/scripted", MaxSteps: 2, Input: "Run B gateless completion",
+	}); err != nil {
+		eng.Close()
+		t.Fatalf("Run B must complete without entering the gate: %v", err)
+	}
+	eng.Close()
+
+	// Temp-DB retention fixture: emulate the crash's durable state and prune Run A's runtime events
+	// while keeping the journal (the gate entry itself, and Run B's later journal rows) intact.
+	crashDB := filepath.Join(t.TempDir(), "p1-3-crash.db")
+	raw, err := os.ReadFile(dbPath)
+	if err != nil {
+		t.Fatalf("read db: %v", err)
+	}
+	if err := os.WriteFile(crashDB, raw, 0o600); err != nil {
+		t.Fatalf("write crash db: %v", err)
+	}
+	db, err := sql.Open("sqlite3", crashDB)
+	if err != nil {
+		t.Fatalf("open crash db: %v", err)
+	}
+	defer db.Close()
+
+	var (
+		gateSeq  int64
+		gateStep int64
+		topRun   string
+		dataRun  string
+		gateReq  string
+	)
+	if err := db.QueryRow(`SELECT seq,
+		COALESCE(json_extract(payload_json, '$.runId'), ''),
+		COALESCE(json_extract(payload_json, '$.data.runId'), ''),
+		COALESCE(json_extract(payload_json, '$.data.step'), 0),
+		COALESCE(json_extract(payload_json, '$.data.requestId'), '')
+		FROM journal WHERE event = 'checks.gate_entered' AND json_extract(payload_json, '$.sessionId') = ?
+		ORDER BY seq ASC LIMIT 1`, sid).Scan(&gateSeq, &topRun, &dataRun, &gateStep, &gateReq); err != nil {
+		t.Fatalf("read Run A gate entry: %v", err)
+	}
+	crashRun := strings.TrimSpace(topRun)
+	if crashRun == "" {
+		crashRun = strings.TrimSpace(dataRun)
+	}
+	if crashRun == "" {
+		t.Fatalf("Run A gate entry has no run identity")
+	}
+
+	// Run A's recorded step and every post-gate durable row it wrote are absent after a crash. Only
+	// its gate entry survives; Run B's rows come later and must not be treated as Run A's outcome.
+	var aCompleteSeq int64
+	if err := db.QueryRow(`SELECT COALESCE(MIN(seq), 0) FROM journal
+		WHERE event = 'session.complete' AND json_extract(payload_json, '$.sessionId') = ? AND seq > ?`, sid, gateSeq).Scan(&aCompleteSeq); err != nil {
+		t.Fatalf("find Run A session.complete: %v", err)
+	}
+	if aCompleteSeq > gateSeq {
+		if _, err := db.Exec(`DELETE FROM journal WHERE seq > ? AND seq <= ? AND json_extract(payload_json, '$.sessionId') = ?`, gateSeq, aCompleteSeq, sid); err != nil {
+			t.Fatalf("simulate crash journal: %v", err)
+		}
+	}
+	if gateReq != "" {
+		if _, err := db.Exec(`DELETE FROM agent_steps WHERE session_id = ? AND json_extract(json, '$.projection.requestId') = ?`, sid, gateReq); err != nil {
+			t.Fatalf("simulate crash step deletion: %v", err)
+		}
+	} else if gateStep > 0 {
+		if _, err := db.Exec(`DELETE FROM agent_steps WHERE session_id = ? AND step = ?`, sid, gateStep); err != nil {
+			t.Fatalf("simulate crash step deletion: %v", err)
+		}
+	}
+
+	var aMaxCursor int64
+	if err := db.QueryRow(`SELECT COALESCE(MAX(cursor), 0) FROM runtime_events WHERE session_id = ? AND run_id = ?`, sid, crashRun).Scan(&aMaxCursor); err != nil {
+		t.Fatalf("read Run A runtime high watermark: %v", err)
+	}
+	if _, err := db.Exec(`DELETE FROM runtime_events WHERE session_id = ? AND run_id = ?`, sid, crashRun); err != nil {
+		t.Fatalf("prune Run A runtime events: %v", err)
+	}
+	if aMaxCursor > 0 {
+		if _, err := db.Exec(`INSERT INTO runtime_event_retention(session_id, pruned_through) VALUES(?, ?)
+			ON CONFLICT(session_id) DO UPDATE SET pruned_through = MAX(pruned_through, excluded.pruned_through)`, sid, aMaxCursor); err != nil {
+			t.Fatalf("record retention prune: %v", err)
+		}
+	}
+
+	obs, err := eca.ClassifyVerificationGateState(crashDB, sid)
+	if err != nil {
+		t.Fatalf("classify crashed/retention DB: %v", err)
+	}
+	if obs.State != eca.GateStateIncomplete {
+		t.Fatalf("Run A gate entry must stay unsettled after its crash even though Run B completed gatelessly; want entered_incomplete, got obs=%+v", obs)
+	}
+	if !obs.HasDurableGateTelemetry || obs.GateEnteredCount != 1 || obs.LatestGateRunID != crashRun {
+		t.Fatalf("crash/retention observation must retain exactly Run A's durable gate entry: obs=%+v wantRun=%s", obs, crashRun)
+	}
+}

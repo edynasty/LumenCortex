@@ -451,6 +451,9 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 		r.appendAssistant(seq, assistant, answered.Model.Ref, response.Echo)
 		l.recordRequestDelivery(sessionID, opts.RunID, step, answered, seq, r)
 		if err := l.debugBoundary(ctx, DebugBoundary{Event: "AfterModelCall", Step: step}); err != nil {
+			if len(calls) == 0 && strings.TrimSpace(assistant.Content) != "" {
+				l.emit("checks.pre_gate_interrupted", sessionID, map[string]any{"step": step, "requestId": answered.RequestID, "seq": seq})
+			}
 			return l.exit(ctx, state, usage, debugFailureExit(err))
 		}
 		record := stepRecord{
@@ -482,6 +485,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 				return l.exit(ctx, state, usage, ExitCause{Status: StatusInterrupted, Kind: KindEmptyResponse, Err: errors.New("model returned neither tool calls nor final content")})
 			}
 			if err := l.debugBoundary(ctx, DebugBoundary{Event: "BeforeDelivery", Step: step}); err != nil {
+				l.emit("checks.pre_gate_interrupted", sessionID, map[string]any{"step": step, "requestId": answered.RequestID, "seq": seq})
 				return l.exit(ctx, state, usage, debugFailureExit(err))
 			}
 			// Background jobs the run started come first: their results may be what the rest of the gate
@@ -499,6 +503,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 				return l.exit(ctx, state, usage, *storeExit(jobsErr))
 			}
 			var correction string
+			verified := false
 			// decided are the required checks this completion already decided: the verification gate
 			// reuses them, so a check is never run twice for one proposal.
 			var decided []evaluator.Verdict
@@ -566,6 +571,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 					if correction, cause = l.verificationGate(ctx, sessionID, r, opts, step, assistant.Content, &usage, decided); cause != nil {
 						return l.exit(ctx, state, usage, *cause)
 					}
+					verified = correction == ""
 				} else {
 					correction = l.completionHooks(ctx, sessionID, r, opts, step)
 				}
@@ -606,7 +612,11 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 				return finishFailure(state, usage, cause, err)
 			}
 			l.observeExitHook(ctx, sessionID, opts.RunID, verifyEventOnClose, map[string]any{"step": step, "status": StatusCompleted})
-			l.emit("session.complete", sessionID, map[string]any{"step": step})
+			// The acceptance record names the committed proposal and its verified snapshot.
+			l.emit("session.complete", sessionID, map[string]any{
+				"step": step, "requestId": answered.RequestID, "seq": seq,
+				"taskStateVersion": record.TaskState, "verified": verified,
+			})
 			return Result{SessionID: sessionID, Status: StatusCompleted, Final: final, Usage: usage, Workflow: workflowSummary(r.wf)}, nil
 		}
 

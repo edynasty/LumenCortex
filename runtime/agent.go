@@ -1037,6 +1037,8 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 		}
 		return nil, err
 	}
+	// Mirror the committed BeginRun boundary in the body-free session journal.
+	_ = e.store.Journal(context.Background(), "session.running", map[string]any{"sessionId": sessionID, "runId": runID})
 	if opts.hostStart != nil {
 		ctx = withCognitionRun(opts.hostStart.owner, cognitionOn)
 	}
@@ -1153,6 +1155,7 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 				e.events.publish(event.Type, event.SessionID, event.Data)
 				_ = e.store.Journal(context.Background(), event.Type, map[string]any{
 					"sessionId": event.SessionID,
+					"runId":     runID,
 					"data":      event.Data,
 				})
 				if opts.parentSessionID != "" {

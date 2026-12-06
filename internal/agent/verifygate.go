@@ -70,6 +70,7 @@ func (l *Loop) verificationGate(ctx context.Context, sessionID string, r *run, o
 	}
 	execution, semantic := CheckVerdicts(verdicts)
 	requireSemantic := opts.Verification.RequireSemantic || len(r.ts.RequiredClaims()) > 0
+	var verifierCheckStatus verify.Status
 	if l.Verifier != nil {
 		verified, verifyErr := l.Verifier.Verify(ctx, verify.VerifyRequest{
 			SessionID: sessionID, RunID: opts.RunID, Goal: r.ts.Objective(""), Final: final,
@@ -84,6 +85,16 @@ func (l *Loop) verificationGate(ctx context.Context, sessionID string, r *run, o
 			l.emit("verification.verifier_failed", sessionID, map[string]any{"step": step, "error": verifyErr.Error()})
 		} else {
 			semantic = append(semantic, verified...)
+			for _, v := range verified {
+				if v.Source != verify.SourceApprovedSpec {
+					continue
+				}
+				// Only approval and infrastructure status refine an exhausted
+				// semantic outcome; a domain failure is already in result.
+				if v.Status == verify.StatusSpecUnapproved || (v.Status == verify.StatusError && verifierCheckStatus == "") {
+					verifierCheckStatus = v.Status
+				}
+			}
 		}
 	}
 
@@ -199,6 +210,7 @@ func (l *Loop) verificationGate(ctx context.Context, sessionID string, r *run, o
 	}
 	l.emit("verification.gate", sessionID, map[string]any{"step": step, "status": string(result.Status),
 		"passed": result.Passed, "attempt": attempt, "exhausted": result.Exhausted,
+		"requestId": reqID, "class": string(verifierCheckStatus),
 		"claimsRequired": result.Claims.Required, "claimsConfirmed": result.Claims.Confirmed})
 
 	post := l.runHook(ctx, sessionID, opts.RunID, verifyEventAfterVerification, HookRequest{
@@ -398,6 +410,23 @@ func (l *Loop) decideRequired(ctx context.Context, sessionID, runID string, step
 		cause := checkFailureExit(ctx, err)
 		return nil, &cause
 	}
+	// Record the exact verdicts used, including stored results that Decide reused.
+	// Only their combined status is needed; no commands, logs or artifacts are copied.
+	var unapproved, nonClosed, failed, infra bool
+	for _, verdict := range verdicts {
+		if verdict.Passed {
+			continue
+		}
+		status := verdictStatus(verdict)
+		unapproved = unapproved || status == evaluator.StatusSpecUnapproved || verdict.Episode == evaluator.StatusSpecUnapproved
+		nonClosed = nonClosed || (verdict.Episode != "" && verdict.Episode != evaluator.EpisodeClosed)
+		failed = failed || status == evaluator.StatusFailed
+		infra = infra || status != evaluator.StatusFailed
+	}
+	l.emit("checks.gate_decided", sessionID, map[string]any{
+		"step": step, "requestId": requestID, "unapproved": unapproved,
+		"nonClosed": nonClosed, "failed": failed, "infra": infra,
+	})
 	return verdicts, nil
 }
 
