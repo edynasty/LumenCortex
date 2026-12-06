@@ -34,7 +34,7 @@ func TestRevalidatorBudgetedRoundRobinAndMembershipDiff(t *testing.T) {
 		MaxWatchedPerCycle:   2,
 		MaxListPagesPerCycle: 2,
 		Reconciler:           rec,
-		ListMembership: func(_ context.Context, _ string, _ int) (MembershipSnapshot, error) {
+		ListMembership: func(_ context.Context, _, _ string) (MembershipSnapshot, error) {
 			mu.Lock()
 			defer mu.Unlock()
 			cp := make(map[string]string, len(memState))
@@ -43,11 +43,12 @@ func TestRevalidatorBudgetedRoundRobinAndMembershipDiff(t *testing.T) {
 			}
 			return MembershipSnapshot{Revisions: cp}, nil
 		},
-		OnMembershipDiff: func(_ context.Context, _ string, diff MembershipDiff, _ MembershipSnapshot) error {
-			mu.Lock()
-			diffs = append(diffs, diff)
-			mu.Unlock()
-			return nil
+		OnMembershipDiff: func(_ context.Context, _ string, diff MembershipDiff, _ MembershipSnapshot, p *Publication) error {
+			return p.Commit(func() {
+				mu.Lock()
+				diffs = append(diffs, diff)
+				mu.Unlock()
+			})
 		},
 	})
 

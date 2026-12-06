@@ -906,7 +906,10 @@ func handleTaskState(ctx context.Context, h *callEnv, raw json.RawMessage) (any,
 			return nil, err
 		}
 	}
-	v.ResourceRevision = TaskResourceRevision(ts.SessionID, ts.Version, ts.PendingEdits, "", ts.ReadyForReview, false, ts.Unavailable)
+	v.ResourceRevision, err = legacyTaskViewRevision(v)
+	if err != nil {
+		return nil, err
+	}
 	return v, nil
 }
 

@@ -47,11 +47,12 @@ func TestReconcilerSingleFlightDirtyCoalescing(t *testing.T) {
 				Payload:          n,
 			}, nil
 		},
-		func(_ context.Context, _ ResourceKey, res RefreshResult) error {
-			appliedMu.Lock()
-			appliedPayload = res.Payload
-			appliedMu.Unlock()
-			return nil
+		func(_ context.Context, _ ResourceKey, res RefreshResult, p *Publication) error {
+			return p.Commit(func() {
+				appliedMu.Lock()
+				appliedPayload = res.Payload
+				appliedMu.Unlock()
+			})
 		},
 	)
 
@@ -114,9 +115,8 @@ func TestReconcilerGenerationDropPreventsStaleApply(t *testing.T) {
 			<-release
 			return RefreshResult{ResourceRevision: "r1:stale", Payload: "stale-data"}, nil
 		},
-		func(_ context.Context, _ ResourceKey, _ RefreshResult) error {
-			applyCount.Add(1)
-			return nil
+		func(_ context.Context, _ ResourceKey, _ RefreshResult, p *Publication) error {
+			return p.Commit(func() { applyCount.Add(1) })
 		},
 	)
 
@@ -160,11 +160,11 @@ func TestReconcilerDegradedOnGapAndApplyFailureRecoversCleanly(t *testing.T) {
 			n := revSeq.Add(1)
 			return RefreshResult{ResourceRevision: fmt.Sprintf("r1:v%d", n)}, nil
 		},
-		func(_ context.Context, _ ResourceKey, _ RefreshResult) error {
+		func(_ context.Context, _ ResourceKey, _ RefreshResult, p *Publication) error {
 			if failApply.Load() {
 				return errors.New("disk full")
 			}
-			return nil
+			return p.Commit(func() {})
 		},
 	)
 

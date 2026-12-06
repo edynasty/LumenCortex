@@ -126,9 +126,8 @@ func TestP3WP2MultiClientConvergenceAndUnifiedResourceRevisions(t *testing.T) {
 					return hostclient.RefreshResult{}, nil
 				}
 			},
-			func(_ context.Context, key hostclient.ResourceKey, res hostclient.RefreshResult) error {
-				applied.Store(key, res)
-				return nil
+			func(_ context.Context, key hostclient.ResourceKey, res hostclient.RefreshResult, p *hostclient.Publication) error {
+				return p.Commit(func() { applied.Store(key, res) })
 			},
 		)
 		return rec, applied

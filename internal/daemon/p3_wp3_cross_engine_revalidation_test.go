@@ -86,64 +86,48 @@ func TestP3WP3CrossEngineDirectStorePeriodicAndTriggeredRevalidation(t *testing.
 				return hostclient.RefreshResult{}, nil
 			}
 		},
-		func(_ context.Context, key hostclient.ResourceKey, res hostclient.RefreshResult) error {
-			stateMu.Lock()
-			defer stateMu.Unlock()
-			switch key.Kind {
-			case hostclient.ResourceSession:
-				if v, ok := res.Payload.(hostapi.SessionView); ok {
-					sessions[key.ID] = v
+		func(_ context.Context, key hostclient.ResourceKey, res hostclient.RefreshResult, p *hostclient.Publication) error {
+			return p.Commit(func() {
+				stateMu.Lock()
+				defer stateMu.Unlock()
+				switch key.Kind {
+				case hostclient.ResourceSession:
+					if v, ok := res.Payload.(hostapi.SessionView); ok {
+						sessions[key.ID] = v
+					}
+				case hostclient.ResourceRun:
+					if v, ok := res.Payload.(hostapi.RunView); ok {
+						runs[key.ID] = v
+					}
 				}
-			case hostclient.ResourceRun:
-				if v, ok := res.Payload.(hostapi.RunView); ok {
-					runs[key.ID] = v
-				}
-			}
-			return nil
+			})
 		},
 	)
 
 	revalidator := hostclient.NewRevalidator(hostclient.RevalidatorConfig{
 		Interval:             60 * time.Millisecond, // fast cadence for deterministic E2E test
 		MaxWatchedPerCycle:   16,
-		MaxListPagesPerCycle: 4,
+		MaxListPagesPerCycle: 1, // force continuation across cycles with the foreign rows below
 		Reconciler:           rec,
-		ListMembership: func(_ context.Context, targetWS string, maxPages int) (hostclient.MembershipSnapshot, error) {
-			revs := map[string]string{}
-			token := ""
-			truncated := false
-			for pageNum := 0; pageNum < maxPages; pageNum++ {
-				page, he, _ := callDaemonRPC[hostapi.SessionPage](t, cli, tok, hostapi.MethodListSessions,
-					hostapi.ListSessionsRequest{
-						Scope:     hostapi.Scope{WorkspaceID: targetWS},
-						Limit:     50,
-						PageToken: token,
-					}, nil)
-				if he != nil {
-					return hostclient.MembershipSnapshot{}, he
-				}
-				for _, s := range page.Sessions {
-					revs[s.SessionID] = s.ResourceRevision
-				}
-				if page.NextPageToken == "" {
-					break
-				}
-				token = page.NextPageToken
-				if pageNum == maxPages-1 {
-					truncated = true
-				}
+		ListMembership: func(_ context.Context, targetWS, token string) (hostclient.MembershipSnapshot, error) {
+			page, he, _ := callDaemonRPC[hostapi.SessionPage](t, cli, tok, hostapi.MethodListSessions,
+				hostapi.ListSessionsRequest{Scope: hostapi.Scope{WorkspaceID: targetWS}, Limit: 1, PageToken: token}, nil)
+			if he != nil {
+				return hostclient.MembershipSnapshot{}, he
 			}
-			return hostclient.MembershipSnapshot{Revisions: revs, Truncated: truncated}, nil
+			revs := make(map[string]string, len(page.Sessions))
+			for _, s := range page.Sessions {
+				revs[s.SessionID] = s.ResourceRevision
+			}
+			return hostclient.MembershipSnapshot{Revisions: revs, NextPageToken: page.NextPageToken}, nil
 		},
-		OnMembershipDiff: func(_ context.Context, _ string, diff hostclient.MembershipDiff, snap hostclient.MembershipSnapshot) error {
-			stateMu.Lock()
-			observedDiffs = append(observedDiffs, diff)
-			membership = map[string]string{}
-			for k, v := range snap.Revisions {
-				membership[k] = v
-			}
-			stateMu.Unlock()
-			return nil
+		OnMembershipDiff: func(_ context.Context, _ string, diff hostclient.MembershipDiff, snap hostclient.MembershipSnapshot, p *hostclient.Publication) error {
+			return p.Commit(func() {
+				stateMu.Lock()
+				observedDiffs = append(observedDiffs, diff)
+				membership = snap.Revisions
+				stateMu.Unlock()
+			})
 		},
 		OnAuthError: func(_ error) {
 			authHalted.Add(1)
@@ -154,6 +138,11 @@ func TestP3WP3CrossEngineDirectStorePeriodicAndTriggeredRevalidation(t *testing.
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	for range 3 {
+		if _, err := foreignEng.NewSession(ctx, runtime.SessionOptions{Goal: "membership filler"}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	revalidator.Start(ctx)
 	defer revalidator.Stop()
 

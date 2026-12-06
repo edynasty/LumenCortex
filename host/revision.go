@@ -3,6 +3,7 @@ package host
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"strconv"
 	"time"
 
@@ -81,17 +82,24 @@ func RunResourceRevision(v hostapi.RunView) string {
 	)
 }
 
-// TaskResourceRevision computes the opaque equality token for TaskView / TaskStateView (HP-10/11).
-func TaskResourceRevision(sessionID string, storedVersion int64, pendingEdits int, resolution string, readyForReview, withdrawn, stateUnavailable bool) string {
-	return opaqueRevision("task",
-		sessionID,
-		strconv.FormatInt(storedVersion, 10),
-		strconv.Itoa(pendingEdits),
-		resolution,
-		strconv.FormatBool(readyForReview),
-		strconv.FormatBool(withdrawn),
-		strconv.FormatBool(stateUnavailable),
-	)
+// taskViewRevision covers the bounded authorized facet, including notice delivery,
+// ACK, disposition and visibility. It never hashes hidden or redacted source data.
+func taskViewRevision(v hostapi.TaskView) (string, error) {
+	v.ResourceRevision = ""
+	return projectedTaskRevision("task-view", v)
+}
+
+func legacyTaskViewRevision(v hostapi.TaskStateView) (string, error) {
+	v.ResourceRevision = ""
+	return projectedTaskRevision("task-state", v)
+}
+
+func projectedTaskRevision(kind string, v any) (string, error) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return "", err
+	}
+	return opaqueRevision(kind, string(raw)), nil
 }
 
 // EventResourceRevision computes the opaque equality token for a durable EventEnvelope (HP-10/11).

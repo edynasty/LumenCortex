@@ -43,9 +43,77 @@ type RefreshResult struct {
 // FetchFunc reads the authoritative state for key from Core / daemon IPC.
 type FetchFunc func(ctx context.Context, key ResourceKey) (RefreshResult, error)
 
-// ApplyFunc commits an authoritative RefreshResult into the client's local view/store.
-// Returning a non-nil error marks the Reconciler degraded and prevents advancing the applied revision.
-type ApplyFunc func(ctx context.Context, key ResourceKey, res RefreshResult) error
+// ApplyFunc prepares a view outside locks, then publishes it through the supplied
+// fence. It must not mutate consumer state outside Commit. Return any preparation
+// or Commit error; a successful commit is the final step.
+type ApplyFunc func(ctx context.Context, key ResourceKey, res RefreshResult, publish *Publication) error
+
+// Publication permits one bounded, synchronous, in-memory write. Preparation,
+// I/O, and callbacks into the reconciler must happen outside Commit.
+type Publication struct {
+	g         *viewGeneration
+	ctx       context.Context
+	guards    []*viewGeneration
+	committed bool // protected by g.mu
+	finished  bool
+}
+
+type viewGeneration struct {
+	mu     sync.Mutex // only serializes this generation's final writes and retirement
+	ctx    context.Context
+	cancel context.CancelFunc
+}
+
+func newViewGeneration() *viewGeneration {
+	ctx, cancel := context.WithCancel(context.Background())
+	return &viewGeneration{ctx: ctx, cancel: cancel}
+}
+
+func (p *Publication) Commit(write func()) error {
+	p.g.mu.Lock()
+	defer p.g.mu.Unlock()
+	for _, guard := range p.guards {
+		if guard == p.g {
+			continue
+		}
+		guard.mu.Lock()
+		defer guard.mu.Unlock()
+		if guard.ctx.Err() != nil {
+			return ErrStaleGeneration
+		}
+	}
+	if p.g.ctx.Err() != nil {
+		return ErrStaleGeneration
+	}
+	if err := p.ctx.Err(); err != nil {
+		return err
+	}
+	if p.finished || write == nil {
+		return errors.New("hostclient: invalid publication")
+	}
+	if p.committed {
+		return errors.New("hostclient: publication already committed")
+	}
+	write()
+	p.committed = true
+	return nil
+}
+
+func (p *Publication) finish(err error) error {
+	p.g.mu.Lock()
+	defer p.g.mu.Unlock()
+	p.finished = true
+	if p.committed {
+		return nil
+	}
+	if p.g.ctx.Err() != nil {
+		return ErrStaleGeneration
+	}
+	if err != nil {
+		return err
+	}
+	return errors.New("hostclient: apply returned without committing publication")
+}
 
 // ReconcilerHealth summarizes live convergence, degradation, and single-flight counters.
 type ReconcilerHealth struct {
@@ -64,7 +132,6 @@ type resourceSlot struct {
 	dirty       bool
 	waiters     []chan error
 	nextWaiters []chan error
-	cancel      context.CancelFunc
 	lastRev     string
 	hasRev      bool
 }
@@ -76,7 +143,9 @@ type Reconciler struct {
 	apply ApplyFunc
 
 	mu                sync.Mutex
+	advanceMu         sync.Mutex
 	generation        uint64
+	view              *viewGeneration
 	degraded          bool
 	degradedReason    string
 	degradedSeq       uint64
@@ -92,6 +161,7 @@ func NewReconciler(fetch FetchFunc, apply ApplyFunc) *Reconciler {
 		fetch:      fetch,
 		apply:      apply,
 		generation: 1,
+		view:       newViewGeneration(),
 		slots:      map[ResourceKey]*resourceSlot{},
 	}
 }
@@ -106,22 +176,28 @@ func (r *Reconciler) Generation() uint64 {
 // AdvanceGeneration increments the active generation (e.g., on reconnect, workspace switch, or
 // grant replacement) and cancels all in-flight fetches from earlier generations so late responses
 // are dropped and never overwrite newer state.
-func (r *Reconciler) AdvanceGeneration(reason string) uint64 {
+func (r *Reconciler) AdvanceGeneration(_ string) uint64 {
+	r.advanceMu.Lock()
+	defer r.advanceMu.Unlock()
+	r.currentView().retire()
 	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.generation++
-	gen := r.generation
-	var cancels []context.CancelFunc
-	for _, slot := range r.slots {
-		if slot.inFlight && slot.cancel != nil {
-			cancels = append(cancels, slot.cancel)
-		}
-	}
-	r.mu.Unlock()
-	for _, cancel := range cancels {
-		cancel()
-	}
-	_ = reason
-	return gen
+	r.view = newViewGeneration()
+	r.slots = map[ResourceKey]*resourceSlot{}
+	return r.generation
+}
+
+func (g *viewGeneration) retire() {
+	g.mu.Lock()
+	g.cancel()
+	g.mu.Unlock()
+}
+
+func (r *Reconciler) currentView() *viewGeneration {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.view
 }
 
 // MarkDegraded places the reconciler in an explicit degraded state until a subsequent authoritative
@@ -205,6 +281,10 @@ func (r *Reconciler) HandleCursorReset(ctx context.Context, key ResourceKey, rea
 //   - Responses whose generation changed mid-flight are dropped without invoking Apply.
 //   - Apply failures preserve the previous applied revision and mark the reconciler degraded.
 func (r *Reconciler) Refresh(ctx context.Context, key ResourceKey) error {
+	return r.refresh(ctx, key, nil)
+}
+
+func (r *Reconciler) refresh(ctx context.Context, key ResourceKey, expected *viewGeneration, guards ...*viewGeneration) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -213,6 +293,11 @@ func (r *Reconciler) Refresh(ctx context.Context, key ResourceKey) error {
 	}
 
 	r.mu.Lock()
+	gen := r.view
+	if expected != nil && gen != expected {
+		r.mu.Unlock()
+		return ErrStaleGeneration
+	}
 	slot := r.slotLocked(key)
 	if slot.inFlight {
 		// Mark dirty so the active single-flight runner performs one coalesced follow-up fetch
@@ -236,7 +321,7 @@ func (r *Reconciler) Refresh(ctx context.Context, key ResourceKey) error {
 	slot.waiters = append(slot.waiters, myWait)
 	r.mu.Unlock()
 
-	go r.runSingleFlight(key, slot)
+	go r.runSingleFlight(ctx, gen, key, slot, guards)
 
 	select {
 	case err := <-myWait:
@@ -275,93 +360,57 @@ func (r *Reconciler) slotLocked(key ResourceKey) *resourceSlot {
 	return slot
 }
 
-func (r *Reconciler) runSingleFlight(key ResourceKey, slot *resourceSlot) {
+func (r *Reconciler) runSingleFlight(ctx context.Context, gen *viewGeneration, key ResourceKey, slot *resourceSlot, guards []*viewGeneration) {
 	for {
 		r.mu.Lock()
-		gen := r.generation
 		degSeq := r.degradedSeq
-		fetchCtx, cancel := context.WithCancel(context.Background())
-		slot.cancel = cancel
 		r.refreshCount++
 		r.mu.Unlock()
 
-		res, fetchErr := r.fetch(fetchCtx, key)
+		fetchCtx, cancel := context.WithCancel(ctx)
+		stop := context.AfterFunc(gen.ctx, cancel)
+		res, stepErr := r.fetch(fetchCtx, key)
+		failure := "refresh_failed"
+		if gen.ctx.Err() != nil {
+			stepErr = ErrStaleGeneration
+		} else if stepErr == nil {
+			stepErr = fetchCtx.Err()
+			if stepErr == nil && r.apply != nil {
+				pub := &Publication{g: gen, ctx: fetchCtx, guards: guards}
+				stepErr = pub.finish(r.apply(fetchCtx, key, res, pub))
+				failure = "apply_failed"
+			}
+		}
+		stop()
 		cancel()
 
-		var stepErr error
 		r.mu.Lock()
-		slot.cancel = nil
-		if gen != r.generation {
-			// Generation changed while fetch was in flight: drop stale response completely!
+		if gen != r.view {
 			r.droppedStaleCount++
 			stepErr = ErrStaleGeneration
-			waiters := slot.waiters
-			slot.waiters = nil
-			if slot.dirty || len(slot.nextWaiters) > 0 {
-				slot.dirty = false
-				slot.waiters = slot.nextWaiters
-				slot.nextWaiters = nil
-				r.mu.Unlock()
-				notifyWaiters(waiters, stepErr)
-				continue
+		} else if stepErr == nil {
+			slot.lastRev, slot.hasRev = res.ResourceRevision, true
+			r.applyCount++
+			if r.degraded && r.degradedSeq == degSeq {
+				r.degraded, r.degradedReason = false, ""
 			}
-			slot.inFlight = false
+		} else if !errors.Is(stepErr, context.Canceled) && !errors.Is(stepErr, context.DeadlineExceeded) {
+			r.degraded, r.degradedReason = true, failure
+			r.degradedSeq++
+		}
+
+		if gen != r.view || ctx.Err() != nil {
+			waiters, next := slot.waiters, slot.nextWaiters
+			slot.waiters, slot.nextWaiters, slot.inFlight = nil, nil, false
 			r.mu.Unlock()
 			notifyWaiters(waiters, stepErr)
+			nextErr := stepErr
+			if nextErr == nil {
+				nextErr = ctx.Err()
+			}
+			notifyWaiters(next, nextErr)
 			return
 		}
-		r.mu.Unlock()
-
-		if fetchErr != nil {
-			stepErr = fetchErr
-		} else if r.apply != nil {
-			// Re-verify generation immediately before apply and guard apply outcome.
-			r.mu.Lock()
-			stale := gen != r.generation
-			if stale {
-				r.droppedStaleCount++
-			}
-			r.mu.Unlock()
-			if stale {
-				stepErr = ErrStaleGeneration
-			} else if applyErr := r.apply(context.Background(), key, res); applyErr != nil {
-				r.MarkDegraded("apply_failed")
-				stepErr = applyErr
-			} else {
-				r.mu.Lock()
-				if gen != r.generation {
-					r.droppedStaleCount++
-					stepErr = ErrStaleGeneration
-				} else {
-					slot.lastRev = res.ResourceRevision
-					slot.hasRev = true
-					r.applyCount++
-					// Clear degraded only if no newer degradation happened during this fetch.
-					if r.degraded && r.degradedSeq == degSeq {
-						r.degraded = false
-						r.degradedReason = ""
-					}
-				}
-				r.mu.Unlock()
-			}
-		} else {
-			r.mu.Lock()
-			if gen != r.generation {
-				r.droppedStaleCount++
-				stepErr = ErrStaleGeneration
-			} else {
-				slot.lastRev = res.ResourceRevision
-				slot.hasRev = true
-				r.applyCount++
-				if r.degraded && r.degradedSeq == degSeq {
-					r.degraded = false
-					r.degradedReason = ""
-				}
-			}
-			r.mu.Unlock()
-		}
-
-		r.mu.Lock()
 		waiters := slot.waiters
 		slot.waiters = nil
 		if slot.dirty || len(slot.nextWaiters) > 0 {
