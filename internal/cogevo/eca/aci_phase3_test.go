@@ -3292,12 +3292,77 @@ func TestACIPhase3_02_FullGroundedExperienceLearningLoop(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Part G replication err: %v", err)
 		}
+		// CORE-ACI-03 Part G (Sol R18 P1 upgraded + legacy DB backward-compatibility control):
+		// Under live Core with CORE-ACI-03 durable `checks.gate_entered`, Turn 1 emitted
+		// `checks.gate_entered` and passed, while Turn 2 cancelled inside AfterModelCall BEFORE
+		// entering the gate (zero `checks.gate_entered` for Turn 2), so ReplicateLearnedPrecedent
+		// accurately distinguishes State (1) "not entered gate" and preserves Turn 1's valid pass.
+		// Immediately below, a cloned legacy pre-CORE-ACI-03 DB (with `checks.gate_entered` removed)
+		// MUST STILL fail closed to "unknown" (zero false promotions, zero false counterexamples).
 		if !hcOut.FailureMatched || !hcOut.ProbeMatched || !hcOut.RepairAttempted ||
-			hcOut.VerdictStatus != "unknown" || hcOut.VerifiedSuccess ||
+			hcOut.VerdictStatus != "passed" || !hcOut.VerifiedSuccess ||
 			hcOut.CounterexampleRecorded || hcOut.L2ConflictItemAdded ||
-			hcOut.LifecycleAfter != eca.SchemaCandidate {
-			t.Fatalf("Part G fail-closed boundary: unpaused same-run cancellation after AppendAnswered MUST conservatively return unknown without promoting or emitting counterexample: %+v", hcOut)
+			hcOut.LifecycleAfter != eca.SchemaValidated {
+			t.Fatalf("Part G CORE-ACI-03 live Core: Turn 2 pre-gate AfterModelCall cancel (never emitted checks.gate_entered) MUST preserve Turn 1's valid pass: %+v", hcOut)
 		}
+		// Cloned legacy pre-CORE-ACI-03 DB control (no checks.gate_entered rows): MUST preserve
+		// Phase 3 conservative fail-closed UNKNOWN semantics.
+		legacyDB := filepath.Join(t.TempDir(), "legacy-pre-core-aci-03.db")
+		rawHCDB, err := os.ReadFile(hcDB)
+		if err != nil {
+			t.Fatalf("Part G legacy clone read hcDB: %v", err)
+		}
+		if err := os.WriteFile(legacyDB, rawHCDB, 0o600); err != nil {
+			t.Fatalf("Part G legacy clone write legacyDB: %v", err)
+		}
+		legSQL, err := sql.Open("sqlite3", legacyDB)
+		if err != nil {
+			t.Fatalf("Part G legacy open sqlite: %v", err)
+		}
+		if _, err := legSQL.Exec(`DELETE FROM runtime_events WHERE type = 'checks.gate_entered'`); err != nil {
+			legSQL.Close()
+			t.Fatalf("Part G legacy delete runtime_events checks.gate_entered: %v", err)
+		}
+		if _, err := legSQL.Exec(`DELETE FROM journal WHERE event = 'checks.gate_entered'`); err != nil {
+			legSQL.Close()
+			t.Fatalf("Part G legacy delete journal checks.gate_entered: %v", err)
+		}
+		legSQL.Close()
+		legRecs, err := eca.LoadPublicSessionRecordsFromSQLite(legacyDB, false)
+		if err != nil {
+			t.Fatalf("Part G load legacyDB: %v", err)
+		}
+		var legRec *eca.PublicSessionRecord
+		for _, r := range legRecs {
+			if r.Session != nil && r.Session.ID == hcHandle.ID {
+				legRec = r
+				break
+			}
+		}
+		if legRec == nil {
+			t.Fatalf("Part G legacy clone missing session %s", hcHandle.ID)
+		}
+		sessionDBs[hcHandle.ID] = legacyDB
+		clonedSchemaLeg := *artifact.Precedent.Schema
+		clonedArtLeg := *artifact
+		clonedArtLeg.Precedent.Schema = &clonedSchemaLeg
+		clonedArtLeg.CompetingEpistemicItems = append([]eca.EpistemicItem(nil), artifact.CompetingEpistemicItems...)
+		legOut, err := eca.ReplicateLearnedPrecedent(ctx, &clonedArtLeg, legRec, eca.ReplicationEvidenceRequest{
+			LineageRoot:           "lineage_part_g_legacy_pre_core_aci_03_fail_closed",
+			DistinguishingContext: "legacy_db_without_gate_entered_fails_closed_unknown",
+			RequireIndependent:    true,
+			SnapshotWorld:         snapshotFor(&clonedArtLeg),
+		})
+		if err != nil {
+			t.Fatalf("Part G legacy replication err: %v", err)
+		}
+		if !legOut.FailureMatched || !legOut.ProbeMatched || !legOut.RepairAttempted ||
+			legOut.VerdictStatus != "unknown" || legOut.VerifiedSuccess ||
+			legOut.CounterexampleRecorded || legOut.L2ConflictItemAdded ||
+			legOut.LifecycleAfter != eca.SchemaCandidate {
+			t.Fatalf("Part G legacy pre-CORE-ACI-03 DB control: missing checks.gate_entered MUST conservatively fail closed to unknown: %+v", legOut)
+		}
+		sessionDBs[hcHandle.ID] = hcDB
 
 		// Sol R15 P1-1 regression (exact-command obligation: a later non-closed episode containing
 		// ONLY an unrelated check with episode_status='scope_changed' MUST NOT erase an exact-command
@@ -5336,7 +5401,8 @@ while True:
 		if err != nil {
 			t.Fatalf("Sol R7 P1-1 setup runtime.Open: %v", err)
 		}
-		if _, err := attackEng.AttachWorktree(ctx, trustedTargetLaunch.SessionID, "HEAD"); err != nil {
+		wtRT, err := attackEng.AttachWorktree(ctx, trustedTargetLaunch.SessionID, "HEAD")
+		if err != nil {
 			attackEng.Close()
 			t.Fatalf("Sol R7 P1-1 setup AttachWorktree: %v", err)
 		}
@@ -5347,6 +5413,14 @@ while True:
 		}); err != nil {
 			attackEng.Close()
 			t.Fatalf("Sol R7 P1-1 setup RunAgent in worktree: %v", err)
+		}
+		// Core 2.0 (DT04-CR-19) requires local checkout disposal + git worktree registration
+		// resolution before RemoveSessionWorktree unbinds session runtime metadata.
+		if wtRT.Path != "" {
+			if out, gitErr := exec.Command("git", "-C", trustedTargetLaunch.WorkspaceDir, "worktree", "remove", "--force", wtRT.Path).CombinedOutput(); gitErr != nil {
+				attackEng.Close()
+				t.Fatalf("Sol R7 P1-1 setup git worktree remove: %v (%s)", gitErr, string(out))
+			}
 		}
 		if _, err := attackEng.RemoveSessionWorktree(ctx, trustedTargetLaunch.SessionID, runtime.WorktreeCleanup{}); err != nil {
 			attackEng.Close()

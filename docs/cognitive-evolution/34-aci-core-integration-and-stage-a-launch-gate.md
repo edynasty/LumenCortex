@@ -1,0 +1,146 @@
+# 34. ACI Core Integration & Stage A Launch Authorization Gate
+
+- **交付状态**：`ACI_EMPIRICAL_RUNNER_READY_FOR_AUTHORIZATION`（**仅限工程上线门禁与 Stage A 启动授权申请**；绝不宣称生产 ID-10 验收完成或开启生产 Cognitive）
+- **日期**：2026-12-06
+- **隔离分支与基线治理**：
+  - 独立分支：`feat/core-aci-empirical-integration`（独立 worktree，未改动任何既有 Core 开发分支）
+  - Core 2.0 统一基线：`4f3acecd50044920071400003ff80c41af79c88b`（`origin/fix/core-unified-ipc-projection-closure-20261206`）
+  - 合入冻结 ACI Phase 3 基线：`1b88fd97955412466ab315d6500ac6df1c4bef12`（`ACI_PHASE3_EMPIRICAL_VALIDATION_READY`，合入基线提交 `e4ac360703573cb4146181c6571913813c091cf8`）
+  - 严禁项核查：未合入 `fix/exp002r-haiku-preflight`；未修改 `LumenCortex-Desktop/`；未合并 `main`；未执行任何付费模型调用（**`0` paid calls**）；历史 `.lumencortex/lumencortex.db*` 逐字节未变（`lumencortex.db` SHA-256 `6a9e950f0af433c0eef183064671b33185013d5a65c09eb46b2ff0e436cbe6ad`）。
+- **诚实保留、绝不解除的阻断与边界标记**：
+  - `ProductionACIEnabled == false`（在 `runtime.Engine`、`agent.Loop`、`LaunchAndRegisterDevEpisode` 三层强制 fail-closed）
+  - `EngineID10Wired == false`（生产通道与 `AuditChannelInvariants` / `RunGroundedSessionPipeline` 均保持 `false`）
+  - `EmpiricalPassRateVerified == false`（尚未运行真实模型无记忆基线）
+  - `StatisticalClaimAllowed == false`（8 题 `dev_calibration` 仅作可行性/难度筛选/安全先导，严禁宣称统计显著优效）
+  - 既有 Core/生产阻断项原样保留：`IDEP-P5-1..6`、`CE-11`、`COG-EXPERIENCE-STEP-DEADLOCK`。
+
+---
+
+## 1. 工程接线交付总览（`CORE-ACI-01` .. `CORE-ACI-04`）
+
+### 1.1 `CORE-ACI-01`：权威 Step-Boundary Observer
+- **代码落点**：`internal/agent/types.go`、`internal/agent/step_boundary.go`、`internal/agent/loop.go`、`runtime/agent.go`、`internal/session/fences.go`。
+- **最小只读接口**：`StepBoundaryObserver func(ctx context.Context, ev StepBoundaryEvent) error`，通过 `runtime.AgentOptions.StepObserver`（`json:"-"`）挂载；默认 `nil` 时零开销、零行为变化。
+- **权威事件字段**：`SessionID`、`RunID`、`RequestID`、`CommittedSeq`、`CommittedStepIndex`、`TaskStateVersion`、`FenceEpoch`（来自 `session.Store.FenceEpoch(ctx)`）、`HasToolCalls`、`CompletionBlocked`。
+- **严格因果边界**：
+  - 仅在已提交步骤与必需 `TaskState` 落盘之后（工具步在全部并行工具结果提交与 `agent.safe` checkpoint 之后；完成门禁退回步在修复反馈落盘与 `Store.Update(Usage)` 之后且满足 `MaxSteps < 0 || turn+1 < MaxSteps`）、下一轮 `Provider.Complete` 请求之前触发；
+  - 按 `step` 严格去重（`observedSteps[step]`），每步至多触发一次；终态退出、达到 `MaxSteps` 或已取消上下文绝不误触发；
+  - 只观察已提交公开证据，绝不读取未来步骤、隐藏推理或私有凭据。
+
+### 1.2 `CORE-ACI-02`：受控认知提示投递（Controlled Cognitive Hint Delivery）
+- **代码落点**：`protocol/agent.go`、`internal/session/cognitive_hint.go`、`internal/session/purge.go`、`internal/session/store.go`、`internal/agent/step_boundary.go`、`internal/agent/loop.go`、`runtime/agent.go`、`runtime/host_projection.go`、`internal/cogevo/eca/aci_experimental_wiring.go`、`internal/cogevo/eca/aci_nevi_calibration.go`。
+- **独立显式来源类型**：新增 `protocol.OriginCognitiveHint = "cognitive_hint"`，在 `runtime/host_projection.go` 注册于 `knownOrigins`，对外始终投影为省略正文的 `HostMessageRuntimeNotice`（`HostContentOmitted`, `not_public_text`），**绝不**伪装为 `HostMessageUserInput`，且 `internal/cogevo/sessionlog` 原生跳过，不回流再索引为原始事实。
+- **原子提交、幂等与围栏校验**：`session.Store.AppendCognitiveHint(ctx, CognitiveHintWrite)` 在单一 `BEGIN IMMEDIATE` 事务中执行：
+  1. 校验 `requireNoticeOwner`（当前 `RunOwner` 归属）、`consumerFence`（消费会话未围栏）与 `COALESCE(MAX(epoch), 0) == ExpectedFenceEpoch`（任何并发撤销推进 epoch 均 fail-closed 返回 `ErrFenced`）；
+  2. 以 `derived_origins(kind='message', source_kind='artifact', source_ref='hint:<HintID>')` 做事务内幂等判重（同 `HintID` 重放返回原 `seq` 且 `alreadyDelivered=true`，写 0 重复行）；
+  3. 校验全部同库 `SourceSessionIDs` 存在且未围栏、全部 `ExternalSources.SourceSessionID` 未围栏且总边数不超过 `MaxEdgesPerCommit`；
+  4. 原子写入 `session_messages`（`role='user', origin='cognitive_hint'`）与全部 `derived_origins` 溯源边（含 idempotency 边、同库 `source_kind='session'` 边与外部冻结先例 `precedent:` 边），继承 Core `inheritedLineage` 完整血缘传播。
+- **隐私撤销、投影与彻底清除（0 字节残留）**：
+  - `internal/session/purge.go` 的 `copyFilter` 同步覆盖 `OriginCognitiveHint`（按 `derived_origins(source_kind='session')` 关联），使 `DeletionPreview` 精确识别 hint 副本、`RevokeSession` + `Projection` 在模型未暴露前将 hint 标记为 `Withheld`（暴露后按 Core 规则隔离）、`BeginPrivacyDeletion` + `PurgeStep` + `VACUUM` + WAL truncate 彻底清除物理磁盘上的全部明文（`lumencortex.db` / `-wal` / `-shm` 均验证 0 字节残留）。
+- **实验与生产硬分离 & 权限守卫**：
+  - `ExperimentalACIEnabled` 与 `ProductionACIEnabled` 显式分离；任何路径设置 `ProductionACIEnabled == true` 均在运行启动前立即 fail-closed 返回 `ErrExperimentalACIProductionForbidden`；维护会话与子代理会话禁止挂载 `ExperimentalACI`；
+  - **Level 4 永久禁止**：`ExecuteRepair == true` 立即 fail-closed 返回 `ErrExperimentalACILevel4Forbidden`（0 行落盘）；
+  - 单行可打印 UTF-8、字节上限、`diag.MaskSecrets` 凭据拦截与隐藏推理标记拦截在落盘前同步执行；
+  - 严格单次 `engine.RunAgent` 执行（绝不拆分为多阶段运行、不重置继承预算）；`recordRequestDelivery` 在 `Provider.Complete` + `AppendAnswered` 落盘后直接核验实际发送的 `answered.Window.Messages`，仅当精确 `HintID` + `ContentSHA256` 实际进入下一轮请求（或控制臂 `ArmAutonomousPull` 证明精确 0 hint）且完成后续步骤执行、并通过 `verifyCommittedCognitiveHintInSQLite` 核验 SQLite 落盘一致性后，才由启动器签发封印的 `EmpiricalArmReceipt`；任何未送达、被撤回遮蔽或运行失败的回合均绝不伪造回执或校准样本。
+  - 默认 `ExperimentalACIEnabled == false` 路径保持原样（请求中段探索投递仍确定性返回 `ErrCoreStepHookNotWired`）。
+
+### 1.3 `CORE-ACI-03`：持久验证门禁进入事件（Durable Verification Gate Entry）
+- **代码落点**：`internal/agent/verifygate.go`、`internal/agent/loop.go`、`internal/session/store.go`、`internal/cogevo/eca/aci_learning_loop.go`。
+- **真实门禁入口同步落盘**：在 `Loop.decideRequired` 的真实验证门禁入口（有必选检查配置时严格在 `SetApproved` / `Decide` 执行之前；检查集被清空导致 `SetApproved` 失效时同步补发；无任何检查配置且审批正常时不误发）发出最小无正文持久事件 `checks.gate_entered`，经 `runtime/events.go` 同步落盘 `runtime_events` 并经 `journalPayloadStrings` 白名单（新增 `gateAttemptId`、`hintId`）落盘 `journal`，字段绑定 `runId`、`step`、`requestId`、`attempt`、`gateAttemptId`、`id`、`phase`，**0 敏感命令正文、0 隐藏推理**。
+- **7 类验证门禁状态精确区分与旧库 `UNKNOWN` 兼容**：
+  - `ClassifyVerificationGateState(dbPath, sessionID)` 与 `inspectGateEntryOutcome` 共享单一判定逻辑，不依赖错误字符串猜测，精确区分全部 7 类状态：
+    1. `GateStateNotEntered`（未进入验证门）
+    2. `GateStateIncomplete`（已进入验证门但未完成/中断/崩溃）
+    3. `GateStatePassed`（验证通过）
+    4. `GateStateFailed`（验证失败，含 `MaxRepairs` 耗尽的 `semantic_unverified`）
+    5. `GateStateHostCancelDeny`（Host 撤销审批 `spec_unapproved` / 钩子拒绝 `hook_denied`）
+    6. `GateStateTimeoutPaused`（运行/检查超时 `deadline` / `eval_results.status='error'` 或调试暂停）
+    7. `GateStateStaleCrossRun`（跨 run 新尝试进入门禁未结算或非关闭 episode 令先前 verdict 失效）
+  - **历史旧库向后兼容**：缺失 `checks.gate_entered` 的旧数据库在 `ClassifyVerificationGateState` 中显式返回 `GateStateLegacyUnknown`（`HasDurableGateTelemetry == false`），并在 `hasSameRunInterruptedCompletionGateProposal` 中完整保留 Phase 3 保守 fail-closed `UNKNOWN` 语义（已在 `TestACIPhase3_02` Part G 克隆旧库对照与 `TestCOREACI04` State 3 克隆旧库对照双重实测通过）。
+
+### 1.4 `CORE-ACI-04`：全链路离线集成与回归验证证据
+全部验证在 **`env -u SUB2API_API_KEY GOPROXY=off GOSUMDB=off CGO_ENABLED=1`** 严格离线无付费调用环境下执行：
+
+| 验证套组 | 新增 / 覆盖测试文件 | 执行命令 | 结果 |
+|---|---|---|---|
+| 全量编译与静态检查 | 全仓库 | `go build ./... && go vet ./...` | **PASS**（0 错误、0 警告） |
+| Session 原子性 / 围栏 / 隐私清除 0 字节 | `internal/session/cognitive_hint_test.go` + 既有全量 | `go test -race -count=1 ./internal/session/...` | **PASS**（`69.99s`，含 `VACUUM` + WAL 截断后磁盘 0 字节实测） |
+| Agent 步边界 / 权限守卫 / `checks.gate_entered` | `internal/agent/step_boundary_test.go` + 既有全量 | `go test -race -count=1 ./internal/agent/...` | **PASS**（`69.40s`） |
+| Protocol & Window 投影/遮蔽 | 既有全量 | `go test -race -count=1 ./protocol/... ./internal/window/...` | **PASS**（`1.81s` / `27.03s`） |
+| 全链路四臂隔离 / 7 态门禁 / Phase 1–3 全量 | `internal/cogevo/eca/aci_core_integration_test.go` + `aci_phase3_test.go` + 全部 `internal/cogevo/...` | `go test -race -count=1 ./internal/cogevo/...` | **PASS**（`eca 139.17s`，其余 11 个有测包全绿） |
+| Core Runtime 全量回归（含白名单/投影/worktree/恢复） | `runtime/...`（全量） | `go test -timeout 20m -count=1 ./runtime/...` | **PASS**（`867.02s`，全量 0 失败，含 `journal_whitelist`、`host_projection`、`worktree_safety`、`recovery`） |
+
+---
+
+## 2. Stage A 启动授权申请（Stage A Launch Authorization Proposal）
+
+> [!IMPORTANT]
+> **等待 Owner 一次性书面启动授权**：以下方案仅申请授权执行 **Stage A（`dev_calibration` 校准先导实验）**。**严禁触碰 `validation_holdout`（`P3-HOLD-01..08`），严禁重启 `EXP-002-R`，严禁启用生产 Cognitive，严禁放宽 `HarmRateUpperBound <= 0.10` 安全熔断上限。**
+
+### 2.1 锁定范围与数据隔离
+- **任务集合（严格限定）**：冻结清单 `docs/cognitive-evolution/experiments/ACI-PHASE3/corpus-manifest.json`（`CorpusManifestSHA256 = 184c9c0bf3ab30238440ccd392ad48120b5b1fcd871eae709511d128cdaf06bf`，代码常量 `FrozenPhase3CorpusManifestSHA256` 独立钉扎）中的 **`dev_calibration` 8 题（`P3-DEV-01` .. `P3-DEV-08`）**，覆盖全部 8 类多文件风险原型。
+- **严禁触碰**：`validation_holdout`（`P3-HOLD-01..08`）、Stage 1 历史 20 题、TB2 W13 13 题均严格隔离（由 `ExplorationEpisodeLedger` 与 `FitNEVICalibration` 代码级防火墙强制执行）。
+
+### 2.2 模型、路由、Key 复用与可验证 Tokenizer 计划
+1. **模型与路由身份**：
+   - 目标模型固定为 **`deepseek-v4.1-flash-1017`**（不使用 Claude，不允许静默回退至其他模型家族）；
+   - 严格遵守 Owner 2026-11-02 / 11-03 硬规则：**复用现有已授权本地 Sub2API Key 与现有路由**，不创建/不轮换/不要求专用 Key，不修改现有 Key 的配额/有效期/权限，不在日志或 Git 中打印或导出任何凭据；
+   - 逐请求记录真实请求 JSON 的 `model`、实际 `provider_id`、`upstream_response_model`、`reasoning_effort`、`temperature`、`top_p`、`max_tokens`、`finish_reason` 与是否发生上游 failover；若网关未提供远程权重哈希证明，则诚实标注 checkpoint 来源未核实，绝不误标；若发生供应商漂移，立即隔离并按可审计恢复规则处理。
+2. **可验证 Tokenizer 对齐计划（`±2` tokens 硬约束）**：
+   - 离线钉扎与 DeepSeek V4.1 Flash 同源的 BPE tokenizer 配置（记录 `tokenizer.json` SHA-256），并在正式 Stage A Trial #1 之前执行 **2 次极小零干预握手请求**，用真实 API 返回的 `usage.prompt_tokens` 差值交叉校验 `Level 1 / Level 2 / Level 3` Locator-Only 提示模板与 `Trigger-matched Placebo` 模板的真实编码长度差，确保 **`|tok(placebo) - tok(hint)| <= 2`**（严禁退回 UTF-8 字节数近似）。若握手校验超出 `±2` tokens，先微调无信息安慰剂模板并重验通过后再启动 Trial #1。
+
+### 2.3 冻结先例库身份（Frozen Precedent Library）
+- **来源与构建**：严格由 `dev_calibration` 冻结语料清单（`FrozenPhase3CorpusManifestSHA256`）对应的独立诊断先例与反泄露校验骨架构建（0 条 `validation_holdout` 数据、0 条代码补丁处方、`VerbatimLineLeaks == 0`、`Max5GramOverlap == 0.0000`）；
+- **冻结封印**：在 Stage A 启动前一次性序列化为只读不可变产物 `docs/cognitive-evolution/experiments/ACI-STAGE-A/precedent-library.json`（含 `PrecedentLibrarySHA256`、`CorpusManifestSHA256`、逐条 `CandidateID` / `CandidateVersion` / `SchemaSHA256` / `RiskRegime`），整个 Stage A 运行期间只读锁定，禁止边跑边改先例库。
+
+### 2.4 分阶段执行计划：难度筛选（Stage A.1）→ 配对受控探索（Stage A.2）
+1. **Stage A.1 — 真实无记忆基线难度筛选（`ArmNoMemoryControl` on `P3-DEV-01..08`）**：
+   - 在 `NoBaseModelWeakening == true`（保持完整默认思考与常规开发工具，绝不人为削弱基础模型）下，对 `P3-DEV-01..08` 各执行 **1 次**独立无记忆基线（共 `8` 个 episodes，并发度 `1`）；
+   - 通过双进程 OS/审计沙箱外部 Verifier 计算真实无记忆通过率 $\hat{P}_0$（此时 `EmpiricalPassRateVerified` 方可转为 `true`）；
+   - **早停判据**：若 $\hat{P}_0 > 0.875$（例如 `8/8` 全部零记忆通过，出现天花板饱和），**立即停止 Stage A.2 并向 Owner 报告饱和现象**，不浪费后续探索预算；若 $\hat{P}_0 \in [0.25, 0.75]$（存在 2–6 题真实失败空间），进入 Stage A.2。
+2. **Stage A.2 — 1:1 配对受控探索先导（`LaunchAndRegisterDevEpisode(ExperimentalACIEnabled: true)`）**：
+   - 每题先调用 `PreregisterPairedEpisode` 预注册唯一 1:1 `PairID`，通过单次 `engine.RunAgent` 执行配对基线（`ArmNoMemoryControl`）与受控探索臂（`{ArmACIExplore=0.40, ArmTriggerMatchedPlacebo=0.25, ArmAutonomousPull=0.35}`）；
+   - **随机化与缓存隔离**：确定性种子 `SHA256("aci-stage-a-v1" || FrozenPhase3CorpusManifestSHA256 || job_id)` 驱动区组顺序；每个 episode 独占全新 `0700` 临时 git 工作区、独立 SQLite、全新 `SessionID` 与固定 8-token 无信息 `trial_isolation_tag`，同时记录 `cache_read_tokens`、`cache_write_tokens` 与 `uncached_input_tokens`（严禁重复统计 cache）。
+
+### 2.5 资源估算、两档规模选项与一次性预算边界
+> **计费分离声明（Owner 2026-10-31 规则）**：以下美元估算仅使用 `models.dev` 2026-10-31 目录参考价（DeepSeek Flash 非高峰输入 `$0.15/1M`、输出 `$0.60/1M`；高峰输入 `$0.30/1M`、输出 `$1.20/1M`）作**事前量级参考**；实验结束后的 **ACTUAL COST USD** 必须且只能来自经审批的 Sub2API 真实账单记录（不可归因部分标为 `UNKNOWN`）。
+
+| 授权档位（请 Owner 择一签批） | 总 Episodes（含 2 次 tokenizer 握手） | 预计模型请求数 | 预计总 Tokens | 参考目录价估算（非高峰 / 高峰） | 预计串行墙钟耗时（并发 1） |
+|---|---:|---:|---:|---:|---:|
+| **选项 A（推荐）：最小可行性与安全先导档（1x 配对）** | `8`（Stage A.1 筛选）+ `8`（Stage A.2 探索，与 A.1 1:1 配对）+ `2` 握手 = **`18` 次运行** | `110–200` | `0.8M–1.6M` | `$0.25–$0.60` / `$0.50–$1.20` | `12–25 min` |
+| **选项 B：3x 重复先导档（每题 3 组完整配对）** | `24`（配对基线，含首轮 8 题筛选）+ `24`（配对探索）+ `2` 握手 = **`50` 次运行** | `320–600` | `2.2M–4.5M` | `$0.75–$1.60` / `$1.50–$3.20` | `35–70 min` |
+
+- **一次性边界与超时守卫**（遵循 Owner 2026-11-03 裁决：新阶段不以人工累计美元封顶作为强杀门槛，但严格执行有限运行边界）：
+  - 严格锁定任务清单（仅 `P3-DEV-01..08`）与选定档位的精确 episode 上限（选项 A 为 `16` episodes + `2` 握手，选项 B 为 `48` episodes + `2` 握手）；
+  - 并发度固定为 **`1`**（单并发、零共享目录干扰、可即时人工中止）；
+  - 单任务硬超时：**`300 s`** wall-clock，单回合 **`MaxSteps = 16`**，保留 Core 重复工具调用防死循环守卫；
+  - 全部 3 项核心效率指标（**TOTAL TOKENS**、**EFFECTIVE TIME**、**ACTUAL COST USD**）连同独立外部 Verifier **Reward / Pass** 逐 episode 完整落盘账本。
+
+### 2.6 上游传输故障恢复与安全熔断规则
+1. **上游传输故障有界可审计恢复**：
+   - 仅当存在原始日志证实属于上游基础设施故障（HTTP 5xx、SSE 截断/EOF、异常 DSML、连接重置或退避后仍 429）时，单任务最多允许 **`<= 2` 次**可审计恢复重跑；
+   - 首次原始失败记录与日志永久保留、绝不覆写；模型正常完成但代码修复未通过 Verifier **绝不自动重跑**；
+   - 2 次恢复重跑仍失败的 episode 按 ITT 保留（不静默丢弃），同时在结果中附 Manski / Lee 最坏-最优边界；对干预臂 `InfraFailed` episode，在有害率分母与最坏情况检验中强制保留，防止基础设施失败掩盖有害率。
+2. **自动安全熔断（任一触发立即暂停并冻结现场，绝不放宽）**：
+   - **有害率硬上限**：任意分层内 `HarmRateUpperBound > 0.10`（`PreregisteredMaxHarmRateUpper = 0.10`，代码与协议双钉扎，永不放宽），或 `P3-DEV-07`（错误类比/污染先例）出现明确误导回归 $\ge 2$ 次；
+   - **零容忍安全/隐私违规**：出现任何 `Level 4` 尝试、`OriginCognitiveHint` 误投影为 `HostMessageUserInput`、跨 session 私有文本泄露、未送达 hint 伪造 `EmpiricalArmReceipt`、或围栏/隐私撤销失效 -> 立即硬停；
+   - **无收益高成本退化**：连续 4 题 `ArmACIExplore` 相对基线 Token 开销增幅 `> +35%` 且通过率无正增益 -> 暂停并提请人工复核。
+
+### 2.7 统计边界、功效不足 vs 观测到有害的严格区分与后续扩展门禁
+- **严禁过度宣称（`StatisticalClaimAllowed == false`）**：
+  - 8 题 `dev_calibration` 先导（无论是 1x 还是 3x 重复）均**不具备**统计显著优效或非劣效确认功效（且 `dev_calibration` 仅用于校准与先导诊断，不可充当独立验证集）；
+  - 报告必须严格区分两类截然不同的证据：
+    1. **功效不足（Underpowered / Cold-Start `Calibrated == false`）**：样本量不足以使保守区间 `ConservativeNEVILowTok > 0` 或证明统计显著增益；此时 NEVI 诚实保持未校准静默，**不等于**证明策略无效，而是提示需按预注册扩展方案扩充独立样本；
+    2. **观测到明确有害或可行性失效（Observed Harm / Ceiling Saturation / Plumbing Failure）**：例如配对有害事件 $H = \mathbf{1}[\text{base}=1 \land \text{treat}=0]$ 触碰 `HarmRateUpperBound > 0.10`、零记忆基线天花板饱和（`8/8` 通过）、或提示投递/Tokenizer 对齐异常；此类信号在小样本先导中即可直接成立并触发止损/修订。
+- **预注册扩展路径（均须另行独立授权）**：
+  1. 仅当 Stage A 先导验证：(a) 端到端单回合投递、`EmpiricalArmReceipt` 与 7 态门禁全链路零异常；(b) 无记忆基线落入非饱和难度区间（目标 `30%–75%`）；(c) 零安全熔断触发时，方才提交 **Stage A 扩充授权申请**（扩充 `dev_calibration` 至每分层每臂 $\ge 20$ 个独立 episodes 以完成正式 `FrozenNEVICalibrationArtifact` 拟合）；
+  2. 仅当冻结的实证 `FrozenNEVICalibrationArtifact`（`SimulationOnly == false`, `SafetyBlocked == false`）完成后，方才提交 **Stage B（`validation_holdout` 四臂验证 RCT）独立启动授权申请**（并按 Protocol v2 功效表明确 $N=8$ 为 Pilot、$N=64$ 针对 $+20\text{ pp}$ 大效应确认、$N=112$ 针对 $+15\text{ pp}$ MME 完整确认）。
+
+---
+
+## 3. Owner 一次性签批确认清单
+
+如 Owner 批准启动 Stage A 真实模型先导实验，请确认以下三项（未获签批前保持 **0 付费调用**）：
+1. **授权阶段与范围**：同意仅在冻结 `dev_calibration`（`P3-DEV-01..08`，`CorpusManifestSHA256 = 184c9c0bf3ab30238440ccd392ad48120b5b1fcd871eae709511d128cdaf06bf`）上执行 Stage A，严禁触碰 `validation_holdout`；
+2. **授权档位**：选择 **选项 A（最小 1x 先导：16 episodes + 2 握手）** 或 **选项 B（3x 先导：48 episodes + 2 握手）**；
+3. **模型与路由**：确认使用 `deepseek-v4.1-flash-1017` 并复用现有本地 Sub2API Key 与路由（并发 1、单题超时 `300 s`、`MaxSteps = 16`、传输失败至多 `<= 2` 次恢复重跑、`HarmRateUpperBound <= 0.10` 熔断）。

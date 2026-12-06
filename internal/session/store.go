@@ -419,6 +419,7 @@ var journalPayloadStrings = map[string]bool{
 	"evalSessionId": true, "targetSessionId": true, "artifactId": true, "sha256": true,
 	"requestId": true, "cellId": true, "runtimeId": true, "ownerId": true, "agentId": true, "trialId": true,
 	"executionId": true, "workerId": true,
+	"gateAttemptId": true, "hintId": true,
 	"action": true, "hookId": true, "decision": true,
 	// the tool name
 	"name": true, "tool": true, "toolName": true,

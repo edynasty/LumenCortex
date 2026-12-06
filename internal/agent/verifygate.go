@@ -56,7 +56,11 @@ func (l *Loop) verificationGate(ctx context.Context, sessionID string, r *run, o
 	if verdicts == nil {
 		// An interactive turn that changed nothing decided no checks above; decide them once here.
 		var cause *ExitCause
-		if verdicts, cause = l.decideRequired(ctx); cause != nil {
+		reqID := ""
+		if r != nil {
+			reqID = r.currentRequestID
+		}
+		if verdicts, cause = l.decideRequired(ctx, sessionID, opts.RunID, step, reqID, r, "verification_gate"); cause != nil {
 			return "", cause
 		}
 	}
@@ -285,8 +289,8 @@ func (l *Loop) completionHooks(ctx context.Context, sessionID string, opts Optio
 
 // requiredChecksAndVerdicts decides the required checks once and returns both the failing verdicts and
 // every verdict, so the caller's correction path and the verification gate share one decision.
-func (l *Loop) requiredChecksAndVerdicts(ctx context.Context) ([]evaluator.Verdict, []evaluator.Verdict, *ExitCause) {
-	verdicts, cause := l.decideRequired(ctx)
+func (l *Loop) requiredChecksAndVerdicts(ctx context.Context, sessionID, runID string, step int64, requestID string, r *run, phase string) ([]evaluator.Verdict, []evaluator.Verdict, *ExitCause) {
+	verdicts, cause := l.decideRequired(ctx, sessionID, runID, step, requestID, r, phase)
 	if cause != nil {
 		return nil, nil, cause
 	}
@@ -295,23 +299,62 @@ func (l *Loop) requiredChecksAndVerdicts(ctx context.Context) ([]evaluator.Verdi
 
 // decideRequired decides every configured required check and returns all verdicts, passing and
 // failing. It is the gate's execution-level source; requiredChecks filters it for the existing
-// correction path.
-func (l *Loop) decideRequired(ctx context.Context) ([]evaluator.Verdict, *ExitCause) {
+// correction path. At real gate entry (before SetApproved/Decide execute), it emits a minimal
+// durable, body-free checks.gate_entered event (CORE-ACI-03).
+func (l *Loop) decideRequired(ctx context.Context, sessionID, runID string, step int64, requestID string, r *run, phase string) ([]evaluator.Verdict, *ExitCause) {
 	if l.Checks == nil {
 		return nil, nil
 	}
+	_, required := l.Checks.Configured()
+	emitEntered := func() {
+		if sessionID == "" {
+			return
+		}
+		attempt := 1
+		if r != nil {
+			r.gateAttempts++
+			attempt = r.gateAttempts
+		}
+		if phase == "" {
+			phase = "completion_gate"
+		}
+		gateKey := runID
+		if gateKey == "" {
+			gateKey = sessionID
+		}
+		gateAttemptID := fmt.Sprintf("gate:%s:%d:%d", gateKey, step, attempt)
+		l.emit("checks.gate_entered", sessionID, map[string]any{
+			"runId":         runID,
+			"step":          step,
+			"requestId":     requestID,
+			"attempt":       attempt,
+			"gateAttemptId": gateAttemptID,
+			"id":            gateAttemptID,
+			"phase":         phase,
+		})
+	}
+	// When required checks are configured, emit checks.gate_entered strictly BEFORE SetApproved
+	// and Decide execute so any cancellation/crash inside approval or check #1 is durably bound.
+	if len(required) > 0 {
+		emitEntered()
+	}
 	approved, err := l.Checks.SetApproved(ctx)
 	if err != nil {
+		if len(required) == 0 {
+			emitEntered()
+		}
 		cause := checkFailureExit(ctx, err)
 		return nil, &cause
 	}
 	if !approved {
+		if len(required) == 0 {
+			emitEntered()
+		}
 		return []evaluator.Verdict{{
 			Result: evaluator.Result{Check: checkSetID, Status: evaluator.StatusSpecUnapproved, Provenance: evaluator.ProvenanceRuntime, Artifacts: []string{}},
 			Tail:   "the check set changed since the host approved it (a check removed, made optional, or the set emptied)",
 		}}, nil
 	}
-	_, required := l.Checks.Configured()
 	if len(required) == 0 {
 		return nil, nil
 	}

@@ -279,11 +279,17 @@ type DevEpisodeLaunchOptions struct {
 	// in the ledger's trusted paired-baseline table (requires a preregistered PairID and non-nil
 	// AgentOptions executing >= 1 model request; Sol R9 P1-3, Sol R10 P1-3).
 	BaselineControl bool
-	// ExplorationPipelineConfig and EligibleStepIndex reserve the mid-session controlled
-	// exploration contract. Because Core's typed source-bound step-boundary hook is not wired in
-	// Phase 3 (`EngineID10Wired=false`), setting either field fails closed with
-	// ErrCoreStepHookNotWired (wrapped with ErrCalibrationSplitContamination) instead of sending
-	// untyped plain user input or restarting RunAgent across phases (Sol R12 P1-1, Sol R12 P1-2).
+	// ExperimentalACIEnabled opts this empirical dev_calibration episode into CORE-ACI-02's
+	// controlled single-run step-boundary cognitive hint wiring (strictly for dev_calibration;
+	// never authorizes production ID-10 enablement). Leaving this false while setting
+	// ExplorationPipelineConfig or EligibleStepIndex fails closed with ErrCoreStepHookNotWired.
+	ExperimentalACIEnabled bool
+	// ProductionACIEnabled MUST always remain false; setting it true fails closed immediately
+	// with runtime.ErrExperimentalACIProductionForbidden.
+	ProductionACIEnabled bool
+	// ExplorationPipelineConfig and EligibleStepIndex configure mid-session controlled exploration
+	// when ExperimentalACIEnabled is true. When ExperimentalACIEnabled is false, setting either
+	// field fails closed with ErrCoreStepHookNotWired (wrapped with ErrCalibrationSplitContamination).
 	ExplorationPipelineConfig *GroundedACIPipelineConfig
 	EligibleStepIndex         int
 	// AgentOptions, when non-nil, is executed directly by the trusted launcher via
@@ -1210,11 +1216,36 @@ func (l *ExplorationEpisodeLedger) LaunchAndRegisterDevEpisode(
 	if _, ok := l.devTasks[tid]; !ok || l.devTaskInitSHA[tid] == "" {
 		return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf("%w: task %q is not a registered dev_calibration task in pinned manifest %s", ErrCalibrationSplitContamination, tid, l.manifestSHA256)
 	}
-	if opts.ExplorationPipelineConfig != nil || opts.EligibleStepIndex > 0 {
+	if opts.ProductionACIEnabled {
+		return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf(
+			"%w: %w", ErrCalibrationSplitContamination, runtime.ErrExperimentalACIProductionForbidden,
+		)
+	}
+	if !opts.ExperimentalACIEnabled && (opts.ExplorationPipelineConfig != nil || opts.EligibleStepIndex > 0) {
 		return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf(
 			"%w: %w: cannot deliver mid-session controlled exploration payload without Core typed source-bound step-boundary hook (sending cross-session locator as plain AgentOptions.Input loses Core session_messages provenance/withdrawal lineage and multi-phase RunAgent restarts reset inherited profile/global Core budgets; Sol R12 P1-1, Sol R12 P1-2)",
 			ErrCalibrationSplitContamination, ErrCoreStepHookNotWired,
 		)
+	}
+	if opts.ExperimentalACIEnabled {
+		if opts.BaselineControl {
+			return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf(
+				"%w: ExperimentalACIEnabled is forbidden on BaselineControl (ArmNoMemoryControl must stay strictly isolated)",
+				ErrCalibrationSplitContamination,
+			)
+		}
+		if opts.AgentOptions == nil || opts.ExplorationPipelineConfig == nil || opts.EligibleStepIndex <= 0 {
+			return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf(
+				"%w: ExperimentalACIEnabled requires AgentOptions, ExplorationPipelineConfig, and EligibleStepIndex >= 1",
+				ErrCalibrationRecordInvalid,
+			)
+		}
+		if opts.AgentOptions.ExperimentalACI != nil {
+			return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf(
+				"%w: caller cannot pre-populate AgentOptions.ExperimentalACI on launcher-controlled episodes",
+				ErrCalibrationSplitContamination,
+			)
+		}
 	}
 
 	var pair *preregisteredEpisodePair
@@ -1412,6 +1443,7 @@ func (l *ExplorationEpisodeLedger) LaunchAndRegisterDevEpisode(
 		totalModelRequests int
 		totalToolCalls     int
 		finalOutput        string
+		liveHookState      *experimentalLiveExplorationState
 	)
 	if opts.AgentOptions != nil {
 		for _, lspCfg := range opts.LSPServers {
@@ -1421,8 +1453,27 @@ func (l *ExplorationEpisodeLedger) LaunchAndRegisterDevEpisode(
 				return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf("nevi calibration: engine.LSPStart(%s): %w", lspCfg.LanguageID, lspErr)
 			}
 		}
+		runOpts := *opts.AgentOptions
+		if opts.ExperimentalACIEnabled {
+			liveHookState = &experimentalLiveExplorationState{
+				sessionID:         handle.ID,
+				dbPath:            liveDBPath,
+				arm:               arm,
+				propensity:        prop,
+				eligibleStepIndex: opts.EligibleStepIndex,
+				pipelineCfg:       *opts.ExplorationPipelineConfig,
+				deliveredHintSeq:  -1,
+			}
+			runOpts.ExperimentalACI = &runtime.ExperimentalACIOptions{
+				ExperimentalACIEnabled: true,
+				ProductionACIEnabled:   false,
+				MaxHintBytes:           MaxHintBodyBytes,
+				ProposeHint:            liveHookState.proposeHint,
+				OnRequestDelivered:     liveHookState.onRequestDelivered,
+			}
+		}
 		ranAgent = true
-		agentRes, runErr := engine.RunAgent(ctx, handle.ID, *opts.AgentOptions)
+		agentRes, runErr := engine.RunAgent(ctx, handle.ID, runOpts)
 		if runErr != nil {
 			_ = engine.Close()
 			return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, runErr
@@ -1498,6 +1549,21 @@ func (l *ExplorationEpisodeLedger) LaunchAndRegisterDevEpisode(
 	if err != nil {
 		return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, err
 	}
+	// Enforce strict 4-arm SQLite hint-row isolation and mint authoritative EmpiricalArmReceipt
+	// ONLY when CORE-ACI-02 proved live pre-request eligibility, atomic commit, actual next-request
+	// delivery (or required absence on ArmAutonomousPull), and post-step execution in a single run.
+	var mintedReceipt *EmpiricalArmReceipt
+	if opts.BaselineControl {
+		if err := verifyCommittedCognitiveHintInSQLite(ctx, dbPath, sid, ArmNoMemoryControl, false, -1, "", ""); err != nil {
+			return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, err
+		}
+	} else if liveHookState != nil {
+		receipt, rErr := liveHookState.finalizeReceipt(ctx, dbPath, authRec)
+		if rErr != nil {
+			return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, rErr
+		}
+		mintedReceipt = receipt
+	}
 	ts := opts.LaunchedAt.UTC()
 	if ts.IsZero() {
 		ts = time.Now().UTC()
@@ -1519,6 +1585,7 @@ func (l *ExplorationEpisodeLedger) LaunchAndRegisterDevEpisode(
 		AssignedArm:          arm,
 		Propensity:           prop,
 		IsBaselineControl:    opts.BaselineControl,
+		ArmReceipt:           cloneEmpiricalArmReceipt(mintedReceipt),
 		EvidenceDigestSHA256: evDigest,
 		CommittedMaxSeq:      committedMaxSeq,
 		LaunchNonce:          launchNonce,
@@ -1542,6 +1609,7 @@ func (l *ExplorationEpisodeLedger) LaunchAndRegisterDevEpisode(
 		VerifierInfraFailed:  verifierInfraFailed,
 		PairID:               pairID,
 		IsBaselineControl:    opts.BaselineControl,
+		ArmReceipt:           cloneEmpiricalArmReceipt(mintedReceipt),
 		EvidenceDigestSHA256: evDigest,
 		CommittedMaxSeq:      committedMaxSeq,
 		LaunchNonce:          launchNonce,

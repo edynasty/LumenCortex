@@ -92,6 +92,12 @@ type Loop struct {
 	// BeforeFirstRequest performs deferred model/tool discovery only after the workflow gate.
 	BeforeFirstRequest func(context.Context, *Options) error
 	DebugBoundary      func(context.Context, DebugBoundary) error
+	// StepObserver is CORE-ACI-01's minimal read-only observer triggered strictly after a step and
+	// its required state commit, before the next provider request. Default nil (zero overhead).
+	StepObserver StepBoundaryObserver
+	// ExperimentalHintHook is CORE-ACI-02's explicitly authorized experimental cognitive hint hook.
+	// ProductionACIEnabled must always remain false. Default nil (disabled).
+	ExperimentalHintHook *ExperimentalCognitiveHintHook
 }
 
 // run is the Task State a run works on: the run's current state, the workflow and work units decoded
@@ -123,6 +129,14 @@ type run struct {
 	// review and its fingerprint apply only to the workspace state that was reviewed.
 	review            *verify.ReviewResult
 	reviewFingerprint string
+	// gateAttempts counts durable requiredChecksAndVerdicts / decideRequired entries in this run.
+	gateAttempts int
+	// currentRequestID is the answered main request ID of the active step (for checks.gate_entered).
+	currentRequestID string
+	// mainRequests counts answered main provider requests committed in this run (1-based).
+	mainRequests int
+	// committedHints tracks OriginCognitiveHint rows committed by this run for delivery verification.
+	committedHints map[int64]committedHintRecord
 	runTranscript
 }
 
@@ -238,6 +252,9 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 		return Result{}, fmt.Errorf("session %s is %q: Run needs a Start that has set it to running", sessionID, state.Status)
 	}
 	usage = state.Usage
+	if l.ExperimentalHintHook != nil && l.ExperimentalHintHook.ProductionACIEnabled {
+		return l.exit(ctx, state, usage, ExitCause{Status: StatusFailed, Kind: KindConfig, Err: ErrExperimentalACIProductionForbidden})
+	}
 	if pre := l.runHook(ctx, sessionID, opts.RunID, verify.EventSessionStart, HookRequest{}); pre.Denied() {
 		return l.exit(ctx, state, usage, ExitCause{Status: StatusInterrupted, Kind: "hook_denied", Err: errors.New(hookFeedback(pre))})
 	}
@@ -299,6 +316,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 		r.appendRow(seq, notice)
 	}
 
+	observedSteps := make(map[int64]bool)
 	for turn := 0; opts.MaxSteps < 0 || turn < opts.MaxSteps; turn++ {
 		if err := ctx.Err(); err != nil {
 			return l.exit(ctx, state, usage, ExitCause{Status: StatusInterrupted, Kind: KindCancelled, Err: err})
@@ -427,7 +445,9 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			l.settle(sessionID, answered.RequestID, reasonAnswerNotSaved)
 			return l.exit(ctx, state, usage, ExitCause{Status: StatusFailed, Kind: KindStorage, Err: err})
 		}
+		r.currentRequestID = answered.RequestID
 		r.appendAssistant(seq, assistant, answered.Model.Ref, response.Echo)
+		l.recordRequestDelivery(sessionID, opts.RunID, step, answered, seq, r)
 		if err := l.debugBoundary(ctx, DebugBoundary{Event: "AfterModelCall", Step: step}); err != nil {
 			return l.exit(ctx, state, usage, debugFailureExit(err))
 		}
@@ -495,7 +515,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 				// results for the new state; a question-only turn runs none and latches only on results
 				// already stored.
 				if r.mutated {
-					_, all, cause := l.requiredChecksAndVerdicts(ctx)
+					_, all, cause := l.requiredChecksAndVerdicts(ctx, sessionID, opts.RunID, step, answered.RequestID, r, "interactive_mutated")
 					if cause != nil {
 						return l.exit(ctx, state, usage, *cause)
 					}
@@ -507,7 +527,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 				l.emit("work_unit.blocked_final", sessionID, map[string]any{"step": step, "remaining": remaining})
 			default:
 				// The completion gate's last condition: every required check decided passed (§4.7).
-				failed, all, cause := l.requiredChecksAndVerdicts(ctx)
+				failed, all, cause := l.requiredChecksAndVerdicts(ctx, sessionID, opts.RunID, step, answered.RequestID, r, "completion_gate")
 				if cause != nil {
 					return l.exit(ctx, state, usage, *cause)
 				}
@@ -570,6 +590,11 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 				r.appendRow(seq, blocked)
 				if err := l.Store.Update(ctx, sessionID, SessionPatch{Usage: &usage}); err != nil {
 					return l.exit(ctx, state, usage, ExitCause{Status: StatusFailed, Kind: KindStorage, Err: err})
+				}
+				if opts.MaxSteps < 0 || turn+1 < opts.MaxSteps {
+					if cause := l.notifyStepCommitted(ctx, sessionID, opts, step, answered.RequestID, seq, r.ts.Version, false, true, r, observedSteps); cause != nil {
+						return l.exit(ctx, state, usage, *cause)
+					}
 				}
 				continue
 			}
@@ -936,6 +961,15 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			"step":     step,
 			"nextStep": step + 1,
 		})
+		if opts.MaxSteps < 0 || turn+1 < opts.MaxSteps {
+			committedSeq := seq
+			if len(r.transcript) > 0 && r.transcript[len(r.transcript)-1].Seq > committedSeq {
+				committedSeq = r.transcript[len(r.transcript)-1].Seq
+			}
+			if cause := l.notifyStepCommitted(ctx, sessionID, opts, step, answered.RequestID, committedSeq, r.ts.Version, true, false, r, observedSteps); cause != nil {
+				return l.exit(ctx, state, usage, *cause)
+			}
+		}
 	}
 	return l.exit(ctx, state, usage, ExitCause{Status: StatusInterrupted, Kind: KindMaxSteps, Err: fmt.Errorf("agent reached max steps: %d", opts.MaxSteps)})
 }
@@ -997,7 +1031,7 @@ func (l *Loop) latchEvidence(ctx context.Context, sessionID string, r *run) {
 // and that was changed since (emptied, a check removed or made optional) fails as a whole with one
 // spec_unapproved verdict, whatever it requires now (ADR-0017).
 func (l *Loop) requiredChecks(ctx context.Context) ([]evaluator.Verdict, *ExitCause) {
-	failed, _, cause := l.requiredChecksAndVerdicts(ctx)
+	failed, _, cause := l.requiredChecksAndVerdicts(ctx, "", "", 0, "", nil, "completion_gate")
 	return failed, cause
 }
 

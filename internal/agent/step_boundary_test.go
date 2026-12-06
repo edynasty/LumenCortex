@@ -1,0 +1,378 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/edynasty/LumenCortex/internal/session"
+	"github.com/edynasty/LumenCortex/protocol"
+)
+
+type cognitiveMemoryStore struct {
+	*memoryStore
+	fenceEpoch int64
+	hintsByID  map[string]int64
+}
+
+func newCognitiveMemoryStore(sessionID string) *cognitiveMemoryStore {
+	ms := &memoryStore{
+		state: SessionState{ID: sessionID, Goal: "step boundary test", Status: "running"},
+		steps: map[int64]any{},
+	}
+	ms.seedGoal()
+	return &cognitiveMemoryStore{
+		memoryStore: ms,
+		hintsByID:   map[string]int64{},
+	}
+}
+
+func (s *cognitiveMemoryStore) FenceEpoch(context.Context) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.fenceEpoch, nil
+}
+
+func (s *cognitiveMemoryStore) AppendCognitiveHint(_ context.Context, w session.CognitiveHintWrite) (int64, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if w.ExpectedFenceEpoch != s.fenceEpoch {
+		return -1, false, session.ErrFenced
+	}
+	if prev, ok := s.hintsByID[w.HintID]; ok {
+		return prev, true, nil
+	}
+	seq := int64(len(s.messages))
+	s.messages = append(s.messages, w.Message)
+	s.hintsByID[w.HintID] = seq
+	return seq, false, nil
+}
+
+func TestStepBoundaryObserverContractAndOrdering(t *testing.T) {
+	ctx := context.Background()
+	store := newCognitiveMemoryStore("sess_obs_01")
+	store.seed(t, nil, nil)
+	store.fenceEpoch = 7
+
+	var (
+		mu       sync.Mutex
+		timeline []string
+		observed []StepBoundaryEvent
+	)
+	prov := &scriptedProvider{
+		responses: []protocol.ProviderResponse{
+			// Turn 1: two parallel tool calls — StepObserver must fire strictly ONCE after BOTH commit.
+			{Message: protocol.Message{
+				Role: "assistant",
+				ToolCalls: []protocol.ToolCall{
+					{ID: "tc_1", Name: "bash", Arguments: json.RawMessage(`{"command":"test-pass"}`)},
+					{ID: "tc_2", Name: "bash", Arguments: json.RawMessage(`{"command":"test-pass"}`)},
+				},
+			}},
+			// Turn 2: terminal completion — no next provider request, so StepObserver must NOT fire again.
+			{Message: protocol.Message{Role: "assistant", Content: "Done cleanly."}},
+		},
+	}
+
+	wrappedProv := &orderedStepTestProvider{
+		inner: prov,
+		onReq: func(idx int, _ protocol.ProviderRequest) {
+			mu.Lock()
+			timeline = append(timeline, "provider_request_"+string(rune('0'+idx)))
+			mu.Unlock()
+		},
+	}
+
+	loop := &Loop{
+		Models: testModels(wrappedProv),
+		Tools:  fakeTools{},
+		Store:  store,
+		StepObserver: func(_ context.Context, ev StepBoundaryEvent) error {
+			mu.Lock()
+			defer mu.Unlock()
+			timeline = append(timeline, "step_observer")
+			observed = append(observed, ev)
+			return nil
+		},
+	}
+
+	res, err := loop.Run(ctx, "sess_obs_01", Options{
+		Session:  testRef,
+		RunID:    "run_obs_01",
+		MaxSteps: 4,
+	})
+	if err != nil {
+		t.Fatalf("Loop.Run: %v", err)
+	}
+	if res.Final != "Done cleanly." {
+		t.Fatalf("unexpected final output: %q", res.Final)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(observed) != 1 {
+		t.Fatalf("expected StepObserver to fire strictly once after parallel tool step, got %d: %+v", len(observed), observed)
+	}
+	ev := observed[0]
+	if ev.SessionID != "sess_obs_01" || ev.RunID != "run_obs_01" || ev.RequestID == "" ||
+		ev.CommittedStepIndex != 1 || ev.CommittedSeq <= 0 || ev.TaskStateVersion <= 0 ||
+		ev.FenceEpoch != 7 || !ev.HasToolCalls || ev.CompletionBlocked {
+		t.Fatalf("StepBoundaryEvent missing authoritative fields: %+v", ev)
+	}
+	// Exact ordering: provider_request_1 -> step_observer -> provider_request_2.
+	wantTimeline := "provider_request_1,step_observer,provider_request_2"
+	if got := strings.Join(timeline, ","); got != wantTimeline {
+		t.Fatalf("ordering mismatch: got %q, want %q", got, wantTimeline)
+	}
+}
+
+type orderedStepTestProvider struct {
+	inner *scriptedProvider
+	count int
+	onReq func(idx int, req protocol.ProviderRequest)
+}
+
+func (p *orderedStepTestProvider) Model() string { return p.inner.Model() }
+func (p *orderedStepTestProvider) Complete(ctx context.Context, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+	p.count++
+	if p.onReq != nil {
+		p.onReq(p.count, req)
+	}
+	return p.inner.Complete(ctx, req)
+}
+
+func TestExperimentalHintGuardrailsAndDeliveryProof(t *testing.T) {
+	ctx := context.Background()
+
+	// 1. ProductionACIEnabled MUST fail closed before any provider call.
+	t.Run("ProductionACIForbidden", func(t *testing.T) {
+		store := newCognitiveMemoryStore("sess_prod_block")
+		prov := &scriptedProvider{
+			responses: []protocol.ProviderResponse{{Message: protocol.Message{Role: "assistant", Content: "unreachable"}}},
+		}
+		loop := &Loop{
+			Models: testModels(prov),
+			Tools:  fakeTools{},
+			Store:  store,
+			ExperimentalHintHook: &ExperimentalCognitiveHintHook{
+				ExperimentalACIEnabled: true,
+				ProductionACIEnabled:   true,
+			},
+		}
+		_, err := loop.Run(ctx, "sess_prod_block", Options{Session: testRef, RunID: "run_prod_block", MaxSteps: 2})
+		if !errors.Is(err, ErrExperimentalACIProductionForbidden) {
+			t.Fatalf("expected ErrExperimentalACIProductionForbidden, got %v", err)
+		}
+		if len(prov.seen) != 0 {
+			t.Fatalf("provider must not be called when ProductionACIEnabled=true, saw %d calls", len(prov.seen))
+		}
+	})
+
+	// 2. Level 4 (ExecuteRepair=true) MUST fail closed with 0 committed hints.
+	t.Run("Level4ExecuteRepairForbidden", func(t *testing.T) {
+		store := newCognitiveMemoryStore("sess_l4")
+		prov := &scriptedProvider{
+			responses: []protocol.ProviderResponse{
+				{Message: protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{{ID: "t1", Name: "bash", Arguments: json.RawMessage(`{"command":"test-pass"}`)}}}},
+				{Message: protocol.Message{Role: "assistant", Content: "unreachable"}},
+			},
+		}
+		loop := &Loop{
+			Models: testModels(prov),
+			Tools:  fakeTools{},
+			Store:  store,
+			ExperimentalHintHook: &ExperimentalCognitiveHintHook{
+				ExperimentalACIEnabled: true,
+				ProposeHint: func(_ context.Context, ev StepBoundaryEvent) (*ExperimentalCognitiveHintProposal, error) {
+					return &ExperimentalCognitiveHintProposal{
+						HintID:             "hint_l4",
+						Content:            "Attempt level 4 direct repair.",
+						ExpectedFenceEpoch: ev.FenceEpoch,
+						ExecuteRepair:      true,
+					}, nil
+				},
+			},
+		}
+		_, err := loop.Run(ctx, "sess_l4", Options{Session: testRef, RunID: "run_l4", MaxSteps: 3})
+		if !errors.Is(err, ErrExperimentalACILevel4Forbidden) {
+			t.Fatalf("expected ErrExperimentalACILevel4Forbidden, got %v", err)
+		}
+		if len(store.hintsByID) != 0 {
+			t.Fatalf("Level 4 rejection must commit 0 hints, found %d", len(store.hintsByID))
+		}
+	})
+
+	// 3. Secret / hidden-reasoning / control-char hints MUST fail closed with 0 committed hints.
+	for _, tc := range []struct {
+		name    string
+		content string
+	}{
+		{name: "SecretToken", content: "Use token " + "sk" + "-" + strings.Repeat("x", 24)},
+		{name: "HiddenReasoning", content: "Inspect <thinking>private chain</thinking>"},
+		{name: "MultilineControl", content: "line one\nline two"},
+		{name: "OverSizeBound", content: strings.Repeat("a", 400)},
+	} {
+		t.Run("Reject_"+tc.name, func(t *testing.T) {
+			sid := "sess_bad_" + tc.name
+			store := newCognitiveMemoryStore(sid)
+			prov := &scriptedProvider{
+				responses: []protocol.ProviderResponse{
+					{Message: protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{{ID: "t1", Name: "bash", Arguments: json.RawMessage(`{"command":"test-pass"}`)}}}},
+					{Message: protocol.Message{Role: "assistant", Content: "unreachable"}},
+				},
+			}
+			loop := &Loop{
+				Models: testModels(prov),
+				Tools:  fakeTools{},
+				Store:  store,
+				ExperimentalHintHook: &ExperimentalCognitiveHintHook{
+					ExperimentalACIEnabled: true,
+					MaxHintBytes:           320,
+					ProposeHint: func(_ context.Context, ev StepBoundaryEvent) (*ExperimentalCognitiveHintProposal, error) {
+						return &ExperimentalCognitiveHintProposal{
+							HintID:             "hint_bad_" + tc.name,
+							Content:            tc.content,
+							ExpectedFenceEpoch: ev.FenceEpoch,
+						}, nil
+					},
+				},
+			}
+			_, err := loop.Run(ctx, sid, Options{Session: testRef, RunID: "run_bad", MaxSteps: 3})
+			if err == nil {
+				t.Fatalf("%s: expected validation rejection error", tc.name)
+			}
+			if len(store.hintsByID) != 0 {
+				t.Fatalf("%s: expected 0 committed hints, found %d", tc.name, len(store.hintsByID))
+			}
+		})
+	}
+
+	// 4. Valid Locator-Only hint commits at Step 1 and is proven delivered in Request #2.
+	t.Run("ValidHintDeliveredInNextRequest", func(t *testing.T) {
+		store := newCognitiveMemoryStore("sess_deliver_01")
+		prov := &scriptedProvider{
+			responses: []protocol.ProviderResponse{
+				{Message: protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{{ID: "t1", Name: "bash", Arguments: json.RawMessage(`{"command":"test-pass"}`)}}}},
+				{Message: protocol.Message{Role: "assistant", Content: "Applied hint and finished."}},
+			},
+		}
+		var delivered []ExperimentalRequestDeliveryEvent
+		hintText := "Locator-only precedent hint: session prec_01 step 2."
+		loop := &Loop{
+			Models: testModels(prov),
+			Tools:  fakeTools{},
+			Store:  store,
+			ExperimentalHintHook: &ExperimentalCognitiveHintHook{
+				ExperimentalACIEnabled: true,
+				MaxHintBytes:           320,
+				ProposeHint: func(_ context.Context, ev StepBoundaryEvent) (*ExperimentalCognitiveHintProposal, error) {
+					if ev.CommittedStepIndex != 1 {
+						return nil, nil
+					}
+					return &ExperimentalCognitiveHintProposal{
+						HintID:             "hint_valid_01",
+						Content:            hintText,
+						ExpectedFenceEpoch: ev.FenceEpoch,
+					}, nil
+				},
+				OnRequestDelivered: func(ev ExperimentalRequestDeliveryEvent) {
+					delivered = append(delivered, ev)
+				},
+			},
+		}
+		res, err := loop.Run(ctx, "sess_deliver_01", Options{Session: testRef, RunID: "run_deliver_01", MaxSteps: 4})
+		if err != nil {
+			t.Fatalf("Loop.Run: %v", err)
+		}
+		if res.Final != "Applied hint and finished." {
+			t.Fatalf("unexpected final: %q", res.Final)
+		}
+		if len(prov.seen) != 2 {
+			t.Fatalf("expected 2 provider requests, saw %d", len(prov.seen))
+		}
+		// Request #1 must have 0 cognitive hints; Request #2 must carry the exact OriginCognitiveHint message.
+		for _, m := range prov.seen[0].Messages {
+			if m.Origin == protocol.OriginCognitiveHint {
+				t.Fatalf("request #1 unexpectedly received cognitive_hint: %+v", m)
+			}
+		}
+		foundInReq2 := 0
+		for _, m := range prov.seen[1].Messages {
+			if m.Role == "user" && m.Origin == protocol.OriginCognitiveHint && m.Content == hintText {
+				foundInReq2++
+			}
+		}
+		if foundInReq2 != 1 {
+			t.Fatalf("request #2 expected strictly 1 OriginCognitiveHint message, found %d", foundInReq2)
+		}
+		if len(delivered) != 2 {
+			t.Fatalf("expected 2 OnRequestDelivered callbacks, got %d", len(delivered))
+		}
+		if delivered[0].DeliveredHintSeq != -1 || delivered[0].HintCountInRequest != 0 {
+			t.Fatalf("request #1 delivery callback should report no hint: %+v", delivered[0])
+		}
+		if delivered[1].RequestIndex != 2 || delivered[1].DeliveredHintID != "hint_valid_01" ||
+			delivered[1].DeliveredHintSeq < 0 || delivered[1].DeliveredHintSHA256 == "" ||
+			delivered[1].HintCountInRequest != 1 {
+			t.Fatalf("request #2 delivery callback mismatch: %+v", delivered[1])
+		}
+	})
+}
+
+func TestChecksGateEnteredEmittedAtRealGateBoundary(t *testing.T) {
+	ctx := context.Background()
+	store := newCognitiveMemoryStore("sess_gate_01")
+	checks := &fakeChecks{
+		all:      []string{"unit_tests"},
+		required: []string{"unit_tests"},
+		queue:    map[string][]string{"unit_tests": {"passed"}},
+	}
+	prov := &scriptedProvider{
+		responses: []protocol.ProviderResponse{
+			{Message: protocol.Message{Role: "assistant", Content: "Ready for completion gate."}},
+		},
+	}
+	var (
+		mu       sync.Mutex
+		gateEvts []map[string]any
+	)
+	loop := &Loop{
+		Models: testModels(prov),
+		Tools:  fakeTools{},
+		Store:  store,
+		Checks: checks,
+		Emit: func(e Event) {
+			if e.Type == "checks.gate_entered" {
+				mu.Lock()
+				cp := make(map[string]any, len(e.Data))
+				for k, v := range e.Data {
+					cp[k] = v
+				}
+				gateEvts = append(gateEvts, cp)
+				mu.Unlock()
+			}
+		},
+	}
+	if _, err := loop.Run(ctx, "sess_gate_01", Options{Session: testRef, RunID: "run_gate_01", MaxSteps: 3}); err != nil {
+		t.Fatalf("Loop.Run: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(gateEvts) != 1 {
+		t.Fatalf("expected 1 checks.gate_entered event, got %d", len(gateEvts))
+	}
+	ev := gateEvts[0]
+	if ev["runId"] != "run_gate_01" || ev["phase"] != "completion_gate" || ev["attempt"] != 1 ||
+		ev["requestId"] == "" || ev["gateAttemptId"] == "" || ev["id"] == "" {
+		t.Fatalf("checks.gate_entered missing required correlation fields: %+v", ev)
+	}
+	// Body-free guarantee: must never include command/content/reasoning/secret keys.
+	for _, forbidden := range []string{"command", "content", "output", "reasoning", "stdout", "stderr"} {
+		if _, exists := ev[forbidden]; exists {
+			t.Fatalf("checks.gate_entered leaked forbidden field %q: %+v", forbidden, ev)
+		}
+	}
+}

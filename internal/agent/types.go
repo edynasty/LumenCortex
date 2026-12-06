@@ -109,6 +109,85 @@ type CheckpointStore interface {
 	AppendCheckpoint(context.Context, string, string, any) error
 }
 
+// FenceEpochStore is an optional Store capability returning the monotonic source-fence epoch
+// used by CORE-ACI-01 step-boundary snapshots and CORE-ACI-02 fenced cognitive hint writes.
+type FenceEpochStore interface {
+	FenceEpoch(ctx context.Context) (int64, error)
+}
+
+// CognitiveHintStore is an optional Store capability for atomic, idempotent, fence-checked
+// OriginCognitiveHint commits with derived_origins provenance edges (CORE-ACI-02).
+type CognitiveHintStore interface {
+	AppendCognitiveHint(ctx context.Context, w session.CognitiveHintWrite) (seq int64, alreadyDelivered bool, err error)
+}
+
+var (
+	// ErrExperimentalACIProductionForbidden fails closed if any caller attempts to enable
+	// ProductionACIEnabled through the experimental wiring gate (CORE-ACI-02).
+	ErrExperimentalACIProductionForbidden = errors.New("experimental aci: production ACI enablement is forbidden; experimental wiring does not authorize production ID-10")
+	// ErrExperimentalACILevel4Forbidden fails closed if any experimental proposal requests Level 4
+	// autonomous repair execution authority (permanently prohibited).
+	ErrExperimentalACILevel4Forbidden = errors.New("experimental aci: Level 4 repair execution authority is permanently forbidden")
+)
+
+// StepBoundaryEvent is the authoritative read-only snapshot delivered by CORE-ACI-01 strictly after
+// a step and its required Task State have been committed and strictly before the next provider request.
+type StepBoundaryEvent struct {
+	SessionID          string `json:"sessionId"`
+	RunID              string `json:"runId"`
+	RequestID          string `json:"requestId"`
+	CommittedSeq       int64  `json:"committedSeq"`
+	CommittedStepIndex int64  `json:"committedStepIndex"`
+	TaskStateVersion   int64  `json:"taskStateVersion"`
+	FenceEpoch         int64  `json:"fenceEpoch"`
+	HasToolCalls       bool   `json:"hasToolCalls"`
+	CompletionBlocked  bool   `json:"completionBlocked"`
+}
+
+// StepBoundaryObserver observes committed step boundaries before the next provider request
+// (CORE-ACI-01). It is strictly read-only and must not mutate Core runtime state. Returning a
+// non-nil error stops the run fail-closed before the next provider request.
+type StepBoundaryObserver func(ctx context.Context, ev StepBoundaryEvent) error
+
+// ExperimentalCognitiveHintProposal is one bounded, typed, source-bound hint returned by an
+// explicitly authorized experimental ACI controller at an authoritative step boundary (CORE-ACI-02).
+type ExperimentalCognitiveHintProposal struct {
+	HintID             string
+	Content            string
+	ExpectedFenceEpoch int64
+	SourceSessionIDs   []string
+	ExternalSources    []session.CognitiveHintExternalSource
+	ExecuteRepair      bool // Permanently forbidden; must always be false.
+}
+
+// ExperimentalRequestDeliveryEvent reports that an admitted main ProviderRequest executed and
+// committed its assistant answer, together with exact proof of whether any OriginCognitiveHint row
+// entered the transmitted provider request window (CORE-ACI-02).
+type ExperimentalRequestDeliveryEvent struct {
+	SessionID           string
+	RunID               string
+	Step                int64
+	RequestID           string
+	RequestIndex        int
+	AnsweredSeq         int64
+	WindowFirstSeq      int64
+	DeliveredHintSeq    int64 // -1 when no committed cognitive hint entered this request's window
+	DeliveredHintID     string
+	DeliveredHintSHA256 string
+	HintCountInRequest  int
+}
+
+// ExperimentalCognitiveHintHook wires an explicitly authorized experimental cognitive runner into
+// Core's post-step-commit / pre-next-request boundary (CORE-ACI-02). ProductionACIEnabled must
+// remain false; experimental wiring never authorizes production ID-10 enablement.
+type ExperimentalCognitiveHintHook struct {
+	ExperimentalACIEnabled bool
+	ProductionACIEnabled   bool // Must be false; Core fails closed if true.
+	MaxHintBytes           int  // Defaults to 320 when <= 0; hard-capped at 1024.
+	ProposeHint            func(ctx context.Context, ev StepBoundaryEvent) (*ExperimentalCognitiveHintProposal, error)
+	OnRequestDelivered     func(ev ExperimentalRequestDeliveryEvent)
+}
+
 type Tools interface {
 	Specs([]string) []protocol.ToolSpec
 	Execute(context.Context, string, map[string]any, func(protocol.ToolOutput)) (protocol.ToolResult, error)

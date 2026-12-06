@@ -46,6 +46,17 @@ type Revocation struct {
 	Answered       int      `json:"answered"`
 }
 
+// FenceEpoch returns the database's current monotonic source-fence epoch (0 when no fence has been
+// recorded). Callers capture it at an authoritative read snapshot and pass it back to fenced writes
+// so any concurrent revocation invalidates the write fail-closed (CORE-ACI-01 / CORE-ACI-02).
+func (s *Store) FenceEpoch(ctx context.Context) (int64, error) {
+	var epoch int64
+	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(epoch), 0) FROM source_fences`).Scan(&epoch); err != nil {
+		return 0, err
+	}
+	return epoch, nil
+}
+
 // RevokeSession revokes the session sourceID in one write transaction: it walks the reverse index
 // from it - the sessions whose edges cite a reached session (derived_origins source_kind 'session'),
 // and the children a reached session started (session_relations, child_session edges) - fences every

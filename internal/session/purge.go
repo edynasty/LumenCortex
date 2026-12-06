@@ -523,14 +523,25 @@ func copiedIDs(ctx context.Context, conn *sql.Conn, d PrivacyDeletion) ([]string
 	return append(ids, candidates...), nil
 }
 
-// copyFilter selects other sessions' tool results, task results and Core-generated
-// knowledge indexes that name deleted content. A knowledge locator's cited paths
-// can contain private text too. User- and model-authored rows are not rewritten.
+// copyFilter selects other sessions' tool results, task results, Core-generated
+// knowledge indexes, and cognitive hints that name or derive from deleted content.
+// A locator's cited paths or session references can contain private identifiers too.
+// User- and model-authored rows are not rewritten.
 func copyFilter(ids []string) (string, []any) {
 	in, args := idList(ids)
 	match := strings.TrimSuffix(strings.Repeat("instr(json, ?) > 0 OR ", len(ids)), " OR ")
-	return `session_id NOT IN (` + in + `) AND (role = 'tool' OR (role = 'user' AND json_extract(json, '$.origin') IN ('task_result','knowledge','runtime_notice')))
-		AND (` + match + `)`, append(args, args...)
+	clause := `session_id NOT IN (` + in + `) AND (` +
+		`((role = 'tool' OR (role = 'user' AND json_extract(json, '$.origin') IN ('task_result','knowledge','runtime_notice','cognitive_hint'))) AND (` + match + `))` +
+		` OR (role = 'user' AND json_extract(json, '$.origin') = 'cognitive_hint' AND EXISTS (` +
+		`SELECT 1 FROM derived_origins d WHERE d.session_id = session_messages.session_id AND d.kind = 'message' ` +
+		`AND d.target_ref = 'message:' || session_messages.session_id || ':' || session_messages.seq ` +
+		`AND d.source_kind = 'session' AND d.source_ref IN (` + in + `)))` +
+		`)`
+	allArgs := make([]any, 0, len(args)*3)
+	allArgs = append(allArgs, args...)
+	allArgs = append(allArgs, args...)
+	allArgs = append(allArgs, args...)
+	return clause, allArgs
 }
 
 // removeCopies rewrites the copies among the transcript rows with rowid in (after, through]: a tool

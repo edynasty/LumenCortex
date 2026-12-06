@@ -234,6 +234,7 @@ var knownOrigins = map[string]bool{
 	protocol.OriginKnowledge:         true,
 	protocol.OriginSteer:             true,
 	protocol.OriginWorkerMessage:     true,
+	protocol.OriginCognitiveHint:     true,
 }
 
 // storedMessage is the public part of a stored row: no provider or internal field is read.

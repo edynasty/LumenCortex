@@ -23,6 +23,35 @@ import (
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
+// StepBoundaryEvent is CORE-ACI-01's authoritative read-only post-step-commit snapshot.
+type StepBoundaryEvent = agent.StepBoundaryEvent
+
+// StepBoundaryObserver is CORE-ACI-01's read-only callback fired strictly after a step commits
+// and before the next provider request.
+type StepBoundaryObserver = agent.StepBoundaryObserver
+
+// CognitiveHintExternalSource binds an external frozen precedent artifact cited by an experimental
+// cognitive hint (CORE-ACI-02).
+type CognitiveHintExternalSource = session.CognitiveHintExternalSource
+
+// ExperimentalCognitiveHintProposal is one bounded, typed, source-bound hint returned by an
+// explicitly authorized experimental ACI controller at an authoritative step boundary (CORE-ACI-02).
+type ExperimentalCognitiveHintProposal = agent.ExperimentalCognitiveHintProposal
+
+// ExperimentalRequestDeliveryEvent reports exact next-request transmission proof for an
+// experimental cognitive hint (CORE-ACI-02).
+type ExperimentalRequestDeliveryEvent = agent.ExperimentalRequestDeliveryEvent
+
+// ExperimentalACIOptions configures CORE-ACI-02's explicitly authorized experimental runner hook.
+// ProductionACIEnabled must always remain false; experimental wiring never authorizes production ID-10.
+type ExperimentalACIOptions = agent.ExperimentalCognitiveHintHook
+
+// ErrExperimentalACIProductionForbidden is returned fail-closed if ProductionACIEnabled is set.
+var ErrExperimentalACIProductionForbidden = agent.ErrExperimentalACIProductionForbidden
+
+// ErrExperimentalACILevel4Forbidden is returned fail-closed if a proposal requests Level 4 repair execution.
+var ErrExperimentalACILevel4Forbidden = agent.ErrExperimentalACILevel4Forbidden
+
 type AgentOptions struct {
 	// Cognition is resolved once at Runtime admission, before preparation can
 	// execute checks or call a model. Zero inherits persistent activation.
@@ -97,8 +126,14 @@ type AgentOptions struct {
 	// Enabled false runs none, and no model request is made for a review.
 	Review *ReviewOptions `json:"review,omitempty"`
 	// Debug configures safe-boundary observation; it never grants tool authority.
-	Debug     *AgentDebugOptions `json:"debug,omitempty"`
-	ownerRun  *managedRun
+	Debug *AgentDebugOptions `json:"debug,omitempty"`
+	// StepObserver is CORE-ACI-01's minimal read-only step-boundary observer (in-process only,
+	// never exposed via Host API v1 JSON). Default nil (disabled, zero overhead).
+	StepObserver StepBoundaryObserver `json:"-"`
+	// ExperimentalACI is CORE-ACI-02's explicitly authorized experimental cognitive hint wiring
+	// (in-process only, never exposed via Host API v1 JSON). ProductionACIEnabled must remain false.
+	ExperimentalACI *ExperimentalACIOptions `json:"-"`
+	ownerRun        *managedRun
 	hostStart *hostRunStart
 	// sessionTask marks an execution child launched under its parent Session, not the creating Turn.
 	sessionTask bool
@@ -439,6 +474,14 @@ func newRunID() (string, error) {
 func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOptions) (prepared *preparedRun, err error) {
 	if err := e.events.persistenceError(); err != nil {
 		return nil, err
+	}
+	if opts.ExperimentalACI != nil {
+		if opts.ExperimentalACI.ProductionACIEnabled {
+			return nil, ErrExperimentalACIProductionForbidden
+		}
+		if opts.ExperimentalACI.ExperimentalACIEnabled && (opts.maintenance || opts.parentSessionID != "") {
+			return nil, errors.New("experimental aci: cognitive hint hook is permitted only on top-level authorized experimental runs")
+		}
 	}
 	var launchBinding SessionRuntime
 	if opts.announceExecutionLaunch {
@@ -1089,7 +1132,9 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 			Cite:                citeIn(agentWorkspace),
 			Hooks:               e.hookRegistryForRun(),
 			Verifier:            verifier,
-			Reviewer:            reviewer,
+			Reviewer:             reviewer,
+			StepObserver:         opts.StepObserver,
+			ExperimentalHintHook: opts.ExperimentalACI,
 			DebugBoundary: func(ctx context.Context, point agent.DebugBoundary) error {
 				point.Agent = plan.agentID
 				// A worker renews its Task Lease claims at the model step boundary: the lease then expires
@@ -1218,6 +1263,17 @@ func (s agentStore) AppendMessage(ctx context.Context, id string, message protoc
 		return 0, 0, err
 	}
 	return s.store.AppendMessageTaskState(ctx, id, message.Role, message, write)
+}
+
+func (s agentStore) FenceEpoch(ctx context.Context) (int64, error) {
+	return s.store.FenceEpoch(ctx)
+}
+
+func (s agentStore) AppendCognitiveHint(ctx context.Context, w session.CognitiveHintWrite) (int64, bool, error) {
+	if w.Owner == (session.RunOwner{}) {
+		w.Owner = s.owner
+	}
+	return s.store.AppendCognitiveHint(ctx, w)
 }
 
 // Crash points for tests that kill the process (nil outside tests): the request is admitted but not

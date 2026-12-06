@@ -59,6 +59,10 @@ const (
 	// OriginWorkerMessage marks the user row a pushed worker message becomes (Hub collaboration §4): a
 	// message another agent of the root sent, delivered as a bounded aside instead of by worker_inbox.
 	OriginWorkerMessage = "worker_message"
+	// OriginCognitiveHint marks the user row an explicitly authorized experimental cognitive runner
+	// injects at an authoritative step boundary (CORE-ACI-02). It is never a user instruction or raw
+	// tool fact, and carries durable provenance edges for revocation and privacy purge.
+	OriginCognitiveHint = "cognitive_hint"
 )
 
 // Contents of the runtime rows the Hub control plane injects: a labelled aside the model reads as an
