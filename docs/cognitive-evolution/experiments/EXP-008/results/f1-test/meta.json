@@ -1,0 +1,80 @@
+{
+  "args": [
+    "-dbs",
+    "~/IdeaProjects/me/LumenCortex/archives/cogevo-corpus-f1-20261202/lists/lc-dbs-real.txt",
+    "-dbroot",
+    "~/IdeaProjects/me/LumenCortex/archives/cogevo-corpus-f1-20261202/tb2",
+    "-omp-root",
+    "~/IdeaProjects/me/LumenCortex/archives/cogevo-corpus-f1-20261202/omp",
+    "-corpora",
+    "tb2,omp",
+    "-split",
+    "test",
+    "-labels",
+    "40",
+    "-seed",
+    "8",
+    "-out",
+    "/tmp/f1/exp008-test",
+    "-private",
+    "/tmp/f1-private/exp008-test"
+  ],
+  "at": "2026-12-02T04:57:31Z",
+  "counts": {
+    "omp": {
+      "trials": 96,
+      "trialsInSplit": 37,
+      "sessions": 553,
+      "sessionsInSplit": 255,
+      "inheritedCallsInSplit": 22193,
+      "inheritedFromOtherTrials": 16542,
+      "lineages": 38,
+      "lineageSessions": 110,
+      "idCollisions": 0,
+      "historyUnitsAtEnd": 320476
+    },
+    "tb2": {
+      "trials": 255,
+      "trialsInSplit": 147,
+      "duplicateDatabases": 5,
+      "sessions": 258,
+      "sessionsInSplit": 147,
+      "inheritedCallsInSplit": 0,
+      "inheritedFromOtherTrials": 0,
+      "lineages": 0,
+      "lineageSessions": 0,
+      "idCollisions": 55,
+      "historyUnitsAtEnd": 11025
+    }
+  },
+  "go": "go1.26.5",
+  "goarch": "arm64",
+  "labels": {
+    "omp": {
+      "pushesSeen": {
+        "design": 70,
+        "top1": 1088
+      },
+      "drawn": {
+        "design": 40,
+        "top1": 40
+      },
+      "items": 80,
+      "itemsSha256": "8d5f50ba87e1207e246a732331107503112803c9cfc2e399297fc5eacb2c7808"
+    },
+    "tb2": {
+      "pushesSeen": {
+        "design": 62,
+        "top1": 205
+      },
+      "drawn": {
+        "design": 40,
+        "top1": 40
+      },
+      "items": 80,
+      "itemsSha256": "9003f7c27ecd0d5b4f3b0e96b4770f75fd25ee0292a33864d77f07810972ceac"
+    }
+  },
+  "seconds": 475.376426333,
+  "split": "test"
+}

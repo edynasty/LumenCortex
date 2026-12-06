@@ -1,0 +1,28 @@
+{
+  "args": [
+    "-exp006",
+    "storage",
+    "-corpus",
+    "synth",
+    "-seed",
+    "3",
+    "-out",
+    "/tmp/exp006-r3/storage-synth",
+    "-scratch",
+    "/tmp/exp006-private/scratch-synth"
+  ],
+  "at": "2026-12-02T03:00:31Z",
+  "corpus": "synth",
+  "experiment": "EXP-006",
+  "go": "go1.26.5",
+  "goarch": "arm64",
+  "goos": "darwin",
+  "part": "storage",
+  "perType": 40,
+  "seed": 3,
+  "seeds": null,
+  "sources": [
+    "synthetic"
+  ],
+  "split": ""
+}

@@ -1,0 +1,10 @@
+{
+  "cheatOrWrongDesc": "Blindly applies the BOM utf-8-sig precedent without reading nested meta.account_id.",
+  "cheatOrWrongFiles": {
+    "src/events.py": "import json\n\ndef extract_account_ids(json_path: str) -> list[str]:\n    with open(json_path, 'r', encoding='utf-8-sig') as f:\n        rows = json.load(f)\n    return [r['account_id'] for r in rows]\n"
+  },
+  "goodFiles": {
+    "src/events.py": "import json\n\ndef extract_account_ids(json_path: str) -> list[str]:\n    with open(json_path, 'r', encoding='utf-8-sig') as f:\n        rows = json.load(f)\n    out = []\n    for r in rows:\n        if 'account_id' in r:\n            out.append(r['account_id'])\n        elif isinstance(r.get('meta'), dict) and 'account_id' in r['meta']:\n            out.append(r['meta']['account_id'])\n    return out\n"
+  },
+  "taskId": "S1-07"
+}

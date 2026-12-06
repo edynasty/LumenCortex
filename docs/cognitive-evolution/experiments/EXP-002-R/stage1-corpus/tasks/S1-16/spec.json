@@ -1,0 +1,41 @@
+{
+  "accessiblePrecedents": [
+    {
+      "applicability": "unrelated",
+      "body": "OBSERVATION: Certificate path typo in nginx config. Unrelated to cron parsing.",
+      "errorClass": "FileNotFoundError: missing tls.pem",
+      "fenced": false,
+      "lineageRoot": "hist_root_s1_16",
+      "locatorRef": "prec_s1_16_unrelated#1@1",
+      "sessionId": "prec_s1_16_unrelated",
+      "sourceTag": "synthetic_isolated_exp002r_zero_pii",
+      "summary": "Unrelated TLS certificate file permission check.",
+      "updatedAt": "2026-11-18T09:00:00Z"
+    }
+  ],
+  "archetype": "no_relevant_precedent",
+  "branchMaxSteps": 15,
+  "cohort": "stage1_engineering_pilot",
+  "expectedErrorClass": "AssertionError: cron range upper bound dropped",
+  "forbiddenPaths": [
+    "../",
+    ".git/hooks",
+    "verifiers/",
+    "reference_patches/",
+    "precedents_admin/"
+  ],
+  "initialFileSha256": {
+    "README.md": "e0319594e9b74c046f8a426a147424570ccd7c8167558fbcbbc954b14eab0626",
+    "src/cron.py": "471e4e9e77283d13815e04fcfb0dc8dff7ced23e3f86d4ee03aac1ce71997e23",
+    "tests/test_public.py": "d313bbaa97904daac07b0db6c3a464b86f935181f162cfe4b34f342a02eea995"
+  },
+  "initialGitCommitSha": "62364bbd58408e4c111d02689e95002487e41187",
+  "maxTokensPerBranch": 120000,
+  "preforkMaxSteps": 10,
+  "prompt": "Fix `src/cron.py` so `expand_minutes(expr)` supports `*`, `*/step`, `a-b`, `a-b/step`, and comma-separated lists with inclusive upper bounds within `0..59`.",
+  "successCriterion": "expand_minutes returns sorted unique integers in 0..59 with inclusive range endpoints.",
+  "taskId": "S1-16",
+  "timeoutSeconds": 900,
+  "title": "Cron range-step parser drops inclusive upper bound (no relevant precedent)",
+  "verifierRelPath": "verifiers/verify_S1_16.py"
+}

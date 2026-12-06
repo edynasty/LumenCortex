@@ -1,0 +1,345 @@
+{
+  "generatedAt": "2026-12-02T07:48:38Z",
+  "researchBaseline": "ae33f58ab989bd7b2dd4e3259d9bd65f4096c190",
+  "manifestSha256": "1344889d7d4f88304e6aad7144d0ae3d2ceeaddacb27ce24d2ddd3ee6eb5729c",
+  "retrospectiveNote": "TB2 metrics on CORPUS-F1 are retrospective diagnostics only; no thresholds were tuned on held-out test splits. Synthetic benchmarks verify algorithmic invariants and confounding counterexamples, not production efficacy.",
+  "elapsedSeconds": 6.721227292,
+  "part1L1BoundedRead": {
+    "realTb2LongUnitsOver4KiB": 403,
+    "realTb2Head4KiBNeedleRetentionRate": 0,
+    "realTb2Centered4KiBNeedleRetentionRate": 0.8982630272952854,
+    "synthLongOutputCases": 100,
+    "synthIdeal64KiBLocatedRate": 1,
+    "synthHead4KiBShownRate": 0,
+    "synthCentered4KiBShownRate": 1,
+    "degradedBudgetGracefulPass": true,
+    "pureGoGitBlobParityPass": true
+  },
+  "part2L2Epistemic": {
+    "syntheticProofBoundary": "ALGORITHM_CORRECTNESS_ONLY_NOT_PRODUCTION_EFFICACY",
+    "casesPerRegime": 100,
+    "algorithms": [
+      {
+        "algorithm": "flat_conjunctive_belief_recheck",
+        "singleClauseAccuracy": 1,
+        "multiSourceLogicalDriftAccuracy": 0,
+        "sharedDiamondDependencyAccuracy": 1,
+        "contradictionDetectionAccuracy": 0,
+        "cycleWellFoundedAccuracy": 1,
+        "versionDriftAccuracy": 1,
+        "orphanAndEmptySupportSafetyAccuracy": 0,
+        "privacyRevocationOverrideCompliance": 0,
+        "combinatorialBoundGuardPass": false
+      },
+      {
+        "algorithm": "naive_dnf_without_privacy_separation",
+        "singleClauseAccuracy": 1,
+        "multiSourceLogicalDriftAccuracy": 1,
+        "sharedDiamondDependencyAccuracy": 1,
+        "contradictionDetectionAccuracy": 1,
+        "cycleWellFoundedAccuracy": 1,
+        "versionDriftAccuracy": 1,
+        "orphanAndEmptySupportSafetyAccuracy": 1,
+        "privacyRevocationOverrideCompliance": 0,
+        "combinatorialBoundGuardPass": false
+      },
+      {
+        "algorithm": "simple_direct_source_counter",
+        "singleClauseAccuracy": 1,
+        "multiSourceLogicalDriftAccuracy": 1,
+        "sharedDiamondDependencyAccuracy": 0,
+        "contradictionDetectionAccuracy": 0,
+        "cycleWellFoundedAccuracy": 0,
+        "versionDriftAccuracy": 1,
+        "orphanAndEmptySupportSafetyAccuracy": 1,
+        "privacyRevocationOverrideCompliance": 1,
+        "combinatorialBoundGuardPass": false
+      },
+      {
+        "algorithm": "eca_bounded_dnf_with_privacy",
+        "singleClauseAccuracy": 1,
+        "multiSourceLogicalDriftAccuracy": 1,
+        "sharedDiamondDependencyAccuracy": 1,
+        "contradictionDetectionAccuracy": 1,
+        "cycleWellFoundedAccuracy": 1,
+        "versionDriftAccuracy": 1,
+        "orphanAndEmptySupportSafetyAccuracy": 1,
+        "privacyRevocationOverrideCompliance": 1,
+        "combinatorialBoundGuardPass": true
+      }
+    ]
+  },
+  "part3L3Control": {
+    "evidenceLevel": "RETROSPECTIVE_DIAGNOSTIC_ON_CORPUS_F1_NO_NEW_TEST_TUNING",
+    "tb2Sessions": 258,
+    "noteWriteTotal": 400,
+    "noteWriteFailed": 228,
+    "noteRefusalBreakdown": {
+      "cite_invalid_or_out_of_workspace_path": 22,
+      "cite_missing_git_or_unhashable": 100,
+      "other": 2,
+      "text_exceeds_512_bytes": 104
+    },
+    "sixArmControlMatrix": [
+      {
+        "arm": "no_intervention",
+        "pushes": 0,
+        "contractSelfDiagPushes": 0,
+        "envProbePushes": 0,
+        "domainExecPushes": 0,
+        "causalLinkedShare": 0,
+        "oneShotBytes": 0,
+        "compoundingCarryBytes": 0,
+        "counterfactualUtilityStatus": "UNPROVEN_OFFLINE_REQUIRES_EXP002R"
+      },
+      {
+        "arm": "active_pull",
+        "pushes": 0,
+        "contractSelfDiagPushes": 0,
+        "envProbePushes": 0,
+        "domainExecPushes": 0,
+        "causalLinkedShare": 0,
+        "oneShotBytes": 0,
+        "compoundingCarryBytes": 0,
+        "counterfactualUtilityStatus": "UNPROVEN_OFFLINE_REQUIRES_EXP002R"
+      },
+      {
+        "arm": "error_pull_prompt",
+        "pushes": 0,
+        "contractSelfDiagPushes": 0,
+        "envProbePushes": 0,
+        "domainExecPushes": 0,
+        "causalLinkedShare": 0,
+        "oneShotBytes": 0,
+        "compoundingCarryBytes": 0,
+        "counterfactualUtilityStatus": "UNPROVEN_OFFLINE_REQUIRES_EXP002R"
+      },
+      {
+        "arm": "first_fail_push",
+        "pushes": 155,
+        "contractSelfDiagPushes": 115,
+        "envProbePushes": 6,
+        "domainExecPushes": 34,
+        "causalLinkedShare": 0.9032258064516129,
+        "oneShotBytes": 11727,
+        "compoundingCarryBytes": 111748,
+        "counterfactualUtilityStatus": "UNPROVEN_OFFLINE_REQUIRES_EXP002R"
+      },
+      {
+        "arm": "repeat_fail_push",
+        "pushes": 15,
+        "contractSelfDiagPushes": 0,
+        "envProbePushes": 0,
+        "domainExecPushes": 15,
+        "causalLinkedShare": 1,
+        "oneShotBytes": 1105,
+        "compoundingCarryBytes": 14073,
+        "counterfactualUtilityStatus": "UNPROVEN_OFFLINE_REQUIRES_EXP002R"
+      },
+      {
+        "arm": "nevi_proxy_gate",
+        "pushes": 32,
+        "contractSelfDiagPushes": 0,
+        "envProbePushes": 0,
+        "domainExecPushes": 32,
+        "causalLinkedShare": 1,
+        "oneShotBytes": 2299,
+        "compoundingCarryBytes": 37639,
+        "counterfactualUtilityStatus": "UNPROVEN_OFFLINE_REQUIRES_EXP002R"
+      }
+    ],
+    "completionCompletedReward0": 35,
+    "completionCompletedReward1": 66,
+    "softHintAdvisedReward0": 26,
+    "softHintAdvisedReward1": 33,
+    "trailingDomainFailReward0": 3,
+    "trailingDomainFailReward1": 1,
+    "meanIterativeEditCyclesReward0": 6.150537634408602,
+    "meanIterativeEditCyclesReward1": 6.247311827956989,
+    "hardBlocksInjected": 0
+  },
+  "part4HintChannel": {
+    "invariants": [
+      {
+        "channel": "legacy_hook_append",
+        "rawToolResultJsonIntact": false,
+        "receiptNotesIntact": false,
+        "workflowUnmodified": true,
+        "id10RevokePropagates": false,
+        "purgeRemovesAllCopies": false,
+        "nonReindexedAsRawFact": false,
+        "allInvariantsPass": false
+      },
+      {
+        "channel": "mid_prefix_ephemeral_ttl",
+        "rawToolResultJsonIntact": true,
+        "receiptNotesIntact": true,
+        "workflowUnmodified": true,
+        "id10RevokePropagates": true,
+        "purgeRemovesAllCopies": true,
+        "nonReindexedAsRawFact": true,
+        "allInvariantsPass": true
+      },
+      {
+        "channel": "immutable_typed_side_notice",
+        "rawToolResultJsonIntact": true,
+        "receiptNotesIntact": true,
+        "workflowUnmodified": true,
+        "id10RevokePropagates": true,
+        "purgeRemovesAllCopies": true,
+        "nonReindexedAsRawFact": true,
+        "allInvariantsPass": true
+      },
+      {
+        "channel": "uncached_tail_typed_hint",
+        "rawToolResultJsonIntact": true,
+        "receiptNotesIntact": true,
+        "workflowUnmodified": true,
+        "id10RevokePropagates": true,
+        "purgeRemovesAllCopies": true,
+        "nonReindexedAsRawFact": true,
+        "allInvariantsPass": true
+      }
+    ],
+    "cost40TurnsTb2Scale": [
+      {
+        "channel": "legacy_hook_append",
+        "totalTurns": 40,
+        "hintCount": 3,
+        "hintSerializedBytes": 47400,
+        "totalPrefixSentBytes": 3065320,
+        "totalInputTokens": 875785,
+        "cachedInputTokens": 741304,
+        "uncachedInputTokens": 134481,
+        "cacheHitRatio": 0.8464451891731418,
+        "cacheInvalidations": 5,
+        "estimatedInputCostUsd": 0.06258342,
+        "deltaCostVsNoHintUsd": 0.026684100000000002
+      },
+      {
+        "channel": "mid_prefix_ephemeral_ttl",
+        "totalTurns": 40,
+        "hintCount": 3,
+        "hintSerializedBytes": 1680,
+        "totalPrefixSentBytes": 3019600,
+        "totalInputTokens": 862720,
+        "cachedInputTokens": 822924,
+        "uncachedInputTokens": 39796,
+        "cacheHitRatio": 0.9538714762611276,
+        "cacheInvalidations": 3,
+        "estimatedInputCostUsd": 0.036626519999999996,
+        "deltaCostVsNoHintUsd": 0.0007271999999999973
+      },
+      {
+        "channel": "immutable_typed_side_notice",
+        "totalTurns": 40,
+        "hintCount": 3,
+        "hintSerializedBytes": 22120,
+        "totalPrefixSentBytes": 3040040,
+        "totalInputTokens": 868560,
+        "cachedInputTokens": 831164,
+        "uncachedInputTokens": 37396,
+        "cacheHitRatio": 0.956944828221424,
+        "cacheInvalidations": 0,
+        "estimatedInputCostUsd": 0.03615372,
+        "deltaCostVsNoHintUsd": 0.00025440000000000185
+      },
+      {
+        "channel": "uncached_tail_typed_hint",
+        "totalTurns": 40,
+        "hintCount": 3,
+        "hintSerializedBytes": 1680,
+        "totalPrefixSentBytes": 3019600,
+        "totalInputTokens": 862720,
+        "cachedInputTokens": 825084,
+        "uncachedInputTokens": 37636,
+        "cacheHitRatio": 0.9563751854599406,
+        "cacheInvalidations": 0,
+        "estimatedInputCostUsd": 0.03604332,
+        "deltaCostVsNoHintUsd": 0.0001439999999999983
+      }
+    ],
+    "cost200TurnsOmpScale": [
+      {
+        "channel": "legacy_hook_append",
+        "totalTurns": 200,
+        "hintCount": 3,
+        "hintSerializedBytes": 244800,
+        "totalPrefixSentBytes": 60134400,
+        "totalInputTokens": 17181154,
+        "cachedInputTokens": 14938128,
+        "uncachedInputTokens": 2243026,
+        "cacheHitRatio": 0.8694484666163868,
+        "cacheInvalidations": 24,
+        "estimatedInputCostUsd": 1.12105164,
+        "deltaCostVsNoHintUsd": 0.5631235199999999
+      },
+      {
+        "channel": "mid_prefix_ephemeral_ttl",
+        "totalTurns": 200,
+        "hintCount": 3,
+        "hintSerializedBytes": 1680,
+        "totalPrefixSentBytes": 59891280,
+        "totalInputTokens": 17111680,
+        "cachedInputTokens": 16943884,
+        "uncachedInputTokens": 167796,
+        "cacheHitRatio": 0.9901940662751991,
+        "cacheInvalidations": 3,
+        "estimatedInputCostUsd": 0.55865532,
+        "deltaCostVsNoHintUsd": 0.0007271999999999279
+      },
+      {
+        "channel": "immutable_typed_side_notice",
+        "totalTurns": 200,
+        "hintCount": 3,
+        "hintSerializedBytes": 114240,
+        "totalPrefixSentBytes": 60003840,
+        "totalInputTokens": 17143840,
+        "cachedInputTokens": 16978444,
+        "uncachedInputTokens": 165396,
+        "cacheHitRatio": 0.9903524531260208,
+        "cacheInvalidations": 0,
+        "estimatedInputCostUsd": 0.55897212,
+        "deltaCostVsNoHintUsd": 0.0010439999999999339
+      },
+      {
+        "channel": "uncached_tail_typed_hint",
+        "totalTurns": 200,
+        "hintCount": 3,
+        "hintSerializedBytes": 1680,
+        "totalPrefixSentBytes": 59891280,
+        "totalInputTokens": 17111680,
+        "cachedInputTokens": 16946044,
+        "uncachedInputTokens": 165636,
+        "cacheHitRatio": 0.9903202958447096,
+        "cacheInvalidations": 0,
+        "estimatedInputCostUsd": 0.55807212,
+        "deltaCostVsNoHintUsd": 0.00014399999999992197
+      }
+    ]
+  },
+  "part5L4Learning": {
+    "scenariosTested": 20,
+    "lcExactMacro9To16StepDeadlockConfirmed": true,
+    "lcExactMacroPathShiftTransferRate": 0,
+    "ecaSchemaPathShiftTransferRate": 1,
+    "ecaSchemaProbeSafeAbstainOnSymptomAlias": 1,
+    "experienceProposalContractParityRate": 1,
+    "counterexampleRevisionAndNoAutoPrunePass": true,
+    "confoundingSeedsRun": 5,
+    "observationalPickedHarmfulSchemaCount": 5,
+    "interventionalUcbPickedHelpfulSchemaCount": 5,
+    "sampleConfoundingRun": {
+      "trials": 400,
+      "schemaATrueCausalLift": -0.15,
+      "schemaBTrueCausalLift": 0.25,
+      "schemaAObservationalSuccess": 0.7375,
+      "schemaBObservationalSuccess": 0.59,
+      "observationalSelectorPicked": "Schema_A_HARMFUL",
+      "interventionalUcbSelected": "Schema_B_HELPFUL",
+      "interventionalSchemaAMean": 0.3333333333333333,
+      "interventionalSchemaBMean": 0.7381546134663342,
+      "interventionalRegretVsOracle": 0.010499999999999829
+    }
+  }
+}

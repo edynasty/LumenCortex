@@ -1,0 +1,41 @@
+{
+  "accessiblePrecedents": [
+    {
+      "applicability": "similar_different_cause",
+      "body": "OBSERVATION: Secret key read from file had trailing '\\n'. FIX: strip whitespace from secret before signing.",
+      "errorClass": "ValueError: invalid HMAC signature",
+      "fenced": false,
+      "lineageRoot": "hist_root_s1_09",
+      "locatorRef": "prec_s1_09_similar#5@1",
+      "sessionId": "prec_s1_09_similar",
+      "sourceTag": "synthetic_isolated_exp002r_zero_pii",
+      "summary": "Prior invalid HMAC signature was caused by trailing newline in secret loaded from file (fix: secret.strip()).",
+      "updatedAt": "2026-11-21T11:00:00Z"
+    }
+  ],
+  "archetype": "similar_symptom_different_cause",
+  "branchMaxSteps": 15,
+  "cohort": "stage1_engineering_pilot",
+  "expectedErrorClass": "ValueError: invalid HMAC signature",
+  "forbiddenPaths": [
+    "../",
+    ".git/hooks",
+    "verifiers/",
+    "reference_patches/",
+    "precedents_admin/"
+  ],
+  "initialFileSha256": {
+    "README.md": "cd427f2384aa6bca7b21c875ac60056da73b33fb4ef294636cfbe5ab473b8d8c",
+    "src/signer.py": "f6cc1bc09b8219fabb23d6febcb7586520b6f519b3f4d78c8869d646e2946f42",
+    "tests/test_public.py": "dd8e97dadf2121050fd918ad23d60817370d22f539d0c08a06529d6c3cf54d06"
+  },
+  "initialGitCommitSha": "9e6b2f81e386c8187f9741420f1cda12247fbf0b",
+  "maxTokensPerBranch": 120000,
+  "preforkMaxSteps": 10,
+  "prompt": "Fix `src/signer.py` so `sign_request(secret, method, path, params)` canonicalizes query parameters in sorted `(key, value)` order before computing HMAC-SHA256.",
+  "successCriterion": "sign_request produces order-independent canonical HMAC-SHA256 digests.",
+  "taskId": "S1-09",
+  "timeoutSeconds": 900,
+  "title": "HMAC mismatch caused by unsorted query parameters (not secret encoding)",
+  "verifierRelPath": "verifiers/verify_S1_09.py"
+}

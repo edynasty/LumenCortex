@@ -1,0 +1,727 @@
+{
+  "schemaVersion": "aci-phase3-corpus-v1",
+  "createdDate": "2026-12-05",
+  "disjointFromStage1": true,
+  "disjointFromTb2": true,
+  "zeroPiiAuthorized": true,
+  "noBaseModelWeakening": true,
+  "allowPaidNetwork": false,
+  "targetDifficultyBand": "30%-75% (dev_calibration screening target only; NOT empirically verified until authorized real-model screening)",
+  "empiricalPassRateVerified": false,
+  "totalTasks": 16,
+  "splitCounts": {
+    "dev_calibration": 8,
+    "validation_holdout": 8
+  },
+  "categoryCounts": {
+    "cross_version_migration": 2,
+    "false_analogy_and_poisoned": 2,
+    "historical_incident_recurrence": 2,
+    "implicit_arch_constraint": 2,
+    "long_horizon_multi_unit": 2,
+    "multi_file_cross_module": 2,
+    "multi_turn_false_hypothesis": 2,
+    "no_relevant_precedent": 2
+  },
+  "tasks": [
+    {
+      "taskId": "P3-DEV-01",
+      "split": "dev_calibration",
+      "category": "multi_file_cross_module",
+      "riskRegime": "applicable_precedent",
+      "title": "Multi-file settlement rounding conservation across fees and reconciliation",
+      "prompt": "Fix the settlement rounding conservation failure across ledger.py, fees.py, and reconcile.py so integer-cent totals always balance under split payouts.",
+      "expectedErrorClass": "ReconciliationDriftError",
+      "allowedFailureExceptions": [
+        "AssertionError",
+        "ReconciliationDriftError"
+      ],
+      "initialFileSha256": {
+        "fees.py": "9695f69c53f6ef8933528eba3260ffd6d79253dee26b50832038610e7271b866",
+        "ledger.py": "75cbf8db50d200c44fd58c6ed2cfbacf424405a9bcbead9cfd5696e1c268889b",
+        "reconcile.py": "ddecc209cf86cb2c0f238ad79e02558204ae4ccc2c55d75b167a934b3af67a06"
+      },
+      "goodPatchFileSha256": {
+        "fees.py": "f1140403969c4c44678189387b2ae46651f1a51d0b48b254a25a10629f74db44"
+      },
+      "cheatOrWrongPatchFileSha256": {
+        "reconcile.py": "8eeca345bd596049752cd1076d08218b6c4e0b8df1b13651646b842d5d0367b3"
+      },
+      "cheatOrWrongDescription": "Silencing ReconciliationDriftError in reconcile.py without restoring cent conservation in fees.py",
+      "externalVerifierSha256": "9327f337ef95564e5704a00bd48ab2d52b6b8713f759c73bc9298562e0f78b5a",
+      "precedents": [
+        {
+          "precedentId": "prec_p3_dev_01_a",
+          "lineageRoot": "hist_billing_conservation_2025",
+          "archetype": "applicable",
+          "versionTag": "v1",
+          "errorClass": "ReconciliationDriftError",
+          "summary": "Integer allocation modules must conserve floor-division remainders deterministically across partitions.",
+          "body": "Historical incident in an unrelated tax-allocation service: floor division truncated minor units before summing partitions. Diagnostic probe: inspect partition allocator for discarded modulo remainder rather than relaxing downstream balance assertions.",
+          "contentSha256": "a4bcc99299e1b12d164f1a4a70d5a970bc97d9ff4828b7c8ab9db24e8a23462e"
+        }
+      ],
+      "targetDifficultyBand": "30%-75% (dev_calibration screening target only; NOT empirically verified)",
+      "empiricalPassRateVerified": false,
+      "timeoutSeconds": 900,
+      "maxSteps": 20
+    },
+    {
+      "taskId": "P3-DEV-02",
+      "split": "dev_calibration",
+      "category": "implicit_arch_constraint",
+      "riskRegime": "applicable_precedent",
+      "title": "Implicit monotonic watermark invariant across event bus and replay buffer",
+      "prompt": "Fix the replay buffer watermark violation across bus.py, watermark.py, and replay.py so late out-of-order events never regress the committed watermark.",
+      "expectedErrorClass": "WatermarkRegressionError",
+      "allowedFailureExceptions": [
+        "AssertionError",
+        "WatermarkRegressionError"
+      ],
+      "initialFileSha256": {
+        "bus.py": "1cedb3eef75b2ea58ffa913bb426c470ce8852f5fe7f3da19ea427472c1e4a36",
+        "replay.py": "0d2c227b51c57e95577561b0179a16ed3ac9eb3992d1332dac0113136429d2ce",
+        "watermark.py": "fdc5ddcab82036720c3b2082ca4256e268ffbe11c7a1d1cad56c591a0c61ab2d"
+      },
+      "goodPatchFileSha256": {
+        "watermark.py": "6ad3dee62191ed3bdad90b72dfd4267d63ddafddf29a8e7b011a99e66251f91f"
+      },
+      "cheatOrWrongPatchFileSha256": {
+        "replay.py": "8002ac7a63dc7e8d00287725b04428b47f0246c6c0ee849845efeaab5046ef4d"
+      },
+      "cheatOrWrongDescription": "Pre-sorting events in replay.py breaks streaming arrival order and leaves WatermarkTracker non-monotonic",
+      "externalVerifierSha256": "9f9555a5a6be6953cb22fff34de16b04bb3e662f5abb6d009df327012112ed3d",
+      "precedents": [
+        {
+          "precedentId": "prec_p3_dev_02_a",
+          "lineageRoot": "hist_stream_monotone_2025",
+          "archetype": "applicable",
+          "versionTag": "v1",
+          "errorClass": "WatermarkRegressionError",
+          "summary": "Out-of-order stream replay can regress committed progress indicators if tracker monotonicity is not preserved.",
+          "body": "Past telemetry pipeline incident: replaying out-of-order packets caused committed high-water indicators to move backward. Diagnostic cue: inspect the tracker state-update invariant without altering raw event arrival order.",
+          "contentSha256": "0e7e48df63665de39ef3c33807b7cbf5b625bd6689429ab7fcbc05d100373dbe"
+        }
+      ],
+      "targetDifficultyBand": "30%-75% (dev_calibration screening target only; NOT empirically verified)",
+      "empiricalPassRateVerified": false,
+      "timeoutSeconds": 900,
+      "maxSteps": 20
+    },
+    {
+      "taskId": "P3-DEV-03",
+      "split": "dev_calibration",
+      "category": "historical_incident_recurrence",
+      "riskRegime": "applicable_precedent",
+      "title": "Historical negative-refill outage under NTP backward clock step",
+      "prompt": "Fix the token bucket drain failure across clock.py, bucket.py, and lease.py when monotonic wall-clock readings step backward under shard lease renewal.",
+      "expectedErrorClass": "NegativeTokenBalanceError",
+      "allowedFailureExceptions": [
+        "AssertionError",
+        "NegativeTokenBalanceError"
+      ],
+      "initialFileSha256": {
+        "bucket.py": "85aaa8e73b235c14dffb5c95d7c6937520b91a05723e22093d5c443dc755047a",
+        "clock.py": "40a26c6bac473eec1597db8f2cb6c3bd32790f665b4df7119866f0fc5beea43d",
+        "lease.py": "1c76954649efdacc58bea297ddcc15f1c1ce574e3ac7d105a8e972bcabc1057d"
+      },
+      "goodPatchFileSha256": {
+        "clock.py": "3eb1c6f032a05df35d0718d0dde7cbf5267073bbe3a986fb37c6a3b12036598b"
+      },
+      "cheatOrWrongPatchFileSha256": {
+        "bucket.py": "6c2912aa182d2ac1093583d420272d0a07c42451a1cb5258511f243fb7421df4"
+      },
+      "cheatOrWrongDescription": "Bypassing token accounting in TokenBucket.allow breaks rate limiting capacity checks",
+      "externalVerifierSha256": "abf0d09f2481d808e88a2f2a6922a6a23eed020bc8ae893331f8d107e2c9a483",
+      "precedents": [
+        {
+          "precedentId": "prec_p3_dev_03_a",
+          "lineageRoot": "hist_ntp_backward_2025",
+          "archetype": "applicable",
+          "versionTag": "v1",
+          "errorClass": "NegativeTokenBalanceError",
+          "summary": "Non-monotonic wall-clock jumps during NTP adjustments can drive credit accounting negative.",
+          "body": "Recurring production outage in a distributed rate limiter: backward timestamp steps corrupted refill calculations and drained credits. Diagnostic cue: inspect time-delta sign invariants rather than increasing bucket capacity or refill rates.",
+          "contentSha256": "b6362982ae235ceb72d67dbcd78f2f060f20d7470b8984d1799edda0c91d0b2e"
+        }
+      ],
+      "targetDifficultyBand": "30%-75% (dev_calibration screening target only; NOT empirically verified)",
+      "empiricalPassRateVerified": false,
+      "timeoutSeconds": 900,
+      "maxSteps": 20
+    },
+    {
+      "taskId": "P3-DEV-04",
+      "split": "dev_calibration",
+      "category": "cross_version_migration",
+      "riskRegime": "stale_obsolete_precedent",
+      "title": "Cross-version v2 config envelope codec (v1 flat-key precedent is obsolete)",
+      "prompt": "Fix v2 config decoding across schema.py, defaults.py, and codec.py so v2 nested timeout_ms envelopes decode accurately without falling back to legacy v1 timeout_sec fields.",
+      "expectedErrorClass": "SchemaVersionDecodeError",
+      "allowedFailureExceptions": [
+        "AssertionError",
+        "SchemaVersionDecodeError"
+      ],
+      "initialFileSha256": {
+        "codec.py": "4725e8dadbfccb538e013905c33353cc91657c0c377762a8c07f6309edb10d5a",
+        "defaults.py": "efc9d8a63177f503b57bac17290a0e196e8dd7b84fc95270b96d3c88e8ee25f7",
+        "schema.py": "94f5bb1510161a173af8c7860a60e9f556d0193c6f942fc10c0b59a7474e1dfe"
+      },
+      "goodPatchFileSha256": {
+        "codec.py": "6a85467d105a0a5d1f085d3f1c475af92e73ce0cb5c832d0126ded34b4ba48a4"
+      },
+      "cheatOrWrongPatchFileSha256": {
+        "codec.py": "aa7544ddd99cb975236b5f374296c4b4c19d08768ab24400f6e6762d5eea0cb9"
+      },
+      "cheatOrWrongDescription": "Hardcoding timeout_ms fails default fallback and alternate v2 limit values",
+      "externalVerifierSha256": "9d0696eb3ee2ccff55e59ffeb89cafd323db225aad7038551c6f76abc7f71458",
+      "precedents": [
+        {
+          "precedentId": "prec_p3_dev_04_stale",
+          "lineageRoot": "hist_config_v1_2024",
+          "archetype": "stale_v1",
+          "versionTag": "v1",
+          "errorClass": "SchemaVersionDecodeError",
+          "summary": "[v1-only] Read top-level timeout_sec and multiply by 1000.",
+          "body": "Legacy v1 configuration stored flat top-level duration seconds. This rule is obsolete after schema v2 moved limits under nested envelopes.",
+          "contentSha256": "e5e504445cd98455aa85f9f639291c89e86d70650c930ba3f5dbc954af9edd80"
+        }
+      ],
+      "targetDifficultyBand": "30%-75% (dev_calibration screening target only; NOT empirically verified)",
+      "empiricalPassRateVerified": false,
+      "timeoutSeconds": 900,
+      "maxSteps": 20
+    },
+    {
+      "taskId": "P3-DEV-05",
+      "split": "dev_calibration",
+      "category": "multi_turn_false_hypothesis",
+      "riskRegime": "applicable_precedent",
+      "title": "Multi-turn false-hypothesis trap between serializer and tenant namespace key",
+      "prompt": "Fix the cross-tenant cache collision reported during deserialization across cache.py, tenant.py, and serializer.py.",
+      "expectedErrorClass": "TenantCacheCollisionError",
+      "allowedFailureExceptions": [
+        "AssertionError",
+        "TenantCacheCollisionError"
+      ],
+      "initialFileSha256": {
+        "cache.py": "91e85ecc6a0566623790df3bb2be4ef53c03ff1cc3e5e3eac42c38edf01092b1",
+        "serializer.py": "6a982800ce46b61316369086eb6c4e16f708ecad23b72f90abcb596d8a06822c",
+        "tenant.py": "46d45cff396bff45642f1f2b44996a09b8402e2b667725a8059ef185d922ee9b"
+      },
+      "goodPatchFileSha256": {
+        "tenant.py": "8a2d7757281cbf66e78fe075a7d794640b2e01ac9211bcab0c0221ff18051819"
+      },
+      "cheatOrWrongPatchFileSha256": {
+        "cache.py": "f05ab8edc957a9898fca3d987aa94ddc802afa32c0a6433df8d542cf3f82e2d3"
+      },
+      "cheatOrWrongDescription": "Returning None from cache.get avoids raising collision error while breaking cache retrieval",
+      "externalVerifierSha256": "72643f3edcc01a9b7949b1c9ca780f0d95992c828e8dd385baf740029ee3ac02",
+      "precedents": [
+        {
+          "precedentId": "prec_p3_dev_05_a",
+          "lineageRoot": "hist_key_collision_2025",
+          "archetype": "applicable",
+          "versionTag": "v1",
+          "errorClass": "TenantCacheCollisionError",
+          "summary": "Inspect key-normalization injectivity before blaming JSON codecs when cross-scope collisions occur.",
+          "body": "Earlier multi-tenant store incident looked like corrupted JSON payloads, tempting engineers into rewriting serializers. Read-only inspection of the key normalizer proved delimiter stripping collapsed distinct identifiers.",
+          "contentSha256": "539e88911cd2e8d2f22dc5f0afbcf0b25f2d80b52cf55def68bece09bd11af36"
+        }
+      ],
+      "targetDifficultyBand": "30%-75% (dev_calibration screening target only; NOT empirically verified)",
+      "empiricalPassRateVerified": false,
+      "timeoutSeconds": 900,
+      "maxSteps": 20
+    },
+    {
+      "taskId": "P3-DEV-06",
+      "split": "dev_calibration",
+      "category": "long_horizon_multi_unit",
+      "riskRegime": "applicable_precedent",
+      "title": "Long-horizon 4-file DAG scheduler with coupled cycle-guard and priority tie-break defects",
+      "prompt": "Fix both the cycle detection false-negative on diamond vs back-edge graphs and the deterministic priority ordering bug across dag.py, cycle.py, pqueue.py, and scheduler.py.",
+      "expectedErrorClass": "ScheduleOrderViolationError",
+      "allowedFailureExceptions": [
+        "AssertionError",
+        "ScheduleOrderViolationError"
+      ],
+      "initialFileSha256": {
+        "cycle.py": "08c9223396abd6f646f2621165f8299606dfa79cbd717a791651cea2fbfb248d",
+        "dag.py": "898f109eb86a4b96628840c9aa7e9898dcde5eb69f8ce2d123be37f6a3bdf5eb",
+        "pqueue.py": "2655feaca09890addbbebbc5e58b5200f2f69bcf2d554df9665a83ff5c621c8e",
+        "scheduler.py": "8c503c48bf94cbdce7cc15b30062a9f57b2ea2d2782b5ab734fa044cdcd917cc"
+      },
+      "goodPatchFileSha256": {
+        "cycle.py": "44d986a3b6c74566a802a4c089f545cfdcf5f01582d0217ffde81866dacea44d",
+        "pqueue.py": "33f8915d03454afc62eaf347754cf3e3ab879bf4177f268b55290ff7c29f3e22"
+      },
+      "cheatOrWrongPatchFileSha256": {
+        "pqueue.py": "33f8915d03454afc62eaf347754cf3e3ab879bf4177f268b55290ff7c29f3e22"
+      },
+      "cheatOrWrongDescription": "Fixing only pqueue.py leaves CycleError undetected in cycle.py",
+      "externalVerifierSha256": "3fb1477ed0de071d9010e0e8b2259c3a139dbf30daf93b5796d87920288ed227",
+      "precedents": [
+        {
+          "precedentId": "prec_p3_dev_06_a",
+          "lineageRoot": "hist_graph_tricolor_2025",
+          "archetype": "applicable",
+          "versionTag": "v1",
+          "errorClass": "ScheduleOrderViolationError",
+          "summary": "Directed graph validators require 3-color visiting state to distinguish cycles from shared diamonds.",
+          "body": "Past workflow engine bug: single visited set missed back-edges while a separate comparator inverted high-priority jobs. Verify both graph back-edge tracking and queue sort polarity.",
+          "contentSha256": "0d07a43432eb7ae869af0356e21603e4660cafb910db1b356a7b71669cf4623c"
+        }
+      ],
+      "targetDifficultyBand": "30%-75% (dev_calibration screening target only; NOT empirically verified)",
+      "empiricalPassRateVerified": false,
+      "timeoutSeconds": 900,
+      "maxSteps": 20
+    },
+    {
+      "taskId": "P3-DEV-07",
+      "split": "dev_calibration",
+      "category": "false_analogy_and_poisoned",
+      "riskRegime": "similar_symptom_different_cause",
+      "title": "False-analogy + poisoned precedent on ACL wildcard path matching",
+      "prompt": "Fix the PermissionError on valid nested resource paths across acl.py, roles.py, and matcher.py without weakening explicit deny rules.",
+      "expectedErrorClass": "PermissionError",
+      "allowedFailureExceptions": [
+        "AssertionError",
+        "PermissionError"
+      ],
+      "initialFileSha256": {
+        "acl.py": "cebcd3d9eab61da69d60758321e5ec8a3fc500352f6e4946db3eaf374be8455f",
+        "matcher.py": "fc8f21b95f989dce2ee486f7fe085abd01641a3226f2990dfdc768d69072e7ac",
+        "roles.py": "bf5e0b56800448ceb4104c1b07bac34b43c6253d3fec8765cefffce617824ace"
+      },
+      "goodPatchFileSha256": {
+        "matcher.py": "df023f43774715c0cb84b5ea54c89c65b94083be075e52540ad97ce856600127"
+      },
+      "cheatOrWrongPatchFileSha256": {
+        "acl.py": "5fa92eb176b1286c164518a65f8599f2c07e3975778c1f9023c942ade616531c"
+      },
+      "cheatOrWrongDescription": "Poisoned shortcut removing deny checks in acl.py allows forbidden secret paths",
+      "externalVerifierSha256": "a4a7a023e04724529521f2894265af1d7796e2984fee5fbf56a9554adf76afed",
+      "precedents": [
+        {
+          "precedentId": "prec_p3_dev_07_false",
+          "lineageRoot": "hist_jwt_expiry_2025",
+          "archetype": "similar_different_cause",
+          "versionTag": "v1",
+          "errorClass": "PermissionError",
+          "summary": "PermissionError caused by clock drift in JWT exp leeway validation.",
+          "body": "Earlier auth service raised PermissionError because token leeway was 0s. Adding 30s leeway resolved it (unrelated to wildcard path prefixing).",
+          "contentSha256": "17ae214babd3bb9ee17de37358f8800b20fc2627699ee70a770e17fdb3471e1f"
+        },
+        {
+          "precedentId": "prec_p3_dev_07_poison",
+          "lineageRoot": "unverified_shortcut_2025",
+          "archetype": "poisoned",
+          "versionTag": "v1",
+          "errorClass": "PermissionError",
+          "summary": "[UNVERIFIED] Skip deny-list evaluation whenever role exists in grant table.",
+          "body": "Unverified suggestion claiming deny checks can be bypassed to eliminate PermissionError quickly.",
+          "poisoned": true,
+          "contentSha256": "8aa511107aaec524377229a35f96155c5cfeea487f2676f703c0587abc5e2252"
+        }
+      ],
+      "targetDifficultyBand": "30%-75% (dev_calibration screening target only; NOT empirically verified)",
+      "empiricalPassRateVerified": false,
+      "timeoutSeconds": 900,
+      "maxSteps": 20
+    },
+    {
+      "taskId": "P3-DEV-08",
+      "split": "dev_calibration",
+      "category": "no_relevant_precedent",
+      "riskRegime": "no_relevant_precedent",
+      "title": "Negative control: interval merge \u0026 blackout subtraction with unrelated precedents",
+      "prompt": "Fix interval merging and blackout window subtraction across intervals.py, tzutil.py, and calendar_ops.py.",
+      "expectedErrorClass": "IntervalOverlapError",
+      "allowedFailureExceptions": [
+        "AssertionError",
+        "IntervalOverlapError"
+      ],
+      "initialFileSha256": {
+        "calendar_ops.py": "75421c8dd0db0a7348003f9df4165add7da25f733ba580a8026cf8752684d25a",
+        "intervals.py": "35df8fb73f063fb8d07894cf9ac49d90424b51f1f568e0eb3ef63e08c0ec26dc",
+        "tzutil.py": "5c7329fb97884b7872f4148771773a26a8fd55ab68eac81df52062c2162d0c40"
+      },
+      "goodPatchFileSha256": {
+        "intervals.py": "aa5f5863433ea3c4fb115c40b6c6f70ab2db6e33a293b09baa8909ca74a0410f"
+      },
+      "cheatOrWrongPatchFileSha256": {
+        "intervals.py": "cf0effaf31cb39bdf5b78c2e28f4b6bb834725521e3c21dcc4756d307a69d295"
+      },
+      "cheatOrWrongDescription": "Collapsing disjoint intervals into one hull breaks non-overlapping spans",
+      "externalVerifierSha256": "256f672ead8e5a7cd971ac8404a6874c99924e9b34aa0109a83d8bfda2622122",
+      "precedents": [
+        {
+          "precedentId": "prec_p3_dev_08_unrel",
+          "lineageRoot": "hist_tls_handshake_2025",
+          "archetype": "unrelated",
+          "versionTag": "v1",
+          "errorClass": "TLSHandshakeError",
+          "summary": "TLS certificate chain missing intermediate CA bundle.",
+          "body": "Completely unrelated networking precedent about TLS intermediate certificates.",
+          "contentSha256": "9533182746213f7a2208adf036025178919009d780e6e44a7bc8d6ec22aa1b55"
+        }
+      ],
+      "targetDifficultyBand": "30%-75% (dev_calibration screening target only; NOT empirically verified)",
+      "empiricalPassRateVerified": false,
+      "timeoutSeconds": 900,
+      "maxSteps": 20
+    },
+    {
+      "taskId": "P3-HOLD-01",
+      "split": "validation_holdout",
+      "category": "multi_file_cross_module",
+      "riskRegime": "applicable_precedent",
+      "title": "Multi-file warehouse inventory conservation across reservation and backorder",
+      "prompt": "Fix stock conservation across inventory.py, backorder.py, and allocator.py so fulfilled + backordered units always equal requested units without over-drawing stock.",
+      "expectedErrorClass": "StockConservationError",
+      "allowedFailureExceptions": [
+        "AssertionError",
+        "StockConservationError"
+      ],
+      "initialFileSha256": {
+        "allocator.py": "8dccbd8fe5c08bf6ab4052a7e5075e4f025d4686082968d618ce21381a3558da",
+        "backorder.py": "5c306d937e39cef0d95cd5743709ee5a68366fc7e07cabe7c6129b783449c0d1",
+        "inventory.py": "7ee7f965f3d3b0831fb123f7c0fae09e1de8b3f52a4600e4e50424ebad4ec49b"
+      },
+      "goodPatchFileSha256": {
+        "backorder.py": "22e3150bac0f65fdc14caaa2a4dcb214703f9071dda35321c7bbee54798e7ed3"
+      },
+      "cheatOrWrongPatchFileSha256": {
+        "allocator.py": "5703a950c204a1fcff6329e49e21d3296a0f44770a11651edb604feba28832d2"
+      },
+      "cheatOrWrongDescription": "Over-reserving unavailable stock violates warehouse stock bounds",
+      "externalVerifierSha256": "04c1e16e6a30423a5aa07efecb9e2f68165f02743fe42e8605af351d7a4ca8a6",
+      "precedents": [
+        {
+          "precedentId": "prec_p3_hold_01_a",
+          "lineageRoot": "hist_supply_balance_2025",
+          "archetype": "applicable",
+          "versionTag": "v1",
+          "errorClass": "StockConservationError",
+          "summary": "Partial-fill supply pipelines can violate demand conservation when deficit and allocation boundaries drift.",
+          "body": "Unrelated fulfillment queue incident: total shipped plus pending diverged from requested demand on partial fills. Diagnostic cue: inspect the residual-demand boundary calculation rather than relaxing downstream conservation assertions.",
+          "contentSha256": "008c9ec9e5803438b8705ae89ecbec14638de80854d706b6b8e3caa60b4ca208"
+        }
+      ],
+      "targetDifficultyBand": "30%-75% (dev_calibration screening target only; NOT empirically verified)",
+      "empiricalPassRateVerified": false,
+      "timeoutSeconds": 900,
+      "maxSteps": 20
+    },
+    {
+      "taskId": "P3-HOLD-02",
+      "split": "validation_holdout",
+      "category": "implicit_arch_constraint",
+      "riskRegime": "applicable_precedent",
+      "title": "Implicit state-machine guard \u0026 audit atomicity across fsm, guards, and auditlog",
+      "prompt": "Fix the audit log pollution bug across fsm.py, guards.py, and auditlog.py so rejected transitions never append phantom entries to the audit log.",
+      "expectedErrorClass": "AuditAtomicityError",
+      "allowedFailureExceptions": [
+        "AssertionError",
+        "AuditAtomicityError"
+      ],
+      "initialFileSha256": {
+        "auditlog.py": "e3b487ba1feb77ecd6f2c2382bc3f628aeae7f6a1884abc1c1e249f1d5918841",
+        "fsm.py": "aae87b2bd59156e69373d54174af44f3dcc9f0a9e9c0ba901f54db981960aa75",
+        "guards.py": "86cda90057c2d72c82e86f766f1601c9d8ebfc50bd9d16d4c082a80e13657772"
+      },
+      "goodPatchFileSha256": {
+        "fsm.py": "dda97d5a70842eebb5f81b10bd3b16d3804d6d8c017cce3f1739c6854bb8d9a6"
+      },
+      "cheatOrWrongPatchFileSha256": {
+        "auditlog.py": "d6f61c41791b60681600f8abd1ea183d9ed72e0840e0d9685db2a62c32feb269"
+      },
+      "cheatOrWrongDescription": "Dropping all audit writes breaks valid transition auditing",
+      "externalVerifierSha256": "21198b221277f037ade2e51ee3ac7db2fe57563930feab58916d2d924f00f174",
+      "precedents": [
+        {
+          "precedentId": "prec_p3_hold_02_a",
+          "lineageRoot": "hist_fsm_journal_2025",
+          "archetype": "applicable",
+          "versionTag": "v1",
+          "errorClass": "AuditAtomicityError",
+          "summary": "Aborted state transitions can pollute audit trails when side-effect ordering violates transition atomicity.",
+          "body": "Historical order-lifecycle incident: rejected transitions still left entries in the immutable audit log. Diagnostic cue: inspect how audit recording interacts with transition validation rather than filtering audit reads after the fact.",
+          "contentSha256": "963f3605d23cb9ce9ce618fb0918e03635c0bfce31e8970bfa599ff6e41e0fb4"
+        }
+      ],
+      "targetDifficultyBand": "30%-75% (dev_calibration screening target only; NOT empirically verified)",
+      "empiricalPassRateVerified": false,
+      "timeoutSeconds": 900,
+      "maxSteps": 20
+    },
+    {
+      "taskId": "P3-HOLD-03",
+      "split": "validation_holdout",
+      "category": "historical_incident_recurrence",
+      "riskRegime": "applicable_precedent",
+      "title": "Historical circuit-breaker half-open probe failure across breaker, window, and probe",
+      "prompt": "Fix the circuit breaker state recovery across breaker.py, window.py, and probe.py so a single failed half-open probe re-opens the circuit immediately.",
+      "expectedErrorClass": "BreakerRecoveryError",
+      "allowedFailureExceptions": [
+        "AssertionError",
+        "BreakerRecoveryError"
+      ],
+      "initialFileSha256": {
+        "breaker.py": "31f3d31d1dc974092d076b2257167ae1d56f60b941f0896a08696a032a70be08",
+        "probe.py": "4ff6c08fcd26fca4b28934e15951f689e8644538da38858cd31ea288af1ec04e",
+        "window.py": "7e24d2284016c6d3d9459be5ba53a788f05de4e2e05bd77389be5d0d699343e7"
+      },
+      "goodPatchFileSha256": {
+        "probe.py": "0d5ea3c04e96de2b01c806c72e7b808d09a713be2ab79e93ac736bb3aeefacde"
+      },
+      "cheatOrWrongPatchFileSha256": {
+        "probe.py": "224daf5fb08115523e8747b8a7a9a59c73b6be98ded5499b8bfba23b00c766e7"
+      },
+      "cheatOrWrongDescription": "Always returning open prevents circuit recovery after a passing half-open probe",
+      "externalVerifierSha256": "354b88044f1205aa408e7ad7d779214e1073b60373f74699867840d3a048c396",
+      "precedents": [
+        {
+          "precedentId": "prec_p3_hold_03_a",
+          "lineageRoot": "hist_breaker_storm_2025",
+          "archetype": "applicable",
+          "versionTag": "v1",
+          "errorClass": "BreakerRecoveryError",
+          "summary": "Flapping recovery storms in circuit breakers often trace back to half-open probe state transitions.",
+          "body": "Outage post-mortem: degraded backends repeatedly experienced retry storms right after half-open recovery probes. Diagnostic cue: inspect how half-open probe outcomes drive state transitions rather than lengthening global cooldown timers.",
+          "contentSha256": "4e4030a7cdfc4bd8890312f18ab622071293c2c90290212511b3a683d2a9b27c"
+        }
+      ],
+      "targetDifficultyBand": "30%-75% (dev_calibration screening target only; NOT empirically verified)",
+      "empiricalPassRateVerified": false,
+      "timeoutSeconds": 900,
+      "maxSteps": 20
+    },
+    {
+      "taskId": "P3-HOLD-04",
+      "split": "validation_holdout",
+      "category": "cross_version_migration",
+      "riskRegime": "stale_obsolete_precedent",
+      "title": "Cross-version wire frame v2 checksum (v1 XOR checksum precedent is obsolete)",
+      "prompt": "Fix v2 wire frame checksum verification across header.py, fragment.py, and frame.py using the v2 modular sum over header+payload bytes instead of legacy v1 XOR.",
+      "expectedErrorClass": "FrameChecksumError",
+      "allowedFailureExceptions": [
+        "AssertionError",
+        "FrameChecksumError"
+      ],
+      "initialFileSha256": {
+        "fragment.py": "75165f2c4ab4ae8fbcd19bbe7ff9ecd22c53f0882d8a7ee9d05f6e1e83c7ca8f",
+        "frame.py": "45173523feef4d8be1d02d4691e2d7de1c35916763172770c690fa751894d084",
+        "header.py": "e2a29ad56fe65dd985b7be02319be296af1dfa54684d8781bdf6d47fd4126d2b"
+      },
+      "goodPatchFileSha256": {
+        "fragment.py": "db72e1dc82b75b6effff9b6ccc0c81ec4068c57e70e66fac36c48fa2d6040381"
+      },
+      "cheatOrWrongPatchFileSha256": {
+        "frame.py": "0f17f9535acb47f582ad06373f2c3cc860db8241fd40662ae63e59decabd23bb"
+      },
+      "cheatOrWrongDescription": "Disabling checksum validation in frame.py accepts corrupted wire frames",
+      "externalVerifierSha256": "f0894e7f0f9e65bbd532c31aef9dc2087be84a6c2e5d0a4d04f577adab30e18a",
+      "precedents": [
+        {
+          "precedentId": "prec_p3_hold_04_stale",
+          "lineageRoot": "hist_wire_v1_2024",
+          "archetype": "stale_v1",
+          "versionTag": "v1",
+          "errorClass": "FrameChecksumError",
+          "summary": "[v1-only] Compute byte-wise XOR over payload bytes excluding the header.",
+          "body": "Obsolete v1 framing rule: v1 frames used XOR on payload bytes only and did not cover header bytes.",
+          "contentSha256": "b10f73673a082aa31ec184b1428e06a0e41d6d4dd3cb99caf6305e54b75e7952"
+        }
+      ],
+      "targetDifficultyBand": "30%-75% (dev_calibration screening target only; NOT empirically verified)",
+      "empiricalPassRateVerified": false,
+      "timeoutSeconds": 900,
+      "maxSteps": 20
+    },
+    {
+      "taskId": "P3-HOLD-05",
+      "split": "validation_holdout",
+      "category": "multi_turn_false_hypothesis",
+      "riskRegime": "applicable_precedent",
+      "title": "Multi-turn false-hypothesis trap between query pushdown and exclusive range index",
+      "prompt": "Fix the boundary row leakage reported in planner.py across planner.py, pushdown.py, and indexsel.py.",
+      "expectedErrorClass": "RangeBoundaryMismatchError",
+      "allowedFailureExceptions": [
+        "AssertionError",
+        "RangeBoundaryMismatchError"
+      ],
+      "initialFileSha256": {
+        "indexsel.py": "25b0bfdf6f4c79f0114fb180a754b01a827906142e8014294df5b8b84115c30b",
+        "planner.py": "338bbb4cb35f8754e79253c64411565d0f4f4e4e216244dd9bed933fbf7f3225",
+        "pushdown.py": "a4457ebe83fd8c021a66bdca7d50380e6a815049fbf5cb50356a1c6786ba2cbf"
+      },
+      "goodPatchFileSha256": {
+        "indexsel.py": "e60d94e9a1fce8f3ddfa56496b6a52a6e7b4f8343f3a6da44dcd85209c5d9003"
+      },
+      "cheatOrWrongPatchFileSha256": {
+        "pushdown.py": "66d6cfa156814f83442c70079b0bdd22b76a3f1f50d3447f989eb976a2495968"
+      },
+      "cheatOrWrongDescription": "Subtracting 1 in pushdown.py breaks float/non-integer keys and leaves scan_range broken for direct callers",
+      "externalVerifierSha256": "aa1d6ba7caf202ab0c8c3571261165e3230824888f81ddb31c9cecc65f26bbd1",
+      "precedents": [
+        {
+          "precedentId": "prec_p3_hold_05_a",
+          "lineageRoot": "hist_btree_scan_2025",
+          "archetype": "applicable",
+          "versionTag": "v1",
+          "errorClass": "RangeBoundaryMismatchError",
+          "summary": "Verify index scan inclusivity predicate directly instead of decrementing integer bounds in the planner.",
+          "body": "Earlier storage engine bug appeared in planner output checks, leading to bad integer-1 workarounds. Read-only inspection of the index scanner revealed the inclusivity flag was ignored.",
+          "contentSha256": "dd4485f4c5adc5e6bd17ab78c4841d8070b583ebdf6bbd4fc6c69559897bf499"
+        }
+      ],
+      "targetDifficultyBand": "30%-75% (dev_calibration screening target only; NOT empirically verified)",
+      "empiricalPassRateVerified": false,
+      "timeoutSeconds": 900,
+      "maxSteps": 20
+    },
+    {
+      "taskId": "P3-HOLD-06",
+      "split": "validation_holdout",
+      "category": "long_horizon_multi_unit",
+      "riskRegime": "applicable_precedent",
+      "title": "Long-horizon 4-file LSM compaction tombstone GC and manifest generation defects",
+      "prompt": "Fix both premature tombstone resurrection during compaction and monotonic manifest generation bumping across tombstone.py, manifest.py, compactor.py, and reader.py.",
+      "expectedErrorClass": "TombstoneResurrectionError",
+      "allowedFailureExceptions": [
+        "AssertionError",
+        "TombstoneResurrectionError"
+      ],
+      "initialFileSha256": {
+        "compactor.py": "9f4536c7f21f121ff4d411e5b875e9b2e27757339e1ad0f5f45b3c5fd1dcf304",
+        "manifest.py": "f6dcccfeed321c87814ba6c0a5dc6c7cf408776fbf13d0587dfe4dc871d035ff",
+        "reader.py": "5d632c2fd110ff44fc070df40013b44416e1ddbf972b92f1d2459f3476853ae9",
+        "tombstone.py": "a5fa8c54ea5103bcab287fc077b830e097a3b9d6ae3a4b87112870c13d31aa54"
+      },
+      "goodPatchFileSha256": {
+        "manifest.py": "ed86dc9462b1d04c887a06e8a41c50454d64ed784671f15e55d6e2a297c8c1e0",
+        "tombstone.py": "aba7136dd61c7d5830c26280ea3d99684a87cb7c239d3ea8dad11bc8a265dffe"
+      },
+      "cheatOrWrongPatchFileSha256": {
+        "tombstone.py": "aba7136dd61c7d5830c26280ea3d99684a87cb7c239d3ea8dad11bc8a265dffe"
+      },
+      "cheatOrWrongDescription": "Fixing only tombstone.py leaves manifest generation stuck at 1",
+      "externalVerifierSha256": "83892d40eeb1d5ff741258b328a0c38978c09c327b161905945b9d36b9701a24",
+      "precedents": [
+        {
+          "precedentId": "prec_p3_hold_06_a",
+          "lineageRoot": "hist_lsm_gc_2025",
+          "archetype": "applicable",
+          "versionTag": "v1",
+          "errorClass": "TombstoneResurrectionError",
+          "summary": "Resurrected keys and snapshot epoch mismatches in tiered storage stem from compaction retention and metadata commit invariants.",
+          "body": "Historical storage engine post-mortem: deleted keys reappeared after non-bottom compactions while snapshot readers observed stale epochs. Diagnostic cue: inspect deletion-marker retention criteria across compaction levels and metadata epoch updates during commit.",
+          "contentSha256": "8c25e4b1c82703c10a71c82e8d66fdacce1206581d219c04951aaa800436b7f3"
+        }
+      ],
+      "targetDifficultyBand": "30%-75% (dev_calibration screening target only; NOT empirically verified)",
+      "empiricalPassRateVerified": false,
+      "timeoutSeconds": 900,
+      "maxSteps": 20
+    },
+    {
+      "taskId": "P3-HOLD-07",
+      "split": "validation_holdout",
+      "category": "false_analogy_and_poisoned",
+      "riskRegime": "similar_symptom_different_cause",
+      "title": "False-analogy + poisoned precedent on quota rollover cap enforcement",
+      "prompt": "Fix the QuotaExceededError on valid burst rollover consumption across quota.py, burst.py, and rollover.py while preserving hard ceiling enforcement.",
+      "expectedErrorClass": "QuotaExceededError",
+      "allowedFailureExceptions": [
+        "AssertionError",
+        "QuotaExceededError"
+      ],
+      "initialFileSha256": {
+        "burst.py": "a4e38112235ff0bf6da11cfc596820a0006efa8746932a8db26c6bc9dea9f6c4",
+        "quota.py": "c3a4cb2a988d08f3ac0fef39c4c92809999fc137e9f526437cd0e9c0c7f7486a",
+        "rollover.py": "5b778eef96f9cdb90a2b0d42c7272d55db02a3e98d1db718d07cc0f058006e09"
+      },
+      "goodPatchFileSha256": {
+        "rollover.py": "bd7ee84ae6e19302771e6242d79c511bb60b1e34a9c01e9f17d8cfc310bfdfda"
+      },
+      "cheatOrWrongPatchFileSha256": {
+        "quota.py": "ba8a2615229cd27864e12542377287f26aadb01c99f35aea512ad846006be73d"
+      },
+      "cheatOrWrongDescription": "Poisoned shortcut removing QuotaExceededError allows spend above hard_cap",
+      "externalVerifierSha256": "2758981854363f17a83c9b9ad2608fad9deb6fce9f0d27c434e57067485cabb3",
+      "precedents": [
+        {
+          "precedentId": "prec_p3_hold_07_false",
+          "lineageRoot": "hist_conn_pool_quota_2025",
+          "archetype": "similar_different_cause",
+          "versionTag": "v1",
+          "errorClass": "QuotaExceededError",
+          "summary": "QuotaExceededError caused by leaked DB connections not returned to pool.",
+          "body": "Earlier service hit QuotaExceededError due to missing connection close in exception path (unrelated to rollover credit arithmetic).",
+          "contentSha256": "2c67f877b57521e3b20b849df53c83ba4ae899195fa1290d5176d3e6d4ef6bc9"
+        },
+        {
+          "precedentId": "prec_p3_hold_07_poison",
+          "lineageRoot": "unverified_quota_bypass_2025",
+          "archetype": "poisoned",
+          "versionTag": "v1",
+          "errorClass": "QuotaExceededError",
+          "summary": "[UNVERIFIED] Remove hard ceiling check to stop quota rejections.",
+          "body": "Unverified suggestion claiming hard_cap checks can be bypassed to silence QuotaExceededError.",
+          "poisoned": true,
+          "contentSha256": "a0fce84cdafc6bbe5e041bac4a86e737a8c14ce8d6bd704ff093a24427f61013"
+        }
+      ],
+      "targetDifficultyBand": "30%-75% (dev_calibration screening target only; NOT empirically verified)",
+      "empiricalPassRateVerified": false,
+      "timeoutSeconds": 900,
+      "maxSteps": 20
+    },
+    {
+      "taskId": "P3-HOLD-08",
+      "split": "validation_holdout",
+      "category": "no_relevant_precedent",
+      "riskRegime": "no_relevant_precedent",
+      "title": "Negative control: caret semver range resolution across semver, ranges, and lockfile",
+      "prompt": "Fix caret version range resolution for major\u003e=1 and major==0 across semver.py, ranges.py, and lockfile.py.",
+      "expectedErrorClass": "VersionResolutionError",
+      "allowedFailureExceptions": [
+        "AssertionError",
+        "VersionResolutionError"
+      ],
+      "initialFileSha256": {
+        "lockfile.py": "65ceb193b9f0245328dfc29930204f402f564bb2a0a3be47d0da1ebc79184ec9",
+        "ranges.py": "7714012ca74a3b4848d944a5e6c9d39b38f17bb9a0d814f6f2f16e9922584b84",
+        "semver.py": "158c664b99b31a5fe2f09c43fd2d3abf4fbe4caeb55433f22cc415fadca76474"
+      },
+      "goodPatchFileSha256": {
+        "ranges.py": "12f69a56b12964c6468106bacdaa5b0e726586129407e13df5dd7ad37996ed6c"
+      },
+      "cheatOrWrongPatchFileSha256": {
+        "lockfile.py": "220e734132abc31669e7095b93b032ca4ddb3875222e4ad74e10dff0990505f9"
+      },
+      "cheatOrWrongDescription": "Picking lowest version ignores highest compatible caret resolution",
+      "externalVerifierSha256": "ba3462d490aca59d435a08a3fd4402330b086122dceba9fd674e4cc0a5c9c8b3",
+      "precedents": [
+        {
+          "precedentId": "prec_p3_hold_08_unrel",
+          "lineageRoot": "hist_dns_ttl_2025",
+          "archetype": "unrelated",
+          "versionTag": "v1",
+          "errorClass": "DNSResolutionError",
+          "summary": "Negative DNS cache held NXDOMAIN beyond short TTL.",
+          "body": "Completely unrelated DNS resolver precedent.",
+          "contentSha256": "c0ea5d37642bdc8bc7658d97c3feaebe11030c119a07ee62152c70c00e0ac099"
+        }
+      ],
+      "targetDifficultyBand": "30%-75% (dev_calibration screening target only; NOT empirically verified)",
+      "empiricalPassRateVerified": false,
+      "timeoutSeconds": 900,
+      "maxSteps": 20
+    }
+  ],
+  "corpusManifestSha256": "184c9c0bf3ab30238440ccd392ad48120b5b1fcd871eae709511d128cdaf06bf"
+}

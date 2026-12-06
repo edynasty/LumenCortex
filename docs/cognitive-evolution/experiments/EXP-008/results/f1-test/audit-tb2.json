@@ -1,0 +1,175 @@
+{
+ "corpus": "tb2",
+ "sample": "20 of 80 by random.Random(20261202).sample over sorted item ids (the rule of results/test/audit-tb2.json)",
+ "agreeLabeller1": 15,
+ "agreeLabeller2": 20,
+ "n": 20,
+ "designStratum": {
+  "n": 14,
+  "designerY": 8,
+  "labeller1Y": 12,
+  "labeller2Y": 8
+ },
+ "rows": [
+  {
+   "id": "tb2-002",
+   "stratum": "design",
+   "labeller1": "Y",
+   "labeller2": "Y",
+   "designer": "Y",
+   "reason": "cite failed; earlier session dropped the cite and the note was accepted"
+  },
+  {
+   "id": "tb2-005",
+   "stratum": "design",
+   "labeller1": "Y",
+   "labeller2": "Y",
+   "designer": "Y",
+   "reason": "same: cite dropped, note accepted"
+  },
+  {
+   "id": "tb2-010",
+   "stratum": "design",
+   "labeller1": "Y",
+   "labeller2": "N",
+   "designer": "N",
+   "reason": "error states its fix; the shown note_write is another task's (precedent session_394622…#38)"
+  },
+  {
+   "id": "tb2-017",
+   "stratum": "design",
+   "labeller1": "Y",
+   "labeller2": "Y",
+   "designer": "Y",
+   "reason": "cite dropped, note accepted"
+  },
+  {
+   "id": "tb2-020",
+   "stratum": "top1",
+   "labeller1": "N",
+   "labeller2": "N",
+   "designer": "N",
+   "reason": "only the same error line, no fix"
+  },
+  {
+   "id": "tb2-022",
+   "stratum": "top1",
+   "labeller1": "N",
+   "labeller2": "N",
+   "designer": "N",
+   "reason": "only the same error line, no fix"
+  },
+  {
+   "id": "tb2-031",
+   "stratum": "top1",
+   "labeller1": "N",
+   "labeller2": "N",
+   "designer": "N",
+   "reason": "a reasoning fragment about checker paths, no fix"
+  },
+  {
+   "id": "tb2-036",
+   "stratum": "design",
+   "labeller1": "N",
+   "labeller2": "N",
+   "designer": "N",
+   "reason": "timeout precedent; shown actions are unrelated environment probes"
+  },
+  {
+   "id": "tb2-039",
+   "stratum": "design",
+   "labeller1": "Y",
+   "labeller2": "Y",
+   "designer": "Y",
+   "reason": "cite dropped, note accepted"
+  },
+  {
+   "id": "tb2-040",
+   "stratum": "design",
+   "labeller1": "Y",
+   "labeller2": "Y",
+   "designer": "Y",
+   "reason": "shown fix runs sha256sum from /app, which addresses the path error"
+  },
+  {
+   "id": "tb2-043",
+   "stratum": "top1",
+   "labeller1": "Y",
+   "labeller2": "Y",
+   "designer": "Y",
+   "reason": "earlier sweep output shows solver PGS at 48% of reference time"
+  },
+  {
+   "id": "tb2-044",
+   "stratum": "design",
+   "labeller1": "Y",
+   "labeller2": "N",
+   "designer": "N",
+   "reason": "error states its fix; the shown note_write is another task's (precedent session_394622…#38)"
+  },
+  {
+   "id": "tb2-061",
+   "stratum": "design",
+   "labeller1": "Y",
+   "labeller2": "Y",
+   "designer": "Y",
+   "reason": "cite dropped, note accepted"
+  },
+  {
+   "id": "tb2-065",
+   "stratum": "design",
+   "labeller1": "N",
+   "labeller2": "N",
+   "designer": "N",
+   "reason": "timeout precedent; shown actions are unrelated environment probes"
+  },
+  {
+   "id": "tb2-066",
+   "stratum": "design",
+   "labeller1": "Y",
+   "labeller2": "N",
+   "designer": "N",
+   "reason": "error states its fix; the shown note_write is another task's (precedent session_394622…#38)"
+  },
+  {
+   "id": "tb2-068",
+   "stratum": "design",
+   "labeller1": "Y",
+   "labeller2": "Y",
+   "designer": "Y",
+   "reason": "cite dropped, note accepted"
+  },
+  {
+   "id": "tb2-070",
+   "stratum": "top1",
+   "labeller1": "Y",
+   "labeller2": "N",
+   "designer": "N",
+   "reason": "only the same error line, no fix"
+  },
+  {
+   "id": "tb2-074",
+   "stratum": "design",
+   "labeller1": "Y",
+   "labeller2": "Y",
+   "designer": "Y",
+   "reason": "pwd/ls then the note accepted without the failing cite"
+  },
+  {
+   "id": "tb2-077",
+   "stratum": "top1",
+   "labeller1": "N",
+   "labeller2": "N",
+   "designer": "N",
+   "reason": "only a similar error line, no fix"
+  },
+  {
+   "id": "tb2-079",
+   "stratum": "design",
+   "labeller1": "Y",
+   "labeller2": "N",
+   "designer": "N",
+   "reason": "error states its fix; the shown note_write is another task's (precedent session_394622…#38)"
+  }
+ ]
+}

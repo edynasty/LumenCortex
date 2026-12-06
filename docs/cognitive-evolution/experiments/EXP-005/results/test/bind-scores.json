@@ -1,0 +1,63 @@
+{
+  "split": "test",
+  "notes": 40,
+  "pairs": 211,
+  "arms": [
+    {
+      "arm": "bind-5-3",
+      "precision": {
+        "num": 86,
+        "den": 120,
+        "value": 0.7166666666666667,
+        "ci95": [
+          0.6302979754694596,
+          0.7895937190824355
+        ]
+      },
+      "coverage": {
+        "num": 39,
+        "den": 40,
+        "value": 0.975,
+        "ci95": [
+          0.8711863103652591,
+          0.9955731684973186
+        ]
+      },
+      "meanBound": 3,
+      "precisionMinusRecent3": {
+        "value": 0.19166666666666665,
+        "ci95": [
+          0.09999999999999998,
+          0.29166666666666663
+        ]
+      }
+    },
+    {
+      "arm": "recent-3",
+      "precision": {
+        "num": 63,
+        "den": 120,
+        "value": 0.525,
+        "ci95": [
+          0.43626995305824834,
+          0.6121790886208165
+        ]
+      },
+      "coverage": {
+        "num": 29,
+        "den": 40,
+        "value": 0.725,
+        "ci95": [
+          0.5716504419378943,
+          0.8389198375233267
+        ]
+      },
+      "meanBound": 3
+    }
+  ],
+  "decisions": {
+    "H-BIND-1": "FALSIFIED (coverage 0.975, precision 0.717, bars 0.8)",
+    "H-BIND-2": "FALSIFIED (difference 0.192, bar 0.2)",
+    "arm": "bind-5-3"
+  }
+}

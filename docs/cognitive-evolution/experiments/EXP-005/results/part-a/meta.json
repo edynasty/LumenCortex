@@ -1,0 +1,13 @@
+{
+  "args": [
+    "-part",
+    "a",
+    "-out",
+    "docs/cognitive-evolution/experiments/EXP-005/results/part-a"
+  ],
+  "at": "2026-12-01T22:45:29Z",
+  "go": "go1.26.5",
+  "goarch": "arm64",
+  "seconds": 0.578565833,
+  "seedBase": 5005000
+}

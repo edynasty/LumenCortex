@@ -1,0 +1,778 @@
+[
+  {
+    "corpus": "tb2",
+    "arm": "top1",
+    "trials": 108,
+    "sessions": 111,
+    "calls": 2674,
+    "failed": 287,
+    "noCue": 2,
+    "notStarted": 0,
+    "triggers": 285,
+    "triggerSelf": {
+      "fast": 113,
+      "slow": 13,
+      "unresolved": 159
+    },
+    "pushes": 236,
+    "sessionsWithPush": 82,
+    "pushesPerCall": {
+      "num": 236,
+      "den": 2674,
+      "value": 0.08825729244577413,
+      "ci95": [
+        0.0774385703648548,
+        0.10007072135785007
+      ]
+    },
+    "pushesPerFailed": {
+      "num": 236,
+      "den": 287,
+      "value": 0.8222996515679443,
+      "ci95": [
+        0.7644787644787645,
+        0.8755020080321285
+      ]
+    },
+    "byteShare": {
+      "num": 61227,
+      "den": 7770645,
+      "value": 0.007879268709354242,
+      "ci95": [
+        0.00622121743860374,
+        0.00996521193177232
+      ]
+    },
+    "sessionByteShareP50P95": [
+      0.008726815759465685,
+      0.034274193548387094
+    ],
+    "carriedBytesPerPush": 4221.449152542373,
+    "identity": {
+      "num": 104,
+      "den": 236,
+      "value": 0.4406779661016949,
+      "ci95": [
+        0.3787893986460459,
+        0.5044668151436726
+      ]
+    },
+    "resolved": {
+      "num": 0,
+      "den": 236,
+      "value": 0,
+      "ci95": [
+        0,
+        0.016016659084771664
+      ]
+    },
+    "unitKinds": {
+      "assistant": 9,
+      "call": 23,
+      "result": 202,
+      "user": 2
+    },
+    "triggerTools": {
+      "apply_patch": 10,
+      "bash": 121,
+      "note_write": 98,
+      "notebook_update": 2,
+      "write_file": 5
+    },
+    "self": {
+      "fast": 86,
+      "slow": 11,
+      "unresolved": 139
+    },
+    "redundant": {
+      "num": 86,
+      "den": 236,
+      "value": 0.3644067796610169,
+      "ci95": [
+        0.3090277777777778,
+        0.42292490118577075
+      ]
+    },
+    "sameTask": {
+      "num": 102,
+      "den": 236,
+      "value": 0.4322033898305085,
+      "ci95": [
+        0.37058579431310607,
+        0.4959927357322866
+      ]
+    },
+    "ageDaysP50P90": [
+      0.509267712724213,
+      2.8758374733368055
+    ],
+    "coverageBelow0.8": {
+      "num": 58,
+      "den": 236,
+      "value": 0.2457627118644068,
+      "ci95": [
+        0.19519516248486707,
+        0.3044743251853558
+      ]
+    },
+    "coverageP10P50": [
+      0.5404477397739941,
+      1
+    ],
+    "ranks": {
+      "0": 236
+    },
+    "latencyMsP50P95Max": [
+      0,
+      0,
+      0
+    ]
+  },
+  {
+    "corpus": "tb2",
+    "arm": "identity",
+    "trials": 108,
+    "sessions": 111,
+    "calls": 2674,
+    "failed": 287,
+    "noCue": 2,
+    "notStarted": 0,
+    "triggers": 285,
+    "triggerSelf": {
+      "fast": 113,
+      "slow": 13,
+      "unresolved": 159
+    },
+    "pushes": 121,
+    "sessionsWithPush": 68,
+    "pushesPerCall": {
+      "num": 121,
+      "den": 2674,
+      "value": 0.04525056095736724,
+      "ci95": [
+        0.037757009345794394,
+        0.05385190725504862
+      ]
+    },
+    "pushesPerFailed": {
+      "num": 121,
+      "den": 287,
+      "value": 0.42160278745644597,
+      "ci95": [
+        0.36259541984732824,
+        0.4873096446700508
+      ]
+    },
+    "byteShare": {
+      "num": 40129,
+      "den": 7770645,
+      "value": 0.005164178777952152,
+      "ci95": [
+        0.0039963598565911935,
+        0.006628466514280193
+      ]
+    },
+    "sessionByteShareP50P95": [
+      0.006920506623347465,
+      0.039313692507329266
+    ],
+    "carriedBytesPerPush": 4395.586776859504,
+    "identity": {
+      "num": 121,
+      "den": 121,
+      "value": 1,
+      "ci95": [
+        0.9692293015820281,
+        1
+      ]
+    },
+    "resolved": {
+      "num": 31,
+      "den": 121,
+      "value": 0.256198347107438,
+      "ci95": [
+        0.18675897436879035,
+        0.34064161411600574
+      ]
+    },
+    "unitKinds": {
+      "result": 121
+    },
+    "triggerTools": {
+      "apply_patch": 7,
+      "bash": 31,
+      "note_write": 81,
+      "notebook_update": 1,
+      "write_file": 1
+    },
+    "self": {
+      "fast": 58,
+      "slow": 4,
+      "unresolved": 59
+    },
+    "redundant": {
+      "num": 58,
+      "den": 121,
+      "value": 0.4793388429752066,
+      "ci95": [
+        0.40707964601769914,
+        0.5714285714285714
+      ]
+    },
+    "sameTask": {
+      "num": 54,
+      "den": 121,
+      "value": 0.4462809917355372,
+      "ci95": [
+        0.3607180761994063,
+        0.5351498500769046
+      ]
+    },
+    "ageDaysP50P90": [
+      0.898692028157662,
+      3.1228079608180095
+    ],
+    "coverageBelow0.8": {
+      "num": 0,
+      "den": 121,
+      "value": 0,
+      "ci95": [
+        0,
+        0.030770698417971906
+      ]
+    },
+    "coverageP10P50": [
+      1,
+      1
+    ],
+    "ranks": {
+      "0": 107,
+      "1-7": 14
+    },
+    "latencyMsP50P95Max": [
+      0,
+      0,
+      0
+    ]
+  },
+  {
+    "corpus": "tb2",
+    "arm": "design",
+    "trials": 108,
+    "sessions": 111,
+    "calls": 2674,
+    "failed": 287,
+    "noCue": 2,
+    "notStarted": 0,
+    "triggers": 285,
+    "triggerSelf": {
+      "fast": 113,
+      "slow": 13,
+      "unresolved": 159
+    },
+    "pushes": 90,
+    "sessionsWithPush": 59,
+    "pushesPerCall": {
+      "num": 90,
+      "den": 2674,
+      "value": 0.033657442034405384,
+      "ci95": [
+        0.02750809061488673,
+        0.03981797497155859
+      ]
+    },
+    "pushesPerFailed": {
+      "num": 90,
+      "den": 287,
+      "value": 0.313588850174216,
+      "ci95": [
+        0.25874125874125875,
+        0.38095238095238093
+      ]
+    },
+    "byteShare": {
+      "num": 47210,
+      "den": 7770645,
+      "value": 0.006075428744975481,
+      "ci95": [
+        0.004752424705878031,
+        0.007643877727241602
+      ]
+    },
+    "sessionByteShareP50P95": [
+      0.01120542505138239,
+      0.041989847715736044
+    ],
+    "carriedBytesPerPush": 5611.933333333333,
+    "identity": {
+      "num": 90,
+      "den": 90,
+      "value": 1,
+      "ci95": [
+        0.9590643738163189,
+        0.9999999999999998
+      ]
+    },
+    "resolved": {
+      "num": 90,
+      "den": 90,
+      "value": 1,
+      "ci95": [
+        0.9590643738163189,
+        0.9999999999999998
+      ]
+    },
+    "unitKinds": {
+      "result": 90
+    },
+    "triggerTools": {
+      "apply_patch": 6,
+      "bash": 14,
+      "note_write": 68,
+      "notebook_update": 1,
+      "write_file": 1
+    },
+    "self": {
+      "fast": 49,
+      "slow": 3,
+      "unresolved": 38
+    },
+    "redundant": {
+      "num": 49,
+      "den": 90,
+      "value": 0.5444444444444444,
+      "ci95": [
+        0.45,
+        0.6455696202531646
+      ]
+    },
+    "sameTask": {
+      "num": 41,
+      "den": 90,
+      "value": 0.45555555555555555,
+      "ci95": [
+        0.35659616834046715,
+        0.5581536650980822
+      ]
+    },
+    "ageDaysP50P90": [
+      2.0383197890958216,
+      2.9917161369628125
+    ],
+    "coverageBelow0.8": {
+      "num": 0,
+      "den": 90,
+      "value": 0,
+      "ci95": [
+        0,
+        0.04093562618368095
+      ]
+    },
+    "coverageP10P50": [
+      1,
+      1
+    ],
+    "ranks": {
+      "0": 28,
+      "1-7": 62
+    },
+    "meanRewardWithPush": 0.6,
+    "meanRewardWithoutPush": 0.3170731707317073,
+    "trialsWithPushAndReward": 55,
+    "trialsWithoutPushWithReward": 41,
+    "latencyMsP50P95Max": [
+      1.01625,
+      5.662,
+      38.168583
+    ]
+  },
+  {
+    "corpus": "tb2",
+    "arm": "k32",
+    "trials": 108,
+    "sessions": 111,
+    "calls": 2674,
+    "failed": 287,
+    "noCue": 2,
+    "notStarted": 0,
+    "triggers": 285,
+    "triggerSelf": {
+      "fast": 113,
+      "slow": 13,
+      "unresolved": 159
+    },
+    "pushes": 100,
+    "sessionsWithPush": 63,
+    "pushesPerCall": {
+      "num": 100,
+      "den": 2674,
+      "value": 0.037397157816005985,
+      "ci95": [
+        0.030763239875389408,
+        0.04448529411764706
+      ]
+    },
+    "pushesPerFailed": {
+      "num": 100,
+      "den": 287,
+      "value": 0.34843205574912894,
+      "ci95": [
+        0.28732394366197184,
+        0.4198473282442748
+      ]
+    },
+    "byteShare": {
+      "num": 52064,
+      "den": 7770645,
+      "value": 0.006700087315789101,
+      "ci95": [
+        0.005203077146130625,
+        0.00847393574178062
+      ]
+    },
+    "sessionByteShareP50P95": [
+      0.011338485671105127,
+      0.041989847715736044
+    ],
+    "carriedBytesPerPush": 5796.24,
+    "identity": {
+      "num": 100,
+      "den": 100,
+      "value": 1,
+      "ci95": [
+        0.9630065012310038,
+        1
+      ]
+    },
+    "resolved": {
+      "num": 100,
+      "den": 100,
+      "value": 1,
+      "ci95": [
+        0.9630065012310038,
+        1
+      ]
+    },
+    "unitKinds": {
+      "result": 100
+    },
+    "triggerTools": {
+      "apply_patch": 6,
+      "bash": 24,
+      "note_write": 68,
+      "notebook_update": 1,
+      "write_file": 1
+    },
+    "self": {
+      "fast": 50,
+      "slow": 3,
+      "unresolved": 47
+    },
+    "redundant": {
+      "num": 50,
+      "den": 100,
+      "value": 0.5,
+      "ci95": [
+        0.4056603773584906,
+        0.6
+      ]
+    },
+    "sameTask": {
+      "num": 44,
+      "den": 100,
+      "value": 0.44,
+      "ci95": [
+        0.3467202656095169,
+        0.5377189542427627
+      ]
+    },
+    "ageDaysP50P90": [
+      1.9647177012913657,
+      3.1228079608180095
+    ],
+    "coverageBelow0.8": {
+      "num": 0,
+      "den": 100,
+      "value": 0,
+      "ci95": [
+        0,
+        0.03699349876899627
+      ]
+    },
+    "coverageP10P50": [
+      1,
+      1
+    ],
+    "ranks": {
+      "0": 28,
+      "1-7": 62,
+      "8-31": 10
+    },
+    "latencyMsP50P95Max": [
+      0,
+      0,
+      0
+    ]
+  },
+  {
+    "corpus": "tb2",
+    "arm": "paths",
+    "trials": 108,
+    "sessions": 111,
+    "calls": 2674,
+    "failed": 287,
+    "noCue": 2,
+    "notStarted": 0,
+    "triggers": 285,
+    "triggerSelf": {
+      "fast": 113,
+      "slow": 13,
+      "unresolved": 159
+    },
+    "pushes": 34,
+    "sessionsWithPush": 29,
+    "pushesPerCall": {
+      "num": 34,
+      "den": 2674,
+      "value": 0.012715033657442034,
+      "ci95": [
+        0.00872865275142315,
+        0.01692420897718911
+      ]
+    },
+    "pushesPerFailed": {
+      "num": 34,
+      "den": 287,
+      "value": 0.11846689895470383,
+      "ci95": [
+        0.08270676691729323,
+        0.1601423487544484
+      ]
+    },
+    "byteShare": {
+      "num": 18005,
+      "den": 7770645,
+      "value": 0.002317053474968938,
+      "ci95": [
+        0.0015581301894681966,
+        0.0031905212775815385
+      ]
+    },
+    "sessionByteShareP50P95": [
+      0.007885243085380519,
+      0.04174565560821485
+    ],
+    "carriedBytesPerPush": 7059.176470588235,
+    "identity": {
+      "num": 34,
+      "den": 34,
+      "value": 1,
+      "ci95": [
+        0.8984854444077807,
+        0.9999999999999999
+      ]
+    },
+    "resolved": {
+      "num": 34,
+      "den": 34,
+      "value": 1,
+      "ci95": [
+        0.8984854444077807,
+        0.9999999999999999
+      ]
+    },
+    "unitKinds": {
+      "result": 34
+    },
+    "triggerTools": {
+      "apply_patch": 1,
+      "bash": 13,
+      "note_write": 19,
+      "write_file": 1
+    },
+    "self": {
+      "fast": 17,
+      "unresolved": 17
+    },
+    "redundant": {
+      "num": 17,
+      "den": 34,
+      "value": 0.5,
+      "ci95": [
+        0.34615384615384615,
+        0.6585365853658537
+      ]
+    },
+    "sameTask": {
+      "num": 21,
+      "den": 34,
+      "value": 0.6176470588235294,
+      "ci95": [
+        0.4504101721679258,
+        0.7609981676927285
+      ]
+    },
+    "ageDaysP50P90": [
+      0.8136768921996297,
+      2.8600658200615854
+    ],
+    "coverageBelow0.8": {
+      "num": 17,
+      "den": 34,
+      "value": 0.5,
+      "ci95": [
+        0.34069325532779604,
+        0.659306744672204
+      ]
+    },
+    "coverageP10P50": [
+      0.45918310237540344,
+      0.7739229383903992
+    ],
+    "ranks": {
+      "0": 9,
+      "1-7": 25
+    },
+    "latencyMsP50P95Max": [
+      0,
+      0,
+      0
+    ]
+  },
+  {
+    "corpus": "tb2",
+    "arm": "nolog",
+    "trials": 108,
+    "sessions": 111,
+    "calls": 2674,
+    "failed": 287,
+    "noCue": 2,
+    "notStarted": 0,
+    "triggers": 285,
+    "triggerSelf": {
+      "fast": 113,
+      "slow": 13,
+      "unresolved": 159
+    },
+    "pushes": 86,
+    "sessionsWithPush": 57,
+    "pushesPerCall": {
+      "num": 86,
+      "den": 2674,
+      "value": 0.03216155572176515,
+      "ci95": [
+        0.02587646076794658,
+        0.038612799427958526
+      ]
+    },
+    "pushesPerFailed": {
+      "num": 86,
+      "den": 287,
+      "value": 0.29965156794425085,
+      "ci95": [
+        0.24068767908309455,
+        0.3665480427046263
+      ]
+    },
+    "byteShare": {
+      "num": 45530,
+      "den": 7770645,
+      "value": 0.00585923047571984,
+      "ci95": [
+        0.004615874622916577,
+        0.0072883236551285115
+      ]
+    },
+    "sessionByteShareP50P95": [
+      0.010425594127789149,
+      0.041989847715736044
+    ],
+    "carriedBytesPerPush": 5585.790697674419,
+    "identity": {
+      "num": 86,
+      "den": 86,
+      "value": 1,
+      "ci95": [
+        0.9572418020685576,
+        1
+      ]
+    },
+    "resolved": {
+      "num": 86,
+      "den": 86,
+      "value": 1,
+      "ci95": [
+        0.9572418020685576,
+        1
+      ]
+    },
+    "unitKinds": {
+      "result": 86
+    },
+    "triggerTools": {
+      "apply_patch": 6,
+      "bash": 12,
+      "note_write": 66,
+      "notebook_update": 1,
+      "write_file": 1
+    },
+    "self": {
+      "fast": 46,
+      "slow": 2,
+      "unresolved": 38
+    },
+    "redundant": {
+      "num": 46,
+      "den": 86,
+      "value": 0.5348837209302325,
+      "ci95": [
+        0.44155844155844154,
+        0.6419753086419753
+      ]
+    },
+    "sameTask": {
+      "num": 38,
+      "den": 86,
+      "value": 0.4418604651162791,
+      "ci95": [
+        0.3416273828508306,
+        0.5470654308621278
+      ]
+    },
+    "ageDaysP50P90": [
+      2.0383197890958216,
+      3.1228079608180095
+    ],
+    "coverageBelow0.8": {
+      "num": 0,
+      "den": 86,
+      "value": 0,
+      "ci95": [
+        0,
+        0.04275819793144242
+      ]
+    },
+    "coverageP10P50": [
+      1,
+      1
+    ],
+    "ranks": {
+      "0": 17,
+      "1-7": 69
+    },
+    "precedentCarriesPush": {
+      "num": 0,
+      "den": 86,
+      "value": 0,
+      "ci95": [
+        0,
+        0.04275819793144242
+      ]
+    },
+    "latencyMsP50P95Max": [
+      0,
+      0,
+      0
+    ]
+  }
+]

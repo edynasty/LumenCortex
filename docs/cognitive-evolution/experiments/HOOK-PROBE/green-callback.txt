@@ -1,0 +1,8 @@
+=== RUN   TestHookFeedbackProbe
+--- PASS: TestHookFeedbackProbe (1.34s)
+=== RUN   TestHookFeedbackDoesNotReachWorkflowFromExperienceActions
+=== RUN   TestHookFeedbackDoesNotReachWorkflowFromExperienceActions/control
+=== RUN   TestHookFeedbackDoesNotReachWorkflowFromExperienceActions/feedback
+--- PASS: TestHookFeedbackDoesNotReachWorkflowFromExperienceActions (3.70s)
+PASS
+ok  	github.com/edynasty/LumenCortex/runtime	5.646s

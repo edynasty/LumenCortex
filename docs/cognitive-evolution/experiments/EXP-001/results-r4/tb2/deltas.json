@@ -1,0 +1,1172 @@
+[
+  {
+    "method": "summary-bm25",
+    "baseline": "lc-recall",
+    "type": "ABSTAIN",
+    "metric": "falseHit",
+    "n": 40,
+    "diff": 0,
+    "lo": 0,
+    "hi": 0
+  },
+  {
+    "method": "raw-msg-lc",
+    "baseline": "lc-recall",
+    "type": "ABSTAIN",
+    "metric": "falseHit",
+    "n": 40,
+    "diff": 0,
+    "lo": 0,
+    "hi": 0
+  },
+  {
+    "method": "raw-msg-code",
+    "baseline": "lc-recall",
+    "type": "ABSTAIN",
+    "metric": "falseHit",
+    "n": 40,
+    "diff": 0,
+    "lo": 0,
+    "hi": 0
+  },
+  {
+    "method": "raw-exch-code",
+    "baseline": "lc-recall",
+    "type": "ABSTAIN",
+    "metric": "falseHit",
+    "n": 40,
+    "diff": 0,
+    "lo": 0,
+    "hi": 0
+  },
+  {
+    "method": "raw-exch-code-newest",
+    "baseline": "lc-recall",
+    "type": "ABSTAIN",
+    "metric": "falseHit",
+    "n": 40,
+    "diff": 0,
+    "lo": 0,
+    "hi": 0
+  },
+  {
+    "method": "raw-session-code",
+    "baseline": "lc-recall",
+    "type": "ABSTAIN",
+    "metric": "falseHit",
+    "n": 40,
+    "diff": 0,
+    "lo": 0,
+    "hi": 0
+  },
+  {
+    "method": "raw-exch-code-sum3",
+    "baseline": "lc-recall",
+    "type": "ABSTAIN",
+    "metric": "falseHit",
+    "n": 40,
+    "diff": 0,
+    "lo": 0,
+    "hi": 0
+  },
+  {
+    "method": "raw-exch-code-k0.9b0.4",
+    "baseline": "lc-recall",
+    "type": "ABSTAIN",
+    "metric": "falseHit",
+    "n": 40,
+    "diff": 0,
+    "lo": 0,
+    "hi": 0
+  },
+  {
+    "method": "raw+summary-exch-code",
+    "baseline": "lc-recall",
+    "type": "ABSTAIN",
+    "metric": "falseHit",
+    "n": 40,
+    "diff": 0,
+    "lo": 0,
+    "hi": 0
+  },
+  {
+    "method": "hybrid-lc+raw",
+    "baseline": "lc-recall",
+    "type": "ABSTAIN",
+    "metric": "falseHit",
+    "n": 40,
+    "diff": 0,
+    "lo": 0,
+    "hi": 0
+  },
+  {
+    "method": "embed-exch",
+    "baseline": "lc-recall",
+    "type": "ABSTAIN",
+    "metric": "falseHit",
+    "n": 40,
+    "diff": 0,
+    "lo": 0,
+    "hi": 0
+  },
+  {
+    "method": "hybrid-raw+embed",
+    "baseline": "lc-recall",
+    "type": "ABSTAIN",
+    "metric": "falseHit",
+    "n": 40,
+    "diff": 0,
+    "lo": 0,
+    "hi": 0
+  },
+  {
+    "method": "hybrid-lc+raw+embed",
+    "baseline": "lc-recall",
+    "type": "ABSTAIN",
+    "metric": "falseHit",
+    "n": 40,
+    "diff": 0,
+    "lo": 0,
+    "hi": 0
+  },
+  {
+    "method": "summary-bm25",
+    "baseline": "lc-recall",
+    "type": "CMD",
+    "metric": "hit@8",
+    "n": 40,
+    "diff": 0,
+    "lo": -0.075,
+    "hi": 0.075
+  },
+  {
+    "method": "raw-msg-lc",
+    "baseline": "lc-recall",
+    "type": "CMD",
+    "metric": "hit@8",
+    "n": 40,
+    "diff": 0.625,
+    "lo": 0.45,
+    "hi": 0.775
+  },
+  {
+    "method": "raw-msg-code",
+    "baseline": "lc-recall",
+    "type": "CMD",
+    "metric": "hit@8",
+    "n": 40,
+    "diff": 0.625,
+    "lo": 0.45,
+    "hi": 0.775
+  },
+  {
+    "method": "raw-exch-code",
+    "baseline": "lc-recall",
+    "type": "CMD",
+    "metric": "hit@8",
+    "n": 40,
+    "diff": 0.575,
+    "lo": 0.4,
+    "hi": 0.75
+  },
+  {
+    "method": "raw-exch-code-newest",
+    "baseline": "lc-recall",
+    "type": "CMD",
+    "metric": "hit@8",
+    "n": 40,
+    "diff": 0.55,
+    "lo": 0.375,
+    "hi": 0.7
+  },
+  {
+    "method": "raw-session-code",
+    "baseline": "lc-recall",
+    "type": "CMD",
+    "metric": "hit@8",
+    "n": 40,
+    "diff": 0.475,
+    "lo": 0.325,
+    "hi": 0.65
+  },
+  {
+    "method": "raw-exch-code-sum3",
+    "baseline": "lc-recall",
+    "type": "CMD",
+    "metric": "hit@8",
+    "n": 40,
+    "diff": 0.525,
+    "lo": 0.35,
+    "hi": 0.675
+  },
+  {
+    "method": "raw-exch-code-k0.9b0.4",
+    "baseline": "lc-recall",
+    "type": "CMD",
+    "metric": "hit@8",
+    "n": 40,
+    "diff": 0.55,
+    "lo": 0.375,
+    "hi": 0.7
+  },
+  {
+    "method": "raw+summary-exch-code",
+    "baseline": "lc-recall",
+    "type": "CMD",
+    "metric": "hit@8",
+    "n": 40,
+    "diff": 0.575,
+    "lo": 0.4,
+    "hi": 0.75
+  },
+  {
+    "method": "hybrid-lc+raw",
+    "baseline": "lc-recall",
+    "type": "CMD",
+    "metric": "hit@8",
+    "n": 40,
+    "diff": 0.45,
+    "lo": 0.275,
+    "hi": 0.625
+  },
+  {
+    "method": "embed-exch",
+    "baseline": "lc-recall",
+    "type": "CMD",
+    "metric": "hit@8",
+    "n": 40,
+    "diff": 0.35,
+    "lo": 0.15,
+    "hi": 0.55
+  },
+  {
+    "method": "hybrid-raw+embed",
+    "baseline": "lc-recall",
+    "type": "CMD",
+    "metric": "hit@8",
+    "n": 40,
+    "diff": 0.575,
+    "lo": 0.4,
+    "hi": 0.75
+  },
+  {
+    "method": "hybrid-lc+raw+embed",
+    "baseline": "lc-recall",
+    "type": "CMD",
+    "metric": "hit@8",
+    "n": 40,
+    "diff": 0.55,
+    "lo": 0.4,
+    "hi": 0.7
+  },
+  {
+    "method": "summary-bm25",
+    "baseline": "lc-recall",
+    "type": "CMD",
+    "metric": "mrr",
+    "n": 40,
+    "diff": 0.0005952380952380959,
+    "lo": -0.062083333333333345,
+    "hi": 0.06053571428571429
+  },
+  {
+    "method": "raw-msg-lc",
+    "baseline": "lc-recall",
+    "type": "CMD",
+    "metric": "mrr",
+    "n": 40,
+    "diff": 0.5866666666666667,
+    "lo": 0.43913690476190476,
+    "hi": 0.7201488095238096
+  },
+  {
+    "method": "raw-msg-code",
+    "baseline": "lc-recall",
+    "type": "CMD",
+    "metric": "mrr",
+    "n": 40,
+    "diff": 0.5424702380952381,
+    "lo": 0.39642857142857146,
+    "hi": 0.6745535714285715
+  },
+  {
+    "method": "raw-exch-code",
+    "baseline": "lc-recall",
+    "type": "CMD",
+    "metric": "mrr",
+    "n": 40,
+    "diff": 0.44919642857142855,
+    "lo": 0.28589285714285717,
+    "hi": 0.5974404761904761
+  },
+  {
+    "method": "raw-exch-code-newest",
+    "baseline": "lc-recall",
+    "type": "CMD",
+    "metric": "mrr",
+    "n": 40,
+    "diff": 0.44160714285714286,
+    "lo": 0.2961607142857142,
+    "hi": 0.5747023809523808
+  },
+  {
+    "method": "raw-session-code",
+    "baseline": "lc-recall",
+    "type": "CMD",
+    "metric": "mrr",
+    "n": 40,
+    "diff": 0.409375,
+    "lo": 0.2663392857142857,
+    "hi": 0.5445833333333334
+  },
+  {
+    "method": "raw-exch-code-sum3",
+    "baseline": "lc-recall",
+    "type": "CMD",
+    "metric": "mrr",
+    "n": 40,
+    "diff": 0.3974702380952381,
+    "lo": 0.2469940476190476,
+    "hi": 0.5351190476190477
+  },
+  {
+    "method": "raw-exch-code-k0.9b0.4",
+    "baseline": "lc-recall",
+    "type": "CMD",
+    "metric": "mrr",
+    "n": 40,
+    "diff": 0.5069047619047619,
+    "lo": 0.3472321428571429,
+    "hi": 0.6571428571428573
+  },
+  {
+    "method": "raw+summary-exch-code",
+    "baseline": "lc-recall",
+    "type": "CMD",
+    "metric": "mrr",
+    "n": 40,
+    "diff": 0.4445833333333334,
+    "lo": 0.280327380952381,
+    "hi": 0.5937202380952381
+  },
+  {
+    "method": "hybrid-lc+raw",
+    "baseline": "lc-recall",
+    "type": "CMD",
+    "metric": "mrr",
+    "n": 40,
+    "diff": 0.16330357142857146,
+    "lo": 0.061815476190476185,
+    "hi": 0.2639285714285714
+  },
+  {
+    "method": "embed-exch",
+    "baseline": "lc-recall",
+    "type": "CMD",
+    "metric": "mrr",
+    "n": 40,
+    "diff": 0.22395833333333334,
+    "lo": 0.06625,
+    "hi": 0.3733630952380952
+  },
+  {
+    "method": "hybrid-raw+embed",
+    "baseline": "lc-recall",
+    "type": "CMD",
+    "metric": "mrr",
+    "n": 40,
+    "diff": 0.4178571428571428,
+    "lo": 0.2418154761904762,
+    "hi": 0.5757440476190477
+  },
+  {
+    "method": "hybrid-lc+raw+embed",
+    "baseline": "lc-recall",
+    "type": "CMD",
+    "metric": "mrr",
+    "n": 40,
+    "diff": 0.27327380952380953,
+    "lo": 0.13452380952380955,
+    "hi": 0.3999107142857143
+  },
+  {
+    "method": "summary-bm25",
+    "baseline": "lc-recall",
+    "type": "ERR",
+    "metric": "hit@8",
+    "n": 40,
+    "diff": -0.05,
+    "lo": -0.125,
+    "hi": 0
+  },
+  {
+    "method": "raw-msg-lc",
+    "baseline": "lc-recall",
+    "type": "ERR",
+    "metric": "hit@8",
+    "n": 40,
+    "diff": 0.65,
+    "lo": 0.475,
+    "hi": 0.8
+  },
+  {
+    "method": "raw-msg-code",
+    "baseline": "lc-recall",
+    "type": "ERR",
+    "metric": "hit@8",
+    "n": 40,
+    "diff": 0.65,
+    "lo": 0.475,
+    "hi": 0.8
+  },
+  {
+    "method": "raw-exch-code",
+    "baseline": "lc-recall",
+    "type": "ERR",
+    "metric": "hit@8",
+    "n": 40,
+    "diff": 0.65,
+    "lo": 0.475,
+    "hi": 0.8
+  },
+  {
+    "method": "raw-exch-code-newest",
+    "baseline": "lc-recall",
+    "type": "ERR",
+    "metric": "hit@8",
+    "n": 40,
+    "diff": 0.675,
+    "lo": 0.525,
+    "hi": 0.825
+  },
+  {
+    "method": "raw-session-code",
+    "baseline": "lc-recall",
+    "type": "ERR",
+    "metric": "hit@8",
+    "n": 40,
+    "diff": 0.65,
+    "lo": 0.475,
+    "hi": 0.8
+  },
+  {
+    "method": "raw-exch-code-sum3",
+    "baseline": "lc-recall",
+    "type": "ERR",
+    "metric": "hit@8",
+    "n": 40,
+    "diff": 0.625,
+    "lo": 0.45,
+    "hi": 0.775
+  },
+  {
+    "method": "raw-exch-code-k0.9b0.4",
+    "baseline": "lc-recall",
+    "type": "ERR",
+    "metric": "hit@8",
+    "n": 40,
+    "diff": 0.65,
+    "lo": 0.475,
+    "hi": 0.8
+  },
+  {
+    "method": "raw+summary-exch-code",
+    "baseline": "lc-recall",
+    "type": "ERR",
+    "metric": "hit@8",
+    "n": 40,
+    "diff": 0.65,
+    "lo": 0.475,
+    "hi": 0.8
+  },
+  {
+    "method": "hybrid-lc+raw",
+    "baseline": "lc-recall",
+    "type": "ERR",
+    "metric": "hit@8",
+    "n": 40,
+    "diff": 0.675,
+    "lo": 0.525,
+    "hi": 0.825
+  },
+  {
+    "method": "embed-exch",
+    "baseline": "lc-recall",
+    "type": "ERR",
+    "metric": "hit@8",
+    "n": 40,
+    "diff": 0.575,
+    "lo": 0.425,
+    "hi": 0.75
+  },
+  {
+    "method": "hybrid-raw+embed",
+    "baseline": "lc-recall",
+    "type": "ERR",
+    "metric": "hit@8",
+    "n": 40,
+    "diff": 0.65,
+    "lo": 0.475,
+    "hi": 0.8
+  },
+  {
+    "method": "hybrid-lc+raw+embed",
+    "baseline": "lc-recall",
+    "type": "ERR",
+    "metric": "hit@8",
+    "n": 40,
+    "diff": 0.65,
+    "lo": 0.475,
+    "hi": 0.8
+  },
+  {
+    "method": "summary-bm25",
+    "baseline": "lc-recall",
+    "type": "ERR",
+    "metric": "mrr",
+    "n": 40,
+    "diff": -0.01333333333333333,
+    "lo": -0.05354166666666667,
+    "hi": 0.03479166666666668
+  },
+  {
+    "method": "raw-msg-lc",
+    "baseline": "lc-recall",
+    "type": "ERR",
+    "metric": "mrr",
+    "n": 40,
+    "diff": 0.7397916666666667,
+    "lo": 0.6156250000000001,
+    "hi": 0.8583333333333332
+  },
+  {
+    "method": "raw-msg-code",
+    "baseline": "lc-recall",
+    "type": "ERR",
+    "metric": "mrr",
+    "n": 40,
+    "diff": 0.7522916666666667,
+    "lo": 0.6283333333333334,
+    "hi": 0.8708333333333332
+  },
+  {
+    "method": "raw-exch-code",
+    "baseline": "lc-recall",
+    "type": "ERR",
+    "metric": "mrr",
+    "n": 40,
+    "diff": 0.7377083333333334,
+    "lo": 0.6075000000000002,
+    "hi": 0.8502083333333335
+  },
+  {
+    "method": "raw-exch-code-newest",
+    "baseline": "lc-recall",
+    "type": "ERR",
+    "metric": "mrr",
+    "n": 40,
+    "diff": 0.7043750000000001,
+    "lo": 0.571875,
+    "hi": 0.8427083333333332
+  },
+  {
+    "method": "raw-session-code",
+    "baseline": "lc-recall",
+    "type": "ERR",
+    "metric": "mrr",
+    "n": 40,
+    "diff": 0.6947916666666667,
+    "lo": 0.5579166666666667,
+    "hi": 0.8241666666666667
+  },
+  {
+    "method": "raw-exch-code-sum3",
+    "baseline": "lc-recall",
+    "type": "ERR",
+    "metric": "mrr",
+    "n": 40,
+    "diff": 0.6814583333333334,
+    "lo": 0.5406250000000001,
+    "hi": 0.8141666666666667
+  },
+  {
+    "method": "raw-exch-code-k0.9b0.4",
+    "baseline": "lc-recall",
+    "type": "ERR",
+    "metric": "mrr",
+    "n": 40,
+    "diff": 0.7189583333333334,
+    "lo": 0.5843750000000001,
+    "hi": 0.8416666666666668
+  },
+  {
+    "method": "raw+summary-exch-code",
+    "baseline": "lc-recall",
+    "type": "ERR",
+    "metric": "mrr",
+    "n": 40,
+    "diff": 0.7377083333333334,
+    "lo": 0.6075000000000002,
+    "hi": 0.8502083333333335
+  },
+  {
+    "method": "hybrid-lc+raw",
+    "baseline": "lc-recall",
+    "type": "ERR",
+    "metric": "mrr",
+    "n": 40,
+    "diff": 0.388125,
+    "lo": 0.2995833333333333,
+    "hi": 0.47437499999999994
+  },
+  {
+    "method": "embed-exch",
+    "baseline": "lc-recall",
+    "type": "ERR",
+    "metric": "mrr",
+    "n": 40,
+    "diff": 0.4631845238095238,
+    "lo": 0.30842261904761903,
+    "hi": 0.615029761904762
+  },
+  {
+    "method": "hybrid-raw+embed",
+    "baseline": "lc-recall",
+    "type": "ERR",
+    "metric": "mrr",
+    "n": 40,
+    "diff": 0.6710416666666668,
+    "lo": 0.5387500000000001,
+    "hi": 0.7993750000000002
+  },
+  {
+    "method": "hybrid-lc+raw+embed",
+    "baseline": "lc-recall",
+    "type": "ERR",
+    "metric": "mrr",
+    "n": 40,
+    "diff": 0.5958333333333334,
+    "lo": 0.4654166666666667,
+    "hi": 0.7197916666666667
+  },
+  {
+    "method": "summary-bm25",
+    "baseline": "lc-recall",
+    "type": "GOAL",
+    "metric": "hit@8",
+    "n": 16,
+    "diff": 0,
+    "lo": 0,
+    "hi": 0
+  },
+  {
+    "method": "raw-msg-lc",
+    "baseline": "lc-recall",
+    "type": "GOAL",
+    "metric": "hit@8",
+    "n": 16,
+    "diff": 0,
+    "lo": 0,
+    "hi": 0
+  },
+  {
+    "method": "raw-msg-code",
+    "baseline": "lc-recall",
+    "type": "GOAL",
+    "metric": "hit@8",
+    "n": 16,
+    "diff": 0,
+    "lo": 0,
+    "hi": 0
+  },
+  {
+    "method": "raw-exch-code",
+    "baseline": "lc-recall",
+    "type": "GOAL",
+    "metric": "hit@8",
+    "n": 16,
+    "diff": 0,
+    "lo": 0,
+    "hi": 0
+  },
+  {
+    "method": "raw-exch-code-newest",
+    "baseline": "lc-recall",
+    "type": "GOAL",
+    "metric": "hit@8",
+    "n": 16,
+    "diff": 0,
+    "lo": 0,
+    "hi": 0
+  },
+  {
+    "method": "raw-session-code",
+    "baseline": "lc-recall",
+    "type": "GOAL",
+    "metric": "hit@8",
+    "n": 16,
+    "diff": 0,
+    "lo": 0,
+    "hi": 0
+  },
+  {
+    "method": "raw-exch-code-sum3",
+    "baseline": "lc-recall",
+    "type": "GOAL",
+    "metric": "hit@8",
+    "n": 16,
+    "diff": 0,
+    "lo": 0,
+    "hi": 0
+  },
+  {
+    "method": "raw-exch-code-k0.9b0.4",
+    "baseline": "lc-recall",
+    "type": "GOAL",
+    "metric": "hit@8",
+    "n": 16,
+    "diff": 0,
+    "lo": 0,
+    "hi": 0
+  },
+  {
+    "method": "raw+summary-exch-code",
+    "baseline": "lc-recall",
+    "type": "GOAL",
+    "metric": "hit@8",
+    "n": 16,
+    "diff": 0,
+    "lo": 0,
+    "hi": 0
+  },
+  {
+    "method": "hybrid-lc+raw",
+    "baseline": "lc-recall",
+    "type": "GOAL",
+    "metric": "hit@8",
+    "n": 16,
+    "diff": 0,
+    "lo": 0,
+    "hi": 0
+  },
+  {
+    "method": "embed-exch",
+    "baseline": "lc-recall",
+    "type": "GOAL",
+    "metric": "hit@8",
+    "n": 16,
+    "diff": -0.125,
+    "lo": -0.3125,
+    "hi": 0
+  },
+  {
+    "method": "hybrid-raw+embed",
+    "baseline": "lc-recall",
+    "type": "GOAL",
+    "metric": "hit@8",
+    "n": 16,
+    "diff": 0,
+    "lo": 0,
+    "hi": 0
+  },
+  {
+    "method": "hybrid-lc+raw+embed",
+    "baseline": "lc-recall",
+    "type": "GOAL",
+    "metric": "hit@8",
+    "n": 16,
+    "diff": 0,
+    "lo": 0,
+    "hi": 0
+  },
+  {
+    "method": "summary-bm25",
+    "baseline": "lc-recall",
+    "type": "GOAL",
+    "metric": "mrr",
+    "n": 16,
+    "diff": 0,
+    "lo": 0,
+    "hi": 0
+  },
+  {
+    "method": "raw-msg-lc",
+    "baseline": "lc-recall",
+    "type": "GOAL",
+    "metric": "mrr",
+    "n": 16,
+    "diff": 0,
+    "lo": 0,
+    "hi": 0
+  },
+  {
+    "method": "raw-msg-code",
+    "baseline": "lc-recall",
+    "type": "GOAL",
+    "metric": "mrr",
+    "n": 16,
+    "diff": 0,
+    "lo": 0,
+    "hi": 0
+  },
+  {
+    "method": "raw-exch-code",
+    "baseline": "lc-recall",
+    "type": "GOAL",
+    "metric": "mrr",
+    "n": 16,
+    "diff": 0,
+    "lo": 0,
+    "hi": 0
+  },
+  {
+    "method": "raw-exch-code-newest",
+    "baseline": "lc-recall",
+    "type": "GOAL",
+    "metric": "mrr",
+    "n": 16,
+    "diff": 0,
+    "lo": 0,
+    "hi": 0
+  },
+  {
+    "method": "raw-session-code",
+    "baseline": "lc-recall",
+    "type": "GOAL",
+    "metric": "mrr",
+    "n": 16,
+    "diff": 0,
+    "lo": 0,
+    "hi": 0
+  },
+  {
+    "method": "raw-exch-code-sum3",
+    "baseline": "lc-recall",
+    "type": "GOAL",
+    "metric": "mrr",
+    "n": 16,
+    "diff": -0.052083333333333336,
+    "lo": -0.15625,
+    "hi": 0
+  },
+  {
+    "method": "raw-exch-code-k0.9b0.4",
+    "baseline": "lc-recall",
+    "type": "GOAL",
+    "metric": "mrr",
+    "n": 16,
+    "diff": 0,
+    "lo": 0,
+    "hi": 0
+  },
+  {
+    "method": "raw+summary-exch-code",
+    "baseline": "lc-recall",
+    "type": "GOAL",
+    "metric": "mrr",
+    "n": 16,
+    "diff": 0,
+    "lo": 0,
+    "hi": 0
+  },
+  {
+    "method": "hybrid-lc+raw",
+    "baseline": "lc-recall",
+    "type": "GOAL",
+    "metric": "mrr",
+    "n": 16,
+    "diff": 0,
+    "lo": 0,
+    "hi": 0
+  },
+  {
+    "method": "embed-exch",
+    "baseline": "lc-recall",
+    "type": "GOAL",
+    "metric": "mrr",
+    "n": 16,
+    "diff": -0.15625,
+    "lo": -0.34375,
+    "hi": 0
+  },
+  {
+    "method": "hybrid-raw+embed",
+    "baseline": "lc-recall",
+    "type": "GOAL",
+    "metric": "mrr",
+    "n": 16,
+    "diff": 0,
+    "lo": 0,
+    "hi": 0
+  },
+  {
+    "method": "hybrid-lc+raw+embed",
+    "baseline": "lc-recall",
+    "type": "GOAL",
+    "metric": "mrr",
+    "n": 16,
+    "diff": 0,
+    "lo": 0,
+    "hi": 0
+  },
+  {
+    "method": "summary-bm25",
+    "baseline": "lc-recall",
+    "type": "NOTE",
+    "metric": "hit@8",
+    "n": 40,
+    "diff": 0,
+    "lo": 0,
+    "hi": 0
+  },
+  {
+    "method": "raw-msg-lc",
+    "baseline": "lc-recall",
+    "type": "NOTE",
+    "metric": "hit@8",
+    "n": 40,
+    "diff": 0,
+    "lo": 0,
+    "hi": 0
+  },
+  {
+    "method": "raw-msg-code",
+    "baseline": "lc-recall",
+    "type": "NOTE",
+    "metric": "hit@8",
+    "n": 40,
+    "diff": 0,
+    "lo": 0,
+    "hi": 0
+  },
+  {
+    "method": "raw-exch-code",
+    "baseline": "lc-recall",
+    "type": "NOTE",
+    "metric": "hit@8",
+    "n": 40,
+    "diff": 0,
+    "lo": 0,
+    "hi": 0
+  },
+  {
+    "method": "raw-exch-code-newest",
+    "baseline": "lc-recall",
+    "type": "NOTE",
+    "metric": "hit@8",
+    "n": 40,
+    "diff": 0,
+    "lo": 0,
+    "hi": 0
+  },
+  {
+    "method": "raw-session-code",
+    "baseline": "lc-recall",
+    "type": "NOTE",
+    "metric": "hit@8",
+    "n": 40,
+    "diff": 0,
+    "lo": 0,
+    "hi": 0
+  },
+  {
+    "method": "raw-exch-code-sum3",
+    "baseline": "lc-recall",
+    "type": "NOTE",
+    "metric": "hit@8",
+    "n": 40,
+    "diff": 0,
+    "lo": 0,
+    "hi": 0
+  },
+  {
+    "method": "raw-exch-code-k0.9b0.4",
+    "baseline": "lc-recall",
+    "type": "NOTE",
+    "metric": "hit@8",
+    "n": 40,
+    "diff": 0,
+    "lo": 0,
+    "hi": 0
+  },
+  {
+    "method": "raw+summary-exch-code",
+    "baseline": "lc-recall",
+    "type": "NOTE",
+    "metric": "hit@8",
+    "n": 40,
+    "diff": 0,
+    "lo": 0,
+    "hi": 0
+  },
+  {
+    "method": "hybrid-lc+raw",
+    "baseline": "lc-recall",
+    "type": "NOTE",
+    "metric": "hit@8",
+    "n": 40,
+    "diff": 0,
+    "lo": 0,
+    "hi": 0
+  },
+  {
+    "method": "embed-exch",
+    "baseline": "lc-recall",
+    "type": "NOTE",
+    "metric": "hit@8",
+    "n": 40,
+    "diff": -0.05,
+    "lo": -0.125,
+    "hi": 0
+  },
+  {
+    "method": "hybrid-raw+embed",
+    "baseline": "lc-recall",
+    "type": "NOTE",
+    "metric": "hit@8",
+    "n": 40,
+    "diff": 0,
+    "lo": 0,
+    "hi": 0
+  },
+  {
+    "method": "hybrid-lc+raw+embed",
+    "baseline": "lc-recall",
+    "type": "NOTE",
+    "metric": "hit@8",
+    "n": 40,
+    "diff": 0,
+    "lo": 0,
+    "hi": 0
+  },
+  {
+    "method": "summary-bm25",
+    "baseline": "lc-recall",
+    "type": "NOTE",
+    "metric": "mrr",
+    "n": 40,
+    "diff": -0.014345238095238095,
+    "lo": -0.09244047619047617,
+    "hi": 0.06541666666666668
+  },
+  {
+    "method": "raw-msg-lc",
+    "baseline": "lc-recall",
+    "type": "NOTE",
+    "metric": "mrr",
+    "n": 40,
+    "diff": 0.005654761904761904,
+    "lo": -0.08244047619047619,
+    "hi": 0.09880952380952382
+  },
+  {
+    "method": "raw-msg-code",
+    "baseline": "lc-recall",
+    "type": "NOTE",
+    "metric": "mrr",
+    "n": 40,
+    "diff": 0.030654761904761907,
+    "lo": -0.050595238095238096,
+    "hi": 0.1125
+  },
+  {
+    "method": "raw-exch-code",
+    "baseline": "lc-recall",
+    "type": "NOTE",
+    "metric": "mrr",
+    "n": 40,
+    "diff": 0.03273809523809523,
+    "lo": -0.03333333333333334,
+    "hi": 0.1056547619047619
+  },
+  {
+    "method": "raw-exch-code-newest",
+    "baseline": "lc-recall",
+    "type": "NOTE",
+    "metric": "mrr",
+    "n": 40,
+    "diff": -0.06687499999999999,
+    "lo": -0.1335416666666667,
+    "hi": -0.0043749999999999995
+  },
+  {
+    "method": "raw-session-code",
+    "baseline": "lc-recall",
+    "type": "NOTE",
+    "metric": "mrr",
+    "n": 40,
+    "diff": -0.08020833333333334,
+    "lo": -0.16458333333333336,
+    "hi": 0.004166666666666666
+  },
+  {
+    "method": "raw-exch-code-sum3",
+    "baseline": "lc-recall",
+    "type": "NOTE",
+    "metric": "mrr",
+    "n": 40,
+    "diff": 0.027529761904761908,
+    "lo": -0.041220238095238095,
+    "hi": 0.10357142857142856
+  },
+  {
+    "method": "raw-exch-code-k0.9b0.4",
+    "baseline": "lc-recall",
+    "type": "NOTE",
+    "metric": "mrr",
+    "n": 40,
+    "diff": 0.043154761904761904,
+    "lo": -0.03125,
+    "hi": 0.1244047619047619
+  },
+  {
+    "method": "raw+summary-exch-code",
+    "baseline": "lc-recall",
+    "type": "NOTE",
+    "metric": "mrr",
+    "n": 40,
+    "diff": 0.04583333333333333,
+    "lo": -0.025000000000000005,
+    "hi": 0.125
+  },
+  {
+    "method": "hybrid-lc+raw",
+    "baseline": "lc-recall",
+    "type": "NOTE",
+    "metric": "mrr",
+    "n": 40,
+    "diff": 0.04107142857142857,
+    "lo": 0.004166666666666666,
+    "hi": 0.08898809523809524
+  },
+  {
+    "method": "embed-exch",
+    "baseline": "lc-recall",
+    "type": "NOTE",
+    "metric": "mrr",
+    "n": 40,
+    "diff": -0.35473214285714294,
+    "lo": -0.4937202380952381,
+    "hi": -0.21851190476190477
+  },
+  {
+    "method": "hybrid-raw+embed",
+    "baseline": "lc-recall",
+    "type": "NOTE",
+    "metric": "mrr",
+    "n": 40,
+    "diff": -0.07458333333333333,
+    "lo": -0.18166666666666667,
+    "hi": 0.03208333333333333
+  },
+  {
+    "method": "hybrid-lc+raw+embed",
+    "baseline": "lc-recall",
+    "type": "NOTE",
+    "metric": "mrr",
+    "n": 40,
+    "diff": 0.02708333333333333,
+    "lo": -0.05,
+    "hi": 0.10625
+  }
+]

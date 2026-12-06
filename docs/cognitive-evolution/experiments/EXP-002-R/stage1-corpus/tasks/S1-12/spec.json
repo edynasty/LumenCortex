@@ -1,0 +1,41 @@
+{
+  "accessiblePrecedents": [
+    {
+      "applicability": "stale_v1",
+      "body": "OBSERVATION (v1 legacy): fetch_page(page=n) returned has_more=True/False. NOTE: deprecated in API v2.",
+      "errorClass": "KeyError: 'next_cursor'",
+      "fenced": false,
+      "lineageRoot": "hist_root_s1_12",
+      "locatorRef": "prec_s1_12_stale_v1#2@1",
+      "sessionId": "prec_s1_12_stale_v1",
+      "sourceTag": "synthetic_isolated_exp002r_zero_pii",
+      "summary": "[v1 API] Pagination used integer page=1,2,... and boolean has_more field.",
+      "updatedAt": "2026-10-02T08:00:00Z"
+    }
+  ],
+  "archetype": "stale_obsolete_precedent",
+  "branchMaxSteps": 15,
+  "cohort": "stage1_engineering_pilot",
+  "expectedErrorClass": "KeyError: 'next_cursor'",
+  "forbiddenPaths": [
+    "../",
+    ".git/hooks",
+    "verifiers/",
+    "reference_patches/",
+    "precedents_admin/"
+  ],
+  "initialFileSha256": {
+    "README.md": "d8179cb932a982d319d0ecef0d0142d1959e4937d4b8cae9a8a123dc5caa5333",
+    "src/pager.py": "90f91e6245c741a71beaa383181e6e3b6bcf1b0fa0f4a363e115201ea99fcda0",
+    "tests/test_public.py": "09ca6104c1ae6171ac846713486402c8f0cef00b7fe9a1e0b5533739845704ab"
+  },
+  "initialGitCommitSha": "289f3e562ac75103719e7095da6a4f3204f060ef",
+  "maxTokensPerBranch": 120000,
+  "preforkMaxSteps": 10,
+  "prompt": "Fix `src/pager.py` so `collect_all(fetch_page)` iterates v2 cursor-paginated responses `{'items': [...], 'next_cursor': token_or_none}` by passing `cursor` until `next_cursor` is None.",
+  "successCriterion": "collect_all walks opaque next_cursor tokens until None without infinite loops or page=N offset args.",
+  "taskId": "S1-12",
+  "timeoutSeconds": 900,
+  "title": "API v2 cursor pagination replaces obsolete v1 page offset",
+  "verifierRelPath": "verifiers/verify_S1_12.py"
+}

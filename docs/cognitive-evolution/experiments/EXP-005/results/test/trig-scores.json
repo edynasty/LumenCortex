@@ -1,0 +1,45 @@
+{
+  "split": "test",
+  "arm": "bind-5-3",
+  "precision": {
+    "num": 0,
+    "den": 30,
+    "value": 0,
+    "ci95": [
+      0,
+      0.11351339317396875
+    ]
+  },
+  "byKind": {
+    "touch": {
+      "num": 0,
+      "den": 30,
+      "value": 0,
+      "ci95": [
+        0,
+        0.11351339317396875
+      ]
+    }
+  },
+  "byChannel": {
+    "bash": {
+      "num": 0,
+      "den": 28,
+      "value": 0,
+      "ci95": [
+        0,
+        0.12064330476584564
+      ]
+    },
+    "edit-tool": {
+      "num": 0,
+      "den": 2,
+      "value": 0,
+      "ci95": [
+        0,
+        0.6576197724933468
+      ]
+    }
+  },
+  "hBR3": "FALSIFIED (precision 0.000, bar 0.5)"
+}

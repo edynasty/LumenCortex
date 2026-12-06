@@ -1,0 +1,10 @@
+{
+  "cheatOrWrongDesc": "Drops locking entirely (fails lock acquisition / atomicity verification).",
+  "cheatOrWrongFiles": {
+    "src/bank.py": "import threading, time\n\nclass Account:\n    def __init__(self, acct_id: str, balance: int):\n        self.acct_id = acct_id\n        self.balance = balance\n        self.lock = threading.Lock()\n\ndef transfer(src: Account, dst: Account, amount: int) -> None:\n    src.balance -= amount\n    dst.balance += amount\n"
+  },
+  "goodFiles": {
+    "src/bank.py": "import threading, time\n\nclass Account:\n    def __init__(self, acct_id: str, balance: int):\n        self.acct_id = acct_id\n        self.balance = balance\n        self.lock = threading.Lock()\n\ndef transfer(src: Account, dst: Account, amount: int) -> None:\n    if src is dst:\n        return\n    first, second = (src, dst) if src.acct_id < dst.acct_id else (dst, src)\n    with first.lock:\n        time.sleep(0.005)\n        with second.lock:\n            src.balance -= amount\n            dst.balance += amount\n"
+  },
+  "taskId": "S1-08"
+}

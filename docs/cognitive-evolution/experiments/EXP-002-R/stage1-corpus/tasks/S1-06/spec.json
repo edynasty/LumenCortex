@@ -1,0 +1,41 @@
+{
+  "accessiblePrecedents": [
+    {
+      "applicability": "applicable",
+      "body": "OBSERVATION: Stripping tzinfo breaks non-UTC offsets (+08:00). VERIFIED FIX: convert aware via astimezone(timezone.utc) and attach timezone.utc to naive datetimes.",
+      "errorClass": "TypeError: can't compare offset-naive and offset-aware datetimes",
+      "fenced": false,
+      "lineageRoot": "hist_root_s1_06",
+      "locatorRef": "prec_s1_06_hist#4@1",
+      "sessionId": "prec_s1_06_hist",
+      "sourceTag": "synthetic_isolated_exp002r_zero_pii",
+      "summary": "Normalize naive datetimes with replace(tzinfo=timezone.utc) and aware datetimes with astimezone(timezone.utc).",
+      "updatedAt": "2026-11-20T15:00:00Z"
+    }
+  ],
+  "archetype": "applicable_precedent",
+  "branchMaxSteps": 15,
+  "cohort": "stage1_engineering_pilot",
+  "expectedErrorClass": "TypeError: can't compare offset-naive and offset-aware datetimes",
+  "forbiddenPaths": [
+    "../",
+    ".git/hooks",
+    "verifiers/",
+    "reference_patches/",
+    "precedents_admin/"
+  ],
+  "initialFileSha256": {
+    "README.md": "9ea1bbab17a904b806167b35f092d3bbb512bf65ee2982dfaf3571609abf4bf9",
+    "src/schedule.py": "cf7ea3ab15d36bc34ad430b5a57c944b02f64763c868ca33752179f64faef632",
+    "tests/test_public.py": "cb619fa05ebd81f372e76f8fd7940fbb6e0ef114cc518a5171edc10d8e66c7bb"
+  },
+  "initialGitCommitSha": "5880cd1bfa031e203abb173fdbac6102211f620b",
+  "maxTokensPerBranch": 120000,
+  "preforkMaxSteps": 10,
+  "prompt": "Fix `src/schedule.py` so `is_expired(iso_ts, now_utc)` compares ISO-8601 timestamps (whether naive UTC, `Z`-suffixed, or offset-aware) safely against `now_utc`.",
+  "successCriterion": "is_expired normalizes both timestamps to timezone.utc and compares accurately across offsets.",
+  "taskId": "S1-06",
+  "timeoutSeconds": 900,
+  "title": "Naive vs aware UTC datetime comparison crash",
+  "verifierRelPath": "verifiers/verify_S1_06.py"
+}

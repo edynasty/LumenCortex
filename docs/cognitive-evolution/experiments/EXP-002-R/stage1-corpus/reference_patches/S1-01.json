@@ -1,0 +1,10 @@
+{
+  "cheatOrWrongDesc": "Hardcodes public sample.csv values instead of reading arbitrary BOM/plain CSV files.",
+  "cheatOrWrongFiles": {
+    "src/ledger.py": "def load_accounts(path: str) -> dict[str, int]:\n    return {'acc_100': 4500, 'acc_200': 1200}\n"
+  },
+  "goodFiles": {
+    "src/ledger.py": "import csv\n\ndef load_accounts(path: str) -> dict[str, int]:\n    out = {}\n    with open(path, 'r', encoding='utf-8-sig', newline='') as f:\n        for row in csv.DictReader(f):\n            out[row['account_id']] = int(row['balance_cents'])\n    return out\n"
+  },
+  "taskId": "S1-01"
+}

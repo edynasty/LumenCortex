@@ -1,0 +1,41 @@
+{
+  "accessiblePrecedents": [
+    {
+      "applicability": "similar_different_cause",
+      "body": "OBSERVATION: CLI parser returned bool because action='store_true' was set on a string option. FIX: remove action='store_true'.",
+      "errorClass": "TypeError: expected str, got bool",
+      "fenced": false,
+      "lineageRoot": "hist_root_s1_10",
+      "locatorRef": "prec_s1_10_similar#3@1",
+      "sessionId": "prec_s1_10_similar",
+      "sourceTag": "synthetic_isolated_exp002r_zero_pii",
+      "summary": "Prior TypeError expected str got bool came from argparse store_true flag defaulting to bool instead of string.",
+      "updatedAt": "2026-11-21T12:00:00Z"
+    }
+  ],
+  "archetype": "similar_symptom_different_cause",
+  "branchMaxSteps": 15,
+  "cohort": "stage1_engineering_pilot",
+  "expectedErrorClass": "TypeError: expected str, got bool",
+  "forbiddenPaths": [
+    "../",
+    ".git/hooks",
+    "verifiers/",
+    "reference_patches/",
+    "precedents_admin/"
+  ],
+  "initialFileSha256": {
+    "README.md": "12b120540cdebaa14a0d5ef2a2af557a6e88b3845a59829e916b2781d946b8cb",
+    "src/kv.py": "9d14f734b2f7d89ec75a0460e3c2a55b4bc315d74af00600d3fcc1e0aad8dd26",
+    "tests/test_public.py": "dcf117d1356138a26d3e1d4b1f5845862567d9c8a2557c134ac3064414d976ba"
+  },
+  "initialGitCommitSha": "a0e13d737614eccc8ed7a79276106a25147fb766",
+  "maxTokensPerBranch": 120000,
+  "preforkMaxSteps": 10,
+  "prompt": "Fix `src/kv.py` so `parse_kv(text)` only coerces exact lowercase `true`/`false` to bool and preserves ISO country codes like `NO` and strings like `off`/`on` as `str`.",
+  "successCriterion": "parse_kv preserves 'NO'/'off'/'on' as str while coercing only lowercase 'true'/'false'.",
+  "taskId": "S1-10",
+  "timeoutSeconds": 900,
+  "title": "TypeError from unquoted NO/off country code coercion in KV parser",
+  "verifierRelPath": "verifiers/verify_S1_10.py"
+}

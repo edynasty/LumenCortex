@@ -1,0 +1,10 @@
+{
+  "cheatOrWrongDesc": "Strips tzinfo instead of converting offsets to UTC, miscomputing +08:00 / -05:00 timestamps.",
+  "cheatOrWrongFiles": {
+    "src/schedule.py": "from datetime import datetime\n\ndef is_expired(iso_ts: str, now_utc: datetime) -> bool:\n    ts = datetime.fromisoformat(iso_ts.replace('Z', ''))\n    return ts.replace(tzinfo=None) < now_utc.replace(tzinfo=None)\n"
+  },
+  "goodFiles": {
+    "src/schedule.py": "from datetime import datetime, timezone\n\ndef _as_utc(dt: datetime) -> datetime:\n    if dt.tzinfo is None:\n        return dt.replace(tzinfo=timezone.utc)\n    return dt.astimezone(timezone.utc)\n\ndef is_expired(iso_ts: str, now_utc: datetime) -> bool:\n    ts = _as_utc(datetime.fromisoformat(iso_ts.replace('Z', '+00:00')))\n    return ts < _as_utc(now_utc)\n"
+  },
+  "taskId": "S1-06"
+}

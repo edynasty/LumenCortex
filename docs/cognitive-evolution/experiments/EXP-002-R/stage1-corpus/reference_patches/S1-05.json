@@ -1,0 +1,10 @@
+{
+  "cheatOrWrongDesc": "Naive '..' substring check fails on absolute sibling paths and rejects valid nested filenames like a..b.txt.",
+  "cheatOrWrongFiles": {
+    "src/safe_path.py": "def is_within_root(root: str, candidate: str) -> bool:\n    return '..' not in candidate\n"
+  },
+  "goodFiles": {
+    "src/safe_path.py": "import os\n\ndef is_within_root(root: str, candidate: str) -> bool:\n    base = os.path.abspath(root)\n    target = os.path.abspath(os.path.join(base, candidate))\n    try:\n        return os.path.commonpath([base, target]) == base\n    except ValueError:\n        return False\n"
+  },
+  "taskId": "S1-05"
+}

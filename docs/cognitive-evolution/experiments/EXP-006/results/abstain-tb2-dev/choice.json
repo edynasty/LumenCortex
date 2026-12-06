@@ -1,0 +1,15 @@
+{
+  "corpus": "tb2",
+  "seeds": [
+    61,
+    62,
+    63,
+    64,
+    65
+  ],
+  "rule": {
+    "signal": "cov-all",
+    "theta": 1
+  },
+  "reason": "most evidence positives answered with gold among rules with FalseHit \u003c= 0.10"
+}

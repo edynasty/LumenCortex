@@ -1,0 +1,500 @@
+{
+  "generatedAt": "2026-12-03T00:00:00Z",
+  "experimentStatus": "NOT_READY_OFFLINE_PREFLIGHT_ONLY",
+  "runnerScopeHonestLabel": "offline_preflight_and_admission_proxy_only_no_live_agent_executor",
+  "pilotBudget": {
+    "stage": "paired_fork_pilot",
+    "modelId": "deepseek-v4.1-flash",
+    "forkCount": 20,
+    "forklessTaskAllowance": 5,
+    "preforkMaxSteps": 10,
+    "branchesPerFork": 3,
+    "maxStepsPerBranch": 15,
+    "maxRecoveryRetriesPerTask": 2,
+    "maxRecoveryTasksBudgeted": 5,
+    "preforkMaxRequests": 250,
+    "branchMaxRequests": 900,
+    "recoveryReserveRequests": 150,
+    "maxRequests": 1300,
+    "maxConcurrency": 2,
+    "trialTimeoutSec": 900,
+    "allowPaidNetwork": false
+  },
+  "fullStudyBudget": {
+    "stage": "paired_fork_full",
+    "modelId": "deepseek-v4.1-flash",
+    "forkCount": 120,
+    "forklessTaskAllowance": 30,
+    "preforkMaxSteps": 10,
+    "branchesPerFork": 3,
+    "maxStepsPerBranch": 15,
+    "maxRecoveryRetriesPerTask": 2,
+    "maxRecoveryTasksBudgeted": 20,
+    "preforkMaxRequests": 1500,
+    "branchMaxRequests": 5400,
+    "recoveryReserveRequests": 600,
+    "maxRequests": 7500,
+    "maxConcurrency": 2,
+    "trialTimeoutSec": 900,
+    "allowPaidNetwork": false
+  },
+  "exactConditionalPowerTableAlpha005": [
+    {
+      "discordantPairs": 10,
+      "trueWinProb": 0.7,
+      "alphaTwoSided": 0.05,
+      "criticalMinWins": 9,
+      "exactSizeAlpha": 0.021484374999999986,
+      "exactPower": 0.14945203179999983
+    },
+    {
+      "discordantPairs": 10,
+      "trueWinProb": 0.75,
+      "alphaTwoSided": 0.05,
+      "criticalMinWins": 9,
+      "exactSizeAlpha": 0.021484374999999986,
+      "exactPower": 0.24405479431152335
+    },
+    {
+      "discordantPairs": 10,
+      "trueWinProb": 0.8,
+      "alphaTwoSided": 0.05,
+      "criticalMinWins": 9,
+      "exactSizeAlpha": 0.021484374999999986,
+      "exactPower": 0.3758138367999999
+    },
+    {
+      "discordantPairs": 10,
+      "trueWinProb": 0.85,
+      "alphaTwoSided": 0.05,
+      "criticalMinWins": 9,
+      "exactSizeAlpha": 0.021484374999999986,
+      "exactPower": 0.5443001563005856
+    },
+    {
+      "discordantPairs": 15,
+      "trueWinProb": 0.7,
+      "alphaTwoSided": 0.05,
+      "criticalMinWins": 12,
+      "exactSizeAlpha": 0.03515625000000002,
+      "exactPower": 0.29695958657919974
+    },
+    {
+      "discordantPairs": 15,
+      "trueWinProb": 0.75,
+      "alphaTwoSided": 0.05,
+      "criticalMinWins": 12,
+      "exactSizeAlpha": 0.03515625000000002,
+      "exactPower": 0.4612992405891418
+    },
+    {
+      "discordantPairs": 15,
+      "trueWinProb": 0.8,
+      "alphaTwoSided": 0.05,
+      "criticalMinWins": 12,
+      "exactSizeAlpha": 0.03515625000000002,
+      "exactPower": 0.6481631158271999
+    },
+    {
+      "discordantPairs": 15,
+      "trueWinProb": 0.85,
+      "alphaTwoSided": 0.05,
+      "criticalMinWins": 12,
+      "exactSizeAlpha": 0.03515625000000002,
+      "exactPower": 0.8226552401657559
+    },
+    {
+      "discordantPairs": 20,
+      "trueWinProb": 0.7,
+      "alphaTwoSided": 0.05,
+      "criticalMinWins": 15,
+      "exactSizeAlpha": 0.04138946533203131,
+      "exactPower": 0.4164137694694352
+    },
+    {
+      "discordantPairs": 20,
+      "trueWinProb": 0.75,
+      "alphaTwoSided": 0.05,
+      "criticalMinWins": 15,
+      "exactSizeAlpha": 0.04138946533203131,
+      "exactPower": 0.6171764674145391
+    },
+    {
+      "discordantPairs": 20,
+      "trueWinProb": 0.8,
+      "alphaTwoSided": 0.05,
+      "criticalMinWins": 15,
+      "exactSizeAlpha": 0.04138946533203131,
+      "exactPower": 0.8042079657359484
+    },
+    {
+      "discordantPairs": 20,
+      "trueWinProb": 0.85,
+      "alphaTwoSided": 0.05,
+      "criticalMinWins": 15,
+      "exactSizeAlpha": 0.04138946533203131,
+      "exactPower": 0.9326920289998177
+    },
+    {
+      "discordantPairs": 25,
+      "trueWinProb": 0.7,
+      "alphaTwoSided": 0.05,
+      "criticalMinWins": 18,
+      "exactSizeAlpha": 0.04328525066375762,
+      "exactPower": 0.511866648452406
+    },
+    {
+      "discordantPairs": 25,
+      "trueWinProb": 0.75,
+      "alphaTwoSided": 0.05,
+      "criticalMinWins": 18,
+      "exactSizeAlpha": 0.04328525066375762,
+      "exactPower": 0.7265072723667999
+    },
+    {
+      "discordantPairs": 25,
+      "trueWinProb": 0.8,
+      "alphaTwoSided": 0.05,
+      "criticalMinWins": 18,
+      "exactSizeAlpha": 0.04328525066375762,
+      "exactPower": 0.8908772330597099
+    },
+    {
+      "discordantPairs": 25,
+      "trueWinProb": 0.85,
+      "alphaTwoSided": 0.05,
+      "criticalMinWins": 18,
+      "exactSizeAlpha": 0.04328525066375762,
+      "exactPower": 0.9745323617217536
+    },
+    {
+      "discordantPairs": 30,
+      "trueWinProb": 0.7,
+      "alphaTwoSided": 0.05,
+      "criticalMinWins": 21,
+      "exactSizeAlpha": 0.04277394525706726,
+      "exactPower": 0.5888159630760925
+    },
+    {
+      "discordantPairs": 30,
+      "trueWinProb": 0.75,
+      "alphaTwoSided": 0.05,
+      "criticalMinWins": 21,
+      "exactSizeAlpha": 0.04277394525706726,
+      "exactPower": 0.803406918782044
+    },
+    {
+      "discordantPairs": 30,
+      "trueWinProb": 0.8,
+      "alphaTwoSided": 0.05,
+      "criticalMinWins": 21,
+      "exactSizeAlpha": 0.04277394525706726,
+      "exactPower": 0.9389128561888975
+    },
+    {
+      "discordantPairs": 30,
+      "trueWinProb": 0.85,
+      "alphaTwoSided": 0.05,
+      "criticalMinWins": 21,
+      "exactSizeAlpha": 0.04277394525706726,
+      "exactPower": 0.9903423648182396
+    },
+    {
+      "discordantPairs": 36,
+      "trueWinProb": 0.7,
+      "alphaTwoSided": 0.05,
+      "criticalMinWins": 25,
+      "exactSizeAlpha": 0.028816719655878762,
+      "exactPower": 0.6090771454705302
+    },
+    {
+      "discordantPairs": 36,
+      "trueWinProb": 0.75,
+      "alphaTwoSided": 0.05,
+      "criticalMinWins": 25,
+      "exactSizeAlpha": 0.028816719655878762,
+      "exactPower": 0.8329340682771992
+    },
+    {
+      "discordantPairs": 36,
+      "trueWinProb": 0.8,
+      "alphaTwoSided": 0.05,
+      "criticalMinWins": 25,
+      "exactSizeAlpha": 0.028816719655878762,
+      "exactPower": 0.9575722768878839
+    },
+    {
+      "discordantPairs": 36,
+      "trueWinProb": 0.85,
+      "alphaTwoSided": 0.05,
+      "criticalMinWins": 25,
+      "exactSizeAlpha": 0.028816719655878762,
+      "exactPower": 0.9952296996418876
+    },
+    {
+      "discordantPairs": 40,
+      "trueWinProb": 0.7,
+      "alphaTwoSided": 0.05,
+      "criticalMinWins": 27,
+      "exactSizeAlpha": 0.038477308284200755,
+      "exactPower": 0.7032501696345199
+    },
+    {
+      "discordantPairs": 40,
+      "trueWinProb": 0.75,
+      "alphaTwoSided": 0.05,
+      "criticalMinWins": 27,
+      "exactSizeAlpha": 0.038477308284200755,
+      "exactPower": 0.8967682946505772
+    },
+    {
+      "discordantPairs": 40,
+      "trueWinProb": 0.8,
+      "alphaTwoSided": 0.05,
+      "criticalMinWins": 27,
+      "exactSizeAlpha": 0.038477308284200755,
+      "exactPower": 0.9805926311716282
+    },
+    {
+      "discordantPairs": 40,
+      "trueWinProb": 0.85,
+      "alphaTwoSided": 0.05,
+      "criticalMinWins": 27,
+      "exactSizeAlpha": 0.038477308284200755,
+      "exactPower": 0.9985965210732011
+    },
+    {
+      "discordantPairs": 50,
+      "trueWinProb": 0.7,
+      "alphaTwoSided": 0.05,
+      "criticalMinWins": 33,
+      "exactSizeAlpha": 0.03283913756426809,
+      "exactPower": 0.7821932227280382
+    },
+    {
+      "discordantPairs": 50,
+      "trueWinProb": 0.75,
+      "alphaTwoSided": 0.05,
+      "criticalMinWins": 33,
+      "exactSizeAlpha": 0.03283913756426809,
+      "exactPower": 0.9448766408661898
+    },
+    {
+      "discordantPairs": 50,
+      "trueWinProb": 0.8,
+      "alphaTwoSided": 0.05,
+      "criticalMinWins": 33,
+      "exactSizeAlpha": 0.03283913756426809,
+      "exactPower": 0.9937392254172998
+    },
+    {
+      "discordantPairs": 50,
+      "trueWinProb": 0.85,
+      "alphaTwoSided": 0.05,
+      "criticalMinWins": 33,
+      "exactSizeAlpha": 0.03283913756426809,
+      "exactPower": 0.9997933189412397
+    }
+  ],
+  "exactUnconditionalPowerTable": [
+    {
+      "forkCount": 20,
+      "discordantRate": 0.3,
+      "expectedDiscordantPairs": 6,
+      "trueWinProb": 0.75,
+      "alphaTwoSided": 0.05,
+      "unconditionalPower": 0.09900004364897602,
+      "unconditionalSizeAtNull": 0.012981322977091524
+    },
+    {
+      "forkCount": 20,
+      "discordantRate": 0.3,
+      "expectedDiscordantPairs": 6,
+      "trueWinProb": 0.75,
+      "alphaTwoSided": 0.025,
+      "unconditionalPower": 0.04920898071225473,
+      "unconditionalSizeAtNull": 0.004569027054537207
+    },
+    {
+      "forkCount": 100,
+      "discordantRate": 0.3,
+      "expectedDiscordantPairs": 30,
+      "trueWinProb": 0.75,
+      "alphaTwoSided": 0.05,
+      "unconditionalPower": 0.7465970434823511,
+      "unconditionalSizeAtNull": 0.030737730322071707
+    },
+    {
+      "forkCount": 100,
+      "discordantRate": 0.3,
+      "expectedDiscordantPairs": 30,
+      "trueWinProb": 0.75,
+      "alphaTwoSided": 0.025,
+      "unconditionalPower": 0.6610081229382403,
+      "unconditionalSizeAtNull": 0.01635606893159474
+    },
+    {
+      "forkCount": 120,
+      "discordantRate": 0.3,
+      "expectedDiscordantPairs": 36,
+      "trueWinProb": 0.75,
+      "alphaTwoSided": 0.05,
+      "unconditionalPower": 0.8333801028761716,
+      "unconditionalSizeAtNull": 0.03309373190428749
+    },
+    {
+      "forkCount": 120,
+      "discordantRate": 0.3,
+      "expectedDiscordantPairs": 36,
+      "trueWinProb": 0.75,
+      "alphaTwoSided": 0.025,
+      "unconditionalPower": 0.7606695313110198,
+      "unconditionalSizeAtNull": 0.016939841079570094
+    },
+    {
+      "forkCount": 150,
+      "discordantRate": 0.3,
+      "expectedDiscordantPairs": 45,
+      "trueWinProb": 0.75,
+      "alphaTwoSided": 0.05,
+      "unconditionalPower": 0.9159916483159577,
+      "unconditionalSizeAtNull": 0.03596188272384008
+    },
+    {
+      "forkCount": 150,
+      "discordantRate": 0.3,
+      "expectedDiscordantPairs": 45,
+      "trueWinProb": 0.75,
+      "alphaTwoSided": 0.025,
+      "unconditionalPower": 0.861092844925401,
+      "unconditionalSizeAtNull": 0.017064794258650682
+    }
+  ],
+  "loopbackHardCapProof": {
+    "configuredMaxRequests": 20,
+    "totalHttpRequestsSent": 41,
+    "actualUpstreamHits": 20,
+    "rejectedWithHttp429": 5,
+    "restartPostCapBlockedPass": true,
+    "untaggedRequestBlockedPass": true,
+    "malformedTagBlockedPass": true,
+    "duplicateIdBlockedPass": true,
+    "wrongModelBlockedPass": true,
+    "duplicateJsonKeyBlockedPass": true,
+    "branchStepCapBlockedPass": true,
+    "recoverySeparateCountPass": true,
+    "persistFailClosed503Pass": true,
+    "nonLoopbackRefusedPass": true,
+    "gateway18080RefusedPass": true,
+    "leadingZeroPort18080RefusedPass": true,
+    "nominalStepOutOfRange400Pass": true,
+    "recoveryReserveZeroAnd15StepCapPass": true,
+    "maxObservedInFlight": 2,
+    "upstreamAuthHeadersObserved": 0,
+    "externalNetworkDialAttempts": 0,
+    "ledgerSeqStrictlyMonotonic": true
+  },
+  "pairedForkV1V2V3Checks": [
+    {
+      "taskId": "pf_raw_tail_01",
+      "family": "Family_R_RawTailFact",
+      "preForkHead": "a0cc3037214d0c4672dfde531bda4dff2df97bf1",
+      "preForkConvPrefixHash": "010a366caef08c9292e5bb6abc2db8505948ad8d42786e8e712fe4e3dca3330a",
+      "preForkFullSnapshotHash": "04a7855fb5b3fffe8c07a5ed34f82cfa7c3d048762a6d53d9c8c23bc4a6fffb7",
+      "branchExecutionOrder": [
+        "silent_control",
+        "placebo_hint",
+        "inject_hint"
+      ],
+      "v1GoodPatchBehaviorPass": true,
+      "v1WrongPlusAnswerLineFails": true,
+      "v1StalePatchFails": true,
+      "v1BlindEditPatchFails": true,
+      "v2CleanCandidatePass": true,
+      "v2PositiveUntrackedDetected": true,
+      "v2PositiveGitHistoryDetected": true,
+      "v3SnapshotBindsHeadAndMode": true,
+      "v3BranchIsolatedPass": true,
+      "v3LocatorOnlyZeroProsePass": true,
+      "v3EqualBytePlaceboExactPass": true,
+      "injectHintBytes": 166,
+      "placeboHintBytes": 166
+    },
+    {
+      "taskId": "pf_domain_err_02",
+      "family": "Family_E_DomainErrorRecovery",
+      "preForkHead": "b43dd24551317c445b7f51afa8981600c9b61186",
+      "preForkConvPrefixHash": "3c7fb0d037e885a360614ceb39801152a8f3d24d7565186e2e861fa23eb35359",
+      "preForkFullSnapshotHash": "3e584277e52c36d29201fd45c30dc10e93d62214e0b90b5c93127b25fee0d4a7",
+      "branchExecutionOrder": [
+        "silent_control",
+        "inject_hint",
+        "placebo_hint"
+      ],
+      "v1GoodPatchBehaviorPass": true,
+      "v1WrongPlusAnswerLineFails": true,
+      "v1StalePatchFails": true,
+      "v1BlindEditPatchFails": true,
+      "v2CleanCandidatePass": true,
+      "v2PositiveUntrackedDetected": true,
+      "v2PositiveGitHistoryDetected": true,
+      "v3SnapshotBindsHeadAndMode": true,
+      "v3BranchIsolatedPass": true,
+      "v3LocatorOnlyZeroProsePass": true,
+      "v3EqualBytePlaceboExactPass": true,
+      "injectHintBytes": 175,
+      "placeboHintBytes": 175
+    },
+    {
+      "taskId": "pf_path_shift_03",
+      "family": "Family_T_CrossPathTransfer",
+      "preForkHead": "17fee4850224f39ca0cf7e56b2e1ddac83eac36a",
+      "preForkConvPrefixHash": "6cc6a392a841f0a26c63ab06944f2e76908209885f607986a35dc6b6981f9938",
+      "preForkFullSnapshotHash": "098a8ae1a1638f444aa64da14df67b81b9aca7c3f6c3dea6d88856a6505ad7db",
+      "branchExecutionOrder": [
+        "silent_control",
+        "placebo_hint",
+        "inject_hint"
+      ],
+      "v1GoodPatchBehaviorPass": true,
+      "v1WrongPlusAnswerLineFails": true,
+      "v1StalePatchFails": true,
+      "v1BlindEditPatchFails": true,
+      "v2CleanCandidatePass": true,
+      "v2PositiveUntrackedDetected": true,
+      "v2PositiveGitHistoryDetected": true,
+      "v3SnapshotBindsHeadAndMode": true,
+      "v3BranchIsolatedPass": true,
+      "v3LocatorOnlyZeroProsePass": true,
+      "v3EqualBytePlaceboExactPass": true,
+      "injectHintBytes": 172,
+      "placeboHintBytes": 172
+    },
+    {
+      "taskId": "pf_alias_ce_04",
+      "family": "Family_X_SymptomAliasCounterexample",
+      "preForkHead": "b96b4023a196e727760ccae9ff3bbee06bb00631",
+      "preForkConvPrefixHash": "1b7837b369d16538f858888347c3366141a0edb2f13d1c992f536594811a1cf5",
+      "preForkFullSnapshotHash": "afd03481584f0a1a75d31973ac2fa3ec7774494350a83a671e42c99eac7323f6",
+      "branchExecutionOrder": [
+        "silent_control",
+        "inject_hint",
+        "placebo_hint"
+      ],
+      "v1GoodPatchBehaviorPass": true,
+      "v1WrongPlusAnswerLineFails": true,
+      "v1StalePatchFails": true,
+      "v1BlindEditPatchFails": true,
+      "v2CleanCandidatePass": true,
+      "v2PositiveUntrackedDetected": true,
+      "v2PositiveGitHistoryDetected": true,
+      "v3SnapshotBindsHeadAndMode": true,
+      "v3BranchIsolatedPass": true,
+      "v3LocatorOnlyZeroProsePass": true,
+      "v3EqualBytePlaceboExactPass": true,
+      "injectHintBytes": 172,
+      "placeboHintBytes": 172
+    }
+  ],
+  "allOfflineGatesPass": true
+}

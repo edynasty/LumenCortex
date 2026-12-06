@@ -1,0 +1,25 @@
+{
+  "args": [
+    "-part",
+    "bc",
+    "-split",
+    "dev",
+    "-arm",
+    "bind-5-3",
+    "-dbs",
+    "/tmp/lc-dbs-real.txt",
+    "-dbroot",
+    "~/IdeaProjects/me/LumenCortex/bench/evidence",
+    "-out",
+    "docs/cognitive-evolution/experiments/EXP-005/results/dev",
+    "-private",
+    "/tmp/exp005-private/dev"
+  ],
+  "arm": "bind-5-3",
+  "at": "2026-12-01T23:29:25Z",
+  "go": "go1.26.5",
+  "goarch": "arm64",
+  "seconds": 2.086174666,
+  "seed": 5,
+  "split": "dev"
+}

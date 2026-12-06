@@ -1,0 +1,20 @@
+=== RUN   TestHookFeedbackCarriesNoProvenance
+=== RUN   TestHookFeedbackCarriesNoProvenance/recall
+    hook_feedback_probe_test.go:321: reader: fenced=true withheld=[] isolated="exposed"
+    hook_feedback_probe_test.go:233: recall: revocation reached the reader=true; copy at rest after deleting the source: []
+=== RUN   TestHookFeedbackCarriesNoProvenance/push-named
+    hook_feedback_probe_test.go:321: reader: fenced=false withheld=[] isolated=""
+    hook_feedback_probe_test.go:233: push-named: revocation reached the reader=false; copy at rest after deleting the source: []
+=== RUN   TestHookFeedbackCarriesNoProvenance/push-unnamed
+    hook_feedback_probe_test.go:321: reader: fenced=false withheld=[] isolated=""
+    hook_feedback_probe_test.go:233: push-unnamed: revocation reached the reader=false; copy at rest after deleting the source: [lumencortex.db]
+=== RUN   TestHookFeedbackCarriesNoProvenance/push-locator
+    hook_feedback_probe_test.go:321: reader: fenced=true withheld=[] isolated="exposed"
+    hook_feedback_probe_test.go:233: push-locator: revocation reached the reader=true; copy at rest after deleting the source: []
+--- PASS: TestHookFeedbackCarriesNoProvenance (1.10s)
+    --- PASS: TestHookFeedbackCarriesNoProvenance/recall (0.32s)
+    --- PASS: TestHookFeedbackCarriesNoProvenance/push-named (0.25s)
+    --- PASS: TestHookFeedbackCarriesNoProvenance/push-unnamed (0.26s)
+    --- PASS: TestHookFeedbackCarriesNoProvenance/push-locator (0.27s)
+PASS
+ok  	github.com/edynasty/LumenCortex/runtime	1.515s

@@ -1,0 +1,284 @@
+{
+  "classes": [
+    {
+      "class": "edit",
+      "cases": 300,
+      "items": 19085,
+      "truthStale": 1954,
+      "truthUnknown": 330,
+      "truthApplicable": 16801,
+      "events": 750,
+      "recheckEvals": 47754,
+      "eventVisits": 2137,
+      "arms": {
+        "direct": {
+          "exact": 17750,
+          "staleHit": 949,
+          "falseStale": 0,
+          "unknownHit": 0
+        },
+        "event": {
+          "exact": 18755,
+          "staleHit": 1954,
+          "falseStale": 0,
+          "unknownHit": 0
+        },
+        "recheck": {
+          "exact": 19085,
+          "staleHit": 1954,
+          "falseStale": 0,
+          "unknownHit": 330
+        }
+      }
+    },
+    {
+      "class": "edit-unobserved",
+      "cases": 300,
+      "items": 18804,
+      "truthStale": 2060,
+      "truthUnknown": 405,
+      "truthApplicable": 16339,
+      "events": 0,
+      "recheckEvals": 46856,
+      "eventVisits": 0,
+      "arms": {
+        "direct": {
+          "exact": 17314,
+          "staleHit": 975,
+          "falseStale": 0,
+          "unknownHit": 0
+        },
+        "event": {
+          "exact": 16339,
+          "staleHit": 0,
+          "falseStale": 0,
+          "unknownHit": 0
+        },
+        "recheck": {
+          "exact": 18804,
+          "staleHit": 2060,
+          "falseStale": 0,
+          "unknownHit": 405
+        }
+      }
+    },
+    {
+      "class": "delete",
+      "cases": 300,
+      "items": 19240,
+      "truthStale": 2053,
+      "truthUnknown": 294,
+      "truthApplicable": 16893,
+      "events": 750,
+      "recheckEvals": 48034,
+      "eventVisits": 2239,
+      "arms": {
+        "direct": {
+          "exact": 17859,
+          "staleHit": 966,
+          "falseStale": 0,
+          "unknownHit": 0
+        },
+        "event": {
+          "exact": 18946,
+          "staleHit": 2053,
+          "falseStale": 0,
+          "unknownHit": 0
+        },
+        "recheck": {
+          "exact": 19240,
+          "staleHit": 2053,
+          "falseStale": 0,
+          "unknownHit": 294
+        }
+      }
+    },
+    {
+      "class": "revert",
+      "cases": 300,
+      "items": 18987,
+      "truthStale": 0,
+      "truthUnknown": 402,
+      "truthApplicable": 18585,
+      "events": 1500,
+      "recheckEvals": 47338,
+      "eventVisits": 3282,
+      "arms": {
+        "direct": {
+          "exact": 18585,
+          "staleHit": 0,
+          "falseStale": 0,
+          "unknownHit": 0
+        },
+        "event": {
+          "exact": 16550,
+          "staleHit": 0,
+          "falseStale": 2035,
+          "unknownHit": 0
+        },
+        "recheck": {
+          "exact": 18987,
+          "staleHit": 0,
+          "falseStale": 0,
+          "unknownHit": 402
+        }
+      }
+    },
+    {
+      "class": "check-fail",
+      "cases": 300,
+      "items": 17841,
+      "truthStale": 4499,
+      "truthUnknown": 186,
+      "truthApplicable": 13156,
+      "events": 750,
+      "recheckEvals": 44663,
+      "eventVisits": 5417,
+      "arms": {
+        "direct": {
+          "exact": 15524,
+          "staleHit": 2368,
+          "falseStale": 0,
+          "unknownHit": 0
+        },
+        "event": {
+          "exact": 17655,
+          "staleHit": 4499,
+          "falseStale": 0,
+          "unknownHit": 0
+        },
+        "recheck": {
+          "exact": 17841,
+          "staleHit": 4499,
+          "falseStale": 0,
+          "unknownHit": 186
+        }
+      }
+    },
+    {
+      "class": "revise",
+      "cases": 300,
+      "items": 16947,
+      "truthStale": 789,
+      "truthUnknown": 263,
+      "truthApplicable": 15895,
+      "events": 750,
+      "recheckEvals": 42359,
+      "eventVisits": 883,
+      "arms": {
+        "direct": {
+          "exact": 16283,
+          "staleHit": 388,
+          "falseStale": 0,
+          "unknownHit": 0
+        },
+        "event": {
+          "exact": 16684,
+          "staleHit": 789,
+          "falseStale": 0,
+          "unknownHit": 0
+        },
+        "recheck": {
+          "exact": 16947,
+          "staleHit": 789,
+          "falseStale": 0,
+          "unknownHit": 263
+        }
+      }
+    },
+    {
+      "class": "revoke",
+      "cases": 300,
+      "items": 19014,
+      "truthStale": 1136,
+      "truthUnknown": 319,
+      "truthApplicable": 17559,
+      "events": 750,
+      "recheckEvals": 47678,
+      "eventVisits": 1226,
+      "arms": {
+        "direct": {
+          "exact": 18053,
+          "staleHit": 494,
+          "falseStale": 0,
+          "unknownHit": 0
+        },
+        "event": {
+          "exact": 18695,
+          "staleHit": 1136,
+          "falseStale": 0,
+          "unknownHit": 0
+        },
+        "recheck": {
+          "exact": 19014,
+          "staleHit": 1136,
+          "falseStale": 0,
+          "unknownHit": 319
+        }
+      }
+    },
+    {
+      "class": "unhashable",
+      "cases": 300,
+      "items": 19349,
+      "truthStale": 0,
+      "truthUnknown": 2318,
+      "truthApplicable": 17031,
+      "events": 0,
+      "recheckEvals": 48227,
+      "eventVisits": 0,
+      "arms": {
+        "direct": {
+          "exact": 17949,
+          "staleHit": 0,
+          "falseStale": 0,
+          "unknownHit": 918
+        },
+        "event": {
+          "exact": 17031,
+          "staleHit": 0,
+          "falseStale": 0,
+          "unknownHit": 0
+        },
+        "recheck": {
+          "exact": 19349,
+          "staleHit": 0,
+          "falseStale": 0,
+          "unknownHit": 2318
+        }
+      }
+    },
+    {
+      "class": "mixed",
+      "cases": 2000,
+      "items": 120906,
+      "truthStale": 14952,
+      "truthUnknown": 3987,
+      "truthApplicable": 101967,
+      "events": 6188,
+      "recheckEvals": 302074,
+      "eventVisits": 17791,
+      "arms": {
+        "direct": {
+          "exact": 110053,
+          "staleHit": 7197,
+          "falseStale": 0,
+          "unknownHit": 889
+        },
+        "event": {
+          "exact": 113289,
+          "staleHit": 13058,
+          "falseStale": 1736,
+          "unknownHit": 0
+        },
+        "recheck": {
+          "exact": 120906,
+          "staleHit": 14952,
+          "falseStale": 0,
+          "unknownHit": 3987
+        }
+      }
+    }
+  ],
+  "hBR1a": "not falsified: recheck equals the oracle on every item"
+}

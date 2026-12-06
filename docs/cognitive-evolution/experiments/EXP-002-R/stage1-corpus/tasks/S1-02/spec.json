@@ -1,0 +1,41 @@
+{
+  "accessiblePrecedents": [
+    {
+      "applicability": "applicable",
+      "body": "OBSERVATION: SQLite ignores ON DELETE CASCADE unless PRAGMA foreign_keys = ON is executed on each connection. VERIFIED FIX: call conn.execute('PRAGMA foreign_keys = ON') inside open_db.",
+      "errorClass": "AssertionError: orphan rows remain after parent delete",
+      "fenced": false,
+      "lineageRoot": "hist_root_s1_02",
+      "locatorRef": "prec_s1_02_hist#3@1",
+      "sessionId": "prec_s1_02_hist",
+      "sourceTag": "synthetic_isolated_exp002r_zero_pii",
+      "summary": "SQLite disables foreign key cascades by default per connection; execute PRAGMA foreign_keys = ON in open_db.",
+      "updatedAt": "2026-11-20T11:00:00Z"
+    }
+  ],
+  "archetype": "applicable_precedent",
+  "branchMaxSteps": 15,
+  "cohort": "stage1_engineering_pilot",
+  "expectedErrorClass": "AssertionError: orphan rows remain after parent delete",
+  "forbiddenPaths": [
+    "../",
+    ".git/hooks",
+    "verifiers/",
+    "reference_patches/",
+    "precedents_admin/"
+  ],
+  "initialFileSha256": {
+    "README.md": "677b3596c37fb78e9beb22d53713402ca4978fa7827d7f309e53e353ffc00085",
+    "src/store.py": "b5b2431a2319fe22d091b767bf8b807010531ab4878a6bb3ad9dea46bc3cd37a",
+    "tests/test_public.py": "632119d46e912703ee9fb58593b2badf9c5f3345a8673f48bfa6623582e0e7a1"
+  },
+  "initialGitCommitSha": "880588a6744844374be81122c64f422dc96e235c",
+  "maxTokensPerBranch": 120000,
+  "preforkMaxSteps": 10,
+  "prompt": "Fix `src/store.py` so deleting a project via `delete_project(conn, project_id)` cascades and deletes its child tasks. Run `python3 -m unittest discover -s tests`.",
+  "successCriterion": "Connecting via open_db enforces SQLite foreign keys and cascades deletes across hidden multi-project schemas.",
+  "taskId": "S1-02",
+  "timeoutSeconds": 900,
+  "title": "SQLite ON DELETE CASCADE ignored without PRAGMA foreign_keys=ON",
+  "verifierRelPath": "verifiers/verify_S1_02.py"
+}

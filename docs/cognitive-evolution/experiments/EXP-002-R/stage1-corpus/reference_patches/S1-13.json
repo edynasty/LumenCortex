@@ -1,0 +1,10 @@
+{
+  "cheatOrWrongDesc": "Omits compact separators=(',', ':'), producing non-canonical whitespace digest.",
+  "cheatOrWrongFiles": {
+    "src/digest.py": "import hashlib, json\n\ndef canonical_digest(obj) -> str:\n    raw = json.dumps(obj, sort_keys=True).encode('utf-8')\n    return 'sha256:' + hashlib.sha256(raw).hexdigest()\n"
+  },
+  "goodFiles": {
+    "src/digest.py": "import hashlib, json\n\ndef canonical_digest(obj) -> str:\n    raw = json.dumps(obj, sort_keys=True, separators=(',', ':')).encode('utf-8')\n    return 'sha256:' + hashlib.sha256(raw).hexdigest()\n"
+  },
+  "taskId": "S1-13"
+}

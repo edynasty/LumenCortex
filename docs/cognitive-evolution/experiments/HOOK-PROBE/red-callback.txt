@@ -1,0 +1,10 @@
+=== RUN   TestHookFeedbackDoesNotReachWorkflowFromExperienceActions
+=== RUN   TestHookFeedbackDoesNotReachWorkflowFromExperienceActions/control
+=== RUN   TestHookFeedbackDoesNotReachWorkflowFromExperienceActions/feedback
+    hook_feedback_probe_test.go:202: the Workflow did not see the action's result (passed=false, status interrupted, agent reached max steps: 3)
+--- FAIL: TestHookFeedbackDoesNotReachWorkflowFromExperienceActions (3.72s)
+    --- PASS: TestHookFeedbackDoesNotReachWorkflowFromExperienceActions/control (1.76s)
+    --- FAIL: TestHookFeedbackDoesNotReachWorkflowFromExperienceActions/feedback (1.96s)
+FAIL
+FAIL	github.com/edynasty/LumenCortex/runtime	4.600s
+FAIL

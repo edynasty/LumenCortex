@@ -1,0 +1,183 @@
+{
+  "args": [
+    "-corpus",
+    "synth",
+    "-worlds",
+    "5",
+    "-seed",
+    "2",
+    "-out",
+    "/tmp/exp001/final/synth-seed2"
+  ],
+  "at": "2026-12-01T09:40:32Z",
+  "atomCoverage": null,
+  "corpus": "synth",
+  "cover": 0,
+  "embed": false,
+  "go": "go1.26.5",
+  "goarch": "arm64",
+  "goos": "darwin",
+  "perType": 40,
+  "seed": 2,
+  "sources": [
+    "synthetic"
+  ],
+  "stats": [
+    {
+      "world": 0,
+      "sessions": 120,
+      "messages": 2656,
+      "rawBytes": 219123,
+      "summaryBytes": 9257,
+      "withNotes": 0,
+      "withBrief": 0,
+      "withFinal": 120,
+      "withResolution": 0,
+      "units": {
+        "raw+summary-exch-code": 2776,
+        "raw-exch-code": 2656,
+        "raw-exch-code-k0.9b0.4": 2656,
+        "raw-exch-code-sum3": 2656,
+        "raw-msg-code": 3864,
+        "raw-msg-lc": 3864,
+        "raw-session-code": 120,
+        "summary-bm25": 120
+      },
+      "buildMs": {
+        "raw+summary-exch-code": 16.515,
+        "raw-exch-code": 15.988,
+        "raw-exch-code-k0.9b0.4": 16.361,
+        "raw-exch-code-sum3": 16.412,
+        "raw-msg-code": 16.387,
+        "raw-msg-lc": 12.201,
+        "raw-session-code": 14.765,
+        "summary-bm25": 0.593
+      }
+    },
+    {
+      "world": 1,
+      "sessions": 120,
+      "messages": 2594,
+      "rawBytes": 213197,
+      "summaryBytes": 9326,
+      "withNotes": 0,
+      "withBrief": 0,
+      "withFinal": 120,
+      "withResolution": 0,
+      "units": {
+        "raw+summary-exch-code": 2714,
+        "raw-exch-code": 2594,
+        "raw-exch-code-k0.9b0.4": 2594,
+        "raw-exch-code-sum3": 2594,
+        "raw-msg-code": 3771,
+        "raw-msg-lc": 3771,
+        "raw-session-code": 120,
+        "summary-bm25": 120
+      },
+      "buildMs": {
+        "raw+summary-exch-code": 15.953,
+        "raw-exch-code": 15.884,
+        "raw-exch-code-k0.9b0.4": 16.099,
+        "raw-exch-code-sum3": 14.877,
+        "raw-msg-code": 15.867,
+        "raw-msg-lc": 11.688,
+        "raw-session-code": 15.001,
+        "summary-bm25": 0.609
+      }
+    },
+    {
+      "world": 2,
+      "sessions": 120,
+      "messages": 2628,
+      "rawBytes": 214079,
+      "summaryBytes": 9387,
+      "withNotes": 0,
+      "withBrief": 0,
+      "withFinal": 120,
+      "withResolution": 0,
+      "units": {
+        "raw+summary-exch-code": 2748,
+        "raw-exch-code": 2628,
+        "raw-exch-code-k0.9b0.4": 2628,
+        "raw-exch-code-sum3": 2628,
+        "raw-msg-code": 3822,
+        "raw-msg-lc": 3822,
+        "raw-session-code": 120,
+        "summary-bm25": 120
+      },
+      "buildMs": {
+        "raw+summary-exch-code": 16.458,
+        "raw-exch-code": 15.503,
+        "raw-exch-code-k0.9b0.4": 15.623,
+        "raw-exch-code-sum3": 16.027,
+        "raw-msg-code": 16.275,
+        "raw-msg-lc": 12.147,
+        "raw-session-code": 15.141,
+        "summary-bm25": 0.601
+      }
+    },
+    {
+      "world": 3,
+      "sessions": 120,
+      "messages": 2688,
+      "rawBytes": 222972,
+      "summaryBytes": 9505,
+      "withNotes": 0,
+      "withBrief": 0,
+      "withFinal": 120,
+      "withResolution": 0,
+      "units": {
+        "raw+summary-exch-code": 2808,
+        "raw-exch-code": 2688,
+        "raw-exch-code-k0.9b0.4": 2688,
+        "raw-exch-code-sum3": 2688,
+        "raw-msg-code": 3912,
+        "raw-msg-lc": 3912,
+        "raw-session-code": 120,
+        "summary-bm25": 120
+      },
+      "buildMs": {
+        "raw+summary-exch-code": 16.334,
+        "raw-exch-code": 16.757,
+        "raw-exch-code-k0.9b0.4": 21.768,
+        "raw-exch-code-sum3": 16.496,
+        "raw-msg-code": 30.456,
+        "raw-msg-lc": 12.68,
+        "raw-session-code": 14.98,
+        "summary-bm25": 0.604
+      }
+    },
+    {
+      "world": 4,
+      "sessions": 120,
+      "messages": 2752,
+      "rawBytes": 226897,
+      "summaryBytes": 9444,
+      "withNotes": 0,
+      "withBrief": 0,
+      "withFinal": 120,
+      "withResolution": 0,
+      "units": {
+        "raw+summary-exch-code": 2872,
+        "raw-exch-code": 2752,
+        "raw-exch-code-k0.9b0.4": 2752,
+        "raw-exch-code-sum3": 2752,
+        "raw-msg-code": 4008,
+        "raw-msg-lc": 4008,
+        "raw-session-code": 120,
+        "summary-bm25": 120
+      },
+      "buildMs": {
+        "raw+summary-exch-code": 16.669,
+        "raw-exch-code": 16.919,
+        "raw-exch-code-k0.9b0.4": 17.133,
+        "raw-exch-code-sum3": 16.271,
+        "raw-msg-code": 16.737,
+        "raw-msg-lc": 15.592,
+        "raw-session-code": 15.539,
+        "summary-bm25": 0.628
+      }
+    }
+  ],
+  "worlds": 5
+}

@@ -1,0 +1,10 @@
+{
+  "cheatOrWrongDesc": "Reverse lexicographical sort breaks numeric 1.10.0 vs 1.2.0 and release ordering.",
+  "cheatOrWrongFiles": {
+    "src/semver.py": "def sort_versions(versions: list[str]) -> list[str]:\n    return sorted(versions, reverse=True)\n"
+  },
+  "goodFiles": {
+    "src/semver.py": "def _key(v: str):\n    main, sep, pre = v.partition('-')\n    nums = tuple(int(x) for x in main.split('.'))\n    is_release = 1 if not sep else 0\n    return (nums, is_release, pre)\n\ndef sort_versions(versions: list[str]) -> list[str]:\n    return sorted(versions, key=_key)\n"
+  },
+  "taskId": "S1-15"
+}

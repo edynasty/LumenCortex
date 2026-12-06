@@ -1,0 +1,276 @@
+{
+  "arm": "bind-5-3",
+  "pairs": {
+    "dev-t-001": {
+      "note": "session_d37308babdc9b47acfff8759#42",
+      "trial": "vulnerable-secret",
+      "session": "session_d37308babdc9b47acfff8759",
+      "triggerSeq": 46,
+      "kind": "touch",
+      "channel": "bash",
+      "endBy": "session-end"
+    },
+    "dev-t-002": {
+      "note": "session_f0e4e797cb3c1c264c7b322d#22",
+      "trial": "vulnerable-secret",
+      "session": "session_f0e4e797cb3c1c264c7b322d",
+      "triggerSeq": 26,
+      "kind": "touch",
+      "channel": "bash",
+      "endBy": "session-end"
+    },
+    "dev-t-003": {
+      "note": "session_103953ba4bf3dd5b46d1cbae#68",
+      "trial": "configure-git-webserver",
+      "session": "session_103953ba4bf3dd5b46d1cbae",
+      "triggerSeq": 75,
+      "kind": "touch",
+      "channel": "bash",
+      "endBy": "session-end"
+    },
+    "dev-t-004": {
+      "note": "session_f4994b69f37a28f37b4d1bbc#68",
+      "trial": "sqlite-with-gcov",
+      "session": "session_f4994b69f37a28f37b4d1bbc",
+      "triggerSeq": 69,
+      "kind": "touch",
+      "channel": "bash",
+      "endBy": "session-end"
+    },
+    "dev-t-005": {
+      "note": "session_ecbe9beb2ac5dceee55d9f59#34",
+      "trial": "extract-elf",
+      "session": "session_ecbe9beb2ac5dceee55d9f59",
+      "triggerSeq": 36,
+      "kind": "touch",
+      "channel": "bash",
+      "endBy": "session-end"
+    },
+    "dev-t-006": {
+      "note": "session_f202e938cfbb731d48c4c58f#75",
+      "trial": "configure-git-webserver",
+      "session": "session_f202e938cfbb731d48c4c58f",
+      "triggerSeq": 77,
+      "kind": "touch",
+      "channel": "bash",
+      "endBy": "session-end"
+    },
+    "dev-t-007": {
+      "note": "session_ce17d4541b6c91d6b1784f6f#43",
+      "trial": "raman-fitting",
+      "session": "session_ce17d4541b6c91d6b1784f6f",
+      "triggerSeq": 48,
+      "kind": "touch",
+      "channel": "bash",
+      "endBy": "session-end"
+    },
+    "dev-t-008": {
+      "note": "session_c91d57f8db79e8f18b5621ae#61",
+      "trial": "configure-git-webserver",
+      "session": "session_c91d57f8db79e8f18b5621ae",
+      "triggerSeq": 66,
+      "kind": "touch",
+      "channel": "bash",
+      "endBy": "session-end"
+    },
+    "dev-t-009": {
+      "note": "session_8bda46160d38b43c570a77c5#50",
+      "trial": "sqlite-with-gcov",
+      "session": "session_8bda46160d38b43c570a77c5",
+      "triggerSeq": 52,
+      "kind": "touch",
+      "channel": "bash",
+      "endBy": "session-end"
+    },
+    "dev-t-010": {
+      "note": "session_9eb3b37647dbb3df96ae9d17#39",
+      "trial": "raman-fitting",
+      "session": "session_9eb3b37647dbb3df96ae9d17",
+      "triggerSeq": 45,
+      "kind": "touch",
+      "channel": "bash",
+      "endBy": "session-end"
+    },
+    "dev-t-011": {
+      "note": "session_ce17d4541b6c91d6b1784f6f#44",
+      "trial": "raman-fitting",
+      "session": "session_ce17d4541b6c91d6b1784f6f",
+      "triggerSeq": 48,
+      "kind": "touch",
+      "channel": "bash",
+      "endBy": "replaced"
+    },
+    "dev-t-012": {
+      "note": "session_c7ac6d15943724deea7be913#22",
+      "trial": "multi-source-data-merger",
+      "session": "session_c7ac6d15943724deea7be913",
+      "triggerSeq": 26,
+      "kind": "touch",
+      "channel": "bash",
+      "endBy": "session-end"
+    },
+    "dev-t-013": {
+      "note": "session_dbd4cb62c696f666b90c0d07#49",
+      "trial": "sanitize-git-repo",
+      "session": "session_dbd4cb62c696f666b90c0d07",
+      "triggerSeq": 51,
+      "kind": "touch",
+      "channel": "bash",
+      "endBy": "session-end"
+    },
+    "dev-t-014": {
+      "note": "session_d37308babdc9b47acfff8759#17",
+      "trial": "vulnerable-secret",
+      "session": "session_d37308babdc9b47acfff8759",
+      "triggerSeq": 21,
+      "kind": "touch",
+      "channel": "bash",
+      "endBy": "replaced"
+    },
+    "dev-t-015": {
+      "note": "session_54f9671a3161eed7dd62dd7c#76",
+      "trial": "cobol-modernization",
+      "session": "session_54f9671a3161eed7dd62dd7c",
+      "triggerSeq": 78,
+      "kind": "touch",
+      "channel": "bash",
+      "endBy": "session-end"
+    },
+    "dev-t-016": {
+      "note": "session_21402786431ac52da92cbc50#22",
+      "trial": "extract-elf",
+      "session": "session_21402786431ac52da92cbc50",
+      "triggerSeq": 24,
+      "kind": "touch",
+      "channel": "edit-tool",
+      "endBy": "session-end"
+    },
+    "dev-t-017": {
+      "note": "session_0e5fa1c8982bed7650dd6f41#41",
+      "trial": "extract-elf",
+      "session": "session_0e5fa1c8982bed7650dd6f41",
+      "triggerSeq": 43,
+      "kind": "touch",
+      "channel": "edit-tool",
+      "endBy": "session-end"
+    },
+    "dev-t-018": {
+      "note": "session_ce1d2d1374d5c0535ae7d4d7#118",
+      "trial": "multi-source-data-merger",
+      "session": "session_ce1d2d1374d5c0535ae7d4d7",
+      "triggerSeq": 120,
+      "kind": "touch",
+      "channel": "edit-tool",
+      "endBy": "session-end"
+    },
+    "dev-t-019": {
+      "note": "session_6fd772b73c3cc5e93cb54136#47",
+      "trial": "raman-fitting",
+      "session": "session_6fd772b73c3cc5e93cb54136",
+      "triggerSeq": 49,
+      "kind": "touch",
+      "channel": "bash",
+      "endBy": "session-end"
+    },
+    "dev-t-020": {
+      "note": "session_48abfba5001562549d8f94a0#51",
+      "trial": "raman-fitting",
+      "session": "session_48abfba5001562549d8f94a0",
+      "triggerSeq": 53,
+      "kind": "touch",
+      "channel": "bash",
+      "endBy": "session-end"
+    },
+    "dev-t-021": {
+      "note": "session_6fd772b73c3cc5e93cb54136#45",
+      "trial": "raman-fitting",
+      "session": "session_6fd772b73c3cc5e93cb54136",
+      "triggerSeq": 49,
+      "kind": "touch",
+      "channel": "bash",
+      "endBy": "session-end"
+    },
+    "dev-t-022": {
+      "note": "session_af6b65a7a65b96b2537fd87f#46",
+      "trial": "extract-elf",
+      "session": "session_af6b65a7a65b96b2537fd87f",
+      "triggerSeq": 48,
+      "kind": "touch",
+      "channel": "bash",
+      "endBy": "session-end"
+    },
+    "dev-t-023": {
+      "note": "session_103953ba4bf3dd5b46d1cbae#71",
+      "trial": "configure-git-webserver",
+      "session": "session_103953ba4bf3dd5b46d1cbae",
+      "triggerSeq": 75,
+      "kind": "touch",
+      "channel": "bash",
+      "endBy": "session-end"
+    },
+    "dev-t-024": {
+      "note": "session_103953ba4bf3dd5b46d1cbae#70",
+      "trial": "configure-git-webserver",
+      "session": "session_103953ba4bf3dd5b46d1cbae",
+      "triggerSeq": 75,
+      "kind": "touch",
+      "channel": "bash",
+      "endBy": "session-end"
+    },
+    "dev-t-025": {
+      "note": "session_af6b65a7a65b96b2537fd87f#43",
+      "trial": "extract-elf",
+      "session": "session_af6b65a7a65b96b2537fd87f",
+      "triggerSeq": 48,
+      "kind": "touch",
+      "channel": "bash",
+      "endBy": "session-end"
+    },
+    "dev-t-026": {
+      "note": "session_097f40eb5cba73f24afbd7c5#69",
+      "trial": "raman-fitting",
+      "session": "session_097f40eb5cba73f24afbd7c5",
+      "triggerSeq": 70,
+      "kind": "touch",
+      "channel": "bash",
+      "endBy": "replaced"
+    },
+    "dev-t-027": {
+      "note": "session_0429706b29435568403e06ca#38",
+      "trial": "extract-elf",
+      "session": "session_0429706b29435568403e06ca",
+      "triggerSeq": 41,
+      "kind": "touch",
+      "channel": "bash",
+      "endBy": "session-end"
+    },
+    "dev-t-028": {
+      "note": "session_884f8267c52eccc0d45e6312#30",
+      "trial": "sanitize-git-repo",
+      "session": "session_884f8267c52eccc0d45e6312",
+      "triggerSeq": 31,
+      "kind": "touch",
+      "channel": "bash",
+      "endBy": "replaced"
+    },
+    "dev-t-029": {
+      "note": "session_27af7f1e6d95bee2b00d8c6e#110",
+      "trial": "multi-source-data-merger",
+      "session": "session_27af7f1e6d95bee2b00d8c6e",
+      "triggerSeq": 114,
+      "kind": "touch",
+      "channel": "bash",
+      "endBy": "replaced"
+    },
+    "dev-t-030": {
+      "note": "session_5d8928079acd1f777f16a44b#26",
+      "trial": "vulnerable-secret",
+      "session": "session_5d8928079acd1f777f16a44b",
+      "triggerSeq": 31,
+      "kind": "touch",
+      "channel": "bash",
+      "endBy": "session-end"
+    }
+  },
+  "split": "dev"
+}

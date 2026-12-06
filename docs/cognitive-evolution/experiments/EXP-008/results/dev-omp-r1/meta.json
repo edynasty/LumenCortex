@@ -1,0 +1,36 @@
+{
+  "args": [
+    "-dbs",
+    "/tmp/lc-dbs-real.txt",
+    "-dbroot",
+    "~/IdeaProjects/me/LumenCortex/bench/evidence",
+    "-omp-root",
+    "~/.omp/agent/sessions",
+    "-corpora",
+    "omp",
+    "-split",
+    "dev",
+    "-out",
+    "/tmp/exp008/dev-omp",
+    "-private",
+    "/tmp/exp008-private/dev-omp",
+    "-labels",
+    "0"
+  ],
+  "at": "2026-12-02T01:36:46Z",
+  "counts": {
+    "omp": {
+      "trials": 97,
+      "trialsInSplit": 59,
+      "sessions": 554,
+      "sessionsInSplit": 298,
+      "inheritedCallsInSplit": 0,
+      "historyUnitsAtEnd": 320596
+    }
+  },
+  "go": "go1.26.5",
+  "goarch": "arm64",
+  "labels": {},
+  "seconds": 1360.240614167,
+  "split": "dev"
+}

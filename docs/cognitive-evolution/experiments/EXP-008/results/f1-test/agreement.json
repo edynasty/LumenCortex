@@ -1,0 +1,149 @@
+{
+ "labeller1": "local/combo/deepseek-v4.1-flash:max",
+ "labeller2": "local/combo/gpt-6.2-sol:high",
+ "agreement": {
+  "omp/all": {
+   "agree": 71,
+   "n": 80,
+   "observed": 0.887,
+   "kappa": 0.754,
+   "pairs": {
+    "NN": 48,
+    "NY": 9,
+    "YY": 23
+   }
+  },
+  "omp/design": {
+   "agree": 33,
+   "n": 40,
+   "observed": 0.825,
+   "kappa": 0.634,
+   "pairs": {
+    "NN": 11,
+    "NY": 7,
+    "YY": 22
+   }
+  },
+  "omp/top1": {
+   "agree": 38,
+   "n": 40,
+   "observed": 0.95,
+   "kappa": 0.481,
+   "pairs": {
+    "NN": 37,
+    "NY": 2,
+    "YY": 1
+   }
+  },
+  "tb2/all": {
+   "agree": 59,
+   "n": 80,
+   "observed": 0.738,
+   "kappa": 0.481,
+   "pairs": {
+    "NN": 38,
+    "NY": 1,
+    "YN": 20,
+    "YY": 21
+   }
+  },
+  "tb2/design": {
+   "agree": 22,
+   "n": 40,
+   "observed": 0.55,
+   "kappa": 0.137,
+   "pairs": {
+    "NN": 3,
+    "YN": 18,
+    "YY": 19
+   }
+  },
+  "tb2/top1": {
+   "agree": 37,
+   "n": 40,
+   "observed": 0.925,
+   "kappa": 0.531,
+   "pairs": {
+    "NN": 35,
+    "NY": 1,
+    "YN": 2,
+    "YY": 2
+   }
+  }
+ },
+ "designClusters": {
+  "omp": {
+   "designItems": 40,
+   "distinctPrecedents": 29,
+   "clusterSizes": [
+    3,
+    3,
+    3,
+    2,
+    2,
+    2,
+    2,
+    2,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1
+   ],
+   "labeller1": {
+    "itemShare": 0.55,
+    "precedentWeightedShare": 0.552,
+    "constantWithinEveryPrecedent": true
+   },
+   "labeller2": {
+    "itemShare": 0.725,
+    "precedentWeightedShare": 0.724,
+    "constantWithinEveryPrecedent": true
+   }
+  },
+  "tb2": {
+   "designItems": 40,
+   "distinctPrecedents": 12,
+   "clusterSizes": [
+    15,
+    7,
+    4,
+    3,
+    2,
+    2,
+    2,
+    1,
+    1,
+    1,
+    1,
+    1
+   ],
+   "labeller1": {
+    "itemShare": 0.925,
+    "precedentWeightedShare": 0.833,
+    "constantWithinEveryPrecedent": true
+   },
+   "labeller2": {
+    "itemShare": 0.475,
+    "precedentWeightedShare": 0.667,
+    "constantWithinEveryPrecedent": true
+   }
+  }
+ }
+}

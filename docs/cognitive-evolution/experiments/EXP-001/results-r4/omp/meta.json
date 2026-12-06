@@ -1,0 +1,76 @@
+{
+  "args": [
+    "-corpus",
+    "omp",
+    "-omp-root",
+    "/Users/tangxingpeng/.omp/agent/sessions",
+    "-omp-limit",
+    "40",
+    "-per-type",
+    "40",
+    "-out",
+    "/tmp/exp001r/omp",
+    "-private",
+    "/tmp/exp001r-private/omp"
+  ],
+  "at": "2026-12-01T12:13:48Z",
+  "atomCoverage": [
+    {
+      "type": "ERR",
+      "atoms": 292980,
+      "covered": 38,
+      "tokenCovered": 463
+    },
+    {
+      "type": "CMD",
+      "atoms": 12779,
+      "covered": 1,
+      "tokenCovered": 84
+    }
+  ],
+  "corpus": "omp",
+  "cover": 0,
+  "embed": false,
+  "go": "go1.26.5",
+  "goarch": "arm64",
+  "goos": "darwin",
+  "perType": 40,
+  "seed": 1,
+  "sources": [
+    "omp:-IdeaProjects-me-LumenCortex newest 40 before 2026-12-01 children=true"
+  ],
+  "stats": [
+    {
+      "world": 0,
+      "sessions": 285,
+      "messages": 179105,
+      "rawBytes": 400441128,
+      "summaryBytes": 518143,
+      "withNotes": 0,
+      "withBrief": 0,
+      "withFinal": 280,
+      "withResolution": 0,
+      "units": {
+        "raw+summary-exch-code": 114952,
+        "raw-exch-code": 114667,
+        "raw-exch-code-k0.9b0.4": 114667,
+        "raw-exch-code-sum3": 114667,
+        "raw-msg-code": 218238,
+        "raw-msg-lc": 218238,
+        "raw-session-code": 285,
+        "summary-bm25": 285
+      },
+      "buildMs": {
+        "raw+summary-exch-code": 41086.138,
+        "raw-exch-code": 31162.826,
+        "raw-exch-code-k0.9b0.4": 37071.541,
+        "raw-exch-code-sum3": 35561.095,
+        "raw-msg-code": 39294.254,
+        "raw-msg-lc": 26921.762,
+        "raw-session-code": 28589.747,
+        "summary-bm25": 46.587
+      }
+    }
+  ],
+  "worlds": 1
+}

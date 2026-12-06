@@ -1,0 +1,13 @@
+{
+  "corpus": "omp",
+  "seeds": [
+    61,
+    62,
+    63
+  ],
+  "rule": {
+    "signal": "cov-all",
+    "theta": 1
+  },
+  "reason": "fallback: no rule reached FalseHit 0.10; lowest FalseHit among rules answering \u003e= 0.5 with gold"
+}

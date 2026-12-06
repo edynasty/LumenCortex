@@ -1,0 +1,276 @@
+{
+  "arm": "bind-5-3",
+  "pairs": {
+    "test-t-001": {
+      "note": "session_8733ce07b1218c3ab795e573#14",
+      "trial": "fix-git",
+      "session": "session_8733ce07b1218c3ab795e573",
+      "triggerSeq": 15,
+      "kind": "touch",
+      "channel": "bash",
+      "endBy": "replaced"
+    },
+    "test-t-002": {
+      "note": "session_5d68168e7767ddcdf688a38d#107",
+      "trial": "pytorch-model-cli",
+      "session": "session_5d68168e7767ddcdf688a38d",
+      "triggerSeq": 111,
+      "kind": "touch",
+      "channel": "bash",
+      "endBy": "session-end"
+    },
+    "test-t-003": {
+      "note": "session_d91aff384e2cf6e5fa4489dd#34",
+      "trial": "fix-git",
+      "session": "session_d91aff384e2cf6e5fa4489dd",
+      "triggerSeq": 37,
+      "kind": "touch",
+      "channel": "bash",
+      "endBy": "session-end"
+    },
+    "test-t-004": {
+      "note": "session_fa2266529e00a985346dd4e4#52",
+      "trial": "pytorch-model-cli",
+      "session": "session_fa2266529e00a985346dd4e4",
+      "triggerSeq": 53,
+      "kind": "touch",
+      "channel": "bash",
+      "endBy": "replaced"
+    },
+    "test-t-005": {
+      "note": "session_388f4932f6364ce10834de7e#105",
+      "trial": "pytorch-model-cli",
+      "session": "session_388f4932f6364ce10834de7e",
+      "triggerSeq": 108,
+      "kind": "touch",
+      "channel": "bash",
+      "endBy": "session-end"
+    },
+    "test-t-006": {
+      "note": "session_1e67644f97f2eccbea11f330#63",
+      "trial": "hf-model-inference",
+      "session": "session_1e67644f97f2eccbea11f330",
+      "triggerSeq": 71,
+      "kind": "touch",
+      "channel": "bash",
+      "endBy": "session-end"
+    },
+    "test-t-007": {
+      "note": "session_beec38664b5bdfe18eca2637#45",
+      "trial": "hf-model-inference",
+      "session": "session_beec38664b5bdfe18eca2637",
+      "triggerSeq": 50,
+      "kind": "touch",
+      "channel": "bash",
+      "endBy": "session-end"
+    },
+    "test-t-008": {
+      "note": "session_d2c3796ccbeeaba087a66d8d#50",
+      "trial": "hf-model-inference",
+      "session": "session_d2c3796ccbeeaba087a66d8d",
+      "triggerSeq": 53,
+      "kind": "touch",
+      "channel": "bash",
+      "endBy": "session-end"
+    },
+    "test-t-009": {
+      "note": "session_1e67644f97f2eccbea11f330#89",
+      "trial": "hf-model-inference",
+      "session": "session_1e67644f97f2eccbea11f330",
+      "triggerSeq": 93,
+      "kind": "touch",
+      "channel": "bash",
+      "endBy": "session-end"
+    },
+    "test-t-010": {
+      "note": "session_1e67644f97f2eccbea11f330#64",
+      "trial": "hf-model-inference",
+      "session": "session_1e67644f97f2eccbea11f330",
+      "triggerSeq": 71,
+      "kind": "touch",
+      "channel": "bash",
+      "endBy": "session-end"
+    },
+    "test-t-011": {
+      "note": "session_1cb879b7abb85d4fc8b5be48#42",
+      "trial": "hf-model-inference",
+      "session": "session_1cb879b7abb85d4fc8b5be48",
+      "triggerSeq": 45,
+      "kind": "touch",
+      "channel": "bash",
+      "endBy": "session-end"
+    },
+    "test-t-012": {
+      "note": "session_d2c3796ccbeeaba087a66d8d#51",
+      "trial": "hf-model-inference",
+      "session": "session_d2c3796ccbeeaba087a66d8d",
+      "triggerSeq": 53,
+      "kind": "touch",
+      "channel": "bash",
+      "endBy": "session-end"
+    },
+    "test-t-013": {
+      "note": "session_43a44454a9a3203c1030fc25#44",
+      "trial": "pytorch-model-cli",
+      "session": "session_43a44454a9a3203c1030fc25",
+      "triggerSeq": 46,
+      "kind": "touch",
+      "channel": "edit-tool",
+      "endBy": "session-end"
+    },
+    "test-t-014": {
+      "note": "session_b2cefd8eec1bda664948d706#57",
+      "trial": "pytorch-model-cli",
+      "session": "session_b2cefd8eec1bda664948d706",
+      "triggerSeq": 58,
+      "kind": "touch",
+      "channel": "bash",
+      "endBy": "session-end"
+    },
+    "test-t-015": {
+      "note": "session_dd5d9a5309a9ca3ad468414d#71",
+      "trial": "hf-model-inference",
+      "session": "session_dd5d9a5309a9ca3ad468414d",
+      "triggerSeq": 72,
+      "kind": "touch",
+      "channel": "bash",
+      "endBy": "session-end"
+    },
+    "test-t-016": {
+      "note": "session_7f88d7a9bb6a044a067cae3b#28",
+      "trial": "prove-plus-comm",
+      "session": "session_7f88d7a9bb6a044a067cae3b",
+      "triggerSeq": 30,
+      "kind": "touch",
+      "channel": "bash",
+      "endBy": "session-end"
+    },
+    "test-t-017": {
+      "note": "session_776c27ac522f1850527fa6d5#15",
+      "trial": "fix-git",
+      "session": "session_776c27ac522f1850527fa6d5",
+      "triggerSeq": 16,
+      "kind": "touch",
+      "channel": "bash",
+      "endBy": "session-end"
+    },
+    "test-t-018": {
+      "note": "session_cbef183c5bbf10eeca5629d2#49",
+      "trial": "hf-model-inference",
+      "session": "session_cbef183c5bbf10eeca5629d2",
+      "triggerSeq": 51,
+      "kind": "touch",
+      "channel": "bash",
+      "endBy": "session-end"
+    },
+    "test-t-019": {
+      "note": "session_0972e1e473b842efd1e982be#48",
+      "trial": "fix-git",
+      "session": "session_0972e1e473b842efd1e982be",
+      "triggerSeq": 49,
+      "kind": "touch",
+      "channel": "bash",
+      "endBy": "session-end"
+    },
+    "test-t-020": {
+      "note": "session_c010ddd75041c66f79a51041#17",
+      "trial": "pytorch-model-cli",
+      "session": "session_c010ddd75041c66f79a51041",
+      "triggerSeq": 20,
+      "kind": "touch",
+      "channel": "bash",
+      "endBy": "session-end"
+    },
+    "test-t-021": {
+      "note": "session_dd5d9a5309a9ca3ad468414d#63",
+      "trial": "hf-model-inference",
+      "session": "session_dd5d9a5309a9ca3ad468414d",
+      "triggerSeq": 65,
+      "kind": "touch",
+      "channel": "bash",
+      "endBy": "session-end"
+    },
+    "test-t-022": {
+      "note": "session_cbef183c5bbf10eeca5629d2#48",
+      "trial": "hf-model-inference",
+      "session": "session_cbef183c5bbf10eeca5629d2",
+      "triggerSeq": 51,
+      "kind": "touch",
+      "channel": "bash",
+      "endBy": "session-end"
+    },
+    "test-t-023": {
+      "note": "session_388f4932f6364ce10834de7e#96",
+      "trial": "pytorch-model-cli",
+      "session": "session_388f4932f6364ce10834de7e",
+      "triggerSeq": 97,
+      "kind": "touch",
+      "channel": "bash",
+      "endBy": "session-end"
+    },
+    "test-t-024": {
+      "note": "session_fa2266529e00a985346dd4e4#61",
+      "trial": "pytorch-model-cli",
+      "session": "session_fa2266529e00a985346dd4e4",
+      "triggerSeq": 64,
+      "kind": "touch",
+      "channel": "bash",
+      "endBy": "session-end"
+    },
+    "test-t-025": {
+      "note": "session_afea7b806f84f93a5baf2646#23",
+      "trial": "hf-model-inference",
+      "session": "session_afea7b806f84f93a5baf2646",
+      "triggerSeq": 25,
+      "kind": "touch",
+      "channel": "edit-tool",
+      "endBy": "session-end"
+    },
+    "test-t-026": {
+      "note": "session_6884ebf5153ccb79f6b6a8d1#56",
+      "trial": "pytorch-model-cli",
+      "session": "session_6884ebf5153ccb79f6b6a8d1",
+      "triggerSeq": 58,
+      "kind": "touch",
+      "channel": "bash",
+      "endBy": "session-end"
+    },
+    "test-t-027": {
+      "note": "session_beec38664b5bdfe18eca2637#47",
+      "trial": "hf-model-inference",
+      "session": "session_beec38664b5bdfe18eca2637",
+      "triggerSeq": 50,
+      "kind": "touch",
+      "channel": "bash",
+      "endBy": "session-end"
+    },
+    "test-t-028": {
+      "note": "session_388f4932f6364ce10834de7e#54",
+      "trial": "pytorch-model-cli",
+      "session": "session_388f4932f6364ce10834de7e",
+      "triggerSeq": 58,
+      "kind": "touch",
+      "channel": "bash",
+      "endBy": "session-end"
+    },
+    "test-t-029": {
+      "note": "session_0972e1e473b842efd1e982be#46",
+      "trial": "fix-git",
+      "session": "session_0972e1e473b842efd1e982be",
+      "triggerSeq": 49,
+      "kind": "touch",
+      "channel": "bash",
+      "endBy": "session-end"
+    },
+    "test-t-030": {
+      "note": "session_388f4932f6364ce10834de7e#103",
+      "trial": "pytorch-model-cli",
+      "session": "session_388f4932f6364ce10834de7e",
+      "triggerSeq": 108,
+      "kind": "touch",
+      "channel": "bash",
+      "endBy": "session-end"
+    }
+  },
+  "split": "test"
+}

@@ -1,0 +1,72 @@
+{
+  "args": [
+    "-dbs",
+    "/tmp/lc-dbs-real.txt",
+    "-dbroot",
+    "~/IdeaProjects/me/LumenCortex/bench/evidence",
+    "-omp-root",
+    "~/.omp/agent/sessions",
+    "-corpora",
+    "tb2,omp",
+    "-split",
+    "test",
+    "-labels",
+    "40",
+    "-seed",
+    "8",
+    "-out",
+    "/tmp/exp008/test",
+    "-private",
+    "/tmp/exp008-private/test"
+  ],
+  "at": "2026-12-02T02:45:53Z",
+  "counts": {
+    "omp": {
+      "trials": 97,
+      "trialsInSplit": 38,
+      "sessions": 554,
+      "sessionsInSplit": 256,
+      "inheritedCallsInSplit": 5651,
+      "historyUnitsAtEnd": 320596
+    },
+    "tb2": {
+      "trials": 251,
+      "trialsInSplit": 145,
+      "duplicateDatabases": 9,
+      "sessions": 254,
+      "sessionsInSplit": 145,
+      "inheritedCallsInSplit": 0,
+      "historyUnitsAtEnd": 10950
+    }
+  },
+  "go": "go1.26.5",
+  "goarch": "arm64",
+  "labels": {
+    "omp": {
+      "pushesSeen": {
+        "design": 407,
+        "top1": 1655
+      },
+      "drawn": {
+        "design": 40,
+        "top1": 40
+      },
+      "items": 80,
+      "itemsSha256": "1ead51067e81ab772b9adfb825942ebf634ad5873148f8f1c320eb267e3ab8bd"
+    },
+    "tb2": {
+      "pushesSeen": {
+        "design": 62,
+        "top1": 205
+      },
+      "drawn": {
+        "design": 40,
+        "top1": 40
+      },
+      "items": 80,
+      "itemsSha256": "30682ebf46372a3d9d812d4a5c4ceff8deccb8cb44ea9d8843b84ca81cc1ab7d"
+    }
+  },
+  "seconds": 1340.136370125,
+  "split": "test"
+}

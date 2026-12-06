@@ -1,0 +1,418 @@
+[
+  {
+    "corpus": "omp",
+    "stratum": "design",
+    "group": "all",
+    "yes": 29,
+    "labelled": 40,
+    "missing": 0,
+    "share": 0.725,
+    "ci95": [
+      0.5716504406714658,
+      0.8389198382222256
+    ]
+  },
+  {
+    "corpus": "omp",
+    "stratum": "design",
+    "group": "other-task",
+    "yes": 29,
+    "labelled": 37,
+    "missing": 0,
+    "share": 0.7837837837837838,
+    "ci95": [
+      0.6280485147372367,
+      0.886134880646254
+    ]
+  },
+  {
+    "corpus": "omp",
+    "stratum": "design",
+    "group": "same-task",
+    "yes": 0,
+    "labelled": 3,
+    "missing": 0,
+    "share": 0,
+    "ci95": [
+      0,
+      0.5614970356393196
+    ]
+  },
+  {
+    "corpus": "omp",
+    "stratum": "design",
+    "group": "self=fast",
+    "yes": 11,
+    "labelled": 15,
+    "missing": 0,
+    "share": 0.7333333333333333,
+    "ci95": [
+      0.48049565748447975,
+      0.8910254675038264
+    ]
+  },
+  {
+    "corpus": "omp",
+    "stratum": "design",
+    "group": "self=slow",
+    "yes": 6,
+    "labelled": 8,
+    "missing": 0,
+    "share": 0.75,
+    "ci95": [
+      0.40927542792725174,
+      0.9285207879020445
+    ]
+  },
+  {
+    "corpus": "omp",
+    "stratum": "design",
+    "group": "self=unresolved",
+    "yes": 12,
+    "labelled": 17,
+    "missing": 0,
+    "share": 0.7058823529411765,
+    "ci95": [
+      0.46866889751771845,
+      0.8672001047373057
+    ]
+  },
+  {
+    "corpus": "omp",
+    "stratum": "design",
+    "group": "tool=bash",
+    "yes": 7,
+    "labelled": 11,
+    "missing": 0,
+    "share": 0.6363636363636364,
+    "ci95": [
+      0.35380117262012434,
+      0.8483352901086686
+    ]
+  },
+  {
+    "corpus": "omp",
+    "stratum": "design",
+    "group": "tool=other",
+    "yes": 22,
+    "labelled": 29,
+    "missing": 0,
+    "share": 0.7586206896551724,
+    "ci95": [
+      0.5789239823169033,
+      0.877815776236967
+    ]
+  },
+  {
+    "corpus": "omp",
+    "stratum": "top1",
+    "group": "all",
+    "yes": 3,
+    "labelled": 40,
+    "missing": 0,
+    "share": 0.075,
+    "ci95": [
+      0.025836025573262464,
+      0.19864233651643165
+    ]
+  },
+  {
+    "corpus": "omp",
+    "stratum": "top1",
+    "group": "other-task",
+    "yes": 3,
+    "labelled": 38,
+    "missing": 0,
+    "share": 0.07894736842105263,
+    "ci95": [
+      0.027214595294883195,
+      0.2079937158975197
+    ]
+  },
+  {
+    "corpus": "omp",
+    "stratum": "top1",
+    "group": "same-task",
+    "yes": 0,
+    "labelled": 2,
+    "missing": 0,
+    "share": 0,
+    "ci95": [
+      0,
+      0.6576197760453506
+    ]
+  },
+  {
+    "corpus": "omp",
+    "stratum": "top1",
+    "group": "self=fast",
+    "yes": 0,
+    "labelled": 14,
+    "missing": 0,
+    "share": 0,
+    "ci95": [
+      0,
+      0.21531080540298042
+    ]
+  },
+  {
+    "corpus": "omp",
+    "stratum": "top1",
+    "group": "self=slow",
+    "yes": 1,
+    "labelled": 5,
+    "missing": 0,
+    "share": 0.2,
+    "ci95": [
+      0.03622410822563066,
+      0.6244653729700049
+    ]
+  },
+  {
+    "corpus": "omp",
+    "stratum": "top1",
+    "group": "self=unresolved",
+    "yes": 2,
+    "labelled": 21,
+    "missing": 0,
+    "share": 0.09523809523809523,
+    "ci95": [
+      0.026518767198269788,
+      0.2891413926484656
+    ]
+  },
+  {
+    "corpus": "omp",
+    "stratum": "top1",
+    "group": "tool=bash",
+    "yes": 1,
+    "labelled": 19,
+    "missing": 0,
+    "share": 0.05263157894736842,
+    "ci95": [
+      0.009351993958601784,
+      0.24638731374732356
+    ]
+  },
+  {
+    "corpus": "omp",
+    "stratum": "top1",
+    "group": "tool=other",
+    "yes": 2,
+    "labelled": 21,
+    "missing": 0,
+    "share": 0.09523809523809523,
+    "ci95": [
+      0.026518767198269788,
+      0.2891413926484656
+    ]
+  },
+  {
+    "corpus": "tb2",
+    "stratum": "design",
+    "group": "all",
+    "yes": 19,
+    "labelled": 40,
+    "missing": 0,
+    "share": 0.475,
+    "ci95": [
+      0.329354700094151,
+      0.6250263800287721
+    ]
+  },
+  {
+    "corpus": "tb2",
+    "stratum": "design",
+    "group": "other-task",
+    "yes": 0,
+    "labelled": 21,
+    "missing": 0,
+    "share": 0,
+    "ci95": [
+      0,
+      0.15463902098714374
+    ]
+  },
+  {
+    "corpus": "tb2",
+    "stratum": "design",
+    "group": "same-task",
+    "yes": 19,
+    "labelled": 19,
+    "missing": 0,
+    "share": 1,
+    "ci95": [
+      0.8318207737404363,
+      0.9999999999999999
+    ]
+  },
+  {
+    "corpus": "tb2",
+    "stratum": "design",
+    "group": "self=fast",
+    "yes": 14,
+    "labelled": 23,
+    "missing": 0,
+    "share": 0.6086956521739131,
+    "ci95": [
+      0.4078552224423677,
+      0.7784237731260946
+    ]
+  },
+  {
+    "corpus": "tb2",
+    "stratum": "design",
+    "group": "self=slow",
+    "yes": 0,
+    "labelled": 1,
+    "missing": 0,
+    "share": 0,
+    "ci95": [
+      0,
+      0.7934506882081973
+    ]
+  },
+  {
+    "corpus": "tb2",
+    "stratum": "design",
+    "group": "self=unresolved",
+    "yes": 5,
+    "labelled": 16,
+    "missing": 0,
+    "share": 0.3125,
+    "ci95": [
+      0.14164643765150897,
+      0.5559564434725178
+    ]
+  },
+  {
+    "corpus": "tb2",
+    "stratum": "design",
+    "group": "tool=bash",
+    "yes": 1,
+    "labelled": 7,
+    "missing": 0,
+    "share": 0.14285714285714285,
+    "ci95": [
+      0.025679624057823897,
+      0.5131278321392249
+    ]
+  },
+  {
+    "corpus": "tb2",
+    "stratum": "design",
+    "group": "tool=other",
+    "yes": 18,
+    "labelled": 33,
+    "missing": 0,
+    "share": 0.5454545454545454,
+    "ci95": [
+      0.37985938415770437,
+      0.7015706159317617
+    ]
+  },
+  {
+    "corpus": "tb2",
+    "stratum": "top1",
+    "group": "all",
+    "yes": 3,
+    "labelled": 40,
+    "missing": 0,
+    "share": 0.075,
+    "ci95": [
+      0.025836025573262464,
+      0.19864233651643165
+    ]
+  },
+  {
+    "corpus": "tb2",
+    "stratum": "top1",
+    "group": "other-task",
+    "yes": 0,
+    "labelled": 16,
+    "missing": 0,
+    "share": 0,
+    "ci95": [
+      0,
+      0.1936076829974049
+    ]
+  },
+  {
+    "corpus": "tb2",
+    "stratum": "top1",
+    "group": "same-task",
+    "yes": 3,
+    "labelled": 24,
+    "missing": 0,
+    "share": 0.125,
+    "ci95": [
+      0.04344334046194118,
+      0.3100388144515548
+    ]
+  },
+  {
+    "corpus": "tb2",
+    "stratum": "top1",
+    "group": "self=fast",
+    "yes": 0,
+    "labelled": 17,
+    "missing": 0,
+    "share": 0,
+    "ci95": [
+      0,
+      0.18431813738065556
+    ]
+  },
+  {
+    "corpus": "tb2",
+    "stratum": "top1",
+    "group": "self=slow",
+    "yes": 0,
+    "labelled": 3,
+    "missing": 0,
+    "share": 0,
+    "ci95": [
+      0,
+      0.5614970356393196
+    ]
+  },
+  {
+    "corpus": "tb2",
+    "stratum": "top1",
+    "group": "self=unresolved",
+    "yes": 3,
+    "labelled": 20,
+    "missing": 0,
+    "share": 0.15,
+    "ci95": [
+      0.05236874548672649,
+      0.36041886664286427
+    ]
+  },
+  {
+    "corpus": "tb2",
+    "stratum": "top1",
+    "group": "tool=bash",
+    "yes": 3,
+    "labelled": 16,
+    "missing": 0,
+    "share": 0.1875,
+    "ci95": [
+      0.06591599019788683,
+      0.4300888116754912
+    ]
+  },
+  {
+    "corpus": "tb2",
+    "stratum": "top1",
+    "group": "tool=other",
+    "yes": 0,
+    "labelled": 24,
+    "missing": 0,
+    "share": 0,
+    "ci95": [
+      0,
+      0.13797620655132792
+    ]
+  }
+]

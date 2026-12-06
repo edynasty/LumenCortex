@@ -1,0 +1,37 @@
+{
+  "args": [
+    "-dbs",
+    "~/IdeaProjects/me/LumenCortex/archives/cogevo-corpus-f1-20261202/lists/lc-dbs-real.txt",
+    "-dbroot",
+    "~/IdeaProjects/me/LumenCortex/archives/cogevo-corpus-f1-20261202/tb2",
+    "-omp-root",
+    "~/IdeaProjects/me/LumenCortex/archives/cogevo-corpus-f1-20261202/omp",
+    "-corpora",
+    "tb2",
+    "-split",
+    "dev",
+    "-labels",
+    "0",
+    "-out",
+    "/tmp/f1/wal-exp008-dev",
+    "-private",
+    "/tmp/f1-private/wal-exp008-dev"
+  ],
+  "at": "2026-12-02T05:01:10Z",
+  "counts": {
+    "tb2": {
+      "trials": 255,
+      "trialsInSplit": 108,
+      "duplicateDatabases": 5,
+      "sessions": 258,
+      "sessionsInSplit": 111,
+      "inheritedCallsInSplit": 0,
+      "historyUnitsAtEnd": 11025
+    }
+  },
+  "go": "go1.26.5",
+  "goarch": "arm64",
+  "labels": {},
+  "seconds": 6.538180542,
+  "split": "dev"
+}
