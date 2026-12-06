@@ -3311,6 +3311,14 @@ func (s *StageAStore) settleRequest(ctx context.Context, st StageARequestSettlem
 		); err != nil {
 			return err
 		}
+		if reqObs := strings.TrimSpace(st.UpstreamResponseModel); reqObs != "" {
+			if reqObs != rowModelID {
+				return fmt.Errorf("%w: settlement upstreamResponseModel=%q drifts from %q", ErrStageAPreregistrationInvalid, reqObs, rowModelID)
+			}
+			if evObs := strings.TrimSpace(st.WireUsageEvidence.ObservedResponseModel); evObs != "" && reqObs != evObs {
+				return fmt.Errorf("%w: settlement upstreamResponseModel=%q conflicts with wire evidence %q", ErrStageAPreregistrationInvalid, reqObs, evObs)
+			}
+		}
 		evCopy := cloneWireUsageEvidence(st.WireUsageEvidence)
 		if evCopy.PositiveTotalDiscrepancy {
 			evCopy.DiscrepancyCode = StageADiscrepancyCodePositiveTotalUnconfirmed
@@ -3435,6 +3443,14 @@ func (s *StageAStore) ReconcileUnconfirmedRequestUsage(ctx context.Context, st S
 		); err != nil {
 			return err
 		}
+		if reqObs := strings.TrimSpace(st.UpstreamResponseModel); reqObs != "" {
+			if reqObs != rowModelID {
+				return fmt.Errorf("%w: settlement upstreamResponseModel=%q drifts from %q", ErrStageAPreregistrationInvalid, reqObs, rowModelID)
+			}
+			if evObs := strings.TrimSpace(st.WireUsageEvidence.ObservedResponseModel); evObs != "" && reqObs != evObs {
+				return fmt.Errorf("%w: settlement upstreamResponseModel=%q conflicts with wire evidence %q", ErrStageAPreregistrationInvalid, reqObs, evObs)
+			}
+		}
 		evCopy := cloneWireUsageEvidence(st.WireUsageEvidence)
 		if evCopy.PositiveTotalDiscrepancy {
 			evCopy.DiscrepancyCode = StageADiscrepancyCodePositiveTotalUnconfirmed
@@ -3447,6 +3463,25 @@ func (s *StageAStore) ReconcileUnconfirmedRequestUsage(ctx context.Context, st S
 			return fmt.Errorf("%w: marshal reconciliation wire evidence: %v", ErrStageAPreregistrationInvalid, err)
 		}
 		wireEvidenceJSON = string(rawEv)
+	}
+
+	if reqObs := strings.TrimSpace(st.UpstreamResponseModel); reqObs != "" {
+		if reqObs != rowModelID {
+			return fmt.Errorf("%w: reconciliation upstreamResponseModel=%q drifts from %q", ErrStageAPreregistrationInvalid, reqObs, rowModelID)
+		}
+		if strings.TrimSpace(existingObsModel) != "" && reqObs != strings.TrimSpace(existingObsModel) {
+			return fmt.Errorf("%w: reconciliation upstreamResponseModel=%q conflicts with persisted %q", ErrStageAPreregistrationInvalid, reqObs, existingObsModel)
+		}
+		if st.WireUsageEvidence != nil {
+			if evObs := strings.TrimSpace(st.WireUsageEvidence.ObservedResponseModel); evObs != "" && reqObs != evObs {
+				return fmt.Errorf("%w: reconciliation upstreamResponseModel=%q conflicts with wire evidence %q", ErrStageAPreregistrationInvalid, reqObs, evObs)
+			}
+		}
+	}
+	if st.WireUsageEvidence != nil {
+		if evObs := strings.TrimSpace(st.WireUsageEvidence.ObservedResponseModel); evObs != "" && strings.TrimSpace(existingObsModel) != "" && evObs != strings.TrimSpace(existingObsModel) {
+			return fmt.Errorf("%w: wire evidence observedResponseModel=%q conflicts with persisted %q", ErrStageAPreregistrationInvalid, evObs, existingObsModel)
+		}
 	}
 
 	if locked != 1 {
@@ -3511,12 +3546,9 @@ func (s *StageAStore) ReconcileUnconfirmedRequestUsage(ctx context.Context, st S
 		return s.latchPersistenceHaltLocked("insert usage reconciliation audit", err)
 	}
 
-	obsModel := existingObsModel
-	if strings.TrimSpace(obsModel) == "" {
-		obsModel = strings.TrimSpace(st.UpstreamResponseModel)
-		if obsModel == "" && st.WireUsageEvidence != nil {
-			obsModel = strings.TrimSpace(st.WireUsageEvidence.ObservedResponseModel)
-		}
+	obsModel := strings.TrimSpace(existingObsModel)
+	if obsModel == "" && st.WireUsageEvidence != nil {
+		obsModel = strings.TrimSpace(st.WireUsageEvidence.ObservedResponseModel)
 	}
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE stage_a_requests

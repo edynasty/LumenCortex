@@ -1,10 +1,16 @@
 package eca
 
 import (
+	"bufio"
 	"bytes"
+	"context"
+	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/edynasty/LumenCortex/protocol"
 )
@@ -93,5 +99,76 @@ func TestStageA_WireObserverCrossRequestCorrelationAndDuplicateRoundTrip(t *test
 	chkJSON := obsJSON.evaluateSettlement("req-JSON", "route-1", StageAModelDeepSeekV41Flash, coreUsage)
 	if !chkJSON.Confirmed || !chkJSON.PositiveTotalDiscrepancy || chkJSON.ExtraTokens != 59 {
 		t.Fatalf("expected non-stream JSON positive discrepancy to confirm, got %+v", chkJSON)
+	}
+}
+
+func TestStageA_TrailingSSEAuditTimeoutBeforeEOFFailsClosed(t *testing.T) {
+	origWait := stageATrailingDrainWait
+	stageATrailingDrainWait = 60 * time.Millisecond
+	t.Cleanup(func() { stageATrailingDrainWait = origWait })
+
+	unblock := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		flusher, _ := w.(http.Flusher)
+		fmt.Fprint(w, `data: {"id":"hang-1","model":"deepseek-v4.1-flash","choices":[{"index":0,"delta":{"content":"x"},"finish_reason":"length"}],"usage":{"prompt_tokens":80,"completion_tokens":1,"completion_tokens_details":{"reasoning_tokens":1},"total_tokens":140}}`+"\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+		if flusher != nil {
+			flusher.Flush()
+		}
+		// Keep body open past the drain deadline without sending chunked EOF.
+		select {
+		case <-r.Context().Done():
+		case <-unblock:
+		}
+	}))
+	t.Cleanup(func() {
+		close(unblock)
+		srv.Close()
+	})
+
+	obs := newStageAWireUsageObserver("req-hang", "route-1", StageAModelDeepSeekV41Flash)
+	if err := obs.beginRoundTrip("req-hang", "route-1", StageAModelDeepSeekV41Flash); err != nil {
+		t.Fatalf("beginRoundTrip: %v", err)
+	}
+	rtCtx, rtCancel := context.WithCancel(context.Background())
+	req, err := http.NewRequestWithContext(rtCtx, http.MethodPost, srv.URL, nil)
+	if err != nil {
+		rtCancel()
+		t.Fatalf("NewRequest: %v", err)
+	}
+	req.Header.Set("Accept", "text/event-stream")
+	resp, err := http.DefaultTransport.RoundTrip(req)
+	if err != nil {
+		rtCancel()
+		t.Fatalf("RoundTrip: %v", err)
+	}
+	obs.attachResponse(resp, "text/event-stream", rtCancel)
+
+	// Mimic Core provider/openai stopping immediately on [DONE] and calling resp.Body.Close().
+	br := bufio.NewReader(resp.Body)
+	for {
+		line, err := br.ReadString('\n')
+		if err != nil {
+			t.Fatalf("unexpected read error before [DONE]: %v", err)
+		}
+		if strings.TrimSpace(line) == "data: [DONE]" {
+			break
+		}
+	}
+	_ = resp.Body.Close()
+
+	coreUsage := protocol.Usage{
+		PromptTokens:     80,
+		CompletionTokens: 1,
+		TotalTokens:      140,
+		InputUsage: &protocol.InputUsage{
+			CompleteInputs:  1,
+			CompleteOutputs: 1,
+			InvalidTotals:   1,
+		},
+	}
+	if chk := obs.evaluateSettlement("req-hang", "route-1", StageAModelDeepSeekV41Flash, coreUsage); chk.Confirmed {
+		t.Fatalf("SSE stream whose trailing audit timed out before EOF MUST fail closed, got %+v", chk)
 	}
 }

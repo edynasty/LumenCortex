@@ -1522,7 +1522,8 @@ func stageARunGatewayFailure(t *testing.T, ctx context.Context, wire *stageAWire
 				RequestID: a.OriginalRequestID, RouteID: s.Spec().RouteID, ExpectedModelID: eca.StageAModelDeepSeekV41Flash,
 				HTTPStatus: httpStatus, StreamMode: streamMode, StreamComplete: false,
 				WirePromptTokens: &z, WireCompletionTokens: &z, WireTotalTokens: &z,
-				SourceEvidenceRef: "loopback-fixture:zero-token-failure",
+				AuthoritativeZeroUsageRecordID: "loopback-zero-usage:" + a.OriginalRequestID,
+				SourceEvidenceRef:              "loopback-fixture:zero-usage-ledger",
 			},
 		}); err != nil {
 			t.Fatal(err)

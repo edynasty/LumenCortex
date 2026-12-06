@@ -19,7 +19,6 @@ import (
 const (
 	stageAMaxWireObserveBytes = 8 << 20
 	stageAMaxTrailingDrain    = 64 << 10
-	stageATrailingDrainWait   = 500 * time.Millisecond
 	stageAMaxSourceRefLen     = 160
 
 	// StageADiscrepancyCodePositiveTotalUnconfirmed is the ONLY fixed anomaly code permitted on
@@ -27,6 +26,10 @@ const (
 	// rejected so opaque or sensitive text can never enter durable accounting ledgers.
 	StageADiscrepancyCodePositiveTotalUnconfirmed = "POSITIVE_TOTAL_DISCREPANCY_CAUSE_UNCONFIRMED"
 )
+
+// stageATrailingDrainWait bounds how long Close() waits for chunked EOF after [DONE] before
+// canceling and failing closed (overridable in package tests).
+var stageATrailingDrainWait = 2 * time.Second
 
 // StageAWireUsageEvidence captures minimal, trusted raw-wire numeric counters and request/route
 // correlation metadata observed on the exact Stage A HTTP round-trip (or validated from trusted
@@ -48,10 +51,11 @@ type StageAWireUsageEvidence struct {
 	WireCacheReadTokens      *int64 `json:"wireCacheReadTokens,omitempty"`
 	WireCacheMissTokens      *int64 `json:"wireCacheMissTokens,omitempty"`
 	WireReasoningTokens      *int64 `json:"wireReasoningTokens,omitempty"`
-	PositiveTotalDiscrepancy bool   `json:"positiveTotalDiscrepancy"`
-	ExtraTokens              int64  `json:"extraTokens"`
-	DiscrepancyCode          string `json:"discrepancyCode,omitempty"`
-	SourceEvidenceRef        string `json:"sourceEvidenceRef,omitempty"`
+	PositiveTotalDiscrepancy       bool   `json:"positiveTotalDiscrepancy"`
+	ExtraTokens                    int64  `json:"extraTokens"`
+	DiscrepancyCode                string `json:"discrepancyCode,omitempty"`
+	SourceEvidenceRef              string `json:"sourceEvidenceRef,omitempty"`
+	AuthoritativeZeroUsageRecordID string `json:"authoritativeZeroUsageRecordId,omitempty"`
 }
 
 // StageAUsageReconciliationRecord is an append-only audit trail entry persisted whenever an
@@ -210,7 +214,10 @@ func (t *stageAWireTeeReadCloser) Close() error {
 			if err != nil {
 				if errors.Is(err, io.EOF) {
 					t.obs.finishEOF()
-				} else if !errors.Is(err, context.Canceled) {
+				} else {
+					// Treat ANY non-EOF error during trailing audit (including context.Canceled
+					// when the stream failed to reach EOF before stageATrailingDrainWait) as
+					// unconfirmed fail-closed.
 					t.obs.recordReadErr(err)
 				}
 				break
@@ -612,7 +619,7 @@ func (o *stageAWireUsageObserver) isStreamCompleteLocked() bool {
 		return false
 	}
 	if o.streamMode {
-		return (o.sawDone || o.sawFinishReason) && o.sawNonNullUsage
+		return o.eofSeen && (o.sawDone || o.sawFinishReason) && o.sawNonNullUsage
 	}
 	return o.eofSeen && o.jsonParsed && o.sawNonNullUsage
 }
@@ -903,6 +910,9 @@ func ValidateStageAWireUsageEvidence(
 	if err := ValidateStageASourceEvidenceRef(ev.SourceEvidenceRef); err != nil {
 		return err
 	}
+	if err := ValidateStageASourceEvidenceRef(ev.AuthoritativeZeroUsageRecordID); err != nil {
+		return fmt.Errorf("%w: invalid authoritativeZeroUsageRecordId: %v", ErrStageAPreregistrationInvalid, err)
+	}
 	obsModel := strings.TrimSpace(ev.ObservedResponseModel)
 	if obsModel != "" && obsModel != strings.TrimSpace(modelID) {
 		return fmt.Errorf("%w: wire evidence observedResponseModel=%q drifts from %q", ErrStageAPreregistrationInvalid, obsModel, modelID)
@@ -954,18 +964,27 @@ func ValidateStageAWireUsageEvidence(
 		}
 	}
 
-	// Failed-request zero-usage attestation (e.g., HTTP 502 / truncated stream that billed 0 tokens).
+	// Failed-request zero-usage attestation: HTTP failure or SSE truncation alone is NEVER proof
+	// of zero upstream token consumption; clearing a metered failed lock requires BOTH an explicit
+	// authoritative upstream zero-usage accounting record ID AND a validated provenance reference,
+	// plus an observed non-zero failure HTTP status (4xx/5xx or 200 with incomplete stream).
 	isZeroFailedAttestation := requestStatus == StageARequestFailed &&
 		promptTokens == 0 && completionTokens == 0 && extraTokens == 0 &&
 		!positiveDiscrepancy && *ev.WireTotalTokens == 0 &&
 		cacheReadTokens == nil && reasoningTokens == nil &&
 		ev.WireCacheMissTokens == nil &&
-		(ev.HTTPStatus != http.StatusOK || !ev.StreamComplete)
+		strings.TrimSpace(ev.AuthoritativeZeroUsageRecordID) != "" &&
+		strings.TrimSpace(ev.SourceEvidenceRef) != "" &&
+		((ev.HTTPStatus >= http.StatusBadRequest && ev.HTTPStatus <= 599) ||
+			(ev.HTTPStatus == http.StatusOK && !ev.StreamComplete))
 	if isZeroFailedAttestation {
 		if ev.PositiveTotalDiscrepancy || ev.ExtraTokens != 0 || ev.DiscrepancyCode != "" {
 			return fmt.Errorf("%w: zero-usage failed attestation cannot carry discrepancy metadata", ErrStageAPreregistrationInvalid)
 		}
 		return nil
+	}
+	if strings.TrimSpace(ev.AuthoritativeZeroUsageRecordID) != "" {
+		return fmt.Errorf("%w: authoritativeZeroUsageRecordId is only valid on zero-usage failed-request attestations", ErrStageAPreregistrationInvalid)
 	}
 
 	if ev.HTTPStatus != http.StatusOK {
