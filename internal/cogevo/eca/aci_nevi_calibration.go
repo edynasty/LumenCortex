@@ -159,28 +159,28 @@ func (c ControlledExplorationConfig) Validate() error {
 // ControlledExplorationDecision records an auditable, episode-locked eligibility check and arm
 // assignment for one candidate intervention opportunity.
 type ControlledExplorationDecision struct {
-	Eligible                 bool               `json:"eligible"`
-	IneligibleReason         string             `json:"ineligibleReason,omitempty"`
-	NEVIMode                 ACINEVIPolicyMode  `json:"neviMode"`
-	NEVICalibrated           bool               `json:"neviCalibrated"`          // ALWAYS false in exploration mode
-	ExplorationOnly          bool               `json:"explorationOnly"`         // ALWAYS true
-	ProductionWiringEnabled  bool               `json:"productionWiringEnabled"` // ALWAYS false
-	SplitID                  CalibrationSplitID `json:"splitId"`
-	TaskID                   string             `json:"taskId"`
-	SessionID                string             `json:"sessionId"`
-	StepIndex                int                `json:"stepIndex"`
-	StratumKey               string             `json:"stratumKey"`
-	PreTreatmentStateDigest  string             `json:"preTreatmentStateDigest"`
-	AssignedArm              ExplorationArm     `json:"assignedArm,omitempty"`
-	AssignmentPropensity     float64            `json:"assignmentPropensity,omitempty"`
-	CandidateID              string             `json:"candidateId,omitempty"`
-	CandidateVersion         string             `json:"candidateVersion,omitempty"`
-	CandidateContentSHA256   string             `json:"candidateContentSha256,omitempty"`
-	ProposedAuthorityLevel   ACIAuthorityLevel  `json:"proposedAuthorityLevel"`
-	EmitInterventionPayload  bool               `json:"emitInterventionPayload"`
-	EmitPlaceboPayload       bool               `json:"emitPlaceboPayload"`
-	AutonomousRecallAllowed  bool               `json:"autonomousRecallAllowed"`
-	ExecuteRepairAllowed     bool               `json:"executeRepairAllowed"` // ALWAYS false
+	Eligible                bool               `json:"eligible"`
+	IneligibleReason        string             `json:"ineligibleReason,omitempty"`
+	NEVIMode                ACINEVIPolicyMode  `json:"neviMode"`
+	NEVICalibrated          bool               `json:"neviCalibrated"`          // ALWAYS false in exploration mode
+	ExplorationOnly         bool               `json:"explorationOnly"`         // ALWAYS true
+	ProductionWiringEnabled bool               `json:"productionWiringEnabled"` // ALWAYS false
+	SplitID                 CalibrationSplitID `json:"splitId"`
+	TaskID                  string             `json:"taskId"`
+	SessionID               string             `json:"sessionId"`
+	StepIndex               int                `json:"stepIndex"`
+	StratumKey              string             `json:"stratumKey"`
+	PreTreatmentStateDigest string             `json:"preTreatmentStateDigest"`
+	AssignedArm             ExplorationArm     `json:"assignedArm,omitempty"`
+	AssignmentPropensity    float64            `json:"assignmentPropensity,omitempty"`
+	CandidateID             string             `json:"candidateId,omitempty"`
+	CandidateVersion        string             `json:"candidateVersion,omitempty"`
+	CandidateContentSHA256  string             `json:"candidateContentSha256,omitempty"`
+	ProposedAuthorityLevel  ACIAuthorityLevel  `json:"proposedAuthorityLevel"`
+	EmitInterventionPayload bool               `json:"emitInterventionPayload"`
+	EmitPlaceboPayload      bool               `json:"emitPlaceboPayload"`
+	AutonomousRecallAllowed bool               `json:"autonomousRecallAllowed"`
+	ExecuteRepairAllowed    bool               `json:"executeRepairAllowed"` // ALWAYS false
 }
 
 const devSessionLaunchMetadataKey = "aci_phase3_launch"
@@ -298,7 +298,8 @@ type DevEpisodeLaunchOptions struct {
 	FrozenPrecedentIDs []string
 	// AgentOptions, when non-nil, is executed directly by the trusted launcher via
 	// engine.RunAgent(ctx, sessionID, *AgentOptions) on the isolated local dev workspace.
-	AgentOptions *runtime.AgentOptions
+	AgentOptions    *runtime.AgentOptions
+	stageAAttemptID string // set only by the store after consuming a Stage A reservation
 }
 
 // TrustedTaskLaunchRecord is a cryptographically sealed task-launch attestation minted strictly at
@@ -330,6 +331,7 @@ type TrustedTaskLaunchRecord struct {
 	Attestation          string               `json:"attestation"`
 	Empirical            bool                 `json:"empirical"`
 	LaunchedAtUTC        string               `json:"launchedAtUtc"`
+	StageAAttemptID      string               `json:"stageAAttemptId,omitempty"`
 	launchSeal           [32]byte
 }
 
@@ -756,6 +758,9 @@ func (l *ExplorationEpisodeLedger) computeLaunchSeal(rec TrustedTaskLaunchRecord
 		rec.Empirical,
 		rec.LaunchedAtUTC,
 	)
+	if rec.StageAAttemptID != "" {
+		fmt.Fprintf(h, "|stage-a-attempt|%s", rec.StageAAttemptID)
+	}
 	var out [32]byte
 	copy(out[:], h.Sum(nil))
 	return out
@@ -1802,6 +1807,7 @@ func (l *ExplorationEpisodeLedger) LaunchAndRegisterDevEpisode(
 		Attestation:          attMAC,
 		Empirical:            true,
 		LaunchedAtUTC:        ts.Format(time.RFC3339Nano),
+		StageAAttemptID:      opts.stageAAttemptID,
 	}
 	launch.launchSeal = l.computeLaunchSeal(launch)
 	reg := ExplorationEpisodeRegistration{
@@ -1837,6 +1843,12 @@ func (l *ExplorationEpisodeLedger) LaunchAndRegisterDevEpisode(
 	if _, exists := l.byBaseline[sid]; exists {
 		l.mu.Unlock()
 		return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf("%w: baseline session %q already registered", ErrCalibrationSplitContamination, sid)
+	}
+	// Retain sealed infrastructure evidence without occupying the successful pair slot.
+	if opts.stageAAttemptID != "" && verifierInfraFailed {
+		l.mu.Unlock()
+		keepIsolatedRun = true
+		return launch, cloneRegistration(reg), nil
 	}
 	if opts.BaselineControl {
 		l.byBaseline[sid] = cloneRegistration(reg)

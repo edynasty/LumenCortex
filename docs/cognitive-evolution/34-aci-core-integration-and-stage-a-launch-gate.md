@@ -128,7 +128,7 @@ Round 2 自验：四条回归均在基线 `378e4b45ceadfdff51f025f2dfe5956010b80
      - 冻结随机种子 `SHA256("aci-stage-a-v1" || FrozenPhase3CorpusManifestSHA256 || job_id)`；
      - 冻结探索臂分配与精确倾向度（`{ArmACIExplore=0.40, ArmTriggerMatchedPlacebo=0.25, ArmAutonomousPull=0.35}`，`NoMemoryPropensity=0`）；
      - 分层标签（`StratumKey`）、模型/路由/思考模式（`deepseek-v4.1-flash-1017`）、`PrecedentLibrarySHA256`、初始 prompt/placebo/tokenizer 模板 ID 与 SHA-256、Verifier ID 与 `ExternalVerifierSHA256`、早停规则、主/次估计量、`BasePreregistrationSHA256` 与 `PreregistrationSHA256`。
-   - **仅限握手窗口的追加式修订**：在完成 1–2 次 Tokenizer 握手之前若 `|tok(placebo) - tok(hint)| > 2`，允许通过 `AppendHandshakeTemplateRevision` 仅追加修订 placebo/prompt 模板版本（旧版本永不删除），代码强制校验 `BasePreregistrationSHA256`、8 个 `PairID`、任务映射与探索臂分配 100% 不可变。握手达到 `|delta| <= 2` 后必须调用 `FreezeTemplatesBeforeBaseline` 永久锁定最终模板 SHA-256，方允许进入 Stage A.1；冻结后或首条基线启动后任何修订均 fail-closed 拒绝。
+   - **仅限握手窗口的追加式修订**：`ExecuteStageAHandshake` 经批准路由发送预注册的 hint/placebo 文本，记录两条已结算的请求回执。只有当前版本完成握手后、冻结与首条基线之前，才允许用 `AppendHandshakeTemplateRevision` 追加修订；`BasePreregistrationSHA256`、种子、任务、`PairID` 与探索臂不变。回执绑定 revision 及 prompt/placebo/tokenizer 三项 SHA-256；旧版回执不能为新版冻结。`FreezeTemplatesBeforeBaseline` 要求当前版本实测 `|delta| <= 2`。
    - **随机化与工作区隔离**：每个 episode 独占全新 `0700` 临时工作区、独立 SQLite、全新 `SessionID`，并记录 `cache_read_tokens`、`cache_write_tokens` 与 `prompt_tokens`（严禁重复统计 cache）。
 2. **Stage A.1 — 真实无记忆基线难度筛选（`ArmNoMemoryControl` on `P3-DEV-01..08`）**：
    - 在 `NoBaseModelWeakening == true`（保持完整默认思考与常规开发工具，绝不人为削弱基础模型）下，按预注册顺序（并发度 `1`）逐题使用其 Phase 0 预注册 `PairID` 执行 **1 次** `ArmNoMemoryControl` 基线（共 `8` 个逻辑 runs）；
@@ -139,9 +139,9 @@ Round 2 自验：四条回归均在基线 `378e4b45ceadfdff51f025f2dfe5956010b80
      - **`2–6 / 8` 通过** → **`ALLOW Stage A.2`（`allow_a2`）**：进入配对受控探索；
      - **`7–8 / 8` 通过** → **`STOP`（`stopped_ceiling`）**：**`7/8` 明确停止**，不允许进入 Stage A.2（近天花板/天花板饱和，避免无效探索消耗）。
 4. **Stage A.2 — 直接复用 A.1 基线的 1:1 配对受控探索（仅当 A.1 通过 `2–6/8`）**：
-   - 严格按 Phase 0 预注册顺序执行全部 8 题的冻结探索臂（`LaunchAndRegisterDevEpisode(ExperimentalACIEnabled: true)`），**直接复用 Stage A.1 已保存的基线回执**，绝不重跑第二遍基线（`0` 次重复基线请求）；
+   - 严格按 Phase 0 预注册顺序，通过 `LaunchAuthorizedStageAEpisode` 执行全部 8 题的冻结探索臂（`ExperimentalACIEnabled: true`），**直接复用 Stage A.1 已保存的基线回执**，绝不重跑第二遍基线（`0` 次重复基线请求）；
    - 代码级强制禁止：(a) 按单题挑选运行 Stage A.2（`ErrStageASelectiveA2Forbidden`）；(b) 观察 A.1 后改臂（`ErrStageAArmMutationForbidden`）；(c) 对同一 `PairID` 重复发起基线或探索（`ErrStageADuplicateBaseline` / `ErrStageADuplicateExploration`）；
-   - 每题完成时持久化完整配对链路 `StageAPairOutcome`：**`Baseline Receipt -> Treatment Receipt -> Pair Outcome -> Cost/Token/Time -> Verification Result`**（含 `NEVIExplorationOutcomeRecord`）。
+   - 仅当 `EmpiricalArmReceipt` 验证通过且 Verifier 结算为有效通过或失败时，才写入 `StageAPairOutcome`。自主检索臂也必须证明未注入干预内容。未送达或不满足干预条件的尝试保留在 ITT，不记为配对干预结果。
 
 ### 2.5 逻辑运行数、非约束估算与预算计量边界（Owner 2026-11-03 硬规则）
 > **计费分离与不设人工强杀封顶声明（Owner 2026-10-31 / 2026-11-03 规则）**：
@@ -159,17 +159,18 @@ Round 2 自验：四条回归均在基线 `378e4b45ceadfdff51f025f2dfe5956010b80
   - 选项 A 逻辑运行上限固定为 **`<= 18`**（`2` 握手 + `8` A.1 + `<= 8` A.2）；基础设施恢复重跑记为同一 `logical_run_slot` 下的额外尝试（`attempt_number = 2, 3`），绝不膨胀逻辑运行数，也绝不覆写原始失败记录；
   - 并发度由 SQLite 部分唯一索引硬锁定为 **`1`**；
   - 单任务硬超时 **`300 s`**，单回合 **`MaxSteps = 16`**，保留 Core 重复工具调用防死循环守卫；
+  - A.1 / A.2 仅由 `LaunchAuthorizedStageAEpisode` 消费一次性预留。实际派发时重验 Owner 授权、模型、路由和阶段门禁；由 store 安装计量 provider，调用方不能替换。
   - **全量请求与 Token 精确计量**：
     - 分别准确记录 `attempted`、`forwarded`、`succeeded`、`failed`、`unconfirmed` 请求数，重试请求（`is_retry`）单独计数且绝不丢弃任何失败/重试/中断请求；
     - 拆分 `prompt_tokens` 与 `completion_tokens`，分别记录 `cache_read_tokens` 与 `cache_write_tokens`，按协议口径（DeepSeek/OpenAI inclusive vs Anthropic exclusive）严格避免 cache 重复计入 `total_tokens`；
     - 缺失 `reasoning_tokens` 保持 `NULL`/`UNKNOWN`（**绝不归零**）；`extra_tokens` 必须计入 `total_tokens`；
-    - 已转发但未确认用量的请求保持 `unconfirmed_locked = 1` 且锁住后续启动，直至经 `ReconcileUnconfirmedRequestUsage` 显式对账，绝不静默释放；
-    - `EFFECTIVE TIME` 与 `ACTUAL COST USD`（仅经 `ReconcileSub2APIBilling` 写入）在不可归因时保持 `UNKNOWN`；
+    - 已转发但未确认用量的请求保持 `unconfirmed_locked = 1` 且锁住后续启动。解除锁定须有合法 prompt/completion；exclusive 口径还须有 cache read/write。缺失的可选计数继续保留 `UNKNOWN`。
+    - `EFFECTIVE TIME` 与 `ACTUAL COST USD` 在不可归因时保持 `UNKNOWN`。`ReconcileSub2APIBilling` 只接受已转发请求；账单 ID 只能归属一条请求，相同请求、ID 和金额的重复对账幂等，冲突拒绝。
     - 任何 SQLite 持久化写入失败立即触发 fail-closed halt（`ErrStageAPersistenceHalted`），禁止在丢账状态下继续发送模型请求。
 
 ### 2.6 上游传输故障恢复与安全熔断规则
 1. **上游传输故障有界可审计恢复（`<= 2` 次/任务）**：
-   - 仅当存在原始日志证实属于基础设施故障（`http_5xx`、`sse_truncation`、`eof`、`malformed_dsml`、`connection_reset`、`rate_limit_429_exhausted`、`env_setup_failure`、`process_interrupted`）时，单任务最多允许 **`<= 2` 次**可审计恢复重跑；
+   - 单任务最多允许 **`<= 2` 次**恢复：传输故障须匹配 store 计量器保存的原请求与故障类型；进程中断须有中断记录；Verifier 基础设施故障须有密封回执。原记录保留在 ITT，A.1 在恢复成功或耗尽次数前不结算该题。
    - **禁止对正常完成但 Verifier 失败自动重跑**（`ErrStageARecoveryForbiddenOnVerifier`）；
    - 首次原始失败记录与日志永久保留、绝不覆写；每次恢复尝试必须单独落盘：`OriginalAttemptID`、`NewAttemptID`、`FailureClass`、`OriginalRequestID`、`RecoveryReason`、实际请求与 Token 消耗、`IncludedInITT = true`、`HasUnconfirmedAccounting`；
    - 2 次恢复重跑仍失败的 episode 按 ITT 保留（不静默丢弃），同时在结果中附 Manski / Lee 最坏-最优边界；对干预臂 `InfraFailed` episode，在有害率分母与最坏情况检验中强制保留，防止基础设施失败掩盖有害率。

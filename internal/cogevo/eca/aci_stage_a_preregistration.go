@@ -9,22 +9,30 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
+	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/protocol"
+	"github.com/edynasty/LumenCortex/provider"
+	"github.com/edynasty/LumenCortex/runtime"
 	_ "github.com/mattn/go-sqlite3"
 )
 
 const (
 	// StageASchemaVersion identifies the durable Phase 0 preregistration and budget-accounting
 	// schema for ACI Stage A Option A.
-	StageASchemaVersion = "aci-stage-a-prereg-v1"
+	StageASchemaVersion = "aci-stage-a-prereg-v3"
 
 	// StageAOptionA identifies the 1x paired pilot option (2 handshake + 8 A.1 + <=8 A.2 = 18
 	// logical runs).
@@ -57,9 +65,9 @@ const (
 type StageAPhase string
 
 const (
-	StageAPhaseHandshake   StageAPhase = "handshake"
-	StageAPhaseBaselineA1  StageAPhase = "baseline"
-	StageAPhaseExploreA2   StageAPhase = "exploration"
+	StageAPhaseHandshake  StageAPhase = "handshake"
+	StageAPhaseBaselineA1 StageAPhase = "baseline"
+	StageAPhaseExploreA2  StageAPhase = "exploration"
 )
 
 // StageABaselineGateStatus captures the deterministic Stage A.1 early-stopping verdict.
@@ -107,6 +115,7 @@ const (
 	StageAFailureRateLimit429       StageAFailureClass = "rate_limit_429_exhausted"
 	StageAFailureEnvSetup           StageAFailureClass = "env_setup_failure"
 	StageAFailureProcessInterrupted StageAFailureClass = "process_interrupted"
+	StageAFailureVerifierInfra      StageAFailureClass = "verifier_infra_failed"
 
 	// Non-recoverable outcomes (auto-recovery strictly forbidden).
 	StageAFailureVerifierFailed   StageAFailureClass = "verifier_failed"
@@ -124,6 +133,7 @@ func (c StageAFailureClass) IsRecoverableInfraFailure() bool {
 		StageAFailureConnectionReset,
 		StageAFailureRateLimit429,
 		StageAFailureEnvSetup,
+		StageAFailureVerifierInfra,
 		StageAFailureProcessInterrupted:
 		return true
 	default:
@@ -132,30 +142,30 @@ func (c StageAFailureClass) IsRecoverableInfraFailure() bool {
 }
 
 var (
-	ErrStageANoValidAuthorization          = errors.New("aci stage a: valid one-time Owner authorization record is required before any paid request")
-	ErrStageAPreregistrationInvalid        = errors.New("aci stage a: invalid Phase 0 preregistration specification")
-	ErrStageAPreregistrationTampered       = errors.New("aci stage a: preregistration state or digest integrity verification failed")
-	ErrStageATemplatesAlreadyFrozen        = errors.New("aci stage a: prompt/placebo templates are already frozen; revisions forbidden")
-	ErrStageATemplatesNotFrozen            = errors.New("aci stage a: prompt/placebo templates must be frozen after tokenizer handshake before first baseline")
-	ErrStageAHandshakeDeltaExceeded        = errors.New("aci stage a: tokenizer handshake |tok(placebo)-tok(hint)| exceeds +-2 token limit")
-	ErrStageAHoldoutForbidden              = errors.New("aci stage a: validation_holdout tasks (P3-HOLD-01..08) are permanently forbidden in Stage A")
-	ErrStageAConcurrencyViolation          = errors.New("aci stage a: concurrency limit (1) violated; another attempt is already in-flight")
-	ErrStageADuplicateBaseline             = errors.New("aci stage a: duplicate baseline launch forbidden for preregistered PairID")
-	ErrStageADuplicateExploration          = errors.New("aci stage a: duplicate exploration launch forbidden for preregistered PairID")
-	ErrStageADuplicateRequest              = errors.New("aci stage a: duplicate requestId submission rejected")
-	ErrStageAAttemptAlreadySettled         = errors.New("aci stage a: attempt is already settled and immutable")
-	ErrStageABaselineIncomplete            = errors.New("aci stage a: all 8 Stage A.1 baseline tasks must settle before evaluating gate or starting Stage A.2")
-	ErrStageABaselineGateBlocked           = errors.New("aci stage a: Stage A.1 early-stopping gate blocked Stage A.2 execution")
-	ErrStageASelectiveA2Forbidden          = errors.New("aci stage a: selective per-task Stage A.2 execution or cherry-picking is forbidden")
-	ErrStageAArmMutationForbidden          = errors.New("aci stage a: frozen Phase 0 exploration arm cannot be modified after preregistration")
-	ErrStageARecoveryForbiddenOnVerifier   = errors.New("aci stage a: recovery retry is strictly forbidden for normal completion with Verifier failure")
-	ErrStageARecoveryExhausted             = errors.New("aci stage a: per-task infrastructure recovery retry budget (<= 2) exhausted")
-	ErrStageAUnconfirmedAccountingLocked   = errors.New("aci stage a: unconfirmed request usage lock active; reconcile before launching new requests")
-	ErrStageAPersistenceHalted             = errors.New("aci stage a: store halted fail-closed after SQLite persistence failure")
-	ErrStageAInterruptedAttemptPending     = errors.New("aci stage a: interrupted in-flight attempt from prior process must be reconciled before continuing")
-	ErrStageAUnauthorizedHardCap           = errors.New("aci stage a: unauthorized cumulative monetary/request/token hard cap violates Owner 2026-11-03 budget policy")
-	ErrStageALogicalRunLimitExceeded       = errors.New("aci stage a: Stage A Option A logical run limit (18) exceeded")
-	ErrStageAHandshakeLimitExceeded        = errors.New("aci stage a: tokenizer handshake limit (2) exceeded")
+	ErrStageANoValidAuthorization        = errors.New("aci stage a: valid one-time Owner authorization record is required before any paid request")
+	ErrStageAPreregistrationInvalid      = errors.New("aci stage a: invalid Phase 0 preregistration specification")
+	ErrStageAPreregistrationTampered     = errors.New("aci stage a: preregistration state or digest integrity verification failed")
+	ErrStageATemplatesAlreadyFrozen      = errors.New("aci stage a: prompt/placebo templates are already frozen; revisions forbidden")
+	ErrStageATemplatesNotFrozen          = errors.New("aci stage a: prompt/placebo templates must be frozen after tokenizer handshake before first baseline")
+	ErrStageAHandshakeDeltaExceeded      = errors.New("aci stage a: tokenizer handshake |tok(placebo)-tok(hint)| exceeds +-2 token limit")
+	ErrStageAHoldoutForbidden            = errors.New("aci stage a: validation_holdout tasks (P3-HOLD-01..08) are permanently forbidden in Stage A")
+	ErrStageAConcurrencyViolation        = errors.New("aci stage a: concurrency limit (1) violated; another attempt is already in-flight")
+	ErrStageADuplicateBaseline           = errors.New("aci stage a: duplicate baseline launch forbidden for preregistered PairID")
+	ErrStageADuplicateExploration        = errors.New("aci stage a: duplicate exploration launch forbidden for preregistered PairID")
+	ErrStageADuplicateRequest            = errors.New("aci stage a: duplicate requestId submission rejected")
+	ErrStageAAttemptAlreadySettled       = errors.New("aci stage a: attempt is already settled and immutable")
+	ErrStageABaselineIncomplete          = errors.New("aci stage a: all 8 Stage A.1 baseline tasks must settle before evaluating gate or starting Stage A.2")
+	ErrStageABaselineGateBlocked         = errors.New("aci stage a: Stage A.1 early-stopping gate blocked Stage A.2 execution")
+	ErrStageASelectiveA2Forbidden        = errors.New("aci stage a: selective per-task Stage A.2 execution or cherry-picking is forbidden")
+	ErrStageAArmMutationForbidden        = errors.New("aci stage a: frozen Phase 0 exploration arm cannot be modified after preregistration")
+	ErrStageARecoveryForbiddenOnVerifier = errors.New("aci stage a: recovery retry is strictly forbidden for normal completion with Verifier failure")
+	ErrStageARecoveryExhausted           = errors.New("aci stage a: per-task infrastructure recovery retry budget (<= 2) exhausted")
+	ErrStageAUnconfirmedAccountingLocked = errors.New("aci stage a: unconfirmed request usage lock active; reconcile before launching new requests")
+	ErrStageAPersistenceHalted           = errors.New("aci stage a: store halted fail-closed after SQLite persistence failure")
+	ErrStageAInterruptedAttemptPending   = errors.New("aci stage a: interrupted in-flight attempt from prior process must be reconciled before continuing")
+	ErrStageAUnauthorizedHardCap         = errors.New("aci stage a: unauthorized cumulative monetary/request/token hard cap violates Owner 2026-11-03 budget policy")
+	ErrStageALogicalRunLimitExceeded     = errors.New("aci stage a: Stage A Option A logical run limit (18) exceeded")
+	ErrStageAHandshakeLimitExceeded      = errors.New("aci stage a: tokenizer handshake limit (2) exceeded")
 )
 
 // StageAStoppingRule pins the unambiguous Stage A.1 -> A.2 early-stopping boundary.
@@ -186,15 +196,15 @@ func DefaultStageAStoppingRule() StageAStoppingRule {
 // Append-only revisions are allowed ONLY after tokenizer handshake and strictly BEFORE template
 // freeze and the first Stage A.1 baseline request.
 type StageATemplateBinding struct {
-	Revision             int    `json:"revision"`
-	PromptTemplateID     string `json:"promptTemplateId"`
-	PromptTemplateSHA256 string `json:"promptTemplateSha256"`
-	PlaceboTemplateID    string `json:"placeboTemplateId"`
+	Revision              int    `json:"revision"`
+	PromptTemplateID      string `json:"promptTemplateId"`
+	PromptTemplateSHA256  string `json:"promptTemplateSha256"`
+	PlaceboTemplateID     string `json:"placeboTemplateId"`
 	PlaceboTemplateSHA256 string `json:"placeboTemplateSha256"`
-	TokenizerSHA256      string `json:"tokenizerSha256"`
-	HandshakeDeltaTokens *int   `json:"handshakeDeltaTokens,omitempty"`
-	RevisionReason       string `json:"revisionReason,omitempty"`
-	RecordedAtUTC        string `json:"recordedAtUtc"`
+	TokenizerSHA256       string `json:"tokenizerSha256"`
+	HandshakeDeltaTokens  *int   `json:"handshakeDeltaTokens,omitempty"`
+	RevisionReason        string `json:"revisionReason,omitempty"`
+	RecordedAtUTC         string `json:"recordedAtUtc"`
 }
 
 // StageAPreregisteredTask is one frozen dev_calibration task identity bound at Phase 0 before any
@@ -473,6 +483,7 @@ type StageARequestStart struct {
 	RouteID                string
 	CacheInclusiveInPrompt bool // true for OpenAI/DeepSeek (prompt includes cacheRead); false for Anthropic (exclusive)
 	StartedAt              time.Time
+	metered                bool // set only by the store-owned provider
 }
 
 // StageARequestSettlement finalizes one model request's status, token usage, and timing.
@@ -568,39 +579,39 @@ type StageAAccountingSummary struct {
 // StageAPairOutcome links the reused Stage A.1 baseline receipt directly to the Stage A.2
 // treatment receipt, paired outcome, token/time/cost accounting, and verification result.
 type StageAPairOutcome struct {
-	PairID                   string                       `json:"pairId"`
-	TaskID                   string                       `json:"taskId"`
-	StratumKey               string                       `json:"stratumKey"`
-	AssignedArm              ExplorationArm               `json:"assignedArm"`
-	Propensity               float64                      `json:"propensity"`
-	BaselineAttemptID        string                       `json:"baselineAttemptId"`
-	TreatmentAttemptID       string                       `json:"treatmentAttemptId"`
-	BaselineReusedFromA1     bool                         `json:"baselineReusedFromA1"`
-	BaselineSessionID        string                       `json:"baselineSessionId,omitempty"`
-	TreatmentSessionID       string                       `json:"treatmentSessionId,omitempty"`
-	BaselineLaunchReceipt    *TrustedTaskLaunchRecord     `json:"baselineLaunchReceipt,omitempty"`
-	TreatmentLaunchReceipt   *TrustedTaskLaunchRecord     `json:"treatmentLaunchReceipt,omitempty"`
-	TreatmentArmReceipt      *EmpiricalArmReceipt         `json:"treatmentArmReceipt,omitempty"`
-	BaselinePassed           *bool                        `json:"baselinePassed,omitempty"`
-	TreatmentPassed          *bool                        `json:"treatmentPassed,omitempty"`
-	PairedHarm               *bool                        `json:"pairedHarm,omitempty"` // true iff baseline=1 && treatment=0
-	EmpiricalOutcomeRecord   *NEVIExplorationOutcomeRecord `json:"empiricalOutcomeRecord,omitempty"`
-	BaselineAccounting       StageAAccountingSummary      `json:"baselineAccounting"`
-	TreatmentAccounting      StageAAccountingSummary      `json:"treatmentAccounting"`
-	LinkedAtUTC              string                       `json:"linkedAtUtc"`
+	PairID                 string                        `json:"pairId"`
+	TaskID                 string                        `json:"taskId"`
+	StratumKey             string                        `json:"stratumKey"`
+	AssignedArm            ExplorationArm                `json:"assignedArm"`
+	Propensity             float64                       `json:"propensity"`
+	BaselineAttemptID      string                        `json:"baselineAttemptId"`
+	TreatmentAttemptID     string                        `json:"treatmentAttemptId"`
+	BaselineReusedFromA1   bool                          `json:"baselineReusedFromA1"`
+	BaselineSessionID      string                        `json:"baselineSessionId,omitempty"`
+	TreatmentSessionID     string                        `json:"treatmentSessionId,omitempty"`
+	BaselineLaunchReceipt  *TrustedTaskLaunchRecord      `json:"baselineLaunchReceipt,omitempty"`
+	TreatmentLaunchReceipt *TrustedTaskLaunchRecord      `json:"treatmentLaunchReceipt,omitempty"`
+	TreatmentArmReceipt    *EmpiricalArmReceipt          `json:"treatmentArmReceipt,omitempty"`
+	BaselinePassed         *bool                         `json:"baselinePassed,omitempty"`
+	TreatmentPassed        *bool                         `json:"treatmentPassed,omitempty"`
+	PairedHarm             *bool                         `json:"pairedHarm,omitempty"` // true iff baseline=1 && treatment=0
+	EmpiricalOutcomeRecord *NEVIExplorationOutcomeRecord `json:"empiricalOutcomeRecord,omitempty"`
+	BaselineAccounting     StageAAccountingSummary       `json:"baselineAccounting"`
+	TreatmentAccounting    StageAAccountingSummary       `json:"treatmentAccounting"`
+	LinkedAtUTC            string                        `json:"linkedAtUtc"`
 }
 
 // StageAStore is the durable SQLite-backed Phase 0 preregistration, paired execution state
 // machine, and budget/recovery accounting store for ACI Stage A Option A.
 type StageAStore struct {
-	mu           sync.Mutex
-	dbPath       string
-	db           *sql.DB
-	manifest     Phase3CorpusManifest
-	spec         StageAPreregistrationSpec
-	ledger       *ExplorationEpisodeLedger
-	halted       bool
-	haltReason   string
+	mu         sync.Mutex
+	dbPath     string
+	db         *sql.DB
+	manifest   Phase3CorpusManifest
+	spec       StageAPreregistrationSpec
+	ledger     *ExplorationEpisodeLedger
+	halted     bool
+	haltReason string
 }
 
 const stageASchemaSQL = `
@@ -660,6 +671,10 @@ CREATE TABLE IF NOT EXISTS stage_a_attempts (
 	failure_class TEXT NOT NULL DEFAULT '',
 	original_request_id TEXT NOT NULL DEFAULT '',
 	recovery_reason TEXT NOT NULL DEFAULT '',
+	authorization_id TEXT NOT NULL,
+	attempt_prereg_sha256 TEXT NOT NULL,
+	dispatch_claimed INTEGER NOT NULL DEFAULT 0,
+	handshake_template_binding TEXT NOT NULL DEFAULT '',
 	status TEXT NOT NULL,
 	in_flight_lock INTEGER NOT NULL DEFAULT 1,
 	included_in_itt INTEGER NOT NULL DEFAULT 1,
@@ -698,6 +713,7 @@ CREATE TABLE IF NOT EXISTS stage_a_requests (
 	status TEXT NOT NULL,
 	model_id TEXT NOT NULL,
 	route_id TEXT NOT NULL,
+	metered INTEGER NOT NULL DEFAULT 0,
 	upstream_provider_id TEXT NOT NULL DEFAULT '',
 	upstream_response_model TEXT NOT NULL DEFAULT '',
 	finish_reason TEXT NOT NULL DEFAULT '',
@@ -721,6 +737,9 @@ CREATE TABLE IF NOT EXISTS stage_a_requests (
 	started_at_utc TEXT NOT NULL,
 	finished_at_utc TEXT NOT NULL DEFAULT ''
 );
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_stage_a_sub2api_billing_record
+	ON stage_a_requests(sub2api_billing_record_id) WHERE sub2api_billing_record_id <> '';
 
 CREATE TABLE IF NOT EXISTS stage_a_pair_outcomes (
 	pair_id TEXT PRIMARY KEY REFERENCES stage_a_tasks(pair_id),
@@ -952,7 +971,7 @@ func PreregisterStageAOptionA(
 
 	preregTasks := make([]StageAPreregisteredTask, 0, StageADevTaskCount)
 	for i, t := range devSpecs {
-		pairID := "pair-" + sha256Hex("aci-stage-a-pair-v1|"+seed+"|"+t.TaskID)[:32]
+		pairID := "pair-" + sha256Hex("aci-stage-a-pair-v1|" + seed + "|" + t.TaskID)[:32]
 		arm, prop := assignPreRegisteredExplorationArm(cfg, t.TaskID, pairID)
 		stratum := strings.TrimSpace(t.RiskRegime)
 		if stratum == "" {
@@ -1159,16 +1178,16 @@ func OpenStageAStore(
 	}
 
 	var (
-		schemaVer      string
-		jobID          string
-		launchKeyHex   string
-		specJSON       string
-		storedBaseSHA  string
-		storedFullSHA  string
-		tplFrozenInt   int
-		tplFrozenAt    string
-		haltedInt      int
-		haltReason     string
+		schemaVer     string
+		jobID         string
+		launchKeyHex  string
+		specJSON      string
+		storedBaseSHA string
+		storedFullSHA string
+		tplFrozenInt  int
+		tplFrozenAt   string
+		haltedInt     int
+		haltReason    string
 	)
 	err = db.QueryRowContext(ctx, `
 		SELECT schema_version, job_id, launch_key_hex, spec_json,
@@ -1291,7 +1310,7 @@ func OpenStageAStore(
 	cfg := DefaultControlledExplorationConfig(wantSeed)
 	for i, pt := range spec.Tasks {
 		wantID := fmt.Sprintf("P3-DEV-%02d", i+1)
-		wantPair := "pair-" + sha256Hex("aci-stage-a-pair-v1|"+wantSeed+"|"+wantID)[:32]
+		wantPair := "pair-" + sha256Hex("aci-stage-a-pair-v1|" + wantSeed + "|" + wantID)[:32]
 		wantArm, wantProp := assignPreRegisteredExplorationArm(cfg, wantID, wantPair)
 		if pt.TaskID != wantID || pt.PairID != wantPair || pt.AssignedExplorationArm != wantArm || math.Abs(pt.ExplorationPropensity-wantProp) > 1e-9 {
 			_ = db.Close()
@@ -1326,9 +1345,9 @@ func OpenStageAStore(
 	}
 
 	attRows, err := db.QueryContext(ctx, `
-		SELECT phase, task_id, pair_id, assigned_arm, session_id, verifier_passed, verifier_infra_failed, launch_record_json, launch_seal_hex
+		SELECT attempt_id, phase, status, task_id, pair_id, assigned_arm, session_id, verifier_passed, verifier_infra_failed, launch_record_json, launch_seal_hex
 		FROM stage_a_attempts
-		WHERE status = 'completed' AND phase IN ('baseline', 'exploration')
+		WHERE phase IN ('baseline', 'exploration') AND (status = 'completed' OR launch_record_json <> '')
 		ORDER BY CASE phase WHEN 'baseline' THEN 1 ELSE 2 END, started_at_utc ASC
 	`)
 	if err != nil {
@@ -1336,7 +1355,9 @@ func OpenStageAStore(
 		return nil, StageAPreregistrationSpec{}, fmt.Errorf("aci stage a: load completed attempts: %w", err)
 	}
 	type restoreItem struct {
+		attemptID           string
 		phase               StageAPhase
+		status              StageAAttemptStatus
 		taskID              string
 		pairID              string
 		assignedArm         ExplorationArm
@@ -1350,7 +1371,7 @@ func OpenStageAStore(
 	for attRows.Next() {
 		var it restoreItem
 		var phaseStr, armStr string
-		if err := attRows.Scan(&phaseStr, &it.taskID, &it.pairID, &armStr, &it.sessionID, &it.verifierPassed, &it.verifierInfraFailed, &it.launchStr, &it.sealHex); err != nil {
+		if err := attRows.Scan(&it.attemptID, &phaseStr, &it.status, &it.taskID, &it.pairID, &armStr, &it.sessionID, &it.verifierPassed, &it.verifierInfraFailed, &it.launchStr, &it.sealHex); err != nil {
 			_ = attRows.Close()
 			_ = db.Close()
 			return nil, StageAPreregistrationSpec{}, err
@@ -1358,6 +1379,11 @@ func OpenStageAStore(
 		it.phase = StageAPhase(phaseStr)
 		it.assignedArm = ExplorationArm(armStr)
 		toRestore = append(toRestore, it)
+	}
+	if err := attRows.Err(); err != nil {
+		_ = attRows.Close()
+		_ = db.Close()
+		return nil, StageAPreregistrationSpec{}, err
 	}
 	_ = attRows.Close()
 
@@ -1373,11 +1399,19 @@ func OpenStageAStore(
 			return nil, StageAPreregistrationSpec{}, fmt.Errorf("%w: decode launch for %s/%s: %v", ErrStageAPreregistrationTampered, it.phase, it.taskID, err)
 		}
 		// Cross-verify SQLite summary columns against the cryptographically sealed launch record.
-		if it.pairID != launch.PairID || it.assignedArm != launch.AssignedArm || it.sessionID != launch.SessionID ||
+		expectedStatus, _ := stageAVerifierSettlement(launch)
+		if it.status != expectedStatus || it.taskID != launch.TaskID || it.attemptID != launch.StageAAttemptID || it.pairID != launch.PairID || it.assignedArm != launch.AssignedArm || it.sessionID != launch.SessionID ||
 			!it.verifierPassed.Valid || (it.verifierPassed.Int64 == 1) != launch.VerifierPassed ||
 			!it.verifierInfraFailed.Valid || (it.verifierInfraFailed.Int64 == 1) != launch.VerifierInfraFailed {
 			_ = db.Close()
 			return nil, StageAPreregistrationSpec{}, fmt.Errorf("%w: attempt columns tampered relative to sealed launch for %s/%s", ErrStageAPreregistrationTampered, it.phase, it.taskID)
+		}
+		if launch.VerifierInfraFailed {
+			if _, err := ledger.verifyTrustedLaunch(ctx, launch); err != nil {
+				_ = db.Close()
+				return nil, StageAPreregistrationSpec{}, fmt.Errorf("%w: restore verifier infrastructure evidence: %v", ErrStageAPreregistrationTampered, err)
+			}
+			continue // Failed evidence must not occupy the recovered pair slot.
 		}
 		if it.phase == StageAPhaseBaselineA1 {
 			if err := ledger.restorePairedBaseline(ctx, launch, pt.StratumKey); err != nil {
@@ -1400,6 +1434,13 @@ func OpenStageAStore(
 		ledger:     ledger,
 		halted:     haltedInt == 1,
 		haltReason: haltReason,
+	}
+	if spec.TemplatesFrozen {
+		delta, err := stageAHandshakeDelta(ctx, db, spec)
+		if err != nil || spec.ActiveTemplates.HandshakeDeltaTokens == nil || delta != *spec.ActiveTemplates.HandshakeDeltaTokens || delta > StageAMaxHandshakeTokenDelta {
+			_ = db.Close()
+			return nil, StageAPreregistrationSpec{}, fmt.Errorf("%w: frozen templates lack matching handshake evidence", ErrStageAPreregistrationTampered)
+		}
 	}
 	// If stage_a_meta records a non-pending baseline gate, cross-verify it against actual settled A.1 attempts.
 	var storedGateStatus string
@@ -1432,17 +1473,6 @@ func (s *StageAStore) Close() error {
 		return err
 	}
 	return nil
-}
-
-// Ledger returns the ExplorationEpisodeLedger bound to this Stage A store's frozen pairs and
-// launch authority key.
-func (s *StageAStore) Ledger() *ExplorationEpisodeLedger {
-	if s == nil {
-		return nil
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.ledger
 }
 
 // Spec returns a defensive deep copy of the current Phase 0 preregistration specification.
@@ -1551,6 +1581,16 @@ func (s *StageAStore) AppendHandshakeTemplateRevision(ctx context.Context, rev S
 		return StageAPreregistrationSpec{}, s.latchPersistenceHaltLocked("begin template revision tx", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := s.checkOperationalLocked(ctx, tx); err != nil {
+		return StageAPreregistrationSpec{}, err
+	}
+	if err := s.checkNoInFlightOrInterruptedLocked(ctx, tx); err != nil {
+		return StageAPreregistrationSpec{}, err
+	}
+	if _, err := stageAHandshakeDelta(ctx, tx, s.spec); err != nil {
+		return StageAPreregistrationSpec{}, err
+	}
+	rev.HandshakeDeltaTokens = nil
 
 	var frozenInt int
 	if err := tx.QueryRowContext(ctx, `SELECT templates_frozen FROM stage_a_meta WHERE id = 1`).Scan(&frozenInt); err != nil {
@@ -1635,21 +1675,13 @@ func (s *StageAStore) FreezeTemplatesBeforeBaseline(ctx context.Context, now tim
 		return StageAPreregistrationSpec{}, fmt.Errorf("%w: baselines already started before freeze", ErrStageATemplatesAlreadyFrozen)
 	}
 
-	// Verify latest completed handshake attempt achieved |tok(placebo) - tok(hint)| <= 2.
-	var deltaNull sql.NullInt64
-	err = tx.QueryRowContext(ctx, `
-		SELECT handshake_delta_tokens FROM stage_a_attempts
-		WHERE phase = 'handshake' AND status = 'completed'
-		ORDER BY started_at_utc DESC, attempt_number DESC
-		LIMIT 1
-	`).Scan(&deltaNull)
-	if errors.Is(err, sql.ErrNoRows) || !deltaNull.Valid {
-		return StageAPreregistrationSpec{}, fmt.Errorf("%w: completed tokenizer handshake with measured delta is required before freezing templates", ErrStageATemplatesNotFrozen)
+	if err := s.checkNoInFlightOrInterruptedLocked(ctx, tx); err != nil {
+		return StageAPreregistrationSpec{}, err
 	}
+	delta, err := stageAHandshakeDelta(ctx, tx, s.spec)
 	if err != nil {
-		return StageAPreregistrationSpec{}, s.latchPersistenceHaltLocked("query handshake delta", err)
+		return StageAPreregistrationSpec{}, err
 	}
-	delta := int(deltaNull.Int64)
 	if delta < 0 || delta > StageAMaxHandshakeTokenDelta {
 		return StageAPreregistrationSpec{}, fmt.Errorf("%w: latest handshake delta=%d exceeds +-%d tokens; revise placebo template and re-run handshake", ErrStageAHandshakeDeltaExceeded, delta, StageAMaxHandshakeTokenDelta)
 	}
@@ -1659,18 +1691,6 @@ func (s *StageAStore) FreezeTemplatesBeforeBaseline(ctx context.Context, now tim
 	updated.TemplatesFrozen = true
 	updated.TemplatesFrozenAtUTC = frozenAt
 	updated.ActiveTemplates.HandshakeDeltaTokens = &delta
-	if len(updated.TemplateRevisions) > 0 {
-		dCopy := delta
-		updated.TemplateRevisions[len(updated.TemplateRevisions)-1].HandshakeDeltaTokens = &dCopy
-		lastRev := updated.TemplateRevisions[len(updated.TemplateRevisions)-1]
-		lastRevJSON, err := json.Marshal(lastRev)
-		if err != nil {
-			return StageAPreregistrationSpec{}, err
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE stage_a_template_revisions SET binding_json = ? WHERE revision = ?`, string(lastRevJSON), lastRev.Revision); err != nil {
-			return StageAPreregistrationSpec{}, s.latchPersistenceHaltLocked("record handshake delta on active template", err)
-		}
-	}
 	updated.PreregistrationSHA256 = computeStageAFullPreregistrationSHA256(updated)
 	specJSON, err := json.Marshal(updated)
 	if err != nil {
@@ -1876,9 +1896,9 @@ func (s *StageAStore) BeginHandshakeRun(ctx context.Context, auth *StageAOwnerAu
 		INSERT INTO stage_a_attempts (
 			attempt_id, phase, task_id, pair_id, assigned_arm, propensity,
 			logical_run_slot, attempt_number, is_recovery, status,
-			included_in_itt, started_at_utc
-		) VALUES (?, 'handshake', ?, '', '', 0, ?, 1, 0, 'in_flight', 1, ?)
-	`, attemptID, taskID, slot, now.UTC().Format(time.RFC3339Nano)); err != nil {
+			included_in_itt, started_at_utc, authorization_id, attempt_prereg_sha256, handshake_template_binding
+		) VALUES (?, 'handshake', ?, '', '', 0, ?, 1, 0, 'in_flight', 1, ?, ?, ?, ?)
+	`, attemptID, taskID, slot, now.UTC().Format(time.RFC3339Nano), auth.AuthorizationID, s.spec.PreregistrationSHA256, stageATemplateIdentity(s.spec.ActiveTemplates)); err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
 			return StageARunPlan{}, ErrStageAConcurrencyViolation
 		}
@@ -1941,6 +1961,16 @@ func (s *StageAStore) CommitHandshakeRun(
 	}
 	if StageAAttemptStatus(status) != StageAAttemptInFlight {
 		return 0, fmt.Errorf("%w: handshake attempt %q already settled (%s)", ErrStageAAttemptAlreadySettled, attemptID, status)
+	}
+	var binding string
+	if err := tx.QueryRowContext(ctx, `SELECT handshake_template_binding FROM stage_a_attempts WHERE attempt_id=?`, attemptID).Scan(&binding); err != nil {
+		return 0, s.latchPersistenceHaltLocked("load handshake binding", err)
+	}
+	if binding != stageATemplateIdentity(s.spec.ActiveTemplates) {
+		return 0, ErrStageAPreregistrationTampered
+	}
+	if err := verifyStageAHandshakeReceipts(ctx, tx, attemptID, s.spec, promptTokensHint, promptTokensPlacebo); err != nil {
+		return 0, err
 	}
 	effNull := computeEffectiveTimeNullInt(wallDurationMS, excludedUpstreamWaitMS, effectiveTimeKnown)
 	if _, err := tx.ExecContext(ctx, `
@@ -2050,9 +2080,9 @@ func (s *StageAStore) BeginBaselineRun(ctx context.Context, auth *StageAOwnerAut
 		INSERT INTO stage_a_attempts (
 			attempt_id, phase, task_id, pair_id, assigned_arm, propensity,
 			logical_run_slot, attempt_number, is_recovery, status,
-			included_in_itt, started_at_utc
-		) VALUES (?, 'baseline', ?, ?, ?, 1.0, ?, 1, 0, 'in_flight', 1, ?)
-	`, attemptID, pt.TaskID, pt.PairID, string(ArmNoMemoryControl), slot, now.UTC().Format(time.RFC3339Nano)); err != nil {
+			included_in_itt, started_at_utc, authorization_id, attempt_prereg_sha256
+		) VALUES (?, 'baseline', ?, ?, ?, 1.0, ?, 1, 0, 'in_flight', 1, ?, ?, ?)
+	`, attemptID, pt.TaskID, pt.PairID, string(ArmNoMemoryControl), slot, now.UTC().Format(time.RFC3339Nano), auth.AuthorizationID, s.spec.PreregistrationSHA256); err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
 			return StageARunPlan{}, ErrStageAConcurrencyViolation
 		}
@@ -2077,9 +2107,8 @@ func (s *StageAStore) BeginBaselineRun(ctx context.Context, auth *StageAOwnerAut
 	}, nil
 }
 
-// CommitBaselineRun cryptographically verifies and persists a completed Stage A.1 baseline launch
-// record (whether Verifier passed or failed — both are normal completions and ineligible for
-// recovery retries). The sealed receipt is stored for direct reuse by Stage A.2.
+// CommitBaselineRun persists a sealed A.1 receipt. A normal verifier failure is
+// final; a verifier infrastructure failure leaves the pair eligible for bounded recovery.
 func (s *StageAStore) CommitBaselineRun(
 	ctx context.Context,
 	attemptID string,
@@ -2127,6 +2156,9 @@ func (s *StageAStore) CommitBaselineRun(
 		return StageAAttemptRecord{}, fmt.Errorf("%w: launch (%s,%s) mismatches reserved baseline attempt (%s,%s)", ErrCalibrationSplitContamination, launch.TaskID, launch.PairID, taskID, pairID)
 	}
 
+	if launch.StageAAttemptID != attemptID {
+		return StageAAttemptRecord{}, ErrStageAPreregistrationTampered
+	}
 	launchJSON, sealHex, err := encodeSealedLaunchRecord(launch)
 	if err != nil {
 		return StageAAttemptRecord{}, err
@@ -2142,17 +2174,14 @@ func (s *StageAStore) CommitBaselineRun(
 	effNull := computeEffectiveTimeNullInt(wallDurationMS, excludedUpstreamWaitMS, effectiveTimeKnown)
 	vpInt := boolToInt(launch.VerifierPassed)
 	viInt := boolToInt(launch.VerifierInfraFailed)
-	failClass := ""
-	if !launch.VerifierPassed && !launch.VerifierInfraFailed {
-		failClass = string(StageAFailureVerifierFailed)
-	}
+	settledStatus, failClass := stageAVerifierSettlement(launch)
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE stage_a_attempts
-		SET status = 'completed', failure_class = ?, session_id = ?, verifier_passed = ?, verifier_infra_failed = ?,
+		SET status = ?, failure_class = ?, session_id = ?, verifier_passed = ?, verifier_infra_failed = ?,
 		    launch_record_json = ?, launch_seal_hex = ?, arm_receipt_json = ?,
 		    wall_duration_ms = ?, excluded_upstream_wait_ms = ?, effective_time_ms = ?, finished_at_utc = ?
 		WHERE attempt_id = ?
-	`, failClass, launch.SessionID, vpInt, viInt, launchJSON, sealHex, receiptJSON,
+	`, settledStatus, failClass, launch.SessionID, vpInt, viInt, launchJSON, sealHex, receiptJSON,
 		wallDurationMS, excludedUpstreamWaitMS, effNull, now.UTC().Format(time.RFC3339Nano), attemptID); err != nil {
 		return StageAAttemptRecord{}, s.latchPersistenceHaltLocked("update committed baseline", err)
 	}
@@ -2204,6 +2233,12 @@ func (s *StageAStore) FailAttemptInfra(
 	if StageAAttemptStatus(status) != StageAAttemptInFlight {
 		return StageAAttemptRecord{}, fmt.Errorf("%w: attempt %q already settled (%s)", ErrStageAAttemptAlreadySettled, attemptID, status)
 	}
+	if failureClass == StageAFailureVerifierInfra || failureClass == StageAFailureProcessInterrupted {
+		return StageAAttemptRecord{}, fmt.Errorf("%w: use committed verifier or interruption evidence", ErrStageAPreregistrationInvalid)
+	}
+	if err := verifyStageAFailedRequest(ctx, tx, attemptID, strings.TrimSpace(originalRequestID), failureClass); err != nil {
+		return StageAAttemptRecord{}, err
+	}
 
 	var unconfCount int
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM stage_a_requests WHERE attempt_id = ? AND unconfirmed_locked = 1`, attemptID).Scan(&unconfCount); err != nil {
@@ -2245,8 +2280,8 @@ func (s *StageAStore) BeginRecoveryAttempt(ctx context.Context, auth *StageAOwne
 	if !req.FailureClass.IsRecoverableInfraFailure() {
 		return StageARunPlan{}, fmt.Errorf("%w: failureClass=%q", ErrStageARecoveryForbiddenOnVerifier, req.FailureClass)
 	}
-	if strings.TrimSpace(req.OriginalAttemptID) == "" || strings.TrimSpace(req.OriginalRequestID) == "" || strings.TrimSpace(req.RecoveryReason) == "" {
-		return StageARunPlan{}, fmt.Errorf("%w: originalAttemptId, originalRequestId, and recoveryReason are required", ErrStageAPreregistrationInvalid)
+	if strings.TrimSpace(req.OriginalAttemptID) == "" || strings.TrimSpace(req.RecoveryReason) == "" {
+		return StageARunPlan{}, fmt.Errorf("%w: originalAttemptId and recoveryReason are required", ErrStageAPreregistrationInvalid)
 	}
 	now := req.Now.UTC()
 	if now.IsZero() {
@@ -2267,19 +2302,20 @@ func (s *StageAStore) BeginRecoveryAttempt(ctx context.Context, auth *StageAOwne
 	}
 
 	var (
-		origPhase  string
-		origTaskID string
-		origPairID string
-		origArm    string
-		origProp   float64
-		origSlot   string
-		origStatus string
-		origFailCl string
+		origPhase                     string
+		origTaskID                    string
+		origPairID                    string
+		origArm                       string
+		origProp                      float64
+		origSlot                      string
+		origStatus                    string
+		origFailCl                    string
+		origRequest, handshakeBinding string
 	)
 	err = tx.QueryRowContext(ctx, `
-		SELECT phase, task_id, pair_id, assigned_arm, propensity, logical_run_slot, status, failure_class
+		SELECT phase, task_id, pair_id, assigned_arm, propensity, logical_run_slot, status, failure_class, original_request_id, handshake_template_binding
 		FROM stage_a_attempts WHERE attempt_id = ?
-	`, req.OriginalAttemptID).Scan(&origPhase, &origTaskID, &origPairID, &origArm, &origProp, &origSlot, &origStatus, &origFailCl)
+	`, req.OriginalAttemptID).Scan(&origPhase, &origTaskID, &origPairID, &origArm, &origProp, &origSlot, &origStatus, &origFailCl, &origRequest, &handshakeBinding)
 	if errors.Is(err, sql.ErrNoRows) {
 		return StageARunPlan{}, fmt.Errorf("%w: original attempt %q not found", ErrStageAPreregistrationInvalid, req.OriginalAttemptID)
 	}
@@ -2295,8 +2331,44 @@ func (s *StageAStore) BeginRecoveryAttempt(ctx context.Context, auth *StageAOwne
 	if StageAFailureClass(origFailCl) == StageAFailureVerifierFailed || StageAFailureClass(origFailCl) == StageAFailureNormalCompletion {
 		return StageARunPlan{}, fmt.Errorf("%w: original attempt failureClass=%q", ErrStageARecoveryForbiddenOnVerifier, origFailCl)
 	}
+	if req.FailureClass != StageAFailureClass(origFailCl) || (origRequest != "" && strings.TrimSpace(req.OriginalRequestID) != origRequest) {
+		return StageARunPlan{}, fmt.Errorf("%w: recovery class/request must match the recorded failure", ErrStageAPreregistrationInvalid)
+	}
+	switch StageAFailureClass(origFailCl) {
+	case StageAFailureProcessInterrupted:
+		if StageAAttemptStatus(origStatus) != StageAAttemptInterrupted {
+			return StageARunPlan{}, ErrStageAPreregistrationInvalid
+		}
+		if id := strings.TrimSpace(req.OriginalRequestID); id != "" {
+			if err := verifyStageAFailedRequest(ctx, tx, req.OriginalAttemptID, id, StageAFailureProcessInterrupted); err != nil {
+				return StageARunPlan{}, err
+			}
+		}
+	case StageAFailureVerifierInfra:
+		var raw, seal string
+		if err := tx.QueryRowContext(ctx, `SELECT launch_record_json, launch_seal_hex FROM stage_a_attempts WHERE attempt_id=?`, req.OriginalAttemptID).Scan(&raw, &seal); err != nil {
+			return StageARunPlan{}, err
+		}
+		launch, err := decodeSealedLaunchRecord(raw, seal)
+		if err != nil || !launch.VerifierInfraFailed || launch.StageAAttemptID != req.OriginalAttemptID || launch.TaskID != origTaskID || launch.PairID != origPairID || strings.TrimSpace(req.OriginalRequestID) != "" {
+			return StageARunPlan{}, ErrStageAPreregistrationTampered
+		}
+		if _, err := s.ledger.verifyTrustedLaunch(ctx, launch); err != nil {
+			return StageARunPlan{}, err
+		}
+	default:
+		if !StageAFailureClass(origFailCl).IsRecoverableInfraFailure() || origRequest == "" {
+			return StageARunPlan{}, ErrStageAPreregistrationInvalid
+		}
+		if err := verifyStageAFailedRequest(ctx, tx, req.OriginalAttemptID, origRequest, StageAFailureClass(origFailCl)); err != nil {
+			return StageARunPlan{}, err
+		}
+	}
 	if StageAPhase(origPhase) == StageAPhaseHandshake && s.spec.TemplatesFrozen {
 		return StageARunPlan{}, ErrStageATemplatesAlreadyFrozen
+	}
+	if StageAPhase(origPhase) == StageAPhaseHandshake && handshakeBinding != stageATemplateIdentity(s.spec.ActiveTemplates) {
+		return StageARunPlan{}, ErrStageAPreregistrationTampered
 	}
 
 	// Ensure originalAttemptID is the latest attempt for (phase, task_id) so superseded attempts cannot be re-recovered.
@@ -2341,12 +2413,12 @@ func (s *StageAStore) BeginRecoveryAttempt(ctx context.Context, auth *StageAOwne
 			attempt_id, phase, task_id, pair_id, assigned_arm, propensity,
 			logical_run_slot, attempt_number, is_recovery, original_attempt_id,
 			failure_class, original_request_id, recovery_reason,
-			status, included_in_itt, started_at_utc
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, 'in_flight', 1, ?)
+			status, included_in_itt, started_at_utc, authorization_id, attempt_prereg_sha256, handshake_template_binding
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, 'in_flight', 1, ?, ?, ?, ?)
 	`, newAttemptID, origPhase, origTaskID, origPairID, origArm, origProp,
 		origSlot, maxAttemptNum+1, req.OriginalAttemptID,
 		string(req.FailureClass), strings.TrimSpace(req.OriginalRequestID), strings.TrimSpace(req.RecoveryReason),
-		now.Format(time.RFC3339Nano)); err != nil {
+		now.Format(time.RFC3339Nano), auth.AuthorizationID, s.spec.PreregistrationSHA256, handshakeBinding); err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
 			return StageARunPlan{}, ErrStageAConcurrencyViolation
 		}
@@ -2370,6 +2442,9 @@ func (s *StageAStore) BeginRecoveryAttempt(ctx context.Context, auth *StageAOwne
 	}
 	if pt, ptErr := s.findPreregisteredTaskLocked(origTaskID); ptErr == nil {
 		plan.StratumKey = pt.StratumKey
+	}
+	if plan.Phase == StageAPhaseHandshake {
+		plan.MaxSteps = 1
 	}
 	if StageAPhase(origPhase) == StageAPhaseExploreA2 {
 		baseID, baseLaunch, baseInfraFail, bErr := s.loadSettledBaselineLocked(ctx, tx, origTaskID)
@@ -2413,13 +2488,14 @@ func (s *StageAStore) computeBaselineGateLocked(ctx context.Context, q queryRowe
 		switch StageAAttemptStatus(status) {
 		case StageAAttemptCompleted:
 			if viNull.Valid && viNull.Int64 == 1 {
-				infraFailedCount++
-			} else if vpNull.Valid && vpNull.Int64 == 1 {
+				return StageABaselineGateDecision{}, ErrStageAPreregistrationTampered
+			}
+			if vpNull.Valid && vpNull.Int64 == 1 {
 				passedCount++
 			} else {
 				failedCount++
 			}
-		case StageAAttemptInfraFailed:
+		case StageAAttemptInfraFailed, StageAAttemptInterrupted:
 			var taskRec int
 			if err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM stage_a_attempts WHERE task_id = ? AND is_recovery = 1`, pt.TaskID).Scan(&taskRec); err != nil {
 				return StageABaselineGateDecision{}, err
@@ -2552,7 +2628,7 @@ func (s *StageAStore) loadSettledBaselineLocked(ctx context.Context, tx *sql.Tx,
 		infraFail := viNull.Valid && viNull.Int64 == 1
 		return attemptID, &launch, infraFail, nil
 	}
-	if StageAAttemptStatus(status) == StageAAttemptInfraFailed {
+	if StageAAttemptStatus(status) == StageAAttemptInfraFailed || StageAAttemptStatus(status) == StageAAttemptInterrupted {
 		return attemptID, nil, true, nil
 	}
 	return "", nil, false, fmt.Errorf("%w: baseline for %s has non-settled status=%q", ErrStageABaselineIncomplete, taskID, status)
@@ -2702,10 +2778,10 @@ func (s *StageAStore) BeginExplorationRun(
 		INSERT INTO stage_a_attempts (
 			attempt_id, phase, task_id, pair_id, assigned_arm, propensity,
 			logical_run_slot, attempt_number, is_recovery, status,
-			included_in_itt, started_at_utc
-		) VALUES (?, 'exploration', ?, ?, ?, ?, ?, 1, 0, 'in_flight', 1, ?)
+			included_in_itt, started_at_utc, authorization_id, attempt_prereg_sha256
+		) VALUES (?, 'exploration', ?, ?, ?, ?, ?, 1, 0, 'in_flight', 1, ?, ?, ?)
 	`, attemptID, pt.TaskID, pt.PairID, string(pt.AssignedExplorationArm), pt.ExplorationPropensity,
-		slot, now.UTC().Format(time.RFC3339Nano)); err != nil {
+		slot, now.UTC().Format(time.RFC3339Nano), auth.AuthorizationID, s.spec.PreregistrationSHA256); err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
 			return StageARunPlan{}, ErrStageAConcurrencyViolation
 		}
@@ -2737,7 +2813,8 @@ func (s *StageAStore) BeginExplorationRun(
 // reuses the task's Stage A.1 baseline receipt (never running a duplicate baseline), builds the
 // linked StageAPairOutcome (including NEVIExplorationOutcomeRecord when ArmReceipt is sealed), and
 // persists the immutable linkage:
-//   Baseline Receipt -> Treatment Receipt -> Pair Outcome -> Cost/Token/Time -> Verification Result.
+//
+//	Baseline Receipt -> Treatment Receipt -> Pair Outcome -> Cost/Token/Time -> Verification Result.
 func (s *StageAStore) CommitExplorationRun(
 	ctx context.Context,
 	attemptID string,
@@ -2758,6 +2835,9 @@ func (s *StageAStore) CommitExplorationRun(
 
 	if _, err := s.ledger.verifyTrustedLaunch(ctx, launch); err != nil {
 		return StageAPairOutcome{}, fmt.Errorf("commit exploration verify launch: %w", err)
+	}
+	if launch.StageAAttemptID != attemptID {
+		return StageAPairOutcome{}, ErrStageAPreregistrationTampered
 	}
 	if launch.IsBaselineControl {
 		return StageAPairOutcome{}, fmt.Errorf("%w: cannot commit BaselineControl launch as Stage A.2 exploration", ErrCalibrationSplitContamination)
@@ -2787,6 +2867,14 @@ func (s *StageAStore) CommitExplorationRun(
 	if launch.AssignedArm != ExplorationArm(armStr) || math.Abs(launch.Propensity-prop) > 1e-9 {
 		return StageAPairOutcome{}, fmt.Errorf("%w: exploration launch arm/prop (%s,%.6f) mismatches frozen Phase 0 (%s,%.6f)", ErrStageAArmMutationForbidden, launch.AssignedArm, launch.Propensity, armStr, prop)
 	}
+	if launch.ArmReceipt != nil {
+		if err := verifyEmpiricalArmReceiptValid(launch.ArmReceipt); err != nil {
+			return StageAPairOutcome{}, err
+		}
+		if launch.ArmReceipt.AssignedArm != launch.AssignedArm || launch.ArmReceipt.Propensity != launch.Propensity {
+			return StageAPairOutcome{}, ErrStageAArmMutationForbidden
+		}
+	}
 
 	pt, err := s.findPreregisteredTaskLocked(taskID)
 	if err != nil {
@@ -2812,20 +2900,24 @@ func (s *StageAStore) CommitExplorationRun(
 	effNull := computeEffectiveTimeNullInt(wallDurationMS, excludedUpstreamWaitMS, effectiveTimeKnown)
 	vpInt := boolToInt(launch.VerifierPassed)
 	viInt := boolToInt(launch.VerifierInfraFailed)
-	failClass := ""
-	if !launch.VerifierPassed && !launch.VerifierInfraFailed {
-		failClass = string(StageAFailureVerifierFailed)
-	}
+	settledStatus, failClass := stageAVerifierSettlement(launch)
 	nowStr := now.UTC().Format(time.RFC3339Nano)
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE stage_a_attempts
-		SET status = 'completed', failure_class = ?, session_id = ?, verifier_passed = ?, verifier_infra_failed = ?,
+		SET status = ?, failure_class = ?, session_id = ?, verifier_passed = ?, verifier_infra_failed = ?,
 		    launch_record_json = ?, launch_seal_hex = ?, arm_receipt_json = ?,
 		    wall_duration_ms = ?, excluded_upstream_wait_ms = ?, effective_time_ms = ?, finished_at_utc = ?
 		WHERE attempt_id = ?
-	`, failClass, launch.SessionID, vpInt, viInt, launchJSON, sealHex, receiptJSON,
+	`, settledStatus, failClass, launch.SessionID, vpInt, viInt, launchJSON, sealHex, receiptJSON,
 		wallDurationMS, excludedUpstreamWaitMS, effNull, nowStr, attemptID); err != nil {
 		return StageAPairOutcome{}, s.latchPersistenceHaltLocked("update committed exploration", err)
+	}
+	// Keep all attempts in ITT, but credit no paired verdict without delivered treatment.
+	if launch.VerifierInfraFailed || launch.ArmReceipt == nil {
+		if err := tx.Commit(); err != nil {
+			return StageAPairOutcome{}, s.latchPersistenceHaltLocked("commit A.2 without paired verdict", err)
+		}
+		return StageAPairOutcome{}, nil
 	}
 
 	baseAcc, err := s.computeAccountingSummaryLocked(ctx, tx, "baseline:"+taskID)
@@ -2967,16 +3059,25 @@ func (s *StageAStore) RecordRequestStart(ctx context.Context, req StageARequestS
 	if StageAAttemptStatus(status) != StageAAttemptInFlight {
 		return fmt.Errorf("%w: cannot attach request to non-in-flight attempt %q (status=%s)", ErrStageAAttemptAlreadySettled, req.AttemptID, status)
 	}
+	if req.metered {
+		var claimed int
+		if err := tx.QueryRowContext(ctx, `SELECT dispatch_claimed FROM stage_a_attempts WHERE attempt_id=?`, req.AttemptID).Scan(&claimed); err != nil {
+			return s.latchPersistenceHaltLocked("read request dispatch claim", err)
+		}
+		if claimed != 1 {
+			return ErrStageANoValidAuthorization
+		}
+	}
 
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO stage_a_requests (
 			request_id, attempt_id, logical_run_slot, phase, task_id, pair_id,
 			is_retry, forwarded, status, model_id, route_id, cache_inclusive_in_prompt,
-			usage_confirmed, unconfirmed_locked, started_at_utc
-		) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 'attempted', ?, ?, ?, 0, 0, ?)
+			usage_confirmed, unconfirmed_locked, started_at_utc, metered
+		) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 'attempted', ?, ?, ?, 0, 0, ?, ?)
 	`, req.RequestID, req.AttemptID, slot, phase, taskID, pairID,
 		boolToInt(req.IsRetry), modelID, routeID, boolToInt(req.CacheInclusiveInPrompt),
-		started.Format(time.RFC3339Nano)); err != nil {
+		started.Format(time.RFC3339Nano), boolToInt(req.metered)); err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") || strings.Contains(err.Error(), "PRIMARY KEY") {
 			return fmt.Errorf("%w: requestId %q already exists", ErrStageADuplicateRequest, req.RequestID)
 		}
@@ -2991,6 +3092,10 @@ func (s *StageAStore) RecordRequestStart(ctx context.Context, req StageARequestS
 // MarkRequestForwarded transitions a request from 'attempted' to 'forwarded' and marks
 // unconfirmed_locked=1 until authoritative usage is settled or reconciled.
 func (s *StageAStore) MarkRequestForwarded(ctx context.Context, requestID string) error {
+	return s.markRequestForwarded(ctx, requestID, false)
+}
+
+func (s *StageAStore) markRequestForwarded(ctx context.Context, requestID string, metered bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.halted {
@@ -3002,9 +3107,19 @@ func (s *StageAStore) MarkRequestForwarded(ctx context.Context, requestID string
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	var status string
-	if err := tx.QueryRowContext(ctx, `SELECT status FROM stage_a_requests WHERE request_id = ?`, requestID).Scan(&status); err != nil {
+	if err := s.checkOperationalLocked(ctx, tx); err != nil {
+		return err
+	}
+	var status, attemptStatus string
+	var rowMetered int
+	if err := tx.QueryRowContext(ctx, `SELECT r.status, a.status, r.metered FROM stage_a_requests r JOIN stage_a_attempts a ON a.attempt_id=r.attempt_id WHERE r.request_id = ?`, requestID).Scan(&status, &attemptStatus, &rowMetered); err != nil {
 		return fmt.Errorf("%w: request %q not found", ErrStageAPreregistrationInvalid, requestID)
+	}
+	if rowMetered != boolToInt(metered) {
+		return ErrStageANoValidAuthorization
+	}
+	if StageAAttemptStatus(attemptStatus) != StageAAttemptInFlight {
+		return ErrStageAAttemptAlreadySettled
 	}
 	if StageARequestStatus(status) != StageARequestAttempted {
 		return fmt.Errorf("%w: request %q has status=%q, expected attempted", ErrStageAAttemptAlreadySettled, requestID, status)
@@ -3042,7 +3157,7 @@ func computeRequestTotalTokens(
 		return nil, nil
 	}
 	if prompt == nil || completion == nil {
-		return nil, nil
+		return nil, fmt.Errorf("%w: confirmed usage requires prompt and completion counters", ErrStageAUnconfirmedAccountingLocked)
 	}
 	if reasoning != nil && *reasoning > *completion {
 		return nil, fmt.Errorf("%w: reasoningTokens=%d exceeds completionTokens=%d", ErrStageAPreregistrationInvalid, *reasoning, *completion)
@@ -3050,26 +3165,32 @@ func computeRequestTotalTokens(
 	if cacheInclusiveInPrompt {
 		// OpenAI/DeepSeek inclusive protocol: prompt_tokens ALREADY includes cached tokens.
 		// Never add cacheRead or cacheWrite again (prevents cache double-counting).
-		var cachedSum int64
-		if cacheRead != nil {
-			cachedSum += *cacheRead
+		remaining := *prompt
+		for _, cached := range []*int64{cacheRead, cacheWrite} {
+			if cached != nil {
+				if *cached > remaining {
+					return nil, fmt.Errorf("%w: inclusive cache counters exceed prompt tokens", ErrStageAPreregistrationInvalid)
+				}
+				remaining -= *cached
+			}
 		}
-		if cacheWrite != nil {
-			cachedSum += *cacheWrite
-		}
-		if cachedSum > *prompt {
-			return nil, fmt.Errorf("%w: inclusive cache tokens (%d) exceed promptTokens (%d)", ErrStageAPreregistrationInvalid, cachedSum, *prompt)
-		}
-		tot := *prompt + *completion + extraTokens
-		return &tot, nil
+		return sumStageATokens(*prompt, *completion, extraTokens)
 	}
-	// Exclusive protocol (e.g. Anthropic): prompt_tokens is uncached input only.
-	// If cacheRead or cacheWrite is omitted (nil), total input is UNKNOWN rather than coercing nil -> 0.
 	if cacheRead == nil || cacheWrite == nil {
-		return nil, nil
+		return nil, fmt.Errorf("%w: confirmed exclusive usage requires both cache counters", ErrStageAUnconfirmedAccountingLocked)
 	}
-	tot := *prompt + *cacheRead + *cacheWrite + *completion + extraTokens
-	return &tot, nil
+	return sumStageATokens(*prompt, *cacheRead, *cacheWrite, *completion, extraTokens)
+}
+
+func sumStageATokens(counts ...int64) (*int64, error) {
+	var total int64
+	for _, n := range counts {
+		if n < 0 || n > math.MaxInt64-total {
+			return nil, fmt.Errorf("%w: invalid or overflowing token counts", ErrStageAPreregistrationInvalid)
+		}
+		total += n
+	}
+	return &total, nil
 }
 
 // SettleRequest settles a model request's status, token usage, catalog reference estimate, and
@@ -3081,6 +3202,10 @@ func computeRequestTotalTokens(
 //   - When UsageConfirmed == false, unconfirmed_locked stays 1 and latches store-wide unconfirmed lock
 //     so callers cannot silently release or drop unconfirmed usage.
 func (s *StageAStore) SettleRequest(ctx context.Context, st StageARequestSettlement) error {
+	return s.settleRequest(ctx, st, false)
+}
+
+func (s *StageAStore) settleRequest(ctx context.Context, st StageARequestSettlement, metered bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.halted {
@@ -3116,19 +3241,25 @@ func (s *StageAStore) SettleRequest(ctx context.Context, st StageARequestSettlem
 	defer func() { _ = tx.Rollback() }()
 
 	var curStatus, attemptID string
-	var curForwarded int
-	if err := tx.QueryRowContext(ctx, `SELECT status, attempt_id, forwarded FROM stage_a_requests WHERE request_id = ?`, st.RequestID).
-		Scan(&curStatus, &attemptID, &curForwarded); err != nil {
+	var curForwarded, cacheInclusive, rowMetered int
+	if err := tx.QueryRowContext(ctx, `SELECT status, attempt_id, forwarded, cache_inclusive_in_prompt, metered FROM stage_a_requests WHERE request_id = ?`, st.RequestID).
+		Scan(&curStatus, &attemptID, &curForwarded, &cacheInclusive, &rowMetered); err != nil {
 		return fmt.Errorf("%w: request %q not found", ErrStageAPreregistrationInvalid, st.RequestID)
+	}
+	if rowMetered != boolToInt(metered) {
+		return ErrStageANoValidAuthorization
 	}
 	if StageARequestStatus(curStatus) != StageARequestAttempted && StageARequestStatus(curStatus) != StageARequestForwarded {
 		return fmt.Errorf("%w: request %q already settled (%s)", ErrStageAAttemptAlreadySettled, st.RequestID, curStatus)
 	}
 
-	newForwarded := curForwarded
-	if st.Status == StageARequestSucceeded || st.Status == StageARequestUnconfirmed {
-		newForwarded = 1
+	if boolToInt(st.CacheInclusiveInPrompt) != cacheInclusive {
+		return fmt.Errorf("%w: usage accounting convention cannot change after admission", ErrStageAPreregistrationInvalid)
 	}
+	if st.Status == StageARequestSucceeded && curForwarded != 1 {
+		return fmt.Errorf("%w: success requires a recorded forwarding", ErrStageAPreregistrationInvalid)
+	}
+	newForwarded := curForwarded
 
 	// If request was forwarded (or explicitly marked unconfirmed) and usage is NOT confirmed, keep
 	// unconfirmed_locked = 1 and latch stage_a_meta.unconfirmed_accounting_locked = 1 fail-closed!
@@ -3204,12 +3335,19 @@ func (s *StageAStore) ReconcileUnconfirmedRequestUsage(ctx context.Context, st S
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	var locked int
-	if err := tx.QueryRowContext(ctx, `SELECT unconfirmed_locked FROM stage_a_requests WHERE request_id = ?`, st.RequestID).Scan(&locked); err != nil {
+	var locked, cacheInclusive, metered int
+	var status string
+	if err := tx.QueryRowContext(ctx, `SELECT unconfirmed_locked, cache_inclusive_in_prompt, metered, status FROM stage_a_requests WHERE request_id = ?`, st.RequestID).Scan(&locked, &cacheInclusive, &metered, &status); err != nil {
 		return fmt.Errorf("%w: request %q not found", ErrStageAPreregistrationInvalid, st.RequestID)
+	}
+	if metered == 1 && status == string(StageARequestForwarded) {
+		return ErrStageAUnconfirmedAccountingLocked
 	}
 	if locked != 1 {
 		return fmt.Errorf("%w: request %q is not unconfirmed-locked", ErrStageAPreregistrationInvalid, st.RequestID)
+	}
+	if boolToInt(st.CacheInclusiveInPrompt) != cacheInclusive {
+		return fmt.Errorf("%w: usage accounting convention cannot change during reconciliation", ErrStageAPreregistrationInvalid)
 	}
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE stage_a_requests
@@ -3261,17 +3399,33 @@ func (s *StageAStore) ReconcileSub2APIBilling(ctx context.Context, requestID, su
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	res, err := tx.ExecContext(ctx, `
-		UPDATE stage_a_requests
-		SET sub2api_billing_record_id = ?, sub2api_actual_cost_usd = ?
-		WHERE request_id = ?
-	`, strings.TrimSpace(sub2APIBillingRecordID), actualCostUSD, requestID)
-	if err != nil {
-		return s.latchPersistenceHaltLocked("update sub2api billing", err)
+	billingID := strings.TrimSpace(sub2APIBillingRecordID)
+	var forwarded int
+	var priorID string
+	var priorCost sql.NullFloat64
+	err = tx.QueryRowContext(ctx, `SELECT forwarded, sub2api_billing_record_id, sub2api_actual_cost_usd FROM stage_a_requests WHERE request_id = ?`, requestID).Scan(&forwarded, &priorID, &priorCost)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && forwarded != 1) {
+		return fmt.Errorf("%w: billing requires a recorded forwarded request", ErrStageAPreregistrationInvalid)
 	}
-	aff, _ := res.RowsAffected()
-	if aff == 0 {
-		return fmt.Errorf("%w: request %q not found", ErrStageAPreregistrationInvalid, requestID)
+	if err != nil {
+		return s.latchPersistenceHaltLocked("read billing attribution", err)
+	}
+	if priorID != "" || priorCost.Valid {
+		if priorID == billingID && priorCost.Valid && priorCost.Float64 == actualCostUSD {
+			return nil
+		}
+		return fmt.Errorf("%w: conflicting billing attribution for request", ErrStageAPreregistrationInvalid)
+	}
+	var owner string
+	err = tx.QueryRowContext(ctx, `SELECT request_id FROM stage_a_requests WHERE sub2api_billing_record_id = ?`, billingID).Scan(&owner)
+	if err == nil {
+		return fmt.Errorf("%w: billing record already attributed to another request", ErrStageAPreregistrationInvalid)
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return s.latchPersistenceHaltLocked("check billing uniqueness", err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE stage_a_requests SET sub2api_billing_record_id = ?, sub2api_actual_cost_usd = ? WHERE request_id = ?`, billingID, actualCostUSD, requestID); err != nil {
+		return s.latchPersistenceHaltLocked("update sub2api billing", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return s.latchPersistenceHaltLocked("commit sub2api billing", err)
@@ -3349,17 +3503,17 @@ func (s *StageAStore) computeAccountingSummaryLocked(ctx context.Context, q quer
 	)
 	for rows.Next() {
 		var (
-			status           string
-			isRetry, fwd     int
-			pTok, cTok       sql.NullInt64
-			crTok, cwTok     sql.NullInt64
-			rTok             sql.NullInt64
-			extraTok         int64
-			tTok             sql.NullInt64
-			uConf, uLock     int
-			actualUSD        sql.NullFloat64
-			catUSD           sql.NullFloat64
-			effMS            sql.NullInt64
+			status       string
+			isRetry, fwd int
+			pTok, cTok   sql.NullInt64
+			crTok, cwTok sql.NullInt64
+			rTok         sql.NullInt64
+			extraTok     int64
+			tTok         sql.NullInt64
+			uConf, uLock int
+			actualUSD    sql.NullFloat64
+			catUSD       sql.NullFloat64
+			effMS        sql.NullInt64
 		)
 		if err := rows.Scan(&status, &isRetry, &fwd, &pTok, &cTok, &crTok, &cwTok,
 			&rTok, &extraTok, &tTok, &uConf, &uLock, &actualUSD, &catUSD, &effMS); err != nil {
@@ -3587,12 +3741,12 @@ func (s *StageAStore) ListRequests(ctx context.Context) ([]StageARequestRecord, 
 	var out []StageARequestRecord
 	for rows.Next() {
 		var (
-			r                                   StageARequestRecord
-			phaseStr, statusStr, failStr        string
-			isRetry, cacheInc, uConf, uLock     int
+			r                                    StageARequestRecord
+			phaseStr, statusStr, failStr         string
+			isRetry, cacheInc, uConf, uLock      int
 			pTok, cTok, crTok, cwTok, rTok, tTok sql.NullInt64
-			actUSD, catUSD                      sql.NullFloat64
-			effMS                               sql.NullInt64
+			actUSD, catUSD                       sql.NullFloat64
+			effMS                                sql.NullInt64
 		)
 		if err := rows.Scan(
 			&r.RequestID, &r.AttemptID, &r.LogicalRunSlot, &phaseStr, &r.TaskID, &r.PairID, &isRetry,
@@ -3778,4 +3932,402 @@ func computeEffectiveTimeNullInt(wallMS, excludedMS int64, known bool) sql.NullI
 func ComputeStageASHA256Digest(content []byte) string {
 	sum := sha256.Sum256(content)
 	return hex.EncodeToString(sum[:])
+}
+
+func stageATemplateIdentity(t StageATemplateBinding) string {
+	return fmt.Sprintf("%d:%s:%s:%s", t.Revision, t.PromptTemplateSHA256, t.PlaceboTemplateSHA256, t.TokenizerSHA256)
+}
+
+func verifyStageAHandshakeReceipts(ctx context.Context, q queryRower, attempt string, spec StageAPreregistrationSpec, hint, placebo int) error {
+	rows, err := q.QueryContext(ctx, `SELECT prompt_tokens FROM stage_a_requests
+		WHERE attempt_id=? AND metered=1 AND forwarded=1 AND status='succeeded' AND usage_confirmed=1 AND unconfirmed_locked=0
+		AND total_tokens IS NOT NULL AND model_id=? AND route_id=? ORDER BY rowid`, attempt, spec.ModelID, spec.RouteID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var got []int
+	for rows.Next() {
+		var n int
+		if err := rows.Scan(&n); err != nil {
+			return err
+		}
+		got = append(got, n)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if !slices.Equal(got, []int{hint, placebo}) {
+		return fmt.Errorf("%w: handshake requires two matching settled hint/placebo request receipts", ErrStageATemplatesNotFrozen)
+	}
+	return nil
+}
+
+func stageAHandshakeDelta(ctx context.Context, q queryRower, spec StageAPreregistrationSpec) (int, error) {
+	var id string
+	var hint, placebo, delta int
+	err := q.QueryRowContext(ctx, `SELECT attempt_id,handshake_hint_tokens,handshake_placebo_tokens,handshake_delta_tokens FROM stage_a_attempts
+		WHERE phase='handshake' AND status='completed' AND handshake_template_binding=? ORDER BY rowid DESC LIMIT 1`, stageATemplateIdentity(spec.ActiveTemplates)).Scan(&id, &hint, &placebo, &delta)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, ErrStageATemplatesNotFrozen
+	}
+	if err != nil {
+		return 0, err
+	}
+	if hint <= 0 || placebo <= 0 || max(hint, placebo)-min(hint, placebo) != delta {
+		return 0, ErrStageAPreregistrationTampered
+	}
+	return delta, verifyStageAHandshakeReceipts(ctx, q, id, spec, hint, placebo)
+}
+
+func verifyStageAFailedRequest(ctx context.Context, q queryRower, attemptID, requestID string, class StageAFailureClass) error {
+	var status, observedClass string
+	var forwarded, metered int
+	err := q.QueryRowContext(ctx, `SELECT status,failure_class,forwarded,metered FROM stage_a_requests WHERE attempt_id=? AND request_id=?`, attemptID, requestID).Scan(&status, &observedClass, &forwarded, &metered)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if err != nil || observedClass != string(class) || (status != "failed" && status != "unconfirmed") ||
+		(class != StageAFailureProcessInterrupted && metered != 1) ||
+		(forwarded != 1 && class != StageAFailureEnvSetup && class != StageAFailureProcessInterrupted) {
+		return fmt.Errorf("%w: recovery requires a matching durable failed request from the original attempt", ErrStageAPreregistrationInvalid)
+	}
+	return nil
+}
+
+func stageAVerifierSettlement(launch TrustedTaskLaunchRecord) (StageAAttemptStatus, StageAFailureClass) {
+	if launch.VerifierInfraFailed {
+		return StageAAttemptInfraFailed, StageAFailureVerifierInfra
+	}
+	if !launch.VerifierPassed {
+		return StageAAttemptCompleted, StageAFailureVerifierFailed
+	}
+	return StageAAttemptCompleted, ""
+}
+
+// StageARouteID is the route digest Core pins in its request envelopes. It does not
+// attest to remote checkpoint weights or routing inside the approved gateway.
+func StageARouteID(m config.ResolvedModel) string {
+	raw, _ := json.Marshal([5]string{string(m.Ref), m.ModelID, m.Package, m.BaseURL, m.Endpoint})
+	return config.Digest(raw)
+}
+
+// LaunchAuthorizedStageAEpisode consumes a durable A.1 or A.2 reservation. The store
+// supplies the model client, metering, and execution limits; callers cannot replace them.
+func (s *StageAStore) LaunchAuthorizedStageAEpisode(ctx context.Context, auth *StageAOwnerAuthorization, attemptID string, opts DevEpisodeLaunchOptions) (TrustedTaskLaunchRecord, error) {
+	if opts.ProviderFactory != nil || opts.ArmProviderFactory != nil || opts.ProductionACIEnabled || opts.AgentOptions == nil {
+		return TrustedTaskLaunchRecord{}, ErrStageAPreregistrationInvalid
+	}
+	run := *opts.AgentOptions
+	if run.StepObserver != nil || run.ExperimentalACI != nil || run.Review != nil || run.Delegation != "" || run.EvalEnabled || run.Effort != "" || run.Agent != "" {
+		return TrustedTaskLaunchRecord{}, ErrStageAPreregistrationInvalid
+	}
+	cfg, model, err := resolveStageAModel(run.ModelRef)
+	if err != nil {
+		return TrustedTaskLaunchRecord{}, err
+	}
+	if stageAHasHardCap(run.Budget) || stageAHasHardCap(cfg.Effective().Execution.Budget) {
+		return TrustedTaskLaunchRecord{}, ErrStageAUnauthorizedHardCap
+	}
+	att, err := s.claimStageADispatch(ctx, auth, attemptID, model, false)
+	if err != nil {
+		return TrustedTaskLaunchRecord{}, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, StageATaskTimeoutSeconds*time.Second)
+	defer cancel()
+	deadline, _ := ctx.Deadline()
+	if run.Deadline != nil && run.Deadline.Before(deadline) {
+		deadline = *run.Deadline
+	}
+	run.Deadline, run.MaxSteps = &deadline, StageAMaxSteps
+	run.Cognition = runtime.CognitionDisabled
+	run.Retry = &config.Retry{Disabled: true}
+	opts.TaskID, opts.PairID, opts.StratumKey = att.TaskID, att.PairID, att.StratumKey
+	opts.BaselineControl = att.Phase == StageAPhaseBaselineA1
+	if opts.BaselineControl {
+		opts.ExperimentalACIEnabled = false
+		opts.ExplorationPipelineConfig = nil
+		opts.EligibleStepIndex = 0
+		opts.FrozenPrecedentIDs = nil
+	}
+	opts.AgentOptions, opts.stageAAttemptID = &run, attemptID
+	meter := &stageAProvider{store: s, attemptID: attemptID, model: model, retry: att.IsRecovery, auth: auth}
+	opts.ProviderFactory = meter.bind
+	launch, _, err := s.ledger.LaunchAndRegisterDevEpisode(ctx, opts)
+	if err != nil {
+		return TrustedTaskLaunchRecord{}, meter.settleInfra(ctx, err)
+	}
+	return launch, nil
+}
+
+func resolveStageAModel(ref config.ModelRef) (*config.Config, config.ResolvedModel, error) {
+	cfg, err := config.Load("")
+	if err != nil {
+		return nil, config.ResolvedModel{}, err
+	}
+	m, err := cfg.Resolve(ref)
+	return cfg, m, err
+}
+
+func stageAHasHardCap(b *config.Budget) bool {
+	return b != nil && (b.MaxModelRequests != 0 || b.TokenBudget != 0 || b.CostLimitUSD != 0)
+}
+
+func (s *StageAStore) claimStageADispatch(ctx context.Context, auth *StageAOwnerAuthorization, id string, model config.ResolvedModel, handshake bool) (StageARunPlan, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now().UTC()
+	if err := VerifyStageAOwnerAuthorization(auth, s.spec, now); err != nil {
+		return StageARunPlan{}, err
+	}
+	if model.ModelID != s.spec.ModelID || StageARouteID(model) != s.spec.RouteID || model.Package != config.PackageOpenAICompatible {
+		return StageARunPlan{}, ErrStageANoValidAuthorization
+	}
+	tx, err := beginImmediateTx(ctx, s.db)
+	if err != nil {
+		return StageARunPlan{}, s.latchPersistenceHaltLocked("begin dispatch claim", err)
+	}
+	defer tx.Rollback()
+	if err := s.checkOperationalLocked(ctx, tx); err != nil {
+		return StageARunPlan{}, err
+	}
+	var phase, task, pair, arm, status, authID, prereg, template string
+	var claimed, retry int
+	err = tx.QueryRowContext(ctx, `SELECT phase,task_id,pair_id,assigned_arm,status,authorization_id,attempt_prereg_sha256,dispatch_claimed,is_recovery,handshake_template_binding FROM stage_a_attempts WHERE attempt_id=?`, id).Scan(&phase, &task, &pair, &arm, &status, &authID, &prereg, &claimed, &retry, &template)
+	if errors.Is(err, sql.ErrNoRows) {
+		return StageARunPlan{}, ErrStageAPreregistrationInvalid
+	}
+	if err != nil {
+		return StageARunPlan{}, s.latchPersistenceHaltLocked("read dispatch reservation", err)
+	}
+	if authID != auth.AuthorizationID || prereg != s.spec.PreregistrationSHA256 {
+		return StageARunPlan{}, ErrStageANoValidAuthorization
+	}
+	if claimed != 0 || status != string(StageAAttemptInFlight) {
+		return StageARunPlan{}, ErrStageAAttemptAlreadySettled
+	}
+	plan := StageARunPlan{AttemptID: id, Phase: StageAPhase(phase), TaskID: task, PairID: pair, IsRecovery: retry == 1}
+	if handshake {
+		if plan.Phase != StageAPhaseHandshake || s.spec.TemplatesFrozen || template != stageATemplateIdentity(s.spec.ActiveTemplates) {
+			return StageARunPlan{}, ErrStageAPreregistrationTampered
+		}
+	} else {
+		if !s.spec.TemplatesFrozen {
+			return StageARunPlan{}, ErrStageATemplatesNotFrozen
+		}
+		pt, err := s.findPreregisteredTaskLocked(task)
+		if err != nil {
+			return StageARunPlan{}, err
+		}
+		if pt.PairID != pair {
+			return StageARunPlan{}, ErrStageAPreregistrationTampered
+		}
+		plan.StratumKey = pt.StratumKey
+		switch plan.Phase {
+		case StageAPhaseBaselineA1:
+			if arm != string(ArmNoMemoryControl) {
+				return StageARunPlan{}, ErrStageAArmMutationForbidden
+			}
+		case StageAPhaseExploreA2:
+			if arm != string(pt.AssignedExplorationArm) {
+				return StageARunPlan{}, ErrStageAArmMutationForbidden
+			}
+			var gate string
+			var passes int
+			if err := tx.QueryRowContext(ctx, `SELECT gate_status,gate_pass_count FROM stage_a_meta WHERE id=1`).Scan(&gate, &passes); err != nil {
+				return StageARunPlan{}, s.latchPersistenceHaltLocked("read A.2 gate at dispatch", err)
+			}
+			dec, err := s.computeBaselineGateLocked(ctx, tx, now)
+			if err != nil {
+				return StageARunPlan{}, err
+			}
+			if !dec.AllowStageA2 || gate != string(dec.Status) || passes != dec.PassedCount {
+				return StageARunPlan{}, ErrStageABaselineGateBlocked
+			}
+			if _, _, _, err := s.loadSettledBaselineLocked(ctx, tx, task); err != nil {
+				return StageARunPlan{}, err
+			}
+		default:
+			return StageARunPlan{}, ErrStageAPreregistrationInvalid
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE stage_a_attempts SET dispatch_claimed=1 WHERE attempt_id=?`, id); err != nil {
+		return StageARunPlan{}, s.latchPersistenceHaltLocked("claim Stage A dispatch", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return StageARunPlan{}, s.latchPersistenceHaltLocked("commit Stage A dispatch claim", err)
+	}
+	return plan, nil
+}
+
+// ExecuteStageAHandshake sends the exact preregistered hint and placebo texts through
+// the approved route and commits the two observed prompt counters, in that order.
+func (s *StageAStore) ExecuteStageAHandshake(ctx context.Context, auth *StageAOwnerAuthorization, attemptID string, ref config.ModelRef, hint, placebo string) (int, error) {
+	tpl := s.Spec().ActiveTemplates
+	if hint == "" || placebo == "" || ComputeStageASHA256Digest([]byte(hint)) != tpl.PromptTemplateSHA256 || ComputeStageASHA256Digest([]byte(placebo)) != tpl.PlaceboTemplateSHA256 {
+		return 0, ErrStageAPreregistrationTampered
+	}
+	_, model, err := resolveStageAModel(ref)
+	if err != nil {
+		return 0, err
+	}
+	att, err := s.claimStageADispatch(ctx, auth, attemptID, model, true)
+	if err != nil {
+		return 0, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, StageATaskTimeoutSeconds*time.Second)
+	defer cancel()
+	started := time.Now()
+	meter := &stageAProvider{store: s, attemptID: attemptID, model: model, retry: att.IsRecovery, auth: auth}
+	if _, err := meter.bind(model); err != nil {
+		return 0, err
+	}
+	var counts [2]int
+	for i, text := range []string{hint, placebo} {
+		resp, err := meter.Complete(ctx, protocol.ProviderRequest{Messages: []protocol.Message{{Role: "user", Content: text}}, MaxTokens: 1})
+		if err != nil {
+			return 0, meter.settleInfra(ctx, err)
+		}
+		counts[i] = int(resp.Usage.PromptTokens)
+	}
+	return s.CommitHandshakeRun(ctx, attemptID, counts[0], counts[1], time.Since(started).Milliseconds(), 0, false, time.Now())
+}
+
+// stageAProvider records each Core provider call before forwarding and settles using
+// the counters Core exposes. Unknown usage locks further dispatch, including retries.
+type stageAProvider struct {
+	store     *StageAStore
+	upstream  protocol.Provider
+	attemptID string
+	model     config.ResolvedModel
+	auth      *StageAOwnerAuthorization
+	retry     bool
+	failedID  string
+	failure   StageAFailureClass
+}
+
+type stageARequestIDKey struct{}
+
+type stageATransport struct{ store *StageAStore }
+
+func (t stageATransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	id, _ := req.Context().Value(stageARequestIDKey{}).(string)
+	if id == "" {
+		return nil, ErrStageANoValidAuthorization
+	}
+	if err := t.store.markRequestForwarded(req.Context(), id, true); err != nil {
+		return nil, err
+	}
+	req = req.Clone(req.Context())
+	req.Header.Set("X-Request-ID", id)
+	return http.DefaultTransport.RoundTrip(req)
+}
+
+func (p *stageAProvider) bind(m config.ResolvedModel) (protocol.Provider, error) {
+	if StageARouteID(m) != StageARouteID(p.model) || m.APIKeyRef != p.model.APIKeyRef || m.ReasoningFormat != p.model.ReasoningFormat || m.ReasoningEcho != p.model.ReasoningEcho {
+		return nil, ErrStageANoValidAuthorization
+	}
+	endpoint := strings.TrimSpace(m.Endpoint)
+	if endpoint == "" {
+		endpoint = strings.TrimRight(strings.TrimSpace(m.BaseURL), "/") + "/chat/completions"
+	}
+	u, err := url.Parse(endpoint)
+	if err != nil || u.Hostname() == "" || u.User != nil || (u.Scheme != "https" && !(u.Scheme == "http" && (u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1" || u.Hostname() == "::1"))) {
+		return nil, ErrStageANoValidAuthorization
+	}
+	p.upstream, err = provider.FromModel(m, provider.Options{HTTPClient: &http.Client{
+		Transport:     stageATransport{store: p.store},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}})
+	if err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+func (p *stageAProvider) Model() string { return p.model.ModelID }
+func (p *stageAProvider) EffortEncoding(level string) string {
+	if enc, ok := p.upstream.(protocol.EffortEncoder); ok {
+		return enc.EffortEncoding(level)
+	}
+	return ""
+}
+func (p *stageAProvider) MinimumOutputForEffort(level string) (int, bool) {
+	if planner, ok := p.upstream.(protocol.EffortOutputPlanner); ok {
+		return planner.MinimumOutputForEffort(level)
+	}
+	return 0, false
+}
+func (p *stageAProvider) Complete(ctx context.Context, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+	if err := ctx.Err(); err != nil {
+		return protocol.ProviderResponse{}, err
+	}
+	started := time.Now()
+	if err := VerifyStageAOwnerAuthorization(p.auth, p.store.Spec(), started); err != nil {
+		return protocol.ProviderResponse{}, err
+	}
+	id := mintAttemptID(p.attemptID + "-request")
+	if err := p.store.RecordRequestStart(ctx, StageARequestStart{RequestID: id, AttemptID: p.attemptID, ModelID: p.model.ModelID, RouteID: StageARouteID(p.model), IsRetry: p.retry, CacheInclusiveInPrompt: true, StartedAt: started, metered: true}); err != nil {
+		return protocol.ProviderResponse{}, err
+	}
+	resp, callErr := p.upstream.Complete(context.WithValue(ctx, stageARequestIDKey{}, id), req)
+	st := StageARequestSettlement{RequestID: id, Status: StageARequestSucceeded, CacheInclusiveInPrompt: true, FinishReason: resp.FinishReason, WallDurationMS: time.Since(started).Milliseconds()}
+	if callErr != nil {
+		st.Status, st.FailureClass = StageARequestFailed, stageAProviderFailure(callErr)
+	} else if u := resp.Usage; u.InputUsage != nil && u.InputUsage.CompleteInputs == 1 && u.InputUsage.CompleteOutputs == 1 && u.InputUsage.InvalidTotals == 0 && u.InputUsage.Read.Invalid == 0 && u.InputUsage.Ordinary.Invalid == 0 {
+		// Core treats contradictory totals as invalid; do not settle them here.
+		total, err := sumStageATokens(u.PromptTokens, u.CompletionTokens)
+		if err == nil && u.TotalTokens >= *total {
+			st.PromptTokens, st.CompletionTokens = &u.PromptTokens, &u.CompletionTokens
+			st.ExtraTokens = u.TotalTokens - *total
+			if u.InputUsage.Read.Known == 1 {
+				st.CacheReadTokens = &u.InputUsage.Read.Tokens
+			}
+			st.UsageConfirmed = true
+		}
+	}
+	settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := p.store.settleRequest(settleCtx, st, true); err != nil {
+		return protocol.ProviderResponse{}, err
+	}
+	if callErr != nil {
+		p.failedID, p.failure = id, st.FailureClass
+		return protocol.ProviderResponse{}, callErr
+	}
+	if !st.UsageConfirmed {
+		return protocol.ProviderResponse{}, ErrStageAUnconfirmedAccountingLocked
+	}
+	return resp, nil
+}
+
+func (p *stageAProvider) settleInfra(ctx context.Context, runErr error) error {
+	if p.failedID == "" || !p.failure.IsRecoverableInfraFailure() {
+		return runErr
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	_, err := p.store.FailAttemptInfra(ctx, p.attemptID, p.failure, p.failedID, "observed Core provider failure", 0, 0, false, time.Now())
+	return errors.Join(runErr, err)
+}
+
+func stageAProviderFailure(err error) StageAFailureClass {
+	var pe *protocol.ProviderError
+	if errors.As(err, &pe) {
+		switch {
+		case pe.Status == 429:
+			return StageAFailureRateLimit429
+		case pe.Status >= 500 && pe.Status <= 599:
+			return StageAFailureHTTP5xx
+		case pe.Reason == protocol.ReasonStreamIncomplete:
+			return StageAFailureSSETruncation
+		case errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF):
+			return StageAFailureEOF
+		case errors.Is(err, syscall.ECONNRESET):
+			return StageAFailureConnectionReset
+		case pe.Reason == protocol.ReasonMalformedResponse && pe.Error() == "provider returned malformed tool-call delimiters as assistant text without structured tool_calls":
+			return StageAFailureMalformedDSML
+		}
+	}
+	return ""
 }

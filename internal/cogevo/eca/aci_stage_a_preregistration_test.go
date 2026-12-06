@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"sync"
@@ -20,8 +22,11 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 )
 
-func stageATestXDG(t *testing.T) {
+func stageATestXDG(t *testing.T) *stageAWireFixture {
 	t.Helper()
+	f := &stageAWireFixture{}
+	srv := httptest.NewServer(http.HandlerFunc(f.serve))
+	t.Cleanup(srv.Close)
 	xdg := t.TempDir()
 	if resolved, err := filepath.EvalSymlinks(xdg); err == nil {
 		xdg = resolved
@@ -34,8 +39,8 @@ func stageATestXDG(t *testing.T) {
 		"model": "offline/scripted",
 		"providers": map[string]any{
 			"offline": map[string]any{
-				"settings": map[string]any{"baseURL": "http://127.0.0.1:9/v1"},
-				"models":   map[string]any{"scripted": map[string]any{"modelID": "scripted"}},
+				"settings": map[string]any{"baseURL": srv.URL + "/v1"},
+				"models":   map[string]any{"scripted": map[string]any{"modelID": eca.StageAModelDeepSeekV41Flash1017}},
 			},
 		},
 	})
@@ -43,15 +48,86 @@ func stageATestXDG(t *testing.T) {
 		t.Fatalf("write offline config: %v", err)
 	}
 	t.Setenv("XDG_CONFIG_HOME", xdg)
+	return f
 }
 
-func stageATestPreregRequest(jobID string, now time.Time) eca.StageAPreregistrationRequest {
+type stageAWireFixture struct {
+	mu       sync.Mutex
+	replies  []protocol.ProviderResponse
+	requests int
+	failure  eca.StageAFailureClass
+}
+
+func (f *stageAWireFixture) script(replies []protocol.ProviderResponse) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.replies = replies
+}
+
+func (f *stageAWireFixture) serve(w http.ResponseWriter, r *http.Request) {
+	var req struct{ Model string }
+	if r.URL.Path != "/v1/chat/completions" || json.NewDecoder(r.Body).Decode(&req) != nil || req.Model != eca.StageAModelDeepSeekV41Flash1017 {
+		http.Error(w, "unexpected request", 400)
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.requests++
+	if f.failure != "" {
+		failure := f.failure
+		f.failure = ""
+		if failure == eca.StageAFailureSSETruncation {
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, `data: {"choices":[{"delta":{"content":"partial"}}]}`+"\n\n")
+		} else {
+			http.Error(w, "offline gateway failure", http.StatusBadGateway)
+		}
+		return
+	}
+	resp := protocol.ProviderResponse{Message: protocol.Message{Content: "offline completion"}}
+	if len(f.replies) > 0 {
+		resp = f.replies[0]
+		f.replies = f.replies[1:]
+	}
+	delta := map[string]any{"role": "assistant", "content": resp.Message.Content}
+	finish := "stop"
+	if len(resp.Message.ToolCalls) > 0 {
+		finish = "tool_calls"
+		calls := make([]any, 0, len(resp.Message.ToolCalls))
+		for i, c := range resp.Message.ToolCalls {
+			calls = append(calls, map[string]any{"index": i, "id": c.ID, "type": "function", "function": map[string]any{"name": c.Name, "arguments": string(c.Arguments)}})
+		}
+		delta["tool_calls"] = calls
+	}
+	prompt := int64(100)
+	if resp.Usage.PromptTokens != 0 {
+		prompt = resp.Usage.PromptTokens
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	chunk, _ := json.Marshal(map[string]any{"model": req.Model, "choices": []any{map[string]any{"index": 0, "delta": delta, "finish_reason": finish}}, "usage": map[string]any{"prompt_tokens": prompt, "completion_tokens": 1, "total_tokens": prompt + 1}})
+	fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", chunk)
+}
+
+func stageATestRouteID(t *testing.T) string {
+	t.Helper()
+	cfg, err := config.Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := cfg.Resolve("offline/scripted")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return eca.StageARouteID(m)
+}
+
+func stageATestPreregRequest(t *testing.T, jobID string, now time.Time) eca.StageAPreregistrationRequest {
 	return eca.StageAPreregistrationRequest{
 		JobID:                  jobID,
 		CoreCandidateSHA:       "fe213c2e90d2399953eebb73269adbb543fc52f8",
 		PrecedentLibrarySHA256: eca.ComputeStageASHA256Digest([]byte("frozen-stage-a-precedent-library-v1")),
 		ModelID:                eca.StageAModelDeepSeekV41Flash1017,
-		RouteID:                "sub2api/deepseek-v4.1-flash-1017-existing",
+		RouteID:                stageATestRouteID(t),
 		ThinkingMode:           "default_unweakened",
 		InitialTemplates: eca.StageATemplateBinding{
 			Revision:              1,
@@ -90,15 +166,15 @@ func stageATestOwnerAuth(spec eca.StageAPreregistrationSpec, now time.Time) *eca
 	}
 }
 
-func stageACompleteHandshakeAndFreeze(t *testing.T, ctx context.Context, store *eca.StageAStore, now time.Time) (*eca.StageAOwnerAuthorization, eca.StageAPreregistrationSpec) {
+func stageACompleteHandshakeAndFreeze(t *testing.T, ctx context.Context, store *eca.StageAStore, wire *stageAWireFixture, now time.Time) (*eca.StageAOwnerAuthorization, eca.StageAPreregistrationSpec) {
 	t.Helper()
 	auth := stageATestOwnerAuth(store.Spec(), now)
 	hs, err := store.BeginHandshakeRun(ctx, auth, 1, now)
 	if err != nil {
 		t.Fatalf("BeginHandshakeRun: %v", err)
 	}
-	if _, err := store.CommitHandshakeRun(ctx, hs.AttemptID, 128, 129, 450, 20, true, now.Add(time.Second)); err != nil {
-		t.Fatalf("CommitHandshakeRun: %v", err)
+	if _, err := stageAExecuteHandshake(ctx, store, wire, auth, hs.AttemptID, 128, 129, "placebo-template-v1"); err != nil {
+		t.Fatalf("ExecuteStageAHandshake: %v", err)
 	}
 	frozenSpec, err := store.FreezeTemplatesBeforeBaseline(ctx, now.Add(2*time.Second))
 	if err != nil {
@@ -113,7 +189,9 @@ func stageACompleteHandshakeAndFreeze(t *testing.T, ctx context.Context, store *
 func runOfflineStageAEpisode(
 	t *testing.T,
 	ctx context.Context,
-	ledger *eca.ExplorationEpisodeLedger,
+	store *eca.StageAStore,
+	auth *eca.StageAOwnerAuthorization,
+	wire *stageAWireFixture,
 	task eca.Phase3TaskSpec,
 	plan eca.StageARunPlan,
 	shouldPass bool,
@@ -169,18 +247,12 @@ func runOfflineStageAEpisode(
 		})
 	}
 
-	launch, _, err := ledger.LaunchAndRegisterDevEpisode(ctx, eca.DevEpisodeLaunchOptions{
-		TaskID:          task.TaskID,
-		IsolationRoot:   t.TempDir(),
-		StateDir:        t.TempDir(),
-		StratumKey:      plan.StratumKey,
-		PairID:          plan.PairID,
-		Goal:            fmt.Sprintf("Offline Stage A %s for %s", plan.Phase, task.TaskID),
-		LaunchedAt:      now,
-		BaselineControl: plan.Phase == eca.StageAPhaseBaselineA1,
-		ProviderFactory: func(config.ResolvedModel) (protocol.Provider, error) {
-			return &p3ScriptedProvider{model: "scripted", responses: responses}, nil
-		},
+	wire.script(responses)
+	launch, err := store.LaunchAuthorizedStageAEpisode(ctx, auth, plan.AttemptID, eca.DevEpisodeLaunchOptions{
+		IsolationRoot: t.TempDir(),
+		StateDir:      t.TempDir(),
+		Goal:          fmt.Sprintf("Offline Stage A %s for %s", plan.Phase, task.TaskID),
+		LaunchedAt:    now,
 		AgentOptions: &runtime.AgentOptions{
 			Policy:   "full",
 			ModelRef: "offline/scripted",
@@ -196,36 +268,37 @@ func runOfflineStageAEpisode(
 	return launch
 }
 
-func int64Ptr(v int64) *int64     { return &v }
+func int64Ptr(v int64) *int64       { return &v }
 func float64Ptr(v float64) *float64 { return &v }
 
 func TestStageA_Phase0PreregistrationAndTemplateFreeze(t *testing.T) {
+	wire := stageATestXDG(t)
 	ctx := context.Background()
 	manifest := eca.BuildPhase3CorpusSpec()
 	now := time.Date(2026, 12, 6, 15, 0, 0, 0, time.UTC)
 
 	// Guardrail: unauthorized cumulative hard caps and production/Stage B flags MUST fail closed.
-	badReq := stageATestPreregRequest("job-cap-reject", now)
+	badReq := stageATestPreregRequest(t, "job-cap-reject", now)
 	badReq.MaxCumulativeRequests = 258
 	if _, _, err := eca.PreregisterStageAOptionA(ctx, filepath.Join(t.TempDir(), "cap1.db"), &manifest, eca.FrozenPhase3CorpusManifestSHA256, badReq); !errors.Is(err, eca.ErrStageAUnauthorizedHardCap) {
 		t.Fatalf("expected ErrStageAUnauthorizedHardCap for 258 req cap, got %v", err)
 	}
-	badReq = stageATestPreregRequest("job-cap-tok", now)
+	badReq = stageATestPreregRequest(t, "job-cap-tok", now)
 	badReq.MaxCumulativeTokens = 1_600_000
 	if _, _, err := eca.PreregisterStageAOptionA(ctx, filepath.Join(t.TempDir(), "cap2.db"), &manifest, eca.FrozenPhase3CorpusManifestSHA256, badReq); !errors.Is(err, eca.ErrStageAUnauthorizedHardCap) {
 		t.Fatalf("expected ErrStageAUnauthorizedHardCap for 1.6M token cap, got %v", err)
 	}
-	badReq = stageATestPreregRequest("job-cap-usd", now)
+	badReq = stageATestPreregRequest(t, "job-cap-usd", now)
 	badReq.MaxCumulativeCatalogUSD = 1.20
 	if _, _, err := eca.PreregisterStageAOptionA(ctx, filepath.Join(t.TempDir(), "cap3.db"), &manifest, eca.FrozenPhase3CorpusManifestSHA256, badReq); !errors.Is(err, eca.ErrStageAUnauthorizedHardCap) {
 		t.Fatalf("expected ErrStageAUnauthorizedHardCap for $1.20 cap, got %v", err)
 	}
-	badReq = stageATestPreregRequest("job-prod", now)
+	badReq = stageATestPreregRequest(t, "job-prod", now)
 	badReq.ProductionACIEnabled = true
 	if _, _, err := eca.PreregisterStageAOptionA(ctx, filepath.Join(t.TempDir(), "prod.db"), &manifest, eca.FrozenPhase3CorpusManifestSHA256, badReq); !errors.Is(err, eca.ErrExplorationForbiddenInProduction) {
 		t.Fatalf("expected ErrExplorationForbiddenInProduction, got %v", err)
 	}
-	badReq = stageATestPreregRequest("job-stageb", now)
+	badReq = stageATestPreregRequest(t, "job-stageb", now)
 	badReq.StageBAuthorized = true
 	if _, _, err := eca.PreregisterStageAOptionA(ctx, filepath.Join(t.TempDir(), "stageb.db"), &manifest, eca.FrozenPhase3CorpusManifestSHA256, badReq); !errors.Is(err, eca.ErrStageAHoldoutForbidden) {
 		t.Fatalf("expected ErrStageAHoldoutForbidden for StageBAuthorized=true, got %v", err)
@@ -233,7 +306,7 @@ func TestStageA_Phase0PreregistrationAndTemplateFreeze(t *testing.T) {
 
 	// Phase 0 preregistration creates all 8 PairIDs and freezes all 8 exploration arms BEFORE any baseline.
 	dbPath := filepath.Join(t.TempDir(), "stage_a.db")
-	store, spec, err := eca.PreregisterStageAOptionA(ctx, dbPath, &manifest, eca.FrozenPhase3CorpusManifestSHA256, stageATestPreregRequest("stage-a-job-001", now))
+	store, spec, err := eca.PreregisterStageAOptionA(ctx, dbPath, &manifest, eca.FrozenPhase3CorpusManifestSHA256, stageATestPreregRequest(t, "stage-a-job-001", now))
 	if err != nil {
 		t.Fatalf("PreregisterStageAOptionA: %v", err)
 	}
@@ -274,7 +347,7 @@ func TestStageA_Phase0PreregistrationAndTemplateFreeze(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BeginHandshakeRun #1: %v", err)
 	}
-	delta1, err := store.CommitHandshakeRun(ctx, hs1.AttemptID, 120, 125, 300, 10, true, now.Add(time.Second))
+	delta1, err := stageAExecuteHandshake(ctx, store, wire, preAuth, hs1.AttemptID, 120, 125, "placebo-template-v1")
 	if err != nil || delta1 != 5 {
 		t.Fatalf("CommitHandshakeRun #1: delta=%d err=%v", delta1, err)
 	}
@@ -316,7 +389,7 @@ func TestStageA_Phase0PreregistrationAndTemplateFreeze(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BeginHandshakeRun #2: %v", err)
 	}
-	if delta2, err := store.CommitHandshakeRun(ctx, hs2.AttemptID, 120, 121, 280, 0, true, now.Add(5*time.Second)); err != nil || delta2 != 1 {
+	if delta2, err := stageAExecuteHandshake(ctx, store, wire, revAuth, hs2.AttemptID, 120, 121, "placebo-template-v2-aligned"); err != nil || delta2 != 1 {
 		t.Fatalf("CommitHandshakeRun #2: delta=%d err=%v", delta2, err)
 	}
 	frozenSpec, err := store.FreezeTemplatesBeforeBaseline(ctx, now.Add(6*time.Second))
@@ -368,12 +441,13 @@ func TestStageA_Phase0PreregistrationAndTemplateFreeze(t *testing.T) {
 }
 
 func TestStageA_OwnerAuthorizationAndHoldoutIsolation(t *testing.T) {
+	wire := stageATestXDG(t)
 	ctx := context.Background()
 	manifest := eca.BuildPhase3CorpusSpec()
 	now := time.Date(2026, 12, 6, 15, 10, 0, 0, time.UTC)
 
 	dbPath := filepath.Join(t.TempDir(), "stage_a_auth.db")
-	store, spec, err := eca.PreregisterStageAOptionA(ctx, dbPath, &manifest, eca.FrozenPhase3CorpusManifestSHA256, stageATestPreregRequest("stage-a-auth-001", now))
+	store, spec, err := eca.PreregisterStageAOptionA(ctx, dbPath, &manifest, eca.FrozenPhase3CorpusManifestSHA256, stageATestPreregRequest(t, "stage-a-auth-001", now))
 	if err != nil {
 		t.Fatalf("PreregisterStageAOptionA: %v", err)
 	}
@@ -400,7 +474,9 @@ func TestStageA_OwnerAuthorizationAndHoldoutIsolation(t *testing.T) {
 		{"stage_b_true", func(a *eca.StageAOwnerAuthorization) { a.StageBAuthorized = true }, eca.ErrStageANoValidAuthorization},
 		{"prod_aci_true", func(a *eca.StageAOwnerAuthorization) { a.ProductionACIEnabled = true }, eca.ErrStageANoValidAuthorization},
 		{"holdout_in_allowed", func(a *eca.StageAOwnerAuthorization) { a.AllowedTasks = append(a.AllowedTasks, "P3-HOLD-01") }, eca.ErrStageAHoldoutForbidden},
-		{"prereg_sha_drift", func(a *eca.StageAOwnerAuthorization) { a.PreregistrationSHA256 = "0000000000000000000000000000000000000000000000000000000000000000" }, eca.ErrStageANoValidAuthorization},
+		{"prereg_sha_drift", func(a *eca.StageAOwnerAuthorization) {
+			a.PreregistrationSHA256 = "0000000000000000000000000000000000000000000000000000000000000000"
+		}, eca.ErrStageANoValidAuthorization},
 	}
 	for _, tc := range cases {
 		auth := stageATestOwnerAuth(spec, now)
@@ -411,7 +487,7 @@ func TestStageA_OwnerAuthorizationAndHoldoutIsolation(t *testing.T) {
 	}
 
 	// Freeze templates with valid auth, then verify P3-HOLD-01..08 are unconditionally rejected everywhere.
-	validAuth, _ := stageACompleteHandshakeAndFreeze(t, ctx, store, now)
+	validAuth, _ := stageACompleteHandshakeAndFreeze(t, ctx, store, wire, now)
 	for i := 1; i <= 8; i++ {
 		holdID := fmt.Sprintf("P3-HOLD-%02d", i)
 		if _, err := store.BeginBaselineRun(ctx, validAuth, holdID, now); !errors.Is(err, eca.ErrStageAHoldoutForbidden) {
@@ -420,14 +496,11 @@ func TestStageA_OwnerAuthorizationAndHoldoutIsolation(t *testing.T) {
 		if _, err := store.BeginExplorationRun(ctx, validAuth, holdID, "", now); !errors.Is(err, eca.ErrStageAHoldoutForbidden) {
 			t.Fatalf("BeginExplorationRun(%s): got %v, want ErrStageAHoldoutForbidden", holdID, err)
 		}
-		if err := store.Ledger().PreregisterFrozenPair("pair-hold-"+holdID, holdID, "holdout", eca.ArmACIExplore, 0.40); !errors.Is(err, eca.ErrCalibrationSplitContamination) {
-			t.Fatalf("PreregisterFrozenPair(%s): got %v, want ErrCalibrationSplitContamination", holdID, err)
-		}
 	}
 }
 
 func TestStageA_EndToEndPairedReuseRestartAndNoDuplicateBaseline(t *testing.T) {
-	stageATestXDG(t)
+	wire := stageATestXDG(t)
 	ctx := context.Background()
 	manifest := eca.BuildPhase3CorpusSpec()
 	taskByID := make(map[string]eca.Phase3TaskSpec, len(manifest.Tasks))
@@ -437,11 +510,11 @@ func TestStageA_EndToEndPairedReuseRestartAndNoDuplicateBaseline(t *testing.T) {
 	now := time.Date(2026, 12, 6, 15, 20, 0, 0, time.UTC)
 
 	dbPath := filepath.Join(t.TempDir(), "stage_a_e2e.db")
-	store, _, err := eca.PreregisterStageAOptionA(ctx, dbPath, &manifest, eca.FrozenPhase3CorpusManifestSHA256, stageATestPreregRequest("stage-a-e2e-001", now))
+	store, _, err := eca.PreregisterStageAOptionA(ctx, dbPath, &manifest, eca.FrozenPhase3CorpusManifestSHA256, stageATestPreregRequest(t, "stage-a-e2e-001", now))
 	if err != nil {
 		t.Fatalf("PreregisterStageAOptionA: %v", err)
 	}
-	auth, frozenSpec := stageACompleteHandshakeAndFreeze(t, ctx, store, now)
+	auth, frozenSpec := stageACompleteHandshakeAndFreeze(t, ctx, store, wire, now)
 
 	// Stage A.1: run all 8 baselines sequentially using real offline Core LaunchAndRegisterDevEpisode.
 	// P3-DEV-01..04 PASS, P3-DEV-05..08 FAIL => 4/8 passed (within 2-6/8 => ALLOW Stage A.2).
@@ -454,28 +527,8 @@ func TestStageA_EndToEndPairedReuseRestartAndNoDuplicateBaseline(t *testing.T) {
 		if plan.PairID != pt.PairID || plan.AssignedArm != eca.ArmNoMemoryControl {
 			t.Fatalf("baseline plan mismatch for %s: %+v", pt.TaskID, plan)
 		}
-		reqID := fmt.Sprintf("req-a1-%s", pt.TaskID)
-		if err := store.RecordRequestStart(ctx, eca.StageARequestStart{
-			RequestID: reqID, AttemptID: plan.AttemptID, CacheInclusiveInPrompt: true, StartedAt: now,
-		}); err != nil {
-			t.Fatalf("RecordRequestStart(%s): %v", reqID, err)
-		}
-		if err := store.MarkRequestForwarded(ctx, reqID); err != nil {
-			t.Fatalf("MarkRequestForwarded(%s): %v", reqID, err)
-		}
 		shouldPass := i < 4
-		launch := runOfflineStageAEpisode(t, ctx, store.Ledger(), taskByID[pt.TaskID], plan, shouldPass, now)
-		if err := store.SettleRequest(ctx, eca.StageARequestSettlement{
-			RequestID: reqID, Status: eca.StageARequestSucceeded,
-			PromptTokens: int64Ptr(1000), CompletionTokens: int64Ptr(250), CacheReadTokens: int64Ptr(300),
-			CacheInclusiveInPrompt: true, ExtraTokens: 10, UsageConfirmed: true,
-			CatalogEstimateUSD: float64Ptr(0.01), WallDurationMS: 1200, ExcludedUpstreamWaitMS: 100, EffectiveTimeKnown: true,
-		}); err != nil {
-			t.Fatalf("SettleRequest(%s): %v", reqID, err)
-		}
-		if err := store.ReconcileSub2APIBilling(ctx, reqID, "sub2api-bill-"+reqID, 0.008); err != nil {
-			t.Fatalf("ReconcileSub2APIBilling(%s): %v", reqID, err)
-		}
+		launch := runOfflineStageAEpisode(t, ctx, store, auth, wire, taskByID[pt.TaskID], plan, shouldPass, now)
 		att, err := store.CommitBaselineRun(ctx, plan.AttemptID, launch, 1200, 100, true, now)
 		if err != nil {
 			t.Fatalf("CommitBaselineRun(%s): %v", pt.TaskID, err)
@@ -550,42 +603,22 @@ func TestStageA_EndToEndPairedReuseRestartAndNoDuplicateBaseline(t *testing.T) {
 		if plan.ReusedBaselineLaunch.SessionID != baselineSessionByTask[pt.TaskID] {
 			t.Fatalf("task %s reused baseline session=%q mismatches A.1 session=%q", pt.TaskID, plan.ReusedBaselineLaunch.SessionID, baselineSessionByTask[pt.TaskID])
 		}
-		reqID := fmt.Sprintf("req-a2-%s", pt.TaskID)
-		if err := store.RecordRequestStart(ctx, eca.StageARequestStart{
-			RequestID: reqID, AttemptID: plan.AttemptID, CacheInclusiveInPrompt: true, StartedAt: now,
-		}); err != nil {
-			t.Fatalf("RecordRequestStart(%s): %v", reqID, err)
-		}
-		if err := store.MarkRequestForwarded(ctx, reqID); err != nil {
-			t.Fatalf("MarkRequestForwarded(%s): %v", reqID, err)
-		}
 		// Let P3-DEV-01..06 pass in A.2 (so P3-DEV-05..06 improved, 0 paired harm).
 		shouldPass := i < 6
-		launch := runOfflineStageAEpisode(t, ctx, store.Ledger(), taskByID[pt.TaskID], plan, shouldPass, now)
+		launch := runOfflineStageAEpisode(t, ctx, store, auth, wire, taskByID[pt.TaskID], plan, shouldPass, now)
 		if launch.AssignedArm != pt.AssignedExplorationArm || launch.PairID != pt.PairID {
 			t.Fatalf("Core launcher did not honor Phase 0 frozen arm/PairID for %s: got (%s,%s), want (%s,%s)",
 				pt.TaskID, launch.AssignedArm, launch.PairID, pt.AssignedExplorationArm, pt.PairID)
-		}
-		if err := store.SettleRequest(ctx, eca.StageARequestSettlement{
-			RequestID: reqID, Status: eca.StageARequestSucceeded,
-			PromptTokens: int64Ptr(1200), CompletionTokens: int64Ptr(300), CacheReadTokens: int64Ptr(500),
-			CacheInclusiveInPrompt: true, ExtraTokens: 20, UsageConfirmed: true,
-			CatalogEstimateUSD: float64Ptr(0.012), WallDurationMS: 1400, ExcludedUpstreamWaitMS: 150, EffectiveTimeKnown: true,
-		}); err != nil {
-			t.Fatalf("SettleRequest(%s): %v", reqID, err)
-		}
-		if err := store.ReconcileSub2APIBilling(ctx, reqID, "sub2api-bill-"+reqID, 0.009); err != nil {
-			t.Fatalf("ReconcileSub2APIBilling(%s): %v", reqID, err)
 		}
 		outcome, err := store.CommitExplorationRun(ctx, plan.AttemptID, launch, 1400, 150, true, now)
 		if err != nil {
 			t.Fatalf("CommitExplorationRun(%s): %v", pt.TaskID, err)
 		}
-		if !outcome.BaselineReusedFromA1 || outcome.BaselineSessionID != baselineSessionByTask[pt.TaskID] || outcome.TreatmentSessionID != launch.SessionID {
-			t.Fatalf("pair outcome linkage invalid for %s: %+v", pt.TaskID, outcome)
+		if outcome.TreatmentArmReceipt == nil && outcome.TreatmentPassed != nil {
+			t.Fatal("paired treatment verdict credited without a verified arm receipt")
 		}
-		if outcome.BaselinePassed == nil || outcome.TreatmentPassed == nil || outcome.PairedHarm == nil || *outcome.PairedHarm {
-			t.Fatalf("unexpected paired outcome booleans for %s: %+v", pt.TaskID, outcome)
+		if outcome.TreatmentSessionID != "" {
+			t.Fatalf("undelivered run credited: %+v", outcome)
 		}
 	}
 
@@ -609,8 +642,8 @@ func TestStageA_EndToEndPairedReuseRestartAndNoDuplicateBaseline(t *testing.T) {
 		t.Fatalf("expected 1 handshake + 8 baselines (0 duplicates) + 8 explorations, got hs=%d base=%d exp=%d", handshakeRuns, baselineRuns, exploreRuns)
 	}
 	outcomes, err := store.ListPairOutcomes(ctx)
-	if err != nil || len(outcomes) != 8 {
-		t.Fatalf("expected 8 linked pair outcomes, got len=%d err=%v", len(outcomes), err)
+	if err != nil || len(outcomes) != 0 {
+		t.Fatalf("expected no paired verdicts from undelivered runs, got len=%d err=%v", len(outcomes), err)
 	}
 	sum, err := store.AccountingSummary(ctx)
 	if err != nil {
@@ -618,6 +651,25 @@ func TestStageA_EndToEndPairedReuseRestartAndNoDuplicateBaseline(t *testing.T) {
 	}
 	if sum.LogicalRunsUsed != 17 || sum.LogicalRunsLimit != 18 {
 		t.Fatalf("expected LogicalRunsUsed=17/18, got %d/%d", sum.LogicalRunsUsed, sum.LogicalRunsLimit)
+	}
+	reqs, err := store.ListRequests(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire.mu.Lock()
+	hits := wire.requests
+	wire.mu.Unlock()
+	if sum.RequestsForwarded != hits || len(reqs) != hits {
+		t.Fatalf("meter: requests=%d hits=%d", len(reqs), hits)
+	}
+	for _, r := range reqs {
+		if err := store.ReconcileSub2APIBilling(ctx, r.RequestID, "fixture-"+r.RequestID, 0.008); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sum, err = store.AccountingSummary(ctx)
+	if err != nil {
+		t.Fatal(err)
 	}
 	if sum.ActualCostUSDStatus != "known_sub2api" || sum.ActualCostUSD == nil {
 		t.Fatalf("expected reconciled Sub2API cost, got status=%s val=%v", sum.ActualCostUSDStatus, sum.ActualCostUSD)
@@ -638,7 +690,7 @@ func TestStageA_EndToEndPairedReuseRestartAndNoDuplicateBaseline(t *testing.T) {
 }
 
 func TestStageA_EarlyStoppingExactBoundaries(t *testing.T) {
-	stageATestXDG(t)
+	wire := stageATestXDG(t)
 	ctx := context.Background()
 	manifest := eca.BuildPhase3CorpusSpec()
 	taskByID := make(map[string]eca.Phase3TaskSpec, len(manifest.Tasks))
@@ -664,19 +716,19 @@ func TestStageA_EarlyStoppingExactBoundaries(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(fmt.Sprintf("pass_%d_of_8", tc.passCount), func(t *testing.T) {
 			dbPath := filepath.Join(t.TempDir(), fmt.Sprintf("gate_%d.db", tc.passCount))
-			store, _, err := eca.PreregisterStageAOptionA(ctx, dbPath, &manifest, eca.FrozenPhase3CorpusManifestSHA256, stageATestPreregRequest(fmt.Sprintf("gate-job-%d", tc.passCount), now))
+			store, _, err := eca.PreregisterStageAOptionA(ctx, dbPath, &manifest, eca.FrozenPhase3CorpusManifestSHA256, stageATestPreregRequest(t, fmt.Sprintf("gate-job-%d", tc.passCount), now))
 			if err != nil {
 				t.Fatalf("PreregisterStageAOptionA: %v", err)
 			}
 			defer store.Close()
-			auth, spec := stageACompleteHandshakeAndFreeze(t, ctx, store, now)
+			auth, spec := stageACompleteHandshakeAndFreeze(t, ctx, store, wire, now)
 
 			for i, pt := range spec.Tasks {
 				plan, err := store.BeginBaselineRun(ctx, auth, pt.TaskID, now)
 				if err != nil {
 					t.Fatalf("BeginBaselineRun(%s): %v", pt.TaskID, err)
 				}
-				launch := runOfflineStageAEpisode(t, ctx, store.Ledger(), taskByID[pt.TaskID], plan, i < tc.passCount, now)
+				launch := runOfflineStageAEpisode(t, ctx, store, auth, wire, taskByID[pt.TaskID], plan, i < tc.passCount, now)
 				if _, err := store.CommitBaselineRun(ctx, plan.AttemptID, launch, 500, 0, true, now); err != nil {
 					t.Fatalf("CommitBaselineRun(%s): %v", pt.TaskID, err)
 				}
@@ -705,7 +757,7 @@ func TestStageA_EarlyStoppingExactBoundaries(t *testing.T) {
 }
 
 func TestStageA_RecoveryAccountingTokenCacheCostAndNoUnauthorizedCaps(t *testing.T) {
-	stageATestXDG(t)
+	wire := stageATestXDG(t)
 	ctx := context.Background()
 	manifest := eca.BuildPhase3CorpusSpec()
 	var dev01, dev02 eca.Phase3TaskSpec
@@ -720,12 +772,12 @@ func TestStageA_RecoveryAccountingTokenCacheCostAndNoUnauthorizedCaps(t *testing
 	now := time.Date(2026, 12, 6, 15, 40, 0, 0, time.UTC)
 
 	dbPath := filepath.Join(t.TempDir(), "stage_a_acct.db")
-	store, _, err := eca.PreregisterStageAOptionA(ctx, dbPath, &manifest, eca.FrozenPhase3CorpusManifestSHA256, stageATestPreregRequest("stage-a-acct-001", now))
+	store, _, err := eca.PreregisterStageAOptionA(ctx, dbPath, &manifest, eca.FrozenPhase3CorpusManifestSHA256, stageATestPreregRequest(t, "stage-a-acct-001", now))
 	if err != nil {
 		t.Fatalf("PreregisterStageAOptionA: %v", err)
 	}
 	defer store.Close()
-	auth, _ := stageACompleteHandshakeAndFreeze(t, ctx, store, now)
+	auth, _ := stageACompleteHandshakeAndFreeze(t, ctx, store, wire, now)
 
 	// 1) Task P3-DEV-01 suffers 2 verified infra failures -> 2 auditable recovery retries -> succeeds on attempt #3.
 	//    Verify original failed records stay immutable, logical run count does NOT inflate, and a 3rd recovery is blocked.
@@ -763,14 +815,12 @@ func TestStageA_RecoveryAccountingTokenCacheCostAndNoUnauthorizedCaps(t *testing
 	}); err != nil {
 		t.Fatalf("SettleRequest 5xx: %v", err)
 	}
-	if _, err := store.FailAttemptInfra(ctx, p1.AttemptID, eca.StageAFailureHTTP5xx, "req-5xx-1", "upstream HTTP 502 bad gateway", 950, 200, true, now); err != nil {
-		t.Fatalf("FailAttemptInfra #1: %v", err)
-	}
+	failed1 := stageARunGatewayFailure(t, ctx, wire, store, auth, p1.AttemptID, eca.StageAFailureHTTP5xx)
 
 	// Recovery #1 (attempt #2) — fails with SSE truncation.
 	rec1, err := store.BeginRecoveryAttempt(ctx, auth, eca.StageARecoveryRequest{
 		OriginalAttemptID: p1.AttemptID, FailureClass: eca.StageAFailureHTTP5xx,
-		OriginalRequestID: "req-5xx-1", RecoveryReason: "upstream 502 logged", Now: now,
+		OriginalRequestID: failed1, RecoveryReason: "upstream 502 logged", Now: now,
 	})
 	if err != nil {
 		t.Fatalf("BeginRecoveryAttempt #1: %v", err)
@@ -796,32 +846,28 @@ func TestStageA_RecoveryAccountingTokenCacheCostAndNoUnauthorizedCaps(t *testing
 	}); err != nil {
 		t.Fatalf("SettleRequest sse: %v", err)
 	}
-	if _, err := store.FailAttemptInfra(ctx, rec1.AttemptID, eca.StageAFailureSSETruncation, "req-sse-2", "SSE stream truncated mid-chunk", 800, 100, true, now); err != nil {
-		t.Fatalf("FailAttemptInfra #2: %v", err)
-	}
+	failed2 := stageARunGatewayFailure(t, ctx, wire, store, auth, rec1.AttemptID, eca.StageAFailureSSETruncation)
 
 	// Recovery #2 (attempt #3) — fails again -> 3rd recovery MUST be blocked (<= 2 per task).
 	rec2, err := store.BeginRecoveryAttempt(ctx, auth, eca.StageARecoveryRequest{
 		OriginalAttemptID: rec1.AttemptID, FailureClass: eca.StageAFailureSSETruncation,
-		OriginalRequestID: "req-sse-2", RecoveryReason: "SSE truncation recovery #2", Now: now,
+		OriginalRequestID: failed2, RecoveryReason: "SSE truncation recovery #2", Now: now,
 	})
 	if err != nil {
 		t.Fatalf("BeginRecoveryAttempt #2: %v", err)
 	}
-	if _, err := store.FailAttemptInfra(ctx, rec2.AttemptID, eca.StageAFailureEOF, "req-eof-3", "unexpected EOF", 400, 0, true, now); err != nil {
-		t.Fatalf("FailAttemptInfra #3: %v", err)
-	}
+	failed3 := stageARunGatewayFailure(t, ctx, wire, store, auth, rec2.AttemptID, eca.StageAFailureHTTP5xx)
 	if _, err := store.BeginRecoveryAttempt(ctx, auth, eca.StageARecoveryRequest{
-		OriginalAttemptID: rec2.AttemptID, FailureClass: eca.StageAFailureEOF,
-		OriginalRequestID: "req-eof-3", RecoveryReason: "3rd recovery must be blocked", Now: now,
+		OriginalAttemptID: rec2.AttemptID, FailureClass: eca.StageAFailureHTTP5xx,
+		OriginalRequestID: failed3, RecoveryReason: "3rd recovery must be blocked", Now: now,
 	}); !errors.Is(err, eca.ErrStageARecoveryExhausted) {
 		t.Fatalf("expected ErrStageARecoveryExhausted on 3rd recovery, got %v", err)
 	}
 
 	// Verify token math, UNKNOWN != 0, Catalog vs Sub2API separation, and preserved failed rows.
 	reqs, err := store.ListRequests(ctx)
-	if err != nil || len(reqs) != 3 {
-		t.Fatalf("expected 3 preserved request rows, got len=%d err=%v", len(reqs), err)
+	if err != nil || len(reqs) != 8 {
+		t.Fatalf("expected 8 preserved request rows, got len=%d err=%v", len(reqs), err)
 	}
 	byReqID := make(map[string]eca.StageARequestRecord, len(reqs))
 	for _, r := range reqs {
@@ -855,17 +901,17 @@ func TestStageA_RecoveryAccountingTokenCacheCostAndNoUnauthorizedCaps(t *testing
 	if sum.LogicalRunsUsed != 2 || sum.TotalAttempts != 4 || sum.RecoveryAttempts != 2 {
 		t.Fatalf("unexpected attempt/logical counts: %+v", sum)
 	}
-	if sum.RequestsAttempted != 3 || sum.RequestsForwarded != 2 || sum.RequestsFailed != 3 || sum.RequestsRetry != 1 {
+	if sum.RequestsAttempted != 8 || sum.RequestsForwarded != 7 || sum.RequestsFailed != 6 || sum.RequestsRetry != 3 {
 		t.Fatalf("unexpected request status breakdown: %+v", sum)
 	}
-	if sum.ReasoningTokens != nil || sum.ReasoningTokensStatus != "partial_unknown" || sum.ReasoningTokensUnknownRequests != 2 {
+	if sum.ReasoningTokens != nil || sum.ReasoningTokensStatus != "partial_unknown" || sum.ReasoningTokensUnknownRequests != 7 {
 		t.Fatalf("ReasoningTokens must NOT coerce UNKNOWN to 0: status=%s val=%v unk=%d", sum.ReasoningTokensStatus, sum.ReasoningTokens, sum.ReasoningTokensUnknownRequests)
 	}
 	if sum.ActualCostUSD != nil || sum.ActualCostUSDStatus != "unknown" || sum.CatalogEstimateUSD == nil {
 		t.Fatalf("Sub2API ActualCostUSD must stay unknown while CatalogEstimateUSD is separate: %+v", sum)
 	}
-	if sum.TotalTokens == nil || *sum.TotalTokens != 1325+1415 {
-		t.Fatalf("unexpected totalTokens=%v, want %d", sum.TotalTokens, 1325+1415)
+	if sum.TotalTokens == nil || *sum.TotalTokens != 1325+1415+129+130 {
+		t.Fatalf("unexpected totalTokens=%v", sum.TotalTokens)
 	}
 
 	// 2) Task P3-DEV-02 completes normally with Verifier failure -> recovery MUST be strictly forbidden!
@@ -912,12 +958,6 @@ func TestStageA_RecoveryAccountingTokenCacheCostAndNoUnauthorizedCaps(t *testing
 		t.Fatalf("SettleRequest unconf: %v", err)
 	}
 
-	// Commit P3-DEV-02 baseline with Verifier FAILED (normal completion).
-	launchFail := runOfflineStageAEpisode(t, ctx, store.Ledger(), dev02, p2, false, now)
-	if _, err := store.CommitBaselineRun(ctx, p2.AttemptID, launchFail, 3000, 0, true, now); err != nil {
-		t.Fatalf("CommitBaselineRun P3-DEV-02 (verifier failed): %v", err)
-	}
-
 	// Unconfirmed lock MUST block next baseline launch!
 	if _, err := store.BeginBaselineRun(ctx, auth, "P3-DEV-03", now); !errors.Is(err, eca.ErrStageAUnconfirmedAccountingLocked) {
 		t.Fatalf("expected ErrStageAUnconfirmedAccountingLocked while unconfirmed usage locked, got %v", err)
@@ -928,6 +968,10 @@ func TestStageA_RecoveryAccountingTokenCacheCostAndNoUnauthorizedCaps(t *testing
 		CacheInclusiveInPrompt: true, ReasoningTokens: nil, ExtraTokens: 5, UsageConfirmed: true,
 	}); err != nil {
 		t.Fatalf("ReconcileUnconfirmedRequestUsage: %v", err)
+	}
+	launchFail := runOfflineStageAEpisode(t, ctx, store, auth, wire, dev02, p2, false, now)
+	if _, err := store.CommitBaselineRun(ctx, p2.AttemptID, launchFail, 3000, 0, true, now); err != nil {
+		t.Fatalf("CommitBaselineRun P3-DEV-02 (verifier failed): %v", err)
 	}
 
 	// Now verify recovery on Verifier-failed P3-DEV-02 is STILL strictly forbidden!
@@ -949,7 +993,7 @@ func TestStageA_RecoveryAccountingTokenCacheCostAndNoUnauthorizedCaps(t *testing
 	if err != nil {
 		t.Fatalf("final AccountingSummary: %v", err)
 	}
-	if finalSum.RequestsAttempted != 269 || finalSum.TotalTokens == nil || *finalSum.TotalTokens <= 1_600_000 {
+	if finalSum.RequestsAttempted != 275 || finalSum.TotalTokens == nil || *finalSum.TotalTokens <= 1_600_000 {
 		t.Fatalf("expected >258 requests and >1.6M tokens accounted cleanly without hard cap, got %+v", finalSum)
 	}
 	if finalSum.CatalogEstimateUSD == nil || *finalSum.CatalogEstimateUSD <= 1.20 {
@@ -962,16 +1006,17 @@ func TestStageA_RecoveryAccountingTokenCacheCostAndNoUnauthorizedCaps(t *testing
 }
 
 func TestStageA_FailureModes_ConcurrencyCrashDuplicateAndPersistenceHalt(t *testing.T) {
+	wire := stageATestXDG(t)
 	ctx := context.Background()
 	manifest := eca.BuildPhase3CorpusSpec()
 	now := time.Date(2026, 12, 6, 15, 50, 0, 0, time.UTC)
 
 	dbPath := filepath.Join(t.TempDir(), "stage_a_failmodes.db")
-	store, _, err := eca.PreregisterStageAOptionA(ctx, dbPath, &manifest, eca.FrozenPhase3CorpusManifestSHA256, stageATestPreregRequest("stage-a-fail-001", now))
+	store, _, err := eca.PreregisterStageAOptionA(ctx, dbPath, &manifest, eca.FrozenPhase3CorpusManifestSHA256, stageATestPreregRequest(t, "stage-a-fail-001", now))
 	if err != nil {
 		t.Fatalf("PreregisterStageAOptionA: %v", err)
 	}
-	auth, _ := stageACompleteHandshakeAndFreeze(t, ctx, store, now)
+	auth, _ := stageACompleteHandshakeAndFreeze(t, ctx, store, wire, now)
 
 	// 1) Concurrent launch race: 2 goroutines attempt BeginBaselineRun simultaneously -> exact 1 succeeds, 1 fails with ErrStageAConcurrencyViolation.
 	var wg sync.WaitGroup
@@ -1080,7 +1125,7 @@ func TestStageA_FailureModes_ConcurrencyCrashDuplicateAndPersistenceHalt(t *test
 }
 
 func TestStageA_TamperedGateAndSupersededRecoveryAndReadOnlyDBHalt(t *testing.T) {
-	stageATestXDG(t)
+	wire := stageATestXDG(t)
 	ctx := context.Background()
 	manifest := eca.BuildPhase3CorpusSpec()
 	taskByID := make(map[string]eca.Phase3TaskSpec, len(manifest.Tasks))
@@ -1091,17 +1136,17 @@ func TestStageA_TamperedGateAndSupersededRecoveryAndReadOnlyDBHalt(t *testing.T)
 
 	// 1) 7/8 pass -> stopped_ceiling; tampering stage_a_meta.gate_status='allow_a2' MUST fail closed on reopen.
 	dbPath := filepath.Join(t.TempDir(), "tamper_gate.db")
-	store, _, err := eca.PreregisterStageAOptionA(ctx, dbPath, &manifest, eca.FrozenPhase3CorpusManifestSHA256, stageATestPreregRequest("tamper-gate-job", now))
+	store, _, err := eca.PreregisterStageAOptionA(ctx, dbPath, &manifest, eca.FrozenPhase3CorpusManifestSHA256, stageATestPreregRequest(t, "tamper-gate-job", now))
 	if err != nil {
 		t.Fatalf("PreregisterStageAOptionA: %v", err)
 	}
-	auth, spec := stageACompleteHandshakeAndFreeze(t, ctx, store, now)
+	auth, spec := stageACompleteHandshakeAndFreeze(t, ctx, store, wire, now)
 	for i, pt := range spec.Tasks {
 		plan, err := store.BeginBaselineRun(ctx, auth, pt.TaskID, now)
 		if err != nil {
 			t.Fatalf("BeginBaselineRun(%s): %v", pt.TaskID, err)
 		}
-		launch := runOfflineStageAEpisode(t, ctx, store.Ledger(), taskByID[pt.TaskID], plan, i < 7, now)
+		launch := runOfflineStageAEpisode(t, ctx, store, auth, wire, taskByID[pt.TaskID], plan, i < 7, now)
 		if _, err := store.CommitBaselineRun(ctx, plan.AttemptID, launch, 400, 0, true, now); err != nil {
 			t.Fatalf("CommitBaselineRun(%s): %v", pt.TaskID, err)
 		}
@@ -1136,33 +1181,29 @@ func TestStageA_TamperedGateAndSupersededRecoveryAndReadOnlyDBHalt(t *testing.T)
 
 	// 2) Superseded OriginalAttemptID cannot be re-recovered; read-only DB write fails closed with ErrStageAPersistenceHalted.
 	dbPath2 := filepath.Join(t.TempDir(), "superseded.db")
-	store2, _, err := eca.PreregisterStageAOptionA(ctx, dbPath2, &manifest, eca.FrozenPhase3CorpusManifestSHA256, stageATestPreregRequest("superseded-job", now))
+	store2, _, err := eca.PreregisterStageAOptionA(ctx, dbPath2, &manifest, eca.FrozenPhase3CorpusManifestSHA256, stageATestPreregRequest(t, "superseded-job", now))
 	if err != nil {
 		t.Fatalf("PreregisterStageAOptionA #2: %v", err)
 	}
 	defer store2.Close()
-	auth2, _ := stageACompleteHandshakeAndFreeze(t, ctx, store2, now)
+	auth2, _ := stageACompleteHandshakeAndFreeze(t, ctx, store2, wire, now)
 	p1, err := store2.BeginBaselineRun(ctx, auth2, "P3-DEV-01", now)
 	if err != nil {
 		t.Fatalf("BeginBaselineRun: %v", err)
 	}
-	if _, err := store2.FailAttemptInfra(ctx, p1.AttemptID, eca.StageAFailureHTTP5xx, "req-1", "502", 100, 0, true, now); err != nil {
-		t.Fatalf("FailAttemptInfra #1: %v", err)
-	}
+	failed1 := stageARunGatewayFailure(t, ctx, wire, store2, auth2, p1.AttemptID, eca.StageAFailureHTTP5xx)
 	rec1, err := store2.BeginRecoveryAttempt(ctx, auth2, eca.StageARecoveryRequest{
 		OriginalAttemptID: p1.AttemptID, FailureClass: eca.StageAFailureHTTP5xx,
-		OriginalRequestID: "req-1", RecoveryReason: "retry 1", Now: now,
+		OriginalRequestID: failed1, RecoveryReason: "retry 1", Now: now,
 	})
 	if err != nil {
 		t.Fatalf("BeginRecoveryAttempt #1: %v", err)
 	}
-	if _, err := store2.FailAttemptInfra(ctx, rec1.AttemptID, eca.StageAFailureEOF, "req-2", "eof", 100, 0, true, now); err != nil {
-		t.Fatalf("FailAttemptInfra #2: %v", err)
-	}
+	stageARunGatewayFailure(t, ctx, wire, store2, auth2, rec1.AttemptID, eca.StageAFailureSSETruncation)
 	// Trying to re-recover the superseded p1.AttemptID (instead of latest rec1.AttemptID) MUST fail closed.
 	if _, err := store2.BeginRecoveryAttempt(ctx, auth2, eca.StageARecoveryRequest{
 		OriginalAttemptID: p1.AttemptID, FailureClass: eca.StageAFailureHTTP5xx,
-		OriginalRequestID: "req-1", RecoveryReason: "duplicate superseded retry", Now: now,
+		OriginalRequestID: failed1, RecoveryReason: "duplicate superseded retry", Now: now,
 	}); !errors.Is(err, eca.ErrStageAAttemptAlreadySettled) {
 		t.Fatalf("expected ErrStageAAttemptAlreadySettled for superseded OriginalAttemptID, got %v", err)
 	}
@@ -1171,18 +1212,18 @@ func TestStageA_TamperedGateAndSupersededRecoveryAndReadOnlyDBHalt(t *testing.T)
 	// reuses an A.1 baseline cleanly across a process restart.
 	t.Run("ExperimentalACIEnabled_ReusesA1BaselineAcrossRestart", func(t *testing.T) {
 		dbPath3 := filepath.Join(t.TempDir(), "exp_aci_reuse.db")
-		s3, _, err := eca.PreregisterStageAOptionA(ctx, dbPath3, &manifest, eca.FrozenPhase3CorpusManifestSHA256, stageATestPreregRequest("exp-aci-reuse-job", now))
+		s3, _, err := eca.PreregisterStageAOptionA(ctx, dbPath3, &manifest, eca.FrozenPhase3CorpusManifestSHA256, stageATestPreregRequest(t, "exp-aci-reuse-job", now))
 		if err != nil {
 			t.Fatalf("PreregisterStageAOptionA #3: %v", err)
 		}
-		auth3, spec3 := stageACompleteHandshakeAndFreeze(t, ctx, s3, now)
+		auth3, spec3 := stageACompleteHandshakeAndFreeze(t, ctx, s3, wire, now)
 		// Run all 8 A.1 baselines (3 pass, 5 fail => allow_a2; P3-DEV-01 passes A.1).
 		for i, pt := range spec3.Tasks {
 			plan, err := s3.BeginBaselineRun(ctx, auth3, pt.TaskID, now)
 			if err != nil {
 				t.Fatalf("BeginBaselineRun(%s): %v", pt.TaskID, err)
 			}
-			launch := runOfflineStageAEpisode(t, ctx, s3.Ledger(), taskByID[pt.TaskID], plan, i < 3, now)
+			launch := runOfflineStageAEpisode(t, ctx, s3, auth3, wire, taskByID[pt.TaskID], plan, i < 3, now)
 			if _, err := s3.CommitBaselineRun(ctx, plan.AttemptID, launch, 300, 0, true, now); err != nil {
 				t.Fatalf("CommitBaselineRun(%s): %v", pt.TaskID, err)
 			}
@@ -1230,7 +1271,14 @@ func TestStageA_TamperedGateAndSupersededRecoveryAndReadOnlyDBHalt(t *testing.T)
 				}},
 			}},
 		})
-		expLaunch, _, err := s3r.Ledger().LaunchAndRegisterDevEpisode(ctx, eca.DevEpisodeLaunchOptions{
+		wire.script([]protocol.ProviderResponse{
+			{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "s1", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 -c \"from reconcile import verify_settlement; verify_settlement(99999, 275, 7)\""}`)}}}},
+			{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "s2", Name: "read_file", Arguments: json.RawMessage(`{"path":"fees.py","start_line":1,"end_line":5}`)}}}},
+			{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "s3", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 -c \"from reconcile import verify_settlement; verify_settlement(99999, 275, 7)\""}`)}}}},
+			{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "s4", Name: "apply_patch", Arguments: patchGoodArgs}}}},
+			{Message: protocol.Message{Content: "Repaired fees.py after controlled exploration."}},
+		})
+		expLaunch, err := s3r.LaunchAuthorizedStageAEpisode(ctx, auth3, planA2.AttemptID, eca.DevEpisodeLaunchOptions{
 			TaskID:                    "P3-DEV-01",
 			IsolationRoot:             t.TempDir(),
 			StateDir:                  t.TempDir(),
@@ -1243,18 +1291,6 @@ func TestStageA_TamperedGateAndSupersededRecoveryAndReadOnlyDBHalt(t *testing.T)
 			ExplorationPipelineConfig: &pipeCfg,
 			EligibleStepIndex:         3,
 			FrozenPrecedentIDs:        []string{frozen.PrecedentID},
-			ProviderFactory: func(config.ResolvedModel) (protocol.Provider, error) {
-				return &p3ScriptedProvider{
-					model: "scripted",
-					responses: []protocol.ProviderResponse{
-						{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "s1", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 -c \"from reconcile import verify_settlement; verify_settlement(99999, 275, 7)\""}`)}}}},
-						{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "s2", Name: "read_file", Arguments: json.RawMessage(`{"path":"fees.py","start_line":1,"end_line":5}`)}}}},
-						{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "s3", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 -c \"from reconcile import verify_settlement; verify_settlement(99999, 275, 7)\""}`)}}}},
-						{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "s4", Name: "apply_patch", Arguments: patchGoodArgs}}}},
-						{Message: protocol.Message{Content: "Repaired fees.py after controlled exploration."}},
-					},
-				}, nil
-			},
 			AgentOptions: &runtime.AgentOptions{
 				Policy:   "full",
 				ModelRef: "offline/scripted",
@@ -1279,4 +1315,266 @@ func TestStageA_TamperedGateAndSupersededRecoveryAndReadOnlyDBHalt(t *testing.T)
 			t.Fatalf("unexpected linked EmpiricalOutcomeRecord across restart: %+v", outcome.EmpiricalOutcomeRecord)
 		}
 	})
+}
+
+func TestStageA_FindingRegressions(t *testing.T) {
+	wire := stageATestXDG(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	manifest := eca.BuildPhase3CorpusSpec()
+	newStore := func(t *testing.T) (*eca.StageAStore, eca.StageAPreregistrationSpec) {
+		t.Helper()
+		s, spec, err := eca.PreregisterStageAOptionA(ctx, filepath.Join(t.TempDir(), "stage.db"), &manifest, eca.FrozenPhase3CorpusManifestSHA256, stageATestPreregRequest(t, "finding-regressions", now))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = s.Close() })
+		return s, spec
+	}
+	t.Run("P1_1_raw_dispatch", func(t *testing.T) {
+		s, spec := newStore(t)
+		pt := spec.Tasks[0]
+		// The accessor may be removed altogether; if retained it must not confer launch authority.
+		access, ok := any(s).(interface {
+			Ledger() *eca.ExplorationEpisodeLedger
+		})
+		if !ok {
+			return
+		}
+		called := false
+		_, _, err := access.Ledger().LaunchAndRegisterDevEpisode(ctx, eca.DevEpisodeLaunchOptions{
+			TaskID: pt.TaskID, PairID: pt.PairID, StratumKey: pt.StratumKey, BaselineControl: true,
+			IsolationRoot: t.TempDir(), AgentOptions: &runtime.AgentOptions{ModelRef: "offline/scripted", MaxSteps: 17},
+			ProviderFactory: func(config.ResolvedModel) (protocol.Provider, error) {
+				called = true
+				return &p3ScriptedProvider{model: "scripted", responses: []protocol.ProviderResponse{{Message: protocol.Message{Content: "finished"}}}}, nil
+			},
+		})
+		if err == nil || called {
+			t.Fatalf("unauthorized launch reached the provider: called=%t err=%v", called, err)
+		}
+	})
+	t.Run("P1_2_stale_handshake", func(t *testing.T) {
+		s, spec := newStore(t)
+		hs, err := s.BeginHandshakeRun(ctx, stageATestOwnerAuth(spec, now), 1, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.CommitHandshakeRun(ctx, hs.AttemptID, 120, 121, 80, 0, true, now); !errors.Is(err, eca.ErrStageATemplatesNotFrozen) {
+			t.Fatalf("committed handshake without metered receipts: %v", err)
+		}
+		if _, err := stageAExecuteHandshake(ctx, s, wire, stageATestOwnerAuth(spec, now), hs.AttemptID, 120, 121, "wrong-template"); !errors.Is(err, eca.ErrStageAPreregistrationTampered) {
+			t.Fatalf("accepted mismatched template text: %v", err)
+		}
+		if _, err := stageAExecuteHandshake(ctx, s, wire, stageATestOwnerAuth(spec, now), hs.AttemptID, 120, 121, "placebo-template-v1"); err != nil {
+			t.Fatal(err)
+		}
+		rev := spec.InitialTemplates
+		rev.PlaceboTemplateSHA256 = eca.ComputeStageASHA256Digest([]byte("different-placebo"))
+		rev.RevisionReason = "recheck revised placebo"
+		if _, err := s.AppendHandshakeTemplateRevision(ctx, rev); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.FreezeTemplatesBeforeBaseline(ctx, now); !errors.Is(err, eca.ErrStageATemplatesNotFrozen) {
+			t.Fatalf("stale handshake accepted: %v", err)
+		}
+	})
+	t.Run("P1_3_nonexistent_failure", func(t *testing.T) {
+		s, _ := newStore(t)
+		auth, _ := stageACompleteHandshakeAndFreeze(t, ctx, s, wire, now)
+		p, err := s.BeginBaselineRun(ctx, auth, "P3-DEV-01", now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.FailAttemptInfra(ctx, p.AttemptID, eca.StageAFailureHTTP5xx, "missing-request", "no durable evidence", 0, 0, false, now); err == nil {
+			t.Fatal("nonexistent request authenticated an infrastructure failure")
+		}
+		stageARecordFailedRequest(t, ctx, s, p.AttemptID, "fabricated-request", eca.StageAFailureHTTP5xx, false)
+		if _, err := s.FailAttemptInfra(ctx, p.AttemptID, eca.StageAFailureHTTP5xx, "fabricated-request", "caller-asserted evidence", 0, 0, false, now); err == nil {
+			t.Fatal("caller-recorded failure authenticated a recovery")
+		}
+	})
+	t.Run("P1_4_incomplete_usage", func(t *testing.T) {
+		s, spec := newStore(t)
+		hs, err := s.BeginHandshakeRun(ctx, stageATestOwnerAuth(spec, now), 1, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.RecordRequestStart(ctx, eca.StageARequestStart{RequestID: "missing-usage", AttemptID: hs.AttemptID, CacheInclusiveInPrompt: true}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.MarkRequestForwarded(ctx, "missing-usage"); err != nil {
+			t.Fatal(err)
+		}
+		st := eca.StageARequestSettlement{RequestID: "missing-usage", Status: eca.StageARequestSucceeded, UsageConfirmed: true, CacheInclusiveInPrompt: true}
+		if err := s.SettleRequest(ctx, st); err == nil {
+			t.Error("settlement cleared lock without usage")
+		}
+		// Independently exercise reconciliation while a different request is still locked.
+		s2, spec2 := newStore(t)
+		hs2, err := s2.BeginHandshakeRun(ctx, stageATestOwnerAuth(spec2, now), 1, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s2.RecordRequestStart(ctx, eca.StageARequestStart{RequestID: st.RequestID, AttemptID: hs2.AttemptID, CacheInclusiveInPrompt: true}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s2.MarkRequestForwarded(ctx, st.RequestID); err != nil {
+			t.Fatal(err)
+		}
+		if err := s2.ReconcileUnconfirmedRequestUsage(ctx, st); err == nil {
+			t.Error("reconciliation cleared lock without usage")
+		}
+	})
+	t.Run("P2_1_duplicate_billing", func(t *testing.T) {
+		s, spec := newStore(t)
+		hs, err := s.BeginHandshakeRun(ctx, stageATestOwnerAuth(spec, now), 1, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, id := range []string{"one", "two", "not-forwarded"} {
+			if err := s.RecordRequestStart(ctx, eca.StageARequestStart{RequestID: id, AttemptID: hs.AttemptID, CacheInclusiveInPrompt: true}); err != nil {
+				t.Fatal(err)
+			}
+			if id == "not-forwarded" {
+				break
+			}
+			if err := s.MarkRequestForwarded(ctx, id); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.SettleRequest(ctx, eca.StageARequestSettlement{RequestID: id, Status: eca.StageARequestSucceeded, PromptTokens: int64Ptr(1), CompletionTokens: int64Ptr(1), CacheInclusiveInPrompt: true, UsageConfirmed: true}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for range 2 {
+			if err := s.ReconcileSub2APIBilling(ctx, "one", "receipt-one", 0.01); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := s.ReconcileSub2APIBilling(ctx, "two", "receipt-one", 0.01); err == nil {
+			t.Error("one charge attributed to two requests")
+		}
+		if err := s.ReconcileSub2APIBilling(ctx, "one", "receipt-one", 0.02); err == nil {
+			t.Error("settled charge overwritten")
+		}
+		if err := s.ReconcileSub2APIBilling(ctx, "not-forwarded", "receipt-two", 0.01); err == nil {
+			t.Error("charged a request that was not forwarded")
+		}
+	})
+}
+
+func stageAExecuteHandshake(ctx context.Context, s *eca.StageAStore, wire *stageAWireFixture, auth *eca.StageAOwnerAuthorization, attemptID string, hint, placebo int64, text string) (int, error) {
+	wire.script([]protocol.ProviderResponse{{Usage: protocol.Usage{PromptTokens: hint}}, {Usage: protocol.Usage{PromptTokens: placebo}}})
+	return s.ExecuteStageAHandshake(ctx, auth, attemptID, "offline/scripted", "locator-prompt-template-v1", text)
+}
+
+func stageARecordFailedRequest(t *testing.T, ctx context.Context, s *eca.StageAStore, attempt, id string, class eca.StageAFailureClass, retry bool) {
+	t.Helper()
+	if err := s.RecordRequestStart(ctx, eca.StageARequestStart{AttemptID: attempt, RequestID: id, CacheInclusiveInPrompt: true, IsRetry: retry}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkRequestForwarded(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SettleRequest(ctx, eca.StageARequestSettlement{RequestID: id, Status: eca.StageARequestFailed, FailureClass: class, CacheInclusiveInPrompt: true, UsageConfirmed: true, PromptTokens: int64Ptr(0), CompletionTokens: int64Ptr(0)}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func stageARunGatewayFailure(t *testing.T, ctx context.Context, wire *stageAWireFixture, s *eca.StageAStore, auth *eca.StageAOwnerAuthorization, attempt string, class eca.StageAFailureClass) string {
+	t.Helper()
+	wire.mu.Lock()
+	wire.failure = class
+	wire.mu.Unlock()
+	_, err := s.LaunchAuthorizedStageAEpisode(ctx, auth, attempt, eca.DevEpisodeLaunchOptions{
+		IsolationRoot: t.TempDir(), AgentOptions: &runtime.AgentOptions{ModelRef: "offline/scripted", Policy: "full"},
+	})
+	if err == nil {
+		t.Fatal("gateway failure unexpectedly completed")
+	}
+	atts, listErr := s.ListAttempts(ctx)
+	if listErr != nil {
+		t.Fatal(listErr)
+	}
+	for _, a := range atts {
+		if a.AttemptID != attempt {
+			continue
+		}
+		if a.Status != eca.StageAAttemptInfraFailed || a.FailureClass != class || a.OriginalRequestID == "" || !a.IncludedInITT || !a.HasUnconfirmedAccounting {
+			t.Fatalf("gateway failure not bound to attempt: %+v (launch error %v)", a, err)
+		}
+		// The loopback fixture positively attests that this rejected request consumed no tokens.
+		if err := s.ReconcileUnconfirmedRequestUsage(ctx, eca.StageARequestSettlement{RequestID: a.OriginalRequestID, PromptTokens: int64Ptr(0), CompletionTokens: int64Ptr(0), CacheInclusiveInPrompt: true, UsageConfirmed: true}); err != nil {
+			t.Fatal(err)
+		}
+		return a.OriginalRequestID
+	}
+	t.Fatalf("missing failed attempt: %v", err)
+	return ""
+}
+
+func TestStageA_SealedVerifierInfraRecoveryAfterRestart(t *testing.T) {
+	wire := stageATestXDG(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	manifest := eca.BuildPhase3CorpusSpec()
+	dbPath := filepath.Join(t.TempDir(), "stage-a-verifier.db")
+	s, _, err := eca.PreregisterStageAOptionA(ctx, dbPath, &manifest, eca.FrozenPhase3CorpusManifestSHA256, stageATestPreregRequest(t, "sealed-verifier-recovery", now))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	auth, _ := stageACompleteHandshakeAndFreeze(t, ctx, s, wire, now)
+	plan, err := s.BeginBaselineRun(ctx, auth, "P3-DEV-01", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A non-allowlisted exception is infrastructure failure, not a wrong answer.
+	wire.script([]protocol.ProviderResponse{
+		{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "broken-env", Name: "write_file", Arguments: json.RawMessage(`{"path":"fees.py","content":"raise ImportError('fixture dependency unavailable')\n"}`)}}}},
+		{Message: protocol.Message{Content: "Offline verifier fixture prepared."}},
+	})
+	launch, err := s.LaunchAuthorizedStageAEpisode(ctx, auth, plan.AttemptID, eca.DevEpisodeLaunchOptions{
+		IsolationRoot: t.TempDir(), AgentOptions: &runtime.AgentOptions{ModelRef: "offline/scripted", Policy: "full"},
+	})
+	if err != nil || !launch.VerifierInfraFailed || launch.VerifierPassed {
+		t.Fatalf("expected sealed verifier infrastructure failure, got infra=%t pass=%t err=%v", launch.VerifierInfraFailed, launch.VerifierPassed, err)
+	}
+	orig, err := s.CommitBaselineRun(ctx, plan.AttemptID, launch, 0, 0, false, now)
+	if err != nil || orig.Status != eca.StageAAttemptInfraFailed || !orig.IncludedInITT || orig.VerifierInfraFailed == nil || !*orig.VerifierInfraFailed {
+		t.Fatalf("infrastructure evidence was lost or treated as completed: %+v, %v", orig, err)
+	}
+	if _, err := s.EvaluateBaselineGate(ctx, now); !errors.Is(err, eca.ErrStageABaselineIncomplete) {
+		t.Fatalf("baseline with pending verifier recovery settled: %v", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, _, err = eca.OpenStageAStore(ctx, dbPath, &manifest, eca.FrozenPhase3CorpusManifestSHA256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	retry, err := s.BeginRecoveryAttempt(ctx, auth, eca.StageARecoveryRequest{
+		OriginalAttemptID: orig.AttemptID, FailureClass: eca.StageAFailureVerifierInfra, RecoveryReason: "verified fixture infrastructure failure", Now: now,
+	})
+	if err != nil || retry.PairID != plan.PairID || !retry.IsRecovery {
+		t.Fatalf("sealed evidence could not authorize same-pair recovery: %+v, %v", retry, err)
+	}
+	good := runOfflineStageAEpisode(t, ctx, s, auth, wire, manifest.Tasks[0], retry, true, now)
+	if _, err := s.CommitBaselineRun(ctx, retry.AttemptID, good, 0, 0, false, now); err != nil {
+		t.Fatal(err)
+	}
+	attempts, err := s.ListAttempts(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range attempts {
+		if a.AttemptID == orig.AttemptID {
+			if a.Status != orig.Status || a.SessionID != orig.SessionID || !a.IncludedInITT {
+				t.Fatalf("original evidence overwritten: %+v", a)
+			}
+			return
+		}
+	}
+	t.Fatal("original verifier infrastructure attempt missing after recovery")
 }
