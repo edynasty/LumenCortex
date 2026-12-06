@@ -4,7 +4,7 @@ go 1.25.0
 
 require (
 	github.com/creack/pty v1.1.24
-	github.com/edynasty/LumenCortex v0.1.4
+	github.com/edynasty/LumenCortex v0.0.0-20261206022407-4f3acecd5004
 	github.com/wailsapp/wails/v2 v2.16.0
 )
 

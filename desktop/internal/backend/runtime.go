@@ -60,7 +60,11 @@ type Runtime struct {
 	activeHandoffs int
 	// host serves the Stable Host Contract over engine and supervisor (DT-04b); it is opened and
 	// closed with them and never owns a runtime of its own.
-	host *hostAdapter
+	host                       *hostAdapter
+	ownerCancel                context.CancelFunc
+	beforeOwnerCommit          func()
+	activateScheduler          func(context.Context, *lcx.Engine) error
+	schedulerActivationUnknown bool
 	// eventKnown reports the event types the Hub stream handles (desktopKnowsEvent when nil); a test
 	// narrows it to drive a type this Desktop does not understand through a real Core.
 	eventKnown func(eventType string) bool
@@ -142,12 +146,14 @@ type AgentConfig struct {
 // (ActiveRunsTruncated when Core bounded the list). Both lists are [] when empty, never null. Core's
 // storage health is not part of it: GetHealth reads it separately (the registered Embedded read, CR-14).
 type WorkspaceState struct {
-	Workspace           string      `json:"workspace"`
-	WorkspaceGeneration uint64      `json:"workspaceGeneration,omitempty"`
-	Sessions            []Session   `json:"sessions"`
-	SessionsMore        bool        `json:"sessionsMore,omitempty"`
-	ActiveRuns          []ActiveRun `json:"activeRuns"`
-	ActiveRunsTruncated bool        `json:"activeRunsTruncated,omitempty"`
+	Workspace                  string      `json:"workspace"`
+	WorkspaceGeneration        uint64      `json:"workspaceGeneration,omitempty"`
+	Sessions                   []Session   `json:"sessions"`
+	SessionsMore               bool        `json:"sessionsMore,omitempty"`
+	ActiveRuns                 []ActiveRun `json:"activeRuns"`
+	ActiveRunsTruncated        bool        `json:"activeRunsTruncated,omitempty"`
+	HostAPI                    string      `json:"hostApi,omitempty"`
+	SchedulerActivationUnknown bool        `json:"schedulerActivationUnknown,omitempty"`
 }
 
 // ActiveRun is a run the Host observes: its session, run id and session epoch, and whether a stop was
@@ -350,55 +356,8 @@ func (r *Runtime) OpenWorkspace(ctx context.Context, path string) (WorkspaceStat
 				return r.State(ctx)
 			}
 		}
-		next, err := lcx.Open(lcx.Options{Workspace: abs, ProviderFactory: r.providerFactory, Eval: execution, Debug: debug})
-		if err != nil {
-			r.mu.Unlock()
-			return WorkspaceState{}, err
-		}
-		nextSupervisor, err := lcx.NewRunSupervisor(next)
-		if err != nil {
-			r.mu.Unlock()
-			_ = next.Close()
-			return WorkspaceState{}, err
-		}
-		release := func(h *hostAdapter) {
-			h.close()
-			nextSupervisor.Close()
-			_ = next.Close()
-		}
-		nextHost, err := openHostAdapter(ctx, next, nextSupervisor)
-		if err != nil {
-			r.mu.Unlock()
-			release(nil)
-			return WorkspaceState{}, err
-		}
-		rebuiltState, err := nextHost.state(ctx)
-		if err != nil {
-			r.mu.Unlock()
-			release(nextHost)
-			return WorkspaceState{}, err
-		}
-		previous := r.engine
-		previousSupervisor := r.supervisor
-		previousHost := r.host
-		r.engine = next
-		r.supervisor = nextSupervisor
-		r.host = nextHost
-		r.workspace = rebuiltState.Workspace
-		r.debugSource = debugSource
-		r.generation++
-		rebuiltState.WorkspaceGeneration = r.generation
-		r.clearWorktreeInspections()
-		r.mu.Unlock()
-
-		previousHost.close()
-		if previousSupervisor != nil {
-			previousSupervisor.Close()
-		}
-		if previous != nil {
-			_ = previous.Close()
-		}
-		return rebuiltState, nil
+		defer r.mu.Unlock()
+		return r.openPreparedWorkspace(ctx, abs, execution, debug, debugSource, true)
 	}
 	execution, err := EvalOptions()
 	if err != nil {
@@ -407,54 +366,76 @@ func (r *Runtime) OpenWorkspace(ctx context.Context, path string) (WorkspaceStat
 	if err := ctx.Err(); err != nil {
 		return WorkspaceState{}, err
 	}
-	next, err := lcx.Open(lcx.Options{Workspace: abs, ProviderFactory: r.providerFactory, Eval: execution, Debug: debug})
-	if err != nil {
-		return WorkspaceState{}, err
-	}
-	nextSupervisor, err := lcx.NewRunSupervisor(next)
-	if err != nil {
-		_ = next.Close()
-		return WorkspaceState{}, err
-	}
-	release := func(h *hostAdapter) {
-		h.close()
-		nextSupervisor.Close()
-		_ = next.Close()
-	}
-	nextHost, err := openHostAdapter(ctx, next, nextSupervisor)
-	if err != nil {
-		release(nil)
-		return WorkspaceState{}, err
-	}
-	state, err := nextHost.state(ctx)
-	if err != nil {
-		release(nextHost)
-		return WorkspaceState{}, err
-	}
+	return r.openPreparedWorkspace(ctx, abs, execution, debug, debugSource, false)
+}
 
-	r.mu.Lock()
-	previous := r.engine
-	previousSupervisor := r.supervisor
-	previousHost := r.host
-	r.engine = next
-	r.supervisor = nextSupervisor
-	r.host = nextHost
-	r.workspace = state.Workspace
-	r.debugSource = debugSource
+// The lifecycle lock is held by the caller. For same-project rebuilds, the caller also
+// holds mu so a new run cannot enter the old owner after the idle check.
+func (r *Runtime) openPreparedWorkspace(ctx context.Context, path string, execution *lcx.EvalOptions, debug *lcx.DebugOptions, debugSource string, locked bool) (WorkspaceState, error) {
+	next, err := lcx.Open(lcx.Options{Workspace: path, ProviderFactory: r.providerFactory, Eval: execution, Debug: debug, DeferScheduler: true})
+	if err != nil {
+		return WorkspaceState{}, err
+	}
+	supervisor, err := lcx.NewRunSupervisor(next)
+	if err != nil {
+		_ = next.Close()
+		return WorkspaceState{}, err
+	}
+	adapter, err := openHostAdapter(ctx, next, supervisor)
+	if err != nil {
+		_ = closeWorkspace(next, supervisor, nil, nil)
+		return WorkspaceState{}, err
+	}
+	state, err := adapter.state(ctx)
+	if err != nil {
+		_ = closeWorkspace(next, supervisor, adapter, nil)
+		return WorkspaceState{}, err
+	}
+	if r.beforeOwnerCommit != nil {
+		r.beforeOwnerCommit()
+	}
+	if !locked {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+	}
+	if err := ctx.Err(); err != nil {
+		_ = closeWorkspace(next, supervisor, adapter, nil)
+		return WorkspaceState{}, err
+	}
+	oldEngine, oldSupervisor, oldHost, oldCancel := r.engine, r.supervisor, r.host, r.ownerCancel
+	ownerCtx, cancel := context.WithCancel(context.Background())
+	r.engine, r.supervisor, r.host, r.ownerCancel = next, supervisor, adapter, cancel
+	r.workspace, r.debugSource = state.Workspace, debugSource
 	r.generation++
 	state.WorkspaceGeneration = r.generation
 	r.clearWorktreeInspections()
-	r.mu.Unlock()
-
-	// The Host stops admitting first, so no Host call reaches a supervisor or Engine being closed.
-	previousHost.close()
-	if previousSupervisor != nil {
-		previousSupervisor.Close()
+	// Gate new callers until the old owner drains and activation returns. After commit, failure
+	// is a warning on the new owner, not a failed switch or evidence of zero admissions.
+	err = closeWorkspace(oldEngine, oldSupervisor, oldHost, oldCancel)
+	if err == nil {
+		if r.activateScheduler != nil {
+			err = r.activateScheduler(ownerCtx, next)
+		} else {
+			err = next.StartScheduler(ownerCtx)
+		}
 	}
-	if previous != nil {
-		_ = previous.Close()
-	}
+	r.schedulerActivationUnknown = err != nil
+	state.SchedulerActivationUnknown = r.schedulerActivationUnknown
 	return state, nil
+}
+
+func closeWorkspace(engine *lcx.Engine, supervisor *lcx.RunSupervisor, adapter *hostAdapter, cancel context.CancelFunc) error {
+	if cancel != nil {
+		cancel()
+	}
+	adapter.close()
+	if supervisor != nil {
+		supervisor.Close()
+	}
+	if engine != nil {
+		return engine.Close()
+	}
+	return nil
 }
 
 func (r *Runtime) Close() error {
@@ -464,6 +445,8 @@ func (r *Runtime) Close() error {
 	engine := r.engine
 	supervisor := r.supervisor
 	closingHost := r.host
+	cancel := r.ownerCancel
+	r.ownerCancel = nil
 	r.engine = nil
 	r.supervisor = nil
 	r.host = nil
@@ -472,14 +455,7 @@ func (r *Runtime) Close() error {
 	r.clearWorktreeInspections()
 	r.mu.Unlock()
 
-	closingHost.close()
-	if supervisor != nil {
-		supervisor.Close()
-	}
-	if engine == nil {
-		return nil
-	}
-	return engine.Close()
+	return closeWorkspace(engine, supervisor, closingHost, cancel)
 }
 
 func (r *Runtime) State(ctx context.Context) (WorkspaceState, error) {
@@ -493,6 +469,7 @@ func (r *Runtime) State(ctx context.Context) (WorkspaceState, error) {
 		return WorkspaceState{}, err
 	}
 	state.WorkspaceGeneration = r.generation
+	state.SchedulerActivationUnknown = r.schedulerActivationUnknown
 	return state, nil
 }
 
@@ -527,6 +504,7 @@ func (h *hostAdapter) state(ctx context.Context) (WorkspaceState, error) {
 		SessionsMore:        page.NextPageToken != "",
 		ActiveRuns:          runs,
 		ActiveRunsTruncated: observed.Truncated,
+		HostAPI:             h.apiVersion,
 	}, nil
 }
 

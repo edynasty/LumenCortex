@@ -196,6 +196,31 @@
         }
       }
     },
+    "worktreeQuarantine": {
+      "description": "Limits of the recoverable worktree quarantine vault (ADR-0005). Read from the global file only (ignored with a warning in a workspace file). Core never deletes vaulted data on its own: these limits decide when a new removal that would quarantine is refused, never when old data is destroyed. The user takes an item back out with `lcx-go worktree quarantine restore` or the Host API 1.3 `worktree.quarantine.restore`.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "maxEntries": {
+          "description": "Retained vault items, interrupted and unrecognized ones included. Absent -> 64.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4096
+        },
+        "maxBytes": {
+          "description": "Regular-file bytes the vault may hold, measured on disk at each admission. Absent -> 17179869184 (16 GiB).",
+          "type": "integer",
+          "minimum": 1048576,
+          "maximum": 17592186044416
+        },
+        "reminderDays": {
+          "description": "Age after which an item is reported as due for disposition. Reporting only: nothing is deleted. Absent -> 7.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 365
+        }
+      }
+    },
     "lsp": {
       "description": "Language servers of one LumenCortex process. Read from the global file only (ignored with a warning in a workspace file): a server is a process on this machine and a project file must not name a command that gets executed. A server starts on the first lsp_* call for its language, is reused for the same workspace and language, and is stopped after lsp.idleTimeoutSeconds unused. Nothing is bundled: a server runs only when its command is on PATH. A workspace with no usable server gets no lsp_* tools, and a call that cannot reach a server tells the model to use search_text or find_files.",
       "type": "object",

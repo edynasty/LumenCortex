@@ -4,6 +4,7 @@ import type { ProgramDebugHost, ProgramDebugState, ProgramDebugGrant, ProgramDeb
 import { debugDiscovery, noteProjectOpened, setDebugDiscovery } from "./debug-discovery";
 import type { EvalKernel, EvalKernelInput, EvalKernelInspection, EvalKernelResult, EvalKernelInterruptOutcome, ProcessInfo } from "./eval-kernel-types";
 import type { WriteLease, WriteLeaseRequest, EditSnapshot } from "./editing-types";
+import type { WorktreeVault, WorktreeVaultItem } from "./worktree-vault-types";
 import type {
   AgentCatalog,
   AgentConfig,
@@ -160,6 +161,8 @@ export type AppAPI = {
   CreateSessionWithRuntime(goal: string, paths: string[], runtimeKind: string, base: string): Promise<Session>;
   GetSessionRuntime(sessionId: string): Promise<SessionRuntime>;
   InspectSessionWorktree(sessionId: string): Promise<WorktreeInspection>;
+  ListWorktreeVault(generation: number): Promise<WorktreeVault>;
+  InspectWorktreeVault(generation: number, id: string): Promise<WorktreeVaultItem>;
   RemoveSessionWorktree(sessionId: string, cleanup: WorktreeCleanup): Promise<WorktreeCleanupOutcome>;
   DeleteSession(sessionId: string, cleanup: WorktreeCleanup): Promise<DeleteSessionOutcome>;
   WorktreeConflicts(): Promise<WorktreeConflict[]>;
@@ -398,6 +401,8 @@ export const bridge = {
   createSessionWithRuntime: (goal: string, paths: string[], runtimeKind: string, base = "HEAD") => api().CreateSessionWithRuntime(goal, paths, runtimeKind, base),
   sessionRuntime: (sessionId: string) => api().GetSessionRuntime(sessionId),
   inspectSessionWorktree: (sessionId: string) => api().InspectSessionWorktree(sessionId),
+  listWorktreeVault: (generation: number) => api().ListWorktreeVault(generation),
+  inspectWorktreeVault: (generation: number, id: string) => api().InspectWorktreeVault(generation, id),
   removeSessionWorktree: (sessionId: string, cleanup: WorktreeCleanup = {}) => api().RemoveSessionWorktree(sessionId, cleanup),
   deleteSession: (sessionId: string, cleanup: WorktreeCleanup = {}) => api().DeleteSession(sessionId, cleanup),
   worktreeConflicts: () => api().WorktreeConflicts(),

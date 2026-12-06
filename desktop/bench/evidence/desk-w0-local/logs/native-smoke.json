@@ -1,0 +1,37 @@
+{
+  "startedAt": "2026-12-06T13:25:36.903Z",
+  "steps": [
+    {
+      "id": "01-ready",
+      "ok": true,
+      "durationMs": 102
+    },
+    {
+      "id": "02-open-project",
+      "ok": true,
+      "durationMs": 203
+    },
+    {
+      "id": "03-project-open",
+      "ok": true,
+      "durationMs": 107
+    },
+    {
+      "id": "04-isolation",
+      "ok": true,
+      "durationMs": 102
+    },
+    {
+      "id": "05-main-pane",
+      "ok": true,
+      "durationMs": 205
+    }
+  ],
+  "screenshots": "unknown",
+  "rendering": {
+    "ok": true,
+    "visibility": "visible",
+    "raf": true,
+    "at": "2026-12-06T13:25:46.098Z"
+  }
+}

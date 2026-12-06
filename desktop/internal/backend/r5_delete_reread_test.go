@@ -69,17 +69,17 @@ func TestR5DeleteRefusesIgnoredFileSeenByRereadBeforeDispatch(t *testing.T) {
 	}
 }
 
-func TestR5DeleteKeepBranchAfterUnchangedRereadRemovesCheckoutAndKeepsBranch(t *testing.T) {
+func TestR5DeleteKeepBranchAfterUnchangedRereadReachesCoreRefusal(t *testing.T) {
 	r, root, session, identity, insp := keepBranchFixture(t)
 	ctx := context.Background()
 	rereadForDelete(t, r, session.ID)
 	dispatched := newDispatchCounter(r)
 
 	out, err := r.DeleteSessionBound(ctx, session.ID, keepBranchDelete(insp))
-	if err != nil || out.Result == nil || !out.Result.Worktree.DirectoryRemoved || !out.Result.Worktree.BranchKept {
+	if err != nil || out.Result != nil || out.Refusal == nil || out.Refusal.Code != WorktreeRefusalAutoMoveUnsupported {
 		t.Fatalf("unchanged KeepBranch Delete = %+v, %v", out, err)
 	}
-	if dispatched.Load() != 1 || exists(identity.Path) || !hasBranch(root, identity.Branch) {
+	if dispatched.Load() != 1 || !exists(identity.Path) || !hasBranch(root, identity.Branch) {
 		t.Fatalf("dispatch=%d checkout=%v branch=%v", dispatched.Load(), exists(identity.Path), hasBranch(root, identity.Branch))
 	}
 }
@@ -128,7 +128,7 @@ func TestR5DeleteRereadMustStartAfterTheConfirmationWasIssued(t *testing.T) {
 
 	r.bindWorktreeInspection(pin, session.ID, same, r.worktreeObservationMark())
 	out, err = r.DeleteSessionBound(ctx, session.ID, cleanup)
-	if err != nil || out.Result == nil || dispatched.Load() != 1 || exists(identity.Path) {
+	if err != nil || out.Result != nil || out.Refusal == nil || out.Refusal.Code != WorktreeRefusalAutoMoveUnsupported || dispatched.Load() != 1 || !exists(identity.Path) {
 		t.Fatalf("re-read after the confirmation: outcome=%+v err=%v dispatch=%d checkout=%v", out, err, dispatched.Load(), exists(identity.Path))
 	}
 }

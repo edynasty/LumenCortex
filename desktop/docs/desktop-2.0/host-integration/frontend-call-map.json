@@ -666,7 +666,8 @@
       "target": "host",
       "coreTypes": 0,
       "callers": [
-        "app/hooks/useSessionRuntimeState.ts"
+        "app/hooks/useSessionRuntimeState.ts",
+        "components/worktree/WorktreeCleanupDialog.tsx"
       ]
     },
     {
@@ -919,6 +920,13 @@
       ]
     },
     {
+      "method": "InspectWorktreeVault",
+      "domain": "workspace",
+      "target": "host",
+      "coreTypes": 1,
+      "callers": []
+    },
+    {
       "method": "InterruptEvalKernel",
       "domain": "execution",
       "target": "host",
@@ -963,6 +971,13 @@
       "callers": [
         "components/sessions/useAllSessions.ts"
       ]
+    },
+    {
+      "method": "ListWorktreeVault",
+      "domain": "workspace",
+      "target": "host",
+      "coreTypes": 3,
+      "callers": []
     },
     {
       "method": "MessagePage",

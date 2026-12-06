@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	lcx "github.com/edynasty/LumenCortex/runtime"
 )
@@ -64,6 +65,13 @@ func useOMPFixture(t *testing.T, workspace string) string {
 	}
 	if err := os.WriteFile(filepath.Join(otherDir, ompOtherName), other, 0o600); err != nil {
 		t.Fatal(err)
+	}
+	// The sort is by mtime, not filename. Separate by more than a coarse timestamp tick.
+	for i, path := range []string{source, filepath.Join(otherDir, ompOtherName)} {
+		stamp := time.Unix(1_790_000_000+int64(i)*60, 0)
+		if err := os.Chtimes(path, stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	t.Setenv("PI_CODING_AGENT_DIR", agentDir)

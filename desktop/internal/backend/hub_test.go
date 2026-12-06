@@ -210,10 +210,9 @@ func TestHubControlPlaneDrivesARealRun(t *testing.T) {
 		t.Fatalf("cancel %+v %v", cancelled, err)
 	}
 	waitIdle(t, r, ctx)
-	stopped := awaitHubAgent(t, r, session.ID, "")
-	if stopped.Live {
-		t.Fatalf("a cancelled run is still live: %+v", stopped)
-	}
+	waitUntil(t, "the Hub cancellation to settle", func() bool {
+		return !awaitHubAgent(t, r, session.ID, "").Live
+	})
 
 	// HB-D14: the Hub's retry of a top-level session is refused before Core is asked. Its run was started
 	// through the Host Start with limits (MaxSteps 4) that Core's Hub retry would not carry; the thread's

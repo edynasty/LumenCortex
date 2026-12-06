@@ -283,9 +283,10 @@ func TestHBS08_SES03_ExactStopNeverStopsAReplacementRun(t *testing.T) {
 	waitFor(t, "run.stopped of the replacement", func() bool {
 		return slices.Contains(runEvents(history(t, app, session.ID)), "run.stopped@"+replacement.RunID)
 	})
-	if got := page.types(session.ID); !containsInOrder(got, []string{"run.started", "session.interrupted", "run.stopped", "run.started", "session.interrupted", "run.stopped"}) {
-		t.Fatalf("the page received %v", got)
-	}
+	// Delivery to the page runs asynchronously after the durable event is visible.
+	waitFor(t, "both complete stop sequences on the page", func() bool {
+		return containsInOrder(page.types(session.ID), []string{"run.started", "session.interrupted", "run.stopped", "run.started", "session.interrupted", "run.stopped"})
+	})
 }
 
 const ses04Env = "LCX_HBS08_SES04_WORKSPACE"

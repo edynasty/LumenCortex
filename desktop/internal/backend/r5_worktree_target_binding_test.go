@@ -184,12 +184,12 @@ func TestR5DeleteRequiresInspectedHeadAndDigestForOwnerRemoval(t *testing.T) {
 		t.Fatalf("refusals changed the fixture: session err=%v checkout exists=%v", err, exists(insp.Path))
 	}
 
-	// The inspected identity itself still removes the target through the Host.
+	// Valid user confirmation reaches Core, which still refuses to move the checkout.
 	valid := unboundIdentity
 	valid.ExpectedHead = insp.Head
 	valid.ExpectedStatusDigest = insp.StatusDigest
 	rereadForDelete(t, r, session.ID)
-	if out, err := r.DeleteSession(ctx, session.ID, valid); err != nil || out.Result == nil || !out.Result.Worktree.DirectoryRemoved {
+	if out, err := r.DeleteSession(ctx, session.ID, valid); err != nil || out.Result != nil || out.Refusal == nil || out.Refusal.Code != WorktreeRefusalAutoMoveUnsupported || !exists(insp.Path) {
 		t.Fatalf("valid bound Delete = %+v, %v", out, err)
 	}
 	if dispatched.Load() != 1 {
@@ -261,7 +261,7 @@ func TestR5RemoveRefusesLocalToWorktreeDriftBeforeDispatch(t *testing.T) {
 // an owner checkout. No Host mutation is dispatched.
 func TestR5DeleteRefusesWorktreeToLocalDriftBeforeDispatch(t *testing.T) {
 	useConfigDir(t)
-	r, _ := worktreeRuntime(t)
+	r, root := worktreeRuntime(t)
 	ctx := context.Background()
 	session, identity := worktreeSession(t, r, "worktree target becomes local")
 	insp, err := r.InspectSessionWorktree(ctx, session.ID)
@@ -270,6 +270,7 @@ func TestR5DeleteRefusesWorktreeToLocalDriftBeforeDispatch(t *testing.T) {
 	}
 	// A direct Core removal (not through Desktop) unbinds the worktree and leaves Desktop's token
 	// intact; the row now reports a local session.
+	resolveFixtureCheckout(t, root, identity.Path)
 	if _, err := r.engine.RemoveSessionWorktree(ctx, session.ID, lcx.WorktreeCleanup{}); err != nil {
 		t.Fatalf("direct Core remove: %v", err)
 	}

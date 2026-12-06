@@ -53,6 +53,8 @@ export const cleanupRefusalLabel: Record<string, keyof AppCopy> = {
   runHeld: "worktreeRefusalRunHeld",
   dependents: "worktreeRefusalDependents",
   refused: "worktreeRefusalRefused",
+  worktree_registration_pending: "worktreeRegistrationPending",
+  worktree_auto_move_unsupported: "worktreeAutoMoveUnsupported",
 };
 
 export const cleanupDependentReason: Record<SessionDependent["reason"], keyof AppCopy> = {
@@ -67,9 +69,8 @@ export const cleanupDependentReason: Record<SessionDependent["reason"], keyof Ap
  * operation, inspectionToken) to a WorktreeCleanup payload whenever owner metadata is present
  * (always true for real Core InspectSessionWorktree and workspace-scoped dialogs, R3-SOL-07).
  *
- * It also carries the inspected HEAD and status digest. For an owner checkout that still exists the
- * backend requires both: they are Desktop's own confirmation of the target (Core 9ccc200 only compares
- * them for a discard), so a removal of a target that was not shown is refused before dispatch.
+ * It also carries the inspected HEAD and status digest. Desktop requires both for an existing owner
+ * checkout and Core 1.3 checks the full confirmation again before any effect.
  */
 export function buildBoundWorktreeCleanup(
   base: WorktreeCleanup,

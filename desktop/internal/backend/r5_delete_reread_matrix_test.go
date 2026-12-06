@@ -103,7 +103,7 @@ func TestR5DeleteRereadMatrixDefaultCleanup(t *testing.T) {
 		t.Fatalf("refused default Delete changed the checkout: draft=%v checkout=%v branch=%v", exists(draft), exists(identity.Path), hasBranch(root, identity.Branch))
 	}
 
-	// Once the checkout is back to a state the user confirms again, that confirmation deletes it.
+	// A renewed confirmation reaches Core, which must refuse without moving the checkout.
 	if err := os.Remove(draft); err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +114,7 @@ func TestR5DeleteRereadMatrixDefaultCleanup(t *testing.T) {
 	rereadForDelete(t, r, session.ID)
 	dispatched := newDispatchCounter(r)
 	out, err := r.DeleteSessionBound(ctx, session.ID, defaultDelete(fresh))
-	if err != nil || out.Result == nil || !out.Result.Worktree.DirectoryRemoved || dispatched.Load() != 1 || exists(identity.Path) {
+	if err != nil || out.Result != nil || out.Refusal == nil || out.Refusal.Code != WorktreeRefusalAutoMoveUnsupported || dispatched.Load() != 1 || !exists(identity.Path) {
 		t.Fatalf("confirmed default Delete = %+v, %v, dispatch=%d checkout=%v", out, err, dispatched.Load(), exists(identity.Path))
 	}
 }
@@ -137,7 +137,7 @@ func TestR5DeleteRereadMatrixDiscard(t *testing.T) {
 		t.Fatalf("refused discard destroyed work: draft=%v newer=%v", exists(draft), exists(newer))
 	}
 
-	// The user confirms the current state: that discard goes through, exactly once.
+	// The new witness reaches Core exactly once without deleting either file.
 	fresh, err := r.InspectSessionWorktree(ctx, session.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -145,7 +145,7 @@ func TestR5DeleteRereadMatrixDiscard(t *testing.T) {
 	rereadForDelete(t, r, session.ID)
 	dispatched := newDispatchCounter(r)
 	out, err := r.DeleteSessionBound(ctx, session.ID, discardDelete(fresh))
-	if err != nil || out.Result == nil || !out.Result.Worktree.Discarded || dispatched.Load() != 1 || exists(identity.Path) {
+	if err != nil || out.Result != nil || out.Refusal == nil || out.Refusal.Code != WorktreeRefusalAutoMoveUnsupported || dispatched.Load() != 1 || !exists(draft) || !exists(newer) {
 		t.Fatalf("confirmed discard = %+v, %v, dispatch=%d checkout=%v", out, err, dispatched.Load(), exists(identity.Path))
 	}
 }
@@ -178,13 +178,14 @@ func TestR5DeleteRereadMatrixLocalToWorktree(t *testing.T) {
 
 func TestR5DeleteRereadMatrixWorktreeToLocal(t *testing.T) {
 	useConfigDir(t)
-	r, _ := worktreeRuntime(t)
+	r, root := worktreeRuntime(t)
 	ctx := context.Background()
-	session, _ := worktreeSession(t, r, "worktree target becomes local")
+	session, identity := worktreeSession(t, r, "worktree target becomes local")
 	insp, err := r.InspectSessionWorktree(ctx, session.ID)
 	if err != nil || insp.Role != lcx.WorktreeOwner {
 		t.Fatalf("owner inspection = %+v, %v", insp, err)
 	}
+	resolveFixtureCheckout(t, root, identity.Path)
 	if _, err := r.engine.RemoveSessionWorktree(ctx, session.ID, lcx.WorktreeCleanup{}); err != nil {
 		t.Fatalf("direct Core remove: %v", err)
 	}
@@ -218,7 +219,7 @@ func TestR5DeleteRereadMatrixGrantRevokedAndEveryDeleteNeedsItsOwnRead(t *testin
 
 	rereadForDelete(t, r, session.ID)
 	out, err = r.DeleteSessionBound(ctx, session.ID, keepBranchDelete(insp))
-	if err != nil || out.Result == nil || !out.Result.Worktree.DirectoryRemoved || !out.Result.Worktree.BranchKept || dispatched.Load() != 2 {
+	if err != nil || out.Result != nil || out.Refusal == nil || out.Refusal.Code != WorktreeRefusalAutoMoveUnsupported || dispatched.Load() != 2 || !exists(identity.Path) || !hasBranch(root, identity.Branch) {
 		t.Fatalf("Delete after a new read = %+v, %v, dispatch=%d", out, err, dispatched.Load())
 	}
 }

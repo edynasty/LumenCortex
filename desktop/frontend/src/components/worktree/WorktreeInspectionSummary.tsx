@@ -1,5 +1,8 @@
 import type { AppCopy } from "../../lib/i18n/app-copy";
-import type { WorktreeInspection } from "../../types";
+import { presentError } from "../../lib/error-presentation";
+import { cleanupDependentReason, cleanupRefusalLabel } from "../../lib/worktree-cleanup";
+import type { WorktreeInspection, WorktreeRefusal } from "../../types";
+import { Icon } from "../primitives/Icon";
 
 const shownItems = 8;
 
@@ -36,6 +39,26 @@ export function WorktreeInspectionSummary({ inspection, labels }: { inspection: 
       )}
     </>
   );
+}
+
+export function WorktreeCleanupFeedback({ refusal, error, labels }: { refusal: WorktreeRefusal | null; error: string; labels: AppCopy }) {
+  return <>
+    {refusal && <div className="worktree-cleanup-refusal" role="alert">
+      <Icon name="failed" size={14} />
+      <div>
+        <p>{labels[cleanupRefusalLabel[refusal.code] ?? "worktreeRefusalChanged"] as string}</p>
+        {refusal.dependents && <ul>
+          {refusal.dependents.map(({ sessionId, reason }) => (
+            <li key={sessionId}><code>{sessionId}</code> {labels[cleanupDependentReason[reason]] as string}</li>
+          ))}
+        </ul>}
+      </div>
+    </div>}
+    {error && <div className="worktree-cleanup-refusal" role="alert">
+      <Icon name="failed" size={14} />
+      <p>{presentError(labels, error)}</p>
+    </div>}
+  </>;
 }
 
 function RiskList({ title, items, note }: { title: string; items: string[]; note?: string }) {

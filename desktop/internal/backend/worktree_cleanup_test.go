@@ -97,13 +97,19 @@ func inspected(t *testing.T, r *Runtime, sessionID string) WorktreeCleanup {
 	return WorktreeCleanup{Discard: &WorktreeDiscard{ExpectHead: in.Head, ExpectStatusDigest: in.StatusDigest}}
 }
 
-func discardInspected(t *testing.T, r *Runtime, sessionID string) WorktreeCleanupResult {
+// Resolve only the temporary fixture's own registration after preserving the checkout.
+func resolveFixtureCheckout(t *testing.T, root, path string) {
+	t.Helper()
+	if err := os.Rename(path, filepath.Join(t.TempDir(), "preserved-checkout")); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, root, "worktree", "remove", "--force", path)
+}
+
+func refuseInspectedDiscard(t *testing.T, r *Runtime, sessionID string) {
 	t.Helper()
 	outcome, err := r.RemoveSessionWorktree(context.Background(), sessionID, inspected(t, r, sessionID))
-	if err != nil || outcome.Result == nil {
-		t.Fatalf("discard: outcome=%+v err=%v", outcome, err)
-	}
-	return *outcome.Result
+	refused(t, outcome, err, WorktreeRefusalAutoMoveUnsupported)
 }
 
 func refused(t *testing.T, outcome WorktreeCleanupOutcome, err error, code string) *WorktreeRefusal {
@@ -120,8 +126,11 @@ func TestWorktreeCleanupOutcomes(t *testing.T) {
 	writeTestCatalog(t, useConfigDir(t), "http://127.0.0.1:1/v1", "test/a")
 	r, root := worktreeRuntime(t)
 
-	t.Run("clean worktree is removed", func(t *testing.T) {
+	t.Run("clean worktree requires local resolution", func(t *testing.T) {
 		session, identity := worktreeSession(t, r, "clean")
+		blocked, err := r.RemoveSessionWorktree(ctx, session.ID, WorktreeCleanup{})
+		refused(t, blocked, err, WorktreeRefusalAutoMoveUnsupported)
+		resolveFixtureCheckout(t, root, identity.Path)
 		outcome, err := r.RemoveSessionWorktree(ctx, session.ID, WorktreeCleanup{})
 		if err != nil || outcome.Result == nil || outcome.Result.Action != "removed" || !outcome.Result.BranchDeleted {
 			t.Fatalf("outcome=%+v err=%v", outcome, err)
@@ -134,7 +143,7 @@ func TestWorktreeCleanupOutcomes(t *testing.T) {
 		}
 	})
 
-	t.Run("dirty refuses, keep branch refuses, inspected discard removes", func(t *testing.T) {
+	t.Run("dirty refuses both default and inspected discard", func(t *testing.T) {
 		session, identity := worktreeSession(t, r, "dirty")
 		writeFile(t, filepath.Join(identity.Path, "draft.txt"), "unsaved\n")
 		outcome, err := r.RemoveSessionWorktree(ctx, session.ID, WorktreeCleanup{})
@@ -147,8 +156,9 @@ func TestWorktreeCleanupOutcomes(t *testing.T) {
 		if !exists(filepath.Join(identity.Path, "draft.txt")) {
 			t.Fatal("a refusal deleted the unsaved file")
 		}
-		if result := discardInspected(t, r, session.ID); !result.Discarded || exists(identity.Path) {
-			t.Fatalf("discard result=%+v", result)
+		refuseInspectedDiscard(t, r, session.ID)
+		if !exists(filepath.Join(identity.Path, "draft.txt")) {
+			t.Fatal("confirmed discard removed an existing checkout")
 		}
 	})
 
@@ -165,7 +175,7 @@ func TestWorktreeCleanupOutcomes(t *testing.T) {
 		if body := readFile(t, filepath.Join(identity.Path, "draft.txt")); body != "first, then more work\n" {
 			t.Fatal("a stale discard destroyed the newer edit")
 		}
-		discardInspected(t, r, session.ID)
+		refuseInspectedDiscard(t, r, session.ID)
 	})
 
 	t.Run("unapplied commits refuse; keep branch keeps them", func(t *testing.T) {
@@ -177,7 +187,10 @@ func TestWorktreeCleanupOutcomes(t *testing.T) {
 			t.Fatalf("refusal inspection=%+v", refusal.Inspection)
 		}
 		outcome, err = r.RemoveSessionWorktree(ctx, session.ID, WorktreeCleanup{KeepBranch: true})
-		if err != nil || outcome.Result == nil || !outcome.Result.BranchKept || !outcome.Result.DirectoryRemoved {
+		refused(t, outcome, err, WorktreeRefusalAutoMoveUnsupported)
+		resolveFixtureCheckout(t, root, identity.Path)
+		outcome, err = r.RemoveSessionWorktree(ctx, session.ID, WorktreeCleanup{KeepBranch: true})
+		if err != nil || outcome.Result == nil || !outcome.Result.BranchKept || outcome.Result.DirectoryRemoved {
 			t.Fatalf("keep branch: outcome=%+v err=%v", outcome, err)
 		}
 		if exists(identity.Path) || !hasBranch(root, identity.Branch) {
@@ -196,8 +209,9 @@ func TestWorktreeCleanupOutcomes(t *testing.T) {
 		if !exists(filepath.Join(identity.Path, ".env")) {
 			t.Fatal("the default deleted an ignored .env")
 		}
-		if result := discardInspected(t, r, session.ID); !slices.Equal(result.IgnoredFiles, []string{".env"}) {
-			t.Fatalf("result=%+v", result)
+		refuseInspectedDiscard(t, r, session.ID)
+		if !exists(filepath.Join(identity.Path, ".env")) {
+			t.Fatal("confirmed discard removed an ignored file")
 		}
 	})
 
@@ -228,6 +242,9 @@ func TestWorktreeCleanupOutcomes(t *testing.T) {
 			t.Fatalf("Start on a missing worktree: err=%v, want INTERNAL", err)
 		}
 		outcome, err := r.RemoveSessionWorktree(ctx, session.ID, WorktreeCleanup{})
+		refused(t, outcome, err, WorktreeRefusalRegistrationPending)
+		gitIn(t, root, "worktree", "remove", "--force", identity.Path)
+		outcome, err = r.RemoveSessionWorktree(ctx, session.ID, WorktreeCleanup{})
 		if err != nil || outcome.Result == nil || outcome.Result.Action != "removed" {
 			t.Fatalf("detach: outcome=%+v err=%v", outcome, err)
 		}
@@ -251,7 +268,12 @@ func TestWorktreeCleanupOutcomes(t *testing.T) {
 			t.Fatalf("a refused deletion removed the session: %v", err)
 		}
 		outcome, err = r.DeleteSession(ctx, session.ID, inspected(t, r, session.ID))
-		if err != nil || outcome.Result == nil || !outcome.Result.Worktree.DirectoryRemoved {
+		if err != nil || outcome.Result != nil || outcome.Refusal == nil || outcome.Refusal.Code != WorktreeRefusalAutoMoveUnsupported || !exists(filepath.Join(identity.Path, "draft.txt")) {
+			t.Fatalf("confirmed delete must preserve checkout: %+v %v", outcome, err)
+		}
+		resolveFixtureCheckout(t, root, identity.Path)
+		outcome, err = r.DeleteSession(ctx, session.ID, WorktreeCleanup{})
+		if err != nil || outcome.Result == nil || outcome.Result.Worktree.DirectoryRemoved {
 			t.Fatalf("delete: outcome=%+v err=%v", outcome, err)
 		}
 		state, err := r.State(ctx)
@@ -313,7 +335,7 @@ func TestBorrowerAndDependentsThroughDesktop(t *testing.T) {
 	writeTestCatalog(t, useConfigDir(t), server.URL+"/v1", "test/a")
 
 	ctx := context.Background()
-	r, _ := worktreeRuntime(t)
+	r, root := worktreeRuntime(t)
 	parent, identity := worktreeSession(t, r, "parent")
 	if _, err := r.StartAgent(ctx, parent.ID, AgentConfig{Policy: "full", MaxSteps: 4}); err != nil {
 		t.Fatal(err)
@@ -357,12 +379,21 @@ func TestBorrowerAndDependentsThroughDesktop(t *testing.T) {
 	outcome, err = r.RemoveSessionWorktree(ctx, child, inspected(t, r, child))
 	refused(t, outcome, err, WorktreeRefusalBorrowed)
 
+	resolveFixtureCheckout(t, root, identity.Path)
 	deleted, err := r.DeleteSession(ctx, parent.ID, WorktreeCleanup{})
-	if err != nil || deleted.Result == nil || !slices.Equal(deleted.Result.DeletedChildren, []string{child}) || !deleted.Result.Worktree.DirectoryRemoved {
+	if err != nil || deleted.Result == nil || !slices.Equal(deleted.Result.DeletedChildren, []string{child}) || deleted.Result.Worktree.DirectoryRemoved {
 		t.Fatalf("delete after the child ended: outcome=%+v err=%v", deleted, err)
 	}
-	if exists(identity.Path) {
-		t.Fatal("the parent's worktree survived its deletion")
+	for _, id := range []string{parent.ID, child} {
+		if _, err := r.GetSession(ctx, id); !isHostCode(err, hostapi.CodeNotFound) {
+			t.Fatalf("deleted session row %s: %v", id, err)
+		}
+		if messages, err := r.RecentMessages(ctx, id, 50); len(messages) != 0 {
+			t.Fatalf("deleted transcript still readable: %d rows, err=%v", len(messages), err)
+		}
+		if history, err := r.EventsHistory(ctx, id, "", 50); len(history.Events) != 0 {
+			t.Fatalf("deleted session history still readable: %d events, err=%v", len(history.Events), err)
+		}
 	}
 }
 

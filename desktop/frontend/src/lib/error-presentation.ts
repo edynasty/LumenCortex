@@ -34,11 +34,13 @@ type ErrorLabels = Pick<
   | "errStartInvalidConfig"
   | "errStartCredentialMissing"
   | "errStartOutcomeUnknown"
+  | "hostErrors"
   | "errArchiveActive"
   | "errGoalTooLarge"
 >;
+type TextErrorLabel = Exclude<keyof ErrorLabels, "hostErrors">;
 
-const labelKey: Record<CoreErrorKey, keyof ErrorLabels> = {
+const labelKey: Record<CoreErrorKey, TextErrorLabel> = {
   databaseInUse: "errDatabaseInUse",
   schemaTooNew: "errSchemaTooNew",
   legacyNodeDatabase: "errLegacyNodeDatabase",
@@ -65,7 +67,7 @@ const labelKey: Record<CoreErrorKey, keyof ErrorLabels> = {
 };
 
 // The copy of each Start refusal reason (start-refusals.json; a test keeps the two lists equal).
-export const startRefusalLabelKey: Record<string, keyof ErrorLabels> = {
+export const startRefusalLabelKey: Record<string, TextErrorLabel> = {
   unknown_model: "errUnknownModel",
   model_without_tool_calling: "errModelWithoutToolCalling",
   unknown_agent: "errUnknownAgent",
@@ -81,7 +83,7 @@ export const startRefusalLabelKey: Record<string, keyof ErrorLabels> = {
 // The Desktop backend's own refusals (desktop-errors.json; a Go test keeps it equal to the bridge's
 // sentinels). They are matched after Core's, whose texts they wrap.
 type DesktopErrorKey = keyof typeof desktopMarkers;
-const desktopLabelKey: Record<DesktopErrorKey, keyof ErrorLabels> = {
+const desktopLabelKey: Record<DesktopErrorKey, TextErrorLabel> = {
   archiveActive: "errArchiveActive",
   goalTooLarge: "errGoalTooLarge",
 };
@@ -104,6 +106,8 @@ export function presentError(labels: ErrorLabels, error: string): string {
   const reason = startRefusalReason(error);
   if (reason) return labels[startRefusalLabelKey[reason]];
   if (isStartOutcomeUnknown(error)) return labels.errStartOutcomeUnknown;
+  const hostCode = /^(?:Error: )?([A-Z_]+|cleanup_pending):/.exec(error)?.[1];
+  if (hostCode && Object.prototype.hasOwnProperty.call(labels.hostErrors, hostCode)) return labels.hostErrors[hostCode as keyof AppCopy["hostErrors"]];
   const desktop = desktopErrorKey(error);
   if (desktop) return labels[desktopLabelKey[desktop]].replace("{limit}", requestLimitText());
   const key = coreErrorKey(error);

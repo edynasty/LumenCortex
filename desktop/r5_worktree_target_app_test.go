@@ -91,11 +91,11 @@ func TestR5AppRefusesOwnerRemovalWithoutInspectedIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, err := app.DeleteSession(session.ID, valid)
-	if err != nil || out.Result == nil || !out.Result.Worktree.DirectoryRemoved {
+	if err != nil || out.Result != nil || out.Refusal == nil || out.Refusal.Code != backend.WorktreeRefusalAutoMoveUnsupported {
 		t.Fatalf("valid bound delete = %+v, %v", out, err)
 	}
-	if _, err := os.Stat(insp.Path); err == nil {
-		t.Fatal("the valid delete left the checkout")
+	if _, err := os.Stat(insp.Path); err != nil {
+		t.Fatalf("Core changed the checkout despite refusal: %v", err)
 	}
 }
 

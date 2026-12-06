@@ -264,10 +264,19 @@ func TestR4DeleteRemoveRejectsCheckoutDriftAndOperationMismatch(t *testing.T) {
 		wantStale(t, "DeleteSession with wrong checkoutPath", out.Refusal, out.Result != nil, err)
 	}
 
-	// 3. Remove the worktree legitimately -> earlier worktree inspection token is invalidated (checkout drifted!).
-	remOut, err := r.RemoveSessionWorktree(ctx, sess.ID, boundCleanupFromInspection(insp, "remove"))
-	if err != nil || remOut.Result == nil {
-		t.Fatalf("valid RemoveSessionWorktree failed: outcome=%+v err=%v", remOut, err)
+	// CR-19 refuses moves; resolve only this checkout locally, then bind a new Remove.
+	out, err := r.RemoveSessionWorktree(ctx, sess.ID, boundCleanupFromInspection(insp, "remove"))
+	refused(t, out, err, WorktreeRefusalAutoMoveUnsupported)
+	resolveFixtureCheckout(t, wsA, insp.Path)
+	resolved, err := r.InspectSessionWorktree(ctx, sess.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleanup := boundCleanupFromInspection(resolved, "remove")
+	cleanup.KeepBranch, cleanup.Discard = true, nil
+	remOut, err := r.RemoveSessionWorktree(ctx, sess.ID, cleanup)
+	if err != nil || remOut.Result == nil || remOut.Result.DirectoryRemoved {
+		t.Fatalf("valid RemoveSessionWorktree after local resolution failed: outcome=%+v err=%v", remOut, err)
 	}
 
 	// Attempting DeleteSession with the pre-remove inspection token (bound to old worktree checkout) MUST refuse!

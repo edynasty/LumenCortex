@@ -1714,6 +1714,22 @@
       ]
     },
     {
+      "method": "InspectWorktreeVault",
+      "params": [
+        "uint64",
+        "string"
+      ],
+      "results": [
+        "core/hostapi.QuarantineItemView",
+        "error"
+      ],
+      "domain": "workspace",
+      "target": "host",
+      "coreTypes": [
+        "core/hostapi.QuarantineItemView"
+      ]
+    },
+    {
       "method": "InterruptEvalKernel",
       "params": [
         "string",
@@ -1791,6 +1807,23 @@
       "domain": "session",
       "target": "host",
       "coreTypes": []
+    },
+    {
+      "method": "ListWorktreeVault",
+      "params": [
+        "uint64"
+      ],
+      "results": [
+        "core/hostapi.QuarantineVaultView",
+        "error"
+      ],
+      "domain": "workspace",
+      "target": "host",
+      "coreTypes": [
+        "core/hostapi.QuarantineItemView",
+        "core/hostapi.QuarantineUsageView",
+        "core/hostapi.QuarantineVaultView"
+      ]
     },
     {
       "method": "MessagePage",
@@ -3466,6 +3499,49 @@
         "callbacks int",
         "toolCalls int",
         "depth int"
+      ]
+    },
+    "core/hostapi.QuarantineItemView": {
+      "kind": "struct",
+      "fields": [
+        "quarantineId string",
+        "state string",
+        "sessionId string ,omitempty",
+        "branch string ,omitempty",
+        "head string ,omitempty",
+        "mode string ,omitempty",
+        "statusDigest string ,omitempty",
+        "treeWitnessDigest string ,omitempty",
+        "checkoutIdentity string ,omitempty",
+        "ignoredCount int ,omitempty",
+        "admittedEntries int",
+        "admittedBytes int64",
+        "currentEntries int64",
+        "currentBytes int64",
+        "unaccountable bool ,omitempty",
+        "quarantinedAt time.Time",
+        "driftedAt *time.Time ,omitempty",
+        "dispositionDue bool ,omitempty"
+      ]
+    },
+    "core/hostapi.QuarantineUsageView": {
+      "kind": "struct",
+      "fields": [
+        "entries int",
+        "bytes int64",
+        "maxEntries int",
+        "maxBytes int64",
+        "reminderDays int",
+        "unaccountable bool ,omitempty",
+        "dispositionDue int ,omitempty"
+      ]
+    },
+    "core/hostapi.QuarantineVaultView": {
+      "kind": "struct",
+      "fields": [
+        "items []core/hostapi.QuarantineItemView",
+        "truncated bool ,omitempty",
+        "usage core/hostapi.QuarantineUsageView"
       ]
     },
     "core/internal/agent.DebugBoundary": {
@@ -5215,7 +5291,9 @@
         "branchKept bool ,omitempty",
         "discarded bool ,omitempty",
         "commits []string ,omitempty",
-        "ignoredFiles []string ,omitempty"
+        "ignoredFiles []string ,omitempty",
+        "quarantined bool ,omitempty",
+        "quarantineId string ,omitempty"
       ]
     },
     "core/runtime.WorktreeConflict": {
@@ -5254,10 +5332,12 @@
       "kind": "struct",
       "fields": [
         "sessionId string",
+        "runtimeKind string ,omitempty",
         "role string ,omitempty",
         "owner string ,omitempty",
         "path string ,omitempty",
         "branch string ,omitempty",
+        "checkoutIdentity string ,omitempty",
         "exists bool",
         "registered bool",
         "branchExists bool",
@@ -5267,6 +5347,8 @@
         "ignoredFiles []string ,omitempty",
         "ignoredTruncated bool ,omitempty",
         "statusDigest string ,omitempty",
+        "treeWitness string ,omitempty",
+        "unverifiable string ,omitempty",
         "unappliedCommits []string ,omitempty",
         "uncertain string ,omitempty"
       ]
@@ -5970,7 +6052,9 @@
         "sessions []desktop/backend.Session",
         "sessionsMore bool ,omitempty",
         "activeRuns []desktop/backend.ActiveRun",
-        "activeRunsTruncated bool ,omitempty"
+        "activeRunsTruncated bool ,omitempty",
+        "hostApi string ,omitempty",
+        "schedulerActivationUnknown bool ,omitempty"
       ]
     },
     "desktop/backend.WorktreeCleanup": {

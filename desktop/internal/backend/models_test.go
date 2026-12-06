@@ -168,9 +168,7 @@ func TestRejectedStartsReportCoreSentinelsAndLeaveTheSessionUnpinned(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Start goes through execution.startIntent: a refusal is Core's typed reason (execution.intent.refusal.v1),
-	// a desktop-side check is refused before any call, and a Core error the Host does not classify is a
-	// bare INTERNAL with no reason (an unset key variable: DT04-CR-16). No Core text reaches the page.
+	// Host 1.3 classifies missing credentials without disclosing the key reference.
 	cases := []struct {
 		name   string
 		cfg    AgentConfig
@@ -182,7 +180,7 @@ func TestRejectedStartsReportCoreSentinelsAndLeaveTheSessionUnpinned(t *testing.
 		{"malformed model", AgentConfig{ModelRef: "nonsense"}, nil, hostapi.StartUnknownModel, ""},
 		{"no tool calling", AgentConfig{ModelRef: "test/notools"}, nil, hostapi.StartModelWithoutTools, ""},
 		{"invalid effort", AgentConfig{Effort: "turbo"}, nil, hostapi.StartInvalidEffort, ""},
-		{"missing key variable", AgentConfig{ModelRef: "nokey/m"}, nil, "", hostapi.CodeInternal},
+		{"missing key variable", AgentConfig{ModelRef: "nokey/m"}, nil, hostapi.StartCredentialMissing, ""},
 		{"invalid policy", AgentConfig{Policy: "root"}, ErrInvalidPolicy, "", ""},
 	}
 	for _, tc := range cases {

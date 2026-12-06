@@ -86,7 +86,11 @@ func TestDesktopWorktreeRuntimeLifecycle(t *testing.T) {
 	if err != nil || outcome.Refusal == nil || outcome.Refusal.Code != WorktreeRefusalDirty {
 		t.Fatalf("safe cleanup of a dirty worktree: outcome=%+v err=%v", outcome, err)
 	}
-	discardInspected(t, r, session.ID)
+	refuseInspectedDiscard(t, r, session.ID)
+	resolveFixtureCheckout(t, root, identity.Path)
+	if out, err := r.RemoveSessionWorktree(context.Background(), session.ID, WorktreeCleanup{}); err != nil || out.Result == nil || out.Result.DirectoryRemoved {
+		t.Fatalf("detach after local resolution: %+v %v", out, err)
+	}
 	after, err := r.SessionRuntime(context.Background(), session.ID)
 	if err != nil {
 		t.Fatal(err)

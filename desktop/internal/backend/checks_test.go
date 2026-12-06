@@ -144,6 +144,8 @@ func TestCheckResultsPageAndArtifactsReadAsText(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitIdle(t, r, ctx)
+	// Wait for this supervisor's teardown, not just the terminal session projection.
+	waitUntil(t, "the first run to release its lease", func() bool { return !r.supervisor.Active(session.ID) })
 	if _, err := r.ContinueAgent(ctx, session.ID, "again", cfg); err != nil {
 		t.Fatal(err)
 	}

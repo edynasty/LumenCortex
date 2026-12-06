@@ -1,0 +1,11 @@
+{
+  "Path": "github.com/edynasty/LumenCortex",
+  "Version": "v0.0.0-20261206022407-4f3acecd5004",
+  "Sum": "h1:3MXbNvMUibAM2c0BoXRa5a7VNWm2oozPfM/v8qPy3PY=",
+  "GoModSum": "h1:iRNBN9mNuo9qioUUPESgpKj/vOOaHiTjVGwTo9TYGqE=",
+  "Origin": {
+    "VCS": "git",
+    "URL": "https://github.com/edynasty/LumenCortex",
+    "Hash": "4f3acecd50044920071400003ff80c41af79c88b"
+  }
+}

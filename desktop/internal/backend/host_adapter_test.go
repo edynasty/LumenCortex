@@ -258,7 +258,7 @@ func TestHostDeleteRefusesWithoutGrantAndNeverFallsBack(t *testing.T) {
 	defer server.Close()
 	defer close(release)
 	writeTestCatalog(t, useConfigDir(t), server.URL+"/v1", "test/a")
-	r, _ := worktreeRuntime(t)
+	r, root := worktreeRuntime(t)
 	ctx := context.Background()
 	session, identity := worktreeSession(t, r, "a session the user deletes")
 
@@ -292,9 +292,10 @@ func TestHostDeleteRefusesWithoutGrantAndNeverFallsBack(t *testing.T) {
 		t.Fatalf("Delete of an unknown session = %+v, %v; want NOT_FOUND", outcome, err)
 	}
 
+	resolveFixtureCheckout(t, root, identity.Path)
 	outcome, err = r.DeleteSession(ctx, session.ID, WorktreeCleanup{})
-	if err != nil || outcome.Result == nil || outcome.Result.SessionID != session.ID || outcome.Result.Worktree.Action != "removed" || !outcome.Result.Worktree.DirectoryRemoved {
-		t.Fatalf("Delete = %+v, %v; want the session deleted with its worktree", outcome, err)
+	if err != nil || outcome.Result == nil || outcome.Result.SessionID != session.ID || outcome.Result.Worktree.DirectoryRemoved {
+		t.Fatalf("Delete = %+v, %v; want the session deleted after local resolution", outcome, err)
 	}
 	if _, err := r.GetSession(ctx, session.ID); err == nil || exists(identity.Path) {
 		t.Fatalf("after Delete: session err=%v, worktree exists=%v", err, exists(identity.Path))

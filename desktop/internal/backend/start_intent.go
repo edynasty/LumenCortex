@@ -200,6 +200,9 @@ func (h *hostAdapter) start(ctx context.Context, req hostapi.StartIntentRequest)
 	if receipt.Phase != hostapi.PhaseAdmitted && receipt.Phase != hostapi.PhaseSettled {
 		return StartOutcome{}, &StartOutcomeUnknown{Cause: fmt.Errorf("receipt phase %q", receipt.Phase)}
 	}
+	if receipt.Outcome == hostapi.OutcomeUnknown {
+		return StartOutcome{}, &StartOutcomeUnknown{Cause: hostapi.NewError(hostapi.CodeOutcomeUnknown, "")}
+	}
 	out := StartOutcome{
 		SessionID: sessionID, RunID: receipt.RunID, Phase: string(receipt.Phase),
 		Outcome: string(receipt.Outcome), Settlement: receipt.SettlementKind,
@@ -230,7 +233,7 @@ func rejection(receipt *hostapi.Error, answered error) *hostapi.Error {
 // retry contract is after_reconcile, or a failure outside the Host's error shape.
 func needsReconcile(err error) bool {
 	e, ok := hostapi.AsError(err)
-	return !ok || e.Retry == hostapi.RetryAfterReconcile
+	return !ok || e.Retry == hostapi.RetryAfterReconcile || e.Code == hostapi.CodeOutcomeUnknown || e.Code == hostapi.CodeReconciliationRequired
 }
 
 // startError is the page's form of a refused Start. Code and retry decide first: RUN_HELD and

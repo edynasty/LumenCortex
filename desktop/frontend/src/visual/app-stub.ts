@@ -396,6 +396,8 @@ export function visualApp(projectOpen: boolean, withSessions = true): AppAPI {
       return state(open);
     },
     GetState: async () => state(open),
+    ListWorktreeVault: async () => ({ items: [], usage: { entries: 0, bytes: 0, maxEntries: 0, maxBytes: 0 } }),
+    InspectWorktreeVault: async () => { throw new Error("NOT_FOUND: no vault entry"); },
     GetHealth: async () => health,
     ListSessions: async (limit, pageToken) => {
       const offset = Number(pageToken || 0);

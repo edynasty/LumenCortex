@@ -23,6 +23,7 @@ build/local/
 build/probe/
 build/candidates/
 build/releases/
+build/wave0/
 
 # Test and tooling artifacts
 frontend/test-results/

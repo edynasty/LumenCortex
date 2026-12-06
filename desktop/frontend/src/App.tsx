@@ -29,9 +29,7 @@ import { workbench } from "./workbench/store/store";
 import { useComposerTargets } from "./app/hooks/useComposerTargets";
 import { pruneComposerQuotes, useComposerQuotes } from "./app/hooks/useEditorSelectionQuotes";
 
-// The Agent panel's new conversation keeps its own unsent text; the Agents one is under "".
 const PANEL_NEW_DRAFT = "panel:new";
-
 export default function App() {
   const [locale, setLocale] = useState<Locale>(initialLocale);
   const [themePreference, setThemePreference] = useThemePreference();
@@ -59,8 +57,7 @@ export default function App() {
     opening,
     pickWorkspace: pickWorkspaceState,
     openWorkspace: openWorkspaceState,
-  } = useWorkspaceController({ setError });
-  // The switch resets the project's per-window state; a running thread asks first (useProjectSwitch).
+  } = useWorkspaceController({ setError, activationWarning: t.schedulerActivationUnknown });
   const projectSwitch = useProjectSwitch({
     workspace: state.workspace,
     activeRuns: state.activeRuns.length,
@@ -88,9 +85,6 @@ export default function App() {
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("task");
   const [worktreeCleanupTarget, setWorktreeCleanupTarget] = useState<WorktreeCleanupTarget | null>(null);
 
-  // What every composer shares: the window's drafts, agent catalog, permission and remembered model
-  // (docs/desktop-2.0/module-3-ide/DESIGN.md §3.4). Each conversation keeps its own agent, model and
-  // attachments, so each composer sends what it shows.
   const drafts = useComposerDrafts();
   const quoteStore = useComposerQuotes();
   // Quotes live as long as their project and thread (CP-F03): another project's leave when the window

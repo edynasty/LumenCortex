@@ -355,17 +355,22 @@
       "binding": "DeleteSession",
       "classification": "MIGRATED_HOST",
       "domain": "session",
-      "coreCalls": [],
+      "coreCalls": [
+        "(runtime.WorktreeInspection).Expectation"
+      ],
       "hostCalls": [
         "(*hostclient.Client).Capability",
         "(*hostclient.Client).DeleteSession",
         "(*hostclient.Client).GetSessionRow",
         "(*hostclient.Client).Session"
       ],
-      "reason": "DT-04 (CR-11 P2 minimal): session.delete through the Host. PRECONDITION_FAILED is the generic refusal 'refused' (no reason, no inspection; the dialog reads InspectSessionWorktree again), RUN_HELD -> runHeld, LEASE_CONFLICT -> busy; PERMISSION_DENIED, NOT_FOUND and failures (including a deletion Core left cleanup_pending, which Core finishes) stay errors. No Engine fallback. The rich dialog (dependents list, borrowed vs changed, fresh inspection in the refusal) waits for CR-11 refusal details (P2/P3). R5 (DT04-CR-19): when the call carries an inspection token, sessions.read (GetSessionRow) is read before dispatch to compare the session's recorded runtime kind with the inspected target; a known difference refuses with zero mutations, a NOT_FOUND row is left to the Host's own delete (a cleanup_pending deletion must stay resumable), and any other read failure stops the delete. The row read is not an atomic compare-and-swap. OPUS-R5-D01: the token is accepted only after an InspectSessionWorktree call (its own registered binding) that started after the token was issued observed the same target; the cleanup dialog makes that call immediately before the delete, and a read that observed a change invalidates the token. This binding still makes no Engine call, and the re-read is not a lock.",
+      "transitionCalls": {
+        "(runtime.WorktreeInspection).Expectation": "Converts the inspected witness to the Host 1.3 confirmation DTO without an Engine effect."
+      },
+      "reason": "Host session.delete only. Wails passes the inspected witness and requires the 1.3 confirmation capability. Registration/move refusals require local resolution and a new witness; ambiguous outcomes are not success and are not replayed.",
       "embeddedOnly": false,
-      "targetPhase": "HP-P1C (v1.0 session.delete)",
-      "retireSlice": "DT-04 (done)"
+      "targetPhase": "Wave 0 (Host 1.3 delete confirmation)",
+      "retireSlice": "DESK-W0 (done)"
     },
     {
       "binding": "DeleteSkill",
@@ -1321,6 +1326,21 @@
       "retireSlice": "HP-P3 consumer slice"
     },
     {
+      "binding": "InspectWorktreeVault",
+      "classification": "MIGRATED_HOST",
+      "domain": "workspace",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).QuarantineInspect",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "Read-only Host 1.3 Vault metadata scoped to the current Desktop workspace owner.",
+      "embeddedOnly": false,
+      "targetPhase": "Wave 0 (Host 1.3)",
+      "retireSlice": "DESK-W0 (done)"
+    },
+    {
       "binding": "InterruptEvalKernel",
       "classification": "DEFERRED_P4",
       "domain": "execution",
@@ -1384,6 +1404,21 @@
       "retireSlice": "DT-04 CR-01 (done)"
     },
     {
+      "binding": "ListWorktreeVault",
+      "classification": "MIGRATED_HOST",
+      "domain": "workspace",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).QuarantineList",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "Read-only Host 1.3 Vault listing scoped to the current Desktop workspace owner.",
+      "embeddedOnly": false,
+      "targetPhase": "Wave 0 (Host 1.3)",
+      "retireSlice": "DESK-W0 (done)"
+    },
+    {
       "binding": "MessagePage",
       "classification": "MIGRATED_HOST",
       "domain": "session",
@@ -1439,10 +1474,13 @@
       "domain": "workspace",
       "coreCalls": [
         "(*host.Embedded).Close",
+        "(*host.GrantGate).Close",
         "(*runtime.Engine).Close",
         "(*runtime.Engine).Events",
+        "(*runtime.Engine).StartScheduler",
         "(*runtime.RunSupervisor).Close",
         "host.NewEmbedded",
+        "host.NewGrantGate",
         "runtime.NewRunSupervisor",
         "runtime.Open"
       ],
@@ -1450,11 +1488,12 @@
         "(*hostclient.Client).ActiveRuns",
         "(*hostclient.Client).Capability",
         "(*hostclient.Client).DescribeWorkspace",
+        "(*hostclient.Client).Handshake",
         "(*hostclient.Client).ListSessionRows",
         "(*hostclient.Client).Workspace",
         "hostclient.Dial"
       ],
-      "reason": "lifecycle owner: opens the one Engine and RunSupervisor and the host.Embedded over them; not a business call",
+      "reason": "Embedded lifecycle owner: prepare with scheduler deferred, close prior owner and activate only after committing new ownership.",
       "precondition": "Embedded profile only; a daemon profile must not open an Engine",
       "embeddedOnly": true,
       "targetPhase": "HP-P2 (daemon client)",
@@ -1520,10 +1559,13 @@
       "domain": "workspace",
       "coreCalls": [
         "(*host.Embedded).Close",
+        "(*host.GrantGate).Close",
         "(*runtime.Engine).Close",
         "(*runtime.Engine).Events",
+        "(*runtime.Engine).StartScheduler",
         "(*runtime.RunSupervisor).Close",
         "host.NewEmbedded",
+        "host.NewGrantGate",
         "runtime.NewRunSupervisor",
         "runtime.Open"
       ],
@@ -1531,6 +1573,7 @@
         "(*hostclient.Client).ActiveRuns",
         "(*hostclient.Client).Capability",
         "(*hostclient.Client).DescribeWorkspace",
+        "(*hostclient.Client).Handshake",
         "(*hostclient.Client).ListSessionRows",
         "(*hostclient.Client).Workspace",
         "hostclient.Dial"
@@ -1663,10 +1706,13 @@
       "classification": "DEFERRED_P3",
       "domain": "workspace",
       "coreCalls": [
+        "(*host.GrantGate).Capture",
+        "(*host.GrantGate).HoldGeneration",
         "(*runtime.Engine).InspectSessionWorktree",
-        "(*runtime.Engine).RemoveSessionWorktree"
+        "(*runtime.Engine).RemoveSessionWorktree",
+        "(runtime.WorktreeInspection).Expectation"
       ],
-      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope. R5 (DT04-CR-19): the Embedded seam re-inspects the target immediately before dispatch (*runtime.Engine).InspectSessionWorktree and refuses a target that already differs from the inspection the user confirmed (role, owner, path, branch, presence, registration, head, status digest, certainty). Core's own lease and cleanup matrix remain the authority; the check is a known-stale stop, not a lock.",
+      "reason": "Embedded-only Remove transition; no Host Remove RPC. Core re-inspects the exact witness under its lease. Desktop checks the live grant through dispatch and never moves the checkout or prunes registrations.",
       "embeddedOnly": true,
       "targetPhase": "HP-P3",
       "retireSlice": "HP-P3 consumer slice"

@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 	"errors"
+	"sync"
 
 	"github.com/edynasty/LumenCortex/host"
 	"github.com/edynasty/LumenCortex/hostapi"
@@ -35,12 +36,30 @@ var HostClientVersion = "0.0.0-dev"
 var hostIntentAuthority = host.IntentAuthority{Policy: hostapi.PolicyFull, Delegation: "isolated"}
 
 type hostAdapter struct {
-	embedded *host.Embedded
-	client   *hostclient.Client
+	embedded   *embeddedHost
+	client     *hostclient.Client
+	apiVersion string
+	apiMinor   int
 	// startIntentHook, when set by a test, replaces the execution.startIntent call (to lose an answer).
 	startIntentHook func(context.Context, hostapi.StartIntentRequest) (hostapi.CommandReceipt, error)
 	// rowReadHook, when set by a test, fails a session row read before it is sent (a read after a write).
 	rowReadHook func(sessionID string) error
+}
+
+// Embedded has no Remove RPC. Guard the legacy Remove transition through the same
+// Desktop-owned grant update entry point as the Embedded transport.
+type embeddedHost struct {
+	*host.Embedded
+	removeGate *host.GrantGate
+	grantMu    sync.Mutex
+}
+
+func (h *embeddedHost) SetGrants(grants []string) {
+	h.grantMu.Lock()
+	defer h.grantMu.Unlock()
+	h.removeGate.SetGrants([]string{})
+	h.Embedded.SetGrants(grants)
+	h.removeGate.SetGrants(grants)
 }
 
 // startIntent sends execution.startIntent once.
@@ -70,22 +89,28 @@ func openHostAdapter(ctx context.Context, engine *lcx.Engine, supervisor *lcx.Ru
 		_ = embedded.Close()
 		return nil, err
 	}
-	return &hostAdapter{embedded: embedded, client: client}, nil
+	selected := client.Handshake().HostAPI
+	_, minor, _ := hostapi.ParseVersion(selected) // Dial validated the selected major/version.
+	return &hostAdapter{embedded: &embeddedHost{Embedded: embedded, removeGate: host.NewGrantGate(nil, nil)}, client: client, apiVersion: selected, apiMinor: minor}, nil
 }
 
 // close stops admitting Host calls. It runs before the supervisor and the Engine close.
 func (h *hostAdapter) close() {
 	if h != nil {
+		h.embedded.removeGate.Close()
 		_ = h.embedded.Close()
 	}
 }
 
-// supported refuses a capability this server does not implement or cannot serve now, before the
-// call. Whether the principal may use it is the Host's decision at the call, never a cached one.
+// supported checks the negotiated capabilities. The server still enforces live authorization on
+// every call; a permitted handshake is not permission to reuse a prior response.
 func (h *hostAdapter) supported(capability string) error {
 	status := h.client.Capability(capability)
 	if !status.Supported || !status.Available {
 		return hostapi.NewError(hostapi.CodeNotSupported, "")
+	}
+	if !status.Permitted {
+		return hostapi.NewError(hostapi.CodePermissionDenied, "")
 	}
 	return nil
 }

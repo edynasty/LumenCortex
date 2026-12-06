@@ -177,8 +177,11 @@ test("⌘L in the editor quotes the selection into the panel's composer as an ex
   await expect(quotes).toHaveCount(0);
 
   // Lines 1-3 selected by keyboard; the selection ends at the start of line 4, which it does not take.
+  // Monaco binds cursorTop to Meta+ArrowUp on macOS and Control+Home on Linux/Windows
+  // (Control+ArrowUp scrolls the viewport on Linux instead of moving the cursor).
+  const cursorTop = process.platform === "darwin" ? "Meta+ArrowUp" : "Control+Home";
   await code.locator(".view-line").first().click();
-  await page.keyboard.press("ControlOrMeta+ArrowUp");
+  await page.keyboard.press(cursorTop);
   for (let i = 0; i < 3; i += 1) await page.keyboard.press("Shift+ArrowDown");
   await page.keyboard.press("ControlOrMeta+l");
   await expect(newConversation(page)).toBeFocused();
@@ -187,6 +190,7 @@ test("⌘L in the editor quotes the selection into the panel's composer as an ex
   await expect(chip).toHaveAttribute("title", /^Editor selection excerpt: README\.md, lines 1-3\nProject checkout · revision .+\nSent as message text, not a reference Core recorded$/);
   // The same selection again is the same excerpt.
   await code.locator(".view-line").first().click();
+  await page.keyboard.press(cursorTop);
   for (let i = 0; i < 3; i += 1) await page.keyboard.press("Shift+ArrowDown");
   await page.keyboard.press("ControlOrMeta+l");
   await expect(chip).toHaveCount(1);

@@ -336,15 +336,17 @@ type WorktreeRefusal struct {
 }
 
 const (
-	WorktreeRefusalDirty      = "dirty"
-	WorktreeRefusalUnapplied  = "unapplied"
-	WorktreeRefusalIgnored    = "ignored"
-	WorktreeRefusalOwnership  = "ownership"
-	WorktreeRefusalBorrowed   = "borrowed"
-	WorktreeRefusalStale      = "stale"
-	WorktreeRefusalBusy       = "busy"
-	WorktreeRefusalRunHeld    = "runHeld"
-	WorktreeRefusalDependents = "dependents"
+	WorktreeRefusalDirty               = "dirty"
+	WorktreeRefusalUnapplied           = "unapplied"
+	WorktreeRefusalIgnored             = "ignored"
+	WorktreeRefusalOwnership           = "ownership"
+	WorktreeRefusalBorrowed            = "borrowed"
+	WorktreeRefusalStale               = "stale"
+	WorktreeRefusalBusy                = "busy"
+	WorktreeRefusalRunHeld             = "runHeld"
+	WorktreeRefusalDependents          = "dependents"
+	WorktreeRefusalRegistrationPending = string(hostapi.WorktreeRefusalRegistrationPending)
+	WorktreeRefusalAutoMoveUnsupported = string(hostapi.WorktreeRefusalAutoMoveUnsupported)
 	// WorktreeRefusalRefused is the Host's generic refusal of a deletion (PRECONDITION_FAILED): a
 	// dependent session, a worktree no longer in the inspected state, an unapplied or ignored change,
 	// an uncertain binding or a background job still running. The Host does not say which (DT04-CR-11),
@@ -396,6 +398,8 @@ func (r *Runtime) worktreeRefusal(pin workspacePin, sessionID string, err error,
 		err  error
 		code string
 	}{
+		{lcx.ErrWorktreeRegistrationPending, WorktreeRefusalRegistrationPending},
+		{lcx.ErrWorktreeAutoMoveUnsupported, WorktreeRefusalAutoMoveUnsupported},
 		{lcx.ErrWorktreeDirty, WorktreeRefusalDirty},
 		{lcx.ErrWorktreeUnapplied, WorktreeRefusalUnapplied},
 		{lcx.ErrWorktreeIgnored, WorktreeRefusalIgnored},
@@ -532,6 +536,8 @@ func worktreeIdentityDrift(recorded, current lcx.WorktreeInspection) error {
 		return fmt.Errorf("%w: checkout changed from %q to %q", ErrDeleteTargetStale, recorded.Path, current.Path)
 	case recorded.Branch != current.Branch:
 		return fmt.Errorf("%w: branch changed from %q to %q", ErrDeleteTargetStale, recorded.Branch, current.Branch)
+	case recorded.CheckoutIdentity != current.CheckoutIdentity:
+		return fmt.Errorf("%w: checkout identity changed", ErrDeleteTargetStale)
 	case recorded.Exists != current.Exists:
 		return fmt.Errorf("%w: checkout presence changed", ErrDeleteTargetStale)
 	case recorded.Registered != current.Registered:
@@ -589,15 +595,11 @@ func deleteRuntimeDrift(inspected lcx.WorktreeInspection, runtime *SessionRuntim
 // deleteTargetRuntimeDrift reads the Host's session row (sessions.read) and applies deleteRuntimeDrift
 // before a Host-only Delete is dispatched.
 //
-// A row Core does not know is left to the Host's own delete: a deletion left cleanup_pending must be
-// resumable, and an unknown session is the Host's NOT_FOUND. Any other read failure stops the delete
-// before dispatch: without the row Desktop cannot prove the target, so it does not act.
+// A missing row is not fresh authorization to resume a deletion that may have committed.
+// Leave cleanup to Core; stop on any failed authoritative read.
 func (r *Runtime) deleteTargetRuntimeDrift(ctx context.Context, h *hostAdapter, sessionID string, rec worktreeInspectionRecord) error {
 	row, err := h.sessionRow(ctx, sessionID)
 	if err != nil {
-		if isHostCode(err, hostapi.CodeNotFound) {
-			return nil
-		}
 		return err
 	}
 	return deleteRuntimeDrift(rec.inspection, row.Runtime)
@@ -660,6 +662,11 @@ func (r *Runtime) removeSessionWorktree(ctx context.Context, sessionID string, c
 		}
 		return WorktreeCleanupOutcome{}, err
 	}
+	generation, err := pin.host.embedded.removeGate.Capture(hostapi.CapSessionsDelete)
+	if err != nil {
+		return WorktreeCleanupOutcome{}, err
+	}
+	opts := cleanup.toCore()
 	if hasRecord {
 		// Known-stale stop: compare the target the user confirmed with the target Core reports now.
 		// This is read-only and best-effort; Core re-inspects under its exclusive lease and its own
@@ -672,12 +679,18 @@ func (r *Runtime) removeSessionWorktree(ctx context.Context, sessionID string, c
 			refusal, _ := staleTargetRefusal(err)
 			return WorktreeCleanupOutcome{Refusal: refusal}, nil
 		}
+		opts.Expect = rec.inspection.Expectation()
 	}
 	if r.deleteDispatchHook != nil {
 		r.deleteDispatchHook("remove", pin.workspace, pin.generation, sessionID)
 	}
+	release, err := pin.host.embedded.removeGate.HoldGeneration(ctx, hostapi.CapSessionsDelete, generation, hostapi.CapSessionDeleteConfirm)
+	if err != nil {
+		return WorktreeCleanupOutcome{}, err
+	}
+	defer release()
 	observedAfter := r.worktreeObservationMark()
-	result, err := pin.engine.RemoveSessionWorktree(ctx, sessionID, cleanup.toCore())
+	result, err := pin.engine.RemoveSessionWorktree(ctx, sessionID, opts)
 	if err != nil {
 		if refusal := r.worktreeRefusal(pin, sessionID, err, observedAfter); refusal != nil {
 			return WorktreeCleanupOutcome{Refusal: refusal}, nil
@@ -689,12 +702,8 @@ func (r *Runtime) removeSessionWorktree(ctx context.Context, sessionID string, c
 }
 
 // DeleteSession deletes the session, its worktree under the same matrix, and its finished temporary
-// subagents through the Host's session.delete (DT-04, MIGRATED_HOST). It is a different operation from
-// removing the worktree: the session and its transcript are gone afterwards. Core authorizes the
-// deletion and each of its effects (jobs, worktree, fence); a refusal is reported, never retried
-// through the Engine. A failure after Core committed the deletion as cleanup_pending is an error: Core
-// owns finishing it (the next deletion of the session or the next Open), and the page does not
-// present the session as deleted.
+// subagents through Host session.delete. Unlike removing the worktree, it also deletes the transcript.
+// An unresolved or cleanup-pending answer is never a success or a signal to replay.
 //
 // When the call carries an inspection token, the session's runtime kind is re-read through the Host
 // row before dispatch: a local target that became a worktree (or the reverse) is refused. The Host
@@ -736,6 +745,9 @@ func (r *Runtime) deleteSession(ctx context.Context, sessionID string, cleanup W
 		}
 		return DeleteSessionOutcome{}, err
 	}
+	if requireBinding && h.apiMinor < 3 {
+		return DeleteSessionOutcome{}, hostapi.NewError(hostapi.CodeVersionIncompatible, "confirmed deletion requires Host API 1.3")
+	}
 	if hasRecord {
 		if err := r.deleteTargetRuntimeDrift(ctx, h, sessionID, rec); err != nil {
 			if refusal, ok := staleTargetRefusal(err); ok {
@@ -754,11 +766,27 @@ func (r *Runtime) deleteSession(ctx context.Context, sessionID string, cleanup W
 		r.deleteDispatchHook("delete", pin.workspace, pin.generation, sessionID)
 	}
 	req := hostapi.DeleteSessionRequest{Scope: h.client.Session(sessionID), KeepBranch: cleanup.KeepBranch}
+	if h.apiMinor >= 3 {
+		req.RequiredCapabilities = []string{hostapi.CapSessionDeleteConfirm}
+		if hasRecord {
+			exp := rec.inspection.Expectation()
+			req.Expect = &hostapi.WorktreeExpectation{RuntimeKind: exp.RuntimeKind, Role: exp.Role,
+				Branch: exp.Branch, CheckoutIdentity: exp.CheckoutIdentity, Head: exp.Head,
+				StatusDigest: exp.StatusDigest, HasIgnored: exp.HasIgnored}
+		}
+	}
 	if cleanup.Discard != nil {
 		req.Discard = &hostapi.WorktreeDiscard{ExpectHead: cleanup.Discard.ExpectHead, ExpectStatusDigest: cleanup.Discard.ExpectStatusDigest}
 	}
 	result, err := h.client.DeleteSession(ctx, req)
 	if err != nil {
+		if needsReconcile(err) {
+			r.invalidateWorktreeInspectionsForSession(sessionID)
+			return DeleteSessionOutcome{}, unresolvedHostError(err)
+		}
+		if isHostCode(err, hostapi.CodePreconditionFailed) || isHostCode(err, hostapi.CodeNotSupported) {
+			r.invalidateWorktreeInspectionsForSession(sessionID)
+		}
 		if refusal := hostDeleteRefusal(err); refusal != nil {
 			return DeleteSessionOutcome{Refusal: refusal}, nil
 		}
@@ -799,6 +827,12 @@ func (r *Runtime) consumeRereadConfirmation(token string) error {
 // hostDeleteRefusal classifies the Host refusals the cleanup dialog can act on. Anything else
 // (PERMISSION_DENIED, NOT_FOUND, an internal failure, a cleanup Core left pending) stays an error.
 func hostDeleteRefusal(err error) *WorktreeRefusal {
+	if details, ok := hostapi.DecodeWorktreeRefusalDetails(err); ok {
+		switch details.Reason {
+		case hostapi.WorktreeRefusalRegistrationPending, hostapi.WorktreeRefusalAutoMoveUnsupported:
+			return &WorktreeRefusal{Code: string(details.Reason), Message: err.Error()}
+		}
+	}
 	switch {
 	case isHostCode(err, hostapi.CodePreconditionFailed):
 		return &WorktreeRefusal{Code: WorktreeRefusalRefused, Message: err.Error()}

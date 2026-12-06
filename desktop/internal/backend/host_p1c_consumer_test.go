@@ -22,7 +22,7 @@ import (
 // again is Core's NOT_FOUND, never a second success.
 func TestHostDeleteStaleDiscardAndRedelete(t *testing.T) {
 	writeTestCatalog(t, useConfigDir(t), "http://127.0.0.1:1/v1", "test/a")
-	r, _ := worktreeRuntime(t)
+	r, root := worktreeRuntime(t)
 	ctx := context.Background()
 	session, identity := worktreeSession(t, r, "a stale discard")
 	writeFile(t, filepath.Join(identity.Path, "draft.txt"), "first\n")
@@ -38,8 +38,13 @@ func TestHostDeleteStaleDiscardAndRedelete(t *testing.T) {
 	}
 
 	outcome, err = r.DeleteSession(ctx, session.ID, inspected(t, r, session.ID))
-	if err != nil || outcome.Result == nil || !outcome.Result.Worktree.Discarded || !outcome.Result.Worktree.DirectoryRemoved {
-		t.Fatalf("Delete with the current inspection = %+v, %v", outcome, err)
+	if err != nil || outcome.Result != nil || outcome.Refusal == nil || outcome.Refusal.Code != WorktreeRefusalAutoMoveUnsupported || !exists(filepath.Join(identity.Path, "draft.txt")) {
+		t.Fatalf("Delete with the current inspection = %+v, %v; checkout must stay", outcome, err)
+	}
+	resolveFixtureCheckout(t, root, identity.Path)
+	outcome, err = r.DeleteSession(ctx, session.ID, WorktreeCleanup{})
+	if err != nil || outcome.Result == nil || outcome.Result.Worktree.DirectoryRemoved {
+		t.Fatalf("Delete after local resolution = %+v, %v", outcome, err)
 	}
 	again, err := r.DeleteSession(ctx, session.ID, WorktreeCleanup{})
 	if hostCode(err) != hostapi.CodeNotFound || again.Result != nil || again.Refusal != nil {

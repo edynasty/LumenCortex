@@ -9,6 +9,8 @@ const mocks = vi.hoisted(() => ({
   inspectSessionWorktree: vi.fn(),
   removeSessionWorktree: vi.fn(),
   deleteSession: vi.fn(),
+  getSession: vi.fn(),
+  eventsHistory: vi.fn(),
 }));
 
 vi.mock("../../lib/bridge", () => ({ bridge: mocks }));
@@ -41,6 +43,34 @@ describe("WorktreeCleanupDialog", () => {
     expect(screen.queryByRole("button", { name: labels.worktreeRemoveSafe })).toBeNull();
     expect(screen.queryByRole("button", { name: labels.worktreeKeepBranch })).toBeNull();
     expect(screen.getByRole("button", { name: labels.worktreeDiscard })).toBeInTheDocument();
+  });
+
+  it.each(["cleanup_pending", "OUTCOME_UNKNOWN", "RECONCILIATION_REQUIRED"] as const)("reconciles %s without offering replay", async (code) => {
+    const user = userEvent.setup();
+    mocks.inspectSessionWorktree.mockResolvedValue(dirty);
+    mocks.deleteSession.mockRejectedValue(new Error(`${code}: fixture`));
+    const onCompleted = vi.fn();
+    render(<WorktreeCleanupDialog target={{ mode: "delete", sessionId: "s1" }} labels={labels} onClose={vi.fn()} onCompleted={onCompleted} />);
+    await user.click(await screen.findByRole("button", { name: labels.deleteSessionDiscard }));
+    expect(await screen.findByText(labels.hostErrors[code])).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: labels.deleteSessionDiscard })).not.toBeInTheDocument();
+    expect(mocks.getSession).toHaveBeenCalledWith("s1");
+    expect(mocks.eventsHistory).toHaveBeenCalledWith("s1", "", 1);
+    expect(mocks.deleteSession).toHaveBeenCalledTimes(1);
+    expect(onCompleted).not.toHaveBeenCalled();
+  });
+
+  it("requires a new inspection after local registration resolution", async () => {
+    const user = userEvent.setup();
+    mocks.inspectSessionWorktree.mockResolvedValue({ ...dirty, exists: false, dirtyFiles: [] });
+    mocks.removeSessionWorktree.mockResolvedValue({ refusal: { code: "worktree_registration_pending" } });
+    const onCompleted = vi.fn();
+    render(<WorktreeCleanupDialog target={{ mode: "remove", sessionId: "s1" }} labels={labels} onClose={vi.fn()} onCompleted={onCompleted} />);
+    await user.click(await screen.findByRole("button", { name: labels.worktreeRemoveSafe }));
+    expect(await screen.findByText(labels.worktreeRegistrationPending)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: labels.worktreeRemoveSafe })).not.toBeInTheDocument();
+    expect(mocks.removeSessionWorktree).toHaveBeenCalledTimes(1);
+    expect(onCompleted).not.toHaveBeenCalled();
   });
 
   it("after a stale refusal, shows Core's fresh state and binds the next discard to it", async () => {

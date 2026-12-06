@@ -324,6 +324,8 @@ export type WorktreeRefusalCode =
   | "busy"
   | "runHeld"
   | "dependents"
+  | "worktree_registration_pending"
+  | "worktree_auto_move_unsupported"
   // The Host's generic refusal of a deletion: Core does not say why (a dependent session, a changed
   // worktree, a running job ...), and sends no inspection.
   | "refused";
@@ -556,6 +558,8 @@ export type WorkspaceState = {
   sessionsMore?: boolean;
   activeRuns: ActiveRun[];
   activeRunsTruncated?: boolean;
+  hostApi?: string;
+  schedulerActivationUnknown?: boolean;
 };
 
 export type RuntimeEvent = {

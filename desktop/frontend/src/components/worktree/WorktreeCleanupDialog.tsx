@@ -1,12 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { bridge } from "../../lib/bridge";
-import { presentError } from "../../lib/error-presentation";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import {
   buildBoundWorktreeCleanup,
   cleanupChoiceLabel,
-  cleanupDependentReason,
-  cleanupRefusalLabel,
   discardAllowedForRole,
   worktreeCleanupChoices,
   type InspectedWorktreeOwner,
@@ -16,9 +13,8 @@ import {
 } from "../../lib/worktree-cleanup";
 import type { WorktreeInspection, WorktreeRefusal } from "../../types";
 import { Button } from "../primitives/Button";
-import { Icon } from "../primitives/Icon";
 import { Dialog } from "../primitives/Dialog";
-import { WorktreeInspectionSummary } from "./WorktreeInspectionSummary";
+import { WorktreeCleanupFeedback, WorktreeInspectionSummary } from "./WorktreeInspectionSummary";
 import "./worktree-cleanup.css";
 
 export type { WorktreeCleanupTarget };
@@ -216,6 +212,7 @@ export function WorktreeCleanupDialog({ workspace = "", workspaceGeneration, tar
           return;
         }
         const outcome = await bridge.deleteSession(targetSessionId, boundCleanup);
+        if (!outcome.refusal && !outcome.result) throw new Error("OUTCOME_UNKNOWN: session deletion returned no result");
         if (outcome.refusal) {
           if (current()) refused(outcome.refusal, mine, targetSessionId, opWorkspace, inspected.workspaceGen, target.checkoutPath, opMode);
           return;
@@ -234,6 +231,7 @@ export function WorktreeCleanupDialog({ workspace = "", workspaceGeneration, tar
         }
       } else {
         const outcome = await bridge.removeSessionWorktree(targetSessionId, boundCleanup);
+        if (!outcome.refusal && !outcome.result) throw new Error("OUTCOME_UNKNOWN: worktree removal returned no result");
         if (outcome.refusal) {
           if (current()) refused(outcome.refusal, mine, targetSessionId, opWorkspace, inspected.workspaceGen, target.checkoutPath, opMode);
           return;
@@ -245,7 +243,12 @@ export function WorktreeCleanupDialog({ workspace = "", workspaceGeneration, tar
         }
       }
     } catch (err) {
-      if (current()) setError(String(err));
+      if (!current()) return;
+      if (/^(?:Error: )?(?:OUTCOME_UNKNOWN|RECONCILIATION_REQUIRED|cleanup_pending):/.test(String(err))) {
+        inspectedOwnerRef.current = null;
+        void Promise.allSettled([bridge.getSession(targetSessionId), bridge.eventsHistory(targetSessionId, "", 1)]);
+      }
+      setError(String(err));
     } finally {
       if (inFlightRun.current === mine) inFlightRun.current = null;
       if (current()) setBusy(false);
@@ -261,6 +264,12 @@ export function WorktreeCleanupDialog({ workspace = "", workspaceGeneration, tar
     expectedCheckout: string | undefined,
     operation: WorktreeCleanupMode,
   ) {
+    if (value.code === "worktree_registration_pending" || value.code === "worktree_auto_move_unsupported") {
+      // External resolution changes the confirmed target. Close and reopen to issue a new witness.
+      inspectedOwnerRef.current = null;
+      setRefusal(value);
+      return;
+    }
     setRefusal(value);
     if (value.inspection) {
       if (!acceptInspection(value.inspection, expectedSessionId, expectedWorkspace, expectedGen, expectedCheckout, operation)) {
@@ -286,8 +295,7 @@ export function WorktreeCleanupDialog({ workspace = "", workspaceGeneration, tar
   }
 
   const role = inspection?.role || "";
-  const choices = inspection ? worktreeCleanupChoices(inspection, mode) : [];
-  const refusalText = refusal ? (labels[cleanupRefusalLabel[refusal.code] ?? "worktreeRefusalChanged"] as string) : "";
+  const choices = inspection && inspectedOwnerRef.current ? worktreeCleanupChoices(inspection, mode) : [];
 
   return (
     <Dialog
@@ -320,29 +328,7 @@ export function WorktreeCleanupDialog({ workspace = "", workspaceGeneration, tar
       <div className="worktree-cleanup">
         {!inspection && !error && <p className="worktree-cleanup-note">{labels.worktreeChecking}</p>}
         {inspection && <WorktreeInspectionSummary inspection={inspection} labels={labels} />}
-        {refusalText && (
-          <div className="worktree-cleanup-refusal" role="alert">
-            <Icon name="failed" size={14} />
-            <div>
-              <p>{refusalText}</p>
-              {refusal?.dependents && (
-                <ul>
-                  {refusal.dependents.map((dependent) => (
-                    <li key={dependent.sessionId}>
-                      <code>{dependent.sessionId}</code> {labels[cleanupDependentReason[dependent.reason]] as string}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          </div>
-        )}
-        {error && (
-          <div className="worktree-cleanup-refusal" role="alert">
-            <Icon name="failed" size={14} />
-            <p>{presentError(labels, error)}</p>
-          </div>
-        )}
+        <WorktreeCleanupFeedback refusal={refusal} error={error} labels={labels} />
       </div>
     </Dialog>
   );

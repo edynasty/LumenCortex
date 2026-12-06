@@ -1,0 +1,47 @@
+[0;92mWails CLI[0m [0;31mv2.16.0[0m
+
+
+# Build Options
+
+Platform(s)        | darwin/arm64                                                                                                               
+Compiler           | /opt/homebrew/bin/go                                                                                                       
+Skip Bindings      | false                                                                                                                      
+Build Mode         | production                                                                                                                 
+Devtools           | false                                                                                                                      
+Frontend Directory | <worktree>/build/wave0/prior/frontend              
+Obfuscated         | false                                                                                                                      
+Install Scope      | machine                                                                                                                    
+Skip Frontend      | false                                                                                                                      
+Compress           | false                                                                                                                      
+Package            | true                                                                                                                       
+Clean Bin Dir      | false                                                                                                                      
+LDFlags            | -X main.appVersion=0.1.0 -X main.appCommit=5b6d7995c5831752c2a55bfd34fddecd71d4c311 -X main.appBuiltAt=2026-12-06T13:00:00Z
+Tags               | []                                                                                                                         
+Race Detector      | false                                                                                                                      
+
+
+# Building target: darwin/arm64
+
+[0m
+Done.
+  • Installing frontend dependencies: Done.
+  • Compiling frontend: Done.
+  • Compiling application: Done.
+  • Packaging application: Done.
+  • Self-signing application: Done.
+Built '<worktree>/build/wave0/prior/build/bin/LumenCortex Desktop.app/Contents/MacOS/LumenCortex' in 47.003s.
+
+ ♥   If Wails is useful to you or your company, please consider sponsoring the project:
+https://github.com/sponsors/leaanthony
+build/bin/LumenCortex Desktop.app: replacing existing signature
+OK: build/bin/LumenCortex Desktop.app
+    identifier: com.wails.lumencortex-desktop
+    version: 0.1.0 (0.1.0)
+    executable: Contents/MacOS/LumenCortex
+    architecture: arm64
+    commit: 5b6d7995c5831752c2a55bfd34fddecd71d4c311
+    core: v0.0.0-20261202061329-9ccc20075de0 (runtime 0.1.4-preview)
+    build: normal
+    self-check: ok
+Local build (not a release): build/local/LumenCortex Desktop.app
+    version 0.1.0, commit 5b6d7995c5831752c2a55bfd34fddecd71d4c311

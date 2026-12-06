@@ -81,6 +81,7 @@ export type TaskStateLabels = NotesLabels & Pick<
   | "errStartInvalidConfig"
   | "errStartCredentialMissing"
   | "errStartOutcomeUnknown"
+  | "hostErrors"
   | "errArchiveActive"
   | "errGoalTooLarge"
 >;

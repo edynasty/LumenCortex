@@ -59,9 +59,13 @@ async function openWithShapes(page: Page, width: number) {
         })),
       };
     };
-    window.__lcxEmit("runtime:event", { type: "run.stopped", sessionId: shapes[0].title });
+    void app.GetState().then((snapshot) => window.__lcxEmit("runtime:event", {
+      type: "run.stopped", sessionId: "shape-0", workspaceGeneration: snapshot.workspaceGeneration ?? 0,
+    }));
   }, SHAPES);
   await expect(page.locator(".home-rows .brief-row")).toHaveCount(SHAPES.length);
+  // Narrow layouts intentionally hide the situation; wait for its data, not its visibility.
+  await expect(page.locator(".home-rows .brief-row-situation").filter({ hasText: FINAL })).toHaveCount(1);
 }
 
 /** The rows' parts as the browser laid them out. */

@@ -37,6 +37,7 @@ const emptyConfig: ConfigState = {
 
 type Options = {
   setError: Dispatch<SetStateAction<string>>;
+  activationWarning?: string;
 };
 
 type Update = SetStateAction<WorkspaceState>;
@@ -106,8 +107,11 @@ function keepNewerRows(base: WorkspaceState, next: WorkspaceState): WorkspaceSta
   return kept ? { ...next, sessions } : next;
 }
 
-export function useWorkspaceController({ setError }: Options) {
+export function useWorkspaceController({ setError, activationWarning }: Options) {
   const [state, publish] = useState<WorkspaceState>({ workspace: "", sessions: [], activeRuns: [] });
+  useEffect(() => {
+    if (state.schedulerActivationUnknown && activationWarning) setError(activationWarning);
+  }, [state.schedulerActivationUnknown, state.workspaceGeneration, activationWarning, setError]);
   const current = useRef(state);
   const clock = useRef(0);
   // Full snapshots and local patches keep separate commit boundaries (OPUS-R5-A01). A snapshot is
