@@ -127,3 +127,22 @@ func TestHeadingRequiresTwoHashesAndSpace(t *testing.T) {
 		t.Fatalf("headings = %v", got)
 	}
 }
+
+func TestUpsertSectionAndAppendNormalizeContentCRLF(t *testing.T) {
+	body := "## A\r\nold\r\n## B\r\nb\r\n"
+	if got, want := UpsertSection(body, "A", "line1\r\nline2\r\n"), "## A\n\nline1\nline2\n\n## B\nb\n"; got != want {
+		t.Fatalf("UpsertSection CRLF = %q, want %q", got, want)
+	}
+	if got, want := UpsertSection(body, "A", "\r\n\r\n"), "## A\n\n## B\nb\n"; got != want {
+		t.Fatalf("UpsertSection blank CRLF = %q, want %q", got, want)
+	}
+	if got, want := UpsertSection(body, "A", "line1\rline2\r"), "## A\n\nline1\nline2\n\n## B\nb\n"; got != want {
+		t.Fatalf("UpsertSection lone CR = %q, want %q", got, want)
+	}
+	if got, want := Append("# T\r\n", "one\r\ntwo\r\n"), "# T\n\none\ntwo\n"; got != want {
+		t.Fatalf("Append CRLF = %q, want %q", got, want)
+	}
+	if got, want := Append("# T\r", "one\rtwo\r"), "# T\n\none\ntwo\n"; got != want {
+		t.Fatalf("Append lone CR = %q, want %q", got, want)
+	}
+}

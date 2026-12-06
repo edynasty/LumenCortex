@@ -128,7 +128,8 @@ func withdrawnNotebook(info NotebookInfo) NotebookInfo {
 // CreateNotebook creates a working notebook of the session with body as version 1, attributed to the
 // host. The title prefix that marks an execution notebook is reserved: a working notebook is created
 // through this API, an execution notebook through CreateExecutionNotebook, and a title can never move
-// one into the other kind.
+// one into the other kind. A session withdrawn as a source is refused with ErrNotebookWithdrawn inside
+// the store write transaction, writing nothing.
 func (e *Engine) CreateNotebook(ctx context.Context, sessionID, title, body string) (NotebookDoc, error) {
 	if isExecutionNotebookTitle(strings.TrimSpace(title)) {
 		return NotebookDoc{}, fmt.Errorf("%w: a title beginning with %q belongs to the notebook runtime; use CreateExecutionNotebook",
@@ -441,10 +442,20 @@ func (a notebookAccess) Update(ctx context.Context, update toolset.NotebookUpdat
 				func(string) (string, error) { return body, nil })
 		case "append":
 			doc, err = a.engine.store.UpdateNotebook(ctx, a.sessionID, update.Notebook, author, "append", update.Expected,
-				func(current string) (string, error) { return notebook.Append(current, update.Content), nil })
+				func(current string) (string, error) {
+					if len(update.Content) > session.MaxNotebookBytes {
+						return "", fmt.Errorf("%w: notebook body is %d bytes, more than the %d byte limit",
+							session.ErrInvalid, len(update.Content), session.MaxNotebookBytes)
+					}
+					return notebook.Append(current, update.Content), nil
+				})
 		default:
 			doc, err = a.engine.store.UpdateNotebook(ctx, a.sessionID, update.Notebook, author, "section", update.Expected,
 				func(current string) (string, error) {
+					if len(update.Content) > session.MaxNotebookBytes {
+						return "", fmt.Errorf("%w: notebook body is %d bytes, more than the %d byte limit",
+							session.ErrInvalid, len(update.Content), session.MaxNotebookBytes)
+					}
 					return notebook.UpsertSection(current, update.Section, update.Content), nil
 				})
 		}

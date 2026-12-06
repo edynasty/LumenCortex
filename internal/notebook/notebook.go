@@ -45,7 +45,7 @@ type heading struct {
 // or more backticks or tildes, closed by the same character at the same or greater length) are not
 // headings.
 func Parse(body string) Doc {
-	text := normalize(body)
+	text := Normalize(body)
 	heads := headings(text)
 	if len(heads) == 0 {
 		return Doc{Preamble: text}
@@ -77,7 +77,7 @@ func (d Doc) Render() string {
 
 // Headings returns the titles of the "## " sections in document order, duplicates included.
 func Headings(body string) []string {
-	heads := headings(normalize(body))
+	heads := headings(Normalize(body))
 	out := make([]string, 0, len(heads))
 	for _, h := range heads {
 		out = append(out, h.title)
@@ -88,7 +88,7 @@ func Headings(body string) []string {
 // SectionText returns the text of the first section named title, without its heading line and with
 // the blank lines around it trimmed. ok is false when the body has no such section.
 func SectionText(body, title string) (string, bool) {
-	text := normalize(body)
+	text := Normalize(body)
 	title = strings.TrimSpace(title)
 	heads := headings(text)
 	for i, h := range heads {
@@ -110,8 +110,8 @@ func SectionText(body, title string) (string, bool) {
 // before the next heading.
 func UpsertSection(body, title, content string) string {
 	title = strings.TrimSpace(title)
-	content = strings.Trim(content, "\n")
-	text := normalize(body)
+	content = strings.Trim(Normalize(content), "\n")
+	text := Normalize(body)
 	heads := headings(text)
 	for i, h := range heads {
 		if h.title != title {
@@ -144,18 +144,18 @@ func UpsertSection(body, title, content string) string {
 // Append returns body with content added as one block at the end, separated from the text above it by
 // one blank line. An empty content changes nothing.
 func Append(body, content string) string {
-	content = strings.TrimRight(content, "\n")
+	content = strings.TrimRight(Normalize(content), "\n")
 	if strings.TrimSpace(content) == "" {
-		return normalize(body)
+		return Normalize(body)
 	}
-	return appendBlock(normalize(body), content+"\n")
+	return appendBlock(Normalize(body), content+"\n")
 }
 
 // Checklist returns the checkbox items of body in document order: a line "- [ ]" or "- [x]" (also
 // with "*" or "+") with the title of the section it appears in. Lines inside a fenced code block are
 // not items.
 func Checklist(body string) []Item {
-	text := normalize(body)
+	text := Normalize(body)
 	out := []Item{}
 	section := ""
 	inFence, fenceChar, fenceLen := false, byte(0), 0
@@ -201,8 +201,8 @@ func appendBlock(text, block string) string {
 	}
 }
 
-// normalize reads CRLF and lone CR as LF.
-func normalize(body string) string {
+// Normalize reads CRLF and lone CR line endings as LF.
+func Normalize(body string) string {
 	if !strings.ContainsRune(body, '\r') {
 		return body
 	}
