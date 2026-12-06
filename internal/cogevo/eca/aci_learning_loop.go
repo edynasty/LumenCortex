@@ -1437,9 +1437,10 @@ func evaluatePostRepairVerdict(
 			}
 		}
 		// Symmetrically guard positive verdicts against later unapproved/unbound committed
-		// completion-gate decisions (e.g. host revoked check approval -> spec_unapproved before any
-		// check executes; Sol R15 P1-2) so a stale earlier pass can NEVER promote the schema.
-		if laterUnboundOrUnapprovedGateDecision(dbPath, sessionID, passedStepAt, passedAt) {
+		// completion-gate decisions (e.g. host revoked check approval -> spec_unapproved, or
+		// cancellation/deadline after a completion proposal entered the gate; Sol R15 P1-2,
+		// Sol R16 P1) so a stale earlier pass can NEVER promote the schema.
+		if laterUnboundOrUnapprovedGateDecision(dbPath, sessionID, repRec, passedSeq, passedStepAt, passedAt) {
 			return "unknown", 0
 		}
 		return "passed", passedSeq
@@ -1448,9 +1449,9 @@ func evaluatePostRepairVerdict(
 		// A strictly later passing rerun of the exact learned failure command (with no
 		// intervening edit and no subsequent closed runtime gate 'failed' of that command),
 		// a later non-closed/error/passing runtime gate decision bound to THIS obligation,
-		// OR a later unapproved/unbound committed completion-gate decision (e.g. host revoked
-		// check approval -> spec_unapproved before any check executes; Sol R14 P1-2) supersedes
-		// the earlier failure in attempt order (Sol R5–R14).
+		// OR a later unapproved/unbound/gate-interrupted committed completion-gate decision
+		// (e.g. host revoked check approval -> spec_unapproved or cancelled/deadline in-check;
+		// Sol R14 P1-2, Sol R16 P1) supersedes the earlier failure in attempt order (Sol R5–R16).
 		gateStatus, gateAt, _, gateFound := latestGateEvalOutcomeForCommand(dbPath, sessionID, lastMutAt, time.Time{}, requiredRecheckCmd)
 		if out, passSeq, passAt, ok := latestRecheckOutcome(calls, lastMutatingSeq, 0, requiredRecheckCmd); ok && out == monitor.OK && passSeq > failedSeq {
 			if failedAt.IsZero() || (!passAt.IsZero() && passAt.After(failedAt)) {
@@ -1466,7 +1467,7 @@ func evaluatePostRepairVerdict(
 			boundChecksSupersededInEvalResults(dbPath, sessionID, lastMutAt, failedAt, failedCheckIDs) {
 			return "unknown", 0
 		}
-		if laterUnboundOrUnapprovedGateDecision(dbPath, sessionID, failedStepAt, failedAt) {
+		if laterUnboundOrUnapprovedGateDecision(dbPath, sessionID, repRec, failedSeq, failedStepAt, failedAt) {
 			return "unknown", 0
 		}
 		return "failed", failedSeq
@@ -1815,16 +1816,53 @@ func boundChecksSupersededInEvalResults(dbPath, sessionID string, afterAt, faile
 	return anyUpdated
 }
 
+// hasUnsettledCompletionProposalAfter returns true when Core committed a non-empty text-only
+// assistant completion proposal strictly after afterSeq (`len(ToolCalls)==0 && Content!=""`) that
+// never completed `Loop.recordStep` (absent from Core's authoritative AssistantSeqTaskStateBounds).
+// This distinguishes an interruption occurring AFTER a retry entered the completion gate (e.g.
+// cancelled/deadline inside Evaluator.runCommand before storing a result or emitting
+// checks.blocked_final) from a cancellation BEFORE reaching the completion gate (e.g. cancelled
+// during a model call or tool call, where no unsettled text-only completion proposal exists after
+// afterSeq) (Sol R16 P1).
+func hasUnsettledCompletionProposalAfter(repRec *PublicSessionRecord, afterSeq int64) bool {
+	if repRec == nil || repRec.Session == nil || afterSeq <= 0 || len(repRec.AssistantSeqTaskStateBounds) == 0 {
+		return false
+	}
+	msgs := repRec.Session.Msgs
+	seqs := repRec.Session.Seqs
+	for i, m := range msgs {
+		var seq int64 = int64(i)
+		if i < len(seqs) {
+			seq = seqs[i]
+		}
+		if seq <= afterSeq {
+			continue
+		}
+		if m.Role == "assistant" && len(m.ToolCalls) == 0 && strings.TrimSpace(m.Content) != "" {
+			if _, completed := repRec.AssistantSeqTaskStateBounds[seq]; !completed {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // laterUnboundOrUnapprovedGateDecision detects committed completion-gate decisions occurring AFTER
-// Step A's recorded pass or failure that NEVER executed a check (and therefore wrote zero
-// eval_results rows and zero TaskState verification snapshots), such as host check-approval
-// revocation causing Core's approval gate to return `spec_unapproved` and exit immediately via
-// `checks.blocked_final` + `session.failed(kind='spec_unapproved')` + `sessions.error_json`
-// (Sol R14 P1-2, Sol R15 P1-2). When the latest committed completion-gate decision cannot be bound
-// to an executed check evaluation, callers MUST return "unknown" rather than retaining a stale pass
-// (which would falsely promote the schema) or a stale failure (which would emit a false
-// counterexample).
-func laterUnboundOrUnapprovedGateDecision(dbPath, sessionID string, verdictStepAt, verdictAt time.Time) bool {
+// Step A's recorded pass or failure that NEVER produced a settled verdict (and therefore wrote zero
+// eval_results rows and zero TaskState verification snapshots), including:
+//   - host check-approval revocation causing Core's approval gate to return `spec_unapproved` and
+//     exit immediately via `checks.blocked_final` + `session.failed(kind='spec_unapproved')` +
+//     `sessions.error_json` (Sol R14 P1-2, Sol R15 P1-2); and
+//   - cancellation/deadline (`cancelled`/`deadline` in `sessions.error_json` or
+//     `journal(event='session.interrupted')`) bound to an unsettled completion proposal strictly
+//     after verdictSeq (e.g. cancelled inside Evaluator.runCommand before storing an eval_results
+//     row or emitting checks.blocked_final; Sol R16 P1), while NOT invalidating a valid verdict
+//     when cancellation occurred before reaching the completion gate.
+//
+// When the latest committed completion-gate attempt did not produce a settled verdict, callers MUST
+// return "unknown" rather than retaining a stale pass (which would falsely promote the schema) or a
+// stale failure (which would emit a false counterexample).
+func laterUnboundOrUnapprovedGateDecision(dbPath, sessionID string, repRec *PublicSessionRecord, verdictSeq int64, verdictStepAt, verdictAt time.Time) bool {
 	if strings.TrimSpace(dbPath) == "" || strings.TrimSpace(sessionID) == "" {
 		return false
 	}
@@ -1836,6 +1874,7 @@ func laterUnboundOrUnapprovedGateDecision(dbPath, sessionID string, verdictStepA
 	if evCutoff.IsZero() {
 		evCutoff = verdictStepAt
 	}
+	unsettledProposal := hasUnsettledCompletionProposalAfter(repRec, verdictSeq)
 	db, err := openSQLiteSnapshotDB(dbPath, false)
 	if err != nil {
 		return false
@@ -1850,23 +1889,32 @@ func laterUnboundOrUnapprovedGateDecision(dbPath, sessionID string, verdictStepA
 				At   string `json:"at"`
 			}
 			if json.Unmarshal([]byte(errJSON.String), &cause) == nil {
-				switch strings.TrimSpace(cause.Kind) {
+				kind := strings.TrimSpace(cause.Kind)
+				switch kind {
 				case "spec_unapproved", "config", "storage", "fenced":
 					causeAt, parseErr := time.Parse(time.RFC3339Nano, strings.TrimSpace(cause.At))
 					if parseErr != nil || cutoff.IsZero() || !causeAt.Before(cutoff) {
 						return true
 					}
+				case "cancelled", "deadline":
+					if unsettledProposal {
+						causeAt, parseErr := time.Parse(time.RFC3339Nano, strings.TrimSpace(cause.At))
+						if parseErr != nil || cutoff.IsZero() || !causeAt.Before(cutoff) {
+							return true
+						}
+					}
 				}
 			}
 		}
 	}
-	// 2. Check persisted Core journal events (`session.failed` with unapproved/gate-infra kind, or
-	//    a strictly later `checks.blocked_final` that has ZERO top-level runtime `eval_results` rows
-	//    in `(cutoff, blockedAt]` proving the gate decision never executed a check).
+	// 2. Check persisted Core journal events (`session.failed` with unapproved/gate-infra kind,
+	//    `session.interrupted` with cancelled/deadline bound to an unsettled completion proposal,
+	//    or a strictly later `checks.blocked_final` that has ZERO top-level runtime `eval_results`
+	//    rows in `(cutoff, blockedAt]` proving the gate decision never executed a check).
 	if !sqliteTableExists(db, "journal") {
 		return false
 	}
-	rows, err := db.Query(`SELECT at, event, payload_json FROM journal WHERE event IN ('checks.blocked_final', 'session.failed') AND json_extract(payload_json, '$.sessionId') = ? ORDER BY seq ASC`, sessionID)
+	rows, err := db.Query(`SELECT at, event, payload_json FROM journal WHERE event IN ('checks.blocked_final', 'session.failed', 'session.interrupted') AND json_extract(payload_json, '$.sessionId') = ? ORDER BY seq ASC`, sessionID)
 	if err != nil {
 		return false
 	}
@@ -1909,6 +1957,24 @@ func laterUnboundOrUnapprovedGateDecision(dbPath, sessionID string, verdictStepA
 			if json.Unmarshal([]byte(payloadJSON), &payload) == nil {
 				switch strings.TrimSpace(payload.Data.Kind) {
 				case "spec_unapproved", "config", "storage", "fenced":
+					return true
+				}
+			}
+		case "session.interrupted":
+			if !unsettledProposal {
+				continue
+			}
+			if !evCutoff.IsZero() && evAt.Before(evCutoff) {
+				continue
+			}
+			var payload struct {
+				Data struct {
+					Kind string `json:"kind"`
+				} `json:"data"`
+			}
+			if json.Unmarshal([]byte(payloadJSON), &payload) == nil {
+				switch strings.TrimSpace(payload.Data.Kind) {
+				case "cancelled", "deadline":
 					return true
 				}
 			}

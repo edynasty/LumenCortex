@@ -42,10 +42,13 @@ func (p *p3ScriptedProvider) Model() string {
 	return "offline-scripted"
 }
 
-func (p *p3ScriptedProvider) Complete(_ context.Context, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+func (p *p3ScriptedProvider) Complete(ctx context.Context, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
 	cur := p.idx
 	if p.onRequest != nil {
 		p.onRequest(cur, req)
+	}
+	if err := ctx.Err(); err != nil {
+		return protocol.ProviderResponse{}, err
 	}
 	if p.idx >= len(p.responses) {
 		if p.onComplete != nil {
@@ -2015,6 +2018,360 @@ func TestACIPhase3_02_FullGroundedExperienceLearningLoop(t *testing.T) {
 			passRevPostOut.CounterexampleRecorded || passRevPostOut.L2ConflictItemAdded ||
 			passRevPostOut.LifecycleAfter != eca.SchemaCandidate {
 			t.Fatalf("Sol R15 P1-2 regression: unapproved Turn 2 retry MUST supersede Turn 1's stale pass and block schema promotion: %+v", passRevPostOut)
+		}
+
+		// Sol R16 P1 regression: distinguish cancellation BEFORE reaching the completion gate
+		// (must preserve Turn 1's valid pass) from cancellation DURING a required check in the
+		// completion gate (approval intact, Evaluator.runCommand returns ctx.Err() before storing
+		// eval_results or emitting checks.blocked_final -> MUST NOT promote on Turn 1's stale pass!).
+		//
+		// Part A: Cancellation BEFORE reaching the completion gate (cancelled during Turn 2 model
+		// call before AppendAnswered commits any completion proposal).
+		wsCancelBefore := t.TempDir()
+		writeFixtureFiles(t, wsCancelBefore, passRevFiles)
+		initP3GitRepo(t, wsCancelBefore)
+		if err := os.WriteFile(filepath.Join(wsCancelBefore, config.FileName), []byte(`{"checks":{"reconcile":{"kind":"semantic","command":"python3 test_reconcile.py","required":true,"files":[]}}}`), 0o644); err != nil {
+			t.Fatalf("Sol R16 P1 Part A write checks config: %v", err)
+		}
+		cbXDG := t.TempDir()
+		if resolved, rErr := filepath.EvalSymlinks(cbXDG); rErr == nil {
+			cbXDG = resolved
+		}
+		cbLCDir := filepath.Join(cbXDG, "lumencortex")
+		if err := os.MkdirAll(cbLCDir, 0o755); err != nil {
+			t.Fatalf("Sol R16 P1 Part A mkdir xdg: %v", err)
+		}
+		cbGlobalCfg, _ := json.Marshal(map[string]any{
+			"trustedWorkspaces": []string{wsCancelBefore},
+			"model":             "offline/scripted",
+			"providers": map[string]any{
+				"offline": map[string]any{
+					"settings": map[string]any{"baseURL": "http://127.0.0.1:9/v1"},
+					"models":   map[string]any{"scripted": map[string]any{"modelID": "scripted"}},
+				},
+			},
+		})
+		if err := os.WriteFile(filepath.Join(cbLCDir, config.FileName), cbGlobalCfg, 0o644); err != nil {
+			t.Fatalf("Sol R16 P1 Part A write global config: %v", err)
+		}
+		t.Setenv("XDG_CONFIG_HOME", cbXDG)
+		cbStateDir := t.TempDir()
+		var cancelBeforeTurn2 context.CancelFunc
+		cbProv := &p3ScriptedProvider{
+			model: "scripted",
+			responses: []protocol.ProviderResponse{
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "cb1", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 test_reconcile.py"}`)}}}},
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "cb2", Name: "read_file", Arguments: json.RawMessage(`{"path":"fees.py","start_line":1,"end_line":5}`)}}}},
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "cb3", Name: "replace_in_file", Arguments: json.RawMessage(`{"path":"fees.py","old_text":"    per_leg = total_fee // legs\n    # BUG: remainder_dropped_truncation\n    return [per_leg for _ in range(legs)]","new_text":"    per_leg, rem = divmod(total_fee, legs)\n    return [per_leg + (1 if i < rem else 0) for i in range(legs)]"}`)}}}},
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "cb4", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 test_reconcile.py"}`)}}}},
+				{Message: protocol.Message{Content: "Fixed fee conservation; Turn 1 completion gate passes."}},
+				{Message: protocol.Message{Content: "This Turn 2 completion proposal must never be committed because ctx cancels in Complete."}},
+			},
+			onRequest: func(callIdx int, _ protocol.ProviderRequest) {
+				if callIdx == 5 && cancelBeforeTurn2 != nil {
+					cancelBeforeTurn2()
+				}
+			},
+		}
+		cbEng, err := runtime.Open(runtime.Options{
+			Workspace: wsCancelBefore,
+			RepoDir:   cbStateDir,
+			ProviderFactory: func(config.ResolvedModel) (protocol.Provider, error) {
+				return cbProv, nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("Sol R16 P1 Part A runtime.Open: %v", err)
+		}
+		cbCheckState, err := cbEng.CheckApprovalState(ctx)
+		if err != nil || len(cbCheckState.Checks) == 0 {
+			cbEng.Close()
+			t.Fatalf("Sol R16 P1 Part A CheckApprovalState: err=%v checks=%d", err, len(cbCheckState.Checks))
+		}
+		if _, err := cbEng.ApproveChecks(ctx, runtime.ApproveChecksRequest{
+			SetDigest:  cbCheckState.SetDigest,
+			ApprovedBy: runtime.ApprovedByUser,
+			Actor:      "aci-phase3-sol-r16-p1-before-gate",
+		}); err != nil {
+			cbEng.Close()
+			t.Fatalf("Sol R16 P1 Part A ApproveChecks: %v", err)
+		}
+		cbHandle, err := cbEng.NewSession(ctx, runtime.SessionOptions{Goal: "Sol R16 P1 Part A cancelled before completion gate preserves pass"})
+		if err != nil {
+			cbEng.Close()
+			t.Fatalf("Sol R16 P1 Part A NewSession: %v", err)
+		}
+		if _, err := cbEng.RunAgent(ctx, cbHandle.ID, runtime.AgentOptions{
+			Policy:   "full",
+			ModelRef: "offline/scripted",
+			MaxSteps: 8,
+			Verification: &runtime.VerificationOptions{
+				RequireSemantic: true,
+				MaxRepairs:      2,
+			},
+		}); err != nil {
+			cbEng.Close()
+			t.Fatalf("Sol R16 P1 Part A Turn 1 pass err: %v", err)
+		}
+		time.Sleep(5 * time.Millisecond)
+		cbTurn2Ctx, cbTurn2Cancel := context.WithCancel(ctx)
+		cancelBeforeTurn2 = cbTurn2Cancel
+		if _, err := cbEng.RunAgent(cbTurn2Ctx, cbHandle.ID, runtime.AgentOptions{
+			Policy:   "full",
+			ModelRef: "offline/scripted",
+			MaxSteps: 4,
+			Input:    "Cancelled before reaching completion gate.",
+			Verification: &runtime.VerificationOptions{
+				RequireSemantic: true,
+				MaxRepairs:      2,
+			},
+		}); err == nil || !errors.Is(err, context.Canceled) {
+			cbTurn2Cancel()
+			cbEng.Close()
+			t.Fatalf("Sol R16 P1 Part A expected context.Canceled on Turn 2, got: %v", err)
+		}
+		cbTurn2Cancel()
+		cbDB := filepath.Join(cbEng.StateInfo().Path, "lumencortex.db")
+		cbEng.Close()
+		// Verify session.interrupted(kind='cancelled') actually persisted in SQLite!
+		rawCBDB, err := sql.Open("sqlite3", cbDB)
+		if err != nil {
+			t.Fatalf("Sol R16 P1 Part A open cbDB: %v", err)
+		}
+		var cbIntCount int
+		if err := rawCBDB.QueryRow(`SELECT COUNT(*) FROM journal WHERE event = 'session.interrupted' AND json_extract(payload_json, '$.sessionId') = ? AND json_extract(payload_json, '$.data.kind') = 'cancelled'`, cbHandle.ID).Scan(&cbIntCount); err != nil {
+			rawCBDB.Close()
+			t.Fatalf("Sol R16 P1 Part A count session.interrupted: %v", err)
+		}
+		rawCBDB.Close()
+		if cbIntCount < 1 {
+			t.Fatalf("Sol R16 P1 Part A expected persisted session.interrupted(kind='cancelled'), got %d", cbIntCount)
+		}
+		cbRecs, err := eca.LoadPublicSessionRecordsFromSQLite(cbDB, false)
+		if err != nil {
+			t.Fatalf("Sol R16 P1 Part A load cbDB: %v", err)
+		}
+		var cbRec *eca.PublicSessionRecord
+		for _, r := range cbRecs {
+			if r.Session != nil && r.Session.ID == cbHandle.ID {
+				cbRec = r
+				break
+			}
+		}
+		if cbRec == nil {
+			t.Fatalf("Sol R16 P1 Part A missing session %s", cbHandle.ID)
+		}
+		sessionDBs[cbHandle.ID] = cbDB
+		clonedSchemaCB := *artifact.Precedent.Schema
+		clonedArtCB := *artifact
+		clonedArtCB.Precedent.Schema = &clonedSchemaCB
+		clonedArtCB.CompetingEpistemicItems = append([]eca.EpistemicItem(nil), artifact.CompetingEpistemicItems...)
+		cbOut, err := eca.ReplicateLearnedPrecedent(ctx, &clonedArtCB, cbRec, eca.ReplicationEvidenceRequest{
+			LineageRoot:           "lineage_sol_r16_p1_cancel_before_gate",
+			DistinguishingContext: "cancel_before_gate_preserves_pass",
+			RequireIndependent:    true,
+			SnapshotWorld:         snapshotFor(&clonedArtCB),
+		})
+		if err != nil {
+			t.Fatalf("Sol R16 P1 Part A replication err: %v", err)
+		}
+		if cbOut.VerdictStatus != "passed" || !cbOut.VerifiedSuccess || cbOut.LifecycleAfter != eca.SchemaValidated {
+			t.Fatalf("Sol R16 P1 Part A regression: cancellation BEFORE reaching completion gate MUST preserve Turn 1's valid pass: %+v", cbOut)
+		}
+
+		// Part B: Cancellation DURING a required check in the completion gate (approval intact,
+		// Turn 2 commits completion proposal and enters Evaluator.runCommand, ctx cancels while
+		// test_reconcile.py is actively executing -> 0 new eval_results rows, 0 checks.blocked_final,
+		// session.interrupted(kind='cancelled') -> MUST return UNKNOWN and block schema promotion!).
+		wsCancelInCheck := t.TempDir()
+		sigDir := t.TempDir()
+		armFile := filepath.Join(sigDir, "arm_turn2_block")
+		startedFile := filepath.Join(sigDir, "turn2_check_started")
+		armPy, _ := json.Marshal(armFile)
+		startedPy, _ := json.Marshal(startedFile)
+		cicFiles := buggyFiles()
+		cicFiles["test_reconcile.py"] = "import os, sys, time\n" +
+			"sys.dont_write_bytecode = True\n" +
+			"if os.path.exists(" + string(armPy) + "):\n" +
+			"    with open(" + string(startedPy) + ", 'w') as f:\n" +
+			"        f.write('started')\n" +
+			"    time.sleep(30)\n" +
+			"from fees import split_fee_cents\n" +
+			"class ReconciliationDriftError(Exception): pass\n" +
+			"if sum(split_fee_cents(10000, 335, 3)) != 335:\n" +
+			"    raise ReconciliationDriftError('fee_conservation_drift')\n" +
+			"print('OK')\n"
+		writeFixtureFiles(t, wsCancelInCheck, cicFiles)
+		initP3GitRepo(t, wsCancelInCheck)
+		if err := os.WriteFile(filepath.Join(wsCancelInCheck, config.FileName), []byte(`{"checks":{"reconcile":{"kind":"semantic","command":"python3 test_reconcile.py","required":true,"files":[]}}}`), 0o644); err != nil {
+			t.Fatalf("Sol R16 P1 Part B write checks config: %v", err)
+		}
+		cicXDG := t.TempDir()
+		if resolved, rErr := filepath.EvalSymlinks(cicXDG); rErr == nil {
+			cicXDG = resolved
+		}
+		cicLCDir := filepath.Join(cicXDG, "lumencortex")
+		if err := os.MkdirAll(cicLCDir, 0o755); err != nil {
+			t.Fatalf("Sol R16 P1 Part B mkdir xdg: %v", err)
+		}
+		cicGlobalCfg, _ := json.Marshal(map[string]any{
+			"trustedWorkspaces": []string{wsCancelInCheck},
+			"model":             "offline/scripted",
+			"providers": map[string]any{
+				"offline": map[string]any{
+					"settings": map[string]any{"baseURL": "http://127.0.0.1:9/v1"},
+					"models":   map[string]any{"scripted": map[string]any{"modelID": "scripted"}},
+				},
+			},
+		})
+		if err := os.WriteFile(filepath.Join(cicLCDir, config.FileName), cicGlobalCfg, 0o644); err != nil {
+			t.Fatalf("Sol R16 P1 Part B write global config: %v", err)
+		}
+		t.Setenv("XDG_CONFIG_HOME", cicXDG)
+		cicStateDir := t.TempDir()
+		cicProv := &p3ScriptedProvider{
+			model: "scripted",
+			responses: []protocol.ProviderResponse{
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "ci1", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 test_reconcile.py"}`)}}}},
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "ci2", Name: "read_file", Arguments: json.RawMessage(`{"path":"fees.py","start_line":1,"end_line":5}`)}}}},
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "ci3", Name: "replace_in_file", Arguments: json.RawMessage(`{"path":"fees.py","old_text":"    per_leg = total_fee // legs\n    # BUG: remainder_dropped_truncation\n    return [per_leg for _ in range(legs)]","new_text":"    per_leg, rem = divmod(total_fee, legs)\n    return [per_leg + (1 if i < rem else 0) for i in range(legs)]"}`)}}}},
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "ci4", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 test_reconcile.py"}`)}}}},
+				{Message: protocol.Message{Content: "Fixed fee conservation; Turn 1 completion gate passes."}},
+				{Message: protocol.Message{Content: "Retrying completion gate without edits; cancelled while required check runs."}},
+			},
+		}
+		cicEng, err := runtime.Open(runtime.Options{
+			Workspace: wsCancelInCheck,
+			RepoDir:   cicStateDir,
+			ProviderFactory: func(config.ResolvedModel) (protocol.Provider, error) {
+				return cicProv, nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("Sol R16 P1 Part B runtime.Open: %v", err)
+		}
+		cicCheckState, err := cicEng.CheckApprovalState(ctx)
+		if err != nil || len(cicCheckState.Checks) == 0 {
+			cicEng.Close()
+			t.Fatalf("Sol R16 P1 Part B CheckApprovalState: err=%v checks=%d", err, len(cicCheckState.Checks))
+		}
+		if _, err := cicEng.ApproveChecks(ctx, runtime.ApproveChecksRequest{
+			SetDigest:  cicCheckState.SetDigest,
+			ApprovedBy: runtime.ApprovedByUser,
+			Actor:      "aci-phase3-sol-r16-p1-in-check",
+		}); err != nil {
+			cicEng.Close()
+			t.Fatalf("Sol R16 P1 Part B ApproveChecks: %v", err)
+		}
+		cicHandle, err := cicEng.NewSession(ctx, runtime.SessionOptions{Goal: "Sol R16 P1 Part B cancelled in required check must not promote"})
+		if err != nil {
+			cicEng.Close()
+			t.Fatalf("Sol R16 P1 Part B NewSession: %v", err)
+		}
+		if _, err := cicEng.RunAgent(ctx, cicHandle.ID, runtime.AgentOptions{
+			Policy:   "full",
+			ModelRef: "offline/scripted",
+			MaxSteps: 8,
+			Verification: &runtime.VerificationOptions{
+				RequireSemantic: true,
+				MaxRepairs:      2,
+			},
+		}); err != nil {
+			cicEng.Close()
+			t.Fatalf("Sol R16 P1 Part B Turn 1 pass err: %v", err)
+		}
+		// Arm the external block sentinel (approval & workspace remain 100% untouched!) and run
+		// Turn 2; cancel strictly once startedFile proves Evaluator.runCommand is running reconcile.
+		if err := os.WriteFile(armFile, []byte("block"), 0o644); err != nil {
+			cicEng.Close()
+			t.Fatalf("Sol R16 P1 Part B write armFile: %v", err)
+		}
+		time.Sleep(5 * time.Millisecond)
+		cicTurn2Ctx, cicTurn2Cancel := context.WithCancel(ctx)
+		turn2Done := make(chan error, 1)
+		go func() {
+			_, runErr := cicEng.RunAgent(cicTurn2Ctx, cicHandle.ID, runtime.AgentOptions{
+				Policy:   "full",
+				ModelRef: "offline/scripted",
+				MaxSteps: 4,
+				Input:    "Retry completion gate with intact approval; cancel during check execution.",
+				Verification: &runtime.VerificationOptions{
+					RequireSemantic: true,
+					MaxRepairs:      2,
+				},
+			})
+			turn2Done <- runErr
+		}()
+		waitDeadline := time.Now().Add(10 * time.Second)
+		startedObserved := false
+		for time.Now().Before(waitDeadline) {
+			if _, sErr := os.Stat(startedFile); sErr == nil {
+				startedObserved = true
+				break
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		cicTurn2Cancel()
+		cicTurn2Err := <-turn2Done
+		cicDB := filepath.Join(cicEng.StateInfo().Path, "lumencortex.db")
+		cicEng.Close()
+		if !startedObserved {
+			t.Fatalf("Sol R16 P1 Part B check did not enter runCommand before deadline (turn2Err=%v)", cicTurn2Err)
+		}
+		if cicTurn2Err == nil || !errors.Is(cicTurn2Err, context.Canceled) {
+			t.Fatalf("Sol R16 P1 Part B expected context.Canceled on Turn 2 in-check cancel, got: %v", cicTurn2Err)
+		}
+		// Confirm Turn 2 wrote 0 new eval_results rows and 0 checks.blocked_final rows.
+		rawCICDB, err := sql.Open("sqlite3", cicDB)
+		if err != nil {
+			t.Fatalf("Sol R16 P1 Part B open cicDB: %v", err)
+		}
+		var cicEvalCount, cicBlockedCount int
+		if err := rawCICDB.QueryRow(`SELECT COUNT(*) FROM eval_results WHERE session_id = ? AND provenance = 'runtime'`, cicHandle.ID).Scan(&cicEvalCount); err != nil {
+			rawCICDB.Close()
+			t.Fatalf("Sol R16 P1 Part B count eval_results: %v", err)
+		}
+		if err := rawCICDB.QueryRow(`SELECT COUNT(*) FROM journal WHERE event = 'checks.blocked_final' AND json_extract(payload_json, '$.sessionId') = ?`, cicHandle.ID).Scan(&cicBlockedCount); err != nil {
+			rawCICDB.Close()
+			t.Fatalf("Sol R16 P1 Part B count checks.blocked_final: %v", err)
+		}
+		rawCICDB.Close()
+		if cicEvalCount != 1 || cicBlockedCount != 0 {
+			t.Fatalf("Sol R16 P1 Part B expected evalCount=1 (Turn 1 only) and checks.blocked_final=0, got eval=%d blocked=%d", cicEvalCount, cicBlockedCount)
+		}
+		cicRecs, err := eca.LoadPublicSessionRecordsFromSQLite(cicDB, false)
+		if err != nil {
+			t.Fatalf("Sol R16 P1 Part B load cicDB: %v", err)
+		}
+		var cicRec *eca.PublicSessionRecord
+		for _, r := range cicRecs {
+			if r.Session != nil && r.Session.ID == cicHandle.ID {
+				cicRec = r
+				break
+			}
+		}
+		if cicRec == nil {
+			t.Fatalf("Sol R16 P1 Part B missing session %s", cicHandle.ID)
+		}
+		sessionDBs[cicHandle.ID] = cicDB
+		clonedSchemaCIC := *artifact.Precedent.Schema
+		clonedArtCIC := *artifact
+		clonedArtCIC.Precedent.Schema = &clonedSchemaCIC
+		clonedArtCIC.CompetingEpistemicItems = append([]eca.EpistemicItem(nil), artifact.CompetingEpistemicItems...)
+		cicOut, err := eca.ReplicateLearnedPrecedent(ctx, &clonedArtCIC, cicRec, eca.ReplicationEvidenceRequest{
+			LineageRoot:           "lineage_sol_r16_p1_cancel_in_check",
+			DistinguishingContext: "cancel_in_check_blocks_stale_pass_promotion",
+			RequireIndependent:    true,
+			SnapshotWorld:         snapshotFor(&clonedArtCIC),
+		})
+		if err != nil {
+			t.Fatalf("Sol R16 P1 Part B replication err: %v", err)
+		}
+		if !cicOut.FailureMatched || !cicOut.ProbeMatched || !cicOut.RepairAttempted ||
+			cicOut.VerdictStatus != "unknown" || cicOut.VerifiedSuccess ||
+			cicOut.CounterexampleRecorded || cicOut.L2ConflictItemAdded ||
+			cicOut.LifecycleAfter != eca.SchemaCandidate {
+			t.Fatalf("Sol R16 P1 Part B regression: Turn 2 cancelled DURING required check MUST supersede Turn 1's stale pass and block schema promotion: %+v", cicOut)
 		}
 
 		// Sol R15 P1-1 regression (exact-command obligation: a later non-closed episode containing
