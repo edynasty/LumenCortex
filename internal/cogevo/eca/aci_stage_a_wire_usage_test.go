@@ -784,14 +784,99 @@ func TestStageA_FailedRequestZeroUsageRequiresAuthoritativeEvidence(t *testing.T
 	hintText := "hint-failed-zero"
 	placeboText := "placebo-failed-zero"
 
-	_, modelRef, _ := setupRawStageAXDG(t, false, func(w http.ResponseWriter, _ *http.Request) {
-		http.Error(w, "upstream gateway 502", http.StatusBadGateway)
+	for _, tc := range []struct {
+		name    string
+		handler func(w http.ResponseWriter, r *http.Request)
+	}{
+		{
+			name: "http_502_bad_gateway",
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				http.Error(w, "upstream gateway 502", http.StatusBadGateway)
+			},
+		},
+		{
+			name: "truncated_sse_stream",
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = fmt.Fprint(w, `data: {"choices":[{"delta":{"content":"partial"}}]}`+"\n\n")
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, modelRef, _ := setupRawStageAXDG(t, false, tc.handler)
+			dbPath := filepath.Join(t.TempDir(), "stage-a-failed-zero.db")
+			preregReq := stageATestPreregRequest(t, "failed-zero-auth-"+tc.name, now)
+			preregReq.InitialTemplates.PromptTemplateSHA256 = eca.ComputeStageASHA256Digest([]byte(hintText))
+			preregReq.InitialTemplates.PlaceboTemplateSHA256 = eca.ComputeStageASHA256Digest([]byte(placeboText))
+			store, spec, err := eca.PreregisterStageAOptionA(ctx, dbPath, &manifest, eca.FrozenPhase3CorpusManifestSHA256, preregReq)
+			if err != nil {
+				t.Fatalf("PreregisterStageAOptionA: %v", err)
+			}
+			defer func() { _ = store.Close() }()
+			auth := stageATestOwnerAuth(spec, now)
+			hs, err := store.BeginHandshakeRun(ctx, auth, 1, now)
+			if err != nil {
+				t.Fatalf("BeginHandshakeRun: %v", err)
+			}
+			if _, err := store.ExecuteStageAHandshake(ctx, auth, hs.AttemptID, modelRef, hintText, placeboText); err == nil {
+				t.Fatalf("expected failure for %s", tc.name)
+			}
+			reqs, err := store.ListRequests(ctx)
+			if err != nil || len(reqs) != 1 || reqs[0].Status != eca.StageARequestFailed || !reqs[0].UnconfirmedLocked {
+				t.Fatalf("expected 1 locked failed request, got %+v err=%v", reqs, err)
+			}
+			reqID := reqs[0].RequestID
+			z := int64(0)
+
+			// Sol Round 2 & Round 3 P1 counterexamples: NO caller-constructed zero-usage claim
+			// (whether HTTPStatus=0, HTTPStatus=502+SourceEvidenceRef, or even a forged HTTPStatus=200
+			// + StreamComplete=true) may clear the accounting lock of a failed metered request without
+			// a verified upstream usage record; usage MUST remain UNKNOWN and lock MUST stay active.
+			unverified := []*eca.StageAWireUsageEvidence{
+				{
+					RequestID: reqID, RouteID: spec.RouteID, ExpectedModelID: eca.StageAModelDeepSeekV41Flash,
+					HTTPStatus: 0, StreamComplete: false,
+					WirePromptTokens: &z, WireCompletionTokens: &z, WireTotalTokens: &z,
+				},
+				{
+					RequestID: reqID, RouteID: spec.RouteID, ExpectedModelID: eca.StageAModelDeepSeekV41Flash,
+					HTTPStatus: http.StatusBadGateway, StreamComplete: false,
+					WirePromptTokens: &z, WireCompletionTokens: &z, WireTotalTokens: &z,
+					SourceEvidenceRef: "sub2api:usage_logs#zero",
+				},
+				{
+					RequestID: reqID, RouteID: spec.RouteID, ExpectedModelID: eca.StageAModelDeepSeekV41Flash,
+					ObservedResponseModel: eca.StageAModelDeepSeekV41Flash,
+					HTTPStatus: http.StatusOK, StreamComplete: true,
+					WirePromptTokens: &z, WireCompletionTokens: &z, WireTotalTokens: &z,
+					SourceEvidenceRef: "forged-200:zero",
+				},
+			}
+			for i, ev := range unverified {
+				if err := store.ReconcileUnconfirmedRequestUsage(ctx, eca.StageARequestSettlement{
+					RequestID: reqID, PromptTokens: &z, CompletionTokens: &z,
+					CacheInclusiveInPrompt: true, UsageConfirmed: true, WireUsageEvidence: ev,
+				}); !errors.Is(err, eca.ErrStageAUnconfirmedAccountingLocked) {
+					t.Fatalf("unverified zero-usage claim %d returned %v, want ErrStageAUnconfirmedAccountingLocked", i, err)
+				}
+			}
+			sumLocked, err := store.AccountingSummary(ctx)
+			if err != nil || !sumLocked.HasUnconfirmedAccountingLock || sumLocked.TotalTokens != nil || sumLocked.TotalTokensStatus != "unknown" {
+				t.Fatalf("expected lock active and usage UNKNOWN after rejected zero-usage claims, sum=%+v err=%v", sumLocked, err)
+			}
+		})
+	}
+}
+
+func TestStageA_SettleRequestRejectsUncheckedUpstreamResponseModelWithoutWireEvidence(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now().UTC()
+	manifest := eca.BuildPhase3CorpusSpec()
+	setupRawStageAXDG(t, false, func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "unused", http.StatusBadGateway)
 	})
-	dbPath := filepath.Join(t.TempDir(), "stage-a-failed-zero.db")
-	preregReq := stageATestPreregRequest(t, "failed-zero-auth", now)
-	preregReq.InitialTemplates.PromptTemplateSHA256 = eca.ComputeStageASHA256Digest([]byte(hintText))
-	preregReq.InitialTemplates.PlaceboTemplateSHA256 = eca.ComputeStageASHA256Digest([]byte(placeboText))
-	store, spec, err := eca.PreregisterStageAOptionA(ctx, dbPath, &manifest, eca.FrozenPhase3CorpusManifestSHA256, preregReq)
+	dbPath := filepath.Join(t.TempDir(), "stage-a-settle-model.db")
+	store, spec, err := eca.PreregisterStageAOptionA(ctx, dbPath, &manifest, eca.FrozenPhase3CorpusManifestSHA256, stageATestPreregRequest(t, "settle-model-guard", now))
 	if err != nil {
 		t.Fatalf("PreregisterStageAOptionA: %v", err)
 	}
@@ -801,73 +886,27 @@ func TestStageA_FailedRequestZeroUsageRequiresAuthoritativeEvidence(t *testing.T
 	if err != nil {
 		t.Fatalf("BeginHandshakeRun: %v", err)
 	}
-	if _, err := store.ExecuteStageAHandshake(ctx, auth, hs.AttemptID, modelRef, hintText, placeboText); err == nil {
-		t.Fatalf("expected HTTP 502 failure")
+	if err := store.RecordRequestStart(ctx, eca.StageARequestStart{
+		RequestID: "req-unchecked-model", AttemptID: hs.AttemptID, CacheInclusiveInPrompt: true, StartedAt: now,
+	}); err != nil {
+		t.Fatalf("RecordRequestStart: %v", err)
+	}
+	// Sol Round 3 P2 counterexample: direct SettleRequest with Status=failed,
+	// UpstreamResponseModel="PRIVATE_MARKER", and nil WireUsageEvidence MUST be rejected and never persisted.
+	if err := store.SettleRequest(ctx, eca.StageARequestSettlement{
+		RequestID:              "req-unchecked-model",
+		Status:                 eca.StageARequestFailed,
+		UpstreamResponseModel:  "PRIVATE_MARKER",
+		CacheInclusiveInPrompt: true,
+		UsageConfirmed:         false,
+	}); !errors.Is(err, eca.ErrStageAPreregistrationInvalid) {
+		t.Fatalf("expected ErrStageAPreregistrationInvalid for unchecked upstreamResponseModel without wire evidence, got %v", err)
 	}
 	reqs, err := store.ListRequests(ctx)
-	if err != nil || len(reqs) != 1 || reqs[0].Status != eca.StageARequestFailed || !reqs[0].UnconfirmedLocked {
-		t.Fatalf("expected 1 locked failed request, got %+v err=%v", reqs, err)
+	if err != nil || len(reqs) != 1 {
+		t.Fatalf("ListRequests: %+v err=%v", reqs, err)
 	}
-	reqID := reqs[0].RequestID
-	z := int64(0)
-
-	// Sol Round 2 P1-2 counterexamples: zero-value HTTPStatus / missing AuthoritativeZeroUsageRecordID /
-	// missing SourceEvidenceRef MUST NOT clear the failed-request accounting lock.
-	unsupported := []*eca.StageAWireUsageEvidence{
-		{
-			RequestID: reqID, RouteID: spec.RouteID, ExpectedModelID: eca.StageAModelDeepSeekV41Flash,
-			HTTPStatus: 0, StreamComplete: false,
-			WirePromptTokens: &z, WireCompletionTokens: &z, WireTotalTokens: &z,
-		},
-		{
-			RequestID: reqID, RouteID: spec.RouteID, ExpectedModelID: eca.StageAModelDeepSeekV41Flash,
-			HTTPStatus: http.StatusBadGateway, StreamComplete: false,
-			WirePromptTokens: &z, WireCompletionTokens: &z, WireTotalTokens: &z,
-			SourceEvidenceRef: "sub2api:usage_logs",
-		},
-		{
-			RequestID: reqID, RouteID: spec.RouteID, ExpectedModelID: eca.StageAModelDeepSeekV41Flash,
-			HTTPStatus: http.StatusBadGateway, StreamComplete: false,
-			WirePromptTokens: &z, WireCompletionTokens: &z, WireTotalTokens: &z,
-			AuthoritativeZeroUsageRecordID: "sub2api-zero-1",
-		},
-		{
-			RequestID: reqID, RouteID: spec.RouteID, ExpectedModelID: eca.StageAModelDeepSeekV41Flash,
-			HTTPStatus: 0, StreamComplete: false,
-			WirePromptTokens: &z, WireCompletionTokens: &z, WireTotalTokens: &z,
-			AuthoritativeZeroUsageRecordID: "sub2api-zero-1",
-			SourceEvidenceRef:              "sub2api:usage_logs",
-		},
-	}
-	for i, ev := range unsupported {
-		if err := store.ReconcileUnconfirmedRequestUsage(ctx, eca.StageARequestSettlement{
-			RequestID: reqID, PromptTokens: &z, CompletionTokens: &z,
-			CacheInclusiveInPrompt: true, UsageConfirmed: true, WireUsageEvidence: ev,
-		}); err == nil {
-			t.Fatalf("unsupported zero-usage claim %d unexpectedly cleared failed lock", i)
-		}
-	}
-	sumLocked, _ := store.AccountingSummary(ctx)
-	if !sumLocked.HasUnconfirmedAccountingLock {
-		t.Fatalf("expected accounting lock to remain active after rejected zero-usage claims")
-	}
-
-	// Only explicit request-bound authoritative zero-usage record + validated source ref + HTTP 502 unlocks.
-	if err := store.ReconcileUnconfirmedRequestUsage(ctx, eca.StageARequestSettlement{
-		RequestID: reqID, PromptTokens: &z, CompletionTokens: &z,
-		CacheInclusiveInPrompt: true, UsageConfirmed: true,
-		WireUsageEvidence: &eca.StageAWireUsageEvidence{
-			RequestID: reqID, RouteID: spec.RouteID, ExpectedModelID: eca.StageAModelDeepSeekV41Flash,
-			HTTPStatus: http.StatusBadGateway, StreamComplete: false,
-			WirePromptTokens: &z, WireCompletionTokens: &z, WireTotalTokens: &z,
-			AuthoritativeZeroUsageRecordID: "sub2api-zero-usage:" + reqID,
-			SourceEvidenceRef:              "sub2api:usage_logs#zero",
-		},
-	}); err != nil {
-		t.Fatalf("authoritative zero-usage reconciliation failed: %v", err)
-	}
-	sumUnlocked, err := store.AccountingSummary(ctx)
-	if err != nil || sumUnlocked.HasUnconfirmedAccountingLock {
-		t.Fatalf("expected lock cleared after authoritative zero-usage reconciliation, sum=%+v err=%v", sumUnlocked, err)
+	if reqs[0].UpstreamResponseModel != "" {
+		t.Fatalf("PRIVATE_MARKER was persisted to stage_a_requests: %q", reqs[0].UpstreamResponseModel)
 	}
 }

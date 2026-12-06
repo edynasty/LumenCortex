@@ -51,11 +51,10 @@ type StageAWireUsageEvidence struct {
 	WireCacheReadTokens      *int64 `json:"wireCacheReadTokens,omitempty"`
 	WireCacheMissTokens      *int64 `json:"wireCacheMissTokens,omitempty"`
 	WireReasoningTokens      *int64 `json:"wireReasoningTokens,omitempty"`
-	PositiveTotalDiscrepancy       bool   `json:"positiveTotalDiscrepancy"`
-	ExtraTokens                    int64  `json:"extraTokens"`
-	DiscrepancyCode                string `json:"discrepancyCode,omitempty"`
-	SourceEvidenceRef              string `json:"sourceEvidenceRef,omitempty"`
-	AuthoritativeZeroUsageRecordID string `json:"authoritativeZeroUsageRecordId,omitempty"`
+	PositiveTotalDiscrepancy bool   `json:"positiveTotalDiscrepancy"`
+	ExtraTokens              int64  `json:"extraTokens"`
+	DiscrepancyCode          string `json:"discrepancyCode,omitempty"`
+	SourceEvidenceRef        string `json:"sourceEvidenceRef,omitempty"`
 }
 
 // StageAUsageReconciliationRecord is an append-only audit trail entry persisted whenever an
@@ -910,9 +909,6 @@ func ValidateStageAWireUsageEvidence(
 	if err := ValidateStageASourceEvidenceRef(ev.SourceEvidenceRef); err != nil {
 		return err
 	}
-	if err := ValidateStageASourceEvidenceRef(ev.AuthoritativeZeroUsageRecordID); err != nil {
-		return fmt.Errorf("%w: invalid authoritativeZeroUsageRecordId: %v", ErrStageAPreregistrationInvalid, err)
-	}
 	obsModel := strings.TrimSpace(ev.ObservedResponseModel)
 	if obsModel != "" && obsModel != strings.TrimSpace(modelID) {
 		return fmt.Errorf("%w: wire evidence observedResponseModel=%q drifts from %q", ErrStageAPreregistrationInvalid, obsModel, modelID)
@@ -964,27 +960,11 @@ func ValidateStageAWireUsageEvidence(
 		}
 	}
 
-	// Failed-request zero-usage attestation: HTTP failure or SSE truncation alone is NEVER proof
-	// of zero upstream token consumption; clearing a metered failed lock requires BOTH an explicit
-	// authoritative upstream zero-usage accounting record ID AND a validated provenance reference,
-	// plus an observed non-zero failure HTTP status (4xx/5xx or 200 with incomplete stream).
-	isZeroFailedAttestation := requestStatus == StageARequestFailed &&
-		promptTokens == 0 && completionTokens == 0 && extraTokens == 0 &&
-		!positiveDiscrepancy && *ev.WireTotalTokens == 0 &&
-		cacheReadTokens == nil && reasoningTokens == nil &&
-		ev.WireCacheMissTokens == nil &&
-		strings.TrimSpace(ev.AuthoritativeZeroUsageRecordID) != "" &&
-		strings.TrimSpace(ev.SourceEvidenceRef) != "" &&
-		((ev.HTTPStatus >= http.StatusBadRequest && ev.HTTPStatus <= 599) ||
-			(ev.HTTPStatus == http.StatusOK && !ev.StreamComplete))
-	if isZeroFailedAttestation {
-		if ev.PositiveTotalDiscrepancy || ev.ExtraTokens != 0 || ev.DiscrepancyCode != "" {
-			return fmt.Errorf("%w: zero-usage failed attestation cannot carry discrepancy metadata", ErrStageAPreregistrationInvalid)
-		}
-		return nil
-	}
-	if strings.TrimSpace(ev.AuthoritativeZeroUsageRecordID) != "" {
-		return fmt.Errorf("%w: authoritativeZeroUsageRecordId is only valid on zero-usage failed-request attestations", ErrStageAPreregistrationInvalid)
+	// Failed metered requests (HTTP 4xx/5xx or cut/aborted SSE without complete HTTP 200 wire
+	// usage) have no verified upstream usage record inside StageAStore; refuse to clear the
+	// unconfirmed accounting lock on caller-supplied zero-token claims and keep usage UNKNOWN.
+	if requestStatus == StageARequestFailed {
+		return fmt.Errorf("%w: failed metered request has no verified upstream usage record; usage remains unknown", ErrStageAUnconfirmedAccountingLocked)
 	}
 
 	if ev.HTTPStatus != http.StatusOK {

@@ -819,12 +819,12 @@ func TestStageA_RecoveryAccountingTokenCacheCostAndNoUnauthorizedCaps(t *testing
 	}); err != nil {
 		t.Fatalf("SettleRequest 5xx: %v", err)
 	}
-	failed1 := stageARunGatewayFailure(t, ctx, wire, store, auth, p1.AttemptID, eca.StageAFailureHTTP5xx)
+	stageARunVerifierInfraFailure(t, ctx, wire, store, auth, p1.AttemptID, now)
 
-	// Recovery #1 (attempt #2) — fails with SSE truncation.
+	// Recovery #1 (attempt #2) — fails with sealed verifier infrastructure failure.
 	rec1, err := store.BeginRecoveryAttempt(ctx, auth, eca.StageARecoveryRequest{
-		OriginalAttemptID: p1.AttemptID, FailureClass: eca.StageAFailureHTTP5xx,
-		OriginalRequestID: failed1, RecoveryReason: "upstream 502 logged", Now: now,
+		OriginalAttemptID: p1.AttemptID, FailureClass: eca.StageAFailureVerifierInfra,
+		RecoveryReason: "sealed verifier infra failure #1", Now: now,
 	})
 	if err != nil {
 		t.Fatalf("BeginRecoveryAttempt #1: %v", err)
@@ -850,28 +850,28 @@ func TestStageA_RecoveryAccountingTokenCacheCostAndNoUnauthorizedCaps(t *testing
 	}); err != nil {
 		t.Fatalf("SettleRequest sse: %v", err)
 	}
-	failed2 := stageARunGatewayFailure(t, ctx, wire, store, auth, rec1.AttemptID, eca.StageAFailureSSETruncation)
+	stageARunVerifierInfraFailure(t, ctx, wire, store, auth, rec1.AttemptID, now)
 
 	// Recovery #2 (attempt #3) — fails again -> 3rd recovery MUST be blocked (<= 2 per task).
 	rec2, err := store.BeginRecoveryAttempt(ctx, auth, eca.StageARecoveryRequest{
-		OriginalAttemptID: rec1.AttemptID, FailureClass: eca.StageAFailureSSETruncation,
-		OriginalRequestID: failed2, RecoveryReason: "SSE truncation recovery #2", Now: now,
+		OriginalAttemptID: rec1.AttemptID, FailureClass: eca.StageAFailureVerifierInfra,
+		RecoveryReason: "sealed verifier infra failure #2", Now: now,
 	})
 	if err != nil {
 		t.Fatalf("BeginRecoveryAttempt #2: %v", err)
 	}
-	failed3 := stageARunGatewayFailure(t, ctx, wire, store, auth, rec2.AttemptID, eca.StageAFailureHTTP5xx)
+	stageARunVerifierInfraFailure(t, ctx, wire, store, auth, rec2.AttemptID, now)
 	if _, err := store.BeginRecoveryAttempt(ctx, auth, eca.StageARecoveryRequest{
-		OriginalAttemptID: rec2.AttemptID, FailureClass: eca.StageAFailureHTTP5xx,
-		OriginalRequestID: failed3, RecoveryReason: "3rd recovery must be blocked", Now: now,
+		OriginalAttemptID: rec2.AttemptID, FailureClass: eca.StageAFailureVerifierInfra,
+		RecoveryReason: "3rd recovery must be blocked", Now: now,
 	}); !errors.Is(err, eca.ErrStageARecoveryExhausted) {
 		t.Fatalf("expected ErrStageARecoveryExhausted on 3rd recovery, got %v", err)
 	}
 
 	// Verify token math, UNKNOWN != 0, Catalog vs Sub2API separation, and preserved failed rows.
 	reqs, err := store.ListRequests(ctx)
-	if err != nil || len(reqs) != 8 {
-		t.Fatalf("expected 8 preserved request rows, got len=%d err=%v", len(reqs), err)
+	if err != nil || len(reqs) != 11 {
+		t.Fatalf("expected 11 preserved request rows, got len=%d err=%v", len(reqs), err)
 	}
 	byReqID := make(map[string]eca.StageARequestRecord, len(reqs))
 	for _, r := range reqs {
@@ -905,17 +905,17 @@ func TestStageA_RecoveryAccountingTokenCacheCostAndNoUnauthorizedCaps(t *testing
 	if sum.LogicalRunsUsed != 2 || sum.TotalAttempts != 4 || sum.RecoveryAttempts != 2 {
 		t.Fatalf("unexpected attempt/logical counts: %+v", sum)
 	}
-	if sum.RequestsAttempted != 8 || sum.RequestsForwarded != 7 || sum.RequestsFailed != 6 || sum.RequestsRetry != 3 {
+	if sum.RequestsAttempted != 11 || sum.RequestsForwarded != 10 || sum.RequestsFailed != 3 || sum.RequestsRetry != 5 {
 		t.Fatalf("unexpected request status breakdown: %+v", sum)
 	}
-	if sum.ReasoningTokens != nil || sum.ReasoningTokensStatus != "partial_unknown" || sum.ReasoningTokensUnknownRequests != 7 {
+	if sum.ReasoningTokens != nil || sum.ReasoningTokensStatus != "partial_unknown" || sum.ReasoningTokensUnknownRequests != 10 {
 		t.Fatalf("ReasoningTokens must NOT coerce UNKNOWN to 0: status=%s val=%v unk=%d", sum.ReasoningTokensStatus, sum.ReasoningTokens, sum.ReasoningTokensUnknownRequests)
 	}
 	if sum.ActualCostUSD != nil || sum.ActualCostUSDStatus != "unknown" || sum.CatalogEstimateUSD == nil {
 		t.Fatalf("Sub2API ActualCostUSD must stay unknown while CatalogEstimateUSD is separate: %+v", sum)
 	}
-	if sum.TotalTokens == nil || *sum.TotalTokens != 1325+1415+129+130 {
-		t.Fatalf("unexpected totalTokens=%v", sum.TotalTokens)
+	if sum.TotalTokens == nil || *sum.TotalTokens != 1325+1415+129+130+6*101 {
+		t.Fatalf("unexpected totalTokens=%v (want %d)", sum.TotalTokens, 1325+1415+129+130+6*101)
 	}
 
 	// 2) Task P3-DEV-02 completes normally with Verifier failure -> recovery MUST be strictly forbidden!
@@ -997,7 +997,7 @@ func TestStageA_RecoveryAccountingTokenCacheCostAndNoUnauthorizedCaps(t *testing
 	if err != nil {
 		t.Fatalf("final AccountingSummary: %v", err)
 	}
-	if finalSum.RequestsAttempted != 275 || finalSum.TotalTokens == nil || *finalSum.TotalTokens <= 1_600_000 {
+	if finalSum.RequestsAttempted != 278 || finalSum.TotalTokens == nil || *finalSum.TotalTokens <= 1_600_000 {
 		t.Fatalf("expected >258 requests and >1.6M tokens accounted cleanly without hard cap, got %+v", finalSum)
 	}
 	if finalSum.CatalogEstimateUSD == nil || *finalSum.CatalogEstimateUSD <= 1.20 {
@@ -1195,19 +1195,19 @@ func TestStageA_TamperedGateAndSupersededRecoveryAndReadOnlyDBHalt(t *testing.T)
 	if err != nil {
 		t.Fatalf("BeginBaselineRun: %v", err)
 	}
-	failed1 := stageARunGatewayFailure(t, ctx, wire, store2, auth2, p1.AttemptID, eca.StageAFailureHTTP5xx)
+	stageARunVerifierInfraFailure(t, ctx, wire, store2, auth2, p1.AttemptID, now)
 	rec1, err := store2.BeginRecoveryAttempt(ctx, auth2, eca.StageARecoveryRequest{
-		OriginalAttemptID: p1.AttemptID, FailureClass: eca.StageAFailureHTTP5xx,
-		OriginalRequestID: failed1, RecoveryReason: "retry 1", Now: now,
+		OriginalAttemptID: p1.AttemptID, FailureClass: eca.StageAFailureVerifierInfra,
+		RecoveryReason: "retry 1", Now: now,
 	})
 	if err != nil {
 		t.Fatalf("BeginRecoveryAttempt #1: %v", err)
 	}
-	stageARunGatewayFailure(t, ctx, wire, store2, auth2, rec1.AttemptID, eca.StageAFailureSSETruncation)
+	stageARunVerifierInfraFailure(t, ctx, wire, store2, auth2, rec1.AttemptID, now)
 	// Trying to re-recover the superseded p1.AttemptID (instead of latest rec1.AttemptID) MUST fail closed.
 	if _, err := store2.BeginRecoveryAttempt(ctx, auth2, eca.StageARecoveryRequest{
-		OriginalAttemptID: p1.AttemptID, FailureClass: eca.StageAFailureHTTP5xx,
-		OriginalRequestID: failed1, RecoveryReason: "duplicate superseded retry", Now: now,
+		OriginalAttemptID: p1.AttemptID, FailureClass: eca.StageAFailureVerifierInfra,
+		RecoveryReason: "duplicate superseded retry", Now: now,
 	}); !errors.Is(err, eca.ErrStageAAttemptAlreadySettled) {
 		t.Fatalf("expected ErrStageAAttemptAlreadySettled for superseded OriginalAttemptID, got %v", err)
 	}
@@ -1485,53 +1485,22 @@ func stageARecordFailedRequest(t *testing.T, ctx context.Context, s *eca.StageAS
 	}
 }
 
-func stageARunGatewayFailure(t *testing.T, ctx context.Context, wire *stageAWireFixture, s *eca.StageAStore, auth *eca.StageAOwnerAuthorization, attempt string, class eca.StageAFailureClass) string {
+func stageARunVerifierInfraFailure(t *testing.T, ctx context.Context, wire *stageAWireFixture, s *eca.StageAStore, auth *eca.StageAOwnerAuthorization, attempt string, now time.Time) {
 	t.Helper()
-	wire.mu.Lock()
-	wire.failure = class
-	wire.mu.Unlock()
-	_, err := s.LaunchAuthorizedStageAEpisode(ctx, auth, attempt, eca.DevEpisodeLaunchOptions{
+	wire.script([]protocol.ProviderResponse{
+		{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "broken-env", Name: "write_file", Arguments: json.RawMessage(`{"path":"fees.py","content":"raise ImportError('fixture dependency unavailable')\n"}`)}}}},
+		{Message: protocol.Message{Content: "Offline verifier fixture prepared."}},
+	})
+	launch, err := s.LaunchAuthorizedStageAEpisode(ctx, auth, attempt, eca.DevEpisodeLaunchOptions{
 		IsolationRoot: t.TempDir(), AgentOptions: &runtime.AgentOptions{ModelRef: "offline/scripted", Policy: "full"},
 	})
-	if err == nil {
-		t.Fatal("gateway failure unexpectedly completed")
+	if err != nil || !launch.VerifierInfraFailed || launch.VerifierPassed {
+		t.Fatalf("expected sealed verifier infrastructure failure, got infra=%t pass=%t err=%v", launch.VerifierInfraFailed, launch.VerifierPassed, err)
 	}
-	atts, listErr := s.ListAttempts(ctx)
-	if listErr != nil {
-		t.Fatal(listErr)
+	orig, err := s.CommitBaselineRun(ctx, attempt, launch, 0, 0, false, now)
+	if err != nil || orig.Status != eca.StageAAttemptInfraFailed || !orig.IncludedInITT || orig.VerifierInfraFailed == nil || !*orig.VerifierInfraFailed {
+		t.Fatalf("sealed verifier infrastructure failure not bound to attempt: %+v err=%v", orig, err)
 	}
-	for _, a := range atts {
-		if a.AttemptID != attempt {
-			continue
-		}
-		if a.Status != eca.StageAAttemptInfraFailed || a.FailureClass != class || a.OriginalRequestID == "" || !a.IncludedInITT || !a.HasUnconfirmedAccounting {
-			t.Fatalf("gateway failure not bound to attempt: %+v (launch error %v)", a, err)
-		}
-		// The loopback fixture positively attests that this rejected request consumed no tokens.
-		z := int64(0)
-		httpStatus := http.StatusBadGateway
-		streamMode := false
-		if class == eca.StageAFailureSSETruncation {
-			httpStatus = http.StatusOK
-			streamMode = true
-		}
-		if err := s.ReconcileUnconfirmedRequestUsage(ctx, eca.StageARequestSettlement{
-			RequestID: a.OriginalRequestID, PromptTokens: &z, CompletionTokens: &z,
-			CacheInclusiveInPrompt: true, UsageConfirmed: true,
-			WireUsageEvidence: &eca.StageAWireUsageEvidence{
-				RequestID: a.OriginalRequestID, RouteID: s.Spec().RouteID, ExpectedModelID: eca.StageAModelDeepSeekV41Flash,
-				HTTPStatus: httpStatus, StreamMode: streamMode, StreamComplete: false,
-				WirePromptTokens: &z, WireCompletionTokens: &z, WireTotalTokens: &z,
-				AuthoritativeZeroUsageRecordID: "loopback-zero-usage:" + a.OriginalRequestID,
-				SourceEvidenceRef:              "loopback-fixture:zero-usage-ledger",
-			},
-		}); err != nil {
-			t.Fatal(err)
-		}
-		return a.OriginalRequestID
-	}
-	t.Fatalf("missing failed attempt: %v", err)
-	return ""
 }
 
 func TestStageA_SealedVerifierInfraRecoveryAfterRestart(t *testing.T) {

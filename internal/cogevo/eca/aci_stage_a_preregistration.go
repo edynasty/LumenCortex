@@ -3297,8 +3297,20 @@ func (s *StageAStore) settleRequest(ctx context.Context, st StageARequestSettlem
 		return fmt.Errorf("%w: success requires a recorded forwarding", ErrStageAPreregistrationInvalid)
 	}
 	var wireEvidenceJSON string
+	var validatedObsModel string
 	if err := ValidateStageASourceEvidenceRef(st.SourceEvidenceRef); err != nil {
 		return err
+	}
+	if reqObs := strings.TrimSpace(st.UpstreamResponseModel); reqObs != "" {
+		if st.WireUsageEvidence == nil {
+			return fmt.Errorf("%w: settlement upstreamResponseModel=%q requires wire usage evidence", ErrStageAPreregistrationInvalid, reqObs)
+		}
+		if reqObs != rowModelID {
+			return fmt.Errorf("%w: settlement upstreamResponseModel=%q drifts from %q", ErrStageAPreregistrationInvalid, reqObs, rowModelID)
+		}
+		if evObs := strings.TrimSpace(st.WireUsageEvidence.ObservedResponseModel); evObs != "" && reqObs != evObs {
+			return fmt.Errorf("%w: settlement upstreamResponseModel=%q conflicts with wire evidence %q", ErrStageAPreregistrationInvalid, reqObs, evObs)
+		}
 	}
 	if st.PositiveTotalDiscrepancy || st.WireUsageEvidence != nil {
 		if !st.UsageConfirmed {
@@ -3311,18 +3323,11 @@ func (s *StageAStore) settleRequest(ctx context.Context, st StageARequestSettlem
 		); err != nil {
 			return err
 		}
-		if reqObs := strings.TrimSpace(st.UpstreamResponseModel); reqObs != "" {
-			if reqObs != rowModelID {
-				return fmt.Errorf("%w: settlement upstreamResponseModel=%q drifts from %q", ErrStageAPreregistrationInvalid, reqObs, rowModelID)
-			}
-			if evObs := strings.TrimSpace(st.WireUsageEvidence.ObservedResponseModel); evObs != "" && reqObs != evObs {
-				return fmt.Errorf("%w: settlement upstreamResponseModel=%q conflicts with wire evidence %q", ErrStageAPreregistrationInvalid, reqObs, evObs)
-			}
-		}
 		evCopy := cloneWireUsageEvidence(st.WireUsageEvidence)
 		if evCopy.PositiveTotalDiscrepancy {
 			evCopy.DiscrepancyCode = StageADiscrepancyCodePositiveTotalUnconfirmed
 		}
+		validatedObsModel = strings.TrimSpace(evCopy.ObservedResponseModel)
 		rawEv, err := json.Marshal(evCopy)
 		if err != nil {
 			return fmt.Errorf("%w: marshal wire usage evidence: %v", ErrStageAPreregistrationInvalid, err)
@@ -3349,7 +3354,7 @@ func (s *StageAStore) settleRequest(ctx context.Context, st StageARequestSettlem
 		    usage_confirmed = ?, unconfirmed_locked = ?, catalog_estimate_usd = ?,
 		    wall_duration_ms = ?, excluded_upstream_wait_ms = ?, effective_time_ms = ?, finished_at_utc = ?
 		WHERE request_id = ?
-	`, newForwarded, string(st.Status), strings.TrimSpace(st.UpstreamProviderID), strings.TrimSpace(st.UpstreamResponseModel),
+	`, newForwarded, string(st.Status), strings.TrimSpace(st.UpstreamProviderID), validatedObsModel,
 		strings.TrimSpace(st.FinishReason), string(st.FailureClass),
 		int64PtrToNullInt(st.PromptTokens), int64PtrToNullInt(st.CompletionTokens),
 		int64PtrToNullInt(st.CacheReadTokens), int64PtrToNullInt(st.CacheWriteTokens),
