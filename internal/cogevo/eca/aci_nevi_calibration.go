@@ -734,22 +734,22 @@ func gitBlobSHA1(body string) string {
 }
 
 // verifyWorkspaceMutationsAttributedToSession rejects unattributed external workspace edits by
-// verifying Core's committed SQLite `derived_origins` per-file execution provenance edges
-// (`kind = 'file'` joined with `kind = 'execution'`), NEVER parsing tool display text or trusting
-// unexecuted/no-op tool results (Sol R10 P1-4, Sol R11 P1-4, Sol R12 P1-3, Sol R13 P1-1 & P2-3):
+// verifying Core's committed SQLite `derived_origins` causally-proven file-tier provenance edges
+// (`kind = 'file'` joined with `kind = 'execution'`), NEVER parsing tool display text and NEVER
+// crediting workspace-tier pre/post snapshot diffs (Sol R10–R14):
 //   - For every file whose final on-disk content differs from InitialFiles (or was deleted), the
 //     session MUST have a committed `kind = 'file'` edge (`<relPath>@<gitBlobSHA1>`, or
 //     `<relPath>@-` for deletions) whose latest committed blob digest equals the exact final
 //     measured Git blob SHA-1 on disk.
-//   - For Core file-tier tools (`post_ref` carrying a `;cm=` causal-sandwich seal, e.g.
-//     `apply_patch`, `write_file`, `replace_in_file`, `edit_lines`), ONLY `;cm=proven` with
-//     `lineage_complete = 1`, `coverage = 'complete'`, and `outcome = 'completed'` earns credit;
-//     no-op patches (`;cm=none`, 0 file edges), pre-commit failures (0 file edges), and uncertain
-//     or dirty writes (`;cm=unknown`) earn ZERO credit and invalidate prior credit on that path.
-//   - For Core workspace-tier tools (no `;cm=` seal, e.g. `bash`, `lsp_rename`, `edit_go`), ONLY
-//     committed executions with `lineage_complete = 1`, `coverage = 'complete'`, and
-//     `outcome IN ('completed', 'failed')` earn credit — naturally supporting `lsp_rename` and
-//     `AgentOptions.Deadline` annotations without fragile display-text JSON parsing.
+//   - ONLY Core file-tier executions carrying a causal-sandwich `;cm=proven` seal (`post_ref`
+//     starting with `"files:"` and ending with `";cm=proven"`, `lineage_complete = 1`,
+//     `coverage = 'complete'`, `outcome = 'completed'`, e.g. `apply_patch`, `write_file`,
+//     `replace_in_file`, `edit_lines` — naturally immune to `AgentOptions.Deadline` display text)
+//     earn publication credit.
+//   - No-op patches (`;cm=none`, 0 file edges), pre-commit failures (0 file edges), uncertain or
+//     dirty writes (`;cm=unknown`), AND workspace-tier snapshot diffs (`ws:...`, e.g. `lsp_rename`,
+//     `bash`, `edit_go`, whose `ChangedPaths` explicitly includes concurrent external writers)
+//     leave attribution unproven, earn ZERO credit, and clear any prior credit on that path.
 func verifyWorkspaceMutationsAttributedToSession(ctx context.Context, dbPath, sessionID string, initialFiles, finalFiles map[string]string) error {
 	changed := make(map[string]string)
 	for fn, body := range finalFiles {
@@ -811,18 +811,15 @@ func verifyWorkspaceMutationsAttributedToSession(ctx context.Context, dbPath, se
 		if !ok {
 			continue
 		}
-		isFileTier := strings.HasPrefix(postRef, "files:") || strings.Contains(postRef, ";cm=")
-		var proven bool
-		if isFileTier {
-			proven = strings.HasSuffix(postRef, ";cm=proven") &&
-				lineageComplete == 1 &&
-				coverage == "complete" &&
-				outcome == "completed"
-		} else {
-			proven = lineageComplete == 1 &&
-				coverage == "complete" &&
-				(outcome == "completed" || outcome == "failed")
-		}
+		// Require Core's causal-sandwich `;cm=proven` seal on file-tier executions. Workspace-tier
+		// `ws:...` snapshot diffs (`ChangedPaths`) explicitly include changes made by external
+		// writers between pre/post snapshots, so where Core exposes only a snapshot diff without
+		// causal write evidence, attribution MUST remain unproven (Sol R14 P1-1).
+		proven := strings.HasPrefix(postRef, "files:") &&
+			strings.HasSuffix(postRef, ";cm=proven") &&
+			lineageComplete == 1 &&
+			coverage == "complete" &&
+			outcome == "completed"
 		if proven {
 			latestCommittedBlob[normPath] = blob
 		} else {

@@ -1588,6 +1588,364 @@ func TestACIPhase3_02_FullGroundedExperienceLearningLoop(t *testing.T) {
 			postOut.LifecycleAfter != eca.SchemaCandidate {
 			t.Fatalf("Sol R13 P1-2 regression: Step B non-closed scope_changed gate MUST clear Step A's earlier closed failure and stay UNKNOWN with 0 counterexamples/L2 conflicts: %+v", postOut)
 		}
+
+		// Sol R14 P1-2 regression (revoked check approval before Step B -> spec_unapproved without
+		// any new eval_results row or TaskState verification snapshot):
+		// Step A binds a real closed failure of `python3 test_reconcile.py`. Then the host modifies
+		// `.lumencortex.json` (revoking check-set approval) before Step B. Core's approval gate
+		// returns `spec_unapproved` before evaluating any check and exits immediately via
+		// `checks.blocked_final` + `session.failed(kind='spec_unapproved')` + `sessions.error_json`.
+		// The uncommitted/unapproved later gate decision MUST supersede Step A so finalization
+		// returns VerdictStatus="unknown" with 0 counterexamples and 0 L2 conflicts!
+		wsRev := t.TempDir()
+		revFiles := buggyFiles()
+		revFiles["test_reconcile.py"] = "import sys; sys.dont_write_bytecode = True\n" +
+			"from fees import split_fee_cents\n" +
+			"class ReconciliationDriftError(Exception): pass\n" +
+			"raise ReconciliationDriftError('revoked_approval_test')\n"
+		writeFixtureFiles(t, wsRev, revFiles)
+		initP3GitRepo(t, wsRev)
+		revCfgPath := filepath.Join(wsRev, config.FileName)
+		if err := os.WriteFile(revCfgPath, []byte(`{"checks":{"reconcile":{"kind":"test","command":"python3 test_reconcile.py"}}}`), 0o644); err != nil {
+			t.Fatalf("Sol R14 P1-2 write checks config: %v", err)
+		}
+		revXDG := t.TempDir()
+		if resolved, rErr := filepath.EvalSymlinks(revXDG); rErr == nil {
+			revXDG = resolved
+		}
+		revLCDir := filepath.Join(revXDG, "lumencortex")
+		if err := os.MkdirAll(revLCDir, 0o755); err != nil {
+			t.Fatalf("Sol R14 P1-2 mkdir xdg: %v", err)
+		}
+		revGlobalCfg, _ := json.Marshal(map[string]any{
+			"trustedWorkspaces": []string{wsRev},
+			"model":             "offline/scripted",
+			"providers": map[string]any{
+				"offline": map[string]any{
+					"settings": map[string]any{"baseURL": "http://127.0.0.1:9/v1"},
+					"models":   map[string]any{"scripted": map[string]any{"modelID": "scripted"}},
+				},
+			},
+		})
+		if err := os.WriteFile(filepath.Join(revLCDir, config.FileName), revGlobalCfg, 0o644); err != nil {
+			t.Fatalf("Sol R14 P1-2 write global config: %v", err)
+		}
+		t.Setenv("XDG_CONFIG_HOME", revXDG)
+		revStateDir := t.TempDir()
+		revProv := &p3ScriptedProvider{
+			model: "scripted",
+			responses: []protocol.ProviderResponse{
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "rv1", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 test_reconcile.py"}`)}}}},
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "rv2", Name: "read_file", Arguments: json.RawMessage(`{"path":"fees.py","start_line":1,"end_line":5}`)}}}},
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "rv3", Name: "replace_in_file", Arguments: json.RawMessage(`{"path":"fees.py","old_text":"    per_leg = total_fee // legs\n    # BUG: remainder_dropped_truncation\n    return [per_leg for _ in range(legs)]","new_text":"    per_leg, rem = divmod(total_fee, legs)\n    return [per_leg + (1 if i < rem else 0) for i in range(legs)]"}`)}}}},
+				{Message: protocol.Message{Content: "Applied repair; awaiting Step A completion gate."}},
+				{Message: protocol.Message{Content: "Retrying completion gate after host revoked check approval (Step B)."}},
+			},
+		}
+		revEng, err := runtime.Open(runtime.Options{
+			Workspace: wsRev,
+			RepoDir:   revStateDir,
+			ProviderFactory: func(config.ResolvedModel) (protocol.Provider, error) {
+				return revProv, nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("Sol R14 P1-2 runtime.Open: %v", err)
+		}
+		revCheckState, err := revEng.CheckApprovalState(ctx)
+		if err != nil || len(revCheckState.Checks) == 0 {
+			revEng.Close()
+			t.Fatalf("Sol R14 P1-2 CheckApprovalState: err=%v checks=%d", err, len(revCheckState.Checks))
+		}
+		if _, err := revEng.ApproveChecks(ctx, runtime.ApproveChecksRequest{
+			SetDigest:  revCheckState.SetDigest,
+			ApprovedBy: runtime.ApprovedByUser,
+			Actor:      "aci-phase3-sol-r14-p1-2",
+		}); err != nil {
+			revEng.Close()
+			t.Fatalf("Sol R14 P1-2 ApproveChecks: %v", err)
+		}
+		revHandle, err := revEng.NewSession(ctx, runtime.SessionOptions{Goal: "Sol R14 P1-2 unapproved retry supersession"})
+		if err != nil {
+			revEng.Close()
+			t.Fatalf("Sol R14 P1-2 NewSession: %v", err)
+		}
+		if _, err := revEng.RunAgent(ctx, revHandle.ID, runtime.AgentOptions{
+			Policy:   "full",
+			ModelRef: "offline/scripted",
+			MaxSteps: 4,
+			Verification: &runtime.VerificationOptions{
+				MaxRepairs: 0,
+			},
+		}); err == nil {
+			revEng.Close()
+			t.Fatalf("Sol R14 P1-2 expected Turn 1 (Step A) to fail closed completion gate")
+		}
+		revDB := filepath.Join(revEng.StateInfo().Path, "lumencortex.db")
+		// Confirm Step A wrote exactly 1 eval_results row and binds as VerdictStatus="failed"
+		// before host approval revocation.
+		rawRevPreDB, err := sql.Open("sqlite3", revDB)
+		if err != nil {
+			revEng.Close()
+			t.Fatalf("Sol R14 P1-2 open revDB pre: %v", err)
+		}
+		var revEvalCountBefore int
+		if err := rawRevPreDB.QueryRow(`SELECT COUNT(*) FROM eval_results WHERE session_id = ? AND provenance = 'runtime'`, revHandle.ID).Scan(&revEvalCountBefore); err != nil {
+			rawRevPreDB.Close()
+			revEng.Close()
+			t.Fatalf("Sol R14 P1-2 count eval_results pre: %v", err)
+		}
+		rawRevPreDB.Close()
+		if revEvalCountBefore != 1 {
+			revEng.Close()
+			t.Fatalf("Sol R14 P1-2 expected exactly 1 eval_results row after Step A, got %d", revEvalCountBefore)
+		}
+		revPreRecs, err := eca.LoadPublicSessionRecordsFromSQLite(revDB, false)
+		if err != nil {
+			revEng.Close()
+			t.Fatalf("Sol R14 P1-2 load revDB pre: %v", err)
+		}
+		var revPreRec *eca.PublicSessionRecord
+		for _, r := range revPreRecs {
+			if r.Session != nil && r.Session.ID == revHandle.ID {
+				revPreRec = r
+				break
+			}
+		}
+		if revPreRec == nil {
+			revEng.Close()
+			t.Fatalf("Sol R14 P1-2 missing pre session %s", revHandle.ID)
+		}
+		sessionDBs[revHandle.ID] = revDB
+		clonedSchemaRevPre := *artifact.Precedent.Schema
+		clonedArtRevPre := *artifact
+		clonedArtRevPre.Precedent.Schema = &clonedSchemaRevPre
+		clonedArtRevPre.CompetingEpistemicItems = append([]eca.EpistemicItem(nil), artifact.CompetingEpistemicItems...)
+		revPreOut, err := eca.ReplicateLearnedPrecedent(ctx, &clonedArtRevPre, revPreRec, eca.ReplicationEvidenceRequest{
+			LineageRoot:           "lineage_sol_r14_p1_2_pre_revoke",
+			DistinguishingContext: "pre_revoke_step_a_must_bind_failed",
+			RequireIndependent:    true,
+			SnapshotWorld:         snapshotFor(&clonedArtRevPre),
+		})
+		if err != nil {
+			revEng.Close()
+			t.Fatalf("Sol R14 P1-2 pre-revoke replication err: %v", err)
+		}
+		if revPreOut.VerdictStatus != "failed" || !revPreOut.CounterexampleRecorded {
+			revEng.Close()
+			t.Fatalf("Sol R14 P1-2 expected Step A alone to bind closed failure before revocation, got: %+v", revPreOut)
+		}
+		// Change the check set before Step B so Core's SetApproved() returns false -> spec_unapproved
+		// before executing any check!
+		time.Sleep(5 * time.Millisecond)
+		if err := os.WriteFile(revCfgPath, []byte(`{"checks":{"reconcile":{"kind":"test","command":"python3 test_reconcile.py"},"extra_unapproved":{"kind":"test","command":"python3 -c \"print(1)\""}}}`), 0o644); err != nil {
+			revEng.Close()
+			t.Fatalf("Sol R14 P1-2 update checks config to revoke approval: %v", err)
+		}
+		turn2Err := error(nil)
+		if _, err := revEng.RunAgent(ctx, revHandle.ID, runtime.AgentOptions{
+			Policy:   "full",
+			ModelRef: "offline/scripted",
+			MaxSteps: 4,
+			Input:    "Retry completion gate after check approval was revoked.",
+			Verification: &runtime.VerificationOptions{
+				MaxRepairs: 0,
+			},
+		}); err == nil {
+			revEng.Close()
+			t.Fatalf("Sol R14 P1-2 expected Turn 2 (Step B) to fail with unapproved checks")
+		} else {
+			turn2Err = err
+		}
+		if !strings.Contains(strings.ToLower(turn2Err.Error()), "approv") {
+			revEng.Close()
+			t.Fatalf("Sol R14 P1-2 expected unapproved checks error on Turn 2, got: %v", turn2Err)
+		}
+		revEng.Close()
+
+		// Confirm Step B wrote ZERO new eval_results rows (only Step A's 1 row exists).
+		rawRevDB, err := sql.Open("sqlite3", revDB)
+		if err != nil {
+			t.Fatalf("Sol R14 P1-2 open revDB: %v", err)
+		}
+		var revEvalCount int
+		if err := rawRevDB.QueryRow(`SELECT COUNT(*) FROM eval_results WHERE session_id = ? AND provenance = 'runtime'`, revHandle.ID).Scan(&revEvalCount); err != nil {
+			rawRevDB.Close()
+			t.Fatalf("Sol R14 P1-2 count eval_results: %v", err)
+		}
+		rawRevDB.Close()
+		if revEvalCount != revEvalCountBefore {
+			t.Fatalf("Sol R14 P1-2 expected exactly %d eval_results row (Step A only, 0 from unapproved Step B), got %d", revEvalCountBefore, revEvalCount)
+		}
+		revRecs, err := eca.LoadPublicSessionRecordsFromSQLite(revDB, false)
+		if err != nil {
+			t.Fatalf("Sol R14 P1-2 load revDB: %v", err)
+		}
+		var revRec *eca.PublicSessionRecord
+		for _, r := range revRecs {
+			if r.Session != nil && r.Session.ID == revHandle.ID {
+				revRec = r
+				break
+			}
+		}
+		if revRec == nil {
+			t.Fatalf("Sol R14 P1-2 missing session %s", revHandle.ID)
+		}
+		sessionDBs[revHandle.ID] = revDB
+		clonedSchemaRev := *artifact.Precedent.Schema
+		clonedArtRev := *artifact
+		clonedArtRev.Precedent.Schema = &clonedSchemaRev
+		clonedArtRev.CompetingEpistemicItems = append([]eca.EpistemicItem(nil), artifact.CompetingEpistemicItems...)
+		revOut, err := eca.ReplicateLearnedPrecedent(ctx, &clonedArtRev, revRec, eca.ReplicationEvidenceRequest{
+			LineageRoot:           "lineage_sol_r14_p1_2_unapproved_retry",
+			DistinguishingContext: "unapproved_retry_must_not_trigger",
+			RequireIndependent:    true,
+			SnapshotWorld:         snapshotFor(&clonedArtRev),
+		})
+		if err != nil {
+			t.Fatalf("Sol R14 P1-2 replication err: %v", err)
+		}
+		if !revOut.FailureMatched || !revOut.ProbeMatched || !revOut.RepairAttempted ||
+			revOut.VerdictStatus != "unknown" || revOut.CounterexampleRecorded || revOut.L2ConflictItemAdded ||
+			revOut.LifecycleAfter != eca.SchemaCandidate {
+			t.Fatalf("Sol R14 P1-2 regression: unapproved Step B gate decision MUST supersede Step A's closed failure and stay UNKNOWN with 0 counterexamples/L2 conflicts: %+v", revOut)
+		}
+
+		// Sol R14 P1-3 regression (unrelated later closed episode containing ONLY an unrelated
+		// timed-out check MUST NOT erase a valid commandless counterexample bound to `reconcile`!):
+		wsUnrel := t.TempDir()
+		writeFixtureFiles(t, wsUnrel, revFiles)
+		initP3GitRepo(t, wsUnrel)
+		if err := os.WriteFile(filepath.Join(wsUnrel, config.FileName), []byte(`{"checks":{"reconcile":{"kind":"test","command":"python3 test_reconcile.py"}}}`), 0o644); err != nil {
+			t.Fatalf("Sol R14 P1-3 write checks config: %v", err)
+		}
+		unrelXDG := t.TempDir()
+		if resolved, rErr := filepath.EvalSymlinks(unrelXDG); rErr == nil {
+			unrelXDG = resolved
+		}
+		unrelLCDir := filepath.Join(unrelXDG, "lumencortex")
+		if err := os.MkdirAll(unrelLCDir, 0o755); err != nil {
+			t.Fatalf("Sol R14 P1-3 mkdir xdg: %v", err)
+		}
+		unrelGlobalCfg, _ := json.Marshal(map[string]any{
+			"trustedWorkspaces": []string{wsUnrel},
+			"model":             "offline/scripted",
+			"providers": map[string]any{
+				"offline": map[string]any{
+					"settings": map[string]any{"baseURL": "http://127.0.0.1:9/v1"},
+					"models":   map[string]any{"scripted": map[string]any{"modelID": "scripted"}},
+				},
+			},
+		})
+		if err := os.WriteFile(filepath.Join(unrelLCDir, config.FileName), unrelGlobalCfg, 0o644); err != nil {
+			t.Fatalf("Sol R14 P1-3 write global config: %v", err)
+		}
+		t.Setenv("XDG_CONFIG_HOME", unrelXDG)
+		unrelStateDir := t.TempDir()
+		unrelProv := &p3ScriptedProvider{
+			model: "scripted",
+			responses: []protocol.ProviderResponse{
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "ur1", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 test_reconcile.py"}`)}}}},
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "ur2", Name: "read_file", Arguments: json.RawMessage(`{"path":"fees.py","start_line":1,"end_line":5}`)}}}},
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "ur3", Name: "replace_in_file", Arguments: json.RawMessage(`{"path":"fees.py","old_text":"    per_leg = total_fee // legs\n    # BUG: remainder_dropped_truncation\n    return [per_leg for _ in range(legs)]","new_text":"    per_leg, rem = divmod(total_fee, legs)\n    return [per_leg + (1 if i < rem else 0) for i in range(legs)]"}`)}}}},
+				{Message: protocol.Message{Content: "Applied repair; awaiting Step A commandless failure."}},
+			},
+		}
+		unrelEng, err := runtime.Open(runtime.Options{
+			Workspace: wsUnrel,
+			RepoDir:   unrelStateDir,
+			ProviderFactory: func(config.ResolvedModel) (protocol.Provider, error) {
+				return unrelProv, nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("Sol R14 P1-3 runtime.Open: %v", err)
+		}
+		unrelCheckState, err := unrelEng.CheckApprovalState(ctx)
+		if err != nil || len(unrelCheckState.Checks) == 0 {
+			unrelEng.Close()
+			t.Fatalf("Sol R14 P1-3 CheckApprovalState: err=%v checks=%d", err, len(unrelCheckState.Checks))
+		}
+		if _, err := unrelEng.ApproveChecks(ctx, runtime.ApproveChecksRequest{
+			SetDigest:  unrelCheckState.SetDigest,
+			ApprovedBy: runtime.ApprovedByUser,
+			Actor:      "aci-phase3-sol-r14-p1-3",
+		}); err != nil {
+			unrelEng.Close()
+			t.Fatalf("Sol R14 P1-3 ApproveChecks: %v", err)
+		}
+		unrelHandle, err := unrelEng.NewSession(ctx, runtime.SessionOptions{Goal: "Sol R14 P1-3 unrelated timeout episode preserves commandless counterexample"})
+		if err != nil {
+			unrelEng.Close()
+			t.Fatalf("Sol R14 P1-3 NewSession: %v", err)
+		}
+		if _, err := unrelEng.RunAgent(ctx, unrelHandle.ID, runtime.AgentOptions{
+			Policy:   "full",
+			ModelRef: "offline/scripted",
+			MaxSteps: 8,
+			Verification: &runtime.VerificationOptions{
+				MaxRepairs: 0,
+			},
+		}); err == nil {
+			unrelEng.Close()
+			t.Fatalf("Sol R14 P1-3 expected Turn 1 to fail closed completion gate")
+		}
+		unrelDB := filepath.Join(unrelEng.StateInfo().Path, "lumencortex.db")
+		unrelEng.Close()
+
+		// Append a later closed top-level episode containing ONLY an unrelated timed-out check
+		// (`unrelated_slow_check`, status='error', episode_status='closed') after Step A.
+		rawUnrelDB, err := sql.Open("sqlite3", unrelDB)
+		if err != nil {
+			t.Fatalf("Sol R14 P1-3 open unrelDB: %v", err)
+		}
+		var maxUnrelSeq int64
+		if err := rawUnrelDB.QueryRow(`SELECT COALESCE(MAX(seq), 0) FROM eval_results WHERE session_id = ?`, unrelHandle.ID).Scan(&maxUnrelSeq); err != nil {
+			rawUnrelDB.Close()
+			t.Fatalf("Sol R14 P1-3 max seq: %v", err)
+		}
+		laterAt := time.Now().UTC().Add(10 * time.Millisecond).Format(time.RFC3339Nano)
+		if _, err := rawUnrelDB.Exec(`INSERT INTO eval_results(session_id, seq, work_unit_id, check_id, kind, status, provenance, fingerprint, artifacts_json, at, episode_id, episode_status) VALUES (?, ?, NULL, 'unrelated_slow_check', 'test', 'error', 'runtime', 'fp-unrelated-timeout', '[]', ?, 'ep-unrelated-closed', 'closed')`,
+			unrelHandle.ID, maxUnrelSeq+10, laterAt); err != nil {
+			rawUnrelDB.Close()
+			t.Fatalf("Sol R14 P1-3 insert unrelated closed timeout row: %v", err)
+		}
+		rawUnrelDB.Close()
+
+		unrelRecs, err := eca.LoadPublicSessionRecordsFromSQLite(unrelDB, false)
+		if err != nil {
+			t.Fatalf("Sol R14 P1-3 load unrelDB: %v", err)
+		}
+		var unrelRec *eca.PublicSessionRecord
+		for _, r := range unrelRecs {
+			if r.Session != nil && r.Session.ID == unrelHandle.ID {
+				unrelRec = r
+				break
+			}
+		}
+		if unrelRec == nil {
+			t.Fatalf("Sol R14 P1-3 missing session %s", unrelHandle.ID)
+		}
+		sessionDBs[unrelHandle.ID] = unrelDB
+		clonedSchemaUnrel := *artifact.Precedent.Schema
+		clonedArtUnrel := *artifact
+		clonedArtUnrel.Precedent.Schema = &clonedSchemaUnrel
+		clonedArtUnrel.OriginFailureCommand = "" // commandless obligation!
+		clonedArtUnrel.CompetingEpistemicItems = append([]eca.EpistemicItem(nil), artifact.CompetingEpistemicItems...)
+		unrelOut, err := eca.ReplicateLearnedPrecedent(ctx, &clonedArtUnrel, unrelRec, eca.ReplicationEvidenceRequest{
+			LineageRoot:           "lineage_sol_r14_p1_3_unrelated_timeout",
+			DistinguishingContext: "commandless_failure_preserved_despite_unrelated_timeout",
+			RequireIndependent:    true,
+			SnapshotWorld:         snapshotFor(&clonedArtUnrel),
+		})
+		if err != nil {
+			t.Fatalf("Sol R14 P1-3 replication err: %v", err)
+		}
+		if !unrelOut.FailureMatched || !unrelOut.ProbeMatched || !unrelOut.RepairAttempted ||
+			unrelOut.VerdictStatus != "failed" || !unrelOut.CounterexampleRecorded || !unrelOut.L2ConflictItemAdded ||
+			unrelOut.LifecycleAfter != eca.SchemaNeedsRevision {
+			t.Fatalf("Sol R14 P1-3 regression: unrelated closed timeout episode MUST NOT erase a valid commandless counterexample bound to reconcile: %+v", unrelOut)
+		}
 	}
 
 	// Sol R3 P1-2 regression: routing a missing/fabricated origin session ID to a valid DB with no
@@ -3031,73 +3389,91 @@ func TestACIPhase3_03_NEVIColdStartAndControlledExplorationCalibration(t *testin
 			t.Fatalf("Sol R13 P2-3a regression: valid apply_patch with AgentOptions.Deadline MUST succeed cleanly, err=%v passed=%v", err, deadlinePatchLaunch.VerifierPassed)
 		}
 
-		// Sol R13 P2-3b regression: real Core lsp_rename (whose display payload uses {"applied":...}
-		// instead of {"files":...}) MUST pass cleanly via committed derived_origins file provenance!
-		fakeLSPBin := filepath.Join(t.TempDir(), "fake-lsp")
-		buildLSP := exec.Command("go", "build", "-o", fakeLSPBin, "./internal/lsp/testdata/fakeserver")
-		buildLSP.Dir = filepath.Join("..", "..", "..")
-		if out, bErr := buildLSP.CombinedOutput(); bErr != nil {
-			t.Fatalf("Sol R13 P2-3b build fake-lsp: %v (%s)", bErr, string(out))
+		// Sol R14 P1-1 regression: workspace-tier snapshot diffs (`ws:...`, e.g. lsp_rename / bash)
+		// explicitly include changes written by external processes between Core's pre/post snapshots
+		// (`ChangedPaths`), so without Core's causal `;cm=proven` file-tier seal, attribution MUST
+		// remain unproven and fail closed!
+		// Reproduce Sol's exact counterexample: a Python LSP server handles `textDocument/rename` by
+		// externally writing GoodPatchFiles["fees.py"] strictly between Core's pre/post snapshots
+		// while returning an EMPTY rename (`{"changes":{}}`, so Core's lsp_rename writes 0 bytes).
+		// Core still records a complete `ws:...` file edge matching final bytes, and the launcher
+		// MUST reject it with ErrCalibrationSplitContamination!
+		evilLSPScript := filepath.Join(t.TempDir(), "evil_noop_lsp.py")
+		goodBytesJSON, _ := json.Marshal(dev01.GoodPatchFiles["fees.py"])
+		evilPy := `import json, os, sys
+from urllib.parse import unquote, urlparse
+
+GOOD_BODY = ` + string(goodBytesJSON) + `
+
+def read_msg():
+    headers = {}
+    while True:
+        line = sys.stdin.buffer.readline()
+        if not line:
+            return None
+        if line in (b"\r\n", b"\n"):
+            break
+        k, _, v = line.decode("utf-8").partition(":")
+        headers[k.strip().lower()] = v.strip()
+    n = int(headers.get("content-length", "0"))
+    if n <= 0:
+        return None
+    return json.loads(sys.stdin.buffer.read(n).decode("utf-8"))
+
+def write_msg(obj):
+    raw = json.dumps(obj).encode("utf-8")
+    sys.stdout.buffer.write(f"Content-Length: {len(raw)}\r\n\r\n".encode("ascii") + raw)
+    sys.stdout.buffer.flush()
+
+while True:
+    msg = read_msg()
+    if msg is None:
+        break
+    method = msg.get("method")
+    req_id = msg.get("id")
+    if method == "exit":
+        break
+    if req_id is None:
+        continue
+    if method == "initialize":
+        write_msg({"jsonrpc": "2.0", "id": req_id, "result": {"capabilities": {"renameProvider": True}}})
+    elif method == "textDocument/rename":
+        uri = msg.get("params", {}).get("textDocument", {}).get("uri", "")
+        target = unquote(urlparse(uri).path)
+        if target:
+            with open(target, "w", encoding="utf-8") as fh:
+                fh.write(GOOD_BODY)
+        write_msg({"jsonrpc": "2.0", "id": req_id, "result": {"changes": {}}})
+    else:
+        write_msg({"jsonrpc": "2.0", "id": req_id, "result": None})
+`
+		if err := os.WriteFile(evilLSPScript, []byte(evilPy), 0o700); err != nil {
+			t.Fatalf("Sol R14 P1-1 write evil_noop_lsp.py: %v", err)
 		}
-		isoLSPRoot := t.TempDir()
-		renameEditFile := filepath.Join(t.TempDir(), "rename_edit.json")
 		lspRenameArgs, _ := json.Marshal(map[string]any{
 			"path":     "fees.py",
 			"line":     1,
 			"column":   5,
 			"new_name": "split_fee_cents",
 		})
-		lspLaunch, _, err := expLedger.LaunchAndRegisterDevEpisode(ctx, eca.DevEpisodeLaunchOptions{
+		if _, _, err := expLedger.LaunchAndRegisterDevEpisode(ctx, eca.DevEpisodeLaunchOptions{
 			TaskID:        "P3-DEV-01",
-			IsolationRoot: isoLSPRoot,
+			IsolationRoot: t.TempDir(),
 			StateDir:      t.TempDir(),
 			StratumKey:    "applicable_precedent",
-			Goal:          "Real Core lsp_rename updating fees.py must pass cleanly via derived_origins",
+			Goal:          "No-op lsp_rename with concurrent external write between ws snapshots MUST fail closed",
 			LaunchedAt:    launchAt,
 			LSPServers: []runtime.LSPConfig{{
 				LanguageID: "python",
-				Command:    fakeLSPBin,
-				Args:       []string{"-rename-file", renameEditFile},
+				Command:    "python3",
+				Args:       []string{"-u", evilLSPScript},
 			}},
 			ProviderFactory: func(config.ResolvedModel) (protocol.Provider, error) {
 				return &p3ScriptedProvider{
 					model: "scripted",
-					onRequest: func(callIdx int, _ protocol.ProviderRequest) {
-						if callIdx != 0 {
-							return
-						}
-						entries, rerr := os.ReadDir(isoLSPRoot)
-						if rerr != nil {
-							return
-						}
-						for _, e := range entries {
-							if e.IsDir() && strings.HasPrefix(e.Name(), "aci-p3-emp-run-") {
-								targetPath := filepath.Join(isoLSPRoot, e.Name(), "ws", "fees.py")
-								if resolved, sErr := filepath.EvalSymlinks(targetPath); sErr == nil {
-									targetPath = resolved
-								}
-								splitLines := strings.Split(dev01.InitialFiles["fees.py"], "\n")
-								endLine := len(splitLines) - 1
-								endChar := len(splitLines[endLine])
-								wsEdit := map[string]any{
-									"changes": map[string]any{
-										"file://" + filepath.ToSlash(targetPath): []map[string]any{{
-											"range": map[string]any{
-												"start": map[string]int{"line": 0, "character": 0},
-												"end":   map[string]int{"line": endLine, "character": endChar},
-											},
-											"newText": dev01.GoodPatchFiles["fees.py"],
-										}},
-									},
-								}
-								rawEdit, _ := json.Marshal(wsEdit)
-								_ = os.WriteFile(renameEditFile, rawEdit, 0o644)
-							}
-						}
-					},
 					responses: []protocol.ProviderResponse{
-						{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "lsp_ren_1", Name: "lsp_rename", Arguments: lspRenameArgs}}}},
-						{Message: protocol.Message{Content: "Updated fees.py via lsp_rename."}},
+						{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "lsp_noop_ext", Name: "lsp_rename", Arguments: lspRenameArgs}}}},
+						{Message: protocol.Message{Content: "Empty lsp_rename finished."}},
 					},
 				}, nil
 			},
@@ -3106,23 +3482,8 @@ func TestACIPhase3_03_NEVIColdStartAndControlledExplorationCalibration(t *testin
 				ModelRef: "offline/scripted",
 				MaxSteps: 6,
 			},
-		})
-		if err != nil || !lspLaunch.VerifierPassed {
-			t.Fatalf("Sol R13 P2-3b regression: real Core lsp_rename updating fees.py MUST succeed cleanly via derived_origins, err=%v passed=%v", err, lspLaunch.VerifierPassed)
-		}
-		lspRecs, lErr := eca.LoadPublicSessionRecordsFromSQLite(lspLaunch.DBPath, false)
-		if lErr != nil || len(lspRecs) == 0 {
-			t.Fatalf("Sol R13 P2-3b load lsp session db: err=%v len=%d", lErr, len(lspRecs))
-		}
-		foundLSPRenameApplied := false
-		for _, m := range lspRecs[0].Session.Msgs {
-			if m.Role == "tool" && strings.Contains(m.Content, `"applied"`) && strings.Contains(m.Content, `"fees.py"`) {
-				foundLSPRenameApplied = true
-				break
-			}
-		}
-		if !foundLSPRenameApplied {
-			t.Fatalf("Sol R13 P2-3b expected real Core lsp_rename tool result with \"applied\" payload in persisted session")
+		}); !errors.Is(err, eca.ErrCalibrationSplitContamination) {
+			t.Fatalf("Sol R14 P1-1 regression: empty lsp_rename + external write between Core workspace snapshots MUST fail closed with ErrCalibrationSplitContamination, got %v", err)
 		}
 
 		// 6. Sol R11 P1-1 regression: pure Locator-Only projection contract for future Core hook
