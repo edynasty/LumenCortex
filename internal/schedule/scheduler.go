@@ -24,6 +24,8 @@ type Options struct {
 	Store Store
 	// Actions runs a firing: the job queue for a shell task, the RunSupervisor for an agent task.
 	Actions Actions
+	// BeginEffect holds workspace ownership before changing an occurrence until settlement.
+	BeginEffect func() (release func(), admitted bool)
 	// Logger receives the scheduler's warnings; nil discards them.
 	Logger *slog.Logger
 	// Notify is called after a firing or a missed occurrence is recorded, with the event word
@@ -42,6 +44,7 @@ type Options struct {
 type Scheduler struct {
 	store       Store
 	actions     Actions
+	beginEffect func() (func(), bool)
 	log         *slog.Logger
 	notify      func(string, Task)
 	clock       func() time.Time
@@ -88,6 +91,7 @@ func New(opts Options) (*Scheduler, error) {
 	return &Scheduler{
 		store:       opts.Store,
 		actions:     opts.Actions,
+		beginEffect: opts.BeginEffect,
 		log:         logger,
 		notify:      opts.Notify,
 		clock:       clock,
@@ -259,30 +263,41 @@ func (s *Scheduler) applyMissed(ctx context.Context) error {
 			}
 			continue
 		}
-		next, err := nextSlot(t, now)
-		if err != nil {
-			s.log.Warn("schedule: computing the next slot failed", "schedule_id", t.ID, "error", err)
-			continue
-		}
-		disable := next == nil
-		claimed, err := s.store.MarkScheduleMissed(ctx, row, next, disable)
-		if err != nil {
-			if errors.Is(err, session.ErrNotFound) {
-				continue
-			}
+		if err := s.markMissed(ctx, row, t, now); err != nil {
 			return err
 		}
-		if !claimed {
-			continue
-		}
-		t.NextRunAt, t.Enabled, t.LastStatus, t.LastError = next, !disable, session.ScheduleStatusMissed, ""
-		attrs := []any{"schedule_id", t.ID, "kind", string(t.Kind), "status", session.ScheduleStatusMissed}
-		if t.SessionID != "" {
-			attrs = append(attrs, "session_id", t.SessionID)
-		}
-		s.log.Info("schedule: missed occurrence advanced past without firing", attrs...)
-		s.emit("missed", t)
 	}
+	return nil
+}
+
+func (s *Scheduler) markMissed(ctx context.Context, row session.ScheduledTask, t Task, now time.Time) error {
+	if s.beginEffect != nil {
+		release, ok := s.beginEffect()
+		if !ok {
+			return ErrClosed
+		}
+		defer release()
+	}
+	next, err := nextSlot(t, now)
+	if err != nil {
+		s.log.Warn("schedule: computing the next slot failed", "schedule_id", t.ID, "error", err)
+		return nil
+	}
+	disable := next == nil
+	claimed, err := s.store.MarkScheduleMissed(ctx, row, next, disable)
+	if errors.Is(err, session.ErrNotFound) || (err == nil && !claimed) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	t.NextRunAt, t.Enabled, t.LastStatus, t.LastError = next, !disable, session.ScheduleStatusMissed, ""
+	attrs := []any{"schedule_id", t.ID, "kind", string(t.Kind), "status", session.ScheduleStatusMissed}
+	if t.SessionID != "" {
+		attrs = append(attrs, "session_id", t.SessionID)
+	}
+	s.log.Info("schedule: missed occurrence advanced past without firing", attrs...)
+	s.emit("missed", t)
 	return nil
 }
 
@@ -341,6 +356,13 @@ func (s *Scheduler) tick(ctx context.Context) {
 func (s *Scheduler) fire(ctx context.Context, row session.ScheduledTask, t Task, now time.Time) {
 	if t.NextRunAt == nil || ctx.Err() != nil {
 		return
+	}
+	if s.beginEffect != nil {
+		release, ok := s.beginEffect()
+		if !ok {
+			return
+		}
+		defer release()
 	}
 	from := *t.NextRunAt
 	next, err := nextSlot(t, now)

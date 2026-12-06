@@ -1152,6 +1152,11 @@ func runDeleteEffect(ctx context.Context, guard func(context.Context, func() err
 }
 
 func (e *Engine) deleteSession(ctx context.Context, sessionID string, opts WorktreeCleanup, unstartedOnly bool, receipt *provisionReceipt, guard func(context.Context, func() error) error, hostReceipt *session.HostCommandReceipt) (DeleteSessionResult, error) {
+	releaseEffect, admitted := e.beginWorkspaceEffect()
+	if !admitted {
+		return DeleteSessionResult{}, wrapPreflightError(ErrRunSupervisorClosed)
+	}
+	defer releaseEffect()
 	if receipt != nil && !unstartedOnly {
 		return DeleteSessionResult{}, wrapPreflightError(ErrWorktreeOwnership)
 	}

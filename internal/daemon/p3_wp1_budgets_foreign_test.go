@@ -153,9 +153,14 @@ func callDaemonRPCRawVersion(t *testing.T, cli *http.Client, token, apiVersion, 
 	return raw, nil, resp.StatusCode
 }
 
-func TestP3WP1DaemonWorkspaceCapBackpressureAndOpportunisticEviction(t *testing.T) {
+func TestP3WP1DaemonWorkspaceCapBackpressureAndIndependentReclamation(t *testing.T) {
+	var clock atomic.Int64
+	clock.Store(100)
 	d, base, cli := newTestDaemonWithConfig(t, func(cfg *Config) {
 		cfg.MaxWorkspaces = 2
+		cfg.Clock = func() time.Time { return time.Unix(clock.Load(), 0) }
+		cfg.IdleTimeout = time.Minute
+		cfg.IdleSweepInterval = time.Hour
 	})
 	tok := registerAdminClient(t, d, "c1")
 	hs, herr, status := callDaemonRPC[hostapi.HandshakeResponse](t, cli, tok, hostapi.MethodHandshake, hostapi.HandshakeRequest{
@@ -208,7 +213,7 @@ func TestP3WP1DaemonWorkspaceCapBackpressureAndOpportunisticEviction(t *testing.
 		t.Fatalf("reattach ws1 at cap: view=%+v err=%+v", reattach1, herr)
 	}
 
-	// Release ws2 (keepOpen=false): opening ws3 opportunistically evicts idle ws2 and succeeds.
+	// Release makes ws2 a reclamation candidate, not a side effect of Open.
 	rel2, herr, _ := callDaemonRPC[hostapi.WorkspaceReleaseResult](t, cli, tok, hostapi.MethodWorkspaceRelease,
 		hostapi.WorkspaceReleaseRequest{
 			Scope:        hostapi.Scope{WorkspaceID: open2.Workspace.WorkspaceID},
@@ -218,9 +223,22 @@ func TestP3WP1DaemonWorkspaceCapBackpressureAndOpportunisticEviction(t *testing.
 	if herr != nil || rel2.RemainingAttachments != 0 {
 		t.Fatalf("release ws2: res=%+v err=%+v", rel2, herr)
 	}
+	_, herr, _ = callDaemonRPC[hostapi.WorkspaceOpenView](t, cli, tok, hostapi.MethodWorkspaceOpen,
+		hostapi.WorkspaceOpenRequest{Path: ws3},
+		&hostapi.IPCCommandMeta{CommandID: "open-3-cap", CommandNamespace: ns})
+	if herr == nil || herr.Code != hostapi.CodeCapacityExceeded {
+		t.Fatalf("capacity replay changed after release: %+v", herr)
+	}
+	if _, _, err := d.Workspaces().ResolveWorkspace(open2.Workspace.WorkspaceID); err != nil {
+		t.Fatalf("capacity refusal affected released workspace: %v", err)
+	}
+	clock.Store(220)
+	if n := d.Workspaces().SweepIdle(context.Background()); n != 1 {
+		t.Fatalf("independent idle sweep closed %d workspaces, want 1", n)
+	}
 	open3, herr, _ := callDaemonRPC[hostapi.WorkspaceOpenView](t, cli, tok, hostapi.MethodWorkspaceOpen,
 		hostapi.WorkspaceOpenRequest{Path: ws3},
-		&hostapi.IPCCommandMeta{CommandID: "open-3-evict", CommandNamespace: ns})
+		&hostapi.IPCCommandMeta{CommandID: "open-3-after-sweep", CommandNamespace: ns})
 	if herr != nil {
 		t.Fatalf("open ws3 after releasing ws2: %+v", herr)
 	}

@@ -86,6 +86,8 @@ type managedWorkspace struct {
 	keepOpen      bool
 	dbIncarnation string
 	idleSince     time.Time
+	idleClosing   bool // one idle-only attempt is active or its teardown remains unverified
+	idleChecking  bool
 
 	openDone chan struct{}
 
@@ -194,7 +196,7 @@ func (m *WorkspaceManager) activeWorkspacesLocked() int {
 	n := 0
 	for _, entry := range m.byID {
 		switch entry.state {
-		case hostapi.WorkspaceStateOpening, hostapi.WorkspaceStateReady, hostapi.WorkspaceStateQuiescing:
+		case hostapi.WorkspaceStateOpening, hostapi.WorkspaceStateReady, hostapi.WorkspaceStateQuiescing, hostapi.WorkspaceStateStopping:
 			n++
 		}
 	}
@@ -253,19 +255,14 @@ func (m *WorkspaceManager) SweepIdle(ctx context.Context) int {
 	if m.idleTimeout <= 0 {
 		return 0
 	}
-	return m.sweepIdleInternal(ctx, true, 0)
+	return m.sweepIdle(ctx)
 }
 
-func (m *WorkspaceManager) evictOneIdleForCapacity(ctx context.Context) bool {
-	return m.sweepIdleInternal(ctx, false, 1) > 0
-}
-
-func (m *WorkspaceManager) sweepIdleInternal(ctx context.Context, requireTimeout bool, limit int) int {
+func (m *WorkspaceManager) sweepIdle(ctx context.Context) int {
 	type candidate struct {
 		wsID      string
 		entry     *managedWorkspace
 		eng       *runtime.Engine
-		sup       *runtime.RunSupervisor
 		facade    *host.WorkspaceFacade
 		idleSince time.Time
 	}
@@ -277,20 +274,19 @@ func (m *WorkspaceManager) sweepIdleInternal(ctx context.Context, requireTimeout
 	}
 	var cands []candidate
 	for wsID, entry := range m.byID {
-		if entry.state != hostapi.WorkspaceStateReady || entry.engine == nil {
+		if (entry.state != hostapi.WorkspaceStateReady && !entry.idleClosing) || entry.idleChecking || entry.engine == nil {
 			continue
 		}
 		if entry.keepOpen || len(entry.attachments) > 0 || entry.idleSince.IsZero() {
 			continue
 		}
-		if requireTimeout && now.Sub(entry.idleSince) < m.idleTimeout {
+		if !entry.idleClosing && now.Sub(entry.idleSince) < m.idleTimeout {
 			continue
 		}
 		cands = append(cands, candidate{
 			wsID:      wsID,
 			entry:     entry,
 			eng:       entry.engine,
-			sup:       entry.supervisor,
 			facade:    entry.facade,
 			idleSince: entry.idleSince,
 		})
@@ -310,41 +306,49 @@ func (m *WorkspaceManager) sweepIdleInternal(ctx context.Context, requireTimeout
 
 	closedCount := 0
 	for _, c := range cands {
-		if limit > 0 && closedCount >= limit {
+		if ctx.Err() != nil {
 			break
 		}
-		inv := c.eng.ResourceInventory(ctx)
-		if inv.HasActiveExecutionWork() || (c.sup != nil && len(c.sup.Runs()) > 0) {
-			m.mu.Lock()
-			if m.byID[c.wsID] == c.entry && len(c.entry.attachments) == 0 && !c.entry.idleSince.IsZero() {
-				c.entry.idleSince = m.now()
-			}
-			m.mu.Unlock()
-			continue
-		}
-		invView := toInventoryView(inv)
-
 		m.mu.Lock()
-		if m.stopping || m.byID[c.wsID] != c.entry || c.entry.state != hostapi.WorkspaceStateReady ||
-			c.entry.keepOpen || len(c.entry.attachments) > 0 || c.entry.idleSince.IsZero() {
+		if m.stopping || m.byID[c.wsID] != c.entry || c.entry.idleChecking ||
+			(c.entry.state != hostapi.WorkspaceStateReady && !c.entry.idleClosing) ||
+			c.entry.keepOpen || len(c.entry.attachments) > 0 || c.entry.idleSince != c.idleSince ||
+			(!c.entry.idleClosing && m.now().Sub(c.entry.idleSince) < m.idleTimeout) {
 			m.mu.Unlock()
 			continue
 		}
-		if requireTimeout && m.now().Sub(c.entry.idleSince) < m.idleTimeout {
-			m.mu.Unlock()
-			continue
-		}
+		// Serialize attachments and closes while the Engine makes the idle-only
+		// decision. No Supervisor shutdown or SQLite wait under the pool mutex.
 		c.entry.state = hostapi.WorkspaceStateStopping
+		c.entry.idleClosing, c.entry.idleChecking = true, true
 		c.facade.SetQuiescing(true)
 		m.mu.Unlock()
 
-		res := m.teardownWorkspace(ctx, c.wsID, c.entry, c.eng, c.sup, c.facade, invView)
-		if res.Closed {
-			m.mu.Lock()
-			m.idleClosedCount++
-			m.mu.Unlock()
-			closedCount++
+		res, _ := c.eng.ShutdownIdle(ctx)
+		m.mu.Lock()
+		c.entry.idleChecking = false
+		switch res.State {
+		case runtime.ShutdownClosed, runtime.ShutdownDraining, runtime.ShutdownUnconfirmed:
+			// Close only cancels the facade; Engine shutdown owns actual resource cleanup.
+			_ = c.facade.Close()
+			if res.State == runtime.ShutdownClosed && m.byID[c.wsID] == c.entry && !m.stopping {
+				delete(m.byID, c.wsID)
+				m.idleClosedCount++
+				closedCount++
+			}
+		default:
+			if m.byID[c.wsID] == c.entry && !m.stopping {
+				c.entry.idleClosing = false
+				c.entry.idleSince = now
+				if m.quiescing {
+					c.entry.state = hostapi.WorkspaceStateQuiescing
+				} else {
+					c.entry.state = hostapi.WorkspaceStateReady
+				}
+				c.facade.SetQuiescing(m.quiescing)
+			}
 		}
+		m.mu.Unlock()
 	}
 	return closedCount
 }
@@ -400,15 +404,11 @@ func (m *WorkspaceManager) Open(ctx context.Context, client *AuthenticatedClient
 			}
 		}
 
-		// HP-14 admission backpressure: enforce daemon-wide workspace and memory budgets before
-		// starting a new Engine. Try opportunistic eviction of idle unattached workspaces first.
+		// Admission has no eviction side effect. The independent idle reaper owns reclamation.
 		atWorkspaceCap := m.activeWorkspacesLocked() >= m.maxWorkspaces
 		atMemoryCap := !atWorkspaceCap && m.overMemoryBudget()
 		if atWorkspaceCap || atMemoryCap {
 			m.mu.Unlock()
-			if m.evictOneIdleForCapacity(ctx) {
-				continue
-			}
 			if atWorkspaceCap {
 				return hostapi.WorkspaceOpenView{}, markPreEffect(hostapi.NewError(
 					hostapi.CodeCapacityExceeded,

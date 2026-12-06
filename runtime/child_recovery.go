@@ -37,6 +37,11 @@ func (s *RunSupervisor) RecoverNativeChild(ctx context.Context, c ChildRecoveryC
 // Internal callers do not acquire the Host's authority by entering dispatch.
 func (s *RunSupervisor) recoverNativeChild(ctx context.Context, c ChildRecoveryCommand) (result ChildRecoveryResult, err error) {
 	e := s.engine
+	releaseEffect, admitted := e.beginWorkspaceEffect()
+	if !admitted {
+		return ChildRecoveryResult{}, ErrRunSupervisorClosed
+	}
+	defer releaseEffect()
 	prior, found, err := e.store.ChildCommandResult(ctx, c)
 	if err != nil {
 		return ChildRecoveryResult{}, err

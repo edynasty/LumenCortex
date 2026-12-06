@@ -115,10 +115,11 @@ type Options struct {
 type Engine struct {
 	// shutdownDone is closed when the one teardown started by Close or Shutdown finishes; closeErr is written before
 	// that close. Both are guarded by runsMu, which also counts jobAdmissions in flight.
-	shutdownDone  chan struct{}
-	shutdownInv   ShutdownInventory
-	closeErr      error
-	jobAdmissions int
+	shutdownDone     chan struct{}
+	shutdownInv      ShutdownInventory
+	closeErr         error
+	jobAdmissions    int
+	workspaceEffects int // schedule claims, child provisioning and privacy cleanup; guarded by runsMu
 	// jobAdmissionRevision changes whenever an admission starts or finishes, under runsMu.
 	jobAdmissionRevision      uint64
 	workspace                 string
@@ -446,10 +447,11 @@ func OpenContext(ctx context.Context, opts Options) (*Engine, error) {
 	// The scheduler opens with the store and starts once the durable state is reconciled; it logs to the
 	// diagnostics log (OBS-001).
 	engine.schedules, err = schedule.New(schedule.Options{
-		Store:   store,
-		Actions: scheduleActions{engine: engine},
-		Logger:  engine.log,
-		Notify:  engine.scheduleFired,
+		Store:       store,
+		Actions:     scheduleActions{engine: engine},
+		Logger:      engine.log,
+		Notify:      engine.scheduleFired,
+		BeginEffect: engine.beginWorkspaceEffect,
 	})
 	if err != nil {
 		_ = engine.Close()
