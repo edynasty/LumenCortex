@@ -288,6 +288,8 @@ func TestHubRunStartedByACommandOutlivesTheCall(t *testing.T) {
 		t.Fatalf("cancel %+v %v", outcome, err)
 	}
 	waitIdle(t, r, ctx)
+	// Host ActiveRuns omits terminal runs before the supervisor releases their run locks.
+	waitUntil(t, "the paused run to release its lock", func() bool { return !r.supervisor.Active(session.ID) })
 
 	// retry calls the bridge the way the Wails binding does: a bounded context, cancelled on return.
 	retry := func(commandID string) {
@@ -316,6 +318,7 @@ func TestHubRunStartedByACommandOutlivesTheCall(t *testing.T) {
 	if current, err := r.GetSession(ctx, session.ID); err != nil || current.Status != "completed" {
 		t.Fatalf("the retried run ended %q (%v), want completed", current.Status, err)
 	}
+	waitUntil(t, "the completed run to release its lock", func() bool { return !r.supervisor.Active(session.ID) })
 
 	// Closing the workspace still stops a run a command started: the supervisor shuts it down.
 	retry("lifetime-retry-2")
