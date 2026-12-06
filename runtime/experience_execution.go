@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/edynasty/LumenCortex/internal/knowledge"
@@ -164,7 +165,7 @@ func (a cognitiveAccess) CognitiveCall(ctx context.Context, name string, args ma
 }
 
 func (a cognitiveAccess) apply(ctx context.Context, id, adoptionID string, actions []experienceAction) (protocol.ToolResult, error) {
-	if len(actions) < 1 || len(actions) > 8 {
+	if len(actions) < 1 || len(actions) > knowledge.MaxExperienceReplaySteps {
 		return protocol.ToolResult{}, errors.New("one to eight actions required")
 	}
 	caller, ok := protocol.ToolCallbackFromContext(ctx)
@@ -185,6 +186,52 @@ func (a cognitiveAccess) apply(ctx context.Context, id, adoptionID string, actio
 	u := n.Experience.Uses[i]
 	if u.DefinitionVersion != n.Experience.DefinitionVersion || u.Feedback != nil {
 		return protocol.ToolResult{}, session.ErrCognitiveRevision
+	}
+	// Unified pre-execution eligibility gate: reject observation_only traces (9-16 steps,
+	// truncated/incomplete, or ineligible origin actions), background bash, exec MCP tools,
+	// and disallowed/unknown actions BEFORE condition admission or step-0 execution.
+	if mode, reason := a.engine.experienceExecutionEligibility(ctx, a.sessionID, n.Experience); mode != knowledge.ExperienceEligibilityExactReplay {
+		return protocol.ToolResult{}, fmt.Errorf("experience is not eligible for exact replay (%s)", reason)
+	}
+	if len(actions) != len(n.Experience.Origin.Trace.Steps) {
+		return protocol.ToolResult{}, errors.New("application must match the origin's complete action sequence")
+	}
+	allowedSpecs, err := caller.Tools(ctx)
+	if err != nil {
+		return protocol.ToolResult{}, err
+	}
+	allowedSet := make(map[string]protocol.ToolSpec, len(allowedSpecs))
+	for _, spec := range allowedSpecs {
+		allowedSet[spec.Name] = spec
+	}
+	hasWorkflow := false
+	if state, stateErr := a.engine.loadTaskState(ctx, a.sessionID); stateErr == nil {
+		if wf, wfErr := state.RestoreWorkflow(); wfErr == nil && wf != nil {
+			hasWorkflow = true
+		}
+	}
+	for _, action := range actions {
+		if action.Tool == "" || action.Arguments == nil {
+			return protocol.ToolResult{}, errors.New("invalid procedure action")
+		}
+		if ok, reason := knowledge.ExperienceActionReplayEligible(action.Tool, action.Arguments); !ok {
+			return protocol.ToolResult{}, fmt.Errorf("action %q is not eligible for exact replay (%s)", action.Tool, reason)
+		}
+		if spec, ok := allowedSet[action.Tool]; ok {
+			if !knowledge.ExperienceSpecReplayEligible(spec.Name, spec.Permission) {
+				return protocol.ToolResult{}, fmt.Errorf("action %q is not eligible for exact replay (ineligible_action_tool)", action.Tool)
+			}
+			continue
+		}
+		if !hasWorkflow {
+			return protocol.ToolResult{}, fmt.Errorf("action %q is not allowed in the current working set", action.Tool)
+		}
+		if strings.HasPrefix(action.Tool, "mcp__") {
+			known, eligible := a.engine.mcpToolReplayPermission(ctx, a.sessionID, action.Tool)
+			if !known || !eligible {
+				return protocol.ToolResult{}, fmt.Errorf("action %q is not eligible for exact replay (ineligible_action_tool)", action.Tool)
+			}
+		}
 	}
 	source, err := a.engine.store.ExperienceConsumerForRun(ctx, a.sessionID, a.runID)
 	if err != nil {

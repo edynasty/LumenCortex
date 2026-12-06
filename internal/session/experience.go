@@ -66,7 +66,7 @@ func (s *Store) ExperienceOrigin(ctx context.Context, id string) (knowledge.Expe
 			}
 			step.LineageComplete = complete == 1
 			if len(origin.Trace.Steps) == knowledge.MaxExperienceSteps {
-				origin.Trace.Truncated = true
+				origin.Trace.StepsTruncated = true
 				continue
 			}
 			if !step.LineageComplete || step.Outcome == "admitted" || step.Outcome == "outcome_unknown" {
@@ -98,7 +98,7 @@ func (s *Store) ExperienceOrigin(ctx context.Context, id string) (knowledge.Expe
 			}
 			check.Qualified = qualified == 1
 			if len(origin.Trace.Checks) == knowledge.MaxExperienceChecks {
-				origin.Trace.Truncated = true
+				origin.Trace.ChecksTruncated = true
 				continue
 			}
 			origin.Trace.Checks = append(origin.Trace.Checks, check)

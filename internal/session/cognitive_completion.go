@@ -44,8 +44,13 @@ func (s *Store) ExperienceApplication(ctx context.Context, consumer, adoption st
 // definition, reader, source, adoption, and exact freshly executed conditions in
 // one transaction. No external action occurs before this transaction commits.
 func (s *Store) BeginExperienceApplication(ctx context.Context, a knowledge.Application, expected int64, project string, reader knowledge.Reader) error {
-	if a.ID == "" || a.RunID == "" || a.SessionID != reader.SessionID || a.State != "pending" || a.At.IsZero() || len(a.Actions) < 1 || len(a.Actions) > 8 {
+	if a.ID == "" || a.RunID == "" || a.SessionID != reader.SessionID || a.State != "pending" || a.At.IsZero() || len(a.Actions) < 1 || len(a.Actions) > knowledge.MaxExperienceReplaySteps {
 		return invalid("invalid experience application")
+	}
+	for _, action := range a.Actions {
+		if !knowledge.ExperienceToolReplayEligible(action.Tool) {
+			return invalid("experience application contains ineligible action tool")
+		}
 	}
 	return s.writeTx(ctx, func(conn *sql.Conn) error {
 		if err := cognitiveReader(ctx, conn, reader); err != nil {

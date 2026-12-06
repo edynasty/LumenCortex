@@ -116,12 +116,25 @@ func (p ExperienceProposal) Digest() string {
 
 // ExperienceTrace contains only host-issued locators and digests. Commands are bound by the actual
 // execution's argument digest, not by storing executable command text or its output.
+//
+// StepsTruncated and ChecksTruncated (format 32+) separate observed step overflow (> MaxExperienceSteps)
+// from check history overflow (> MaxExperienceChecks). Legacy Truncated (format <= 31) did not
+// distinguish them and is read conservatively as steps-truncated via HasTruncatedSteps.
 type ExperienceTrace struct {
-	Steps      []ExperienceStep  `json:"steps"`
-	Files      []ExperienceFile  `json:"files"`
-	Checks     []ExperienceCheck `json:"checks"`
-	Truncated  bool              `json:"truncated"`
-	Incomplete bool              `json:"incomplete"`
+	Steps           []ExperienceStep  `json:"steps"`
+	Files           []ExperienceFile  `json:"files"`
+	Checks          []ExperienceCheck `json:"checks"`
+	Truncated       bool              `json:"truncated"`
+	StepsTruncated  bool              `json:"stepsTruncated,omitempty"`
+	ChecksTruncated bool              `json:"checksTruncated,omitempty"`
+	Incomplete      bool              `json:"incomplete"`
+}
+
+// HasTruncatedSteps reports whether the observed action sequence itself was truncated.
+// Legacy records (format <= 31) with combined Truncated=true are treated conservatively
+// as steps-truncated so ambiguous legacy history is never promoted or exact-replayed.
+func (t ExperienceTrace) HasTruncatedSteps() bool {
+	return t.StepsTruncated || t.Truncated
 }
 
 // Failed reports whether an observed action of the origin failed. Such a procedure cannot carry a
@@ -371,7 +384,7 @@ func (x Experience) Validate() error {
 	if x.State == ExperienceValidated {
 		if x.LastVerifiedAt.IsZero() || x.Validation.Method != ExperienceMethod || len(x.Validation.Conditions) != len(x.Definition.Preconditions) || x.Validation.Outcome == nil ||
 			x.Validation.Outcome.Evidence.Verification != x.Definition.ExpectedResult || (x.Definition.ExpectedResult == "passed" && (x.Origin.Outcome == "failed" || x.Origin.Trace.Failed())) ||
-			x.Origin.Trace.Truncated || x.Origin.Trace.Incomplete {
+			x.Origin.Trace.HasTruncatedSteps() || x.Origin.Trace.Incomplete {
 			return errors.New("experience promotion lacks qualified evidence")
 		}
 		for _, o := range x.Validation.Conditions {

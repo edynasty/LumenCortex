@@ -74,8 +74,13 @@ func (e *Engine) adoptExperience(ctx context.Context, consumerID, id string, exp
 	if err != nil {
 		return ExperienceAdoption{}, err
 	}
-	return ExperienceAdoption{ID: useID, ExperienceID: n.ID, Version: n.Version, DefinitionVersion: x.DefinitionVersion,
-		Strategy: slices.Clone(x.Definition.Strategy), Conditions: conditions, ExpectedOutcome: x.Definition.ExpectedOutcome, ExpectedResult: x.Definition.ExpectedResult, Uncertainty: x.Uncertainty}, nil
+	eligibility, eligibilityReason := e.experienceExecutionEligibility(ctx, consumerID, x)
+	return ExperienceAdoption{
+		ID: useID, ExperienceID: n.ID, Version: n.Version, DefinitionVersion: x.DefinitionVersion,
+		Strategy: slices.Clone(x.Definition.Strategy), Conditions: conditions,
+		ExpectedOutcome: x.Definition.ExpectedOutcome, ExpectedResult: x.Definition.ExpectedResult, Uncertainty: x.Uncertainty,
+		ExecutionEligibility: eligibility, ExecutionEligibilityReason: eligibilityReason,
+	}, nil
 }
 
 // errExperienceFeedbackNotDue reports an open use whose consumer has not ended a run since the

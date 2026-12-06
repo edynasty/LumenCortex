@@ -308,8 +308,8 @@ func TestCognitionPostureSQLiteReceipt(t *testing.T) {
 	}
 	cpAssertOffDatabase(t, e)
 	var version int
-	// Format 31 adds durable host command receipts without changing cognition posture.
-	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 31 {
+	// Format 32 splits experience trace step vs check truncation flags without changing cognition posture.
+	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 32 {
 		t.Fatalf("schema version=%d err=%v", version, err)
 	}
 	if out == "" {

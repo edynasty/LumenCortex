@@ -306,16 +306,13 @@ func TestReviewExperienceShellMustFinishInForeground(t *testing.T) {
 			}
 			_, _ = f.engine.runAgentWith(ctx, consumer, completionApplyProvider(t, n, adopted.ID, []experienceAction{{Tool: "bash", Arguments: args}}), AgentOptions{MaxSteps: 3, Policy: "full"})
 			receipt, err := f.engine.store.ExperienceApplication(ctx, consumer, adopted.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			jobs, err := f.engine.Jobs(ctx, JobQuery{SessionID: consumer})
-			if err != nil {
-				t.Fatal(err)
+			jobs, jobsErr := f.engine.Jobs(ctx, JobQuery{SessionID: consumer})
+			if jobsErr != nil {
+				t.Fatal(jobsErr)
 			}
 			if mode == "background" {
-				if len(jobs) != 0 || receipt.State != "unknown" || receipt.Executed() || receipt.Actions[0].ExecutionID != "" {
-					t.Fatalf("background submission passed for completed execution: jobs=%+v receipt=%+v", jobs, receipt)
+				if !errors.Is(err, session.ErrNotFound) || len(jobs) != 0 {
+					t.Fatalf("background submission was admitted or spawned a job: jobs=%+v receipt=%+v err=%v", jobs, receipt, err)
 				}
 				read, err := f.engine.ReadExperience(ctx, consumer, n.ID, 0)
 				if err != nil {
@@ -324,8 +321,8 @@ func TestReviewExperienceShellMustFinishInForeground(t *testing.T) {
 				if fb := read.Experience.Uses[0].Feedback; fb != nil && (fb.Used || fb.Outcome == "success") {
 					t.Fatalf("background submission received reuse credit: %+v", fb)
 				}
-			} else if len(jobs) != 0 || receipt.State != "completed" || !receipt.Executed() {
-				t.Fatalf("foreground execution lost: jobs=%+v receipt=%+v", jobs, receipt)
+			} else if err != nil || len(jobs) != 0 || receipt.State != "completed" || !receipt.Executed() {
+				t.Fatalf("foreground execution lost: jobs=%+v receipt=%+v err=%v", jobs, receipt, err)
 			}
 		})
 	}

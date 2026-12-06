@@ -27,24 +27,28 @@ type ExperienceExtraction struct {
 	Valid     CognitiveValidTime `json:"valid"`
 }
 type ExperienceMatch struct {
-	ID                string `json:"id"`
-	Version           int64  `json:"version"`
-	DefinitionVersion int64  `json:"definitionVersion"`
-	ProblemPattern    string `json:"problemPattern"`
-	State             string `json:"state"`
-	Applicability     string `json:"applicability"`
-	Confidence        string `json:"confidence"`
+	ID                         string `json:"id"`
+	Version                    int64  `json:"version"`
+	DefinitionVersion          int64  `json:"definitionVersion"`
+	ProblemPattern             string `json:"problemPattern"`
+	State                      string `json:"state"`
+	Applicability              string `json:"applicability"`
+	Confidence                 string `json:"confidence"`
+	ExecutionEligibility       string `json:"executionEligibility,omitempty"`
+	ExecutionEligibilityReason string `json:"executionEligibilityReason,omitempty"`
 }
 type ExperienceAdoption struct {
-	ID                string                  `json:"id"`
-	ExperienceID      string                  `json:"experienceId"`
-	Version           int64                   `json:"version"`
-	DefinitionVersion int64                   `json:"definitionVersion"`
-	Strategy          []string                `json:"strategy"`
-	Conditions        []ExperienceObservation `json:"conditions"`
-	ExpectedOutcome   CognitiveAssertion      `json:"expectedOutcome"`
-	ExpectedResult    string                  `json:"expectedResult"`
-	Uncertainty       string                  `json:"uncertainty"`
+	ID                         string                  `json:"id"`
+	ExperienceID               string                  `json:"experienceId"`
+	Version                    int64                   `json:"version"`
+	DefinitionVersion          int64                   `json:"definitionVersion"`
+	Strategy                   []string                `json:"strategy"`
+	Conditions                 []ExperienceObservation `json:"conditions"`
+	ExpectedOutcome            CognitiveAssertion      `json:"expectedOutcome"`
+	ExpectedResult             string                  `json:"expectedResult"`
+	Uncertainty                string                  `json:"uncertainty"`
+	ExecutionEligibility       string                  `json:"executionEligibility,omitempty"`
+	ExecutionEligibilityReason string                  `json:"executionEligibilityReason,omitempty"`
 }
 
 var ErrExperienceNotApplicable = errors.New("experience is not currently applicable")
@@ -203,7 +207,7 @@ func (e *Engine) validateExperience(ctx context.Context, originID, id string, ex
 	}
 	x.Validation = knowledge.ExperienceValidation{Method: knowledge.ExperienceMethod}
 	x.State = knowledge.ExperienceNeedsEvidence
-	if len(x.Origin.Trace.Steps) == 0 || x.Origin.Trace.Incomplete || x.Origin.Trace.Truncated {
+	if len(x.Origin.Trace.Steps) == 0 || x.Origin.Trace.Incomplete || x.Origin.Trace.HasTruncatedSteps() {
 		x.Validation.Reason = "unconfirmed_origin_actions"
 	} else if x.Origin.Outcome == "failed" && x.Definition.ExpectedResult == "passed" {
 		x.State, x.Validation.Reason = knowledge.ExperienceRejected, "failed_origin_is_not_success"
@@ -342,7 +346,12 @@ func (e *Engine) RecallExperiences(ctx context.Context, readerID, pattern string
 		if !n.AdmitsExperienceUse() {
 			applicability = "use_limit_reached"
 		}
-		matches = append(matches, ExperienceMatch{ID: n.ID, Version: n.Version, DefinitionVersion: x.DefinitionVersion, ProblemPattern: x.Definition.ProblemPattern, State: x.State, Applicability: applicability, Confidence: x.Confidence})
+		eligibility, eligibilityReason := e.experienceExecutionEligibility(ctx, readerID, x)
+		matches = append(matches, ExperienceMatch{
+			ID: n.ID, Version: n.Version, DefinitionVersion: x.DefinitionVersion,
+			ProblemPattern: x.Definition.ProblemPattern, State: x.State, Applicability: applicability, Confidence: x.Confidence,
+			ExecutionEligibility: eligibility, ExecutionEligibilityReason: eligibilityReason,
+		})
 		if len(matches) == limit {
 			break
 		}
@@ -384,4 +393,43 @@ func (e *Engine) ReviseExperience(ctx context.Context, originID, id string, expe
 
 func experienceMissing(id string) error {
 	return fmt.Errorf("%w: adoption %s", session.ErrNotFound, id)
+}
+
+// experienceExecutionEligibility applies the single unified execution-eligibility policy across
+// recall, adoption, and apply_experience: trace-level rules (1..8 eligible steps, !HasTruncatedSteps,
+// !Incomplete), foreground-only origin bash check, and read/write-only MCP permission check.
+func (e *Engine) experienceExecutionEligibility(ctx context.Context, sessionID string, x *knowledge.Experience) (string, string) {
+	mode, reason, _ := e.store.ExperienceOriginExecutionEligibility(ctx, x)
+	if mode != knowledge.ExperienceEligibilityExactReplay || x == nil {
+		return mode, reason
+	}
+	for _, step := range x.Origin.Trace.Steps {
+		if strings.HasPrefix(step.Tool, "mcp__") {
+			known, eligible := e.mcpToolReplayPermission(ctx, sessionID, step.Tool)
+			if known && !eligible {
+				return knowledge.ExperienceEligibilityObservationOnly, "ineligible_action_tool"
+			}
+		}
+	}
+	return mode, reason
+}
+
+func (e *Engine) mcpToolReplayPermission(ctx context.Context, sessionID, tool string) (known, eligible bool) {
+	if e.mcpRegistry == nil {
+		return false, false
+	}
+	workspace, err := e.agentWorkspace(ctx, sessionID)
+	if err != nil {
+		return false, false
+	}
+	tools, err := e.mcpRegistry.AgentTools(workspace)
+	if err != nil {
+		return false, false
+	}
+	for _, item := range tools {
+		if item.Name == tool {
+			return true, knowledge.ExperienceSpecReplayEligible(item.Name, item.Permission)
+		}
+	}
+	return false, false
 }
