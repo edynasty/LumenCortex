@@ -35,6 +35,24 @@ type p3ScriptedProvider struct {
 	onComplete func(callIdx int)
 }
 
+type p3LifecycleHook struct {
+	id     string
+	events []runtime.LifecycleEvent
+	fn     func(ctx context.Context, req runtime.LifecycleRequest) (runtime.LifecycleResult, error)
+}
+
+func (h *p3LifecycleHook) ID() string                              { return h.id }
+func (h *p3LifecycleHook) Version() int                            { return 1 }
+func (h *p3LifecycleHook) Events() []runtime.LifecycleEvent        { return h.events }
+func (h *p3LifecycleHook) Priority() int                           { return 10 }
+func (h *p3LifecycleHook) Timeout() time.Duration                  { return 10 * time.Second }
+func (h *p3LifecycleHook) FailurePolicy() runtime.HookFailurePolicy { return runtime.HookFailOpen }
+func (h *p3LifecycleHook) MutableArgs() bool                       { return false }
+func (h *p3LifecycleHook) Safety() bool                            { return false }
+func (h *p3LifecycleHook) Handle(ctx context.Context, req runtime.LifecycleRequest) (runtime.LifecycleResult, error) {
+	return h.fn(ctx, req)
+}
+
 func (p *p3ScriptedProvider) Model() string {
 	if p.model != "" {
 		return p.model
@@ -3103,6 +3121,182 @@ func TestACIPhase3_02_FullGroundedExperienceLearningLoop(t *testing.T) {
 		}
 		if t3Out.VerdictStatus != "passed" || !t3Out.VerifiedSuccess || t3Out.LifecycleAfter != eca.SchemaValidated {
 			t.Fatalf("Carbon R17-P1-1 Part F regression: Turn 2 pre-gate cancel + Turn 3 FinishLength output_limit MUST preserve Turn 1's valid pass: %+v", t3Out)
+		}
+
+		// Owner-approved fail-closed boundary Part G (Sol R18 P1): Under unmodified Core (strict
+		// 0-Core-edits Phase 3 scope; Core's journalPayloadStrings strips string `error` from
+		// runtime_events and emits no durable checks.gate_entered event prior to check #1 finishing),
+		// when Turn 2 commits a text-only completion proposal and a non-safety AfterModelCall hook
+		// is cancelled while waiting (no durable BeforeDelivery pause or hook deny), Turn 2 exits
+		// with same-run cancelled and ReplicateLearnedPrecedent deliberately fails closed to
+		// "unknown" (zero false promotions, zero false counterexamples) until a future Core PR adds
+		// a durable (run_id, step) checks.gate_entered event.
+		wsHookCancel := t.TempDir()
+		hcFiles := buggyFiles()
+		hcFiles["test_reconcile.py"] = "import sys\nsys.dont_write_bytecode = True\n" + hcFiles["test_reconcile.py"]
+		writeFixtureFiles(t, wsHookCancel, hcFiles)
+		initP3GitRepo(t, wsHookCancel)
+		if err := os.WriteFile(filepath.Join(wsHookCancel, config.FileName), []byte(`{"checks":{"reconcile":{"kind":"semantic","command":"python3 test_reconcile.py","required":true,"files":[]}}}`), 0o644); err != nil {
+			t.Fatalf("Part G write checks config: %v", err)
+		}
+		hcXDG := t.TempDir()
+		if resolved, rErr := filepath.EvalSymlinks(hcXDG); rErr == nil {
+			hcXDG = resolved
+		}
+		hcLCDir := filepath.Join(hcXDG, "lumencortex")
+		if err := os.MkdirAll(hcLCDir, 0o755); err != nil {
+			t.Fatalf("Part G mkdir xdg: %v", err)
+		}
+		hcGlobalCfg, _ := json.Marshal(map[string]any{
+			"trustedWorkspaces": []string{wsHookCancel},
+			"model":             "offline/scripted",
+			"providers": map[string]any{
+				"offline": map[string]any{
+					"settings": map[string]any{"baseURL": "http://127.0.0.1:9/v1"},
+					"models":   map[string]any{"scripted": map[string]any{"modelID": "scripted"}},
+				},
+			},
+		})
+		if err := os.WriteFile(filepath.Join(hcLCDir, config.FileName), hcGlobalCfg, 0o644); err != nil {
+			t.Fatalf("Part G write global config: %v", err)
+		}
+		t.Setenv("XDG_CONFIG_HOME", hcXDG)
+		hcStateDir := t.TempDir()
+		hcProv := &p3ScriptedProvider{
+			model: "scripted",
+			responses: []protocol.ProviderResponse{
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "hc1", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 test_reconcile.py"}`)}}}},
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "hc2", Name: "read_file", Arguments: json.RawMessage(`{"path":"fees.py","start_line":1,"end_line":5}`)}}}},
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "hc3", Name: "replace_in_file", Arguments: json.RawMessage(`{"path":"fees.py","old_text":"    per_leg = total_fee // legs\n    # BUG: remainder_dropped_truncation\n    return [per_leg for _ in range(legs)]","new_text":"    per_leg, rem = divmod(total_fee, legs)\n    return [per_leg + (1 if i < rem else 0) for i in range(legs)]"}`)}}}},
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "hc4", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 test_reconcile.py"}`)}}}},
+				{Message: protocol.Message{Content: "Fixed fee conservation; Turn 1 completion gate passes."}},
+				{Message: protocol.Message{Content: "Turn 2 reply committed before AfterModelCall hook waits for cancellation."}},
+			},
+		}
+		hcEng, err := runtime.Open(runtime.Options{
+			Workspace: wsHookCancel,
+			RepoDir:   hcStateDir,
+			ProviderFactory: func(config.ResolvedModel) (protocol.Provider, error) {
+				return hcProv, nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("Part G runtime.Open: %v", err)
+		}
+		hcCheckState, err := hcEng.CheckApprovalState(ctx)
+		if err != nil || len(hcCheckState.Checks) == 0 {
+			hcEng.Close()
+			t.Fatalf("Part G CheckApprovalState: err=%v checks=%d", err, len(hcCheckState.Checks))
+		}
+		if _, err := hcEng.ApproveChecks(ctx, runtime.ApproveChecksRequest{
+			SetDigest:  hcCheckState.SetDigest,
+			ApprovedBy: runtime.ApprovedByUser,
+			Actor:      "aci-phase3-part-g-after-model-hook-fail-closed",
+		}); err != nil {
+			hcEng.Close()
+			t.Fatalf("Part G ApproveChecks: %v", err)
+		}
+		hcHandle, err := hcEng.NewSession(ctx, runtime.SessionOptions{Goal: "Part G non-safety AfterModelCall hook cancel fails closed under unmodified Core"})
+		if err != nil {
+			hcEng.Close()
+			t.Fatalf("Part G NewSession: %v", err)
+		}
+		if _, err := hcEng.RunAgent(ctx, hcHandle.ID, runtime.AgentOptions{
+			Policy:   "full",
+			ModelRef: "offline/scripted",
+			MaxSteps: 8,
+			Verification: &runtime.VerificationOptions{
+				RequireSemantic: true,
+				MaxRepairs:      2,
+			},
+		}); err != nil {
+			hcEng.Close()
+			t.Fatalf("Part G Turn 1 pass err: %v", err)
+		}
+		time.Sleep(5 * time.Millisecond)
+		hookEntered := make(chan struct{}, 1)
+		if err := hcEng.RegisterLifecycleHook(&p3LifecycleHook{
+			id:     "wait-after-model-cancel",
+			events: []runtime.LifecycleEvent{runtime.LifecycleAfterModelCall},
+			fn: func(hookCtx context.Context, _ runtime.LifecycleRequest) (runtime.LifecycleResult, error) {
+				select {
+				case hookEntered <- struct{}{}:
+				default:
+				}
+				<-hookCtx.Done()
+				return runtime.LifecycleResult{Decision: runtime.HookContinue}, hookCtx.Err()
+			},
+		}); err != nil {
+			hcEng.Close()
+			t.Fatalf("Part G RegisterLifecycleHook: %v", err)
+		}
+		hcTurn2Ctx, hcTurn2Cancel := context.WithCancel(ctx)
+		hcDone := make(chan error, 1)
+		go func() {
+			_, runErr := hcEng.RunAgent(hcTurn2Ctx, hcHandle.ID, runtime.AgentOptions{
+				Policy:   "full",
+				ModelRef: "offline/scripted",
+				MaxSteps: 4,
+				Input:    "Cancel while waiting inside non-safety AfterModelCall hook.",
+				Verification: &runtime.VerificationOptions{
+					RequireSemantic: true,
+					MaxRepairs:      2,
+				},
+			})
+			hcDone <- runErr
+		}()
+		select {
+		case <-hookEntered:
+		case err := <-hcDone:
+			hcTurn2Cancel()
+			hcEng.Close()
+			t.Fatalf("Part G Turn 2 exited before AfterModelCall hook entered: %v", err)
+		case <-time.After(10 * time.Second):
+			hcTurn2Cancel()
+			<-hcDone
+			hcEng.Close()
+			t.Fatalf("Part G timed out waiting for AfterModelCall hook")
+		}
+		hcTurn2Cancel()
+		hcTurn2Err := <-hcDone
+		hcDB := filepath.Join(hcEng.StateInfo().Path, "lumencortex.db")
+		hcEng.Close()
+		if hcTurn2Err == nil || !errors.Is(hcTurn2Err, context.Canceled) {
+			t.Fatalf("Part G expected context.Canceled on Turn 2 hook wait, got: %v", hcTurn2Err)
+		}
+		hcRecs, err := eca.LoadPublicSessionRecordsFromSQLite(hcDB, false)
+		if err != nil {
+			t.Fatalf("Part G load hcDB: %v", err)
+		}
+		var hcRec *eca.PublicSessionRecord
+		for _, r := range hcRecs {
+			if r.Session != nil && r.Session.ID == hcHandle.ID {
+				hcRec = r
+				break
+			}
+		}
+		if hcRec == nil {
+			t.Fatalf("Part G missing session %s", hcHandle.ID)
+		}
+		sessionDBs[hcHandle.ID] = hcDB
+		clonedSchemaHC := *artifact.Precedent.Schema
+		clonedArtHC := *artifact
+		clonedArtHC.Precedent.Schema = &clonedSchemaHC
+		clonedArtHC.CompetingEpistemicItems = append([]eca.EpistemicItem(nil), artifact.CompetingEpistemicItems...)
+		hcOut, err := eca.ReplicateLearnedPrecedent(ctx, &clonedArtHC, hcRec, eca.ReplicationEvidenceRequest{
+			LineageRoot:           "lineage_part_g_after_model_hook_cancel_fail_closed",
+			DistinguishingContext: "after_model_hook_cancel_fails_closed_under_unmodified_core",
+			RequireIndependent:    true,
+			SnapshotWorld:         snapshotFor(&clonedArtHC),
+		})
+		if err != nil {
+			t.Fatalf("Part G replication err: %v", err)
+		}
+		if !hcOut.FailureMatched || !hcOut.ProbeMatched || !hcOut.RepairAttempted ||
+			hcOut.VerdictStatus != "unknown" || hcOut.VerifiedSuccess ||
+			hcOut.CounterexampleRecorded || hcOut.L2ConflictItemAdded ||
+			hcOut.LifecycleAfter != eca.SchemaCandidate {
+			t.Fatalf("Part G fail-closed boundary: unpaused same-run cancellation after AppendAnswered MUST conservatively return unknown without promoting or emitting counterexample: %+v", hcOut)
 		}
 
 		// Sol R15 P1-1 regression (exact-command obligation: a later non-closed episode containing

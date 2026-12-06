@@ -1908,17 +1908,30 @@ func unsettledCompletionProposalsByRun(db *sql.DB, sessionID string, repRec *Pub
 	return out
 }
 
-// hasSameRunInterruptedCompletionGateProposal returns true ONLY when a run that committed an
-// unsettled text-only completion proposal strictly after verdictSeq ITSELF exited with
-// `cancelled`/`deadline` AFTER passing pre-delivery debug/hook boundaries (`BeforeModelCall`,
-// `AfterModelCall`, `BeforeDelivery`). This guarantees:
+// hasSameRunInterruptedCompletionGateProposal returns true when a run that committed an unsettled
+// text-only completion proposal strictly after verdictSeq ITSELF exited with `cancelled`/`deadline`
+// before `Loop.recordStep` settled that proposal, EXCEPT when Core durably recorded an unresumed
+// pre-delivery debug pause (`debug.agent.state` with `status='paused'` and
+// `phase IN {'BeforeModelCall','AfterModelCall','BeforeDelivery'}`) or a pre-delivery hook denial
+// (`hook.BeforeDelivery` with `decision='deny'` or `sessions.error_json` carrying
+// `"lifecycle BeforeDelivery denied:"` / `"lifecycle BeforeModelCall denied:"`).
+//
+// Deliberate fail-closed boundary under Phase 3's strict 0-Core-edits constraint (Owner-approved):
+//   - Core's `projectJournalPayload` (`journalPayloadStrings`) preserves only whitelisted metadata
+//     fields (`status`, `phase`, `step`, `decision`, `kind`) in `runtime_events` and strips string
+//     `error` fields; unmodified Core also emits no durable gate-entry event before `Evaluator.run`
+//     finishes check #1.
+//   - Consequently, once a run has committed a text-only completion proposal via `AppendAnswered`
+//     and that SAME `run_id` exits `cancelled`/`deadline` without a durable pre-delivery pause or
+//     denial (including inside `Evaluator.runCommand` or inside an unpaused non-safety
+//     `AfterModelCall` hook whose `error` string Core strips), this guard intentionally fails
+//     closed to `"unknown"` (zero false schema promotions and zero false counterexamples).
+//   - Distinguishing unpaused pre-gate hook/race cancellations from check-#1 cancellations without
+//     fail-closed conservatism requires a future separately authorized Core PR emitting a durable
+//     `(run_id, step)` `checks.gate_entered` event (tracked alongside `EngineID10Wired == false`).
 //   - Cross-run non-cancellation exits (`semantic_unverified` on MaxRepairs exhaustion,
-//     `output_limit` on FinishLength) are NEVER paired with another run's pre-gate cancellation
-//     (Carbon R17-P1-1).
-//   - A retry paused at `BeforeDelivery`/`AfterModelCall` and cancelled before resuming (or denied
-//     by a `BeforeDelivery` lifecycle hook) does NOT supersede a prior valid verdict (Sol R17 P1),
-//     whereas a retry that passed (or resumed past) `BeforeDelivery` and cancelled inside a required
-//     check DOES supersede stale passes/failures with `"unknown"` (Sol R16 P1).
+//     `output_limit` on FinishLength) are NEVER paired with another run's cancellation because all
+//     checks are strictly scoped to the proposal's `request_envelopes.run_id` (Carbon R17-P1-1).
 func hasSameRunInterruptedCompletionGateProposal(db *sql.DB, sessionID string, repRec *PublicSessionRecord, verdictSeq int64, cutoff, evCutoff time.Time) bool {
 	proposalsByRun := unsettledCompletionProposalsByRun(db, sessionID, repRec, verdictSeq)
 	if len(proposalsByRun) == 0 {
@@ -1957,15 +1970,6 @@ func hasSameRunInterruptedCompletionGateProposal(db *sql.DB, sessionID string, r
 							preGatePaused = false
 							preGateDenied = false
 						}
-					case "agent.paused":
-						var data struct {
-							Boundary string `json:"boundary"`
-							Step     int64  `json:"step"`
-						}
-						if json.Unmarshal(env.Data, &data) == nil && (prop.Step <= 0 || data.Step == prop.Step) && isPreGateDebugBoundary(data.Boundary) {
-							inProposalStep = true
-							preGatePaused = true
-						}
 					case "debug.agent.state":
 						var data struct {
 							Status string `json:"status"`
@@ -1996,34 +2000,19 @@ func hasSameRunInterruptedCompletionGateProposal(db *sql.DB, sessionID string, r
 					case "hook.BeforeDelivery":
 						var data struct {
 							Decision string `json:"decision"`
-							Error    string `json:"error"`
 						}
-						if inProposalStep && json.Unmarshal(env.Data, &data) == nil {
-							if strings.TrimSpace(data.Decision) == "deny" || strings.TrimSpace(data.Error) != "" {
-								preGateDenied = true
-							}
-						}
-					case "hook.AfterModelCall":
-						var data struct {
-							Error string `json:"error"`
-						}
-						if inProposalStep && json.Unmarshal(env.Data, &data) == nil && strings.TrimSpace(data.Error) != "" {
+						if inProposalStep && json.Unmarshal(env.Data, &data) == nil && strings.TrimSpace(data.Decision) == "deny" {
 							preGateDenied = true
 						}
 					case "session.interrupted":
 						var data struct {
-							Kind  string `json:"kind"`
-							Error string `json:"error"`
+							Kind string `json:"kind"`
 						}
 						if json.Unmarshal(env.Data, &data) == nil {
 							kind := strings.TrimSpace(data.Kind)
-							if kind == "cancelled" || kind == "deadline" {
-								if isPreGateLifecycleDenied(data.Error) {
-									preGateDenied = true
-								} else if !preGatePaused && !preGateDenied {
-									if evCutoff.IsZero() || env.At.IsZero() || !env.At.Before(evCutoff) {
-										sawInterrupted = true
-									}
+							if (kind == "cancelled" || kind == "deadline") && !preGatePaused && !preGateDenied {
+								if evCutoff.IsZero() || env.At.IsZero() || !env.At.Before(evCutoff) {
+									sawInterrupted = true
 								}
 							}
 						}
@@ -2032,10 +2021,11 @@ func hasSameRunInterruptedCompletionGateProposal(db *sql.DB, sessionID string, r
 				rows.Close()
 			}
 		}
-		if sawInterrupted {
-			return true
-		}
-		if !preGatePaused && !preGateDenied && hasSessions {
+		var (
+			sessionCauseMatched bool
+			sessionCauseDenied  bool
+		)
+		if hasSessions {
 			var errJSON sql.NullString
 			if qErr := db.QueryRow(`SELECT error_json FROM sessions WHERE id = ? AND current_run_id = ?`, sessionID, runID).Scan(&errJSON); qErr == nil && strings.TrimSpace(errJSON.String) != "" {
 				var cause struct {
@@ -2044,15 +2034,25 @@ func hasSameRunInterruptedCompletionGateProposal(db *sql.DB, sessionID string, r
 					At      string `json:"at"`
 				}
 				if json.Unmarshal([]byte(errJSON.String), &cause) == nil {
-					kind := strings.TrimSpace(cause.Kind)
-					if (kind == "cancelled" || kind == "deadline") && !isPreGateLifecycleDenied(cause.Message) {
-						causeAt, parseErr := time.Parse(time.RFC3339Nano, strings.TrimSpace(cause.At))
-						if parseErr != nil || cutoff.IsZero() || !causeAt.Before(cutoff) {
-							return true
+					if isPreGateLifecycleDenied(cause.Message) {
+						sessionCauseDenied = true
+					} else {
+						kind := strings.TrimSpace(cause.Kind)
+						if kind == "cancelled" || kind == "deadline" {
+							causeAt, parseErr := time.Parse(time.RFC3339Nano, strings.TrimSpace(cause.At))
+							if parseErr != nil || cutoff.IsZero() || !causeAt.Before(cutoff) {
+								sessionCauseMatched = true
+							}
 						}
 					}
 				}
 			}
+		}
+		if preGatePaused || preGateDenied || sessionCauseDenied {
+			continue
+		}
+		if sawInterrupted || sessionCauseMatched {
+			return true
 		}
 	}
 	return false
@@ -2066,10 +2066,12 @@ func hasSameRunInterruptedCompletionGateProposal(db *sql.DB, sessionID string, r
 //     `sessions.error_json` (Sol R14 P1-2, Sol R15 P1-2); and
 //   - same-run cancellation/deadline (`cancelled`/`deadline` in `runtime_events` or
 //     `sessions.error_json` matching `sessions.current_run_id`) bound via `request_envelopes.run_id`
-//     to an unsettled completion proposal strictly after verdictSeq AFTER passing pre-delivery
-//     debug/hook boundaries (`BeforeDelivery`/`AfterModelCall`; Sol R16 P1, Sol R17 P1, Carbon
-//     R17-P1-1), while NOT invalidating a valid verdict on pre-gate/BeforeDelivery cancellation or
-//     cross-run non-cancellation exits (`semantic_unverified`, `output_limit`).
+//     to an unsettled completion proposal strictly after verdictSeq (fail-closed unless Core durably
+//     persisted an unresumed pre-delivery pause via `debug.agent.state` or a pre-delivery denial
+//     via `hook.BeforeDelivery` / `sessions.error_json`; Owner-approved fail-closed boundary under
+//     0-Core-edits Phase 3 scope; Sol R16 P1, Sol R17 P1, Carbon R17-P1-1), while NEVER cross-run
+//     pairing non-cancellation exits (`semantic_unverified`, `output_limit`) with another run's
+//     cancellation.
 //
 // When the latest committed completion-gate attempt did not produce a settled verdict, callers MUST
 // return "unknown" rather than retaining a stale pass (which would falsely promote the schema) or a
