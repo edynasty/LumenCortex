@@ -223,6 +223,22 @@ func TestP3WP1DaemonWorkspaceCapBackpressureAndIndependentReclamation(t *testing
 	if herr != nil || rel2.RemainingAttachments != 0 {
 		t.Fatalf("release ws2: res=%+v err=%+v", rel2, herr)
 	}
+	// Fresh refusal with a released workspace must also preserve that workspace.
+	_, herr, _ = callDaemonRPC[hostapi.WorkspaceOpenView](t, cli, tok, hostapi.MethodWorkspaceOpen,
+		hostapi.WorkspaceOpenRequest{Path: ws3}, &hostapi.IPCCommandMeta{CommandID: "open-3-released", CommandNamespace: ns})
+	if herr == nil || herr.Code != hostapi.CodeCapacityExceeded {
+		t.Fatalf("fresh refusal after release: %+v", herr)
+	}
+	receipt, rerr, _ = callDaemonRPC[hostapi.CommandReceipt](t, cli, tok, hostapi.MethodCommandReceipt,
+		hostapi.ReceiptRequest{CommandID: "open-3-released", CommandNamespace: ns}, nil)
+	if rerr != nil || receipt.Phase != hostapi.PhaseRejected {
+		t.Fatalf("fresh capacity receipt: %+v, %v", receipt, rerr)
+	}
+	_, herr, _ = callDaemonRPC[hostapi.WorkspaceOpenView](t, cli, tok, hostapi.MethodWorkspaceOpen,
+		hostapi.WorkspaceOpenRequest{Path: ws3}, &hostapi.IPCCommandMeta{CommandID: "open-3-released", CommandNamespace: ns})
+	if herr == nil || herr.Code != hostapi.CodeCapacityExceeded {
+		t.Fatalf("fresh command's replay: %+v", herr)
+	}
 	_, herr, _ = callDaemonRPC[hostapi.WorkspaceOpenView](t, cli, tok, hostapi.MethodWorkspaceOpen,
 		hostapi.WorkspaceOpenRequest{Path: ws3},
 		&hostapi.IPCCommandMeta{CommandID: "open-3-cap", CommandNamespace: ns})
