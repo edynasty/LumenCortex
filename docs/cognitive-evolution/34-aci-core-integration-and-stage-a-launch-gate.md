@@ -200,3 +200,22 @@ Round 2 自验：四条回归均在基线 `378e4b45ceadfdff51f025f2dfe5956010b80
 1. **授权阶段与范围**：同意仅在冻结 `dev_calibration`（`P3-DEV-01..08`，`CorpusManifestSHA256 = 184c9c0bf3ab30238440ccd392ad48120b5b1fcd871eae709511d128cdaf06bf`）上执行 Stage A，严禁触碰 `validation_holdout`（`P3-HOLD-01..08`）；
 2. **授权档位与早停规则**：选择 **选项 A（1x 配对先导：`2` 握手 + `8` A.1 基线 + `<= 8` A.2 探索复用 A.1 基线 = `18` 逻辑 runs；`0–1/8` 停、`2–6/8` 进 A.2、`7–8/8` 停）**；
 3. **模型、路由与预算边界**：确认使用 `deepseek-v4.1-flash-1017` 并复用现有本地 Sub2API Key 与路由（并发 `1`、单题超时 `300 s`、`MaxSteps = 16`、基础设施故障至多 `<= 2` 次/任务可审计恢复重跑、不设累计美元/请求/Token 硬封顶、以 Sub2API 真实账单计量 `ACTUAL COST USD`、`HarmRateUpperBound <= 0.10` 熔断）。
+
+---
+
+## 4. Owner 补充裁决与一次性执行授权记录（2026-12-06：Model Route Rebinding — 方案 2 + 账单方案 A）
+
+> **保留历史原则**：上文 §2–§3 及历史候选 `a7168ab57e18a6126e93735d4f1a23f24bf14b76`（原绑定 `deepseek-v4.1-flash-1017`、0 次付费请求）完整保留，绝不覆写。以下为 2026-12-06 零付费网关预检确认 `https://ai.edynasty.asia/v1/models` 不再提供 `deepseek-v4.1-flash-1017` 后，Owner 追加签署的新授权版本。
+
+- **授权动作**：方案 2（模型路由身份重绑）+ 账单方案 A（透明观测关联，未补账前 `ActualCostUSD = UNKNOWN`），同时一次性授权经最小适配与 **GPT-6.2 Sol High** 差量复验通过的新候选直接执行 Stage A 选项 A（无需重复申请授权）。
+- **唯一钉扎模型身份（精确相等校验，不放宽白名单）**：
+  - `ModelID`: **`deepseek-v4.1-flash`**（常量 `StageAModelDeepSeekV41Flash`；`deepseek-v4.1-flash-1017`、`combo/deepseek-v4.1-flash`、`deepseek-v4.1-flash-economy`、`deepseek-v4.1-flash-sg` 及其他任何模型均在预注册、Owner 授权校验、重启加载与派发层 fail-closed 拒绝）
+  - `Endpoint`: `https://ai.edynasty.asia/v1`（通过本地透明观测代理透传并记录 `X-Request-ID ↔ X-Client-Request-ID` 与上游 `model`，不改写请求语义）
+  - `Thinking`: `Enabled`，`Reasoning Effort`: `High`（通过实验隔离配置 `reasoning.format="deepseek"` + `effort.default="high"` 生效，不修改共享 Provider 协议、Core 运行时或生产 Cognitive）
+  - **诚实 Checkpoint 声明**：`deepseek-v4.1-flash` 为网关别名，底层 `-1017` checkpoint 未经独立证明；严禁将本次结果冒充原 `deepseek-v4.1-flash-1017` checkpoint 结果。
+  - **Key 与服务边界**：复用现有 OMP `local` Sub2API Key（内存注入，不落盘、不打印）；不启动本机 Sub2API Docker 容器、不新建 Key、不修改网关配置。
+- **真实账单归因（方案 A）**：
+  - 逐请求持久化 `X-Request-ID ↔ X-Client-Request-ID` 映射、真实 Token Usage、墙钟/排除/有效时间及请求终态；
+  - 未取得可归因的远端 Sub2API `usage_logs` 导出并执行 `ReconcileSub2APIBilling` 前，`ActualCostUSD` 严格保持 `UNKNOWN`；严禁使用共享 Key 汇总差额推算或以目录价冒充实际账单；
+  - 仅费用尚未对账不构成启动阻断；Token 用量未确认锁死（`unconfirmed_locked`）、持久化失败停机、路由漂移、握手 `|delta| > 2`、安全/隐私与 `HarmRateUpperBound <= 0.10` 等全部既有硬门禁继续严格有效。
+- **保持不变的执行与隔离边界**：仅 `P3-DEV-01..08`（`CorpusManifestSHA256 = 184c9c0bf3ab30238440ccd392ad48120b5b1fcd871eae709511d128cdaf06bf`）、`<= 18` 逻辑运行、并发 `1`、单题 `300 s`、`MaxSteps = 16`、A.1 基线 `2–6/8` 自动进入 A.2（`0–1/8` 或 `7–8/8` 停止）、`<= 2` 次/任务基础设施恢复、禁止对正常 Verifier 失败重跑、无累计美元/请求/Token 人工硬封顶、`StatisticalClaimAllowed = false`、`StageBAuthorized = false`、`ProductionACIEnabled = false`、不触碰 Holdout、不合并 `main`。

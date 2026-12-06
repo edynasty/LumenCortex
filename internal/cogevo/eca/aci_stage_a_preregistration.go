@@ -38,8 +38,11 @@ const (
 	// logical runs).
 	StageAOptionA = "option_a_1x_paired"
 
-	// StageAModelDeepSeekV41Flash1017 pins the sole authorized Stage A target model.
-	StageAModelDeepSeekV41Flash1017 = "deepseek-v4.1-flash-1017"
+	// StageAModelDeepSeekV41Flash pins the sole authorized Stage A target model per Owner
+	// 2026-12-06 route rebinding (gateway alias on https://ai.edynasty.asia/v1; underlying
+	// -1017 checkpoint is NOT independently attested). Legacy -1017, combo/*, economy, and
+	// sg variants are all rejected fail-closed.
+	StageAModelDeepSeekV41Flash = "deepseek-v4.1-flash"
 
 	// Real finite Option A execution bounds (never cumulative USD/request/token kill switches).
 	StageAConcurrency             = 1
@@ -350,7 +353,7 @@ func VerifyStageAOwnerAuthorization(auth *StageAOwnerAuthorization, spec StageAP
 	if auth.CorpusManifestSHA256 != FrozenPhase3CorpusManifestSHA256 || auth.CorpusManifestSHA256 != spec.CorpusManifestSHA256 {
 		return fmt.Errorf("%w: corpusManifestSha256=%q mismatches pinned %q", ErrStageANoValidAuthorization, auth.CorpusManifestSHA256, FrozenPhase3CorpusManifestSHA256)
 	}
-	if auth.ModelID != StageAModelDeepSeekV41Flash1017 || auth.ModelID != spec.ModelID {
+	if auth.ModelID != StageAModelDeepSeekV41Flash || auth.ModelID != spec.ModelID {
 		return fmt.Errorf("%w: modelId=%q mismatches preregistered %q", ErrStageANoValidAuthorization, auth.ModelID, spec.ModelID)
 	}
 	if auth.RouteID != spec.RouteID {
@@ -926,8 +929,8 @@ func PreregisterStageAOptionA(
 	if !isValidSHA256Hex(precSHA) {
 		return nil, StageAPreregistrationSpec{}, fmt.Errorf("%w: 64-hex precedentLibrarySha256 is required", ErrStageAPreregistrationInvalid)
 	}
-	if modelID != StageAModelDeepSeekV41Flash1017 {
-		return nil, StageAPreregistrationSpec{}, fmt.Errorf("%w: modelId=%q must be %q", ErrStageAPreregistrationInvalid, modelID, StageAModelDeepSeekV41Flash1017)
+	if modelID != StageAModelDeepSeekV41Flash {
+		return nil, StageAPreregistrationSpec{}, fmt.Errorf("%w: modelId=%q must be %q", ErrStageAPreregistrationInvalid, modelID, StageAModelDeepSeekV41Flash)
 	}
 	now := req.Now.UTC()
 	if now.IsZero() {
@@ -1216,9 +1219,9 @@ func OpenStageAStore(
 		_ = db.Close()
 		return nil, StageAPreregistrationSpec{}, fmt.Errorf("%w: decode spec_json: %v", ErrStageAPreregistrationTampered, err)
 	}
-	if spec.JobID != jobID || spec.CorpusManifestSHA256 != FrozenPhase3CorpusManifestSHA256 {
+	if spec.JobID != jobID || spec.CorpusManifestSHA256 != FrozenPhase3CorpusManifestSHA256 || spec.ModelID != StageAModelDeepSeekV41Flash {
 		_ = db.Close()
-		return nil, StageAPreregistrationSpec{}, fmt.Errorf("%w: meta/spec jobId or manifest mismatch", ErrStageAPreregistrationTampered)
+		return nil, StageAPreregistrationSpec{}, fmt.Errorf("%w: meta/spec jobId, manifest, or modelId mismatch", ErrStageAPreregistrationTampered)
 	}
 	if spec.TemplatesFrozen != (tplFrozenInt == 1) || spec.TemplatesFrozenAtUTC != tplFrozenAt {
 		_ = db.Close()
@@ -4080,7 +4083,7 @@ func (s *StageAStore) claimStageADispatch(ctx context.Context, auth *StageAOwner
 	if err := VerifyStageAOwnerAuthorization(auth, s.spec, now); err != nil {
 		return StageARunPlan{}, err
 	}
-	if model.ModelID != s.spec.ModelID || StageARouteID(model) != s.spec.RouteID || model.Package != config.PackageOpenAICompatible {
+	if model.ModelID != StageAModelDeepSeekV41Flash || model.ModelID != s.spec.ModelID || StageARouteID(model) != s.spec.RouteID || model.Package != config.PackageOpenAICompatible {
 		return StageARunPlan{}, ErrStageANoValidAuthorization
 	}
 	tx, err := beginImmediateTx(ctx, s.db)

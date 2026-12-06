@@ -40,7 +40,7 @@ func stageATestXDG(t *testing.T) *stageAWireFixture {
 		"providers": map[string]any{
 			"offline": map[string]any{
 				"settings": map[string]any{"baseURL": srv.URL + "/v1"},
-				"models":   map[string]any{"scripted": map[string]any{"modelID": eca.StageAModelDeepSeekV41Flash1017}},
+				"models":   map[string]any{"scripted": map[string]any{"modelID": eca.StageAModelDeepSeekV41Flash}},
 			},
 		},
 	})
@@ -66,7 +66,7 @@ func (f *stageAWireFixture) script(replies []protocol.ProviderResponse) {
 
 func (f *stageAWireFixture) serve(w http.ResponseWriter, r *http.Request) {
 	var req struct{ Model string }
-	if r.URL.Path != "/v1/chat/completions" || json.NewDecoder(r.Body).Decode(&req) != nil || req.Model != eca.StageAModelDeepSeekV41Flash1017 {
+	if r.URL.Path != "/v1/chat/completions" || json.NewDecoder(r.Body).Decode(&req) != nil || req.Model != eca.StageAModelDeepSeekV41Flash {
 		http.Error(w, "unexpected request", 400)
 		return
 	}
@@ -126,7 +126,7 @@ func stageATestPreregRequest(t *testing.T, jobID string, now time.Time) eca.Stag
 		JobID:                  jobID,
 		CoreCandidateSHA:       "fe213c2e90d2399953eebb73269adbb543fc52f8",
 		PrecedentLibrarySHA256: eca.ComputeStageASHA256Digest([]byte("frozen-stage-a-precedent-library-v1")),
-		ModelID:                eca.StageAModelDeepSeekV41Flash1017,
+		ModelID:                eca.StageAModelDeepSeekV41Flash,
 		RouteID:                stageATestRouteID(t),
 		ThinkingMode:           "default_unweakened",
 		InitialTemplates: eca.StageATemplateBinding{
@@ -468,6 +468,10 @@ func TestStageA_OwnerAuthorizationAndHoldoutIsolation(t *testing.T) {
 		{"expired", func(a *eca.StageAOwnerAuthorization) { a.ExpiresAtUTC = now.Add(-time.Minute).Format(time.RFC3339) }, eca.ErrStageANoValidAuthorization},
 		{"candidate_drift", func(a *eca.StageAOwnerAuthorization) { a.CoreCandidateSHA = "deadbeef" }, eca.ErrStageANoValidAuthorization},
 		{"model_drift", func(a *eca.StageAOwnerAuthorization) { a.ModelID = "claude-sonnet-4" }, eca.ErrStageANoValidAuthorization},
+		{"model_legacy_1017_rejected", func(a *eca.StageAOwnerAuthorization) { a.ModelID = "deepseek-v4.1-flash-1017" }, eca.ErrStageANoValidAuthorization},
+		{"model_combo_rejected", func(a *eca.StageAOwnerAuthorization) { a.ModelID = "combo/deepseek-v4.1-flash" }, eca.ErrStageANoValidAuthorization},
+		{"model_economy_rejected", func(a *eca.StageAOwnerAuthorization) { a.ModelID = "deepseek-v4.1-flash-economy" }, eca.ErrStageANoValidAuthorization},
+		{"model_sg_rejected", func(a *eca.StageAOwnerAuthorization) { a.ModelID = "deepseek-v4.1-flash-sg" }, eca.ErrStageANoValidAuthorization},
 		{"route_drift", func(a *eca.StageAOwnerAuthorization) { a.RouteID = "other-route" }, eca.ErrStageANoValidAuthorization},
 		{"dedicated_key_required", func(a *eca.StageAOwnerAuthorization) { a.ReuseExistingSub2APIKey = false }, eca.ErrStageANoValidAuthorization},
 		{"spend_cap_injected", func(a *eca.StageAOwnerAuthorization) { a.NoCumulativeSpendCap = false }, eca.ErrStageAUnauthorizedHardCap},
@@ -1577,4 +1581,71 @@ func TestStageA_SealedVerifierInfraRecoveryAfterRestart(t *testing.T) {
 		}
 	}
 	t.Fatal("original verifier infrastructure attempt missing after recovery")
+}
+
+func TestStageA_ExactModelPinRejectsLegacyAndFallbackVariants(t *testing.T) {
+	wire := stageATestXDG(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	manifest := eca.BuildPhase3CorpusSpec()
+
+	disallowed := []string{
+		"deepseek-v4.1-flash-1017",
+		"combo/deepseek-v4.1-flash",
+		"deepseek-v4.1-flash-economy",
+		"deepseek-v4.1-flash-sg",
+	}
+	for _, badModel := range disallowed {
+		req := stageATestPreregRequest(t, "bad-model-"+badModel, now)
+		req.ModelID = badModel
+		if _, _, err := eca.PreregisterStageAOptionA(ctx, filepath.Join(t.TempDir(), "bad.db"), &manifest, eca.FrozenPhase3CorpusManifestSHA256, req); !errors.Is(err, eca.ErrStageAPreregistrationInvalid) {
+			t.Fatalf("PreregisterStageAOptionA(%q): got %v, want ErrStageAPreregistrationInvalid", badModel, err)
+		}
+	}
+
+	// Verify dispatch rejects a config pointing to a non-pinned wire model even after valid preregistration.
+	dbPath := filepath.Join(t.TempDir(), "exact-pin.db")
+	s, spec, err := eca.PreregisterStageAOptionA(ctx, dbPath, &manifest, eca.FrozenPhase3CorpusManifestSHA256, stageATestPreregRequest(t, "exact-pin-job", now))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if eca.StageAModelDeepSeekV41Flash != "deepseek-v4.1-flash" {
+		t.Fatalf("unexpected constant StageAModelDeepSeekV41Flash=%q", eca.StageAModelDeepSeekV41Flash)
+	}
+	if spec.ModelID != eca.StageAModelDeepSeekV41Flash {
+		t.Fatalf("unexpected pinned modelId=%q", spec.ModelID)
+	}
+	auth := stageATestOwnerAuth(spec, now)
+	hs, err := s.BeginHandshakeRun(ctx, auth, 1, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Swap XDG config to combo/deepseek-v4.1-flash and prove ExecuteStageAHandshake fails closed with 0 wire calls.
+	altXDG := t.TempDir()
+	lcDir := filepath.Join(altXDG, "lumencortex")
+	if err := os.MkdirAll(lcDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rawCfg, _ := json.Marshal(map[string]any{
+		"model": "offline/combo",
+		"providers": map[string]any{
+			"offline": map[string]any{
+				"settings": map[string]any{"baseURL": "http://127.0.0.1:1/v1"},
+				"models":   map[string]any{"combo": map[string]any{"modelID": "combo/deepseek-v4.1-flash"}},
+			},
+		},
+	})
+	if err := os.WriteFile(filepath.Join(lcDir, config.FileName), rawCfg, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_CONFIG_HOME", altXDG)
+	beforeReqs := wire.requests
+	if _, err := s.ExecuteStageAHandshake(ctx, auth, hs.AttemptID, "offline/combo", "locator-prompt-template-v1", "placebo-template-v1"); !errors.Is(err, eca.ErrStageANoValidAuthorization) {
+		t.Fatalf("ExecuteStageAHandshake with combo model: got %v, want ErrStageANoValidAuthorization", err)
+	}
+	if wire.requests != beforeReqs {
+		t.Fatalf("unexpected wire requests on rejected model: before=%d after=%d", beforeReqs, wire.requests)
+	}
 }
