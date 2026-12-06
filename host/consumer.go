@@ -29,7 +29,17 @@ func handleGetSessionRow(ctx context.Context, h *callEnv, raw json.RawMessage) (
 	if err != nil {
 		return nil, err
 	}
-	return sessionRow(info), nil
+	row := sessionRow(info)
+	bounded, _, err := omitOversizedSessionFields(row.Session, func(sv hostapi.SessionView) ([]byte, error) {
+		candidate := row
+		candidate.Session = sv
+		return json.Marshal(candidate)
+	}, hostapi.MaxPageBytes-sessionPageOverheadBytes)
+	if err != nil {
+		return nil, err
+	}
+	row.Session = bounded
+	return row, nil
 }
 
 func handleListSessionRows(ctx context.Context, h *callEnv, raw json.RawMessage) (any, error) {
@@ -40,35 +50,51 @@ func handleListSessionRows(ctx context.Context, h *callEnv, raw json.RawMessage)
 	if err := h.scope(req.Scope, false); err != nil {
 		return nil, err
 	}
-	offset, err := parsePageToken(req.PageToken)
+	beforeUpdatedAt, beforeID, err := parseKeysetPageToken(sessionRowsPageTag, req.PageToken)
 	if err != nil {
 		return nil, err
 	}
 	limit := hostapi.ClampLimit(req.Limit, 50)
-	items, err := h.engine.ListSessions(ctx, limit+1, offset)
+	items, err := h.engine.ListSessionsKeyset(ctx, beforeUpdatedAt, beforeID, limit+1)
 	if err != nil {
 		return nil, err
 	}
 	page := hostapi.SessionRowPage{Sessions: make([]hostapi.SessionRow, 0, min(len(items), limit))}
-	// Leave room for the page wrapper, separators and bounded opaque offset token.
-	remaining := hostapi.MaxPageBytes - 256
-	for i, info := range items {
-		if i < limit {
-			row := sessionRow(info)
-			encoded, err := json.Marshal(row)
-			if err != nil {
-				return nil, err
-			}
-			if len(encoded)+1 <= remaining {
-				remaining -= len(encoded) + 1
-				page.Sessions = append(page.Sessions, row)
-				continue
-			}
-			if i == 0 {
-				return nil, hostapi.NewError(hostapi.CodePayloadTooLarge, "a session row exceeds the Host page limit")
-			}
+	// Leave room for the page wrapper, separators and bounded opaque keyset token.
+	maxBudget := hostapi.MaxPageBytes - sessionPageOverheadBytes
+	remaining := maxBudget
+	for i, item := range items {
+		if i == limit {
+			prev := items[i-1]
+			page.NextPageToken = keysetPageToken(sessionRowsPageTag, prev.UpdatedAtRaw, prev.Info.ID)
+			break
 		}
-		page.NextPageToken = pageToken(offset + i)
+		row := sessionRow(item.Info)
+		encoded, err := json.Marshal(row)
+		if err != nil {
+			return nil, err
+		}
+		if len(encoded)+1 <= remaining {
+			remaining -= len(encoded) + 1
+			page.Sessions = append(page.Sessions, row)
+			continue
+		}
+		if i == 0 {
+			boundedSession, boundedEncoded, berr := omitOversizedSessionFields(row.Session, func(sv hostapi.SessionView) ([]byte, error) {
+				candidate := row
+				candidate.Session = sv
+				return json.Marshal(candidate)
+			}, maxBudget)
+			if berr != nil {
+				return nil, berr
+			}
+			row.Session = boundedSession
+			remaining -= len(boundedEncoded) + 1
+			page.Sessions = append(page.Sessions, row)
+			continue
+		}
+		prev := items[i-1]
+		page.NextPageToken = keysetPageToken(sessionRowsPageTag, prev.UpdatedAtRaw, prev.Info.ID)
 		break
 	}
 	return page, nil

@@ -517,6 +517,8 @@ func isV14Field(dto, name string) bool {
 		}
 	}
 	switch dto {
+	case "SessionView":
+		return name == "contentOmitted" || name == "omittedFields" || name == "originalBytes"
 	case "RunView":
 		return name == "owner"
 	case "ObservedRun":

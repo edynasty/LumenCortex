@@ -62,7 +62,7 @@ func ProjectResponse(minor int, method string, raw json.RawMessage) (json.RawMes
 	case "WorkspaceView":
 		remove = []string{"resourceRevision"}
 	case "SessionView":
-		remove = []string{"resourceRevision"}
+		remove = []string{"resourceRevision", "contentOmitted", "omittedFields", "originalBytes"}
 	case "RunView":
 		remove = []string{"owner", "resourceRevision"}
 	case "HandshakeResponse", "WorkspaceOpenView":
@@ -70,11 +70,11 @@ func ProjectResponse(minor int, method string, raw json.RawMessage) (json.RawMes
 	case "WorkspaceListView":
 		return projectNestedSliceField(raw, "workspaces", "workspace", "resourceRevision")
 	case "SessionPage":
-		return projectSliceFields(raw, "sessions", "resourceRevision")
+		return projectSliceFields(raw, "sessions", "resourceRevision", "contentOmitted", "omittedFields", "originalBytes")
 	case "SessionRow":
-		return projectNestedField(raw, "session", "resourceRevision")
+		return projectNestedField(raw, "session", "resourceRevision", "contentOmitted", "omittedFields", "originalBytes")
 	case "SessionRowPage":
-		return projectNestedSliceField(raw, "sessions", "session", "resourceRevision")
+		return projectNestedSliceField(raw, "sessions", "session", "resourceRevision", "contentOmitted", "omittedFields", "originalBytes")
 	case "EventPage", "EventsHistoryPage":
 		return projectSliceFields(raw, "events", "resourceRevision")
 	case "EventDetailView":

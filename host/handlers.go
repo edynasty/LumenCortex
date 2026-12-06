@@ -257,27 +257,102 @@ func handleCreateSession(ctx context.Context, h *callEnv, raw json.RawMessage) (
 	if err != nil {
 		return nil, err
 	}
-	return sessionView(info), nil
+	v := sessionView(info)
+	bounded, _, err := omitOversizedSessionFields(v, func(sv hostapi.SessionView) ([]byte, error) {
+		return json.Marshal(sv)
+	}, hostapi.MaxPageBytes-sessionPageOverheadBytes)
+	if err != nil {
+		return nil, err
+	}
+	return bounded, nil
 }
 
-// Session page tokens are opaque positions ("p" + offset); a page is not a snapshot.
-func pageToken(offset int) string {
-	return base64.RawURLEncoding.EncodeToString([]byte("p" + strconv.Itoa(offset)))
+const (
+	sessionListPageTag       = "sessions"
+	sessionRowsPageTag       = "rows"
+	sessionPageOverheadBytes = 256
+)
+
+// Session page tokens are opaque method-bound keyset positions ("k1:<tag>\x00<updatedAtRaw>\x00<id>");
+// they match SQLite's exact (updated_at DESC, id DESC) ordering without offset drift (V12-02).
+func keysetPageToken(tag, updatedAtRaw, sessionID string) string {
+	payload := "k1:" + tag + "\x00" + updatedAtRaw + "\x00" + sessionID
+	return base64.RawURLEncoding.EncodeToString([]byte(payload))
 }
 
-func parsePageToken(tok string) (int, error) {
+func parseKeysetPageToken(expectedTag, tok string) (updatedAtRaw, sessionID string, err error) {
 	if tok == "" {
-		return 0, nil
+		return "", "", nil
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(tok)
-	if err != nil || len(raw) < 2 || raw[0] != 'p' {
-		return 0, hostapi.NewError(hostapi.CodeInvalidArgument, "pageToken is not a token of this server")
+	if err != nil {
+		return "", "", hostapi.NewError(hostapi.CodeInvalidArgument, "pageToken is not a token of this server")
 	}
-	n, err := strconv.Atoi(string(raw[1:]))
-	if err != nil || n < 0 {
-		return 0, hostapi.NewError(hostapi.CodeInvalidArgument, "pageToken is not a token of this server")
+	s := string(raw)
+	if !strings.HasPrefix(s, "k1:") {
+		return "", "", hostapi.NewError(hostapi.CodeInvalidArgument, "pageToken is not a token of this server")
 	}
-	return n, nil
+	parts := strings.Split(s[len("k1:"):], "\x00")
+	if len(parts) != 3 || parts[0] != expectedTag || parts[1] == "" || parts[2] == "" {
+		return "", "", hostapi.NewError(hostapi.CodeInvalidArgument, "pageToken is not a token of this server")
+	}
+	return parts[1], parts[2], nil
+}
+
+// omitOversizedSessionFields bounds a single oversized SessionView so list pagination never stalls
+// on PAYLOAD_TOO_LARGE (V12-04). It preserves the canonical ResourceRevision of the full record and
+// records omission metadata (projected away for Host API < 1.4).
+func omitOversizedSessionFields(v hostapi.SessionView, encode func(hostapi.SessionView) ([]byte, error), maxBytes int) (hostapi.SessionView, []byte, error) {
+	encoded, err := encode(v)
+	if err != nil {
+		return v, nil, err
+	}
+	if len(encoded)+1 <= maxBytes {
+		return v, encoded, nil
+	}
+	originalBytes := len(encoded)
+	var omitted []string
+	// Omit largest/optional text fields deterministically until the single item fits.
+	if v.Final != nil && *v.Final != "" {
+		v.Final = nil
+		omitted = append(omitted, "final")
+		v.ContentOmitted = true
+		v.OmittedFields = omitted
+		v.OriginalBytes = originalBytes
+		if encoded, err = encode(v); err != nil {
+			return v, nil, err
+		}
+		if len(encoded)+1 <= maxBytes {
+			return v, encoded, nil
+		}
+	}
+	if v.Goal != "" {
+		v.Goal = ""
+		omitted = append(omitted, "goal")
+		v.ContentOmitted = true
+		v.OmittedFields = omitted
+		v.OriginalBytes = originalBytes
+		if encoded, err = encode(v); err != nil {
+			return v, nil, err
+		}
+		if len(encoded)+1 <= maxBytes {
+			return v, encoded, nil
+		}
+	}
+	if v.Title != "" {
+		v.Title = ""
+		omitted = append(omitted, "title")
+		v.ContentOmitted = true
+		v.OmittedFields = omitted
+		v.OriginalBytes = originalBytes
+		if encoded, err = encode(v); err != nil {
+			return v, nil, err
+		}
+		if len(encoded)+1 <= maxBytes {
+			return v, encoded, nil
+		}
+	}
+	return v, nil, hostapi.NewError(hostapi.CodePayloadTooLarge, "a session row exceeds the Host page limit")
 }
 
 func handleListSessions(ctx context.Context, h *callEnv, raw json.RawMessage) (any, error) {
@@ -288,22 +363,48 @@ func handleListSessions(ctx context.Context, h *callEnv, raw json.RawMessage) (a
 	if err := h.scope(req.Scope, false); err != nil {
 		return nil, err
 	}
-	offset, err := parsePageToken(req.PageToken)
+	beforeUpdatedAt, beforeID, err := parseKeysetPageToken(sessionListPageTag, req.PageToken)
 	if err != nil {
 		return nil, err
 	}
 	limit := hostapi.ClampLimit(req.Limit, 50)
-	items, err := h.engine.ListSessions(ctx, limit+1, offset)
+	items, err := h.engine.ListSessionsKeyset(ctx, beforeUpdatedAt, beforeID, limit+1)
 	if err != nil {
 		return nil, err
 	}
 	page := hostapi.SessionPage{Sessions: make([]hostapi.SessionView, 0, min(len(items), limit))}
-	for i, info := range items {
+	maxBudget := hostapi.MaxPageBytes - sessionPageOverheadBytes
+	remaining := maxBudget
+	for i, item := range items {
 		if i == limit {
-			page.NextPageToken = pageToken(offset + limit)
+			prev := items[i-1]
+			page.NextPageToken = keysetPageToken(sessionListPageTag, prev.UpdatedAtRaw, prev.Info.ID)
 			break
 		}
-		page.Sessions = append(page.Sessions, sessionView(info))
+		v := sessionView(item.Info)
+		encoded, err := json.Marshal(v)
+		if err != nil {
+			return nil, err
+		}
+		if len(encoded)+1 <= remaining {
+			remaining -= len(encoded) + 1
+			page.Sessions = append(page.Sessions, v)
+			continue
+		}
+		if i == 0 {
+			bounded, boundedEncoded, berr := omitOversizedSessionFields(v, func(sv hostapi.SessionView) ([]byte, error) {
+				return json.Marshal(sv)
+			}, maxBudget)
+			if berr != nil {
+				return nil, berr
+			}
+			remaining -= len(boundedEncoded) + 1
+			page.Sessions = append(page.Sessions, bounded)
+			continue
+		}
+		prev := items[i-1]
+		page.NextPageToken = keysetPageToken(sessionListPageTag, prev.UpdatedAtRaw, prev.Info.ID)
+		break
 	}
 	return page, nil
 }
@@ -325,7 +426,14 @@ func handleGetSession(ctx context.Context, h *callEnv, raw json.RawMessage) (any
 	if err != nil {
 		return nil, err
 	}
-	return sessionView(info), nil
+	v := sessionView(info)
+	bounded, _, err := omitOversizedSessionFields(v, func(sv hostapi.SessionView) ([]byte, error) {
+		return json.Marshal(sv)
+	}, hostapi.MaxPageBytes-sessionPageOverheadBytes)
+	if err != nil {
+		return nil, err
+	}
+	return bounded, nil
 }
 
 func handleMessages(ctx context.Context, h *callEnv, raw json.RawMessage) (any, error) {
@@ -374,7 +482,14 @@ func handleUpdateSessionUI(ctx context.Context, h *callEnv, raw json.RawMessage)
 	if err := h.checkPostEffectHook(hostapi.MethodUpdateSessionUI); err != nil {
 		return nil, err
 	}
-	return sessionView(info), nil
+	v := sessionView(info)
+	bounded, _, err := omitOversizedSessionFields(v, func(sv hostapi.SessionView) ([]byte, error) {
+		return json.Marshal(sv)
+	}, hostapi.MaxPageBytes-sessionPageOverheadBytes)
+	if err != nil {
+		return nil, err
+	}
+	return bounded, nil
 }
 
 func handleDeleteSession(ctx context.Context, h *callEnv, raw json.RawMessage) (any, error) {

@@ -1012,6 +1012,29 @@ func (e *Engine) ListSessions(ctx context.Context, limit, offset int) ([]Session
 	return out, nil
 }
 
+// SessionCursorInfo pairs a projected SessionInfo with its exact raw SQLite updated_at keyset value.
+type SessionCursorInfo struct {
+	Info         SessionInfo
+	UpdatedAtRaw string
+}
+
+// ListSessionsKeyset returns sessions ordered by (updated_at DESC, id DESC) strictly older than
+// (beforeUpdatedAtRaw, beforeID) for cursor-consistent pagination without offset drift (V12-02).
+func (e *Engine) ListSessionsKeyset(ctx context.Context, beforeUpdatedAtRaw, beforeID string, limit int) ([]SessionCursorInfo, error) {
+	items, err := e.store.ListKeyset(ctx, beforeUpdatedAtRaw, beforeID, limit)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]SessionCursorInfo, 0, len(items))
+	for _, item := range items {
+		out = append(out, SessionCursorInfo{
+			Info:         sessionInfo(item.Session),
+			UpdatedAtRaw: item.UpdatedAtRaw,
+		})
+	}
+	return out, nil
+}
+
 func (s *SessionHandle) RecentMessages(ctx context.Context, limit int) ([]Message, error) {
 	items, err := s.engine.store.RecentMessages(ctx, s.ID, limit)
 	if err != nil {

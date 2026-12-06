@@ -2939,6 +2939,9 @@
         "archived": {
           "type": "boolean"
         },
+        "contentOmitted": {
+          "type": "boolean"
+        },
         "createdAt": {
           "format": "date-time",
           "type": "string"
@@ -2957,6 +2960,15 @@
         },
         "modelRef": {
           "type": "string"
+        },
+        "omittedFields": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "originalBytes": {
+          "type": "integer"
         },
         "pinned": {
           "type": "boolean"
