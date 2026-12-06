@@ -7,9 +7,11 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/session"
+	"github.com/edynasty/LumenCortex/internal/verify"
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
@@ -408,4 +410,194 @@ func TestChecksGateEnteredEmittedAtRealGateBoundary(t *testing.T) {
 			t.Fatalf("checks.gate_entered leaked forbidden field %q: %+v", forbidden, ev)
 		}
 	}
+}
+
+type coreACI03TestHook struct {
+	id     string
+	events []verify.Event
+	run    func(context.Context, verify.Request) (verify.Result, error)
+}
+
+func (h *coreACI03TestHook) ID() string              { return h.id }
+func (h *coreACI03TestHook) Version() int            { return 1 }
+func (h *coreACI03TestHook) Events() []verify.Event  { return h.events }
+func (h *coreACI03TestHook) Priority() int           { return 10 }
+func (h *coreACI03TestHook) Timeout() time.Duration  { return 5 * time.Second }
+func (h *coreACI03TestHook) FailPolicy() verify.FailPolicy {
+	return verify.FailOpen
+}
+func (h *coreACI03TestHook) MutableArgs() bool { return false }
+func (h *coreACI03TestHook) Safety() bool      { return false }
+func (h *coreACI03TestHook) Run(ctx context.Context, req verify.Request) (verify.Result, error) {
+	if h.run != nil {
+		return h.run(ctx, req)
+	}
+	return verify.Result{Decision: verify.DecisionContinue}, nil
+}
+
+type coreACI03OrderVerifier struct {
+	inner verify.Verifier
+	onRun func()
+}
+
+func (v *coreACI03OrderVerifier) Verify(ctx context.Context, req verify.VerifyRequest) ([]verify.Verdict, error) {
+	if v.onRun != nil {
+		v.onRun()
+	}
+	return v.inner.Verify(ctx, req)
+}
+
+func TestCOREACI03_GateEnteredEmissionAcrossVerifierClaimsAndCompletionHooks(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("NoGateAndNonCompletionHooksOnly_EmitsZeroGateEntered", func(t *testing.T) {
+		store := newCognitiveMemoryStore("sess_no_gate_01")
+		reg, err := verify.NewRegistry(verify.Version)
+		if err != nil {
+			t.Fatalf("NewRegistry: %v", err)
+		}
+		if err := reg.Register(&coreACI03TestHook{
+			id:     "obs-before-model",
+			events: []verify.Event{verify.EventBeforeModelCall},
+		}); err != nil {
+			t.Fatalf("Register: %v", err)
+		}
+		prov := &scriptedProvider{
+			responses: []protocol.ProviderResponse{{Message: protocol.Message{Role: "assistant", Content: "Done cleanly."}}},
+		}
+		gateCount := 0
+		loop := &Loop{
+			Models: testModels(prov),
+			Tools:  fakeTools{},
+			Store:  store,
+			Hooks:  reg,
+			Emit: func(e Event) {
+				if e.Type == "checks.gate_entered" {
+					gateCount++
+				}
+			},
+		}
+		if _, err := loop.Run(ctx, "sess_no_gate_01", Options{Session: testRef, RunID: "run_no_gate_01", MaxSteps: 3}); err != nil {
+			t.Fatalf("Loop.Run: %v", err)
+		}
+		if gateCount != 0 {
+			t.Fatalf("expected 0 checks.gate_entered when no gate or completion hook applies, got %d", gateCount)
+		}
+	})
+
+	t.Run("VerifierWithoutRequiredChecks_EmitsSingleGateEnteredBeforeVerify", func(t *testing.T) {
+		store := newCognitiveMemoryStore("sess_verifier_only_01")
+		checks := &fakeChecks{all: []string{"opt_sem"}, required: nil}
+		prov := &scriptedProvider{
+			responses: []protocol.ProviderResponse{{Message: protocol.Message{Role: "assistant", Content: "Done via verifier."}}},
+		}
+		var order []string
+		verifier := &scriptedVerifier{
+			results: [][]verify.Verdict{{{Level: verify.LevelSemantic, Source: verify.SourceApprovedSpec, Check: "opt_sem", Status: verify.StatusPassed}}},
+		}
+		loop := &Loop{
+			Models:   testModels(prov),
+			Tools:    fakeTools{},
+			Store:    store,
+			Checks:   checks,
+			Verifier: &coreACI03OrderVerifier{
+				inner: verifier,
+				onRun: func() { order = append(order, "verifier") },
+			},
+			Emit: func(e Event) {
+				if e.Type == "checks.gate_entered" {
+					order = append(order, "gate_entered")
+				}
+			},
+		}
+		if _, err := loop.Run(ctx, "sess_verifier_only_01", Options{
+			Session:      testRef,
+			RunID:        "run_verifier_only_01",
+			MaxSteps:     3,
+			Verification: VerificationOptions{RequireSemantic: true, MaxRepairs: 1},
+		}); err != nil {
+			t.Fatalf("Loop.Run: %v", err)
+		}
+		if len(order) != 2 || order[0] != "gate_entered" || order[1] != "verifier" {
+			t.Fatalf("expected [gate_entered verifier], got %v", order)
+		}
+	})
+
+	t.Run("RequiredCheckPlusVerificationGate_DeduplicatesSingleGateEnteredPerAttempt", func(t *testing.T) {
+		store := newCognitiveMemoryStore("sess_dedup_gate_01")
+		checks := &fakeChecks{
+			all:      []string{"req_exec"},
+			required: []string{"req_exec"},
+			queue:    map[string][]string{"req_exec": {"passed"}},
+		}
+		prov := &scriptedProvider{
+			responses: []protocol.ProviderResponse{{Message: protocol.Message{Role: "assistant", Content: "Done with both required check and verifier."}}},
+		}
+		verifier := &scriptedVerifier{
+			results: [][]verify.Verdict{{{Level: verify.LevelSemantic, Source: verify.SourceApprovedSpec, Check: "opt_sem", Status: verify.StatusPassed}}},
+		}
+		gateCount := 0
+		loop := &Loop{
+			Models:   testModels(prov),
+			Tools:    fakeTools{},
+			Store:    store,
+			Checks:   checks,
+			Verifier: verifier,
+			Emit: func(e Event) {
+				if e.Type == "checks.gate_entered" {
+					gateCount++
+				}
+			},
+		}
+		if _, err := loop.Run(ctx, "sess_dedup_gate_01", Options{
+			Session:      testRef,
+			RunID:        "run_dedup_gate_01",
+			MaxSteps:     3,
+			Verification: VerificationOptions{RequireSemantic: true, MaxRepairs: 1},
+		}); err != nil {
+			t.Fatalf("Loop.Run: %v", err)
+		}
+		if gateCount != 1 {
+			t.Fatalf("expected deduplicated 1 checks.gate_entered for single proposal, got %d", gateCount)
+		}
+	})
+
+	t.Run("CompletionHooksRegisteredWithoutChecks_EmitsSingleGateEnteredBeforeStopHook", func(t *testing.T) {
+		store := newCognitiveMemoryStore("sess_comp_hook_01")
+		reg, err := verify.NewRegistry(verify.Version)
+		if err != nil {
+			t.Fatalf("NewRegistry: %v", err)
+		}
+		var order []string
+		if err := reg.Register(&coreACI03TestHook{
+			id:     "stop-check",
+			events: []verify.Event{verify.EventStop},
+			run: func(_ context.Context, _ verify.Request) (verify.Result, error) {
+				order = append(order, "stop_hook")
+				return verify.Result{Decision: verify.DecisionContinue}, nil
+			},
+		}); err != nil {
+			t.Fatalf("Register: %v", err)
+		}
+		prov := &scriptedProvider{
+			responses: []protocol.ProviderResponse{{Message: protocol.Message{Role: "assistant", Content: "Done with Stop hook."}}},
+		}
+		loop := &Loop{
+			Models: testModels(prov),
+			Tools:  fakeTools{},
+			Store:  store,
+			Hooks:  reg,
+			Emit: func(e Event) {
+				if e.Type == "checks.gate_entered" {
+					order = append(order, "gate_entered")
+				}
+			},
+		}
+		if _, err := loop.Run(ctx, "sess_comp_hook_01", Options{Session: testRef, RunID: "run_comp_hook_01", MaxSteps: 3}); err != nil {
+			t.Fatalf("Loop.Run: %v", err)
+		}
+		if len(order) != 2 || order[0] != "gate_entered" || order[1] != "stop_hook" {
+			t.Fatalf("expected [gate_entered stop_hook], got %v", order)
+		}
+	})
 }

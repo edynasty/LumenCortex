@@ -41,6 +41,14 @@ type VerificationOptions struct {
 // Stop/Completion hooks. It returns the correction text to give the model, or an exit when the
 // repair budget is used up. An empty correction with a nil exit means completion may proceed.
 func (l *Loop) verificationGate(ctx context.Context, sessionID string, r *run, opts Options, step int64, final string, usage *protocol.Usage, executionVerdicts []evaluator.Verdict) (string, *ExitCause) {
+	reqID := ""
+	if r != nil {
+		reqID = r.currentRequestID
+	}
+	// Emit checks.gate_entered once per proposal attempt at entry to verificationGate (covering
+	// optional semantic checks, Verifier, Reviewer, RequiredClaims, and verification hooks even when
+	// l.Checks == nil or len(required) == 0; deduplicated if decideRequired already emitted).
+	l.ensureGateEntered(sessionID, opts.RunID, step, reqID, r, "verification_gate")
 	fingerprint := l.currentFingerprint(ctx)
 	// The repair budget is the run's own: a new turn starts with a fresh one, however many attempts
 	// the previous turn recorded (the record keeps them as history).
@@ -56,10 +64,6 @@ func (l *Loop) verificationGate(ctx context.Context, sessionID string, r *run, o
 	if verdicts == nil {
 		// An interactive turn that changed nothing decided no checks above; decide them once here.
 		var cause *ExitCause
-		reqID := ""
-		if r != nil {
-			reqID = r.currentRequestID
-		}
 		if verdicts, cause = l.decideRequired(ctx, sessionID, opts.RunID, step, reqID, r, "verification_gate"); cause != nil {
 			return "", cause
 		}
@@ -268,12 +272,70 @@ func (l *Loop) verificationRequested(opts Options, r *run) bool {
 	return l.verificationOffered(opts) || len(r.ts.RequiredClaims()) > 0
 }
 
+// hasCompletionHooks reports whether at least one registered lifecycle hook observes Stop or Completion.
+func (l *Loop) hasCompletionHooks() bool {
+	reg := l.hookRegistry()
+	if reg == nil {
+		return false
+	}
+	for _, h := range reg.Hooks() {
+		for _, ev := range h.Events {
+			if ev == verifyEventStop || ev == verifyEventCompletion {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// ensureGateEntered emits a minimal, body-free checks.gate_entered event at most once per completion
+// proposal attempt (deduplicated across decideRequired, verificationGate, and completionHooks).
+func (l *Loop) ensureGateEntered(sessionID, runID string, step int64, requestID string, r *run, phase string) {
+	if sessionID == "" {
+		return
+	}
+	if r != nil && (step > 0 || requestID != "") {
+		dedupKey := fmt.Sprintf("%d|%s", step, requestID)
+		if r.lastGateKey == dedupKey {
+			return
+		}
+		r.lastGateKey = dedupKey
+	}
+	attempt := 1
+	if r != nil {
+		r.gateAttempts++
+		attempt = r.gateAttempts
+	}
+	if phase == "" {
+		phase = "completion_gate"
+	}
+	gateKey := runID
+	if gateKey == "" {
+		gateKey = sessionID
+	}
+	gateAttemptID := fmt.Sprintf("gate:%s:%d:%d", gateKey, step, attempt)
+	l.emit("checks.gate_entered", sessionID, map[string]any{
+		"runId":         runID,
+		"step":          step,
+		"requestId":     requestID,
+		"attempt":       attempt,
+		"gateAttemptId": gateAttemptID,
+		"id":            gateAttemptID,
+		"phase":         phase,
+	})
+}
+
 // completionHooks runs Stop and Completion for a completion the verification levels did not gate. It
 // does nothing when the host configured no hooks, which is the legacy path.
-func (l *Loop) completionHooks(ctx context.Context, sessionID string, opts Options, step int64) string {
-	if l.hookRegistry() == nil {
+func (l *Loop) completionHooks(ctx context.Context, sessionID string, r *run, opts Options, step int64) string {
+	if l.hookRegistry() == nil || !l.hasCompletionHooks() {
 		return ""
 	}
+	reqID := ""
+	if r != nil {
+		reqID = r.currentRequestID
+	}
+	l.ensureGateEntered(sessionID, opts.RunID, step, reqID, r, "completion_hooks")
 	stop := l.runHook(ctx, sessionID, opts.RunID, verifyEventStop, HookRequest{Step: step,
 		Detail: map[string]any{"status": string(verify.StatusPassed)}})
 	if stop.Denied() {
@@ -306,49 +368,22 @@ func (l *Loop) decideRequired(ctx context.Context, sessionID, runID string, step
 		return nil, nil
 	}
 	_, required := l.Checks.Configured()
-	emitEntered := func() {
-		if sessionID == "" {
-			return
-		}
-		attempt := 1
-		if r != nil {
-			r.gateAttempts++
-			attempt = r.gateAttempts
-		}
-		if phase == "" {
-			phase = "completion_gate"
-		}
-		gateKey := runID
-		if gateKey == "" {
-			gateKey = sessionID
-		}
-		gateAttemptID := fmt.Sprintf("gate:%s:%d:%d", gateKey, step, attempt)
-		l.emit("checks.gate_entered", sessionID, map[string]any{
-			"runId":         runID,
-			"step":          step,
-			"requestId":     requestID,
-			"attempt":       attempt,
-			"gateAttemptId": gateAttemptID,
-			"id":            gateAttemptID,
-			"phase":         phase,
-		})
-	}
 	// When required checks are configured, emit checks.gate_entered strictly BEFORE SetApproved
 	// and Decide execute so any cancellation/crash inside approval or check #1 is durably bound.
 	if len(required) > 0 {
-		emitEntered()
+		l.ensureGateEntered(sessionID, runID, step, requestID, r, phase)
 	}
 	approved, err := l.Checks.SetApproved(ctx)
 	if err != nil {
 		if len(required) == 0 {
-			emitEntered()
+			l.ensureGateEntered(sessionID, runID, step, requestID, r, phase)
 		}
 		cause := checkFailureExit(ctx, err)
 		return nil, &cause
 	}
 	if !approved {
 		if len(required) == 0 {
-			emitEntered()
+			l.ensureGateEntered(sessionID, runID, step, requestID, r, phase)
 		}
 		return []evaluator.Verdict{{
 			Result: evaluator.Result{Check: checkSetID, Status: evaluator.StatusSpecUnapproved, Provenance: evaluator.ProvenanceRuntime, Artifacts: []string{}},

@@ -951,3 +951,986 @@ func TestCOREACI04_AllSevenVerificationGateStatesAndLegacyUnknown(t *testing.T) 
 		}
 	})
 }
+
+func setupCOREACI03ChecksEngine(t *testing.T, checksMap map[string]any, approve bool, prov protocol.Provider) (*runtime.Engine, string, string, string) {
+	t.Helper()
+	ctx := context.Background()
+	ws := t.TempDir()
+	if resolved, rErr := filepath.EvalSymlinks(ws); rErr == nil {
+		ws = resolved
+	}
+	if err := os.WriteFile(filepath.Join(ws, "README.md"), []byte("core-aci-03 regression\n"), 0o644); err != nil {
+		t.Fatalf("write README: %v", err)
+	}
+	initP3GitRepo(t, ws)
+	if len(checksMap) > 0 {
+		cfgJSON, _ := json.Marshal(map[string]any{"checks": checksMap})
+		if err := os.WriteFile(filepath.Join(ws, config.FileName), cfgJSON, 0o644); err != nil {
+			t.Fatalf("write project checks config: %v", err)
+		}
+	}
+	xdg := t.TempDir()
+	if resolved, rErr := filepath.EvalSymlinks(xdg); rErr == nil {
+		xdg = resolved
+	}
+	lcDir := filepath.Join(xdg, "lumencortex")
+	if err := os.MkdirAll(lcDir, 0o755); err != nil {
+		t.Fatalf("mkdir xdg: %v", err)
+	}
+	gCfg, _ := json.Marshal(map[string]any{
+		"trustedWorkspaces": []string{ws},
+		"model":             "offline/scripted",
+		"providers": map[string]any{
+			"offline": map[string]any{
+				"settings": map[string]any{"baseURL": "http://127.0.0.1:9/v1"},
+				"models":   map[string]any{"scripted": map[string]any{"modelID": "scripted"}},
+			},
+		},
+	})
+	if err := os.WriteFile(filepath.Join(lcDir, config.FileName), gCfg, 0o644); err != nil {
+		t.Fatalf("write global config: %v", err)
+	}
+	t.Setenv("XDG_CONFIG_HOME", xdg)
+	eng, err := runtime.Open(runtime.Options{
+		Workspace: ws,
+		RepoDir:   t.TempDir(),
+		ProviderFactory: func(config.ResolvedModel) (protocol.Provider, error) {
+			return prov, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("runtime.Open: %v", err)
+	}
+	if approve && len(checksMap) > 0 {
+		st, err := eng.CheckApprovalState(ctx)
+		if err != nil || len(st.Checks) == 0 {
+			eng.Close()
+			t.Fatalf("CheckApprovalState: err=%v checks=%d", err, len(st.Checks))
+		}
+		if _, err := eng.ApproveChecks(ctx, runtime.ApproveChecksRequest{
+			SetDigest:  st.SetDigest,
+			ApprovedBy: runtime.ApprovedByUser,
+			Actor:      "core-aci-03-regression",
+		}); err != nil {
+			eng.Close()
+			t.Fatalf("ApproveChecks: %v", err)
+		}
+	}
+	h, err := eng.NewSession(ctx, runtime.SessionOptions{Goal: "CORE-ACI-03 regression"})
+	if err != nil {
+		eng.Close()
+		t.Fatalf("NewSession: %v", err)
+	}
+	return eng, h.ID, filepath.Join(eng.StateInfo().Path, "lumencortex.db"), ws
+}
+
+func TestCOREACI03_P1_1_MultiCheckSemanticAndPostEventHookRegressions(t *testing.T) {
+	ctx := context.Background()
+
+	// 1. Mixed two-check episode: a_fail ("false") fails, z_pass ("true") passes.
+	// Attempt 2 mutates workspace first so Evaluator.Mutated() re-runs BOTH checks fresh on the final
+	// blocked_final episode (a_fail at seq=3, z_pass at seq=4). Scalar last-row lookup falsely reads
+	// z_pass="passed" -> GateStatePassed; episode aggregation MUST return GateStateFailed!
+	t.Run("MixedTwoChecks_FailThenPass_ReturnsFailed", func(t *testing.T) {
+		eng, sid, dbPath, _ := setupCOREACI03ChecksEngine(t, map[string]any{
+			"a_fail": map[string]any{"kind": "semantic", "command": "false", "required": true, "files": []string{}},
+			"z_pass": map[string]any{"kind": "semantic", "command": "true", "required": true, "files": []string{}},
+		}, true, &p3ScriptedProvider{
+			model: "scripted",
+			responses: []protocol.ProviderResponse{
+				{Message: protocol.Message{Content: "Attempt 1 with mixed checks."}},
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "m1", Name: "bash", Arguments: json.RawMessage(`{"command":"echo retry > retry.txt"}`)}}}},
+				{Message: protocol.Message{Content: "Attempt 2 fresh episode exhausts MaxRepairs=1."}},
+			},
+		})
+		_, runErr := eng.RunAgent(ctx, sid, runtime.AgentOptions{
+			Policy: "full", ModelRef: "offline/scripted", MaxSteps: 5,
+			Verification: &runtime.VerificationOptions{RequireSemantic: true, MaxRepairs: 1},
+		})
+		eng.Close()
+		if runErr == nil {
+			t.Fatalf("expected error on failing check a_fail")
+		}
+		obs, err := eca.ClassifyVerificationGateState(dbPath, sid)
+		if err != nil || obs.State != eca.GateStateFailed {
+			t.Fatalf("mixed a_fail+z_pass must classify as GateStateFailed, got obs=%+v err=%v", obs, err)
+		}
+	})
+
+	// 2. Mixed two-check episode: a_err times out (status='error'), z_pass ("true") passes.
+	// Precedence spec_unapproved > error > failed > passed -> GateStateTimeoutPaused (NEVER GateStatePassed).
+	t.Run("MixedTwoChecks_ErrorThenPass_ReturnsTimeoutPaused", func(t *testing.T) {
+		eng, sid, dbPath, _ := setupCOREACI03ChecksEngine(t, map[string]any{
+			"a_err":  map[string]any{"kind": "semantic", "command": "sleep 5", "timeoutSeconds": 1, "required": true, "files": []string{}},
+			"z_pass": map[string]any{"kind": "semantic", "command": "true", "required": true, "files": []string{}},
+		}, true, &p3ScriptedProvider{
+			model: "scripted",
+			responses: []protocol.ProviderResponse{
+				{Message: protocol.Message{Content: "Attempt 1 check timeout."}},
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "m1", Name: "bash", Arguments: json.RawMessage(`{"command":"echo retry > retry.txt"}`)}}}},
+				{Message: protocol.Message{Content: "Attempt 2 fresh episode exhausts MaxRepairs=1."}},
+			},
+		})
+		_, runErr := eng.RunAgent(ctx, sid, runtime.AgentOptions{
+			Policy: "full", ModelRef: "offline/scripted", MaxSteps: 5,
+			Verification: &runtime.VerificationOptions{RequireSemantic: true, MaxRepairs: 1},
+		})
+		eng.Close()
+		if runErr == nil {
+			t.Fatalf("expected error on check timeout")
+		}
+		obs, err := eca.ClassifyVerificationGateState(dbPath, sid)
+		if err != nil || obs.State != eca.GateStateTimeoutPaused {
+			t.Fatalf("mixed a_err(error)+z_pass(passed) must classify as GateStateTimeoutPaused, got obs=%+v err=%v", obs, err)
+		}
+	})
+
+	// 3. Execution check passes ("true", kind="test"), but RequireSemantic=true fails verificationGate
+	// (verification.gate passed=false, exhausted=true -> semantic_unverified). Must classify GateStateFailed!
+	t.Run("ExecutionCheckPassesButSemanticGateFails_ReturnsFailed", func(t *testing.T) {
+		eng, sid, dbPath, _ := setupCOREACI03ChecksEngine(t, map[string]any{
+			"exec_only": map[string]any{"kind": "test", "command": "true", "required": true, "files": []string{}},
+		}, true, &p3ScriptedProvider{
+			model: "scripted",
+			responses: []protocol.ProviderResponse{
+				{Message: protocol.Message{Content: "Attempt 1 passes exec check, fails semantic gate."}},
+				{Message: protocol.Message{Content: "Attempt 2 exhausts MaxRepairs=1 on semantic gate."}},
+			},
+		})
+		_, runErr := eng.RunAgent(ctx, sid, runtime.AgentOptions{
+			Policy: "full", ModelRef: "offline/scripted", MaxSteps: 4,
+			Verification: &runtime.VerificationOptions{RequireSemantic: true, MaxRepairs: 1},
+		})
+		eng.Close()
+		if runErr == nil {
+			t.Fatalf("expected semantic_unverified when no semantic oracle satisfies RequireSemantic")
+		}
+		obs, err := eca.ClassifyVerificationGateState(dbPath, sid)
+		if err != nil || obs.State != eca.GateStateFailed {
+			t.Fatalf("execution pass + semantic gate fail must classify as GateStateFailed, got obs=%+v err=%v", obs, err)
+		}
+	})
+
+	// 4. Cancellation and deadline inside AfterVerification / Stop / Completion hooks (after verification.gate emitted).
+	for _, hookEv := range []runtime.LifecycleEvent{
+		runtime.LifecycleAfterVerification,
+		runtime.LifecycleStop,
+		runtime.LifecycleCompletion,
+	} {
+		t.Run("CancelInsideHook_"+string(hookEv), func(t *testing.T) {
+			eng, sid, dbPath, _ := setupCOREACI03ChecksEngine(t, map[string]any{
+				"sem_pass": map[string]any{"kind": "semantic", "command": "true", "required": true, "files": []string{}},
+			}, true, &p3ScriptedProvider{
+				model:     "scripted",
+				responses: []protocol.ProviderResponse{{Message: protocol.Message{Content: "Cancel inside post-gate hook."}}},
+			})
+			entered := make(chan struct{}, 1)
+			if err := eng.RegisterLifecycleHook(&p3LifecycleHook{
+				id:     "cancel-" + string(hookEv),
+				events: []runtime.LifecycleEvent{hookEv},
+				fn: func(hctx context.Context, _ runtime.LifecycleRequest) (runtime.LifecycleResult, error) {
+					select {
+					case entered <- struct{}{}:
+					default:
+					}
+					<-hctx.Done()
+					return runtime.LifecycleResult{Decision: runtime.HookContinue}, hctx.Err()
+				},
+			}); err != nil {
+				eng.Close()
+				t.Fatalf("RegisterLifecycleHook: %v", err)
+			}
+			runCtx, cancel := context.WithCancel(ctx)
+			done := make(chan error, 1)
+			go func() {
+				_, rErr := eng.RunAgent(runCtx, sid, runtime.AgentOptions{
+					Policy: "full", ModelRef: "offline/scripted", MaxSteps: 3,
+					Verification: &runtime.VerificationOptions{RequireSemantic: true, MaxRepairs: 1},
+				})
+				done <- rErr
+			}()
+			select {
+			case <-entered:
+			case <-time.After(10 * time.Second):
+				cancel()
+				<-done
+				eng.Close()
+				t.Fatalf("timed out waiting for %s hook", hookEv)
+			}
+			cancel()
+			<-done
+			eng.Close()
+			obs, err := eca.ClassifyVerificationGateState(dbPath, sid)
+			if err != nil || obs.State != eca.GateStateIncomplete {
+				t.Fatalf("cancel inside %s must classify as GateStateIncomplete, got obs=%+v err=%v", hookEv, obs, err)
+			}
+		})
+	}
+
+	t.Run("DeadlineInsideCompletionHook_ReturnsTimeoutPaused", func(t *testing.T) {
+		eng, sid, dbPath, _ := setupCOREACI03ChecksEngine(t, map[string]any{
+			"sem_pass": map[string]any{"kind": "semantic", "command": "true", "required": true, "files": []string{}},
+		}, true, &p3ScriptedProvider{
+			model:     "scripted",
+			responses: []protocol.ProviderResponse{{Message: protocol.Message{Content: "Deadline inside Completion hook."}}},
+		})
+		if err := eng.RegisterLifecycleHook(&p3LifecycleHook{
+			id:     "deadline-completion",
+			events: []runtime.LifecycleEvent{runtime.LifecycleCompletion},
+			fn: func(hctx context.Context, _ runtime.LifecycleRequest) (runtime.LifecycleResult, error) {
+				<-hctx.Done()
+				return runtime.LifecycleResult{Decision: runtime.HookContinue}, hctx.Err()
+			},
+		}); err != nil {
+			eng.Close()
+			t.Fatalf("RegisterLifecycleHook: %v", err)
+		}
+		dl := time.Now().Add(1500 * time.Millisecond)
+		_, _ = eng.RunAgent(ctx, sid, runtime.AgentOptions{
+			Policy: "full", ModelRef: "offline/scripted", MaxSteps: 3, Deadline: &dl,
+			Verification: &runtime.VerificationOptions{RequireSemantic: true, MaxRepairs: 1},
+		})
+		eng.Close()
+		obs, err := eca.ClassifyVerificationGateState(dbPath, sid)
+		if err != nil || obs.State != eca.GateStateTimeoutPaused {
+			t.Fatalf("deadline inside Completion hook must classify as GateStateTimeoutPaused, got obs=%+v err=%v", obs, err)
+		}
+	})
+
+	// 5. Stop hook denies completion with repair feedback, then run hits KindMaxSteps -> MUST NOT return GateStatePassed.
+	t.Run("StopHookDeniedHitsMaxSteps_ReturnsIncomplete", func(t *testing.T) {
+		eng, sid, dbPath, _ := setupCOREACI03ChecksEngine(t, map[string]any{
+			"sem_pass": map[string]any{"kind": "semantic", "command": "true", "required": true, "files": []string{}},
+		}, true, &p3ScriptedProvider{
+			model:     "scripted",
+			responses: []protocol.ProviderResponse{{Message: protocol.Message{Content: "Blocked by Stop hook at MaxSteps=1."}}},
+		})
+		if err := eng.RegisterLifecycleHook(&p3LifecycleHook{
+			id:     "deny-stop-max-steps",
+			events: []runtime.LifecycleEvent{runtime.LifecycleStop},
+			fn: func(_ context.Context, _ runtime.LifecycleRequest) (runtime.LifecycleResult, error) {
+				return runtime.LifecycleResult{Decision: runtime.HookDeny, Feedback: "add release notes before stopping"}, nil
+			},
+		}); err != nil {
+			eng.Close()
+			t.Fatalf("RegisterLifecycleHook: %v", err)
+		}
+		_, runErr := eng.RunAgent(ctx, sid, runtime.AgentOptions{
+			Policy: "full", ModelRef: "offline/scripted", MaxSteps: 1,
+			Verification: &runtime.VerificationOptions{RequireSemantic: true, MaxRepairs: 2},
+		})
+		eng.Close()
+		if runErr == nil {
+			t.Fatalf("expected max_steps interruption after Stop hook denied completion")
+		}
+		obs, err := eca.ClassifyVerificationGateState(dbPath, sid)
+		if err != nil || obs.State != eca.GateStateIncomplete {
+			t.Fatalf("Stop hook denial + MaxSteps must classify as GateStateIncomplete (never Passed), got obs=%+v err=%v", obs, err)
+		}
+	})
+}
+
+func TestCOREACI03_P1_2_OptionalSemanticGateStatesAndCrossTurnReplication(t *testing.T) {
+	ctx := context.Background()
+
+	// 1. Optional semantic check only (len(required) == 0, Verifier runs via RequireSemantic=true):
+	// Cancelled -> GateStateIncomplete; Failed -> GateStateFailed; Passed -> GateStatePassed (all with HasDurableGateTelemetry=true).
+	t.Run("OptionalSemanticOnly_CancelledFailedPassed", func(t *testing.T) {
+		// Cancelled mid-optional-semantic check
+		marker := filepath.Join(t.TempDir(), "opt_sem_started")
+		engC, sidC, dbC, _ := setupCOREACI03ChecksEngine(t, map[string]any{
+			"opt_sem": map[string]any{"kind": "semantic", "command": "touch " + marker + " && sleep 30", "required": false, "files": []string{}},
+		}, true, &p3ScriptedProvider{
+			model:     "scripted",
+			responses: []protocol.ProviderResponse{{Message: protocol.Message{Content: "Optional semantic check cancelled."}}},
+		})
+		cCtx, cancel := context.WithCancel(ctx)
+		done := make(chan error, 1)
+		go func() {
+			_, rErr := engC.RunAgent(cCtx, sidC, runtime.AgentOptions{
+				Policy: "full", ModelRef: "offline/scripted", MaxSteps: 3,
+				Verification: &runtime.VerificationOptions{RequireSemantic: true, MaxRepairs: 1},
+			})
+			done <- rErr
+		}()
+		deadline := time.Now().Add(10 * time.Second)
+		for time.Now().Before(deadline) {
+			if _, sErr := os.Stat(marker); sErr == nil {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		cancel()
+		<-done
+		engC.Close()
+		obsC, err := eca.ClassifyVerificationGateState(dbC, sidC)
+		if err != nil || obsC.State != eca.GateStateIncomplete || !obsC.HasDurableGateTelemetry || obsC.GateEnteredCount < 1 {
+			t.Fatalf("optional semantic cancel mismatch: obs=%+v err=%v", obsC, err)
+		}
+
+		// Failed optional-semantic check
+		engF, sidF, dbF, _ := setupCOREACI03ChecksEngine(t, map[string]any{
+			"opt_sem": map[string]any{"kind": "semantic", "command": "false", "required": false, "files": []string{}},
+		}, true, &p3ScriptedProvider{
+			model: "scripted",
+			responses: []protocol.ProviderResponse{
+				{Message: protocol.Message{Content: "Optional semantic attempt 1 fails."}},
+				{Message: protocol.Message{Content: "Optional semantic attempt 2 exhausts MaxRepairs=1."}},
+			},
+		})
+		_, _ = engF.RunAgent(ctx, sidF, runtime.AgentOptions{
+			Policy: "full", ModelRef: "offline/scripted", MaxSteps: 4,
+			Verification: &runtime.VerificationOptions{RequireSemantic: true, MaxRepairs: 1},
+		})
+		engF.Close()
+		obsF, err := eca.ClassifyVerificationGateState(dbF, sidF)
+		if err != nil || obsF.State != eca.GateStateFailed || !obsF.HasDurableGateTelemetry {
+			t.Fatalf("optional semantic fail mismatch: obs=%+v err=%v", obsF, err)
+		}
+
+		// Passed optional-semantic check
+		engP, sidP, dbP, _ := setupCOREACI03ChecksEngine(t, map[string]any{
+			"opt_sem": map[string]any{"kind": "semantic", "command": "true", "required": false, "files": []string{}},
+		}, true, &p3ScriptedProvider{
+			model:     "scripted",
+			responses: []protocol.ProviderResponse{{Message: protocol.Message{Content: "Optional semantic passes."}}},
+		})
+		if _, err := engP.RunAgent(ctx, sidP, runtime.AgentOptions{
+			Policy: "full", ModelRef: "offline/scripted", MaxSteps: 3,
+			Verification: &runtime.VerificationOptions{RequireSemantic: true, MaxRepairs: 1},
+		}); err != nil {
+			engP.Close()
+			t.Fatalf("optional semantic pass RunAgent: %v", err)
+		}
+		engP.Close()
+		obsP, err := eca.ClassifyVerificationGateState(dbP, sidP)
+		if err != nil || obsP.State != eca.GateStatePassed || !obsP.HasDurableGateTelemetry || obsP.GateEnteredCount != 1 {
+			t.Fatalf("optional semantic pass mismatch: obs=%+v err=%v", obsP, err)
+		}
+	})
+
+	// 2. ReplicateLearnedPrecedent 2-turn regression: Turn 1 passes required check; before Turn 2 the check
+	// is changed to optional semantic (len(required)==0) and re-approved, and Turn 2 cancels mid-Verifier.Verify.
+	// MUST NOT promote stale Turn 1 pass; must return VerdictStatus=="unknown" + SchemaCandidate!
+	t.Run("TwoTurnOptionalSemanticCancelAndUnprovenRunTelemetry_NeverPromoteStalePass", func(t *testing.T) {
+		fixtureFiles := func() map[string]string {
+			return map[string]string{
+				"fees.py": "def split_fee_cents(gross_cents: int, bps: int, legs: int) -> list[int]:\n" +
+					"    total_fee = (gross_cents * bps) // 10000\n" +
+					"    per_leg = total_fee // legs\n" +
+					"    # BUG: remainder_dropped_truncation\n" +
+					"    return [per_leg for _ in range(legs)]\n",
+				"test_reconcile.py": "import sys\nsys.dont_write_bytecode = True\n" +
+					"from fees import split_fee_cents\n" +
+					"class ReconciliationDriftError(Exception): pass\n" +
+					"if sum(split_fee_cents(10000, 335, 3)) != 335:\n" +
+					"    raise ReconciliationDriftError('fee_conservation_drift')\n" +
+					"print('OK')\n",
+			}
+		}
+		replaceArgs := json.RawMessage(`{"path":"fees.py","old_text":"    per_leg = total_fee // legs\n    # BUG: remainder_dropped_truncation\n    return [per_leg for _ in range(legs)]","new_text":"    per_leg, rem = divmod(total_fee, legs)\n    return [per_leg + (1 if i < rem else 0) for i in range(legs)]"}`)
+		reqCheckJSON := `{"checks":{"reconcile":{"kind":"semantic","command":"python3 test_reconcile.py","required":true,"files":[]}}}`
+
+		wsOrigin := t.TempDir()
+		if resolved, rErr := filepath.EvalSymlinks(wsOrigin); rErr == nil {
+			wsOrigin = resolved
+		}
+		writeFixtureFiles(t, wsOrigin, fixtureFiles())
+		initP3GitRepo(t, wsOrigin)
+		_ = os.WriteFile(filepath.Join(wsOrigin, config.FileName), []byte(reqCheckJSON), 0o644)
+
+		wsRep := t.TempDir()
+		if resolved, rErr := filepath.EvalSymlinks(wsRep); rErr == nil {
+			wsRep = resolved
+		}
+		writeFixtureFiles(t, wsRep, fixtureFiles())
+		initP3GitRepo(t, wsRep)
+		_ = os.WriteFile(filepath.Join(wsRep, config.FileName), []byte(reqCheckJSON), 0o644)
+
+		xdg := t.TempDir()
+		if resolved, rErr := filepath.EvalSymlinks(xdg); rErr == nil {
+			xdg = resolved
+		}
+		_ = os.MkdirAll(filepath.Join(xdg, "lumencortex"), 0o755)
+		gCfg, _ := json.Marshal(map[string]any{
+			"trustedWorkspaces": []string{wsOrigin, wsRep},
+			"model":             "offline/scripted",
+			"providers": map[string]any{
+				"offline": map[string]any{
+					"settings": map[string]any{"baseURL": "http://127.0.0.1:9/v1"},
+					"models":   map[string]any{"scripted": map[string]any{"modelID": "scripted"}},
+				},
+			},
+		})
+		_ = os.WriteFile(filepath.Join(xdg, "lumencortex", config.FileName), gCfg, 0o644)
+		t.Setenv("XDG_CONFIG_HOME", xdg)
+
+		originEng, err := runtime.Open(runtime.Options{
+			Workspace: wsOrigin,
+			RepoDir:   t.TempDir(),
+			ProviderFactory: func(config.ResolvedModel) (protocol.Provider, error) {
+				return &p3ScriptedProvider{
+					model: "scripted",
+					responses: []protocol.ProviderResponse{
+						{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "o1", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 test_reconcile.py"}`)}}}},
+						{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "o2", Name: "read_file", Arguments: json.RawMessage(`{"path":"fees.py","start_line":1,"end_line":5}`)}}}},
+						{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "o3", Name: "replace_in_file", Arguments: replaceArgs}}}},
+						{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "o4", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 test_reconcile.py"}`)}}}},
+						{Message: protocol.Message{Content: "Origin fixed."}},
+					},
+				}, nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("origin Open: %v", err)
+		}
+		stOrig, _ := originEng.CheckApprovalState(ctx)
+		_, _ = originEng.ApproveChecks(ctx, runtime.ApproveChecksRequest{SetDigest: stOrig.SetDigest, ApprovedBy: runtime.ApprovedByUser, Actor: "core-aci-03-orig"})
+		hOrig, _ := originEng.NewSession(ctx, runtime.SessionOptions{Goal: "Origin"})
+		if _, err := originEng.RunAgent(ctx, hOrig.ID, runtime.AgentOptions{
+			Policy: "full", ModelRef: "offline/scripted", MaxSteps: 8,
+			Verification: &runtime.VerificationOptions{RequireSemantic: true, MaxRepairs: 1},
+		}); err != nil {
+			originEng.Close()
+			t.Fatalf("origin RunAgent: %v", err)
+		}
+		originDB := filepath.Join(originEng.StateInfo().Path, "lumencortex.db")
+		originEng.Close()
+		originRecs, err := eca.LoadPublicSessionRecordsFromSQLite(originDB, false)
+		if err != nil {
+			t.Fatalf("load originDB: %v", err)
+		}
+		learned, err := eca.LearnSchemaFromPublicSession(originRecs[0], eca.DefaultGroundedLearningOptions("cand_p1_2", "v1", "claim:fee"))
+		if err != nil {
+			t.Fatalf("LearnSchemaFromPublicSession: %v", err)
+		}
+
+		repProv := &p3ScriptedProvider{
+			model: "scripted",
+			responses: []protocol.ProviderResponse{
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "r1", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 test_reconcile.py"}`)}}}},
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "r2", Name: "read_file", Arguments: json.RawMessage(`{"path":"fees.py","start_line":1,"end_line":5}`)}}}},
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "r3", Name: "replace_in_file", Arguments: replaceArgs}}}},
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "r4", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 test_reconcile.py"}`)}}}},
+				{Message: protocol.Message{Content: "Turn 1 fixed and passed required check."}},
+				{Message: protocol.Message{Content: "Turn 2 enters optional semantic Verifier and cancels mid-verify."}},
+			},
+		}
+		repEng, err := runtime.Open(runtime.Options{
+			Workspace: wsRep,
+			RepoDir:   t.TempDir(),
+			ProviderFactory: func(config.ResolvedModel) (protocol.Provider, error) {
+				return repProv, nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("rep Open: %v", err)
+		}
+		stRep1, _ := repEng.CheckApprovalState(ctx)
+		_, _ = repEng.ApproveChecks(ctx, runtime.ApproveChecksRequest{SetDigest: stRep1.SetDigest, ApprovedBy: runtime.ApprovedByUser, Actor: "core-aci-03-rep-t1"})
+		hRep, _ := repEng.NewSession(ctx, runtime.SessionOptions{Goal: "Replicate"})
+		if _, err := repEng.RunAgent(ctx, hRep.ID, runtime.AgentOptions{
+			Policy: "full", ModelRef: "offline/scripted", MaxSteps: 8,
+			Verification: &runtime.VerificationOptions{RequireSemantic: true, MaxRepairs: 1},
+		}); err != nil {
+			repEng.Close()
+			t.Fatalf("Turn 1 RunAgent: %v", err)
+		}
+
+		turn2Marker := filepath.Join(t.TempDir(), "turn2_opt_sem_started")
+		optCheckCfg, _ := json.Marshal(map[string]any{
+			"checks": map[string]any{
+				"reconcile": map[string]any{
+					"kind":     "semantic",
+					"command":  "python3 test_reconcile.py",
+					"required": false,
+					"files":    []string{},
+				},
+				"aa_slow_opt": map[string]any{
+					"kind":     "semantic",
+					"command":  "touch " + turn2Marker + " && sleep 30",
+					"required": false,
+					"files":    []string{},
+				},
+			},
+		})
+		if err := os.WriteFile(filepath.Join(wsRep, config.FileName), optCheckCfg, 0o644); err != nil {
+			repEng.Close()
+			t.Fatalf("write optCheckCfg: %v", err)
+		}
+		stRep2, err := repEng.CheckApprovalState(ctx)
+		if err != nil {
+			repEng.Close()
+			t.Fatalf("Turn 2 CheckApprovalState: %v", err)
+		}
+		if _, err := repEng.ApproveChecks(ctx, runtime.ApproveChecksRequest{SetDigest: stRep2.SetDigest, ApprovedBy: runtime.ApprovedByUser, Actor: "core-aci-03-rep-t2"}); err != nil {
+			repEng.Close()
+			t.Fatalf("Turn 2 ApproveChecks: %v", err)
+		}
+
+		t2Ctx, cancelT2 := context.WithCancel(ctx)
+		t2Done := make(chan error, 1)
+		go func() {
+			_, rErr := repEng.RunAgent(t2Ctx, hRep.ID, runtime.AgentOptions{
+				Policy: "full", ModelRef: "offline/scripted", MaxSteps: 4, Input: "Re-verify with optional semantic verifier.",
+				Verification: &runtime.VerificationOptions{RequireSemantic: true, MaxRepairs: 1},
+			})
+			t2Done <- rErr
+		}()
+		sawMarker := false
+		waitDL := time.Now().Add(10 * time.Second)
+		for time.Now().Before(waitDL) {
+			if _, sErr := os.Stat(turn2Marker); sErr == nil {
+				sawMarker = true
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		cancelT2()
+		t2Err := <-t2Done
+		repDB := filepath.Join(repEng.StateInfo().Path, "lumencortex.db")
+		repEng.Close()
+		if !sawMarker {
+			t.Fatalf("Turn 2 never started zz_slow_opt (t2Err=%v)", t2Err)
+		}
+
+		repRecs, err := eca.LoadPublicSessionRecordsFromSQLite(repDB, false)
+		if err != nil {
+			t.Fatalf("load repDB: %v", err)
+		}
+		clonedSchema := *learned.Precedent.Schema
+		clonedArt := *learned
+		clonedArt.Precedent.Schema = &clonedSchema
+		repOut, err := eca.ReplicateLearnedPrecedent(ctx, &clonedArt, repRecs[0], eca.ReplicationEvidenceRequest{
+			LineageRoot:           "lineage_p1_2_opt_sem_cancel",
+			DistinguishingContext: "turn2_optional_semantic_verifier_cancelled_blocks_stale_pass",
+			RequireIndependent:    true,
+			SnapshotWorld: &eca.RoutedSQLiteSnapshotWorld{
+				DefaultDBPath: originDB,
+				DBBySession:   map[string]string{hOrig.ID: originDB, hRep.ID: repDB},
+				Obs:           learned.ObservedRefs,
+				Versions:      learned.VersionBindings,
+			},
+		})
+		if err != nil {
+			t.Fatalf("ReplicateLearnedPrecedent: %v", err)
+		}
+		if !repOut.FailureMatched || !repOut.ProbeMatched || !repOut.RepairAttempted ||
+			repOut.VerdictStatus != "unknown" || repOut.VerifiedSuccess || repOut.LifecycleAfter != eca.SchemaCandidate {
+			t.Fatalf("Turn 2 cancelled mid-Verifier MUST match failure/probe/repair and block stale Turn 1 pass (unknown): %+v", repOut)
+		}
+	})
+
+	// 3. Per-run telemetry coverage: Turn 1 has durable checks.gate_entered (len(gateEntries) == 1 > 0),
+	// while Turn 2 committed an unsettled completion proposal and cancelled pre-gate, WITH Turn 2's
+	// per-run gateTelemetry proof stripped (simulating mixed/pruned DB where Turn 2 coverage is unproven).
+	// MUST NOT assume !matched means pre-gate merely because Turn 1 had gateEntries; MUST fail closed ("unknown")!
+	t.Run("MixedDBUnprovenTurn2Telemetry_FailsClosedUnknown", func(t *testing.T) {
+		fixtureFiles := func() map[string]string {
+			return map[string]string{
+				"fees.py": "def split_fee_cents(gross_cents: int, bps: int, legs: int) -> list[int]:\n" +
+					"    total_fee = (gross_cents * bps) // 10000\n" +
+					"    per_leg = total_fee // legs\n" +
+					"    # BUG: remainder_dropped_truncation\n" +
+					"    return [per_leg for _ in range(legs)]\n",
+				"test_reconcile.py": "import sys\nsys.dont_write_bytecode = True\n" +
+					"from fees import split_fee_cents\n" +
+					"class ReconciliationDriftError(Exception): pass\n" +
+					"if sum(split_fee_cents(10000, 335, 3)) != 335:\n" +
+					"    raise ReconciliationDriftError('fee_conservation_drift')\n" +
+					"print('OK')\n",
+			}
+		}
+		replaceArgs := json.RawMessage(`{"path":"fees.py","old_text":"    per_leg = total_fee // legs\n    # BUG: remainder_dropped_truncation\n    return [per_leg for _ in range(legs)]","new_text":"    per_leg, rem = divmod(total_fee, legs)\n    return [per_leg + (1 if i < rem else 0) for i in range(legs)]"}`)
+		reqCheckJSON := `{"checks":{"reconcile":{"kind":"semantic","command":"python3 test_reconcile.py","required":true,"files":[]}}}`
+		wsOrigin := t.TempDir()
+		if resolved, rErr := filepath.EvalSymlinks(wsOrigin); rErr == nil {
+			wsOrigin = resolved
+		}
+		writeFixtureFiles(t, wsOrigin, fixtureFiles())
+		initP3GitRepo(t, wsOrigin)
+		_ = os.WriteFile(filepath.Join(wsOrigin, config.FileName), []byte(reqCheckJSON), 0o644)
+
+		wsRep := t.TempDir()
+		if resolved, rErr := filepath.EvalSymlinks(wsRep); rErr == nil {
+			wsRep = resolved
+		}
+		writeFixtureFiles(t, wsRep, fixtureFiles())
+		initP3GitRepo(t, wsRep)
+		_ = os.WriteFile(filepath.Join(wsRep, config.FileName), []byte(reqCheckJSON), 0o644)
+
+		xdg := t.TempDir()
+		if resolved, rErr := filepath.EvalSymlinks(xdg); rErr == nil {
+			xdg = resolved
+		}
+		_ = os.MkdirAll(filepath.Join(xdg, "lumencortex"), 0o755)
+		gCfg, _ := json.Marshal(map[string]any{
+			"trustedWorkspaces": []string{wsOrigin, wsRep},
+			"model":             "offline/scripted",
+			"providers": map[string]any{
+				"offline": map[string]any{
+					"settings": map[string]any{"baseURL": "http://127.0.0.1:9/v1"},
+					"models":   map[string]any{"scripted": map[string]any{"modelID": "scripted"}},
+				},
+			},
+		})
+		_ = os.WriteFile(filepath.Join(xdg, "lumencortex", config.FileName), gCfg, 0o644)
+		t.Setenv("XDG_CONFIG_HOME", xdg)
+
+		originEng, err := runtime.Open(runtime.Options{
+			Workspace: wsOrigin,
+			RepoDir:   t.TempDir(),
+			ProviderFactory: func(config.ResolvedModel) (protocol.Provider, error) {
+				return &p3ScriptedProvider{
+					model: "scripted",
+					responses: []protocol.ProviderResponse{
+						{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "o1", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 test_reconcile.py"}`)}}}},
+						{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "o2", Name: "read_file", Arguments: json.RawMessage(`{"path":"fees.py","start_line":1,"end_line":5}`)}}}},
+						{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "o3", Name: "replace_in_file", Arguments: replaceArgs}}}},
+						{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "o4", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 test_reconcile.py"}`)}}}},
+						{Message: protocol.Message{Content: "Origin fixed."}},
+					},
+				}, nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("origin Open: %v", err)
+		}
+		stOrig, _ := originEng.CheckApprovalState(ctx)
+		_, _ = originEng.ApproveChecks(ctx, runtime.ApproveChecksRequest{SetDigest: stOrig.SetDigest, ApprovedBy: runtime.ApprovedByUser, Actor: "orig"})
+		hOrig, _ := originEng.NewSession(ctx, runtime.SessionOptions{Goal: "Origin"})
+		_, _ = originEng.RunAgent(ctx, hOrig.ID, runtime.AgentOptions{
+			Policy: "full", ModelRef: "offline/scripted", MaxSteps: 8,
+			Verification: &runtime.VerificationOptions{RequireSemantic: true, MaxRepairs: 1},
+		})
+		originDB := filepath.Join(originEng.StateInfo().Path, "lumencortex.db")
+		originEng.Close()
+		originRecs, _ := eca.LoadPublicSessionRecordsFromSQLite(originDB, false)
+		learned, err := eca.LearnSchemaFromPublicSession(originRecs[0], eca.DefaultGroundedLearningOptions("cand_p1_2_mixed", "v1", "claim:fee"))
+		if err != nil {
+			t.Fatalf("LearnSchemaFromPublicSession: %v", err)
+		}
+
+		repProv := &p3ScriptedProvider{
+			model: "scripted",
+			responses: []protocol.ProviderResponse{
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "r1", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 test_reconcile.py"}`)}}}},
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "r2", Name: "read_file", Arguments: json.RawMessage(`{"path":"fees.py","start_line":1,"end_line":5}`)}}}},
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "r3", Name: "replace_in_file", Arguments: replaceArgs}}}},
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "r4", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 test_reconcile.py"}`)}}}},
+				{Message: protocol.Message{Content: "Turn 1 passed."}},
+				{Message: protocol.Message{Content: "Turn 2 cancelled inside AfterModelCall."}},
+			},
+		}
+		repEng, err := runtime.Open(runtime.Options{
+			Workspace: wsRep,
+			RepoDir:   t.TempDir(),
+			ProviderFactory: func(config.ResolvedModel) (protocol.Provider, error) {
+				return repProv, nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("rep Open: %v", err)
+		}
+		stRep, _ := repEng.CheckApprovalState(ctx)
+		_, _ = repEng.ApproveChecks(ctx, runtime.ApproveChecksRequest{SetDigest: stRep.SetDigest, ApprovedBy: runtime.ApprovedByUser, Actor: "rep"})
+		hRep, _ := repEng.NewSession(ctx, runtime.SessionOptions{Goal: "Rep"})
+		if _, err := repEng.RunAgent(ctx, hRep.ID, runtime.AgentOptions{
+			Policy: "full", ModelRef: "offline/scripted", MaxSteps: 8,
+			Verification: &runtime.VerificationOptions{RequireSemantic: true, MaxRepairs: 1},
+		}); err != nil {
+			repEng.Close()
+			t.Fatalf("Turn 1 RunAgent: %v", err)
+		}
+		t2Ctx, cancelT2 := context.WithCancel(ctx)
+		_ = engRegisterCancelOnAfterModelCall(repEng, cancelT2)
+		_, _ = repEng.RunAgent(t2Ctx, hRep.ID, runtime.AgentOptions{
+			Policy: "full", ModelRef: "offline/scripted", MaxSteps: 4, Input: "Turn 2 cancel in AfterModelCall",
+			Verification: &runtime.VerificationOptions{RequireSemantic: true, MaxRepairs: 1},
+		})
+		repDB := filepath.Join(repEng.StateInfo().Path, "lumencortex.db")
+		repEng.Close()
+
+		// Strip Turn 2 runtime_events so Turn 2's per-run gateTelemetry/terminal persistence is UNPROVEN,
+		// while Turn 1's checks.gate_entered remains in runtime_events & journal (len(gateEntries) == 1 > 0)!
+		mixedDB := filepath.Join(t.TempDir(), "mixed-unproven-turn2.db")
+		rawRep, _ := os.ReadFile(repDB)
+		_ = os.WriteFile(mixedDB, rawRep, 0o600)
+		mSQL, err := sql.Open("sqlite3", mixedDB)
+		if err != nil {
+			t.Fatalf("open mixedDB: %v", err)
+		}
+		var turn2RunID string
+		_ = mSQL.QueryRow(`SELECT current_run_id FROM sessions WHERE id = ?`, hRep.ID).Scan(&turn2RunID)
+		_, _ = mSQL.Exec(`DELETE FROM runtime_events WHERE session_id = ? AND run_id = ?`, hRep.ID, turn2RunID)
+		mSQL.Close()
+
+		mixedRecs, err := eca.LoadPublicSessionRecordsFromSQLite(mixedDB, false)
+		if err != nil {
+			t.Fatalf("load mixedDB: %v", err)
+		}
+		clonedSchema := *learned.Precedent.Schema
+		clonedArt := *learned
+		clonedArt.Precedent.Schema = &clonedSchema
+		mixedOut, err := eca.ReplicateLearnedPrecedent(ctx, &clonedArt, mixedRecs[0], eca.ReplicationEvidenceRequest{
+			LineageRoot:           "lineage_p1_2_mixed_unproven_turn2",
+			DistinguishingContext: "mixed_db_turn2_unproven_telemetry_fails_closed",
+			RequireIndependent:    true,
+			SnapshotWorld: &eca.RoutedSQLiteSnapshotWorld{
+				DefaultDBPath: originDB,
+				DBBySession:   map[string]string{hOrig.ID: originDB, hRep.ID: mixedDB},
+				Obs:           learned.ObservedRefs,
+				Versions:      learned.VersionBindings,
+			},
+		})
+		if err != nil {
+			t.Fatalf("mixed ReplicateLearnedPrecedent: %v", err)
+		}
+		if !mixedOut.FailureMatched || !mixedOut.ProbeMatched || !mixedOut.RepairAttempted ||
+			mixedOut.VerdictStatus != "unknown" || mixedOut.VerifiedSuccess || mixedOut.LifecycleAfter != eca.SchemaCandidate {
+			t.Fatalf("mixed DB with unproven Turn 2 telemetry MUST match failure/probe/repair and retain conservative fail-closed unknown: %+v", mixedOut)
+		}
+	})
+}
+
+func TestCOREACI03_P2_1_RunScopedDenyPauseMultiAttemptCrossRunAndJournalFallback(t *testing.T) {
+	ctx := context.Background()
+
+	// 1. Prior run BeforeDelivery deny MUST NOT taint a subsequent clean Run 2 (without checks -> GateStateNotEntered).
+	t.Run("PriorRunBeforeDeliveryDeny_DoesNotTaintCleanRun2", func(t *testing.T) {
+		eng, sid, dbPath, _ := setupCOREACI03ChecksEngine(t, nil, false, &p3ScriptedProvider{
+			model: "scripted",
+			responses: []protocol.ProviderResponse{
+				{Message: protocol.Message{Content: "Run 1 blocked at BeforeDelivery."}},
+				{Message: protocol.Message{Content: "Run 2 completes cleanly without checks."}},
+			},
+		})
+		denyRun1 := true
+		if err := eng.RegisterLifecycleHook(&p3LifecycleHook{
+			id:     "deny-run1-only",
+			events: []runtime.LifecycleEvent{runtime.LifecycleBeforeDelivery},
+			fn: func(_ context.Context, _ runtime.LifecycleRequest) (runtime.LifecycleResult, error) {
+				if denyRun1 {
+					return runtime.LifecycleResult{Decision: runtime.HookDeny, Feedback: "deny run 1"}, nil
+				}
+				return runtime.LifecycleResult{Decision: runtime.HookContinue}, nil
+			},
+		}); err != nil {
+			eng.Close()
+			t.Fatalf("RegisterLifecycleHook: %v", err)
+		}
+		_, _ = eng.RunAgent(ctx, sid, runtime.AgentOptions{Policy: "full", ModelRef: "offline/scripted", MaxSteps: 2})
+		denyRun1 = false
+		if _, err := eng.RunAgent(ctx, sid, runtime.AgentOptions{Policy: "full", ModelRef: "offline/scripted", MaxSteps: 2, Input: "Run 2 succeeds"}); err != nil {
+			eng.Close()
+			t.Fatalf("Run 2 RunAgent: %v", err)
+		}
+		eng.Close()
+		obs, err := eca.ClassifyVerificationGateState(dbPath, sid)
+		if err != nil || obs.State != eca.GateStateNotEntered {
+			t.Fatalf("clean Run 2 after Run 1 BeforeDelivery deny must classify as GateStateNotEntered, got obs=%+v err=%v", obs, err)
+		}
+	})
+
+	// 2. Prior-run unresumed debug pause (or same-run pause resumed via agent.resumed) MUST NOT
+	// misclassify a later unpaused gate cancellation in Run 2 as GateStateTimeoutPaused!
+	t.Run("ResumedOrPriorRunDebugPause_DoesNotMisclassifyLaterGateCancelAsTimeout", func(t *testing.T) {
+		marker := filepath.Join(t.TempDir(), "resumed_check_started")
+		eng, sid, dbPath, _ := setupCOREACI03ChecksEngine(t, map[string]any{
+			"slow_check": map[string]any{"kind": "semantic", "command": "touch " + marker + " && sleep 30", "required": true, "files": []string{}},
+		}, true, &p3ScriptedProvider{
+			model: "scripted",
+			responses: []protocol.ProviderResponse{
+				{Message: protocol.Message{Content: "Run 1 pauses at BeforeDelivery and cancels while paused."}},
+				{Message: protocol.Message{Content: "Run 2 enters gate without pause and cancels mid-check."}},
+			},
+		})
+		evCh, unsub := eng.Events(256)
+		r1Ctx, cancel1 := context.WithCancel(ctx)
+		done1 := make(chan error, 1)
+		go func() {
+			_, rErr := eng.RunAgent(r1Ctx, sid, runtime.AgentOptions{
+				Policy: "full", ModelRef: "offline/scripted", MaxSteps: 3,
+				Verification: &runtime.VerificationOptions{RequireSemantic: true, MaxRepairs: 1},
+				Debug: &runtime.AgentDebugOptions{
+					Breakpoints: []runtime.AgentDebugBreakpoint{{ID: "bp-bd", Event: "BeforeDelivery", Enabled: true}},
+				},
+			})
+			done1 <- rErr
+		}()
+		paused := false
+		timer := time.NewTimer(10 * time.Second)
+	waitPause:
+		for {
+			select {
+			case ev := <-evCh:
+				if ev.SessionID == sid && ev.Type == "agent.paused" {
+					paused = true
+					break waitPause
+				}
+			case <-timer.C:
+				break waitPause
+			}
+		}
+		timer.Stop()
+		cancel1()
+		<-done1
+		unsub()
+		if !paused {
+			eng.Close()
+			t.Fatalf("did not observe Run 1 BeforeDelivery pause")
+		}
+
+		// Run 2: NO debug breakpoint -> enters slow_check and cancels mid-check!
+		r2Ctx, cancel2 := context.WithCancel(ctx)
+		done2 := make(chan error, 1)
+		go func() {
+			_, rErr := eng.RunAgent(r2Ctx, sid, runtime.AgentOptions{
+				Policy: "full", ModelRef: "offline/scripted", MaxSteps: 3, Input: "Run 2 unpaused gate cancel",
+				Verification: &runtime.VerificationOptions{RequireSemantic: true, MaxRepairs: 1},
+			})
+			done2 <- rErr
+		}()
+		waitDL := time.Now().Add(10 * time.Second)
+		for time.Now().Before(waitDL) {
+			if _, sErr := os.Stat(marker); sErr == nil {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		cancel2()
+		<-done2
+		eng.Close()
+
+		obs, err := eca.ClassifyVerificationGateState(dbPath, sid)
+		if err != nil || obs.State != eca.GateStateIncomplete {
+			t.Fatalf("prior-run pause followed by Run 2 unpaused gate cancel must classify as GateStateIncomplete, got obs=%+v err=%v", obs, err)
+		}
+	})
+
+	// 3. Multi-attempt Run 2 after settled Run 1: Run 1 passes check (entries[0], run_1); Run 2 enters gate
+	// twice (entries[1] rejected by Stop hook retry, then entries[2] cancelled mid-check, both run_2).
+	// Must still detect cross-run staleness -> GateStateStaleCrossRun + StaleVerdictInvalidated=true!
+	t.Run("MultiAttemptRun2AfterSettledRun1_DetectsStaleCrossRun", func(t *testing.T) {
+		slowFlag := filepath.Join(t.TempDir(), "slow_attempt2")
+		startedMarker := filepath.Join(t.TempDir(), "attempt2_started")
+		cmd := "if [ -f " + slowFlag + " ]; then touch " + startedMarker + " && sleep 30; else exit 0; fi"
+		eng, sid, dbPath, _ := setupCOREACI03ChecksEngine(t, map[string]any{
+			"gate_check": map[string]any{"kind": "semantic", "command": cmd, "required": true, "files": []string{}},
+		}, true, &p3ScriptedProvider{
+			model: "scripted",
+			responses: []protocol.ProviderResponse{
+				{Message: protocol.Message{Content: "Run 1 passes."}},
+				{Message: protocol.Message{Content: "Run 2 attempt 1 rejected by Stop hook."}},
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "m1", Name: "bash", Arguments: json.RawMessage(`{"command":"echo touch > work.txt"}`)}}}},
+				{Message: protocol.Message{Content: "Run 2 attempt 2 enters gate and cancels mid-check."}},
+			},
+		})
+		if _, err := eng.RunAgent(ctx, sid, runtime.AgentOptions{
+			Policy: "full", ModelRef: "offline/scripted", MaxSteps: 3,
+			Verification: &runtime.VerificationOptions{RequireSemantic: true, MaxRepairs: 2},
+		}); err != nil {
+			eng.Close()
+			t.Fatalf("Run 1 pass err: %v", err)
+		}
+		stopCount := 0
+		if err := eng.RegisterLifecycleHook(&p3LifecycleHook{
+			id:     "stop-once-then-slow",
+			events: []runtime.LifecycleEvent{runtime.LifecycleStop},
+			fn: func(_ context.Context, _ runtime.LifecycleRequest) (runtime.LifecycleResult, error) {
+				stopCount++
+				if stopCount == 1 {
+					_ = os.WriteFile(slowFlag, []byte("1"), 0o644)
+					return runtime.LifecycleResult{Decision: runtime.HookDeny, Feedback: "touch work.txt then retry"}, nil
+				}
+				return runtime.LifecycleResult{Decision: runtime.HookContinue}, nil
+			},
+		}); err != nil {
+			eng.Close()
+			t.Fatalf("RegisterLifecycleHook: %v", err)
+		}
+		r2Ctx, cancel2 := context.WithCancel(ctx)
+		done2 := make(chan error, 1)
+		go func() {
+			_, rErr := eng.RunAgent(r2Ctx, sid, runtime.AgentOptions{
+				Policy: "full", ModelRef: "offline/scripted", MaxSteps: 5, Input: "Run 2 two gate attempts",
+				Verification: &runtime.VerificationOptions{RequireSemantic: true, MaxRepairs: 2},
+			})
+			done2 <- rErr
+		}()
+		waitDL := time.Now().Add(10 * time.Second)
+		for time.Now().Before(waitDL) {
+			if _, sErr := os.Stat(startedMarker); sErr == nil {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		cancel2()
+		<-done2
+		eng.Close()
+		obs, err := eca.ClassifyVerificationGateState(dbPath, sid)
+		if err != nil || obs.State != eca.GateStateStaleCrossRun || !obs.StaleVerdictInvalidated || obs.GateEnteredCount < 3 {
+			t.Fatalf("multi-attempt Run 2 after settled Run 1 must return GateStateStaleCrossRun, got obs=%+v err=%v", obs, err)
+		}
+	})
+
+	// 4. JournalSeq fallback when checks.gate_entered is loaded from journal (Cursor == 0) while runtime_events
+	// still contains an earlier pre-gate session.interrupted row at cursor=1: MUST NOT scan runtime_events
+	// WHERE cursor > 0, and MUST read outcome from journal WHERE seq > ge.JournalSeq!
+	t.Run("JournalSeqFallback_DoesNotScanPreGateRuntimeEventsAtCursorZero", func(t *testing.T) {
+		eng, sid, dbPath, _ := setupCOREACI03ChecksEngine(t, map[string]any{
+			"sem_fail": map[string]any{"kind": "semantic", "command": "false", "required": true, "files": []string{}},
+		}, true, &p3ScriptedProvider{
+			model: "scripted",
+			responses: []protocol.ProviderResponse{
+				{Message: protocol.Message{Content: "Attempt 1 fails required semantic."}},
+				{Message: protocol.Message{Content: "Attempt 2 exhausts MaxRepairs=1 -> blocked_final."}},
+			},
+		})
+		_, _ = eng.RunAgent(ctx, sid, runtime.AgentOptions{
+			Policy: "full", ModelRef: "offline/scripted", MaxSteps: 4,
+			Verification: &runtime.VerificationOptions{RequireSemantic: true, MaxRepairs: 1},
+		})
+		eng.Close()
+
+		// Clone DB and delete runtime_events EXCEPT inject a synthetic pre-gate deadline event at cursor=1
+		// before journal's checks.gate_entered, plus clear eval_results and sessions.error_json so
+		// inspectGateEntryOutcome's journal scan (seq > ge.JournalSeq) is the sole source of settlement!
+		jDB := filepath.Join(t.TempDir(), "journal-fallback.db")
+		raw, err := os.ReadFile(dbPath)
+		if err != nil {
+			t.Fatalf("read dbPath: %v", err)
+		}
+		if err := os.WriteFile(jDB, raw, 0o600); err != nil {
+			t.Fatalf("write jDB: %v", err)
+		}
+		sDB, err := sql.Open("sqlite3", jDB)
+		if err != nil {
+			t.Fatalf("open jDB: %v", err)
+		}
+		var runID string
+		_ = sDB.QueryRow(`SELECT current_run_id FROM sessions WHERE id = ?`, sid).Scan(&runID)
+		_, _ = sDB.Exec(`DELETE FROM runtime_events WHERE session_id = ?`, sid)
+		_, _ = sDB.Exec(`INSERT INTO runtime_events(cursor, id, session_id, run_id, sequence, type, event_json) VALUES (1, 'pre-gate-1', ?, ?, 1, 'session.interrupted', '{"data":{"kind":"deadline"}}')`, sid, runID)
+		_, _ = sDB.Exec(`DELETE FROM eval_results WHERE session_id = ?`, sid)
+		_, _ = sDB.Exec(`UPDATE sessions SET error_json = '' WHERE id = ?`, sid)
+		sDB.Close()
+
+		obs, err := eca.ClassifyVerificationGateState(jDB, sid)
+		if err != nil || obs.State != eca.GateStateFailed || !obs.HasDurableGateTelemetry {
+			t.Fatalf("journal fallback with Cursor==0 must read blocked_final from journal (not pre-gate cursor=1 deadline), got obs=%+v err=%v", obs, err)
+		}
+	})
+}
+
+func engRegisterCancelOnAfterModelCall(eng *runtime.Engine, cancel context.CancelFunc) error {
+	return eng.RegisterLifecycleHook(&p3LifecycleHook{
+		id:     "cancel-after-model-call",
+		events: []runtime.LifecycleEvent{runtime.LifecycleAfterModelCall},
+		fn: func(hctx context.Context, _ runtime.LifecycleRequest) (runtime.LifecycleResult, error) {
+			cancel()
+			<-hctx.Done()
+			return runtime.LifecycleResult{Decision: runtime.HookContinue}, hctx.Err()
+		},
+	})
+}

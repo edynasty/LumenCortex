@@ -1153,7 +1153,8 @@ func (l *Loop) send(
 			l.budgetWarning(sessionID, step, opts.Budget, r.spend)
 			l.Health.Success(cand.Ref)
 			l.emit("llm.complete", sessionID, map[string]any{
-				"step": step, "modelRef": cand.Ref, "provider": m.ProviderID, "model": m.ModelID,
+				"step": step, "requestId": requestID, "gateTelemetry": true,
+				"modelRef": cand.Ref, "provider": m.ProviderID, "model": m.ModelID,
 				"elapsedMs": elapsed.Milliseconds(), "candidateIndex": i, "usage": response.Usage,
 			})
 			if down.failures > 0 {

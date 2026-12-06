@@ -129,8 +129,10 @@ type run struct {
 	// review and its fingerprint apply only to the workspace state that was reviewed.
 	review            *verify.ReviewResult
 	reviewFingerprint string
-	// gateAttempts counts durable requiredChecksAndVerdicts / decideRequired entries in this run.
+	// gateAttempts counts durable completion-gate entries in this run.
 	gateAttempts int
+	// lastGateKey deduplicates checks.gate_entered to at most one emission per proposal attempt.
+	lastGateKey string
 	// currentRequestID is the answered main request ID of the active step (for checks.gate_entered).
 	currentRequestID string
 	// mainRequests counts answered main provider requests committed in this run (1-based).
@@ -565,7 +567,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 						return l.exit(ctx, state, usage, *cause)
 					}
 				} else {
-					correction = l.completionHooks(ctx, sessionID, opts, step)
+					correction = l.completionHooks(ctx, sessionID, r, opts, step)
 				}
 			}
 			if correction == "" {
