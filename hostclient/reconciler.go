@@ -3,6 +3,7 @@ package hostclient
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 )
 
@@ -130,10 +131,18 @@ type ReconcilerHealth struct {
 type resourceSlot struct {
 	inFlight    bool
 	dirty       bool
-	waiters     []chan error
-	nextWaiters []chan error
+	waiters     []*refreshWaiter // callers served by the running cycle
+	nextWaiters []*refreshWaiter // callers served by the coalesced follow-up cycle
+	cancelCycle context.CancelFunc
 	lastRev     string
 	hasRev      bool
+}
+
+// refreshWaiter is one refresh caller. Its context bounds only its own wait; the
+// shared fetch belongs to the generation and serves every caller of its cycle.
+type refreshWaiter struct {
+	done   chan error // buffered, so notification never blocks
+	guards []*viewGeneration
 }
 
 // Reconciler implements HP-10/11 single-flight dirty refresh with generation-drop protection and
@@ -278,6 +287,8 @@ func (r *Reconciler) HandleCursorReset(ctx context.Context, key ResourceKey, rea
 //   - At most one authoritative fetch runs concurrently per key.
 //   - Concurrent Refresh calls while a fetch is running mark the key dirty and coalesce into at
 //     most one follow-up fetch so all callers observe state at least as fresh as their call.
+//   - A caller's context bounds only its own wait. The shared fetch is owned by the generation:
+//     it stops when the generation retires or when no caller of that cycle is still waiting.
 //   - Responses whose generation changed mid-flight are dropped without invoking Apply.
 //   - Apply failures preserve the previous applied revision and mark the reconciler degraded.
 func (r *Reconciler) Refresh(ctx context.Context, key ResourceKey) error {
@@ -291,6 +302,7 @@ func (r *Reconciler) refresh(ctx context.Context, key ResourceKey, expected *vie
 	if r.fetch == nil {
 		return errors.New("hostclient: reconciler fetch function is nil")
 	}
+	w := &refreshWaiter{done: make(chan error, 1), guards: guards}
 
 	r.mu.Lock()
 	gen := r.view
@@ -300,35 +312,71 @@ func (r *Reconciler) refresh(ctx context.Context, key ResourceKey, expected *vie
 	}
 	slot := r.slotLocked(key)
 	if slot.inFlight {
-		// Mark dirty so the active single-flight runner performs one coalesced follow-up fetch
-		// after its current attempt finishes; wait for that follow-up result.
+		// Wait for one coalesced follow-up fetch that starts after the running cycle.
 		slot.dirty = true
-		waitCh := make(chan error, 1)
-		slot.nextWaiters = append(slot.nextWaiters, waitCh)
-		r.mu.Unlock()
-		select {
-		case err := <-waitCh:
-			return err
-		case <-ctx.Done():
-			return ctx.Err()
+		slot.nextWaiters = append(slot.nextWaiters, w)
+		if len(slot.waiters) == 0 {
+			// The running cycle serves nobody and is older than this call: start the follow-up now.
+			slot.cancelCycle()
 		}
+		r.mu.Unlock()
+		return r.await(ctx, slot, w)
 	}
 
 	// Become the single-flight owner for key.
 	slot.inFlight = true
 	slot.dirty = false
-	myWait := make(chan error, 1)
-	slot.waiters = append(slot.waiters, myWait)
+	slot.waiters = []*refreshWaiter{w}
+	cycleCtx := startCycleLocked(gen, slot)
 	r.mu.Unlock()
 
-	go r.runSingleFlight(ctx, gen, key, slot, guards)
+	go r.runSingleFlight(gen, key, slot, cycleCtx)
+	return r.await(ctx, slot, w)
+}
 
+// await returns the caller's cycle result. A caller that leaves early withdraws only itself;
+// the last caller to leave the running cycle cancels it, never a cycle another caller awaits.
+func (r *Reconciler) await(ctx context.Context, slot *resourceSlot, w *refreshWaiter) error {
 	select {
-	case err := <-myWait:
+	case err := <-w.done:
 		return err
 	case <-ctx.Done():
-		return ctx.Err()
 	}
+	r.mu.Lock()
+	if i := slices.Index(slot.waiters, w); i >= 0 {
+		slot.waiters = slices.Delete(slot.waiters, i, i+1)
+		if len(slot.waiters) == 0 {
+			slot.cancelCycle()
+		}
+	} else if i := slices.Index(slot.nextWaiters, w); i >= 0 {
+		slot.nextWaiters = slices.Delete(slot.nextWaiters, i, i+1)
+	}
+	r.mu.Unlock()
+	return ctx.Err()
+}
+
+// startCycleLocked derives one fetch cycle from the generation, never from a caller.
+func startCycleLocked(gen *viewGeneration, slot *resourceSlot) context.Context {
+	ctx, cancel := context.WithCancel(gen.ctx)
+	slot.cancelCycle = cancel
+	return ctx
+}
+
+// cycleGuards returns the guards every caller of a cycle requires. A guard held by only
+// some callers (for example one revalidator's lifetime) must not withhold the result
+// another live caller asked for; the generation fence always applies.
+func cycleGuards(waiters []*refreshWaiter) []*viewGeneration {
+	if len(waiters) == 0 {
+		return nil
+	}
+	if len(waiters) == 1 {
+		return waiters[0].guards
+	}
+	out := slices.Clone(waiters[0].guards)
+	for _, w := range waiters[1:] {
+		out = slices.DeleteFunc(out, func(g *viewGeneration) bool { return !slices.Contains(w.guards, g) })
+	}
+	return out
 }
 
 // FlushDirty refreshes all keys currently marked dirty (used after batched Invalidate calls).
@@ -360,28 +408,27 @@ func (r *Reconciler) slotLocked(key ResourceKey) *resourceSlot {
 	return slot
 }
 
-func (r *Reconciler) runSingleFlight(ctx context.Context, gen *viewGeneration, key ResourceKey, slot *resourceSlot, guards []*viewGeneration) {
+func (r *Reconciler) runSingleFlight(gen *viewGeneration, key ResourceKey, slot *resourceSlot, cycleCtx context.Context) {
 	for {
 		r.mu.Lock()
 		degSeq := r.degradedSeq
 		r.refreshCount++
+		guards := cycleGuards(slot.waiters)
+		cancel := slot.cancelCycle
 		r.mu.Unlock()
 
-		fetchCtx, cancel := context.WithCancel(ctx)
-		stop := context.AfterFunc(gen.ctx, cancel)
-		res, stepErr := r.fetch(fetchCtx, key)
+		res, stepErr := r.fetch(cycleCtx, key)
 		failure := "refresh_failed"
 		if gen.ctx.Err() != nil {
 			stepErr = ErrStaleGeneration
 		} else if stepErr == nil {
-			stepErr = fetchCtx.Err()
+			stepErr = cycleCtx.Err()
 			if stepErr == nil && r.apply != nil {
-				pub := &Publication{g: gen, ctx: fetchCtx, guards: guards}
-				stepErr = pub.finish(r.apply(fetchCtx, key, res, pub))
+				pub := &Publication{g: gen, ctx: cycleCtx, guards: guards}
+				stepErr = pub.finish(r.apply(cycleCtx, key, res, pub))
 				failure = "apply_failed"
 			}
 		}
-		stop()
 		cancel()
 
 		r.mu.Lock()
@@ -399,16 +446,11 @@ func (r *Reconciler) runSingleFlight(ctx context.Context, gen *viewGeneration, k
 			r.degradedSeq++
 		}
 
-		if gen != r.view || ctx.Err() != nil {
-			waiters, next := slot.waiters, slot.nextWaiters
-			slot.waiters, slot.nextWaiters, slot.inFlight = nil, nil, false
+		if gen != r.view {
+			waiters := append(slot.waiters, slot.nextWaiters...)
+			slot.waiters, slot.nextWaiters, slot.inFlight, slot.cancelCycle = nil, nil, false, nil
 			r.mu.Unlock()
 			notifyWaiters(waiters, stepErr)
-			nextErr := stepErr
-			if nextErr == nil {
-				nextErr = ctx.Err()
-			}
-			notifyWaiters(next, nextErr)
 			return
 		}
 		waiters := slot.waiters
@@ -416,24 +458,21 @@ func (r *Reconciler) runSingleFlight(ctx context.Context, gen *viewGeneration, k
 		if slot.dirty || len(slot.nextWaiters) > 0 {
 			// Coalesce all invalidations that arrived during this fetch into ONE follow-up cycle.
 			slot.dirty = false
-			slot.waiters = slot.nextWaiters
-			slot.nextWaiters = nil
+			slot.waiters, slot.nextWaiters = slot.nextWaiters, nil
+			cycleCtx = startCycleLocked(gen, slot)
 			r.mu.Unlock()
 			notifyWaiters(waiters, stepErr)
 			continue
 		}
-		slot.inFlight = false
+		slot.inFlight, slot.cancelCycle = false, nil
 		r.mu.Unlock()
 		notifyWaiters(waiters, stepErr)
 		return
 	}
 }
 
-func notifyWaiters(waiters []chan error, err error) {
-	for _, ch := range waiters {
-		select {
-		case ch <- err:
-		default:
-		}
+func notifyWaiters(waiters []*refreshWaiter, err error) {
+	for _, w := range waiters {
+		w.done <- err
 	}
 }

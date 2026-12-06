@@ -150,6 +150,20 @@ func TestSolP3MembershipProgressSharesPageBudget(t *testing.T) {
 			}
 			return page, nil
 		},
+		// Pages are separate reads, so a row missing from a multi-page scan is removed only
+		// after an authoritative confirmation, which costs a unit of the same global budget.
+		ConfirmMembership: func(_ context.Context, ws string, ids []string) (MembershipConfirmation, error) {
+			calls++
+			c := MembershipConfirmation{Present: map[string]string{}}
+			for _, id := range ids {
+				if phase == 1 && id == ws+"1" {
+					c.Absent = append(c.Absent, id)
+				} else {
+					c.Present[id] = "same"
+				}
+			}
+			return c, nil
+		},
 		OnMembershipDiff: func(_ context.Context, ws string, d MembershipDiff, s MembershipSnapshot, p *Publication) error {
 			return p.Commit(func() { applied[ws] = s; removed[ws] = append(removed[ws], d.Removed...) })
 		},

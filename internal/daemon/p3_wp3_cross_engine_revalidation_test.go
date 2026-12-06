@@ -121,6 +121,32 @@ func TestP3WP3CrossEngineDirectStorePeriodicAndTriggeredRevalidation(t *testing.
 			}
 			return hostclient.MembershipSnapshot{Revisions: revs, NextPageToken: page.NextPageToken}, nil
 		},
+		// One-row pages are separate reads, so a session missing from the scan is removed only
+		// on proof. session.get cannot prove absence (Core answers PERMISSION_DENIED for a fenced
+		// session, deleted or still listed); one complete list page is one consistent read.
+		ConfirmMembership: func(_ context.Context, targetWS string, ids []string) (hostclient.MembershipConfirmation, error) {
+			page, he, _ := callDaemonRPC[hostapi.SessionPage](t, cli, tok, hostapi.MethodListSessions,
+				hostapi.ListSessionsRequest{Scope: hostapi.Scope{WorkspaceID: targetWS}, Limit: 50}, nil)
+			if he != nil {
+				return hostclient.MembershipConfirmation{}, he
+			}
+			if page.NextPageToken != "" {
+				return hostclient.MembershipConfirmation{}, nil // not a snapshot: proves nothing
+			}
+			listed := make(map[string]string, len(page.Sessions))
+			for _, s := range page.Sessions {
+				listed[s.SessionID] = s.ResourceRevision
+			}
+			out := hostclient.MembershipConfirmation{Present: map[string]string{}}
+			for _, id := range ids {
+				if rev, ok := listed[id]; ok {
+					out.Present[id] = rev
+				} else {
+					out.Absent = append(out.Absent, id)
+				}
+			}
+			return out, nil
+		},
 		OnMembershipDiff: func(_ context.Context, _ string, diff hostclient.MembershipDiff, snap hostclient.MembershipSnapshot, p *hostclient.Publication) error {
 			return p.Commit(func() {
 				stateMu.Lock()

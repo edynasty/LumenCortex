@@ -70,7 +70,7 @@ func ProjectResponse(minor int, method string, raw json.RawMessage) (json.RawMes
 		remove = []string{"owner", "resourceRevision"}
 	case "HandshakeResponse", "WorkspaceOpenView":
 		return projectNestedField(raw, "workspace", "resourceRevision")
-	case "WorkspaceListView":
+	case "WorkspaceListView", "DaemonDrainResult":
 		return projectNestedSliceField(raw, "workspaces", "workspace", "resourceRevision")
 	case "SessionPage":
 		return projectSliceFields(raw, "sessions", "resourceRevision", "contentOmitted", "omittedFields", "originalBytes")

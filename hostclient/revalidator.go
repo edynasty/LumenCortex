@@ -17,11 +17,14 @@ const (
 	DefaultRevalidationInterval = 5 * time.Second
 	// DefaultMaxWatchedPerCycle bounds how many watched resources one revalidation cycle probes.
 	DefaultMaxWatchedPerCycle = 32
-	// DefaultMaxListPagesPerCycle is a global membership page budget shared by all workspaces.
+	// DefaultMaxListPagesPerCycle is a global membership request budget (list pages and
+	// removal confirmations) shared by all workspaces.
 	DefaultMaxListPagesPerCycle = 4
-	defaultWatchLimit           = 1024
-	defaultWorkspaceWatchLimit  = 64
-	defaultMembershipLimit      = 50000
+	// DefaultMaxConfirmationsPerRequest bounds the IDs one ConfirmMembership call checks.
+	DefaultMaxConfirmationsPerRequest = 50
+	defaultWatchLimit                 = 1024
+	defaultWorkspaceWatchLimit        = 64
+	defaultMembershipLimit            = 50000
 )
 
 // MembershipSnapshot captures the observed session membership and opaque resourceRevisions of one workspace.
@@ -48,7 +51,25 @@ func (d MembershipDiff) Empty() bool {
 }
 
 // ListMembershipFunc reads exactly one authoritative page starting at token.
+// One page is one consistent read; a scan of several pages is not a snapshot.
 type ListMembershipFunc func(ctx context.Context, workspaceID, token string) (MembershipSnapshot, error)
+
+// MembershipConfirmation is the authoritative answer for the IDs passed to ConfirmMembership.
+// Present carries the current opaque revision of each ID that is still a list member. Absent
+// lists only IDs proven not to be members of that workspace's session list for this client,
+// for example by one complete list page. An ID in neither, or in both, proves nothing and
+// stays held. A per-ID refusal is not absence: Core answers session.get with
+// PERMISSION_DENIED for a fenced session that can still be listed.
+type MembershipConfirmation struct {
+	Present map[string]string
+	Absent  []string
+}
+
+// MembershipConfirmFunc checks list membership of ids with one bounded authoritative request,
+// in the same workspace and list scope and with the same client authority as ListMembership.
+// Its error means the whole request failed and is handled like a ListMembership error,
+// including the authorization halt.
+type MembershipConfirmFunc func(ctx context.Context, workspaceID string, ids []string) (MembershipConfirmation, error)
 
 // MembershipDiffFunc prepares a complete change, then uses Publication.Commit for
 // its final in-memory write. It must not mutate consumer state outside that fence.
@@ -60,6 +81,18 @@ type membershipWatch struct {
 	applied    map[string]string
 	partial    map[string]string
 	next       string
+	stitched   bool // the in-progress scan has read more than one page
+	// held lists applied IDs that a multi-page scan did not return. Such a scan is not a
+	// snapshot: a row updated mid-scan moves into pages the scan already read. A held ID
+	// keeps its last applied revision until an authoritative confirmation or a one-page
+	// scan proves its removal; missing from any number of scans proves nothing.
+	held          map[string]struct{}
+	heldNext      string // confirmation rotation cursor over held IDs
+	confirmedLast bool   // the previous request for this watch was a confirmation
+}
+
+func (w *membershipWatch) resetScan() {
+	w.partial, w.next, w.stitched = nil, "", false
 }
 
 // RevalidatorConfig configures the HP-11 budgeted periodic cross-engine revalidator.
@@ -75,7 +108,11 @@ type RevalidatorConfig struct {
 	Reconciler       *Reconciler
 	ListMembership   ListMembershipFunc
 	OnMembershipDiff MembershipDiffFunc
-	OnAuthError      func(err error)
+	// ConfirmMembership proves or refutes removal of held IDs. Each call costs one unit of
+	// MaxListPagesPerCycle. Without it, held IDs stay until a one-page scan proves removal.
+	ConfirmMembership          MembershipConfirmFunc
+	MaxConfirmationsPerRequest int
+	OnAuthError                func(err error)
 }
 
 // RevalidatorStats exposes live observability counters for periodic and triggered revalidation.
@@ -139,6 +176,9 @@ func NewRevalidator(cfg RevalidatorConfig) *Revalidator {
 	}
 	if cfg.RequestTimeout <= 0 {
 		cfg.RequestTimeout = 5 * time.Second
+	}
+	if cfg.MaxConfirmationsPerRequest <= 0 {
+		cfg.MaxConfirmationsPerRequest = DefaultMaxConfirmationsPerRequest
 	}
 	generation := cfg.Reconciler
 	if generation == nil {
@@ -385,7 +425,7 @@ func (v *Revalidator) RevalidateNow(ctx context.Context) (RevalidatorStats, erro
 		}
 	}
 
-	// Round robin across all workspace watches, charging one request per page.
+	// Round robin across all workspace watches, charging one request per page or confirmation.
 	var memChecks, memDiffs int64
 	if v.cfg.ListMembership != nil && len(workspaces) != 0 {
 		complete := make(map[string]bool)
@@ -407,7 +447,16 @@ func (v *Revalidator) RevalidateNow(ctx context.Context) (RevalidatorStats, erro
 			}
 			i++
 			memChecks++
-			done, applied, err := v.scanPage(ctx, gen, watch, id)
+			var done, applied bool
+			var err error
+			if len(watch.held) != 0 && v.cfg.ConfirmMembership != nil && !watch.confirmedLast {
+				// Alternate with scan pages so unresolved IDs cannot starve scan progress.
+				watch.confirmedLast = true
+				applied, err = v.confirmHeld(ctx, gen, watch, id)
+			} else {
+				watch.confirmedLast = false
+				done, applied, err = v.scanPage(ctx, gen, watch, id)
+			}
 			if done || err != nil {
 				complete[id] = true
 			}
@@ -471,7 +520,7 @@ func (v *Revalidator) scanPage(ctx context.Context, gen *viewGeneration, w *memb
 		w.generation = gen
 		// A reconnect invalidates the scan, not the last consumer-visible snapshot.
 		// UnwatchWorkspace discards both when the consumer drops the entire view.
-		w.partial, w.next = nil, ""
+		w.resetScan()
 	}
 	callCtx, cancel := context.WithTimeout(ctx, v.cfg.RequestTimeout)
 	defer cancel()
@@ -483,7 +532,7 @@ func (v *Revalidator) scanPage(ctx context.Context, gen *viewGeneration, w *memb
 	}
 	if err != nil {
 		if hostapi.CodeOf(err) == hostapi.CodeCursorExpired {
-			w.partial, w.next = nil, ""
+			w.resetScan()
 		}
 		return false, false, err
 	}
@@ -491,11 +540,11 @@ func (v *Revalidator) scanPage(ctx context.Context, gen *viewGeneration, w *memb
 		return false, false, err
 	}
 	if page.Truncated && page.NextPageToken == "" {
-		w.partial, w.next = nil, ""
+		w.resetScan()
 		return true, false, nil // incomplete data proves neither a commit nor a removal
 	}
 	if w.next != "" && w.next == page.NextPageToken {
-		w.partial, w.next = nil, ""
+		w.resetScan()
 		return false, false, errors.New("hostclient: membership cursor did not progress")
 	}
 	if w.partial == nil {
@@ -503,17 +552,30 @@ func (v *Revalidator) scanPage(ctx context.Context, gen *viewGeneration, w *memb
 	}
 	for key, rev := range page.Revisions {
 		if _, exists := w.partial[key]; !exists && len(w.partial) >= v.cfg.MaxMembershipEntries {
-			w.partial, w.next = nil, ""
+			w.resetScan()
 			return false, false, hostapi.NewError(hostapi.CodeCapacityExceeded, "membership scan exceeds local entry budget")
 		}
 		w.partial[key] = rev
 	}
 	w.next = page.NextPageToken
 	if w.next != "" {
+		w.stitched = true
 		return false, false, nil
 	}
-	next := w.partial
-	w.partial = nil
+	next, stitched := w.partial, w.stitched
+	w.resetScan()
+	var held map[string]struct{}
+	if stitched {
+		for sid, rev := range w.applied {
+			if _, ok := next[sid]; !ok {
+				next[sid] = rev
+				if held == nil {
+					held = make(map[string]struct{})
+				}
+				held[sid] = struct{}{}
+			}
+		}
+	}
 	diff := membershipDiff(w.applied, next)
 	pub := &Publication{g: gen, ctx: callCtx, guards: []*viewGeneration{v.lifetime, w.view}}
 	if diff.Empty() || v.cfg.OnMembershipDiff == nil {
@@ -524,8 +586,98 @@ func (v *Revalidator) scanPage(ctx context.Context, gen *viewGeneration, w *memb
 	if err != nil {
 		return true, false, err
 	}
-	w.applied = next
+	w.applied, w.held = next, held
 	return true, !diff.Empty(), nil
+}
+
+// confirmHeld asks for one bounded batch of held IDs and publishes only proven changes:
+// an authoritative absence removes the ID, a present answer refreshes its revision.
+func (v *Revalidator) confirmHeld(ctx context.Context, gen *viewGeneration, w *membershipWatch, id string) (bool, error) {
+	ids := w.nextHeldBatch(v.cfg.MaxConfirmationsPerRequest)
+	callCtx, cancel := context.WithTimeout(ctx, v.cfg.RequestTimeout)
+	defer cancel()
+	stop := context.AfterFunc(w.view.ctx, cancel)
+	defer stop()
+	got, err := v.cfg.ConfirmMembership(callCtx, id, slices.Clone(ids))
+	if gen.ctx.Err() != nil || w.view.ctx.Err() != nil {
+		return false, ErrStaleGeneration
+	}
+	if err != nil {
+		return false, err
+	}
+	if err := callCtx.Err(); err != nil {
+		return false, err
+	}
+	absent := make(map[string]bool, len(got.Absent))
+	for _, sid := range got.Absent {
+		if slices.Contains(ids, sid) { // answers about IDs that were not asked prove nothing
+			absent[sid] = true
+		}
+	}
+	var diff MembershipDiff
+	var resolved []string
+	for _, sid := range ids {
+		rev, ok := got.Present[sid]
+		switch {
+		case ok && absent[sid]:
+			// A contradictory answer proves nothing; the ID stays held.
+		case ok:
+			resolved = append(resolved, sid)
+			if RevisionChanged(w.applied[sid], rev) {
+				diff.Changed = append(diff.Changed, sid)
+			}
+		case absent[sid]:
+			resolved = append(resolved, sid)
+			diff.Removed = append(diff.Removed, sid)
+		}
+	}
+	next := w.applied
+	if !diff.Empty() {
+		next = maps.Clone(w.applied)
+		for _, sid := range diff.Removed {
+			delete(next, sid)
+		}
+		for _, sid := range diff.Changed {
+			next[sid] = got.Present[sid]
+		}
+	}
+	pub := &Publication{g: gen, ctx: callCtx, guards: []*viewGeneration{v.lifetime, w.view}}
+	if diff.Empty() || v.cfg.OnMembershipDiff == nil {
+		err = pub.Commit(func() {})
+	} else {
+		err = pub.finish(v.cfg.OnMembershipDiff(callCtx, id, diff, MembershipSnapshot{Revisions: maps.Clone(next)}, pub))
+	}
+	if err != nil {
+		return false, err // nothing resolved: the same IDs are asked and delivered again
+	}
+	w.applied = next
+	for _, sid := range resolved {
+		delete(w.held, sid)
+	}
+	return !diff.Empty(), nil
+}
+
+// nextHeldBatch returns up to limit held IDs in sorted order, rotating past the last batch
+// so IDs that stay unresolved cannot starve the others.
+func (w *membershipWatch) nextHeldBatch(limit int) []string {
+	ids := make([]string, 0, len(w.held))
+	for sid := range w.held {
+		ids = append(ids, sid)
+	}
+	sort.Strings(ids)
+	if len(ids) > limit {
+		start := sort.SearchStrings(ids, w.heldNext)
+		if start < len(ids) && ids[start] == w.heldNext {
+			start++
+		}
+		batch := make([]string, limit)
+		for i := range batch {
+			batch[i] = ids[(start+i)%len(ids)]
+		}
+		ids = batch
+	}
+	w.heldNext = ids[len(ids)-1]
+	return ids
 }
 
 func membershipDiff(prev, next map[string]string) (diff MembershipDiff) {
