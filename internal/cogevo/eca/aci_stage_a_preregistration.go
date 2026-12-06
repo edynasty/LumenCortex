@@ -503,8 +503,11 @@ type StageARequestSettlement struct {
 	CacheWriteTokens       *int64   // nil => UNKNOWN
 	CacheInclusiveInPrompt bool     // must match protocol accounting convention (no double-counting)
 	ReasoningTokens        *int64   // nil => UNKNOWN (NEVER coerced to 0)
-	ExtraTokens            int64    // always included in TotalTokens
-	UsageConfirmed         bool     // false => stays locked fail-closed until reconciled
+	ExtraTokens              int64                    // always included in TotalTokens
+	PositiveTotalDiscrepancy bool                     // true ONLY when raw wire total_tokens strictly exceeded prompt + completion
+	WireUsageEvidence        *StageAWireUsageEvidence // minimal raw-wire counters + correlation metadata (never bodies/reasoning text)
+	SourceEvidenceRef        string                   // append-only provenance reference for unconfirmed-usage reconciliation
+	UsageConfirmed           bool                     // false => stays locked fail-closed until reconciled
 	CatalogEstimateUSD     *float64 // catalog list-price reference ONLY; NEVER written as ActualCostUSD
 	WallDurationMS         int64
 	ExcludedUpstreamWaitMS int64
@@ -534,9 +537,11 @@ type StageARequestRecord struct {
 	CacheWriteTokens       *int64              `json:"cacheWriteTokens,omitempty"`
 	CacheInclusiveInPrompt bool                `json:"cacheInclusiveInPrompt"`
 	ReasoningTokens        *int64              `json:"reasoningTokens,omitempty"` // nil => UNKNOWN
-	ExtraTokens            int64               `json:"extraTokens"`
-	TotalTokens            *int64              `json:"totalTokens,omitempty"` // nil => UNKNOWN
-	UsageConfirmed         bool                `json:"usageConfirmed"`
+	ExtraTokens              int64                    `json:"extraTokens"`
+	TotalTokens              *int64                   `json:"totalTokens,omitempty"` // nil => UNKNOWN
+	PositiveTotalDiscrepancy bool                     `json:"positiveTotalDiscrepancy,omitempty"`
+	WireUsageEvidence        *StageAWireUsageEvidence `json:"wireUsageEvidence,omitempty"`
+	UsageConfirmed           bool                     `json:"usageConfirmed"`
 	UnconfirmedLocked      bool                `json:"unconfirmedLocked"`
 	Sub2APIBillingRecordID string              `json:"sub2apiBillingRecordId,omitempty"`
 	Sub2APIActualCostUSD   *float64            `json:"sub2apiActualCostUsd,omitempty"` // Sub2API billing ONLY; nil => UNKNOWN
@@ -568,8 +573,9 @@ type StageAAccountingSummary struct {
 	ReasoningTokens                *int64   `json:"reasoningTokens,omitempty"` // nil whenever any request has UNKNOWN reasoning tokens
 	ReasoningTokensStatus          string   `json:"reasoningTokensStatus"`     // "known" | "unknown" | "partial_unknown"
 	ReasoningTokensUnknownRequests int      `json:"reasoningTokensUnknownRequests"`
-	ExtraTokens                    int64    `json:"extraTokens"`
-	TotalTokens                    *int64   `json:"totalTokens,omitempty"` // nil if any request has unconfirmed/unknown total tokens
+	ExtraTokens                      int64    `json:"extraTokens"`
+	PositiveTotalDiscrepancyRequests int      `json:"positiveTotalDiscrepancyRequests,omitempty"`
+	TotalTokens                      *int64   `json:"totalTokens,omitempty"` // nil if any request has unconfirmed/unknown total tokens
 	TotalTokensStatus              string   `json:"totalTokensStatus"`     // "known" | "unknown" | "partial_unknown"
 	ActualCostUSD                  *float64 `json:"actualCostUsd,omitempty"`
 	ActualCostUSDStatus            string   `json:"actualCostUsdStatus"` // "known_sub2api" | "unknown" | "partial_unknown"
@@ -729,6 +735,8 @@ CREATE TABLE IF NOT EXISTS stage_a_requests (
 	reasoning_tokens INTEGER,
 	extra_tokens INTEGER NOT NULL DEFAULT 0,
 	total_tokens INTEGER,
+	positive_total_discrepancy INTEGER NOT NULL DEFAULT 0,
+	wire_usage_evidence_json TEXT NOT NULL DEFAULT '',
 	usage_confirmed INTEGER NOT NULL DEFAULT 0,
 	unconfirmed_locked INTEGER NOT NULL DEFAULT 0,
 	sub2api_billing_record_id TEXT NOT NULL DEFAULT '',
@@ -740,6 +748,28 @@ CREATE TABLE IF NOT EXISTS stage_a_requests (
 	started_at_utc TEXT NOT NULL,
 	finished_at_utc TEXT NOT NULL DEFAULT ''
 );
+
+CREATE TABLE IF NOT EXISTS stage_a_usage_reconciliations (
+	reconciliation_id TEXT PRIMARY KEY,
+	request_id TEXT NOT NULL REFERENCES stage_a_requests(request_id),
+	prior_status TEXT NOT NULL,
+	prior_usage_confirmed INTEGER NOT NULL,
+	prior_unconfirmed_locked INTEGER NOT NULL,
+	prompt_tokens INTEGER NOT NULL,
+	completion_tokens INTEGER NOT NULL,
+	cache_read_tokens INTEGER,
+	cache_write_tokens INTEGER,
+	reasoning_tokens INTEGER,
+	extra_tokens INTEGER NOT NULL DEFAULT 0,
+	total_tokens INTEGER NOT NULL,
+	positive_total_discrepancy INTEGER NOT NULL DEFAULT 0,
+	wire_usage_evidence_json TEXT NOT NULL DEFAULT '',
+	source_evidence_ref TEXT NOT NULL DEFAULT '',
+	reconciled_at_utc TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_stage_a_usage_reconciliations_request
+	ON stage_a_usage_reconciliations(request_id);
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_stage_a_sub2api_billing_record
 	ON stage_a_requests(sub2api_billing_record_id) WHERE sub2api_billing_record_id <> '';
@@ -1178,6 +1208,10 @@ func OpenStageAStore(
 	db, err := openStageASQLite(dbPath)
 	if err != nil {
 		return nil, StageAPreregistrationSpec{}, err
+	}
+	if err := ensureStageACompatSchema(ctx, db); err != nil {
+		_ = db.Close()
+		return nil, StageAPreregistrationSpec{}, fmt.Errorf("%w: ensure compat schema: %v", ErrStageAPersistenceHalted, err)
 	}
 
 	var (
@@ -3243,10 +3277,10 @@ func (s *StageAStore) settleRequest(ctx context.Context, st StageARequestSettlem
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	var curStatus, attemptID string
+	var curStatus, attemptID, rowModelID, rowRouteID string
 	var curForwarded, cacheInclusive, rowMetered int
-	if err := tx.QueryRowContext(ctx, `SELECT status, attempt_id, forwarded, cache_inclusive_in_prompt, metered FROM stage_a_requests WHERE request_id = ?`, st.RequestID).
-		Scan(&curStatus, &attemptID, &curForwarded, &cacheInclusive, &rowMetered); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT status, attempt_id, forwarded, cache_inclusive_in_prompt, metered, model_id, route_id FROM stage_a_requests WHERE request_id = ?`, st.RequestID).
+		Scan(&curStatus, &attemptID, &curForwarded, &cacheInclusive, &rowMetered, &rowModelID, &rowRouteID); err != nil {
 		return fmt.Errorf("%w: request %q not found", ErrStageAPreregistrationInvalid, st.RequestID)
 	}
 	if rowMetered != boolToInt(metered) {
@@ -3261,6 +3295,28 @@ func (s *StageAStore) settleRequest(ctx context.Context, st StageARequestSettlem
 	}
 	if st.Status == StageARequestSucceeded && curForwarded != 1 {
 		return fmt.Errorf("%w: success requires a recorded forwarding", ErrStageAPreregistrationInvalid)
+	}
+	var wireEvidenceJSON string
+	if st.PositiveTotalDiscrepancy || st.WireUsageEvidence != nil {
+		if !st.UsageConfirmed {
+			return fmt.Errorf("%w: wire usage discrepancy evidence requires usageConfirmed=true", ErrStageAPreregistrationInvalid)
+		}
+		if err := ValidateStageAWireUsageEvidence(
+			st.WireUsageEvidence, st.RequestID, rowRouteID, rowModelID,
+			*st.PromptTokens, *st.CompletionTokens, st.CacheReadTokens, st.ReasoningTokens,
+			st.ExtraTokens, st.PositiveTotalDiscrepancy,
+		); err != nil {
+			return err
+		}
+		evCopy := cloneWireUsageEvidence(st.WireUsageEvidence)
+		if evCopy.PositiveTotalDiscrepancy && strings.TrimSpace(evCopy.DiscrepancyNote) == "" {
+			evCopy.DiscrepancyNote = stageAPositiveDiscrepancyNote
+		}
+		rawEv, err := json.Marshal(evCopy)
+		if err != nil {
+			return fmt.Errorf("%w: marshal wire usage evidence: %v", ErrStageAPreregistrationInvalid, err)
+		}
+		wireEvidenceJSON = string(rawEv)
 	}
 	newForwarded := curForwarded
 
@@ -3278,6 +3334,7 @@ func (s *StageAStore) settleRequest(ctx context.Context, st StageARequestSettlem
 		    finish_reason = ?, failure_class = ?,
 		    prompt_tokens = ?, completion_tokens = ?, cache_read_tokens = ?, cache_write_tokens = ?,
 		    cache_inclusive_in_prompt = ?, reasoning_tokens = ?, extra_tokens = ?, total_tokens = ?,
+		    positive_total_discrepancy = ?, wire_usage_evidence_json = ?,
 		    usage_confirmed = ?, unconfirmed_locked = ?, catalog_estimate_usd = ?,
 		    wall_duration_ms = ?, excluded_upstream_wait_ms = ?, effective_time_ms = ?, finished_at_utc = ?
 		WHERE request_id = ?
@@ -3286,7 +3343,8 @@ func (s *StageAStore) settleRequest(ctx context.Context, st StageARequestSettlem
 		int64PtrToNullInt(st.PromptTokens), int64PtrToNullInt(st.CompletionTokens),
 		int64PtrToNullInt(st.CacheReadTokens), int64PtrToNullInt(st.CacheWriteTokens),
 		boolToInt(st.CacheInclusiveInPrompt), int64PtrToNullInt(st.ReasoningTokens), st.ExtraTokens,
-		int64PtrToNullInt(totalTok), boolToInt(st.UsageConfirmed), unconfLocked,
+		int64PtrToNullInt(totalTok), boolToInt(st.PositiveTotalDiscrepancy), wireEvidenceJSON,
+		boolToInt(st.UsageConfirmed), unconfLocked,
 		float64PtrToNullFloat(st.CatalogEstimateUSD),
 		st.WallDurationMS, st.ExcludedUpstreamWaitMS, effNull, finished.Format(time.RFC3339Nano),
 		st.RequestID); err != nil {
@@ -3313,8 +3371,10 @@ func (s *StageAStore) settleRequest(ctx context.Context, st StageARequestSettlem
 }
 
 // ReconcileUnconfirmedRequestUsage reconciles a previously locked unconfirmed request once
-// authoritative usage is obtained, clearing the store-wide unconfirmed lock ONLY when zero locked
-// requests remain.
+// authoritative usage is obtained, appending an immutable audit trail entry to
+// stage_a_usage_reconciliations and clearing the store-wide unconfirmed lock ONLY when zero locked
+// requests remain. Repeated calls with identical counters are idempotent across restarts;
+// conflicting calls or invalid wire evidence fail closed.
 func (s *StageAStore) ReconcileUnconfirmedRequestUsage(ctx context.Context, st StageARequestSettlement) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -3338,31 +3398,142 @@ func (s *StageAStore) ReconcileUnconfirmedRequestUsage(ctx context.Context, st S
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	var locked, cacheInclusive, metered int
-	var status string
-	if err := tx.QueryRowContext(ctx, `SELECT unconfirmed_locked, cache_inclusive_in_prompt, metered, status FROM stage_a_requests WHERE request_id = ?`, st.RequestID).Scan(&locked, &cacheInclusive, &metered, &status); err != nil {
+	var locked, usageConfirmed, cacheInclusive, metered int
+	var status, attemptID, rowModelID, rowRouteID, existingObsModel string
+	if err := tx.QueryRowContext(ctx, `
+		SELECT unconfirmed_locked, usage_confirmed, cache_inclusive_in_prompt, metered, status,
+		       attempt_id, model_id, route_id, upstream_response_model
+		FROM stage_a_requests WHERE request_id = ?
+	`, st.RequestID).Scan(&locked, &usageConfirmed, &cacheInclusive, &metered, &status, &attemptID, &rowModelID, &rowRouteID, &existingObsModel); err != nil {
 		return fmt.Errorf("%w: request %q not found", ErrStageAPreregistrationInvalid, st.RequestID)
 	}
 	if metered == 1 && status == string(StageARequestForwarded) {
 		return ErrStageAUnconfirmedAccountingLocked
 	}
-	if locked != 1 {
-		return fmt.Errorf("%w: request %q is not unconfirmed-locked", ErrStageAPreregistrationInvalid, st.RequestID)
-	}
 	if boolToInt(st.CacheInclusiveInPrompt) != cacheInclusive {
 		return fmt.Errorf("%w: usage accounting convention cannot change during reconciliation", ErrStageAPreregistrationInvalid)
+	}
+	// Metered requests with positive ExtraTokens, or any caller claiming PositiveTotalDiscrepancy
+	// or supplying WireUsageEvidence, MUST pass strict wire-usage validation bound to request/route/model.
+	var wireEvidenceJSON string
+	needsWireValidation := st.PositiveTotalDiscrepancy || st.WireUsageEvidence != nil || (metered == 1 && st.ExtraTokens > 0)
+	if needsWireValidation {
+		if metered == 1 && st.ExtraTokens > 0 && !st.PositiveTotalDiscrepancy {
+			return fmt.Errorf("%w: metered reconciliation with extraTokens=%d requires positiveTotalDiscrepancy=true and wire evidence", ErrStageAPreregistrationInvalid, st.ExtraTokens)
+		}
+		if err := ValidateStageAWireUsageEvidence(
+			st.WireUsageEvidence, st.RequestID, rowRouteID, rowModelID,
+			*st.PromptTokens, *st.CompletionTokens, st.CacheReadTokens, st.ReasoningTokens,
+			st.ExtraTokens, st.PositiveTotalDiscrepancy,
+		); err != nil {
+			return err
+		}
+		evCopy := cloneWireUsageEvidence(st.WireUsageEvidence)
+		if evCopy.PositiveTotalDiscrepancy && strings.TrimSpace(evCopy.DiscrepancyNote) == "" {
+			evCopy.DiscrepancyNote = stageAPositiveDiscrepancyNote
+		}
+		if strings.TrimSpace(evCopy.SourceEvidenceRef) == "" && strings.TrimSpace(st.SourceEvidenceRef) != "" {
+			evCopy.SourceEvidenceRef = strings.TrimSpace(st.SourceEvidenceRef)
+		}
+		rawEv, err := json.Marshal(evCopy)
+		if err != nil {
+			return fmt.Errorf("%w: marshal reconciliation wire evidence: %v", ErrStageAPreregistrationInvalid, err)
+		}
+		wireEvidenceJSON = string(rawEv)
+	}
+
+	if locked != 1 {
+		// Idempotent check: allow ONLY if this request was previously reconciled via
+		// stage_a_usage_reconciliations with identical counters and discrepancy metadata.
+		var (
+			recPrompt, recComp, recExtra, recTotal int64
+			recCacheRead, recCacheWrite, recReason sql.NullInt64
+			recPosDisc                             int
+			recEvJSON                              string
+		)
+		err := tx.QueryRowContext(ctx, `
+			SELECT prompt_tokens, completion_tokens, cache_read_tokens, cache_write_tokens,
+			       reasoning_tokens, extra_tokens, total_tokens, positive_total_discrepancy,
+			       wire_usage_evidence_json
+			FROM stage_a_usage_reconciliations
+			WHERE request_id = ?
+			ORDER BY rowid DESC LIMIT 1
+		`, st.RequestID).Scan(&recPrompt, &recComp, &recCacheRead, &recCacheWrite, &recReason, &recExtra, &recTotal, &recPosDisc, &recEvJSON)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%w: request %q is not unconfirmed-locked", ErrStageAPreregistrationInvalid, st.RequestID)
+		}
+		if err != nil {
+			return s.latchPersistenceHaltLocked("lookup prior usage reconciliation", err)
+		}
+		if recPrompt == *st.PromptTokens &&
+			recComp == *st.CompletionTokens &&
+			equalInt64Ptr(nullIntToPtr(recCacheRead), st.CacheReadTokens) &&
+			equalInt64Ptr(nullIntToPtr(recCacheWrite), st.CacheWriteTokens) &&
+			equalInt64Ptr(nullIntToPtr(recReason), st.ReasoningTokens) &&
+			recExtra == st.ExtraTokens &&
+			recTotal == *totalTok &&
+			(recPosDisc == 1) == st.PositiveTotalDiscrepancy &&
+			(wireEvidenceJSON == "" || recEvJSON == wireEvidenceJSON) {
+			return nil
+		}
+		return fmt.Errorf("%w: conflicting usage reconciliation for request %q", ErrStageAPreregistrationInvalid, st.RequestID)
+	}
+
+	reconciledAt := st.FinishedAt.UTC()
+	if reconciledAt.IsZero() {
+		reconciledAt = time.Now().UTC()
+	}
+	sourceRef := strings.TrimSpace(st.SourceEvidenceRef)
+	if sourceRef == "" && st.WireUsageEvidence != nil {
+		sourceRef = strings.TrimSpace(st.WireUsageEvidence.SourceEvidenceRef)
+	}
+	reconciliationID := mintAttemptID("rec")
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO stage_a_usage_reconciliations (
+			reconciliation_id, request_id, prior_status, prior_usage_confirmed, prior_unconfirmed_locked,
+			prompt_tokens, completion_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens,
+			extra_tokens, total_tokens, positive_total_discrepancy, wire_usage_evidence_json,
+			source_evidence_ref, reconciled_at_utc
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, reconciliationID, st.RequestID, status, usageConfirmed, locked,
+		*st.PromptTokens, *st.CompletionTokens,
+		int64PtrToNullInt(st.CacheReadTokens), int64PtrToNullInt(st.CacheWriteTokens),
+		int64PtrToNullInt(st.ReasoningTokens), st.ExtraTokens, *totalTok,
+		boolToInt(st.PositiveTotalDiscrepancy), wireEvidenceJSON, sourceRef,
+		reconciledAt.Format(time.RFC3339Nano)); err != nil {
+		return s.latchPersistenceHaltLocked("insert usage reconciliation audit", err)
+	}
+
+	obsModel := existingObsModel
+	if strings.TrimSpace(obsModel) == "" {
+		obsModel = strings.TrimSpace(st.UpstreamResponseModel)
+		if obsModel == "" && st.WireUsageEvidence != nil {
+			obsModel = strings.TrimSpace(st.WireUsageEvidence.ObservedResponseModel)
+		}
 	}
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE stage_a_requests
 		SET prompt_tokens = ?, completion_tokens = ?, cache_read_tokens = ?, cache_write_tokens = ?,
 		    cache_inclusive_in_prompt = ?, reasoning_tokens = ?, extra_tokens = ?, total_tokens = ?,
-		    usage_confirmed = 1, unconfirmed_locked = 0
+		    positive_total_discrepancy = ?, wire_usage_evidence_json = ?,
+		    upstream_response_model = ?, usage_confirmed = 1, unconfirmed_locked = 0
 		WHERE request_id = ?
 	`, int64PtrToNullInt(st.PromptTokens), int64PtrToNullInt(st.CompletionTokens),
 		int64PtrToNullInt(st.CacheReadTokens), int64PtrToNullInt(st.CacheWriteTokens),
 		boolToInt(st.CacheInclusiveInPrompt), int64PtrToNullInt(st.ReasoningTokens), st.ExtraTokens,
-		int64PtrToNullInt(totalTok), st.RequestID); err != nil {
+		int64PtrToNullInt(totalTok), boolToInt(st.PositiveTotalDiscrepancy), wireEvidenceJSON,
+		obsModel, st.RequestID); err != nil {
 		return s.latchPersistenceHaltLocked("reconcile request usage", err)
+	}
+
+	var attemptRemaining int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM stage_a_requests WHERE attempt_id = ? AND unconfirmed_locked = 1`, attemptID).Scan(&attemptRemaining); err != nil {
+		return s.latchPersistenceHaltLocked("count attempt remaining unconfirmed", err)
+	}
+	if attemptRemaining == 0 {
+		if _, err := tx.ExecContext(ctx, `UPDATE stage_a_attempts SET has_unconfirmed_accounting = 0 WHERE attempt_id = ?`, attemptID); err != nil {
+			return s.latchPersistenceHaltLocked("clear attempt unconfirmed flag", err)
+		}
 	}
 
 	var remaining int
@@ -3376,6 +3547,120 @@ func (s *StageAStore) ReconcileUnconfirmedRequestUsage(ctx context.Context, st S
 	}
 	if err := tx.Commit(); err != nil {
 		return s.latchPersistenceHaltLocked("commit reconcile usage", err)
+	}
+	return nil
+}
+
+// ListUsageReconciliations returns all append-only usage reconciliation audit entries chronologically.
+func (s *StageAStore) ListUsageReconciliations(ctx context.Context) ([]StageAUsageReconciliationRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT reconciliation_id, request_id, prior_status, prior_usage_confirmed, prior_unconfirmed_locked,
+		       prompt_tokens, completion_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens,
+		       extra_tokens, total_tokens, positive_total_discrepancy, wire_usage_evidence_json,
+		       source_evidence_ref, reconciled_at_utc
+		FROM stage_a_usage_reconciliations
+		ORDER BY rowid ASC
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []StageAUsageReconciliationRecord
+	for rows.Next() {
+		var (
+			r                                        StageAUsageReconciliationRecord
+			priorStatus                              string
+			priorConf, priorLocked, posDisc          int
+			crTok, cwTok, rTok                       sql.NullInt64
+			evJSON                                   string
+		)
+		if err := rows.Scan(
+			&r.ReconciliationID, &r.RequestID, &priorStatus, &priorConf, &priorLocked,
+			&r.PromptTokens, &r.CompletionTokens, &crTok, &cwTok, &rTok,
+			&r.ExtraTokens, &r.TotalTokens, &posDisc, &evJSON,
+			&r.SourceEvidenceRef, &r.ReconciledAtUTC,
+		); err != nil {
+			return nil, err
+		}
+		r.PriorStatus = StageARequestStatus(priorStatus)
+		r.PriorUsageConfirmed = priorConf == 1
+		r.PriorUnconfirmedLocked = priorLocked == 1
+		r.CacheReadTokens = nullIntToPtr(crTok)
+		r.CacheWriteTokens = nullIntToPtr(cwTok)
+		r.ReasoningTokens = nullIntToPtr(rTok)
+		r.PositiveTotalDiscrepancy = posDisc == 1
+		if strings.TrimSpace(evJSON) != "" {
+			var ev StageAWireUsageEvidence
+			if err := json.Unmarshal([]byte(evJSON), &ev); err != nil {
+				return nil, fmt.Errorf("decode reconciliation wire evidence: %w", err)
+			}
+			r.WireUsageEvidence = &ev
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func ensureStageACompatSchema(ctx context.Context, db *sql.DB) error {
+	rows, err := db.QueryContext(ctx, `PRAGMA table_info(stage_a_requests)`)
+	if err != nil {
+		return err
+	}
+	cols := map[string]bool{}
+	for rows.Next() {
+		var cid int
+		var name, ctype string
+		var notNull int
+		var dflt sql.NullString
+		var pk int
+		if err := rows.Scan(&cid, &name, &ctype, &notNull, &dflt, &pk); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		cols[name] = true
+	}
+	_ = rows.Close()
+	if !cols["positive_total_discrepancy"] {
+		if _, err := db.ExecContext(ctx, `ALTER TABLE stage_a_requests ADD COLUMN positive_total_discrepancy INTEGER NOT NULL DEFAULT 0`); err != nil {
+			return err
+		}
+	}
+	if !cols["wire_usage_evidence_json"] {
+		if _, err := db.ExecContext(ctx, `ALTER TABLE stage_a_requests ADD COLUMN wire_usage_evidence_json TEXT NOT NULL DEFAULT ''`); err != nil {
+			return err
+		}
+	}
+	var recTableCount int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'stage_a_usage_reconciliations'`).Scan(&recTableCount); err != nil {
+		return err
+	}
+	if recTableCount == 0 {
+		if _, err := db.ExecContext(ctx, `
+			CREATE TABLE IF NOT EXISTS stage_a_usage_reconciliations (
+				reconciliation_id TEXT PRIMARY KEY,
+				request_id TEXT NOT NULL REFERENCES stage_a_requests(request_id),
+				prior_status TEXT NOT NULL,
+				prior_usage_confirmed INTEGER NOT NULL,
+				prior_unconfirmed_locked INTEGER NOT NULL,
+				prompt_tokens INTEGER NOT NULL,
+				completion_tokens INTEGER NOT NULL,
+				cache_read_tokens INTEGER,
+				cache_write_tokens INTEGER,
+				reasoning_tokens INTEGER,
+				extra_tokens INTEGER NOT NULL DEFAULT 0,
+				total_tokens INTEGER NOT NULL,
+				positive_total_discrepancy INTEGER NOT NULL DEFAULT 0,
+				wire_usage_evidence_json TEXT NOT NULL DEFAULT '',
+				source_evidence_ref TEXT NOT NULL DEFAULT '',
+				reconciled_at_utc TEXT NOT NULL
+			);
+			CREATE INDEX IF NOT EXISTS idx_stage_a_usage_reconciliations_request
+				ON stage_a_usage_reconciliations(request_id);
+		`); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -3469,7 +3754,7 @@ func (s *StageAStore) computeAccountingSummaryLocked(ctx context.Context, q quer
 
 	rows, err := q.QueryContext(ctx, `
 		SELECT status, is_retry, forwarded, prompt_tokens, completion_tokens, cache_read_tokens, cache_write_tokens,
-		       reasoning_tokens, extra_tokens, total_tokens, usage_confirmed, unconfirmed_locked,
+		       reasoning_tokens, extra_tokens, total_tokens, positive_total_discrepancy, usage_confirmed, unconfirmed_locked,
 		       sub2api_actual_cost_usd, catalog_estimate_usd, effective_time_ms
 		FROM stage_a_requests`+whereReq, args...)
 	if err != nil {
@@ -3510,19 +3795,23 @@ func (s *StageAStore) computeAccountingSummaryLocked(ctx context.Context, q quer
 			isRetry, fwd int
 			pTok, cTok   sql.NullInt64
 			crTok, cwTok sql.NullInt64
-			rTok         sql.NullInt64
-			extraTok     int64
-			tTok         sql.NullInt64
-			uConf, uLock int
-			actualUSD    sql.NullFloat64
-			catUSD       sql.NullFloat64
-			effMS        sql.NullInt64
+			rTok           sql.NullInt64
+			extraTok       int64
+			tTok           sql.NullInt64
+			posDisc        int
+			uConf, uLock   int
+			actualUSD      sql.NullFloat64
+			catUSD         sql.NullFloat64
+			effMS          sql.NullInt64
 		)
 		if err := rows.Scan(&status, &isRetry, &fwd, &pTok, &cTok, &crTok, &cwTok,
-			&rTok, &extraTok, &tTok, &uConf, &uLock, &actualUSD, &catUSD, &effMS); err != nil {
+			&rTok, &extraTok, &tTok, &posDisc, &uConf, &uLock, &actualUSD, &catUSD, &effMS); err != nil {
 			return StageAAccountingSummary{}, err
 		}
 		sum.RequestsAttempted++
+		if posDisc == 1 {
+			sum.PositiveTotalDiscrepancyRequests++
+		}
 		if isRetry == 1 {
 			sum.RequestsRetry++
 		}
@@ -3731,7 +4020,8 @@ func (s *StageAStore) ListRequests(ctx context.Context) ([]StageARequestRecord, 
 		       status, model_id, route_id, upstream_provider_id, upstream_response_model,
 		       finish_reason, failure_class, prompt_tokens, completion_tokens,
 		       cache_read_tokens, cache_write_tokens, cache_inclusive_in_prompt,
-		       reasoning_tokens, extra_tokens, total_tokens, usage_confirmed, unconfirmed_locked,
+		       reasoning_tokens, extra_tokens, total_tokens, positive_total_discrepancy, wire_usage_evidence_json,
+		       usage_confirmed, unconfirmed_locked,
 		       sub2api_billing_record_id, sub2api_actual_cost_usd, catalog_estimate_usd,
 		       wall_duration_ms, excluded_upstream_wait_ms, effective_time_ms,
 		       started_at_utc, finished_at_utc
@@ -3746,8 +4036,10 @@ func (s *StageAStore) ListRequests(ctx context.Context) ([]StageARequestRecord, 
 		var (
 			r                                    StageARequestRecord
 			phaseStr, statusStr, failStr         string
-			isRetry, cacheInc, uConf, uLock      int
+			isRetry, cacheInc, posDisc           int
+			uConf, uLock                         int
 			pTok, cTok, crTok, cwTok, rTok, tTok sql.NullInt64
+			evJSON                               string
 			actUSD, catUSD                       sql.NullFloat64
 			effMS                                sql.NullInt64
 		)
@@ -3756,7 +4048,7 @@ func (s *StageAStore) ListRequests(ctx context.Context) ([]StageARequestRecord, 
 			&statusStr, &r.ModelID, &r.RouteID, &r.UpstreamProviderID, &r.UpstreamResponseModel,
 			&r.FinishReason, &failStr, &pTok, &cTok,
 			&crTok, &cwTok, &cacheInc,
-			&rTok, &r.ExtraTokens, &tTok, &uConf, &uLock,
+			&rTok, &r.ExtraTokens, &tTok, &posDisc, &evJSON, &uConf, &uLock,
 			&r.Sub2APIBillingRecordID, &actUSD, &catUSD,
 			&r.WallDurationMS, &r.ExcludedUpstreamWaitMS, &effMS,
 			&r.StartedAtUTC, &r.FinishedAtUTC,
@@ -3768,6 +4060,14 @@ func (s *StageAStore) ListRequests(ctx context.Context) ([]StageARequestRecord, 
 		r.FailureClass = StageAFailureClass(failStr)
 		r.IsRetry = isRetry == 1
 		r.CacheInclusiveInPrompt = cacheInc == 1
+		r.PositiveTotalDiscrepancy = posDisc == 1
+		if strings.TrimSpace(evJSON) != "" {
+			var ev StageAWireUsageEvidence
+			if err := json.Unmarshal([]byte(evJSON), &ev); err != nil {
+				return nil, fmt.Errorf("decode request wire usage evidence: %w", err)
+			}
+			r.WireUsageEvidence = &ev
+		}
 		r.UsageConfirmed = uConf == 1
 		r.UnconfirmedLocked = uLock == 1
 		r.PromptTokens = nullIntToPtr(pTok)
@@ -4211,19 +4511,31 @@ type stageAProvider struct {
 
 type stageARequestIDKey struct{}
 
-type stageATransport struct{ store *StageAStore }
+type stageATransport struct {
+	store           *StageAStore
+	routeID         string
+	expectedModelID string
+}
 
 func (t stageATransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	id, _ := req.Context().Value(stageARequestIDKey{}).(string)
-	if id == "" {
+	obs, _ := req.Context().Value(stageAWireObserverKey{}).(*stageAWireUsageObserver)
+	if id == "" || obs == nil {
 		return nil, ErrStageANoValidAuthorization
+	}
+	if err := obs.beginRoundTrip(id, t.routeID, t.expectedModelID); err != nil {
+		return nil, err
 	}
 	if err := t.store.markRequestForwarded(req.Context(), id, true); err != nil {
 		return nil, err
 	}
 	req = req.Clone(req.Context())
 	req.Header.Set("X-Request-ID", id)
-	return http.DefaultTransport.RoundTrip(req)
+	resp, err := http.DefaultTransport.RoundTrip(req)
+	if err == nil && resp != nil {
+		obs.attachResponse(resp, req.Header.Get("Accept"))
+	}
+	return resp, err
 }
 
 func (p *stageAProvider) bind(m config.ResolvedModel) (protocol.Provider, error) {
@@ -4239,7 +4551,11 @@ func (p *stageAProvider) bind(m config.ResolvedModel) (protocol.Provider, error)
 		return nil, ErrStageANoValidAuthorization
 	}
 	p.upstream, err = provider.FromModel(m, provider.Options{HTTPClient: &http.Client{
-		Transport:     stageATransport{store: p.store},
+		Transport: stageATransport{
+			store:           p.store,
+			routeID:         StageARouteID(p.model),
+			expectedModelID: p.model.ModelID,
+		},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}})
 	if err != nil {
@@ -4273,21 +4589,24 @@ func (p *stageAProvider) Complete(ctx context.Context, req protocol.ProviderRequ
 	if err := p.store.RecordRequestStart(ctx, StageARequestStart{RequestID: id, AttemptID: p.attemptID, ModelID: p.model.ModelID, RouteID: StageARouteID(p.model), IsRetry: p.retry, CacheInclusiveInPrompt: true, StartedAt: started, metered: true}); err != nil {
 		return protocol.ProviderResponse{}, err
 	}
-	resp, callErr := p.upstream.Complete(context.WithValue(ctx, stageARequestIDKey{}, id), req)
+	routeID := StageARouteID(p.model)
+	obs := newStageAWireUsageObserver(id, routeID, p.model.ModelID)
+	callCtx := context.WithValue(ctx, stageARequestIDKey{}, id)
+	callCtx = context.WithValue(callCtx, stageAWireObserverKey{}, obs)
+	resp, callErr := p.upstream.Complete(callCtx, req)
 	st := StageARequestSettlement{RequestID: id, Status: StageARequestSucceeded, CacheInclusiveInPrompt: true, FinishReason: resp.FinishReason, WallDurationMS: time.Since(started).Milliseconds()}
 	if callErr != nil {
 		st.Status, st.FailureClass = StageARequestFailed, stageAProviderFailure(callErr)
-	} else if u := resp.Usage; u.InputUsage != nil && u.InputUsage.CompleteInputs == 1 && u.InputUsage.CompleteOutputs == 1 && u.InputUsage.InvalidTotals == 0 && u.InputUsage.Read.Invalid == 0 && u.InputUsage.Ordinary.Invalid == 0 {
-		// Core treats contradictory totals as invalid; do not settle them here.
-		total, err := sumStageATokens(u.PromptTokens, u.CompletionTokens)
-		if err == nil && u.TotalTokens >= *total {
-			st.PromptTokens, st.CompletionTokens = &u.PromptTokens, &u.CompletionTokens
-			st.ExtraTokens = u.TotalTokens - *total
-			if u.InputUsage.Read.Known == 1 {
-				st.CacheReadTokens = &u.InputUsage.Read.Tokens
-			}
-			st.UsageConfirmed = true
-		}
+	} else if chk := obs.evaluateSettlement(id, routeID, p.model.ModelID, resp.Usage); chk.Confirmed {
+		st.PromptTokens = chk.PromptTokens
+		st.CompletionTokens = chk.CompletionTokens
+		st.CacheReadTokens = chk.CacheReadTokens
+		st.ReasoningTokens = chk.ReasoningTokens
+		st.ExtraTokens = chk.ExtraTokens
+		st.PositiveTotalDiscrepancy = chk.PositiveTotalDiscrepancy
+		st.WireUsageEvidence = chk.Evidence
+		st.UpstreamResponseModel = chk.ObservedResponseModel
+		st.UsageConfirmed = true
 	}
 	settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()

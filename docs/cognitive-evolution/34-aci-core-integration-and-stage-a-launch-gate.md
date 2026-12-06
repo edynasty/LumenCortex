@@ -219,3 +219,31 @@ Round 2 自验：四条回归均在基线 `378e4b45ceadfdff51f025f2dfe5956010b80
   - 未取得可归因的远端 Sub2API `usage_logs` 导出并执行 `ReconcileSub2APIBilling` 前，`ActualCostUSD` 严格保持 `UNKNOWN`；严禁使用共享 Key 汇总差额推算或以目录价冒充实际账单；
   - 仅费用尚未对账不构成启动阻断；Token 用量未确认锁死（`unconfirmed_locked`）、持久化失败停机、路由漂移、握手 `|delta| > 2`、安全/隐私与 `HarmRateUpperBound <= 0.10` 等全部既有硬门禁继续严格有效。
 - **保持不变的执行与隔离边界**：仅 `P3-DEV-01..08`（`CorpusManifestSHA256 = 184c9c0bf3ab30238440ccd392ad48120b5b1fcd871eae709511d128cdaf06bf`）、`<= 18` 逻辑运行、并发 `1`、单题 `300 s`、`MaxSteps = 16`、A.1 基线 `2–6/8` 自动进入 A.2（`0–1/8` 或 `7–8/8` 停止）、`<= 2` 次/任务基础设施恢复、禁止对正常 Verifier 失败重跑、无累计美元/请求/Token 人工硬封顶、`StatisticalClaimAllowed = false`、`StageBAuthorized = false`、`ProductionACIEnabled = false`、不触碰 Holdout、不合并 `main`。
+
+---
+
+## 5. Owner 补充裁决（2026-12-06：Positive Token Discrepancy Compatibility — 修订方案 A）
+
+> **保留历史原则**：上文 §2–§4、历史候选 `a7168ab57e18a6126e93735d4f1a23f24bf14b76` 及 `99f98db1397e14c5741d450e85d6aacd576e8861`（Handshake #1 首条请求 `hs-73b375d3df9156fc-request-9613012739030bc6` 返回 `prompt_tokens=80, completion_tokens=1, reasoning_tokens=1, total_tokens=140` 触发 `ErrStageAUnconfirmedAccountingLocked` 停机现场）全部完整保留，绝不覆写。
+
+- **问题根因与不放松共享协议原则**：
+  - 上游 `https://ai.edynasty.asia/v1` 对 `deepseek-v4.1-flash` 返回 `total_tokens (140) > prompt_tokens (80) + completion_tokens (1)`；
+  - Core 共享 `provider/internal/wireusage`（`OpenAI.Usage()`）严格保留对所有 `total_tokens != prompt_tokens + completion_tokens` 置 `InvalidTotals = 1` 且以 `max()` 规范化 `Usage.TotalTokens` 的原有行为，**不得修改共享 Provider 协议**；
+  - 因此 Stage A 独立计量层不可仅凭规范化后的 `Usage.TotalTokens >= PromptTokens + CompletionTokens` 放行，必须通过绑定单次请求 `(RequestID, RouteID, ExpectedModelID)` 的原生线协议计量观察器（`stageAWireUsageObserver`）直接核验原始 HTTP/SSE 响应计数。
+- **唯一放行条件（8 项必须同时满足）**：
+  1. 原始 `prompt_tokens` 明确存在且为非负 `int64`；
+  2. 原始 `completion_tokens` 明确存在且为非负 `int64`；
+  3. 原始 `total_tokens` 明确存在且为非负 `int64`；
+  4. 全部计数满足非负整数及无溢出约束；
+  5. 缓存计数无冲突且无畸形；
+  6. 原始 `total_tokens > prompt_tokens + completion_tokens`（严格大于）；
+  7. 原始响应与当前 `RequestID`、`RouteID`、`deepseek-v4.1-flash` 精确匹配；
+  8. 无 SSE 截断、无错误事件、无重复/冲突 JSON 键或跨分片冲突计数等协议异常。
+- **计量与审计约束**：
+  - `ExtraTokens = WireTotalTokens - PromptTokens - CompletionTokens`，保守总量记为 `WireTotalTokens`；
+  - 持久化 `PositiveTotalDiscrepancy = true` 异常标记与最小原始计数证据（`StageAWireUsageEvidence`），**不宣称 `ExtraTokens` 产生原因已确认，不归入 `reasoning_tokens` 或 `cache_tokens`，不记录隐藏推理正文或完整敏感请求/响应正文**；
+  - 原始负向差额（即使被 Core `max()` 规范化）、缺失/非法/溢出计数、缓存冲突、重复键/冲突分片、SSE 截断、请求串线、模型/路由漂移及其他 `InvalidTotals` 一律继续触发 `ErrStageAUnconfirmedAccountingLocked`；
+  - `ReconcileUnconfirmedRequestUsage` 强制追加写入 `stage_a_usage_reconciliations` 不可变审计表，保留原始未确认状态，多锁未清零前不得解除全局锁，支持重复与重启幂等。
+- **旧现场对账与继任执行规则**：
+  - 先对原请求 `hs-73b375d3df9156fc-request-9613012739030bc6` 执行合法对账（`Prompt=80, Completion=1, Reasoning=1, Extra=59, Total=140, Cache=UNKNOWN, ActualCostUSD=UNKNOWN`）并将旧握手尝试正式结案；
+  - 因旧账本已消费 `hs-73b375d3df9156fc` 一次性派发且其预注册密码学摘要绑定旧候选 `99f98db1397e14c5741d450e85d6aacd576e8861`，在 GPT-6.2 Sol High 差量复验通过后创建明确关联旧实验的继任运行，最多额外执行 1 组 2 条握手请求（新旧累计 `<= 3` 条握手请求），握手不通过立即停止，通过后按既有边界执行 8 题基线及条件允许的 8 题探索。
