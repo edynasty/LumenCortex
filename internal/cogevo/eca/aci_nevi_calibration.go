@@ -3,6 +3,7 @@ package eca
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha1"
 	"crypto/sha256"
 	"crypto/subtle"
 	"database/sql"
@@ -239,8 +240,8 @@ type EmpiricalArmReceipt struct {
 // Sol R10 P1-4), assigns the exploration or paired-baseline arm strictly BEFORE engine.NewSession /
 // engine.RunAgent (Sol R9 P1-2), enforces preregistered 1:1 baseline-treatment pairing (Sol R10 P1-3),
 // seals private launch attestation metadata in Core SQLite, verifies workspace file mutations match
-// Core's committed per-file publish results, enforces strict single-run + spend parity, and seals
-// the evidence cutoff (Sol R4–R12).
+// Core's committed SQLite `derived_origins` per-file blob-digest provenance, enforces strict
+// single-run + spend parity, and seals the evidence cutoff (Sol R4–R13).
 //
 // Mid-session controlled-exploration delivery (ExplorationPipelineConfig != nil || EligibleStepIndex > 0)
 // fails closed with ErrCoreStepHookNotWired because Core's typed source-bound step-boundary hook is
@@ -271,6 +272,9 @@ type DevEpisodeLaunchOptions struct {
 	ProviderFactory      func(config.ResolvedModel) (protocol.Provider, error)
 	ArmProviderFactory   func(config.ResolvedModel, PreRegisteredArmAssignment) (protocol.Provider, error)
 	ApproveProjectChecks bool
+	// LSPServers optionally starts host-explicit language servers on the launcher-owned isolated
+	// workspace before engine.RunAgent (stopped automatically when engine.Close runs).
+	LSPServers []runtime.LSPConfig
 	// BaselineControl, when true, launches a paired ArmNoMemoryControl baseline episode registered
 	// in the ledger's trusted paired-baseline table (requires a preregistered PairID and non-nil
 	// AgentOptions executing >= 1 model request; Sol R9 P1-3, Sol R10 P1-3).
@@ -682,6 +686,7 @@ func materializeIsolatedDevRunDirs(isolationRoot string, files map[string]string
 	}
 	for _, args := range [][]string{
 		{"init"},
+		{"config", "core.autocrlf", "false"},
 		{"config", "user.email", "aci-p3@offline.local"},
 		{"config", "user.name", "ACI Phase 3"},
 		{"add", "."},
@@ -721,160 +726,122 @@ func normalizeWorkspaceRelativeTarget(workspaceRoot, raw string) (string, bool) 
 	return clean, true
 }
 
-// extractCommittedPublishedPaths extracts ONLY file paths that Core's edit engine actually
-// committed/published in c.Result — NEVER crediting unexecuted or pre-commit-failed RawArgs
-// declarations (Sol R12 P1-3):
-//   - On monitor.OK:
-//     * apply_patch: JSON array `[{"path": rel, ...}]` (internal/toolset/patch.go)
-//     * write_file / replace_in_file: JSON object `{"path": rel, ...}` (internal/toolset/files.go)
-//     * edit_lines / edit_go / lsp_rename: JSON object `{"files": [{"path": rel, "changed": ..., "published": ..., "created": ..., "deleted": ...}]}` (internal/toolset/editing.go)
-//   - On non-OK (monitor.Failed / monitor.Unknown):
-//     * ONLY structured Core formatCommitFailurePayload JSON `{"files": [{"path": rel, "published": bool, "wrote": bool, "publishState": ...}]}` entries where `published || wrote || publishState in {partial, uncertain, rollback_failed}` are credited; pre-commit failures (e.g. old_text not found, CodeConflict, CodeUnknownRev) earn ZERO credit.
-func extractCommittedPublishedPaths(workspaceRoot string, c monitor.Call) []string {
-	raw := strings.TrimSpace(c.Result)
-	if raw == "" {
-		return nil
-	}
-	seen := make(map[string]bool)
-	var out []string
-	add := func(rawPath string) {
-		if norm, ok := normalizeWorkspaceRelativeTarget(workspaceRoot, rawPath); ok && !seen[norm] {
-			seen[norm] = true
-			out = append(out, norm)
-		}
-	}
-	if c.Outcome == monitor.OK {
-		switch c.Tool {
-		case "apply_patch":
-			var items []struct {
-				Path string `json:"path"`
-			}
-			if err := json.Unmarshal([]byte(raw), &items); err == nil {
-				for _, it := range items {
-					add(it.Path)
-				}
-			}
-			return out
-		case "write_file", "replace_in_file":
-			var obj struct {
-				Path string `json:"path"`
-			}
-			if err := json.Unmarshal([]byte(raw), &obj); err == nil {
-				add(obj.Path)
-			}
-			return out
-		case "edit_lines", "edit_go", "lsp_rename":
-			var obj struct {
-				Files []struct {
-					Path      string `json:"path"`
-					Changed   bool   `json:"changed"`
-					Published bool   `json:"published"`
-					Created   bool   `json:"created"`
-					Deleted   bool   `json:"deleted"`
-				} `json:"files"`
-			}
-			if err := json.Unmarshal([]byte(raw), &obj); err == nil {
-				for _, f := range obj.Files {
-					if f.Changed || f.Published || f.Created || f.Deleted {
-						add(f.Path)
-					}
-				}
-			}
-			return out
-		default:
-			var obj struct {
-				Path  string `json:"path"`
-				Files []struct {
-					Path      string `json:"path"`
-					Changed   bool   `json:"changed"`
-					Published bool   `json:"published"`
-					Wrote     bool   `json:"wrote"`
-					Created   bool   `json:"created"`
-					Deleted   bool   `json:"deleted"`
-				} `json:"files"`
-			}
-			if err := json.Unmarshal([]byte(raw), &obj); err == nil {
-				if len(obj.Files) > 0 {
-					for _, f := range obj.Files {
-						if f.Changed || f.Published || f.Wrote || f.Created || f.Deleted {
-							add(f.Path)
-						}
-					}
-				} else if obj.Path != "" {
-					add(obj.Path)
-				}
-			}
-			return out
-		}
-	}
-	// Non-OK outcome: credit ONLY files that Core's structured commit-failure receipt proves were
-	// actually written or partially/uncertainly published on disk.
-	var failObj struct {
-		Files []struct {
-			Path         string `json:"path"`
-			Published    bool   `json:"published"`
-			Wrote        bool   `json:"wrote"`
-			PublishState string `json:"publishState"`
-		} `json:"files"`
-	}
-	if err := json.Unmarshal([]byte(raw), &failObj); err == nil {
-		for _, f := range failObj.Files {
-			if f.Published || f.Wrote ||
-				f.PublishState == "partial" ||
-				f.PublishState == "uncertain" ||
-				f.PublishState == "rollback_failed" {
-				add(f.Path)
-			}
-		}
-	}
-	return out
+func gitBlobSHA1(body string) string {
+	h := sha1.New()
+	_, _ = fmt.Fprintf(h, "blob %d\x00", len(body))
+	_, _ = h.Write([]byte(body))
+	return hex.EncodeToString(h.Sum(nil))
 }
 
-// verifyWorkspaceMutationsAttributedToSession rejects unattributed external workspace edits:
-// if finalFiles differ from initialFiles, the session must have executed either a started
-// non-denied shell command or committed edit tool calls whose Core publish-result records in
-// c.Result cover EVERY modified file (NEVER trusting unexecuted/failed RawArgs; Sol R10 P1-4,
-// Sol R11 P1-4, Sol R12 P1-3).
-func verifyWorkspaceMutationsAttributedToSession(workspaceRoot string, initialFiles, finalFiles map[string]string, authRec *PublicSessionRecord) error {
-	changed := make(map[string]bool)
+// verifyWorkspaceMutationsAttributedToSession rejects unattributed external workspace edits by
+// verifying Core's committed SQLite `derived_origins` per-file execution provenance edges
+// (`kind = 'file'` joined with `kind = 'execution'`), NEVER parsing tool display text or trusting
+// unexecuted/no-op tool results (Sol R10 P1-4, Sol R11 P1-4, Sol R12 P1-3, Sol R13 P1-1 & P2-3):
+//   - For every file whose final on-disk content differs from InitialFiles (or was deleted), the
+//     session MUST have a committed `kind = 'file'` edge (`<relPath>@<gitBlobSHA1>`, or
+//     `<relPath>@-` for deletions) whose latest committed blob digest equals the exact final
+//     measured Git blob SHA-1 on disk.
+//   - For Core file-tier tools (`post_ref` carrying a `;cm=` causal-sandwich seal, e.g.
+//     `apply_patch`, `write_file`, `replace_in_file`, `edit_lines`), ONLY `;cm=proven` with
+//     `lineage_complete = 1`, `coverage = 'complete'`, and `outcome = 'completed'` earns credit;
+//     no-op patches (`;cm=none`, 0 file edges), pre-commit failures (0 file edges), and uncertain
+//     or dirty writes (`;cm=unknown`) earn ZERO credit and invalidate prior credit on that path.
+//   - For Core workspace-tier tools (no `;cm=` seal, e.g. `bash`, `lsp_rename`, `edit_go`), ONLY
+//     committed executions with `lineage_complete = 1`, `coverage = 'complete'`, and
+//     `outcome IN ('completed', 'failed')` earn credit — naturally supporting `lsp_rename` and
+//     `AgentOptions.Deadline` annotations without fragile display-text JSON parsing.
+func verifyWorkspaceMutationsAttributedToSession(ctx context.Context, dbPath, sessionID string, initialFiles, finalFiles map[string]string) error {
+	changed := make(map[string]string)
 	for fn, body := range finalFiles {
 		if orig, ok := initialFiles[fn]; !ok || orig != body {
-			changed[filepath.ToSlash(filepath.Clean(fn))] = true
+			changed[filepath.ToSlash(filepath.Clean(fn))] = gitBlobSHA1(body)
 		}
 	}
 	for fn := range initialFiles {
 		if _, ok := finalFiles[fn]; !ok {
-			changed[filepath.ToSlash(filepath.Clean(fn))] = true
+			changed[filepath.ToSlash(filepath.Clean(fn))] = "-"
 		}
 	}
 	if len(changed) == 0 {
 		return nil
 	}
-	if authRec == nil || authRec.Session == nil {
-		return fmt.Errorf("%w: workspace files mutated without an authoritative session record", ErrCalibrationSplitContamination)
+	if strings.TrimSpace(dbPath) == "" || strings.TrimSpace(sessionID) == "" {
+		return fmt.Errorf("%w: workspace files mutated without an authoritative SQLite session provenance database", ErrCalibrationSplitContamination)
 	}
-	shellTools := map[string]bool{"bash": true, "run_command": true, "shell": true}
-	editTools := map[string]bool{"write_file": true, "replace_in_file": true, "apply_patch": true, "edit_lines": true, "edit_go": true, "lsp_rename": true}
-	editedTargets := make(map[string]bool)
-	for _, c := range monitor.Calls(authRec.Session) {
-		if c.NotStarted || c.Outcome == monitor.Denied {
+	db, err := openSQLiteSnapshotDB(dbPath, false)
+	if err != nil {
+		return fmt.Errorf("%w: open SQLite provenance db for workspace mutation verification: %v", ErrCalibrationSplitContamination, err)
+	}
+	defer db.Close()
+	if !sqliteTableExists(db, "derived_origins") {
+		return fmt.Errorf("%w: SQLite database missing derived_origins table required to attribute workspace mutations", ErrCalibrationSplitContamination)
+	}
+	rows, err := db.QueryContext(ctx, `SELECT f.target_ref, f.lineage_complete,
+		COALESCE(e.post_ref, ''), COALESCE(e.coverage, ''), COALESCE(e.outcome, '')
+		FROM derived_origins f
+		JOIN derived_origins e
+		  ON e.session_id = f.session_id
+		 AND e.kind = 'execution'
+		 AND e.execution_id = f.execution_id
+		WHERE f.session_id = ?
+		  AND f.kind = 'file'
+		ORDER BY f.id ASC`, sessionID)
+	if err != nil {
+		return fmt.Errorf("%w: query derived_origins file provenance edges: %v", ErrCalibrationSplitContamination, err)
+	}
+	defer rows.Close()
+
+	latestCommittedBlob := make(map[string]string)
+	for rows.Next() {
+		var targetRef, postRef, coverage, outcome string
+		var lineageComplete int
+		if err := rows.Scan(&targetRef, &lineageComplete, &postRef, &coverage, &outcome); err != nil {
+			return fmt.Errorf("%w: scan derived_origins file provenance edge: %v", ErrCalibrationSplitContamination, err)
+		}
+		at := strings.LastIndexByte(targetRef, '@')
+		if at <= 0 || at+1 >= len(targetRef) {
 			continue
 		}
-		if shellTools[c.Tool] {
-			return nil
+		rawPath := targetRef[:at]
+		blob := strings.TrimSpace(targetRef[at+1:])
+		if blob == "" {
+			continue
 		}
-		if c.Mutating || editTools[c.Tool] {
-			for _, published := range extractCommittedPublishedPaths(workspaceRoot, c) {
-				editedTargets[published] = true
-			}
+		normPath, ok := normalizeWorkspaceRelativeTarget("", rawPath)
+		if !ok {
+			continue
+		}
+		isFileTier := strings.HasPrefix(postRef, "files:") || strings.Contains(postRef, ";cm=")
+		var proven bool
+		if isFileTier {
+			proven = strings.HasSuffix(postRef, ";cm=proven") &&
+				lineageComplete == 1 &&
+				coverage == "complete" &&
+				outcome == "completed"
+		} else {
+			proven = lineageComplete == 1 &&
+				coverage == "complete" &&
+				(outcome == "completed" || outcome == "failed")
+		}
+		if proven {
+			latestCommittedBlob[normPath] = blob
+		} else {
+			delete(latestCommittedBlob, normPath)
 		}
 	}
-	if len(editedTargets) == 0 {
-		return fmt.Errorf("%w: isolated workspace files mutated despite 0 committed/published mutating or shell tool results in session (read-only and pre-commit-failed calls cannot explain file changes)", ErrCalibrationSplitContamination)
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("%w: iterate derived_origins file provenance edges: %v", ErrCalibrationSplitContamination, err)
 	}
-	for fn := range changed {
-		if !editedTargets[fn] {
-			return fmt.Errorf("%w: isolated workspace file %q mutated outside committed session published edit results", ErrCalibrationSplitContamination, fn)
+	if len(latestCommittedBlob) == 0 {
+		return fmt.Errorf("%w: isolated workspace files mutated despite 0 committed proven file-provenance edges in derived_origins (no-op, read-only, unproven, and pre-commit-failed calls cannot explain file changes)", ErrCalibrationSplitContamination)
+	}
+	for fn, wantBlob := range changed {
+		gotBlob, ok := latestCommittedBlob[fn]
+		if !ok {
+			return fmt.Errorf("%w: isolated workspace file %q mutated without a committed proven file-provenance edge in derived_origins", ErrCalibrationSplitContamination, fn)
+		}
+		if gotBlob != wantBlob {
+			return fmt.Errorf("%w: isolated workspace file %q final blob digest %s does not match latest committed session file-provenance blob %s", ErrCalibrationSplitContamination, fn, wantBlob, gotBlob)
 		}
 	}
 	return nil
@@ -1450,6 +1417,13 @@ func (l *ExplorationEpisodeLedger) LaunchAndRegisterDevEpisode(
 		finalOutput        string
 	)
 	if opts.AgentOptions != nil {
+		for _, lspCfg := range opts.LSPServers {
+			lspCfg.Workspace = ""
+			if _, lspErr := engine.LSPStart(ctx, handle.ID, lspCfg); lspErr != nil {
+				_ = engine.Close()
+				return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf("nevi calibration: engine.LSPStart(%s): %w", lspCfg.LanguageID, lspErr)
+			}
+		}
 		ranAgent = true
 		agentRes, runErr := engine.RunAgent(ctx, handle.ID, *opts.AgentOptions)
 		if runErr != nil {
@@ -1520,7 +1494,7 @@ func (l *ExplorationEpisodeLedger) LaunchAndRegisterDevEpisode(
 	if opts.BaselineControl && totalModelRequests < 1 {
 		return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf("%w: BaselineControl launch must execute at least 1 model request", ErrCalibrationSplitContamination)
 	}
-	if err := verifyWorkspaceMutationsAttributedToSession(canonicalWS, l.devTasks[tid].InitialFiles, finalFiles, authRec); err != nil {
+	if err := verifyWorkspaceMutationsAttributedToSession(ctx, dbPath, sid, l.devTasks[tid].InitialFiles, finalFiles); err != nil {
 		return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, err
 	}
 	evDigest, committedMaxSeq, err := computeAuthoritativeSessionEvidenceDigest(authRec)

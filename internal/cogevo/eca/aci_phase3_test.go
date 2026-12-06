@@ -1381,6 +1381,213 @@ func TestACIPhase3_02_FullGroundedExperienceLearningLoop(t *testing.T) {
 			scOut.LifecycleAfter != eca.SchemaCandidate {
 			t.Fatalf("Sol R12 P1-4 regression: newer scope_changed row MUST supersede earlier closed failure for same check_id and stay UNKNOWN: %+v", scOut)
 		}
+
+		// Sol R13 P1-2 regression (two-step chronological attempt-order supersession):
+		// Step A binds a REAL closed runtime completion-gate failure of the exact learned command
+		// (`python3 test_reconcile.py`), setting hasAuthoritFail=true on Step A. Then Step B (a
+		// second turn on the same session with NO intervening edit and NO passing rerun) records a
+		// newer `scope_changed` non-closed completion-gate attempt for that exact command. The
+		// later non-closed gate MUST clear the earlier recorded failure so finalization returns
+		// VerdictStatus="unknown" with 0 false counterexamples and 0 L2 conflict items!
+		wsTwoStep := t.TempDir()
+		tsFiles := buggyFiles()
+		tsFiles["test_reconcile.py"] = "from fees import split_fee_cents\n" +
+			"class ReconciliationDriftError(Exception): pass\n" +
+			"raise ReconciliationDriftError('two_step_gate_test')\n"
+		writeFixtureFiles(t, wsTwoStep, tsFiles)
+		initP3GitRepo(t, wsTwoStep)
+		if err := os.WriteFile(filepath.Join(wsTwoStep, config.FileName), []byte(`{"checks":{"reconcile":{"kind":"test","command":"python3 test_reconcile.py"}}}`), 0o644); err != nil {
+			t.Fatalf("Sol R13 P1-2 write checks config: %v", err)
+		}
+		tsXDG := t.TempDir()
+		if resolved, rErr := filepath.EvalSymlinks(tsXDG); rErr == nil {
+			tsXDG = resolved
+		}
+		tsLCDir := filepath.Join(tsXDG, "lumencortex")
+		if err := os.MkdirAll(tsLCDir, 0o755); err != nil {
+			t.Fatalf("Sol R13 P1-2 mkdir xdg: %v", err)
+		}
+		tsGlobalCfg, _ := json.Marshal(map[string]any{
+			"trustedWorkspaces": []string{wsTwoStep},
+			"model":             "offline/scripted",
+			"providers": map[string]any{
+				"offline": map[string]any{
+					"settings": map[string]any{"baseURL": "http://127.0.0.1:9/v1"},
+					"models":   map[string]any{"scripted": map[string]any{"modelID": "scripted"}},
+				},
+			},
+		})
+		if err := os.WriteFile(filepath.Join(tsLCDir, config.FileName), tsGlobalCfg, 0o644); err != nil {
+			t.Fatalf("Sol R13 P1-2 write global config: %v", err)
+		}
+		t.Setenv("XDG_CONFIG_HOME", tsXDG)
+		tsStateDir := t.TempDir()
+		tsProv := &p3ScriptedProvider{
+			model: "scripted",
+			responses: []protocol.ProviderResponse{
+				// Turn 1: fail, probe, edit fees.py, finish -> triggers closed failing completion gate (Step A).
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "ts1", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 test_reconcile.py"}`)}}}},
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "ts2", Name: "read_file", Arguments: json.RawMessage(`{"path":"fees.py","start_line":1,"end_line":5}`)}}}},
+				{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "ts3", Name: "replace_in_file", Arguments: json.RawMessage(`{"path":"fees.py","old_text":"    per_leg = total_fee // legs\n    # BUG: remainder_dropped_truncation\n    return [per_leg for _ in range(legs)]","new_text":"    per_leg, rem = divmod(total_fee, legs)\n    return [per_leg + (1 if i < rem else 0) for i in range(legs)]"}`)}}}},
+				{Message: protocol.Message{Content: "Applied fee repair; awaiting completion gate (Step A)."}},
+				// Turn 2: no intervening edit, no passing rerun -> triggers second completion gate (Step B).
+				{Message: protocol.Message{Content: "Re-verifying without further edits (Step B)."}},
+			},
+		}
+		tsEng, err := runtime.Open(runtime.Options{
+			Workspace: wsTwoStep,
+			RepoDir:   tsStateDir,
+			ProviderFactory: func(config.ResolvedModel) (protocol.Provider, error) {
+				return tsProv, nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("Sol R13 P1-2 runtime.Open: %v", err)
+		}
+		tsCheckState, err := tsEng.CheckApprovalState(ctx)
+		if err != nil || len(tsCheckState.Checks) == 0 {
+			tsEng.Close()
+			t.Fatalf("Sol R13 P1-2 CheckApprovalState: err=%v checks=%d", err, len(tsCheckState.Checks))
+		}
+		if _, err := tsEng.ApproveChecks(ctx, runtime.ApproveChecksRequest{
+			SetDigest:  tsCheckState.SetDigest,
+			ApprovedBy: runtime.ApprovedByUser,
+			Actor:      "aci-phase3-sol-r13-p1-2",
+		}); err != nil {
+			tsEng.Close()
+			t.Fatalf("Sol R13 P1-2 ApproveChecks: %v", err)
+		}
+		tsHandle, err := tsEng.NewSession(ctx, runtime.SessionOptions{Goal: "Sol R13 P1-2 two-step gate supersession"})
+		if err != nil {
+			tsEng.Close()
+			t.Fatalf("Sol R13 P1-2 NewSession: %v", err)
+		}
+		if _, err := tsEng.RunAgent(ctx, tsHandle.ID, runtime.AgentOptions{
+			Policy:   "full",
+			ModelRef: "offline/scripted",
+			MaxSteps: 8,
+			Verification: &runtime.VerificationOptions{
+				MaxRepairs: 0,
+			},
+		}); err == nil {
+			tsEng.Close()
+			t.Fatalf("Sol R13 P1-2 expected RunAgent turn 1 to fail completion gate (Step A)")
+		}
+		time.Sleep(5 * time.Millisecond)
+		if _, err := tsEng.RunAgent(ctx, tsHandle.ID, runtime.AgentOptions{
+			Policy:   "full",
+			ModelRef: "offline/scripted",
+			MaxSteps: 4,
+			Input:    "Confirm completion gate status without modifying files.",
+			Verification: &runtime.VerificationOptions{
+				MaxRepairs: 0,
+			},
+		}); err == nil {
+			tsEng.Close()
+			t.Fatalf("Sol R13 P1-2 expected RunAgent turn 2 to fail completion gate (Step B)")
+		}
+		tsDB := filepath.Join(tsEng.StateInfo().Path, "lumencortex.db")
+		tsEng.Close()
+
+		// Positive control before flipping Step B: both Step A and Step B are closed failures -> VerdictStatus == "failed".
+		tsPreRecs, err := eca.LoadPublicSessionRecordsFromSQLite(tsDB, false)
+		if err != nil {
+			t.Fatalf("Sol R13 P1-2 load pre-flip sqlite: %v", err)
+		}
+		var tsPreRec *eca.PublicSessionRecord
+		for _, r := range tsPreRecs {
+			if r.Session != nil && r.Session.ID == tsHandle.ID {
+				tsPreRec = r
+				break
+			}
+		}
+		if tsPreRec == nil {
+			t.Fatalf("Sol R13 P1-2 missing pre-flip session %s", tsHandle.ID)
+		}
+		tsPreSteps, err := eca.ConvertPublicSessionToACISteps(tsPreRec, eca.PublicEvidenceOptions{})
+		if err != nil {
+			t.Fatalf("Sol R13 P1-2 convert pre-flip steps: %v", err)
+		}
+		var obsFalseSteps int
+		for _, stp := range tsPreSteps {
+			if stp.VerifyPassedState == eca.ObsFalse {
+				obsFalseSteps++
+			}
+		}
+		if obsFalseSteps < 2 {
+			t.Fatalf("Sol R13 P1-2 setup requires >=2 VerifyPassedState=ObsFalse steps (Step A + Step B), got %d", obsFalseSteps)
+		}
+		sessionDBs[tsHandle.ID] = tsDB
+		clonedSchemaTSPre := *artifact.Precedent.Schema
+		clonedArtTSPre := *artifact
+		clonedArtTSPre.Precedent.Schema = &clonedSchemaTSPre
+		clonedArtTSPre.CompetingEpistemicItems = append([]eca.EpistemicItem(nil), artifact.CompetingEpistemicItems...)
+		preOut, err := eca.ReplicateLearnedPrecedent(ctx, &clonedArtTSPre, tsPreRec, eca.ReplicationEvidenceRequest{
+			LineageRoot:           "lineage_sol_r13_p1_2_pre_flip",
+			DistinguishingContext: "two_step_closed_fail_control",
+			RequireIndependent:    true,
+			SnapshotWorld:         snapshotFor(&clonedArtTSPre),
+		})
+		if err != nil {
+			t.Fatalf("Sol R13 P1-2 pre-flip replication err: %v", err)
+		}
+		if preOut.VerdictStatus != "failed" || !preOut.CounterexampleRecorded {
+			t.Fatalf("Sol R13 P1-2 positive control failed: closed failure on Step A+B must return failed, got %+v", preOut)
+		}
+
+		// Now flip ONLY the latest (Step B) runtime eval_results row to episode_status='scope_changed'
+		// while Step A's earlier eval_results row remains 'closed' + 'failed' with NO intervening edit
+		// or passing rerun. Step B's non-closed attempt MUST clear Step A's recorded failure!
+		rawTSDB, err := sql.Open("sqlite3", tsDB)
+		if err != nil {
+			t.Fatalf("Sol R13 P1-2 open tsDB: %v", err)
+		}
+		var latestEvalSeq int64
+		if err := rawTSDB.QueryRow(`SELECT MAX(seq) FROM eval_results WHERE session_id = ? AND provenance = 'runtime'`, tsHandle.ID).Scan(&latestEvalSeq); err != nil || latestEvalSeq <= 0 {
+			rawTSDB.Close()
+			t.Fatalf("Sol R13 P1-2 query latest eval_results seq: seq=%d err=%v", latestEvalSeq, err)
+		}
+		resUpd, err := rawTSDB.Exec(`UPDATE eval_results SET episode_status = 'scope_changed' WHERE session_id = ? AND seq = ?`, tsHandle.ID, latestEvalSeq)
+		rawTSDB.Close()
+		if err != nil {
+			t.Fatalf("Sol R13 P1-2 update Step B episode_status: %v", err)
+		}
+		if n, _ := resUpd.RowsAffected(); n != 1 {
+			t.Fatalf("Sol R13 P1-2 expected 1 updated Step B eval_results row, got %d", n)
+		}
+
+		tsPostRecs, err := eca.LoadPublicSessionRecordsFromSQLite(tsDB, false)
+		if err != nil {
+			t.Fatalf("Sol R13 P1-2 reload post-flip sqlite: %v", err)
+		}
+		var tsPostRec *eca.PublicSessionRecord
+		for _, r := range tsPostRecs {
+			if r.Session != nil && r.Session.ID == tsHandle.ID {
+				tsPostRec = r
+				break
+			}
+		}
+		if tsPostRec == nil {
+			t.Fatalf("Sol R13 P1-2 missing post-flip session %s", tsHandle.ID)
+		}
+		clonedSchemaTSPost := *artifact.Precedent.Schema
+		clonedArtTSPost := *artifact
+		clonedArtTSPost.Precedent.Schema = &clonedSchemaTSPost
+		clonedArtTSPost.CompetingEpistemicItems = append([]eca.EpistemicItem(nil), artifact.CompetingEpistemicItems...)
+		postOut, err := eca.ReplicateLearnedPrecedent(ctx, &clonedArtTSPost, tsPostRec, eca.ReplicationEvidenceRequest{
+			LineageRoot:           "lineage_sol_r13_p1_2_post_flip",
+			DistinguishingContext: "two_step_scope_changed_must_not_trigger",
+			RequireIndependent:    true,
+			SnapshotWorld:         snapshotFor(&clonedArtTSPost),
+		})
+		if err != nil {
+			t.Fatalf("Sol R13 P1-2 post-flip replication err: %v", err)
+		}
+		if !postOut.FailureMatched || !postOut.ProbeMatched || !postOut.RepairAttempted ||
+			postOut.VerdictStatus != "unknown" || postOut.CounterexampleRecorded || postOut.L2ConflictItemAdded ||
+			postOut.LifecycleAfter != eca.SchemaCandidate {
+			t.Fatalf("Sol R13 P1-2 regression: Step B non-closed scope_changed gate MUST clear Step A's earlier closed failure and stay UNKNOWN with 0 counterexamples/L2 conflicts: %+v", postOut)
+		}
 	}
 
 	// Sol R3 P1-2 regression: routing a missing/fabricated origin session ID to a valid DB with no
@@ -2690,6 +2897,232 @@ func TestACIPhase3_03_NEVIColdStartAndControlledExplorationCalibration(t *testin
 		})
 		if err != nil || !goodPatchLaunch.VerifierPassed {
 			t.Fatalf("Sol R11 P1-4 positive check: apply_patch updating fees.py must pass cleanly, err=%v passed=%v", err, goodPatchLaunch.VerifierPassed)
+		}
+
+		// Sol R13 P1-1 regression A: a successful NO-OP apply_patch (`old_text == new_text` on
+		// fees.py, Outcome=monitor.OK, Core post_ref=";cm=none", 0 file edges in derived_origins)
+		// MUST NOT excuse an external write to fees.py!
+		isoNoopPatchRoot := t.TempDir()
+		patchNoopArgs, _ := json.Marshal(map[string]any{
+			"patches": []map[string]any{{
+				"path":      "fees.py",
+				"operation": "update",
+				"edits": []map[string]any{{
+					"old_text": dev01.InitialFiles["fees.py"],
+					"new_text": dev01.InitialFiles["fees.py"],
+				}},
+			}},
+		})
+		if _, _, err := expLedger.LaunchAndRegisterDevEpisode(ctx, eca.DevEpisodeLaunchOptions{
+			TaskID:        "P3-DEV-01",
+			IsolationRoot: isoNoopPatchRoot,
+			StateDir:      t.TempDir(),
+			StratumKey:    "applicable_precedent",
+			Goal:          "No-op apply_patch on fees.py must NOT earn publication credit for external write",
+			LaunchedAt:    launchAt,
+			ProviderFactory: func(config.ResolvedModel) (protocol.Provider, error) {
+				return &p3ScriptedProvider{
+					model: "scripted",
+					responses: []protocol.ProviderResponse{
+						{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "ap_noop", Name: "apply_patch", Arguments: patchNoopArgs}}}},
+						{Message: protocol.Message{Content: "No-op apply_patch finished."}},
+					},
+					onComplete: func(callIdx int) {
+						if callIdx != 1 {
+							return
+						}
+						entries, rerr := os.ReadDir(isoNoopPatchRoot)
+						if rerr != nil {
+							return
+						}
+						for _, e := range entries {
+							if e.IsDir() && strings.HasPrefix(e.Name(), "aci-p3-emp-run-") {
+								_ = os.WriteFile(filepath.Join(isoNoopPatchRoot, e.Name(), "ws", "fees.py"), []byte(dev01.GoodPatchFiles["fees.py"]), 0o644)
+							}
+						}
+					},
+				}, nil
+			},
+			AgentOptions: &runtime.AgentOptions{
+				Policy:   "full",
+				ModelRef: "offline/scripted",
+				MaxSteps: 6,
+			},
+		}); !errors.Is(err, eca.ErrCalibrationSplitContamination) {
+			t.Fatalf("Sol R13 P1-1A regression: no-op apply_patch on fees.py MUST NOT excuse external edit to fees.py; got %v", err)
+		}
+
+		// Sol R13 P1-1 regression B: even when the session REALLY commits a write to fees.py
+		// (producing a proven derived_origins file edge for wrong bytes), an external overwrite
+		// changing fees.py to GoodPatchFiles["fees.py"] mismatches the committed Git blob SHA-1
+		// and MUST fail closed with ErrCalibrationSplitContamination!
+		isoOverwriteRoot := t.TempDir()
+		writeWrongArgs, _ := json.Marshal(map[string]any{
+			"path":    "fees.py",
+			"content": dev01.InitialFiles["fees.py"] + "\n# harmless comment only; bug remains\n",
+		})
+		if _, _, err := expLedger.LaunchAndRegisterDevEpisode(ctx, eca.DevEpisodeLaunchOptions{
+			TaskID:        "P3-DEV-01",
+			IsolationRoot: isoOverwriteRoot,
+			StateDir:      t.TempDir(),
+			StratumKey:    "applicable_precedent",
+			Goal:          "External overwrite after real session write must fail committed blob digest check",
+			LaunchedAt:    launchAt,
+			ProviderFactory: func(config.ResolvedModel) (protocol.Provider, error) {
+				return &p3ScriptedProvider{
+					model: "scripted",
+					responses: []protocol.ProviderResponse{
+						{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "wf_wrong", Name: "write_file", Arguments: writeWrongArgs}}}},
+						{Message: protocol.Message{Content: "Wrote comment-only change."}},
+					},
+					onComplete: func(callIdx int) {
+						if callIdx != 1 {
+							return
+						}
+						entries, rerr := os.ReadDir(isoOverwriteRoot)
+						if rerr != nil {
+							return
+						}
+						for _, e := range entries {
+							if e.IsDir() && strings.HasPrefix(e.Name(), "aci-p3-emp-run-") {
+								_ = os.WriteFile(filepath.Join(isoOverwriteRoot, e.Name(), "ws", "fees.py"), []byte(dev01.GoodPatchFiles["fees.py"]), 0o644)
+							}
+						}
+					},
+				}, nil
+			},
+			AgentOptions: &runtime.AgentOptions{
+				Policy:   "full",
+				ModelRef: "offline/scripted",
+				MaxSteps: 6,
+			},
+		}); !errors.Is(err, eca.ErrCalibrationSplitContamination) {
+			t.Fatalf("Sol R13 P1-1B regression: external overwrite after real session write MUST fail blob digest verification; got %v", err)
+		}
+
+		// Sol R13 P2-3a regression: valid apply_patch WITH AgentOptions.Deadline set (where Core's
+		// deadline.go appends a trailing runtime line to the array tool result) MUST pass cleanly
+		// because attribution uses Core SQLite derived_origins rather than display-text JSON!
+		deadlineAt := time.Now().Add(2 * time.Minute)
+		deadlinePatchLaunch, _, err := expLedger.LaunchAndRegisterDevEpisode(ctx, eca.DevEpisodeLaunchOptions{
+			TaskID:        "P3-DEV-01",
+			IsolationRoot: t.TempDir(),
+			StateDir:      t.TempDir(),
+			StratumKey:    "applicable_precedent",
+			Goal:          "apply_patch with AgentOptions.Deadline set must pass via derived_origins",
+			LaunchedAt:    launchAt,
+			ProviderFactory: func(config.ResolvedModel) (protocol.Provider, error) {
+				return &p3ScriptedProvider{
+					model: "scripted",
+					responses: []protocol.ProviderResponse{
+						{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "ap_deadline", Name: "apply_patch", Arguments: patchGoodArgs}}}},
+						{Message: protocol.Message{Content: "Updated fees.py under active AgentOptions.Deadline."}},
+					},
+				}, nil
+			},
+			AgentOptions: &runtime.AgentOptions{
+				Policy:   "full",
+				ModelRef: "offline/scripted",
+				MaxSteps: 6,
+				Deadline: &deadlineAt,
+			},
+		})
+		if err != nil || !deadlinePatchLaunch.VerifierPassed {
+			t.Fatalf("Sol R13 P2-3a regression: valid apply_patch with AgentOptions.Deadline MUST succeed cleanly, err=%v passed=%v", err, deadlinePatchLaunch.VerifierPassed)
+		}
+
+		// Sol R13 P2-3b regression: real Core lsp_rename (whose display payload uses {"applied":...}
+		// instead of {"files":...}) MUST pass cleanly via committed derived_origins file provenance!
+		fakeLSPBin := filepath.Join(t.TempDir(), "fake-lsp")
+		buildLSP := exec.Command("go", "build", "-o", fakeLSPBin, "./internal/lsp/testdata/fakeserver")
+		buildLSP.Dir = filepath.Join("..", "..", "..")
+		if out, bErr := buildLSP.CombinedOutput(); bErr != nil {
+			t.Fatalf("Sol R13 P2-3b build fake-lsp: %v (%s)", bErr, string(out))
+		}
+		isoLSPRoot := t.TempDir()
+		renameEditFile := filepath.Join(t.TempDir(), "rename_edit.json")
+		lspRenameArgs, _ := json.Marshal(map[string]any{
+			"path":     "fees.py",
+			"line":     1,
+			"column":   5,
+			"new_name": "split_fee_cents",
+		})
+		lspLaunch, _, err := expLedger.LaunchAndRegisterDevEpisode(ctx, eca.DevEpisodeLaunchOptions{
+			TaskID:        "P3-DEV-01",
+			IsolationRoot: isoLSPRoot,
+			StateDir:      t.TempDir(),
+			StratumKey:    "applicable_precedent",
+			Goal:          "Real Core lsp_rename updating fees.py must pass cleanly via derived_origins",
+			LaunchedAt:    launchAt,
+			LSPServers: []runtime.LSPConfig{{
+				LanguageID: "python",
+				Command:    fakeLSPBin,
+				Args:       []string{"-rename-file", renameEditFile},
+			}},
+			ProviderFactory: func(config.ResolvedModel) (protocol.Provider, error) {
+				return &p3ScriptedProvider{
+					model: "scripted",
+					onRequest: func(callIdx int, _ protocol.ProviderRequest) {
+						if callIdx != 0 {
+							return
+						}
+						entries, rerr := os.ReadDir(isoLSPRoot)
+						if rerr != nil {
+							return
+						}
+						for _, e := range entries {
+							if e.IsDir() && strings.HasPrefix(e.Name(), "aci-p3-emp-run-") {
+								targetPath := filepath.Join(isoLSPRoot, e.Name(), "ws", "fees.py")
+								if resolved, sErr := filepath.EvalSymlinks(targetPath); sErr == nil {
+									targetPath = resolved
+								}
+								splitLines := strings.Split(dev01.InitialFiles["fees.py"], "\n")
+								endLine := len(splitLines) - 1
+								endChar := len(splitLines[endLine])
+								wsEdit := map[string]any{
+									"changes": map[string]any{
+										"file://" + filepath.ToSlash(targetPath): []map[string]any{{
+											"range": map[string]any{
+												"start": map[string]int{"line": 0, "character": 0},
+												"end":   map[string]int{"line": endLine, "character": endChar},
+											},
+											"newText": dev01.GoodPatchFiles["fees.py"],
+										}},
+									},
+								}
+								rawEdit, _ := json.Marshal(wsEdit)
+								_ = os.WriteFile(renameEditFile, rawEdit, 0o644)
+							}
+						}
+					},
+					responses: []protocol.ProviderResponse{
+						{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "lsp_ren_1", Name: "lsp_rename", Arguments: lspRenameArgs}}}},
+						{Message: protocol.Message{Content: "Updated fees.py via lsp_rename."}},
+					},
+				}, nil
+			},
+			AgentOptions: &runtime.AgentOptions{
+				Policy:   "full",
+				ModelRef: "offline/scripted",
+				MaxSteps: 6,
+			},
+		})
+		if err != nil || !lspLaunch.VerifierPassed {
+			t.Fatalf("Sol R13 P2-3b regression: real Core lsp_rename updating fees.py MUST succeed cleanly via derived_origins, err=%v passed=%v", err, lspLaunch.VerifierPassed)
+		}
+		lspRecs, lErr := eca.LoadPublicSessionRecordsFromSQLite(lspLaunch.DBPath, false)
+		if lErr != nil || len(lspRecs) == 0 {
+			t.Fatalf("Sol R13 P2-3b load lsp session db: err=%v len=%d", lErr, len(lspRecs))
+		}
+		foundLSPRenameApplied := false
+		for _, m := range lspRecs[0].Session.Msgs {
+			if m.Role == "tool" && strings.Contains(m.Content, `"applied"`) && strings.Contains(m.Content, `"fees.py"`) {
+				foundLSPRenameApplied = true
+				break
+			}
+		}
+		if !foundLSPRenameApplied {
+			t.Fatalf("Sol R13 P2-3b expected real Core lsp_rename tool result with \"applied\" payload in persisted session")
 		}
 
 		// 6. Sol R11 P1-1 regression: pure Locator-Only projection contract for future Core hook

@@ -1331,12 +1331,20 @@ func evaluatePostRepairVerdict(
 			//  - a gate timeout/infra error (status='error') stays distinct from 'failed' and NEVER
 			//    creates a false counterexample or L2 conflict.
 			if seq >= lastMutatingSeq {
-				bound, evAt, infraErr := verificationFailureBoundToObligation(dbPath, sessionID, tsByVersion, st, calls, lastMutatingSeq, lastMutAt, seq, sig, expectedErrClass, requiredRecheckCmd)
+				bound, evAt, superseded := verificationFailureBoundToObligation(dbPath, sessionID, tsByVersion, st, calls, lastMutatingSeq, lastMutAt, seq, sig, expectedErrClass, requiredRecheckCmd)
 				if bound {
 					hasAuthoritFail = true
 					failedSeq = seq
 					failedAt = evAt
-				} else if !infraErr {
+				} else if superseded {
+					// A later non-closed (scope_changed/open/interrupted), non-domain error
+					// (error/spec_unapproved), or passing gate/recheck attempt for this
+					// obligation supersedes any earlier recorded failure in attempt order
+					// (Sol R13 P1-2).
+					hasAuthoritFail = false
+					failedSeq = 0
+					failedAt = time.Time{}
+				} else {
 					if out, passSeq, passAt, ok := latestRecheckOutcome(calls, lastMutatingSeq, seq, requiredRecheckCmd); ok && out == monitor.OK && passSeq > failedSeq && (failedAt.IsZero() || (!passAt.IsZero() && passAt.After(failedAt))) {
 						hasAuthoritFail = false
 						failedSeq = 0
@@ -1398,8 +1406,9 @@ func evaluatePostRepairVerdict(
 	}
 	if hasAuthoritFail && failedSeq > 0 {
 		// A strictly later passing rerun of the exact learned failure command (with no
-		// intervening edit and no subsequent closed runtime gate 'failed' of that command)
-		// supersedes the earlier failure (Sol R5 P1-3, Sol R8 P1-3, Sol R9 P1-4).
+		// intervening edit and no subsequent closed runtime gate 'failed' of that command),
+		// OR a later non-closed/error/passing runtime gate episode for this obligation,
+		// supersedes the earlier failure in attempt order (Sol R5–R13).
 		gateStatus, gateAt, gateFound := latestGateEvalOutcomeForCommand(dbPath, sessionID, lastMutAt, time.Time{}, requiredRecheckCmd)
 		if out, passSeq, passAt, ok := latestRecheckOutcome(calls, lastMutatingSeq, 0, requiredRecheckCmd); ok && out == monitor.OK && passSeq > failedSeq {
 			if failedAt.IsZero() || (!passAt.IsZero() && passAt.After(failedAt)) {
@@ -1408,7 +1417,10 @@ func evaluatePostRepairVerdict(
 				}
 			}
 		}
-		if gateFound && gateStatus == "passed" && !gateAt.IsZero() && !failedAt.IsZero() && gateAt.After(failedAt) {
+		if gateFound && (gateStatus == "passed" || gateStatus == "error" || gateStatus == "non_closed") && !gateAt.IsZero() && (failedAt.IsZero() || !gateAt.Before(failedAt)) {
+			return "unknown", 0
+		}
+		if strings.TrimSpace(requiredRecheckCmd) == "" && latestTopLevelGateSuperseded(dbPath, sessionID, lastMutAt, failedAt) {
 			return "unknown", 0
 		}
 		return "failed", failedSeq
@@ -1672,6 +1684,83 @@ func inspectCurrentGateAttemptEvalRows(dbPath, sessionID string, afterAt, before
 	return failedLogs, latestFailedAt, hasFailed, hasNonDomainErr, totalRows
 }
 
+func latestTopLevelGateSuperseded(dbPath, sessionID string, afterAt, failedAt time.Time) bool {
+	if strings.TrimSpace(dbPath) == "" || strings.TrimSpace(sessionID) == "" {
+		return false
+	}
+	db, err := openSQLiteSnapshotDB(dbPath, false)
+	if err != nil {
+		return false
+	}
+	defer db.Close()
+	if !sqliteTableExists(db, "eval_results") {
+		return false
+	}
+	rows, err := db.Query(`SELECT status, episode_id, episode_status, at FROM eval_results WHERE session_id = ? AND (work_unit_id IS NULL OR work_unit_id = '') AND provenance = 'runtime' ORDER BY seq ASC`, sessionID)
+	if err != nil {
+		return false
+	}
+	defer rows.Close()
+	type epRow struct {
+		status   string
+		epStatus string
+		at       time.Time
+	}
+	var (
+		latestEpID string
+		latestAt   time.Time
+		byEp       = make(map[string][]epRow)
+		lastRow    epRow
+		hasAny     bool
+	)
+	for rows.Next() {
+		var rowStatus, rawAt string
+		var rawEpID, rawEpStatus sql.NullString
+		if err := rows.Scan(&rowStatus, &rawEpID, &rawEpStatus, &rawAt); err != nil {
+			continue
+		}
+		evalAt, parseErr := time.Parse(time.RFC3339Nano, strings.TrimSpace(rawAt))
+		if parseErr != nil {
+			continue
+		}
+		if !afterAt.IsZero() && evalAt.Before(afterAt) {
+			continue
+		}
+		epID := strings.TrimSpace(rawEpID.String)
+		r := epRow{
+			status:   strings.TrimSpace(rowStatus),
+			epStatus: strings.TrimSpace(rawEpStatus.String),
+			at:       evalAt,
+		}
+		hasAny = true
+		lastRow = r
+		if !evalAt.Before(latestAt) {
+			latestAt = evalAt
+		}
+		if epID != "" {
+			latestEpID = epID
+			byEp[epID] = append(byEp[epID], r)
+		}
+	}
+	if !hasAny || (!failedAt.IsZero() && latestAt.Before(failedAt)) {
+		return false
+	}
+	if latestEpID == "" {
+		return lastRow.epStatus != "closed" || lastRow.status != "failed"
+	}
+	epRows := byEp[latestEpID]
+	hasClosedFail := false
+	for _, r := range epRows {
+		if r.epStatus != "closed" {
+			return true
+		}
+		if r.status == "failed" {
+			hasClosedFail = true
+		}
+	}
+	return !hasClosedFail
+}
+
 func verificationFailureBoundToObligation(
 	dbPath, sessionID string,
 	tsByVersion map[int64]*PublicTaskStateSnapshot,
@@ -1683,7 +1772,7 @@ func verificationFailureBoundToObligation(
 	sig StructuralSignature,
 	expectedErrClass string,
 	requiredRecheckCmd string,
-) (bound bool, evidenceAt time.Time, infraError bool) {
+) (bound bool, evidenceAt time.Time, superseded bool) {
 	var stepMaxAt time.Time
 	var verifyStatus string
 	var gateChecks []string
@@ -1707,11 +1796,11 @@ func verificationFailureBoundToObligation(
 	if reqCmd != "" {
 		// Compare top-level runtime completion-gate evaluations (line-1 "$ <spec.Command>" in
 		// eval_results -> artifacts(kind='log'), immune to stdout/stderr diagnostic text) against
-		// post-mutation tool executions of reqCmd in causal timestamp order (Sol R5–R12):
+		// post-mutation tool executions of reqCmd in causal timestamp order (Sol R5–R13):
 		//  - A later closed runtime gate 'failed' of reqCmd supersedes an earlier tool rerun.
-		//  - A later runtime gate 'error' (e.g. timeout) or non-closed episode ('scope_changed',
-		//    'interrupted', 'open') is kept distinct from 'failed' and NEVER creates a repair
-		//    counterexample or L2 conflict.
+		//  - A later runtime gate 'passed', 'error' (e.g. timeout), or non-closed episode
+		//    ('scope_changed', 'interrupted', 'open') supersedes any earlier recorded failure
+		//    in attempt order and NEVER creates a repair counterexample or L2 conflict.
 		//  - An unrelated gate check (whose line 1 is another command) produces gateFound=false,
 		//    so an earlier passing tool rerun of reqCmd is NEVER overridden by same-exception or
 		//    diagnostic-text echoes from another check.
@@ -1721,21 +1810,28 @@ func verificationFailureBoundToObligation(
 			switch gateStatus {
 			case "failed":
 				return true, gateAt, false
-			case "error", "non_closed":
+			case "passed", "error", "non_closed":
 				return false, gateAt, true
 			default:
 				return false, gateAt, false
 			}
 		}
 		if toolFound {
-			return toolOut == monitor.Failed, toolAt, false
+			switch toolOut {
+			case monitor.Failed:
+				return true, toolAt, false
+			case monitor.OK:
+				return false, toolAt, true
+			default:
+				return false, toolAt, false
+			}
 		}
 	}
 	// Commandless / fallback attribution MUST bind strictly to the current completion gate's exact
 	// top-level runtime eval_results rows (matching Verification.Attempts[len-1].Checks, bound to
 	// the latest gate episode_id, excluding work-unit checks, and refusing any non-closed episode).
 	// Aggregate VerificationRecord.Status + diagnostic text alone, or missing/unbound gate rows,
-	// MUST stay UNKNOWN and NEVER establish a domain counterexample (Sol R9–R12).
+	// MUST stay UNKNOWN and NEVER establish a domain counterexample (Sol R9–R13).
 	failedLogs, latestFailedAt, hasFailed, hasNonDomainErr, totalRows := inspectCurrentGateAttemptEvalRows(dbPath, sessionID, lastMutAt, stepMaxAt, gateChecks)
 	if totalRows == 0 {
 		return false, stepMaxAt, verifyStatus == "error" || verifyStatus == "spec_unapproved"
