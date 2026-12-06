@@ -30,8 +30,8 @@ type StepBoundaryEvent = agent.StepBoundaryEvent
 // and before the next provider request.
 type StepBoundaryObserver = agent.StepBoundaryObserver
 
-// CognitiveHintExternalSource binds an external frozen precedent artifact cited by an experimental
-// cognitive hint (CORE-ACI-02).
+// CognitiveHintExternalSource describes a cross-store reference. Experimental hint admission
+// rejects these references because the local store cannot enforce their withdrawal.
 type CognitiveHintExternalSource = session.CognitiveHintExternalSource
 
 // ExperimentalCognitiveHintProposal is one bounded, typed, source-bound hint returned by an
@@ -712,8 +712,9 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 		MCP:       mcpRegistry,
 		Subagents: opts.subagents,
 		// Children get no spawn tool, so the list matters only to a thread's run.
-		SubagentAgents:  plan.spawnAgents,
-		Threads:         threadReader{engine: e, sessionID: sessionID, workspace: agentWorkspace},
+		SubagentAgents: plan.spawnAgents,
+		Threads: threadReader{engine: e, sessionID: sessionID, workspace: agentWorkspace,
+			frozenLocators: opts.ExperimentalACI != nil && opts.ExperimentalACI.ExperimentalACIEnabled},
 		Knowledge:       knowledgeAccess,
 		Cognitive:       cognitiveTools,
 		Skills:          newSkillReader(prompt.Skills.Eligible),

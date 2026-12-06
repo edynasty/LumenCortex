@@ -47,11 +47,6 @@ func TestAppendCognitiveHintAtomicAndIdempotent(t *testing.T) {
 		ExpectedFenceEpoch: epoch,
 		Message:            hintMsg,
 		SourceSessionIDs:   []string{"src_prec"},
-		ExternalSources: []CognitiveHintExternalSource{{
-			SourceRef:       "precedent:src_prec@step:2",
-			DerivedFrom:     "sha256:deadbeef",
-			SourceSessionID: "src_prec",
-		}},
 	}
 	seq1, dup1, err := s.AppendCognitiveHint(ctx, writeReq)
 	if err != nil || dup1 || seq1 < 0 {
@@ -70,8 +65,8 @@ func TestAppendCognitiveHintAtomicAndIdempotent(t *testing.T) {
 	}
 	targetRef := fmt.Sprintf("message:consumer:%d", seq1)
 	var edgeCount int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM derived_origins WHERE session_id = 'consumer' AND kind = 'message' AND target_ref = ? AND lineage_complete = 1`, targetRef).Scan(&edgeCount); err != nil || edgeCount != 3 {
-		t.Fatalf("expected 3 atomic derived_origins edges (idempotency + session + external), got count=%d err=%v", edgeCount, err)
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM derived_origins WHERE session_id = 'consumer' AND kind = 'message' AND target_ref = ? AND lineage_complete = 1`, targetRef).Scan(&edgeCount); err != nil || edgeCount != 2 {
+		t.Fatalf("expected 2 atomic derived_origins edges (idempotency + session), got count=%d err=%v", edgeCount, err)
 	}
 
 	// Fail-closed validation checks: wrong role, wrong origin, self-source, missing source, stale owner.
@@ -169,21 +164,6 @@ func TestAppendCognitiveHintFenceEpochAndSourceFenceReject(t *testing.T) {
 		SourceSessionIDs:   []string{"revoked_src"},
 	}); !errors.Is(err, ErrFenced) {
 		t.Fatalf("fenced same-db source: got %v, want ErrFenced", err)
-	}
-
-	// Current epoch but citing fenced source via ExternalSources.SourceSessionID fails closed.
-	if _, _, err := s.AppendCognitiveHint(ctx, CognitiveHintWrite{
-		Owner:              owner,
-		HintID:             "fenced_ext_src",
-		ExpectedFenceEpoch: epochAfter,
-		Message:            hintMsg,
-		ExternalSources: []CognitiveHintExternalSource{{
-			SourceRef:       "precedent:revoked_src@step:1",
-			DerivedFrom:     "sha256:1234",
-			SourceSessionID: "revoked_src",
-		}},
-	}); !errors.Is(err, ErrFenced) {
-		t.Fatalf("fenced external source session: got %v, want ErrFenced", err)
 	}
 
 	// Verify 0 rows committed.
@@ -314,5 +294,119 @@ func TestCognitiveHintRevocationProjectionAndPurgeVacuumZeroBytes(t *testing.T) 
 		if bytes.Contains(raw, []byte(sourceSecret)) {
 			t.Fatalf("raw SQLite artifact %s still contains purged source sentinel after VACUUM", filepath.Base(p))
 		}
+	}
+}
+
+func TestCognitiveHintRejectsExternalAuthorityAfterEligibility(t *testing.T) {
+	ctx := context.Background()
+	source, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer source.Close()
+	episode, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer episode.Close()
+	createSession(t, source, "external_source", "")
+	createSession(t, episode, "consumer", "")
+	sess, _, err := episode.BeginRun(ctx, "consumer", RunStart{RunID: "run_external"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if withdrawn, err := source.SessionWithdrawn(ctx, "external_source"); err != nil || withdrawn {
+		t.Fatalf("pre-eligibility source: withdrawn=%v err=%v", withdrawn, err)
+	}
+	if _, err := source.RevokeSession(ctx, "external_source", "privacy_revoke"); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = episode.AppendCognitiveHint(ctx, CognitiveHintWrite{
+		Owner: RunOwner{SessionID: "consumer", RunID: sess.CurrentRunID, Epoch: sess.RunEpoch}, HintID: "external_hint",
+		Message:         protocol.Message{Role: "user", Origin: protocol.OriginCognitiveHint, Content: "external_source#0"},
+		ExternalSources: []CognitiveHintExternalSource{{SourceRef: "precedent:external_source#0", DerivedFrom: "external", SourceSessionID: "external_source"}},
+	})
+	if !errors.Is(err, ErrInvalid) {
+		t.Fatalf("external hint admitted after source withdrawal: %v", err)
+	}
+	if _, err := episode.ReadFrozenPrecedent(ctx, "consumer", "external_source"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("resolver reached outside its revocation authority: %v", err)
+	}
+	if p := projection(t, episode, "consumer"); len(p.Withheld) != 0 || p.Isolated != "" {
+		t.Fatalf("cross-store denial polluted local projection: %+v", p)
+	}
+	if rows, err := episode.RecentMessages(ctx, "consumer", 10); err != nil || len(rows) != 0 {
+		t.Fatalf("unrevocable copy committed: %v %v", rows, err)
+	}
+}
+
+func TestCognitiveHintExposedEchoIsIsolatedNotErased(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	createSession(t, s, "src", "")
+	sourceThread(t, s, "src")
+	createSession(t, s, "consumer", "")
+	sess, _, err := s.BeginRun(ctx, "consumer", RunStart{RunID: "run1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const echoed = "Diagnostic locator src#0"
+	seq, _, err := s.AppendCognitiveHint(ctx, CognitiveHintWrite{
+		Owner:  RunOwner{SessionID: "consumer", RunID: sess.CurrentRunID, Epoch: sess.RunEpoch},
+		HintID: "hint_exposed", Message: protocol.Message{Role: "user", Origin: protocol.OriginCognitiveHint, Content: echoed},
+		SourceSessionIDs: []string{"src"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := answer(t, s, "consumer", "consumer-a", seq, assistant(echoed)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RevokeSession(ctx, "src", "privacy_revoke"); err != nil {
+		t.Fatal(err)
+	}
+	if p := projection(t, s, "consumer"); p.Isolated != IsolatedExposed {
+		t.Fatalf("exposed echo not isolated: %+v", p)
+	}
+	completed := "completed"
+	if err := s.Update(ctx, "consumer", Patch{Status: &completed}); err != nil {
+		t.Fatal(err)
+	}
+	del, _, err := s.BeginPrivacyDeletion(ctx, []string{"src"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := false
+	for i := 0; i < 32 && !done; i++ {
+		done, err = s.PurgeStep(ctx, del)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !done {
+		t.Fatal("purge did not finish")
+	}
+	rows, err := s.RecentMessages(ctx, "consumer", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var assistantEcho bool
+	for _, row := range rows {
+		if strings.Contains(string(row.JSON), echoed) {
+			if row.Role != "assistant" {
+				t.Fatal("purge retained direct cognitive hint text")
+			}
+			assistantEcho = true
+		}
+	}
+	if !assistantEcho {
+		t.Fatal("purge rewrote an assistant-authored row")
+	}
+	if p := projection(t, s, "consumer"); p.Isolated == "" {
+		t.Fatalf("purge exposed retained assistant echo: %+v", p)
 	}
 }

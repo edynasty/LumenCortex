@@ -3,12 +3,16 @@ package eca
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
+	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/protocol"
 	"github.com/edynasty/LumenCortex/runtime"
 )
@@ -28,7 +32,6 @@ type experimentalLiveExplorationState struct {
 
 	evaluated          bool
 	eligible           bool
-	ineligibleReason   string
 	committedStepIndex int64
 	fenceEpoch         int64
 	preDigest          string
@@ -39,6 +42,7 @@ type experimentalLiveExplorationState struct {
 	expectPayload bool
 	hintID        string
 	payloadSHA    string
+	sources       []string
 
 	postStepCaptured      bool
 	postStepVerified      bool
@@ -51,25 +55,6 @@ func computeExperimentalExplorationHintID(sessionID string, arm ExplorationArm, 
 	h := sha256.New()
 	_, _ = fmt.Fprintf(h, "aci-exp-hint|%s|%s|%d|%s|%d", sessionID, arm, stepIndex, candidateSHA, fenceEpoch)
 	return "aci_exp_" + hex.EncodeToString(h.Sum(nil))[:32]
-}
-
-func sessionExistsInSQLite(ctx context.Context, dbPath, sessionID string) bool {
-	if strings.TrimSpace(dbPath) == "" || strings.TrimSpace(sessionID) == "" {
-		return false
-	}
-	db, err := openSQLiteSnapshotDB(dbPath, false)
-	if err != nil {
-		return false
-	}
-	defer db.Close()
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	var exists int
-	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sessions WHERE id = ?)`, sessionID).Scan(&exists); err != nil {
-		return false
-	}
-	return exists != 0
 }
 
 func (s *experimentalLiveExplorationState) proposeHint(ctx context.Context, ev runtime.StepBoundaryEvent) (*runtime.ExperimentalCognitiveHintProposal, error) {
@@ -104,16 +89,29 @@ func (s *experimentalLiveExplorationState) proposeHint(ctx context.Context, ev r
 	s.mu.Unlock()
 
 	elig, _, ineligibleReason := evaluateEligibleStepOnAuthoritativeRecord(ctx, s.pipelineCfg, authRec, s.eligibleStepIndex)
-	if ineligibleReason != "" {
-		s.mu.Lock()
-		s.ineligibleReason = ineligibleReason
-		s.mu.Unlock()
+	if ineligibleReason != "" || elig.candidate == nil {
 		return nil, nil
 	}
-	if elig.candidate == nil {
-		s.mu.Lock()
-		s.ineligibleReason = "evaluated_candidate_nil"
-		s.mu.Unlock()
+	// An external world is valid for offline replay but cannot authorize intervention under
+	// local fences. Apply the same resolvability criterion to all trigger-matched arms.
+	world, ok := s.pipelineCfg.SnapshotWorld.(*SQLiteSnapshotWorld)
+	loc := elig.candidate.Locator
+	if !ok || world == nil || world.DBPath != s.dbPath || world.Immutable ||
+		len(elig.sources) == 0 || !slices.Contains(elig.sources, loc.SessionID) ||
+		loc.FirstSeq != 0 || loc.LastSeq != 0 || loc.Ordinal != 0 || loc.CallID != "" || !ev.ReadThreadAvailable {
+		return nil, nil
+	}
+	store, err := session.OpenContext(ctx, filepath.Dir(s.dbPath))
+	if err != nil {
+		return nil, err
+	}
+	defer store.Close()
+	for _, id := range elig.sources {
+		if _, err := store.ReadFrozenPrecedent(ctx, s.sessionID, id); err != nil {
+			return nil, nil
+		}
+	}
+	if uint64(ev.FenceEpoch) != elig.fenceEpoch {
 		return nil, nil
 	}
 
@@ -135,26 +133,13 @@ func (s *experimentalLiveExplorationState) proposeHint(ctx context.Context, ev r
 		s.candidateID = elig.candidate.CandidateID
 		s.candidateVersion = elig.candidate.CandidateVersion
 		s.candidateSHA = elig.candidateSHA
+		s.sources = slices.Clone(elig.sources)
 		s.expectPayload = false
 		s.mu.Unlock()
 		return nil, nil
 
 	case ArmACIExplore:
 		hintID := computeExperimentalExplorationHintID(s.sessionID, s.arm, s.eligibleStepIndex, elig.candidateSHA, ev.FenceEpoch)
-		var (
-			sameDBSources []string
-			extSources    []runtime.CognitiveHintExternalSource
-		)
-		srcSID := strings.TrimSpace(elig.candidate.Locator.SessionID)
-		if srcSID != "" && srcSID != s.sessionID && sessionExistsInSQLite(ctx, s.dbPath, srcSID) {
-			sameDBSources = []string{srcSID}
-		} else {
-			extSources = []runtime.CognitiveHintExternalSource{{
-				SourceRef:       "precedent:" + elig.candidate.Locator.Canonical(),
-				DerivedFrom:     "sha256:" + elig.candidateSHA,
-				SourceSessionID: srcSID,
-			}}
-		}
 		s.mu.Lock()
 		s.eligible = true
 		s.committedStepIndex = ev.CommittedStepIndex
@@ -166,13 +151,13 @@ func (s *experimentalLiveExplorationState) proposeHint(ctx context.Context, ev r
 		s.expectPayload = true
 		s.hintID = hintID
 		s.payloadSHA = payloadSHA
+		s.sources = slices.Clone(elig.sources)
 		s.mu.Unlock()
 		return &runtime.ExperimentalCognitiveHintProposal{
 			HintID:             hintID,
 			Content:            payload,
 			ExpectedFenceEpoch: ev.FenceEpoch,
-			SourceSessionIDs:   sameDBSources,
-			ExternalSources:    extSources,
+			SourceSessionIDs:   slices.Clone(elig.sources),
 			ExecuteRepair:      false,
 		}, nil
 
@@ -196,12 +181,15 @@ func (s *experimentalLiveExplorationState) proposeHint(ctx context.Context, ev r
 		s.expectPayload = true
 		s.hintID = hintID
 		s.payloadSHA = payloadSHA
+		s.sources = slices.Clone(elig.sources)
 		s.mu.Unlock()
 		return &runtime.ExperimentalCognitiveHintProposal{
 			HintID:             hintID,
 			Content:            payload,
 			ExpectedFenceEpoch: ev.FenceEpoch,
-			ExecuteRepair:      false,
+			// The neutral text carries no locator, but its existence depends on eligibility.
+			SourceSessionIDs: slices.Clone(elig.sources),
+			ExecuteRepair:    false,
 		}, nil
 
 	default:
@@ -261,11 +249,12 @@ func (s *experimentalLiveExplorationState) finalizeReceipt(
 	payloadSHA := s.payloadSHA
 	reqIdx := s.deliveredRequestIndex
 	hintSeq := s.deliveredHintSeq
+	sources := s.sources
 	payloadDelivered := s.payloadDelivered
 	s.mu.Unlock()
 
 	if !eligible {
-		if err := verifyCommittedCognitiveHintInSQLite(ctx, dbPath, s.sessionID, arm, false, -1, "", ""); err != nil {
+		if err := verifyCommittedCognitiveHintInSQLite(ctx, dbPath, s.sessionID, arm, false, -1, "", "", nil); err != nil {
 			return nil, err
 		}
 		return nil, nil
@@ -274,7 +263,7 @@ func (s *experimentalLiveExplorationState) finalizeReceipt(
 		// Undelivered hint or episode ending before post-step provider request MUST NEVER forge a receipt.
 		return nil, nil
 	}
-	if err := verifyCommittedCognitiveHintInSQLite(ctx, dbPath, s.sessionID, arm, expectPayload, hintSeq, hintID, payloadSHA); err != nil {
+	if err := verifyCommittedCognitiveHintInSQLite(ctx, dbPath, s.sessionID, arm, expectPayload, hintSeq, hintID, payloadSHA, sources); err != nil {
 		return nil, err
 	}
 	steps, err := ConvertPublicSessionToACISteps(authRec, PublicEvidenceOptions{})
@@ -318,6 +307,7 @@ func verifyCommittedCognitiveHintInSQLite(
 	expectedSeq int64,
 	expectedHintID string,
 	expectedPayloadSHA string,
+	expectedSources []string,
 ) error {
 	db, err := openSQLiteSnapshotDB(dbPath, false)
 	if err != nil {
@@ -327,10 +317,15 @@ func verifyCommittedCognitiveHintInSQLite(
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
 
-	rows, err := db.QueryContext(ctx, `
+	rows, err := tx.QueryContext(ctx, `
 		SELECT seq, json FROM session_messages
-		WHERE session_id = ? AND role = 'user' AND json_extract(json, '$.origin') = ?
+		WHERE session_id = ? AND json_extract(json, '$.origin') = ?
 		ORDER BY seq ASC`,
 		sessionID, protocol.OriginCognitiveHint,
 	)
@@ -354,13 +349,33 @@ func verifyCommittedCognitiveHintInSQLite(
 			rows.Close()
 			return fmt.Errorf("%w: unmarshal cognitive hint row: %v", ErrCalibrationSplitContamination, uErr)
 		}
+		if msg.Role != "user" {
+			rows.Close()
+			return fmt.Errorf("%w: committed cognitive hint has invalid role", ErrCalibrationSplitContamination)
+		}
 		found = append(found, hintRow{seq: seq, content: msg.Content})
 	}
-	_ = rows.Close()
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
 
 	if !expectDelivered {
 		if len(found) != 0 {
 			return fmt.Errorf("%w: arm %q must commit 0 cognitive_hint rows, found %d in %q", ErrCalibrationSplitContamination, arm, len(found), sessionID)
+		}
+		// Autonomous pull has no hint row, but its eligibility still used these sources.
+		for _, id := range expectedSources {
+			var visible bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sessions WHERE id = ?)
+				AND NOT EXISTS(SELECT 1 FROM source_fences WHERE scope_kind = 'session' AND scope_ref IN (?, ?))`, id, id, sessionID).Scan(&visible); err != nil {
+				return err
+			}
+			if !visible {
+				return fmt.Errorf("%w: eligibility source missing or withdrawn", ErrCalibrationSplitContamination)
+			}
 		}
 		return nil
 	}
@@ -374,36 +389,43 @@ func verifyCommittedCognitiveHintInSQLite(
 		return fmt.Errorf("%w: arm %q committed cognitive_hint content digest mismatches delivered payload digest", ErrCalibrationSplitContamination, arm)
 	}
 	targetRef := fmt.Sprintf("message:%s:%d", sessionID, expectedSeq)
-	var idempCount int
-	if err := db.QueryRowContext(ctx, `
-		SELECT COUNT(*) FROM derived_origins
-		WHERE session_id = ? AND kind = 'message' AND target_ref = ? AND source_kind = 'artifact' AND source_ref = ? AND lineage_complete = 1`,
-		sessionID, targetRef, "hint:"+expectedHintID,
-	).Scan(&idempCount); err != nil || idempCount != 1 {
-		return fmt.Errorf("%w: missing atomic hint idempotency provenance edge for %s (count=%d err=%v)", ErrCalibrationSplitContamination, targetRef, idempCount, err)
+	if arm == ArmTriggerMatchedPlacebo && strings.Contains(found[0].content, "locator=") {
+		return fmt.Errorf("%w: placebo hint carries a locator", ErrCalibrationSplitContamination)
 	}
-	var srcEdgeCount int
-	if err := db.QueryRowContext(ctx, `
-		SELECT COUNT(*) FROM derived_origins
-		WHERE session_id = ? AND kind = 'message' AND target_ref = ?
-		  AND ((source_kind = 'session') OR (source_kind = 'artifact' AND source_ref LIKE 'precedent:%'))
-		  AND lineage_complete = 1`,
-		sessionID, targetRef,
-	).Scan(&srcEdgeCount); err != nil {
-		return fmt.Errorf("%w: query hint source provenance edges for %s: %v", ErrCalibrationSplitContamination, targetRef, err)
+	if len(expectedSources) == 0 {
+		return fmt.Errorf("%w: cognitive hint has no exact selected source closure", ErrCalibrationSplitContamination)
 	}
-	switch arm {
-	case ArmACIExplore:
-		if srcEdgeCount < 1 {
-			return fmt.Errorf("%w: ArmACIExplore hint %s missing committed precedent provenance edge in derived_origins", ErrCalibrationSplitContamination, targetRef)
+	edges, err := tx.QueryContext(ctx, `SELECT source_kind, source_ref, lineage_complete,
+		(EXISTS(SELECT 1 FROM source_fences WHERE scope_kind = 'session'
+			AND (scope_ref = d.session_id OR (d.source_kind = 'session' AND scope_ref = d.source_ref)))
+			OR (d.source_kind = 'session' AND NOT EXISTS(SELECT 1 FROM sessions WHERE id = d.source_ref)))
+		FROM derived_origins d WHERE session_id = ? AND kind = 'message' AND target_ref = ?`, sessionID, targetRef)
+	if err != nil {
+		return err
+	}
+	defer edges.Close()
+	want := make(map[string]bool, 1+len(expectedSources))
+	want["artifact:hint:"+expectedHintID] = true
+	for _, id := range expectedSources {
+		want["session:"+id] = true
+	}
+	for edges.Next() {
+		var kind, ref string
+		var complete, fenced bool
+		if err := edges.Scan(&kind, &ref, &complete, &fenced); err != nil {
+			return err
 		}
-	case ArmTriggerMatchedPlacebo:
-		if srcEdgeCount != 0 {
-			return fmt.Errorf("%w: ArmTriggerMatchedPlacebo hint %s must carry 0 precedent/session provenance edges, found %d", ErrCalibrationSplitContamination, targetRef, srcEdgeCount)
+		key := kind + ":" + ref
+		if !want[key] || !complete || fenced {
+			return fmt.Errorf("%w: extra, incomplete, or withdrawn cognitive hint provenance", ErrCalibrationSplitContamination)
 		}
-		if strings.Contains(found[0].content, "locator=") {
-			return fmt.Errorf("%w: ArmTriggerMatchedPlacebo hint %s must never carry a locator token", ErrCalibrationSplitContamination, targetRef)
-		}
+		delete(want, key)
+	}
+	if err := edges.Err(); err != nil {
+		return err
+	}
+	if len(want) != 0 {
+		return fmt.Errorf("%w: committed cognitive hint is missing selected provenance", ErrCalibrationSplitContamination)
 	}
 	return nil
 }

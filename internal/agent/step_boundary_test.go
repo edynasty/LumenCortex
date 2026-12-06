@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/protocol"
 )
@@ -126,6 +127,38 @@ func TestStepBoundaryObserverContractAndOrdering(t *testing.T) {
 	wantTimeline := "provider_request_1,step_observer,provider_request_2"
 	if got := strings.Join(timeline, ","); got != wantTimeline {
 		t.Fatalf("ordering mismatch: got %q, want %q", got, wantTimeline)
+	}
+}
+
+func TestStepBoundarySkipsExhaustedBudget(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		steps  int
+		budget config.Budget
+	}{
+		{"tool_calls", 4, config.Budget{MaxToolCalls: 1}},
+		{"model_requests", 4, config.Budget{MaxModelRequests: 1}},
+		{"steps", 1, config.Budget{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := newCognitiveMemoryStore("budget_session")
+			prov := &scriptedProvider{responses: []protocol.ProviderResponse{{Message: protocol.Message{
+				Role: "assistant", ToolCalls: []protocol.ToolCall{{ID: "t1", Name: "bash", Arguments: json.RawMessage(`{"command":"test-pass"}`)}},
+			}}}}
+			observed := 0
+			loop := &Loop{Models: testModels(prov), Tools: fakeTools{}, Store: store,
+				StepObserver: func(context.Context, StepBoundaryEvent) error { observed++; return nil },
+				ExperimentalHintHook: &ExperimentalCognitiveHintHook{ExperimentalACIEnabled: true,
+					ProposeHint: func(_ context.Context, ev StepBoundaryEvent) (*ExperimentalCognitiveHintProposal, error) {
+						return &ExperimentalCognitiveHintProposal{HintID: "budget_hint", Content: "Inspect precedent.", ExpectedFenceEpoch: ev.FenceEpoch}, nil
+					},
+				},
+			}
+			_, err := loop.Run(context.Background(), "budget_session", Options{Session: testRef, RunID: "budget_run", MaxSteps: tc.steps, Budget: tc.budget})
+			if err == nil || len(prov.seen) != 1 || observed != 0 || len(store.hintsByID) != 0 {
+				t.Fatalf("exhausted budget: err=%v requests=%d observer=%d persisted hints=%d", err, len(prov.seen), observed, len(store.hintsByID))
+			}
+		})
 	}
 }
 

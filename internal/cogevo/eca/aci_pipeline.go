@@ -89,6 +89,8 @@ type GroundedStepResult struct {
 	NEVIMode              ACINEVIPolicyMode                `json:"neviMode"`
 	Decision              ACIShadowDecision                `json:"decision"`
 	CompetitionOutcomes   []ACICandidateCompetitionOutcome `json:"competitionOutcomes,omitempty"`
+	// Launcher-only binding of the selected candidate to the closure checked by ValidateExposure.
+	selectedSources []string
 }
 
 // GroundedSessionReplayResult is the deterministic, auditable output of running the full grounded
@@ -454,6 +456,13 @@ func RunGroundedSessionPipeline(
 		}
 
 		dec, outcomes := ctrl.EvaluateShadowCandidates(step, candidates)
+		var selectedSources []string
+		for _, cand := range candidates {
+			if cand.CandidateID == dec.CandidateID && cand.CandidateVersion == dec.CandidateVersion {
+				selectedSources, _ = collectAuthoritativeSources(cand)
+				break
+			}
+		}
 		res.DecisionCounts[string(dec.Decision)]++
 		res.ReasonCounts[string(dec.ReasonCode)]++
 
@@ -471,6 +480,7 @@ func RunGroundedSessionPipeline(
 			NEVIMode:              cfg.NEVIMode,
 			Decision:              dec,
 			CompetitionOutcomes:   outcomes,
+			selectedSources:       selectedSources,
 		})
 	}
 

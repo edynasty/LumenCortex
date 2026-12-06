@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -13,10 +14,8 @@ import (
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
-// CognitiveHintExternalSource records provenance for an external frozen precedent artifact cited by
-// an experimental cognitive hint when the precedent lives outside the isolated single-session SQLite
-// database (CORE-ACI-02). If SourceSessionID is non-empty, AppendCognitiveHint also verifies that no
-// local source fence matches it.
+// CognitiveHintExternalSource describes a cross-store source. AppendCognitiveHint rejects it:
+// a local fence cannot authorize exposure or withdraw copies on behalf of another store.
 type CognitiveHintExternalSource struct {
 	SourceRef       string
 	DerivedFrom     string
@@ -33,7 +32,7 @@ type CognitiveHintWrite struct {
 	ExpectedFenceEpoch int64
 	Message            protocol.Message
 	SourceSessionIDs   []string
-	ExternalSources    []CognitiveHintExternalSource
+	ExternalSources    []CognitiveHintExternalSource // Unsupported; non-empty input is refused.
 }
 
 // AppendCognitiveHint atomically commits one OriginCognitiveHint row together with its idempotency
@@ -75,31 +74,11 @@ func (s *Store) AppendCognitiveHint(ctx context.Context, w CognitiveHintWrite) (
 	}
 	slices.Sort(sources)
 
-	extSources := make([]CognitiveHintExternalSource, 0, len(w.ExternalSources))
-	for _, ext := range w.ExternalSources {
-		ext.SourceRef = strings.TrimSpace(ext.SourceRef)
-		ext.DerivedFrom = strings.TrimSpace(ext.DerivedFrom)
-		ext.SourceSessionID = strings.TrimSpace(ext.SourceSessionID)
-		if err := checkLooseRef("external source ref", ext.SourceRef, true); err != nil {
-			return -1, false, err
-		}
-		if err := checkLooseRef("external derived_from", ext.DerivedFrom, true); err != nil {
-			return -1, false, err
-		}
-		if ext.SourceSessionID != "" {
-			if err := checkID("external source session id", ext.SourceSessionID); err != nil {
-				return -1, false, err
-			}
-		}
-		if !slices.Contains(extSources, ext) {
-			extSources = append(extSources, ext)
-		}
+	if len(w.ExternalSources) != 0 {
+		return -1, false, invalid("cognitive hint sources must belong to the consumer's revocation authority")
 	}
-
-	// 1 idempotency/fence edge + same-DB session sources + external precedent sources must never
-	// exceed MaxEdgesPerCommit, so source closure is never silently truncated.
-	if 1+len(sources)+len(extSources) > MaxEdgesPerCommit {
-		return -1, false, invalid("cognitive hint source closure (%d edges) exceeds max %d", 1+len(sources)+len(extSources), MaxEdgesPerCommit)
+	if 1+len(sources) > MaxEdgesPerCommit {
+		return -1, false, invalid("cognitive hint source closure (%d edges) exceeds max %d", 1+len(sources), MaxEdgesPerCommit)
 	}
 
 	rawMsg, err := json.Marshal(w.Message)
@@ -165,15 +144,6 @@ func (s *Store) AppendCognitiveHint(ctx context.Context, w CognitiveHintWrite) (
 				return ErrFenced
 			}
 		}
-		for _, ext := range extSources {
-			if ext.SourceSessionID != "" {
-				if _, fenced, err := sessionFence(ctx, conn, ext.SourceSessionID); err != nil {
-					return err
-				} else if fenced {
-					return ErrFenced
-				}
-			}
-		}
 
 		var appendErr error
 		seq, appendErr = appendMessageRow(ctx, conn, w.Owner.SessionID, w.Message.Role, rawMsg)
@@ -182,7 +152,7 @@ func (s *Store) AppendCognitiveHint(ctx context.Context, w CognitiveHintWrite) (
 		}
 
 		targetRef := fmt.Sprintf("message:%s:%d", w.Owner.SessionID, seq)
-		edges := make([]DerivedEdge, 0, 1+len(sources)+len(extSources))
+		edges := make([]DerivedEdge, 0, 1+len(sources))
 		edges = append(edges, DerivedEdge{
 			Kind:            "message",
 			TargetRef:       targetRef,
@@ -207,21 +177,93 @@ func (s *Store) AppendCognitiveHint(ctx context.Context, w CognitiveHintWrite) (
 				LineageComplete: true,
 			})
 		}
-		for _, ext := range extSources {
-			edges = append(edges, DerivedEdge{
-				Kind:            "message",
-				TargetRef:       targetRef,
-				SourceKind:      "artifact",
-				SourceRef:       ext.SourceRef,
-				OriginClass:     OriginExternalData,
-				DerivedFrom:     ext.DerivedFrom,
-				LineageComplete: true,
-			})
-		}
 		return insertEdges(ctx, conn, w.Owner.SessionID, w.Owner.RunID, "", edges)
 	})
 	if err != nil {
 		return -1, false, err
 	}
 	return seq, alreadyDelivered, nil
+}
+
+// SeedFrozenPrecedent creates an independently pinned diagnostic fixture, not a copy of a session
+// from another store. This local source owns the original row and its withdrawal.
+func (s *Store) SeedFrozenPrecedent(ctx context.Context, id, summary, body, digest string) error {
+	if err := checkID("frozen precedent id", id); err != nil {
+		return err
+	}
+	if summary == "" || body == "" || fmt.Sprintf("%x", sha256.Sum256([]byte(summary+"\n"+body))) != digest {
+		return invalid("missing or mismatched frozen precedent content")
+	}
+	raw, err := json.Marshal(protocol.Message{Role: "user", Content: body})
+	if err != nil {
+		return err
+	}
+	return s.writeTx(ctx, func(conn *sql.Conn) error {
+		if _, fenced, err := sessionFence(ctx, conn, id); err != nil {
+			return err
+		} else if fenced {
+			return ErrFenced
+		}
+		if err := insertSession(ctx, conn, Session{ID: id, Goal: summary, Status: "completed"}); err != nil {
+			return err
+		}
+		seq, err := appendMessageRow(ctx, conn, id, "user", raw)
+		if err != nil {
+			return err
+		}
+		return insertEdges(ctx, conn, id, "", "", []DerivedEdge{{
+			Kind: "message", TargetRef: fmt.Sprintf("message:%s:%d", id, seq),
+			SourceKind: "artifact", SourceRef: "frozen-precedent:" + digest,
+			OriginClass: OriginExternalData, LineageComplete: true,
+		}})
+	})
+}
+
+const frozenPrecedentRow = `FROM sessions s JOIN session_messages m ON m.session_id = s.id
+	JOIN derived_origins d ON d.session_id = s.id AND d.target_ref = 'message:' || s.id || ':0'
+	WHERE s.id = ? AND s.run_epoch = 0 AND s.status = 'completed'
+	AND m.seq = 0 AND m.role = 'user'
+	AND d.kind = 'message' AND d.source_kind = 'artifact' AND d.origin_class = 'external_data'
+	AND d.source_ref LIKE 'frozen-precedent:%' AND d.lineage_complete = 1
+	AND (SELECT COUNT(*) FROM session_messages WHERE session_id = s.id) = 1
+	AND (SELECT COUNT(*) FROM derived_origins WHERE session_id = s.id) = 1`
+
+func frozenPrecedentRoot(ctx context.Context, q rowQuerier, id string) (bool, error) {
+	var rooted bool
+	err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 `+frozenPrecedentRow+`)`, id).Scan(&rooted)
+	return rooted, err
+}
+
+// ReadFrozenPrecedent reads precisely row zero under a single snapshot of the local store. The
+// tool result must cite id so Core rechecks the source fence at result commit.
+func (s *Store) ReadFrozenPrecedent(ctx context.Context, consumer, id string) (string, error) {
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+	if _, fenced, err := consumerFence(ctx, tx, consumer); err != nil || fenced {
+		if err == nil {
+			err = ErrFenced
+		}
+		return "", err
+	}
+	if fenced, err := sourceFenced(ctx, tx, SourceSession, id); err != nil || fenced {
+		if err == nil {
+			err = ErrFenced
+		}
+		return "", err
+	}
+	var title, body, artifact string
+	err = tx.QueryRowContext(ctx, `SELECT s.goal, json_extract(m.json, '$.content'), d.source_ref `+frozenPrecedentRow, id).Scan(&title, &body, &artifact)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", err
+	}
+	if artifact != fmt.Sprintf("frozen-precedent:%x", sha256.Sum256([]byte(title+"\n"+body))) {
+		return "", ErrInvalid
+	}
+	return body, nil
 }

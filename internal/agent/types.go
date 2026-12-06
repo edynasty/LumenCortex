@@ -133,15 +133,16 @@ var (
 // StepBoundaryEvent is the authoritative read-only snapshot delivered by CORE-ACI-01 strictly after
 // a step and its required Task State have been committed and strictly before the next provider request.
 type StepBoundaryEvent struct {
-	SessionID          string `json:"sessionId"`
-	RunID              string `json:"runId"`
-	RequestID          string `json:"requestId"`
-	CommittedSeq       int64  `json:"committedSeq"`
-	CommittedStepIndex int64  `json:"committedStepIndex"`
-	TaskStateVersion   int64  `json:"taskStateVersion"`
-	FenceEpoch         int64  `json:"fenceEpoch"`
-	HasToolCalls       bool   `json:"hasToolCalls"`
-	CompletionBlocked  bool   `json:"completionBlocked"`
+	SessionID           string `json:"sessionId"`
+	RunID               string `json:"runId"`
+	RequestID           string `json:"requestId"`
+	CommittedSeq        int64  `json:"committedSeq"`
+	CommittedStepIndex  int64  `json:"committedStepIndex"`
+	TaskStateVersion    int64  `json:"taskStateVersion"`
+	FenceEpoch          int64  `json:"fenceEpoch"`
+	HasToolCalls        bool   `json:"hasToolCalls"`
+	CompletionBlocked   bool   `json:"completionBlocked"`
+	ReadThreadAvailable bool   `json:"readThreadAvailable,omitempty"`
 }
 
 // StepBoundaryObserver observes committed step boundaries before the next provider request

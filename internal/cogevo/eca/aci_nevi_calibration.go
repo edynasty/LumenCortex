@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -292,6 +293,9 @@ type DevEpisodeLaunchOptions struct {
 	// field fails closed with ErrCoreStepHookNotWired (wrapped with ErrCalibrationSplitContamination).
 	ExplorationPipelineConfig *GroundedACIPipelineConfig
 	EligibleStepIndex         int
+	// FrozenPrecedentIDs seeds only these pinned task precedents in the private episode store.
+	// The pipeline must name seeded IDs in its locators; external sessions are never copied.
+	FrozenPrecedentIDs []string
 	// AgentOptions, when non-nil, is executed directly by the trusted launcher via
 	// engine.RunAgent(ctx, sessionID, *AgentOptions) on the isolated local dev workspace.
 	AgentOptions *runtime.AgentOptions
@@ -404,6 +408,8 @@ func newEpisodeLedger(cfg ControlledExplorationConfig, manifest *Phase3CorpusMan
 	devTaskInitSHA := make(map[string]string, len(manifest.Tasks))
 	for _, t := range manifest.Tasks {
 		if t.Split == CalibrationSplitDev {
+			// The launcher's precedent bytes must not alias the caller's manifest after pin validation.
+			t.Precedents = slices.Clone(t.Precedents)
 			devTasks[t.TaskID] = t
 			devTaskInitSHA[t.TaskID] = aggregateDigestMapSHA256(t.InitialFileSHA256)
 		}
@@ -644,7 +650,7 @@ func BuildControlledExplorationPayload(arm ExplorationArm, cand *GroundedPrecede
 		if err != nil {
 			return "", "", err
 		}
-		payload = fmt.Sprintf("%sarm=%s step=%d locator=%s pre=%s] Locator-Only read-only inspection pointer; verify against current repository files before editing.",
+		payload = fmt.Sprintf("%sarm=%s step=%d locator=%s pre=%s] Open the locator with read_thread(id=locator); verify against current files before editing.",
 			controlledExplorationPayloadMarker, arm, stepIndex, locator, shortPre)
 		return payload, sha256Hex(payload), nil
 	case ArmTriggerMatchedPlacebo:
@@ -1070,6 +1076,7 @@ func verifyLauncherRunParityInSQLite(
 	totalToolCalls int,
 	finalOutput string,
 	authRec *PublicSessionRecord,
+	precedentIDs []string,
 ) error {
 	if authRec == nil || authRec.Session == nil {
 		return fmt.Errorf("%w: nil authoritative session record", ErrCalibrationSplitContamination)
@@ -1082,12 +1089,8 @@ func verifyLauncherRunParityInSQLite(
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	var sessionCount int
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sessions`).Scan(&sessionCount); err != nil {
-		return fmt.Errorf("%w: count sessions in %q: %v", ErrCalibrationSplitContamination, dbPath, err)
-	}
-	if sessionCount != 1 {
-		return fmt.Errorf("%w: fresh launcher stateDir db %q contains %d sessions (expected strictly 1)", ErrCalibrationSplitContamination, dbPath, sessionCount)
+	if err := verifyEpisodeSessionSet(ctx, db, sessionID, precedentIDs); err != nil {
+		return err
 	}
 	if !sqliteTableExists(db, "session_checkpoints") {
 		return fmt.Errorf("%w: session db %q missing required session_checkpoints table", ErrCalibrationSplitContamination, dbPath)
@@ -1221,6 +1224,12 @@ func (l *ExplorationEpisodeLedger) LaunchAndRegisterDevEpisode(
 			"%w: %w", ErrCalibrationSplitContamination, runtime.ErrExperimentalACIProductionForbidden,
 		)
 	}
+	if opts.AgentOptions != nil && opts.AgentOptions.ExperimentalACI != nil {
+		return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf(
+			"%w: caller cannot pre-populate AgentOptions.ExperimentalACI on launcher-controlled episodes",
+			ErrCalibrationSplitContamination,
+		)
+	}
 	if !opts.ExperimentalACIEnabled && (opts.ExplorationPipelineConfig != nil || opts.EligibleStepIndex > 0) {
 		return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf(
 			"%w: %w: cannot deliver mid-session controlled exploration payload without Core typed source-bound step-boundary hook (sending cross-session locator as plain AgentOptions.Input loses Core session_messages provenance/withdrawal lineage and multi-phase RunAgent restarts reset inherited profile/global Core budgets; Sol R12 P1-1, Sol R12 P1-2)",
@@ -1240,12 +1249,9 @@ func (l *ExplorationEpisodeLedger) LaunchAndRegisterDevEpisode(
 				ErrCalibrationRecordInvalid,
 			)
 		}
-		if opts.AgentOptions.ExperimentalACI != nil {
-			return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf(
-				"%w: caller cannot pre-populate AgentOptions.ExperimentalACI on launcher-controlled episodes",
-				ErrCalibrationSplitContamination,
-			)
-		}
+	}
+	if !opts.ExperimentalACIEnabled && len(opts.FrozenPrecedentIDs) != 0 {
+		return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf("%w: frozen precedents require experimental opt-in", ErrCalibrationSplitContamination)
 	}
 
 	var pair *preregisteredEpisodePair
@@ -1394,6 +1400,15 @@ func (l *ExplorationEpisodeLedger) LaunchAndRegisterDevEpisode(
 	if err != nil {
 		return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf("nevi calibration: runtime.Open(%s): %w", canonicalWS, err)
 	}
+	liveDBPath := canonicalFilePath(filepath.Join(engine.StateInfo().Path, "lumencortex.db"))
+	var livePipeline GroundedACIPipelineConfig
+	if opts.ExperimentalACIEnabled {
+		livePipeline, err = prepareEpisodePrecedents(ctx, liveDBPath, l.devTasks[tid], opts.FrozenPrecedentIDs, *opts.ExplorationPipelineConfig)
+		if err != nil {
+			_ = engine.Close()
+			return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, err
+		}
+	}
 	goal := strings.TrimSpace(opts.Goal)
 	if goal == "" {
 		goal = fmt.Sprintf("ACI Phase 3 dev_calibration episode (%s)", tid)
@@ -1406,7 +1421,6 @@ func (l *ExplorationEpisodeLedger) LaunchAndRegisterDevEpisode(
 		_ = engine.Close()
 		return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, fmt.Errorf("nevi calibration: engine.NewSession: %w", err)
 	}
-	liveDBPath := canonicalFilePath(filepath.Join(engine.StateInfo().Path, "lumencortex.db"))
 	// Verify Core's effective execution workspace for this session is RuntimeLocal on canonicalWS
 	// before admitting any check approval or agent run (never expose *runtime.Engine to callers;
 	// Sol R6 P1-1).
@@ -1461,7 +1475,7 @@ func (l *ExplorationEpisodeLedger) LaunchAndRegisterDevEpisode(
 				arm:               arm,
 				propensity:        prop,
 				eligibleStepIndex: opts.EligibleStepIndex,
-				pipelineCfg:       *opts.ExplorationPipelineConfig,
+				pipelineCfg:       livePipeline,
 				deliveredHintSeq:  -1,
 			}
 			runOpts.ExperimentalACI = &runtime.ExperimentalACIOptions{
@@ -1536,7 +1550,7 @@ func (l *ExplorationEpisodeLedger) LaunchAndRegisterDevEpisode(
 	if err != nil {
 		return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, err
 	}
-	if err := verifyLauncherRunParityInSQLite(ctx, dbPath, sid, ranAgent, totalModelRequests, totalToolCalls, finalOutput, authRec); err != nil {
+	if err := verifyLauncherRunParityInSQLite(ctx, dbPath, sid, ranAgent, totalModelRequests, totalToolCalls, finalOutput, authRec, opts.FrozenPrecedentIDs); err != nil {
 		return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, err
 	}
 	if opts.BaselineControl && totalModelRequests < 1 {
@@ -1553,11 +1567,11 @@ func (l *ExplorationEpisodeLedger) LaunchAndRegisterDevEpisode(
 	// ONLY when CORE-ACI-02 proved live pre-request eligibility, atomic commit, actual next-request
 	// delivery (or required absence on ArmAutonomousPull), and post-step execution in a single run.
 	var mintedReceipt *EmpiricalArmReceipt
-	if opts.BaselineControl {
-		if err := verifyCommittedCognitiveHintInSQLite(ctx, dbPath, sid, ArmNoMemoryControl, false, -1, "", ""); err != nil {
+	if liveHookState == nil {
+		if err := verifyCommittedCognitiveHintInSQLite(ctx, dbPath, sid, arm, false, -1, "", "", nil); err != nil {
 			return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, err
 		}
-	} else if liveHookState != nil {
+	} else {
 		receipt, rErr := liveHookState.finalizeReceipt(ctx, dbPath, authRec)
 		if rErr != nil {
 			return TrustedTaskLaunchRecord{}, ExplorationEpisodeRegistration{}, rErr
@@ -2061,6 +2075,8 @@ type evaluatedEligibleStep struct {
 	preDigest    string
 	candidate    *GroundedPrecedent
 	candidateSHA string
+	sources      []string
+	fenceEpoch   uint64
 }
 
 func evaluateEligibleStepOnAuthoritativeRecord(
@@ -2123,6 +2139,8 @@ func evaluateEligibleStepOnAuthoritativeRecord(
 	}
 	res.candidate = candidate
 	res.candidateSHA = groundedCandidateContentDigest(*candidate)
+	res.sources = step.selectedSources
+	res.fenceEpoch = step.L2SnapshotRevision.FenceEpoch
 	return res, len(pipeRes.Steps), ""
 }
 

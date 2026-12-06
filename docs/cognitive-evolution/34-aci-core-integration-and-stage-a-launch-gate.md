@@ -24,7 +24,7 @@
 - **权威事件字段**：`SessionID`、`RunID`、`RequestID`、`CommittedSeq`、`CommittedStepIndex`、`TaskStateVersion`、`FenceEpoch`（来自 `session.Store.FenceEpoch(ctx)`）、`HasToolCalls`、`CompletionBlocked`。
 - **严格因果边界**：
   - 仅在已提交步骤与必需 `TaskState` 落盘之后（工具步在全部并行工具结果提交与 `agent.safe` checkpoint 之后；完成门禁退回步在修复反馈落盘与 `Store.Update(Usage)` 之后且满足 `MaxSteps < 0 || turn+1 < MaxSteps`）、下一轮 `Provider.Complete` 请求之前触发；
-  - 按 `step` 严格去重（`observedSteps[step]`），每步至多触发一次；终态退出、达到 `MaxSteps` 或已取消上下文绝不误触发；
+  - 按 `step` 严格去重，每步至多触发一次；终态、取消或已知下一次请求无法通过预算门禁（如达到 `MaxSteps` / `MaxToolCalls`）时不触发观察或追加提示；下一请求仍须通过常规准入。
   - 只观察已提交公开证据，绝不读取未来步骤、隐藏推理或私有凭据。
 
 ### 1.2 `CORE-ACI-02`：受控认知提示投递（Controlled Cognitive Hint Delivery）
@@ -33,16 +33,16 @@
 - **原子提交、幂等与围栏校验**：`session.Store.AppendCognitiveHint(ctx, CognitiveHintWrite)` 在单一 `BEGIN IMMEDIATE` 事务中执行：
   1. 校验 `requireNoticeOwner`（当前 `RunOwner` 归属）、`consumerFence`（消费会话未围栏）与 `COALESCE(MAX(epoch), 0) == ExpectedFenceEpoch`（任何并发撤销推进 epoch 均 fail-closed 返回 `ErrFenced`）；
   2. 以 `derived_origins(kind='message', source_kind='artifact', source_ref='hint:<HintID>')` 做事务内幂等判重（同 `HintID` 重放返回原 `seq` 且 `alreadyDelivered=true`，写 0 重复行）；
-  3. 校验全部同库 `SourceSessionIDs` 存在且未围栏、全部 `ExternalSources.SourceSessionID` 未围栏且总边数不超过 `MaxEdgesPerCommit`；
-  4. 原子写入 `session_messages`（`role='user', origin='cognitive_hint'`）与全部 `derived_origins` 溯源边（含 idempotency 边、同库 `source_kind='session'` 边与外部冻结先例 `precedent:` 边），继承 Core `inheritedLineage` 完整血缘传播。
-- **隐私撤销、投影与彻底清除（0 字节残留）**：
-  - `internal/session/purge.go` 的 `copyFilter` 同步覆盖 `OriginCognitiveHint`（按 `derived_origins(source_kind='session')` 关联），使 `DeletionPreview` 精确识别 hint 副本、`RevokeSession` + `Projection` 在模型未暴露前将 hint 标记为 `Withheld`（暴露后按 Core 规则隔离）、`BeginPrivacyDeletion` + `PurgeStep` + `VACUUM` + WAL truncate 彻底清除物理磁盘上的全部明文（`lumencortex.db` / `-wal` / `-shm` 均验证 0 字节残留）。
+  3. 校验全部同库 `SourceSessionIDs` 存在且未围栏，总边数不超过 `MaxEdgesPerCommit`。拒绝外部来源：另一数据库的撤销权不能由本地围栏代理。
+  4. 提示与完整选中来源闭包（先例及其 L2/L4 共同来源）的溯源边原子提交。签发回执前验证已提交边集合完全匹配、血缘完整且未撤回。
+- **可解析的 Locator-Only 先例**：隔离库仅接收来自钉扎任务语料的公开诊断先例，绝不复制外库会话。`read_thread` 可用 `id="<source>#0"` 精确读取单条来源记录，走 Core 的工具结果来源校验；来源撤销后不能再解析。无法解析或引用外库的候选不投递、不签发回执。
+- **隐私撤销、投影与直接副本清除**：`DeletionPreview` 识别直接 hint 副本；撤销任一来源后，未暴露 hint 投影为 `Withheld`，已经被模型读取的会话按 Core 规则隔离。`PurgeStep`、`VACUUM` 和 WAL 截断后的零字节测试只覆盖未暴露的直接 hint 和被删除的来源正文；删除策略不改写保留会话中用户或模型撰写的文本，已暴露提示的助手复述不在零字节保证内。
 - **实验与生产硬分离 & 权限守卫**：
   - `ExperimentalACIEnabled` 与 `ProductionACIEnabled` 显式分离；任何路径设置 `ProductionACIEnabled == true` 均在运行启动前立即 fail-closed 返回 `ErrExperimentalACIProductionForbidden`；维护会话与子代理会话禁止挂载 `ExperimentalACI`；
   - **Level 4 永久禁止**：`ExecuteRepair == true` 立即 fail-closed 返回 `ErrExperimentalACILevel4Forbidden`（0 行落盘）；
   - 单行可打印 UTF-8、字节上限、`diag.MaskSecrets` 凭据拦截与隐藏推理标记拦截在落盘前同步执行；
   - 严格单次 `engine.RunAgent` 执行（绝不拆分为多阶段运行、不重置继承预算）；`recordRequestDelivery` 在 `Provider.Complete` + `AppendAnswered` 落盘后直接核验实际发送的 `answered.Window.Messages`，仅当精确 `HintID` + `ContentSHA256` 实际进入下一轮请求（或控制臂 `ArmAutonomousPull` 证明精确 0 hint）且完成后续步骤执行、并通过 `verifyCommittedCognitiveHintInSQLite` 核验 SQLite 落盘一致性后，才由启动器签发封印的 `EmpiricalArmReceipt`；任何未送达、被撤回遮蔽或运行失败的回合均绝不伪造回执或校准样本。
-  - 默认 `ExperimentalACIEnabled == false` 路径保持原样（请求中段探索投递仍确定性返回 `ErrCoreStepHookNotWired`）。
+  - 默认 `ExperimentalACIEnabled == false`（请求中段探索投递仍返回 `ErrCoreStepHookNotWired`）。启动器在所有路径拒绝调用方注入 `AgentOptions.ExperimentalACI`；没有安装自身 hook 时要求零 `OriginCognitiveHint` 行。
 
 ### 1.3 `CORE-ACI-03`：持久验证门禁进入事件（Durable Verification Gate Entry）
 - **代码落点**：`internal/agent/verifygate.go`、`internal/agent/loop.go`、`internal/session/store.go`、`internal/cogevo/eca/aci_learning_loop.go`。
@@ -69,6 +69,19 @@
 | Protocol & Window 投影/遮蔽 | 既有全量 | `go test -race -count=1 ./protocol/... ./internal/window/...` | **PASS**（`1.81s` / `27.03s`） |
 | 全链路四臂隔离 / 7 态门禁 / Phase 1–3 全量 | `internal/cogevo/eca/aci_core_integration_test.go` + `aci_phase3_test.go` + 全部 `internal/cogevo/...` | `go test -race -count=1 ./internal/cogevo/...` | **PASS**（`eca 139.17s`，其余 11 个有测包全绿） |
 | Core Runtime 全量回归（含白名单/投影/worktree/恢复） | `runtime/...`（全量） | `go test -timeout 20m -count=1 ./runtime/...` | **PASS**（`867.02s`，全量 0 失败，含 `journal_whitelist`、`host_projection`、`worktree_safety`、`recovery`） |
+
+审计修复（基线 `164c9961fcd4acbe30909aeb4d0ac065b24c3dfe`，不含 `CORE-ACI-03`）：
+
+| Finding | 回归证据 |
+|---|---|
+| P1-1 可解析先例 | 四臂离线集成中，探索臂必须从第 4 次请求取得 locator，成功执行 `read_thread` 并校验正文后才执行修复。禁用解析器的对照在读回处失败。 |
+| P1-2 外库撤销 | `TestCognitiveHintRejectsExternalAuthorityAfterEligibility`：原库撤销后，旧写路径仍接受提示；现路径拒绝、无法解析且本地投影不受影响。 |
+| P1-3 共同来源 | `TestCOREACI04_HintReceiptRequiresEveryCoSource`：漏边对照可通过旧式数量检查；现路径要求完整边集合，撤销共同来源后禁止签发且投影隐藏提示。 |
+| P2-1 默认关闭 | 四臂集成的默认关闭对照：旧检查位置接受外部 hook；现启动器在安装前拒绝。 |
+| P2-2 已暴露复述 | `TestCognitiveHintExposedEchoIsIsolatedNotErased`：清除直接提示后保留助手复述，但会话仍隔离；修正零字节保证范围，不改写助手正文。 |
+| P2-3 预算耗尽 | `TestStepBoundarySkipsExhaustedBudget`：旧循环在工具或模型调用上限耗尽后仍产生 1 次观察、1 条提示；现路径均为 0。 |
+
+修复自验：`go vet ./...`、`go build ./...`、Protocol / Session / Agent / ECA 全套 `-race -count=1` 和 Runtime 读回、撤销、投影、日志白名单定向竞态测试通过；0 次付费调用。独立复验仍待执行，未授权 Stage A。
 
 ---
 

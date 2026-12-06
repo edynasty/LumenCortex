@@ -314,12 +314,29 @@ func threadOf(row session.ContextRow) (threadctx.Thread, error) {
 // threadReader is the read_thread/recall back end of one run: freshness is checked in the run's own
 // workspace (its worktree when it owns one), and recall leaves out the run's session and children.
 type threadReader struct {
-	engine    *Engine
-	sessionID string
-	workspace string
+	engine         *Engine
+	sessionID      string
+	workspace      string
+	frozenLocators bool
 }
 
 func (r threadReader) ReadThread(ctx context.Context, id string, transcript bool, before int64) (any, error) {
+	// Resolve exactly the committed source row, not a broader thread or a foreign store.
+	if sid, seq, ok := strings.Cut(id, "#"); r.frozenLocators && ok {
+		if seq != "0" || sid == "" || before >= 0 {
+			return nil, errors.New("invalid frozen precedent locator")
+		}
+		body, err := r.engine.store.ReadFrozenPrecedent(ctx, r.sessionID, sid)
+		if err != nil {
+			return nil, errors.New("frozen precedent unavailable")
+		}
+		// Core's normal read_thread provenance records this id before exposing the result.
+		return struct {
+			ID      string `json:"id"`
+			Locator string `json:"locator"`
+			Text    string `json:"text"`
+		}{sid, id, body}, nil
+	}
 	r.engine.events.publish("context.retrieval.started", r.sessionID, map[string]any{"targetSessionId": id})
 	view, err := r.engine.readThread(ctx, id, r.workspace, true, transcriptRequest{want: transcript, before: before})
 	status := "completed"

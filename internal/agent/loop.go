@@ -591,7 +591,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 				if err := l.Store.Update(ctx, sessionID, SessionPatch{Usage: &usage}); err != nil {
 					return l.exit(ctx, state, usage, ExitCause{Status: StatusFailed, Kind: KindStorage, Err: err})
 				}
-				if opts.MaxSteps < 0 || turn+1 < opts.MaxSteps {
+				if canObserveNextStep(turn, opts, spend) {
 					if cause := l.notifyStepCommitted(ctx, sessionID, opts, step, answered.RequestID, seq, r.ts.Version, false, true, r, observedSteps); cause != nil {
 						return l.exit(ctx, state, usage, *cause)
 					}
@@ -961,7 +961,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			"step":     step,
 			"nextStep": step + 1,
 		})
-		if opts.MaxSteps < 0 || turn+1 < opts.MaxSteps {
+		if canObserveNextStep(turn, opts, spend) {
 			committedSeq := seq
 			if len(r.transcript) > 0 && r.transcript[len(r.transcript)-1].Seq > committedSeq {
 				committedSeq = r.transcript[len(r.transcript)-1].Seq
@@ -972,6 +972,16 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 		}
 	}
 	return l.exit(ctx, state, usage, ExitCause{Status: StatusInterrupted, Kind: KindMaxSteps, Err: fmt.Errorf("agent reached max steps: %d", opts.MaxSteps)})
+}
+
+// The next request must still pass regular admission, including its actual input cost.
+// Do not notify observers or commit hints when the remaining budget already rules it out.
+func canObserveNextStep(turn int, opts Options, spend *Spend) bool {
+	b := opts.Budget
+	return (opts.MaxSteps < 0 || turn+1 < opts.MaxSteps) && spend.toolRoom(b) != 0 &&
+		(b.MaxModelRequests <= 0 || spend.ModelRequests < b.MaxModelRequests) &&
+		(b.TokenBudget <= 0 || spend.tokens() < b.TokenBudget) &&
+		(b.CostLimitUSD <= 0 || (spend.cost() <= b.CostLimitUSD && spend.UnknownCostRequests == 0))
 }
 
 // recordStep appends the step record and, once the first one of the run is written, drops the

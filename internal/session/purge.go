@@ -526,7 +526,8 @@ func copiedIDs(ctx context.Context, conn *sql.Conn, d PrivacyDeletion) ([]string
 // copyFilter selects other sessions' tool results, task results, Core-generated
 // knowledge indexes, and cognitive hints that name or derive from deleted content.
 // A locator's cited paths or session references can contain private identifiers too.
-// User- and model-authored rows are not rewritten.
+// User- and model-authored rows in retained sessions are not rewritten. In particular, purging a
+// direct hint copy does not erase an assistant's echo after model exposure; projection isolates it.
 func copyFilter(ids []string) (string, []any) {
 	in, args := idList(ids)
 	match := strings.TrimSuffix(strings.Repeat("instr(json, ?) > 0 OR ", len(ids)), " OR ")

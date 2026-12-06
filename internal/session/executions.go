@@ -414,7 +414,7 @@ func insertEdges(ctx context.Context, q querier, sessionID, runID, execID string
 //     so an entry written before provenance existed (no edge) is incomplete;
 //   - source kind "session" names another session (a child): it is complete only when that session's
 //     newest answered main request at or before the seq of DerivedFrom ("session:<id>@<seq>") is, so a
-//     child with no recorded request, or a deleted one, is incomplete;
+//     except for a single explicitly rooted, launcher-seeded frozen precedent row (no model run);
 //   - any other source (a request, a file, a check) carries its own lineage in the edge.
 //
 // Both reads use an index on session_id and are bounded by one session's rows.
@@ -442,7 +442,10 @@ func inheritedLineage(ctx context.Context, q querier, sessionID string, e Derive
 			WHERE session_id = ? AND state = 'answered' AND purpose = ? AND answered_seq <= ?
 			ORDER BY answered_seq DESC LIMIT 1`, e.SourceRef, PurposeMain, seq).Scan(&complete)
 		if errors.Is(err, sql.ErrNoRows) {
-			return false, nil
+			if seq != 0 {
+				return false, nil
+			}
+			return frozenPrecedentRoot(ctx, q, e.SourceRef)
 		}
 		return complete == 1, err
 	default:

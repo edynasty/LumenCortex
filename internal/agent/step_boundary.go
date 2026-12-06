@@ -144,6 +144,18 @@ func (l *Loop) notifyStepCommitted(
 		HasToolCalls:       hasToolCalls,
 		CompletionBlocked:  completionBlocked,
 	}
+	if hasExperimental {
+		allow := opts.ToolAllowlist
+		if r.wf != nil {
+			allow = r.wf.EffectiveAllowlist(allow)
+		}
+		for _, spec := range StepSpecs(l.Tools, StepToolsInput{Allowlist: allow, Denylist: opts.ToolDenylist}) {
+			if spec.Name == "read_thread" && spec.Permission == "read" {
+				ev.ReadThreadAvailable = true
+				break
+			}
+		}
+	}
 
 	if l.StepObserver != nil {
 		if err := l.StepObserver(ctx, ev); err != nil {

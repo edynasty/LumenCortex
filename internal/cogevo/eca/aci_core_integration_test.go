@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/internal/cogevo/belief"
 	"github.com/edynasty/LumenCortex/internal/cogevo/eca"
 	"github.com/edynasty/LumenCortex/protocol"
 	"github.com/edynasty/LumenCortex/runtime"
@@ -146,11 +147,18 @@ func TestCOREACI04_EndToEndSingleRunControlledExplorationAndFourArmIsolation(t *
 		t.Fatalf("LearnSchemaFromPublicSession: %v", err)
 	}
 
+	frozen := dev01.Precedents[0]
+	locator := eca.HintLocator{SessionID: frozen.PrecedentID}
+	obsRef := frozen.PrecedentID + ":0"
 	pipeCfg := eca.GroundedACIPipelineConfig{
 		ACIConfig:     eca.DefaultACIConfig(),
-		NEVIMode:      eca.NEVIModeUncalibratedReal,
-		SnapshotWorld: &eca.SQLiteSnapshotWorld{DBPath: originDB, Obs: artLearn.ObservedRefs, Versions: artLearn.VersionBindings},
-		Precedents:    []eca.GroundedPrecedent{artLearn.Precedent},
+		SnapshotWorld: &eca.SQLiteSnapshotWorld{Obs: map[string]bool{obsRef: true}},
+		Precedents: []eca.GroundedPrecedent{{
+			CandidateID: artLearn.Precedent.CandidateID, CandidateVersion: "v1", Locator: locator,
+			ErrorClass: frozen.ErrorClass, VersionStatus: eca.VersionCompatible, VerificationPassCount: 1,
+			RequiredDisambiguationCues: artLearn.Precedent.RequiredDisambiguationCues,
+			EpistemicItem:              eca.EpistemicItem{ID: "pinned_diagnostic", Justifications: [][]belief.Locator{{{Kind: belief.Obs, Ref: obsRef}}}},
+		}},
 	}
 
 	devCfg := eca.DefaultControlledExplorationConfig("seed-core-aci-04")
@@ -189,6 +197,19 @@ func TestCOREACI04_EndToEndSingleRunControlledExplorationAndFourArmIsolation(t *
 		AgentOptions:              &runtime.AgentOptions{Policy: "full", ModelRef: "offline/scripted", MaxSteps: 6},
 	}); !errors.Is(err, eca.ErrCoreStepHookNotWired) {
 		t.Fatalf("ExperimentalACIEnabled=false with ExplorationPipelineConfig must fail with ErrCoreStepHookNotWired, got %v", err)
+	}
+
+	// A caller hook is not the launcher-owned treatment, even with no pipeline or opt-in.
+	_, _, err = expLedger.LaunchAndRegisterDevEpisode(ctx, eca.DevEpisodeLaunchOptions{
+		TaskID: "P3-DEV-01", StratumKey: "applicable_precedent", IsolationRoot: t.TempDir(),
+		AgentOptions: &runtime.AgentOptions{Policy: "full", ModelRef: "offline/scripted", MaxSteps: 1,
+			ExperimentalACI: &runtime.ExperimentalACIOptions{ExperimentalACIEnabled: true}},
+		ProviderFactory: func(config.ResolvedModel) (protocol.Provider, error) {
+			return &p3ScriptedProvider{model: "scripted"}, nil
+		},
+	})
+	if !errors.Is(err, eca.ErrCalibrationSplitContamination) || !strings.Contains(err.Error(), "caller cannot pre-populate") {
+		t.Fatalf("default-off caller hook must be rejected by launcher, got %v", err)
 	}
 
 	// Exercise all 4 arms end-to-end (ArmNoMemoryControl paired baseline + ArmAutonomousPull +
@@ -260,9 +281,10 @@ func TestCOREACI04_EndToEndSingleRunControlledExplorationAndFourArmIsolation(t *
 			ExperimentalACIEnabled:    true,
 			ExplorationPipelineConfig: &pipeCfg,
 			EligibleStepIndex:         3,
+			FrozenPrecedentIDs:        []string{frozen.PrecedentID},
 			ArmProviderFactory: func(_ config.ResolvedModel, assign eca.PreRegisteredArmAssignment) (protocol.Provider, error) {
 				assignedArm = assign.AssignedArm
-				return &p3ScriptedProvider{
+				provider := &p3ScriptedProvider{
 					model: "scripted",
 					responses: []protocol.ProviderResponse{
 						// Step 1: initial failure probe (matches origin precedent failure signature)
@@ -276,12 +298,45 @@ func TestCOREACI04_EndToEndSingleRunControlledExplorationAndFourArmIsolation(t *
 						// Step 5 (Request #5): verifies and completes.
 						{Message: protocol.Message{Content: "Applied repair and completed episode."}},
 					},
-					onRequest: func(_ int, req protocol.ProviderRequest) {
-						reqMu.Lock()
-						seenReqs = append(seenReqs, req)
-						reqMu.Unlock()
-					},
-				}, nil
+				}
+				provider.onRequest = func(idx int, req protocol.ProviderRequest) {
+					reqMu.Lock()
+					seenReqs = append(seenReqs, req)
+					reqMu.Unlock()
+					if assignedArm != eca.ArmACIExplore {
+						return
+					}
+					switch idx {
+					case 3:
+						var delivered string
+						for _, m := range req.Messages {
+							if m.Origin == protocol.OriginCognitiveHint {
+								_, token, ok := strings.Cut(m.Content, "locator=")
+								if ok {
+									delivered, _, _ = strings.Cut(token, " ")
+								}
+							}
+						}
+						if delivered != locator.Canonical() {
+							t.Fatalf("request #4 did not deliver resolvable locator: %q", delivered)
+						}
+						args, _ := json.Marshal(map[string]string{"id": delivered})
+						provider.responses[3] = protocol.ProviderResponse{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "e_read", Name: "read_thread", Arguments: args}}}}
+					case 4:
+						for _, m := range req.Messages {
+							if m.Role != "tool" || m.ToolCallID != "e_read" {
+								continue
+							}
+							var resolved struct{ ID, Locator, Text string }
+							if json.Unmarshal([]byte(m.Content), &resolved) == nil && resolved.ID == frozen.PrecedentID && resolved.Locator == locator.Canonical() && resolved.Text == frozen.Body {
+								provider.responses[4] = protocol.ProviderResponse{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "e4", Name: "apply_patch", Arguments: patchGoodArgs}}}}
+								return
+							}
+						}
+						t.Fatal("no valid read_thread result; refusing scripted repair")
+					}
+				}
+				return provider, nil
 			},
 			AgentOptions: &runtime.AgentOptions{
 				Policy:   "full",
