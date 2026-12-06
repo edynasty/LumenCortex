@@ -365,6 +365,8 @@ type preregisteredEpisodePair struct {
 	PairID            string
 	TaskID            string
 	StratumKey        string
+	AssignedArm       ExplorationArm
+	Propensity        float64
 	BaselineSessionID string
 	ExploreSessionID  string
 	BaselineReserved  bool
@@ -391,6 +393,14 @@ type ExplorationEpisodeLedger struct {
 }
 
 func newEpisodeLedger(cfg ControlledExplorationConfig, manifest *Phase3CorpusManifest, expectedManifestSHA256 string, simulationOnly bool) (*ExplorationEpisodeLedger, error) {
+	var launchKey [32]byte
+	if _, err := rand.Read(launchKey[:]); err != nil {
+		return nil, fmt.Errorf("nevi calibration: generate launch authority key: %w", err)
+	}
+	return newEpisodeLedgerWithKey(cfg, manifest, expectedManifestSHA256, simulationOnly, launchKey)
+}
+
+func newEpisodeLedgerWithKey(cfg ControlledExplorationConfig, manifest *Phase3CorpusManifest, expectedManifestSHA256 string, simulationOnly bool, launchKey [32]byte) (*ExplorationEpisodeLedger, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
@@ -400,9 +410,9 @@ func newEpisodeLedger(cfg ControlledExplorationConfig, manifest *Phase3CorpusMan
 	if err := VerifyPinnedCorpusManifest(*manifest, expectedManifestSHA256); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrCalibrationSplitContamination, err)
 	}
-	var launchKey [32]byte
-	if _, err := rand.Read(launchKey[:]); err != nil {
-		return nil, fmt.Errorf("nevi calibration: generate launch authority key: %w", err)
+	var zeroKey [32]byte
+	if subtle.ConstantTimeCompare(launchKey[:], zeroKey[:]) == 1 {
+		return nil, fmt.Errorf("%w: zero launch authority key is forbidden", ErrCalibrationRecordInvalid)
 	}
 	devTasks := make(map[string]Phase3TaskSpec, len(manifest.Tasks))
 	devTaskInitSHA := make(map[string]string, len(manifest.Tasks))
@@ -459,6 +469,185 @@ func (l *ExplorationEpisodeLedger) PreregisterPairedEpisode(taskID, stratumKey s
 	}
 	l.mu.Unlock()
 	return pairID, nil
+}
+
+// PreregisterFrozenPair binds an explicit Phase 0 preregistered PairID and frozen exploration arm
+// assignment strictly BEFORE any baseline or exploration episode runs on that pair. The frozen arm
+// and propensity are validated against the ledger's ControlledExplorationConfig and remain immutable
+// regardless of baseline outcome.
+func (l *ExplorationEpisodeLedger) PreregisterFrozenPair(pairID, taskID, stratumKey string, arm ExplorationArm, propensity float64) error {
+	if l == nil {
+		return fmt.Errorf("%w: nil episode ledger", ErrCalibrationSplitContamination)
+	}
+	if l.simulationOnly {
+		return fmt.Errorf("%w: preregistered empirical pairs are forbidden on a simulation-only ledger", ErrCalibrationSplitContamination)
+	}
+	pid := strings.TrimSpace(pairID)
+	tid := strings.TrimSpace(taskID)
+	sk := strings.TrimSpace(stratumKey)
+	if pid == "" || tid == "" || sk == "" {
+		return fmt.Errorf("%w: pairId, taskId, and stratumKey are required to preregister a frozen pair", ErrCalibrationRecordInvalid)
+	}
+	if _, ok := l.devTasks[tid]; !ok || l.devTaskInitSHA[tid] == "" {
+		return fmt.Errorf("%w: task %q is not a registered dev_calibration task in pinned manifest %s", ErrCalibrationSplitContamination, tid, l.manifestSHA256)
+	}
+	var wantProp float64
+	switch arm {
+	case ArmACIExplore:
+		wantProp = l.config.ExplorePropensity
+	case ArmTriggerMatchedPlacebo:
+		wantProp = l.config.PlaceboPropensity
+	case ArmAutonomousPull:
+		wantProp = l.config.PullPropensity
+	default:
+		return fmt.Errorf("%w: frozen exploration arm %q is invalid (must be one of aci_explore, trigger_matched_placebo, autonomous_pull)", ErrCalibrationRecordInvalid, arm)
+	}
+	if math.IsNaN(propensity) || math.IsInf(propensity, 0) || math.Abs(propensity-wantProp) > 1e-9 {
+		return fmt.Errorf("%w: frozen arm %q propensity %.6f mismatches ledger config propensity %.6f", ErrCalibrationRecordInvalid, arm, propensity, wantProp)
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if _, exists := l.byPair[pid]; exists {
+		return fmt.Errorf("%w: pairId=%q is already preregistered on this empirical ledger", ErrCalibrationSplitContamination, pid)
+	}
+	l.byPair[pid] = &preregisteredEpisodePair{
+		PairID:      pid,
+		TaskID:      tid,
+		StratumKey:  sk,
+		AssignedArm: arm,
+		Propensity:  wantProp,
+	}
+	return nil
+}
+
+// restorePairedBaseline re-hydrates an already-completed, cryptographically sealed Stage A.1
+// baseline launch into a restarted ledger so Stage A.2 can reuse the exact baseline receipt without
+// re-running the baseline. It re-verifies the launch seal, Core SQLite session attestation, and
+// authoritative committed evidence cutoff fail-closed before restoring.
+func (l *ExplorationEpisodeLedger) restorePairedBaseline(ctx context.Context, launch TrustedTaskLaunchRecord, stratumKey string) error {
+	if _, err := l.verifyTrustedLaunch(ctx, launch); err != nil {
+		return fmt.Errorf("restore paired baseline: %w", err)
+	}
+	if !launch.IsBaselineControl || launch.AssignedArm != ArmNoMemoryControl {
+		return fmt.Errorf("%w: launch %q is not an ArmNoMemoryControl baseline", ErrCalibrationSplitContamination, launch.SessionID)
+	}
+	pid := strings.TrimSpace(launch.PairID)
+	sk := strings.TrimSpace(stratumKey)
+	if pid == "" || sk == "" {
+		return fmt.Errorf("%w: pairId and stratumKey are required to restore a paired baseline", ErrCalibrationRecordInvalid)
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	pair, ok := l.byPair[pid]
+	if !ok || pair == nil {
+		return fmt.Errorf("%w: pairId=%q is not preregistered on this ledger", ErrCalibrationSplitContamination, pid)
+	}
+	if pair.TaskID != launch.TaskID || pair.StratumKey != sk {
+		return fmt.Errorf("%w: pairId=%q is bound to (%s,%s), cannot restore baseline (%s,%s)", ErrCalibrationSplitContamination, pid, pair.TaskID, pair.StratumKey, launch.TaskID, sk)
+	}
+	if pair.BaselineSessionID != "" || pair.BaselineReserved {
+		return fmt.Errorf("%w: pairId=%q already has baseline session %q", ErrCalibrationSplitContamination, pid, pair.BaselineSessionID)
+	}
+	if _, exists := l.byBaseline[launch.SessionID]; exists {
+		return fmt.Errorf("%w: baseline session %q already registered", ErrCalibrationSplitContamination, launch.SessionID)
+	}
+	if _, exists := l.bySession[launch.SessionID]; exists {
+		return fmt.Errorf("%w: session %q already registered as exploration", ErrCalibrationSplitContamination, launch.SessionID)
+	}
+	reg := ExplorationEpisodeRegistration{
+		ManifestSHA256:       l.manifestSHA256,
+		SplitID:              CalibrationSplitDev,
+		TaskID:               launch.TaskID,
+		SessionID:            launch.SessionID,
+		WorkspaceDir:         launch.WorkspaceDir,
+		DBPath:               launch.DBPath,
+		SessionCreatedAtUTC:  launch.SessionCreatedAtUTC,
+		SessionGoal:          launch.SessionGoal,
+		InitialFilesSHA256:   launch.InitialFilesSHA256,
+		FinalFilesSHA256:     launch.FinalFilesSHA256,
+		VerifierPassed:       launch.VerifierPassed,
+		VerifierInfraFailed:  launch.VerifierInfraFailed,
+		PairID:               pid,
+		IsBaselineControl:    true,
+		ArmReceipt:           cloneEmpiricalArmReceipt(launch.ArmReceipt),
+		EvidenceDigestSHA256: launch.EvidenceDigestSHA256,
+		CommittedMaxSeq:      launch.CommittedMaxSeq,
+		LaunchNonce:          launch.LaunchNonce,
+		Attestation:          launch.Attestation,
+		Empirical:            true,
+		StratumKey:           sk,
+		AssignedArm:          launch.AssignedArm,
+		Propensity:           launch.Propensity,
+	}
+	l.byBaseline[launch.SessionID] = cloneRegistration(reg)
+	pair.BaselineSessionID = launch.SessionID
+	return nil
+}
+
+// restorePairedExploration re-hydrates an already-completed, cryptographically sealed Stage A.2
+// exploration launch into a restarted ledger so duplicate exploration runs are blocked and paired
+// outcome construction remains verifiable across restarts.
+func (l *ExplorationEpisodeLedger) restorePairedExploration(ctx context.Context, launch TrustedTaskLaunchRecord, stratumKey string) error {
+	if _, err := l.verifyTrustedLaunch(ctx, launch); err != nil {
+		return fmt.Errorf("restore paired exploration: %w", err)
+	}
+	if launch.IsBaselineControl {
+		return fmt.Errorf("%w: launch %q is a baseline control, not an exploration episode", ErrCalibrationSplitContamination, launch.SessionID)
+	}
+	pid := strings.TrimSpace(launch.PairID)
+	sk := strings.TrimSpace(stratumKey)
+	if pid == "" || sk == "" {
+		return fmt.Errorf("%w: pairId and stratumKey are required to restore a paired exploration", ErrCalibrationRecordInvalid)
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	pair, ok := l.byPair[pid]
+	if !ok || pair == nil {
+		return fmt.Errorf("%w: pairId=%q is not preregistered on this ledger", ErrCalibrationSplitContamination, pid)
+	}
+	if pair.TaskID != launch.TaskID || pair.StratumKey != sk {
+		return fmt.Errorf("%w: pairId=%q is bound to (%s,%s), cannot restore exploration (%s,%s)", ErrCalibrationSplitContamination, pid, pair.TaskID, pair.StratumKey, launch.TaskID, sk)
+	}
+	if pair.AssignedArm != "" && (launch.AssignedArm != pair.AssignedArm || math.Abs(launch.Propensity-pair.Propensity) > 1e-9) {
+		return fmt.Errorf("%w: pairId=%q exploration arm/propensity (%s,%.6f) mismatches frozen (%s,%.6f)", ErrCalibrationSplitContamination, pid, launch.AssignedArm, launch.Propensity, pair.AssignedArm, pair.Propensity)
+	}
+	if pair.ExploreSessionID != "" || pair.ExploreReserved {
+		return fmt.Errorf("%w: pairId=%q already has exploration session %q", ErrCalibrationSplitContamination, pid, pair.ExploreSessionID)
+	}
+	if _, exists := l.bySession[launch.SessionID]; exists {
+		return fmt.Errorf("%w: exploration session %q already registered", ErrCalibrationSplitContamination, launch.SessionID)
+	}
+	if _, exists := l.byBaseline[launch.SessionID]; exists {
+		return fmt.Errorf("%w: session %q already registered as baseline", ErrCalibrationSplitContamination, launch.SessionID)
+	}
+	reg := ExplorationEpisodeRegistration{
+		ManifestSHA256:       l.manifestSHA256,
+		SplitID:              CalibrationSplitDev,
+		TaskID:               launch.TaskID,
+		SessionID:            launch.SessionID,
+		WorkspaceDir:         launch.WorkspaceDir,
+		DBPath:               launch.DBPath,
+		SessionCreatedAtUTC:  launch.SessionCreatedAtUTC,
+		SessionGoal:          launch.SessionGoal,
+		InitialFilesSHA256:   launch.InitialFilesSHA256,
+		FinalFilesSHA256:     launch.FinalFilesSHA256,
+		VerifierPassed:       launch.VerifierPassed,
+		VerifierInfraFailed:  launch.VerifierInfraFailed,
+		PairID:               pid,
+		IsBaselineControl:    false,
+		ArmReceipt:           cloneEmpiricalArmReceipt(launch.ArmReceipt),
+		EvidenceDigestSHA256: launch.EvidenceDigestSHA256,
+		CommittedMaxSeq:      launch.CommittedMaxSeq,
+		LaunchNonce:          launch.LaunchNonce,
+		Attestation:          launch.Attestation,
+		Empirical:            true,
+		StratumKey:           sk,
+		AssignedArm:          launch.AssignedArm,
+		Propensity:           launch.Propensity,
+	}
+	l.bySession[launch.SessionID] = cloneRegistration(reg)
+	pair.ExploreSessionID = launch.SessionID
+	return nil
 }
 
 // NewExplorationEpisodeLedger initializes a strictly empirical dev-only episode ledger pinned to
@@ -1255,6 +1444,8 @@ func (l *ExplorationEpisodeLedger) LaunchAndRegisterDevEpisode(
 	}
 
 	var pair *preregisteredEpisodePair
+	var frozenPairArm ExplorationArm
+	var frozenPairProp float64
 	pairCommitted := false
 	if pairID != "" {
 		l.mu.Lock()
@@ -1283,6 +1474,8 @@ func (l *ExplorationEpisodeLedger) LaunchAndRegisterDevEpisode(
 			p.ExploreReserved = true
 		}
 		pair = p
+		frozenPairArm = p.AssignedArm
+		frozenPairProp = p.Propensity
 		l.mu.Unlock()
 		defer func() {
 			if !pairCommitted && pair != nil {
@@ -1355,6 +1548,9 @@ func (l *ExplorationEpisodeLedger) LaunchAndRegisterDevEpisode(
 	if opts.BaselineControl {
 		arm = ArmNoMemoryControl
 		prop = 1.0
+	} else if frozenPairArm != "" {
+		arm = frozenPairArm
+		prop = frozenPairProp
 	} else {
 		arm, prop = assignPreRegisteredExplorationArm(l.config, tid, launchNonce)
 	}

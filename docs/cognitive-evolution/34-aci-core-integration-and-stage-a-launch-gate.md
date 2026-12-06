@@ -1,6 +1,6 @@
 # 34. ACI Core Integration & Stage A Launch Authorization Gate
 
-- **交付状态**：`ACI_EMPIRICAL_RUNNER_READY_FOR_AUTHORIZATION`（**仅限工程上线门禁与 Stage A 启动授权申请**；绝不宣称生产 ID-10 验收完成或开启生产 Cognitive）
+- **交付状态**：`ACI_STAGE_A_PREREGISTRATION_AND_BUDGET_READY`（基于冻结 Core/Runner 候选 `fe213c2e90d2399953eebb73269adbb543fc52f8` 完成 Stage A 选项 A 的执行前预注册、基线复用、早停判据与预算计量边界收口；**尚未获得一次性 Owner 启动授权，保持 0 次付费模型调用**；绝不宣称生产 ID-10 验收完成或开启生产 Cognitive）
 - **日期**：2026-12-06
 - **隔离分支与基线治理**：
   - 独立分支：`feat/core-aci-empirical-integration`（独立 worktree，未改动任何既有 Core 开发分支）
@@ -118,33 +118,60 @@ Round 2 自验：四条回归均在基线 `378e4b45ceadfdff51f025f2dfe5956010b80
 - **来源与构建**：严格由 `dev_calibration` 冻结语料清单（`FrozenPhase3CorpusManifestSHA256`）对应的独立诊断先例与反泄露校验骨架构建（0 条 `validation_holdout` 数据、0 条代码补丁处方、`VerbatimLineLeaks == 0`、`Max5GramOverlap == 0.0000`）；
 - **冻结封印**：在 Stage A 启动前一次性序列化为只读不可变产物 `docs/cognitive-evolution/experiments/ACI-STAGE-A/precedent-library.json`（含 `PrecedentLibrarySHA256`、`CorpusManifestSHA256`、逐条 `CandidateID` / `CandidateVersion` / `SchemaSHA256` / `RiskRegime`），整个 Stage A 运行期间只读锁定，禁止边跑边改先例库。
 
-### 2.4 分阶段执行计划：难度筛选（Stage A.1）→ 配对受控探索（Stage A.2）
-1. **Stage A.1 — 真实无记忆基线难度筛选（`ArmNoMemoryControl` on `P3-DEV-01..08`）**：
-   - 在 `NoBaseModelWeakening == true`（保持完整默认思考与常规开发工具，绝不人为削弱基础模型）下，对 `P3-DEV-01..08` 各执行 **1 次**独立无记忆基线（共 `8` 个 episodes，并发度 `1`）；
-   - 通过双进程 OS/审计沙箱外部 Verifier 计算真实无记忆通过率 $\hat{P}_0$（此时 `EmpiricalPassRateVerified` 方可转为 `true`）；
-   - **早停判据**：若 $\hat{P}_0 > 0.875$（例如 `8/8` 全部零记忆通过，出现天花板饱和），**立即停止 Stage A.2 并向 Owner 报告饱和现象**，不浪费后续探索预算；若 $\hat{P}_0 \in [0.25, 0.75]$（存在 2–6 题真实失败空间），进入 Stage A.2。
-2. **Stage A.2 — 1:1 配对受控探索先导（`LaunchAndRegisterDevEpisode(ExperimentalACIEnabled: true)`）**：
-   - 每题先调用 `PreregisterPairedEpisode` 预注册唯一 1:1 `PairID`，通过单次 `engine.RunAgent` 执行配对基线（`ArmNoMemoryControl`）与受控探索臂（`{ArmACIExplore=0.40, ArmTriggerMatchedPlacebo=0.25, ArmAutonomousPull=0.35}`）；
-   - **随机化与缓存隔离**：确定性种子 `SHA256("aci-stage-a-v1" || FrozenPhase3CorpusManifestSHA256 || job_id)` 驱动区组顺序；每个 episode 独占全新 `0700` 临时 git 工作区、独立 SQLite、全新 `SessionID` 与固定 8-token 无信息 `trial_isolation_tag`，同时记录 `cache_read_tokens`、`cache_write_tokens` 与 `uncached_input_tokens`（严禁重复统计 cache）。
+### 2.4 分阶段执行协议与 Stage A 选项 A Runbook（Phase 0 预注册 → 握手冻结 → Stage A.1 → 早停门禁 → Stage A.2 基线复用）
 
-### 2.5 资源估算、两档规模选项与一次性预算边界
-> **计费分离声明（Owner 2026-10-31 规则）**：以下美元估算仅使用 `models.dev` 2026-10-31 目录参考价（DeepSeek Flash 非高峰输入 `$0.15/1M`、输出 `$0.60/1M`；高峰输入 `$0.30/1M`、输出 `$1.20/1M`）作**事前量级参考**；实验结束后的 **ACTUAL COST USD** 必须且只能来自经审批的 Sub2API 真实账单记录（不可归因部分标为 `UNKNOWN`）。
+> **核心顺序修正（消除基线后随机分配歧义）**：所有 8 道 `dev_calibration` 题目的 `PairID`、随机种子与探索臂分配必须在 **Phase 0（任何模型请求之前）** 一次性冻结落盘（`internal/cogevo/eca/aci_stage_a_preregistration.go` + `ExplorationEpisodeLedger.PreregisterFrozenPair`），严禁在观察 Stage A.1 基线结果后再调用 `PreregisterPairedEpisode` 或修改探索臂。
 
-| 授权档位（请 Owner 择一签批） | 总 Episodes（含 2 次 tokenizer 握手） | 预计模型请求数 | 预计总 Tokens | 参考目录价估算（非高峰 / 高峰） | 预计串行墙钟耗时（并发 1） |
+1. **Phase 0 — 一次性配对预注册（任何付费请求之前）**：
+   - 调用 `PreregisterStageAOptionA` 在持久化 SQLite（`0600`、`WAL`、`synchronous=FULL`、`BEGIN IMMEDIATE`）中一次性冻结全部 8 题 `P3-DEV-01..08` 的完整实验身份：
+     - 每题唯一确定性 `PairID`（`pair-<sha256-prefix>`）；
+     - 冻结随机种子 `SHA256("aci-stage-a-v1" || FrozenPhase3CorpusManifestSHA256 || job_id)`；
+     - 冻结探索臂分配与精确倾向度（`{ArmACIExplore=0.40, ArmTriggerMatchedPlacebo=0.25, ArmAutonomousPull=0.35}`，`NoMemoryPropensity=0`）；
+     - 分层标签（`StratumKey`）、模型/路由/思考模式（`deepseek-v4.1-flash-1017`）、`PrecedentLibrarySHA256`、初始 prompt/placebo/tokenizer 模板 ID 与 SHA-256、Verifier ID 与 `ExternalVerifierSHA256`、早停规则、主/次估计量、`BasePreregistrationSHA256` 与 `PreregistrationSHA256`。
+   - **仅限握手窗口的追加式修订**：在完成 1–2 次 Tokenizer 握手之前若 `|tok(placebo) - tok(hint)| > 2`，允许通过 `AppendHandshakeTemplateRevision` 仅追加修订 placebo/prompt 模板版本（旧版本永不删除），代码强制校验 `BasePreregistrationSHA256`、8 个 `PairID`、任务映射与探索臂分配 100% 不可变。握手达到 `|delta| <= 2` 后必须调用 `FreezeTemplatesBeforeBaseline` 永久锁定最终模板 SHA-256，方允许进入 Stage A.1；冻结后或首条基线启动后任何修订均 fail-closed 拒绝。
+   - **随机化与工作区隔离**：每个 episode 独占全新 `0700` 临时工作区、独立 SQLite、全新 `SessionID`，并记录 `cache_read_tokens`、`cache_write_tokens` 与 `prompt_tokens`（严禁重复统计 cache）。
+2. **Stage A.1 — 真实无记忆基线难度筛选（`ArmNoMemoryControl` on `P3-DEV-01..08`）**：
+   - 在 `NoBaseModelWeakening == true`（保持完整默认思考与常规开发工具，绝不人为削弱基础模型）下，按预注册顺序（并发度 `1`）逐题使用其 Phase 0 预注册 `PairID` 执行 **1 次** `ArmNoMemoryControl` 基线（共 `8` 个逻辑 runs）；
+   - 通过双进程 OS/审计沙箱外部 Verifier 计算真实无记忆通过数（此时 `EmpiricalPassRateVerified` 方可转为 `true`），并将签名密封的 `TrustedTaskLaunchRecord`、Verifier 结果与请求/Token/Cache/Effective-Time 完整落盘，供 Stage A.2 直接复用（进程重启时由 `OpenStageAStore` 密码学重验 `launchSeal` + Core SQLite attestation + evidence cutoff 后恢复）。
+3. **严格无歧义早停判据（`EvaluateBaselineGate`，消除原 `> 0.875` 歧义）**：
+   - 必须等待全部 8 题 Stage A.1 结算（完成或耗尽 `<= 2` 次基础设施恢复）后才允许评估门禁，严禁提前或局部启动 Stage A.2：
+     - **`0–1 / 8` 通过** → **`STOP`（`stopped_floor`）**：不允许进入 Stage A.2（地板效应/环境或基线异常，先诊断）；
+     - **`2–6 / 8` 通过** → **`ALLOW Stage A.2`（`allow_a2`）**：进入配对受控探索；
+     - **`7–8 / 8` 通过** → **`STOP`（`stopped_ceiling`）**：**`7/8` 明确停止**，不允许进入 Stage A.2（近天花板/天花板饱和，避免无效探索消耗）。
+4. **Stage A.2 — 直接复用 A.1 基线的 1:1 配对受控探索（仅当 A.1 通过 `2–6/8`）**：
+   - 严格按 Phase 0 预注册顺序执行全部 8 题的冻结探索臂（`LaunchAndRegisterDevEpisode(ExperimentalACIEnabled: true)`），**直接复用 Stage A.1 已保存的基线回执**，绝不重跑第二遍基线（`0` 次重复基线请求）；
+   - 代码级强制禁止：(a) 按单题挑选运行 Stage A.2（`ErrStageASelectiveA2Forbidden`）；(b) 观察 A.1 后改臂（`ErrStageAArmMutationForbidden`）；(c) 对同一 `PairID` 重复发起基线或探索（`ErrStageADuplicateBaseline` / `ErrStageADuplicateExploration`）；
+   - 每题完成时持久化完整配对链路 `StageAPairOutcome`：**`Baseline Receipt -> Treatment Receipt -> Pair Outcome -> Cost/Token/Time -> Verification Result`**（含 `NEVIExplorationOutcomeRecord`）。
+
+### 2.5 逻辑运行数、非约束估算与预算计量边界（Owner 2026-11-03 硬规则）
+> **计费分离与不设人工强杀封顶声明（Owner 2026-10-31 / 2026-11-03 规则）**：
+> 1. 下表中的模型请求数（`110–200`）、总 Tokens（`0.8M–1.6M`）与 `models.dev` 2026-10-31 目录参考价（DeepSeek Flash 非高峰输入 `$0.15/1M`、输出 `$0.60/1M`；高峰输入 `$0.30/1M`、输出 `$1.20/1M`，合计 `$0.25–$1.20`）**仅作事前量级估算，绝不是硬中止上限（hard abort cap）**。
+> 2. **严禁**以 `258` 请求、`1.6M` tokens 或 `$1.20` 目录价设置未授权的累计美元/请求/Token 强杀上限（`PreregisterStageAOptionA` 与 `VerifyStageAOwnerAuthorization` 均代码级 fail-closed 拒绝注入任何累计封顶）；**严禁**新建第二套独立计费账本。
+> 3. 实验结束后的 **ACTUAL COST USD** 必须且只能来自经审批的 Sub2API 真实账单记录（未对账或不可归因部分标为 `UNKNOWN`，绝不以目录价冒充，绝不将 `UNKNOWN` 强制归零）。
+
+| 授权档位（请 Owner 择一签批） | 逻辑运行数（Logical Runs，不含基础设施恢复重试） | 预计模型请求数（仅估算，非硬上限） | 预计总 Tokens（仅估算，非硬上限） | 目录参考价估算（非高峰 / 高峰，非实际费用、非硬上限） | 预计串行墙钟耗时（并发 1） |
 |---|---:|---:|---:|---:|---:|
-| **选项 A（推荐）：最小可行性与安全先导档（1x 配对）** | `8`（Stage A.1 筛选）+ `8`（Stage A.2 探索，与 A.1 1:1 配对）+ `2` 握手 = **`18` 次运行** | `110–200` | `0.8M–1.6M` | `$0.25–$0.60` / `$0.50–$1.20` | `12–25 min` |
-| **选项 B：3x 重复先导档（每题 3 组完整配对）** | `24`（配对基线，含首轮 8 题筛选）+ `24`（配对探索）+ `2` 握手 = **`50` 次运行** | `320–600` | `2.2M–4.5M` | `$0.75–$1.60` / `$1.50–$3.20` | `35–70 min` |
+| **选项 A（当前预注册冻结推荐档）：1x 配对先导** | `2` 握手 + `8`（A.1 基线）+ `<= 8`（A.2 探索，直接复用 A.1 基线）= **`18` 逻辑运行** | `110–200` | `0.8M–1.6M` | `$0.25–$0.60` / `$0.50–$1.20` | `12–25 min` |
+| **选项 B：3x 重复先导档（需另行预注册）** | `2` 握手 + `24`（配对基线）+ `24`（配对探索）= **`50` 逻辑运行** | `320–600` | `2.2M–4.5M` | `$0.75–$1.60` / `$1.50–$3.20` | `35–70 min` |
 
-- **一次性边界与超时守卫**（遵循 Owner 2026-11-03 裁决：新阶段不以人工累计美元封顶作为强杀门槛，但严格执行有限运行边界）：
-  - 严格锁定任务清单（仅 `P3-DEV-01..08`）与选定档位的精确 episode 上限（选项 A 为 `16` episodes + `2` 握手，选项 B 为 `48` episodes + `2` 握手）；
-  - 并发度固定为 **`1`**（单并发、零共享目录干扰、可即时人工中止）；
-  - 单任务硬超时：**`300 s`** wall-clock，单回合 **`MaxSteps = 16`**，保留 Core 重复工具调用防死循环守卫；
-  - 全部 3 项核心效率指标（**TOTAL TOKENS**、**EFFECTIVE TIME**、**ACTUAL COST USD**）连同独立外部 Verifier **Reward / Pass** 逐 episode 完整落盘账本。
+- **真实有限执行边界（代码与 SQLite 双层强制）**：
+  - 任务集合严格锁定为 `P3-DEV-01..08`（`P3-HOLD-01..08` 永久代码级阻断）；
+  - 选项 A 逻辑运行上限固定为 **`<= 18`**（`2` 握手 + `8` A.1 + `<= 8` A.2）；基础设施恢复重跑记为同一 `logical_run_slot` 下的额外尝试（`attempt_number = 2, 3`），绝不膨胀逻辑运行数，也绝不覆写原始失败记录；
+  - 并发度由 SQLite 部分唯一索引硬锁定为 **`1`**；
+  - 单任务硬超时 **`300 s`**，单回合 **`MaxSteps = 16`**，保留 Core 重复工具调用防死循环守卫；
+  - **全量请求与 Token 精确计量**：
+    - 分别准确记录 `attempted`、`forwarded`、`succeeded`、`failed`、`unconfirmed` 请求数，重试请求（`is_retry`）单独计数且绝不丢弃任何失败/重试/中断请求；
+    - 拆分 `prompt_tokens` 与 `completion_tokens`，分别记录 `cache_read_tokens` 与 `cache_write_tokens`，按协议口径（DeepSeek/OpenAI inclusive vs Anthropic exclusive）严格避免 cache 重复计入 `total_tokens`；
+    - 缺失 `reasoning_tokens` 保持 `NULL`/`UNKNOWN`（**绝不归零**）；`extra_tokens` 必须计入 `total_tokens`；
+    - 已转发但未确认用量的请求保持 `unconfirmed_locked = 1` 且锁住后续启动，直至经 `ReconcileUnconfirmedRequestUsage` 显式对账，绝不静默释放；
+    - `EFFECTIVE TIME` 与 `ACTUAL COST USD`（仅经 `ReconcileSub2APIBilling` 写入）在不可归因时保持 `UNKNOWN`；
+    - 任何 SQLite 持久化写入失败立即触发 fail-closed halt（`ErrStageAPersistenceHalted`），禁止在丢账状态下继续发送模型请求。
 
 ### 2.6 上游传输故障恢复与安全熔断规则
-1. **上游传输故障有界可审计恢复**：
-   - 仅当存在原始日志证实属于上游基础设施故障（HTTP 5xx、SSE 截断/EOF、异常 DSML、连接重置或退避后仍 429）时，单任务最多允许 **`<= 2` 次**可审计恢复重跑；
-   - 首次原始失败记录与日志永久保留、绝不覆写；模型正常完成但代码修复未通过 Verifier **绝不自动重跑**；
+1. **上游传输故障有界可审计恢复（`<= 2` 次/任务）**：
+   - 仅当存在原始日志证实属于基础设施故障（`http_5xx`、`sse_truncation`、`eof`、`malformed_dsml`、`connection_reset`、`rate_limit_429_exhausted`、`env_setup_failure`、`process_interrupted`）时，单任务最多允许 **`<= 2` 次**可审计恢复重跑；
+   - **禁止对正常完成但 Verifier 失败自动重跑**（`ErrStageARecoveryForbiddenOnVerifier`）；
+   - 首次原始失败记录与日志永久保留、绝不覆写；每次恢复尝试必须单独落盘：`OriginalAttemptID`、`NewAttemptID`、`FailureClass`、`OriginalRequestID`、`RecoveryReason`、实际请求与 Token 消耗、`IncludedInITT = true`、`HasUnconfirmedAccounting`；
    - 2 次恢复重跑仍失败的 episode 按 ITT 保留（不静默丢弃），同时在结果中附 Manski / Lee 最坏-最优边界；对干预臂 `InfraFailed` episode，在有害率分母与最坏情况检验中强制保留，防止基础设施失败掩盖有害率。
 2. **自动安全熔断（任一触发立即暂停并冻结现场，绝不放宽）**：
    - **有害率硬上限**：任意分层内 `HarmRateUpperBound > 0.10`（`PreregisteredMaxHarmRateUpper = 0.10`，代码与协议双钉扎，永不放宽），或 `P3-DEV-07`（错误类比/污染先例）出现明确误导回归 $\ge 2$ 次；
@@ -163,9 +190,12 @@ Round 2 自验：四条回归均在基线 `378e4b45ceadfdff51f025f2dfe5956010b80
 
 ---
 
-## 3. Owner 一次性签批确认清单
+## 3. Owner 一次性签批记录状态与启动前确认清单
 
-如 Owner 批准启动 Stage A 真实模型先导实验，请确认以下三项（未获签批前保持 **0 付费调用**）：
-1. **授权阶段与范围**：同意仅在冻结 `dev_calibration`（`P3-DEV-01..08`，`CorpusManifestSHA256 = 184c9c0bf3ab30238440ccd392ad48120b5b1fcd871eae709511d128cdaf06bf`）上执行 Stage A，严禁触碰 `validation_holdout`；
-2. **授权档位**：选择 **选项 A（最小 1x 先导：16 episodes + 2 握手）** 或 **选项 B（3x 先导：48 episodes + 2 握手）**；
-3. **模型与路由**：确认使用 `deepseek-v4.1-flash-1017` 并复用现有本地 Sub2API Key 与路由（并发 1、单题超时 `300 s`、`MaxSteps = 16`、传输失败至多 `<= 2` 次恢复重跑、`HarmRateUpperBound <= 0.10` 熔断）。
+- **当前授权核查结果（2026-12-06）**：经核查仓库与工作区全部实验授权记录，**尚不存在有效的一次性 Stage A Owner 启动授权记录**。根据硬规则，已完成离线预注册/基线复用/预算边界代码与测试收口（`ACI_STAGE_A_PREREGISTRATION_AND_BUDGET_READY`），**已于离线就绪态停止，未发送任何真实模型请求（`0` paid calls）**。
+- `VerifyStageAOwnerAuthorization` 强制校验有效 `StageAOwnerAuthorization`（含 `AuthorizationID`、`CoreCandidateSHA`、`CorpusManifestSHA256`、`PreregistrationSHA256`、`ModelID`、`RouteID`、`ReuseExistingSub2APIKey=true`、`NoCumulativeSpendCap=true`、精确 `AllowedTasks=P3-DEV-01..08`、`StageBAuthorized=false`、`ProductionACIEnabled=false`、`SourceEvidenceRef`），缺失、撤销、过期或漂移时一律 fail-closed 阻断。
+
+如 Owner 批准启动 Stage A 选项 A 真实模型先导实验，请一次性书面确认以下三项（未获签批前保持 **0 付费调用**）：
+1. **授权阶段与范围**：同意仅在冻结 `dev_calibration`（`P3-DEV-01..08`，`CorpusManifestSHA256 = 184c9c0bf3ab30238440ccd392ad48120b5b1fcd871eae709511d128cdaf06bf`）上执行 Stage A，严禁触碰 `validation_holdout`（`P3-HOLD-01..08`）；
+2. **授权档位与早停规则**：选择 **选项 A（1x 配对先导：`2` 握手 + `8` A.1 基线 + `<= 8` A.2 探索复用 A.1 基线 = `18` 逻辑 runs；`0–1/8` 停、`2–6/8` 进 A.2、`7–8/8` 停）**；
+3. **模型、路由与预算边界**：确认使用 `deepseek-v4.1-flash-1017` 并复用现有本地 Sub2API Key 与路由（并发 `1`、单题超时 `300 s`、`MaxSteps = 16`、基础设施故障至多 `<= 2` 次/任务可审计恢复重跑、不设累计美元/请求/Token 硬封顶、以 Sub2API 真实账单计量 `ACTUAL COST USD`、`HarmRateUpperBound <= 0.10` 熔断）。
