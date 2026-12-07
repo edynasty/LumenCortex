@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/edynasty/LumenCortex/config"
@@ -153,6 +154,7 @@ func (s *RunSupervisor) Handoff(ctx context.Context, h HubHandoff) (string, erro
 		explicitRefs  []HubTaskLeaseRef
 		keepLeases    bool
 		requireLive   bool
+		validateFn    func() error
 		effectiveMode = HubHandoffModeConversation
 	)
 	switch mode {
@@ -160,9 +162,13 @@ func (s *RunSupervisor) Handoff(ctx context.Context, h HubHandoff) (string, erro
 		effectiveMode = HubHandoffModeConversation
 		keepLeases = false
 	case HubHandoffModeTaskTransfer:
-		explicitRefs, err = e.validateExplicitHandoffLeases(ctx, h.Source, h.Leases)
-		if err != nil {
-			return "", err
+		validateFn = func() error {
+			refs, verr := e.validateExplicitHandoffLeases(ctx, h.Source, h.Leases)
+			if verr != nil {
+				return verr
+			}
+			explicitRefs = refs
+			return nil
 		}
 		effectiveMode = HubHandoffModeTaskTransfer
 		keepLeases = true
@@ -192,7 +198,7 @@ func (s *RunSupervisor) Handoff(ctx context.Context, h HubHandoff) (string, erro
 	}
 
 	// Nothing of the source may run while the target starts: the two never hold the workspace together.
-	if err := s.stopForHandoff(ctx, h.Source, keepLeases, requireLive); err != nil {
+	if err := s.stopForHandoff(ctx, h.Source, keepLeases, requireLive, validateFn); err != nil {
 		return "", err
 	}
 	// Both sessions must be free before the note and target admission; a target started meanwhile still
@@ -386,40 +392,150 @@ func (e *Engine) releaseHandoffWriteLeases(ctx context.Context, sessionID string
 	return released, nil
 }
 
+type sessionLeaseLockKey struct {
+	engine    *Engine
+	sessionID string
+}
+
+type sessionLeaseLockEntry struct {
+	ch   chan struct{}
+	refs int
+}
+
+var (
+	sessionLeaseLocksMu sync.Mutex
+	sessionLeaseLocks   = map[sessionLeaseLockKey]*sessionLeaseLockEntry{}
+
+	// Optional test-only hooks for deterministic barrier synchronization (always nil in production).
+	testHookBeforeRenewLock func(sessionID string)
+	testHookInRenewLock     func(sessionID string)
+)
+
+// acquireLeaseRenewalLock serializes step-boundary lease renewal against task-transfer handoff
+// validation and source cancellation for one (Engine, sessionID). Lock order is strictly
+// leaseRenewalLock -> (SQLite | RunSupervisor.mu), so neither SQLite nor RunSupervisor.mu holders
+// ever acquire it.
+func acquireLeaseRenewalLock(ctx context.Context, e *Engine, sessionID string) (func(), error) {
+	key := sessionLeaseLockKey{engine: e, sessionID: sessionID}
+	sessionLeaseLocksMu.Lock()
+	entry := sessionLeaseLocks[key]
+	if entry == nil {
+		entry = &sessionLeaseLockEntry{ch: make(chan struct{}, 1)}
+		sessionLeaseLocks[key] = entry
+	}
+	entry.refs++
+	sessionLeaseLocksMu.Unlock()
+
+	releaseRef := func() {
+		sessionLeaseLocksMu.Lock()
+		entry.refs--
+		if entry.refs == 0 && sessionLeaseLocks[key] == entry {
+			delete(sessionLeaseLocks, key)
+		}
+		sessionLeaseLocksMu.Unlock()
+	}
+
+	select {
+	case entry.ch <- struct{}{}:
+		return func() {
+			<-entry.ch
+			releaseRef()
+		}, nil
+	case <-ctx.Done():
+		releaseRef()
+		return nil, ctx.Err()
+	}
+}
+
+// renewHeldLeasesIfLive renews the session's held task leases at the AfterModelCall step boundary
+// only while the run is live, not cancelled, and not frozen for handoff. Both the liveness check
+// and the SQLite renewal execute inside the per-session lease-renewal lock with a context derived
+// from the run context, closing the TOCTOU window between ctx.Err() == nil and SQLite commit.
+func (e *Engine) renewHeldLeasesIfLive(ctx context.Context, sessionID string) {
+	if ctx.Err() != nil {
+		return
+	}
+	if hook := testHookBeforeRenewLock; hook != nil {
+		hook(sessionID)
+	}
+	release, err := acquireLeaseRenewalLock(ctx, e, sessionID)
+	if err != nil {
+		return
+	}
+	defer release()
+	if ctx.Err() != nil {
+		return
+	}
+	if sup := e.agentRunnerRef(); sup != nil {
+		sup.mu.Lock()
+		run := sup.runs[sessionID]
+		blocked := run != nil && (run.handoff || run.cancelRequested || run.terminal || run.leasesKept)
+		sup.mu.Unlock()
+		if blocked {
+			return
+		}
+	}
+	if hook := testHookInRenewLock; hook != nil {
+		hook(sessionID)
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	renewCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	if _, err := e.RenewHubTaskLeases(renewCtx, sessionID); err != nil && ctx.Err() == nil {
+		e.events.publish("task.lease.error", sessionID, map[string]any{"phase": "renew", "error": err.Error()})
+	}
+}
+
 // stopForHandoff cancels the source's run and waits for its cleanup to finish, so no goroutine of the
 // source writes after the handoff note. When keepLeases is true, the run is marked as stopped for a
 // handoff first so its end retains the session's Task Leases for atomic transfer at target Start.
-// When requireLive is true (explicit task_transfer), an idle, unadmitted, terminal, or already
-// stopping source fails closed with ErrHubRunInactive.
-// When keepLeases is false (conversation-only handoff), the run stops normally without retaining leases.
-func (s *RunSupervisor) stopForHandoff(ctx context.Context, sessionID string, keepLeases, requireLive bool) error {
+// When requireLive is true (explicit task_transfer), an idle, unadmitted, terminal, already
+// cancelling, or already handoff-stopping source fails closed with ErrHubRunInactive.
+// When validate is non-nil, it executes under the per-session lease-renewal lock atomically with
+// marking run.handoff and cancelling the source run, preventing step-boundary renewal from mutating
+// the frozen exact lease tuple after handoff validation or cancellation.
+func (s *RunSupervisor) stopForHandoff(ctx context.Context, sessionID string, keepLeases, requireLive bool, validate func() error) error {
+	releaseLock, err := acquireLeaseRenewalLock(ctx, s.engine, sessionID)
+	if err != nil {
+		return err
+	}
+	if validate != nil {
+		if err := validate(); err != nil {
+			releaseLock()
+			return err
+		}
+	}
 	s.mu.Lock()
 	run := s.runs[sessionID]
-	if requireLive && (run == nil || run.runID == "" || run.terminal || run.handoff || run.leasesKept) {
+	if requireLive && (run == nil || run.runID == "" || run.terminal || run.handoff || run.leasesKept || run.cancelRequested) {
 		s.mu.Unlock()
+		releaseLock()
 		return ErrHubRunInactive
 	}
 	if run != nil && keepLeases {
 		run.handoff = true
 	}
+	s.cancelLocked(sessionID)
 	s.mu.Unlock()
+	releaseLock()
 	if run == nil {
 		return nil
 	}
-	s.Cancel(sessionID)
 	timer := time.NewTimer(handoffStopWait)
 	defer timer.Stop()
-	var err error
+	var waitErr error
 	select {
 	case <-run.done:
 		return nil
 	case <-ctx.Done():
-		err = ctx.Err()
+		waitErr = ctx.Err()
 	case <-timer.C:
-		err = fmt.Errorf("the source run of %s did not stop within %s", sessionID, handoffStopWait)
+		waitErr = fmt.Errorf("the source run of %s did not stop within %s", sessionID, handoffStopWait)
 	}
 	if !keepLeases {
-		return err
+		return waitErr
 	}
 	// The wait failed. If cleanup already retained the source leases, reclaim them here; otherwise
 	// clearing handoff under the same lock makes the run cleanup release them.
@@ -430,7 +546,7 @@ func (s *RunSupervisor) stopForHandoff(ctx context.Context, sessionID string, ke
 	if leasesKept {
 		s.engine.releaseHeldLeases(sessionID)
 	}
-	return err
+	return waitErr
 }
 
 // writeHandoffNote records the handoff in the source's Task State, under the run lock the stopped run

@@ -2,13 +2,17 @@ package runtime
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/edynasty/LumenCortex/internal/agent"
 	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/protocol"
 )
@@ -1185,5 +1189,544 @@ func TestAfterModelCallLeaseRenewalPreservesLiveFailureAndSkipsCancelled(t *test
 		}
 		sup.Cancel(dst)
 		waitInactive(t, sup, src, dst)
+	})
+}
+
+type d3SwitchProvider struct {
+	calls   atomic.Int32
+	entered chan struct{}
+	gate    chan struct{}
+}
+
+func (*d3SwitchProvider) Model() string { return "d3-switch-provider" }
+func (p *d3SwitchProvider) Complete(ctx context.Context, _ protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+	if p.calls.Add(1) == 1 {
+		return protocol.ProviderResponse{
+			Message:      protocol.Message{Role: "assistant", Content: "bootstrap ok"},
+			FinishReason: "stop",
+		}, nil
+	}
+	select {
+	case p.entered <- struct{}{}:
+	default:
+	}
+	select {
+	case <-p.gate:
+		return protocol.ProviderResponse{
+			Message:      protocol.Message{Role: "assistant", Content: "done"},
+			FinishReason: "stop",
+		}, nil
+	case <-ctx.Done():
+		return protocol.ProviderResponse{}, ctx.Err()
+	}
+}
+
+func captureAfterModelBoundary(t *testing.T, e *Engine, sessionID string) func(context.Context, agent.DebugBoundary) error {
+	t.Helper()
+	ctx := context.Background()
+	lock, err := e.acquireRun(ctx, sessionID)
+	if err != nil {
+		t.Fatalf("acquireRun: %v", err)
+	}
+	bootCtx, bootDone := e.trackRun(ctx, sessionID)
+	prepOpts, err := e.admitCognitionRun(bootCtx, sessionID, AgentOptions{Policy: "read-only", Interactive: true, MaxSteps: 1})
+	if err != nil {
+		bootDone()
+		_ = lock.Release()
+		t.Fatalf("admitCognitionRun: %v", err)
+	}
+	prepared, err := e.prepareRun(bootCtx, sessionID, prepOpts)
+	if err != nil {
+		bootDone()
+		_ = lock.Release()
+		t.Fatalf("prepareRun: %v", err)
+	}
+	fn := prepared.loop.DebugBoundary
+	if fn == nil {
+		bootDone()
+		_ = lock.Release()
+		t.Fatal("prepareRun produced nil DebugBoundary")
+	}
+	if _, err := prepared.execute(bootCtx); err != nil {
+		bootDone()
+		_ = lock.Release()
+		t.Fatalf("bootstrap execute: %v", err)
+	}
+	bootDone()
+	_ = lock.Release()
+	return fn
+}
+
+// TestD3CoupledRenewalHandoffSerializationBarriers covers all 6 deterministic barrier scenarios for
+// D3-SCRATCH-COUPLED-01:
+//  1. Renewal before cancel
+//  2. Cancel before renewal
+//  3. Renewal passed pre-check (ctx.Err()==nil) but not committed yet (pre-lock + in-SQLite cancel)
+//  4. Concurrent Handoff & Renewal
+//  5. Concurrent target Start
+//  6. Store Close/Reopen durable state
+func TestD3CoupledRenewalHandoffSerializationBarriers(t *testing.T) {
+	t.Run("1_renewal_before_cancel", func(t *testing.T) {
+		useGlobalConfig(t, withConcurrency(8, 4))
+		e := openTestEngine(t)
+		sup, err := NewRunSupervisor(e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer sup.Close()
+
+		pSrc := &d3SwitchProvider{entered: make(chan struct{}, 1), gate: make(chan struct{})}
+		pDst := &handoffProvider{hold: true, gate: make(chan struct{})}
+		src := newParentSession(t, e, pSrc)
+		dst := newParentSession(t, e, pDst)
+		ctx := context.Background()
+
+		afterModel := captureAfterModelBoundary(t, e, src)
+		if err := e.ConfigureHub(ctx, src, []HubTaskSpec{{ID: "u1", Goal: "HUB:d3-s1"}}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := sup.Start(ctx, src, AgentOptions{Policy: "read-only", Interactive: true, MaxSteps: 2}); err != nil {
+			t.Fatal(err)
+		}
+		<-pSrc.entered
+		orig, err := e.ClaimHubTask(ctx, HubLeaseRequest{Root: src, Unit: "u1", Holder: src, TTL: 2 * time.Second})
+		if err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(15 * time.Millisecond)
+
+		// Renewal commits T0 -> T1 before Handoff starts (ignore closed bootstrap debugControl error).
+		_ = afterModel(ctx, agent.DebugBoundary{Event: "AfterModelCall", Step: 1})
+		leases, err := e.HubTaskLeases(ctx, src)
+		if err != nil || len(leases) != 1 || leases[0].UpdatedAt.Equal(orig.UpdatedAt) {
+			t.Fatalf("expected renewed lease T1, got %+v (err=%v)", leases, err)
+		}
+
+		// Handoff with stale T0 must fail closed BEFORE marking run.handoff or cancelling live src.
+		if _, err := sup.Handoff(ctx, HubHandoff{
+			Source: src, Target: dst, Mode: HubHandoffModeTaskTransfer,
+			Leases: []HubTaskLeaseRef{leaseRefFor(orig)},
+		}); !errors.Is(err, ErrHubLeaseNotHeld) {
+			t.Fatalf("stale T0 handoff err = %v, want ErrHubLeaseNotHeld", err)
+		}
+		if !sup.Active(src) {
+			t.Fatal("stale T0 handoff must not cancel live source")
+		}
+		// Normal source completion releases T1 cleanly (zero orphaned leases).
+		close(pSrc.gate)
+		waitInactive(t, sup, src)
+		afterExit, err := e.HubTaskLeases(ctx, src)
+		if err != nil || len(afterExit) != 0 {
+			t.Fatalf("expected 0 leases after normal source exit, got %+v (err=%v)", afterExit, err)
+		}
+	})
+
+	t.Run("2_cancel_before_renewal", func(t *testing.T) {
+		useGlobalConfig(t, withConcurrency(8, 4))
+		e := openTestEngine(t)
+		sup, err := NewRunSupervisor(e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer sup.Close()
+
+		pSrc := &d3SwitchProvider{entered: make(chan struct{}, 1), gate: make(chan struct{})}
+		pDst := &handoffProvider{hold: true, gate: make(chan struct{})}
+		src := newParentSession(t, e, pSrc)
+		dst := newParentSession(t, e, pDst)
+		ctx := context.Background()
+
+		afterModel := captureAfterModelBoundary(t, e, src)
+		if err := e.ConfigureHub(ctx, src, []HubTaskSpec{{ID: "u1", Goal: "HUB:d3-s2"}}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := sup.Start(ctx, src, AgentOptions{Policy: "read-only", Interactive: true, MaxSteps: 2}); err != nil {
+			t.Fatal(err)
+		}
+		<-pSrc.entered
+		orig, err := e.ClaimHubTask(ctx, HubLeaseRequest{Root: src, Unit: "u1", Holder: src, TTL: 2 * time.Second})
+		if err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(15 * time.Millisecond)
+
+		// Pause renewal right after ctx.Err()==nil and before acquiring leaseRenewalLock.
+		atPreLock := make(chan struct{})
+		releasePreLock := make(chan struct{})
+		testHookBeforeRenewLock = func(sid string) {
+			if sid == src {
+				close(atPreLock)
+				<-releasePreLock
+			}
+		}
+		defer func() { testHookBeforeRenewLock = nil }()
+
+		runCtx, cancelRun := context.WithCancel(ctx)
+		defer cancelRun()
+		renewDone := make(chan error, 1)
+		go func() {
+			renewDone <- afterModel(runCtx, agent.DebugBoundary{Event: "AfterModelCall", Step: 1})
+		}()
+		<-atPreLock
+
+		// Handoff acquires leaseRenewalLock first, validates untouched T0, marks run.handoff,
+		// cancels src, and transfers exact T0 to dst.
+		got, err := sup.Handoff(ctx, HubHandoff{
+			Source: src, Target: dst, Mode: HubHandoffModeTaskTransfer,
+			Leases: []HubTaskLeaseRef{leaseRefFor(orig)},
+		})
+		if err != nil || got != dst {
+			close(releasePreLock)
+			t.Fatalf("handoff = (%q, %v), want (%q, nil)", got, err, dst)
+		}
+		pDst.waitRequest(t)
+
+		// Cancel runCtx and release the paused renewal; it must not touch dst's transferred lease.
+		cancelRun()
+		close(releasePreLock)
+		<-renewDone
+
+		leases, err := e.HubTaskLeases(ctx, src)
+		if err != nil || len(leases) != 1 || leases[0].Holder != dst || leases[0].LeaseID == orig.LeaseID {
+			t.Fatalf("post-handoff leases = %+v (err=%v), want transferred to %s", leases, err, dst)
+		}
+		sup.Cancel(dst)
+		waitInactive(t, sup, src, dst)
+	})
+
+	t.Run("3_renewal_passed_precheck_not_committed_yet", func(t *testing.T) {
+		useGlobalConfig(t, withConcurrency(8, 4))
+		e := openTestEngine(t)
+		sup, err := NewRunSupervisor(e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer sup.Close()
+
+		pSrc := &d3SwitchProvider{entered: make(chan struct{}, 1), gate: make(chan struct{})}
+		pDst := &handoffProvider{hold: true, gate: make(chan struct{})}
+		src := newParentSession(t, e, pSrc)
+		dst := newParentSession(t, e, pDst)
+		ctx := context.Background()
+
+		afterModel := captureAfterModelBoundary(t, e, src)
+		if err := e.ConfigureHub(ctx, src, []HubTaskSpec{{ID: "u1", Goal: "HUB:d3-s3"}}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := sup.Start(ctx, src, AgentOptions{Policy: "read-only", Interactive: true, MaxSteps: 2}); err != nil {
+			t.Fatal(err)
+		}
+		<-pSrc.entered
+		orig, err := e.ClaimHubTask(ctx, HubLeaseRequest{Root: src, Unit: "u1", Holder: src, TTL: 2 * time.Second})
+		if err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(15 * time.Millisecond)
+
+		// Block SQLite BEGIN IMMEDIATE so renewal is past ctx.Err()==nil and past leaseRenewalLock
+		// liveness check, waiting to commit inside RenewHubTaskLeases.
+		dsn := "file:" + filepath.ToSlash(e.store.Path()) + "?_journal_mode=WAL&_foreign_keys=on&_busy_timeout=5000&_synchronous=NORMAL"
+		blockerDB, err := sql.Open("sqlite3", dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer blockerDB.Close()
+		blockerConn, err := blockerDB.Conn(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer blockerConn.Close()
+		if _, err := blockerConn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+			t.Fatal(err)
+		}
+		inLock := make(chan struct{})
+		testHookInRenewLock = func(sid string) {
+			if sid == src {
+				close(inLock)
+			}
+		}
+		defer func() { testHookInRenewLock = nil }()
+
+		runCtx, cancelRun := context.WithCancel(ctx)
+		defer cancelRun()
+		renewDone := make(chan error, 1)
+		go func() {
+			renewDone <- afterModel(runCtx, agent.DebugBoundary{Event: "AfterModelCall", Step: 1})
+		}()
+		<-inLock
+		// Allow RenewHubTaskLeases to enter SQLite BEGIN IMMEDIATE wait.
+		time.Sleep(30 * time.Millisecond)
+
+		// Cancel runCtx BEFORE releasing BEGIN IMMEDIATE: once SQLite unblocks, renewCtx
+		// (derived from runCtx) must abort with context.Canceled without mutating T0.
+		cancelRun()
+		time.Sleep(40 * time.Millisecond)
+		_, _ = blockerConn.ExecContext(context.Background(), "ROLLBACK")
+		select {
+		case <-renewDone:
+		case <-time.After(3 * time.Second):
+			t.Fatal("in-flight renewal did not return after runCtx cancel and write-lock release")
+		}
+
+		leases, err := e.HubTaskLeases(ctx, src)
+		if err != nil || len(leases) != 1 || !leases[0].UpdatedAt.Equal(orig.UpdatedAt) || !leases[0].ExpiresAt.Equal(orig.ExpiresAt) {
+			t.Fatalf("cancelled renewal mutated lease: got %+v, want exact %+v (err=%v)", leases, orig, err)
+		}
+
+		// Exact-tuple task_transfer handoff still succeeds cleanly.
+		got, err := sup.Handoff(ctx, HubHandoff{
+			Source: src, Target: dst, Mode: HubHandoffModeTaskTransfer,
+			Leases: []HubTaskLeaseRef{leaseRefFor(orig)},
+		})
+		if err != nil || got != dst {
+			t.Fatalf("handoff = (%q, %v), want (%q, nil)", got, err, dst)
+		}
+		pDst.waitRequest(t)
+		sup.Cancel(dst)
+		waitInactive(t, sup, src, dst)
+	})
+
+	t.Run("4_concurrent_handoff_and_renewal", func(t *testing.T) {
+		useGlobalConfig(t, withConcurrency(8, 4))
+		e := openTestEngine(t)
+		sup, err := NewRunSupervisor(e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer sup.Close()
+
+		pSrc := &d3SwitchProvider{entered: make(chan struct{}, 1), gate: make(chan struct{})}
+		pDst := &handoffProvider{hold: true, gate: make(chan struct{})}
+		src := newParentSession(t, e, pSrc)
+		dst := newParentSession(t, e, pDst)
+		ctx := context.Background()
+
+		afterModel := captureAfterModelBoundary(t, e, src)
+		if err := e.ConfigureHub(ctx, src, []HubTaskSpec{{ID: "u1", Goal: "HUB:d3-s4"}}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := sup.Start(ctx, src, AgentOptions{Policy: "read-only", Interactive: true, MaxSteps: 2}); err != nil {
+			t.Fatal(err)
+		}
+		<-pSrc.entered
+		orig, err := e.ClaimHubTask(ctx, HubLeaseRequest{Root: src, Unit: "u1", Holder: src, TTL: 2 * time.Second})
+		if err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(15 * time.Millisecond)
+
+		// Hold leaseRenewalLock inside renewal while Handoff concurrently attempts to validate+stop src.
+		inLock := make(chan struct{})
+		releaseLock := make(chan struct{})
+		testHookInRenewLock = func(sid string) {
+			if sid == src {
+				close(inLock)
+				<-releaseLock
+			}
+		}
+		defer func() { testHookInRenewLock = nil }()
+
+		renewDone := make(chan error, 1)
+		go func() {
+			renewDone <- afterModel(ctx, agent.DebugBoundary{Event: "AfterModelCall", Step: 1})
+		}()
+		<-inLock
+
+		handoffErr := make(chan error, 1)
+		go func() {
+			_, err := sup.Handoff(ctx, HubHandoff{
+				Source: src, Target: dst, Mode: HubHandoffModeTaskTransfer,
+				Leases: []HubTaskLeaseRef{leaseRefFor(orig)},
+			})
+			handoffErr <- err
+		}()
+
+		// Give Handoff time to reach acquireLeaseRenewalLock; it must stay blocked until renewal finishes.
+		select {
+		case err := <-handoffErr:
+			close(releaseLock)
+			t.Fatalf("handoff returned while renewal held leaseRenewalLock: %v", err)
+		case <-time.After(40 * time.Millisecond):
+		}
+
+		// Release renewal: it commits T0 -> T1, releases lock, then Handoff validates under lock and
+		// rejects stale T0 WITHOUT cancelling live src!
+		close(releaseLock)
+		<-renewDone
+		if err := <-handoffErr; !errors.Is(err, ErrHubLeaseNotHeld) {
+			t.Fatalf("concurrent handoff with stale T0 err = %v, want ErrHubLeaseNotHeld", err)
+		}
+		if !sup.Active(src) {
+			t.Fatal("concurrent rejected handoff must not stop live source")
+		}
+		renewed, err := e.HubTaskLeases(ctx, src)
+		if err != nil || len(renewed) != 1 || renewed[0].UpdatedAt.Equal(orig.UpdatedAt) {
+			t.Fatalf("expected renewed T1 on live src, got %+v (err=%v)", renewed, err)
+		}
+
+		// Refreshing to exact live T1 succeeds and transfers cleanly to dst.
+		got, err := sup.Handoff(ctx, HubHandoff{
+			Source: src, Target: dst, Mode: HubHandoffModeTaskTransfer,
+			Leases: []HubTaskLeaseRef{leaseRefFor(renewed[0])},
+		})
+		if err != nil || got != dst {
+			t.Fatalf("refreshed T1 handoff = (%q, %v), want (%q, nil)", got, err, dst)
+		}
+		pDst.waitRequest(t)
+		sup.Cancel(dst)
+		waitInactive(t, sup, src, dst)
+	})
+
+	t.Run("5_concurrent_target_start", func(t *testing.T) {
+		useGlobalConfig(t, withConcurrency(8, 4))
+		e := openTestEngine(t)
+		sup, err := NewRunSupervisor(e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer sup.Close()
+
+		pSrc := &handoffProvider{hold: true, gate: make(chan struct{})}
+		pDst := &handoffProvider{hold: true, gate: make(chan struct{})}
+		src := newParentSession(t, e, pSrc)
+		dst := newParentSession(t, e, pDst)
+		ctx := context.Background()
+
+		if err := e.ConfigureHub(ctx, src, []HubTaskSpec{
+			{ID: "u1", Goal: "HUB:d3-s5-src"},
+			{ID: "u2", Goal: "HUB:d3-s5-dst"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := sup.Start(ctx, src, AgentOptions{Policy: "read-only", Interactive: true, MaxSteps: 2}); err != nil {
+			t.Fatal(err)
+		}
+		pSrc.waitRequest(t)
+		srcLease, err := e.ClaimHubTask(ctx, HubLeaseRequest{Root: src, Unit: "u1", Holder: src, TTL: time.Minute})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Pre-existing lease held by dst must never be stolen if handoff rolls back/fails.
+		dstLease, err := e.ClaimHubTask(ctx, HubLeaseRequest{Root: src, Unit: "u2", Holder: dst, TTL: time.Minute})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// Right before Handoff calls target Start, start dst concurrently so BeginRun fails with ErrRunHeld.
+		testHookBeforeHandoffStart = func() {
+			if _, err := sup.Start(ctx, dst, AgentOptions{Policy: "read-only", Interactive: true, MaxSteps: 2}); err != nil {
+				t.Errorf("concurrent target Start: %v", err)
+			}
+			pDst.waitRequest(t)
+		}
+		defer func() { testHookBeforeHandoffStart = nil }()
+
+		if _, err := sup.Handoff(ctx, HubHandoff{
+			Source: src, Target: dst, Mode: HubHandoffModeTaskTransfer,
+			Leases: []HubTaskLeaseRef{leaseRefFor(srcLease)},
+		}); !errors.Is(err, ErrRunHeld) {
+			t.Fatalf("handoff against concurrent target Start err = %v, want ErrRunHeld", err)
+		}
+
+		// u1 must NOT have moved to dst, and dst's pre-existing u2 lease must remain intact.
+		leases, err := e.HubTaskLeases(ctx, src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		byUnit := map[string]HubTaskLease{}
+		for _, l := range leases {
+			byUnit[l.UnitID] = l
+		}
+		if u1, ok := byUnit["u1"]; !ok || u1.Holder != src || u1.LeaseID != srcLease.LeaseID {
+			t.Fatalf("u1 unexpectedly mutated after failed target Start: %+v", u1)
+		}
+		if u2, ok := byUnit["u2"]; !ok || u2.Holder != dst || u2.LeaseID != dstLease.LeaseID {
+			t.Fatalf("dst pre-existing u2 lease stolen or mutated: %+v", u2)
+		}
+		sup.Cancel(dst)
+		waitInactive(t, sup, src, dst)
+	})
+
+	t.Run("6_store_close_reopen_durable_state", func(t *testing.T) {
+		useGlobalConfig(t, withConcurrency(8, 4))
+		ws := t.TempDir()
+		e1, err := Open(Options{Workspace: ws})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sup1, err := NewRunSupervisor(e1)
+		if err != nil {
+			_ = e1.Close()
+			t.Fatal(err)
+		}
+		p := &handoffProvider{hold: true, gate: make(chan struct{})}
+		src := newParentSession(t, e1, p)
+		dst := newParentSession(t, e1, p)
+		ctx := context.Background()
+
+		if err := e1.ConfigureHub(ctx, src, []HubTaskSpec{{ID: "u1", Goal: "HUB:d3-s6"}}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := sup1.Start(ctx, src, AgentOptions{Policy: "read-only", Interactive: true, MaxSteps: 2}); err != nil {
+			t.Fatal(err)
+		}
+		p.waitRequest(t)
+		orig, err := e1.ClaimHubTask(ctx, HubLeaseRequest{Root: src, Unit: "u1", Holder: src, TTL: time.Minute})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		got, err := sup1.Handoff(ctx, HubHandoff{
+			Source: src, Target: dst, Mode: HubHandoffModeTaskTransfer,
+			Leases: []HubTaskLeaseRef{leaseRefFor(orig)},
+			Note:   "persist across close/reopen",
+		})
+		if err != nil || got != dst {
+			t.Fatalf("handoff = (%q, %v), want (%q, nil)", got, err, dst)
+		}
+		p.waitCount(t, 2)
+
+		beforeClose, err := e1.HubTaskLeases(ctx, src)
+		if err != nil || len(beforeClose) != 1 || beforeClose[0].Holder != dst || beforeClose[0].LeaseID == orig.LeaseID {
+			t.Fatalf("pre-close leases = %+v (err=%v)", beforeClose, err)
+		}
+
+		// Close supervisor & engine cleanly, then reopen SQLite store on the same workspace.
+		// Note: closing supervisor cancels dst (which releases dst's live lease), so verify both:
+		//  - durable agent.handoff checkpoint persisted across close/reopen, AND
+		//  - a fresh lease persisted before Close survives reopen when held by an idle owner.
+		sup1.Close()
+		reopenLease, err := e1.ClaimHubTask(ctx, HubLeaseRequest{Root: src, Unit: "u1", Holder: dst, TTL: time.Minute})
+		if err != nil {
+			t.Fatalf("claim durable lease before close: %v", err)
+		}
+		if err := e1.Close(); err != nil {
+			t.Fatalf("close e1: %v", err)
+		}
+
+		e2, err := Open(Options{Workspace: ws})
+		if err != nil {
+			t.Fatalf("reopen e2: %v", err)
+		}
+		defer e2.Close()
+
+		afterReopen, err := e2.HubTaskLeases(ctx, src)
+		if err != nil || len(afterReopen) != 1 || afterReopen[0].Holder != dst || afterReopen[0].LeaseID != reopenLease.LeaseID {
+			t.Fatalf("post-reopen leases = %+v (err=%v), want exact %+v", afterReopen, err, reopenLease)
+		}
+		page, err := e2.QueryRuntimeEvents(ctx, RuntimeEventQuery{SessionID: src, Limit: 200})
+		if err != nil {
+			t.Fatalf("post-reopen query events: %v", err)
+		}
+		sawHandoff := false
+		for _, ev := range page.Events {
+			if ev.Type == "agent.handoff" {
+				sawHandoff = true
+				break
+			}
+		}
+		if !sawHandoff {
+			t.Fatalf("expected durable agent.handoff event after reopen, got %d events", len(page.Events))
+		}
 	})
 }

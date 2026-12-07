@@ -1097,8 +1097,8 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 				// A worker renews its Task Lease claims at the model step boundary while its run context is
 				// still live: retryable/failed calls under a live context keep renewing the worker's claims,
 				// whereas a cancelled run (including stopForHandoff) never renews or mutates its lease tuple.
-				if point.Event == "AfterModelCall" && ctx.Err() == nil {
-					e.renewHeldLeases(sessionID)
+				if point.Event == "AfterModelCall" {
+					e.renewHeldLeasesIfLive(ctx, sessionID)
 				}
 				err := debugControl.Boundary(ctx, point, func() error { return e.runtimeEventAccess(ctx, sessionID) })
 				if errors.Is(err, agent.ErrDebugPersistence) {
