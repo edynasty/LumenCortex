@@ -647,8 +647,12 @@ type ACIStepInput struct {
 	BudgetRemainingRatio float64 `json:"budgetRemainingRatio,omitempty"`
 
 	// Public evidence state & causal revision (ACI-03 / ACI-04 / ACI-05).
-	EvidenceRevision        int64    `json:"evidenceRevision"`
-	EvidenceDigest          string   `json:"evidenceDigest"`
+	EvidenceRevision int64  `json:"evidenceRevision"`
+	EvidenceDigest   string `json:"evidenceDigest"`
+	// RelevantEvidenceDigest hashes strictly the diagnostic facts (error class, problem key,
+	// observed public cues, verification recovery, and read precedents) without advancing on
+	// repeated failed retries, so dedup and post-intervention suppression hold under real transcripts.
+	RelevantEvidenceDigest  string   `json:"relevantEvidenceDigest,omitempty"`
 	ObservedPublicCues      []string `json:"observedPublicCues,omitempty"`
 	// NewlyReadPrecedentIDs / NewlyReadLocators record precedents actively read during this step,
 	// updating the session's recorded read digest to the current evidence state.

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/internal/cogevo/eca"
 	lcx "github.com/edynasty/LumenCortex/runtime"
 )
 
@@ -137,6 +138,17 @@ func executeAgentRun(ctx context.Context, engine *lcx.Engine, sessionID string, 
 	// Runtime admission, before Reconcile, constraints, auto-effort and models, resolves
 	// this explicit mode against durable enablement and binds it to the Run.
 	agentOpts.Cognition = cfg.cognitionMode()
+	// Opt-in experimental Adaptive ACI pilot hook (VibeMemBench minimal pilot only).
+	// ProductionACIEnabled remains permanently false; default is strictly disabled.
+	if envBool("LCX_EXPERIMENTAL_ACI_PILOT") && agentOpts.ExperimentalACI == nil {
+		maxHints := envInt("LCX_EXPERIMENTAL_ACI_MAX_HINTS", 2)
+		hook, _ := eca.NewExperimentalACIPilotHook(
+			engine.Health().Database,
+			strings.TrimSpace(os.Getenv("LCX_EXPERIMENTAL_ACI_TRACE")),
+			maxHints,
+		)
+		agentOpts.ExperimentalACI = hook
+	}
 	// RunAgent's deadline context ends with that call. Keep the host's same
 	// absolute deadline in force for the synchronous secondary maintenance pass.
 	if agentOpts.Deadline != nil {

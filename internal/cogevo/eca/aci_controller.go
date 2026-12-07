@@ -43,9 +43,10 @@ type ACISessionMonitor struct {
 	PermissionFailures         int
 	DomainFailures             int
 	UnresolvedDomainFailure    bool
-	LastProblemKey             string
-	SameProblemFailureStreak   int
-	LastStrategyFingerprint    string
+	LastProblemKey                 string
+	SameProblemFailureStreak       int
+	AlternatingDomainFailureStreak int
+	LastStrategyFingerprint        string
 	RepeatedStrategyStreak     int
 	EditsWithoutVerifyImprove  int
 	ConsecutiveNoProgressSteps int
@@ -178,6 +179,7 @@ func (m *ACISessionMonitor) hasFailedIntervention(probKey, candID, candVer, evDi
 func (m *ACISessionMonitor) resetFailureAndStallState(stepIndex int) {
 	m.UnresolvedDomainFailure = false
 	m.SameProblemFailureStreak = 0
+	m.AlternatingDomainFailureStreak = 0
 	m.LastProblemKey = ""
 	m.RepeatedStrategyStreak = 0
 	m.LastStrategyFingerprint = ""
@@ -289,6 +291,10 @@ func (c *ACIController) EvaluateShadowCandidates(in ACIStepInput, candidates []*
 	}
 
 	evDigest := effectiveEvidenceDigest(in)
+	dedupDigest := strings.TrimSpace(in.RelevantEvidenceDigest)
+	if dedupDigest == "" {
+		dedupDigest = evDigest
+	}
 	base := ACIShadowDecision{
 		StepIndex:                  in.StepIndex,
 		ExecutionState:             ExecStateNormalExploration,
@@ -324,26 +330,26 @@ func (c *ACIController) EvaluateShadowCandidates(in ACIStepInput, candidates []*
 	for _, id := range in.AlreadyReadPrecedentIDs {
 		if id != "" {
 			if _, exists := m.ReadPrecedentDigest[id]; !exists {
-				m.ReadPrecedentDigest[id] = evDigest
+				m.ReadPrecedentDigest[id] = dedupDigest
 			}
 		}
 	}
 	for _, loc := range in.AlreadyReadLocators {
 		if loc != "" {
 			if _, exists := m.ReadLocatorDigest[loc]; !exists {
-				m.ReadLocatorDigest[loc] = evDigest
+				m.ReadLocatorDigest[loc] = dedupDigest
 			}
 		}
 	}
 	// Active reread events during this step explicitly refresh the recorded read digest.
 	for _, id := range in.NewlyReadPrecedentIDs {
 		if id != "" {
-			m.ReadPrecedentDigest[id] = evDigest
+			m.ReadPrecedentDigest[id] = dedupDigest
 		}
 	}
 	for _, loc := range in.NewlyReadLocators {
 		if loc != "" {
-			m.ReadLocatorDigest[loc] = evDigest
+			m.ReadLocatorDigest[loc] = dedupDigest
 		}
 	}
 
@@ -406,11 +412,14 @@ func (c *ACIController) EvaluateShadowCandidates(in ACIStepInput, candidates []*
 		}
 		if m.LastProblemKey != "" && probKey != m.LastProblemKey {
 			m.SameProblemFailureStreak = 0
-			m.EditsWithoutVerifyImprove = 0
 			m.RepeatedStrategyStreak = 0
 			m.LastStrategyFingerprint = ""
+			m.EditsWithoutVerifyImprove = 0
 			m.ConsecutiveNoProgressSteps = 0
-			if !hasDomainFailure {
+			if hasDomainFailure && m.UnresolvedDomainFailure {
+				m.AlternatingDomainFailureStreak++
+			} else if !hasDomainFailure {
+				m.AlternatingDomainFailureStreak = 0
 				m.UnresolvedDomainFailure = false
 			}
 		}
@@ -448,6 +457,7 @@ func (c *ACIController) EvaluateShadowCandidates(in ACIStepInput, candidates []*
 	if stepMadeProgress {
 		m.ProgressEvents++
 		m.ConsecutiveNoProgressSteps = 0
+		m.AlternatingDomainFailureStreak = 0
 		if verifyImproved {
 			m.EditsWithoutVerifyImprove = 0
 		}
@@ -456,7 +466,7 @@ func (c *ACIController) EvaluateShadowCandidates(in ACIStepInput, candidates []*
 	}
 
 	verifyImproveObservable := !(in.VerifyImprovedState == ObsUnknown && in.VerifyRanState == ObsUnknown)
-	if in.EditActionDelta > 0 && !verifyImproved && verifyImproveObservable {
+	if in.EditActionDelta > 0 && !verifyImproved && (verifyImproveObservable || !stepMadeProgress) {
 		m.EditsWithoutVerifyImprove += in.EditActionDelta
 		if m.L3 != nil {
 			m.L3.MutatedSinceLastVerify = true
@@ -518,14 +528,14 @@ func (c *ACIController) EvaluateShadowCandidates(in ACIStepInput, candidates []*
 				ProblemKey:       probKey,
 				CandidateID:      failedID,
 				CandidateVersion: failedVer,
-				EvidenceDigest:   evDigest,
+				EvidenceDigest:   dedupDigest,
 			}] = true
 		}
 		if probKey != "" {
 			if m.PostInterventionSuppressedProblem == nil {
 				m.PostInterventionSuppressedProblem = make(map[string]string)
 			}
-			m.PostInterventionSuppressedProblem[probKey] = evDigest
+			m.PostInterventionSuppressedProblem[probKey] = dedupDigest
 		}
 	}
 
@@ -543,9 +553,9 @@ func (c *ACIController) EvaluateShadowCandidates(in ACIStepInput, candidates []*
 	}
 
 	// Post-intervention failure suppression gate: stay silent (while preserving autonomous recall)
-	// while the same problem remains suppressed under the same evidence digest.
+	// while the same problem remains suppressed under the same relevant diagnostic evidence digest.
 	if probKey != "" && m.PostInterventionSuppressedProblem != nil {
-		if suppressedDigest, ok := m.PostInterventionSuppressedProblem[probKey]; ok && suppressedDigest == evDigest {
+		if suppressedDigest, ok := m.PostInterventionSuppressedProblem[probKey]; ok && suppressedDigest == dedupDigest {
 			base.Decision = ACIKeepSilent
 			base.ReasonCode = ReasonPostInterventionFailureSuppressed
 			base.Detail = "proactive intervention suppressed after preceding intervention failure on the same problem; autonomous recall remains allowed"
@@ -591,11 +601,12 @@ func (c *ACIController) EvaluateShadowCandidates(in ACIStepInput, candidates []*
 		bestProbe        *ACIShadowDecision
 		bestProbeEmit    *ACICandidateEmissionKey
 		bestDedup        *ACIShadowDecision
+		bestVerifiedNEVI *ACIShadowDecision
 		firstFallback    *ACIShadowDecision
 	)
 
 	for _, cand := range publicCandidates {
-		dec, emitKey := c.evaluateSinglePublicCandidate(cand, in, evDigest, base)
+		dec, emitKey := c.evaluateSinglePublicCandidate(cand, in, dedupDigest, base)
 		outcomes = append(outcomes, ACICandidateCompetitionOutcome{
 			CandidateID:      cand.CandidateID,
 			CandidateVersion: cand.CandidateVersion,
@@ -626,6 +637,11 @@ func (c *ACIController) EvaluateShadowCandidates(in ACIStepInput, candidates []*
 				cp := dec
 				bestDedup = &cp
 			}
+		case ACIInsufficientEvidence:
+			if bestVerifiedNEVI == nil && (dec.ReasonCode == ReasonNEVIUnknownOrInsufficient || dec.ReasonCode == ReasonNEVIUncertainOverlap) {
+				cp := dec
+				bestVerifiedNEVI = &cp
+			}
 		}
 	}
 
@@ -638,18 +654,21 @@ func (c *ACIController) EvaluateShadowCandidates(in ACIStepInput, candidates []*
 
 	if bestSuggest != nil {
 		if bestSuggestEmit != nil {
-			m.recordEmission(*bestSuggestEmit, evDigest)
+			m.recordEmission(*bestSuggestEmit, dedupDigest)
 		}
 		return attachComparisons(*bestSuggest), outcomes
 	}
 	if bestProbe != nil {
 		if bestProbeEmit != nil {
-			m.recordEmission(*bestProbeEmit, evDigest)
+			m.recordEmission(*bestProbeEmit, dedupDigest)
 		}
 		return attachComparisons(*bestProbe), outcomes
 	}
 	if bestDedup != nil {
 		return attachComparisons(*bestDedup), outcomes
+	}
+	if bestVerifiedNEVI != nil {
+		return attachComparisons(*bestVerifiedNEVI), outcomes
 	}
 	return attachComparisons(*firstFallback), outcomes
 }
@@ -828,6 +847,9 @@ func (m *ACISessionMonitor) evaluateAdaptiveTriggers(in ACIStepInput, stepMadePr
 	}
 	if m.UnresolvedDomainFailure && m.SameProblemFailureStreak >= m.Config.SameProblemFailureThreshold {
 		reasons = append(reasons, "repeated_unresolved_same_problem")
+	}
+	if m.UnresolvedDomainFailure && m.SameProblemFailureStreak < m.Config.SameProblemFailureThreshold && m.AlternatingDomainFailureStreak >= 2 {
+		reasons = append(reasons, "alternating_unresolved_failures")
 	}
 	if m.UnresolvedDomainFailure && m.RepeatedStrategyStreak >= m.Config.RepeatedStrategyThreshold {
 		reasons = append(reasons, "repeated_strategy_without_improvement")
@@ -1110,24 +1132,90 @@ func observedCuesSatisfyAll(observedCues, requiredCues []string) bool {
 	if len(observedCues) == 0 || len(requiredCues) == 0 {
 		return false
 	}
-	obsJoined := strings.Join(observedCues, "\n")
-	obsSet := make(map[string]bool, len(observedCues))
-	for _, cue := range observedCues {
-		if trimmed := strings.TrimSpace(cue); trimmed != "" {
-			obsSet[trimmed] = true
-		}
-	}
-	normObs := normalizeProbeOutput(obsJoined)
 	for _, rc := range requiredCues {
-		if obsSet[rc] {
-			continue
-		}
-		normFeat := normalizeProbeLine(rc)
-		if normFeat == "" || !containsWithTokenBoundary(normObs, normFeat) {
+		if !observedCuesPositivelyMatch(observedCues, rc) {
 			return false
 		}
 	}
 	return true
+}
+
+func normalizeCueSeparators(s string) string {
+	s = strings.ReplaceAll(s, "_", " ")
+	s = strings.ReplaceAll(s, "-", " ")
+	return normalizeProbeLine(s)
+}
+
+func observedCuesPositivelyMatch(observedCues []string, requiredCue string) bool {
+	rcTrim := strings.TrimSpace(requiredCue)
+	if rcTrim == "" {
+		return false
+	}
+	normFeat := normalizeProbeLine(rcTrim)
+	normSepFeat := normalizeCueSeparators(rcTrim)
+	if normFeat == "" && normSepFeat == "" {
+		return false
+	}
+	for _, rawCue := range observedCues {
+		for _, line := range strings.Split(rawCue, "\n") {
+			trimmed := strings.TrimSpace(line)
+			if trimmed == "" {
+				continue
+			}
+			matched := trimmed == rcTrim
+			normLine := normalizeProbeLine(trimmed)
+			normSepLine := normalizeCueSeparators(trimmed)
+			if !matched && normFeat != "" && containsWithTokenBoundary(normLine, normFeat) {
+				matched = true
+			}
+			if !matched && normSepFeat != "" && containsWithTokenBoundary(normSepLine, normSepFeat) {
+				matched = true
+			}
+			if !matched {
+				continue
+			}
+			if cueLineIsNegated(normSepLine, normSepFeat) {
+				continue
+			}
+			return true
+		}
+	}
+	return false
+}
+
+// cueLineIsNegated rejects affirmative cue satisfaction when the matched clause explicitly
+// negates the required cue (e.g., "<cue> is not present", "without <cue>", "no <cue>"),
+// while allowing required cues that themselves name a missing/negative condition.
+func cueLineIsNegated(normSepLine, normSepFeat string) bool {
+	if normSepLine == "" || normSepFeat == "" {
+		return false
+	}
+	negMarkers := []string{
+		"is not present", "not present", "is not enabled", "not enabled",
+		"is not found", "not found", "is not set", "not set",
+		"is not configured", "not configured", "is not active", "not active",
+		"is not supported", "not supported", "is not available", "not available",
+		"is not used", "not used", "does not exist", "do not exist",
+		"is absent", "is false", "is disabled",
+	}
+	for _, marker := range negMarkers {
+		if strings.Contains(normSepFeat, marker) {
+			continue
+		}
+		if containsWithTokenBoundary(normSepLine, marker) {
+			return true
+		}
+	}
+	prefixNegs := []string{"no ", "not ", "without ", "never "}
+	for _, pref := range prefixNegs {
+		if strings.HasPrefix(normSepFeat, pref) {
+			continue
+		}
+		if containsWithTokenBoundary(normSepLine, pref+normSepFeat) {
+			return true
+		}
+	}
+	return false
 }
 
 // buildValidReadOnlyProbeSuggestion validates a candidate's read-only disambiguating probe
@@ -1274,9 +1362,10 @@ func buildACIStructuralLabel(errClass string, cleanTags []string) (string, bool)
 
 func sessionReadStatus(m *ACISessionMonitor, cand *ACICandidate, currentDigest string) (everRead bool, readAtCurrentDigest bool) {
 	digID, okID := m.ReadPrecedentDigest[cand.CandidateID]
+	digSess, okSess := m.ReadPrecedentDigest[cand.Locator.SessionID]
 	digLoc, okLoc := m.ReadLocatorDigest[cand.Locator.Canonical()]
-	everRead = okID || okLoc
-	readAtCurrentDigest = (okID && digID == currentDigest) || (okLoc && digLoc == currentDigest)
+	everRead = okID || okSess || okLoc
+	readAtCurrentDigest = (okID && digID == currentDigest) || (okSess && digSess == currentDigest) || (okLoc && digLoc == currentDigest)
 	return everRead, readAtCurrentDigest
 }
 

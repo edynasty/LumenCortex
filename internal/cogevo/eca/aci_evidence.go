@@ -49,6 +49,20 @@ type PublicStepTaskStateBinding struct {
 	ExpectedToolCallIDs []string
 }
 
+// PublicExecutionRecord holds authoritative pre/post snapshot evidence loaded strictly
+// read-only from Core's derived_origins(kind='execution') rows for one tool call.
+type PublicExecutionRecord struct {
+	ExecutionID      string
+	ToolCallID       string
+	ParentToolCallID string
+	ToolName         string
+	PreRef           string
+	PostRef          string
+	PreUnavailable   bool
+	Coverage         string
+	Outcome          string
+}
+
 // PublicSessionRecord bundles the read-only public records of one LumenCortex session loaded
 // directly from Core's existing SQLite tables (sessions, session_messages, task_states, journal,
 // agent_steps, request_envelopes, source_fences, derived_origins, session_relations). No second
@@ -57,11 +71,13 @@ type PublicSessionRecord struct {
 	Session                     *corpus.Session
 	TaskStates                  []PublicTaskStateSnapshot
 	AssistantSeqTaskStateBounds map[int64]PublicStepTaskStateBinding // authoritative request_envelopes.answered_seq -> end-of-step binding (nil if unavailable/ambiguous)
+	ExecutionsByToolCallID      map[string][]PublicExecutionRecord   // authoritative derived_origins(kind='execution') keyed by top-level tool_call_id
 	SessionFenced               bool
 	FenceEpoch                  uint64
 	HasTaskStates               bool
 	HasJournal                  bool
 	HasAgentSteps               bool
+	HasExecutions               bool
 }
 
 // PublicHintDeliveryBinding binds one committed OriginCognitiveHint message (by committed
@@ -154,6 +170,8 @@ func LoadPublicSessionRecordsFromSQLite(dbPath string, immutable bool) ([]*Publi
 	hasJournalTable := sqliteTableExists(db, "journal")
 	hasAgentStepsTable := sqliteTableExists(db, "agent_steps")
 	hasRequestEnvelopesTable := sqliteTableExists(db, "request_envelopes")
+	hasExecutionProvenance := sqliteTableHasColumns(db, "derived_origins",
+		"execution_id", "derived_from", "tool_name", "pre_ref", "post_ref", "pre_unavailable", "coverage", "outcome")
 
 	query := `
 SELECT s.id, s.created_at, s.updated_at, s.status, s.goal, substr(COALESCE(s.final, ''), 1, ?),
@@ -269,6 +287,17 @@ ORDER BY s.created_at ASC, s.id ASC`
 			rec.AssistantSeqTaskStateBounds = bindings
 		}
 
+		// 5. Authoritative Core execution pre/post snapshots from derived_origins(kind='execution')
+		// (settled atomically with CommitToolResult) for reliable actual workspace edit detection.
+		if hasExecutionProvenance {
+			execs, hasExec, err := loadSessionExecutions(db, sid)
+			if err != nil {
+				return nil, fmt.Errorf("%s: query derived_origins execution(%s): %w", dbPath, sid, err)
+			}
+			rec.ExecutionsByToolCallID = execs
+			rec.HasExecutions = hasExec
+		}
+
 		// Propagate transitive derived provenance sources onto corpus.Session for L1 NavIndex.
 		if parents := derivedFrom[sid]; len(parents) > 0 {
 			rec.Session.ProvenanceSources = slices.Clone(parents)
@@ -285,6 +314,107 @@ func sqliteTableExists(db *sql.DB, table string) bool {
 		return false
 	}
 	return cnt > 0
+}
+
+func sqliteTableHasColumns(db *sql.DB, table string, cols ...string) bool {
+	if !sqliteTableExists(db, table) {
+		return false
+	}
+	rows, err := db.Query(`PRAGMA table_info(` + table + `)`)
+	if err != nil {
+		return false
+	}
+	defer rows.Close()
+	have := make(map[string]bool)
+	for rows.Next() {
+		var (
+			cid     int
+			name    string
+			typ     string
+			notnull int
+			dflt    sql.NullString
+			pk      int
+		)
+		if err := rows.Scan(&cid, &name, &typ, &notnull, &dflt, &pk); err != nil {
+			return false
+		}
+		have[name] = true
+	}
+	if err := rows.Err(); err != nil {
+		return false
+	}
+	for _, c := range cols {
+		if !have[c] {
+			return false
+		}
+	}
+	return true
+}
+
+func decodePublicExecutionCallRef(raw string) (toolCallID, parentToolCallID string) {
+	switch {
+	case raw == "" || raw == "call~overflow":
+		return "", ""
+	case strings.HasPrefix(raw, "call:"):
+		id, err := url.PathUnescape(strings.TrimPrefix(raw, "call:"))
+		if err != nil {
+			return "", ""
+		}
+		return id, ""
+	case strings.HasPrefix(raw, "nested:"):
+		rest := strings.TrimPrefix(raw, "nested:")
+		parentEsc, callEsc, ok := strings.Cut(rest, "/")
+		if !ok || parentEsc == "" || callEsc == "" {
+			return "", ""
+		}
+		parentID, err1 := url.PathUnescape(parentEsc)
+		callID, err2 := url.PathUnescape(callEsc)
+		if err1 != nil || err2 != nil {
+			return "", ""
+		}
+		return callID, parentID
+	default:
+		return "", ""
+	}
+}
+
+func loadSessionExecutions(db *sql.DB, sessionID string) (map[string][]PublicExecutionRecord, bool, error) {
+	rows, err := db.Query(`
+SELECT execution_id, COALESCE(derived_from, ''), COALESCE(tool_name, ''),
+       COALESCE(pre_ref, ''), COALESCE(post_ref, ''), COALESCE(pre_unavailable, 0),
+       COALESCE(coverage, ''), COALESCE(outcome, '')
+FROM derived_origins
+WHERE session_id = ? AND kind = 'execution'
+ORDER BY id ASC`, sessionID)
+	if err != nil {
+		return nil, false, err
+	}
+	defer rows.Close()
+	out := make(map[string][]PublicExecutionRecord)
+	anyRow := false
+	for rows.Next() {
+		var (
+			rec            PublicExecutionRecord
+			derivedFrom    string
+			preUnavailable int
+		)
+		if err := rows.Scan(&rec.ExecutionID, &derivedFrom, &rec.ToolName,
+			&rec.PreRef, &rec.PostRef, &preUnavailable, &rec.Coverage, &rec.Outcome); err != nil {
+			return nil, false, err
+		}
+		anyRow = true
+		rec.PreUnavailable = preUnavailable != 0
+		rec.ToolCallID, rec.ParentToolCallID = decodePublicExecutionCallRef(derivedFrom)
+		key := rec.ToolCallID
+		if rec.ParentToolCallID != "" {
+			key = rec.ParentToolCallID
+		}
+		if key == "" {
+			continue
+		}
+		out[key] = append(out[key], rec)
+	}
+	return out, anyRow, rows.Err()
 }
 
 func loadSQLitePrivacyGraph(db *sql.DB) (uint64, map[string]bool, map[string][]string, error) {
@@ -690,8 +820,10 @@ func ConvertPublicSessionToACISteps(rec *PublicSessionRecord, opts PublicEvidenc
 		pendingHintCandID     string
 		pendingHintCandVer    string
 		seenReadTargets       = make(map[string]bool)
-		seenCallSigs        = make(map[string]bool)
-		cumulativeCues      = make([]string, 0, 16)
+		seenCallSigs          = make(map[string]bool)
+		cumulativeReadIDs     = make([]string, 0, 8)
+		cumulativeReadLocs    = make([]string, 0, 8)
+		cumulativeCues        = make([]string, 0, 16)
 		cumulativeCueSet    = make(map[string]bool)
 		prefixHasher        = sha256.New()
 	)
@@ -751,15 +883,27 @@ func ConvertPublicSessionToACISteps(rec *PublicSessionRecord, opts PublicEvidenc
 		}
 		tsAdvanced := tsCausalKnown && curTS != nil && curTS.Version > prevTaskStateVer
 
-		// 1-3. Request / ToolCall / EditAction deltas (directly observed from committed messages).
+		// 1-3. Request / ToolCall / EditAction deltas (directly observed from committed messages
+		// and Core's authoritative derived_origins(kind='execution') pre/post workspace/file snapshots).
 		modelReqDelta := 1
 		toolCallDelta := len(b.AssistantMsg.ToolCalls)
 		if len(b.Calls) > toolCallDelta {
 			toolCallDelta = len(b.Calls)
 		}
 		editActionDelta := 0
-		for _, c := range b.Calls {
-			if c.Mutating {
+		callEditedByIdx := make([]bool, len(b.Calls))
+		editUsedExecProvenance := false
+		for idx, c := range b.Calls {
+			var execs []PublicExecutionRecord
+			if rec.ExecutionsByToolCallID != nil {
+				execs = rec.ExecutionsByToolCallID[c.ID]
+			}
+			edited, usedExec := callActuallyEditedWorkspace(c, execs)
+			callEditedByIdx[idx] = edited
+			if usedExec {
+				editUsedExecProvenance = true
+			}
+			if edited {
 				editActionDelta++
 			}
 		}
@@ -767,11 +911,13 @@ func ConvertPublicSessionToACISteps(rec *PublicSessionRecord, opts PublicEvidenc
 		// Collect target paths, read-only cues, recall reads, verification calls, and failures strictly within this batch.
 		var (
 			batchTargets              []string
+			batchFailedTargets        []string
 			batchFailedCalls          []monitor.Call
 			batchPolicyOrSkippedCalls int
 			batchDeniedCalls          int
 			batchUnknownCalls         = b.UnmatchedCalls
 			batchOKCalls              int
+			batchSubstantiveOKCalls   int
 			batchHasShellCall         bool
 			batchReadNewTarget        bool
 			batchRepeatedAll          = len(b.Calls) > 0 && b.UnmatchedCalls == 0
@@ -781,7 +927,8 @@ func ConvertPublicSessionToACISteps(rec *PublicSessionRecord, opts PublicEvidenc
 			hasObservedToolState      bool
 		)
 
-		for _, c := range b.Calls {
+		for idx, c := range b.Calls {
+			callEdited := callEditedByIdx[idx]
 			target := extractPublicTargetFromCall(c)
 			if target != "" && !slices.Contains(batchTargets, target) {
 				batchTargets = append(batchTargets, target)
@@ -799,10 +946,16 @@ func ConvertPublicSessionToACISteps(rec *PublicSessionRecord, opts PublicEvidenc
 				if !slices.Contains(newlyReadIDs, id) {
 					newlyReadIDs = append(newlyReadIDs, id)
 				}
+				if !slices.Contains(cumulativeReadIDs, id) {
+					cumulativeReadIDs = append(cumulativeReadIDs, id)
+				}
 			}
 			for _, loc := range rLocs {
 				if !slices.Contains(newlyReadLocators, loc) {
 					newlyReadLocators = append(newlyReadLocators, loc)
+				}
+				if !slices.Contains(cumulativeReadLocs, loc) {
+					cumulativeReadLocs = append(cumulativeReadLocs, loc)
 				}
 			}
 
@@ -822,17 +975,31 @@ func ConvertPublicSessionToACISteps(rec *PublicSessionRecord, opts PublicEvidenc
 				batchDeniedCalls++
 			} else if c.Outcome == monitor.Failed || (hasJournalOut && jOut.Known && !jOut.OK) {
 				batchFailedCalls = append(batchFailedCalls, c)
+				if target != "" && !slices.Contains(batchFailedTargets, target) {
+					batchFailedTargets = append(batchFailedTargets, target)
+				}
+				for _, fc := range extractPublicCodeFileCues(target, c.Result) {
+					addCue(fc)
+				}
 			} else {
 				batchOKCalls++
+				// Distinguish substantive non-edit tool progress from empty/no-match searches
+				// and unverified workspace edits (Opus/Astra/Carbon F2a/F2b/C10; R2 EditActionDelta fix).
+				if !callEdited && !isEmptySearchToolResult(c.Tool, c.Result) {
+					batchSubstantiveOKCalls++
+				}
 				// Read-only probe results yield public observed cues.
 				if readProbeTools[c.Tool] {
-					if target != "" && !seenReadTargets[target] {
+					if target != "" && !seenReadTargets[target] && !isEmptySearchToolResult(c.Tool, c.Result) {
 						seenReadTargets[target] = true
 						batchReadNewTarget = true
 					}
 					for _, cue := range extractPublicCuesFromProbeResult(c.Result) {
 						addCue(cue)
 					}
+				}
+				for _, fc := range extractPublicCodeFileCues(target, c.Result) {
+					addCue(fc)
 				}
 			}
 
@@ -1022,11 +1189,18 @@ func ConvertPublicSessionToACISteps(rec *PublicSessionRecord, opts PublicEvidenc
 			progSource = failSource
 			progRule = "domain failure observed without verification improvement"
 			progStatusAudit = "OBSERVED"
-		case len(b.Calls) > 0 && batchUnknownCalls == 0 && batchOKCalls > 0 && (batchReadNewTarget || (editActionDelta > 0 && !batchRepeatedAll)):
+		case len(b.Calls) > 0 && batchUnknownCalls == 0 && batchOKCalls > 0 && batchReadNewTarget:
 			progressObserved = true
 			progressState = ObsTrue
 			progSource = "session_messages+journal(tool.end)"
-			progRule = "new public file/probe target read or non-repeating mutating edit succeeded"
+			progRule = "new substantive public file/probe target read succeeded"
+			progStatusAudit = "OBSERVED"
+		case len(b.Calls) > 0 && batchUnknownCalls == 0 && editActionDelta > 0 && !verifyPassed && !verifyImproved:
+			// Unverified file mutations are tracked as verification debt, not confirmed progress (F2a).
+			progressObserved = false
+			progressState = ObsFalse
+			progSource = "session_messages+journal(tool.end)"
+			progRule = "mutating edit without committed verification improvement is not confirmed progress"
 			progStatusAudit = "OBSERVED"
 		case len(b.Calls) > 0 && batchUnknownCalls == 0 && batchRepeatedAll:
 			progressObserved = false
@@ -1034,12 +1208,19 @@ func ConvertPublicSessionToACISteps(rec *PublicSessionRecord, opts PublicEvidenc
 			progSource = "session_messages+journal(tool.end)"
 			progRule = "repeated identical tool calls without new read target or verification improvement"
 			progStatusAudit = "OBSERVED"
-		case len(b.Calls) > 0 && batchUnknownCalls == 0 && batchOKCalls > 0:
-			// Non-repeating read-only exploration without failure (e.g. searching new patterns).
+		case len(b.Calls) > 0 && batchUnknownCalls == 0 && batchOKCalls > 0 && batchSubstantiveOKCalls == 0:
+			// Empty/no-match searches are not substantive progress (F2b / C10).
+			progressObserved = false
+			progressState = ObsFalse
+			progSource = "session_messages+journal(tool.end)"
+			progRule = "read/search tool calls returned empty or no-match results"
+			progStatusAudit = "OBSERVED"
+		case len(b.Calls) > 0 && batchUnknownCalls == 0 && batchSubstantiveOKCalls > 0:
+			// Non-repeating substantive read-only exploration without failure.
 			progressObserved = true
 			progressState = ObsTrue
 			progSource = "session_messages+journal(tool.end)"
-			progRule = "non-repeating public tool exploration succeeded without failure"
+			progRule = "non-repeating substantive public tool exploration succeeded without failure"
 			progStatusAudit = "OBSERVED"
 		default:
 			progressObserved = false
@@ -1056,11 +1237,16 @@ func ConvertPublicSessionToACISteps(rec *PublicSessionRecord, opts PublicEvidenc
 			priorFailureOpen = true
 		}
 
-		// 7. ProblemKey: deterministic structural key from public failure class + targets.
+		// 7. ProblemKey: deterministic structural key scoped strictly to failing calls/targets
+		// so co-batched read_file calls do not perturb the failure's ProblemKey (F2d).
 		problemKey := ""
 		probStatusAudit := "UNKNOWN"
 		if failureObserved && failureKind == ACIFailureDomain {
-			problemKey = computePublicProblemKey(errClass, batchTargets)
+			probTargets := batchFailedTargets
+			if len(probTargets) == 0 && len(b.Calls) == len(batchFailedCalls) {
+				probTargets = batchTargets
+			}
+			problemKey = computePublicProblemKey(errClass, probTargets)
 			if problemKey != "" {
 				probStatusAudit = "OBSERVED"
 			}
@@ -1124,13 +1310,20 @@ func ConvertPublicSessionToACISteps(rec *PublicSessionRecord, opts PublicEvidenc
 			stratStatusAudit = "OBSERVED"
 		}
 
-		// 9. EvidenceRevision & EvidenceDigest strictly from committed causal prefix.
+		// 9. EvidenceRevision & EvidenceDigest strictly from committed causal prefix, plus
+		// RelevantEvidenceDigest hashing strictly diagnostic facts (without sequence/retry churn)
+		// so dedup and post-intervention suppression hold across identical failed retries (C8).
 		fmt.Fprintf(prefixHasher, "ts_ver=%d|cues=%s\n", tsVersion, strings.Join(cumulativeCues, ","))
 		curDigest := hex.EncodeToString(prefixHasher.Sum(nil))[:24]
 		if curDigest != prevDigest || evRevision == 0 {
 			evRevision++
 			prevDigest = curDigest
 		}
+		relDigest := computeRelevantDiagnosticDigest(
+			problemKey, errClass, cumulativeCues,
+			verifyPassed, verifyImproved,
+			cumulativeReadIDs, cumulativeReadLocs,
+		)
 
 		committedBoundary := fmt.Sprintf("session_messages.seq<=%d,task_states.version<=%d", b.MaxCommittedSeq, tsVersion)
 		tsUTC := ""
@@ -1165,8 +1358,8 @@ func ConvertPublicSessionToACISteps(rec *PublicSessionRecord, opts PublicEvidenc
 				},
 				{
 					Field:               "EditActionDelta",
-					AuthoritativeSource: "monitor.Calls(Mutating)",
-					ExtractionRule:      "count of mutating tool calls in batch",
+					AuthoritativeSource: editActionAuditSource(editUsedExecProvenance),
+					ExtractionRule:      editActionAuditRule(editUsedExecProvenance),
 					Observable:          true,
 					Status:              "OBSERVED",
 					CommittedBoundary:   committedBoundary,
@@ -1304,6 +1497,7 @@ func ConvertPublicSessionToACISteps(rec *PublicSessionRecord, opts PublicEvidenc
 			BudgetKnown:              false,
 			EvidenceRevision:         evRevision,
 			EvidenceDigest:           curDigest,
+			RelevantEvidenceDigest:   relDigest,
 			ObservedPublicCues:       slices.Clone(cumulativeCues),
 			NewlyReadPrecedentIDs:    newlyReadIDs,
 			NewlyReadLocators:        newlyReadLocators,
@@ -1314,6 +1508,42 @@ func ConvertPublicSessionToACISteps(rec *PublicSessionRecord, opts PublicEvidenc
 	}
 
 	return steps, nil
+}
+
+func isEmptySearchToolResult(toolName, result string) bool {
+	switch strings.ToLower(strings.TrimSpace(toolName)) {
+	case "search_text", "grep", "ripgrep", "find_files", "glob", "list_dir":
+		trimmed := strings.TrimSpace(result)
+		if trimmed == "" || trimmed == "[]" || trimmed == "{}" {
+			return true
+		}
+		low := strings.ToLower(trimmed)
+		for _, marker := range []string{"no matches", "0 matches", "no files found", "no results", "nothing found", `"matches":[]`, `"files":[]`, `"entries":[]`} {
+			if strings.Contains(low, marker) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func computeRelevantDiagnosticDigest(
+	problemKey, errClass string,
+	cumulativeCues []string,
+	verifyPassed, verifyImproved bool,
+	readIDs, readLocators []string,
+) string {
+	cues := slices.Clone(cumulativeCues)
+	sort.Strings(cues)
+	rIDs := slices.Clone(readIDs)
+	sort.Strings(rIDs)
+	rLocs := slices.Clone(readLocators)
+	sort.Strings(rLocs)
+	h := sha256.New()
+	_, _ = fmt.Fprintf(h, "prob=%s|err=%s|vp=%t|vi=%t|cues=%s|rids=%s|rlocs=%s",
+		problemKey, errClass, verifyPassed, verifyImproved,
+		strings.Join(cues, "\x1f"), strings.Join(rIDs, "\x1f"), strings.Join(rLocs, "\x1f"))
+	return "diag:" + hex.EncodeToString(h.Sum(nil))[:24]
 }
 
 func buildCausalBatches(sess *corpus.Session, msgs []protocol.Message, seqs []int64, toolResultSeqByCallID map[string]int64) []causalBatch {
@@ -1709,6 +1939,117 @@ func isShellExecutionTool(tool string) bool {
 	return tool == "bash" || tool == "run_command" || tool == "shell"
 }
 
+var explicitFileEditTools = map[string]bool{
+	"write_file":         true,
+	"replace_in_file":    true,
+	"apply_patch":        true,
+	"edit_lines":         true,
+	"edit_go":            true,
+	"lsp_rename":         true,
+	"edit_file":          true,
+	"edit":               true,
+	"patch":              true,
+	"create_file":        true,
+	"delete_file":        true,
+	"str_replace_editor": true,
+}
+
+func isExplicitFileEditTool(tool string) bool {
+	return explicitFileEditTools[strings.ToLower(strings.TrimSpace(tool))]
+}
+
+func splitPublicFilesPostRef(postRef string) (baseRef, seal string) {
+	idx := strings.LastIndex(postRef, ";cm=")
+	if idx <= 0 {
+		return postRef, ""
+	}
+	candidate := postRef[idx+len(";cm="):]
+	switch candidate {
+	case "proven", "none", "unknown":
+		return postRef[:idx], candidate
+	default:
+		return postRef, ""
+	}
+}
+
+// callActuallyEditedWorkspace determines whether a committed tool call actually modified the
+// workspace using authoritative Core pre/post snapshot evidence (derived_origins kind='execution')
+// when available, without treating all bash calls as edits or relying on shell command whitelists.
+func callActuallyEditedWorkspace(c monitor.Call, execs []PublicExecutionRecord) (edited bool, usedExecProvenance bool) {
+	if c.NotStarted || c.Outcome == monitor.Denied {
+		return false, len(execs) > 0
+	}
+	if len(execs) > 0 {
+		for _, ex := range execs {
+			// Skip unsettled admissions; CommitToolResult settles outcome atomically with the tool row.
+			if ex.Outcome == "" || ex.Outcome == "admitted" {
+				continue
+			}
+			// TierFiles: inspect causal mutation seal and pre/post file-blob digests.
+			if strings.HasPrefix(ex.PreRef, "files:") || strings.Contains(ex.PostRef, ";cm=") {
+				basePost, seal := splitPublicFilesPostRef(ex.PostRef)
+				switch seal {
+				case "proven":
+					return true, true
+				case "none":
+					continue
+				default:
+					if !ex.PreUnavailable && ex.PreRef != "" && basePost != "" {
+						if basePost != ex.PreRef {
+							return true, true
+						}
+						if ex.Coverage == "complete" {
+							continue
+						}
+					}
+					if ex.Outcome == "completed" && isExplicitFileEditTool(ex.ToolName) {
+						return true, true
+					}
+				}
+				continue
+			}
+			// TierWorkspace (bash, edit_go, lsp_rename, eval_artifact, etc.): compare authoritative
+			// pre/post workspace snapshots (`ws:<head>:sha256:<digest>`).
+			if !ex.PreUnavailable && ex.PreRef != "" && ex.PostRef != "" {
+				if ex.PreRef != ex.PostRef {
+					return true, true
+				}
+				continue
+			}
+			// Snapshot unavailable (e.g., outside a git repository): count explicit edit tools only
+			// when they completed; never guess that an opaque shell command edited the workspace.
+			if isExplicitFileEditTool(ex.ToolName) && ex.Outcome == "completed" {
+				return true, true
+			}
+		}
+		return false, true
+	}
+	// Fallback for synthetic/legacy sessions without derived_origins execution records:
+	// count explicit file-edit tools when they did not fail; never treat shell calls as edits
+	// without workspace-change evidence.
+	if isShellExecutionTool(c.Tool) {
+		return false, false
+	}
+	if isExplicitFileEditTool(c.Tool) {
+		return c.Outcome != monitor.Failed, false
+	}
+	return false, false
+}
+
+func editActionAuditSource(usedExec bool) string {
+	if usedExec {
+		return "derived_origins(kind=execution)+session_messages(role=tool)"
+	}
+	return "session_messages(explicit_edit_tools)"
+}
+
+func editActionAuditRule(usedExec bool) string {
+	if usedExec {
+		return "count of calls with authoritative Core pre/post file or workspace snapshot mutation evidence (read-only bash excluded)"
+	}
+	return "count of non-failed explicit file-edit tool calls (shell calls without workspace snapshot evidence excluded)"
+}
+
 var rePublicErrorClass = regexp.MustCompile(`\b([A-Z][A-Za-z0-9_]*(?:Error|Exception|Panic|Failure|Fault)|FAIL)\b`)
 
 func extractPublicErrorSignature(result string) (errClass string, errDetail string) {
@@ -1767,6 +2108,63 @@ func extractPublicCuesFromProbeResult(result string) []string {
 		f = strings.TrimSpace(f)
 		if f != "" && knowledge.SafeExperienceText(f, 256) && !slices.Contains(out, f) {
 			out = append(out, f)
+		}
+	}
+	return out
+}
+
+var rePublicCodeFilePath = regexp.MustCompile(`(?:^|[\s'"(:=])([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*\.(?:py|go|ts|tsx|js|jsx|rs|java|rb|c|cc|cpp|h|hpp))\b`)
+
+// NormalizePublicCodeCuePath normalizes a repository source/test file path into a compact,
+// workspace-relative public cue (e.g., "pystac/link.py") without leaking absolute host paths.
+func NormalizePublicCodeCuePath(raw string) string {
+	s := strings.TrimSpace(raw)
+	s = strings.TrimPrefix(s, "a/")
+	s = strings.TrimPrefix(s, "b/")
+	s = strings.TrimPrefix(s, "./")
+	s = strings.TrimPrefix(s, "/")
+	if s == "" || len(s) > 128 || strings.Contains(s, "..") {
+		return ""
+	}
+	// Strip leading top-level container repo/site-packages prefixes when present.
+	for _, sep := range []string{"/site-packages/", "/dist-packages/", "/testbed/"} {
+		if idx := strings.LastIndex(s, sep); idx >= 0 {
+			s = s[idx+len(sep):]
+		}
+	}
+	parts := strings.Split(s, "/")
+	// Keep at most the last 2 path segments (e.g., "pystac/link.py") so container workdir prefixes
+	// like "/pystac/pystac/link.py" and relative "pystac/link.py" normalize identically.
+	if len(parts) > 2 {
+		parts = parts[len(parts)-2:]
+	}
+	out := strings.Join(parts, "/")
+	if !knowledge.SafeExperienceText(out, 128) {
+		return ""
+	}
+	return out
+}
+
+func extractPublicCodeFileCues(target, result string) []string {
+	var out []string
+	add := func(raw string) {
+		if len(out) >= 8 {
+			return
+		}
+		norm := NormalizePublicCodeCuePath(raw)
+		if norm == "" || slices.Contains(out, norm) {
+			return
+		}
+		out = append(out, norm)
+	}
+	for _, src := range []string{target, result} {
+		if len(src) > 8192 {
+			src = src[:8192]
+		}
+		for _, m := range rePublicCodeFilePath.FindAllStringSubmatch(src, 16) {
+			if len(m) > 1 {
+				add(m[1])
+			}
 		}
 	}
 	return out
