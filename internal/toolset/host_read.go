@@ -74,3 +74,91 @@ func ReadHostFile(ctx context.Context, workspace string, protected Protected, pa
 	}
 	return raw, rel, nil
 }
+
+// NewHostWriteGuard constructs an editing.Host (and editing.AtomicFileStager) backed by the exact
+// workspace confinement, symlink-escape, and descriptor-level protected-state guards used by the
+// file tools (CORE-REQ-02).
+func NewHostWriteGuard(workspace string, protected Protected, events func(kind, sessionID string, payload map[string]any)) (editing.Host, error) {
+	root, err := filepath.Abs(workspace)
+	if err != nil {
+		return nil, err
+	}
+	real, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return nil, err
+	}
+	return &Set{workspace: root, realWorkspace: real, protected: protected, events: events}, nil
+}
+
+// ResolveHostPath resolves path under the exact same workspace confinement, symlink-escape, and
+// protected-state guard used by ReadHostFile and NewHostWriteGuard.
+func ResolveHostPath(workspace string, protected Protected, path string, allowMissing bool) (abs, rel string, err error) {
+	root, err := filepath.Abs(workspace)
+	if err != nil {
+		return "", "", err
+	}
+	real, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", "", err
+	}
+	guard := &Set{workspace: root, realWorkspace: real, protected: protected}
+	return guard.resolve(path, allowMissing)
+}
+
+// ReadHostFileBounded reads one regular file of workspace under the exact same workspace confinement,
+// symlink-escape, and descriptor-level protected-state guard as ReadHostFile, enforcing maxBytes
+// without reading oversized files into memory. When the file exceeds maxBytes, tooLarge is true and
+// size reports its observed size (or maxBytes+1 if it grew during read) with err == nil.
+func ReadHostFileBounded(ctx context.Context, workspace string, protected Protected, path string, maxBytes int) (raw []byte, rel string, size int64, tooLarge bool, err error) {
+	if err := ctx.Err(); err != nil {
+		return nil, "", 0, false, err
+	}
+	if maxBytes <= 0 || maxBytes > editing.MaxFileBytes {
+		maxBytes = editing.MaxFileBytes
+	}
+	root, err := filepath.Abs(workspace)
+	if err != nil {
+		return nil, "", 0, false, err
+	}
+	real, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return nil, "", 0, false, err
+	}
+	guard := &Set{workspace: root, realWorkspace: real, protected: protected}
+	file, rel, err := guard.resolve(path, false)
+	if err != nil {
+		return nil, "", 0, false, err
+	}
+	info, err := os.Stat(file)
+	if err != nil {
+		return nil, rel, 0, false, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, rel, 0, false, fmt.Errorf("%w: %s", ErrNotRegularFile, rel)
+	}
+	if info.Size() > int64(maxBytes) {
+		return nil, rel, info.Size(), true, nil
+	}
+	f, opened, err := guard.openRead(file)
+	if err != nil {
+		return nil, rel, 0, false, err
+	}
+	defer f.Close()
+	if !opened.Mode().IsRegular() {
+		return nil, rel, 0, false, fmt.Errorf("%w: %s", ErrNotRegularFile, rel)
+	}
+	if err := guard.verifyOpenedDescriptor(file, opened); err != nil {
+		return nil, rel, 0, false, err
+	}
+	if opened.Size() > int64(maxBytes) {
+		return nil, rel, opened.Size(), true, nil
+	}
+	raw, err = io.ReadAll(io.LimitReader(f, int64(maxBytes)+1))
+	if err != nil {
+		return nil, rel, 0, false, err
+	}
+	if len(raw) > maxBytes {
+		return nil, rel, int64(len(raw)), true, nil
+	}
+	return raw, rel, int64(len(raw)), false, nil
+}

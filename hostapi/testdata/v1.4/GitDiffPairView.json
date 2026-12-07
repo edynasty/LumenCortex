@@ -1,0 +1,37 @@
+{
+  "mode": "staged",
+  "status": "string-1",
+  "oldPath": "string-1",
+  "newPath": "string-1",
+  "headOid": "string-1",
+  "unbornHead": true,
+  "snapshotRevision": "string-1",
+  "left": {
+    "kind": "head",
+    "path": "string-2",
+    "state": "complete",
+    "revision": "string-2",
+    "objectOid": "string-2",
+    "mode": "string-2",
+    "size": 3,
+    "binary": true,
+    "bom": true,
+    "eol": "string-2",
+    "content": "string-2",
+    "omittedReason": "string-2"
+  },
+  "right": {
+    "kind": "head",
+    "path": "string-2",
+    "state": "complete",
+    "revision": "string-2",
+    "objectOid": "string-2",
+    "mode": "string-2",
+    "size": 3,
+    "binary": true,
+    "bom": true,
+    "eol": "string-2",
+    "content": "string-2",
+    "omittedReason": "string-2"
+  }
+}

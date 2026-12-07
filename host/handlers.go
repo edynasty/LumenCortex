@@ -63,6 +63,13 @@ func handleHandshake(_ context.Context, h *callEnv, raw json.RawMessage) (any, e
 			}
 		}
 	}
+	if effective < 4 {
+		for i, c := range caps {
+			if c.Name == hostapi.CapFilesWriteCAS {
+				caps[i] = hostapi.CapabilityStatus{Name: c.Name, Reason: "not in Host API v1 (CORE-REQ-02 writes are not implemented in Core)"}
+			}
+		}
+	}
 	byName := make(map[string]hostapi.CapabilityStatus, len(caps))
 	for _, c := range caps {
 		byName[c.Name] = c

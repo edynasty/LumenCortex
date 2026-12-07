@@ -1,0 +1,11 @@
+{
+  "scope": {
+    "workspaceId": "string-2",
+    "sessionId": "string-2"
+  },
+  "path": "string-1",
+  "oldPath": "string-1",
+  "mode": "staged",
+  "maxSideBytes": 2,
+  "maxTotalBytes": 2
+}

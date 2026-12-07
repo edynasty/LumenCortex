@@ -1,0 +1,13 @@
+{
+  "scope": {
+    "workspaceId": "string-2",
+    "sessionId": "string-2"
+  },
+  "path": "string-1",
+  "content": "string-1",
+  "expectedRevision": "string-1",
+  "createIfMissing": true,
+  "leaseId": "string-1",
+  "bom": true,
+  "eol": "string-1"
+}

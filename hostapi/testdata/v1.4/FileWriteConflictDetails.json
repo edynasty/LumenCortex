@@ -1,0 +1,9 @@
+{
+  "reason": "stale_revision",
+  "path": "string-1",
+  "expectedRevision": "string-1",
+  "currentRevision": "string-1",
+  "holder": "string-1",
+  "expiresAt": "2026-12-01T00:00:00Z",
+  "commitState": "string-1"
+}

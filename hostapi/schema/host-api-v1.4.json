@@ -1418,6 +1418,48 @@
       ],
       "type": "object"
     },
+    "FileWriteConflictDetails": {
+      "properties": {
+        "commitState": {
+          "type": "string"
+        },
+        "currentRevision": {
+          "type": "string"
+        },
+        "expectedRevision": {
+          "type": "string"
+        },
+        "expiresAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "holder": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string",
+          "x-open-enum": [
+            "stale_revision",
+            "already_exists",
+            "external_modification",
+            "lease_conflict",
+            "lease_expired",
+            "lease_scope_mismatch",
+            "binary_file",
+            "not_utf8",
+            "unsupported_filesystem",
+            "outcome_unknown"
+          ]
+        }
+      },
+      "required": [
+        "reason"
+      ],
+      "type": "object"
+    },
     "GetExecutionRequest": {
       "additionalProperties": false,
       "properties": {
@@ -1439,6 +1481,146 @@
       },
       "required": [
         "scope"
+      ],
+      "type": "object"
+    },
+    "GitDiffPairRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "maxSideBytes": {
+          "type": "integer"
+        },
+        "maxTotalBytes": {
+          "type": "integer"
+        },
+        "mode": {
+          "type": "string",
+          "x-open-enum": [
+            "staged",
+            "unstaged",
+            "head_to_worktree"
+          ]
+        },
+        "oldPath": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "mode",
+        "path",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "GitDiffPairSideView": {
+      "properties": {
+        "binary": {
+          "type": "boolean"
+        },
+        "bom": {
+          "type": "boolean"
+        },
+        "content": {
+          "type": "string"
+        },
+        "eol": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "x-open-enum": [
+            "head",
+            "index",
+            "worktree"
+          ]
+        },
+        "mode": {
+          "type": "string"
+        },
+        "objectOid": {
+          "type": "string"
+        },
+        "omittedReason": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "string"
+        },
+        "size": {
+          "type": "integer"
+        },
+        "state": {
+          "type": "string",
+          "x-open-enum": [
+            "complete",
+            "missing",
+            "binary",
+            "too_large",
+            "omitted",
+            "unmerged"
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "path",
+        "size",
+        "state"
+      ],
+      "type": "object"
+    },
+    "GitDiffPairView": {
+      "properties": {
+        "headOid": {
+          "type": "string"
+        },
+        "left": {
+          "$ref": "#/$defs/GitDiffPairSideView"
+        },
+        "mode": {
+          "type": "string",
+          "x-open-enum": [
+            "staged",
+            "unstaged",
+            "head_to_worktree"
+          ]
+        },
+        "newPath": {
+          "type": "string"
+        },
+        "oldPath": {
+          "type": "string"
+        },
+        "right": {
+          "$ref": "#/$defs/GitDiffPairSideView"
+        },
+        "snapshotRevision": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "unbornHead": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "left",
+        "mode",
+        "newPath",
+        "oldPath",
+        "right",
+        "snapshotRevision",
+        "status"
       ],
       "type": "object"
     },
@@ -4346,6 +4528,183 @@
         "reason"
       ],
       "type": "object"
+    },
+    "WriteFileCASRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "bom": {
+          "type": "boolean"
+        },
+        "content": {
+          "type": "string"
+        },
+        "createIfMissing": {
+          "type": "boolean"
+        },
+        "eol": {
+          "type": "string"
+        },
+        "expectedRevision": {
+          "type": "string"
+        },
+        "leaseId": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "content",
+        "path",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "WriteFileCASResult": {
+      "properties": {
+        "bom": {
+          "type": "boolean"
+        },
+        "changed": {
+          "type": "boolean"
+        },
+        "created": {
+          "type": "boolean"
+        },
+        "eol": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "previousRevision": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "string"
+        },
+        "size": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "bom",
+        "changed",
+        "created",
+        "eol",
+        "path",
+        "revision",
+        "size"
+      ],
+      "type": "object"
+    },
+    "WriteFileLeaseAcquireRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "prefix": {
+          "type": "boolean"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "ttlSeconds": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "path",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "WriteFileLeaseReleaseRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "leaseId": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "leaseId",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "WriteFileLeaseReleaseResult": {
+      "properties": {
+        "leaseId": {
+          "type": "string"
+        },
+        "released": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "leaseId",
+        "released"
+      ],
+      "type": "object"
+    },
+    "WriteFileLeaseRenewRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "leaseId": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "ttlSeconds": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "leaseId",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "WriteFileLeaseView": {
+      "properties": {
+        "acquiredAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "expiresAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "leaseId": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "prefix": {
+          "type": "boolean"
+        },
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "acquiredAt",
+        "expiresAt",
+        "leaseId",
+        "path",
+        "prefix"
+      ],
+      "type": "object"
     }
   },
   "$id": "lc.hostapi.v1.4",
@@ -4382,6 +4741,9 @@
       "execution.stop-run.v1",
       "execution.stop-subtree.v1",
       "files.read.v1",
+      "files.write.cas.v1",
+      "files.write.lease.v1",
+      "git.diff.pair.v1",
       "host.handshake.v1",
       "jobs.cancel.v1",
       "jobs.read.v1",
@@ -4411,10 +4773,6 @@
       {
         "name": "debug.dap.v1",
         "reason": "HP-P4: DAP lifecycle"
-      },
-      {
-        "name": "files.write.cas.v1",
-        "reason": "not in Host API v1 (CORE-REQ-02 writes are not implemented in Core)"
       },
       {
         "name": "lsp.v1",
@@ -5172,6 +5530,51 @@
       "response": "QuarantineItemView",
       "idempotent": true,
       "since": "1.3"
+    },
+    {
+      "name": "files.write.lease.acquire",
+      "kind": "command",
+      "capability": "files.write.lease.v1",
+      "request": "WriteFileLeaseAcquireRequest",
+      "response": "WriteFileLeaseView",
+      "idempotent": false,
+      "since": "1.4"
+    },
+    {
+      "name": "files.write.lease.renew",
+      "kind": "command",
+      "capability": "files.write.lease.v1",
+      "request": "WriteFileLeaseRenewRequest",
+      "response": "WriteFileLeaseView",
+      "idempotent": true,
+      "since": "1.4"
+    },
+    {
+      "name": "files.write.lease.release",
+      "kind": "command",
+      "capability": "files.write.lease.v1",
+      "request": "WriteFileLeaseReleaseRequest",
+      "response": "WriteFileLeaseReleaseResult",
+      "idempotent": true,
+      "since": "1.4"
+    },
+    {
+      "name": "files.writeCas",
+      "kind": "command",
+      "capability": "files.write.cas.v1",
+      "request": "WriteFileCASRequest",
+      "response": "WriteFileCASResult",
+      "idempotent": false,
+      "since": "1.4"
+    },
+    {
+      "name": "git.diff.pair",
+      "kind": "query",
+      "capability": "git.diff.pair.v1",
+      "request": "GitDiffPairRequest",
+      "response": "GitDiffPairView",
+      "idempotent": true,
+      "since": "1.4"
     }
   ],
   "receiptDurability": [

@@ -1,0 +1,8 @@
+{
+  "leaseId": "string-1",
+  "path": "string-1",
+  "sessionId": "string-1",
+  "prefix": true,
+  "acquiredAt": "2026-12-01T00:00:00Z",
+  "expiresAt": "2026-12-01T00:00:00Z"
+}

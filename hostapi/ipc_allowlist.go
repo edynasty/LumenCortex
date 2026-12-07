@@ -128,6 +128,13 @@ var ipcAllowlist = map[string]IPCMethodSpec{
 	// ---- v1.3 CR-19 read-only vault visibility (2, IPC allowed) ----
 	MethodQuarantineList:    {MethodQuarantineList, ExposureIPC, MutationNone, false, "workspace-filtered vault list and bounded usage summary"},
 	MethodQuarantineInspect: {MethodQuarantineInspect, ExposureIPC, MutationNone, false, "workspace-filtered sanitized vault item view"},
+
+	// ---- v1.4 HP-P3-B safe file write/lease (CORE-REQ-02) & read-only Git diff pair (CORE-REQ-18) (5, all IPC allowed) ----
+	MethodWriteFileLeaseAcquire: {MethodWriteFileLeaseAcquire, ExposureIPC, MutationDurableReceipt, true, "guarded host write lease acquire + durable receipt"},
+	MethodWriteFileLeaseRenew:   {MethodWriteFileLeaseRenew, ExposureIPC, MutationDurableReceipt, true, "guarded host write lease renew + durable receipt"},
+	MethodWriteFileLeaseRelease: {MethodWriteFileLeaseRelease, ExposureIPC, MutationDurableReceipt, true, "guarded host write lease release + durable receipt"},
+	MethodWriteFileCAS:          {MethodWriteFileCAS, ExposureIPC, MutationDurableReceipt, true, "single-file UTF-8 CAS write through editing.Engine + durable receipt"},
+	MethodGitDiffPair:           {MethodGitDiffPair, ExposureIPC, MutationNone, false, "bounded read-only two-sided Git diff pair"},
 }
 
 // LookupIPCMethod returns the explicit A3 classification for method.
@@ -190,6 +197,19 @@ func IsV13AddedCapability(name string) bool {
 	case CapDaemonAdmin, CapCredentialsRead, CapCredentialsWrite,
 		CapConfigTrustWrite, CapConfigMCPWrite, CapConfigPluginsWrite,
 		CapReceiptsAcknowledge, CapSessionDeleteConfirm, CapQuarantineRead, CapQuarantineRestore:
+		return true
+	default:
+		return false
+	}
+}
+
+// IsV14AddedCapability reports whether Host API 1.4 introduced name. Handshakes that negotiate
+// 1.0, 1.1, 1.2 or 1.3 never list such a capability and refuse it as a required capability with
+// NOT_SUPPORTED. CapFilesWriteCAS is not a 1.4 addition: frozen schemas already listed it as
+// unsupported, so those handshakes keep listing it as unsupported.
+func IsV14AddedCapability(name string) bool {
+	switch name {
+	case CapFilesWriteLease, CapGitDiffPair:
 		return true
 	default:
 		return false

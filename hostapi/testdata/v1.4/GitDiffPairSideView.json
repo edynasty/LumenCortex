@@ -1,0 +1,14 @@
+{
+  "kind": "head",
+  "path": "string-1",
+  "state": "complete",
+  "revision": "string-1",
+  "objectOid": "string-1",
+  "mode": "string-1",
+  "size": 2,
+  "binary": true,
+  "bom": true,
+  "eol": "string-1",
+  "content": "string-1",
+  "omittedReason": "string-1"
+}

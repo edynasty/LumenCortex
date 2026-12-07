@@ -1,0 +1,8 @@
+{
+  "scope": {
+    "workspaceId": "string-2",
+    "sessionId": "string-2"
+  },
+  "leaseId": "string-1",
+  "ttlSeconds": 2
+}

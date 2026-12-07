@@ -42,6 +42,15 @@ var v12DTOs = map[string]bool{}
 
 var v13DTOs = map[string]bool{}
 
+var v14DTOs = map[string]bool{}
+
+func registerV14(vs ...any) {
+	register(vs...)
+	for _, v := range vs {
+		v14DTOs[reflect.TypeOf(v).Name()] = true
+	}
+}
+
 func registerV13(vs ...any) {
 	register(vs...)
 	for _, v := range vs {
@@ -111,6 +120,12 @@ func init() {
 		hostapi.PluginsDesiredUpdateRequest{}, hostapi.PluginsDesiredUpdateResult{},
 		hostapi.AcknowledgeReceiptRequest{}, hostapi.AcknowledgeReceiptResult{},
 	)
+	registerV14(
+		hostapi.WriteFileLeaseAcquireRequest{}, hostapi.WriteFileLeaseRenewRequest{}, hostapi.WriteFileLeaseReleaseRequest{},
+		hostapi.WriteFileLeaseView{}, hostapi.WriteFileLeaseReleaseResult{},
+		hostapi.WriteFileCASRequest{}, hostapi.WriteFileCASResult{}, hostapi.FileWriteConflictDetails{},
+		hostapi.GitDiffPairRequest{}, hostapi.GitDiffPairSideView{}, hostapi.GitDiffPairView{},
+	)
 	codes := hostapi.Codes()
 	names := make([]string, len(codes))
 	for i, c := range codes {
@@ -140,6 +155,23 @@ var openEnums = map[reflect.Type][]string{
 		string(hostapi.WorktreeRefusalDiscardStale), string(hostapi.WorktreeRefusalUnbindable), string(hostapi.WorktreeRefusalDependents),
 		string(hostapi.WorktreeRefusalVaultFull), string(hostapi.WorktreeRefusalVaultUnaccountable), string(hostapi.WorktreeRefusalAutoMoveUnsupported),
 		string(hostapi.WorktreeRefusalRegistrationPending),
+	},
+	reflect.TypeOf(hostapi.FileWriteConflictReason("")): {
+		string(hostapi.FileWriteConflictStaleRevision), string(hostapi.FileWriteConflictAlreadyExists),
+		string(hostapi.FileWriteConflictExternalModification), string(hostapi.FileWriteConflictLeaseConflict),
+		string(hostapi.FileWriteConflictLeaseExpired), string(hostapi.FileWriteConflictLeaseScopeMismatch),
+		string(hostapi.FileWriteConflictBinaryFile), string(hostapi.FileWriteConflictNotUTF8),
+		string(hostapi.FileWriteConflictUnsupportedFilesystem), string(hostapi.FileWriteConflictOutcomeUnknown),
+	},
+	reflect.TypeOf(hostapi.GitDiffPairMode("")): {
+		string(hostapi.GitDiffPairStaged), string(hostapi.GitDiffPairUnstaged), string(hostapi.GitDiffPairHeadToWorktree),
+	},
+	reflect.TypeOf(hostapi.GitDiffPairSideKind("")): {
+		string(hostapi.GitDiffSideHead), string(hostapi.GitDiffSideIndex), string(hostapi.GitDiffSideWorktree),
+	},
+	reflect.TypeOf(hostapi.GitDiffPairSideState("")): {
+		string(hostapi.GitDiffSideComplete), string(hostapi.GitDiffSideMissing), string(hostapi.GitDiffSideBinary),
+		string(hostapi.GitDiffSideTooLarge), string(hostapi.GitDiffSideOmitted), string(hostapi.GitDiffSideUnmerged),
 	},
 	reflect.TypeOf(hostapi.Code("")): nil, // filled from Codes()
 }
@@ -433,7 +465,7 @@ func generateSchema(minor int) map[string]any {
 	}
 	names := make([]string, 0, len(dtos))
 	for name := range dtos {
-		if (legacy && v11DTOs[name]) || (minor < 2 && v12DTOs[name]) || (minor < 3 && v13DTOs[name]) {
+		if (legacy && v11DTOs[name]) || (minor < 2 && v12DTOs[name]) || (minor < 3 && v13DTOs[name]) || (minor < 4 && v14DTOs[name]) {
 			continue
 		}
 		names = append(names, name)
@@ -448,6 +480,10 @@ func generateSchema(minor int) map[string]any {
 		unsupported[hostapi.CapReceiptsDurable] = "HP-P2: durable admission receipts"
 		unsupported[hostapi.CapDaemonDetach] = "HP-P2: local daemon host"
 		unsupported[hostapi.CapConfiguration] = "not in Host API v1"
+	}
+	if minor < 4 {
+		// Frozen v1.0, v1.1, v1.2 and v1.3 schemas listed CapFilesWriteCAS as unsupported.
+		unsupported[hostapi.CapFilesWriteCAS] = "not in Host API v1 (CORE-REQ-02 writes are not implemented in Core)"
 	}
 	unsupportedNames := make([]string, 0, len(unsupported))
 	for name := range unsupported {

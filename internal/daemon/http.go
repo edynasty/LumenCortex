@@ -829,7 +829,9 @@ func (s *IPCServer) defaultHandshake(_ context.Context, client *AuthenticatedCli
 func daemonHandshakeCapabilities(gate *host.GrantGate, minor int) []hostapi.CapabilityStatus {
 	var out []hostapi.CapabilityStatus
 	for _, name := range hostapi.SupportedCapabilities() {
-		if (minor < 3 && hostapi.IsV13AddedCapability(name)) || (minor < 2 && name == hostapi.CapStartRefusals) {
+		if (minor < 3 && hostapi.IsV13AddedCapability(name)) ||
+			(minor < 4 && hostapi.IsV14AddedCapability(name)) ||
+			(minor < 2 && name == hostapi.CapStartRefusals) {
 			continue
 		}
 		if minor < 3 {
@@ -845,6 +847,10 @@ func daemonHandshakeCapabilities(gate *host.GrantGate, minor int) []hostapi.Capa
 				continue
 			}
 		}
+		if minor < 4 && name == hostapi.CapFilesWriteCAS {
+			out = append(out, hostapi.CapabilityStatus{Name: name, Reason: "not in Host API v1 (CORE-REQ-02 writes are not implemented in Core)"})
+			continue
+		}
 		if hostapi.IsEmbeddedOnlyCapability(name) {
 			out = append(out, hostapi.CapabilityStatus{Name: name, Reason: "embedded-only legacy capability"})
 			continue
@@ -859,7 +865,7 @@ func daemonHandshakeCapabilities(gate *host.GrantGate, minor int) []hostapi.Capa
 	unsup := hostapi.UnsupportedCapabilities()
 	unsupNames := make([]string, 0, len(unsup))
 	for name := range unsup {
-		if minor < 3 && hostapi.IsV13AddedCapability(name) {
+		if (minor < 3 && hostapi.IsV13AddedCapability(name)) || (minor < 4 && hostapi.IsV14AddedCapability(name)) {
 			continue
 		}
 		unsupNames = append(unsupNames, name)

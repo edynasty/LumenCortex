@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/edynasty/LumenCortex/internal/repository"
+	"github.com/edynasty/LumenCortex/internal/toolset"
 )
 
 type SearchMatch = repository.SearchMatch
@@ -15,6 +16,34 @@ type GitFileStatus = repository.GitFileStatus
 type GitStatus = repository.GitStatus
 type GitDiff = repository.GitDiff
 type GitActionResult = repository.GitActionResult
+type GitDiffPairMode = repository.GitDiffPairMode
+type GitDiffPairSideKind = repository.GitDiffPairSideKind
+type GitDiffPairSideState = repository.GitDiffPairSideState
+type GitDiffPairSide = repository.GitDiffPairSide
+type GitDiffPair = repository.GitDiffPair
+type GitDiffPairRequest = repository.GitDiffPairRequest
+
+var (
+	ErrInvalidGitDiffPairRequest = repository.ErrInvalidGitDiffPairRequest
+	ErrNotGitRepository          = repository.ErrNotGitRepository
+	ErrGitSnapshotConflict       = repository.ErrGitSnapshotConflict
+	ErrGitDiffPairForbiddenPath  = repository.ErrGitDiffPairForbiddenPath
+)
+
+type runtimeDiffPairGuard struct {
+	workspace string
+	protected toolset.Protected
+}
+
+func (g runtimeDiffPairGuard) CheckPath(relPath string) error {
+	_, _, err := toolset.ResolveHostPath(g.workspace, g.protected, relPath, true)
+	return err
+}
+
+func (g runtimeDiffPairGuard) ReadWorktree(ctx context.Context, relPath string, maxBytes int) ([]byte, int64, bool, error) {
+	raw, _, size, tooLarge, err := toolset.ReadHostFileBounded(ctx, g.workspace, g.protected, relPath, maxBytes)
+	return raw, size, tooLarge, err
+}
 
 func (e *Engine) SearchText(ctx context.Context, query, path string, limit int) (SearchResult, error) {
 	return e.repo.SearchText(ctx, query, path, limit)
@@ -36,6 +65,12 @@ func (e *Engine) GitDiff(ctx context.Context, path string, staged bool) (GitDiff
 	return e.repo.GitDiff(ctx, path, staged)
 }
 
+// GitDiffPair captures one read-only, bounded two-sided Git diff pair for the workspace checkout
+// under the file tools' workspace confinement and protected-state guard (CORE-REQ-18).
+func (e *Engine) GitDiffPair(ctx context.Context, req GitDiffPairRequest) (GitDiffPair, error) {
+	req.Guard = runtimeDiffPairGuard{workspace: e.workspace, protected: e.protected}
+	return e.repo.GitDiffPair(ctx, req)
+}
 
 func (e *Engine) GitStage(ctx context.Context, path string) (GitActionResult, error) {
 	return e.repo.GitStage(ctx, path)
@@ -56,7 +91,6 @@ func (e *Engine) GitCommit(ctx context.Context, message string) (GitActionResult
 func (e *Engine) GitPush(ctx context.Context) (GitActionResult, error) {
 	return e.repo.GitPush(ctx)
 }
-
 
 func (e *Engine) sessionRepository(ctx context.Context, sessionID string) (*repository.Service, error) {
 	workspace, err := e.agentWorkspace(ctx, sessionID)
@@ -126,6 +160,24 @@ func (e *Engine) SessionGitDiff(ctx context.Context, sessionID, path string, sta
 		return GitDiff{}, err
 	}
 	return repoService.GitDiff(ctx, path, staged)
+}
+
+// SessionGitDiffPair captures one read-only, bounded two-sided Git diff pair on the session's
+// checkout (the workspace for a local session, or the session's isolated worktree) (CORE-REQ-18).
+func (e *Engine) SessionGitDiffPair(ctx context.Context, sessionID string, req GitDiffPairRequest) (GitDiffPair, error) {
+	workspace, err := e.agentWorkspace(ctx, sessionID)
+	if err != nil {
+		return GitDiffPair{}, err
+	}
+	repoService := e.repo
+	if workspace != e.workspace {
+		repoService, err = repository.New(workspace)
+		if err != nil {
+			return GitDiffPair{}, err
+		}
+	}
+	req.Guard = runtimeDiffPairGuard{workspace: workspace, protected: e.protected}
+	return repoService.GitDiffPair(ctx, req)
 }
 
 func (e *Engine) SessionGitStage(ctx context.Context, sessionID, path string) (GitActionResult, error) {

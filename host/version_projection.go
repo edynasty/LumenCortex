@@ -15,15 +15,18 @@ var capabilitySince = func() map[string]int {
 		}
 	}
 	out[hostapi.CapStartRefusals] = 2 // Opt-in capability, not a method.
-	// These capabilities existed as unsupported placeholders before they gained a daemon method.
+	// These capabilities existed as unsupported placeholders before they gained a method.
 	out[hostapi.CapDaemonDetach] = 0
 	out[hostapi.CapReceiptsDurable] = 0
 	out[hostapi.CapConfiguration] = 0
+	out[hostapi.CapFilesWriteCAS] = 0
 	return out
 }()
 
 func capabilityAvailableAt(name string, minor int) bool {
-	return (minor >= 3 || !hostapi.IsV13AddedCapability(name)) && minor >= capabilitySince[name]
+	return (minor >= 3 || !hostapi.IsV13AddedCapability(name)) &&
+		(minor >= 4 || !hostapi.IsV14AddedCapability(name)) &&
+		minor >= capabilitySince[name]
 }
 
 // ProjectResponse returns the wire view of a result for the effective Host API minor. The

@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/edynasty/LumenCortex/hostapi"
+	"github.com/edynasty/LumenCortex/internal/editing"
 	"github.com/edynasty/LumenCortex/internal/jobs"
 	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/internal/toolset"
@@ -28,6 +29,7 @@ var errorCodes = []struct {
 	{fs.ErrNotExist, hostapi.CodeNotFound},
 	{runtime.ErrArtifactNotFound, hostapi.CodeNotFound},
 	{runtime.ErrPluginNotFound, hostapi.CodeNotFound},
+	{editing.ErrLeaseNotFound, hostapi.CodeNotFound},
 
 	{runtime.ErrRunHeld, hostapi.CodeRunHeld},
 	{runtime.ErrAgentLimitExceeded, hostapi.CodeCapacityExceeded},
@@ -41,6 +43,7 @@ var errorCodes = []struct {
 	{runtime.ErrUntrustedWorkspace, hostapi.CodeWorkspaceUntrusted},
 	{toolset.ErrProtectedPath, hostapi.CodePermissionDenied},
 	{toolset.ErrPathEscape, hostapi.CodePermissionDenied},
+	{runtime.ErrGitDiffPairForbiddenPath, hostapi.CodePermissionDenied},
 	{session.ErrFenced, hostapi.CodePermissionDenied},
 	{runtime.ErrChildLaunchContract, hostapi.CodePermissionDenied},
 	{session.ErrRunAdmission, hostapi.CodePermissionDenied},
@@ -70,8 +73,14 @@ var errorCodes = []struct {
 	{runtime.ErrHostIntentUnsupported, hostapi.CodeNotSupported},
 	{runtime.ErrToolPolicyConflict, hostapi.CodePreconditionFailed},
 	{runtime.ErrToolPolicySourceChanged, hostapi.CodePreconditionFailed},
+	{runtime.ErrGitSnapshotConflict, hostapi.CodePreconditionFailed},
+	{runtime.ErrNotGitRepository, hostapi.CodeNotSupported},
+	{runtime.ErrFileBinary, hostapi.CodeNotSupported},
+	{runtime.ErrFileWriteOutcomeUnknown, hostapi.CodeOutcomeUnknown},
 	{runtime.ErrToolPolicyUnavailable, hostapi.CodeUnavailable},
 	{runtime.ErrToolPolicyInvalid, hostapi.CodeInvalidArgument},
+	{runtime.ErrInvalidHostWriteRequest, hostapi.CodeInvalidArgument},
+	{runtime.ErrInvalidGitDiffPairRequest, hostapi.CodeInvalidArgument},
 
 	{runtime.ErrRunSupervisorClosed, hostapi.CodeServerDraining},
 	{jobs.ErrClosed, hostapi.CodeServerDraining},
@@ -97,6 +106,30 @@ func (f *WorkspaceFacade) mapError(err error) *hostapi.Error {
 	}
 	if e, ok := hostapi.AsError(err); ok {
 		return e
+	}
+	var wtMissing *runtime.WorktreeMissingError
+	if errors.As(err, &wtMissing) {
+		return hostapi.NewError(hostapi.CodeNotFound, "")
+	}
+	var leaseConflict *editing.LeaseConflict
+	if errors.As(err, &leaseConflict) {
+		return hostapi.NewError(hostapi.CodeLeaseConflict, "")
+	}
+	if editErr, ok := editing.AsError(err); ok {
+		switch editErr.Code {
+		case editing.CodeLeaseConflict:
+			return hostapi.NewError(hostapi.CodeLeaseConflict, "")
+		case editing.CodeStale, editing.CodeConflict, editing.CodeConcurrentWrite, editing.CodeExists:
+			return hostapi.NewError(hostapi.CodePreconditionFailed, "")
+		case editing.CodeNotFound:
+			return hostapi.NewError(hostapi.CodeNotFound, "")
+		case editing.CodeTooLarge:
+			return hostapi.NewError(hostapi.CodePayloadTooLarge, "")
+		case editing.CodeNotUTF8, editing.CodeUnsupportedFilesystem:
+			return hostapi.NewError(hostapi.CodeNotSupported, "")
+		case editing.CodeInvalid:
+			return hostapi.NewError(hostapi.CodeInvalidArgument, "")
+		}
 	}
 	for _, m := range errorCodes {
 		if errors.Is(err, m.err) {
