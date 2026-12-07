@@ -405,7 +405,7 @@ func (s *Scheduler) run(ctx context.Context, claim session.ScheduleClaim, t Task
 		s.record(ctx, claim, t, session.ScheduleStatusFailed, t.LastRef, err.Error(), started)
 		return
 	}
-	if t.LastRef != "" {
+	if t.LastRef != "" || t.Kind == KindShell {
 		active, err := s.actions.Active(ctx, t, t.LastRef)
 		if ctx.Err() != nil {
 			s.revert(ctx, claim, t.ID, &claimedFrom)

@@ -1490,3 +1490,74 @@ func TestEngineDefaultOpenPreservesImmediateSchedulerStart(t *testing.T) {
 		t.Fatalf("StartScheduler after default Engine Close = %v, want schedule.ErrClosed", err)
 	}
 }
+
+func TestCR18R01RuntimeShellOverlapGuardWithEmptyLastRef(t *testing.T) {
+	ctx := context.Background()
+	eng, err := Open(Options{Workspace: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer eng.Close()
+
+	now := time.Now().UTC().Truncate(time.Second)
+	next := now.Add(time.Minute)
+	row := session.ScheduledTask{
+		ID:           "sched_cr18_rt_guard",
+		Name:         "cr18 runtime guard",
+		Kind:         session.ScheduleKindShell,
+		Payload:      []byte(`{"command":"sleep 30","timeoutSeconds":60}`),
+		TriggerKind:  session.ScheduleInterval,
+		Interval:     time.Minute,
+		MissedPolicy: session.ScheduleSkip,
+		Enabled:      true,
+		NextRunAt:    &next,
+		LastStatus:   session.ScheduleStatusOutcomeUnknown,
+		LastRef:      "",
+		FireCount:    1,
+		CreatedAt:    now,
+		UpdatedAt:    now,
+	}
+	if err := eng.store.CreateSchedule(ctx, row); err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.store.InsertJob(ctx, session.Job{
+		ID:         "job_cr18_rt_active",
+		Kind:       "shell",
+		Source:     session.JobSourceSchedule,
+		ScheduleID: row.ID,
+		Workspace:  eng.workspace,
+		Command:    "sleep 30",
+		Timeout:    time.Minute,
+		State:      session.JobQueued,
+		RunnerID:   "runner_cr18_rt",
+		RunnerPID:  54321,
+		CreatedAt:  now,
+	}, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+
+	actions := scheduleActions{engine: eng}
+	task := schedule.Task{ID: row.ID, Kind: schedule.KindShell, Shell: &schedule.ShellPayload{Command: "sleep 30", TimeoutSeconds: 60}}
+
+	active, err := actions.Active(ctx, task, "")
+	if err != nil || !active {
+		t.Fatalf("Active(empty ref) = (%v, %v), want (true, nil)", active, err)
+	}
+	if ref, err := actions.RunShell(ctx, task); !errors.Is(err, schedule.ErrBusy) || ref != "" {
+		t.Fatalf("RunShell while active job exists = (%q, %v), want (\"\", ErrBusy)", ref, err)
+	}
+
+	// Once the active job completes, Active returns false.
+	finishedAt := now.Add(time.Second)
+	ok, err := eng.store.UpdateJob(ctx, "job_cr18_rt_active", session.JobQueued, session.JobChange{
+		State:      session.JobCompleted,
+		FinishedAt: &finishedAt,
+	})
+	if err != nil || !ok {
+		t.Fatalf("UpdateJob completed = (%v, %v), want (true, nil)", ok, err)
+	}
+	active, err = actions.Active(ctx, task, "")
+	if err != nil || active {
+		t.Fatalf("Active after completion = (%v, %v), want (false, nil)", active, err)
+	}
+}

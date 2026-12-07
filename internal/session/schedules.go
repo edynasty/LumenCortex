@@ -418,10 +418,16 @@ func (s *Store) EarliestScheduleDue(ctx context.Context) (*time.Time, error) {
 }
 
 // ScheduleClaim is the authority to settle one claimed occurrence, not a Job or Run receipt.
+// Settlement binds occurrence identity (schedule_id, fire_count, last_fired_at, unsettled
+// outcome_unknown state) rather than next_run_at/updated_at so a concurrent UpdateSchedule cannot
+// drop the admitted action reference; RevertScheduleClaim still fences on next_run_at and updated_at
+// so a rollback never clobbers a concurrent edit.
 type ScheduleClaim struct {
 	id             string
 	next           *time.Time
 	revision       time.Time
+	fireCount      int64
+	firedAt        time.Time
 	previousFired  *time.Time
 	previousStatus string
 	previousError  string
@@ -434,13 +440,14 @@ func (s *Store) ClaimSchedule(ctx context.Context, row ScheduledTask, next *time
 	if err := checkID("schedule id", row.ID); err != nil {
 		return ScheduleClaim{}, false, err
 	}
+	firedAtUTC := firedAt.UTC()
 	revision := scheduleRevision(row.UpdatedAt)
 	res, err := s.db.ExecContext(ctx, `UPDATE scheduled_tasks SET
 		next_run_at = ?, last_fired_at = ?, fire_count = fire_count + 1, updated_at = ?,
 		last_status = ?, last_error = NULL
 		WHERE schedule_id = ? AND next_run_at IS ? AND next_run_at IS NOT NULL AND updated_at = ? AND enabled = 1
 		AND last_status IS NULLIF(?, '') AND last_error IS NULLIF(?, '')`,
-		scheduleTimePtr(next), scheduleTime(firedAt), scheduleTime(revision), ScheduleStatusOutcomeUnknown,
+		scheduleTimePtr(next), scheduleTime(firedAtUTC), scheduleTime(revision), ScheduleStatusOutcomeUnknown,
 		row.ID, scheduleTimePtr(row.NextRunAt), scheduleTime(row.UpdatedAt), row.LastStatus, row.LastError)
 	if err != nil {
 		return ScheduleClaim{}, false, err
@@ -449,19 +456,31 @@ func (s *Store) ClaimSchedule(ctx context.Context, row ScheduledTask, next *time
 	if err != nil || n != 1 {
 		return ScheduleClaim{}, false, err
 	}
-	return ScheduleClaim{row.ID, next, revision, row.LastFiredAt, row.LastStatus, row.LastError}, true, nil
+	return ScheduleClaim{
+		id:             row.ID,
+		next:           next,
+		revision:       revision,
+		fireCount:      row.FireCount + 1,
+		firedAt:        firedAtUTC,
+		previousFired:  row.LastFiredAt,
+		previousStatus: row.LastStatus,
+		previousError:  row.LastError,
+	}, true, nil
 }
 
 // RevertScheduleClaim gives a slot back only after the caller has proved non-admission. The exact
-// claim revision fences a concurrent edit, re-claim, or settlement, including a one-shot's NULL slot.
+// claim slot, revision, and occurrence identity fence a concurrent edit, re-claim, or settlement,
+// including a one-shot's NULL slot.
 func (s *Store) RevertScheduleClaim(ctx context.Context, claim ScheduleClaim, restoreNext *time.Time) (bool, error) {
 	res, err := s.db.ExecContext(ctx, `UPDATE scheduled_tasks SET
 		next_run_at = ?, last_fired_at = ?, fire_count = fire_count - 1,
 		last_status = NULLIF(?, ''), last_error = NULLIF(?, ''), updated_at = ?
-		WHERE schedule_id = ? AND next_run_at IS ? AND updated_at = ? AND last_status = ?`,
+		WHERE schedule_id = ? AND next_run_at IS ? AND updated_at = ? AND fire_count = ? AND last_fired_at = ?
+		AND last_status = ? AND last_error IS NULL`,
 		scheduleTimePtr(restoreNext), scheduleTimePtr(claim.previousFired), claim.previousStatus, claim.previousError,
 		scheduleTime(scheduleRevision(claim.revision)),
-		claim.id, scheduleTimePtr(claim.next), scheduleTime(claim.revision), ScheduleStatusOutcomeUnknown)
+		claim.id, scheduleTimePtr(claim.next), scheduleTime(claim.revision), claim.fireCount, scheduleTime(claim.firedAt),
+		ScheduleStatusOutcomeUnknown)
 	if err != nil {
 		return false, err
 	}
@@ -516,8 +535,11 @@ func (s *Store) DisableSchedule(ctx context.Context, row ScheduledTask, status, 
 	return n == 1, err
 }
 
-// RecordScheduleResult settles only the current claim. A deleted or superseded occurrence is not
-// an error, but its stale result must not be published as the current schedule state.
+// RecordScheduleResult settles only the current claimed occurrence. It fences on occurrence
+// identity (fire_count, last_fired_at, and unsettled outcome_unknown state) rather than editable
+// columns (next_run_at, updated_at), so a concurrent UpdateSchedule preserves both the user edit
+// and the admitted action ref while advancing updated_at monotonically. A deleted, reverted, already
+// settled, or superseded occurrence is not an error, and its stale result is never published.
 func (s *Store) RecordScheduleResult(ctx context.Context, claim ScheduleClaim, status, ref, errText string) (bool, error) {
 	if err := checkScheduleStatus(status); err != nil {
 		return false, err
@@ -528,16 +550,58 @@ func (s *Store) RecordScheduleResult(ctx context.Context, claim ScheduleClaim, s
 	if len(errText) > MaxScheduleErrorBytes {
 		errText = errText[:MaxScheduleErrorBytes]
 	}
-	res, err := s.db.ExecContext(ctx, `UPDATE scheduled_tasks SET
-		last_status = ?, last_ref = NULLIF(?, ''), last_error = NULLIF(?, ''), updated_at = ?
-		WHERE schedule_id = ? AND next_run_at IS ? AND updated_at = ? AND last_status = ?`,
-		status, ref, errText, scheduleTime(scheduleRevision(claim.revision)),
-		claim.id, scheduleTimePtr(claim.next), scheduleTime(claim.revision), ScheduleStatusOutcomeUnknown)
-	if err != nil {
+	if claim.id == "" || claim.fireCount <= 0 || claim.firedAt.IsZero() {
+		return false, nil
+	}
+	firedAtStr := scheduleTime(claim.firedAt)
+	var settled bool
+	err := s.writeTx(ctx, func(conn *sql.Conn) error {
+		var rawUpdated sql.NullString
+		err := conn.QueryRowContext(ctx, `SELECT updated_at FROM scheduled_tasks
+			WHERE schedule_id = ? AND fire_count = ? AND last_fired_at = ? AND last_status = ? AND last_error IS NULL`,
+			claim.id, claim.fireCount, firedAtStr, ScheduleStatusOutcomeUnknown).Scan(&rawUpdated)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		base := claim.revision
+		if currentUpdated := parseScheduleTime(rawUpdated); currentUpdated != nil && currentUpdated.After(base) {
+			base = *currentUpdated
+		}
+		res, err := conn.ExecContext(ctx, `UPDATE scheduled_tasks SET
+			last_status = ?, last_ref = NULLIF(?, ''), last_error = NULLIF(?, ''), updated_at = ?
+			WHERE schedule_id = ? AND fire_count = ? AND last_fired_at = ? AND last_status = ? AND last_error IS NULL`,
+			status, ref, errText, scheduleTime(scheduleRevision(base)),
+			claim.id, claim.fireCount, firedAtStr, ScheduleStatusOutcomeUnknown)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		settled = n == 1
+		return nil
+	})
+	return settled, err
+}
+
+// ScheduleHasActiveJob reports whether any queued or running job in the jobs table belongs to
+// scheduleID. This authoritative check guards against overlapping shell admissions even when
+// scheduled_tasks.last_ref is empty or stale after an unconfirmed outcome_unknown firing.
+func (s *Store) ScheduleHasActiveJob(ctx context.Context, scheduleID string) (bool, error) {
+	if err := checkID("schedule id", scheduleID); err != nil {
 		return false, err
 	}
-	n, err := res.RowsAffected()
-	return n == 1, err
+	var active int
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT EXISTS(SELECT 1 FROM jobs WHERE schedule_id = ? AND state IN (?, ?))`,
+		scheduleID, JobQueued, JobRunning).Scan(&active); err != nil {
+		return false, err
+	}
+	return active != 0, nil
 }
 
 // RecordScheduleObserved records the terminal status of the job or run a firing started, when ref is
