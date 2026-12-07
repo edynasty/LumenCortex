@@ -400,8 +400,17 @@ func (c *ACIController) EvaluateShadowCandidates(in ACIStepInput, candidates []*
 		base.Detail = "infrastructure/transport/provider failure excluded from domain experience intervention"
 		return base, nil
 	}
-	if (in.PermissionDeniedObserved && !(failureObserved && failureKind == ACIFailureDomain)) || (failureObserved && failureKind == ACIFailurePermission) {
+	if in.PermissionDeniedObserved || (failureObserved && failureKind == ACIFailurePermission) {
 		m.PermissionFailures++
+		// Retain separately observed domain failure state on mixed batches while still
+		// enforcing the permission-silence rule so mixed denial+domain-failure batches
+		// never bypass PermissionFailures accounting or trigger intervention (SOL-P2-3).
+		if failureObserved && failureKind == ACIFailureDomain {
+			m.UnresolvedDomainFailure = true
+			if probKey := normalizedProblemKey(in); probKey != "" {
+				m.LastProblemKey = probKey
+			}
+		}
 		base.ExecutionState = ExecStateInfraOrPermissionFailure
 		base.Decision = ACIKeepSilent
 		base.ReasonCode = ReasonPermissionFailureExcluded
@@ -662,9 +671,14 @@ func (c *ACIController) evaluateSinglePublicCandidate(
 	base.ExperienceClass = ClassifyACIExperienceClass(cand, false, l3Suppressed)
 
 	// If this specific candidate failed in an earlier intervention for this exact unresolved
-	// (ProblemKey, CandidateID, CandidateVersion, EvidenceDigest), suppress it without leaking
-	// suppression across unrelated problems or after new resolving evidence arrives.
-	if m.hasFailedIntervention(normalizedProblemKey(in), cand.CandidateID, cand.CandidateVersion, evDigest) {
+	// (ProblemKey, CandidateID/CanonicalLocator, CandidateVersion, EvidenceDigest), suppress it
+	// without leaking suppression across unrelated problems or after new resolving evidence arrives.
+	probKey := normalizedProblemKey(in)
+	failedMatch := m.hasFailedIntervention(probKey, cand.CandidateID, cand.CandidateVersion, evDigest)
+	if !failedMatch && cand.Locator.Valid() {
+		failedMatch = m.hasFailedIntervention(probKey, cand.Locator.Canonical(), "", evDigest)
+	}
+	if failedMatch {
 		base.Decision = ACISuppressCandidate
 		base.ReasonCode = ReasonPostInterventionFailureSuppressed
 		base.Detail = "candidate suppressed: previously emitted intervention failed on current unresolved problem"

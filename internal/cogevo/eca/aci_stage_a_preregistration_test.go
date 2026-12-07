@@ -1642,3 +1642,258 @@ func TestStageA_ExactModelPinRejectsLegacyAndFallbackVariants(t *testing.T) {
 		t.Fatalf("unexpected wire requests on rejected model: before=%d after=%d", beforeReqs, wire.requests)
 	}
 }
+
+// TestStageA_PairedEligibilityExhaustedBaselineAndTransactionalUsageReconciliation proves SOL-P1-1:
+//  1. When a task's A.1 baseline exhausts infra recoveries (BaselinePassed=nil) while the overall
+//     A.1 gate still allows A.2, committing an otherwise eligible A.2 treatment with ArmReceipt
+//     MUST NOT mark the pair ELIGIBLE (paired eligibility combines both arms).
+//  2. ReconcileUnconfirmedRequestUsage transactionally updates request, attempt, and pair
+//     statistical_eligibility from EXCLUDED_USAGE_UNCONFIRMED -> ELIGIBLE/ELIGIBLE_WITH_DISCLOSURE.
+func TestStageA_PairedEligibilityExhaustedBaselineAndTransactionalUsageReconciliation(t *testing.T) {
+	ctx := context.Background()
+	manifest := eca.BuildPhase3CorpusSpec()
+	taskByID := make(map[string]eca.Phase3TaskSpec, len(manifest.Tasks))
+	for _, ts := range manifest.Tasks {
+		taskByID[ts.TaskID] = ts
+	}
+	now := time.Date(2026, 12, 7, 16, 10, 0, 0, time.UTC)
+
+	launchDev01Explore := func(t *testing.T, store *eca.StageAStore, auth *eca.StageAOwnerAuthorization, wire *stageAWireFixture, plan eca.StageARunPlan) eca.TrustedTaskLaunchRecord {
+		t.Helper()
+		dev01 := taskByID["P3-DEV-01"]
+		frozen := dev01.Precedents[0]
+		obsRef := frozen.PrecedentID + ":0"
+		pipeCfg := eca.GroundedACIPipelineConfig{
+			ACIConfig:     eca.DefaultACIConfig(),
+			SnapshotWorld: &eca.SQLiteSnapshotWorld{Obs: map[string]bool{obsRef: true}},
+			Precedents: []eca.GroundedPrecedent{{
+				CandidateID:                "cand_stage_a_dev01",
+				CandidateVersion:           "v1",
+				Locator:                    eca.HintLocator{SessionID: frozen.PrecedentID},
+				ErrorClass:                 frozen.ErrorClass,
+				VersionStatus:              eca.VersionCompatible,
+				VerificationPassCount:      1,
+				RequiredDisambiguationCues: []string{"def "},
+				EpistemicItem:              eca.EpistemicItem{ID: "pinned_diag", Justifications: [][]belief.Locator{{{Kind: belief.Obs, Ref: obsRef}}}},
+			}},
+		}
+		patchGoodArgs, _ := json.Marshal(map[string]any{
+			"patches": []map[string]any{{
+				"path":      "fees.py",
+				"operation": "update",
+				"edits": []map[string]any{{
+					"old_text": dev01.InitialFiles["fees.py"],
+					"new_text": dev01.GoodPatchFiles["fees.py"],
+				}},
+			}},
+		})
+		wire.script([]protocol.ProviderResponse{
+			{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "s1", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 -c \"from reconcile import verify_settlement; verify_settlement(99999, 275, 7)\""}`)}}}},
+			{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "s2", Name: "read_file", Arguments: json.RawMessage(`{"path":"fees.py","start_line":1,"end_line":5}`)}}}},
+			{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "s3", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 -c \"from reconcile import verify_settlement; verify_settlement(99999, 275, 7)\""}`)}}}},
+			{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "s4", Name: "apply_patch", Arguments: patchGoodArgs}}}},
+			{Message: protocol.Message{Content: "Repaired fees.py after controlled exploration."}},
+		})
+		launch, err := store.LaunchAuthorizedStageAEpisode(ctx, auth, plan.AttemptID, eca.DevEpisodeLaunchOptions{
+			TaskID:                    "P3-DEV-01",
+			IsolationRoot:             t.TempDir(),
+			StateDir:                  t.TempDir(),
+			StratumKey:                plan.StratumKey,
+			PairID:                    plan.PairID,
+			Goal:                      "Stage A.2 exploration for SOL-P1-1 verification",
+			LaunchedAt:                now,
+			ExperimentalACIEnabled:    true,
+			ProductionACIEnabled:      false,
+			ExplorationPipelineConfig: &pipeCfg,
+			EligibleStepIndex:         3,
+			FrozenPrecedentIDs:        []string{frozen.PrecedentID},
+			AgentOptions: &runtime.AgentOptions{
+				Policy:   "full",
+				ModelRef: "offline/scripted",
+				MaxSteps: plan.MaxSteps,
+			},
+		})
+		if err != nil {
+			t.Fatalf("LaunchAuthorizedStageAEpisode(A.2): %v", err)
+		}
+		if launch.ArmReceipt == nil {
+			t.Fatalf("expected non-nil ArmReceipt on Stage A.2 exploration launch")
+		}
+		return launch
+	}
+
+	t.Run("exhausted_baseline_infra_prevents_eligible_pair", func(t *testing.T) {
+		wire := stageATestXDG(t)
+		dbPath := filepath.Join(t.TempDir(), "stage_a_p1_1_exhausted_base.db")
+		store, _, err := eca.PreregisterStageAOptionA(ctx, dbPath, &manifest, eca.FrozenPhase3CorpusManifestSHA256, stageATestPreregRequest(t, "job-p1-1-base-exhausted", now))
+		if err != nil {
+			t.Fatalf("PreregisterStageAOptionA: %v", err)
+		}
+		defer func() { _ = store.Close() }()
+		auth, spec := stageACompleteHandshakeAndFreeze(t, ctx, store, wire, now)
+
+		// Exhaust Task 0 (P3-DEV-01) A.1 baseline infra recoveries (initial + 2 recoveries = 3 infra failures).
+		t0 := spec.Tasks[0]
+		p0, err := store.BeginBaselineRun(ctx, auth, t0.TaskID, now.Add(time.Minute))
+		if err != nil {
+			t.Fatalf("BeginBaselineRun(t0): %v", err)
+		}
+		stageARunVerifierInfraFailure(t, ctx, wire, store, auth, p0.AttemptID, now.Add(2*time.Minute))
+		prevAttemptID := p0.AttemptID
+		for recIdx := 1; recIdx <= 2; recIdx++ {
+			recPlan, err := store.BeginRecoveryAttempt(ctx, auth, eca.StageARecoveryRequest{
+				OriginalAttemptID: prevAttemptID,
+				FailureClass:      eca.StageAFailureVerifierInfra,
+				RecoveryReason:    fmt.Sprintf("exhaust baseline recovery #%d", recIdx),
+				Now:               now.Add(time.Duration(2+recIdx) * time.Minute),
+			})
+			if err != nil {
+				t.Fatalf("BeginRecoveryAttempt #%d: %v", recIdx, err)
+			}
+			stageARunVerifierInfraFailure(t, ctx, wire, store, auth, recPlan.AttemptID, now.Add(time.Duration(3+recIdx)*time.Minute))
+			prevAttemptID = recPlan.AttemptID
+		}
+
+		// Complete Tasks 1..7 baselines (3 pass, 4 fail -> AllowStageA2=true).
+		for idx := 1; idx < len(spec.Tasks); idx++ {
+			pt := spec.Tasks[idx]
+			plan, err := store.BeginBaselineRun(ctx, auth, pt.TaskID, now.Add(time.Duration(10+idx)*time.Minute))
+			if err != nil {
+				t.Fatalf("BeginBaselineRun(%s): %v", pt.TaskID, err)
+			}
+			launch := runOfflineStageAEpisode(t, ctx, store, auth, wire, taskByID[pt.TaskID], plan, idx <= 3, now.Add(time.Duration(10+idx)*time.Minute))
+			if _, err := store.CommitBaselineRun(ctx, plan.AttemptID, launch, 300, 0, true, now.Add(time.Duration(10+idx)*time.Minute+5*time.Second)); err != nil {
+				t.Fatalf("CommitBaselineRun(%s): %v", pt.TaskID, err)
+			}
+		}
+		gate, err := store.EvaluateBaselineGate(ctx, now.Add(25*time.Minute))
+		if err != nil || !gate.AllowStageA2 {
+			t.Fatalf("EvaluateBaselineGate: allow=%t err=%v (%+v)", gate.AllowStageA2, err, gate)
+		}
+
+		// Commit an otherwise fully eligible A.2 treatment (with ArmReceipt) on Task 0 whose baseline verdict is nil.
+		exp0, err := store.BeginExplorationRun(ctx, auth, t0.TaskID, t0.AssignedExplorationArm, now.Add(30*time.Minute))
+		if err != nil {
+			t.Fatalf("BeginExplorationRun(t0): %v", err)
+		}
+		launch0 := launchDev01Explore(t, store, auth, wire, exp0)
+		pair0, err := store.CommitExplorationRun(ctx, exp0.AttemptID, launch0, 600, 0, true, now.Add(31*time.Minute))
+		if err != nil {
+			t.Fatalf("CommitExplorationRun(t0): %v", err)
+		}
+		if pair0.BaselinePassed != nil {
+			t.Fatalf("expected BaselinePassed=nil for infra-exhausted baseline, got %v", *pair0.BaselinePassed)
+		}
+		if pair0.TreatmentPassed == nil || !*pair0.TreatmentPassed {
+			t.Fatalf("expected TreatmentPassed=true, got %v", pair0.TreatmentPassed)
+		}
+		if pair0.StatisticalEligibility == eca.StatEligible || pair0.StatisticalEligibility == eca.StatEligibleWithDisclosure {
+			t.Fatalf("SOL-P1-1: pair with nil/infra-exhausted baseline MUST NOT be marked ELIGIBLE, got %s", pair0.StatisticalEligibility)
+		}
+		if pair0.StatisticalEligibility != eca.StatExcludedExecutionInvalid {
+			t.Fatalf("expected StatExcludedExecutionInvalid for infra-exhausted baseline pair, got %s", pair0.StatisticalEligibility)
+		}
+	})
+
+	t.Run("transactional_usage_reconciliation_updates_request_attempt_and_pair", func(t *testing.T) {
+		wire := stageATestXDG(t)
+		dbPath := filepath.Join(t.TempDir(), "stage_a_p1_1_reconcile.db")
+		store, _, err := eca.PreregisterStageAOptionA(ctx, dbPath, &manifest, eca.FrozenPhase3CorpusManifestSHA256, stageATestPreregRequest(t, "job-p1-1-reconcile", now))
+		if err != nil {
+			t.Fatalf("PreregisterStageAOptionA: %v", err)
+		}
+		defer func() { _ = store.Close() }()
+		auth, spec := stageACompleteHandshakeAndFreeze(t, ctx, store, wire, now)
+
+		for idx, pt := range spec.Tasks {
+			plan, err := store.BeginBaselineRun(ctx, auth, pt.TaskID, now.Add(time.Duration(idx)*time.Minute))
+			if err != nil {
+				t.Fatalf("BeginBaselineRun(%s): %v", pt.TaskID, err)
+			}
+			launch := runOfflineStageAEpisode(t, ctx, store, auth, wire, taskByID[pt.TaskID], plan, idx < 3, now.Add(time.Duration(idx)*time.Minute))
+			if _, err := store.CommitBaselineRun(ctx, plan.AttemptID, launch, 300, 0, true, now.Add(time.Duration(idx)*time.Minute+5*time.Second)); err != nil {
+				t.Fatalf("CommitBaselineRun(%s): %v", pt.TaskID, err)
+			}
+		}
+		gate, err := store.EvaluateBaselineGate(ctx, now.Add(20*time.Minute))
+		if err != nil || !gate.AllowStageA2 {
+			t.Fatalf("EvaluateBaselineGate: allow=%t err=%v", gate.AllowStageA2, err)
+		}
+
+		t0 := spec.Tasks[0]
+		exp0, err := store.BeginExplorationRun(ctx, auth, t0.TaskID, t0.AssignedExplorationArm, now.Add(25*time.Minute))
+		if err != nil {
+			t.Fatalf("BeginExplorationRun(t0): %v", err)
+		}
+		launch0 := launchDev01Explore(t, store, auth, wire, exp0)
+		unconfReqID := "req-t0-exp-unconf-reconcile"
+		if err := store.RecordRequestStart(ctx, eca.StageARequestStart{
+			RequestID: unconfReqID, AttemptID: exp0.AttemptID, ModelID: spec.ModelID, RouteID: spec.RouteID,
+			CacheInclusiveInPrompt: true, StartedAt: now.Add(26 * time.Minute),
+		}); err != nil {
+			t.Fatalf("RecordRequestStart unconf: %v", err)
+		}
+		if err := store.SettleRequest(ctx, eca.StageARequestSettlement{
+			RequestID: unconfReqID, Status: eca.StageARequestUnconfirmed,
+			CacheInclusiveInPrompt: true, UsageConfirmed: false,
+			ExecutionValidity: eca.ExecutionValid, ToolExecutionValidity: eca.ToolExecutionNotApplicable,
+			IdentityValidity: eca.IdentityValid, UsageQuality: eca.UsageAbsentUnconfirmed,
+			BillingQuality: eca.BillingUnknown, StatisticalEligibility: eca.StatExcludedUsageUnconfirmed,
+			FinishedAt: now.Add(26*time.Minute + time.Second),
+		}); err != nil {
+			t.Fatalf("SettleRequest unconf: %v", err)
+		}
+		pairBefore, err := store.CommitExplorationRun(ctx, exp0.AttemptID, launch0, 600, 0, true, now.Add(27*time.Minute))
+		if err != nil {
+			t.Fatalf("CommitExplorationRun(t0): %v", err)
+		}
+		if pairBefore.StatisticalEligibility != eca.StatExcludedUsageUnconfirmed {
+			t.Fatalf("expected pair EXCLUDED_USAGE_UNCONFIRMED before reconcile, got %s", pairBefore.StatisticalEligibility)
+		}
+
+		// Reconcile the unconfirmed request -> MUST transactionally upgrade request, attempt, AND pair!
+		if err := store.ReconcileUnconfirmedRequestUsage(ctx, eca.StageARequestSettlement{
+			RequestID:              unconfReqID,
+			PromptTokens:           int64Ptr(150),
+			CompletionTokens:       int64Ptr(30),
+			CacheReadTokens:        int64Ptr(50),
+			ReasoningTokens:        int64Ptr(8),
+			CacheInclusiveInPrompt: true,
+			UsageConfirmed:         true,
+			SourceEvidenceRef:      "offline-audit://reconcile-t0-exploration",
+			FinishedAt:             now.Add(28 * time.Minute),
+		}); err != nil {
+			t.Fatalf("ReconcileUnconfirmedRequestUsage: %v", err)
+		}
+
+		reqs, _ := store.ListRequests(ctx)
+		var recReq *eca.StageARequestRecord
+		for i := range reqs {
+			if reqs[i].RequestID == unconfReqID {
+				recReq = &reqs[i]
+			}
+		}
+		if recReq == nil || !recReq.UsageConfirmed || recReq.StatisticalEligibility != eca.StatEligible {
+			t.Fatalf("SOL-P1-1: reconciled request must upgrade to ELIGIBLE, got %+v", recReq)
+		}
+
+		atts, _ := store.ListAttempts(ctx)
+		var recAtt *eca.StageAAttemptRecord
+		for i := range atts {
+			if atts[i].AttemptID == exp0.AttemptID {
+				recAtt = &atts[i]
+			}
+		}
+		if recAtt == nil || (recAtt.StatisticalEligibility != eca.StatEligible && recAtt.StatisticalEligibility != eca.StatEligibleWithDisclosure) {
+			t.Fatalf("SOL-P1-1: reconciled attempt must upgrade to ELIGIBLE/ELIGIBLE_WITH_DISCLOSURE, got %+v", recAtt)
+		}
+
+		pairsAfter, err := store.ListPairOutcomes(ctx)
+		if err != nil || len(pairsAfter) != 1 {
+			t.Fatalf("ListPairOutcomes: len=%d err=%v", len(pairsAfter), err)
+		}
+		if pairsAfter[0].StatisticalEligibility != eca.StatEligible && pairsAfter[0].StatisticalEligibility != eca.StatEligibleWithDisclosure {
+			t.Fatalf("SOL-P1-1: reconciled pair must upgrade to ELIGIBLE/ELIGIBLE_WITH_DISCLOSURE, got %s", pairsAfter[0].StatisticalEligibility)
+		}
+	})
+}

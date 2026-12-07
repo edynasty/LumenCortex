@@ -64,6 +64,17 @@ type PublicSessionRecord struct {
 	HasAgentSteps               bool
 }
 
+// PublicHintDeliveryBinding binds one committed OriginCognitiveHint message (by committed
+// transcript seq and/or canonical locator) to trusted delivery metadata (arm + candidate identity)
+// without injecting candidate metadata into the model prompt (SOL-P2-2).
+type PublicHintDeliveryBinding struct {
+	MessageSeq       int64          `json:"messageSeq,omitempty"`
+	Locator          string         `json:"locator,omitempty"`
+	Arm              ExplorationArm `json:"arm"`
+	CandidateID      string         `json:"candidateId,omitempty"`
+	CandidateVersion string         `json:"candidateVersion,omitempty"`
+}
+
 // PublicEvidenceOptions configures optional causal bounds for the adapter.
 // Fenced sessions ALWAYS fail closed with ErrPublicSessionFenced; for anonymized
 // aggregate counting of fenced sessions, use SummarizeFencedSessionMetadata.
@@ -71,6 +82,11 @@ type PublicEvidenceOptions struct {
 	// MaxSeq optionally truncates extraction to committed messages with seq <= MaxSeq.
 	// Zero means include all committed messages in the session sequentially batch-by-batch.
 	MaxSeq int64
+	// DeliveredHints optionally supplies trusted delivery metadata (e.g., from EmpiricalArmReceipt)
+	// binding committed OriginCognitiveHint messages to their exact ExplorationArm and candidate
+	// identity so ArmACIExplore suppresses the exact candidate and ArmTriggerMatchedPlacebo is
+	// strictly excluded from candidate-failure attribution.
+	DeliveredHints []PublicHintDeliveryBinding
 }
 
 // FencedSessionAggregateMetadata contains strictly anonymized aggregate counts for a fenced
@@ -576,12 +592,17 @@ func batchReachedEndOfStep(b causalBatch, binding PublicStepTaskStateBinding) bo
 	return true
 }
 
+type publicHintEvent struct {
+	Seq int64
+	Msg protocol.Message
+}
+
 type causalBatch struct {
 	BatchIndex              int
 	AssistantSeq            int64
 	MaxCommittedSeq         int64
 	AssistantMsg            protocol.Message
-	PrecedingCognitiveHints []protocol.Message
+	PrecedingCognitiveHints []publicHintEvent
 	Calls                   []monitor.Call
 	JournalOutcomes         map[string]corpus.CallOutcome
 	MatchedResults          map[string]bool
@@ -1047,13 +1068,19 @@ func ConvertPublicSessionToACISteps(rec *PublicSessionRecord, opts PublicEvidenc
 
 		// 7b. Post-intervention failure detection strictly from committed OriginCognitiveHint
 		// messages preceding this batch (zero future peeking, zero prose heuristics).
+		// Trusted delivery metadata and committed arm headers strictly exclude placebo/control
+		// arms from candidate-failure attribution (SOL-P2-2).
 		if len(b.PrecedingCognitiveHints) > 0 {
-			lastHint := b.PrecedingCognitiveHints[len(b.PrecedingCognitiveHints)-1]
-			candID, candVer := extractPublicHintCandidateIdentity(lastHint)
-			pendingHintActive = true
-			pendingHintProblemKey = lastOpenProblemKey
-			pendingHintCandID = candID
-			pendingHintCandVer = candVer
+			for _, hintEv := range b.PrecedingCognitiveHints {
+				_, candID, candVer, isCandInt := extractPublicHintAttribution(hintEv, opts)
+				if !isCandInt {
+					continue
+				}
+				pendingHintActive = true
+				pendingHintProblemKey = lastOpenProblemKey
+				pendingHintCandID = candID
+				pendingHintCandVer = candVer
+			}
 		}
 		var (
 			postInterventionFailed bool
@@ -1291,10 +1318,14 @@ func ConvertPublicSessionToACISteps(rec *PublicSessionRecord, opts PublicEvidenc
 
 func buildCausalBatches(sess *corpus.Session, msgs []protocol.Message, seqs []int64, toolResultSeqByCallID map[string]int64) []causalBatch {
 	var batches []causalBatch
-	var pendingHints []protocol.Message
+	var pendingHints []publicHintEvent
 	for i := 0; i < len(msgs); {
 		if msgs[i].Origin == OriginCognitiveHint {
-			pendingHints = append(pendingHints, msgs[i])
+			var hSeq int64 = int64(i)
+			if i < len(seqs) {
+				hSeq = seqs[i]
+			}
+			pendingHints = append(pendingHints, publicHintEvent{Seq: hSeq, Msg: msgs[i]})
 			i++
 			continue
 		}
@@ -1394,35 +1425,107 @@ func buildCausalBatches(sess *corpus.Session, msgs []protocol.Message, seqs []in
 	return batches
 }
 
-// extractPublicHintCandidateIdentity extracts a structured candidate ID and optional version
-// from a committed OriginCognitiveHint message without guessing from free-form prose.
-func extractPublicHintCandidateIdentity(msg protocol.Message) (candidateID, candidateVersion string) {
-	raw := strings.TrimSpace(msg.Content)
+func isNonCandidateInterventionArm(arm string) bool {
+	switch strings.ToLower(strings.TrimSpace(arm)) {
+	case string(ArmTriggerMatchedPlacebo), "placebo", string(ArmNoMemoryControl), "control", string(ArmAutonomousPull):
+		return true
+	default:
+		return false
+	}
+}
+
+// extractPublicHintAttribution resolves arm + candidate identity from trusted delivery metadata
+// and committed OriginCognitiveHint payloads (including real BuildControlledExplorationPayload
+// ArmACIExplore & ArmTriggerMatchedPlacebo formats). Placebo/control hints are strictly excluded
+// from candidate-failure attribution (SOL-P2-2).
+func extractPublicHintAttribution(ev publicHintEvent, opts PublicEvidenceOptions) (arm ExplorationArm, candidateID, candidateVersion string, isCandidateIntervention bool) {
+	raw := strings.TrimSpace(ev.Msg.Content)
+	parsedArm, parsedLocator, parsedCandID, parsedCandVer := parseCommittedCognitiveHintPayload(raw)
+
+	// 1. Trusted delivery metadata takes precedence over raw payload parsing.
+	for _, b := range opts.DeliveredHints {
+		seqMatch := b.MessageSeq > 0 && b.MessageSeq == ev.Seq
+		locMatch := strings.TrimSpace(b.Locator) != "" && parsedLocator != "" && strings.TrimSpace(b.Locator) == parsedLocator
+		if !seqMatch && !locMatch {
+			continue
+		}
+		if isNonCandidateInterventionArm(string(b.Arm)) {
+			return b.Arm, "", "", false
+		}
+		cid := strings.TrimSpace(b.CandidateID)
+		cver := strings.TrimSpace(b.CandidateVersion)
+		if cid == "" {
+			cid = strings.TrimSpace(b.Locator)
+		}
+		if cid == "" {
+			cid = parsedCandID
+		}
+		if cid == "" {
+			cid = parsedLocator
+		}
+		if cver == "" {
+			cver = parsedCandVer
+		}
+		return b.Arm, cid, cver, true
+	}
+
+	// 2. Committed payload arm header check: strictly exclude placebo/control arms.
+	if isNonCandidateInterventionArm(parsedArm) {
+		return ExplorationArm(strings.TrimSpace(parsedArm)), "", "", false
+	}
+	if parsedCandID != "" {
+		return ExplorationArm(strings.TrimSpace(parsedArm)), parsedCandID, parsedCandVer, true
+	}
+	if parsedLocator != "" {
+		return ExplorationArm(strings.TrimSpace(parsedArm)), parsedLocator, parsedCandVer, true
+	}
+	if raw != "" {
+		return ExplorationArm(strings.TrimSpace(parsedArm)), "", "", true
+	}
+	return "", "", "", false
+}
+
+func parseCommittedCognitiveHintPayload(raw string) (arm, locator, candidateID, candidateVersion string) {
 	if raw == "" {
-		return "", ""
+		return "", "", "", ""
 	}
 	if strings.HasPrefix(raw, "{") {
 		var env struct {
+			Arm              string        `json:"arm"`
 			CandidateID      string        `json:"candidateId"`
 			CandidateVersion string        `json:"candidateVersion"`
 			HintID           string        `json:"hintId"`
+			Locator          string        `json:"locator"`
 			Locators         []HintLocator `json:"locators"`
 		}
 		if json.Unmarshal([]byte(raw), &env) == nil {
+			arm = strings.TrimSpace(env.Arm)
+			locator = strings.TrimSpace(env.Locator)
+			if locator == "" && len(env.Locators) > 0 && env.Locators[0].Valid() {
+				locator = env.Locators[0].Canonical()
+			}
 			if id := strings.TrimSpace(env.CandidateID); id != "" {
-				return id, strings.TrimSpace(env.CandidateVersion)
+				return arm, locator, id, strings.TrimSpace(env.CandidateVersion)
 			}
 			if len(env.Locators) > 0 && strings.TrimSpace(env.Locators[0].SessionID) != "" {
-				return strings.TrimSpace(env.Locators[0].SessionID), ""
+				return arm, locator, strings.TrimSpace(env.Locators[0].SessionID), ""
 			}
 			if id := strings.TrimSpace(env.HintID); id != "" {
-				return id, ""
+				return arm, locator, id, ""
 			}
+			return arm, locator, "", ""
 		}
 	}
+	// Structured token parsing covering BuildControlledExplorationPayload:
+	// "[ACI_CONTROLLED_EXPLORATION_V1 arm=aci_explore step=2 locator=sess#1-2#1 pre=...] ..."
+	// "[ACI_CONTROLLED_EXPLORATION_V1 arm=trigger_matched_placebo step=2 pre=...] ..."
 	for _, field := range strings.Fields(raw) {
 		tok := strings.Trim(field, "[](),;\"'")
 		switch {
+		case strings.HasPrefix(tok, "arm="):
+			arm = strings.TrimPrefix(tok, "arm=")
+		case strings.HasPrefix(tok, "locator="):
+			locator = strings.TrimPrefix(tok, "locator=")
 		case strings.HasPrefix(tok, "candidate_id="):
 			candidateID = strings.TrimPrefix(tok, "candidate_id=")
 		case strings.HasPrefix(tok, "candidateId="):
@@ -1433,7 +1536,7 @@ func extractPublicHintCandidateIdentity(msg protocol.Message) (candidateID, cand
 			candidateVersion = strings.TrimPrefix(tok, "candidateVersion=")
 		}
 	}
-	return strings.TrimSpace(candidateID), strings.TrimSpace(candidateVersion)
+	return strings.TrimSpace(arm), strings.TrimSpace(locator), strings.TrimSpace(candidateID), strings.TrimSpace(candidateVersion)
 }
 
 // selectCausalTaskState picks the latest TaskStateSnapshot causally bound to the current

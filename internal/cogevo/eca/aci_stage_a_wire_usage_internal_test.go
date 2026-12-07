@@ -1,9 +1,16 @@
 package eca
 
 import (
+	"context"
+	"errors"
 	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
@@ -174,5 +181,118 @@ func TestStageA_CanonicalDrainTimeoutOrCapFailsClosedForUsageWhileKeepingExecuti
 				t.Fatalf("unclean drain (%s/%s) MUST fail closed for usage confirmation, got %+v", tc.termination, tc.drain, ev)
 			}
 		})
+	}
+}
+
+// TestStageA_ArmProviderFactoryMismatchBlockedBeforeForwarding proves SOL-P1-2:
+// stageAProvider.bindWithArm binds the independently supplied launcher PreRegisteredArmAssignment,
+// and when reservation arm A disagrees with launcher arm B, Complete blocks BEFORE forwarding
+// (0 upstream HTTP requests) and settles HardGateBlocked + IdentityArmMismatch.
+func TestStageA_ArmProviderFactoryMismatchBlockedBeforeForwarding(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now().UTC().Add(-time.Minute)
+
+	var upstreamHits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upstreamHits.Add(1)
+		http.Error(w, "must never be called on arm mismatch", http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+
+	resolved := config.ResolvedModel{
+		Ref:     "offline/arm-mismatch",
+		ModelID: StageAModelDeepSeekV41Flash,
+		Package: config.PackageOpenAICompatible,
+		BaseURL: srv.URL + "/v1",
+	}
+	routeID := StageARouteID(resolved)
+	manifest := BuildPhase3CorpusSpec()
+	preregReq := StageAPreregistrationRequest{
+		JobID:                  "job-arm-mismatch-before-forward",
+		CoreCandidateSHA:       "fe213c2e90d2399953eebb73269adbb543fc52f8",
+		PrecedentLibrarySHA256: ComputeStageASHA256Digest([]byte("frozen-stage-a-precedent-library-v1")),
+		ModelID:                StageAModelDeepSeekV41Flash,
+		RouteID:                routeID,
+		ThinkingMode:           "default_unweakened",
+		InitialTemplates: StageATemplateBinding{
+			Revision:              1,
+			PromptTemplateID:      "aci-locator-v1",
+			PromptTemplateSHA256:  ComputeStageASHA256Digest([]byte("locator-prompt-template-v1")),
+			PlaceboTemplateID:     "aci-placebo-v1",
+			PlaceboTemplateSHA256: ComputeStageASHA256Digest([]byte("placebo-template-v1")),
+			TokenizerSHA256:       ComputeStageASHA256Digest([]byte("deepseek-v4.1-flash-bpe-tokenizer-v1")),
+		},
+		Now: now,
+	}
+	store, spec, err := PreregisterStageAOptionA(ctx, filepath.Join(t.TempDir(), "arm_mismatch.db"), &manifest, FrozenPhase3CorpusManifestSHA256, preregReq)
+	if err != nil {
+		t.Fatalf("PreregisterStageAOptionA: %v", err)
+	}
+	defer func() { _ = store.Close() }()
+
+	tasks := make([]string, 0, len(spec.Tasks))
+	for _, pt := range spec.Tasks {
+		tasks = append(tasks, pt.TaskID)
+	}
+	auth := &StageAOwnerAuthorization{
+		AuthorizationID:         "owner-auth-arm-mismatch",
+		AuthorizedBy:            "Owner",
+		AuthorizedAtUTC:         now.UTC().Format(time.RFC3339),
+		ExpiresAtUTC:            now.UTC().Add(24 * time.Hour).Format(time.RFC3339),
+		Option:                  StageAOptionA,
+		CoreCandidateSHA:        spec.CoreCandidateSHA,
+		CorpusManifestSHA256:    FrozenPhase3CorpusManifestSHA256,
+		PreregistrationSHA256:   spec.PreregistrationSHA256,
+		ModelID:                 spec.ModelID,
+		RouteID:                 spec.RouteID,
+		ReuseExistingSub2APIKey: true,
+		AllowedTasks:            tasks,
+		NoCumulativeSpendCap:    true,
+		SourceEvidenceRef:       "test-fixture://arm-mismatch-offline",
+	}
+	hs, err := store.BeginHandshakeRun(ctx, auth, 1, now)
+	if err != nil {
+		t.Fatalf("BeginHandshakeRun: %v", err)
+	}
+	if _, err := store.claimStageADispatch(ctx, auth, hs.AttemptID, resolved, true); err != nil {
+		t.Fatalf("claimStageADispatch: %v", err)
+	}
+
+	// Reservation expects ArmACIExplore; launcher supplies ArmTriggerMatchedPlacebo via ArmProviderFactory.
+	meter := &stageAProvider{
+		store:       store,
+		attemptID:   hs.AttemptID,
+		pairID:      spec.Tasks[0].PairID,
+		expectedArm: string(ArmACIExplore),
+		model:       resolved,
+		auth:        auth,
+	}
+	prov, err := meter.bindWithArm(resolved, PreRegisteredArmAssignment{
+		PairID:      spec.Tasks[0].PairID,
+		TaskID:      spec.Tasks[0].TaskID,
+		AssignedArm: ArmTriggerMatchedPlacebo,
+	})
+	if err != nil {
+		t.Fatalf("bindWithArm: %v", err)
+	}
+	_, callErr := prov.Complete(ctx, protocol.ProviderRequest{
+		Messages:  []protocol.Message{{Role: "user", Content: "ping"}},
+		MaxTokens: 1,
+	})
+	if !errors.Is(callErr, ErrStageAArmMutationForbidden) {
+		t.Fatalf("expected ErrStageAArmMutationForbidden on arm mismatch, got %v", callErr)
+	}
+	if hits := upstreamHits.Load(); hits != 0 {
+		t.Fatalf("arm mismatch MUST block BEFORE forwarding upstream, got %d HTTP hits", hits)
+	}
+	reqs, err := store.ListRequests(ctx)
+	if err != nil || len(reqs) != 1 {
+		t.Fatalf("ListRequests: len=%d err=%v", len(reqs), err)
+	}
+	if !reqs[0].HardGateBlocked ||
+		reqs[0].IdentityValidity != IdentityArmMismatch ||
+		reqs[0].StatisticalEligibility != StatExcludedIdentityInvalid ||
+		reqs[0].Status != StageARequestFailed {
+		t.Fatalf("expected settled hard-gated ARM_MISMATCH with Status=failed, got %+v", reqs[0])
 	}
 }

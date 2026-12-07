@@ -3047,6 +3047,22 @@ func (s *StageAStore) CommitExplorationRun(
 		empRecPtr = &empRec
 	}
 
+	baseEligStr := ""
+	if baseAttemptID != "" {
+		if err := tx.QueryRowContext(ctx, `SELECT statistical_eligibility FROM stage_a_attempts WHERE attempt_id = ?`, baseAttemptID).Scan(&baseEligStr); err != nil {
+			return StageAPairOutcome{}, s.latchPersistenceHaltLocked("read baseline statistical eligibility", err)
+		}
+	}
+	baseElig := StatisticalEligibility(strings.TrimSpace(baseEligStr))
+	if baseElig == "" && baseAttemptID != "" {
+		var err error
+		baseElig, err = s.computeAttemptStatisticalEligibilityLocked(ctx, tx, baseAttemptID, basePassedPtr != nil, baseInfraFail)
+		if err != nil {
+			return StageAPairOutcome{}, s.latchPersistenceHaltLocked("compute baseline statistical eligibility", err)
+		}
+	}
+	pairElig := combinePairedStatisticalEligibility(baseElig, attemptElig, basePassedPtr, treatPassedPtr)
+
 	launchCopy := launch
 	outcome := StageAPairOutcome{
 		PairID:                 pt.PairID,
@@ -3066,7 +3082,7 @@ func (s *StageAStore) CommitExplorationRun(
 		TreatmentPassed:        treatPassedPtr,
 		PairedHarm:             harmPtr,
 		EmpiricalOutcomeRecord: empRecPtr,
-		StatisticalEligibility: attemptElig,
+		StatisticalEligibility: pairElig,
 		BaselineAccounting:     baseAcc,
 		TreatmentAccounting:    treatAcc,
 		LinkedAtUTC:            nowStr,
@@ -3509,13 +3525,20 @@ func (s *StageAStore) ReconcileUnconfirmedRequestUsage(ctx context.Context, st S
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	var locked, usageConfirmed, cacheInclusive, metered int
+	var locked, usageConfirmed, cacheInclusive, metered, hardBlocked int
 	var status, attemptID, rowModelID, rowRouteID, existingObsModel string
+	var execStr, toolStr, idStr string
 	if err := tx.QueryRowContext(ctx, `
 		SELECT unconfirmed_locked, usage_confirmed, cache_inclusive_in_prompt, metered, status,
-		       attempt_id, model_id, route_id, upstream_response_model
+		       attempt_id, model_id, route_id, upstream_response_model,
+		       execution_validity, tool_execution_validity, identity_validity,
+		       hard_gate_blocked
 		FROM stage_a_requests WHERE request_id = ?
-	`, st.RequestID).Scan(&locked, &usageConfirmed, &cacheInclusive, &metered, &status, &attemptID, &rowModelID, &rowRouteID, &existingObsModel); err != nil {
+	`, st.RequestID).Scan(
+		&locked, &usageConfirmed, &cacheInclusive, &metered, &status,
+		&attemptID, &rowModelID, &rowRouteID, &existingObsModel,
+		&execStr, &toolStr, &idStr, &hardBlocked,
+	); err != nil {
 		return fmt.Errorf("%w: request %q not found", ErrStageAPreregistrationInvalid, st.RequestID)
 	}
 	if metered == 1 && status == string(StageARequestForwarded) {
@@ -3646,6 +3669,19 @@ func (s *StageAStore) ReconcileUnconfirmedRequestUsage(ctx context.Context, st S
 		return s.latchPersistenceHaltLocked("insert usage reconciliation audit", err)
 	}
 
+	var attemptPhase, attemptStatus, attemptArmReceipt string
+	var attemptVerifierInfra sql.NullInt64
+	if err := tx.QueryRowContext(ctx, `
+		SELECT phase, status, verifier_infra_failed, arm_receipt_json
+		FROM stage_a_attempts WHERE attempt_id = ?
+	`, attemptID).Scan(&attemptPhase, &attemptStatus, &attemptVerifierInfra, &attemptArmReceipt); err != nil {
+		return s.latchPersistenceHaltLocked("lookup parent attempt during reconciliation", err)
+	}
+	attemptInfraFailed := attemptVerifierInfra.Valid && attemptVerifierInfra.Int64 == 1
+	attemptOutcomeRecorded := StageAAttemptStatus(attemptStatus) == StageAAttemptCompleted &&
+		!attemptInfraFailed &&
+		(StageAPhase(attemptPhase) != StageAPhaseExploreA2 || strings.TrimSpace(attemptArmReceipt) != "")
+
 	obsModel := strings.TrimSpace(existingObsModel)
 	if obsModel == "" && st.WireUsageEvidence != nil {
 		obsModel = strings.TrimSpace(st.WireUsageEvidence.ObservedResponseModel)
@@ -3654,19 +3690,26 @@ func (s *StageAStore) ReconcileUnconfirmedRequestUsage(ctx context.Context, st S
 	if st.PositiveTotalDiscrepancy {
 		recUsageQual = UsagePositiveDiscrepancyConfirmed
 	}
+	recStatElig := computeReconciledRequestStatisticalEligibility(
+		execStr, toolStr, idStr, hardBlocked == 1,
+		st.PositiveTotalDiscrepancy,
+		st.CacheReadTokens == nil && st.CacheWriteTokens == nil,
+		st.ReasoningTokens == nil,
+		attemptOutcomeRecorded,
+	)
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE stage_a_requests
 		SET prompt_tokens = ?, completion_tokens = ?, cache_read_tokens = ?, cache_write_tokens = ?,
 		    cache_inclusive_in_prompt = ?, reasoning_tokens = ?, extra_tokens = ?, total_tokens = ?,
 		    positive_total_discrepancy = ?, wire_usage_evidence_json = ?,
 		    upstream_response_model = ?, usage_confirmed = 1, unconfirmed_locked = 0,
-		    usage_quality = ?
+		    usage_quality = ?, statistical_eligibility = ?
 		WHERE request_id = ?
 	`, int64PtrToNullInt(st.PromptTokens), int64PtrToNullInt(st.CompletionTokens),
 		int64PtrToNullInt(st.CacheReadTokens), int64PtrToNullInt(st.CacheWriteTokens),
 		boolToInt(st.CacheInclusiveInPrompt), int64PtrToNullInt(st.ReasoningTokens), st.ExtraTokens,
 		int64PtrToNullInt(totalTok), boolToInt(st.PositiveTotalDiscrepancy), wireEvidenceJSON,
-		obsModel, string(recUsageQual), st.RequestID); err != nil {
+		obsModel, string(recUsageQual), string(recStatElig), st.RequestID); err != nil {
 		return s.latchPersistenceHaltLocked("reconcile request usage", err)
 	}
 
@@ -3677,6 +3720,18 @@ func (s *StageAStore) ReconcileUnconfirmedRequestUsage(ctx context.Context, st S
 	if attemptRemaining == 0 {
 		if _, err := tx.ExecContext(ctx, `UPDATE stage_a_attempts SET has_unconfirmed_accounting = 0 WHERE attempt_id = ?`, attemptID); err != nil {
 			return s.latchPersistenceHaltLocked("clear attempt unconfirmed flag", err)
+		}
+	}
+	if StageAAttemptStatus(attemptStatus) != StageAAttemptInFlight {
+		recomputedAttemptElig, err := s.computeAttemptStatisticalEligibilityLocked(ctx, tx, attemptID, attemptOutcomeRecorded, attemptInfraFailed)
+		if err != nil {
+			return s.latchPersistenceHaltLocked("recompute attempt statistical eligibility after reconciliation", err)
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE stage_a_attempts SET statistical_eligibility = ? WHERE attempt_id = ?`, string(recomputedAttemptElig), attemptID); err != nil {
+			return s.latchPersistenceHaltLocked("update attempt statistical eligibility after reconciliation", err)
+		}
+		if err := s.recomputePairOutcomesForAttemptLocked(ctx, tx, attemptID); err != nil {
+			return s.latchPersistenceHaltLocked("recompute pair eligibility after reconciliation", err)
 		}
 	}
 
@@ -4372,6 +4427,134 @@ func (s *StageAStore) computeAttemptStatisticalEligibilityLocked(
 	}
 }
 
+func computeReconciledRequestStatisticalEligibility(
+	execStr, toolStr, idStr string,
+	hardBlocked bool,
+	positiveDiscrepancy, cacheUnknown, reasoningUnknown bool,
+	outcomeRecorded bool,
+) StatisticalEligibility {
+	if hardBlocked ||
+		(execStr != "" && ExecutionValidity(execStr) != ExecutionValid) ||
+		ToolExecutionValidity(toolStr) == ToolExecutionMalformedCall ||
+		ToolExecutionValidity(toolStr) == ToolExecutionPermissionDenied {
+		return StatExcludedExecutionInvalid
+	}
+	if idStr != "" && ExperimentIdentityValidity(idStr) != IdentityValid {
+		return StatExcludedIdentityInvalid
+	}
+	if !outcomeRecorded {
+		return StatExcludedOutcomeMissing
+	}
+	if positiveDiscrepancy || cacheUnknown || reasoningUnknown {
+		return StatEligibleWithDisclosure
+	}
+	return StatEligible
+}
+
+func statisticalEligibilitySeverity(e StatisticalEligibility) int {
+	switch e {
+	case StatExcludedExecutionInvalid:
+		return 6
+	case StatExcludedIdentityInvalid:
+		return 5
+	case StatExcludedUsageUnconfirmed:
+		return 4
+	case StatExcludedOutcomeMissing:
+		return 3
+	case StatEligibleWithDisclosure:
+		return 2
+	case StatEligible:
+		return 1
+	default:
+		return 3 // fail-closed: unknown/empty treated as outcome-missing exclusion
+	}
+}
+
+// combinePairedStatisticalEligibility computes paired Stage A statistical eligibility from BOTH
+// baseline and treatment arms so a pair with a nil/infra-failed baseline verdict or excluded arm
+// can NEVER be marked ELIGIBLE.
+func combinePairedStatisticalEligibility(
+	baseElig, treatElig StatisticalEligibility,
+	basePassed, treatPassed *bool,
+) StatisticalEligibility {
+	if baseElig == "" {
+		baseElig = StatExcludedOutcomeMissing
+	}
+	if treatElig == "" {
+		treatElig = StatExcludedOutcomeMissing
+	}
+	worst := treatElig
+	if statisticalEligibilitySeverity(baseElig) > statisticalEligibilitySeverity(worst) {
+		worst = baseElig
+	}
+	if basePassed == nil || treatPassed == nil {
+		if statisticalEligibilitySeverity(worst) < statisticalEligibilitySeverity(StatExcludedOutcomeMissing) {
+			return StatExcludedOutcomeMissing
+		}
+	}
+	return worst
+}
+
+func (s *StageAStore) recomputePairOutcomesForAttemptLocked(ctx context.Context, tx *sql.Tx, attemptID string) error {
+	rows, err := tx.QueryContext(ctx, `
+		SELECT pair_id, baseline_attempt_id, treatment_attempt_id, outcome_json
+		FROM stage_a_pair_outcomes
+		WHERE baseline_attempt_id = ? OR treatment_attempt_id = ?
+	`, attemptID, attemptID)
+	if err != nil {
+		return err
+	}
+	type pairRow struct {
+		pairID, baseAttemptID, treatAttemptID, outcomeJSON string
+	}
+	var pairs []pairRow
+	for rows.Next() {
+		var r pairRow
+		if err := rows.Scan(&r.pairID, &r.baseAttemptID, &r.treatAttemptID, &r.outcomeJSON); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		pairs = append(pairs, r)
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, pr := range pairs {
+		var outcome StageAPairOutcome
+		if err := json.Unmarshal([]byte(pr.outcomeJSON), &outcome); err != nil {
+			return err
+		}
+		var baseEligStr, treatEligStr string
+		if pr.baseAttemptID != "" {
+			if err := tx.QueryRowContext(ctx, `SELECT statistical_eligibility FROM stage_a_attempts WHERE attempt_id = ?`, pr.baseAttemptID).Scan(&baseEligStr); err != nil {
+				return err
+			}
+		}
+		if pr.treatAttemptID != "" {
+			if err := tx.QueryRowContext(ctx, `SELECT statistical_eligibility FROM stage_a_attempts WHERE attempt_id = ?`, pr.treatAttemptID).Scan(&treatEligStr); err != nil {
+				return err
+			}
+		}
+		outcome.StatisticalEligibility = combinePairedStatisticalEligibility(
+			StatisticalEligibility(strings.TrimSpace(baseEligStr)),
+			StatisticalEligibility(strings.TrimSpace(treatEligStr)),
+			outcome.BaselinePassed,
+			outcome.TreatmentPassed,
+		)
+		updatedJSON, err := json.Marshal(outcome)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE stage_a_pair_outcomes SET outcome_json = ? WHERE pair_id = ?`, string(updatedJSON), pr.pairID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *StageAStore) loadAttemptLocked(ctx context.Context, q queryRower, attemptID string) (StageAAttemptRecord, error) {
 	var (
 		r                                         StageAAttemptRecord
@@ -4652,7 +4835,7 @@ func (s *StageAStore) LaunchAuthorizedStageAEpisode(ctx context.Context, auth *S
 		retry:       att.IsRecovery,
 		auth:        auth,
 	}
-	opts.ProviderFactory = meter.bind
+	opts.ArmProviderFactory = meter.bindWithArm
 	launch, _, err := s.ledger.LaunchAndRegisterDevEpisode(ctx, opts)
 	if err != nil {
 		return TrustedTaskLaunchRecord{}, meter.settleInfra(ctx, err)
@@ -4783,6 +4966,7 @@ func (s *StageAStore) ExecuteStageAHandshake(ctx context.Context, auth *StageAOw
 		attemptID:   attemptID,
 		pairID:      att.PairID,
 		expectedArm: string(att.AssignedArm),
+		observedArm: string(att.AssignedArm),
 		model:       model,
 		retry:       att.IsRecovery,
 		auth:        auth,
@@ -4804,16 +4988,18 @@ func (s *StageAStore) ExecuteStageAHandshake(ctx context.Context, auth *StageAOw
 // stageAProvider records each Core provider call before forwarding and settles using
 // the counters Core exposes. Unknown usage locks further dispatch, including retries.
 type stageAProvider struct {
-	store       *StageAStore
-	upstream    protocol.Provider
-	attemptID   string
-	pairID      string
-	expectedArm string
-	model       config.ResolvedModel
-	auth        *StageAOwnerAuthorization
-	retry       bool
-	failedID    string
-	failure     StageAFailureClass
+	store          *StageAStore
+	upstream       protocol.Provider
+	attemptID      string
+	pairID         string
+	observedPairID string
+	expectedArm    string
+	observedArm    string
+	model          config.ResolvedModel
+	auth           *StageAOwnerAuthorization
+	retry          bool
+	failedID       string
+	failure        StageAFailureClass
 }
 
 type stageARequestIDKey struct{}
@@ -4843,6 +5029,12 @@ func (t stageATransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		corr.recordHTTPStatus(resp.StatusCode)
 	}
 	return resp, err
+}
+
+func (p *stageAProvider) bindWithArm(m config.ResolvedModel, preAssign PreRegisteredArmAssignment) (protocol.Provider, error) {
+	p.observedArm = string(preAssign.AssignedArm)
+	p.observedPairID = preAssign.PairID
+	return p.bind(m)
 }
 
 func (p *stageAProvider) bind(m config.ResolvedModel) (protocol.Provider, error) {
@@ -4897,6 +5089,43 @@ func (p *stageAProvider) Complete(ctx context.Context, req protocol.ProviderRequ
 		return protocol.ProviderResponse{}, err
 	}
 	routeID := StageARouteID(p.model)
+	// Enforce independent reservation-vs-launcher arm & pair attestation BEFORE forwarding
+	// upstream so an arm or pair mismatch can NEVER send a billable model request (SOL-P1-2).
+	armMismatch := p.expectedArm != "" && p.observedArm != p.expectedArm
+	pairMismatch := p.pairID != "" && p.observedPairID != "" && p.observedPairID != p.pairID
+	if armMismatch || pairMismatch {
+		eval := EvaluateCanonicalProviderResponse(CanonicalProviderRequestContext{
+			RequestID:              id,
+			RouteID:                routeID,
+			ExpectedModelID:        p.model.ModelID,
+			PairID:                 p.pairID,
+			ExpectedArm:            p.expectedArm,
+			ObservedArm:            p.observedArm,
+			CacheInclusiveInPrompt: true,
+			OutcomeRecorded:        false,
+		}, protocol.ProviderResponse{}, nil)
+		if armMismatch && strings.TrimSpace(p.observedArm) == "" {
+			eval.IdentityValidity = IdentityArmMismatch
+			eval.HardGateBlocked = true
+			eval.HardGateReason = "arm_mismatch"
+			eval.StatisticalEligibility = StatExcludedIdentityInvalid
+			eval.Detail = fmt.Sprintf("missing launcher arm attestation before dispatch: expected=%s", p.expectedArm)
+		} else if pairMismatch && !armMismatch {
+			eval.IdentityValidity = IdentityRequestCorrelationMismatch
+			eval.HardGateBlocked = true
+			eval.HardGateReason = "pair_mismatch"
+			eval.StatisticalEligibility = StatExcludedIdentityInvalid
+			eval.Detail = fmt.Sprintf("pair mismatch before dispatch: expected=%s observed=%s", p.pairID, p.observedPairID)
+		}
+		st := eval.ToStageASettlement(time.Since(started).Milliseconds())
+		st.Status = StageARequestFailed
+		settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if err := p.store.settleRequest(settleCtx, st, true); err != nil {
+			return protocol.ProviderResponse{}, err
+		}
+		return protocol.ProviderResponse{}, fmt.Errorf("%w: %s (%s)", ErrStageAArmMutationForbidden, eval.HardGateReason, eval.Detail)
+	}
 	corr := newStageARoundTripCorrelation(id, routeID, p.model.ModelID)
 	callCtx := context.WithValue(ctx, stageARequestIDKey{}, id)
 	callCtx = context.WithValue(callCtx, stageACorrelationKey{}, corr)
@@ -4908,7 +5137,7 @@ func (p *stageAProvider) Complete(ctx context.Context, req protocol.ProviderRequ
 		ExpectedModelID:        p.model.ModelID,
 		PairID:                 p.pairID,
 		ExpectedArm:            p.expectedArm,
-		ObservedArm:            p.expectedArm,
+		ObservedArm:            p.observedArm,
 		HTTPStatus:             httpStatus,
 		RoundTrips:             roundTrips,
 		CacheInclusiveInPrompt: true,

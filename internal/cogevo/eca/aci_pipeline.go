@@ -322,6 +322,40 @@ func RunGroundedSessionPipeline(
 						evalErr = ErrSupportBoundExceeded
 					} else {
 						verdicts, _, evalErr = evalSnapshotCoreWithBounds(graph, stepSnap, true, MaxGraphDistinctSessions, MaxSourceClosureEntries)
+						// Enforce strict ACI privacy non-interference BEFORE conflict verdicts feed public
+						// decisions (SOL-P2-1): if any item in the graph is PrivacyWithheld (including a
+						// mixed-clause opponent with one clean clause and one fenced clause), re-evaluate L2
+						// on the strictly public-only subgraph so withheld opponents cannot alter a public
+						// same-ClaimKey item's verdict, while preserving core L2 semantics for other callers.
+						if evalErr == nil {
+							hasWithheld := false
+							for _, item := range epistemicItems {
+								v, ok := verdicts[item.ID]
+								if !ok || v.Privacy == PrivacyWithheld {
+									hasWithheld = true
+									break
+								}
+							}
+							if hasWithheld {
+								publicItems := make([]EpistemicItem, 0, len(epistemicItems))
+								for _, item := range epistemicItems {
+									v, ok := verdicts[item.ID]
+									if ok && v.Privacy == PrivacyClear && v.SnapshotConsistent {
+										publicItems = append(publicItems, item)
+									}
+								}
+								if len(publicItems) == 0 {
+									verdicts = make(map[string]EpistemicVerdict)
+								} else {
+									pubGraph, pubErr := NewEpistemicGraph(publicItems, true)
+									if pubErr != nil {
+										evalErr = pubErr
+									} else {
+										verdicts, _, evalErr = evalSnapshotCoreWithBounds(pubGraph, stepSnap, true, MaxGraphDistinctSessions, MaxSourceClosureEntries)
+									}
+								}
+							}
+						}
 					}
 				}
 				if evalErr == nil {

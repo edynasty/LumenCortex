@@ -512,6 +512,180 @@ func TestACIAdaptiveV1_RemediationCounterexamples(t *testing.T) {
 			resCE.Steps[2].Decision.ExperienceClass != ExpClassConflicted {
 			t.Fatalf("SOL-P2-3 grounded unmitigated counterexample must suppress candidate as conflicted, got %+v", resCE.Steps[2].Decision)
 		}
+
+		// SOL-P2-1 (Round 2): Mixed clean+fenced opponent on the EXACT SAME ClaimKey MUST NOT
+		// alter public ACI decision or ReportSHA256 (even though core L2 preserves mixed-clause
+		// semantics for other consumers).
+		worldMixed := &staticSnapshotWorld{
+			rev:    SnapshotRevision{FenceEpoch: 1, StoreEpoch: 1, WorkspaceFingerprint: "ws_p21"},
+			fenced: map[string]bool{"src_secret_mixed": true},
+			obs: map[string]bool{
+				"src_pub_bom:0":      true,
+				"src_clean_helper:0": true,
+				"src_secret_mixed:0": true,
+			},
+		}
+		resMixedOpponent, err := RunGroundedSessionPipeline(ctx, GroundedACIPipelineConfig{
+			ACIConfig:     DefaultACIConfig(),
+			SnapshotWorld: worldMixed,
+			NEVIMode:      NEVIModeResearchHypothesis,
+			Precedents:    []GroundedPrecedent{makePubPrecedent(false)},
+			CompetingEpistemicItems: []EpistemicItem{{
+				ID:                 "item_mixed_opponent",
+				Version:            "v1",
+				ClaimKey:           "claim:shared_bom_key",
+				Polarity:           -1,
+				ProvenanceSessions: []string{"src_clean_helper", "src_secret_mixed"},
+				// Clause 1 is clean (supported), Clause 2 is fenced -> core L2 marks item PrivacyWithheld
+				// yet clean clause would still contest public item unless grounded ACI filters first!
+				Justifications: [][]belief.Locator{
+					{{Kind: belief.Obs, Ref: "src_clean_helper:0"}},
+					{{Kind: belief.Obs, Ref: "src_secret_mixed:0"}},
+				},
+			}},
+		}, targetRec)
+		if err != nil {
+			t.Fatalf("RunGroundedSessionPipeline(mixed opponent): %v", err)
+		}
+		if resMixedOpponent.ReportSHA256 != resPubOnly.ReportSHA256 ||
+			resMixedOpponent.Steps[2].Decision.Decision != ACISuggestPrecedent ||
+			resMixedOpponent.Steps[2].Decision.CandidateID != "cand_pub_bom" {
+			t.Fatalf("SOL-P2-1 mixed-clause withheld opponent interfered with public ACI decision! pubSHA=%s mixedSHA=%s step3=%+v",
+				resPubOnly.ReportSHA256, resMixedOpponent.ReportSHA256, resMixedOpponent.Steps[2].Decision)
+		}
+	})
+
+	// --- SOL-P2-2 (Round 2): Real BuildControlledExplorationPayload ArmACIExplore & ArmTriggerMatchedPlacebo ---
+	t.Run("SOL_P2_2_real_committed_explore_and_placebo_payloads", func(t *testing.T) {
+		candExplore := v1BaseCandidate("cand_real_explore")
+		candExplore.Locator = HintLocator{SessionID: "src_real_exp", FirstSeq: 2, LastSeq: 4, Ordinal: 1}
+		explorePayload, _, err := BuildControlledExplorationPayload(ArmACIExplore, &GroundedPrecedent{
+			CandidateID:      candExplore.CandidateID,
+			CandidateVersion: candExplore.CandidateVersion,
+			Locator:          candExplore.Locator,
+		}, 1, "0123456789abcdef0123456789abcdef")
+		if err != nil {
+			t.Fatalf("BuildControlledExplorationPayload(ArmACIExplore): %v", err)
+		}
+		placeboPayload, _, err := BuildControlledExplorationPayload(ArmTriggerMatchedPlacebo, nil, 1, "0123456789abcdef0123456789abcdef")
+		if err != nil {
+			t.Fatalf("BuildControlledExplorationPayload(ArmTriggerMatchedPlacebo): %v", err)
+		}
+
+		makeSession := func(hintContent string) *PublicSessionRecord {
+			return &PublicSessionRecord{
+				Session: &corpus.Session{
+					ID:      "sess_real_hint_formats",
+					Harness: corpus.HarnessLC,
+					Created: now.Add(-10 * time.Minute),
+					Msgs: []protocol.Message{
+						{Role: "assistant", ToolCalls: []protocol.ToolCall{{ID: "tc_1", Name: "bash", Arguments: json.RawMessage(`{"command":"pytest","path":"loader.py"}`)}}},
+						{Role: "tool", ToolCallID: "tc_1", Content: "KeyError: 'account_id'"},
+						{Role: "user", Origin: OriginCognitiveHint, Content: hintContent},
+						{Role: "assistant", ToolCalls: []protocol.ToolCall{{ID: "tc_2", Name: "bash", Arguments: json.RawMessage(`{"command":"pytest","path":"loader.py"}`)}}},
+						{Role: "tool", ToolCallID: "tc_2", Content: "KeyError: 'account_id'"},
+					},
+					Seqs: []int64{10, 11, 12, 13, 14},
+					Calls: map[string]corpus.CallOutcome{
+						"tc_1": {Known: true, OK: false, At: now.Add(-5 * time.Minute)},
+						"tc_2": {Known: true, OK: false, At: now.Add(-4 * time.Minute)},
+					},
+				},
+				HasJournal: true,
+			}
+		}
+
+		// 1. Committed ArmACIExplore with trusted delivery metadata binds exact (CandidateID, CandidateVersion).
+		stepsMeta, err := ConvertPublicSessionToACISteps(makeSession(explorePayload), PublicEvidenceOptions{
+			DeliveredHints: []PublicHintDeliveryBinding{{
+				MessageSeq:       12,
+				Locator:          candExplore.Locator.Canonical(),
+				Arm:              ArmACIExplore,
+				CandidateID:      candExplore.CandidateID,
+				CandidateVersion: candExplore.CandidateVersion,
+			}},
+		})
+		if err != nil || len(stepsMeta) != 2 {
+			t.Fatalf("ConvertPublicSessionToACISteps(explore+meta): len=%d err=%v", len(stepsMeta), err)
+		}
+		if !stepsMeta[1].PostInterventionFailed ||
+			stepsMeta[1].FailedCandidateID != candExplore.CandidateID ||
+			stepsMeta[1].FailedCandidateVersion != candExplore.CandidateVersion {
+			t.Fatalf("ArmACIExplore with trusted metadata must bind exact candidate identity, got %+v", stepsMeta[1])
+		}
+		ctrlMeta, _ := NewACIController(DefaultACIConfig(), nil)
+		_, _ = ctrlMeta.EvaluateShadowCandidates(stepsMeta[0], []*ACICandidate{candExplore})
+		dMeta, _ := ctrlMeta.EvaluateShadowCandidates(stepsMeta[1], []*ACICandidate{candExplore})
+		if dMeta.Decision != ACIKeepSilent || dMeta.ReasonCode != ReasonPostInterventionFailureSuppressed {
+			t.Fatalf("ArmACIExplore post-intervention failure must suppress, got %+v", dMeta)
+		}
+
+		// 2. Committed ArmACIExplore without external metadata still resolves canonical locator and suppresses matching candidate.
+		stepsLoc, err := ConvertPublicSessionToACISteps(makeSession(explorePayload), PublicEvidenceOptions{})
+		if err != nil || len(stepsLoc) != 2 {
+			t.Fatalf("ConvertPublicSessionToACISteps(explore locator-only): len=%d err=%v", len(stepsLoc), err)
+		}
+		if !stepsLoc[1].PostInterventionFailed || stepsLoc[1].FailedCandidateID != candExplore.Locator.Canonical() {
+			t.Fatalf("ArmACIExplore without metadata must bind canonical locator %q, got %+v", candExplore.Locator.Canonical(), stepsLoc[1])
+		}
+
+		// 3. Committed ArmTriggerMatchedPlacebo MUST NEVER arm candidate-failure suppression!
+		stepsPlacebo, err := ConvertPublicSessionToACISteps(makeSession(placeboPayload), PublicEvidenceOptions{})
+		if err != nil || len(stepsPlacebo) != 2 {
+			t.Fatalf("ConvertPublicSessionToACISteps(placebo): len=%d err=%v", len(stepsPlacebo), err)
+		}
+		if stepsPlacebo[1].PostInterventionFailed || stepsPlacebo[1].FailedCandidateID != "" {
+			t.Fatalf("SOL-P2-2: ArmTriggerMatchedPlacebo MUST NOT arm PostInterventionFailed, got %+v", stepsPlacebo[1])
+		}
+	})
+
+	// --- SOL-P2-3 (Round 2): Mixed batch with committed policy denial AND separate domain failure ---
+	t.Run("SOL_P2_3_mixed_denial_and_domain_failure_batch", func(t *testing.T) {
+		recMixed := &PublicSessionRecord{
+			Session: &corpus.Session{
+				ID:      "sess_mixed_denial_domain",
+				Harness: corpus.HarnessLC,
+				Created: now.Add(-10 * time.Minute),
+				Msgs: []protocol.Message{
+					// Step 1: pure domain failure (builds streak to 1).
+					{Role: "assistant", ToolCalls: []protocol.ToolCall{{ID: "m1", Name: "bash", Arguments: json.RawMessage(`{"command":"pytest","path":"loader.py"}`)}}},
+					{Role: "tool", ToolCallID: "m1", Content: "KeyError: 'account_id'"},
+					// Step 2: mixed batch with BOTH a committed policy-denied call AND a separate domain failure!
+					{Role: "assistant", ToolCalls: []protocol.ToolCall{
+						{ID: "m2_denied", Name: "edit_file", Arguments: json.RawMessage(`{"path":"loader.py"}`)},
+						{ID: "m2_domain", Name: "bash", Arguments: json.RawMessage(`{"command":"pytest","path":"loader.py"}`)},
+					}},
+					{Role: "tool", ToolCallID: "m2_denied", Content: "denied by policy"},
+					{Role: "tool", ToolCallID: "m2_domain", Content: "KeyError: 'account_id'"},
+				},
+				Seqs: []int64{1, 2, 3, 4, 5},
+				Calls: map[string]corpus.CallOutcome{
+					"m1":        {Known: true, OK: false, At: now.Add(-5 * time.Minute)},
+					"m2_denied": {Known: true, OK: false, Denied: true, At: now.Add(-4 * time.Minute)},
+					"m2_domain": {Known: true, OK: false, At: now.Add(-4 * time.Minute)},
+				},
+			},
+			HasJournal: true,
+		}
+		steps, err := ConvertPublicSessionToACISteps(recMixed, PublicEvidenceOptions{})
+		if err != nil || len(steps) != 2 {
+			t.Fatalf("ConvertPublicSessionToACISteps(mixed): len=%d err=%v", len(steps), err)
+		}
+		if !steps[1].PermissionDeniedObserved || !steps[1].FailureObserved || steps[1].FailureKind != ACIFailureDomain || steps[1].FailureState != ObsTrue {
+			t.Fatalf("mixed batch must retain domain failure AND mark PermissionDeniedObserved=true, got %+v", steps[1])
+		}
+		ctrl, _ := NewACIController(DefaultACIConfig(), nil)
+		cand := v1BaseCandidate("cand_mixed")
+		_, _ = ctrl.EvaluateShadowCandidates(steps[0], []*ACICandidate{cand})
+		decMixed, _ := ctrl.EvaluateShadowCandidates(steps[1], []*ACICandidate{cand})
+		if decMixed.ExecutionState != ExecStateInfraOrPermissionFailure ||
+			decMixed.Decision != ACIKeepSilent ||
+			decMixed.ReasonCode != ReasonPermissionFailureExcluded ||
+			ctrl.Monitor.PermissionFailures != 1 ||
+			!ctrl.Monitor.UnresolvedDomainFailure {
+			t.Fatalf("SOL-P2-3: mixed denial+domain batch must count PermissionFailures++ and stay silent while retaining unresolved domain failure, got dec=%+v permFails=%d unresolved=%t",
+				decMixed, ctrl.Monitor.PermissionFailures, ctrl.Monitor.UnresolvedDomainFailure)
+		}
 	})
 }
 
