@@ -130,11 +130,12 @@ type ToolOutput struct {
 }
 
 type Usage struct {
-	PromptTokens     int64       `json:"promptTokens"`
-	CompletionTokens int64       `json:"completionTokens"`
-	TotalTokens      int64       `json:"totalTokens"`
-	Requests         int64       `json:"requests"`
-	InputUsage       *InputUsage `json:"inputUsage,omitempty"`
+	PromptTokens     int64        `json:"promptTokens"`
+	CompletionTokens int64        `json:"completionTokens"`
+	TotalTokens      int64        `json:"totalTokens"`
+	Requests         int64        `json:"requests"`
+	InputUsage       *InputUsage  `json:"inputUsage,omitempty"`
+	OutputUsage      *OutputUsage `json:"outputUsage,omitempty"`
 }
 
 type ProviderRequest struct {
@@ -169,9 +170,10 @@ func MissingArguments(finish string) json.RawMessage {
 }
 
 type ProviderResponse struct {
-	Message      Message `json:"message"`
-	Usage        Usage   `json:"usage"`
-	FinishReason string  `json:"finishReason,omitempty"`
+	Message      Message       `json:"message"`
+	Usage        Usage         `json:"usage"`
+	FinishReason string        `json:"finishReason,omitempty"`
+	Meta         *ResponseMeta `json:"meta,omitempty"`
 	// Echo is what the adapter needs back with Message in the rest of this turn; zero when none.
 	Echo Echo `json:"-"`
 }

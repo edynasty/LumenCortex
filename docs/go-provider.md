@@ -21,31 +21,42 @@ and by the dispatcher.
 The provider is designed for long-running agent sessions:
 
 - reuses a caller-supplied or shared `http.Client`,
-- uses SSE streaming by default,
-- bounds the raw/assembled response size,
+- uses SSE streaming by default via the single shared bounded WHATWG SSE framer (`provider/internal/sse`),
+- validates HTTP `Content-Type` separately from body shape on 2xx responses (wrong/missing/malformed headers produce dedicated diagnostics; mislabeled non-SSE bodies never silently succeed),
+- bounds the raw/assembled response size and enforces non-resettable post-terminal streaming bounds (OpenAI `1500ms`/`64 KiB` post-`finish_reason` grace for trailing usage-only `choices: []` chunks and pre-terminal errors while rejecting any subsequent non-empty `choices` with `POST_FINISH_NON_EMPTY_CHOICES`, plus `250ms`/`4 KiB` post-terminal EOF drain in both OpenAI and Anthropic, counting bytes already buffered by the framer; parent cancellation stays authoritative and cap-success never flushes a partial frame or executes incomplete tool calls),
 - supports cancellation through `context.Context`,
 - makes one HTTP attempt per `Complete`: the agent loop owns retrying (below),
 - reports the provider's `retry-after-ms` / `Retry-After` (seconds or HTTP date, at most a day) without sleeping,
-- assembles streamed function/tool calls by index,
+- assembles streamed function/tool calls by non-negative index, refuses missing/whitespace tool names and invalid Anthropic `input_json_delta` chunks, and passes completed malformed/truncated tool-call arguments untouched to the runtime's structured invalid-argument feedback path without execution,
+- enforces intra-stream response identity consistency (rejecting mid-stream model or response-ID drift with `CONFLICTING_RESPONSE_MODEL` / `CONFLICTING_RESPONSE_ID` before returning partial content, usage, or tool calls, without leaking raw response IDs, while allowing consistent echoed model aliases) and records per-response provenance and diagnostics in `ProviderResponse.Meta` (echoed model, SHA-256 of response ID, termination/drain status, optional unverified inline cost hint, and closed canonical diagnostics),
+- distinguishes proven local pre-send failures (`ProviderError.PreSend`) from sent or delivery-ambiguous failures and reports observed output token estimates (`ProviderError.ObservedOutputTokensEstimate`) on interrupted streams,
 - can disable streaming for compatibility testing.
 
 Provider response size is bounded independently from Session history. Session history remains SQLite-backed and the Agent Loop only loads its recent working window.
 
 Provider usage preserves ordinary input, cache-read and cache-write buckets alongside inclusive
-prompt, completion and total tokens. Cache tokens are not added to an inclusive prompt total a
-second time. OpenAI-compatible responses accept `prompt_cache_hit_tokens`,
-`prompt_cache_miss_tokens` and `prompt_tokens_details.cached_tokens`; the detailed cached-token
-field is an alias for hits, an absent side of a complete split is derived from the prompt total,
-and contradictory or malformed cache counters are marked invalid. Anthropic Messages usage
-preserves `input_tokens`, `cache_read_input_tokens` and `cache_creation_input_tokens` as disjoint
-input buckets; its normalized prompt total is their sum. Stream counters merge cumulatively by
-field.
+prompt, completion and total tokens, plus wire-total provenance (`RawWireTotal`, discrepancy counters,
+and `OutputUsage.Reasoning`). Cache tokens are not added to an inclusive prompt total a
+second time, and a null or absent field in a later streaming snapshot never clobbers an earlier
+valid value. Invalid counters and invalid totals are sticky for the response; malformed input or
+output invalidates the reported total without erasing a separately valid component. OpenAI-compatible
+responses accept `prompt_cache_hit_tokens`, `prompt_cache_miss_tokens` and `prompt_tokens_details.cached_tokens`;
+the detailed cached-token field is an alias for hits, an absent side of a complete split is derived
+from the prompt total, and contradictory or malformed cache counters are marked invalid. Anthropic
+Messages usage preserves `input_tokens`, `cache_read_input_tokens` and `cache_creation_input_tokens`
+as disjoint input buckets; its normalized prompt total is their sum. Stream counters merge cumulatively
+by field.
 
-Model `cost` configures effective USD-per-million rates for ordinary input and output, with
-optional `cacheRead` and `cacheWrite` rates for the configured model/cache TTL. A configured cache
-rate is one effective rate for that model/TTL. Missing cache tariffs keep the affected request
-estimated and its cost unknown for hard-limit admission; an explicit zero rate is a known free
-rate.
+Model `cost` configures effective USD-per-million list prices (Plane 3a catalog estimates, never
+upstream actual billing / Plane 3c) for ordinary input and output, with optional `cacheRead` and
+`cacheWrite` rates for the configured model/cache TTL. A configured cache rate is one effective rate
+for that model/TTL; any provider inline cost hint stays isolated in `ProviderResponse.Meta` and never
+enters `PriceUsage`, `Spend`, or actual billing. Errant usage (`HasErrantUsage`: invalid total or any
+invalid ordinary/read/write bucket) never receives cache discounts and prices all input at
+`MaxInputRate()`. Half-reported or errant splits are floored by local input/output estimates, while
+pure total-only reports stay single-counted at maximum configured rate. Missing cache tariffs keep the
+affected request estimated and its cost unknown for hard-limit admission; an explicit zero rate is a
+known free rate.
 
 `model.promptCache` is an explicit capability opt-in on a declared Anthropic model or endpoint:
 absent or `off` sends no cache markers, `5m` uses the default ephemeral TTL, and `1h` requests
@@ -339,4 +350,6 @@ Consumed by the runtime: `model`, `failover`, `agents` (models, effort, instruct
 
 Do not put API keys in repository configuration or Session metadata. Configuration holds `{env:NAME}` references only; the CLI reads the key from the process environment and the provider only uses it to build the Authorization header.
 
-Both adapters redact the credentials they send from the server text an error carries, because a gateway or logging proxy may echo a request back. The credentials are the API key and the value of each configured header whose name is secret-shaped (the diagnostics log's rule, `diag.IsSecretKey`: `Authorization`, `x-api-key`, `*-api-key`, `*token`, `cookie`, …), together with the credential after an auth scheme (`Bearer <token>`). Each exact occurrence becomes `[redacted]` in an `HTTPError`'s `Status` and `Body` and in a mid-stream error event's type and message, before the error is classified, returned, persisted as the session's error or published as an event. Redaction is an exact match: an encoded, split or partial copy of a credential is not recognized. Other headers (`anthropic-version`, content type, a client version) and the error's typed metadata (status code, class, `RetryAfter`) are unchanged.
+Both adapters redact the credentials they send from the server text an error carries, because a gateway or logging proxy may echo a request back. The credentials are the API key and the value of each configured header whose name is secret-shaped (the diagnostics log's rule, `diag.IsSecretKey`: `Authorization`, `x-api-key`, `*-api-key`, `*token`, `cookie`, …), together with the credential after an auth scheme (`Bearer <token>`). Each exact occurrence becomes `[redacted]` in an `HTTPError`'s `Status` and `Body`, in non-SSE
+content-type/body diagnostics, and in a mid-stream error event's `type`, `code`, `param` and `message`,
+before the error is classified, returned, persisted as the session's error or published as an event. Redaction is an exact match: an encoded, split or partial copy of a credential is not recognized. Other headers (`anthropic-version`, content type, a client version) and the error's typed metadata (status code, class, `RetryAfter`) are unchanged.

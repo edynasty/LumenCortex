@@ -34,6 +34,7 @@ func TestJudgeClassifiesOpenAICompatible(t *testing.T) {
 			sawEffort.Store(true)
 			effort.Store(value)
 		}
+		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprintf(w, `{"choices":[{"message":{"role":"assistant","content":%q},"finish_reason":"stop"}],"usage":{}}`, current.Load().(string))
 	}))
 	defer server.Close()

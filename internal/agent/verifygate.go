@@ -169,25 +169,14 @@ func (l *Loop) verificationGate(ctx context.Context, sessionID string, r *run, o
 			r.review = &normalized
 			r.reviewFingerprint = fingerprint
 			r.ts.SetReview(normalized, time.Now().UTC())
-			// Only an admitted model request has usage to meter. Configuration/factory
-			// failures still block acceptance but must not invent request consumption.
-			var total int64
-			if normalized.RequestID != "" {
+			// Settle the reviewer attempt through the common Spend policy. Only a proven local
+			// pre-send refusal skips request accounting; an empty RequestID alone never proves
+			// non-transmission.
+			recorded, total := r.spend.recordReview(reviewModel, normalized, err, reviewInput)
+			if recorded {
 				if usage != nil {
 					usage.Requests++
 					addUsage(usage, normalized.Usage)
-				}
-				r.spend.ModelRequests++
-				total = r.spend.recordTokens(normalized.Usage, reviewInput, 0)
-				if normalized.CostKnown {
-					r.spend.KnownCostUSD += normalized.CostUSD
-				} else {
-					if normalized.CostUSD > 0 {
-						r.spend.EstimatedCostUSD += normalized.CostUSD
-					}
-					if normalized.CostUSD <= 0 || normalized.CostUnpriced {
-						r.spend.UnknownCostRequests++
-					}
 				}
 				// The review is settled here; a cost warning it makes due is reported now, because the run
 				// may end without settling another request.

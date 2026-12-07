@@ -282,6 +282,8 @@ func TestWithheldReplyIsNotAResponse(t *testing.T) {
 				hits.Add(1)
 				if c.stream {
 					w.Header().Set("Content-Type", "text/event-stream")
+				} else {
+					w.Header().Set("Content-Type", "application/json")
 				}
 				fmt.Fprint(w, c.body)
 			}))
@@ -326,6 +328,7 @@ func TestMissingInputIsAnObjectOnlyAfterANormalStop(t *testing.T) {
 							`{"type":"message_stop"}`))
 						return
 					}
+					w.Header().Set("Content-Type", "application/json")
 					fmt.Fprintf(w, `{"content":[{"type":"tool_use","id":"t1","name":"shell"}],"stop_reason":%q,"usage":{"input_tokens":3,"output_tokens":5}}`, reason)
 				}))
 				defer server.Close()

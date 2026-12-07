@@ -23,6 +23,7 @@ func TestFromModelSelectsByPackage(t *testing.T) {
 	sawPath := ""
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sawPath = r.URL.Path
+		w.Header().Set("Content-Type", "application/json")
 		if strings.Contains(r.URL.Path, "/chat/completions") {
 			fmt.Fprint(w, `{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{}}`)
 			return

@@ -630,10 +630,14 @@ func fableSecondRun(t *testing.T, store *memoryStore, mutate func(), opts Option
 	}
 	second := &fableScript{store: store}
 	second.respond = func(n int, _ protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+		var resp protocol.ProviderResponse
 		if n == 1 {
-			return shellCall("t1"), nil
+			resp = shellCall("t1")
+		} else {
+			resp = answerOf("second run done")
 		}
-		return answerOf("second run done"), nil
+		resp.Usage = completePricedUsage(10, 0, 5)
+		return resp, nil
 	}
 	opts.MaxSteps = 4
 	if result := fableRun(t, second, &Loop{}, opts); result.Status != StatusCompleted {
@@ -933,14 +937,17 @@ func TestFableProbeCapacityRetryDropsReceiptGroup(t *testing.T) {
 func TestFableProbeCostLimitStaysCanonical(t *testing.T) {
 	s := &fableScript{store: newState("fable-cost")}
 	s.respond = func(n int, _ protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+		var resp protocol.ProviderResponse
 		switch n {
 		case 1:
-			return fableCalls(call("w1", toolNoteWrite, `{"text":"priced"}`)), nil
+			resp = fableCalls(call("w1", toolNoteWrite, `{"text":"priced"}`))
 		case 2:
-			return shellCall("s2"), nil
+			resp = shellCall("s2")
 		default:
-			return answerOf("done"), nil
+			resp = answerOf("done")
 		}
+		resp.Usage = completePricedUsage(10, 0, 5)
+		return resp, nil
 	}
 	model := testModel(testRef, s.provider())
 	model.Price = &config.Cost{Input: 1, Output: 1}

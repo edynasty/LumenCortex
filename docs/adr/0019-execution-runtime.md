@@ -277,12 +277,21 @@ commits `0cf717f` and `4b7a354`, 2026-11-24; this section amended 2026-11-26).
 
 The runtime controls admission, never the model:
 
-- Before every request attempt (failover and capacity retries included), before its envelope exists:
-  the request count, `spent tokens + the request's estimated input` against `tokenBudget`, and with a cost
-  limit a price for the model at all, no earlier request of the run with an unknown cost, and
-  `spent cost + estimated input cost` at the highest configured input rate (`input`, `cacheRead`,
-  `cacheWrite`), never at an assumed cache hit. A refused request is not sent; the run ends `interrupted`
-  with `budget:model_requests`, `budget:tokens` or `budget:cost`.
+- Before every request attempt (failover, capacity retries, and independent review/repair included),
+  before its envelope exists: the request count, no earlier usage-uncertain request under an active
+  `tokenBudget` or `costLimitUsd` (`uncertainUsageRequests > 0`), `spent tokens + the request's
+  estimated input` against `tokenBudget`, and with a cost limit a price for the model at all, no
+  earlier request of the run with an unknown cost (`unknownCostRequests > 0`), and `spent cost +
+  estimated input cost` at the highest configured input rate (`input`, `cacheRead`, `cacheWrite`),
+  never at an assumed cache hit. Usage uncertainty is triggered by any failed network-sent or
+  delivery-ambiguous attempt without proven local pre-send non-transmission, or any response with
+  `InputUsage == nil || CompleteInputs == 0 || CompleteOutputs == 0 || config.HasErrantUsage(InputUsage)`.
+  Price-only uncertainty (missing model price, unpriced positive cache read/write,
+  `WriteNotApplicable == 0 && (Write.Known == 0 || Write.Invalid > 0) && CacheWrite == nil`, or
+  `Read.Known == 0 && CacheRead == nil`) blocks `costLimitUsd` (`budget:cost`) without manufacturing
+  a `tokenBudget` stop. A refused request is not sent; the run ends `interrupted` with
+  `budget:model_requests`, `budget:tokens` or `budget:cost`. Uncapped runs (`tokenBudget == 0 &&
+  costLimitUsd == 0`) retain eligible failover, retries and repairs.
 - Output of a legacy budget-encoded model (`docs/go-provider.md`): what the run's token and cost limits
   leave after the request's input caps the `max_tokens` the request reserves. A request whose reasoning
   effort its own reserve holds (the run's `max_tokens`, else the model's output) and that cap does not is
@@ -299,24 +308,28 @@ once, when a settled request, the run's own or its independent review, makes the
 | | source |
 |---|---|
 | known | the provider's usage. Its cost is known when the usage is complete and every category it reports has a rate: ordinary input, cache read, cache write and output are each priced at the model's rate. Usage without a category split has a known cost only on a model with no cache rate, at its `input` and `output` rates |
-| estimated | what the usage does not state, filled from the runtime's own token estimates of the request and its reply: a response with no usage or an incomplete one, or a request that failed after it was sent (it may be billed). Its cost is an estimate: categories the usage does state keep their configured rates, the rest of the input is priced at the highest configured input rate (all of the input is, when the stated categories exceed it), and tokens reported only in a total at the higher of that rate and the output rate |
-| unknown | a request to a model with no cost (its tokens are counted, its dollars are not); a response that reports cache-read or cache-write tokens the model has no rate for (those tokens are estimated at the highest configured input rate); and an independent review request that failed after it was sent (its tokens are estimated, its dollars are not). `unknownCostRequests` counts each. A cost limit refuses a model with no cost outright and admits no further request once the run has an unknown cost; a cost warning reports it |
+| estimated | what the usage does not state, filled from the runtime's own token estimates of the request and its reply (or observed stream output on interrupted sends): a response with no usage, incomplete or errant usage, or a request that failed after it was sent (it may be billed). Its cost is a catalog estimate (Plane 3a, never upstream actual billing): non-errant categories the usage does state keep their configured rates, errant usage receives no cache discount (all input priced at `MaxInputRate`), half-reported or errant splits are floored by local estimates, and tokens reported only in a total at the higher of `MaxInputRate` and the output rate |
+| unknown | a request to a model with no cost (its tokens are counted, its dollars are not); a response with unpriced cache read/write tokens or unreported/invalid cache buckets lacking a configured tariff (`DisablePromptCache` alone is not evidence of absent charges); and a custom/unpriced reviewer attempt. `unknownCostRequests` counts each and fences `costLimitUsd` (`budget:cost`). Separately, `uncertainUsageRequests` counts failed sent/ambiguous attempts and incomplete/errant usage and fences both `tokenBudget` (`budget:tokens`) and `costLimitUsd` (`budget:cost`); a cost warning reports either |
 
 Sent is what the runtime can see: the request was admitted and the call that completes it was started.
-An error that call returns before any network call (a request the adapter cannot build, or one its HTTP
-client refuses before it connects) is not told apart from a failure on the wire: the attempt is settled as
-one that failed after it was sent (one model request, its input estimated) although nothing left the
-process, and an error the runtime retries is settled once per attempt. A request the runtime stops before
-that call adds nothing to spend: one the budget does not admit, and one whose `max_tokens` or reasoning
-effort the plan of `docs/go-provider.md` refuses.
+Only a proven local pre-send refusal (`ProviderError.PreSend` before any network write, or a reviewer
+returning `ReviewAttemptPreSendRefused` prior to dispatch) avoids fabricating request spend and
+uncertainty. Every other error (including gateway HTTP 4xx/429/5xx statuses, transport drops, stream
+cuts, and an ambiguous reviewer return with an empty `RequestID`) is settled once as a failed sent or
+delivery-ambiguous attempt (one model request, local input plus any observed output estimate, and
+`uncertainUsageRequests++`). Independent reviewer calls settle through the same `Spend` policy using
+the actual resolved reviewer model/price evidence, preserving known usage from replies followed by
+review parse, judgment, or storage errors rather than treating them as transport failures. A request
+the runtime stops before dispatch (budget refusal or effort/output plan refusal) adds nothing to spend.
 
 Overshoot: a request already sent is settled whatever its reply costs, and admission compares the limits
-with the runtime's estimate of the request's input, not with the input the provider then reports. The last
-admitted request may therefore take spend past `tokenBudget` or `costLimitUsd` by its output (at most the
-`max_tokens` the request carries, when it carries one) and by the input the provider reports beyond that
-estimate, and a provider-side retry inside one attempt is not visible to the runtime. The limits bound what
-is admitted, not what a provider bills for a request in flight. Budgets are per run and in memory: a resumed
-run starts a new allowance.
+with the runtime's estimate of the request's input, not with the input or output the provider then
+reports or bills. Neither local token estimates nor `max_tokens` guarantees an upper bound on upstream
+provider accounting (for example hidden reasoning tokens, gateway/provider-side billing differences, or
+internal retries inside one attempt are not bounded by client-side `max_tokens`). The last admitted
+request may therefore take spend past `tokenBudget` or `costLimitUsd`; the limits govern **subsequent
+admission**, not an invoice or a guarantee against an in-flight response exceeding a limit. Budgets are
+per run and in memory: a resumed run starts a new allowance.
 
 A proposal records the effective limits of the run that proposed it, with its absolute time until approval. When the
 user starts it, the child's budget is the tighter of the current child budget and the recorded limits, field by

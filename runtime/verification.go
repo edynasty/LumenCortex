@@ -17,6 +17,7 @@ import (
 	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/internal/taskstate"
 	"github.com/edynasty/LumenCortex/internal/verify"
+	"github.com/edynasty/LumenCortex/internal/window"
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
@@ -405,9 +406,10 @@ Reply with one JSON object and nothing else:
 Set passed true only when there is no blocker or major finding.`
 
 func (r providerReviewer) Review(ctx context.Context, req verify.ReviewRequest) (verify.ReviewResult, error) {
+	preSendRefused := verify.ReviewResult{AttemptState: verify.ReviewAttemptPreSendRefused}
 	cfg, err := config.Load(r.engine.workspace)
 	if err != nil {
-		return verify.ReviewResult{}, err
+		return preSendRefused, err
 	}
 	eff := cfg.Effective()
 	ref := r.model
@@ -415,15 +417,15 @@ func (r providerReviewer) Review(ctx context.Context, req verify.ReviewRequest) 
 		ref = eff.Model
 	}
 	if ref == "" {
-		return verify.ReviewResult{}, ErrUnknownModel
+		return preSendRefused, ErrUnknownModel
 	}
 	resolved, err := cfg.Resolve(ref)
 	if err != nil {
-		return verify.ReviewResult{}, err
+		return preSendRefused, err
 	}
 	client, err := r.engine.providerFactory(resolved)
 	if err != nil {
-		return verify.ReviewResult{}, err
+		return preSendRefused, err
 	}
 	payload, err := json.Marshal(map[string]any{
 		"goal": req.Goal, "final": truncateText(req.Final, 16<<10),
@@ -431,7 +433,7 @@ func (r providerReviewer) Review(ctx context.Context, req verify.ReviewRequest) 
 		"evidence": req.Evidence,
 	})
 	if err != nil {
-		return verify.ReviewResult{}, err
+		return preSendRefused, err
 	}
 	request := protocol.ProviderRequest{
 		Messages: []protocol.Message{
@@ -454,21 +456,88 @@ func (r providerReviewer) Review(ctx context.Context, req verify.ReviewRequest) 
 
 	requestID, err := r.admit(ctx, resolved)
 	if err != nil {
-		return verify.ReviewResult{}, err
+		return preSendRefused, err
 	}
 	started := time.Now()
 	response, callErr := client.Complete(callCtx, request)
 	elapsed := time.Since(started)
-	result := verify.ReviewResult{Source: verify.SourceIndependent, RequestID: requestID, Model: string(ref), At: time.Now().UTC()}
-	result.Usage = response.Usage
-	if callErr == nil && resolved.Cost != nil {
-		result.CostUSD, result.CostKnown = resolved.Cost.PriceUsage(response.Usage, reviewInput, 0)
-		if b := response.Usage.InputUsage; b != nil {
-			result.CostUnpriced = (b.Read.Tokens > 0 && resolved.Cost.CacheRead == nil) ||
-				(b.Write.Tokens > 0 && resolved.Cost.CacheWrite == nil)
-		}
+	result := verify.ReviewResult{
+		Source:        verify.SourceIndependent,
+		RequestID:     requestID,
+		Model:         string(ref),
+		At:            time.Now().UTC(),
+		Usage:         response.Usage,
+		ModelPrice:    resolved.Cost,
+		ModelResolved: true,
 	}
+
+	var pe *protocol.ProviderError
+	hasProviderErr := callErr != nil && errors.As(callErr, &pe)
+	conflictDiag := response.Meta.IdentityConflictDiagnostic()
+	if conflictDiag == "" && hasProviderErr && isIdentityConflictDiagnostic(pe.Diagnostic) {
+		conflictDiag = pe.Diagnostic
+	}
+
+	// Inspect response identity conflict independently of callErr.
+	// Precedence invariant: a genuine PreSend refusal occurs locally before any network I/O and
+	// carries no upstream identity-conflict evidence. If identity-conflict metadata/diagnostic is
+	// present, that contradicts non-transmission; fail closed as sent/unknown (never PreSend),
+	// drop contaminated usage, mark CostUnpriced, preserve observed output estimate and original
+	// error context, and never classify the reply as a successful review.
+	if conflictDiag != "" {
+		observedOutput := observedReviewOutputEstimate(pe, response.Message)
+		if callErr == nil {
+			callErr = &protocol.ProviderError{
+				Class:                        protocol.ClassAvailability,
+				Reason:                       protocol.ReasonMalformedResponse,
+				Diagnostic:                   conflictDiag,
+				ObservedOutputTokensEstimate: observedOutput,
+				Err:                          fmt.Errorf("provider response identity conflict (%s)", conflictDiag),
+			}
+		} else if !hasProviderErr || pe.PreSend || pe.Diagnostic != conflictDiag {
+			class := protocol.ClassAvailability
+			var status int
+			var retryAfter time.Duration
+			if hasProviderErr {
+				if pe.Class != "" {
+					class = pe.Class
+				}
+				status = pe.Status
+				retryAfter = pe.RetryAfter
+			}
+			callErr = &protocol.ProviderError{
+				Class:                        class,
+				Reason:                       protocol.ReasonMalformedResponse,
+				Status:                       status,
+				RetryAfter:                   retryAfter,
+				Diagnostic:                   conflictDiag,
+				ObservedOutputTokensEstimate: observedOutput,
+				Err:                          fmt.Errorf("provider response identity conflict (%s): %w", conflictDiag, callErr),
+			}
+		}
+		result.Usage = protocol.Usage{}
+		result.AttemptState = verify.ReviewAttemptSent
+		result.ObservedOutputTokens = observedOutput
+		result.CostUnpriced = true
+		reason := "error"
+		if callCtx.Err() != nil {
+			reason = "timeout"
+		}
+		_ = r.settle(requestID, session.RequestUnknown, reason, nil)
+		return result, callErr
+	}
+
 	if callErr != nil {
+		if hasProviderErr && pe.PreSend {
+			result.Usage = protocol.Usage{}
+			result.AttemptState = verify.ReviewAttemptPreSendRefused
+			_ = r.settle(requestID, session.RequestFailed, "pre_send", nil)
+			return result, callErr
+		}
+		result.AttemptState = verify.ReviewAttemptSent
+		if hasProviderErr && pe.ObservedOutputTokensEstimate > 0 {
+			result.ObservedOutputTokens = pe.ObservedOutputTokensEstimate
+		}
 		// The request was admitted and may have been delivered: it is settled unknown, never failed.
 		reason := "error"
 		if callCtx.Err() != nil {
@@ -477,6 +546,17 @@ func (r providerReviewer) Review(ctx context.Context, req verify.ReviewRequest) 
 		_ = r.settle(requestID, session.RequestUnknown, reason, nil)
 		return result, callErr
 	}
+	result.AttemptState = verify.ReviewAttemptAnswered
+	result.ObservedOutputTokens = window.Estimate(response.Message)
+	if resolved.Cost != nil {
+		result.CostUSD, result.CostKnown = resolved.Cost.PriceUsage(response.Usage, reviewInput, result.ObservedOutputTokens)
+		if b := response.Usage.InputUsage; b != nil {
+			result.CostUnpriced = (b.Read.Tokens > 0 && resolved.Cost.CacheRead == nil) ||
+				(b.Write.Tokens > 0 && resolved.Cost.CacheWrite == nil) ||
+				(b.WriteNotApplicable == 0 && (b.Write.Known == 0 || b.Write.Invalid > 0) && resolved.Cost.CacheWrite == nil) ||
+				(b.Read.Known == 0 && resolved.Cost.CacheRead == nil)
+		}
+	}
 	parsed, parseErr := parseReview(response.Message.Content)
 	if parseErr != nil {
 		_ = r.settle(requestID, session.RequestUnknown, "unparsable", nil)
@@ -484,11 +564,31 @@ func (r providerReviewer) Review(ctx context.Context, req verify.ReviewRequest) 
 	}
 	parsed.Source, parsed.RequestID, parsed.Model, parsed.Usage, parsed.At = result.Source, result.RequestID, result.Model, result.Usage, result.At
 	parsed.CostUSD, parsed.CostKnown, parsed.CostUnpriced = result.CostUSD, result.CostKnown, result.CostUnpriced
+	parsed.AttemptState, parsed.ObservedOutputTokens = result.AttemptState, result.ObservedOutputTokens
+	parsed.ModelPrice, parsed.ModelResolved = result.ModelPrice, result.ModelResolved
 	if err := r.settle(requestID, session.RequestAnswered, "", nil); err != nil {
 		return result, err
 	}
 	_ = elapsed
 	return parsed, nil
+}
+
+func isIdentityConflictDiagnostic(diag string) bool {
+	return diag == protocol.DiagnosticConflictingResponseModel ||
+		diag == protocol.DiagnosticConflictingResponseID
+}
+
+func observedReviewOutputEstimate(pe *protocol.ProviderError, msg protocol.Message) int {
+	var observed int
+	if pe != nil && pe.ObservedOutputTokensEstimate > 0 {
+		observed = pe.ObservedOutputTokensEstimate
+	}
+	if msg.Content != "" || len(msg.ToolCalls) > 0 {
+		if est := window.Estimate(msg); est > observed {
+			observed = est
+		}
+	}
+	return observed
 }
 
 // ReviewBudget reports the model and the input estimate of the review request, so the loop admits

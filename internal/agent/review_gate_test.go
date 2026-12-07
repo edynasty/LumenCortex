@@ -109,7 +109,10 @@ func TestReviewFailureCanBeRepairedWithFreshHostEvidence(t *testing.T) {
 
 func TestUnadmittedReviewFailureDoesNotInventModelRequest(t *testing.T) {
 	store := newRunningStore("unadmitted-review")
-	loop := Loop{Store: store, Reviewer: &resultReviewer{err: errors.New("no configured reviewer")}}
+	loop := Loop{Store: store, Reviewer: &resultReviewer{
+		result: verify.ReviewResult{AttemptState: verify.ReviewAttemptPreSendRefused},
+		err:    errors.New("no configured reviewer"),
+	}}
 	r := &run{ts: store.ts, spend: &Spend{}}
 	feedback, cause := loop.verificationGate(context.Background(), "unadmitted-review", r,
 		Options{Verification: VerificationOptions{Review: true, RequireIndependent: true, MaxRepairs: 1}}, 1, "done", nil, nil)

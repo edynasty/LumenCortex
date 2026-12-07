@@ -1149,6 +1149,18 @@ func (l *Loop) send(
 		response, err := l.complete(ctx, sessionID, requestID, m, req)
 		elapsed := time.Since(started)
 		if err == nil {
+			if conflictDiag := response.Meta.IdentityConflictDiagnostic(); conflictDiag != "" {
+				err = &protocol.ProviderError{
+					Class:                        protocol.ClassAvailability,
+					Reason:                       protocol.ReasonMalformedResponse,
+					Diagnostic:                   conflictDiag,
+					ObservedOutputTokensEstimate: window.Estimate(response.Message),
+					Err:                          fmt.Errorf("provider response identity conflict (%s)", conflictDiag),
+				}
+				response = protocol.ProviderResponse{}
+			}
+		}
+		if err == nil {
 			r.spend.record(m, response.Usage, built.Tokens, window.Estimate(response.Message))
 			l.budgetWarning(sessionID, step, opts.Budget, r.spend)
 			l.Health.Success(cand.Ref)
@@ -1165,15 +1177,35 @@ func (l *Loop) send(
 			}
 			return attempt{Response: response, Model: m, Mode: proj.Mode, Elapsed: elapsed, Window: built, RequestID: requestID, Lineage: lineage, Projection: projection}, nil
 		}
-		// A request that failed after it was sent may still be billed: its input is estimated.
-		r.spend.record(m, protocol.Usage{}, built.Tokens, 0)
-		l.budgetWarning(sessionID, step, opts.Budget, r.spend)
-		class := Classify(ctx, err)
 		var providerErr *protocol.ProviderError
+		hasProviderErr := errors.As(err, &providerErr)
+		preSendRefused := hasProviderErr && providerErr.PreSend
+		if preSendRefused {
+			if usage.Requests > 0 {
+				usage.Requests--
+			}
+		} else {
+			// A request that failed after it was sent (or whose dispatch is ambiguous) may still be
+			// billed: charge local input + any observed output and fence subsequent hard-budget admission.
+			observedOutput := 0
+			if hasProviderErr && providerErr.ObservedOutputTokensEstimate > 0 {
+				observedOutput = providerErr.ObservedOutputTokensEstimate
+			}
+			r.spend.recordFailedSent(m, built.Tokens, observedOutput)
+			if hasProviderErr && m.Price != nil &&
+				(providerErr.Diagnostic == protocol.DiagnosticConflictingResponseModel ||
+					providerErr.Diagnostic == protocol.DiagnosticConflictingResponseID) {
+				r.spend.UnknownCostRequests++
+			}
+			l.budgetWarning(sessionID, step, opts.Budget, r.spend)
+		}
+		class := Classify(ctx, err)
 		cacheRefused := class == protocol.ClassBadRequest && !req.DisablePromptCache &&
-			errors.As(err, &providerErr) && providerErr.Status == 400 && providerErr.Reason == protocol.ReasonCacheUnsupported
-		// The request was sent; an error does not prove it was not delivered, so it is unknown.
-		if opts.RecoveryState != nil && (class == protocol.ClassAvailability || cacheRefused) {
+			hasProviderErr && providerErr.Status == 400 && providerErr.Reason == protocol.ReasonCacheUnsupported
+		// A proven pre-send failure never hit the network; any other error leaves delivery unknown.
+		if preSendRefused {
+			l.settleFailed(sessionID, requestID, settleReason(class))
+		} else if opts.RecoveryState != nil && (class == protocol.ClassAvailability || cacheRefused) {
 			obs := session.RetryObservation{Owner: opts.RecoveryOwner, Model: cand.Ref,
 				AvailableFailure: class == protocol.ClassAvailability, CacheUnsupported: cacheRefused}
 			if delay := retryAfter(err); obs.AvailableFailure && delay > 0 {
