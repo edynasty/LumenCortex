@@ -17,6 +17,7 @@ import (
 
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/agent"
+	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/internal/verify"
 	"github.com/edynasty/LumenCortex/protocol"
 	"github.com/edynasty/LumenCortex/provider"
@@ -797,6 +798,616 @@ func TestSolProv02IdentityDriftRuntimeE2E(t *testing.T) {
 		}
 		if res.Spend.KnownCostUSD <= 0 || res.Spend.UnknownCostRequests != 0 || res.Spend.UncertainUsageRequests != 0 {
 			t.Fatalf("consistent alias should price normally: %+v", res.Spend)
+		}
+	})
+}
+
+// TestSolProv02R1ReviewerIdentityConflictMetering verifies SOL-PROV-02-R1 end-to-end across
+// providerReviewer, Engine.RunAgent, Reviewer->Repair budget admission, PreSend precedence,
+// non-conflict partial-usage preservation, single uncertainty counting, and SQLite/WAL/SHM privacy.
+func TestSolProv02R1ReviewerIdentityConflictMetering(t *testing.T) {
+	const pricedCfg = `{
+		"model": "test/main",
+		"providers": {"test": {"settings": {"baseURL": "http://127.0.0.1:9/v1"}, "models": {
+			"main": {
+				"modelID": "main",
+				"limit": {"context": 128000, "output": 4096},
+				"cost": {"input": 1.0, "output": 2.0, "cacheRead": 0.1}
+			},
+			"reviewer": {
+				"modelID": "reviewer",
+				"limit": {"context": 128000, "output": 4096},
+				"cost": {"input": 5.0, "output": 10.0, "cacheRead": 0.5}
+			},
+			"unpriced_reviewer": {
+				"modelID": "unpriced_reviewer",
+				"limit": {"context": 128000, "output": 4096}
+			}
+		}}}
+	}`
+	const mainKnownCostUSD = (100*1.0 + 20*2.0) / 1e6 // $0.00014
+
+	// 1-3, 6-8: Composite identity conflict + ordinary error / non-PreSend ProviderError / nil callErr
+	// under Cost-only and Token-only hard budgets.
+	t.Run("identity_conflict_matrix_excludes_contaminated_usage_and_fences_repair", func(t *testing.T) {
+		origErr := errors.New("review response unusable")
+		nonPreSendPE := &protocol.ProviderError{
+			Class:                        protocol.ClassAvailability,
+			Reason:                       protocol.ReasonStreamIncomplete,
+			ObservedOutputTokensEstimate: 35,
+			Err:                          errors.New("stream truncated after drift"),
+		}
+		typedConflictPE := &protocol.ProviderError{
+			Class:                        protocol.ClassAvailability,
+			Reason:                       protocol.ReasonMalformedResponse,
+			Diagnostic:                   protocol.DiagnosticConflictingResponseModel,
+			ObservedOutputTokensEstimate: 28,
+			Err:                          errors.New("adapter detected model drift"),
+		}
+		for _, tc := range []struct {
+			name            string
+			budget          config.Budget
+			wantKind        string
+			meta            *protocol.ResponseMeta
+			callErr         error
+			content         string
+			wantMinObserved int
+			wantWrapped     error
+		}{
+			{
+				name:        "meta_model_conflict_with_ordinary_error_cost_only",
+				budget:      config.Budget{CostLimitUSD: 10},
+				wantKind:    agent.KindBudgetCost,
+				meta:        &protocol.ResponseMeta{Diagnostics: []string{protocol.DiagnosticConflictingResponseModel}},
+				callErr:     origErr,
+				content:     `{"passed":true,"findings":[]}`,
+				wantWrapped: origErr,
+			},
+			{
+				name:        "meta_id_conflict_with_ordinary_error_token_only",
+				budget:      config.Budget{TokenBudget: 100_000},
+				wantKind:    agent.KindBudgetTokens,
+				meta:        &protocol.ResponseMeta{Diagnostics: []string{protocol.DiagnosticConflictingResponseID}},
+				callErr:     origErr,
+				content:     `{"passed":false,"findings":[{"severity":"major","issue":"repair"}]}`,
+				wantWrapped: origErr,
+			},
+			{
+				name:            "meta_conflict_with_non_presend_provider_error_cost_only",
+				budget:          config.Budget{CostLimitUSD: 10},
+				wantKind:        agent.KindBudgetCost,
+				meta:            &protocol.ResponseMeta{Diagnostics: []string{protocol.DiagnosticConflictingResponseModel}},
+				callErr:         nonPreSendPE,
+				content:         `{"passed":true,"findings":[]}`,
+				wantMinObserved: 35,
+				wantWrapped:     nonPreSendPE,
+			},
+			{
+				name:            "meta_conflict_with_non_presend_provider_error_token_only",
+				budget:          config.Budget{TokenBudget: 100_000},
+				wantKind:        agent.KindBudgetTokens,
+				meta:            &protocol.ResponseMeta{Diagnostics: []string{protocol.DiagnosticConflictingResponseID}},
+				callErr:         nonPreSendPE,
+				content:         `{"passed":false,"findings":[{"severity":"major","issue":"repair"}]}`,
+				wantMinObserved: 35,
+				wantWrapped:     nonPreSendPE,
+			},
+			{
+				name:            "typed_conflict_provider_error_with_populated_usage_cost_only",
+				budget:          config.Budget{CostLimitUSD: 10},
+				wantKind:        agent.KindBudgetCost,
+				meta:            nil,
+				callErr:         typedConflictPE,
+				content:         `{"passed":true,"findings":[]}`,
+				wantMinObserved: 28,
+				wantWrapped:     typedConflictPE,
+			},
+			{
+				name:     "meta_model_conflict_without_call_err_even_with_passing_json_cost_only",
+				budget:   config.Budget{CostLimitUSD: 10},
+				wantKind: agent.KindBudgetCost,
+				meta:     &protocol.ResponseMeta{Diagnostics: []string{protocol.DiagnosticConflictingResponseModel}},
+				callErr:  nil,
+				content:  `{"passed":true,"findings":[]}`,
+			},
+			{
+				name:     "meta_id_conflict_without_call_err_token_only",
+				budget:   config.Budget{TokenBudget: 100_000},
+				wantKind: agent.KindBudgetTokens,
+				meta:     &protocol.ResponseMeta{Diagnostics: []string{protocol.DiagnosticConflictingResponseID}},
+				callErr:  nil,
+				content:  `{"passed":false,"findings":[{"severity":"major","issue":"repair"}]}`,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				useGlobalConfig(t, pricedCfg)
+				engine := openTestEngine(t)
+				defer engine.Close()
+
+				pMain := &exitProvider{fn: func(context.Context, int, protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+					return protocol.ProviderResponse{
+						Message: protocol.Message{Role: "assistant", Content: "done"},
+						Usage:   completeRuntimeUsage(100, 20),
+					}, nil
+				}}
+				pRev := &exitProvider{fn: func(context.Context, int, protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+					return protocol.ProviderResponse{
+						Message: protocol.Message{Role: "assistant", Content: tc.content},
+						Usage:   completeRuntimeUsage(200, 50),
+						Meta:    tc.meta,
+					}, tc.callErr
+				}}
+				bindRef(engine, "main", pMain)
+				bindRef(engine, "reviewer", pRev)
+
+				// Direct providerReviewer check verifies diagnostic wrapping & observed output estimate.
+				directID := newParentSession(t, engine, completingProvider("unused"))
+				directRes, directErr := (providerReviewer{engine: engine, sessionID: directID, model: "test/reviewer"}).Review(
+					context.Background(), verify.ReviewRequest{SessionID: directID, Goal: "g", Final: "f"},
+				)
+				if directErr == nil {
+					t.Fatal("expected error for identity-conflicted review")
+				}
+				var gotPE *protocol.ProviderError
+				if !errors.As(directErr, &gotPE) || !isIdentityConflictDiagnostic(gotPE.Diagnostic) || gotPE.PreSend {
+					t.Fatalf("expected non-PreSend identity-conflict ProviderError, got %v", directErr)
+				}
+				if tc.wantWrapped != nil && !errors.Is(directErr, tc.wantWrapped) {
+					t.Fatalf("expected original error %v preserved in chain, got %v", tc.wantWrapped, directErr)
+				}
+				if directRes.Passed || directRes.AttemptState != verify.ReviewAttemptSent || !directRes.CostUnpriced || directRes.Usage.TotalTokens != 0 || directRes.Usage.PromptTokens != 0 || directRes.Usage.CompletionTokens != 0 {
+					t.Fatalf("contaminated usage or false pass survived direct Review: %+v", directRes)
+				}
+				if directRes.ObservedOutputTokens <= 0 || directRes.ObservedOutputTokens < tc.wantMinObserved {
+					t.Fatalf("observed output estimate lost: got %d want >= max(1,%d)", directRes.ObservedOutputTokens, tc.wantMinObserved)
+				}
+
+				// End-to-end RunAgent Reviewer -> Repair admission check.
+				pMain.n = 0
+				pRev.n = 0
+				h := newTestSession(t, engine, tc.name)
+				res, err := engine.RunAgent(context.Background(), h.ID, AgentOptions{
+					MaxSteps:     4,
+					Budget:       &tc.budget,
+					Verification: &VerificationOptions{Review: true, RequireIndependent: true, MaxRepairs: 1},
+					Review:       &ReviewOptions{Enabled: true, Model: "test/reviewer"},
+				})
+				_, cause := sessionState(t, engine, h.ID)
+				if !errors.Is(err, agent.ErrBudgetExhausted) || res.Status != agent.StatusInterrupted || cause == nil || cause.Kind != tc.wantKind {
+					t.Fatalf("expected hard-budget fence (%s), got res=%+v cause=%+v err=%v", tc.wantKind, res, cause, err)
+				}
+				if pMain.n != 1 || pRev.n != 1 {
+					t.Fatalf("repair must not run and no extra provider request may occur: main=%d reviewer=%d", pMain.n, pRev.n)
+				}
+				if res.Spend.ModelRequests != 2 || res.Spend.KnownTokens != 120 ||
+					math.Abs(res.Spend.KnownCostUSD-mainKnownCostUSD) > 1e-12 ||
+					res.Spend.UnknownCostRequests != 1 || res.Spend.UncertainUsageRequests != 1 ||
+					res.Spend.EstimatedTokens <= 0 || res.Spend.EstimatedCostUSD <= 0 {
+					t.Fatalf("unexpected spend accounting after conflicted review: %+v", res.Spend)
+				}
+				state, loadErr := engine.loadTaskState(context.Background(), h.ID)
+				if loadErr != nil || state.Verification == nil || state.Verification.Review == nil {
+					t.Fatalf("missing persisted review state: %v", loadErr)
+				}
+				review := state.Verification.Review
+				if review.Passed {
+					t.Fatalf("conflicted review produced Passed=true: %+v", review)
+				}
+				env, envErr := engine.store.Request(context.Background(), review.RequestID)
+				if envErr != nil || env.State != session.RequestUnknown || env.AnsweredSeq != nil || len(env.Decision) != 0 {
+					t.Fatalf("expected persistent RequestUnknown without answered_seq/decision, got env=%+v err=%v", env, envErr)
+				}
+			})
+		}
+	})
+
+	// 4: Genuine PreSend refusal vs contradictory PreSend + identity-conflict metadata precedence.
+	t.Run("presend_semantics_and_precedence_against_identity_conflict_metadata", func(t *testing.T) {
+		t.Run("genuine_presend_without_identity_conflict_remains_pre_send_and_admits_repair", func(t *testing.T) {
+			useGlobalConfig(t, pricedCfg)
+			engine := openTestEngine(t)
+			defer engine.Close()
+
+			pMain := &exitProvider{fn: func(context.Context, int, protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+				return protocol.ProviderResponse{
+					Message: protocol.Message{Role: "assistant", Content: "done"},
+					Usage:   completeRuntimeUsage(100, 20),
+				}, nil
+			}}
+			pRev := &exitProvider{fn: func(context.Context, int, protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+				return protocol.ProviderResponse{}, &protocol.ProviderError{
+					Class:   protocol.ClassBadRequest,
+					PreSend: true,
+					Err:     errors.New("local payload validation failed before send"),
+				}
+			}}
+			bindRef(engine, "main", pMain)
+			bindRef(engine, "reviewer", pRev)
+
+			// Direct providerReviewer check verifies ReviewAttemptPreSendRefused and RequestFailed/"pre_send".
+			directID := newParentSession(t, engine, completingProvider("unused"))
+			directRes, directErr := (providerReviewer{engine: engine, sessionID: directID, model: "test/reviewer"}).Review(
+				context.Background(), verify.ReviewRequest{SessionID: directID, Goal: "g", Final: "f"},
+			)
+			if directErr == nil || directRes.AttemptState != verify.ReviewAttemptPreSendRefused || directRes.Usage.TotalTokens != 0 {
+				t.Fatalf("expected ReviewAttemptPreSendRefused with zero usage, got res=%+v err=%v", directRes, directErr)
+			}
+			directEnv, directEnvErr := engine.store.Request(context.Background(), directRes.RequestID)
+			if directEnvErr != nil || directEnv.State != session.RequestFailed || directEnv.Reason != "pre_send" {
+				t.Fatalf("expected direct RequestFailed/pre_send, got state=%s reason=%q err=%v", directEnv.State, directEnv.Reason, directEnvErr)
+			}
+
+			pMain.n = 0
+			pRev.n = 0
+			h := newTestSession(t, engine, "r1-genuine-presend")
+			res, err := engine.RunAgent(context.Background(), h.ID, AgentOptions{
+				MaxSteps:     4,
+				Budget:       &config.Budget{CostLimitUSD: 10, TokenBudget: 100_000},
+				Verification: &VerificationOptions{Review: true, RequireIndependent: true, MaxRepairs: 1},
+				Review:       &ReviewOptions{Enabled: true, Model: "test/reviewer"},
+			})
+			if !errors.Is(err, agent.ErrSemanticUnverified) {
+				t.Fatalf("genuine PreSend must admit repair, got res=%+v err=%v", res, err)
+			}
+			if pMain.n != 2 || pRev.n != 1 || res.Spend.ModelRequests != 2 ||
+				res.Spend.KnownTokens != 240 || res.Spend.UncertainUsageRequests != 0 || res.Spend.UnknownCostRequests != 0 {
+				t.Fatalf("genuine PreSend fabricated spend or blocked repair: main=%d rev=%d spend=%+v", pMain.n, pRev.n, res.Spend)
+			}
+			state, loadErr := engine.loadTaskState(context.Background(), h.ID)
+			if loadErr != nil || state.Verification == nil || state.Verification.Review == nil {
+				t.Fatalf("missing persisted review state: %v", loadErr)
+			}
+			review := state.Verification.Review
+			if review.Passed {
+				t.Fatalf("pre-send refusal must not pass: %+v", review)
+			}
+			env, envErr := engine.store.Request(context.Background(), review.RequestID)
+			if envErr != nil || env.State != session.RequestFailed || env.Reason != "pre_send" {
+				t.Fatalf("expected persistent RequestFailed/pre_send, got state=%s reason=%q err=%v", env.State, env.Reason, envErr)
+			}
+		})
+
+		t.Run("contradictory_presend_with_identity_conflict_metadata_fails_closed_as_sent_unknown", func(t *testing.T) {
+			for _, tc := range []struct {
+				name     string
+				budget   config.Budget
+				wantKind string
+			}{
+				{"cost_only", config.Budget{CostLimitUSD: 10}, agent.KindBudgetCost},
+				{"token_only", config.Budget{TokenBudget: 100_000}, agent.KindBudgetTokens},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					useGlobalConfig(t, pricedCfg)
+					engine := openTestEngine(t)
+					defer engine.Close()
+
+					pMain := &exitProvider{fn: func(context.Context, int, protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+						return protocol.ProviderResponse{
+							Message: protocol.Message{Role: "assistant", Content: "done"},
+							Usage:   completeRuntimeUsage(100, 20),
+						}, nil
+					}}
+					// Contradictory provider sets PreSend: true while returning upstream identity-conflict metadata.
+					pRev := &exitProvider{fn: func(context.Context, int, protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+						return protocol.ProviderResponse{
+								Message: protocol.Message{Role: "assistant", Content: `{"passed":true,"findings":[]}`},
+								Usage:   completeRuntimeUsage(200, 50),
+								Meta:    &protocol.ResponseMeta{Diagnostics: []string{protocol.DiagnosticConflictingResponseModel}},
+							}, &protocol.ProviderError{
+								Class:   protocol.ClassBadRequest,
+								PreSend: true,
+								Err:     errors.New("contradictory pre-send flag with response conflict"),
+							}
+					}}
+					bindRef(engine, "main", pMain)
+					bindRef(engine, "reviewer", pRev)
+
+					// Direct providerReviewer check verifies fail-closed precedence (ReviewAttemptSent, PreSend cleared).
+					directID := newParentSession(t, engine, completingProvider("unused"))
+					directRes, directErr := (providerReviewer{engine: engine, sessionID: directID, model: "test/reviewer"}).Review(
+						context.Background(), verify.ReviewRequest{SessionID: directID, Goal: "g", Final: "f"},
+					)
+					var gotPE *protocol.ProviderError
+					if directErr == nil || !errors.As(directErr, &gotPE) || gotPE.PreSend ||
+						directRes.AttemptState != verify.ReviewAttemptSent || !directRes.CostUnpriced || directRes.Usage.TotalTokens != 0 {
+						t.Fatalf("contradictory PreSend+conflict must fail closed as ReviewAttemptSent: res=%+v err=%v", directRes, directErr)
+					}
+
+					pMain.n = 0
+					pRev.n = 0
+					h := newTestSession(t, engine, "r1-contradictory-presend-"+tc.name)
+					res, err := engine.RunAgent(context.Background(), h.ID, AgentOptions{
+						MaxSteps:     4,
+						Budget:       &tc.budget,
+						Verification: &VerificationOptions{Review: true, RequireIndependent: true, MaxRepairs: 1},
+						Review:       &ReviewOptions{Enabled: true, Model: "test/reviewer"},
+					})
+					_, cause := sessionState(t, engine, h.ID)
+					if !errors.Is(err, agent.ErrBudgetExhausted) || cause == nil || cause.Kind != tc.wantKind || pMain.n != 1 || pRev.n != 1 {
+						t.Fatalf("identity conflict must override contradictory PreSend and fence repair: cause=%+v main=%d rev=%d err=%v", cause, pMain.n, pRev.n, err)
+					}
+					if res.Spend.KnownTokens != 120 || res.Spend.UnknownCostRequests != 1 || res.Spend.UncertainUsageRequests != 1 ||
+						math.Abs(res.Spend.KnownCostUSD-mainKnownCostUSD) > 1e-12 {
+						t.Fatalf("unexpected spend on contradictory PreSend+conflict: %+v", res.Spend)
+					}
+					state, _ := engine.loadTaskState(context.Background(), h.ID)
+					review := state.Verification.Review
+					if review.Passed {
+						t.Fatalf("expected Passed=false, got %+v", review)
+					}
+					env, envErr := engine.store.Request(context.Background(), review.RequestID)
+					if envErr != nil || env.State != session.RequestUnknown || env.Reason == "pre_send" {
+						t.Fatalf("contradictory PreSend+conflict must settle RequestUnknown, got state=%s reason=%q err=%v", env.State, env.Reason, envErr)
+					}
+				})
+			}
+		})
+	})
+
+	// 5: No identity conflict + ordinary error + trustworthy partial usage preserved.
+	t.Run("no_identity_conflict_ordinary_error_preserves_trustworthy_partial_usage", func(t *testing.T) {
+		for _, tc := range []struct {
+			name            string
+			budget          *config.Budget
+			wantBudgetKind  string
+			wantMainCalls   int
+			wantKnownTokens int64
+		}{
+			{"hard_cost_limit_blocks_repair_and_keeps_partial_usage", &config.Budget{CostLimitUSD: 10}, agent.KindBudgetCost, 1, 150},
+			{"uncapped_admits_repair_and_keeps_partial_usage", nil, "", 2, 270},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				useGlobalConfig(t, pricedCfg)
+				engine := openTestEngine(t)
+				defer engine.Close()
+
+				pMain := &exitProvider{fn: func(context.Context, int, protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+					return protocol.ProviderResponse{
+						Message: protocol.Message{Role: "assistant", Content: "done"},
+						Usage:   completeRuntimeUsage(100, 20),
+					}, nil
+				}}
+				pRev := &exitProvider{fn: func(context.Context, int, protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+					return protocol.ProviderResponse{
+						Message: protocol.Message{Role: "assistant", Content: "partial output"},
+						Usage:   protocol.Usage{PromptTokens: 23, CompletionTokens: 7, TotalTokens: 30},
+					}, errors.New("ordinary mid-stream error without identity conflict")
+				}}
+				bindRef(engine, "main", pMain)
+				bindRef(engine, "reviewer", pRev)
+
+				h := newTestSession(t, engine, tc.name)
+				res, err := engine.RunAgent(context.Background(), h.ID, AgentOptions{
+					MaxSteps:     4,
+					Budget:       tc.budget,
+					Verification: &VerificationOptions{Review: true, RequireIndependent: true, MaxRepairs: 1},
+					Review:       &ReviewOptions{Enabled: true, Model: "test/reviewer"},
+				})
+				if tc.wantBudgetKind != "" {
+					_, cause := sessionState(t, engine, h.ID)
+					if !errors.Is(err, agent.ErrBudgetExhausted) || cause == nil || cause.Kind != tc.wantBudgetKind {
+						t.Fatalf("expected budget exit %s, got cause=%+v err=%v", tc.wantBudgetKind, cause, err)
+					}
+				} else if !errors.Is(err, agent.ErrSemanticUnverified) {
+					t.Fatalf("expected uncapped repair to run, got res=%+v err=%v", res, err)
+				}
+				if pMain.n != tc.wantMainCalls || pRev.n != 1 {
+					t.Fatalf("unexpected call counts: main=%d rev=%d", pMain.n, pRev.n)
+				}
+				if res.Spend.KnownTokens != tc.wantKnownTokens || res.Spend.UncertainUsageRequests != 1 || res.Spend.UnknownCostRequests != 0 {
+					t.Fatalf("trustworthy non-conflict partial usage was not preserved accurately: %+v", res.Spend)
+				}
+				wantMainCost := float64(tc.wantMainCalls) * mainKnownCostUSD
+				if math.Abs(res.Spend.KnownCostUSD-wantMainCost) > 1e-12 || res.Spend.EstimatedCostUSD <= 0 {
+					t.Fatalf("failed non-conflict partial usage should go to EstimatedCostUSD, not KnownCostUSD: %+v", res.Spend)
+				}
+				state, _ := engine.loadTaskState(context.Background(), h.ID)
+				if state.Verification.Review.Passed {
+					t.Fatalf("failed non-conflict review must never be classified as passed")
+				}
+			})
+		}
+	})
+
+	// 8 & 9: Repeated execution & combined signals must never double-increment uncertainty counters.
+	t.Run("uncertainty_counters_never_double_increment", func(t *testing.T) {
+		t.Run("dual_meta_and_provider_error_conflict_signals_count_once", func(t *testing.T) {
+			useGlobalConfig(t, pricedCfg)
+			engine := openTestEngine(t)
+			defer engine.Close()
+
+			pMain := &exitProvider{fn: func(context.Context, int, protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+				return protocol.ProviderResponse{
+					Message: protocol.Message{Role: "assistant", Content: "done"},
+					Usage:   completeRuntimeUsage(100, 20),
+				}, nil
+			}}
+			pRev := &exitProvider{fn: func(context.Context, int, protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+				return protocol.ProviderResponse{
+						Message: protocol.Message{Role: "assistant", Content: `{"passed":true,"findings":[]}`},
+						Usage:   completeRuntimeUsage(200, 50),
+						Meta:    &protocol.ResponseMeta{Diagnostics: []string{protocol.DiagnosticConflictingResponseModel}},
+					}, &protocol.ProviderError{
+						Class:                        protocol.ClassAvailability,
+						Reason:                       protocol.ReasonMalformedResponse,
+						Diagnostic:                   protocol.DiagnosticConflictingResponseModel,
+						ObservedOutputTokensEstimate: 20,
+						Err:                          errors.New("conflict in both meta and error"),
+					}
+			}}
+			bindRef(engine, "main", pMain)
+			bindRef(engine, "reviewer", pRev)
+			h := newTestSession(t, engine, "r1-dual-signal")
+			res, err := engine.RunAgent(context.Background(), h.ID, AgentOptions{
+				MaxSteps:     4,
+				Budget:       &config.Budget{CostLimitUSD: 10},
+				Verification: &VerificationOptions{Review: true, RequireIndependent: true, MaxRepairs: 1},
+				Review:       &ReviewOptions{Enabled: true, Model: "test/reviewer"},
+			})
+			if !errors.Is(err, agent.ErrBudgetExhausted) {
+				t.Fatalf("expected ErrBudgetExhausted, got res=%+v err=%v", res, err)
+			}
+			if res.Spend.KnownTokens != 120 || res.Spend.UnknownCostRequests != 1 || res.Spend.UncertainUsageRequests != 1 {
+				t.Fatalf("dual conflict signals incremented counters more than once: %+v", res.Spend)
+			}
+		})
+
+		t.Run("unpriced_reviewer_with_identity_conflict_counts_unknown_cost_once", func(t *testing.T) {
+			useGlobalConfig(t, pricedCfg)
+			engine := openTestEngine(t)
+			defer engine.Close()
+
+			pMain := &exitProvider{fn: func(context.Context, int, protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+				return protocol.ProviderResponse{
+					Message: protocol.Message{Role: "assistant", Content: "done"},
+					Usage:   completeRuntimeUsage(100, 20),
+				}, nil
+			}}
+			pRev := &exitProvider{fn: func(context.Context, int, protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+				return protocol.ProviderResponse{
+					Message: protocol.Message{Role: "assistant", Content: `{"passed":false,"findings":[{"severity":"major","issue":"repair"}]}`},
+					Usage:   completeRuntimeUsage(200, 50),
+					Meta:    &protocol.ResponseMeta{Diagnostics: []string{protocol.DiagnosticConflictingResponseID}},
+				}, errors.New("unpriced reviewer composite conflict")
+			}}
+			bindRef(engine, "main", pMain)
+			bindRef(engine, "unpriced_reviewer", pRev)
+			h := newTestSession(t, engine, "r1-unpriced-conflict")
+			res, err := engine.RunAgent(context.Background(), h.ID, AgentOptions{
+				MaxSteps:     4,
+				Budget:       &config.Budget{TokenBudget: 100_000},
+				Verification: &VerificationOptions{Review: true, RequireIndependent: true, MaxRepairs: 1},
+				Review:       &ReviewOptions{Enabled: true, Model: "test/unpriced_reviewer"},
+			})
+			if !errors.Is(err, agent.ErrBudgetExhausted) {
+				t.Fatalf("expected ErrBudgetExhausted, got res=%+v err=%v", res, err)
+			}
+			if res.Spend.KnownTokens != 120 || res.Spend.UnknownCostRequests != 1 || res.Spend.UncertainUsageRequests != 1 {
+				t.Fatalf("unpriced reviewer conflict double-counted UnknownCostRequests: %+v", res.Spend)
+			}
+		})
+
+		t.Run("uncapped_multi_repair_passes_do_not_double_count_reviewer_uncertainty", func(t *testing.T) {
+			useGlobalConfig(t, pricedCfg)
+			engine := openTestEngine(t)
+			defer engine.Close()
+
+			pMain := &exitProvider{fn: func(context.Context, int, protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+				return protocol.ProviderResponse{
+					Message: protocol.Message{Role: "assistant", Content: "done"},
+					Usage:   completeRuntimeUsage(100, 20),
+				}, nil
+			}}
+			pRev := &exitProvider{fn: func(context.Context, int, protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+				return protocol.ProviderResponse{
+					Message: protocol.Message{Role: "assistant", Content: `{"passed":false,"findings":[{"severity":"major","issue":"repair"}]}`},
+					Usage:   completeRuntimeUsage(200, 50),
+					Meta:    &protocol.ResponseMeta{Diagnostics: []string{protocol.DiagnosticConflictingResponseModel}},
+				}, errors.New("composite conflict on uncapped run")
+			}}
+			bindRef(engine, "main", pMain)
+			bindRef(engine, "reviewer", pRev)
+			h := newTestSession(t, engine, "r1-uncapped-multi-repair")
+			res, err := engine.RunAgent(context.Background(), h.ID, AgentOptions{
+				MaxSteps:     6,
+				Verification: &VerificationOptions{Review: true, RequireIndependent: true, MaxRepairs: 2},
+				Review:       &ReviewOptions{Enabled: true, Model: "test/reviewer"},
+			})
+			if !errors.Is(err, agent.ErrSemanticUnverified) {
+				t.Fatalf("expected uncapped run to exhaust repair budget, got res=%+v err=%v", res, err)
+			}
+			// Initial attempt + 2 repairs = 3 main calls (360 known tokens), 1 single reviewer call.
+			if pMain.n != 3 || pRev.n != 1 || res.Spend.ModelRequests != 4 ||
+				res.Spend.KnownTokens != 360 ||
+				math.Abs(res.Spend.KnownCostUSD-3*mainKnownCostUSD) > 1e-12 ||
+				res.Spend.UnknownCostRequests != 1 || res.Spend.UncertainUsageRequests != 1 {
+				t.Fatalf("repeated repair passes double-counted reviewer uncertainty or admitted contaminated usage: main=%d rev=%d spend=%+v", pMain.n, pRev.n, res.Spend)
+			}
+		})
+	})
+
+	// 10: Real HTTP/SSE Reviewer drift + SQLite/WAL/SHM privacy and response-ID non-disclosure.
+	t.Run("reviewer_sse_identity_drift_privacy_and_response_id_non_disclosure", func(t *testing.T) {
+		const rawRevID1 = "resp-reviewer-secret-alpha-901"
+		const rawRevID2 = "resp-reviewer-secret-beta-902"
+
+		for _, tc := range []struct {
+			name     string
+			driftID  bool
+			budget   config.Budget
+			wantKind string
+		}{
+			{"sse_reviewer_model_drift_cost_only", false, config.Budget{CostLimitUSD: 10}, agent.KindBudgetCost},
+			{"sse_reviewer_id_drift_token_only", true, config.Budget{TokenBudget: 100_000}, agent.KindBudgetTokens},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				var revCalls atomic.Int32
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					_, _ = io.Copy(io.Discard, r.Body)
+					revCalls.Add(1)
+					w.Header().Set("Content-Type", "text/event-stream")
+					id2, model2 := rawRevID1, "rev-expensive-model"
+					if tc.driftID {
+						id2, model2 = rawRevID2, "rev-cheap-model"
+					}
+					fmt.Fprintf(w, `data: {"id":%q,"model":"rev-cheap-model","choices":[{"delta":{"content":"{\"passed\":true,\"findings\":[]}"},"finish_reason":"stop"}]}`+"\n\n", rawRevID1)
+					fmt.Fprintf(w, `data: {"id":%q,"model":%q,"choices":[],"usage":{"prompt_tokens":200,"completion_tokens":50,"total_tokens":250,"prompt_tokens_details":{"cached_tokens":0}}}`+"\n\n", id2, model2)
+					fmt.Fprint(w, "data: [DONE]\n\n")
+				}))
+				defer srv.Close()
+
+				useGlobalConfig(t, pricedCfg)
+				engine := openTestEngine(t)
+				defer engine.Close()
+
+				pMain := &exitProvider{fn: func(context.Context, int, protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+					return protocol.ProviderResponse{
+						Message: protocol.Message{Role: "assistant", Content: "done"},
+						Usage:   completeRuntimeUsage(100, 20),
+					}, nil
+				}}
+				revClient, err := openai.New(openai.Config{BaseURL: srv.URL, Model: "reviewer"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				bindRef(engine, "main", pMain)
+				bindRef(engine, "reviewer", revClient)
+
+				h := newTestSession(t, engine, tc.name)
+				res, runErr := engine.RunAgent(context.Background(), h.ID, AgentOptions{
+					MaxSteps:     4,
+					Budget:       &tc.budget,
+					Verification: &VerificationOptions{Review: true, RequireIndependent: true, MaxRepairs: 1},
+					Review:       &ReviewOptions{Enabled: true, Model: "test/reviewer"},
+				})
+				_, cause := sessionState(t, engine, h.ID)
+				if !errors.Is(runErr, agent.ErrBudgetExhausted) || cause == nil || cause.Kind != tc.wantKind {
+					t.Fatalf("expected budget fence (%s), got res=%+v cause=%+v err=%v", tc.wantKind, res, cause, runErr)
+				}
+				if pMain.n != 1 || revCalls.Load() != 1 || res.Spend.KnownTokens != 120 ||
+					math.Abs(res.Spend.KnownCostUSD-mainKnownCostUSD) > 1e-12 ||
+					res.Spend.UnknownCostRequests != 1 || res.Spend.UncertainUsageRequests != 1 {
+					t.Fatalf("unexpected SSE reviewer drift accounting: main=%d rev=%d spend=%+v", pMain.n, revCalls.Load(), res.Spend)
+				}
+				state, loadErr := engine.loadTaskState(context.Background(), h.ID)
+				if loadErr != nil || state.Verification == nil || state.Verification.Review == nil || state.Verification.Review.Passed {
+					t.Fatalf("SSE reviewer drift must not pass: state=%+v err=%v", state, loadErr)
+				}
+				env, envErr := engine.store.Request(context.Background(), state.Verification.Review.RequestID)
+				if envErr != nil || env.State != session.RequestUnknown || env.AnsweredSeq != nil || len(env.Decision) != 0 {
+					t.Fatalf("expected persistent RequestUnknown without decision, got env=%+v err=%v", env, envErr)
+				}
+				dbPath := engine.store.Path()
+				for _, suffix := range []string{"", "-wal", "-shm"} {
+					raw, readErr := os.ReadFile(dbPath + suffix)
+					if readErr != nil {
+						continue
+					}
+					if strings.Contains(string(raw), rawRevID1) || strings.Contains(string(raw), rawRevID2) {
+						t.Fatalf("raw reviewer response ID leaked into %s", filepath.Base(dbPath+suffix))
+					}
+				}
+			})
 		}
 	})
 }

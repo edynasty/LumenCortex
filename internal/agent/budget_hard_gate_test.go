@@ -392,12 +392,13 @@ func TestHardBudgetAdmissionGates(t *testing.T) {
 		}
 
 		cases := []struct {
-			name            string
-			review          verify.ReviewResult
-			reviewErr       error
-			budget          config.Budget
-			wantBudgetKind  string
-			wantRepairCalls int
+			name                     string
+			review                   verify.ReviewResult
+			reviewErr                error
+			budget                   config.Budget
+			wantBudgetKind           string
+			wantRepairCalls          int
+			checkIdentityConflictAck bool
 		}{
 			{
 				name: "sent_failure_blocks_repair_on_token_budget",
@@ -516,6 +517,63 @@ func TestHardBudgetAdmissionGates(t *testing.T) {
 				wantBudgetKind:  "",
 				wantRepairCalls: 2,
 			},
+			{
+				name: "composite_identity_conflict_blocks_repair_on_cost_limit",
+				review: verify.ReviewResult{
+					Source: verify.SourceIndependent, RequestID: "rq-conflict-cost", Model: "test/rev",
+					AttemptState: verify.ReviewAttemptSent, ObservedOutputTokens: 25,
+					CostUnpriced: true, ModelPrice: priced, ModelResolved: true,
+				},
+				reviewErr: &protocol.ProviderError{
+					Class:                        protocol.ClassAvailability,
+					Reason:                       protocol.ReasonMalformedResponse,
+					Diagnostic:                   protocol.DiagnosticConflictingResponseModel,
+					ObservedOutputTokensEstimate: 25,
+					Err:                          errors.New("provider response identity conflict (CONFLICTING_RESPONSE_MODEL): review response unusable"),
+				},
+				budget:                   config.Budget{CostLimitUSD: 10.0},
+				wantBudgetKind:           KindBudgetCost,
+				wantRepairCalls:          1,
+				checkIdentityConflictAck: true,
+			},
+			{
+				name: "composite_identity_conflict_blocks_repair_on_token_budget",
+				review: verify.ReviewResult{
+					Source: verify.SourceIndependent, RequestID: "rq-conflict-tok", Model: "test/rev",
+					AttemptState: verify.ReviewAttemptSent, ObservedOutputTokens: 25,
+					CostUnpriced: true, ModelPrice: priced, ModelResolved: true,
+				},
+				reviewErr: &protocol.ProviderError{
+					Class:                        protocol.ClassAvailability,
+					Reason:                       protocol.ReasonMalformedResponse,
+					Diagnostic:                   protocol.DiagnosticConflictingResponseID,
+					ObservedOutputTokensEstimate: 25,
+					Err:                          errors.New("provider response identity conflict (CONFLICTING_RESPONSE_ID): review response unusable"),
+				},
+				budget:                   config.Budget{TokenBudget: 100_000},
+				wantBudgetKind:           KindBudgetTokens,
+				wantRepairCalls:          1,
+				checkIdentityConflictAck: true,
+			},
+			{
+				name: "composite_identity_conflict_uncapped_admits_repair_and_counts_uncertainty_once",
+				review: verify.ReviewResult{
+					Source: verify.SourceIndependent, RequestID: "rq-conflict-uncapped", Model: "test/rev",
+					AttemptState: verify.ReviewAttemptSent, ObservedOutputTokens: 25,
+					CostUnpriced: true, ModelPrice: priced, ModelResolved: true,
+				},
+				reviewErr: &protocol.ProviderError{
+					Class:                        protocol.ClassAvailability,
+					Reason:                       protocol.ReasonMalformedResponse,
+					Diagnostic:                   protocol.DiagnosticConflictingResponseModel,
+					ObservedOutputTokensEstimate: 25,
+					Err:                          errors.New("provider response identity conflict (CONFLICTING_RESPONSE_MODEL): review response unusable"),
+				},
+				budget:                   config.Budget{},
+				wantBudgetKind:           "",
+				wantRepairCalls:          2,
+				checkIdentityConflictAck: true,
+			},
 		}
 
 		for _, tc := range cases {
@@ -546,6 +604,17 @@ func TestHardBudgetAdmissionGates(t *testing.T) {
 				}
 				if tc.review.AttemptState == verify.ReviewAttemptPreSendRefused && res.Spend.ModelRequests != 2 {
 					t.Fatalf("%s: pre-send refusal must not count as a model request (want 2 main calls only, got %+v)", tc.name, res.Spend)
+				}
+				if tc.checkIdentityConflictAck {
+					wantKnownTokens := int64(tc.wantRepairCalls * 15)
+					if res.Spend.KnownTokens != wantKnownTokens ||
+						res.Spend.UnknownCostRequests != 1 ||
+						res.Spend.UncertainUsageRequests != 1 ||
+						res.Spend.EstimatedTokens < 25 ||
+						res.Spend.EstimatedCostUSD <= 0 {
+						t.Fatalf("%s: composite identity conflict accounting mismatch: want KnownTokens=%d UnknownCost=1 Uncertain=1, got %+v",
+							tc.name, wantKnownTokens, res.Spend)
+					}
 				}
 			})
 		}
