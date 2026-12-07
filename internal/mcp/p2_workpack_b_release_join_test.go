@@ -110,8 +110,9 @@ func newTestLayeredRegistry(t *testing.T) (*Registry, string) {
 }
 
 // A reload reports the release it detached instead of discarding the error: a transport that did not
-// close is unverified cleanup, a later reload of the scope cannot claim completion, Close joins the
-// same client once, and no path closes it twice.
+// close is unverified cleanup for that reload, an unrelated subsequent reload in the same scope is
+// not poisoned by the earlier detached instance/generation (HP2-OBS02), Close remains authoritative
+// across all retained failures, and no path closes the client twice.
 func TestWorkpackBReloadPropagatesAndJoinsReleaseFailure(t *testing.T) {
 	registry, dir := newTestLayeredRegistry(t)
 	client := &fakeReleaseSession{closeErr: errors.New("transport did not close")}
@@ -125,8 +126,8 @@ func TestWorkpackBReloadPropagatesAndJoinsReleaseFailure(t *testing.T) {
 		t.Fatalf("client closed %d times, want 1", got)
 	}
 
-	if err := registry.ReloadScope(ScopeGlobal, map[string]Config{}); err == nil {
-		t.Fatal("a later reload of the scope reported verified completion after a failed release")
+	if err := registry.ReloadScope(ScopeGlobal, map[string]Config{}); err != nil {
+		t.Fatalf("unrelated later reload was poisoned by earlier detached server failure: %v", err)
 	}
 	if got := client.closeCount(); got != 1 {
 		t.Fatalf("a later reload closed the client again: %d closes", got)
@@ -402,4 +403,236 @@ func TestWorkpackBInFlightBindingIsNotVerifiedAtDetach(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestHP2OBS02PerServerInstanceGenerationAttribution(t *testing.T) {
+	t.Run("partial_failure_isolates_sibling_and_replacement_while_close_keeps_authority", func(t *testing.T) {
+		registry, dir := newTestLayeredRegistry(t)
+		cfgA := Config{ID: "serverA", Command: "/bin/true", Args: []string{"a1"}}
+		cfgB := Config{ID: "serverB", Command: "/bin/true", Args: []string{"b1"}}
+		cfgB2 := Config{ID: "serverB", Command: "/bin/true", Args: []string{"b2"}}
+		clientA := &fakeReleaseSession{closeErr: errors.New("serverA gen0 close failed")}
+		clientB := &fakeReleaseSession{}
+		attachFakeServer(t, registry, dir, cfgA, ScopeGlobal, clientA)
+		attachFakeServer(t, registry, dir, cfgB, ScopeGlobal, clientB)
+
+		// cmd1 removes serverA (fails) and reconfigures serverB (succeeds): partial failure must fail cmd1.
+		f1, err := registry.PrepareReloadScopeForCommand("ns\x00cmd1", ScopeGlobal, map[string]Config{"serverB": cfgB2})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f1(); err == nil || !strings.Contains(err.Error(), "serverA gen0 close failed") {
+			t.Fatalf("cmd1 = %v, want serverA partial failure", err)
+		}
+
+		// Attach fresh client on serverB (gen1) and re-add a new instance of serverA.
+		registry.mu.Lock()
+		registry.servers[instanceKey(dir, "serverB")].current = &fakeReleaseSession{}
+		registry.mu.Unlock()
+
+		// cmd2 removes serverB only: must succeed cleanly despite serverA's retained failure.
+		f2, err := registry.PrepareReloadScopeForCommand("ns\x00cmd2", ScopeGlobal, map[string]Config{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f2(); err != nil {
+			t.Fatalf("cmd2 on sibling serverB = %v, want nil", err)
+		}
+
+		// Re-add serverA as a brand new *server instance and remove it cleanly via cmd3.
+		attachFakeServer(t, registry, dir, cfgA, ScopeGlobal, &fakeReleaseSession{})
+		f3, err := registry.PrepareReloadScopeForCommand("ns\x00cmd3", ScopeGlobal, map[string]Config{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f3(); err != nil {
+			t.Fatalf("cmd3 on replaced serverA instance = %v, want nil", err)
+		}
+
+		// Close remains authoritative over the retained gen0 failure of original serverA.
+		if err := registry.Close(); err == nil || !strings.Contains(err.Error(), "serverA gen0 close failed") {
+			t.Fatalf("Close = %v, want retained serverA gen0 failure", err)
+		}
+		if got := clientA.closeCount(); got != 1 {
+			t.Fatalf("clientA closed %d times, want 1", got)
+		}
+	})
+
+	t.Run("same_server_unchanged_in_changedIDs_and_next_generation_isolated", func(t *testing.T) {
+		registry, dir := newTestLayeredRegistry(t)
+		cfg1 := Config{ID: "srv", Command: "/bin/true", Args: []string{"v1"}}
+		cfg2 := Config{ID: "srv", Command: "/bin/true", Args: []string{"v2"}}
+		cfgOther := Config{ID: "other", Command: "/bin/true", Args: []string{"o1"}}
+		clientGen0 := &fakeReleaseSession{closeErr: errors.New("srv gen0 failed")}
+		srv := attachFakeServer(t, registry, dir, cfg1, ScopeGlobal, clientGen0)
+
+		// cmd1 reconfigures srv in place (gen0 -> gen1), failing to close gen0.
+		f1, err := registry.PrepareReloadScopeForCommand("ns\x00cmd1", ScopeGlobal, map[string]Config{"srv": cfg2})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f1(); err == nil || !strings.Contains(err.Error(), "srv gen0 failed") {
+			t.Fatalf("cmd1 = %v, want srv gen0 failure", err)
+		}
+
+		// cmd2 adds an unrelated server while keeping srv unchanged (srv is in changedIDs union).
+		f2, err := registry.PrepareReloadScopeForCommand("ns\x00cmd2", ScopeGlobal, map[string]Config{
+			"srv":   cfg2,
+			"other": cfgOther,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f2(); err != nil {
+			t.Fatalf("cmd2 keeping srv unchanged = %v, want nil", err)
+		}
+
+		// Attach a healthy client at gen1 on the same *server instance, then remove srv cleanly.
+		srv.mu.Lock()
+		srv.current = &fakeReleaseSession{}
+		srv.mu.Unlock()
+		f3, err := registry.PrepareReloadScopeForCommand("ns\x00cmd3", ScopeGlobal, map[string]Config{"other": cfgOther})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f3(); err != nil {
+			t.Fatalf("cmd3 detaching srv@gen1 cleanly = %v, want nil", err)
+		}
+
+		if err := registry.Close(); err == nil || !strings.Contains(err.Error(), "srv gen0 failed") {
+			t.Fatalf("Close = %v, want retained srv gen0 failure", err)
+		}
+	})
+
+	t.Run("concurrent_reloads_and_close_join_chain_without_cross_poisoning", func(t *testing.T) {
+		registry, dir := newTestLayeredRegistry(t)
+		cfgA := Config{ID: "serverA", Command: "/bin/true"}
+		cfgB := Config{ID: "serverB", Command: "/bin/true"}
+		clientA, unblockA := blockingClient(t)
+		clientA.closeErr = errors.New("blocking serverA close error")
+		clientB := &fakeReleaseSession{}
+		attachFakeServer(t, registry, dir, cfgA, ScopeGlobal, clientA)
+		attachFakeServer(t, registry, dir, cfgB, ScopeGlobal, clientB)
+
+		f1, err := registry.PrepareReloadScopeForCommand("ns\x00cmd1", ScopeGlobal, map[string]Config{"serverB": cfgB})
+		if err != nil {
+			t.Fatal(err)
+		}
+		f1Done := make(chan error, 1)
+		go func() { f1Done <- f1() }()
+		select {
+		case <-clientA.entered:
+		case <-time.After(2 * time.Second):
+			t.Fatal("cmd1 did not start closing serverA")
+		}
+
+		// cmd2 removes serverB while cmd1 is still closing serverA.
+		// cmd2 must wait for the earlier link (SOL-P2-FL-03), then succeed because serverB closed cleanly.
+		f2, err := registry.PrepareReloadScopeForCommand("ns\x00cmd2", ScopeGlobal, map[string]Config{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		f2Done := make(chan error, 1)
+		go func() { f2Done <- f2() }()
+		select {
+		case err := <-f2Done:
+			t.Fatalf("cmd2 returned %v before earlier chain release settled", err)
+		case <-time.After(80 * time.Millisecond):
+		}
+
+		closeDone := make(chan error, 1)
+		go func() { closeDone <- registry.Close() }()
+		select {
+		case err := <-closeDone:
+			t.Fatalf("Close returned %v before earlier chain release settled", err)
+		case <-time.After(80 * time.Millisecond):
+		}
+
+		unblockA()
+		if err := <-f1Done; err == nil || !strings.Contains(err.Error(), "blocking serverA close error") {
+			t.Fatalf("cmd1 = %v, want blocking serverA close error", err)
+		}
+		if err := <-f2Done; err != nil {
+			t.Fatalf("cmd2 = %v, want nil (serverB closed cleanly)", err)
+		}
+		if err := <-closeDone; err == nil || !strings.Contains(err.Error(), "blocking serverA close error") {
+			t.Fatalf("Close = %v, want retained blocking serverA close error", err)
+		}
+		if got := clientA.closeCount(); got != 1 {
+			t.Fatalf("clientA closed %d times, want 1", got)
+		}
+		if got := clientB.closeCount(); got != 1 {
+			t.Fatalf("clientB closed %d times, want 1", got)
+		}
+	})
+
+	t.Run("inflight_autonomous_detach_attributed_to_same_server_reload_only", func(t *testing.T) {
+		registry, dir := newTestLayeredRegistry(t)
+		cfgA := Config{ID: "serverA", Command: "/bin/true", Args: []string{"a1"}}
+		cfgA2 := Config{ID: "serverA", Command: "/bin/true", Args: []string{"a2"}}
+		cfgB := Config{ID: "serverB", Command: "/bin/true"}
+		clientA, unblockA := blockingClient(t)
+		clientA.closeErr = errors.New("autonomous idle stop failed")
+		clientB := &fakeReleaseSession{}
+		srvA := attachFakeServer(t, registry, dir, cfgA, ScopeGlobal, clientA)
+		attachFakeServer(t, registry, dir, cfgB, ScopeGlobal, clientB)
+
+		// Simulate an in-flight autonomous stopIdle/dropClient link (commandID == "") on srvA@gen0.
+		registry.mu.Lock()
+		srvA.mu.Lock()
+		taken := srvA.takeLocked()
+		srvA.mu.Unlock()
+		autoLink := registry.linkLocked(ScopeGlobal, []release{taken})
+		registry.mu.Unlock()
+
+		autoDone := make(chan error, 1)
+		go func() { autoDone <- registry.claim(autoLink) }()
+		select {
+		case <-clientA.entered:
+		case <-time.After(2 * time.Second):
+			t.Fatal("autonomous detach did not enter close")
+		}
+
+		// cmd1 reconfigures serverA while autonomous detach of serverA@gen0 is still in flight.
+		f1, err := registry.PrepareReloadScopeForCommand("ns\x00cmd1", ScopeGlobal, map[string]Config{
+			"serverA": cfgA2,
+			"serverB": cfgB,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		f1Done := make(chan error, 1)
+		go func() { f1Done <- f1() }()
+
+		unblockA()
+		if err := <-autoDone; err == nil {
+			t.Fatal("autonomous detach unexpectedly succeeded")
+		}
+		if err := <-f1Done; err == nil || !strings.Contains(err.Error(), "autonomous idle stop failed") {
+			t.Fatalf("cmd1 reconfiguring serverA = %v, want in-flight autonomous detach failure", err)
+		}
+
+		// Unrelated cmd2 removing serverB must not be poisoned by serverA's autonomous detach failure.
+		f2, err := registry.PrepareReloadScopeForCommand("ns\x00cmd2", ScopeGlobal, map[string]Config{"serverA": cfgA2})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f2(); err != nil {
+			t.Fatalf("cmd2 on unrelated serverB = %v, want nil", err)
+		}
+		if err := registry.Close(); err == nil || !strings.Contains(err.Error(), "autonomous idle stop failed") {
+			t.Fatalf("Close = %v, want retained autonomous detach failure", err)
+		}
+	})
+
+	t.Run("unattributed_start_race_failure_stays_fail_closed", func(t *testing.T) {
+		registry, _ := newTestLayeredRegistry(t)
+		registry.recordFailure("", errors.New("unattributed start race cleanup error"))
+		if err := registry.ReloadScope(ScopeGlobal, map[string]Config{}); err == nil || !strings.Contains(err.Error(), "unattributed start race cleanup error") {
+			t.Fatalf("reload = %v, want fail-closed unattributed error", err)
+		}
+		if err := registry.Close(); err == nil || !strings.Contains(err.Error(), "unattributed start race cleanup error") {
+			t.Fatalf("Close = %v, want unattributed error", err)
+		}
+	})
 }

@@ -688,10 +688,17 @@ func (e *Engine) ReloadMCPConfig(scope string, configs map[string]mcp.Config) er
 // PrepareReloadMCPConfig orders in-memory publication with the daemon's disk
 // CAS. Its returned release must run outside the daemon coordinator lock.
 func (e *Engine) PrepareReloadMCPConfig(scope string, configs map[string]mcp.Config) (func() error, error) {
+	return e.PrepareReloadMCPConfigForCommand("", scope, configs)
+}
+
+// PrepareReloadMCPConfigForCommand orders in-memory publication with the daemon's disk CAS and
+// attributes detached MCP server releases to commandID in addition to each detached server
+// instance and generation.
+func (e *Engine) PrepareReloadMCPConfigForCommand(commandID, scope string, configs map[string]mcp.Config) (func() error, error) {
 	if e.mcpRegistry == nil {
 		return nil, mcp.ErrScopeUnavailable
 	}
-	return e.mcpRegistry.PrepareReloadScope(scope, configs)
+	return e.mcpRegistry.PrepareReloadScopeForCommand(commandID, scope, configs)
 }
 
 // Health reports the Engine's state. The agent limit is the configured one when the configuration

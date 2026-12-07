@@ -299,3 +299,156 @@ func TestCleanupAuthorityFailedMCPReleaseProtectsUpdateAndClose(t *testing.T) {
 		t.Fatalf("detached release not joined exactly once: stops=%d", rejected.Load())
 	}
 }
+
+// TestHP2OBS02DaemonSiblingCommandNotPoisonedByEarlierCleanupFailure proves end-to-end through the
+// daemon coordinator that a failed MCP server cleanup keeps its originating command and subsequent
+// workspace close unverified (cleanup_pending), while a later command mutating only an unrelated
+// sibling server in the same global scope settles cleanly and can be ACKed.
+func TestHP2OBS02DaemonSiblingCommandNotPoisonedByEarlierCleanupFailure(t *testing.T) {
+	var badCreated, badRejected, goodStopped atomic.Int32
+	newFixture := func(failStop bool, created, stopped *atomic.Int32) *httptest.Server {
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var msg struct {
+				ID     any             `json:"id"`
+				Method string          `json:"method"`
+				Params json.RawMessage `json:"params"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&msg)
+			var result any = map[string]any{}
+			switch msg.Method {
+			case "initialize":
+				result = map[string]any{"protocolVersion": mcp.ProtocolLegacy, "capabilities": map[string]any{"tools": map[string]any{}}, "serverInfo": map[string]any{"name": "fixture", "version": "1"}}
+			case "tools/list":
+				result = map[string]any{"tools": []map[string]any{
+					{"name": "fixture_start", "inputSchema": map[string]any{"type": "object"}},
+					{"name": "fixture_stop", "inputSchema": map[string]any{"type": "object"}},
+				}}
+			case "tools/call":
+				var p struct {
+					Name string `json:"name"`
+				}
+				_ = json.Unmarshal(msg.Params, &p)
+				switch p.Name {
+				case "fixture_start":
+					if created != nil {
+						created.Add(1)
+					}
+					result = map[string]any{"structuredContent": map[string]any{"id": "sid-1"}}
+				case "fixture_stop":
+					if stopped != nil {
+						stopped.Add(1)
+					}
+					if failStop {
+						result = json.RawMessage(`{"isError":true,"content":[{"type":"text","text":"bad fixture refused close"}]}`)
+					} else {
+						result = map[string]any{"structuredContent": map[string]any{"closed": true}}
+					}
+				}
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": result})
+		}))
+	}
+	badSrv := newFixture(true, &badCreated, &badRejected)
+	defer badSrv.Close()
+	goodSrv := newFixture(false, nil, &goodStopped)
+	defer goodSrv.Close()
+
+	ctx := context.Background()
+	provider := &cleanupBindingProvider{}
+	e := p2oNewEnv(t, func(ctx context.Context, ws string) (*runtime.Engine, error) {
+		return runtime.OpenContext(ctx, runtime.Options{Workspace: ws, ProviderFactory: func(config.ResolvedModel) (protocol.Provider, error) { return provider, nil }})
+	})
+	id, tok := e.register(t, "owner", nil)
+	ns := e.handshake(t, tok)
+	ws := e.mustOpen(t, tok, ns, "open").Workspace.WorkspaceID
+	eng := e.d.Workspaces().Engines()[ws]
+
+	badCfg := mcp.Config{
+		URL: badSrv.URL, Transport: mcp.TransportHTTP, ProtocolMode: mcp.ModeLegacy,
+		Session: &mcp.SessionBinding{Argument: "session", StartTool: "fixture_start", SessionIDField: "id", StopTool: "fixture_stop", StopArgument: "id"},
+	}
+	goodCfg := mcp.Config{
+		URL: goodSrv.URL, Transport: mcp.TransportHTTP, ProtocolMode: mcp.ModeLegacy,
+		Session: &mcp.SessionBinding{Argument: "session", StartTool: "fixture_start", SessionIDField: "id", StopTool: "fixture_stop", StopArgument: "id"},
+	}
+	bothJSON, err := json.Marshal(map[string]mcp.Config{"fixture": badCfg, "sibling": goodCfg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	setup, he, _ := callDaemonRPC[hostapi.MCPConfigView](t, e.cli, tok, hostapi.MethodMCPConfigUpdate, hostapi.MCPConfigUpdateRequest{
+		ScopeKind: hostapi.ConfigScopeGlobal,
+		Servers:   bothJSON,
+	}, &hostapi.IPCCommandMeta{CommandNamespace: ns, CommandID: "setup-both"})
+	if he != nil {
+		t.Fatal(he)
+	}
+
+	h, err := eng.NewSession(ctx, runtime.SessionOptions{Goal: "establish fixture session"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res, err := eng.RunAgent(ctx, h.ID, runtime.AgentOptions{Policy: "full", MaxSteps: 4}); err != nil || res.Status != "completed" || badCreated.Load() != 1 {
+		t.Fatalf("bad fixture session never established: %+v %v created=%d", res, err, badCreated.Load())
+	}
+
+	// cmd1 removes failing server "fixture" while keeping "sibling" intact.
+	onlySiblingJSON, err := json.Marshal(map[string]mcp.Config{"sibling": goodCfg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	afterBad, he, _ := callDaemonRPC[hostapi.MCPConfigView](t, e.cli, tok, hostapi.MethodMCPConfigUpdate, hostapi.MCPConfigUpdateRequest{
+		ScopeKind:      hostapi.ConfigScopeGlobal,
+		ExpectedDigest: setup.Digest,
+		Servers:        onlySiblingJSON,
+	}, &hostapi.IPCCommandMeta{CommandNamespace: ns, CommandID: "remove-bad"})
+	if he != nil {
+		t.Fatal(he)
+	}
+	if rec := p2flGlobal(t, e.d, ns, "remove-bad", id); rec.Phase != session.HostReceiptSettled || rec.Disposition != session.HostDispositionCleanupPending {
+		t.Fatalf("remove-bad receipt = %+v, want settled+cleanup_pending", rec)
+	}
+	if _, he := p2oAck(t, e, tok, hostapi.Scope{}, ns, "remove-bad"); p2oDetailReason(he) != "cleanup_pending" {
+		t.Fatalf("ACK cleared remove-bad despite unverified release: %v", he)
+	}
+
+	// cmd2 mutates/removes unrelated "sibling" in the same global scope: must settle cleanly and allow ACK.
+	_, he, _ = callDaemonRPC[hostapi.MCPConfigView](t, e.cli, tok, hostapi.MethodMCPConfigUpdate, hostapi.MCPConfigUpdateRequest{
+		ScopeKind:      hostapi.ConfigScopeGlobal,
+		ExpectedDigest: afterBad.Digest,
+		Servers:        json.RawMessage(`{}`),
+	}, &hostapi.IPCCommandMeta{CommandNamespace: ns, CommandID: "remove-good"})
+	if he != nil {
+		t.Fatal(he)
+	}
+	if rec := p2flGlobal(t, e.d, ns, "remove-good", id); rec.Phase != session.HostReceiptSettled || rec.Disposition != "" || rec.ResultJSON == "" {
+		t.Fatalf("remove-good receipt was poisoned by earlier bad server failure: %+v", rec)
+	}
+	if obs := p2flObligations(t, e.d); len(obs) != 1 || obs[0].CommandID != "remove-bad" {
+		t.Fatalf("cleanup obligations after remove-good = %+v, want only remove-bad", obs)
+	}
+
+	// Workspace close remains authoritative and must still report Unconfirmed + cleanup_pending.
+	closeView, he, _ := callDaemonRPC[hostapi.WorkspaceCloseResult](t, e.cli, tok, hostapi.MethodWorkspaceClose, hostapi.WorkspaceCloseRequest{
+		Scope:   hostapi.Scope{WorkspaceID: ws},
+		Confirm: true,
+	}, &hostapi.IPCCommandMeta{CommandNamespace: ns, CommandID: "close-ws"})
+	if he != nil {
+		t.Fatal(he)
+	}
+	if closeView.Closed || !closeView.Unconfirmed {
+		t.Fatalf("workspace close lost authority over earlier failed release: %+v", closeView)
+	}
+	if rec := p2flGlobal(t, e.d, ns, "close-ws", id); rec.Phase != session.HostReceiptSettled || rec.Disposition != session.HostDispositionCleanupPending {
+		t.Fatalf("close-ws receipt = %+v, want settled+cleanup_pending", rec)
+	}
+	if _, he := p2oAck(t, e, tok, hostapi.Scope{}, ns, "close-ws"); p2oDetailReason(he) != "cleanup_pending" {
+		t.Fatalf("ACK cleared close-ws despite retained unverified release: %v", he)
+	}
+	if obs := p2flObligations(t, e.d); len(obs) != 2 {
+		t.Fatalf("cleanup obligations after close-ws = %+v, want remove-bad and close-ws only", obs)
+	}
+	if badRejected.Load() != 1 {
+		t.Fatalf("bad fixture stop calls = %d, want 1", badRejected.Load())
+	}
+}

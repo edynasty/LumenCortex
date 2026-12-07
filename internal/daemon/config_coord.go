@@ -398,8 +398,12 @@ func (d *Daemon) handleMCPConfigUpdate(ctx context.Context, client *Authenticate
 			finish func() error
 		}
 		releases := make([]prepared, 0, len(engines))
+		commandKey := ""
+		if effect != nil && effect.base.CommandID != "" {
+			commandKey = effect.base.Namespace + "\x00" + effect.base.CommandID
+		}
 		for _, eng := range engines {
-			finish, err := eng.PrepareReloadMCPConfig(scope, servers)
+			finish, err := eng.PrepareReloadMCPConfigForCommand(commandKey, scope, servers)
 			if errors.Is(err, mcp.ErrScopeUnavailable) {
 				effect.verifyCleanup(eng)
 			} else if err == nil {
