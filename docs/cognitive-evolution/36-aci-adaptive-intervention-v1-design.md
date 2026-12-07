@@ -1,7 +1,7 @@
 # Adaptive Cognitive Intervention V1 — Design Specification (Work Package B)
 
-> Status: Implemented & Shadow-Ready (`ProductionExecutionEnabled = false`, `ExecuteRepairAllowed = false`, `CalibrationStatus = "uncalibrated"`)  
-> Branch: `research/cognitive-consumer-aci-next`  
+> Status: Implemented & Shadow-Ready (`ProductionExecutionEnabled = false`, `ExecuteRepairAllowed = false`, `CalibrationStatus = "uncalibrated"`)
+> Branch: `research/cognitive-consumer-aci-next`
 > Architecture Constraint: Strictly reuses the existing 4-layer ECA stack (`internal/cogevo/eca/`). **Zero 5th cognitive layer, zero second memory DB, zero live model calls, zero auto-repair.**
 
 ---

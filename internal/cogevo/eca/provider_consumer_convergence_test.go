@@ -159,11 +159,31 @@ func TestProviderConsumerConvergence_12ScenarioMatrix(t *testing.T) {
 			HTTPStatus: http.StatusOK, RoundTrips: 1, CacheInclusiveInPrompt: true, OutcomeRecorded: true,
 		}, respJSON, callErr)
 		// Core normalizes PromptTokens = 100 + 40 + 10 = 150 (inclusive); TotalTokens = 150 + 25 = 175 (no double-count!).
+		// Because Anthropic Messages omits wire total_tokens, RawWireTotalTokens MUST stay nil with WireTotalDerived=true.
 		if callErr != nil || !evalJSON.UsageConfirmed || evalJSON.UsageQuality != eca.UsageExactConfirmed ||
 			*evalJSON.PromptTokens != 150 || *evalJSON.CompletionTokens != 25 || *evalJSON.TotalTokens != 175 ||
+			evalJSON.RawWireTotalTokens != nil || !evalJSON.WireTotalDerived ||
 			*evalJSON.CacheReadTokens != 40 || *evalJSON.CacheWriteTokens != 10 || *evalJSON.CacheMissTokens != 100 ||
 			!evalJSON.CacheInclusiveInPrompt {
 			t.Fatalf("scenario 04 JSON mismatch: err=%v eval=%+v", callErr, evalJSON)
+		}
+		evJSON := evalJSON.ToStageAWireUsageEvidence()
+		if evJSON == nil || evJSON.WireTotalTokens != nil || !evJSON.WireTotalDerived {
+			t.Fatalf("scenario 04 JSON wire evidence must preserve nil WireTotalTokens with WireTotalDerived=true: %+v", evJSON)
+		}
+		if err := eca.ValidateStageAWireUsageEvidence(
+			evJSON, "req-04a", eca.StageARouteID(resolvedJSON), "claude-mock-4", eca.StageARequestSucceeded,
+			150, 25, evalJSON.CacheReadTokens, evalJSON.CacheWriteTokens, nil, 0, false,
+		); err != nil {
+			t.Fatalf("ValidateStageAWireUsageEvidence derived Anthropic JSON failed: %v", err)
+		}
+		badDerived := *evJSON
+		badDerived.PositiveTotalDiscrepancy = true
+		if err := eca.ValidateStageAWireUsageEvidence(
+			&badDerived, "req-04a", eca.StageARouteID(resolvedJSON), "claude-mock-4", eca.StageARequestSucceeded,
+			150, 25, evalJSON.CacheReadTokens, evalJSON.CacheWriteTokens, nil, 5, true,
+		); err == nil {
+			t.Fatalf("derived non-wire total must NEVER be allowed to assert positiveTotalDiscrepancy")
 		}
 
 		// Also verify Anthropic SSE streaming.
@@ -187,6 +207,7 @@ func TestProviderConsumerConvergence_12ScenarioMatrix(t *testing.T) {
 		}, respSSE, callErr)
 		if callErr != nil || !evalSSE.UsageConfirmed || !evalSSE.StreamMode || !evalSSE.StreamComplete ||
 			evalSSE.Termination != protocol.TerminationMessageStop || evalSSE.DrainStatus != protocol.DrainStatusEOFClean ||
+			evalSSE.RawWireTotalTokens != nil || !evalSSE.WireTotalDerived ||
 			*evalSSE.PromptTokens != 75 || *evalSSE.CompletionTokens != 12 || *evalSSE.TotalTokens != 87 ||
 			*evalSSE.CacheReadTokens != 20 || *evalSSE.CacheWriteTokens != 5 {
 			t.Fatalf("scenario 04 SSE mismatch: err=%v eval=%+v", callErr, evalSSE)
@@ -361,6 +382,61 @@ func TestProviderConsumerConvergence_12ScenarioMatrix(t *testing.T) {
 		}, respNoName, errNoName)
 		if errNoName == nil || evalNoName.ToolExecutionValidity != eca.ToolExecutionMalformedCall || !evalNoName.HardGateBlocked {
 			t.Fatalf("missing tool name must trigger hard gate: err=%v eval=%+v", errNoName, evalNoName)
+		}
+
+		// Blank tool call ID -> hard gate blocks malformed tool call!
+		_, resolvedBlankID := setupMockProviderModel(t, "openai-compatible", "deepseek-v4.1-flash", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = fmt.Fprint(w, `data: {"id":"tc-blankid","model":"deepseek-v4.1-flash","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"a.go\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":50,"completion_tokens":12,"total_tokens":62}}`+"\n\ndata: [DONE]\n\n")
+		})
+		provBlankID, _ := provider.FromModel(resolvedBlankID, provider.Options{})
+		respBlankID, errBlankID := provBlankID.Complete(ctx, protocol.ProviderRequest{Messages: []protocol.Message{{Role: "user", Content: "read"}}})
+		evalBlankID := eca.EvaluateCanonicalProviderResponse(eca.CanonicalProviderRequestContext{
+			RequestID: "req-09d", RouteID: eca.StageARouteID(resolvedBlankID), ExpectedModelID: "deepseek-v4.1-flash",
+			HTTPStatus: http.StatusOK, RoundTrips: 1, CacheInclusiveInPrompt: true, OutcomeRecorded: true,
+		}, respBlankID, errBlankID)
+		if evalBlankID.ToolExecutionValidity != eca.ToolExecutionMalformedCall || !evalBlankID.HardGateBlocked ||
+			evalBlankID.HardGateReason != "MALFORMED_TOOL_CALL_MISSING_ID" ||
+			evalBlankID.StatisticalEligibility != eca.StatExcludedExecutionInvalid {
+			t.Fatalf("blank tool_call id must trigger hard gate: err=%v eval=%+v", errBlankID, evalBlankID)
+		}
+
+		// Duplicate tool call IDs -> hard gate blocks malformed tool call!
+		_, resolvedDupID := setupMockProviderModel(t, "openai-compatible", "deepseek-v4.1-flash", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = fmt.Fprint(w, `data: {"id":"tc-dupid","model":"deepseek-v4.1-flash","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"dup_1","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"a.go\"}"}},{"index":1,"id":"dup_1","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"b.go\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":50,"completion_tokens":12,"total_tokens":62}}`+"\n\ndata: [DONE]\n\n")
+		})
+		provDupID, _ := provider.FromModel(resolvedDupID, provider.Options{})
+		respDupID, errDupID := provDupID.Complete(ctx, protocol.ProviderRequest{Messages: []protocol.Message{{Role: "user", Content: "read"}}})
+		evalDupID := eca.EvaluateCanonicalProviderResponse(eca.CanonicalProviderRequestContext{
+			RequestID: "req-09e", RouteID: eca.StageARouteID(resolvedDupID), ExpectedModelID: "deepseek-v4.1-flash",
+			HTTPStatus: http.StatusOK, RoundTrips: 1, CacheInclusiveInPrompt: true, OutcomeRecorded: true,
+		}, respDupID, errDupID)
+		if evalDupID.ToolExecutionValidity != eca.ToolExecutionMalformedCall || !evalDupID.HardGateBlocked ||
+			evalDupID.HardGateReason != "MALFORMED_TOOL_CALL_DUPLICATE_ID" ||
+			evalDupID.StatisticalEligibility != eca.StatExcludedExecutionInvalid {
+			t.Fatalf("duplicate tool_call id must trigger hard gate: err=%v eval=%+v", errDupID, evalDupID)
+		}
+
+		// Co-occurring malformed tool call + missing usage MUST preserve StatExcludedExecutionInvalid (never overwritten to StatExcludedUsageUnconfirmed).
+		respCoOccur := protocol.ProviderResponse{
+			Message: protocol.Message{
+				Role: "assistant",
+				ToolCalls: []protocol.ToolCall{{
+					ID:        "",
+					Name:      "read_file",
+					Arguments: json.RawMessage(`{"path":"a.go"}`),
+				}},
+			},
+			FinishReason: "tool_calls",
+		}
+		evalCoOccur := eca.EvaluateCanonicalProviderResponse(eca.CanonicalProviderRequestContext{
+			RequestID: "req-09f", RouteID: "route-09", ExpectedModelID: "deepseek-v4.1-flash",
+			HTTPStatus: http.StatusOK, RoundTrips: 1, CacheInclusiveInPrompt: true, OutcomeRecorded: true,
+		}, respCoOccur, nil)
+		if !evalCoOccur.HardGateBlocked || evalCoOccur.UsageQuality != eca.UsageAbsentUnconfirmed ||
+			evalCoOccur.StatisticalEligibility != eca.StatExcludedExecutionInvalid {
+			t.Fatalf("co-occurring malformed tool call + absent usage must keep StatExcludedExecutionInvalid: %+v", evalCoOccur)
 		}
 	})
 
@@ -627,6 +703,152 @@ func BenchmarkProviderConsumerConvergence(b *testing.B) {
 			}
 		}
 	})
+}
+
+// TestProviderConsumerConvergence_OutcomeMissingPersistenceAndStageAHardGate closes SOL-P1-1 & SOL-P1-2:
+//  1. OutcomeRecorded=false on an exact response yields StatExcludedOutcomeMissing (never StatEligible).
+//  2. StageAStore persists all 6 validity/quality dimensions + hard-gate flags on stage_a_requests
+//     and updates BillingQuality to RECONCILED_ACTUAL on Sub2API reconciliation.
+//  3. StageAStore metered dispatch rejects malformed tool-call IDs (blank/duplicate) instead of
+//     returning the response for tool dispatch, persisting HardGateBlocked=true and
+//     ToolExecutionValidity=MALFORMED_CALL.
+//  4. Committing an exploration attempt without an ArmReceipt records StatExcludedOutcomeMissing on
+//     stage_a_attempts while keeping IncludedInITT=true.
+func TestProviderConsumerConvergence_OutcomeMissingPersistenceAndStageAHardGate(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Second)
+
+	// 1. OutcomeRecorded=false MUST yield StatExcludedOutcomeMissing even when usage is exact!
+	_, resolvedExact := setupMockProviderModel(t, "openai-compatible", eca.StageAModelDeepSeekV41Flash, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprint(w, `data: {"id":"exact-pending","model":"deepseek-v4.1-flash","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":40,"completion_tokens":10,"prompt_tokens_details":{"cached_tokens":10},"completion_tokens_details":{"reasoning_tokens":2},"total_tokens":50}}`+"\n\ndata: [DONE]\n\n")
+	})
+	provExact, err := provider.FromModel(resolvedExact, provider.Options{})
+	if err != nil {
+		t.Fatalf("FromModel: %v", err)
+	}
+	respExact, err := provExact.Complete(ctx, protocol.ProviderRequest{Messages: []protocol.Message{{Role: "user", Content: "hi"}}})
+	if err != nil {
+		t.Fatalf("Complete: %v", err)
+	}
+	evalNoOutcome := eca.EvaluateCanonicalProviderResponse(eca.CanonicalProviderRequestContext{
+		RequestID: "req-pending", RouteID: eca.StageARouteID(resolvedExact), ExpectedModelID: eca.StageAModelDeepSeekV41Flash,
+		HTTPStatus: http.StatusOK, RoundTrips: 1, CacheInclusiveInPrompt: true, OutcomeRecorded: false,
+	}, respExact, nil)
+	if !evalNoOutcome.UsageConfirmed || evalNoOutcome.UsageQuality != eca.UsageExactConfirmed ||
+		evalNoOutcome.StatisticalEligibility != eca.StatExcludedOutcomeMissing {
+		t.Fatalf("OutcomeRecorded=false must yield StatExcludedOutcomeMissing, got %+v", evalNoOutcome)
+	}
+	if got := eca.EvaluateTaskStatisticalEligibility(evalNoOutcome, true); got != eca.StatEligible {
+		t.Fatalf("EvaluateTaskStatisticalEligibility(true) must promote exact response to ELIGIBLE, got %s", got)
+	}
+
+	// 2. StageAStore persists all 6 dimensions + hard-gate flags on stage_a_requests and BillingQuality updates on Sub2API reconciliation.
+	refGood, resolvedGood := setupMockProviderModel(t, "openai-compatible", eca.StageAModelDeepSeekV41Flash, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprint(w, `data: {"id":"hs-exact","model":"deepseek-v4.1-flash","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":42,"completion_tokens":3,"prompt_tokens_details":{"cached_tokens":12},"completion_tokens_details":{"reasoning_tokens":1},"total_tokens":45}}`+"\n\ndata: [DONE]\n\n")
+	})
+	storeDir := t.TempDir()
+	hintText := "cognitive_hint: locator=sess_1#1"
+	placeboText := "placebo_note: neutral_pad_token_01"
+	hintHash := eca.ComputeStageASHA256Digest([]byte(hintText))
+	placeboHash := eca.ComputeStageASHA256Digest([]byte(placeboText))
+	manifest := eca.BuildPhase3CorpusSpec()
+	makePreregReq := func(jobID, routeID string) eca.StageAPreregistrationRequest {
+		return eca.StageAPreregistrationRequest{
+			JobID:                  jobID,
+			CoreCandidateSHA:       "fe213c2e90d2399953eebb73269adbb543fc52f8",
+			PrecedentLibrarySHA256: eca.ComputeStageASHA256Digest([]byte("frozen-stage-a-precedent-library-v1")),
+			ModelID:                eca.StageAModelDeepSeekV41Flash,
+			RouteID:                routeID,
+			ThinkingMode:           "default_unweakened",
+			InitialTemplates: eca.StageATemplateBinding{
+				Revision:              1,
+				PromptTemplateID:      "aci-locator-v1",
+				PromptTemplateSHA256:  hintHash,
+				PlaceboTemplateID:     "aci-placebo-v1",
+				PlaceboTemplateSHA256: placeboHash,
+				TokenizerSHA256:       eca.ComputeStageASHA256Digest([]byte("deepseek-v4.1-flash-bpe-tokenizer-v1")),
+			},
+			Now: now,
+		}
+	}
+	store, spec, err := eca.PreregisterStageAOptionA(ctx, filepath.Join(storeDir, "stage_a.db"), &manifest, eca.FrozenPhase3CorpusManifestSHA256, makePreregReq("stage-a-dim-persist", eca.StageARouteID(resolvedGood)))
+	if err != nil {
+		t.Fatalf("PreregisterStageAOptionA: %v", err)
+	}
+	defer func() { _ = store.Close() }()
+	auth := stageATestOwnerAuth(spec, now)
+	hsPlan, err := store.BeginHandshakeRun(ctx, auth, 1, now)
+	if err != nil {
+		t.Fatalf("BeginHandshakeRun: %v", err)
+	}
+	if _, err := store.ExecuteStageAHandshake(ctx, auth, hsPlan.AttemptID, refGood, hintText, placeboText); err != nil {
+		t.Fatalf("ExecuteStageAHandshake: %v", err)
+	}
+	reqs, err := store.ListRequests(ctx)
+	if err != nil || len(reqs) != 2 {
+		t.Fatalf("ListRequests: len=%d err=%v", len(reqs), err)
+	}
+	for _, r := range reqs {
+		if r.ExecutionValidity != eca.ExecutionValid ||
+			r.ToolExecutionValidity != eca.ToolExecutionNotApplicable ||
+			r.IdentityValidity != eca.IdentityValid ||
+			r.UsageQuality != eca.UsageExactConfirmed ||
+			r.BillingQuality != eca.BillingUnknown ||
+			r.StatisticalEligibility != eca.StatExcludedOutcomeMissing ||
+			r.HardGateBlocked {
+			t.Fatalf("persisted 6 dimensions mismatch on Stage A request %s: %+v", r.RequestID, r)
+		}
+	}
+	if err := store.ReconcileSub2APIBilling(ctx, reqs[0].RequestID, "sub2api-bill-001", 0.00042); err != nil {
+		t.Fatalf("ReconcileSub2APIBilling: %v", err)
+	}
+	reqsAfterBill, _ := store.ListRequests(ctx)
+	if reqsAfterBill[0].BillingQuality != eca.BillingReconciledActual {
+		t.Fatalf("expected BillingQuality=RECONCILED_ACTUAL after Sub2API billing reconciliation, got %s", reqsAfterBill[0].BillingQuality)
+	}
+
+	// 3. StageAStore metered dispatch MUST block malformed duplicate/blank tool-call IDs (SOL-P1-2).
+	for _, tc := range []struct {
+		name       string
+		toolCalls  string
+		wantReason string
+	}{
+		{"blank_id", `[{"index":0,"id":"","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"a.go\"}"}}]`, "MALFORMED_TOOL_CALL_MISSING_ID"},
+		{"duplicate_id", `[{"index":0,"id":"same_id","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"a.go\"}"}},{"index":1,"id":"same_id","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"b.go\"}"}}]`, "MALFORMED_TOOL_CALL_DUPLICATE_ID"},
+	} {
+		t.Run("stage_a_blocks_"+tc.name, func(t *testing.T) {
+			refBad, resolvedBad := setupMockProviderModel(t, "openai-compatible", eca.StageAModelDeepSeekV41Flash, func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = fmt.Fprintf(w, `data: {"id":"hs-bad-tc","model":"deepseek-v4.1-flash","choices":[{"index":0,"delta":{"tool_calls":%s},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":42,"completion_tokens":3,"total_tokens":45}}`+"\n\ndata: [DONE]\n\n", tc.toolCalls)
+			})
+			d := t.TempDir()
+			stBad, specBad, err := eca.PreregisterStageAOptionA(ctx, filepath.Join(d, "stage_a.db"), &manifest, eca.FrozenPhase3CorpusManifestSHA256, makePreregReq("stage-a-bad-tc-"+tc.name, eca.StageARouteID(resolvedBad)))
+			if err != nil {
+				t.Fatalf("PreregisterStageAOptionA: %v", err)
+			}
+			defer func() { _ = stBad.Close() }()
+			authBad := stageATestOwnerAuth(specBad, now)
+			planBad, err := stBad.BeginHandshakeRun(ctx, authBad, 1, now)
+			if err != nil {
+				t.Fatalf("BeginHandshakeRun: %v", err)
+			}
+			if _, err := stBad.ExecuteStageAHandshake(ctx, authBad, planBad.AttemptID, refBad, hintText, placeboText); err == nil {
+				t.Fatalf("Stage A must reject response with %s instead of returning resp for dispatch", tc.name)
+			}
+			badReqs, err := stBad.ListRequests(ctx)
+			if err != nil || len(badReqs) != 1 {
+				t.Fatalf("expected 1 settled blocked request, got len=%d err=%v", len(badReqs), err)
+			}
+			if !badReqs[0].HardGateBlocked || badReqs[0].HardGateReason != tc.wantReason ||
+				badReqs[0].ToolExecutionValidity != eca.ToolExecutionMalformedCall ||
+				badReqs[0].ExecutionValidity != eca.ExecutionInvalid ||
+				badReqs[0].StatisticalEligibility != eca.StatExcludedExecutionInvalid {
+				t.Fatalf("malformed tool-call request persistence mismatch: %+v", badReqs[0])
+			}
+		})
+	}
 }
 
 var _ = errors.Is

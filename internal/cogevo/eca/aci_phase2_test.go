@@ -497,8 +497,8 @@ func TestACIPhase2_02_AuthoritativePublicEvidenceAdapter(t *testing.T) {
 	if !containsSlice(stepsAfter[4].NewlyReadPrecedentIDs, "prec_s1") || !containsSlice(stepsAfter[4].NewlyReadLocators, "prec_s1#s3-4") {
 		t.Fatalf("step 5 expected structured recall read extraction, got ids=%v locs=%v", stepsAfter[4].NewlyReadPrecedentIDs, stepsAfter[4].NewlyReadLocators)
 	}
-	if stepsAfter[4].EvidenceAudit == nil || len(stepsAfter[4].EvidenceAudit.Fields) != 12 {
-		t.Fatalf("expected 12 EvidenceAudit fields on step 5")
+	if stepsAfter[4].EvidenceAudit == nil || len(stepsAfter[4].EvidenceAudit.Fields) != 14 {
+		t.Fatalf("expected 14 EvidenceAudit fields on step 5, got %d", len(stepsAfter[4].EvidenceAudit.Fields))
 	}
 
 	// Out-of-order delayed tool result, assistant-only TaskState monotonicity, Denied exclusion, and echo pytest guard.

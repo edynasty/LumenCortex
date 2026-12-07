@@ -460,6 +460,7 @@ type StageAAttemptRecord struct {
 	OriginalRequestID        string                   `json:"originalRequestId,omitempty"`
 	RecoveryReason           string                   `json:"recoveryReason,omitempty"`
 	Status                   StageAAttemptStatus      `json:"status"`
+	StatisticalEligibility   StatisticalEligibility   `json:"statisticalEligibility,omitempty"`
 	IncludedInITT            bool                     `json:"includedInItt"`
 	HasUnconfirmedAccounting bool                     `json:"hasUnconfirmedAccounting"`
 	SessionID                string                   `json:"sessionId,omitempty"`
@@ -507,8 +508,16 @@ type StageARequestSettlement struct {
 	PositiveTotalDiscrepancy bool                     // true ONLY when raw wire total_tokens strictly exceeded prompt + completion
 	WireUsageEvidence        *StageAWireUsageEvidence // minimal raw-wire counters + correlation metadata (never bodies/reasoning text)
 	SourceEvidenceRef        string                   // append-only provenance reference for unconfirmed-usage reconciliation
-	UsageConfirmed           bool                     // false => stays locked fail-closed until reconciled
-	CatalogEstimateUSD     *float64 // catalog list-price reference ONLY; NEVER written as ActualCostUSD
+	UsageConfirmed           bool                       // false => stays locked fail-closed until reconciled
+	ExecutionValidity        ExecutionValidity          // decoupled execution dimension
+	ToolExecutionValidity    ToolExecutionValidity      // decoupled tool-call dimension
+	IdentityValidity         ExperimentIdentityValidity // decoupled experiment-identity dimension
+	UsageQuality             UsageQuality               // decoupled usage-quality dimension
+	BillingQuality           BillingQuality             // decoupled billing-quality dimension
+	StatisticalEligibility   StatisticalEligibility     // decoupled statistical-eligibility dimension
+	HardGateBlocked          bool                       // true on hard-gate violation (malformed tool call, model drift, etc.)
+	HardGateReason           string                     // machine-readable hard-gate reason
+	CatalogEstimateUSD       *float64                   // catalog list-price reference ONLY; NEVER written as ActualCostUSD
 	WallDurationMS         int64
 	ExcludedUpstreamWaitMS int64
 	EffectiveTimeKnown     bool // false => EffectiveTimeMS remains nil (UNKNOWN)
@@ -541,9 +550,17 @@ type StageARequestRecord struct {
 	TotalTokens              *int64                   `json:"totalTokens,omitempty"` // nil => UNKNOWN
 	PositiveTotalDiscrepancy bool                     `json:"positiveTotalDiscrepancy,omitempty"`
 	WireUsageEvidence        *StageAWireUsageEvidence `json:"wireUsageEvidence,omitempty"`
-	UsageConfirmed           bool                     `json:"usageConfirmed"`
-	UnconfirmedLocked      bool                `json:"unconfirmedLocked"`
-	Sub2APIBillingRecordID string              `json:"sub2apiBillingRecordId,omitempty"`
+	UsageConfirmed           bool                       `json:"usageConfirmed"`
+	UnconfirmedLocked        bool                       `json:"unconfirmedLocked"`
+	ExecutionValidity        ExecutionValidity          `json:"executionValidity,omitempty"`
+	ToolExecutionValidity    ToolExecutionValidity      `json:"toolExecutionValidity,omitempty"`
+	IdentityValidity         ExperimentIdentityValidity `json:"identityValidity,omitempty"`
+	UsageQuality             UsageQuality               `json:"usageQuality,omitempty"`
+	BillingQuality           BillingQuality             `json:"billingQuality,omitempty"`
+	StatisticalEligibility   StatisticalEligibility     `json:"statisticalEligibility,omitempty"`
+	HardGateBlocked          bool                       `json:"hardGateBlocked,omitempty"`
+	HardGateReason           string                     `json:"hardGateReason,omitempty"`
+	Sub2APIBillingRecordID   string                     `json:"sub2apiBillingRecordId,omitempty"`
 	Sub2APIActualCostUSD   *float64            `json:"sub2apiActualCostUsd,omitempty"` // Sub2API billing ONLY; nil => UNKNOWN
 	CatalogEstimateUSD     *float64            `json:"catalogEstimateUsd,omitempty"`   // list-price reference ONLY
 	WallDurationMS         int64               `json:"wallDurationMs"`
@@ -605,6 +622,7 @@ type StageAPairOutcome struct {
 	TreatmentPassed        *bool                         `json:"treatmentPassed,omitempty"`
 	PairedHarm             *bool                         `json:"pairedHarm,omitempty"` // true iff baseline=1 && treatment=0
 	EmpiricalOutcomeRecord *NEVIExplorationOutcomeRecord `json:"empiricalOutcomeRecord,omitempty"`
+	StatisticalEligibility StatisticalEligibility        `json:"statisticalEligibility,omitempty"`
 	BaselineAccounting     StageAAccountingSummary       `json:"baselineAccounting"`
 	TreatmentAccounting    StageAAccountingSummary       `json:"treatmentAccounting"`
 	LinkedAtUTC            string                        `json:"linkedAtUtc"`
@@ -685,6 +703,7 @@ CREATE TABLE IF NOT EXISTS stage_a_attempts (
 	dispatch_claimed INTEGER NOT NULL DEFAULT 0,
 	handshake_template_binding TEXT NOT NULL DEFAULT '',
 	status TEXT NOT NULL,
+	statistical_eligibility TEXT NOT NULL DEFAULT '',
 	in_flight_lock INTEGER NOT NULL DEFAULT 1,
 	included_in_itt INTEGER NOT NULL DEFAULT 1,
 	has_unconfirmed_accounting INTEGER NOT NULL DEFAULT 0,
@@ -739,6 +758,14 @@ CREATE TABLE IF NOT EXISTS stage_a_requests (
 	wire_usage_evidence_json TEXT NOT NULL DEFAULT '',
 	usage_confirmed INTEGER NOT NULL DEFAULT 0,
 	unconfirmed_locked INTEGER NOT NULL DEFAULT 0,
+	execution_validity TEXT NOT NULL DEFAULT '',
+	tool_execution_validity TEXT NOT NULL DEFAULT '',
+	identity_validity TEXT NOT NULL DEFAULT '',
+	usage_quality TEXT NOT NULL DEFAULT '',
+	billing_quality TEXT NOT NULL DEFAULT '',
+	statistical_eligibility TEXT NOT NULL DEFAULT '',
+	hard_gate_blocked INTEGER NOT NULL DEFAULT 0,
+	hard_gate_reason TEXT NOT NULL DEFAULT '',
 	sub2api_billing_record_id TEXT NOT NULL DEFAULT '',
 	sub2api_actual_cost_usd REAL,
 	catalog_estimate_usd REAL,
@@ -2212,13 +2239,17 @@ func (s *StageAStore) CommitBaselineRun(
 	vpInt := boolToInt(launch.VerifierPassed)
 	viInt := boolToInt(launch.VerifierInfraFailed)
 	settledStatus, failClass := stageAVerifierSettlement(launch)
+	attemptElig, err := s.computeAttemptStatisticalEligibilityLocked(ctx, tx, attemptID, !launch.VerifierInfraFailed, launch.VerifierInfraFailed)
+	if err != nil {
+		return StageAAttemptRecord{}, s.latchPersistenceHaltLocked("compute baseline statistical eligibility", err)
+	}
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE stage_a_attempts
-		SET status = ?, failure_class = ?, session_id = ?, verifier_passed = ?, verifier_infra_failed = ?,
+		SET status = ?, statistical_eligibility = ?, failure_class = ?, session_id = ?, verifier_passed = ?, verifier_infra_failed = ?,
 		    launch_record_json = ?, launch_seal_hex = ?, arm_receipt_json = ?,
 		    wall_duration_ms = ?, excluded_upstream_wait_ms = ?, effective_time_ms = ?, finished_at_utc = ?
 		WHERE attempt_id = ?
-	`, settledStatus, failClass, launch.SessionID, vpInt, viInt, launchJSON, sealHex, receiptJSON,
+	`, settledStatus, string(attemptElig), failClass, launch.SessionID, vpInt, viInt, launchJSON, sealHex, receiptJSON,
 		wallDurationMS, excludedUpstreamWaitMS, effNull, now.UTC().Format(time.RFC3339Nano), attemptID); err != nil {
 		return StageAAttemptRecord{}, s.latchPersistenceHaltLocked("update committed baseline", err)
 	}
@@ -2288,11 +2319,11 @@ func (s *StageAStore) FailAttemptInfra(
 	effNull := computeEffectiveTimeNullInt(wallDurationMS, excludedUpstreamWaitMS, effectiveTimeKnown)
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE stage_a_attempts
-		SET status = 'infra_failed', failure_class = ?, original_request_id = ?, recovery_reason = ?,
+		SET status = 'infra_failed', statistical_eligibility = ?, failure_class = ?, original_request_id = ?, recovery_reason = ?,
 		    has_unconfirmed_accounting = ?, wall_duration_ms = ?, excluded_upstream_wait_ms = ?,
 		    effective_time_ms = ?, finished_at_utc = ?
 		WHERE attempt_id = ?
-	`, string(failureClass), strings.TrimSpace(originalRequestID), strings.TrimSpace(reason),
+	`, string(StatExcludedExecutionInvalid), string(failureClass), strings.TrimSpace(originalRequestID), strings.TrimSpace(reason),
 		hasUnconf, wallDurationMS, excludedUpstreamWaitMS, effNull, now.UTC().Format(time.RFC3339Nano), attemptID); err != nil {
 		return StageAAttemptRecord{}, s.latchPersistenceHaltLocked("mark infra failed", err)
 	}
@@ -2938,18 +2969,25 @@ func (s *StageAStore) CommitExplorationRun(
 	vpInt := boolToInt(launch.VerifierPassed)
 	viInt := boolToInt(launch.VerifierInfraFailed)
 	settledStatus, failClass := stageAVerifierSettlement(launch)
+	outcomeRecorded := !launch.VerifierInfraFailed && launch.ArmReceipt != nil
+	attemptElig, err := s.computeAttemptStatisticalEligibilityLocked(ctx, tx, attemptID, outcomeRecorded, launch.VerifierInfraFailed)
+	if err != nil {
+		return StageAPairOutcome{}, s.latchPersistenceHaltLocked("compute exploration statistical eligibility", err)
+	}
 	nowStr := now.UTC().Format(time.RFC3339Nano)
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE stage_a_attempts
-		SET status = ?, failure_class = ?, session_id = ?, verifier_passed = ?, verifier_infra_failed = ?,
+		SET status = ?, statistical_eligibility = ?, failure_class = ?, session_id = ?, verifier_passed = ?, verifier_infra_failed = ?,
 		    launch_record_json = ?, launch_seal_hex = ?, arm_receipt_json = ?,
 		    wall_duration_ms = ?, excluded_upstream_wait_ms = ?, effective_time_ms = ?, finished_at_utc = ?
 		WHERE attempt_id = ?
-	`, settledStatus, failClass, launch.SessionID, vpInt, viInt, launchJSON, sealHex, receiptJSON,
+	`, settledStatus, string(attemptElig), failClass, launch.SessionID, vpInt, viInt, launchJSON, sealHex, receiptJSON,
 		wallDurationMS, excludedUpstreamWaitMS, effNull, nowStr, attemptID); err != nil {
 		return StageAPairOutcome{}, s.latchPersistenceHaltLocked("update committed exploration", err)
 	}
-	// Keep all attempts in ITT, but credit no paired verdict without delivered treatment.
+	// Keep all attempts in ITT with explicit statistical eligibility (EXCLUDED_OUTCOME_MISSING
+	// when ArmReceipt is absent, EXCLUDED_EXECUTION_INVALID on verifier infra failure), and credit
+	// no paired verdict without delivered treatment.
 	if launch.VerifierInfraFailed || launch.ArmReceipt == nil {
 		if err := tx.Commit(); err != nil {
 			return StageAPairOutcome{}, s.latchPersistenceHaltLocked("commit A.2 without paired verdict", err)
@@ -3028,6 +3066,7 @@ func (s *StageAStore) CommitExplorationRun(
 		TreatmentPassed:        treatPassedPtr,
 		PairedHarm:             harmPtr,
 		EmpiricalOutcomeRecord: empRecPtr,
+		StatisticalEligibility: attemptElig,
 		BaselineAccounting:     baseAcc,
 		TreatmentAccounting:    treatAcc,
 		LinkedAtUTC:            nowStr,
@@ -3343,6 +3382,55 @@ func (s *StageAStore) settleRequest(ctx context.Context, st StageARequestSettlem
 		unconfLocked = 1
 	}
 
+	// Persist all 6 decoupled validity/quality dimensions + hard-gate flags (defaulting
+	// cleanly for legacy/direct callers that omit the dimension fields on StageARequestSettlement).
+	execVal := st.ExecutionValidity
+	if execVal == "" {
+		if st.Status == StageARequestFailed {
+			execVal = ExecutionInfraError
+		} else {
+			execVal = ExecutionValid
+		}
+	}
+	toolVal := st.ToolExecutionValidity
+	if toolVal == "" {
+		toolVal = ToolExecutionNotApplicable
+	}
+	idVal := st.IdentityValidity
+	if idVal == "" {
+		idVal = IdentityValid
+	}
+	usageQual := st.UsageQuality
+	if usageQual == "" {
+		switch {
+		case st.UsageConfirmed && st.PositiveTotalDiscrepancy:
+			usageQual = UsagePositiveDiscrepancyConfirmed
+		case st.UsageConfirmed:
+			usageQual = UsageExactConfirmed
+		case st.Status == StageARequestFailed:
+			usageQual = UsageAbsentUnconfirmed
+		default:
+			usageQual = UsageAnomalousUnconfirmed
+		}
+	}
+	billQual := st.BillingQuality
+	if billQual == "" {
+		billQual = BillingUnknown
+	}
+	statElig := st.StatisticalEligibility
+	if statElig == "" {
+		switch {
+		case st.HardGateBlocked || execVal != ExecutionValid:
+			statElig = StatExcludedExecutionInvalid
+		case idVal != IdentityValid:
+			statElig = StatExcludedIdentityInvalid
+		case !st.UsageConfirmed:
+			statElig = StatExcludedUsageUnconfirmed
+		default:
+			statElig = StatExcludedOutcomeMissing
+		}
+	}
+
 	effNull := computeEffectiveTimeNullInt(st.WallDurationMS, st.ExcludedUpstreamWaitMS, st.EffectiveTimeKnown)
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE stage_a_requests
@@ -3351,7 +3439,11 @@ func (s *StageAStore) settleRequest(ctx context.Context, st StageARequestSettlem
 		    prompt_tokens = ?, completion_tokens = ?, cache_read_tokens = ?, cache_write_tokens = ?,
 		    cache_inclusive_in_prompt = ?, reasoning_tokens = ?, extra_tokens = ?, total_tokens = ?,
 		    positive_total_discrepancy = ?, wire_usage_evidence_json = ?,
-		    usage_confirmed = ?, unconfirmed_locked = ?, catalog_estimate_usd = ?,
+		    usage_confirmed = ?, unconfirmed_locked = ?,
+		    execution_validity = ?, tool_execution_validity = ?, identity_validity = ?,
+		    usage_quality = ?, billing_quality = ?, statistical_eligibility = ?,
+		    hard_gate_blocked = ?, hard_gate_reason = ?,
+		    catalog_estimate_usd = ?,
 		    wall_duration_ms = ?, excluded_upstream_wait_ms = ?, effective_time_ms = ?, finished_at_utc = ?
 		WHERE request_id = ?
 	`, newForwarded, string(st.Status), strings.TrimSpace(st.UpstreamProviderID), validatedObsModel,
@@ -3361,6 +3453,9 @@ func (s *StageAStore) settleRequest(ctx context.Context, st StageARequestSettlem
 		boolToInt(st.CacheInclusiveInPrompt), int64PtrToNullInt(st.ReasoningTokens), st.ExtraTokens,
 		int64PtrToNullInt(totalTok), boolToInt(st.PositiveTotalDiscrepancy), wireEvidenceJSON,
 		boolToInt(st.UsageConfirmed), unconfLocked,
+		string(execVal), string(toolVal), string(idVal),
+		string(usageQual), string(billQual), string(statElig),
+		boolToInt(st.HardGateBlocked), strings.TrimSpace(st.HardGateReason),
 		float64PtrToNullFloat(st.CatalogEstimateUSD),
 		st.WallDurationMS, st.ExcludedUpstreamWaitMS, effNull, finished.Format(time.RFC3339Nano),
 		st.RequestID); err != nil {
@@ -3555,18 +3650,23 @@ func (s *StageAStore) ReconcileUnconfirmedRequestUsage(ctx context.Context, st S
 	if obsModel == "" && st.WireUsageEvidence != nil {
 		obsModel = strings.TrimSpace(st.WireUsageEvidence.ObservedResponseModel)
 	}
+	recUsageQual := UsageExactConfirmed
+	if st.PositiveTotalDiscrepancy {
+		recUsageQual = UsagePositiveDiscrepancyConfirmed
+	}
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE stage_a_requests
 		SET prompt_tokens = ?, completion_tokens = ?, cache_read_tokens = ?, cache_write_tokens = ?,
 		    cache_inclusive_in_prompt = ?, reasoning_tokens = ?, extra_tokens = ?, total_tokens = ?,
 		    positive_total_discrepancy = ?, wire_usage_evidence_json = ?,
-		    upstream_response_model = ?, usage_confirmed = 1, unconfirmed_locked = 0
+		    upstream_response_model = ?, usage_confirmed = 1, unconfirmed_locked = 0,
+		    usage_quality = ?
 		WHERE request_id = ?
 	`, int64PtrToNullInt(st.PromptTokens), int64PtrToNullInt(st.CompletionTokens),
 		int64PtrToNullInt(st.CacheReadTokens), int64PtrToNullInt(st.CacheWriteTokens),
 		boolToInt(st.CacheInclusiveInPrompt), int64PtrToNullInt(st.ReasoningTokens), st.ExtraTokens,
 		int64PtrToNullInt(totalTok), boolToInt(st.PositiveTotalDiscrepancy), wireEvidenceJSON,
-		obsModel, st.RequestID); err != nil {
+		obsModel, string(recUsageQual), st.RequestID); err != nil {
 		return s.latchPersistenceHaltLocked("reconcile request usage", err)
 	}
 
@@ -3676,6 +3776,48 @@ func ensureStageACompatSchema(ctx context.Context, db *sql.DB) error {
 			return err
 		}
 	}
+	for _, colDDL := range []struct {
+		name string
+		ddl  string
+	}{
+		{"execution_validity", `ALTER TABLE stage_a_requests ADD COLUMN execution_validity TEXT NOT NULL DEFAULT ''`},
+		{"tool_execution_validity", `ALTER TABLE stage_a_requests ADD COLUMN tool_execution_validity TEXT NOT NULL DEFAULT ''`},
+		{"identity_validity", `ALTER TABLE stage_a_requests ADD COLUMN identity_validity TEXT NOT NULL DEFAULT ''`},
+		{"usage_quality", `ALTER TABLE stage_a_requests ADD COLUMN usage_quality TEXT NOT NULL DEFAULT ''`},
+		{"billing_quality", `ALTER TABLE stage_a_requests ADD COLUMN billing_quality TEXT NOT NULL DEFAULT ''`},
+		{"statistical_eligibility", `ALTER TABLE stage_a_requests ADD COLUMN statistical_eligibility TEXT NOT NULL DEFAULT ''`},
+		{"hard_gate_blocked", `ALTER TABLE stage_a_requests ADD COLUMN hard_gate_blocked INTEGER NOT NULL DEFAULT 0`},
+		{"hard_gate_reason", `ALTER TABLE stage_a_requests ADD COLUMN hard_gate_reason TEXT NOT NULL DEFAULT ''`},
+	} {
+		if !cols[colDDL.name] {
+			if _, err := db.ExecContext(ctx, colDDL.ddl); err != nil {
+				return err
+			}
+		}
+	}
+	attRows, err := db.QueryContext(ctx, `PRAGMA table_info(stage_a_attempts)`)
+	if err != nil {
+		return err
+	}
+	attCols := map[string]bool{}
+	for attRows.Next() {
+		var cid int
+		var name, ctype string
+		var notNull int
+		var dflt sql.NullString
+		var pk int
+		if err := attRows.Scan(&cid, &name, &ctype, &notNull, &dflt, &pk); err != nil {
+			_ = attRows.Close()
+			return err
+		}
+		attCols[name] = true
+	}
+	_ = attRows.Close()
+	if !attCols["statistical_eligibility"] {
+		if _, err := db.ExecContext(ctx, `ALTER TABLE stage_a_attempts ADD COLUMN statistical_eligibility TEXT NOT NULL DEFAULT ''`); err != nil {
+			return err
+		}
+	}
 	var recTableCount int
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'stage_a_usage_reconciliations'`).Scan(&recTableCount); err != nil {
 		return err
@@ -3756,7 +3898,7 @@ func (s *StageAStore) ReconcileSub2APIBilling(ctx context.Context, requestID, su
 	if !errors.Is(err, sql.ErrNoRows) {
 		return s.latchPersistenceHaltLocked("check billing uniqueness", err)
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE stage_a_requests SET sub2api_billing_record_id = ?, sub2api_actual_cost_usd = ? WHERE request_id = ?`, billingID, actualCostUSD, requestID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE stage_a_requests SET sub2api_billing_record_id = ?, sub2api_actual_cost_usd = ?, billing_quality = ? WHERE request_id = ?`, billingID, actualCostUSD, string(BillingReconciledActual), requestID); err != nil {
 		return s.latchPersistenceHaltLocked("update sub2api billing", err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -4082,6 +4224,9 @@ func (s *StageAStore) ListRequests(ctx context.Context) ([]StageARequestRecord, 
 		       cache_read_tokens, cache_write_tokens, cache_inclusive_in_prompt,
 		       reasoning_tokens, extra_tokens, total_tokens, positive_total_discrepancy, wire_usage_evidence_json,
 		       usage_confirmed, unconfirmed_locked,
+		       execution_validity, tool_execution_validity, identity_validity,
+		       usage_quality, billing_quality, statistical_eligibility,
+		       hard_gate_blocked, hard_gate_reason,
 		       sub2api_billing_record_id, sub2api_actual_cost_usd, catalog_estimate_usd,
 		       wall_duration_ms, excluded_upstream_wait_ms, effective_time_ms,
 		       started_at_utc, finished_at_utc
@@ -4096,8 +4241,10 @@ func (s *StageAStore) ListRequests(ctx context.Context) ([]StageARequestRecord, 
 		var (
 			r                                    StageARequestRecord
 			phaseStr, statusStr, failStr         string
+			execValStr, toolValStr, idValStr     string
+			usageQualStr, billQualStr, eligStr   string
 			isRetry, cacheInc, posDisc           int
-			uConf, uLock                         int
+			uConf, uLock, hardBlocked            int
 			pTok, cTok, crTok, cwTok, rTok, tTok sql.NullInt64
 			evJSON                               string
 			actUSD, catUSD                       sql.NullFloat64
@@ -4109,6 +4256,9 @@ func (s *StageAStore) ListRequests(ctx context.Context) ([]StageARequestRecord, 
 			&r.FinishReason, &failStr, &pTok, &cTok,
 			&crTok, &cwTok, &cacheInc,
 			&rTok, &r.ExtraTokens, &tTok, &posDisc, &evJSON, &uConf, &uLock,
+			&execValStr, &toolValStr, &idValStr,
+			&usageQualStr, &billQualStr, &eligStr,
+			&hardBlocked, &r.HardGateReason,
 			&r.Sub2APIBillingRecordID, &actUSD, &catUSD,
 			&r.WallDurationMS, &r.ExcludedUpstreamWaitMS, &effMS,
 			&r.StartedAtUTC, &r.FinishedAtUTC,
@@ -4118,6 +4268,13 @@ func (s *StageAStore) ListRequests(ctx context.Context) ([]StageARequestRecord, 
 		r.Phase = StageAPhase(phaseStr)
 		r.Status = StageARequestStatus(statusStr)
 		r.FailureClass = StageAFailureClass(failStr)
+		r.ExecutionValidity = ExecutionValidity(execValStr)
+		r.ToolExecutionValidity = ToolExecutionValidity(toolValStr)
+		r.IdentityValidity = ExperimentIdentityValidity(idValStr)
+		r.UsageQuality = UsageQuality(usageQualStr)
+		r.BillingQuality = BillingQuality(billQualStr)
+		r.StatisticalEligibility = StatisticalEligibility(eligStr)
+		r.HardGateBlocked = hardBlocked == 1
 		r.IsRetry = isRetry == 1
 		r.CacheInclusiveInPrompt = cacheInc == 1
 		r.PositiveTotalDiscrepancy = posDisc == 1
@@ -4144,20 +4301,91 @@ func (s *StageAStore) ListRequests(ctx context.Context) ([]StageARequestRecord, 
 	return out, nil
 }
 
+func (s *StageAStore) computeAttemptStatisticalEligibilityLocked(
+	ctx context.Context,
+	q queryRower,
+	attemptID string,
+	outcomeRecorded bool,
+	verifierInfraFailed bool,
+) (StatisticalEligibility, error) {
+	if verifierInfraFailed {
+		return StatExcludedExecutionInvalid, nil
+	}
+	rows, err := q.QueryContext(ctx, `
+		SELECT status, usage_confirmed, unconfirmed_locked, positive_total_discrepancy,
+		       cache_read_tokens, cache_write_tokens, reasoning_tokens,
+		       execution_validity, tool_execution_validity, identity_validity, hard_gate_blocked
+		FROM stage_a_requests WHERE attempt_id = ?
+	`, attemptID)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = rows.Close() }()
+
+	var (
+		hasExecInvalid      bool
+		hasIdentityInvalid  bool
+		hasUsageUnconfirmed bool
+		hasDisclosure       bool
+	)
+	for rows.Next() {
+		var (
+			statusStr, execStr, toolStr, idStr string
+			uConf, uLock, posDisc, hardBlocked int
+			crTok, cwTok, rTok                 sql.NullInt64
+		)
+		if err := rows.Scan(&statusStr, &uConf, &uLock, &posDisc, &crTok, &cwTok, &rTok, &execStr, &toolStr, &idStr, &hardBlocked); err != nil {
+			return "", err
+		}
+		if hardBlocked == 1 ||
+			(execStr != "" && ExecutionValidity(execStr) != ExecutionValid) ||
+			ToolExecutionValidity(toolStr) == ToolExecutionMalformedCall ||
+			ToolExecutionValidity(toolStr) == ToolExecutionPermissionDenied {
+			hasExecInvalid = true
+		}
+		if idStr != "" && ExperimentIdentityValidity(idStr) != IdentityValid {
+			hasIdentityInvalid = true
+		}
+		if uConf != 1 || uLock == 1 {
+			hasUsageUnconfirmed = true
+		}
+		if posDisc == 1 || (!crTok.Valid && !cwTok.Valid) || !rTok.Valid {
+			hasDisclosure = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return "", err
+	}
+	switch {
+	case hasExecInvalid:
+		return StatExcludedExecutionInvalid, nil
+	case hasIdentityInvalid:
+		return StatExcludedIdentityInvalid, nil
+	case hasUsageUnconfirmed:
+		return StatExcludedUsageUnconfirmed, nil
+	case !outcomeRecorded:
+		return StatExcludedOutcomeMissing, nil
+	case hasDisclosure:
+		return StatEligibleWithDisclosure, nil
+	default:
+		return StatEligible, nil
+	}
+}
+
 func (s *StageAStore) loadAttemptLocked(ctx context.Context, q queryRower, attemptID string) (StageAAttemptRecord, error) {
 	var (
-		r                                 StageAAttemptRecord
-		phaseStr, armStr, failStr, stStr  string
-		isRec, inITT, hasUnconf           int
-		vpNull, viNull                    sql.NullInt64
-		launchJSON, sealHex, receiptJSON  string
-		hsHint, hsPlacebo, hsDelta, effMS sql.NullInt64
+		r                                         StageAAttemptRecord
+		phaseStr, armStr, failStr, stStr, eligStr string
+		isRec, inITT, hasUnconf                   int
+		vpNull, viNull                            sql.NullInt64
+		launchJSON, sealHex, receiptJSON          string
+		hsHint, hsPlacebo, hsDelta, effMS         sql.NullInt64
 	)
 	err := q.QueryRowContext(ctx, `
 		SELECT attempt_id, phase, task_id, pair_id, assigned_arm, propensity,
 		       logical_run_slot, attempt_number, is_recovery, original_attempt_id,
 		       failure_class, original_request_id, recovery_reason,
-		       status, included_in_itt, has_unconfirmed_accounting, session_id,
+		       status, statistical_eligibility, included_in_itt, has_unconfirmed_accounting, session_id,
 		       verifier_passed, verifier_infra_failed, launch_record_json, launch_seal_hex, arm_receipt_json,
 		       handshake_hint_tokens, handshake_placebo_tokens, handshake_delta_tokens,
 		       wall_duration_ms, excluded_upstream_wait_ms, effective_time_ms,
@@ -4167,7 +4395,7 @@ func (s *StageAStore) loadAttemptLocked(ctx context.Context, q queryRower, attem
 		&r.AttemptID, &phaseStr, &r.TaskID, &r.PairID, &armStr, &r.Propensity,
 		&r.LogicalRunSlot, &r.AttemptNumber, &isRec, &r.OriginalAttemptID,
 		&failStr, &r.OriginalRequestID, &r.RecoveryReason,
-		&stStr, &inITT, &hasUnconf, &r.SessionID,
+		&stStr, &eligStr, &inITT, &hasUnconf, &r.SessionID,
 		&vpNull, &viNull, &launchJSON, &sealHex, &receiptJSON,
 		&hsHint, &hsPlacebo, &hsDelta,
 		&r.WallDurationMS, &r.ExcludedUpstreamWaitMS, &effMS,
@@ -4180,6 +4408,7 @@ func (s *StageAStore) loadAttemptLocked(ctx context.Context, q queryRower, attem
 	r.AssignedArm = ExplorationArm(armStr)
 	r.FailureClass = StageAFailureClass(failStr)
 	r.Status = StageAAttemptStatus(stStr)
+	r.StatisticalEligibility = StatisticalEligibility(eligStr)
 	r.IsRecovery = isRec == 1
 	r.IncludedInITT = inITT == 1
 	r.HasUnconfirmedAccounting = hasUnconf == 1
@@ -4414,7 +4643,15 @@ func (s *StageAStore) LaunchAuthorizedStageAEpisode(ctx context.Context, auth *S
 		opts.FrozenPrecedentIDs = nil
 	}
 	opts.AgentOptions, opts.stageAAttemptID = &run, attemptID
-	meter := &stageAProvider{store: s, attemptID: attemptID, model: model, retry: att.IsRecovery, auth: auth}
+	meter := &stageAProvider{
+		store:       s,
+		attemptID:   attemptID,
+		pairID:      att.PairID,
+		expectedArm: string(att.AssignedArm),
+		model:       model,
+		retry:       att.IsRecovery,
+		auth:        auth,
+	}
 	opts.ProviderFactory = meter.bind
 	launch, _, err := s.ledger.LaunchAndRegisterDevEpisode(ctx, opts)
 	if err != nil {
@@ -4469,7 +4706,7 @@ func (s *StageAStore) claimStageADispatch(ctx context.Context, auth *StageAOwner
 	if claimed != 0 || status != string(StageAAttemptInFlight) {
 		return StageARunPlan{}, ErrStageAAttemptAlreadySettled
 	}
-	plan := StageARunPlan{AttemptID: id, Phase: StageAPhase(phase), TaskID: task, PairID: pair, IsRecovery: retry == 1}
+	plan := StageARunPlan{AttemptID: id, Phase: StageAPhase(phase), TaskID: task, PairID: pair, AssignedArm: ExplorationArm(arm), IsRecovery: retry == 1}
 	if handshake {
 		if plan.Phase != StageAPhaseHandshake || s.spec.TemplatesFrozen || template != stageATemplateIdentity(s.spec.ActiveTemplates) {
 			return StageARunPlan{}, ErrStageAPreregistrationTampered
@@ -4541,7 +4778,15 @@ func (s *StageAStore) ExecuteStageAHandshake(ctx context.Context, auth *StageAOw
 	ctx, cancel := context.WithTimeout(ctx, StageATaskTimeoutSeconds*time.Second)
 	defer cancel()
 	started := time.Now()
-	meter := &stageAProvider{store: s, attemptID: attemptID, model: model, retry: att.IsRecovery, auth: auth}
+	meter := &stageAProvider{
+		store:       s,
+		attemptID:   attemptID,
+		pairID:      att.PairID,
+		expectedArm: string(att.AssignedArm),
+		model:       model,
+		retry:       att.IsRecovery,
+		auth:        auth,
+	}
 	if _, err := meter.bind(model); err != nil {
 		return 0, err
 	}
@@ -4559,14 +4804,16 @@ func (s *StageAStore) ExecuteStageAHandshake(ctx context.Context, auth *StageAOw
 // stageAProvider records each Core provider call before forwarding and settles using
 // the counters Core exposes. Unknown usage locks further dispatch, including retries.
 type stageAProvider struct {
-	store     *StageAStore
-	upstream  protocol.Provider
-	attemptID string
-	model     config.ResolvedModel
-	auth      *StageAOwnerAuthorization
-	retry     bool
-	failedID  string
-	failure   StageAFailureClass
+	store       *StageAStore
+	upstream    protocol.Provider
+	attemptID   string
+	pairID      string
+	expectedArm string
+	model       config.ResolvedModel
+	auth        *StageAOwnerAuthorization
+	retry       bool
+	failedID    string
+	failure     StageAFailureClass
 }
 
 type stageARequestIDKey struct{}
@@ -4659,9 +4906,13 @@ func (p *stageAProvider) Complete(ctx context.Context, req protocol.ProviderRequ
 		RequestID:              id,
 		RouteID:                routeID,
 		ExpectedModelID:        p.model.ModelID,
+		PairID:                 p.pairID,
+		ExpectedArm:            p.expectedArm,
+		ObservedArm:            p.expectedArm,
 		HTTPStatus:             httpStatus,
 		RoundTrips:             roundTrips,
 		CacheInclusiveInPrompt: true,
+		OutcomeRecorded:        false,
 	}, resp, callErr)
 	st := eval.ToStageASettlement(time.Since(started).Milliseconds())
 	if callErr != nil {
@@ -4675,6 +4926,9 @@ func (p *stageAProvider) Complete(ctx context.Context, req protocol.ProviderRequ
 	if callErr != nil {
 		p.failedID, p.failure = id, st.FailureClass
 		return protocol.ProviderResponse{}, callErr
+	}
+	if eval.HardGateBlocked {
+		return protocol.ProviderResponse{}, fmt.Errorf("%w: hard-gate blocked (%s): %s", ErrStageAUnconfirmedAccountingLocked, eval.HardGateReason, eval.Detail)
 	}
 	if !st.UsageConfirmed {
 		return protocol.ProviderResponse{}, ErrStageAUnconfirmedAccountingLocked

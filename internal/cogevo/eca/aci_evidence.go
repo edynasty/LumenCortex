@@ -577,17 +577,18 @@ func batchReachedEndOfStep(b causalBatch, binding PublicStepTaskStateBinding) bo
 }
 
 type causalBatch struct {
-	BatchIndex             int
-	AssistantSeq           int64
-	MaxCommittedSeq        int64
-	AssistantMsg           protocol.Message
-	Calls                  []monitor.Call
-	JournalOutcomes        map[string]corpus.CallOutcome
-	MatchedResults         map[string]bool
-	MatchedResultOrigins   map[string]string
-	DuplicateToolResultIDs map[string]bool
-	UnmatchedCalls         int
-	BatchTime              time.Time
+	BatchIndex              int
+	AssistantSeq            int64
+	MaxCommittedSeq         int64
+	AssistantMsg            protocol.Message
+	PrecedingCognitiveHints []protocol.Message
+	Calls                   []monitor.Call
+	JournalOutcomes         map[string]corpus.CallOutcome
+	MatchedResults          map[string]bool
+	MatchedResultOrigins    map[string]string
+	DuplicateToolResultIDs  map[string]bool
+	UnmatchedCalls          int
+	BatchTime               time.Time
 }
 
 // ConvertPublicSessionToACISteps converts one PublicSessionRecord into a strictly causal,
@@ -659,10 +660,15 @@ func ConvertPublicSessionToACISteps(rec *PublicSessionRecord, opts PublicEvidenc
 		prevVerifyUpdatedAt time.Time
 		prevVerifyStatus    string
 		prevVerifyAttempts  int
-		prevCompletedUnits  int
-		prevConfirmedClaims int
-		priorFailureOpen    bool
-		seenReadTargets     = make(map[string]bool)
+		prevCompletedUnits    int
+		prevConfirmedClaims   int
+		priorFailureOpen      bool
+		lastOpenProblemKey    string
+		pendingHintActive     bool
+		pendingHintProblemKey string
+		pendingHintCandID     string
+		pendingHintCandVer    string
+		seenReadTargets       = make(map[string]bool)
 		seenCallSigs        = make(map[string]bool)
 		cumulativeCues      = make([]string, 0, 16)
 		cumulativeCueSet    = make(map[string]bool)
@@ -742,6 +748,7 @@ func ConvertPublicSessionToACISteps(rec *PublicSessionRecord, opts PublicEvidenc
 			batchTargets              []string
 			batchFailedCalls          []monitor.Call
 			batchPolicyOrSkippedCalls int
+			batchDeniedCalls          int
 			batchUnknownCalls         = b.UnmatchedCalls
 			batchOKCalls              int
 			batchHasShellCall         bool
@@ -791,6 +798,7 @@ func ConvertPublicSessionToACISteps(rec *PublicSessionRecord, opts PublicEvidenc
 				batchUnknownCalls++
 			} else if isDenied {
 				batchPolicyOrSkippedCalls++
+				batchDeniedCalls++
 			} else if c.Outcome == monitor.Failed || (hasJournalOut && jOut.Known && !jOut.OK) {
 				batchFailedCalls = append(batchFailedCalls, c)
 			} else {
@@ -1037,6 +1045,48 @@ func ConvertPublicSessionToACISteps(rec *PublicSessionRecord, opts PublicEvidenc
 			}
 		}
 
+		// 7b. Post-intervention failure detection strictly from committed OriginCognitiveHint
+		// messages preceding this batch (zero future peeking, zero prose heuristics).
+		if len(b.PrecedingCognitiveHints) > 0 {
+			lastHint := b.PrecedingCognitiveHints[len(b.PrecedingCognitiveHints)-1]
+			candID, candVer := extractPublicHintCandidateIdentity(lastHint)
+			pendingHintActive = true
+			pendingHintProblemKey = lastOpenProblemKey
+			pendingHintCandID = candID
+			pendingHintCandVer = candVer
+		}
+		var (
+			postInterventionFailed bool
+			failedCandidateID      string
+			failedCandidateVer     string
+			postFailAuditStatus    = "OBSERVED"
+			postFailRule           = "no committed OriginCognitiveHint preceded an unresolved domain failure"
+		)
+		if verifyRan && verifyPassed {
+			pendingHintActive = false
+			pendingHintProblemKey = ""
+			pendingHintCandID = ""
+			pendingHintCandVer = ""
+			lastOpenProblemKey = ""
+		} else if failureObserved && failureKind == ACIFailureDomain {
+			sameProblem := pendingHintProblemKey == "" || problemKey == "" || pendingHintProblemKey == problemKey
+			if pendingHintActive && sameProblem {
+				postInterventionFailed = true
+				failedCandidateID = pendingHintCandID
+				failedCandidateVer = pendingHintCandVer
+				postFailRule = "committed OriginCognitiveHint preceded a continued domain failure on the same unresolved problem"
+				pendingHintActive = false
+			} else if pendingHintActive && !sameProblem {
+				pendingHintActive = false
+				pendingHintProblemKey = ""
+				pendingHintCandID = ""
+				pendingHintCandVer = ""
+			}
+			if problemKey != "" {
+				lastOpenProblemKey = problemKey
+			}
+		}
+
 		// 8. StrategyFingerprint: deterministic digest of sorted batch tool signatures.
 		strategyFP := ""
 		stratStatusAudit := "UNKNOWN"
@@ -1180,37 +1230,59 @@ func ConvertPublicSessionToACISteps(rec *PublicSessionRecord, opts PublicEvidenc
 					UncertaintyNote:     "remaining step/token budget ratio is not persisted in Core SQLite tables",
 					PrivacyScope:        "public_non_fenced_session",
 				},
+				{
+					Field:               "PermissionDeniedObserved",
+					AuthoritativeSource: "journal(tool.end).denied+monitor.Denied",
+					ExtractionRule:      "true when committed batch contains a policy-denied tool call (kept separate from domain FailureObserved)",
+					Observable:          true,
+					Status:              "OBSERVED",
+					CommittedBoundary:   committedBoundary,
+					PrivacyScope:        "public_non_fenced_session",
+				},
+				{
+					Field:               "PostInterventionFailed",
+					AuthoritativeSource: "session_messages(origin=cognitive_hint)+subsequent domain failure",
+					ExtractionRule:      postFailRule,
+					Observable:          true,
+					Status:              postFailAuditStatus,
+					CommittedBoundary:   committedBoundary,
+					PrivacyScope:        "public_non_fenced_session",
+				},
 			},
 		}
 
 		steps = append(steps, ACIStepInput{
-			StepIndex:             stepNum,
-			TimestampUTC:          tsUTC,
-			ModelRequestDelta:     modelReqDelta,
-			ToolCallDelta:         toolCallDelta,
-			EditActionDelta:       editActionDelta,
-			ProgressObserved:      progressObserved,
-			VerifyRan:             verifyRan,
-			VerifyPassed:          verifyPassed,
-			VerifyImproved:        verifyImproved,
-			ProgressState:         progressState,
-			FailureState:          failureState,
-			VerifyRanState:        verifyRanState,
-			VerifyPassedState:     verifyPassedState,
-			VerifyImprovedState:   verifyImprovedState,
-			EvidenceAudit:         audit,
-			FailureObserved:       failureObserved,
-			FailureKind:           failureKind,
-			ProblemKey:            problemKey,
-			ErrorClass:            errClass,
-			ErrorDetail:           errDetail,
-			StrategyFingerprint:   strategyFP,
-			BudgetKnown:           false,
-			EvidenceRevision:      evRevision,
-			EvidenceDigest:        curDigest,
-			ObservedPublicCues:    slices.Clone(cumulativeCues),
-			NewlyReadPrecedentIDs: newlyReadIDs,
-			NewlyReadLocators:     newlyReadLocators,
+			StepIndex:                stepNum,
+			TimestampUTC:             tsUTC,
+			ModelRequestDelta:        modelReqDelta,
+			ToolCallDelta:            toolCallDelta,
+			EditActionDelta:          editActionDelta,
+			ProgressObserved:         progressObserved,
+			VerifyRan:                verifyRan,
+			VerifyPassed:             verifyPassed,
+			VerifyImproved:           verifyImproved,
+			ProgressState:            progressState,
+			FailureState:             failureState,
+			VerifyRanState:           verifyRanState,
+			VerifyPassedState:        verifyPassedState,
+			VerifyImprovedState:      verifyImprovedState,
+			EvidenceAudit:            audit,
+			FailureObserved:          failureObserved,
+			FailureKind:              failureKind,
+			PermissionDeniedObserved: batchDeniedCalls > 0,
+			ProblemKey:               problemKey,
+			ErrorClass:               errClass,
+			ErrorDetail:              errDetail,
+			StrategyFingerprint:      strategyFP,
+			BudgetKnown:              false,
+			EvidenceRevision:         evRevision,
+			EvidenceDigest:           curDigest,
+			ObservedPublicCues:       slices.Clone(cumulativeCues),
+			NewlyReadPrecedentIDs:    newlyReadIDs,
+			NewlyReadLocators:        newlyReadLocators,
+			PostInterventionFailed:   postInterventionFailed,
+			FailedCandidateID:        failedCandidateID,
+			FailedCandidateVersion:   failedCandidateVer,
 		})
 	}
 
@@ -1219,8 +1291,14 @@ func ConvertPublicSessionToACISteps(rec *PublicSessionRecord, opts PublicEvidenc
 
 func buildCausalBatches(sess *corpus.Session, msgs []protocol.Message, seqs []int64, toolResultSeqByCallID map[string]int64) []causalBatch {
 	var batches []causalBatch
+	var pendingHints []protocol.Message
 	for i := 0; i < len(msgs); {
-		if msgs[i].Role != "assistant" || msgs[i].Origin == OriginCognitiveHint {
+		if msgs[i].Origin == OriginCognitiveHint {
+			pendingHints = append(pendingHints, msgs[i])
+			i++
+			continue
+		}
+		if msgs[i].Role != "assistant" {
 			i++
 			continue
 		}
@@ -1297,21 +1375,65 @@ func buildCausalBatches(sess *corpus.Session, msgs []protocol.Message, seqs []in
 			}
 		}
 		batches = append(batches, causalBatch{
-			BatchIndex:             len(batches) + 1,
-			AssistantSeq:           aSeq,
-			MaxCommittedSeq:        maxSeq,
-			AssistantMsg:           aMsg,
-			Calls:                  bCalls,
-			JournalOutcomes:        batchJournal,
-			MatchedResults:         matched,
-			MatchedResultOrigins:   matchedOrigins,
-			DuplicateToolResultIDs: dupResults,
-			UnmatchedCalls:         unmatched,
-			BatchTime:              latestAt,
+			BatchIndex:              len(batches) + 1,
+			AssistantSeq:            aSeq,
+			MaxCommittedSeq:         maxSeq,
+			AssistantMsg:            aMsg,
+			PrecedingCognitiveHints: pendingHints,
+			Calls:                   bCalls,
+			JournalOutcomes:         batchJournal,
+			MatchedResults:          matched,
+			MatchedResultOrigins:    matchedOrigins,
+			DuplicateToolResultIDs:  dupResults,
+			UnmatchedCalls:          unmatched,
+			BatchTime:               latestAt,
 		})
+		pendingHints = nil
 		i = j
 	}
 	return batches
+}
+
+// extractPublicHintCandidateIdentity extracts a structured candidate ID and optional version
+// from a committed OriginCognitiveHint message without guessing from free-form prose.
+func extractPublicHintCandidateIdentity(msg protocol.Message) (candidateID, candidateVersion string) {
+	raw := strings.TrimSpace(msg.Content)
+	if raw == "" {
+		return "", ""
+	}
+	if strings.HasPrefix(raw, "{") {
+		var env struct {
+			CandidateID      string        `json:"candidateId"`
+			CandidateVersion string        `json:"candidateVersion"`
+			HintID           string        `json:"hintId"`
+			Locators         []HintLocator `json:"locators"`
+		}
+		if json.Unmarshal([]byte(raw), &env) == nil {
+			if id := strings.TrimSpace(env.CandidateID); id != "" {
+				return id, strings.TrimSpace(env.CandidateVersion)
+			}
+			if len(env.Locators) > 0 && strings.TrimSpace(env.Locators[0].SessionID) != "" {
+				return strings.TrimSpace(env.Locators[0].SessionID), ""
+			}
+			if id := strings.TrimSpace(env.HintID); id != "" {
+				return id, ""
+			}
+		}
+	}
+	for _, field := range strings.Fields(raw) {
+		tok := strings.Trim(field, "[](),;\"'")
+		switch {
+		case strings.HasPrefix(tok, "candidate_id="):
+			candidateID = strings.TrimPrefix(tok, "candidate_id=")
+		case strings.HasPrefix(tok, "candidateId="):
+			candidateID = strings.TrimPrefix(tok, "candidateId=")
+		case strings.HasPrefix(tok, "candidate_version="):
+			candidateVersion = strings.TrimPrefix(tok, "candidate_version=")
+		case strings.HasPrefix(tok, "candidateVersion="):
+			candidateVersion = strings.TrimPrefix(tok, "candidateVersion=")
+		}
+	}
+	return strings.TrimSpace(candidateID), strings.TrimSpace(candidateVersion)
 }
 
 // selectCausalTaskState picks the latest TaskStateSnapshot causally bound to the current

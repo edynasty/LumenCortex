@@ -450,7 +450,8 @@ func RunGroundedSessionPipeline(
 		}
 
 		if snapConsistent && len(verdicts) > 0 {
-			ctrl.Monitor.RefreshL2Verdicts(claimKeyByItemID, verdicts)
+			pubClaims, pubVerdicts := filterPublicL2Verdicts(claimKeyByItemID, verdicts)
+			ctrl.Monitor.RefreshL2Verdicts(pubClaims, pubVerdicts)
 		} else {
 			ctrl.Monitor.RefreshL2Verdicts(nil, nil)
 		}
@@ -745,13 +746,19 @@ func materializeGroundedCandidate(
 		}
 	}
 
-	var schemaCopy *DiagnosticRepairSchema
+	var (
+		schemaCopy                *DiagnosticRepairSchema
+		counterexampleCount       int
+		unmitigatedCounterexample bool
+	)
 	if p.Schema != nil {
 		cp := *p.Schema
 		if p.Schema.Probe.ProbeArgs != nil {
 			cp.Probe.ProbeArgs = p.Schema.Probe.ProbeArgs.Clone()
 		}
 		schemaCopy = &cp
+		counterexampleCount = len(cp.Counterexamples)
+		unmitigatedCounterexample = hasUnmitigatedSchemaCounterexample(&cp)
 	}
 
 	return &ACICandidate{
@@ -766,6 +773,8 @@ func materializeGroundedCandidate(
 		L2Verdict:                   verdict,
 		VersionStatus:               p.VersionStatus,
 		Poisoned:                    p.Poisoned,
+		UnmitigatedCounterexample:   unmitigatedCounterexample,
+		CounterexampleCount:         counterexampleCount,
 		VerificationPassCount:       p.VerificationPassCount,
 		CrossProjectOrCrossVersion:  p.CrossProjectOrCrossVersion,
 		CrossScopeRevalidated:       p.CrossScopeRevalidated,
@@ -779,4 +788,25 @@ func materializeGroundedCandidate(
 		MetadataTags:                slices.Clone(p.MetadataTags),
 		NEVIInput:                   neviIn,
 	}
+}
+
+// hasUnmitigatedSchemaCounterexample reports whether a schema carries any genuine failed
+// counterexample that has not been mitigated by revision/AvoidWhen guards.
+func hasUnmitigatedSchemaCounterexample(s *DiagnosticRepairSchema) bool {
+	if s == nil || len(s.Counterexamples) == 0 {
+		return false
+	}
+	for _, ce := range s.Counterexamples {
+		if !strings.EqualFold(strings.TrimSpace(ce.VerifyOutcome), "failed") {
+			continue
+		}
+		if s.State != SchemaValidated {
+			return true
+		}
+		ctxGuard := strings.TrimSpace(ce.DistinguishingContext)
+		if ctxGuard == "" || !slices.Contains(s.AvoidWhen, ctxGuard) {
+			return true
+		}
+	}
+	return false
 }

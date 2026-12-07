@@ -1,8 +1,8 @@
 # Cognitive Provider Consumer Convergence (Work Package A)
 
-> Status: Completed (Offline Mock-Provider & Historical Fixture Verified; Zero Live Calls)  
-> Branch: `research/cognitive-consumer-aci-next`  
-> Merge Base: `c641452d3e6ea1d497d0c8e4d9a1149c471a13f7` (clean merge of Core Provider Compatibility `e4826a25` + Core ACI Integration `c1036623`)  
+> Status: Completed (Offline Mock-Provider & Historical Fixture Verified; Zero Live Calls)
+> Branch: `research/cognitive-consumer-aci-next`
+> Merge Base: `c641452d3e6ea1d497d0c8e4d9a1149c471a13f7` (clean merge of Core Provider Compatibility `e4826a25` + Core ACI Integration `c1036623`)
 > Protected Evidence Policy: Zero edits to `provider/**`, `runtime/**`, `protocol/**`, `LumenCortex-Desktop/`, `bench/evidence/**`, or `.lumencortex/lumencortex.db`.
 
 ---
@@ -27,16 +27,16 @@ Before deleting any Cognitive wire parsing code, `internal/cogevo/eca/aci_stage_
 |---|---|---|---|
 | `PromptTokens` | Local JSON `prompt_tokens` | `resp.Usage.PromptTokens` (when `InputUsage.CompleteInputs > 0`) | Inclusive of cache for both OpenAI & Anthropic (Core normalizes Anthropic `PromptTokens = Ordinary + Read + Write`) |
 | `CompletionTokens` | Local JSON `completion_tokens` | `resp.Usage.CompletionTokens` (when `InputUsage.CompleteOutputs > 0`) | Disjoint from prompt |
-| `TotalTokens` (raw wire) | Local JSON `total_tokens` | `resp.Usage.InputUsage.RawWireTotal.Tokens` (when `RawWireTotal.Known > 0`) | Never silently substituted with `max()` normalized total |
-| `PositiveTotalDiscrepancy` / `ExtraTokens` | Local `total > prompt + completion` math | `InputUsage.PositiveTotalDiscrepancyCount > 0` & `PositiveTotalDiscrepancyTokens` | Only accepted when `InvalidTotals == PositiveTotalDiscrepancyCount` and no other usage anomaly |
-| `CacheReadTokens` / `CacheWriteTokens` / `CacheMissTokens` | Local cache field parsing | `InputUsage.CacheRead`, `InputUsage.CacheWrite`, `InputUsage.Ordinary` (`Known > 0` -> `*int64`, else `nil` UNKNOWN) | Missing optional counters remain `nil` (`UNKNOWN`), never auto-zeroed; `CacheInclusiveInPrompt=true` prevents double counting |
-| `ReasoningTokens` | Local `completion_tokens_details.reasoning_tokens` | `OutputUsage.Reasoning` (`Known > 0` -> `*int64`, else `nil` UNKNOWN) | Missing optional counter stays `nil` (`UNKNOWN`); `ExtraTokens` never disguised as reasoning |
-| `ProviderInlineCostHintUSD` | Local JSON `usage.cost` | `Usage.ProviderCost` (`Known > 0`) | Stored strictly as unverified provider hint (`BillingInlineHintUnverified`), **never** as `ActualCostUSD` |
-| `ActualCostUSD` | N/A (`nil`) | Always `nil` (`BillingUnknown`) until Plane 3c Sub2API / upstream billing reconciliation | Strict billing separation preserved |
-| `UpstreamResponseModel` | Local JSON `model` | `resp.Meta.Model` (validated ASCII printable, <=128 chars, exact match to expected model) | Drift/mismatch triggers `IdentityModelDrift` hard gate |
+| `TotalTokens` (raw wire vs derived) | Local JSON `total_tokens` | `resp.Usage.InputUsage.RawWireTotal.Tokens` (when `RawWireTotal.Known == 1`), else `RawWireTotalTokens = nil` + `WireTotalDerived = true` with additive `TotalTokens = prompt + completion` | Never silently substitutes or fabricates raw wire `total_tokens` provenance (e.g. Anthropic Messages) |
+| `PositiveTotalDiscrepancy` / `ExtraTokens` | Local `total > prompt + completion` math | `InputUsage.PositiveTotalDiscrepancyCount == 1` & `PositiveTotalDiscrepancyTokens` | Only accepted when `InvalidTotals == 1`, `RawWireTotal.Known == 1`, and `ResponseMeta.Model == expectedModel` |
+| `CacheReadTokens` / `CacheWriteTokens` / `CacheMissTokens` | Local cache field parsing | `InputUsage.Read`, `InputUsage.Write`, `InputUsage.Ordinary` (`Known == 1` -> `*int64`, else `nil` UNKNOWN) | Missing optional counters remain `nil` (`UNKNOWN`), never auto-zeroed; `CacheInclusiveInPrompt=true` prevents double counting |
+| `ReasoningTokens` | Local `completion_tokens_details.reasoning_tokens` | `OutputUsage.Reasoning` (`Known == 1` -> `*int64`, else `nil` UNKNOWN) | Missing optional counter stays `nil` (`UNKNOWN`); `ExtraTokens` never disguised as reasoning |
+| `ProviderInlineCostHintUSD` | Local JSON `usage.cost` | `resp.Meta.ProviderInlineCostHintUSD` | Stored strictly as unverified provider hint (`INLINE_HINT_UNVERIFIED`), **never** as `ActualCostUSD` |
+| `ActualCostUSD` | N/A (`nil`) | Always `nil` (`UNKNOWN`) until Plane 3c Sub2API / upstream billing reconciliation (`RECONCILED_ACTUAL`) | Strict billing separation preserved |
+| `UpstreamResponseModel` | Local JSON `model` | `resp.Meta.Model` (validated ASCII printable, <=128 chars, exact match to expected model) | Drift/mismatch triggers `MODEL_MISMATCH` hard gate |
 | `ResponseIDSHA256` | Local SHA-256 of JSON `id` | `resp.Meta.ResponseIDSHA256` (pre-hashed by Core; raw ID never persisted) | Privacy-safe identity binding |
-| `StreamMode` / `StreamComplete` / `Termination` / `DrainStatus` | Local SSE state machine | `resp.Meta.Termination` (`done_sentinel`, `finish_reason_eof`, `anthropic_message_stop`, `json_complete`) + `resp.Meta.DrainStatus` (`eof_clean`, `not_applicable`) | Unclean drain (`cap_exceeded`, `timeout`, `read_error`) keeps `ExecutionValid` while locking `UsageConfirmed=false` |
-| `ToolExecutionValidity` | Ad-hoc | `resp.Message.ToolCalls` (non-empty name + valid JSON arguments) + `ProviderError` (`malformed_tool_call`) | Malformed tool calls trigger hard gate |
+| `StreamMode` / `StreamComplete` / `Termination` / `DrainStatus` | Local SSE state machine | `resp.Meta.Termination` (`done_sentinel`, `finish_reason_eof`, `message_stop`, `non_streaming`) + `resp.Meta.DrainStatus` (`eof_clean`, `not_applicable`) | Unclean drain (`cap_exceeded`, `timeout`, `read_error`) keeps `ExecutionValid` while locking `UsageConfirmed=false` |
+| `ToolExecutionValidity` | Ad-hoc | `resp.Message.ToolCalls` (non-empty unique ID + non-empty name + valid JSON object arguments) + `ProviderError` (`MALFORMED_TOOL_CALL_*`) | Malformed, blank-ID, or duplicate-ID tool calls trigger hard gate and block dispatch |
 | `ExecutionValidity` / `StageAFailureClass` | Local error string checks | Structured `*protocol.ProviderError` (`Class`, `Reason`, `Status`, `PreSend`) + `context.Canceled`/`DeadlineExceeded` | Shared error taxonomy with Agent Runtime |
 
 ---
@@ -59,12 +59,12 @@ Per Owner authorization, **zero edits** were made to `provider/**`, `runtime/**`
 
 `CanonicalProviderEvaluation` (`internal/cogevo/eca/provider_consumer_contract.go`) explicitly separates six orthogonal dimensions so telemetry imperfections never corrupt execution truth, billing truth, or statistical accounting:
 
-1. **`ExecutionValidity`**: `VALID` | `INFRA_ERROR` | `CANCELLED` | `PROVIDER_ERROR` | `INVALID_PROTOCOL` | `HARD_GATE_BLOCKED`.
-2. **`ToolExecutionValidity`**: `NOT_APPLICABLE` | `VALID` | `MALFORMED_TOOL_CALL` | `PERMISSION_DENIED` | `EXECUTION_ERROR`.
-3. **`ExperimentIdentityValidity`**: `VALID` | `MODEL_DRIFT` | `ROUTE_MISMATCH` | `ARM_MISMATCH` | `CONFLICTING_RESPONSE` | `UNBOUND_REQUEST`.
-4. **`UsageQuality`**: `EXACT_CONFIRMED` | `POSITIVE_DISCREPANCY_CONFIRMED` | `ABSENT_UNCONFIRMED` | `ANOMALOUS_UNCONFIRMED` | `UNCONFIRMED_STREAM_DRAIN`.
-5. **`BillingQuality`**: `UNKNOWN` | `INLINE_HINT_UNVERIFIED` | `RECONCILED_ACTUAL_USD` (actual spend remains `nil` / `UNKNOWN` until Plane 3c reconciliation).
-6. **`StatisticalEligibility`**: `ELIGIBLE_PRIMARY` | `ELIGIBLE_WITH_DISCLOSURE` | `EXCLUDED_EXECUTION_INVALID` | `EXCLUDED_IDENTITY_INVALID` | `EXCLUDED_USAGE_UNCONFIRMED` | `EXCLUDED_OUTCOME_MISSING`.
+1. **`ExecutionValidity`**: `VALID` | `INVALID` | `CANCELLED` | `INFRA_ERROR`.
+2. **`ToolExecutionValidity`**: `NOT_APPLICABLE` | `VALID` | `MALFORMED_TOOL_CALL` | `PERMISSION_DENIED`.
+3. **`ExperimentIdentityValidity`**: `VALID` | `MODEL_MISMATCH` | `MODEL_UNATTESTED` | `ROUTE_MISMATCH` | `ARM_MISMATCH` | `REQUEST_CORRELATION_MISMATCH` | `CONFLICTING_RESPONSE_IDENTITY`.
+4. **`UsageQuality`**: `EXACT_CONFIRMED` | `POSITIVE_DISCREPANCY_CONFIRMED` | `ANOMALOUS_UNCONFIRMED` | `ABSENT_UNCONFIRMED`.
+5. **`BillingQuality`**: `UNKNOWN` | `INLINE_HINT_UNVERIFIED` | `RECONCILED_ACTUAL` (actual spend remains `nil` / `UNKNOWN` until Plane 3c reconciliation).
+6. **`StatisticalEligibility`**: `ELIGIBLE` | `ELIGIBLE_WITH_DISCLOSURE` | `EXCLUDED_USAGE_UNCONFIRMED` | `EXCLUDED_IDENTITY_INVALID` | `EXCLUDED_EXECUTION_INVALID` | `EXCLUDED_OUTCOME_MISSING`.
 
 ### Invariants Enforced
 

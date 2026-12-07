@@ -16,6 +16,16 @@ type ACICandidateEmissionKey struct {
 	CandidateVersion string
 }
 
+// aciPostInterventionFailureKey scopes post-intervention failure suppression to the exact
+// (ProblemKey, CandidateID, CandidateVersion, EvidenceDigest) tuple so a failed intervention
+// on problem A never suppresses the candidate on unrelated problem B or after new evidence arrives.
+type aciPostInterventionFailureKey struct {
+	ProblemKey       string
+	CandidateID      string
+	CandidateVersion string
+	EvidenceDigest   string
+}
+
 // ACISessionMonitor tracks public execution signals for ACI-01/ACI-05 while composing the existing
 // L3SessionTracker (l3_metacog.go) without creating a parallel cognitive framework.
 type ACISessionMonitor struct {
@@ -41,6 +51,7 @@ type ACISessionMonitor struct {
 	ConsecutiveNoProgressSteps int
 	LastVerifyPassedStep       int
 	LastEmittedCandidateID     string
+	LastEmittedCandidateVer    string
 
 	// Session-local read, emission & post-intervention failure suppression state (ACI-05 / WP-B2):
 	// ReadPrecedentDigest / ReadLocatorDigest record the latest evidence digest at which a precedent
@@ -50,7 +61,7 @@ type ACISessionMonitor struct {
 	ReadLocatorDigest                 map[string]string
 	EmittedEvidenceDigests            map[ACICandidateEmissionKey]map[string]bool
 	PostInterventionSuppressedProblem map[string]string
-	FailedInterventionCandidates      map[string]bool
+	FailedInterventionCandidates      map[aciPostInterventionFailureKey]bool
 }
 
 // NewACISessionMonitor initializes an ACI session monitor bound to an existing or fresh L3SessionTracker.
@@ -68,27 +79,55 @@ func NewACISessionMonitor(cfg ACIConfig, tracker *L3SessionTracker) (*ACISession
 		ReadLocatorDigest:                 make(map[string]string),
 		EmittedEvidenceDigests:            make(map[ACICandidateEmissionKey]map[string]bool),
 		PostInterventionSuppressedProblem: make(map[string]string),
-		FailedInterventionCandidates:      make(map[string]bool),
+		FailedInterventionCandidates:      make(map[aciPostInterventionFailureKey]bool),
 	}, nil
 }
 
-// ApplyL2Verdicts feeds L2 verdicts into the composed L3SessionTracker, reusing the exact existing
-// L2->L3 Epistemic suppression boundary (SuppressedClaimKeys).
+func filterPublicL2Verdicts(claimKeyByItemID map[string]string, verdicts map[string]EpistemicVerdict) (map[string]string, map[string]EpistemicVerdict) {
+	if len(verdicts) == 0 {
+		return nil, nil
+	}
+	pubVerdicts := make(map[string]EpistemicVerdict, len(verdicts))
+	pubClaims := make(map[string]string, len(verdicts))
+	for id, v := range verdicts {
+		if v.Privacy == PrivacyWithheld {
+			continue
+		}
+		pubVerdicts[id] = v
+		if ck, ok := claimKeyByItemID[id]; ok {
+			pubClaims[id] = ck
+		}
+	}
+	return pubClaims, pubVerdicts
+}
+
+// ApplyL2Verdicts feeds non-withheld L2 verdicts into the composed L3SessionTracker, reusing the
+// existing L2->L3 Epistemic suppression boundary while enforcing strict privacy non-interference
+// (a PrivacyWithheld item sharing a ClaimKey with a public precedent NEVER suppresses the public item).
 func (m *ACISessionMonitor) ApplyL2Verdicts(claimKeyByItemID map[string]string, verdicts map[string]EpistemicVerdict) {
 	if m == nil || m.L3 == nil {
 		return
 	}
-	m.L3.ApplyL2Verdicts(claimKeyByItemID, verdicts)
+	pubClaims, pubVerdicts := filterPublicL2Verdicts(claimKeyByItemID, verdicts)
+	if len(pubVerdicts) == 0 {
+		return
+	}
+	m.L3.ApplyL2Verdicts(pubClaims, pubVerdicts)
 }
 
 // RefreshL2Verdicts replaces SuppressedClaimKeys from a fresh L2 EvidenceSnapshot so arrival of
-// new resolving evidence can symmetrically clear or newly activate suppression (ACI-04).
+// new resolving evidence can symmetrically clear or newly activate suppression (ACI-04), while
+// stripping PrivacyWithheld verdicts so fenced/revoked items NEVER leak via shared ClaimKeys.
 func (m *ACISessionMonitor) RefreshL2Verdicts(claimKeyByItemID map[string]string, verdicts map[string]EpistemicVerdict) {
 	if m == nil || m.L3 == nil {
 		return
 	}
 	m.L3.SuppressedClaimKeys = make(map[string]bool)
-	m.L3.ApplyL2Verdicts(claimKeyByItemID, verdicts)
+	pubClaims, pubVerdicts := filterPublicL2Verdicts(claimKeyByItemID, verdicts)
+	if len(pubVerdicts) == 0 {
+		return
+	}
+	m.L3.ApplyL2Verdicts(pubClaims, pubVerdicts)
 }
 
 func (m *ACISessionMonitor) hasEmitted(key ACICandidateEmissionKey, evDigest string) bool {
@@ -110,6 +149,30 @@ func (m *ACISessionMonitor) recordEmission(key ACICandidateEmissionKey, evDigest
 	}
 	m.EmittedEvidenceDigests[key][evDigest] = true
 	m.LastEmittedCandidateID = key.CandidateID
+	m.LastEmittedCandidateVer = key.CandidateVersion
+}
+
+func (m *ACISessionMonitor) hasFailedIntervention(probKey, candID, candVer, evDigest string) bool {
+	if m == nil || len(m.FailedInterventionCandidates) == 0 || candID == "" {
+		return false
+	}
+	if m.FailedInterventionCandidates[aciPostInterventionFailureKey{
+		ProblemKey:       probKey,
+		CandidateID:      candID,
+		CandidateVersion: candVer,
+		EvidenceDigest:   evDigest,
+	}] {
+		return true
+	}
+	if candVer != "" && m.FailedInterventionCandidates[aciPostInterventionFailureKey{
+		ProblemKey:       probKey,
+		CandidateID:      candID,
+		CandidateVersion: "",
+		EvidenceDigest:   evDigest,
+	}] {
+		return true
+	}
+	return false
 }
 
 func (m *ACISessionMonitor) resetFailureAndStallState(stepIndex int) {
@@ -123,7 +186,7 @@ func (m *ACISessionMonitor) resetFailureAndStallState(stepIndex int) {
 	m.LastVerifyPassedStep = stepIndex
 	m.ProgressEvents++
 	m.PostInterventionSuppressedProblem = make(map[string]string)
-	m.FailedInterventionCandidates = make(map[string]bool)
+	m.FailedInterventionCandidates = make(map[aciPostInterventionFailureKey]bool)
 	if m.L3 != nil {
 		m.L3.ObservedVerifyPass = true
 		m.L3.UnresolvedDomainFail = false
@@ -314,7 +377,7 @@ func (c *ACIController) EvaluateShadowCandidates(in ACIStepInput, candidates []*
 			base.Detail = "verification succeeded and reset domain failure state; infrastructure failure excluded from domain intervention"
 			return base, nil
 		}
-		if failureObserved && failureKind == ACIFailurePermission {
+		if in.PermissionDeniedObserved || (failureObserved && failureKind == ACIFailurePermission) {
 			m.PermissionFailures++
 			base.ExecutionState = ExecStateInfraOrPermissionFailure
 			base.Decision = ACIKeepSilent
@@ -337,7 +400,7 @@ func (c *ACIController) EvaluateShadowCandidates(in ACIStepInput, candidates []*
 		base.Detail = "infrastructure/transport/provider failure excluded from domain experience intervention"
 		return base, nil
 	}
-	if failureObserved && failureKind == ACIFailurePermission {
+	if (in.PermissionDeniedObserved && !(failureObserved && failureKind == ACIFailureDomain)) || (failureObserved && failureKind == ACIFailurePermission) {
 		m.PermissionFailures++
 		base.ExecutionState = ExecStateInfraOrPermissionFailure
 		base.Decision = ACIKeepSilent
@@ -417,18 +480,30 @@ func (c *ACIController) EvaluateShadowCandidates(in ACIStepInput, candidates []*
 	}
 
 	// Post-intervention failure suppression (WP-B2 / B7): if an immediately preceding
-	// intervention failed to resolve the problem, record the failed candidate and suppress
-	// further proactive intervention for this problem under the same unresolved evidence state.
+	// intervention failed to resolve the problem, record the failed candidate scoped to
+	// (ProblemKey, CandidateID, CandidateVersion, EvidenceDigest) and suppress further
+	// proactive intervention for this problem under the same unresolved evidence state.
 	if in.PostInterventionFailed {
 		failedID := strings.TrimSpace(in.FailedCandidateID)
+		failedVer := strings.TrimSpace(in.FailedCandidateVersion)
 		if failedID == "" {
 			failedID = m.LastEmittedCandidateID
+			if failedVer == "" {
+				failedVer = m.LastEmittedCandidateVer
+			}
+		} else if failedVer == "" && failedID == m.LastEmittedCandidateID {
+			failedVer = m.LastEmittedCandidateVer
 		}
 		if failedID != "" {
 			if m.FailedInterventionCandidates == nil {
-				m.FailedInterventionCandidates = make(map[string]bool)
+				m.FailedInterventionCandidates = make(map[aciPostInterventionFailureKey]bool)
 			}
-			m.FailedInterventionCandidates[failedID] = true
+			m.FailedInterventionCandidates[aciPostInterventionFailureKey{
+				ProblemKey:       probKey,
+				CandidateID:      failedID,
+				CandidateVersion: failedVer,
+				EvidenceDigest:   evDigest,
+			}] = true
 		}
 		if probKey != "" {
 			if m.PostInterventionSuppressedProblem == nil {
@@ -586,8 +661,10 @@ func (c *ACIController) evaluateSinglePublicCandidate(
 	base.CandidateVersion = cand.CandidateVersion
 	base.ExperienceClass = ClassifyACIExperienceClass(cand, false, l3Suppressed)
 
-	// If this specific candidate failed in an earlier intervention during this unresolved problem, suppress it.
-	if m.FailedInterventionCandidates != nil && m.FailedInterventionCandidates[cand.CandidateID] {
+	// If this specific candidate failed in an earlier intervention for this exact unresolved
+	// (ProblemKey, CandidateID, CandidateVersion, EvidenceDigest), suppress it without leaking
+	// suppression across unrelated problems or after new resolving evidence arrives.
+	if m.hasFailedIntervention(normalizedProblemKey(in), cand.CandidateID, cand.CandidateVersion, evDigest) {
 		base.Decision = ACISuppressCandidate
 		base.ReasonCode = ReasonPostInterventionFailureSuppressed
 		base.Detail = "candidate suppressed: previously emitted intervention failed on current unresolved problem"
@@ -1097,15 +1174,10 @@ func isQualifiedForStrategyRecommendation(cand *ACICandidate, obsJoined string) 
 	if cand.VerificationPassCount < 2 {
 		return false
 	}
-	// Reuse L4 SelectApplicableSchemaForExecution (hostApproved=false in Shadow Mode) whenever
-	// the schema carries a full ParameterizedRepair block; for lightweight Phase 1 mock schemas
-	// without StrategySteps, still enforce EvaluateDisambiguatingProbe.
-	if len(cand.Schema.Repair.StrategySteps) > 0 {
-		selected, _ := SelectApplicableSchemaForExecution(*cand.Schema, obsJoined, obsJoined, false)
-		return selected
-	}
-	matched, _ := EvaluateDisambiguatingProbe(*cand.Schema, obsJoined, obsJoined)
-	return matched
+	// Strictly reuse L4 SelectApplicableSchemaForExecution (hostApproved=false in Shadow Mode).
+	// Schemas missing StrategySteps or failing L4 Validate() NEVER receive Level 3 strategy authority.
+	selected, _ := SelectApplicableSchemaForExecution(*cand.Schema, obsJoined, obsJoined, false)
+	return selected
 }
 
 // collectAuthoritativeSources validates and merges the complete conjunctive provenance closure:

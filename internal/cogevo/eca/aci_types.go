@@ -233,7 +233,7 @@ func EvaluateACINEVI(in ACINEVIInput) ACINEVIResult {
 	}
 
 	var missing []string
-	totalRequired := 9 // utilityUnit, baseCompletionProb, incrementalValue, 4 direct costs, 2 risk terms
+	totalRequired := 10 // utilityUnit, baseCompletionProb, incrementalValue, uncertaintyPenalty, 4 direct costs, 2 risk terms
 	validCount := 0
 	if res.UtilityUnit == "" {
 		missing = append(missing, "utilityUnit")
@@ -252,6 +252,8 @@ func EvaluateACINEVI(in ACINEVIInput) ACINEVIResult {
 	}
 	if math.IsNaN(in.UncertaintyPenalty) || math.IsInf(in.UncertaintyPenalty, 0) || in.UncertaintyPenalty < 0 {
 		missing = append(missing, "uncertaintyPenalty")
+	} else {
+		validCount++
 	}
 
 	directTerms := []struct {
@@ -631,10 +633,11 @@ type ACIStepInput struct {
 	// Machine-auditable source mapping produced by the Phase 2 public evidence adapter.
 	EvidenceAudit *ACIStepEvidenceAudit `json:"evidenceAudit,omitempty"`
 
-	// Failure classification (ACI-01: infra vs domain strictly separated).
-	FailureObserved     bool           `json:"failureObserved"`
-	FailureKind         ACIFailureKind `json:"failureKind,omitempty"`
-	ProblemKey          string         `json:"problemKey,omitempty"`
+	// Failure classification (ACI-01: infra vs permission vs domain strictly separated).
+	FailureObserved          bool           `json:"failureObserved"`
+	FailureKind              ACIFailureKind `json:"failureKind,omitempty"`
+	PermissionDeniedObserved bool           `json:"permissionDeniedObserved,omitempty"`
+	ProblemKey               string         `json:"problemKey,omitempty"`
 	ErrorClass          string         `json:"errorClass,omitempty"`
 	ErrorDetail         string         `json:"errorDetail,omitempty"`
 	StrategyFingerprint string         `json:"strategyFingerprint,omitempty"`
@@ -665,6 +668,7 @@ type ACIStepInput struct {
 	// triggering proactive suppression until verification recovers or new resolving evidence arrives.
 	PostInterventionFailed bool   `json:"postInterventionFailed,omitempty"`
 	FailedCandidateID      string `json:"failedCandidateId,omitempty"`
+	FailedCandidateVersion string `json:"failedCandidateVersion,omitempty"`
 
 	// Candidate under consideration at this step (nil when no candidate matched).
 	Candidate *ACICandidate `json:"candidate,omitempty"`

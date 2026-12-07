@@ -34,6 +34,7 @@ type StageAWireUsageEvidence struct {
 	WirePromptTokens         *int64 `json:"wirePromptTokens,omitempty"`
 	WireCompletionTokens     *int64 `json:"wireCompletionTokens,omitempty"`
 	WireTotalTokens          *int64 `json:"wireTotalTokens,omitempty"`
+	WireTotalDerived         bool   `json:"wireTotalDerived,omitempty"`
 	WireCacheReadTokens      *int64 `json:"wireCacheReadTokens,omitempty"`
 	WireCacheWriteTokens     *int64 `json:"wireCacheWriteTokens,omitempty"`
 	WireCacheMissTokens      *int64 `json:"wireCacheMissTokens,omitempty"`
@@ -186,10 +187,25 @@ func ValidateStageAWireUsageEvidence(
 	if ev.WireCacheWriteTokens != nil && (*ev.WireCacheWriteTokens < 0 || *ev.WireCacheWriteTokens > promptTokens) {
 		return fmt.Errorf("%w: invalid wire cacheWriteTokens", ErrStageAPreregistrationInvalid)
 	}
-	if ev.WirePromptTokens == nil || ev.WireCompletionTokens == nil || ev.WireTotalTokens == nil {
-		return fmt.Errorf("%w: wire evidence requires explicit wirePromptTokens, wireCompletionTokens, and wireTotalTokens", ErrStageAUnconfirmedAccountingLocked)
+	if ev.WirePromptTokens == nil || ev.WireCompletionTokens == nil {
+		return fmt.Errorf("%w: wire evidence requires explicit wirePromptTokens and wireCompletionTokens", ErrStageAUnconfirmedAccountingLocked)
 	}
-	if *ev.WirePromptTokens < 0 || *ev.WireCompletionTokens < 0 || *ev.WireTotalTokens < 0 {
+	if ev.WireTotalDerived {
+		if ev.WireTotalTokens != nil {
+			return fmt.Errorf("%w: derived wireTotalDerived evidence cannot also supply raw wireTotalTokens", ErrStageAPreregistrationInvalid)
+		}
+		if positiveDiscrepancy || ev.PositiveTotalDiscrepancy || ev.DiscrepancyCode != "" {
+			return fmt.Errorf("%w: derived non-wire total cannot assert positiveTotalDiscrepancy", ErrStageAPreregistrationInvalid)
+		}
+	} else {
+		if ev.WireTotalTokens == nil {
+			return fmt.Errorf("%w: wire evidence requires explicit wirePromptTokens, wireCompletionTokens, and wireTotalTokens", ErrStageAUnconfirmedAccountingLocked)
+		}
+		if *ev.WireTotalTokens < 0 {
+			return fmt.Errorf("%w: wire evidence contains negative token count", ErrStageAPreregistrationInvalid)
+		}
+	}
+	if *ev.WirePromptTokens < 0 || *ev.WireCompletionTokens < 0 {
 		return fmt.Errorf("%w: wire evidence contains negative token count", ErrStageAPreregistrationInvalid)
 	}
 	if *ev.WirePromptTokens != promptTokens || *ev.WireCompletionTokens != completionTokens {
@@ -283,6 +299,12 @@ func ValidateStageAWireUsageEvidence(
 	}
 	if ev.PositiveTotalDiscrepancy || ev.DiscrepancyCode != "" {
 		return fmt.Errorf("%w: non-discrepancy wire evidence cannot set positiveTotalDiscrepancy or discrepancyCode", ErrStageAPreregistrationInvalid)
+	}
+	if ev.WireTotalDerived {
+		if extraTokens != 0 || ev.ExtraTokens != 0 {
+			return fmt.Errorf("%w: derived non-wire total evidence requires extraTokens == 0", ErrStageAPreregistrationInvalid)
+		}
+		return nil
 	}
 	if *ev.WireTotalTokens != *baseSum || extraTokens != 0 || ev.ExtraTokens != 0 {
 		return fmt.Errorf("%w: non-discrepancy wire evidence requires wireTotalTokens == prompt+completion and extraTokens == 0", ErrStageAPreregistrationInvalid)

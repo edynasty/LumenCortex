@@ -1,10 +1,19 @@
 package eca
 
 import (
+	"context"
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
+	"time"
+
+	"github.com/edynasty/LumenCortex/internal/cogevo/belief"
+	"github.com/edynasty/LumenCortex/internal/cogevo/corpus"
+	"github.com/edynasty/LumenCortex/internal/knowledge"
+	"github.com/edynasty/LumenCortex/protocol"
 )
 
 func TestACIAdaptiveShadowV1_20ScenariosDeterminismAnd3StrategyComparison(t *testing.T) {
@@ -169,4 +178,373 @@ func TestACIAdaptiveV1_7ExperienceClassesNEVIExtendedAndContestedUnverified(t *t
 	if dec.Decision != ACIInsufficientEvidence || dec.ReasonCode != ReasonL2ContestedUnverified || dec.ExperienceClass != ExpClassConflicted {
 		t.Fatalf("contested unverified candidate must abstain fail-closed: %+v", dec)
 	}
+
+	// 4. Verify invalid UncertaintyPenalty lowers InputEvidenceCompleteness < 1.0 (Carbon P3-04).
+	neviBadPen := v1ValidNEVI(false)
+	neviBadPen.UncertaintyPenalty = -0.5
+	resBadPen := EvaluateACINEVI(neviBadPen)
+	if resBadPen.Status != NEVIStatusUnknown || !slices.Contains(resBadPen.MissingInputs, "uncertaintyPenalty") ||
+		resBadPen.InputEvidenceCompleteness >= 1.0 || math.Abs(resBadPen.InputEvidenceCompleteness-0.9) > 1e-9 {
+		t.Fatalf("invalid uncertaintyPenalty must reduce InputEvidenceCompleteness to 0.9: %+v", resBadPen)
+	}
+}
+
+// TestACIAdaptiveV1_RemediationCounterexamples closes SOL-P2-1, SOL-P2-2, SOL-P2-3, and SOL-P2-4:
+//   - SOL-P2-1: A PrivacyWithheld item sharing a ClaimKey with a public precedent produces
+//     bit-for-bit identical public decisions, CandidateComparisons, and ReportSHA256.
+//   - SOL-P2-2: Grounded OriginCognitiveHint -> continued domain failure sets PostInterventionFailed
+//     and FailedCandidateID; controller suppression is scoped to (ProblemKey, CandidateID,
+//     CandidateVersion, EvidenceDigest) so problem B and new evidence are never cross-suppressed.
+//   - SOL-P2-3: Grounded policy-denied tool calls preserve FailureObserved=false while setting
+//     PermissionDeniedObserved=true and hitting ReasonPermissionFailureExcluded in ACIController;
+//     grounded Schema.Counterexamples populates UnmitigatedCounterexample and suppresses candidate.
+//   - SOL-P2-4: Validated schema with empty StrategySteps is downgraded to Locator-Only and NEVER
+//     receives AuthorityRecommendRepairStrategy.
+func TestACIAdaptiveV1_RemediationCounterexamples(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Second)
+
+	// --- SOL-P2-4: Empty StrategySteps must NEVER grant AuthorityRecommendRepairStrategy ---
+	t.Run("SOL_P2_4_empty_strategy_steps_downgraded_to_locator", func(t *testing.T) {
+		ctrl, err := NewACIController(DefaultACIConfig(), nil)
+		if err != nil {
+			t.Fatalf("NewACIController: %v", err)
+		}
+		cand := makeValidACICandidate("empty_strat", "v1", "KeyError: 'account_id'")
+		cand.AllowStrategyRecommendation = true
+		cand.Schema.Repair.StrategySteps = nil // invalid L4 repair block
+		dec := ctrl.EvaluateShadow(ACIStepInput{
+			StepIndex:                  1,
+			EvidenceHypothesisConflict: true,
+			ProblemKey:                 "prob:empty_strat",
+			EvidenceRevision:           1,
+			EvidenceDigest:             "ev_es_1",
+			ObservedPublicCues:         []string{"utf8_bom_prefix"},
+			Candidate:                  cand,
+		})
+		if dec.Decision != ACISuggestPrecedent || dec.AuthorityLevel != AuthorityPointHistoricalEvidence || dec.ExecuteRepairAllowed {
+			t.Fatalf("empty StrategySteps must downgrade to POINT_HISTORICAL_EVIDENCE (never RECOMMEND_REPAIR_STRATEGY), got %s / %s / %v",
+				dec.Decision, dec.AuthorityLevel, dec.ExecuteRepairAllowed)
+		}
+	})
+
+	// --- SOL-P2-2 (Part A): Scoped post-intervention failure suppression across problems & new evidence ---
+	t.Run("SOL_P2_2_scoped_post_intervention_suppression", func(t *testing.T) {
+		ctrl, err := NewACIController(DefaultACIConfig(), nil)
+		if err != nil {
+			t.Fatalf("NewACIController: %v", err)
+		}
+		candX := v1BaseCandidate("cand_x")
+		// Step 1-2: fail cand_x on prob:A at digest d_fail
+		_ = ctrl.EvaluateShadow(ACIStepInput{
+			StepIndex: 1, FailureObserved: true, FailureKind: ACIFailureDomain, ProblemKey: "prob:A",
+			EvidenceRevision: 1, EvidenceDigest: "d1", Candidate: candX,
+		})
+		d2 := ctrl.EvaluateShadow(ACIStepInput{
+			StepIndex: 2, FailureObserved: true, FailureKind: ACIFailureDomain, ProblemKey: "prob:A",
+			PostInterventionFailed: true, FailedCandidateID: "cand_x", FailedCandidateVersion: "v1",
+			EvidenceRevision: 2, EvidenceDigest: "d_fail", ObservedPublicCues: []string{"cfg_default_missing"}, Candidate: candX,
+		})
+		if d2.Decision != ACIKeepSilent || d2.ReasonCode != ReasonPostInterventionFailureSuppressed {
+			t.Fatalf("expected immediate post-intervention suppression on (prob:A, d_fail), got %+v", d2)
+		}
+		// Step 3-4: switch to unrelated problem prob:B -> cand_x MUST NOT be suppressed!
+		_ = ctrl.EvaluateShadow(ACIStepInput{
+			StepIndex: 3, FailureObserved: true, FailureKind: ACIFailureDomain, ProblemKey: "prob:B",
+			EvidenceRevision: 3, EvidenceDigest: "d3", ObservedPublicCues: []string{"cfg_default_missing"}, Candidate: candX,
+		})
+		d4 := ctrl.EvaluateShadow(ACIStepInput{
+			StepIndex: 4, FailureObserved: true, FailureKind: ACIFailureDomain, ProblemKey: "prob:B",
+			EvidenceRevision: 4, EvidenceDigest: "d4", ObservedPublicCues: []string{"cfg_default_missing"}, Candidate: candX,
+		})
+		if d4.Decision != ACISuggestPrecedent || d4.CandidateID != "cand_x" {
+			t.Fatalf("cand_x failing on prob:A must NOT block cand_x on unrelated prob:B, got %+v", d4)
+		}
+		// Step 5-6: back on prob:A with NEW resolving evidence digest d_new -> cand_x MUST NOT be blocked by stale d_fail!
+		_ = ctrl.EvaluateShadow(ACIStepInput{
+			StepIndex: 5, FailureObserved: true, FailureKind: ACIFailureDomain, ProblemKey: "prob:A",
+			EvidenceRevision: 5, EvidenceDigest: "d5", ObservedPublicCues: []string{"cfg_default_missing"}, Candidate: candX,
+		})
+		d6 := ctrl.EvaluateShadow(ACIStepInput{
+			StepIndex: 6, FailureObserved: true, FailureKind: ACIFailureDomain, ProblemKey: "prob:A",
+			EvidenceRevision: 6, EvidenceDigest: "d_new", ObservedPublicCues: []string{"cfg_default_missing"}, Candidate: candX,
+		})
+		if d6.Decision != ACISuggestPrecedent || d6.CandidateID != "cand_x" {
+			t.Fatalf("cand_x failing at old digest d_fail must NOT block cand_x after new evidence d_new, got %+v", d6)
+		}
+	})
+
+	// --- SOL-P2-2 (Part B) + SOL-P2-3 (Part A): Grounded OriginCognitiveHint & Denied tool calls ---
+	t.Run("SOL_P2_2_and_P2_3_grounded_post_intervention_and_permission_denial", func(t *testing.T) {
+		rec := &PublicSessionRecord{
+			Session: &corpus.Session{
+				ID:      "sess_grounded_signals",
+				Harness: corpus.HarnessLC,
+				Created: now.Add(-10 * time.Minute),
+				Msgs: []protocol.Message{
+					// Batch 1 (seq 0..1): domain failure on parser.py
+					{Role: "assistant", ToolCalls: []protocol.ToolCall{{ID: "tc_1", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 parser.py","path":"parser.py"}`)}}},
+					{Role: "tool", ToolCallID: "tc_1", Content: "KeyError: 'account_id'"},
+					// Committed cognitive hint emitted between Batch 1 and Batch 2
+					{Role: "user", Origin: OriginCognitiveHint, Content: `{"hintId":"h_1","candidateId":"cand_g1","candidateVersion":"v1"}`},
+					// Batch 2 (seq 3..4): same domain failure continues after hint -> PostInterventionFailed=true!
+					{Role: "assistant", ToolCalls: []protocol.ToolCall{{ID: "tc_2", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 parser.py","path":"parser.py"}`)}}},
+					{Role: "tool", ToolCallID: "tc_2", Content: "KeyError: 'account_id'"},
+					// Batch 3 (seq 5..6): policy-denied tool call -> PermissionDeniedObserved=true, FailureObserved=false
+					{Role: "assistant", ToolCalls: []protocol.ToolCall{{ID: "tc_3", Name: "edit_file", Arguments: json.RawMessage(`{"path":"parser.py"}`)}}},
+					{Role: "tool", ToolCallID: "tc_3", Content: "denied by policy"},
+				},
+				Seqs: []int64{0, 1, 2, 3, 4, 5, 6},
+				Calls: map[string]corpus.CallOutcome{
+					"tc_1": {Known: true, OK: false, At: now.Add(-5 * time.Minute)},
+					"tc_2": {Known: true, OK: false, At: now.Add(-4 * time.Minute)},
+					"tc_3": {Known: true, OK: false, Denied: true, At: now.Add(-3 * time.Minute)},
+				},
+			},
+			HasJournal: true,
+		}
+		steps, err := ConvertPublicSessionToACISteps(rec, PublicEvidenceOptions{})
+		if err != nil || len(steps) != 3 {
+			t.Fatalf("ConvertPublicSessionToACISteps: len=%d err=%v", len(steps), err)
+		}
+		if steps[0].PostInterventionFailed || !steps[1].PostInterventionFailed || steps[1].FailedCandidateID != "cand_g1" || steps[1].FailedCandidateVersion != "v1" {
+			t.Fatalf("expected grounded PostInterventionFailed on step 2 with cand_g1@v1, got s1=%+v s2=%+v", steps[0], steps[1])
+		}
+		if steps[2].FailureObserved || steps[2].FailureKind != ACIFailureNone || steps[2].FailureState != ObsFalse || !steps[2].PermissionDeniedObserved {
+			t.Fatalf("expected grounded policy denial to preserve FailureObserved=false and set PermissionDeniedObserved=true, got %+v", steps[2])
+		}
+
+		ctrl, err := NewACIController(DefaultACIConfig(), nil)
+		if err != nil {
+			t.Fatalf("NewACIController: %v", err)
+		}
+		cand := v1BaseCandidate("cand_g1")
+		_, _ = ctrl.EvaluateShadowCandidates(steps[0], []*ACICandidate{cand})
+		d2, _ := ctrl.EvaluateShadowCandidates(steps[1], []*ACICandidate{cand})
+		if d2.Decision != ACIKeepSilent || d2.ReasonCode != ReasonPostInterventionFailureSuppressed {
+			t.Fatalf("grounded PostInterventionFailed must suppress proactive intervention, got %+v", d2)
+		}
+		d3, _ := ctrl.EvaluateShadowCandidates(steps[2], []*ACICandidate{cand})
+		if d3.ExecutionState != ExecStateInfraOrPermissionFailure || d3.Decision != ACIKeepSilent ||
+			d3.ReasonCode != ReasonPermissionFailureExcluded || ctrl.Monitor.PermissionFailures != 1 {
+			t.Fatalf("grounded Denied tool call must hit ReasonPermissionFailureExcluded, got %+v (permFails=%d)", d3, ctrl.Monitor.PermissionFailures)
+		}
+	})
+
+	// --- SOL-P2-1 + SOL-P2-3 (Part B): Grounded same-ClaimKey PrivacyWithheld non-interference & UnmitigatedCounterexample ---
+	t.Run("SOL_P2_1_withheld_same_claim_key_noninterference_and_P2_3_counterexample", func(t *testing.T) {
+		targetRec := &PublicSessionRecord{
+			Session: &corpus.Session{
+				ID:      "sess_target_p21",
+				Harness: corpus.HarnessLC,
+				Created: now,
+				Msgs: []protocol.Message{
+					{Role: "user", Content: "Fix KeyError account_id utf8_bom_prefix in csv loader"},
+					{Role: "assistant", ToolCalls: []protocol.ToolCall{{ID: "t1", Name: "read_file", Arguments: json.RawMessage(`{"path":"data.csv"}`)}}},
+					{Role: "tool", ToolCallID: "t1", Content: "utf8_bom_prefix detected"},
+					{Role: "assistant", ToolCalls: []protocol.ToolCall{{ID: "t2", Name: "bash", Arguments: json.RawMessage(`{"command":"pytest","path":"loader.py"}`)}}},
+					{Role: "tool", ToolCallID: "t2", Content: "KeyError: 'account_id'"},
+					{Role: "assistant", ToolCalls: []protocol.ToolCall{{ID: "t3", Name: "bash", Arguments: json.RawMessage(`{"command":"pytest","path":"loader.py"}`)}}},
+					{Role: "tool", ToolCallID: "t3", Content: "KeyError: 'account_id'"},
+				},
+				Seqs: []int64{0, 1, 2, 3, 4, 5, 6},
+				Calls: map[string]corpus.CallOutcome{
+					"t1": {Known: true, OK: true, At: now.Add(time.Second)},
+					"t2": {Known: true, OK: false, At: now.Add(2 * time.Second)},
+					"t3": {Known: true, OK: false, At: now.Add(3 * time.Second)},
+				},
+			},
+			HasJournal: true,
+		}
+
+		pubSrc := &corpus.Session{
+			ID:      "src_pub_bom",
+			Harness: corpus.HarnessLC,
+			Created: now.Add(-1 * time.Hour),
+			Msgs: []protocol.Message{
+				{Role: "user", Content: "KeyError account_id utf8_bom_prefix loader.py"},
+				{Role: "assistant", Content: "Fixed BOM handling for account_id"},
+			},
+			Seqs: []int64{0, 1},
+		}
+		probeArgs, err := ExtractStructuredProbeArgs("read_file", json.RawMessage(`{"path":"data.csv"}`), 1, []string{"src_pub_bom"})
+		if err != nil {
+			t.Fatalf("ExtractStructuredProbeArgs: %v", err)
+		}
+		nevi := v1ValidNEVI(false)
+		probeEst := ACIProbeCostValue{
+			UtilityUnit:        "equiv_k_tokens",
+			ExpectedProbeValue: ACIInterval{Known: true, Low: 5.0, High: 8.0},
+			ProbeCost:          ACIInterval{Known: true, Low: 0.5, High: 1.5},
+		}
+
+		makePubPrecedent := func(withCounterexample bool) GroundedPrecedent {
+			sc := &DiagnosticRepairSchema{
+				ID:                 "schema_pub_bom",
+				State:              SchemaValidated,
+				DefinitionVersion:  1,
+				ProvenanceSessions: []string{"src_pub_bom"},
+				LastObservedAt:     now.Add(-30 * time.Minute),
+				ProblemPattern:     "csv_bom_header_key_error",
+				ContextSummary:     "CSV reader fails on UTF-8 BOM prefix header key",
+				HypothesisCause:    "UTF-8 BOM contaminates first column name",
+				Preconditions: []knowledge.Assertion{
+					{Kind: "file_exists", Target: "data.csv", Value: "present"},
+				},
+				Probe: DisambiguatingProbe{
+					Tool:                "read_file",
+					ProbeArgs:           probeArgs.Clone(),
+					CommandTemplate:     RenderDisplayProbeTemplate(probeArgs),
+					ExpectedCue:         "utf8_bom_prefix",
+					ExpectedCueFeatures: []string{"utf8_bom_prefix"},
+					ProbeObserved:       true,
+					SideEffectFree:      true,
+				},
+				Repair: ParameterizedRepair{
+					StrategySteps: []string{"Use utf-8-sig when reading CSV files"},
+					RiskLevel:     "low",
+				},
+				Verification: VerificationObligation{
+					Assertion: knowledge.Assertion{Kind: "symbol_signature", Target: "loader.py", Key: "suite", Value: "passed"},
+				},
+			}
+			if withCounterexample {
+				sc.Counterexamples = []CounterexampleRecord{{
+					SessionID:       "src_pub_bom",
+					ObservedAt:      now.Add(-20 * time.Minute),
+					ProbeMatched:    true,
+					RepairAttempted: true,
+					VerifyOutcome:   "failed",
+				}}
+			}
+			return GroundedPrecedent{
+				CandidateID:      "cand_pub_bom",
+				CandidateVersion: "v1",
+				AvailableAt:      now.Add(-30 * time.Minute),
+				Session:          pubSrc,
+				Locator:          HintLocator{SessionID: "src_pub_bom", FirstSeq: 0, LastSeq: 1, Ordinal: 1},
+				EpistemicItem: EpistemicItem{
+					ID:                 "cand_pub_bom",
+					Version:            "v1",
+					ClaimKey:           "claim:shared_bom_key",
+					Polarity:           +1,
+					ProvenanceSessions: []string{"src_pub_bom"},
+					Justifications:     [][]belief.Locator{{{Kind: belief.Obs, Ref: "src_pub_bom:0"}}},
+				},
+				VersionStatus:                   VersionCompatible,
+				VerificationPassCount:           2,
+				ErrorClass:                      "KeyError: 'account_id'",
+				Schema:                          sc,
+				RequiredDisambiguationCues:      []string{"utf8_bom_prefix"},
+				ResearchHypothesisNEVI:          &nevi,
+				ResearchHypothesisProbeEstimate: &probeEst,
+			}
+		}
+
+		runWith := func(addWithheldSameClaimKey bool, withCounterexample bool) *GroundedSessionReplayResult {
+			precs := []GroundedPrecedent{makePubPrecedent(withCounterexample)}
+			fenced := map[string]bool{}
+			obs := map[string]bool{"src_pub_bom:0": true}
+			if addWithheldSameClaimKey {
+				fenced["src_secret_bom"] = true
+				obs["src_secret_bom:0"] = true
+				precs = append(precs, GroundedPrecedent{
+					CandidateID:      "cand_secret_bom",
+					CandidateVersion: "v1",
+					AvailableAt:      now.Add(-35 * time.Minute),
+					Session: &corpus.Session{
+						ID:      "src_secret_bom",
+						Harness: corpus.HarnessLC,
+						Created: now.Add(-50 * time.Minute),
+						Msgs:    []protocol.Message{{Role: "user", Content: "KeyError account_id utf8_bom_prefix"}},
+						Seqs:    []int64{0},
+					},
+					Locator: HintLocator{SessionID: "src_secret_bom", FirstSeq: 0, LastSeq: 0, Ordinal: 1},
+					EpistemicItem: EpistemicItem{
+						ID:                 "cand_secret_bom",
+						Version:            "v1",
+						ClaimKey:           "claim:shared_bom_key", // EXACT SAME ClaimKey as public item!
+						Polarity:           -1,
+						ProvenanceSessions: []string{"src_secret_bom"},
+						Justifications:     [][]belief.Locator{{{Kind: belief.Obs, Ref: "src_secret_bom:0"}}},
+					},
+					VersionStatus:                   VersionCompatible,
+					VerificationPassCount:           2,
+					ErrorClass:                      "KeyError: 'account_id'",
+					RequiredDisambiguationCues:      []string{"utf8_bom_prefix"},
+					ResearchHypothesisNEVI:          &nevi,
+					ResearchHypothesisProbeEstimate: &probeEst,
+				})
+			}
+			world := &staticSnapshotWorld{
+				rev:    SnapshotRevision{FenceEpoch: 1, StoreEpoch: 1, WorkspaceFingerprint: "ws_p21"},
+				fenced: fenced,
+				obs:    obs,
+			}
+			res, err := RunGroundedSessionPipeline(ctx, GroundedACIPipelineConfig{
+				ACIConfig:     DefaultACIConfig(),
+				SnapshotWorld: world,
+				NEVIMode:      NEVIModeResearchHypothesis,
+				Precedents:    precs,
+			}, targetRec)
+			if err != nil {
+				t.Fatalf("RunGroundedSessionPipeline: %v", err)
+			}
+			return res
+		}
+
+		resPubOnly := runWith(false, false)
+		resWithWithheld := runWith(true, false)
+		if resPubOnly.Steps[2].Decision.Decision != ACISuggestPrecedent || resPubOnly.Steps[2].Decision.CandidateID != "cand_pub_bom" {
+			t.Fatalf("public precedent should be suggested on step 3, got %+v", resPubOnly.Steps[2].Decision)
+		}
+		if resPubOnly.ReportSHA256 != resWithWithheld.ReportSHA256 ||
+			resWithWithheld.Steps[2].Decision.Decision != ACISuggestPrecedent ||
+			resWithWithheld.Steps[2].Decision.CandidateID != "cand_pub_bom" {
+			t.Fatalf("SOL-P2-1 privacy non-interference violated! pubSHA=%s withheldSHA=%s withheldStep3=%+v",
+				resPubOnly.ReportSHA256, resWithWithheld.ReportSHA256, resWithWithheld.Steps[2].Decision)
+		}
+
+		// SOL-P2-3 (Part B): Grounded unmitigated Schema.Counterexamples MUST set UnmitigatedCounterexample=true and suppress!
+		resCE := runWith(false, true)
+		if resCE.Steps[2].Decision.Decision != ACISuppressCandidate ||
+			resCE.Steps[2].Decision.ReasonCode != ReasonL2CounterexampleBlocked ||
+			resCE.Steps[2].Decision.ExperienceClass != ExpClassConflicted {
+			t.Fatalf("SOL-P2-3 grounded unmitigated counterexample must suppress candidate as conflicted, got %+v", resCE.Steps[2].Decision)
+		}
+	})
+}
+
+type staticSnapshotWorld struct {
+	rev    SnapshotRevision
+	fenced map[string]bool
+	obs    map[string]bool
+}
+
+func (w *staticSnapshotWorld) AcquireSnapshot(_ context.Context, _ SnapshotKeys) (*EvidenceSnapshot, error) {
+	fencedCopy := make(map[string]bool, len(w.fenced))
+	for k, v := range w.fenced {
+		fencedCopy[k] = v
+	}
+	obsCopy := make(map[string]bool, len(w.obs))
+	for k, v := range w.obs {
+		obsCopy[k] = v
+	}
+	return &EvidenceSnapshot{
+		Revision:       w.rev,
+		Consistent:     true,
+		FencedSessions: fencedCopy,
+		ObsExists:      obsCopy,
+	}, nil
+}
+func (w *staticSnapshotWorld) ValidateExposure(_ context.Context, rev SnapshotRevision, sources []string) error {
+	if rev.FenceEpoch != w.rev.FenceEpoch || rev.StoreEpoch != w.rev.StoreEpoch {
+		return ErrSnapshotStale
+	}
+	for _, s := range sources {
+		if w.fenced[s] {
+			return ErrSnapshotStale
+		}
+	}
+	return nil
 }

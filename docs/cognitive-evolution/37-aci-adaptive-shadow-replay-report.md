@@ -67,8 +67,10 @@ Every scenario runs deterministically through `ACIController` with `ExecuteRepai
 | Strategy | Silence Accuracy | Intervention Accuracy | False Intervention Rate | Missed Intervention Rate | Repeat Intervention Rate | Est. Extra Context Tokens |
 |---|---:|---:|---:|---:|---:|---:|
 | **Unconditional Prompting (`t0`/always-push)** | `46.39%` (`77/166`) | `100.00%` (`12/12`) | `53.61%` (`89/166`) | `0.00%` (`0/12`) | `56.44%` (`57/101`) | `6,262` (`~62 tok/push`) |
-| **Autonomous Pull (passive on-demand recall)** | `100.00%` (`166/166`) | `33.33%` (`4/12`) | `0.00%` (`0/166`) | `66.67%` (`8/12`) | `0.00%` (`0/4`) | `270` (`~45 tok/pull`, 6 pulls) |
+| **Autonomous Pull (passive on-demand recall)** | `100.00%` (`166/166`) | `33.33%` (`4/12`) | `0.00%` (`0/166`) | `66.67%` (`8/12`) | `0.00%` (`0/4`) | `270` (`~45 tok/pull`, 6 pulls*) |
 | **Adaptive Cognitive Intervention V1 (Shadow Policy)** | **`100.00%`** (`166/166`) | **`100.00%`** (`12/12`) | **`0.00%`** (`0/166`) | **`0.00%`** (`0/12`) | **`0.00%`** (`0/12`) | **`276`** (`~24 tok/locator`, `~18 tok/probe`) |
+
+> **\*Strategy Scoring Footnote**: In the counterfactual simulator (`compute3StrategyComparison`), **Unconditional Prompting** models `t0` injection on the Historical Stage 1B trajectory steps (1 push per task at `t0`) and step-level `always-push` across the synthetic counterexample scenarios (yielding `57` repeat injections across the `101` total pushes). **Autonomous Pull** records `6` total passive recall pulls (`2` observed historical autonomous pulls in Stage 1B + `4` simulated passive pulls on the `12` ground-truth intervention steps, so `4/12 = 33.33%` intervention coverage and `6 × 45 = 270` estimated extra context tokens).
 
 ### Key Analytical Takeaways (Strictly Bounded to Offline Shadow Policy)
 

@@ -182,7 +182,7 @@
 | 锁定字段 | 规范取值 / 要求 |
 |---|---|
 | **Model & Route** | 固定请求模型为 `deepseek-v4.1-flash`（端点 `https://ai.edynasty.asia/v1`，Thinking Enabled，Reasoning Effort High；复用现有 Sub2API key，遵循 Owner 2026-11-02/03 裁决：严禁新建/轮换 key、严禁修改配额、不使用 Claude）。**显式身份披露**：若上游响应 `Meta.Model` 仅回传 `deepseek-v4.1-flash` 别名而非带 `-1017` 后缀的版本号，则报告必须如实标注“请求固定为 `deepseek-v4.1-flash` 路由，具体底层 revision `-1017` 未由线上响应单独证明”，严禁伪造 revision 字段。 |
-| **PairID & Preregistration** | 启动前必须在不可变 SQLite 账本中为每个 `(task_id, arm_id)` 预注册唯一 `PairID`、臂归属、模板 SHA-256、触发一致性契约与 `±2` tokens 安慰剂对齐证明；运行期任何 `PairID` 或 `Arm` 漂移触发 `IDENTITY_ARM_MISMATCH` 硬门禁阻断。 |
+| **PairID & Preregistration** | 启动前必须在不可变 SQLite 账本中为每个 `(task_id, arm_id)` 预注册唯一 `PairID`、臂归属、模板 SHA-256、触发一致性契约与 `±2` tokens 安慰剂对齐证明；运行期任何 `PairID` 或 `Arm` 漂移触发 `ARM_MISMATCH` (`IdentityArmMismatch`) 硬门禁阻断。 |
 | **Provider Consumer Contract** | 全部四臂统一消费 Core `protocol.ProviderResponse` + `*protocol.ProviderError`（`EvaluateCanonicalProviderResponse` 六维分类），与普通 Agent Runtime 保持协议零分叉；零第二套 SSE/JSON 解析器。 |
 | **Core Commit SHA** | 启动时实际运行的 `LumenCortex-Core` 完整 40 位 commit SHA |
 | **Corpus Manifest SHA-256** | `184c9c0bf3ab30238440ccd392ad48120b5b1fcd871eae709511d128cdaf06bf`（`docs/cognitive-evolution/experiments/ACI-PHASE3/corpus-manifest.json`，代码侧由 `FrozenPhase3CorpusManifestSHA256` 独立钉扎） |

@@ -49,6 +49,12 @@ func makeValidACICandidate(id, ver, errClass string) *ACICandidate {
 			State:              SchemaValidated,
 			DefinitionVersion:  1,
 			ProvenanceSessions: []string{srcSess},
+			ProblemPattern:     "csv_bom_header_key_error",
+			ContextSummary:     "CSV reader fails on UTF-8 BOM prefix header key",
+			HypothesisCause:    "UTF-8 BOM bytes contaminate the first column header name",
+			Preconditions: []knowledge.Assertion{
+				{Kind: "file_exists", Target: "data/sample.csv", Value: "present"},
+			},
 			Probe: DisambiguatingProbe{
 				Tool:                "read_file",
 				ProbeArgs:           probeArgs,
@@ -57,6 +63,18 @@ func makeValidACICandidate(id, ver, errClass string) *ACICandidate {
 				ExpectedCueFeatures: []string{"utf8_bom_prefix"},
 				ProbeObserved:       true,
 				SideEffectFree:      true,
+			},
+			Repair: ParameterizedRepair{
+				StrategySteps: []string{"Open CSV with utf-8-sig encoding so BOM prefix is stripped cleanly"},
+				RiskLevel:     "low",
+			},
+			Verification: VerificationObligation{
+				Assertion: knowledge.Assertion{
+					Kind:   "symbol_signature",
+					Target: "tests/test_csv.py",
+					Key:    "suite",
+					Value:  "passed",
+				},
 			},
 			AvoidWhen: []string{"nested_json_meta"},
 		},

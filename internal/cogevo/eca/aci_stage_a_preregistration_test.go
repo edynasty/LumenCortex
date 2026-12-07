@@ -640,6 +640,10 @@ func TestStageA_EndToEndPairedReuseRestartAndNoDuplicateBaseline(t *testing.T) {
 			baselineRuns++
 		case eca.StageAPhaseExploreA2:
 			exploreRuns++
+			if a.ArmReceipt == nil && a.StatisticalEligibility != eca.StatExcludedOutcomeMissing {
+				t.Fatalf("undelivered Stage A.2 exploration attempt %s without ArmReceipt MUST record StatisticalEligibility=%s, got %q",
+					a.AttemptID, eca.StatExcludedOutcomeMissing, a.StatisticalEligibility)
+			}
 		}
 	}
 	if handshakeRuns != 1 || baselineRuns != 8 || exploreRuns != 8 {
@@ -1310,6 +1314,9 @@ func TestStageA_TamperedGateAndSupersededRecoveryAndReadOnlyDBHalt(t *testing.T)
 		}
 		if outcome.TreatmentArmReceipt == nil || outcome.EmpiricalOutcomeRecord == nil {
 			t.Fatalf("expected non-nil TreatmentArmReceipt and EmpiricalOutcomeRecord, got %+v", outcome)
+		}
+		if outcome.StatisticalEligibility != eca.StatEligible && outcome.StatisticalEligibility != eca.StatEligibleWithDisclosure {
+			t.Fatalf("expected recorded Stage A.2 pair outcome to be ELIGIBLE or ELIGIBLE_WITH_DISCLOSURE, got %q", outcome.StatisticalEligibility)
 		}
 		if outcome.EmpiricalOutcomeRecord.PairID != planA2.PairID ||
 			outcome.EmpiricalOutcomeRecord.PairedBaselineSessionID != planA2.ReusedBaselineLaunch.SessionID ||

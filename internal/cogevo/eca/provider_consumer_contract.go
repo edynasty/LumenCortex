@@ -150,6 +150,7 @@ type CanonicalProviderEvaluation struct {
 	CacheInclusiveInPrompt   bool   `json:"cacheInclusiveInPrompt"`
 	ReasoningTokens          *int64 `json:"reasoningTokens,omitempty"`
 	RawWireTotalTokens       *int64 `json:"rawWireTotalTokens,omitempty"`
+	WireTotalDerived         bool   `json:"wireTotalDerived,omitempty"`
 	ExtraTokens              int64  `json:"extraTokens"`
 	TotalTokens              *int64 `json:"totalTokens,omitempty"`
 	PositiveTotalDiscrepancy bool   `json:"positiveTotalDiscrepancy,omitempty"`
@@ -378,7 +379,7 @@ func EvaluateCanonicalProviderResponse(
 	}
 	if ev.HTTPStatus != http.StatusOK {
 		ev.UsageQuality = UsageAnomalousUnconfirmed
-		ev.StatisticalEligibility = StatExcludedUsageUnconfirmed
+		ev.StatisticalEligibility = ev.computeStatisticalEligibility(reqCtx.OutcomeRecorded)
 		ev.Detail = fmt.Sprintf("unexpected non-200 HTTP status %d on response", ev.HTTPStatus)
 		return ev
 	}
@@ -389,7 +390,7 @@ func EvaluateCanonicalProviderResponse(
 		ev.UsageQuality = UsageAbsentUnconfirmed
 		ev.CacheFieldsUnknown = true
 		ev.ReasoningFieldsUnknown = true
-		ev.StatisticalEligibility = StatExcludedUsageUnconfirmed
+		ev.StatisticalEligibility = ev.computeStatisticalEligibility(reqCtx.OutcomeRecorded)
 		ev.Detail = "canonical response omitted InputUsage; execution remains valid while usage is unconfirmed"
 		return ev
 	}
@@ -420,31 +421,31 @@ func EvaluateCanonicalProviderResponse(
 	// Check Core protocol invariants: stream completion, complete inputs/outputs, cache/reasoning validity.
 	if resp.Meta == nil || !ev.StreamComplete {
 		ev.UsageQuality = UsageAnomalousUnconfirmed
-		ev.StatisticalEligibility = StatExcludedUsageUnconfirmed
+		ev.StatisticalEligibility = ev.computeStatisticalEligibility(reqCtx.OutcomeRecorded)
 		ev.Detail = fmt.Sprintf("stream did not reach clean terminal EOF (termination=%q drainStatus=%q); execution valid, usage unconfirmed", ev.Termination, ev.DrainStatus)
 		return ev
 	}
 	if inUsage.CompleteInputs != 1 || inUsage.CompleteOutputs != 1 {
 		ev.UsageQuality = UsageAnomalousUnconfirmed
-		ev.StatisticalEligibility = StatExcludedUsageUnconfirmed
+		ev.StatisticalEligibility = ev.computeStatisticalEligibility(reqCtx.OutcomeRecorded)
 		ev.Detail = "incomplete prompt or completion token counters; usage unconfirmed"
 		return ev
 	}
 	if inUsage.Read.Invalid != 0 || inUsage.Ordinary.Invalid != 0 || inUsage.Write.Invalid != 0 {
 		ev.UsageQuality = UsageAnomalousUnconfirmed
-		ev.StatisticalEligibility = StatExcludedUsageUnconfirmed
+		ev.StatisticalEligibility = ev.computeStatisticalEligibility(reqCtx.OutcomeRecorded)
 		ev.Detail = "invalid or conflicting cache token counters reported by Core adapter"
 		return ev
 	}
 	if resp.Usage.OutputUsage != nil && resp.Usage.OutputUsage.Reasoning.Invalid != 0 {
 		ev.UsageQuality = UsageAnomalousUnconfirmed
-		ev.StatisticalEligibility = StatExcludedUsageUnconfirmed
+		ev.StatisticalEligibility = ev.computeStatisticalEligibility(reqCtx.OutcomeRecorded)
 		ev.Detail = "invalid reasoning token counter reported by Core adapter"
 		return ev
 	}
 	if resp.Usage.PromptTokens < 0 || resp.Usage.CompletionTokens < 0 {
 		ev.UsageQuality = UsageAnomalousUnconfirmed
-		ev.StatisticalEligibility = StatExcludedUsageUnconfirmed
+		ev.StatisticalEligibility = ev.computeStatisticalEligibility(reqCtx.OutcomeRecorded)
 		ev.Detail = "negative prompt or completion tokens"
 		return ev
 	}
@@ -455,7 +456,7 @@ func EvaluateCanonicalProviderResponse(
 	ev.CacheInclusiveInPrompt = true
 	if inUsage.WriteNotApplicable == 1 && ev.CacheWriteTokens != nil {
 		ev.UsageQuality = UsageAnomalousUnconfirmed
-		ev.StatisticalEligibility = StatExcludedUsageUnconfirmed
+		ev.StatisticalEligibility = ev.computeStatisticalEligibility(reqCtx.OutcomeRecorded)
 		ev.Detail = "OpenAI-compatible inclusive response cannot carry cacheWriteTokens"
 		return ev
 	}
@@ -465,7 +466,7 @@ func EvaluateCanonicalProviderResponse(
 	baseSum, err := sumStageATokens(prompt, comp)
 	if err != nil {
 		ev.UsageQuality = UsageAnomalousUnconfirmed
-		ev.StatisticalEligibility = StatExcludedUsageUnconfirmed
+		ev.StatisticalEligibility = ev.computeStatisticalEligibility(reqCtx.OutcomeRecorded)
 		ev.Detail = "prompt + completion int64 overflow"
 		return ev
 	}
@@ -478,7 +479,7 @@ func EvaluateCanonicalProviderResponse(
 	if ev.CacheReadTokens != nil {
 		if *ev.CacheReadTokens < 0 || *ev.CacheReadTokens > prompt {
 			ev.UsageQuality = UsageAnomalousUnconfirmed
-			ev.StatisticalEligibility = StatExcludedUsageUnconfirmed
+			ev.StatisticalEligibility = ev.computeStatisticalEligibility(reqCtx.OutcomeRecorded)
 			ev.Detail = "cacheReadTokens exceeds promptTokens"
 			return ev
 		}
@@ -487,14 +488,14 @@ func EvaluateCanonicalProviderResponse(
 	if ev.CacheWriteTokens != nil {
 		if *ev.CacheWriteTokens < 0 || *ev.CacheWriteTokens > prompt-cacheTotal {
 			ev.UsageQuality = UsageAnomalousUnconfirmed
-			ev.StatisticalEligibility = StatExcludedUsageUnconfirmed
+			ev.StatisticalEligibility = ev.computeStatisticalEligibility(reqCtx.OutcomeRecorded)
 			ev.Detail = "cacheReadTokens + cacheWriteTokens exceeds promptTokens"
 			return ev
 		}
 	}
 	if ev.ReasoningTokens != nil && (*ev.ReasoningTokens < 0 || *ev.ReasoningTokens > comp) {
 		ev.UsageQuality = UsageAnomalousUnconfirmed
-		ev.StatisticalEligibility = StatExcludedUsageUnconfirmed
+		ev.StatisticalEligibility = ev.computeStatisticalEligibility(reqCtx.OutcomeRecorded)
 		ev.Detail = "reasoningTokens exceeds completionTokens"
 		return ev
 	}
@@ -503,27 +504,30 @@ func EvaluateCanonicalProviderResponse(
 	if inUsage.InvalidTotals == 0 {
 		if inUsage.RawWireTotal.Invalid != 0 {
 			ev.UsageQuality = UsageAnomalousUnconfirmed
-			ev.StatisticalEligibility = StatExcludedUsageUnconfirmed
+			ev.StatisticalEligibility = ev.computeStatisticalEligibility(reqCtx.OutcomeRecorded)
 			ev.Detail = "malformed raw wire total_tokens"
 			return ev
 		}
 		if inUsage.RawWireTotal.Known == 1 {
 			if inUsage.RawWireTotal.Tokens != *baseSum {
 				ev.UsageQuality = UsageAnomalousUnconfirmed
-				ev.StatisticalEligibility = StatExcludedUsageUnconfirmed
+				ev.StatisticalEligibility = ev.computeStatisticalEligibility(reqCtx.OutcomeRecorded)
 				ev.Detail = "raw wire total_tokens mismatches prompt+completion"
 				return ev
 			}
 			rt := inUsage.RawWireTotal.Tokens
 			ev.RawWireTotalTokens = &rt
+			ev.WireTotalDerived = false
 		} else {
-			// Anthropic Messages and OpenAI responses omitting total_tokens use exact additive sum.
-			rt := *baseSum
-			ev.RawWireTotalTokens = &rt
+			// Anthropic Messages and OpenAI responses omitting wire total_tokens derive exact
+			// additive TotalTokens = prompt + completion while keeping RawWireTotalTokens nil
+			// so downstream ledgers never fabricate raw wire total provenance.
+			ev.RawWireTotalTokens = nil
+			ev.WireTotalDerived = true
 		}
 		if resp.Usage.TotalTokens != *baseSum {
 			ev.UsageQuality = UsageAnomalousUnconfirmed
-			ev.StatisticalEligibility = StatExcludedUsageUnconfirmed
+			ev.StatisticalEligibility = ev.computeStatisticalEligibility(reqCtx.OutcomeRecorded)
 			ev.Detail = "normalized totalTokens mismatches prompt+completion"
 			return ev
 		}
@@ -552,28 +556,28 @@ func EvaluateCanonicalProviderResponse(
 		inUsage.RawWireTotal.Known != 1 ||
 		inUsage.RawWireTotal.Invalid != 0 {
 		ev.UsageQuality = UsageAnomalousUnconfirmed
-		ev.StatisticalEligibility = StatExcludedUsageUnconfirmed
+		ev.StatisticalEligibility = ev.computeStatisticalEligibility(reqCtx.OutcomeRecorded)
 		ev.Detail = "unconfirmed usage anomaly (negative/malformed total or invalid split); execution remains valid while accounting locks fail-closed"
 		return ev
 	}
 	if ev.ObservedResponseModel == "" || ev.ObservedResponseModel != expectedModel {
 		ev.IdentityValidity = IdentityModelUnattested
 		ev.UsageQuality = UsageAnomalousUnconfirmed
-		ev.StatisticalEligibility = StatExcludedIdentityInvalid
+		ev.StatisticalEligibility = ev.computeStatisticalEligibility(reqCtx.OutcomeRecorded)
 		ev.Detail = "positive total discrepancy requires explicit observed ResponseMeta.Model matching expectedModelId"
 		return ev
 	}
 	wireTotal := inUsage.RawWireTotal.Tokens
 	if wireTotal <= *baseSum {
 		ev.UsageQuality = UsageAnomalousUnconfirmed
-		ev.StatisticalEligibility = StatExcludedUsageUnconfirmed
+		ev.StatisticalEligibility = ev.computeStatisticalEligibility(reqCtx.OutcomeRecorded)
 		ev.Detail = "positive discrepancy requires raw wire total_tokens strictly greater than prompt+completion"
 		return ev
 	}
 	extra := wireTotal - *baseSum
 	if extra <= 0 || extra != inUsage.PositiveTotalDiscrepancyTokens || resp.Usage.TotalTokens != wireTotal {
 		ev.UsageQuality = UsageAnomalousUnconfirmed
-		ev.StatisticalEligibility = StatExcludedUsageUnconfirmed
+		ev.StatisticalEligibility = ev.computeStatisticalEligibility(reqCtx.OutcomeRecorded)
 		ev.Detail = "positive total discrepancy counter mismatch against Core PositiveTotalDiscrepancyTokens"
 		return ev
 	}
@@ -601,13 +605,7 @@ func (e CanonicalProviderEvaluation) computeStatisticalEligibility(outcomeRecord
 		return StatExcludedUsageUnconfirmed
 	}
 	if !outcomeRecorded {
-		// When called at the per-request layer before task outcome exists, callers can
-		// pass OutcomeRecorded=true once outcome is known, or inspect UsageQuality directly.
-		// Default per-request eligibility distinguishes disclosed vs exact usage when outcome is pending.
-		if e.PositiveTotalDiscrepancy || e.CacheFieldsUnknown || e.ReasoningFieldsUnknown {
-			return StatEligibleWithDisclosure
-		}
-		return StatEligible
+		return StatExcludedOutcomeMissing
 	}
 	if e.PositiveTotalDiscrepancy || e.CacheFieldsUnknown || e.ReasoningFieldsUnknown {
 		return StatEligibleWithDisclosure
@@ -618,16 +616,13 @@ func (e CanonicalProviderEvaluation) computeStatisticalEligibility(outcomeRecord
 // EvaluateTaskStatisticalEligibility combines per-request canonical evaluation with
 // task-level outcome presence so missing outcomes are NEVER silently dropped.
 func EvaluateTaskStatisticalEligibility(eval CanonicalProviderEvaluation, outcomeKnown bool) StatisticalEligibility {
-	if !outcomeKnown {
-		return StatExcludedOutcomeMissing
-	}
-	return eval.computeStatisticalEligibility(true)
+	return eval.computeStatisticalEligibility(outcomeKnown)
 }
 
 // ToStageAWireUsageEvidence converts a confirmed CanonicalProviderEvaluation into
 // the persisted StageAWireUsageEvidence ledger structure without any body re-parsing.
 func (e CanonicalProviderEvaluation) ToStageAWireUsageEvidence() *StageAWireUsageEvidence {
-	if !e.UsageConfirmed || e.PromptTokens == nil || e.CompletionTokens == nil || e.RawWireTotalTokens == nil {
+	if !e.UsageConfirmed || e.PromptTokens == nil || e.CompletionTokens == nil || (e.RawWireTotalTokens == nil && !e.WireTotalDerived) {
 		return nil
 	}
 	ev := &StageAWireUsageEvidence{
@@ -642,6 +637,7 @@ func (e CanonicalProviderEvaluation) ToStageAWireUsageEvidence() *StageAWireUsag
 		WirePromptTokens:         cloneInt64Ptr(e.PromptTokens),
 		WireCompletionTokens:     cloneInt64Ptr(e.CompletionTokens),
 		WireTotalTokens:          cloneInt64Ptr(e.RawWireTotalTokens),
+		WireTotalDerived:         e.WireTotalDerived,
 		WireCacheReadTokens:      cloneInt64Ptr(e.CacheReadTokens),
 		WireCacheWriteTokens:     cloneInt64Ptr(e.CacheWriteTokens),
 		WireCacheMissTokens:      cloneInt64Ptr(e.CacheMissTokens),
@@ -654,7 +650,9 @@ func (e CanonicalProviderEvaluation) ToStageAWireUsageEvidence() *StageAWireUsag
 }
 
 // ToStageASettlement maps the canonical evaluation onto StageARequestSettlement for
-// durable SQLite ledger persistence.
+// durable SQLite ledger persistence, preserving all 6 validity/quality dimensions and
+// hard-gate blocks so downstream audits never lose separation of execution, identity,
+// usage, billing, and statistical eligibility.
 func (e CanonicalProviderEvaluation) ToStageASettlement(wallDurationMS int64) StageARequestSettlement {
 	st := StageARequestSettlement{
 		RequestID:              e.RequestID,
@@ -662,8 +660,16 @@ func (e CanonicalProviderEvaluation) ToStageASettlement(wallDurationMS int64) St
 		CacheInclusiveInPrompt: e.CacheInclusiveInPrompt,
 		FinishReason:           e.FinishReason,
 		WallDurationMS:         wallDurationMS,
+		ExecutionValidity:      e.ExecutionValidity,
+		ToolExecutionValidity:  e.ToolExecutionValidity,
+		IdentityValidity:       e.IdentityValidity,
+		UsageQuality:           e.UsageQuality,
+		BillingQuality:         e.BillingQuality,
+		StatisticalEligibility: e.StatisticalEligibility,
+		HardGateBlocked:        e.HardGateBlocked,
+		HardGateReason:         e.HardGateReason,
 	}
-	if e.ExecutionValidity == ExecutionInfraError || e.ExecutionValidity == ExecutionCancelled ||
+	if e.HardGateBlocked || e.ExecutionValidity == ExecutionInfraError || e.ExecutionValidity == ExecutionCancelled ||
 		(e.ExecutionValidity == ExecutionInvalid && !e.UsageConfirmed && e.ProviderErrorClass != "") {
 		st.Status = StageARequestFailed
 		st.FailureClass = e.StageAFailureClass
@@ -696,7 +702,16 @@ func isCanonicalStreamComplete(termination, drainStatus string) bool {
 }
 
 func validateCanonicalToolCalls(calls []protocol.ToolCall) string {
+	seenIDs := make(map[string]struct{}, len(calls))
 	for _, call := range calls {
+		id := strings.TrimSpace(call.ID)
+		if id == "" {
+			return "MALFORMED_TOOL_CALL_MISSING_ID"
+		}
+		if _, dup := seenIDs[id]; dup {
+			return "MALFORMED_TOOL_CALL_DUPLICATE_ID"
+		}
+		seenIDs[id] = struct{}{}
 		if strings.TrimSpace(call.Name) == "" {
 			return protocol.DiagnosticMalformedToolCallMissingName
 		}
