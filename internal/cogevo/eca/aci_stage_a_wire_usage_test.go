@@ -304,15 +304,15 @@ func TestStageA_PositiveTokenDiscrepancy_StrictRejectionMatrix(t *testing.T) {
 			handler: sseSingleChunkHandler(`{"id":"c12","model":"deepseek-v4.1-flash","choices":[{"index":0,"delta":{"content":"x"},"finish_reason":"stop"}],"usage":{"prompt_tokens":9223372036854775807,"completion_tokens":1,"total_tokens":9223372036854775807}}`, true),
 		},
 		{
-			name:    "duplicate_json_key_in_usage",
-			handler: sseSingleChunkHandler(`{"id":"c13","model":"deepseek-v4.1-flash","choices":[{"index":0,"delta":{"content":"x"},"finish_reason":"stop"}],"usage":{"prompt_tokens":80,"prompt_tokens":80,"completion_tokens":1,"total_tokens":140}}`, true),
+			name:    "conflicting_duplicate_json_key_in_usage",
+			handler: sseSingleChunkHandler(`{"id":"c13","model":"deepseek-v4.1-flash","choices":[{"index":0,"delta":{"content":"x"},"finish_reason":"stop"}],"usage":{"prompt_tokens":80,"prompt_tokens":81,"completion_tokens":1,"total_tokens":140}}`, true),
 		},
 		{
-			name: "conflicting_usage_across_sse_chunks",
+			name: "conflicting_prompt_or_rollback_usage_across_sse_chunks",
 			handler: func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set("Content-Type", "text/event-stream")
-				fmt.Fprint(w, `data: {"id":"c14","model":"deepseek-v4.1-flash","choices":[{"index":0,"delta":{"content":"x"}}],"usage":{"prompt_tokens":80,"completion_tokens":1,"total_tokens":140}}`+"\n\n")
-				fmt.Fprint(w, `data: {"id":"c14","model":"deepseek-v4.1-flash","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":80,"completion_tokens":1,"total_tokens":141}}`+"\n\n")
+				fmt.Fprint(w, `data: {"id":"c14","model":"deepseek-v4.1-flash","choices":[{"index":0,"delta":{"content":"x"}}],"usage":{"prompt_tokens":80,"completion_tokens":2,"total_tokens":141}}`+"\n\n")
+				fmt.Fprint(w, `data: {"id":"c14","model":"deepseek-v4.1-flash","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":80,"completion_tokens":1,"total_tokens":140}}`+"\n\n")
 				fmt.Fprint(w, "data: [DONE]\n\n")
 			},
 		},
@@ -329,11 +329,16 @@ func TestStageA_PositiveTokenDiscrepancy_StrictRejectionMatrix(t *testing.T) {
 			handler: sseSingleChunkHandler(`{"id":"c17","model":"deepseek-v4.1-flash","choices":[{"index":0,"delta":{"content":"x"},"finish_reason":"stop"}],"usage":{"prompt_tokens":80,"completion_tokens":1,"completion_tokens_details":{"reasoning_tokens":2},"total_tokens":140}}`, true),
 		},
 		{
-			name:    "duplicate_finish_reason_inside_choice_aborted_then_stop",
-			handler: sseSingleChunkHandler(`{"id":"c18","model":"deepseek-v4.1-flash","choices":[{"index":0,"delta":{"content":"x"},"finish_reason":"aborted","finish_reason":"stop"}],"usage":{"prompt_tokens":80,"completion_tokens":1,"total_tokens":140}}`, true),
+			name: "post_finish_non_empty_choices_rejected_by_core",
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				fmt.Fprint(w, `data: {"id":"c18","model":"deepseek-v4.1-flash","choices":[{"index":0,"delta":{"content":"x"},"finish_reason":"stop"}]}`+"\n\n")
+				fmt.Fprint(w, `data: {"id":"c18","model":"deepseek-v4.1-flash","choices":[{"index":0,"delta":{"content":"late"}}],"usage":{"prompt_tokens":80,"completion_tokens":1,"total_tokens":140}}`+"\n\n")
+				fmt.Fprint(w, "data: [DONE]\n\n")
+			},
 		},
 		{
-			name: "trailing_error_chunk_flushed_after_done",
+			name: "trailing_drain_cap_exceeded_after_done",
 			handler: func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set("Content-Type", "text/event-stream")
 				flusher, _ := w.(http.Flusher)
@@ -342,10 +347,21 @@ func TestStageA_PositiveTokenDiscrepancy_StrictRejectionMatrix(t *testing.T) {
 				if flusher != nil {
 					flusher.Flush()
 				}
-				fmt.Fprint(w, `data: {"error":{"type":"server_error","message":"late failure after DONE"}}`+"\n\n")
+				// Exceed Core's 4 KiB post-terminal drain cap -> Core emits POST_TERMINAL_DRAIN_CAP_EXCEEDED
+				// and DrainStatusCapExceeded; Stage A fails closed for usage confirmation.
+				fmt.Fprintf(w, ": %s\n\n", strings.Repeat("x", 5000))
 				if flusher != nil {
 					flusher.Flush()
 				}
+			},
+		},
+		{
+			name: "mid_stream_model_identity_conflict_rejected_by_core",
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				fmt.Fprint(w, `data: {"id":"c19b","model":"deepseek-v4.1-flash","choices":[{"index":0,"delta":{"content":"x"}}]}`+"\n\n")
+				fmt.Fprint(w, `data: {"id":"c19b","model":"deepseek-v4.1-flash-sg","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":80,"completion_tokens":1,"total_tokens":140}}`+"\n\n")
+				fmt.Fprint(w, "data: [DONE]\n\n")
 			},
 		},
 		{
@@ -393,8 +409,12 @@ func TestStageA_PositiveTokenDiscrepancy_StrictRejectionMatrix(t *testing.T) {
 			if !sum.HasUnconfirmedAccountingLock {
 				t.Fatalf("expected store-wide unconfirmed lock active for %s", tc.name)
 			}
-			// For non-transport cases (not SSE truncation), error MUST specifically be ErrStageAUnconfirmedAccountingLocked.
-			if tc.name != "sse_incomplete_truncated_without_finish_or_done" && !errors.Is(err, eca.ErrStageAUnconfirmedAccountingLocked) {
+			// For non-transport/non-malformed-adapter cases (where Core returned a valid ProviderResponse
+			// whose usage/meta failed Stage A confirmation), error MUST specifically be ErrStageAUnconfirmedAccountingLocked.
+			adapterRejected := tc.name == "sse_incomplete_truncated_without_finish_or_done" ||
+				tc.name == "post_finish_non_empty_choices_rejected_by_core" ||
+				tc.name == "mid_stream_model_identity_conflict_rejected_by_core"
+			if !adapterRejected && !errors.Is(err, eca.ErrStageAUnconfirmedAccountingLocked) {
 				t.Fatalf("expected ErrStageAUnconfirmedAccountingLocked for %s, got %v", tc.name, err)
 			}
 		})

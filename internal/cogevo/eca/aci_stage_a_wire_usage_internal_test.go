@@ -1,174 +1,178 @@
 package eca
 
 import (
-	"bufio"
-	"bytes"
-	"context"
-	"fmt"
-	"io"
 	"net/http"
-	"net/http/httptest"
-	"strings"
 	"testing"
-	"time"
 
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
-func TestStageA_WireObserverCrossRequestCorrelationAndDuplicateRoundTrip(t *testing.T) {
-	obs := newStageAWireUsageObserver("req-A", "route-1", StageAModelDeepSeekV41Flash)
+func TestStageA_RoundTripCorrelationAndCanonicalEvaluation(t *testing.T) {
+	corr := newStageARoundTripCorrelation("req-A", "route-1", StageAModelDeepSeekV41Flash)
 
 	// Wrong request ID, route ID, or expected model ID MUST be rejected before forwarding.
-	if err := obs.beginRoundTrip("req-B", "route-1", StageAModelDeepSeekV41Flash); err == nil {
+	if err := corr.beginRoundTrip("req-B", "route-1", StageAModelDeepSeekV41Flash); err == nil {
 		t.Fatalf("expected mismatch error for wrong requestID")
 	}
-	obs2 := newStageAWireUsageObserver("req-A", "route-1", StageAModelDeepSeekV41Flash)
-	if err := obs2.beginRoundTrip("req-A", "route-2", StageAModelDeepSeekV41Flash); err == nil {
+	corr2 := newStageARoundTripCorrelation("req-A", "route-1", StageAModelDeepSeekV41Flash)
+	if err := corr2.beginRoundTrip("req-A", "route-2", StageAModelDeepSeekV41Flash); err == nil {
 		t.Fatalf("expected mismatch error for wrong routeID")
 	}
-	obs3 := newStageAWireUsageObserver("req-A", "route-1", StageAModelDeepSeekV41Flash)
-	if err := obs3.beginRoundTrip("req-A", "route-1", "deepseek-v4.1-flash-economy"); err == nil {
+	corr3 := newStageARoundTripCorrelation("req-A", "route-1", StageAModelDeepSeekV41Flash)
+	if err := corr3.beginRoundTrip("req-A", "route-1", "deepseek-v4.1-flash-economy"); err == nil {
 		t.Fatalf("expected mismatch error for wrong modelID")
 	}
 
-	// Single valid round-trip succeeds; duplicate round-trip on the same observer MUST fail.
-	obs4 := newStageAWireUsageObserver("req-A", "route-1", StageAModelDeepSeekV41Flash)
-	if err := obs4.beginRoundTrip("req-A", "route-1", StageAModelDeepSeekV41Flash); err != nil {
+	// Single valid round-trip succeeds; duplicate round-trip on the same tracker MUST fail.
+	corr4 := newStageARoundTripCorrelation("req-A", "route-1", StageAModelDeepSeekV41Flash)
+	if err := corr4.beginRoundTrip("req-A", "route-1", StageAModelDeepSeekV41Flash); err != nil {
 		t.Fatalf("first valid beginRoundTrip failed: %v", err)
 	}
-	if err := obs4.beginRoundTrip("req-A", "route-1", StageAModelDeepSeekV41Flash); err == nil {
+	if err := corr4.beginRoundTrip("req-A", "route-1", StageAModelDeepSeekV41Flash); err == nil {
 		t.Fatalf("expected duplicate beginRoundTrip to fail")
 	}
+	corr4.recordHTTPStatus(http.StatusOK)
+	rt, status := corr4.snapshot()
+	if rt != 1 || status != http.StatusOK {
+		t.Fatalf("unexpected correlation snapshot: rt=%d status=%d", rt, status)
+	}
 
-	// Valid positive-discrepancy observation bound to req-A MUST NOT validate when evaluated for req-B or route-2.
-	obs5 := newStageAWireUsageObserver("req-A", "route-1", StageAModelDeepSeekV41Flash)
-	if err := obs5.beginRoundTrip("req-A", "route-1", StageAModelDeepSeekV41Flash); err != nil {
-		t.Fatalf("beginRoundTrip obs5: %v", err)
-	}
-	body := `data: {"id":"r1","model":"deepseek-v4.1-flash","choices":[{"index":0,"delta":{"content":"x"},"finish_reason":"length"}],"usage":{"prompt_tokens":80,"completion_tokens":1,"completion_tokens_details":{"reasoning_tokens":1},"total_tokens":140}}` + "\n\ndata: [DONE]\n\n"
-	resp := &http.Response{
-		StatusCode: http.StatusOK,
-		Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
-		Body:       io.NopCloser(bytes.NewBufferString(body)),
-	}
-	obs5.attachResponse(resp, "text/event-stream", nil)
-	if _, err := io.ReadAll(resp.Body); err != nil {
-		t.Fatalf("read wrapped body: %v", err)
-	}
-	_ = resp.Body.Close()
-
-	coreUsage := protocol.Usage{
-		PromptTokens:     80,
-		CompletionTokens: 1,
-		TotalTokens:      140,
-		InputUsage: &protocol.InputUsage{
-			CompleteInputs:  1,
-			CompleteOutputs: 1,
-			InvalidTotals:   1,
+	// Canonical Core response with positive total discrepancy (80+1 -> 140) confirms cleanly
+	// when bound to matching request/route/model and clean SSE EOF.
+	respSSE := protocol.ProviderResponse{
+		Message:      protocol.Message{Role: "assistant", Content: "x"},
+		FinishReason: "length",
+		Usage: protocol.Usage{
+			PromptTokens:     80,
+			CompletionTokens: 1,
+			TotalTokens:      140,
+			InputUsage: &protocol.InputUsage{
+				CompleteInputs:                 1,
+				CompleteOutputs:                1,
+				WriteNotApplicable:             1,
+				InvalidTotals:                  1,
+				RawWireTotal:                   protocol.TokenBucket{Tokens: 140, Known: 1},
+				PositiveTotalDiscrepancyCount:  1,
+				PositiveTotalDiscrepancyTokens: 59,
+			},
+			OutputUsage: &protocol.OutputUsage{
+				Reasoning: protocol.TokenBucket{Tokens: 1, Known: 1},
+			},
+		},
+		Meta: &protocol.ResponseMeta{
+			Model:            StageAModelDeepSeekV41Flash,
+			ResponseIDSHA256: ComputeStageASHA256Digest([]byte("r1")),
+			RawFinishReason:  "length",
+			Termination:      protocol.TerminationDoneSentinel,
+			DrainStatus:      protocol.DrainStatusEOFClean,
+			Diagnostics:      []string{protocol.DiagnosticPositiveTotalDiscrepancyCauseUnconfirmed},
 		},
 	}
-	if chk := obs5.evaluateSettlement("req-B", "route-1", StageAModelDeepSeekV41Flash, coreUsage); chk.Confirmed {
-		t.Fatalf("cross-request evaluation for req-B must NOT confirm")
-	}
-	if chk := obs5.evaluateSettlement("req-A", "route-2", StageAModelDeepSeekV41Flash, coreUsage); chk.Confirmed {
-		t.Fatalf("cross-route evaluation for route-2 must NOT confirm")
-	}
-	if chk := obs5.evaluateSettlement("req-A", "route-1", "deepseek-v4.1-flash-sg", coreUsage); chk.Confirmed {
-		t.Fatalf("cross-model evaluation must NOT confirm")
-	}
-	chk := obs5.evaluateSettlement("req-A", "route-1", StageAModelDeepSeekV41Flash, coreUsage)
-	if !chk.Confirmed || !chk.PositiveTotalDiscrepancy || chk.ExtraTokens != 59 || chk.ReasoningTokens == nil || *chk.ReasoningTokens != 1 {
-		t.Fatalf("expected exact req-A/route-1 evaluation to confirm with extra=59, got %+v", chk)
+
+	if ev := EvaluateCanonicalProviderResponse(CanonicalProviderRequestContext{
+		RequestID: "req-A", RouteID: "route-1", ExpectedModelID: "deepseek-v4.1-flash-sg",
+		HTTPStatus: http.StatusOK, RoundTrips: 1, CacheInclusiveInPrompt: true,
+	}, respSSE, nil); ev.UsageConfirmed || ev.IdentityValidity != IdentityModelMismatch {
+		t.Fatalf("cross-model evaluation must fail identity check, got %+v", ev)
 	}
 
-	// Non-streaming JSON response with positive discrepancy also confirms cleanly when EOF is reached.
-	obsJSON := newStageAWireUsageObserver("req-JSON", "route-1", StageAModelDeepSeekV41Flash)
-	if err := obsJSON.beginRoundTrip("req-JSON", "route-1", StageAModelDeepSeekV41Flash); err != nil {
-		t.Fatalf("beginRoundTrip obsJSON: %v", err)
+	evOK := EvaluateCanonicalProviderResponse(CanonicalProviderRequestContext{
+		RequestID: "req-A", RouteID: "route-1", ExpectedModelID: StageAModelDeepSeekV41Flash,
+		HTTPStatus: http.StatusOK, RoundTrips: 1, CacheInclusiveInPrompt: true,
+	}, respSSE, nil)
+	if !evOK.UsageConfirmed || !evOK.PositiveTotalDiscrepancy || evOK.ExtraTokens != 59 ||
+		evOK.ReasoningTokens == nil || *evOK.ReasoningTokens != 1 || evOK.UsageQuality != UsagePositiveDiscrepancyConfirmed {
+		t.Fatalf("expected exact canonical SSE evaluation to confirm with extra=59, got %+v", evOK)
 	}
-	jsonResp := &http.Response{
-		StatusCode: http.StatusOK,
-		Header:     http.Header{"Content-Type": []string{"application/json"}},
-		Body:       io.NopCloser(bytes.NewBufferString(`{"id":"j1","model":"deepseek-v4.1-flash","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":80,"completion_tokens":1,"total_tokens":140}}`)),
+
+	// Non-streaming JSON canonical response with positive discrepancy also confirms cleanly.
+	respJSON := respSSE
+	respJSON.Meta = &protocol.ResponseMeta{
+		Model:            StageAModelDeepSeekV41Flash,
+		ResponseIDSHA256: ComputeStageASHA256Digest([]byte("j1")),
+		RawFinishReason:  "stop",
+		Termination:      protocol.TerminationNonStreaming,
+		DrainStatus:      protocol.DrainStatusNotApplicable,
+		Diagnostics:      []string{protocol.DiagnosticPositiveTotalDiscrepancyCauseUnconfirmed},
 	}
-	obsJSON.attachResponse(jsonResp, "application/json", nil)
-	if _, err := io.ReadAll(jsonResp.Body); err != nil {
-		t.Fatalf("read json body: %v", err)
-	}
-	_ = jsonResp.Body.Close()
-	chkJSON := obsJSON.evaluateSettlement("req-JSON", "route-1", StageAModelDeepSeekV41Flash, coreUsage)
-	if !chkJSON.Confirmed || !chkJSON.PositiveTotalDiscrepancy || chkJSON.ExtraTokens != 59 {
-		t.Fatalf("expected non-stream JSON positive discrepancy to confirm, got %+v", chkJSON)
+	evJSON := EvaluateCanonicalProviderResponse(CanonicalProviderRequestContext{
+		RequestID: "req-JSON", RouteID: "route-1", ExpectedModelID: StageAModelDeepSeekV41Flash,
+		HTTPStatus: http.StatusOK, RoundTrips: 1, CacheInclusiveInPrompt: true,
+	}, respJSON, nil)
+	if !evJSON.UsageConfirmed || evJSON.StreamMode || !evJSON.StreamComplete || evJSON.ExtraTokens != 59 {
+		t.Fatalf("expected non-stream JSON positive discrepancy to confirm, got %+v", evJSON)
 	}
 }
 
-func TestStageA_TrailingSSEAuditTimeoutBeforeEOFFailsClosed(t *testing.T) {
-	origWait := stageATrailingDrainWait
-	stageATrailingDrainWait = 60 * time.Millisecond
-	t.Cleanup(func() { stageATrailingDrainWait = origWait })
-
-	unblock := make(chan struct{})
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/event-stream")
-		flusher, _ := w.(http.Flusher)
-		fmt.Fprint(w, `data: {"id":"hang-1","model":"deepseek-v4.1-flash","choices":[{"index":0,"delta":{"content":"x"},"finish_reason":"length"}],"usage":{"prompt_tokens":80,"completion_tokens":1,"completion_tokens_details":{"reasoning_tokens":1},"total_tokens":140}}`+"\n\n")
-		fmt.Fprint(w, "data: [DONE]\n\n")
-		if flusher != nil {
-			flusher.Flush()
-		}
-		// Keep body open past the drain deadline without sending chunked EOF.
-		select {
-		case <-r.Context().Done():
-		case <-unblock:
-		}
-	}))
-	t.Cleanup(func() {
-		close(unblock)
-		srv.Close()
-	})
-
-	obs := newStageAWireUsageObserver("req-hang", "route-1", StageAModelDeepSeekV41Flash)
-	if err := obs.beginRoundTrip("req-hang", "route-1", StageAModelDeepSeekV41Flash); err != nil {
-		t.Fatalf("beginRoundTrip: %v", err)
-	}
-	rtCtx, rtCancel := context.WithCancel(context.Background())
-	req, err := http.NewRequestWithContext(rtCtx, http.MethodPost, srv.URL, nil)
-	if err != nil {
-		rtCancel()
-		t.Fatalf("NewRequest: %v", err)
-	}
-	req.Header.Set("Accept", "text/event-stream")
-	resp, err := http.DefaultTransport.RoundTrip(req)
-	if err != nil {
-		rtCancel()
-		t.Fatalf("RoundTrip: %v", err)
-	}
-	obs.attachResponse(resp, "text/event-stream", rtCancel)
-
-	// Mimic Core provider/openai stopping immediately on [DONE] and calling resp.Body.Close().
-	br := bufio.NewReader(resp.Body)
-	for {
-		line, err := br.ReadString('\n')
-		if err != nil {
-			t.Fatalf("unexpected read error before [DONE]: %v", err)
-		}
-		if strings.TrimSpace(line) == "data: [DONE]" {
-			break
-		}
-	}
-	_ = resp.Body.Close()
-
-	coreUsage := protocol.Usage{
-		PromptTokens:     80,
-		CompletionTokens: 1,
-		TotalTokens:      140,
-		InputUsage: &protocol.InputUsage{
-			CompleteInputs:  1,
-			CompleteOutputs: 1,
-			InvalidTotals:   1,
+func TestStageA_CanonicalDrainTimeoutOrCapFailsClosedForUsageWhileKeepingExecutionValid(t *testing.T) {
+	baseResp := protocol.ProviderResponse{
+		Message:      protocol.Message{Role: "assistant", Content: "x"},
+		FinishReason: "length",
+		Usage: protocol.Usage{
+			PromptTokens:     80,
+			CompletionTokens: 1,
+			TotalTokens:      140,
+			InputUsage: &protocol.InputUsage{
+				CompleteInputs:                 1,
+				CompleteOutputs:                1,
+				WriteNotApplicable:             1,
+				InvalidTotals:                  1,
+				RawWireTotal:                   protocol.TokenBucket{Tokens: 140, Known: 1},
+				PositiveTotalDiscrepancyCount:  1,
+				PositiveTotalDiscrepancyTokens: 59,
+			},
+			OutputUsage: &protocol.OutputUsage{
+				Reasoning: protocol.TokenBucket{Tokens: 1, Known: 1},
+			},
 		},
 	}
-	if chk := obs.evaluateSettlement("req-hang", "route-1", StageAModelDeepSeekV41Flash, coreUsage); chk.Confirmed {
-		t.Fatalf("SSE stream whose trailing audit timed out before EOF MUST fail closed, got %+v", chk)
+
+	cases := []struct {
+		name        string
+		termination string
+		drain       string
+		diag        string
+	}{
+		{
+			name:        "post_terminal_drain_timeout",
+			termination: protocol.TerminationDoneSentinel,
+			drain:       protocol.DrainStatusTimeoutClosed,
+			diag:        protocol.DiagnosticPostTerminalDrainTimeout,
+		},
+		{
+			name:        "post_terminal_drain_cap_exceeded",
+			termination: protocol.TerminationDoneSentinel,
+			drain:       protocol.DrainStatusCapExceeded,
+			diag:        protocol.DiagnosticPostTerminalDrainCapExceeded,
+		},
+		{
+			name:        "post_finish_grace_capped",
+			termination: protocol.TerminationFinishReasonGraceCapped,
+			drain:       protocol.DrainStatusTimeoutClosed,
+			diag:        protocol.DiagnosticPostFinishGraceTimeout,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			resp := baseResp
+			resp.Meta = &protocol.ResponseMeta{
+				Model:            StageAModelDeepSeekV41Flash,
+				ResponseIDSHA256: ComputeStageASHA256Digest([]byte(tc.name)),
+				RawFinishReason:  "length",
+				Termination:      tc.termination,
+				DrainStatus:      tc.drain,
+				Diagnostics:      []string{tc.diag},
+			}
+			ev := EvaluateCanonicalProviderResponse(CanonicalProviderRequestContext{
+				RequestID: "req-drain", RouteID: "route-1", ExpectedModelID: StageAModelDeepSeekV41Flash,
+				HTTPStatus: http.StatusOK, RoundTrips: 1, CacheInclusiveInPrompt: true,
+			}, resp, nil)
+			if ev.ExecutionValidity != ExecutionValid {
+				t.Fatalf("expected ExecutionValidity=VALID when Core returned a response, got %s", ev.ExecutionValidity)
+			}
+			if ev.UsageConfirmed || ev.StreamComplete || ev.UsageQuality != UsageAnomalousUnconfirmed {
+				t.Fatalf("unclean drain (%s/%s) MUST fail closed for usage confirmation, got %+v", tc.termination, tc.drain, ev)
+			}
+		})
 	}
 }

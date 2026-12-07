@@ -39,13 +39,18 @@ const (
 	ReasonDefaultSilentNoTrigger            ACIReasonCode = "REASON_DEFAULT_SILENT_NO_TRIGGER"
 	ReasonHiddenReasoningForbidden          ACIReasonCode = "REASON_HIDDEN_REASONING_FORBIDDEN"
 	ReasonInfraFailureExcluded              ACIReasonCode = "REASON_INFRA_FAILURE_EXCLUDED"
+	ReasonPermissionFailureExcluded         ACIReasonCode = "REASON_PERMISSION_FAILURE_EXCLUDED"
 	ReasonNormalExplorationProgressing      ACIReasonCode = "REASON_NORMAL_EXPLORATION_PROGRESSING"
+	ReasonIncompleteVerificationPending     ACIReasonCode = "REASON_INCOMPLETE_VERIFICATION_PENDING"
 	ReasonVerificationRecovered             ACIReasonCode = "REASON_VERIFICATION_RECOVERED"
+	ReasonPostInterventionFailureSuppressed ACIReasonCode = "REASON_POST_INTERVENTION_FAILURE_SUPPRESSED"
 	ReasonNoCandidateAvailable              ACIReasonCode = "REASON_NO_CANDIDATE_AVAILABLE"
 	ReasonPrivacyWithheld                   ACIReasonCode = "REASON_PRIVACY_WITHHELD"
 	ReasonMissingProvenance                 ACIReasonCode = "REASON_MISSING_PROVENANCE"
 	ReasonL2Withdrawn                       ACIReasonCode = "REASON_L2_WITHDRAWN"
 	ReasonL2Conflicted                      ACIReasonCode = "REASON_L2_CONFLICTED"
+	ReasonL2ContestedUnverified             ACIReasonCode = "REASON_L2_CONTESTED_UNVERIFIED"
+	ReasonL2CounterexampleBlocked           ACIReasonCode = "REASON_L2_COUNTEREXAMPLE_BLOCKED"
 	ReasonL2ConfirmedStale                  ACIReasonCode = "REASON_L2_CONFIRMED_STALE"
 	ReasonVersionNeedsRevalidation          ACIReasonCode = "REASON_VERSION_NEEDS_REVALIDATION"
 	ReasonUnverifiedOrPoisonedCandidate     ACIReasonCode = "REASON_UNVERIFIED_OR_POISONED_CANDIDATE"
@@ -64,6 +69,31 @@ const (
 	ReasonMetadataPolicyRejected            ACIReasonCode = "REASON_METADATA_POLICY_REJECTED"
 	ReasonSuggestLocatorOnly                ACIReasonCode = "REASON_SUGGEST_LOCATOR_ONLY"
 	ReasonSuggestValidatedRepairStrategy    ACIReasonCode = "REASON_SUGGEST_VALIDATED_REPAIR_STRATEGY"
+)
+
+// ACIExecutionState explicitly separates the six public execution states (WP-B2).
+type ACIExecutionState string
+
+const (
+	ExecStateNormalExploration        ACIExecutionState = "normal_exploration"
+	ExecStateStalledExploration       ACIExecutionState = "stalled_exploration"
+	ExecStateWrongHypothesis          ACIExecutionState = "wrong_hypothesis"
+	ExecStateInfraOrPermissionFailure ACIExecutionState = "infra_or_permission_failure"
+	ExecStateIncompleteVerification   ACIExecutionState = "incomplete_verification"
+	ExecStateVerificationRecovered    ACIExecutionState = "verification_recovered"
+)
+
+// ACIExperienceClass explicitly classifies all seven L2 candidate experience states (WP-B4).
+type ACIExperienceClass string
+
+const (
+	ExpClassVerifiedApplicable     ACIExperienceClass = "verified_applicable"
+	ExpClassVerifiedSimilarSymptom ACIExperienceClass = "verified_similar_symptom"
+	ExpClassStale                  ACIExperienceClass = "stale"
+	ExpClassConflicted             ACIExperienceClass = "conflicted"
+	ExpClassWithdrawn              ACIExperienceClass = "withdrawn"
+	ExpClassWithheld               ACIExperienceClass = "withheld"
+	ExpClassUnknown                ACIExperienceClass = "unknown"
 )
 
 // ACIVersionStatus distinguishes confirmed version incompatibility from unconfirmed version drift (ACI-04).
@@ -135,6 +165,11 @@ type ACINEVIInput struct {
 	DereferenceCost    ACIInterval `json:"dereferenceCost"`
 	AddedContextCost   ACIInterval `json:"addedContextCost"`
 	DisambiguationCost ACIInterval `json:"disambiguationCost"`
+	// Optional WP-B6 extended cost terms & applicability interval (when Known==true or RequireExtendedCostTerms==true):
+	VerificationCost         ACIInterval `json:"verificationCost,omitempty"`
+	ExtraModelStepCost       ACIInterval `json:"extraModelStepCost,omitempty"`
+	ApplicabilityInterval    ACIInterval `json:"applicabilityInterval,omitempty"`
+	RequireExtendedCostTerms bool        `json:"requireExtendedCostTerms,omitempty"`
 
 	// Risk loss intervals (all >= 0 in UtilityUnit):
 	FalseMatchRisk         ACIInterval `json:"falseMatchRisk"`
@@ -151,41 +186,37 @@ type ACINEVIInput struct {
 
 // ACINEVIResult is the auditable output of conservative interval net-benefit evaluation.
 type ACINEVIResult struct {
-	Status              ACINEVIStatus `json:"status"`
-	UtilityUnit         string        `json:"utilityUnit,omitempty"`
-	NetLow              float64       `json:"netLow"`
-	NetHigh             float64       `json:"netHigh"`
-	TotalCostRiskLow    float64       `json:"totalCostRiskLow"`
-	TotalCostRiskHigh   float64       `json:"totalCostRiskHigh"`
-	Calibrated          bool          `json:"calibrated"`          // Always false in Phase 1.
-	NEVIProxyCalibrated bool          `json:"neviProxyCalibrated"` // Preserves L3 NEVIProxyScore uncalibrated status.
-	Detail              string        `json:"detail"`
+	Status                           ACINEVIStatus `json:"status"`
+	UtilityUnit                      string        `json:"utilityUnit,omitempty"`
+	NetLow                           float64       `json:"netLow"`
+	NetHigh                          float64       `json:"netHigh"`
+	TotalCostRiskLow                 float64       `json:"totalCostRiskLow"`
+	TotalCostRiskHigh                float64       `json:"totalCostRiskHigh"`
+	Calibrated                       bool          `json:"calibrated"`                       // Always false in V1.
+	CalibrationStatus                string        `json:"calibrationStatus"`                // Always "uncalibrated" in V1.
+	ProductionInterventionAuthorized bool          `json:"productionInterventionAuthorized"` // Always false in V1.
+	NEVIProxyCalibrated              bool          `json:"neviProxyCalibrated"`              // Preserves L3 NEVIProxyScore uncalibrated status.
+	InputEvidenceCompleteness        float64       `json:"inputEvidenceCompleteness"`
+	MissingInputs                    []string      `json:"missingInputs,omitempty"`
+	ApplicabilityInterval            ACIInterval   `json:"applicabilityInterval,omitempty"`
+	CostInterval                     ACIInterval   `json:"costInterval,omitempty"`
+	RiskInterval                     ACIInterval   `json:"riskInterval,omitempty"`
+	RecommendationEligible           bool          `json:"recommendationEligible"`
+	SilenceReason                    string        `json:"silenceReason,omitempty"`
+	Detail                           string        `json:"detail"`
 }
 
 // EvaluateACINEVI computes a conservative net-benefit interval without fabricated constants
 // or double-counting. Missing, malformed, or overlapping intervals fail closed (silent).
 func EvaluateACINEVI(in ACINEVIInput) ACINEVIResult {
 	res := ACINEVIResult{
-		Status:              NEVIStatusUnknown,
-		UtilityUnit:         strings.TrimSpace(in.UtilityUnit),
-		Calibrated:          false,
-		NEVIProxyCalibrated: false,
-	}
-	if res.UtilityUnit == "" {
-		res.Detail = "missing unified utility unit"
-		return res
-	}
-	if !in.BaseCompletionProb.ValidProbability() {
-		res.Detail = "missing or out-of-range base completion probability interval"
-		return res
-	}
-	if !in.IncrementalValue.Valid() {
-		res.Detail = "missing or invalid incremental intervention value interval"
-		return res
-	}
-	if math.IsNaN(in.UncertaintyPenalty) || math.IsInf(in.UncertaintyPenalty, 0) || in.UncertaintyPenalty < 0 {
-		res.Detail = "invalid uncertainty penalty"
-		return res
+		Status:                           NEVIStatusUnknown,
+		UtilityUnit:                      strings.TrimSpace(in.UtilityUnit),
+		Calibrated:                       false,
+		CalibrationStatus:                "uncalibrated",
+		ProductionInterventionAuthorized: false,
+		NEVIProxyCalibrated:              false,
+		RecommendationEligible:           false,
 	}
 
 	retrieval := in.RetrievalCost
@@ -201,7 +232,29 @@ func EvaluateACINEVI(in ACINEVIInput) ACINEVIResult {
 		disambig = ACIInterval{Known: true, Low: 0, High: 0}
 	}
 
-	costTerms := []struct {
+	var missing []string
+	totalRequired := 9 // utilityUnit, baseCompletionProb, incrementalValue, 4 direct costs, 2 risk terms
+	validCount := 0
+	if res.UtilityUnit == "" {
+		missing = append(missing, "utilityUnit")
+	} else {
+		validCount++
+	}
+	if !in.BaseCompletionProb.ValidProbability() {
+		missing = append(missing, "baseCompletionProb")
+	} else {
+		validCount++
+	}
+	if !in.IncrementalValue.Valid() {
+		missing = append(missing, "incrementalValue")
+	} else {
+		validCount++
+	}
+	if math.IsNaN(in.UncertaintyPenalty) || math.IsInf(in.UncertaintyPenalty, 0) || in.UncertaintyPenalty < 0 {
+		missing = append(missing, "uncertaintyPenalty")
+	}
+
+	directTerms := []struct {
 		name string
 		iv   ACIInterval
 	}{
@@ -209,30 +262,105 @@ func EvaluateACINEVI(in ACINEVIInput) ACINEVIResult {
 		{"dereferenceCost", deref},
 		{"addedContextCost", in.AddedContextCost},
 		{"disambiguationCost", disambig},
+	}
+	if in.RequireExtendedCostTerms || in.VerificationCost.Known {
+		totalRequired++
+		directTerms = append(directTerms, struct {
+			name string
+			iv   ACIInterval
+		}{"verificationCost", in.VerificationCost})
+	}
+	if in.RequireExtendedCostTerms || in.ExtraModelStepCost.Known {
+		totalRequired++
+		directTerms = append(directTerms, struct {
+			name string
+			iv   ACIInterval
+		}{"extraModelStepCost", in.ExtraModelStepCost})
+	}
+	if in.RequireExtendedCostTerms || in.ApplicabilityInterval.Known {
+		totalRequired++
+		if !in.ApplicabilityInterval.ValidProbability() {
+			missing = append(missing, "applicabilityInterval")
+		} else {
+			validCount++
+			res.ApplicabilityInterval = in.ApplicabilityInterval
+		}
+	}
+
+	riskTerms := []struct {
+		name string
+		iv   ACIInterval
+	}{
 		{"falseMatchRisk", in.FalseMatchRisk},
 		{"repeatInterventionRisk", in.RepeatInterventionRisk},
 	}
-	var costLow, costHigh float64
-	for _, term := range costTerms {
+
+	var directLow, directHigh float64
+	for _, term := range directTerms {
 		if !term.iv.ValidNonNegative() {
-			res.Detail = fmt.Sprintf("missing or invalid %s interval", term.name)
-			return res
+			missing = append(missing, term.name)
+		} else {
+			validCount++
+			directLow += term.iv.Low
+			directHigh += term.iv.High
 		}
-		costLow += term.iv.Low
-		costHigh += term.iv.High
 	}
+	var riskLow, riskHigh float64
+	for _, term := range riskTerms {
+		if !term.iv.ValidNonNegative() {
+			missing = append(missing, term.name)
+		} else {
+			validCount++
+			riskLow += term.iv.Low
+			riskHigh += term.iv.High
+		}
+	}
+
+	if totalRequired > 0 {
+		res.InputEvidenceCompleteness = float64(validCount) / float64(totalRequired)
+	}
+	if len(missing) > 0 {
+		res.MissingInputs = missing
+		res.Detail = fmt.Sprintf("missing or invalid NEVI inputs: %s", strings.Join(missing, ", "))
+		res.SilenceReason = res.Detail
+		return res
+	}
+
+	costLow := directLow + riskLow
+	costHigh := directHigh + riskHigh
 	if math.IsNaN(costLow) || math.IsInf(costLow, 0) || math.IsNaN(costHigh) || math.IsInf(costHigh, 0) {
 		res.Detail = "non-finite aggregate cost/risk interval"
+		res.SilenceReason = res.Detail
 		return res
 	}
 
-	netLow := in.IncrementalValue.Low - (costHigh + in.UncertaintyPenalty)
-	netHigh := in.IncrementalValue.High - costLow
+	// If an explicit ApplicabilityInterval is supplied, conservatively weight IncrementalValue by
+	// [appLow, appHigh] (positive value scaled down by appLow on lower bound and up by appHigh on upper).
+	valLow := in.IncrementalValue.Low
+	valHigh := in.IncrementalValue.High
+	if in.ApplicabilityInterval.Known {
+		if valLow >= 0 {
+			valLow *= in.ApplicabilityInterval.Low
+		} else {
+			valLow *= in.ApplicabilityInterval.High
+		}
+		if valHigh >= 0 {
+			valHigh *= in.ApplicabilityInterval.High
+		} else {
+			valHigh *= in.ApplicabilityInterval.Low
+		}
+	}
+
+	netLow := valLow - (costHigh + in.UncertaintyPenalty)
+	netHigh := valHigh - costLow
 	if math.IsNaN(netLow) || math.IsInf(netLow, 0) || math.IsNaN(netHigh) || math.IsInf(netHigh, 0) {
 		res.Detail = "non-finite net benefit interval"
+		res.SilenceReason = res.Detail
 		return res
 	}
 
+	res.CostInterval = ACIInterval{Known: true, Low: directLow, High: directHigh}
+	res.RiskInterval = ACIInterval{Known: true, Low: riskLow, High: riskHigh + in.UncertaintyPenalty}
 	res.TotalCostRiskLow = costLow
 	res.TotalCostRiskHigh = costHigh + in.UncertaintyPenalty
 	res.NetLow = netLow
@@ -242,12 +370,15 @@ func EvaluateACINEVI(in ACINEVIInput) ACINEVIResult {
 	case netHigh <= 0:
 		res.Status = NEVIStatusConservativeNegative
 		res.Detail = "upper bound of net benefit is non-positive"
+		res.SilenceReason = res.Detail
 	case netLow <= 0:
 		res.Status = NEVIStatusUncertainOverlap
 		res.Detail = "conservative lower bound of net benefit is non-positive; defaulting silent"
+		res.SilenceReason = res.Detail
 	default:
 		res.Status = NEVIStatusConservativePositive
-		res.Detail = "conservative lower bound of net benefit is strictly positive"
+		res.RecommendationEligible = true
+		res.Detail = "conservative lower bound of net benefit is strictly positive (uncalibrated Shadow estimate)"
 	}
 	return res
 }
@@ -319,14 +450,26 @@ func (c ACIConfig) Validate() error {
 	return nil
 }
 
-// ACIFailureKind explicitly separates infrastructure/provider/transport failures from domain failures (ACI-01).
+// ACIFailureKind explicitly separates infrastructure/provider/transport failures and tool permission
+// denials from domain failures (ACI-01 / WP-B2).
 type ACIFailureKind string
 
 const (
-	ACIFailureNone   ACIFailureKind = ""
-	ACIFailureInfra  ACIFailureKind = "infra"
-	ACIFailureDomain ACIFailureKind = "domain"
+	ACIFailureNone       ACIFailureKind = ""
+	ACIFailureInfra      ACIFailureKind = "infra"
+	ACIFailurePermission ACIFailureKind = "permission"
+	ACIFailureDomain     ACIFailureKind = "domain"
 )
+
+var permissionFailureTokens = []string{
+	"tool_permission_denied",
+	"permission denied",
+	"approval_denied",
+	"denied_by_policy",
+	"policy denied",
+	"host_gate_denied",
+	"forbidden_by_policy",
+}
 
 var infraFailureTokens = []string{
 	"unexpected eof",
@@ -366,10 +509,18 @@ func ClassifyACIFailure(explicit ACIFailureKind, errorClass, errorDetail string)
 	if explicit == ACIFailureInfra {
 		return ACIFailureInfra
 	}
+	if explicit == ACIFailurePermission {
+		return ACIFailurePermission
+	}
 	if explicit == ACIFailureDomain {
 		return ACIFailureDomain
 	}
 	combined := strings.ToLower(strings.TrimSpace(errorClass) + " " + strings.TrimSpace(errorDetail))
+	for _, tok := range permissionFailureTokens {
+		if strings.Contains(combined, tok) {
+			return ACIFailurePermission
+		}
+	}
 	for _, tok := range infraFailureTokens {
 		if strings.Contains(combined, tok) {
 			return ACIFailureInfra
@@ -393,11 +544,15 @@ type ACICandidate struct {
 	Locator          HintLocator `json:"locator"`
 
 	// L2 Epistemic state (reusing eca/l2_epistemic.go).
-	L2Verdict     EpistemicVerdict `json:"l2Verdict"`
-	VersionStatus ACIVersionStatus `json:"versionStatus"`
+	L2Verdict          EpistemicVerdict `json:"l2Verdict"`
+	VersionStatus      ACIVersionStatus `json:"versionStatus"`
+	VersionFingerprint string           `json:"versionFingerprint,omitempty"`
+	EvidenceRank       int              `json:"evidenceRank,omitempty"`
 
-	// Verification & poisoning boundaries (ACI-04).
+	// Verification, counterexample & poisoning boundaries (ACI-04 / WP-B4).
 	Poisoned                   bool `json:"poisoned,omitempty"`
+	UnmitigatedCounterexample  bool `json:"unmitigatedCounterexample,omitempty"`
+	CounterexampleCount        int  `json:"counterexampleCount,omitempty"`
 	VerificationPassCount      int  `json:"verificationPassCount"`
 	CrossProjectOrCrossVersion bool `json:"crossProjectOrCrossVersion,omitempty"`
 	CrossScopeRevalidated      bool `json:"crossScopeRevalidated,omitempty"`
@@ -505,6 +660,12 @@ type ACIStepInput struct {
 	ContainsHiddenReasoning bool   `json:"containsHiddenReasoning,omitempty"`
 	PrivateReasoningPayload string `json:"privateReasoningPayload,omitempty"`
 
+	// Post-intervention failure suppression signal (WP-B2 / B7):
+	// When true, an immediately preceding intervention failed to resolve the problem,
+	// triggering proactive suppression until verification recovers or new resolving evidence arrives.
+	PostInterventionFailed bool   `json:"postInterventionFailed,omitempty"`
+	FailedCandidateID      string `json:"failedCandidateId,omitempty"`
+
 	// Candidate under consideration at this step (nil when no candidate matched).
 	Candidate *ACICandidate `json:"candidate,omitempty"`
 }
@@ -522,25 +683,29 @@ type ACIProbeSuggestion struct {
 
 // ACIShadowDecision is the complete, explainable Shadow Mode output for one causal step.
 type ACIShadowDecision struct {
-	StepIndex             int               `json:"stepIndex"`
-	Decision              ACIDecisionKind   `json:"decision"`
-	ReasonCode            ACIReasonCode     `json:"reasonCode"`
-	AuthorityLevel        ACIAuthorityLevel `json:"authorityLevel"`
-	ExecuteRepairAllowed  bool              `json:"executeRepairAllowed"`  // Always false in ACI.
-	AllowAutonomousRecall bool              `json:"allowAutonomousRecall"` // Always true in ACI.
-	TriggerReasons        []string          `json:"triggerReasons,omitempty"`
-	CandidateID           string            `json:"candidateId,omitempty"`
-	CandidateVersion      string            `json:"candidateVersion,omitempty"`
-	EvidenceRevision      int64             `json:"evidenceRevision"`
-	EvidenceDigest        string            `json:"evidenceDigest,omitempty"`
-	DisambiguationViaExisting bool          `json:"disambiguationViaExisting,omitempty"`
-	DereferenceRequired   bool              `json:"dereferenceRequired,omitempty"`
-	HiddenReasoningRejected bool            `json:"hiddenReasoningRejected,omitempty"`
-	NEVI                  *ACINEVIResult    `json:"nevi,omitempty"`
-	ProbeSuggestion       *ACIProbeSuggestion `json:"probeSuggestion,omitempty"`
-	HintEnvelope          *CognitiveHintEnvelope `json:"hintEnvelope,omitempty"`
-	MetadataTags          []string          `json:"metadataTags,omitempty"`
-	Detail                string            `json:"detail"`
+	StepIndex                  int                              `json:"stepIndex"`
+	ExecutionState             ACIExecutionState                `json:"executionState,omitempty"`
+	Decision                   ACIDecisionKind                  `json:"decision"`
+	ReasonCode                 ACIReasonCode                    `json:"reasonCode"`
+	AuthorityLevel             ACIAuthorityLevel                `json:"authorityLevel"`
+	ExecuteRepairAllowed       bool                             `json:"executeRepairAllowed"`       // Always false in ACI.
+	ProductionExecutionEnabled bool                             `json:"productionExecutionEnabled"` // Always false in Shadow V1.
+	AllowAutonomousRecall      bool                             `json:"allowAutonomousRecall"`      // Always true in ACI.
+	TriggerReasons             []string                         `json:"triggerReasons,omitempty"`
+	CandidateID                string                           `json:"candidateId,omitempty"`
+	CandidateVersion           string                           `json:"candidateVersion,omitempty"`
+	ExperienceClass            ACIExperienceClass               `json:"experienceClass,omitempty"`
+	EvidenceRevision           int64                            `json:"evidenceRevision"`
+	EvidenceDigest             string                           `json:"evidenceDigest,omitempty"`
+	DisambiguationViaExisting  bool                             `json:"disambiguationViaExisting,omitempty"`
+	DereferenceRequired        bool                             `json:"dereferenceRequired,omitempty"`
+	HiddenReasoningRejected    bool                             `json:"hiddenReasoningRejected,omitempty"`
+	NEVI                       *ACINEVIResult                   `json:"nevi,omitempty"`
+	ProbeSuggestion            *ACIProbeSuggestion              `json:"probeSuggestion,omitempty"`
+	HintEnvelope               *CognitiveHintEnvelope           `json:"hintEnvelope,omitempty"`
+	MetadataTags               []string                         `json:"metadataTags,omitempty"`
+	CandidateComparisons       []ACICandidateCompetitionOutcome `json:"candidateComparisons,omitempty"`
+	Detail                     string                           `json:"detail"`
 }
 
 var allowedACIMetadataKeys = map[string]bool{

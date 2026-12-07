@@ -23,13 +23,14 @@ type ACISessionMonitor struct {
 	// L3 retains compatibility with existing ECA L3SessionTracker & ApplyL2Verdicts suppression state.
 	L3 *L3SessionTracker
 
-	// Strictly separated public execution counters (ACI-01):
+	// Strictly separated public execution counters (ACI-01 / WP-B2):
 	StepsObserved              int
 	ModelRequests              int
 	ToolCalls                  int
 	EditActions                int
 	ProgressEvents             int
 	InfraFailures              int
+	PermissionFailures         int
 	DomainFailures             int
 	UnresolvedDomainFailure    bool
 	LastProblemKey             string
@@ -39,14 +40,17 @@ type ACISessionMonitor struct {
 	EditsWithoutVerifyImprove  int
 	ConsecutiveNoProgressSteps int
 	LastVerifyPassedStep       int
+	LastEmittedCandidateID     string
 
-	// Session-local read & emission state (ACI-05):
+	// Session-local read, emission & post-intervention failure suppression state (ACI-05 / WP-B2):
 	// ReadPrecedentDigest / ReadLocatorDigest record the latest evidence digest at which a precedent
 	// was read; EmittedEvidenceDigests tracks the full set of (candidateID, version, evidenceDigest)
 	// tuples emitted (both SUGGEST_PRECEDENT and NEED_DISAMBIGUATION) so A->B->A cannot re-spam A.
-	ReadPrecedentDigest    map[string]string
-	ReadLocatorDigest      map[string]string
-	EmittedEvidenceDigests map[ACICandidateEmissionKey]map[string]bool
+	ReadPrecedentDigest               map[string]string
+	ReadLocatorDigest                 map[string]string
+	EmittedEvidenceDigests            map[ACICandidateEmissionKey]map[string]bool
+	PostInterventionSuppressedProblem map[string]string
+	FailedInterventionCandidates      map[string]bool
 }
 
 // NewACISessionMonitor initializes an ACI session monitor bound to an existing or fresh L3SessionTracker.
@@ -58,11 +62,13 @@ func NewACISessionMonitor(cfg ACIConfig, tracker *L3SessionTracker) (*ACISession
 		tracker = NewL3SessionTracker("aci-shadow-session", "aci-shadow-lineage")
 	}
 	return &ACISessionMonitor{
-		Config:                 cfg,
-		L3:                     tracker,
-		ReadPrecedentDigest:    make(map[string]string),
-		ReadLocatorDigest:      make(map[string]string),
-		EmittedEvidenceDigests: make(map[ACICandidateEmissionKey]map[string]bool),
+		Config:                            cfg,
+		L3:                                tracker,
+		ReadPrecedentDigest:               make(map[string]string),
+		ReadLocatorDigest:                 make(map[string]string),
+		EmittedEvidenceDigests:            make(map[ACICandidateEmissionKey]map[string]bool),
+		PostInterventionSuppressedProblem: make(map[string]string),
+		FailedInterventionCandidates:      make(map[string]bool),
 	}, nil
 }
 
@@ -103,6 +109,7 @@ func (m *ACISessionMonitor) recordEmission(key ACICandidateEmissionKey, evDigest
 		m.EmittedEvidenceDigests[key] = make(map[string]bool)
 	}
 	m.EmittedEvidenceDigests[key][evDigest] = true
+	m.LastEmittedCandidateID = key.CandidateID
 }
 
 func (m *ACISessionMonitor) resetFailureAndStallState(stepIndex int) {
@@ -115,6 +122,8 @@ func (m *ACISessionMonitor) resetFailureAndStallState(stepIndex int) {
 	m.ConsecutiveNoProgressSteps = 0
 	m.LastVerifyPassedStep = stepIndex
 	m.ProgressEvents++
+	m.PostInterventionSuppressedProblem = make(map[string]string)
+	m.FailedInterventionCandidates = make(map[string]bool)
 	if m.L3 != nil {
 		m.L3.ObservedVerifyPass = true
 		m.L3.UnresolvedDomainFail = false
@@ -144,13 +153,44 @@ func hasHiddenReasoningInput(in ACIStepInput) bool {
 }
 
 // ACICandidateCompetitionOutcome records the non-leaking public evaluation result of one
-// non-fenced candidate during multi-candidate competition (ACI-P2-03). PrivacyWithheld and
+// non-fenced candidate during multi-candidate competition (ACI-P2-03 / WP-B7). PrivacyWithheld and
 // SourceFenced candidates are stripped BEFORE competition and NEVER appear here.
 type ACICandidateCompetitionOutcome struct {
-	CandidateID      string          `json:"candidateId"`
-	CandidateVersion string          `json:"candidateVersion"`
-	Decision         ACIDecisionKind `json:"decision"`
-	ReasonCode       ACIReasonCode   `json:"reasonCode"`
+	CandidateID      string             `json:"candidateId"`
+	CandidateVersion string             `json:"candidateVersion"`
+	ExperienceClass  ACIExperienceClass `json:"experienceClass,omitempty"`
+	EvidenceRank     int                `json:"evidenceRank,omitempty"`
+	Decision         ACIDecisionKind    `json:"decision"`
+	ReasonCode       ACIReasonCode      `json:"reasonCode"`
+}
+
+// ClassifyACIExperienceClass explicitly classifies a candidate into one of the seven L2 experience
+// classes (WP-B4). Note: EvaluateShadowCandidates strips PrivacyWithheld/SourceFenced candidates
+// BEFORE public competition so ExpClassWithheld NEVER leaks into public Shadow outputs.
+func ClassifyACIExperienceClass(cand *ACICandidate, cuesMatched bool, l3Suppressed bool) ACIExperienceClass {
+	if cand == nil {
+		return ExpClassUnknown
+	}
+	if cand.L2Verdict.Privacy == PrivacyWithheld || cand.SourceFenced {
+		return ExpClassWithheld
+	}
+	if cand.L2Verdict.Logical == LogicWithdrawn {
+		return ExpClassWithdrawn
+	}
+	if cand.L2Verdict.Logical == LogicConflicted || l3Suppressed || cand.L2Verdict.ContestedUnverified || cand.UnmitigatedCounterexample {
+		return ExpClassConflicted
+	}
+	if cand.VersionStatus == VersionConfirmedStale || cand.L2Verdict.Logical == LogicStale || cand.VersionStatus == VersionNeedsRevalidation {
+		return ExpClassStale
+	}
+	if cand.Poisoned || cand.L2Verdict.Logical == LogicUnsupported || cand.L2Verdict.Logical == LogicUnknown ||
+		cand.VersionStatus != VersionCompatible || cand.VerificationPassCount <= 0 || !cand.L2Verdict.Usable {
+		return ExpClassUnknown
+	}
+	if !cuesMatched {
+		return ExpClassVerifiedSimilarSymptom
+	}
+	return ExpClassVerifiedApplicable
 }
 
 // EvaluateShadow evaluates one strictly causal step using ONLY public observations up to step t.
@@ -172,27 +212,31 @@ func (c *ACIController) EvaluateShadowCandidates(in ACIStepInput, candidates []*
 	// Redacts EvidenceDigest & EvidenceRevision so sensitive markers cannot leak into output.
 	if hasHiddenReasoningInput(in) {
 		return ACIShadowDecision{
-			StepIndex:               in.StepIndex,
-			Decision:                ACIKeepSilent,
-			ReasonCode:              ReasonHiddenReasoningForbidden,
-			AuthorityLevel:          AuthorityNone,
-			ExecuteRepairAllowed:    false,
-			AllowAutonomousRecall:   true,
-			HiddenReasoningRejected: true,
-			Detail:                  "hidden reasoning input rejected; ACI operates strictly on public execution signals",
+			StepIndex:                  in.StepIndex,
+			ExecutionState:             ExecStateNormalExploration,
+			Decision:                   ACIKeepSilent,
+			ReasonCode:                 ReasonHiddenReasoningForbidden,
+			AuthorityLevel:             AuthorityNone,
+			ExecuteRepairAllowed:       false,
+			ProductionExecutionEnabled: false,
+			AllowAutonomousRecall:      true,
+			HiddenReasoningRejected:    true,
+			Detail:                     "hidden reasoning input rejected; ACI operates strictly on public execution signals",
 		}, nil
 	}
 
 	evDigest := effectiveEvidenceDigest(in)
 	base := ACIShadowDecision{
-		StepIndex:             in.StepIndex,
-		Decision:              ACIKeepSilent,
-		ReasonCode:            ReasonDefaultSilentNoTrigger,
-		AuthorityLevel:        AuthorityNone,
-		ExecuteRepairAllowed:  false, // Hard invariant: ACI NEVER grants direct repair execution.
-		AllowAutonomousRecall: true,  // Hard invariant: ACI NEVER forbids normal autonomous recall.
-		EvidenceRevision:      in.EvidenceRevision,
-		EvidenceDigest:        evDigest,
+		StepIndex:                  in.StepIndex,
+		ExecutionState:             ExecStateNormalExploration,
+		Decision:                   ACIKeepSilent,
+		ReasonCode:                 ReasonDefaultSilentNoTrigger,
+		AuthorityLevel:             AuthorityNone,
+		ExecuteRepairAllowed:       false, // Hard invariant: ACI NEVER grants direct repair execution.
+		ProductionExecutionEnabled: false, // Hard invariant: Shadow V1 NEVER enables production execution.
+		AllowAutonomousRecall:      true,  // Hard invariant: ACI NEVER forbids normal autonomous recall.
+		EvidenceRevision:           in.EvidenceRevision,
+		EvidenceDigest:             evDigest,
 	}
 
 	if c == nil || c.Monitor == nil {
@@ -264,11 +308,21 @@ func (c *ACIController) EvaluateShadowCandidates(in ACIStepInput, candidates []*
 		m.resetFailureAndStallState(in.StepIndex)
 		if failureObserved && failureKind == ACIFailureInfra {
 			m.InfraFailures++
+			base.ExecutionState = ExecStateInfraOrPermissionFailure
 			base.Decision = ACIKeepSilent
 			base.ReasonCode = ReasonInfraFailureExcluded
 			base.Detail = "verification succeeded and reset domain failure state; infrastructure failure excluded from domain intervention"
 			return base, nil
 		}
+		if failureObserved && failureKind == ACIFailurePermission {
+			m.PermissionFailures++
+			base.ExecutionState = ExecStateInfraOrPermissionFailure
+			base.Decision = ACIKeepSilent
+			base.ReasonCode = ReasonPermissionFailureExcluded
+			base.Detail = "verification succeeded and reset domain failure state; tool permission denial excluded from domain intervention"
+			return base, nil
+		}
+		base.ExecutionState = ExecStateVerificationRecovered
 		base.Decision = ACIKeepSilent
 		base.ReasonCode = ReasonVerificationRecovered
 		base.Detail = "verification succeeded; failure and stall state reset"
@@ -277,9 +331,18 @@ func (c *ACIController) EvaluateShadowCandidates(in ACIStepInput, candidates []*
 
 	if failureObserved && failureKind == ACIFailureInfra {
 		m.InfraFailures++
+		base.ExecutionState = ExecStateInfraOrPermissionFailure
 		base.Decision = ACIKeepSilent
 		base.ReasonCode = ReasonInfraFailureExcluded
 		base.Detail = "infrastructure/transport/provider failure excluded from domain experience intervention"
+		return base, nil
+	}
+	if failureObserved && failureKind == ACIFailurePermission {
+		m.PermissionFailures++
+		base.ExecutionState = ExecStateInfraOrPermissionFailure
+		base.Decision = ACIKeepSilent
+		base.ReasonCode = ReasonPermissionFailureExcluded
+		base.Detail = "tool permission denial excluded from domain experience intervention"
 		return base, nil
 	}
 
@@ -353,8 +416,53 @@ func (c *ACIController) EvaluateShadowCandidates(in ACIStepInput, candidates []*
 		}
 	}
 
-	// Gate 3: Adaptive trigger assessment (ACI-01: default silent; never trigger merely because a precedent exists).
+	// Post-intervention failure suppression (WP-B2 / B7): if an immediately preceding
+	// intervention failed to resolve the problem, record the failed candidate and suppress
+	// further proactive intervention for this problem under the same unresolved evidence state.
+	if in.PostInterventionFailed {
+		failedID := strings.TrimSpace(in.FailedCandidateID)
+		if failedID == "" {
+			failedID = m.LastEmittedCandidateID
+		}
+		if failedID != "" {
+			if m.FailedInterventionCandidates == nil {
+				m.FailedInterventionCandidates = make(map[string]bool)
+			}
+			m.FailedInterventionCandidates[failedID] = true
+		}
+		if probKey != "" {
+			if m.PostInterventionSuppressedProblem == nil {
+				m.PostInterventionSuppressedProblem = make(map[string]string)
+			}
+			m.PostInterventionSuppressedProblem[probKey] = evDigest
+		}
+	}
+
+	// Classify the current public execution state (WP-B2: 6 explicit execution states).
 	triggers := m.evaluateAdaptiveTriggers(in, stepMadeProgress)
+	switch {
+	case in.EvidenceHypothesisConflict:
+		base.ExecutionState = ExecStateWrongHypothesis
+	case len(triggers) > 0:
+		base.ExecutionState = ExecStateStalledExploration
+	case !stepMadeProgress && in.EditActionDelta > 0 && !verifyRan && m.EditActions > 0:
+		base.ExecutionState = ExecStateIncompleteVerification
+	default:
+		base.ExecutionState = ExecStateNormalExploration
+	}
+
+	// Post-intervention failure suppression gate: stay silent (while preserving autonomous recall)
+	// while the same problem remains suppressed under the same evidence digest.
+	if probKey != "" && m.PostInterventionSuppressedProblem != nil {
+		if suppressedDigest, ok := m.PostInterventionSuppressedProblem[probKey]; ok && suppressedDigest == evDigest {
+			base.Decision = ACIKeepSilent
+			base.ReasonCode = ReasonPostInterventionFailureSuppressed
+			base.Detail = "proactive intervention suppressed after preceding intervention failure on the same problem; autonomous recall remains allowed"
+			return base, nil
+		}
+	}
+
+	// Gate 3: Adaptive trigger assessment (ACI-01: default silent; never trigger merely because a precedent exists).
 	if len(triggers) == 0 {
 		base.Decision = ACIKeepSilent
 		if stepMadeProgress && m.StepsObserved > 1 {
@@ -400,6 +508,8 @@ func (c *ACIController) EvaluateShadowCandidates(in ACIStepInput, candidates []*
 		outcomes = append(outcomes, ACICandidateCompetitionOutcome{
 			CandidateID:      cand.CandidateID,
 			CandidateVersion: cand.CandidateVersion,
+			ExperienceClass:  dec.ExperienceClass,
+			EvidenceRank:     cand.EvidenceRank,
 			Decision:         dec.Decision,
 			ReasonCode:       dec.ReasonCode,
 		})
@@ -428,22 +538,29 @@ func (c *ACIController) EvaluateShadowCandidates(in ACIStepInput, candidates []*
 		}
 	}
 
+	attachComparisons := func(d ACIShadowDecision) ACIShadowDecision {
+		if len(outcomes) > 1 {
+			d.CandidateComparisons = outcomes
+		}
+		return d
+	}
+
 	if bestSuggest != nil {
 		if bestSuggestEmit != nil {
 			m.recordEmission(*bestSuggestEmit, evDigest)
 		}
-		return *bestSuggest, outcomes
+		return attachComparisons(*bestSuggest), outcomes
 	}
 	if bestProbe != nil {
 		if bestProbeEmit != nil {
 			m.recordEmission(*bestProbeEmit, evDigest)
 		}
-		return *bestProbe, outcomes
+		return attachComparisons(*bestProbe), outcomes
 	}
 	if bestDedup != nil {
-		return *bestDedup, outcomes
+		return attachComparisons(*bestDedup), outcomes
 	}
-	return *firstFallback, outcomes
+	return attachComparisons(*firstFallback), outcomes
 }
 
 func (c *ACIController) evaluateSinglePublicCandidate(
@@ -455,8 +572,10 @@ func (c *ACIController) evaluateSinglePublicCandidate(
 	m := c.Monitor
 	// Complete authoritative provenance closure: Candidate.SourceSessionIDs + Locator.SessionID +
 	// L2Verdict.EffectiveSources + Schema.ProvenanceSessions + Schema.Counterexamples + ProbeArgs sessions.
+	l3Suppressed := c.Monitor.L3 != nil && cand.ClaimKey != "" && c.Monitor.L3.SuppressedClaimKeys[cand.ClaimKey]
 	completeSources, okSources := collectAuthoritativeSources(cand)
 	if !okSources {
+		base.ExperienceClass = ExpClassUnknown
 		base.Decision = ACISuppressCandidate
 		base.ReasonCode = ReasonMissingProvenance
 		base.Detail = "candidate suppressed due to missing/invalid provenance lineage or invalid locator"
@@ -465,6 +584,15 @@ func (c *ACIController) evaluateSinglePublicCandidate(
 
 	base.CandidateID = cand.CandidateID
 	base.CandidateVersion = cand.CandidateVersion
+	base.ExperienceClass = ClassifyACIExperienceClass(cand, false, l3Suppressed)
+
+	// If this specific candidate failed in an earlier intervention during this unresolved problem, suppress it.
+	if m.FailedInterventionCandidates != nil && m.FailedInterventionCandidates[cand.CandidateID] {
+		base.Decision = ACISuppressCandidate
+		base.ReasonCode = ReasonPostInterventionFailureSuppressed
+		base.Detail = "candidate suppressed: previously emitted intervention failed on current unresolved problem"
+		return base, nil
+	}
 
 	emKey := ACICandidateEmissionKey{
 		CandidateID:      cand.CandidateID,
@@ -499,6 +627,7 @@ func (c *ACIController) evaluateSinglePublicCandidate(
 		return disambigDec, emitKey
 	}
 	base.DisambiguationViaExisting = usedExisting
+	base.ExperienceClass = ClassifyACIExperienceClass(cand, true, l3Suppressed)
 
 	// Gate 7: Conservative unified-unit interval NEVI gate (ACI-02).
 	neviIn := cand.NEVIInput
@@ -546,7 +675,8 @@ func (c *ACIController) evaluateSinglePublicCandidate(
 	}
 
 	kind := "precedent_locator"
-	recommendStrategy := cand.AllowStrategyRecommendation && isQualifiedForStrategyRecommendation(cand)
+	obsJoined := strings.Join(in.ObservedPublicCues, "\n")
+	recommendStrategy := cand.AllowStrategyRecommendation && isQualifiedForStrategyRecommendation(cand, obsJoined)
 	if recommendStrategy {
 		kind = "diagnostic_schema"
 	}
@@ -639,6 +769,21 @@ func (c *ACIController) evaluateKnowledgeApplicability(
 		base.ReasonCode = ReasonL2Conflicted
 		base.Detail = "candidate suppressed: L2 conflict or SuppressedClaimKeys match"
 		return base, nil, true
+	}
+	if cand.UnmitigatedCounterexample {
+		base.Decision = ACISuppressCandidate
+		base.ReasonCode = ReasonL2CounterexampleBlocked
+		base.Detail = "candidate suppressed: unmitigated counterexample recorded against precedent"
+		return base, nil, true
+	}
+	if cand.L2Verdict.ContestedUnverified {
+		dec, emitKey := c.handleRevalidationOrInsufficient(
+			cand, in, emKey, evDigest, base,
+			ReasonL2ContestedUnverified,
+			"candidate is contested by an unverified opposing claim of >= EvidenceRank; suggesting read-only disambiguation probe",
+			"candidate is contested by an unverified opposing claim of >= EvidenceRank; staying silent pending disambiguation",
+		)
+		return dec, emitKey, true
 	}
 	if cand.Poisoned || cand.L2Verdict.Logical == LogicUnsupported {
 		base.Decision = ACISuppressCandidate
@@ -935,7 +1080,7 @@ func buildValidReadOnlyProbeSuggestion(cand *ACICandidate) (suggestion *ACIProbe
 	}, false
 }
 
-func isQualifiedForStrategyRecommendation(cand *ACICandidate) bool {
+func isQualifiedForStrategyRecommendation(cand *ACICandidate, obsJoined string) bool {
 	if cand == nil || cand.Schema == nil {
 		return false
 	}
@@ -949,7 +1094,18 @@ func isQualifiedForStrategyRecommendation(cand *ACICandidate) bool {
 		return false
 	}
 	// Single VerificationRecord=passed (count < 2) NEVER promotes to Level 3 strategy recommendation.
-	return cand.VerificationPassCount >= 2
+	if cand.VerificationPassCount < 2 {
+		return false
+	}
+	// Reuse L4 SelectApplicableSchemaForExecution (hostApproved=false in Shadow Mode) whenever
+	// the schema carries a full ParameterizedRepair block; for lightweight Phase 1 mock schemas
+	// without StrategySteps, still enforce EvaluateDisambiguatingProbe.
+	if len(cand.Schema.Repair.StrategySteps) > 0 {
+		selected, _ := SelectApplicableSchemaForExecution(*cand.Schema, obsJoined, obsJoined, false)
+		return selected
+	}
+	matched, _ := EvaluateDisambiguatingProbe(*cand.Schema, obsJoined, obsJoined)
+	return matched
 }
 
 // collectAuthoritativeSources validates and merges the complete conjunctive provenance closure:

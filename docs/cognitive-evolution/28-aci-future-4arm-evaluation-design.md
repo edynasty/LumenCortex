@@ -1,16 +1,19 @@
-# 28. ACI 未来四臂评测方法设计（Frozen Future 4-Arm Evaluation Protocol v2）
+# 28. ACI 未来四臂评测方法设计（Frozen Future 4-Arm Evaluation Protocol v3）
 
-- **文档状态**：`FROZEN_FUTURE_EVALUATION_PROTOCOL_V2`（**本阶段 0 笔付费运行**；Phase 3 已冻结完整统计、安全、校准分离与执行契约；启动任何真实付费阶段前仍须 Owner 一次性独立签发启动授权，并先接入最小 live step-boundary hook）
+- **文档状态**：`FROZEN_FUTURE_EVALUATION_PROTOCOL_V3`（继承并升级自 `FROZEN_FUTURE_EVALUATION_PROTOCOL_V2`；**本阶段 0 笔付费运行**；已整合 WP-A Provider Consumer Convergence 与 WP-B Adaptive Cognitive Intervention V1；启动任何真实付费阶段前仍须 Owner 一次性独立签发启动授权，并先接入最小 live step-boundary hook）
 - **关联架构与证据**：
   - `docs/cognitive-evolution/27-aci-phase1-architecture-design.md`
   - `docs/cognitive-evolution/30-aci-phase2-grounded-pipeline-design.md`
   - `docs/cognitive-evolution/32-aci-phase3-empirical-readiness-design.md`
   - `docs/cognitive-evolution/33-aci-phase3-readiness-evidence-report.md`
+  - `docs/cognitive-evolution/35-cognitive-provider-consumer-convergence.md`（WP-A 统一 Core Provider 消费契约、6 维有效性与数据质量分离）
+  - `docs/cognitive-evolution/36-aci-adaptive-intervention-v1-design.md`（WP-B Adaptive Cognitive Intervention V1 策略与 6 状态 / 7 经验分类 / 未校准 NEVI 规范）
+  - `docs/cognitive-evolution/37-aci-adaptive-shadow-replay-report.md`（WP-B 确定性 Shadow Replay 报告，`ReportSHA256 = 67a754c36fc0eb7c66a494507fcef5f2f26b8a64337d87d98a852a3a924bb130`）
   - `docs/cognitive-evolution/experiments/ACI-PHASE3/corpus-manifest.json`（`CorpusManifestSHA256 = 184c9c0bf3ab30238440ccd392ad48120b5b1fcd871eae709511d128cdaf06bf`）
-- **日期**：2026-12-05
+- **日期**：2026-12-07（v3 冻结更新；原 v2 为 2026-12-05）
 
 > [!WARNING]
-> **严格禁止自授权付费实验**：本协议冻结的是“未来经 Owner 一次性明确授权且满足前置接线条件后”的标准执行契约。**ACI Phase 1 / Phase 2 / Phase 3 均执行 0 笔真实付费模型调用，不重启 EXP-002-R，不将 Stage 1B 历史 7 题当作独立验证集，也不在未运行真实基线前宣称 `30%–75%` 已实证达成。**
+> **严格禁止自授权付费实验**：本协议冻结的是“未来经 Owner 一次性明确授权且满足前置接线条件后”的标准执行契约。**本阶段执行 0 笔真实付费模型调用，不解锁历史 ACI Stage A R2（保持 `HARD-LOCKED`），不重启 EXP-002-R，不将 Stage 1B 历史 7 题或 Shadow Replay 结果当作真实因果验证结论，也不在未运行真实基线前宣称 `30%–75%` 已实证达成。**
 
 ---
 
@@ -41,9 +44,21 @@
 
 ---
 
-## 3. 两阶段严格隔离：`dev_calibration` 校准阶段 vs `validation_holdout` 四臂确认阶段
+## 3. 四向数据划分与双阶段严格隔离：`dev` / `policy-calibration` / `validation` / `final Holdout`
 
-任何 NEVI 参数估计、分层阈值拟合、经验先例学习与基线难度筛选均 **严禁** 接触 `validation_holdout`（代码级防火墙由 `FitNEVICalibration` 强制拒绝非 `dev_calibration` split 记录）：
+任何策略超参调优、NEVI 参数估计、分层阈值拟合、经验先例学习与基线难度筛选均 **严禁** 接触 `validation` 与 `final Holdout`（代码级防火墙由 `FitNEVICalibration` 强制拒绝非校准 split 记录）：
+
+| 数据划分（Split） | 隔离职责与访问边界 | 允许操作 | 严禁操作 |
+|---|---|---|---|
+| **1. `dev`** | 本地离线开发、12 场景 Consumer Convergence 测试、20 场景反例矩阵与确定性 Shadow Replay | 协议调试、单测、离线策略回归与反泄露校验 | 严禁用于发表实证性能宣称 |
+| **2. `policy-calibration`**（对应 Stage A `dev_calibration`：`P3-DEV-01..08` 及后续扩展校准集） | 经 Owner 授权后的受控探索、无记忆基线非饱和 `30%–75%` 筛选与 NEVI 参数校准 | `NEVIModeControlledExploration`、经验先例库固化、Hajek IPW 保守下界拟合、产出冻结 `FrozenNEVICalibrationArtifact` | 严禁触碰 `validation` 或 `final Holdout`；严禁以仿真账本冒充实证校准 |
+| **3. `validation`**（对应 Stage B Pilot `validation_holdout`：`P3-HOLD-01..08`） | 冻结策略与冻结 NEVI 下的端到端四臂 Pilot 验证、安全熔断校验与效应方向先导检验 | 冻结四臂对照（`ExplorationEnabled = false`）、ITT 主分析与安全审计 | 严禁回传参数至 `policy-calibration`；$N=8$ 时 `StatisticalClaimAllowed = false` |
+| **4. `final Holdout`**（扩展确认档 $N=64$ 或 $N=112$ 独立未见题集） | 唯一允许产出预注册确认性统计显著结论的最终盲测集 | 一次性冻结四臂执行（完整 `PairID` 预注册、随机化、主 ITT 与 Manski/Lee 敏感性界） | **永久一次性消耗**：严禁任何形式的二次调参、挑题或重复拟合 |
+
+> **v3 消费端与策略前置契约（WP-A + WP-B 整合）**：
+> 1. **统一 Core Provider 消费路径**：未来四臂中全部模型请求必须直接复用 `LumenCortex-Core` 的 `provider.FromModel(...)` 与 `EvaluateCanonicalProviderResponse`（`internal/cogevo/eca/provider_consumer_contract.go`），与普通 Agent Runtime 保持 **100% 协议解释一致**，严禁在实验层保留第二套 SSE/JSON 解析器。
+> 2. **六维有效性/质量分离入账**：每次请求与任务均按 `ExecutionValidity`、`ToolExecutionValidity`、`ExperimentIdentityValidity`、`UsageQuality`、`BillingQuality`、`StatisticalEligibility` 六维独立落盘；缺失可选 `cache`/`reasoning` 保持 `UNKNOWN`（绝不补零），正向 `ExtraTokens` 显式保留不伪装，未完成 Plane 3c 账单对账前 `ActualCostUSD` 保持 `UNKNOWN`；缺失结果必须记为 `EXCLUDED_OUTCOME_MISSING` 而永不静默丢弃。
+> 3. **Adaptive Policy V1 行为边界**：Arm 3 与 Arm 4 的在线 Shadow 管线统一采用 V1 策略（6 种显式执行态、7 类 L2 经验分类、工具权限拒绝 `ACIFailurePermission` 排除、干预后失败抑制 `REASON_POST_INTERVENTION_FAILURE_SUPPRESSED`、隐私剥离后多候选竞争审计、保守区间 NEVI 及永久 `ExecuteRepairAllowed = false`）。
 
 | 阶段 | 数据划分 | 准许模式 | 核心目的 | 冻结产物 |
 |---|---|---|---|---|
@@ -166,7 +181,9 @@
 
 | 锁定字段 | 规范取值 / 要求 |
 |---|---|
-| **Model & Route** | 固定为 `deepseek-v4.1-flash-1017`（复用现有 Sub2API key，遵循 Owner 2026-11-02/03 裁决：严禁新建/轮换 key、严禁修改配额、不使用 Claude） |
+| **Model & Route** | 固定请求模型为 `deepseek-v4.1-flash`（端点 `https://ai.edynasty.asia/v1`，Thinking Enabled，Reasoning Effort High；复用现有 Sub2API key，遵循 Owner 2026-11-02/03 裁决：严禁新建/轮换 key、严禁修改配额、不使用 Claude）。**显式身份披露**：若上游响应 `Meta.Model` 仅回传 `deepseek-v4.1-flash` 别名而非带 `-1017` 后缀的版本号，则报告必须如实标注“请求固定为 `deepseek-v4.1-flash` 路由，具体底层 revision `-1017` 未由线上响应单独证明”，严禁伪造 revision 字段。 |
+| **PairID & Preregistration** | 启动前必须在不可变 SQLite 账本中为每个 `(task_id, arm_id)` 预注册唯一 `PairID`、臂归属、模板 SHA-256、触发一致性契约与 `±2` tokens 安慰剂对齐证明；运行期任何 `PairID` 或 `Arm` 漂移触发 `IDENTITY_ARM_MISMATCH` 硬门禁阻断。 |
+| **Provider Consumer Contract** | 全部四臂统一消费 Core `protocol.ProviderResponse` + `*protocol.ProviderError`（`EvaluateCanonicalProviderResponse` 六维分类），与普通 Agent Runtime 保持协议零分叉；零第二套 SSE/JSON 解析器。 |
 | **Core Commit SHA** | 启动时实际运行的 `LumenCortex-Core` 完整 40 位 commit SHA |
 | **Corpus Manifest SHA-256** | `184c9c0bf3ab30238440ccd392ad48120b5b1fcd871eae709511d128cdaf06bf`（`docs/cognitive-evolution/experiments/ACI-PHASE3/corpus-manifest.json`，代码侧由 `FrozenPhase3CorpusManifestSHA256` 独立钉扎） |
 | **Calibration Artifact SHA-256** | Stage A 冻结后产出并写入 Stage B 启动配置（Stage A 运行前为 `UNSET_STAGE_A_PENDING`） |

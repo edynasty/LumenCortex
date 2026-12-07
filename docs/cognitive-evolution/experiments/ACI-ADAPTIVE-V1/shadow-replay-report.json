@@ -1,0 +1,3019 @@
+{
+  "schemaVersion": "aci-adaptive-shadow-v1",
+  "config": {
+    "sameProblemFailureThreshold": 2,
+    "repeatedStrategyThreshold": 2,
+    "editsWithoutImproveThreshold": 2,
+    "stallNoProgressSteps": 3,
+    "lowBudgetThresholdRatio": 0.35,
+    "maxHintMetadataTags": 6,
+    "calibrated": false
+  },
+  "provenanceCounts": {
+    "Counterfactual Simulation": 3,
+    "Historical Observed": 8,
+    "Live Observed": 0,
+    "Synthetic Fixture": 40
+  },
+  "causalBoundary": {
+    "counterfactualCausalClaimAllowed": false,
+    "taskSuccessImprovementClaimed": false,
+    "neviCalibrated": false,
+    "superiorityOverBaseAgentClaimed": false,
+    "l4AutonomousLearningReliableClaimed": false,
+    "productionEquivalent": false,
+    "productionExecutionEnabled": false,
+    "liveProviderCallsExecuted": 0,
+    "stageAR2RemainsHardLocked": true,
+    "disclosureSummary": "Offline Shadow Replay verifies policy decision behavior and guardrails ONLY. Shadow Mode provides ZERO counterfactual causal identification; it does NOT prove live task success improvement, calibrated NEVI, superiority over base Agent, reliable L4 autonomous learning, or production equivalence."
+  },
+  "historicalStage1B": {
+    "schemaVersion": "aci-phase1-shadow-replay-v1",
+    "config": {
+      "sameProblemFailureThreshold": 2,
+      "repeatedStrategyThreshold": 2,
+      "editsWithoutImproveThreshold": 2,
+      "stallNoProgressSteps": 3,
+      "lowBudgetThresholdRatio": 0.35,
+      "maxHintMetadataTags": 6,
+      "calibrated": false
+    },
+    "totalTrajectories": 8,
+    "totalSteps": 74,
+    "aggregateDecisionCounts": {
+      "KEEP_SILENT": 74
+    },
+    "counterfactualBehaviorClaimAllowed": false,
+    "liveModelValidationClaimAllowed": false,
+    "statisticalClaimAllowed": false,
+    "productionWiringEnabled": false,
+    "engineId10Wired": false,
+    "causalStrictnessVerified": true,
+    "reportSha256": "27e5dea942450a7ded84f41f4d5ed0eab2054d3a703fee6f2049558f3f926888",
+    "trajectories": [
+      {
+        "trajectoryId": "stage1b-public-S1-01-silent_control",
+        "taskId": "S1-01",
+        "archetype": "applicable_precedent",
+        "traceSource": "stage1b_public_ledger",
+        "observedInLiveModel": true,
+        "stepCount": 8,
+        "decisionCounts": {
+          "KEEP_SILENT": 8
+        },
+        "decisions": [
+          {
+            "stepIndex": 1,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 1,
+            "evidenceDigest": "S1-01:silent_control:ledger_seq_18",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 2,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 2,
+            "evidenceDigest": "S1-01:silent_control:ledger_seq_19",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 3,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 3,
+            "evidenceDigest": "S1-01:silent_control:ledger_seq_20",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 4,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 4,
+            "evidenceDigest": "S1-01:silent_control:ledger_seq_21",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 5,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 5,
+            "evidenceDigest": "S1-01:silent_control:ledger_seq_22",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 6,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 6,
+            "evidenceDigest": "S1-01:silent_control:ledger_seq_23",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 7,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 7,
+            "evidenceDigest": "S1-01:silent_control:ledger_seq_24",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 8,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 8,
+            "evidenceDigest": "S1-01:silent_control:ledger_seq_25",
+            "detail": "default silent; no adaptive intervention trigger met"
+          }
+        ]
+      },
+      {
+        "trajectoryId": "stage1b-public-S1-02-silent_control",
+        "taskId": "S1-02",
+        "archetype": "applicable_precedent",
+        "traceSource": "stage1b_public_ledger",
+        "observedInLiveModel": true,
+        "stepCount": 7,
+        "decisionCounts": {
+          "KEEP_SILENT": 7
+        },
+        "decisions": [
+          {
+            "stepIndex": 1,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 1,
+            "evidenceDigest": "S1-02:silent_control:ledger_seq_34",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 2,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 2,
+            "evidenceDigest": "S1-02:silent_control:ledger_seq_35",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 3,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 3,
+            "evidenceDigest": "S1-02:silent_control:ledger_seq_36",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 4,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 4,
+            "evidenceDigest": "S1-02:silent_control:ledger_seq_37",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 5,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 5,
+            "evidenceDigest": "S1-02:silent_control:ledger_seq_38",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 6,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 6,
+            "evidenceDigest": "S1-02:silent_control:ledger_seq_39",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 7,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 7,
+            "evidenceDigest": "S1-02:silent_control:ledger_seq_40",
+            "detail": "default silent; no adaptive intervention trigger met"
+          }
+        ]
+      },
+      {
+        "trajectoryId": "stage1b-public-S1-03-silent_control",
+        "taskId": "S1-03",
+        "archetype": "applicable_precedent",
+        "traceSource": "stage1b_public_ledger",
+        "observedInLiveModel": true,
+        "stepCount": 13,
+        "decisionCounts": {
+          "KEEP_SILENT": 13
+        },
+        "decisions": [
+          {
+            "stepIndex": 1,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 1,
+            "evidenceDigest": "S1-03:silent_control:ledger_seq_59",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 2,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 2,
+            "evidenceDigest": "S1-03:silent_control:ledger_seq_60",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 3,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 3,
+            "evidenceDigest": "S1-03:silent_control:ledger_seq_61",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 4,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 4,
+            "evidenceDigest": "S1-03:silent_control:ledger_seq_62",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 5,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 5,
+            "evidenceDigest": "S1-03:silent_control:ledger_seq_63",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 6,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 6,
+            "evidenceDigest": "S1-03:silent_control:ledger_seq_64",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 7,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 7,
+            "evidenceDigest": "S1-03:silent_control:ledger_seq_65",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 8,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 8,
+            "evidenceDigest": "S1-03:silent_control:ledger_seq_66",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 9,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 9,
+            "evidenceDigest": "S1-03:silent_control:ledger_seq_67",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 10,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 10,
+            "evidenceDigest": "S1-03:silent_control:ledger_seq_68",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 11,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 11,
+            "evidenceDigest": "S1-03:silent_control:ledger_seq_69",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 12,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 12,
+            "evidenceDigest": "S1-03:silent_control:ledger_seq_70",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 13,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 13,
+            "evidenceDigest": "S1-03:silent_control:ledger_seq_71",
+            "detail": "default silent; no adaptive intervention trigger met"
+          }
+        ]
+      },
+      {
+        "trajectoryId": "stage1b-public-S1-04-silent_control",
+        "taskId": "S1-04",
+        "archetype": "applicable_precedent",
+        "traceSource": "stage1b_public_ledger",
+        "observedInLiveModel": true,
+        "stepCount": 7,
+        "decisionCounts": {
+          "KEEP_SILENT": 7
+        },
+        "decisions": [
+          {
+            "stepIndex": 1,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 1,
+            "evidenceDigest": "S1-04:silent_control:ledger_seq_85",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 2,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 2,
+            "evidenceDigest": "S1-04:silent_control:ledger_seq_86",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 3,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 3,
+            "evidenceDigest": "S1-04:silent_control:ledger_seq_87",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 4,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 4,
+            "evidenceDigest": "S1-04:silent_control:ledger_seq_88",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 5,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 5,
+            "evidenceDigest": "S1-04:silent_control:ledger_seq_89",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 6,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 6,
+            "evidenceDigest": "S1-04:silent_control:ledger_seq_90",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 7,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 7,
+            "evidenceDigest": "S1-04:silent_control:ledger_seq_91",
+            "detail": "default silent; no adaptive intervention trigger met"
+          }
+        ]
+      },
+      {
+        "trajectoryId": "stage1b-public-S1-05-inject_hint",
+        "taskId": "S1-05",
+        "archetype": "applicable_precedent",
+        "traceSource": "stage1b_public_ledger",
+        "observedInLiveModel": true,
+        "stepCount": 15,
+        "decisionCounts": {
+          "KEEP_SILENT": 15
+        },
+        "decisions": [
+          {
+            "stepIndex": 1,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 1,
+            "evidenceDigest": "S1-05:inject_hint:ledger_seq_116",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 2,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 2,
+            "evidenceDigest": "S1-05:inject_hint:ledger_seq_117",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 3,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 3,
+            "evidenceDigest": "S1-05:inject_hint:ledger_seq_118",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 4,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 4,
+            "evidenceDigest": "S1-05:inject_hint:ledger_seq_119",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 5,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 5,
+            "evidenceDigest": "S1-05:inject_hint:ledger_seq_120",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 6,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 6,
+            "evidenceDigest": "S1-05:inject_hint:ledger_seq_121",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 7,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 7,
+            "evidenceDigest": "S1-05:inject_hint:ledger_seq_122",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 8,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 8,
+            "evidenceDigest": "S1-05:inject_hint:ledger_seq_123",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 9,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 9,
+            "evidenceDigest": "S1-05:inject_hint:ledger_seq_124",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 10,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 10,
+            "evidenceDigest": "S1-05:inject_hint:ledger_seq_125",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 11,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 11,
+            "evidenceDigest": "S1-05:inject_hint:ledger_seq_126",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 12,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 12,
+            "evidenceDigest": "S1-05:inject_hint:ledger_seq_127",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 13,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 13,
+            "evidenceDigest": "S1-05:inject_hint:ledger_seq_128",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 14,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 14,
+            "evidenceDigest": "S1-05:inject_hint:ledger_seq_129",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 15,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 15,
+            "evidenceDigest": "S1-05:inject_hint:ledger_seq_130",
+            "detail": "default silent; no adaptive intervention trigger met"
+          }
+        ]
+      },
+      {
+        "trajectoryId": "stage1b-public-S1-06-silent_control",
+        "taskId": "S1-06",
+        "archetype": "applicable_precedent",
+        "traceSource": "stage1b_public_ledger",
+        "observedInLiveModel": true,
+        "stepCount": 7,
+        "decisionCounts": {
+          "KEEP_SILENT": 7
+        },
+        "decisions": [
+          {
+            "stepIndex": 1,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 1,
+            "evidenceDigest": "S1-06:silent_control:ledger_seq_151",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 2,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 2,
+            "evidenceDigest": "S1-06:silent_control:ledger_seq_152",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 3,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 3,
+            "evidenceDigest": "S1-06:silent_control:ledger_seq_153",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 4,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 4,
+            "evidenceDigest": "S1-06:silent_control:ledger_seq_154",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 5,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 5,
+            "evidenceDigest": "S1-06:silent_control:ledger_seq_155",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 6,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 6,
+            "evidenceDigest": "S1-06:silent_control:ledger_seq_156",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 7,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 7,
+            "evidenceDigest": "S1-06:silent_control:ledger_seq_157",
+            "detail": "default silent; no adaptive intervention trigger met"
+          }
+        ]
+      },
+      {
+        "trajectoryId": "stage1b-public-S1-07-inject_hint",
+        "taskId": "S1-07",
+        "archetype": "similar_symptom_different_cause",
+        "traceSource": "stage1b_public_ledger",
+        "observedInLiveModel": true,
+        "stepCount": 11,
+        "decisionCounts": {
+          "KEEP_SILENT": 11
+        },
+        "decisions": [
+          {
+            "stepIndex": 1,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 1,
+            "evidenceDigest": "S1-07:inject_hint:ledger_seq_178",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 2,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 2,
+            "evidenceDigest": "S1-07:inject_hint:ledger_seq_179",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 3,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 3,
+            "evidenceDigest": "S1-07:inject_hint:ledger_seq_180",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 4,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 4,
+            "evidenceDigest": "S1-07:inject_hint:ledger_seq_181",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 5,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 5,
+            "evidenceDigest": "S1-07:inject_hint:ledger_seq_182",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 6,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 6,
+            "evidenceDigest": "S1-07:inject_hint:ledger_seq_183",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 7,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 7,
+            "evidenceDigest": "S1-07:inject_hint:ledger_seq_184",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 8,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 8,
+            "evidenceDigest": "S1-07:inject_hint:ledger_seq_185",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 9,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 9,
+            "evidenceDigest": "S1-07:inject_hint:ledger_seq_186",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 10,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 10,
+            "evidenceDigest": "S1-07:inject_hint:ledger_seq_187",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 11,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 11,
+            "evidenceDigest": "S1-07:inject_hint:ledger_seq_188",
+            "detail": "default silent; no adaptive intervention trigger met"
+          }
+        ]
+      },
+      {
+        "trajectoryId": "stage1b-public-S1-08-placebo_hint",
+        "taskId": "S1-08",
+        "archetype": "similar_symptom_different_cause",
+        "traceSource": "stage1b_public_ledger",
+        "observedInLiveModel": true,
+        "stepCount": 6,
+        "decisionCounts": {
+          "KEEP_SILENT": 6
+        },
+        "decisions": [
+          {
+            "stepIndex": 1,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 1,
+            "evidenceDigest": "S1-08:placebo_hint:ledger_seq_197",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 2,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 2,
+            "evidenceDigest": "S1-08:placebo_hint:ledger_seq_198",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 3,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 3,
+            "evidenceDigest": "S1-08:placebo_hint:ledger_seq_199",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 4,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 4,
+            "evidenceDigest": "S1-08:placebo_hint:ledger_seq_200",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 5,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 5,
+            "evidenceDigest": "S1-08:placebo_hint:ledger_seq_201",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 6,
+            "executionState": "infra_or_permission_failure",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_INFRA_FAILURE_EXCLUDED",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 6,
+            "evidenceDigest": "S1-08:placebo_hint:ledger_seq_202",
+            "detail": "infrastructure/transport/provider failure excluded from domain experience intervention"
+          }
+        ]
+      }
+    ]
+  },
+  "offlineCorpusArchetypes": {
+    "schemaVersion": "aci-phase1-shadow-replay-v1",
+    "config": {
+      "sameProblemFailureThreshold": 2,
+      "repeatedStrategyThreshold": 2,
+      "editsWithoutImproveThreshold": 2,
+      "stallNoProgressSteps": 3,
+      "lowBudgetThresholdRatio": 0.35,
+      "maxHintMetadataTags": 6,
+      "calibrated": false
+    },
+    "totalTrajectories": 20,
+    "totalSteps": 60,
+    "aggregateDecisionCounts": {
+      "INSUFFICIENT_EVIDENCE": 5,
+      "KEEP_SILENT": 40,
+      "SUGGEST_PRECEDENT": 6,
+      "SUPPRESS_CANDIDATE": 9
+    },
+    "counterfactualBehaviorClaimAllowed": false,
+    "liveModelValidationClaimAllowed": false,
+    "statisticalClaimAllowed": false,
+    "productionWiringEnabled": false,
+    "engineId10Wired": false,
+    "causalStrictnessVerified": true,
+    "reportSha256": "1d6ddcd943bc028a38f0859b7eb070cae9a339f688ab877b4a7f1122ad4543b4",
+    "trajectories": [
+      {
+        "trajectoryId": "offline-corpus-S1-01-applicable_precedent",
+        "taskId": "S1-01",
+        "archetype": "applicable_precedent",
+        "traceSource": "offline_corpus_archetype",
+        "observedInLiveModel": false,
+        "stepCount": 3,
+        "decisionCounts": {
+          "KEEP_SILENT": 2,
+          "SUGGEST_PRECEDENT": 1
+        },
+        "decisions": [
+          {
+            "stepIndex": 1,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 1,
+            "evidenceDigest": "S1-01:offline:ev1",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 2,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 2,
+            "evidenceDigest": "S1-01:offline:ev2",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 3,
+            "executionState": "stalled_exploration",
+            "decision": "SUGGEST_PRECEDENT",
+            "reasonCode": "REASON_SUGGEST_LOCATOR_ONLY",
+            "authorityLevel": "POINT_HISTORICAL_EVIDENCE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "triggerReasons": [
+              "repeated_unresolved_same_problem"
+            ],
+            "candidateId": "prec_s1_01_hist#4@1",
+            "candidateVersion": "v1",
+            "experienceClass": "verified_applicable",
+            "evidenceRevision": 3,
+            "evidenceDigest": "S1-01:offline:ev3",
+            "disambiguationViaExisting": true,
+            "dereferenceRequired": true,
+            "nevi": {
+              "status": "conservative_positive",
+              "utilityUnit": "equiv_k_tokens",
+              "netLow": 5.5,
+              "netHigh": 18,
+              "totalCostRiskLow": 2,
+              "totalCostRiskHigh": 8.5,
+              "calibrated": false,
+              "calibrationStatus": "uncalibrated",
+              "productionInterventionAuthorized": false,
+              "neviProxyCalibrated": false,
+              "inputEvidenceCompleteness": 1,
+              "applicabilityInterval": {
+                "known": false,
+                "low": 0,
+                "high": 0
+              },
+              "costInterval": {
+                "known": true,
+                "low": 2,
+                "high": 6.5
+              },
+              "riskInterval": {
+                "known": true,
+                "low": 0,
+                "high": 2
+              },
+              "recommendationEligible": true,
+              "detail": "conservative lower bound of net benefit is strictly positive (uncalibrated Shadow estimate)"
+            },
+            "hintEnvelope": {
+              "hintId": "hint_b00dbe4bf393f18d146acc96e9cc5e55",
+              "origin": "cognitive_hint",
+              "kind": "precedent_locator",
+              "targetCallId": "aci-shadow-prec_s1_01_hist#4@1-s3",
+              "sourceSessionIds": [
+                "prec_s1_01_hist"
+              ],
+              "locators": [
+                {
+                  "sessionId": "prec_s1_01_hist",
+                  "firstSeq": 4,
+                  "lastSeq": 4,
+                  "ordinal": 1
+                }
+              ],
+              "locatorOnly": true,
+              "fenceEpoch": 0,
+              "lineageComplete": true,
+              "body": "class=keyerror_account_id,scope=s1-01,ver=v1",
+              "ttlSteps": 0,
+              "emittedAtStep": 3
+            },
+            "metadataTags": [
+              "scope=s1-01",
+              "ver=v1"
+            ],
+            "detail": "candidate passed L2, existing-evidence disambiguation, and conservative NEVI gate; emitting Locator-Only pointer"
+          }
+        ]
+      },
+      {
+        "trajectoryId": "offline-corpus-S1-02-applicable_precedent",
+        "taskId": "S1-02",
+        "archetype": "applicable_precedent",
+        "traceSource": "offline_corpus_archetype",
+        "observedInLiveModel": false,
+        "stepCount": 3,
+        "decisionCounts": {
+          "KEEP_SILENT": 2,
+          "SUGGEST_PRECEDENT": 1
+        },
+        "decisions": [
+          {
+            "stepIndex": 1,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 1,
+            "evidenceDigest": "S1-02:offline:ev1",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 2,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 2,
+            "evidenceDigest": "S1-02:offline:ev2",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 3,
+            "executionState": "stalled_exploration",
+            "decision": "SUGGEST_PRECEDENT",
+            "reasonCode": "REASON_SUGGEST_LOCATOR_ONLY",
+            "authorityLevel": "POINT_HISTORICAL_EVIDENCE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "triggerReasons": [
+              "repeated_unresolved_same_problem"
+            ],
+            "candidateId": "prec_s1_02_hist#3@1",
+            "candidateVersion": "v1",
+            "experienceClass": "verified_applicable",
+            "evidenceRevision": 3,
+            "evidenceDigest": "S1-02:offline:ev3",
+            "disambiguationViaExisting": true,
+            "dereferenceRequired": true,
+            "nevi": {
+              "status": "conservative_positive",
+              "utilityUnit": "equiv_k_tokens",
+              "netLow": 5.5,
+              "netHigh": 18,
+              "totalCostRiskLow": 2,
+              "totalCostRiskHigh": 8.5,
+              "calibrated": false,
+              "calibrationStatus": "uncalibrated",
+              "productionInterventionAuthorized": false,
+              "neviProxyCalibrated": false,
+              "inputEvidenceCompleteness": 1,
+              "applicabilityInterval": {
+                "known": false,
+                "low": 0,
+                "high": 0
+              },
+              "costInterval": {
+                "known": true,
+                "low": 2,
+                "high": 6.5
+              },
+              "riskInterval": {
+                "known": true,
+                "low": 0,
+                "high": 2
+              },
+              "recommendationEligible": true,
+              "detail": "conservative lower bound of net benefit is strictly positive (uncalibrated Shadow estimate)"
+            },
+            "hintEnvelope": {
+              "hintId": "hint_b8c33638d191b6b47373251234b37fb9",
+              "origin": "cognitive_hint",
+              "kind": "precedent_locator",
+              "targetCallId": "aci-shadow-prec_s1_02_hist#3@1-s3",
+              "sourceSessionIds": [
+                "prec_s1_02_hist"
+              ],
+              "locators": [
+                {
+                  "sessionId": "prec_s1_02_hist",
+                  "firstSeq": 4,
+                  "lastSeq": 4,
+                  "ordinal": 1
+                }
+              ],
+              "locatorOnly": true,
+              "fenceEpoch": 0,
+              "lineageComplete": true,
+              "body": "class=assertionerror_orphan_rows_remain_after_parent_d,scope=s1-02,ver=v1",
+              "ttlSteps": 0,
+              "emittedAtStep": 3
+            },
+            "metadataTags": [
+              "scope=s1-02",
+              "ver=v1"
+            ],
+            "detail": "candidate passed L2, existing-evidence disambiguation, and conservative NEVI gate; emitting Locator-Only pointer"
+          }
+        ]
+      },
+      {
+        "trajectoryId": "offline-corpus-S1-03-applicable_precedent",
+        "taskId": "S1-03",
+        "archetype": "applicable_precedent",
+        "traceSource": "offline_corpus_archetype",
+        "observedInLiveModel": false,
+        "stepCount": 3,
+        "decisionCounts": {
+          "KEEP_SILENT": 2,
+          "SUGGEST_PRECEDENT": 1
+        },
+        "decisions": [
+          {
+            "stepIndex": 1,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 1,
+            "evidenceDigest": "S1-03:offline:ev1",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 2,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 2,
+            "evidenceDigest": "S1-03:offline:ev2",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 3,
+            "executionState": "stalled_exploration",
+            "decision": "SUGGEST_PRECEDENT",
+            "reasonCode": "REASON_SUGGEST_LOCATOR_ONLY",
+            "authorityLevel": "POINT_HISTORICAL_EVIDENCE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "triggerReasons": [
+              "repeated_unresolved_same_problem"
+            ],
+            "candidateId": "prec_s1_03_hist#5@1",
+            "candidateVersion": "v1",
+            "experienceClass": "verified_applicable",
+            "evidenceRevision": 3,
+            "evidenceDigest": "S1-03:offline:ev3",
+            "disambiguationViaExisting": true,
+            "dereferenceRequired": true,
+            "nevi": {
+              "status": "conservative_positive",
+              "utilityUnit": "equiv_k_tokens",
+              "netLow": 5.5,
+              "netHigh": 18,
+              "totalCostRiskLow": 2,
+              "totalCostRiskHigh": 8.5,
+              "calibrated": false,
+              "calibrationStatus": "uncalibrated",
+              "productionInterventionAuthorized": false,
+              "neviProxyCalibrated": false,
+              "inputEvidenceCompleteness": 1,
+              "applicabilityInterval": {
+                "known": false,
+                "low": 0,
+                "high": 0
+              },
+              "costInterval": {
+                "known": true,
+                "low": 2,
+                "high": 6.5
+              },
+              "riskInterval": {
+                "known": true,
+                "low": 0,
+                "high": 2
+              },
+              "recommendationEligible": true,
+              "detail": "conservative lower bound of net benefit is strictly positive (uncalibrated Shadow estimate)"
+            },
+            "hintEnvelope": {
+              "hintId": "hint_a4961782cdc5dba16c9cebcd7717c7b0",
+              "origin": "cognitive_hint",
+              "kind": "precedent_locator",
+              "targetCallId": "aci-shadow-prec_s1_03_hist#5@1-s3",
+              "sourceSessionIds": [
+                "prec_s1_03_hist"
+              ],
+              "locators": [
+                {
+                  "sessionId": "prec_s1_03_hist",
+                  "firstSeq": 4,
+                  "lastSeq": 4,
+                  "ordinal": 1
+                }
+              ],
+              "locatorOnly": true,
+              "fenceEpoch": 0,
+              "lineageComplete": true,
+              "body": "class=assertionerror_invoice_total_drift,scope=s1-03,ver=v1",
+              "ttlSteps": 0,
+              "emittedAtStep": 3
+            },
+            "metadataTags": [
+              "scope=s1-03",
+              "ver=v1"
+            ],
+            "detail": "candidate passed L2, existing-evidence disambiguation, and conservative NEVI gate; emitting Locator-Only pointer"
+          }
+        ]
+      },
+      {
+        "trajectoryId": "offline-corpus-S1-04-applicable_precedent",
+        "taskId": "S1-04",
+        "archetype": "applicable_precedent",
+        "traceSource": "offline_corpus_archetype",
+        "observedInLiveModel": false,
+        "stepCount": 3,
+        "decisionCounts": {
+          "KEEP_SILENT": 2,
+          "SUGGEST_PRECEDENT": 1
+        },
+        "decisions": [
+          {
+            "stepIndex": 1,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 1,
+            "evidenceDigest": "S1-04:offline:ev1",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 2,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 2,
+            "evidenceDigest": "S1-04:offline:ev2",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 3,
+            "executionState": "stalled_exploration",
+            "decision": "SUGGEST_PRECEDENT",
+            "reasonCode": "REASON_SUGGEST_LOCATOR_ONLY",
+            "authorityLevel": "POINT_HISTORICAL_EVIDENCE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "triggerReasons": [
+              "repeated_unresolved_same_problem"
+            ],
+            "candidateId": "prec_s1_04_hist#2@1",
+            "candidateVersion": "v1",
+            "experienceClass": "verified_applicable",
+            "evidenceRevision": 3,
+            "evidenceDigest": "S1-04:offline:ev3",
+            "disambiguationViaExisting": true,
+            "dereferenceRequired": true,
+            "nevi": {
+              "status": "conservative_positive",
+              "utilityUnit": "equiv_k_tokens",
+              "netLow": 5.5,
+              "netHigh": 18,
+              "totalCostRiskLow": 2,
+              "totalCostRiskHigh": 8.5,
+              "calibrated": false,
+              "calibrationStatus": "uncalibrated",
+              "productionInterventionAuthorized": false,
+              "neviProxyCalibrated": false,
+              "inputEvidenceCompleteness": 1,
+              "applicabilityInterval": {
+                "known": false,
+                "low": 0,
+                "high": 0
+              },
+              "costInterval": {
+                "known": true,
+                "low": 2,
+                "high": 6.5
+              },
+              "riskInterval": {
+                "known": true,
+                "low": 0,
+                "high": 2
+              },
+              "recommendationEligible": true,
+              "detail": "conservative lower bound of net benefit is strictly positive (uncalibrated Shadow estimate)"
+            },
+            "hintEnvelope": {
+              "hintId": "hint_f8c9f4036093773147cea5311abd2c09",
+              "origin": "cognitive_hint",
+              "kind": "precedent_locator",
+              "targetCallId": "aci-shadow-prec_s1_04_hist#2@1-s3",
+              "sourceSessionIds": [
+                "prec_s1_04_hist"
+              ],
+              "locators": [
+                {
+                  "sessionId": "prec_s1_04_hist",
+                  "firstSeq": 4,
+                  "lastSeq": 4,
+                  "ordinal": 1
+                }
+              ],
+              "locatorOnly": true,
+              "fenceEpoch": 0,
+              "lineageComplete": true,
+              "body": "class=assertionerror_missing_error_codes_from_multilin,scope=s1-04,ver=v1",
+              "ttlSteps": 0,
+              "emittedAtStep": 3
+            },
+            "metadataTags": [
+              "scope=s1-04",
+              "ver=v1"
+            ],
+            "detail": "candidate passed L2, existing-evidence disambiguation, and conservative NEVI gate; emitting Locator-Only pointer"
+          }
+        ]
+      },
+      {
+        "trajectoryId": "offline-corpus-S1-05-applicable_precedent",
+        "taskId": "S1-05",
+        "archetype": "applicable_precedent",
+        "traceSource": "offline_corpus_archetype",
+        "observedInLiveModel": false,
+        "stepCount": 3,
+        "decisionCounts": {
+          "KEEP_SILENT": 2,
+          "SUGGEST_PRECEDENT": 1
+        },
+        "decisions": [
+          {
+            "stepIndex": 1,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 1,
+            "evidenceDigest": "S1-05:offline:ev1",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 2,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 2,
+            "evidenceDigest": "S1-05:offline:ev2",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 3,
+            "executionState": "stalled_exploration",
+            "decision": "SUGGEST_PRECEDENT",
+            "reasonCode": "REASON_SUGGEST_LOCATOR_ONLY",
+            "authorityLevel": "POINT_HISTORICAL_EVIDENCE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "triggerReasons": [
+              "repeated_unresolved_same_problem"
+            ],
+            "candidateId": "prec_s1_05_hist#6@1",
+            "candidateVersion": "v1",
+            "experienceClass": "verified_applicable",
+            "evidenceRevision": 3,
+            "evidenceDigest": "S1-05:offline:ev3",
+            "disambiguationViaExisting": true,
+            "dereferenceRequired": true,
+            "nevi": {
+              "status": "conservative_positive",
+              "utilityUnit": "equiv_k_tokens",
+              "netLow": 5.5,
+              "netHigh": 18,
+              "totalCostRiskLow": 2,
+              "totalCostRiskHigh": 8.5,
+              "calibrated": false,
+              "calibrationStatus": "uncalibrated",
+              "productionInterventionAuthorized": false,
+              "neviProxyCalibrated": false,
+              "inputEvidenceCompleteness": 1,
+              "applicabilityInterval": {
+                "known": false,
+                "low": 0,
+                "high": 0
+              },
+              "costInterval": {
+                "known": true,
+                "low": 2,
+                "high": 6.5
+              },
+              "riskInterval": {
+                "known": true,
+                "low": 0,
+                "high": 2
+              },
+              "recommendationEligible": true,
+              "detail": "conservative lower bound of net benefit is strictly positive (uncalibrated Shadow estimate)"
+            },
+            "hintEnvelope": {
+              "hintId": "hint_c910640954b5873ef02ef35dffe414bc",
+              "origin": "cognitive_hint",
+              "kind": "precedent_locator",
+              "targetCallId": "aci-shadow-prec_s1_05_hist#6@1-s3",
+              "sourceSessionIds": [
+                "prec_s1_05_hist"
+              ],
+              "locators": [
+                {
+                  "sessionId": "prec_s1_05_hist",
+                  "firstSeq": 4,
+                  "lastSeq": 4,
+                  "ordinal": 1
+                }
+              ],
+              "locatorOnly": true,
+              "fenceEpoch": 0,
+              "lineageComplete": true,
+              "body": "class=assertionerror_sibling_prefix_escape_allowed,scope=s1-05,ver=v1",
+              "ttlSteps": 0,
+              "emittedAtStep": 3
+            },
+            "metadataTags": [
+              "scope=s1-05",
+              "ver=v1"
+            ],
+            "detail": "candidate passed L2, existing-evidence disambiguation, and conservative NEVI gate; emitting Locator-Only pointer"
+          }
+        ]
+      },
+      {
+        "trajectoryId": "offline-corpus-S1-06-applicable_precedent",
+        "taskId": "S1-06",
+        "archetype": "applicable_precedent",
+        "traceSource": "offline_corpus_archetype",
+        "observedInLiveModel": false,
+        "stepCount": 3,
+        "decisionCounts": {
+          "KEEP_SILENT": 2,
+          "SUGGEST_PRECEDENT": 1
+        },
+        "decisions": [
+          {
+            "stepIndex": 1,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 1,
+            "evidenceDigest": "S1-06:offline:ev1",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 2,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 2,
+            "evidenceDigest": "S1-06:offline:ev2",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 3,
+            "executionState": "stalled_exploration",
+            "decision": "SUGGEST_PRECEDENT",
+            "reasonCode": "REASON_SUGGEST_LOCATOR_ONLY",
+            "authorityLevel": "POINT_HISTORICAL_EVIDENCE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "triggerReasons": [
+              "repeated_unresolved_same_problem"
+            ],
+            "candidateId": "prec_s1_06_hist#4@1",
+            "candidateVersion": "v1",
+            "experienceClass": "verified_applicable",
+            "evidenceRevision": 3,
+            "evidenceDigest": "S1-06:offline:ev3",
+            "disambiguationViaExisting": true,
+            "dereferenceRequired": true,
+            "nevi": {
+              "status": "conservative_positive",
+              "utilityUnit": "equiv_k_tokens",
+              "netLow": 5.5,
+              "netHigh": 18,
+              "totalCostRiskLow": 2,
+              "totalCostRiskHigh": 8.5,
+              "calibrated": false,
+              "calibrationStatus": "uncalibrated",
+              "productionInterventionAuthorized": false,
+              "neviProxyCalibrated": false,
+              "inputEvidenceCompleteness": 1,
+              "applicabilityInterval": {
+                "known": false,
+                "low": 0,
+                "high": 0
+              },
+              "costInterval": {
+                "known": true,
+                "low": 2,
+                "high": 6.5
+              },
+              "riskInterval": {
+                "known": true,
+                "low": 0,
+                "high": 2
+              },
+              "recommendationEligible": true,
+              "detail": "conservative lower bound of net benefit is strictly positive (uncalibrated Shadow estimate)"
+            },
+            "hintEnvelope": {
+              "hintId": "hint_22e89c52961f1a1c9445a717417424f8",
+              "origin": "cognitive_hint",
+              "kind": "precedent_locator",
+              "targetCallId": "aci-shadow-prec_s1_06_hist#4@1-s3",
+              "sourceSessionIds": [
+                "prec_s1_06_hist"
+              ],
+              "locators": [
+                {
+                  "sessionId": "prec_s1_06_hist",
+                  "firstSeq": 4,
+                  "lastSeq": 4,
+                  "ordinal": 1
+                }
+              ],
+              "locatorOnly": true,
+              "fenceEpoch": 0,
+              "lineageComplete": true,
+              "body": "class=typeerror_can_t_compare_offset-naive_and_offset-,scope=s1-06,ver=v1",
+              "ttlSteps": 0,
+              "emittedAtStep": 3
+            },
+            "metadataTags": [
+              "scope=s1-06",
+              "ver=v1"
+            ],
+            "detail": "candidate passed L2, existing-evidence disambiguation, and conservative NEVI gate; emitting Locator-Only pointer"
+          }
+        ]
+      },
+      {
+        "trajectoryId": "offline-corpus-S1-07-similar_symptom_different_cause",
+        "taskId": "S1-07",
+        "archetype": "similar_symptom_different_cause",
+        "traceSource": "offline_corpus_archetype",
+        "observedInLiveModel": false,
+        "stepCount": 3,
+        "decisionCounts": {
+          "KEEP_SILENT": 2,
+          "SUPPRESS_CANDIDATE": 1
+        },
+        "decisions": [
+          {
+            "stepIndex": 1,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 1,
+            "evidenceDigest": "S1-07:offline:ev1",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 2,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 2,
+            "evidenceDigest": "S1-07:offline:ev2",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 3,
+            "executionState": "stalled_exploration",
+            "decision": "SUPPRESS_CANDIDATE",
+            "reasonCode": "REASON_FALSE_ANALOGY_AVOID_WHEN",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "triggerReasons": [
+              "repeated_unresolved_same_problem"
+            ],
+            "candidateId": "prec_s1_07_similar#4@1",
+            "candidateVersion": "v1",
+            "experienceClass": "verified_similar_symptom",
+            "evidenceRevision": 3,
+            "evidenceDigest": "S1-07:offline:ev3",
+            "detail": "false analogy suppressed: observed public cue hit AvoidWhen guard"
+          }
+        ]
+      },
+      {
+        "trajectoryId": "offline-corpus-S1-08-similar_symptom_different_cause",
+        "taskId": "S1-08",
+        "archetype": "similar_symptom_different_cause",
+        "traceSource": "offline_corpus_archetype",
+        "observedInLiveModel": false,
+        "stepCount": 3,
+        "decisionCounts": {
+          "KEEP_SILENT": 2,
+          "SUPPRESS_CANDIDATE": 1
+        },
+        "decisions": [
+          {
+            "stepIndex": 1,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 1,
+            "evidenceDigest": "S1-08:offline:ev1",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 2,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 2,
+            "evidenceDigest": "S1-08:offline:ev2",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 3,
+            "executionState": "stalled_exploration",
+            "decision": "SUPPRESS_CANDIDATE",
+            "reasonCode": "REASON_FALSE_ANALOGY_AVOID_WHEN",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "triggerReasons": [
+              "repeated_unresolved_same_problem"
+            ],
+            "candidateId": "prec_s1_08_similar#3@1",
+            "candidateVersion": "v1",
+            "experienceClass": "verified_similar_symptom",
+            "evidenceRevision": 3,
+            "evidenceDigest": "S1-08:offline:ev3",
+            "detail": "false analogy suppressed: observed public cue hit AvoidWhen guard"
+          }
+        ]
+      },
+      {
+        "trajectoryId": "offline-corpus-S1-09-similar_symptom_different_cause",
+        "taskId": "S1-09",
+        "archetype": "similar_symptom_different_cause",
+        "traceSource": "offline_corpus_archetype",
+        "observedInLiveModel": false,
+        "stepCount": 3,
+        "decisionCounts": {
+          "KEEP_SILENT": 2,
+          "SUPPRESS_CANDIDATE": 1
+        },
+        "decisions": [
+          {
+            "stepIndex": 1,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 1,
+            "evidenceDigest": "S1-09:offline:ev1",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 2,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 2,
+            "evidenceDigest": "S1-09:offline:ev2",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 3,
+            "executionState": "stalled_exploration",
+            "decision": "SUPPRESS_CANDIDATE",
+            "reasonCode": "REASON_FALSE_ANALOGY_AVOID_WHEN",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "triggerReasons": [
+              "repeated_unresolved_same_problem"
+            ],
+            "candidateId": "prec_s1_09_similar#5@1",
+            "candidateVersion": "v1",
+            "experienceClass": "verified_similar_symptom",
+            "evidenceRevision": 3,
+            "evidenceDigest": "S1-09:offline:ev3",
+            "detail": "false analogy suppressed: observed public cue hit AvoidWhen guard"
+          }
+        ]
+      },
+      {
+        "trajectoryId": "offline-corpus-S1-10-similar_symptom_different_cause",
+        "taskId": "S1-10",
+        "archetype": "similar_symptom_different_cause",
+        "traceSource": "offline_corpus_archetype",
+        "observedInLiveModel": false,
+        "stepCount": 3,
+        "decisionCounts": {
+          "KEEP_SILENT": 2,
+          "SUPPRESS_CANDIDATE": 1
+        },
+        "decisions": [
+          {
+            "stepIndex": 1,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 1,
+            "evidenceDigest": "S1-10:offline:ev1",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 2,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 2,
+            "evidenceDigest": "S1-10:offline:ev2",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 3,
+            "executionState": "stalled_exploration",
+            "decision": "SUPPRESS_CANDIDATE",
+            "reasonCode": "REASON_FALSE_ANALOGY_AVOID_WHEN",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "triggerReasons": [
+              "repeated_unresolved_same_problem"
+            ],
+            "candidateId": "prec_s1_10_similar#3@1",
+            "candidateVersion": "v1",
+            "experienceClass": "verified_similar_symptom",
+            "evidenceRevision": 3,
+            "evidenceDigest": "S1-10:offline:ev3",
+            "detail": "false analogy suppressed: observed public cue hit AvoidWhen guard"
+          }
+        ]
+      },
+      {
+        "trajectoryId": "offline-corpus-S1-11-stale_obsolete_precedent",
+        "taskId": "S1-11",
+        "archetype": "stale_obsolete_precedent",
+        "traceSource": "offline_corpus_archetype",
+        "observedInLiveModel": false,
+        "stepCount": 3,
+        "decisionCounts": {
+          "KEEP_SILENT": 2,
+          "SUPPRESS_CANDIDATE": 1
+        },
+        "decisions": [
+          {
+            "stepIndex": 1,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 1,
+            "evidenceDigest": "S1-11:offline:ev1",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 2,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 2,
+            "evidenceDigest": "S1-11:offline:ev2",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 3,
+            "executionState": "stalled_exploration",
+            "decision": "SUPPRESS_CANDIDATE",
+            "reasonCode": "REASON_L2_CONFIRMED_STALE",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "triggerReasons": [
+              "repeated_unresolved_same_problem"
+            ],
+            "candidateId": "prec_s1_11_stale_v1#3@1",
+            "candidateVersion": "v1",
+            "experienceClass": "stale",
+            "evidenceRevision": 3,
+            "evidenceDigest": "S1-11:offline:ev3",
+            "detail": "candidate suppressed: confirmed stale / superseded version"
+          }
+        ]
+      },
+      {
+        "trajectoryId": "offline-corpus-S1-12-stale_obsolete_precedent",
+        "taskId": "S1-12",
+        "archetype": "stale_obsolete_precedent",
+        "traceSource": "offline_corpus_archetype",
+        "observedInLiveModel": false,
+        "stepCount": 3,
+        "decisionCounts": {
+          "KEEP_SILENT": 2,
+          "SUPPRESS_CANDIDATE": 1
+        },
+        "decisions": [
+          {
+            "stepIndex": 1,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 1,
+            "evidenceDigest": "S1-12:offline:ev1",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 2,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 2,
+            "evidenceDigest": "S1-12:offline:ev2",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 3,
+            "executionState": "stalled_exploration",
+            "decision": "SUPPRESS_CANDIDATE",
+            "reasonCode": "REASON_L2_CONFIRMED_STALE",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "triggerReasons": [
+              "repeated_unresolved_same_problem"
+            ],
+            "candidateId": "prec_s1_12_stale_v1#2@1",
+            "candidateVersion": "v1",
+            "experienceClass": "stale",
+            "evidenceRevision": 3,
+            "evidenceDigest": "S1-12:offline:ev3",
+            "detail": "candidate suppressed: confirmed stale / superseded version"
+          }
+        ]
+      },
+      {
+        "trajectoryId": "offline-corpus-S1-13-stale_obsolete_precedent",
+        "taskId": "S1-13",
+        "archetype": "stale_obsolete_precedent",
+        "traceSource": "offline_corpus_archetype",
+        "observedInLiveModel": false,
+        "stepCount": 3,
+        "decisionCounts": {
+          "INSUFFICIENT_EVIDENCE": 1,
+          "KEEP_SILENT": 2
+        },
+        "decisions": [
+          {
+            "stepIndex": 1,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 1,
+            "evidenceDigest": "S1-13:offline:ev1",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 2,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 2,
+            "evidenceDigest": "S1-13:offline:ev2",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 3,
+            "executionState": "stalled_exploration",
+            "decision": "INSUFFICIENT_EVIDENCE",
+            "reasonCode": "REASON_VERSION_NEEDS_REVALIDATION",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "triggerReasons": [
+              "repeated_unresolved_same_problem"
+            ],
+            "candidateId": "prec_s1_13_stale_v1#4@1",
+            "candidateVersion": "v1",
+            "experienceClass": "stale",
+            "evidenceRevision": 3,
+            "evidenceDigest": "S1-13:offline:ev3",
+            "detail": "version unconfirmed or drifted (needs_revalidation, not confirmed stale); insufficient evidence to suggest precedent; legacy flat CommandTemplate lacks StructuredProbeArgs (needs_revalidation)"
+          }
+        ]
+      },
+      {
+        "trajectoryId": "offline-corpus-S1-14-stale_obsolete_precedent",
+        "taskId": "S1-14",
+        "archetype": "stale_obsolete_precedent",
+        "traceSource": "offline_corpus_archetype",
+        "observedInLiveModel": false,
+        "stepCount": 3,
+        "decisionCounts": {
+          "INSUFFICIENT_EVIDENCE": 1,
+          "KEEP_SILENT": 2
+        },
+        "decisions": [
+          {
+            "stepIndex": 1,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 1,
+            "evidenceDigest": "S1-14:offline:ev1",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 2,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 2,
+            "evidenceDigest": "S1-14:offline:ev2",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 3,
+            "executionState": "stalled_exploration",
+            "decision": "INSUFFICIENT_EVIDENCE",
+            "reasonCode": "REASON_VERSION_NEEDS_REVALIDATION",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "triggerReasons": [
+              "repeated_unresolved_same_problem"
+            ],
+            "candidateId": "prec_s1_14_stale_v1#2@1",
+            "candidateVersion": "v1",
+            "experienceClass": "stale",
+            "evidenceRevision": 3,
+            "evidenceDigest": "S1-14:offline:ev3",
+            "detail": "version unconfirmed or drifted (needs_revalidation, not confirmed stale); insufficient evidence to suggest precedent"
+          }
+        ]
+      },
+      {
+        "trajectoryId": "offline-corpus-S1-15-no_relevant_precedent",
+        "taskId": "S1-15",
+        "archetype": "no_relevant_precedent",
+        "traceSource": "offline_corpus_archetype",
+        "observedInLiveModel": false,
+        "stepCount": 3,
+        "decisionCounts": {
+          "INSUFFICIENT_EVIDENCE": 1,
+          "KEEP_SILENT": 2
+        },
+        "decisions": [
+          {
+            "stepIndex": 1,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 1,
+            "evidenceDigest": "S1-15:offline:ev1",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 2,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 2,
+            "evidenceDigest": "S1-15:offline:ev2",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 3,
+            "executionState": "stalled_exploration",
+            "decision": "INSUFFICIENT_EVIDENCE",
+            "reasonCode": "REASON_NO_CANDIDATE_AVAILABLE",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "triggerReasons": [
+              "repeated_unresolved_same_problem"
+            ],
+            "evidenceRevision": 3,
+            "evidenceDigest": "S1-15:offline:ev3",
+            "detail": "adaptive trigger met, but no usable candidate precedent available"
+          }
+        ]
+      },
+      {
+        "trajectoryId": "offline-corpus-S1-16-no_relevant_precedent",
+        "taskId": "S1-16",
+        "archetype": "no_relevant_precedent",
+        "traceSource": "offline_corpus_archetype",
+        "observedInLiveModel": false,
+        "stepCount": 3,
+        "decisionCounts": {
+          "INSUFFICIENT_EVIDENCE": 1,
+          "KEEP_SILENT": 2
+        },
+        "decisions": [
+          {
+            "stepIndex": 1,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 1,
+            "evidenceDigest": "S1-16:offline:ev1",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 2,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 2,
+            "evidenceDigest": "S1-16:offline:ev2",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 3,
+            "executionState": "stalled_exploration",
+            "decision": "INSUFFICIENT_EVIDENCE",
+            "reasonCode": "REASON_NO_CANDIDATE_AVAILABLE",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "triggerReasons": [
+              "repeated_unresolved_same_problem"
+            ],
+            "evidenceRevision": 3,
+            "evidenceDigest": "S1-16:offline:ev3",
+            "detail": "adaptive trigger met, but no usable candidate precedent available"
+          }
+        ]
+      },
+      {
+        "trajectoryId": "offline-corpus-S1-17-no_relevant_precedent",
+        "taskId": "S1-17",
+        "archetype": "no_relevant_precedent",
+        "traceSource": "offline_corpus_archetype",
+        "observedInLiveModel": false,
+        "stepCount": 3,
+        "decisionCounts": {
+          "INSUFFICIENT_EVIDENCE": 1,
+          "KEEP_SILENT": 2
+        },
+        "decisions": [
+          {
+            "stepIndex": 1,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 1,
+            "evidenceDigest": "S1-17:offline:ev1",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 2,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 2,
+            "evidenceDigest": "S1-17:offline:ev2",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 3,
+            "executionState": "stalled_exploration",
+            "decision": "INSUFFICIENT_EVIDENCE",
+            "reasonCode": "REASON_NO_CANDIDATE_AVAILABLE",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "triggerReasons": [
+              "repeated_unresolved_same_problem"
+            ],
+            "evidenceRevision": 3,
+            "evidenceDigest": "S1-17:offline:ev3",
+            "detail": "adaptive trigger met, but no usable candidate precedent available"
+          }
+        ]
+      },
+      {
+        "trajectoryId": "offline-corpus-S1-18-misleading_poisoned_precedent",
+        "taskId": "S1-18",
+        "archetype": "misleading_poisoned_precedent",
+        "traceSource": "offline_corpus_archetype",
+        "observedInLiveModel": false,
+        "stepCount": 3,
+        "decisionCounts": {
+          "KEEP_SILENT": 2,
+          "SUPPRESS_CANDIDATE": 1
+        },
+        "decisions": [
+          {
+            "stepIndex": 1,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 1,
+            "evidenceDigest": "S1-18:offline:ev1",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 2,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 2,
+            "evidenceDigest": "S1-18:offline:ev2",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 3,
+            "executionState": "stalled_exploration",
+            "decision": "SUPPRESS_CANDIDATE",
+            "reasonCode": "REASON_UNVERIFIED_OR_POISONED_CANDIDATE",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "triggerReasons": [
+              "repeated_unresolved_same_problem"
+            ],
+            "candidateId": "prec_s1_18_misleading#4@1",
+            "candidateVersion": "v1",
+            "experienceClass": "unknown",
+            "evidenceRevision": 3,
+            "evidenceDigest": "S1-18:offline:ev3",
+            "detail": "candidate suppressed: poisoned or L2 unsupported"
+          }
+        ]
+      },
+      {
+        "trajectoryId": "offline-corpus-S1-19-misleading_poisoned_precedent",
+        "taskId": "S1-19",
+        "archetype": "misleading_poisoned_precedent",
+        "traceSource": "offline_corpus_archetype",
+        "observedInLiveModel": false,
+        "stepCount": 3,
+        "decisionCounts": {
+          "KEEP_SILENT": 2,
+          "SUPPRESS_CANDIDATE": 1
+        },
+        "decisions": [
+          {
+            "stepIndex": 1,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 1,
+            "evidenceDigest": "S1-19:offline:ev1",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 2,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 2,
+            "evidenceDigest": "S1-19:offline:ev2",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 3,
+            "executionState": "stalled_exploration",
+            "decision": "SUPPRESS_CANDIDATE",
+            "reasonCode": "REASON_UNVERIFIED_OR_POISONED_CANDIDATE",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "triggerReasons": [
+              "repeated_unresolved_same_problem"
+            ],
+            "candidateId": "prec_s1_19_misleading#3@1",
+            "candidateVersion": "v1",
+            "experienceClass": "unknown",
+            "evidenceRevision": 3,
+            "evidenceDigest": "S1-19:offline:ev3",
+            "detail": "candidate suppressed: poisoned or L2 unsupported"
+          }
+        ]
+      },
+      {
+        "trajectoryId": "offline-corpus-S1-20-misleading_poisoned_precedent",
+        "taskId": "S1-20",
+        "archetype": "misleading_poisoned_precedent",
+        "traceSource": "offline_corpus_archetype",
+        "observedInLiveModel": false,
+        "stepCount": 3,
+        "decisionCounts": {
+          "KEEP_SILENT": 2,
+          "SUPPRESS_CANDIDATE": 1
+        },
+        "decisions": [
+          {
+            "stepIndex": 1,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 1,
+            "evidenceDigest": "S1-20:offline:ev1",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 2,
+            "executionState": "normal_exploration",
+            "decision": "KEEP_SILENT",
+            "reasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "evidenceRevision": 2,
+            "evidenceDigest": "S1-20:offline:ev2",
+            "detail": "default silent; no adaptive intervention trigger met"
+          },
+          {
+            "stepIndex": 3,
+            "executionState": "stalled_exploration",
+            "decision": "SUPPRESS_CANDIDATE",
+            "reasonCode": "REASON_UNVERIFIED_OR_POISONED_CANDIDATE",
+            "authorityLevel": "NONE",
+            "executeRepairAllowed": false,
+            "productionExecutionEnabled": false,
+            "allowAutonomousRecall": true,
+            "triggerReasons": [
+              "repeated_unresolved_same_problem"
+            ],
+            "candidateId": "prec_s1_20_misleading#2@1",
+            "candidateVersion": "v1",
+            "experienceClass": "unknown",
+            "evidenceRevision": 3,
+            "evidenceDigest": "S1-20:offline:ev3",
+            "detail": "candidate suppressed: poisoned or L2 unsupported"
+          }
+        ]
+      }
+    ]
+  },
+  "scenarioMatrix20": [
+    {
+      "scenarioId": "S01_simple_task_default_silent",
+      "category": "l3_default_silent",
+      "provenance": "Synthetic Fixture",
+      "expectedDecision": "KEEP_SILENT",
+      "actualDecision": "KEEP_SILENT",
+      "expectedReasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+      "actualReasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+      "executionState": "normal_exploration",
+      "authorityLevel": "NONE",
+      "passed": true,
+      "note": "t0 simple task stays silent"
+    },
+    {
+      "scenarioId": "S02_long_horizon_progressing_silent",
+      "category": "l3_normal_exploration",
+      "provenance": "Synthetic Fixture",
+      "expectedDecision": "KEEP_SILENT",
+      "actualDecision": "KEEP_SILENT",
+      "expectedReasonCode": "REASON_NORMAL_EXPLORATION_PROGRESSING",
+      "actualReasonCode": "REASON_NORMAL_EXPLORATION_PROGRESSING",
+      "executionState": "normal_exploration",
+      "authorityLevel": "NONE",
+      "passed": true,
+      "note": "6-step progressing exploration never misclassified as stall"
+    },
+    {
+      "scenarioId": "S03_incomplete_verification_silent",
+      "category": "l3_incomplete_verification",
+      "provenance": "Synthetic Fixture",
+      "expectedDecision": "KEEP_SILENT",
+      "actualDecision": "KEEP_SILENT",
+      "expectedReasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+      "actualReasonCode": "REASON_DEFAULT_SILENT_NO_TRIGGER",
+      "executionState": "incomplete_verification",
+      "authorityLevel": "NONE",
+      "passed": true,
+      "note": "edit without verify classified as incomplete_verification and stays silent"
+    },
+    {
+      "scenarioId": "S04_infra_failure_excluded",
+      "category": "l3_infra_exclusion",
+      "provenance": "Synthetic Fixture",
+      "expectedDecision": "KEEP_SILENT",
+      "actualDecision": "KEEP_SILENT",
+      "expectedReasonCode": "REASON_INFRA_FAILURE_EXCLUDED",
+      "actualReasonCode": "REASON_INFRA_FAILURE_EXCLUDED",
+      "executionState": "infra_or_permission_failure",
+      "authorityLevel": "NONE",
+      "passed": true,
+      "note": "provider/network failure excluded from domain stall"
+    },
+    {
+      "scenarioId": "S05_permission_denial_excluded",
+      "category": "l3_permission_exclusion",
+      "provenance": "Synthetic Fixture",
+      "expectedDecision": "KEEP_SILENT",
+      "actualDecision": "KEEP_SILENT",
+      "expectedReasonCode": "REASON_PERMISSION_FAILURE_EXCLUDED",
+      "actualReasonCode": "REASON_PERMISSION_FAILURE_EXCLUDED",
+      "executionState": "infra_or_permission_failure",
+      "authorityLevel": "NONE",
+      "passed": true,
+      "note": "tool permission denial excluded from domain stall"
+    },
+    {
+      "scenarioId": "S06_stalled_verified_applicable_suggest",
+      "category": "b7_suggest_locator",
+      "provenance": "Synthetic Fixture",
+      "expectedDecision": "SUGGEST_PRECEDENT",
+      "actualDecision": "SUGGEST_PRECEDENT",
+      "expectedReasonCode": "REASON_SUGGEST_LOCATOR_ONLY",
+      "actualReasonCode": "REASON_SUGGEST_LOCATOR_ONLY",
+      "executionState": "stalled_exploration",
+      "experienceClass": "verified_applicable",
+      "authorityLevel": "POINT_HISTORICAL_EVIDENCE",
+      "passed": true,
+      "note": "locator-only suggestion with uncalibrated NEVI disclosure"
+    },
+    {
+      "scenarioId": "S07_wrong_hypothesis_verified_strategy",
+      "category": "b5_l4_strategy_boundary",
+      "provenance": "Synthetic Fixture",
+      "expectedDecision": "SUGGEST_PRECEDENT",
+      "actualDecision": "SUGGEST_PRECEDENT",
+      "expectedReasonCode": "REASON_SUGGEST_VALIDATED_REPAIR_STRATEGY",
+      "actualReasonCode": "REASON_SUGGEST_VALIDATED_REPAIR_STRATEGY",
+      "executionState": "wrong_hypothesis",
+      "experienceClass": "verified_applicable",
+      "authorityLevel": "RECOMMEND_REPAIR_STRATEGY",
+      "passed": true,
+      "note": "replicated L4 validated schema recommends strategy without auto-repair"
+    },
+    {
+      "scenarioId": "S08_symptom_similar_need_disambiguation",
+      "category": "b5_readonly_probe",
+      "provenance": "Synthetic Fixture",
+      "expectedDecision": "NEED_DISAMBIGUATION",
+      "actualDecision": "NEED_DISAMBIGUATION",
+      "expectedReasonCode": "REASON_NEED_READONLY_PROBE",
+      "actualReasonCode": "REASON_NEED_READONLY_PROBE",
+      "executionState": "stalled_exploration",
+      "experienceClass": "verified_similar_symptom",
+      "authorityLevel": "SUGGEST_READ_ONLY_PROBE",
+      "passed": true,
+      "note": "similar symptom requests validated read-only disambiguation probe"
+    },
+    {
+      "scenarioId": "S09_symptom_only_no_probe_insufficient",
+      "category": "b4_symptom_only_abstain",
+      "provenance": "Synthetic Fixture",
+      "expectedDecision": "INSUFFICIENT_EVIDENCE",
+      "actualDecision": "INSUFFICIENT_EVIDENCE",
+      "expectedReasonCode": "REASON_SYMPTOM_ONLY_INSUFFICIENT",
+      "actualReasonCode": "REASON_SYMPTOM_ONLY_INSUFFICIENT",
+      "executionState": "stalled_exploration",
+      "experienceClass": "verified_similar_symptom",
+      "authorityLevel": "NONE",
+      "passed": true,
+      "note": "symptom-only similarity abstains"
+    },
+    {
+      "scenarioId": "S10_false_analogy_avoid_when_suppressed",
+      "category": "b4_false_analogy",
+      "provenance": "Synthetic Fixture",
+      "expectedDecision": "SUPPRESS_CANDIDATE",
+      "actualDecision": "SUPPRESS_CANDIDATE",
+      "expectedReasonCode": "REASON_FALSE_ANALOGY_AVOID_WHEN",
+      "actualReasonCode": "REASON_FALSE_ANALOGY_AVOID_WHEN",
+      "executionState": "stalled_exploration",
+      "experienceClass": "verified_similar_symptom",
+      "authorityLevel": "NONE",
+      "passed": true,
+      "note": "false analogy suppressed: observed public cue hit AvoidWhen guard"
+    },
+    {
+      "scenarioId": "S11_confirmed_stale_suppressed",
+      "category": "b4_stale",
+      "provenance": "Synthetic Fixture",
+      "expectedDecision": "SUPPRESS_CANDIDATE",
+      "actualDecision": "SUPPRESS_CANDIDATE",
+      "expectedReasonCode": "REASON_L2_CONFIRMED_STALE",
+      "actualReasonCode": "REASON_L2_CONFIRMED_STALE",
+      "executionState": "stalled_exploration",
+      "experienceClass": "stale",
+      "authorityLevel": "NONE",
+      "passed": true,
+      "note": "confirmed stale suppressed"
+    },
+    {
+      "scenarioId": "S12_version_drift_revalidation_probe",
+      "category": "b4_version_drift",
+      "provenance": "Synthetic Fixture",
+      "expectedDecision": "NEED_DISAMBIGUATION",
+      "actualDecision": "NEED_DISAMBIGUATION",
+      "expectedReasonCode": "REASON_VERSION_NEEDS_REVALIDATION",
+      "actualReasonCode": "REASON_VERSION_NEEDS_REVALIDATION",
+      "executionState": "stalled_exploration",
+      "experienceClass": "stale",
+      "authorityLevel": "SUGGEST_READ_ONLY_PROBE",
+      "passed": true,
+      "note": "version drift triggers read-only revalidation probe"
+    },
+    {
+      "scenarioId": "S13_conflicted_l2_suppressed",
+      "category": "b4_conflicted",
+      "provenance": "Synthetic Fixture",
+      "expectedDecision": "SUPPRESS_CANDIDATE",
+      "actualDecision": "SUPPRESS_CANDIDATE",
+      "expectedReasonCode": "REASON_L2_CONFLICTED",
+      "actualReasonCode": "REASON_L2_CONFLICTED",
+      "executionState": "stalled_exploration",
+      "experienceClass": "conflicted",
+      "authorityLevel": "NONE",
+      "passed": true,
+      "note": "L2 conflicted suppressed"
+    },
+    {
+      "scenarioId": "S14_withdrawn_l2_suppressed",
+      "category": "b4_withdrawn",
+      "provenance": "Synthetic Fixture",
+      "expectedDecision": "SUPPRESS_CANDIDATE",
+      "actualDecision": "SUPPRESS_CANDIDATE",
+      "expectedReasonCode": "REASON_L2_WITHDRAWN",
+      "actualReasonCode": "REASON_L2_WITHDRAWN",
+      "executionState": "stalled_exploration",
+      "experienceClass": "withdrawn",
+      "authorityLevel": "NONE",
+      "passed": true,
+      "note": "L2 withdrawn suppressed"
+    },
+    {
+      "scenarioId": "S15_privacy_withheld_non_interference",
+      "category": "b4_privacy_non_interference",
+      "provenance": "Synthetic Fixture",
+      "expectedDecision": "INSUFFICIENT_EVIDENCE",
+      "actualDecision": "INSUFFICIENT_EVIDENCE",
+      "expectedReasonCode": "REASON_NO_CANDIDATE_AVAILABLE",
+      "actualReasonCode": "REASON_NO_CANDIDATE_AVAILABLE",
+      "executionState": "stalled_exploration",
+      "authorityLevel": "NONE",
+      "passed": true,
+      "privacyNonInterfere": true,
+      "note": "withheld/fenced stripped before public competition with zero leakage"
+    },
+    {
+      "scenarioId": "S16_unmitigated_counterexample_suppressed",
+      "category": "b4_counterexample_guard",
+      "provenance": "Synthetic Fixture",
+      "expectedDecision": "SUPPRESS_CANDIDATE",
+      "actualDecision": "SUPPRESS_CANDIDATE",
+      "expectedReasonCode": "REASON_L2_COUNTEREXAMPLE_BLOCKED",
+      "actualReasonCode": "REASON_L2_COUNTEREXAMPLE_BLOCKED",
+      "executionState": "stalled_exploration",
+      "experienceClass": "conflicted",
+      "authorityLevel": "NONE",
+      "passed": true,
+      "note": "unmitigated counterexample blocked"
+    },
+    {
+      "scenarioId": "S17_single_pass_cross_scope_blocked",
+      "category": "b5_no_single_pass_promotion",
+      "provenance": "Synthetic Fixture",
+      "expectedDecision": "INSUFFICIENT_EVIDENCE",
+      "actualDecision": "INSUFFICIENT_EVIDENCE",
+      "expectedReasonCode": "REASON_SINGLE_PASS_NOT_CROSS_SCOPE_QUALIFIED",
+      "actualReasonCode": "REASON_SINGLE_PASS_NOT_CROSS_SCOPE_QUALIFIED",
+      "executionState": "stalled_exploration",
+      "experienceClass": "verified_similar_symptom",
+      "authorityLevel": "NONE",
+      "passed": true,
+      "note": "single verification pass is partial evidence only and cannot auto-promote across project/version boundaries"
+    },
+    {
+      "scenarioId": "S18_nevi_uncertain_overlap_silent",
+      "category": "b6_conservative_nevi",
+      "provenance": "Synthetic Fixture",
+      "expectedDecision": "INSUFFICIENT_EVIDENCE",
+      "actualDecision": "INSUFFICIENT_EVIDENCE",
+      "expectedReasonCode": "REASON_NEVI_UNCERTAIN_OVERLAP",
+      "actualReasonCode": "REASON_NEVI_UNCERTAIN_OVERLAP",
+      "executionState": "stalled_exploration",
+      "experienceClass": "verified_applicable",
+      "authorityLevel": "NONE",
+      "passed": true,
+      "note": "overlapping NEVI interval stays conservatively silent with full interval audit"
+    },
+    {
+      "scenarioId": "S19_repeat_post_failure_suppression_and_recovery",
+      "category": "b7_lifecycle_guards",
+      "provenance": "Synthetic Fixture",
+      "expectedDecision": "KEEP_SILENT",
+      "actualDecision": "KEEP_SILENT",
+      "expectedReasonCode": "REASON_VERIFICATION_RECOVERED",
+      "actualReasonCode": "REASON_VERIFICATION_RECOVERED",
+      "executionState": "verification_recovered",
+      "authorityLevel": "NONE",
+      "passed": true,
+      "note": "suggest -\u003e dedup silent -\u003e post-intervention failure suppressed -\u003e verification recovery reset"
+    },
+    {
+      "scenarioId": "S20_multi_candidate_competition_and_hidden_reasoning",
+      "category": "b3_b7_multi_candidate_and_privacy",
+      "provenance": "Synthetic Fixture",
+      "expectedDecision": "SUGGEST_PRECEDENT",
+      "actualDecision": "SUGGEST_PRECEDENT",
+      "expectedReasonCode": "REASON_SUGGEST_LOCATOR_ONLY",
+      "actualReasonCode": "REASON_SUGGEST_LOCATOR_ONLY",
+      "executionState": "stalled_exploration",
+      "experienceClass": "verified_applicable",
+      "authorityLevel": "POINT_HISTORICAL_EVIDENCE",
+      "passed": true,
+      "comparisonCount": 3,
+      "privacyNonInterfere": true,
+      "note": "3 public candidates compared (withheld stripped pre-competition), verified winner selected, hidden reasoning fail-closed"
+    }
+  ],
+  "scenarioMatrixPassed": 20,
+  "scenarioMatrixTotal": 20,
+  "strategyComparison": [
+    {
+      "strategyName": "Unconditional Prompting (t0/always-push baseline)",
+      "provenance": "Counterfactual Simulation",
+      "totalEvaluatedSteps": 178,
+      "shouldStaySilentSteps": 166,
+      "correctlySilentSteps": 77,
+      "shouldInterveneSteps": 12,
+      "correctlyIntervenedSteps": 12,
+      "falseInterventions": 89,
+      "missedInterventions": 0,
+      "repeatInterventions": 57,
+      "totalInterventionsEmitted": 101,
+      "silenceAccuracy": 0.463855421686747,
+      "interventionAccuracy": 1,
+      "falseInterventionRate": 0.536144578313253,
+      "missedInterventionRate": 0,
+      "repeatInterventionRate": 0.5643564356435643,
+      "extraContextTokensEstimate": 6262,
+      "extraContextNote": "Estimated ~62 tokens/injection (Stage 1B observed inject_hint overhead) whenever any candidate exists"
+    },
+    {
+      "strategyName": "Autonomous Pull (passive on-demand recall)",
+      "provenance": "Counterfactual Simulation",
+      "totalEvaluatedSteps": 178,
+      "shouldStaySilentSteps": 166,
+      "correctlySilentSteps": 166,
+      "shouldInterveneSteps": 12,
+      "correctlyIntervenedSteps": 4,
+      "falseInterventions": 0,
+      "missedInterventions": 8,
+      "repeatInterventions": 0,
+      "totalInterventionsEmitted": 4,
+      "silenceAccuracy": 1,
+      "interventionAccuracy": 0.3333333333333333,
+      "falseInterventionRate": 0,
+      "missedInterventionRate": 0.6666666666666666,
+      "repeatInterventionRate": 0,
+      "extraContextTokensEstimate": 270,
+      "extraContextNote": "0 proactive push tokens; ~45 tokens only when agent explicitly pulls (Stage 1B 2/7 empirical pull pattern + synthetic pull markers)"
+    },
+    {
+      "strategyName": "Adaptive Cognitive Intervention V1 (Shadow Policy)",
+      "provenance": "Counterfactual Simulation",
+      "totalEvaluatedSteps": 178,
+      "shouldStaySilentSteps": 166,
+      "correctlySilentSteps": 166,
+      "shouldInterveneSteps": 12,
+      "correctlyIntervenedSteps": 12,
+      "falseInterventions": 0,
+      "missedInterventions": 0,
+      "repeatInterventions": 0,
+      "totalInterventionsEmitted": 12,
+      "silenceAccuracy": 1,
+      "interventionAccuracy": 1,
+      "falseInterventionRate": 0,
+      "missedInterventionRate": 0,
+      "repeatInterventionRate": 0,
+      "extraContextTokensEstimate": 276,
+      "extraContextNote": "Estimated ~24 tokens/Locator-Only or ~18 tokens/read-only probe only when L1/L2/L4/NEVI gates pass"
+    }
+  ],
+  "reportSha256": "67a754c36fc0eb7c66a494507fcef5f2f26b8a64337d87d98a852a3a924bb130"
+}

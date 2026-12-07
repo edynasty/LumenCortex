@@ -4579,24 +4579,21 @@ type stageATransport struct {
 
 func (t stageATransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	id, _ := req.Context().Value(stageARequestIDKey{}).(string)
-	obs, _ := req.Context().Value(stageAWireObserverKey{}).(*stageAWireUsageObserver)
-	if id == "" || obs == nil {
+	corr, _ := req.Context().Value(stageACorrelationKey{}).(*stageARoundTripCorrelation)
+	if id == "" || corr == nil {
 		return nil, ErrStageANoValidAuthorization
 	}
-	if err := obs.beginRoundTrip(id, t.routeID, t.expectedModelID); err != nil {
+	if err := corr.beginRoundTrip(id, t.routeID, t.expectedModelID); err != nil {
 		return nil, err
 	}
 	if err := t.store.markRequestForwarded(req.Context(), id, true); err != nil {
 		return nil, err
 	}
-	rtCtx, rtCancel := context.WithCancel(req.Context())
-	req = req.Clone(rtCtx)
+	req = req.Clone(req.Context())
 	req.Header.Set("X-Request-ID", id)
 	resp, err := http.DefaultTransport.RoundTrip(req)
 	if err == nil && resp != nil {
-		obs.attachResponse(resp, req.Header.Get("Accept"), rtCancel)
-	} else {
-		rtCancel()
+		corr.recordHTTPStatus(resp.StatusCode)
 	}
 	return resp, err
 }
@@ -4653,23 +4650,22 @@ func (p *stageAProvider) Complete(ctx context.Context, req protocol.ProviderRequ
 		return protocol.ProviderResponse{}, err
 	}
 	routeID := StageARouteID(p.model)
-	obs := newStageAWireUsageObserver(id, routeID, p.model.ModelID)
+	corr := newStageARoundTripCorrelation(id, routeID, p.model.ModelID)
 	callCtx := context.WithValue(ctx, stageARequestIDKey{}, id)
-	callCtx = context.WithValue(callCtx, stageAWireObserverKey{}, obs)
+	callCtx = context.WithValue(callCtx, stageACorrelationKey{}, corr)
 	resp, callErr := p.upstream.Complete(callCtx, req)
-	st := StageARequestSettlement{RequestID: id, Status: StageARequestSucceeded, CacheInclusiveInPrompt: true, FinishReason: resp.FinishReason, WallDurationMS: time.Since(started).Milliseconds()}
+	roundTrips, httpStatus := corr.snapshot()
+	eval := EvaluateCanonicalProviderResponse(CanonicalProviderRequestContext{
+		RequestID:              id,
+		RouteID:                routeID,
+		ExpectedModelID:        p.model.ModelID,
+		HTTPStatus:             httpStatus,
+		RoundTrips:             roundTrips,
+		CacheInclusiveInPrompt: true,
+	}, resp, callErr)
+	st := eval.ToStageASettlement(time.Since(started).Milliseconds())
 	if callErr != nil {
 		st.Status, st.FailureClass = StageARequestFailed, stageAProviderFailure(callErr)
-	} else if chk := obs.evaluateSettlement(id, routeID, p.model.ModelID, resp.Usage); chk.Confirmed {
-		st.PromptTokens = chk.PromptTokens
-		st.CompletionTokens = chk.CompletionTokens
-		st.CacheReadTokens = chk.CacheReadTokens
-		st.ReasoningTokens = chk.ReasoningTokens
-		st.ExtraTokens = chk.ExtraTokens
-		st.PositiveTotalDiscrepancy = chk.PositiveTotalDiscrepancy
-		st.WireUsageEvidence = chk.Evidence
-		st.UpstreamResponseModel = chk.ObservedResponseModel
-		st.UsageConfirmed = true
 	}
 	settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
