@@ -95,17 +95,13 @@ func (a scheduleActions) RunShell(ctx context.Context, t schedule.Task) (string,
 	if t.Shell == nil {
 		return "", schedule.NotAdmitted(errors.New("shell schedule has no command"))
 	}
-	if a.engine != nil && a.engine.store != nil {
-		active, err := a.engine.store.ScheduleHasActiveJob(ctx, t.ID)
-		if err != nil {
-			return "", schedule.NotAdmitted(err)
-		}
-		if active {
-			return "", schedule.ErrBusy
-		}
-	}
 	ref, err := jobs.SubmitScheduled(ctx, t.ID, t.SessionID, t.Shell.Command,
 		time.Duration(t.Shell.TimeoutSeconds)*time.Second)
+	if errors.Is(err, session.ErrJobScheduleActive) {
+		// InsertJob refused admission inside its BEGIN IMMEDIATE transaction because this schedule
+		// already has a queued or running job; map to ErrBusy so the scheduler records overlap.
+		return "", schedule.ErrBusy
+	}
 	if errors.Is(err, session.ErrJobQueueFull) {
 		// InsertJob returns this from the transaction before inserting a job.
 		return "", schedule.NotAdmitted(err)

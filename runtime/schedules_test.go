@@ -1561,3 +1561,286 @@ func TestCR18R01RuntimeShellOverlapGuardWithEmptyLastRef(t *testing.T) {
 		t.Fatalf("Active after completion = (%v, %v), want (false, nil)", active, err)
 	}
 }
+
+// TestCR18R01CrossEngineAtomicShellAdmission verifies OPUS-CR18-R01 with two real Engines sharing
+// one persistent SQLite Store across all 7 required scenarios:
+//  1. Concurrent admission of two different occurrences across two Engines.
+//  2. Existing active job refuses new admission as schedule.ErrBusy (skipped_overlap).
+//  3. Legitimate next-round admission after first job completes.
+//  4. Concurrent Schedule Edit and Admission preserving Strengthened Option C settlement.
+//  5. Admission failure and transaction rollback leaving zero orphan jobs.
+//  6. Durable state preserved across Engine Close / Reopen (crash-reopen simulation).
+//  7. Unknown admission result never auto-replays a duplicate job.
+func TestCR18R01CrossEngineAtomicShellAdmission(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("two_engines_concurrent_occurrences_then_next_round_and_reopen", func(t *testing.T) {
+		ws, stateDir := t.TempDir(), t.TempDir()
+		eng1, err := Open(Options{Workspace: ws, RepoDir: stateDir, DeferScheduler: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer eng1.Close()
+		eng2, err := Open(Options{Workspace: ws, RepoDir: stateDir, DeferScheduler: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer eng2.Close()
+
+		created, err := eng1.CreateSchedule(ctx, ScheduleRequest{
+			Name:           "cross-engine-atomic",
+			Kind:           "shell",
+			Command:        "sleep 30",
+			TimeoutSeconds: 60,
+			Trigger:        ScheduleTrigger{Kind: "interval", EverySeconds: 60},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// 1) Two real Engines concurrently invoke scheduleActions.RunShell for the same schedule
+		//    (modeling two distinct claimed occurrences racing admission).
+		task := schedule.Task{
+			ID:    created.ID,
+			Kind:  schedule.KindShell,
+			Shell: &schedule.ShellPayload{Command: "sleep 30", TimeoutSeconds: 60},
+		}
+		act1 := scheduleActions{engine: eng1}
+		act2 := scheduleActions{engine: eng2}
+		gate := make(chan struct{})
+		type attempt struct {
+			ref string
+			err error
+		}
+		got := make([]attempt, 2)
+		var wg sync.WaitGroup
+		for i, act := range []scheduleActions{act1, act2} {
+			wg.Add(1)
+			go func(idx int, a scheduleActions) {
+				defer wg.Done()
+				<-gate
+				ref, err := a.RunShell(ctx, task)
+				got[idx] = attempt{ref: ref, err: err}
+			}(i, act)
+		}
+		close(gate)
+		wg.Wait()
+
+		var winnerRef string
+		wins, busies := 0, 0
+		for _, a := range got {
+			switch {
+			case a.err == nil && a.ref != "":
+				wins++
+				winnerRef = a.ref
+			case errors.Is(a.err, schedule.ErrBusy) && a.ref == "":
+				busies++
+			default:
+				t.Fatalf("unexpected RunShell result: %+v", a)
+			}
+		}
+		if wins != 1 || busies != 1 {
+			t.Fatalf("concurrent two-engine RunShell: wins=%d busies=%d results=%+v, want 1 win and 1 ErrBusy", wins, busies, got)
+		}
+
+		// 2) While winnerRef is active, another Engine admission is refused with schedule.ErrBusy.
+		if ref, err := act2.RunShell(ctx, task); !errors.Is(err, schedule.ErrBusy) || ref != "" {
+			t.Fatalf("RunShell with existing active job = (%q, %v), want (\"\", ErrBusy)", ref, err)
+		}
+
+		// Verify only 1 active job exists in shared persistent Store.
+		activeJobs, err := eng1.store.ListJobs(ctx, session.JobFilter{States: session.JobActiveStates})
+		if err != nil {
+			t.Fatal(err)
+		}
+		schedActive := 0
+		for _, j := range activeJobs {
+			if j.ScheduleID == created.ID {
+				schedActive++
+			}
+		}
+		if schedActive != 1 {
+			t.Fatalf("active jobs for %s = %d, want 1", created.ID, schedActive)
+		}
+
+		// 3) Cancel/complete the first job, then verify legitimate next-round admission succeeds.
+		if _, err := eng1.CancelJob(ctx, winnerRef); err != nil {
+			t.Fatalf("CancelJob(%s): %v", winnerRef, err)
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			j, err := eng1.store.GetJob(ctx, winnerRef)
+			if err == nil && session.JobTerminal(j.State) {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		nextRef, err := act2.RunShell(ctx, task)
+		if err != nil || nextRef == "" || nextRef == winnerRef {
+			t.Fatalf("next-round RunShell after completion = (%q, %v), want new job id", nextRef, err)
+		}
+		// Cleanly cancel nextRef before reopen check, OR leave a durable completed record and verify reopen.
+		if _, err := eng2.CancelJob(ctx, nextRef); err != nil {
+			t.Fatalf("CancelJob(%s): %v", nextRef, err)
+		}
+		deadline = time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			j, err := eng2.store.GetJob(ctx, nextRef)
+			if err == nil && session.JobTerminal(j.State) {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+
+		// 6) Close both Engines and reopen against the same persistent Store: durable schedule & job rows survive.
+		if err := eng1.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := eng2.Close(); err != nil {
+			t.Fatal(err)
+		}
+		reopened, err := Open(Options{Workspace: ws, RepoDir: stateDir, DeferScheduler: true})
+		if err != nil {
+			t.Fatalf("reopen: %v", err)
+		}
+		defer reopened.Close()
+		j1, err := reopened.store.GetJob(ctx, winnerRef)
+		if err != nil || j1.ScheduleID != created.ID || !session.JobTerminal(j1.State) {
+			t.Fatalf("reopened winner job = %+v err=%v", j1, err)
+		}
+		j2, err := reopened.store.GetJob(ctx, nextRef)
+		if err != nil || j2.ScheduleID != created.ID || !session.JobTerminal(j2.State) {
+			t.Fatalf("reopened next job = %+v err=%v", j2, err)
+		}
+		if active, err := reopened.store.ScheduleHasActiveJob(ctx, created.ID); err != nil || active {
+			t.Fatalf("reopened ScheduleHasActiveJob = (%v, %v), want (false, nil)", active, err)
+		}
+	})
+
+	t.Run("concurrent_schedule_edit_admission_failure_rollback_and_unknown_no_replay", func(t *testing.T) {
+		ws, stateDir := t.TempDir(), t.TempDir()
+		eng1, err := Open(Options{Workspace: ws, RepoDir: stateDir, DeferScheduler: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer eng1.Close()
+		eng2, err := Open(Options{Workspace: ws, RepoDir: stateDir, DeferScheduler: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer eng2.Close()
+
+		created, err := eng1.CreateSchedule(ctx, ScheduleRequest{
+			Name:           "edit-and-rollback",
+			Kind:           "shell",
+			Command:        "sleep 30",
+			TimeoutSeconds: 60,
+			Trigger:        ScheduleTrigger{Kind: "interval", EverySeconds: 60},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		row, err := eng1.store.GetSchedule(ctx, created.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC().Truncate(time.Second)
+		next := now.Add(time.Minute)
+		claim, ok, err := eng1.store.ClaimSchedule(ctx, row, &next, now)
+		if err != nil || !ok {
+			t.Fatalf("ClaimSchedule = (%v, %v)", ok, err)
+		}
+
+		// 4) Concurrent UpdateSchedule on eng2 while eng1 admits and settles occurrence 1.
+		renamed := "edit-and-rollback-v2"
+		if _, err := eng2.UpdateSchedule(ctx, created.ID, SchedulePatch{Name: &renamed}); err != nil {
+			t.Fatalf("concurrent UpdateSchedule: %v", err)
+		}
+		ref1, err := (scheduleActions{engine: eng1}).RunShell(ctx, schedule.Task{
+			ID: created.ID, Kind: schedule.KindShell, Shell: &schedule.ShellPayload{Command: "sleep 30", TimeoutSeconds: 60},
+		})
+		if err != nil || ref1 == "" {
+			t.Fatalf("RunShell occ1 = (%q, %v)", ref1, err)
+		}
+		if settled, err := eng1.store.RecordScheduleResult(ctx, claim, session.ScheduleStatusFired, ref1, ""); err != nil || !settled {
+			t.Fatalf("RecordScheduleResult after concurrent edit = (%v, %v), want (true, nil)", settled, err)
+		}
+		afterEdit, err := eng2.Schedule(ctx, created.ID)
+		if err != nil || afterEdit.Name != renamed || afterEdit.LastStatus != session.ScheduleStatusFired || afterEdit.LastRef != ref1 {
+			t.Fatalf("Strengthened Option C settlement lost edit or ref: %+v err=%v", afterEdit, err)
+		}
+
+		// 5) Admission failure & rollback (second occurrence refused by InsertJob atomic check ->
+		//    zero orphan jobs created, and RevertScheduleClaim CAS works strictly on its claim).
+		row2, err := eng2.store.GetSchedule(ctx, created.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		next2 := now.Add(2 * time.Minute)
+		claim2, ok, err := eng2.store.ClaimSchedule(ctx, row2, &next2, now.Add(time.Minute))
+		if err != nil || !ok {
+			t.Fatalf("ClaimSchedule occ2 = (%v, %v)", ok, err)
+		}
+		if ref2, err := (scheduleActions{engine: eng2}).RunShell(ctx, schedule.Task{
+			ID: created.ID, Kind: schedule.KindShell, Shell: &schedule.ShellPayload{Command: "sleep 30", TimeoutSeconds: 60},
+		}); !errors.Is(err, schedule.ErrBusy) || ref2 != "" {
+			t.Fatalf("occ2 RunShell while occ1 active = (%q, %v), want (\"\", ErrBusy)", ref2, err)
+		}
+		// Record skipped_overlap for recurring schedule preserving LastRef == ref1!
+		if settled, err := eng2.store.RecordScheduleResult(ctx, claim2, session.ScheduleStatusSkippedOverlap, row2.LastRef, ""); err != nil || !settled {
+			t.Fatalf("RecordScheduleResult skipped_overlap = (%v, %v)", settled, err)
+		}
+		afterSkip, err := eng1.Schedule(ctx, created.ID)
+		if err != nil || afterSkip.LastStatus != session.ScheduleStatusSkippedOverlap || afterSkip.LastRef != ref1 {
+			t.Fatalf("after skipped_overlap = %+v err=%v", afterSkip, err)
+		}
+
+		// 7) Unknown admission outcome leaves LastRef empty/stale while ref1 is still active:
+		//    a later Engine tick MUST NOT auto-replay or admit a duplicate job!
+		row3, err := eng1.store.GetSchedule(ctx, created.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		next3 := now.Add(3 * time.Minute)
+		claim3, ok, err := eng1.store.ClaimSchedule(ctx, row3, &next3, now.Add(2*time.Minute))
+		if err != nil || !ok {
+			t.Fatalf("ClaimSchedule occ3 = (%v, %v)", ok, err)
+		}
+		if settled, err := eng1.store.RecordScheduleResult(ctx, claim3, session.ScheduleStatusOutcomeUnknown, "", "action admission could not be confirmed"); err != nil || !settled {
+			t.Fatalf("RecordScheduleResult outcome_unknown = (%v, %v)", settled, err)
+		}
+		if active, err := (scheduleActions{engine: eng2}).Active(ctx, schedule.Task{ID: created.ID, Kind: schedule.KindShell}, ""); err != nil || !active {
+			t.Fatalf("Active after outcome_unknown with empty LastRef = (%v, %v), want (true, nil)", active, err)
+		}
+		if ref3, err := (scheduleActions{engine: eng2}).RunShell(ctx, schedule.Task{
+			ID: created.ID, Kind: schedule.KindShell, Shell: &schedule.ShellPayload{Command: "sleep 30", TimeoutSeconds: 60},
+		}); !errors.Is(err, schedule.ErrBusy) || ref3 != "" {
+			t.Fatalf("RunShell after outcome_unknown while ref1 active = (%q, %v), want (\"\", ErrBusy)", ref3, err)
+		}
+
+		// Total jobs for this schedule across all attempts MUST be exactly 1 (ref1 only).
+		allJobs, err := eng1.store.ListJobs(ctx, session.JobFilter{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		count := 0
+		for _, j := range allJobs {
+			if j.ScheduleID == created.ID {
+				count++
+			}
+		}
+		if count != 1 {
+			t.Fatalf("total jobs inserted for %s = %d, want exactly 1 (zero orphan/duplicate jobs)", created.ID, count)
+		}
+
+		_, _ = eng1.CancelJob(ctx, ref1)
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			j, err := eng1.store.GetJob(ctx, ref1)
+			if err == nil && session.JobTerminal(j.State) {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	})
+}

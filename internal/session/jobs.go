@@ -37,8 +37,9 @@ var JobTerminalStates = []string{JobCompleted, JobFailed, JobTimedOut, JobCancel
 
 // Job limit errors: InsertJob returns them, and the job manager hands them to its caller unchanged.
 var (
-	ErrJobQueueFull = errors.New("job queue is full")
-	ErrJobRunLimit  = errors.New("run has too many active jobs")
+	ErrJobQueueFull      = errors.New("job queue is full")
+	ErrJobRunLimit       = errors.New("run has too many active jobs")
+	ErrJobScheduleActive = errors.New("schedule already has an active job")
 )
 
 // JobTerminal reports whether no transition can follow state.
@@ -202,6 +203,16 @@ func (s *Store) InsertJob(ctx context.Context, job Job, maxQueued, maxRunActive 
 				return err
 			} else if blocked {
 				return ErrFenced
+			}
+		}
+		if job.ScheduleID != "" && !JobTerminal(job.State) {
+			var active int
+			if err := conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM jobs WHERE schedule_id = ? AND state IN (?, ?))`,
+				job.ScheduleID, JobQueued, JobRunning).Scan(&active); err != nil {
+				return err
+			}
+			if active != 0 {
+				return ErrJobScheduleActive
 			}
 		}
 		if maxQueued > 0 {
