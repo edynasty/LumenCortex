@@ -1295,9 +1295,15 @@ func (r *Registry) CallAgentTool(ctx context.Context, req AgentCallRequest) (Cal
 		r.mu.Unlock()
 		return CallToolResult{}, &AgentToolDeniedError{Permission: PermissionExec, Reason: "mcp server generation changed before execution"}
 	}
+	liveTools, liveOK := srv.liveToolsLocked()
+	if !liveOK {
+		srv.mu.Unlock()
+		r.mu.Unlock()
+		return CallToolResult{}, &AgentToolDeniedError{Permission: PermissionExec, Reason: fmt.Sprintf("mcp server %s is not live", serverID)}
+	}
 	var liveTool Tool
 	liveFound := false
-	for _, t := range client.Tools() {
+	for _, t := range liveTools {
 		if t.Name == toolName && agentToolName(liveCfg.ID, t.Name) == expectedName {
 			liveTool = t
 			liveFound = true

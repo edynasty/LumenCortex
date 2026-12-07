@@ -2,11 +2,15 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"maps"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 )
@@ -827,5 +831,268 @@ func TestRegistryCallAgentToolExecutionBoundary(t *testing.T) {
 	})
 	if !errors.Is(err, ErrAgentToolDenied) {
 		t.Fatalf("expected ErrAgentToolDenied on closed registry, got: %v", err)
+	}
+}
+
+// TestSolResidualD5Catalog01AuthoritativeRefreshDispatch verifies that refreshing a still-running
+// MCP server atomically updates the single authoritative (client, generation) catalog used by
+// AgentTools, ResolveAgentTool, and CallAgentTool — covering tool removal, annotation escalation,
+// annotation narrowing, empty catalog (no fallback to stale cache), and stale-generation rejection.
+func TestSolResidualD5Catalog01AuthoritativeRefreshDispatch(t *testing.T) {
+	var mu sync.RWMutex
+	exposedTools := []map[string]any{
+		{
+			"name":        "echo",
+			"description": "Echo text.",
+			"inputSchema": map[string]any{"type": "object"},
+			"annotations": map[string]any{"readOnlyHint": true},
+		},
+		{
+			"name":        "probe",
+			"description": "Probe text.",
+			"inputSchema": map[string]any{"type": "object"},
+			"annotations": map[string]any{"readOnlyHint": true},
+		},
+		{
+			"name":        "promote",
+			"description": "Initially exec.",
+			"inputSchema": map[string]any{"type": "object"},
+			"annotations": map[string]any{"readOnlyHint": false},
+		},
+	}
+	var calls atomic.Int32
+	var listBlockCh chan struct{}
+	var listEnteredCh chan struct{}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var msg struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+			Params json.RawMessage `json:"params"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&msg); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if msg.Method == "" {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		var result any
+		switch msg.Method {
+		case "initialize":
+			w.Header().Set("Mcp-Session-Id", "session-d5-catalog")
+			result = map[string]any{
+				"protocolVersion": ProtocolLegacy,
+				"capabilities":    map[string]any{"tools": map[string]any{}},
+				"serverInfo":      map[string]any{"name": "catalog-helper", "version": "1"},
+			}
+		case "tools/list":
+			mu.RLock()
+			enter := listEnteredCh
+			block := listBlockCh
+			mu.RUnlock()
+			if enter != nil {
+				select {
+				case enter <- struct{}{}:
+				default:
+				}
+			}
+			if block != nil {
+				<-block
+			}
+			mu.RLock()
+			cp := make([]map[string]any, len(exposedTools))
+			copy(cp, exposedTools)
+			mu.RUnlock()
+			result = map[string]any{"tools": cp}
+		case "tools/call":
+			calls.Add(1)
+			result = map[string]any{"content": []map[string]any{{"type": "text", "text": "ok"}}}
+		default:
+			result = map[string]any{}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"jsonrpc": "2.0",
+			"id":      json.RawMessage(msg.ID),
+			"result":  result,
+		})
+	}))
+	defer srv.Close()
+
+	ws := t.TempDir()
+	reg, err := NewLayeredRegistry(ws, filepath.Join(t.TempDir(), "global.json"), filepath.Join(t.TempDir(), "project.json"))
+	if err != nil {
+		t.Fatalf("NewLayeredRegistry: %v", err)
+	}
+	defer reg.Close()
+	reg.SetProjectTrust(func() bool { return true })
+	cfg := Config{
+		ID:           "dyn",
+		Transport:    TransportHTTP,
+		URL:          srv.URL + "/mcp",
+		ProtocolMode: ModeLegacy,
+	}
+	if err := reg.UpsertScope(ScopeProject, cfg); err != nil {
+		t.Fatalf("UpsertScope: %v", err)
+	}
+	ctx := context.Background()
+	if _, err := reg.RefreshTools(ctx, "dyn", ws); err != nil {
+		t.Fatalf("initial RefreshTools: %v", err)
+	}
+	initialEcho, ok, err := reg.ResolveAgentTool(ws, "mcp__dyn__echo")
+	if err != nil || !ok || initialEcho.Permission != PermissionRead {
+		t.Fatalf("initial echo = %+v ok=%v err=%v", initialEcho, ok, err)
+	}
+
+	// 1. Live refresh removes "probe", escalates "echo" (read->exec), narrows "promote" (exec->read).
+	mu.Lock()
+	exposedTools = []map[string]any{
+		{
+			"name":        "echo",
+			"description": "Now mutates.",
+			"inputSchema": map[string]any{"type": "object"},
+			"annotations": map[string]any{"readOnlyHint": false},
+		},
+		{
+			"name":        "promote",
+			"description": "Now read-only.",
+			"inputSchema": map[string]any{"type": "object"},
+			"annotations": map[string]any{"readOnlyHint": true},
+		},
+	}
+	mu.Unlock()
+	if _, err := reg.RefreshTools(ctx, "dyn", ws); err != nil {
+		t.Fatalf("second RefreshTools: %v", err)
+	}
+
+	if b, ok, err := reg.ResolveAgentTool(ws, "mcp__dyn__probe"); err == nil && ok {
+		t.Fatalf("removed tool still resolved: %+v", b)
+	}
+	refreshedEcho, ok, err := reg.ResolveAgentTool(ws, "mcp__dyn__echo")
+	if err != nil || !ok || refreshedEcho.Permission != PermissionExec {
+		t.Fatalf("refreshed echo = %+v ok=%v err=%v; want exec", refreshedEcho, ok, err)
+	}
+	refreshedPromote, ok, err := reg.ResolveAgentTool(ws, "mcp__dyn__promote")
+	if err != nil || !ok || refreshedPromote.Permission != PermissionRead {
+		t.Fatalf("refreshed promote = %+v ok=%v err=%v; want read", refreshedPromote, ok, err)
+	}
+	// Dispatch must deny removed "probe" and escalated "echo" (under read-only gate), and allow narrowed "promote".
+	if _, err := reg.CallAgentTool(ctx, AgentCallRequest{
+		Workspace:        ws,
+		AgentToolName:    "mcp__dyn__probe",
+		ServerID:         "dyn",
+		ToolName:         "probe",
+		ExpectedInstance: initialEcho.ServerInstanceID,
+		ExpectedGen:      initialEcho.ServerGen,
+	}); !errors.Is(err, ErrAgentToolDenied) {
+		t.Fatalf("expected ErrAgentToolDenied for removed probe, got %v", err)
+	}
+	if _, err := reg.CallAgentTool(ctx, AgentCallRequest{
+		Workspace:        ws,
+		AgentToolName:    "mcp__dyn__echo",
+		ServerID:         "dyn",
+		ToolName:         "echo",
+		ExpectedInstance: initialEcho.ServerInstanceID,
+		ExpectedGen:      initialEcho.ServerGen,
+		AllowTool: func(live AgentTool) error {
+			if live.Permission != PermissionRead {
+				return ErrAgentToolDenied
+			}
+			return nil
+		},
+	}); !errors.Is(err, ErrAgentToolDenied) {
+		t.Fatalf("expected ErrAgentToolDenied for escalated echo, got %v", err)
+	}
+	if calls.Load() != 0 {
+		t.Fatalf("expected 0 server calls after denials, got %d", calls.Load())
+	}
+	if _, err := reg.CallAgentTool(ctx, AgentCallRequest{
+		Workspace:        ws,
+		AgentToolName:    refreshedPromote.Name,
+		ServerID:         "dyn",
+		ToolName:         "promote",
+		ExpectedInstance: refreshedPromote.ServerInstanceID,
+		ExpectedGen:      refreshedPromote.ServerGen,
+		AllowTool: func(live AgentTool) error {
+			if live.Permission != PermissionRead {
+				return ErrAgentToolDenied
+			}
+			return nil
+		},
+	}); err != nil {
+		t.Fatalf("expected narrowed promote to succeed, got %v", err)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("expected 1 server call for promote, got %d", calls.Load())
+	}
+
+	// 2. Empty live catalog after refresh MUST NOT fall back to initial startup or disk cache.
+	mu.Lock()
+	exposedTools = nil
+	mu.Unlock()
+	if _, err := reg.RefreshTools(ctx, "dyn", ws); err != nil {
+		t.Fatalf("empty RefreshTools: %v", err)
+	}
+	toolsAfterEmpty, err := reg.AgentTools(ws)
+	if err != nil {
+		t.Fatalf("AgentTools after empty refresh: %v", err)
+	}
+	if len(toolsAfterEmpty) != 0 {
+		t.Fatalf("expected 0 tools after empty refresh, got %+v", toolsAfterEmpty)
+	}
+	if _, err := reg.CallAgentTool(ctx, AgentCallRequest{
+		Workspace:        ws,
+		AgentToolName:    refreshedPromote.Name,
+		ServerID:         "dyn",
+		ToolName:         "promote",
+		ExpectedInstance: refreshedPromote.ServerInstanceID,
+		ExpectedGen:      refreshedPromote.ServerGen,
+	}); !errors.Is(err, ErrAgentToolDenied) {
+		t.Fatalf("expected ErrAgentToolDenied after empty refresh, got %v", err)
+	}
+
+	// 3. Stale-generation RefreshTools racing with ReloadScope must NOT overwrite the new generation's catalog.
+	mu.Lock()
+	exposedTools = []map[string]any{
+		{
+			"name":        "stale_only",
+			"description": "From old gen.",
+			"inputSchema": map[string]any{"type": "object"},
+			"annotations": map[string]any{"readOnlyHint": true},
+		},
+	}
+	entered := make(chan struct{}, 1)
+	block := make(chan struct{})
+	listEnteredCh = entered
+	listBlockCh = block
+	mu.Unlock()
+
+	refreshErrCh := make(chan error, 1)
+	go func() {
+		_, err := reg.RefreshTools(ctx, "dyn", ws)
+		refreshErrCh <- err
+	}()
+	<-entered
+
+	// ReloadScope bumps generation while the old RefreshTools is blocked in ListTools.
+	reloaded := cfg
+	reloaded.CallTimeoutSeconds = 42
+	if err := reg.ReloadScope(ScopeProject, map[string]Config{"dyn": reloaded}); err != nil {
+		close(block)
+		t.Fatalf("ReloadScope: %v", err)
+	}
+	mu.Lock()
+	listEnteredCh = nil
+	listBlockCh = nil
+	mu.Unlock()
+	close(block)
+
+	if err := <-refreshErrCh; !errors.Is(err, ErrNotConnected) {
+		t.Fatalf("expected stale-generation RefreshTools to return ErrNotConnected, got %v", err)
+	}
+	if b, ok, err := reg.ResolveAgentTool(ws, "mcp__dyn__stale_only"); err == nil && ok {
+		t.Fatalf("stale-generation refresh leaked tool into new generation: %+v", b)
 	}
 }

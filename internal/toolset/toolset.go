@@ -114,8 +114,9 @@ type Set struct {
 	tools  map[string]tool
 }
 type tool struct {
-	spec    protocol.ToolSpec
-	execute func(context.Context, map[string]any, func(protocol.ToolOutput)) (protocol.ToolResult, error)
+	spec           protocol.ToolSpec
+	execute        func(context.Context, map[string]any, func(protocol.ToolOutput)) (protocol.ToolResult, error)
+	livePolicyGate bool
 }
 
 type patch struct {
@@ -284,7 +285,10 @@ func (s *Set) Execute(ctx context.Context, name string, args map[string]any, onO
 	if !ok {
 		return protocol.ToolResult{}, fmt.Errorf("unknown tool: %s", name)
 	}
-	if !s.policyAllows(t.spec) {
+	// MCP tools enforce policy against the live registry permission inside their execution
+	// boundary (CallAgentTool -> AllowTool) so a tool narrowed after registration is not
+	// erroneously rejected by a frozen registration-time spec while still failing closed.
+	if !t.livePolicyGate && !s.policyAllows(t.spec) {
 		return protocol.ToolResult{OK: false, Denied: true, Permission: t.spec.Permission, Content: `{"error":"tool denied by policy"}`}, nil
 	}
 	return t.execute(ctx, args, onOutput)
@@ -312,6 +316,10 @@ func (s *Set) policyAllows(spec protocol.ToolSpec) bool {
 }
 func (s *Set) add(spec protocol.ToolSpec, fn func(context.Context, map[string]any, func(protocol.ToolOutput)) (protocol.ToolResult, error)) {
 	s.tools[spec.Name] = tool{spec: spec, execute: fn}
+}
+
+func (s *Set) addLivePolicyGated(spec protocol.ToolSpec, fn func(context.Context, map[string]any, func(protocol.ToolOutput)) (protocol.ToolResult, error)) {
+	s.tools[spec.Name] = tool{spec: spec, execute: fn, livePolicyGate: true}
 }
 
 // builtinSpecs is the static tool list every run has, before the policy and allowlist filters. It is

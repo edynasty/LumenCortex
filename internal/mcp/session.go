@@ -65,12 +65,15 @@ type server struct {
 	// start that finishes afterwards knows its client no longer describes the entry and closes it.
 	gen uint64
 	// lastUsed is when the last call or tool listing touched the server; the idle timer stops it.
-	lastUsed   time.Time
-	idleTimer  *time.Timer
-	lastErr    string
-	calls      int
-	catalog    []Tool
-	catalogSet bool
+	lastUsed       time.Time
+	idleTimer      *time.Timer
+	lastErr        string
+	calls          int
+	catalog        []Tool
+	catalogSet     bool
+	liveCatalog    []Tool
+	liveCatalogGen uint64
+	liveCatalogSet bool
 	// sem bounds calls in flight; it is created when the server starts and sized from its config.
 	sem chan struct{}
 	// boundSessions are the server-side sessions this runtime opened through the configured start
@@ -258,31 +261,62 @@ func (s *server) status(trusted bool) Status {
 	return status
 }
 
+// cloneTools returns a defensive copy of a tool slice so callers and cached snapshots cannot alias.
+func cloneTools(tools []Tool) []Tool {
+	if len(tools) == 0 {
+		return nil
+	}
+	out := make([]Tool, len(tools))
+	copy(out, tools)
+	return out
+}
+
+// setLiveCatalogLocked binds an authoritative live tool catalog to the server's current generation.
+// Caller holds s.mu.
+func (s *server) setLiveCatalogLocked(gen uint64, tools []Tool) {
+	s.liveCatalog = cloneTools(tools)
+	s.liveCatalogGen = gen
+	s.liveCatalogSet = true
+}
+
+// liveToolsLocked returns the authoritative tool catalog for the currently running client and
+// generation. Caller holds s.mu. When the server has an active client whose live catalog was
+// published for s.gen, that catalog is authoritative even when empty (never falling back to an
+// older startup or disk cache).
+func (s *server) liveToolsLocked() ([]Tool, bool) {
+	if s.current == nil {
+		return nil, false
+	}
+	if s.liveCatalogSet && s.liveCatalogGen == s.gen {
+		return cloneTools(s.liveCatalog), true
+	}
+	return cloneTools(s.current.Tools()), true
+}
+
 // snapshot returns the server's tool catalog alongside its instance identity and lifecycle
 // generation without starting the server.
 func (s *server) snapshot() (tools []Tool, source string, instanceID, gen uint64) {
 	s.mu.Lock()
-	current := s.current
+	if live, ok := s.liveToolsLocked(); ok {
+		instanceID, gen = s.instanceID, s.gen
+		s.mu.Unlock()
+		return live, ToolSourceLive, instanceID, gen
+	}
 	catalog, known := s.catalog, s.catalogSet
 	cfg, scope := s.cfg, s.scope
 	instanceID, gen = s.instanceID, s.gen
 	s.mu.Unlock()
-	if current != nil {
-		if live := current.Tools(); len(live) > 0 {
-			return live, ToolSourceLive, instanceID, gen
-		}
-	}
 	if known {
-		return catalog, ToolSourceCache, instanceID, gen
+		return cloneTools(catalog), ToolSourceCache, instanceID, gen
 	}
 	if cached, ok := s.registry.loadCatalog(s.key, cfg, scope); ok {
 		s.mu.Lock()
 		if !s.catalogSet {
-			s.catalog, s.catalogSet = cached, true
+			s.catalog, s.catalogSet = cloneTools(cached), true
 		}
 		gen = s.gen
 		s.mu.Unlock()
-		return cached, ToolSourceCache, instanceID, gen
+		return cloneTools(cached), ToolSourceCache, instanceID, gen
 	}
 	return nil, "", instanceID, gen
 }
@@ -378,6 +412,7 @@ func (s *server) finishStart(ctx context.Context, done chan struct{}, cfg Config
 	}
 	if err == nil {
 		s.current = started
+		s.setLiveCatalogLocked(s.gen, started.Tools())
 		s.sem = make(chan struct{}, cfg.maxConcurrent())
 		s.lastErr = ""
 		s.touchLocked()
@@ -444,20 +479,49 @@ func (s *server) recordCatalog(cfg Config, tools []Tool) {
 	s.registry.saveCatalog(s.key, cfg, scope, tools)
 }
 
-// refreshTools asks a running server for its tool list and records it.
+// refreshTools asks a running server for its tool list and atomically publishes it as the
+// authoritative live catalog bound to the current client and generation.
 func (s *server) refreshTools(ctx context.Context) ([]Tool, error) {
 	client, err := s.ensure(ctx)
 	if err != nil {
 		return nil, err
 	}
-	tools, err := client.ListTools(ctx)
+	s.mu.Lock()
+	if s.removed || s.current != client {
+		s.mu.Unlock()
+		return nil, ErrNotConnected
+	}
+	gen := s.gen
+	cfg := s.cfg
+	s.mu.Unlock()
+
+	var tools []Tool
+	if refresher, ok := client.(interface {
+		RefreshTools(context.Context) ([]Tool, error)
+	}); ok {
+		tools, err = refresher.RefreshTools(ctx)
+	} else {
+		tools, err = client.ListTools(ctx)
+	}
 	if err != nil {
 		s.setLastError(err.Error())
 		return nil, err
 	}
-	cfg, _ := s.config()
-	s.recordCatalog(cfg, tools)
-	return tools, nil
+	s.mu.Lock()
+	if s.removed || s.current != client || s.gen != gen || !sameSpawnConfig(s.cfg, cfg) {
+		s.mu.Unlock()
+		return nil, ErrNotConnected
+	}
+	s.setLiveCatalogLocked(gen, tools)
+	s.catalog = cloneTools(tools)
+	s.catalogSet = true
+	scope := s.scope
+	s.touchLocked()
+	s.mu.Unlock()
+	if len(tools) > 0 {
+		s.registry.saveCatalog(s.key, cfg, scope, tools)
+	}
+	return cloneTools(tools), nil
 }
 
 // callTool runs one tool call with the server's own deadline, the run's tool deadline and the
@@ -756,6 +820,9 @@ func (s *server) takeLocked() release {
 	taken := release{server: s, client: s.current, cfg: s.cfg, scope: s.scope, bound: s.boundSessions,
 		boundUnknown: s.boundUnknown || s.boundStarts != 0, gen: s.gen}
 	s.current = nil
+	s.liveCatalog = nil
+	s.liveCatalogGen = 0
+	s.liveCatalogSet = false
 	s.sem = nil
 	s.boundSessions = nil
 	s.boundStarts = 0

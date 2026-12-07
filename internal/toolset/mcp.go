@@ -110,7 +110,7 @@ func (s *Set) registerMCPTools() {
 		if params == nil {
 			params = map[string]any{"type": "object"}
 		}
-		s.add(protocol.ToolSpec{
+		s.addLivePolicyGated(protocol.ToolSpec{
 			Name:        binding.Name,
 			Description: description,
 			Permission:  permission,

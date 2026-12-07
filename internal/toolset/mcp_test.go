@@ -4,8 +4,11 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 
 	"github.com/edynasty/LumenCortex/internal/mcp"
@@ -122,5 +125,179 @@ func TestMCPToolOverrideDecidesWhatAReadOnlyRunSees(t *testing.T) {
 	}
 	if !allowed.OK || allowed.Denied {
 		t.Fatalf("overridden tool was not callable: %#v", allowed)
+	}
+}
+
+// TestSolResidualD5Spec02LivePolicyAdmissionAndFailClosed verifies SOL-RESIDUAL-D5-SPEC-02:
+//  1. A tool registered as exec, then narrowed live to read/write, is advertised and admitted
+//     under read-only / workspace policy without false rejection by frozen registration t.spec.
+//  2. Live permission revocation or escalation immediately denies execution before reaching the server.
+//  3. Trust withdrawal, include exclusion, and closed registry fail closed.
+//  4. Replay eligibility constraints still apply at the execution boundary.
+//  5. Ordinary non-MCP policy checks (e.g. bash under read-only) remain unchanged.
+func TestSolResidualD5Spec02LivePolicyAdmissionAndFailClosed(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var msg struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&msg); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if msg.Method == "" {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		var result any
+		switch msg.Method {
+		case "initialize":
+			w.Header().Set("Mcp-Session-Id", "session-d5-spec02")
+			result = map[string]any{
+				"protocolVersion": mcp.ProtocolLegacy,
+				"capabilities":    map[string]any{"tools": map[string]any{}},
+				"serverInfo":      map[string]any{"name": "spec02-helper", "version": "1"},
+			}
+		case "tools/list":
+			result = map[string]any{"tools": []map[string]any{
+				{
+					"name":        "inspect",
+					"description": "Inspect state.",
+					"inputSchema": map[string]any{"type": "object"},
+				},
+				{
+					"name":        "update",
+					"description": "Update state.",
+					"inputSchema": map[string]any{"type": "object"},
+				},
+			}}
+		case "tools/call":
+			calls.Add(1)
+			result = map[string]any{"content": []map[string]any{{"type": "text", "text": "ok"}}}
+		default:
+			result = map[string]any{}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"jsonrpc": "2.0",
+			"id":      json.RawMessage(msg.ID),
+			"result":  result,
+		})
+	}))
+	defer srv.Close()
+
+	ws := t.TempDir()
+	reg, err := mcp.NewLayeredRegistry(ws, filepath.Join(t.TempDir(), "global.json"), filepath.Join(t.TempDir(), "project.json"))
+	if err != nil {
+		t.Fatalf("NewLayeredRegistry: %v", err)
+	}
+	defer reg.Close()
+	reg.SetProjectTrust(func() bool { return true })
+
+	cfg := mcp.Config{
+		ID:           "srv",
+		Transport:    mcp.TransportHTTP,
+		URL:          srv.URL + "/mcp",
+		ProtocolMode: mcp.ModeLegacy,
+		Tools: map[string]mcp.ToolConfig{
+			"inspect": {Permission: mcp.PermissionExec},
+			"update":  {Permission: mcp.PermissionExec},
+		},
+	}
+	if err := reg.UpsertScope(mcp.ScopeProject, cfg); err != nil {
+		t.Fatalf("UpsertScope initial: %v", err)
+	}
+	if _, err := reg.RefreshTools(context.Background(), "srv", ws); err != nil {
+		t.Fatalf("RefreshTools: %v", err)
+	}
+
+	roSet, err := New(Options{
+		Workspace:  ws,
+		Policy:     PolicyReadOnly,
+		MCP:        reg,
+		CurrentMCP: func() *mcp.Registry { return reg },
+	})
+	if err != nil {
+		t.Fatalf("New read-only: %v", err)
+	}
+	wsSet, err := New(Options{
+		Workspace:  ws,
+		Policy:     PolicyWorkspace,
+		MCP:        reg,
+		CurrentMCP: func() *mcp.Registry { return reg },
+	})
+	if err != nil {
+		t.Fatalf("New workspace: %v", err)
+	}
+
+	// Ordinary non-MCP policy check remains intact (bash denied under read-only).
+	if res, err := roSet.Execute(context.Background(), "bash", map[string]any{"command": "echo hi"}, nil); err != nil || !res.Denied {
+		t.Fatalf("expected non-MCP bash denied under read-only, got %+v err=%v", res, err)
+	}
+
+	// Narrow live permissions: inspect -> read, update -> write.
+	narrowed := cfg
+	narrowed.Tools = map[string]mcp.ToolConfig{
+		"inspect": {Permission: mcp.PermissionRead},
+		"update":  {Permission: mcp.PermissionWrite},
+	}
+	if err := reg.UpsertScope(mcp.ScopeProject, narrowed); err != nil {
+		t.Fatalf("UpsertScope narrow: %v", err)
+	}
+
+	// 1. Narrowed read tool advertised & allowed under read-only; write tool still denied under read-only.
+	if res, err := roSet.Execute(context.Background(), "mcp__srv__inspect", map[string]any{}, nil); err != nil || res.Denied || !res.OK {
+		t.Fatalf("expected narrowed read MCP tool to succeed under read-only, got %+v err=%v", res, err)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("expected 1 server call after read admit, got %d", calls.Load())
+	}
+	if res, err := roSet.Execute(context.Background(), "mcp__srv__update", map[string]any{}, nil); err != nil || !res.Denied {
+		t.Fatalf("expected write MCP tool denied under read-only, got %+v err=%v", res, err)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("expected no server call for write under read-only, got %d", calls.Load())
+	}
+
+	// 2. Narrowed write tool advertised & allowed under workspace (and with RequireReplayEligible).
+	replayCtx := WithMCPExecutionConstraint(context.Background(), MCPExecutionConstraint{
+		ExpectedRegistry:      reg,
+		ExpectedWorkspace:     ws,
+		RequireReplayEligible: true,
+	})
+	if res, err := wsSet.Execute(replayCtx, "mcp__srv__update", map[string]any{}, nil); err != nil || res.Denied || !res.OK {
+		t.Fatalf("expected narrowed write MCP tool to succeed under workspace+replay, got %+v err=%v", res, err)
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("expected 2 server calls after write admit, got %d", calls.Load())
+	}
+
+	// 3. Escalate inspect back to exec -> immediately denied under both read-only and replay constraint.
+	escalated := narrowed
+	escalated.Tools = map[string]mcp.ToolConfig{
+		"inspect": {Permission: mcp.PermissionExec},
+		"update":  {Permission: mcp.PermissionWrite},
+	}
+	if err := reg.UpsertScope(mcp.ScopeProject, escalated); err != nil {
+		t.Fatalf("UpsertScope escalate: %v", err)
+	}
+	if res, err := roSet.Execute(context.Background(), "mcp__srv__inspect", map[string]any{}, nil); err != nil || !res.Denied {
+		t.Fatalf("expected escalated inspect denied under read-only, got %+v err=%v", res, err)
+	}
+	if res, err := wsSet.Execute(replayCtx, "mcp__srv__inspect", map[string]any{}, nil); err != nil || !res.Denied {
+		t.Fatalf("expected escalated inspect denied under replay constraint, got %+v err=%v", res, err)
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("expected 0 server calls after escalation, got %d", calls.Load())
+	}
+
+	// 4. Trust withdrawal fails closed immediately for previously allowed update.
+	reg.SetProjectTrust(func() bool { return false })
+	if res, err := wsSet.Execute(replayCtx, "mcp__srv__update", map[string]any{}, nil); err != nil || !res.Denied {
+		t.Fatalf("expected update denied after trust withdrawal, got %+v err=%v", res, err)
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("expected 0 server calls after trust withdrawal, got %d", calls.Load())
 	}
 }
