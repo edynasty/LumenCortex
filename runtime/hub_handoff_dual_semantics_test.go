@@ -10,7 +10,19 @@ import (
 	"time"
 
 	"github.com/edynasty/LumenCortex/internal/session"
+	"github.com/edynasty/LumenCortex/protocol"
 )
+
+func leaseRefFor(l HubTaskLease) HubTaskLeaseRef {
+	return HubTaskLeaseRef{
+		RootID:    l.RootID,
+		UnitID:    l.UnitID,
+		Holder:    l.Holder,
+		LeaseID:   l.LeaseID,
+		ExpiresAt: l.ExpiresAt,
+		UpdatedAt: l.UpdatedAt,
+	}
+}
 
 // TestHubHandoffSecondHandoffFromIdleSourceFailsClosed reproduces HUB-XR-O1 (D3):
 // after A hands off u1 to B, a second handoff from idle non-holder A to C with a new CommandID
@@ -44,13 +56,16 @@ func TestHubHandoffSecondHandoffFromIdleSourceFailsClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.waitRequest(t)
-	if _, err := e.ClaimHubTask(ctx, HubLeaseRequest{Root: sourceA, Unit: "u1", Holder: sourceA, TTL: time.Minute}); err != nil {
+	u1, err := e.ClaimHubTask(ctx, HubLeaseRequest{Root: sourceA, Unit: "u1", Holder: sourceA, TTL: time.Minute})
+	if err != nil {
 		t.Fatal(err)
 	}
 
 	if got, err := sup.Handoff(ctx, HubHandoff{
 		Source:    sourceA,
 		Target:    targetB,
+		Mode:      HubHandoffModeTaskTransfer,
+		Leases:    []HubTaskLeaseRef{leaseRefFor(u1)},
 		Note:      "first handoff",
 		CommandID: "handoff-1",
 	}); err != nil || got != targetB {
@@ -132,6 +147,10 @@ func TestHubHandoffRollbackNeverStealsTargetsPreExistingLease(t *testing.T) {
 	if err := e.ConfigureHub(ctx, otherRoot, []HubTaskSpec{{ID: "u2", Goal: "HUB:target-unit"}}); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := sup.Start(ctx, source, AgentOptions{Policy: "read-only", Interactive: true, MaxSteps: 3}); err != nil {
+		t.Fatal(err)
+	}
+	p.waitRequest(t)
 	u1Before, err := e.ClaimHubTask(ctx, HubLeaseRequest{Root: source, Unit: "u1", Holder: source, TTL: time.Minute})
 	if err != nil {
 		t.Fatal(err)
@@ -146,7 +165,13 @@ func TestHubHandoffRollbackNeverStealsTargetsPreExistingLease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := sup.Handoff(ctx, HubHandoff{Source: source, Target: target, Note: "must fail cleanly"}); !errors.Is(err, ErrRunHeld) {
+	if _, err := sup.Handoff(ctx, HubHandoff{
+		Source: source,
+		Target: target,
+		Mode:   HubHandoffModeTaskTransfer,
+		Leases: []HubTaskLeaseRef{leaseRefFor(u1Before)},
+		Note:   "must fail cleanly",
+	}); !errors.Is(err, ErrRunHeld) {
 		targetLock.Release()
 		t.Fatalf("handoff to locked target err = %v, want ErrRunHeld", err)
 	}
@@ -426,21 +451,38 @@ func TestHubHandoffExplicitTaskTransferExactTupleAndCommandJSON(t *testing.T) {
 		Target: target,
 		Note:   "transfer u1 only",
 		Mode:   HubHandoffModeTaskTransfer,
-		Leases: []HubTaskLeaseRef{{
-			RootID: source, UnitID: "u1", Holder: source,
-			LeaseID: u1.LeaseID, ExpiresAt: u1.ExpiresAt, UpdatedAt: u1.UpdatedAt,
-		}},
+		Leases: []HubTaskLeaseRef{leaseRefFor(u1)},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	// While source is idle, explicit task_transfer must fail closed with ErrHubRunInactive.
+	if resIdle, errIdle := sup.Command(ctx, HubCommand{
+		SessionID: source, Verb: HubVerbHandoff, CommandID: "cmd-explicit-u1-idle", Args: argsRaw,
+	}); !errors.Is(errIdle, ErrHubRunInactive) || resIdle.Status != HubRejected {
+		t.Fatalf("HubVerbHandoff explicit task_transfer on idle source: res=%+v err=%v, want ErrHubRunInactive", resIdle, errIdle)
+	}
+	// Start live source and execute explicit selective task_transfer of u1 ONLY.
+	if _, err := sup.Start(ctx, source, AgentOptions{Policy: "read-only", Interactive: true, MaxSteps: 3}); err != nil {
+		t.Fatal(err)
+	}
+	p.waitRequest(t)
+	hubView, err := sup.View(ctx, source)
+	if err != nil || len(hubView.Agents) == 0 {
+		t.Fatalf("sup.View(source): view=%+v err=%v", hubView, err)
+	}
 	res, err := sup.Command(ctx, HubCommand{
-		SessionID: source, Verb: HubVerbHandoff, CommandID: "cmd-explicit-u1", Args: argsRaw,
+		SessionID:        source,
+		RunID:            hubView.Agents[0].RunID,
+		ExpectedRevision: hubView.Agents[0].Revision,
+		Verb:             HubVerbHandoff,
+		CommandID:        "cmd-explicit-u1",
+		Args:             argsRaw,
 	})
 	if err != nil || res.Status != HubAccepted {
 		t.Fatalf("HubVerbHandoff explicit task_transfer: res=%+v err=%v", res, err)
 	}
-	p.waitRequest(t)
+	p.waitCount(t, 2)
 	// Confirm u1 transferred with fresh LeaseID + advanced UpdatedAt, while u2 stays on source and u3 stays on other.
 	leases, err := e.HubTaskLeases(ctx, source)
 	if err != nil {
@@ -523,6 +565,10 @@ func TestHubHandoffConcurrentStartBothOrderings(t *testing.T) {
 		if err := e.ConfigureHub(ctx, source, []HubTaskSpec{{ID: "u1", Goal: "HUB:u1"}}); err != nil {
 			t.Fatal(err)
 		}
+		if _, err := sup.Start(ctx, source, AgentOptions{Policy: "read-only", Interactive: true, MaxSteps: 3}); err != nil {
+			t.Fatal(err)
+		}
+		p.waitRequest(t)
 		origLease, err := e.ClaimHubTask(ctx, HubLeaseRequest{Root: source, Unit: "u1", Holder: source, TTL: time.Minute})
 		if err != nil {
 			t.Fatal(err)
@@ -534,10 +580,7 @@ func TestHubHandoffConcurrentStartBothOrderings(t *testing.T) {
 		go func() {
 			_, err := sup.Handoff(ctx, HubHandoff{
 				Source: source, Target: target, Mode: HubHandoffModeTaskTransfer,
-				Leases: []HubTaskLeaseRef{{
-					RootID: source, UnitID: "u1", Holder: source,
-					LeaseID: origLease.LeaseID, ExpiresAt: origLease.ExpiresAt, UpdatedAt: origLease.UpdatedAt,
-				}},
+				Leases: []HubTaskLeaseRef{leaseRefFor(origLease)},
 			})
 			handoffErr <- err
 		}()
@@ -550,7 +593,7 @@ func TestHubHandoffConcurrentStartBothOrderings(t *testing.T) {
 		if _, err := sup.Start(ctx, target, AgentOptions{Policy: "read-only", Interactive: true, MaxSteps: 3}); err != nil {
 			t.Fatalf("ordinary Start(target) failed: %v", err)
 		}
-		p.waitRequest(t)
+		p.waitCount(t, 2)
 		unblock()
 		if err := <-handoffErr; !errors.Is(err, ErrRunHeld) {
 			t.Fatalf("losing handoff err = %v, want ErrRunHeld", err)
@@ -609,6 +652,10 @@ func TestHubHandoffConcurrentStartBothOrderings(t *testing.T) {
 		if err := e.ConfigureHub(ctx, source, []HubTaskSpec{{ID: "u1", Goal: "HUB:u1"}}); err != nil {
 			t.Fatal(err)
 		}
+		if _, err := sup.Start(ctx, source, AgentOptions{Policy: "read-only", Interactive: true, MaxSteps: 3}); err != nil {
+			t.Fatal(err)
+		}
+		p.waitRequest(t)
 		origLease, err := e.ClaimHubTask(ctx, HubLeaseRequest{Root: source, Unit: "u1", Holder: source, TTL: time.Minute})
 		if err != nil {
 			t.Fatal(err)
@@ -627,10 +674,7 @@ func TestHubHandoffConcurrentStartBothOrderings(t *testing.T) {
 		go func() {
 			_, err := sup.Handoff(ctx, HubHandoff{
 				Source: source, Target: target, Mode: HubHandoffModeTaskTransfer,
-				Leases: []HubTaskLeaseRef{{
-					RootID: source, UnitID: "u1", Holder: source,
-					LeaseID: origLease.LeaseID, ExpiresAt: origLease.ExpiresAt, UpdatedAt: origLease.UpdatedAt,
-				}},
+				Leases: []HubTaskLeaseRef{leaseRefFor(origLease)},
 			})
 			handoffErr <- err
 		}()
@@ -652,7 +696,7 @@ func TestHubHandoffConcurrentStartBothOrderings(t *testing.T) {
 		if err := <-handoffErr; err != nil {
 			t.Fatalf("winning handoff failed: %v", err)
 		}
-		p.waitRequest(t)
+		p.waitCount(t, 2)
 		leases, err := e.HubTaskLeases(ctx, source)
 		if err != nil || len(leases) != 1 || leases[0].Holder != target || leases[0].LeaseID == origLease.LeaseID {
 			t.Fatalf("leases after winning handoff = %+v (err=%v), want holder=%s with fresh leaseId", leases, err, target)
@@ -740,6 +784,10 @@ func TestHubHandoffPreCommitCancellationAndFenceMoveZeroLeases(t *testing.T) {
 			if err := e.ConfigureHub(ctx, otherRoot, []HubTaskSpec{{ID: "u2", Goal: "HUB:u2"}}); err != nil {
 				t.Fatal(err)
 			}
+			if _, err := sup.Start(ctx, source, AgentOptions{Policy: "read-only", Interactive: true, MaxSteps: 3}); err != nil {
+				t.Fatal(err)
+			}
+			p.waitRequest(t)
 			u1, err := e.ClaimHubTask(ctx, HubLeaseRequest{Root: source, Unit: "u1", Holder: source, TTL: time.Minute})
 			if err != nil {
 				t.Fatal(err)
@@ -824,21 +872,22 @@ func TestHubHandoffRetryDoesNotReplayOneShotLeaseTransfer(t *testing.T) {
 	if err := e.ConfigureHub(ctx, source, []HubTaskSpec{{ID: "u1", Goal: "HUB:u1"}}); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := sup.Start(ctx, source, AgentOptions{Policy: "read-only", Interactive: true, MaxSteps: 3}); err != nil {
+		t.Fatal(err)
+	}
+	p.waitRequest(t)
 	u1, err := e.ClaimHubTask(ctx, HubLeaseRequest{Root: source, Unit: "u1", Holder: source, TTL: time.Minute})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := sup.Handoff(ctx, HubHandoff{
 		Source: source, Target: target, Mode: HubHandoffModeTaskTransfer,
-		Note: "one-shot transfer only",
-		Leases: []HubTaskLeaseRef{{
-			RootID: source, UnitID: "u1", Holder: source,
-			LeaseID: u1.LeaseID, ExpiresAt: u1.ExpiresAt, UpdatedAt: u1.UpdatedAt,
-		}},
+		Note:   "one-shot transfer only",
+		Leases: []HubTaskLeaseRef{leaseRefFor(u1)},
 	}); err != nil {
 		t.Fatalf("handoff failed: %v", err)
 	}
-	p.waitRequest(t)
+	p.waitCount(t, 2)
 	// Confirm rememberRun stripped handoffLeases from stored retry options.
 	sup.mu.RLock()
 	rec, ok := sup.lastRuns[target]
@@ -861,7 +910,7 @@ func TestHubHandoffRetryDoesNotReplayOneShotLeaseTransfer(t *testing.T) {
 	if err != nil || res.Status != HubAccepted {
 		t.Fatalf("retry of handed-off target failed (stale handoffLeases replayed?): res=%+v err=%v", res, err)
 	}
-	p.waitCount(t, 2)
+	p.waitCount(t, 3)
 	// Verify other worker's live lease u1 is completely untouched!
 	leases, err := e.HubTaskLeases(ctx, source)
 	if err != nil || len(leases) != 1 || leases[0].Holder != other || leases[0].LeaseID != otherLease.LeaseID {
@@ -882,4 +931,259 @@ func TestHubHandoffRetryDoesNotReplayOneShotLeaseTransfer(t *testing.T) {
 	if !strings.Contains(string(rawState), "one-shot transfer only") {
 		t.Fatalf("expected observable host note in task state, got %s", string(rawState))
 	}
+}
+
+// TestSolD301StrictDualSemanticsAndIdleRejection permanently guards SOL-D3-01:
+//   - Explicit task_transfer from an idle source fails closed with ErrHubRunInactive.
+//   - Zero-value Mode with explicit Leases fails closed with ErrHubHandoffInvalid.
+//   - Zero-value Mode cross-session handoff while source holds live leases fails closed with
+//     ErrHubHandoffInvalid (no compatAutoTransfer).
+//   - Live explicit task_transfer and idle explicit conversation handoff both succeed.
+func TestSolD301StrictDualSemanticsAndIdleRejection(t *testing.T) {
+	setup := func(t *testing.T, live bool) (*Engine, *RunSupervisor, *handoffProvider, string, string, HubTaskLease) {
+		t.Helper()
+		useGlobalConfig(t, withConcurrency(8, 4))
+		e := openTestEngine(t)
+		sup, err := NewRunSupervisor(e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { sup.Close() })
+		p := &handoffProvider{hold: true, gate: make(chan struct{})}
+		src := newParentSession(t, e, p)
+		dst := newParentSession(t, e, p)
+		ctx := context.Background()
+		if err := e.ConfigureHub(ctx, src, []HubTaskSpec{{ID: "u1", Goal: "HUB:unit"}}); err != nil {
+			t.Fatal(err)
+		}
+		if live {
+			if _, err := sup.Start(ctx, src, AgentOptions{Policy: "read-only", Interactive: true, MaxSteps: 3}); err != nil {
+				t.Fatal(err)
+			}
+			p.waitRequest(t)
+		}
+		lease, err := e.ClaimHubTask(ctx, HubLeaseRequest{Root: src, Unit: "u1", Holder: src, TTL: time.Minute})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e, sup, p, src, dst, lease
+	}
+
+	t.Run("idle_task_transfer_rejected", func(t *testing.T) {
+		ctx := context.Background()
+		e, sup, _, src, dst, lease := setup(t, false)
+		if _, err := sup.Handoff(ctx, HubHandoff{
+			Source: src, Target: dst, Mode: HubHandoffModeTaskTransfer,
+			Leases: []HubTaskLeaseRef{leaseRefFor(lease)},
+		}); !errors.Is(err, ErrHubRunInactive) {
+			t.Fatalf("idle task_transfer err = %v, want ErrHubRunInactive", err)
+		}
+		got, err := e.HubTaskLeases(ctx, src)
+		if err != nil || len(got) != 1 || got[0].Holder != src || got[0].LeaseID != lease.LeaseID {
+			t.Fatalf("lease mutated after rejected idle task_transfer: %+v (err=%v)", got, err)
+		}
+	})
+
+	t.Run("zero_mode_with_leases_rejected", func(t *testing.T) {
+		ctx := context.Background()
+		e, sup, _, src, dst, lease := setup(t, true)
+		if _, err := sup.Handoff(ctx, HubHandoff{
+			Source: src, Target: dst, Mode: "",
+			Leases: []HubTaskLeaseRef{leaseRefFor(lease)},
+		}); !errors.Is(err, ErrHubHandoffInvalid) {
+			t.Fatalf("zero-mode with leases err = %v, want ErrHubHandoffInvalid", err)
+		}
+		if !sup.Active(src) {
+			t.Fatal("live source stopped on rejected zero-mode with leases")
+		}
+		got, err := e.HubTaskLeases(ctx, src)
+		if err != nil || len(got) != 1 || got[0].Holder != src || got[0].LeaseID != lease.LeaseID {
+			t.Fatalf("lease mutated after rejected zero-mode with leases: %+v (err=%v)", got, err)
+		}
+	})
+
+	t.Run("zero_mode_cross_session_with_live_leases_rejected", func(t *testing.T) {
+		ctx := context.Background()
+		e, sup, _, src, dst, lease := setup(t, true)
+		if _, err := sup.Handoff(ctx, HubHandoff{
+			Source: src, Target: dst, Mode: "",
+		}); !errors.Is(err, ErrHubHandoffInvalid) {
+			t.Fatalf("zero-mode cross-session with live leases err = %v, want ErrHubHandoffInvalid", err)
+		}
+		if !sup.Active(src) {
+			t.Fatal("live source stopped on rejected zero-mode cross-session handoff")
+		}
+		got, err := e.HubTaskLeases(ctx, src)
+		if err != nil || len(got) != 1 || got[0].Holder != src || got[0].LeaseID != lease.LeaseID {
+			t.Fatalf("lease mutated after rejected zero-mode cross-session handoff: %+v (err=%v)", got, err)
+		}
+	})
+
+	t.Run("live_task_transfer_and_idle_conversation_controls", func(t *testing.T) {
+		ctx := context.Background()
+		e, sup, p, src, dst, lease := setup(t, true)
+		if got, err := sup.Handoff(ctx, HubHandoff{
+			Source: src, Target: dst, Mode: HubHandoffModeTaskTransfer,
+			Leases: []HubTaskLeaseRef{leaseRefFor(lease)},
+		}); err != nil || got != dst {
+			t.Fatalf("live task_transfer = (%q, %v), want (%q, nil)", got, err, dst)
+		}
+		p.waitCount(t, 2)
+		leases, err := e.HubTaskLeases(ctx, src)
+		if err != nil || len(leases) != 1 || leases[0].Holder != dst || leases[0].LeaseID == lease.LeaseID {
+			t.Fatalf("leases after live task_transfer = %+v (err=%v)", leases, err)
+		}
+		sup.Cancel(dst)
+		waitInactive(t, sup, src, dst)
+		third := newParentSession(t, e, p)
+		if got, err := sup.Handoff(ctx, HubHandoff{
+			Source: dst, Target: third, Mode: HubHandoffModeConversation,
+		}); err != nil || got != third {
+			t.Fatalf("idle conversation handoff = (%q, %v), want (%q, nil)", got, err, third)
+		}
+		sup.Cancel(third)
+		waitInactive(t, sup, src, dst, third)
+	})
+}
+
+type failingModelProvider struct {
+	err error
+}
+
+func (*failingModelProvider) Model() string { return "failing-model-fixture" }
+
+func (p *failingModelProvider) Complete(_ context.Context, _ protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+	return protocol.ProviderResponse{}, p.err
+}
+
+// TestAfterModelCallLeaseRenewalPreservesLiveFailureAndSkipsCancelled proves:
+//  1. A failed model call under a live run context (ctx.Err() == nil) preserves existing step-boundary
+//     lease renewal behavior.
+//  2. A cancelled run context (e.g., stopForHandoff cancelling a live source) does NOT renew or mutate
+//     the source's exact lease tuple, so BeginRun exact-tuple CAS succeeds cleanly.
+func TestAfterModelCallLeaseRenewalPreservesLiveFailureAndSkipsCancelled(t *testing.T) {
+	t.Run("failed_model_call_with_live_context_preserves_renewal", func(t *testing.T) {
+		useGlobalConfig(t, withConcurrency(8, 4))
+		e := openTestEngine(t)
+		sup, err := NewRunSupervisor(e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer sup.Close()
+
+		p := &failingModelProvider{err: &protocol.ProviderError{Class: protocol.ClassBadRequest, Status: 400, Err: errors.New("bad request")}}
+		id := newParentSession(t, e, p)
+		ctx := context.Background()
+		if err := e.ConfigureHub(ctx, id, []HubTaskSpec{{ID: "u1", Goal: "HUB:fail-live"}}); err != nil {
+			t.Fatal(err)
+		}
+		orig, err := e.ClaimHubTask(ctx, HubLeaseRequest{Root: id, Unit: "u1", Holder: id, TTL: 300 * time.Millisecond})
+		if err != nil {
+			t.Fatal(err)
+		}
+		liveEvents, unsubscribe, err := e.SubscribeRuntimeEventsFiltered(ctx, id, "task.lease.renewed", 16)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer unsubscribe()
+		time.Sleep(25 * time.Millisecond)
+		if _, err := sup.Start(ctx, id, AgentOptions{Policy: "read-only", Interactive: true, MaxSteps: 1}); err != nil {
+			t.Fatal(err)
+		}
+		waitInactive(t, sup, id)
+
+		var liveExpiry time.Time
+		var rawLive []byte
+		select {
+		case ev := <-liveEvents:
+			rawLive = ev.Data
+			var payload struct {
+				ExpiresAt time.Time `json:"expiresAt"`
+			}
+			if err := json.Unmarshal(ev.Data, &payload); err == nil {
+				liveExpiry = payload.ExpiresAt
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("failed model call with live context did not publish live task.lease.renewed")
+		}
+		if !liveExpiry.After(orig.ExpiresAt) {
+			t.Fatalf("renewed expiry %v did not advance past original %v (raw=%s)", liveExpiry, orig.ExpiresAt, string(rawLive))
+		}
+
+		page, err := e.QueryRuntimeEvents(ctx, RuntimeEventQuery{SessionID: id, Limit: 200})
+		if err != nil {
+			t.Fatal(err)
+		}
+		renewed := 0
+		for _, ev := range page.Events {
+			if ev.Type == "task.lease.renewed" {
+				renewed++
+			}
+		}
+		if renewed == 0 {
+			t.Fatal("failed model call with live context did not record durable task.lease.renewed")
+		}
+	})
+
+	t.Run("cancelled_context_skips_renewal_and_preserves_exact_cas_tuple", func(t *testing.T) {
+		useGlobalConfig(t, withConcurrency(8, 4))
+		e := openTestEngine(t)
+		sup, err := NewRunSupervisor(e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer sup.Close()
+
+		p := &handoffProvider{hold: true, gate: make(chan struct{})}
+		src := newParentSession(t, e, p)
+		dst := newParentSession(t, e, p)
+		ctx := context.Background()
+		if err := e.ConfigureHub(ctx, src, []HubTaskSpec{{ID: "u1", Goal: "HUB:cancel-no-renew"}}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := sup.Start(ctx, src, AgentOptions{Policy: "read-only", Interactive: true, MaxSteps: 3}); err != nil {
+			t.Fatal(err)
+		}
+		p.waitRequest(t)
+		orig, err := e.ClaimHubTask(ctx, HubLeaseRequest{Root: src, Unit: "u1", Holder: src, TTL: time.Minute})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		var preBeginLease HubTaskLease
+		testHookBeforeBeginRun = func() {
+			ls, err := e.HubTaskLeases(ctx, src)
+			if err == nil && len(ls) == 1 {
+				preBeginLease = ls[0]
+			}
+		}
+		defer func() { testHookBeforeBeginRun = nil }()
+
+		if got, err := sup.Handoff(ctx, HubHandoff{
+			Source: src, Target: dst, Mode: HubHandoffModeTaskTransfer,
+			Leases: []HubTaskLeaseRef{leaseRefFor(orig)},
+			Note:   "exact tuple must survive stopForHandoff cancellation",
+		}); err != nil || got != dst {
+			t.Fatalf("live explicit task_transfer = (%q, %v), want (%q, nil)", got, err, dst)
+		}
+		p.waitCount(t, 2)
+		if preBeginLease.LeaseID != orig.LeaseID || !preBeginLease.UpdatedAt.Equal(orig.UpdatedAt) || !preBeginLease.ExpiresAt.Equal(orig.ExpiresAt) {
+			t.Fatalf("cancelled source mutated lease before BeginRun: got=%+v, want exact %+v", preBeginLease, orig)
+		}
+		page, err := e.QueryRuntimeEvents(ctx, RuntimeEventQuery{SessionID: src, Limit: 200})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, ev := range page.Events {
+			if ev.Type == "task.lease.renewed" {
+				t.Fatalf("cancelled source emitted unexpected task.lease.renewed: %+v", ev)
+			}
+		}
+		leases, err := e.HubTaskLeases(ctx, src)
+		if err != nil || len(leases) != 1 || leases[0].Holder != dst || leases[0].LeaseID == orig.LeaseID {
+			t.Fatalf("post-handoff leases = %+v (err=%v), want transferred to %s", leases, err, dst)
+		}
+		sup.Cancel(dst)
+		waitInactive(t, sup, src, dst)
+	})
 }

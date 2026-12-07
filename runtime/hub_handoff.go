@@ -23,15 +23,18 @@ import (
 //   - Conversation-only handoff (HubHandoffModeConversation): transfers conversation continuity only.
 //     It never reads, blocks on, transfers, preempts, or rolls back Task Leases, and is never blocked by
 //     historical task graphs, expired lease rows, or live leases held by other sessions.
-//   - Task-lease transfer handoff (HubHandoffModeTaskTransfer): validates exact live Task Lease tuples
-//     (root, unit, holder, lease ID, expiry, and UpdatedAt version token) and transfers them atomically
-//     inside the target's BeginRun transaction. Failed, cancelled, fenced, or raced target Starts commit
-//     neither target admission nor lease movement, so no compensating transfer can steal target leases.
-//   - Compatibility default (Mode == ""): explicit Leases select task_transfer; same-session agent switch
-//     retains the source's own live leases; cross-session handoff with live leases held by source transfers
-//     those exact live leases atomically with target admission; cross-session handoff from a source holding
-//     no live leases fails closed when another session holds a live lease on the source's task root, and
-//     otherwise proceeds as conversation-only without resurrecting expired rows.
+//   - Task-lease transfer handoff (HubHandoffModeTaskTransfer): requires a live source run and explicit
+//     live Task Lease tuples (root, unit, holder, lease ID, expiry, and UpdatedAt version token), and
+//     transfers them atomically inside the target's BeginRun transaction. Failed, cancelled, fenced, or
+//     raced target Starts commit neither target admission nor lease movement, so no compensating transfer
+//     can steal target leases.
+//   - Zero-value Mode (Mode == ""): permitted only for plain conversation-only threads without
+//     transferable task leases (or same-session agent switches, which retain the session's own leases).
+//     Carrying explicit Leases with Mode == "" or requesting a cross-session Mode == "" handoff while the
+//     source holds live task leases fails closed with ErrHubHandoffInvalid; cross-session handoff from a
+//     source holding no live leases fails closed with ErrHubLeaseNotHeld when another session holds a live
+//     lease on the source's task root, and otherwise proceeds as conversation-only without resurrecting
+//     expired rows.
 //
 // What else moves, and what cannot:
 //
@@ -147,10 +150,10 @@ func (s *RunSupervisor) Handoff(ctx context.Context, h HubHandoff) (string, erro
 	}
 
 	var (
-		explicitRefs       []HubTaskLeaseRef
-		compatAutoTransfer bool
-		keepLeases         bool
-		effectiveMode      = HubHandoffModeConversation
+		explicitRefs  []HubTaskLeaseRef
+		keepLeases    bool
+		requireLive   bool
+		effectiveMode = HubHandoffModeConversation
 	)
 	switch mode {
 	case HubHandoffModeConversation:
@@ -163,6 +166,7 @@ func (s *RunSupervisor) Handoff(ctx context.Context, h HubHandoff) (string, erro
 		}
 		effectiveMode = HubHandoffModeTaskTransfer
 		keepLeases = true
+		requireLive = true
 	default:
 		if target == h.Source {
 			effectiveMode = HubHandoffModeConversation
@@ -173,25 +177,22 @@ func (s *RunSupervisor) Handoff(ctx context.Context, h HubHandoff) (string, erro
 				return "", err
 			}
 			if len(held) > 0 {
-				compatAutoTransfer = true
-				effectiveMode = HubHandoffModeTaskTransfer
-				keepLeases = true
-			} else {
-				foreign, err := e.hasForeignLiveTaskLeases(ctx, h.Source)
-				if err != nil {
-					return "", err
-				}
-				if foreign {
-					return "", ErrHubLeaseNotHeld
-				}
-				effectiveMode = HubHandoffModeConversation
-				keepLeases = false
+				return "", fmt.Errorf("%w: cross-session handoff with live task leases requires explicit mode %q and explicit lease references", ErrHubHandoffInvalid, HubHandoffModeTaskTransfer)
 			}
+			foreign, err := e.hasForeignLiveTaskLeases(ctx, h.Source)
+			if err != nil {
+				return "", err
+			}
+			if foreign {
+				return "", ErrHubLeaseNotHeld
+			}
+			effectiveMode = HubHandoffModeConversation
+			keepLeases = false
 		}
 	}
 
 	// Nothing of the source may run while the target starts: the two never hold the workspace together.
-	if err := s.stopForHandoff(ctx, h.Source, keepLeases); err != nil {
+	if err := s.stopForHandoff(ctx, h.Source, keepLeases, requireLive); err != nil {
 		return "", err
 	}
 	// Both sessions must be free before the note and target admission; a target started meanwhile still
@@ -203,28 +204,12 @@ func (s *RunSupervisor) Handoff(ctx context.Context, h HubHandoff) (string, erro
 		moved    []HubTransferredTaskLease
 		transfer *session.TaskLeaseTransfer
 	)
-	switch {
-	case len(explicitRefs) > 0:
+	if len(explicitRefs) > 0 {
 		transfer = &session.TaskLeaseTransfer{
 			From:        h.Source,
 			To:          target,
 			TTL:         DefaultHubTaskLeaseTTL,
 			Leases:      explicitRefs,
-			Transferred: &moved,
-		}
-	case compatAutoTransfer:
-		heldNow, err := e.store.LiveTaskLeasesHeldBy(ctx, h.Source)
-		if err != nil {
-			return "", err
-		}
-		if len(heldNow) == 0 {
-			return "", ErrHubLeaseNotHeld
-		}
-		transfer = &session.TaskLeaseTransfer{
-			From:        h.Source,
-			To:          target,
-			TTL:         DefaultHubTaskLeaseTTL,
-			Leases:      taskLeaseRefsFromLeases(heldNow),
 			Transferred: &moved,
 		}
 	}
@@ -285,7 +270,7 @@ func normalizeHandoffMode(mode HubHandoffMode, leases []HubTaskLeaseRef) (HubHan
 	switch mode {
 	case "":
 		if len(leases) > 0 {
-			return HubHandoffModeTaskTransfer, nil
+			return "", fmt.Errorf("%w: leases require explicit handoff mode %q", ErrHubHandoffInvalid, HubHandoffModeTaskTransfer)
 		}
 		return "", nil
 	case HubHandoffModeConversation:
@@ -372,21 +357,6 @@ func (e *Engine) hasForeignLiveTaskLeases(ctx context.Context, source string) (b
 	return false, nil
 }
 
-func taskLeaseRefsFromLeases(leases []HubTaskLease) []HubTaskLeaseRef {
-	refs := make([]HubTaskLeaseRef, 0, len(leases))
-	for _, l := range leases {
-		refs = append(refs, HubTaskLeaseRef{
-			RootID:    l.RootID,
-			UnitID:    l.UnitID,
-			Holder:    l.Holder,
-			LeaseID:   l.LeaseID,
-			ExpiresAt: l.ExpiresAt,
-			UpdatedAt: l.UpdatedAt,
-		})
-	}
-	return refs
-}
-
 // releaseHandoffWriteLeases frees the shared-workspace write leases a handoff left behind: the source
 // stopped writing when the handoff stopped it, and editing refuses a write by any other holder of a
 // covered path, so its claim would refuse the target's writes until the lease expired. It reports how
@@ -419,10 +389,16 @@ func (e *Engine) releaseHandoffWriteLeases(ctx context.Context, sessionID string
 // stopForHandoff cancels the source's run and waits for its cleanup to finish, so no goroutine of the
 // source writes after the handoff note. When keepLeases is true, the run is marked as stopped for a
 // handoff first so its end retains the session's Task Leases for atomic transfer at target Start.
+// When requireLive is true (explicit task_transfer), an idle, unadmitted, terminal, or already
+// stopping source fails closed with ErrHubRunInactive.
 // When keepLeases is false (conversation-only handoff), the run stops normally without retaining leases.
-func (s *RunSupervisor) stopForHandoff(ctx context.Context, sessionID string, keepLeases bool) error {
+func (s *RunSupervisor) stopForHandoff(ctx context.Context, sessionID string, keepLeases, requireLive bool) error {
 	s.mu.Lock()
 	run := s.runs[sessionID]
+	if requireLive && (run == nil || run.runID == "" || run.terminal || run.handoff || run.leasesKept) {
+		s.mu.Unlock()
+		return ErrHubRunInactive
+	}
 	if run != nil && keepLeases {
 		run.handoff = true
 	}

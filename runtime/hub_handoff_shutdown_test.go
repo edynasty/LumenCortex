@@ -50,7 +50,13 @@ func TestHubShutdownWaitsForHandoffRollback(t *testing.T) {
 	testHookBeforeHandoffStart = func() { close(reached); <-release }
 	result := make(chan error, 1)
 	go func() {
-		_, err := sup.Handoff(ctx, HubHandoff{Source: source, Target: target, Note: "shutdown before target commit"})
+		_, err := sup.Handoff(ctx, HubHandoff{
+			Source: source,
+			Target: target,
+			Mode:   HubHandoffModeTaskTransfer,
+			Leases: []HubTaskLeaseRef{leaseRefFor(origLease)},
+			Note:   "shutdown before target commit",
+		})
 		result <- err
 	}()
 	select {

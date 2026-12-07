@@ -31,10 +31,16 @@ func TestXReviewHubTransferredLeaseGetsTheReceiversLeaseLifetime(t *testing.T) {
 	}
 	p.waitRequest(t)
 	// A short claim: the source is about to hand the unit over, so only a moment of its TTL is left.
-	if _, err := e.ClaimHubTask(ctx, HubLeaseRequest{Root: source, Unit: "u1", Holder: source, TTL: 500 * time.Millisecond}); err != nil {
+	u1, err := e.ClaimHubTask(ctx, HubLeaseRequest{Root: source, Unit: "u1", Holder: source, TTL: 500 * time.Millisecond})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := sup.Handoff(ctx, HubHandoff{Source: source, Target: target}); err != nil {
+	if _, err := sup.Handoff(ctx, HubHandoff{
+		Source: source,
+		Target: target,
+		Mode:   HubHandoffModeTaskTransfer,
+		Leases: []HubTaskLeaseRef{leaseRefFor(u1)},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	p.waitCount(t, 2) // the target is inside its first model request
