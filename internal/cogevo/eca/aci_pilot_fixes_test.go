@@ -886,4 +886,115 @@ func TestPilotFix5_EditActionDeltaUsesAuthoritativeWorkspaceEvidence(t *testing.
 		t.Fatalf("MaxSeq=%d prefix EvidenceDigest diverged from full replay: trunc=%q full=%q",
 			maxSeqStep1, truncStepsC[0].EvidenceDigest, fullStepsC[0].EvidenceDigest)
 	}
+
+	// Subcase D (Sol High P1-2 Round 3 counterexample): an invalid read_file call commits
+	// OriginToolNotStarted with NO tool.end row, and a later successful read_file reuses the EXACT
+	// same toolCallID. Neither MaxSeq=2 nor full replay may let Step 1 steal Step 2's success,
+	// and Step 2 must still accurately observe its own committed outcome via messageSeq/agent_steps.
+	tmpD := t.TempDir()
+	wsDirD := filepath.Join(tmpD, "repo")
+	stateDirD := filepath.Join(tmpD, "state")
+	if err := os.MkdirAll(wsDirD, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wsDirD, "app.py"), []byte("VALUE = 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	provNotStartedReuse := &p3ScriptedProvider{
+		model: "offline-notstarted-reuse-test",
+		responses: []protocol.ProviderResponse{
+			// Request 1: invalid JSON arguments on read_file -> Core commits OriginToolNotStarted, no tool.end
+			{Message: protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{
+				{ID: "dup_read_id", Name: "read_file", Arguments: json.RawMessage(`{"path":`)},
+			}}},
+			// Request 2: valid read_file reusing the EXACT same toolCallID "dup_read_id"
+			{Message: protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{
+				{ID: "dup_read_id", Name: "read_file", Arguments: json.RawMessage(`{"path":"app.py"}`)},
+			}}},
+			{Message: protocol.Message{Role: "assistant", Content: "Done reading app.py."}},
+		},
+	}
+	engD, err := runtime.OpenContext(ctx, runtime.Options{
+		Workspace: wsDirD,
+		RepoDir:   stateDirD,
+		ProviderFactory: func(config.ResolvedModel) (protocol.Provider, error) {
+			return provNotStartedReuse, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("runtime.OpenContext D: %v", err)
+	}
+	defer engD.Close()
+	sessD, err := engD.NewSession(ctx, runtime.SessionOptions{Goal: "Test invalid read_file + reused toolCallID"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := engD.RunAgent(ctx, sessD.ID, runtime.AgentOptions{
+		Cognition:   runtime.CognitionDisabled,
+		Policy:      "full",
+		MaxSteps:    6,
+		Interactive: true,
+	}); err != nil {
+		t.Fatalf("RunAgent D: %v", err)
+	}
+	recsD, err := eca.LoadPublicSessionRecordsFromSQLite(engD.Health().Database, false)
+	if err != nil {
+		t.Fatalf("LoadPublicSessionRecordsFromSQLite D: %v", err)
+	}
+	var targetD *eca.PublicSessionRecord
+	for _, r := range recsD {
+		if r.Session != nil && r.Session.ID == sessD.ID {
+			targetD = r
+			break
+		}
+	}
+	if targetD == nil {
+		t.Fatalf("session %s not found", sessD.ID)
+	}
+	fullStepsD, err := eca.ConvertPublicSessionToACISteps(targetD, eca.PublicEvidenceOptions{})
+	if err != nil {
+		t.Fatalf("ConvertPublicSessionToACISteps D full: %v", err)
+	}
+	if len(fullStepsD) < 2 {
+		t.Fatalf("expected >=2 steps in Subcase D, got %d", len(fullStepsD))
+	}
+	// Step 1 (OriginToolNotStarted) MUST remain UNKNOWN (never steal Step 2's success!)
+	if fullStepsD[0].ProgressState != eca.ObsUnknown || fullStepsD[0].ProgressObserved {
+		t.Fatalf("Subcase D full step 1 (OriginToolNotStarted) stole later success: prog=%s/%v fail=%s",
+			fullStepsD[0].ProgressState, fullStepsD[0].ProgressObserved, fullStepsD[0].FailureState)
+	}
+	// Step 2 (valid read_file) MUST accurately observe its own success (OBSERVED_TRUE)!
+	if fullStepsD[1].ProgressState != eca.ObsTrue || !fullStepsD[1].ProgressObserved || fullStepsD[1].FailureState != eca.ObsFalse {
+		t.Fatalf("Subcase D full step 2 (valid read_file) lost its own outcome: prog=%s/%v fail=%s",
+			fullStepsD[1].ProgressState, fullStepsD[1].ProgressObserved, fullStepsD[1].FailureState)
+	}
+	maxSeqD1 := fullStepsD[0].EvidenceAudit.MaxCommittedSeq
+	truncStepsD, err := eca.ConvertPublicSessionToACISteps(targetD, eca.PublicEvidenceOptions{MaxSeq: maxSeqD1})
+	if err != nil {
+		t.Fatalf("ConvertPublicSessionToACISteps D trunc: %v", err)
+	}
+	if len(truncStepsD) != 1 {
+		t.Fatalf("expected 1 step at MaxSeq=%d, got %d", maxSeqD1, len(truncStepsD))
+	}
+	if truncStepsD[0].ProgressState != eca.ObsUnknown || truncStepsD[0].ProgressObserved {
+		t.Fatalf("Subcase D MaxSeq=%d step 1 leaked future read_file outcome: prog=%s/%v fail=%s",
+			maxSeqD1, truncStepsD[0].ProgressState, truncStepsD[0].ProgressObserved, truncStepsD[0].FailureState)
+	}
+	if truncStepsD[0].EvidenceDigest != fullStepsD[0].EvidenceDigest {
+		t.Fatalf("Subcase D MaxSeq=%d prefix EvidenceDigest diverged from full replay: trunc=%q full=%q",
+			maxSeqD1, truncStepsD[0].EvidenceDigest, fullStepsD[0].EvidenceDigest)
+	}
+	// Negative control: if CheckpointOutcomesBySeq and AssistantSeqTaskStateBounds are absent
+	// (bare unbound journal rows only), both Step 1 and Step 2 fail closed to UNKNOWN with reused ID.
+	bareD := *targetD
+	bareD.CheckpointOutcomesBySeq = nil
+	bareD.AssistantSeqTaskStateBounds = nil
+	bareFullD, err := eca.ConvertPublicSessionToACISteps(&bareD, eca.PublicEvidenceOptions{})
+	if err != nil {
+		t.Fatalf("ConvertPublicSessionToACISteps bare D: %v", err)
+	}
+	if bareFullD[0].ProgressState != eca.ObsUnknown || bareFullD[1].ProgressState != eca.ObsUnknown {
+		t.Fatalf("bare unbound reused-ID journal rows must fail closed to UNKNOWN, got step1=%s step2=%s",
+			bareFullD[0].ProgressState, bareFullD[1].ProgressState)
+	}
 }

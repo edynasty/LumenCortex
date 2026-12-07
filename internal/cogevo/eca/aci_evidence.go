@@ -47,6 +47,14 @@ type PublicTaskStateSnapshot struct {
 type PublicStepTaskStateBinding struct {
 	TaskStateVersion    int64
 	ExpectedToolCallIDs []string
+	ToolCallOutcomes    map[string]corpus.CallOutcome
+}
+
+// PublicCheckpointOutcome binds a committed session_checkpoints(reason='agent.safe', phase='tool_result')
+// outcome strictly to its exact committed session_messages.seq (messageSeq) and toolCallId.
+type PublicCheckpointOutcome struct {
+	ToolCallID string
+	Outcome    corpus.CallOutcome
 }
 
 // PublicExecutionRecord holds authoritative pre/post snapshot evidence loaded strictly
@@ -84,6 +92,7 @@ type PublicSessionRecord struct {
 	AssistantSeqTaskStateBounds map[int64]PublicStepTaskStateBinding // authoritative request_envelopes.answered_seq -> end-of-step binding (nil if unavailable/ambiguous)
 	ExecutionsByToolCallID      map[string][]PublicExecutionRecord   // authoritative derived_origins(kind='execution') keyed by top-level tool_call_id
 	JournalOutcomesByCallID     map[string][]PublicJournalOutcome    // ordered journal(tool.end) occurrences keyed by tool_call_id
+	CheckpointOutcomesBySeq     map[int64]PublicCheckpointOutcome    // committed agent.safe(phase='tool_result') outcomes keyed by exact messageSeq
 	SessionFenced               bool
 	FenceEpoch                  uint64
 	HasTaskStates               bool
@@ -180,6 +189,7 @@ func LoadPublicSessionRecordsFromSQLite(dbPath string, immutable bool) ([]*Publi
 
 	hasTaskStatesTable := sqliteTableExists(db, "task_states")
 	hasJournalTable := sqliteTableExists(db, "journal")
+	hasCheckpointsTable := sqliteTableExists(db, "session_checkpoints")
 	hasAgentStepsTable := sqliteTableExists(db, "agent_steps")
 	hasRequestEnvelopesTable := sqliteTableExists(db, "request_envelopes")
 	hasExecutionProvenance := hasRequestEnvelopesTable && sqliteTableHasColumns(db, "derived_origins",
@@ -262,6 +272,15 @@ ORDER BY s.created_at ASC, s.id ASC`
 			rec.Session.Calls = outcomes
 			rec.JournalOutcomesByCallID = orderedOutcomes
 			rec.HasJournal = len(outcomes) > 0
+		}
+
+		// 2b. Committed session_checkpoints(reason='agent.safe', phase='tool_result') outcomes keyed by exact messageSeq.
+		if hasCheckpointsTable {
+			cpOutcomes, err := loadSessionCheckpointToolOutcomes(db, sid)
+			if err != nil {
+				return nil, fmt.Errorf("%s: query session_checkpoints(%s): %w", dbPath, sid, err)
+			}
+			rec.CheckpointOutcomesBySeq = cpOutcomes
 		}
 
 		// 3. Committed task_states versions ordered strictly by version ASC.
@@ -582,6 +601,53 @@ func loadSessionJournalOutcomes(db *sql.DB, sessionID string) (map[string]corpus
 	return out, ordered, rows.Err()
 }
 
+func loadSessionCheckpointToolOutcomes(db *sql.DB, sessionID string) (map[int64]PublicCheckpointOutcome, error) {
+	rows, err := db.Query(`SELECT at, json FROM session_checkpoints WHERE session_id = ? AND reason = 'agent.safe' ORDER BY seq ASC`, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[int64]PublicCheckpointOutcome)
+	ambiguous := make(map[int64]bool)
+	for rows.Next() {
+		var at, raw string
+		if err := rows.Scan(&at, &raw); err != nil {
+			return nil, err
+		}
+		var p struct {
+			Phase      string `json:"phase"`
+			ToolCallID string `json:"toolCallId"`
+			MessageSeq *int64 `json:"messageSeq"`
+			OK         *bool  `json:"ok"`
+			Denied     *bool  `json:"denied"`
+		}
+		if json.Unmarshal([]byte(raw), &p) != nil {
+			continue
+		}
+		if p.Phase != "tool_result" || p.ToolCallID == "" || p.MessageSeq == nil || *p.MessageSeq < 0 || p.OK == nil {
+			continue
+		}
+		seq := *p.MessageSeq
+		if _, dup := out[seq]; dup {
+			ambiguous[seq] = true
+			continue
+		}
+		t, _ := time.Parse(time.RFC3339Nano, at)
+		denied := p.Denied != nil && *p.Denied
+		out[seq] = PublicCheckpointOutcome{
+			ToolCallID: p.ToolCallID,
+			Outcome:    corpus.CallOutcome{Known: true, OK: *p.OK, Denied: denied, At: t},
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for seq := range ambiguous {
+		delete(out, seq)
+	}
+	return out, nil
+}
+
 func loadSessionTaskStates(db *sql.DB, sessionID string) ([]PublicTaskStateSnapshot, error) {
 	rows, err := db.Query(`SELECT version, created_at, reason, json FROM task_states WHERE session_id = ? ORDER BY version ASC`, sessionID)
 	if err != nil {
@@ -657,7 +723,9 @@ ORDER BY r.answered_seq ASC, a.step ASC`, sessionID)
 		var rec struct {
 			TaskState int64 `json:"taskStateVersion"`
 			ToolCalls []struct {
-				ID string `json:"id"`
+				ID     string `json:"id"`
+				OK     *bool  `json:"ok"`
+				Denied *bool  `json:"denied"`
 			} `json:"toolCalls"`
 		}
 		if err := json.Unmarshal([]byte(raw), &rec); err != nil || rec.TaskState < 0 {
@@ -665,6 +733,9 @@ ORDER BY r.answered_seq ASC, a.step ASC`, sessionID)
 			continue
 		}
 		var tcIDs []string
+		tcOutcomes := make(map[string]corpus.CallOutcome, len(rec.ToolCalls))
+		seenID := make(map[string]bool, len(rec.ToolCalls))
+		dupID := make(map[string]bool)
 		tcValid := true
 		for _, tc := range rec.ToolCalls {
 			id := strings.TrimSpace(tc.ID)
@@ -673,6 +744,16 @@ ORDER BY r.answered_seq ASC, a.step ASC`, sessionID)
 				break
 			}
 			tcIDs = append(tcIDs, id)
+			if seenID[id] {
+				dupID[id] = true
+				delete(tcOutcomes, id)
+			} else {
+				seenID[id] = true
+				if tc.OK != nil {
+					denied := tc.Denied != nil && *tc.Denied
+					tcOutcomes[id] = corpus.CallOutcome{Known: true, OK: *tc.OK, Denied: denied}
+				}
+			}
 		}
 		if !tcValid {
 			ambiguous[answeredSeq] = true
@@ -681,6 +762,7 @@ ORDER BY r.answered_seq ASC, a.step ASC`, sessionID)
 		out[answeredSeq] = PublicStepTaskStateBinding{
 			TaskStateVersion:    rec.TaskState,
 			ExpectedToolCallIDs: tcIDs,
+			ToolCallOutcomes:    tcOutcomes,
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -721,27 +803,34 @@ ORDER BY r.answered_seq ASC, a.step ASC`, sessionID)
 // call listed in binding.ExpectedToolCallIDs must also belong to AssistantMsg.ToolCalls and
 // have a matched committed result within the cutoff.
 func batchReachedEndOfStep(b causalBatch, binding PublicStepTaskStateBinding) bool {
-	if b.UnmatchedCalls != 0 || len(b.DuplicateToolResultIDs) > 0 {
+	if b.UnmatchedCalls != 0 {
+		return false
+	}
+	return batchCompleteForBinding(b.AssistantMsg, b.MatchedResults, b.MatchedResultOrigins, b.DuplicateToolResultIDs, binding)
+}
+
+func batchCompleteForBinding(aMsg protocol.Message, matched map[string]bool, matchedOrigins map[string]string, dupResults map[string]bool, binding PublicStepTaskStateBinding) bool {
+	if len(dupResults) > 0 {
 		return false
 	}
 	expectedSet := make(map[string]bool, len(binding.ExpectedToolCallIDs))
 	for _, id := range binding.ExpectedToolCallIDs {
-		if id == "" || expectedSet[id] || !b.MatchedResults[id] {
+		if id == "" || expectedSet[id] || !matched[id] {
 			return false
 		}
 		expectedSet[id] = true
 	}
-	assistantSet := make(map[string]bool, len(b.AssistantMsg.ToolCalls))
-	for _, tc := range b.AssistantMsg.ToolCalls {
-		if tc.ID == "" || assistantSet[tc.ID] || !b.MatchedResults[tc.ID] {
+	assistantSet := make(map[string]bool, len(aMsg.ToolCalls))
+	for _, tc := range aMsg.ToolCalls {
+		if tc.ID == "" || assistantSet[tc.ID] || !matched[tc.ID] {
 			return false
 		}
 		assistantSet[tc.ID] = true
-		if !expectedSet[tc.ID] && b.MatchedResultOrigins[tc.ID] != protocol.OriginToolNotStarted {
+		if !expectedSet[tc.ID] && matchedOrigins[tc.ID] != protocol.OriginToolNotStarted {
 			return false
 		}
 	}
-	if len(b.MatchedResults) != len(assistantSet) {
+	if len(matched) != len(assistantSet) {
 		return false
 	}
 	for id := range expectedSet {
@@ -792,6 +881,7 @@ func ConvertPublicSessionToACISteps(rec *PublicSessionRecord, opts PublicEvidenc
 	seqs := sess.Seqs
 	var fullMaxSeq int64
 	toolResultSeqByCallID := make(map[string]int64)
+	toolResultCountByCallID := make(map[string]int)
 	for i, m := range msgs {
 		var seq int64 = int64(i)
 		if i < len(seqs) {
@@ -801,6 +891,7 @@ func ConvertPublicSessionToACISteps(rec *PublicSessionRecord, opts PublicEvidenc
 			fullMaxSeq = seq
 		}
 		if m.Role == "tool" && m.ToolCallID != "" {
+			toolResultCountByCallID[m.ToolCallID]++
 			if prev, exists := toolResultSeqByCallID[m.ToolCallID]; !exists || seq > prev {
 				toolResultSeqByCallID[m.ToolCallID] = seq
 			}
@@ -823,8 +914,32 @@ func ConvertPublicSessionToACISteps(rec *PublicSessionRecord, opts PublicEvidenc
 		seqs = cutSeqs
 	}
 
+	// Validate any caller-provided AssistantSeqTaskStateBounds defensively for monotonicity
+	// before building causal batches so end-of-step toolCall outcomes can also be bound cleanly.
+	var seqTaskBounds map[int64]PublicStepTaskStateBinding
+	if len(rec.AssistantSeqTaskStateBounds) > 0 {
+		valid := true
+		bSeqs := make([]int64, 0, len(rec.AssistantSeqTaskStateBounds))
+		for s := range rec.AssistantSeqTaskStateBounds {
+			bSeqs = append(bSeqs, s)
+		}
+		sort.Slice(bSeqs, func(i, j int) bool { return bSeqs[i] < bSeqs[j] })
+		prevV := int64(0)
+		for _, s := range bSeqs {
+			v := rec.AssistantSeqTaskStateBounds[s].TaskStateVersion
+			if v < 0 || v < prevV {
+				valid = false
+				break
+			}
+			prevV = v
+		}
+		if valid {
+			seqTaskBounds = rec.AssistantSeqTaskStateBounds
+		}
+	}
+
 	// Extract causal batches strictly by assistant request boundaries with per-batch prefix isolation.
-	batches := buildCausalBatches(rec, msgs, seqs, toolResultSeqByCallID)
+	batches := buildCausalBatches(rec, msgs, seqs, toolResultSeqByCallID, toolResultCountByCallID, seqTaskBounds)
 	if len(batches) == 0 {
 		return nil, nil
 	}
@@ -865,29 +980,6 @@ func ConvertPublicSessionToACISteps(rec *PublicSessionRecord, opts PublicEvidenc
 		}
 		cumulativeCueSet[cue] = true
 		cumulativeCues = append(cumulativeCues, cue)
-	}
-
-	// Validate any caller-provided AssistantSeqTaskStateBounds defensively for monotonicity.
-	var seqTaskBounds map[int64]PublicStepTaskStateBinding
-	if len(rec.AssistantSeqTaskStateBounds) > 0 {
-		valid := true
-		bSeqs := make([]int64, 0, len(rec.AssistantSeqTaskStateBounds))
-		for s := range rec.AssistantSeqTaskStateBounds {
-			bSeqs = append(bSeqs, s)
-		}
-		sort.Slice(bSeqs, func(i, j int) bool { return bSeqs[i] < bSeqs[j] })
-		prevV := int64(0)
-		for _, s := range bSeqs {
-			v := rec.AssistantSeqTaskStateBounds[s].TaskStateVersion
-			if v < 0 || v < prevV {
-				valid = false
-				break
-			}
-			prevV = v
-		}
-		if valid {
-			seqTaskBounds = rec.AssistantSeqTaskStateBounds
-		}
 	}
 
 	for bIdx, b := range batches {
@@ -1580,7 +1672,7 @@ func computeRelevantDiagnosticDigest(
 	return "diag:" + hex.EncodeToString(h.Sum(nil))[:24]
 }
 
-func buildCausalBatches(rec *PublicSessionRecord, msgs []protocol.Message, seqs []int64, toolResultSeqByCallID map[string]int64) []causalBatch {
+func buildCausalBatches(rec *PublicSessionRecord, msgs []protocol.Message, seqs []int64, toolResultSeqByCallID map[string]int64, toolResultCountByCallID map[string]int, seqTaskBounds map[int64]PublicStepTaskStateBinding) []causalBatch {
 	sess := rec.Session
 	// Index execution_id -> originating answered_seq so journal(tool.end) rows carrying
 	// executionId bind 1-to-1 to their originating assistant request even when toolCallID is reused.
@@ -1592,8 +1684,6 @@ func buildCausalBatches(rec *PublicSessionRecord, msgs []protocol.Message, seqs 
 			}
 		}
 	}
-	// Track matched occurrence index per toolCallID in commit order for non-execution tools.
-	matchedOccCount := make(map[string]int)
 
 	var batches []causalBatch
 	var pendingHints []publicHintEvent
@@ -1618,6 +1708,7 @@ func buildCausalBatches(rec *PublicSessionRecord, msgs []protocol.Message, seqs 
 		aMsg := msgs[i]
 		maxSeq := aSeq
 		matched := make(map[string]bool)
+		matchedSeq := make(map[string]int64)
 		matchedOrigins := make(map[string]string)
 		dupResults := make(map[string]bool)
 		j := i + 1
@@ -1634,19 +1725,27 @@ func buildCausalBatches(rec *PublicSessionRecord, msgs []protocol.Message, seqs 
 					dupResults[msgs[j].ToolCallID] = true
 				}
 				matched[msgs[j].ToolCallID] = true
+				matchedSeq[msgs[j].ToolCallID] = tSeq
 				matchedOrigins[msgs[j].ToolCallID] = msgs[j].Origin
 			}
 			j++
 		}
 
-		// Filter and bind journal outcomes strictly to this batch's committed tool results and
-		// originating request (aSeq):
-		//  - If the call's tool result is NOT committed in this batch (unmatched), exclude any
-		//    future tool result committed strictly after maxSeq (out-of-order / MaxSeq cutoff).
-		//  - If the call's tool result IS committed in this batch, bind to the exact journal
-		//    occurrence for this originating request (via executionId -> answered_seq == aSeq,
-		//    or commit-order occurrence index) so a later request reusing the same toolCallID
-		//    can NEVER discard or overwrite this batch's committed outcome.
+		// Check whether this batch reached its complete end-of-step boundary for agent_steps outcome lookup.
+		var stepOutcomeMap map[string]corpus.CallOutcome
+		if seqTaskBounds != nil {
+			if binding, ok := seqTaskBounds[aSeq]; ok && batchCompleteForBinding(aMsg, matched, matchedOrigins, dupResults, binding) {
+				stepOutcomeMap = binding.ToolCallOutcomes
+			}
+		}
+
+		// Filter and bind call outcomes strictly to this batch's committed tool results and
+		// originating request (aSeq), never guessing by positional occurrence index:
+		//  1. executionId -> request_envelopes.answered_seq == aSeq (exact execution provenance)
+		//  2. session_checkpoints(reason='agent.safe', phase='tool_result') at exact messageSeq == tSeq
+		//  3. agent_steps(answered_seq == aSeq).toolCalls when batchCompleteForBinding holds (unpruned)
+		//  4. Single-occurrence legacy fallback ONLY when toolCallID is never reused across the session
+		//     and the committed result is not OriginToolNotStarted; otherwise fail closed to UNKNOWN.
 		batchJournal := make(map[string]corpus.CallOutcome, len(aMsg.ToolCalls))
 		for _, tc := range aMsg.ToolCalls {
 			if !matched[tc.ID] {
@@ -1654,7 +1753,6 @@ func buildCausalBatches(rec *PublicSessionRecord, msgs []protocol.Message, seqs 
 					continue
 				}
 				if len(rec.JournalOutcomesByCallID) > 0 {
-					// If ordered journal rows exist, bind only an execution explicitly tied to aSeq.
 					for _, jo := range rec.JournalOutcomesByCallID[tc.ID] {
 						if jo.ExecutionID != "" && execAnsweredSeq[jo.ExecutionID] == aSeq {
 							batchJournal[tc.ID] = jo.Outcome
@@ -1666,12 +1764,13 @@ func buildCausalBatches(rec *PublicSessionRecord, msgs []protocol.Message, seqs 
 				}
 				continue
 			}
-			occIdx := matchedOccCount[tc.ID]
-			matchedOccCount[tc.ID] = occIdx + 1
+			if dupResults[tc.ID] {
+				continue
+			}
 
 			bound := false
+			// 1. Exact executionId -> request_envelopes.answered_seq == aSeq binding.
 			if list := rec.JournalOutcomesByCallID[tc.ID]; len(list) > 0 {
-				// 1. Prefer exact executionId -> answered_seq == aSeq binding.
 				for _, jo := range list {
 					if jo.ExecutionID != "" && execAnsweredSeq[jo.ExecutionID] == aSeq {
 						batchJournal[tc.ID] = jo.Outcome
@@ -1679,16 +1778,33 @@ func buildCausalBatches(rec *PublicSessionRecord, msgs []protocol.Message, seqs 
 						break
 					}
 				}
-				// 2. Fallback to Nth committed occurrence for tools without executionId (e.g., read-only tools).
-				if !bound && occIdx < len(list) {
-					jo := list[occIdx]
+			}
+			// 2. Exact committed messageSeq binding from session_checkpoints(reason='agent.safe', phase='tool_result').
+			if !bound && rec.CheckpointOutcomesBySeq != nil {
+				if cp, ok := rec.CheckpointOutcomesBySeq[matchedSeq[tc.ID]]; ok && cp.ToolCallID == tc.ID {
+					batchJournal[tc.ID] = cp.Outcome
+					bound = true
+				}
+			}
+			// 3. Exact end-of-step agent_steps(answered_seq == aSeq).toolCalls binding (unpruned).
+			if !bound && stepOutcomeMap != nil {
+				if out, ok := stepOutcomeMap[tc.ID]; ok {
+					batchJournal[tc.ID] = out
+					bound = true
+				}
+			}
+			// 4. Legacy/synthetic single-occurrence fallback: strictly refuses reused IDs and OriginToolNotStarted.
+			if !bound && matchedOrigins[tc.ID] != protocol.OriginToolNotStarted && toolResultCountByCallID[tc.ID] == 1 && toolResultSeqByCallID[tc.ID] <= maxSeq {
+				if list := rec.JournalOutcomesByCallID[tc.ID]; len(list) == 1 {
+					jo := list[0]
 					if jo.ExecutionID == "" || execAnsweredSeq[jo.ExecutionID] == 0 {
 						batchJournal[tc.ID] = jo.Outcome
-						bound = true
+					}
+				} else if len(rec.JournalOutcomesByCallID) == 0 {
+					if out, ok := sess.Calls[tc.ID]; ok {
+						batchJournal[tc.ID] = out
 					}
 				}
-			} else if out, ok := sess.Calls[tc.ID]; ok {
-				batchJournal[tc.ID] = out
 			}
 		}
 
