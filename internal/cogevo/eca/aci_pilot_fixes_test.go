@@ -865,6 +865,10 @@ func TestPilotFix5_EditActionDeltaUsesAuthoritativeWorkspaceEvidence(t *testing.
 		t.Fatalf("full replay reused toolCallID leaked mutation: step1=%d step2=%d, want [0, 1]",
 			fullStepsC[0].EditActionDelta, fullStepsC[1].EditActionDelta)
 	}
+	if fullStepsC[0].ProgressState != eca.ObsTrue || !fullStepsC[0].ProgressObserved || fullStepsC[0].FailureState != eca.ObsFalse {
+		t.Fatalf("full replay step 1 progress/failure drifted under reused toolCallID: prog=%s/%v fail=%s",
+			fullStepsC[0].ProgressState, fullStepsC[0].ProgressObserved, fullStepsC[0].FailureState)
+	}
 	maxSeqStep1 := fullStepsC[0].EvidenceAudit.MaxCommittedSeq
 	truncStepsC, err := eca.ConvertPublicSessionToACISteps(targetC, eca.PublicEvidenceOptions{MaxSeq: maxSeqStep1})
 	if err != nil {
@@ -873,5 +877,13 @@ func TestPilotFix5_EditActionDeltaUsesAuthoritativeWorkspaceEvidence(t *testing.
 	if len(truncStepsC) != 1 || truncStepsC[0].EditActionDelta != 0 {
 		t.Fatalf("MaxSeq=%d truncated replay leaked later mutating execution: len=%d edit=%d",
 			maxSeqStep1, len(truncStepsC), truncStepsC[0].EditActionDelta)
+	}
+	if truncStepsC[0].ProgressState != eca.ObsTrue || !truncStepsC[0].ProgressObserved || truncStepsC[0].FailureState != eca.ObsFalse {
+		t.Fatalf("MaxSeq=%d truncated replay progress/failure drifted under reused toolCallID: prog=%s/%v fail=%s",
+			maxSeqStep1, truncStepsC[0].ProgressState, truncStepsC[0].ProgressObserved, truncStepsC[0].FailureState)
+	}
+	if truncStepsC[0].EvidenceDigest != fullStepsC[0].EvidenceDigest {
+		t.Fatalf("MaxSeq=%d prefix EvidenceDigest diverged from full replay: trunc=%q full=%q",
+			maxSeqStep1, truncStepsC[0].EvidenceDigest, fullStepsC[0].EvidenceDigest)
 	}
 }

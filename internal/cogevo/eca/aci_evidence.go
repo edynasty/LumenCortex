@@ -65,6 +65,15 @@ type PublicExecutionRecord struct {
 	Outcome          string
 }
 
+// PublicJournalOutcome preserves per-occurrence committed journal(tool.end) outcome metadata
+// (including Core's executionId when present) so reused toolCallIDs across separate requests
+// never overwrite or leak outcomes across MaxSeq cutoffs.
+type PublicJournalOutcome struct {
+	ToolCallID  string
+	ExecutionID string
+	Outcome     corpus.CallOutcome
+}
+
 // PublicSessionRecord bundles the read-only public records of one LumenCortex session loaded
 // directly from Core's existing SQLite tables (sessions, session_messages, task_states, journal,
 // agent_steps, request_envelopes, source_fences, derived_origins, session_relations). No second
@@ -74,6 +83,7 @@ type PublicSessionRecord struct {
 	TaskStates                  []PublicTaskStateSnapshot
 	AssistantSeqTaskStateBounds map[int64]PublicStepTaskStateBinding // authoritative request_envelopes.answered_seq -> end-of-step binding (nil if unavailable/ambiguous)
 	ExecutionsByToolCallID      map[string][]PublicExecutionRecord   // authoritative derived_origins(kind='execution') keyed by top-level tool_call_id
+	JournalOutcomesByCallID     map[string][]PublicJournalOutcome    // ordered journal(tool.end) occurrences keyed by tool_call_id
 	SessionFenced               bool
 	FenceEpoch                  uint64
 	HasTaskStates               bool
@@ -243,13 +253,14 @@ ORDER BY s.created_at ASC, s.id ASC`
 		}
 		rec.Session.Msgs, rec.Session.Seqs, _ = sessionlog.DecodeRows(rawRows)
 
-		// 2. Committed journal(tool.end) authoritative call outcomes.
+		// 2. Committed journal(tool.end) authoritative call outcomes (preserving per-occurrence order + executionId).
 		if hasJournalTable {
-			outcomes, err := loadSessionJournalOutcomes(db, sid)
+			outcomes, orderedOutcomes, err := loadSessionJournalOutcomes(db, sid)
 			if err != nil {
 				return nil, fmt.Errorf("%s: query journal(%s): %w", dbPath, sid, err)
 			}
 			rec.Session.Calls = outcomes
+			rec.JournalOutcomesByCallID = orderedOutcomes
 			rec.HasJournal = len(outcomes) > 0
 		}
 
@@ -535,32 +546,40 @@ func isTransitivelyFenced(sessionID string, directFenced map[string]bool, derive
 	return false
 }
 
-func loadSessionJournalOutcomes(db *sql.DB, sessionID string) (map[string]corpus.CallOutcome, error) {
-	rows, err := db.Query(`SELECT at, payload_json FROM journal WHERE event = 'tool.end' AND json_extract(payload_json, '$.sessionId') = ?`, sessionID)
+func loadSessionJournalOutcomes(db *sql.DB, sessionID string) (map[string]corpus.CallOutcome, map[string][]PublicJournalOutcome, error) {
+	rows, err := db.Query(`SELECT at, payload_json FROM journal WHERE event = 'tool.end' AND json_extract(payload_json, '$.sessionId') = ? ORDER BY rowid ASC`, sessionID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer rows.Close()
 	out := make(map[string]corpus.CallOutcome)
+	ordered := make(map[string][]PublicJournalOutcome)
 	for rows.Next() {
 		var at, payload string
 		if err := rows.Scan(&at, &payload); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		var p struct {
 			Data struct {
-				ToolCallID string `json:"toolCallId"`
-				OK         bool   `json:"ok"`
-				Denied     bool   `json:"denied"`
+				ToolCallID  string `json:"toolCallId"`
+				ExecutionID string `json:"executionId"`
+				OK          bool   `json:"ok"`
+				Denied      bool   `json:"denied"`
 			} `json:"data"`
 		}
 		if json.Unmarshal([]byte(payload), &p) != nil || p.Data.ToolCallID == "" {
 			continue
 		}
 		t, _ := time.Parse(time.RFC3339Nano, at)
-		out[p.Data.ToolCallID] = corpus.CallOutcome{Known: true, OK: p.Data.OK, Denied: p.Data.Denied, At: t}
+		co := corpus.CallOutcome{Known: true, OK: p.Data.OK, Denied: p.Data.Denied, At: t}
+		out[p.Data.ToolCallID] = co
+		ordered[p.Data.ToolCallID] = append(ordered[p.Data.ToolCallID], PublicJournalOutcome{
+			ToolCallID:  p.Data.ToolCallID,
+			ExecutionID: p.Data.ExecutionID,
+			Outcome:     co,
+		})
 	}
-	return out, rows.Err()
+	return out, ordered, rows.Err()
 }
 
 func loadSessionTaskStates(db *sql.DB, sessionID string) ([]PublicTaskStateSnapshot, error) {
@@ -805,7 +824,7 @@ func ConvertPublicSessionToACISteps(rec *PublicSessionRecord, opts PublicEvidenc
 	}
 
 	// Extract causal batches strictly by assistant request boundaries with per-batch prefix isolation.
-	batches := buildCausalBatches(sess, msgs, seqs, toolResultSeqByCallID)
+	batches := buildCausalBatches(rec, msgs, seqs, toolResultSeqByCallID)
 	if len(batches) == 0 {
 		return nil, nil
 	}
@@ -1561,7 +1580,21 @@ func computeRelevantDiagnosticDigest(
 	return "diag:" + hex.EncodeToString(h.Sum(nil))[:24]
 }
 
-func buildCausalBatches(sess *corpus.Session, msgs []protocol.Message, seqs []int64, toolResultSeqByCallID map[string]int64) []causalBatch {
+func buildCausalBatches(rec *PublicSessionRecord, msgs []protocol.Message, seqs []int64, toolResultSeqByCallID map[string]int64) []causalBatch {
+	sess := rec.Session
+	// Index execution_id -> originating answered_seq so journal(tool.end) rows carrying
+	// executionId bind 1-to-1 to their originating assistant request even when toolCallID is reused.
+	execAnsweredSeq := make(map[string]int64)
+	for _, list := range rec.ExecutionsByToolCallID {
+		for _, ex := range list {
+			if ex.ExecutionID != "" && ex.AnsweredSeq > 0 {
+				execAnsweredSeq[ex.ExecutionID] = ex.AnsweredSeq
+			}
+		}
+	}
+	// Track matched occurrence index per toolCallID in commit order for non-execution tools.
+	matchedOccCount := make(map[string]int)
+
 	var batches []causalBatch
 	var pendingHints []publicHintEvent
 	for i := 0; i < len(msgs); {
@@ -1606,16 +1639,55 @@ func buildCausalBatches(sess *corpus.Session, msgs []protocol.Message, seqs []in
 			j++
 		}
 
-		// Filter journal outcomes strictly to this batch's causal cutoff: if a tool call's
-		// tool-result message committed strictly AFTER maxSeq (out-of-order / delayed result
-		// or excluded by MaxSeq truncation), exclude its future journal outcome so this batch
-		// keeps the observation UNKNOWN rather than importing future outcomes.
+		// Filter and bind journal outcomes strictly to this batch's committed tool results and
+		// originating request (aSeq):
+		//  - If the call's tool result is NOT committed in this batch (unmatched), exclude any
+		//    future tool result committed strictly after maxSeq (out-of-order / MaxSeq cutoff).
+		//  - If the call's tool result IS committed in this batch, bind to the exact journal
+		//    occurrence for this originating request (via executionId -> answered_seq == aSeq,
+		//    or commit-order occurrence index) so a later request reusing the same toolCallID
+		//    can NEVER discard or overwrite this batch's committed outcome.
 		batchJournal := make(map[string]corpus.CallOutcome, len(aMsg.ToolCalls))
 		for _, tc := range aMsg.ToolCalls {
-			if rSeq, hasRes := toolResultSeqByCallID[tc.ID]; hasRes && rSeq > maxSeq {
+			if !matched[tc.ID] {
+				if rSeq, hasRes := toolResultSeqByCallID[tc.ID]; hasRes && rSeq > maxSeq {
+					continue
+				}
+				if len(rec.JournalOutcomesByCallID) > 0 {
+					// If ordered journal rows exist, bind only an execution explicitly tied to aSeq.
+					for _, jo := range rec.JournalOutcomesByCallID[tc.ID] {
+						if jo.ExecutionID != "" && execAnsweredSeq[jo.ExecutionID] == aSeq {
+							batchJournal[tc.ID] = jo.Outcome
+							break
+						}
+					}
+				} else if out, ok := sess.Calls[tc.ID]; ok {
+					batchJournal[tc.ID] = out
+				}
 				continue
 			}
-			if out, ok := sess.Calls[tc.ID]; ok {
+			occIdx := matchedOccCount[tc.ID]
+			matchedOccCount[tc.ID] = occIdx + 1
+
+			bound := false
+			if list := rec.JournalOutcomesByCallID[tc.ID]; len(list) > 0 {
+				// 1. Prefer exact executionId -> answered_seq == aSeq binding.
+				for _, jo := range list {
+					if jo.ExecutionID != "" && execAnsweredSeq[jo.ExecutionID] == aSeq {
+						batchJournal[tc.ID] = jo.Outcome
+						bound = true
+						break
+					}
+				}
+				// 2. Fallback to Nth committed occurrence for tools without executionId (e.g., read-only tools).
+				if !bound && occIdx < len(list) {
+					jo := list[occIdx]
+					if jo.ExecutionID == "" || execAnsweredSeq[jo.ExecutionID] == 0 {
+						batchJournal[tc.ID] = jo.Outcome
+						bound = true
+					}
+				}
+			} else if out, ok := sess.Calls[tc.ID]; ok {
 				batchJournal[tc.ID] = out
 			}
 		}
