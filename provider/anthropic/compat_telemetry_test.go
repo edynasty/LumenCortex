@@ -354,27 +354,83 @@ func TestAnthropicContentTypeDrainToolsAndProvenance(t *testing.T) {
 		}
 	})
 
-	t.Run("DRF-02_anthropic_model_and_id_drift", func(t *testing.T) {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "text/event-stream")
-			fmt.Fprint(w, sseEvents(
-				`{"type":"message_start","message":{"id":"msg_1","model":"claude-sonnet-4-6","usage":{"input_tokens":5,"output_tokens":1}}}`,
-				`{"type":"message_start","message":{"id":"msg_2","model":"claude-haiku-4-5","usage":{"output_tokens":2}}}`,
-				`{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}`,
-				`{"type":"message_stop"}`,
-			))
-		}))
-		defer srv.Close()
-		c, _ := New(Config{BaseURL: srv.URL, Model: "m"})
-		resp, err := c.Complete(context.Background(), request())
-		if err != nil {
-			t.Fatal(err)
-		}
-		if resp.Meta.Model != "claude-sonnet-4-6" || resp.Meta.ResponseIDSHA256 != sha256Hex("msg_1") ||
-			!slices.Contains(resp.Meta.Diagnostics, protocol.DiagnosticConflictingResponseModel) ||
-			!slices.Contains(resp.Meta.Diagnostics, protocol.DiagnosticConflictingResponseID) {
-			t.Fatalf("DRF-02 anthropic meta=%+v", resp.Meta)
-		}
+	t.Run("SOL-PROV-02_DRF-02_anthropic_identity_drift_rejected_and_consistent_allowed", func(t *testing.T) {
+		t.Run("model_drift_rejected_without_tool_calls", func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				fmt.Fprint(w, sseEvents(
+					`{"type":"message_start","message":{"id":"msg_1","model":"claude-haiku-4-5","usage":{"input_tokens":5,"output_tokens":1}}}`,
+					`{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"tu1","name":"write_file"}}`,
+					`{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"path\":\"x.txt\"}"}}`,
+					`{"type":"message_start","message":{"id":"msg_1","model":"claude-opus-4-6","usage":{"output_tokens":20}}}`,
+					`{"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":20}}`,
+					`{"type":"message_stop"}`,
+				))
+			}))
+			defer srv.Close()
+			c, _ := New(Config{BaseURL: srv.URL, Model: "alias-claude"})
+			resp, err := c.Complete(context.Background(), request())
+			if err == nil || len(resp.Message.ToolCalls) != 0 || resp.Usage.TotalTokens != 0 {
+				t.Fatalf("anthropic model drift must be rejected without partial tool calls or usage: resp=%+v err=%v", resp, err)
+			}
+			pe := providerError(t, err)
+			if pe.Class != protocol.ClassAvailability || pe.Reason != protocol.ReasonMalformedResponse ||
+				pe.Diagnostic != protocol.DiagnosticConflictingResponseModel || pe.PreSend || pe.ObservedOutputTokensEstimate <= 0 {
+				t.Fatalf("unexpected anthropic model drift error: %+v", pe)
+			}
+		})
+
+		t.Run("response_id_drift_rejected_without_raw_id_leak", func(t *testing.T) {
+			const rawID1 = "msg_secret_one"
+			const rawID2 = "msg_secret_two"
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				fmt.Fprint(w, sseEvents(
+					fmt.Sprintf(`{"type":"message_start","message":{"id":%q,"model":"claude-sonnet-4-6","usage":{"input_tokens":5,"output_tokens":1}}}`, rawID1),
+					`{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"tu1","name":"list_dir"}}`,
+					fmt.Sprintf(`{"type":"message_start","message":{"id":%q,"model":"claude-sonnet-4-6","usage":{"output_tokens":2}}}`, rawID2),
+					`{"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":2}}`,
+					`{"type":"message_stop"}`,
+				))
+			}))
+			defer srv.Close()
+			c, _ := New(Config{BaseURL: srv.URL, Model: "alias-claude"})
+			resp, err := c.Complete(context.Background(), request())
+			if err == nil || len(resp.Message.ToolCalls) != 0 || resp.Usage.TotalTokens != 0 {
+				t.Fatalf("anthropic id drift must be rejected without partial tool calls or usage: resp=%+v err=%v", resp, err)
+			}
+			pe := providerError(t, err)
+			if pe.Class != protocol.ClassAvailability || pe.Reason != protocol.ReasonMalformedResponse ||
+				pe.Diagnostic != protocol.DiagnosticConflictingResponseID || pe.PreSend {
+				t.Fatalf("unexpected anthropic id drift error: %+v", pe)
+			}
+			if strings.Contains(err.Error(), rawID1) || strings.Contains(err.Error(), rawID2) {
+				t.Fatalf("raw response ID leaked into anthropic error: %v", err)
+			}
+		})
+
+		t.Run("consistent_identity_and_initial_missing_allowed", func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				fmt.Fprint(w, sseEvents(
+					`{"type":"message_start","message":{"id":"","model":"","usage":{"input_tokens":5,"output_tokens":1}}}`,
+					`{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`,
+					`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"ok"}}`,
+					`{"type":"message_delta","id":"msg_late_1","model":"claude-sonnet-4-6","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}`,
+					`{"type":"message_stop"}`,
+				))
+			}))
+			defer srv.Close()
+			c, _ := New(Config{BaseURL: srv.URL, Model: "configured-alias"})
+			resp, err := c.Complete(context.Background(), request())
+			if err != nil {
+				t.Fatalf("consistent late identity must pass: %v", err)
+			}
+			if resp.Message.Content != "ok" || resp.Meta.Model != "claude-sonnet-4-6" ||
+				resp.Meta.ResponseIDSHA256 != sha256Hex("msg_late_1") || resp.Meta.IdentityConflictDiagnostic() != "" {
+				t.Fatalf("unexpected resp=%+v meta=%+v", resp, resp.Meta)
+			}
+		})
 	})
 
 	t.Run("TC-05_cut_stream_reports_observed_output_estimate", func(t *testing.T) {

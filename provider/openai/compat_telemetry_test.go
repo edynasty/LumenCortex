@@ -742,11 +742,11 @@ func TestToolCallsProvenanceDriftErrorsAndCapSafety(t *testing.T) {
 		}
 	})
 
-	t.Run("PRV-01_DRF-01_DRF-02_META-05_provenance_drift_and_inline_cost_isolation", func(t *testing.T) {
+	t.Run("PRV-01_DRF-01_META-05_consistent_alias_and_inline_cost_isolation", func(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "text/event-stream")
 			fmt.Fprint(w, `data: {"id":"chatcmpl-1","model":"deepseek-v4.1-flash","choices":[{"delta":{"content":"a"}}]}`+"\n\n")
-			fmt.Fprint(w, `data: {"id":"chatcmpl-2","model":"deepseek-chat","choices":[{"delta":{"content":"b"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12,"cost":0.00001}}`+"\n\n")
+			fmt.Fprint(w, `data: {"id":"chatcmpl-1","model":"deepseek-v4.1-flash","choices":[{"delta":{"content":"b"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12,"cost":0.00001}}`+"\n\n")
 			fmt.Fprint(w, "data: [DONE]\n\n")
 		}))
 		defer srv.Close()
@@ -756,15 +756,11 @@ func TestToolCallsProvenanceDriftErrorsAndCapSafety(t *testing.T) {
 			t.Fatal(err)
 		}
 		if resp.Meta.Model != "deepseek-v4.1-flash" || resp.Meta.ResponseIDSHA256 != sha256Hex("chatcmpl-1") {
-			t.Fatalf("DRF-02 first observed provenance not preserved: %+v", resp.Meta)
-		}
-		if !slices.Contains(resp.Meta.Diagnostics, protocol.DiagnosticConflictingResponseModel) ||
-			!slices.Contains(resp.Meta.Diagnostics, protocol.DiagnosticConflictingResponseID) {
-			t.Fatalf("DRF-02/META-05 missing canonical conflict diagnostics: %v", resp.Meta.Diagnostics)
+			t.Fatalf("PRV-01 consistent provenance not preserved: %+v", resp.Meta)
 		}
 		for _, d := range resp.Meta.Diagnostics {
-			if strings.HasPrefix(d, "RESPONSE_") {
-				t.Fatalf("duplicate non-canonical alias %q emitted", d)
+			if strings.HasPrefix(d, "RESPONSE_") || d == protocol.DiagnosticConflictingResponseModel || d == protocol.DiagnosticConflictingResponseID {
+				t.Fatalf("unexpected conflict/alias diagnostic %q emitted", d)
 			}
 		}
 		// DRF-01: folding into protocol.Usage never folds inline cost hint.
@@ -774,6 +770,184 @@ func TestToolCallsProvenanceDriftErrorsAndCapSafety(t *testing.T) {
 		if strings.Contains(string(rawUsage), "0.00001") || strings.Contains(string(rawUsage), "CostHint") {
 			t.Fatalf("DRF-01 inline cost hint leaked into Usage JSON: %s", rawUsage)
 		}
+	})
+
+	t.Run("SOL-PROV-01_post_finish_choices_rejected_while_usage_only_accepted", func(t *testing.T) {
+		t.Run("usage_only_after_finish_reason_passes", func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				fmt.Fprint(w, `data: {"id":"r1","model":"m","choices":[{"delta":{"tool_calls":[{"index":0,"id":"c0","type":"function","function":{"name":"list_dir","arguments":"{\"path\":\".\"}"}}]},"finish_reason":"tool_calls"}]}`+"\n\n")
+				fmt.Fprint(w, `data: {"id":"r1","model":"m","choices":[],"usage":{"prompt_tokens":10,"completion_tokens":3,"total_tokens":13}}`+"\n\n")
+				fmt.Fprint(w, "data: [DONE]\n\n")
+			}))
+			defer srv.Close()
+			c, _ := New(Config{BaseURL: srv.URL, Model: "m"})
+			resp, err := c.Complete(context.Background(), request())
+			if err != nil {
+				t.Fatalf("usage-only after finish_reason must pass: %v", err)
+			}
+			if len(resp.Message.ToolCalls) != 1 || resp.Message.ToolCalls[0].Name != "list_dir" || resp.Usage.TotalTokens != 13 {
+				t.Fatalf("unexpected resp=%+v", resp)
+			}
+		})
+
+		postFinishRejects := []struct {
+			name   string
+			chunks []string
+		}{
+			{
+				name: "late_content",
+				chunks: []string{
+					`{"id":"r1","model":"m","choices":[{"delta":{"content":"done"},"finish_reason":"stop"}]}`,
+					`{"id":"r1","model":"m","choices":[{"delta":{"content":"extra"},"finish_reason":null}]}`,
+				},
+			},
+			{
+				name: "late_reasoning",
+				chunks: []string{
+					`{"id":"r1","model":"m","choices":[{"delta":{"content":"done"},"finish_reason":"stop"}]}`,
+					`{"id":"r1","model":"m","choices":[{"delta":{"reasoning_content":"late thought"},"finish_reason":null}]}`,
+				},
+			},
+			{
+				name: "late_tool_call_discards_prior_tool_call",
+				chunks: []string{
+					`{"id":"r1","model":"m","choices":[{"delta":{"tool_calls":[{"index":0,"id":"valid","type":"function","function":{"name":"list_dir","arguments":"{\"path\":\".\"}"}}]},"finish_reason":"tool_calls"}]}`,
+					`{"id":"r1","model":"m","choices":[{"delta":{"tool_calls":[{"index":1,"id":"late","type":"function","function":{"name":"write_file","arguments":"{\"path\":\"late.txt\",\"content\":\"bad\"}"}}]},"finish_reason":null}]}`,
+					`{"id":"r1","model":"m","choices":[],"usage":{"prompt_tokens":10,"completion_tokens":3,"total_tokens":13}}`,
+				},
+			},
+			{
+				name: "late_finish_reason_change",
+				chunks: []string{
+					`{"id":"r1","model":"m","choices":[{"delta":{"content":"done"},"finish_reason":"stop"}]}`,
+					`{"id":"r1","model":"m","choices":[{"delta":{},"finish_reason":"length"}]}`,
+				},
+			},
+			{
+				name: "late_multiple_choices",
+				chunks: []string{
+					`{"id":"r1","model":"m","choices":[{"delta":{"content":"done"},"finish_reason":"stop"}]}`,
+					`{"id":"r1","model":"m","choices":[{"delta":{"content":"a"}},{"delta":{"content":"b"}}]}`,
+				},
+			},
+			{
+				name: "same_chunk_second_choice_after_finish",
+				chunks: []string{
+					`{"id":"r1","model":"m","choices":[{"delta":{"content":"done"},"finish_reason":"stop"},{"delta":{"content":"extra"}}]}`,
+				},
+			},
+		}
+		for _, tc := range postFinishRejects {
+			t.Run(tc.name, func(t *testing.T) {
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Content-Type", "text/event-stream")
+					for _, ch := range tc.chunks {
+						fmt.Fprintf(w, "data: %s\n\n", ch)
+					}
+					fmt.Fprint(w, "data: [DONE]\n\n")
+				}))
+				defer srv.Close()
+				c, _ := New(Config{BaseURL: srv.URL, Model: "m"})
+				resp, err := c.Complete(context.Background(), request())
+				if err == nil {
+					t.Fatalf("%s expected rejection, got resp=%+v", tc.name, resp)
+				}
+				if len(resp.Message.ToolCalls) != 0 || resp.Message.Content != "" {
+					t.Fatalf("%s leaked partial response on rejection: %+v", tc.name, resp)
+				}
+				pe := providerError(t, err)
+				if pe.Class != protocol.ClassAvailability || pe.Reason != protocol.ReasonMalformedResponse ||
+					pe.Diagnostic != protocol.DiagnosticPostFinishNonEmptyChoices || pe.PreSend {
+					t.Fatalf("%s unexpected error: class=%s reason=%s diag=%s preSend=%v err=%v", tc.name, pe.Class, pe.Reason, pe.Diagnostic, pe.PreSend, err)
+				}
+			})
+		}
+
+		t.Run("upstream_error_after_finish_still_rejected", func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				fmt.Fprint(w, `data: {"id":"r1","model":"m","choices":[{"delta":{"tool_calls":[{"index":0,"id":"c0","type":"function","function":{"name":"list_dir","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}`+"\n\n")
+				fmt.Fprint(w, "event: error\ndata: {\"error\":{\"type\":\"server_error\",\"message\":\"backend crashed\"}}\n\n")
+			}))
+			defer srv.Close()
+			c, _ := New(Config{BaseURL: srv.URL, Model: "m"})
+			resp, err := c.Complete(context.Background(), request())
+			if err == nil || len(resp.Message.ToolCalls) != 0 {
+				t.Fatalf("expected error without partial tool calls, resp=%+v err=%v", resp, err)
+			}
+			pe := providerError(t, err)
+			if pe.Class != protocol.ClassAvailability || pe.Reason != protocol.ReasonServerError || pe.PreSend {
+				t.Fatalf("unexpected error classification: %+v", pe)
+			}
+		})
+	})
+
+	t.Run("SOL-PROV-02_openai_identity_drift_rejected_and_initial_missing_allowed", func(t *testing.T) {
+		t.Run("model_drift_rejected_without_tool_calls", func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				fmt.Fprint(w, `data: {"id":"r1","model":"cheap-model","choices":[{"delta":{"tool_calls":[{"index":0,"id":"call1","type":"function","function":{"name":"list_dir","arguments":"{\"path\":\".\"}"}}]},"finish_reason":"tool_calls"}]}`+"\n\n")
+				fmt.Fprint(w, `data: {"id":"r1","model":"expensive-model","choices":[],"usage":{"prompt_tokens":100,"completion_tokens":20,"total_tokens":120}}`+"\n\n")
+				fmt.Fprint(w, "data: [DONE]\n\n")
+			}))
+			defer srv.Close()
+			c, _ := New(Config{BaseURL: srv.URL, Model: "main"})
+			resp, err := c.Complete(context.Background(), request())
+			if err == nil || len(resp.Message.ToolCalls) != 0 || resp.Usage.TotalTokens != 0 {
+				t.Fatalf("model drift must be rejected without partial tool calls or usage: resp=%+v err=%v", resp, err)
+			}
+			pe := providerError(t, err)
+			if pe.Class != protocol.ClassAvailability || pe.Reason != protocol.ReasonMalformedResponse ||
+				pe.Diagnostic != protocol.DiagnosticConflictingResponseModel || pe.PreSend || pe.ObservedOutputTokensEstimate <= 0 {
+				t.Fatalf("unexpected model drift error: %+v", pe)
+			}
+		})
+
+		t.Run("response_id_drift_rejected_without_raw_id_leak", func(t *testing.T) {
+			const rawID1 = "chatcmpl-secret-id-one"
+			const rawID2 = "chatcmpl-secret-id-two"
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				fmt.Fprintf(w, `data: {"id":%q,"model":"m","choices":[{"delta":{"tool_calls":[{"index":0,"id":"c0","type":"function","function":{"name":"write_file","arguments":"{\"path\":\"x\"}"}}]}}]}`+"\n\n", rawID1)
+				fmt.Fprintf(w, `data: {"id":%q,"model":"m","choices":[{"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}`+"\n\n", rawID2)
+				fmt.Fprint(w, "data: [DONE]\n\n")
+			}))
+			defer srv.Close()
+			c, _ := New(Config{BaseURL: srv.URL, Model: "m"})
+			resp, err := c.Complete(context.Background(), request())
+			if err == nil || len(resp.Message.ToolCalls) != 0 || resp.Usage.TotalTokens != 0 {
+				t.Fatalf("id drift must be rejected without partial tool calls or usage: resp=%+v err=%v", resp, err)
+			}
+			pe := providerError(t, err)
+			if pe.Class != protocol.ClassAvailability || pe.Reason != protocol.ReasonMalformedResponse ||
+				pe.Diagnostic != protocol.DiagnosticConflictingResponseID || pe.PreSend {
+				t.Fatalf("unexpected id drift error: %+v", pe)
+			}
+			if strings.Contains(err.Error(), rawID1) || strings.Contains(err.Error(), rawID2) {
+				t.Fatalf("raw response ID leaked into error: %v", err)
+			}
+		})
+
+		t.Run("initial_missing_identity_later_populated_passes", func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				fmt.Fprint(w, `data: {"choices":[{"delta":{"content":"hello "}}]}`+"\n\n")
+				fmt.Fprint(w, `data: {"id":"chatcmpl-late-id","model":"deepseek-v4.1-flash","choices":[{"delta":{"content":"world"},"finish_reason":"stop"}]}`+"\n\n")
+				fmt.Fprint(w, `data: {"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":4,"total_tokens":14}}`+"\n\n")
+				fmt.Fprint(w, "data: [DONE]\n\n")
+			}))
+			defer srv.Close()
+			c, _ := New(Config{BaseURL: srv.URL, Model: "configured-alias"})
+			resp, err := c.Complete(context.Background(), request())
+			if err != nil {
+				t.Fatalf("initial missing identity must not trigger false conflict: %v", err)
+			}
+			if resp.Message.Content != "hello world" || resp.Meta.Model != "deepseek-v4.1-flash" ||
+				resp.Meta.ResponseIDSHA256 != sha256Hex("chatcmpl-late-id") || resp.Meta.IdentityConflictDiagnostic() != "" {
+				t.Fatalf("unexpected resp=%+v meta=%+v", resp, resp.Meta)
+			}
+		})
 	})
 
 	t.Run("ERR-01_ERR-02_SEC-01_SEC-02_structured_stream_errors_and_redaction", func(t *testing.T) {

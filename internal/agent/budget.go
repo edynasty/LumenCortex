@@ -188,6 +188,9 @@ func (s *Spend) recordReview(reviewModel Model, reviewed verify.ReviewResult, re
 			return true, total
 		}
 		s.recordFailedSent(actual, input, reviewed.ObservedOutputTokens)
+		if reviewed.CostUnpriced && actual.Price != nil {
+			s.UnknownCostRequests++
+		}
 		return true, 0
 	}
 	// Custom/fake reviewer that did not resolve a catalog model price directly.

@@ -579,7 +579,9 @@ func thinkingEcho(blocks []json.RawMessage) protocol.Echo {
 // streamEvent is one decoded SSE event. Delta stays raw: it is a content delta for
 // content_block_delta and a stop-reason delta for message_delta.
 type streamEvent struct {
-	Type string `json:"type"`
+	Type  string `json:"type"`
+	ID    string `json:"id"`
+	Model string `json:"model"`
 	// Message carries the metadata and usage of message_start.
 	Message *struct {
 		ID    string        `json:"id"`
@@ -655,23 +657,47 @@ func (b *streamBuilder) reserve(size int) error {
 	return nil
 }
 
+func (b *streamBuilder) recordIdentity(model, id string) error {
+	if m := strings.TrimSpace(model); m != "" {
+		if b.model == "" {
+			b.model = m
+		} else if b.model != m {
+			b.conflictingModel = true
+			return &malformedError{
+				err:        errors.New("provider stream response model changed mid-stream"),
+				diagnostic: protocol.DiagnosticConflictingResponseModel,
+			}
+		}
+	}
+	if rid := strings.TrimSpace(id); rid != "" {
+		if b.responseID == "" {
+			b.responseID = rid
+		} else if b.responseID != rid {
+			b.conflictingID = true
+			return &malformedError{
+				err:        errors.New("provider stream response id changed mid-stream"),
+				diagnostic: protocol.DiagnosticConflictingResponseID,
+			}
+		}
+	}
+	return nil
+}
+
 // apply folds one event into the response under construction.
 func (b *streamBuilder) apply(event streamEvent) error {
+	if event.Type == "error" {
+		if event.Error == nil {
+			return &streamError{errType: "invalid_request_error", message: "the stream failed without an error payload"}
+		}
+		return &streamError{errType: event.Error.Type, message: event.Error.Message}
+	}
 	if event.Message != nil {
-		if model := strings.TrimSpace(event.Message.Model); model != "" {
-			if b.model == "" {
-				b.model = model
-			} else if b.model != model {
-				b.conflictingModel = true
-			}
+		if err := b.recordIdentity(event.Message.Model, event.Message.ID); err != nil {
+			return err
 		}
-		if id := strings.TrimSpace(event.Message.ID); id != "" {
-			if b.responseID == "" {
-				b.responseID = id
-			} else if b.responseID != id {
-				b.conflictingID = true
-			}
-		}
+	}
+	if err := b.recordIdentity(event.Model, event.ID); err != nil {
+		return err
 	}
 	switch event.Type {
 	case "message_start":
@@ -784,11 +810,6 @@ func (b *streamBuilder) apply(event streamEvent) error {
 		}
 	case "message_stop", "ping":
 		// message_stop ends the stream (the reader stops on it); ping is a keepalive.
-	case "error":
-		if event.Error == nil {
-			return &streamError{errType: "invalid_request_error", message: "the stream failed without an error payload"}
-		}
-		return &streamError{errType: event.Error.Type, message: event.Error.Message}
 	default:
 		// Unknown event types are ignored: the API adds keepalives and annotations without notice.
 	}

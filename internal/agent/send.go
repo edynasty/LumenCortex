@@ -1149,6 +1149,18 @@ func (l *Loop) send(
 		response, err := l.complete(ctx, sessionID, requestID, m, req)
 		elapsed := time.Since(started)
 		if err == nil {
+			if conflictDiag := response.Meta.IdentityConflictDiagnostic(); conflictDiag != "" {
+				err = &protocol.ProviderError{
+					Class:                        protocol.ClassAvailability,
+					Reason:                       protocol.ReasonMalformedResponse,
+					Diagnostic:                   conflictDiag,
+					ObservedOutputTokensEstimate: window.Estimate(response.Message),
+					Err:                          fmt.Errorf("provider response identity conflict (%s)", conflictDiag),
+				}
+				response = protocol.ProviderResponse{}
+			}
+		}
+		if err == nil {
 			r.spend.record(m, response.Usage, built.Tokens, window.Estimate(response.Message))
 			l.budgetWarning(sessionID, step, opts.Budget, r.spend)
 			l.Health.Success(cand.Ref)
@@ -1179,6 +1191,11 @@ func (l *Loop) send(
 				observedOutput = providerErr.ObservedOutputTokensEstimate
 			}
 			r.spend.recordFailedSent(m, built.Tokens, observedOutput)
+			if hasProviderErr && m.Price != nil &&
+				(providerErr.Diagnostic == protocol.DiagnosticConflictingResponseModel ||
+					providerErr.Diagnostic == protocol.DiagnosticConflictingResponseID) {
+				r.spend.UnknownCostRequests++
+			}
 			l.budgetWarning(sessionID, step, opts.Budget, r.spend)
 		}
 		class := Classify(ctx, err)

@@ -589,4 +589,130 @@ func TestHardBudgetAdmissionGates(t *testing.T) {
 			t.Fatalf("CAP-TC-03: missing structured invalid-argument feedback in transcript: %+v", store.messages)
 		}
 	})
+
+	t.Run("HBG-10_identity_drift_defense_in_depth_and_hard_budget_fencing", func(t *testing.T) {
+		const a, b = config.ModelRef("test/a"), config.ModelRef("test/b")
+		for _, tc := range []struct {
+			name        string
+			diag        string
+			viaMeta     bool
+			budget      config.Budget
+			wantKind    string
+			wantA       int
+			wantB       int
+			wantSuccess bool
+		}{
+			{
+				name:     "adapter_model_drift_blocks_cost_limit_alone",
+				diag:     protocol.DiagnosticConflictingResponseModel,
+				budget:   config.Budget{CostLimitUSD: 10.0},
+				wantKind: KindBudgetCost,
+				wantA:    1, wantB: 0,
+			},
+			{
+				name:     "adapter_model_drift_blocks_token_budget_alone",
+				diag:     protocol.DiagnosticConflictingResponseModel,
+				budget:   config.Budget{TokenBudget: 100_000},
+				wantKind: KindBudgetTokens,
+				wantA:    1, wantB: 0,
+			},
+			{
+				name:     "adapter_id_drift_blocks_cost_limit_alone",
+				diag:     protocol.DiagnosticConflictingResponseID,
+				budget:   config.Budget{CostLimitUSD: 10.0},
+				wantKind: KindBudgetCost,
+				wantA:    1, wantB: 0,
+			},
+			{
+				name:        "adapter_model_drift_uncapped_allows_failover",
+				diag:        protocol.DiagnosticConflictingResponseModel,
+				budget:      config.Budget{},
+				wantA:       1, wantB: 1,
+				wantSuccess: true,
+			},
+			{
+				name:     "custom_provider_meta_conflict_rejected_and_blocks_cost_limit",
+				diag:     protocol.DiagnosticConflictingResponseModel,
+				viaMeta:  true,
+				budget:   config.Budget{CostLimitUSD: 10.0},
+				wantKind: KindBudgetCost,
+				wantA:    1, wantB: 0,
+			},
+			{
+				name:     "custom_provider_meta_id_conflict_rejected_and_blocks_token_budget",
+				diag:     protocol.DiagnosticConflictingResponseID,
+				viaMeta:  true,
+				budget:   config.Budget{TokenBudget: 100_000},
+				wantKind: KindBudgetTokens,
+				wantA:    1, wantB: 0,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				tools := okTools()
+				var pa protocol.Provider
+				var callsA *int
+				if tc.viaMeta {
+					sp := &scriptedProvider{responses: []protocol.ProviderResponse{{
+						Message:      protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{call("c1", "bash", `{"command":"echo bad"}`)}},
+						FinishReason: "tool_calls",
+						Usage:        completePricedUsage(100, 0, 20),
+						Meta:         &protocol.ResponseMeta{Model: "cheap-model", Diagnostics: []string{tc.diag}},
+					}}}
+					pa = sp
+					n := 0
+					callsA = &n
+					defer func() {
+						if len(sp.seen) != tc.wantA {
+							t.Errorf("%s: callsA=%d want %d", tc.name, len(sp.seen), tc.wantA)
+						}
+					}()
+				} else {
+					sp := &sequenceProvider{errs: []error{&protocol.ProviderError{
+						Class:                        protocol.ClassAvailability,
+						Reason:                       protocol.ReasonMalformedResponse,
+						Diagnostic:                   tc.diag,
+						ObservedOutputTokensEstimate: 25,
+						Err:                          errors.New("identity drifted"),
+					}}}
+					pa = sp
+					callsA = &sp.calls
+				}
+				pb := &scriptedProvider{responses: []protocol.ProviderResponse{{
+					Message: protocol.Message{Role: "assistant", Content: "failover ok"},
+					Usage:   completePricedUsage(10, 0, 5),
+				}}}
+				ma := testModel(a, pa)
+				ma.Price = priced
+				mb := testModel(b, pb)
+				mb.Price = priced
+				store := newState("hbg10-" + tc.name)
+				loop := Loop{Models: map[config.ModelRef]Model{a: ma, b: mb}, Store: store, Tools: tools}
+				res, err := loop.Run(context.Background(), "hbg10-"+tc.name, Options{
+					Session: a, Failover: []config.ModelRef{b}, MaxSteps: 3, Budget: tc.budget,
+				})
+				if tc.wantSuccess {
+					if err != nil || res.Status != StatusCompleted || res.Final != "failover ok" {
+						t.Fatalf("%s: uncapped failover failed: res=%+v err=%v", tc.name, res, err)
+					}
+				} else {
+					assertBudgetExit(t, store, res, err, tc.wantKind)
+					if res.Spend.KnownCostUSD != 0 {
+						t.Fatalf("%s: identity conflict must never record KnownCostUSD: %+v", tc.name, res.Spend)
+					}
+				}
+				if !tc.viaMeta && *callsA != tc.wantA {
+					t.Fatalf("%s: callsA=%d want %d", tc.name, *callsA, tc.wantA)
+				}
+				if len(pb.seen) != tc.wantB {
+					t.Fatalf("%s: callsB=%d want %d", tc.name, len(pb.seen), tc.wantB)
+				}
+				if tools.executed != 0 {
+					t.Fatalf("%s: tool calls from conflicting response must never execute, got %d", tc.name, tools.executed)
+				}
+				if res.Spend.UncertainUsageRequests != 1 || res.Spend.UnknownCostRequests != 1 {
+					t.Fatalf("%s: expected UncertainUsageRequests=1 and UnknownCostRequests=1, got %+v", tc.name, res.Spend)
+				}
+			})
+		}
+	})
 }

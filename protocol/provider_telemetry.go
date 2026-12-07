@@ -47,6 +47,7 @@ const (
 	DiagnosticWrongContentTypeNonStreamJSON            = "WRONG_CONTENT_TYPE_NON_STREAM_JSON"
 	DiagnosticMalformedToolCallMissingName             = "MALFORMED_TOOL_CALL_MISSING_NAME"
 	DiagnosticMalformedToolCallDelta                   = "MALFORMED_TOOL_CALL_DELTA"
+	DiagnosticPostFinishNonEmptyChoices                = "POST_FINISH_NON_EMPTY_CHOICES"
 )
 
 // OutputUsage captures normalized output-token sub-buckets. Reasoning tokens are
@@ -62,8 +63,10 @@ type OutputUsage struct {
 //
 // Pre-randomization preregistration gates (such as tokenizer/placebo length-balance
 // verification) are non-substitutable causal preconditions that require verified
-// ResponseMeta.Model without DiagnosticConflictingResponseModel alongside
-// CompleteInputs == 1 and valid input/cache buckets.
+// ResponseMeta.Model alongside CompleteInputs == 1 and valid input/cache buckets.
+// Intra-stream response model or ID conflicts (DiagnosticConflictingResponseModel,
+// DiagnosticConflictingResponseID) are rejected at the adapter and runtime boundaries
+// rather than returned as valid responses.
 type ResponseMeta struct {
 	Model            string `json:"model,omitempty"`
 	ResponseIDSHA256 string `json:"responseIdSha256,omitempty"`
@@ -86,4 +89,19 @@ func (m *ResponseMeta) AppendDiagnostic(code string) {
 		return
 	}
 	m.Diagnostics = append(m.Diagnostics, code)
+}
+
+// IdentityConflictDiagnostic returns the first intra-stream response identity conflict
+// diagnostic recorded on m, or "" when no identity conflict is present.
+func (m *ResponseMeta) IdentityConflictDiagnostic() string {
+	if m == nil {
+		return ""
+	}
+	if slices.Contains(m.Diagnostics, DiagnosticConflictingResponseModel) {
+		return DiagnosticConflictingResponseModel
+	}
+	if slices.Contains(m.Diagnostics, DiagnosticConflictingResponseID) {
+		return DiagnosticConflictingResponseID
+	}
+	return ""
 }
