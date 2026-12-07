@@ -624,10 +624,10 @@ func TestHardBudgetAdmissionGates(t *testing.T) {
 				wantA:    1, wantB: 0,
 			},
 			{
-				name:        "adapter_model_drift_uncapped_allows_failover",
-				diag:        protocol.DiagnosticConflictingResponseModel,
-				budget:      config.Budget{},
-				wantA:       1, wantB: 1,
+				name:   "adapter_model_drift_uncapped_allows_failover",
+				diag:   protocol.DiagnosticConflictingResponseModel,
+				budget: config.Budget{},
+				wantA:  1, wantB: 1,
 				wantSuccess: true,
 			},
 			{
