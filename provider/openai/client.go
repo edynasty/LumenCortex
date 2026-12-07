@@ -1,24 +1,37 @@
 package openai
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/edynasty/LumenCortex/internal/diag"
 	"github.com/edynasty/LumenCortex/protocol"
 	"github.com/edynasty/LumenCortex/provider/internal/retryafter"
+	"github.com/edynasty/LumenCortex/provider/internal/sse"
 )
 
-const defaultMaxResponseBytes = int64(8 << 20)
+const (
+	defaultMaxResponseBytes          = int64(8 << 20)
+	defaultPostFinishGraceTimeout    = 1500 * time.Millisecond
+	defaultPostFinishMaxBytes        = int64(64 << 10)
+	defaultPostTerminalDrainTimeout  = 250 * time.Millisecond
+	defaultPostTerminalDrainMaxBytes = int64(4 << 10)
+)
+
+var (
+	errPostFinishGraceExpired   = errors.New("post-finish grace window expired")
+	errPostTerminalDrainTimeout = errors.New("post-terminal EOF drain timed out")
+)
 
 type Config struct {
 	Endpoint         string
@@ -37,22 +50,38 @@ type Config struct {
 	// RequestTimeout caps each HTTP attempt from send to the last byte; 0 means no cap.
 	RequestTimeout time.Duration
 	// IdleTimeout ends an attempt that receives nothing for this long: before the headers and
-	// between body reads. 0 means no idle cap.
+	// between body reads during Phase 0. 0 means no idle cap.
 	IdleTimeout time.Duration
+	// PostFinishGraceTimeout bounds Phase 1 waiting for trailing usage/[DONE] after finish_reason.
+	// Non-resettable absolute timer; 0 uses defaultPostFinishGraceTimeout (1500ms).
+	PostFinishGraceTimeout time.Duration
+	// PostFinishMaxBytes bounds Phase 1 bytes after finish_reason (including framer-buffered bytes).
+	// 0 uses defaultPostFinishMaxBytes (64 KiB).
+	PostFinishMaxBytes int64
+	// PostTerminalDrainTimeout bounds Phase 2 EOF drain after [DONE].
+	// Non-resettable absolute timer; 0 uses defaultPostTerminalDrainTimeout (250ms).
+	PostTerminalDrainTimeout time.Duration
+	// PostTerminalDrainMaxBytes bounds Phase 2 EOF drain bytes (including framer-buffered bytes).
+	// 0 uses defaultPostTerminalDrainMaxBytes (4 KiB).
+	PostTerminalDrainMaxBytes int64
 }
 
 type Client struct {
-	endpoint         string
-	apiKey           string
-	model            string
-	httpClient       *http.Client
-	headers          map[string]string
-	stream           bool
-	maxResponseBytes int64
-	reasoningFormat  string
-	echo             string
-	requestTimeout   time.Duration
-	idleTimeout      time.Duration
+	endpoint                  string
+	apiKey                    string
+	model                     string
+	httpClient                *http.Client
+	headers                   map[string]string
+	stream                    bool
+	maxResponseBytes          int64
+	reasoningFormat           string
+	echo                      string
+	requestTimeout            time.Duration
+	idleTimeout               time.Duration
+	postFinishGraceTimeout    time.Duration
+	postFinishMaxBytes        int64
+	postTerminalDrainTimeout  time.Duration
+	postTerminalDrainMaxBytes int64
 	// secrets are the credential values this client sends, redacted from every error text built
 	// from what the server returned.
 	secrets []string
@@ -113,23 +142,43 @@ func New(cfg Config) (*Client, error) {
 	if maxResponseBytes <= 0 {
 		maxResponseBytes = defaultMaxResponseBytes
 	}
+	postFinishGraceTimeout := cfg.PostFinishGraceTimeout
+	if postFinishGraceTimeout <= 0 {
+		postFinishGraceTimeout = defaultPostFinishGraceTimeout
+	}
+	postFinishMaxBytes := cfg.PostFinishMaxBytes
+	if postFinishMaxBytes <= 0 {
+		postFinishMaxBytes = defaultPostFinishMaxBytes
+	}
+	postTerminalDrainTimeout := cfg.PostTerminalDrainTimeout
+	if postTerminalDrainTimeout <= 0 {
+		postTerminalDrainTimeout = defaultPostTerminalDrainTimeout
+	}
+	postTerminalDrainMaxBytes := cfg.PostTerminalDrainMaxBytes
+	if postTerminalDrainMaxBytes <= 0 {
+		postTerminalDrainMaxBytes = defaultPostTerminalDrainMaxBytes
+	}
 	headers := map[string]string{}
 	for key, value := range cfg.Headers {
 		headers[key] = value
 	}
 	return &Client{
-		endpoint:         endpoint,
-		apiKey:           cfg.APIKey,
-		model:            cfg.Model,
-		httpClient:       httpClient,
-		headers:          headers,
-		stream:           !cfg.DisableStreaming,
-		maxResponseBytes: maxResponseBytes,
-		reasoningFormat:  strings.TrimSpace(cfg.ReasoningFormat),
-		echo:             strings.TrimSpace(cfg.ReasoningEcho),
-		requestTimeout:   cfg.RequestTimeout,
-		idleTimeout:      cfg.IdleTimeout,
-		secrets:          errorSecrets(cfg.APIKey, headers),
+		endpoint:                  endpoint,
+		apiKey:                    cfg.APIKey,
+		model:                     cfg.Model,
+		httpClient:                httpClient,
+		headers:                   headers,
+		stream:                    !cfg.DisableStreaming,
+		maxResponseBytes:          maxResponseBytes,
+		reasoningFormat:           strings.TrimSpace(cfg.ReasoningFormat),
+		echo:                      strings.TrimSpace(cfg.ReasoningEcho),
+		requestTimeout:            cfg.RequestTimeout,
+		idleTimeout:               cfg.IdleTimeout,
+		postFinishGraceTimeout:    postFinishGraceTimeout,
+		postFinishMaxBytes:        postFinishMaxBytes,
+		postTerminalDrainTimeout:  postTerminalDrainTimeout,
+		postTerminalDrainMaxBytes: postTerminalDrainMaxBytes,
+		secrets:                   errorSecrets(cfg.APIKey, headers),
 	}, nil
 }
 
@@ -175,7 +224,7 @@ func (c *Client) Model() string { return c.model }
 // *protocol.ProviderError: the adapter classifies, the loop only reads the class.
 func (c *Client) Complete(ctx context.Context, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
 	if err := ctx.Err(); err != nil {
-		return protocol.ProviderResponse{}, &protocol.ProviderError{Class: protocol.ClassCancelled, Err: err}
+		return protocol.ProviderResponse{}, &protocol.ProviderError{Class: protocol.ClassCancelled, PreSend: true, Err: err}
 	}
 	response, err := c.completeOnce(ctx, req)
 	if err == nil {
@@ -189,88 +238,155 @@ func (c *Client) Complete(ctx context.Context, req protocol.ProviderRequest) (pr
 // 649,063 prompt tokens passed, 675K was refused with it).
 var capacityMarkers = []string{"context_length_exceeded", "maximum context length", "context length exceeded", "prompt is too long", "too many tokens", "content too long"}
 
-// classify maps one failed attempt to a class and a reason (design §4.5, in this order):
-//
-//  1. the run context is done → cancelled;
-//  2. a request the adapter could not build, or a reply the provider withheld → bad_request;
-//  3. a TimeoutError → availability/timeout; a cut stream, a stream error event or an interrupted
-//     generation → availability/stream_incomplete; an undecodable 2xx body or leaked tool-call
-//     delimiters → availability/malformed_response; any other error → availability/transport;
-//  4. HTTP 413, or 400 whose body names a capacity marker → capacity;
-//  5. HTTP 401, 403 → auth;
-//  6. HTTP 408 (timeout), 409 (conflict), 429 (rate_limited), 503 (overloaded), other 5xx
-//     (server_error) → availability;
-//  7. any other status → bad_request.
-//
-// The error carries the provider's Retry-After, 0 when there is none, and the HTTP status.
 func classify(ctx context.Context, err error) *protocol.ProviderError {
+	observedOut := 0
+	var obs *observedOutputError
+	if errors.As(err, &obs) {
+		observedOut = obs.observedOutEst
+	}
 	if ctx.Err() != nil {
-		return &protocol.ProviderError{Class: protocol.ClassCancelled, Err: err}
+		return &protocol.ProviderError{
+			Class:                        protocol.ClassCancelled,
+			ObservedOutputTokensEstimate: observedOut,
+			Err:                          err,
+		}
 	}
 	var httpErr *HTTPError
-	if !errors.As(err, &httpErr) {
-		return &protocol.ProviderError{Class: classOf(err), Reason: reasonOf(err), Err: err}
+	if errors.As(err, &httpErr) {
+		out := &protocol.ProviderError{
+			Status:                       httpErr.StatusCode,
+			RetryAfter:                   httpErr.RetryAfter,
+			ObservedOutputTokensEstimate: observedOut,
+			Err:                          err,
+		}
+		code, body := httpErr.StatusCode, strings.ToLower(httpErr.Body)
+		switch {
+		case code == http.StatusRequestEntityTooLarge:
+			out.Class = protocol.ClassCapacity
+		case code == http.StatusBadRequest && containsAny(body, capacityMarkers):
+			out.Class = protocol.ClassCapacity
+		case code == http.StatusUnauthorized || code == http.StatusForbidden:
+			out.Class = protocol.ClassAuth
+		case code == http.StatusRequestTimeout:
+			out.Class, out.Reason = protocol.ClassAvailability, protocol.ReasonTimeout
+		case code == http.StatusConflict:
+			out.Class, out.Reason = protocol.ClassAvailability, protocol.ReasonConflict
+		case code == http.StatusTooManyRequests:
+			out.Class, out.Reason = protocol.ClassAvailability, protocol.ReasonRateLimited
+		case code == http.StatusServiceUnavailable:
+			out.Class, out.Reason = protocol.ClassAvailability, protocol.ReasonOverloaded
+		case code >= 500:
+			out.Class, out.Reason = protocol.ClassAvailability, protocol.ReasonServerError
+		default:
+			out.Class = protocol.ClassBadRequest
+		}
+		return out
 	}
-	out := &protocol.ProviderError{Status: httpErr.StatusCode, RetryAfter: httpErr.RetryAfter, Err: err}
-	code, body := httpErr.StatusCode, strings.ToLower(httpErr.Body)
+
+	out := &protocol.ProviderError{
+		ObservedOutputTokensEstimate: observedOut,
+		Err:                          err,
+	}
+	var (
+		bodyErr   *bodyClassError
+		streamErr *streamError
+		bad       *badRequestError
+		timeout   *TimeoutError
+		malformed *malformedError
+	)
 	switch {
-	case code == http.StatusRequestEntityTooLarge:
-		out.Class = protocol.ClassCapacity
-	case code == http.StatusBadRequest && containsAny(body, capacityMarkers):
-		out.Class = protocol.ClassCapacity
-	case code == http.StatusUnauthorized || code == http.StatusForbidden:
-		out.Class = protocol.ClassAuth
-	case code == http.StatusRequestTimeout:
-		out.Class, out.Reason = protocol.ClassAvailability, protocol.ReasonTimeout
-	case code == http.StatusConflict:
-		out.Class, out.Reason = protocol.ClassAvailability, protocol.ReasonConflict
-	case code == http.StatusTooManyRequests:
-		out.Class, out.Reason = protocol.ClassAvailability, protocol.ReasonRateLimited
-	case code == http.StatusServiceUnavailable:
-		out.Class, out.Reason = protocol.ClassAvailability, protocol.ReasonOverloaded
-	case code >= 500:
-		out.Class, out.Reason = protocol.ClassAvailability, protocol.ReasonServerError
-	default:
+	case errors.As(err, &bodyErr):
+		out.Class = bodyErr.class
+		out.Reason = bodyErr.reason
+		out.Diagnostic = bodyErr.diagnostic
+	case errors.As(err, &streamErr):
+		out.Class, out.Reason = classifyStreamError(streamErr)
+		out.Diagnostic = streamErr.diagnostic
+	case errors.As(err, &bad):
 		out.Class = protocol.ClassBadRequest
+		out.PreSend = bad.preSend
+	case errors.As(err, &timeout):
+		out.Class, out.Reason = protocol.ClassAvailability, protocol.ReasonTimeout
+	case errors.Is(err, errStreamCut), errors.Is(err, errInterrupted):
+		out.Class, out.Reason = protocol.ClassAvailability, protocol.ReasonStreamIncomplete
+	case errors.As(err, &malformed):
+		out.Class, out.Reason = protocol.ClassAvailability, protocol.ReasonMalformedResponse
+		out.Diagnostic = malformed.diagnostic
+	case errors.Is(err, errMalformedDSMLToolStop):
+		out.Class, out.Reason = protocol.ClassAvailability, protocol.ReasonMalformedResponse
+	default:
+		out.Class, out.Reason = protocol.ClassAvailability, protocol.ReasonTransport
 	}
 	return out
 }
 
-// classOf is the class of an error that is not an HTTP status: bad_request when the request could not
-// be built or the reply was withheld, availability otherwise.
-func classOf(err error) protocol.ErrorClass {
-	var bad *badRequestError
-	if errors.As(err, &bad) {
-		return protocol.ClassBadRequest
+func classifyStreamError(se *streamError) (protocol.ErrorClass, protocol.Reason) {
+	t := strings.ToLower(strings.TrimSpace(se.Type))
+	c := strings.ToLower(strings.TrimSpace(se.Code))
+	m := strings.ToLower(strings.TrimSpace(se.Message))
+	for _, key := range []string{t, c} {
+		switch key {
+		case "authentication_error", "permission_error", "invalid_api_key":
+			return protocol.ClassAuth, ""
+		case "context_length_exceeded":
+			return protocol.ClassCapacity, ""
+		case "rate_limit_error", "rate_limit_exceeded":
+			return protocol.ClassAvailability, protocol.ReasonRateLimited
+		case "overloaded_error", "overloaded":
+			return protocol.ClassAvailability, protocol.ReasonOverloaded
+		case "server_error", "api_error", "internal_error":
+			return protocol.ClassAvailability, protocol.ReasonServerError
+		case "timeout_error", "timeout":
+			return protocol.ClassAvailability, protocol.ReasonTimeout
+		case "invalid_request_error", "insufficient_quota", "model_not_found":
+			if containsAny(m, capacityMarkers) {
+				return protocol.ClassCapacity, ""
+			}
+			return protocol.ClassBadRequest, ""
+		}
 	}
-	return protocol.ClassAvailability
+	if containsAny(m, capacityMarkers) {
+		return protocol.ClassCapacity, ""
+	}
+	// upstream_error, empty {}, and unknown mid-stream errors retain legacy
+	// ClassAvailability / ReasonStreamIncomplete compatibility.
+	return protocol.ClassAvailability, protocol.ReasonStreamIncomplete
 }
 
-// reasonOf refines an availability error that is not an HTTP status.
-func reasonOf(err error) protocol.Reason {
-	var (
-		bad       *badRequestError
-		timeout   *TimeoutError
-		stream    *streamError
-		malformed *malformedError
-	)
-	switch {
-	case errors.As(err, &bad):
-		return ""
-	case errors.As(err, &timeout):
-		return protocol.ReasonTimeout
-	case errors.Is(err, errStreamCut), errors.Is(err, errInterrupted), errors.As(err, &stream):
-		return protocol.ReasonStreamIncomplete
-	case errors.As(err, &malformed), errors.Is(err, errMalformedDSMLToolStop):
-		return protocol.ReasonMalformedResponse
-	default:
-		return protocol.ReasonTransport
+type bodyClassError struct {
+	class      protocol.ErrorClass
+	reason     protocol.Reason
+	diagnostic string
+	err        error
+}
+
+func (e *bodyClassError) Error() string { return e.err.Error() }
+func (e *bodyClassError) Unwrap() error { return e.err }
+
+type observedOutputError struct {
+	err            error
+	observedOutEst int
+}
+
+func (e *observedOutputError) Error() string { return e.err.Error() }
+func (e *observedOutputError) Unwrap() error { return e.err }
+
+func wrapObservedOutput(err error, observedBytes int64) error {
+	if err == nil || observedBytes <= 0 {
+		return err
+	}
+	return &observedOutputError{
+		err:            err,
+		observedOutEst: observedOutputTokens(observedBytes),
 	}
 }
 
 // malformedError is a 2xx body that is not a response: undecodable JSON, a body past the byte limit,
 // a reply with no choices or a nameless tool call.
-type malformedError struct{ err error }
+type malformedError struct {
+	err        error
+	diagnostic string
+}
 
 func (e *malformedError) Error() string { return e.err.Error() }
 func (e *malformedError) Unwrap() error { return e.err }
@@ -281,11 +397,13 @@ func malformed(err error) error {
 	var (
 		bad    *badRequestError
 		stream *streamError
+		body   *bodyClassError
+		malf   *malformedError
 	)
-	if errors.As(err, &bad) || errors.As(err, &stream) || errors.Is(err, errInterrupted) {
+	if errors.As(err, &bad) || errors.As(err, &stream) || errors.As(err, &body) || errors.As(err, &malf) || errors.Is(err, errInterrupted) {
 		return err
 	}
-	return &malformedError{err}
+	return &malformedError{err: err}
 }
 
 func containsAny(s string, needles []string) bool {
@@ -297,34 +415,61 @@ func containsAny(s string, needles []string) bool {
 	return false
 }
 
-// badRequestError is a request the adapter could not even build; retrying or failing over cannot help.
-type badRequestError struct{ err error }
+// badRequestError is a request the adapter could not build or a withheld reply; retrying or failing
+// over cannot help. preSend is true ONLY for local failures before httpClient.Do.
+type badRequestError struct {
+	err     error
+	preSend bool
+}
 
 func (e *badRequestError) Error() string { return e.err.Error() }
 func (e *badRequestError) Unwrap() error { return e.err }
 
-// activityReader reports every read that returned bytes, which resets the idle timer.
+// activityReader reports every read that returned bytes during Phase 0, which resets the idle timer.
+// Once paused is set (entering Phase 1 grace or Phase 2 drain), reads no longer reset idleTimeout.
 type activityReader struct {
-	r     io.Reader
-	touch func()
+	r      io.Reader
+	touch  func()
+	paused *atomic.Bool
 }
 
 func (a activityReader) Read(p []byte) (int, error) {
 	n, err := a.r.Read(p)
-	if n > 0 {
+	if n > 0 && (a.paused == nil || !a.paused.Load()) {
 		a.touch()
+	}
+	return n, err
+}
+
+// countingReader enforces maxResponseBytes across the entire streaming body.
+type countingReader struct {
+	r        io.Reader
+	maxBytes int64
+	read     int64
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	if n > 0 {
+		c.read += int64(n)
+		if c.read > c.maxBytes {
+			return 0, malformed(fmt.Errorf("provider stream exceeded %d bytes", c.maxBytes))
+		}
 	}
 	return n, err
 }
 
 func (c *Client) completeOnce(ctx context.Context, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
 	if req.ReasoningEffort != "" && c.EffortEncoding(req.ReasoningEffort) == "" {
-		return protocol.ProviderResponse{}, &badRequestError{fmt.Errorf("reasoning effort %q is not supported by this wire encoding", req.ReasoningEffort)}
+		return protocol.ProviderResponse{}, &badRequestError{
+			err:     fmt.Errorf("reasoning effort %q is not supported by this wire encoding", req.ReasoningEffort),
+			preSend: true,
+		}
 	}
 	wireReq := requestFromProtocol(c.model, req, c.stream, c.reasoningFormat, c.echo)
 	body, err := json.Marshal(wireReq)
 	if err != nil {
-		return protocol.ProviderResponse{}, &badRequestError{err}
+		return protocol.ProviderResponse{}, &badRequestError{err: err, preSend: true}
 	}
 	// The attempt gets its own cancellable context so a timeout can cancel it with a cause. The
 	// cause is read back below; the run context itself is never cancelled from here.
@@ -336,18 +481,33 @@ func (c *Client) completeOnce(ctx context.Context, req protocol.ProviderRequest)
 		})
 		defer timer.Stop()
 	}
+	var idlePaused atomic.Bool
 	touch := func() {}
+	stopIdle := func() { idlePaused.Store(true) }
 	if c.idleTimeout > 0 {
 		idle := time.AfterFunc(c.idleTimeout, func() {
 			cancel(&TimeoutError{Kind: "idle", After: c.idleTimeout})
 		})
 		defer idle.Stop()
-		touch = func() { idle.Reset(c.idleTimeout) }
+		touch = func() {
+			if !idlePaused.Load() {
+				idle.Reset(c.idleTimeout)
+			}
+		}
+		stopIdle = func() {
+			idlePaused.Store(true)
+			idle.Stop()
+		}
 	}
-	// timeoutOr turns the error of a cancelled attempt into the timeout that cancelled it.
+	// timeoutOr turns the error of a cancelled attempt into the timeout that cancelled it,
+	// preserving any observedOutputError wrapper.
 	timeoutOr := func(err error) error {
 		var timeout *TimeoutError
 		if ctx.Err() == nil && errors.As(context.Cause(attemptCtx), &timeout) {
+			var obs *observedOutputError
+			if errors.As(err, &obs) {
+				return &observedOutputError{err: timeout, observedOutEst: obs.observedOutEst}
+			}
 			return timeout
 		}
 		return err
@@ -355,7 +515,7 @@ func (c *Client) completeOnce(ctx context.Context, req protocol.ProviderRequest)
 
 	httpReq, err := http.NewRequestWithContext(attemptCtx, http.MethodPost, c.endpoint, bytes.NewReader(body))
 	if err != nil {
-		return protocol.ProviderResponse{}, &badRequestError{err}
+		return protocol.ProviderResponse{}, &badRequestError{err: err, preSend: true}
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Accept", "application/json")
@@ -378,10 +538,13 @@ func (c *Client) completeOnce(ctx context.Context, req protocol.ProviderRequest)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return protocol.ProviderResponse{}, timeoutOr(c.readHTTPError(resp))
 	}
-	reader := activityReader{r: resp.Body, touch: touch}
+	if err := c.validateContentType(resp); err != nil {
+		return protocol.ProviderResponse{}, timeoutOr(err)
+	}
+	reader := activityReader{r: resp.Body, touch: touch, paused: &idlePaused}
 	var out protocol.ProviderResponse
 	if c.stream {
-		out, err = c.readStream(reader)
+		out, err = c.readStream(ctx, attemptCtx, cancel, stopIdle, reader)
 	} else {
 		out, err = c.readJSON(reader)
 	}
@@ -398,6 +561,97 @@ func (c *Client) completeOnce(ctx context.Context, req protocol.ProviderRequest)
 		return protocol.ProviderResponse{}, errMalformedDSMLToolStop
 	}
 	return out, nil
+}
+
+func (c *Client) validateContentType(resp *http.Response) error {
+	rawCT := strings.TrimSpace(resp.Header.Get("Content-Type"))
+	if rawCT == "" {
+		return &malformedError{
+			err:        errors.New("provider 2xx response missing Content-Type header"),
+			diagnostic: protocol.DiagnosticMissingContentTypeHeader,
+		}
+	}
+	mediaType, _, err := mime.ParseMediaType(rawCT)
+	if err != nil {
+		return &malformedError{
+			err:        fmt.Errorf("provider 2xx response malformed Content-Type header %q: %w", c.redact(rawCT), err),
+			diagnostic: protocol.DiagnosticMalformedContentTypeHeader,
+		}
+	}
+	mediaType = strings.ToLower(strings.TrimSpace(mediaType))
+	if c.stream {
+		if mediaType == "text/event-stream" {
+			return nil
+		}
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		snippet := c.redact(strings.TrimSpace(string(raw)))
+		if mediaType == "application/json" || strings.HasSuffix(mediaType, "+json") {
+			if se := c.parseJSONErrorEnvelope(raw, protocol.DiagnosticWrongContentTypeJSONError); se != nil {
+				return se
+			}
+			return &malformedError{
+				err:        fmt.Errorf("provider returned non-streaming JSON Content-Type %q for streaming request", mediaType),
+				diagnostic: protocol.DiagnosticWrongContentTypeNonStreamJSON,
+			}
+		}
+		return c.classifyNonSSEBody(snippet, mediaType, protocol.DiagnosticWrongContentType)
+	}
+	if mediaType == "application/json" || strings.HasSuffix(mediaType, "+json") {
+		return nil
+	}
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	snippet := c.redact(strings.TrimSpace(string(raw)))
+	return c.classifyNonSSEBody(snippet, mediaType, protocol.DiagnosticWrongContentType)
+}
+
+func (c *Client) parseJSONErrorEnvelope(raw []byte, diagnostic string) *streamError {
+	var wrapped struct {
+		Error *streamErrorPayload `json:"error"`
+	}
+	if json.Unmarshal(raw, &wrapped) == nil && wrapped.Error != nil {
+		p := c.redactErrorPayload(*wrapped.Error)
+		return &streamError{streamErrorPayload: p, diagnostic: diagnostic}
+	}
+	return nil
+}
+
+func (c *Client) redactErrorPayload(p streamErrorPayload) streamErrorPayload {
+	p.Type = c.redact(p.Type)
+	p.Code = c.redact(p.Code)
+	p.Param = c.redact(p.Param)
+	p.Message = c.redact(p.Message)
+	return p
+}
+
+func (c *Client) classifyNonSSEBody(snippet, mediaType, diagnostic string) error {
+	redacted := c.redact(strings.TrimSpace(snippet))
+	if len(redacted) > 512 {
+		redacted = redacted[:512]
+	}
+	lower := strings.ToLower(redacted)
+	reason := protocol.ReasonMalformedResponse
+	switch {
+	case strings.Contains(lower, "429") || strings.Contains(lower, "too many requests") || strings.Contains(lower, "rate limit"):
+		reason = protocol.ReasonRateLimited
+	case strings.Contains(lower, "502") || strings.Contains(lower, "503") || strings.Contains(lower, "504") ||
+		strings.Contains(lower, "bad gateway") || strings.Contains(lower, "service unavailable") || strings.Contains(lower, "gateway timeout"):
+		reason = protocol.ReasonServerError
+	case mediaType == "text/html":
+		reason = protocol.ReasonServerError
+	}
+	msg := fmt.Sprintf("provider returned unexpected %s body", diagnostic)
+	if mediaType != "" {
+		msg = fmt.Sprintf("provider returned unexpected Content-Type %q (%s)", mediaType, diagnostic)
+	}
+	if redacted != "" {
+		msg += ": " + redacted
+	}
+	return &bodyClassError{
+		class:      protocol.ClassAvailability,
+		reason:     reason,
+		diagnostic: diagnostic,
+		err:        errors.New(msg),
+	}
 }
 
 var errMalformedDSMLToolStop = errors.New("provider returned malformed tool-call delimiters as assistant text without structured tool_calls")
@@ -432,54 +686,194 @@ func (c *Client) readJSON(body io.Reader) (protocol.ProviderResponse, error) {
 	return out, nil
 }
 
-// readStream folds the SSE chunks into one response. The stream is complete at a finish_reason or
-// at [DONE]; one that ends with neither, or carries an error event, is an error (design §4.5:
-// availability), so a partial response never reaches the loop.
-func (c *Client) readStream(body io.Reader) (protocol.ProviderResponse, error) {
-	reader := bufio.NewReader(io.LimitReader(body, c.maxResponseBytes+1))
+// readStream folds the SSE chunks via the shared bounded WHATWG SSE framer.
+// Phase 0 reads until finish_reason or [DONE]. After finish_reason without [DONE],
+// Phase 1 runs a non-resettable wall-clock and byte-bounded grace window (1500ms / 64 KiB)
+// to capture trailing usage and reject pre-terminal errors. After [DONE], Phase 2 runs
+// a non-resettable bounded EOF drain (250ms / 4 KiB) to let clean proxies finish without
+// premature close. Parent cancellation is authoritative in every phase.
+func (c *Client) readStream(
+	ctx context.Context,
+	attemptCtx context.Context,
+	cancel context.CancelCauseFunc,
+	stopIdle func(),
+	body io.Reader,
+) (protocol.ProviderResponse, error) {
+	cr := &countingReader{r: body, maxBytes: c.maxResponseBytes}
+	sseReader := sse.NewReader(cr, sse.Config{})
 	builder := streamBuilder{maxBytes: c.maxResponseBytes}
-	var consumed int64
-	done := false
+
+	var (
+		done                bool
+		graceActive         bool
+		graceCapped         bool
+		graceTimer          *time.Timer
+		drainStatus         string
+		extraDiags          []string
+		eofWithoutBlankLine bool
+	)
+	defer func() {
+		if graceTimer != nil {
+			graceTimer.Stop()
+		}
+	}()
+
 	for {
-		line, err := reader.ReadString(10)
-		consumed += int64(len(line))
-		if consumed > c.maxResponseBytes {
-			return protocol.ProviderResponse{}, malformed(fmt.Errorf("provider stream exceeded %d bytes", c.maxResponseBytes))
-		}
-		if len(line) > 0 {
-			trimmed := strings.TrimSpace(line)
-			if strings.HasPrefix(trimmed, "data:") {
-				payload := strings.TrimSpace(strings.TrimPrefix(trimmed, "data:"))
-				if payload == "[DONE]" {
-					done = true
-					break
-				}
-				if payload != "" {
-					var event streamResponse
-					if decodeErr := json.Unmarshal([]byte(payload), &event); decodeErr != nil {
-						return protocol.ProviderResponse{}, malformed(decodeErr)
-					}
-					if event.Error != nil {
-						event.Error.Type = c.redact(event.Error.Type)
-						event.Error.Message = c.redact(event.Error.Message)
-					}
-					if applyErr := builder.apply(event); applyErr != nil {
-						return protocol.ProviderResponse{}, malformed(applyErr)
-					}
-				}
-			}
-		}
+		ev, err := sseReader.Next()
 		if err != nil {
 			if errors.Is(err, io.EOF) {
 				break
 			}
-			return protocol.ProviderResponse{}, err
+			if ctx.Err() != nil {
+				return protocol.ProviderResponse{}, wrapObservedOutput(ctx.Err(), builder.observedOutputBytes)
+			}
+			if graceActive {
+				if errors.Is(err, sse.ErrByteLimitExceeded) {
+					graceCapped = true
+					drainStatus = protocol.DrainStatusCapExceeded
+					extraDiags = append(extraDiags, protocol.DiagnosticPostFinishGraceCapExceeded)
+					break
+				}
+				if errors.Is(context.Cause(attemptCtx), errPostFinishGraceExpired) {
+					graceCapped = true
+					drainStatus = protocol.DrainStatusTimeoutClosed
+					extraDiags = append(extraDiags, protocol.DiagnosticPostFinishGraceTimeout)
+					break
+				}
+			}
+			if errors.Is(err, sse.ErrLineTooLong) || errors.Is(err, sse.ErrEventTooLarge) {
+				return protocol.ProviderResponse{}, wrapObservedOutput(malformed(err), builder.observedOutputBytes)
+			}
+			return protocol.ProviderResponse{}, wrapObservedOutput(err, builder.observedOutputBytes)
+		}
+
+		if !ev.HadTerminatingBlankLine {
+			eofWithoutBlankLine = true
+		}
+		payload := strings.TrimSpace(ev.Data)
+		if payload == "" {
+			continue
+		}
+		if payload == "[DONE]" {
+			done = true
+			break
+		}
+		if strings.EqualFold(ev.Type, "error") {
+			return protocol.ProviderResponse{}, wrapObservedOutput(c.parseSSEErrorEvent(payload), builder.observedOutputBytes)
+		}
+		var event streamResponse
+		if decodeErr := json.Unmarshal([]byte(payload), &event); decodeErr != nil {
+			if !ev.HadTerminatingBlankLine && !builder.finished {
+				return protocol.ProviderResponse{}, wrapObservedOutput(fmt.Errorf("%w: %v", errStreamCut, decodeErr), builder.observedOutputBytes)
+			}
+			return protocol.ProviderResponse{}, wrapObservedOutput(malformed(decodeErr), builder.observedOutputBytes)
+		}
+		if event.Error != nil {
+			redacted := c.redactErrorPayload(*event.Error)
+			event.Error = &redacted
+		}
+		if applyErr := builder.apply(event); applyErr != nil {
+			return protocol.ProviderResponse{}, wrapObservedOutput(malformed(applyErr), builder.observedOutputBytes)
+		}
+		if builder.finished && !graceActive {
+			graceActive = true
+			stopIdle()
+			sseReader.SetByteLimit(c.postFinishMaxBytes)
+			graceTimer = time.AfterFunc(c.postFinishGraceTimeout, func() {
+				cancel(errPostFinishGraceExpired)
+			})
 		}
 	}
-	if !done && !builder.finished {
-		return protocol.ProviderResponse{}, errStreamCut
+
+	if graceTimer != nil {
+		graceTimer.Stop()
 	}
-	return builder.result(c.echo), nil
+	if ctx.Err() != nil {
+		return protocol.ProviderResponse{}, wrapObservedOutput(ctx.Err(), builder.observedOutputBytes)
+	}
+	if !done && !builder.finished {
+		if !sseReader.SawSSEField() && strings.TrimSpace(sseReader.NonSSEBody()) != "" {
+			return protocol.ProviderResponse{}, wrapObservedOutput(
+				c.classifyNonSSEBody(sseReader.NonSSEBody(), "", protocol.DiagnosticMislabeledSSEBodyError),
+				builder.observedOutputBytes,
+			)
+		}
+		return protocol.ProviderResponse{}, wrapObservedOutput(errStreamCut, builder.observedOutputBytes)
+	}
+
+	var termination string
+	switch {
+	case graceCapped:
+		termination = protocol.TerminationFinishReasonGraceCapped
+	case done:
+		termination = protocol.TerminationDoneSentinel
+		stopIdle()
+		var drainDiag string
+		drainStatus, drainDiag = c.drainAfterTerminal(ctx, attemptCtx, cancel, sseReader)
+		if ctx.Err() != nil {
+			return protocol.ProviderResponse{}, wrapObservedOutput(ctx.Err(), builder.observedOutputBytes)
+		}
+		if drainDiag != "" {
+			extraDiags = append(extraDiags, drainDiag)
+		}
+	default:
+		termination = protocol.TerminationFinishReasonEOF
+		drainStatus = protocol.DrainStatusEOFClean
+	}
+	if eofWithoutBlankLine {
+		extraDiags = append(extraDiags, protocol.DiagnosticEOFWithoutTrailingBlankLine)
+	}
+	out, err := builder.result(c.echo, termination, drainStatus, extraDiags...)
+	if err != nil {
+		return protocol.ProviderResponse{}, wrapObservedOutput(malformed(err), builder.observedOutputBytes)
+	}
+	return out, nil
+}
+
+func (c *Client) parseSSEErrorEvent(payload string) error {
+	if se := c.parseJSONErrorEnvelope([]byte(payload), ""); se != nil {
+		return se
+	}
+	var direct streamErrorPayload
+	if json.Unmarshal([]byte(payload), &direct) == nil && (direct.Type != "" || direct.Message != "" || direct.Code != "") {
+		return &streamError{streamErrorPayload: c.redactErrorPayload(direct)}
+	}
+	return &streamError{
+		streamErrorPayload: streamErrorPayload{
+			Type:    "upstream_error",
+			Message: c.redact(payload),
+		},
+	}
+}
+
+func (c *Client) drainAfterTerminal(
+	ctx context.Context,
+	attemptCtx context.Context,
+	cancel context.CancelCauseFunc,
+	sseReader *sse.Reader,
+) (drainStatus string, diagnostic string) {
+	if ctx.Err() != nil {
+		return "", ""
+	}
+	drainTimer := time.AfterFunc(c.postTerminalDrainTimeout, func() {
+		cancel(errPostTerminalDrainTimeout)
+	})
+	defer drainTimer.Stop()
+
+	err := sseReader.Drain(c.postTerminalDrainMaxBytes)
+	if ctx.Err() != nil {
+		return "", ""
+	}
+	if err == nil {
+		return protocol.DrainStatusEOFClean, ""
+	}
+	if errors.Is(err, sse.ErrByteLimitExceeded) {
+		return protocol.DrainStatusCapExceeded, protocol.DiagnosticPostTerminalDrainCapExceeded
+	}
+	if errors.Is(context.Cause(attemptCtx), errPostTerminalDrainTimeout) {
+		return protocol.DrainStatusTimeoutClosed, protocol.DiagnosticPostTerminalDrainTimeout
+	}
+	return protocol.DrainStatusTimeoutClosed, protocol.DiagnosticPostTerminalDrainTimeout
 }
 
 // readHTTPError reads a failed response. No credential the client sent reaches the error: every

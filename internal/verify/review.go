@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
@@ -65,6 +66,18 @@ type ReviewFinding struct {
 	Evidence   []string `json:"evidence,omitempty"`
 }
 
+// ReviewAttemptState reports how far a reviewer attempt progressed before returning.
+// The zero value (ReviewAttemptAmbiguous) is fail-closed: an empty RequestID alone never
+// proves non-transmission.
+type ReviewAttemptState int
+
+const (
+	ReviewAttemptAmbiguous ReviewAttemptState = iota
+	ReviewAttemptPreSendRefused
+	ReviewAttemptSent
+	ReviewAttemptAnswered
+)
+
 // ReviewResult is the reviewer's verdict and its metering. Usage is included in the run's spend;
 // Source is independent by construction.
 type ReviewResult struct {
@@ -81,6 +94,11 @@ type ReviewResult struct {
 	// CostUnpriced reports a cache category without a configured rate.
 	CostUnpriced bool      `json:"-"`
 	At           time.Time `json:"at,omitempty"`
+	// Internal non-persisted metering handoff for the agent budget gate (never changes persisted review schema).
+	AttemptState         ReviewAttemptState `json:"-"`
+	ObservedOutputTokens int                `json:"-"`
+	ModelPrice           *config.Cost       `json:"-"`
+	ModelResolved        bool               `json:"-"`
 }
 
 // Blocking reports whether a finding must be fixed before the task can be accepted.

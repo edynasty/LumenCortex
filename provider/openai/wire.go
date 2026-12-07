@@ -2,6 +2,8 @@ package openai
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -74,6 +76,8 @@ type wireToolFunction struct {
 }
 
 type chatResponse struct {
+	ID      string    `json:"id"`
+	Model   string    `json:"model"`
 	Choices []choice  `json:"choices"`
 	Usage   wireUsage `json:"usage"`
 }
@@ -86,6 +90,8 @@ type choice struct {
 type wireUsage = wireusage.OpenAI
 
 type streamResponse struct {
+	ID      string         `json:"id"`
+	Model   string         `json:"model"`
 	Choices []streamChoice `json:"choices"`
 	Usage   *wireUsage     `json:"usage,omitempty"`
 	// Error is an error event a server sends in place of a chunk after the 200 status; the
@@ -95,17 +101,36 @@ type streamResponse struct {
 
 type streamErrorPayload struct {
 	Type    string `json:"type"`
+	Code    string `json:"code"`
+	Param   string `json:"param"`
 	Message string `json:"message"`
+	Status  int    `json:"status"`
 }
 
-// streamError is an error event received mid-stream. Whatever arrived before it is discarded: the
-// response is incomplete, so it is an availability error and the attempt is retried.
-type streamError struct{ streamErrorPayload }
+// streamError is an error event received mid-stream or inside a wrong-Content-Type
+// JSON error envelope. Whatever arrived before it is discarded.
+type streamError struct {
+	streamErrorPayload
+	diagnostic string
+}
 
 func (e *streamError) Error() string {
 	text := "provider stream error"
 	if e.Type != "" {
 		text += ": " + e.Type
+	}
+	var attrs []string
+	if e.Code != "" {
+		attrs = append(attrs, "code="+e.Code)
+	}
+	if e.Param != "" {
+		attrs = append(attrs, "param="+e.Param)
+	}
+	if e.Status != 0 {
+		attrs = append(attrs, fmt.Sprintf("status=%d", e.Status))
+	}
+	if len(attrs) > 0 {
+		text += " (" + strings.Join(attrs, ", ") + ")"
 	}
 	if strings.TrimSpace(e.Message) != "" {
 		text += ": " + e.Message
@@ -130,7 +155,7 @@ func finishError(reason string) error {
 	case "insufficient_system_resource", "aborted":
 		return fmt.Errorf("%w (finish_reason %s)", errInterrupted, reason)
 	case "content_filter":
-		return &badRequestError{fmt.Errorf("provider withheld the reply (finish_reason %s)", reason)}
+		return &badRequestError{err: fmt.Errorf("provider withheld the reply (finish_reason %s)", reason)}
 	}
 	return nil
 }
@@ -156,6 +181,26 @@ type streamToolCall struct {
 
 // echoReasoningContent is the reasoning.echo mode, and the Echo kind, that carries reasoning_content.
 const echoReasoningContent = config.ReasoningEchoContent
+
+func hashResponseID(id string) string {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(id))
+	return hex.EncodeToString(sum[:])
+}
+
+func observedOutputTokens(bytes int64) int {
+	if bytes <= 0 {
+		return 0
+	}
+	est := int((bytes + 3) / 4)
+	if est < 1 {
+		est = 1
+	}
+	return est
+}
 
 func requestFromProtocol(model string, req protocol.ProviderRequest, stream bool, reasoningFormat, echo string) chatRequest {
 	messages := make([]wireMessage, 0, len(req.Messages))
@@ -236,10 +281,23 @@ func (r chatResponse) toProtocol(echo string) (protocol.ProviderResponse, error)
 	if err != nil {
 		return protocol.ProviderResponse{}, err
 	}
+	summary := r.Usage.Summary()
+	meta := &protocol.ResponseMeta{
+		Model:                     strings.TrimSpace(r.Model),
+		ResponseIDSHA256:          hashResponseID(r.ID),
+		RawFinishReason:           r.Choices[0].FinishReason,
+		Termination:               protocol.TerminationNonStreaming,
+		DrainStatus:               protocol.DrainStatusNotApplicable,
+		ProviderInlineCostHintUSD: summary.InlineCostHintUSD,
+	}
+	for _, code := range summary.Diagnostics {
+		meta.AppendDiagnostic(code)
+	}
 	return protocol.ProviderResponse{
 		Message:      message,
 		FinishReason: r.Choices[0].FinishReason,
-		Usage:        r.Usage.Usage(),
+		Usage:        summary.Usage,
+		Meta:         meta,
 		Echo:         responseEcho(echo, r.Choices[0].Message.ReasoningContent),
 	}, nil
 }
@@ -248,7 +306,10 @@ func (m wireMessage) toProtocol(finish string) (protocol.Message, error) {
 	out := protocol.Message{Role: m.Role, Content: m.Content, Name: m.Name, ToolCallID: m.ToolCallID}
 	for _, call := range m.ToolCalls {
 		if strings.TrimSpace(call.Function.Name) == "" {
-			return protocol.Message{}, errors.New("provider returned tool call without a function name")
+			return protocol.Message{}, &malformedError{
+				err:        errors.New("provider returned tool call without a function name"),
+				diagnostic: protocol.DiagnosticMalformedToolCallMissingName,
+			}
 		}
 		args := json.RawMessage(strings.TrimSpace(call.Function.Arguments))
 		if len(args) == 0 {
@@ -267,10 +328,15 @@ type streamBuilder struct {
 	toolCalls    map[int]*partialToolCall
 	finishReason string
 	// finished is set by the first non-empty finish_reason: the response is complete.
-	finished  bool
-	usage     wireUsage
-	maxBytes  int64
-	usedBytes int64
+	finished            bool
+	usage               wireUsage
+	model               string
+	responseID          string
+	conflictingModel    bool
+	conflictingID       bool
+	maxBytes            int64
+	usedBytes           int64
+	observedOutputBytes int64
 }
 
 type partialToolCall struct {
@@ -281,7 +347,21 @@ type partialToolCall struct {
 
 func (b *streamBuilder) apply(event streamResponse) error {
 	if event.Error != nil {
-		return &streamError{*event.Error}
+		return &streamError{streamErrorPayload: *event.Error}
+	}
+	if model := strings.TrimSpace(event.Model); model != "" {
+		if b.model == "" {
+			b.model = model
+		} else if b.model != model {
+			b.conflictingModel = true
+		}
+	}
+	if id := strings.TrimSpace(event.ID); id != "" {
+		if b.responseID == "" {
+			b.responseID = id
+		} else if b.responseID != id {
+			b.conflictingID = true
+		}
 	}
 	if event.Usage != nil {
 		b.usage.Update(*event.Usage)
@@ -299,14 +379,22 @@ func (b *streamBuilder) apply(event streamResponse) error {
 				return err
 			}
 			b.content.WriteString(choice.Delta.Content)
+			b.observedOutputBytes += int64(len(choice.Delta.Content))
 		}
 		if choice.Delta.ReasoningContent != "" {
 			if err := b.reserve(len(choice.Delta.ReasoningContent)); err != nil {
 				return err
 			}
 			b.reasoning.WriteString(choice.Delta.ReasoningContent)
+			b.observedOutputBytes += int64(len(choice.Delta.ReasoningContent))
 		}
 		for _, call := range choice.Delta.ToolCalls {
+			if call.Index < 0 {
+				return &malformedError{
+					err:        fmt.Errorf("provider streamed negative tool call index %d", call.Index),
+					diagnostic: protocol.DiagnosticMalformedToolCallDelta,
+				}
+			}
 			if b.toolCalls == nil {
 				b.toolCalls = map[int]*partialToolCall{}
 			}
@@ -332,6 +420,7 @@ func (b *streamBuilder) apply(event streamResponse) error {
 					return err
 				}
 				partial.arguments.WriteString(call.Function.Arguments)
+				b.observedOutputBytes += int64(len(call.Function.Arguments))
 			}
 		}
 	}
@@ -346,7 +435,7 @@ func (b *streamBuilder) reserve(size int) error {
 	return nil
 }
 
-func (b *streamBuilder) result(echo string) protocol.ProviderResponse {
+func (b *streamBuilder) result(echo, termination, drainStatus string, extraDiags ...string) (protocol.ProviderResponse, error) {
 	message := protocol.Message{Role: "assistant", Content: b.content.String()}
 	if len(b.toolCalls) > 0 {
 		indexes := make([]int, 0, len(b.toolCalls))
@@ -356,21 +445,50 @@ func (b *streamBuilder) result(echo string) protocol.ProviderResponse {
 		sort.Ints(indexes)
 		for _, index := range indexes {
 			partial := b.toolCalls[index]
+			name := partial.name.String()
+			if strings.TrimSpace(name) == "" {
+				return protocol.ProviderResponse{}, &malformedError{
+					err:        errors.New("provider streamed tool call without a function name"),
+					diagnostic: protocol.DiagnosticMalformedToolCallMissingName,
+				}
+			}
 			args := json.RawMessage(partial.arguments.String())
 			if len(bytes.TrimSpace(args)) == 0 {
 				args = protocol.MissingArguments(b.finishReason)
 			}
 			message.ToolCalls = append(message.ToolCalls, protocol.ToolCall{
-				ID: partial.id, Name: partial.name.String(), Arguments: args,
+				ID: partial.id, Name: name, Arguments: args,
 			})
 		}
+	}
+	summary := b.usage.Summary()
+	meta := &protocol.ResponseMeta{
+		Model:                     b.model,
+		ResponseIDSHA256:          hashResponseID(b.responseID),
+		RawFinishReason:           b.finishReason,
+		Termination:               termination,
+		DrainStatus:               drainStatus,
+		ProviderInlineCostHintUSD: summary.InlineCostHintUSD,
+	}
+	if b.conflictingModel {
+		meta.AppendDiagnostic(protocol.DiagnosticConflictingResponseModel)
+	}
+	if b.conflictingID {
+		meta.AppendDiagnostic(protocol.DiagnosticConflictingResponseID)
+	}
+	for _, code := range summary.Diagnostics {
+		meta.AppendDiagnostic(code)
+	}
+	for _, code := range extraDiags {
+		meta.AppendDiagnostic(code)
 	}
 	return protocol.ProviderResponse{
 		Message:      message,
 		FinishReason: b.finishReason,
-		Usage:        b.usage.Usage(),
+		Usage:        summary.Usage,
+		Meta:         meta,
 		Echo:         responseEcho(echo, b.reasoning.String()),
-	}
+	}, nil
 }
 
 // EffortEncoding reports the wire semantics of a configured format without creating a client.

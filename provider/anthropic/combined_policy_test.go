@@ -22,6 +22,7 @@ func TestCombinedCacheAndReasoningAdmission(t *testing.T) {
 			return
 		}
 		bodies <- wire
+		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprint(w, `{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":4,"output_tokens":1}}`)
 	}))
 	defer s.Close()
