@@ -470,32 +470,73 @@ func (r providerReviewer) Review(ctx context.Context, req verify.ReviewRequest) 
 		ModelPrice:    resolved.Cost,
 		ModelResolved: true,
 	}
-	if callErr == nil {
-		if conflictDiag := response.Meta.IdentityConflictDiagnostic(); conflictDiag != "" {
+
+	var pe *protocol.ProviderError
+	hasProviderErr := callErr != nil && errors.As(callErr, &pe)
+	conflictDiag := response.Meta.IdentityConflictDiagnostic()
+	if conflictDiag == "" && hasProviderErr && isIdentityConflictDiagnostic(pe.Diagnostic) {
+		conflictDiag = pe.Diagnostic
+	}
+
+	// Inspect response identity conflict independently of callErr.
+	// Precedence invariant: a genuine PreSend refusal occurs locally before any network I/O and
+	// carries no upstream identity-conflict evidence. If identity-conflict metadata/diagnostic is
+	// present, that contradicts non-transmission; fail closed as sent/unknown (never PreSend),
+	// drop contaminated usage, mark CostUnpriced, preserve observed output estimate and original
+	// error context, and never classify the reply as a successful review.
+	if conflictDiag != "" {
+		observedOutput := observedReviewOutputEstimate(pe, response.Message)
+		if callErr == nil {
 			callErr = &protocol.ProviderError{
 				Class:                        protocol.ClassAvailability,
 				Reason:                       protocol.ReasonMalformedResponse,
 				Diagnostic:                   conflictDiag,
-				ObservedOutputTokensEstimate: window.Estimate(response.Message),
+				ObservedOutputTokensEstimate: observedOutput,
 				Err:                          fmt.Errorf("provider response identity conflict (%s)", conflictDiag),
 			}
-			result.Usage = protocol.Usage{}
+		} else if !hasProviderErr || pe.PreSend || pe.Diagnostic != conflictDiag {
+			class := protocol.ClassAvailability
+			var status int
+			var retryAfter time.Duration
+			if hasProviderErr {
+				if pe.Class != "" {
+					class = pe.Class
+				}
+				status = pe.Status
+				retryAfter = pe.RetryAfter
+			}
+			callErr = &protocol.ProviderError{
+				Class:                        class,
+				Reason:                       protocol.ReasonMalformedResponse,
+				Status:                       status,
+				RetryAfter:                   retryAfter,
+				Diagnostic:                   conflictDiag,
+				ObservedOutputTokensEstimate: observedOutput,
+				Err:                          fmt.Errorf("provider response identity conflict (%s): %w", conflictDiag, callErr),
+			}
 		}
+		result.Usage = protocol.Usage{}
+		result.AttemptState = verify.ReviewAttemptSent
+		result.ObservedOutputTokens = observedOutput
+		result.CostUnpriced = true
+		reason := "error"
+		if callCtx.Err() != nil {
+			reason = "timeout"
+		}
+		_ = r.settle(requestID, session.RequestUnknown, reason, nil)
+		return result, callErr
 	}
+
 	if callErr != nil {
-		var pe *protocol.ProviderError
-		if errors.As(callErr, &pe) && pe.PreSend {
+		if hasProviderErr && pe.PreSend {
+			result.Usage = protocol.Usage{}
 			result.AttemptState = verify.ReviewAttemptPreSendRefused
 			_ = r.settle(requestID, session.RequestFailed, "pre_send", nil)
 			return result, callErr
 		}
 		result.AttemptState = verify.ReviewAttemptSent
-		if pe != nil && pe.ObservedOutputTokensEstimate > 0 {
+		if hasProviderErr && pe.ObservedOutputTokensEstimate > 0 {
 			result.ObservedOutputTokens = pe.ObservedOutputTokensEstimate
-		}
-		if pe != nil && (pe.Diagnostic == protocol.DiagnosticConflictingResponseModel ||
-			pe.Diagnostic == protocol.DiagnosticConflictingResponseID) {
-			result.CostUnpriced = true
 		}
 		// The request was admitted and may have been delivered: it is settled unknown, never failed.
 		reason := "error"
@@ -530,6 +571,24 @@ func (r providerReviewer) Review(ctx context.Context, req verify.ReviewRequest) 
 	}
 	_ = elapsed
 	return parsed, nil
+}
+
+func isIdentityConflictDiagnostic(diag string) bool {
+	return diag == protocol.DiagnosticConflictingResponseModel ||
+		diag == protocol.DiagnosticConflictingResponseID
+}
+
+func observedReviewOutputEstimate(pe *protocol.ProviderError, msg protocol.Message) int {
+	var observed int
+	if pe != nil && pe.ObservedOutputTokensEstimate > 0 {
+		observed = pe.ObservedOutputTokensEstimate
+	}
+	if msg.Content != "" || len(msg.ToolCalls) > 0 {
+		if est := window.Estimate(msg); est > observed {
+			observed = est
+		}
+	}
+	return observed
 }
 
 // ReviewBudget reports the model and the input estimate of the review request, so the loop admits
