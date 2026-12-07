@@ -11,6 +11,7 @@ import (
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/internal/taskstate"
+	"github.com/edynasty/LumenCortex/internal/toolset"
 	"github.com/edynasty/LumenCortex/internal/verify"
 	"github.com/edynasty/LumenCortex/protocol"
 )
@@ -187,7 +188,38 @@ func (d *callbackDispatcher) allowed(spec protocol.ToolSpec) bool {
 
 func (d *callbackDispatcher) effectiveSpecs() []protocol.ToolSpec {
 	if !d.application || d.run == nil {
-		return d.specs
+		if d.loop == nil || d.loop.Tools == nil {
+			return d.specs
+		}
+		hasMCP := false
+		for _, spec := range d.specs {
+			if strings.HasPrefix(spec.Name, "mcp__") {
+				hasMCP = true
+				break
+			}
+		}
+		if !hasMCP {
+			return d.specs
+		}
+		liveSpecs := d.loop.Tools.Specs(nil)
+		liveByName := make(map[string]protocol.ToolSpec, len(liveSpecs))
+		for _, spec := range liveSpecs {
+			if strings.HasPrefix(spec.Name, "mcp__") {
+				liveByName[spec.Name] = spec
+			}
+		}
+		out := make([]protocol.ToolSpec, 0, len(d.specs))
+		for _, spec := range d.specs {
+			if strings.HasPrefix(spec.Name, "mcp__") {
+				live, ok := liveByName[spec.Name]
+				if !ok {
+					continue
+				}
+				spec.Permission = live.Permission
+			}
+			out = append(out, spec)
+		}
+		return out
 	}
 	if d.stop != nil {
 		return nil
@@ -321,6 +353,9 @@ func (d *callbackDispatcher) Call(ctx context.Context, name string, args map[str
 		toolCtx = protocol.WithToolDeadline(toolCtx, until)
 	}
 	toolCtx = x.bindContext(toolCtx)
+	toolCtx = toolset.WithMCPExecutionConstraint(toolCtx, toolset.MCPExecutionConstraint{
+		AllowSpec: d.allowed,
+	})
 	result, toolErr := d.loop.Tools.Execute(toolCtx, name, args, nil)
 	// A tool cannot manufacture dispatcher-owned execution or provenance metadata.
 	result.ExecutionID, result.ExecutionOutcome, result.SourceSessions = "", "", nil

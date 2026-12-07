@@ -14,6 +14,7 @@ import (
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/evalapi"
 	"github.com/edynasty/LumenCortex/internal/agent"
+	"github.com/edynasty/LumenCortex/internal/mcp"
 	"github.com/edynasty/LumenCortex/internal/repository"
 	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/internal/shell"
@@ -661,13 +662,18 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 		knowledgeAccess = knowledgeReader{engine: e, sessionID: sessionID, runID: runID, workspace: agentWorkspace, ev: ev}
 		cognitiveTools = cognitiveAccess{engine: e, sessionID: sessionID, runID: runID}
 	}
+	var currentMCP func() *mcp.Registry
+	if mcpRegistry != nil {
+		currentMCP = func() *mcp.Registry { return e.mcpRegistry }
+	}
 	tools, err := toolset.New(toolset.Options{
-		Workspace: agentWorkspace,
-		Policy:    policy,
-		Shell:     runner,
-		LSP:       lspAccess,
-		MCP:       mcpRegistry,
-		Subagents: opts.subagents,
+		Workspace:  agentWorkspace,
+		Policy:     policy,
+		Shell:      runner,
+		LSP:        lspAccess,
+		MCP:        mcpRegistry,
+		CurrentMCP: currentMCP,
+		Subagents:  opts.subagents,
 		// Children get no spawn tool, so the list matters only to a thread's run.
 		SubagentAgents:  plan.spawnAgents,
 		Threads:         threadReader{engine: e, sessionID: sessionID, workspace: agentWorkspace},

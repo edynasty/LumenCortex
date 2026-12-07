@@ -34,9 +34,10 @@ type Options struct {
 	Shell     *shell.Runner
 	// LSP is the workspace's language servers as this run reaches them (lsp.Manager.ForRun): whether a
 	// call may start a server is decided there, by the workspace's trust (ADR-0013).
-	LSP       *lsp.Access
-	MCP       *mcp.Registry
-	Subagents SubagentController
+	LSP        *lsp.Access
+	MCP        *mcp.Registry
+	CurrentMCP func() *mcp.Registry
+	Subagents  SubagentController
 	// SubagentAgents are the catalog agents spawn_subagent may run (ADR-0009 A3): delegation use,
 	// read-only ceiling. They form the tool's agent enum; empty offers no agent parameter (explore runs).
 	SubagentAgents []config.AgentInfo
@@ -86,6 +87,7 @@ type Set struct {
 	repository     *repository.Service
 	lsp            *lsp.Access
 	mcp            *mcp.Registry
+	currentMCP     func() *mcp.Registry
 	subagents      SubagentController
 	subagentAgents []config.AgentInfo
 	threads        ThreadReader
@@ -163,7 +165,7 @@ func New(opts Options) (*Set, error) {
 		return nil, err
 	}
 	shellTimeout, shellMaxTimeout := ShellTimeouts(opts.ShellTimeout, opts.ShellMaxTimeout, opts.Jobs != nil)
-	s := &Set{workspace: root, realWorkspace: real, policy: policy, shell: runner, repository: repoService, lsp: opts.LSP, mcp: opts.MCP, subagents: opts.Subagents, subagentAgents: opts.SubagentAgents, threads: opts.Threads, knowledge: opts.Knowledge, skills: opts.Skills, notebooks: opts.Notebook, protected: opts.Protected, shellTimeoutDefault: shellTimeout, shellMaxTimeout: shellMaxTimeout, jobs: opts.Jobs, wakeups: opts.Wakeups, log: newToolsetLogger(opts.Logger), sessionID: opts.SessionID, events: opts.Events, tools: map[string]tool{}}
+	s := &Set{workspace: root, realWorkspace: real, policy: policy, shell: runner, repository: repoService, lsp: opts.LSP, mcp: opts.MCP, currentMCP: opts.CurrentMCP, subagents: opts.Subagents, subagentAgents: opts.SubagentAgents, threads: opts.Threads, knowledge: opts.Knowledge, skills: opts.Skills, notebooks: opts.Notebook, protected: opts.Protected, shellTimeoutDefault: shellTimeout, shellMaxTimeout: shellMaxTimeout, jobs: opts.Jobs, wakeups: opts.Wakeups, log: newToolsetLogger(opts.Logger), sessionID: opts.SessionID, events: opts.Events, tools: map[string]tool{}}
 	s.foregroundWait = 5 * time.Minute
 	s.jobOutputBytes = opts.JobOutputBytes
 	if s.jobOutputBytes <= 0 {
@@ -194,20 +196,43 @@ func (s *Set) Specs(allow []string) []protocol.ToolSpec {
 			allowed[n] = true
 		}
 	}
+	var liveMCP map[string]mcp.AgentTool
+	mcpLiveChecked := false
+	if s.mcp != nil {
+		mcpLiveChecked = true
+		if reg := s.liveMCPRegistry(); reg != nil && reg == s.mcp {
+			if bindings, err := reg.AgentTools(s.workspace); err == nil {
+				liveMCP = make(map[string]mcp.AgentTool, len(bindings))
+				for _, b := range bindings {
+					liveMCP[b.Name] = b
+				}
+			}
+		}
+	}
 	names := make([]string, 0, len(s.tools))
+	effective := make(map[string]protocol.ToolSpec, len(s.tools))
 	for name, t := range s.tools {
 		if allow != nil && !allowed[name] {
 			continue
 		}
-		if !s.policyAllows(t.spec) {
+		spec := t.spec
+		if mcpLiveChecked && strings.HasPrefix(name, "mcp__") {
+			live, ok := liveMCP[name]
+			if !ok {
+				continue
+			}
+			spec.Permission = mcpEffectiveToolPermission(live)
+		}
+		if !s.policyAllows(spec) {
 			continue
 		}
+		effective[name] = spec
 		names = append(names, name)
 	}
 	sort.Strings(names)
 	out := make([]protocol.ToolSpec, 0, len(names))
 	for _, n := range names {
-		out = append(out, s.tools[n].spec)
+		out = append(out, effective[n])
 	}
 	return out
 }

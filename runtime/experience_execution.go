@@ -14,7 +14,9 @@ import (
 	"time"
 
 	"github.com/edynasty/LumenCortex/internal/knowledge"
+	"github.com/edynasty/LumenCortex/internal/mcp"
 	"github.com/edynasty/LumenCortex/internal/session"
+	"github.com/edynasty/LumenCortex/internal/toolset"
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
@@ -210,27 +212,33 @@ func (a cognitiveAccess) apply(ctx context.Context, id, adoptionID string, actio
 			hasWorkflow = true
 		}
 	}
-	for _, action := range actions {
-		if action.Tool == "" || action.Arguments == nil {
+	type pinnedMCPAction struct {
+		reg       *mcp.Registry
+		workspace string
+		binding   mcp.AgentTool
+	}
+	pinnedMCP := make(map[int]pinnedMCPAction)
+	for idx, action := range actions {
+		tool := strings.TrimSpace(action.Tool)
+		if tool == "" || action.Arguments == nil {
 			return protocol.ToolResult{}, errors.New("invalid procedure action")
 		}
-		if ok, reason := knowledge.ExperienceActionReplayEligible(action.Tool, action.Arguments); !ok {
+		if ok, reason := knowledge.ExperienceActionReplayEligible(tool, action.Arguments); !ok {
 			return protocol.ToolResult{}, fmt.Errorf("action %q is not eligible for exact replay (%s)", action.Tool, reason)
 		}
-		if spec, ok := allowedSet[action.Tool]; ok {
+		if spec, ok := allowedSet[tool]; ok {
 			if !knowledge.ExperienceSpecReplayEligible(spec.Name, spec.Permission) {
 				return protocol.ToolResult{}, fmt.Errorf("action %q is not eligible for exact replay (ineligible_action_tool)", action.Tool)
 			}
-			continue
-		}
-		if !hasWorkflow {
+		} else if !hasWorkflow {
 			return protocol.ToolResult{}, fmt.Errorf("action %q is not allowed in the current working set", action.Tool)
 		}
-		if tool := strings.TrimSpace(action.Tool); strings.HasPrefix(tool, "mcp__") {
-			known, eligible := a.engine.mcpToolReplayPermission(ctx, a.sessionID, tool)
-			if !known || !eligible {
+		if strings.HasPrefix(tool, "mcp__") {
+			reg, ws, binding, ok := a.engine.resolveMCPReplayBinding(ctx, a.sessionID, tool)
+			if !ok || !knowledge.ExperienceSpecReplayEligible(binding.Name, binding.Permission) {
 				return protocol.ToolResult{}, fmt.Errorf("action %q is not eligible for exact replay (ineligible_action_tool)", action.Tool)
 			}
+			pinnedMCP[idx] = pinnedMCPAction{reg: reg, workspace: ws, binding: binding}
 		}
 	}
 	source, err := a.engine.store.ExperienceConsumerForRun(ctx, a.sessionID, a.runID)
@@ -296,7 +304,36 @@ func (a cognitiveAccess) apply(ctx context.Context, id, adoptionID string, actio
 				break
 			}
 		}
-		nested, callErr := caller.Call(ctx, action.Tool, action.Arguments)
+		callCtx := ctx
+		if pin, isMCP := pinnedMCP[index]; isMCP {
+			tool := strings.TrimSpace(action.Tool)
+			liveReg, liveWS, liveBinding, ok := a.engine.resolveMCPReplayBinding(ctx, a.sessionID, tool)
+			if !ok ||
+				liveReg != pin.reg ||
+				liveWS != pin.workspace ||
+				liveBinding.Name != pin.binding.Name ||
+				liveBinding.ServerID != pin.binding.ServerID ||
+				liveBinding.ToolName != pin.binding.ToolName ||
+				liveBinding.Scope != pin.binding.Scope ||
+				liveBinding.ServerInstanceID != pin.binding.ServerInstanceID ||
+				liveBinding.ServerGen != pin.binding.ServerGen ||
+				!knowledge.ExperienceSpecReplayEligible(liveBinding.Name, liveBinding.Permission) {
+				err = fmt.Errorf("action %q is no longer eligible for exact replay at execution boundary", action.Tool)
+				result.OK = false
+				result.Denied = true
+				receipt.State = "unknown"
+				break
+			}
+			expectedBinding := pin.binding
+			callCtx = toolset.WithMCPExecutionConstraint(ctx, toolset.MCPExecutionConstraint{
+				RequireReplayEligible: true,
+				ExpectedRegistry:      pin.reg,
+				ExpectedWorkspace:     pin.workspace,
+				ExpectedSessionID:     a.sessionID,
+				ExpectedBinding:       &expectedBinding,
+			})
+		}
+		nested, callErr := caller.Call(callCtx, action.Tool, action.Arguments)
 		result.MutatesWorkspace = result.MutatesWorkspace || nested.MutatesWorkspace
 		results = append(results, nested)
 		receipt.Actions[index].ExecutionID = nested.ExecutionID

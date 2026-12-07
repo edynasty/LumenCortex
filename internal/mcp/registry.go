@@ -33,6 +33,43 @@ var ErrScopeUnavailable = errors.New("global mcp config path is unavailable")
 // Close. Close is terminal: everything the registry ran is stopped, and nothing may start again.
 var ErrRegistryClosed = errors.New("mcp registry is closed")
 
+// ErrAgentToolDenied reports that an agent-facing MCP tool call was refused at the execution
+// boundary because its live server binding, generation, exposure, or effective permission no longer
+// satisfies the caller's authority.
+var ErrAgentToolDenied = errors.New("mcp agent tool execution denied")
+
+// AgentToolDeniedError carries the live permission and refusal reason for a denied agent MCP call.
+type AgentToolDeniedError struct {
+	Permission string
+	Reason     string
+}
+
+func (e *AgentToolDeniedError) Error() string {
+	if e == nil || strings.TrimSpace(e.Reason) == "" {
+		return ErrAgentToolDenied.Error()
+	}
+	return e.Reason
+}
+
+func (e *AgentToolDeniedError) Is(target error) bool {
+	return target == ErrAgentToolDenied
+}
+
+// AgentCallRequest carries the live binding assertions and caller authority predicate evaluated at
+// the MCP execution boundary before invoking the underlying server client.
+type AgentCallRequest struct {
+	Workspace        string
+	AgentToolName    string
+	ServerID         string
+	ToolName         string
+	SessionID        string
+	Args             map[string]any
+	ExpectedScope    string
+	ExpectedInstance uint64
+	ExpectedGen      uint64
+	AllowTool        func(AgentTool) error
+}
+
 // maxReleaseFailures bounds the release failures a registry remembers. Every one of them keeps the
 // cleanup unverified, so they are never forgotten before Close; past the bound a marker error says
 // that more were dropped instead of letting an unbounded list grow.
@@ -71,6 +108,10 @@ type AgentTool struct {
 	// ToolSource is "live" when the server answered this listing and "cache" when the tool list comes
 	// from the catalog a previous start recorded.
 	ToolSource string `json:"toolSource,omitempty"`
+	// ServerInstanceID and ServerGen identify the process-local server lifecycle entry and generation
+	// that produced this AgentTool snapshot, so execution-boundary checks detect reload/rebind races.
+	ServerInstanceID uint64 `json:"-"`
+	ServerGen        uint64 `json:"-"`
 }
 
 // ConfigRequirements is what a server needs before it can start, computed from configuration and
@@ -131,6 +172,7 @@ type Registry struct {
 	globalConfigs  map[string]Config
 	projectConfigs map[string]Config
 	servers        map[string]*server
+	nextInstanceID uint64
 
 	// closed is set by Close: no server may be created, started or reconfigured afterwards, and
 	// closeDone closes once Close has joined every release it took and every one it inherited.
@@ -631,7 +673,9 @@ func (r *Registry) serverLocked(cfg Config, scope, workspace string) *server {
 	if len(r.servers) >= maxTrackedServers {
 		r.pruneServersLocked()
 	}
+	r.nextInstanceID++
 	created := newServer(r, key, workspace, cfg, scope)
+	created.instanceID = r.nextInstanceID
 	r.servers[key] = created
 	return created
 }
@@ -960,7 +1004,7 @@ func (r *Registry) AgentTools(workspace string) ([]AgentTool, error) {
 	seen := map[string]bool{}
 	for index, srv := range servers {
 		cfg := resolved[index]
-		tools, source := srv.tools()
+		tools, source, instanceID, gen := srv.snapshot()
 		for _, tool := range tools {
 			if !cfg.included(tool.Name) {
 				continue
@@ -982,11 +1026,32 @@ func (r *Registry) AgentTools(workspace string) ([]AgentTool, error) {
 				PermissionSource: permissionSource,
 				Scope:            cfg.Scope,
 				ToolSource:       source,
+				ServerInstanceID: instanceID,
+				ServerGen:        gen,
 			})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
+}
+
+// ResolveAgentTool looks up one live AgentTool by its qualified agent tool name ("mcp__...") using
+// the same trust, exposure, and effective-permission rules as AgentTools, without starting servers.
+func (r *Registry) ResolveAgentTool(workspace, name string) (AgentTool, bool, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return AgentTool{}, false, nil
+	}
+	tools, err := r.AgentTools(workspace)
+	if err != nil {
+		return AgentTool{}, false, err
+	}
+	for _, item := range tools {
+		if item.Name == name {
+			return item, true, nil
+		}
+	}
+	return AgentTool{}, false, nil
 }
 
 // effectivePermission is the permission a tool is exposed with. The server's readOnlyHint annotation
@@ -1021,6 +1086,287 @@ func (r *Registry) CallToolForSession(ctx context.Context, workspace, serverID, 
 		return CallToolResult{}, err
 	}
 	return srv.callTool(ctx, toolName, sessionID, args)
+}
+
+// CallAgentTool executes an agent-facing MCP tool call with an atomic execution-boundary check
+// against the live registry state, server instance/generation, exposure rules, and live effective
+// permission both before cold-starting and after acquiring the live server client and call slot.
+func (r *Registry) CallAgentTool(ctx context.Context, req AgentCallRequest) (CallToolResult, error) {
+	if r == nil {
+		return CallToolResult{}, &AgentToolDeniedError{Permission: PermissionExec, Reason: "mcp registry is unavailable"}
+	}
+	serverID := strings.TrimSpace(req.ServerID)
+	toolName := strings.TrimSpace(req.ToolName)
+	expectedName := strings.TrimSpace(req.AgentToolName)
+	if serverID == "" || toolName == "" || expectedName == "" || agentToolName(serverID, toolName) != expectedName {
+		return CallToolResult{}, &AgentToolDeniedError{Permission: PermissionExec, Reason: "mcp agent tool identity mismatch"}
+	}
+	workspace, err := r.runtimeWorkspace(req.Workspace)
+	if err != nil {
+		return CallToolResult{}, &AgentToolDeniedError{Permission: PermissionExec, Reason: err.Error()}
+	}
+	srv, err := r.server(serverID, workspace)
+	if err != nil {
+		return CallToolResult{}, &AgentToolDeniedError{Permission: PermissionExec, Reason: err.Error()}
+	}
+
+	// Pre-ensure gate: validate binding, exposure, instance/generation, and any known catalog
+	// permission BEFORE cold-starting a stopped server.
+	trusted := r.projectTrusted()
+	r.mu.Lock()
+	srv.mu.Lock()
+	if r.closed || r.servers[srv.key] != srv || srv.removed || srv.workspace != workspace {
+		srv.mu.Unlock()
+		r.mu.Unlock()
+		return CallToolResult{}, &AgentToolDeniedError{Permission: PermissionExec, Reason: "mcp server binding is no longer active"}
+	}
+	preCfg, preScope, ok := r.resolveLocked(serverID, trusted)
+	if !ok || preScope != srv.scope || !sameSpawnConfig(srv.cfg, preCfg) {
+		srv.mu.Unlock()
+		r.mu.Unlock()
+		return CallToolResult{}, &AgentToolDeniedError{Permission: PermissionExec, Reason: "mcp server configuration changed"}
+	}
+	if preCfg.Disabled {
+		srv.mu.Unlock()
+		r.mu.Unlock()
+		return CallToolResult{}, &AgentToolDeniedError{Permission: PermissionExec, Reason: fmt.Sprintf("%s: %s", ErrServerDisabled, serverID)}
+	}
+	if preCfg.HostOnly {
+		srv.mu.Unlock()
+		r.mu.Unlock()
+		return CallToolResult{}, &AgentToolDeniedError{Permission: PermissionExec, Reason: "mcp server is reserved for typed host capabilities"}
+	}
+	if berr := preCfg.bindingError(); berr != nil {
+		srv.mu.Unlock()
+		r.mu.Unlock()
+		return CallToolResult{}, &AgentToolDeniedError{Permission: PermissionExec, Reason: berr.Error()}
+	}
+	if !preCfg.included(toolName) {
+		srv.mu.Unlock()
+		r.mu.Unlock()
+		return CallToolResult{}, &AgentToolDeniedError{Permission: PermissionExec, Reason: fmt.Sprintf("mcp tool %s/%s is not in the server's include list", serverID, toolName)}
+	}
+	if req.ExpectedScope != "" && preScope != req.ExpectedScope {
+		srv.mu.Unlock()
+		r.mu.Unlock()
+		return CallToolResult{}, &AgentToolDeniedError{Permission: PermissionExec, Reason: "mcp server scope changed"}
+	}
+	if req.ExpectedInstance != 0 && srv.instanceID != req.ExpectedInstance {
+		srv.mu.Unlock()
+		r.mu.Unlock()
+		return CallToolResult{}, &AgentToolDeniedError{Permission: PermissionExec, Reason: "mcp server instance changed"}
+	}
+	if req.ExpectedGen != 0 && srv.gen != req.ExpectedGen {
+		srv.mu.Unlock()
+		r.mu.Unlock()
+		return CallToolResult{}, &AgentToolDeniedError{Permission: PermissionExec, Reason: "mcp server generation changed"}
+	}
+	preInstance := srv.instanceID
+	preGen := srv.gen
+	preCurrent := srv.current
+	preCatalog := srv.catalog
+	preCatalogSet := srv.catalogSet
+	srv.mu.Unlock()
+	r.mu.Unlock()
+
+	if req.AllowTool != nil {
+		var knownTools []Tool
+		knownSource := ""
+		if preCurrent != nil {
+			knownTools = preCurrent.Tools()
+			knownSource = ToolSourceLive
+		} else if preCatalogSet {
+			knownTools = preCatalog
+			knownSource = ToolSourceCache
+		} else if cached, ok := r.loadCatalog(srv.key, preCfg, preScope); ok {
+			knownTools = cached
+			knownSource = ToolSourceCache
+		}
+		if len(knownTools) > 0 {
+			found := false
+			for _, t := range knownTools {
+				if t.Name != toolName {
+					continue
+				}
+				found = true
+				perm, permSrc := effectivePermission(preCfg, preScope, trusted, t)
+				cand := AgentTool{
+					Name:             expectedName,
+					Description:      t.Description,
+					InputSchema:      t.InputSchema,
+					ServerID:         preCfg.ID,
+					ToolName:         t.Name,
+					ReadOnly:         perm == PermissionRead,
+					Permission:       perm,
+					PermissionSource: permSrc,
+					Scope:            preScope,
+					ToolSource:       knownSource,
+					ServerInstanceID: preInstance,
+					ServerGen:        preGen,
+				}
+				if err := req.AllowTool(cand); err != nil {
+					return CallToolResult{}, &AgentToolDeniedError{Permission: perm, Reason: err.Error()}
+				}
+				break
+			}
+			if !found && preCurrent != nil {
+				return CallToolResult{}, &AgentToolDeniedError{Permission: PermissionExec, Reason: fmt.Sprintf("mcp tool %s/%s is not exposed by the live server", serverID, toolName)}
+			}
+		}
+	}
+
+	args := req.Args
+	if binding := preCfg.Session; binding != nil && req.SessionID != "" {
+		copied := make(map[string]any, len(args)+1)
+		for key, value := range args {
+			copied[key] = value
+		}
+		copied[binding.Argument] = req.SessionID
+		args = copied
+	}
+	callCtx, cancel := context.WithTimeout(ctx, preCfg.callTimeout())
+	defer cancel()
+	if deadline, ok := toolDeadline(callCtx); ok {
+		var deadlineCancel context.CancelFunc
+		callCtx, deadlineCancel = context.WithDeadline(callCtx, deadline)
+		defer deadlineCancel()
+	}
+	if err := callCtx.Err(); err != nil {
+		return CallToolResult{}, err
+	}
+	client, err := srv.ensure(callCtx)
+	if err != nil {
+		return CallToolResult{}, err
+	}
+	srv.mu.Lock()
+	sem := srv.sem
+	srv.mu.Unlock()
+	if sem != nil {
+		select {
+		case sem <- struct{}{}:
+		case <-callCtx.Done():
+			return CallToolResult{}, callCtx.Err()
+		}
+		defer func() { <-sem }()
+		if err := callCtx.Err(); err != nil {
+			return CallToolResult{}, err
+		}
+	}
+
+	// Post-ensure / post-slot atomic execution-boundary checkpoint (lock order r.mu -> srv.mu):
+	// re-verify live registry membership, trust, scope, spawn config, instance/generation, live tool
+	// presence, and live effective permission immediately before committing s.calls++ and CallTool.
+	trusted = r.projectTrusted()
+	r.mu.Lock()
+	srv.mu.Lock()
+	if r.closed || r.servers[srv.key] != srv || srv.removed || srv.workspace != workspace || srv.current != client {
+		srv.mu.Unlock()
+		r.mu.Unlock()
+		return CallToolResult{}, &AgentToolDeniedError{Permission: PermissionExec, Reason: "mcp server binding changed before execution"}
+	}
+	liveCfg, liveScope, ok := r.resolveLocked(serverID, trusted)
+	if !ok || liveScope != srv.scope || !sameSpawnConfig(srv.cfg, liveCfg) || !sameSpawnConfig(liveCfg, preCfg) {
+		srv.mu.Unlock()
+		r.mu.Unlock()
+		return CallToolResult{}, &AgentToolDeniedError{Permission: PermissionExec, Reason: "mcp server configuration changed before execution"}
+	}
+	if liveCfg.Disabled || liveCfg.HostOnly || liveCfg.bindingError() != nil || !liveCfg.included(toolName) {
+		srv.mu.Unlock()
+		r.mu.Unlock()
+		return CallToolResult{}, &AgentToolDeniedError{Permission: PermissionExec, Reason: "mcp tool is no longer exposed for agent execution"}
+	}
+	if srv.instanceID != preInstance || srv.gen != preGen {
+		srv.mu.Unlock()
+		r.mu.Unlock()
+		return CallToolResult{}, &AgentToolDeniedError{Permission: PermissionExec, Reason: "mcp server instance or generation changed before execution"}
+	}
+	if req.ExpectedScope != "" && liveScope != req.ExpectedScope {
+		srv.mu.Unlock()
+		r.mu.Unlock()
+		return CallToolResult{}, &AgentToolDeniedError{Permission: PermissionExec, Reason: "mcp server scope changed before execution"}
+	}
+	if req.ExpectedInstance != 0 && srv.instanceID != req.ExpectedInstance {
+		srv.mu.Unlock()
+		r.mu.Unlock()
+		return CallToolResult{}, &AgentToolDeniedError{Permission: PermissionExec, Reason: "mcp server instance changed before execution"}
+	}
+	if req.ExpectedGen != 0 && srv.gen != req.ExpectedGen {
+		srv.mu.Unlock()
+		r.mu.Unlock()
+		return CallToolResult{}, &AgentToolDeniedError{Permission: PermissionExec, Reason: "mcp server generation changed before execution"}
+	}
+	var liveTool Tool
+	liveFound := false
+	for _, t := range client.Tools() {
+		if t.Name == toolName && agentToolName(liveCfg.ID, t.Name) == expectedName {
+			liveTool = t
+			liveFound = true
+			break
+		}
+	}
+	if !liveFound {
+		srv.mu.Unlock()
+		r.mu.Unlock()
+		return CallToolResult{}, &AgentToolDeniedError{Permission: PermissionExec, Reason: fmt.Sprintf("mcp tool %s/%s is not exposed by the live server", serverID, toolName)}
+	}
+	perm, permSrc := effectivePermission(liveCfg, liveScope, trusted, liveTool)
+	liveAgentTool := AgentTool{
+		Name:             expectedName,
+		Description:      liveTool.Description,
+		InputSchema:      liveTool.InputSchema,
+		ServerID:         liveCfg.ID,
+		ToolName:         liveTool.Name,
+		ReadOnly:         perm == PermissionRead,
+		Permission:       perm,
+		PermissionSource: permSrc,
+		Scope:            liveScope,
+		ToolSource:       ToolSourceLive,
+		ServerInstanceID: srv.instanceID,
+		ServerGen:        srv.gen,
+	}
+	if req.AllowTool != nil {
+		if err := req.AllowTool(liveAgentTool); err != nil {
+			srv.mu.Unlock()
+			r.mu.Unlock()
+			return CallToolResult{}, &AgentToolDeniedError{Permission: perm, Reason: err.Error()}
+		}
+	}
+	gen := srv.gen
+	boundStart := liveCfg.Session != nil && liveCfg.Session.StartTool != "" && toolName == liveCfg.Session.StartTool
+	if boundStart {
+		srv.boundStarts++
+	}
+	srv.calls++
+	srv.mu.Unlock()
+	r.mu.Unlock()
+
+	result, callErr := client.CallTool(callCtx, toolName, args)
+	srv.mu.Lock()
+	srv.calls--
+	if boundStart && srv.gen == gen {
+		srv.boundStarts--
+		srv.recordBoundStartLocked(liveCfg.Session, result, callErr)
+	}
+	srv.touchLocked()
+	srv.mu.Unlock()
+
+	switch {
+	case callErr == nil:
+		srv.clearLastError()
+		return result, nil
+	case errors.Is(callErr, context.DeadlineExceeded):
+		err = fmt.Errorf("mcp tool %s/%s timed out: %w", liveCfg.ID, toolName, callErr)
+	case errors.Is(callErr, ErrClosed), errors.Is(callErr, ErrToolResultTooLarge):
+		err = fmt.Errorf("mcp tool %s/%s failed: %w", liveCfg.ID, toolName, callErr)
+		srv.dropClient(client)
+	default:
+		err = fmt.Errorf("mcp tool %s/%s failed: %w", liveCfg.ID, toolName, callErr)
+		if isTransportFailure(callErr) {
+			srv.dropClient(client)
+		}
+	}
+	srv.setLastError(err.Error())
+	return CallToolResult{}, err
 }
 
 // linkLocked installs one operation's detached releases at the tail of the registry's release chain.

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -693,6 +694,377 @@ func TestExperienceA2MCPReplayEligibilityFailClosedAndVerifiedControls(t *testin
 		receipt, err := f.engine.store.ExperienceApplication(ctx, consumer, adopted.ID)
 		if err != nil || !receipt.Executed() || !receipt.Reproduced(n.Experience.Origin.Trace.Steps) {
 			t.Fatalf("verified write receipt = %+v err=%v", receipt, err)
+		}
+	})
+}
+
+// TestSolBatchD5Exec01MCPExecutionBoundaryEnforcement verifies execution-boundary MCP authority
+// enforcement during exact Experience replay across all 9 required scenarios:
+//  1. Post-preflight permission escalation (read -> exec)
+//  2. Post-preflight permission revoke / trust withdrawal / include exclusion
+//  3. Post-preflight registry ReloadScope (generation change)
+//  4. Same-name MCP tool replaced by a different server instance (DeleteScope + UpsertScope)
+//  5. Resolved registry instance mismatch (e.mcpRegistry swapped mid-replay)
+//  6. Unavailable / closed / nil registry mid-replay
+//  7. Stable valid MCP tool normal replay (read & write)
+//  8. Mid-multi-step replay eligibility invalidation (step 1 MCP succeeds, step 2 MCP invalidated)
+//  9. Preserved D5 controls (explicit foreground bash + 16-step observation / max 8-step replay)
+func TestSolBatchD5Exec01MCPExecutionBoundaryEnforcement(t *testing.T) {
+	// TestHelperRuntimeMCPServer appends one "x" byte per "act" invocation to rtMCPCounter.
+	readActCounter := func(path string) int {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return 0
+		}
+		return len(raw)
+	}
+
+	setupFixture := func(t *testing.T, toolsOverride map[string]mcp.ToolConfig) (*cognitionFixture, mcp.Config, string) {
+		t.Helper()
+		f := newCognitionFixture(t, true)
+		expInstallChecks(t, f)
+		counter := filepath.Join(t.TempDir(), "mcp-counter")
+		t.Setenv(rtMCPEnv, "1")
+		t.Setenv(rtMCPCounter, counter)
+		f.engine.mcpRegistry.SetProjectTrust(func() bool { return true })
+		cfg := mcp.Config{
+			ID:      "srv",
+			Command: os.Args[0],
+			Args:    []string{"-test.run=^TestHelperRuntimeMCPServer$", "-test.count=1"},
+			Tools:   toolsOverride,
+		}
+		if err := f.engine.mcpRegistry.UpsertScope(mcp.ScopeProject, cfg); err != nil {
+			t.Fatalf("UpsertScope srv: %v", err)
+		}
+		if _, err := f.engine.mcpRegistry.RefreshTools(context.Background(), "srv", f.root); err != nil {
+			t.Fatalf("RefreshTools srv: %v", err)
+		}
+		return f, cfg, counter
+	}
+
+	recordThreeStep := func(t *testing.T, f *cognitionFixture, title, mcpTool, step0Path string) (CognitiveNode, []experienceAction) {
+		t.Helper()
+		ctx := context.Background()
+		origin := expNewSession(t, f, "origin "+title)
+		p := &cognitionProvider{respond: func(step int, _ protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+			switch step {
+			case 0:
+				return cogCall("write_file", `{"path":"`+step0Path+`","content":"step0"}`), nil
+			case 1:
+				return cogCall(mcpTool, `{"text":"hello"}`), nil
+			case 2:
+				return cogCall("write_file", `{"path":"build/reused","content":"ready"}`), nil
+			default:
+				return cogFinal("done"), nil
+			}
+		}}
+		res, err := f.engine.runAgentWith(ctx, origin, p, AgentOptions{MaxSteps: 6, Policy: "full"})
+		if err != nil || res.Status != "completed" {
+			t.Fatalf("origin run: %+v %v", res, err)
+		}
+		n := expValidate(t, f, origin, expExtract(t, f, origin, expProposal(title)))
+		_ = os.Remove(filepath.Join(f.root, step0Path))
+		_ = os.Remove(filepath.Join(f.root, "build/reused"))
+		actions := []experienceAction{
+			{Tool: "write_file", Arguments: map[string]any{"path": step0Path, "content": "step0"}},
+			{Tool: mcpTool, Arguments: map[string]any{"text": "hello"}},
+			{Tool: "write_file", Arguments: map[string]any{"path": "build/reused", "content": "ready"}},
+		}
+		return n, actions
+	}
+
+	runMidStepMutationExpectDenied := func(t *testing.T, name string, mutate func(t *testing.T, f *cognitionFixture, cfg mcp.Config)) {
+		t.Helper()
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			// Use "act" configured as write so TestHelperRuntimeMCPServer writes to rtMCPCounter
+			// if and only if the MCP server process actually executes the tool.
+			f, cfg, counter := setupFixture(t, map[string]mcp.ToolConfig{
+				"act": {Permission: mcp.PermissionWrite},
+			})
+			step0Path := "build/d5_" + name + "_step0.txt"
+			n, actions := recordThreeStep(t, f, "d5 exec boundary "+name, "mcp__srv__act", step0Path)
+
+			consumer := expNewSession(t, f, "consumer "+name)
+			cur, err := f.engine.ReadExperience(ctx, consumer, n.ID, 0)
+			if err != nil {
+				t.Fatalf("ReadExperience: %v", err)
+			}
+			adopted, err := f.engine.AdoptExperience(ctx, consumer, cur.ID, cur.Version)
+			if err != nil || adopted.ExecutionEligibility != knowledge.ExperienceEligibilityExactReplay {
+				t.Fatalf("AdoptExperience = %+v err=%v", adopted, err)
+			}
+
+			var mutated atomic.Bool
+			if err := f.engine.RegisterLifecycleHook(&platformHook{
+				id:     "mutate-mid-replay-" + name,
+				events: []LifecycleEvent{LifecycleBeforeToolCall},
+				fn: func(_ context.Context, req LifecycleRequest) (LifecycleResult, error) {
+					if req.SessionID == consumer && req.ToolName == "write_file" && mutated.CompareAndSwap(false, true) {
+						mutate(t, f, cfg)
+					}
+					return LifecycleResult{Decision: HookContinue}, nil
+				},
+			}); err != nil {
+				t.Fatalf("RegisterLifecycleHook: %v", err)
+			}
+
+			beforeCalls := readActCounter(counter)
+			_, _ = f.engine.runAgentWith(ctx, consumer, completionApplyProvider(t, n, adopted.ID, actions), AgentOptions{MaxSteps: 5, Policy: "full"})
+			if !mutated.Load() {
+				t.Fatal("expected mid-replay mutation hook to fire during step 0")
+			}
+			if afterCalls := readActCounter(counter); afterCalls != beforeCalls {
+				t.Fatalf("MCP server executed despite %s (calls before=%d after=%d)", name, beforeCalls, afterCalls)
+			}
+			if _, err := os.Stat(filepath.Join(f.root, "build/reused")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("step 2 ran after denied MCP step (%s): stat err=%v", name, err)
+			}
+			receipt, err := f.engine.store.ExperienceApplication(ctx, consumer, adopted.ID)
+			if err != nil {
+				t.Fatalf("ExperienceApplication: %v", err)
+			}
+			if receipt.State == "completed" {
+				t.Fatalf("receipt settled completed despite %s: %+v", name, receipt)
+			}
+		})
+	}
+
+	// 1. Post-preflight MCP permission escalation (write -> exec).
+	runMidStepMutationExpectDenied(t, "1_post_preflight_permission_escalation", func(t *testing.T, f *cognitionFixture, cfg mcp.Config) {
+		esc := cfg
+		esc.Tools = map[string]mcp.ToolConfig{"act": {Permission: mcp.PermissionExec}}
+		if err := f.engine.mcpRegistry.UpsertScope(mcp.ScopeProject, esc); err != nil {
+			t.Errorf("UpsertScope escalate: %v", err)
+		}
+	})
+
+	// 2a. Post-preflight trust withdrawal / permission revoke.
+	runMidStepMutationExpectDenied(t, "2a_post_preflight_trust_revoked", func(_ *testing.T, f *cognitionFixture, _ mcp.Config) {
+		f.engine.mcpRegistry.SetProjectTrust(func() bool { return false })
+	})
+
+	// 2b. Post-preflight include-list removal (revoked exposure).
+	runMidStepMutationExpectDenied(t, "2b_post_preflight_include_revoked", func(t *testing.T, f *cognitionFixture, cfg mcp.Config) {
+		narrowed := cfg
+		narrowed.Include = []string{"echo"}
+		if err := f.engine.mcpRegistry.UpsertScope(mcp.ScopeProject, narrowed); err != nil {
+			t.Errorf("UpsertScope narrow include: %v", err)
+		}
+	})
+
+	// 3. Post-preflight registry ReloadScope (generation bump on same server name).
+	runMidStepMutationExpectDenied(t, "3_post_preflight_registry_reload", func(t *testing.T, f *cognitionFixture, cfg mcp.Config) {
+		reloaded := cfg
+		reloaded.CallTimeoutSeconds = 45
+		if err := f.engine.mcpRegistry.ReloadScope(mcp.ScopeProject, map[string]mcp.Config{"srv": reloaded}); err != nil {
+			t.Errorf("ReloadScope: %v", err)
+		}
+	})
+
+	// 4. Same-name tool replaced by a different server instance (DeleteScope + UpsertScope).
+	runMidStepMutationExpectDenied(t, "4_same_name_replaced_by_different_instance", func(t *testing.T, f *cognitionFixture, cfg mcp.Config) {
+		if err := f.engine.mcpRegistry.DeleteScope(mcp.ScopeProject, "srv"); err != nil {
+			t.Errorf("DeleteScope: %v", err)
+			return
+		}
+		if err := f.engine.mcpRegistry.UpsertScope(mcp.ScopeProject, cfg); err != nil {
+			t.Errorf("UpsertScope recreate: %v", err)
+			return
+		}
+		if _, err := f.engine.mcpRegistry.RefreshTools(context.Background(), "srv", f.root); err != nil {
+			t.Errorf("RefreshTools recreate: %v", err)
+		}
+	})
+
+	// 5. Resolved registry instance mismatch (e.mcpRegistry swapped to a different Registry instance).
+	runMidStepMutationExpectDenied(t, "5_resolved_registry_instance_mismatch", func(t *testing.T, f *cognitionFixture, cfg mcp.Config) {
+		other, err := mcp.NewLayeredRegistry(f.root, filepath.Join(t.TempDir(), "other-global.json"), filepath.Join(t.TempDir(), "other-project.json"))
+		if err != nil {
+			t.Errorf("NewLayeredRegistry: %v", err)
+			return
+		}
+		other.SetProjectTrust(func() bool { return true })
+		if err := other.UpsertScope(mcp.ScopeProject, cfg); err != nil {
+			_ = other.Close()
+			t.Errorf("other UpsertScope: %v", err)
+			return
+		}
+		if _, err := other.RefreshTools(context.Background(), "srv", f.root); err != nil {
+			_ = other.Close()
+			t.Errorf("other RefreshTools: %v", err)
+			return
+		}
+		prev := f.engine.mcpRegistry
+		f.engine.mcpRegistry = other
+		t.Cleanup(func() {
+			f.engine.mcpRegistry = prev
+			_ = other.Close()
+		})
+	})
+
+	// 6a. Closed registry mid-replay.
+	runMidStepMutationExpectDenied(t, "6a_closed_registry_mid_replay", func(t *testing.T, f *cognitionFixture, _ mcp.Config) {
+		if err := f.engine.mcpRegistry.Close(); err != nil {
+			t.Errorf("Close registry: %v", err)
+		}
+	})
+
+	// 6b. Nil/unavailable registry mid-replay.
+	runMidStepMutationExpectDenied(t, "6b_nil_registry_mid_replay", func(t *testing.T, f *cognitionFixture, _ mcp.Config) {
+		prev := f.engine.mcpRegistry
+		f.engine.mcpRegistry = nil
+		t.Cleanup(func() { f.engine.mcpRegistry = prev })
+	})
+
+	// 7. Stable valid MCP tool normal replay (both read "echo" and write "act").
+	t.Run("7_stable_valid_mcp_tool_normal_replay", func(t *testing.T) {
+		ctx := context.Background()
+		f, _, counter := setupFixture(t, map[string]mcp.ToolConfig{
+			"act": {Permission: mcp.PermissionWrite},
+		})
+		origin := expNewSession(t, f, "origin stable read+write mcp")
+		p := &cognitionProvider{respond: func(step int, _ protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+			switch step {
+			case 0:
+				return cogCall("mcp__srv__echo", `{"text":"hello"}`), nil
+			case 1:
+				return cogCall("mcp__srv__act", `{"text":"world"}`), nil
+			case 2:
+				return cogCall("write_file", `{"path":"build/reused","content":"ready"}`), nil
+			default:
+				return cogFinal("done"), nil
+			}
+		}}
+		res, err := f.engine.runAgentWith(ctx, origin, p, AgentOptions{MaxSteps: 6, Policy: "full"})
+		if err != nil || res.Status != "completed" {
+			t.Fatalf("origin run: %+v %v", res, err)
+		}
+		n := expValidate(t, f, origin, expExtract(t, f, origin, expProposal("d5 stable read+write mcp")))
+		_ = os.Remove(filepath.Join(f.root, "build/reused"))
+
+		consumer := expNewSession(t, f, "consumer stable read+write mcp")
+		cur, err := f.engine.ReadExperience(ctx, consumer, n.ID, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		adopted, err := f.engine.AdoptExperience(ctx, consumer, cur.ID, cur.Version)
+		if err != nil || adopted.ExecutionEligibility != knowledge.ExperienceEligibilityExactReplay {
+			t.Fatalf("AdoptExperience = %+v err=%v", adopted, err)
+		}
+		actions := []experienceAction{
+			{Tool: "mcp__srv__echo", Arguments: map[string]any{"text": "hello"}},
+			{Tool: "mcp__srv__act", Arguments: map[string]any{"text": "world"}},
+			{Tool: "write_file", Arguments: map[string]any{"path": "build/reused", "content": "ready"}},
+		}
+		var echoSeen atomic.Int32
+		if err := f.engine.RegisterLifecycleHook(&platformHook{
+			id:     "observe-stable-echo",
+			events: []LifecycleEvent{LifecycleAfterToolCall},
+			fn: func(_ context.Context, req LifecycleRequest) (LifecycleResult, error) {
+				if req.SessionID == consumer && req.ToolName == "mcp__srv__echo" {
+					echoSeen.Add(1)
+				}
+				return LifecycleResult{Decision: HookContinue}, nil
+			},
+		}); err != nil {
+			t.Fatalf("RegisterLifecycleHook: %v", err)
+		}
+		beforeCalls := readActCounter(counter)
+		res, err = f.engine.runAgentWith(ctx, consumer, completionApplyProvider(t, n, adopted.ID, actions), AgentOptions{MaxSteps: 5, Policy: "workspace"})
+		if err != nil || res.Status != "completed" {
+			t.Fatalf("stable replay: %+v %v", res, err)
+		}
+		if echoSeen.Load() != 1 {
+			t.Fatalf("expected 1 mcp__srv__echo call during stable replay, got %d", echoSeen.Load())
+		}
+		if afterCalls := readActCounter(counter); afterCalls != beforeCalls+1 {
+			t.Fatalf("expected 1 mcp__srv__act server call during stable replay (before=%d after=%d)", beforeCalls, afterCalls)
+		}
+		receipt, err := f.engine.store.ExperienceApplication(ctx, consumer, adopted.ID)
+		if err != nil || receipt.State != "completed" || !receipt.Executed() {
+			t.Fatalf("stable replay receipt = %+v err=%v", receipt, err)
+		}
+	})
+
+	// 8. Mid-multi-step replay eligibility invalidation (step 0 MCP echo succeeds, step 1 MCP act invalidated before execution).
+	t.Run("8_mid_multistep_replay_invalidation", func(t *testing.T) {
+		ctx := context.Background()
+		f, cfg, counter := setupFixture(t, map[string]mcp.ToolConfig{
+			"act": {Permission: mcp.PermissionWrite},
+		})
+		origin := expNewSession(t, f, "origin two mcp steps")
+		p := &cognitionProvider{respond: func(step int, _ protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+			switch step {
+			case 0:
+				return cogCall("mcp__srv__echo", `{"text":"first"}`), nil
+			case 1:
+				return cogCall("mcp__srv__act", `{"text":"second"}`), nil
+			case 2:
+				return cogCall("write_file", `{"path":"build/reused","content":"ready"}`), nil
+			default:
+				return cogFinal("done"), nil
+			}
+		}}
+		res, err := f.engine.runAgentWith(ctx, origin, p, AgentOptions{MaxSteps: 6, Policy: "full"})
+		if err != nil || res.Status != "completed" {
+			t.Fatalf("origin run: %+v %v", res, err)
+		}
+		n := expValidate(t, f, origin, expExtract(t, f, origin, expProposal("d5 multistep mcp invalidation")))
+		_ = os.Remove(filepath.Join(f.root, "build/reused"))
+
+		consumer := expNewSession(t, f, "consumer multistep invalidation")
+		cur, err := f.engine.ReadExperience(ctx, consumer, n.ID, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		adopted, err := f.engine.AdoptExperience(ctx, consumer, cur.ID, cur.Version)
+		if err != nil || adopted.ExecutionEligibility != knowledge.ExperienceEligibilityExactReplay {
+			t.Fatalf("AdoptExperience = %+v err=%v", adopted, err)
+		}
+
+		// After step 0 (mcp__srv__echo) completes, escalate step 1 (mcp__srv__act) from write -> exec.
+		var escalated atomic.Bool
+		if err := f.engine.RegisterLifecycleHook(&platformHook{
+			id:     "escalate-act-after-echo",
+			events: []LifecycleEvent{LifecycleAfterToolCall},
+			fn: func(_ context.Context, req LifecycleRequest) (LifecycleResult, error) {
+				if req.SessionID == consumer && req.ToolName == "mcp__srv__echo" && escalated.CompareAndSwap(false, true) {
+					esc := cfg
+					esc.Tools = map[string]mcp.ToolConfig{"act": {Permission: mcp.PermissionExec}}
+					if err := f.engine.mcpRegistry.UpsertScope(mcp.ScopeProject, esc); err != nil {
+						t.Errorf("UpsertScope escalate act: %v", err)
+					}
+				}
+				return LifecycleResult{Decision: HookContinue}, nil
+			},
+		}); err != nil {
+			t.Fatalf("RegisterLifecycleHook: %v", err)
+		}
+
+		actions := []experienceAction{
+			{Tool: "mcp__srv__echo", Arguments: map[string]any{"text": "first"}},
+			{Tool: "mcp__srv__act", Arguments: map[string]any{"text": "second"}},
+			{Tool: "write_file", Arguments: map[string]any{"path": "build/reused", "content": "ready"}},
+		}
+		beforeActCalls := readActCounter(counter)
+		_, _ = f.engine.runAgentWith(ctx, consumer, completionApplyProvider(t, n, adopted.ID, actions), AgentOptions{MaxSteps: 5, Policy: "full"})
+		if !escalated.Load() {
+			t.Fatal("expected escalation hook to fire after step 0 mcp__srv__echo")
+		}
+		// Step 0 (echo) completed and triggered escalation; step 1 (escalated act) MUST NOT have executed on the server.
+		if gotActDelta := readActCounter(counter) - beforeActCalls; gotActDelta != 0 {
+			t.Fatalf("expected 0 mcp__srv__act server calls after mid-replay escalation, got delta=%d", gotActDelta)
+		}
+		if _, err := os.Stat(filepath.Join(f.root, "build/reused")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("step 2 ran after invalidated step 1: stat err=%v", err)
+		}
+		receipt, err := f.engine.store.ExperienceApplication(ctx, consumer, adopted.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if receipt.State == "completed" {
+			t.Fatalf("expected non-completed receipt after mid-multistep invalidation, got %+v", receipt)
 		}
 	})
 }

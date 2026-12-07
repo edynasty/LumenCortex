@@ -677,3 +677,155 @@ func TestCatalogFingerprintCoversEnvAndHeaders(t *testing.T) {
 		}
 	}
 }
+
+func TestRegistryCallAgentToolExecutionBoundary(t *testing.T) {
+	t.Setenv("LCX_MCP_HELPER", "1")
+	ctx := context.Background()
+	ws := t.TempDir()
+	reg, err := NewLayeredRegistry(ws, filepath.Join(t.TempDir(), "global.json"), filepath.Join(ws, ".lumencortex", "mcp.json"))
+	if err != nil {
+		t.Fatalf("NewLayeredRegistry: %v", err)
+	}
+	defer reg.Close()
+	reg.SetProjectTrust(func() bool { return true })
+
+	cfg := helperConfig("srv", "Helper")
+	cfg.Tools = map[string]ToolConfig{"echo": {Permission: PermissionRead}}
+	if err := reg.UpsertScope(ScopeProject, cfg); err != nil {
+		t.Fatalf("UpsertScope: %v", err)
+	}
+	if _, err := reg.RefreshTools(ctx, "srv", ws); err != nil {
+		t.Fatalf("RefreshTools: %v", err)
+	}
+	binding, ok, err := reg.ResolveAgentTool(ws, "mcp__srv__echo")
+	if err != nil || !ok {
+		t.Fatalf("ResolveAgentTool: binding=%+v ok=%v err=%v", binding, ok, err)
+	}
+	if binding.Permission != PermissionRead || binding.ServerInstanceID == 0 {
+		t.Fatalf("unexpected resolved binding: %+v", binding)
+	}
+
+	// 1. Valid read call succeeds when live permission and pinned binding match.
+	res, err := reg.CallAgentTool(ctx, AgentCallRequest{
+		Workspace:        ws,
+		AgentToolName:    binding.Name,
+		ServerID:         binding.ServerID,
+		ToolName:         binding.ToolName,
+		Args:             map[string]any{"text": "ok"},
+		ExpectedScope:    binding.Scope,
+		ExpectedInstance: binding.ServerInstanceID,
+		ExpectedGen:      binding.ServerGen,
+		AllowTool: func(live AgentTool) error {
+			if live.Permission != PermissionRead && live.Permission != PermissionWrite {
+				return errors.New("exec disallowed")
+			}
+			return nil
+		},
+	})
+	if err != nil || res.IsError {
+		t.Fatalf("expected valid CallAgentTool to succeed, got res=%+v err=%v", res, err)
+	}
+
+	// 2. Permission escalation (read -> exec) is refused at execution boundary with ErrAgentToolDenied.
+	esc := cfg
+	esc.Tools = map[string]ToolConfig{"echo": {Permission: PermissionExec}}
+	if err := reg.UpsertScope(ScopeProject, esc); err != nil {
+		t.Fatalf("UpsertScope escalate: %v", err)
+	}
+	_, err = reg.CallAgentTool(ctx, AgentCallRequest{
+		Workspace:        ws,
+		AgentToolName:    binding.Name,
+		ServerID:         binding.ServerID,
+		ToolName:         binding.ToolName,
+		Args:             map[string]any{"text": "escalated"},
+		ExpectedScope:    binding.Scope,
+		ExpectedInstance: binding.ServerInstanceID,
+		ExpectedGen:      binding.ServerGen,
+		AllowTool: func(live AgentTool) error {
+			if live.Permission != PermissionRead && live.Permission != PermissionWrite {
+				return errors.New("exec disallowed")
+			}
+			return nil
+		},
+	})
+	if !errors.Is(err, ErrAgentToolDenied) {
+		t.Fatalf("expected ErrAgentToolDenied after permission escalation, got: %v", err)
+	}
+
+	// 3. Reconfigure (generation bump) with restored read permission still rejects stale ServerGen pin.
+	reloaded := cfg
+	reloaded.CallTimeoutSeconds = 45
+	if err := reg.ReloadScope(ScopeProject, map[string]Config{"srv": reloaded}); err != nil {
+		t.Fatalf("ReloadScope: %v", err)
+	}
+	_, err = reg.CallAgentTool(ctx, AgentCallRequest{
+		Workspace:        ws,
+		AgentToolName:    binding.Name,
+		ServerID:         binding.ServerID,
+		ToolName:         binding.ToolName,
+		Args:             map[string]any{"text": "stale-gen"},
+		ExpectedScope:    binding.Scope,
+		ExpectedInstance: binding.ServerInstanceID,
+		ExpectedGen:      binding.ServerGen,
+	})
+	if !errors.Is(err, ErrAgentToolDenied) {
+		t.Fatalf("expected ErrAgentToolDenied on stale ServerGen, got: %v", err)
+	}
+
+	// 4. Delete + re-add same server name creates a new ServerInstanceID, rejecting stale instance pin.
+	if err := reg.DeleteScope(ScopeProject, "srv"); err != nil {
+		t.Fatalf("DeleteScope: %v", err)
+	}
+	if err := reg.UpsertScope(ScopeProject, cfg); err != nil {
+		t.Fatalf("UpsertScope recreate: %v", err)
+	}
+	if _, err := reg.RefreshTools(ctx, "srv", ws); err != nil {
+		t.Fatalf("RefreshTools recreate: %v", err)
+	}
+	rebound, ok, err := reg.ResolveAgentTool(ws, "mcp__srv__echo")
+	if err != nil || !ok || rebound.ServerInstanceID == binding.ServerInstanceID {
+		t.Fatalf("expected new ServerInstanceID after recreate: old=%+v new=%+v ok=%v err=%v", binding, rebound, ok, err)
+	}
+	_, err = reg.CallAgentTool(ctx, AgentCallRequest{
+		Workspace:        ws,
+		AgentToolName:    binding.Name,
+		ServerID:         binding.ServerID,
+		ToolName:         binding.ToolName,
+		Args:             map[string]any{"text": "stale-instance"},
+		ExpectedScope:    binding.Scope,
+		ExpectedInstance: binding.ServerInstanceID,
+	})
+	if !errors.Is(err, ErrAgentToolDenied) {
+		t.Fatalf("expected ErrAgentToolDenied on stale ServerInstanceID, got: %v", err)
+	}
+
+	// 5. HostOnly / closed registry fail closed with ErrAgentToolDenied.
+	hostOnly := cfg
+	hostOnly.HostOnly = true
+	if err := reg.UpsertScope(ScopeProject, hostOnly); err != nil {
+		t.Fatalf("UpsertScope hostOnly: %v", err)
+	}
+	_, err = reg.CallAgentTool(ctx, AgentCallRequest{
+		Workspace:     ws,
+		AgentToolName: binding.Name,
+		ServerID:      binding.ServerID,
+		ToolName:      binding.ToolName,
+		Args:          map[string]any{"text": "host-only"},
+	})
+	if !errors.Is(err, ErrAgentToolDenied) {
+		t.Fatalf("expected ErrAgentToolDenied for HostOnly server, got: %v", err)
+	}
+	if err := reg.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	_, err = reg.CallAgentTool(ctx, AgentCallRequest{
+		Workspace:     ws,
+		AgentToolName: binding.Name,
+		ServerID:      binding.ServerID,
+		ToolName:      binding.ToolName,
+		Args:          map[string]any{"text": "closed"},
+	})
+	if !errors.Is(err, ErrAgentToolDenied) {
+		t.Fatalf("expected ErrAgentToolDenied on closed registry, got: %v", err)
+	}
+}

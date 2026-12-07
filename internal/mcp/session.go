@@ -40,9 +40,10 @@ var ErrNotConnected = errors.New("mcp server is not running")
 // The lifecycle is deliberately the same for both transports: a stdio server is a child process, an
 // HTTP server is a connection pool, and both must be created on demand and released when idle.
 type server struct {
-	registry  *Registry
-	key       string
-	workspace string
+	registry   *Registry
+	instanceID uint64
+	key        string
+	workspace  string
 
 	mu        sync.Mutex
 	cfg       Config
@@ -91,6 +92,7 @@ func newServer(registry *Registry, key, workspace string, cfg Config, scope stri
 		workspace: workspace,
 		cfg:       cfg,
 		scope:     scope,
+		gen:       1,
 		startGens: make(map[uint64]int),
 	}
 	s.startIdle = sync.NewCond(&s.mu)
@@ -256,31 +258,40 @@ func (s *server) status(trusted bool) Status {
 	return status
 }
 
-// tools returns the server's tool catalog without starting it: the live list when it runs, else the
-// catalog persisted by an earlier start. source says which.
-func (s *server) tools() ([]Tool, string) {
+// snapshot returns the server's tool catalog alongside its instance identity and lifecycle
+// generation without starting the server.
+func (s *server) snapshot() (tools []Tool, source string, instanceID, gen uint64) {
 	s.mu.Lock()
 	current := s.current
 	catalog, known := s.catalog, s.catalogSet
 	cfg, scope := s.cfg, s.scope
+	instanceID, gen = s.instanceID, s.gen
 	s.mu.Unlock()
 	if current != nil {
 		if live := current.Tools(); len(live) > 0 {
-			return live, ToolSourceLive
+			return live, ToolSourceLive, instanceID, gen
 		}
 	}
 	if known {
-		return catalog, ToolSourceCache
+		return catalog, ToolSourceCache, instanceID, gen
 	}
 	if cached, ok := s.registry.loadCatalog(s.key, cfg, scope); ok {
 		s.mu.Lock()
 		if !s.catalogSet {
 			s.catalog, s.catalogSet = cached, true
 		}
+		gen = s.gen
 		s.mu.Unlock()
-		return cached, ToolSourceCache
+		return cached, ToolSourceCache, instanceID, gen
 	}
-	return nil, ""
+	return nil, "", instanceID, gen
+}
+
+// tools returns the server's tool catalog without starting it: the live list when it runs, else the
+// catalog persisted by an earlier start. source says which.
+func (s *server) tools() ([]Tool, string) {
+	tools, source, _, _ := s.snapshot()
+	return tools, source
 }
 
 // ensure returns a running session, starting the server if it is not running. Concurrent callers

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/edynasty/LumenCortex/internal/knowledge"
+	"github.com/edynasty/LumenCortex/internal/mcp"
 	"github.com/edynasty/LumenCortex/internal/repository"
 	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/internal/threadctx"
@@ -415,23 +416,27 @@ func (e *Engine) experienceExecutionEligibility(ctx context.Context, sessionID s
 	return mode, reason
 }
 
-func (e *Engine) mcpToolReplayPermission(ctx context.Context, sessionID, tool string) (known, eligible bool) {
+func (e *Engine) resolveMCPReplayBinding(ctx context.Context, sessionID, tool string) (*mcp.Registry, string, mcp.AgentTool, bool) {
 	tool = strings.TrimSpace(tool)
-	if tool == "" || e.mcpRegistry == nil {
-		return false, false
+	reg := e.mcpRegistry
+	if tool == "" || reg == nil {
+		return nil, "", mcp.AgentTool{}, false
 	}
 	workspace, err := e.agentWorkspace(ctx, sessionID)
 	if err != nil {
+		return nil, "", mcp.AgentTool{}, false
+	}
+	binding, ok, err := reg.ResolveAgentTool(workspace, tool)
+	if err != nil || !ok {
+		return nil, "", mcp.AgentTool{}, false
+	}
+	return reg, workspace, binding, true
+}
+
+func (e *Engine) mcpToolReplayPermission(ctx context.Context, sessionID, tool string) (known, eligible bool) {
+	_, _, binding, ok := e.resolveMCPReplayBinding(ctx, sessionID, tool)
+	if !ok {
 		return false, false
 	}
-	tools, err := e.mcpRegistry.AgentTools(workspace)
-	if err != nil {
-		return false, false
-	}
-	for _, item := range tools {
-		if item.Name == tool {
-			return true, knowledge.ExperienceSpecReplayEligible(item.Name, item.Permission)
-		}
-	}
-	return false, false
+	return true, knowledge.ExperienceSpecReplayEligible(binding.Name, binding.Permission)
 }

@@ -3,11 +3,78 @@ package toolset
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
+	"github.com/edynasty/LumenCortex/internal/knowledge"
 	"github.com/edynasty/LumenCortex/internal/mcp"
 	"github.com/edynasty/LumenCortex/protocol"
 )
+
+// MCPExecutionConstraint carries additional live execution-boundary assertions from callers such as
+// nested callbacks and exact Experience replay. It never widens the toolset's own policy or the
+// registry's live effective permission.
+type MCPExecutionConstraint struct {
+	AllowSpec             func(protocol.ToolSpec) bool
+	RequireReplayEligible bool
+	ExpectedRegistry      *mcp.Registry
+	ExpectedWorkspace     string
+	ExpectedSessionID     string
+	ExpectedBinding       *mcp.AgentTool
+}
+
+type mcpExecutionConstraintKey struct{}
+
+// WithMCPExecutionConstraint attaches or narrows an MCP execution-boundary constraint on ctx.
+func WithMCPExecutionConstraint(ctx context.Context, c MCPExecutionConstraint) context.Context {
+	if prev, ok := mcpExecutionConstraintFromContext(ctx); ok {
+		if prev.AllowSpec != nil && c.AllowSpec != nil {
+			p, n := prev.AllowSpec, c.AllowSpec
+			c.AllowSpec = func(spec protocol.ToolSpec) bool { return p(spec) && n(spec) }
+		} else if c.AllowSpec == nil {
+			c.AllowSpec = prev.AllowSpec
+		}
+		c.RequireReplayEligible = c.RequireReplayEligible || prev.RequireReplayEligible
+		if c.ExpectedRegistry == nil {
+			c.ExpectedRegistry = prev.ExpectedRegistry
+		}
+		if c.ExpectedWorkspace == "" {
+			c.ExpectedWorkspace = prev.ExpectedWorkspace
+		}
+		if c.ExpectedSessionID == "" {
+			c.ExpectedSessionID = prev.ExpectedSessionID
+		}
+		if c.ExpectedBinding == nil {
+			c.ExpectedBinding = prev.ExpectedBinding
+		}
+	}
+	return context.WithValue(ctx, mcpExecutionConstraintKey{}, c)
+}
+
+func mcpExecutionConstraintFromContext(ctx context.Context) (MCPExecutionConstraint, bool) {
+	if ctx == nil {
+		return MCPExecutionConstraint{}, false
+	}
+	c, ok := ctx.Value(mcpExecutionConstraintKey{}).(MCPExecutionConstraint)
+	return c, ok
+}
+
+func (s *Set) liveMCPRegistry() *mcp.Registry {
+	if s.currentMCP != nil {
+		return s.currentMCP()
+	}
+	return s.mcp
+}
+
+func mcpEffectiveToolPermission(binding mcp.AgentTool) string {
+	if binding.Permission != "" {
+		return binding.Permission
+	}
+	if binding.ReadOnly {
+		return mcp.PermissionRead
+	}
+	return mcp.PermissionExec
+}
 
 // mcpErrorContent renders a server failure as the JSON object a model reads: what failed, on which
 // server and tool, and why. No credential or environment value reaches it.
@@ -32,13 +99,7 @@ func (s *Set) registerMCPTools() {
 		binding := binding
 		// AgentTools resolves the effective permission: the server annotation, or a user override
 		// from a global or trusted-project entry (ADR-0013). Anything unannotated stays exec.
-		permission := binding.Permission
-		if permission == "" {
-			permission = "exec"
-			if binding.ReadOnly {
-				permission = "read"
-			}
-		}
+		permission := mcpEffectiveToolPermission(binding)
 		description := binding.Description
 		if description == "" {
 			description = fmt.Sprintf("MCP tool %s from server %s.", binding.ToolName, binding.ServerID)
@@ -55,8 +116,73 @@ func (s *Set) registerMCPTools() {
 			Permission:  permission,
 			Parameters:  params,
 		}, func(ctx context.Context, args map[string]any, _ func(protocol.ToolOutput)) (protocol.ToolResult, error) {
-			result, err := s.mcp.CallToolForSession(ctx, s.workspace, binding.ServerID, binding.ToolName, s.sessionID, args)
+			deny := func(perm, reason string) (protocol.ToolResult, error) {
+				if perm == "" {
+					perm = mcp.PermissionExec
+				}
+				return protocol.ToolResult{
+					OK:         false,
+					Denied:     true,
+					Permission: perm,
+					Content:    mcpErrorContent(binding, errors.New(reason)),
+				}, nil
+			}
+			liveReg := s.liveMCPRegistry()
+			if liveReg == nil || liveReg != s.mcp {
+				return deny(mcp.PermissionExec, "mcp registry is unavailable or reloaded")
+			}
+			constraint, hasConstraint := mcpExecutionConstraintFromContext(ctx)
+			req := mcp.AgentCallRequest{
+				Workspace:     s.workspace,
+				AgentToolName: binding.Name,
+				ServerID:      binding.ServerID,
+				ToolName:      binding.ToolName,
+				SessionID:     s.sessionID,
+				Args:          args,
+			}
+			if hasConstraint {
+				if constraint.ExpectedRegistry != nil && liveReg != constraint.ExpectedRegistry {
+					return deny(mcp.PermissionExec, "mcp registry instance mismatch")
+				}
+				if constraint.ExpectedWorkspace != "" && constraint.ExpectedWorkspace != s.workspace {
+					return deny(mcp.PermissionExec, "mcp workspace mismatch")
+				}
+				if constraint.ExpectedSessionID != "" && constraint.ExpectedSessionID != s.sessionID {
+					return deny(mcp.PermissionExec, "mcp session mismatch")
+				}
+				if constraint.ExpectedBinding != nil {
+					exp := constraint.ExpectedBinding
+					if exp.Name != binding.Name || exp.ServerID != binding.ServerID || exp.ToolName != binding.ToolName {
+						return deny(mcp.PermissionExec, "mcp resolved tool binding mismatch")
+					}
+					req.ExpectedScope = exp.Scope
+					req.ExpectedInstance = exp.ServerInstanceID
+					req.ExpectedGen = exp.ServerGen
+				}
+			}
+			req.AllowTool = func(live mcp.AgentTool) error {
+				livePerm := mcpEffectiveToolPermission(live)
+				liveSpec := protocol.ToolSpec{
+					Name:       live.Name,
+					Permission: livePerm,
+				}
+				if !s.policyAllows(liveSpec) {
+					return fmt.Errorf("mcp tool %s denied by policy (%s)", live.Name, livePerm)
+				}
+				if hasConstraint && constraint.AllowSpec != nil && !constraint.AllowSpec(liveSpec) {
+					return fmt.Errorf("mcp tool %s denied by execution constraint (%s)", live.Name, livePerm)
+				}
+				if hasConstraint && constraint.RequireReplayEligible && !knowledge.ExperienceSpecReplayEligible(liveSpec.Name, liveSpec.Permission) {
+					return fmt.Errorf("mcp tool %s is not eligible for exact replay (%s)", live.Name, livePerm)
+				}
+				return nil
+			}
+			result, err := liveReg.CallAgentTool(ctx, req)
 			if err != nil {
+				var denied *mcp.AgentToolDeniedError
+				if errors.As(err, &denied) {
+					return deny(denied.Permission, denied.Error())
+				}
 				// A failing server is a tool result, never a loop failure: the model can read the reason
 				// and try something else, and the run continues.
 				return protocol.ToolResult{OK: false, Content: mcpErrorContent(binding, err)}, nil
