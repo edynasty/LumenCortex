@@ -404,9 +404,10 @@ func (e *Engine) experienceExecutionEligibility(ctx context.Context, sessionID s
 		return mode, reason
 	}
 	for _, step := range x.Origin.Trace.Steps {
-		if strings.HasPrefix(step.Tool, "mcp__") {
-			known, eligible := e.mcpToolReplayPermission(ctx, sessionID, step.Tool)
-			if known && !eligible {
+		tool := strings.TrimSpace(step.Tool)
+		if strings.HasPrefix(tool, "mcp__") {
+			known, eligible := e.mcpToolReplayPermission(ctx, sessionID, tool)
+			if !known || !eligible {
 				return knowledge.ExperienceEligibilityObservationOnly, "ineligible_action_tool"
 			}
 		}
@@ -415,7 +416,8 @@ func (e *Engine) experienceExecutionEligibility(ctx context.Context, sessionID s
 }
 
 func (e *Engine) mcpToolReplayPermission(ctx context.Context, sessionID, tool string) (known, eligible bool) {
-	if e.mcpRegistry == nil {
+	tool = strings.TrimSpace(tool)
+	if tool == "" || e.mcpRegistry == nil {
 		return false, false
 	}
 	workspace, err := e.agentWorkspace(ctx, sessionID)

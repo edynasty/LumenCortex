@@ -226,8 +226,8 @@ func (a cognitiveAccess) apply(ctx context.Context, id, adoptionID string, actio
 		if !hasWorkflow {
 			return protocol.ToolResult{}, fmt.Errorf("action %q is not allowed in the current working set", action.Tool)
 		}
-		if strings.HasPrefix(action.Tool, "mcp__") {
-			known, eligible := a.engine.mcpToolReplayPermission(ctx, a.sessionID, action.Tool)
+		if tool := strings.TrimSpace(action.Tool); strings.HasPrefix(tool, "mcp__") {
+			known, eligible := a.engine.mcpToolReplayPermission(ctx, a.sessionID, tool)
 			if !known || !eligible {
 				return protocol.ToolResult{}, fmt.Errorf("action %q is not eligible for exact replay (ineligible_action_tool)", action.Tool)
 			}

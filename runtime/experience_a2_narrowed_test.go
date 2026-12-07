@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/edynasty/LumenCortex/internal/knowledge"
+	"github.com/edynasty/LumenCortex/internal/mcp"
 	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/protocol"
 )
@@ -486,6 +487,212 @@ func TestExperienceA2LegacyTruncatedReadConservativelyAndUnknownToolRejected(t *
 		}
 		if receipt, err := f.engine.store.ExperienceApplication(ctx, consumer, adopted.ID); !errors.Is(err, session.ErrNotFound) {
 			t.Fatalf("unknown tool sequence admitted receipt: %+v err=%v", receipt, err)
+		}
+	})
+}
+
+// TestExperienceA2MCPReplayEligibilityFailClosedAndVerifiedControls enforces SOL-D5-01:
+// unknown/removed MCP tools, missing registries, failed lookups (untrusted, closed, invalid session),
+// unverifiable/whitespace-padded names, and exec-permission MCP tools MUST classify as
+// observation_only ("ineligible_action_tool") in recall and adoption, matching apply_experience
+// pre-admission refusal with zero partial mutation and no receipt, while verified eligible read
+// and write MCP tools remain exact_replay end-to-end.
+func TestExperienceA2MCPReplayEligibilityFailClosedAndVerifiedControls(t *testing.T) {
+	setupWithMCP := func(t *testing.T, toolsOverride map[string]mcp.ToolConfig) *cognitionFixture {
+		t.Helper()
+		f := newCognitionFixture(t, true)
+		expInstallChecks(t, f)
+		counter := filepath.Join(t.TempDir(), "mcp-counter")
+		t.Setenv(rtMCPEnv, "1")
+		t.Setenv(rtMCPCounter, counter)
+		f.engine.mcpRegistry.SetProjectTrust(func() bool { return true })
+		cfg := mcp.Config{
+			ID:      "srv",
+			Command: os.Args[0],
+			Args:    []string{"-test.run=^TestHelperRuntimeMCPServer$", "-test.count=1"},
+			Tools:   toolsOverride,
+		}
+		if err := f.engine.mcpRegistry.UpsertScope(mcp.ScopeProject, cfg); err != nil {
+			t.Fatalf("UpsertScope project srv: %v", err)
+		}
+		if _, err := f.engine.mcpRegistry.RefreshTools(context.Background(), "srv", f.root); err != nil {
+			t.Fatalf("RefreshTools srv: %v", err)
+		}
+		return f
+	}
+
+	recordAndValidateMCP := func(t *testing.T, f *cognitionFixture, goal, title, mcpTool, step0Path string) CognitiveNode {
+		t.Helper()
+		ctx := context.Background()
+		origin := expNewSession(t, f, goal)
+		p := &cognitionProvider{respond: func(step int, _ protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+			switch step {
+			case 0:
+				return cogCall("write_file", `{"path":"`+step0Path+`","content":"mutated"}`), nil
+			case 1:
+				return cogCall(mcpTool, `{"text":"hello"}`), nil
+			case 2:
+				return cogCall("write_file", `{"path":"build/reused","content":"ready"}`), nil
+			default:
+				return cogFinal("done"), nil
+			}
+		}}
+		res, err := f.engine.runAgentWith(ctx, origin, p, AgentOptions{MaxSteps: 6, Policy: "full"})
+		if err != nil || res.Status != "completed" {
+			t.Fatalf("origin run (%s): %+v %v", mcpTool, res, err)
+		}
+		n := expValidate(t, f, origin, expExtract(t, f, origin, expProposal(title)))
+		_ = os.Remove(filepath.Join(f.root, step0Path))
+		_ = os.Remove(filepath.Join(f.root, "build/reused"))
+		return n
+	}
+
+	assertObservationOnlyAndPreAdmissionRefused := func(t *testing.T, f *cognitionFixture, n CognitiveNode, query, mcpTool, step0Path string) {
+		t.Helper()
+		ctx := context.Background()
+		consumer := expNewSession(t, f, "consumer "+query)
+		matches, err := f.engine.RecallExperiences(ctx, consumer, query, 5)
+		if err != nil || len(matches) != 1 {
+			t.Fatalf("RecallExperiences(%q): matches=%+v err=%v", query, matches, err)
+		}
+		if matches[0].ExecutionEligibility != knowledge.ExperienceEligibilityObservationOnly || matches[0].ExecutionEligibilityReason != "ineligible_action_tool" {
+			t.Fatalf("recall eligibility = (%q, %q), want (observation_only, ineligible_action_tool)",
+				matches[0].ExecutionEligibility, matches[0].ExecutionEligibilityReason)
+		}
+		cur, err := f.engine.ReadExperience(ctx, consumer, n.ID, 0)
+		if err != nil {
+			t.Fatalf("ReadExperience: %v", err)
+		}
+		adopted, err := f.engine.AdoptExperience(ctx, consumer, cur.ID, cur.Version)
+		if err != nil {
+			t.Fatalf("AdoptExperience: %v", err)
+		}
+		if adopted.ExecutionEligibility != knowledge.ExperienceEligibilityObservationOnly || adopted.ExecutionEligibilityReason != "ineligible_action_tool" {
+			t.Fatalf("adoption eligibility = (%q, %q), want (observation_only, ineligible_action_tool)",
+				adopted.ExecutionEligibility, adopted.ExecutionEligibilityReason)
+		}
+		actions := []experienceAction{
+			{Tool: "write_file", Arguments: map[string]any{"path": step0Path, "content": "mutated"}},
+			{Tool: mcpTool, Arguments: map[string]any{"text": "hello"}},
+			{Tool: "write_file", Arguments: map[string]any{"path": "build/reused", "content": "ready"}},
+		}
+		_, _ = f.engine.runAgentWith(ctx, consumer, completionApplyProvider(t, n, adopted.ID, actions), AgentOptions{MaxSteps: 4, Policy: "full"})
+		if _, err := os.Stat(filepath.Join(f.root, step0Path)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("step 0 mutated %s despite refused apply_experience (stat err=%v)", step0Path, err)
+		}
+		if receipt, err := f.engine.store.ExperienceApplication(ctx, consumer, adopted.ID); !errors.Is(err, session.ErrNotFound) {
+			t.Fatalf("refused apply_experience admitted receipt: %+v err=%v", receipt, err)
+		}
+	}
+
+	t.Run("unknown_or_removed_mcp_tool", func(t *testing.T) {
+		f := setupWithMCP(t, nil)
+		n := recordAndValidateMCP(t, f, "origin read mcp removed", "d5 removed mcp procedure", "mcp__srv__echo", "build/step0_d5_removed.txt")
+		if err := f.engine.mcpRegistry.DeleteScope(mcp.ScopeProject, "srv"); err != nil {
+			t.Fatalf("DeleteScope project srv: %v", err)
+		}
+		assertObservationOnlyAndPreAdmissionRefused(t, f, n, "d5 removed mcp procedure", "mcp__srv__echo", "build/step0_d5_removed.txt")
+	})
+
+	t.Run("missing_mcp_registry", func(t *testing.T) {
+		f := setupWithMCP(t, nil)
+		n := recordAndValidateMCP(t, f, "origin read mcp nil registry", "d5 nil registry procedure", "mcp__srv__echo", "build/step0_d5_nilreg.txt")
+		prev := f.engine.mcpRegistry
+		f.engine.mcpRegistry = nil
+		t.Cleanup(func() { f.engine.mcpRegistry = prev })
+		assertObservationOnlyAndPreAdmissionRefused(t, f, n, "d5 nil registry procedure", "mcp__srv__echo", "build/step0_d5_nilreg.txt")
+	})
+
+	t.Run("failed_lookup_untrusted_closed_and_bad_session", func(t *testing.T) {
+		f := setupWithMCP(t, nil)
+		n := recordAndValidateMCP(t, f, "origin read mcp failed lookup", "d5 failed lookup procedure", "mcp__srv__echo", "build/step0_d5_lookup.txt")
+		f.engine.mcpRegistry.SetProjectTrust(func() bool { return false })
+		assertObservationOnlyAndPreAdmissionRefused(t, f, n, "d5 failed lookup procedure", "mcp__srv__echo", "build/step0_d5_lookup.txt")
+		f.engine.mcpRegistry.SetProjectTrust(func() bool { return true })
+		if mode, reason := f.engine.experienceExecutionEligibility(context.Background(), "nonexistent-session-id", n.Experience); mode != knowledge.ExperienceEligibilityObservationOnly || reason != "ineligible_action_tool" {
+			t.Fatalf("bad session lookup = (%q, %q), want (observation_only, ineligible_action_tool)", mode, reason)
+		}
+		// Whitespace-padded unknown MCP tool must also fail closed.
+		padded := *n.Experience
+		padded.Origin.Trace.Steps = []knowledge.ExperienceStep{{Tool: " mcp__srv__unknown ", Outcome: "completed"}}
+		if mode, reason := f.engine.experienceExecutionEligibility(context.Background(), expNewSession(t, f, "padded"), &padded); mode != knowledge.ExperienceEligibilityObservationOnly || reason != "ineligible_action_tool" {
+			t.Fatalf("padded unknown mcp = (%q, %q), want (observation_only, ineligible_action_tool)", mode, reason)
+		}
+		if err := f.engine.mcpRegistry.Close(); err != nil {
+			t.Fatalf("close mcpRegistry: %v", err)
+		}
+		assertObservationOnlyAndPreAdmissionRefused(t, f, n, "d5 failed lookup procedure", "mcp__srv__echo", "build/step0_d5_lookup.txt")
+	})
+
+	t.Run("exec_permission_mcp_tool", func(t *testing.T) {
+		f := setupWithMCP(t, nil)
+		n := recordAndValidateMCP(t, f, "origin exec mcp tool", "d5 exec mcp procedure", "mcp__srv__act", "build/step0_d5_exec.txt")
+		assertObservationOnlyAndPreAdmissionRefused(t, f, n, "d5 exec mcp procedure", "mcp__srv__act", "build/step0_d5_exec.txt")
+	})
+
+	t.Run("verified_read_mcp_tool", func(t *testing.T) {
+		f := setupWithMCP(t, nil)
+		n := recordAndValidateMCP(t, f, "origin read mcp tool", "d5 read mcp procedure", "mcp__srv__echo", "build/step0_d5_read.txt")
+		ctx := context.Background()
+		consumer := expNewSession(t, f, "consumer replays verified read mcp")
+		matches, err := f.engine.RecallExperiences(ctx, consumer, "d5 read mcp procedure", 5)
+		if err != nil || len(matches) != 1 || matches[0].ExecutionEligibility != knowledge.ExperienceEligibilityExactReplay || matches[0].ExecutionEligibilityReason != "" {
+			t.Fatalf("verified read recall = %+v err=%v", matches, err)
+		}
+		cur, err := f.engine.ReadExperience(ctx, consumer, n.ID, 0)
+		if err != nil {
+			t.Fatalf("ReadExperience: %v", err)
+		}
+		adopted, err := f.engine.AdoptExperience(ctx, consumer, cur.ID, cur.Version)
+		if err != nil || adopted.ExecutionEligibility != knowledge.ExperienceEligibilityExactReplay || adopted.ExecutionEligibilityReason != "" {
+			t.Fatalf("verified read adopt = %+v err=%v", adopted, err)
+		}
+		actions := []experienceAction{
+			{Tool: "write_file", Arguments: map[string]any{"path": "build/step0_d5_read.txt", "content": "mutated"}},
+			{Tool: "mcp__srv__echo", Arguments: map[string]any{"text": "hello"}},
+			{Tool: "write_file", Arguments: map[string]any{"path": "build/reused", "content": "ready"}},
+		}
+		res, err := f.engine.runAgentWith(ctx, consumer, completionApplyProvider(t, n, adopted.ID, actions), AgentOptions{MaxSteps: 5, Policy: "workspace"})
+		if err != nil || res.Status != "completed" {
+			t.Fatalf("verified read replay: %+v %v", res, err)
+		}
+		receipt, err := f.engine.store.ExperienceApplication(ctx, consumer, adopted.ID)
+		if err != nil || !receipt.Executed() || !receipt.Reproduced(n.Experience.Origin.Trace.Steps) {
+			t.Fatalf("verified read receipt = %+v err=%v", receipt, err)
+		}
+	})
+
+	t.Run("verified_write_mcp_tool", func(t *testing.T) {
+		f := setupWithMCP(t, map[string]mcp.ToolConfig{
+			"act": {Permission: mcp.PermissionWrite},
+		})
+		n := recordAndValidateMCP(t, f, "origin write mcp tool", "d5 write mcp procedure", "mcp__srv__act", "build/step0_d5_write.txt")
+		ctx := context.Background()
+		consumer := expNewSession(t, f, "consumer replays verified write mcp")
+		matches, err := f.engine.RecallExperiences(ctx, consumer, "d5 write mcp procedure", 5)
+		if err != nil || len(matches) != 1 || matches[0].ExecutionEligibility != knowledge.ExperienceEligibilityExactReplay || matches[0].ExecutionEligibilityReason != "" {
+			t.Fatalf("verified write recall = %+v err=%v", matches, err)
+		}
+		cur, err := f.engine.ReadExperience(ctx, consumer, n.ID, 0)
+		if err != nil {
+			t.Fatalf("ReadExperience: %v", err)
+		}
+		adopted, err := f.engine.AdoptExperience(ctx, consumer, cur.ID, cur.Version)
+		if err != nil || adopted.ExecutionEligibility != knowledge.ExperienceEligibilityExactReplay || adopted.ExecutionEligibilityReason != "" {
+			t.Fatalf("verified write adopt = %+v err=%v", adopted, err)
+		}
+		actions := []experienceAction{
+			{Tool: "write_file", Arguments: map[string]any{"path": "build/step0_d5_write.txt", "content": "mutated"}},
+			{Tool: "mcp__srv__act", Arguments: map[string]any{"text": "hello"}},
+			{Tool: "write_file", Arguments: map[string]any{"path": "build/reused", "content": "ready"}},
+		}
+		res, err := f.engine.runAgentWith(ctx, consumer, completionApplyProvider(t, n, adopted.ID, actions), AgentOptions{MaxSteps: 5, Policy: "workspace"})
+		if err != nil || res.Status != "completed" {
+			t.Fatalf("verified write replay: %+v %v", res, err)
+		}
+		receipt, err := f.engine.store.ExperienceApplication(ctx, consumer, adopted.ID)
+		if err != nil || !receipt.Executed() || !receipt.Reproduced(n.Experience.Origin.Trace.Steps) {
+			t.Fatalf("verified write receipt = %+v err=%v", receipt, err)
 		}
 	})
 }
