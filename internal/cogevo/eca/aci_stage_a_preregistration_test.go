@@ -1892,8 +1892,18 @@ func TestStageA_PairedEligibilityExhaustedBaselineAndTransactionalUsageReconcili
 		if err != nil || len(pairsAfter) != 1 {
 			t.Fatalf("ListPairOutcomes: len=%d err=%v", len(pairsAfter), err)
 		}
-		if pairsAfter[0].StatisticalEligibility != eca.StatEligible && pairsAfter[0].StatisticalEligibility != eca.StatEligibleWithDisclosure {
-			t.Fatalf("SOL-P1-1: reconciled pair must upgrade to ELIGIBLE/ELIGIBLE_WITH_DISCLOSURE, got %s", pairsAfter[0].StatisticalEligibility)
+		pAfter := pairsAfter[0]
+		if pAfter.StatisticalEligibility != eca.StatEligible && pAfter.StatisticalEligibility != eca.StatEligibleWithDisclosure {
+			t.Fatalf("SOL-P1-1: reconciled pair must upgrade to ELIGIBLE/ELIGIBLE_WITH_DISCLOSURE, got %s", pAfter.StatisticalEligibility)
+		}
+		if pAfter.TreatmentAccounting.HasUnconfirmedAccountingLock ||
+			pAfter.TreatmentAccounting.TotalTokens == nil ||
+			pAfter.TreatmentAccounting.TotalTokensStatus != "known" ||
+			*pAfter.TreatmentAccounting.TotalTokens < 180 {
+			t.Fatalf("SOL-P1-1: reconciled pair TreatmentAccounting must clear unconfirmed lock and include reconciled tokens, got %+v", pAfter.TreatmentAccounting)
+		}
+		if pAfter.EmpiricalOutcomeRecord == nil || pAfter.EmpiricalOutcomeRecord.TotalTokens != *pAfter.TreatmentAccounting.TotalTokens {
+			t.Fatalf("SOL-P1-1: reconciled pair EmpiricalOutcomeRecord.TotalTokens must refresh to %d, got %+v", *pAfter.TreatmentAccounting.TotalTokens, pAfter.EmpiricalOutcomeRecord)
 		}
 	})
 }

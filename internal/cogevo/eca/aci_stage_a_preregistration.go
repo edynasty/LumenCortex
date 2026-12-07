@@ -4538,6 +4538,25 @@ func (s *StageAStore) recomputePairOutcomesForAttemptLocked(ctx context.Context,
 				return err
 			}
 		}
+		baseAcc, err := s.computeAccountingSummaryLocked(ctx, tx, "baseline:"+outcome.TaskID)
+		if err != nil {
+			return err
+		}
+		treatAcc, err := s.computeAccountingSummaryLocked(ctx, tx, "exploration:"+outcome.TaskID)
+		if err != nil {
+			return err
+		}
+		outcome.BaselineAccounting = baseAcc
+		outcome.TreatmentAccounting = treatAcc
+		if outcome.EmpiricalOutcomeRecord != nil {
+			if treatAcc.TotalTokens != nil {
+				outcome.EmpiricalOutcomeRecord.TotalTokens = *treatAcc.TotalTokens
+			}
+			if treatAcc.ActualCostUSD != nil && treatAcc.ActualCostUSDStatus == "known_sub2api" {
+				outcome.EmpiricalOutcomeRecord.ActualCostUSD = *treatAcc.ActualCostUSD
+				outcome.EmpiricalOutcomeRecord.CostKnown = true
+			}
+		}
 		outcome.StatisticalEligibility = combinePairedStatisticalEligibility(
 			StatisticalEligibility(strings.TrimSpace(baseEligStr)),
 			StatisticalEligibility(strings.TrimSpace(treatEligStr)),
@@ -4962,14 +4981,15 @@ func (s *StageAStore) ExecuteStageAHandshake(ctx context.Context, auth *StageAOw
 	defer cancel()
 	started := time.Now()
 	meter := &stageAProvider{
-		store:       s,
-		attemptID:   attemptID,
-		pairID:      att.PairID,
-		expectedArm: string(att.AssignedArm),
-		observedArm: string(att.AssignedArm),
-		model:       model,
-		retry:       att.IsRecovery,
-		auth:        auth,
+		store:          s,
+		attemptID:      attemptID,
+		pairID:         att.PairID,
+		observedPairID: att.PairID,
+		expectedArm:    string(att.AssignedArm),
+		observedArm:    string(att.AssignedArm),
+		model:          model,
+		retry:          att.IsRecovery,
+		auth:           auth,
 	}
 	if _, err := meter.bind(model); err != nil {
 		return 0, err
@@ -5090,9 +5110,10 @@ func (p *stageAProvider) Complete(ctx context.Context, req protocol.ProviderRequ
 	}
 	routeID := StageARouteID(p.model)
 	// Enforce independent reservation-vs-launcher arm & pair attestation BEFORE forwarding
-	// upstream so an arm or pair mismatch can NEVER send a billable model request (SOL-P1-2).
+	// upstream so an arm or pair mismatch (including missing launcher attestation) can NEVER
+	// send a billable model request (SOL-P1-2).
 	armMismatch := p.expectedArm != "" && p.observedArm != p.expectedArm
-	pairMismatch := p.pairID != "" && p.observedPairID != "" && p.observedPairID != p.pairID
+	pairMismatch := p.pairID != "" && p.observedPairID != p.pairID
 	if armMismatch || pairMismatch {
 		eval := EvaluateCanonicalProviderResponse(CanonicalProviderRequestContext{
 			RequestID:              id,

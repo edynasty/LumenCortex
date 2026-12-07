@@ -1517,10 +1517,42 @@ func parseCommittedCognitiveHintPayload(raw string) (arm, locator, candidateID, 
 		}
 	}
 	// Structured token parsing covering BuildControlledExplorationPayload:
-	// "[ACI_CONTROLLED_EXPLORATION_V1 arm=aci_explore step=2 locator=sess#1-2#1 pre=...] ..."
+	// "[ACI_CONTROLLED_EXPLORATION_V1 arm=aci_explore step=2 locator=sess#1-2@1[call_1] pre=...] ..."
 	// "[ACI_CONTROLLED_EXPLORATION_V1 arm=trigger_matched_placebo step=2 pre=...] ..."
-	for _, field := range strings.Fields(raw) {
-		tok := strings.Trim(field, "[](),;\"'")
+	// Track balanced brackets starting at depth=1 (the opening '[' of controlledExplorationPayloadMarker)
+	// so canonical locators containing "[call_id]" keep their closing bracket verbatim whether
+	// followed by another field ("pre=...") or immediately followed by the outer closing ']'.
+	parseScope := raw
+	isControlledHdr := false
+	if strings.HasPrefix(raw, controlledExplorationPayloadMarker) {
+		rest := strings.TrimPrefix(raw, controlledExplorationPayloadMarker)
+		depth := 1
+		for i := 0; i < len(rest); i++ {
+			switch rest[i] {
+			case '[':
+				depth++
+			case ']':
+				depth--
+				if depth == 0 {
+					parseScope = rest[:i]
+					isControlledHdr = true
+				}
+			}
+			if isControlledHdr {
+				break
+			}
+		}
+	}
+	for _, field := range strings.Fields(parseScope) {
+		tok := strings.Trim(field, "(),;\"'")
+		if !isControlledHdr {
+			for strings.HasPrefix(tok, "[") && strings.Count(tok, "[") > strings.Count(tok, "]") {
+				tok = strings.TrimPrefix(tok, "[")
+			}
+			for strings.HasSuffix(tok, "]") && strings.Count(tok, "]") > strings.Count(tok, "[") {
+				tok = strings.TrimSuffix(tok, "]")
+			}
+		}
 		switch {
 		case strings.HasPrefix(tok, "arm="):
 			arm = strings.TrimPrefix(tok, "arm=")

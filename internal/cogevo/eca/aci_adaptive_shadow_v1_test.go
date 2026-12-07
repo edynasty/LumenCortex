@@ -558,7 +558,7 @@ func TestACIAdaptiveV1_RemediationCounterexamples(t *testing.T) {
 	// --- SOL-P2-2 (Round 2): Real BuildControlledExplorationPayload ArmACIExplore & ArmTriggerMatchedPlacebo ---
 	t.Run("SOL_P2_2_real_committed_explore_and_placebo_payloads", func(t *testing.T) {
 		candExplore := v1BaseCandidate("cand_real_explore")
-		candExplore.Locator = HintLocator{SessionID: "src_real_exp", FirstSeq: 2, LastSeq: 4, Ordinal: 1}
+		candExplore.Locator = HintLocator{SessionID: "src_real_exp", FirstSeq: 2, LastSeq: 4, Ordinal: 1, CallID: "call_1"}
 		explorePayload, _, err := BuildControlledExplorationPayload(ArmACIExplore, &GroundedPrecedent{
 			CandidateID:      candExplore.CandidateID,
 			CandidateVersion: candExplore.CandidateVersion,
@@ -620,13 +620,20 @@ func TestACIAdaptiveV1_RemediationCounterexamples(t *testing.T) {
 			t.Fatalf("ArmACIExplore post-intervention failure must suppress, got %+v", dMeta)
 		}
 
-		// 2. Committed ArmACIExplore without external metadata still resolves canonical locator and suppresses matching candidate.
+		// 2. Committed ArmACIExplore without external metadata still resolves full canonical locator
+		// (preserving "[call_1]" closing bracket!) and suppresses matching candidate.
 		stepsLoc, err := ConvertPublicSessionToACISteps(makeSession(explorePayload), PublicEvidenceOptions{})
 		if err != nil || len(stepsLoc) != 2 {
 			t.Fatalf("ConvertPublicSessionToACISteps(explore locator-only): len=%d err=%v", len(stepsLoc), err)
 		}
 		if !stepsLoc[1].PostInterventionFailed || stepsLoc[1].FailedCandidateID != candExplore.Locator.Canonical() {
 			t.Fatalf("ArmACIExplore without metadata must bind canonical locator %q, got %+v", candExplore.Locator.Canonical(), stepsLoc[1])
+		}
+		ctrlLoc, _ := NewACIController(DefaultACIConfig(), nil)
+		_, _ = ctrlLoc.EvaluateShadowCandidates(stepsLoc[0], []*ACICandidate{candExplore})
+		dLoc, _ := ctrlLoc.EvaluateShadowCandidates(stepsLoc[1], []*ACICandidate{candExplore})
+		if dLoc.Decision != ACIKeepSilent || dLoc.ReasonCode != ReasonPostInterventionFailureSuppressed {
+			t.Fatalf("ArmACIExplore CallID canonical locator must suppress matching candidate, got %+v", dLoc)
 		}
 
 		// 3. Committed ArmTriggerMatchedPlacebo MUST NEVER arm candidate-failure suppression!
@@ -685,6 +692,42 @@ func TestACIAdaptiveV1_RemediationCounterexamples(t *testing.T) {
 			!ctrl.Monitor.UnresolvedDomainFailure {
 			t.Fatalf("SOL-P2-3: mixed denial+domain batch must count PermissionFailures++ and stay silent while retaining unresolved domain failure, got dec=%+v permFails=%d unresolved=%t",
 				decMixed, ctrl.Monitor.PermissionFailures, ctrl.Monitor.UnresolvedDomainFailure)
+		}
+
+		// SOL-P2-3 (Round 3): 2 domain failures on Problem A -> mixed denial+domain failure on Problem B
+		// -> neutral step without progress on Problem B MUST NOT inherit Problem A's streak!
+		ctrlSwitch, _ := NewACIController(DefaultACIConfig(), nil)
+		candB := v1BaseCandidate("cand_prob_b")
+		candB.ErrorClass = "ValueError"
+		_, _ = ctrlSwitch.EvaluateShadowCandidates(ACIStepInput{
+			StepIndex: 1, FailureObserved: true, FailureKind: ACIFailureDomain, FailureState: ObsTrue,
+			ProgressState: ObsFalse, ProblemKey: "prob:A", ErrorClass: "KeyError",
+			EvidenceRevision: 1, EvidenceDigest: "d1",
+		}, []*ACICandidate{candB})
+		_, _ = ctrlSwitch.EvaluateShadowCandidates(ACIStepInput{
+			StepIndex: 2, FailureObserved: true, FailureKind: ACIFailureDomain, FailureState: ObsTrue,
+			ProgressState: ObsFalse, ProblemKey: "prob:A", ErrorClass: "KeyError",
+			EvidenceRevision: 2, EvidenceDigest: "d2",
+		}, []*ACICandidate{candB})
+		if ctrlSwitch.Monitor.SameProblemFailureStreak != 2 {
+			t.Fatalf("expected streak=2 on prob:A, got %d", ctrlSwitch.Monitor.SameProblemFailureStreak)
+		}
+		decMixB, _ := ctrlSwitch.EvaluateShadowCandidates(ACIStepInput{
+			StepIndex: 3, FailureObserved: true, FailureKind: ACIFailureDomain, FailureState: ObsTrue,
+			PermissionDeniedObserved: true, ProgressState: ObsFalse, ProblemKey: "prob:B", ErrorClass: "ValueError",
+			EvidenceRevision: 3, EvidenceDigest: "d3",
+		}, []*ACICandidate{candB})
+		if decMixB.ReasonCode != ReasonPermissionFailureExcluded || ctrlSwitch.Monitor.PermissionFailures != 1 ||
+			ctrlSwitch.Monitor.LastProblemKey != "prob:B" || ctrlSwitch.Monitor.SameProblemFailureStreak != 0 {
+			t.Fatalf("mixed denial+domain switch to prob:B must reset prob:A streak to 0, got dec=%+v streak=%d lastProb=%q",
+				decMixB, ctrlSwitch.Monitor.SameProblemFailureStreak, ctrlSwitch.Monitor.LastProblemKey)
+		}
+		decNeutralB, _ := ctrlSwitch.EvaluateShadowCandidates(ACIStepInput{
+			StepIndex: 4, FailureObserved: false, FailureState: ObsFalse, ProgressObserved: false, ProgressState: ObsFalse,
+			ProblemKey: "prob:B", EvidenceRevision: 4, EvidenceDigest: "d4",
+		}, []*ACICandidate{candB})
+		if decNeutralB.Decision != ACIKeepSilent || slices.Contains(decNeutralB.TriggerReasons, "repeated_unresolved_same_problem") {
+			t.Fatalf("SOL-P2-3: prob:B must NOT inherit prob:A streak or fire repeated_unresolved_same_problem on neutral step, got %+v", decNeutralB)
 		}
 	})
 }

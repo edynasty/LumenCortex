@@ -400,16 +400,31 @@ func (c *ACIController) EvaluateShadowCandidates(in ACIStepInput, candidates []*
 		base.Detail = "infrastructure/transport/provider failure excluded from domain experience intervention"
 		return base, nil
 	}
+	applyProblemTransition := func(probKey string, hasDomainFailure bool) {
+		if probKey == "" {
+			return
+		}
+		if m.LastProblemKey != "" && probKey != m.LastProblemKey {
+			m.SameProblemFailureStreak = 0
+			m.EditsWithoutVerifyImprove = 0
+			m.RepeatedStrategyStreak = 0
+			m.LastStrategyFingerprint = ""
+			m.ConsecutiveNoProgressSteps = 0
+			if !hasDomainFailure {
+				m.UnresolvedDomainFailure = false
+			}
+		}
+		m.LastProblemKey = probKey
+	}
+
 	if in.PermissionDeniedObserved || (failureObserved && failureKind == ACIFailurePermission) {
 		m.PermissionFailures++
-		// Retain separately observed domain failure state on mixed batches while still
-		// enforcing the permission-silence rule so mixed denial+domain-failure batches
-		// never bypass PermissionFailures accounting or trigger intervention (SOL-P2-3).
+		// Apply shared problem-transition reset BEFORE retaining separately observed domain
+		// failure state on mixed batches so a new problem never inherits a previous problem's
+		// failure streak, while still enforcing the permission-silence rule (SOL-P2-3).
 		if failureObserved && failureKind == ACIFailureDomain {
+			applyProblemTransition(normalizedProblemKey(in), true)
 			m.UnresolvedDomainFailure = true
-			if probKey := normalizedProblemKey(in); probKey != "" {
-				m.LastProblemKey = probKey
-			}
 		}
 		base.ExecutionState = ExecStateInfraOrPermissionFailure
 		base.Decision = ACIKeepSilent
@@ -422,15 +437,7 @@ func (c *ACIController) EvaluateShadowCandidates(in ACIStepInput, candidates []*
 	// isolates per-problem streaks so unrelated problems never cross-trigger each other.
 	probKey := normalizedProblemKey(in)
 	if probKey != "" && m.LastProblemKey != "" && probKey != m.LastProblemKey {
-		m.SameProblemFailureStreak = 0
-		m.EditsWithoutVerifyImprove = 0
-		m.RepeatedStrategyStreak = 0
-		m.LastStrategyFingerprint = ""
-		m.ConsecutiveNoProgressSteps = 0
-		m.LastProblemKey = probKey
-		if !(failureObserved && failureKind == ACIFailureDomain) {
-			m.UnresolvedDomainFailure = false
-		}
+		applyProblemTransition(probKey, failureObserved && failureKind == ACIFailureDomain)
 	}
 
 	// Update progress, edit-without-improvement, and domain failure counters.

@@ -295,4 +295,43 @@ func TestStageA_ArmProviderFactoryMismatchBlockedBeforeForwarding(t *testing.T) 
 		reqs[0].Status != StageARequestFailed {
 		t.Fatalf("expected settled hard-gated ARM_MISMATCH with Status=failed, got %+v", reqs[0])
 	}
+
+	// Repeat with matching arm (ArmACIExplore) but EMPTY launcher PairID against non-empty reserved PairID:
+	// missing pair attestation MUST also block BEFORE forwarding (0 upstream HTTP hits)!
+	meterEmptyPair := &stageAProvider{
+		store:       store,
+		attemptID:   hs.AttemptID,
+		pairID:      spec.Tasks[0].PairID,
+		expectedArm: string(ArmACIExplore),
+		model:       resolved,
+		auth:        auth,
+	}
+	provEmptyPair, err := meterEmptyPair.bindWithArm(resolved, PreRegisteredArmAssignment{
+		PairID:      "", // missing launcher pair attestation
+		TaskID:      spec.Tasks[0].TaskID,
+		AssignedArm: ArmACIExplore,
+	})
+	if err != nil {
+		t.Fatalf("bindWithArm(empty pair): %v", err)
+	}
+	_, emptyPairErr := provEmptyPair.Complete(ctx, protocol.ProviderRequest{
+		Messages:  []protocol.Message{{Role: "user", Content: "ping"}},
+		MaxTokens: 1,
+	})
+	if !errors.Is(emptyPairErr, ErrStageAArmMutationForbidden) {
+		t.Fatalf("expected ErrStageAArmMutationForbidden on empty launcher PairID, got %v", emptyPairErr)
+	}
+	if hits := upstreamHits.Load(); hits != 0 {
+		t.Fatalf("missing launcher PairID MUST block BEFORE forwarding upstream, got %d HTTP hits", hits)
+	}
+	reqs2, err := store.ListRequests(ctx)
+	if err != nil || len(reqs2) != 2 {
+		t.Fatalf("ListRequests after empty pair check: len=%d err=%v", len(reqs2), err)
+	}
+	if !reqs2[1].HardGateBlocked ||
+		reqs2[1].IdentityValidity != IdentityRequestCorrelationMismatch ||
+		reqs2[1].StatisticalEligibility != StatExcludedIdentityInvalid ||
+		reqs2[1].Status != StageARequestFailed {
+		t.Fatalf("expected settled hard-gated pair_mismatch on empty launcher PairID, got %+v", reqs2[1])
+	}
 }
