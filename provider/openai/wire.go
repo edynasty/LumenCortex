@@ -354,6 +354,10 @@ func (b *streamBuilder) apply(event streamResponse) error {
 			b.model = model
 		} else if b.model != model {
 			b.conflictingModel = true
+			return &malformedError{
+				err:        errors.New("provider stream response model changed mid-stream"),
+				diagnostic: protocol.DiagnosticConflictingResponseModel,
+			}
 		}
 	}
 	if id := strings.TrimSpace(event.ID); id != "" {
@@ -361,12 +365,28 @@ func (b *streamBuilder) apply(event streamResponse) error {
 			b.responseID = id
 		} else if b.responseID != id {
 			b.conflictingID = true
+			return &malformedError{
+				err:        errors.New("provider stream response id changed mid-stream"),
+				diagnostic: protocol.DiagnosticConflictingResponseID,
+			}
+		}
+	}
+	if b.finished && len(event.Choices) > 0 {
+		return &malformedError{
+			err:        errors.New("provider streamed non-empty choices after finish_reason"),
+			diagnostic: protocol.DiagnosticPostFinishNonEmptyChoices,
 		}
 	}
 	if event.Usage != nil {
 		b.usage.Update(*event.Usage)
 	}
 	for _, choice := range event.Choices {
+		if b.finished {
+			return &malformedError{
+				err:        errors.New("provider streamed additional choice after finish_reason"),
+				diagnostic: protocol.DiagnosticPostFinishNonEmptyChoices,
+			}
+		}
 		if choice.FinishReason != nil && *choice.FinishReason != "" {
 			if err := finishError(*choice.FinishReason); err != nil {
 				return err

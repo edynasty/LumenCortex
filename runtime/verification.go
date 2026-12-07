@@ -470,6 +470,18 @@ func (r providerReviewer) Review(ctx context.Context, req verify.ReviewRequest) 
 		ModelPrice:    resolved.Cost,
 		ModelResolved: true,
 	}
+	if callErr == nil {
+		if conflictDiag := response.Meta.IdentityConflictDiagnostic(); conflictDiag != "" {
+			callErr = &protocol.ProviderError{
+				Class:                        protocol.ClassAvailability,
+				Reason:                       protocol.ReasonMalformedResponse,
+				Diagnostic:                   conflictDiag,
+				ObservedOutputTokensEstimate: window.Estimate(response.Message),
+				Err:                          fmt.Errorf("provider response identity conflict (%s)", conflictDiag),
+			}
+			result.Usage = protocol.Usage{}
+		}
+	}
 	if callErr != nil {
 		var pe *protocol.ProviderError
 		if errors.As(callErr, &pe) && pe.PreSend {
@@ -480,6 +492,10 @@ func (r providerReviewer) Review(ctx context.Context, req verify.ReviewRequest) 
 		result.AttemptState = verify.ReviewAttemptSent
 		if pe != nil && pe.ObservedOutputTokensEstimate > 0 {
 			result.ObservedOutputTokens = pe.ObservedOutputTokensEstimate
+		}
+		if pe != nil && (pe.Diagnostic == protocol.DiagnosticConflictingResponseModel ||
+			pe.Diagnostic == protocol.DiagnosticConflictingResponseID) {
+			result.CostUnpriced = true
 		}
 		// The request was admitted and may have been delivered: it is settled unknown, never failed.
 		reason := "error"

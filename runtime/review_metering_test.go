@@ -544,6 +544,263 @@ func TestAgentRuntimeProviderTelemetryE2E(t *testing.T) {
 	})
 }
 
+// TestSolProv01PostFinishChoicesRuntimeE2E verifies SOL-PROV-01 end-to-end through a real
+// runtime.Engine and OpenAI SSE server: late choices after finish_reason (including tool_calls)
+// are rejected completely, neither the late tool nor earlier partial tool calls execute, and
+// trailing usage-only choices:[] remains accepted.
+func TestSolProv01PostFinishChoicesRuntimeE2E(t *testing.T) {
+	t.Run("late_tool_after_finish_reason_rejected_and_never_executes_uncapped", func(t *testing.T) {
+		var calls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.Copy(io.Discard, r.Body)
+			w.Header().Set("Content-Type", "text/event-stream")
+			if calls.Add(1) == 1 {
+				fmt.Fprint(w, `data: {"id":"r1","model":"m","choices":[{"delta":{"tool_calls":[{"index":0,"id":"valid","type":"function","function":{"name":"list_dir","arguments":"{\"path\":\".\"}"}}]},"finish_reason":"tool_calls"}]}`+"\n\n")
+				fmt.Fprint(w, `data: {"id":"r1","model":"m","choices":[{"delta":{"tool_calls":[{"index":1,"id":"late","type":"function","function":{"name":"write_file","arguments":"{\"path\":\"late.txt\",\"content\":\"executed-after-finish\"}"}}]},"finish_reason":null}]}`+"\n\n")
+				fmt.Fprint(w, `data: {"id":"r1","model":"m","choices":[],"usage":{"prompt_tokens":10,"completion_tokens":3,"total_tokens":13}}`+"\n\n")
+				fmt.Fprint(w, "data: [DONE]\n\n")
+				return
+			}
+			fmt.Fprint(w, `data: {"id":"r2","model":"m","choices":[{"delta":{"content":"recovered cleanly"},"finish_reason":"stop"}]}`+"\n\n")
+			fmt.Fprint(w, `data: {"id":"r2","model":"m","choices":[],"usage":{"prompt_tokens":20,"completion_tokens":2,"total_tokens":22}}`+"\n\n")
+			fmt.Fprint(w, "data: [DONE]\n\n")
+		}))
+		defer srv.Close()
+
+		engine := openTestEngine(t)
+		defer engine.Close()
+		client, err := openai.New(openai.Config{BaseURL: srv.URL, Model: "m"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		h := newTestSession(t, engine, "sol-prov-01-uncapped")
+		res, err := engine.runAgentWith(context.Background(), h.ID, client, AgentOptions{Policy: "workspace", MaxSteps: 3})
+		if err != nil || res.Status != agent.StatusCompleted || res.Final != "recovered cleanly" {
+			t.Fatalf("expected clean retry recovery on uncapped run: res=%+v err=%v", res, err)
+		}
+		if _, statErr := os.Stat(filepath.Join(engine.workspace, "late.txt")); !os.IsNotExist(statErr) {
+			t.Fatalf("late tool call after finish_reason unexpectedly created late.txt")
+		}
+		if res.Spend.ToolCalls != 0 {
+			t.Fatalf("prior partial tool call from rejected post-finish response must not execute: spend=%+v", res.Spend)
+		}
+		if calls.Load() != 2 || res.Spend.UncertainUsageRequests != 1 {
+			t.Fatalf("expected 2 calls and UncertainUsageRequests=1 from rejected attempt: calls=%d spend=%+v", calls.Load(), res.Spend)
+		}
+	})
+
+	t.Run("late_tool_after_finish_reason_under_hard_budget_blocks_retry_and_runs_zero_tools", func(t *testing.T) {
+		useGlobalConfig(t, `{"model":"test/main","providers":{"test":{"settings":{"baseURL":"http://127.0.0.1:9/v1"},"models":{"main":{"modelID":"main","limit":{"context":128000,"output":4096},"cost":{"input":1.0,"output":2.0,"cacheRead":0.1}}}}}}`)
+		var calls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.Copy(io.Discard, r.Body)
+			w.Header().Set("Content-Type", "text/event-stream")
+			calls.Add(1)
+			fmt.Fprint(w, `data: {"id":"r1","model":"m","choices":[{"delta":{"tool_calls":[{"index":0,"id":"valid","type":"function","function":{"name":"list_dir","arguments":"{\"path\":\".\"}"}}]},"finish_reason":"tool_calls"}]}`+"\n\n")
+			fmt.Fprint(w, `data: {"id":"r1","model":"m","choices":[{"delta":{"tool_calls":[{"index":1,"id":"late","type":"function","function":{"name":"write_file","arguments":"{\"path\":\"late.txt\",\"content\":\"bad\"}"}}]},"finish_reason":null}]}`+"\n\n")
+			fmt.Fprint(w, "data: [DONE]\n\n")
+		}))
+		defer srv.Close()
+
+		engine := openTestEngine(t)
+		defer engine.Close()
+		client, err := openai.New(openai.Config{BaseURL: srv.URL, Model: "main"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		bindRef(engine, "main", client)
+		h := newTestSession(t, engine, "sol-prov-01-hard-budget")
+		res, err := engine.RunAgent(context.Background(), h.ID, AgentOptions{
+			ModelRef: config.ModelRef("test/main"),
+			Policy:   "workspace",
+			MaxSteps: 3,
+			Budget:   &config.Budget{CostLimitUSD: 10.0},
+		})
+		if !errors.Is(err, agent.ErrBudgetExhausted) || res.Status != agent.StatusInterrupted {
+			t.Fatalf("expected budget fence blocking retry after post-finish violation: res=%+v err=%v", res, err)
+		}
+		_, cause := sessionState(t, engine, h.ID)
+		if cause == nil || cause.Kind != agent.KindBudgetCost {
+			t.Fatalf("expected KindBudgetCost, got cause=%+v", cause)
+		}
+		if calls.Load() != 1 || res.Spend.ToolCalls != 0 || res.Spend.UncertainUsageRequests != 1 || res.Spend.KnownCostUSD != 0 {
+			t.Fatalf("unexpected calls/spend: calls=%d spend=%+v", calls.Load(), res.Spend)
+		}
+		if _, statErr := os.Stat(filepath.Join(engine.workspace, "late.txt")); !os.IsNotExist(statErr) {
+			t.Fatalf("late.txt must never exist")
+		}
+	})
+}
+
+// TestSolProv02IdentityDriftRuntimeE2E verifies SOL-PROV-02 end-to-end across OpenAI and
+// Anthropic adapters: intra-stream model or response-ID drift triggers a real ProviderError,
+// preserves network-sent uncertainty, fences CostLimitUSD and TokenBudget independently,
+// never executes tool calls or prices the response as known cost, never leaks raw response IDs
+// into SQLite/WAL/SHM, and preserves uncapped retry and consistent-alias behavior.
+func TestSolProv02IdentityDriftRuntimeE2E(t *testing.T) {
+	const pricedCfg = `{"model":"test/main","providers":{"test":{"settings":{"baseURL":"http://127.0.0.1:9/v1"},"models":{"main":{"modelID":"main","limit":{"context":128000,"output":4096},"cost":{"input":1.0,"output":2.0,"cacheRead":0.1}}}}}}`
+
+	for _, tc := range []struct {
+		name      string
+		anthropic bool
+		driftID   bool
+		budget    config.Budget
+		wantKind  string
+	}{
+		{"openai_model_drift_blocks_cost_limit_alone", false, false, config.Budget{CostLimitUSD: 10}, agent.KindBudgetCost},
+		{"openai_model_drift_blocks_token_budget_alone", false, false, config.Budget{TokenBudget: 100_000}, agent.KindBudgetTokens},
+		{"openai_id_drift_blocks_cost_limit_alone", false, true, config.Budget{CostLimitUSD: 10}, agent.KindBudgetCost},
+		{"openai_id_drift_blocks_token_budget_alone", false, true, config.Budget{TokenBudget: 100_000}, agent.KindBudgetTokens},
+		{"anthropic_model_drift_blocks_cost_limit_alone", true, false, config.Budget{CostLimitUSD: 10}, agent.KindBudgetCost},
+		{"anthropic_id_drift_blocks_token_budget_alone", true, true, config.Budget{TokenBudget: 100_000}, agent.KindBudgetTokens},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			useGlobalConfig(t, pricedCfg)
+			const rawID1 = "resp-secret-id-alpha-001"
+			const rawID2 = "resp-secret-id-beta-002"
+			var calls atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.Copy(io.Discard, r.Body)
+				w.Header().Set("Content-Type", "text/event-stream")
+				calls.Add(1)
+				if tc.anthropic {
+					id2, model2 := rawID1, "expensive-claude"
+					if tc.driftID {
+						id2, model2 = rawID2, "cheap-claude"
+					}
+					fmt.Fprintf(w, "data: {\"type\":\"message_start\",\"message\":{\"id\":%q,\"model\":\"cheap-claude\",\"usage\":{\"input_tokens\":100,\"cache_read_input_tokens\":0,\"cache_creation_input_tokens\":0,\"output_tokens\":1}}}\n\n", rawID1)
+					fmt.Fprint(w, "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"tu1\",\"name\":\"list_dir\"}}\n\n")
+					fmt.Fprint(w, "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"path\\\":\\\".\\\"}\"}}\n\n")
+					fmt.Fprintf(w, "data: {\"type\":\"message_start\",\"message\":{\"id\":%q,\"model\":%q,\"usage\":{\"output_tokens\":20}}}\n\n", id2, model2)
+					fmt.Fprint(w, "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"},\"usage\":{\"output_tokens\":20}}\n\n")
+					fmt.Fprint(w, "data: {\"type\":\"message_stop\"}\n\n")
+					return
+				}
+				id2, model2 := rawID1, "expensive-model"
+				if tc.driftID {
+					id2, model2 = rawID2, "cheap-model"
+				}
+				fmt.Fprintf(w, `data: {"id":%q,"model":"cheap-model","choices":[{"delta":{"tool_calls":[{"index":0,"id":"call1","type":"function","function":{"name":"list_dir","arguments":"{\"path\":\".\"}"}}]},"finish_reason":"tool_calls"}]}`+"\n\n", rawID1)
+				fmt.Fprintf(w, `data: {"id":%q,"model":%q,"choices":[],"usage":{"prompt_tokens":100,"completion_tokens":20,"total_tokens":120,"prompt_tokens_details":{"cached_tokens":0}}}`+"\n\n", id2, model2)
+				fmt.Fprint(w, "data: [DONE]\n\n")
+			}))
+			defer srv.Close()
+
+			engine := openTestEngine(t)
+			defer engine.Close()
+			var client protocol.Provider
+			var err error
+			if tc.anthropic {
+				client, err = anthropic.New(anthropic.Config{BaseURL: srv.URL, Model: "main"})
+			} else {
+				client, err = openai.New(openai.Config{BaseURL: srv.URL, Model: "main"})
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			bindRef(engine, "main", client)
+			h := newTestSession(t, engine, tc.name)
+			res, runErr := engine.RunAgent(context.Background(), h.ID, AgentOptions{
+				ModelRef: config.ModelRef("test/main"),
+				MaxSteps: 3,
+				Budget:   &tc.budget,
+			})
+			if !errors.Is(runErr, agent.ErrBudgetExhausted) || res.Status != agent.StatusInterrupted {
+				t.Fatalf("%s: expected hard-budget exit blocking next request, got res=%+v err=%v", tc.name, res, runErr)
+			}
+			_, cause := sessionState(t, engine, h.ID)
+			if cause == nil || cause.Kind != tc.wantKind {
+				t.Fatalf("%s: expected cause kind %s, got %+v", tc.name, tc.wantKind, cause)
+			}
+			if calls.Load() != 1 {
+				t.Fatalf("%s: second request must be blocked by hard budget, got calls=%d", tc.name, calls.Load())
+			}
+			if res.Spend.ToolCalls != 0 || res.Spend.KnownCostUSD != 0 ||
+				res.Spend.UncertainUsageRequests != 1 || res.Spend.UnknownCostRequests != 1 {
+				t.Fatalf("%s: unexpected spend after identity drift: %+v", tc.name, res.Spend)
+			}
+			dbPath := engine.store.Path()
+			for _, suffix := range []string{"", "-wal", "-shm"} {
+				raw, readErr := os.ReadFile(dbPath + suffix)
+				if readErr != nil {
+					continue
+				}
+				if strings.Contains(string(raw), rawID1) || strings.Contains(string(raw), rawID2) {
+					t.Fatalf("%s: raw response ID leaked into %s", tc.name, filepath.Base(dbPath+suffix))
+				}
+			}
+		})
+	}
+
+	t.Run("uncapped_run_preserves_retry_recovery_without_executing_drifted_tool", func(t *testing.T) {
+		var calls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.Copy(io.Discard, r.Body)
+			w.Header().Set("Content-Type", "text/event-stream")
+			if calls.Add(1) == 1 {
+				fmt.Fprint(w, `data: {"id":"r1","model":"cheap-model","choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"write_file","arguments":"{\"path\":\"drifted.txt\",\"content\":\"no\"}"}}]},"finish_reason":"tool_calls"}]}`+"\n\n")
+				fmt.Fprint(w, `data: {"id":"r1","model":"expensive-model","choices":[],"usage":{"prompt_tokens":100,"completion_tokens":20,"total_tokens":120}}`+"\n\n")
+				fmt.Fprint(w, "data: [DONE]\n\n")
+				return
+			}
+			fmt.Fprint(w, `data: {"id":"r2","model":"consistent-alias","choices":[{"delta":{"content":"clean retry"},"finish_reason":"stop"}]}`+"\n\n")
+			fmt.Fprint(w, `data: {"id":"r2","model":"consistent-alias","choices":[],"usage":{"prompt_tokens":80,"completion_tokens":10,"total_tokens":90,"prompt_tokens_details":{"cached_tokens":0}}}`+"\n\n")
+			fmt.Fprint(w, "data: [DONE]\n\n")
+		}))
+		defer srv.Close()
+
+		engine := openTestEngine(t)
+		defer engine.Close()
+		client, err := openai.New(openai.Config{BaseURL: srv.URL, Model: "configured-main"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		h := newTestSession(t, engine, "sol-prov-02-uncapped")
+		res, err := engine.runAgentWith(context.Background(), h.ID, client, AgentOptions{Policy: "workspace", MaxSteps: 3})
+		if err != nil || res.Status != agent.StatusCompleted || res.Final != "clean retry" {
+			t.Fatalf("uncapped retry after drift failed: res=%+v err=%v", res, err)
+		}
+		if calls.Load() != 2 || res.Spend.ToolCalls != 0 {
+			t.Fatalf("expected 2 calls and 0 executed tools: calls=%d spend=%+v", calls.Load(), res.Spend)
+		}
+		if _, statErr := os.Stat(filepath.Join(engine.workspace, "drifted.txt")); !os.IsNotExist(statErr) {
+			t.Fatalf("drifted response tool call unexpectedly created drifted.txt")
+		}
+	})
+
+	t.Run("consistent_echoed_model_alias_passes_under_hard_cost_and_token_limits", func(t *testing.T) {
+		useGlobalConfig(t, pricedCfg)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.Copy(io.Discard, r.Body)
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, `data: {"id":"r1","model":"provider-canonical-alias-v2","choices":[{"delta":{"content":"alias ok"},"finish_reason":"stop"}]}`+"\n\n")
+			fmt.Fprint(w, `data: {"id":"r1","model":"provider-canonical-alias-v2","choices":[],"usage":{"prompt_tokens":100,"completion_tokens":20,"total_tokens":120,"prompt_tokens_details":{"cached_tokens":0}}}`+"\n\n")
+			fmt.Fprint(w, "data: [DONE]\n\n")
+		}))
+		defer srv.Close()
+
+		engine := openTestEngine(t)
+		defer engine.Close()
+		client, err := openai.New(openai.Config{BaseURL: srv.URL, Model: "main"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		bindRef(engine, "main", client)
+		h := newTestSession(t, engine, "sol-prov-02-alias-ok")
+		res, err := engine.RunAgent(context.Background(), h.ID, AgentOptions{
+			ModelRef: config.ModelRef("test/main"),
+			MaxSteps: 3,
+			Budget:   &config.Budget{CostLimitUSD: 10, TokenBudget: 100_000},
+		})
+		if err != nil || res.Status != agent.StatusCompleted || res.Final != "alias ok" {
+			t.Fatalf("consistent echoed model alias must not be treated as drift: res=%+v err=%v", res, err)
+		}
+		if res.Spend.KnownCostUSD <= 0 || res.Spend.UnknownCostRequests != 0 || res.Spend.UncertainUsageRequests != 0 {
+			t.Fatalf("consistent alias should price normally: %+v", res.Spend)
+		}
+	})
+}
+
 func BenchmarkEngineTelemetryOverhead(b *testing.B) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
