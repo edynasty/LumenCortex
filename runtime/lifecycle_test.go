@@ -232,6 +232,7 @@ func TestToolArgumentTextReplaysExactlyThroughOpenAIAdapter(t *testing.T) {
 					}}}
 					finish = "tool_calls"
 				}
+				w.Header().Set("Content-Type", "application/json")
 				_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": message, "finish_reason": finish}}})
 			}))
 			defer server.Close()

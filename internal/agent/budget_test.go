@@ -92,11 +92,27 @@ func TestBudgetModelRequestsCountsFailoverAttempts(t *testing.T) {
 	}
 }
 
+func completeFlatUsage(prompt, completion int64) protocol.Usage {
+	return protocol.Usage{
+		PromptTokens:     prompt,
+		CompletionTokens: completion,
+		TotalTokens:      prompt + completion,
+		InputUsage: &protocol.InputUsage{
+			Ordinary:           protocol.TokenBucket{Tokens: prompt, Known: 1},
+			Read:               protocol.TokenBucket{Tokens: 0, Known: 1},
+			WriteNotApplicable: 1,
+			CompleteInputs:     1,
+			CompleteOutputs:    1,
+			ReportedTotals:     1,
+		},
+	}
+}
+
 // Provider usage counts as known tokens; a request is refused when its estimated input would pass
 // the budget, so the request that crossed it was the last one sent.
 func TestBudgetTokensRefusesTheRequestPastTheBudget(t *testing.T) {
 	store := newState("bk")
-	provider := toolCallsWith(protocol.Usage{PromptTokens: 80_000, CompletionTokens: 20_000, TotalTokens: 100_000})
+	provider := toolCallsWith(completeFlatUsage(80_000, 20_000))
 	result, err := (&Loop{Models: testModels(provider), Store: store, Tools: okTools()}).Run(context.Background(), "bk",
 		Options{Session: testRef, MaxSteps: 10, Budget: config.Budget{TokenBudget: 150_000}})
 	assertBudgetExit(t, store, result, err, KindBudgetTokens)
@@ -122,7 +138,7 @@ func TestBudgetCostLimitRefusesAModelWithoutAPrice(t *testing.T) {
 func TestBudgetCostWarningAndLimit(t *testing.T) {
 	store := newState("bc")
 	// $1 per million input and $2 per million output: 400k in + 100k out is $0.60 a request.
-	provider := toolCallsWith(protocol.Usage{PromptTokens: 400_000, CompletionTokens: 100_000, TotalTokens: 500_000})
+	provider := toolCallsWith(completeFlatUsage(400_000, 100_000))
 	model := testModel(testRef, provider)
 	model.Price = &config.Cost{Input: 1, Output: 2}
 	var warnings, spends int
@@ -150,8 +166,8 @@ func TestBudgetCostWarningAndLimit(t *testing.T) {
 func TestBudgetCostWarningIsReportedWhenTheReviewMakesItDue(t *testing.T) {
 	// $1 per million input and $2 per million output: 10 in + 10 out is $0.00003, and 400k in + 100k out
 	// is $0.60, past the warning by itself.
-	small := protocol.Usage{PromptTokens: 10, CompletionTokens: 10, TotalTokens: 20}
-	large := protocol.Usage{PromptTokens: 400_000, CompletionTokens: 100_000, TotalTokens: 500_000}
+	small := completeFlatUsage(10, 10)
+	large := completeFlatUsage(400_000, 100_000)
 	priced := verify.ReviewResult{Passed: true, Source: verify.SourceIndependent, RequestID: "review-1", CostKnown: true, CostUSD: 0.75}
 	unpriced := verify.ReviewResult{Passed: true, Source: verify.SourceIndependent, RequestID: "review-1"}
 	failed := verify.ReviewResult{Source: verify.SourceIndependent, RequestID: "review-1"}

@@ -244,7 +244,7 @@ func TestRunBudgetThatCannotHoldTheEffortIsABudgetStop(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			provider := plannedProvider{funcProvider: toolCallsWith(protocol.Usage{PromptTokens: 20_000, CompletionTokens: 1_000, TotalTokens: 21_000})}
+			provider := plannedProvider{funcProvider: toolCallsWith(completePricedUsage(20_000, 0, 1_000))}
 			model := testModel(testRef, provider)
 			model.Output, model.OutputSet, model.Price, model.Efforts = 16_384, true, c.price, c.efforts
 			store := newState("plan")

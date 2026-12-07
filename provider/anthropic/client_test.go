@@ -57,6 +57,7 @@ func TestHeadersAuthAndOverride(t *testing.T) {
 		gotAuth = r.Header.Get("Authorization")
 		gotExtra = r.Header.Get("X-Org")
 		gotPath = r.URL.Path
+		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprint(w, `{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`)
 	}))
 	defer server.Close()
@@ -246,6 +247,7 @@ func TestStreamingRedactedThinking(t *testing.T) {
 
 func TestNonStreamingResponse(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprint(w, `{"content":[{"type":"text","text":"done"}],"stop_reason":"end_turn","usage":{"input_tokens":3,"output_tokens":1}}`)
 	}))
 	defer server.Close()
@@ -265,6 +267,7 @@ func TestNonStreamingResponse(t *testing.T) {
 
 func TestResponseBudget(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprint(w, strings.Repeat("x", 2048))
 	}))
 	defer server.Close()
@@ -346,6 +349,7 @@ func TestReasoningFormatReachesTheWire(t *testing.T) {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			_ = json.NewDecoder(r.Body).Decode(&body)
 			if !stream {
+				w.Header().Set("Content-Type", "application/json")
 				fmt.Fprint(w, `{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`)
 				return
 			}

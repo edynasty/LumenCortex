@@ -366,6 +366,7 @@ func TestFromModelUsesResolvedSettings(t *testing.T) {
 	var gotAuth, gotHeader, gotModel string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotAuth, gotHeader = r.Header.Get("Authorization"), r.Header.Get("X-Org")
+		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprint(w, `{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`)
 	}))
 	defer server.Close()
@@ -421,6 +422,8 @@ func TestWithheldReplyIsNotAResponse(t *testing.T) {
 				hits.Add(1)
 				if c.stream {
 					w.Header().Set("Content-Type", "text/event-stream")
+				} else {
+					w.Header().Set("Content-Type", "application/json")
 				}
 				fmt.Fprint(w, c.body)
 			}))
@@ -474,6 +477,7 @@ func TestMissingArgumentsAreAnObjectOnlyAfterANormalFinish(t *testing.T) {
 						fmt.Fprint(w, "data: [DONE]\n\n")
 						return
 					}
+					w.Header().Set("Content-Type", "application/json")
 					fmt.Fprintf(w, `{"choices":[{"message":{"role":"assistant","tool_calls":[{"id":"c1","type":"function","function":{"name":"shell","arguments":""}}]},"finish_reason":%q}]}`, c.finish)
 				}))
 				defer server.Close()

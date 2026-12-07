@@ -30,9 +30,16 @@ func (c Cost) MaxInputRate() float64 {
 	return p
 }
 
-// PriceUsage prices ONE successful response at catalog rates. exact=false
-// means a provisional estimate, never a bill. Missing tariffs are not zero.
-// For incomplete input/output, do not reserve less than the local estimates.
+// HasErrantUsage reports whether provider usage carried any invalid total or invalid input bucket.
+// Errant usage never receives cache discounts and always forces a provisional estimate.
+func HasErrantUsage(b *protocol.InputUsage) bool {
+	return b != nil && (b.InvalidTotals > 0 || b.Ordinary.Invalid > 0 || b.Read.Invalid > 0 || b.Write.Invalid > 0)
+}
+
+// PriceUsage prices ONE successful response at catalog rates (Plane 3a estimate, never upstream
+// actual billing). exact=false means a provisional estimate, never a bill. Missing tariffs are not
+// zero. Errant usage never receives cache discounts, and half-reported or errant splits are floored
+// by local input/output estimates while pure total-only reports stay single-counted at max rate.
 func (c Cost) PriceUsage(u protocol.Usage, input, output int) (usd float64, exact bool) {
 	b := u.InputUsage
 	in, out := u.PromptTokens, u.CompletionTokens
@@ -45,7 +52,7 @@ func (c Cost) PriceUsage(u protocol.Usage, input, output int) (usd float64, exac
 		if in+out > 0 && u.TotalTokens <= in+out && c.CacheRead == nil && c.CacheWrite == nil {
 			return (float64(in)*c.Input + float64(out)*c.Output) / 1e6, true
 		}
-	} else if b.InvalidTotals == 0 && b.CompleteInputs == 1 && b.CompleteOutputs == 1 &&
+	} else if !HasErrantUsage(b) && b.CompleteInputs == 1 && b.CompleteOutputs == 1 &&
 		b.Ordinary.Known == 1 && b.Read.Known == 1 &&
 		b.Write.Known+b.WriteNotApplicable == 1 && u.TotalTokens == in+out &&
 		(b.Read.Tokens == 0 || c.CacheRead != nil) && (b.Write.Tokens == 0 || c.CacheWrite != nil) {
@@ -58,16 +65,21 @@ func (c Cost) PriceUsage(u protocol.Usage, input, output int) (usd float64, exac
 		}
 		return cost / 1e6, true
 	}
-	if (b == nil && in == 0) || (b != nil && b.ReportedTotals == 0 && b.CompleteInputs == 0) {
-		in = max(in, int64(input))
-	}
-	if (b == nil && out == 0) || (b != nil && b.ReportedTotals == 0 && b.CompleteOutputs == 0) {
-		out = max(out, int64(output))
+	errant := HasErrantUsage(b)
+	pureTotalOnly := b != nil && !errant && b.ReportedTotals > 0 &&
+		b.CompleteInputs == 0 && b.CompleteOutputs == 0 && in == 0 && out == 0 && u.TotalTokens > 0
+	if !pureTotalOnly {
+		if (b == nil && in == 0) || (b != nil && (b.CompleteInputs == 0 || errant)) {
+			in = max(in, int64(input))
+		}
+		if (b == nil && out == 0) || (b != nil && (b.CompleteOutputs == 0 || errant)) {
+			out = max(out, int64(output))
+		}
 	}
 	inputCost := float64(in) * c.MaxInputRate()
-	if b != nil && b.Ordinary.Tokens+b.Read.Tokens+b.Write.Tokens <= in {
-		// Incomplete usage is estimated, but charge the portions we can
-		// identify at their applicable rates rather than repricing them all.
+	if b != nil && !errant && b.Ordinary.Tokens+b.Read.Tokens+b.Write.Tokens <= in {
+		// Non-errant incomplete usage is estimated, charging cleanly identified
+		// buckets at their configured rates and any unattributed remainder at MaxInputRate.
 		rest := in - b.Ordinary.Tokens
 		inputCost = float64(b.Ordinary.Tokens) * c.Input
 		if c.CacheRead != nil {

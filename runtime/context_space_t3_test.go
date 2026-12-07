@@ -199,14 +199,16 @@ func TestT11_CandidateProfileIsolationAndGovernanceInvariants(t *testing.T) {
 		var seenCompact, seenDetailed protocol.ProviderRequest
 		pCompact := &exitProvider{fn: func(_ context.Context, _ int, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
 			seenCompact = req
-			return protocol.ProviderResponse{}, classed(protocol.ClassAvailability)
+			return protocol.ProviderResponse{}, &protocol.ProviderError{Class: protocol.ClassAvailability, PreSend: true, Err: errors.New("pre-send unavailable")}
 		}}
 		var detailCalls atomic.Int32
 		pDetailed := &exitProvider{fn: func(_ context.Context, _ int, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
 			n := detailCalls.Add(1)
 			seenDetailed = req
 			// Keep issuing read_file calls beyond step 2 so MaxSteps=2 (not any hypothetical 50) stops the run!
-			return toolCalls(tc(fmt.Sprintf("r-%d", n), "read_file", `{"path":"missing.txt"}`)), nil
+			resp := toolCalls(tc(fmt.Sprintf("r-%d", n), "read_file", `{"path":"missing.txt"}`))
+			resp.Usage = completeRuntimeUsage(100, 20)
+			return resp, nil
 		}}
 		bindRef(engine, "m-compact", pCompact)
 		bindRef(engine, "m-detailed", pDetailed)
