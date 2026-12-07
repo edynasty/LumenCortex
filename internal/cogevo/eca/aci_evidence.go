@@ -50,9 +50,11 @@ type PublicStepTaskStateBinding struct {
 }
 
 // PublicExecutionRecord holds authoritative pre/post snapshot evidence loaded strictly
-// read-only from Core's derived_origins(kind='execution') rows for one tool call.
+// read-only from Core's derived_origins(kind='execution') joined to request_envelopes.answered_seq.
 type PublicExecutionRecord struct {
 	ExecutionID      string
+	RequestID        string
+	AnsweredSeq      int64
 	ToolCallID       string
 	ParentToolCallID string
 	ToolName         string
@@ -170,8 +172,8 @@ func LoadPublicSessionRecordsFromSQLite(dbPath string, immutable bool) ([]*Publi
 	hasJournalTable := sqliteTableExists(db, "journal")
 	hasAgentStepsTable := sqliteTableExists(db, "agent_steps")
 	hasRequestEnvelopesTable := sqliteTableExists(db, "request_envelopes")
-	hasExecutionProvenance := sqliteTableHasColumns(db, "derived_origins",
-		"execution_id", "derived_from", "tool_name", "pre_ref", "post_ref", "pre_unavailable", "coverage", "outcome")
+	hasExecutionProvenance := hasRequestEnvelopesTable && sqliteTableHasColumns(db, "derived_origins",
+		"execution_id", "derived_from", "source_ref", "tool_name", "pre_ref", "post_ref", "pre_unavailable", "coverage", "outcome")
 
 	query := `
 SELECT s.id, s.created_at, s.updated_at, s.status, s.goal, substr(COALESCE(s.final, ''), 1, ?),
@@ -380,12 +382,20 @@ func decodePublicExecutionCallRef(raw string) (toolCallID, parentToolCallID stri
 
 func loadSessionExecutions(db *sql.DB, sessionID string) (map[string][]PublicExecutionRecord, bool, error) {
 	rows, err := db.Query(`
-SELECT execution_id, COALESCE(derived_from, ''), COALESCE(tool_name, ''),
-       COALESCE(pre_ref, ''), COALESCE(post_ref, ''), COALESCE(pre_unavailable, 0),
-       COALESCE(coverage, ''), COALESCE(outcome, '')
-FROM derived_origins
-WHERE session_id = ? AND kind = 'execution'
-ORDER BY id ASC`, sessionID)
+SELECT d.execution_id, COALESCE(d.source_ref, ''), r.answered_seq,
+       COALESCE(d.derived_from, ''), COALESCE(d.tool_name, ''),
+       COALESCE(d.pre_ref, ''), COALESCE(d.post_ref, ''), COALESCE(d.pre_unavailable, 0),
+       COALESCE(d.coverage, ''), COALESCE(d.outcome, '')
+FROM derived_origins d
+JOIN request_envelopes r
+  ON r.session_id = d.session_id
+ AND r.request_id = d.source_ref
+WHERE d.session_id = ?
+  AND d.kind = 'execution'
+  AND r.purpose = 'main'
+  AND r.state = 'answered'
+  AND r.answered_seq IS NOT NULL
+ORDER BY r.answered_seq ASC, d.id ASC`, sessionID)
 	if err != nil {
 		return nil, false, err
 	}
@@ -398,7 +408,8 @@ ORDER BY id ASC`, sessionID)
 			derivedFrom    string
 			preUnavailable int
 		)
-		if err := rows.Scan(&rec.ExecutionID, &derivedFrom, &rec.ToolName,
+		if err := rows.Scan(&rec.ExecutionID, &rec.RequestID, &rec.AnsweredSeq,
+			&derivedFrom, &rec.ToolName,
 			&rec.PreRef, &rec.PostRef, &preUnavailable, &rec.Coverage, &rec.Outcome); err != nil {
 			return nil, false, err
 		}
@@ -409,7 +420,7 @@ ORDER BY id ASC`, sessionID)
 		if rec.ParentToolCallID != "" {
 			key = rec.ParentToolCallID
 		}
-		if key == "" {
+		if key == "" || rec.AnsweredSeq <= 0 {
 			continue
 		}
 		out[key] = append(out[key], rec)
@@ -895,8 +906,12 @@ func ConvertPublicSessionToACISteps(rec *PublicSessionRecord, opts PublicEvidenc
 		editUsedExecProvenance := false
 		for idx, c := range b.Calls {
 			var execs []PublicExecutionRecord
-			if rec.ExecutionsByToolCallID != nil {
-				execs = rec.ExecutionsByToolCallID[c.ID]
+			if rec.ExecutionsByToolCallID != nil && b.AssistantSeq > 0 {
+				for _, ex := range rec.ExecutionsByToolCallID[c.ID] {
+					if ex.AnsweredSeq == b.AssistantSeq && (opts.MaxSeq == 0 || (ex.AnsweredSeq <= opts.MaxSeq && c.Seq <= opts.MaxSeq)) {
+						execs = append(execs, ex)
+					}
+				}
 			}
 			edited, usedExec := callActuallyEditedWorkspace(c, execs)
 			callEditedByIdx[idx] = edited

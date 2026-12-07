@@ -772,4 +772,106 @@ func TestPilotFix5_EditActionDeltaUsesAuthoritativeWorkspaceEvidence(t *testing.
 		t.Fatalf("legacy EditActionDelta mismatch: got [%d, %d, %d], want [0, 0, 1]",
 			legacySteps[0].EditActionDelta, legacySteps[1].EditActionDelta, legacySteps[2].EditActionDelta)
 	}
+
+	// Subcase C (Sol High P1-2 causal MaxSeq regression): reusing the EXACT same toolCallID across
+	// Request 1 (read-only bash) and Request 2 (mutating bash) MUST NOT allow Request 2's execution
+	// provenance to leak backward into Request 1 either at MaxSeq cutoff or full replay.
+	tmpC := t.TempDir()
+	wsDirC := filepath.Join(tmpC, "repo")
+	stateDirC := filepath.Join(tmpC, "state")
+	if err := os.MkdirAll(wsDirC, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wsDirC, "app.py"), []byte("VALUE = 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitC := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = wsDirC
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=PilotTest",
+			"GIT_AUTHOR_EMAIL=pilot@example.com",
+			"GIT_COMMITTER_NAME=PilotTest",
+			"GIT_COMMITTER_EMAIL=pilot@example.com",
+		)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
+		}
+	}
+	runGitC("init")
+	runGitC("add", "app.py")
+	runGitC("commit", "-m", "initial")
+
+	provDup := &p3ScriptedProvider{
+		model: "offline-dup-call-id-maxseq-test",
+		responses: []protocol.ProviderResponse{
+			// Request 1: read-only bash using toolCallID "reused_call_id"
+			{Message: protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{
+				{ID: "reused_call_id", Name: "bash", Arguments: json.RawMessage(`{"command":"git status --short"}`)},
+			}}},
+			// Request 2: mutating bash reusing the EXACT same toolCallID "reused_call_id"
+			{Message: protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{
+				{ID: "reused_call_id", Name: "bash", Arguments: json.RawMessage(`{"command":"python3 -c \"open('app.py','w').write('VALUE = 9\\n')\""}`)},
+			}}},
+			{Message: protocol.Message{Role: "assistant", Content: "Done."}},
+		},
+	}
+	engC, err := runtime.OpenContext(ctx, runtime.Options{
+		Workspace: wsDirC,
+		RepoDir:   stateDirC,
+		ProviderFactory: func(config.ResolvedModel) (protocol.Provider, error) {
+			return provDup, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("runtime.OpenContext C: %v", err)
+	}
+	defer engC.Close()
+	sessC, err := engC.NewSession(ctx, runtime.SessionOptions{Goal: "Test reused tool call ID MaxSeq isolation"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := engC.RunAgent(ctx, sessC.ID, runtime.AgentOptions{
+		Cognition:   runtime.CognitionDisabled,
+		Policy:      "full",
+		MaxSteps:    6,
+		Interactive: true,
+	}); err != nil {
+		t.Fatalf("RunAgent C: %v", err)
+	}
+	recsC, err := eca.LoadPublicSessionRecordsFromSQLite(engC.Health().Database, false)
+	if err != nil {
+		t.Fatalf("LoadPublicSessionRecordsFromSQLite C: %v", err)
+	}
+	var targetC *eca.PublicSessionRecord
+	for _, r := range recsC {
+		if r.Session != nil && r.Session.ID == sessC.ID {
+			targetC = r
+			break
+		}
+	}
+	if targetC == nil {
+		t.Fatalf("session %s not found", sessC.ID)
+	}
+	fullStepsC, err := eca.ConvertPublicSessionToACISteps(targetC, eca.PublicEvidenceOptions{})
+	if err != nil {
+		t.Fatalf("ConvertPublicSessionToACISteps C full: %v", err)
+	}
+	if len(fullStepsC) < 2 {
+		t.Fatalf("expected >=2 steps, got %d", len(fullStepsC))
+	}
+	if fullStepsC[0].EditActionDelta != 0 || fullStepsC[1].EditActionDelta != 1 {
+		t.Fatalf("full replay reused toolCallID leaked mutation: step1=%d step2=%d, want [0, 1]",
+			fullStepsC[0].EditActionDelta, fullStepsC[1].EditActionDelta)
+	}
+	maxSeqStep1 := fullStepsC[0].EvidenceAudit.MaxCommittedSeq
+	truncStepsC, err := eca.ConvertPublicSessionToACISteps(targetC, eca.PublicEvidenceOptions{MaxSeq: maxSeqStep1})
+	if err != nil {
+		t.Fatalf("ConvertPublicSessionToACISteps C truncated: %v", err)
+	}
+	if len(truncStepsC) != 1 || truncStepsC[0].EditActionDelta != 0 {
+		t.Fatalf("MaxSeq=%d truncated replay leaked later mutating execution: len=%d edit=%d",
+			maxSeqStep1, len(truncStepsC), truncStepsC[0].EditActionDelta)
+	}
 }
