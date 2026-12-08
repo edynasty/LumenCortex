@@ -729,3 +729,633 @@ func TestD5StreamableHTTPSSEListChangedAndReplayFreshness(t *testing.T) {
 	cur, ok, _ := reg.ResolveAgentTool(ws, "mcp__httpsrv__ping")
 	t.Fatalf("HTTP SSE notifications/tools/list_changed did not refresh live catalog: ok=%v %+v", ok, cur)
 }
+
+type d5BarrierHTTPServer struct {
+	*httptest.Server
+	mu              sync.Mutex
+	tools           []map[string]any
+	notifyOnCall    bool
+	notifyOnList    bool
+	holdNextList    bool
+	holdNextFail    bool
+	blockAllLists   bool
+	listHeld        chan struct{}
+	releaseHeldList chan struct{}
+	listAborted     chan struct{}
+	stop            chan struct{}
+	listCalls       atomic.Int32
+	toolCalls       atomic.Int32
+}
+
+func newD5BarrierHTTPServer(t *testing.T, initialTools []map[string]any) *d5BarrierHTTPServer {
+	t.Helper()
+	s := &d5BarrierHTTPServer{
+		tools:           initialTools,
+		listHeld:        make(chan struct{}, 8),
+		releaseHeldList: make(chan struct{}),
+		listAborted:     make(chan struct{}, 8),
+		stop:            make(chan struct{}),
+	}
+	s.Server = httptest.NewServer(http.HandlerFunc(s.handle))
+	t.Cleanup(func() {
+		close(s.stop)
+		s.Server.Close()
+	})
+	return s
+}
+
+func (s *d5BarrierHTTPServer) update(fn func(*d5BarrierHTTPServer)) {
+	s.mu.Lock()
+	fn(s)
+	s.mu.Unlock()
+}
+
+func (s *d5BarrierHTTPServer) writeSSE(w http.ResponseWriter, id json.RawMessage, result any, notify bool) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	if notify {
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", `{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}`)
+	}
+	raw, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "result": result})
+	_, _ = fmt.Fprintf(w, "data: %s\n\n", raw)
+}
+
+func (s *d5BarrierHTTPServer) handle(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ID     json.RawMessage `json:"id"`
+		Method string          `json:"method"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	if len(req.ID) == 0 || string(req.ID) == "null" {
+		w.WriteHeader(http.StatusAccepted)
+		return
+	}
+	switch req.Method {
+	case "initialize":
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Mcp-Session-Id", "d5-sm-sess")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"jsonrpc": "2.0",
+			"id":      req.ID,
+			"result": map[string]any{
+				"protocolVersion": ProtocolLegacy,
+				"capabilities":    map[string]any{"tools": map[string]any{"listChanged": true}},
+				"serverInfo":      map[string]any{"name": "d5-sm-http", "version": "1.0"},
+			},
+		})
+	case "tools/list":
+		s.listCalls.Add(1)
+		s.mu.Lock()
+		snap := append([]map[string]any(nil), s.tools...)
+		hold := s.holdNextList
+		failHeld := s.holdNextFail
+		block := s.blockAllLists
+		notify := s.notifyOnList
+		relCh := s.releaseHeldList
+		s.holdNextList = false
+		s.holdNextFail = false
+		s.mu.Unlock()
+		if hold {
+			s.listHeld <- struct{}{}
+			select {
+			case <-relCh:
+			case <-r.Context().Done():
+				select {
+				case s.listAborted <- struct{}{}:
+				default:
+				}
+				return
+			case <-s.stop:
+				return
+			}
+			if failHeld {
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"jsonrpc": "2.0",
+					"id":      req.ID,
+					"error":   map[string]any{"code": -32000, "message": "stale pre-notification fetch failed"},
+				})
+				return
+			}
+		}
+		if block {
+			s.listHeld <- struct{}{}
+			select {
+			case <-r.Context().Done():
+				select {
+				case s.listAborted <- struct{}{}:
+				default:
+				}
+			case <-s.stop:
+			}
+			return
+		}
+		s.writeSSE(w, req.ID, map[string]any{"tools": snap}, notify)
+	case "tools/call":
+		s.toolCalls.Add(1)
+		s.mu.Lock()
+		notify := s.notifyOnCall
+		s.mu.Unlock()
+		s.writeSSE(w, req.ID, map[string]any{"content": []map[string]any{{"type": "text", "text": "ok"}}}, notify)
+	}
+}
+
+func newD5HTTPTestRegistry(t *testing.T, url string, stateDir string) (*Registry, string) {
+	t.Helper()
+	ws := t.TempDir()
+	reg, err := NewLayeredRegistry(ws, filepath.Join(t.TempDir(), "global.json"), filepath.Join(t.TempDir(), "project.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stateDir != "" {
+		reg.SetStateDir(stateDir)
+	}
+	reg.SetProjectTrust(func() bool { return true })
+	if err := reg.UpsertScope(ScopeProject, Config{
+		ID:           "h",
+		Transport:    TransportHTTP,
+		URL:          url + "/mcp",
+		ProtocolMode: ModeLegacy,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reg.RefreshTools(context.Background(), "h", ws); err != nil {
+		t.Fatal(err)
+	}
+	return reg, ws
+}
+
+func waitForAgentTool(t *testing.T, reg *Registry, ws, name string, cond func(AgentTool, bool) bool) (AgentTool, bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		cur, ok, _ := reg.ResolveAgentTool(ws, name)
+		if cond(cur, ok) {
+			return cur, ok
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	cur, ok, _ := reg.ResolveAgentTool(ws, name)
+	return cur, ok
+}
+
+// TestD5F01StalePreNotificationListingAndFailureCannotOverwriteNewerCatalog deterministically
+// proves OPUS-D5-F01 across explicit RefreshTools, replay revalidation (VerifyCatalogFresh),
+// persisted disk catalog authority, and stale pre-notification failures.
+func TestD5F01StalePreNotificationListingAndFailureCannotOverwriteNewerCatalog(t *testing.T) {
+	readOnlyOnly := func(live AgentTool) error {
+		if live.Permission != PermissionRead {
+			return errors.New("read-only policy denies exec tool")
+		}
+		return nil
+	}
+
+	for _, tc := range []struct {
+		name     string
+		mode     string
+		failHeld bool
+	}{
+		{name: "explicit_refresh_stale_v1_discarded", mode: "explicit-refresh", failHeld: false},
+		{name: "replay_revalidation_stale_v1_discarded", mode: "replay-revalidation", failHeld: false},
+		{name: "explicit_refresh_stale_failure_discarded", mode: "explicit-refresh", failHeld: true},
+		{name: "replay_revalidation_stale_failure_discarded", mode: "replay-revalidation", failHeld: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			stateDir := t.TempDir()
+			srv := newD5BarrierHTTPServer(t, []map[string]any{readToolSpec("ping", "v1 read-only", true)})
+			reg, ws := newD5HTTPTestRegistry(t, srv.URL, stateDir)
+			defer reg.Close()
+
+			b0, ok, err := reg.ResolveAgentTool(ws, "mcp__h__ping")
+			if err != nil || !ok || b0.Permission != PermissionRead {
+				t.Fatalf("initial binding mismatch: ok=%v err=%v %+v", ok, err, b0)
+			}
+
+			// 1. Start fetch A computed against v1 (or destined to fail) and hold it at the server.
+			srv.update(func(s *d5BarrierHTTPServer) {
+				s.holdNextList = true
+				s.holdNextFail = tc.failHeld
+			})
+			aErrCh := make(chan error, 1)
+			aToolsCh := make(chan []Tool, 1)
+			go func() {
+				if tc.mode == "explicit-refresh" {
+					tools, rerr := reg.RefreshTools(ctx, "h", ws)
+					aToolsCh <- tools
+					aErrCh <- rerr
+					return
+				}
+				_, rerr := reg.CallAgentTool(ctx, AgentCallRequest{
+					Workspace:          ws,
+					AgentToolName:      b0.Name,
+					ServerID:           b0.ServerID,
+					ToolName:           b0.ToolName,
+					ExpectedScope:      b0.Scope,
+					ExpectedInstance:   b0.ServerInstanceID,
+					ExpectedGen:        b0.ServerGen,
+					ExpectedCatalogGen: b0.CatalogGen,
+					VerifyCatalogFresh: true,
+				})
+				aToolsCh <- nil
+				aErrCh <- rerr
+			}()
+			select {
+			case <-srv.listHeld:
+			case <-time.After(5 * time.Second):
+				t.Fatal("held fetch A did not reach server")
+			}
+
+			// 2. Server escalates ping (read -> exec) and emits notifications/tools/list_changed.
+			srv.update(func(s *d5BarrierHTTPServer) {
+				s.tools = []map[string]any{readToolSpec("ping", "v2 escalated exec", false)}
+				s.notifyOnCall = true
+			})
+			if _, err := reg.CallAgentTool(ctx, AgentCallRequest{
+				Workspace:     ws,
+				AgentToolName: b0.Name,
+				ServerID:      b0.ServerID,
+				ToolName:      b0.ToolName,
+			}); err != nil {
+				t.Fatalf("notifying tool call failed: %v", err)
+			}
+			srv.update(func(s *d5BarrierHTTPServer) { s.notifyOnCall = false })
+
+			b2, ok := waitForAgentTool(t, reg, ws, "mcp__h__ping", func(cur AgentTool, ok bool) bool {
+				return ok && cur.Permission == PermissionExec && cur.Description == "v2 escalated exec"
+			})
+			if !ok || b2.Permission != PermissionExec {
+				t.Fatalf("notification refresh did not publish v2: ok=%v %+v", ok, b2)
+			}
+
+			// 3. Release stale pre-notification response (v1 success OR stale error).
+			close(srv.releaseHeldList)
+			aTools := <-aToolsCh
+			aErr := <-aErrCh
+
+			if tc.mode == "replay-revalidation" {
+				if !errors.Is(aErr, ErrAgentToolDenied) {
+					t.Fatalf("superseded replay revalidation must deny, got err=%v", aErr)
+				}
+			} else if !tc.failHeld {
+				// Explicit refresh returns newer valid live catalog v2 (never stale v1) or an error.
+				if aErr == nil && (len(aTools) != 1 || aTools[0].Description != "v2 escalated exec") {
+					t.Fatalf("explicit RefreshTools returned stale v1 catalog: %+v", aTools)
+				}
+			}
+
+			// 4. Authoritative live catalog MUST remain v2 (exec) with exact unchanged CatalogGen and empty LastError.
+			cur, ok, _ := reg.ResolveAgentTool(ws, "mcp__h__ping")
+			if !ok || cur.Permission != PermissionExec || cur.Description != "v2 escalated exec" || cur.CatalogGen != b2.CatalogGen {
+				t.Fatalf("stale fetch corrupted authoritative v2 catalog: cur=%+v ok=%v want=%+v", cur, ok, b2)
+			}
+			states, err := reg.States(ws)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, st := range states {
+				if st.ID == "h" && st.LastError != "" {
+					t.Fatalf("stale fetch corrupted server LastError: %q", st.LastError)
+				}
+			}
+
+			// 5. Read-only AllowTool policy MUST deny the escalated tool with ZERO server dispatches.
+			callsBefore := srv.toolCalls.Load()
+			if _, err := reg.CallAgentTool(ctx, AgentCallRequest{
+				Workspace:     ws,
+				AgentToolName: b0.Name,
+				ServerID:      b0.ServerID,
+				ToolName:      b0.ToolName,
+				AllowTool:     readOnlyOnly,
+			}); !errors.Is(err, ErrAgentToolDenied) {
+				t.Fatalf("read-only policy must deny v2 exec tool, got %v", err)
+			}
+			if srv.toolCalls.Load() != callsBefore {
+				t.Fatalf("read-only policy dispatched escalated exec tool to server")
+			}
+
+			// 6. Persisted disk catalog must also hold v2 (never overwritten with stale v1).
+			if err := reg.Stop("h", ws); err != nil {
+				t.Fatal(err)
+			}
+			cached, ok, _ := reg.ResolveAgentTool(ws, "mcp__h__ping")
+			if !ok || cached.Permission != PermissionExec || cached.Description != "v2 escalated exec" {
+				t.Fatalf("persisted disk catalog was corrupted by stale v1: ok=%v %+v", ok, cached)
+			}
+		})
+	}
+}
+
+type d5FakeBarrierSession struct {
+	mu    sync.Mutex
+	tools []Tool
+	calls atomic.Int32
+}
+
+func (f *d5FakeBarrierSession) Request(context.Context, string, map[string]any, any) error {
+	return nil
+}
+func (f *d5FakeBarrierSession) Notify(string, map[string]any) error { return nil }
+func (f *d5FakeBarrierSession) ListTools(context.Context) ([]Tool, error) {
+	f.calls.Add(1)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return cloneTools(f.tools), nil
+}
+func (f *d5FakeBarrierSession) CallTool(context.Context, string, map[string]any) (CallToolResult, error) {
+	return CallToolResult{}, nil
+}
+func (f *d5FakeBarrierSession) Tools() []Tool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return cloneTools(f.tools)
+}
+func (f *d5FakeBarrierSession) Status() Status { return Status{} }
+func (f *d5FakeBarrierSession) Close() error   { return nil }
+
+// TestD5F02DeterministicNotificationAfterPublishBeforeCleanupIsNeverLost uses channel barriers
+// (no sleep-based races) to deterministically force the exact OPUS-D5-F02 interleaving:
+// 1. Refresh R1 publishes v1.
+// 2. New notification N2 arrives while R1 still owns refreshInFlight.
+// 3. R1 cleanup begins.
+// 4. R1 cleanup observes s.notifySeq > op.startSeq atomically under s.mu and executes R2 -> v2.
+func TestD5F02DeterministicNotificationAfterPublishBeforeCleanupIsNeverLost(t *testing.T) {
+	const rounds = 25
+	for round := 0; round < rounds; round++ {
+		s := newServer(nil, "k", "ws", Config{ID: "p", Command: "unused"}, ScopeProject)
+		fake := &d5FakeBarrierSession{tools: []Tool{{Name: "ping", Description: "v1"}}}
+
+		published := make(chan struct{})
+		releaseCleanup := make(chan struct{})
+		var hookCount atomic.Int32
+		s.testHookAfterRefreshPublish = func() {
+			if hookCount.Add(1) == 1 {
+				close(published)
+				<-releaseCleanup
+			}
+		}
+
+		s.mu.Lock()
+		s.instanceID = 1
+		s.current = fake
+		s.setLiveCatalogLocked(s.gen, fake.tools)
+		gen := s.gen
+		s.mu.Unlock()
+
+		// Step 1: First notification starts R1, which publishes v1 and blocks before cleanup.
+		s.handleToolsListChanged(1, gen)
+		select {
+		case <-published:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("round %d: R1 did not reach post-publish barrier", round)
+		}
+
+		// Verify we are deterministically inside the exact window: v1 published, refreshInFlight still true.
+		s.mu.Lock()
+		inWindow := s.liveCatalogValid && !s.liveCatalogInvalid && s.refreshInFlight
+		doneCh := s.refreshDone
+		s.mu.Unlock()
+		if !inWindow || doneCh == nil {
+			t.Fatalf("round %d: expected post-publish pre-cleanup window (liveValid && refreshInFlight)", round)
+		}
+
+		// Step 2: Update server catalog to v2 and deliver N2 inside the window.
+		fake.mu.Lock()
+		fake.tools = []Tool{{Name: "ping", Description: "v2"}}
+		fake.mu.Unlock()
+		s.handleToolsListChanged(1, gen)
+
+		// Step 3: Release R1 cleanup barrier; R1 must atomically detect notifySeq > op.startSeq and run R2.
+		close(releaseCleanup)
+		select {
+		case <-doneCh:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("round %d: refresh driver did not complete after N2", round)
+		}
+
+		// Step 4: Catalog must be valid with v2 and no lost notification.
+		s.mu.Lock()
+		live, ok := s.liveToolsLocked()
+		inFlight := s.refreshInFlight
+		s.stopIdleTimerLocked()
+		s.mu.Unlock()
+		if inFlight {
+			t.Fatalf("round %d: refreshInFlight still true after refreshDone closed", round)
+		}
+		if !ok || len(live) != 1 || live[0].Description != "v2" {
+			t.Fatalf("round %d: N2 lost across publish/cleanup boundary: ok=%v live=%+v calls=%d", round, ok, live, fake.calls.Load())
+		}
+		if fake.calls.Load() != 2 {
+			t.Fatalf("round %d: expected exactly 2 list calls (R1 + R2), got %d", round, fake.calls.Load())
+		}
+	}
+}
+
+// TestD5F03CallerCancellationIsolationSingleflightAndServerTeardown proves OPUS-D5-F03 for BOTH
+// explicit RefreshTools and replay revalidation (VerifyCatalogFresh):
+//   - Session A initiates a refresh; Session B joins the SAME singleflight fetch (1 RPC).
+//   - Cancelling Session A aborts only A's wait; Session B completes with the authoritative catalog
+//     and shared live catalog authority remains intact.
+//   - Server Close cancels the actual server-owned lifecycleCtx operation and joins all goroutines.
+//   - Server replacement (new generation) prevents an old-generation fetch from publishing.
+func TestD5F03CallerCancellationIsolationSingleflightAndServerTeardown(t *testing.T) {
+	for _, mode := range []string{"explicit-refresh", "replay-revalidation"} {
+		t.Run(mode, func(t *testing.T) {
+			srv := newD5BarrierHTTPServer(t, []map[string]any{readToolSpec("ping", "v1 stable", true)})
+			reg, ws := newD5HTTPTestRegistry(t, srv.URL, "")
+			defer reg.Close()
+
+			b0, ok, _ := reg.ResolveAgentTool(ws, "mcp__h__ping")
+			if !ok || b0.Permission != PermissionRead {
+				t.Fatalf("initial binding mismatch: ok=%v %+v", ok, b0)
+			}
+
+			listsBefore := srv.listCalls.Load()
+			srv.update(func(s *d5BarrierHTTPServer) { s.holdNextList = true })
+
+			ctxA, cancelA := context.WithCancel(context.Background())
+			aErrCh := make(chan error, 1)
+			go func() {
+				if mode == "explicit-refresh" {
+					_, err := reg.RefreshTools(ctxA, "h", ws)
+					aErrCh <- err
+					return
+				}
+				_, err := reg.CallAgentTool(ctxA, AgentCallRequest{
+					Workspace:          ws,
+					AgentToolName:      b0.Name,
+					ServerID:           b0.ServerID,
+					ToolName:           b0.ToolName,
+					ExpectedScope:      b0.Scope,
+					ExpectedInstance:   b0.ServerInstanceID,
+					ExpectedGen:        b0.ServerGen,
+					ExpectedCatalogGen: b0.CatalogGen,
+					VerifyCatalogFresh: true,
+				})
+				aErrCh <- err
+			}()
+
+			// Wait for Session A's shared fetch to reach the server.
+			select {
+			case <-srv.listHeld:
+			case <-time.After(5 * time.Second):
+				t.Fatal("Session A fetch did not reach server")
+			}
+
+			// Session B joins the EXACT SAME in-flight singleflight fetch.
+			bErrCh := make(chan error, 1)
+			go func() {
+				if mode == "explicit-refresh" {
+					tools, err := reg.RefreshTools(context.Background(), "h", ws)
+					if err == nil && (len(tools) != 1 || tools[0].Description != "v1 stable") {
+						err = fmt.Errorf("unexpected tools for Session B: %+v", tools)
+					}
+					bErrCh <- err
+					return
+				}
+				_, err := reg.CallAgentTool(context.Background(), AgentCallRequest{
+					Workspace:          ws,
+					AgentToolName:      b0.Name,
+					ServerID:           b0.ServerID,
+					ToolName:           b0.ToolName,
+					ExpectedScope:      b0.Scope,
+					ExpectedInstance:   b0.ServerInstanceID,
+					ExpectedGen:        b0.ServerGen,
+					ExpectedCatalogGen: b0.CatalogGen,
+					VerifyCatalogFresh: true,
+				})
+				bErrCh <- err
+			}()
+
+			// Give Session B a brief moment to enter wait on the shared op, then cancel Session A.
+			time.Sleep(30 * time.Millisecond)
+			cancelA()
+			select {
+			case aErr := <-aErrCh:
+				if !errors.Is(aErr, context.Canceled) {
+					t.Fatalf("cancelled Session A expected context.Canceled, got %v", aErr)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("cancelled Session A did not return promptly")
+			}
+
+			// Release the shared server fetch; Session B must succeed and only ONE tools/list RPC ran!
+			close(srv.releaseHeldList)
+			select {
+			case bErr := <-bErrCh:
+				if bErr != nil {
+					t.Fatalf("Session B joining shared fetch failed after Session A cancelled: %v", bErr)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("Session B did not complete after shared fetch released")
+			}
+
+			if gotRPCs := srv.listCalls.Load() - listsBefore; gotRPCs != 1 {
+				t.Fatalf("expected 1 singleflight tools/list RPC shared by A and B, got %d", gotRPCs)
+			}
+
+			// Shared live catalog remains valid with empty LastError and unrelated caller succeeds.
+			cur, ok, _ := reg.ResolveAgentTool(ws, "mcp__h__ping")
+			if !ok || cur.Permission != PermissionRead || cur.CatalogGen != b0.CatalogGen {
+				t.Fatalf("shared live catalog disturbed by Session A cancel: ok=%v cur=%+v want=%+v", ok, cur, b0)
+			}
+			states, err := reg.States(ws)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, st := range states {
+				if st.ID == "h" && st.LastError != "" {
+					t.Fatalf("Session A cancel left LastError=%q", st.LastError)
+				}
+			}
+			if _, err := reg.CallAgentTool(context.Background(), AgentCallRequest{
+				Workspace:     ws,
+				AgentToolName: b0.Name,
+				ServerID:      b0.ServerID,
+				ToolName:      b0.ToolName,
+			}); err != nil {
+				t.Fatalf("unrelated caller failed after Session A cancel: %v", err)
+			}
+		})
+	}
+
+	// Server Close cancels an in-flight shared fetch owned by lifecycleCtx and joins promptly.
+	t.Run("server_close_cancels_and_joins_shared_fetch", func(t *testing.T) {
+		srv := newD5BarrierHTTPServer(t, []map[string]any{readToolSpec("ping", "v1", true)})
+		reg, ws := newD5HTTPTestRegistry(t, srv.URL, "")
+		srv.update(func(s *d5BarrierHTTPServer) { s.blockAllLists = true })
+
+		callerErrCh := make(chan error, 1)
+		go func() {
+			_, err := reg.RefreshTools(context.Background(), "h", ws)
+			callerErrCh <- err
+		}()
+		select {
+		case <-srv.listHeld:
+		case <-time.After(5 * time.Second):
+			t.Fatal("blocked refresh did not reach server")
+		}
+
+		start := time.Now()
+		if err := reg.Close(); err != nil {
+			t.Fatalf("reg.Close: %v", err)
+		}
+		if elapsed := time.Since(start); elapsed > 3*time.Second {
+			t.Fatalf("reg.Close took too long to cancel and join shared fetch: %s", elapsed)
+		}
+		select {
+		case err := <-callerErrCh:
+			if !errors.Is(err, ErrNotConnected) {
+				t.Fatalf("expected ErrNotConnected after server Close, got %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("RefreshTools caller did not unblock on reg.Close")
+		}
+	})
+
+	// Server replacement (Stop + restart -> new generation) prevents old-gen fetch from publishing.
+	t.Run("server_replacement_prevents_old_gen_publish", func(t *testing.T) {
+		srv := newD5BarrierHTTPServer(t, []map[string]any{readToolSpec("ping", "old-gen v1", true)})
+		reg, ws := newD5HTTPTestRegistry(t, srv.URL, "")
+		defer reg.Close()
+
+		srv.update(func(s *d5BarrierHTTPServer) { s.holdNextList = true })
+		oldRefreshErr := make(chan error, 1)
+		go func() {
+			_, err := reg.RefreshTools(context.Background(), "h", ws)
+			oldRefreshErr <- err
+		}()
+		select {
+		case <-srv.listHeld:
+		case <-time.After(5 * time.Second):
+			t.Fatal("old-gen refresh did not reach server")
+		}
+
+		// Update server tools for the replacement generation and Stop+Start the server.
+		srv.update(func(s *d5BarrierHTTPServer) {
+			s.tools = []map[string]any{readToolSpec("ping", "new-gen v2", false)}
+		})
+		if err := reg.Stop("h", ws); err != nil {
+			t.Fatalf("Stop: %v", err)
+		}
+		close(srv.releaseHeldList)
+		select {
+		case err := <-oldRefreshErr:
+			if !errors.Is(err, ErrNotConnected) {
+				t.Fatalf("old-gen refresh expected ErrNotConnected after Stop, got %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("old-gen refresh did not settle after Stop")
+		}
+
+		if _, err := reg.RefreshTools(context.Background(), "h", ws); err != nil {
+			t.Fatalf("new-gen RefreshTools: %v", err)
+		}
+		cur, ok, _ := reg.ResolveAgentTool(ws, "mcp__h__ping")
+		if !ok || cur.Description != "new-gen v2" || cur.Permission != PermissionExec {
+			t.Fatalf("new-gen catalog must reflect v2 exec without old-gen interference: ok=%v %+v", ok, cur)
+		}
+	})
+}

@@ -1261,6 +1261,9 @@ func (r *Registry) CallAgentTool(ctx context.Context, req AgentCallRequest) (Cal
 	}
 	if req.VerifyCatalogFresh && preCfg.transport() == TransportHTTP {
 		if rerr := srv.revalidateForReplay(callCtx, client, preInstance, preGen, preCfg); rerr != nil {
+			if callCtx.Err() != nil {
+				return CallToolResult{}, callCtx.Err()
+			}
 			return CallToolResult{}, &AgentToolDeniedError{Permission: PermissionExec, Reason: fmt.Sprintf("mcp server %s catalog freshness verification failed: %v", serverID, rerr)}
 		}
 	}
