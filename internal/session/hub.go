@@ -304,41 +304,68 @@ WHERE root_id=? AND unit_id=? AND holder=? AND lease_id=? AND expires_at > ?`,
 
 // RenewHeldTaskLeases extends every live lease holder owns, whatever its root, and returns them. It is
 // the step-boundary renewal of a worker's own claims; nothing is written for a holder that owns none.
+// Unlike writeTx (which commits with context.WithoutCancel), renewal observes ctx cancellation strictly
+// up to the SQLite COMMIT boundary so a cancelled run never durably mutates a held lease tuple after
+// cancellation.
 func (s *Store) RenewHeldTaskLeases(ctx context.Context, holder string, ttl time.Duration) ([]TaskLease, error) {
 	if holder == "" || ttl <= 0 {
 		return nil, ErrInvalid
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, `BEGIN IMMEDIATE`); err != nil {
+		return nil, err
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_, _ = conn.ExecContext(context.WithoutCancel(ctx), `ROLLBACK`)
+		}
+	}()
 	at := time.Now().UTC()
 	expires := at.Add(ttl)
 	var out []TaskLease
-	err := s.writeTx(ctx, func(conn *sql.Conn) error {
-		rows, err := conn.QueryContext(ctx, `SELECT root_id, unit_id, lease_id, expires_at FROM work_unit_leases WHERE holder=? AND expires_at > ?`, holder, at.Format(time.RFC3339Nano))
-		if err != nil {
-			return err
+	rows, err := conn.QueryContext(ctx, `SELECT root_id, unit_id, lease_id, expires_at FROM work_unit_leases WHERE holder=? AND expires_at > ?`, holder, at.Format(time.RFC3339Nano))
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		l := TaskLease{Holder: holder, UpdatedAt: at, ExpiresAt: expires}
+		var prior string
+		if err := rows.Scan(&l.RootID, &l.UnitID, &l.LeaseID, &prior); err != nil {
+			rows.Close()
+			return nil, err
 		}
-		for rows.Next() {
-			l := TaskLease{Holder: holder, UpdatedAt: at, ExpiresAt: expires}
-			var prior string
-			if err := rows.Scan(&l.RootID, &l.UnitID, &l.LeaseID, &prior); err != nil {
-				rows.Close()
-				return err
-			}
-			_ = prior
-			out = append(out, l)
-		}
-		err = rows.Err()
-		rows.Close()
-		if err != nil {
-			return err
-		}
-		if len(out) == 0 {
-			return nil
-		}
-		_, err = conn.ExecContext(ctx, `UPDATE work_unit_leases SET expires_at=?, updated_at=? WHERE holder=? AND expires_at > ?`,
-			expires.Format(time.RFC3339Nano), at.Format(time.RFC3339Nano), holder, at.Format(time.RFC3339Nano))
-		return err
-	})
-	return out, err
+		_ = prior
+		out = append(out, l)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return nil, err
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	if _, err := conn.ExecContext(ctx, `UPDATE work_unit_leases SET expires_at=?, updated_at=? WHERE holder=? AND expires_at > ?`,
+		expires.Format(time.RFC3339Nano), at.Format(time.RFC3339Nano), holder, at.Format(time.RFC3339Nano)); err != nil {
+		return nil, err
+	}
+	// Linearization boundary: never commit a cancelled renewal via context.WithoutCancel(ctx).
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if _, err := conn.ExecContext(ctx, `COMMIT`); err != nil {
+		return nil, err
+	}
+	committed = true
+	return out, nil
 }
 
 // ReleaseTaskLease drops one lease the holder owns, returning its unit to ready at once.

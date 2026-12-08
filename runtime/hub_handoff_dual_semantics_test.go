@@ -1730,3 +1730,86 @@ func TestD3CoupledRenewalHandoffSerializationBarriers(t *testing.T) {
 		}
 	})
 }
+
+// TestSolResidualD3IdleHandoffPreservesIndependentSessionTask permanently regresses
+// SOL-RESIDUAL-D3-IDLE-01: handing off an idle parent session (same-session or cross-session,
+// explicit conversation mode or default empty mode) must NEVER cancel unrelated independent
+// sessionTask children, and the independent child must run to normal completion.
+func TestSolResidualD3IdleHandoffPreservesIndependentSessionTask(t *testing.T) {
+	cases := []struct {
+		name         string
+		mode         HubHandoffMode
+		crossSession bool
+	}{
+		{name: "conversation_same_session", mode: HubHandoffModeConversation, crossSession: false},
+		{name: "default_same_session", mode: "", crossSession: false},
+		{name: "conversation_cross_session", mode: HubHandoffModeConversation, crossSession: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root, _ := taskRepo(t)
+			e, sup := openTaskEngine(t, root)
+			defer e.Close()
+			defer sup.Close()
+			ctx := context.Background()
+
+			parentProvider := &handoffProvider{hold: true, gate: make(chan struct{})}
+			parent := newParentSession(t, e, parentProvider)
+			target := parent
+			if tc.crossSession {
+				target = newParentSession(t, e, &handoffProvider{hold: true, gate: make(chan struct{})})
+			}
+			child := newTestSession(t, e, "independent task")
+			if err := e.store.AddRelation(ctx, session.Relation{
+				ParentSessionID: parent, ChildSessionID: child.ID, Kind: RelationExecution, Metadata: json.RawMessage(`{}`),
+			}); err != nil {
+				t.Fatal(err)
+			}
+			childProvider := &handoffProvider{hold: true, gate: make(chan struct{})}
+			if _, err := sup.Start(ctx, child.ID, AgentOptions{
+				ModelRef: bind(e, childProvider), Policy: "workspace", MaxSteps: 2, sessionTask: true, parentSessionID: parent,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			childProvider.waitRequest(t)
+			sup.mu.RLock()
+			original := sup.runs[child.ID]
+			idle := sup.runs[parent] == nil
+			sup.mu.RUnlock()
+			if !idle || original == nil {
+				t.Fatal("fixture needs idle source and active session task")
+			}
+
+			got, err := sup.Handoff(ctx, HubHandoff{
+				Source: parent,
+				Target: target,
+				Mode:   tc.mode,
+				Note:   "resume conversation without disturbing independent child",
+			})
+			if err != nil || got != target {
+				t.Fatalf("handoff did not admit its target: %q, %v", got, err)
+			}
+
+			sup.mu.RLock()
+			same := sup.runs[child.ID] == original
+			cancelled := original.cancelRequested
+			sup.mu.RUnlock()
+			if !same || cancelled {
+				t.Fatalf("handoff of idle parent cancelled its independent session task: still active=%v cancelRequested=%v", same, cancelled)
+			}
+
+			// Release the independent child and confirm it completes cleanly without cancellation.
+			close(childProvider.gate)
+			waitInactive(t, sup, child.ID)
+			childRow, err := e.store.Get(ctx, child.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if childRow.Status == "cancelled" || childRow.Status == "canceled" {
+				t.Fatalf("independent child ended cancelled after idle parent handoff: status=%q", childRow.Status)
+			}
+			sup.Cancel(target)
+			waitInactive(t, sup, target)
+		})
+	}
+}

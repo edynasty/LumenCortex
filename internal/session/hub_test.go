@@ -6,6 +6,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	sqlite3 "github.com/mattn/go-sqlite3"
 )
 
 func openHubTestStore(t *testing.T) *Store {
@@ -539,5 +541,127 @@ func TestBeginRunAtomicTaskLeaseTransferAndRollback(t *testing.T) {
 	if err != nil || len(reopenedLive) != 1 || reopenedLive[0].Holder != "target" ||
 		reopenedLive[0].LeaseID != committedMoved[0].After.LeaseID {
 		t.Fatalf("reopened live leases = %+v (err=%v)", reopenedLive, err)
+	}
+}
+
+// TestRenewHeldTaskLeasesCancelBeforeCommitRollsBackAndSurvivesReopen permanently regresses
+// SOL-RESIDUAL-D3-COMMIT-02: if ctx is cancelled after UPDATE work_unit_leases executes and
+// strictly before COMMIT, RenewHeldTaskLeases must roll back without durably mutating the lease
+// (verified both in-process and across Store Close/Reopen), while a subsequent live renewal commits
+// and persists across Close/Reopen.
+func TestRenewHeldTaskLeasesCancelBeforeCommitRollsBackAndSurvivesReopen(t *testing.T) {
+	dir := t.TempDir()
+	store, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	createHubTestSession(t, store, "root")
+	createHubTestSession(t, store, "holder")
+	initial, err := store.ClaimTaskLease(ctx, TaskLease{RootID: "root", UnitID: "u1", Holder: "holder", LeaseID: "lease-1"}, 2*time.Minute)
+	if err != nil {
+		_ = store.Close()
+		t.Fatalf("ClaimTaskLease: %v", err)
+	}
+
+	// 1. Pre-cancelled context must fail closed immediately without mutation.
+	preCancelled, cancelPre := context.WithCancel(ctx)
+	cancelPre()
+	if _, err := store.RenewHeldTaskLeases(preCancelled, "holder", 5*time.Minute); !errors.Is(err, context.Canceled) {
+		_ = store.Close()
+		t.Fatalf("pre-cancelled RenewHeldTaskLeases err = %v, want context.Canceled", err)
+	}
+
+	// 2. Cancel strictly between UPDATE work_unit_leases and COMMIT using SQLite's update hook.
+	renewCtx, cancelRenew := context.WithCancel(ctx)
+	defer cancelRenew()
+	var hookFired bool
+	conn, err := store.db.Conn(ctx)
+	if err != nil {
+		_ = store.Close()
+		t.Fatalf("db.Conn: %v", err)
+	}
+	err = conn.Raw(func(driverConn any) error {
+		sc := driverConn.(*sqlite3.SQLiteConn)
+		sc.RegisterUpdateHook(func(op int, _ string, table string, _ int64) {
+			if op == sqlite3.SQLITE_UPDATE && table == "work_unit_leases" && !hookFired {
+				hookFired = true
+				cancelRenew()
+			}
+		})
+		return nil
+	})
+	_ = conn.Close()
+	if err != nil {
+		_ = store.Close()
+		t.Fatalf("RegisterUpdateHook: %v", err)
+	}
+
+	time.Sleep(15 * time.Millisecond)
+	_, renewErr := store.RenewHeldTaskLeases(renewCtx, "holder", 5*time.Minute)
+	if c, cerr := store.db.Conn(context.Background()); cerr == nil {
+		_ = c.Raw(func(driverConn any) error {
+			driverConn.(*sqlite3.SQLiteConn).RegisterUpdateHook(nil)
+			return nil
+		})
+		_ = c.Close()
+	}
+	if !hookFired {
+		_ = store.Close()
+		t.Fatal("expected SQLite update hook on work_unit_leases to fire")
+	}
+	if !errors.Is(renewErr, context.Canceled) {
+		_ = store.Close()
+		t.Fatalf("cancelled-before-COMMIT RenewHeldTaskLeases err = %v, want context.Canceled", renewErr)
+	}
+
+	after, err := store.TaskLeases(ctx, "root")
+	if err != nil || len(after) != 1 ||
+		after[0].LeaseID != initial.LeaseID ||
+		!after[0].ExpiresAt.Equal(initial.ExpiresAt) ||
+		!after[0].UpdatedAt.Equal(initial.UpdatedAt) {
+		_ = store.Close()
+		t.Fatalf("cancelled renewal mutated lease in-process: initial=%+v after=%+v err=%v", initial, after, err)
+	}
+
+	// 3. Close & Reopen: verify exact unmodified lease tuple survived rollback durably.
+	if err := store.Close(); err != nil {
+		t.Fatalf("store.Close: %v", err)
+	}
+	reopened, err := Open(dir)
+	if err != nil {
+		t.Fatalf("reopen store: %v", err)
+	}
+	reopenedLeases, err := reopened.TaskLeases(ctx, "root")
+	if err != nil || len(reopenedLeases) != 1 ||
+		reopenedLeases[0].LeaseID != initial.LeaseID ||
+		!reopenedLeases[0].ExpiresAt.Equal(initial.ExpiresAt) ||
+		!reopenedLeases[0].UpdatedAt.Equal(initial.UpdatedAt) {
+		_ = reopened.Close()
+		t.Fatalf("reopened lease after rolled-back renewal = %+v (err=%v), want exact %+v", reopenedLeases, err, initial)
+	}
+
+	// 4. Live renewal on reopened store commits cleanly and persists across another Close/Reopen.
+	time.Sleep(15 * time.Millisecond)
+	renewed, err := reopened.RenewHeldTaskLeases(ctx, "holder", 5*time.Minute)
+	if err != nil || len(renewed) != 1 || !renewed[0].ExpiresAt.After(initial.ExpiresAt) || !renewed[0].UpdatedAt.After(initial.UpdatedAt) {
+		_ = reopened.Close()
+		t.Fatalf("live RenewHeldTaskLeases = %+v (err=%v)", renewed, err)
+	}
+	if err := reopened.Close(); err != nil {
+		t.Fatalf("reopened.Close: %v", err)
+	}
+	reopened2, err := Open(dir)
+	if err != nil {
+		t.Fatalf("reopen store 2: %v", err)
+	}
+	defer reopened2.Close()
+	persisted, err := reopened2.TaskLeases(ctx, "root")
+	if err != nil || len(persisted) != 1 ||
+		persisted[0].LeaseID != initial.LeaseID ||
+		!persisted[0].ExpiresAt.Equal(renewed[0].ExpiresAt) ||
+		!persisted[0].UpdatedAt.Equal(renewed[0].UpdatedAt) {
+		t.Fatalf("persisted renewed lease after reopen = %+v (err=%v), want %+v", persisted, err, renewed[0])
 	}
 }

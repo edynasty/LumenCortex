@@ -514,15 +514,17 @@ func (s *RunSupervisor) stopForHandoff(ctx context.Context, sessionID string, ke
 		releaseLock()
 		return ErrHubRunInactive
 	}
-	if run != nil && keepLeases {
+	if run == nil {
+		s.mu.Unlock()
+		releaseLock()
+		return nil
+	}
+	if keepLeases {
 		run.handoff = true
 	}
 	s.cancelLocked(sessionID)
 	s.mu.Unlock()
 	releaseLock()
-	if run == nil {
-		return nil
-	}
 	timer := time.NewTimer(handoffStopWait)
 	defer timer.Stop()
 	var waitErr error
