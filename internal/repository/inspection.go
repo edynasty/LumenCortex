@@ -181,16 +181,23 @@ func aggregate(files []witnessFile) familyDigest {
 	return familyDigest{Count: len(files), Digest: hex.EncodeToString(h.Sum(nil))}
 }
 
-// inspectionGitArgs prefixes a fixed git command: no fsmonitor, no hooks, and the caller's own arguments only.
+// inspectionGitArgs prefixes a fixed git command: no optional locks, no replace objects, no fsmonitor, no hooks, and the caller's own arguments only.
 func inspectionGitArgs(args ...string) []string {
-	return append([]string{"-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.quotePath=false"}, args...)
+	return append([]string{
+		"--no-optional-locks",
+		"--no-replace-objects",
+		"-c", "core.useReplaceRefs=false",
+		"-c", "core.fsmonitor=false",
+		"-c", "core.hooksPath=/dev/null",
+		"-c", "core.quotePath=false",
+	}, args...)
 }
 
 // inspectionGitEnv disables optional locks and lazy fetches for every inspection command.
 var inspectionGitEnv = []string{"GIT_OPTIONAL_LOCKS=0", "GIT_NO_LAZY_FETCH=1"}
 
 func (s *Service) gitOutput(ctx context.Context, args ...string) ([]byte, error) {
-	raw, truncated, err := runBoundedEnv(ctx, s.workspace, MaxInspectionList, inspectionGitEnv, snapshotGit(), inspectionGitArgs(args...)...)
+	raw, truncated, err := runBoundedExactEnv(ctx, s.workspace, MaxInspectionList, noReplaceGitEnv(inspectionGitEnv...), snapshotGit(), inspectionGitArgs(args...)...)
 	if err != nil {
 		return nil, refuse("git")
 	}

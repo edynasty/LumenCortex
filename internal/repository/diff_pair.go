@@ -3,6 +3,7 @@ package repository
 import (
 	"bytes"
 	"context"
+	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -216,6 +217,8 @@ func diffPairGitArgs(args ...string) []string {
 	prefix := []string{
 		"--no-optional-locks",
 		"--literal-pathspecs",
+		"--no-replace-objects",
+		"-c", "core.useReplaceRefs=false",
 		"-c", "core.fsmonitor=false",
 		"-c", "core.hooksPath=" + os.DevNull,
 		"-c", "core.quotePath=false",
@@ -1062,7 +1065,28 @@ func (s *Service) populateAuthorizedBlobSide(
 		side.OmittedReason = "side_limit_exceeded"
 		return side, nil
 	}
+	if !verifyGitBlobOID(oid, raw) {
+		return GitDiffPairSide{}, fmt.Errorf("%w: git cat-file blob bytes do not match object id %s", ErrGitDiffPairForbiddenPath, oid)
+	}
 	return decodeSideBytes(side, raw), nil
+}
+
+func verifyGitBlobOID(oid string, raw []byte) bool {
+	header := fmt.Sprintf("blob %d\x00", len(raw))
+	switch len(oid) {
+	case 40:
+		h := sha1.New()
+		_, _ = io.WriteString(h, header)
+		_, _ = h.Write(raw)
+		return hex.EncodeToString(h.Sum(nil)) == oid
+	case 64:
+		h := sha256.New()
+		_, _ = io.WriteString(h, header)
+		_, _ = h.Write(raw)
+		return hex.EncodeToString(h.Sum(nil)) == oid
+	default:
+		return false
+	}
 }
 
 func (s *Service) readWorktreeSide(ctx context.Context, guard DiffPairGuard, relPath string, maxSide int) (GitDiffPairSide, error) {

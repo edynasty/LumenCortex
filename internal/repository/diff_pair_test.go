@@ -1355,3 +1355,377 @@ func TestGitDiffPairWP7MalformedMetadataMismatchAndPreCatFileAuthOrder(t *testin
 		})
 	}
 }
+
+func unsetTestEnv(t *testing.T, key string) {
+	t.Helper()
+	prev, had := os.LookupEnv(key)
+	if err := os.Unsetenv(key); err != nil {
+		t.Fatalf("unset %s: %v", key, err)
+	}
+	t.Cleanup(func() {
+		if had {
+			_ = os.Setenv(key, prev)
+		} else {
+			_ = os.Unsetenv(key)
+		}
+	})
+}
+
+func TestGitDiffPairWP7ReplacementObjectIntegrity(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("args_and_env_force_no_replace_objects", func(t *testing.T) {
+		t.Setenv("GIT_NO_REPLACE_OBJECTS", "0")
+		t.Setenv("GIT_REPLACE_REF_BASE", "refs/altreplace/")
+
+		args := diffPairGitArgs("cat-file", "blob", "deadbeef")
+		hasFlag := false
+		hasConfig := false
+		for i := 0; i < len(args); i++ {
+			if args[i] == "--no-replace-objects" {
+				hasFlag = true
+			}
+			if args[i] == "-c" && i+1 < len(args) && args[i+1] == "core.useReplaceRefs=false" {
+				hasConfig = true
+			}
+		}
+		if !hasFlag || !hasConfig {
+			t.Fatalf("diffPairGitArgs missing replacement guard: %v", args)
+		}
+
+		for name, env := range map[string][]string{
+			"sanitizedGitEnv": sanitizedGitEnv(),
+			"noReplaceGitEnv": noReplaceGitEnv("GIT_OPTIONAL_LOCKS=0"),
+		} {
+			noReplaceCount := 0
+			noReplaceVal := ""
+			for _, entry := range env {
+				k, v, _ := strings.Cut(entry, "=")
+				if k == "GIT_REPLACE_REF_BASE" {
+					t.Fatalf("%s failed to strip GIT_REPLACE_REF_BASE: %q", name, entry)
+				}
+				if k == "GIT_NO_REPLACE_OBJECTS" {
+					noReplaceCount++
+					noReplaceVal = v
+				}
+			}
+			if noReplaceCount != 1 || noReplaceVal != "1" {
+				t.Fatalf("%s expected single GIT_NO_REPLACE_OBJECTS=1, got count=%d val=%q", name, noReplaceCount, noReplaceVal)
+			}
+		}
+	})
+
+	t.Run("baseline_without_replace_refs", func(t *testing.T) {
+		unsetTestEnv(t, "GIT_NO_REPLACE_OBJECTS")
+		unsetTestEnv(t, "GIT_REPLACE_REF_BASE")
+
+		dir, svc := initGitTestRepo(t)
+		if err := os.WriteFile(filepath.Join(dir, "plain.txt"), []byte("plain-v1\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		runGitTest(t, dir, "add", "plain.txt")
+		runGitTest(t, dir, "commit", "-m", "v1")
+		if err := os.WriteFile(filepath.Join(dir, "plain.txt"), []byte("plain-v2\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		runGitTest(t, dir, "add", "plain.txt")
+
+		pair, err := svc.GitDiffPair(ctx, GitDiffPairRequest{Path: "plain.txt", Mode: GitDiffPairStaged})
+		if err != nil {
+			t.Fatalf("baseline staged GitDiffPair: %v", err)
+		}
+		if pair.Left.Content != "plain-v1\n" || pair.Right.Content != "plain-v2\n" || pair.Left.Mode != "100644" || pair.Right.Mode != "100644" {
+			t.Fatalf("unexpected baseline pair: %+v", pair)
+		}
+	})
+
+	t.Run("blob_replacement_content_and_env_overrides", func(t *testing.T) {
+		unsetTestEnv(t, "GIT_NO_REPLACE_OBJECTS")
+		unsetTestEnv(t, "GIT_REPLACE_REF_BASE")
+
+		dir, svc := initGitTestRepo(t)
+		runGitTest(t, dir, "config", "core.useReplaceRefs", "true")
+
+		if err := os.WriteFile(filepath.Join(dir, "allowed.txt"), []byte("ORIGINAL-HEAD-BLOB\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "secret.txt"), []byte("SECRET-REPLACEMENT-PAYLOAD\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		runGitTest(t, dir, "add", "allowed.txt", "secret.txt")
+		runGitTest(t, dir, "commit", "-m", "init")
+
+		if err := os.WriteFile(filepath.Join(dir, "allowed.txt"), []byte("ORIGINAL-INDEX-BLOB\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		runGitTest(t, dir, "add", "allowed.txt")
+		if err := os.WriteFile(filepath.Join(dir, "allowed.txt"), []byte("ORIGINAL-WORKTREE-BLOB\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		headOID := runGitTest(t, dir, "rev-parse", "HEAD:allowed.txt")
+		indexOID := runGitTest(t, dir, "rev-parse", ":allowed.txt")
+		secretOID := runGitTest(t, dir, "rev-parse", "HEAD:secret.txt")
+
+		runGitTest(t, dir, "replace", "-f", headOID, secretOID)
+		runGitTest(t, dir, "replace", "-f", indexOID, secretOID)
+		runGitTest(t, dir, "update-ref", "refs/altreplace/"+headOID, secretOID)
+		runGitTest(t, dir, "update-ref", "refs/altreplace/"+indexOID, secretOID)
+
+		guard := &testRecordingGuard{
+			workspace: dir,
+			denied:    map[string]bool{"secret.txt": true},
+		}
+
+		envCases := []struct {
+			name string
+			set  func(t *testing.T)
+		}{
+			{
+				name: "default_refs_replace",
+				set: func(t *testing.T) {
+					unsetTestEnv(t, "GIT_NO_REPLACE_OBJECTS")
+					unsetTestEnv(t, "GIT_REPLACE_REF_BASE")
+				},
+			},
+			{
+				name: "custom_git_replace_ref_base",
+				set: func(t *testing.T) {
+					unsetTestEnv(t, "GIT_NO_REPLACE_OBJECTS")
+					t.Setenv("GIT_REPLACE_REF_BASE", "refs/altreplace/")
+				},
+			},
+			{
+				name: "env_git_no_replace_objects_zero",
+				set: func(t *testing.T) {
+					t.Setenv("GIT_NO_REPLACE_OBJECTS", "0")
+					t.Setenv("GIT_REPLACE_REF_BASE", "refs/altreplace/")
+				},
+			},
+		}
+
+		for _, tc := range envCases {
+			t.Run(tc.name, func(t *testing.T) {
+				tc.set(t)
+
+				staged, err := svc.GitDiffPair(ctx, GitDiffPairRequest{Path: "allowed.txt", Mode: GitDiffPairStaged, Guard: guard})
+				if err != nil {
+					t.Fatalf("staged: %v", err)
+				}
+				if staged.Left.ObjectOID != headOID || staged.Left.Content != "ORIGINAL-HEAD-BLOB\n" {
+					t.Fatalf("staged left mismatch: oid=%s content=%q", staged.Left.ObjectOID, staged.Left.Content)
+				}
+				if staged.Right.ObjectOID != indexOID || staged.Right.Content != "ORIGINAL-INDEX-BLOB\n" {
+					t.Fatalf("staged right mismatch: oid=%s content=%q", staged.Right.ObjectOID, staged.Right.Content)
+				}
+
+				unstaged, err := svc.GitDiffPair(ctx, GitDiffPairRequest{Path: "allowed.txt", Mode: GitDiffPairUnstaged, Guard: guard})
+				if err != nil {
+					t.Fatalf("unstaged: %v", err)
+				}
+				if unstaged.Left.ObjectOID != indexOID || unstaged.Left.Content != "ORIGINAL-INDEX-BLOB\n" || unstaged.Right.Content != "ORIGINAL-WORKTREE-BLOB\n" {
+					t.Fatalf("unstaged mismatch: %+v", unstaged)
+				}
+
+				h2w, err := svc.GitDiffPair(ctx, GitDiffPairRequest{Path: "allowed.txt", Mode: GitDiffPairHeadToWorktree, Guard: guard})
+				if err != nil {
+					t.Fatalf("head_to_worktree: %v", err)
+				}
+				if h2w.Left.ObjectOID != headOID || h2w.Left.Content != "ORIGINAL-HEAD-BLOB\n" || h2w.Right.Content != "ORIGINAL-WORKTREE-BLOB\n" {
+					t.Fatalf("h2w mismatch: %+v", h2w)
+				}
+
+				// Unauthorized path remains unreadable directly.
+				if _, err := svc.GitDiffPair(ctx, GitDiffPairRequest{Path: "secret.txt", Mode: GitDiffPairStaged, Guard: guard}); !errors.Is(err, ErrGitDiffPairForbiddenPath) {
+					t.Fatalf("secret.txt must stay forbidden, got %v", err)
+				}
+
+				// Service.GitDiff (staged and unstaged) must also ignore replacement refs.
+				stagedDiff, err := svc.GitDiff(ctx, "allowed.txt", true)
+				if err != nil {
+					t.Fatalf("GitDiff staged: %v", err)
+				}
+				if strings.Contains(stagedDiff.Content, "SECRET-REPLACEMENT-PAYLOAD") || !strings.Contains(stagedDiff.Content, "-ORIGINAL-HEAD-BLOB") || !strings.Contains(stagedDiff.Content, "+ORIGINAL-INDEX-BLOB") {
+					t.Fatalf("GitDiff staged saw replacement: %q", stagedDiff.Content)
+				}
+				unstagedDiff, err := svc.GitDiff(ctx, "allowed.txt", false)
+				if err != nil {
+					t.Fatalf("GitDiff unstaged: %v", err)
+				}
+				if strings.Contains(unstagedDiff.Content, "SECRET-REPLACEMENT-PAYLOAD") || !strings.Contains(unstagedDiff.Content, "-ORIGINAL-INDEX-BLOB") || !strings.Contains(unstagedDiff.Content, "+ORIGINAL-WORKTREE-BLOB") {
+					t.Fatalf("GitDiff unstaged saw replacement: %q", unstagedDiff.Content)
+				}
+			})
+		}
+	})
+
+	t.Run("tree_mode_and_commit_replacement_refs", func(t *testing.T) {
+		unsetTestEnv(t, "GIT_NO_REPLACE_OBJECTS")
+		unsetTestEnv(t, "GIT_REPLACE_REF_BASE")
+
+		dir, svc := initGitTestRepo(t)
+		runGitTest(t, dir, "config", "core.useReplaceRefs", "true")
+
+		if err := os.WriteFile(filepath.Join(dir, "app.txt"), []byte("base-v1\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		runGitTest(t, dir, "add", "app.txt")
+		runGitTest(t, dir, "commit", "-m", "v1")
+		c1 := runGitTest(t, dir, "rev-parse", "HEAD")
+
+		if err := os.WriteFile(filepath.Join(dir, "app.txt"), []byte("base-v2\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		runGitTest(t, dir, "add", "app.txt")
+		runGitTest(t, dir, "commit", "-m", "v2")
+		origCommit := runGitTest(t, dir, "rev-parse", "HEAD")
+		origTree := runGitTest(t, dir, "rev-parse", "HEAD^{tree}")
+		origBlob := runGitTest(t, dir, "rev-parse", "HEAD:app.txt")
+
+		forgedFile := filepath.Join(dir, ".tmp-forged")
+		if err := os.WriteFile(forgedFile, []byte("FORGED-MODE-SECRET\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		forgedBlob := runGitTest(t, dir, "hash-object", "-w", forgedFile)
+		_ = os.Remove(forgedFile)
+
+		mktree := exec.Command("git", "mktree")
+		mktree.Dir = dir
+		mktree.Stdin = strings.NewReader("100755 blob " + forgedBlob + "\tapp.txt\n100644 blob " + forgedBlob + "\textra.txt\n")
+		out, err := mktree.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git mktree: %v: %s", err, out)
+		}
+		forgedTree := strings.TrimSpace(string(out))
+		forgedCommit := runGitTest(t, dir, "commit-tree", forgedTree, "-p", c1, "-m", "forged")
+
+		runGitTest(t, dir, "replace", "-f", origTree, forgedTree)
+		runGitTest(t, dir, "replace", "-f", origCommit, forgedCommit)
+
+		pair, err := svc.GitDiffPair(ctx, GitDiffPairRequest{Path: "app.txt", Mode: GitDiffPairStaged})
+		if err != nil {
+			t.Fatalf("GitDiffPair under tree/commit replace: %v", err)
+		}
+		if pair.Status != "unchanged" || pair.Left.Mode != "100644" || pair.Left.ObjectOID != origBlob || pair.Left.Content != "base-v2\n" {
+			t.Fatalf("tree/commit replacement altered GitDiffPair: %+v", pair)
+		}
+
+		// GitStatus, SnapshotWorkspace, and GitChangedFilesBetween must also see original commit/tree only.
+		status, err := svc.GitStatus(ctx)
+		if err != nil {
+			t.Fatalf("GitStatus: %v", err)
+		}
+		if len(status.Files) != 0 {
+			t.Fatalf("GitStatus saw spurious changes from replace ref: %+v", status.Files)
+		}
+		ws := svc.SnapshotWorkspace(ctx)
+		if !ws.OK || ws.Head != origCommit {
+			t.Fatalf("SnapshotWorkspace mismatch: %+v", ws)
+		}
+		changed, err := svc.GitChangedFilesBetween(ctx, c1, origCommit)
+		if err != nil {
+			t.Fatalf("GitChangedFilesBetween: %v", err)
+		}
+		if len(changed) != 1 || changed[0] != "app.txt" {
+			t.Fatalf("GitChangedFilesBetween saw replacement commit files: %v", changed)
+		}
+	})
+
+	t.Run("rename_with_replacement_refs_and_authorization", func(t *testing.T) {
+		unsetTestEnv(t, "GIT_NO_REPLACE_OBJECTS")
+		unsetTestEnv(t, "GIT_REPLACE_REF_BASE")
+
+		dir, svc := initGitTestRepo(t)
+		runGitTest(t, dir, "config", "core.useReplaceRefs", "true")
+
+		if err := os.WriteFile(filepath.Join(dir, "old_ok.txt"), []byte("rename-line-1\nrename-line-2\nrename-line-3\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "old_denied.txt"), []byte("denied-1\ndenied-2\ndenied-3\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "secret.txt"), []byte("SECRET-RENAME-SUBSTITUTE\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		runGitTest(t, dir, "add", ".")
+		runGitTest(t, dir, "commit", "-m", "init")
+
+		oldOKBlob := runGitTest(t, dir, "rev-parse", "HEAD:old_ok.txt")
+		secretBlob := runGitTest(t, dir, "rev-parse", "HEAD:secret.txt")
+
+		runGitTest(t, dir, "mv", "old_ok.txt", "new_ok.txt")
+		if err := os.WriteFile(filepath.Join(dir, "new_ok.txt"), []byte("rename-line-1\nrename-line-2\nrename-line-3-updated\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		runGitTest(t, dir, "add", "new_ok.txt")
+		newOKBlob := runGitTest(t, dir, "rev-parse", ":new_ok.txt")
+		runGitTest(t, dir, "mv", "old_denied.txt", "new_from_denied.txt")
+
+		// Replace both old and new blobs with the secret blob.
+		runGitTest(t, dir, "replace", "-f", oldOKBlob, secretBlob)
+		runGitTest(t, dir, "replace", "-f", newOKBlob, secretBlob)
+
+		guard := &testRecordingGuard{
+			workspace: dir,
+			denied: map[string]bool{
+				"old_denied.txt": true,
+				"secret.txt":     true,
+			},
+		}
+
+		// Authorized rename returns exact original old/new blobs and OIDs.
+		pair, err := svc.GitDiffPair(ctx, GitDiffPairRequest{Path: "new_ok.txt", Mode: GitDiffPairStaged, Guard: guard})
+		if err != nil {
+			t.Fatalf("authorized rename with replace refs: %v", err)
+		}
+		if pair.Status != "renamed" || pair.OldPath != "old_ok.txt" || pair.NewPath != "new_ok.txt" {
+			t.Fatalf("unexpected rename metadata: %+v", pair)
+		}
+		if pair.Left.ObjectOID != oldOKBlob || pair.Left.Content != "rename-line-1\nrename-line-2\nrename-line-3\n" {
+			t.Fatalf("rename left polluted: %+v", pair.Left)
+		}
+		if pair.Right.ObjectOID != newOKBlob || pair.Right.Content != "rename-line-1\nrename-line-2\nrename-line-3-updated\n" {
+			t.Fatalf("rename right polluted: %+v", pair.Right)
+		}
+
+		// Rename with unauthorized old path still fails closed before cat-file.
+		var catFileCalls atomic.Int32
+		prevHook := testHookDiffPairGitRunner
+		testHookDiffPairGitRunner = func(ctx context.Context, runDir string, maxBytes int, args []string, next func() ([]byte, bool, error)) ([]byte, bool, error) {
+			if len(args) > 0 && args[0] == "cat-file" {
+				catFileCalls.Add(1)
+			}
+			return next()
+		}
+		t.Cleanup(func() { testHookDiffPairGitRunner = prevHook })
+
+		if _, err := svc.GitDiffPair(ctx, GitDiffPairRequest{Path: "new_from_denied.txt", Mode: GitDiffPairStaged, Guard: guard}); !errors.Is(err, ErrGitDiffPairForbiddenPath) {
+			t.Fatalf("rename from denied old path must fail closed, got %v", err)
+		}
+		if catFileCalls.Load() != 0 {
+			t.Fatalf("denied rename invoked cat-file %d times", catFileCalls.Load())
+		}
+	})
+
+	t.Run("tampered_cat_file_blob_bytes_rejected_by_oid_verification", func(t *testing.T) {
+		dir, svc := initGitTestRepo(t)
+		if err := os.WriteFile(filepath.Join(dir, "allowed.txt"), []byte("authentic-content\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		runGitTest(t, dir, "add", "allowed.txt")
+		runGitTest(t, dir, "commit", "-m", "init")
+
+		prevHook := testHookDiffPairGitRunner
+		testHookDiffPairGitRunner = func(ctx context.Context, runDir string, maxBytes int, args []string, next func() ([]byte, bool, error)) ([]byte, bool, error) {
+			if len(args) >= 2 && args[0] == "cat-file" && args[1] == "blob" {
+				return []byte("SUBSTITUTED-TAMPERED-BYTES\n"), false, nil
+			}
+			return next()
+		}
+		t.Cleanup(func() { testHookDiffPairGitRunner = prevHook })
+
+		if _, err := svc.GitDiffPair(ctx, GitDiffPairRequest{Path: "allowed.txt", Mode: GitDiffPairStaged}); !errors.Is(err, ErrGitDiffPairForbiddenPath) {
+			t.Fatalf("expected ErrGitDiffPairForbiddenPath on blob OID mismatch, got %v", err)
+		}
+	})
+}

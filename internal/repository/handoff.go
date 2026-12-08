@@ -12,7 +12,8 @@ import (
 const MaxHandoffBytes = 512 << 10
 
 func (s *Service) GitHead(ctx context.Context) (string, error) {
-	raw, _, err := runBounded(ctx, s.workspace, 8<<10, "git", "rev-parse", "HEAD")
+	raw, _, err := runBoundedExactEnv(ctx, s.workspace, 8<<10, noReplaceGitEnv(readOnlyGit...), snapshotGit(),
+		noReplaceGitArgs("rev-parse", "HEAD")...)
 	if err != nil {
 		return "", err
 	}
@@ -33,13 +34,16 @@ func (s *Service) GitCommitsBetween(ctx context.Context, base, head string) ([]s
 	if base == "" || head == "" {
 		return nil, errors.New("base and head commits are required")
 	}
-	if _, _, err := runBounded(ctx, s.workspace, 8<<10, "git", "rev-parse", "--verify", base+"^{commit}"); err != nil {
+	if _, _, err := runBoundedExactEnv(ctx, s.workspace, 8<<10, noReplaceGitEnv(readOnlyGit...), snapshotGit(),
+		noReplaceGitArgs("rev-parse", "--verify", base+"^{commit}")...); err != nil {
 		return nil, err
 	}
-	if _, _, err := runBounded(ctx, s.workspace, 8<<10, "git", "rev-parse", "--verify", head+"^{commit}"); err != nil {
+	if _, _, err := runBoundedExactEnv(ctx, s.workspace, 8<<10, noReplaceGitEnv(readOnlyGit...), snapshotGit(),
+		noReplaceGitArgs("rev-parse", "--verify", head+"^{commit}")...); err != nil {
 		return nil, err
 	}
-	raw, truncated, err := runBounded(ctx, s.workspace, MaxHandoffBytes, "git", "rev-list", "--reverse", base+".."+head)
+	raw, truncated, err := runBoundedExactEnv(ctx, s.workspace, MaxHandoffBytes, noReplaceGitEnv(readOnlyGit...), snapshotGit(),
+		noReplaceGitArgs("rev-list", "--reverse", base+".."+head)...)
 	if err != nil {
 		return nil, err
 	}
@@ -62,7 +66,8 @@ func (s *Service) GitUnappliedCommits(ctx context.Context, target, source, base 
 	if base != "" {
 		args = append(args, base)
 	}
-	raw, truncated, err := runBounded(ctx, s.workspace, MaxHandoffBytes, "git", args...)
+	raw, truncated, err := runBoundedExactEnv(ctx, s.workspace, MaxHandoffBytes, noReplaceGitEnv(readOnlyGit...), snapshotGit(),
+		noReplaceGitArgs(args...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -84,7 +89,8 @@ func (s *Service) GitChangedFilesBetween(ctx context.Context, base, head string)
 	if base == "" || head == "" {
 		return nil, errors.New("base and head commits are required")
 	}
-	raw, truncated, err := runBounded(ctx, s.workspace, MaxHandoffBytes, "git", "diff", "--name-only", "--no-renames", base+".."+head, "--")
+	raw, truncated, err := runBoundedExactEnv(ctx, s.workspace, MaxHandoffBytes, noReplaceGitEnv(readOnlyGit...), snapshotGit(),
+		noReplaceGitArgs("diff", "--no-ext-diff", "--no-textconv", "--name-only", "--no-renames", base+".."+head, "--")...)
 	if err != nil {
 		return nil, err
 	}

@@ -187,7 +187,8 @@ func (s *Service) FindFiles(ctx context.Context, pattern, relative string, limit
 }
 
 func (s *Service) GitStatus(ctx context.Context) (GitStatus, error) {
-	raw, _, err := runBounded(ctx, s.workspace, MaxStatusBytes, "git", "status", "--porcelain=v1", "-z", "--untracked-files=all")
+	raw, _, err := runBoundedExactEnv(ctx, s.workspace, MaxStatusBytes, sanitizedGitEnv(), snapshotGit(),
+		noReplaceGitArgs("status", "--porcelain=v1", "-z", "--untracked-files=all")...)
 	if err != nil {
 		return GitStatus{}, err
 	}
@@ -201,11 +202,13 @@ func (s *Service) GitStatus(ctx context.Context) (GitStatus, error) {
 // state cannot be read whole (outside git, a git error, a status larger than MaxStatusBytes); callers
 // then assume a change.
 func (s *Service) WorkspaceState(ctx context.Context) (token string, ok bool) {
-	head, _, err := runBounded(ctx, s.workspace, 256, "git", "rev-parse", "--verify", "-q", "HEAD")
+	head, _, err := runBoundedExactEnv(ctx, s.workspace, 256, sanitizedGitEnv(), snapshotGit(),
+		noReplaceGitArgs("rev-parse", "--verify", "-q", "HEAD")...)
 	if err != nil {
 		return "", false
 	}
-	raw, truncated, err := runBounded(ctx, s.workspace, MaxStatusBytes, "git", "status", "--porcelain=v1", "-z", "--untracked-files=all")
+	raw, truncated, err := runBoundedExactEnv(ctx, s.workspace, MaxStatusBytes, sanitizedGitEnv(), snapshotGit(),
+		noReplaceGitArgs("status", "--porcelain=v1", "-z", "--untracked-files=all")...)
 	if err != nil || truncated {
 		return "", false
 	}
@@ -243,7 +246,7 @@ func parseStatus(raw []byte) []GitFileStatus {
 }
 
 func (s *Service) GitDiff(ctx context.Context, relative string, staged bool) (GitDiff, error) {
-	args := []string{"diff", "--no-ext-diff", "--no-color", "--unified=3"}
+	args := []string{"diff", "--no-ext-diff", "--no-textconv", "--no-color", "--unified=3"}
 	if staged {
 		args = append(args, "--cached")
 	}
@@ -257,7 +260,7 @@ func (s *Service) GitDiff(ctx context.Context, relative string, staged bool) (Gi
 		relative = filepath.ToSlash(rel)
 		args = append(args, "--", relative)
 	}
-	raw, truncated, err := runBounded(ctx, s.workspace, MaxDiffBytes, "git", args...)
+	raw, truncated, err := runBoundedExactEnv(ctx, s.workspace, MaxDiffBytes, sanitizedGitEnv(), snapshotGit(), diffPairGitArgs(args...)...)
 	if err != nil {
 		return GitDiff{}, err
 	}
@@ -525,40 +528,78 @@ func runBoundedExactEnv(ctx context.Context, dir string, maxBytes int, fullEnv [
 	return data, truncated, nil
 }
 
-// sanitizedGitEnv returns a copy of os.Environ() with Git external-helper, hook, diff, and
-// config-injection variables stripped and read-only isolation variables forced.
-func sanitizedGitEnv() []string {
-	strippedExact := map[string]bool{
-		"GIT_EXTERNAL_DIFF":     true,
-		"GIT_CONFIG_PARAMETERS": true,
-		"GIT_CONFIG_COUNT":      true,
-		"GIT_CONFIG_GLOBAL":     true,
-		"GIT_CONFIG_SYSTEM":     true,
-		"GIT_CONFIG_NOSYSTEM":   true,
-		"GIT_ATTR_NOSYSTEM":     true,
-		"GIT_DIFF_OPTS":         true,
-		"GIT_TEXTCONV":          true,
-		"GIT_SSH":               true,
-		"GIT_SSH_COMMAND":       true,
-		"GIT_ASKPASS":           true,
-		"SSH_ASKPASS":           true,
-		"GIT_PAGER":             true,
-		"PAGER":                 true,
-		"GIT_EDITOR":            true,
-		"GIT_SEQUENCE_EDITOR":   true,
-		"GIT_OPTIONAL_LOCKS":    true,
-		"GIT_NO_LAZY_FETCH":     true,
-		"GIT_TERMINAL_PROMPT":   true,
-		"GIT_TEMPLATE_DIR":      true,
-		"GIT_EXEC_PATH":         true,
-		"GIT_LITERAL_PATHSPECS": true,
-		"GIT_GLOB_PATHSPECS":    true,
-		"GIT_NOGLOB_PATHSPECS":  true,
-		"GIT_ICASE_PATHSPECS":   true,
-		"GIT_ATTR_SOURCE":       true,
+// noReplaceGitArgs prefixes a read-only Git command so it never takes optional locks and never
+// interprets Git replacement refs, even when repo-local core.useReplaceRefs=true is configured.
+func noReplaceGitArgs(args ...string) []string {
+	prefix := []string{
+		"--no-optional-locks",
+		"--no-replace-objects",
+		"-c", "core.useReplaceRefs=false",
+	}
+	return append(prefix, args...)
+}
+
+// noReplaceGitEnv returns a copy of os.Environ() with replacement-object environment overrides
+// (and any keys superseded by extra) stripped, and GIT_NO_REPLACE_OBJECTS=1 plus extra forced.
+func noReplaceGitEnv(extra ...string) []string {
+	stripped := map[string]bool{
+		"GIT_NO_REPLACE_OBJECTS": true,
+		"GIT_REPLACE_REF_BASE":   true,
+	}
+	for _, entry := range extra {
+		if k, _, ok := strings.Cut(entry, "="); ok {
+			stripped[k] = true
+		}
 	}
 	base := os.Environ()
-	out := make([]string, 0, len(base)+9)
+	out := make([]string, 0, len(base)+1+len(extra))
+	for _, entry := range base {
+		k, _, ok := strings.Cut(entry, "=")
+		if !ok || stripped[k] {
+			continue
+		}
+		out = append(out, entry)
+	}
+	out = append(out, "GIT_NO_REPLACE_OBJECTS=1")
+	return append(out, extra...)
+}
+
+// sanitizedGitEnv returns a copy of os.Environ() with Git external-helper, hook, diff, replace-ref,
+// and config-injection variables stripped and read-only isolation variables forced.
+func sanitizedGitEnv() []string {
+	strippedExact := map[string]bool{
+		"GIT_EXTERNAL_DIFF":      true,
+		"GIT_CONFIG_PARAMETERS":  true,
+		"GIT_CONFIG_COUNT":       true,
+		"GIT_CONFIG_GLOBAL":      true,
+		"GIT_CONFIG_SYSTEM":      true,
+		"GIT_CONFIG_NOSYSTEM":    true,
+		"GIT_ATTR_NOSYSTEM":      true,
+		"GIT_DIFF_OPTS":          true,
+		"GIT_TEXTCONV":           true,
+		"GIT_SSH":                true,
+		"GIT_SSH_COMMAND":        true,
+		"GIT_ASKPASS":            true,
+		"SSH_ASKPASS":            true,
+		"GIT_PAGER":              true,
+		"PAGER":                  true,
+		"GIT_EDITOR":             true,
+		"GIT_SEQUENCE_EDITOR":    true,
+		"GIT_OPTIONAL_LOCKS":     true,
+		"GIT_NO_LAZY_FETCH":      true,
+		"GIT_TERMINAL_PROMPT":    true,
+		"GIT_TEMPLATE_DIR":       true,
+		"GIT_EXEC_PATH":          true,
+		"GIT_LITERAL_PATHSPECS":  true,
+		"GIT_GLOB_PATHSPECS":     true,
+		"GIT_NOGLOB_PATHSPECS":   true,
+		"GIT_ICASE_PATHSPECS":    true,
+		"GIT_ATTR_SOURCE":        true,
+		"GIT_NO_REPLACE_OBJECTS": true,
+		"GIT_REPLACE_REF_BASE":   true,
+	}
+	base := os.Environ()
+	out := make([]string, 0, len(base)+10)
 	for _, entry := range base {
 		k, _, ok := strings.Cut(entry, "=")
 		if !ok {
@@ -578,5 +619,6 @@ func sanitizedGitEnv() []string {
 		"GIT_ATTR_NOSYSTEM=1",
 		"GIT_CONFIG_COUNT=0",
 		"GIT_LITERAL_PATHSPECS=1",
+		"GIT_NO_REPLACE_OBJECTS=1",
 	)
 }

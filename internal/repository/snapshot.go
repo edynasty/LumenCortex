@@ -124,8 +124,10 @@ type WorkspaceSnapshot struct {
 
 // SnapshotWorkspace runs one bounded, read-only `git status --porcelain=v2 --branch`: its
 // `# branch.oid` header is HEAD and its entries are the listed paths, read by the same process.
+// Optional locks and replacement-object interpretation are disabled via noReplaceGitEnv so the
+// invocation keeps its direct `status` argv shape while ignoring refs/replace and core.useReplaceRefs.
 func (s *Service) SnapshotWorkspace(ctx context.Context) WorkspaceSnapshot {
-	raw, truncated, err := runBoundedEnv(ctx, s.workspace, MaxStatusBytes, readOnlyGit, snapshotGit(),
+	raw, truncated, err := runBoundedExactEnv(ctx, s.workspace, MaxStatusBytes, noReplaceGitEnv(readOnlyGit...), snapshotGit(),
 		"status", "--porcelain=v2", "-z", "--branch", "--no-ahead-behind", "--untracked-files=all")
 	if err != nil {
 		return WorkspaceSnapshot{}
