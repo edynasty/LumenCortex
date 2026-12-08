@@ -128,6 +128,10 @@ type GitDiffPair struct {
 // between capturing both sides and verifying snapshot consistency.
 var testHookBeforeDiffPairVerify func(attempt int)
 
+// testHookDiffPairGitRunner is an optional package-internal test hook wrapping Git plumbing
+// invocations for deterministic authorization-order and malformed/mismatched metadata tests.
+var testHookDiffPairGitRunner func(ctx context.Context, dir string, maxBytes int, args []string, next func() ([]byte, bool, error)) ([]byte, bool, error)
+
 // SetTestHookBeforeDiffPairVerify installs a test-only barrier hook; pass nil to clear.
 func SetTestHookBeforeDiffPairVerify(fn func(attempt int)) {
 	testHookBeforeDiffPairVerify = fn
@@ -165,7 +169,7 @@ func (s *Service) GitDiffPair(ctx context.Context, req GitDiffPairRequest) (GitD
 		return GitDiffPair{}, err
 	}
 	var reqOldPath string
-	if strings.TrimSpace(req.OldPath) != "" {
+	if req.OldPath != "" {
 		reqOldPath, err = normalizeDiffPairRelPath(req.OldPath)
 		if err != nil {
 			return GitDiffPair{}, err
@@ -211,6 +215,7 @@ type gitRepoInfo struct {
 func diffPairGitArgs(args ...string) []string {
 	prefix := []string{
 		"--no-optional-locks",
+		"--literal-pathspecs",
 		"-c", "core.fsmonitor=false",
 		"-c", "core.hooksPath=" + os.DevNull,
 		"-c", "core.quotePath=false",
@@ -224,31 +229,55 @@ func diffPairGitArgs(args ...string) []string {
 }
 
 func (s *Service) runDiffPairGit(ctx context.Context, maxBytes int, args ...string) ([]byte, bool, error) {
-	return runBoundedExactEnv(ctx, s.workspace, maxBytes, sanitizedGitEnv(), snapshotGit(), diffPairGitArgs(args...)...)
+	return s.runDiffPairGitInDir(ctx, s.workspace, maxBytes, args...)
+}
+
+func (s *Service) runDiffPairGitInDir(ctx context.Context, dir string, maxBytes int, args ...string) ([]byte, bool, error) {
+	next := func() ([]byte, bool, error) {
+		return runBoundedExactEnv(ctx, dir, maxBytes, sanitizedGitEnv(), snapshotGit(), diffPairGitArgs(args...)...)
+	}
+	if hook := testHookDiffPairGitRunner; hook != nil {
+		return hook(ctx, dir, maxBytes, args, next)
+	}
+	return next()
 }
 
 func (s *Service) inspectGitRepo(ctx context.Context) (gitRepoInfo, error) {
-	raw, _, err := s.runDiffPairGit(ctx, 64<<10, "rev-parse", "--is-inside-work-tree", "--show-toplevel", "--git-dir", "--show-prefix")
-	if err != nil {
-		return gitRepoInfo{}, fmt.Errorf("%w: %v", ErrNotGitRepository, err)
+	raw, truncated, err := s.runDiffPairGit(ctx, 64<<10, "rev-parse", "--is-inside-work-tree", "--show-toplevel", "--git-dir", "--show-prefix")
+	if err != nil || truncated {
+		if err != nil {
+			return gitRepoInfo{}, fmt.Errorf("%w: %v", ErrNotGitRepository, err)
+		}
+		return gitRepoInfo{}, ErrNotGitRepository
 	}
 	lines := strings.Split(strings.TrimRight(string(raw), "\r\n"), "\n")
 	if len(lines) < 3 || strings.TrimSpace(lines[0]) != "true" {
 		return gitRepoInfo{}, ErrNotGitRepository
 	}
-	topLevel := strings.TrimSpace(lines[1])
-	gitDir := strings.TrimSpace(lines[2])
+	topLevel := strings.TrimRight(lines[1], "\r")
+	gitDir := strings.TrimRight(lines[2], "\r")
+	if topLevel == "" || gitDir == "" {
+		return gitRepoInfo{}, ErrNotGitRepository
+	}
 	if !filepath.IsAbs(gitDir) {
 		gitDir = filepath.Join(s.workspace, gitDir)
 	}
 	prefix := ""
 	if len(lines) >= 4 {
-		prefix = strings.TrimSpace(lines[3])
+		prefix = strings.TrimRight(lines[3], "\r")
+		if prefix != "" {
+			if !strings.HasSuffix(prefix, "/") {
+				prefix += "/"
+			}
+			if !isValidGitRepoPath(strings.TrimSuffix(prefix, "/")) {
+				return gitRepoInfo{}, fmt.Errorf("%w: invalid repository checkout prefix", ErrGitDiffPairForbiddenPath)
+			}
+		}
 	}
 	return gitRepoInfo{
 		topLevel: filepath.Clean(topLevel),
 		gitDir:   filepath.Clean(gitDir),
-		prefix:   filepath.ToSlash(prefix),
+		prefix:   prefix,
 	}, nil
 }
 
@@ -256,44 +285,122 @@ func (r gitRepoInfo) repoPath(checkoutRel string) string {
 	if r.prefix == "" {
 		return checkoutRel
 	}
-	return strings.TrimSuffix(r.prefix, "/") + "/" + checkoutRel
+	return r.prefix + checkoutRel
 }
 
 func (r gitRepoInfo) checkoutRel(repoRel string) (string, bool) {
-	repoRel = filepath.ToSlash(repoRel)
+	if !isValidGitRepoPath(repoRel) {
+		return "", false
+	}
 	if r.prefix == "" {
 		return repoRel, true
 	}
 	if !strings.HasPrefix(repoRel, r.prefix) {
 		return "", false
 	}
-	return strings.TrimPrefix(repoRel, r.prefix), true
+	rel := strings.TrimPrefix(repoRel, r.prefix)
+	if !isValidGitRepoPath(rel) {
+		return "", false
+	}
+	return rel, true
+}
+
+func isValidGitRepoPath(p string) bool {
+	if p == "" || strings.ContainsRune(p, 0) {
+		return false
+	}
+	if strings.HasPrefix(p, "/") || strings.HasSuffix(p, "/") {
+		return false
+	}
+	for _, seg := range strings.Split(p, "/") {
+		if seg == "" || seg == "." || seg == ".." || seg == ".git" {
+			return false
+		}
+	}
+	return true
+}
+
+func isValidGitOID(oid string) bool {
+	if len(oid) != 40 && len(oid) != 64 {
+		return false
+	}
+	for i := 0; i < len(oid); i++ {
+		c := oid[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	return true
+}
+
+func isValidGitMode(mode string) bool {
+	if len(mode) != 6 {
+		return false
+	}
+	for i := 0; i < len(mode); i++ {
+		if mode[i] < '0' || mode[i] > '7' {
+			return false
+		}
+	}
+	return true
+}
+
+func isValidDiffIndexRenameOrCopyCode(code string) bool {
+	if len(code) == 0 || (code[0] != 'R' && code[0] != 'C') {
+		return false
+	}
+	for i := 1; i < len(code); i++ {
+		if code[i] < '0' || code[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func isValidDiffIndexSinglePathCode(code string) bool {
+	if len(code) != 1 {
+		return false
+	}
+	switch code[0] {
+	case 'A', 'D', 'M', 'T', 'U', 'X', 'B':
+		return true
+	default:
+		return false
+	}
 }
 
 func normalizeDiffPairRelPath(raw string) (string, error) {
-	p := strings.TrimSpace(raw)
-	if p == "" {
+	if raw == "" || strings.TrimSpace(raw) == "" {
 		return "", fmt.Errorf("%w: path is required", ErrInvalidGitDiffPairRequest)
 	}
-	if strings.ContainsRune(p, 0) {
+	if strings.ContainsRune(raw, 0) {
 		return "", fmt.Errorf("%w: path contains NUL byte", ErrInvalidGitDiffPairRequest)
 	}
-	if filepath.IsAbs(p) || strings.HasPrefix(p, "/") || strings.HasPrefix(p, `\`) {
+	if filepath.IsAbs(raw) || strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, `\`) {
 		return "", fmt.Errorf("%w: path must be checkout-relative", ErrInvalidGitDiffPairRequest)
 	}
-	cleaned := filepath.ToSlash(filepath.Clean(filepath.FromSlash(p)))
-	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
-		return "", fmt.Errorf("%w: %s", ErrGitDiffPairForbiddenPath, raw)
+	if os.PathSeparator == '\\' && strings.ContainsRune(raw, '\\') {
+		return "", fmt.Errorf("%w: path must use forward slashes", ErrInvalidGitDiffPairRequest)
 	}
-	if cleaned == ".git" || strings.HasPrefix(cleaned, ".git/") || strings.Contains(cleaned, "/.git/") || strings.HasSuffix(cleaned, "/.git") {
-		return "", fmt.Errorf("%w: .git internal path is forbidden", ErrGitDiffPairForbiddenPath)
+	if strings.HasSuffix(raw, "/") {
+		return "", fmt.Errorf("%w: path must name a file", ErrInvalidGitDiffPairRequest)
 	}
-	return cleaned, nil
+	for _, seg := range strings.Split(raw, "/") {
+		switch seg {
+		case "..":
+			return "", fmt.Errorf("%w: %s", ErrGitDiffPairForbiddenPath, raw)
+		case ".git":
+			return "", fmt.Errorf("%w: .git internal path is forbidden", ErrGitDiffPairForbiddenPath)
+		case "", ".":
+			return "", fmt.Errorf("%w: non-canonical path %q", ErrInvalidGitDiffPairRequest, raw)
+		}
+	}
+	return raw, nil
 }
 
 func (s *Service) checkDiffPairPath(guard DiffPairGuard, relPath string) error {
-	if relPath == ".git" || strings.HasPrefix(relPath, ".git/") || strings.Contains(relPath, "/.git/") || strings.HasSuffix(relPath, "/.git") {
-		return fmt.Errorf("%w: .git internal path is forbidden", ErrGitDiffPairForbiddenPath)
+	if _, err := normalizeDiffPairRelPath(relPath); err != nil {
+		return err
 	}
 	if guard != nil {
 		return guard.CheckPath(relPath)
@@ -339,11 +446,17 @@ func (s *Service) checkDiffPairPath(guard DiffPairGuard, relPath string) error {
 
 func (s *Service) captureSnapshotToken(ctx context.Context, repo gitRepoInfo, oldPath, newPath string) (diffPairSnapshotToken, error) {
 	var tok diffPairSnapshotToken
-	headRaw, _, err := s.runDiffPairGit(ctx, 256, "rev-parse", "--verify", "-q", "HEAD")
+	headRaw, truncated, err := s.runDiffPairGitInDir(ctx, repo.topLevel, 256, "rev-parse", "--verify", "-q", "HEAD")
 	if err != nil {
 		tok.unbornHead = true
 	} else {
+		if truncated {
+			return tok, fmt.Errorf("%w: truncated HEAD revision", ErrGitDiffPairForbiddenPath)
+		}
 		tok.headOID = strings.TrimSpace(string(headRaw))
+		if !isValidGitOID(tok.headOID) {
+			return tok, fmt.Errorf("%w: malformed HEAD revision", ErrGitDiffPairForbiddenPath)
+		}
 	}
 	indexPath := filepath.Join(repo.gitDir, "index")
 	if info, err := os.Stat(indexPath); err == nil {
@@ -351,12 +464,12 @@ func (s *Service) captureSnapshotToken(ctx context.Context, repo gitRepoInfo, ol
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return tok, err
 	}
-	tok.oldStageHash, err = s.stageToken(ctx, repo.repoPath(oldPath))
+	tok.oldStageHash, err = s.stageToken(ctx, repo, oldPath)
 	if err != nil {
 		return tok, err
 	}
 	if newPath != oldPath {
-		tok.newStageHash, err = s.stageToken(ctx, repo.repoPath(newPath))
+		tok.newStageHash, err = s.stageToken(ctx, repo, newPath)
 		if err != nil {
 			return tok, err
 		}
@@ -382,13 +495,16 @@ type diffPairSnapshotToken struct {
 	newWorkStat  string
 }
 
-func (s *Service) stageToken(ctx context.Context, repoRel string) (string, error) {
-	raw, _, err := s.runDiffPairGit(ctx, 64<<10, "ls-files", "--stage", "-z", "--", repoRel)
+func (s *Service) stageToken(ctx context.Context, repo gitRepoInfo, expectedCheckoutRel string) (string, error) {
+	entries, err := s.lsIndexStages(ctx, repo, expectedCheckoutRel)
 	if err != nil {
 		return "", err
 	}
-	sum := sha256.Sum256(raw)
-	return hex.EncodeToString(sum[:]), nil
+	h := sha256.New()
+	for _, e := range entries {
+		fmt.Fprintf(h, "%s %s %d\t%s\x00", e.mode, e.oid, e.stage, e.repoPath)
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 func statToken(absPath string) string {
@@ -400,42 +516,85 @@ func statToken(absPath string) string {
 }
 
 type indexStageEntry struct {
-	mode  string
-	oid   string
-	stage int
+	mode     string
+	oid      string
+	stage    int
+	repoPath string
 }
 
-func (s *Service) lsIndexStages(ctx context.Context, repoRel string) ([]indexStageEntry, error) {
-	raw, _, err := s.runDiffPairGit(ctx, 64<<10, "ls-files", "--stage", "-z", "--", repoRel)
+func (s *Service) lsIndexStages(ctx context.Context, repo gitRepoInfo, expectedCheckoutRel string) ([]indexStageEntry, error) {
+	wantRepoPath := repo.repoPath(expectedCheckoutRel)
+	raw, truncated, err := s.runDiffPairGitInDir(ctx, repo.topLevel, 64<<10, "ls-files", "--stage", "--full-name", "-z", "--", wantRepoPath)
 	if err != nil {
 		return nil, err
+	}
+	if truncated {
+		return nil, fmt.Errorf("%w: git ls-files output exceeded limit for %s", ErrGitDiffPairForbiddenPath, expectedCheckoutRel)
 	}
 	if len(raw) == 0 {
 		return nil, nil
 	}
-	parts := bytes.Split(raw, []byte{0})
+	if raw[len(raw)-1] != 0 {
+		return nil, fmt.Errorf("%w: malformed git ls-files output missing NUL terminator", ErrGitDiffPairForbiddenPath)
+	}
+	parts := bytes.Split(raw[:len(raw)-1], []byte{0})
 	out := make([]indexStageEntry, 0, len(parts))
+	seenStages := make(map[int]bool, 4)
+	sawChild := false
+	childPrefix := wantRepoPath + "/"
 	for _, rec := range parts {
 		if len(rec) == 0 {
-			continue
+			return nil, fmt.Errorf("%w: malformed empty git ls-files record", ErrGitDiffPairForbiddenPath)
 		}
 		tab := bytes.IndexByte(rec, '\t')
-		if tab < 0 {
-			continue
+		if tab <= 0 || tab == len(rec)-1 {
+			return nil, fmt.Errorf("%w: malformed git ls-files record", ErrGitDiffPairForbiddenPath)
 		}
 		meta := strings.Fields(string(rec[:tab]))
-		if len(meta) < 3 {
-			continue
+		if len(meta) != 3 {
+			return nil, fmt.Errorf("%w: malformed git ls-files metadata", ErrGitDiffPairForbiddenPath)
+		}
+		mode, oid := meta[0], meta[1]
+		if !isValidGitMode(mode) || !isValidGitOID(oid) {
+			return nil, fmt.Errorf("%w: invalid git ls-files mode or object id", ErrGitDiffPairForbiddenPath)
 		}
 		stage, err := strconv.Atoi(meta[2])
-		if err != nil {
-			continue
+		if err != nil || stage < 0 || stage > 3 {
+			return nil, fmt.Errorf("%w: invalid git ls-files stage", ErrGitDiffPairForbiddenPath)
 		}
+		returnedPath := string(rec[tab+1:])
+		if !isValidGitRepoPath(returnedPath) {
+			return nil, fmt.Errorf("%w: invalid git ls-files path", ErrGitDiffPairForbiddenPath)
+		}
+		if returnedPath != wantRepoPath {
+			if strings.HasPrefix(returnedPath, childPrefix) {
+				// Git ls-files expands directory pathspecs to entries beneath dir/. Never bind
+				// child files to a request naming the directory itself.
+				sawChild = true
+				continue
+			}
+			return nil, fmt.Errorf("%w: git ls-files returned unexpected path %q for %q", ErrGitDiffPairForbiddenPath, returnedPath, wantRepoPath)
+		}
+		boundRel, ok := repo.checkoutRel(returnedPath)
+		if !ok || boundRel != expectedCheckoutRel {
+			return nil, fmt.Errorf("%w: git ls-files path %q does not match checkout path %q", ErrGitDiffPairForbiddenPath, returnedPath, expectedCheckoutRel)
+		}
+		if seenStages[stage] {
+			return nil, fmt.Errorf("%w: duplicate git ls-files stage %d for %q", ErrGitDiffPairForbiddenPath, stage, expectedCheckoutRel)
+		}
+		seenStages[stage] = true
 		out = append(out, indexStageEntry{
-			mode:  meta[0],
-			oid:   meta[1],
-			stage: stage,
+			mode:     mode,
+			oid:      oid,
+			stage:    stage,
+			repoPath: returnedPath,
 		})
+	}
+	if sawChild && len(out) > 0 {
+		return nil, fmt.Errorf("%w: ambiguous git ls-files output combining exact path and child entries", ErrGitDiffPairForbiddenPath)
+	}
+	if seenStages[0] && len(out) > 1 {
+		return nil, fmt.Errorf("%w: ambiguous git ls-files stages mixing stage 0 with unmerged entries", ErrGitDiffPairForbiddenPath)
 	}
 	return out, nil
 }
@@ -458,38 +617,68 @@ func (s *Service) resolvePairPaths(ctx context.Context, repo gitRepoInfo, mode G
 	// Staged rename/copy detection uses pure HEAD-tree vs index plumbing (diff-index --cached),
 	// never touching the worktree or invoking clean/smudge filters, external diff, or textconv.
 	if mode == GitDiffPairStaged || mode == GitDiffPairHeadToWorktree {
-		headRaw, _, herr := s.runDiffPairGit(ctx, 256, "rev-parse", "--verify", "-q", "HEAD")
+		headRaw, headTrunc, herr := s.runDiffPairGitInDir(ctx, repo.topLevel, 256, "rev-parse", "--verify", "-q", "HEAD")
 		headOID := strings.TrimSpace(string(headRaw))
 		if herr == nil && headOID != "" {
-			raw, truncated, derr := s.runDiffPairGit(ctx, MaxStatusBytes, "diff-index", "--cached", "--no-ext-diff", "--no-textconv", "--name-status", "-z", "-M", "-C", headOID)
+			if headTrunc || !isValidGitOID(headOID) {
+				return "", "", "", fmt.Errorf("%w: malformed HEAD revision", ErrGitDiffPairForbiddenPath)
+			}
+			raw, truncated, derr := s.runDiffPairGitInDir(ctx, repo.topLevel, MaxStatusBytes, "diff-index", "--cached", "--no-ext-diff", "--no-textconv", "--name-status", "-z", "-M", "-C", headOID)
 			if derr != nil {
 				return "", "", "", derr
 			}
 			if truncated {
 				return "", "", "", ErrGitSnapshotConflict
 			}
-			parts := bytes.Split(raw, []byte{0})
-			for i := 0; i < len(parts); i++ {
+			if len(raw) == 0 {
+				return oldPath, newPath, detectedStatus, nil
+			}
+			if raw[len(raw)-1] != 0 {
+				return "", "", "", fmt.Errorf("%w: malformed git diff-index output missing NUL terminator", ErrGitDiffPairForbiddenPath)
+			}
+			wantRepoPath := repo.repoPath(reqPath)
+			parts := bytes.Split(raw[:len(raw)-1], []byte{0})
+			matched := false
+			for i := 0; i < len(parts); {
 				code := string(parts[i])
-				if code == "" {
-					continue
-				}
-				if (strings.HasPrefix(code, "R") || strings.HasPrefix(code, "C")) && i+2 < len(parts) {
+				switch {
+				case isValidDiffIndexRenameOrCopyCode(code):
+					if i+2 >= len(parts) {
+						return "", "", "", fmt.Errorf("%w: malformed git diff-index rename/copy record", ErrGitDiffPairForbiddenPath)
+					}
 					srcRepo, dstRepo := string(parts[i+1]), string(parts[i+2])
-					i += 2
-					srcRel, ok1 := repo.checkoutRel(srcRepo)
-					dstRel, ok2 := repo.checkoutRel(dstRepo)
-					if ok1 && ok2 && (dstRel == reqPath || srcRel == reqPath) {
+					i += 3
+					if !isValidGitRepoPath(srcRepo) || !isValidGitRepoPath(dstRepo) {
+						return "", "", "", fmt.Errorf("%w: invalid path in git diff-index rename/copy record", ErrGitDiffPairForbiddenPath)
+					}
+					if dstRepo == wantRepoPath || srcRepo == wantRepoPath {
+						srcRel, ok1 := repo.checkoutRel(srcRepo)
+						dstRel, ok2 := repo.checkoutRel(dstRepo)
+						if !ok1 || !ok2 {
+							return "", "", "", fmt.Errorf("%w: rename/copy crosses checkout boundary", ErrGitDiffPairForbiddenPath)
+						}
+						if matched {
+							return "", "", "", fmt.Errorf("%w: ambiguous git diff-index rename/copy metadata for %q", ErrGitDiffPairForbiddenPath, reqPath)
+						}
 						oldPath, newPath = srcRel, dstRel
-						if strings.HasPrefix(code, "R") {
+						if code[0] == 'R' {
 							detectedStatus = "renamed"
 						} else {
 							detectedStatus = "copied"
 						}
-						break
+						matched = true
 					}
-				} else if i+1 < len(parts) {
-					i++
+				case isValidDiffIndexSinglePathCode(code):
+					if i+1 >= len(parts) {
+						return "", "", "", fmt.Errorf("%w: malformed git diff-index status record", ErrGitDiffPairForbiddenPath)
+					}
+					entryPath := string(parts[i+1])
+					i += 2
+					if !isValidGitRepoPath(entryPath) {
+						return "", "", "", fmt.Errorf("%w: invalid path in git diff-index status record", ErrGitDiffPairForbiddenPath)
+					}
+				default:
+					return "", "", "", fmt.Errorf("%w: unrecognized git diff-index status code %q", ErrGitDiffPairForbiddenPath, code)
 				}
 			}
 		}
@@ -508,7 +697,7 @@ func (s *Service) captureDiffPairAttempt(
 	if err != nil {
 		return GitDiffPair{}, false, err
 	}
-	// Guard BOTH resolved paths before reading any object or worktree file.
+	// Guard BOTH resolved paths independently before reading any object or worktree file.
 	if err := s.checkDiffPairPath(req.Guard, oldPath); err != nil {
 		return GitDiffPair{}, false, err
 	}
@@ -523,13 +712,13 @@ func (s *Service) captureDiffPairAttempt(
 		return GitDiffPair{}, false, err
 	}
 
-	oldStages, err := s.lsIndexStages(ctx, repo.repoPath(oldPath))
+	oldStages, err := s.lsIndexStages(ctx, repo, oldPath)
 	if err != nil {
 		return GitDiffPair{}, false, err
 	}
 	newStages := oldStages
 	if newPath != oldPath {
-		newStages, err = s.lsIndexStages(ctx, repo.repoPath(newPath))
+		newStages, err = s.lsIndexStages(ctx, repo, newPath)
 		if err != nil {
 			return GitDiffPair{}, false, err
 		}
@@ -539,7 +728,7 @@ func (s *Service) captureDiffPairAttempt(
 	var left, right GitDiffPairSide
 	switch req.Mode {
 	case GitDiffPairStaged:
-		left, err = s.readHeadSide(ctx, repo, beforeTok.unbornHead, beforeTok.headOID, oldPath, maxSide)
+		left, err = s.readHeadSide(ctx, repo, req.Guard, beforeTok.unbornHead, beforeTok.headOID, oldPath, maxSide)
 		if err != nil {
 			return GitDiffPair{}, false, err
 		}
@@ -551,7 +740,7 @@ func (s *Service) captureDiffPairAttempt(
 				OmittedReason: "unmerged_index_stages",
 			}
 		} else {
-			right, err = s.readIndexSide(ctx, newPath, newStages, maxSide)
+			right, err = s.readIndexSide(ctx, repo, req.Guard, newPath, newStages, maxSide)
 			if err != nil {
 				return GitDiffPair{}, false, err
 			}
@@ -571,7 +760,7 @@ func (s *Service) captureDiffPairAttempt(
 				OmittedReason: "unmerged_index_stages",
 			}
 		} else {
-			left, err = s.readIndexSide(ctx, oldPath, oldStages, maxSide)
+			left, err = s.readIndexSide(ctx, repo, req.Guard, oldPath, oldStages, maxSide)
 			if err != nil {
 				return GitDiffPair{}, false, err
 			}
@@ -581,7 +770,7 @@ func (s *Service) captureDiffPairAttempt(
 			}
 		}
 	case GitDiffPairHeadToWorktree:
-		left, err = s.readHeadSide(ctx, repo, beforeTok.unbornHead, beforeTok.headOID, oldPath, maxSide)
+		left, err = s.readHeadSide(ctx, repo, req.Guard, beforeTok.unbornHead, beforeTok.headOID, oldPath, maxSide)
 		if err != nil {
 			return GitDiffPair{}, false, err
 		}
@@ -693,48 +882,81 @@ func enforceDiffPairAggregateBudget(left, right *GitDiffPairSide, maxTotal int) 
 	}
 }
 
-func (s *Service) readHeadSide(ctx context.Context, repo gitRepoInfo, unborn bool, headOID, relPath string, maxSide int) (GitDiffPairSide, error) {
+func (s *Service) readHeadSide(ctx context.Context, repo gitRepoInfo, guard DiffPairGuard, unborn bool, headOID, relPath string, maxSide int) (GitDiffPairSide, error) {
 	side := GitDiffPairSide{Kind: DiffSideHead, Path: relPath}
 	if unborn || headOID == "" {
 		side.State = DiffSideMissing
 		return side, nil
 	}
-	raw, _, err := s.runDiffPairGit(ctx, 64<<10, "ls-tree", "-z", headOID, "--", repo.repoPath(relPath))
+	wantRepoPath := repo.repoPath(relPath)
+	raw, truncated, err := s.runDiffPairGitInDir(ctx, repo.topLevel, 64<<10, "ls-tree", "--full-name", "-z", headOID, "--", wantRepoPath)
 	if err != nil {
 		return side, err
+	}
+	if truncated {
+		return GitDiffPairSide{}, fmt.Errorf("%w: git ls-tree output exceeded limit for %s", ErrGitDiffPairForbiddenPath, relPath)
 	}
 	if len(raw) == 0 {
 		side.State = DiffSideMissing
 		return side, nil
 	}
-	rec := bytes.Split(raw, []byte{0})[0]
+	if raw[len(raw)-1] != 0 {
+		return GitDiffPairSide{}, fmt.Errorf("%w: malformed git ls-tree output missing NUL terminator", ErrGitDiffPairForbiddenPath)
+	}
+	records := bytes.Split(raw[:len(raw)-1], []byte{0})
+	if len(records) != 1 || len(records[0]) == 0 {
+		return GitDiffPairSide{}, fmt.Errorf("%w: ambiguous git ls-tree output (%d records) for %q", ErrGitDiffPairForbiddenPath, len(records), relPath)
+	}
+	rec := records[0]
 	tab := bytes.IndexByte(rec, '\t')
-	if tab < 0 {
-		side.State = DiffSideMissing
-		return side, nil
+	if tab <= 0 || tab == len(rec)-1 {
+		return GitDiffPairSide{}, fmt.Errorf("%w: malformed git ls-tree record", ErrGitDiffPairForbiddenPath)
 	}
 	fields := strings.Fields(string(rec[:tab]))
-	if len(fields) < 3 {
-		side.State = DiffSideMissing
-		return side, nil
+	if len(fields) != 3 {
+		return GitDiffPairSide{}, fmt.Errorf("%w: malformed git ls-tree metadata", ErrGitDiffPairForbiddenPath)
 	}
 	mode, typ, oid := fields[0], fields[1], fields[2]
-	side.Mode = mode
-	side.ObjectOID = oid
+	returnedPath := string(rec[tab+1:])
+	if !isValidGitMode(mode) || !isValidGitOID(oid) || !isValidGitRepoPath(returnedPath) {
+		return GitDiffPairSide{}, fmt.Errorf("%w: invalid git ls-tree entry for %q", ErrGitDiffPairForbiddenPath, relPath)
+	}
+	if typ != "blob" && typ != "tree" && typ != "commit" {
+		return GitDiffPairSide{}, fmt.Errorf("%w: invalid git ls-tree object type %q", ErrGitDiffPairForbiddenPath, typ)
+	}
+	if returnedPath != wantRepoPath {
+		return GitDiffPairSide{}, fmt.Errorf("%w: git ls-tree returned unexpected path %q for %q", ErrGitDiffPairForbiddenPath, returnedPath, wantRepoPath)
+	}
+	boundRel, ok := repo.checkoutRel(returnedPath)
+	if !ok || boundRel != relPath {
+		return GitDiffPairSide{}, fmt.Errorf("%w: git ls-tree path %q does not match checkout path %q", ErrGitDiffPairForbiddenPath, returnedPath, relPath)
+	}
 	if typ != "blob" {
+		if err := s.checkDiffPairPath(guard, boundRel); err != nil {
+			return GitDiffPairSide{}, err
+		}
+		side.Mode = mode
+		side.ObjectOID = oid
 		side.State = DiffSideOmitted
 		side.OmittedReason = "unsupported_entry"
 		return side, nil
 	}
 	if mode == "120000" {
+		if err := s.checkDiffPairPath(guard, boundRel); err != nil {
+			return GitDiffPairSide{}, err
+		}
+		side.Mode = mode
+		side.ObjectOID = oid
 		side.State = DiffSideOmitted
 		side.OmittedReason = "symlink"
 		return side, nil
 	}
-	return s.populateBlobSide(ctx, side, oid, maxSide)
+	side.Mode = mode
+	side.ObjectOID = oid
+	return s.populateAuthorizedBlobSide(ctx, repo, guard, relPath, returnedPath, side, oid, maxSide)
 }
 
-func (s *Service) readIndexSide(ctx context.Context, relPath string, stages []indexStageEntry, maxSide int) (GitDiffPairSide, error) {
+func (s *Service) readIndexSide(ctx context.Context, repo gitRepoInfo, guard DiffPairGuard, relPath string, stages []indexStageEntry, maxSide int) (GitDiffPairSide, error) {
 	side := GitDiffPairSide{Kind: DiffSideIndex, Path: relPath}
 	if len(stages) == 0 {
 		side.State = DiffSideMissing
@@ -745,30 +967,85 @@ func (s *Service) readIndexSide(ctx context.Context, relPath string, stages []in
 		side.OmittedReason = "unmerged_index_stages"
 		return side, nil
 	}
+	if len(stages) != 1 {
+		return GitDiffPairSide{}, fmt.Errorf("%w: ambiguous index entries (%d) for %q", ErrGitDiffPairForbiddenPath, len(stages), relPath)
+	}
 	entry := stages[0]
-	side.Mode = entry.mode
-	side.ObjectOID = entry.oid
+	wantRepoPath := repo.repoPath(relPath)
+	if entry.repoPath != wantRepoPath {
+		return GitDiffPairSide{}, fmt.Errorf("%w: index entry path %q does not match requested %q", ErrGitDiffPairForbiddenPath, entry.repoPath, wantRepoPath)
+	}
+	boundRel, ok := repo.checkoutRel(entry.repoPath)
+	if !ok || boundRel != relPath {
+		return GitDiffPairSide{}, fmt.Errorf("%w: index entry path %q does not match checkout path %q", ErrGitDiffPairForbiddenPath, entry.repoPath, relPath)
+	}
+	if !isValidGitMode(entry.mode) || !isValidGitOID(entry.oid) {
+		return GitDiffPairSide{}, fmt.Errorf("%w: invalid index entry metadata for %q", ErrGitDiffPairForbiddenPath, relPath)
+	}
 	if entry.mode == "160000" {
+		if err := s.checkDiffPairPath(guard, boundRel); err != nil {
+			return GitDiffPairSide{}, err
+		}
+		side.Mode = entry.mode
+		side.ObjectOID = entry.oid
 		side.State = DiffSideOmitted
 		side.OmittedReason = "unsupported_entry"
 		return side, nil
 	}
 	if entry.mode == "120000" {
+		if err := s.checkDiffPairPath(guard, boundRel); err != nil {
+			return GitDiffPairSide{}, err
+		}
+		side.Mode = entry.mode
+		side.ObjectOID = entry.oid
 		side.State = DiffSideOmitted
 		side.OmittedReason = "symlink"
 		return side, nil
 	}
-	return s.populateBlobSide(ctx, side, entry.oid, maxSide)
+	side.Mode = entry.mode
+	side.ObjectOID = entry.oid
+	return s.populateAuthorizedBlobSide(ctx, repo, guard, relPath, entry.repoPath, side, entry.oid, maxSide)
 }
 
-func (s *Service) populateBlobSide(ctx context.Context, side GitDiffPairSide, oid string, maxSide int) (GitDiffPairSide, error) {
-	sizeRaw, _, err := s.runDiffPairGit(ctx, 128, "cat-file", "-s", oid)
+// populateAuthorizedBlobSide is the single choke point before any git cat-file read. It proves
+// that the Git-returned path matches the requested repository-relative and checkout-relative path,
+// validates the object ID, and verifies per-side authorization immediately before invoking cat-file.
+func (s *Service) populateAuthorizedBlobSide(
+	ctx context.Context,
+	repo gitRepoInfo,
+	guard DiffPairGuard,
+	expectedCheckoutRel string,
+	gitReturnedRepoPath string,
+	side GitDiffPairSide,
+	oid string,
+	maxSide int,
+) (GitDiffPairSide, error) {
+	if gitReturnedRepoPath != repo.repoPath(expectedCheckoutRel) {
+		return GitDiffPairSide{}, fmt.Errorf("%w: git object path %q does not match requested %q", ErrGitDiffPairForbiddenPath, gitReturnedRepoPath, expectedCheckoutRel)
+	}
+	boundRel, ok := repo.checkoutRel(gitReturnedRepoPath)
+	if !ok || boundRel != expectedCheckoutRel || side.Path != expectedCheckoutRel {
+		return GitDiffPairSide{}, fmt.Errorf("%w: git object path %q is not bound to authorized checkout path %q", ErrGitDiffPairForbiddenPath, gitReturnedRepoPath, expectedCheckoutRel)
+	}
+	if !isValidGitOID(oid) {
+		return GitDiffPairSide{}, fmt.Errorf("%w: invalid git object id for %q", ErrGitDiffPairForbiddenPath, expectedCheckoutRel)
+	}
+	if err := s.checkDiffPairPath(guard, boundRel); err != nil {
+		return GitDiffPairSide{}, err
+	}
+	sizeRaw, sizeTrunc, err := s.runDiffPairGitInDir(ctx, repo.topLevel, 128, "cat-file", "-s", oid)
 	if err != nil {
-		return side, err
+		return GitDiffPairSide{}, err
+	}
+	if sizeTrunc {
+		return GitDiffPairSide{}, fmt.Errorf("%w: truncated git cat-file size output", ErrGitDiffPairForbiddenPath)
 	}
 	size, err := strconv.ParseInt(strings.TrimSpace(string(sizeRaw)), 10, 64)
-	if err != nil {
-		return side, err
+	if err != nil || size < 0 {
+		if err != nil {
+			return GitDiffPairSide{}, err
+		}
+		return GitDiffPairSide{}, fmt.Errorf("%w: invalid negative object size", ErrGitDiffPairForbiddenPath)
 	}
 	side.Size = size
 	if size > int64(maxSide) {
@@ -776,9 +1053,9 @@ func (s *Service) populateBlobSide(ctx context.Context, side GitDiffPairSide, oi
 		side.OmittedReason = "side_limit_exceeded"
 		return side, nil
 	}
-	raw, truncated, err := s.runDiffPairGit(ctx, maxSide, "cat-file", "blob", oid)
+	raw, truncated, err := s.runDiffPairGitInDir(ctx, repo.topLevel, maxSide, "cat-file", "blob", oid)
 	if err != nil {
-		return side, err
+		return GitDiffPairSide{}, err
 	}
 	if truncated || len(raw) > maxSide {
 		side.State = DiffSideTooLarge
@@ -789,6 +1066,9 @@ func (s *Service) populateBlobSide(ctx context.Context, side GitDiffPairSide, oi
 }
 
 func (s *Service) readWorktreeSide(ctx context.Context, guard DiffPairGuard, relPath string, maxSide int) (GitDiffPairSide, error) {
+	if err := s.checkDiffPairPath(guard, relPath); err != nil {
+		return GitDiffPairSide{}, err
+	}
 	side := GitDiffPairSide{Kind: DiffSideWorktree, Path: relPath}
 	absPath := filepath.Join(s.workspace, filepath.FromSlash(relPath))
 	linfo, lerr := os.Lstat(absPath)

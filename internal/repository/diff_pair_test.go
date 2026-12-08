@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -729,5 +731,627 @@ func TestGitDiffPairWP7ExternalHelperIsolation(t *testing.T) {
 
 	if raw, err := os.ReadFile(markerFile); err == nil {
 		t.Fatalf("external git helper was invoked during read-only GitDiffPair:\n%s", string(raw))
+	}
+}
+
+type testRecordingGuard struct {
+	workspace string
+	mu        sync.Mutex
+	denied    map[string]bool
+	checkFn   func(relPath string, callNum int) error
+	events    []string
+	calls     int
+}
+
+func (g *testRecordingGuard) record(ev string) {
+	g.mu.Lock()
+	g.events = append(g.events, ev)
+	g.mu.Unlock()
+}
+
+func (g *testRecordingGuard) snapshotEvents() []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	out := make([]string, len(g.events))
+	copy(out, g.events)
+	return out
+}
+
+func (g *testRecordingGuard) CheckPath(relPath string) error {
+	g.mu.Lock()
+	g.calls++
+	callNum := g.calls
+	denied := g.denied[relPath]
+	fn := g.checkFn
+	g.events = append(g.events, "check:"+relPath)
+	g.mu.Unlock()
+	if denied {
+		return fmt.Errorf("%w: denied %s", ErrGitDiffPairForbiddenPath, relPath)
+	}
+	if fn != nil {
+		return fn(relPath, callNum)
+	}
+	return nil
+}
+
+func (g *testRecordingGuard) ReadWorktree(_ context.Context, relPath string, maxBytes int) ([]byte, int64, bool, error) {
+	if err := g.CheckPath(relPath); err != nil {
+		return nil, 0, false, err
+	}
+	return readWorktreeFallback(filepath.Join(g.workspace, filepath.FromSlash(relPath)), maxBytes)
+}
+
+func TestGitDiffPairWP7ExactPathAuthorizationAndPathspecIsolation(t *testing.T) {
+	dir, svc := initGitTestRepo(t)
+	ctx := context.Background()
+
+	if err := os.WriteFile(filepath.Join(dir, "secret.txt"), []byte("SECRET-HEAD\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "outside_rename.txt"), []byte("outside-line-1\noutside-line-2\noutside-line-3\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "dir"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "dir", "secret.txt"), []byte("DIR-SECRET-HEAD\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "allowed.txt"), []byte("public-head\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	subDir := filepath.Join(dir, "sub")
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(subDir, "app.txt"), []byte("nested-head\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitTest(t, dir, "add", "secret.txt", "outside_rename.txt", "dir/secret.txt", "allowed.txt", "sub/app.txt")
+	runGitTest(t, dir, "commit", "-m", "init")
+
+	if err := os.WriteFile(filepath.Join(dir, "secret.txt"), []byte("SECRET-INDEX\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "dir", "secret.txt"), []byte("DIR-SECRET-INDEX\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "allowed.txt"), []byte("public-index\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(subDir, "app.txt"), []byte("nested-index\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitTest(t, dir, "add", "secret.txt", "dir/secret.txt", "allowed.txt", "sub/app.txt")
+	if err := os.WriteFile(filepath.Join(subDir, "app.txt"), []byte("nested-work\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Hostile pathspec env overrides must be neutralized by sanitizedGitEnv + --literal-pathspecs.
+	t.Setenv("GIT_GLOB_PATHSPECS", "1")
+	t.Setenv("GIT_ICASE_PATHSPECS", "1")
+	t.Setenv("GIT_NOGLOB_PATHSPECS", "0")
+
+	guard := &testRecordingGuard{
+		workspace: dir,
+		denied: map[string]bool{
+			"secret.txt":     true,
+			"dir/secret.txt": true,
+		},
+	}
+
+	// 1. Exact authorized path succeeds.
+	okPair, err := svc.GitDiffPair(ctx, GitDiffPairRequest{Path: "allowed.txt", Mode: GitDiffPairStaged, Guard: guard})
+	if err != nil {
+		t.Fatalf("exact authorized path: %v", err)
+	}
+	if okPair.Left.Content != "public-head\n" || okPair.Right.Content != "public-index\n" {
+		t.Fatalf("unexpected exact authorized pair: %+v", okPair)
+	}
+
+	// 2. Path aliases and traversal forms are rejected without lossy normalization.
+	for _, alias := range []string{"./allowed.txt", "dir//secret.txt", "dir/"} {
+		if _, err := svc.GitDiffPair(ctx, GitDiffPairRequest{Path: alias, Mode: GitDiffPairStaged, Guard: guard}); !errors.Is(err, ErrInvalidGitDiffPairRequest) {
+			t.Fatalf("alias %q: expected ErrInvalidGitDiffPairRequest, got %v", alias, err)
+		}
+	}
+	for _, trav := range []string{"dir/../secret.txt", "../secret.txt", "sub/.git/config"} {
+		if _, err := svc.GitDiffPair(ctx, GitDiffPairRequest{Path: trav, Mode: GitDiffPairStaged, Guard: guard}); !errors.Is(err, ErrGitDiffPairForbiddenPath) {
+			t.Fatalf("traversal/git %q: expected ErrGitDiffPairForbiddenPath, got %v", trav, err)
+		}
+	}
+
+	// 3. Glob, magic, icase, and directory-prefix pathspecs must never leak unauthorized blobs.
+	var catFileCalls atomic.Int32
+	prevHook := testHookDiffPairGitRunner
+	testHookDiffPairGitRunner = func(ctx context.Context, runDir string, maxBytes int, args []string, next func() ([]byte, bool, error)) ([]byte, bool, error) {
+		if len(args) > 0 && args[0] == "cat-file" {
+			catFileCalls.Add(1)
+		}
+		return next()
+	}
+	t.Cleanup(func() { testHookDiffPairGitRunner = prevHook })
+
+	for _, attack := range []string{"s*.txt", ":(glob)s*.txt", ":(top)secret.txt", ":(icase)SECRET.TXT", "dir"} {
+		for _, mode := range []GitDiffPairMode{GitDiffPairStaged, GitDiffPairUnstaged, GitDiffPairHeadToWorktree} {
+			catFileCalls.Store(0)
+			pair, err := svc.GitDiffPair(ctx, GitDiffPairRequest{Path: attack, Mode: mode, Guard: guard})
+			if catFileCalls.Load() != 0 {
+				t.Fatalf("attack %q mode %s invoked git cat-file %d times", attack, mode, catFileCalls.Load())
+			}
+			if err != nil {
+				continue
+			}
+			if strings.Contains(pair.Left.Content, "SECRET") || strings.Contains(pair.Right.Content, "SECRET") {
+				t.Fatalf("attack %q mode %s leaked secret content: %+v", attack, mode, pair)
+			}
+			if pair.Left.State == DiffSideComplete || pair.Right.State == DiffSideComplete {
+				t.Fatalf("attack %q mode %s unexpectedly returned complete side: %+v", attack, mode, pair)
+			}
+		}
+	}
+
+	// 4. Nested checkout resolves its own exact path and blocks cross-boundary escape/rename.
+	subSvc, err := New(subDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nestedStaged, err := subSvc.GitDiffPair(ctx, GitDiffPairRequest{Path: "app.txt", Mode: GitDiffPairStaged})
+	if err != nil {
+		t.Fatalf("nested staged: %v", err)
+	}
+	if nestedStaged.Left.Content != "nested-head\n" || nestedStaged.Right.Content != "nested-index\n" {
+		t.Fatalf("nested staged mismatch: %+v", nestedStaged)
+	}
+	nestedH2W, err := subSvc.GitDiffPair(ctx, GitDiffPairRequest{Path: "app.txt", Mode: GitDiffPairHeadToWorktree})
+	if err != nil {
+		t.Fatalf("nested h2w: %v", err)
+	}
+	if nestedH2W.Left.Content != "nested-head\n" || nestedH2W.Right.Content != "nested-work\n" {
+		t.Fatalf("nested h2w mismatch: %+v", nestedH2W)
+	}
+
+	// Cross-boundary staged rename from repo root outside_rename.txt into sub/moved.txt must be refused.
+	runGitTest(t, dir, "mv", "outside_rename.txt", "sub/moved.txt")
+	catFileCalls.Store(0)
+	if _, err := subSvc.GitDiffPair(ctx, GitDiffPairRequest{Path: "moved.txt", Mode: GitDiffPairStaged}); !errors.Is(err, ErrGitDiffPairForbiddenPath) {
+		t.Fatalf("cross-boundary rename must fail with ErrGitDiffPairForbiddenPath, got %v", err)
+	}
+	if catFileCalls.Load() != 0 {
+		t.Fatalf("cross-boundary rename must not invoke cat-file, got %d", catFileCalls.Load())
+	}
+}
+
+func TestGitDiffPairWP7SideAndRenameIndependentAuthorization(t *testing.T) {
+	dir, svc := initGitTestRepo(t)
+	ctx := context.Background()
+
+	if err := os.WriteFile(filepath.Join(dir, "left_only.txt"), []byte("line-1\nline-2\nline-3\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "right_only.txt"), []byte("alpha\nbeta\ngamma\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "ren_auth_to_deny.txt"), []byte("r1\nr2\nr3\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "ren_deny_to_auth.txt"), []byte("s1\ns2\ns3\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "ren_both_auth.txt"), []byte("b1\nb2\nb3\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitTest(t, dir, "add", ".")
+	runGitTest(t, dir, "commit", "-m", "base")
+
+	runGitTest(t, dir, "mv", "ren_auth_to_deny.txt", "denied_dst.txt")
+	runGitTest(t, dir, "mv", "ren_deny_to_auth.txt", "allowed_dst.txt")
+	runGitTest(t, dir, "mv", "ren_both_auth.txt", "allowed_both_dst.txt")
+
+	var catFileCalls atomic.Int32
+	prevHook := testHookDiffPairGitRunner
+	testHookDiffPairGitRunner = func(ctx context.Context, runDir string, maxBytes int, args []string, next func() ([]byte, bool, error)) ([]byte, bool, error) {
+		if len(args) > 0 && args[0] == "cat-file" {
+			catFileCalls.Add(1)
+		}
+		return next()
+	}
+	t.Cleanup(func() { testHookDiffPairGitRunner = prevHook })
+
+	guard := &testRecordingGuard{
+		workspace: dir,
+		denied: map[string]bool{
+			"right_only.txt":       true,
+			"denied_dst.txt":       true,
+			"ren_deny_to_auth.txt": true,
+		},
+	}
+
+	deniedCases := []struct {
+		name string
+		req  GitDiffPairRequest
+	}{
+		{
+			name: "left_authorized_right_denied_explicit",
+			req:  GitDiffPairRequest{OldPath: "left_only.txt", Path: "right_only.txt", Mode: GitDiffPairStaged, Guard: guard},
+		},
+		{
+			name: "right_authorized_left_denied_explicit",
+			req:  GitDiffPairRequest{OldPath: "right_only.txt", Path: "left_only.txt", Mode: GitDiffPairStaged, Guard: guard},
+		},
+		{
+			name: "rename_old_authorized_new_denied_by_old",
+			req:  GitDiffPairRequest{Path: "ren_auth_to_deny.txt", Mode: GitDiffPairStaged, Guard: guard},
+		},
+		{
+			name: "rename_old_authorized_new_denied_by_new",
+			req:  GitDiffPairRequest{Path: "denied_dst.txt", Mode: GitDiffPairStaged, Guard: guard},
+		},
+		{
+			name: "rename_new_authorized_old_denied_by_new",
+			req:  GitDiffPairRequest{Path: "allowed_dst.txt", Mode: GitDiffPairStaged, Guard: guard},
+		},
+		{
+			name: "rename_new_authorized_old_denied_h2w",
+			req:  GitDiffPairRequest{Path: "allowed_dst.txt", Mode: GitDiffPairHeadToWorktree, Guard: guard},
+		},
+	}
+	for _, tc := range deniedCases {
+		t.Run(tc.name, func(t *testing.T) {
+			catFileCalls.Store(0)
+			if _, err := svc.GitDiffPair(ctx, tc.req); !errors.Is(err, ErrGitDiffPairForbiddenPath) {
+				t.Fatalf("expected ErrGitDiffPairForbiddenPath, got %v", err)
+			}
+			if catFileCalls.Load() != 0 {
+				t.Fatalf("unauthorized side/rename invoked git cat-file %d times", catFileCalls.Load())
+			}
+		})
+	}
+
+	// Both old and new paths authorized -> rename succeeds.
+	ren, err := svc.GitDiffPair(ctx, GitDiffPairRequest{Path: "allowed_both_dst.txt", Mode: GitDiffPairStaged, Guard: guard})
+	if err != nil {
+		t.Fatalf("authorized rename failed: %v", err)
+	}
+	if ren.Status != "renamed" || ren.OldPath != "ren_both_auth.txt" || ren.NewPath != "allowed_both_dst.txt" || ren.Left.Content != "b1\nb2\nb3\n" {
+		t.Fatalf("unexpected authorized rename: %+v", ren)
+	}
+}
+
+func TestGitDiffPairWP7UnusualFilenamesSymlinkAndBinary(t *testing.T) {
+	dir, svc := initGitTestRepo(t)
+	ctx := context.Background()
+
+	files := map[string][2]string{
+		"café/数据-α.txt":               {"uni-v1\n", "uni-v2\n"},
+		"dir with spaces/my file.txt": {"space-v1\n", "space-v2\n"},
+		"brackets/a[1].txt":           {"brack-v1\n", "brack-v2\n"},
+	}
+	if runtime.GOOS != "windows" {
+		files[":literal.txt"] = [2]string{"colon-v1\n", "colon-v2\n"}
+		files["a*b.txt"] = [2]string{"glob-literal-v1\n", "glob-literal-v2\n"}
+		// Sibling matching glob "a*b.txt" must NEVER be selected when requesting literal "a*b.txt".
+		files["axb.txt"] = [2]string{"FORBIDDEN-SIBLING-V1\n", "FORBIDDEN-SIBLING-V2\n"}
+	}
+
+	for rel, versions := range files {
+		abs := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(abs, []byte(versions[0]), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Binary authorized & unauthorized files.
+	if err := os.WriteFile(filepath.Join(dir, "ok.bin"), []byte{0x00, 0x01, 0x02, 0xfe}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "denied.bin"), []byte{0x00, 0xde, 0xad, 0xbe, 0xef}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" {
+		if err := os.WriteFile(filepath.Join(dir, "target.txt"), []byte("target\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("target.txt", filepath.Join(dir, "ok.link")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("target.txt", filepath.Join(dir, "denied.link")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runGitTest(t, dir, "add", ".")
+	runGitTest(t, dir, "commit", "-m", "unusual init")
+
+	for rel, versions := range files {
+		abs := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.WriteFile(abs, []byte(versions[1]), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runGitTest(t, dir, "add", ".")
+
+	guard := &testRecordingGuard{
+		workspace: dir,
+		denied: map[string]bool{
+			"axb.txt":     true,
+			"denied.bin":  true,
+			"denied.link": true,
+		},
+	}
+
+	for rel, versions := range files {
+		if rel == "axb.txt" {
+			continue
+		}
+		pair, err := svc.GitDiffPair(ctx, GitDiffPairRequest{Path: rel, Mode: GitDiffPairStaged, Guard: guard})
+		if err != nil {
+			t.Fatalf("unusual filename %q failed: %v", rel, err)
+		}
+		if pair.Left.Content != versions[0] || pair.Right.Content != versions[1] {
+			t.Fatalf("unusual filename %q mismatch: got left=%q right=%q", rel, pair.Left.Content, pair.Right.Content)
+		}
+	}
+
+	// Binary authorized vs unauthorized.
+	binPair, err := svc.GitDiffPair(ctx, GitDiffPairRequest{Path: "ok.bin", Mode: GitDiffPairStaged, Guard: guard})
+	if err != nil {
+		t.Fatalf("ok.bin failed: %v", err)
+	}
+	if binPair.Left.State != DiffSideBinary || binPair.Right.State != DiffSideBinary || binPair.Left.Content != "" || binPair.Right.Content != "" {
+		t.Fatalf("unexpected binary pair: %+v", binPair)
+	}
+	if _, err := svc.GitDiffPair(ctx, GitDiffPairRequest{Path: "denied.bin", Mode: GitDiffPairStaged, Guard: guard}); !errors.Is(err, ErrGitDiffPairForbiddenPath) {
+		t.Fatalf("denied.bin must fail closed, got %v", err)
+	}
+
+	if runtime.GOOS != "windows" {
+		var catFileCalls atomic.Int32
+		prevHook := testHookDiffPairGitRunner
+		testHookDiffPairGitRunner = func(ctx context.Context, runDir string, maxBytes int, args []string, next func() ([]byte, bool, error)) ([]byte, bool, error) {
+			if len(args) > 0 && args[0] == "cat-file" {
+				catFileCalls.Add(1)
+			}
+			return next()
+		}
+		t.Cleanup(func() { testHookDiffPairGitRunner = prevHook })
+
+		linkPair, err := svc.GitDiffPair(ctx, GitDiffPairRequest{Path: "ok.link", Mode: GitDiffPairStaged, Guard: guard})
+		if err != nil {
+			t.Fatalf("ok.link failed: %v", err)
+		}
+		if linkPair.Left.State != DiffSideOmitted || linkPair.Left.OmittedReason != "symlink" || linkPair.Right.State != DiffSideOmitted || linkPair.Right.OmittedReason != "symlink" {
+			t.Fatalf("unexpected ok.link pair: %+v", linkPair)
+		}
+		if catFileCalls.Load() != 0 {
+			t.Fatalf("symlink must not invoke cat-file, got %d", catFileCalls.Load())
+		}
+		if _, err := svc.GitDiffPair(ctx, GitDiffPairRequest{Path: "denied.link", Mode: GitDiffPairStaged, Guard: guard}); !errors.Is(err, ErrGitDiffPairForbiddenPath) {
+			t.Fatalf("denied.link must fail closed, got %v", err)
+		}
+		if catFileCalls.Load() != 0 {
+			t.Fatalf("denied symlink must not invoke cat-file, got %d", catFileCalls.Load())
+		}
+	}
+}
+
+func TestGitDiffPairWP7MalformedMetadataMismatchAndPreCatFileAuthOrder(t *testing.T) {
+	dir, svc := initGitTestRepo(t)
+	ctx := context.Background()
+
+	if err := os.WriteFile(filepath.Join(dir, "allowed.txt"), []byte("allowed-head\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "other_allowed.txt"), []byte("other-allowed-blob\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "secret.txt"), []byte("SECRET-BLOB\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitTest(t, dir, "add", "allowed.txt", "other_allowed.txt", "secret.txt")
+	runGitTest(t, dir, "commit", "-m", "init")
+	if err := os.WriteFile(filepath.Join(dir, "allowed.txt"), []byte("allowed-index\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitTest(t, dir, "add", "allowed.txt")
+
+	secretOID := runGitTest(t, dir, "rev-parse", "HEAD:secret.txt")
+	allowedOID := runGitTest(t, dir, "rev-parse", "HEAD:allowed.txt")
+	otherAllowedOID := runGitTest(t, dir, "rev-parse", "HEAD:other_allowed.txt")
+
+	// 1. Prove authorization runs strictly BEFORE every git cat-file call (including post-binding).
+	t.Run("authorization_runs_before_cat_file", func(t *testing.T) {
+		guard := &testRecordingGuard{workspace: dir, denied: map[string]bool{"secret.txt": true}}
+		prevHook := testHookDiffPairGitRunner
+		testHookDiffPairGitRunner = func(ctx context.Context, runDir string, maxBytes int, args []string, next func() ([]byte, bool, error)) ([]byte, bool, error) {
+			if len(args) > 0 {
+				guard.record("git:" + args[0])
+			}
+			return next()
+		}
+		t.Cleanup(func() { testHookDiffPairGitRunner = prevHook })
+
+		pair, err := svc.GitDiffPair(ctx, GitDiffPairRequest{Path: "allowed.txt", Mode: GitDiffPairStaged, Guard: guard})
+		if err != nil {
+			t.Fatalf("staged allowed.txt: %v", err)
+		}
+		if pair.Left.Content != "allowed-head\n" || pair.Right.Content != "allowed-index\n" {
+			t.Fatalf("unexpected pair: %+v", pair)
+		}
+		events := guard.snapshotEvents()
+		seenCatFile := false
+		for i, ev := range events {
+			if ev == "git:cat-file" {
+				seenCatFile = true
+				// Every cat-file must be preceded by a check:allowed.txt after the preceding ls-tree/ls-files!
+				foundPriorCheck := false
+				for j := i - 1; j >= 0; j-- {
+					if events[j] == "check:allowed.txt" {
+						foundPriorCheck = true
+						break
+					}
+				}
+				if !foundPriorCheck {
+					t.Fatalf("git:cat-file at index %d had no prior authorization check: %v", i, events)
+				}
+			}
+		}
+		if !seenCatFile {
+			t.Fatalf("expected at least one git:cat-file event, got %v", events)
+		}
+	})
+
+	// 2. Dynamic revocation after initial checks and before blob read aborts BEFORE git cat-file.
+	t.Run("dynamic_revocation_blocks_before_cat_file", func(t *testing.T) {
+		var catFileCalls atomic.Int32
+		prevHook := testHookDiffPairGitRunner
+		testHookDiffPairGitRunner = func(ctx context.Context, runDir string, maxBytes int, args []string, next func() ([]byte, bool, error)) ([]byte, bool, error) {
+			if len(args) > 0 && args[0] == "cat-file" {
+				catFileCalls.Add(1)
+			}
+			return next()
+		}
+		t.Cleanup(func() { testHookDiffPairGitRunner = prevHook })
+
+		// Call 1 = GitDiffPair initial check, Call 2 = captureDiffPairAttempt check, Call 3 = pre-cat-file check.
+		guard := &testRecordingGuard{
+			workspace: dir,
+			checkFn: func(relPath string, callNum int) error {
+				if callNum >= 3 {
+					return fmt.Errorf("%w: dynamically revoked before cat-file", ErrGitDiffPairForbiddenPath)
+				}
+				return nil
+			},
+		}
+		if _, err := svc.GitDiffPair(ctx, GitDiffPairRequest{Path: "allowed.txt", Mode: GitDiffPairStaged, Guard: guard}); !errors.Is(err, ErrGitDiffPairForbiddenPath) {
+			t.Fatalf("expected ErrGitDiffPairForbiddenPath on pre-cat-file revocation, got %v", err)
+		}
+		if catFileCalls.Load() != 0 {
+			t.Fatalf("revoked pre-cat-file authorization still called git cat-file %d times", catFileCalls.Load())
+		}
+	})
+
+	// 3. Mismatched returned paths & malformed Git metadata MUST fail closed BEFORE any git cat-file.
+	badResponses := []struct {
+		name      string
+		intercept string
+		payload   []byte
+	}{
+		{
+			name:      "ls_tree_different_returned_path",
+			intercept: "ls-tree",
+			payload:   []byte("100644 blob " + secretOID + "\tsecret.txt\x00"),
+		},
+		{
+			name:      "ls_tree_different_authorized_path",
+			intercept: "ls-tree",
+			payload:   []byte("100644 blob " + otherAllowedOID + "\tother_allowed.txt\x00"),
+		},
+		{
+			name:      "ls_tree_multiple_records",
+			intercept: "ls-tree",
+			payload:   []byte("100644 blob " + allowedOID + "\tallowed.txt\x00100644 blob " + secretOID + "\tsecret.txt\x00"),
+		},
+		{
+			name:      "ls_tree_missing_nul",
+			intercept: "ls-tree",
+			payload:   []byte("100644 blob " + allowedOID + "\tallowed.txt"),
+		},
+		{
+			name:      "ls_tree_missing_tab",
+			intercept: "ls-tree",
+			payload:   []byte("100644 blob " + allowedOID + " allowed.txt\x00"),
+		},
+		{
+			name:      "ls_tree_invalid_oid",
+			intercept: "ls-tree",
+			payload:   []byte("100644 blob not-a-valid-oid\tallowed.txt\x00"),
+		},
+		{
+			name:      "ls_tree_invalid_mode",
+			intercept: "ls-tree",
+			payload:   []byte("999999 blob " + allowedOID + "\tallowed.txt\x00"),
+		},
+		{
+			name:      "ls_files_different_returned_path",
+			intercept: "ls-files",
+			payload:   []byte("100644 " + secretOID + " 0\tsecret.txt\x00"),
+		},
+		{
+			name:      "ls_files_different_authorized_path",
+			intercept: "ls-files",
+			payload:   []byte("100644 " + otherAllowedOID + " 0\tother_allowed.txt\x00"),
+		},
+		{
+			name:      "ls_files_missing_nul",
+			intercept: "ls-files",
+			payload:   []byte("100644 " + allowedOID + " 0\tallowed.txt"),
+		},
+		{
+			name:      "ls_files_duplicate_stage",
+			intercept: "ls-files",
+			payload:   []byte("100644 " + allowedOID + " 0\tallowed.txt\x00100644 " + secretOID + " 0\tallowed.txt\x00"),
+		},
+		{
+			name:      "ls_files_mixed_stage0_and_unmerged",
+			intercept: "ls-files",
+			payload:   []byte("100644 " + allowedOID + " 0\tallowed.txt\x00100644 " + secretOID + " 2\tallowed.txt\x00"),
+		},
+		{
+			name:      "ls_files_invalid_stage",
+			intercept: "ls-files",
+			payload:   []byte("100644 " + allowedOID + " 9\tallowed.txt\x00"),
+		},
+		{
+			name:      "ls_files_exact_and_child_ambiguous",
+			intercept: "ls-files",
+			payload:   []byte("100644 " + allowedOID + " 0\tallowed.txt\x00100644 " + secretOID + " 0\tallowed.txt/child\x00"),
+		},
+		{
+			name:      "diff_index_missing_nul",
+			intercept: "diff-index",
+			payload:   []byte("R100\x00secret.txt\x00allowed.txt"),
+		},
+		{
+			name:      "diff_index_truncated_rename",
+			intercept: "diff-index",
+			payload:   []byte("R100\x00secret.txt\x00"),
+		},
+		{
+			name:      "diff_index_unknown_status_code",
+			intercept: "diff-index",
+			payload:   []byte("Z999\x00allowed.txt\x00"),
+		},
+		{
+			name:      "diff_index_ambiguous_duplicate_rename",
+			intercept: "diff-index",
+			payload:   []byte("R100\x00a.txt\x00allowed.txt\x00R100\x00b.txt\x00allowed.txt\x00"),
+		},
+	}
+
+	for _, tc := range badResponses {
+		t.Run(tc.name, func(t *testing.T) {
+			var catFileCalls atomic.Int32
+			prevHook := testHookDiffPairGitRunner
+			testHookDiffPairGitRunner = func(ctx context.Context, runDir string, maxBytes int, args []string, next func() ([]byte, bool, error)) ([]byte, bool, error) {
+				if len(args) > 0 && args[0] == "cat-file" {
+					catFileCalls.Add(1)
+				}
+				if len(args) > 0 && args[0] == tc.intercept {
+					return tc.payload, false, nil
+				}
+				return next()
+			}
+			t.Cleanup(func() { testHookDiffPairGitRunner = prevHook })
+
+			guard := &testRecordingGuard{workspace: dir, denied: map[string]bool{"secret.txt": true}}
+			if _, err := svc.GitDiffPair(ctx, GitDiffPairRequest{Path: "allowed.txt", Mode: GitDiffPairStaged, Guard: guard}); !errors.Is(err, ErrGitDiffPairForbiddenPath) {
+				t.Fatalf("case %s: expected ErrGitDiffPairForbiddenPath, got %v", tc.name, err)
+			}
+			if catFileCalls.Load() != 0 {
+				t.Fatalf("case %s invoked git cat-file %d times before rejecting!", tc.name, catFileCalls.Load())
+			}
+		})
 	}
 }

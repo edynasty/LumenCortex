@@ -551,9 +551,14 @@ func sanitizedGitEnv() []string {
 		"GIT_TERMINAL_PROMPT":   true,
 		"GIT_TEMPLATE_DIR":      true,
 		"GIT_EXEC_PATH":         true,
+		"GIT_LITERAL_PATHSPECS": true,
+		"GIT_GLOB_PATHSPECS":    true,
+		"GIT_NOGLOB_PATHSPECS":  true,
+		"GIT_ICASE_PATHSPECS":   true,
+		"GIT_ATTR_SOURCE":       true,
 	}
 	base := os.Environ()
-	out := make([]string, 0, len(base)+8)
+	out := make([]string, 0, len(base)+9)
 	for _, entry := range base {
 		k, _, ok := strings.Cut(entry, "=")
 		if !ok {
@@ -572,5 +577,6 @@ func sanitizedGitEnv() []string {
 		"GIT_CONFIG_GLOBAL="+os.DevNull,
 		"GIT_ATTR_NOSYSTEM=1",
 		"GIT_CONFIG_COUNT=0",
+		"GIT_LITERAL_PATHSPECS=1",
 	)
 }
