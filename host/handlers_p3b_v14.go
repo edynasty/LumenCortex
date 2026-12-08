@@ -12,22 +12,26 @@ import (
 	"github.com/edynasty/LumenCortex/runtime"
 )
 
-func hostWritePrincipal(cc *CallContext) string {
+func hostWritePrincipal(cc *CallContext) (string, error) {
 	if cc == nil {
-		return ""
+		return "", hostapi.NewError(hostapi.CodeNotAuthenticated, "authenticated host call context is required")
 	}
-	p := strings.TrimSpace(cc.Principal.Name)
-	cid := strings.TrimSpace(cc.ClientID)
-	if cid != "" && cid != "embedded" && cid != p {
-		if p != "" {
-			return p + "@" + cid
+	switch cc.TransportKind {
+	case hostapi.TransportDaemon:
+		principal, err := runtime.FormatHostWritePrincipal(hostapi.TransportDaemon, cc.ClientID, "")
+		if err != nil {
+			return "", hostapi.NewError(hostapi.CodeNotAuthenticated, "authenticated daemon clientId is required")
 		}
-		return cid
+		return principal, nil
+	case hostapi.TransportEmbedded:
+		principal, err := runtime.FormatHostWritePrincipal(hostapi.TransportEmbedded, cc.ClientID, cc.Principal.Name)
+		if err != nil {
+			return "", hostapi.NewError(hostapi.CodeNotAuthenticated, "authenticated embedded principal is required")
+		}
+		return principal, nil
+	default:
+		return "", hostapi.NewError(hostapi.CodeNotAuthenticated, "unsupported or missing host transport identity")
 	}
-	if p != "" {
-		return p
-	}
-	return cid
 }
 
 func writeLeaseView(l runtime.HostWriteLease) hostapi.WriteFileLeaseView {
@@ -175,11 +179,14 @@ func handleWriteFileLeaseAcquire(ctx context.Context, h *callEnv, raw json.RawMe
 	if err := decode(raw, &req); err != nil {
 		return nil, err
 	}
+	principal, err := hostWritePrincipal(h.cc)
+	if err != nil {
+		return nil, err
+	}
 	guard, err := h.mutationGuard(ctx, hostapi.CapFilesWriteLease, req.Scope, false)
 	if err != nil {
 		return nil, err
 	}
-	principal := hostWritePrincipal(h.cc)
 	var view hostapi.WriteFileLeaseView
 	if err := guard(ctx, func() error {
 		h.markEffectInProgress()
@@ -210,11 +217,14 @@ func handleWriteFileLeaseRenew(ctx context.Context, h *callEnv, raw json.RawMess
 	if err := decode(raw, &req); err != nil {
 		return nil, err
 	}
+	principal, err := hostWritePrincipal(h.cc)
+	if err != nil {
+		return nil, err
+	}
 	guard, err := h.mutationGuard(ctx, hostapi.CapFilesWriteLease, req.Scope, false)
 	if err != nil {
 		return nil, err
 	}
-	principal := hostWritePrincipal(h.cc)
 	var view hostapi.WriteFileLeaseView
 	if err := guard(ctx, func() error {
 		h.markEffectInProgress()
@@ -244,11 +254,14 @@ func handleWriteFileLeaseRelease(ctx context.Context, h *callEnv, raw json.RawMe
 	if err := decode(raw, &req); err != nil {
 		return nil, err
 	}
+	principal, err := hostWritePrincipal(h.cc)
+	if err != nil {
+		return nil, err
+	}
 	guard, err := h.mutationGuard(ctx, hostapi.CapFilesWriteLease, req.Scope, false)
 	if err != nil {
 		return nil, err
 	}
-	principal := hostWritePrincipal(h.cc)
 	var res hostapi.WriteFileLeaseReleaseResult
 	if err := guard(ctx, func() error {
 		h.markEffectInProgress()
@@ -280,11 +293,14 @@ func handleWriteFileCAS(ctx context.Context, h *callEnv, raw json.RawMessage) (a
 	if err := decode(raw, &req); err != nil {
 		return nil, err
 	}
+	principal, err := hostWritePrincipal(h.cc)
+	if err != nil {
+		return nil, err
+	}
 	guard, err := h.mutationGuard(ctx, hostapi.CapFilesWriteCAS, req.Scope, false)
 	if err != nil {
 		return nil, err
 	}
-	principal := hostWritePrincipal(h.cc)
 	var view hostapi.WriteFileCASResult
 	if err := guard(ctx, func() error {
 		h.markEffectInProgress()

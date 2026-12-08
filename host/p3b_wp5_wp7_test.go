@@ -364,3 +364,175 @@ func TestP3BDurableReceiptReplayAndPreEffectRejectionOnIPC(t *testing.T) {
 		t.Fatalf("reopened committed receipt mismatch: %+v", okRec)
 	}
 }
+
+func TestP3BWP5LeaseHolderIsolationAndReconnect(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t, nil, harnessOptions{})
+	if err := os.WriteFile(filepath.Join(h.workspace, "a.txt"), []byte("a0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(h.workspace, "b.txt"), []byte("b0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	revA0 := editing.RevOf([]byte("a0\n"))
+	revB0 := editing.RevOf([]byte("b0\n"))
+
+	facade, err := host.NewWorkspaceFacade(host.FacadeConfig{
+		Engine:     h.engine,
+		Supervisor: h.supervisor,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer facade.Close()
+	gate := host.NewGrantGate(hostapi.SupportedCapabilities(), nil)
+	wsScope := hostapi.Scope{WorkspaceID: facade.WorkspaceID()}
+
+	makeCC := func(transport, clientID, principalName, cmdID string) *host.CallContext {
+		cc := &host.CallContext{
+			ClientID:         clientID,
+			Principal:        host.Principal{Name: principalName},
+			Gate:             gate,
+			TransportKind:    transport,
+			HostAPIMinor:     4,
+			WireProtocol:     hostapi.WireProtocolVersion,
+			ServerInstanceID: "daemon-wp5-test",
+		}
+		if transport == hostapi.TransportDaemon {
+			ns, err := h.engine.EnsureActiveHostNamespace(ctx, clientID, facade.WorkspaceID())
+			if err != nil {
+				t.Fatalf("EnsureActiveHostNamespace(%q): %v", clientID, err)
+			}
+			cc.HandshakeNamespace = ns.Namespace
+			cc.CommandMeta = &hostapi.IPCCommandMeta{
+				CommandNamespace: ns.Namespace,
+				CommandID:        cmdID,
+			}
+		}
+		return cc
+	}
+
+	call := func(cc *host.CallContext, method string, req any) (json.RawMessage, error) {
+		raw, _ := json.Marshal(req)
+		return facade.Call(ctx, cc, method, raw)
+	}
+
+	// 1. Two distinct authenticated daemon clients under the SAME Principal ("alice").
+	outA, err := call(makeCC(hostapi.TransportDaemon, "cli_alice_1", "alice", "acq-a1"),
+		hostapi.MethodWriteFileLeaseAcquire,
+		hostapi.WriteFileLeaseAcquireRequest{Scope: wsScope, Path: "a.txt", TTLSeconds: 60})
+	if err != nil {
+		t.Fatalf("client A acquire a.txt: %v", err)
+	}
+	var leaseA hostapi.WriteFileLeaseView
+	if err := json.Unmarshal(outA, &leaseA); err != nil {
+		t.Fatal(err)
+	}
+
+	// Client B under the same Principal can independently acquire a lease on b.txt.
+	outB, err := call(makeCC(hostapi.TransportDaemon, "cli_alice_2", "alice", "acq-b1"),
+		hostapi.MethodWriteFileLeaseAcquire,
+		hostapi.WriteFileLeaseAcquireRequest{Scope: wsScope, Path: "b.txt", TTLSeconds: 60})
+	if err != nil {
+		t.Fatalf("client B acquire b.txt: %v", err)
+	}
+	var leaseB hostapi.WriteFileLeaseView
+	if err := json.Unmarshal(outB, &leaseB); err != nil {
+		t.Fatal(err)
+	}
+
+	// Client B cannot acquire, renew, release, or write (with OR without LeaseID) on Client A's leased file.
+	if _, err := call(makeCC(hostapi.TransportDaemon, "cli_alice_2", "alice", "bad-acq"),
+		hostapi.MethodWriteFileLeaseAcquire,
+		hostapi.WriteFileLeaseAcquireRequest{Scope: wsScope, Path: "a.txt", TTLSeconds: 60}); codeOf(t, err) != hostapi.CodeLeaseConflict {
+		t.Fatalf("cross-client acquire must fail with LEASE_CONFLICT, got %v", err)
+	}
+	if _, err := call(makeCC(hostapi.TransportDaemon, "cli_alice_2", "alice", "bad-renew"),
+		hostapi.MethodWriteFileLeaseRenew,
+		hostapi.WriteFileLeaseRenewRequest{Scope: wsScope, LeaseID: leaseA.LeaseID, TTLSeconds: 60}); codeOf(t, err) != hostapi.CodeLeaseConflict {
+		t.Fatalf("cross-client renew must fail with LEASE_CONFLICT, got %v", err)
+	}
+	if _, err := call(makeCC(hostapi.TransportDaemon, "cli_alice_2", "alice", "bad-rel"),
+		hostapi.MethodWriteFileLeaseRelease,
+		hostapi.WriteFileLeaseReleaseRequest{Scope: wsScope, LeaseID: leaseA.LeaseID}); codeOf(t, err) != hostapi.CodeLeaseConflict {
+		t.Fatalf("cross-client release must fail with LEASE_CONFLICT, got %v", err)
+	}
+	if _, err := call(makeCC(hostapi.TransportDaemon, "cli_alice_2", "alice", "bad-write-noid"),
+		hostapi.MethodWriteFileCAS,
+		hostapi.WriteFileCASRequest{Scope: wsScope, Path: "a.txt", Content: "b-hijack\n", ExpectedRevision: revA0}); codeOf(t, err) != hostapi.CodeLeaseConflict {
+		t.Fatalf("cross-client write without leaseID must fail with LEASE_CONFLICT, got %v", err)
+	}
+	if _, err := call(makeCC(hostapi.TransportDaemon, "cli_alice_2", "alice", "bad-write-stolen"),
+		hostapi.MethodWriteFileCAS,
+		hostapi.WriteFileCASRequest{Scope: wsScope, Path: "a.txt", Content: "b-hijack\n", ExpectedRevision: revA0, LeaseID: leaseA.LeaseID}); codeOf(t, err) != hostapi.CodeLeaseConflict {
+		t.Fatalf("cross-client write with stolen leaseID must fail with LEASE_CONFLICT, got %v", err)
+	}
+
+	// 2. Reconnect behavior: Client A reconnects with a brand-new CallContext carrying its stable ClientID
+	// (even with a changed display label) and succeeds on renew, CAS write, and release.
+	if _, err := call(makeCC(hostapi.TransportDaemon, "cli_alice_1", "alice-reconnected", "renew-a1"),
+		hostapi.MethodWriteFileLeaseRenew,
+		hostapi.WriteFileLeaseRenewRequest{Scope: wsScope, LeaseID: leaseA.LeaseID, TTLSeconds: 120}); err != nil {
+		t.Fatalf("reconnected client A renew failed: %v", err)
+	}
+	if _, err := call(makeCC(hostapi.TransportDaemon, "cli_alice_1", "alice-reconnected", "write-a1"),
+		hostapi.MethodWriteFileCAS,
+		hostapi.WriteFileCASRequest{Scope: wsScope, Path: "a.txt", Content: "a1\n", ExpectedRevision: revA0, LeaseID: leaseA.LeaseID}); err != nil {
+		t.Fatalf("reconnected client A write failed: %v", err)
+	}
+	if _, err := call(makeCC(hostapi.TransportDaemon, "cli_alice_1", "alice-reconnected", "rel-a1"),
+		hostapi.MethodWriteFileLeaseRelease,
+		hostapi.WriteFileLeaseReleaseRequest{Scope: wsScope, LeaseID: leaseA.LeaseID}); err != nil {
+		t.Fatalf("reconnected client A release failed: %v", err)
+	}
+	// Client B independently writes b.txt and releases its lease.
+	if _, err := call(makeCC(hostapi.TransportDaemon, "cli_alice_2", "alice", "write-b1"),
+		hostapi.MethodWriteFileCAS,
+		hostapi.WriteFileCASRequest{Scope: wsScope, Path: "b.txt", Content: "b1\n", ExpectedRevision: revB0, LeaseID: leaseB.LeaseID}); err != nil {
+		t.Fatalf("client B write b.txt failed: %v", err)
+	}
+	if _, err := call(makeCC(hostapi.TransportDaemon, "cli_alice_2", "alice", "rel-b1"),
+		hostapi.MethodWriteFileLeaseRelease,
+		hostapi.WriteFileLeaseReleaseRequest{Scope: wsScope, LeaseID: leaseB.LeaseID}); err != nil {
+		t.Fatalf("client B release b.txt failed: %v", err)
+	}
+
+	// 3. Adversarial collision vectors: Daemon clientID="embedded" vs display name with "@", and Daemon vs Embedded.
+	outEmbDaemon, err := call(makeCC(hostapi.TransportDaemon, "embedded", "alice@bob", "acq-emb-d"),
+		hostapi.MethodWriteFileLeaseAcquire,
+		hostapi.WriteFileLeaseAcquireRequest{Scope: wsScope, Path: "a.txt", TTLSeconds: 60})
+	if err != nil {
+		t.Fatalf("daemon clientID=embedded acquire: %v", err)
+	}
+	var leaseEmbDaemon hostapi.WriteFileLeaseView
+	if err := json.Unmarshal(outEmbDaemon, &leaseEmbDaemon); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := call(makeCC(hostapi.TransportDaemon, "bob", "alice", "coll-bob"),
+		hostapi.MethodWriteFileCAS,
+		hostapi.WriteFileCASRequest{Scope: wsScope, Path: "a.txt", Content: "x\n", ExpectedRevision: editing.RevOf([]byte("a1\n"))}); codeOf(t, err) != hostapi.CodeLeaseConflict {
+		t.Fatalf("daemon clientID=bob must not collide with clientID=embedded, got %v", err)
+	}
+	if _, err := call(makeCC(hostapi.TransportEmbedded, "embedded", "alice@bob", "coll-emb-real"),
+		hostapi.MethodWriteFileCAS,
+		hostapi.WriteFileCASRequest{Scope: wsScope, Path: "a.txt", Content: "x\n", ExpectedRevision: editing.RevOf([]byte("a1\n"))}); codeOf(t, err) != hostapi.CodeLeaseConflict {
+		t.Fatalf("embedded transport must not collide with daemon clientID=embedded, got %v", err)
+	}
+	if _, err := call(makeCC(hostapi.TransportDaemon, "embedded", "alice@bob", "rel-emb-d"),
+		hostapi.MethodWriteFileLeaseRelease,
+		hostapi.WriteFileLeaseReleaseRequest{Scope: wsScope, LeaseID: leaseEmbDaemon.LeaseID}); err != nil {
+		t.Fatalf("release daemon clientID=embedded lease: %v", err)
+	}
+
+	// 4. Missing/unsupported transport identity fails closed with NOT_AUTHENTICATED.
+	badCC := &host.CallContext{
+		ClientID:     "cli_orphan",
+		Principal:    host.Principal{Name: "alice"},
+		Gate:         gate,
+		HostAPIMinor: 4,
+	}
+	if _, err := call(badCC, hostapi.MethodWriteFileLeaseAcquire,
+		hostapi.WriteFileLeaseAcquireRequest{Scope: wsScope, Path: "a.txt", TTLSeconds: 60}); codeOf(t, err) != hostapi.CodeNotAuthenticated {
+		t.Fatalf("missing TransportKind must fail closed with NOT_AUTHENTICATED, got %v", err)
+	}
+}

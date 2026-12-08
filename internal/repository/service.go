@@ -471,11 +471,20 @@ func runBounded(ctx context.Context, dir string, maxBytes int, name string, args
 
 // runBoundedEnv is runBounded with extra environment entries appended to the process environment.
 func runBoundedEnv(ctx context.Context, dir string, maxBytes int, env []string, name string, args ...string) ([]byte, bool, error) {
+	var fullEnv []string
+	if len(env) > 0 {
+		fullEnv = append(os.Environ(), env...)
+	}
+	return runBoundedExactEnv(ctx, dir, maxBytes, fullEnv, name, args...)
+}
+
+// runBoundedExactEnv runs a bounded subprocess with an explicit environment slice when non-nil.
+func runBoundedExactEnv(ctx context.Context, dir string, maxBytes int, fullEnv []string, name string, args ...string) ([]byte, bool, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.WaitDelay = 2 * time.Second
 	cmd.Dir = dir
-	if len(env) > 0 {
-		cmd.Env = append(os.Environ(), env...)
+	if fullEnv != nil {
+		cmd.Env = fullEnv
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -514,4 +523,54 @@ func runBoundedEnv(ctx context.Context, dir string, maxBytes int, env []string, 
 		return data, truncated, waitErr
 	}
 	return data, truncated, nil
+}
+
+// sanitizedGitEnv returns a copy of os.Environ() with Git external-helper, hook, diff, and
+// config-injection variables stripped and read-only isolation variables forced.
+func sanitizedGitEnv() []string {
+	strippedExact := map[string]bool{
+		"GIT_EXTERNAL_DIFF":     true,
+		"GIT_CONFIG_PARAMETERS": true,
+		"GIT_CONFIG_COUNT":      true,
+		"GIT_CONFIG_GLOBAL":     true,
+		"GIT_CONFIG_SYSTEM":     true,
+		"GIT_CONFIG_NOSYSTEM":   true,
+		"GIT_ATTR_NOSYSTEM":     true,
+		"GIT_DIFF_OPTS":         true,
+		"GIT_TEXTCONV":          true,
+		"GIT_SSH":               true,
+		"GIT_SSH_COMMAND":       true,
+		"GIT_ASKPASS":           true,
+		"SSH_ASKPASS":           true,
+		"GIT_PAGER":             true,
+		"PAGER":                 true,
+		"GIT_EDITOR":            true,
+		"GIT_SEQUENCE_EDITOR":   true,
+		"GIT_OPTIONAL_LOCKS":    true,
+		"GIT_NO_LAZY_FETCH":     true,
+		"GIT_TERMINAL_PROMPT":   true,
+		"GIT_TEMPLATE_DIR":      true,
+		"GIT_EXEC_PATH":         true,
+	}
+	base := os.Environ()
+	out := make([]string, 0, len(base)+8)
+	for _, entry := range base {
+		k, _, ok := strings.Cut(entry, "=")
+		if !ok {
+			continue
+		}
+		if strippedExact[k] || strings.HasPrefix(k, "GIT_CONFIG_KEY_") || strings.HasPrefix(k, "GIT_CONFIG_VALUE_") {
+			continue
+		}
+		out = append(out, entry)
+	}
+	return append(out,
+		"GIT_OPTIONAL_LOCKS=0",
+		"GIT_NO_LAZY_FETCH=1",
+		"GIT_TERMINAL_PROMPT=0",
+		"GIT_CONFIG_NOSYSTEM=1",
+		"GIT_CONFIG_GLOBAL="+os.DevNull,
+		"GIT_ATTR_NOSYSTEM=1",
+		"GIT_CONFIG_COUNT=0",
+	)
 }

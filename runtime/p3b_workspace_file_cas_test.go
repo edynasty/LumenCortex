@@ -509,3 +509,83 @@ func TestP3BWriteLeaseExpiryRefusesStaleLeaseID(t *testing.T) {
 		t.Fatalf("expired lease write must fail with CodeLeaseConflict, got %v", err)
 	}
 }
+
+func TestP3BWP5HostWriteLeaseHolderInjectivity(t *testing.T) {
+	// Distinct authenticated daemon clients (including adversarial display names and clientID="embedded")
+	// and embedded principals must always map to distinct lease holder strings.
+	p1, err := FormatHostWritePrincipal("daemon", "embedded", "alice@bob")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p2, err := FormatHostWritePrincipal("daemon", "bob", "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p3, err := FormatHostWritePrincipal("daemon", "alice", "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p4, err := FormatHostWritePrincipal("embedded", "embedded", "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p5, err := FormatHostWritePrincipal("daemon", "cli_1", "shared-principal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p6, err := FormatHostWritePrincipal("daemon", "cli_2", "shared-principal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Changing display name on reconnect for same daemon ClientID preserves exact authority.
+	p5Reconnect, err := FormatHostWritePrincipal("daemon", "cli_1", "renamed-display-label")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p5 != p5Reconnect {
+		t.Fatalf("daemon authority must stay stable across display-name changes: %q != %q", p5, p5Reconnect)
+	}
+
+	seen := map[string]string{}
+	for name, p := range map[string]string{
+		"daemon-embedded": p1,
+		"daemon-bob":      p2,
+		"daemon-alice":    p3,
+		"embedded-alice":  p4,
+		"daemon-cli1":     p5,
+		"daemon-cli2":     p6,
+	} {
+		h, err := HostWriteLeaseHolder(p, "")
+		if err != nil {
+			t.Fatalf("%s holder: %v", name, err)
+		}
+		if prev, dup := seen[h]; dup {
+			t.Fatalf("holder collision between %s and %s: %q", prev, name, h)
+		}
+		seen[h] = name
+	}
+
+	// Session delimiter injection must not collide across session boundaries.
+	hDelimNoSess, err := HostWriteLeaseHolder("alice:session:s1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hDelimWithSess, err := HostWriteLeaseHolder("alice", "s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hDelimNoSess == hDelimWithSess {
+		t.Fatalf("session delimiter injection collided: %q", hDelimNoSess)
+	}
+
+	// Missing/unknown domain or empty identity must fail closed.
+	if _, err := FormatHostWritePrincipal("", "cli_1", "alice"); !errors.Is(err, ErrInvalidHostWriteRequest) {
+		t.Fatalf("empty domain must fail closed, got %v", err)
+	}
+	if _, err := FormatHostWritePrincipal("daemon", "", "alice"); !errors.Is(err, ErrInvalidHostWriteRequest) {
+		t.Fatalf("daemon without clientID must fail closed, got %v", err)
+	}
+	if _, err := FormatHostWritePrincipal("embedded", "embedded", ""); !errors.Is(err, ErrInvalidHostWriteRequest) {
+		t.Fatalf("embedded without principal must fail closed, got %v", err)
+	}
+}

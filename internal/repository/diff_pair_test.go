@@ -2,10 +2,12 @@ package repository
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -360,5 +362,372 @@ func TestGitDiffPairConcurrentMutationRetryAndConflict(t *testing.T) {
 	}
 	if n.Load() != maxDiffPairAttempts {
 		t.Fatalf("expected %d bounded attempts, got %d", maxDiffPairAttempts, n.Load())
+	}
+}
+
+func TestGitDiffPairWP7AggregateBudgetAndSerializedOverhead(t *testing.T) {
+	dir, svc := initGitTestRepo(t)
+	ctx := context.Background()
+
+	// 1. Large right-side content only (untracked: missing / complete) must obey MaxTotalBytes.
+	if err := os.WriteFile(filepath.Join(dir, "right_only.txt"), []byte(strings.Repeat("r", 80)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rightOnly, err := svc.GitDiffPair(ctx, GitDiffPairRequest{
+		Path:          "right_only.txt",
+		Mode:          GitDiffPairHeadToWorktree,
+		MaxSideBytes:  100,
+		MaxTotalBytes: 40,
+	})
+	if err != nil {
+		t.Fatalf("right_only: %v", err)
+	}
+	if rightOnly.Left.State != DiffSideMissing {
+		t.Fatalf("right_only left must stay missing, got %+v", rightOnly.Left)
+	}
+	if rightOnly.Right.State != DiffSideOmitted || rightOnly.Right.OmittedReason != "aggregate_limit_exceeded" || rightOnly.Right.Content != "" {
+		t.Fatalf("right_only right must be truthfully omitted, got %+v", rightOnly.Right)
+	}
+	if len(rightOnly.Left.Content)+len(rightOnly.Right.Content) > 40 {
+		t.Fatalf("right_only content bytes exceeded budget 40")
+	}
+
+	// 2. Large left-side content only (deleted: complete / missing) must obey MaxTotalBytes.
+	if err := os.WriteFile(filepath.Join(dir, "left_only.txt"), []byte(strings.Repeat("l", 80)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitTest(t, dir, "add", "left_only.txt")
+	runGitTest(t, dir, "commit", "-m", "add left_only")
+	if err := os.Remove(filepath.Join(dir, "left_only.txt")); err != nil {
+		t.Fatal(err)
+	}
+	leftOnly, err := svc.GitDiffPair(ctx, GitDiffPairRequest{
+		Path:          "left_only.txt",
+		Mode:          GitDiffPairHeadToWorktree,
+		MaxSideBytes:  100,
+		MaxTotalBytes: 40,
+	})
+	if err != nil {
+		t.Fatalf("left_only: %v", err)
+	}
+	if leftOnly.Left.State != DiffSideOmitted || leftOnly.Left.OmittedReason != "aggregate_limit_exceeded" || leftOnly.Left.Content != "" {
+		t.Fatalf("left_only left must be truthfully omitted, got %+v", leftOnly.Left)
+	}
+	if leftOnly.Right.State != DiffSideMissing {
+		t.Fatalf("left_only right must stay missing, got %+v", leftOnly.Right)
+	}
+	if leftOnly.Status != "deleted" {
+		t.Fatalf("left_only status = %q, want deleted", leftOnly.Status)
+	}
+
+	// 3. Both sides near exact limit: 50+50 <= 100 fits; 50+51 > 100 omits both cleanly.
+	if err := os.WriteFile(filepath.Join(dir, "bound.txt"), []byte(strings.Repeat("a", 50)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitTest(t, dir, "add", "bound.txt")
+	runGitTest(t, dir, "commit", "-m", "add bound")
+	if err := os.WriteFile(filepath.Join(dir, "bound.txt"), []byte(strings.Repeat("b", 50)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fitPair, err := svc.GitDiffPair(ctx, GitDiffPairRequest{
+		Path:          "bound.txt",
+		Mode:          GitDiffPairUnstaged,
+		MaxSideBytes:  100,
+		MaxTotalBytes: 100,
+	})
+	if err != nil {
+		t.Fatalf("fitPair: %v", err)
+	}
+	if fitPair.Left.State != DiffSideComplete || fitPair.Right.State != DiffSideComplete {
+		t.Fatalf("50+50 within budget 100 must both be complete: left=%+v right=%+v", fitPair.Left, fitPair.Right)
+	}
+
+	if err := os.WriteFile(filepath.Join(dir, "bound.txt"), []byte(strings.Repeat("b", 51)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	overPair, err := svc.GitDiffPair(ctx, GitDiffPairRequest{
+		Path:          "bound.txt",
+		Mode:          GitDiffPairUnstaged,
+		MaxSideBytes:  100,
+		MaxTotalBytes: 100,
+	})
+	if err != nil {
+		t.Fatalf("overPair: %v", err)
+	}
+	if overPair.Left.State != DiffSideOmitted || overPair.Left.OmittedReason != "aggregate_limit_exceeded" || overPair.Left.Content != "" {
+		t.Fatalf("50+51 over budget 100 must omit left, got %+v", overPair.Left)
+	}
+	if overPair.Right.State != DiffSideOmitted || overPair.Right.OmittedReason != "aggregate_limit_exceeded" || overPair.Right.Content != "" {
+		t.Fatalf("50+51 over budget 100 must omit right, got %+v", overPair.Right)
+	}
+	if overPair.SnapshotRevision == fitPair.SnapshotRevision {
+		t.Fatalf("omitted snapshot revision must differ from complete snapshot revision")
+	}
+
+	// 4. Binary left + text right: binary side keeps binary state; text side obeys aggregate budget.
+	if err := os.WriteFile(filepath.Join(dir, "mix.dat"), []byte{0x00, 0x01, 0x02, 0xff}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitTest(t, dir, "add", "mix.dat")
+	runGitTest(t, dir, "commit", "-m", "add binary mix")
+	if err := os.WriteFile(filepath.Join(dir, "mix.dat"), []byte(strings.Repeat("t", 60)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	binOver, err := svc.GitDiffPair(ctx, GitDiffPairRequest{
+		Path:          "mix.dat",
+		Mode:          GitDiffPairUnstaged,
+		MaxSideBytes:  100,
+		MaxTotalBytes: 40,
+	})
+	if err != nil {
+		t.Fatalf("binOver: %v", err)
+	}
+	if binOver.Left.State != DiffSideBinary || !binOver.Left.Binary {
+		t.Fatalf("binary left must remain binary, got %+v", binOver.Left)
+	}
+	if binOver.Right.State != DiffSideOmitted || binOver.Right.OmittedReason != "aggregate_limit_exceeded" || binOver.Right.Content != "" {
+		t.Fatalf("text right exceeding aggregate budget must be omitted, got %+v", binOver.Right)
+	}
+
+	binFit, err := svc.GitDiffPair(ctx, GitDiffPairRequest{
+		Path:          "mix.dat",
+		Mode:          GitDiffPairUnstaged,
+		MaxSideBytes:  100,
+		MaxTotalBytes: 60,
+	})
+	if err != nil {
+		t.Fatalf("binFit: %v", err)
+	}
+	if binFit.Left.State != DiffSideBinary || binFit.Right.State != DiffSideComplete || len(binFit.Right.Content) != 60 {
+		t.Fatalf("binary left + 60B text right within budget 60 must preserve complete right, got left=%+v right=%+v", binFit.Left, binFit.Right)
+	}
+
+	// 5. Serialized JSON overhead accounting: 30 bytes of 0x01 expand to 180 JSON bytes (\u0001).
+	if err := os.WriteFile(filepath.Join(dir, "escaped.txt"), []byte(strings.Repeat("\x01", 30)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	escPair, err := svc.GitDiffPair(ctx, GitDiffPairRequest{
+		Path:          "escaped.txt",
+		Mode:          GitDiffPairHeadToWorktree,
+		MaxSideBytes:  100,
+		MaxTotalBytes: 100,
+	})
+	if err != nil {
+		t.Fatalf("escaped: %v", err)
+	}
+	if escPair.Right.State != DiffSideOmitted || escPair.Right.OmittedReason != "aggregate_limit_exceeded" || escPair.Right.Content != "" {
+		t.Fatalf("JSON-escaped expansion (30B -> 180B > 100B) must omit truthfully, got %+v", escPair.Right)
+	}
+	encoded, err := json.Marshal(escPair)
+	if err != nil || len(encoded) > MaxDiffPairEncodedBytes {
+		t.Fatalf("encoded pair must fit MaxDiffPairEncodedBytes, len=%d err=%v", len(encoded), err)
+	}
+}
+
+func TestGitDiffPairWP7ModeOnlyAndMixedChanges(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX executable bit and symlink mode semantics")
+	}
+	dir, svc := initGitTestRepo(t)
+	ctx := context.Background()
+
+	file := filepath.Join(dir, "script.sh")
+	if err := os.WriteFile(file, []byte("#!/bin/sh\necho hi\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitTest(t, dir, "add", "script.sh")
+	runGitTest(t, dir, "commit", "-m", "base script")
+
+	// 1. Staged mode-only change (100644 -> 100755), content unchanged.
+	beforeStaged, err := svc.GitDiffPair(ctx, GitDiffPairRequest{Path: "script.sh", Mode: GitDiffPairStaged})
+	if err != nil {
+		t.Fatalf("beforeStaged: %v", err)
+	}
+	if beforeStaged.Status != "unchanged" || beforeStaged.Left.Mode != "100644" || beforeStaged.Right.Mode != "100644" {
+		t.Fatalf("unexpected beforeStaged: %+v", beforeStaged)
+	}
+	runGitTest(t, dir, "update-index", "--chmod=+x", "script.sh")
+	afterStaged, err := svc.GitDiffPair(ctx, GitDiffPairRequest{Path: "script.sh", Mode: GitDiffPairStaged})
+	if err != nil {
+		t.Fatalf("afterStaged: %v", err)
+	}
+	if afterStaged.Status != "modified" || afterStaged.Left.Mode != "100644" || afterStaged.Right.Mode != "100755" {
+		t.Fatalf("staged mode-only change must report modified with 100644->100755, got %+v", afterStaged)
+	}
+	if afterStaged.SnapshotRevision == beforeStaged.SnapshotRevision {
+		t.Fatalf("staged mode-only change must advance SnapshotRevision")
+	}
+	if afterStaged.Left.Revision != afterStaged.Right.Revision {
+		t.Fatalf("byte-CAS side revisions must stay equal on content-unchanged mode flip")
+	}
+
+	// 2. Unstaged mode-only change (index 100755 vs worktree 100644, then chmod +x in worktree).
+	unstagedDiff, err := svc.GitDiffPair(ctx, GitDiffPairRequest{Path: "script.sh", Mode: GitDiffPairUnstaged})
+	if err != nil {
+		t.Fatalf("unstagedDiff: %v", err)
+	}
+	if unstagedDiff.Status != "modified" || unstagedDiff.Left.Mode != "100755" || unstagedDiff.Right.Mode != "100644" {
+		t.Fatalf("unstaged mode-only mismatch: %+v", unstagedDiff)
+	}
+	if err := os.Chmod(file, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	unstagedMatch, err := svc.GitDiffPair(ctx, GitDiffPairRequest{Path: "script.sh", Mode: GitDiffPairUnstaged})
+	if err != nil {
+		t.Fatalf("unstagedMatch: %v", err)
+	}
+	if unstagedMatch.Status != "unchanged" || unstagedMatch.SnapshotRevision == unstagedDiff.SnapshotRevision {
+		t.Fatalf("after matching worktree mode, status must be unchanged and revision must advance: %+v", unstagedMatch)
+	}
+	h2wModeOnly, err := svc.GitDiffPair(ctx, GitDiffPairRequest{Path: "script.sh", Mode: GitDiffPairHeadToWorktree})
+	if err != nil {
+		t.Fatalf("h2wModeOnly: %v", err)
+	}
+	if h2wModeOnly.Status != "modified" || h2wModeOnly.Left.Mode != "100644" || h2wModeOnly.Right.Mode != "100755" {
+		t.Fatalf("head_to_worktree mode-only mismatch: %+v", h2wModeOnly)
+	}
+
+	// 3. Content AND mode changed together; flipping mode on an already-modified file still advances SnapshotRevision.
+	if err := os.WriteFile(file, []byte("#!/bin/sh\necho changed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(file, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mixedA, err := svc.GitDiffPair(ctx, GitDiffPairRequest{Path: "script.sh", Mode: GitDiffPairHeadToWorktree})
+	if err != nil {
+		t.Fatalf("mixedA: %v", err)
+	}
+	if err := os.Chmod(file, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mixedB, err := svc.GitDiffPair(ctx, GitDiffPairRequest{Path: "script.sh", Mode: GitDiffPairHeadToWorktree})
+	if err != nil {
+		t.Fatalf("mixedB: %v", err)
+	}
+	if mixedB.Status != "modified" || mixedB.Left.Mode != "100644" || mixedB.Right.Mode != "100755" || mixedB.Right.Revision != mixedA.Right.Revision {
+		t.Fatalf("mixed mode+content mismatch: A=%+v B=%+v", mixedA, mixedB)
+	}
+	if mixedB.SnapshotRevision == mixedA.SnapshotRevision {
+		t.Fatalf("mode flip on already-modified file must still advance SnapshotRevision")
+	}
+
+	// 4. Regular file vs workspace-internal symlink (100644 <-> 120000), including identical blob OID!
+	if err := os.WriteFile(filepath.Join(dir, "target.txt"), []byte("target data\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Regular file whose byte content equals the symlink target path ("target.txt") -> identical Git blob OID!
+	if err := os.WriteFile(filepath.Join(dir, "entry.txt"), []byte("target.txt"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitTest(t, dir, "add", "target.txt", "entry.txt")
+	runGitTest(t, dir, "commit", "-m", "regular entry")
+
+	beforeLink, err := svc.GitDiffPair(ctx, GitDiffPairRequest{Path: "entry.txt", Mode: GitDiffPairStaged})
+	if err != nil {
+		t.Fatalf("beforeLink: %v", err)
+	}
+	if err := os.Remove(filepath.Join(dir, "entry.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("target.txt", filepath.Join(dir, "entry.txt")); err != nil {
+		t.Fatal(err)
+	}
+	// Unstaged regular -> symlink
+	unstagedLink, err := svc.GitDiffPair(ctx, GitDiffPairRequest{Path: "entry.txt", Mode: GitDiffPairUnstaged})
+	if err != nil {
+		t.Fatalf("unstagedLink: %v", err)
+	}
+	if unstagedLink.Status != "modified" || unstagedLink.Left.Mode != "100644" || unstagedLink.Right.Mode != "120000" {
+		t.Fatalf("unstaged regular->symlink mismatch: %+v", unstagedLink)
+	}
+	// Staged regular -> symlink (identical Git blob OID, only mode differs 100644 -> 120000)
+	runGitTest(t, dir, "add", "entry.txt")
+	stagedLink, err := svc.GitDiffPair(ctx, GitDiffPairRequest{Path: "entry.txt", Mode: GitDiffPairStaged})
+	if err != nil {
+		t.Fatalf("stagedLink: %v", err)
+	}
+	if stagedLink.Left.ObjectOID != stagedLink.Right.ObjectOID {
+		t.Fatalf("expected matching blob OID for symlink target fixture")
+	}
+	if stagedLink.Status != "modified" || stagedLink.Left.Mode != "100644" || stagedLink.Right.Mode != "120000" {
+		t.Fatalf("staged regular->symlink must report modified despite matching blob OID, got %+v", stagedLink)
+	}
+	if stagedLink.SnapshotRevision == beforeLink.SnapshotRevision {
+		t.Fatalf("regular->symlink must advance SnapshotRevision")
+	}
+}
+
+func TestGitDiffPairWP7ExternalHelperIsolation(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell marker executable test")
+	}
+	dir, svc := initGitTestRepo(t)
+	ctx := context.Background()
+
+	if err := os.WriteFile(filepath.Join(dir, "app.txt"), []byte("line 1\nline 2\nline 3\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "rename_src.txt"), []byte("alpha\nbeta\ngamma\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitTest(t, dir, "add", "app.txt", "rename_src.txt")
+	runGitTest(t, dir, "commit", "-m", "init")
+
+	// Stage a rename before installing hostile repo-local helpers so diff-index -M -C is also exercised.
+	runGitTest(t, dir, "mv", "rename_src.txt", "rename_dst.txt")
+
+	markerDir := t.TempDir()
+	markerFile := filepath.Join(markerDir, "helper_invoked.log")
+	helperPath := filepath.Join(markerDir, "marker.sh")
+	script := "#!/bin/sh\nprintf '%s\\n' \"$0 $*\" >> '" + markerFile + "'\ncat >/dev/null 2>&1 || true\nexit 0\n"
+	if err := os.WriteFile(helperPath, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Hostile repository-local configuration across every helper vector.
+	runGitTest(t, dir, "config", "core.fsmonitor", helperPath)
+	runGitTest(t, dir, "config", "core.hooksPath", markerDir)
+	runGitTest(t, dir, "config", "diff.external", helperPath)
+	runGitTest(t, dir, "config", "diff.evil.command", helperPath)
+	runGitTest(t, dir, "config", "diff.evil.textconv", helperPath)
+	runGitTest(t, dir, "config", "filter.evil.clean", helperPath)
+	runGitTest(t, dir, "config", "filter.evil.smudge", helperPath)
+	runGitTest(t, dir, "config", "filter.evil.process", helperPath)
+	if err := os.WriteFile(filepath.Join(dir, ".gitattributes"), []byte("*.txt diff=evil filter=evil\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "app.txt"), []byte("line 1\nline 2 modified\nline 3\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Hostile environment-controlled helper configuration.
+	t.Setenv("GIT_EXTERNAL_DIFF", helperPath)
+	t.Setenv("GIT_CONFIG_PARAMETERS", "'diff.external="+helperPath+"' 'core.fsmonitor="+helperPath+"'")
+	t.Setenv("GIT_CONFIG_COUNT", "2")
+	t.Setenv("GIT_CONFIG_KEY_0", "diff.external")
+	t.Setenv("GIT_CONFIG_VALUE_0", helperPath)
+	t.Setenv("GIT_CONFIG_KEY_1", "core.fsmonitor")
+	t.Setenv("GIT_CONFIG_VALUE_1", helperPath)
+
+	for _, mode := range []GitDiffPairMode{GitDiffPairStaged, GitDiffPairUnstaged, GitDiffPairHeadToWorktree} {
+		pair, err := svc.GitDiffPair(ctx, GitDiffPairRequest{Path: "app.txt", Mode: mode})
+		if err != nil {
+			t.Fatalf("GitDiffPair(app.txt, %s): %v", mode, err)
+		}
+		if mode != GitDiffPairStaged && pair.Right.Content != "line 1\nline 2 modified\nline 3\n" {
+			t.Fatalf("GitDiffPair(app.txt, %s) right=%q", mode, pair.Right.Content)
+		}
+	}
+	ren, err := svc.GitDiffPair(ctx, GitDiffPairRequest{Path: "rename_dst.txt", Mode: GitDiffPairStaged})
+	if err != nil {
+		t.Fatalf("GitDiffPair(rename_dst.txt, staged): %v", err)
+	}
+	if ren.Status != "renamed" || ren.OldPath != "rename_src.txt" || ren.NewPath != "rename_dst.txt" {
+		t.Fatalf("staged rename broken under helper isolation: %+v", ren)
+	}
+
+	if raw, err := os.ReadFile(markerFile); err == nil {
+		t.Fatalf("external git helper was invoked during read-only GitDiffPair:\n%s", string(raw))
 	}
 }

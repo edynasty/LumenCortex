@@ -164,14 +164,19 @@ func TestDaemonP3BNegotiationAndMultiClientHolderIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Client C (same PrincipalName "desktop", different ClientID!) CANNOT release B's lease or overwrite daemon.txt!
+	// Client C (same PrincipalName "desktop", different ClientID!) CANNOT release, renew, or write under B's lease!
 	if _, code := call(tokC, "/host/v1/rpc/"+hostapi.MethodWriteFileLeaseRelease, "1.4",
 		&hostapi.IPCCommandMeta{CommandNamespace: hsC.CommandNamespace, CommandID: "rel-c"},
 		hostapi.WriteFileLeaseReleaseRequest{Scope: wsScope, LeaseID: leaseB.LeaseID}); code != hostapi.CodeLeaseConflict {
 		t.Fatalf("client C release of B's lease: got %s, want LEASE_CONFLICT", code)
 	}
+	if _, code := call(tokC, "/host/v1/rpc/"+hostapi.MethodWriteFileLeaseRenew, "1.4",
+		&hostapi.IPCCommandMeta{CommandNamespace: hsC.CommandNamespace, CommandID: "ren-c"},
+		hostapi.WriteFileLeaseRenewRequest{Scope: wsScope, LeaseID: leaseB.LeaseID}); code != hostapi.CodeLeaseConflict {
+		t.Fatalf("client C renew of B's lease: got %s, want LEASE_CONFLICT", code)
+	}
 
-	// Client B writes with its lease, then reads git.diff.pair.
+	// Client B reads current revision.
 	readRaw, code := call(tokB, "/host/v1/rpc/"+hostapi.MethodReadFile, "1.4", nil, hostapi.ReadFileRequest{Scope: wsScope, Path: "daemon.txt"})
 	if code != "" {
 		t.Fatalf("read B: %s", code)
@@ -180,15 +185,48 @@ func TestDaemonP3BNegotiationAndMultiClientHolderIsolation(t *testing.T) {
 	if err := json.Unmarshal(readRaw, &fv); err != nil {
 		t.Fatal(err)
 	}
+
+	// Client C cannot overwrite daemon.txt via files.writeCas while B holds the active lease (even with or without LeaseID).
+	if _, code := call(tokC, "/host/v1/rpc/"+hostapi.MethodWriteFileCAS, "1.4",
+		&hostapi.IPCCommandMeta{CommandNamespace: hsC.CommandNamespace, CommandID: "write-c-steal"},
+		hostapi.WriteFileCASRequest{Scope: wsScope, Path: "daemon.txt", Content: "from-c\n", ExpectedRevision: fv.Revision, LeaseID: leaseB.LeaseID}); code != hostapi.CodeLeaseConflict {
+		t.Fatalf("client C writeCas with B's leaseId: got %s, want LEASE_CONFLICT", code)
+	}
+	if _, code := call(tokC, "/host/v1/rpc/"+hostapi.MethodWriteFileCAS, "1.4",
+		&hostapi.IPCCommandMeta{CommandNamespace: hsC.CommandNamespace, CommandID: "write-c-nolease"},
+		hostapi.WriteFileCASRequest{Scope: wsScope, Path: "daemon.txt", Content: "from-c\n", ExpectedRevision: fv.Revision}); code != hostapi.CodeLeaseConflict {
+		t.Fatalf("client C writeCas without leaseId while B holds lease: got %s, want LEASE_CONFLICT", code)
+	}
+
+	// Client B reconnects (fresh handshake on same bearer token -> same ClientID, new CommandNamespace)
+	// and can still renew, write, and release its own active lease cleanly.
+	rawBReconn, code := call(tokB, "/host/handshake", "1.4", nil, hostapi.HandshakeRequest{HostAPI: "1.4", ClientName: "c14-reconn"})
+	if code != "" {
+		t.Fatalf("reconnect handshake B: %s", code)
+	}
+	var hsBReconn hostapi.HandshakeResponse
+	if err := json.Unmarshal(rawBReconn, &hsBReconn); err != nil {
+		t.Fatal(err)
+	}
+	if _, code := call(tokB, "/host/v1/rpc/"+hostapi.MethodWriteFileLeaseRenew, "1.4",
+		&hostapi.IPCCommandMeta{CommandNamespace: hsBReconn.CommandNamespace, CommandID: "ren-b-reconn"},
+		hostapi.WriteFileLeaseRenewRequest{Scope: wsScope, LeaseID: leaseB.LeaseID}); code != "" {
+		t.Fatalf("reconnected client B renew of own lease failed: %s", code)
+	}
 	writeRaw, code := call(tokB, "/host/v1/rpc/"+hostapi.MethodWriteFileCAS, "1.4",
-		&hostapi.IPCCommandMeta{CommandNamespace: hs14.CommandNamespace, CommandID: "write-b"},
+		&hostapi.IPCCommandMeta{CommandNamespace: hsBReconn.CommandNamespace, CommandID: "write-b"},
 		hostapi.WriteFileCASRequest{Scope: wsScope, Path: "daemon.txt", Content: "from-b\n", ExpectedRevision: fv.Revision, LeaseID: leaseB.LeaseID})
 	if code != "" {
-		t.Fatalf("write B: %s", code)
+		t.Fatalf("write B after reconnect: %s", code)
 	}
 	var wres hostapi.WriteFileCASResult
 	if err := json.Unmarshal(writeRaw, &wres); err != nil {
 		t.Fatal(err)
+	}
+	if _, code := call(tokB, "/host/v1/rpc/"+hostapi.MethodWriteFileLeaseRelease, "1.4",
+		&hostapi.IPCCommandMeta{CommandNamespace: hsBReconn.CommandNamespace, CommandID: "rel-b-reconn"},
+		hostapi.WriteFileLeaseReleaseRequest{Scope: wsScope, LeaseID: leaseB.LeaseID}); code != "" {
+		t.Fatalf("reconnected client B release of own lease failed: %s", code)
 	}
 
 	pairRaw, code := call(tokB, "/host/v1/rpc/"+hostapi.MethodGitDiffPair, "1.4", nil,

@@ -169,18 +169,42 @@ type WriteWorkspaceFileResult struct {
 	EOL              string `json:"eol"`
 }
 
+// FormatHostWritePrincipal encodes an authenticated transport-scoped host identity into an
+// injective principal authority string suitable for HostWriteLeaseHolder.
+//
+// For daemon IPC, authority depends exclusively on (transportDomain="daemon", clientID), keeping
+// non-unique display labels out of lease authority. For embedded hosts, authority is scoped to a
+// distinct "embedded" transport domain over (clientID, principalName).
+func FormatHostWritePrincipal(transportDomain, clientID, principalName string) (string, error) {
+	domain := strings.TrimSpace(transportDomain)
+	cid := strings.TrimSpace(clientID)
+	name := strings.TrimSpace(principalName)
+	switch domain {
+	case "daemon":
+		if cid == "" {
+			return "", fmt.Errorf("%w: authenticated daemon clientId is required", ErrInvalidHostWriteRequest)
+		}
+		return fmt.Sprintf("v1:%d:%s:%d:%s", len(domain), domain, len(cid), cid), nil
+	case "embedded":
+		if name == "" {
+			return "", fmt.Errorf("%w: authenticated embedded principal is required", ErrInvalidHostWriteRequest)
+		}
+		return fmt.Sprintf("v1:%d:%s:%d:%s:%d:%s", len(domain), domain, len(cid), cid, len(name), name), nil
+	default:
+		return "", fmt.Errorf("%w: unsupported host transport domain %q", ErrInvalidHostWriteRequest, domain)
+	}
+}
+
 // HostWriteLeaseHolder derives the authoritative server-side lease holder identity from the
-// authenticated host principal and optional session checkout scope.
+// authenticated host principal and optional session checkout scope using length-prefixed encoding
+// so distinct (principal, sessionID) tuples can never collide.
 func HostWriteLeaseHolder(principal, sessionID string) (string, error) {
 	p := strings.TrimSpace(principal)
 	if p == "" {
 		return "", fmt.Errorf("%w: authenticated principal is required", ErrInvalidHostWriteRequest)
 	}
 	sid := strings.TrimSpace(sessionID)
-	if sid == "" {
-		return "host:" + p, nil
-	}
-	return "host:" + p + ":session:" + sid, nil
+	return fmt.Sprintf("host:v1:%d:%s:s:%d:%s", len(p), p, len(sid), sid), nil
 }
 
 func validateCheckoutRelativePath(path string, allowRootDir bool) (string, error) {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -27,6 +28,10 @@ const (
 	DefaultDiffPairMaxTotalBytes = 1 << 20
 	// MaxDiffPairTotalBytes is the hard aggregate upper bound for a Git diff pair.
 	MaxDiffPairTotalBytes = 2 << 20
+	// MaxDiffPairEncodedBytes bounds the serialized JSON representation of a GitDiffPair
+	// (including both sides, JSON escaping, metadata, and envelope margin) strictly below
+	// the 4 MiB host page limit.
+	MaxDiffPairEncodedBytes = (4 << 20) - (64 << 10)
 
 	maxDiffPairAttempts = 3
 )
@@ -203,8 +208,27 @@ type gitRepoInfo struct {
 	prefix   string // forward-slash prefix ending with "/" if non-empty
 }
 
+func diffPairGitArgs(args ...string) []string {
+	prefix := []string{
+		"--no-optional-locks",
+		"-c", "core.fsmonitor=false",
+		"-c", "core.hooksPath=" + os.DevNull,
+		"-c", "core.quotePath=false",
+		"-c", "core.pager=cat",
+		"-c", "diff.external=",
+		"-c", "diff.textconv=",
+		"-c", "diff.mnemonicPrefix=false",
+		"-c", "protocol.ext.allow=never",
+	}
+	return append(prefix, args...)
+}
+
+func (s *Service) runDiffPairGit(ctx context.Context, maxBytes int, args ...string) ([]byte, bool, error) {
+	return runBoundedExactEnv(ctx, s.workspace, maxBytes, sanitizedGitEnv(), snapshotGit(), diffPairGitArgs(args...)...)
+}
+
 func (s *Service) inspectGitRepo(ctx context.Context) (gitRepoInfo, error) {
-	raw, _, err := runBounded(ctx, s.workspace, 64<<10, "git", "--no-optional-locks", "rev-parse", "--is-inside-work-tree", "--show-toplevel", "--git-dir", "--show-prefix")
+	raw, _, err := s.runDiffPairGit(ctx, 64<<10, "rev-parse", "--is-inside-work-tree", "--show-toplevel", "--git-dir", "--show-prefix")
 	if err != nil {
 		return gitRepoInfo{}, fmt.Errorf("%w: %v", ErrNotGitRepository, err)
 	}
@@ -313,68 +337,9 @@ func (s *Service) checkDiffPairPath(guard DiffPairGuard, relPath string) error {
 	return nil
 }
 
-type porcelainEntry struct {
-	index    byte
-	worktree byte
-	path     string // checkout-relative new path
-	oldPath  string // checkout-relative old path (for R/C)
-}
-
-func (s *Service) parsePorcelainFull(ctx context.Context, repo gitRepoInfo) ([]porcelainEntry, error) {
-	raw, truncated, err := runBounded(ctx, s.workspace, MaxStatusBytes, "git", "--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all")
-	if err != nil {
-		return nil, err
-	}
-	if truncated {
-		return nil, ErrGitSnapshotConflict
-	}
-	parts := bytes.Split(raw, []byte{0})
-	out := make([]porcelainEntry, 0, len(parts))
-	for i := 0; i < len(parts); i++ {
-		item := parts[i]
-		if len(item) < 4 {
-			continue
-		}
-		idx, wt := item[0], item[1]
-		newRepoPath := string(item[3:])
-		oldRepoPath := ""
-		if (idx == 'R' || idx == 'C' || wt == 'R' || wt == 'C') && i+1 < len(parts) {
-			i++
-			oldRepoPath = string(parts[i])
-		}
-		newRel, ok := repo.checkoutRel(newRepoPath)
-		if !ok {
-			continue
-		}
-		oldRel := ""
-		if oldRepoPath != "" {
-			if r, ok := repo.checkoutRel(oldRepoPath); ok {
-				oldRel = r
-			}
-		}
-		out = append(out, porcelainEntry{
-			index:    idx,
-			worktree: wt,
-			path:     newRel,
-			oldPath:  oldRel,
-		})
-	}
-	return out, nil
-}
-
-type diffPairSnapshotToken struct {
-	headOID      string
-	unbornHead   bool
-	indexStat    string
-	oldStageHash string
-	newStageHash string
-	oldWorkStat  string
-	newWorkStat  string
-}
-
 func (s *Service) captureSnapshotToken(ctx context.Context, repo gitRepoInfo, oldPath, newPath string) (diffPairSnapshotToken, error) {
 	var tok diffPairSnapshotToken
-	headRaw, _, err := runBounded(ctx, s.workspace, 256, "git", "--no-optional-locks", "rev-parse", "--verify", "-q", "HEAD")
+	headRaw, _, err := s.runDiffPairGit(ctx, 256, "rev-parse", "--verify", "-q", "HEAD")
 	if err != nil {
 		tok.unbornHead = true
 	} else {
@@ -407,8 +372,18 @@ func (s *Service) captureSnapshotToken(ctx context.Context, repo gitRepoInfo, ol
 	return tok, nil
 }
 
+type diffPairSnapshotToken struct {
+	headOID      string
+	unbornHead   bool
+	indexStat    string
+	oldStageHash string
+	newStageHash string
+	oldWorkStat  string
+	newWorkStat  string
+}
+
 func (s *Service) stageToken(ctx context.Context, repoRel string) (string, error) {
-	raw, _, err := runBounded(ctx, s.workspace, 64<<10, "git", "--no-optional-locks", "ls-files", "--stage", "-z", "--", repoRel)
+	raw, _, err := s.runDiffPairGit(ctx, 64<<10, "ls-files", "--stage", "-z", "--", repoRel)
 	if err != nil {
 		return "", err
 	}
@@ -431,7 +406,7 @@ type indexStageEntry struct {
 }
 
 func (s *Service) lsIndexStages(ctx context.Context, repoRel string) ([]indexStageEntry, error) {
-	raw, _, err := runBounded(ctx, s.workspace, 64<<10, "git", "--no-optional-locks", "ls-files", "--stage", "-z", "--", repoRel)
+	raw, _, err := s.runDiffPairGit(ctx, 64<<10, "ls-files", "--stage", "-z", "--", repoRel)
 	if err != nil {
 		return nil, err
 	}
@@ -478,59 +453,43 @@ func (s *Service) resolvePairPaths(ctx context.Context, repo gitRepoInfo, mode G
 	oldPath, newPath = reqPath, reqPath
 	if reqOldPath != "" {
 		oldPath = reqOldPath
+		return oldPath, newPath, "", nil
 	}
-	entries, err := s.parsePorcelainFull(ctx, repo)
-	if err != nil {
-		return "", "", "", err
-	}
-	for _, e := range entries {
-		if e.path != reqPath && (e.oldPath == "" || e.oldPath != reqPath) {
-			continue
-		}
-		if e.oldPath != "" && (mode == GitDiffPairStaged || mode == GitDiffPairHeadToWorktree) {
-			if reqOldPath == "" || reqOldPath == e.oldPath {
-				oldPath = e.oldPath
-				newPath = e.path
+	// Staged rename/copy detection uses pure HEAD-tree vs index plumbing (diff-index --cached),
+	// never touching the worktree or invoking clean/smudge filters, external diff, or textconv.
+	if mode == GitDiffPairStaged || mode == GitDiffPairHeadToWorktree {
+		headRaw, _, herr := s.runDiffPairGit(ctx, 256, "rev-parse", "--verify", "-q", "HEAD")
+		headOID := strings.TrimSpace(string(headRaw))
+		if herr == nil && headOID != "" {
+			raw, truncated, derr := s.runDiffPairGit(ctx, MaxStatusBytes, "diff-index", "--cached", "--no-ext-diff", "--no-textconv", "--name-status", "-z", "-M", "-C", headOID)
+			if derr != nil {
+				return "", "", "", derr
 			}
-			if e.index == 'R' {
-				detectedStatus = "renamed"
-			} else if e.index == 'C' {
-				detectedStatus = "copied"
+			if truncated {
+				return "", "", "", ErrGitSnapshotConflict
 			}
-		}
-		if e.index == '?' && e.worktree == '?' && detectedStatus == "" {
-			detectedStatus = "untracked"
-		}
-		break
-	}
-	// When mode is head_to_worktree and a rename happened unstaged (not yet staged), check git diff -M HEAD.
-	if detectedStatus == "" && reqOldPath == "" && mode == GitDiffPairHeadToWorktree {
-		if headOID, _, herr := runBounded(ctx, s.workspace, 256, "git", "--no-optional-locks", "rev-parse", "--verify", "-q", "HEAD"); herr == nil && len(bytes.TrimSpace(headOID)) > 0 {
-			raw, _, derr := runBounded(ctx, s.workspace, MaxStatusBytes, "git", "--no-optional-locks", "diff", "--no-ext-diff", "--name-status", "-z", "-M", "-C", "HEAD")
-			if derr == nil {
-				parts := bytes.Split(raw, []byte{0})
-				for i := 0; i < len(parts); i++ {
-					code := string(parts[i])
-					if code == "" {
-						continue
-					}
-					if (strings.HasPrefix(code, "R") || strings.HasPrefix(code, "C")) && i+2 < len(parts) {
-						srcRepo, dstRepo := string(parts[i+1]), string(parts[i+2])
-						i += 2
-						srcRel, ok1 := repo.checkoutRel(srcRepo)
-						dstRel, ok2 := repo.checkoutRel(dstRepo)
-						if ok1 && ok2 && (dstRel == reqPath || srcRel == reqPath) {
-							oldPath, newPath = srcRel, dstRel
-							if strings.HasPrefix(code, "R") {
-								detectedStatus = "renamed"
-							} else {
-								detectedStatus = "copied"
-							}
-							break
+			parts := bytes.Split(raw, []byte{0})
+			for i := 0; i < len(parts); i++ {
+				code := string(parts[i])
+				if code == "" {
+					continue
+				}
+				if (strings.HasPrefix(code, "R") || strings.HasPrefix(code, "C")) && i+2 < len(parts) {
+					srcRepo, dstRepo := string(parts[i+1]), string(parts[i+2])
+					i += 2
+					srcRel, ok1 := repo.checkoutRel(srcRepo)
+					dstRel, ok2 := repo.checkoutRel(dstRepo)
+					if ok1 && ok2 && (dstRel == reqPath || srcRel == reqPath) {
+						oldPath, newPath = srcRel, dstRel
+						if strings.HasPrefix(code, "R") {
+							detectedStatus = "renamed"
+						} else {
+							detectedStatus = "copied"
 						}
-					} else if i+1 < len(parts) {
-						i++
+						break
 					}
+				} else if i+1 < len(parts) {
+					i++
 				}
 			}
 		}
@@ -653,20 +612,19 @@ func (s *Service) captureDiffPairAttempt(
 		return GitDiffPair{}, false, nil
 	}
 
-	// Enforce aggregate byte limit without ever truncating text and claiming "complete".
-	if left.State == DiffSideComplete && right.State == DiffSideComplete && left.Size+right.Size > int64(maxTotal) {
-		left.State = DiffSideOmitted
-		left.Content = ""
-		left.OmittedReason = "aggregate_limit_exceeded"
-		right.State = DiffSideOmitted
-		right.Content = ""
-		right.OmittedReason = "aggregate_limit_exceeded"
+	if detectedStatus == "" && left.State == DiffSideMissing && right.State != DiffSideMissing && len(newStages) == 0 && (req.Mode == GitDiffPairUnstaged || req.Mode == GitDiffPairHeadToWorktree) {
+		detectedStatus = "untracked"
 	}
+
+	// Enforce aggregate byte budget across ALL combinations of complete sides (including single-side
+	// responses) and verify serialized JSON overhead against MaxDiffPairEncodedBytes without ever
+	// truncating text and claiming "complete".
+	enforceDiffPairAggregateBudget(&left, &right, maxTotal)
 
 	status := classifyDiffPairStatus(detectedStatus, unmerged, oldPath, newPath, left, right)
 	snapRev := computeDiffPairSnapshotRevision(req.Mode, beforeTok.headOID, status, oldPath, newPath, left, right)
 
-	return GitDiffPair{
+	pair := GitDiffPair{
 		Mode:             req.Mode,
 		Status:           status,
 		OldPath:          oldPath,
@@ -676,7 +634,63 @@ func (s *Service) captureDiffPairAttempt(
 		SnapshotRevision: snapRev,
 		Left:             left,
 		Right:            right,
-	}, true, nil
+	}
+	if pair.Left.State == DiffSideComplete || pair.Right.State == DiffSideComplete {
+		if encoded, merr := json.Marshal(pair); merr == nil && len(encoded) > MaxDiffPairEncodedBytes {
+			omitCompleteSide(&pair.Left)
+			omitCompleteSide(&pair.Right)
+			pair.Status = classifyDiffPairStatus(detectedStatus, unmerged, oldPath, newPath, pair.Left, pair.Right)
+			pair.SnapshotRevision = computeDiffPairSnapshotRevision(req.Mode, beforeTok.headOID, pair.Status, oldPath, newPath, pair.Left, pair.Right)
+		}
+	}
+	return pair, true, nil
+}
+
+func jsonEncodedContentBytes(s string) int64 {
+	if s == "" {
+		return 0
+	}
+	b, err := json.Marshal(s)
+	if err != nil || len(b) < 2 {
+		return int64(len(s))
+	}
+	return int64(len(b) - 2)
+}
+
+func completeSideBudgetBytes(side GitDiffPairSide) int64 {
+	if side.State != DiffSideComplete {
+		return 0
+	}
+	n := side.Size
+	if int64(len(side.Content)) > n {
+		n = int64(len(side.Content))
+	}
+	if enc := jsonEncodedContentBytes(side.Content); enc > n {
+		n = enc
+	}
+	return n
+}
+
+func omitCompleteSide(side *GitDiffPairSide) {
+	if side.State != DiffSideComplete {
+		return
+	}
+	side.State = DiffSideOmitted
+	side.Content = ""
+	side.OmittedReason = "aggregate_limit_exceeded"
+}
+
+func enforceDiffPairAggregateBudget(left, right *GitDiffPairSide, maxTotal int) {
+	limit := int64(maxTotal)
+	leftBytes := completeSideBudgetBytes(*left)
+	rightBytes := completeSideBudgetBytes(*right)
+	if leftBytes == 0 && rightBytes == 0 {
+		return
+	}
+	if leftBytes > limit || rightBytes > limit || leftBytes+rightBytes > limit {
+		omitCompleteSide(left)
+		omitCompleteSide(right)
+	}
 }
 
 func (s *Service) readHeadSide(ctx context.Context, repo gitRepoInfo, unborn bool, headOID, relPath string, maxSide int) (GitDiffPairSide, error) {
@@ -685,7 +699,7 @@ func (s *Service) readHeadSide(ctx context.Context, repo gitRepoInfo, unborn boo
 		side.State = DiffSideMissing
 		return side, nil
 	}
-	raw, _, err := runBounded(ctx, s.workspace, 64<<10, "git", "--no-optional-locks", "ls-tree", "-z", headOID, "--", repo.repoPath(relPath))
+	raw, _, err := s.runDiffPairGit(ctx, 64<<10, "ls-tree", "-z", headOID, "--", repo.repoPath(relPath))
 	if err != nil {
 		return side, err
 	}
@@ -748,7 +762,7 @@ func (s *Service) readIndexSide(ctx context.Context, relPath string, stages []in
 }
 
 func (s *Service) populateBlobSide(ctx context.Context, side GitDiffPairSide, oid string, maxSide int) (GitDiffPairSide, error) {
-	sizeRaw, _, err := runBounded(ctx, s.workspace, 128, "git", "--no-optional-locks", "cat-file", "-s", oid)
+	sizeRaw, _, err := s.runDiffPairGit(ctx, 128, "cat-file", "-s", oid)
 	if err != nil {
 		return side, err
 	}
@@ -762,7 +776,7 @@ func (s *Service) populateBlobSide(ctx context.Context, side GitDiffPairSide, oi
 		side.OmittedReason = "side_limit_exceeded"
 		return side, nil
 	}
-	raw, truncated, err := runBounded(ctx, s.workspace, maxSide, "git", "--no-optional-locks", "cat-file", "blob", oid)
+	raw, truncated, err := s.runDiffPairGit(ctx, maxSide, "cat-file", "blob", oid)
 	if err != nil {
 		return side, err
 	}
@@ -893,6 +907,8 @@ func classifyDiffPairStatus(detected string, unmerged bool, oldPath, newPath str
 		return "added"
 	case left.State != DiffSideMissing && right.State == DiffSideMissing:
 		return "deleted"
+	case left.Mode != "" && right.Mode != "" && left.Mode != right.Mode:
+		return "modified"
 	case left.Revision != "" && right.Revision != "" && left.Revision == right.Revision:
 		return "unchanged"
 	case left.ObjectOID != "" && right.ObjectOID != "" && left.ObjectOID == right.ObjectOID:
@@ -905,7 +921,7 @@ func classifyDiffPairStatus(detected string, unmerged bool, oldPath, newPath str
 func computeDiffPairSnapshotRevision(mode GitDiffPairMode, headOID, status, oldPath, newPath string, left, right GitDiffPairSide) string {
 	h := sha256.New()
 	fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s\x00%s\x00", mode, headOID, status, oldPath, newPath)
-	fmt.Fprintf(h, "%s:%s:%s:%s:%d:%s\x00", left.Kind, left.State, left.ObjectOID, left.Revision, left.Size, left.OmittedReason)
-	fmt.Fprintf(h, "%s:%s:%s:%s:%d:%s", right.Kind, right.State, right.ObjectOID, right.Revision, right.Size, right.OmittedReason)
+	fmt.Fprintf(h, "%s:%s:%s:%s:%s:%d:%s\x00", left.Kind, left.State, left.Mode, left.ObjectOID, left.Revision, left.Size, left.OmittedReason)
+	fmt.Fprintf(h, "%s:%s:%s:%s:%s:%d:%s", right.Kind, right.State, right.Mode, right.ObjectOID, right.Revision, right.Size, right.OmittedReason)
 	return "gdp1:" + hex.EncodeToString(h.Sum(nil))
 }
