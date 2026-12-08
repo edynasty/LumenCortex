@@ -94,7 +94,11 @@ type server struct {
 	publishedFetchSeq         uint64
 	catalogContentRev         uint64
 	persistedContentRev       uint64
+	configEpoch               uint64
+	persistedConfigEpoch      uint64
 	persistWaiters            int
+	persistGens               map[uint64]int
+	persistIdle               *sync.Cond
 	pendingPersist            *catalogPersistSnapshot
 	pendingPersistInvalidated bool
 	lifecycleCtx              context.Context
@@ -108,6 +112,10 @@ type server struct {
 	// testHookAfterRefreshPublish is an optional package-internal barrier invoked strictly after
 	// a shared refresh attempt finishes and before runAutoRefresh re-acquires s.mu for cleanup.
 	testHookAfterRefreshPublish func()
+	// testHookBeforeCatalogCommit is an optional package-internal barrier invoked strictly after
+	// persistence pre-check and temp-file staging, and strictly before the atomic commit boundary
+	// (Rename/Remove). Guarded by s.mu when set/read.
+	testHookBeforeCatalogCommit func(rev uint64, tools []Tool)
 	// sem bounds calls in flight; it is created when the server starts and sized from its config.
 	sem chan struct{}
 	// boundSessions are the server-side sessions this runtime opened through the configured start
@@ -124,15 +132,18 @@ type server struct {
 
 func newServer(registry *Registry, key, workspace string, cfg Config, scope string) *server {
 	s := &server{
-		registry:  registry,
-		key:       key,
-		workspace: workspace,
-		cfg:       cfg,
-		scope:     scope,
-		gen:       1,
-		startGens: make(map[uint64]int),
+		registry:    registry,
+		key:         key,
+		workspace:   workspace,
+		cfg:         cfg,
+		scope:       scope,
+		gen:         1,
+		configEpoch: 1,
+		startGens:   make(map[uint64]int),
+		persistGens: make(map[uint64]int),
 	}
 	s.startIdle = sync.NewCond(&s.mu)
+	s.persistIdle = sync.NewCond(&s.mu)
 	return s
 }
 
@@ -205,6 +216,66 @@ func (s *server) settleStart(gen uint64) {
 	s.mu.Unlock()
 }
 
+// beginPersistLocked records one in-flight catalog persistence writer for generation gen.
+// Caller holds s.mu.
+func (s *server) beginPersistLocked(gen uint64) {
+	s.persistWaiters++
+	if s.persistGens == nil {
+		s.persistGens = make(map[uint64]int)
+	}
+	s.persistGens[gen]++
+}
+
+// endPersistLocked marks one in-flight catalog persistence writer for generation gen complete,
+// waking any release joiner waiting on persistence teardown. Caller holds s.mu.
+func (s *server) endPersistLocked(gen uint64) {
+	if s.persistWaiters > 0 {
+		s.persistWaiters--
+	}
+	if s.persistGens != nil {
+		if s.persistGens[gen] > 1 {
+			s.persistGens[gen]--
+		} else {
+			delete(s.persistGens, gen)
+		}
+	}
+	if s.persistIdle != nil {
+		s.persistIdle.Broadcast()
+	}
+}
+
+func (s *server) pendingPersistsLocked(before uint64) int {
+	total := 0
+	for gen, count := range s.persistGens {
+		if gen <= before {
+			total += count
+		}
+	}
+	return total
+}
+
+// joinPersists waits for every catalog persistence writer started at or before generation before
+// to finish (including writers whose fetch op was already detached by an earlier Stop).
+func (s *server) joinPersists(ctx context.Context, before uint64) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	stop := context.AfterFunc(ctx, func() {
+		s.mu.Lock()
+		if s.persistIdle != nil {
+			s.persistIdle.Broadcast()
+		}
+		s.mu.Unlock()
+	})
+	defer stop()
+	s.mu.Lock()
+	for s.pendingPersistsLocked(before) > 0 && ctx.Err() == nil {
+		s.persistIdle.Wait()
+	}
+	s.mu.Unlock()
+	return ctx.Err()
+}
+
 // configure replaces the configuration and scope. When the configuration that produced the running
 // client changed, the client is taken with the server-side sessions it opened, for the caller to close
 // outside every lock.
@@ -221,6 +292,7 @@ func (s *server) configure(cfg Config, scope string) release {
 		s.catalogSet = false
 		s.pendingPersist = nil
 		s.pendingPersistInvalidated = false
+		s.configEpoch++
 	}
 	s.cfg = cfg
 	s.scope = scope
@@ -491,7 +563,7 @@ func (s *server) finishStart(ctx context.Context, done chan struct{}, cfg Config
 	}
 	pendingInvalid := false
 	shouldPersistStartup := false
-	var startRev, startNotifySeq uint64
+	var startRev, startNotifySeq, startFetchSeq, startConfigEpoch uint64
 	if err == nil {
 		s.current = started
 		s.ensureLifecycleCtxLocked()
@@ -513,19 +585,23 @@ func (s *server) finishStart(ctx context.Context, done chan struct{}, cfg Config
 			s.catalogSet = true
 			s.catalogContentRev++
 			s.pendingPersist = &catalogPersistSnapshot{
-				rev:       s.catalogContentRev,
-				gen:       s.gen,
-				notifySeq: s.notifySeq,
-				cfg:       cfg,
-				scope:     s.scope,
-				tools:     cloneTools(startupTools),
+				rev:         s.catalogContentRev,
+				gen:         s.gen,
+				configEpoch: s.configEpoch,
+				notifySeq:   s.notifySeq,
+				fetchSeq:    s.publishedFetchSeq,
+				cfg:         cfg,
+				scope:       s.scope,
+				tools:       cloneTools(startupTools),
 			}
 			s.pendingPersistInvalidated = false
 			if s.registry != nil {
-				s.persistWaiters++
+				s.beginPersistLocked(s.gen)
 				shouldPersistStartup = true
 				startRev = s.catalogContentRev
 				startNotifySeq = s.notifySeq
+				startFetchSeq = s.publishedFetchSeq
+				startConfigEpoch = s.configEpoch
 			}
 		}
 	} else {
@@ -540,7 +616,7 @@ func (s *server) finishStart(ctx context.Context, done chan struct{}, cfg Config
 		return nil, err
 	}
 	if !pendingInvalid && shouldPersistStartup {
-		_ = s.flushCatalogPersistence(cfg, startInstanceID, startGen, startNotifySeq, startRev)
+		_ = s.flushCatalogPersistence(cfg, startInstanceID, startGen, startConfigEpoch, startNotifySeq, startFetchSeq, startRev)
 	}
 	return current, nil
 }
@@ -586,12 +662,14 @@ func (s *server) start(ctx context.Context, cfg Config, workspace string, gen ui
 // catalogPersistSnapshot captures the latest authoritative published catalog revision for disk
 // persistence independently of per-connection lifecycle generations (s.gen).
 type catalogPersistSnapshot struct {
-	rev       uint64
-	gen       uint64
-	notifySeq uint64
-	cfg       Config
-	scope     string
-	tools     []Tool
+	rev         uint64
+	gen         uint64
+	configEpoch uint64
+	notifySeq   uint64
+	fetchSeq    uint64
+	cfg         Config
+	scope       string
+	tools       []Tool
 }
 
 // catalogRefreshOp is one shared, singleflight tools/list operation bound to a specific server
@@ -653,6 +731,9 @@ func (s *server) handleToolsListChanged(instanceID, gen uint64) {
 	if s.starting && s.current == nil {
 		s.pendingInvalidGen = gen
 		s.notifySeq++
+		if s.pendingPersist != nil && s.pendingPersist.gen <= gen {
+			s.pendingPersistInvalidated = true
+		}
 		s.mu.Unlock()
 		return
 	}
@@ -663,7 +744,7 @@ func (s *server) handleToolsListChanged(instanceID, gen uint64) {
 	s.notifySeq++
 	s.activeFetch = nil
 	s.invalidateLiveCatalogLocked(gen)
-	if s.pendingPersist != nil && s.pendingPersist.gen == gen {
+	if s.pendingPersist != nil && s.pendingPersist.gen <= gen {
 		s.pendingPersistInvalidated = true
 	}
 	s.ensureAutoRefreshLocked(instanceID, gen)
@@ -795,7 +876,7 @@ func (s *server) runSharedFetch(lifecycleCtx context.Context, client session, op
 	stepCancel()
 
 	shouldPersist := false
-	var targetRev uint64
+	var targetRev, targetConfigEpoch uint64
 	s.mu.Lock()
 	if s.activeFetch == op {
 		s.activeFetch = nil
@@ -820,7 +901,7 @@ func (s *server) runSharedFetch(lifecycleCtx context.Context, client session, op
 	if err != nil {
 		s.lastErr = fmt.Sprintf("%s %v", catalogRefreshErrPrefix, err)
 		s.invalidateLiveCatalogLocked(op.gen)
-		if s.pendingPersist != nil && s.pendingPersist.gen == op.gen {
+		if s.pendingPersist != nil && s.pendingPersist.gen <= op.gen {
 			s.pendingPersistInvalidated = true
 		}
 		op.err = err
@@ -834,16 +915,25 @@ func (s *server) runSharedFetch(lifecycleCtx context.Context, client session, op
 		s.catalogSet = true
 		s.catalogContentRev++
 		s.pendingPersist = &catalogPersistSnapshot{
-			rev:       s.catalogContentRev,
-			gen:       op.gen,
-			notifySeq: op.startSeq,
-			cfg:       op.cfg,
-			scope:     s.scope,
-			tools:     cloneTools(tools),
+			rev:         s.catalogContentRev,
+			gen:         op.gen,
+			configEpoch: s.configEpoch,
+			notifySeq:   op.startSeq,
+			fetchSeq:    op.fetchSeq,
+			cfg:         op.cfg,
+			scope:       s.scope,
+			tools:       cloneTools(tools),
 		}
+		s.pendingPersistInvalidated = false
+	} else if s.pendingPersist != nil && s.pendingPersist.gen == op.gen && s.pendingPersist.rev == s.catalogContentRev {
+		// An identical successful refresh confirms the exact same pending content revision at the
+		// newer publishedFetchSeq so an in-flight writer for this revision remains authoritative.
+		s.pendingPersist.fetchSeq = op.fetchSeq
+		s.pendingPersist.notifySeq = op.startSeq
 		s.pendingPersistInvalidated = false
 	}
 	targetRev = s.catalogContentRev
+	targetConfigEpoch = s.configEpoch
 	// Persist whenever the latest authoritative live catalog content revision has not yet been
 	// flushed to disk: a changed publish always flushes, while an identical refresh flushes if
 	// no earlier persistence flush is already in flight (retrying prior write failures without
@@ -852,7 +942,7 @@ func (s *server) runSharedFetch(lifecycleCtx context.Context, client session, op
 		s.persistedContentRev < s.catalogContentRev &&
 		(changed || s.persistWaiters == 0)
 	if shouldPersist {
-		s.persistWaiters++
+		s.beginPersistLocked(op.gen)
 	}
 	if s.persistedContentRev >= s.catalogContentRev || shouldPersist || !strings.HasPrefix(s.lastErr, catalogPersistErrPrefix) {
 		s.lastErr = ""
@@ -863,33 +953,81 @@ func (s *server) runSharedFetch(lifecycleCtx context.Context, client session, op
 	s.mu.Unlock()
 
 	if shouldPersist {
-		op.persistErr = s.flushCatalogPersistence(op.cfg, op.instanceID, op.gen, op.startSeq, targetRev)
+		op.persistErr = s.flushCatalogPersistence(op.cfg, op.instanceID, op.gen, targetConfigEpoch, op.startSeq, op.fetchSeq, targetRev)
 	}
 }
 
-// flushCatalogPersistence serializes disk catalog writes per server under s.catalogSaveMu (lock
-// order: catalogSaveMu -> s.mu). Server-lifetime content revisions (s.catalogContentRev /
-// s.persistedContentRev / s.pendingPersist) are decoupled from per-connection lifecycle
-// generations (s.gen), so Stop/Close/StopWorkspace fulfill already-published persistence
-// obligations cleanly while DeleteScope/reconfigure/invalidation/newer-generation replacement
-// never let obsolete snapshots touch disk and never report durable nil when persistence was lost.
-func (s *server) flushCatalogPersistence(cfg Config, instanceID, gen, startSeq, publishedRev uint64) error {
-	s.catalogSaveMu.Lock()
-	defer s.catalogSaveMu.Unlock()
-
-	decremented := false
-	decrementWaiterLocked := func() {
-		if !decremented {
-			if s.persistWaiters > 0 {
-				s.persistWaiters--
+// checkPersistAuthorityLocked evaluates whether this persistence writer still holds authority to
+// publish s.pendingPersist for (cfg, instanceID, gen, originConfigEpoch, publishedRev). Caller
+// holds r.mu -> s.mu. Returns (snap, false, nil) when snap is eligible for staging/commit, or
+// (nil, true, err) when persistence is already satisfied under originConfigEpoch (err == nil) or
+// fenced by a newer invalidation/deletion/config change (err != nil).
+func (s *server) checkPersistAuthorityLocked(cfg Config, instanceID, gen, originConfigEpoch, publishedRev uint64) (snap *catalogPersistSnapshot, done bool, err error) {
+	alreadyPersisted := s.persistedConfigEpoch == originConfigEpoch && s.persistedContentRev >= publishedRev
+	replaced := s.registry != nil && s.registry.servers[s.key] != nil && s.registry.servers[s.key] != s
+	configRemovedOrChanged := s.registry != nil && !s.registry.configStillMatchesLocked(cfg, s.scope)
+	if s.deleted || replaced || s.instanceID != instanceID || s.configEpoch != originConfigEpoch || !sameSpawnConfig(s.cfg, cfg) || configRemovedOrChanged {
+		if !alreadyPersisted {
+			return nil, true, fmt.Errorf("%s server removed or reconfigured before catalog could be persisted", catalogPersistErrPrefix)
+		}
+		return nil, true, nil
+	}
+	snap = s.pendingPersist
+	if snap == nil || snap.configEpoch != originConfigEpoch || !sameSpawnConfig(snap.cfg, cfg) || snap.scope != s.scope || (s.registry != nil && !s.registry.configStillMatchesLocked(snap.cfg, snap.scope)) {
+		if !alreadyPersisted {
+			return nil, true, fmt.Errorf("%s server configuration changed before catalog could be persisted", catalogPersistErrPrefix)
+		}
+		return nil, true, nil
+	}
+	if snap.gen != gen || (s.current != nil && s.gen != snap.gen) {
+		if !alreadyPersisted {
+			return nil, true, fmt.Errorf("%s catalog superseded by newer server generation before persistence completed", catalogPersistErrPrefix)
+		}
+		return nil, true, nil
+	}
+	if s.pendingPersistInvalidated {
+		if !alreadyPersisted {
+			return nil, true, fmt.Errorf("%s catalog invalidated before persistence completed", catalogPersistErrPrefix)
+		}
+		return nil, true, nil
+	}
+	if s.current != nil && s.gen == snap.gen {
+		if !s.liveCatalogValid || s.liveCatalogInvalid || s.notifySeq != snap.notifySeq || s.publishedFetchSeq != snap.fetchSeq {
+			if !alreadyPersisted {
+				return nil, true, fmt.Errorf("%s catalog invalidated before persistence completed", catalogPersistErrPrefix)
 			}
-			decremented = true
+			return nil, true, nil
+		}
+	}
+	if s.persistedConfigEpoch == originConfigEpoch && s.persistedContentRev >= snap.rev {
+		return nil, true, nil
+	}
+	return snap, false, nil
+}
+
+// flushCatalogPersistence executes a two-phase compare-and-commit catalog write with a strict
+// global lock order:
+//
+//	s.catalogSaveMu (entry gate only) -> r.mu -> s.mu -> r.catalogDiskMu -> r.stateMu
+//
+// Phase 1 validates pre-check authority under s.catalogSaveMu -> r.mu -> s.mu and releases all
+// locks. Phase 2 stages the private temp file outside every registry/server lock. Phase 3 enters
+// the atomic commit boundary (r.mu -> s.mu -> r.catalogDiskMu), re-verifies every authority
+// invariant (deletion, replacement, config/fingerprint, generation, notification epoch, monotonic
+// publishedFetchSeq, invalidation, and content revision), performs the single final Rename/Remove,
+// and advances s.persistedContentRev atomically in the same critical section.
+func (s *server) flushCatalogPersistence(cfg Config, instanceID, gen, originConfigEpoch, startSeq, startFetchSeq, publishedRev uint64) error {
+	ended := false
+	endWaiterLocked := func() {
+		if !ended {
+			s.endPersistLocked(gen)
+			ended = true
 		}
 	}
 	defer func() {
-		if !decremented {
+		if !ended {
 			s.mu.Lock()
-			decrementWaiterLocked()
+			endWaiterLocked()
 			s.mu.Unlock()
 		}
 	}()
@@ -898,90 +1036,151 @@ func (s *server) flushCatalogPersistence(cfg Config, instanceID, gen, startSeq, 
 		return nil
 	}
 
-	s.mu.Lock()
-	if s.deleted || s.instanceID != instanceID || !sameSpawnConfig(s.cfg, cfg) {
-		lost := s.persistedContentRev < publishedRev
-		decrementWaiterLocked()
-		s.mu.Unlock()
-		if lost {
-			return fmt.Errorf("%s server removed or reconfigured before catalog could be persisted", catalogPersistErrPrefix)
+	const maxCommitAttempts = 8
+	for attempt := 0; attempt < maxCommitAttempts; attempt++ {
+		if attempt == 0 {
+			s.catalogSaveMu.Lock()
 		}
-		return nil
-	}
-	snap := s.pendingPersist
-	if snap == nil || !sameSpawnConfig(snap.cfg, cfg) || snap.scope != s.scope {
-		lost := s.persistedContentRev < publishedRev
-		decrementWaiterLocked()
-		s.mu.Unlock()
-		if lost {
-			return fmt.Errorf("%s server configuration changed before catalog could be persisted", catalogPersistErrPrefix)
-		}
-		return nil
-	}
-	if snap.gen != gen {
-		lost := s.persistedContentRev < publishedRev
-		decrementWaiterLocked()
-		s.mu.Unlock()
-		if lost {
-			return fmt.Errorf("%s catalog superseded by newer server generation before persistence completed", catalogPersistErrPrefix)
-		}
-		return nil
-	}
-	if s.current != nil && s.gen == snap.gen {
-		if !s.liveCatalogValid || s.liveCatalogInvalid || s.notifySeq != snap.notifySeq {
-			lost := s.persistedContentRev < publishedRev
-			decrementWaiterLocked()
+		s.registry.mu.Lock()
+		s.mu.Lock()
+		snap, done, authErr := s.checkPersistAuthorityLocked(cfg, instanceID, gen, originConfigEpoch, publishedRev)
+		if done {
+			endWaiterLocked()
 			s.mu.Unlock()
-			if lost {
-				return fmt.Errorf("%s catalog invalidated before persistence completed", catalogPersistErrPrefix)
+			s.registry.mu.Unlock()
+			if attempt == 0 {
+				s.catalogSaveMu.Unlock()
 			}
-			return nil
+			return authErr
 		}
-	} else if s.pendingPersistInvalidated {
-		lost := s.persistedContentRev < publishedRev
-		decrementWaiterLocked()
+		targetRev := snap.rev
+		targetGen := snap.gen
+		targetNotifySeq := snap.notifySeq
+		targetFetchSeq := snap.fetchSeq
+		targetTools := cloneTools(snap.tools)
+		targetCfg := s.cfg
+		targetScope := s.scope
+		hook := s.testHookBeforeCatalogCommit
 		s.mu.Unlock()
-		if lost {
-			return fmt.Errorf("%s catalog invalidated before persistence completed", catalogPersistErrPrefix)
+		s.registry.mu.Unlock()
+		if attempt == 0 {
+			s.catalogSaveMu.Unlock()
 		}
-		return nil
-	}
-	if s.persistedContentRev >= snap.rev {
-		decrementWaiterLocked()
-		s.mu.Unlock()
-		return nil
-	}
 
-	targetRev := snap.rev
-	targetGen := snap.gen
-	targetNotifySeq := snap.notifySeq
-	targetTools := cloneTools(snap.tools)
-	targetCfg := s.cfg
-	targetScope := s.scope
-	s.mu.Unlock()
+		// Phase 2: stage private temp file outside r.mu, s.mu, r.catalogDiskMu, and s.catalogSaveMu.
+		staged, stageErr := s.registry.stageCatalog(s.key, targetCfg, targetScope, targetTools)
+		if stageErr != nil {
+			s.registry.mu.Lock()
+			s.mu.Lock()
+			stillLatest := !s.deleted &&
+				s.instanceID == instanceID &&
+				s.configEpoch == originConfigEpoch &&
+				sameSpawnConfig(s.cfg, cfg) &&
+				s.scope == targetScope &&
+				s.catalogContentRev == targetRev &&
+				!s.pendingPersistInvalidated &&
+				(s.current == nil || (s.gen == targetGen && s.notifySeq == targetNotifySeq && s.publishedFetchSeq == targetFetchSeq))
+			if stillLatest {
+				s.lastErr = fmt.Sprintf("%s %v", catalogPersistErrPrefix, stageErr)
+			}
+			endWaiterLocked()
+			s.mu.Unlock()
+			s.registry.mu.Unlock()
+			return stageErr
+		}
 
-	saveErr := s.registry.saveCatalog(s.key, targetCfg, targetScope, targetTools)
+		if hook != nil {
+			hook(targetRev, cloneTools(targetTools))
+		}
 
-	s.mu.Lock()
-	if !s.deleted && s.instanceID == instanceID && sameSpawnConfig(s.cfg, cfg) && s.scope == targetScope {
+		// Phase 3: atomic commit boundary (r.mu -> s.mu -> r.catalogDiskMu).
+		s.registry.mu.Lock()
+		s.mu.Lock()
+		commitSnap, commitDone, commitAuthErr := s.checkPersistAuthorityLocked(cfg, instanceID, gen, originConfigEpoch, publishedRev)
+		if commitDone {
+			// If an authoritative empty catalog retired prior tools and was then invalidated only
+			// by a newer fetch failure or notification (same server, same config, not deleted or
+			// replaced, no newer valid catalog), remove the matching retired file so cold reopen
+			// cannot resurrect retired tools, while STILL refusing to advance persistedContentRev
+			// and returning the truthful invalidation error.
+			if staged.empty &&
+				commitAuthErr != nil &&
+				!s.deleted &&
+				s.instanceID == instanceID &&
+				s.configEpoch == originConfigEpoch &&
+				(s.registry.servers[s.key] == nil || s.registry.servers[s.key] == s) &&
+				sameSpawnConfig(s.cfg, cfg) &&
+				s.scope == targetScope &&
+				s.registry.configStillMatchesLocked(cfg, targetScope) &&
+				s.pendingPersist != nil &&
+				s.pendingPersist.rev == targetRev &&
+				s.pendingPersist.gen == targetGen &&
+				s.pendingPersistInvalidated {
+				s.registry.catalogDiskMu.Lock()
+				commitPath := s.registry.catalogPath(s.key, s.cfg)
+				s.registry.removeCatalogIfFingerprintLocked(commitPath, s.cfg.ID, catalogFingerprint(s.cfg, s.scope))
+				s.registry.catalogDiskMu.Unlock()
+			}
+			endWaiterLocked()
+			s.mu.Unlock()
+			s.registry.mu.Unlock()
+			staged.cleanup()
+			return commitAuthErr
+		}
+		// If a newer authoritative revision or exposure-only fingerprint superseded what we staged,
+		// discard the stale staged file and retry with the newest authoritative state.
+		if commitSnap.rev != targetRev || commitSnap.gen != targetGen || catalogFingerprint(s.cfg, s.scope) != staged.fingerprint {
+			s.mu.Unlock()
+			s.registry.mu.Unlock()
+			staged.cleanup()
+			continue
+		}
+
+		s.registry.catalogDiskMu.Lock()
+		commitPath := s.registry.catalogPath(s.key, s.cfg)
+		if commitPath != staged.path {
+			s.registry.catalogDiskMu.Unlock()
+			s.mu.Unlock()
+			s.registry.mu.Unlock()
+			staged.cleanup()
+			continue
+		}
+		saveErr := s.registry.commitStagedCatalogLocked(staged)
+		s.registry.catalogDiskMu.Unlock()
+
 		if saveErr == nil {
 			if targetRev > s.persistedContentRev {
 				s.persistedContentRev = targetRev
 			}
+			s.persistedConfigEpoch = originConfigEpoch
 			if s.persistedContentRev >= s.catalogContentRev && strings.HasPrefix(s.lastErr, catalogPersistErrPrefix) {
 				s.lastErr = ""
 			}
 		} else {
 			stillLatest := s.catalogContentRev == targetRev &&
-				(s.current == nil || (s.gen == targetGen && s.notifySeq == targetNotifySeq))
+				!s.pendingPersistInvalidated &&
+				(s.current == nil || (s.gen == targetGen && s.notifySeq == targetNotifySeq && s.publishedFetchSeq == commitSnap.fetchSeq))
 			if stillLatest {
 				s.lastErr = fmt.Sprintf("%s %v", catalogPersistErrPrefix, saveErr)
 			}
 		}
+		endWaiterLocked()
+		s.mu.Unlock()
+		s.registry.mu.Unlock()
+		staged.cleanup()
+		return saveErr
 	}
-	decrementWaiterLocked()
+
+	s.registry.mu.Lock()
+	s.mu.Lock()
+	lost := s.persistedConfigEpoch != originConfigEpoch || s.persistedContentRev < publishedRev
+	endWaiterLocked()
 	s.mu.Unlock()
-	return saveErr
+	s.registry.mu.Unlock()
+	if lost {
+		return fmt.Errorf("%s catalog superseded repeatedly before commit completed", catalogPersistErrPrefix)
+	}
+	return nil
 }
 
 // runAutoRefresh drives bounded notification-triggered refreshes using the shared singleflight
@@ -1032,7 +1231,7 @@ func (s *server) runAutoRefresh(parentCtx context.Context, done chan struct{}, c
 			}
 			s.lastErr = catalogBudgetErrPrefix + " after repeated tools/list_changed notifications"
 			s.invalidateLiveCatalogLocked(gen)
-			if s.pendingPersist != nil && s.pendingPersist.gen == gen {
+			if s.pendingPersist != nil && s.pendingPersist.gen <= gen {
 				s.pendingPersistInvalidated = true
 			}
 			clearDriverLocked()
@@ -1420,6 +1619,7 @@ func (s *server) detachDeleted() release {
 	s.deleted = true
 	s.pendingPersist = nil
 	s.pendingPersistInvalidated = false
+	s.configEpoch++
 	return s.takeLocked()
 }
 
@@ -1546,7 +1746,8 @@ func (r release) closeContext(ctx context.Context) error {
 	joinErr := r.server.joinStarts(ctx, r.gen)
 	if r.client == nil {
 		refreshErr := joinRefreshDone(ctx, r.refreshDone, r.inFlightDone)
-		return errors.Join(joinErr, refreshErr)
+		persistErr := r.server.joinPersists(ctx, r.gen)
+		return errors.Join(joinErr, refreshErr, persistErr)
 	}
 	// A bounded close must also interrupt a stdio write to a server that
 	// stopped reading; limiting the response wait alone cannot unblock it.
@@ -1575,7 +1776,8 @@ func (r release) closeContext(ctx context.Context) error {
 		closeErr = r.client.Close()
 	}
 	refreshErr := joinRefreshDone(ctx, r.refreshDone, r.inFlightDone)
-	return errors.Join(joinErr, boundErr, closeErr, refreshErr)
+	persistErr := r.server.joinPersists(ctx, r.gen)
+	return errors.Join(joinErr, boundErr, closeErr, refreshErr, persistErr)
 }
 
 // Record under the same lock as detach. A reply that could not be joined by

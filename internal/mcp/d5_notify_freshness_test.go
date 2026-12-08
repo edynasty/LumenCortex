@@ -2789,3 +2789,872 @@ func TestD5AuthorityFailedFetchPublicationFence(t *testing.T) {
 		}
 	})
 }
+
+func assertNoCatalogTmpFiles(t *testing.T, catPath string) {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Dir(catPath))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return
+		}
+		t.Fatalf("ReadDir(%s): %v", filepath.Dir(catPath), err)
+	}
+	for _, entry := range entries {
+		if strings.HasSuffix(entry.Name(), ".tmp") {
+			t.Errorf("leaked temporary catalog file %q in %s", entry.Name(), filepath.Dir(catPath))
+		}
+	}
+}
+
+func countCatalogTmpFiles(catPath string) int {
+	entries, err := os.ReadDir(filepath.Dir(catPath))
+	if err != nil {
+		return 0
+	}
+	n := 0
+	for _, entry := range entries {
+		if strings.HasSuffix(entry.Name(), ".tmp") {
+			n++
+		}
+	}
+	return n
+}
+
+func setCommitBarrier(srv *server, fn func(rev uint64, tools []Tool)) {
+	srv.mu.Lock()
+	srv.testHookBeforeCatalogCommit = fn
+	srv.mu.Unlock()
+}
+
+// TestD5CommitFencingNewerFailureDuringOldWrite proves SOL-D5-AUTHORITY-POSTCHECK-01 Test A:
+// pausing an older successful V1 writer strictly after persistence pre-check and temp-file staging
+// (and strictly before final Rename) while a newer tools/list fails MUST prevent V1 from becoming
+// final disk authority, prevent RefreshTools from falsely returning nil, prevent persistedContentRev
+// from advancing, leave zero temp files, keep stale V1 absent on cold Registry reopen, and allow a
+// subsequent fresh successful refresh to restore authoritative memory and disk state.
+func TestD5CommitFencingNewerFailureDuringOldWrite(t *testing.T) {
+	newFailPeer := func(t *testing.T, initial []map[string]any) (*d5BarrierHTTPServer, *atomic.Bool, *httptest.Server) {
+		t.Helper()
+		peer := newD5BarrierHTTPServer(t, initial)
+		var failNextList atomic.Bool
+		wrapped := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			body, _ := io.ReadAll(r.Body)
+			r.Body = io.NopCloser(strings.NewReader(string(body)))
+			var req struct {
+				ID     json.RawMessage `json:"id"`
+				Method string          `json:"method"`
+			}
+			_ = json.Unmarshal(body, &req)
+			if req.Method == "tools/list" && failNextList.CompareAndSwap(true, false) {
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"jsonrpc": "2.0",
+					"id":      req.ID,
+					"error":   map[string]any{"code": -32000, "message": "newer tools/list failed"},
+				})
+				return
+			}
+			peer.handle(w, r)
+		}))
+		t.Cleanup(wrapped.Close)
+		return peer, &failNextList, wrapped
+	}
+
+	t.Run("newer_failed_fetch_fences_staged_old_rename", func(t *testing.T) {
+		stateDir := t.TempDir()
+		peer, failNextList, wrapped := newFailPeer(t, []map[string]any{readToolSpec("ping", "v0 startup", true)})
+		reg, ws := newD5HTTPTestRegistry(t, wrapped.URL, stateDir)
+		defer reg.Close()
+		srv, err := reg.server("h", ws)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg, _ := srv.config()
+		catPath := reg.catalogPath(srv.key, cfg)
+		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+		defer cancel()
+
+		// Arm an explicit barrier strictly after pre-check & temp-file staging, strictly before Rename.
+		paused := make(chan struct{}, 1)
+		release := make(chan struct{})
+		var armed atomic.Bool
+		armed.Store(true)
+		setCommitBarrier(srv, func(_ uint64, tools []Tool) {
+			if len(tools) == 1 && tools[0].Name == "v1_stale" && armed.CompareAndSwap(true, false) {
+				paused <- struct{}{}
+				<-release
+			}
+		})
+		defer setCommitBarrier(srv, nil)
+
+		// 1-3. Start old successful refresh V1, pass pre-check, stage temp file, pause before Rename.
+		peer.update(func(p *d5BarrierHTTPServer) {
+			p.tools = []map[string]any{readToolSpec("v1_stale", "v1 staged before failure", true)}
+		})
+		v1ErrCh := make(chan error, 1)
+		go func() {
+			_, rerr := reg.RefreshTools(ctx, "h", ws)
+			v1ErrCh <- rerr
+		}()
+		select {
+		case <-paused:
+		case <-ctx.Done():
+			t.Fatal("old V1 writer did not reach pre-Rename barrier")
+		}
+		if countCatalogTmpFiles(catPath) == 0 {
+			t.Fatal("expected staged .tmp catalog file to exist at pre-Rename barrier")
+		}
+		srv.mu.Lock()
+		v1Rev := srv.catalogContentRev
+		srv.mu.Unlock()
+
+		// 4-5. Start a newer tools/list request and make it fail.
+		failNextList.Store(true)
+		_, replayErr := reg.CallAgentTool(ctx, AgentCallRequest{
+			Workspace:          ws,
+			AgentToolName:      "mcp__h__v1_stale",
+			ServerID:           "h",
+			ToolName:           "v1_stale",
+			VerifyCatalogFresh: true,
+		})
+		if replayErr == nil {
+			t.Fatal("expected newer tools/list failure to fail replay")
+		}
+		if _, ok, _ := reg.ResolveAgentTool(ws, "mcp__h__v1_stale"); ok {
+			t.Fatal("live authority must be revoked after newer failure")
+		}
+
+		// 6. Release old V1 writer.
+		close(release)
+		v1Err := <-v1ErrCh
+
+		// 7-8. Verify V1 did not become final disk authority and RefreshTools returned an error.
+		if v1Err == nil {
+			t.Fatal("old V1 RefreshTools falsely returned nil after newer failure before Rename")
+		}
+		srv.mu.Lock()
+		persistedRev := srv.persistedContentRev
+		waiters := srv.persistWaiters
+		srv.mu.Unlock()
+		if persistedRev >= v1Rev {
+			t.Fatalf("persistedContentRev advanced to %d (>= %d) despite newer failure before Rename", persistedRev, v1Rev)
+		}
+		if waiters != 0 {
+			t.Fatalf("persistWaiters leaked: got %d, want 0", waiters)
+		}
+		assertNoCatalogTmpFiles(t, catPath)
+
+		// 9-10. Reopen a cold Registry and verify stale V1 is NOT exposed as catalog authority.
+		coldBeforeRecovery := openColdD5Registry(t, ws, reg, stateDir)
+		if _, ok, _ := coldBeforeRecovery.ResolveAgentTool(ws, "mcp__h__v1_stale"); ok {
+			_ = coldBeforeRecovery.Close()
+			t.Fatal("cold reopen exposed stale v1_stale after newer failure fenced Rename")
+		}
+		_ = coldBeforeRecovery.Close()
+
+		// 11. Subsequent fresh successful refresh restores authoritative state in memory and on disk.
+		peer.update(func(p *d5BarrierHTTPServer) {
+			p.tools = []map[string]any{readToolSpec("v3_fresh", "recovered authoritative", true)}
+		})
+		tools, err := reg.RefreshTools(ctx, "h", ws)
+		if err != nil || len(tools) != 1 || tools[0].Name != "v3_fresh" {
+			t.Fatalf("recovery RefreshTools mismatch: tools=%+v err=%v", tools, err)
+		}
+		if err := reg.Close(); err != nil {
+			t.Fatal(err)
+		}
+		coldRecovered := openColdD5Registry(t, ws, reg, stateDir)
+		defer coldRecovered.Close()
+		b, ok, _ := coldRecovered.ResolveAgentTool(ws, "mcp__h__v3_fresh")
+		if !ok || b.Description != "recovered authoritative" {
+			t.Fatalf("cold reopen after recovery missing v3_fresh: ok=%v %+v", ok, b)
+		}
+		if _, staleOK, _ := coldRecovered.ResolveAgentTool(ws, "mcp__h__v1_stale"); staleOK {
+			t.Fatal("cold reopen after recovery still exposed stale v1_stale")
+		}
+	})
+
+	t.Run("tools_list_changed_and_failed_auto_refresh_fences_staged_rename", func(t *testing.T) {
+		stateDir := t.TempDir()
+		peer, failNextList, wrapped := newFailPeer(t, []map[string]any{})
+		reg, ws := newD5HTTPTestRegistry(t, wrapped.URL, stateDir)
+		defer reg.Close()
+		srv, err := reg.server("h", ws)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg, _ := srv.config()
+		catPath := reg.catalogPath(srv.key, cfg)
+		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+		defer cancel()
+
+		paused := make(chan struct{}, 1)
+		release := make(chan struct{})
+		var armed atomic.Bool
+		armed.Store(true)
+		setCommitBarrier(srv, func(_ uint64, tools []Tool) {
+			if len(tools) == 1 && tools[0].Name == "v1_notify_stale" && armed.CompareAndSwap(true, false) {
+				paused <- struct{}{}
+				<-release
+			}
+		})
+		defer setCommitBarrier(srv, nil)
+
+		peer.update(func(p *d5BarrierHTTPServer) {
+			p.tools = []map[string]any{readToolSpec("v1_notify_stale", "before notification", true)}
+		})
+		v1ErrCh := make(chan error, 1)
+		go func() {
+			_, rerr := reg.RefreshTools(ctx, "h", ws)
+			v1ErrCh <- rerr
+		}()
+		select {
+		case <-paused:
+		case <-ctx.Done():
+			t.Fatal("old V1 writer did not reach pre-Rename barrier")
+		}
+
+		// Deliver tools/list_changed and make the triggered auto-refresh fail.
+		failNextList.Store(true)
+		srv.mu.Lock()
+		inst, gen := srv.instanceID, srv.gen
+		srv.mu.Unlock()
+		srv.handleToolsListChanged(inst, gen)
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			srv.mu.Lock()
+			inFlight := srv.refreshInFlight
+			inv := srv.liveCatalogInvalid
+			srv.mu.Unlock()
+			if !inFlight && inv {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+
+		close(release)
+		if err := <-v1ErrCh; err == nil {
+			t.Fatal("V1 RefreshTools falsely returned nil after tools/list_changed + failed auto-refresh")
+		}
+		assertNoCatalogTmpFiles(t, catPath)
+		if _, statErr := os.Stat(catPath); !os.IsNotExist(statErr) {
+			t.Fatalf("catalog file %s must not exist when empty startup + invalidated V1 never committed", catPath)
+		}
+	})
+}
+
+// TestD5CommitFencingDeleteDuringOldWrite proves SOL-D5-AUTHORITY-POSTCHECK-01 Test B:
+// DeleteScope running while an old writer is paused strictly after pre-check and before Rename
+// MUST join the writer before returning, prevent the writer from recreating the deleted file,
+// cause the old RefreshTools to return a truthful error, and ensure recreating the same server ID
+// never loads the deleted catalog.
+func TestD5CommitFencingDeleteDuringOldWrite(t *testing.T) {
+	t.Run("delete_scope_joins_and_fences_paused_writer", func(t *testing.T) {
+		stateDir := t.TempDir()
+		peer := newD5BarrierHTTPServer(t, []map[string]any{readToolSpec("ping", "v0 initial", true)})
+		reg, ws := newD5HTTPTestRegistry(t, peer.URL, stateDir)
+		defer reg.Close()
+		srv, err := reg.server("h", ws)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg, _ := srv.config()
+		catPath := reg.catalogPath(srv.key, cfg)
+		if _, err := os.Stat(catPath); err != nil {
+			t.Fatalf("expected startup catalog at %s: %v", catPath, err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+		defer cancel()
+
+		paused := make(chan struct{}, 1)
+		release := make(chan struct{})
+		var armed atomic.Bool
+		armed.Store(true)
+		setCommitBarrier(srv, func(_ uint64, tools []Tool) {
+			if len(tools) == 1 && tools[0].Name == "v1_deleted" && armed.CompareAndSwap(true, false) {
+				paused <- struct{}{}
+				<-release
+			}
+		})
+		defer setCommitBarrier(srv, nil)
+
+		peer.update(func(p *d5BarrierHTTPServer) {
+			p.tools = []map[string]any{readToolSpec("v1_deleted", "staged before delete", true)}
+		})
+		v1ErrCh := make(chan error, 1)
+		go func() {
+			_, rerr := reg.RefreshTools(ctx, "h", ws)
+			v1ErrCh <- rerr
+		}()
+		select {
+		case <-paused:
+		case <-ctx.Done():
+			t.Fatal("writer did not reach pre-Rename barrier")
+		}
+
+		delErrCh := make(chan error, 1)
+		go func() {
+			delErrCh <- reg.DeleteScope(ScopeProject, "h")
+		}()
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			srv.mu.Lock()
+			deleted := srv.deleted
+			srv.mu.Unlock()
+			if deleted {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		// DeleteScope MUST NOT return while the old writer is still paused at the pre-Rename barrier.
+		select {
+		case err := <-delErrCh:
+			t.Fatalf("DeleteScope returned early before joining paused writer (err=%v)", err)
+		case <-time.After(40 * time.Millisecond):
+		}
+
+		close(release)
+		if err := <-delErrCh; err != nil {
+			t.Fatalf("DeleteScope failed: %v", err)
+		}
+		if err := <-v1ErrCh; err == nil {
+			t.Fatal("old RefreshTools falsely returned nil after DeleteScope")
+		}
+		if _, statErr := os.Stat(catPath); !os.IsNotExist(statErr) {
+			t.Fatalf("cache file %s still exists after DeleteScope returned (statErr=%v)", catPath, statErr)
+		}
+		assertNoCatalogTmpFiles(t, catPath)
+
+		// Recreate same server ID and verify old catalog is NOT loaded (in-memory or cold reopen).
+		if err := reg.UpsertScope(ScopeProject, cfg); err != nil {
+			t.Fatalf("UpsertScope recreate: %v", err)
+		}
+		if _, ok, _ := reg.ResolveAgentTool(ws, "mcp__h__v1_deleted"); ok {
+			t.Fatal("recreated server loaded deleted v1_deleted catalog")
+		}
+		if _, ok, _ := reg.ResolveAgentTool(ws, "mcp__h__ping"); ok {
+			t.Fatal("recreated server loaded deleted ping catalog")
+		}
+		cold := openColdD5Registry(t, ws, reg, stateDir)
+		defer cold.Close()
+		if _, ok, _ := cold.ResolveAgentTool(ws, "mcp__h__v1_deleted"); ok {
+			t.Fatal("cold reopen after recreate loaded deleted v1_deleted catalog")
+		}
+		if _, ok, _ := cold.ResolveAgentTool(ws, "mcp__h__ping"); ok {
+			t.Fatal("cold reopen after recreate loaded deleted ping catalog")
+		}
+	})
+
+	t.Run("stop_then_delete_scope_joins_persisting_writer", func(t *testing.T) {
+		stateDir := t.TempDir()
+		peer := newD5BarrierHTTPServer(t, []map[string]any{readToolSpec("ping", "v0 initial", true)})
+		reg, ws := newD5HTTPTestRegistry(t, peer.URL, stateDir)
+		defer reg.Close()
+		srv, err := reg.server("h", ws)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg, _ := srv.config()
+		catPath := reg.catalogPath(srv.key, cfg)
+		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+		defer cancel()
+
+		paused := make(chan struct{}, 1)
+		release := make(chan struct{})
+		var armed atomic.Bool
+		armed.Store(true)
+		setCommitBarrier(srv, func(_ uint64, tools []Tool) {
+			if len(tools) == 1 && tools[0].Name == "v1_stop_del" && armed.CompareAndSwap(true, false) {
+				paused <- struct{}{}
+				<-release
+			}
+		})
+		defer setCommitBarrier(srv, nil)
+
+		peer.update(func(p *d5BarrierHTTPServer) {
+			p.tools = []map[string]any{readToolSpec("v1_stop_del", "staged before stop+delete", true)}
+		})
+		v1ErrCh := make(chan error, 1)
+		go func() {
+			_, rerr := reg.RefreshTools(ctx, "h", ws)
+			v1ErrCh <- rerr
+		}()
+		select {
+		case <-paused:
+		case <-ctx.Done():
+			t.Fatal("writer did not reach pre-Rename barrier")
+		}
+
+		// Stop first (drains inFlightFetches), then DeleteScope concurrently before releasing writer.
+		genBefore := srv.generation()
+		stopErrCh := make(chan error, 1)
+		go func() { stopErrCh <- reg.Stop("h", ws) }()
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) && srv.generation() == genBefore {
+			time.Sleep(5 * time.Millisecond)
+		}
+		delErrCh := make(chan error, 1)
+		go func() { delErrCh <- reg.DeleteScope(ScopeProject, "h") }()
+		deadline = time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			srv.mu.Lock()
+			deleted := srv.deleted
+			srv.mu.Unlock()
+			if deleted {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		// DeleteScope must still wait on joinPersists until the paused writer settles!
+		select {
+		case err := <-delErrCh:
+			t.Fatalf("DeleteScope returned before paused Stop writer exited (err=%v)", err)
+		case <-time.After(40 * time.Millisecond):
+		}
+
+		close(release)
+		if err := <-delErrCh; err != nil {
+			t.Fatalf("DeleteScope failed: %v", err)
+		}
+		if err := <-stopErrCh; err != nil {
+			t.Fatalf("Stop failed: %v", err)
+		}
+		if err := <-v1ErrCh; err == nil {
+			t.Fatal("old RefreshTools falsely returned nil after Stop+DeleteScope")
+		}
+		if _, statErr := os.Stat(catPath); !os.IsNotExist(statErr) {
+			t.Fatalf("cache file %s exists after Stop+DeleteScope (statErr=%v)", catPath, statErr)
+		}
+		assertNoCatalogTmpFiles(t, catPath)
+	})
+}
+
+// TestD5CommitFencingReconfigureDuringOldWrite proves SOL-D5-AUTHORITY-POSTCHECK-01 Test C:
+// reconfiguring a server to a new endpoint or exposure while an old writer is paused before Rename
+// MUST prevent the old writer from overwriting the new configuration's cache, return a truthful
+// error to the old refresh (even if the new config has already persisted), and preserve the exact
+// new fingerprint and catalog on cold Registry reopen.
+func TestD5CommitFencingReconfigureDuringOldWrite(t *testing.T) {
+	t.Run("endpoint_reconfigure_fences_old_writer_even_after_new_config_persists", func(t *testing.T) {
+		stateDir := t.TempDir()
+		peer1 := newD5BarrierHTTPServer(t, []map[string]any{readToolSpec("ping", "v0 peer1", true)})
+		peer2 := newD5BarrierHTTPServer(t, []map[string]any{readToolSpec("peer2_tool", "authoritative peer2", true)})
+		reg, ws := newD5HTTPTestRegistry(t, peer1.URL, stateDir)
+		defer reg.Close()
+		srv, err := reg.server("h", ws)
+		if err != nil {
+			t.Fatal(err)
+		}
+		oldCfg, _ := srv.config()
+		catPath := reg.catalogPath(srv.key, oldCfg)
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+
+		// Pause ONLY the old-config writer ("old_v1") strictly before Rename.
+		paused := make(chan struct{}, 1)
+		release := make(chan struct{})
+		var armed atomic.Bool
+		armed.Store(true)
+		setCommitBarrier(srv, func(_ uint64, tools []Tool) {
+			if len(tools) == 1 && tools[0].Name == "old_v1" && armed.CompareAndSwap(true, false) {
+				paused <- struct{}{}
+				<-release
+			}
+		})
+		defer setCommitBarrier(srv, nil)
+
+		peer1.update(func(p *d5BarrierHTTPServer) {
+			p.tools = []map[string]any{readToolSpec("old_v1", "old endpoint staged", true)}
+		})
+		oldRefreshErrCh := make(chan error, 1)
+		go func() {
+			_, rerr := reg.RefreshTools(ctx, "h", ws)
+			oldRefreshErrCh <- rerr
+		}()
+		select {
+		case <-paused:
+		case <-ctx.Done():
+			t.Fatal("old-config writer did not reach pre-Rename barrier")
+		}
+
+		// Reconfigure to peer2 while old_v1 writer is paused before Rename.
+		newCfg := oldCfg
+		newCfg.URL = peer2.URL
+		upsertErrCh := make(chan error, 1)
+		go func() {
+			upsertErrCh <- reg.UpsertScope(ScopeProject, newCfg)
+		}()
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			curCfg, _ := srv.config()
+			if curCfg.URL == peer2.URL {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		if curCfg, _ := srv.config(); curCfg.URL != peer2.URL {
+			t.Fatal("UpsertScope did not apply new endpoint config")
+		}
+
+		// Persist the NEW configuration's catalog BEFORE releasing the paused old-config writer!
+		newTools, err := reg.RefreshTools(ctx, "h", ws)
+		if err != nil || len(newTools) != 1 || newTools[0].Name != "peer2_tool" {
+			t.Fatalf("new-config RefreshTools failed while old writer paused: tools=%+v err=%v", newTools, err)
+		}
+
+		// Now release the paused old-config writer.
+		close(release)
+		if err := <-upsertErrCh; err != nil {
+			t.Fatalf("UpsertScope failed: %v", err)
+		}
+		if err := <-oldRefreshErrCh; err == nil {
+			t.Fatal("old-config RefreshTools falsely returned nil after reconfiguration (even after new config persisted)")
+		}
+		assertNoCatalogTmpFiles(t, catPath)
+
+		// Verify disk cache still holds the NEW configuration's exact fingerprint and catalog.
+		file, ok := readCatalogFile(catPath)
+		if !ok {
+			t.Fatalf("expected new-config catalog file at %s", catPath)
+		}
+		wantFP := catalogFingerprint(newCfg, ScopeProject)
+		if file.Fingerprint != wantFP || len(file.Tools) != 1 || file.Tools[0].Name != "peer2_tool" {
+			t.Fatalf("disk catalog corrupted by old writer: fp=%s wantFP=%s tools=%+v", file.Fingerprint, wantFP, file.Tools)
+		}
+
+		// Cold-reopen Registry and verify exact new fingerprint and catalog.
+		if err := reg.Close(); err != nil {
+			t.Fatal(err)
+		}
+		cold := openColdD5Registry(t, ws, reg, stateDir)
+		defer cold.Close()
+		b, ok, _ := cold.ResolveAgentTool(ws, "mcp__h__peer2_tool")
+		if !ok || b.Description != "authoritative peer2" {
+			t.Fatalf("cold reopen missing peer2_tool: ok=%v %+v", ok, b)
+		}
+		if _, oldOK, _ := cold.ResolveAgentTool(ws, "mcp__h__old_v1"); oldOK {
+			t.Fatal("cold reopen exposed stale old_v1 after reconfiguration")
+		}
+	})
+
+	t.Run("exposure_only_edit_re_stages_instead_of_writing_stale_fingerprint", func(t *testing.T) {
+		stateDir := t.TempDir()
+		peer := newD5BarrierHTTPServer(t, []map[string]any{readToolSpec("ping", "v0", true)})
+		reg, ws := newD5HTTPTestRegistry(t, peer.URL, stateDir)
+		defer reg.Close()
+		srv, err := reg.server("h", ws)
+		if err != nil {
+			t.Fatal(err)
+		}
+		oldCfg, _ := srv.config()
+		catPath := reg.catalogPath(srv.key, oldCfg)
+		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+		defer cancel()
+
+		paused := make(chan struct{}, 1)
+		release := make(chan struct{})
+		var armed atomic.Bool
+		armed.Store(true)
+		setCommitBarrier(srv, func(_ uint64, tools []Tool) {
+			if len(tools) == 1 && tools[0].Name == "v1_exposure" && armed.CompareAndSwap(true, false) {
+				paused <- struct{}{}
+				<-release
+			}
+		})
+		defer setCommitBarrier(srv, nil)
+
+		peer.update(func(p *d5BarrierHTTPServer) {
+			p.tools = []map[string]any{readToolSpec("v1_exposure", "updated tools", true)}
+		})
+		v1ErrCh := make(chan error, 1)
+		go func() {
+			_, rerr := reg.RefreshTools(ctx, "h", ws)
+			v1ErrCh <- rerr
+		}()
+		select {
+		case <-paused:
+		case <-ctx.Done():
+			t.Fatal("writer did not reach pre-Rename barrier")
+		}
+
+		// Perform an exposure-only edit (Tools permission override; sameSpawnConfig stays true,
+		// project catalogFingerprint changes from -> to and rerecordCatalogs runs).
+		newCfg := oldCfg
+		newCfg.Tools = map[string]ToolConfig{"v1_exposure": {Permission: PermissionWrite}}
+		if err := reg.UpsertScope(ScopeProject, newCfg); err != nil {
+			t.Fatalf("UpsertScope exposure edit failed: %v", err)
+		}
+
+		// Release writer: MUST detect fingerprint mismatch, discard stale temp file, re-stage with
+		// new fingerprint, and commit v1_exposure under newCfg's fingerprint!
+		close(release)
+		if err := <-v1ErrCh; err != nil {
+			t.Fatalf("exposure-only edit racing writer should re-stage cleanly, got err=%v", err)
+		}
+		assertNoCatalogTmpFiles(t, catPath)
+		if err := reg.Close(); err != nil {
+			t.Fatal(err)
+		}
+		cold := openColdD5Registry(t, ws, reg, stateDir)
+		defer cold.Close()
+		b, ok, _ := cold.ResolveAgentTool(ws, "mcp__h__v1_exposure")
+		if !ok || b.Permission != PermissionWrite {
+			t.Fatalf("cold reopen after exposure edit expected v1_exposure with write permission, got ok=%v %+v", ok, b)
+		}
+	})
+}
+
+// TestD5CommitFencingEmptyCatalogInteraction proves SOL-D5-AUTHORITY-POSTCHECK-01 Test D:
+//   - An older non-empty writer paused before Rename NEVER resurrects retired tools after an
+//     authoritative empty catalog supersedes it;
+//   - A newer fetch failure during an empty-catalog removal reports a truthful error without
+//     resurrecting retired tools on cold reopen;
+//   - DeleteScope during an empty-catalog removal joins cleanly, leaves the cache absent, and
+//     prevents recreating the server from loading any retired tools.
+func TestD5CommitFencingEmptyCatalogInteraction(t *testing.T) {
+	t.Run("older_non_empty_writer_cannot_resurrect_after_authoritative_empty_catalog", func(t *testing.T) {
+		stateDir := t.TempDir()
+		peer := newD5BarrierHTTPServer(t, []map[string]any{readToolSpec("ping", "v0 initial", true)})
+		reg, ws := newD5HTTPTestRegistry(t, peer.URL, stateDir)
+		defer reg.Close()
+		srv, err := reg.server("h", ws)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg, _ := srv.config()
+		catPath := reg.catalogPath(srv.key, cfg)
+		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+		defer cancel()
+
+		// Pause ONLY the non-empty writer ("retired_tool") strictly before Rename; allow the newer
+		// empty-catalog writer (len(tools)==0) to commit immediately while non-empty writer is paused!
+		paused := make(chan struct{}, 1)
+		release := make(chan struct{})
+		var armed atomic.Bool
+		armed.Store(true)
+		setCommitBarrier(srv, func(_ uint64, tools []Tool) {
+			if len(tools) == 1 && tools[0].Name == "retired_tool" && armed.CompareAndSwap(true, false) {
+				paused <- struct{}{}
+				<-release
+			}
+		})
+		defer setCommitBarrier(srv, nil)
+
+		peer.update(func(p *d5BarrierHTTPServer) {
+			p.tools = []map[string]any{readToolSpec("retired_tool", "soon retired", true)}
+		})
+		oldWriterDone := make(chan error, 1)
+		go func() {
+			_, rerr := reg.RefreshTools(ctx, "h", ws)
+			oldWriterDone <- rerr
+		}()
+		select {
+		case <-paused:
+		case <-ctx.Done():
+			t.Fatal("older non-empty writer did not reach pre-Rename barrier")
+		}
+
+		// Newer refresh returns authoritative empty catalog and commits removal while old writer is paused!
+		peer.update(func(p *d5BarrierHTTPServer) { p.tools = []map[string]any{} })
+		emptyTools, err := reg.RefreshTools(ctx, "h", ws)
+		if err != nil || len(emptyTools) != 0 {
+			t.Fatalf("empty RefreshTools failed while non-empty writer paused: tools=%+v err=%v", emptyTools, err)
+		}
+		if _, statErr := os.Stat(catPath); !os.IsNotExist(statErr) {
+			t.Fatalf("expected catalog file removed after empty refresh, statErr=%v", statErr)
+		}
+
+		// Release the older non-empty writer: MUST NOT rename its staged file or resurrect retired_tool!
+		close(release)
+		<-oldWriterDone
+		assertNoCatalogTmpFiles(t, catPath)
+		if _, statErr := os.Stat(catPath); !os.IsNotExist(statErr) {
+			t.Fatalf("older non-empty writer resurrected catalog file %s after authoritative empty catalog!", catPath)
+		}
+		if err := reg.Close(); err != nil {
+			t.Fatal(err)
+		}
+		cold := openColdD5Registry(t, ws, reg, stateDir)
+		defer cold.Close()
+		if tools, err := cold.AgentTools(ws); err != nil || len(tools) != 0 {
+			t.Fatalf("cold reopen after empty catalog exposed resurrected tools: %+v err=%v", tools, err)
+		}
+	})
+
+	t.Run("failure_during_empty_catalog_write_truthful_error_and_no_resurrection", func(t *testing.T) {
+		stateDir := t.TempDir()
+		peer := newD5BarrierHTTPServer(t, []map[string]any{readToolSpec("retired_v0", "initial non-empty", true)})
+		var failNextList atomic.Bool
+		wrapped := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			body, _ := io.ReadAll(r.Body)
+			r.Body = io.NopCloser(strings.NewReader(string(body)))
+			var req struct {
+				ID     json.RawMessage `json:"id"`
+				Method string          `json:"method"`
+			}
+			_ = json.Unmarshal(body, &req)
+			if req.Method == "tools/list" && failNextList.CompareAndSwap(true, false) {
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"jsonrpc": "2.0",
+					"id":      req.ID,
+					"error":   map[string]any{"code": -32000, "message": "newer listing failed after empty"},
+				})
+				return
+			}
+			peer.handle(w, r)
+		}))
+		defer wrapped.Close()
+
+		reg, ws := newD5HTTPTestRegistry(t, wrapped.URL, stateDir)
+		defer reg.Close()
+		srv, err := reg.server("h", ws)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg, _ := srv.config()
+		catPath := reg.catalogPath(srv.key, cfg)
+		if _, err := os.Stat(catPath); err != nil {
+			t.Fatalf("expected initial catalog at %s: %v", catPath, err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+		defer cancel()
+
+		paused := make(chan struct{}, 1)
+		release := make(chan struct{})
+		var armed atomic.Bool
+		armed.Store(true)
+		setCommitBarrier(srv, func(_ uint64, tools []Tool) {
+			if len(tools) == 0 && armed.CompareAndSwap(true, false) {
+				paused <- struct{}{}
+				<-release
+			}
+		})
+		defer setCommitBarrier(srv, nil)
+
+		peer.update(func(p *d5BarrierHTTPServer) { p.tools = []map[string]any{} })
+		emptyErrCh := make(chan error, 1)
+		go func() {
+			_, rerr := reg.RefreshTools(ctx, "h", ws)
+			emptyErrCh <- rerr
+		}()
+		select {
+		case <-paused:
+		case <-ctx.Done():
+			t.Fatal("empty writer did not reach pre-commit barrier")
+		}
+		srv.mu.Lock()
+		emptyRev := srv.catalogContentRev
+		srv.mu.Unlock()
+
+		// Start a newer tools/list request and fail it while empty removal is paused.
+		failNextList.Store(true)
+		if _, err := reg.RefreshTools(ctx, "h", ws); err == nil {
+			t.Fatal("expected newer RefreshTools to fail")
+		}
+
+		// Release empty writer: must report truthful error, NOT advance persistedContentRev, and
+		// cold reopen must NOT resurrect retired_v0!
+		close(release)
+		if err := <-emptyErrCh; err == nil {
+			t.Fatal("empty RefreshTools falsely returned nil after newer failure before commit")
+		}
+		srv.mu.Lock()
+		persistedAfter := srv.persistedContentRev
+		srv.mu.Unlock()
+		if persistedAfter >= emptyRev {
+			t.Fatalf("persistedContentRev advanced to %d (>= %d) despite newer failure", persistedAfter, emptyRev)
+		}
+		coldAfterFail := openColdD5Registry(t, ws, reg, stateDir)
+		if _, ok, _ := coldAfterFail.ResolveAgentTool(ws, "mcp__h__retired_v0"); ok {
+			_ = coldAfterFail.Close()
+			t.Fatal("cold reopen resurrected retired_v0 after empty catalog became authoritative")
+		}
+		_ = coldAfterFail.Close()
+
+		// Subsequent fresh refresh restores authoritative state cleanly.
+		peer.update(func(p *d5BarrierHTTPServer) {
+			p.tools = []map[string]any{readToolSpec("fresh_after_empty", "recovered", true)}
+		})
+		if _, err := reg.RefreshTools(ctx, "h", ws); err != nil {
+			t.Fatalf("recovery RefreshTools failed: %v", err)
+		}
+		if err := reg.Close(); err != nil {
+			t.Fatal(err)
+		}
+		coldRecovered := openColdD5Registry(t, ws, reg, stateDir)
+		defer coldRecovered.Close()
+		if _, ok, _ := coldRecovered.ResolveAgentTool(ws, "mcp__h__fresh_after_empty"); !ok {
+			t.Fatal("cold reopen after recovery missing fresh_after_empty")
+		}
+	})
+
+	t.Run("delete_scope_during_empty_catalog_write", func(t *testing.T) {
+		stateDir := t.TempDir()
+		peer := newD5BarrierHTTPServer(t, []map[string]any{readToolSpec("retired_v0", "initial", true)})
+		reg, ws := newD5HTTPTestRegistry(t, peer.URL, stateDir)
+		defer reg.Close()
+		srv, err := reg.server("h", ws)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg, _ := srv.config()
+		catPath := reg.catalogPath(srv.key, cfg)
+		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+		defer cancel()
+
+		paused := make(chan struct{}, 1)
+		release := make(chan struct{})
+		var armed atomic.Bool
+		armed.Store(true)
+		setCommitBarrier(srv, func(_ uint64, tools []Tool) {
+			if len(tools) == 0 && armed.CompareAndSwap(true, false) {
+				paused <- struct{}{}
+				<-release
+			}
+		})
+		defer setCommitBarrier(srv, nil)
+
+		peer.update(func(p *d5BarrierHTTPServer) { p.tools = []map[string]any{} })
+		emptyErrCh := make(chan error, 1)
+		go func() {
+			_, rerr := reg.RefreshTools(ctx, "h", ws)
+			emptyErrCh <- rerr
+		}()
+		select {
+		case <-paused:
+		case <-ctx.Done():
+			t.Fatal("empty writer did not reach pre-commit barrier")
+		}
+
+		delErrCh := make(chan error, 1)
+		go func() { delErrCh <- reg.DeleteScope(ScopeProject, "h") }()
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			srv.mu.Lock()
+			deleted := srv.deleted
+			srv.mu.Unlock()
+			if deleted {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+
+		close(release)
+		if err := <-delErrCh; err != nil {
+			t.Fatalf("DeleteScope failed: %v", err)
+		}
+		if err := <-emptyErrCh; err == nil {
+			t.Fatal("empty RefreshTools falsely returned nil after DeleteScope")
+		}
+		if _, statErr := os.Stat(catPath); !os.IsNotExist(statErr) {
+			t.Fatalf("catalog file %s still exists after DeleteScope (statErr=%v)", catPath, statErr)
+		}
+		if err := reg.UpsertScope(ScopeProject, cfg); err != nil {
+			t.Fatalf("UpsertScope recreate: %v", err)
+		}
+		if _, ok, _ := reg.ResolveAgentTool(ws, "mcp__h__retired_v0"); ok {
+			t.Fatal("recreated server loaded retired_v0 after DeleteScope")
+		}
+	})
+}

@@ -53,8 +53,11 @@ func lastIndexByte(value string, b byte) int {
 }
 
 // loadCatalog reads the catalog a previous start recorded, when its fingerprint still matches the
-// definition in scope.
+// definition in scope. Serialized with catalogDiskMu so readers never observe half-committed,
+// half-rerecorded, or concurrently forgotten state.
 func (r *Registry) loadCatalog(key string, cfg Config, scope string) ([]Tool, bool) {
+	r.catalogDiskMu.Lock()
+	defer r.catalogDiskMu.Unlock()
 	path := r.catalogPath(key, cfg)
 	if path == "" {
 		return nil, false
@@ -66,27 +69,102 @@ func (r *Registry) loadCatalog(key string, cfg Config, scope string) ([]Tool, bo
 	return file.Tools, len(file.Tools) > 0
 }
 
-// saveCatalog persists a tool list (or removes any stale persisted catalog when tools is empty)
-// and returns any filesystem or encoding error so callers can surface durable persistence failures
-// without silently treating an unpersisted update as durable.
-func (r *Registry) saveCatalog(key string, cfg Config, scope string, tools []Tool) error {
+// stagedCatalogFile holds a private, fully written temporary catalog file ready for atomic Rename
+// inside the persistence commit boundary (or marks an empty-catalog deletion for os.Remove).
+type stagedCatalogFile struct {
+	path        string
+	tmpPath     string
+	fingerprint string
+	empty       bool
+}
+
+func (st *stagedCatalogFile) cleanup() {
+	if st != nil && st.tmpPath != "" {
+		_ = os.Remove(st.tmpPath)
+		st.tmpPath = ""
+	}
+}
+
+// stageCatalog prepares a private temp file (or empty deletion intent) completely outside r.mu,
+// s.mu, and r.catalogDiskMu so slow encoding/disk I/O never blocks authority transitions while
+// keeping final publication strictly serialized inside commitStagedCatalogLocked.
+func (r *Registry) stageCatalog(key string, cfg Config, scope string, tools []Tool) (*stagedCatalogFile, error) {
+	fp := catalogFingerprint(cfg, scope)
 	path := r.catalogPath(key, cfg)
 	if path == "" {
-		return nil
+		return &stagedCatalogFile{fingerprint: fp}, nil
 	}
 	if len(tools) == 0 {
-		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return &stagedCatalogFile{
+			path:        path,
+			fingerprint: fp,
+			empty:       true,
+		}, nil
+	}
+	tmp, err := stageCatalogFile(path, catalogFile{
+		Version:     catalogVersion,
+		ServerID:    cfg.ID,
+		Fingerprint: fp,
+		RecordedAt:  time.Now().UTC(),
+		Tools:       tools,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &stagedCatalogFile{
+		path:        path,
+		tmpPath:     tmp,
+		fingerprint: fp,
+	}, nil
+}
+
+// commitStagedCatalogLocked executes the final atomic publication (Rename or Remove) of a staged
+// catalog file. Caller holds r.catalogDiskMu (and in flushCatalogPersistence, r.mu -> s.mu ->
+// r.catalogDiskMu) so final publication is atomic with authority verification.
+func (r *Registry) commitStagedCatalogLocked(st *stagedCatalogFile) error {
+	if st == nil || st.path == "" {
+		return nil
+	}
+	if st.empty {
+		if err := os.Remove(st.path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 		return nil
 	}
-	return writeCatalogFile(path, catalogFile{
-		Version:     catalogVersion,
-		ServerID:    cfg.ID,
-		Fingerprint: catalogFingerprint(cfg, scope),
-		RecordedAt:  time.Now().UTC(),
-		Tools:       tools,
-	})
+	if err := os.Rename(st.tmpPath, st.path); err != nil {
+		st.cleanup()
+		return err
+	}
+	st.tmpPath = ""
+	return nil
+}
+
+// removeCatalogIfFingerprintLocked removes path only when it holds a catalog recorded for the
+// exact (serverID, fingerprint), preventing retired tools from resurrecting after an authoritative
+// empty catalog without risking another scope's or configuration's cache. Caller holds r.catalogDiskMu.
+func (r *Registry) removeCatalogIfFingerprintLocked(path, serverID, fingerprint string) {
+	if path == "" {
+		return
+	}
+	file, ok := readCatalogFile(path)
+	if !ok || file.ServerID != serverID || file.Fingerprint != fingerprint {
+		return
+	}
+	_ = os.Remove(path)
+}
+
+// saveCatalog persists a tool list (or removes any stale persisted catalog when tools is empty)
+// and returns any filesystem or encoding error so callers can surface durable persistence failures
+// without silently treating an unpersisted update as durable.
+func (r *Registry) saveCatalog(key string, cfg Config, scope string, tools []Tool) error {
+	staged, err := r.stageCatalog(key, cfg, scope, tools)
+	if err != nil {
+		return err
+	}
+	defer staged.cleanup()
+	r.catalogDiskMu.Lock()
+	defer r.catalogDiskMu.Unlock()
+	return r.commitStagedCatalogLocked(staged)
 }
 
 // rerecordCatalogs moves the catalogs recorded for before, in every workspace, to after's fingerprint
@@ -103,6 +181,8 @@ func (r *Registry) rerecordCatalogs(before, after Config, scope string) {
 	if from == to || catalogFingerprint(before, ScopeGlobal) != catalogFingerprint(after, ScopeGlobal) {
 		return
 	}
+	r.catalogDiskMu.Lock()
+	defer r.catalogDiskMu.Unlock()
 	for _, path := range r.recordedCatalogPaths(after.ID) {
 		file, ok := readCatalogFile(path)
 		if !ok || file.ServerID != after.ID || file.Fingerprint != from {
@@ -121,6 +201,8 @@ func (r *Registry) forgetCatalogsFor(cfg Config, scope string) {
 		scope = ScopeProject
 	}
 	want := catalogFingerprint(cfg, scope)
+	r.catalogDiskMu.Lock()
+	defer r.catalogDiskMu.Unlock()
 	for _, path := range r.recordedCatalogPaths(cfg.ID) {
 		file, ok := readCatalogFile(path)
 		if !ok || file.ServerID != cfg.ID || file.Fingerprint != want {
@@ -160,23 +242,23 @@ func readCatalogFile(path string) (catalogFile, bool) {
 	return file, true
 }
 
-// writeCatalogFile replaces one recorded catalog atomically; a failure cleans up any temporary
-// file, leaves any previous catalog intact, and returns the error.
-func writeCatalogFile(path string, file catalogFile) error {
+// stageCatalogFile marshals and writes one recorded catalog into a private 0600 temporary file in
+// path's directory without renaming it into place; any failure removes the temporary file.
+func stageCatalogFile(path string, file catalogFile) (string, error) {
 	raw, err := json.Marshal(file)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if len(raw) > MaxCatalogBytes {
-		return fmt.Errorf("mcp catalog for %s exceeds %d bytes", file.ServerID, MaxCatalogBytes)
+		return "", fmt.Errorf("mcp catalog for %s exceeds %d bytes", file.ServerID, MaxCatalogBytes)
 	}
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
+		return "", err
 	}
 	tmpFile, err := os.CreateTemp(dir, filepath.Base(path)+".*.tmp")
 	if err != nil {
-		return err
+		return "", err
 	}
 	tmp := tmpFile.Name()
 	cleanupTmp := func() {
@@ -185,14 +267,24 @@ func writeCatalogFile(path string, file catalogFile) error {
 	}
 	if _, err := tmpFile.Write(raw); err != nil {
 		cleanupTmp()
-		return err
+		return "", err
 	}
 	if err := tmpFile.Close(); err != nil {
 		_ = os.Remove(tmp)
-		return err
+		return "", err
 	}
 	if err := os.Chmod(tmp, 0o600); err != nil {
 		_ = os.Remove(tmp)
+		return "", err
+	}
+	return tmp, nil
+}
+
+// writeCatalogFile replaces one recorded catalog atomically; a failure cleans up any temporary
+// file, leaves any previous catalog intact, and returns the error.
+func writeCatalogFile(path string, file catalogFile) error {
+	tmp, err := stageCatalogFile(path, file)
+	if err != nil {
 		return err
 	}
 	if err := os.Rename(tmp, path); err != nil {

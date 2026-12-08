@@ -171,6 +171,12 @@ type Registry struct {
 	// stateDir is where tool catalogs are persisted; empty keeps them in memory only.
 	stateDir string
 
+	// catalogDiskMu serializes every catalog file commit (Rename/Remove), read (loadCatalog),
+	// rerecord (rerecordCatalogs), and deletion (forgetCatalogsFor) across all server instances in
+	// this registry. Global lock order:
+	//   s.catalogSaveMu -> r.mu -> s.mu -> r.catalogDiskMu -> r.stateMu
+	catalogDiskMu sync.Mutex
+
 	mu             sync.Mutex
 	globalConfigs  map[string]Config
 	projectConfigs map[string]Config
@@ -428,10 +434,12 @@ func (r *Registry) UpsertScope(scope string, cfg Config) error {
 		for k, v := range diskConfigs {
 			target[k] = v
 		}
-		if existed {
-			r.rerecordCatalogs(previous, cfg, scope)
-		}
+		// Update server authority BEFORE mutating disk catalogs under catalogDiskMu so any
+		// in-flight writer is fenced atomically at its commit gate before rerecord/forget runs.
 		stopped := r.reconfigureLocked(cfg.ID)
+		if existed {
+			r.reconcileCatalogsOnUpdateLocked(previous, cfg, scope)
+		}
 		link := r.linkLocked(scope, stopped)
 		r.mu.Unlock()
 		return r.claim(link)
@@ -442,12 +450,12 @@ func (r *Registry) UpsertScope(scope string, cfg Config) error {
 	}
 	previous, existed := target[cfg.ID]
 	target[cfg.ID] = cfg
+	stopped := r.reconfigureLocked(cfg.ID)
 	if existed {
 		// The host's own edit: a catalog the previous definition recorded serves the new one when only
-		// the exposure changed.
-		r.rerecordCatalogs(previous, cfg, scope)
+		// the exposure changed; a spawn/endpoint edit retires the old definition's disk catalog.
+		r.reconcileCatalogsOnUpdateLocked(previous, cfg, scope)
 	}
-	stopped := r.reconfigureLocked(cfg.ID)
 	link := r.linkLocked(scope, stopped)
 	r.mu.Unlock()
 	// A process the old entry started is closed outside the registry lock, after the sessions it opened:
@@ -545,15 +553,7 @@ func (r *Registry) PrepareReloadScope(scope string, configs map[string]Config) (
 		cfg.BlockedByTrust = false
 		next[id] = cfg
 	}
-	var stopped []release
-	for id, prev := range target {
-		after, stillExists := next[id]
-		if !stillExists {
-			r.forgetCatalogsFor(prev, scope)
-		} else {
-			r.rerecordCatalogs(prev, after, scope)
-		}
-	}
+	prevConfigs := maps.Clone(target)
 	changedIDs := make(map[string]bool, len(target)+len(next))
 	for id := range target {
 		changedIDs[id] = true
@@ -566,6 +566,7 @@ func (r *Registry) PrepareReloadScope(scope string, configs map[string]Config) (
 	} else {
 		r.projectConfigs = next
 	}
+	var stopped []release
 	for id := range changedIDs {
 		if _, existsGlobal := r.globalConfigs[id]; !existsGlobal {
 			if _, existsProject := r.projectConfigs[id]; !existsProject {
@@ -574,6 +575,14 @@ func (r *Registry) PrepareReloadScope(scope string, configs map[string]Config) (
 			}
 		}
 		stopped = append(stopped, r.reconfigureLocked(id)...)
+	}
+	for id, prev := range prevConfigs {
+		after, stillExists := next[id]
+		if !stillExists {
+			r.forgetCatalogsFor(prev, scope)
+		} else {
+			r.reconcileCatalogsOnUpdateLocked(prev, after, scope)
+		}
 	}
 	link := r.linkLocked(scope, stopped)
 	r.mu.Unlock()
@@ -619,6 +628,32 @@ func (r *Registry) scopeLocked(scope string) (map[string]Config, string, error) 
 	default:
 		return nil, "", errors.New("mcp config scope must be global or project")
 	}
+}
+
+// configStillMatchesLocked reports whether the registry still holds a configuration in scope for
+// cfg.ID whose spawn definition matches cfg. Caller holds r.mu.
+func (r *Registry) configStillMatchesLocked(cfg Config, scope string) bool {
+	switch scope {
+	case ScopeGlobal:
+		cur, ok := r.globalConfigs[cfg.ID]
+		return ok && sameSpawnConfig(cur, cfg)
+	case ScopeProject, "":
+		cur, ok := r.projectConfigs[cfg.ID]
+		return ok && sameSpawnConfig(cur, cfg)
+	default:
+		return false
+	}
+}
+
+// reconcileCatalogsOnUpdateLocked updates or retires recorded disk catalogs for an edited entry
+// atomically under r.mu -> r.catalogDiskMu: exposure-only project edits re-fingerprint the catalog,
+// whereas spawn/endpoint edits retire the previous definition's catalog without touching other scopes.
+func (r *Registry) reconcileCatalogsOnUpdateLocked(previous, after Config, scope string) {
+	if catalogFingerprint(previous, ScopeGlobal) != catalogFingerprint(after, ScopeGlobal) {
+		r.forgetCatalogsFor(previous, scope)
+		return
+	}
+	r.rerecordCatalogs(previous, after, scope)
 }
 
 // reconfigureLocked re-reads the effective configuration of one id into the lifecycle table, so a
