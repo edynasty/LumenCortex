@@ -642,13 +642,13 @@ func (r *Registry) reconfigureLocked(id string) []release {
 	return stopped
 }
 
-// stopServersLocked forgets the lifecycle entries of one id, returning the clients to close after the
-// registry lock is released.
+// stopServersLocked forgets the lifecycle entries of one deleted id, returning the clients to close
+// after the registry lock is released.
 func (r *Registry) stopServersLocked(id string) []release {
 	var stopped []release
 	for key, srv := range r.servers {
 		if strings.HasSuffix(key, "\x00"+id) {
-			stopped = append(stopped, srv.detach())
+			stopped = append(stopped, srv.detachDeleted())
 			delete(r.servers, key)
 		}
 	}
@@ -692,7 +692,7 @@ func (r *Registry) pruneServersLocked() {
 	candidates := make([]candidate, 0, len(r.servers))
 	for key, srv := range r.servers {
 		srv.mu.Lock()
-		running := srv.current != nil || len(srv.startGens) != 0 || srv.startCleanupErr != nil
+		running := srv.current != nil || len(srv.startGens) != 0 || srv.startCleanupErr != nil || srv.persistWaiters > 0
 		used := srv.lastUsed.UnixNano()
 		srv.mu.Unlock()
 		if running {
@@ -709,7 +709,7 @@ func (r *Registry) pruneServersLocked() {
 		// start without r.mu. Mark it removed before dropping the registry's reference.
 		srv := r.servers[entry.key]
 		srv.mu.Lock()
-		if srv.current != nil || len(srv.startGens) != 0 || srv.startCleanupErr != nil {
+		if srv.current != nil || len(srv.startGens) != 0 || srv.startCleanupErr != nil || srv.persistWaiters > 0 {
 			srv.mu.Unlock()
 			continue
 		}
