@@ -1622,6 +1622,10 @@ func TestGitDiffPairWP7ReplacementObjectIntegrity(t *testing.T) {
 		if !ws.OK || ws.Head != origCommit {
 			t.Fatalf("SnapshotWorkspace mismatch: %+v", ws)
 		}
+		wsState, wsOK := svc.WorkspaceState(ctx)
+		if !wsOK || wsState != origCommit+"\x00" {
+			t.Fatalf("WorkspaceState saw spurious replacement diff: ok=%v token=%q", wsOK, wsState)
+		}
 		changed, err := svc.GitChangedFilesBetween(ctx, c1, origCommit)
 		if err != nil {
 			t.Fatalf("GitChangedFilesBetween: %v", err)

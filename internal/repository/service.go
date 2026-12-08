@@ -202,13 +202,15 @@ func (s *Service) GitStatus(ctx context.Context) (GitStatus, error) {
 // state cannot be read whole (outside git, a git error, a status larger than MaxStatusBytes); callers
 // then assume a change.
 func (s *Service) WorkspaceState(ctx context.Context) (token string, ok bool) {
+	// Optional locks and replacement-object interpretation are disabled via sanitizedGitEnv so
+	// rev-parse and status keep their direct subcommand argv shape while ignoring refs/replace.
 	head, _, err := runBoundedExactEnv(ctx, s.workspace, 256, sanitizedGitEnv(), snapshotGit(),
-		noReplaceGitArgs("rev-parse", "--verify", "-q", "HEAD")...)
+		"rev-parse", "--verify", "-q", "HEAD")
 	if err != nil {
 		return "", false
 	}
 	raw, truncated, err := runBoundedExactEnv(ctx, s.workspace, MaxStatusBytes, sanitizedGitEnv(), snapshotGit(),
-		noReplaceGitArgs("status", "--porcelain=v1", "-z", "--untracked-files=all")...)
+		"status", "--porcelain=v1", "-z", "--untracked-files=all")
 	if err != nil || truncated {
 		return "", false
 	}
