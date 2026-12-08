@@ -158,7 +158,9 @@ func (s *Set) registerMCPTools() {
 					req.ExpectedScope = exp.Scope
 					req.ExpectedInstance = exp.ServerInstanceID
 					req.ExpectedGen = exp.ServerGen
+					req.ExpectedCatalogGen = exp.CatalogGen
 				}
+				req.VerifyCatalogFresh = constraint.RequireReplayEligible
 			}
 			req.AllowTool = func(live mcp.AgentTool) error {
 				livePerm := mcpEffectiveToolPermission(live)

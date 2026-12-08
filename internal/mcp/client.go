@@ -34,6 +34,10 @@ var (
 // server that does not is signalled.
 const closeGrace = 2 * time.Second
 
+type clientOptions struct {
+	onToolsListChanged func()
+}
+
 type Client struct {
 	cfg         Config
 	cmd         *exec.Cmd
@@ -43,6 +47,8 @@ type Client struct {
 	stdin       io.WriteCloser
 	stdout      *bufio.Reader
 	cancel      context.CancelFunc
+
+	onToolsListChanged func()
 
 	writeMu   sync.Mutex
 	pendingMu sync.Mutex
@@ -62,6 +68,10 @@ type Client struct {
 }
 
 func Start(ctx context.Context, cfg Config) (*Client, error) {
+	return startClient(ctx, cfg, clientOptions{})
+}
+
+func startClient(ctx context.Context, cfg Config, opts clientOptions) (*Client, error) {
 	if strings.TrimSpace(cfg.ID) == "" {
 		return nil, errors.New("mcp server id is required")
 	}
@@ -135,15 +145,16 @@ func Start(ctx context.Context, cfg Config) (*Client, error) {
 	}
 
 	client := &Client{
-		cfg:         cfg,
-		cmd:         cmd,
-		process:     process,
-		processDone: make(chan struct{}),
-		stdin:       stdin,
-		stdout:      bufio.NewReaderSize(stdoutPipe, 64<<10),
-		cancel:      cancel,
-		pending:     make(map[int64]chan response),
-		done:        make(chan struct{}),
+		cfg:                cfg,
+		cmd:                cmd,
+		process:            process,
+		processDone:        make(chan struct{}),
+		stdin:              stdin,
+		stdout:             bufio.NewReaderSize(stdoutPipe, 64<<10),
+		cancel:             cancel,
+		onToolsListChanged: opts.onToolsListChanged,
+		pending:            make(map[int64]chan response),
+		done:               make(chan struct{}),
 	}
 	go client.readLoop(stderr)
 	go func() {
@@ -468,6 +479,8 @@ func (c *Client) readLoop(stderr *boundedBuffer) {
 		if msg.Method != "" {
 			if len(msg.ID) > 0 && string(msg.ID) != "null" {
 				c.handleServerRequest(msg)
+			} else {
+				c.handleServerNotification(msg)
 			}
 			continue
 		}
@@ -492,6 +505,15 @@ func (c *Client) readLoop(stderr *boundedBuffer) {
 		} else {
 			ch <- response{result: msg.Result}
 		}
+	}
+}
+
+func (c *Client) handleServerNotification(msg envelope) {
+	if msg.Method != "notifications/tools/list_changed" && msg.Method != "tools/list_changed" {
+		return
+	}
+	if c.onToolsListChanged != nil && !c.closed.Load() {
+		c.onToolsListChanged()
 	}
 }
 

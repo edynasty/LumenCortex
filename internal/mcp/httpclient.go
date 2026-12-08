@@ -42,12 +42,18 @@ type HTTPClient struct {
 	toolsMu sync.RWMutex
 	tools   []Tool
 
+	onToolsListChanged func()
+
 	closed atomic.Bool
 }
 
 // startHTTPClient connects to a Streamable HTTP endpoint and performs the MCP handshake. ctx bounds
 // the handshake only; later requests carry their own deadline.
 func startHTTPClient(ctx context.Context, cfg Config) (*HTTPClient, error) {
+	return startHTTPClientWithOptions(ctx, cfg, clientOptions{})
+}
+
+func startHTTPClientWithOptions(ctx context.Context, cfg Config, opts clientOptions) (*HTTPClient, error) {
 	if cfg.transport() != TransportHTTP {
 		return nil, fmt.Errorf("mcp server %q: the http client cannot start the %s transport", cfg.ID, cfg.transport())
 	}
@@ -70,7 +76,7 @@ func startHTTPClient(ctx context.Context, cfg Config) (*HTTPClient, error) {
 		}
 		return nil, fmt.Errorf("mcp server %q: %w", cfg.ID, err)
 	}
-	client := &HTTPClient{cfg: cfg, endpoint: endpoint, socket: socket}
+	client := &HTTPClient{cfg: cfg, endpoint: endpoint, socket: socket, onToolsListChanged: opts.onToolsListChanged}
 	client.client = &http.Client{
 		Transport: client.transport(),
 		// The request context is the only deadline; a global client timeout would cut a long tool call
@@ -269,7 +275,7 @@ func (c *HTTPClient) post(ctx context.Context, payload map[string]any, result an
 		return response.Header, nil
 	}
 	expected, _ := payload["id"].(int64)
-	message, err := readHTTPMessage(response, expected)
+	message, err := readHTTPMessage(response, expected, c.handleServerNotification)
 	if err != nil {
 		c.setLastError(err.Error())
 		return response.Header, err
@@ -292,9 +298,18 @@ func (c *HTTPClient) post(ctx context.Context, payload map[string]any, result an
 	return response.Header, nil
 }
 
+func (c *HTTPClient) handleServerNotification(msg envelope) {
+	if msg.Method != "notifications/tools/list_changed" && msg.Method != "tools/list_changed" {
+		return
+	}
+	if c.onToolsListChanged != nil && !c.closed.Load() {
+		c.onToolsListChanged()
+	}
+}
+
 // readHTTPMessage returns the JSON-RPC message carrying the wanted id from a JSON or SSE response.
-// Server requests inside the stream (ping, roots/list) are answered out of band and skipped.
-func readHTTPMessage(response *http.Response, expected int64) ([]byte, error) {
+// Server notifications inside an SSE stream are forwarded to onNotify before returning.
+func readHTTPMessage(response *http.Response, expected int64, onNotify func(envelope)) ([]byte, error) {
 	contentType := response.Header.Get("Content-Type")
 	if !strings.Contains(contentType, "text/event-stream") {
 		raw, err := io.ReadAll(io.LimitReader(response.Body, MaxMessageBytes+1))
@@ -328,9 +343,15 @@ func readHTTPMessage(response *http.Response, expected int64) ([]byte, error) {
 			payload := append([]byte(nil), data.Bytes()...)
 			data.Reset()
 			var msg envelope
-			if json.Unmarshal(payload, &msg) == nil && msg.Method == "" && len(msg.ID) > 0 {
-				if id, idErr := parseID(msg.ID); idErr == nil && id == expected {
-					return payload, nil
+			if json.Unmarshal(payload, &msg) == nil {
+				if msg.Method != "" && (len(msg.ID) == 0 || string(msg.ID) == "null") {
+					if onNotify != nil {
+						onNotify(msg)
+					}
+				} else if msg.Method == "" && len(msg.ID) > 0 {
+					if id, idErr := parseID(msg.ID); idErr == nil && id == expected {
+						return payload, nil
+					}
 				}
 			}
 		case strings.HasPrefix(trimmed, "data:"):

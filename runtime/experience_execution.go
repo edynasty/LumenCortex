@@ -317,6 +317,7 @@ func (a cognitiveAccess) apply(ctx context.Context, id, adoptionID string, actio
 				liveBinding.Scope != pin.binding.Scope ||
 				liveBinding.ServerInstanceID != pin.binding.ServerInstanceID ||
 				liveBinding.ServerGen != pin.binding.ServerGen ||
+				liveBinding.CatalogGen != pin.binding.CatalogGen ||
 				!knowledge.ExperienceSpecReplayEligible(liveBinding.Name, liveBinding.Permission) {
 				err = fmt.Errorf("action %q is no longer eligible for exact replay at execution boundary", action.Tool)
 				result.OK = false

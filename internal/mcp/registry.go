@@ -58,16 +58,18 @@ func (e *AgentToolDeniedError) Is(target error) bool {
 // AgentCallRequest carries the live binding assertions and caller authority predicate evaluated at
 // the MCP execution boundary before invoking the underlying server client.
 type AgentCallRequest struct {
-	Workspace        string
-	AgentToolName    string
-	ServerID         string
-	ToolName         string
-	SessionID        string
-	Args             map[string]any
-	ExpectedScope    string
-	ExpectedInstance uint64
-	ExpectedGen      uint64
-	AllowTool        func(AgentTool) error
+	Workspace          string
+	AgentToolName      string
+	ServerID           string
+	ToolName           string
+	SessionID          string
+	Args               map[string]any
+	ExpectedScope      string
+	ExpectedInstance   uint64
+	ExpectedGen        uint64
+	ExpectedCatalogGen uint64
+	VerifyCatalogFresh bool
+	AllowTool          func(AgentTool) error
 }
 
 // maxReleaseFailures bounds the release failures a registry remembers. Every one of them keeps the
@@ -108,10 +110,11 @@ type AgentTool struct {
 	// ToolSource is "live" when the server answered this listing and "cache" when the tool list comes
 	// from the catalog a previous start recorded.
 	ToolSource string `json:"toolSource,omitempty"`
-	// ServerInstanceID and ServerGen identify the process-local server lifecycle entry and generation
-	// that produced this AgentTool snapshot, so execution-boundary checks detect reload/rebind races.
+	// ServerInstanceID, ServerGen, and CatalogGen identify the process-local server lifecycle entry,
+	// generation, and validated live catalog revision that produced this AgentTool snapshot.
 	ServerInstanceID uint64 `json:"-"`
 	ServerGen        uint64 `json:"-"`
+	CatalogGen       uint64 `json:"-"`
 }
 
 // ConfigRequirements is what a server needs before it can start, computed from configuration and
@@ -1004,7 +1007,7 @@ func (r *Registry) AgentTools(workspace string) ([]AgentTool, error) {
 	seen := map[string]bool{}
 	for index, srv := range servers {
 		cfg := resolved[index]
-		tools, source, instanceID, gen := srv.snapshot()
+		tools, source, instanceID, gen, catalogGen := srv.snapshot()
 		for _, tool := range tools {
 			if !cfg.included(tool.Name) {
 				continue
@@ -1028,6 +1031,7 @@ func (r *Registry) AgentTools(workspace string) ([]AgentTool, error) {
 				ToolSource:       source,
 				ServerInstanceID: instanceID,
 				ServerGen:        gen,
+				CatalogGen:       catalogGen,
 			})
 		}
 	}
@@ -1161,9 +1165,25 @@ func (r *Registry) CallAgentTool(ctx context.Context, req AgentCallRequest) (Cal
 		r.mu.Unlock()
 		return CallToolResult{}, &AgentToolDeniedError{Permission: PermissionExec, Reason: "mcp server generation changed"}
 	}
+	if req.ExpectedCatalogGen != 0 && srv.current != nil && srv.catalogGen != req.ExpectedCatalogGen {
+		srv.mu.Unlock()
+		r.mu.Unlock()
+		return CallToolResult{}, &AgentToolDeniedError{Permission: PermissionExec, Reason: "mcp server catalog generation changed"}
+	}
 	preInstance := srv.instanceID
 	preGen := srv.gen
+	preCatalogGen := srv.catalogGen
 	preCurrent := srv.current
+	var preLiveTools []Tool
+	preLiveOK := false
+	if preCurrent != nil {
+		preLiveTools, preLiveOK = srv.liveToolsLocked()
+		if !preLiveOK {
+			srv.mu.Unlock()
+			r.mu.Unlock()
+			return CallToolResult{}, &AgentToolDeniedError{Permission: PermissionExec, Reason: fmt.Sprintf("mcp server %s catalog is invalidated or unverified", serverID)}
+		}
+	}
 	preCatalog := srv.catalog
 	preCatalogSet := srv.catalogSet
 	srv.mu.Unlock()
@@ -1173,7 +1193,7 @@ func (r *Registry) CallAgentTool(ctx context.Context, req AgentCallRequest) (Cal
 		var knownTools []Tool
 		knownSource := ""
 		if preCurrent != nil {
-			knownTools = preCurrent.Tools()
+			knownTools = preLiveTools
 			knownSource = ToolSourceLive
 		} else if preCatalogSet {
 			knownTools = preCatalog
@@ -1182,7 +1202,7 @@ func (r *Registry) CallAgentTool(ctx context.Context, req AgentCallRequest) (Cal
 			knownTools = cached
 			knownSource = ToolSourceCache
 		}
-		if len(knownTools) > 0 {
+		if preCurrent != nil || len(knownTools) > 0 {
 			found := false
 			for _, t := range knownTools {
 				if t.Name != toolName {
@@ -1203,6 +1223,7 @@ func (r *Registry) CallAgentTool(ctx context.Context, req AgentCallRequest) (Cal
 					ToolSource:       knownSource,
 					ServerInstanceID: preInstance,
 					ServerGen:        preGen,
+					CatalogGen:       preCatalogGen,
 				}
 				if err := req.AllowTool(cand); err != nil {
 					return CallToolResult{}, &AgentToolDeniedError{Permission: perm, Reason: err.Error()}
@@ -1237,6 +1258,11 @@ func (r *Registry) CallAgentTool(ctx context.Context, req AgentCallRequest) (Cal
 	client, err := srv.ensure(callCtx)
 	if err != nil {
 		return CallToolResult{}, err
+	}
+	if req.VerifyCatalogFresh && preCfg.transport() == TransportHTTP {
+		if rerr := srv.revalidateForReplay(callCtx, client, preInstance, preGen, preCfg); rerr != nil {
+			return CallToolResult{}, &AgentToolDeniedError{Permission: PermissionExec, Reason: fmt.Sprintf("mcp server %s catalog freshness verification failed: %v", serverID, rerr)}
+		}
 	}
 	srv.mu.Lock()
 	sem := srv.sem
@@ -1295,11 +1321,16 @@ func (r *Registry) CallAgentTool(ctx context.Context, req AgentCallRequest) (Cal
 		r.mu.Unlock()
 		return CallToolResult{}, &AgentToolDeniedError{Permission: PermissionExec, Reason: "mcp server generation changed before execution"}
 	}
+	if req.ExpectedCatalogGen != 0 && srv.catalogGen != req.ExpectedCatalogGen {
+		srv.mu.Unlock()
+		r.mu.Unlock()
+		return CallToolResult{}, &AgentToolDeniedError{Permission: PermissionExec, Reason: "mcp server catalog generation changed before execution"}
+	}
 	liveTools, liveOK := srv.liveToolsLocked()
 	if !liveOK {
 		srv.mu.Unlock()
 		r.mu.Unlock()
-		return CallToolResult{}, &AgentToolDeniedError{Permission: PermissionExec, Reason: fmt.Sprintf("mcp server %s is not live", serverID)}
+		return CallToolResult{}, &AgentToolDeniedError{Permission: PermissionExec, Reason: fmt.Sprintf("mcp server %s catalog is invalidated or unverified", serverID)}
 	}
 	var liveTool Tool
 	liveFound := false
@@ -1329,6 +1360,7 @@ func (r *Registry) CallAgentTool(ctx context.Context, req AgentCallRequest) (Cal
 		ToolSource:       ToolSourceLive,
 		ServerInstanceID: srv.instanceID,
 		ServerGen:        srv.gen,
+		CatalogGen:       srv.catalogGen,
 	}
 	if req.AllowTool != nil {
 		if err := req.AllowTool(liveAgentTool); err != nil {
