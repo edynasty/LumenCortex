@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/edynasty/LumenCortex/internal/runlock"
@@ -155,13 +156,31 @@ const (
 	ScopeEffective = "effective"
 )
 
+type cfgLifeKey struct {
+	scope string
+	id    string
+}
+
+type cfgLifeEntry struct {
+	life        uint64
+	projRev     uint64
+	fingerprint string
+}
+
+type bindingEntry struct {
+	scope      string
+	life       uint64
+	bindSerial uint64
+}
+
 type Registry struct {
 	workspace         string
 	globalConfigPath  string
 	projectConfigPath string
 
-	trustMu sync.RWMutex
-	trust   func() bool
+	trustMu      sync.RWMutex
+	trust        func() bool
+	trustObsNext atomic.Uint64
 
 	// onStop is told when the registry stops a server on its own (idle timeout or a crash), so the
 	// host can publish the event. It is called without the registry lock held.
@@ -169,19 +188,46 @@ type Registry struct {
 
 	stateMu sync.RWMutex
 	// stateDir is where tool catalogs are persisted; empty keeps them in memory only.
-	stateDir string
+	stateDir       string
+	stateDirFrozen bool
+	// frozenStateDir mirrors stateDir atomically once stateDirFrozen becomes true so hot publish
+	// and commit paths read the immutable state directory without blocking on stateMu.
+	frozenStateDir atomic.Pointer[string]
 
 	// catalogDiskMu serializes every catalog file commit (Rename/Remove), read (loadCatalog),
-	// rerecord (rerecordCatalogs), and deletion (forgetCatalogsFor) across all server instances in
-	// this registry. Global lock order:
+	// rerecord (rerecordCatalogs), retirement settlement, and deletion (forgetCatalogsFor) across
+	// all server instances in this registry.
+	//
+	// Acyclic global lock order:
 	//   s.catalogSaveMu -> r.mu -> s.mu -> r.catalogDiskMu -> r.stateMu
+	//   r.catalogAuthMu is a strict leaf (zero outgoing lock edges, zero I/O, zero callbacks).
+	//   r.trustMu is a strict leaf; sampleProjectTrust() is always called outside r.mu.
 	catalogDiskMu sync.Mutex
 
-	mu             sync.Mutex
-	globalConfigs  map[string]Config
-	projectConfigs map[string]Config
-	servers        map[string]*server
-	nextInstanceID uint64
+	mu                sync.Mutex
+	globalConfigs     map[string]Config
+	projectConfigs    map[string]Config
+	servers           map[string]*server
+	nextInstanceID    uint64
+	trustObsSeq       uint64
+	trustObsVal       bool
+	nextCfgLife       uint64
+	cfgLife           map[cfgLifeKey]cfgLifeEntry
+	nextBindSerial    uint64
+	effectiveBindings map[string]bindingEntry
+
+	// catalogRev assigns globally comparable monotonic catalog revisions across all server
+	// instances and lifecycles within this Registry.
+	catalogRev atomic.Uint64
+
+	// catalogAuthMu is a STRICT LEAF mutex guarding per-physical-path persistence authority,
+	// pending retirement obligations, bounded writer slots, and slot diagnostics. It MUST NEVER
+	// acquire any other lock, perform filesystem/network I/O, or invoke callbacks.
+	catalogAuthMu           sync.Mutex
+	catalogRecs             map[string]*catalogRecord
+	unverifiedScopeFallback map[string]bool
+	catalogHealthErr        string
+	maxCatalogSlots         int
 
 	// closed is set by Close: no server may be created, started or reconfigured afterwards, and
 	// closeDone closes once Close has joined every release it took and every one it inherited.
@@ -256,12 +302,16 @@ func NewLayeredRegistry(workspace, globalConfigPath, projectConfigPath string) (
 		}
 	}
 	r := &Registry{
-		workspace:         root,
-		globalConfigPath:  globalConfigPath,
-		projectConfigPath: projectConfigPath,
-		globalConfigs:     make(map[string]Config),
-		projectConfigs:    make(map[string]Config),
-		servers:           make(map[string]*server),
+		workspace:               root,
+		globalConfigPath:        globalConfigPath,
+		projectConfigPath:       projectConfigPath,
+		globalConfigs:           make(map[string]Config),
+		projectConfigs:          make(map[string]Config),
+		servers:                 make(map[string]*server),
+		cfgLife:                 make(map[cfgLifeKey]cfgLifeEntry),
+		effectiveBindings:       make(map[string]bindingEntry),
+		catalogRecs:             make(map[string]*catalogRecord),
+		unverifiedScopeFallback: make(map[string]bool),
 	}
 	if globalConfigPath != "" {
 		r.globalConfigs, err = loadConfigFile(globalConfigPath)
@@ -273,15 +323,59 @@ func NewLayeredRegistry(workspace, globalConfigPath, projectConfigPath string) (
 	if err != nil {
 		return nil, err
 	}
+	r.initConfigLifetimesLocked()
 	return r, nil
+}
+
+func (r *Registry) initConfigLifetimesLocked() {
+	for _, scope := range []string{ScopeGlobal, ScopeProject} {
+		configs := r.projectConfigs
+		if scope == ScopeGlobal {
+			configs = r.globalConfigs
+		}
+		if len(configs) == 0 {
+			continue
+		}
+		ids := make([]string, 0, len(configs))
+		for id := range configs {
+			ids = append(ids, id)
+		}
+		sort.Strings(ids)
+		for _, id := range ids {
+			cfg := configs[id]
+			r.cfgLife[cfgLifeKey{scope: scope, id: id}] = cfgLifeEntry{
+				life:        r.nextCfgLifeTokenLocked(),
+				projRev:     1,
+				fingerprint: catalogFingerprint(cfg, scope),
+			}
+		}
+	}
 }
 
 // SetStateDir makes tool catalogs survive a restart: a run can offer a server's tools without
 // starting it, from the list a previous start recorded. An empty directory keeps them in memory.
+// Once managed catalog I/O has started against a non-empty stateDir, late retargeting is refused
+// so active writers and pending retirement obligations cannot be redirected or orphaned.
 func (r *Registry) SetStateDir(dir string) {
+	clean := ""
+	if strings.TrimSpace(dir) != "" {
+		clean = filepath.Clean(dir)
+	}
+	r.mu.Lock()
+	r.catalogDiskMu.Lock()
 	r.stateMu.Lock()
-	r.stateDir = dir
+	rejected := r.stateDirFrozen && r.stateDir != clean
+	if !rejected {
+		r.stateDir = clean
+	}
 	r.stateMu.Unlock()
+	r.catalogDiskMu.Unlock()
+	r.mu.Unlock()
+	if rejected {
+		r.catalogAuthMu.Lock()
+		r.catalogHealthErr = fmt.Sprintf("%s stateDir cannot be retargeted after managed catalog use", catalogPersistErrPrefix)
+		r.catalogAuthMu.Unlock()
+	}
 }
 
 // SetStopHook installs the callback that reports a server the registry stopped by itself.
@@ -318,11 +412,31 @@ func (r *Registry) projectTrusted() bool {
 	return check != nil && check()
 }
 
+// sampleProjectTrust evaluates the dynamic project-trust callback strictly OUTSIDE r.mu and pairs
+// the observation with a monotonic sequence number so concurrent observers under r.mu apply trust
+// transitions monotonically without regressing to an earlier sample.
+func (r *Registry) sampleProjectTrust() (uint64, bool) {
+	seq := r.trustObsNext.Add(1)
+	return seq, r.projectTrusted()
+}
+
+// acceptTrustObservationLocked applies a trust sample taken outside r.mu monotonically.
+// Caller holds r.mu.
+func (r *Registry) acceptTrustObservationLocked(seq uint64, trusted bool) bool {
+	if seq >= r.trustObsSeq {
+		r.trustObsSeq = seq
+		r.trustObsVal = trusted
+		return trusted
+	}
+	return r.trustObsVal
+}
+
 func (r *Registry) Configs() []Config {
-	trusted := r.projectTrusted()
+	trustSeq, trusted := r.sampleProjectTrust()
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.effectiveConfigsLocked(trusted)
+	effTrusted := r.acceptTrustObservationLocked(trustSeq, trusted)
+	return r.effectiveConfigsLocked(effTrusted)
 }
 
 // effectiveConfigsLocked lists the configurations that can be started, with their scope. While the
@@ -348,16 +462,17 @@ func (r *Registry) effectiveConfigsLocked(trusted bool) []Config {
 }
 
 func (r *Registry) ConfigsScope(scope string) ([]Config, error) {
-	trusted := r.projectTrusted()
+	trustSeq, trusted := r.sampleProjectTrust()
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	effTrusted := r.acceptTrustObservationLocked(trustSeq, trusted)
 	switch scope {
 	case ScopeGlobal:
 		return listingConfigs(r.globalConfigs, ScopeGlobal, false), nil
 	case ScopeProject:
-		return listingConfigs(r.projectConfigs, ScopeProject, !trusted), nil
+		return listingConfigs(r.projectConfigs, ScopeProject, !effTrusted), nil
 	case ScopeEffective, "":
-		return r.effectiveConfigsLocked(trusted), nil
+		return r.effectiveConfigsLocked(effTrusted), nil
 	default:
 		return nil, errors.New("unknown mcp config scope")
 	}
@@ -416,6 +531,7 @@ func (r *Registry) UpsertScope(scope string, cfg Config) error {
 		}
 	}
 
+	trustSeq, trusted := r.sampleProjectTrust()
 	r.mu.Lock()
 	if r.closed {
 		r.mu.Unlock()
@@ -426,42 +542,29 @@ func (r *Registry) UpsertScope(scope string, cfg Config) error {
 		r.mu.Unlock()
 		return err
 	}
+	var next map[string]Config
 	if diskConfigs != nil {
-		previous, existed := target[cfg.ID]
-		for k := range target {
-			delete(target, k)
+		next = maps.Clone(diskConfigs)
+	} else {
+		if _, exists := target[cfg.ID]; !exists && len(target) >= MaxServers {
+			r.mu.Unlock()
+			return errors.New("mcp server configuration limit exceeded")
 		}
-		for k, v := range diskConfigs {
-			target[k] = v
-		}
-		// Update server authority BEFORE mutating disk catalogs under catalogDiskMu so any
-		// in-flight writer is fenced atomically at its commit gate before rerecord/forget runs.
-		stopped := r.reconfigureLocked(cfg.ID)
-		if existed {
-			r.reconcileCatalogsOnUpdateLocked(previous, cfg, scope)
-		}
-		link := r.linkLocked(scope, stopped)
-		r.mu.Unlock()
-		return r.claim(link)
+		next = maps.Clone(target)
+		next[cfg.ID] = cfg
 	}
-	if _, exists := target[cfg.ID]; !exists && len(target) >= MaxServers {
-		r.mu.Unlock()
-		return errors.New("mcp server configuration limit exceeded")
-	}
-	previous, existed := target[cfg.ID]
-	target[cfg.ID] = cfg
-	stopped := r.reconfigureLocked(cfg.ID)
-	if existed {
-		// The host's own edit: a catalog the previous definition recorded serves the new one when only
-		// the exposure changed; a spawn/endpoint edit retires the old definition's disk catalog.
-		r.reconcileCatalogsOnUpdateLocked(previous, cfg, scope)
-	}
+	effTrusted := r.acceptTrustObservationLocked(trustSeq, trusted)
+	// Update Registry configuration lifetimes, effective bindings, and tracked servers BEFORE
+	// reconciling disk catalogs under catalogDiskMu so any in-flight writer is fenced atomically
+	// at its commit gate before rerecord/forget runs.
+	stopped, catErr := r.applyScopeImageLocked(scope, next, effTrusted)
 	link := r.linkLocked(scope, stopped)
 	r.mu.Unlock()
 	// A process the old entry started is closed outside the registry lock, after the sessions it opened:
 	// waiting for a server to exit must not block every other registry operation. The close's outcome
 	// is reported, not discarded, so a failed release keeps the cleanup unverified.
-	return r.claim(link)
+	claimErr := r.claim(link)
+	return errors.Join(claimErr, catErr)
 }
 
 func (r *Registry) Delete(id string) error {
@@ -492,6 +595,7 @@ func (r *Registry) DeleteScope(scope, id string) error {
 		}
 	}
 
+	trustSeq, trusted := r.sampleProjectTrust()
 	r.mu.Lock()
 	if r.closed {
 		r.mu.Unlock()
@@ -502,26 +606,21 @@ func (r *Registry) DeleteScope(scope, id string) error {
 		r.mu.Unlock()
 		return err
 	}
-	prev, existed := target[id]
+	var next map[string]Config
 	if diskConfigs != nil {
-		for k := range target {
-			delete(target, k)
-		}
-		for k, v := range diskConfigs {
-			target[k] = v
-		}
+		next = maps.Clone(diskConfigs)
 	} else {
-		delete(target, id)
+		next = maps.Clone(target)
+		delete(next, id)
 	}
-	stopped := r.stopServersLocked(id)
-	// Remove only the catalogs fingerprinted for this deleted entry so a shadowed server in the
+	effTrusted := r.acceptTrustObservationLocked(trustSeq, trusted)
+	// Remove only the catalogs fingerprinted for deleted entries so a shadowed server in the
 	// other scope keeps its own catalog intact (MCP-002).
-	if existed {
-		r.forgetCatalogsFor(prev, scope)
-	}
+	stopped, catErr := r.applyScopeImageLocked(scope, next, effTrusted)
 	link := r.linkLocked(scope, stopped)
 	r.mu.Unlock()
-	return r.claim(link)
+	claimErr := r.claim(link)
+	return errors.Join(claimErr, catErr)
 }
 
 // PrepareReloadScope publishes the in-memory configs of scope after an external single-writer CAS
@@ -533,10 +632,13 @@ func (r *Registry) DeleteScope(scope, id string) error {
 // detached cleanup is unresolved. ErrScopeUnavailable is returned before any state change and has no
 // finish; ErrRegistryClosed reports a reload that raced Close.
 func (r *Registry) PrepareReloadScope(scope string, configs map[string]Config) (func() error, error) {
+	// Sample dynamic project trust strictly OUTSIDE r.mu.
+	trustSeq, trusted := r.sampleProjectTrust()
+
 	// A scope this registry never had a layer for has nothing to apply, so it stays nil-equivalent even
 	// after Close; any other scope refuses a reload that raced shutdown.
 	r.mu.Lock()
-	target, _, err := r.scopeLocked(scope)
+	_, _, err := r.scopeLocked(scope)
 	if err != nil {
 		r.mu.Unlock()
 		return nil, err
@@ -553,37 +655,8 @@ func (r *Registry) PrepareReloadScope(scope string, configs map[string]Config) (
 		cfg.BlockedByTrust = false
 		next[id] = cfg
 	}
-	prevConfigs := maps.Clone(target)
-	changedIDs := make(map[string]bool, len(target)+len(next))
-	for id := range target {
-		changedIDs[id] = true
-	}
-	for id := range next {
-		changedIDs[id] = true
-	}
-	if scope == ScopeGlobal {
-		r.globalConfigs = next
-	} else {
-		r.projectConfigs = next
-	}
-	var stopped []release
-	for id := range changedIDs {
-		if _, existsGlobal := r.globalConfigs[id]; !existsGlobal {
-			if _, existsProject := r.projectConfigs[id]; !existsProject {
-				stopped = append(stopped, r.stopServersLocked(id)...)
-				continue
-			}
-		}
-		stopped = append(stopped, r.reconfigureLocked(id)...)
-	}
-	for id, prev := range prevConfigs {
-		after, stillExists := next[id]
-		if !stillExists {
-			r.forgetCatalogsFor(prev, scope)
-		} else {
-			r.reconcileCatalogsOnUpdateLocked(prev, after, scope)
-		}
-	}
+	effTrusted := r.acceptTrustObservationLocked(trustSeq, trusted)
+	stopped, catErr := r.applyScopeImageLocked(scope, next, effTrusted)
 	link := r.linkLocked(scope, stopped)
 	r.mu.Unlock()
 
@@ -595,9 +668,10 @@ func (r *Registry) PrepareReloadScope(scope string, configs map[string]Config) (
 		once.Do(func() {
 			// Claiming the chain closes this reload's clients and every earlier detached one, so a
 			// caller that never reached its own finish cannot leave cleanup unresolved; then the
-			// scope's retained failures decide whether the reload may report completion.
+			// scope's retained failures decide whether the reload may report completion. Advisory
+			// catalog errors (catErr) are reported truthfully without entering HP2 r.failures.
 			r.claimChain(link)
-			finishErr = errors.Join(r.failuresFor(scope)...)
+			finishErr = errors.Join(append(r.failuresFor(scope), catErr)...)
 		})
 		return finishErr
 	}
@@ -630,38 +704,214 @@ func (r *Registry) scopeLocked(scope string) (map[string]Config, string, error) 
 	}
 }
 
-// configStillMatchesLocked reports whether the registry still holds a configuration in scope for
-// cfg.ID whose spawn definition matches cfg. Caller holds r.mu.
-func (r *Registry) configStillMatchesLocked(cfg Config, scope string) bool {
-	switch scope {
-	case ScopeGlobal:
-		cur, ok := r.globalConfigs[cfg.ID]
-		return ok && sameSpawnConfig(cur, cfg)
-	case ScopeProject, "":
-		cur, ok := r.projectConfigs[cfg.ID]
-		return ok && sameSpawnConfig(cur, cfg)
-	default:
-		return false
+func (r *Registry) nextCfgLifeTokenLocked() uint64 {
+	r.nextCfgLife++
+	return r.nextCfgLife
+}
+
+func (r *Registry) nextBindSerialLocked() uint64 {
+	r.nextBindSerial++
+	return r.nextBindSerial
+}
+
+// configEntryLocked returns the current configuration and Registry-owned lifetime entry for
+// (scope, id). Caller holds r.mu.
+func (r *Registry) configEntryLocked(scope, id string) (Config, cfgLifeEntry, bool) {
+	normScope := normalizeCatalogScope(scope)
+	var cfg Config
+	var ok bool
+	if normScope == ScopeGlobal {
+		cfg, ok = r.globalConfigs[id]
+	} else {
+		cfg, ok = r.projectConfigs[id]
 	}
+	if !ok {
+		return Config{}, cfgLifeEntry{}, false
+	}
+	if r.cfgLife == nil {
+		r.cfgLife = make(map[cfgLifeKey]cfgLifeEntry)
+	}
+	key := cfgLifeKey{scope: normScope, id: id}
+	entry, has := r.cfgLife[key]
+	if !has {
+		entry = cfgLifeEntry{
+			life:        r.nextCfgLifeTokenLocked(),
+			projRev:     1,
+			fingerprint: catalogFingerprint(cfg, normScope),
+		}
+		r.cfgLife[key] = entry
+	}
+	return cfg, entry, true
+}
+
+// observeBindingLocked resolves the effective configuration for id under effTrusted and rotates
+// r.effectiveBindings[id].bindSerial whenever the effective (scope, life) pair changes (catching
+// trust flips and global->project->global transitions while leaving shadowed edits undisturbed).
+// Caller holds r.mu.
+func (r *Registry) observeBindingLocked(id string, effTrusted bool) (cfg Config, scope string, entry cfgLifeEntry, bind bindingEntry, ok bool) {
+	cfg, scope, ok = r.resolveLocked(id, effTrusted)
+	if !ok {
+		delete(r.effectiveBindings, id)
+		return Config{}, "", cfgLifeEntry{}, bindingEntry{}, false
+	}
+	normScope := normalizeCatalogScope(scope)
+	_, entry, _ = r.configEntryLocked(normScope, id)
+	if r.effectiveBindings == nil {
+		r.effectiveBindings = make(map[string]bindingEntry)
+	}
+	cur, has := r.effectiveBindings[id]
+	if !has || cur.scope != normScope || cur.life != entry.life {
+		cur = bindingEntry{
+			scope:      normScope,
+			life:       entry.life,
+			bindSerial: r.nextBindSerialLocked(),
+		}
+		r.effectiveBindings[id] = cur
+	}
+	return cfg, normScope, entry, cur, true
+}
+
+// advanceConfigLifeLocked updates the Registry-owned lifetime token and exposure projection rev
+// for (scope, id) across create, delete, recreate, spawn edit, and exposure-only edit.
+// Caller holds r.mu.
+func (r *Registry) advanceConfigLifeLocked(scope, id string, prev, next Config, hadPrev, hasNext bool) (prevLife uint64, lifeChanged bool) {
+	normScope := normalizeCatalogScope(scope)
+	key := cfgLifeKey{scope: normScope, id: id}
+	if r.cfgLife == nil {
+		r.cfgLife = make(map[cfgLifeKey]cfgLifeEntry)
+	}
+	oldEntry, hasOld := r.cfgLife[key]
+	prevLife = oldEntry.life
+	if !hasNext {
+		delete(r.cfgLife, key)
+		return prevLife, hadPrev
+	}
+	newFP := catalogFingerprint(next, normScope)
+	if !hadPrev {
+		r.cfgLife[key] = cfgLifeEntry{
+			life:        r.nextCfgLifeTokenLocked(),
+			projRev:     1,
+			fingerprint: newFP,
+		}
+		return prevLife, true
+	}
+	if !sameSpawnConfig(prev, next) {
+		r.cfgLife[key] = cfgLifeEntry{
+			life:        r.nextCfgLifeTokenLocked(),
+			projRev:     1,
+			fingerprint: newFP,
+		}
+		return prevLife, true
+	}
+	if !hasOld {
+		r.cfgLife[key] = cfgLifeEntry{
+			life:        r.nextCfgLifeTokenLocked(),
+			projRev:     1,
+			fingerprint: newFP,
+		}
+		return prevLife, false
+	}
+	if oldEntry.fingerprint != newFP {
+		oldEntry.projRev++
+		oldEntry.fingerprint = newFP
+		r.cfgLife[key] = oldEntry
+	}
+	return prevLife, false
+}
+
+// applyScopeImageLocked atomically publishes a full scope configuration image under r.mu:
+// advances Registry-owned configuration lifetimes (cfgLife) and effective bindings
+// (effectiveBindings), detaches or reconfigures tracked servers, and reconciles/forgets recorded
+// disk catalogs under r.catalogDiskMu without mutating HP2 release failures.
+// Caller holds r.mu.
+func (r *Registry) applyScopeImageLocked(scope string, nextConfigs map[string]Config, effTrusted bool) ([]release, error) {
+	normScope := normalizeCatalogScope(scope)
+	var prevConfigs map[string]Config
+	if normScope == ScopeGlobal {
+		prevConfigs = maps.Clone(r.globalConfigs)
+		r.globalConfigs = nextConfigs
+	} else {
+		prevConfigs = maps.Clone(r.projectConfigs)
+		r.projectConfigs = nextConfigs
+	}
+	changedSet := make(map[string]struct{}, len(prevConfigs)+len(nextConfigs))
+	for id := range prevConfigs {
+		changedSet[id] = struct{}{}
+	}
+	for id := range nextConfigs {
+		changedSet[id] = struct{}{}
+	}
+	changedIDs := make([]string, 0, len(changedSet))
+	for id := range changedSet {
+		changedIDs = append(changedIDs, id)
+	}
+	sort.Strings(changedIDs)
+
+	prevLifeByID := make(map[string]uint64, len(changedIDs))
+	lifeChangedByID := make(map[string]bool, len(changedIDs))
+	for _, id := range changedIDs {
+		prevCfg, hadPrev := prevConfigs[id]
+		nextCfg, hasNext := nextConfigs[id]
+		prevLife, lifeChanged := r.advanceConfigLifeLocked(normScope, id, prevCfg, nextCfg, hadPrev, hasNext)
+		prevLifeByID[id] = prevLife
+		lifeChangedByID[id] = lifeChanged
+	}
+
+	var stopped []release
+	for _, id := range changedIDs {
+		_, existsGlobal := r.globalConfigs[id]
+		_, existsProject := r.projectConfigs[id]
+		if !existsGlobal && !existsProject {
+			delete(r.effectiveBindings, id)
+			stopped = append(stopped, r.stopServersLocked(id)...)
+			continue
+		}
+		stopped = append(stopped, r.reconfigureLocked(id, effTrusted)...)
+	}
+
+	var catErrs []error
+	for _, id := range changedIDs {
+		prevCfg, hadPrev := prevConfigs[id]
+		if !hadPrev {
+			continue
+		}
+		afterCfg, stillExists := nextConfigs[id]
+		if !stillExists {
+			if err := r.forgetCatalogsFor(prevCfg, normScope, prevLifeByID[id]); err != nil {
+				catErrs = append(catErrs, err)
+			}
+		} else {
+			if err := r.reconcileCatalogsOnUpdateLocked(prevCfg, afterCfg, normScope, prevLifeByID[id], lifeChangedByID[id]); err != nil {
+				catErrs = append(catErrs, err)
+			}
+		}
+	}
+	return stopped, errors.Join(catErrs...)
 }
 
 // reconcileCatalogsOnUpdateLocked updates or retires recorded disk catalogs for an edited entry
-// atomically under r.mu -> r.catalogDiskMu: exposure-only project edits re-fingerprint the catalog,
-// whereas spawn/endpoint edits retire the previous definition's catalog without touching other scopes.
-func (r *Registry) reconcileCatalogsOnUpdateLocked(previous, after Config, scope string) {
+// atomically under r.mu -> r.catalogDiskMu: exposure-only project edits re-fingerprint the catalog
+// (refusing to relabel retired caches), spawn/endpoint edits retire the previous definition's
+// catalog without touching other scopes, and limit-only spawn edits settle/transition any pending
+// retirement bound to prevLife without discarding healthy caches.
+func (r *Registry) reconcileCatalogsOnUpdateLocked(previous, after Config, scope string, prevLife uint64, lifeChanged bool) error {
 	if catalogFingerprint(previous, ScopeGlobal) != catalogFingerprint(after, ScopeGlobal) {
-		r.forgetCatalogsFor(previous, scope)
-		return
+		return r.forgetCatalogsFor(previous, scope, prevLife)
 	}
-	r.rerecordCatalogs(previous, after, scope)
+	if catalogFingerprint(previous, scope) != catalogFingerprint(after, scope) {
+		return r.rerecordCatalogs(previous, after, scope, prevLife, lifeChanged)
+	}
+	if lifeChanged {
+		return r.settleEndedLifeRetirementsLocked(previous, scope, prevLife)
+	}
+	return nil
 }
 
-// reconfigureLocked re-reads the effective configuration of one id into the lifecycle table, so a
-// changed entry stops the process the old one started. It returns the clients the caller must close
-// after releasing the registry lock.
-func (r *Registry) reconfigureLocked(id string) []release {
-	trusted := r.projectTrusted()
-	cfg, scope, ok := r.resolveLocked(id, trusted)
+// reconfigureLocked re-reads the effective configuration and binding of one id into the lifecycle
+// table, so a changed entry stops the process the old one started. Caller holds r.mu and supplies
+// effTrusted sampled outside r.mu. Returns the clients the caller must close outside every lock.
+func (r *Registry) reconfigureLocked(id string, effTrusted bool) []release {
+	cfg, scope, entry, bind, ok := r.observeBindingLocked(id, effTrusted)
 	var stopped []release
 	for _, srv := range r.servers {
 		if !strings.HasSuffix(srv.key, "\x00"+id) {
@@ -669,8 +919,10 @@ func (r *Registry) reconfigureLocked(id string) []release {
 		}
 		if !ok {
 			cfg = Config{ID: id, Disabled: true}
+			entry = cfgLifeEntry{}
+			bind = bindingEntry{}
 		}
-		if taken := srv.configure(cfg, scope); taken.server != nil {
+		if taken := srv.configure(cfg, scope, entry.life, bind.bindSerial); taken.server != nil {
 			stopped = append(stopped, taken)
 		}
 	}
@@ -693,7 +945,7 @@ func (r *Registry) stopServersLocked(id string) []release {
 // serverLocked returns the lifecycle entry of a configured server in one workspace, creating it
 // without starting anything. It returns nil once the registry is closed: nothing may be created that
 // Close has already stopped.
-func (r *Registry) serverLocked(cfg Config, scope, workspace string) *server {
+func (r *Registry) serverLocked(cfg Config, scope, workspace string, life, bindSerial uint64) *server {
 	if r.closed {
 		return nil
 	}
@@ -702,7 +954,7 @@ func (r *Registry) serverLocked(cfg Config, scope, workspace string) *server {
 		// The effective entry can change without an edit through this registry (trust withdrawn moves
 		// an id to its global entry); the client the old entry started is closed outside the lock, on
 		// the release chain, so Close and a later reload join it.
-		if stale := existing.configure(cfg, scope); stale.server != nil {
+		if stale := existing.configure(cfg, scope, life, bindSerial); stale.server != nil {
 			link := r.linkLocked(stale.scope, []release{stale})
 			go func() { _ = r.claimChain(link) }()
 		}
@@ -714,6 +966,8 @@ func (r *Registry) serverLocked(cfg Config, scope, workspace string) *server {
 	r.nextInstanceID++
 	created := newServer(r, key, workspace, cfg, scope)
 	created.instanceID = r.nextInstanceID
+	created.cfgLife = life
+	created.bindSerial = bindSerial
 	r.servers[key] = created
 	return created
 }
@@ -774,16 +1028,17 @@ func (r *Registry) server(id, workspace string) (*server, error) {
 	if err != nil {
 		return nil, err
 	}
-	trusted := r.projectTrusted()
+	trustSeq, trusted := r.sampleProjectTrust()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.closed {
 		return nil, ErrRegistryClosed
 	}
-	cfg, scope, ok := r.resolveLocked(id, trusted)
+	effTrusted := r.acceptTrustObservationLocked(trustSeq, trusted)
+	cfg, scope, entry, bind, ok := r.observeBindingLocked(id, effTrusted)
 	_, projectDefined := r.projectConfigs[id]
 	if !ok {
-		if projectDefined && !trusted {
+		if projectDefined && !effTrusted {
 			return nil, fmt.Errorf("%w: %s", ErrUntrustedProject, id)
 		}
 		return nil, fmt.Errorf("unknown mcp server: %s", id)
@@ -791,7 +1046,7 @@ func (r *Registry) server(id, workspace string) (*server, error) {
 	if cfg.Disabled {
 		return nil, fmt.Errorf("%w: %s", ErrServerDisabled, id)
 	}
-	return r.serverLocked(cfg, scope, workspace), nil
+	return r.serverLocked(cfg, scope, workspace, entry.life, bind.bindSerial), nil
 }
 
 // Start starts one server for workspace. A server defined only by the project file of an untrusted
@@ -814,17 +1069,27 @@ func (r *Registry) Stop(id, workspace string) error {
 	if err != nil {
 		return err
 	}
-	key := instanceKey(workspace, strings.TrimSpace(id))
+	trimmedID := strings.TrimSpace(id)
+	key := instanceKey(workspace, trimmedID)
 	r.mu.Lock()
 	srv := r.servers[key]
 	var link *releaseLink
+	var retryPath string
 	if srv != nil {
 		// Taking the client under the registry lock keeps the stop ordered with a concurrent Close and
 		// with the release chain: only one of them takes this client, and the stop reports its close.
-		link = r.linkLocked(srv.scopeOf(), []release{srv.stopRelease()})
+		rel := srv.stopRelease()
+		retryPath = r.catalogPath(srv.key, rel.cfg)
+		link = r.linkLocked(rel.scope, []release{rel})
+	} else {
+		retryPath = r.catalogPath(key, Config{ID: trimmedID})
 	}
 	r.mu.Unlock()
-	return r.claim(link)
+	claimErr := r.claim(link)
+	if retryPath != "" {
+		r.retryPendingRetirementsForPaths([]string{retryPath})
+	}
+	return claimErr
 }
 
 // StopWorkspace stops every server of one runtime workspace (a session worktree) and closes the
@@ -846,14 +1111,22 @@ func (r *Registry) StopWorkspace(ctx context.Context, workspace string) {
 		}
 	}
 	releases := make([]release, 0, len(servers))
+	retryPaths := make([]string, 0, len(servers))
 	for _, srv := range servers {
-		releases = append(releases, srv.detach())
+		rel := srv.detach()
+		if p := r.catalogPath(srv.key, rel.cfg); p != "" {
+			retryPaths = append(retryPaths, p)
+		}
+		releases = append(releases, rel)
 	}
 	// One link for the workspace's servers: Close joins it, and its failures stay visible to a later
 	// reload or Close even though this call has no error to return.
 	link := r.linkLocked("", releases)
 	r.mu.Unlock()
 	_ = r.claim(link)
+	if len(retryPaths) > 0 {
+		r.retryPendingRetirementsForPaths(retryPaths)
+	}
 }
 
 // Statuses lists the servers of the workspace that are running. It starts nothing; States is the full
@@ -885,27 +1158,47 @@ func (r *Registry) States(workspace string) ([]ServerState, error) {
 	if err != nil {
 		return nil, err
 	}
-	trusted := r.projectTrusted()
+	trustSeq, trusted := r.sampleProjectTrust()
 	// Snapshot under the lock; the requirements do filesystem and environment lookups (PATH, sockets)
 	// and must not run while every other registry operation waits.
 	type snapshot struct {
 		cfg     Config
 		srv     *server
+		curLife uint64
+		catPath string
 		running bool
 		tools   int
 		lastErr string
 	}
 	r.mu.Lock()
-	configs := r.effectiveConfigsLocked(trusted)
+	effTrusted := r.acceptTrustObservationLocked(trustSeq, trusted)
+	configs := r.effectiveConfigsLocked(effTrusted)
 	snapshots := make([]snapshot, 0, len(configs))
 	for _, cfg := range configs {
-		entry := snapshot{cfg: cfg, srv: r.servers[instanceKey(workspace, cfg.ID)]}
+		key := instanceKey(workspace, cfg.ID)
+		_, lifeEntry, _ := r.configEntryLocked(cfg.Scope, cfg.ID)
+		catPath := r.catalogPath(key, cfg)
+		entry := snapshot{
+			cfg:     cfg,
+			srv:     r.servers[key],
+			curLife: lifeEntry.life,
+			catPath: catPath,
+		}
 		if entry.srv != nil {
 			entry.srv.mu.Lock()
 			entry.running = entry.srv.current != nil
 			entry.tools = len(entry.srv.catalog)
+			memRev := entry.srv.catalogContentRev
 			entry.lastErr = entry.srv.lastErr
 			entry.srv.mu.Unlock()
+			if !entry.running && entry.tools > 0 && r.isCatalogMemorySuppressed(catPath, cfg.Scope, memRev) {
+				entry.tools = 0
+			}
+		}
+		if entry.lastErr == "" && catPath != "" {
+			if diag := r.catalogSlotDiagnostic(catPath, cfg.Scope, entry.curLife); diag != "" {
+				entry.lastErr = diag
+			}
 		}
 		snapshots = append(snapshots, entry)
 	}
@@ -990,14 +1283,15 @@ func (r *Registry) ServerTools(workspace, id string) []Tool {
 	if err != nil {
 		return nil
 	}
-	trusted := r.projectTrusted()
+	trustSeq, trusted := r.sampleProjectTrust()
 	r.mu.Lock()
-	cfg, scope, ok := r.resolveLocked(strings.TrimSpace(id), trusted)
+	effTrusted := r.acceptTrustObservationLocked(trustSeq, trusted)
+	cfg, scope, entry, bind, ok := r.observeBindingLocked(strings.TrimSpace(id), effTrusted)
 	if !ok {
 		r.mu.Unlock()
 		return nil
 	}
-	srv := r.serverLocked(cfg, scope, workspace)
+	srv := r.serverLocked(cfg, scope, workspace, entry.life, bind.bindSerial)
 	r.mu.Unlock()
 	if srv == nil {
 		return nil
@@ -1014,22 +1308,27 @@ func (r *Registry) AgentTools(workspace string) ([]AgentTool, error) {
 	if err != nil {
 		return nil, err
 	}
-	trusted := r.projectTrusted()
+	trustSeq, trusted := r.sampleProjectTrust()
 	r.mu.Lock()
 	if r.closed {
 		r.mu.Unlock()
 		return nil, nil
 	}
-	configs := r.effectiveConfigsLocked(trusted)
+	effTrusted := r.acceptTrustObservationLocked(trustSeq, trusted)
+	configs := r.effectiveConfigsLocked(effTrusted)
 	servers := make([]*server, 0, len(configs))
 	resolved := make([]Config, 0, len(configs))
 	for _, cfg := range configs {
 		// An entry whose session binding breaks the include rule cannot start, so its catalog is not
 		// offered either (States reports why).
-		if cfg.Disabled || cfg.HostOnly || (cfg.Scope == ScopeProject && !trusted) || cfg.bindingError() != nil {
+		if cfg.Disabled || cfg.HostOnly || (cfg.Scope == ScopeProject && !effTrusted) || cfg.bindingError() != nil {
 			continue
 		}
-		srv := r.serverLocked(cfg, cfg.Scope, workspace)
+		_, scope, entry, bind, ok := r.observeBindingLocked(cfg.ID, effTrusted)
+		if !ok {
+			continue
+		}
+		srv := r.serverLocked(cfg, scope, workspace, entry.life, bind.bindSerial)
 		if srv == nil {
 			continue
 		}
@@ -1052,7 +1351,7 @@ func (r *Registry) AgentTools(workspace string) ([]AgentTool, error) {
 				continue
 			}
 			seen[name] = true
-			permission, permissionSource := effectivePermission(cfg, cfg.Scope, trusted, tool)
+			permission, permissionSource := effectivePermission(cfg, cfg.Scope, effTrusted, tool)
 			out = append(out, AgentTool{
 				Name:             name,
 				Description:      tool.Description,
@@ -1151,15 +1450,16 @@ func (r *Registry) CallAgentTool(ctx context.Context, req AgentCallRequest) (Cal
 
 	// Pre-ensure gate: validate binding, exposure, instance/generation, and any known catalog
 	// permission BEFORE cold-starting a stopped server.
-	trusted := r.projectTrusted()
+	trustSeq, trusted := r.sampleProjectTrust()
 	r.mu.Lock()
+	effTrusted := r.acceptTrustObservationLocked(trustSeq, trusted)
 	srv.mu.Lock()
 	if r.closed || r.servers[srv.key] != srv || srv.removed || srv.workspace != workspace {
 		srv.mu.Unlock()
 		r.mu.Unlock()
 		return CallToolResult{}, &AgentToolDeniedError{Permission: PermissionExec, Reason: "mcp server binding is no longer active"}
 	}
-	preCfg, preScope, ok := r.resolveLocked(serverID, trusted)
+	preCfg, preScope, ok := r.resolveLocked(serverID, effTrusted)
 	if !ok || preScope != srv.scope || !sameSpawnConfig(srv.cfg, preCfg) {
 		srv.mu.Unlock()
 		r.mu.Unlock()
@@ -1221,6 +1521,7 @@ func (r *Registry) CallAgentTool(ctx context.Context, req AgentCallRequest) (Cal
 	}
 	preCatalog := srv.catalog
 	preCatalogSet := srv.catalogSet
+	preCatalogRev := srv.catalogContentRev
 	srv.mu.Unlock()
 	r.mu.Unlock()
 
@@ -1231,8 +1532,11 @@ func (r *Registry) CallAgentTool(ctx context.Context, req AgentCallRequest) (Cal
 			knownTools = preLiveTools
 			knownSource = ToolSourceLive
 		} else if preCatalogSet {
-			knownTools = preCatalog
-			knownSource = ToolSourceCache
+			catPath := r.catalogPathFast(srv.key, preCfg)
+			if !r.isCatalogMemorySuppressed(catPath, preScope, preCatalogRev) {
+				knownTools = preCatalog
+				knownSource = ToolSourceCache
+			}
 		} else if cached, ok := r.loadCatalog(srv.key, preCfg, preScope); ok {
 			knownTools = cached
 			knownSource = ToolSourceCache
@@ -1244,7 +1548,7 @@ func (r *Registry) CallAgentTool(ctx context.Context, req AgentCallRequest) (Cal
 					continue
 				}
 				found = true
-				perm, permSrc := effectivePermission(preCfg, preScope, trusted, t)
+				perm, permSrc := effectivePermission(preCfg, preScope, effTrusted, t)
 				cand := AgentTool{
 					Name:             expectedName,
 					Description:      t.Description,
@@ -1320,15 +1624,16 @@ func (r *Registry) CallAgentTool(ctx context.Context, req AgentCallRequest) (Cal
 	// Post-ensure / post-slot atomic execution-boundary checkpoint (lock order r.mu -> srv.mu):
 	// re-verify live registry membership, trust, scope, spawn config, instance/generation, live tool
 	// presence, and live effective permission immediately before committing s.calls++ and CallTool.
-	trusted = r.projectTrusted()
+	trustSeq, trusted = r.sampleProjectTrust()
 	r.mu.Lock()
+	effTrusted = r.acceptTrustObservationLocked(trustSeq, trusted)
 	srv.mu.Lock()
 	if r.closed || r.servers[srv.key] != srv || srv.removed || srv.workspace != workspace || srv.current != client {
 		srv.mu.Unlock()
 		r.mu.Unlock()
 		return CallToolResult{}, &AgentToolDeniedError{Permission: PermissionExec, Reason: "mcp server binding changed before execution"}
 	}
-	liveCfg, liveScope, ok := r.resolveLocked(serverID, trusted)
+	liveCfg, liveScope, ok := r.resolveLocked(serverID, effTrusted)
 	if !ok || liveScope != srv.scope || !sameSpawnConfig(srv.cfg, liveCfg) || !sameSpawnConfig(liveCfg, preCfg) {
 		srv.mu.Unlock()
 		r.mu.Unlock()
@@ -1384,7 +1689,7 @@ func (r *Registry) CallAgentTool(ctx context.Context, req AgentCallRequest) (Cal
 		r.mu.Unlock()
 		return CallToolResult{}, &AgentToolDeniedError{Permission: PermissionExec, Reason: fmt.Sprintf("mcp tool %s/%s is not exposed by the live server", serverID, toolName)}
 	}
-	perm, permSrc := effectivePermission(liveCfg, liveScope, trusted, liveTool)
+	perm, permSrc := effectivePermission(liveCfg, liveScope, effTrusted, liveTool)
 	liveAgentTool := AgentTool{
 		Name:             expectedName,
 		Description:      liveTool.Description,
@@ -1613,12 +1918,23 @@ func (r *Registry) Close() error {
 	}
 	wg.Wait()
 	r.claimChain(link)
-	err := errors.Join(r.failuresAll()...)
+	// Perform one bounded terminal retirement pass after all in-flight starts and persistence
+	// writers have been joined, while cfgLife is still intact for authorization. Keep any
+	// unresolved retirement error distinct from HP2 external-resource failures (r.failures).
+	retireErr := r.settlePendingRetirementsAtClose()
+	err := errors.Join(append(r.failuresAll(), retireErr)...)
 
 	r.mu.Lock()
+	r.cfgLife = nil
+	r.effectiveBindings = nil
 	r.closeErr = err
 	close(r.closeDone)
 	r.mu.Unlock()
+
+	r.catalogAuthMu.Lock()
+	r.catalogRecs = nil
+	r.unverifiedScopeFallback = nil
+	r.catalogAuthMu.Unlock()
 	return err
 }
 
