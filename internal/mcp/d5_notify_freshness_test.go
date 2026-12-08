@@ -1153,11 +1153,13 @@ func TestD5F02DeterministicNotificationAfterPublishBeforeCleanupIsNeverLost(t *t
 	}
 }
 
-// TestD5F03CallerCancellationIsolationSingleflightAndServerTeardown proves OPUS-D5-F03 for BOTH
-// explicit RefreshTools and replay revalidation (VerifyCatalogFresh):
-//   - Session A initiates a refresh; Session B joins the SAME singleflight fetch (1 RPC).
-//   - Cancelling Session A aborts only A's wait; Session B completes with the authoritative catalog
-//     and shared live catalog authority remains intact.
+// TestD5F03CallerCancellationIsolationSingleflightAndServerTeardown proves OPUS-D5-F03 and
+// OPUS-D5-R2-F01 across explicit RefreshTools and replay revalidation (VerifyCatalogFresh):
+//   - explicit-refresh: Session A initiates a refresh; Session B joins the SAME singleflight fetch
+//     (1 RPC); cancelling A aborts only A's wait while B completes and shared live catalog stays valid.
+//   - replay-revalidation: Session B begins AFTER Session A's fetch already started, so Session B
+//     starts its own post-entry tools/list (2 RPCs, OPUS-D5-R2-F01) while cancelling A still aborts
+//     only A's wait and never revokes shared live catalog authority or poisons LastError.
 //   - Server Close cancels the actual server-owned lifecycleCtx operation and joins all goroutines.
 //   - Server replacement (new generation) prevents an old-generation fetch from publishing.
 func TestD5F03CallerCancellationIsolationSingleflightAndServerTeardown(t *testing.T) {
@@ -1204,7 +1206,9 @@ func TestD5F03CallerCancellationIsolationSingleflightAndServerTeardown(t *testin
 				t.Fatal("Session A fetch did not reach server")
 			}
 
-			// Session B joins the EXACT SAME in-flight singleflight fetch.
+			// Session B enters after Session A's fetch already started:
+			// - explicit-refresh joins Session A's in-flight singleflight fetch (1 RPC).
+			// - replay-revalidation MUST NOT join an older fetch (2 RPCs).
 			bErrCh := make(chan error, 1)
 			go func() {
 				if mode == "explicit-refresh" {
@@ -1229,7 +1233,7 @@ func TestD5F03CallerCancellationIsolationSingleflightAndServerTeardown(t *testin
 				bErrCh <- err
 			}()
 
-			// Give Session B a brief moment to enter wait on the shared op, then cancel Session A.
+			// Give Session B a brief moment to enter wait/fetch, then cancel Session A.
 			time.Sleep(30 * time.Millisecond)
 			cancelA()
 			select {
@@ -1241,19 +1245,23 @@ func TestD5F03CallerCancellationIsolationSingleflightAndServerTeardown(t *testin
 				t.Fatal("cancelled Session A did not return promptly")
 			}
 
-			// Release the shared server fetch; Session B must succeed and only ONE tools/list RPC ran!
+			// Release Session A's held server fetch; Session B must succeed with exact expected RPC count.
 			close(srv.releaseHeldList)
 			select {
 			case bErr := <-bErrCh:
 				if bErr != nil {
-					t.Fatalf("Session B joining shared fetch failed after Session A cancelled: %v", bErr)
+					t.Fatalf("Session B failed after Session A cancelled: %v", bErr)
 				}
 			case <-time.After(5 * time.Second):
-				t.Fatal("Session B did not complete after shared fetch released")
+				t.Fatal("Session B did not complete after held fetch released")
 			}
 
-			if gotRPCs := srv.listCalls.Load() - listsBefore; gotRPCs != 1 {
-				t.Fatalf("expected 1 singleflight tools/list RPC shared by A and B, got %d", gotRPCs)
+			wantRPCs := int32(1)
+			if mode == "replay-revalidation" {
+				wantRPCs = 2
+			}
+			if gotRPCs := srv.listCalls.Load() - listsBefore; gotRPCs != wantRPCs {
+				t.Fatalf("mode=%s expected %d tools/list RPC(s), got %d", mode, wantRPCs, gotRPCs)
 			}
 
 			// Shared live catalog remains valid with empty LastError and unrelated caller succeeds.
@@ -1356,6 +1364,621 @@ func TestD5F03CallerCancellationIsolationSingleflightAndServerTeardown(t *testin
 		cur, ok, _ := reg.ResolveAgentTool(ws, "mcp__h__ping")
 		if !ok || cur.Description != "new-gen v2" || cur.Permission != PermissionExec {
 			t.Fatalf("new-gen catalog must reflect v2 exec without old-gen interference: ok=%v %+v", ok, cur)
+		}
+	})
+}
+
+func openColdD5Registry(t *testing.T, ws string, src *Registry, stateDir string) *Registry {
+	t.Helper()
+	cold, err := NewLayeredRegistry(ws, src.globalConfigPath, src.projectConfigPath)
+	if err != nil {
+		t.Fatalf("NewLayeredRegistry cold reopen: %v", err)
+	}
+	cold.SetProjectTrust(func() bool { return true })
+	cold.SetStateDir(stateDir)
+	return cold
+}
+
+// TestD5Persist04CatalogConsistencyAndFailureTruthfulness proves SOL-D5-CATALOG-PERSIST-04 across
+// overlapping identical refreshes, adversarial delayed older updates vs newer updates, persistence
+// write failure truthfulness + retry recovery, empty-catalog cleanup, repeated same-gen updates,
+// instance replacement, and Close joining in-flight disk persistence.
+func TestD5Persist04CatalogConsistencyAndFailureTruthfulness(t *testing.T) {
+	t.Run("overlapping_identical_refresh_preserves_persisted_catalog", func(t *testing.T) {
+		stateDir := t.TempDir()
+		peer := newD5BarrierHTTPServer(t, []map[string]any{readToolSpec("ping", "initial", true)})
+		reg, ws := newD5HTTPTestRegistry(t, peer.URL, stateDir)
+		defer reg.Close()
+		srv, err := reg.server("h", ws)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+
+		srv.catalogSaveMu.Lock()
+		locked := true
+		defer func() {
+			if locked {
+				srv.catalogSaveMu.Unlock()
+			}
+		}()
+
+		peer.update(func(p *d5BarrierHTTPServer) {
+			p.tools = []map[string]any{readToolSpec("inspect", "current", true)}
+		})
+		type res struct {
+			tools []Tool
+			err   error
+		}
+		first := make(chan res, 1)
+		go func() {
+			tools, err := reg.RefreshTools(ctx, "h", ws)
+			first <- res{tools, err}
+		}()
+		if _, ok := waitForAgentTool(t, reg, ws, "mcp__h__inspect", func(b AgentTool, ok bool) bool {
+			return ok && b.ToolSource == ToolSourceLive
+		}); !ok {
+			t.Fatal("first refresh did not publish inspect in memory")
+		}
+
+		// Identical overlapping refresh completes while catalogSaveMu is still locked.
+		second := make(chan res, 1)
+		go func() {
+			tools, err := reg.RefreshTools(ctx, "h", ws)
+			second <- res{tools, err}
+		}()
+		select {
+		case r := <-second:
+			if r.err != nil || len(r.tools) != 1 || r.tools[0].Name != "inspect" {
+				t.Fatalf("second identical refresh unexpected result: tools=%v err=%v", r.tools, r.err)
+			}
+		case <-ctx.Done():
+			t.Fatalf("second identical refresh blocked unexpectedly: %v", ctx.Err())
+		}
+
+		srv.catalogSaveMu.Unlock()
+		locked = false
+		select {
+		case r := <-first:
+			if r.err != nil || len(r.tools) != 1 || r.tools[0].Name != "inspect" {
+				t.Fatalf("first refresh unexpected result: tools=%v err=%v", r.tools, r.err)
+			}
+		case <-ctx.Done():
+			t.Fatalf("first refresh did not finish after unlock: %v", ctx.Err())
+		}
+		if err := reg.Close(); err != nil {
+			t.Fatal(err)
+		}
+
+		cold := openColdD5Registry(t, ws, reg, stateDir)
+		defer cold.Close()
+		inspect, ok, err := cold.ResolveAgentTool(ws, "mcp__h__inspect")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !ok || inspect.ToolSource != ToolSourceCache {
+			stale, hasStale, _ := cold.ResolveAgentTool(ws, "mcp__h__ping")
+			t.Fatalf("cold reopen lost updated catalog: inspect ok=%v src=%q; ping ok=%v src=%q", ok, inspect.ToolSource, hasStale, stale.ToolSource)
+		}
+	})
+
+	t.Run("adversarial_delayed_older_change_never_overwrites_newer_change", func(t *testing.T) {
+		stateDir := t.TempDir()
+		peer := newD5BarrierHTTPServer(t, []map[string]any{readToolSpec("v0", "initial", true)})
+		reg, ws := newD5HTTPTestRegistry(t, peer.URL, stateDir)
+		defer reg.Close()
+		srv, err := reg.server("h", ws)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+
+		srv.catalogSaveMu.Lock()
+		locked := true
+		defer func() {
+			if locked {
+				srv.catalogSaveMu.Unlock()
+			}
+		}()
+
+		// Refresh A publishes vA in memory, then waits on catalogSaveMu.
+		peer.update(func(p *d5BarrierHTTPServer) {
+			p.tools = []map[string]any{readToolSpec("ver_a", "version A", true)}
+		})
+		aDone := make(chan error, 1)
+		go func() {
+			_, err := reg.RefreshTools(ctx, "h", ws)
+			aDone <- err
+		}()
+		if _, ok := waitForAgentTool(t, reg, ws, "mcp__h__ver_a", func(b AgentTool, ok bool) bool {
+			return ok && b.ToolSource == ToolSourceLive
+		}); !ok {
+			t.Fatal("refresh A did not publish ver_a")
+		}
+
+		// Refresh B publishes newer vB in memory while A is still waiting to persist.
+		peer.update(func(p *d5BarrierHTTPServer) {
+			p.tools = []map[string]any{readToolSpec("ver_b", "version B newer", false)}
+		})
+		bDone := make(chan error, 1)
+		go func() {
+			_, err := reg.RefreshTools(ctx, "h", ws)
+			bDone <- err
+		}()
+		if _, ok := waitForAgentTool(t, reg, ws, "mcp__h__ver_b", func(b AgentTool, ok bool) bool {
+			return ok && b.ToolSource == ToolSourceLive && b.Permission == PermissionExec
+		}); !ok {
+			t.Fatal("refresh B did not publish ver_b")
+		}
+
+		// Release catalogSaveMu: regardless of whether A or B enters first, disk MUST hold ver_b, never ver_a.
+		srv.catalogSaveMu.Unlock()
+		locked = false
+		if err := <-aDone; err != nil {
+			t.Fatalf("refresh A failed: %v", err)
+		}
+		if err := <-bDone; err != nil {
+			t.Fatalf("refresh B failed: %v", err)
+		}
+		if err := reg.Close(); err != nil {
+			t.Fatal(err)
+		}
+
+		cold := openColdD5Registry(t, ws, reg, stateDir)
+		defer cold.Close()
+		cur, ok, err := cold.ResolveAgentTool(ws, "mcp__h__ver_b")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !ok || cur.ToolSource != ToolSourceCache || cur.Permission != PermissionExec {
+			staleA, hasA, _ := cold.ResolveAgentTool(ws, "mcp__h__ver_a")
+			t.Fatalf("cold reopen expected ver_b exec cache, got ok=%v cur=%+v (ver_a ok=%v %+v)", ok, cur, hasA, staleA)
+		}
+	})
+
+	t.Run("persistence_failure_truthful_error_recovery_and_restart", func(t *testing.T) {
+		stateDir := t.TempDir()
+		peer := newD5BarrierHTTPServer(t, []map[string]any{readToolSpec("ping", "initial", true)})
+		reg, ws := newD5HTTPTestRegistry(t, peer.URL, stateDir)
+		defer reg.Close()
+		srv, err := reg.server("h", ws)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg, _ := srv.config()
+		catPath := reg.catalogPath(srv.key, cfg)
+		if _, err := os.Stat(catPath); err != nil {
+			t.Fatalf("expected initial persisted catalog at %s: %v", catPath, err)
+		}
+
+		// Force atomic rename to fail deterministically (works even under root): replace catPath with a non-empty directory.
+		if err := os.Remove(catPath); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(catPath, "blocker"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+
+		peer.update(func(p *d5BarrierHTTPServer) {
+			p.tools = []map[string]any{readToolSpec("inspect", "updated", true)}
+		})
+		ctx := context.Background()
+		tools, rerr := reg.RefreshTools(ctx, "h", ws)
+		if rerr == nil {
+			t.Fatal("RefreshTools MUST NOT report nil error when durable catalog persistence fails")
+		}
+		if len(tools) != 1 || tools[0].Name != "inspect" {
+			t.Fatalf("expected live tools returned alongside persist error, got %+v", tools)
+		}
+		// No leftover .tmp files should linger in catalog directory.
+		entries, err := os.ReadDir(filepath.Dir(catPath))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range entries {
+			if strings.HasSuffix(e.Name(), ".tmp") {
+				t.Fatalf("orphan temp catalog file left behind after failed write: %s", e.Name())
+			}
+		}
+		// States() must expose the persistence failure diagnostic while live tool remains usable in memory.
+		states, err := reg.States(ws)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sawPersistErr := false
+		for _, st := range states {
+			if st.ID == "h" && strings.Contains(st.LastError, catalogPersistErrPrefix) {
+				sawPersistErr = true
+			}
+		}
+		if !sawPersistErr {
+			t.Fatalf("expected persistence failure in States().LastError, got %+v", states)
+		}
+		// A second identical refresh while disk is STILL broken MUST retry and still report the persistence failure.
+		if _, err := reg.RefreshTools(ctx, "h", ws); err == nil {
+			t.Fatal("subsequent identical refresh while persistence is still broken must still report error")
+		}
+
+		// Cold reopen while persistence failed must NOT falsely report inspect from cache.
+		coldFailed := openColdD5Registry(t, ws, reg, stateDir)
+		if _, ok, _ := coldFailed.ResolveAgentTool(ws, "mcp__h__inspect"); ok {
+			_ = coldFailed.Close()
+			t.Fatal("cold reopen must not see unpersisted inspect")
+		}
+		_ = coldFailed.Close()
+
+		// Repair disk path -> subsequent identical refresh retries persistence, succeeds, and clears LastError.
+		if err := os.RemoveAll(catPath); err != nil {
+			t.Fatal(err)
+		}
+		recovered, err := reg.RefreshTools(ctx, "h", ws)
+		if err != nil || len(recovered) != 1 || recovered[0].Name != "inspect" {
+			t.Fatalf("recovery identical refresh failed: tools=%+v err=%v", recovered, err)
+		}
+		states, err = reg.States(ws)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, st := range states {
+			if st.ID == "h" && st.LastError != "" {
+				t.Fatalf("expected LastError cleared after persistence recovery, got %q", st.LastError)
+			}
+		}
+		if err := reg.Close(); err != nil {
+			t.Fatal(err)
+		}
+
+		// Cold reopen after successful persistence sees inspect from disk cache.
+		coldOK := openColdD5Registry(t, ws, reg, stateDir)
+		defer coldOK.Close()
+		cur, ok, err := coldOK.ResolveAgentTool(ws, "mcp__h__inspect")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !ok || cur.ToolSource != ToolSourceCache {
+			t.Fatalf("cold reopen after recovery expected inspect from cache, got ok=%v %+v", ok, cur)
+		}
+	})
+
+	t.Run("empty_catalog_and_repeated_same_gen_and_replacement", func(t *testing.T) {
+		stateDir := t.TempDir()
+		peer := newD5BarrierHTTPServer(t, []map[string]any{readToolSpec("v1", "one", true)})
+		reg, ws := newD5HTTPTestRegistry(t, peer.URL, stateDir)
+		defer reg.Close()
+		ctx := context.Background()
+
+		// Repeated updates within the same generation.
+		for _, name := range []string{"v2", "v3"} {
+			peer.update(func(p *d5BarrierHTTPServer) {
+				p.tools = []map[string]any{readToolSpec(name, name, true)}
+			})
+			if _, err := reg.RefreshTools(ctx, "h", ws); err != nil {
+				t.Fatalf("refresh %s: %v", name, err)
+			}
+		}
+		// Empty catalog removes retired disk cache.
+		peer.update(func(p *d5BarrierHTTPServer) { p.tools = nil })
+		if _, err := reg.RefreshTools(ctx, "h", ws); err != nil {
+			t.Fatalf("refresh empty: %v", err)
+		}
+		coldEmpty := openColdD5Registry(t, ws, reg, stateDir)
+		if _, ok, _ := coldEmpty.ResolveAgentTool(ws, "mcp__h__v3"); ok {
+			_ = coldEmpty.Close()
+			t.Fatal("cold reopen resurrected retired v3 after empty catalog update")
+		}
+		_ = coldEmpty.Close()
+
+		// Stop + restart (generation bump / replacement) persists new-gen catalog cleanly.
+		peer.update(func(p *d5BarrierHTTPServer) {
+			p.tools = []map[string]any{readToolSpec("v4_newgen", "new gen", true)}
+		})
+		if err := reg.Stop("h", ws); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := reg.RefreshTools(ctx, "h", ws); err != nil {
+			t.Fatalf("new-gen refresh: %v", err)
+		}
+		if err := reg.Close(); err != nil {
+			t.Fatal(err)
+		}
+		coldNew := openColdD5Registry(t, ws, reg, stateDir)
+		defer coldNew.Close()
+		cur, ok, err := coldNew.ResolveAgentTool(ws, "mcp__h__v4_newgen")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !ok || cur.ToolSource != ToolSourceCache {
+			t.Fatalf("cold reopen expected v4_newgen from cache, got ok=%v %+v", ok, cur)
+		}
+	})
+
+	t.Run("close_joins_in_flight_persistence", func(t *testing.T) {
+		stateDir := t.TempDir()
+		peer := newD5BarrierHTTPServer(t, []map[string]any{readToolSpec("ping", "initial", true)})
+		reg, ws := newD5HTTPTestRegistry(t, peer.URL, stateDir)
+		srv, err := reg.server("h", ws)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		srv.catalogSaveMu.Lock()
+		locked := true
+		defer func() {
+			if locked {
+				srv.catalogSaveMu.Unlock()
+			}
+		}()
+
+		peer.update(func(p *d5BarrierHTTPServer) {
+			p.tools = []map[string]any{readToolSpec("inspect", "closing", true)}
+		})
+		refreshDone := make(chan error, 1)
+		go func() {
+			_, err := reg.RefreshTools(context.Background(), "h", ws)
+			refreshDone <- err
+		}()
+		if _, ok := waitForAgentTool(t, reg, ws, "mcp__h__inspect", func(b AgentTool, ok bool) bool {
+			return ok && b.ToolSource == ToolSourceLive
+		}); !ok {
+			t.Fatal("refresh did not reach persistence barrier")
+		}
+
+		closeDone := make(chan error, 1)
+		go func() {
+			closeDone <- reg.Close()
+		}()
+		select {
+		case err := <-closeDone:
+			t.Fatalf("reg.Close returned before joining in-flight catalog persistence: %v", err)
+		case <-time.After(60 * time.Millisecond):
+		}
+
+		srv.catalogSaveMu.Unlock()
+		locked = false
+		select {
+		case err := <-closeDone:
+			if err != nil {
+				t.Fatalf("reg.Close failed: %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("reg.Close did not finish after catalogSaveMu unlocked")
+		}
+		select {
+		case <-refreshDone:
+		case <-time.After(5 * time.Second):
+			t.Fatal("in-flight refresh did not settle after reg.Close")
+		}
+	})
+}
+
+// TestD5R2F01ReplayRevalidationFreshnessAndBoundedFanout proves OPUS-D5-R2-F01:
+//   - VerifyCatalogFresh replay NEVER joins an older in-flight explicit refresh or older replay fetch;
+//   - Out-of-band server escalation after the older fetch began is detected and denied with 0 dispatches;
+//   - Older delayed v1 response never overwrites newer v2 state published by the replay's fresh fetch;
+//   - High concurrent replay bursts respect maxInFlightCatalogFetches while coalescing waiting replays
+//     strictly onto a fetch started AFTER they entered.
+func TestD5R2F01ReplayRevalidationFreshnessAndBoundedFanout(t *testing.T) {
+	readOnlyOnly := func(live AgentTool) error {
+		if live.Permission != PermissionRead {
+			return errors.New("read-only policy denies exec tool")
+		}
+		return nil
+	}
+
+	for _, holder := range []string{"older-explicit-refresh", "older-replay-fetch"} {
+		t.Run(holder, func(t *testing.T) {
+			ctx := context.Background()
+			srv := newD5BarrierHTTPServer(t, []map[string]any{readToolSpec("ping", "v1 read-only", true)})
+			reg, ws := newD5HTTPTestRegistry(t, srv.URL, "")
+			defer reg.Close()
+
+			b0, ok, err := reg.ResolveAgentTool(ws, "mcp__h__ping")
+			if err != nil || !ok || b0.Permission != PermissionRead {
+				t.Fatalf("initial binding mismatch: ok=%v err=%v %+v", ok, err, b0)
+			}
+
+			srv.update(func(s *d5BarrierHTTPServer) { s.holdNextList = true })
+			aDone := make(chan error, 1)
+			go func() {
+				if holder == "older-explicit-refresh" {
+					_, err := reg.RefreshTools(ctx, "h", ws)
+					aDone <- err
+					return
+				}
+				_, err := reg.CallAgentTool(ctx, AgentCallRequest{
+					Workspace:          ws,
+					AgentToolName:      b0.Name,
+					ServerID:           b0.ServerID,
+					ToolName:           b0.ToolName,
+					ExpectedScope:      b0.Scope,
+					ExpectedInstance:   b0.ServerInstanceID,
+					ExpectedGen:        b0.ServerGen,
+					ExpectedCatalogGen: b0.CatalogGen,
+					VerifyCatalogFresh: true,
+					AllowTool:          readOnlyOnly,
+				})
+				aDone <- err
+			}()
+			select {
+			case <-srv.listHeld:
+			case <-time.After(5 * time.Second):
+				t.Fatal("older fetch did not reach server")
+			}
+
+			// Server mutates ping from read-only to exec WITHOUT any notification.
+			srv.update(func(s *d5BarrierHTTPServer) {
+				s.tools = []map[string]any{readToolSpec("ping", "v2 out-of-band exec", false)}
+			})
+
+			callsBefore := srv.toolCalls.Load()
+			listsBefore := srv.listCalls.Load()
+			rDone := make(chan error, 1)
+			go func() {
+				_, err := reg.CallAgentTool(ctx, AgentCallRequest{
+					Workspace:          ws,
+					AgentToolName:      b0.Name,
+					ServerID:           b0.ServerID,
+					ToolName:           b0.ToolName,
+					ExpectedScope:      b0.Scope,
+					ExpectedInstance:   b0.ServerInstanceID,
+					ExpectedGen:        b0.ServerGen,
+					ExpectedCatalogGen: b0.CatalogGen,
+					VerifyCatalogFresh: true,
+					AllowTool:          readOnlyOnly,
+				})
+				rDone <- err
+			}()
+
+			// Replay MUST complete promptly via its own fresh tools/list WITHOUT waiting for the older fetch!
+			select {
+			case rErr := <-rDone:
+				if !errors.Is(rErr, ErrAgentToolDenied) {
+					t.Fatalf("replay expected ErrAgentToolDenied for out-of-band escalation, got %v", rErr)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("replay appears to have joined older held fetch instead of starting a fresh fetch")
+			}
+			if srv.listCalls.Load() <= listsBefore {
+				t.Fatalf("replay did not issue a fresh post-entry tools/list RPC")
+			}
+
+			// Release older held fetch (which captured stale v1 read-only): must NOT dispatch or clobber v2.
+			close(srv.releaseHeldList)
+			<-aDone
+			if dispatched := srv.toolCalls.Load() - callsBefore; dispatched != 0 {
+				t.Fatalf("escalated exec tool was dispatched %d time(s) under read-only policy", dispatched)
+			}
+			cur, ok, _ := reg.ResolveAgentTool(ws, "mcp__h__ping")
+			if !ok || cur.Permission != PermissionExec || cur.Description != "v2 out-of-band exec" {
+				t.Fatalf("older stale v1 fetch corrupted authoritative v2 catalog: ok=%v %+v", ok, cur)
+			}
+		})
+	}
+
+	t.Run("concurrent_replays_bounded_fanout_and_post_entry_coalescing", func(t *testing.T) {
+		ctx := context.Background()
+		var activeLists atomic.Int32
+		var maxConcurrentLists atomic.Int32
+		var totalLists atomic.Int32
+		gate := make(chan struct{})
+		filled := make(chan struct{}, 16)
+
+		peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var req struct {
+				ID     json.RawMessage `json:"id"`
+				Method string          `json:"method"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if len(req.ID) == 0 || string(req.ID) == "null" {
+				w.WriteHeader(http.StatusAccepted)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			switch req.Method {
+			case "initialize":
+				w.Header().Set("Mcp-Session-Id", "d5-fanout-sess")
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"jsonrpc": "2.0",
+					"id":      req.ID,
+					"result": map[string]any{
+						"protocolVersion": ProtocolLegacy,
+						"capabilities":    map[string]any{},
+						"serverInfo":      map[string]any{"name": "fanout", "version": "1.0"},
+					},
+				})
+			case "tools/list":
+				n := totalLists.Add(1)
+				if n > 2 {
+					cur := activeLists.Add(1)
+					for {
+						prev := maxConcurrentLists.Load()
+						if cur <= prev || maxConcurrentLists.CompareAndSwap(prev, cur) {
+							break
+						}
+					}
+					if n <= 2+maxInFlightCatalogFetches {
+						filled <- struct{}{}
+						<-gate
+					}
+					activeLists.Add(-1)
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"jsonrpc": "2.0",
+					"id":      req.ID,
+					"result":  map[string]any{"tools": []map[string]any{readToolSpec("ping", "stable", true)}},
+				})
+			case "tools/call":
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"jsonrpc": "2.0",
+					"id":      req.ID,
+					"result":  map[string]any{"content": []map[string]any{{"type": "text", "text": "ok"}}},
+				})
+			}
+		}))
+		defer peer.Close()
+
+		reg, ws := newD5HTTPTestRegistry(t, peer.URL, "")
+		defer reg.Close()
+		b0, ok, _ := reg.ResolveAgentTool(ws, "mcp__h__ping")
+		if !ok {
+			t.Fatal("missing initial binding")
+		}
+
+		// Launch maxInFlightCatalogFetches replays that block at the server.
+		var wg sync.WaitGroup
+		errCh := make(chan error, 16)
+		runReplay := func() {
+			defer wg.Done()
+			_, err := reg.CallAgentTool(ctx, AgentCallRequest{
+				Workspace:          ws,
+				AgentToolName:      b0.Name,
+				ServerID:           b0.ServerID,
+				ToolName:           b0.ToolName,
+				ExpectedScope:      b0.Scope,
+				ExpectedInstance:   b0.ServerInstanceID,
+				ExpectedGen:        b0.ServerGen,
+				ExpectedCatalogGen: b0.CatalogGen,
+				VerifyCatalogFresh: true,
+			})
+			errCh <- err
+		}
+		for i := 0; i < maxInFlightCatalogFetches; i++ {
+			wg.Add(1)
+			go runReplay()
+		}
+		for i := 0; i < maxInFlightCatalogFetches; i++ {
+			select {
+			case <-filled:
+			case <-time.After(5 * time.Second):
+				t.Fatalf("expected slot %d to fill", i)
+			}
+		}
+
+		// Launch 6 additional replays while all slots are full; they must wait without exceeding the cap.
+		for i := 0; i < 6; i++ {
+			wg.Add(1)
+			go runReplay()
+		}
+		time.Sleep(50 * time.Millisecond)
+		if got := maxConcurrentLists.Load(); got > maxInFlightCatalogFetches {
+			t.Fatalf("concurrent replay tools/list exceeded cap %d: got %d", maxInFlightCatalogFetches, got)
+		}
+
+		close(gate)
+		wg.Wait()
+		close(errCh)
+		for err := range errCh {
+			if err != nil {
+				t.Fatalf("concurrent stable replay failed: %v", err)
+			}
+		}
+		if got := maxConcurrentLists.Load(); got > maxInFlightCatalogFetches {
+			t.Fatalf("peak concurrent tools/list exceeded cap %d: got %d", maxInFlightCatalogFetches, got)
 		}
 	})
 }

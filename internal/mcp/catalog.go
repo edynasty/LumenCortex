@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"time"
@@ -64,14 +66,21 @@ func (r *Registry) loadCatalog(key string, cfg Config, scope string) ([]Tool, bo
 	return file.Tools, len(file.Tools) > 0
 }
 
-// saveCatalog persists a tool list. A write failure is not an error for the caller: the in-memory
-// catalog already serves the current process.
-func (r *Registry) saveCatalog(key string, cfg Config, scope string, tools []Tool) {
+// saveCatalog persists a tool list (or removes any stale persisted catalog when tools is empty)
+// and returns any filesystem or encoding error so callers can surface durable persistence failures
+// without silently treating an unpersisted update as durable.
+func (r *Registry) saveCatalog(key string, cfg Config, scope string, tools []Tool) error {
 	path := r.catalogPath(key, cfg)
-	if path == "" || len(tools) == 0 {
-		return
+	if path == "" {
+		return nil
 	}
-	writeCatalogFile(path, catalogFile{
+	if len(tools) == 0 {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	return writeCatalogFile(path, catalogFile{
 		Version:     catalogVersion,
 		ServerID:    cfg.ID,
 		Fingerprint: catalogFingerprint(cfg, scope),
@@ -100,7 +109,7 @@ func (r *Registry) rerecordCatalogs(before, after Config, scope string) {
 			continue
 		}
 		file.Fingerprint = to
-		writeCatalogFile(path, file)
+		_ = writeCatalogFile(path, file)
 	}
 }
 
@@ -151,20 +160,46 @@ func readCatalogFile(path string) (catalogFile, bool) {
 	return file, true
 }
 
-// writeCatalogFile replaces one recorded catalog atomically; a failure leaves the previous file.
-func writeCatalogFile(path string, file catalogFile) {
+// writeCatalogFile replaces one recorded catalog atomically; a failure cleans up any temporary
+// file, leaves any previous catalog intact, and returns the error.
+func writeCatalogFile(path string, file catalogFile) error {
 	raw, err := json.Marshal(file)
-	if err != nil || len(raw) > MaxCatalogBytes {
-		return
+	if err != nil {
+		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return
+	if len(raw) > MaxCatalogBytes {
+		return fmt.Errorf("mcp catalog for %s exceeds %d bytes", file.ServerID, MaxCatalogBytes)
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
-		return
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
 	}
-	_ = os.Rename(tmp, path)
+	tmpFile, err := os.CreateTemp(dir, filepath.Base(path)+".*.tmp")
+	if err != nil {
+		return err
+	}
+	tmp := tmpFile.Name()
+	cleanupTmp := func() {
+		_ = tmpFile.Close()
+		_ = os.Remove(tmp)
+	}
+	if _, err := tmpFile.Write(raw); err != nil {
+		cleanupTmp()
+		return err
+	}
+	if err := tmpFile.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Chmod(tmp, 0o600); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
 // toolDeadline is the run's tool deadline, when ctx carries one.

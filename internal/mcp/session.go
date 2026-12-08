@@ -84,16 +84,19 @@ type server struct {
 	// - nextFetchSeq/publishedFetchSeq order shared singleflight fetches monotonically.
 	// - lifecycleCtx/lifecycleCancel decouple shared catalog refresh execution from individual
 	//   caller cancellations while cancelling immediately on stop/reload/close.
-	notifySeq         uint64
-	nextFetchSeq      uint64
-	publishedFetchSeq uint64
-	lifecycleCtx      context.Context
-	lifecycleCancel   context.CancelFunc
-	refreshInFlight   bool
-	refreshDone       chan struct{}
-	activeFetch       *catalogRefreshOp
-	inFlightFetches   map[*catalogRefreshOp]struct{}
-	catalogSaveMu     sync.Mutex
+	notifySeq           uint64
+	nextFetchSeq        uint64
+	publishedFetchSeq   uint64
+	catalogContentRev   uint64
+	persistedContentRev uint64
+	persistWaiters      int
+	lifecycleCtx        context.Context
+	lifecycleCancel     context.CancelFunc
+	refreshInFlight     bool
+	refreshDone         chan struct{}
+	activeFetch         *catalogRefreshOp
+	inFlightFetches     map[*catalogRefreshOp]struct{}
+	catalogSaveMu       sync.Mutex
 	// testHookAfterRefreshPublish is an optional package-internal barrier invoked strictly after
 	// a shared refresh attempt finishes and before runAutoRefresh re-acquires s.mu for cleanup.
 	testHookAfterRefreshPublish func()
@@ -294,7 +297,11 @@ func cloneTools(tools []Tool) []Tool {
 	return out
 }
 
-const maxCoalescedRefreshAttempts = 4
+const (
+	maxCoalescedRefreshAttempts = 4
+	maxInFlightCatalogFetches   = 4
+	catalogPersistErrPrefix     = "mcp catalog persist failed:"
+)
 
 // toolsEqual reports whether two MCP tool catalogs contain identical tool definitions.
 func toolsEqual(a, b []Tool) bool {
@@ -467,6 +474,7 @@ func (s *server) finishStart(ctx context.Context, done chan struct{}, cfg Config
 		return nil, ErrNotConnected
 	}
 	pendingInvalid := false
+	shouldPersistStartup := false
 	if err == nil {
 		s.current = started
 		s.ensureLifecycleCtxLocked()
@@ -479,6 +487,14 @@ func (s *server) finishStart(ctx context.Context, done chan struct{}, cfg Config
 			s.pendingInvalidGen = 0
 			s.invalidateLiveCatalogLocked(s.gen)
 			s.ensureAutoRefreshLocked(s.instanceID, s.gen)
+		} else if startupTools := started.Tools(); len(startupTools) > 0 {
+			s.catalog = cloneTools(startupTools)
+			s.catalogSet = true
+			s.catalogContentRev++
+			if s.registry != nil {
+				s.persistWaiters++
+				shouldPersistStartup = true
+			}
 		}
 	} else {
 		s.lastErr = err.Error()
@@ -491,8 +507,8 @@ func (s *server) finishStart(ctx context.Context, done chan struct{}, cfg Config
 	if err != nil {
 		return nil, err
 	}
-	if !pendingInvalid {
-		s.recordStartupCatalog(cfg, startInstanceID, startGen, current.Tools())
+	if !pendingInvalid && shouldPersistStartup {
+		_ = s.flushCatalogPersistence(cfg, startInstanceID, startGen, 0)
 	}
 	return current, nil
 }
@@ -548,6 +564,7 @@ type catalogRefreshOp struct {
 	// Written strictly before close(done) and immutable afterwards.
 	tools      []Tool
 	err        error
+	persistErr error
 	published  bool
 	superseded bool
 }
@@ -606,13 +623,16 @@ func (s *server) ensureAutoRefreshLocked(instanceID, gen uint64) {
 }
 
 // startOrJoinFetchLocked joins an in-flight shared catalog fetch for the exact same
-// (instanceID, gen, cfg, notifySeq) or starts a new one owned by the server's lifecycleCtx.
-// Caller holds s.mu and s.current == client.
-func (s *server) startOrJoinFetchLocked(client session, instanceID, gen uint64, cfg Config) *catalogRefreshOp {
+// (instanceID, gen, cfg, notifySeq) whose fetchSeq > minFetchSeq, or starts a new one owned by
+// the server's lifecycleCtx. Callers requiring freshness strictly after an entry point (such as
+// VerifyCatalogFresh replay revalidation) pass minFetchSeq = entryFetchSeq so they never join a
+// tools/list requested before they began. Caller holds s.mu and s.current == client.
+func (s *server) startOrJoinFetchLocked(client session, instanceID, gen uint64, cfg Config, minFetchSeq uint64) *catalogRefreshOp {
 	if s.activeFetch != nil &&
 		s.activeFetch.instanceID == instanceID &&
 		s.activeFetch.gen == gen &&
 		s.activeFetch.startSeq == s.notifySeq &&
+		s.activeFetch.fetchSeq > minFetchSeq &&
 		sameSpawnConfig(s.activeFetch.cfg, cfg) {
 		return s.activeFetch
 	}
@@ -648,18 +668,24 @@ func fetchClientTools(ctx context.Context, client session) ([]Tool, error) {
 // cancelled only by server lifecycle teardown (stop/reload/close), never by an individual caller's
 // cancellation. Results (both successes and failures) are fenced by (instanceID, gen, cfg) AND
 // the pre-fetch invalidation epoch (notifySeq == startSeq && fetchSeq >= publishedFetchSeq).
+// op remains registered in s.inFlightFetches until disk persistence finishes so Stop/Close joins
+// both RPC execution and catalog persistence cleanly.
 func (s *server) runSharedFetch(lifecycleCtx context.Context, client session, op *catalogRefreshOp) {
-	defer close(op.done)
+	defer func() {
+		s.mu.Lock()
+		if s.inFlightFetches != nil && s.gen == op.gen {
+			delete(s.inFlightFetches, op)
+		}
+		s.mu.Unlock()
+		close(op.done)
+	}()
 
 	stepCtx, stepCancel := context.WithTimeout(lifecycleCtx, DefaultCatalogTimeout)
 	tools, err := fetchClientTools(stepCtx, client)
 	stepCancel()
 
-	var saveTools []Tool
+	shouldPersist := false
 	s.mu.Lock()
-	if s.inFlightFetches != nil && s.gen == op.gen {
-		delete(s.inFlightFetches, op)
-	}
 	if s.activeFetch == op {
 		s.activeFetch = nil
 	}
@@ -690,46 +716,97 @@ func (s *server) runSharedFetch(lifecycleCtx context.Context, client session, op
 	if changed {
 		s.setLiveCatalogLocked(op.gen, tools)
 		s.catalog = cloneTools(tools)
-		s.catalogSet = true
-		if len(tools) > 0 {
-			saveTools = cloneTools(tools)
-		}
+		s.catalogSet = len(tools) > 0
+		s.catalogContentRev++
 	}
-	s.lastErr = ""
+	// Persist whenever the latest authoritative live catalog content revision has not yet been
+	// flushed to disk: a changed publish always flushes, while an identical refresh flushes if
+	// no earlier persistence flush is already in flight (retrying prior write failures without
+	// blocking behind an active writer that will flush the latest revision).
+	shouldPersist = s.registry != nil &&
+		s.persistedContentRev < s.catalogContentRev &&
+		(changed || s.persistWaiters == 0)
+	if shouldPersist {
+		s.persistWaiters++
+	}
+	if s.persistedContentRev >= s.catalogContentRev || shouldPersist || !strings.HasPrefix(s.lastErr, catalogPersistErrPrefix) {
+		s.lastErr = ""
+	}
 	s.touchLocked()
 	op.tools = cloneTools(tools)
 	op.published = true
 	s.mu.Unlock()
 
-	if saveTools != nil && s.registry != nil {
-		s.saveCatalogIfCurrent(op.cfg, op.instanceID, op.gen, op.fetchSeq, op.startSeq, saveTools)
+	if shouldPersist {
+		op.persistErr = s.flushCatalogPersistence(op.cfg, op.instanceID, op.gen, op.startSeq)
 	}
 }
 
-// saveCatalogIfCurrent serializes disk catalog writes per server and drops any write superseded by
-// a newer publish, invalidation, or generation before touching disk.
-func (s *server) saveCatalogIfCurrent(cfg Config, instanceID, gen, fetchSeq, startSeq uint64, tools []Tool) {
-	if len(tools) == 0 || s.registry == nil {
-		return
-	}
+// flushCatalogPersistence serializes disk catalog writes per server under s.catalogSaveMu (lock
+// order: catalogSaveMu -> s.mu). Instead of comparing per-RPC fetchSeq (which would drop a pending
+// save whenever an overlapping identical refresh advanced publishedFetchSeq), it snapshots the
+// latest authoritative live catalog content revision (s.catalogContentRev) and persists it whenever
+// s.persistedContentRev < s.catalogContentRev. Stale or superseded epochs never overwrite newer
+// revisions, and write errors are surfaced truthfully without advancing persistedContentRev.
+func (s *server) flushCatalogPersistence(cfg Config, instanceID, gen, startSeq uint64) error {
 	s.catalogSaveMu.Lock()
 	defer s.catalogSaveMu.Unlock()
+
+	decremented := false
+	decrementWaiterLocked := func() {
+		if !decremented && s.instanceID == instanceID && s.gen == gen && s.persistWaiters > 0 {
+			s.persistWaiters--
+			decremented = true
+		}
+	}
+	defer func() {
+		if !decremented {
+			s.mu.Lock()
+			decrementWaiterLocked()
+			s.mu.Unlock()
+		}
+	}()
+
+	if s.registry == nil {
+		return nil
+	}
 
 	s.mu.Lock()
 	stillCurrent := !s.removed &&
 		s.instanceID == instanceID &&
 		s.gen == gen &&
 		s.notifySeq == startSeq &&
-		s.publishedFetchSeq == fetchSeq &&
 		s.liveCatalogValid &&
 		!s.liveCatalogInvalid &&
 		sameSpawnConfig(s.cfg, cfg)
+	if !stillCurrent || s.persistedContentRev >= s.catalogContentRev {
+		decrementWaiterLocked()
+		s.mu.Unlock()
+		return nil
+	}
+	targetRev := s.catalogContentRev
+	targetTools := cloneTools(s.liveCatalog)
 	scope := s.scope
 	s.mu.Unlock()
-	if !stillCurrent {
-		return
+
+	saveErr := s.registry.saveCatalog(s.key, cfg, scope, targetTools)
+
+	s.mu.Lock()
+	if !s.removed && s.instanceID == instanceID && s.gen == gen && sameSpawnConfig(s.cfg, cfg) {
+		if saveErr == nil {
+			if targetRev > s.persistedContentRev {
+				s.persistedContentRev = targetRev
+			}
+			if s.persistedContentRev >= s.catalogContentRev && strings.HasPrefix(s.lastErr, catalogPersistErrPrefix) {
+				s.lastErr = ""
+			}
+		} else if s.notifySeq == startSeq && s.catalogContentRev == targetRev {
+			s.lastErr = fmt.Sprintf("%s %v", catalogPersistErrPrefix, saveErr)
+		}
 	}
-	s.registry.saveCatalog(s.key, cfg, scope, tools)
+	decrementWaiterLocked()
+	s.mu.Unlock()
+	return saveErr
 }
 
 // runAutoRefresh drives bounded notification-triggered refreshes using the shared singleflight
@@ -752,7 +829,7 @@ func (s *server) runAutoRefresh(parentCtx context.Context, done chan struct{}, c
 			s.mu.Unlock()
 			return
 		}
-		op := s.startOrJoinFetchLocked(client, instanceID, gen, cfg)
+		op := s.startOrJoinFetchLocked(client, instanceID, gen, cfg, 0)
 		s.mu.Unlock()
 
 		select {
@@ -791,32 +868,10 @@ func (s *server) runAutoRefresh(parentCtx context.Context, done chan struct{}, c
 	}
 }
 
-// recordStartupCatalog stores the tool list a start discovered, in memory and on disk, only if no
-// notification or newer fetch has already superseded the startup snapshot.
-func (s *server) recordStartupCatalog(cfg Config, instanceID, gen uint64, tools []Tool) {
-	if len(tools) == 0 {
-		return
-	}
-	s.catalogSaveMu.Lock()
-	defer s.catalogSaveMu.Unlock()
-
-	s.mu.Lock()
-	if s.removed || s.instanceID != instanceID || s.gen != gen || s.notifySeq != 0 || s.publishedFetchSeq != 0 || !s.liveCatalogValid || s.liveCatalogInvalid || !sameSpawnConfig(s.cfg, cfg) {
-		s.mu.Unlock()
-		return
-	}
-	s.catalog = cloneTools(tools)
-	s.catalogSet = true
-	scope := s.scope
-	s.mu.Unlock()
-	if s.registry != nil {
-		s.registry.saveCatalog(s.key, cfg, scope, tools)
-	}
-}
-
 // refreshTools asks a running server for its tool list through the unified singleflight refresh
 // state machine. Caller cancellation aborts only this caller's wait without revoking shared live
-// catalog authority; superseded pre-notification fetches never overwrite newer catalogs.
+// catalog authority; superseded pre-notification fetches never overwrite newer catalogs; disk
+// persistence failures are returned truthfully instead of claiming durable success.
 func (s *server) refreshTools(ctx context.Context) ([]Tool, error) {
 	client, err := s.ensure(ctx)
 	if err != nil {
@@ -830,7 +885,7 @@ func (s *server) refreshTools(ctx context.Context) ([]Tool, error) {
 	instanceID := s.instanceID
 	gen := s.gen
 	cfg := s.cfg
-	op := s.startOrJoinFetchLocked(client, instanceID, gen, cfg)
+	op := s.startOrJoinFetchLocked(client, instanceID, gen, cfg, 0)
 	s.mu.Unlock()
 
 	select {
@@ -840,13 +895,23 @@ func (s *server) refreshTools(ctx context.Context) ([]Tool, error) {
 	}
 
 	if op.published {
+		if op.persistErr != nil {
+			return cloneTools(op.tools), fmt.Errorf("mcp catalog persistence failed: %w", op.persistErr)
+		}
 		return cloneTools(op.tools), nil
 	}
 	if op.superseded {
 		s.mu.Lock()
 		if s.instanceID == instanceID && !s.removed && s.current == client && s.gen == gen {
 			if live, ok := s.liveToolsLocked(); ok {
+				persistFailed := s.persistedContentRev < s.catalogContentRev &&
+					s.persistWaiters == 0 &&
+					strings.HasPrefix(s.lastErr, catalogPersistErrPrefix)
+				lastErr := s.lastErr
 				s.mu.Unlock()
+				if persistFailed {
+					return live, errors.New(lastErr)
+				}
 				return live, nil
 			}
 		}
@@ -864,8 +929,10 @@ func (s *server) refreshTools(ctx context.Context) ([]Tool, error) {
 
 // revalidateForReplay performs a bounded tools/list check for transports without a persistent
 // server-push channel (e.g. Streamable HTTP) during verified exact replay, using the same unified
-// singleflight epoch-fenced refresh state machine. Caller cancellation stops only this caller's
-// wait; superseded fetches deny replay without restoring stale catalog state.
+// epoch-fenced refresh state machine. A replay MUST verify against a tools/list requested strictly
+// after the replay began (op.fetchSeq > entryFetchSeq), never joining an older in-flight fetch.
+// Concurrent replays beyond maxInFlightCatalogFetches wait for a slot and coalesce onto any fetch
+// started strictly after they entered. Caller cancellation stops only this caller's wait.
 func (s *server) revalidateForReplay(ctx context.Context, client session, instanceID, gen uint64, cfg Config) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -875,7 +942,44 @@ func (s *server) revalidateForReplay(ctx context.Context, client session, instan
 		s.mu.Unlock()
 		return ErrNotConnected
 	}
-	op := s.startOrJoinFetchLocked(client, instanceID, gen, cfg)
+	entryFetchSeq := s.nextFetchSeq
+	var op *catalogRefreshOp
+	for {
+		if s.instanceID != instanceID || s.removed || s.current != client || s.gen != gen || !sameSpawnConfig(s.cfg, cfg) {
+			s.mu.Unlock()
+			return ErrNotConnected
+		}
+		if s.activeFetch != nil &&
+			s.activeFetch.instanceID == instanceID &&
+			s.activeFetch.gen == gen &&
+			s.activeFetch.startSeq == s.notifySeq &&
+			s.activeFetch.fetchSeq > entryFetchSeq &&
+			sameSpawnConfig(s.activeFetch.cfg, cfg) {
+			op = s.activeFetch
+			break
+		}
+		if len(s.inFlightFetches) < maxInFlightCatalogFetches {
+			op = s.startOrJoinFetchLocked(client, instanceID, gen, cfg, entryFetchSeq)
+			break
+		}
+		var oldest *catalogRefreshOp
+		for existing := range s.inFlightFetches {
+			if oldest == nil || existing.fetchSeq < oldest.fetchSeq {
+				oldest = existing
+			}
+		}
+		waitDone := oldest.done
+		lctx := s.ensureLifecycleCtxLocked()
+		s.mu.Unlock()
+		select {
+		case <-waitDone:
+		case <-lctx.Done():
+			return ErrNotConnected
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		s.mu.Lock()
+	}
 	s.mu.Unlock()
 
 	select {
@@ -885,6 +989,20 @@ func (s *server) revalidateForReplay(ctx context.Context, client session, instan
 	}
 
 	if op.superseded {
+		s.mu.Lock()
+		freshAlreadyPublished := !s.removed &&
+			s.instanceID == instanceID &&
+			s.current == client &&
+			s.gen == gen &&
+			sameSpawnConfig(s.cfg, cfg) &&
+			s.notifySeq == op.startSeq &&
+			s.publishedFetchSeq > entryFetchSeq &&
+			s.liveCatalogValid &&
+			!s.liveCatalogInvalid
+		s.mu.Unlock()
+		if freshAlreadyPublished {
+			return nil
+		}
 		if op.err != nil {
 			return op.err
 		}
@@ -1220,6 +1338,9 @@ func (s *server) takeLocked() release {
 	s.notifySeq = 0
 	s.nextFetchSeq = 0
 	s.publishedFetchSeq = 0
+	s.catalogContentRev = 0
+	s.persistedContentRev = 0
+	s.persistWaiters = 0
 	s.refreshInFlight = false
 	s.refreshDone = nil
 	s.activeFetch = nil
