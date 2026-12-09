@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/edynasty/LumenCortex/internal/repository"
@@ -34,6 +35,22 @@ type (
 	ThreadNote = threadctx.NoteHit
 )
 
+// Thread overview classifications reported in ThreadView.OverviewStatus on explicit reads.
+// ThreadView.Status continues to carry the session lifecycle state unchanged.
+const (
+	OverviewSummary  = "summary"
+	OverviewWithheld = "withheld"
+	OverviewUnknown  = "unknown"
+)
+
+// unknownOverviewNextHint is fixed, non-interpolated guidance emitted only to agent callers on
+// explicit overview reads (transcript not requested) whose OverviewStatus is OverviewUnknown.
+const unknownOverviewNextHint = "Use transcript=true with the same id to read a page."
+
+// cr1bBeforeExitFenceCheck is an unexported deterministic test hook (nil in production) invoked
+// immediately before the fresh exit-path source-fence check in readThreadOverview.
+var cr1bBeforeExitFenceCheck atomic.Pointer[func()]
+
 // ThreadView is what read_thread returns about one session of this workspace.
 type ThreadView struct {
 	Context  string `json:"context"`
@@ -41,6 +58,14 @@ type ThreadView struct {
 	Kind     string `json:"kind,omitempty"`
 	ParentID string `json:"parentId,omitempty"`
 	Status   string `json:"status"`
+	// OverviewStatus classifies an explicit read_thread view independently of the session lifecycle
+	// Status: "summary" when already-authorized structured overview content is present, "withheld"
+	// when the target is fenced, and "unknown" when no structured overview is present (without
+	// probing historical transcript messages). Omitted on internal maintenance projections.
+	OverviewStatus string `json:"overviewStatus,omitempty"`
+	// NextHint provides fixed follow-up reading guidance only for agent callers when OverviewStatus
+	// is "unknown" and transcript content was not requested; omitted for host callers and otherwise.
+	NextHint string `json:"nextHint,omitempty"`
 	// Withdrawn is true when a revocation or privacy fence names the session: nothing of its content
 	// is returned.
 	Withdrawn  bool          `json:"withdrawn,omitempty"`
@@ -95,7 +120,7 @@ const maxThreadChildren = 20
 // applicability checked against the main checkout (ADR-0010 D3, D4). The text of a note whose cited
 // file is gone is kept, labelled source_missing; a fenced session or note shows nothing.
 func (e *Engine) ReadThread(ctx context.Context, id string) (ThreadView, error) {
-	return e.readThread(ctx, id, e.workspace, false, transcriptRequest{})
+	return e.readThreadOverview(ctx, id, e.workspace, false, transcriptRequest{})
 }
 
 // Recall ranks this workspace's sessions against query (ADR-0010 D3), with note freshness checked
@@ -119,35 +144,41 @@ func (e *Engine) SourceStatus(ctx context.Context, sessionID, ref string) (Sourc
 // readThread reads one session for a host or, when agent is true, for an agent's read_thread, which
 // also loses the text of notes whose source is gone (threadctx.Apply).
 func (e *Engine) readThread(ctx context.Context, id, workspace string, agent bool, page transcriptRequest) (ThreadView, error) {
+	view, _, err := e.readThreadView(ctx, id, workspace, agent, page)
+	return view, err
+}
+
+func (e *Engine) readThreadView(ctx context.Context, id, workspace string, agent bool, page transcriptRequest) (ThreadView, bool, error) {
 	id = strings.TrimSpace(id)
 	if id == "" {
-		return ThreadView{}, errors.New("thread id is required")
+		return ThreadView{}, false, errors.New("thread id is required")
 	}
 	row, err := e.store.ContextRow(ctx, id, threadctx.MaxFinalBytes)
 	if errors.Is(err, session.ErrNotFound) {
-		return ThreadView{}, fmt.Errorf("no thread %q in this workspace", id)
+		return ThreadView{}, false, fmt.Errorf("no thread %q in this workspace", id)
 	}
 	if err != nil {
-		return ThreadView{}, err
+		return ThreadView{}, false, err
 	}
 	thread, err := threadOf(row)
 	if err != nil {
-		return ThreadView{}, err
+		return ThreadView{}, false, err
 	}
 	// A maintenance session holds a batch of other sessions' projections as they were when it ran, and
 	// the maintainer's untrusted answer: an agent reads cognition through read_knowledge, which decides
 	// applicability now, never through the maintainer's transcript.
 	if agent && row.Purpose == session.PurposeMaintenance {
-		return ThreadView{}, fmt.Errorf("thread %q is a cognitive maintenance session; read its candidates with read_knowledge", id)
+		return ThreadView{}, false, fmt.Errorf("thread %q is a cognitive maintenance session; read its candidates with read_knowledge", id)
 	}
 	if row.Fenced {
 		return ThreadView{Context: threadctx.Framing, ID: thread.ID, Kind: thread.Kind, ParentID: thread.ParentID,
-			Status: thread.Status, Withdrawn: true, UpdatedAt: thread.UpdatedAt}, nil
+			Status: thread.Status, Withdrawn: true, UpdatedAt: thread.UpdatedAt}, false, nil
 	}
 	state, err := e.loadTaskState(ctx, id)
 	if err != nil {
-		return ThreadView{}, err
+		return ThreadView{}, false, err
 	}
+	finalCut := len(thread.Final) > threadctx.MaxFinalBytes
 	view := ThreadView{
 		Context: threadctx.Framing, ID: thread.ID, Kind: thread.Kind, ParentID: thread.ParentID, Status: thread.Status,
 		Agent: thread.Agent, Goal: threadctx.Cut(thread.Goal, taskstate.MaxBriefBytes), Brief: thread.Brief,
@@ -163,7 +194,7 @@ func (e *Engine) readThread(ctx context.Context, id, workspace string, agent boo
 	}
 	relations, err := e.store.ChildRelations(ctx, id, maxThreadChildren)
 	if err != nil {
-		return ThreadView{}, err
+		return ThreadView{}, false, err
 	}
 	for _, rel := range relations {
 		child, err := e.store.ContextRow(ctx, rel.ChildSessionID, 0)
@@ -181,21 +212,95 @@ func (e *Engine) readThread(ctx context.Context, id, workspace string, agent boo
 		view.Notes = append(view.Notes, threadctx.NoteView(n))
 	}
 	if err := e.applyNotes(ctx, workspace, id, agent, thread.Notes, view.Notes); err != nil {
-		return ThreadView{}, err
+		return ThreadView{}, false, err
 	}
 	if page.want {
 		tr, err := e.transcriptPage(ctx, id, page.before)
 		if err != nil {
-			return ThreadView{}, err
+			return ThreadView{}, false, err
 		}
 		view.Transcript = &tr
 	}
 	graph, err := e.contextGraph(ctx, id, state, view.Notes)
 	if err != nil {
-		return ThreadView{}, err
+		return ThreadView{}, false, err
 	}
 	view.Evidence = &ThreadEvidence{Items: graph.Attention, Sources: graph.Sources, Truncated: graph.Truncated || graph.PrunedThrough > 0}
+	return view, finalCut, nil
+}
+
+// readThreadOverview wraps readThreadView for explicit host and agent entry points, attaching the
+// three-state CR-1B OverviewStatus purely from the already-authorized ThreadView, whether its Final
+// carries a generated Cut marker, and a fresh target source-fence check (zero historical transcript
+// reads by the classifier).
+func (e *Engine) readThreadOverview(ctx context.Context, id, workspace string, agent bool, page transcriptRequest) (ThreadView, error) {
+	view, finalCut, err := e.readThreadView(ctx, id, workspace, agent, page)
+	if err != nil {
+		return ThreadView{}, err
+	}
+	if view.Withdrawn {
+		view.OverviewStatus = OverviewWithheld
+		view.NextHint = ""
+		return view, nil
+	}
+	status := OverviewUnknown
+	if hasOverviewSummary(view, finalCut) {
+		status = OverviewSummary
+	}
+	if hook := cr1bBeforeExitFenceCheck.Load(); hook != nil && *hook != nil {
+		(*hook)()
+	}
+	withdrawn, err := e.store.SessionWithdrawn(ctx, view.ID)
+	if err != nil {
+		return ThreadView{}, err
+	}
+	if withdrawn {
+		return withdrawnThreadView(view), nil
+	}
+	view.OverviewStatus = status
+	if agent && status == OverviewUnknown && !page.want {
+		view.NextHint = unknownOverviewNextHint
+	} else {
+		view.NextHint = ""
+	}
 	return view, nil
+}
+
+func withdrawnThreadView(view ThreadView) ThreadView {
+	return ThreadView{
+		Context:        threadctx.Framing,
+		ID:             view.ID,
+		Kind:           view.Kind,
+		ParentID:       view.ParentID,
+		Status:         view.Status,
+		OverviewStatus: OverviewWithheld,
+		Withdrawn:      true,
+		UpdatedAt:      view.UpdatedAt,
+	}
+}
+
+func hasOverviewSummary(view ThreadView, finalCut bool) bool {
+	visibleFinal := view.Final
+	if finalCut {
+		visibleFinal = strings.TrimSuffix(visibleFinal, "…")
+	}
+	if strings.TrimSpace(view.Brief) != "" ||
+		strings.TrimSpace(visibleFinal) != "" ||
+		len(view.OpenUnits) > 0 ||
+		len(view.Tasks) > 0 {
+		return true
+	}
+	for _, n := range view.Notes {
+		if strings.TrimSpace(n.Text) != "" {
+			return true
+		}
+	}
+	for _, c := range view.Children {
+		if !c.Withdrawn {
+			return true
+		}
+	}
+	return false
 }
 
 func (e *Engine) recall(ctx context.Context, query string, limit int, exclude, workspace string, agent bool) ([]RecallHit, error) {
@@ -321,7 +426,7 @@ type threadReader struct {
 
 func (r threadReader) ReadThread(ctx context.Context, id string, transcript bool, before int64) (any, error) {
 	r.engine.events.publish("context.retrieval.started", r.sessionID, map[string]any{"targetSessionId": id})
-	view, err := r.engine.readThread(ctx, id, r.workspace, true, transcriptRequest{want: transcript, before: before})
+	view, err := r.engine.readThreadOverview(ctx, id, r.workspace, true, transcriptRequest{want: transcript, before: before})
 	status := "completed"
 	if err != nil {
 		status = "failed"
