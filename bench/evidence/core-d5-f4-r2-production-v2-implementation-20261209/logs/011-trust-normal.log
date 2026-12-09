@@ -1,0 +1,20 @@
+Wed Dec  9 09:06:58 UTC 2026
+go version go1.26.5 darwin/arm64
+=== RUN   TestD5ManagedTrustContinuity
+--- PASS: TestD5ManagedTrustContinuity (0.23s)
+=== RUN   TestD5TrustWireStates
+--- PASS: TestD5TrustWireStates (0.00s)
+=== RUN   TestD5TrustJournalProcessRestart
+=== RUN   TestD5TrustJournalProcessRestart/store1
+=== RUN   TestD5TrustJournalProcessRestart/store2
+=== RUN   TestD5TrustJournalProcessRestart/document
+=== RUN   TestD5TrustJournalProcessRestart/store3
+=== RUN   TestD5TrustJournalProcessRestart/store4
+--- PASS: TestD5TrustJournalProcessRestart (0.55s)
+    --- PASS: TestD5TrustJournalProcessRestart/store1 (0.08s)
+    --- PASS: TestD5TrustJournalProcessRestart/store2 (0.07s)
+    --- PASS: TestD5TrustJournalProcessRestart/document (0.12s)
+    --- PASS: TestD5TrustJournalProcessRestart/store3 (0.14s)
+    --- PASS: TestD5TrustJournalProcessRestart/store4 (0.13s)
+PASS
+ok  	github.com/edynasty/LumenCortex/config	1.279s

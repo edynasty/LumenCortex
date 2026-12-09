@@ -1,0 +1,28 @@
+Wed Dec  9 08:49:45 UTC 2026
+a461ff7d8caa419a48cf40f0c376f4d653be908c
+3464120b9435d44654e5bb938576e718153431d0
+go version go1.26.5 darwin/arm64
+=== RUN   TestD5F4R1PublicationLifecycle
+=== RUN   TestD5F4R1PublicationLifecycle/shutdown-before-finish
+=== RUN   TestD5F4R1PublicationLifecycle/finish-before-shutdown
+=== RUN   TestD5F4R1PublicationLifecycle/two-failures-and-unrelated-success
+--- PASS: TestD5F4R1PublicationLifecycle (1.89s)
+    --- PASS: TestD5F4R1PublicationLifecycle/shutdown-before-finish (1.70s)
+    --- PASS: TestD5F4R1PublicationLifecycle/finish-before-shutdown (0.10s)
+    --- PASS: TestD5F4R1PublicationLifecycle/two-failures-and-unrelated-success (0.10s)
+=== RUN   TestD5F4R1ShutdownJoinsStartedPublication
+--- PASS: TestD5F4R1ShutdownJoinsStartedPublication (0.10s)
+=== RUN   TestD5F4R2ExplicitSameServiceRecovery
+--- PASS: TestD5F4R2ExplicitSameServiceRecovery (0.27s)
+=== RUN   TestD5F4R2RemovedServiceReconstructionEvidence
+    d5_f4r_lifecycle_test.go:413: new process 1: === RUN   TestD5F4R2RemovedServiceReconstructionEvidence
+            d5_f4r_lifecycle_test.go:368: R2 fresh process/open removed_service_visible=false orphan_exists=true
+        --- PASS: TestD5F4R2RemovedServiceReconstructionEvidence (0.04s)
+        PASS
+    d5_f4r_lifecycle_test.go:413: new process 2: === RUN   TestD5F4R2RemovedServiceReconstructionEvidence
+            d5_f4r_lifecycle_test.go:368: R2 fresh process/open removed_service_visible=false orphan_exists=true
+        --- PASS: TestD5F4R2RemovedServiceReconstructionEvidence (0.04s)
+        PASS
+--- PASS: TestD5F4R2RemovedServiceReconstructionEvidence (0.32s)
+PASS
+ok  	github.com/edynasty/LumenCortex/runtime	3.272s

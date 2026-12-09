@@ -1,0 +1,8 @@
+First added scope, CLI, & max GTA fixture compile/test (pre-freeze). CLI PASS, Scope PASS; config FAIL TestD5TrustSemanticBoundary catalog_trust_test.go:196: catalog trust authority is not established. The initial test mislabeled a membership-changing transaction as kind 1 (document-only); production correctly refused. New fixture invokes actual prepare and verifies the resulting kind 2. Original diagnostic stdout/stderr below, captured from native CodeBridge direct verification:
+ok  	github.com/edynasty/LumenCortex/cmd/lcx-go	1.229s
+ok  	github.com/edynasty/LumenCortex/internal/mcp	14.174s
+--- FAIL: TestD5TrustSemanticBoundary (0.00s)
+    catalog_trust_test.go:196: catalog trust authority is not established
+FAIL
+FAIL	github.com/edynasty/LumenCortex/config	1.002s
+FAIL

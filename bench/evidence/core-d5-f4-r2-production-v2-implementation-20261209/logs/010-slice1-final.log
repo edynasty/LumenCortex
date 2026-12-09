@@ -1,0 +1,123 @@
+Wed Dec  9 08:57:49 UTC 2026
+=== RUN   TestD5CheckedDocumentPhysicalOutcomes
+=== RUN   TestD5CheckedDocumentPhysicalOutcomes/durable
+=== RUN   TestD5CheckedDocumentPhysicalOutcomes/file-sync
+=== RUN   TestD5CheckedDocumentPhysicalOutcomes/rename-indeterminate-before
+=== RUN   TestD5CheckedDocumentPhysicalOutcomes/rename-indeterminate-after
+=== RUN   TestD5CheckedDocumentPhysicalOutcomes/parent-sync
+--- PASS: TestD5CheckedDocumentPhysicalOutcomes (0.04s)
+    --- PASS: TestD5CheckedDocumentPhysicalOutcomes/durable (0.02s)
+    --- PASS: TestD5CheckedDocumentPhysicalOutcomes/file-sync (0.00s)
+    --- PASS: TestD5CheckedDocumentPhysicalOutcomes/rename-indeterminate-before (0.01s)
+    --- PASS: TestD5CheckedDocumentPhysicalOutcomes/rename-indeterminate-after (0.01s)
+    --- PASS: TestD5CheckedDocumentPhysicalOutcomes/parent-sync (0.01s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/safefs	0.312s
+=== RUN   TestSolD5CatalogIOFailureIsNotDurableResourceCleanup
+=== RUN   TestSolD5CatalogIOFailureIsNotDurableResourceCleanup/workspace_close
+    d5_f4_catalog_cleanup_receipt_test.go:111: workspace closed=true unconfirmed=false; engine shutdown=closed err=<nil>
+    d5_f4_catalog_cleanup_receipt_test.go:131: durable receipt phase=settled outcome=succeeded disposition= obligations=0
+=== RUN   TestSolD5CatalogIOFailureIsNotDurableResourceCleanup/mcp_config_update
+    d5_f4_catalog_cleanup_receipt_test.go:131: durable receipt phase=settled outcome=succeeded disposition= obligations=0
+--- PASS: TestSolD5CatalogIOFailureIsNotDurableResourceCleanup (0.59s)
+    --- PASS: TestSolD5CatalogIOFailureIsNotDurableResourceCleanup/workspace_close (0.34s)
+    --- PASS: TestSolD5CatalogIOFailureIsNotDurableResourceCleanup/mcp_config_update (0.25s)
+=== RUN   TestD5F4CleanupAttributionMatrix
+=== RUN   TestD5F4CleanupAttributionMatrix/workspace.close/success
+=== RUN   TestD5F4CleanupAttributionMatrix/workspace.close/cache_only
+=== RUN   TestD5F4CleanupAttributionMatrix/workspace.close/release_only
+=== RUN   TestD5F4CleanupAttributionMatrix/workspace.close/mixed
+=== RUN   TestD5F4CleanupAttributionMatrix/mcp.config.update/success
+=== RUN   TestD5F4CleanupAttributionMatrix/mcp.config.update/cache_only
+=== RUN   TestD5F4CleanupAttributionMatrix/mcp.config.update/release_only
+=== RUN   TestD5F4CleanupAttributionMatrix/mcp.config.update/mixed
+--- PASS: TestD5F4CleanupAttributionMatrix (3.31s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/workspace.close/success (0.29s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/workspace.close/cache_only (0.40s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/workspace.close/release_only (0.26s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/workspace.close/mixed (0.28s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/mcp.config.update/success (0.62s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/mcp.config.update/cache_only (0.68s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/mcp.config.update/release_only (0.35s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/mcp.config.update/mixed (0.43s)
+=== RUN   TestD5F4R2PublicationReceipts
+=== RUN   TestD5F4R2PublicationReceipts/prepublish
+=== RUN   TestD5F4R2PublicationReceipts/pure-conflict
+=== RUN   TestD5F4R2PublicationReceipts/visible-unsynced
+=== RUN   TestD5F4R2PublicationReceipts/ambiguous
+=== RUN   TestD5F4R2PublicationReceipts/later-superseded
+=== RUN   TestD5F4R2PublicationReceipts/known-commit-finalize-failed
+=== RUN   TestD5F4R2PublicationReceipts/committed
+--- PASS: TestD5F4R2PublicationReceipts (3.57s)
+    --- PASS: TestD5F4R2PublicationReceipts/prepublish (0.26s)
+    --- PASS: TestD5F4R2PublicationReceipts/pure-conflict (1.24s)
+    --- PASS: TestD5F4R2PublicationReceipts/visible-unsynced (0.45s)
+    --- PASS: TestD5F4R2PublicationReceipts/ambiguous (0.31s)
+    --- PASS: TestD5F4R2PublicationReceipts/later-superseded (0.38s)
+    --- PASS: TestD5F4R2PublicationReceipts/known-commit-finalize-failed (0.51s)
+    --- PASS: TestD5F4R2PublicationReceipts/committed (0.42s)
+=== RUN   TestD5F4R2ReleaseWitnessIsPerRegisteredEngine
+--- PASS: TestD5F4R2ReleaseWitnessIsPerRegisteredEngine (0.00s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/daemon	8.091s
+=== RUN   TestD5CheckedDocumentPhysicalOutcomes
+=== RUN   TestD5CheckedDocumentPhysicalOutcomes/durable
+=== RUN   TestD5CheckedDocumentPhysicalOutcomes/file-sync
+=== RUN   TestD5CheckedDocumentPhysicalOutcomes/rename-indeterminate-before
+=== RUN   TestD5CheckedDocumentPhysicalOutcomes/rename-indeterminate-after
+=== RUN   TestD5CheckedDocumentPhysicalOutcomes/parent-sync
+--- PASS: TestD5CheckedDocumentPhysicalOutcomes (0.05s)
+    --- PASS: TestD5CheckedDocumentPhysicalOutcomes/durable (0.03s)
+    --- PASS: TestD5CheckedDocumentPhysicalOutcomes/file-sync (0.00s)
+    --- PASS: TestD5CheckedDocumentPhysicalOutcomes/rename-indeterminate-before (0.01s)
+    --- PASS: TestD5CheckedDocumentPhysicalOutcomes/rename-indeterminate-after (0.01s)
+    --- PASS: TestD5CheckedDocumentPhysicalOutcomes/parent-sync (0.01s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/safefs	1.530s
+=== RUN   TestSolD5CatalogIOFailureIsNotDurableResourceCleanup
+=== RUN   TestSolD5CatalogIOFailureIsNotDurableResourceCleanup/workspace_close
+    d5_f4_catalog_cleanup_receipt_test.go:111: workspace closed=true unconfirmed=false; engine shutdown=closed err=<nil>
+    d5_f4_catalog_cleanup_receipt_test.go:131: durable receipt phase=settled outcome=succeeded disposition= obligations=0
+=== RUN   TestSolD5CatalogIOFailureIsNotDurableResourceCleanup/mcp_config_update
+    d5_f4_catalog_cleanup_receipt_test.go:131: durable receipt phase=settled outcome=succeeded disposition= obligations=0
+--- PASS: TestSolD5CatalogIOFailureIsNotDurableResourceCleanup (0.99s)
+    --- PASS: TestSolD5CatalogIOFailureIsNotDurableResourceCleanup/workspace_close (0.73s)
+    --- PASS: TestSolD5CatalogIOFailureIsNotDurableResourceCleanup/mcp_config_update (0.26s)
+=== RUN   TestD5F4CleanupAttributionMatrix
+=== RUN   TestD5F4CleanupAttributionMatrix/workspace.close/success
+=== RUN   TestD5F4CleanupAttributionMatrix/workspace.close/cache_only
+=== RUN   TestD5F4CleanupAttributionMatrix/workspace.close/release_only
+=== RUN   TestD5F4CleanupAttributionMatrix/workspace.close/mixed
+=== RUN   TestD5F4CleanupAttributionMatrix/mcp.config.update/success
+=== RUN   TestD5F4CleanupAttributionMatrix/mcp.config.update/cache_only
+=== RUN   TestD5F4CleanupAttributionMatrix/mcp.config.update/release_only
+=== RUN   TestD5F4CleanupAttributionMatrix/mcp.config.update/mixed
+--- PASS: TestD5F4CleanupAttributionMatrix (2.85s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/workspace.close/success (0.33s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/workspace.close/cache_only (0.41s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/workspace.close/release_only (0.41s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/workspace.close/mixed (0.34s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/mcp.config.update/success (0.33s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/mcp.config.update/cache_only (0.35s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/mcp.config.update/release_only (0.35s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/mcp.config.update/mixed (0.33s)
+=== RUN   TestD5F4R2PublicationReceipts
+=== RUN   TestD5F4R2PublicationReceipts/prepublish
+=== RUN   TestD5F4R2PublicationReceipts/pure-conflict
+=== RUN   TestD5F4R2PublicationReceipts/visible-unsynced
+=== RUN   TestD5F4R2PublicationReceipts/ambiguous
+=== RUN   TestD5F4R2PublicationReceipts/later-superseded
+=== RUN   TestD5F4R2PublicationReceipts/known-commit-finalize-failed
+=== RUN   TestD5F4R2PublicationReceipts/committed
+--- PASS: TestD5F4R2PublicationReceipts (1.71s)
+    --- PASS: TestD5F4R2PublicationReceipts/prepublish (0.22s)
+    --- PASS: TestD5F4R2PublicationReceipts/pure-conflict (0.25s)
+    --- PASS: TestD5F4R2PublicationReceipts/visible-unsynced (0.25s)
+    --- PASS: TestD5F4R2PublicationReceipts/ambiguous (0.24s)
+    --- PASS: TestD5F4R2PublicationReceipts/later-superseded (0.27s)
+    --- PASS: TestD5F4R2PublicationReceipts/known-commit-finalize-failed (0.25s)
+    --- PASS: TestD5F4R2PublicationReceipts/committed (0.23s)
+=== RUN   TestD5F4R2ReleaseWitnessIsPerRegisteredEngine
+--- PASS: TestD5F4R2ReleaseWitnessIsPerRegisteredEngine (0.00s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/daemon	7.324s

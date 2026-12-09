@@ -1,0 +1,13 @@
+Wed Dec  9 09:36:45 UTC 2026
+63c00f9082c25bed6be6b89ee276db4253410185
+2dd581d19bfb737881df2bc50bbb0d884eb864cc
+Darwin 27.0.0 arm64
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   775Gi   112Gi    88%     12M  1.2G    1%   /System/Volumes/Data
+/dev/disk3s5 on /System/Volumes/Data (apfs, local, journaled, nobrowse, protect, root data)
+   Mounted:                   Yes
+   File System Personality:   APFS
+   Type (Bundle):             apfs
+   Protocol:                  Apple Fabric
+darwin
+arm64

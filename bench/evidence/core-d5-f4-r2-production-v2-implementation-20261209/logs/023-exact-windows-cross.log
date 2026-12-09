@@ -1,0 +1,5 @@
+Wed Dec  9 09:35:31 UTC 2026
+63c00f9082c25bed6be6b89ee276db4253410185
+2dd581d19bfb737881df2bc50bbb0d884eb864cc
+go version go1.26.5 darwin/arm64
+COMMAND: GOOS=windows GOARCH=amd64 CGO_ENABLED=0 GOPROXY=off GOSUMDB=off go build ./...

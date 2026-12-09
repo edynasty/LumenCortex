@@ -1,0 +1,16 @@
+Wed Dec  9 09:16:14 UTC 2026
+go version go1.26.5 darwin/arm64
+=== RUN   TestD5RootRetirementRestart
+--- PASS: TestD5RootRetirementRestart (5.90s)
+=== RUN   TestD5RootPreemptedCatalogProcess
+--- PASS: TestD5RootPreemptedCatalogProcess (4.41s)
+=== RUN   TestD5RootCapacityAndBasename
+--- PASS: TestD5RootCapacityAndBasename (0.15s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/mcp	12.244s
+=== RUN   TestD5StagingLeaseOwnership
+--- PASS: TestD5StagingLeaseOwnership (1.16s)
+=== RUN   TestD5CanonicalAuthorityRejectsNoncanonical
+--- PASS: TestD5CanonicalAuthorityRejectsNoncanonical (0.00s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/safefs	2.941s

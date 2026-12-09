@@ -1,0 +1,4 @@
+ok  	github.com/edynasty/LumenCortex/internal/safefs	0.975s [no tests to run]
+ok  	github.com/edynasty/LumenCortex/config	0.452s [no tests to run]
+ok  	github.com/edynasty/LumenCortex/internal/mcp	0.515s [no tests to run]
+ok  	github.com/edynasty/LumenCortex/internal/daemon	0.635s [no tests to run]

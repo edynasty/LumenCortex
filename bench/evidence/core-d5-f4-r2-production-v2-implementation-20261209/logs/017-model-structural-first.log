@@ -1,0 +1,7 @@
+Wed Dec  9 09:33:04 UTC 2026
+PASS: 7 axes, 47 states, 113 transitions, 8 combined cases
+PASS: state-token references, sinks, guarded recovery witnesses, no committed-to-aborted path
+PASS: canonical byte fixtures + checksum preimages {"claim": 587, "cursor": 121, "desc": 382, "reservation": 265, "root": 518483, "rootWithReserve": 518490, "scope": 20580, "slot": 2023, "stale": 24, "trust": 30487}
+Bounded design validation only; not formal proof or runtime/platform evidence.
+SUCCESSOR structural PASS: sealed 18/18; complete seven-axis vectors 9/9; recovery path IDs/axis/from/to 8/8; 113 rows; trust/lifecycle vocabulary; T051/T054 normative W_FAILED_IO; T092 requires affirmative never-published proof.
+No runtime coverage, exploit replay, authorization, or platform qualification is implied.

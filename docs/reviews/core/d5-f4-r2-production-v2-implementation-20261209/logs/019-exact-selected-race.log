@@ -1,0 +1,169 @@
+Wed Dec  9 09:33:35 UTC 2026
+63c00f9082c25bed6be6b89ee276db4253410185
+2dd581d19bfb737881df2bc50bbb0d884eb864cc
+go version go1.26.5 darwin/arm64
+COMMAND: GOPROXY=off GOSUMDB=off go test -race -v -count=1 -run '^Test(D5CatalogMaintenanceReadOnly|D5ManagedTrustContinuity|D5TrustWireStates|D5TrustSemanticBoundary|D5TrustJournalProcessRestart|D5RootRetirementRestart|D5RootPreemptedCatalogProcess|D5RootCapacityAndBasename|D5ScopeRestartOutcomeEvidence|D5ScopeSemanticBoundary|D5F4R2PublicationReceipts|D5F4R2ReleaseWitnessIsPerRegisteredEngine|D5NestedMetadataDoesNotChangeConfigOutcome|D5CheckedDocumentPhysicalOutcomes|D5StagingLeaseOwnership|D5CanonicalAuthorityRejectsNoncanonical|D5F4CleanupAttributionMatrix|SolD5CatalogIOFailureIsNotDurableResourceCleanup|D5F4R1PublicationLifecycle|D5F4R1ShutdownJoinsStartedPublication|D5F4R2ExplicitSameServiceRecovery|D5F4R2RemovedServiceReconstructionEvidence)$' ./cmd/lcx-go ./config ./internal/daemon ./internal/mcp ./internal/safefs ./runtime
+=== RUN   TestD5CatalogMaintenanceReadOnly
+{
+  "rootState": "R_UNINIT",
+  "metadataValid": false,
+  "managedColdEnabled": false,
+  "mutatingRepairEnabled": false,
+  "Slots": 0,
+  "Claims": 0,
+  "Reservations": 0,
+  "Stale": 0,
+  "reason": "no v2 namespace observed; this does not authorize bootstrap"
+}
+{
+  "rootState": "R_UNINIT",
+  "metadataValid": false,
+  "managedColdEnabled": false,
+  "mutatingRepairEnabled": false,
+  "Slots": 0,
+  "Claims": 0,
+  "Reservations": 0,
+  "Stale": 0,
+  "reason": "no v2 namespace observed; this does not authorize bootstrap"
+}
+--- PASS: TestD5CatalogMaintenanceReadOnly (0.02s)
+PASS
+ok  	github.com/edynasty/LumenCortex/cmd/lcx-go	1.765s
+=== RUN   TestD5ManagedTrustContinuity
+--- PASS: TestD5ManagedTrustContinuity (0.23s)
+=== RUN   TestD5TrustWireStates
+--- PASS: TestD5TrustWireStates (0.00s)
+=== RUN   TestD5TrustSemanticBoundary
+    catalog_trust_test.go:201: semantic_gta256_full_delta_bytes=30487
+--- PASS: TestD5TrustSemanticBoundary (0.01s)
+=== RUN   TestD5TrustJournalProcessRestart
+=== RUN   TestD5TrustJournalProcessRestart/store1
+=== RUN   TestD5TrustJournalProcessRestart/store2
+=== RUN   TestD5TrustJournalProcessRestart/document
+=== RUN   TestD5TrustJournalProcessRestart/store3
+=== RUN   TestD5TrustJournalProcessRestart/store4
+--- PASS: TestD5TrustJournalProcessRestart (0.83s)
+    --- PASS: TestD5TrustJournalProcessRestart/store1 (0.15s)
+    --- PASS: TestD5TrustJournalProcessRestart/store2 (0.11s)
+    --- PASS: TestD5TrustJournalProcessRestart/document (0.21s)
+    --- PASS: TestD5TrustJournalProcessRestart/store3 (0.18s)
+    --- PASS: TestD5TrustJournalProcessRestart/store4 (0.17s)
+PASS
+ok  	github.com/edynasty/LumenCortex/config	2.561s
+=== RUN   TestSolD5CatalogIOFailureIsNotDurableResourceCleanup
+=== RUN   TestSolD5CatalogIOFailureIsNotDurableResourceCleanup/workspace_close
+    d5_f4_catalog_cleanup_receipt_test.go:111: workspace closed=true unconfirmed=false; engine shutdown=closed err=<nil>
+    d5_f4_catalog_cleanup_receipt_test.go:131: durable receipt phase=settled outcome=succeeded disposition= obligations=0
+=== RUN   TestSolD5CatalogIOFailureIsNotDurableResourceCleanup/mcp_config_update
+    d5_f4_catalog_cleanup_receipt_test.go:131: durable receipt phase=settled outcome=succeeded disposition= obligations=0
+--- PASS: TestSolD5CatalogIOFailureIsNotDurableResourceCleanup (2.00s)
+    --- PASS: TestSolD5CatalogIOFailureIsNotDurableResourceCleanup/workspace_close (1.39s)
+    --- PASS: TestSolD5CatalogIOFailureIsNotDurableResourceCleanup/mcp_config_update (0.61s)
+=== RUN   TestD5F4CleanupAttributionMatrix
+=== RUN   TestD5F4CleanupAttributionMatrix/workspace.close/success
+=== RUN   TestD5F4CleanupAttributionMatrix/workspace.close/cache_only
+=== RUN   TestD5F4CleanupAttributionMatrix/workspace.close/release_only
+=== RUN   TestD5F4CleanupAttributionMatrix/workspace.close/mixed
+=== RUN   TestD5F4CleanupAttributionMatrix/mcp.config.update/success
+=== RUN   TestD5F4CleanupAttributionMatrix/mcp.config.update/cache_only
+=== RUN   TestD5F4CleanupAttributionMatrix/mcp.config.update/release_only
+=== RUN   TestD5F4CleanupAttributionMatrix/mcp.config.update/mixed
+--- PASS: TestD5F4CleanupAttributionMatrix (5.76s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/workspace.close/success (0.55s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/workspace.close/cache_only (0.53s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/workspace.close/release_only (0.85s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/workspace.close/mixed (1.06s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/mcp.config.update/success (0.98s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/mcp.config.update/cache_only (0.94s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/mcp.config.update/release_only (0.44s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/mcp.config.update/mixed (0.40s)
+=== RUN   TestD5F4R2PublicationReceipts
+=== RUN   TestD5F4R2PublicationReceipts/prepublish
+=== RUN   TestD5F4R2PublicationReceipts/pure-conflict
+=== RUN   TestD5F4R2PublicationReceipts/visible-unsynced
+=== RUN   TestD5F4R2PublicationReceipts/ambiguous
+=== RUN   TestD5F4R2PublicationReceipts/later-superseded
+=== RUN   TestD5F4R2PublicationReceipts/known-commit-finalize-failed
+=== RUN   TestD5F4R2PublicationReceipts/committed
+--- PASS: TestD5F4R2PublicationReceipts (3.81s)
+    --- PASS: TestD5F4R2PublicationReceipts/prepublish (0.27s)
+    --- PASS: TestD5F4R2PublicationReceipts/pure-conflict (0.52s)
+    --- PASS: TestD5F4R2PublicationReceipts/visible-unsynced (0.63s)
+    --- PASS: TestD5F4R2PublicationReceipts/ambiguous (0.58s)
+    --- PASS: TestD5F4R2PublicationReceipts/later-superseded (0.65s)
+    --- PASS: TestD5F4R2PublicationReceipts/known-commit-finalize-failed (0.65s)
+    --- PASS: TestD5F4R2PublicationReceipts/committed (0.51s)
+=== RUN   TestD5F4R2ReleaseWitnessIsPerRegisteredEngine
+--- PASS: TestD5F4R2ReleaseWitnessIsPerRegisteredEngine (0.00s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/daemon	13.375s
+=== RUN   TestD5RootRetirementRestart
+--- PASS: TestD5RootRetirementRestart (3.54s)
+=== RUN   TestD5RootPreemptedCatalogProcess
+--- PASS: TestD5RootPreemptedCatalogProcess (4.79s)
+=== RUN   TestD5ScopeRestartOutcomeEvidence
+=== RUN   TestD5ScopeRestartOutcomeEvidence/prearmed
+=== RUN   TestD5ScopeRestartOutcomeEvidence/precommit-old
+=== RUN   TestD5ScopeRestartOutcomeEvidence/precommit-target
+=== RUN   TestD5ScopeRestartOutcomeEvidence/known-commit-target
+=== RUN   TestD5ScopeRestartOutcomeEvidence/unknown-old
+=== RUN   TestD5ScopeRestartOutcomeEvidence/unknown-target
+--- PASS: TestD5ScopeRestartOutcomeEvidence (14.22s)
+    --- PASS: TestD5ScopeRestartOutcomeEvidence/prearmed (3.01s)
+    --- PASS: TestD5ScopeRestartOutcomeEvidence/precommit-old (1.99s)
+    --- PASS: TestD5ScopeRestartOutcomeEvidence/precommit-target (2.40s)
+    --- PASS: TestD5ScopeRestartOutcomeEvidence/known-commit-target (2.46s)
+    --- PASS: TestD5ScopeRestartOutcomeEvidence/unknown-old (1.99s)
+    --- PASS: TestD5ScopeRestartOutcomeEvidence/unknown-target (2.37s)
+=== RUN   TestD5ScopeSemanticBoundary
+    catalog_authority_v2_test.go:368: semantic_scope_active64_prepared64_bytes=20580
+--- PASS: TestD5ScopeSemanticBoundary (0.01s)
+=== RUN   TestD5RootCapacityAndBasename
+    catalog_authority_v2_test.go:411: semantic_root256_identity_slots_bytes=36323
+--- PASS: TestD5RootCapacityAndBasename (0.14s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/mcp	24.290s
+=== RUN   TestD5StagingLeaseOwnership
+--- PASS: TestD5StagingLeaseOwnership (1.05s)
+=== RUN   TestD5CanonicalAuthorityRejectsNoncanonical
+--- PASS: TestD5CanonicalAuthorityRejectsNoncanonical (0.00s)
+=== RUN   TestD5NestedMetadataDoesNotChangeConfigOutcome
+--- PASS: TestD5NestedMetadataDoesNotChangeConfigOutcome (0.00s)
+=== RUN   TestD5CheckedDocumentPhysicalOutcomes
+=== RUN   TestD5CheckedDocumentPhysicalOutcomes/durable
+=== RUN   TestD5CheckedDocumentPhysicalOutcomes/file-sync
+=== RUN   TestD5CheckedDocumentPhysicalOutcomes/rename-indeterminate-before
+=== RUN   TestD5CheckedDocumentPhysicalOutcomes/rename-indeterminate-after
+=== RUN   TestD5CheckedDocumentPhysicalOutcomes/parent-sync
+--- PASS: TestD5CheckedDocumentPhysicalOutcomes (0.09s)
+    --- PASS: TestD5CheckedDocumentPhysicalOutcomes/durable (0.02s)
+    --- PASS: TestD5CheckedDocumentPhysicalOutcomes/file-sync (0.01s)
+    --- PASS: TestD5CheckedDocumentPhysicalOutcomes/rename-indeterminate-before (0.02s)
+    --- PASS: TestD5CheckedDocumentPhysicalOutcomes/rename-indeterminate-after (0.02s)
+    --- PASS: TestD5CheckedDocumentPhysicalOutcomes/parent-sync (0.01s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/safefs	2.657s
+=== RUN   TestD5F4R1PublicationLifecycle
+=== RUN   TestD5F4R1PublicationLifecycle/shutdown-before-finish
+=== RUN   TestD5F4R1PublicationLifecycle/finish-before-shutdown
+=== RUN   TestD5F4R1PublicationLifecycle/two-failures-and-unrelated-success
+--- PASS: TestD5F4R1PublicationLifecycle (1.33s)
+    --- PASS: TestD5F4R1PublicationLifecycle/shutdown-before-finish (0.49s)
+    --- PASS: TestD5F4R1PublicationLifecycle/finish-before-shutdown (0.42s)
+    --- PASS: TestD5F4R1PublicationLifecycle/two-failures-and-unrelated-success (0.43s)
+=== RUN   TestD5F4R1ShutdownJoinsStartedPublication
+--- PASS: TestD5F4R1ShutdownJoinsStartedPublication (0.31s)
+=== RUN   TestD5F4R2ExplicitSameServiceRecovery
+--- PASS: TestD5F4R2ExplicitSameServiceRecovery (0.55s)
+=== RUN   TestD5F4R2RemovedServiceReconstructionEvidence
+    d5_f4r_lifecycle_test.go:413: new process 1: === RUN   TestD5F4R2RemovedServiceReconstructionEvidence
+            d5_f4r_lifecycle_test.go:368: R2 fresh process/open removed_service_visible=false orphan_exists=true
+        --- PASS: TestD5F4R2RemovedServiceReconstructionEvidence (0.10s)
+        PASS
+    d5_f4r_lifecycle_test.go:413: new process 2: === RUN   TestD5F4R2RemovedServiceReconstructionEvidence
+            d5_f4r_lifecycle_test.go:368: R2 fresh process/open removed_service_visible=false orphan_exists=true
+        --- PASS: TestD5F4R2RemovedServiceReconstructionEvidence (0.11s)
+        PASS
+--- PASS: TestD5F4R2RemovedServiceReconstructionEvidence (2.74s)
+PASS
+ok  	github.com/edynasty/LumenCortex/runtime	6.815s

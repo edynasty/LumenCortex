@@ -1,0 +1,33 @@
+Wed Dec  9 08:49:15 UTC 2026
+a461ff7d8caa419a48cf40f0c376f4d653be908c
+3464120b9435d44654e5bb938576e718153431d0
+go version go1.26.5 darwin/arm64
+=== RUN   TestSolD5CatalogIOFailureIsNotDurableResourceCleanup
+=== RUN   TestSolD5CatalogIOFailureIsNotDurableResourceCleanup/workspace_close
+    d5_f4_catalog_cleanup_receipt_test.go:111: workspace closed=true unconfirmed=false; engine shutdown=closed err=<nil>
+    d5_f4_catalog_cleanup_receipt_test.go:131: durable receipt phase=settled outcome=succeeded disposition= obligations=0
+=== RUN   TestSolD5CatalogIOFailureIsNotDurableResourceCleanup/mcp_config_update
+    d5_f4_catalog_cleanup_receipt_test.go:131: durable receipt phase=settled outcome=succeeded disposition= obligations=0
+--- PASS: TestSolD5CatalogIOFailureIsNotDurableResourceCleanup (2.50s)
+    --- PASS: TestSolD5CatalogIOFailureIsNotDurableResourceCleanup/workspace_close (1.77s)
+    --- PASS: TestSolD5CatalogIOFailureIsNotDurableResourceCleanup/mcp_config_update (0.73s)
+=== RUN   TestD5F4CleanupAttributionMatrix
+=== RUN   TestD5F4CleanupAttributionMatrix/workspace.close/success
+=== RUN   TestD5F4CleanupAttributionMatrix/workspace.close/cache_only
+=== RUN   TestD5F4CleanupAttributionMatrix/workspace.close/release_only
+=== RUN   TestD5F4CleanupAttributionMatrix/workspace.close/mixed
+=== RUN   TestD5F4CleanupAttributionMatrix/mcp.config.update/success
+=== RUN   TestD5F4CleanupAttributionMatrix/mcp.config.update/cache_only
+=== RUN   TestD5F4CleanupAttributionMatrix/mcp.config.update/release_only
+=== RUN   TestD5F4CleanupAttributionMatrix/mcp.config.update/mixed
+--- PASS: TestD5F4CleanupAttributionMatrix (6.26s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/workspace.close/success (0.41s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/workspace.close/cache_only (3.02s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/workspace.close/release_only (0.94s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/workspace.close/mixed (0.28s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/mcp.config.update/success (0.34s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/mcp.config.update/cache_only (0.37s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/mcp.config.update/release_only (0.36s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/mcp.config.update/mixed (0.53s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/daemon	9.925s

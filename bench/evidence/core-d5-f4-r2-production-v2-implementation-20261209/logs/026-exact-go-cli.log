@@ -1,0 +1,31 @@
+Wed Dec  9 09:34:02 UTC 2026
+63c00f9082c25bed6be6b89ee276db4253410185
+2dd581d19bfb737881df2bc50bbb0d884eb864cc
+go version go1.26.5 darwin/arm64
+ls: "/work": No such file or directory
+ls: "/home": No such file or directory
+COMMAND: set -e; p=/var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T/tmp.mXkPhZgj1e; trap 'test ! -f "/lcx-go" || unlink "/lcx-go"; rmdir "/work" "/home" "" 2>/dev/null || true' EXIT; mkdir "/work" "/home"; GOPROXY=off GOSUMDB=off go build -o "/lcx-go" ./cmd/lcx-go; cd "/work"; export HOME="/home" XDG_STATE_HOME="/state" XDG_CONFIG_HOME="/config"; "/lcx-go" mcp catalog inspect; "/lcx-go" mcp catalog repair; if "/lcx-go" mcp catalog repair --confirm; then exit 3; fi; test ! -e "/state"; test ! -e "/config"; test -z ""; test -z ""; printf 'PASS actual pre-Engine Go CLI: inspect and dry-run; mutation denied; no state/config/DB writes.\n'
+{
+  "rootState": "R_UNINIT",
+  "metadataValid": false,
+  "managedColdEnabled": false,
+  "mutatingRepairEnabled": false,
+  "Slots": 0,
+  "Claims": 0,
+  "Reservations": 0,
+  "Stale": 0,
+  "reason": "no v2 namespace observed; this does not authorize bootstrap"
+}
+{
+  "rootState": "R_UNINIT",
+  "metadataValid": false,
+  "managedColdEnabled": false,
+  "mutatingRepairEnabled": false,
+  "Slots": 0,
+  "Claims": 0,
+  "Reservations": 0,
+  "Stale": 0,
+  "reason": "no v2 namespace observed; this does not authorize bootstrap"
+}
+lcx-go: mutating catalog repair disabled: no verified native owner-consent broker
+PASS actual pre-Engine Go CLI: inspect and dry-run; mutation denied; no state/config/DB writes.

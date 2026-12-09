@@ -1,0 +1,12 @@
+Wed Dec  9 09:33:28 UTC 2026
+63c00f9082c25bed6be6b89ee276db4253410185
+2dd581d19bfb737881df2bc50bbb0d884eb864cc
+go version go1.26.5 darwin/arm64
+COMMAND: GOPROXY=off GOSUMDB=off go test -run '^$' -bench '^BenchmarkD5Root256CheckedRoundTrip$' -benchmem -benchtime=6x ./internal/mcp
+goos: darwin
+goarch: arm64
+pkg: github.com/edynasty/LumenCortex/internal/mcp
+cpu: Apple M1 Pro
+BenchmarkD5Root256CheckedRoundTrip-10    	       6	   1014715 ns/op	  36.81 MB/s	  527910 B/op	    4968 allocs/op
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/mcp	1.197s

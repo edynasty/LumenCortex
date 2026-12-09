@@ -1,0 +1,6 @@
+=== RUN   TestD5StagingLeaseOwnership
+    catalog_lock_test.go:60: catalog authority parent not private
+--- FAIL: TestD5StagingLeaseOwnership (0.00s)
+FAIL
+FAIL	github.com/edynasty/LumenCortex/internal/safefs	0.344s
+FAIL
