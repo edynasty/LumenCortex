@@ -1,0 +1,7 @@
+# github.com/edynasty/LumenCortex/config
+config/catalog_trust_transaction.go:78:16: undefined: MaxConfigFileBytes
+FAIL	github.com/edynasty/LumenCortex/internal/mcp [build failed]
+FAIL	github.com/edynasty/LumenCortex/runtime [build failed]
+FAIL	github.com/edynasty/LumenCortex/config [build failed]
+FAIL	github.com/edynasty/LumenCortex/internal/daemon [build failed]
+FAIL

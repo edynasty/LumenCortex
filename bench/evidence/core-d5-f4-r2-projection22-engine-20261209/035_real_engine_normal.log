@@ -1,0 +1,6 @@
+=== RUN   TestD5Engine22AdmissionEmptyAndRemovalRestart
+    catalog_engine22_test.go:314: removed inactive service was never retired
+--- FAIL: TestD5Engine22AdmissionEmptyAndRemovalRestart (3.52s)
+FAIL
+FAIL	github.com/edynasty/LumenCortex/runtime	4.521s
+FAIL

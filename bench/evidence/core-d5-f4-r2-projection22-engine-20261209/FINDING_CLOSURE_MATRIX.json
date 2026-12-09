@@ -1,0 +1,155 @@
+{
+  "codeCommit": "3ff6cc881249d32097a5b91af4a3216881539df5",
+  "tree": "281975a82689d56e4f30358c18847358b51bb946",
+  "independentImplementationVerdict": null,
+  "engineering": "HOLD",
+  "deployment": "D5_F4_R2_DEPLOYMENT_ADMISSION_BLOCKED",
+  "rows": [
+    {
+      "id": "F4-cleanup-attribution",
+      "engineeringStatus": "PRESERVED_IN_REAL_RPC_AND_SQLITE_NAMED_CASES",
+      "evidenceOrLimit": "049/050; original 2×4 each; reconstructing a managed Engine is a different fixture, not a merged HP2 deployment."
+    },
+    {
+      "id": "SOL-F4-R1",
+      "engineeringStatus": "CONTROLLED_REGRESSION_PASSES_NO_INDEPENDENT_VERDICT",
+      "evidenceOrLimit": "049/050 diagnostic/lifecycle ordering, release witness independence and close joins."
+    },
+    {
+      "id": "SOL-F4-R2",
+      "engineeringStatus": "CONTROLLED_LOCAL_DISK_RECOVERY_EVIDENCED_NOT_ACCEPTED",
+      "evidenceOrLimit": "049/050/052; removal followed by new process, no rediscovery, actual byte absence; unsupported deployments and legacy semantics remain separate."
+    },
+    {
+      "id": "DEPLOYMENT-ADMISSION",
+      "engineeringStatus": "BLOCKED_FOR_REAL_ROLLOUT",
+      "evidenceOrLimit": "No enforceable real deployment grant or separately trusted owner broker; native syscall success not media qualification."
+    },
+    {
+      "id": "D3-PER-BINDING-PROJECTION",
+      "engineeringStatus": "IMPLEMENTED_TESTED_AT_EXACT_SHA",
+      "evidenceOrLimit": "Scope22 64+64 size, cross-process A/B/A, two independent Roots, unchanged unrelated row, stale stage rejection, overflow refusal."
+    },
+    {
+      "id": "OWNER-CONSENT-PLATFORM",
+      "engineeringStatus": "BLOCKED_FOR_REAL_ROLLOUT",
+      "evidenceOrLimit": "No enforceable real deployment grant or separately trusted owner broker; native syscall success not media qualification."
+    },
+    {
+      "id": "F1-F3",
+      "engineeringStatus": "UNCHANGED_NOT_RUN",
+      "evidenceOrLimit": "No implementation or historical vulnerability probes."
+    },
+    {
+      "id": "NEON-F4R2-DES-01",
+      "engineeringStatus": "SEE_BOUND_EVIDENCE_NO_NEW_INDEPENDENT_CLOSURE",
+      "evidenceOrLimit": "typed publication + physical prearm and empty retirement; selected only",
+      "priorDesignStatusOnly": "CLOSED"
+    },
+    {
+      "id": "NEON-F4R2-DES-02",
+      "engineeringStatus": "SEE_BOUND_EVIDENCE_NO_NEW_INDEPENDENT_CLOSURE",
+      "evidenceOrLimit": "Scope22 per-binding ABA and GTA membership; selected only",
+      "priorDesignStatusOnly": "CLOSED"
+    },
+    {
+      "id": "NEON-F4R2-DES-03",
+      "engineeringStatus": "SEE_BOUND_EVIDENCE_NO_NEW_INDEPENDENT_CLOSURE",
+      "evidenceOrLimit": "Darwin owned leases/process and Linux guest; deployed disk/Windows not qualified",
+      "priorDesignStatusOnly": "CLOSED"
+    },
+    {
+      "id": "NEON-F4R2-DES-04",
+      "engineeringStatus": "SEE_BOUND_EVIDENCE_NO_NEW_INDEPENDENT_CLOSURE",
+      "evidenceOrLimit": "residue denies legacy cold; real mixed-version cutover/rollback not qualified",
+      "priorDesignStatusOnly": "CLOSED"
+    },
+    {
+      "id": "NEON-F4R2-DES-05",
+      "engineeringStatus": "SEE_BOUND_EVIDENCE_NO_NEW_INDEPENDENT_CLOSURE",
+      "evidenceOrLimit": "7/47/113 structural, selected CS; no exhaustive concrete coverage",
+      "priorDesignStatusOnly": "CLOSED"
+    },
+    {
+      "id": "NEON-F4R2-DES-06",
+      "engineeringStatus": "SEE_BOUND_EVIDENCE_NO_NEW_INDEPENDENT_CLOSURE",
+      "evidenceOrLimit": "valid serialized 23012 B + 256 active staging contention; not OS-wide bound",
+      "priorDesignStatusOnly": "CLOSED"
+    },
+    {
+      "id": "NEON-F4R2-DES-07",
+      "engineeringStatus": "SEE_BOUND_EVIDENCE_NO_NEW_INDEPENDENT_CLOSURE",
+      "evidenceOrLimit": "bounded triggers/cursor and positive/empty/removal cold oracles; no active operator repair",
+      "priorDesignStatusOnly": "CLOSED"
+    },
+    {
+      "id": "NEON-F4R2-R2-01",
+      "engineeringStatus": "SEE_BOUND_EVIDENCE_NO_NEW_INDEPENDENT_CLOSURE",
+      "evidenceOrLimit": "GTA genuine membership, independently pinned origin, competing CAS and relevant shadow",
+      "priorDesignStatusOnly": "CLOSED"
+    },
+    {
+      "id": "NEON-F4R2-R2-02",
+      "engineeringStatus": "SEE_BOUND_EVIDENCE_NO_NEW_INDEPENDENT_CLOSURE",
+      "evidenceOrLimit": "real SIGKILL stages, held leases, obsolete stage refusal, in-place reclamation",
+      "priorDesignStatusOnly": "CLOSED"
+    },
+    {
+      "id": "NEON-F4R2-R2-03",
+      "engineeringStatus": "SEE_BOUND_EVIDENCE_NO_NEW_INDEPENDENT_CLOSURE",
+      "evidenceOrLimit": "model plus eight coupled fixture situations, with limited CS7/CS8 suffixes",
+      "priorDesignStatusOnly": "CLOSED"
+    },
+    {
+      "id": "NEON-F4R2-R2-04",
+      "engineeringStatus": "SEE_BOUND_EVIDENCE_NO_NEW_INDEPENDENT_CLOSURE",
+      "evidenceOrLimit": "six typed classes; true external cleanup attribution, no HP2 combination",
+      "priorDesignStatusOnly": "CLOSED"
+    },
+    {
+      "id": "NEON-F4R2-R2-05",
+      "engineeringStatus": "SEE_BOUND_EVIDENCE_NO_NEW_INDEPENDENT_CLOSURE",
+      "evidenceOrLimit": "separate v1/v2, fixed canonical docs; actual deployment exclusion not witnessed",
+      "priorDesignStatusOnly": "CLOSED"
+    },
+    {
+      "id": "NEON-F4R2-R2-06",
+      "engineeringStatus": "SEE_BOUND_EVIDENCE_NO_NEW_INDEPENDENT_CLOSURE",
+      "evidenceOrLimit": "inspection only; mutation and externally consented repair not exercised",
+      "priorDesignStatusOnly": "CLOSED"
+    },
+    {
+      "id": "NEON-F4R2-R2-P3-01",
+      "engineeringStatus": "SEE_BOUND_EVIDENCE_NO_NEW_INDEPENDENT_CLOSURE",
+      "evidenceOrLimit": "strict decoder + previous and revised valid schema separation",
+      "priorDesignStatusOnly": "CLOSED"
+    },
+    {
+      "id": "NEON-F4R2-R2-P3-02",
+      "engineeringStatus": "SEE_BOUND_EVIDENCE_NO_NEW_INDEPENDENT_CLOSURE",
+      "evidenceOrLimit": "final lock order, no user callback under authorities, checked fd operations",
+      "priorDesignStatusOnly": "CLOSED"
+    },
+    {
+      "id": "NEON-F4R2-R2-P3-03",
+      "engineeringStatus": "SEE_BOUND_EVIDENCE_NO_NEW_INDEPENDENT_CLOSURE",
+      "evidenceOrLimit": "054 structural checks plus exact process traces for bounded scenarios",
+      "priorDesignStatusOnly": "CLOSED"
+    },
+    {
+      "id": "NEON-F4R2-V21-P3-01",
+      "engineeringStatus": "SEE_BOUND_EVIDENCE_NO_NEW_INDEPENDENT_CLOSURE",
+      "evidenceOrLimit": "typed trust states, canonical namespace, affirmative prepublish vs unknown, actual local fixtures"
+    },
+    {
+      "id": "NEON-F4R2-V21-P3-02",
+      "engineeringStatus": "SEE_BOUND_EVIDENCE_NO_NEW_INDEPENDENT_CLOSURE",
+      "evidenceOrLimit": "CLOEXEC/flock custody exercised, no trusted native mutation consent on present installation"
+    },
+    {
+      "id": "NEON-F4R2-V21-P3-03",
+      "engineeringStatus": "SEE_BOUND_EVIDENCE_NO_NEW_INDEPENDENT_CLOSURE",
+      "evidenceOrLimit": "054 verifies full abstract symbols/transitions and complete vectors; no runtime-exhaustive claim"
+    }
+  ]
+}

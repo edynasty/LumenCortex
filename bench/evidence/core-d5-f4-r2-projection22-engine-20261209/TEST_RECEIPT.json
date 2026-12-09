@@ -1,0 +1,511 @@
+{
+  "codeCommit": "3ff6cc881249d32097a5b91af4a3216881539df5",
+  "tree": "281975a82689d56e4f30358c18847358b51bb946",
+  "parent": "f1650ad7b8b4f39c421d7a01144d41c615fb4894",
+  "baselineProduction": "63c00f9082c25bed6be6b89ee276db4253410185",
+  "baselineTree": "2dd581d19bfb737881df2bc50bbb0d884eb864cc",
+  "branch": "feat/core-d5-f4-r2-authority-v2-implementation-20261209",
+  "worktree": "wt/core-d5-f4-r2-authority-v2-implementation-20261209",
+  "executorModel": "gpt-6.2-astra",
+  "requestedConfiguredReasoningEffort": "max",
+  "measuredEffortTokens": null,
+  "fastModeVerified": false,
+  "nestedAgentCalls": 0,
+  "externalModelOrPaidRequests": 0,
+  "nativeToolchain": "go1.26.5 darwin/arm64",
+  "guestToolchain": "go1.24.13 linux/amd64, cached Debian Bookworm container; tmpfs owned test data, --network none nonroot",
+  "frozenProductionClean": true,
+  "evidenceOnlyChild": "Report its immutable identity after seal; self-hash would be circular.",
+  "dedicatedRemoteHeadAtSuccessfulRead": null,
+  "remoteConfirmationCaveat": "No dedicated branch ref returned in successful read, later redocumenting attempt timed out. No remote mutation.",
+  "engineeringReady": false,
+  "engineeringStatus": "HOLD",
+  "deploymentStatus": "D5_F4_R2_DEPLOYMENT_ADMISSION_BLOCKED",
+  "workflowDispatched": false,
+  "reviewerDispatched": false,
+  "exactShaSelectedTestGroups": [
+    {
+      "mode": "native Normal",
+      "log": "049",
+      "command": "GOPROXY=off GOSUMDB=off go test -p 2 -count=1 -timeout=6m -v -run '^(TestD5CatalogMaintenanceReadOnly|TestD5ManagedTrustContinuity|TestD5TrustWireStates|TestD5TrustSemanticBoundary|TestD5TrustJournalProcessRestart|TestSolD5CatalogIOFailureIsNotDurableResourceCleanup|TestD5F4CleanupAttributionMatrix|TestD5F4R2PublicationReceipts|TestD5F4R2ReleaseWitnessIsPerRegisteredEngine|TestD5RootRetirementRestart|TestD5RootPreemptedCatalogProcess|TestD5ScopeRestartOutcomeEvidence|TestD5ScopeSemanticBoundary|TestD5RootCapacityAndBasename|TestD5StagingLeaseOwnership|TestD5CanonicalAuthorityRejectsNoncanonical|TestD5NestedMetadataDoesNotChangeConfigOutcome|TestD5CheckedDocumentPhysicalOutcomes|TestD5F4R1PublicationLifecycle|TestD5F4R1ShutdownJoinsStartedPublication|TestD5F4R2ExplicitSameServiceRecovery|TestD5F4R2RemovedServiceReconstructionEvidence|TestD5Projection22ProcessPublicationBoundaries|TestD5Catalog22NativeResources|TestD5Projection22MultiProcess|TestD5Scope22ActualMaxAndPriorVersion|TestD5Scope22PreparedWithStagedWriter|TestD5Scope22CapacityPendingClaim|TestD5OwnedStagingKillBoundaries22|TestD5Engine22ShadowFallbackAndOverlap|TestD5Engine22UnqualifiedAndDrift|TestD5Engine22LegacyAndResidueSeparation|TestD5Engine22ProjectionDocumentProcess|TestD5Engine22CompetingTrustCAS|TestD5Engine22AdmissionEmptyAndRemovalRestart|TestD5Engine22CombinedDebtCases|TestD5Engine22IndependentScopeWhileOtherQuarantined|TestD5Engine22CorruptRootKeepsScope|TestD5Engine22CombinedSeparateTransactions|TestD5OwnedDarwinCatalogSyncPrimitive)$' ./cmd/lcx-go ./config ./internal/daemon ./internal/mcp ./internal/safefs ./runtime",
+      "topLevelPassed": 40,
+      "packages": 6,
+      "exitCode": 0,
+      "containsOriginalCleanupMatrixCases": 8
+    },
+    {
+      "mode": "native Race",
+      "log": "050",
+      "command": "GOPROXY=off GOSUMDB=off go test -p 2 -count=1 -timeout=6m -v -race -run '^(TestD5CatalogMaintenanceReadOnly|TestD5ManagedTrustContinuity|TestD5TrustWireStates|TestD5TrustSemanticBoundary|TestD5TrustJournalProcessRestart|TestSolD5CatalogIOFailureIsNotDurableResourceCleanup|TestD5F4CleanupAttributionMatrix|TestD5F4R2PublicationReceipts|TestD5F4R2ReleaseWitnessIsPerRegisteredEngine|TestD5RootRetirementRestart|TestD5RootPreemptedCatalogProcess|TestD5ScopeRestartOutcomeEvidence|TestD5ScopeSemanticBoundary|TestD5RootCapacityAndBasename|TestD5StagingLeaseOwnership|TestD5CanonicalAuthorityRejectsNoncanonical|TestD5NestedMetadataDoesNotChangeConfigOutcome|TestD5CheckedDocumentPhysicalOutcomes|TestD5F4R1PublicationLifecycle|TestD5F4R1ShutdownJoinsStartedPublication|TestD5F4R2ExplicitSameServiceRecovery|TestD5F4R2RemovedServiceReconstructionEvidence|TestD5Projection22ProcessPublicationBoundaries|TestD5Catalog22NativeResources|TestD5Projection22MultiProcess|TestD5Scope22ActualMaxAndPriorVersion|TestD5Scope22PreparedWithStagedWriter|TestD5Scope22CapacityPendingClaim|TestD5OwnedStagingKillBoundaries22|TestD5Engine22ShadowFallbackAndOverlap|TestD5Engine22UnqualifiedAndDrift|TestD5Engine22LegacyAndResidueSeparation|TestD5Engine22ProjectionDocumentProcess|TestD5Engine22CompetingTrustCAS|TestD5Engine22AdmissionEmptyAndRemovalRestart|TestD5Engine22CombinedDebtCases|TestD5Engine22IndependentScopeWhileOtherQuarantined|TestD5Engine22CorruptRootKeepsScope|TestD5Engine22CombinedSeparateTransactions|TestD5OwnedDarwinCatalogSyncPrimitive)$' ./cmd/lcx-go ./config ./internal/daemon ./internal/mcp ./internal/safefs ./runtime",
+      "topLevelPassed": 40,
+      "packages": 6,
+      "exitCode": 0,
+      "containsOriginalCleanupMatrixCases": 8
+    }
+  ],
+  "developmentAndVerificationRuns": {
+    "032": {
+      "file": "032_compile_participants.log",
+      "sha256": "1492ca04d8408788b028a1eeb45b1d5053b1972e5a9ae7d80d1ea11508b1165d",
+      "loggedOverallExit": null,
+      "namedTopLevelPasses": [],
+      "namedTopLevelFailures": [],
+      "skipped": [],
+      "interpretation": "Compile-only on selected packages. No behavioral coverage."
+    },
+    "033": {
+      "file": "033_runtime_compile.log",
+      "sha256": "34fec9671dbdf3acd53ff77a83ff8ce9299ad0bb8b92387d55f347dd8eb96d52",
+      "loggedOverallExit": null,
+      "namedTopLevelPasses": [],
+      "namedTopLevelFailures": [],
+      "skipped": [],
+      "interpretation": "BUILD_FAILED: wrong maximum-config constant; retained, corrected in 034."
+    },
+    "034": {
+      "file": "034_runtime_compile.log",
+      "sha256": "d2089e27e4bd034011508f75c3dfc4425fddbcdfdd18fc4dbd7fe78020f18672",
+      "loggedOverallExit": null,
+      "namedTopLevelPasses": [],
+      "namedTopLevelFailures": [],
+      "skipped": [],
+      "interpretation": "Corrected compile-only. No behavioral coverage."
+    },
+    "035": {
+      "file": "035_real_engine_normal.log",
+      "sha256": "a6ff1b4a38ad7ffa24ae0e95c0ea61a9e2b49011d479dda7116b800536c993d3",
+      "loggedOverallExit": null,
+      "namedTopLevelPasses": [],
+      "namedTopLevelFailures": [
+        "TestD5Engine22AdmissionEmptyAndRemovalRestart"
+      ],
+      "skipped": [],
+      "interpretation": "Failed real Engine removed-service/restart fixture: test child reset its XDG config home; corrected child origin in 036."
+    },
+    "036": {
+      "file": "036_real_engine_normal_isolated.log",
+      "sha256": "00db74a88508113468dd7a2c0288b04c2649c5107af7c909d33585133a6758e1",
+      "loggedOverallExit": null,
+      "namedTopLevelPasses": [
+        "TestD5Engine22AdmissionEmptyAndRemovalRestart"
+      ],
+      "namedTopLevelFailures": [],
+      "skipped": [],
+      "interpretation": "Owned child uses the same isolated physical document; actual disk retirement verified without discovery."
+    },
+    "037": {
+      "file": "037_real_engine_scope_normal.log",
+      "sha256": "705d98f508ce61d6774c3e7c7fcc805ba82886cb64e157acaabf99363938f713",
+      "loggedOverallExit": null,
+      "namedTopLevelPasses": [
+        "TestD5Engine22ShadowFallbackAndOverlap",
+        "TestD5Engine22LegacyAndResidueSeparation",
+        "TestD5Engine22AdmissionEmptyAndRemovalRestart"
+      ],
+      "namedTopLevelFailures": [
+        "TestD5Engine22UnqualifiedAndDrift"
+      ],
+      "skipped": [],
+      "interpretation": "Failed overstrict drift harness: orderly external close may legitimately return a Catalog diagnostic. Three other named fixtures passed."
+    },
+    "038": {
+      "file": "038_real_engine_and_resources_normal.log",
+      "sha256": "c0b1d789241da756862a965aa387e304fe20b09efecdd2331ee92ca706d202fa",
+      "loggedOverallExit": null,
+      "namedTopLevelPasses": [
+        "TestD5Engine22ShadowFallbackAndOverlap",
+        "TestD5Engine22UnqualifiedAndDrift",
+        "TestD5Engine22LegacyAndResidueSeparation",
+        "TestD5Engine22AdmissionEmptyAndRemovalRestart"
+      ],
+      "namedTopLevelFailures": [
+        "TestD5Catalog22NativeResources"
+      ],
+      "skipped": [],
+      "interpretation": "Actual drift split verified; first resource census failed because enumerating Darwin /dev/fd included a vanished descriptor."
+    },
+    "039": {
+      "file": "039_projection_crash_resources.log",
+      "sha256": "5b8a290dc05943bf0889a84c180dfe3db67f8e52d6fe9a7744622ab10d39729e",
+      "loggedOverallExit": null,
+      "namedTopLevelPasses": [
+        "TestD5Projection22ProcessPublicationBoundaries",
+        "TestD5Catalog22NativeResources",
+        "TestD5Projection22MultiProcess",
+        "TestD5Scope22ActualMaxAndPriorVersion"
+      ],
+      "namedTopLevelFailures": [],
+      "skipped": [],
+      "interpretation": "Fixed conservative descriptor census. Resource, publication-cut, cross-process, capacity witnesses passed."
+    },
+    "040": {
+      "file": "040_selected_normal_preview.log",
+      "sha256": "d38160cd770157491df4a57d688f8990f75f01191ae2e61fc860d53916ee35b2",
+      "loggedOverallExit": null,
+      "namedTopLevelPasses": [
+        "TestD5CatalogMaintenanceReadOnly",
+        "TestD5ManagedTrustContinuity",
+        "TestD5TrustWireStates",
+        "TestD5TrustSemanticBoundary",
+        "TestD5TrustJournalProcessRestart",
+        "TestD5F4R2ReleaseWitnessIsPerRegisteredEngine",
+        "TestD5RootRetirementRestart",
+        "TestD5RootPreemptedCatalogProcess",
+        "TestD5ScopeRestartOutcomeEvidence",
+        "TestD5ScopeSemanticBoundary",
+        "TestD5RootCapacityAndBasename",
+        "TestD5Projection22ProcessPublicationBoundaries",
+        "TestD5Catalog22NativeResources",
+        "TestD5Projection22MultiProcess",
+        "TestD5Scope22ActualMaxAndPriorVersion",
+        "TestD5StagingLeaseOwnership",
+        "TestD5CanonicalAuthorityRejectsNoncanonical",
+        "TestD5NestedMetadataDoesNotChangeConfigOutcome",
+        "TestD5CheckedDocumentPhysicalOutcomes",
+        "TestD5Engine22ShadowFallbackAndOverlap",
+        "TestD5Engine22UnqualifiedAndDrift",
+        "TestD5Engine22LegacyAndResidueSeparation",
+        "TestD5Engine22AdmissionEmptyAndRemovalRestart",
+        "TestD5F4R1PublicationLifecycle",
+        "TestD5F4R1ShutdownJoinsStartedPublication",
+        "TestD5F4R2ExplicitSameServiceRecovery",
+        "TestD5F4R2RemovedServiceReconstructionEvidence"
+      ],
+      "namedTopLevelFailures": [
+        "TestSolD5CatalogIOFailureIsNotDurableResourceCleanup",
+        "TestD5F4CleanupAttributionMatrix",
+        "TestD5F4R2PublicationReceipts"
+      ],
+      "skipped": [],
+      "interpretation": "Initial selected Normal preview failed: legacy document with missing leaf reached through Darwin /var parent alias. Preserve original failure."
+    },
+    "041": {
+      "file": "041_platform_inventory.log",
+      "sha256": "b400a9eb2d67077b629f2ab74d40d86c353bb1e02dceaefd426b4d3c475c9a05",
+      "loggedOverallExit": null,
+      "namedTopLevelPasses": [],
+      "namedTopLevelFailures": [],
+      "skipped": [],
+      "interpretation": "Local platform and cached container inventory only; not qualification."
+    },
+    "042": {
+      "file": "042_linux_guest_owned_fixtures.log",
+      "sha256": "1dd0bfe087964e782309c6b2b5dd384258fa88e5533ec2b6f54e3ab32c7f0a4e",
+      "loggedOverallExit": null,
+      "namedTopLevelPasses": [
+        "TestD5Projection22ProcessPublicationBoundaries",
+        "TestD5Catalog22NativeResources",
+        "TestD5Projection22MultiProcess",
+        "TestD5Scope22ActualMaxAndPriorVersion"
+      ],
+      "namedTopLevelFailures": [
+        "TestD5Engine22ShadowFallbackAndOverlap",
+        "TestD5Engine22UnqualifiedAndDrift",
+        "TestD5Engine22LegacyAndResidueSeparation",
+        "TestD5Engine22AdmissionEmptyAndRemovalRestart"
+      ],
+      "skipped": [],
+      "interpretation": "Linux guest no-CGO component run passed; real SQLite-backed Engine failed under sqlite3 no-CGO stub. Kept failure."
+    },
+    "043": {
+      "file": "043_legacy_attribution_native.log",
+      "sha256": "686b27247930d79573c41e506fa814e33d9baa3323846cf22add0fefc29fdf5a",
+      "loggedOverallExit": null,
+      "namedTopLevelPasses": [
+        "TestSolD5CatalogIOFailureIsNotDurableResourceCleanup",
+        "TestD5F4CleanupAttributionMatrix",
+        "TestD5F4R2PublicationReceipts"
+      ],
+      "namedTopLevelFailures": [],
+      "skipped": [],
+      "interpretation": "Fixed checked physical parent resolution, preserved legacy behavior; original real F4 RPC/SQLite and typed publication tests passed."
+    },
+    "044": {
+      "file": "044_linux_guest_cgo.log",
+      "sha256": "ea54258b210922f270bd7856e76b7758c72ad60a81232ad0be39aca1e2ce72ae",
+      "loggedOverallExit": null,
+      "namedTopLevelPasses": [],
+      "namedTopLevelFailures": [],
+      "skipped": [],
+      "interpretation": "BUILD_FAILED: offline source snapshot lacked go:embed inputs; this was a harness failure, not a result for runtime."
+    },
+    "045": {
+      "file": "045_linux_guest_cgo_sources.log",
+      "sha256": "72cf0096ef7382b7c9f23d39d2d2cc106d75356cfafb40840ae8b39f83ddfea2",
+      "loggedOverallExit": null,
+      "namedTopLevelPasses": [
+        "TestD5Engine22ShadowFallbackAndOverlap",
+        "TestD5Engine22UnqualifiedAndDrift",
+        "TestD5Engine22LegacyAndResidueSeparation",
+        "TestD5Engine22AdmissionEmptyAndRemovalRestart"
+      ],
+      "namedTopLevelFailures": [],
+      "skipped": [],
+      "interpretation": "Offline CGO guest fixed packaging and four controlled Engine tests passed."
+    },
+    "046": {
+      "file": "046_quarantine_platform.log",
+      "sha256": "b86746564ce23c0cd6f3578231b7312641761cd232aa83c2f821539767a8f0d1",
+      "loggedOverallExit": null,
+      "namedTopLevelPasses": [
+        "TestD5OwnedDarwinCatalogSyncPrimitive",
+        "TestD5Engine22UnqualifiedAndDrift"
+      ],
+      "namedTopLevelFailures": [],
+      "skipped": [],
+      "interpretation": "Owned APFS fsync/F_FULLFSYNC/parent sync (no media loss) plus persistent drift quarantine test passed."
+    },
+    "047": {
+      "file": "047_coupled_cases_darwin.log",
+      "sha256": "c8e9bbbaba62bb7fc6d6338dd8bb938f6eac7a10738c43105e128984061e18d0",
+      "loggedOverallExit": null,
+      "namedTopLevelPasses": [
+        "TestD5Scope22PreparedWithStagedWriter",
+        "TestD5Scope22CapacityPendingClaim",
+        "TestD5Engine22CombinedDebtCases",
+        "TestD5Engine22CorruptRootKeepsScope",
+        "TestD5Engine22CombinedSeparateTransactions"
+      ],
+      "namedTopLevelFailures": [],
+      "skipped": [],
+      "interpretation": "Controlled coupled states and full held-bank run passed."
+    },
+    "048": {
+      "file": "048_targeted_pre_freeze.log",
+      "sha256": "574577e96156863729eba09b3045a8fef9becfeb35410bb029c4bd2b56b43e63",
+      "loggedOverallExit": null,
+      "namedTopLevelPasses": [
+        "TestD5OwnedStagingKillBoundaries22",
+        "TestD5Engine22IndependentScopeWhileOtherQuarantined",
+        "TestD5Engine22ShadowFallbackAndOverlap",
+        "TestD5F4CleanupAttributionMatrix"
+      ],
+      "namedTopLevelFailures": [],
+      "skipped": [],
+      "interpretation": "Five real SIGKILL boundaries, owned scope overlap, and historical benign 2x4 on native machine."
+    },
+    "049": {
+      "file": "049_exact_normal.log",
+      "sha256": "e49791019779475ae49ccfd581f79510f5817a25ac497d9da0968a138f9549ec",
+      "loggedOverallExit": 0,
+      "namedTopLevelPasses": [
+        "TestD5CatalogMaintenanceReadOnly",
+        "TestD5ManagedTrustContinuity",
+        "TestD5TrustWireStates",
+        "TestD5TrustSemanticBoundary",
+        "TestD5TrustJournalProcessRestart",
+        "TestSolD5CatalogIOFailureIsNotDurableResourceCleanup",
+        "TestD5F4CleanupAttributionMatrix",
+        "TestD5F4R2PublicationReceipts",
+        "TestD5F4R2ReleaseWitnessIsPerRegisteredEngine",
+        "TestD5RootRetirementRestart",
+        "TestD5RootPreemptedCatalogProcess",
+        "TestD5ScopeRestartOutcomeEvidence",
+        "TestD5ScopeSemanticBoundary",
+        "TestD5RootCapacityAndBasename",
+        "TestD5Scope22PreparedWithStagedWriter",
+        "TestD5Scope22CapacityPendingClaim",
+        "TestD5OwnedStagingKillBoundaries22",
+        "TestD5Projection22ProcessPublicationBoundaries",
+        "TestD5Catalog22NativeResources",
+        "TestD5Projection22MultiProcess",
+        "TestD5Scope22ActualMaxAndPriorVersion",
+        "TestD5StagingLeaseOwnership",
+        "TestD5CanonicalAuthorityRejectsNoncanonical",
+        "TestD5OwnedDarwinCatalogSyncPrimitive",
+        "TestD5NestedMetadataDoesNotChangeConfigOutcome",
+        "TestD5CheckedDocumentPhysicalOutcomes",
+        "TestD5Engine22CombinedDebtCases",
+        "TestD5Engine22IndependentScopeWhileOtherQuarantined",
+        "TestD5Engine22CorruptRootKeepsScope",
+        "TestD5Engine22CombinedSeparateTransactions",
+        "TestD5Engine22ShadowFallbackAndOverlap",
+        "TestD5Engine22UnqualifiedAndDrift",
+        "TestD5Engine22LegacyAndResidueSeparation",
+        "TestD5Engine22ProjectionDocumentProcess",
+        "TestD5Engine22CompetingTrustCAS",
+        "TestD5Engine22AdmissionEmptyAndRemovalRestart",
+        "TestD5F4R1PublicationLifecycle",
+        "TestD5F4R1ShutdownJoinsStartedPublication",
+        "TestD5F4R2ExplicitSameServiceRecovery",
+        "TestD5F4R2RemovedServiceReconstructionEvidence"
+      ],
+      "namedTopLevelFailures": [],
+      "skipped": [],
+      "interpretation": "Exact selected native Normal, 40 tests, six packages, no skipped test, genuine successful wrapper exit."
+    },
+    "050": {
+      "file": "050_exact_race.log",
+      "sha256": "413c4bbe9de6fc7ee75783424bcd724241fa56cbf435e2c911bcd773a1707bae",
+      "loggedOverallExit": 0,
+      "namedTopLevelPasses": [
+        "TestD5CatalogMaintenanceReadOnly",
+        "TestD5ManagedTrustContinuity",
+        "TestD5TrustWireStates",
+        "TestD5TrustSemanticBoundary",
+        "TestD5TrustJournalProcessRestart",
+        "TestSolD5CatalogIOFailureIsNotDurableResourceCleanup",
+        "TestD5F4CleanupAttributionMatrix",
+        "TestD5F4R2PublicationReceipts",
+        "TestD5F4R2ReleaseWitnessIsPerRegisteredEngine",
+        "TestD5RootRetirementRestart",
+        "TestD5RootPreemptedCatalogProcess",
+        "TestD5ScopeRestartOutcomeEvidence",
+        "TestD5ScopeSemanticBoundary",
+        "TestD5RootCapacityAndBasename",
+        "TestD5Scope22PreparedWithStagedWriter",
+        "TestD5Scope22CapacityPendingClaim",
+        "TestD5OwnedStagingKillBoundaries22",
+        "TestD5Projection22ProcessPublicationBoundaries",
+        "TestD5Catalog22NativeResources",
+        "TestD5Projection22MultiProcess",
+        "TestD5Scope22ActualMaxAndPriorVersion",
+        "TestD5StagingLeaseOwnership",
+        "TestD5CanonicalAuthorityRejectsNoncanonical",
+        "TestD5OwnedDarwinCatalogSyncPrimitive",
+        "TestD5NestedMetadataDoesNotChangeConfigOutcome",
+        "TestD5CheckedDocumentPhysicalOutcomes",
+        "TestD5Engine22CombinedDebtCases",
+        "TestD5Engine22IndependentScopeWhileOtherQuarantined",
+        "TestD5Engine22CorruptRootKeepsScope",
+        "TestD5Engine22CombinedSeparateTransactions",
+        "TestD5Engine22ShadowFallbackAndOverlap",
+        "TestD5Engine22UnqualifiedAndDrift",
+        "TestD5Engine22LegacyAndResidueSeparation",
+        "TestD5Engine22ProjectionDocumentProcess",
+        "TestD5Engine22CompetingTrustCAS",
+        "TestD5Engine22AdmissionEmptyAndRemovalRestart",
+        "TestD5F4R1PublicationLifecycle",
+        "TestD5F4R1ShutdownJoinsStartedPublication",
+        "TestD5F4R2ExplicitSameServiceRecovery",
+        "TestD5F4R2RemovedServiceReconstructionEvidence"
+      ],
+      "namedTopLevelFailures": [],
+      "skipped": [],
+      "interpretation": "Exact selected native Race, 40 tests, six packages, no skipped test; connector timed out but complete subprocess stdout and exit marker were recovered from disk."
+    },
+    "051": {
+      "file": "051_exact_build_vet.log",
+      "sha256": "a1280bd025c409daf84893ac4c0fcb3708c4863727d4ba00d5592657fbedb697",
+      "loggedOverallExit": 0,
+      "namedTopLevelPasses": [],
+      "namedTopLevelFailures": [],
+      "skipped": [],
+      "interpretation": "Exact production gofmt/diff/vet/native, CGO0 native, Linux-arm64 and Windows-amd64 CGO0 cross-build exit=0; cross-build is not a platform runtime."
+    },
+    "052": {
+      "file": "052_exact_linux_guest_cgo.log",
+      "sha256": "53b7f530a1cef02abd6745075d0a6cbc2a481f7ef589d81f3ee8cae171c0f587",
+      "loggedOverallExit": 0,
+      "namedTopLevelPasses": [
+        "TestD5Engine22CombinedDebtCases",
+        "TestD5Engine22IndependentScopeWhileOtherQuarantined",
+        "TestD5Engine22CorruptRootKeepsScope",
+        "TestD5Engine22CombinedSeparateTransactions",
+        "TestD5Engine22ShadowFallbackAndOverlap",
+        "TestD5Engine22UnqualifiedAndDrift",
+        "TestD5Engine22LegacyAndResidueSeparation",
+        "TestD5Engine22ProjectionDocumentProcess",
+        "TestD5Engine22CompetingTrustCAS",
+        "TestD5Engine22AdmissionEmptyAndRemovalRestart"
+      ],
+      "namedTopLevelFailures": [],
+      "skipped": [],
+      "interpretation": "Exact nonprivileged offline Linux guest CGO Engine, 10 named top-level tests, real process and temporary disk results; transport timed out but terminal receipt found on disk. No bare-metal/local Linux durability proof."
+    },
+    "053": {
+      "file": "053_conservative_capacity_sensitivity.log",
+      "sha256": "b79cfb4d742e00bc2cc5c27495db1243ccaa80959f72df1a614cc22055109f37",
+      "loggedOverallExit": 0,
+      "namedTopLevelPasses": [],
+      "namedTopLevelFailures": [
+        "TestD5Scope22CapacityPendingClaim"
+      ],
+      "skipped": [],
+      "interpretation": "New non-granting false-refusal capacity variant; overlay outside tracked sources; build 0, baseline 049/050 pass, altered test exit 1 at capacity assertion; BEHAVIORALLY_KILLED."
+    },
+    "054": {
+      "file": "054_exact_model_and_chain.log",
+      "sha256": "a4b6826681ab84fb56f75d9f334a2ecc8a461ba68fda53eb1b77b756a7988a1c",
+      "loggedOverallExit": 0,
+      "namedTopLevelPasses": [],
+      "namedTopLevelFailures": [],
+      "skipped": [],
+      "interpretation": "Verified structural design successor 7/47/113, 8 situations/9 full vectors; historic manifests 19,72,18,12,76,76 verified. No runtime proof attributed to model."
+    },
+    "055": {
+      "file": "055_remote_scope_and_ci_inventory.log",
+      "sha256": "031fdddb4a1fffce885dc295f3f8a9c9a477e01affb1d72999848bc35ead1eab",
+      "loggedOverallExit": null,
+      "namedTopLevelPasses": [],
+      "namedTopLevelFailures": [],
+      "skipped": [],
+      "interpretation": "A repeat read-only remote inventory timed out after 45s (CodeBridge exit 143). Partial bytes retained. An earlier read-only ls-remote exited 0 with no dedicated ref; no push or CI."
+    },
+    "056": {
+      "file": "056_exact_linux_guest_process.log",
+      "sha256": "96967b013fca0bc6f30b7b0bcfcf0e02ab53d3ce7c58c47bc89c9ccf5db51bfe",
+      "loggedOverallExit": 0,
+      "namedTopLevelPasses": [
+        "TestD5RootPreemptedCatalogProcess",
+        "TestD5Scope22PreparedWithStagedWriter",
+        "TestD5Scope22CapacityPendingClaim",
+        "TestD5OwnedStagingKillBoundaries22",
+        "TestD5Projection22ProcessPublicationBoundaries",
+        "TestD5Projection22MultiProcess",
+        "TestD5Scope22ActualMaxAndPriorVersion",
+        "TestD5StagingLeaseOwnership",
+        "TestD5CheckedDocumentPhysicalOutcomes"
+      ],
+      "namedTopLevelFailures": [],
+      "skipped": [],
+      "interpretation": "Exact offline Linux guest CGO benign component regression: real SIGKILL/Scope transaction boundaries, capacity, stale-stage preemption and physical checks. See actual named test passes and exit, not bare-metal certification."
+    },
+    "057": {
+      "file": "057_all_test_sources_compile_only.log",
+      "sha256": "efd63fb926e2e05f1ec4948f1746b488a221886bb54c0d72c4d053d20a50e880",
+      "loggedOverallExit": 0,
+      "namedTopLevelPasses": [],
+      "namedTopLevelFailures": [],
+      "skipped": [],
+      "interpretation": "All Go package test sources compile; every test executable replaced by true, no TestMain or test was run. This does not satisfy full Normal or Race."
+    }
+  },
+  "historicalNotRunReceipts": {
+    "030": {
+      "status": "NOT_RUN",
+      "newExecutionAttributedToHistoricalId": false
+    },
+    "031": {
+      "status": "NOT_RUN",
+      "newExecutionAttributedToHistoricalId": false
+    }
+  },
+  "historicalArtifacts": "Original F4/Sol probes/HP2 attribution and R1 evidence not rewritten. Historic F4 19/19 and R1 72/72 plus design 18/18 and review 12/12 and both f165 baseline 76/76 checked in 054. Unknown old full traces not reconstructed.",
+  "executionBoundaries": {
+    "originalAuthBypassOrAttackSchedules": "NOT_RUN",
+    "allAffectedPackageNormalAndRaceUnfiltered": "NOT_RUN",
+    "fullRepositoryNormal": "NOT_RUN",
+    "fullRepositoryRace": "NOT_RUN",
+    "inheritedCI": "NONE",
+    "hostedExactSha": "NOT_RUN: workflow unconditionally runs excluded suites",
+    "nativePhysicalLinuxFS": "NOT_RUN",
+    "nativeWindowsRuntime": "NOT_RUN",
+    "systemPowerLoss": "NOT_RUN",
+    "mixedVersionDeploymentQualification": "NOT_RUN",
+    "newRealOwnerConsentBroker": "NOT_AVAILABLE",
+    "all113ProductionTransitions": "NOT_ESTABLISHED",
+    "ownerConfirmedRepairSuffixes": "NOT_RUN",
+    "fullMutationCampaign": "NOT_RUN",
+    "newConservativeMutation": "one BEHAVIORALLY_KILLED; no production edit",
+    "absentHistoricTraceReplay": "NOT_RUN"
+  },
+  "connectorOrchestrationEvents": [
+    "A Race launch initially lacked a command parameter; rejected before any process. Only 050 with exit marker counts.",
+    "First model wrapper was malformed and could not open an empty path; actual reviewed 054 has the successful exit.",
+    "A diagnostic-only shell log summary misquoted zsh equals expansion and failed without changing files; corrected with a Python read.",
+    "Remote inventory repeat at 055 timed out; no remote write. Messaging/connector timeout is not treated as test success; separately verified completed local raw logs are authoritative."
+  ],
+  "scope": "No blanket original attack replays, no Host/SQLite schema change, paid requests, HP2 merge, repository merge or release.",
+  "governanceLedger": "No readiness or independent PASS ledger entry; all frozen historic records untouched."
+}

@@ -1,0 +1,235 @@
+commit=3ff6cc881249d32097a5b91af4a3216881539df5 tree=281975a82689d56e4f30358c18847358b51bb946 parent=f1650ad7b8b4f39c421d7a01144d41c615fb4894
+go version go1.26.5 darwin/arm64
+ProductName:		macOS
+ProductVersion:		27.0.1
+BuildVersion:		26A434
+GOPROXY=off GOSUMDB=off go test -p 2 -count=1 -timeout=6m -v  -run ^(<40 exact named tests printed next>)$ ./cmd/lcx-go ./config ./internal/daemon ./internal/mcp ./internal/safefs ./runtime
+TestD5CatalogMaintenanceReadOnly|TestD5ManagedTrustContinuity|TestD5TrustWireStates|TestD5TrustSemanticBoundary|TestD5TrustJournalProcessRestart|TestSolD5CatalogIOFailureIsNotDurableResourceCleanup|TestD5F4CleanupAttributionMatrix|TestD5F4R2PublicationReceipts|TestD5F4R2ReleaseWitnessIsPerRegisteredEngine|TestD5RootRetirementRestart|TestD5RootPreemptedCatalogProcess|TestD5ScopeRestartOutcomeEvidence|TestD5ScopeSemanticBoundary|TestD5RootCapacityAndBasename|TestD5StagingLeaseOwnership|TestD5CanonicalAuthorityRejectsNoncanonical|TestD5NestedMetadataDoesNotChangeConfigOutcome|TestD5CheckedDocumentPhysicalOutcomes|TestD5F4R1PublicationLifecycle|TestD5F4R1ShutdownJoinsStartedPublication|TestD5F4R2ExplicitSameServiceRecovery|TestD5F4R2RemovedServiceReconstructionEvidence|TestD5Projection22ProcessPublicationBoundaries|TestD5Catalog22NativeResources|TestD5Projection22MultiProcess|TestD5Scope22ActualMaxAndPriorVersion|TestD5Scope22PreparedWithStagedWriter|TestD5Scope22CapacityPendingClaim|TestD5OwnedStagingKillBoundaries22|TestD5Engine22ShadowFallbackAndOverlap|TestD5Engine22UnqualifiedAndDrift|TestD5Engine22LegacyAndResidueSeparation|TestD5Engine22ProjectionDocumentProcess|TestD5Engine22CompetingTrustCAS|TestD5Engine22AdmissionEmptyAndRemovalRestart|TestD5Engine22CombinedDebtCases|TestD5Engine22IndependentScopeWhileOtherQuarantined|TestD5Engine22CorruptRootKeepsScope|TestD5Engine22CombinedSeparateTransactions|TestD5OwnedDarwinCatalogSyncPrimitive
+=== RUN   TestD5CatalogMaintenanceReadOnly
+{
+  "rootState": "R_UNINIT",
+  "metadataValid": false,
+  "managedColdEnabled": false,
+  "mutatingRepairEnabled": false,
+  "Slots": 0,
+  "Claims": 0,
+  "Reservations": 0,
+  "Stale": 0,
+  "reason": "no v2 namespace observed; this does not authorize bootstrap"
+}
+{
+  "rootState": "R_UNINIT",
+  "metadataValid": false,
+  "managedColdEnabled": false,
+  "mutatingRepairEnabled": false,
+  "Slots": 0,
+  "Claims": 0,
+  "Reservations": 0,
+  "Stale": 0,
+  "reason": "no v2 namespace observed; this does not authorize bootstrap"
+}
+--- PASS: TestD5CatalogMaintenanceReadOnly (0.00s)
+PASS
+ok  	github.com/edynasty/LumenCortex/cmd/lcx-go	0.978s
+=== RUN   TestD5ManagedTrustContinuity
+--- PASS: TestD5ManagedTrustContinuity (0.27s)
+=== RUN   TestD5TrustWireStates
+--- PASS: TestD5TrustWireStates (0.00s)
+=== RUN   TestD5TrustSemanticBoundary
+    catalog_trust_test.go:201: semantic_gta256_full_delta_bytes=30487
+--- PASS: TestD5TrustSemanticBoundary (0.01s)
+=== RUN   TestD5TrustJournalProcessRestart
+=== RUN   TestD5TrustJournalProcessRestart/store1
+=== RUN   TestD5TrustJournalProcessRestart/store2
+=== RUN   TestD5TrustJournalProcessRestart/document
+=== RUN   TestD5TrustJournalProcessRestart/store3
+=== RUN   TestD5TrustJournalProcessRestart/store4
+--- PASS: TestD5TrustJournalProcessRestart (0.53s)
+    --- PASS: TestD5TrustJournalProcessRestart/store1 (0.09s)
+    --- PASS: TestD5TrustJournalProcessRestart/store2 (0.07s)
+    --- PASS: TestD5TrustJournalProcessRestart/document (0.12s)
+    --- PASS: TestD5TrustJournalProcessRestart/store3 (0.12s)
+    --- PASS: TestD5TrustJournalProcessRestart/store4 (0.11s)
+PASS
+ok  	github.com/edynasty/LumenCortex/config	1.214s
+=== RUN   TestSolD5CatalogIOFailureIsNotDurableResourceCleanup
+=== RUN   TestSolD5CatalogIOFailureIsNotDurableResourceCleanup/workspace_close
+    d5_f4_catalog_cleanup_receipt_test.go:111: workspace closed=true unconfirmed=false; engine shutdown=closed err=<nil>
+    d5_f4_catalog_cleanup_receipt_test.go:131: durable receipt phase=settled outcome=succeeded disposition= obligations=0
+=== RUN   TestSolD5CatalogIOFailureIsNotDurableResourceCleanup/mcp_config_update
+    d5_f4_catalog_cleanup_receipt_test.go:131: durable receipt phase=settled outcome=succeeded disposition= obligations=0
+--- PASS: TestSolD5CatalogIOFailureIsNotDurableResourceCleanup (0.77s)
+    --- PASS: TestSolD5CatalogIOFailureIsNotDurableResourceCleanup/workspace_close (0.40s)
+    --- PASS: TestSolD5CatalogIOFailureIsNotDurableResourceCleanup/mcp_config_update (0.36s)
+=== RUN   TestD5F4CleanupAttributionMatrix
+=== RUN   TestD5F4CleanupAttributionMatrix/workspace.close/success
+=== RUN   TestD5F4CleanupAttributionMatrix/workspace.close/cache_only
+=== RUN   TestD5F4CleanupAttributionMatrix/workspace.close/release_only
+=== RUN   TestD5F4CleanupAttributionMatrix/workspace.close/mixed
+=== RUN   TestD5F4CleanupAttributionMatrix/mcp.config.update/success
+=== RUN   TestD5F4CleanupAttributionMatrix/mcp.config.update/cache_only
+=== RUN   TestD5F4CleanupAttributionMatrix/mcp.config.update/release_only
+=== RUN   TestD5F4CleanupAttributionMatrix/mcp.config.update/mixed
+--- PASS: TestD5F4CleanupAttributionMatrix (8.24s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/workspace.close/success (1.07s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/workspace.close/cache_only (1.16s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/workspace.close/release_only (0.66s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/workspace.close/mixed (1.31s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/mcp.config.update/success (1.20s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/mcp.config.update/cache_only (0.68s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/mcp.config.update/release_only (1.16s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/mcp.config.update/mixed (1.00s)
+=== RUN   TestD5F4R2PublicationReceipts
+=== RUN   TestD5F4R2PublicationReceipts/prepublish
+=== RUN   TestD5F4R2PublicationReceipts/pure-conflict
+=== RUN   TestD5F4R2PublicationReceipts/visible-unsynced
+=== RUN   TestD5F4R2PublicationReceipts/ambiguous
+=== RUN   TestD5F4R2PublicationReceipts/later-superseded
+=== RUN   TestD5F4R2PublicationReceipts/known-commit-finalize-failed
+=== RUN   TestD5F4R2PublicationReceipts/committed
+--- PASS: TestD5F4R2PublicationReceipts (5.14s)
+    --- PASS: TestD5F4R2PublicationReceipts/prepublish (0.40s)
+    --- PASS: TestD5F4R2PublicationReceipts/pure-conflict (0.79s)
+    --- PASS: TestD5F4R2PublicationReceipts/visible-unsynced (0.72s)
+    --- PASS: TestD5F4R2PublicationReceipts/ambiguous (0.66s)
+    --- PASS: TestD5F4R2PublicationReceipts/later-superseded (0.70s)
+    --- PASS: TestD5F4R2PublicationReceipts/known-commit-finalize-failed (0.94s)
+    --- PASS: TestD5F4R2PublicationReceipts/committed (0.94s)
+=== RUN   TestD5F4R2ReleaseWitnessIsPerRegisteredEngine
+--- PASS: TestD5F4R2ReleaseWitnessIsPerRegisteredEngine (0.00s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/daemon	14.695s
+=== RUN   TestD5RootRetirementRestart
+--- PASS: TestD5RootRetirementRestart (2.79s)
+=== RUN   TestD5RootPreemptedCatalogProcess
+--- PASS: TestD5RootPreemptedCatalogProcess (3.11s)
+=== RUN   TestD5ScopeRestartOutcomeEvidence
+=== RUN   TestD5ScopeRestartOutcomeEvidence/prearmed
+=== RUN   TestD5ScopeRestartOutcomeEvidence/precommit-old
+=== RUN   TestD5ScopeRestartOutcomeEvidence/precommit-target
+=== RUN   TestD5ScopeRestartOutcomeEvidence/known-commit-target
+=== RUN   TestD5ScopeRestartOutcomeEvidence/unknown-old
+=== RUN   TestD5ScopeRestartOutcomeEvidence/unknown-target
+--- PASS: TestD5ScopeRestartOutcomeEvidence (17.69s)
+    --- PASS: TestD5ScopeRestartOutcomeEvidence/prearmed (2.70s)
+    --- PASS: TestD5ScopeRestartOutcomeEvidence/precommit-old (2.47s)
+    --- PASS: TestD5ScopeRestartOutcomeEvidence/precommit-target (2.66s)
+    --- PASS: TestD5ScopeRestartOutcomeEvidence/known-commit-target (3.36s)
+    --- PASS: TestD5ScopeRestartOutcomeEvidence/unknown-old (2.98s)
+    --- PASS: TestD5ScopeRestartOutcomeEvidence/unknown-target (3.51s)
+=== RUN   TestD5ScopeSemanticBoundary
+    catalog_authority_v2_test.go:368: semantic_scope_active64_prepared64_bytes=23012
+--- PASS: TestD5ScopeSemanticBoundary (0.01s)
+=== RUN   TestD5RootCapacityAndBasename
+    catalog_authority_v2_test.go:411: semantic_root256_identity_slots_bytes=36323
+--- PASS: TestD5RootCapacityAndBasename (0.02s)
+=== RUN   TestD5Scope22PreparedWithStagedWriter
+--- PASS: TestD5Scope22PreparedWithStagedWriter (3.38s)
+=== RUN   TestD5Scope22CapacityPendingClaim
+    catalog_combined22_test.go:170: CS4: 256 actual retained bank/temp FD pairs, 257th refused; 1 prior intent and 256 released stages settled without a spare slot
+--- PASS: TestD5Scope22CapacityPendingClaim (20.85s)
+=== RUN   TestD5OwnedStagingKillBoundaries22
+=== RUN   TestD5OwnedStagingKillBoundaries22/before-reservation
+=== RUN   TestD5OwnedStagingKillBoundaries22/after-record-before-temp
+=== RUN   TestD5OwnedStagingKillBoundaries22/partial-temp
+=== RUN   TestD5OwnedStagingKillBoundaries22/fully-staged
+=== RUN   TestD5OwnedStagingKillBoundaries22/settled
+--- PASS: TestD5OwnedStagingKillBoundaries22 (17.07s)
+    --- PASS: TestD5OwnedStagingKillBoundaries22/before-reservation (3.42s)
+    --- PASS: TestD5OwnedStagingKillBoundaries22/after-record-before-temp (3.34s)
+    --- PASS: TestD5OwnedStagingKillBoundaries22/partial-temp (3.51s)
+    --- PASS: TestD5OwnedStagingKillBoundaries22/fully-staged (3.92s)
+    --- PASS: TestD5OwnedStagingKillBoundaries22/settled (2.89s)
+=== RUN   TestD5Projection22ProcessPublicationBoundaries
+=== RUN   TestD5Projection22ProcessPublicationBoundaries/prearmed
+=== RUN   TestD5Projection22ProcessPublicationBoundaries/started
+=== RUN   TestD5Projection22ProcessPublicationBoundaries/published
+--- PASS: TestD5Projection22ProcessPublicationBoundaries (9.41s)
+    --- PASS: TestD5Projection22ProcessPublicationBoundaries/prearmed (4.60s)
+    --- PASS: TestD5Projection22ProcessPublicationBoundaries/started (2.76s)
+    --- PASS: TestD5Projection22ProcessPublicationBoundaries/published (2.04s)
+=== RUN   TestD5Catalog22NativeResources
+    catalog_projection22_test.go:258: process peak RSS bytes=23363584; 100 root decode+encode+strict semantic rereads after settlement (root 1617 bytes): 4.3245ms
+    catalog_projection22_test.go:259: native=darwin/arm64 controlled 1 root,64 separate concurrently held stages,small owned payload; fd baseline=7 held=263 after=7; GC heapAlloc baseline=1008088 held=1172328; cumulative allocated delta=47988000; root bytes with 64 reservations=27084; setup=1.8190845s; 64 simultaneous busy try-lock p50=162.833µs p95=1.879166ms max=2.506333ms; 8 bounded recovery passes wall=569.270666ms max=267.766ms, slots=256 entries=128 reclaimed=64
+--- PASS: TestD5Catalog22NativeResources (5.63s)
+=== RUN   TestD5Projection22MultiProcess
+--- PASS: TestD5Projection22MultiProcess (3.93s)
+=== RUN   TestD5Scope22ActualMaxAndPriorVersion
+    catalog_projection22_test.go:410: actual_semantic_tag22_max=23012 headroom=1564 prior_width=20580
+--- PASS: TestD5Scope22ActualMaxAndPriorVersion (0.00s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/mcp	84.333s
+=== RUN   TestD5StagingLeaseOwnership
+--- PASS: TestD5StagingLeaseOwnership (0.03s)
+=== RUN   TestD5CanonicalAuthorityRejectsNoncanonical
+--- PASS: TestD5CanonicalAuthorityRejectsNoncanonical (0.00s)
+=== RUN   TestD5OwnedDarwinCatalogSyncPrimitive
+    catalog_native_darwin_test.go:41: owned Darwin filesystem=apfs file fsync=OK F_FULLFSYNC=<nil> parent fsync=<nil>; successful syscalls are not power-loss qualification
+--- PASS: TestD5OwnedDarwinCatalogSyncPrimitive (0.03s)
+=== RUN   TestD5NestedMetadataDoesNotChangeConfigOutcome
+--- PASS: TestD5NestedMetadataDoesNotChangeConfigOutcome (0.00s)
+=== RUN   TestD5CheckedDocumentPhysicalOutcomes
+=== RUN   TestD5CheckedDocumentPhysicalOutcomes/durable
+=== RUN   TestD5CheckedDocumentPhysicalOutcomes/file-sync
+=== RUN   TestD5CheckedDocumentPhysicalOutcomes/rename-indeterminate-before
+=== RUN   TestD5CheckedDocumentPhysicalOutcomes/rename-indeterminate-after
+=== RUN   TestD5CheckedDocumentPhysicalOutcomes/parent-sync
+--- PASS: TestD5CheckedDocumentPhysicalOutcomes (0.20s)
+    --- PASS: TestD5CheckedDocumentPhysicalOutcomes/durable (0.05s)
+    --- PASS: TestD5CheckedDocumentPhysicalOutcomes/file-sync (0.02s)
+    --- PASS: TestD5CheckedDocumentPhysicalOutcomes/rename-indeterminate-before (0.03s)
+    --- PASS: TestD5CheckedDocumentPhysicalOutcomes/rename-indeterminate-after (0.06s)
+    --- PASS: TestD5CheckedDocumentPhysicalOutcomes/parent-sync (0.04s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/safefs	0.694s
+=== RUN   TestD5Engine22CombinedDebtCases
+=== RUN   TestD5Engine22CombinedDebtCases/CS2_trust_restoration_existing_retirement
+=== RUN   TestD5Engine22CombinedDebtCases/CS5_closed_registry_CS8_unqualified_preserves_intent
+--- PASS: TestD5Engine22CombinedDebtCases (10.59s)
+    --- PASS: TestD5Engine22CombinedDebtCases/CS2_trust_restoration_existing_retirement (5.77s)
+    --- PASS: TestD5Engine22CombinedDebtCases/CS5_closed_registry_CS8_unqualified_preserves_intent (4.82s)
+=== RUN   TestD5Engine22IndependentScopeWhileOtherQuarantined
+--- PASS: TestD5Engine22IndependentScopeWhileOtherQuarantined (5.15s)
+=== RUN   TestD5Engine22CorruptRootKeepsScope
+--- PASS: TestD5Engine22CorruptRootKeepsScope (3.62s)
+=== RUN   TestD5Engine22CombinedSeparateTransactions
+--- PASS: TestD5Engine22CombinedSeparateTransactions (4.15s)
+=== RUN   TestD5Engine22ShadowFallbackAndOverlap
+--- PASS: TestD5Engine22ShadowFallbackAndOverlap (4.91s)
+=== RUN   TestD5Engine22UnqualifiedAndDrift
+--- PASS: TestD5Engine22UnqualifiedAndDrift (5.06s)
+=== RUN   TestD5Engine22LegacyAndResidueSeparation
+--- PASS: TestD5Engine22LegacyAndResidueSeparation (4.18s)
+=== RUN   TestD5Engine22ProjectionDocumentProcess
+--- PASS: TestD5Engine22ProjectionDocumentProcess (4.76s)
+=== RUN   TestD5Engine22CompetingTrustCAS
+--- PASS: TestD5Engine22CompetingTrustCAS (3.74s)
+=== RUN   TestD5Engine22AdmissionEmptyAndRemovalRestart
+    catalog_engine22_test.go:548: owned admitted Engine open=79.348333ms; verified single cold lookup=2.309625ms (no network)
+    catalog_engine22_test.go:596: new OS process recovery observed after 1 bounded startup/close pairs; no discovery
+--- PASS: TestD5Engine22AdmissionEmptyAndRemovalRestart (4.99s)
+=== RUN   TestD5F4R1PublicationLifecycle
+=== RUN   TestD5F4R1PublicationLifecycle/shutdown-before-finish
+=== RUN   TestD5F4R1PublicationLifecycle/finish-before-shutdown
+=== RUN   TestD5F4R1PublicationLifecycle/two-failures-and-unrelated-success
+--- PASS: TestD5F4R1PublicationLifecycle (3.16s)
+    --- PASS: TestD5F4R1PublicationLifecycle/shutdown-before-finish (0.84s)
+    --- PASS: TestD5F4R1PublicationLifecycle/finish-before-shutdown (1.31s)
+    --- PASS: TestD5F4R1PublicationLifecycle/two-failures-and-unrelated-success (1.00s)
+=== RUN   TestD5F4R1ShutdownJoinsStartedPublication
+--- PASS: TestD5F4R1ShutdownJoinsStartedPublication (0.28s)
+=== RUN   TestD5F4R2ExplicitSameServiceRecovery
+--- PASS: TestD5F4R2ExplicitSameServiceRecovery (0.70s)
+=== RUN   TestD5F4R2RemovedServiceReconstructionEvidence
+    d5_f4r_lifecycle_test.go:413: new process 1: === RUN   TestD5F4R2RemovedServiceReconstructionEvidence
+            d5_f4r_lifecycle_test.go:368: R2 fresh process/open removed_service_visible=false orphan_exists=true
+        --- PASS: TestD5F4R2RemovedServiceReconstructionEvidence (0.09s)
+        PASS
+    d5_f4r_lifecycle_test.go:413: new process 2: === RUN   TestD5F4R2RemovedServiceReconstructionEvidence
+            d5_f4r_lifecycle_test.go:368: R2 fresh process/open removed_service_visible=false orphan_exists=true
+        --- PASS: TestD5F4R2RemovedServiceReconstructionEvidence (0.08s)
+        PASS
+--- PASS: TestD5F4R2RemovedServiceReconstructionEvidence (0.74s)
+PASS
+ok  	github.com/edynasty/LumenCortex/runtime	56.865s
+EXIT_CODE=0

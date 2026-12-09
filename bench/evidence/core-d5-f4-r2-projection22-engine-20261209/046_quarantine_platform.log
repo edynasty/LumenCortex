@@ -1,0 +1,9 @@
+=== RUN   TestD5OwnedDarwinCatalogSyncPrimitive
+    catalog_native_darwin_test.go:41: owned Darwin filesystem=apfs file fsync=OK F_FULLFSYNC=<nil> parent fsync=<nil>; successful syscalls are not power-loss qualification
+--- PASS: TestD5OwnedDarwinCatalogSyncPrimitive (0.03s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/safefs	1.068s
+=== RUN   TestD5Engine22UnqualifiedAndDrift
+--- PASS: TestD5Engine22UnqualifiedAndDrift (2.51s)
+PASS
+ok  	github.com/edynasty/LumenCortex/runtime	3.093s

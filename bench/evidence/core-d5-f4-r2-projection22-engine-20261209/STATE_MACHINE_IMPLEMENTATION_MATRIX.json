@@ -1,0 +1,69 @@
+{
+  "codeCommit": "3ff6cc881249d32097a5b91af4a3216881539df5",
+  "tree": "281975a82689d56e4f30358c18847358b51bb946",
+  "model": {
+    "receipt": "054_exact_model_and_chain.log",
+    "axes": 7,
+    "states": 47,
+    "transitions": 113,
+    "combined": 8,
+    "productVectors": 9,
+    "classification": "STRUCTURAL_PASS_ONLY"
+  },
+  "native": {
+    "coveredLogs": [
+      "049_exact_normal.log",
+      "050_exact_race.log"
+    ],
+    "notExhaustive": true,
+    "predicates": [
+      {
+        "id": "CS1",
+        "test": "TestD5Engine22IndependentScopeWhileOtherQuarantined",
+        "claim": "Observed drift on one physical document; healthy independently supported Project entry remains valid; verified actual bytes."
+      },
+      {
+        "id": "CS2",
+        "test": "TestD5Engine22CombinedDebtCases",
+        "claim": "Real owned directories: Catalog retirement stalls (filesystem permissions); trust/permissions restored, explicit recovery."
+      },
+      {
+        "id": "CS3",
+        "test": "TestD5Scope22PreparedWithStagedWriter",
+        "claim": "Prepared config transaction and previously staged writer coexist; no obsolete publication."
+      },
+      {
+        "id": "CS4",
+        "test": "TestD5Scope22CapacityPendingClaim",
+        "claim": "Full fixed 256 leases plus preexisting debt; extra lease refused, debt settles without spare entry and real staged temp ownership is reclaimed."
+      },
+      {
+        "id": "CS5",
+        "test": "TestD5Engine22CombinedDebtCases",
+        "claim": "Closed Registry with pending exact physical debt; bounded subsequent admitted reconstruction is separate from successful external release."
+      },
+      {
+        "id": "CS6",
+        "test": "TestD5Engine22CombinedSeparateTransactions",
+        "claim": "Ordinary prepared-unknown Scope fixture alongside separately committed GTA transaction; one never resolves the other merely from old-looking bytes."
+      },
+      {
+        "id": "CS7",
+        "test": "TestD5Engine22CorruptRootKeepsScope",
+        "claim": "Corrupt immutable fixture Root and good Scope: no destructive inference, no mutation/repair. Hypothetical independently consented rebuild NOT_RUN."
+      },
+      {
+        "id": "CS8",
+        "test": "TestD5Engine22CombinedDebtCases",
+        "claim": "Known debt preserved unchanged while unqualified; controlled qualified reconstruction then observes/settles. Real installation requalification or operator repair NOT_RUN."
+      }
+    ],
+    "runtimeTransitionCount": "NOT_EVIDENCED_AS_ALL_113",
+    "omissions": [
+      "No whole-product schedule exhaustiveness claim.",
+      "Theoretical owner-confirmed repair/rebind is not tested by manufacturing authority.",
+      "No missing historical H4 sequence replaced by newer samples.",
+      "A–K / original authorization-adversarial replays not run."
+    ]
+  }
+}

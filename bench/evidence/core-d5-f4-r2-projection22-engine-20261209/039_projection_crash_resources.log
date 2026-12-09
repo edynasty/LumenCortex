@@ -1,0 +1,18 @@
+=== RUN   TestD5Projection22ProcessPublicationBoundaries
+=== RUN   TestD5Projection22ProcessPublicationBoundaries/prearmed
+=== RUN   TestD5Projection22ProcessPublicationBoundaries/started
+=== RUN   TestD5Projection22ProcessPublicationBoundaries/published
+--- PASS: TestD5Projection22ProcessPublicationBoundaries (6.43s)
+    --- PASS: TestD5Projection22ProcessPublicationBoundaries/prearmed (2.06s)
+    --- PASS: TestD5Projection22ProcessPublicationBoundaries/started (2.29s)
+    --- PASS: TestD5Projection22ProcessPublicationBoundaries/published (2.08s)
+=== RUN   TestD5Catalog22NativeResources
+    catalog_projection22_test.go:236: native=darwin/arm64 controlled 1 root,64 separate concurrently held stages,small owned payload; fd baseline=7 held=263 after=7; GC heapAlloc baseline=894064 held=1089112; cumulative allocated delta=48001776; root bytes with 64 reservations=27084; setup=1.85627s; 64 simultaneous busy try-lock p50=546.166µs p95=1.402958ms max=2.83025ms; 8 bounded recovery passes wall=641.690459ms max=327.236291ms, slots=256 entries=128 reclaimed=64
+--- PASS: TestD5Catalog22NativeResources (4.64s)
+=== RUN   TestD5Projection22MultiProcess
+--- PASS: TestD5Projection22MultiProcess (4.45s)
+=== RUN   TestD5Scope22ActualMaxAndPriorVersion
+    catalog_projection22_test.go:387: actual_semantic_tag22_max=23012 headroom=1564 prior_width=20580
+--- PASS: TestD5Scope22ActualMaxAndPriorVersion (0.00s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/mcp	16.038s

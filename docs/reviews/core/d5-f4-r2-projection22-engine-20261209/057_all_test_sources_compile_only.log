@@ -1,0 +1,58 @@
+commit=3ff6cc881249d32097a5b91af4a3216881539df5 tree=281975a82689d56e4f30358c18847358b51bb946 parent=f1650ad7b8b4f39c421d7a01144d41c615fb4894
+go version go1.26.5 darwin/arm64
+Command: GOPROXY=off GOSUMDB=off go test -p 2 -count=1 -exec=/usr/bin/true -run=^$ ./... ; compiles test sources, /usr/bin/true prevents ALL test binaries including TestMain from executing; NOT a full-suite behavioral gate
+?   	github.com/edynasty/LumenCortex/cmd/lcx-experience-demo	[no test files]
+ok  	github.com/edynasty/LumenCortex/cmd/lcx-go	0.008s
+ok  	github.com/edynasty/LumenCortex/config	0.005s
+?   	github.com/edynasty/LumenCortex/docs	[no test files]
+ok  	github.com/edynasty/LumenCortex/evalapi	0.004s
+ok  	github.com/edynasty/LumenCortex/evalruntime	0.005s
+ok  	github.com/edynasty/LumenCortex/host	0.004s
+ok  	github.com/edynasty/LumenCortex/hostapi	0.003s
+ok  	github.com/edynasty/LumenCortex/hostclient	0.003s
+ok  	github.com/edynasty/LumenCortex/internal/agent	0.007s
+?   	github.com/edynasty/LumenCortex/internal/cgroupv2	[no test files]
+ok  	github.com/edynasty/LumenCortex/internal/cognition	0.009s
+ok  	github.com/edynasty/LumenCortex/internal/daemon	0.007s
+ok  	github.com/edynasty/LumenCortex/internal/debugger	0.010s
+ok  	github.com/edynasty/LumenCortex/internal/debugger/dap	0.004s
+?   	github.com/edynasty/LumenCortex/internal/debugger/dapfake	[no test files]
+ok  	github.com/edynasty/LumenCortex/internal/diag	0.007s
+ok  	github.com/edynasty/LumenCortex/internal/editing	0.003s
+ok  	github.com/edynasty/LumenCortex/internal/editing/goedit	0.004s
+ok  	github.com/edynasty/LumenCortex/internal/evaluator	0.008s
+ok  	github.com/edynasty/LumenCortex/internal/instructions	0.011s
+ok  	github.com/edynasty/LumenCortex/internal/ipynb	0.004s
+ok  	github.com/edynasty/LumenCortex/internal/jobs	0.005s
+ok  	github.com/edynasty/LumenCortex/internal/knowledge	0.004s
+ok  	github.com/edynasty/LumenCortex/internal/lsp	0.007s
+ok  	github.com/edynasty/LumenCortex/internal/mcp	0.006s
+ok  	github.com/edynasty/LumenCortex/internal/mcptemplates	0.006s
+ok  	github.com/edynasty/LumenCortex/internal/migrate	0.005s
+ok  	github.com/edynasty/LumenCortex/internal/notebook	0.004s
+ok  	github.com/edynasty/LumenCortex/internal/ompsession	0.004s
+ok  	github.com/edynasty/LumenCortex/internal/procrt	0.004s
+ok  	github.com/edynasty/LumenCortex/internal/repository	0.004s
+ok  	github.com/edynasty/LumenCortex/internal/resource	0.005s
+ok  	github.com/edynasty/LumenCortex/internal/runlock	0.004s
+ok  	github.com/edynasty/LumenCortex/internal/safefs	0.005s
+ok  	github.com/edynasty/LumenCortex/internal/schedule	0.018s
+ok  	github.com/edynasty/LumenCortex/internal/session	0.004s
+ok  	github.com/edynasty/LumenCortex/internal/shell	0.003s
+ok  	github.com/edynasty/LumenCortex/internal/skills	0.004s
+ok  	github.com/edynasty/LumenCortex/internal/streambuf	0.008s
+ok  	github.com/edynasty/LumenCortex/internal/taskstate	0.004s
+ok  	github.com/edynasty/LumenCortex/internal/threadctx	0.003s
+ok  	github.com/edynasty/LumenCortex/internal/toolset	0.005s
+ok  	github.com/edynasty/LumenCortex/internal/verify	0.005s
+ok  	github.com/edynasty/LumenCortex/internal/window	0.006s
+ok  	github.com/edynasty/LumenCortex/internal/workflow	0.007s
+?   	github.com/edynasty/LumenCortex/pluginapi	[no test files]
+ok  	github.com/edynasty/LumenCortex/protocol	0.009s
+ok  	github.com/edynasty/LumenCortex/provider	0.009s
+ok  	github.com/edynasty/LumenCortex/provider/anthropic	0.005s
+?   	github.com/edynasty/LumenCortex/provider/internal/retryafter	[no test files]
+ok  	github.com/edynasty/LumenCortex/provider/internal/wireusage	0.004s
+ok  	github.com/edynasty/LumenCortex/provider/openai	0.004s
+ok  	github.com/edynasty/LumenCortex/runtime	0.005s
+EXIT_CODE=0

@@ -1,0 +1,9 @@
+cached_image=sha256:e0cffc405270b9114fac7706d07c373727d1b42b0e47c525b9cd1ab1097779ff platform=linux/amd64 (Docker Desktop guest); local offline ephemeral toolchain, no host credentials, no GPU/model and no network; not native storage qualification
+go version go1.24.13 linux/amd64
+x86_64
+# github.com/edynasty/LumenCortex/runtime
+config/schema.go:15:2: cannot find module providing package github.com/edynasty/LumenCortex/docs: import lookup disabled by -mod=vendor
+# github.com/edynasty/LumenCortex/runtime
+evalruntime/embed.go:15:12: pattern workers/py_worker.py: no matching files found
+FAIL	github.com/edynasty/LumenCortex/runtime [setup failed]
+FAIL

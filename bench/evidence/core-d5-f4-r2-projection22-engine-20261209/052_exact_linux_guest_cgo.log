@@ -1,0 +1,35 @@
+commit=3ff6cc881249d32097a5b91af4a3216881539df5 tree=281975a82689d56e4f30358c18847358b51bb946 parent=f1650ad7b8b4f39c421d7a01144d41c615fb4894
+temporary owned build copy: /var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T//lc-f4-guest-iXTEFe
+cached_image=sha256:e0cffc405270b9114fac7706d07c373727d1b42b0e47c525b9cd1ab1097779ff platform=linux/amd64 (Docker Desktop guest); local offline ephemeral toolchain, no host credentials, no GPU/model and no network; not native storage qualification
+go version go1.24.13 linux/amd64
+x86_64
+=== RUN   TestD5Engine22CombinedDebtCases
+=== RUN   TestD5Engine22CombinedDebtCases/CS2_trust_restoration_existing_retirement
+=== RUN   TestD5Engine22CombinedDebtCases/CS5_closed_registry_CS8_unqualified_preserves_intent
+--- PASS: TestD5Engine22CombinedDebtCases (0.70s)
+    --- PASS: TestD5Engine22CombinedDebtCases/CS2_trust_restoration_existing_retirement (0.42s)
+    --- PASS: TestD5Engine22CombinedDebtCases/CS5_closed_registry_CS8_unqualified_preserves_intent (0.28s)
+=== RUN   TestD5Engine22IndependentScopeWhileOtherQuarantined
+--- PASS: TestD5Engine22IndependentScopeWhileOtherQuarantined (0.22s)
+=== RUN   TestD5Engine22CorruptRootKeepsScope
+--- PASS: TestD5Engine22CorruptRootKeepsScope (0.23s)
+=== RUN   TestD5Engine22CombinedSeparateTransactions
+--- PASS: TestD5Engine22CombinedSeparateTransactions (0.07s)
+=== RUN   TestD5Engine22ShadowFallbackAndOverlap
+--- PASS: TestD5Engine22ShadowFallbackAndOverlap (0.65s)
+=== RUN   TestD5Engine22UnqualifiedAndDrift
+--- PASS: TestD5Engine22UnqualifiedAndDrift (0.40s)
+=== RUN   TestD5Engine22LegacyAndResidueSeparation
+--- PASS: TestD5Engine22LegacyAndResidueSeparation (0.36s)
+=== RUN   TestD5Engine22ProjectionDocumentProcess
+--- PASS: TestD5Engine22ProjectionDocumentProcess (0.46s)
+=== RUN   TestD5Engine22CompetingTrustCAS
+--- PASS: TestD5Engine22CompetingTrustCAS (0.01s)
+=== RUN   TestD5Engine22AdmissionEmptyAndRemovalRestart
+    catalog_engine22_test.go:548: owned admitted Engine open=31.399166ms; verified single cold lookup=698.833µs (no network)
+    catalog_engine22_test.go:596: new OS process recovery observed after 1 bounded startup/close pairs; no discovery
+--- PASS: TestD5Engine22AdmissionEmptyAndRemovalRestart (0.65s)
+PASS
+ok  	github.com/edynasty/LumenCortex/runtime	3.874s
+guest_exit=0
+EXIT_CODE=0

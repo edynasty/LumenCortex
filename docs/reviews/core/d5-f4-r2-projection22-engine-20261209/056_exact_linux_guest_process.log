@@ -1,0 +1,57 @@
+commit=3ff6cc881249d32097a5b91af4a3216881539df5 tree=281975a82689d56e4f30358c18847358b51bb946 parent=f1650ad7b8b4f39c421d7a01144d41c615fb4894
+temporary owned build copy: /var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T//lc-f4-guest-LvUfph
+cached_image=sha256:e0cffc405270b9114fac7706d07c373727d1b42b0e47c525b9cd1ab1097779ff platform=linux/amd64 (Docker Desktop guest); local offline ephemeral toolchain, no host credentials, no GPU/model and no network; not native storage qualification
+go version go1.24.13 linux/amd64
+x86_64
+=== RUN   TestD5RootPreemptedCatalogProcess
+--- PASS: TestD5RootPreemptedCatalogProcess (0.13s)
+=== RUN   TestD5Scope22PreparedWithStagedWriter
+--- PASS: TestD5Scope22PreparedWithStagedWriter (0.03s)
+=== RUN   TestD5Scope22CapacityPendingClaim
+    catalog_combined22_test.go:170: CS4: 256 actual retained bank/temp FD pairs, 257th refused; 1 prior intent and 256 released stages settled without a spare slot
+--- PASS: TestD5Scope22CapacityPendingClaim (1.69s)
+=== RUN   TestD5OwnedStagingKillBoundaries22
+=== RUN   TestD5OwnedStagingKillBoundaries22/before-reservation
+=== RUN   TestD5OwnedStagingKillBoundaries22/after-record-before-temp
+=== RUN   TestD5OwnedStagingKillBoundaries22/partial-temp
+=== RUN   TestD5OwnedStagingKillBoundaries22/fully-staged
+=== RUN   TestD5OwnedStagingKillBoundaries22/settled
+--- PASS: TestD5OwnedStagingKillBoundaries22 (0.44s)
+    --- PASS: TestD5OwnedStagingKillBoundaries22/before-reservation (0.08s)
+    --- PASS: TestD5OwnedStagingKillBoundaries22/after-record-before-temp (0.08s)
+    --- PASS: TestD5OwnedStagingKillBoundaries22/partial-temp (0.09s)
+    --- PASS: TestD5OwnedStagingKillBoundaries22/fully-staged (0.09s)
+    --- PASS: TestD5OwnedStagingKillBoundaries22/settled (0.10s)
+=== RUN   TestD5Projection22ProcessPublicationBoundaries
+=== RUN   TestD5Projection22ProcessPublicationBoundaries/prearmed
+=== RUN   TestD5Projection22ProcessPublicationBoundaries/started
+=== RUN   TestD5Projection22ProcessPublicationBoundaries/published
+--- PASS: TestD5Projection22ProcessPublicationBoundaries (0.26s)
+    --- PASS: TestD5Projection22ProcessPublicationBoundaries/prearmed (0.09s)
+    --- PASS: TestD5Projection22ProcessPublicationBoundaries/started (0.09s)
+    --- PASS: TestD5Projection22ProcessPublicationBoundaries/published (0.09s)
+=== RUN   TestD5Projection22MultiProcess
+--- PASS: TestD5Projection22MultiProcess (0.11s)
+=== RUN   TestD5Scope22ActualMaxAndPriorVersion
+    catalog_projection22_test.go:410: actual_semantic_tag22_max=23012 headroom=1564 prior_width=20580
+--- PASS: TestD5Scope22ActualMaxAndPriorVersion (0.00s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/mcp	2.764s
+=== RUN   TestD5StagingLeaseOwnership
+--- PASS: TestD5StagingLeaseOwnership (0.06s)
+=== RUN   TestD5CheckedDocumentPhysicalOutcomes
+=== RUN   TestD5CheckedDocumentPhysicalOutcomes/durable
+=== RUN   TestD5CheckedDocumentPhysicalOutcomes/file-sync
+=== RUN   TestD5CheckedDocumentPhysicalOutcomes/rename-indeterminate-before
+=== RUN   TestD5CheckedDocumentPhysicalOutcomes/rename-indeterminate-after
+=== RUN   TestD5CheckedDocumentPhysicalOutcomes/parent-sync
+--- PASS: TestD5CheckedDocumentPhysicalOutcomes (0.00s)
+    --- PASS: TestD5CheckedDocumentPhysicalOutcomes/durable (0.00s)
+    --- PASS: TestD5CheckedDocumentPhysicalOutcomes/file-sync (0.00s)
+    --- PASS: TestD5CheckedDocumentPhysicalOutcomes/rename-indeterminate-before (0.00s)
+    --- PASS: TestD5CheckedDocumentPhysicalOutcomes/rename-indeterminate-after (0.00s)
+    --- PASS: TestD5CheckedDocumentPhysicalOutcomes/parent-sync (0.00s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/safefs	0.116s
+guest_exit=0
+EXIT_CODE=0

@@ -1,0 +1,109 @@
+{
+  "codeCommit": "3ff6cc881249d32097a5b91af4a3216881539df5",
+  "tree": "281975a82689d56e4f30358c18847358b51bb946",
+  "receiptScope": "The byte-preserved original F4 fixture exercises real RPC and SQLite in its legacy namespace. Separate admitted/denied managed Engine disk fixtures do not purport to execute the identical 2x4 with HP2 merged.",
+  "rows": [
+    {
+      "operation": "workspace.close",
+      "fixture": "success",
+      "usesLegacyRegistryCatalogPath": true,
+      "externalReleaseFailed": false,
+      "catalogPersistenceFailed": false,
+      "durableCleanupPending": false,
+      "realDaemonRPCSQLite": "PASS",
+      "normal": "PASS",
+      "race": "PASS"
+    },
+    {
+      "operation": "workspace.close",
+      "fixture": "cache_only",
+      "usesLegacyRegistryCatalogPath": true,
+      "externalReleaseFailed": false,
+      "catalogPersistenceFailed": true,
+      "durableCleanupPending": false,
+      "realDaemonRPCSQLite": "PASS",
+      "normal": "PASS",
+      "race": "PASS"
+    },
+    {
+      "operation": "workspace.close",
+      "fixture": "release_only",
+      "usesLegacyRegistryCatalogPath": true,
+      "externalReleaseFailed": true,
+      "catalogPersistenceFailed": false,
+      "durableCleanupPending": true,
+      "realDaemonRPCSQLite": "PASS",
+      "normal": "PASS",
+      "race": "PASS"
+    },
+    {
+      "operation": "workspace.close",
+      "fixture": "mixed",
+      "usesLegacyRegistryCatalogPath": true,
+      "externalReleaseFailed": true,
+      "catalogPersistenceFailed": true,
+      "durableCleanupPending": true,
+      "realDaemonRPCSQLite": "PASS",
+      "normal": "PASS",
+      "race": "PASS"
+    },
+    {
+      "operation": "mcp.config.update",
+      "fixture": "success",
+      "usesLegacyRegistryCatalogPath": true,
+      "externalReleaseFailed": false,
+      "catalogPersistenceFailed": false,
+      "durableCleanupPending": false,
+      "realDaemonRPCSQLite": "PASS",
+      "normal": "PASS",
+      "race": "PASS"
+    },
+    {
+      "operation": "mcp.config.update",
+      "fixture": "cache_only",
+      "usesLegacyRegistryCatalogPath": true,
+      "externalReleaseFailed": false,
+      "catalogPersistenceFailed": true,
+      "durableCleanupPending": false,
+      "realDaemonRPCSQLite": "PASS",
+      "normal": "PASS",
+      "race": "PASS"
+    },
+    {
+      "operation": "mcp.config.update",
+      "fixture": "release_only",
+      "usesLegacyRegistryCatalogPath": true,
+      "externalReleaseFailed": true,
+      "catalogPersistenceFailed": false,
+      "durableCleanupPending": true,
+      "realDaemonRPCSQLite": "PASS",
+      "normal": "PASS",
+      "race": "PASS"
+    },
+    {
+      "operation": "mcp.config.update",
+      "fixture": "mixed",
+      "usesLegacyRegistryCatalogPath": true,
+      "externalReleaseFailed": true,
+      "catalogPersistenceFailed": true,
+      "durableCleanupPending": true,
+      "realDaemonRPCSQLite": "PASS",
+      "normal": "PASS",
+      "race": "PASS"
+    }
+  ],
+  "normalPassed": 8,
+  "racePassed": 8,
+  "sixSaveOutcomeTypesSevenFixtures": [
+    "prepublish",
+    "pure-conflict",
+    "visible-unsynced",
+    "ambiguous",
+    "later-superseded",
+    "known-commit-finalize-failed",
+    "committed"
+  ],
+  "hostAPISchemaChanges": false,
+  "databaseSchemaChanges": false,
+  "paidRequests": false
+}

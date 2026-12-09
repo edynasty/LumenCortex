@@ -1,0 +1,20 @@
+commit=3ff6cc881249d32097a5b91af4a3216881539df5 tree=281975a82689d56e4f30358c18847358b51bb946 parent=f1650ad7b8b4f39c421d7a01144d41c615fb4894
+go version go1.26.5 darwin/arm64
+darwin
+arm64
+1
+STEP=gofmt nonmodifying
+STEP_EXIT gofmt 0
+STEP=diffcheck argv=git diff --check HEAD^ HEAD
+STEP_EXIT diffcheck 0
+STEP=vet argv=go vet -p 2 ./...
+STEP_EXIT vet 0
+STEP=native_build argv=go build -p 2 ./...
+STEP_EXIT native_build 0
+STEP=cgo0_build argv=env CGO_ENABLED=0 go build -p 2 ./...
+STEP_EXIT cgo0_build 0
+STEP=linux_arm64_cross argv=env GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -p 2 ./...
+STEP_EXIT linux_arm64_cross 0
+STEP=windows_amd64_cross argv=env GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -p 2 ./...
+STEP_EXIT windows_amd64_cross 0
+EXIT_CODE=0

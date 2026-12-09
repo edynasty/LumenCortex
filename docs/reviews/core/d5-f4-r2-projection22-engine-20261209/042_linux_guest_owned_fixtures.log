@@ -1,0 +1,33 @@
+cached_image=sha256:c847a562cd51fccc7a4a756c7afe6fba01e5249a7c8d611e7501137f4bcbb7bd; guest tmpfs owned fixtures, no network, no build tool in container, not hardware FS qualification
+WARNING: The requested image's platform (linux/amd64) does not match the detected host platform (linux/arm64/v8) and no specific platform was requested
+=== RUN   TestD5Projection22ProcessPublicationBoundaries
+=== RUN   TestD5Projection22ProcessPublicationBoundaries/prearmed
+=== RUN   TestD5Projection22ProcessPublicationBoundaries/started
+=== RUN   TestD5Projection22ProcessPublicationBoundaries/published
+--- PASS: TestD5Projection22ProcessPublicationBoundaries (0.07s)
+    --- PASS: TestD5Projection22ProcessPublicationBoundaries/prearmed (0.03s)
+    --- PASS: TestD5Projection22ProcessPublicationBoundaries/started (0.02s)
+    --- PASS: TestD5Projection22ProcessPublicationBoundaries/published (0.02s)
+=== RUN   TestD5Catalog22NativeResources
+    catalog_projection22_test.go:236: native=linux/arm64 controlled 1 root,64 separate concurrently held stages,small owned payload; fd baseline=8 held=264 after=8; GC heapAlloc baseline=879432 held=1072640; cumulative allocated delta=47970512; root bytes with 64 reservations=27084; setup=101.580291ms; 64 simultaneous busy try-lock p50=19.709µs p95=122.833µs max=165.625µs; 8 bounded recovery passes wall=7.520333ms max=2.302875ms, slots=256 entries=128 reclaimed=64
+--- PASS: TestD5Catalog22NativeResources (0.16s)
+=== RUN   TestD5Projection22MultiProcess
+--- PASS: TestD5Projection22MultiProcess (0.03s)
+=== RUN   TestD5Scope22ActualMaxAndPriorVersion
+    catalog_projection22_test.go:387: actual_semantic_tag22_max=23012 headroom=1564 prior_width=20580
+--- PASS: TestD5Scope22ActualMaxAndPriorVersion (0.00s)
+PASS
+WARNING: The requested image's platform (linux/amd64) does not match the detected host platform (linux/arm64/v8) and no specific platform was requested
+=== RUN   TestD5Engine22ShadowFallbackAndOverlap
+    catalog_engine22_test.go:74: owned fixture failed to open actual authorities: <nil>
+--- FAIL: TestD5Engine22ShadowFallbackAndOverlap (0.02s)
+=== RUN   TestD5Engine22UnqualifiedAndDrift
+    catalog_engine22_test.go:170: owned fixture failed to open actual authorities: <nil>
+--- FAIL: TestD5Engine22UnqualifiedAndDrift (0.01s)
+=== RUN   TestD5Engine22LegacyAndResidueSeparation
+    catalog_engine22_test.go:206: Binary was compiled with 'CGO_ENABLED=0', go-sqlite3 requires cgo to work. This is a stub
+--- FAIL: TestD5Engine22LegacyAndResidueSeparation (0.01s)
+=== RUN   TestD5Engine22AdmissionEmptyAndRemovalRestart
+    catalog_engine22_test.go:432: owned fixture failed to open actual authorities: <nil>
+--- FAIL: TestD5Engine22AdmissionEmptyAndRemovalRestart (0.01s)
+FAIL

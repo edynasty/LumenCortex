@@ -1,0 +1,4 @@
+ok  	github.com/edynasty/LumenCortex/internal/mcp	0.772s [no tests to run]
+ok  	github.com/edynasty/LumenCortex/runtime	0.591s [no tests to run]
+ok  	github.com/edynasty/LumenCortex/config	0.426s [no tests to run]
+ok  	github.com/edynasty/LumenCortex/internal/daemon	0.583s [no tests to run]

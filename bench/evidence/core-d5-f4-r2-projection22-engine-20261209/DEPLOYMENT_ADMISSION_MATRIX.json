@@ -1,0 +1,66 @@
+{
+  "codeCommit": "3ff6cc881249d32097a5b91af4a3216881539df5",
+  "tree": "281975a82689d56e4f30358c18847358b51bb946",
+  "defaultManagedCold": false,
+  "externalAdmissionMechanismDemonstrated": false,
+  "actualManagedDeployment": "NOT_AUTHORIZED",
+  "status": "D5_F4_R2_DEPLOYMENT_ADMISSION_BLOCKED",
+  "cases": [
+    {
+      "input": "no managed residue, no external exclusion",
+      "result": "existing separate legacy behavior",
+      "witness": "TestD5Engine22LegacyAndResidueSeparation"
+    },
+    {
+      "input": "known managed residue and no qualified deployment",
+      "result": "authorized live-only. No legacy cold fallback, no destructive adoption",
+      "witness": [
+        "TestD5Engine22LegacyAndResidueSeparation",
+        "TestD5Engine22CombinedDebtCases"
+      ]
+    },
+    {
+      "input": "private controlled qualified local participant set",
+      "result": "real Engine constructor/Registry recovery and checked managed IO exercised; never a production grant",
+      "witness": [
+        "TestD5Engine22AdmissionEmptyAndRemovalRestart",
+        "TestD5Engine22ProjectionDocumentProcess",
+        "TestD5Engine22ShadowFallbackAndOverlap"
+      ]
+    },
+    {
+      "input": "out-of-band changed bytes",
+      "result": "quarantine doubtful scope, preserve existing files; restoring matching bytes does not erase observation",
+      "witness": [
+        "TestD5Engine22UnqualifiedAndDrift",
+        "TestD5Engine22IndependentScopeWhileOtherQuarantined"
+      ]
+    },
+    {
+      "input": "old Scope21, incompatible/corrupt authority, missing/unqualified participant",
+      "result": "no inferred continuity and no automatic managed repair",
+      "witness": [
+        "TestD5Scope22ActualMaxAndPriorVersion",
+        "TestD5Engine22CorruptRootKeepsScope"
+      ]
+    },
+    {
+      "input": "auxiliary execution workspace not registered to this participant set",
+      "result": "live-only; no deployment inference"
+    },
+    {
+      "input": "Windows, network/FUSE, mixed old+new writers or owner proof absent",
+      "result": "no real managed admission; inspection only. Positive field qualification not conducted."
+    }
+  ],
+  "noGrantFrom": [
+    "fixture",
+    "local marker",
+    "flag",
+    "environment",
+    "PID scan",
+    "UID",
+    "absence of detected old binaries"
+  ],
+  "rollback": "Real mixed-install upgrade, power-loss and cold rollback not qualified, do not enable."
+}

@@ -1,0 +1,19 @@
+=== RUN   TestD5Scope22PreparedWithStagedWriter
+--- PASS: TestD5Scope22PreparedWithStagedWriter (1.83s)
+=== RUN   TestD5Scope22CapacityPendingClaim
+    catalog_combined22_test.go:170: CS4: 256 actual retained bank/temp FD pairs, 257th refused; 1 prior intent and 256 released stages settled without a spare slot
+--- PASS: TestD5Scope22CapacityPendingClaim (20.43s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/mcp	23.128s
+=== RUN   TestD5Engine22CombinedDebtCases
+=== RUN   TestD5Engine22CombinedDebtCases/CS2_trust_restoration_existing_retirement
+=== RUN   TestD5Engine22CombinedDebtCases/CS5_closed_registry_CS8_unqualified_preserves_intent
+--- PASS: TestD5Engine22CombinedDebtCases (12.44s)
+    --- PASS: TestD5Engine22CombinedDebtCases/CS2_trust_restoration_existing_retirement (7.19s)
+    --- PASS: TestD5Engine22CombinedDebtCases/CS5_closed_registry_CS8_unqualified_preserves_intent (5.25s)
+=== RUN   TestD5Engine22CorruptRootKeepsScope
+--- PASS: TestD5Engine22CorruptRootKeepsScope (4.08s)
+=== RUN   TestD5Engine22CombinedSeparateTransactions
+--- PASS: TestD5Engine22CombinedSeparateTransactions (3.37s)
+PASS
+ok  	github.com/edynasty/LumenCortex/runtime	20.521s

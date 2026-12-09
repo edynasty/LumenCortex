@@ -1,0 +1,5 @@
+=== RUN   TestD5Engine22AdmissionEmptyAndRemovalRestart
+    catalog_engine22_test.go:330: new OS process recovery observed after 1 bounded startup/close pairs; no discovery
+--- PASS: TestD5Engine22AdmissionEmptyAndRemovalRestart (2.74s)
+PASS
+ok  	github.com/edynasty/LumenCortex/runtime	3.761s

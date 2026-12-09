@@ -1,0 +1,9 @@
+Darwin arm64
+go version go1.26.5 darwin/arm64
+darwin
+arm64
+1
+device=16777230 filesystem mount=1796806013
+Docker platform=linux arch=aarch64 driver=overlay2
+ubuntu:24.04 c847a562cd51
+golang:1.24-bookworm e0cffc405270

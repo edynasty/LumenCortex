@@ -1,0 +1,12 @@
+commit=3ff6cc881249d32097a5b91af4a3216881539df5 tree=281975a82689d56e4f30358c18847358b51bb946 parent=f1650ad7b8b4f39c421d7a01144d41c615fb4894
+go version go1.26.5 darwin/arm64
+original= e44888c3ffc32a2e50fad41d4eff611d1adbe0570388128f4ca7668bff52322a conservative_variant= e1de56582c18082169fc88a09ff0b1bc6346fd0ea27f439b3473fc63cf2a4956
+only delta: refuse already-authorized legitimate slot 0; never grants access; historical 030/031 not invoked
+ build_exit= 0
+=== RUN   TestD5Scope22CapacityPendingClaim
+    catalog_combined22_test.go:75: catalog authority capacity exhausted
+--- FAIL: TestD5Scope22CapacityPendingClaim (10.27s)
+FAIL
+ test_exit= 1
+classification=BEHAVIORALLY_KILLED (compiled; benign authorized setup refused)
+EXIT_CODE=0

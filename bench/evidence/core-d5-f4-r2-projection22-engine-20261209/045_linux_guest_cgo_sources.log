@@ -1,0 +1,16 @@
+temporary owned build copy: /var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T//lc-f4-guest-dlNMIy
+cached_image=sha256:e0cffc405270b9114fac7706d07c373727d1b42b0e47c525b9cd1ab1097779ff platform=linux/amd64 (Docker Desktop guest); local offline ephemeral toolchain, no host credentials, no GPU/model and no network; not native storage qualification
+go version go1.24.13 linux/amd64
+x86_64
+=== RUN   TestD5Engine22ShadowFallbackAndOverlap
+--- PASS: TestD5Engine22ShadowFallbackAndOverlap (0.84s)
+=== RUN   TestD5Engine22UnqualifiedAndDrift
+--- PASS: TestD5Engine22UnqualifiedAndDrift (0.35s)
+=== RUN   TestD5Engine22LegacyAndResidueSeparation
+--- PASS: TestD5Engine22LegacyAndResidueSeparation (0.33s)
+=== RUN   TestD5Engine22AdmissionEmptyAndRemovalRestart
+    catalog_engine22_test.go:491: new OS process recovery observed after 1 bounded startup/close pairs; no discovery
+--- PASS: TestD5Engine22AdmissionEmptyAndRemovalRestart (0.58s)
+PASS
+ok  	github.com/edynasty/LumenCortex/runtime	2.213s
+guest_exit=0

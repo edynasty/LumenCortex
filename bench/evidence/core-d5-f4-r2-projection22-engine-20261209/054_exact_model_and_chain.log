@@ -1,0 +1,20 @@
+commit=3ff6cc881249d32097a5b91af4a3216881539df5 tree=281975a82689d56e4f30358c18847358b51bb946 parent=f1650ad7b8b4f39c421d7a01144d41c615fb4894
+structural-only model, no production proof
+PASS: 7 axes, 47 states, 113 transitions, 8 combined cases
+PASS: state-token references, sinks, guarded recovery witnesses, no committed-to-aborted path
+PASS: canonical byte fixtures + checksum preimages {"claim": 587, "cursor": 121, "desc": 382, "reservation": 265, "root": 518483, "rootWithReserve": 518490, "scope": 20580, "slot": 2023, "stale": 24, "trust": 30487}
+Bounded design validation only; not formal proof or runtime/platform evidence.
+SUCCESSOR structural PASS: sealed 18/18; complete seven-axis vectors 9/9; recovery path IDs/axis/from/to 8/8; 113 rows; trust/lifecycle vocabulary; T051/T054 normative W_FAILED_IO; T092 requires affirmative never-published proof.
+No runtime coverage, exploit replay, authorization, or platform qualification is implied.
+/Users/tangxingpeng/IdeaProjects/me/LumenCortex/docs/reviews/core/d5-f4-r2-revised-option-b-v2.1-20261209: 18/18 sha256 list=2f11ceef9998dc04dea3c9ce2ebd6c634bbfcdaa2fff2f4be6bb13f505646d5f
+/Users/tangxingpeng/IdeaProjects/me/LumenCortex/bench/evidence/core-d5-f4-r2-revised-neon-review-v2.1-20261209: 12/12 sha256 list=e16664a923cf3e82e23ef55ce0e2d642821578ad669670d41161dd76a2fdd19a
+bench/evidence/core-d5-f4-r2-production-v2-implementation-20261209: 76/76 sha256 list=84a74d2e3035cb62803470686d76855ee3702f862fde0eab508434fb9aa427db
+docs/reviews/core/d5-f4-r2-production-v2-implementation-20261209: 76/76 sha256 list=84a74d2e3035cb62803470686d76855ee3702f862fde0eab508434fb9aa427db
+/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-d5-f4-r2-authority-v2-implementation-20261209/docs/reports/d5-f4-attribution-20261209: 19/19 sha256 list=83ed5ad0e996534dd81b0cf952c140421123b184d7015da294c856a45e1fb6b2
+/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-d5-f4r-final-dot-astra-20261209-v2/docs/reports/d5-f4r-final-20261209: 72/72 sha256 list=888d61d43e2a32657b1d9cdf67aeea5c0b655acec25258ca8b2dbb779f6660de
+verified ancestor 13d6261deb114febdcbf15fb4cf27c40ceae9f63 ad80bf101bd897a2f76e28a4808ca654d2ef24e8
+verified ancestor ad80bf101bd897a2f76e28a4808ca654d2ef24e8 a461ff7d8caa419a48cf40f0c376f4d653be908c
+verified ancestor a461ff7d8caa419a48cf40f0c376f4d653be908c 63c00f9082c25bed6be6b89ee276db4253410185
+verified ancestor 63c00f9082c25bed6be6b89ee276db4253410185 f1650ad7b8b4f39c421d7a01144d41c615fb4894
+verified ancestor f1650ad7b8b4f39c421d7a01144d41c615fb4894 3ff6cc881249d32097a5b91af4a3216881539df5
+EXIT_CODE=0

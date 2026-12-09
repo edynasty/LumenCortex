@@ -1,0 +1,11 @@
+# Projection authority, Scope 22
+
+Candidate `3ff6cc881249d32097a5b91af4a3216881539df5`; tree `281975a82689d56e4f30358c18847358b51bb946`; parent `f1650ad7b8b4f39c421d7a01144d41c615fb4894`.
+
+Only the Scope wire tag changes. Production parser and encoder both require `[id,epochU,projectionU,fullBindingDigestH,flags]` for every active and proposed target row. The old tag 21 is incompatible: keep its bytes and outstanding claims, suppress managed cold access, and never infer the missing projection from a recurring digest. Root tag 21 and Global Trust Authority (GTA) tag 2 are unchanged.
+
+**Linearization.** `internal/mcp/catalog_scope.go` computes target rows under the Scope transaction: new starts get fresh identity; an exposure-only difference retains the binding lifetime and allocates a fresh projection for that row; an unchanged row retains both. The bounded monotonic allocator refuses at maximum, never wraps. Re-observing the same full digest after A→B→A does not make the older projection current. A typed failed CAS cannot promote its target. The persisted prepared state records old and target images. Merely observing old bytes after publication may have begun does not prove no publication; a proven prepublication failure can dismiss; verified target publication can roll forward.
+
+**End-to-end.** `internal/mcp/catalog_authority.go`, `catalog_runtime.go`, `catalog_runtime_persist.go` carry the Scope incarnation, binding lifetime, projection, relevant trust decision and digest through discovery, staging, checked settlement and cold reconstruction. A stale stage whose bytes still match loses at final validation. Independent Roots sharing a Scope use the same projection; a change to an unrelated row does not revoke an unaffected grant. No root-wide epoch was added.
+
+**Evidence.** `TestD5Projection22MultiProcess`, `TestD5Engine22ProjectionDocumentProcess`, `TestD5Projection22ProcessPublicationBoundaries`, `TestD5Engine22ShadowFallbackAndOverlap`, `TestD5Scope22ActualMaxAndPriorVersion` in 049/050. Separate valid 64 active + 64 prepared target row encoding, checksum and strict semantic parse: 23,012 bytes; hard cap 24,576, headroom 1,564. The v21 width fixture remains 20,580 bytes; it is not accepted as v22. The controlled observations do not substitute for production rollout authorization.

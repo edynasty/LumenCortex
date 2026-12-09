@@ -1,0 +1,20 @@
+{
+  "codeCommit": "3ff6cc881249d32097a5b91af4a3216881539df5",
+  "tree": "281975a82689d56e4f30358c18847358b51bb946",
+  "status": "NOT_RUN",
+  "workflow": ".github/workflows/go-runtime.yml",
+  "actualCheckoutCommit": null,
+  "actualCheckoutTree": null,
+  "runId": null,
+  "runUrl": null,
+  "requestedBranch": "feat/core-d5-f4-r2-authority-v2-implementation-20261209",
+  "remoteWritePerformed": false,
+  "reasons": [
+    "Current exact-SHA workflow unconditionally executes `go test -count=1 -timeout=30m ./...`, which includes out-of-scope historical authorization / attack reproduction schedules. No reviewed allowlist input exists in that workflow.",
+    "Conditional branch push requires the local engineering gates to be satisfied first. Full affected-package and full-repository gates were not run; a targeted run has not been substituted."
+  ],
+  "remediation": "Approve an independently reviewed, safe allowlisted exact-commit checkout workflow and explicit replacement gate, or supply an already approved equivalent. Do not dispatch the existing blanket workflow or backfill historical receipts.",
+  "priorHostedResultsInherited": false,
+  "windowsRuntime": "NOT_RUN",
+  "fullRepositoryRace": "NOT_RUN"
+}

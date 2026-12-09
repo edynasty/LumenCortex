@@ -1,0 +1,40 @@
+=== RUN   TestD5OwnedStagingKillBoundaries22
+=== RUN   TestD5OwnedStagingKillBoundaries22/before-reservation
+=== RUN   TestD5OwnedStagingKillBoundaries22/after-record-before-temp
+=== RUN   TestD5OwnedStagingKillBoundaries22/partial-temp
+=== RUN   TestD5OwnedStagingKillBoundaries22/fully-staged
+=== RUN   TestD5OwnedStagingKillBoundaries22/settled
+--- PASS: TestD5OwnedStagingKillBoundaries22 (15.60s)
+    --- PASS: TestD5OwnedStagingKillBoundaries22/before-reservation (3.17s)
+    --- PASS: TestD5OwnedStagingKillBoundaries22/after-record-before-temp (2.76s)
+    --- PASS: TestD5OwnedStagingKillBoundaries22/partial-temp (2.41s)
+    --- PASS: TestD5OwnedStagingKillBoundaries22/fully-staged (4.36s)
+    --- PASS: TestD5OwnedStagingKillBoundaries22/settled (2.90s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/mcp	16.501s
+=== RUN   TestD5Engine22IndependentScopeWhileOtherQuarantined
+--- PASS: TestD5Engine22IndependentScopeWhileOtherQuarantined (3.67s)
+=== RUN   TestD5Engine22ShadowFallbackAndOverlap
+--- PASS: TestD5Engine22ShadowFallbackAndOverlap (4.32s)
+PASS
+ok  	github.com/edynasty/LumenCortex/runtime	8.664s
+=== RUN   TestD5F4CleanupAttributionMatrix
+=== RUN   TestD5F4CleanupAttributionMatrix/workspace.close/success
+=== RUN   TestD5F4CleanupAttributionMatrix/workspace.close/cache_only
+=== RUN   TestD5F4CleanupAttributionMatrix/workspace.close/release_only
+=== RUN   TestD5F4CleanupAttributionMatrix/workspace.close/mixed
+=== RUN   TestD5F4CleanupAttributionMatrix/mcp.config.update/success
+=== RUN   TestD5F4CleanupAttributionMatrix/mcp.config.update/cache_only
+=== RUN   TestD5F4CleanupAttributionMatrix/mcp.config.update/release_only
+=== RUN   TestD5F4CleanupAttributionMatrix/mcp.config.update/mixed
+--- PASS: TestD5F4CleanupAttributionMatrix (7.66s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/workspace.close/success (1.58s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/workspace.close/cache_only (1.43s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/workspace.close/release_only (0.51s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/workspace.close/mixed (0.53s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/mcp.config.update/success (0.98s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/mcp.config.update/cache_only (1.37s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/mcp.config.update/release_only (0.80s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/mcp.config.update/mixed (0.45s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/daemon	8.285s
