@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/edynasty/LumenCortex/config"
@@ -706,20 +707,24 @@ func (e *Engine) PrepareMCPReloadRelease(scope string, configs map[string]mcp.Co
 	if e.mcpRegistry == nil {
 		return nil, mcp.ErrScopeUnavailable
 	}
-	finish, err := e.mcpRegistry.PrepareReloadScopeResult(scope, configs)
+	finish, err := e.mcpRegistry.PrepareReloadScopeObserved(scope, configs, func(err error) {
+		e.reportCatalogCleanup("mcp.config.update", err)
+	})
 	if err != nil {
 		return nil, err
 	}
-	return func() error {
-		result := finish()
-		e.reportCatalogCleanup("mcp.config.update", result.CatalogErr)
-		return result.ReleaseErr
-	}, nil
+	return func() error { return finish().ReleaseErr }, nil
 }
+
+// The serial distinguishes simultaneous operations, including across overlapping Engines. The
+// process epoch distinguishes histories appended to the same workspace's log after a restart.
+var catalogDiagnosticEpoch = fmt.Sprintf("%x-%x", time.Now().UnixNano(), os.Getpid())
+var catalogDiagnosticSeq atomic.Uint64
 
 func (e *Engine) reportCatalogCleanup(operation string, err error) {
 	if err != nil && e.log != nil {
-		e.log.Error("mcp.catalog.persistence_failed", "operation", operation, "error", err)
+		id := fmt.Sprintf("%s-%x", catalogDiagnosticEpoch, catalogDiagnosticSeq.Add(1))
+		e.log.Error("mcp.catalog.persistence_failed", "failure_id", id, "operation", operation, "error", err)
 	}
 }
 

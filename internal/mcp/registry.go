@@ -261,6 +261,8 @@ type releaseLink struct {
 	done  chan struct{}
 	once  sync.Once
 	err   error
+	// Published before done by the first claimer, even if the original caller never finishes.
+	publishCatalogFailure func()
 }
 
 // completed reports whether the link's releases were closed.
@@ -656,6 +658,13 @@ func (res CleanupResult) Err() error { return res.combined }
 // PrepareReloadScopeResult has the same cutover and finish ordering as PrepareReloadScope;
 // only the result delivered after all detached clients join is separated by responsibility.
 func (r *Registry) PrepareReloadScopeResult(scope string, configs map[string]Config) (func() CleanupResult, error) {
+	return r.PrepareReloadScopeObserved(scope, configs, nil)
+}
+
+// PrepareReloadScopeObserved binds advisory error publication to this operation's release link.
+// observe must be a bounded, non-reentrant notification. It runs outside registry locks and only
+// once, before the link is done, even when shutdown or a subsequent operation claims it first.
+func (r *Registry) PrepareReloadScopeObserved(scope string, configs map[string]Config, observe func(error)) (func() CleanupResult, error) {
 	// Sample dynamic project trust strictly OUTSIDE r.mu.
 	trustSeq, trusted := r.sampleProjectTrust()
 
@@ -682,6 +691,9 @@ func (r *Registry) PrepareReloadScopeResult(scope string, configs map[string]Con
 	effTrusted := r.acceptTrustObservationLocked(trustSeq, trusted)
 	stopped, catErr := r.applyScopeImageLocked(scope, next, effTrusted)
 	link := r.linkLocked(scope, stopped)
+	if catErr != nil && observe != nil {
+		link.publishCatalogFailure = func() { observe(catErr) }
+	}
 	r.mu.Unlock()
 
 	var (
@@ -1802,6 +1814,10 @@ func (r *Registry) claimContext(link *releaseLink, ctx context.Context) error {
 		return nil
 	}
 	link.once.Do(func() {
+		if publish := link.publishCatalogFailure; publish != nil {
+			publish()
+			link.publishCatalogFailure = nil
+		}
 		rels := link.rels
 		errs := make([]error, len(rels))
 		var wg sync.WaitGroup
