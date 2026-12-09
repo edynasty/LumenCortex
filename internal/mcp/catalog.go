@@ -169,6 +169,12 @@ func catalogPathForDir(dir, key, serverID string) string {
 // catalogPath is where one server's catalog lives: <stateDir>/<workspace key>/<server id>.json.
 // This pure read does not freeze stateDir (safe for read-only inspection and tests).
 func (r *Registry) catalogPath(key string, cfg Config) string {
+	if r.liveOnly.Load() {
+		return ""
+	}
+	if d := r.managed.Load(); d != nil {
+		return d.path(key, cfg)
+	}
 	r.stateMu.RLock()
 	dir := r.stateDir
 	r.stateMu.RUnlock()
@@ -180,6 +186,12 @@ func (r *Registry) catalogPath(key string, cfg Config) string {
 // Lock order: takes only r.stateMu (strictly below r.mu -> s.mu -> r.catalogDiskMu, never inside
 // r.catalogAuthMu).
 func (r *Registry) catalogPathFreeze(key string, cfg Config) string {
+	if r.liveOnly.Load() {
+		return ""
+	}
+	if d := r.managed.Load(); d != nil {
+		return d.path(key, cfg)
+	}
 	r.stateMu.RLock()
 	dir := r.stateDir
 	frozen := r.stateDirFrozen
@@ -207,6 +219,12 @@ func (r *Registry) catalogPathFreeze(key string, cfg Config) string {
 // falling back to catalogPathFreeze on first managed use. This prevents publish/commit authority
 // critical sections from blocking on r.stateMu once the state directory is immutable.
 func (r *Registry) catalogPathFast(key string, cfg Config) string {
+	if r.liveOnly.Load() {
+		return ""
+	}
+	if d := r.managed.Load(); d != nil {
+		return d.path(key, cfg)
+	}
 	if p := r.frozenStateDir.Load(); p != nil {
 		return catalogPathForDir(*p, key, cfg.ID)
 	}
@@ -519,6 +537,9 @@ func (r *Registry) recordCatalogPublish(path, key, serverID, scope, fingerprint 
 // monotonically and discharging any pending retirements superseded by rev.
 // Acquires only leaf r.catalogAuthMu.
 func (r *Registry) recordDiskCommit(path, key, serverID, scope, fingerprint string, rev, life, instanceID uint64) {
+	r.recordCatalogCommit(path, key, serverID, scope, fingerprint, rev, life, instanceID, true)
+}
+func (r *Registry) recordCatalogCommit(path, key, serverID, scope, fingerprint string, rev, life, instanceID uint64, present bool) {
 	if r == nil || path == "" {
 		return
 	}
@@ -531,7 +552,7 @@ func (r *Registry) recordDiskCommit(path, key, serverID, scope, fingerprint stri
 		rec.commitScope = normScope
 		rec.commitInstanceID = instanceID
 		rec.commitFingerprint = fingerprint
-		rec.commitPresent = true
+		rec.commitPresent = present
 	}
 	for sc, ret := range rec.retire {
 		if ret != nil && rec.commitRev >= ret.rev {
@@ -602,6 +623,9 @@ func (r *Registry) isCatalogFallbackSuppressed(path, scope string) bool {
 // is superseded by a pending or committed retirement cut on the same physical slot.
 // Acquires only leaf r.catalogAuthMu.
 func (r *Registry) isCatalogMemorySuppressed(path, scope string, memRev uint64) bool {
+	if r != nil && (r.liveOnly.Load() || r.managed.Load() != nil) {
+		return true
+	}
 	if r == nil || path == "" {
 		return false
 	}
@@ -656,6 +680,9 @@ func (r *Registry) catalogHealthDiagnostic() string {
 	}
 	r.catalogAuthMu.Lock()
 	defer r.catalogAuthMu.Unlock()
+	if r.managedHealthErr != "" {
+		return r.managedHealthErr
+	}
 	return r.catalogHealthErr
 }
 
@@ -686,6 +713,18 @@ func (r *Registry) recordSlotPersistError(path, key, serverID, scope string, lif
 // Serialized with catalogDiskMu so readers never observe half-committed, half-rerecorded, or
 // concurrently forgotten state.
 func (r *Registry) loadCatalog(key string, cfg Config, scope string) ([]Tool, bool) {
+	if r.liveOnly.Load() {
+		return nil, false
+	}
+	if d := r.managed.Load(); d != nil {
+		if !r.enterManaged(d) {
+			return nil, false
+		}
+		defer r.managedOps.Done()
+		tools, ok, e := d.read(context.Background(), key, cfg, scope)
+		r.noteManagedFailure(e)
+		return tools, ok
+	}
 	r.catalogDiskMu.Lock()
 	defer r.catalogDiskMu.Unlock()
 	path := r.catalogPathFreeze(key, cfg)
@@ -814,7 +853,7 @@ func (r *Registry) removeCatalogCheckedLocked(path, serverID string, fingerprint
 // path. Caller holds r.mu and r.catalogDiskMu (and optionally s.mu between them). Takes
 // r.catalogAuthMu only as a strict leaf (never across I/O or r.mu reads).
 func (r *Registry) settlePendingRetirementsLocked(path string) error {
-	if r == nil || path == "" {
+	if r == nil || path == "" || r.managed.Load() != nil || r.liveOnly.Load() {
 		return nil
 	}
 	type pendingItem struct {
@@ -927,7 +966,10 @@ func (r *Registry) settlePendingRetirementsLocked(path string) error {
 // authority locks (used as a deliberate trigger after Stop, StopWorkspace, stopIdle, and dropClient).
 // Never pollutes HP2 external-resource release failures.
 func (r *Registry) retryPendingRetirementsForPaths(paths []string) {
-	if r == nil || len(paths) == 0 {
+	if r != nil && r.managed.Load() != nil {
+		return
+	}
+	if r == nil || r.liveOnly.Load() || len(paths) == 0 {
 		return
 	}
 	seen := make(map[string]struct{}, len(paths))
@@ -959,6 +1001,9 @@ func (r *Registry) retryPendingRetirementsForPaths(paths []string) {
 // filesystem failure is recorded in catalogHealthErr and returned as an explicit errCatalogPersist
 // error (kept distinct from HP2 external-resource cleanup failures).
 func (r *Registry) settlePendingRetirementsAtClose() error {
+	if r != nil && (r.managed.Load() != nil || r.liveOnly.Load()) {
+		return nil
+	}
 	if r == nil {
 		return nil
 	}
@@ -1037,6 +1082,9 @@ func (r *Registry) catalogPathsForServerLocked(id string) []string {
 // to a predecessor-lifetime transition permit (life=0) so it is never stranded under an ended life.
 // Caller holds r.mu.
 func (r *Registry) rerecordCatalogs(before, after Config, scope string, prevLife uint64, lifeChanged bool) error {
+	if r.managed.Load() != nil || r.liveOnly.Load() {
+		return nil
+	}
 	normScope := normalizeCatalogScope(scope)
 	from, to := catalogFingerprint(before, normScope), catalogFingerprint(after, normScope)
 	if from == to || catalogFingerprint(before, ScopeGlobal) != catalogFingerprint(after, ScopeGlobal) {
@@ -1168,6 +1216,9 @@ func (r *Registry) rerecordCatalogs(before, after Config, scope string, prevLife
 // converted to a predecessor-lifetime transition permit (life=0) so it is never stranded.
 // Caller holds r.mu.
 func (r *Registry) settleEndedLifeRetirementsLocked(cfg Config, scope string, endedLife uint64) error {
+	if r.managed.Load() != nil || r.liveOnly.Load() {
+		return nil
+	}
 	normScope := normalizeCatalogScope(scope)
 	want := catalogFingerprint(cfg, normScope)
 	r.catalogDiskMu.Lock()
@@ -1246,6 +1297,9 @@ func (r *Registry) settleEndedLifeRetirementsLocked(cfg Config, scope string, en
 // retained so an eventual return to the same fingerprint (A->B->A) never revives obsolete bytes.
 // Caller holds r.mu.
 func (r *Registry) forgetCatalogsFor(cfg Config, scope string, endedLife uint64) error {
+	if r.managed.Load() != nil || r.liveOnly.Load() {
+		return nil
+	}
 	normScope := normalizeCatalogScope(scope)
 	want := catalogFingerprint(cfg, normScope)
 	r.catalogDiskMu.Lock()

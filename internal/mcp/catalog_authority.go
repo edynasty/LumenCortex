@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"syscall"
 	"time"
 
 	"github.com/edynasty/LumenCortex/internal/safefs"
@@ -149,7 +150,7 @@ func (j rootJournal) begin(ctx context.Context, c catalogCapture, tools json.Raw
 	if !goodDesc(c.desc(ustr(1), chash(tools), len(tools)), 1) {
 		return nil, errAuthorityUnknown
 	}
-	guards, e := j.docs.hold()
+	guards, e := j.docs.forWork()
 	if e != nil {
 		return nil, e
 	}
@@ -200,10 +201,16 @@ func (j rootJournal) begin(ctx context.Context, c catalogCapture, tools json.Raw
 	return &catalogStager{j: j, cap: c, index: i, token: slot, inc: x.r.inc, seq: seq, owner: owner, image: raw, descriptor: c.desc(seq, sum, len(raw)), stage: st, bank: bank}, nil
 }
 func (s *catalogStager) finish(ctx context.Context, current catalogCapture) error {
+	return s.finishWith(ctx, current, nil)
+}
+
+// The outer durable share is established before the short-lived Registry/server
+// commit guard. No policy callback or network I/O occurs inside this nesting.
+func (s *catalogStager) finishWith(ctx context.Context, current catalogCapture, guard func() (func(), error)) error {
 	if !s.wrote || current != s.cap {
 		return errAuthorityFenced
 	}
-	guards, e := s.j.docs.hold()
+	guards, e := s.j.docs.forWork()
 	if e != nil {
 		return e
 	}
@@ -226,6 +233,13 @@ func (s *catalogStager) finish(ctx context.Context, current catalogCapture) erro
 	res := a[5].([]any)
 	if res[1] != s.seq || res[2] != current.owner(x.r.inc, s.token) || res[4] != a[3] || res[7] != s.descriptor[8] || res[8] != s.descriptor[9] {
 		return errAuthorityFenced
+	}
+	if guard != nil {
+		unlock, e := guard()
+		if e != nil {
+			return e
+		}
+		defer unlock()
 	}
 	prev := ""
 	pn := 0
@@ -259,6 +273,9 @@ func (s *catalogStager) finish(ctx context.Context, current catalogCapture) erro
 type recoverySlice struct {
 	Slots, Entries, Settled, Stages int
 	Cursor                          int
+	Start, DiskStart                int
+	Incarnation                     string
+	CursorPersisted                 bool
 }
 
 func (x *rootTxn) completeUnsettledPositive(s, res []any) error {
@@ -272,7 +289,10 @@ func (x *rootTxn) completeUnsettledPositive(s, res []any) error {
 		return e
 	}
 	c := image.Capture
-	if !x.docLocks.permit(c, false) {
+	// Exact already-landed bytes may be described historically, provided their
+	// source incarnation is still proven. This does not offer them: ordinary
+	// readers recheck current authority; the same pass materializes retirement.
+	if !x.docLocks.permit(c, false) && !x.docLocks.permit(c, true) {
 		return errAuthorityUnknown
 	}
 	if image.Version != 21 || image.Root != x.r.key || image.Incarnation != x.r.inc || image.Slot != s[2] || image.Sequence != res[1] || image.Owner != res[2] || image.Owner != c.owner(x.r.inc, image.Slot) || c.Workspace != s[0] || c.ID != s[1] || c.Kind != res[0] || c.TrustInc != res[5] || c.TrustEpoch != res[6] || s[3] != res[4] {
@@ -359,12 +379,50 @@ func (x *rootTxn) reclaimLane(s []any, i int) error {
 	return nil
 }
 
+// A root may have been inactive for the entire configuration transaction. The
+// committed per-binding authority, not current server enumeration or absence of
+// a file, determines obsolescence. This local observation is a NEW intent:
+// identical prev/target hashes name the now verified document, not a made-up CAS.
+func (x *rootTxn) observeRetiredOwner(s []any) error {
+	if s[4] == nil {
+		return nil
+	}
+	d := s[4].([]any)
+	k := d[0].(int)
+	if s[6+k] != nil {
+		return nil
+	}
+	c := catalogCapture{Workspace: s[0].(string), ID: s[1].(string), Kind: k, ScopeKey: d[1].(string), ScopeInc: d[2].(string), BindEpoch: d[3].(string), Projection: d[4].(string), LegacyFP: d[5].(string), BindingDigest: d[6].(string), TrustInc: d[10].(string), TrustEpoch: d[11].(string), TrustState: d[12].(int)}
+	if x.docLocks.permit(c, false) {
+		return nil
+	}
+	if !x.docLocks.permit(c, true) {
+		return errAuthorityUnknown
+	}
+	t := x.docLocks.byKind[k].t
+	if e := x.r.arm(s, k, 0, t.current, t.current); e != nil {
+		return e
+	}
+	claim := s[6+k].([]any)
+	claim[13], claim[15] = claim[10], 2
+	return x.save() // must succeed before a physical settle
+}
+
 // recoverOne always walks 32 physical positions maximum, including holes; it
 // never enumerates current servers, runs providers, or recursively scans trees.
 // Failed positions do not starve the tail when cursor publication succeeds.
 func (j rootJournal) recoverOne(ctx context.Context, deadline time.Time) (recoverySlice, error) {
+	return j.recoverFrom(ctx, deadline, nil)
+}
+
+type cursorResume struct {
+	inc        string
+	disk, next int
+}
+
+func (j rootJournal) recoverFrom(ctx context.Context, deadline time.Time, resume *cursorResume) (recoverySlice, error) {
 	var report recoverySlice
-	guards, e := j.docs.hold()
+	guards, e := j.docs.forWork()
 	if e != nil {
 		return report, e
 	}
@@ -378,7 +436,12 @@ func (j rootJournal) recoverOne(ctx context.Context, deadline time.Time) (recove
 		deadline = time.Now().Add(2 * time.Second)
 	}
 	x.docLocks = guards
-	start := x.r.cursor[0].(int)
+	disk := x.r.cursor[0].(int)
+	start := disk
+	if resume != nil && resume.inc == x.r.inc && resume.disk == disk {
+		start = resume.next
+	}
+	report.Start, report.DiskStart, report.Incarnation = start, disk, x.r.inc
 	var failures []error
 	for n := 0; n < safefs.CatalogRecoverySlots; n++ {
 		if e = ctx.Err(); e != nil {
@@ -402,10 +465,17 @@ func (j rootJournal) recoverOne(ctx context.Context, deadline time.Time) (recove
 			}
 			report.Entries += 2
 			if er := x.reclaimLane(s, i); er != nil {
-				failures = append(failures, er)
+				// A live owner is normal contention, not a failed cleanup receipt.
+				if !errors.Is(er, syscall.EWOULDBLOCK) && !errors.Is(er, syscall.EAGAIN) {
+					failures = append(failures, er)
+				}
 			} else {
 				report.Stages++
 			}
+		}
+		if er := x.observeRetiredOwner(s); er != nil {
+			failures = append(failures, er)
+			continue
 		}
 		for i := 6; i <= 7; i++ {
 			if s[i] == nil {
@@ -427,7 +497,7 @@ func (j rootJournal) recoverOne(ctx context.Context, deadline time.Time) (recove
 				continue
 			}
 			d := s[4].([]any)
-			if d[0] != cl[0] || d[1] != cl[1] || d[2] != cl[2] || d[3] != cl[3] || d[7] != cl[7] || d[8] != cl[8] || d[9] != cl[9] || d[10] != cl[19] || d[11] != cl[20] {
+			if d[0] != cl[0] || d[1] != cl[1] || d[2] != cl[2] || d[3] != cl[3] || d[4] != cl[4] || d[5] != cl[5] || d[6] != cl[6] || d[12] != cl[21] || d[7] != cl[7] || d[8] != cl[8] || d[9] != cl[9] || d[10] != cl[19] || d[11] != cl[20] {
 				failures = append(failures, errAuthorityUnknown)
 				continue
 			}
@@ -452,6 +522,8 @@ func (j rootJournal) recoverOne(ctx context.Context, deadline time.Time) (recove
 	}
 	if e = x.save(); e != nil {
 		failures = append(failures, e)
+	} else {
+		report.CursorPersisted = true
 	}
 	return report, errors.Join(failures...)
 }

@@ -370,6 +370,9 @@ func (s *server) status(trusted bool) Status {
 			}
 		}
 	}
+	if lastErr == "" && s.registry != nil && (s.registry.liveOnly.Load() || s.registry.managed.Load() != nil) {
+		lastErr = s.registry.catalogHealthDiagnostic()
+	}
 	var status Status
 	if current != nil {
 		status = current.Status()
@@ -478,6 +481,12 @@ func (s *server) snapshot() (tools []Tool, source string, instanceID, gen, catal
 	cfg, scope := s.cfg, s.scope
 	instanceID, gen = s.instanceID, s.gen
 	s.mu.Unlock()
+	if s.registry != nil && s.registry.liveOnly.Load() {
+		return nil, "", instanceID, gen, 0
+	}
+	if s.registry != nil && s.registry.managed.Load() != nil {
+		known = false
+	}
 	if known {
 		if len(catalog) == 0 {
 			return nil, "", instanceID, gen, 0
@@ -494,7 +503,7 @@ func (s *server) snapshot() (tools []Tool, source string, instanceID, gen, catal
 			// Never memoize disk fallback into s.catalog so pending retirements and cross-instance
 			// invalidations remain immediately visible under U4.
 			s.mu.Lock()
-			stillStopped := s.current == nil && !s.removed && s.gen == gen && !s.catalogSet && sameSpawnConfig(s.cfg, cfg) && s.scope == scope
+			stillStopped := s.current == nil && !s.removed && s.gen == gen && (!s.catalogSet || s.registry.managed.Load() != nil) && sameSpawnConfig(s.cfg, cfg) && s.scope == scope
 			s.mu.Unlock()
 			if stillStopped {
 				if catPath := s.registry.catalogPath(s.key, cfg); !s.registry.isCatalogFallbackSuppressed(catPath, scope) {
@@ -598,6 +607,7 @@ func (s *server) finishStart(ctx context.Context, done chan struct{}, cfg Config
 	}
 	defer releaseReservation()
 
+	origin := s.captureDiscovery(cfg, gen, 0)
 	started, err := s.start(ctx, cfg, workspace, gen)
 
 	if errors.Is(err, shell.ErrCleanup) && s.registry != nil {
@@ -690,6 +700,7 @@ func (s *server) finishStart(ctx context.Context, done chan struct{}, cfg Config
 				cfg:        s.cfg,
 				scope:      s.scope,
 				tools:      cloneTools(startupTools),
+				origin:     origin,
 			}
 			s.pendingPersistInvalidated = false
 			if s.registry != nil {
@@ -802,6 +813,7 @@ func (s *server) start(ctx context.Context, cfg Config, workspace string, gen ui
 // catalogPersistSnapshot captures the latest authoritative published catalog revision for disk
 // persistence independently of per-connection lifecycle generations (s.gen).
 type catalogPersistSnapshot struct {
+	origin     *catalogCapture
 	rev        uint64
 	gen        uint64
 	cfgLife    uint64
@@ -1027,6 +1039,7 @@ func (s *server) runSharedFetch(lifecycleCtx context.Context, client session, op
 	}()
 
 	stepCtx, stepCancel := context.WithTimeout(lifecycleCtx, DefaultCatalogTimeout)
+	origin := s.captureDiscovery(op.cfg, op.gen, op.fetchSeq)
 	tools, err := fetchClientTools(stepCtx, client)
 	stepCancel()
 
@@ -1098,7 +1111,8 @@ func (s *server) runSharedFetch(lifecycleCtx context.Context, client session, op
 			s.bindSerial = curBind.bindSerial
 		}
 	}
-	changed := !s.liveCatalogValid || s.liveCatalogInvalid || s.liveCatalogGen != op.gen || !toolsEqual(s.liveCatalog, tools)
+	newOrigin := s.registry != nil && s.registry.managed.Load() != nil && (s.pendingPersist == nil || !sameDiscoveryOwner(s.pendingPersist.origin, origin))
+	changed := newOrigin || !s.liveCatalogValid || s.liveCatalogInvalid || s.liveCatalogGen != op.gen || !toolsEqual(s.liveCatalog, tools)
 	if changed {
 		s.setLiveCatalogLocked(op.gen, tools)
 		s.catalog = cloneTools(tools)
@@ -1120,6 +1134,7 @@ func (s *server) runSharedFetch(lifecycleCtx context.Context, client session, op
 			cfg:        s.cfg,
 			scope:      s.scope,
 			tools:      cloneTools(tools),
+			origin:     origin,
 		}
 		s.pendingPersistInvalidated = false
 	} else if s.pendingPersist != nil && s.pendingPersist.gen == op.gen && s.pendingPersist.rev == s.catalogContentRev {
@@ -1425,6 +1440,12 @@ func (s *server) flushCatalogPersistence(ticket catalogWriteTicket) error {
 		return nil
 	}
 
+	if d := s.registry.managed.Load(); d != nil {
+		return s.flushManaged(d, ticket)
+	}
+	if s.registry.liveOnly.Load() {
+		return nil
+	}
 	const maxCommitAttempts = 8
 	for attempt := 0; attempt < maxCommitAttempts; attempt++ {
 		if attempt == 0 {

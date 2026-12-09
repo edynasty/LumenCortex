@@ -70,11 +70,12 @@ func physicalMembership(entries []string, authorityKey string) (map[string]bool,
 	return keys, nil
 }
 func scopeDoc(path string) ([]byte, bool, error) {
-	b, e := readBounded(path)
-	if errors.Is(e, os.ErrNotExist) {
-		return nil, false, nil
+	p, e := safefs.PinCatalogDocument(path)
+	if e != nil {
+		return nil, false, e
 	}
-	return b, e == nil, e
+	defer p.Close()
+	return p.Read(maxFileBytes)
 }
 func planMembership(raw []byte, present bool, key string) (map[string]bool, error) {
 	if !present {
@@ -211,6 +212,10 @@ func (j trustJournal) recover(ctx context.Context, path string) error {
 		return e
 	}
 	doc := docWitness(raw, present)
+	if t.prep == nil && t.doc != doc {
+		t.quarantine = 1
+		return errors.Join(errTrustUnknown, j.store(t))
+	}
 	keys, e := planMembership(raw, present, j.key)
 	if e != nil {
 		return e
@@ -221,7 +226,8 @@ func (j trustJournal) recover(ctx context.Context, path string) error {
 	}
 	if t.prep == nil {
 		if doc != t.doc || d != t.set {
-			return errTrustUnknown
+			t.quarantine = 1
+			return errors.Join(errTrustUnknown, j.store(t))
 		}
 		return nil
 	}
@@ -241,7 +247,12 @@ func (j trustJournal) recover(ctx context.Context, path string) error {
 		}
 		// Exclude path substitution, pin exact bytes and positively re-sync
 		// the named file and its parent under the physical document lock.
-		if e = safefs.ResyncDocument(path, raw); e != nil {
+		pin, er := safefs.PinCatalogDocument(path)
+		if er != nil {
+			return er
+		}
+		defer pin.Close()
+		if e = pin.Resync(raw); e != nil {
 			return e
 		}
 		if t.decision != 3 {

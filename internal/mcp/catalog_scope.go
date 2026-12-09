@@ -1,11 +1,12 @@
 package mcp
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
+	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/safefs"
 	"io"
 	"math"
@@ -15,8 +16,8 @@ import (
 )
 
 type scopeRowV2 struct {
-	id, epoch, digest string
-	flags             int
+	id, epoch, projection, digest string
+	flags                         int
 }
 type scopePrepareV2 struct {
 	state             int
@@ -50,7 +51,7 @@ func newScopeV2(kind int, key, doc string) (*scopeTableV2, error) {
 func scopeRowsWire(rows []scopeRowV2) []any {
 	a := make([]any, len(rows))
 	for i, r := range rows {
-		a[i] = []any{r.id, r.epoch, r.digest, r.flags}
+		a[i] = []any{r.id, r.epoch, r.projection, r.digest, r.flags}
 	}
 	return a
 }
@@ -63,20 +64,20 @@ func scopeRowsRead(v any, hi uint64) ([]scopeRowV2, error) {
 	ids := map[string]bool{}
 	epochs := map[uint64]bool{}
 	for _, val := range a {
-		r, ok := aa(val, 4)
+		r, ok := aa(val, 5)
 		if !ok {
 			return nil, errAuthorityUnknown
 		}
 		id, ok := r[0].(string)
-		if !ok || !serverIDPattern.MatchString(id) || ids[id] || !hx(r[1], 16) || unum(r[1]) == 0 || unum(r[1]) > hi || epochs[unum(r[1])] || !hx(r[2], 64) || !dx(r[3], 0, 3) {
+		if !ok || !serverIDPattern.MatchString(id) || ids[id] || !hx(r[1], 16) || unum(r[1]) == 0 || unum(r[1]) > hi || epochs[unum(r[1])] || !hx(r[2], 16) || unum(r[2]) == 0 || unum(r[2]) == unum(r[1]) || unum(r[2]) > hi || epochs[unum(r[2])] || !hx(r[3], 64) || !dx(r[4], 0, 3) {
 			return nil, errAuthorityUnknown
 		}
 		if len(out) > 0 && id <= out[len(out)-1].id {
 			return nil, errAuthorityUnknown
 		}
 		ids[id] = true
-		epochs[unum(r[1])] = true
-		out = append(out, scopeRowV2{id, r[1].(string), r[2].(string), r[3].(int)})
+		epochs[unum(r[1])], epochs[unum(r[2])] = true, true
+		out = append(out, scopeRowV2{id, r[1].(string), r[2].(string), r[3].(string), r[4].(int)})
 	}
 	return out, nil
 }
@@ -85,7 +86,7 @@ func (s *scopeTableV2) encode() ([]byte, error) {
 	if q := s.prep; q != nil {
 		p = []any{0, q.state, q.prev, q.target, q.txn, scopeRowsWire(q.rows)}
 	}
-	a := []any{21, s.kind, s.key, s.inc, ustr(s.high), s.trustI, s.trustU, s.trustState, s.state, s.quarantine, s.current, scopeRowsWire(s.rows), p, nil}
+	a := []any{22, s.kind, s.key, s.inc, ustr(s.high), s.trustI, s.trustU, s.trustState, s.state, s.quarantine, s.current, scopeRowsWire(s.rows), p, nil}
 	raw, e := safefs.SealAuthority(a, 13, safefs.CatalogScopeBytes)
 	if e != nil {
 		return nil, e
@@ -98,7 +99,7 @@ func readScopeV2(raw []byte, key string) (*scopeTableV2, error) {
 	if e != nil {
 		return nil, e
 	}
-	if len(v) != 14 || v[0] != 21 || !dx(v[1], 0, 1) || !hx(v[2], 64) || v[2] != key || !hx(v[3], 32) || v[3] == strings.Repeat("0", 32) || !hx(v[4], 16) || !hx(v[5], 32) || !hx(v[6], 16) || !dx(v[7], 0, 2) || !dx(v[8], 0, 5) || !dx(v[9], 0, 1) || !hx(v[10], 64) {
+	if len(v) != 14 || v[0] != 22 || !dx(v[1], 0, 1) || !hx(v[2], 64) || v[2] != key || !hx(v[3], 32) || v[3] == strings.Repeat("0", 32) || !hx(v[4], 16) || !hx(v[5], 32) || !hx(v[6], 16) || !dx(v[7], 0, 2) || !dx(v[8], 0, 5) || !dx(v[9], 0, 1) || !hx(v[10], 64) {
 		return nil, errAuthorityUnknown
 	}
 	if v[7] == 0 && (v[5] != strings.Repeat("0", 32) || unum(v[6]) != 0) || v[7] != 0 && (v[5] == strings.Repeat("0", 32) || unum(v[6]) == 0) {
@@ -117,6 +118,26 @@ func readScopeV2(raw []byte, key string) (*scopeTableV2, error) {
 		rows, e := scopeRowsRead(q[5], s.high)
 		if e != nil {
 			return nil, e
+		}
+		txn := unum(q[4])
+		for _, old := range s.rows {
+			if unum(old.epoch) >= txn || unum(old.projection) >= txn {
+				return nil, errAuthorityUnknown
+			}
+		}
+		for _, n := range rows {
+			old, ok := s.row(n.id)
+			if ok && old == n {
+				continue
+			}
+			if !ok || old.epoch != n.epoch {
+				if unum(n.epoch) <= txn {
+					return nil, errAuthorityUnknown
+				}
+			}
+			if unum(n.projection) <= txn || (ok && old.digest == n.digest && old.flags == n.flags) {
+				return nil, errAuthorityUnknown
+			}
 		}
 		s.prep = &scopePrepareV2{s.state, s.current, q[3].(string), q[4].(string), rows}
 	} else if s.state != 0 && s.state != 4 && (s.state != 5 || s.quarantine != 1) {
@@ -141,9 +162,9 @@ func (s *scopeTableV2) row(id string) (scopeRowV2, bool) {
 }
 
 // prepare installs a bounded target image, never removes a positive on a
-// failed CAS and never reuses an epoch for removal/recreation. Exposure-only
-// handling requires a separately verified projection fence; this scope engine
-// refuses such an edit if no cross-process witness has been established.
+// failed CAS and never reuses an epoch for removal/recreation. In wire 22
+// exposure-only changes advance solely the affected durable projection. Epoch,
+// transaction and projection tokens all consume the same non-wrapping allocator.
 func (s *scopeTableV2) prepare(oldDoc, newDoc string, old, next map[string]Config) error {
 	if s.quarantine != 0 || s.prep != nil {
 		return errAuthorityUnknown
@@ -182,20 +203,26 @@ func (s *scopeTableV2) prepare(oldDoc, newDoc string, old, next map[string]Confi
 		if e != nil {
 			return e
 		}
-		if r, ok := s.row(id); ok {
-			if r.digest == d {
-				out = append(out, r)
-				continue
+		r, existed := s.row(id)
+		if existed && r.digest == d {
+			out = append(out, r)
+			continue
+		}
+		epoch := ""
+		if existed && sameSpawnConfig(old[id], cfg) {
+			epoch = r.epoch
+		} else {
+			if high == math.MaxUint64 {
+				return errAuthorityCapacity
 			}
-			if sameSpawnConfig(old[id], cfg) {
-				return fmt.Errorf("%w: cross-process projection witness required", errAuthorityUnknown)
-			}
+			high++
+			epoch = ustr(high)
 		}
 		if high == math.MaxUint64 {
 			return errAuthorityCapacity
 		}
 		high++
-		out = append(out, scopeRowV2{id, ustr(high), d, 0})
+		out = append(out, scopeRowV2{id, epoch, ustr(high), d, r.flags})
 	}
 	s.high, s.state = high, 1
 	s.prep = &scopePrepareV2{1, oldDoc, newDoc, txn, out}
@@ -248,30 +275,56 @@ func scopeDocImage(path string) (string, error) {
 
 type catalogDocPair [2]scopeProofSource
 type docLeasePair struct {
-	byKind [2]lockedScope
-	order  [2]int
+	byKind    [2]lockedScope
+	order     [2]int
+	trust     *config.CatalogTrustSnapshot
+	trustErr  error
+	workspace string
 }
 
 func (p *catalogDocPair) hold() (*docLeasePair, error) { return p.holdFor(-1) }
+func (p *catalogDocPair) forWork() (*docLeasePair, error) {
+	if p != nil && p[0].executionWorkspace != "" {
+		return p.acquire(-1, true)
+	}
+	return p.hold()
+}
 func (p *catalogDocPair) holdFor(recoveryKind int) (*docLeasePair, error) {
+	return p.acquire(recoveryKind, recoveryKind >= 0 && p != nil && p[0].executionWorkspace != "")
+}
+func (p *catalogDocPair) acquire(recoveryKind int, partial bool) (*docLeasePair, error) {
 	if p == nil || p[0].key == p[1].key {
 		return nil, errNoDeploymentGate
 	}
-	l := &docLeasePair{order: [2]int{0, 1}}
+	l := &docLeasePair{order: [2]int{0, 1}, workspace: p[0].executionWorkspace}
+	if src := p[0].trust; src != nil {
+		l.trust, l.trustErr = src.Hold(context.Background())
+	}
+
 	if p[1].key < p[0].key {
 		l.order = [2]int{1, 0}
 	}
+	var failures []error
 	for _, k := range l.order {
 		s, e := p[k].readFor(k == recoveryKind)
 		if e != nil {
+			if partial && k != recoveryKind {
+				failures = append(failures, e)
+				continue
+			}
 			l.close()
 			return nil, e
 		}
 		l.byKind[k] = s
 	}
+	if l.byKind[0].t == nil && l.byKind[1].t == nil {
+		l.close()
+		return nil, errors.Join(failures...)
+	}
 	return l, nil
 }
 func (p *docLeasePair) close() {
+	defer p.trust.Close()
 	for i := 1; i >= 0; i-- {
 		k := p.order[i]
 		if p.byKind[k].lock != nil {
@@ -281,44 +334,74 @@ func (p *docLeasePair) close() {
 	}
 }
 func (p *docLeasePair) permit(c catalogCapture, retire bool) bool {
-	if p == nil || c.Kind != 0 || c.TrustState != 0 || c.TrustInc != strings.Repeat("0", 32) || c.TrustEpoch != ustr(0) {
+	if p == nil || p.workspace != "" && p.workspace != c.Workspace || c.Kind < 0 || c.Kind > 1 || !p.byKind[c.Kind].permits(c, retire) {
 		return false
 	}
-	if _, shadow := p.byKind[1].t.row(c.ID); shadow {
+	if p.byKind[1].t == nil {
 		return false
 	}
-	return p.byKind[0].permits(c, retire)
+	_, shadow := p.byKind[1].t.row(c.ID)
+	if retire {
+		// Historical authority enables only comparison against the exact Root descriptor,
+		// never a fresh offer. Unknown/rotated dependent Trust is not a delete permit.
+		if c.TrustState == 0 && c.Kind == 0 && !shadow {
+			return true
+		}
+		return p.trust != nil && p.trust.Tracked && (c.TrustState == 0 || c.TrustInc == p.trust.Incarnation)
+	}
+	if !shadow {
+		return c.Kind == 0 && c.TrustState == 0 && c.TrustInc == strings.Repeat("0", 32) && c.TrustEpoch == ustr(0)
+	}
+	if p.trust == nil || !p.trust.Tracked || c.TrustInc != p.trust.Incarnation || c.TrustEpoch != p.trust.Epoch {
+		return false
+	}
+	return (c.Kind == 1 && p.trust.Granted && c.TrustState == 2) || (c.Kind == 0 && !p.trust.Granted && c.TrustState == 1)
 }
 func claimCapture(s, cl []any) catalogCapture {
 	return catalogCapture{Workspace: s[0].(string), ID: s[1].(string), Kind: cl[0].(int), ScopeKey: cl[1].(string), ScopeInc: cl[2].(string), BindEpoch: cl[3].(string), Projection: cl[4].(string), LegacyFP: cl[5].(string), BindingDigest: cl[6].(string), TrustInc: cl[19].(string), TrustEpoch: cl[20].(string), TrustState: cl[21].(int)}
 }
 
 func readBoundedScopeDocument(path string) (map[string]Config, string, error) {
-	f, e := os.Open(path)
-	if errors.Is(e, os.ErrNotExist) {
-		return map[string]Config{}, "", nil
-	}
+	raw, there, e := boundedScopeBytes(path)
 	if e != nil {
 		return nil, "", e
+	}
+	if !there {
+		return map[string]Config{}, "", nil
+	}
+	c, e := parseConfigBytes(raw)
+	if e != nil {
+		return nil, "", e
+	}
+	return c, configDigest(raw), nil
+}
+func boundedScopeBytes(path string) ([]byte, bool, error) {
+	f, e := os.Open(path)
+	if errors.Is(e, os.ErrNotExist) {
+		return nil, false, nil
+	}
+	if e != nil {
+		return nil, false, e
 	}
 	defer f.Close()
 	st, e := f.Stat()
 	if e != nil || !st.Mode().IsRegular() || st.Size() > MaxConfigBytes {
-		return nil, "", errAuthorityUnknown
+		return nil, false, errAuthorityUnknown
 	}
-	raw, e := io.ReadAll(io.LimitReader(f, MaxConfigBytes+1))
-	if e != nil || len(raw) > MaxConfigBytes {
-		return nil, "", errAuthorityUnknown
+	b, e := io.ReadAll(io.LimitReader(f, MaxConfigBytes+1))
+	if e != nil || len(b) > MaxConfigBytes {
+		return nil, false, errAuthorityUnknown
 	}
-	c, e := parseConfigBytes(raw)
-	return c, configDigest(raw), e
+	return b, true, nil
 }
 
 type scopeProofSource struct {
-	fs   *safefs.Root
-	key  string
-	kind int
-	doc  string
+	fs                 *safefs.Root
+	key                string
+	kind               int
+	doc                string
+	trust              *config.CatalogTrustParticipant
+	executionWorkspace string
 }
 type lockedScope struct {
 	lock *safefs.CatalogLease
@@ -328,6 +411,12 @@ type lockedScope struct {
 func (s scopeProofSource) readFor(recovery bool) (lockedScope, error) {
 	if s.fs == nil {
 		return lockedScope{}, errAuthorityUnknown
+	}
+	if s.executionWorkspace != "" {
+		_, key, er := safefs.CatalogDocumentAddress(s.doc, "scope")
+		if er != nil || key != s.key {
+			return lockedScope{}, errAuthorityUnknown
+		}
 	}
 	l, e := s.fs.TryCatalogLease("scope.lock", false, false)
 	if e != nil {
@@ -352,12 +441,34 @@ func (s scopeProofSource) readFor(recovery bool) (lockedScope, error) {
 	if recovery && t.prep != nil {
 		return lockedScope{l, t}, nil
 	}
-	dig, e := scopeDocImage(s.doc)
-	if e != nil || dig != t.current {
+	pin, e := safefs.PinCatalogDocument(s.doc)
+	if e != nil {
+		l.Close()
+		return lockedScope{}, e
+	}
+	raw, present, e := pin.Read(MaxConfigBytes)
+	pin.Close()
+	dig := chash([]byte("lc.catalog.config.v2\x00\x00"))
+	actual := map[string]Config{}
+	if e == nil && present {
+		dig = chash(append([]byte("lc.catalog.config.v2\x00\x01"), raw...))
+	}
+	if e != nil {
 		l.Close()
 		return lockedScope{}, errAuthorityUnknown
 	}
-	actual, _, e := readBoundedScopeDocument(s.doc)
+	if dig != t.current {
+		// This was a verified settled table. A directly observed unmatched
+		// document is not a reversible formatting guess: preserve rows and
+		// fence this incarnation persistently; no automatic owner repair.
+		t.quarantine = 1
+		er := (lockedScope{l, t}).persist()
+		l.Close()
+		return lockedScope{}, errors.Join(errAuthorityUnknown, er)
+	}
+	if present {
+		actual, e = parseConfigBytes(raw)
+	}
 	if e != nil || len(actual) != len(t.rows) {
 		l.Close()
 		return lockedScope{}, errAuthorityUnknown
@@ -383,7 +494,7 @@ func (l lockedScope) permits(c catalogCapture, retire bool) bool {
 		return true
 	}
 	row, ok := t.row(c.ID)
-	return ok && row.epoch == c.BindEpoch && row.digest == c.BindingDigest
+	return ok && row.epoch == c.BindEpoch && row.projection == c.Projection && row.digest == c.BindingDigest
 }
 
 var errNoDeploymentGate = errors.New("managed Catalog has no verified deployment admission")

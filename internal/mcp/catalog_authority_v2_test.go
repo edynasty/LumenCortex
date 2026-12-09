@@ -24,7 +24,7 @@ func rootTestConfig() Config {
 func rootTestCap() catalogCapture {
 	cfg := rootTestConfig()
 	d, _ := fullBindingV2(cfg)
-	return catalogCapture{Workspace: chash([]byte("workspace-A")), ID: "Catalog.Model", Kind: 0, ScopeKey: chash([]byte("global")), ScopeInc: strings.Repeat("a", 32), BindEpoch: ustr(1), Projection: ustr(1), LegacyFP: catalogFingerprint(cfg, ScopeGlobal), BindingDigest: d, TrustInc: strings.Repeat("0", 32), TrustEpoch: ustr(0), Instance: 1, Generation: 1, LiveFence: 1}
+	return catalogCapture{Workspace: chash([]byte("workspace-A")), ID: "Catalog.Model", Kind: 0, ScopeKey: chash([]byte("global")), ScopeInc: strings.Repeat("a", 32), BindEpoch: ustr(1), Projection: ustr(2), LegacyFP: catalogFingerprint(cfg, ScopeGlobal), BindingDigest: d, TrustInc: strings.Repeat("0", 32), TrustEpoch: ustr(0), Instance: 1, Generation: 1, LiveFence: 1}
 }
 func rootTestOpen(t *testing.T, path string) rootJournal {
 	t.Helper()
@@ -41,7 +41,7 @@ func rootTestOpen(t *testing.T, path string) rootJournal {
 			t.Fatal(e)
 		}
 		t.Cleanup(func() { root.Close() })
-		pair[idx] = scopeProofSource{root, chash([]byte(name)), idx, filepath.Join(path, name+".json")}
+		pair[idx] = scopeProofSource{fs: root, key: chash([]byte(name)), kind: idx, doc: filepath.Join(path, name+".json")}
 	}
 	key, e := catalogRootIdentity(path)
 	if e != nil {
@@ -80,8 +80,8 @@ func rootFixtureV2(t *testing.T) (string, rootJournal) {
 		}
 		if i == 0 {
 			cap := rootTestCap()
-			tab.inc, tab.high = cap.ScopeInc, 1
-			tab.rows = []scopeRowV2{{cap.ID, cap.BindEpoch, cap.BindingDigest, 0}}
+			tab.inc, tab.high = cap.ScopeInc, 2
+			tab.rows = []scopeRowV2{{cap.ID, cap.BindEpoch, cap.Projection, cap.BindingDigest, 0}}
 		}
 		lock, e := src.fs.TryCatalogLease("scope.lock", true, false)
 		if e != nil {
@@ -350,13 +350,13 @@ func TestD5ScopeSemanticBoundary(t *testing.T) {
 		t.Fatal(e)
 	}
 	for i := 1; i <= 64; i++ {
-		s.rows = append(s.rows, scopeRowV2{fmt.Sprintf("%064x", i), ustr(uint64(i)), h, 0})
+		s.rows = append(s.rows, scopeRowV2{fmt.Sprintf("%064x", i), ustr(uint64(i)), ustr(uint64(64 + i)), h, 0})
 	}
-	s.high = 129
+	s.high = 257
 	s.state = 1
-	s.prep = &scopePrepareV2{state: 1, prev: h, target: chash([]byte("next")), txn: ustr(65)}
+	s.prep = &scopePrepareV2{state: 1, prev: h, target: chash([]byte("next")), txn: ustr(129)}
 	for i := 1; i <= 64; i++ {
-		s.prep.rows = append(s.prep.rows, scopeRowV2{fmt.Sprintf("%064x", i), ustr(uint64(65 + i)), chash([]byte("new binding")), 0})
+		s.prep.rows = append(s.prep.rows, scopeRowV2{fmt.Sprintf("%064x", i), ustr(uint64(129 + i)), ustr(uint64(193 + i)), chash([]byte("new binding")), 0})
 	}
 	raw, e := s.encode()
 	if e != nil {

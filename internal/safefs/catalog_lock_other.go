@@ -5,6 +5,7 @@ package safefs
 func PhysicalCatalogDirectory(string) (string, error) { return "", errUnsupported }
 func ResyncDocument(string, []byte) error             { return errUnsupported }
 
+func (*Root) ConfirmCatalogAbsent(string) error            { return errUnsupported }
 func (*Root) SettleCatalogImage(string, string, int) error { return errUnsupported }
 func (*Root) InstallCatalogImage(string, *CatalogLease, string, int, string, int) (Publication, error) {
 	p := Publication{}

@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"github.com/edynasty/LumenCortex/internal/safefs"
-	"io"
-	"os"
 )
 
 // Scope transactions below are for a fully enrolled and locked, trust-independent
@@ -158,24 +156,36 @@ func (j rootJournal) saveScope(ctx context.Context, target []byte, expected stri
 // non-publication witness. It owns the original prepared transaction and
 // proves the target file and parent durability before moving forward.
 func (j rootJournal) reconcileScopeOne(ctx context.Context) error {
+	return j.reconcileScopeKind(ctx, 0)
+}
+func (j rootJournal) reconcileScopeKind(ctx context.Context, k int) error {
 	if j.docs == nil {
 		return errNoDeploymentGate
 	}
-	g, e := j.docs.holdFor(0)
+	g, e := j.docs.holdFor(k)
 	if e != nil {
 		return e
 	}
 	defer g.close()
-	l := g.byKind[0]
+	l := g.byKind[k]
 	t := l.t
 	if t.prep == nil {
 		return nil
 	}
 	q := t.prep
-	src := j.docs[0]
-	doc, e := scopeDocImage(src.doc)
+	src := j.docs[k]
+	pin, e := safefs.PinCatalogDocument(src.doc)
 	if e != nil {
 		return e
+	}
+	defer pin.Close()
+	raw, present, e := pin.Read(MaxConfigBytes)
+	if e != nil {
+		return e
+	}
+	doc := chash([]byte("lc.catalog.config.v2\x00\x00"))
+	if present {
+		doc = chash(append([]byte("lc.catalog.config.v2\x00\x01"), raw...))
 	}
 	x, e := j.open(ctx)
 	if e != nil {
@@ -199,16 +209,10 @@ func (j rootJournal) reconcileScopeOne(ctx context.Context) error {
 		if doc != q.target {
 			return errAuthorityUnknown
 		}
-		f, e := os.Open(src.doc)
-		if e != nil {
-			return e
-		}
-		raw, e := io.ReadAll(io.LimitReader(f, MaxConfigBytes+1))
-		f.Close()
-		if e != nil || len(raw) > MaxConfigBytes || chash(append([]byte("lc.catalog.config.v2\x00\x01"), raw...)) != q.target {
+		if !present {
 			return errAuthorityUnknown
 		}
-		if e = safefs.ResyncDocument(src.doc, raw); e != nil {
+		if e = pin.Resync(raw); e != nil {
 			return e
 		}
 		if t.state != 3 {

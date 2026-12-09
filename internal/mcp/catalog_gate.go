@@ -21,9 +21,8 @@ type CatalogInspection struct {
 // Namespace presence is a reason to SUPPRESS fallback. It is never proof of
 // permission to admit, migrate, overwrite or interpret an unknown authority.
 func legacyCatalogBlocked(dir string) (bool, string) {
-	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
-		return true, "R_UNSUPPORTED_FS"
-	}
+	// An unsupported OS cannot admit v2. In the absence of any managed
+	// residue it keeps its separate pre-upgrade legacy behavior.
 	for _, name := range []string{"v2", ".v1-quarantine"} {
 		if _, e := os.Lstat(filepath.Join(dir, name)); e == nil {
 			return true, "v2 or preserved-state namespace present"

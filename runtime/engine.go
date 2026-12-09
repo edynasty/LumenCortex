@@ -297,6 +297,18 @@ func Open(opts Options) (*Engine, error) {
 // database a newer binary migrated, and ErrDatabaseInUse when other processes keep the workspace
 // open for the whole wait.
 func OpenContext(ctx context.Context, opts Options) (*Engine, error) {
+	return openContextWithCatalogDeployment(ctx, opts, nativeCatalogDeployment)
+}
+
+// Kept private: no Host/Options/CLI/environment grant can substitute for a
+// platform owner issuing a verified exclusion. A controlled test may exercise
+// the common Engine startup body, but never installs a resolver in this entrypoint.
+type catalogDeploymentResolver func(context.Context, string, string, string, string, string) (*mcp.CatalogParticipantSet, error)
+
+func nativeCatalogDeployment(context.Context, string, string, string, string, string) (*mcp.CatalogParticipantSet, error) {
+	return nil, nil
+}
+func openContextWithCatalogDeployment(ctx context.Context, opts Options, resolve catalogDeploymentResolver) (*Engine, error) {
 	workspace, loc, err := locateState(ctx, opts)
 	if err != nil {
 		return nil, err
@@ -360,7 +372,6 @@ func OpenContext(ctx context.Context, opts Options) (*Engine, error) {
 	// Tool catalogs are remembered under the state directory, so a run can offer a server's tools
 	// without starting it (ADR-0021 §3). A server the registry stops by itself (idle timeout, crash) is
 	// reported like an explicit stop.
-	mcpRegistry.SetStateDir(filepath.Join(repoDir, "mcp-catalog"))
 	mcpRegistry.SetProjectTrust(func() bool {
 		cfg, err := config.Load(workspace)
 		if err != nil {
@@ -368,6 +379,20 @@ func OpenContext(ctx context.Context, opts Options) (*Engine, error) {
 		}
 		return cfg.Effective().Trusted
 	})
+	catalogDir := filepath.Join(repoDir, "mcp-catalog")
+	var participating *mcp.CatalogParticipantSet
+	var catalogStartupErr error
+	if loc.Mode == StateExternal && globalMCPPath != "" && resolve != nil {
+		participating, err = resolve(ctx, workspace, catalogDir, globalMCPPath, filepath.Join(workspace, legacyDirName, "mcp.json"), filepath.Join(skillGlobalDir, config.FileName))
+	}
+	if err != nil {
+		mcpRegistry.DisableManagedCatalog(err)
+		catalogStartupErr = err
+	} else if ce := mcpRegistry.ActivateCatalog(ctx, catalogDir, participating); ce != nil {
+		catalogStartupErr = ce
+		// Operational Catalog failure is advisory; live discovery/Engine still work.
+		// registry keeps independently observable diagnostics rather than external debt.
+	}
 	// Skills come from LumenCortex's own directories and, read in place, from the cross-agent ones
 	// other tools install into (~/.agents/skills, ~/.claude/skills and the workspace's).
 	home, _ := os.UserHomeDir()
@@ -420,6 +445,7 @@ func OpenContext(ctx context.Context, opts Options) (*Engine, error) {
 	if diagLog != nil {
 		engine.log = diagLog.Logger()
 	}
+	engine.reportCatalogCleanup("workspace.open", catalogStartupErr)
 	// One editing engine per workspace: a session's read snapshots and the collaboration layer's write
 	// leases outlive a run. Each commit carries its toolset's path guard (editing.Plan.Host), so this
 	// engine never writes through a guard of its own.

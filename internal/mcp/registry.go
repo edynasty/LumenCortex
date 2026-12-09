@@ -190,7 +190,9 @@ type Registry struct {
 	// host can publish the event. It is called without the registry lock held.
 	onStop func(serverID, workspace, reason string)
 
-	stateMu sync.RWMutex
+	managed  atomic.Pointer[CatalogParticipantSet]
+	liveOnly atomic.Bool
+	stateMu  sync.RWMutex
 	// stateDir is where tool catalogs are persisted; empty keeps them in memory only.
 	stateDir       string
 	stateDirFrozen bool
@@ -231,6 +233,10 @@ type Registry struct {
 	catalogRecs             map[string]*catalogRecord
 	unverifiedScopeFallback map[string]bool
 	catalogHealthErr        string
+	managedHealthErr        string
+	managedErrSeq           uint64
+	managedChecked          [4]uint64
+	managedOps              sync.WaitGroup
 	maxCatalogSlots         int
 
 	// closed is set by Close: no server may be created, started or reconfigured afterwards, and
@@ -387,6 +393,7 @@ func (r *Registry) SetStateDir(dir string) {
 	r.catalogDiskMu.Unlock()
 	r.mu.Unlock()
 	if why != "" {
+		r.liveOnly.Store(true)
 		r.catalogAuthMu.Lock()
 		r.catalogHealthErr = fmt.Sprintf("%s managed cold persistence unavailable: %s", catalogPersistErrPrefix, why)
 		r.catalogAuthMu.Unlock()
@@ -539,7 +546,7 @@ func (r *Registry) UpsertScope(scope string, cfg Config) error {
 	// CLI/Embedded writers and Daemon SaveConfigFileCAS never suffer lost updates or deadlocks.
 	var diskConfigs map[string]Config
 	if path != "" {
-		diskConfigs, err = mutateConfigFileLocked(path, func(disk map[string]Config) error {
+		diskConfigs, err = mutateScoped(scope, path, func(disk map[string]Config) error {
 			if _, exists := disk[cfg.ID]; !exists && len(disk) >= MaxServers {
 				return errors.New("mcp server configuration limit exceeded")
 			}
@@ -551,6 +558,7 @@ func (r *Registry) UpsertScope(scope string, cfg Config) error {
 		}
 	}
 
+	managedErr := r.managedTrigger(context.Background())
 	trustSeq, trusted := r.sampleProjectTrust()
 	r.mu.Lock()
 	if r.closed {
@@ -578,6 +586,7 @@ func (r *Registry) UpsertScope(scope string, cfg Config) error {
 	// reconciling disk catalogs under catalogDiskMu so any in-flight writer is fenced atomically
 	// at its commit gate before rerecord/forget runs.
 	stopped, catErr := r.applyScopeImageLocked(scope, next, effTrusted)
+	catErr = errors.Join(catErr, managedErr)
 	link := r.linkLocked(scope, stopped)
 	r.mu.Unlock()
 	// A process the old entry started is closed outside the registry lock, after the sessions it opened:
@@ -606,7 +615,7 @@ func (r *Registry) DeleteScope(scope, id string) error {
 
 	var diskConfigs map[string]Config
 	if path != "" {
-		diskConfigs, err = mutateConfigFileLocked(path, func(disk map[string]Config) error {
+		diskConfigs, err = mutateScoped(scope, path, func(disk map[string]Config) error {
 			delete(disk, id)
 			return nil
 		})
@@ -615,6 +624,7 @@ func (r *Registry) DeleteScope(scope, id string) error {
 		}
 	}
 
+	managedErr := r.managedTrigger(context.Background())
 	trustSeq, trusted := r.sampleProjectTrust()
 	r.mu.Lock()
 	if r.closed {
@@ -637,6 +647,7 @@ func (r *Registry) DeleteScope(scope, id string) error {
 	// Remove only the catalogs fingerprinted for deleted entries so a shadowed server in the
 	// other scope keeps its own catalog intact (MCP-002).
 	stopped, catErr := r.applyScopeImageLocked(scope, next, effTrusted)
+	catErr = errors.Join(catErr, managedErr)
 	link := r.linkLocked(scope, stopped)
 	r.mu.Unlock()
 	claimErr := r.claim(link)
@@ -684,6 +695,7 @@ func (r *Registry) PrepareReloadScopeResult(scope string, configs map[string]Con
 // once, before the link is done, even when shutdown or a subsequent operation claims it first.
 func (r *Registry) PrepareReloadScopeObserved(scope string, configs map[string]Config, observe func(error)) (func() CleanupResult, error) {
 	// Sample dynamic project trust strictly OUTSIDE r.mu.
+	managedErr := r.managedTrigger(context.Background())
 	trustSeq, trusted := r.sampleProjectTrust()
 
 	// A scope this registry never had a layer for has nothing to apply, so it stays nil-equivalent even
@@ -708,6 +720,7 @@ func (r *Registry) PrepareReloadScopeObserved(scope string, configs map[string]C
 	}
 	effTrusted := r.acceptTrustObservationLocked(trustSeq, trusted)
 	stopped, catErr := r.applyScopeImageLocked(scope, next, effTrusted)
+	catErr = errors.Join(catErr, managedErr)
 	link := r.linkLocked(scope, stopped)
 	if catErr != nil && observe != nil {
 		link.publishCatalogFailure = func() { observe(catErr) }
@@ -1112,6 +1125,7 @@ func (r *Registry) Start(ctx context.Context, id, workspace string) (Status, err
 	if err != nil {
 		return Status{}, err
 	}
+	r.managedTrigger(ctx)
 	if _, err := srv.ensure(ctx); err != nil {
 		return Status{}, err
 	}
@@ -1140,6 +1154,7 @@ func (r *Registry) Stop(id, workspace string) error {
 	}
 	r.mu.Unlock()
 	claimErr := r.claim(link)
+	r.managedTrigger(context.Background())
 	if retryPath != "" {
 		r.retryPendingRetirementsForPaths([]string{retryPath})
 	}
@@ -1155,6 +1170,7 @@ func (r *Registry) StopWorkspace(ctx context.Context, workspace string) {
 	if err != nil {
 		return
 	}
+	defer r.managedTrigger(ctx)
 	prefix := workspace + "\x00"
 	r.mu.Lock()
 	servers := make([]*server, 0)
@@ -1254,6 +1270,9 @@ func (r *Registry) States(workspace string) ([]ServerState, error) {
 				entry.lastErr = diag
 			}
 		}
+		if entry.lastErr == "" && (r.liveOnly.Load() || r.managed.Load() != nil) {
+			entry.lastErr = r.catalogHealthDiagnostic()
+		}
 		snapshots = append(snapshots, entry)
 	}
 	r.mu.Unlock()
@@ -1325,6 +1344,7 @@ func (r *Registry) RefreshTools(ctx context.Context, id, workspace string) ([]To
 	if err != nil {
 		return nil, err
 	}
+	r.managedTrigger(ctx)
 	return srv.refreshTools(ctx)
 }
 
@@ -1585,7 +1605,7 @@ func (r *Registry) CallAgentTool(ctx context.Context, req AgentCallRequest) (Cal
 		if preCurrent != nil {
 			knownTools = preLiveTools
 			knownSource = ToolSourceLive
-		} else if preCatalogSet {
+		} else if preCatalogSet && !r.liveOnly.Load() && r.managed.Load() == nil {
 			catPath := r.catalogPathFast(srv.key, preCfg)
 			if !r.isCatalogMemorySuppressed(catPath, preScope, preCatalogRev) {
 				knownTools = preCatalog
@@ -1982,6 +2002,13 @@ func (r *Registry) CloseResult() CleanupResult {
 	// writers have been joined, while cfgLife is still intact for authorization. Keep any
 	// unresolved retirement error distinct from HP2 external-resource failures (r.failures).
 	retireErr := r.settlePendingRetirementsAtClose()
+	if d := r.managed.Load(); d != nil {
+		r.managedOps.Wait() // new admissions were stopped under r.mu above
+		retireErr = errors.Join(retireErr, r.recoverManaged(context.Background(), d))
+		r.liveOnly.Store(true)
+		r.managed.CompareAndSwap(d, nil)
+		d.Close()
+	}
 	result := cleanupResult(errors.Join(r.failuresAll()...), retireErr)
 
 	r.mu.Lock()
@@ -2024,23 +2051,18 @@ func configDigest(raw []byte) string {
 // ReadConfigDocument reads and validates an mcp.json file and returns its validated servers map and
 // "sha256:..." CAS digest. A missing file returns an empty map and empty digest.
 func ReadConfigDocument(path string) (map[string]Config, string, error) {
-	raw, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		return map[string]Config{}, "", nil
-	}
-	if err != nil {
-		return nil, "", err
-	}
-	configs, err := parseConfigBytes(raw)
-	if err != nil {
-		return nil, "", err
-	}
-	return configs, configDigest(raw), nil
+	return readBoundedScopeDocument(path)
 }
 
 // SaveConfigCAS validates servers and writes mcp.json atomically under an advisory lock and
 // optimistic CAS digest check (HP-P2 C7 single-writer coordinator).
-func SaveConfigCAS(path string, servers map[string]Config, expectedDigest string) (digest string, retErr error) {
+func SaveConfigCAS(path string, servers map[string]Config, expected string) (string, error) {
+	return saveScopeCAS(path, servers, expected, false)
+}
+func SaveProjectConfigCAS(path string, servers map[string]Config, expected string) (string, error) {
+	return saveScopeCAS(path, servers, expected, true)
+}
+func saveScopeCAS(path string, servers map[string]Config, expectedDigest string, project bool) (digest string, retErr error) {
 	p := safefs.NewPublication(path, expectedDigest, "")
 	// A validation, lock or CAS failure before PublishDocument cannot have
 	// changed the target or detached a live resource for this invocation.
@@ -2103,8 +2125,13 @@ func SaveConfigCAS(path string, servers map[string]Config, expectedDigest string
 	if err != nil {
 		return "", err
 	}
-	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
-		abs = resolved
+	if project && typedProjectScope(abs) {
+		prepublish = false
+		return projectCASBytes(abs, raw, expectedDigest)
+	}
+	abs, err = scopeWriteTarget(abs)
+	if err != nil {
+		return "", err
 	}
 	p.Document, p.Target = abs, configDigest(raw)
 	unlock, err := lockMCPConfigFile(abs)
@@ -2113,16 +2140,24 @@ func SaveConfigCAS(path string, servers map[string]Config, expectedDigest string
 	}
 	defer unlock()
 
-	curDigest := ""
-	if curRaw, rerr := os.ReadFile(abs); rerr == nil {
-		curDigest = configDigest(curRaw)
-	} else if !os.IsNotExist(rerr) {
+	b, there, rerr := boundedScopeBytes(abs)
+	if rerr != nil {
 		return "", rerr
+	}
+	curDigest := ""
+	if there {
+		curDigest = configDigest(b)
 	}
 	if curDigest != expectedDigest {
 		return "", ErrConfigConflict
 	}
 	prepublish = false
+	if used, q, e := writeEnrolledScope(context.Background(), abs, raw, expectedDigest); used {
+		if e != nil {
+			return "", e
+		}
+		return q.Target, nil
+	}
 	p, err = safefs.PublishDocument(p, raw)
 	if err != nil {
 		return "", err
@@ -2155,14 +2190,8 @@ func lockMCPConfigFile(path string) (func(), error) {
 }
 
 func loadConfigFile(path string) (map[string]Config, error) {
-	raw, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		return make(map[string]Config), nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return parseConfigBytes(raw)
+	c, _, e := readBoundedScopeDocument(path)
+	return c, e
 }
 
 func parseConfigBytes(raw []byte) (map[string]Config, error) {
@@ -2223,7 +2252,14 @@ func validateTools(cfg Config) error {
 }
 
 func saveConfigFile(path string, configs map[string]Config) error {
-	p := safefs.NewPublication(path, "", "")
+	_, expected, e := readBoundedScopeDocument(path)
+	if e != nil {
+		return e
+	}
+	return saveConfigFileExpected(path, configs, expected)
+}
+func saveConfigFileExpected(path string, configs map[string]Config, expected string) error {
+	p := safefs.NewPublication(path, expected, "")
 	if strings.TrimSpace(path) == "" {
 		return p.Rejected("target-name", errors.New("mcp config path is unavailable"))
 	}
@@ -2243,6 +2279,9 @@ func saveConfigFile(path string, configs map[string]Config) error {
 		return p.Rejected("size", errors.New("mcp configuration exceeds runtime limit"))
 	}
 	p.Target = configDigest(raw)
+	if handled, _, e := writeEnrolledScope(context.Background(), path, raw, expected); handled {
+		return e
+	}
 	_, err = safefs.PublishDocument(p, raw)
 	return err
 }
@@ -2254,22 +2293,23 @@ func mutateConfigFileLocked(path string, mutate func(disk map[string]Config) err
 	if err != nil {
 		return nil, err
 	}
-	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
-		abs = resolved
+	abs, err = scopeWriteTarget(abs)
+	if err != nil {
+		return nil, err
 	}
 	unlock, err := lockMCPConfigFile(abs)
 	if err != nil {
 		return nil, err
 	}
 	defer unlock()
-	disk, err := loadConfigFile(abs)
+	disk, expected, err := readBoundedScopeDocument(abs)
 	if err != nil {
 		return nil, err
 	}
 	if err := mutate(disk); err != nil {
 		return nil, err
 	}
-	if err := saveConfigFile(abs, disk); err != nil {
+	if err := saveConfigFileExpected(abs, disk, expected); err != nil {
 		return nil, err
 	}
 	return disk, nil

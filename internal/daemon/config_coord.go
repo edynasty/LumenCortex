@@ -128,7 +128,11 @@ func (d *Daemon) handleConfigPatch(ctx context.Context, client *AuthenticatedCli
 	digest := PlainIntentDigest(hostapi.MethodConfigPatch, client.ClientID, req.Params)
 	return d.RunGlobalDurable(ctx, client, hostapi.MethodConfigPatch, req, digest, func(effect *GlobalEffect) (any, error) {
 		d.coordMu.Lock()
-		newDigest, saveErr := config.Save(targetPath, parsed, p.ExpectedDigest)
+		saveConfig := config.Save
+		if p.ScopeKind == hostapi.ConfigScopeWorkspace {
+			saveConfig = config.SaveWorkspace
+		}
+		newDigest, saveErr := saveConfig(targetPath, parsed, p.ExpectedDigest)
 		if saveErr != nil {
 			d.coordMu.Unlock()
 			// Opus O03: errors strictly before atomic rename publish (ErrSaveUnpublished) leave the
@@ -393,6 +397,9 @@ func (d *Daemon) handleMCPConfigUpdate(ctx context.Context, client *Authenticate
 		}
 		effect.MarkInProgress()
 		save := mcp.SaveConfigCAS
+		if scope == mcp.ScopeProject {
+			save = mcp.SaveProjectConfigCAS
+		}
 		if d.testMCPSave != nil {
 			save = d.testMCPSave
 		}

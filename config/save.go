@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -57,6 +58,27 @@ func Save(path string, cfg File, expectedDigest string) (string, error) {
 	if err != nil {
 		return "", p.Rejected("resolve-target", err)
 	}
+	// Check the authorized document's fixed original entry BEFORE any legacy
+	// final-component resolution. An enrolled writer must use the pinned leaf.
+	original := path
+	if d, e := filepath.EvalSymlinks(filepath.Dir(path)); e == nil {
+		original = filepath.Join(d, filepath.Base(path))
+	}
+	if t, exists, e := participatingGlobal(original); e != nil {
+		return "", p.Rejected("trust-participant", e)
+	} else if exists {
+		defer t.Close()
+		u, e := lockSave(original)
+		if e != nil {
+			return "", p.Rejected("lock", e)
+		}
+		defer u()
+		q, e := t.save(context.Background(), raw, expectedDigest)
+		if e != nil {
+			return "", e
+		}
+		return q.Target, nil
+	}
 	if resolved, err := filepath.EvalSymlinks(path); err == nil {
 		path = resolved
 	}
@@ -71,6 +93,16 @@ func Save(path string, cfg File, expectedDigest string) (string, error) {
 			return "", p.Conflict(err)
 		}
 		return "", p.Rejected("read-current", err)
+	}
+	if t, exists, e := participatingGlobal(path); e != nil {
+		return "", p.Rejected("trust-participant", e)
+	} else if exists {
+		defer t.Close()
+		q, e := t.save(context.Background(), raw, expectedDigest)
+		if e != nil {
+			return "", e
+		}
+		return q.Target, nil
 	}
 	p, err = safefs.PublishDocument(p, raw)
 	if err != nil {

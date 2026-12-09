@@ -193,6 +193,22 @@ func (c *Root) ReadAndSyncCatalog(rel, digest string, n int) ([]byte, error) {
 
 // SettleCatalogImage requires the caller's root lock and matched retirement
 // identity. Even ENOENT requires a real parent-directory synchronization.
+func (c *Root) ConfirmCatalogAbsent(rel string) error {
+	d, name, e := c.catalogPositiveParent(rel)
+	if e != nil {
+		return e
+	}
+	defer d.Close()
+	var st unix.Stat_t
+	e = unix.Fstatat(int(d.Fd()), name, &st, unix.AT_SYMLINK_NOFOLLOW)
+	if !errors.Is(e, unix.ENOENT) {
+		if e != nil {
+			return e
+		}
+		return ErrCatalogIdentity
+	}
+	return d.Sync()
+}
 func (c *Root) SettleCatalogImage(rel, digest string, n int) error {
 	d, name, e := c.catalogPositiveParent(rel)
 	if e != nil {
