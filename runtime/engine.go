@@ -115,10 +115,11 @@ type Options struct {
 type Engine struct {
 	// shutdownDone is closed when the one teardown started by Close or Shutdown finishes; closeErr is written before
 	// that close. Both are guarded by runsMu, which also counts jobAdmissions in flight.
-	shutdownDone  chan struct{}
-	shutdownInv   ShutdownInventory
-	closeErr      error
-	jobAdmissions int
+	shutdownDone    chan struct{}
+	shutdownInv     ShutdownInventory
+	closeErr        error // release/teardown result; published before shutdownDone closes
+	closeCatalogErr error // advisory MCP catalog outcome; reported separately from release proof
+	jobAdmissions   int
 	// jobAdmissionRevision changes whenever an admission starts or finishes, under runsMu.
 	jobAdmissionRevision      uint64
 	workspace                 string
@@ -578,6 +579,9 @@ func (e *Engine) Close() error {
 	done := e.beginShutdownLocked()
 	e.runsMu.Unlock()
 	<-done
+	if e.closeCatalogErr != nil {
+		return errors.Join(e.closeErr, e.closeCatalogErr)
+	}
 	return e.closeErr
 }
 
@@ -637,7 +641,10 @@ func (e *Engine) close() error {
 	e.lspRetiring.Wait()
 	closeErr = errors.Join(closeErr, e.lspRetireErr)
 	if e.mcpRegistry != nil {
-		closeErr = errors.Join(closeErr, e.mcpRegistry.Close())
+		result := e.mcpRegistry.CloseResult()
+		closeErr = errors.Join(closeErr, result.ReleaseErr)
+		e.closeCatalogErr = result.CatalogErr
+		e.reportCatalogCleanup("workspace.close", result.CatalogErr)
 	}
 	// The job manager goes before the store: Close cancels the jobs this Engine runs and records their
 	// state while the database is still open.
@@ -690,6 +697,30 @@ func (e *Engine) PrepareReloadMCPConfig(scope string, configs map[string]mcp.Con
 		return nil, mcp.ErrScopeUnavailable
 	}
 	return e.mcpRegistry.PrepareReloadScope(scope, configs)
+}
+
+// PrepareMCPReloadRelease is the two-phase reload for owners of durable external cleanup
+// obligations. Only release errors invalidate their proof. The registry still retains failed
+// catalog retirements for its bounded retries, and diagnostics identify the cache failure.
+func (e *Engine) PrepareMCPReloadRelease(scope string, configs map[string]mcp.Config) (func() error, error) {
+	if e.mcpRegistry == nil {
+		return nil, mcp.ErrScopeUnavailable
+	}
+	finish, err := e.mcpRegistry.PrepareReloadScopeResult(scope, configs)
+	if err != nil {
+		return nil, err
+	}
+	return func() error {
+		result := finish()
+		e.reportCatalogCleanup("mcp.config.update", result.CatalogErr)
+		return result.ReleaseErr
+	}, nil
+}
+
+func (e *Engine) reportCatalogCleanup(operation string, err error) {
+	if err != nil && e.log != nil {
+		e.log.Error("mcp.catalog.persistence_failed", "operation", operation, "error", err)
+	}
 }
 
 // Health reports the Engine's state. The agent limit is the configured one when the configuration

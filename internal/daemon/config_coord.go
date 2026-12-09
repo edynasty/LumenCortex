@@ -399,7 +399,7 @@ func (d *Daemon) handleMCPConfigUpdate(ctx context.Context, client *Authenticate
 		}
 		releases := make([]prepared, 0, len(engines))
 		for _, eng := range engines {
-			finish, err := eng.PrepareReloadMCPConfig(scope, servers)
+			finish, err := eng.PrepareMCPReloadRelease(scope, servers)
 			if errors.Is(err, mcp.ErrScopeUnavailable) {
 				effect.verifyCleanup(eng)
 			} else if err == nil {

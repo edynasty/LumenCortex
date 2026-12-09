@@ -231,9 +231,9 @@ type Registry struct {
 
 	// closed is set by Close: no server may be created, started or reconfigured afterwards, and
 	// closeDone closes once Close has joined every release it took and every one it inherited.
-	closed    bool
-	closeDone chan struct{}
-	closeErr  error
+	closed      bool
+	closeDone   chan struct{}
+	closeResult CleanupResult
 	// chain is the tail of the release chain: clients detached from the lifecycle table, closed
 	// outside every lock. A later reload claims it before it reports, and Close claims it, so a
 	// detached client never outlives the operation that detached it or the shutdown that joined it.
@@ -627,11 +627,35 @@ func (r *Registry) DeleteScope(scope, id string) error {
 // save (HP-P2 C7 daemon coordinator) and detaches the servers the new document removed or changed.
 // It returns the finish that closes those detached clients exactly once, outside every registry lock,
 // so the caller can keep its own coordination lock out of the resource close. Until finish returns the
-// release is part of this registry's chain, which Close and every later reload join: a finish error is
-// the reload's unverified cleanup, and no reload of the scope reports nil while an earlier one's
-// detached cleanup is unresolved. ErrScopeUnavailable is returned before any state change and has no
-// finish; ErrRegistryClosed reports a reload that raced Close.
+// release is part of this registry's chain, which Close and every later reload join. Its error
+// includes both external release and advisory catalog failures. Receipt owners must instead
+// consume PrepareReloadScopeResult. ErrScopeUnavailable and ErrRegistryClosed have no finish.
 func (r *Registry) PrepareReloadScope(scope string, configs map[string]Config) (func() error, error) {
+	finish, err := r.PrepareReloadScopeResult(scope, configs)
+	if err != nil {
+		return nil, err
+	}
+	return func() error { return finish().Err() }, nil
+}
+
+// CleanupResult separates external release proof from advisory catalog I/O, at the source of
+// both outcomes. Never infer release success by filtering an aggregate error: both can fail.
+type CleanupResult struct {
+	ReleaseErr error
+	CatalogErr error
+	combined   error
+}
+
+func cleanupResult(releaseErr, catalogErr error) CleanupResult {
+	return CleanupResult{ReleaseErr: releaseErr, CatalogErr: catalogErr, combined: errors.Join(releaseErr, catalogErr)}
+}
+
+// Err returns the full operation error, including cache diagnostics, for legacy callers.
+func (res CleanupResult) Err() error { return res.combined }
+
+// PrepareReloadScopeResult has the same cutover and finish ordering as PrepareReloadScope;
+// only the result delivered after all detached clients join is separated by responsibility.
+func (r *Registry) PrepareReloadScopeResult(scope string, configs map[string]Config) (func() CleanupResult, error) {
 	// Sample dynamic project trust strictly OUTSIDE r.mu.
 	trustSeq, trusted := r.sampleProjectTrust()
 
@@ -661,19 +685,19 @@ func (r *Registry) PrepareReloadScope(scope string, configs map[string]Config) (
 	r.mu.Unlock()
 
 	var (
-		once      sync.Once
-		finishErr error
+		once   sync.Once
+		result CleanupResult
 	)
-	finish := func() error {
+	finish := func() CleanupResult {
 		once.Do(func() {
 			// Claiming the chain closes this reload's clients and every earlier detached one, so a
 			// caller that never reached its own finish cannot leave cleanup unresolved; then the
 			// scope's retained failures decide whether the reload may report completion. Advisory
 			// catalog errors (catErr) are reported truthfully without entering HP2 r.failures.
 			r.claimChain(link)
-			finishErr = errors.Join(append(r.failuresFor(scope), catErr)...)
+			result = cleanupResult(errors.Join(r.failuresFor(scope)...), catErr)
 		})
-		return finishErr
+		return result
 	}
 	return finish, nil
 }
@@ -1874,10 +1898,12 @@ func (r *Registry) failuresAll() []error {
 
 // Close stops every server at once and waits for all of them, then joins every detached release this
 // registry inherited from a reload, delete or workspace stop that was still closing. It reports the
-// transport and bound-session failures of every release it joined: a Close that returns nil is the
-// only proof that nothing this registry ran is still alive. Close is terminal; a second call joins the
-// first instead of stopping anything again.
-func (r *Registry) Close() error {
+// transport and bound-session failures it joined and the result of the terminal catalog pass.
+// Close is terminal; a second call joins the first instead of stopping anything again.
+func (r *Registry) Close() error { return r.CloseResult().Err() }
+
+// CloseResult performs the same terminal close with separate release and catalog outcomes.
+func (r *Registry) CloseResult() CleanupResult {
 	r.mu.Lock()
 	if r.closed {
 		done := r.closeDone
@@ -1886,9 +1912,9 @@ func (r *Registry) Close() error {
 			<-done
 		}
 		r.mu.Lock()
-		err := r.closeErr
+		result := r.closeResult
 		r.mu.Unlock()
-		return err
+		return result
 	}
 	r.closed = true
 	r.closeDone = make(chan struct{})
@@ -1922,12 +1948,12 @@ func (r *Registry) Close() error {
 	// writers have been joined, while cfgLife is still intact for authorization. Keep any
 	// unresolved retirement error distinct from HP2 external-resource failures (r.failures).
 	retireErr := r.settlePendingRetirementsAtClose()
-	err := errors.Join(append(r.failuresAll(), retireErr)...)
+	result := cleanupResult(errors.Join(r.failuresAll()...), retireErr)
 
 	r.mu.Lock()
 	r.cfgLife = nil
 	r.effectiveBindings = nil
-	r.closeErr = err
+	r.closeResult = result
 	close(r.closeDone)
 	r.mu.Unlock()
 
@@ -1935,7 +1961,7 @@ func (r *Registry) Close() error {
 	r.catalogRecs = nil
 	r.unverifiedScopeFallback = nil
 	r.catalogAuthMu.Unlock()
-	return err
+	return result
 }
 
 func (r *Registry) runtimeWorkspace(workspace string) (string, error) {
