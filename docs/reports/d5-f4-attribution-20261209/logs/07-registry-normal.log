@@ -1,0 +1,6 @@
+=== RUN   TestD5AuthorityScheduleK_BoundsCorruptStateDirAndHP2Separation
+=== RUN   TestD5AuthorityScheduleK_BoundsCorruptStateDirAndHP2Separation/K5_Close_reports_unresolved_retirement_without_polluting_HP2_failures
+--- PASS: TestD5AuthorityScheduleK_BoundsCorruptStateDirAndHP2Separation (0.02s)
+    --- PASS: TestD5AuthorityScheduleK_BoundsCorruptStateDirAndHP2Separation/K5_Close_reports_unresolved_retirement_without_polluting_HP2_failures (0.02s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/mcp	0.446s

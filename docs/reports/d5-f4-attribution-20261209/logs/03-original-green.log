@@ -1,0 +1,13 @@
+=== RUN   TestCleanupAuthorityFailedMCPReleaseProtectsUpdateAndClose
+--- PASS: TestCleanupAuthorityFailedMCPReleaseProtectsUpdateAndClose (0.39s)
+=== RUN   TestSolD5CatalogIOFailureIsNotDurableResourceCleanup
+=== RUN   TestSolD5CatalogIOFailureIsNotDurableResourceCleanup/workspace_close
+    d5_f4_catalog_cleanup_receipt_test.go:111: workspace closed=true unconfirmed=false; engine shutdown=closed err=<nil>
+    d5_f4_catalog_cleanup_receipt_test.go:131: durable receipt phase=settled outcome=succeeded disposition= obligations=0
+=== RUN   TestSolD5CatalogIOFailureIsNotDurableResourceCleanup/mcp_config_update
+    d5_f4_catalog_cleanup_receipt_test.go:131: durable receipt phase=settled outcome=succeeded disposition= obligations=0
+--- PASS: TestSolD5CatalogIOFailureIsNotDurableResourceCleanup (0.47s)
+    --- PASS: TestSolD5CatalogIOFailureIsNotDurableResourceCleanup/workspace_close (0.21s)
+    --- PASS: TestSolD5CatalogIOFailureIsNotDurableResourceCleanup/mcp_config_update (0.26s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/daemon	1.829s

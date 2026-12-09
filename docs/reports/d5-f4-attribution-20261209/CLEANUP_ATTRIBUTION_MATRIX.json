@@ -1,0 +1,55 @@
+{
+  "scope": "D5 F4 only",
+  "candidate": "13d6261deb114febdcbf15fb4cf27c40ceae9f63",
+  "coverage": {
+    "entrypoints": [
+      "workspace.close",
+      "mcp.config.update"
+    ],
+    "transport": "Unix daemon RPC; loopback MCP bound-session fixture; real files and SQLite",
+    "non_root": true,
+    "mode": [
+      "Normal",
+      "Race"
+    ]
+  },
+  "matrix": [
+    {
+      "case": "success",
+      "bound_session_released": true,
+      "cache_file_after": "absent",
+      "external_obligations": 0,
+      "cache_diagnostic": false,
+      "workspace_closed": true
+    },
+    {
+      "case": "cache_only",
+      "bound_session_released": true,
+      "cache_file_after": "present",
+      "external_obligations": 0,
+      "cache_diagnostic": true,
+      "workspace_closed": true
+    },
+    {
+      "case": "release_only",
+      "bound_session_released": false,
+      "cache_file_after": "absent",
+      "external_obligations": 1,
+      "cache_diagnostic": false,
+      "workspace_closed": false
+    },
+    {
+      "case": "mixed",
+      "bound_session_released": false,
+      "cache_file_after": "present",
+      "external_obligations": 1,
+      "cache_diagnostic": true,
+      "workspace_closed": false
+    }
+  ],
+  "notes": [
+    "workspace_closed applies only to workspace.close. The configuration update remains committed in all four cases; the disposition separately reflects the external release.",
+    "All receipts were settled with exact principal, command, namespace and original result. A pending obligation was checked for exact state directory and owner PID.",
+    "No automatic cross-process retry was introduced; recovery was demonstrated by the live Registry's next terminal pass and by live rediscovery under a fresh Registry owner after repairing the filesystem."
+  ]
+}

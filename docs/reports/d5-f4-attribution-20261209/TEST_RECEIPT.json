@@ -1,0 +1,118 @@
+{
+  "scope": "F4_IMPLEMENTER_EVIDENCE_ONLY",
+  "candidate": {
+    "commit": "13d6261deb114febdcbf15fb4cf27c40ceae9f63",
+    "tree": "af8630f149150ccbd258c0f02f6b6563cdede407",
+    "parent": "ba5e8ca2c609e133b18271cb34fc01faae4f7e7b",
+    "branch": "fix/core-d5-f4-attribution-dot-astra-20261209-v1"
+  },
+  "baseline_tree": "dfd87b3c1b2337f9085006f52186338614252435",
+  "runner": {
+    "assigned_model": "gpt-6.2-astra",
+    "requested_reasoning": "max",
+    "speed": "default, no fast override",
+    "executor": "CodeBridge native project file and shell operations on Mac; no external coding agent",
+    "go": "go1.26.5 darwin/arm64",
+    "modules": "GOPROXY=off GOTOOLCHAIN=local for builds/tests"
+  },
+  "original_probe_sha256": "696f1079b39b74decec007a503bff0a1958d26c970b3380707f803b1eaf4aa0b",
+  "tests": [
+    {
+      "name": "Unmodified F4 probe on baseline",
+      "normal": "RED_EXIT_1",
+      "race": "RED_EXIT_1",
+      "logs": [
+        "01-baseline-normal.log",
+        "02-baseline-race.log"
+      ]
+    },
+    {
+      "name": "Unmodified F4 plus genuine release failure on successor",
+      "normal": "PASS",
+      "logs": [
+        "03-original-green.log"
+      ]
+    },
+    {
+      "name": "New F4 matrix (2 RPCs x 4 cases)",
+      "normal": "8/8",
+      "race": "8/8",
+      "logs": [
+        "04-f4-matrix-first.log",
+        "06-daemon-normal.log",
+        "06-daemon-race.log"
+      ]
+    },
+    {
+      "name": "Selected HP2 lifecycle + cleanup authority and original F4",
+      "normal": "PASS",
+      "race": "PASS",
+      "logs": [
+        "06-daemon-normal.log",
+        "06-daemon-race.log"
+      ]
+    },
+    {
+      "name": "Registry K5: terminal catalog errors remain explicit and idempotent",
+      "normal": "PASS",
+      "race": "PASS",
+      "logs": [
+        "07-registry-normal.log",
+        "07-registry-race.log"
+      ]
+    },
+    {
+      "name": "Runtime shutdown and Registry isolated release regressions",
+      "normal": "PASS",
+      "race": "PASS",
+      "logs": [
+        "08-runtime-release-normal.log",
+        "08-runtime-release-race.log"
+      ]
+    },
+    {
+      "name": "Exact local candidate: both original F4 subtests, genuine MCP release failure, and 8 matrix cases",
+      "normal": "PASS",
+      "race": "PASS",
+      "logs": [
+        "09-exact-sha-header.log",
+        "10-exact-sha-normal.log",
+        "10-exact-sha-race.log"
+      ]
+    }
+  ],
+  "commands": [
+    {
+      "command": "go vet ./...",
+      "exit": 0
+    },
+    {
+      "command": "go build ./...",
+      "exit": 0
+    },
+    {
+      "command": "CGO_ENABLED=0 go build ./...",
+      "exit": 0
+    },
+    {
+      "command": "gofmt -l <five candidate Go files>",
+      "stdout": "",
+      "exit": 0
+    },
+    {
+      "command": "git diff --cached --check",
+      "exit": 0
+    }
+  ],
+  "not_run": [
+    "F1–F3 and H1–H6 implementation",
+    "Full-repo Normal and Race",
+    "native Windows",
+    "hosted CI",
+    "external dual review",
+    "HP2 integration, P3-C or TB2",
+    "live provider model requests"
+  ],
+  "publication": "Local only. No push, merge, tag, release, ledger edit, remote HEAD lookup or CI.",
+  "acceptance": "F4 candidate for independent review; not D5 acceptance."
+}

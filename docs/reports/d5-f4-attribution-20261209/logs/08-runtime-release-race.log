@@ -1,0 +1,34 @@
+=== RUN   TestEngineCloseFlushesAndStopsBridge
+--- PASS: TestEngineCloseFlushesAndStopsBridge (0.38s)
+=== RUN   TestShutdownRequestsConfirmationAndScopesToOwner
+--- PASS: TestShutdownRequestsConfirmationAndScopesToOwner (0.17s)
+=== RUN   TestShutdownDeadlineNeverCertifiesLiveDrain
+--- PASS: TestShutdownDeadlineNeverCertifiesLiveDrain (0.10s)
+=== RUN   TestShutdownCompletionSnapshotIsImmutable
+--- PASS: TestShutdownCompletionSnapshotIsImmutable (0.12s)
+=== RUN   TestShutdownFailureNeverConfirmsCleanup
+--- PASS: TestShutdownFailureNeverConfirmsCleanup (0.17s)
+=== RUN   TestShutdownCancelledBeforeStartDoesNotDrain
+--- PASS: TestShutdownCancelledBeforeStartDoesNotDrain (0.00s)
+=== RUN   TestShutdownSeesRunArrivingDuringInventory
+--- PASS: TestShutdownSeesRunArrivingDuringInventory (0.10s)
+=== RUN   TestShutdownRetriesJobAdmissionDuringInventory
+--- PASS: TestShutdownRetriesJobAdmissionDuringInventory (0.11s)
+PASS
+ok  	github.com/edynasty/LumenCortex/runtime	2.918s
+=== RUN   TestWorkpackBReloadPropagatesAndJoinsReleaseFailure
+--- PASS: TestWorkpackBReloadPropagatesAndJoinsReleaseFailure (0.00s)
+=== RUN   TestWorkpackBCloseJoinsDelayedReloadFinish
+--- PASS: TestWorkpackBCloseJoinsDelayedReloadFinish (0.10s)
+=== RUN   TestWorkpackBReloadJoinsEarlierScopeCleanup
+--- PASS: TestWorkpackBReloadJoinsEarlierScopeCleanup (0.10s)
+=== RUN   TestWorkpackBCloseIsTerminal
+--- PASS: TestWorkpackBCloseIsTerminal (0.02s)
+=== RUN   TestWorkpackBBoundSessionStopFailureIsReported
+--- PASS: TestWorkpackBBoundSessionStopFailureIsReported (0.00s)
+=== RUN   TestWorkpackBCloseJoinsInFlightStart
+--- PASS: TestWorkpackBCloseJoinsInFlightStart (0.13s)
+=== RUN   TestWorkpackBInFlightBindingIsNotVerifiedAtDetach
+--- PASS: TestWorkpackBInFlightBindingIsNotVerifiedAtDetach (0.00s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/mcp	1.734s

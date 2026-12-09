@@ -1,0 +1,49 @@
+=== RUN   TestCleanupAuthorityUnwritableIntentDoesNotTouchEngineOrConfig
+--- PASS: TestCleanupAuthorityUnwritableIntentDoesNotTouchEngineOrConfig (0.26s)
+=== RUN   TestCleanupAuthoritySettlementAndDischargeFaultsKeepExactOwner
+=== RUN   TestCleanupAuthoritySettlementAndDischargeFaultsKeepExactOwner/normal
+=== RUN   TestCleanupAuthoritySettlementAndDischargeFaultsKeepExactOwner/encode
+=== RUN   TestCleanupAuthoritySettlementAndDischargeFaultsKeepExactOwner/post-effect
+--- PASS: TestCleanupAuthoritySettlementAndDischargeFaultsKeepExactOwner (0.75s)
+    --- PASS: TestCleanupAuthoritySettlementAndDischargeFaultsKeepExactOwner/normal (0.25s)
+    --- PASS: TestCleanupAuthoritySettlementAndDischargeFaultsKeepExactOwner/encode (0.24s)
+    --- PASS: TestCleanupAuthoritySettlementAndDischargeFaultsKeepExactOwner/post-effect (0.26s)
+=== RUN   TestCleanupAuthorityFailedMCPReleaseProtectsUpdateAndClose
+--- PASS: TestCleanupAuthorityFailedMCPReleaseProtectsUpdateAndClose (0.27s)
+=== RUN   TestSolD5CatalogIOFailureIsNotDurableResourceCleanup
+=== RUN   TestSolD5CatalogIOFailureIsNotDurableResourceCleanup/workspace_close
+    d5_f4_catalog_cleanup_receipt_test.go:111: workspace closed=true unconfirmed=false; engine shutdown=closed err=<nil>
+    d5_f4_catalog_cleanup_receipt_test.go:131: durable receipt phase=settled outcome=succeeded disposition= obligations=0
+=== RUN   TestSolD5CatalogIOFailureIsNotDurableResourceCleanup/mcp_config_update
+    d5_f4_catalog_cleanup_receipt_test.go:131: durable receipt phase=settled outcome=succeeded disposition= obligations=0
+--- PASS: TestSolD5CatalogIOFailureIsNotDurableResourceCleanup (0.45s)
+    --- PASS: TestSolD5CatalogIOFailureIsNotDurableResourceCleanup/workspace_close (0.22s)
+    --- PASS: TestSolD5CatalogIOFailureIsNotDurableResourceCleanup/mcp_config_update (0.23s)
+=== RUN   TestD5F4CleanupAttributionMatrix
+=== RUN   TestD5F4CleanupAttributionMatrix/workspace.close/success
+=== RUN   TestD5F4CleanupAttributionMatrix/workspace.close/cache_only
+=== RUN   TestD5F4CleanupAttributionMatrix/workspace.close/release_only
+=== RUN   TestD5F4CleanupAttributionMatrix/workspace.close/mixed
+=== RUN   TestD5F4CleanupAttributionMatrix/mcp.config.update/success
+=== RUN   TestD5F4CleanupAttributionMatrix/mcp.config.update/cache_only
+=== RUN   TestD5F4CleanupAttributionMatrix/mcp.config.update/release_only
+=== RUN   TestD5F4CleanupAttributionMatrix/mcp.config.update/mixed
+--- PASS: TestD5F4CleanupAttributionMatrix (2.15s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/workspace.close/success (0.26s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/workspace.close/cache_only (0.28s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/workspace.close/release_only (0.25s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/workspace.close/mixed (0.27s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/mcp.config.update/success (0.26s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/mcp.config.update/cache_only (0.28s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/mcp.config.update/release_only (0.26s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/mcp.config.update/mixed (0.29s)
+=== RUN   TestP2FinalLifecycleCloseCleanupVerifiedInProcess
+--- PASS: TestP2FinalLifecycleCloseCleanupVerifiedInProcess (0.94s)
+=== RUN   TestP2FinalLifecycleUnverifiedCleanupSurvivesSameProcessRestart
+--- PASS: TestP2FinalLifecycleUnverifiedCleanupSurvivesSameProcessRestart (0.65s)
+=== RUN   TestP2FinalLifecycleMCPUpdateWithoutGlobalLayerSettlesClean
+--- PASS: TestP2FinalLifecycleMCPUpdateWithoutGlobalLayerSettlesClean (0.20s)
+=== RUN   TestP2FinalLifecycleInPoolObligationReleasedByVerifiedClose
+--- PASS: TestP2FinalLifecycleInPoolObligationReleasedByVerifiedClose (0.40s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/daemon	6.447s

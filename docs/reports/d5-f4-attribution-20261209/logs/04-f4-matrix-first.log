@@ -1,0 +1,20 @@
+=== RUN   TestD5F4CleanupAttributionMatrix
+=== RUN   TestD5F4CleanupAttributionMatrix/workspace.close/success
+=== RUN   TestD5F4CleanupAttributionMatrix/workspace.close/cache_only
+=== RUN   TestD5F4CleanupAttributionMatrix/workspace.close/release_only
+=== RUN   TestD5F4CleanupAttributionMatrix/workspace.close/mixed
+=== RUN   TestD5F4CleanupAttributionMatrix/mcp.config.update/success
+=== RUN   TestD5F4CleanupAttributionMatrix/mcp.config.update/cache_only
+=== RUN   TestD5F4CleanupAttributionMatrix/mcp.config.update/release_only
+=== RUN   TestD5F4CleanupAttributionMatrix/mcp.config.update/mixed
+--- PASS: TestD5F4CleanupAttributionMatrix (2.24s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/workspace.close/success (0.31s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/workspace.close/cache_only (0.32s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/workspace.close/release_only (0.28s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/workspace.close/mixed (0.25s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/mcp.config.update/success (0.26s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/mcp.config.update/cache_only (0.30s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/mcp.config.update/release_only (0.27s)
+    --- PASS: TestD5F4CleanupAttributionMatrix/mcp.config.update/mixed (0.26s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/daemon	2.876s

@@ -1,0 +1,15 @@
+=== RUN   TestSolD5CatalogIOFailureIsNotDurableResourceCleanup
+=== RUN   TestSolD5CatalogIOFailureIsNotDurableResourceCleanup/workspace_close
+    d5_f4_catalog_cleanup_receipt_test.go:111: workspace closed=false unconfirmed=true; engine shutdown=unconfirmed err=mcp catalog persistence error: mcp catalog persist failed: remove /private/tmp/lc-p2o-3558433421/home/xdg-state/lumencortex/workspaces/ws-fa657813405fc064/mcp-catalog/fa657813405fc064/fixture.json: permission denied
+    d5_f4_catalog_cleanup_receipt_test.go:113: advisory catalog I/O was reported as unconfirmed resource teardown
+    d5_f4_catalog_cleanup_receipt_test.go:131: durable receipt phase=settled outcome=succeeded disposition=cleanup_pending obligations=1
+    d5_f4_catalog_cleanup_receipt_test.go:133: completed advisory catalog I/O failure was stored as a durable resource cleanup obligation
+=== RUN   TestSolD5CatalogIOFailureIsNotDurableResourceCleanup/mcp_config_update
+    d5_f4_catalog_cleanup_receipt_test.go:131: durable receipt phase=settled outcome=succeeded disposition=cleanup_pending obligations=1
+    d5_f4_catalog_cleanup_receipt_test.go:133: completed advisory catalog I/O failure was stored as a durable resource cleanup obligation
+--- FAIL: TestSolD5CatalogIOFailureIsNotDurableResourceCleanup (0.92s)
+    --- FAIL: TestSolD5CatalogIOFailureIsNotDurableResourceCleanup/workspace_close (0.69s)
+    --- FAIL: TestSolD5CatalogIOFailureIsNotDurableResourceCleanup/mcp_config_update (0.23s)
+FAIL
+FAIL	github.com/edynasty/LumenCortex/internal/daemon	2.090s
+FAIL
