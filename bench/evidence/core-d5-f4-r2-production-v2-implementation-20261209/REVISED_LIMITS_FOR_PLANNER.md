@@ -1,0 +1,5 @@
+# Decisions needed; not granted by this checkpoint
+* Decide and version the explicit cross-process per-binding projection witness (or another formally defined semantics). Current and prepared row images both need a sequence; assert A→B→A cannot restore an old writer, while unrelated rows retain their own witness.
+* Specify and deploy an externally governed admission mechanism that excludes old binaries and unmediated direct writes before allowing a managed cold reader. Define native volume and owner/consent contracts and acceptance tests separately; no generic shell flag or marker.
+* Once granted, integrate actual default Engine, scopes, all supported Global/Project trust and config mutators, and certified retirement/recovery triggers. Repeat real cold-Registry, selected legacy, coupled-state and performance gates; do not promote this component result.
+* No authorization to alter historical files/width semantics, enable unqualified media, change API/database schemas, integrate HP2/other D5 findings, or merge any branch is inferred.

@@ -1,0 +1,13 @@
+{
+  "code": "63c00f9082c25bed6be6b89ee276db4253410185",
+  "tree": "2dd581d19bfb737881df2bc50bbb0d884eb864cc",
+  "status": "NOT_RUN",
+  "pushed": false,
+  "dispatch": false,
+  "runId": null,
+  "checkoutCommit": null,
+  "checkoutTree": null,
+  "reason": "Incomplete local checkpoint; worker prohibited from remote writes. No prior or other-branch receipt is transferable.",
+  "nativeWindows": "NOT_RUN",
+  "fullRepositoryRace": "NOT_RUN"
+}

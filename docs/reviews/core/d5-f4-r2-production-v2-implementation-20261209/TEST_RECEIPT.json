@@ -1,0 +1,253 @@
+{
+  "codeCommit": "63c00f9082c25bed6be6b89ee276db4253410185",
+  "tree": "2dd581d19bfb737881df2bc50bbb0d884eb864cc",
+  "parent": "a461ff7d8caa419a48cf40f0c376f4d653be908c",
+  "branch": "feat/core-d5-f4-r2-authority-v2-implementation-20261209",
+  "verdict": "HOLD_PARTIAL_LOCAL_CHECKPOINT",
+  "baselineEvidenceCommit": "b0ced5974bde181c2ff0513fdc55f60b13da30c4",
+  "exactShaSelectedTestGroups": [
+    {
+      "mode": "normal",
+      "namedTopLevelPasses": [
+        "TestD5CatalogMaintenanceReadOnly",
+        "TestD5ManagedTrustContinuity",
+        "TestD5TrustWireStates",
+        "TestD5TrustSemanticBoundary",
+        "TestD5TrustJournalProcessRestart",
+        "TestSolD5CatalogIOFailureIsNotDurableResourceCleanup",
+        "TestD5F4CleanupAttributionMatrix",
+        "TestD5F4R2PublicationReceipts",
+        "TestD5F4R2ReleaseWitnessIsPerRegisteredEngine",
+        "TestD5RootRetirementRestart",
+        "TestD5RootPreemptedCatalogProcess",
+        "TestD5ScopeRestartOutcomeEvidence",
+        "TestD5ScopeSemanticBoundary",
+        "TestD5RootCapacityAndBasename",
+        "TestD5StagingLeaseOwnership",
+        "TestD5CanonicalAuthorityRejectsNoncanonical",
+        "TestD5NestedMetadataDoesNotChangeConfigOutcome",
+        "TestD5CheckedDocumentPhysicalOutcomes",
+        "TestD5F4R1PublicationLifecycle",
+        "TestD5F4R1ShutdownJoinsStartedPublication",
+        "TestD5F4R2ExplicitSameServiceRecovery",
+        "TestD5F4R2RemovedServiceReconstructionEvidence"
+      ],
+      "count": 22
+    },
+    {
+      "mode": "race",
+      "namedTopLevelPasses": [
+        "TestD5CatalogMaintenanceReadOnly",
+        "TestD5ManagedTrustContinuity",
+        "TestD5TrustWireStates",
+        "TestD5TrustSemanticBoundary",
+        "TestD5TrustJournalProcessRestart",
+        "TestSolD5CatalogIOFailureIsNotDurableResourceCleanup",
+        "TestD5F4CleanupAttributionMatrix",
+        "TestD5F4R2PublicationReceipts",
+        "TestD5F4R2ReleaseWitnessIsPerRegisteredEngine",
+        "TestD5RootRetirementRestart",
+        "TestD5RootPreemptedCatalogProcess",
+        "TestD5ScopeRestartOutcomeEvidence",
+        "TestD5ScopeSemanticBoundary",
+        "TestD5RootCapacityAndBasename",
+        "TestD5StagingLeaseOwnership",
+        "TestD5CanonicalAuthorityRejectsNoncanonical",
+        "TestD5NestedMetadataDoesNotChangeConfigOutcome",
+        "TestD5CheckedDocumentPhysicalOutcomes",
+        "TestD5F4R1PublicationLifecycle",
+        "TestD5F4R1ShutdownJoinsStartedPublication",
+        "TestD5F4R2ExplicitSameServiceRecovery",
+        "TestD5F4R2RemovedServiceReconstructionEvidence"
+      ],
+      "count": 22
+    }
+  ],
+  "receipts": {
+    "001": {
+      "log": "logs/001-frozen-catalog-normal.log",
+      "exitCode": 0
+    },
+    "002": {
+      "log": "logs/002-frozen-receipt-normal.log",
+      "exitCode": 0
+    },
+    "003": {
+      "log": "logs/003-first-build.log",
+      "exitCode": 0
+    },
+    "004": {
+      "log": "logs/004-partial-normal.log",
+      "exitCode": 0
+    },
+    "005": {
+      "log": "logs/005-partial-race.log",
+      "exitCode": 0
+    },
+    "006": {
+      "log": "logs/006-go-vet.log",
+      "exitCode": 0
+    },
+    "007": {
+      "log": "logs/007-go-build.log",
+      "exitCode": 0
+    },
+    "008": {
+      "log": "logs/008-go-build-nocgo.log",
+      "exitCode": 0
+    },
+    "009": {
+      "log": "logs/009-win-cross.log",
+      "exitCode": 0
+    },
+    "010": {
+      "log": "logs/010-slice1-final.log",
+      "exitCode": 0
+    },
+    "011": {
+      "log": "logs/011-trust-normal.log",
+      "exitCode": 0
+    },
+    "012": {
+      "log": "logs/012-trust-race.log",
+      "exitCode": 0
+    },
+    "013": {
+      "log": "logs/013-stage-fixture-first.log",
+      "exitCode": 1
+    },
+    "014": {
+      "log": "logs/014-root-normal.log",
+      "exitCode": 0
+    },
+    "015": {
+      "log": "logs/015-root-race.log",
+      "exitCode": 0
+    },
+    "016": {
+      "log": "logs/016-semantic-boundary-fixture-first.log",
+      "exitCode": 1
+    },
+    "017": {
+      "log": "logs/017-model-structural-first.log",
+      "exitCode": 0
+    },
+    "018": {
+      "log": "logs/018-exact-selected-normal.log",
+      "exitCode": 0
+    },
+    "019": {
+      "log": "logs/019-exact-selected-race.log",
+      "exitCode": 0
+    },
+    "020": {
+      "log": "logs/020-exact-vet.log",
+      "exitCode": 0
+    },
+    "021": {
+      "log": "logs/021-exact-build.log",
+      "exitCode": 0
+    },
+    "022": {
+      "log": "logs/022-exact-build-nocgo.log",
+      "exitCode": 0
+    },
+    "023": {
+      "log": "logs/023-exact-windows-cross.log",
+      "exitCode": 0
+    },
+    "024": {
+      "log": "logs/024-exact-linux-cross.log",
+      "exitCode": 0
+    },
+    "025": {
+      "log": "logs/025-exact-codec-benchmark.log",
+      "exitCode": 0
+    },
+    "026": {
+      "log": "logs/026-exact-go-cli.log",
+      "exitCode": 0
+    },
+    "027": {
+      "log": "logs/027-platform-inventory.log",
+      "exitCode": 0
+    },
+    "028": {
+      "log": "logs/028-original-provenance.log",
+      "exitCode": 0
+    },
+    "029": {
+      "log": "logs/029-exact-model-successor.log",
+      "exitCode": 0
+    },
+    "030": {
+      "log": null,
+      "exitCode": null,
+      "status": "UNVERIFIED_TRANSPORT_TIMEOUT",
+      "rerun": false
+    },
+    "031": {
+      "log": null,
+      "exitCode": null,
+      "status": "UNVERIFIED_TRANSPORT_TIMEOUT",
+      "rerun": false
+    }
+  },
+  "historical": {
+    "f4": {
+      "manifest": "docs/reports/d5-f4-attribution-20261209/SHA256SUMS",
+      "checks": 19
+    },
+    "r1": {
+      "manifest": "docs/reports/d5-f4r-final-20261209/SHA256SUMS",
+      "checks": 72
+    },
+    "design": {
+      "checks": 18
+    },
+    "review": {
+      "checks": 12
+    },
+    "retainedNotReplayed": [
+      "historical authorization-bypass/attack or unauthorized workflow probes",
+      "full A–K/adversarial schedules",
+      "O7-70/O7-115 traces where never recorded; do not invent original events",
+      "old mutation experiments, incl. failed build is not a behavioral kill"
+    ]
+  },
+  "classifications": {
+    "fullRepositoryNormal": "NOT_RUN",
+    "fullRepositoryRace": "NOT_RUN",
+    "blanketAffectedPackageNormalRace": "NOT_RUN",
+    "reason": "Do not execute excluded authorization-bypass/adversarial reproduction suites. Exact named benign subset above.",
+    "nativeLinux": "NOT_RUN",
+    "nativeWindows": "NOT_RUN",
+    "systemPowerLoss": "NOT_RUN",
+    "fFullFSyncQualification": "NOT_RUN",
+    "allCombinedRuntimeWitnesses": "NOT_RUN",
+    "newBehavioralMutationKills": 0,
+    "full256SimultaneousWriters": "NOT_RUN",
+    "fullStagedWriterSigkillGrid": "NOT_RUN",
+    "defaultEngineManagedCold": "DISABLED_NOT_INTEGRATED",
+    "remoteCI": "NOT_RUN",
+    "nativeDarwinSelected": "PASS",
+    "offlineModelStructure": "PASS",
+    "allEarlierFailedRunsAndRawOriginalProbes": "prior sealed objects untouched; intermediate fixture failures explicitly retained in 013,016",
+    "fullMutationCampaign": "NOT_RUN"
+  },
+  "requestedMutationDisposition": [
+    "BUILD_FAILED",
+    "BEHAVIORALLY_KILLED",
+    "SURVIVED",
+    "NOT_RUN"
+  ],
+  "newMutationDisposition": "UNVERIFIED_NOT_A_KILL",
+  "noPaidRequests": true,
+  "sensitivity": {
+    "case": "storage conservative retain-on-unlink fixture; permission and auth guards never weakened",
+    "id": "F4R2-CONSERVATIVE-STORAGE-01",
+    "result": "UNVERIFIED_NOT_A_KILL",
+    "log": null,
+    "rawExit": null
+  }
+}

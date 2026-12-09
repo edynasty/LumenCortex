@@ -1,0 +1,157 @@
+{
+  "codeCommit": "63c00f9082c25bed6be6b89ee276db4253410185",
+  "tree": "2dd581d19bfb737881df2bc50bbb0d884eb864cc",
+  "parent": "a461ff7d8caa419a48cf40f0c376f4d653be908c",
+  "branch": "feat/core-d5-f4-r2-authority-v2-implementation-20261209",
+  "verdict": "HOLD_PARTIAL_LOCAL_CHECKPOINT",
+  "ready": false,
+  "independentImplementationReviews": [],
+  "findings": [
+    {
+      "id": "F4-cleanup-attribution",
+      "status": "PRESERVED_IN_SELECTED_RUNTIME",
+      "evidence": "2x4 real RPC/SQLite; original frozen test uses pre-upgrade namespace; no fully integrated v2 fixture"
+    },
+    {
+      "id": "SOL-F4-R1",
+      "status": "PRESERVED_IN_SELECTED_RUNTIME",
+      "evidence": "real publication ordering, late/shutdown joins and replica diagnostics at exact SHA; baseline bytes unchanged"
+    },
+    {
+      "id": "SOL-F4-R2",
+      "status": "PARTIAL_OPEN",
+      "evidence": "Global-only true announced config removal -> scoped retirement -> process restart/permission recovery. In default legacy Engine the historical orphan remains. No project/default integrated closure."
+    },
+    {
+      "id": "DEPLOYMENT-ADMISSION",
+      "status": "BLOCKED_REQUIRES_OWNER_PLANNER_CONTRACT",
+      "evidence": "external owner-controlled launch/write exclusion, old versions and offline writers excluded; no marker substitutes"
+    },
+    {
+      "id": "D3-PER-BINDING-PROJECTION",
+      "status": "BLOCKED_REQUIRES_PLANNER_SCHEMA_DECISION",
+      "evidence": "A->B->A may repeat fullBindingDigestH independently of row epoch; see REVISED_LIMITS_FOR_PLANNER.md"
+    },
+    {
+      "id": "OWNER-CONSENT-PLATFORM",
+      "status": "DISABLED_UNQUALIFIED",
+      "evidence": "native mutation broker unavailable; no F_FULLFSYNC/power loss or native Linux/Windows qualifications"
+    },
+    {
+      "id": "F1-F3",
+      "status": "UNCHANGED_NOT_RUN",
+      "evidence": "no implementation and no original authorization-bypass/attack replay"
+    },
+    {
+      "id": "NEON-F4R2-DES-01",
+      "historicDesignReviewStatus": "CLOSED",
+      "implementationClosure": "NOT_CLAIMED",
+      "area": "Pre-arm and Availability"
+    },
+    {
+      "id": "NEON-F4R2-DES-02",
+      "historicDesignReviewStatus": "CLOSED",
+      "implementationClosure": "NOT_CLAIMED",
+      "area": "Scope Sidecar, Per-Binding Epochs and Trust"
+    },
+    {
+      "id": "NEON-F4R2-DES-03",
+      "historicDesignReviewStatus": "CLOSED",
+      "implementationClosure": "NOT_CLAIMED",
+      "area": "Cross-Process Locking and Platforms"
+    },
+    {
+      "id": "NEON-F4R2-DES-04",
+      "historicDesignReviewStatus": "CLOSED",
+      "implementationClosure": "NOT_CLAIMED",
+      "area": "Upgrade and Rollback Safety"
+    },
+    {
+      "id": "NEON-F4R2-DES-05",
+      "historicDesignReviewStatus": "CLOSED",
+      "implementationClosure": "NOT_CLAIMED",
+      "area": "Seven-Axis State Machine Completeness"
+    },
+    {
+      "id": "NEON-F4R2-DES-06",
+      "historicDesignReviewStatus": "CLOSED",
+      "implementationClosure": "NOT_CLAIMED",
+      "area": "Capacity and Byte Budget"
+    },
+    {
+      "id": "NEON-F4R2-DES-07",
+      "historicDesignReviewStatus": "CLOSED",
+      "implementationClosure": "NOT_CLAIMED",
+      "area": "Recovery Liveness"
+    },
+    {
+      "id": "NEON-F4R2-R2-01",
+      "historicDesignReviewStatus": "CLOSED",
+      "implementationClosure": "NOT_CLAIMED",
+      "area": "Global Trust Authority and Binding Continuity"
+    },
+    {
+      "id": "NEON-F4R2-R2-02",
+      "historicDesignReviewStatus": "CLOSED",
+      "implementationClosure": "NOT_CLAIMED",
+      "area": "Staged Writer Preemption and Crash Reclamation"
+    },
+    {
+      "id": "NEON-F4R2-R2-03",
+      "historicDesignReviewStatus": "CLOSED",
+      "implementationClosure": "NOT_CLAIMED",
+      "area": "Seven-Axis Transitions and Combined States"
+    },
+    {
+      "id": "NEON-F4R2-R2-04",
+      "historicDesignReviewStatus": "CLOSED",
+      "implementationClosure": "NOT_CLAIMED",
+      "area": "HP2 Compatibility and Config Save Cutover"
+    },
+    {
+      "id": "NEON-F4R2-R2-05",
+      "historicDesignReviewStatus": "CLOSED",
+      "implementationClosure": "NOT_CLAIMED",
+      "area": "v1/v2 Isolation and Secure Lock Primitive"
+    },
+    {
+      "id": "NEON-F4R2-R2-06",
+      "historicDesignReviewStatus": "CLOSED",
+      "implementationClosure": "NOT_CLAIMED",
+      "area": "Owner Repair Entrypoint and Quarantine Caps"
+    },
+    {
+      "id": "NEON-F4R2-R2-P3-01",
+      "historicDesignReviewStatus": "CLOSED",
+      "implementationClosure": "NOT_CLAIMED",
+      "area": "Parser Strictness and Canonical Checksum Preimage"
+    },
+    {
+      "id": "NEON-F4R2-R2-P3-02",
+      "historicDesignReviewStatus": "CLOSED",
+      "implementationClosure": "NOT_CLAIMED",
+      "area": "Trust Callback Separation and Unix safefs"
+    },
+    {
+      "id": "NEON-F4R2-R2-P3-03",
+      "historicDesignReviewStatus": "CLOSED",
+      "implementationClosure": "NOT_CLAIMED",
+      "area": "Validator Coverage and Scope Disclosures"
+    },
+    {
+      "id": "NEON-F4R2-V21-P3-01",
+      "title": "Freeze wire decision-code to Trust semantic state table, unify APFS positive cache basename convention, and tighten T092/T051/T054 wording before coding",
+      "implementationClosure": "PARTIAL_CALLSITE_COVERAGE"
+    },
+    {
+      "id": "NEON-F4R2-V21-P3-02",
+      "title": "Mandate BSD flock(2) + O_CLOEXEC on staging descriptors and define Desktop/native consent broker path for CGO_ENABLED=0 Core builds",
+      "implementationClosure": "PARTIAL_DARWIN_LOCK_PROOF_NO_BROKER"
+    },
+    {
+      "id": "NEON-F4R2-V21-P3-03",
+      "title": "VALIDATE_DESIGN.py regex omits Server Lifecycle and TRUST_* tokens, 2/4-digit T### typos, and CS.recoveryPaths cross-checks",
+      "implementationClosure": "STRUCTURAL_VALIDATOR_ONLY"
+    }
+  ]
+}

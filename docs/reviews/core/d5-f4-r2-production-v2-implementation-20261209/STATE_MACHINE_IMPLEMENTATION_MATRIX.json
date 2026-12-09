@@ -1,0 +1,1413 @@
+{
+  "codeCommit": "63c00f9082c25bed6be6b89ee276db4253410185",
+  "tree": "2dd581d19bfb737881df2bc50bbb0d884eb864cc",
+  "parent": "a461ff7d8caa419a48cf40f0c376f4d653be908c",
+  "branch": "feat/core-d5-f4-r2-authority-v2-implementation-20261209",
+  "verdict": "HOLD_PARTIAL_LOCAL_CHECKPOINT",
+  "structureStatus": "PASS",
+  "completeRuntimeMatrix": "NOT_RUN",
+  "axes": [
+    {
+      "name": "Scope Authority",
+      "states": [
+        "S_UNINIT",
+        "S_VALID",
+        "S_DRIFT_DETECTED",
+        "S_UNKNOWN_CORRUPT"
+      ],
+      "initial": "S_UNINIT",
+      "terminal": []
+    },
+    {
+      "name": "Root Authority",
+      "states": [
+        "R_UNINIT",
+        "R_HEALTHY",
+        "R_CAPACITY_FULL",
+        "R_READ_ONLY_DEGRADED",
+        "R_UNSUPPORTED_FS",
+        "R_UNKNOWN_CORRUPT"
+      ],
+      "initial": "R_UNINIT",
+      "terminal": []
+    },
+    {
+      "name": "Server Lifecycle",
+      "states": [
+        "DETACHED",
+        "STOPPED",
+        "STARTING",
+        "RUNNING_LIVE_VALID",
+        "RUNNING_LIVE_INVALID",
+        "CLOSED"
+      ],
+      "initial": "DETACHED",
+      "terminal": [
+        "CLOSED"
+      ]
+    },
+    {
+      "name": "Writer Lifecycle",
+      "states": [
+        "W_IDLE",
+        "W_CAPTURED",
+        "W_STAGING_UNLOCKED",
+        "W_STAGED",
+        "W_COMMIT_LOCKED",
+        "W_COMMITTED",
+        "W_ABORTED_FENCED",
+        "W_FAILED_IO",
+        "W_PREEMPTED"
+      ],
+      "initial": "W_IDLE",
+      "terminal": [
+        "W_COMMITTED",
+        "W_ABORTED_FENCED",
+        "W_FAILED_IO",
+        "W_PREEMPTED"
+      ]
+    },
+    {
+      "name": "Retirement Ownership",
+      "states": [
+        "C_CLEAN",
+        "C_ARMED",
+        "C_ELIGIBLE",
+        "C_RETRY_PENDING",
+        "C_SETTLED",
+        "C_DISMISSED_UNPUBLISHED",
+        "C_UNKNOWN"
+      ],
+      "initial": "C_CLEAN",
+      "terminal": []
+    },
+    {
+      "name": "Configuration Publication",
+      "states": [
+        "P_IDLE",
+        "P_CAS_LOCKED",
+        "P_SIDECAR_PREARMED",
+        "P_CONFIG_COMMITTED",
+        "P_RELOAD_PREPARED",
+        "P_RELEASES_JOINED",
+        "P_COMPLETE",
+        "P_ABORTED_PRE_PUBLISH",
+        "P_PRECOMMIT_OUTCOME_UNKNOWN",
+        "P_POSTCOMMIT_FINALIZE_UNKNOWN"
+      ],
+      "initial": "P_IDLE",
+      "terminal": [
+        "P_COMPLETE",
+        "P_ABORTED_PRE_PUBLISH"
+      ]
+    },
+    {
+      "name": "Recovery Progress",
+      "states": [
+        "G_IDLE",
+        "G_SLICE_ACTIVE",
+        "G_CURSOR_PERSISTED",
+        "G_CURSOR_DEGRADED",
+        "G_SLICE_DONE"
+      ],
+      "initial": "G_IDLE",
+      "terminal": []
+    }
+  ],
+  "transitions": [
+    {
+      "id": "T001",
+      "axis": "Scope Authority",
+      "from": "S_UNINIT",
+      "to": "S_VALID",
+      "event": "bootstrap",
+      "owner": "Scope authority",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T002",
+      "axis": "Scope Authority",
+      "from": "S_VALID",
+      "to": "S_VALID",
+      "event": "expected_digest_mismatch",
+      "owner": "Scope authority",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": "TestD5ScopeRestartOutcomeEvidence / TestD5F4R2PublicationReceipts; positive exact prearm vs target, not every integrated transition"
+    },
+    {
+      "id": "T003",
+      "axis": "Scope Authority",
+      "from": "S_VALID",
+      "to": "S_VALID",
+      "event": "commit_affected_bindings",
+      "owner": "Scope authority",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T004",
+      "axis": "Scope Authority",
+      "from": "S_VALID",
+      "to": "S_DRIFT_DETECTED",
+      "event": "digest_drift",
+      "owner": "Scope authority",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T005",
+      "axis": "Scope Authority",
+      "from": "S_DRIFT_DETECTED",
+      "to": "S_VALID",
+      "event": "approved_rebind",
+      "owner": "Scope authority",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T006",
+      "axis": "Scope Authority",
+      "from": "S_UNKNOWN_CORRUPT",
+      "to": "S_VALID",
+      "event": "approved_rebind",
+      "owner": "Scope authority",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T007",
+      "axis": "Scope Authority",
+      "from": "S_UNINIT",
+      "to": "S_UNKNOWN_CORRUPT",
+      "event": "integrity_or_continuity_invalid",
+      "owner": "Scope authority",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T008",
+      "axis": "Scope Authority",
+      "from": "S_VALID",
+      "to": "S_UNKNOWN_CORRUPT",
+      "event": "integrity_or_continuity_invalid",
+      "owner": "Scope authority",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T009",
+      "axis": "Scope Authority",
+      "from": "S_DRIFT_DETECTED",
+      "to": "S_UNKNOWN_CORRUPT",
+      "event": "integrity_or_continuity_invalid",
+      "owner": "Scope authority",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T010",
+      "axis": "Scope Authority",
+      "from": "S_UNKNOWN_CORRUPT",
+      "to": "S_UNKNOWN_CORRUPT",
+      "event": "integrity_or_continuity_invalid",
+      "owner": "Scope authority",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T011",
+      "axis": "Root Authority",
+      "from": "R_UNINIT",
+      "to": "R_HEALTHY",
+      "event": "verified_empty_bootstrap",
+      "owner": "Physical root authority",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": "TestD5RootRetirementRestart / TestD5RootCapacityAndBasename, Global controlled component; no integrated default registry"
+    },
+    {
+      "id": "T012",
+      "axis": "Root Authority",
+      "from": "R_HEALTHY",
+      "to": "R_CAPACITY_FULL",
+      "event": "capacity_reached",
+      "owner": "Physical root authority",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": "TestD5RootRetirementRestart / TestD5RootCapacityAndBasename, Global controlled component; no integrated default registry"
+    },
+    {
+      "id": "T013",
+      "axis": "Root Authority",
+      "from": "R_CAPACITY_FULL",
+      "to": "R_HEALTHY",
+      "event": "settlement_reclaims",
+      "owner": "Physical root authority",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": "TestD5RootRetirementRestart / TestD5RootCapacityAndBasename, Global controlled component; no integrated default registry"
+    },
+    {
+      "id": "T014",
+      "axis": "Root Authority",
+      "from": "R_HEALTHY",
+      "to": "R_READ_ONLY_DEGRADED",
+      "event": "write_failed",
+      "owner": "Physical root authority",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T015",
+      "axis": "Root Authority",
+      "from": "R_CAPACITY_FULL",
+      "to": "R_READ_ONLY_DEGRADED",
+      "event": "write_failed",
+      "owner": "Physical root authority",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T016",
+      "axis": "Root Authority",
+      "from": "R_READ_ONLY_DEGRADED",
+      "to": "R_HEALTHY",
+      "event": "verified_write_restored",
+      "owner": "Physical root authority",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T017",
+      "axis": "Root Authority",
+      "from": "R_UNINIT",
+      "to": "R_UNSUPPORTED_FS",
+      "event": "unsupported_primitive",
+      "owner": "Physical root authority",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T018",
+      "axis": "Root Authority",
+      "from": "R_HEALTHY",
+      "to": "R_UNSUPPORTED_FS",
+      "event": "unsupported_primitive",
+      "owner": "Physical root authority",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T019",
+      "axis": "Root Authority",
+      "from": "R_CAPACITY_FULL",
+      "to": "R_UNSUPPORTED_FS",
+      "event": "unsupported_primitive",
+      "owner": "Physical root authority",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T020",
+      "axis": "Root Authority",
+      "from": "R_READ_ONLY_DEGRADED",
+      "to": "R_UNSUPPORTED_FS",
+      "event": "unsupported_primitive",
+      "owner": "Physical root authority",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T021",
+      "axis": "Root Authority",
+      "from": "R_UNSUPPORTED_FS",
+      "to": "R_UNSUPPORTED_FS",
+      "event": "unsupported_primitive",
+      "owner": "Physical root authority",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T022",
+      "axis": "Root Authority",
+      "from": "R_UNKNOWN_CORRUPT",
+      "to": "R_UNSUPPORTED_FS",
+      "event": "unsupported_primitive",
+      "owner": "Physical root authority",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T023",
+      "axis": "Root Authority",
+      "from": "R_UNINIT",
+      "to": "R_UNKNOWN_CORRUPT",
+      "event": "authority_invalid",
+      "owner": "Physical root authority",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T024",
+      "axis": "Root Authority",
+      "from": "R_HEALTHY",
+      "to": "R_UNKNOWN_CORRUPT",
+      "event": "authority_invalid",
+      "owner": "Physical root authority",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T025",
+      "axis": "Root Authority",
+      "from": "R_CAPACITY_FULL",
+      "to": "R_UNKNOWN_CORRUPT",
+      "event": "authority_invalid",
+      "owner": "Physical root authority",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T026",
+      "axis": "Root Authority",
+      "from": "R_READ_ONLY_DEGRADED",
+      "to": "R_UNKNOWN_CORRUPT",
+      "event": "authority_invalid",
+      "owner": "Physical root authority",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T027",
+      "axis": "Root Authority",
+      "from": "R_UNKNOWN_CORRUPT",
+      "to": "R_UNKNOWN_CORRUPT",
+      "event": "authority_invalid",
+      "owner": "Physical root authority",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T028",
+      "axis": "Root Authority",
+      "from": "R_UNSUPPORTED_FS",
+      "to": "R_HEALTHY",
+      "event": "approved_verified_repair",
+      "owner": "Physical root authority",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T029",
+      "axis": "Root Authority",
+      "from": "R_UNKNOWN_CORRUPT",
+      "to": "R_HEALTHY",
+      "event": "approved_verified_repair",
+      "owner": "Physical root authority",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T030",
+      "axis": "Root Authority",
+      "from": "R_HEALTHY",
+      "to": "R_HEALTHY",
+      "event": "counter_near_overflow",
+      "owner": "Physical root authority",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T031",
+      "axis": "Server Lifecycle",
+      "from": "DETACHED",
+      "to": "STARTING",
+      "event": "begin_current_start",
+      "owner": "Registry instance",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T032",
+      "axis": "Server Lifecycle",
+      "from": "STOPPED",
+      "to": "STARTING",
+      "event": "begin_current_start",
+      "owner": "Registry instance",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T033",
+      "axis": "Server Lifecycle",
+      "from": "STARTING",
+      "to": "RUNNING_LIVE_VALID",
+      "event": "publish_live_valid",
+      "owner": "Registry instance",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T034",
+      "axis": "Server Lifecycle",
+      "from": "STARTING",
+      "to": "STOPPED",
+      "event": "start_error",
+      "owner": "Registry instance",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T035",
+      "axis": "Server Lifecycle",
+      "from": "RUNNING_LIVE_VALID",
+      "to": "RUNNING_LIVE_INVALID",
+      "event": "invalidate_live",
+      "owner": "Registry instance",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T036",
+      "axis": "Server Lifecycle",
+      "from": "RUNNING_LIVE_INVALID",
+      "to": "RUNNING_LIVE_VALID",
+      "event": "refresh_current",
+      "owner": "Registry instance",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T037",
+      "axis": "Server Lifecycle",
+      "from": "STARTING",
+      "to": "STOPPED",
+      "event": "stop_join",
+      "owner": "Registry instance",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T038",
+      "axis": "Server Lifecycle",
+      "from": "RUNNING_LIVE_VALID",
+      "to": "STOPPED",
+      "event": "stop_join",
+      "owner": "Registry instance",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T039",
+      "axis": "Server Lifecycle",
+      "from": "RUNNING_LIVE_INVALID",
+      "to": "STOPPED",
+      "event": "stop_join",
+      "owner": "Registry instance",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T040",
+      "axis": "Server Lifecycle",
+      "from": "STOPPED",
+      "to": "DETACHED",
+      "event": "detach",
+      "owner": "Registry instance",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T041",
+      "axis": "Server Lifecycle",
+      "from": "STARTING",
+      "to": "DETACHED",
+      "event": "detach",
+      "owner": "Registry instance",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T042",
+      "axis": "Server Lifecycle",
+      "from": "RUNNING_LIVE_VALID",
+      "to": "DETACHED",
+      "event": "detach",
+      "owner": "Registry instance",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T043",
+      "axis": "Server Lifecycle",
+      "from": "RUNNING_LIVE_INVALID",
+      "to": "DETACHED",
+      "event": "detach",
+      "owner": "Registry instance",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T044",
+      "axis": "Server Lifecycle",
+      "from": "DETACHED",
+      "to": "CLOSED",
+      "event": "terminal_close",
+      "owner": "Registry instance",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T045",
+      "axis": "Server Lifecycle",
+      "from": "STOPPED",
+      "to": "CLOSED",
+      "event": "terminal_close",
+      "owner": "Registry instance",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T046",
+      "axis": "Server Lifecycle",
+      "from": "STARTING",
+      "to": "CLOSED",
+      "event": "terminal_close",
+      "owner": "Registry instance",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T047",
+      "axis": "Server Lifecycle",
+      "from": "RUNNING_LIVE_VALID",
+      "to": "CLOSED",
+      "event": "terminal_close",
+      "owner": "Registry instance",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T048",
+      "axis": "Server Lifecycle",
+      "from": "RUNNING_LIVE_INVALID",
+      "to": "CLOSED",
+      "event": "terminal_close",
+      "owner": "Registry instance",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T049",
+      "axis": "Server Lifecycle",
+      "from": "CLOSED",
+      "to": "CLOSED",
+      "event": "terminal_close",
+      "owner": "Registry instance",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T050",
+      "axis": "Writer Lifecycle",
+      "from": "W_IDLE",
+      "to": "W_CAPTURED",
+      "event": "reserve_and_capture",
+      "owner": "Admitted writer",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": "TestD5RootPreemptedCatalogProcess / TestD5StagingLeaseOwnership; local positive ownership, not every edge timing"
+    },
+    {
+      "id": "T051",
+      "axis": "Writer Lifecycle",
+      "from": "W_CAPTURED",
+      "to": "W_STAGING_UNLOCKED",
+      "event": "stage_outside_locks",
+      "owner": "Admitted writer",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": "TestD5RootPreemptedCatalogProcess / TestD5StagingLeaseOwnership; local positive ownership, not every edge timing"
+    },
+    {
+      "id": "T052",
+      "axis": "Writer Lifecycle",
+      "from": "W_STAGING_UNLOCKED",
+      "to": "W_STAGED",
+      "event": "file_sync_keep_lease",
+      "owner": "Admitted writer",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": "TestD5RootPreemptedCatalogProcess / TestD5StagingLeaseOwnership; local positive ownership, not every edge timing"
+    },
+    {
+      "id": "T053",
+      "axis": "Writer Lifecycle",
+      "from": "W_STAGED",
+      "to": "W_COMMIT_LOCKED",
+      "event": "acquire_commit_boundary",
+      "owner": "Admitted writer",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": "TestD5RootPreemptedCatalogProcess / TestD5StagingLeaseOwnership; local positive ownership, not every edge timing"
+    },
+    {
+      "id": "T054",
+      "axis": "Writer Lifecycle",
+      "from": "W_COMMIT_LOCKED",
+      "to": "W_COMMITTED",
+      "event": "atomic_publish",
+      "owner": "Admitted writer",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": "TestD5RootPreemptedCatalogProcess / TestD5StagingLeaseOwnership; local positive ownership, not every edge timing"
+    },
+    {
+      "id": "T055",
+      "axis": "Writer Lifecycle",
+      "from": "W_CAPTURED",
+      "to": "W_ABORTED_FENCED",
+      "event": "fence_or_cancel",
+      "owner": "Admitted writer",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T056",
+      "axis": "Writer Lifecycle",
+      "from": "W_STAGING_UNLOCKED",
+      "to": "W_ABORTED_FENCED",
+      "event": "fence_or_cancel",
+      "owner": "Admitted writer",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T057",
+      "axis": "Writer Lifecycle",
+      "from": "W_STAGED",
+      "to": "W_ABORTED_FENCED",
+      "event": "fence_or_cancel",
+      "owner": "Admitted writer",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": "TestD5RootPreemptedCatalogProcess / TestD5StagingLeaseOwnership; local positive ownership, not every edge timing"
+    },
+    {
+      "id": "T058",
+      "axis": "Writer Lifecycle",
+      "from": "W_COMMIT_LOCKED",
+      "to": "W_ABORTED_FENCED",
+      "event": "fence_or_cancel",
+      "owner": "Admitted writer",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T059",
+      "axis": "Writer Lifecycle",
+      "from": "W_CAPTURED",
+      "to": "W_FAILED_IO",
+      "event": "io_error",
+      "owner": "Admitted writer",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T060",
+      "axis": "Writer Lifecycle",
+      "from": "W_STAGING_UNLOCKED",
+      "to": "W_FAILED_IO",
+      "event": "io_error",
+      "owner": "Admitted writer",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T061",
+      "axis": "Writer Lifecycle",
+      "from": "W_STAGED",
+      "to": "W_FAILED_IO",
+      "event": "io_error",
+      "owner": "Admitted writer",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T062",
+      "axis": "Writer Lifecycle",
+      "from": "W_COMMIT_LOCKED",
+      "to": "W_FAILED_IO",
+      "event": "io_error",
+      "owner": "Admitted writer",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T063",
+      "axis": "Retirement Ownership",
+      "from": "C_CLEAN",
+      "to": "C_ARMED",
+      "event": "durable_confirmed_retirement",
+      "owner": "Slot + scope claim",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": "TestD5RootRetirementRestart / TestD5RootCapacityAndBasename, Global controlled component; no integrated default registry"
+    },
+    {
+      "id": "T064",
+      "axis": "Retirement Ownership",
+      "from": "C_ARMED",
+      "to": "C_ELIGIBLE",
+      "event": "validate_exact_target",
+      "owner": "Slot + scope claim",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": "TestD5RootRetirementRestart / TestD5RootCapacityAndBasename, Global controlled component; no integrated default registry"
+    },
+    {
+      "id": "T065",
+      "axis": "Retirement Ownership",
+      "from": "C_RETRY_PENDING",
+      "to": "C_ELIGIBLE",
+      "event": "validate_exact_target",
+      "owner": "Slot + scope claim",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": "TestD5RootRetirementRestart / TestD5RootCapacityAndBasename, Global controlled component; no integrated default registry"
+    },
+    {
+      "id": "T066",
+      "axis": "Retirement Ownership",
+      "from": "C_ARMED",
+      "to": "C_SETTLED",
+      "event": "verified_supersession",
+      "owner": "Slot + scope claim",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T067",
+      "axis": "Retirement Ownership",
+      "from": "C_RETRY_PENDING",
+      "to": "C_SETTLED",
+      "event": "verified_supersession",
+      "owner": "Slot + scope claim",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T068",
+      "axis": "Retirement Ownership",
+      "from": "C_ARMED",
+      "to": "C_DISMISSED_UNPUBLISHED",
+      "event": "config_prepare_unpublished",
+      "owner": "Slot + scope claim",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T069",
+      "axis": "Retirement Ownership",
+      "from": "C_RETRY_PENDING",
+      "to": "C_DISMISSED_UNPUBLISHED",
+      "event": "config_prepare_unpublished",
+      "owner": "Slot + scope claim",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T070",
+      "axis": "Retirement Ownership",
+      "from": "C_ARMED",
+      "to": "C_RETRY_PENDING",
+      "event": "transient_io_failure",
+      "owner": "Slot + scope claim",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": "TestD5RootRetirementRestart / TestD5RootCapacityAndBasename, Global controlled component; no integrated default registry"
+    },
+    {
+      "id": "T071",
+      "axis": "Retirement Ownership",
+      "from": "C_ELIGIBLE",
+      "to": "C_RETRY_PENDING",
+      "event": "transient_io_failure",
+      "owner": "Slot + scope claim",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": "TestD5RootRetirementRestart / TestD5RootCapacityAndBasename, Global controlled component; no integrated default registry"
+    },
+    {
+      "id": "T072",
+      "axis": "Retirement Ownership",
+      "from": "C_RETRY_PENDING",
+      "to": "C_RETRY_PENDING",
+      "event": "transient_io_failure",
+      "owner": "Slot + scope claim",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": "TestD5RootRetirementRestart / TestD5RootCapacityAndBasename, Global controlled component; no integrated default registry"
+    },
+    {
+      "id": "T073",
+      "axis": "Retirement Ownership",
+      "from": "C_ELIGIBLE",
+      "to": "C_SETTLED",
+      "event": "unlink_or_absent_and_sync",
+      "owner": "Slot + scope claim",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": "TestD5RootRetirementRestart / TestD5RootCapacityAndBasename, Global controlled component; no integrated default registry"
+    },
+    {
+      "id": "T074",
+      "axis": "Retirement Ownership",
+      "from": "C_SETTLED",
+      "to": "C_CLEAN",
+      "event": "compact",
+      "owner": "Slot + scope claim",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": "TestD5RootRetirementRestart / TestD5RootCapacityAndBasename, Global controlled component; no integrated default registry"
+    },
+    {
+      "id": "T075",
+      "axis": "Retirement Ownership",
+      "from": "C_DISMISSED_UNPUBLISHED",
+      "to": "C_CLEAN",
+      "event": "compact",
+      "owner": "Slot + scope claim",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T076",
+      "axis": "Retirement Ownership",
+      "from": "C_CLEAN",
+      "to": "C_UNKNOWN",
+      "event": "authority_invalid",
+      "owner": "Slot + scope claim",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T077",
+      "axis": "Retirement Ownership",
+      "from": "C_ARMED",
+      "to": "C_UNKNOWN",
+      "event": "authority_invalid",
+      "owner": "Slot + scope claim",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T078",
+      "axis": "Retirement Ownership",
+      "from": "C_ELIGIBLE",
+      "to": "C_UNKNOWN",
+      "event": "authority_invalid",
+      "owner": "Slot + scope claim",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T079",
+      "axis": "Retirement Ownership",
+      "from": "C_RETRY_PENDING",
+      "to": "C_UNKNOWN",
+      "event": "authority_invalid",
+      "owner": "Slot + scope claim",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T080",
+      "axis": "Retirement Ownership",
+      "from": "C_SETTLED",
+      "to": "C_UNKNOWN",
+      "event": "authority_invalid",
+      "owner": "Slot + scope claim",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T081",
+      "axis": "Retirement Ownership",
+      "from": "C_DISMISSED_UNPUBLISHED",
+      "to": "C_UNKNOWN",
+      "event": "authority_invalid",
+      "owner": "Slot + scope claim",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T082",
+      "axis": "Retirement Ownership",
+      "from": "C_UNKNOWN",
+      "to": "C_UNKNOWN",
+      "event": "authority_invalid",
+      "owner": "Slot + scope claim",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T083",
+      "axis": "Retirement Ownership",
+      "from": "C_UNKNOWN",
+      "to": "C_RETRY_PENDING",
+      "event": "repair_after_quarantine",
+      "owner": "Slot + scope claim",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T084",
+      "axis": "Configuration Publication",
+      "from": "P_IDLE",
+      "to": "P_CAS_LOCKED",
+      "event": "lock_and_precheck",
+      "owner": "Configuration coordinator",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": "TestD5ScopeRestartOutcomeEvidence / TestD5F4R2PublicationReceipts; positive exact prearm vs target, not every integrated transition"
+    },
+    {
+      "id": "T085",
+      "axis": "Configuration Publication",
+      "from": "P_CAS_LOCKED",
+      "to": "P_SIDECAR_PREARMED",
+      "event": "persist_scoped_prepare",
+      "owner": "Configuration coordinator",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": "TestD5F4R2PublicationReceipts / TestD5F4CleanupAttributionMatrix; seam vs legacy boundaries separately evidenced"
+    },
+    {
+      "id": "T086",
+      "axis": "Configuration Publication",
+      "from": "P_CAS_LOCKED",
+      "to": "P_ABORTED_PRE_PUBLISH",
+      "event": "verified_no_rename_abort",
+      "owner": "Configuration coordinator",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": "TestD5ScopeRestartOutcomeEvidence / TestD5F4R2PublicationReceipts; positive exact prearm vs target, not every integrated transition"
+    },
+    {
+      "id": "T087",
+      "axis": "Configuration Publication",
+      "from": "P_SIDECAR_PREARMED",
+      "to": "P_ABORTED_PRE_PUBLISH",
+      "event": "verified_no_rename_abort",
+      "owner": "Configuration coordinator",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": "TestD5ScopeRestartOutcomeEvidence / TestD5F4R2PublicationReceipts; positive exact prearm vs target, not every integrated transition"
+    },
+    {
+      "id": "T088",
+      "axis": "Configuration Publication",
+      "from": "P_SIDECAR_PREARMED",
+      "to": "P_CONFIG_COMMITTED",
+      "event": "verified_target_committed",
+      "owner": "Configuration coordinator",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": "TestD5ScopeRestartOutcomeEvidence / TestD5F4R2PublicationReceipts; positive exact prearm vs target, not every integrated transition"
+    },
+    {
+      "id": "T089",
+      "axis": "Configuration Publication",
+      "from": "P_PRECOMMIT_OUTCOME_UNKNOWN",
+      "to": "P_CONFIG_COMMITTED",
+      "event": "verified_target_committed",
+      "owner": "Configuration coordinator",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": "TestD5ScopeRestartOutcomeEvidence / TestD5F4R2PublicationReceipts; positive exact prearm vs target, not every integrated transition"
+    },
+    {
+      "id": "T090",
+      "axis": "Configuration Publication",
+      "from": "P_SIDECAR_PREARMED",
+      "to": "P_PRECOMMIT_OUTCOME_UNKNOWN",
+      "event": "ambiguous_durability",
+      "owner": "Configuration coordinator",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": "TestD5ScopeRestartOutcomeEvidence / TestD5F4R2PublicationReceipts; positive exact prearm vs target, not every integrated transition"
+    },
+    {
+      "id": "T091",
+      "axis": "Configuration Publication",
+      "from": "P_CONFIG_COMMITTED",
+      "to": "P_POSTCOMMIT_FINALIZE_UNKNOWN",
+      "event": "finalization_unknown_after_known_commit",
+      "owner": "Configuration coordinator",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": "TestD5ScopeRestartOutcomeEvidence / TestD5F4R2PublicationReceipts; positive exact prearm vs target, not every integrated transition"
+    },
+    {
+      "id": "T092",
+      "axis": "Configuration Publication",
+      "from": "P_PRECOMMIT_OUTCOME_UNKNOWN",
+      "to": "P_ABORTED_PRE_PUBLISH",
+      "event": "verified_prev_never_published",
+      "owner": "Configuration coordinator",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": "TestD5ScopeRestartOutcomeEvidence / TestD5F4R2PublicationReceipts; positive exact prearm vs target, not every integrated transition"
+    },
+    {
+      "id": "T093",
+      "axis": "Configuration Publication",
+      "from": "P_CONFIG_COMMITTED",
+      "to": "P_RELOAD_PREPARED",
+      "event": "prepare_reload",
+      "owner": "Configuration coordinator",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": "TestD5F4R2PublicationReceipts / TestD5F4CleanupAttributionMatrix; seam vs legacy boundaries separately evidenced"
+    },
+    {
+      "id": "T094",
+      "axis": "Configuration Publication",
+      "from": "P_RELOAD_PREPARED",
+      "to": "P_RELEASES_JOINED",
+      "event": "join_release_outside_locks",
+      "owner": "Configuration coordinator",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": "TestD5F4R2PublicationReceipts / TestD5F4CleanupAttributionMatrix; seam vs legacy boundaries separately evidenced"
+    },
+    {
+      "id": "T095",
+      "axis": "Configuration Publication",
+      "from": "P_RELEASES_JOINED",
+      "to": "P_COMPLETE",
+      "event": "classify_catalog_independently",
+      "owner": "Configuration coordinator",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": "TestD5F4R2PublicationReceipts / TestD5F4CleanupAttributionMatrix; seam vs legacy boundaries separately evidenced"
+    },
+    {
+      "id": "T096",
+      "axis": "Recovery Progress",
+      "from": "G_IDLE",
+      "to": "G_SLICE_ACTIVE",
+      "event": "named_trigger",
+      "owner": "Recovery slice owner",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": "TestD5RootRetirementRestart / TestD5RootCapacityAndBasename, Global controlled component; no integrated default registry"
+    },
+    {
+      "id": "T097",
+      "axis": "Recovery Progress",
+      "from": "G_SLICE_ACTIVE",
+      "to": "G_CURSOR_PERSISTED",
+      "event": "persist_checkpoint",
+      "owner": "Recovery slice owner",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": "TestD5RootRetirementRestart / TestD5RootCapacityAndBasename, Global controlled component; no integrated default registry"
+    },
+    {
+      "id": "T098",
+      "axis": "Recovery Progress",
+      "from": "G_SLICE_ACTIVE",
+      "to": "G_CURSOR_DEGRADED",
+      "event": "cursor_not_durable",
+      "owner": "Recovery slice owner",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T099",
+      "axis": "Recovery Progress",
+      "from": "G_CURSOR_PERSISTED",
+      "to": "G_SLICE_DONE",
+      "event": "finish_slice",
+      "owner": "Recovery slice owner",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": "TestD5RootRetirementRestart / TestD5RootCapacityAndBasename, Global controlled component; no integrated default registry"
+    },
+    {
+      "id": "T100",
+      "axis": "Recovery Progress",
+      "from": "G_CURSOR_DEGRADED",
+      "to": "G_SLICE_DONE",
+      "event": "finish_slice",
+      "owner": "Recovery slice owner",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T101",
+      "axis": "Recovery Progress",
+      "from": "G_SLICE_DONE",
+      "to": "G_IDLE",
+      "event": "rearm_on_next_named_event",
+      "owner": "Recovery slice owner",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T102",
+      "axis": "Root Authority",
+      "from": "R_READ_ONLY_DEGRADED",
+      "to": "R_CAPACITY_FULL",
+      "event": "verified_write_restored_but_full",
+      "owner": "Root owner",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T103",
+      "axis": "Retirement Ownership",
+      "from": "C_UNKNOWN",
+      "to": "C_CLEAN",
+      "event": "verified_clean_repair",
+      "owner": "Per-slot claim",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T104",
+      "axis": "Configuration Publication",
+      "from": "P_CONFIG_COMMITTED",
+      "to": "P_COMPLETE",
+      "event": "zero_engines",
+      "owner": "Configuration coordinator",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T105",
+      "axis": "Configuration Publication",
+      "from": "P_POSTCOMMIT_FINALIZE_UNKNOWN",
+      "to": "P_CONFIG_COMMITTED",
+      "event": "reconcile_forward",
+      "owner": "Configuration coordinator",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": "TestD5ScopeRestartOutcomeEvidence / TestD5F4R2PublicationReceipts; positive exact prearm vs target, not every integrated transition"
+    },
+    {
+      "id": "T106",
+      "axis": "Writer Lifecycle",
+      "from": "W_CAPTURED",
+      "to": "W_PREEMPTED",
+      "event": "authorized_exact_preempt",
+      "owner": "Root slot owner",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": "TestD5RootPreemptedCatalogProcess / TestD5StagingLeaseOwnership; local positive ownership, not every edge timing"
+    },
+    {
+      "id": "T107",
+      "axis": "Writer Lifecycle",
+      "from": "W_STAGING_UNLOCKED",
+      "to": "W_PREEMPTED",
+      "event": "authorized_exact_preempt",
+      "owner": "Root slot owner",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": "TestD5RootPreemptedCatalogProcess / TestD5StagingLeaseOwnership; local positive ownership, not every edge timing"
+    },
+    {
+      "id": "T108",
+      "axis": "Writer Lifecycle",
+      "from": "W_STAGED",
+      "to": "W_PREEMPTED",
+      "event": "authorized_exact_preempt",
+      "owner": "Root slot owner",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": "TestD5RootPreemptedCatalogProcess / TestD5StagingLeaseOwnership; local positive ownership, not every edge timing"
+    },
+    {
+      "id": "T109",
+      "axis": "Writer Lifecycle",
+      "from": "W_COMMIT_LOCKED",
+      "to": "W_PREEMPTED",
+      "event": "authorized_exact_preempt",
+      "owner": "Root slot owner",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": "TestD5RootPreemptedCatalogProcess / TestD5StagingLeaseOwnership; local positive ownership, not every edge timing"
+    },
+    {
+      "id": "T110",
+      "axis": "Recovery Progress",
+      "from": "G_SLICE_ACTIVE",
+      "to": "G_SLICE_ACTIVE",
+      "event": "reclaim_superseded_temp",
+      "owner": "Recovery slice owner",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": "TestD5RootPreemptedCatalogProcess / TestD5StagingLeaseOwnership; local positive ownership, not every edge timing"
+    },
+    {
+      "id": "T111",
+      "axis": "Retirement Ownership",
+      "from": "C_RETRY_PENDING",
+      "to": "C_RETRY_PENDING",
+      "event": "full_root_existing_claim_progress",
+      "owner": "Current slot owner",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": null
+    },
+    {
+      "id": "T112",
+      "axis": "Scope Authority",
+      "from": "S_VALID",
+      "to": "S_VALID",
+      "event": "trust_restore_independent",
+      "owner": "Scope authority",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": "TestD5ManagedTrustContinuity / TestD5TrustJournalProcessRestart; GTA component only, no integrated Project root"
+    },
+    {
+      "id": "T113",
+      "axis": "Scope Authority",
+      "from": "S_VALID",
+      "to": "S_VALID",
+      "event": "trust_mutation_independent",
+      "owner": "Scope authority",
+      "designStructure": "PASS",
+      "completeIntegratedRuntimeTransition": "NOT_RUN",
+      "relatedComponentEvidence": "TestD5ManagedTrustContinuity / TestD5TrustJournalProcessRestart; GTA component only, no integrated Project root"
+    }
+  ],
+  "combinedCases": [
+    {
+      "id": "CS1",
+      "name": "Scope UNKNOWN + Root HEALTHY",
+      "structuralProductTraces": 1,
+      "completeIntegratedRuntimeWitness": "NOT_RUN"
+    },
+    {
+      "id": "CS2",
+      "name": "Trust restoration + Retirement Pending",
+      "structuralProductTraces": 1,
+      "completeIntegratedRuntimeWitness": "NOT_RUN"
+    },
+    {
+      "id": "CS3",
+      "name": "Configuration PREPARED + Writer STAGED",
+      "structuralProductTraces": 1,
+      "completeIntegratedRuntimeWitness": "NOT_RUN"
+    },
+    {
+      "id": "CS4",
+      "name": "Root Capacity Full + Retirement Pending",
+      "structuralProductTraces": 1,
+      "completeIntegratedRuntimeWitness": "NOT_RUN"
+    },
+    {
+      "id": "CS5",
+      "name": "Registry CLOSED + Recovery Pending",
+      "structuralProductTraces": 1,
+      "completeIntegratedRuntimeWitness": "NOT_RUN"
+    },
+    {
+      "id": "CS6",
+      "name": "Config CAS failure + Trust mutation",
+      "structuralProductTraces": 2,
+      "completeIntegratedRuntimeWitness": "NOT_RUN"
+    },
+    {
+      "id": "CS7",
+      "name": "Corrupt Root + valid Scope",
+      "structuralProductTraces": 1,
+      "completeIntegratedRuntimeWitness": "NOT_RUN"
+    },
+    {
+      "id": "CS8",
+      "name": "Unsupported filesystem + existing retirement",
+      "structuralProductTraces": 1,
+      "completeIntegratedRuntimeWitness": "NOT_RUN"
+    }
+  ],
+  "note": "Related component evidence is not proof of every indicated transition or a complete coupled witness. Complete state-vector replay is structural only."
+}

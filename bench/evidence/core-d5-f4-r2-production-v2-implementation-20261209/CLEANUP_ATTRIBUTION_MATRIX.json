@@ -1,0 +1,114 @@
+{
+  "codeCommit": "63c00f9082c25bed6be6b89ee276db4253410185",
+  "tree": "2dd581d19bfb737881df2bc50bbb0d884eb864cc",
+  "parent": "a461ff7d8caa419a48cf40f0c376f4d653be908c",
+  "branch": "feat/core-d5-f4-r2-authority-v2-implementation-20261209",
+  "verdict": "HOLD_PARTIAL_LOCAL_CHECKPOINT",
+  "mode": "native selected baseline-preserving actual RPC/SQLite plus v2 checked save types; not an all-v2 active backend path or combined HP2 merge",
+  "rows": [
+    {
+      "operation": "workspace.close",
+      "fixture": "success",
+      "usesLegacyRegistryCatalogPath": true,
+      "externalReleaseFailed": false,
+      "catalogPersistenceFailed": false,
+      "durableCleanupPending": false,
+      "realDaemonRPCSQLite": "PASS",
+      "normal": "PASS",
+      "race": "PASS"
+    },
+    {
+      "operation": "workspace.close",
+      "fixture": "cache_only",
+      "usesLegacyRegistryCatalogPath": true,
+      "externalReleaseFailed": false,
+      "catalogPersistenceFailed": true,
+      "durableCleanupPending": false,
+      "realDaemonRPCSQLite": "PASS",
+      "normal": "PASS",
+      "race": "PASS"
+    },
+    {
+      "operation": "workspace.close",
+      "fixture": "release_only",
+      "usesLegacyRegistryCatalogPath": true,
+      "externalReleaseFailed": true,
+      "catalogPersistenceFailed": false,
+      "durableCleanupPending": true,
+      "realDaemonRPCSQLite": "PASS",
+      "normal": "PASS",
+      "race": "PASS"
+    },
+    {
+      "operation": "workspace.close",
+      "fixture": "mixed",
+      "usesLegacyRegistryCatalogPath": true,
+      "externalReleaseFailed": true,
+      "catalogPersistenceFailed": true,
+      "durableCleanupPending": true,
+      "realDaemonRPCSQLite": "PASS",
+      "normal": "PASS",
+      "race": "PASS"
+    },
+    {
+      "operation": "mcp.config.update",
+      "fixture": "success",
+      "usesLegacyRegistryCatalogPath": true,
+      "externalReleaseFailed": false,
+      "catalogPersistenceFailed": false,
+      "durableCleanupPending": false,
+      "realDaemonRPCSQLite": "PASS",
+      "normal": "PASS",
+      "race": "PASS"
+    },
+    {
+      "operation": "mcp.config.update",
+      "fixture": "cache_only",
+      "usesLegacyRegistryCatalogPath": true,
+      "externalReleaseFailed": false,
+      "catalogPersistenceFailed": true,
+      "durableCleanupPending": false,
+      "realDaemonRPCSQLite": "PASS",
+      "normal": "PASS",
+      "race": "PASS"
+    },
+    {
+      "operation": "mcp.config.update",
+      "fixture": "release_only",
+      "usesLegacyRegistryCatalogPath": true,
+      "externalReleaseFailed": true,
+      "catalogPersistenceFailed": false,
+      "durableCleanupPending": true,
+      "realDaemonRPCSQLite": "PASS",
+      "normal": "PASS",
+      "race": "PASS"
+    },
+    {
+      "operation": "mcp.config.update",
+      "fixture": "mixed",
+      "usesLegacyRegistryCatalogPath": true,
+      "externalReleaseFailed": true,
+      "catalogPersistenceFailed": true,
+      "durableCleanupPending": true,
+      "realDaemonRPCSQLite": "PASS",
+      "normal": "PASS",
+      "race": "PASS"
+    }
+  ],
+  "sevenCasesSixTypes": [
+    "prepublish",
+    "pure-conflict",
+    "visible-unsynced",
+    "ambiguous",
+    "later-superseded",
+    "known-commit-finalize-failed",
+    "committed"
+  ],
+  "classifiedByPositiveNoEffectOrRealPerEngineRelease": true,
+  "perCommandFaultSeam": "six-outcome command tests separate from physical temp/rename/file+parent cut tests; exact real commits for durable and known-postcommit rows",
+  "newV2Component": "TestD5RootRetirementRestart",
+  "logs": [
+    "logs/018-exact-selected-normal.log",
+    "logs/019-exact-selected-race.log"
+  ]
+}
