@@ -721,6 +721,12 @@ func (e *Engine) PrepareMCPReloadRelease(scope string, configs map[string]mcp.Co
 var catalogDiagnosticEpoch = fmt.Sprintf("%x-%x", time.Now().UnixNano(), os.Getpid())
 var catalogDiagnosticSeq atomic.Uint64
 
+// ReportMCPCatalogFinalization reports independent Catalog metadata failure;
+// it is not evidence of external resource release.
+func (e *Engine) ReportMCPCatalogFinalization(err error) {
+	e.reportCatalogCleanup("mcp.config.update", err)
+}
+
 func (e *Engine) reportCatalogCleanup(operation string, err error) {
 	if err != nil && e.log != nil {
 		id := fmt.Sprintf("%s-%x", catalogDiagnosticEpoch, catalogDiagnosticSeq.Add(1))

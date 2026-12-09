@@ -45,6 +45,9 @@ func run() error {
 		return runDaemonCommand(ctx, os.Args[2:])
 	}
 	args := os.Args[1:]
+	if len(args) >= 2 && args[0] == "mcp" && args[1] == "catalog" {
+		return runCatalogMaintenance(ctx, args[2:])
+	}
 	var cogCfg cliCognitionConfig
 	if len(args) > 0 && (args[0] == "agent" || args[0] == "resume" ||
 		(args[0] == "cognition" && len(args) > 1 && (args[1] == "enable" || args[1] == "maintain"))) {

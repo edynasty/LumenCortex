@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/edynasty/LumenCortex/internal/runlock"
+	"github.com/edynasty/LumenCortex/internal/safefs"
 )
 
 // filePerm is the mode of a saved file. It holds {env:NAME}/{secret:NAME} references and headers,
@@ -26,7 +27,7 @@ const saveLockWait = 5 * time.Second
 
 // ErrSaveUnpublished marks a Save failure that occurred strictly before the atomic rename publish
 // step (the temporary file was removed and the target file on disk was not modified, Opus O03).
-var ErrSaveUnpublished = errors.New("config save failed before atomic publish")
+var ErrSaveUnpublished = safefs.ErrSaveUnpublished
 
 // Save validates cfg against the schema and writes it to path. It is the only way core writes
 // lumencortex.json.
@@ -44,62 +45,38 @@ var ErrSaveUnpublished = errors.New("config save failed before atomic publish")
 //
 // It returns the digest of the written file.
 func Save(path string, cfg File, expectedDigest string) (string, error) {
+	p := safefs.NewPublication(path, expectedDigest, "")
 	if err := Validate(cfg); err != nil {
-		return "", err
+		return "", p.Rejected("validate", err)
 	}
 	raw, err := marshalFile(cfg)
 	if err != nil {
-		return "", err
+		return "", p.Rejected("marshal", err)
 	}
 	path, err = filepath.Abs(path)
 	if err != nil {
-		return "", fmt.Errorf("config save: %w: %w", ErrSaveUnpublished, err)
+		return "", p.Rejected("resolve-target", err)
 	}
-	// Writing through a symlink replaces its target, not the link.
 	if resolved, err := filepath.EvalSymlinks(path); err == nil {
 		path = resolved
 	}
+	p.Document, p.Target = path, Digest(raw)
 	unlock, err := lockSave(path)
 	if err != nil {
-		return "", fmt.Errorf("%w: %w", ErrSaveUnpublished, err)
+		return "", p.Rejected("lock", err)
 	}
 	defer unlock()
 	if err := checkDigest(path, expectedDigest); err != nil {
+		if errors.Is(err, ErrConflict) {
+			return "", p.Conflict(err)
+		}
+		return "", p.Rejected("read-current", err)
+	}
+	p, err = safefs.PublishDocument(p, raw)
+	if err != nil {
 		return "", err
 	}
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, dirPerm); err != nil {
-		return "", fmt.Errorf("config save: %w: %w", ErrSaveUnpublished, err)
-	}
-	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
-	if err != nil {
-		return "", fmt.Errorf("config save: %w: %w", ErrSaveUnpublished, err)
-	}
-	committed := false
-	defer func() {
-		if !committed {
-			_ = tmp.Close()
-			_ = os.Remove(tmp.Name())
-		}
-	}()
-	if err := tmp.Chmod(filePerm); err != nil {
-		return "", fmt.Errorf("config save: %w: %w", ErrSaveUnpublished, err)
-	}
-	if _, err := tmp.Write(raw); err != nil {
-		return "", fmt.Errorf("config save: %w: %w", ErrSaveUnpublished, err)
-	}
-	if err := tmp.Sync(); err != nil {
-		return "", fmt.Errorf("config save: %w: %w", ErrSaveUnpublished, err)
-	}
-	if err := tmp.Close(); err != nil {
-		return "", fmt.Errorf("config save: %w: %w", ErrSaveUnpublished, err)
-	}
-	if err := os.Rename(tmp.Name(), path); err != nil {
-		return "", fmt.Errorf("config save: %w", err)
-	}
-	committed = true
-	_ = syncDir(dir)
-	return Digest(raw), nil
+	return p.Target, nil
 }
 
 // lockSave takes the per-file save lock. The lock file lives in the user's cache directory, named

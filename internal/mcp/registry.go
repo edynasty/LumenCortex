@@ -20,10 +20,14 @@ import (
 	"time"
 
 	"github.com/edynasty/LumenCortex/internal/runlock"
+	"github.com/edynasty/LumenCortex/internal/safefs"
 )
 
 // ErrConfigConflict reports an optimistic CAS mismatch when saving mcp.json.
 var ErrConfigConflict = errors.New("mcp config file changed concurrently")
+
+// ErrSaveUnpublished certifies this attempt did not publish its target bytes.
+var ErrSaveUnpublished = safefs.ErrSaveUnpublished
 
 // ErrScopeUnavailable reports that the registry has no global configuration layer (no global config
 // path was resolvable when it was created). Such a registry never loaded a global server, so it runs
@@ -363,6 +367,15 @@ func (r *Registry) SetStateDir(dir string) {
 	if strings.TrimSpace(dir) != "" {
 		clean = filepath.Clean(dir)
 	}
+	// An unqualified or interrupted v2 installation must not silently use the
+	// legacy two-component namespace. Live discovery is still available.
+	var why string
+	if clean != "" {
+		if blocked, reason := legacyCatalogBlocked(clean); blocked {
+			clean = ""
+			why = reason
+		}
+	}
 	r.mu.Lock()
 	r.catalogDiskMu.Lock()
 	r.stateMu.Lock()
@@ -373,6 +386,11 @@ func (r *Registry) SetStateDir(dir string) {
 	r.stateMu.Unlock()
 	r.catalogDiskMu.Unlock()
 	r.mu.Unlock()
+	if why != "" {
+		r.catalogAuthMu.Lock()
+		r.catalogHealthErr = fmt.Sprintf("%s managed cold persistence unavailable: %s", catalogPersistErrPrefix, why)
+		r.catalogAuthMu.Unlock()
+	}
 	if rejected {
 		r.catalogAuthMu.Lock()
 		r.catalogHealthErr = fmt.Sprintf("%s stateDir cannot be retargeted after managed catalog use", catalogPersistErrPrefix)
@@ -2022,7 +2040,21 @@ func ReadConfigDocument(path string) (map[string]Config, string, error) {
 
 // SaveConfigCAS validates servers and writes mcp.json atomically under an advisory lock and
 // optimistic CAS digest check (HP-P2 C7 single-writer coordinator).
-func SaveConfigCAS(path string, servers map[string]Config, expectedDigest string) (string, error) {
+func SaveConfigCAS(path string, servers map[string]Config, expectedDigest string) (digest string, retErr error) {
+	p := safefs.NewPublication(path, expectedDigest, "")
+	// A validation, lock or CAS failure before PublishDocument cannot have
+	// changed the target or detached a live resource for this invocation.
+	prepublish := true
+	defer func() {
+		if retErr != nil && prepublish {
+			if errors.Is(retErr, ErrConfigConflict) {
+				retErr = p.Conflict(retErr)
+			} else {
+				retErr = p.Rejected("preflight", retErr)
+			}
+		}
+	}()
+
 	if strings.TrimSpace(path) == "" {
 		return "", errors.New("mcp config path is unavailable")
 	}
@@ -2074,6 +2106,7 @@ func SaveConfigCAS(path string, servers map[string]Config, expectedDigest string
 	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
 		abs = resolved
 	}
+	p.Document, p.Target = abs, configDigest(raw)
 	unlock, err := lockMCPConfigFile(abs)
 	if err != nil {
 		return "", err
@@ -2089,38 +2122,12 @@ func SaveConfigCAS(path string, servers map[string]Config, expectedDigest string
 	if curDigest != expectedDigest {
 		return "", ErrConfigConflict
 	}
-	dir := filepath.Dir(abs)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", err
-	}
-	tmp, err := os.CreateTemp(dir, ".mcp.json.tmp-*")
+	prepublish = false
+	p, err = safefs.PublishDocument(p, raw)
 	if err != nil {
 		return "", err
 	}
-	committed := false
-	defer func() {
-		if !committed {
-			_ = tmp.Close()
-			_ = os.Remove(tmp.Name())
-		}
-	}()
-	if err := tmp.Chmod(0o600); err != nil {
-		return "", err
-	}
-	if _, err := tmp.Write(raw); err != nil {
-		return "", err
-	}
-	if err := tmp.Sync(); err != nil {
-		return "", err
-	}
-	if err := tmp.Close(); err != nil {
-		return "", err
-	}
-	if err := os.Rename(tmp.Name(), abs); err != nil {
-		return "", err
-	}
-	committed = true
-	return configDigest(raw), nil
+	return p.Target, nil
 }
 
 func lockMCPConfigFile(path string) (func(), error) {
@@ -2216,11 +2223,9 @@ func validateTools(cfg Config) error {
 }
 
 func saveConfigFile(path string, configs map[string]Config) error {
+	p := safefs.NewPublication(path, "", "")
 	if strings.TrimSpace(path) == "" {
-		return errors.New("mcp config path is unavailable")
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
+		return p.Rejected("target-name", errors.New("mcp config path is unavailable"))
 	}
 	servers := make(map[string]Config, len(configs))
 	for id, cfg := range configs {
@@ -2231,40 +2236,15 @@ func saveConfigFile(path string, configs map[string]Config) error {
 	}
 	raw, err := json.MarshalIndent(ConfigFile{Servers: servers}, "", "  ")
 	if err != nil {
-		return err
+		return p.Rejected("marshal", err)
 	}
+	raw = append(raw, '\n')
 	if len(raw) > MaxConfigBytes {
-		return errors.New("mcp configuration exceeds runtime limit")
+		return p.Rejected("size", errors.New("mcp configuration exceeds runtime limit"))
 	}
-	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, ".mcp.json.tmp-*")
-	if err != nil {
-		return err
-	}
-	committed := false
-	defer func() {
-		if !committed {
-			_ = tmp.Close()
-			_ = os.Remove(tmp.Name())
-		}
-	}()
-	if err := tmp.Chmod(0o600); err != nil {
-		return err
-	}
-	if _, err := tmp.Write(append(raw, '\n')); err != nil {
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp.Name(), path); err != nil {
-		return err
-	}
-	committed = true
-	return nil
+	p.Target = configDigest(raw)
+	_, err = safefs.PublishDocument(p, raw)
+	return err
 }
 
 // mutateConfigFileLocked holds the shared advisory file lock across read-current -> apply-delta ->

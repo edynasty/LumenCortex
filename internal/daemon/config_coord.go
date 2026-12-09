@@ -15,6 +15,7 @@ import (
 	"github.com/edynasty/LumenCortex/host"
 	"github.com/edynasty/LumenCortex/hostapi"
 	"github.com/edynasty/LumenCortex/internal/mcp"
+	"github.com/edynasty/LumenCortex/internal/safefs"
 	"github.com/edynasty/LumenCortex/runtime"
 )
 
@@ -133,10 +134,16 @@ func (d *Daemon) handleConfigPatch(ctx context.Context, client *AuthenticatedCli
 			// Opus O03: errors strictly before atomic rename publish (ErrSaveUnpublished) leave the
 			// target file untouched and settle as rejected; rename/publish ambiguity marks in-progress
 			// so RunGlobalDurable settles honestly as outcome_unknown.
-			if !errors.Is(saveErr, config.ErrSaveUnpublished) {
+			if errors.Is(saveErr, config.ErrSaveUnpublished) {
+				return nil, markPreEffect(mapConfigError(saveErr))
+			}
+			var result *safefs.PublicationError
+			if errors.As(saveErr, &result) && result.Evidence.Outcome == safefs.PostcommitFinalizeUnknown {
+				effect.MarkCommitted()
+			} else {
 				effect.MarkInProgress()
 			}
-			return nil, mapConfigError(saveErr)
+			return nil, markEffectUncertain(mapConfigError(saveErr))
 		}
 		gen := d.BumpConfigGeneration()
 		d.coordMu.Unlock()
@@ -186,10 +193,16 @@ func (d *Daemon) handleConfigTrustSet(ctx context.Context, client *Authenticated
 		newDigest, serr := config.Save(globalPath, doc.File, p.ExpectedGlobalDigest)
 		if serr != nil {
 			d.coordMu.Unlock()
-			if !errors.Is(serr, config.ErrSaveUnpublished) {
+			if errors.Is(serr, config.ErrSaveUnpublished) {
+				return nil, markPreEffect(mapConfigError(serr))
+			}
+			var result *safefs.PublicationError
+			if errors.As(serr, &result) && result.Evidence.Outcome == safefs.PostcommitFinalizeUnknown {
+				effect.MarkCommitted()
+			} else {
 				effect.MarkInProgress()
 			}
-			return nil, mapConfigError(serr)
+			return nil, markEffectUncertain(mapConfigError(serr))
 		}
 		gen := d.BumpConfigGeneration()
 		d.coordMu.Unlock()
@@ -379,17 +392,33 @@ func (d *Daemon) handleMCPConfigUpdate(ctx context.Context, client *Authenticate
 			return nil, err
 		}
 		effect.MarkInProgress()
-		newDigest, serr := mcp.SaveConfigCAS(path, servers, p.ExpectedDigest)
+		save := mcp.SaveConfigCAS
+		if d.testMCPSave != nil {
+			save = d.testMCPSave
+		}
+		newDigest, serr := save(path, servers, p.ExpectedDigest)
+		var finalizeErr error
+		var result *safefs.PublicationError
+		if errors.As(serr, &result) && result.Evidence.Outcome == safefs.PostcommitFinalizeUnknown && result.Evidence.Document == path && result.Evidence.Expected == p.ExpectedDigest && result.Evidence.Transaction != "" && result.Evidence.Target != "" {
+			// The validated document committed. Keep this fact distinct from the
+			// failure of metadata finalization and still join actual release.
+			newDigest, finalizeErr, serr = result.Evidence.Target, serr, nil
+			effect.MarkCommitted()
+		}
 		if serr != nil {
 			d.coordMu.Unlock()
-			// SaveConfigCAS errors all precede publication (the final rename).
+			if !errors.Is(serr, mcp.ErrSaveUnpublished) {
+				// A visible-but-unsynced or otherwise ambiguous attempt cannot
+				// prove this command left each armed Engine untouched.
+				return nil, markEffectUncertain(hostapi.NewError(hostapi.CodeOutcomeUnknown, "MCP document publication is not confirmed"))
+			}
 			for _, eng := range engines {
 				effect.verifyCleanup(eng)
 			}
 			if errors.Is(serr, mcp.ErrConfigConflict) {
-				return nil, hostapi.NewError(hostapi.CodePreconditionFailed, "MCP configuration changed concurrently")
+				return nil, markPreEffect(hostapi.NewError(hostapi.CodePreconditionFailed, "MCP configuration changed concurrently"))
 			}
-			return nil, hostapi.NewError(hostapi.CodeInvalidArgument, serr.Error())
+			return nil, markPreEffect(hostapi.NewError(hostapi.CodeInvalidArgument, serr.Error()))
 		}
 		gen := d.BumpConfigGeneration()
 		// Order live publication with disk CAS. No release waits under coordMu.
@@ -413,6 +442,12 @@ func (d *Daemon) handleMCPConfigUpdate(ctx context.Context, client *Authenticate
 			if err := release.finish(); err == nil {
 				effect.verifyCleanup(release.engine)
 			}
+		}
+		if finalizeErr != nil {
+			for _, eng := range engines {
+				eng.ReportMCPCatalogFinalization(finalizeErr)
+			}
+			return nil, markEffectUncertain(hostapi.NewError(hostapi.CodeOutcomeUnknown, "MCP configuration committed; persistence finalization requires reconciliation"))
 		}
 		if herr := d.checkPostEffectHook(hostapi.MethodMCPConfigUpdate); herr != nil {
 			return nil, herr

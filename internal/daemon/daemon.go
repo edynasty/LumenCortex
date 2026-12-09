@@ -16,6 +16,7 @@ import (
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/host"
 	"github.com/edynasty/LumenCortex/hostapi"
+	"github.com/edynasty/LumenCortex/internal/mcp"
 	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/protocol"
 	"github.com/edynasty/LumenCortex/runtime"
@@ -63,6 +64,7 @@ type Daemon struct {
 	configGeneration   atomic.Uint64
 	testEncodeHook     func(method string, resp any) error
 	testPostEffectHook func(method string) error
+	testMCPSave        func(string, map[string]mcp.Config, string) (string, error)
 
 	serveDone chan struct{}
 	stopOnce  sync.Once
@@ -425,6 +427,28 @@ func (e *GlobalEffect) armCleanup(ctx context.Context, engines ...*runtime.Engin
 	if len(engines) == 0 {
 		return nil
 	}
+	// SQLite identifies a target by its state directory. Never collapse two
+	// different live Engine registrations into the same persisted target.
+	seen := make(map[string]*runtime.Engine, len(engines))
+	unique := make([]*runtime.Engine, 0, len(engines))
+	for _, eng := range engines {
+		if eng == nil {
+			return markPreEffect(hostapi.NewError(hostapi.CodePreconditionFailed, "missing cleanup target"))
+		}
+		path := eng.StateInfo().Path
+		if path == "" {
+			return markPreEffect(hostapi.NewError(hostapi.CodePreconditionFailed, "missing cleanup target identity"))
+		}
+		if other, ok := seen[path]; ok {
+			if other != eng {
+				return markPreEffect(hostapi.NewError(hostapi.CodePreconditionFailed, "ambiguous cleanup target identity"))
+			}
+			continue
+		}
+		seen[path] = eng
+		unique = append(unique, eng)
+	}
+	engines = unique
 	e.armErr = e.store.armCleanup(ctx, e.base, engineStateDirs(engines))
 	if e.armErr != nil {
 		return e.armErr
@@ -438,6 +462,9 @@ func (e *GlobalEffect) armCleanup(ctx context.Context, engines ...*runtime.Engin
 }
 
 func (e *GlobalEffect) verifyCleanup(eng *runtime.Engine) {
+	if e == nil || eng == nil || !slices.Contains(e.cleanup, eng) || slices.Contains(e.verified, eng) {
+		return
+	}
 	e.verified = append(e.verified, eng)
 	if len(e.verified) == len(e.cleanup) {
 		e.disposition = ""
