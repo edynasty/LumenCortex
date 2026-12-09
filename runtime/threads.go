@@ -141,14 +141,16 @@ func (e *Engine) SourceStatus(ctx context.Context, sessionID, ref string) (Sourc
 	return e.store.SourceStatus(ctx, sessionID, ref)
 }
 
-// readThread reads one session for a host or, when agent is true, for an agent's read_thread, which
-// also loses the text of notes whose source is gone (threadctx.Apply).
+// readThread reads one session for a host or, when agent is true, with agent note-applicability
+// withholding (threadctx.Apply) and maintenance-session refusal, WITHOUT Agent tool transcript
+// redaction. Cognitive maintenance (sourceProjection) uses readThread so its wire projection stays
+// identical to accepted WP-1 (WP2-R2-SOL-01).
 func (e *Engine) readThread(ctx context.Context, id, workspace string, agent bool, page transcriptRequest) (ThreadView, error) {
-	view, _, err := e.readThreadView(ctx, id, workspace, agent, page)
+	view, _, err := e.readThreadView(ctx, id, workspace, agent, false, page)
 	return view, err
 }
 
-func (e *Engine) readThreadView(ctx context.Context, id, workspace string, agent bool, page transcriptRequest) (ThreadView, bool, error) {
+func (e *Engine) readThreadView(ctx context.Context, id, workspace string, agent, redactGoverned bool, page transcriptRequest) (ThreadView, bool, error) {
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return ThreadView{}, false, errors.New("thread id is required")
@@ -171,8 +173,7 @@ func (e *Engine) readThreadView(ctx context.Context, id, workspace string, agent
 		return ThreadView{}, false, fmt.Errorf("thread %q is a cognitive maintenance session; read its candidates with read_knowledge", id)
 	}
 	if row.Fenced {
-		return ThreadView{Context: threadctx.Framing, ID: thread.ID, Kind: thread.Kind, ParentID: thread.ParentID,
-			Status: thread.Status, Withdrawn: true, UpdatedAt: thread.UpdatedAt}, false, nil
+		return bareWithdrawnThreadView(thread), false, nil
 	}
 	state, err := e.loadTaskState(ctx, id)
 	if err != nil {
@@ -215,7 +216,10 @@ func (e *Engine) readThreadView(ctx context.Context, id, workspace string, agent
 		return ThreadView{}, false, err
 	}
 	if page.want {
-		tr, err := e.transcriptPage(ctx, id, page.before)
+		tr, err := e.transcriptPageForReader(ctx, id, page.before, redactGoverned)
+		if errors.Is(err, session.ErrFenced) {
+			return bareWithdrawnThreadView(thread), false, nil
+		}
 		if err != nil {
 			return ThreadView{}, false, err
 		}
@@ -223,6 +227,15 @@ func (e *Engine) readThreadView(ctx context.Context, id, workspace string, agent
 	}
 	graph, err := e.contextGraph(ctx, id, state, view.Notes)
 	if err != nil {
+		if errors.Is(err, session.ErrFenced) {
+			withdrawn, werr := e.store.SessionWithdrawn(ctx, id)
+			if werr != nil {
+				return ThreadView{}, false, werr
+			}
+			if withdrawn {
+				return bareWithdrawnThreadView(thread), false, nil
+			}
+		}
 		return ThreadView{}, false, err
 	}
 	view.Evidence = &ThreadEvidence{Items: graph.Attention, Sources: graph.Sources, Truncated: graph.Truncated || graph.PrunedThrough > 0}
@@ -234,7 +247,7 @@ func (e *Engine) readThreadView(ctx context.Context, id, workspace string, agent
 // carries a generated Cut marker, and a fresh target source-fence check (zero historical transcript
 // reads by the classifier).
 func (e *Engine) readThreadOverview(ctx context.Context, id, workspace string, agent bool, page transcriptRequest) (ThreadView, error) {
-	view, finalCut, err := e.readThreadView(ctx, id, workspace, agent, page)
+	view, finalCut, err := e.readThreadView(ctx, id, workspace, agent, agent, page)
 	if err != nil {
 		return ThreadView{}, err
 	}
@@ -264,6 +277,18 @@ func (e *Engine) readThreadOverview(ctx context.Context, id, workspace string, a
 		view.NextHint = ""
 	}
 	return view, nil
+}
+
+func bareWithdrawnThreadView(thread threadctx.Thread) ThreadView {
+	return ThreadView{
+		Context:   threadctx.Framing,
+		ID:        thread.ID,
+		Kind:      thread.Kind,
+		ParentID:  thread.ParentID,
+		Status:    thread.Status,
+		Withdrawn: true,
+		UpdatedAt: thread.UpdatedAt,
+	}
 }
 
 func withdrawnThreadView(view ThreadView) ThreadView {
@@ -304,65 +329,115 @@ func hasOverviewSummary(view ThreadView, finalCut bool) bool {
 }
 
 func (e *Engine) recall(ctx context.Context, query string, limit int, exclude, workspace string, agent bool) ([]RecallHit, error) {
-	hits, byID, err := e.rankThreads(ctx, query, limit, exclude)
-	if err != nil {
-		return nil, err
+	query = strings.TrimSpace(query)
+	if query == "" || len(query) > threadctx.MaxQueryBytes {
+		return nil, fmt.Errorf("recall query must be 1-%d bytes", threadctx.MaxQueryBytes)
 	}
-	for i := range hits {
-		t := byID[hits[i].ID]
-		notes := make([]taskstate.Note, 0, len(hits[i].Notes))
-		for _, hn := range hits[i].Notes {
-			for _, n := range t.Notes {
-				if n.ID == hn.ID {
-					notes = append(notes, n)
-				}
-			}
-		}
-		if err := e.applyNotes(ctx, workspace, hits[i].ID, agent, notes, hits[i].Notes); err != nil {
+	limit = clampRecallLimit(limit)
+
+	// Shared raw SQLite JSON payload byte budget across the entire recall call (including scan,
+	// verification backscan, and any single concurrent-revocation retry) so one Engine.Recall call
+	// never transfers more than maxRawRecallTotalBytes (8 MiB) of raw message JSON (WP2-R2-SOL-03).
+	remainingRawBytes := maxRawRecallTotalBytes
+
+	for attempt := 0; attempt < 2; attempt++ {
+		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+		threads, byID, err := e.authorizedRecallThreads(ctx, query, exclude)
+		if err != nil {
+			return nil, err
+		}
+		summaryHits := threadctx.Recall(query, threads, time.Now().UTC(), limit)
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		rawHits, err := e.rawRecallAuthorized(ctx, query, limit, threads, summaryHits, &remainingRawBytes)
+		if err != nil {
+			return nil, err
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		hits := mergeRecallLanes(query, limit, summaryHits, rawHits, byID)
+		for i := range hits {
+			t := byID[hits[i].ID]
+			notes := make([]taskstate.Note, 0, len(hits[i].Notes))
+			for _, hn := range hits[i].Notes {
+				for _, n := range t.Notes {
+					if n.ID == hn.ID {
+						notes = append(notes, n)
+					}
+				}
+			}
+			if err := e.applyNotes(ctx, workspace, hits[i].ID, agent, notes, hits[i].Notes); err != nil {
+				return nil, err
+			}
+		}
+		if attempt == 0 {
+			if hook := wp2BeforeRecallExitFenceCheck.Load(); hook != nil && *hook != nil {
+				(*hook)()
+			}
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		// Coherent final snapshot validation across ALL participating candidate sessions (not only
+		// returned hits) so mid-flight revocation of any corpus contributor cannot leak stale
+		// IDF/coverage/ranking into surviving hits.
+		participating := make([]string, 0, len(threads))
+		for _, t := range threads {
+			participating = append(participating, t.ID)
+		}
+		withdrawn, err := e.store.AnySessionWithdrawn(ctx, participating)
+		if err != nil {
+			return nil, err
+		}
+		if !withdrawn {
+			return hits, nil
+		}
+		// Participating corpus changed concurrently; retry once cleanly on attempt 0 so the newly
+		// fenced session is excluded pre-retrieval and surviving stats match the post-revocation DB.
 	}
-	if hits == nil {
-		hits = []RecallHit{}
-	}
-	return hits, nil
+	return nil, session.ErrFenced
 }
 
-// rankThreads ranks this workspace's sessions against query: the newest MaxCandidates, then older ones
-// whose stored text holds a query term (plan T2-S1), less exclude's subtree and every fenced session.
-// It returns the hits and the ranked threads by id.
+// rankThreads ranks this workspace's sessions against query by summary fields only (used by
+// LocatorCatalog so catalog construction stays free-text-free).
 func (e *Engine) rankThreads(ctx context.Context, query string, limit int, exclude string) ([]RecallHit, map[string]threadctx.Thread, error) {
 	query = strings.TrimSpace(query)
 	if query == "" || len(query) > threadctx.MaxQueryBytes {
 		return nil, nil, fmt.Errorf("recall query must be 1-%d bytes", threadctx.MaxQueryBytes)
 	}
-	rows, err := e.store.ContextRows(ctx, threadctx.MaxCandidates, threadctx.MaxFinalBytes)
+	threads, byID, err := e.authorizedRecallThreads(ctx, query, exclude)
+	if err != nil {
+		return nil, nil, err
+	}
+	return threadctx.Recall(query, threads, time.Now().UTC(), limit), byID, nil
+}
+
+// authorizedRecallThreads loads this workspace's recallable sessions: the newest MaxCandidates
+// authorized sessions, then older authorized ones whose stored summary text holds a query term
+// (plan T2-S1). Fenced sessions, Core maintenance sessions, and exclude's full transitive
+// descendant subtree are filtered inside SQL BEFORE LIMIT/skip so newer fenced/maintenance/excluded
+// sessions cannot displace authorized candidates (WP2-SOL-01).
+func (e *Engine) authorizedRecallThreads(ctx context.Context, query, exclude string) ([]threadctx.Thread, map[string]threadctx.Thread, error) {
+	rows, err := e.store.AuthorizedContextRows(ctx, exclude, threadctx.MaxCandidates, threadctx.MaxFinalBytes)
 	if err != nil {
 		return nil, nil, err
 	}
 	if len(rows) == threadctx.MaxCandidates {
-		older, err := e.store.ContextRowsMatching(ctx, threadctx.Tokens(query), threadctx.MaxCandidates, threadctx.MaxCandidates, threadctx.MaxFinalBytes)
+		older, err := e.store.AuthorizedContextRowsMatching(ctx, exclude, threadctx.Tokens(query), threadctx.MaxCandidates, threadctx.MaxCandidates, threadctx.MaxFinalBytes)
 		if err != nil {
 			return nil, nil, err
 		}
 		rows = append(rows, older...)
 	}
-	excluded := map[string]bool{}
-	if exclude != "" {
-		excluded[exclude] = true
-		// Children were started by the excluded session; their results already reached it.
-		for _, row := range rows {
-			if row.ParentID == exclude {
-				excluded[row.ID] = true
-			}
-		}
-	}
 	threads := make([]threadctx.Thread, 0, len(rows))
 	byID := map[string]threadctx.Thread{}
 	for _, row := range rows {
-		// A fenced session is withdrawn: it is not a candidate, so nothing of it ranks or shows. A
-		// maintenance session is Core's own work, not a thread of the project.
-		if excluded[row.ID] || row.Fenced || row.Purpose == session.PurposeMaintenance {
+		// Defensive re-check in Go (SQL already filtered fenced, maintenance, and excluded subtree).
+		if row.Fenced || row.Purpose == session.PurposeMaintenance {
 			continue
 		}
 		// A notes value that does not decode (a foreign writer) leaves the thread recallable by its goal.
@@ -370,7 +445,7 @@ func (e *Engine) rankThreads(ctx context.Context, query string, limit int, exclu
 		threads = append(threads, t)
 		byID[t.ID] = t
 	}
-	return threadctx.Recall(query, threads, time.Now().UTC(), limit), byID, nil
+	return threads, byID, nil
 }
 
 // applyNotes sets each view's freshness from the files in workspace and its applicability from the
