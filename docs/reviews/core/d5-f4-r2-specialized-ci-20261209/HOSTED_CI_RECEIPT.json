@@ -1,0 +1,31 @@
+{
+  "status": "NOT_RUN",
+  "repo": "edynasty/LumenCortex",
+  "targetCommit": "3ff6cc881249d32097a5b91af4a3216881539df5",
+  "targetTree": "281975a82689d56e4f30358c18847358b51bb946",
+  "actualHostedCheckoutCommit": null,
+  "actualHostedCheckoutTree": null,
+  "runId": null,
+  "runUrl": null,
+  "workflowRegistered": false,
+  "draftOnly": true,
+  "remoteWrites": 0,
+  "apiReadMethod": "GET only",
+  "noPaidRequests": true,
+  "coreBranchPushed": false,
+  "harnessBranchPushed": false,
+  "originalWorkflowsModified": false,
+  "registrationOnMainAuthorized": false,
+  "originalFullGateReplaced": false,
+  "reasons": [
+    "Specialized workflow absent from default and registered workflows (GET 404). Official workflow_dispatch prerequisite is not met.",
+    "The exact candidate/harness refs were absent. Remote default includes unfiltered push rules and local branch contents differ. No independent proof of all indirect effects or approval to change default.",
+    "A GitHub run may not be inferred from a local Docker/native checkout; no experimental push or alternate dispatch attempted."
+  ],
+  "historical030": "NOT_RUN",
+  "historical031": "NOT_RUN",
+  "fullRepositoryNormal": "NOT_RUN",
+  "fullRepositoryRace": "NOT_RUN",
+  "windowsRuntime": "NOT_RUN",
+  "deployment": "D5_F4_R2_DEPLOYMENT_ADMISSION_BLOCKED"
+}

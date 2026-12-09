@@ -1,0 +1,35 @@
+{
+  "source": "Official github/docs via authenticated read-only GET. No bypass of TLS verification. Earlier Python HTTPS trust-store failure recorded separately.",
+  "checkedUTC": "2026-12-09T13:21:47.791567+00:00",
+  "observations": [
+    {
+      "path": "content/actions/reference/workflows-and-actions/events-that-trigger-workflows.md",
+      "exit": 0,
+      "html_url": "https://github.com/github/docs/blob/main/content/actions/reference/workflows-and-actions/events-that-trigger-workflows.md",
+      "blob": "9cac3825d8085b5399600b94321971de8ddad9a2",
+      "workflow_dispatch_section_found": true,
+      "includes": [
+        "actions.branch-requirement"
+      ]
+    },
+    {
+      "path": "data/reusables/actions/branch-requirement.md",
+      "exit": 0,
+      "html_url": "https://github.com/github/docs/blob/main/data/reusables/actions/branch-requirement.md",
+      "blob": "19cf2c8c6c9ba35b63d84f9e19436296f3eaddcb",
+      "excerpt": "This event will only trigger a workflow run if the workflow file exists on the default branch."
+    },
+    {
+      "path": "data/reusables/actions/branch-requirement-workflow.md",
+      "exit": 1,
+      "status": "not present or API not available"
+    },
+    {
+      "path": "content/actions/how-tos/manage-workflow-runs/manually-run-a-workflow.md",
+      "exit": 0,
+      "html_url": "https://github.com/github/docs/blob/main/content/actions/how-tos/manage-workflow-runs/manually-run-a-workflow.md",
+      "blob": "e1d4787f8deacf9c2d4ede92129b606bb3ef9236",
+      "excerpt": "To trigger the `workflow_dispatch` event, your workflow must be in the default branch. For more information about configuring the `workflow_dispatch`"
+    }
+  ]
+}

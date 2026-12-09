@@ -1,0 +1,149 @@
+{
+  "Windows": "NOT_RUN",
+  "actor": "local/hosted diagnostic runner, not independent acceptance",
+  "allowlistSHA256": "2fe3de48b1528ebe7dd2f5cefb2e3fec9faacaa6b5fd5075aafa15999b3011df",
+  "arch": "arm64",
+  "checkoutAfterExecution": [
+    "3ff6cc881249d32097a5b91af4a3216881539df5",
+    "281975a82689d56e4f30358c18847358b51bb946"
+  ],
+  "checkoutBeforeExecution": [
+    "3ff6cc881249d32097a5b91af4a3216881539df5",
+    "281975a82689d56e4f30358c18847358b51bb946"
+  ],
+  "checkoutCommit": "3ff6cc881249d32097a5b91af4a3216881539df5",
+  "checkoutTree": "281975a82689d56e4f30358c18847358b51bb946",
+  "command": [
+    "go",
+    "test",
+    "-json",
+    "-p",
+    "2",
+    "-count=1",
+    "-timeout=6m",
+    "-race",
+    "-run",
+    "^(TestD5CanonicalAuthorityRejectsNoncanonical|TestD5Catalog22NativeResources|TestD5CatalogMaintenanceReadOnly|TestD5CheckedDocumentPhysicalOutcomes|TestD5Engine22AdmissionEmptyAndRemovalRestart|TestD5Engine22CombinedDebtCases|TestD5Engine22CombinedSeparateTransactions|TestD5Engine22CompetingTrustCAS|TestD5Engine22CorruptRootKeepsScope|TestD5Engine22IndependentScopeWhileOtherQuarantined|TestD5Engine22LegacyAndResidueSeparation|TestD5Engine22ProjectionDocumentProcess|TestD5Engine22ShadowFallbackAndOverlap|TestD5Engine22UnqualifiedAndDrift|TestD5F4CleanupAttributionMatrix|TestD5F4R1PublicationLifecycle|TestD5F4R1ShutdownJoinsStartedPublication|TestD5F4R2ExplicitSameServiceRecovery|TestD5F4R2PublicationReceipts|TestD5F4R2ReleaseWitnessIsPerRegisteredEngine|TestD5F4R2RemovedServiceReconstructionEvidence|TestD5ManagedTrustContinuity|TestD5NestedMetadataDoesNotChangeConfigOutcome|TestD5OwnedDarwinCatalogSyncPrimitive|TestD5OwnedStagingKillBoundaries22|TestD5Projection22MultiProcess|TestD5Projection22ProcessPublicationBoundaries|TestD5RootCapacityAndBasename|TestD5RootPreemptedCatalogProcess|TestD5RootRetirementRestart|TestD5Scope22ActualMaxAndPriorVersion|TestD5Scope22CapacityPendingClaim|TestD5Scope22PreparedWithStagedWriter|TestD5ScopeRestartOutcomeEvidence|TestD5ScopeSemanticBoundary|TestD5StagingLeaseOwnership|TestD5TrustJournalProcessRestart|TestD5TrustSemanticBoundary|TestD5TrustWireStates|TestSolD5CatalogIOFailureIsNotDurableResourceCleanup)$",
+    "./cmd/lcx-go",
+    "./config",
+    "./internal/daemon",
+    "./internal/mcp",
+    "./internal/safefs",
+    "./runtime"
+  ],
+  "completedPackages": [
+    "cmd/lcx-go",
+    "config",
+    "internal/daemon",
+    "internal/mcp",
+    "internal/safefs",
+    "runtime"
+  ],
+  "driverSHA256": "0a3067f89e5a86726307b5c7512a06222d2d51e83548f2085267ec64e38a5a94",
+  "elapsedSeconds": 173.168,
+  "expectedAllNamed": 86,
+  "expectedTopLevel": 40,
+  "fullRepoNormal": "NOT_RUN",
+  "fullRepoRace": "NOT_RUN",
+  "goTestExit": 0,
+  "goTestStarted": true,
+  "historic030": "NOT_RUN",
+  "historic031": "NOT_RUN",
+  "mode": "race",
+  "observedErrors": [],
+  "os": "darwin",
+  "packages": [
+    "cmd/lcx-go",
+    "config",
+    "internal/daemon",
+    "internal/mcp",
+    "internal/safefs",
+    "runtime"
+  ],
+  "requiredCommit": "3ff6cc881249d32097a5b91af4a3216881539df5",
+  "requiredTree": "281975a82689d56e4f30358c18847358b51bb946",
+  "result": "PASS",
+  "runPassedByPackage": {
+    "cmd/lcx-go": {
+      "allNamedPass": 1,
+      "names": [
+        "TestD5CatalogMaintenanceReadOnly"
+      ],
+      "topLevelPass": 1
+    },
+    "config": {
+      "allNamedPass": 9,
+      "names": [
+        "TestD5ManagedTrustContinuity",
+        "TestD5TrustJournalProcessRestart",
+        "TestD5TrustSemanticBoundary",
+        "TestD5TrustWireStates"
+      ],
+      "topLevelPass": 4
+    },
+    "internal/daemon": {
+      "allNamedPass": 21,
+      "names": [
+        "TestD5F4CleanupAttributionMatrix",
+        "TestD5F4R2PublicationReceipts",
+        "TestD5F4R2ReleaseWitnessIsPerRegisteredEngine",
+        "TestSolD5CatalogIOFailureIsNotDurableResourceCleanup"
+      ],
+      "topLevelPass": 4
+    },
+    "internal/mcp": {
+      "allNamedPass": 26,
+      "names": [
+        "TestD5Catalog22NativeResources",
+        "TestD5OwnedStagingKillBoundaries22",
+        "TestD5Projection22MultiProcess",
+        "TestD5Projection22ProcessPublicationBoundaries",
+        "TestD5RootCapacityAndBasename",
+        "TestD5RootPreemptedCatalogProcess",
+        "TestD5RootRetirementRestart",
+        "TestD5Scope22ActualMaxAndPriorVersion",
+        "TestD5Scope22CapacityPendingClaim",
+        "TestD5Scope22PreparedWithStagedWriter",
+        "TestD5ScopeRestartOutcomeEvidence",
+        "TestD5ScopeSemanticBoundary"
+      ],
+      "topLevelPass": 12
+    },
+    "internal/safefs": {
+      "allNamedPass": 10,
+      "names": [
+        "TestD5CanonicalAuthorityRejectsNoncanonical",
+        "TestD5CheckedDocumentPhysicalOutcomes",
+        "TestD5NestedMetadataDoesNotChangeConfigOutcome",
+        "TestD5OwnedDarwinCatalogSyncPrimitive",
+        "TestD5StagingLeaseOwnership"
+      ],
+      "topLevelPass": 5
+    },
+    "runtime": {
+      "allNamedPass": 19,
+      "names": [
+        "TestD5Engine22AdmissionEmptyAndRemovalRestart",
+        "TestD5Engine22CombinedDebtCases",
+        "TestD5Engine22CombinedSeparateTransactions",
+        "TestD5Engine22CompetingTrustCAS",
+        "TestD5Engine22CorruptRootKeepsScope",
+        "TestD5Engine22IndependentScopeWhileOtherQuarantined",
+        "TestD5Engine22LegacyAndResidueSeparation",
+        "TestD5Engine22ProjectionDocumentProcess",
+        "TestD5Engine22ShadowFallbackAndOverlap",
+        "TestD5Engine22UnqualifiedAndDrift",
+        "TestD5F4R1PublicationLifecycle",
+        "TestD5F4R1ShutdownJoinsStartedPublication",
+        "TestD5F4R2ExplicitSameServiceRecovery",
+        "TestD5F4R2RemovedServiceReconstructionEvidence"
+      ],
+      "topLevelPass": 14
+    }
+  },
+  "schema": 1,
+  "startedUTC": "2026-12-09T13:20:42.173947+00:00",
+  "targetGoOS": "darwin",
+  "toolchain": "go version go1.26.5 darwin/arm64",
+  "transcriptSHA256": "49ae4b54f21c1c56867d78f671e2c2151dbb06ec6a082af53cefccc326a5b3d6"
+}

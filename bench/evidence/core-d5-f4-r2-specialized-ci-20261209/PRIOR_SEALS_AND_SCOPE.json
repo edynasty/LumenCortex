@@ -1,0 +1,23 @@
+{
+  "priorEvidenceCommit": "67c2957903f8bca983f52d549d845f9d2f25a325",
+  "priorEvidenceTree": "23f4e3596f40427bc402135f59728be18b8c07d5",
+  "target": "3ff6cc881249d32097a5b91af4a3216881539df5",
+  "targetTree": "281975a82689d56e4f30358c18847358b51bb946",
+  "verifiedChain": "production is direct parent of previous evidence (no rewrite)",
+  "oldMirror": {
+    "bench/evidence/core-d5-f4-r2-projection22-engine-20261209": {
+      "verified": 47,
+      "manifestSHA256": "20fbb69f5567764677468113f876758c59a061e5bb7ff445c0db637de94437f7"
+    },
+    "docs/reviews/core/d5-f4-r2-projection22-engine-20261209": {
+      "verified": 47,
+      "manifestSHA256": "20fbb69f5567764677468113f876758c59a061e5bb7ff445c0db637de94437f7"
+    }
+  },
+  "old030": "NOT_RUN",
+  "old031": "NOT_RUN",
+  "oldProductWorktreeClean": true,
+  "localDetachedExactReplayWorktreeClean": true,
+  "newHarnessBranch": "ci/core-d5-f4-r2-specialized-20261209",
+  "activeWorkflowChangesAllowed": false
+}

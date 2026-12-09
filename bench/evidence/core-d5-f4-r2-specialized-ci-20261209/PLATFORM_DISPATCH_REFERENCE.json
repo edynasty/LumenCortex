@@ -1,0 +1,6 @@
+{
+  "url": "https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch",
+  "checkedUTC": "2026-12-09T13:21:01.233236+00:00",
+  "scope": "Official GitHub documentation; no GitHub Actions run or repository change.",
+  "error": "URLError: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: unable to get local issuer certificate (_ssl.c:1006)>"
+}

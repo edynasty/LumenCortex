@@ -1,0 +1,323 @@
+{
+  "checkedAtUTC": "2026-12-09T13:18:33.142970+00:00",
+  "repo": "edynasty/LumenCortex",
+  "defaultBranch": "main",
+  "isPublic": true,
+  "observedMain": "955e3f2a5cdd25088c7660c09d31521c3739d421",
+  "readOnlyApiStatus": {
+    "repo": "ok",
+    "main": "ok",
+    "wfs": "ok",
+    "defs": "ok",
+    "prsCandidate": "ok",
+    "prsHarness": "ok",
+    "rulesets": "ok",
+    "hooks": "ok",
+    "candidateRemote": "gh: Not Found (HTTP 404)",
+    "harnessRemote": "gh: Not Found (HTTP 404)",
+    "checkoutPin": "ok",
+    "setupGoPin": "ok",
+    "specializedWorkflow": "gh: Not Found (HTTP 404)"
+  },
+  "readOnlyOnly": true,
+  "candidate": "3ff6cc881249d32097a5b91af4a3216881539df5",
+  "tree": "281975a82689d56e4f30358c18847358b51bb946",
+  "defaultWorkflows": [
+    {
+      "path": ".github/workflows/ci.yml",
+      "gitBlob": "cbda2cc8c1fb30245371e1ce358acc60eb02263d",
+      "sha256": "dd96ef87d1eb9eb0efdccc65822d778e2c9ee1e0a8d3d1442fe49a6d363d1962",
+      "events": {
+        "push": {},
+        "pull_request": {}
+      },
+      "unfilteredGoCommands": [],
+      "registeredState": "active"
+    },
+    {
+      "path": ".github/workflows/deepseek-public-no-key-smoke.yml",
+      "gitBlob": "823c2cdf29a41c1a5b81f53517bb6883ddbdfc4d",
+      "sha256": "ead877dd861cacf53aaa05828ad7b6a4bbb72db5c2cc4a08ad46fc7129af1ede",
+      "events": {
+        "push": {
+          "branches": [
+            "main"
+          ],
+          "paths": [
+            ".github/workflows/deepseek-public-no-key-smoke.yml"
+          ]
+        },
+        "workflow_dispatch": {}
+      },
+      "unfilteredGoCommands": [],
+      "registeredState": "active"
+    },
+    {
+      "path": ".github/workflows/deepseek-v4-free-real-agent.yml",
+      "gitBlob": "2169f13665f345f02c1c934381f4562fb5304b78",
+      "sha256": "6a069013d4be8b34843b57cb637be64457cdd3dcbdf407ba4a72c6e0d72f826a",
+      "events": {
+        "workflow_dispatch": {}
+      },
+      "unfilteredGoCommands": [],
+      "registeredState": "active"
+    },
+    {
+      "path": ".github/workflows/deepseek-v4-real-agent.yml",
+      "gitBlob": "22631ca6817e3e6c4fbc1705e43958b79cd6148f",
+      "sha256": "fc123b604f1221564c594117ecaef49b419394fea90525cfef99fbc5d0f2dc2b",
+      "events": {
+        "workflow_dispatch": {},
+        "push": {
+          "branches": [
+            "main"
+          ],
+          "paths": [
+            ".github/workflows/deepseek-v4-real-agent.yml"
+          ]
+        }
+      },
+      "unfilteredGoCommands": [],
+      "registeredState": "active"
+    },
+    {
+      "path": ".github/workflows/go-runtime.yml",
+      "gitBlob": "d4a97b444d8efdefb269b94e44f9a78892e3e17a",
+      "sha256": "8a420de7b9b68182b63a184e149961aa8ad5c5d26bcd2ff8b2a69201b5832534",
+      "events": {
+        "push": {},
+        "pull_request": {},
+        "workflow_dispatch": {}
+      },
+      "unfilteredGoCommands": [
+        "- run: go test -count=1 -timeout=30m ./..."
+      ],
+      "registeredState": "active"
+    },
+    {
+      "path": ".github/workflows/harness-ci.yml",
+      "gitBlob": "95318465c4099cef5dcd932ce32cea9f73e6e347",
+      "sha256": "84ed1b7862b901d802df41b77b39ec2edd1e3aa8a0e7a50b5dda9f92a238b4ec",
+      "events": {
+        "push": {
+          "branches": [
+            "main"
+          ],
+          "paths": [
+            "src/search-index.js",
+            "src/database.js",
+            "src/repository.js",
+            "src/session.js",
+            "src/lsp.js",
+            "src/mcp.js",
+            "src/subagent.js",
+            "src/parallel.js",
+            "src/tui.js",
+            "src/tools.js",
+            "src/runtime.js",
+            "src/cli.js",
+            "tests/search-index.test.js",
+            "tests/lsp.test.js",
+            "tests/mcp.test.js",
+            "tests/subagent-parallel.test.js",
+            "tests/tui.test.js",
+            ".github/workflows/harness-ci.yml"
+          ]
+        },
+        "workflow_dispatch": {}
+      },
+      "unfilteredGoCommands": [],
+      "registeredState": "active"
+    },
+    {
+      "path": ".github/workflows/release.yml",
+      "gitBlob": "d8a108f45b5a6a5455f3668f616dc02a8689fd8a",
+      "sha256": "f827e9f7c76155fbd97bffdb90fb897a138cba6dc8b216a11bb2a09d6ee9538d",
+      "events": {
+        "push": {
+          "tags": [
+            "v*"
+          ]
+        }
+      },
+      "unfilteredGoCommands": [],
+      "registeredState": "active"
+    },
+    {
+      "path": ".github/workflows/search-benchmark.yml",
+      "gitBlob": "0d009bfc52b6356b6678d1b0880d5926f37bcbef",
+      "sha256": "aceadbe4a83294351f292447b9a897cde349e4352a8580164e41664e309eb0d4",
+      "events": {
+        "push": {
+          "branches": [
+            "main"
+          ],
+          "paths": [
+            "src/search-index.js",
+            "src/graph.js",
+            "src/repository.js",
+            "src/database.js",
+            "scripts/benchmark-search.js",
+            "scripts/benchmark-mutation.js",
+            ".github/workflows/search-benchmark.yml"
+          ]
+        },
+        "workflow_dispatch": {}
+      },
+      "unfilteredGoCommands": [],
+      "registeredState": "active"
+    },
+    {
+      "path": ".github/workflows/vm-long-memory-real-agent.yml",
+      "gitBlob": "50fd95b784e2e7caf6b031db5483dac0a46f2583",
+      "sha256": "cfe1b2ab6b481e04949ea9f0b1bf5f3503227a51a50261831b84e61bae8f44bd",
+      "events": {
+        "push": {
+          "branches": [
+            "main"
+          ],
+          "paths": [
+            ".github/workflows/vm-long-memory-real-agent.yml",
+            "src/database.js",
+            "src/repository.js",
+            "src/session.js",
+            "src/search-index.js",
+            "src/runtime.js"
+          ]
+        },
+        "workflow_dispatch": {}
+      },
+      "unfilteredGoCommands": [],
+      "registeredState": "active"
+    },
+    {
+      "path": ".github/workflows/vm-real-agent-smoke.yml",
+      "gitBlob": "c086e490d41f3ecd54bc9562b5fbc4471d5eaf70",
+      "sha256": "07d1b3e67e5f5351666935119a1c648dee864c540d4ead34e47444f16c818a06",
+      "events": {
+        "push": {
+          "branches": [
+            "main"
+          ],
+          "paths": [
+            ".github/workflows/vm-real-agent-smoke.yml",
+            "src/agent.js",
+            "src/cli.js",
+            "src/tools.js",
+            "src/provider.js",
+            "src/tui.js"
+          ]
+        },
+        "workflow_dispatch": {}
+      },
+      "unfilteredGoCommands": [],
+      "registeredState": "active"
+    }
+  ],
+  "candidateWorkflows": [
+    {
+      "path": ".github/workflows/ci.yml",
+      "gitBlob": "2b903cc2402f9c66552b40ee76b93e7b1724b9f8",
+      "sha256": "6a7899ee62f1ce05aa465c23e88300199bbf79b3858a358958a323f7f4cbe484",
+      "events": {
+        "push": {
+          "branches": [
+            "main"
+          ],
+          "paths": [
+            "src/**",
+            "tests/**",
+            "package.json",
+            "package-lock.json",
+            ".github/workflows/ci.yml"
+          ]
+        },
+        "pull_request": {
+          "branches": [
+            "main"
+          ],
+          "paths": [
+            "src/**",
+            "tests/**",
+            "package.json",
+            "package-lock.json",
+            ".github/workflows/ci.yml"
+          ]
+        },
+        "workflow_dispatch": {}
+      },
+      "unfilteredGoCommands": []
+    },
+    {
+      "path": ".github/workflows/go-runtime.yml",
+      "gitBlob": "67900d6472f1dd62fe59b33d64d9709493621532",
+      "sha256": "3d798ca87249bd812514edd48d2d5cbfe3028185085713f53099a181daf5c08c",
+      "events": {
+        "push": {
+          "branches": [
+            "main"
+          ],
+          "paths-ignore": [
+            "*.md",
+            "docs/**/*.md",
+            "bench/**"
+          ]
+        },
+        "pull_request": {
+          "branches": [
+            "main"
+          ],
+          "paths-ignore": [
+            "*.md",
+            "docs/**/*.md",
+            "bench/**"
+          ]
+        },
+        "workflow_dispatch": {}
+      },
+      "unfilteredGoCommands": [
+        "- run: go test -count=1 -timeout=30m ./..."
+      ]
+    },
+    {
+      "path": ".github/workflows/release.yml",
+      "gitBlob": "d8a108f45b5a6a5455f3668f616dc02a8689fd8a",
+      "sha256": "f827e9f7c76155fbd97bffdb90fb897a138cba6dc8b216a11bb2a09d6ee9538d",
+      "events": {
+        "push": {
+          "tags": [
+            "v*"
+          ]
+        }
+      },
+      "unfilteredGoCommands": []
+    },
+    {
+      "path": ".github/workflows/search-benchmark.yml",
+      "gitBlob": "3505c13d6d3afba779abee644eb7eeab5b707454",
+      "sha256": "b29d359eb699c61d29421378d24719fd464a02532101fbf01098bf9e0786f9d7",
+      "events": {
+        "workflow_dispatch": {}
+      },
+      "unfilteredGoCommands": []
+    }
+  ],
+  "matchingOpenPullRequests": {
+    "prsCandidate": [],
+    "prsHarness": []
+  },
+  "pinnedTools": {
+    "checkoutPin": "11d5960a326750d5838078e36cf38b85af677262",
+    "setupGoPin": "924ae3a1cded613372ab5595356fb5720e22ba16"
+  },
+  "remoteBranches": {
+    "candidateRemote": null,
+    "harnessRemote": null
+  },
+  "registeredSpecializedWorkflowExists": false,
+  "rulesetsVisible": 0,
+  "webhookCountVisible": 0,
+  "activeHookEventsOnly": [],
+  "hooksCaveat": "No callback URLs or tokens retained. Repo-only Actions/rules/hooks inventory cannot prove absence of organization/external CI subscribers. Do not infer a safety grant from an empty list.",
+  "noWorkflowRunOrRemoteWrite": true
+}

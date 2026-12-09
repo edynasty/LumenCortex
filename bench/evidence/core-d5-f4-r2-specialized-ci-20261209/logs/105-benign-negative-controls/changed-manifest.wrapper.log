@@ -1,0 +1,3 @@
+SCOPED_RECEIPT {"elapsedSeconds": 0.159, "error": "ValueError: allowlist digest mismatch", "goTestExit": null, "goTestStarted": false, "mode": "normal", "requiredCommit": "3ff6cc881249d32097a5b91af4a3216881539df5", "requiredTree": "281975a82689d56e4f30358c18847358b51bb946", "result": "FAIL_CLOSED"}
+
+PROCESS_EXIT=1

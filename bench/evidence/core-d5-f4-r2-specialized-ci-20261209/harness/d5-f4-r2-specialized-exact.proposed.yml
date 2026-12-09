@@ -1,0 +1,108 @@
+name: D5 F4-R2 fixed scoped verification
+# PROPOSAL ONLY. This file is held outside .github/workflows. Do not install by altering the default branch as part of this task.
+# The frozen full-repository gate remains separate and unchanged. No push/PR/workflow_run/repository_dispatch/schedule entrypoint.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fixed_linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash --noprofile --norc -euo pipefail {0}
+    env:
+      FIXED_COMMIT: '3ff6cc881249d32097a5b91af4a3216881539df5'
+      FIXED_TREE: '281975a82689d56e4f30358c18847358b51bb946'
+      GOENV: 'off'
+      GOWORK: 'off'
+      GOTOOLCHAIN: 'local'
+      CGO_ENABLED: '1'
+      GOFLAGS: '-mod=readonly'
+      GOTELEMETRY: 'off'
+    steps:
+      - name: Verify dispatch context without a branch fallback
+        run: |
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test "$GITHUB_REPOSITORY" = edynasty/LumenCortex
+          test "$GITHUB_REF" = 'refs/heads/ci/core-d5-f4-r2-specialized-20261209'
+          test "$RUNNER_OS" = Linux
+      - name: Read the fixed candidate by its literal commit, not the dispatch tip
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: edynasty/LumenCortex
+          ref: '3ff6cc881249d32097a5b91af4a3216881539df5'
+          path: candidate
+          fetch-depth: 1
+          submodules: false
+          lfs: false
+          persist-credentials: false
+      - name: Verify exact source commit and tree before loading any test
+        run: |
+          test "$(git -C candidate rev-parse --verify 'HEAD^{commit}')" = "$FIXED_COMMIT"
+          test "$(git -C candidate rev-parse --verify 'HEAD^{tree}')" = "$FIXED_TREE"
+          test -z "$(git -C candidate status --porcelain --untracked-files=all --ignored=matching --ignore-submodules=none)"
+          printf 'VERIFIED_CANDIDATE %s %s\n' "$FIXED_COMMIT" "$FIXED_TREE"
+      - name: Read inert harness at the exact workflow event revision
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: edynasty/LumenCortex
+          ref: ${{ github.workflow_sha }}
+          path: policy
+          fetch-depth: 1
+          submodules: false
+          lfs: false
+          persist-credentials: false
+      - name: Assert harness hash and immutable allowlist
+        env:
+          WORKFLOW_COMMIT: ${{ github.workflow_sha }}
+        run: |
+          test "$(git -C policy rev-parse --verify 'HEAD^{commit}')" = "$WORKFLOW_COMMIT"
+          cd policy/bench/evidence/core-d5-f4-r2-specialized-ci-20261209/harness
+          printf '%s  %s\n' '0a3067f89e5a86726307b5c7512a06222d2d51e83548f2085267ec64e38a5a94' run_scoped.py '2fe3de48b1528ebe7dd2f5cefb2e3fec9faacaa6b5fd5075aafa15999b3011df' ALLOWLIST.json | sha256sum -c -
+      - name: Supply known Go version; no shared action cache
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: '1.24.13'
+          check-latest: false
+          cache: false
+      - name: Resolve the candidate's locked public Go module inputs only
+        working-directory: candidate
+        env:
+          GOPROXY: https://proxy.golang.org
+          GOSUMDB: sum.golang.org
+          GOPRIVATE: ''
+          GONOSUMDB: ''
+          GONOPROXY: ''
+        run: |
+          test "$(go env GOVERSION)" = go1.24.13
+          test "$(go env GOOS)/$(go env GOARCH)" = linux/amd64
+          test "$(git rev-parse 'HEAD^{commit}')" = "$FIXED_COMMIT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$FIXED_TREE"
+          go mod download
+          go mod verify
+          test -z "$(git status --porcelain --untracked-files=all --ignored=matching)"
+      - name: Execute only the hashed allowlist (Normal then Race)
+        run: |
+          h="$GITHUB_WORKSPACE/policy/bench/evidence/core-d5-f4-r2-specialized-ci-20261209/harness/run_scoped.py"
+          s="$GITHUB_WORKSPACE/candidate"; o="$RUNNER_TEMP/d5-f4-scoped"
+          mkdir -p "$o/normal" "$o/race"
+          normal=0; race=0
+          python3 -IB "$h" --checkout "$s" --output "$o/normal" --mode normal || normal=$?
+          python3 -IB "$h" --checkout "$s" --output "$o/race" --mode race || race=$?
+          test "$normal" = 0 && test "$race" = 0
+      - name: Publish the checkout and bounded verdict to this run's own log only
+        if: ${{ always() }}
+        run: |
+          o="$RUNNER_TEMP/d5-f4-scoped"
+          printf 'Hosted run: %s/%s/actions/runs/%s\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
+          for mode in normal race; do
+            f="$o/$mode/$mode.receipt.json"
+            if test -f "$f"; then cat "$f"; else printf 'Scoped result missing for %s; NOT_RUN or interrupted\n' "$mode"; fi
+          done
+          # Even if no earlier step succeeded, this final logging step cannot produce a green verification.
+          test -s "$o/normal/normal.receipt.json"
+          test -s "$o/race/race.receipt.json"

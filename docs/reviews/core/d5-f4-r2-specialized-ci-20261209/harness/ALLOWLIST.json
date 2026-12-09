@@ -1,0 +1,120 @@
+{
+  "candidate": "3ff6cc881249d32097a5b91af4a3216881539df5",
+  "darwinOnly": [
+    "TestD5OwnedDarwinCatalogSyncPrimitive"
+  ],
+  "darwinTopLevelCount": 40,
+  "excludedHistoricalRunIds": [
+    "030",
+    "031"
+  ],
+  "linuxTopLevelCount": 39,
+  "match": "fixed exact top-level function names and expected subcase events, no broad fallback",
+  "packages": {
+    "cmd/lcx-go": [
+      "TestD5CatalogMaintenanceReadOnly"
+    ],
+    "config": [
+      "TestD5ManagedTrustContinuity",
+      "TestD5TrustJournalProcessRestart",
+      "TestD5TrustJournalProcessRestart/document",
+      "TestD5TrustJournalProcessRestart/store1",
+      "TestD5TrustJournalProcessRestart/store2",
+      "TestD5TrustJournalProcessRestart/store3",
+      "TestD5TrustJournalProcessRestart/store4",
+      "TestD5TrustSemanticBoundary",
+      "TestD5TrustWireStates"
+    ],
+    "internal/daemon": [
+      "TestD5F4CleanupAttributionMatrix",
+      "TestD5F4CleanupAttributionMatrix/mcp.config.update/cache_only",
+      "TestD5F4CleanupAttributionMatrix/mcp.config.update/mixed",
+      "TestD5F4CleanupAttributionMatrix/mcp.config.update/release_only",
+      "TestD5F4CleanupAttributionMatrix/mcp.config.update/success",
+      "TestD5F4CleanupAttributionMatrix/workspace.close/cache_only",
+      "TestD5F4CleanupAttributionMatrix/workspace.close/mixed",
+      "TestD5F4CleanupAttributionMatrix/workspace.close/release_only",
+      "TestD5F4CleanupAttributionMatrix/workspace.close/success",
+      "TestD5F4R2PublicationReceipts",
+      "TestD5F4R2PublicationReceipts/ambiguous",
+      "TestD5F4R2PublicationReceipts/committed",
+      "TestD5F4R2PublicationReceipts/known-commit-finalize-failed",
+      "TestD5F4R2PublicationReceipts/later-superseded",
+      "TestD5F4R2PublicationReceipts/prepublish",
+      "TestD5F4R2PublicationReceipts/pure-conflict",
+      "TestD5F4R2PublicationReceipts/visible-unsynced",
+      "TestD5F4R2ReleaseWitnessIsPerRegisteredEngine",
+      "TestSolD5CatalogIOFailureIsNotDurableResourceCleanup",
+      "TestSolD5CatalogIOFailureIsNotDurableResourceCleanup/mcp_config_update",
+      "TestSolD5CatalogIOFailureIsNotDurableResourceCleanup/workspace_close"
+    ],
+    "internal/mcp": [
+      "TestD5Catalog22NativeResources",
+      "TestD5OwnedStagingKillBoundaries22",
+      "TestD5OwnedStagingKillBoundaries22/after-record-before-temp",
+      "TestD5OwnedStagingKillBoundaries22/before-reservation",
+      "TestD5OwnedStagingKillBoundaries22/fully-staged",
+      "TestD5OwnedStagingKillBoundaries22/partial-temp",
+      "TestD5OwnedStagingKillBoundaries22/settled",
+      "TestD5Projection22MultiProcess",
+      "TestD5Projection22ProcessPublicationBoundaries",
+      "TestD5Projection22ProcessPublicationBoundaries/prearmed",
+      "TestD5Projection22ProcessPublicationBoundaries/published",
+      "TestD5Projection22ProcessPublicationBoundaries/started",
+      "TestD5RootCapacityAndBasename",
+      "TestD5RootPreemptedCatalogProcess",
+      "TestD5RootRetirementRestart",
+      "TestD5Scope22ActualMaxAndPriorVersion",
+      "TestD5Scope22CapacityPendingClaim",
+      "TestD5Scope22PreparedWithStagedWriter",
+      "TestD5ScopeRestartOutcomeEvidence",
+      "TestD5ScopeRestartOutcomeEvidence/known-commit-target",
+      "TestD5ScopeRestartOutcomeEvidence/prearmed",
+      "TestD5ScopeRestartOutcomeEvidence/precommit-old",
+      "TestD5ScopeRestartOutcomeEvidence/precommit-target",
+      "TestD5ScopeRestartOutcomeEvidence/unknown-old",
+      "TestD5ScopeRestartOutcomeEvidence/unknown-target",
+      "TestD5ScopeSemanticBoundary"
+    ],
+    "internal/safefs": [
+      "TestD5CanonicalAuthorityRejectsNoncanonical",
+      "TestD5CheckedDocumentPhysicalOutcomes",
+      "TestD5CheckedDocumentPhysicalOutcomes/durable",
+      "TestD5CheckedDocumentPhysicalOutcomes/file-sync",
+      "TestD5CheckedDocumentPhysicalOutcomes/parent-sync",
+      "TestD5CheckedDocumentPhysicalOutcomes/rename-indeterminate-after",
+      "TestD5CheckedDocumentPhysicalOutcomes/rename-indeterminate-before",
+      "TestD5NestedMetadataDoesNotChangeConfigOutcome",
+      "TestD5OwnedDarwinCatalogSyncPrimitive",
+      "TestD5StagingLeaseOwnership"
+    ],
+    "runtime": [
+      "TestD5Engine22AdmissionEmptyAndRemovalRestart",
+      "TestD5Engine22CombinedDebtCases",
+      "TestD5Engine22CombinedDebtCases/CS2_trust_restoration_existing_retirement",
+      "TestD5Engine22CombinedDebtCases/CS5_closed_registry_CS8_unqualified_preserves_intent",
+      "TestD5Engine22CombinedSeparateTransactions",
+      "TestD5Engine22CompetingTrustCAS",
+      "TestD5Engine22CorruptRootKeepsScope",
+      "TestD5Engine22IndependentScopeWhileOtherQuarantined",
+      "TestD5Engine22LegacyAndResidueSeparation",
+      "TestD5Engine22ProjectionDocumentProcess",
+      "TestD5Engine22ShadowFallbackAndOverlap",
+      "TestD5Engine22UnqualifiedAndDrift",
+      "TestD5F4R1PublicationLifecycle",
+      "TestD5F4R1PublicationLifecycle/finish-before-shutdown",
+      "TestD5F4R1PublicationLifecycle/shutdown-before-finish",
+      "TestD5F4R1PublicationLifecycle/two-failures-and-unrelated-success",
+      "TestD5F4R1ShutdownJoinsStartedPublication",
+      "TestD5F4R2ExplicitSameServiceRecovery",
+      "TestD5F4R2RemovedServiceReconstructionEvidence"
+    ]
+  },
+  "schema": 1,
+  "sourceEvidence": "67c2957903f8bca983f52d549d845f9d2f25a325",
+  "sourceReceipts": {
+    "049_exact_normal.log": "e49791019779475ae49ccfd581f79510f5817a25ac497d9da0968a138f9549ec",
+    "050_exact_race.log": "413c4bbe9de6fc7ee75783424bcd724241fa56cbf435e2c911bcd773a1707bae"
+  },
+  "tree": "281975a82689d56e4f30358c18847358b51bb946"
+}

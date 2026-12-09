@@ -1,0 +1,8 @@
+identity before snapshot: 3ff6cc881249d32097a5b91af4a3216881539df5 281975a82689d56e4f30358c18847358b51bb946; Linux guest image=sha256:e0cffc405270b9114fac7706d07c373727d1b42b0e47c525b9cd1ab1097779ff, no external network, no credentials or privileged devices
+precisely 5 locked module versions from local cache
+go version go1.24.13 linux/amd64
+git version 2.39.5
+all modules verified
+VERIFIED_CHECKOUT commit=3ff6cc881249d32097a5b91af4a3216881539df5 tree=281975a82689d56e4f30358c18847358b51bb946 mode=normal allowed=39 tool=go version go1.24.13 linux/amd64
+SCOPED_RECEIPT {"elapsedSeconds": 199.608, "expectedTopLevel": 39, "goTestExit": 0, "goTestStarted": true, "mode": "normal", "requiredCommit": "3ff6cc881249d32097a5b91af4a3216881539df5", "requiredTree": "281975a82689d56e4f30358c18847358b51bb946", "result": "PASS"}
+VERIFIED_CHECKOUT commit=3ff6cc881249d32097a5b91af4a3216881539df5 tree=281975a82689d56e4f30358c18847358b51bb946 mode=race allowed=39 tool=go version go1.24.13 linux/amd64

@@ -1,0 +1,20 @@
+{
+  "testedCodeCommit": "3ff6cc881249d32097a5b91af4a3216881539df5",
+  "testedCodeTree": "281975a82689d56e4f30358c18847358b51bb946",
+  "previousEvidenceHeadUnchanged": "67c2957903f8bca983f52d549d845f9d2f25a325",
+  "harnessEvidenceBranch": "ci/core-d5-f4-r2-specialized-20261209",
+  "harnessEvidenceParent": "67c2957903f8bca983f52d549d845f9d2f25a325",
+  "harnessAndWorkflowProposalSha256": {
+    "harness/ALLOWLIST.json": "2fe3de48b1528ebe7dd2f5cefb2e3fec9faacaa6b5fd5075aafa15999b3011df",
+    "harness/d5-f4-r2-specialized-exact.proposed.yml": "580e96e71ba1ec9b15623fcf0eeced8ac8a75bd5f7bd400b290384bc9b015d8d",
+    "harness/replay_guest.sh": "a6fdcd6b63bbf5d65d9a2dfe8448832a8bb692a9e45b175e20222542eb40766c",
+    "harness/run_scoped.py": "0a3067f89e5a86726307b5c7512a06222d2d51e83548f2085267ec64e38a5a94",
+    "harness/verify_proposal.py": "470705ff9d17eb028ff6a88fa5758c2ed80d600ae6e194ba15ff7a4ba58db4da"
+  },
+  "activeWorkflowChanged": false,
+  "actualGithubWorkflowRevision": null,
+  "actualHostedCheckout": null,
+  "receiptsInMirror": "same relative names and exact bytes as originals",
+  "finalLocalHandoffCommit": "Reported outside this bundle after Git-object comparison because including its own commit ID is self-referential.",
+  "rawEventNote": "For each of four modes the audit independently compared every (Go package, full test/subtest name) with the uncached run/pass events, requiring one each and zero skips or failure. Assertions include all original 2-by-4 cases; all modes ran -count=1."
+}

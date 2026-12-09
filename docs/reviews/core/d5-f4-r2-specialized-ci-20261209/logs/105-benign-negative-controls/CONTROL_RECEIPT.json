@@ -1,0 +1,20 @@
+{
+  "wrongCheckout": {
+    "actualProcessExit": 1,
+    "error": "ValueError: checkout mismatch: 67c2957903f8bca983f52d549d845f9d2f25a325 tree=23f4e3596f40427bc402135f59728be18b8c07d5",
+    "goTestStarted": false,
+    "receipt": "logs/105-benign-negative-controls/wrong-checkout/normal.receipt.json"
+  },
+  "changedManifestBytes": {
+    "actualProcessExit": 1,
+    "error": "ValueError: allowlist digest mismatch",
+    "goTestStarted": false,
+    "receipt": "logs/105-benign-negative-controls/changed-manifest/normal.receipt.json"
+  },
+  "unknownMode": {
+    "actualProcessExit": 2,
+    "goTestStarted": false,
+    "argumentRefusedBeforeExecution": true
+  },
+  "scope": "Wrong immutable prior evidence checkout, extra whitespace in private copy of the list, and unsupported mode are simple negative controls. No source modification, no permission change, no bypass attempt, no test or network started."
+}

@@ -1,0 +1,20 @@
+{
+  "result": "PASS",
+  "yamlSyntax": "PyYAML BaseLoader; on parsed as literal string, not a YAML1.1 boolean",
+  "bashSyntaxChecks": 6,
+  "pinnedActions": [
+    "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+    "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+    "actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16"
+  ],
+  "manualOnly": true,
+  "fixedRootNamesDarwin": 40,
+  "fixedRootNamesLinux": 39,
+  "allExpectedGoEventsDarwin": 86,
+  "allExpectedGoEventsLinux": 85,
+  "exactPackageDeclarations": true,
+  "noOriginalWorkflowChanged": true,
+  "officialActionlintAvailable": false,
+  "scope": "not the GitHub backend, no registration, install, billing, run, external automation or deployment"
+}
+POLICY_EXIT=0

@@ -1,0 +1,5 @@
+usage: run_scoped.py [-h] --mode {normal,race} --checkout CHECKOUT --output
+                     OUTPUT
+run_scoped.py: error: argument --mode: invalid choice: 'all' (choose from 'normal', 'race')
+
+PROCESS_EXIT=2

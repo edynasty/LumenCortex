@@ -1,0 +1,18 @@
+{
+  "Windows": "NOT_RUN",
+  "actor": "local/hosted diagnostic runner, not independent acceptance",
+  "elapsedSeconds": 0.046,
+  "error": "ValueError: checkout mismatch: 67c2957903f8bca983f52d549d845f9d2f25a325 tree=23f4e3596f40427bc402135f59728be18b8c07d5",
+  "fullRepoNormal": "NOT_RUN",
+  "fullRepoRace": "NOT_RUN",
+  "goTestExit": null,
+  "goTestStarted": false,
+  "historic030": "NOT_RUN",
+  "historic031": "NOT_RUN",
+  "mode": "normal",
+  "requiredCommit": "3ff6cc881249d32097a5b91af4a3216881539df5",
+  "requiredTree": "281975a82689d56e4f30358c18847358b51bb946",
+  "result": "FAIL_CLOSED",
+  "schema": 1,
+  "startedUTC": "2026-12-09T13:25:24.159808+00:00"
+}
