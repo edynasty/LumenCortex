@@ -1,0 +1,18 @@
+{
+  "tag": "unmodified_retention_race_ten",
+  "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-reliability-astra-20261210",
+  "argv": [
+    "go",
+    "test",
+    "-json",
+    "-race",
+    "-count=10",
+    "-timeout=3m",
+    "-run",
+    "^TestNativeChildRetentionAndLateResumeAfterDeletion$",
+    "./runtime"
+  ],
+  "start_utc": "2026-12-10T13:41:16.315099+00:00",
+  "end_utc": "2026-12-10T13:41:32.570145+00:00",
+  "returncode": 0
+}

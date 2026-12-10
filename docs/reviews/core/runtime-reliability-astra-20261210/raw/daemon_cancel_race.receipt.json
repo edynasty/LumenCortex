@@ -1,0 +1,18 @@
+{
+  "tag": "daemon_cancel_race",
+  "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-reliability-astra-20261210",
+  "argv": [
+    "go",
+    "test",
+    "-json",
+    "-timeout=2m",
+    "-race",
+    "-count=1",
+    "-run",
+    "^TestP2OpusF04CancelWhileWaitingForOtherOpenerSettlesRejected$",
+    "./internal/daemon"
+  ],
+  "start_utc": "2026-12-10T13:41:11.992638+00:00",
+  "end_utc": "2026-12-10T13:41:21.304323+00:00",
+  "returncode": 0
+}

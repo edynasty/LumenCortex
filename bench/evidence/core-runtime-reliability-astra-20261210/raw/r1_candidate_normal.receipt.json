@@ -1,0 +1,17 @@
+{
+  "tag": "r1_candidate_normal",
+  "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-reliability-astra-20261210",
+  "argv": [
+    "go",
+    "test",
+    "-json",
+    "-count=1",
+    "-timeout=2m",
+    "-run",
+    "^TestChildStopCheckpoint(OwnershipBoundary|PersistenceFailure|AfterRelease)$",
+    "./runtime"
+  ],
+  "start_utc": "2026-12-10T13:40:47.673999+00:00",
+  "end_utc": "2026-12-10T13:40:52.226391+00:00",
+  "returncode": 0
+}

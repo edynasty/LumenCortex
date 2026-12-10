@@ -1,0 +1,18 @@
+{
+  "tag": "helper_race",
+  "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-reliability-astra-20261210",
+  "argv": [
+    "go",
+    "test",
+    "-json",
+    "-race",
+    "-count=1",
+    "-timeout=2m",
+    "-run",
+    "^Test(CapabilityExecutionArms|HelperChildRecoveryGrantCrash|HelperCognitionPosture)$",
+    "./runtime"
+  ],
+  "start_utc": "2026-12-10T13:41:26.255234+00:00",
+  "end_utc": "2026-12-10T13:41:29.201300+00:00",
+  "returncode": 0
+}

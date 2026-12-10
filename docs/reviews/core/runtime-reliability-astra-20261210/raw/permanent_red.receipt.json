@@ -1,0 +1,19 @@
+{
+  "tag": "permanent_red",
+  "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-d5-f4-r2-final-test-astra-20261210",
+  "argv": [
+    "go",
+    "test",
+    "-json",
+    "-count=1",
+    "-timeout=2m",
+    "-overlay",
+    "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/.core-runtime-reliability-astra-20261210-raw/permanent_red.overlay.json",
+    "-run",
+    "^TestChildStopCheckpoint(OwnershipBoundary|PersistenceFailure)$",
+    "./runtime"
+  ],
+  "start_utc": "2026-12-10T13:38:42.793172+00:00",
+  "end_utc": "2026-12-10T13:38:50.374648+00:00",
+  "returncode": 1
+}

@@ -1,0 +1,18 @@
+{
+  "tag": "timeout_race_selected",
+  "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-reliability-astra-20261210",
+  "argv": [
+    "go",
+    "test",
+    "-json",
+    "-race",
+    "-count=1",
+    "-timeout=2m",
+    "-run",
+    "^TestCognitiveReverificationPreservesOriginalInvalidation$",
+    "./runtime"
+  ],
+  "start_utc": "2026-12-10T13:41:04.329051+00:00",
+  "end_utc": "2026-12-10T13:41:24.455771+00:00",
+  "returncode": 0
+}

@@ -1,0 +1,2412 @@
+{
+  "224": {
+    "sha256": "9578d47c6065402224a4962b4e513e66d047c6bef52821f2f49014bedf0a7e77",
+    "origin": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-d5-f4-r2-neon-eng01-08-remediation-20261210-patch/bench/evidence/core-d5-f4-r2-neon-eng01-08-remediation-20261210/raw_logs/224.jsonl",
+    "package_s": 720.634,
+    "top": 234,
+    "terminal_counts": {
+      "pass": 230,
+      "skip": 3
+    },
+    "sum_completed_top_level_elapsed_s": 719.75,
+    "pending_top": {
+      "TestT3B_CausalAuthorshipConcurrencyAndIgnoredFilesMatrix": {
+        "start_s": 720.430278,
+        "terminal": null
+      }
+    },
+    "top_five_longest": [
+      [
+        29.28,
+        "TestCognitionCheckFailureAndRealRevalidationDeadline"
+      ],
+      [
+        28.31,
+        "TestFableCoBatchedSourceRecoversAfterWithdrawal"
+      ],
+      [
+        26.49,
+        "TestCognitionFiveAssertionSupportBoundaries"
+      ],
+      [
+        21.12,
+        "TestCognitionR2CompoundRecovery"
+      ],
+      [
+        18.98,
+        "TestCrossFindingRegression"
+      ]
+    ],
+    "skips": [
+      "TestCapabilityExecutionArms",
+      "TestHelperChildRecoveryGrantCrash",
+      "TestHelperCognitionPosture"
+    ],
+    "failures": [],
+    "markers": [
+      "panic: test timed out after 12m0s"
+    ],
+    "stack_signatures": {
+      "database/sql": 2
+    },
+    "all_top_tests": {
+      "TestAgentDebuggerModelToolTurnAndNoReplay": {
+        "start_s": 0.608833,
+        "terminal": "pass",
+        "elapsed": 0.74
+      },
+      "TestAgentDebuggerPausedDeadlineAndRevocation": {
+        "start_s": 1.356896,
+        "terminal": "pass",
+        "elapsed": 1.44
+      },
+      "TestAgentDebuggerStepCannotGrantWritePermission": {
+        "start_s": 2.790794,
+        "terminal": "pass",
+        "elapsed": 0.39
+      },
+      "TestIntelligenceFixtureMedianWithConcurrentLabel": {
+        "start_s": 3.179062,
+        "terminal": "pass",
+        "elapsed": 0.64
+      },
+      "TestRunAgentUsesEmbeddedGoHarness": {
+        "start_s": 3.820839,
+        "terminal": "pass",
+        "elapsed": 0.38
+      },
+      "TestAgentInstructionsAppendedAfterDefaultPrompt": {
+        "start_s": 4.19762,
+        "terminal": "pass",
+        "elapsed": 0.46
+      },
+      "TestAgentInstructionsEvidenceIsDigestOnly": {
+        "start_s": 4.654541,
+        "terminal": "pass",
+        "elapsed": 0.4
+      },
+      "TestAgentCeilingsCapTheGrant": {
+        "start_s": 5.05388,
+        "terminal": "pass",
+        "elapsed": 0.44
+      },
+      "TestAgentRefusalsWriteNothing": {
+        "start_s": 5.496926,
+        "terminal": "pass",
+        "elapsed": 0.5
+      },
+      "TestSessionAgentPinning": {
+        "start_s": 5.988526,
+        "terminal": "pass",
+        "elapsed": 0.8
+      },
+      "TestAgentListFailoverWithPerEntryEffort": {
+        "start_s": 6.785856,
+        "terminal": "pass",
+        "elapsed": 0.66
+      },
+      "TestChildInheritsParentListButNotEffortOverride": {
+        "start_s": 7.456787,
+        "terminal": "pass",
+        "elapsed": 0.55
+      },
+      "TestRunThatRewritesItsCheckCannotPassIt": {
+        "start_s": 8.000669,
+        "terminal": "pass",
+        "elapsed": 1.34
+      },
+      "TestShrinkingTheCheckSetLeavesItUnapproved": {
+        "start_s": 9.339219,
+        "terminal": "pass",
+        "elapsed": 4.91
+      },
+      "TestWriteThenRevertKeepsTheRevocation": {
+        "start_s": 14.257771,
+        "terminal": "pass",
+        "elapsed": 1.49
+      },
+      "TestOldHumanAcceptanceDoesNotSurviveReapproval": {
+        "start_s": 15.746115,
+        "terminal": "pass",
+        "elapsed": 1.13
+      },
+      "TestWorkspaceTrustIsNotApproval": {
+        "start_s": 16.876538,
+        "terminal": "pass",
+        "elapsed": 0.91
+      },
+      "TestRestoringAnOldDigestDoesNotReviveItsEpoch": {
+        "start_s": 17.788834,
+        "terminal": "pass",
+        "elapsed": 1.24
+      },
+      "TestRunThatRewritesTheScriptItsCheckRunsCannotPassIt": {
+        "start_s": 19.032824,
+        "terminal": "pass",
+        "elapsed": 1.42
+      },
+      "TestScriptRewrittenInTheWorktreeIsNotTheApprovedOne": {
+        "start_s": 20.448459,
+        "terminal": "pass",
+        "elapsed": 1.96
+      },
+      "TestApproveCurrentChecksCommitsOneGeneration": {
+        "start_s": 22.409201,
+        "terminal": "pass",
+        "elapsed": 0.35
+      },
+      "TestApproveCurrentChecksRefusesAChangedSet": {
+        "start_s": 22.759642,
+        "terminal": "pass",
+        "elapsed": 0.33
+      },
+      "TestApproveCurrentChecksNamesTheRevokedGeneration": {
+        "start_s": 23.090609,
+        "terminal": "pass",
+        "elapsed": 0.45
+      },
+      "TestLegacyApproveChecksCannotReplaceARevocation": {
+        "start_s": 23.535783,
+        "terminal": "pass",
+        "elapsed": 0.35
+      },
+      "TestAcceptCheckResultIsBoundToTheTarget": {
+        "start_s": 23.889728,
+        "terminal": "pass",
+        "elapsed": 1.27
+      },
+      "TestAcceptCheckResultRefusesAnUnapprovedDefinition": {
+        "start_s": 25.15919,
+        "terminal": "pass",
+        "elapsed": 0.59
+      },
+      "TestApproveWorkflowGateIsBoundToTheShownRevision": {
+        "start_s": 25.75283,
+        "terminal": "pass",
+        "elapsed": 0.25
+      },
+      "TestAstraProviderErrorPersistsWithoutCredentials": {
+        "start_s": 26.007157,
+        "terminal": "pass",
+        "elapsed": 0.24
+      },
+      "TestAutoEffortJudgeSkippedUnderRunBudget": {
+        "start_s": 26.250529,
+        "terminal": "pass",
+        "elapsed": 0.99
+      },
+      "TestAutoEffortJudgeUnchangedWithoutRunBudget": {
+        "start_s": 27.237873,
+        "terminal": "pass",
+        "elapsed": 0.58
+      },
+      "TestAutoEffortJudgeSkippedWhenOutputCannotFit": {
+        "start_s": 27.819154,
+        "terminal": "pass",
+        "elapsed": 0.7
+      },
+      "TestAutoEffortJudgeLevelReachesRequest": {
+        "start_s": 28.519399,
+        "terminal": "pass",
+        "elapsed": 0.38
+      },
+      "TestAutoEffortHeuristicWithoutJudge": {
+        "start_s": 28.900223,
+        "terminal": "pass",
+        "elapsed": 0.4
+      },
+      "TestAutoEffortCeiling": {
+        "start_s": 29.295766,
+        "terminal": "pass",
+        "elapsed": 0.37
+      },
+      "TestAutoEffortOverrideWins": {
+        "start_s": 29.672186,
+        "terminal": "pass",
+        "elapsed": 0.42
+      },
+      "TestAutoEffortUnavailable": {
+        "start_s": 30.083846,
+        "terminal": "pass",
+        "elapsed": 0.36
+      },
+      "TestAutoEffortJudgeFailureFallsBack": {
+        "start_s": 30.445631,
+        "terminal": "pass",
+        "elapsed": 0.33
+      },
+      "TestAutoEffortResumeReusesDecision": {
+        "start_s": 30.77826,
+        "terminal": "pass",
+        "elapsed": 0.42
+      },
+      "TestAutoEffortConfigDefault": {
+        "start_s": 31.198942,
+        "terminal": "pass",
+        "elapsed": 0.32
+      },
+      "TestAutoJudgeAdmitsOneEnvelopeBeforeEachRequest": {
+        "start_s": 31.523118,
+        "terminal": "pass",
+        "elapsed": 0.52
+      },
+      "TestAutoEffortWithoutAJudgeWritesNoEnvelope": {
+        "start_s": 32.060793,
+        "terminal": "pass",
+        "elapsed": 0.36
+      },
+      "TestAutoEffortReusedDecisionWritesNoEnvelope": {
+        "start_s": 32.402315,
+        "terminal": "pass",
+        "elapsed": 0.42
+      },
+      "TestCancelledAutoJudgeSettlesUnknownWithoutTouchingTheSession": {
+        "start_s": 32.821222,
+        "terminal": "pass",
+        "elapsed": 0.26
+      },
+      "TestUnparsableAutoJudgeSettlesUnknownAndUsesTheHeuristic": {
+        "start_s": 33.076452,
+        "terminal": "pass",
+        "elapsed": 0.4
+      },
+      "TestFailedAutoJudgeSettlesUnknownAndUsesTheHeuristic": {
+        "start_s": 33.474171,
+        "terminal": "pass",
+        "elapsed": 0.33
+      },
+      "TestFencedSessionSendsNoJudgeRequest": {
+        "start_s": 33.806082,
+        "terminal": "pass",
+        "elapsed": 0.23
+      },
+      "TestAutoJudgeEnvelopeNamesTheStoredGoalRow": {
+        "start_s": 34.043005,
+        "terminal": "pass",
+        "elapsed": 0.4
+      },
+      "TestAutoJudgeEnvelopeNamesPendingInputByDigest": {
+        "start_s": 34.439299,
+        "terminal": "pass",
+        "elapsed": 0.43
+      },
+      "TestAutoJudgeEnvelopeOfAContinuationNamesNoInput": {
+        "start_s": 34.865272,
+        "terminal": "pass",
+        "elapsed": 0.52
+      },
+      "TestAutoTurnWithAnUnnamedInputIsIncomplete": {
+        "start_s": 35.387504,
+        "terminal": "pass",
+        "elapsed": 0.31
+      },
+      "TestJudgeClassifiesOpenAICompatible": {
+        "start_s": 35.697399,
+        "terminal": "pass",
+        "elapsed": 0
+      },
+      "TestJudgeClassifiesAnthropic": {
+        "start_s": 35.700922,
+        "terminal": "pass",
+        "elapsed": 0
+      },
+      "TestShellTimeoutIsAToolResultAndTheRunContinues": {
+        "start_s": 35.700968,
+        "terminal": "pass",
+        "elapsed": 1.48
+      },
+      "TestShellTimeoutKillsOnlyItsOwnProcessGroup": {
+        "start_s": 37.178364,
+        "terminal": "pass",
+        "elapsed": 3.62
+      },
+      "TestCancelledShellCallIsClosedByTheRunAndNotReconcile": {
+        "start_s": 40.801964,
+        "terminal": "pass",
+        "elapsed": 0.48
+      },
+      "TestRunDeadlineDuringShellEndsDeadlineWithoutATurnAfterIt": {
+        "start_s": 41.282707,
+        "terminal": "pass",
+        "elapsed": 2.35
+      },
+      "TestStage2SessionUsagePreservesInputCoverage": {
+        "start_s": 43.638251,
+        "terminal": "pass",
+        "elapsed": 0
+      },
+      "TestStage2ProviderReviewerReturnsCacheCostEstimate": {
+        "start_s": 43.645676,
+        "terminal": "pass",
+        "elapsed": 0.42
+      },
+      "TestCapabilityExecutionArms": {
+        "start_s": 44.050204,
+        "terminal": "skip",
+        "elapsed": 0
+      },
+      "TestD5Engine22CombinedDebtCases": {
+        "start_s": 44.054145,
+        "terminal": "pass",
+        "elapsed": 14.25
+      },
+      "TestD5Engine22IndependentScopeWhileOtherQuarantined": {
+        "start_s": 58.304485,
+        "terminal": "pass",
+        "elapsed": 6.73
+      },
+      "TestD5Engine22CorruptRootKeepsScope": {
+        "start_s": 65.030804,
+        "terminal": "pass",
+        "elapsed": 6.16
+      },
+      "TestD5Engine22CombinedSeparateTransactions": {
+        "start_s": 71.188746,
+        "terminal": "pass",
+        "elapsed": 6.2
+      },
+      "TestEngRem03FreshEmptyHistoricalImage": {
+        "start_s": 77.386591,
+        "terminal": "pass",
+        "elapsed": 11.2
+      },
+      "TestEngRem04RefreshContendedRoot": {
+        "start_s": 88.587042,
+        "terminal": "pass",
+        "elapsed": 13.21
+      },
+      "TestEngRem07AuxiliaryWorkspaceIsolation": {
+        "start_s": 101.798361,
+        "terminal": "pass",
+        "elapsed": 4.12
+      },
+      "TestD5OwnedCatalog22Service": {
+        "start_s": 105.916398,
+        "terminal": "pass",
+        "elapsed": 0
+      },
+      "TestD5Engine22ShadowFallbackAndOverlap": {
+        "start_s": 105.916477,
+        "terminal": "pass",
+        "elapsed": 5.01
+      },
+      "TestD5Engine22UnqualifiedAndDrift": {
+        "start_s": 110.924744,
+        "terminal": "pass",
+        "elapsed": 3.68
+      },
+      "TestD5Engine22LegacyAndResidueSeparation": {
+        "start_s": 114.60143,
+        "terminal": "pass",
+        "elapsed": 3.64
+      },
+      "TestD5Engine22ProjectionDocumentProcess": {
+        "start_s": 118.243946,
+        "terminal": "pass",
+        "elapsed": 4.57
+      },
+      "TestD5Engine22CompetingTrustCAS": {
+        "start_s": 122.815949,
+        "terminal": "pass",
+        "elapsed": 4.46
+      },
+      "TestD5Engine22AdmissionEmptyAndRemovalRestart": {
+        "start_s": 127.274122,
+        "terminal": "pass",
+        "elapsed": 5.38
+      },
+      "TestLocatorCatalogCarriesNoFreeTextAndFollowsSources": {
+        "start_s": 132.654925,
+        "terminal": "pass",
+        "elapsed": 1.42
+      },
+      "TestInterruptedRunResumesFromPersistedSafeBoundaryWithoutToolReplay": {
+        "start_s": 134.073844,
+        "terminal": "pass",
+        "elapsed": 0.46
+      },
+      "TestHumanAcceptanceHoldsUntilTheFingerprintChanges": {
+        "start_s": 134.532911,
+        "terminal": "pass",
+        "elapsed": 1.65
+      },
+      "TestRuntimePassIsDecidedAgainInTheNextRun": {
+        "start_s": 136.179127,
+        "terminal": "pass",
+        "elapsed": 1.87
+      },
+      "TestUnapprovedRequiredCheckEndsTheRun": {
+        "start_s": 138.050414,
+        "terminal": "pass",
+        "elapsed": 0.94
+      },
+      "TestCompletionGateRunsRequiredChecksWithArtifacts": {
+        "start_s": 138.991472,
+        "terminal": "pass",
+        "elapsed": 1.59
+      },
+      "TestChecksRunInTheWorktreeAndApplyLatchesOnlyOnEvidence": {
+        "start_s": 140.585944,
+        "terminal": "pass",
+        "elapsed": 8.81
+      },
+      "TestUntrustedWorkspaceChecksAreDropped": {
+        "start_s": 149.392005,
+        "terminal": "pass",
+        "elapsed": 0.95
+      },
+      "TestCheckThatRedefinesItselfOutsideTheWorkspacePassesNothing": {
+        "start_s": 150.345976,
+        "terminal": "pass",
+        "elapsed": 0.73
+      },
+      "TestFirstChildRunErrorOnlyClassifiesSQLiteTriggerRefusal": {
+        "start_s": 151.068976,
+        "terminal": "pass",
+        "elapsed": 0
+      },
+      "TestSuccessorProvisionAbortRetainsReservedIdentity": {
+        "start_s": 151.072785,
+        "terminal": "pass",
+        "elapsed": 1.71
+      },
+      "TestSR03InspectorEngineRefusesBeforeObservation": {
+        "start_s": 152.780407,
+        "terminal": "pass",
+        "elapsed": 0.68
+      },
+      "TestNativeChildCrashAndResumeDeliversBothGenerations": {
+        "start_s": 153.458882,
+        "terminal": "pass",
+        "elapsed": 0.67
+      },
+      "TestTaskNoticeNativeResumeDeliversBothGenerations": {
+        "start_s": 154.132712,
+        "terminal": "pass",
+        "elapsed": 1.1
+      },
+      "TestNativeRecoveryProcessProbe": {
+        "start_s": 155.22913,
+        "terminal": "pass",
+        "elapsed": 0
+      },
+      "TestNativeRecoveryKilledAroundFirstRequest": {
+        "start_s": 155.229173,
+        "terminal": "pass",
+        "elapsed": 0.98
+      },
+      "TestNativeRecoveryUsesOnlyProvenEffort": {
+        "start_s": 156.214154,
+        "terminal": "pass",
+        "elapsed": 0.8
+      },
+      "TestNativeRecoveryTransactionOwnerKilled": {
+        "start_s": 157.010249,
+        "terminal": "pass",
+        "elapsed": 0.36
+      },
+      "TestNativeRecoveryRefusesCrashedJobOwner": {
+        "start_s": 157.369591,
+        "terminal": "pass",
+        "elapsed": 0.2
+      },
+      "TestNativeRecoveryCompetingHostProcesses": {
+        "start_s": 157.574316,
+        "terminal": "pass",
+        "elapsed": 0.36
+      },
+      "TestFirstChildLaunchOwnerDeath": {
+        "start_s": 157.936127,
+        "terminal": "pass",
+        "elapsed": 1.07
+      },
+      "TestRecoverNativeWorkerAtEffectCrash": {
+        "start_s": 159.010476,
+        "terminal": "pass",
+        "elapsed": 5.48
+      },
+      "TestParentRecoveryAtSpawnCommit": {
+        "start_s": 164.492895,
+        "terminal": "pass",
+        "elapsed": 1.86
+      },
+      "TestRootRecoveryShellObservationAfterOwnerDeath": {
+        "start_s": 166.351168,
+        "terminal": "pass",
+        "elapsed": 4.38
+      },
+      "TestHelperChildRecoveryGrantCrash": {
+        "start_s": 170.729928,
+        "terminal": "skip",
+        "elapsed": 0
+      },
+      "TestHostChildGrantAfterFiveCrashRecoveries": {
+        "start_s": 170.729963,
+        "terminal": "pass",
+        "elapsed": 2.45
+      },
+      "TestHostResumeExpiredNativeChildSendsNothing": {
+        "start_s": 173.175983,
+        "terminal": "pass",
+        "elapsed": 4.12
+      },
+      "TestHostResumeRetainsDeadlineEvalAndRemainingRequests": {
+        "start_s": 177.291782,
+        "terminal": "pass",
+        "elapsed": 1.29
+      },
+      "TestHostResumeExecutionPolicy": {
+        "start_s": 178.589956,
+        "terminal": "pass",
+        "elapsed": 12.89
+      },
+      "TestHostChildRecoveryReopenWithoutToolReplay": {
+        "start_s": 191.478643,
+        "terminal": "pass",
+        "elapsed": 1.92
+      },
+      "TestHostChildAbandonHeldAndReopen": {
+        "start_s": 193.40591,
+        "terminal": "pass",
+        "elapsed": 1.52
+      },
+      "TestHostChildRestartRetainsOriginalWorktree": {
+        "start_s": 194.922989,
+        "terminal": "pass",
+        "elapsed": 3.38
+      },
+      "TestNativeChildRetentionAndLateResumeAfterDeletion": {
+        "start_s": 198.305631,
+        "terminal": "pass",
+        "elapsed": 2.88
+      },
+      "TestNativeChildWorktreeDriftColdReopen": {
+        "start_s": 201.175473,
+        "terminal": "pass",
+        "elapsed": 4.86
+      },
+      "TestNativeChildWorktreeLegacyAndUnobservable": {
+        "start_s": 206.039738,
+        "terminal": "pass",
+        "elapsed": 3.03
+      },
+      "TestExhaustedRecoveryGrantBindsConfirmedCheckout": {
+        "start_s": 209.07225,
+        "terminal": "pass",
+        "elapsed": 7.81
+      },
+      "TestTwoResumedWorktreesConflictingApplyIsAtomic": {
+        "start_s": 216.878824,
+        "terminal": "pass",
+        "elapsed": 5.29
+      },
+      "TestCognitionBatchUTF8HardBoundary": {
+        "start_s": 222.173648,
+        "terminal": "pass",
+        "elapsed": 0
+      },
+      "TestCognitionBatchUnicodeCursorRetry": {
+        "start_s": 222.174494,
+        "terminal": "pass",
+        "elapsed": 5.37
+      },
+      "TestCognitionRevokedBindingCannotCommitQualified": {
+        "start_s": 227.553845,
+        "terminal": "pass",
+        "elapsed": 1.93
+      },
+      "TestCognitionPolicyChangeCannotReusePriorContract": {
+        "start_s": 229.483784,
+        "terminal": "pass",
+        "elapsed": 5.4
+      },
+      "TestCognitionCurrentReadReflectsBindingRevocation": {
+        "start_s": 234.879208,
+        "terminal": "pass",
+        "elapsed": 3.92
+      },
+      "TestCognitionStartIndexRechecksRevokedBinding": {
+        "start_s": 238.803713,
+        "terminal": "pass",
+        "elapsed": 2.09
+      },
+      "TestCognitionSupportedViewDoesNotPromoteModelProse": {
+        "start_s": 240.892574,
+        "terminal": "pass",
+        "elapsed": 2.29
+      },
+      "TestCognitionFiveAssertionSupportBoundaries": {
+        "start_s": 243.185928,
+        "terminal": "pass",
+        "elapsed": 26.49
+      },
+      "TestCognitionCloseWaitsForManualVerification": {
+        "start_s": 269.674949,
+        "terminal": "pass",
+        "elapsed": 2.12
+      },
+      "TestCognitionR2CompoundRecovery": {
+        "start_s": 271.79566,
+        "terminal": "pass",
+        "elapsed": 21.12
+      },
+      "TestDeleteSessionPurgesForeignCognitiveDecisionsCitingDeletedSource": {
+        "start_s": 292.908621,
+        "terminal": "pass",
+        "elapsed": 3.59
+      },
+      "TestDeleteExperienceOwnerPurgesForeignCognitiveDecisions": {
+        "start_s": 296.499644,
+        "terminal": "pass",
+        "elapsed": 3.78
+      },
+      "TestFableConcurrentRunsDoNotOutliveANewerFailure": {
+        "start_s": 300.282467,
+        "terminal": "pass",
+        "elapsed": 6.78
+      },
+      "TestFableRestatingReaderIsIsolatedByPrivacyDeletion": {
+        "start_s": 307.062463,
+        "terminal": "pass",
+        "elapsed": 3.63
+      },
+      "TestFableProcessingKeysFollowFencedPasses": {
+        "start_s": 310.688775,
+        "terminal": "pass",
+        "elapsed": 2.52
+      },
+      "TestFableVerifiedFactIsNotContestedByUnverifiedClaims": {
+        "start_s": 313.210618,
+        "terminal": "pass",
+        "elapsed": 13.75
+      },
+      "TestFableCoBatchedSourceRecoversAfterWithdrawal": {
+        "start_s": 326.954706,
+        "terminal": "pass",
+        "elapsed": 28.31
+      },
+      "TestFableReadConflictIsDecidedWithinTheSubject": {
+        "start_s": 355.266102,
+        "terminal": "pass",
+        "elapsed": 7.12
+      },
+      "TestCognitionRunEnvironmentChangeRevokesPass": {
+        "start_s": 362.378421,
+        "terminal": "pass",
+        "elapsed": 4.94
+      },
+      "TestCognitionSchemaCannotPromoteExternalUnversionedDependency": {
+        "start_s": 367.329794,
+        "terminal": "pass",
+        "elapsed": 2.7
+      },
+      "TestCognitionStaticSchemaReusesOnlyUnchangedFiles": {
+        "start_s": 370.039154,
+        "terminal": "pass",
+        "elapsed": 5.57
+      },
+      "TestCognitionCheckFailureAndRealRevalidationDeadline": {
+        "start_s": 375.589544,
+        "terminal": "pass",
+        "elapsed": 29.28
+      },
+      "TestCognitionConcurrentRunsOwnTheirObservations": {
+        "start_s": 404.874207,
+        "terminal": "pass",
+        "elapsed": 3.97
+      },
+      "TestCognitionLocatorPrivacyIsolatesRestatingReaders": {
+        "start_s": 408.850893,
+        "terminal": "pass",
+        "elapsed": 5.67
+      },
+      "TestCognitionLocatorPrivacyHidesWithdrawnPaths": {
+        "start_s": 414.518488,
+        "terminal": "pass",
+        "elapsed": 4.69
+      },
+      "TestCognitionLocatorPrivacyRefusesRevokedStartNotice": {
+        "start_s": 419.202071,
+        "terminal": "pass",
+        "elapsed": 2.29
+      },
+      "TestCognitionLocatorPrivacyRefusesRevokedListCommit": {
+        "start_s": 421.495804,
+        "terminal": "pass",
+        "elapsed": 1.47
+      },
+      "TestCognitionPostureChildrenAfterConcurrentEnable": {
+        "start_s": 422.964514,
+        "terminal": "pass",
+        "elapsed": 5.63
+      },
+      "TestCognitionPostureDisabledOriginsAndPostRunWritesSurviveRestart": {
+        "start_s": 428.595993,
+        "terminal": "pass",
+        "elapsed": 0.34
+      },
+      "TestCognitionPostureConflictsPrecedeWorkspaceAndProviderEffects": {
+        "start_s": 428.939014,
+        "terminal": "pass",
+        "elapsed": 0.16
+      },
+      "TestCognitionPostureIndirectReaderSkipsExistingExperience": {
+        "start_s": 429.094844,
+        "terminal": "pass",
+        "elapsed": 2.2
+      },
+      "TestCognitionPostureSQLiteReceipt": {
+        "start_s": 431.295602,
+        "terminal": "pass",
+        "elapsed": 0.39
+      },
+      "TestHelperCognitionPosture": {
+        "start_s": 431.685488,
+        "terminal": "skip",
+        "elapsed": 0
+      },
+      "TestCognitionPostureIndependentProcessesBothOrders": {
+        "start_s": 431.685587,
+        "terminal": "pass",
+        "elapsed": 7.43
+      },
+      "TestPostureNoSourcesAfterConcurrentEnable": {
+        "start_s": 439.115059,
+        "terminal": "pass",
+        "elapsed": 1.14
+      },
+      "TestCognitionPostureInheritSnapshotsDurableState": {
+        "start_s": 440.258366,
+        "terminal": "pass",
+        "elapsed": 1.03
+      },
+      "TestCognitionPostureExplicitModesRequireDurableState": {
+        "start_s": 441.288665,
+        "terminal": "pass",
+        "elapsed": 0.78
+      },
+      "TestCognitionPostureAdmitFirstFreezesRunWhileAnotherEngineEnables": {
+        "start_s": 442.070839,
+        "terminal": "pass",
+        "elapsed": 1.32
+      },
+      "TestCognitionPostureResumeCannotExpandAfterEnable": {
+        "start_s": 443.387233,
+        "terminal": "pass",
+        "elapsed": 1.11
+      },
+      "TestCognitionPostureIndirectReadThreadStaysOrdinary": {
+        "start_s": 444.501539,
+        "terminal": "pass",
+        "elapsed": 1.1
+      },
+      "TestCognitionPostureBFirstRefusalHasNoExecutionSideEffects": {
+        "start_s": 445.606641,
+        "terminal": "pass",
+        "elapsed": 0.73
+      },
+      "TestCognitionPrivacyStopsLateMaintainerWrites": {
+        "start_s": 446.328916,
+        "terminal": "pass",
+        "elapsed": 1.98
+      },
+      "TestCognitionPrivacyPurgesInheritedCitedPaths": {
+        "start_s": 448.313923,
+        "terminal": "pass",
+        "elapsed": 3.53
+      },
+      "TestCognitionPrivacyPurgesMaintainerEventArguments": {
+        "start_s": 451.855807,
+        "terminal": "pass",
+        "elapsed": 2.49
+      },
+      "TestCognitionPrivacySIGKILLRecovery": {
+        "start_s": 454.33737,
+        "terminal": "pass",
+        "elapsed": 16.91
+      },
+      "TestCognitionPrivacyHeldMaintainerProcess": {
+        "start_s": 471.245033,
+        "terminal": "pass",
+        "elapsed": 1.71
+      },
+      "TestIndependentFreshAtUse": {
+        "start_s": 472.953095,
+        "terminal": "pass",
+        "elapsed": 16.35
+      },
+      "TestAuditFalseClaimPassingUnrelatedCheck": {
+        "start_s": 489.306555,
+        "terminal": "pass",
+        "elapsed": 9.04
+      },
+      "TestIndependentPrivacyDeletion": {
+        "start_s": 498.350473,
+        "terminal": "pass",
+        "elapsed": 11.75
+      },
+      "TestIndependentSourceVersion": {
+        "start_s": 510.099102,
+        "terminal": "pass",
+        "elapsed": 6.26
+      },
+      "TestIndependentDedupeAfterWithdrawal": {
+        "start_s": 516.363794,
+        "terminal": "pass",
+        "elapsed": 3.21
+      },
+      "TestIndependentBatchCap": {
+        "start_s": 519.58124,
+        "terminal": "pass",
+        "elapsed": 15.41
+      },
+      "TestCrossFindingRegression": {
+        "start_s": 534.991199,
+        "terminal": "pass",
+        "elapsed": 18.98
+      },
+      "TestFableRequeueOfCoBatchedSourceIsIdempotent": {
+        "start_s": 553.971623,
+        "terminal": "pass",
+        "elapsed": 15.71
+      },
+      "TestCognitionDeliveryFinalizationKeepsSourceQueued": {
+        "start_s": 569.68627,
+        "terminal": "pass",
+        "elapsed": 1.11
+      },
+      "TestCognitionHostMutationRequeuesFinishedSource": {
+        "start_s": 570.794566,
+        "terminal": "pass",
+        "elapsed": 2.54
+      },
+      "TestCognitionR2StateTransitionsPreserveHistory": {
+        "start_s": 573.338677,
+        "terminal": "pass",
+        "elapsed": 6.59
+      },
+      "TestCognitionVerticalSlice": {
+        "start_s": 579.925183,
+        "terminal": "pass",
+        "elapsed": 5.26
+      },
+      "TestCognitionSourceMissingAndCitedChange": {
+        "start_s": 585.188153,
+        "terminal": "pass",
+        "elapsed": 2.95
+      },
+      "TestCognitionRejectsUntrustedProposals": {
+        "start_s": 588.133359,
+        "terminal": "pass",
+        "elapsed": 2.27
+      },
+      "TestCognitionConflictAndWithdrawal": {
+        "start_s": 590.404836,
+        "terminal": "pass",
+        "elapsed": 6.18
+      },
+      "TestCognitionMaintenanceSessionIsolation": {
+        "start_s": 596.581823,
+        "terminal": "pass",
+        "elapsed": 0.97
+      },
+      "TestCognitionFailedPassKeepsSourcesDirty": {
+        "start_s": 597.547895,
+        "terminal": "pass",
+        "elapsed": 1.03
+      },
+      "TestCognitionMaintainerToolBoundary": {
+        "start_s": 598.576639,
+        "terminal": "pass",
+        "elapsed": 1.05
+      },
+      "TestCognitionLeaseTakeoverAcrossEngines": {
+        "start_s": 599.622676,
+        "terminal": "pass",
+        "elapsed": 1.57
+      },
+      "TestCognitionUnrelatedKnowledgeStaysOutOfTheWay": {
+        "start_s": 601.195879,
+        "terminal": "pass",
+        "elapsed": 5
+      },
+      "TestCognitionOffByDefault": {
+        "start_s": 606.193169,
+        "terminal": "pass",
+        "elapsed": 0.67
+      },
+      "TestCognitionBackgroundMaintenance": {
+        "start_s": 606.866547,
+        "terminal": "pass",
+        "elapsed": 3.02
+      },
+      "TestCognitionWorkUnitFailureSupersedesOtherRunPass": {
+        "start_s": 609.886742,
+        "terminal": "pass",
+        "elapsed": 3.06
+      },
+      "TestCognitionWorkUnitFailureOtherWorkspace": {
+        "start_s": 612.942717,
+        "terminal": "pass",
+        "elapsed": 3.18
+      },
+      "TestCognitionWorkUnitFailureEpisodeInterleaving": {
+        "start_s": 616.12407,
+        "terminal": "pass",
+        "elapsed": 12.29
+      },
+      "TestCognitionWorkUnitFailureSurvivesEngineReopen": {
+        "start_s": 628.417532,
+        "terminal": "pass",
+        "elapsed": 3.14
+      },
+      "TestCognitionWorkUnitFailureForeignRecoveryDoesNotReviveOldPass": {
+        "start_s": 631.559769,
+        "terminal": "pass",
+        "elapsed": 2.94
+      },
+      "TestCognitionWorkUnitFailureDifferentCheck": {
+        "start_s": 634.497004,
+        "terminal": "pass",
+        "elapsed": 2.63
+      },
+      "TestCognitionWorkUnitFailureDefinitionAndApprovalIsolation": {
+        "start_s": 637.122118,
+        "terminal": "pass",
+        "elapsed": 11.39
+      },
+      "TestCognitionWorkUnitFailureIgnoresExecutionError": {
+        "start_s": 648.507533,
+        "terminal": "pass",
+        "elapsed": 3.43
+      },
+      "TestAssessmentMarksNarrowedOrWithdrawnPremiseStaleWithoutAborting": {
+        "start_s": 651.94087,
+        "terminal": "pass",
+        "elapsed": 2.69
+      },
+      "TestAssessmentQueryMatchesStructuredAssertionFields": {
+        "start_s": 654.635016,
+        "terminal": "pass",
+        "elapsed": 1.02
+      },
+      "TestAssessmentReportsNotYetValidKnowledgeAsPendingNotStale": {
+        "start_s": 655.658953,
+        "terminal": "pass",
+        "elapsed": 0.67
+      },
+      "TestCompletionAttentionSelectsTaskBeforeLocatorBudget": {
+        "start_s": 656.331257,
+        "terminal": "pass",
+        "elapsed": 3.03
+      },
+      "TestReviewGenericNodeCannotForgeCanonicalBinding": {
+        "start_s": 659.359327,
+        "terminal": "pass",
+        "elapsed": 0.83
+      },
+      "TestReviewCanonicalAliasCanBeRevokedAfterTargetChanges": {
+        "start_s": 660.190888,
+        "terminal": "pass",
+        "elapsed": 1.81
+      },
+      "TestCompletionLearningThroughOrdinaryTools": {
+        "start_s": 661.99966,
+        "terminal": "pass",
+        "elapsed": 2.17
+      },
+      "TestCompletionApplicationRefusesSubstitutionAndChangedConditions": {
+        "start_s": 664.167779,
+        "terminal": "pass",
+        "elapsed": 5.45
+      },
+      "TestCompletionMemoryRetentionDependencyAndLifecycle": {
+        "start_s": 669.622454,
+        "terminal": "pass",
+        "elapsed": 0.69
+      },
+      "TestCompletionReopenFinishesMemoryWithoutReplayingActions": {
+        "start_s": 670.307974,
+        "terminal": "pass",
+        "elapsed": 2.05
+      },
+      "TestCompletionPendingApplicationStaysUnknownAcrossReopen": {
+        "start_s": 672.361952,
+        "terminal": "pass",
+        "elapsed": 2.15
+      },
+      "TestCompletionRecallTelemetryIsNotSharedEvidence": {
+        "start_s": 674.511097,
+        "terminal": "pass",
+        "elapsed": 1.46
+      },
+      "TestCompletionFeedbackRequiresActualExperienceApplication": {
+        "start_s": 675.970082,
+        "terminal": "pass",
+        "elapsed": 1.81
+      },
+      "TestCompletionAssessmentCombinesEvidenceWithoutOrderDependence": {
+        "start_s": 677.783872,
+        "terminal": "pass",
+        "elapsed": 1.64
+      },
+      "TestCompletionAssessmentIncludesConflictsTheModelDidNotSelect": {
+        "start_s": 679.428958,
+        "terminal": "pass",
+        "elapsed": 1.53
+      },
+      "TestCompletionExecutedToolFailureBecomesCounterexample": {
+        "start_s": 680.962579,
+        "terminal": "pass",
+        "elapsed": 2.31
+      },
+      "TestCompletionObservedFailedActionSupportsNegativeExperience": {
+        "start_s": 683.268475,
+        "terminal": "pass",
+        "elapsed": 2.22
+      },
+      "TestCognitiveGraphUpgradeReopenAndRestart": {
+        "start_s": 685.484629,
+        "terminal": "pass",
+        "elapsed": 0.71
+      },
+      "TestCognitiveGraphVerifiedEvidenceAndReadOnlyGovernor": {
+        "start_s": 686.197281,
+        "terminal": "pass",
+        "elapsed": 1.2
+      },
+      "TestCognitiveGraphScopePrivacyAndNarrowedHistory": {
+        "start_s": 687.397656,
+        "terminal": "pass",
+        "elapsed": 1.07
+      },
+      "TestCognitiveGraphCASAttributionAndStaleSourceRevision": {
+        "start_s": 688.464797,
+        "terminal": "pass",
+        "elapsed": 0.68
+      },
+      "TestCognitiveGraphCorruptionFailsClosed": {
+        "start_s": 689.145414,
+        "terminal": "pass",
+        "elapsed": 2.96
+      },
+      "TestCognitiveInvalidationTimeIsFrameworkAssigned": {
+        "start_s": 692.106567,
+        "terminal": "pass",
+        "elapsed": 0.63
+      },
+      "TestCompletionGovernorConsolidatesOnlyEquivalentOwnedMemory": {
+        "start_s": 692.736718,
+        "terminal": "pass",
+        "elapsed": 0.73
+      },
+      "TestCompletionDependencyWithdrawalHidesDerivedMemory": {
+        "start_s": 693.470194,
+        "terminal": "pass",
+        "elapsed": 1.45
+      },
+      "TestCompletionAssessmentCannotPromoteUnknownOrHideConflicts": {
+        "start_s": 694.918053,
+        "terminal": "pass",
+        "elapsed": 1.11
+      },
+      "TestCompletionGovernorRejectsChangingCanonicalTargetInBatch": {
+        "start_s": 696.030093,
+        "terminal": "pass",
+        "elapsed": 0.56
+      },
+      "TestCompletionNodeRevisionCannotBypassProtectedRetention": {
+        "start_s": 696.592668,
+        "terminal": "pass",
+        "elapsed": 0.61
+      },
+      "TestCognitiveReverificationPreservesOriginalInvalidation": {
+        "start_s": 697.201365,
+        "terminal": "pass",
+        "elapsed": 1.9
+      },
+      "TestCommandHookSandboxAndProtocol": {
+        "start_s": 699.104952,
+        "terminal": "pass",
+        "elapsed": 0.22
+      },
+      "TestCommandHookTimeoutTerminatesProgram": {
+        "start_s": 699.320444,
+        "terminal": "pass",
+        "elapsed": 0.76
+      },
+      "TestCancelledStartDuringAConstraintCheckSavesNothing": {
+        "start_s": 700.080218,
+        "terminal": "pass",
+        "elapsed": 4.35
+      },
+      "TestRevokedDuringAConstraintCheckTheStartIsRefused": {
+        "start_s": 704.4345,
+        "terminal": "pass",
+        "elapsed": 0.47
+      },
+      "TestRevocationBeforeTheStartTransactionRefusesTheStart": {
+        "start_s": 704.905022,
+        "terminal": "pass",
+        "elapsed": 0.64
+      },
+      "TestApprovalEpochChangedDuringAConstraintCheckSatisfiesNothing": {
+        "start_s": 705.549084,
+        "terminal": "pass",
+        "elapsed": 0.87
+      },
+      "TestConstraintIsSatisfiedOnlyThroughAnApprovedBinding": {
+        "start_s": 706.417556,
+        "terminal": "pass",
+        "elapsed": 3.76
+      },
+      "TestConstraintIsDecidedFreshByEveryStart": {
+        "start_s": 710.181979,
+        "terminal": "pass",
+        "elapsed": 1.68
+      },
+      "TestRewritingTheBoundCheckCannotSatisfyTheConstraint": {
+        "start_s": 711.86153,
+        "terminal": "pass",
+        "elapsed": 1.72
+      },
+      "TestConstraintRevalidationIsCapped": {
+        "start_s": 713.583712,
+        "terminal": "pass",
+        "elapsed": 0.94
+      },
+      "TestConstraintRevalidationBudgetDegradesToUnknown": {
+        "start_s": 714.525445,
+        "terminal": "pass",
+        "elapsed": 0.95
+      },
+      "TestConstraintEdits": {
+        "start_s": 715.476661,
+        "terminal": "pass",
+        "elapsed": 1.08
+      },
+      "TestContextEpochRealHTTPNoticeACKReopenReset": {
+        "start_s": 716.557742,
+        "terminal": "pass",
+        "elapsed": 0.66
+      },
+      "TestContextGraphUsesCommittedEvidenceNotForgedEvents": {
+        "start_s": 717.221795,
+        "terminal": "pass",
+        "elapsed": 0.22
+      },
+      "TestContextGraphExclusionsBoundsAndStaleVerification": {
+        "start_s": 717.441788,
+        "terminal": "pass",
+        "elapsed": 0.34
+      },
+      "TestT5_ProjectInstructionsOutlineAndAnchoredRead": {
+        "start_s": 717.782207,
+        "terminal": "pass",
+        "elapsed": 0.09
+      },
+      "TestT10_SkillSnapshotLifecyclePaginationAndConcurrency": {
+        "start_s": 717.870471,
+        "terminal": "pass",
+        "elapsed": 2.2
+      },
+      "TestT11_CandidateProfileIsolationAndGovernanceInvariants": {
+        "start_s": 720.069714,
+        "terminal": "pass",
+        "elapsed": 0.36
+      },
+      "TestT3B_CausalAuthorshipConcurrencyAndIgnoredFilesMatrix": {
+        "start_s": 720.430278,
+        "terminal": null
+      }
+    }
+  },
+  "234": {
+    "sha256": "e43c04fccbc87aa0fa19da080389c087d658edbfa3fe08238f88bb705ea7ffb3",
+    "origin": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-d5-f4-r2-neon-eng01-08-remediation-20261210-patch/bench/evidence/core-d5-f4-r2-neon-eng01-08-remediation-20261210/raw_logs/234.jsonl",
+    "package_s": 720.708,
+    "top": 215,
+    "terminal_counts": {
+      "pass": 210,
+      "skip": 3,
+      "fail": 1
+    },
+    "sum_completed_top_level_elapsed_s": 718.64,
+    "pending_top": {
+      "TestCognitiveReverificationPreservesOriginalInvalidation": {
+        "start_s": 719.367676,
+        "terminal": null
+      }
+    },
+    "top_five_longest": [
+      [
+        32.27,
+        "TestCognitionPostureIndependentProcessesBothOrders"
+      ],
+      [
+        23.87,
+        "TestCognitionFiveAssertionSupportBoundaries"
+      ],
+      [
+        22.8,
+        "TestCognitionCheckFailureAndRealRevalidationDeadline"
+      ],
+      [
+        18.84,
+        "TestCrossFindingRegression"
+      ],
+      [
+        18.4,
+        "TestFableCoBatchedSourceRecoversAfterWithdrawal"
+      ]
+    ],
+    "skips": [
+      "TestCapabilityExecutionArms",
+      "TestHelperChildRecoveryGrantCrash",
+      "TestHelperCognitionPosture"
+    ],
+    "failures": [
+      "TestNativeChildRetentionAndLateResumeAfterDeletion"
+    ],
+    "markers": [
+      "child_retention_deletion_test.go:138: after-resume: retained 199 ordinary checkpoints",
+      "panic: test timed out after 12m0s"
+    ],
+    "stack_signatures": {
+      "os/exec": 2,
+      "database/sql": 2
+    },
+    "all_top_tests": {
+      "TestAgentDebuggerModelToolTurnAndNoReplay": {
+        "start_s": 0.67379,
+        "terminal": "pass",
+        "elapsed": 0.95
+      },
+      "TestAgentDebuggerPausedDeadlineAndRevocation": {
+        "start_s": 1.627837,
+        "terminal": "pass",
+        "elapsed": 1.71
+      },
+      "TestAgentDebuggerStepCannotGrantWritePermission": {
+        "start_s": 3.33372,
+        "terminal": "pass",
+        "elapsed": 0.52
+      },
+      "TestIntelligenceFixtureMedianWithConcurrentLabel": {
+        "start_s": 3.861994,
+        "terminal": "pass",
+        "elapsed": 1.05
+      },
+      "TestRunAgentUsesEmbeddedGoHarness": {
+        "start_s": 4.917588,
+        "terminal": "pass",
+        "elapsed": 0.63
+      },
+      "TestAgentInstructionsAppendedAfterDefaultPrompt": {
+        "start_s": 5.545491,
+        "terminal": "pass",
+        "elapsed": 0.66
+      },
+      "TestAgentInstructionsEvidenceIsDigestOnly": {
+        "start_s": 6.203205,
+        "terminal": "pass",
+        "elapsed": 0.54
+      },
+      "TestAgentCeilingsCapTheGrant": {
+        "start_s": 6.741829,
+        "terminal": "pass",
+        "elapsed": 0.53
+      },
+      "TestAgentRefusalsWriteNothing": {
+        "start_s": 7.273114,
+        "terminal": "pass",
+        "elapsed": 0.76
+      },
+      "TestSessionAgentPinning": {
+        "start_s": 8.03293,
+        "terminal": "pass",
+        "elapsed": 1.31
+      },
+      "TestAgentListFailoverWithPerEntryEffort": {
+        "start_s": 9.34358,
+        "terminal": "pass",
+        "elapsed": 1.39
+      },
+      "TestChildInheritsParentListButNotEffortOverride": {
+        "start_s": 10.731534,
+        "terminal": "pass",
+        "elapsed": 1.6
+      },
+      "TestRunThatRewritesItsCheckCannotPassIt": {
+        "start_s": 12.325187,
+        "terminal": "pass",
+        "elapsed": 2.15
+      },
+      "TestShrinkingTheCheckSetLeavesItUnapproved": {
+        "start_s": 14.473823,
+        "terminal": "pass",
+        "elapsed": 8.02
+      },
+      "TestWriteThenRevertKeepsTheRevocation": {
+        "start_s": 22.494542,
+        "terminal": "pass",
+        "elapsed": 2.25
+      },
+      "TestOldHumanAcceptanceDoesNotSurviveReapproval": {
+        "start_s": 24.741244,
+        "terminal": "pass",
+        "elapsed": 1.91
+      },
+      "TestWorkspaceTrustIsNotApproval": {
+        "start_s": 26.650326,
+        "terminal": "pass",
+        "elapsed": 1.04
+      },
+      "TestRestoringAnOldDigestDoesNotReviveItsEpoch": {
+        "start_s": 27.688587,
+        "terminal": "pass",
+        "elapsed": 1.84
+      },
+      "TestRunThatRewritesTheScriptItsCheckRunsCannotPassIt": {
+        "start_s": 29.52858,
+        "terminal": "pass",
+        "elapsed": 2.97
+      },
+      "TestScriptRewrittenInTheWorktreeIsNotTheApprovedOne": {
+        "start_s": 32.496294,
+        "terminal": "pass",
+        "elapsed": 3.52
+      },
+      "TestApproveCurrentChecksCommitsOneGeneration": {
+        "start_s": 36.02043,
+        "terminal": "pass",
+        "elapsed": 0.8
+      },
+      "TestApproveCurrentChecksRefusesAChangedSet": {
+        "start_s": 36.818303,
+        "terminal": "pass",
+        "elapsed": 0.81
+      },
+      "TestApproveCurrentChecksNamesTheRevokedGeneration": {
+        "start_s": 37.626845,
+        "terminal": "pass",
+        "elapsed": 0.64
+      },
+      "TestLegacyApproveChecksCannotReplaceARevocation": {
+        "start_s": 38.266831,
+        "terminal": "pass",
+        "elapsed": 0.8
+      },
+      "TestAcceptCheckResultIsBoundToTheTarget": {
+        "start_s": 39.072562,
+        "terminal": "pass",
+        "elapsed": 3.18
+      },
+      "TestAcceptCheckResultRefusesAnUnapprovedDefinition": {
+        "start_s": 42.253614,
+        "terminal": "pass",
+        "elapsed": 1.11
+      },
+      "TestApproveWorkflowGateIsBoundToTheShownRevision": {
+        "start_s": 43.365379,
+        "terminal": "pass",
+        "elapsed": 0.6
+      },
+      "TestAstraProviderErrorPersistsWithoutCredentials": {
+        "start_s": 43.962101,
+        "terminal": "pass",
+        "elapsed": 0.37
+      },
+      "TestAutoEffortJudgeSkippedUnderRunBudget": {
+        "start_s": 44.336022,
+        "terminal": "pass",
+        "elapsed": 1.03
+      },
+      "TestAutoEffortJudgeUnchangedWithoutRunBudget": {
+        "start_s": 45.366766,
+        "terminal": "pass",
+        "elapsed": 0.4
+      },
+      "TestAutoEffortJudgeSkippedWhenOutputCannotFit": {
+        "start_s": 45.770748,
+        "terminal": "pass",
+        "elapsed": 0.65
+      },
+      "TestAutoEffortJudgeLevelReachesRequest": {
+        "start_s": 46.417194,
+        "terminal": "pass",
+        "elapsed": 0.46
+      },
+      "TestAutoEffortHeuristicWithoutJudge": {
+        "start_s": 46.873469,
+        "terminal": "pass",
+        "elapsed": 0.5
+      },
+      "TestAutoEffortCeiling": {
+        "start_s": 47.374507,
+        "terminal": "pass",
+        "elapsed": 0.64
+      },
+      "TestAutoEffortOverrideWins": {
+        "start_s": 48.009892,
+        "terminal": "pass",
+        "elapsed": 0.37
+      },
+      "TestAutoEffortUnavailable": {
+        "start_s": 48.380636,
+        "terminal": "pass",
+        "elapsed": 0.53
+      },
+      "TestAutoEffortJudgeFailureFallsBack": {
+        "start_s": 48.91336,
+        "terminal": "pass",
+        "elapsed": 0.94
+      },
+      "TestAutoEffortResumeReusesDecision": {
+        "start_s": 49.85844,
+        "terminal": "pass",
+        "elapsed": 1.08
+      },
+      "TestAutoEffortConfigDefault": {
+        "start_s": 50.935391,
+        "terminal": "pass",
+        "elapsed": 0.83
+      },
+      "TestAutoJudgeAdmitsOneEnvelopeBeforeEachRequest": {
+        "start_s": 51.768549,
+        "terminal": "pass",
+        "elapsed": 1.15
+      },
+      "TestAutoEffortWithoutAJudgeWritesNoEnvelope": {
+        "start_s": 52.916697,
+        "terminal": "pass",
+        "elapsed": 0.75
+      },
+      "TestAutoEffortReusedDecisionWritesNoEnvelope": {
+        "start_s": 53.672105,
+        "terminal": "pass",
+        "elapsed": 0.68
+      },
+      "TestCancelledAutoJudgeSettlesUnknownWithoutTouchingTheSession": {
+        "start_s": 54.35495,
+        "terminal": "pass",
+        "elapsed": 0.36
+      },
+      "TestUnparsableAutoJudgeSettlesUnknownAndUsesTheHeuristic": {
+        "start_s": 54.710386,
+        "terminal": "pass",
+        "elapsed": 0.5
+      },
+      "TestFailedAutoJudgeSettlesUnknownAndUsesTheHeuristic": {
+        "start_s": 55.209828,
+        "terminal": "pass",
+        "elapsed": 0.65
+      },
+      "TestFencedSessionSendsNoJudgeRequest": {
+        "start_s": 55.863002,
+        "terminal": "pass",
+        "elapsed": 0.47
+      },
+      "TestAutoJudgeEnvelopeNamesTheStoredGoalRow": {
+        "start_s": 56.336714,
+        "terminal": "pass",
+        "elapsed": 0.76
+      },
+      "TestAutoJudgeEnvelopeNamesPendingInputByDigest": {
+        "start_s": 57.100041,
+        "terminal": "pass",
+        "elapsed": 0.88
+      },
+      "TestAutoJudgeEnvelopeOfAContinuationNamesNoInput": {
+        "start_s": 57.982826,
+        "terminal": "pass",
+        "elapsed": 0.73
+      },
+      "TestAutoTurnWithAnUnnamedInputIsIncomplete": {
+        "start_s": 58.71077,
+        "terminal": "pass",
+        "elapsed": 0.33
+      },
+      "TestJudgeClassifiesOpenAICompatible": {
+        "start_s": 59.038516,
+        "terminal": "pass",
+        "elapsed": 0.01
+      },
+      "TestJudgeClassifiesAnthropic": {
+        "start_s": 59.054748,
+        "terminal": "pass",
+        "elapsed": 0.01
+      },
+      "TestShellTimeoutIsAToolResultAndTheRunContinues": {
+        "start_s": 59.060539,
+        "terminal": "pass",
+        "elapsed": 1.72
+      },
+      "TestShellTimeoutKillsOnlyItsOwnProcessGroup": {
+        "start_s": 60.775512,
+        "terminal": "pass",
+        "elapsed": 3.87
+      },
+      "TestCancelledShellCallIsClosedByTheRunAndNotReconcile": {
+        "start_s": 64.642819,
+        "terminal": "pass",
+        "elapsed": 0.5
+      },
+      "TestRunDeadlineDuringShellEndsDeadlineWithoutATurnAfterIt": {
+        "start_s": 65.141694,
+        "terminal": "pass",
+        "elapsed": 2.22
+      },
+      "TestStage2SessionUsagePreservesInputCoverage": {
+        "start_s": 67.367257,
+        "terminal": "pass",
+        "elapsed": 0
+      },
+      "TestStage2ProviderReviewerReturnsCacheCostEstimate": {
+        "start_s": 67.367281,
+        "terminal": "pass",
+        "elapsed": 0.15
+      },
+      "TestCapabilityExecutionArms": {
+        "start_s": 67.50669,
+        "terminal": "skip",
+        "elapsed": 0
+      },
+      "TestD5Engine22CombinedDebtCases": {
+        "start_s": 67.506955,
+        "terminal": "pass",
+        "elapsed": 15.03
+      },
+      "TestD5Engine22IndependentScopeWhileOtherQuarantined": {
+        "start_s": 82.545139,
+        "terminal": "pass",
+        "elapsed": 5.79
+      },
+      "TestD5Engine22CorruptRootKeepsScope": {
+        "start_s": 88.332971,
+        "terminal": "pass",
+        "elapsed": 5.8
+      },
+      "TestD5Engine22CombinedSeparateTransactions": {
+        "start_s": 94.130128,
+        "terminal": "pass",
+        "elapsed": 4.39
+      },
+      "TestEngRem03FreshEmptyHistoricalImage": {
+        "start_s": 98.525045,
+        "terminal": "pass",
+        "elapsed": 14.6
+      },
+      "TestEngRem04RefreshContendedRoot": {
+        "start_s": 113.132669,
+        "terminal": "pass",
+        "elapsed": 15.61
+      },
+      "TestEngRem07AuxiliaryWorkspaceIsolation": {
+        "start_s": 128.742198,
+        "terminal": "pass",
+        "elapsed": 4.7
+      },
+      "TestD5OwnedCatalog22Service": {
+        "start_s": 133.445673,
+        "terminal": "pass",
+        "elapsed": 0
+      },
+      "TestD5Engine22ShadowFallbackAndOverlap": {
+        "start_s": 133.445763,
+        "terminal": "pass",
+        "elapsed": 11.86
+      },
+      "TestD5Engine22UnqualifiedAndDrift": {
+        "start_s": 145.310991,
+        "terminal": "pass",
+        "elapsed": 6.11
+      },
+      "TestD5Engine22LegacyAndResidueSeparation": {
+        "start_s": 151.416318,
+        "terminal": "pass",
+        "elapsed": 6.17
+      },
+      "TestD5Engine22ProjectionDocumentProcess": {
+        "start_s": 157.591375,
+        "terminal": "pass",
+        "elapsed": 7.41
+      },
+      "TestD5Engine22CompetingTrustCAS": {
+        "start_s": 165.001267,
+        "terminal": "pass",
+        "elapsed": 4.81
+      },
+      "TestD5Engine22AdmissionEmptyAndRemovalRestart": {
+        "start_s": 169.803518,
+        "terminal": "pass",
+        "elapsed": 10.62
+      },
+      "TestLocatorCatalogCarriesNoFreeTextAndFollowsSources": {
+        "start_s": 180.438051,
+        "terminal": "pass",
+        "elapsed": 1.74
+      },
+      "TestInterruptedRunResumesFromPersistedSafeBoundaryWithoutToolReplay": {
+        "start_s": 182.164757,
+        "terminal": "pass",
+        "elapsed": 0.58
+      },
+      "TestHumanAcceptanceHoldsUntilTheFingerprintChanges": {
+        "start_s": 182.748597,
+        "terminal": "pass",
+        "elapsed": 1.83
+      },
+      "TestRuntimePassIsDecidedAgainInTheNextRun": {
+        "start_s": 184.576177,
+        "terminal": "pass",
+        "elapsed": 1.87
+      },
+      "TestUnapprovedRequiredCheckEndsTheRun": {
+        "start_s": 186.447061,
+        "terminal": "pass",
+        "elapsed": 0.56
+      },
+      "TestCompletionGateRunsRequiredChecksWithArtifacts": {
+        "start_s": 187.01043,
+        "terminal": "pass",
+        "elapsed": 1.36
+      },
+      "TestChecksRunInTheWorktreeAndApplyLatchesOnlyOnEvidence": {
+        "start_s": 188.375185,
+        "terminal": "pass",
+        "elapsed": 10.08
+      },
+      "TestUntrustedWorkspaceChecksAreDropped": {
+        "start_s": 198.455899,
+        "terminal": "pass",
+        "elapsed": 0.86
+      },
+      "TestCheckThatRedefinesItselfOutsideTheWorkspacePassesNothing": {
+        "start_s": 199.321101,
+        "terminal": "pass",
+        "elapsed": 0.85
+      },
+      "TestFirstChildRunErrorOnlyClassifiesSQLiteTriggerRefusal": {
+        "start_s": 200.17123,
+        "terminal": "pass",
+        "elapsed": 0
+      },
+      "TestSuccessorProvisionAbortRetainsReservedIdentity": {
+        "start_s": 200.178682,
+        "terminal": "pass",
+        "elapsed": 2.02
+      },
+      "TestSR03InspectorEngineRefusesBeforeObservation": {
+        "start_s": 202.192413,
+        "terminal": "pass",
+        "elapsed": 0.65
+      },
+      "TestNativeChildCrashAndResumeDeliversBothGenerations": {
+        "start_s": 202.840954,
+        "terminal": "pass",
+        "elapsed": 0.89
+      },
+      "TestTaskNoticeNativeResumeDeliversBothGenerations": {
+        "start_s": 203.734299,
+        "terminal": "pass",
+        "elapsed": 1.44
+      },
+      "TestNativeRecoveryProcessProbe": {
+        "start_s": 205.172946,
+        "terminal": "pass",
+        "elapsed": 0
+      },
+      "TestNativeRecoveryKilledAroundFirstRequest": {
+        "start_s": 205.173077,
+        "terminal": "pass",
+        "elapsed": 1.98
+      },
+      "TestNativeRecoveryUsesOnlyProvenEffort": {
+        "start_s": 207.151299,
+        "terminal": "pass",
+        "elapsed": 1.71
+      },
+      "TestNativeRecoveryTransactionOwnerKilled": {
+        "start_s": 208.865979,
+        "terminal": "pass",
+        "elapsed": 0.82
+      },
+      "TestNativeRecoveryRefusesCrashedJobOwner": {
+        "start_s": 209.690491,
+        "terminal": "pass",
+        "elapsed": 0.59
+      },
+      "TestNativeRecoveryCompetingHostProcesses": {
+        "start_s": 210.272923,
+        "terminal": "pass",
+        "elapsed": 2.05
+      },
+      "TestFirstChildLaunchOwnerDeath": {
+        "start_s": 212.325019,
+        "terminal": "pass",
+        "elapsed": 1.74
+      },
+      "TestRecoverNativeWorkerAtEffectCrash": {
+        "start_s": 214.066447,
+        "terminal": "pass",
+        "elapsed": 5.14
+      },
+      "TestParentRecoveryAtSpawnCommit": {
+        "start_s": 219.204646,
+        "terminal": "pass",
+        "elapsed": 2.02
+      },
+      "TestRootRecoveryShellObservationAfterOwnerDeath": {
+        "start_s": 221.224604,
+        "terminal": "pass",
+        "elapsed": 4.07
+      },
+      "TestHelperChildRecoveryGrantCrash": {
+        "start_s": 225.291329,
+        "terminal": "skip",
+        "elapsed": 0
+      },
+      "TestHostChildGrantAfterFiveCrashRecoveries": {
+        "start_s": 225.291485,
+        "terminal": "pass",
+        "elapsed": 1.97
+      },
+      "TestHostResumeExpiredNativeChildSendsNothing": {
+        "start_s": 227.260202,
+        "terminal": "pass",
+        "elapsed": 3.4
+      },
+      "TestHostResumeRetainsDeadlineEvalAndRemainingRequests": {
+        "start_s": 230.666165,
+        "terminal": "pass",
+        "elapsed": 0.6
+      },
+      "TestHostResumeExecutionPolicy": {
+        "start_s": 231.265258,
+        "terminal": "pass",
+        "elapsed": 7.47
+      },
+      "TestHostChildRecoveryReopenWithoutToolReplay": {
+        "start_s": 238.739265,
+        "terminal": "pass",
+        "elapsed": 1.45
+      },
+      "TestHostChildAbandonHeldAndReopen": {
+        "start_s": 240.190584,
+        "terminal": "pass",
+        "elapsed": 0.75
+      },
+      "TestHostChildRestartRetainsOriginalWorktree": {
+        "start_s": 240.938459,
+        "terminal": "pass",
+        "elapsed": 1.7
+      },
+      "TestNativeChildRetentionAndLateResumeAfterDeletion": {
+        "start_s": 242.646598,
+        "terminal": "fail",
+        "elapsed": 2.09
+      },
+      "TestNativeChildWorktreeDriftColdReopen": {
+        "start_s": 244.73333,
+        "terminal": "pass",
+        "elapsed": 2.79
+      },
+      "TestNativeChildWorktreeLegacyAndUnobservable": {
+        "start_s": 247.522439,
+        "terminal": "pass",
+        "elapsed": 2.51
+      },
+      "TestExhaustedRecoveryGrantBindsConfirmedCheckout": {
+        "start_s": 250.03717,
+        "terminal": "pass",
+        "elapsed": 6.74
+      },
+      "TestTwoResumedWorktreesConflictingApplyIsAtomic": {
+        "start_s": 256.781559,
+        "terminal": "pass",
+        "elapsed": 4.09
+      },
+      "TestCognitionBatchUTF8HardBoundary": {
+        "start_s": 260.873958,
+        "terminal": "pass",
+        "elapsed": 0.01
+      },
+      "TestCognitionBatchUnicodeCursorRetry": {
+        "start_s": 260.881054,
+        "terminal": "pass",
+        "elapsed": 3.96
+      },
+      "TestCognitionRevokedBindingCannotCommitQualified": {
+        "start_s": 264.842965,
+        "terminal": "pass",
+        "elapsed": 1.1
+      },
+      "TestCognitionPolicyChangeCannotReusePriorContract": {
+        "start_s": 265.946988,
+        "terminal": "pass",
+        "elapsed": 3.53
+      },
+      "TestCognitionCurrentReadReflectsBindingRevocation": {
+        "start_s": 269.478951,
+        "terminal": "pass",
+        "elapsed": 2.48
+      },
+      "TestCognitionStartIndexRechecksRevokedBinding": {
+        "start_s": 271.961918,
+        "terminal": "pass",
+        "elapsed": 2.4
+      },
+      "TestCognitionSupportedViewDoesNotPromoteModelProse": {
+        "start_s": 274.359696,
+        "terminal": "pass",
+        "elapsed": 2.09
+      },
+      "TestCognitionFiveAssertionSupportBoundaries": {
+        "start_s": 276.444919,
+        "terminal": "pass",
+        "elapsed": 23.87
+      },
+      "TestCognitionCloseWaitsForManualVerification": {
+        "start_s": 300.313872,
+        "terminal": "pass",
+        "elapsed": 1.07
+      },
+      "TestCognitionR2CompoundRecovery": {
+        "start_s": 301.381078,
+        "terminal": "pass",
+        "elapsed": 16.4
+      },
+      "TestDeleteSessionPurgesForeignCognitiveDecisionsCitingDeletedSource": {
+        "start_s": 317.777811,
+        "terminal": "pass",
+        "elapsed": 1.68
+      },
+      "TestDeleteExperienceOwnerPurgesForeignCognitiveDecisions": {
+        "start_s": 319.46222,
+        "terminal": "pass",
+        "elapsed": 1.86
+      },
+      "TestFableConcurrentRunsDoNotOutliveANewerFailure": {
+        "start_s": 321.325156,
+        "terminal": "pass",
+        "elapsed": 3.97
+      },
+      "TestFableRestatingReaderIsIsolatedByPrivacyDeletion": {
+        "start_s": 325.297711,
+        "terminal": "pass",
+        "elapsed": 1.94
+      },
+      "TestFableProcessingKeysFollowFencedPasses": {
+        "start_s": 327.237637,
+        "terminal": "pass",
+        "elapsed": 1.85
+      },
+      "TestFableVerifiedFactIsNotContestedByUnverifiedClaims": {
+        "start_s": 329.088401,
+        "terminal": "pass",
+        "elapsed": 11.15
+      },
+      "TestFableCoBatchedSourceRecoversAfterWithdrawal": {
+        "start_s": 340.237289,
+        "terminal": "pass",
+        "elapsed": 18.4
+      },
+      "TestFableReadConflictIsDecidedWithinTheSubject": {
+        "start_s": 358.635629,
+        "terminal": "pass",
+        "elapsed": 4.97
+      },
+      "TestCognitionRunEnvironmentChangeRevokesPass": {
+        "start_s": 363.607606,
+        "terminal": "pass",
+        "elapsed": 3.31
+      },
+      "TestCognitionSchemaCannotPromoteExternalUnversionedDependency": {
+        "start_s": 366.91502,
+        "terminal": "pass",
+        "elapsed": 1.34
+      },
+      "TestCognitionStaticSchemaReusesOnlyUnchangedFiles": {
+        "start_s": 368.25197,
+        "terminal": "pass",
+        "elapsed": 3.17
+      },
+      "TestCognitionCheckFailureAndRealRevalidationDeadline": {
+        "start_s": 371.423725,
+        "terminal": "pass",
+        "elapsed": 22.8
+      },
+      "TestCognitionConcurrentRunsOwnTheirObservations": {
+        "start_s": 394.2216,
+        "terminal": "pass",
+        "elapsed": 2.28
+      },
+      "TestCognitionLocatorPrivacyIsolatesRestatingReaders": {
+        "start_s": 396.506157,
+        "terminal": "pass",
+        "elapsed": 3.24
+      },
+      "TestCognitionLocatorPrivacyHidesWithdrawnPaths": {
+        "start_s": 399.741597,
+        "terminal": "pass",
+        "elapsed": 0.99
+      },
+      "TestCognitionLocatorPrivacyRefusesRevokedStartNotice": {
+        "start_s": 400.729816,
+        "terminal": "pass",
+        "elapsed": 1.83
+      },
+      "TestCognitionLocatorPrivacyRefusesRevokedListCommit": {
+        "start_s": 402.564065,
+        "terminal": "pass",
+        "elapsed": 1.22
+      },
+      "TestCognitionPostureChildrenAfterConcurrentEnable": {
+        "start_s": 403.788858,
+        "terminal": "pass",
+        "elapsed": 3.98
+      },
+      "TestCognitionPostureDisabledOriginsAndPostRunWritesSurviveRestart": {
+        "start_s": 407.770787,
+        "terminal": "pass",
+        "elapsed": 0.39
+      },
+      "TestCognitionPostureConflictsPrecedeWorkspaceAndProviderEffects": {
+        "start_s": 408.157304,
+        "terminal": "pass",
+        "elapsed": 0.17
+      },
+      "TestCognitionPostureIndirectReaderSkipsExistingExperience": {
+        "start_s": 408.323605,
+        "terminal": "pass",
+        "elapsed": 1.5
+      },
+      "TestCognitionPostureSQLiteReceipt": {
+        "start_s": 409.821742,
+        "terminal": "pass",
+        "elapsed": 0.21
+      },
+      "TestHelperCognitionPosture": {
+        "start_s": 410.027019,
+        "terminal": "skip",
+        "elapsed": 0
+      },
+      "TestCognitionPostureIndependentProcessesBothOrders": {
+        "start_s": 410.027101,
+        "terminal": "pass",
+        "elapsed": 32.27
+      },
+      "TestPostureNoSourcesAfterConcurrentEnable": {
+        "start_s": 442.300245,
+        "terminal": "pass",
+        "elapsed": 0.24
+      },
+      "TestCognitionPostureInheritSnapshotsDurableState": {
+        "start_s": 442.541751,
+        "terminal": "pass",
+        "elapsed": 0.29
+      },
+      "TestCognitionPostureExplicitModesRequireDurableState": {
+        "start_s": 442.831376,
+        "terminal": "pass",
+        "elapsed": 0.32
+      },
+      "TestCognitionPostureAdmitFirstFreezesRunWhileAnotherEngineEnables": {
+        "start_s": 443.147909,
+        "terminal": "pass",
+        "elapsed": 0.33
+      },
+      "TestCognitionPostureResumeCannotExpandAfterEnable": {
+        "start_s": 443.474442,
+        "terminal": "pass",
+        "elapsed": 0.31
+      },
+      "TestCognitionPostureIndirectReadThreadStaysOrdinary": {
+        "start_s": 443.782926,
+        "terminal": "pass",
+        "elapsed": 0.39
+      },
+      "TestCognitionPostureBFirstRefusalHasNoExecutionSideEffects": {
+        "start_s": 444.176433,
+        "terminal": "pass",
+        "elapsed": 0.11
+      },
+      "TestCognitionPrivacyStopsLateMaintainerWrites": {
+        "start_s": 444.290319,
+        "terminal": "pass",
+        "elapsed": 0.92
+      },
+      "TestCognitionPrivacyPurgesInheritedCitedPaths": {
+        "start_s": 445.206327,
+        "terminal": "pass",
+        "elapsed": 2.25
+      },
+      "TestCognitionPrivacyPurgesMaintainerEventArguments": {
+        "start_s": 447.452403,
+        "terminal": "pass",
+        "elapsed": 0.92
+      },
+      "TestCognitionPrivacySIGKILLRecovery": {
+        "start_s": 448.369182,
+        "terminal": "pass",
+        "elapsed": 17.14
+      },
+      "TestCognitionPrivacyHeldMaintainerProcess": {
+        "start_s": 465.504695,
+        "terminal": "pass",
+        "elapsed": 1.21
+      },
+      "TestIndependentFreshAtUse": {
+        "start_s": 466.716333,
+        "terminal": "pass",
+        "elapsed": 15.38
+      },
+      "TestAuditFalseClaimPassingUnrelatedCheck": {
+        "start_s": 482.099629,
+        "terminal": "pass",
+        "elapsed": 8.09
+      },
+      "TestIndependentPrivacyDeletion": {
+        "start_s": 490.185957,
+        "terminal": "pass",
+        "elapsed": 11.1
+      },
+      "TestIndependentSourceVersion": {
+        "start_s": 501.281352,
+        "terminal": "pass",
+        "elapsed": 6.62
+      },
+      "TestIndependentDedupeAfterWithdrawal": {
+        "start_s": 507.901966,
+        "terminal": "pass",
+        "elapsed": 2.85
+      },
+      "TestIndependentBatchCap": {
+        "start_s": 510.749314,
+        "terminal": "pass",
+        "elapsed": 13.66
+      },
+      "TestCrossFindingRegression": {
+        "start_s": 524.410822,
+        "terminal": "pass",
+        "elapsed": 18.84
+      },
+      "TestFableRequeueOfCoBatchedSourceIsIdempotent": {
+        "start_s": 543.251698,
+        "terminal": "pass",
+        "elapsed": 17.2
+      },
+      "TestCognitionDeliveryFinalizationKeepsSourceQueued": {
+        "start_s": 560.449672,
+        "terminal": "pass",
+        "elapsed": 1.17
+      },
+      "TestCognitionHostMutationRequeuesFinishedSource": {
+        "start_s": 561.617946,
+        "terminal": "pass",
+        "elapsed": 2.89
+      },
+      "TestCognitionR2StateTransitionsPreserveHistory": {
+        "start_s": 564.512369,
+        "terminal": "pass",
+        "elapsed": 6.79
+      },
+      "TestCognitionVerticalSlice": {
+        "start_s": 571.301342,
+        "terminal": "pass",
+        "elapsed": 5.59
+      },
+      "TestCognitionSourceMissingAndCitedChange": {
+        "start_s": 576.890178,
+        "terminal": "pass",
+        "elapsed": 3.56
+      },
+      "TestCognitionRejectsUntrustedProposals": {
+        "start_s": 580.44842,
+        "terminal": "pass",
+        "elapsed": 3.03
+      },
+      "TestCognitionConflictAndWithdrawal": {
+        "start_s": 583.482508,
+        "terminal": "pass",
+        "elapsed": 7.94
+      },
+      "TestCognitionMaintenanceSessionIsolation": {
+        "start_s": 591.419548,
+        "terminal": "pass",
+        "elapsed": 1.3
+      },
+      "TestCognitionFailedPassKeepsSourcesDirty": {
+        "start_s": 592.719325,
+        "terminal": "pass",
+        "elapsed": 1.9
+      },
+      "TestCognitionMaintainerToolBoundary": {
+        "start_s": 594.616652,
+        "terminal": "pass",
+        "elapsed": 1.39
+      },
+      "TestCognitionLeaseTakeoverAcrossEngines": {
+        "start_s": 596.009166,
+        "terminal": "pass",
+        "elapsed": 1.69
+      },
+      "TestCognitionUnrelatedKnowledgeStaysOutOfTheWay": {
+        "start_s": 597.70361,
+        "terminal": "pass",
+        "elapsed": 6.35
+      },
+      "TestCognitionOffByDefault": {
+        "start_s": 604.058759,
+        "terminal": "pass",
+        "elapsed": 1.89
+      },
+      "TestCognitionBackgroundMaintenance": {
+        "start_s": 605.953628,
+        "terminal": "pass",
+        "elapsed": 3.51
+      },
+      "TestCognitionWorkUnitFailureSupersedesOtherRunPass": {
+        "start_s": 609.460198,
+        "terminal": "pass",
+        "elapsed": 4.63
+      },
+      "TestCognitionWorkUnitFailureOtherWorkspace": {
+        "start_s": 614.095101,
+        "terminal": "pass",
+        "elapsed": 4.37
+      },
+      "TestCognitionWorkUnitFailureEpisodeInterleaving": {
+        "start_s": 618.465029,
+        "terminal": "pass",
+        "elapsed": 14.71
+      },
+      "TestCognitionWorkUnitFailureSurvivesEngineReopen": {
+        "start_s": 633.175281,
+        "terminal": "pass",
+        "elapsed": 4.08
+      },
+      "TestCognitionWorkUnitFailureForeignRecoveryDoesNotReviveOldPass": {
+        "start_s": 637.250504,
+        "terminal": "pass",
+        "elapsed": 3.63
+      },
+      "TestCognitionWorkUnitFailureDifferentCheck": {
+        "start_s": 640.881096,
+        "terminal": "pass",
+        "elapsed": 3.18
+      },
+      "TestCognitionWorkUnitFailureDefinitionAndApprovalIsolation": {
+        "start_s": 644.06584,
+        "terminal": "pass",
+        "elapsed": 15.48
+      },
+      "TestCognitionWorkUnitFailureIgnoresExecutionError": {
+        "start_s": 659.544332,
+        "terminal": "pass",
+        "elapsed": 3.97
+      },
+      "TestAssessmentMarksNarrowedOrWithdrawnPremiseStaleWithoutAborting": {
+        "start_s": 663.518856,
+        "terminal": "pass",
+        "elapsed": 3.29
+      },
+      "TestAssessmentQueryMatchesStructuredAssertionFields": {
+        "start_s": 666.806475,
+        "terminal": "pass",
+        "elapsed": 1.27
+      },
+      "TestAssessmentReportsNotYetValidKnowledgeAsPendingNotStale": {
+        "start_s": 668.074622,
+        "terminal": "pass",
+        "elapsed": 0.85
+      },
+      "TestCompletionAttentionSelectsTaskBeforeLocatorBudget": {
+        "start_s": 668.926013,
+        "terminal": "pass",
+        "elapsed": 3.87
+      },
+      "TestReviewGenericNodeCannotForgeCanonicalBinding": {
+        "start_s": 672.795014,
+        "terminal": "pass",
+        "elapsed": 0.96
+      },
+      "TestReviewCanonicalAliasCanBeRevokedAfterTargetChanges": {
+        "start_s": 673.751092,
+        "terminal": "pass",
+        "elapsed": 2.49
+      },
+      "TestCompletionLearningThroughOrdinaryTools": {
+        "start_s": 676.24033,
+        "terminal": "pass",
+        "elapsed": 2.74
+      },
+      "TestCompletionApplicationRefusesSubstitutionAndChangedConditions": {
+        "start_s": 678.985433,
+        "terminal": "pass",
+        "elapsed": 6.74
+      },
+      "TestCompletionMemoryRetentionDependencyAndLifecycle": {
+        "start_s": 685.726989,
+        "terminal": "pass",
+        "elapsed": 0.87
+      },
+      "TestCompletionReopenFinishesMemoryWithoutReplayingActions": {
+        "start_s": 686.601311,
+        "terminal": "pass",
+        "elapsed": 2.52
+      },
+      "TestCompletionPendingApplicationStaysUnknownAcrossReopen": {
+        "start_s": 689.121909,
+        "terminal": "pass",
+        "elapsed": 2.55
+      },
+      "TestCompletionRecallTelemetryIsNotSharedEvidence": {
+        "start_s": 691.672515,
+        "terminal": "pass",
+        "elapsed": 1.73
+      },
+      "TestCompletionFeedbackRequiresActualExperienceApplication": {
+        "start_s": 693.402463,
+        "terminal": "pass",
+        "elapsed": 2
+      },
+      "TestCompletionAssessmentCombinesEvidenceWithoutOrderDependence": {
+        "start_s": 695.406982,
+        "terminal": "pass",
+        "elapsed": 1.64
+      },
+      "TestCompletionAssessmentIncludesConflictsTheModelDidNotSelect": {
+        "start_s": 697.043863,
+        "terminal": "pass",
+        "elapsed": 1.92
+      },
+      "TestCompletionExecutedToolFailureBecomesCounterexample": {
+        "start_s": 698.968222,
+        "terminal": "pass",
+        "elapsed": 2.7
+      },
+      "TestCompletionObservedFailedActionSupportsNegativeExperience": {
+        "start_s": 701.669922,
+        "terminal": "pass",
+        "elapsed": 3.11
+      },
+      "TestCognitiveGraphUpgradeReopenAndRestart": {
+        "start_s": 704.775554,
+        "terminal": "pass",
+        "elapsed": 0.9
+      },
+      "TestCognitiveGraphVerifiedEvidenceAndReadOnlyGovernor": {
+        "start_s": 705.673854,
+        "terminal": "pass",
+        "elapsed": 1.45
+      },
+      "TestCognitiveGraphScopePrivacyAndNarrowedHistory": {
+        "start_s": 707.120398,
+        "terminal": "pass",
+        "elapsed": 1.09
+      },
+      "TestCognitiveGraphCASAttributionAndStaleSourceRevision": {
+        "start_s": 708.208634,
+        "terminal": "pass",
+        "elapsed": 0.75
+      },
+      "TestCognitiveGraphCorruptionFailsClosed": {
+        "start_s": 708.959431,
+        "terminal": "pass",
+        "elapsed": 3.93
+      },
+      "TestCognitiveInvalidationTimeIsFrameworkAssigned": {
+        "start_s": 712.884691,
+        "terminal": "pass",
+        "elapsed": 0.72
+      },
+      "TestCompletionGovernorConsolidatesOnlyEquivalentOwnedMemory": {
+        "start_s": 713.602285,
+        "terminal": "pass",
+        "elapsed": 0.95
+      },
+      "TestCompletionDependencyWithdrawalHidesDerivedMemory": {
+        "start_s": 714.55384,
+        "terminal": "pass",
+        "elapsed": 1.85
+      },
+      "TestCompletionAssessmentCannotPromoteUnknownOrHideConflicts": {
+        "start_s": 716.399707,
+        "terminal": "pass",
+        "elapsed": 1.43
+      },
+      "TestCompletionGovernorRejectsChangingCanonicalTargetInBatch": {
+        "start_s": 717.830333,
+        "terminal": "pass",
+        "elapsed": 0.77
+      },
+      "TestCompletionNodeRevisionCannotBypassProtectedRetention": {
+        "start_s": 718.605588,
+        "terminal": "pass",
+        "elapsed": 0.76
+      },
+      "TestCognitiveReverificationPreservesOriginalInvalidation": {
+        "start_s": 719.367676,
+        "terminal": null
+      }
+    }
+  },
+  "282-runtime-retention-baseline": {
+    "sha256": "0afd296c8222422a3bc0d6fb22ef6319ab4ca33f7b98a9ce0782e1a53d3d7387",
+    "origin": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-d5-f4-r2-neon-eng01-08-remediation-20261210-patch/bench/evidence/core-d5-f4-r2-neon-eng01-08-remediation-20261210/raw_logs/282-runtime-retention-baseline.jsonl",
+    "package_s": 3.095,
+    "top": 1,
+    "terminal_counts": {
+      "pass": 1
+    },
+    "sum_completed_top_level_elapsed_s": 1.38,
+    "pending_top": {},
+    "top_five_longest": [
+      [
+        1.38,
+        "TestNativeChildRetentionAndLateResumeAfterDeletion"
+      ]
+    ],
+    "skips": [],
+    "failures": [],
+    "markers": [],
+    "stack_signatures": {},
+    "all_top_tests": {
+      "TestNativeChildRetentionAndLateResumeAfterDeletion": {
+        "start_s": 0.63506,
+        "terminal": "pass",
+        "elapsed": 1.38
+      }
+    }
+  },
+  "282-runtime-retention-loose-successor": {
+    "sha256": "1128838c0b84685db2f7f1ef153c7300f76bedee3cc997eb513d77bd0dfa18e1",
+    "origin": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-d5-f4-r2-neon-eng01-08-remediation-20261210-patch/bench/evidence/core-d5-f4-r2-neon-eng01-08-remediation-20261210/raw_logs/282-runtime-retention-loose-successor.jsonl",
+    "package_s": 3.141,
+    "top": 1,
+    "terminal_counts": {
+      "pass": 1
+    },
+    "sum_completed_top_level_elapsed_s": 1.36,
+    "pending_top": {},
+    "top_five_longest": [
+      [
+        1.36,
+        "TestNativeChildRetentionAndLateResumeAfterDeletion"
+      ]
+    ],
+    "skips": [],
+    "failures": [],
+    "markers": [],
+    "stack_signatures": {},
+    "all_top_tests": {
+      "TestNativeChildRetentionAndLateResumeAfterDeletion": {
+        "start_s": 0.64574,
+        "terminal": "pass",
+        "elapsed": 1.36
+      }
+    }
+  }
+}

@@ -1,0 +1,36 @@
+{
+  "tag": "race_cognitive_teardown",
+  "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-reliability-astra-20261210",
+  "argv": [
+    "go",
+    "test",
+    "-json",
+    "-count=1",
+    "-timeout=2m",
+    "-race",
+    "-run",
+    "^TestCognitiveReverificationPreservesOriginalInvalidation$",
+    "./runtime"
+  ],
+  "start_utc": "2026-12-10T13:42:19.375880+00:00",
+  "end_utc": "2026-12-10T13:42:24.228730+00:00",
+  "returncode": 0,
+  "sampled_pgid": 57663,
+  "samples": 25,
+  "peak_group_processes": 4,
+  "seen_basenames": [
+    "(clang)",
+    "(git)",
+    "(ld)",
+    "(vet)",
+    "clang",
+    "git",
+    "go",
+    "link",
+    "runtime.test",
+    "xcodebuild"
+  ],
+  "group_members_after_go_wait": [],
+  "wall_s": 4.853,
+  "limit": "Only this new process group; detached/reparented processes are not excluded by this sample."
+}

@@ -1,0 +1,37 @@
+Thu Dec 10 13:44:26 UTC 2026
+candidate/ancestors commit tree parent:
+058e1e2b41952e8f30125f30654cc619685c6c09 6832c9749dfe884750802074cc08fbb92be0c06e d7711826c91ff487d1f6d6e4ca9d99aecf95159b
+d7711826c91ff487d1f6d6e4ca9d99aecf95159b 6929ad6ab11093dbab2f3cde7bb6219fda645eb8 cdc77c8795640574e51fde5718daf8dfd0b1397e
+cdc77c8795640574e51fde5718daf8dfd0b1397e 683f32a6b6b5078efdddab1e480525ae34dd0b26 cc7a4c5797a5b865c7b50bf5923e5677d48a2dfb
+cc7a4c5797a5b865c7b50bf5923e5677d48a2dfb 8afecb07efadd44ca47e541fb24286677a71f35a cac6b671d12e4ce31c1615b0c560662632e0c0d0
+cac6b671d12e4ce31c1615b0c560662632e0c0d0 0a0b13ec9619017da4f94e1c250c7ffad964302a 86d680654cdbf2c65494317422f837f59d71974a
+86d680654cdbf2c65494317422f837f59d71974a c595c8818cc0433008bbf1686e3f1bc75688c02a 1d19e3df5edca8848ed7d62f520f52c92b1b14f8
+1d19e3df5edca8848ed7d62f520f52c92b1b14f8 3f79b8947c2be69006ac83fbe52991a2aba4b1ef 0efc89da52f532e62cd2c9dd3bf0840e1fabec1a
+0efc89da52f532e62cd2c9dd3bf0840e1fabec1a 9535038b3bd9f28e3ce26376ca19ef99e7fa6dfe 1b43f0fddbd523f3b04af8b571750784263cb7b8
+dedicated branches/main remote, exact refs:
+d7711826c91ff487d1f6d6e4ca9d99aecf95159b	refs/heads/fix/core-d5-f4-r2-final-test-astra-20261210
+955e3f2a5cdd25088c7660c09d31521c3739d421	refs/heads/main
+HP2 604db79988d06eabe055a69958cd40dfa9d00e5a fdf71709cc61e1772760ddf23b9df0ed6130bb3c
+D5 published-vs-reviewed non-evidence parity:MATCH
+runtime candidate vs D5:
+M	runtime/agent.go
+A	runtime/child_stop_checkpoint_test.go
+M	runtime/hub_control_test.go
+M	runtime/subagents.go
+M	runtime/supervisor.go
+source tree status:
+## fix/core-runtime-reliability-astra-20261210
+prior checkout status:
+## fix/core-d5-f4-r2-final-test-astra-20261210...origin/fix/core-d5-f4-r2-final-test-astra-20261210
+hook configuration: absent
+common hooks directory: absent
+Darwin 27.0.0 arm64
+go version go1.26.5 darwin/arm64
+{
+	"CGO_ENABLED": "1",
+	"GOARCH": "arm64",
+	"GOOS": "darwin",
+	"GOVERSION": "go1.26.5"
+}
+10
+git version 2.54.0 (Apple Git-157)

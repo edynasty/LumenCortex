@@ -1,0 +1,18 @@
+{
+  "tag": "opus_o07_race",
+  "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-reliability-astra-20261210",
+  "argv": [
+    "go",
+    "test",
+    "-json",
+    "-race",
+    "-count=1",
+    "-timeout=2m",
+    "-run",
+    "^TestWorkflowGateApprovalThroughTheClient$",
+    "./host"
+  ],
+  "start_utc": "2026-12-10T13:43:16.367591+00:00",
+  "end_utc": "2026-12-10T13:43:20.876684+00:00",
+  "returncode": 0
+}

@@ -1,0 +1,32 @@
+{
+  "verdict": "CORE_RUNTIME_REMEDIATION_EVIDENCE_HOLD",
+  "separate_verdicts": {
+    "checkpoint_retention": "IMPLEMENTER_TARGETED_FIX_VERIFIED_NOT_INDEPENDENT_CLOSURE",
+    "normal_timeout_causality": "HISTORICAL_CUMULATIVE_PACKAGE_BUDGET_EXHAUSTED_WHOLE_PACKAGE_UNRESOLVED",
+    "race_timeout_causality": "HISTORICAL_CUMULATIVE_PACKAGE_BUDGET_EXHAUSTED_SEPARATE_R1_ASSERTION",
+    "helper_lifecycle": "THREE_EXPLICIT_HISTORICAL_SKIPS_CONFIRMED; SELECTED_FIXTURES_RETURNED; ALL_MODES_NOT_VERIFIED",
+    "opus_o07": "TARGETED_NORMAL_AND_RACE_PASS",
+    "runtime_normal": "NOT_RUN",
+    "runtime_race": "NOT_RUN",
+    "adjacent_regressions": "TARGETED_NORMAL_AND_RACE_PASS; NOT_FULL_PACKAGES",
+    "d5_regression": "PRIOR_OWNER_CLOSURES_PRESERVED; THREE_NAMED_ENG_TESTS_PASS_BOTH_MODES",
+    "evidence_integrity": "PRIMARY_AND_GOVERNED_MIRROR_MATCH; SEE_DETACHED_CLEAN_EXPORT_RECEIPT",
+    "remote_publication": "NOT_ATTEMPTED_MANDATORY_UNFILTERED_GATES_UNMET",
+    "independent_review_readiness": "HOLD_NOT_SUBMITTED; NO_INDEPENDENT_VERDICT"
+  },
+  "runtime": "RUNTIME_REGRESSION_UNRESOLVED",
+  "d5": "D5_F4_R2_TARGETED_ENGINEERING_CLOSED_AND_PUBLISHED",
+  "prior_causality": "BASELINE_FAILURE_SUPPORTED_BY_EVIDENCE",
+  "deployment": "D5_F4_R2_DEPLOYMENT_ADMISSION_BLOCKED",
+  "HP2": "NOT_INTEGRATED",
+  "main_merge": "NOT_AUTHORIZED",
+  "release": "NOT_AUTHORIZED",
+  "full_repository_normal": "NOT_RUN",
+  "full_repository_race": "NOT_RUN",
+  "hosted_CI": "NOT_RUN",
+  "native_linux": "NOT_RUN",
+  "native_windows": "NOT_RUN",
+  "unfiltered_blocker": "The frozen Runtime package includes CR19 historical adversarial vulnerability replay outside this execution boundary. No filtered run is an unfiltered gate.",
+  "next_action": "Obtain independent, authorized acceptance-environment unfiltered Normal and Race receipts for this exact source before any gated publication; preserve actual statuses.",
+  "publication_note": "not a remote failure; no push attempted. No main, hosted run, release or deployment."
+}

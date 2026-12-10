@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "source": "058e1e2b41952e8f30125f30654cc619685c6c09",
+  "source_tree": "6832c9749dfe884750802074cc08fbb92be0c06e",
+  "source_parent": "d7711826c91ff487d1f6d6e4ca9d99aecf95159b",
+  "branch": "fix/core-runtime-reliability-astra-20261210",
+  "comparisons": [
+    {
+      "case": "active/lock/deletion before checkpoint",
+      "baseline": "RED: ownership released before checkpoint attempt",
+      "candidate": "GREEN: peer refused while owned, lock available at release"
+    },
+    {
+      "case": "delayed event vs 202 ordinary appends",
+      "baseline": "RED: joined stop retained 199",
+      "candidate": "GREEN: 200 retained"
+    },
+    {
+      "case": "legitimate resume while old terminal notification delayed",
+      "baseline": "RED: old event took running status from successor",
+      "candidate": "GREEN: interrupted old status, immediate valid successor epoch, successor remains active"
+    },
+    {
+      "case": "SQLite terminal checkpoint abort",
+      "baseline": "RED: no durable row, no warning",
+      "candidate": "GREEN: zero false rows, diagnostic after drain, child then parent stop notification, ownership released"
+    }
+  ],
+  "red": "raw/r1_final_baseline_red.jsonl",
+  "green": [
+    "raw/immutable_lifecycle_normal.jsonl",
+    "raw/immutable_lifecycle_race.jsonl"
+  ],
+  "existing_native_retention_race": {
+    "count": 10,
+    "passed": 10,
+    "unmodified": true
+  },
+  "adjacent_tags": [
+    "adjacent_lifecycle",
+    "adjacent_store",
+    "opus_o07",
+    "daemon_cancel",
+    "d5_preservation"
+  ],
+  "timeout_related": {
+    "224": "three named T3B subcases only, not complete T3B matrix",
+    "234": "all of named cognitive reverification case",
+    "helpers": "default branches explicitly SKIP; not proof of all helper modes"
+  },
+  "per_test_details": "TEST_RECEIPT.json",
+  "do_not_infer": "No independent pass, no unfiltered Runtime, no whole repository or other-platform pass."
+}

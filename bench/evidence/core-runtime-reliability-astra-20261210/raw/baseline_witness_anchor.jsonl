@@ -1,0 +1,5 @@
+{"Time":"2026-12-10T21:35:28.168847+08:00","Action":"start","Package":"github.com/edynasty/LumenCortex/runtime"}
+{"Time":"2026-12-10T21:35:29.128807+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Output":"testing: warning: no tests to run\n"}
+{"Time":"2026-12-10T21:35:29.128906+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Output":"PASS\n"}
+{"Time":"2026-12-10T21:35:29.130113+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Output":"ok  \tgithub.com/edynasty/LumenCortex/runtime\t0.961s [no tests to run]\n"}
+{"Time":"2026-12-10T21:35:29.130144+08:00","Action":"pass","Package":"github.com/edynasty/LumenCortex/runtime","Elapsed":0.961}

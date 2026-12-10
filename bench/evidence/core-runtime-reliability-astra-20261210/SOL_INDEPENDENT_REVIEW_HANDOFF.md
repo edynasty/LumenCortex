@@ -1,0 +1,11 @@
+# GPT-6.2 Sol High: bounded implementation evidence, not acceptance
+
+**Local analysis only; independent review is not dispatched or passed.** Complete Runtime review readiness is on HOLD. Source SHA 058e1e2b41952e8f30125f30654cc619685c6c09; tree 6832c9749dfe884750802074cc08fbb92be0c06e; parent d7711826c91ff487d1f6d6e4ca9d99aecf95159b. Read this directory directly, not an archive. See the detached local freeze receipt for the evidence successor and clean-export hashes.
+
+1. Compare the five changed files from the parent; only supervisor/subagent cleanup has functional production changes. In particular no modification of retention SQL, prior unfiltered tests, D5/configuration or Host schema.
+2. Examine all four behavioral red observations in raw/r1_final_baseline_red.jsonl against the *same* permanent tests on the candidate: ownership, 199, stale running status, missing write-failure warning. Compare exact-commit Normal/Race and the original ten-run Race gate.
+3. Check that the write under run ownership holds no supervisor mutex, notifies after release in the established order, does not erase another generation, and preserves deletion/late-resume/cancel/shutdown behavior. Review bounded SQLite persistence-failure limitations.
+4. Independently adjudicate the two timeout hypotheses against the full historical raw receipts. Do not treat a dormant helper's explicit SKIP as a leaked subprocess or a process-group sample as a universal proof. Restricted T3B subcases did not execute the complete historical T3B matrix.
+5. The changed code is **not** a complete Runtime acceptance candidate, even with these selected passes. Both unfiltered Runtime modes require independent trusted evidence from the proper acceptance environment. Publication was not attempted. No deployment, integration, CI, release or main merge is implied; RUNTIME_REGRESSION_UNRESOLVED stays open.
+
+Predecessors: bench/evidence/core-runtime-remediation-handoff-20261210/; bench/evidence/core-d5-f4-r2-final-test-neon-adjudication-20261210/; bench/evidence/core-d5-f4-r2-owner-acceptance-publication-20261210/; local historical causality bundle bench/evidence/core-d5-f4-r2-eng01-08-neon-targeted-review-20261210/. The immutable-path index records what is source-published vs an original local artifact.

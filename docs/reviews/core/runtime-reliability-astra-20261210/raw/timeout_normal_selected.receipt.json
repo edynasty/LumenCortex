@@ -1,0 +1,17 @@
+{
+  "tag": "timeout_normal_selected",
+  "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-reliability-astra-20261210",
+  "argv": [
+    "go",
+    "test",
+    "-json",
+    "-count=1",
+    "-timeout=2m",
+    "-run",
+    "^TestT3B_CausalAuthorshipConcurrencyAndIgnoredFilesMatrix$/^RC34_F02_T(1_(tracked_file|gitattributes_filtered_file)|4_idempotent_write_same_content_is_none)$",
+    "./runtime"
+  ],
+  "start_utc": "2026-12-10T13:41:01.079094+00:00",
+  "end_utc": "2026-12-10T13:41:04.269429+00:00",
+  "returncode": 0
+}

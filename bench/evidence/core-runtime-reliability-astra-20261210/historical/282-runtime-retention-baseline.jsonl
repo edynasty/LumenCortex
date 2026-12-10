@@ -1,0 +1,8 @@
+{"Time":"2026-12-09T23:26:42.458557+08:00","Action":"start","Package":"github.com/edynasty/LumenCortex/runtime"}
+{"Time":"2026-12-09T23:26:43.093617+08:00","Action":"run","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestNativeChildRetentionAndLateResumeAfterDeletion"}
+{"Time":"2026-12-09T23:26:43.093693+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestNativeChildRetentionAndLateResumeAfterDeletion","Output":"=== RUN   TestNativeChildRetentionAndLateResumeAfterDeletion\n"}
+{"Time":"2026-12-09T23:26:44.472315+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestNativeChildRetentionAndLateResumeAfterDeletion","Output":"--- PASS: TestNativeChildRetentionAndLateResumeAfterDeletion (1.38s)\n"}
+{"Time":"2026-12-09T23:26:44.47236+08:00","Action":"pass","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestNativeChildRetentionAndLateResumeAfterDeletion","Elapsed":1.38}
+{"Time":"2026-12-09T23:26:44.47334+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Output":"PASS\n"}
+{"Time":"2026-12-09T23:26:45.553828+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Output":"ok  \tgithub.com/edynasty/LumenCortex/runtime\t3.095s\n"}
+{"Time":"2026-12-09T23:26:45.553901+08:00","Action":"pass","Package":"github.com/edynasty/LumenCortex/runtime","Elapsed":3.095}

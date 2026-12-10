@@ -1,0 +1,18 @@
+{
+  "tag": "adjacent_lifecycle_race",
+  "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-reliability-astra-20261210",
+  "argv": [
+    "go",
+    "test",
+    "-json",
+    "-race",
+    "-count=1",
+    "-timeout=3m",
+    "-run",
+    "^Test(NativeChildRetentionAndLateResumeAfterDeletion|EngineCloseWaitsForAChildStopCheckpoint|EngineCloseWaitsForARunThatAlreadyLeft|RunLockIsReleasedOnEveryExitPath|ApprovalLeavesStatusAloneAndStartContinues|HostSubtreeStopsSelectedChildOfIdleParent)$",
+    "./runtime"
+  ],
+  "start_utc": "2026-12-10T13:40:50.436622+00:00",
+  "end_utc": "2026-12-10T13:41:16.261709+00:00",
+  "returncode": 0
+}

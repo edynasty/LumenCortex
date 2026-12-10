@@ -1,0 +1,18 @@
+{
+  "tag": "adjacent_store_race",
+  "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-reliability-astra-20261210",
+  "argv": [
+    "go",
+    "test",
+    "-json",
+    "-race",
+    "-count=1",
+    "-timeout=3m",
+    "-run",
+    "^Test(AppendCheckpointWaitsForAnotherStoresWriteLock|AppendCheckpointFailsAfterTheRealBusyTimeout|AppendCheckpointCancelledWhileWaitingWritesNothing|ConcurrentAppendCheckpointAcrossStoresKeepsEverySeq|AppendCheckpointRollsBackWhenInsertOrPruneFails)$",
+    "./internal/session"
+  ],
+  "start_utc": "2026-12-10T13:41:53.692026+00:00",
+  "end_utc": "2026-12-10T13:42:16.936140+00:00",
+  "returncode": 0
+}

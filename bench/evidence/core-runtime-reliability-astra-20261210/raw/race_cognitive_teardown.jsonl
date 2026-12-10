@@ -1,0 +1,8 @@
+{"Time":"2026-12-10T21:42:20.484227+08:00","Action":"start","Package":"github.com/edynasty/LumenCortex/runtime"}
+{"Time":"2026-12-10T21:42:21.180378+08:00","Action":"run","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestCognitiveReverificationPreservesOriginalInvalidation"}
+{"Time":"2026-12-10T21:42:21.18045+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestCognitiveReverificationPreservesOriginalInvalidation","Output":"=== RUN   TestCognitiveReverificationPreservesOriginalInvalidation\n"}
+{"Time":"2026-12-10T21:42:23.111753+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestCognitiveReverificationPreservesOriginalInvalidation","Output":"--- PASS: TestCognitiveReverificationPreservesOriginalInvalidation (1.93s)\n"}
+{"Time":"2026-12-10T21:42:23.111839+08:00","Action":"pass","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestCognitiveReverificationPreservesOriginalInvalidation","Elapsed":1.93}
+{"Time":"2026-12-10T21:42:23.112667+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Output":"PASS\n"}
+{"Time":"2026-12-10T21:42:24.129938+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Output":"ok  \tgithub.com/edynasty/LumenCortex/runtime\t3.645s\n"}
+{"Time":"2026-12-10T21:42:24.129993+08:00","Action":"pass","Package":"github.com/edynasty/LumenCortex/runtime","Elapsed":3.646}

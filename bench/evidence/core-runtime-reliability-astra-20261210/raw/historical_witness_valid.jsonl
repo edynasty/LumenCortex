@@ -1,0 +1,8 @@
+{"Time":"2026-12-10T21:36:37.060515+08:00","Action":"start","Package":"github.com/edynasty/LumenCortex/runtime"}
+{"Time":"2026-12-10T21:36:38.170544+08:00","Action":"run","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestNeonRuntimeCausalityWitness_AfterResume199"}
+{"Time":"2026-12-10T21:36:38.170664+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestNeonRuntimeCausalityWitness_AfterResume199","Output":"=== RUN   TestNeonRuntimeCausalityWitness_AfterResume199\n"}
+{"Time":"2026-12-10T21:36:39.123364+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestNeonRuntimeCausalityWitness_AfterResume199","Output":"--- PASS: TestNeonRuntimeCausalityWitness_AfterResume199 (0.95s)\n"}
+{"Time":"2026-12-10T21:36:39.123406+08:00","Action":"pass","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestNeonRuntimeCausalityWitness_AfterResume199","Elapsed":0.95}
+{"Time":"2026-12-10T21:36:39.12344+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Output":"PASS\n"}
+{"Time":"2026-12-10T21:36:39.126812+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Output":"ok  \tgithub.com/edynasty/LumenCortex/runtime\t2.066s\n"}
+{"Time":"2026-12-10T21:36:39.126874+08:00","Action":"pass","Package":"github.com/edynasty/LumenCortex/runtime","Elapsed":2.066}

@@ -1,0 +1,84 @@
+{
+  "sealed_bundles": {
+    "core-runtime-remediation-handoff-20261210": {
+      "root": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-reliability-astra-20261210/bench/evidence/core-runtime-remediation-handoff-20261210",
+      "manifest": "3286e1c8a71beffd89dcd5cdf324ff38114aeba615eb4cae58759fe2ecd482eb",
+      "entries_checked": 2,
+      "matched": true,
+      "manifest_matches_git": "d7711826c91ff487d1f6d6e4ca9d99aecf95159b"
+    },
+    "core-d5-f4-r2-owner-acceptance-publication-20261210": {
+      "root": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-reliability-astra-20261210/bench/evidence/core-d5-f4-r2-owner-acceptance-publication-20261210",
+      "manifest": "123e4dedb70a60e4d32e2f28d7a5dd355634592a2d37eea72c7ef194c2a7dfe6",
+      "entries_checked": 3,
+      "matched": true,
+      "manifest_matches_git": "d7711826c91ff487d1f6d6e4ca9d99aecf95159b"
+    },
+    "core-d5-f4-r2-final-test-neon-adjudication-20261210": {
+      "root": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-reliability-astra-20261210/bench/evidence/core-d5-f4-r2-final-test-neon-adjudication-20261210",
+      "manifest": "567b319161d78af4289d4ea80f32c3118e9c505e34badf994bda33a7b3d2d2a6",
+      "entries_checked": 16,
+      "matched": true,
+      "manifest_matches_git": "d7711826c91ff487d1f6d6e4ca9d99aecf95159b"
+    },
+    "core-d5-f4-r2-eng01-08-neon-targeted-review-20261210": {
+      "root": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/bench/evidence/core-d5-f4-r2-eng01-08-neon-targeted-review-20261210",
+      "manifest": "b50f5a77c93141bfaccc1c6a39db58457dbfb53bc2dba01ed1f3f8ce44df4812",
+      "entries_checked": 40,
+      "matched": true,
+      "manifest_matches_git": null
+    }
+  },
+  "historical_logs": {
+    "224.jsonl": {
+      "path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-d5-f4-r2-neon-eng01-08-remediation-20261210-patch/bench/evidence/core-d5-f4-r2-neon-eng01-08-remediation-20261210/raw_logs/224.jsonl",
+      "sha256": "9578d47c6065402224a4962b4e513e66d047c6bef52821f2f49014bedf0a7e77"
+    },
+    "234.jsonl": {
+      "path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-d5-f4-r2-neon-eng01-08-remediation-20261210-patch/bench/evidence/core-d5-f4-r2-neon-eng01-08-remediation-20261210/raw_logs/234.jsonl",
+      "sha256": "e43c04fccbc87aa0fa19da080389c087d658edbfa3fe08238f88bb705ea7ffb3"
+    },
+    "282-runtime-retention-baseline.jsonl": {
+      "path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-d5-f4-r2-neon-eng01-08-remediation-20261210-patch/bench/evidence/core-d5-f4-r2-neon-eng01-08-remediation-20261210/raw_logs/282-runtime-retention-baseline.jsonl",
+      "sha256": "0afd296c8222422a3bc0d6fb22ef6319ab4ca33f7b98a9ce0782e1a53d3d7387"
+    },
+    "282-runtime-retention-loose-successor.jsonl": {
+      "path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-d5-f4-r2-neon-eng01-08-remediation-20261210-patch/bench/evidence/core-d5-f4-r2-neon-eng01-08-remediation-20261210/raw_logs/282-runtime-retention-loose-successor.jsonl",
+      "sha256": "1128838c0b84685db2f7f1ef153c7300f76bedee3cc997eb513d77bd0dfa18e1"
+    },
+    "224.receipt.json": {
+      "path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-d5-f4-r2-neon-eng01-08-remediation-20261210-patch/bench/evidence/core-d5-f4-r2-neon-eng01-08-remediation-20261210/raw_logs/224.receipt.json",
+      "sha256": "c56fd431b880705440800ec4923eb2e95f901b0ce209cd38988d03436e568db6"
+    },
+    "234.receipt.json": {
+      "path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-d5-f4-r2-neon-eng01-08-remediation-20261210-patch/bench/evidence/core-d5-f4-r2-neon-eng01-08-remediation-20261210/raw_logs/234.receipt.json",
+      "sha256": "b8b542ffad47f17b969bdc73910be7394f175b4b0bf20fcc0bfdf7c18c8b2180"
+    },
+    "282-runtime-retention.receipt.json": {
+      "path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-d5-f4-r2-neon-eng01-08-remediation-20261210-patch/bench/evidence/core-d5-f4-r2-neon-eng01-08-remediation-20261210/raw_logs/282-runtime-retention.receipt.json",
+      "sha256": "26bded513d7ebd6a6d5486175f555082b818e7437872e3879f33b7b37143b89f"
+    }
+  },
+  "other_refs": {
+    "CORE_P2_JOINT_REMEDIATION_REPORT.md": {
+      "path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/bench/evidence/core-2.0-p2-joint-remediation-20261202/CORE_P2_JOINT_REMEDIATION_REPORT.md",
+      "sha256": "2abd8b88dd4d7d730974c3c098013f4af4900b02be137e06e723677d3559fab0"
+    },
+    "CORE_P2_OPUS_INCREMENTAL_FINDINGS.json": {
+      "path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/bench/evidence/core-p2-opus-incremental-review-20261203/CORE_P2_OPUS_INCREMENTAL_FINDINGS.json",
+      "sha256": "ad69d28445ef47ad87d250bf29b061cc7a64dda9a7d642f70773868a67199a80"
+    },
+    "CORE_P2_JOINT_REVIEW_RULING.json": {
+      "path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/bench/evidence/core-2.0-p2-joint-review-ruling-20261202/CORE_P2_JOINT_REVIEW_RULING.json",
+      "sha256": "2fd81975eed9f498f6210f3f4000d4cef7d90720a7eace671f5e5b34bc3151b7"
+    },
+    "RUNTIME_CAUSALITY_REVIEW.md": {
+      "path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/bench/evidence/core-d5-f4-r2-eng01-08-neon-targeted-review-20261210/RUNTIME_CAUSALITY_REVIEW.md",
+      "sha256": "66119b47f042ba1e48cb7868875ce228a5c708caa0444a0ba1683bc158a356b9"
+    },
+    "runtime__neon_runtime_causality_witness_test.go": {
+      "path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/bench/evidence/core-d5-f4-r2-eng01-08-neon-targeted-review-20261210/probes_new/runtime__neon_runtime_causality_witness_test.go",
+      "sha256": "f3fa2ed12fc64a19a10f5548987ed283b81157253452034765f94b2f6e3f0187"
+    }
+  }
+}

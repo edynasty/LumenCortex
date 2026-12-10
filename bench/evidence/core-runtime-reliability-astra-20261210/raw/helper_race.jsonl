@@ -1,0 +1,19 @@
+{"Time":"2026-12-10T21:41:27.501565+08:00","Action":"start","Package":"github.com/edynasty/LumenCortex/runtime"}
+{"Time":"2026-12-10T21:41:28.117094+08:00","Action":"run","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestCapabilityExecutionArms"}
+{"Time":"2026-12-10T21:41:28.117285+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestCapabilityExecutionArms","Output":"=== RUN   TestCapabilityExecutionArms\n"}
+{"Time":"2026-12-10T21:41:28.117336+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestCapabilityExecutionArms","Output":"    capability_experiment_test.go:19: explicit deterministic experiment\n"}
+{"Time":"2026-12-10T21:41:28.117365+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestCapabilityExecutionArms","Output":"--- SKIP: TestCapabilityExecutionArms (0.00s)\n"}
+{"Time":"2026-12-10T21:41:28.117378+08:00","Action":"skip","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestCapabilityExecutionArms","Elapsed":0}
+{"Time":"2026-12-10T21:41:28.117483+08:00","Action":"run","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestHelperChildRecoveryGrantCrash"}
+{"Time":"2026-12-10T21:41:28.117495+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestHelperChildRecoveryGrantCrash","Output":"=== RUN   TestHelperChildRecoveryGrantCrash\n"}
+{"Time":"2026-12-10T21:41:28.117698+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestHelperChildRecoveryGrantCrash","Output":"    child_recovery_grant_unix_test.go:33: helper process only\n"}
+{"Time":"2026-12-10T21:41:28.118518+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestHelperChildRecoveryGrantCrash","Output":"--- SKIP: TestHelperChildRecoveryGrantCrash (0.00s)\n"}
+{"Time":"2026-12-10T21:41:28.118534+08:00","Action":"skip","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestHelperChildRecoveryGrantCrash","Elapsed":0}
+{"Time":"2026-12-10T21:41:28.118555+08:00","Action":"run","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestHelperCognitionPosture"}
+{"Time":"2026-12-10T21:41:28.118563+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestHelperCognitionPosture","Output":"=== RUN   TestHelperCognitionPosture\n"}
+{"Time":"2026-12-10T21:41:28.11857+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestHelperCognitionPosture","Output":"    cognition_posture_process_test.go:72: cognition posture helper process only\n"}
+{"Time":"2026-12-10T21:41:28.118577+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestHelperCognitionPosture","Output":"--- SKIP: TestHelperCognitionPosture (0.00s)\n"}
+{"Time":"2026-12-10T21:41:28.118583+08:00","Action":"skip","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestHelperCognitionPosture","Elapsed":0}
+{"Time":"2026-12-10T21:41:28.119412+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Output":"PASS\n"}
+{"Time":"2026-12-10T21:41:29.164721+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Output":"ok  \tgithub.com/edynasty/LumenCortex/runtime\t1.663s\n"}
+{"Time":"2026-12-10T21:41:29.164797+08:00","Action":"pass","Package":"github.com/edynasty/LumenCortex/runtime","Elapsed":1.663}

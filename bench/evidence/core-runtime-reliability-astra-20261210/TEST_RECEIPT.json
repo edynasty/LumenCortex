@@ -1,0 +1,1482 @@
+{
+  "version": 1,
+  "source": "058e1e2b41952e8f30125f30654cc619685c6c09",
+  "source_tree": "6832c9749dfe884750802074cc08fbb92be0c06e",
+  "source_parent": "d7711826c91ff487d1f6d6e4ca9d99aecf95159b",
+  "branch": "fix/core-runtime-reliability-astra-20261210",
+  "platform": {
+    "go": "go1.26.5",
+    "os": "darwin",
+    "arch": "arm64",
+    "cgo": 1,
+    "kernel": "Darwin 27.0.0"
+  },
+  "model": "gpt-6.2-astra",
+  "effort": "ultra",
+  "implementation_access": "direct Mac CodeBridge; no secondary agent, no paid model test",
+  "test_runs": {
+    "adjacent_lifecycle_normal": {
+      "tag": "adjacent_lifecycle_normal",
+      "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-reliability-astra-20261210",
+      "argv": [
+        "go",
+        "test",
+        "-json",
+        "-count=1",
+        "-timeout=3m",
+        "-run",
+        "^Test(NativeChildRetentionAndLateResumeAfterDeletion|EngineCloseWaitsForAChildStopCheckpoint|EngineCloseWaitsForARunThatAlreadyLeft|RunLockIsReleasedOnEveryExitPath|ApprovalLeavesStatusAloneAndStartContinues|HostSubtreeStopsSelectedChildOfIdleParent)$",
+        "./runtime"
+      ],
+      "start_utc": "2026-12-10T13:40:39.129690+00:00",
+      "end_utc": "2026-12-10T13:40:50.376546+00:00",
+      "returncode": 0,
+      "raw": "raw/adjacent_lifecycle_normal.jsonl",
+      "sha256": "6ea0484e2e5e392cb595eb9af34998c62d19a3cffee15d4c040bacd332b959fb",
+      "classification": "TARGETED_ONLY",
+      "top_level_terminal_counts": {
+        "pass": 6
+      },
+      "package_terminal": [
+        [
+          "pass",
+          3.143
+        ]
+      ],
+      "per_test_terminal": [
+        {
+          "test": "TestNativeChildRetentionAndLateResumeAfterDeletion",
+          "action": "pass",
+          "duration_s": 1.23
+        },
+        {
+          "test": "TestHostSubtreeStopsSelectedChildOfIdleParent",
+          "action": "pass",
+          "duration_s": 0.09
+        },
+        {
+          "test": "TestEngineCloseWaitsForARunThatAlreadyLeft",
+          "action": "pass",
+          "duration_s": 0.4
+        },
+        {
+          "test": "TestEngineCloseWaitsForAChildStopCheckpoint",
+          "action": "pass",
+          "duration_s": 0.37
+        },
+        {
+          "test": "TestRunLockIsReleasedOnEveryExitPath/completed",
+          "action": "pass",
+          "duration_s": 0.05
+        },
+        {
+          "test": "TestRunLockIsReleasedOnEveryExitPath/failed",
+          "action": "pass",
+          "duration_s": 0.01
+        },
+        {
+          "test": "TestRunLockIsReleasedOnEveryExitPath/panic",
+          "action": "pass",
+          "duration_s": 0.01
+        },
+        {
+          "test": "TestRunLockIsReleasedOnEveryExitPath/cancelled",
+          "action": "pass",
+          "duration_s": 0.01
+        },
+        {
+          "test": "TestRunLockIsReleasedOnEveryExitPath",
+          "action": "pass",
+          "duration_s": 0.17
+        },
+        {
+          "test": "TestApprovalLeavesStatusAloneAndStartContinues",
+          "action": "pass",
+          "duration_s": 0.25
+        }
+      ],
+      "reported_data_race_count": 0,
+      "non_json_lines": []
+    },
+    "adjacent_lifecycle_race": {
+      "tag": "adjacent_lifecycle_race",
+      "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-reliability-astra-20261210",
+      "argv": [
+        "go",
+        "test",
+        "-json",
+        "-race",
+        "-count=1",
+        "-timeout=3m",
+        "-run",
+        "^Test(NativeChildRetentionAndLateResumeAfterDeletion|EngineCloseWaitsForAChildStopCheckpoint|EngineCloseWaitsForARunThatAlreadyLeft|RunLockIsReleasedOnEveryExitPath|ApprovalLeavesStatusAloneAndStartContinues|HostSubtreeStopsSelectedChildOfIdleParent)$",
+        "./runtime"
+      ],
+      "start_utc": "2026-12-10T13:40:50.436622+00:00",
+      "end_utc": "2026-12-10T13:41:16.261709+00:00",
+      "returncode": 0,
+      "raw": "raw/adjacent_lifecycle_race.jsonl",
+      "sha256": "3dd6f265f60c576b385f1865edb2e3d811a8603eebc665a63f8397ff85de3773",
+      "classification": "TARGETED_ONLY",
+      "top_level_terminal_counts": {
+        "pass": 6
+      },
+      "package_terminal": [
+        [
+          "pass",
+          4.939
+        ]
+      ],
+      "per_test_terminal": [
+        {
+          "test": "TestNativeChildRetentionAndLateResumeAfterDeletion",
+          "action": "pass",
+          "duration_s": 1.52
+        },
+        {
+          "test": "TestHostSubtreeStopsSelectedChildOfIdleParent",
+          "action": "pass",
+          "duration_s": 0.22
+        },
+        {
+          "test": "TestEngineCloseWaitsForARunThatAlreadyLeft",
+          "action": "pass",
+          "duration_s": 0.5
+        },
+        {
+          "test": "TestEngineCloseWaitsForAChildStopCheckpoint",
+          "action": "pass",
+          "duration_s": 0.49
+        },
+        {
+          "test": "TestRunLockIsReleasedOnEveryExitPath/failed",
+          "action": "pass",
+          "duration_s": 0.04
+        },
+        {
+          "test": "TestRunLockIsReleasedOnEveryExitPath/panic",
+          "action": "pass",
+          "duration_s": 0.04
+        },
+        {
+          "test": "TestRunLockIsReleasedOnEveryExitPath/cancelled",
+          "action": "pass",
+          "duration_s": 0.02
+        },
+        {
+          "test": "TestRunLockIsReleasedOnEveryExitPath/completed",
+          "action": "pass",
+          "duration_s": 0.08
+        },
+        {
+          "test": "TestRunLockIsReleasedOnEveryExitPath",
+          "action": "pass",
+          "duration_s": 0.3
+        },
+        {
+          "test": "TestApprovalLeavesStatusAloneAndStartContinues",
+          "action": "pass",
+          "duration_s": 0.22
+        }
+      ],
+      "reported_data_race_count": 0,
+      "non_json_lines": []
+    },
+    "adjacent_store_normal": {
+      "tag": "adjacent_store_normal",
+      "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-reliability-astra-20261210",
+      "argv": [
+        "go",
+        "test",
+        "-json",
+        "-count=1",
+        "-timeout=3m",
+        "-run",
+        "^Test(AppendCheckpointWaitsForAnotherStoresWriteLock|AppendCheckpointFailsAfterTheRealBusyTimeout|AppendCheckpointCancelledWhileWaitingWritesNothing|ConcurrentAppendCheckpointAcrossStoresKeepsEverySeq|AppendCheckpointRollsBackWhenInsertOrPruneFails)$",
+        "./internal/session"
+      ],
+      "start_utc": "2026-12-10T13:41:32.627674+00:00",
+      "end_utc": "2026-12-10T13:41:53.647809+00:00",
+      "returncode": 0,
+      "raw": "raw/adjacent_store_normal.jsonl",
+      "sha256": "a36b3c3b66cbea6a0b368f62719fef0107c776bb6a3001bce85b8a8d1e8ba1b7",
+      "classification": "TARGETED_ONLY",
+      "top_level_terminal_counts": {
+        "pass": 5
+      },
+      "package_terminal": [
+        [
+          "pass",
+          18.361
+        ]
+      ],
+      "per_test_terminal": [
+        {
+          "test": "TestAppendCheckpointWaitsForAnotherStoresWriteLock",
+          "action": "pass",
+          "duration_s": 1.39
+        },
+        {
+          "test": "TestAppendCheckpointFailsAfterTheRealBusyTimeout",
+          "action": "pass",
+          "duration_s": 8.48
+        },
+        {
+          "test": "TestAppendCheckpointCancelledWhileWaitingWritesNothing",
+          "action": "pass",
+          "duration_s": 7.89
+        },
+        {
+          "test": "TestConcurrentAppendCheckpointAcrossStoresKeepsEverySeq",
+          "action": "pass",
+          "duration_s": 0.08
+        },
+        {
+          "test": "TestAppendCheckpointRollsBackWhenInsertOrPruneFails",
+          "action": "pass",
+          "duration_s": 0.07
+        }
+      ],
+      "reported_data_race_count": 0,
+      "non_json_lines": []
+    },
+    "adjacent_store_race": {
+      "tag": "adjacent_store_race",
+      "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-reliability-astra-20261210",
+      "argv": [
+        "go",
+        "test",
+        "-json",
+        "-race",
+        "-count=1",
+        "-timeout=3m",
+        "-run",
+        "^Test(AppendCheckpointWaitsForAnotherStoresWriteLock|AppendCheckpointFailsAfterTheRealBusyTimeout|AppendCheckpointCancelledWhileWaitingWritesNothing|ConcurrentAppendCheckpointAcrossStoresKeepsEverySeq|AppendCheckpointRollsBackWhenInsertOrPruneFails)$",
+        "./internal/session"
+      ],
+      "start_utc": "2026-12-10T13:41:53.692026+00:00",
+      "end_utc": "2026-12-10T13:42:16.936140+00:00",
+      "returncode": 0,
+      "raw": "raw/adjacent_store_race.jsonl",
+      "sha256": "caebd7b25afa47fe8889e5ae6bc9b69fd715240b77190dae352f7765e38e2cfb",
+      "classification": "TARGETED_ONLY",
+      "top_level_terminal_counts": {
+        "pass": 5
+      },
+      "package_terminal": [
+        [
+          "pass",
+          20.015
+        ]
+      ],
+      "per_test_terminal": [
+        {
+          "test": "TestAppendCheckpointWaitsForAnotherStoresWriteLock",
+          "action": "pass",
+          "duration_s": 0.56
+        },
+        {
+          "test": "TestAppendCheckpointFailsAfterTheRealBusyTimeout",
+          "action": "pass",
+          "duration_s": 9.21
+        },
+        {
+          "test": "TestAppendCheckpointCancelledWhileWaitingWritesNothing",
+          "action": "pass",
+          "duration_s": 8.43
+        },
+        {
+          "test": "TestConcurrentAppendCheckpointAcrossStoresKeepsEverySeq",
+          "action": "pass",
+          "duration_s": 0.14
+        },
+        {
+          "test": "TestAppendCheckpointRollsBackWhenInsertOrPruneFails",
+          "action": "pass",
+          "duration_s": 0.09
+        }
+      ],
+      "reported_data_race_count": 0,
+      "non_json_lines": []
+    },
+    "baseline_witness_anchor": {
+      "returncode": 0,
+      "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-d5-f4-r2-final-test-astra-20261210",
+      "argv": [
+        "go",
+        "test",
+        "-json",
+        "-count=1",
+        "-timeout=2m",
+        "-overlay",
+        "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/.core-runtime-reliability-astra-20261210-raw/baseline_overlay.json",
+        "-run",
+        "^TestNeonRuntimeCausalityWitness_AfterResume199$",
+        "./runtime"
+      ],
+      "start_utc": "2026-12-10T21:35:28.168847+08:00",
+      "end_utc": "2026-12-10T21:35:29.130144+08:00",
+      "clock": "Go suite event times, not outer process launch",
+      "raw": "raw/baseline_witness_anchor.jsonl",
+      "sha256": "c2cd692dfc946ae97422272341d65936adc49ae783c40755ec3bf8dcaa3c626b",
+      "classification": "INVALID_NO_TEST_SELECTED_OVERLAY_MAPPING; NOT_COUNTED",
+      "top_level_terminal_counts": {},
+      "package_terminal": [
+        [
+          "pass",
+          0.961
+        ]
+      ],
+      "per_test_terminal": [],
+      "reported_data_race_count": 0,
+      "non_json_lines": []
+    },
+    "candidate_first": {
+      "tag": "candidate_first",
+      "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-reliability-astra-20261210",
+      "argv": [
+        "go",
+        "test",
+        "-json",
+        "-count=1",
+        "-timeout=2m",
+        "-run",
+        "^TestChildStopCheckpoint(OwnershipBoundary|PersistenceFailure)$",
+        "./runtime"
+      ],
+      "start_utc": "2026-12-10T13:38:50.428005+00:00",
+      "end_utc": "2026-12-10T13:38:59.919226+00:00",
+      "returncode": 1,
+      "raw": "raw/candidate_first.jsonl",
+      "sha256": "b82fac40d15fd03cf6d9702132464b1c9177f2eda4df3b1cc916610e2fa792e4",
+      "classification": "DEVELOPMENT_FAILURE_DIAGNOSTIC_ORACLE_BEFORE_WRITER_DRAIN",
+      "top_level_terminal_counts": {
+        "pass": 1,
+        "fail": 1
+      },
+      "package_terminal": [
+        [
+          "fail",
+          1.808
+        ]
+      ],
+      "per_test_terminal": [
+        {
+          "test": "TestChildStopCheckpointOwnershipBoundary",
+          "action": "pass",
+          "duration_s": 0.87
+        },
+        {
+          "test": "TestChildStopCheckpointPersistenceFailure",
+          "action": "fail",
+          "duration_s": 0.34
+        }
+      ],
+      "reported_data_race_count": 0,
+      "non_json_lines": []
+    },
+    "d5_preservation_normal": {
+      "tag": "d5_preservation_normal",
+      "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-reliability-astra-20261210",
+      "argv": [
+        "go",
+        "test",
+        "-json",
+        "-count=1",
+        "-timeout=2m",
+        "-run",
+        "^TestEngRem(03FreshEmptyHistoricalImage|04RefreshContendedRoot|07AuxiliaryWorkspaceIsolation)$",
+        "./runtime"
+      ],
+      "start_utc": "2026-12-10T13:41:29.257641+00:00",
+      "end_utc": "2026-12-10T13:41:48.041138+00:00",
+      "returncode": 0,
+      "raw": "raw/d5_preservation_normal.jsonl",
+      "sha256": "fcaef6c317b6b987ef397cd9b1d5c67d99745c568cfc4d6fc6147c978f6f21dd",
+      "classification": "TARGETED_ONLY",
+      "top_level_terminal_counts": {
+        "pass": 3
+      },
+      "package_terminal": [
+        [
+          "pass",
+          17.589
+        ]
+      ],
+      "per_test_terminal": [
+        {
+          "test": "TestEngRem03FreshEmptyHistoricalImage/ExposureEdit",
+          "action": "pass",
+          "duration_s": 3.27
+        },
+        {
+          "test": "TestEngRem03FreshEmptyHistoricalImage/GlobalToProjectShadow",
+          "action": "pass",
+          "duration_s": 3.62
+        },
+        {
+          "test": "TestEngRem03FreshEmptyHistoricalImage",
+          "action": "pass",
+          "duration_s": 6.89
+        },
+        {
+          "test": "TestEngRem04RefreshContendedRoot/transient",
+          "action": "pass",
+          "duration_s": 2.39
+        },
+        {
+          "test": "TestEngRem04RefreshContendedRoot/sustained",
+          "action": "pass",
+          "duration_s": 3.26
+        },
+        {
+          "test": "TestEngRem04RefreshContendedRoot/cancel",
+          "action": "pass",
+          "duration_s": 2.34
+        },
+        {
+          "test": "TestEngRem04RefreshContendedRoot",
+          "action": "pass",
+          "duration_s": 7.99
+        },
+        {
+          "test": "TestEngRem07AuxiliaryWorkspaceIsolation",
+          "action": "pass",
+          "duration_s": 2.09
+        }
+      ],
+      "reported_data_race_count": 0,
+      "non_json_lines": []
+    },
+    "d5_preservation_race": {
+      "tag": "d5_preservation_race",
+      "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-reliability-astra-20261210",
+      "argv": [
+        "go",
+        "test",
+        "-json",
+        "-race",
+        "-count=1",
+        "-timeout=2m",
+        "-run",
+        "^TestEngRem(03FreshEmptyHistoricalImage|04RefreshContendedRoot|07AuxiliaryWorkspaceIsolation)$",
+        "./runtime"
+      ],
+      "start_utc": "2026-12-10T13:41:48.087272+00:00",
+      "end_utc": "2026-12-10T13:42:16.354866+00:00",
+      "returncode": 0,
+      "raw": "raw/d5_preservation_race.jsonl",
+      "sha256": "8d5a93f9c4eee2e5a10bd145278cec649c0da5ecffc23ad7e1bb566a79616e0e",
+      "classification": "TARGETED_ONLY",
+      "top_level_terminal_counts": {
+        "pass": 3
+      },
+      "package_terminal": [
+        [
+          "pass",
+          27.076
+        ]
+      ],
+      "per_test_terminal": [
+        {
+          "test": "TestEngRem03FreshEmptyHistoricalImage/ExposureEdit",
+          "action": "pass",
+          "duration_s": 4.77
+        },
+        {
+          "test": "TestEngRem03FreshEmptyHistoricalImage/GlobalToProjectShadow",
+          "action": "pass",
+          "duration_s": 4.25
+        },
+        {
+          "test": "TestEngRem03FreshEmptyHistoricalImage",
+          "action": "pass",
+          "duration_s": 9.01
+        },
+        {
+          "test": "TestEngRem04RefreshContendedRoot/transient",
+          "action": "pass",
+          "duration_s": 4.27
+        },
+        {
+          "test": "TestEngRem04RefreshContendedRoot/sustained",
+          "action": "pass",
+          "duration_s": 4.96
+        },
+        {
+          "test": "TestEngRem04RefreshContendedRoot/cancel",
+          "action": "pass",
+          "duration_s": 3.58
+        },
+        {
+          "test": "TestEngRem04RefreshContendedRoot",
+          "action": "pass",
+          "duration_s": 12.82
+        },
+        {
+          "test": "TestEngRem07AuxiliaryWorkspaceIsolation",
+          "action": "pass",
+          "duration_s": 3.53
+        }
+      ],
+      "reported_data_race_count": 0,
+      "non_json_lines": []
+    },
+    "daemon_cancel_normal": {
+      "tag": "daemon_cancel_normal",
+      "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-reliability-astra-20261210",
+      "argv": [
+        "go",
+        "test",
+        "-json",
+        "-timeout=2m",
+        "-count=1",
+        "-run",
+        "^TestP2OpusF04CancelWhileWaitingForOtherOpenerSettlesRejected$",
+        "./internal/daemon"
+      ],
+      "start_utc": "2026-12-10T13:41:04.986823+00:00",
+      "end_utc": "2026-12-10T13:41:11.931583+00:00",
+      "returncode": 0,
+      "raw": "raw/daemon_cancel_normal.jsonl",
+      "sha256": "d8d9c38a8662da63b5e8d266f8f3c004e0c8e61ac15f751e3eb3dba37f783d55",
+      "classification": "TARGETED_ONLY",
+      "top_level_terminal_counts": {
+        "pass": 1
+      },
+      "package_terminal": [
+        [
+          "pass",
+          1.142
+        ]
+      ],
+      "per_test_terminal": [
+        {
+          "test": "TestP2OpusF04CancelWhileWaitingForOtherOpenerSettlesRejected",
+          "action": "pass",
+          "duration_s": 0.55
+        }
+      ],
+      "reported_data_race_count": 0,
+      "non_json_lines": []
+    },
+    "daemon_cancel_race": {
+      "tag": "daemon_cancel_race",
+      "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-reliability-astra-20261210",
+      "argv": [
+        "go",
+        "test",
+        "-json",
+        "-timeout=2m",
+        "-race",
+        "-count=1",
+        "-run",
+        "^TestP2OpusF04CancelWhileWaitingForOtherOpenerSettlesRejected$",
+        "./internal/daemon"
+      ],
+      "start_utc": "2026-12-10T13:41:11.992638+00:00",
+      "end_utc": "2026-12-10T13:41:21.304323+00:00",
+      "returncode": 0,
+      "raw": "raw/daemon_cancel_race.jsonl",
+      "sha256": "b54a25c6de24b2aee00b3a484fb51f679a1f3ee0b7fe8849f055a1eac0dd9c07",
+      "classification": "TARGETED_ONLY",
+      "top_level_terminal_counts": {
+        "pass": 1
+      },
+      "package_terminal": [
+        [
+          "pass",
+          2.211
+        ]
+      ],
+      "per_test_terminal": [
+        {
+          "test": "TestP2OpusF04CancelWhileWaitingForOtherOpenerSettlesRejected",
+          "action": "pass",
+          "duration_s": 0.62
+        }
+      ],
+      "reported_data_race_count": 0,
+      "non_json_lines": []
+    },
+    "helper_normal": {
+      "tag": "helper_normal",
+      "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-reliability-astra-20261210",
+      "argv": [
+        "go",
+        "test",
+        "-json",
+        "-count=1",
+        "-timeout=2m",
+        "-run",
+        "^Test(CapabilityExecutionArms|HelperChildRecoveryGrantCrash|HelperCognitionPosture)$",
+        "./runtime"
+      ],
+      "start_utc": "2026-12-10T13:41:24.522872+00:00",
+      "end_utc": "2026-12-10T13:41:26.203146+00:00",
+      "returncode": 0,
+      "raw": "raw/helper_normal.jsonl",
+      "sha256": "710bf772c725f3d7a38f63081c17b72885ab2e8676c341ed792658f0efb3b161",
+      "classification": "THREE_EXPLICIT_SKIPS_NOT_EXECUTED_HELPER_MODES",
+      "top_level_terminal_counts": {
+        "skip": 3
+      },
+      "package_terminal": [
+        [
+          "pass",
+          0.521
+        ]
+      ],
+      "per_test_terminal": [
+        {
+          "test": "TestCapabilityExecutionArms",
+          "action": "skip",
+          "duration_s": 0
+        },
+        {
+          "test": "TestHelperChildRecoveryGrantCrash",
+          "action": "skip",
+          "duration_s": 0
+        },
+        {
+          "test": "TestHelperCognitionPosture",
+          "action": "skip",
+          "duration_s": 0
+        }
+      ],
+      "reported_data_race_count": 0,
+      "non_json_lines": []
+    },
+    "helper_race": {
+      "tag": "helper_race",
+      "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-reliability-astra-20261210",
+      "argv": [
+        "go",
+        "test",
+        "-json",
+        "-race",
+        "-count=1",
+        "-timeout=2m",
+        "-run",
+        "^Test(CapabilityExecutionArms|HelperChildRecoveryGrantCrash|HelperCognitionPosture)$",
+        "./runtime"
+      ],
+      "start_utc": "2026-12-10T13:41:26.255234+00:00",
+      "end_utc": "2026-12-10T13:41:29.201300+00:00",
+      "returncode": 0,
+      "raw": "raw/helper_race.jsonl",
+      "sha256": "01cc6674cd5b1aca8ae046729c82b1fd102ac0b178141f939c4d411c49ce8eaf",
+      "classification": "THREE_EXPLICIT_SKIPS_NOT_EXECUTED_HELPER_MODES",
+      "top_level_terminal_counts": {
+        "skip": 3
+      },
+      "package_terminal": [
+        [
+          "pass",
+          1.663
+        ]
+      ],
+      "per_test_terminal": [
+        {
+          "test": "TestCapabilityExecutionArms",
+          "action": "skip",
+          "duration_s": 0
+        },
+        {
+          "test": "TestHelperChildRecoveryGrantCrash",
+          "action": "skip",
+          "duration_s": 0
+        },
+        {
+          "test": "TestHelperCognitionPosture",
+          "action": "skip",
+          "duration_s": 0
+        }
+      ],
+      "reported_data_race_count": 0,
+      "non_json_lines": []
+    },
+    "historical_witness_valid": {
+      "returncode": 0,
+      "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-d5-f4-r2-final-test-astra-20261210",
+      "argv": [
+        "go",
+        "test",
+        "-json",
+        "-count=1",
+        "-timeout=2m",
+        "-overlay",
+        "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/.core-runtime-reliability-astra-20261210-raw/immutable_witness.overlay.json",
+        "-run",
+        "^TestNeonRuntimeCausalityWitness_AfterResume199$",
+        "./runtime"
+      ],
+      "start_utc": "2026-12-10T21:36:37.060515+08:00",
+      "end_utc": "2026-12-10T21:36:39.126874+08:00",
+      "clock": "Go suite event times, not outer process launch",
+      "raw": "raw/historical_witness_valid.jsonl",
+      "sha256": "93c50c00a06bdee9c7a665c7081165cf78cdec90bf54f6c311c6cde9c963bbed",
+      "classification": "HISTORICAL_WITNESS_ASSERTING_199",
+      "top_level_terminal_counts": {
+        "pass": 1
+      },
+      "package_terminal": [
+        [
+          "pass",
+          2.066
+        ]
+      ],
+      "per_test_terminal": [
+        {
+          "test": "TestNeonRuntimeCausalityWitness_AfterResume199",
+          "action": "pass",
+          "duration_s": 0.95
+        }
+      ],
+      "reported_data_race_count": 0,
+      "non_json_lines": []
+    },
+    "immutable_lifecycle_normal": {
+      "tag": "immutable_lifecycle_normal",
+      "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-reliability-astra-20261210",
+      "argv": [
+        "go",
+        "test",
+        "-json",
+        "-count=1",
+        "-timeout=2m",
+        "-run",
+        "^TestChildStopCheckpoint(OwnershipBoundary|AfterRelease|PersistenceFailure)$",
+        "./runtime"
+      ],
+      "start_utc": "2026-12-10T13:43:39.220745+00:00",
+      "end_utc": "2026-12-10T13:43:43.092770+00:00",
+      "returncode": 0,
+      "raw": "raw/immutable_lifecycle_normal.jsonl",
+      "sha256": "7d63e2fc7eb50c2de3693e1fca68f56cafb176a372f02698e7386ca7774d1c20",
+      "classification": "TARGETED_ONLY",
+      "top_level_terminal_counts": {
+        "pass": 3
+      },
+      "package_terminal": [
+        [
+          "pass",
+          2.201
+        ]
+      ],
+      "per_test_terminal": [
+        {
+          "test": "TestChildStopCheckpointOwnershipBoundary",
+          "action": "pass",
+          "duration_s": 0.45
+        },
+        {
+          "test": "TestChildStopCheckpointAfterRelease/retention",
+          "action": "pass",
+          "duration_s": 0.4
+        },
+        {
+          "test": "TestChildStopCheckpointAfterRelease/resume",
+          "action": "pass",
+          "duration_s": 0.34
+        },
+        {
+          "test": "TestChildStopCheckpointAfterRelease",
+          "action": "pass",
+          "duration_s": 0.74
+        },
+        {
+          "test": "TestChildStopCheckpointPersistenceFailure",
+          "action": "pass",
+          "duration_s": 0.44
+        }
+      ],
+      "reported_data_race_count": 0,
+      "non_json_lines": []
+    },
+    "immutable_lifecycle_race": {
+      "tag": "immutable_lifecycle_race",
+      "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-reliability-astra-20261210",
+      "argv": [
+        "go",
+        "test",
+        "-json",
+        "-race",
+        "-count=1",
+        "-timeout=2m",
+        "-run",
+        "^TestChildStopCheckpoint(OwnershipBoundary|AfterRelease|PersistenceFailure)$",
+        "./runtime"
+      ],
+      "start_utc": "2026-12-10T13:43:43.145185+00:00",
+      "end_utc": "2026-12-10T13:43:48.573571+00:00",
+      "returncode": 0,
+      "raw": "raw/immutable_lifecycle_race.jsonl",
+      "sha256": "2b83dcb3ced8976c5432f350962c5061e7b06bdf0e73ff46084d6df5d66f7043",
+      "classification": "TARGETED_ONLY",
+      "top_level_terminal_counts": {
+        "pass": 3
+      },
+      "package_terminal": [
+        [
+          "pass",
+          3.638
+        ]
+      ],
+      "per_test_terminal": [
+        {
+          "test": "TestChildStopCheckpointOwnershipBoundary",
+          "action": "pass",
+          "duration_s": 0.55
+        },
+        {
+          "test": "TestChildStopCheckpointAfterRelease/retention",
+          "action": "pass",
+          "duration_s": 0.44
+        },
+        {
+          "test": "TestChildStopCheckpointAfterRelease/resume",
+          "action": "pass",
+          "duration_s": 0.4
+        },
+        {
+          "test": "TestChildStopCheckpointAfterRelease",
+          "action": "pass",
+          "duration_s": 0.84
+        },
+        {
+          "test": "TestChildStopCheckpointPersistenceFailure",
+          "action": "pass",
+          "duration_s": 0.46
+        }
+      ],
+      "reported_data_race_count": 0,
+      "non_json_lines": []
+    },
+    "normal_t3b_teardown": {
+      "tag": "normal_t3b_teardown",
+      "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-reliability-astra-20261210",
+      "argv": [
+        "go",
+        "test",
+        "-json",
+        "-count=1",
+        "-timeout=2m",
+        "-run",
+        "^TestT3B_CausalAuthorshipConcurrencyAndIgnoredFilesMatrix$/^RC34_F02_T4_idempotent_write_same_content_is_none$",
+        "./runtime"
+      ],
+      "start_utc": "2026-12-10T13:42:16.970299+00:00",
+      "end_utc": "2026-12-10T13:42:19.375462+00:00",
+      "returncode": 0,
+      "sampled_pgid": 57598,
+      "samples": 11,
+      "peak_group_processes": 4,
+      "seen_basenames": [
+        "(git)",
+        "(link)",
+        "(xcodebuild)",
+        "clang",
+        "go",
+        "link",
+        "runtime.test"
+      ],
+      "group_members_after_go_wait": [],
+      "wall_s": 2.405,
+      "limit": "Only this new process group; detached/reparented processes are not excluded by this sample.",
+      "raw": "raw/normal_t3b_teardown.jsonl",
+      "sha256": "c656bc617b1a31eb2072e4024b1d7e8d8742e5180fdb3645e891d1343870e8cb",
+      "classification": "TARGETED_ONLY",
+      "top_level_terminal_counts": {
+        "pass": 1
+      },
+      "package_terminal": [
+        [
+          "pass",
+          1.083
+        ]
+      ],
+      "per_test_terminal": [
+        {
+          "test": "TestT3B_CausalAuthorshipConcurrencyAndIgnoredFilesMatrix/RC34_F02_T4_idempotent_write_same_content_is_none",
+          "action": "pass",
+          "duration_s": 0.15
+        },
+        {
+          "test": "TestT3B_CausalAuthorshipConcurrencyAndIgnoredFilesMatrix",
+          "action": "pass",
+          "duration_s": 0.53
+        }
+      ],
+      "reported_data_race_count": 0,
+      "non_json_lines": []
+    },
+    "opus_o07_normal": {
+      "tag": "opus_o07_normal",
+      "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-reliability-astra-20261210",
+      "argv": [
+        "go",
+        "test",
+        "-json",
+        "-count=1",
+        "-timeout=2m",
+        "-run",
+        "^TestWorkflowGateApprovalThroughTheClient$",
+        "./host"
+      ],
+      "start_utc": "2026-12-10T13:43:12.118816+00:00",
+      "end_utc": "2026-12-10T13:43:16.297807+00:00",
+      "returncode": 0,
+      "raw": "raw/opus_o07_normal.jsonl",
+      "sha256": "c400c226563040dcf017f406b40782eba751e5b1d63fb072a5fc666ba8cdcd72",
+      "classification": "TARGETED_ONLY",
+      "top_level_terminal_counts": {
+        "pass": 1
+      },
+      "package_terminal": [
+        [
+          "pass",
+          0.849
+        ]
+      ],
+      "per_test_terminal": [
+        {
+          "test": "TestWorkflowGateApprovalThroughTheClient",
+          "action": "pass",
+          "duration_s": 0.32
+        }
+      ],
+      "reported_data_race_count": 0,
+      "non_json_lines": []
+    },
+    "opus_o07_race": {
+      "tag": "opus_o07_race",
+      "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-reliability-astra-20261210",
+      "argv": [
+        "go",
+        "test",
+        "-json",
+        "-race",
+        "-count=1",
+        "-timeout=2m",
+        "-run",
+        "^TestWorkflowGateApprovalThroughTheClient$",
+        "./host"
+      ],
+      "start_utc": "2026-12-10T13:43:16.367591+00:00",
+      "end_utc": "2026-12-10T13:43:20.876684+00:00",
+      "returncode": 0,
+      "raw": "raw/opus_o07_race.jsonl",
+      "sha256": "ec0c45a14cd56b4279f0813fc75d4ffdf969e61e2b655aabfec1b34c55e8f9d4",
+      "classification": "TARGETED_ONLY",
+      "top_level_terminal_counts": {
+        "pass": 1
+      },
+      "package_terminal": [
+        [
+          "pass",
+          1.877
+        ]
+      ],
+      "per_test_terminal": [
+        {
+          "test": "TestWorkflowGateApprovalThroughTheClient",
+          "action": "pass",
+          "duration_s": 0.27
+        }
+      ],
+      "reported_data_race_count": 0,
+      "non_json_lines": []
+    },
+    "permanent_red": {
+      "tag": "permanent_red",
+      "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-d5-f4-r2-final-test-astra-20261210",
+      "argv": [
+        "go",
+        "test",
+        "-json",
+        "-count=1",
+        "-timeout=2m",
+        "-overlay",
+        "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/.core-runtime-reliability-astra-20261210-raw/permanent_red.overlay.json",
+        "-run",
+        "^TestChildStopCheckpoint(OwnershipBoundary|PersistenceFailure)$",
+        "./runtime"
+      ],
+      "start_utc": "2026-12-10T13:38:42.793172+00:00",
+      "end_utc": "2026-12-10T13:38:50.374648+00:00",
+      "returncode": 1,
+      "raw": "raw/permanent_red.jsonl",
+      "sha256": "d7aa83e215fffdcd52f3b609cb35cc4e48b9a4b8cc604d16a9855dfe70f4e479",
+      "classification": "EXPECTED_BEHAVIORAL_RED",
+      "top_level_terminal_counts": {
+        "fail": 2
+      },
+      "package_terminal": [
+        [
+          "fail",
+          2.233
+        ]
+      ],
+      "per_test_terminal": [
+        {
+          "test": "TestChildStopCheckpointOwnershipBoundary",
+          "action": "fail",
+          "duration_s": 0.55
+        },
+        {
+          "test": "TestChildStopCheckpointPersistenceFailure",
+          "action": "fail",
+          "duration_s": 0.38
+        }
+      ],
+      "reported_data_race_count": 0,
+      "non_json_lines": []
+    },
+    "r1_candidate_normal": {
+      "tag": "r1_candidate_normal",
+      "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-reliability-astra-20261210",
+      "argv": [
+        "go",
+        "test",
+        "-json",
+        "-count=1",
+        "-timeout=2m",
+        "-run",
+        "^TestChildStopCheckpoint(OwnershipBoundary|PersistenceFailure|AfterRelease)$",
+        "./runtime"
+      ],
+      "start_utc": "2026-12-10T13:40:47.673999+00:00",
+      "end_utc": "2026-12-10T13:40:52.226391+00:00",
+      "returncode": 0,
+      "raw": "raw/r1_candidate_normal.jsonl",
+      "sha256": "3e4977ae054573bdd2240580f67bf339dbacf9496d115824768eec0117c6cb8c",
+      "classification": "TARGETED_ONLY",
+      "top_level_terminal_counts": {
+        "pass": 3
+      },
+      "package_terminal": [
+        [
+          "pass",
+          3.156
+        ]
+      ],
+      "per_test_terminal": [
+        {
+          "test": "TestChildStopCheckpointOwnershipBoundary",
+          "action": "pass",
+          "duration_s": 0.5
+        },
+        {
+          "test": "TestChildStopCheckpointAfterRelease/retention",
+          "action": "pass",
+          "duration_s": 0.66
+        },
+        {
+          "test": "TestChildStopCheckpointAfterRelease/resume",
+          "action": "pass",
+          "duration_s": 0.81
+        },
+        {
+          "test": "TestChildStopCheckpointAfterRelease",
+          "action": "pass",
+          "duration_s": 1.48
+        },
+        {
+          "test": "TestChildStopCheckpointPersistenceFailure",
+          "action": "pass",
+          "duration_s": 0.57
+        }
+      ],
+      "reported_data_race_count": 0,
+      "non_json_lines": []
+    },
+    "r1_candidate_race": {
+      "tag": "r1_candidate_race",
+      "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-reliability-astra-20261210",
+      "argv": [
+        "go",
+        "test",
+        "-json",
+        "-race",
+        "-count=1",
+        "-timeout=2m",
+        "-run",
+        "^TestChildStopCheckpoint(OwnershipBoundary|PersistenceFailure|AfterRelease)$",
+        "./runtime"
+      ],
+      "start_utc": "2026-12-10T13:40:52.311603+00:00",
+      "end_utc": "2026-12-10T13:41:15.518996+00:00",
+      "returncode": 0,
+      "raw": "raw/r1_candidate_race.jsonl",
+      "sha256": "3e74c3a6747046e9dd01dd7dadf58c0a71a6820522f1b3755231e8e39fc6750f",
+      "classification": "TARGETED_ONLY",
+      "top_level_terminal_counts": {
+        "pass": 3
+      },
+      "package_terminal": [
+        [
+          "pass",
+          4.209
+        ]
+      ],
+      "per_test_terminal": [
+        {
+          "test": "TestChildStopCheckpointOwnershipBoundary",
+          "action": "pass",
+          "duration_s": 0.88
+        },
+        {
+          "test": "TestChildStopCheckpointAfterRelease/retention",
+          "action": "pass",
+          "duration_s": 0.52
+        },
+        {
+          "test": "TestChildStopCheckpointAfterRelease/resume",
+          "action": "pass",
+          "duration_s": 0.54
+        },
+        {
+          "test": "TestChildStopCheckpointAfterRelease",
+          "action": "pass",
+          "duration_s": 1.07
+        },
+        {
+          "test": "TestChildStopCheckpointPersistenceFailure",
+          "action": "pass",
+          "duration_s": 0.58
+        }
+      ],
+      "reported_data_race_count": 0,
+      "non_json_lines": []
+    },
+    "r1_final_baseline_red": {
+      "tag": "r1_final_baseline_red",
+      "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-d5-f4-r2-final-test-astra-20261210",
+      "argv": [
+        "go",
+        "test",
+        "-json",
+        "-count=1",
+        "-timeout=2m",
+        "-overlay",
+        "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/.core-runtime-reliability-astra-20261210-raw/permanent_red.overlay.json",
+        "-run",
+        "^TestChildStopCheckpoint(OwnershipBoundary|PersistenceFailure|AfterRelease)$",
+        "./runtime"
+      ],
+      "start_utc": "2026-12-10T13:40:37.122130+00:00",
+      "end_utc": "2026-12-10T13:40:47.622687+00:00",
+      "returncode": 1,
+      "raw": "raw/r1_final_baseline_red.jsonl",
+      "sha256": "10a3781606d4a590e4c7a0c937eec314ab482373aa4f632dba981124f4f8098e",
+      "classification": "EXPECTED_BEHAVIORAL_RED",
+      "top_level_terminal_counts": {
+        "fail": 3
+      },
+      "package_terminal": [
+        [
+          "fail",
+          3.377
+        ]
+      ],
+      "per_test_terminal": [
+        {
+          "test": "TestChildStopCheckpointOwnershipBoundary",
+          "action": "fail",
+          "duration_s": 0.86
+        },
+        {
+          "test": "TestChildStopCheckpointAfterRelease/retention",
+          "action": "fail",
+          "duration_s": 0.49
+        },
+        {
+          "test": "TestChildStopCheckpointAfterRelease/resume",
+          "action": "fail",
+          "duration_s": 0.37
+        },
+        {
+          "test": "TestChildStopCheckpointAfterRelease",
+          "action": "fail",
+          "duration_s": 0.86
+        },
+        {
+          "test": "TestChildStopCheckpointPersistenceFailure",
+          "action": "fail",
+          "duration_s": 0.36
+        }
+      ],
+      "reported_data_race_count": 0,
+      "non_json_lines": []
+    },
+    "race_cognitive_teardown": {
+      "tag": "race_cognitive_teardown",
+      "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-reliability-astra-20261210",
+      "argv": [
+        "go",
+        "test",
+        "-json",
+        "-count=1",
+        "-timeout=2m",
+        "-race",
+        "-run",
+        "^TestCognitiveReverificationPreservesOriginalInvalidation$",
+        "./runtime"
+      ],
+      "start_utc": "2026-12-10T13:42:19.375880+00:00",
+      "end_utc": "2026-12-10T13:42:24.228730+00:00",
+      "returncode": 0,
+      "sampled_pgid": 57663,
+      "samples": 25,
+      "peak_group_processes": 4,
+      "seen_basenames": [
+        "(clang)",
+        "(git)",
+        "(ld)",
+        "(vet)",
+        "clang",
+        "git",
+        "go",
+        "link",
+        "runtime.test",
+        "xcodebuild"
+      ],
+      "group_members_after_go_wait": [],
+      "wall_s": 4.853,
+      "limit": "Only this new process group; detached/reparented processes are not excluded by this sample.",
+      "raw": "raw/race_cognitive_teardown.jsonl",
+      "sha256": "1639ee697657dd9778ad1e40952f2879b3b3948aeaf685cf473fafb4f8c7ad88",
+      "classification": "TARGETED_ONLY",
+      "top_level_terminal_counts": {
+        "pass": 1
+      },
+      "package_terminal": [
+        [
+          "pass",
+          3.646
+        ]
+      ],
+      "per_test_terminal": [
+        {
+          "test": "TestCognitiveReverificationPreservesOriginalInvalidation",
+          "action": "pass",
+          "duration_s": 1.93
+        }
+      ],
+      "reported_data_race_count": 0,
+      "non_json_lines": []
+    },
+    "timeout_normal_selected": {
+      "tag": "timeout_normal_selected",
+      "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-reliability-astra-20261210",
+      "argv": [
+        "go",
+        "test",
+        "-json",
+        "-count=1",
+        "-timeout=2m",
+        "-run",
+        "^TestT3B_CausalAuthorshipConcurrencyAndIgnoredFilesMatrix$/^RC34_F02_T(1_(tracked_file|gitattributes_filtered_file)|4_idempotent_write_same_content_is_none)$",
+        "./runtime"
+      ],
+      "start_utc": "2026-12-10T13:41:01.079094+00:00",
+      "end_utc": "2026-12-10T13:41:04.269429+00:00",
+      "returncode": 0,
+      "raw": "raw/timeout_normal_selected.jsonl",
+      "sha256": "ed91d79ac918211d102ee00f74cb69efbc47cc0fefcae2475e0ddd23b8bc3d43",
+      "classification": "TARGETED_ONLY",
+      "top_level_terminal_counts": {
+        "pass": 1
+      },
+      "package_terminal": [
+        [
+          "pass",
+          1.608
+        ]
+      ],
+      "per_test_terminal": [
+        {
+          "test": "TestT3B_CausalAuthorshipConcurrencyAndIgnoredFilesMatrix/RC34_F02_T1_tracked_file",
+          "action": "pass",
+          "duration_s": 0.18
+        },
+        {
+          "test": "TestT3B_CausalAuthorshipConcurrencyAndIgnoredFilesMatrix/RC34_F02_T1_gitattributes_filtered_file",
+          "action": "pass",
+          "duration_s": 0.25
+        },
+        {
+          "test": "TestT3B_CausalAuthorshipConcurrencyAndIgnoredFilesMatrix/RC34_F02_T4_idempotent_write_same_content_is_none",
+          "action": "pass",
+          "duration_s": 0.19
+        },
+        {
+          "test": "TestT3B_CausalAuthorshipConcurrencyAndIgnoredFilesMatrix",
+          "action": "pass",
+          "duration_s": 1.02
+        }
+      ],
+      "reported_data_race_count": 0,
+      "non_json_lines": []
+    },
+    "timeout_race_selected": {
+      "tag": "timeout_race_selected",
+      "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-reliability-astra-20261210",
+      "argv": [
+        "go",
+        "test",
+        "-json",
+        "-race",
+        "-count=1",
+        "-timeout=2m",
+        "-run",
+        "^TestCognitiveReverificationPreservesOriginalInvalidation$",
+        "./runtime"
+      ],
+      "start_utc": "2026-12-10T13:41:04.329051+00:00",
+      "end_utc": "2026-12-10T13:41:24.455771+00:00",
+      "returncode": 0,
+      "raw": "raw/timeout_race_selected.jsonl",
+      "sha256": "25baff71caf1bcd985eb678e95acf5a03f5c59c5c2bc4957b57e76b5babd8df3",
+      "classification": "TARGETED_ONLY",
+      "top_level_terminal_counts": {
+        "pass": 1
+      },
+      "package_terminal": [
+        [
+          "pass",
+          4.546
+        ]
+      ],
+      "per_test_terminal": [
+        {
+          "test": "TestCognitiveReverificationPreservesOriginalInvalidation",
+          "action": "pass",
+          "duration_s": 2.87
+        }
+      ],
+      "reported_data_race_count": 0,
+      "non_json_lines": []
+    },
+    "unmodified_retention_race_ten": {
+      "tag": "unmodified_retention_race_ten",
+      "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-reliability-astra-20261210",
+      "argv": [
+        "go",
+        "test",
+        "-json",
+        "-race",
+        "-count=10",
+        "-timeout=3m",
+        "-run",
+        "^TestNativeChildRetentionAndLateResumeAfterDeletion$",
+        "./runtime"
+      ],
+      "start_utc": "2026-12-10T13:41:16.315099+00:00",
+      "end_utc": "2026-12-10T13:41:32.570145+00:00",
+      "returncode": 0,
+      "raw": "raw/unmodified_retention_race_ten.jsonl",
+      "sha256": "4d045dcd7fc674c0bd3e6a37f0931b7eb1d52f84abc6861b800817c21166aafd",
+      "classification": "TARGETED_ONLY",
+      "top_level_terminal_counts": {
+        "pass": 10
+      },
+      "package_terminal": [
+        [
+          "pass",
+          14.178
+        ]
+      ],
+      "per_test_terminal": [
+        {
+          "test": "TestNativeChildRetentionAndLateResumeAfterDeletion",
+          "action": "pass",
+          "duration_s": 1.47
+        },
+        {
+          "test": "TestNativeChildRetentionAndLateResumeAfterDeletion",
+          "action": "pass",
+          "duration_s": 1.32
+        },
+        {
+          "test": "TestNativeChildRetentionAndLateResumeAfterDeletion",
+          "action": "pass",
+          "duration_s": 1.46
+        },
+        {
+          "test": "TestNativeChildRetentionAndLateResumeAfterDeletion",
+          "action": "pass",
+          "duration_s": 1.22
+        },
+        {
+          "test": "TestNativeChildRetentionAndLateResumeAfterDeletion",
+          "action": "pass",
+          "duration_s": 1.07
+        },
+        {
+          "test": "TestNativeChildRetentionAndLateResumeAfterDeletion",
+          "action": "pass",
+          "duration_s": 1.12
+        },
+        {
+          "test": "TestNativeChildRetentionAndLateResumeAfterDeletion",
+          "action": "pass",
+          "duration_s": 1.17
+        },
+        {
+          "test": "TestNativeChildRetentionAndLateResumeAfterDeletion",
+          "action": "pass",
+          "duration_s": 1.08
+        },
+        {
+          "test": "TestNativeChildRetentionAndLateResumeAfterDeletion",
+          "action": "pass",
+          "duration_s": 1.44
+        },
+        {
+          "test": "TestNativeChildRetentionAndLateResumeAfterDeletion",
+          "action": "pass",
+          "duration_s": 1.09
+        }
+      ],
+      "reported_data_race_count": 0,
+      "non_json_lines": []
+    }
+  },
+  "preliminary_dispatch_note": "A background shell launch of the historical witness returned a PID but left no result log or exit receipt; outcome unverified and never counted. A later anchor run used an overlay keyed to a different checkout and selected zero tests (preserved). The corrected immutable-anchored overlay ran exactly one expected-199 test.",
+  "diagnostic_fixture_note": "The initial candidate persistence diagnostic assertion read an asynchronous writer before drain and failed; the final fixture explicitly closes/drains before inspecting the same warning. The developer failure is preserved, not replaced with a passing retry.",
+  "exact_checked_out_source_note": "Development and preliminary targeted suites were in the dedicated working tree; final named immutable_lifecycle Normal/Race began only after verifying committed HEAD and clean tracked/untracked state. Source patch, original fixture identity and checkout ancestry are preserved.",
+  "budget_note": "Go -timeout flags are captured per command; no wrapper termination counted as a gate. See historical package failures separately.",
+  "historical_raw": {
+    "224.jsonl": {
+      "path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-d5-f4-r2-neon-eng01-08-remediation-20261210-patch/bench/evidence/core-d5-f4-r2-neon-eng01-08-remediation-20261210/raw_logs/224.jsonl",
+      "sha256": "9578d47c6065402224a4962b4e513e66d047c6bef52821f2f49014bedf0a7e77"
+    },
+    "234.jsonl": {
+      "path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-d5-f4-r2-neon-eng01-08-remediation-20261210-patch/bench/evidence/core-d5-f4-r2-neon-eng01-08-remediation-20261210/raw_logs/234.jsonl",
+      "sha256": "e43c04fccbc87aa0fa19da080389c087d658edbfa3fe08238f88bb705ea7ffb3"
+    },
+    "282-runtime-retention-baseline.jsonl": {
+      "path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-d5-f4-r2-neon-eng01-08-remediation-20261210-patch/bench/evidence/core-d5-f4-r2-neon-eng01-08-remediation-20261210/raw_logs/282-runtime-retention-baseline.jsonl",
+      "sha256": "0afd296c8222422a3bc0d6fb22ef6319ab4ca33f7b98a9ce0782e1a53d3d7387"
+    },
+    "282-runtime-retention-loose-successor.jsonl": {
+      "path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-d5-f4-r2-neon-eng01-08-remediation-20261210-patch/bench/evidence/core-d5-f4-r2-neon-eng01-08-remediation-20261210/raw_logs/282-runtime-retention-loose-successor.jsonl",
+      "sha256": "1128838c0b84685db2f7f1ef153c7300f76bedee3cc997eb513d77bd0dfa18e1"
+    },
+    "224.receipt.json": {
+      "path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-d5-f4-r2-neon-eng01-08-remediation-20261210-patch/bench/evidence/core-d5-f4-r2-neon-eng01-08-remediation-20261210/raw_logs/224.receipt.json",
+      "sha256": "c56fd431b880705440800ec4923eb2e95f901b0ce209cd38988d03436e568db6"
+    },
+    "234.receipt.json": {
+      "path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-d5-f4-r2-neon-eng01-08-remediation-20261210-patch/bench/evidence/core-d5-f4-r2-neon-eng01-08-remediation-20261210/raw_logs/234.receipt.json",
+      "sha256": "b8b542ffad47f17b969bdc73910be7394f175b4b0bf20fcc0bfdf7c18c8b2180"
+    },
+    "282-runtime-retention.receipt.json": {
+      "path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-d5-f4-r2-neon-eng01-08-remediation-20261210-patch/bench/evidence/core-d5-f4-r2-neon-eng01-08-remediation-20261210/raw_logs/282-runtime-retention.receipt.json",
+      "sha256": "26bded513d7ebd6a6d5486175f555082b818e7437872e3879f33b7b37143b89f"
+    }
+  },
+  "failed_skipped_unexecuted": "See per_test_terminal, classification, and REMAINING_GATES.json. No unfiltered gate was attempted."
+}

@@ -1,0 +1,8 @@
+{"Time":"2026-12-10T21:41:10.748914+08:00","Action":"start","Package":"github.com/edynasty/LumenCortex/internal/daemon"}
+{"Time":"2026-12-10T21:41:11.333146+08:00","Action":"run","Package":"github.com/edynasty/LumenCortex/internal/daemon","Test":"TestP2OpusF04CancelWhileWaitingForOtherOpenerSettlesRejected"}
+{"Time":"2026-12-10T21:41:11.333269+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/internal/daemon","Test":"TestP2OpusF04CancelWhileWaitingForOtherOpenerSettlesRejected","Output":"=== RUN   TestP2OpusF04CancelWhileWaitingForOtherOpenerSettlesRejected\n"}
+{"Time":"2026-12-10T21:41:11.88789+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/internal/daemon","Test":"TestP2OpusF04CancelWhileWaitingForOtherOpenerSettlesRejected","Output":"--- PASS: TestP2OpusF04CancelWhileWaitingForOtherOpenerSettlesRejected (0.55s)\n"}
+{"Time":"2026-12-10T21:41:11.887928+08:00","Action":"pass","Package":"github.com/edynasty/LumenCortex/internal/daemon","Test":"TestP2OpusF04CancelWhileWaitingForOtherOpenerSettlesRejected","Elapsed":0.55}
+{"Time":"2026-12-10T21:41:11.887951+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/internal/daemon","Output":"PASS\n"}
+{"Time":"2026-12-10T21:41:11.890556+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/internal/daemon","Output":"ok  \tgithub.com/edynasty/LumenCortex/internal/daemon\t1.141s\n"}
+{"Time":"2026-12-10T21:41:11.890623+08:00","Action":"pass","Package":"github.com/edynasty/LumenCortex/internal/daemon","Elapsed":1.142}

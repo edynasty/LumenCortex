@@ -1,0 +1,349 @@
+diff --git a/runtime/agent.go b/runtime/agent.go
+index addac65..b23a349 100644
+--- a/runtime/agent.go
++++ b/runtime/agent.go
+@@ -1248,8 +1248,8 @@ var (
+ 	// testHookBeforeRunStopped runs in a supervised run's cleanup after the run released its resources,
+ 	// just before it publishes run.stopped and closes its done channel.
+ 	testHookBeforeRunStopped func()
+-	// testHookBeforeStopCheckpoint runs in a supervised child run's cleanup after it published
+-	// run.stopped, just before it writes the parent's subagent.stopped checkpoint.
++	// testHookBeforeStopCheckpoint runs just before the parent's subagent.stopped checkpoint,
++	// while the supervised child still owns its run lock.
+ 	testHookBeforeStopCheckpoint func()
+ )
+ 
+diff --git a/runtime/child_stop_checkpoint_test.go b/runtime/child_stop_checkpoint_test.go
+new file mode 100644
+index 0000000..de08280
+--- /dev/null
++++ b/runtime/child_stop_checkpoint_test.go
+@@ -0,0 +1,248 @@
++//go:build cgo
++
++package runtime
++
++import (
++	"context"
++	"database/sql"
++	"encoding/json"
++	"errors"
++	"strings"
++	"sync"
++	"testing"
++	"time"
++)
++
++// The barriers straddle exactly the two ownership edges. No poll or scheduler
++// delay is used for the oracle. All sessions, providers and stores are local.
++func TestChildStopCheckpointOwnershipBoundary(t *testing.T) {
++	ctx := context.Background()
++	root, _ := taskRepo(t)
++	e, s := openTaskEngine(t, root)
++	defer e.Close()
++	peer, ps := openTaskEngine(t, root)
++	defer peer.Close()
++	defer ps.Close()
++	pre, allowWrite := make(chan struct{}), make(chan struct{})
++	left, allowNotify := make(chan struct{}), make(chan struct{})
++	write := sync.OnceFunc(func() { close(allowWrite) })
++	notify := sync.OnceFunc(func() { close(allowNotify) })
++	testHookBeforeStopCheckpoint = func() { close(pre); <-allowWrite }
++	testHookAfterRunLeaves = func() { close(left); <-allowNotify }
++	defer func() { write(); notify(); s.Close(); testHookBeforeStopCheckpoint = nil; testHookAfterRunLeaves = nil }()
++	hold := &lifecycleProvider{entered: make(chan struct{})}
++	parent := newParentSession(t, e, hold)
++	ctrl := subagentController{supervisor: s, parentID: parent}
++	sp, err := ctrl.Spawn(ctx, "controlled stop", "", "")
++	if err != nil {
++		t.Fatal(err)
++	}
++	child := sp.(SubagentNode).SessionID
++	awaitLifecycle(t, hold.entered)
++	if !s.Cancel(child) {
++		t.Fatal("cancellation did not find the owned child")
++	}
++	// On the old implementation the released-ownership barrier is first. Break
++	// both barriers on failure so the historical RED cannot be a fixture timeout.
++	select {
++	case <-pre:
++	case <-left:
++		t.Fatal("ownership released before the parent stop-checkpoint attempt")
++	case <-ctxForStopTest(t).Done():
++		t.Fatal("no cleanup barrier reached")
++	}
++	if !s.Active(child) {
++		t.Fatal("inactive before the parent stop checkpoint")
++	}
++	if _, err := peer.DeleteSession(ctx, child, WorktreeCleanup{}); !errors.Is(err, ErrRunHeld) {
++		t.Fatalf("peer deletion while stop owns child: %v", err)
++	}
++	write()
++	awaitLifecycle(t, left)
++	if s.Active(child) {
++		t.Fatal("session still active after ownership release")
++	}
++	lock, err := peer.acquireRun(ctx, child)
++	if err != nil {
++		t.Fatalf("O07: inactive session lock not immediately available: %v", err)
++	}
++	if err := lock.Release(); err != nil {
++		t.Fatal(err)
++	}
++	if n := countRows(t, peer, "SELECT count(*) FROM session_checkpoints WHERE session_id=? AND reason='subagent.stopped' AND json->>'$.childSessionId'=?", parent, child); n != 1 {
++		t.Fatalf("parent stop checkpoint at release = %d", n)
++	}
++	for i := range 202 {
++		if _, err := peer.store.AppendCheckpoint(ctx, parent, "after-resume", i); err != nil {
++			t.Fatal(err)
++		}
++	}
++	notify()
++	s.Close()
++	if n := countRows(t, peer, "SELECT count(*) FROM session_checkpoints WHERE session_id=? AND reason='after-resume'", parent); n != 200 {
++		t.Fatalf("after stop joined: retained %d ordinary checkpoints", n)
++	}
++	if n := countRows(t, peer, "SELECT count(*) FROM session_checkpoints WHERE session_id=? AND reason='after-resume' AND CAST(json AS INTEGER)<2", parent); n != 0 {
++		t.Fatal("oldest ordinary checkpoints survived")
++	}
++}
++
++// The released run can be paused arbitrarily long without its delayed public
++// notification performing another checkpoint write or reading a newer run.
++func TestChildStopCheckpointAfterRelease(t *testing.T) {
++	for _, mode := range []string{"retention", "resume"} {
++		t.Run(mode, func(t *testing.T) {
++			ctx := context.Background()
++			root, _ := taskRepo(t)
++			e, s := openTaskEngine(t, root)
++			defer e.Close()
++			peer, ps := openTaskEngine(t, root)
++			defer peer.Close()
++			defer ps.Close()
++			left, release := make(chan struct{}), make(chan struct{})
++			proceed := sync.OnceFunc(func() { close(release) })
++			firstOnly := sync.OnceFunc(func() { close(left); <-release })
++			testHookAfterRunLeaves = firstOnly
++			defer func() { proceed(); s.Close(); testHookAfterRunLeaves = nil }()
++			hold := &lifecycleProvider{entered: make(chan struct{})}
++			parent := newParentSession(t, e, hold)
++			c := subagentController{supervisor: s, parentID: parent}
++			sp, err := c.Spawn(ctx, "controlled cancellation", "", "")
++			if err != nil {
++				t.Fatal(err)
++			}
++			child := sp.(SubagentNode).SessionID
++			awaitLifecycle(t, hold.entered)
++			s.mu.Lock()
++			done := s.runs[child].done
++			s.mu.Unlock()
++			if !s.Cancel(child) {
++				t.Fatal("could not cancel original generation")
++			}
++			awaitLifecycle(t, left)
++			if s.Active(child) {
++				t.Fatal("before release")
++			}
++			if mode == "retention" {
++				for i := range 202 {
++					if _, err := peer.store.AppendCheckpoint(ctx, parent, "after-resume", i); err != nil {
++						t.Fatal(err)
++					}
++				}
++				proceed()
++				awaitLifecycle(t, done)
++				if n := countRows(t, peer, "SELECT count(*) FROM session_checkpoints WHERE session_id=? AND reason='after-resume'", parent); n != 200 {
++					t.Fatalf("joined stop retained %d ordinary checkpoints; want 200", n)
++				}
++				return
++			}
++			marks, err := peer.store.TaskNotifications(ctx, parent)
++			if err != nil || len(marks) != 1 || marks[0].Status != "interrupted" {
++				t.Fatalf("initial terminal notification: %v %v", marks, err)
++			}
++			m := marks[0]
++			events, unsub := e.Events(256)
++			defer unsub()
++			next := &lifecycleProvider{entered: make(chan struct{})}
++			bindRef(e, "b0", next)
++			cmd := ChildRecoveryCommand{CommandID: "ordered-resume", Action: ChildResume, ParentID: parent, ChildID: child, RunID: m.SourceRunID, Epoch: m.Generation}
++			resumed, err := s.RecoverNativeChild(ctx, cmd)
++			if err != nil || resumed.Epoch != m.Generation+1 || resumed.RunID == m.SourceRunID {
++				t.Fatalf("successor admission at ownership release: %+v %v", resumed, err)
++			}
++			awaitLifecycle(t, next.entered)
++			proceed()
++			awaitLifecycle(t, done)
++			deadline := ctxForStopTest(t)
++			for {
++				select {
++				case ev := <-events:
++					if ev.Type != "subagent.stopped" || ev.SessionID != parent {
++						continue
++					}
++					var p struct{ ChildSessionID, Status string }
++					if err := json.Unmarshal(ev.Data, &p); err != nil || p.ChildSessionID != child || p.Status != "interrupted" {
++						t.Fatalf("old stop was attributed to successor: %s (%v)", ev.Data, err)
++					}
++					if !s.Active(child) {
++						t.Fatal("old cleanup removed the newer generation")
++					}
++					if !s.Cancel(child) {
++						t.Fatal("could not cancel successor")
++					}
++					return
++				case <-deadline.Done():
++					t.Fatal("missing old generation stop event")
++				}
++			}
++		})
++	}
++}
++
++func ctxForStopTest(t *testing.T) context.Context {
++	t.Helper()
++	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
++	t.Cleanup(cancel)
++	return ctx
++}
++
++// A genuine SQLite INSERT failure must neither strand ownership nor invent a
++// durable row. The two existing public stop notifications keep their order.
++func TestChildStopCheckpointPersistenceFailure(t *testing.T) {
++	ctx := context.Background()
++	root, _ := taskRepo(t)
++	e, s := openTaskEngine(t, root)
++	defer e.Close()
++	defer s.Close()
++	db, err := sql.Open("sqlite3", "file:"+e.store.Path()+"?mode=rw&_busy_timeout=5000")
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer db.Close()
++	_, err = db.Exec("CREATE TRIGGER test_fail_child_stop BEFORE INSERT ON session_checkpoints WHEN NEW.reason='subagent.stopped' BEGIN SELECT RAISE(ABORT,'synthetic stop checkpoint unavailable'); END")
++	if err != nil {
++		t.Fatal(err)
++	}
++	events, unsub := e.Events(256)
++	defer unsub()
++	parent := newParentSession(t, e, &finalProvider{})
++	ctrl := subagentController{supervisor: s, parentID: parent}
++	sp, err := ctrl.Spawn(ctx, "stop with persistence fault", "", "")
++	if err != nil {
++		t.Fatal(err)
++	}
++	child := sp.(SubagentNode).SessionID
++	done := ctxForStopTest(t)
++	var childStops int
++	for {
++		select {
++		case ev := <-events:
++			if ev.Type == "run.stopped" && ev.SessionID == child {
++				childStops++
++			}
++			if ev.Type != "subagent.stopped" || ev.SessionID != parent {
++				continue
++			}
++			var id struct{ ChildSessionID string }
++			if err := json.Unmarshal(ev.Data, &id); err != nil || id.ChildSessionID != child {
++				t.Fatalf("wrong notification: %s %v", ev.Data, err)
++			}
++			if childStops != 1 || s.Active(child) {
++				t.Fatalf("event order/ownership: stops=%d active=%v", childStops, s.Active(child))
++			}
++			s.Close()
++			if n := countRows(t, e, "SELECT count(*) FROM session_checkpoints WHERE session_id=? AND reason='subagent.stopped'", parent); n != 0 {
++				t.Fatalf("failed transaction wrote %d checkpoints", n)
++			}
++			if err := e.Close(); err != nil {
++				t.Fatal(err)
++			} // drain the asynchronous diagnostic writer
++			if !strings.Contains(diagLogText(t, e), "subagent.stop_checkpoint_failed") {
++				t.Fatal("failed terminal checkpoint has no diagnostic")
++			}
++			return
++		case <-done.Done():
++			t.Fatal("stop failed to drain after checkpoint persistence error")
++		}
++	}
++}
+diff --git a/runtime/hub_control_test.go b/runtime/hub_control_test.go
+index a447826..e9f5532 100644
+--- a/runtime/hub_control_test.go
++++ b/runtime/hub_control_test.go
+@@ -604,8 +604,8 @@ func TestEngineCloseWaitsForARunThatAlreadyLeft(t *testing.T) {
+ }
+ 
+ // TestEngineCloseWaitsForAChildStopCheckpoint pins that the parent's subagent.stopped checkpoint is
+-// written before Engine.Close returns: the hook holds a finished child after its run.stopped, just
+-// before the checkpoint, and Close must wait for it.
++// written before Engine.Close returns: the hook holds a finished child just before the
++// checkpoint, and Close must wait for it.
+ func TestEngineCloseWaitsForAChildStopCheckpoint(t *testing.T) {
+ 	useGlobalConfig(t, withConcurrency(4, 3))
+ 	dir := t.TempDir()
+diff --git a/runtime/subagents.go b/runtime/subagents.go
+index b5d8ed8..3db4ca3 100644
+--- a/runtime/subagents.go
++++ b/runtime/subagents.go
+@@ -465,8 +465,8 @@ func (e *Engine) SessionCheckpoints(ctx context.Context, sessionID string, limit
+ // checkpointSubagentStop records a finished child on its parent. The checkpoint carries the three
+ // fields a parent needs to follow a child — which child, how it ended, which agent ran it — and no
+ // copy of the child's final text or failure message: those live on the child's session row and in
+-// the event below, which the Desktop reads.
+-func (e *Engine) checkpointSubagentStop(parentID, childID string, runErr error) {
++// the event returned to the supervisor for publication after run.stopped.
++func (e *Engine) checkpointSubagentStop(parentID, childID string, runErr error) map[string]any {
+ 	event := map[string]any{"childSessionId": childID}
+ 	checkpoint := map[string]any{"childSessionId": childID}
+ 	if value, err := e.store.Get(context.Background(), childID); err == nil {
+@@ -482,8 +482,12 @@ func (e *Engine) checkpointSubagentStop(parentID, childID string, runErr error)
+ 	if runErr != nil {
+ 		event["error"] = runErr.Error()
+ 	}
+-	_, _ = e.store.AppendCheckpoint(context.Background(), parentID, "subagent.stopped", checkpoint)
+-	e.events.publish("subagent.stopped", parentID, event)
++	if _, err := e.store.AppendCheckpoint(context.Background(), parentID, "subagent.stopped", checkpoint); err != nil && e.log != nil {
++		// The stop notification describes the terminal run, not a successful disk write.
++		// Do not retain ownership forever or retry a stale generation after a store failure.
++		e.log.Warn("subagent.stop_checkpoint_failed", "parentSessionId", parentID, "childSessionId", childID)
++	}
++	return event
+ }
+ 
+ func subagentEventData(eventType, childID string, data map[string]any) map[string]any {
+diff --git a/runtime/supervisor.go b/runtime/supervisor.go
+index 03c014c..4feb5ce 100644
+--- a/runtime/supervisor.go
++++ b/runtime/supervisor.go
+@@ -366,6 +366,16 @@ func (s *RunSupervisor) start(ctx context.Context, sessionID string, opts AgentO
+ 			if !handoff {
+ 				s.engine.releaseHeldLeases(sessionID)
+ 			}
++			// Snapshot and finish the child's last store write while this generation still
++			// owns its run lock. Its parent checkpoint must not race a successor.
++			// Notification is separate: preserve child run.stopped before parent subagent.stopped.
++			var childStop map[string]any
++			if opts.parentSessionID != "" {
++				if testHookBeforeStopCheckpoint != nil {
++					testHookBeforeStopCheckpoint()
++				}
++				childStop = s.engine.checkpointSubagentStop(opts.parentSessionID, sessionID, runErr)
++			}
+ 			// The Engine's run record and run lock end BEFORE the run leaves s.runs (matching the
+ 			// cleanup contract above, Opus O07), so any host observing ActiveHere==false can
+ 			// immediately approve a workflow gate or Start a successor without spurious RUN_HELD.
+@@ -392,11 +402,8 @@ func (s *RunSupervisor) start(ctx context.Context, sessionID string, opts AgentO
+ 				data["error"] = runErr.Error()
+ 			}
+ 			s.engine.events.publish("run.stopped", sessionID, data)
+-			if opts.parentSessionID != "" {
+-				if testHookBeforeStopCheckpoint != nil {
+-					testHookBeforeStopCheckpoint()
+-				}
+-				s.engine.checkpointSubagentStop(opts.parentSessionID, sessionID, runErr)
++			if childStop != nil {
++				s.engine.events.publish("subagent.stopped", opts.parentSessionID, childStop)
+ 			}
+ 			// done closes last: RunSupervisor.Close and Engine.Close wait on it (and on stopping), so the
+ 			// stopped event and the parent's checkpoint are written before the Engine closes its bus and store.
