@@ -50,6 +50,10 @@ func SaveWorkspace(path string, cfg File, expected string) (string, error) {
 	if e != nil {
 		return "", q.Rejected("resolve-global-identity", e)
 	}
+	gd, e = safefs.CanonicalCatalogDirectory(gd)
+	if e != nil {
+		return "", q.Rejected("global-identity", e)
+	}
 	if id, er := safefs.PhysicalCatalogDirectory(gd); er == nil && id == p.ParentID() {
 		return "", q.Rejected("workspace-is-global", ErrInvalidConfig)
 	} else if er != nil && !errors.Is(er, os.ErrNotExist) {

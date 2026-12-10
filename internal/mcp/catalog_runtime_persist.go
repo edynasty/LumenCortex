@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-func (s *server) captureDiscovery(cfg Config, gen, fence uint64) *catalogCapture {
+func (s *server) captureDiscovery(ctx context.Context, cfg Config, gen, fence uint64) *catalogCapture {
 	r := s.registry
 	if r == nil {
 		return nil
@@ -21,7 +21,13 @@ func (s *server) captureDiscovery(cfg Config, gen, fence uint64) *catalogCapture
 	s.mu.Lock()
 	key, sc, inst := s.key, s.scope, s.instanceID
 	s.mu.Unlock()
-	c, e := d.capture(key, cfg, sc, inst, gen, fence)
+	// This managed root belongs only to the primary physical workspace.
+	// An auxiliary live server is not a failed managed publication. Genuine
+	// transport/lifecycle failures still belong to that server's own LastError.
+	if ws, _, ok := strings.Cut(key, "\x00"); ok && ws != d.ws {
+		return nil
+	}
+	c, e := d.capture(ctx, key, cfg, sc, inst, gen, fence)
 	if e != nil {
 		r.noteManagedFailure(e)
 		return nil
@@ -33,12 +39,13 @@ func sameDiscoveryOwner(a, b *catalogCapture) bool {
 		return a == b
 	}
 	x, y := *a, *b
+	x.observed, y.observed = catalogObservedSlot{}, catalogObservedSlot{}
 	x.LiveFence = 0
 	y.LiveFence = 0
 	return x == y
 }
-func (s *server) flushManaged(d *CatalogParticipantSet, ticket catalogWriteTicket) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+func (s *server) flushManaged(parent context.Context, d *CatalogParticipantSet, ticket catalogWriteTicket) error {
+	ctx, cancel := context.WithTimeout(parent, 2*time.Second)
 	defer cancel()
 	r := s.registry
 	seq, tr := r.sampleProjectTrust()
@@ -124,19 +131,22 @@ func (s *server) flushManaged(d *CatalogParticipantSet, ticket catalogWriteTicke
 	return nil
 }
 func (j rootJournal) retireEmpty(ctx context.Context, c catalogCapture, guard func() (func(), error)) error {
-	g, e := j.docs.forWork()
+	g, x, e := j.acquireWork(ctx, -2)
 	if e != nil {
 		return e
 	}
 	defer g.close()
+	defer x.lock.Close()
 	if !g.permit(c, false) {
 		return errAuthorityFenced
 	}
-	x, e := j.open(ctx)
+	now, e := x.observed(c.Workspace, c.ID)
 	if e != nil {
 		return e
 	}
-	defer x.lock.Close()
+	if c.observed.root == "" || now != c.observed {
+		return errAuthorityFenced
+	}
 	if guard != nil {
 		u, e := guard()
 		if e != nil {
@@ -169,13 +179,17 @@ func (j rootJournal) retireEmpty(ctx context.Context, c catalogCapture, guard fu
 		return j.fs.ConfirmCatalogAbsent(rel)
 	}
 	desc := s[4].([]any)
-	if !matchesOwner(desc, c) {
+	// Current binding authority validated the fresh empty. The independently
+	// authenticated prior Root descriptor supplies the obligation, not a grant.
+	kind := desc[0].(int)
+	historical := catalogCapture{Workspace: c.Workspace, ID: c.ID, Kind: kind, ScopeKey: desc[1].(string), ScopeInc: desc[2].(string), BindEpoch: desc[3].(string), Projection: desc[4].(string), LegacyFP: desc[5].(string), BindingDigest: desc[6].(string), TrustInc: desc[10].(string), TrustEpoch: desc[11].(string), TrustState: desc[12].(int)}
+	if !g.permit(historical, true) {
 		return errAuthorityFenced
 	}
-	lane := 6 + c.Kind
+	lane := 6 + kind
 	if s[lane] == nil {
-		stamp := g.byKind[c.Kind].t.current
-		if e = x.r.arm(s, c.Kind, 0, stamp, stamp); e != nil {
+		stamp := g.byKind[kind].t.current
+		if e = x.r.arm(s, kind, 0, stamp, stamp); e != nil {
 			return e
 		}
 		cl := s[lane].([]any)

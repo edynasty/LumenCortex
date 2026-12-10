@@ -50,6 +50,31 @@ func (j rootJournal) open(ctx context.Context) (*rootTxn, error) {
 	l.Close()
 	return nil, e
 }
+
+// Acquire GTA -> ordered Scope -> Root as one restartable read-set. No lock
+// survives a retry sleep, and no target/staging action is replayed.
+func (j rootJournal) acquireWork(ctx context.Context, kind int) (*docLeasePair, *rootTxn, error) {
+	var g *docLeasePair
+	var x *rootTxn
+	e := safefs.RetryCatalogContention(ctx, func() error {
+		var err error
+		if kind == -2 {
+			g, err = j.docs.forWork()
+		} else {
+			g, err = j.docs.holdFor(kind)
+		}
+		if err != nil {
+			return err
+		}
+		x, err = j.open(ctx)
+		if err != nil {
+			g.close()
+			g = nil
+		}
+		return err
+	})
+	return g, x, e
+}
 func (x *rootTxn) save() error {
 	b, e := x.r.encode()
 	if e != nil {
@@ -90,7 +115,35 @@ type catalogCapture struct {
 	// Process/lifetime and publication guards are sampled before this call. A
 	// changing live generation cannot be relabeled onto an earlier stage.
 	Instance, Generation, LiveFence uint64
+	observed                        catalogObservedSlot // in-memory pre-network ownership only, never serialized
 }
+
+// A response cannot delete a different cross-process publication that landed
+// after the network observation began, even under an unchanged binding epoch.
+type catalogObservedSlot struct{ root, slot, retire, seq, hash, stage string }
+
+func (x *rootTxn) observed(ws, id string) (catalogObservedSlot, error) {
+	z := catalogObservedSlot{root: x.r.inc}
+	_, s, e := x.r.slot(ws, id, false)
+	if errors.Is(e, errAuthorityFenced) {
+		return z, nil
+	}
+	if e != nil {
+		return z, e
+	}
+	z.slot = s[2].(string)
+	z.retire = s[3].(string)
+	if s[4] != nil {
+		d := s[4].([]any)
+		z.seq = d[7].(string)
+		z.hash = d[8].(string)
+	}
+	if s[5] != nil {
+		z.stage = s[5].([]any)[1].(string)
+	}
+	return z, nil
+}
+
 type catalogV2Image struct {
 	Version                                  int `json:"v"`
 	Root, Incarnation, Slot, Sequence, Owner string
@@ -150,19 +203,15 @@ func (j rootJournal) begin(ctx context.Context, c catalogCapture, tools json.Raw
 	if !goodDesc(c.desc(ustr(1), chash(tools), len(tools)), 1) {
 		return nil, errAuthorityUnknown
 	}
-	guards, e := j.docs.forWork()
+	guards, x, e := j.acquireWork(ctx, -2)
 	if e != nil {
 		return nil, e
 	}
 	defer guards.close()
+	defer x.lock.Close()
 	if !guards.permit(c, false) {
 		return nil, errAuthorityFenced
 	}
-	x, e := j.open(ctx)
-	if e != nil {
-		return nil, e
-	}
-	defer x.lock.Close()
 	i, a, e := x.r.slot(c.Workspace, c.ID, true)
 	if e != nil {
 		return nil, e
@@ -210,19 +259,15 @@ func (s *catalogStager) finishWith(ctx context.Context, current catalogCapture, 
 	if !s.wrote || current != s.cap {
 		return errAuthorityFenced
 	}
-	guards, e := s.j.docs.forWork()
+	guards, x, e := s.j.acquireWork(ctx, -2)
 	if e != nil {
 		return e
 	}
 	defer guards.close()
+	defer x.lock.Close()
 	if !guards.permit(current, false) {
 		return errAuthorityFenced
 	}
-	x, e := s.j.open(ctx)
-	if e != nil {
-		return e
-	}
-	defer x.lock.Close()
 	if x.r.inc != s.inc || s.index < 0 || s.index >= len(x.r.slots) || x.r.slots[s.index] == nil {
 		return errAuthorityFenced
 	}
@@ -422,15 +467,11 @@ type cursorResume struct {
 
 func (j rootJournal) recoverFrom(ctx context.Context, deadline time.Time, resume *cursorResume) (recoverySlice, error) {
 	var report recoverySlice
-	guards, e := j.docs.forWork()
+	guards, x, e := j.acquireWork(ctx, -2)
 	if e != nil {
 		return report, e
 	}
 	defer guards.close()
-	x, e := j.open(ctx)
-	if e != nil {
-		return report, e
-	}
 	defer x.lock.Close()
 	if deadline.IsZero() || time.Until(deadline) > 2*time.Second {
 		deadline = time.Now().Add(2 * time.Second)

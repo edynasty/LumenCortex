@@ -2,12 +2,15 @@ package config
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/edynasty/LumenCortex/internal/safefs"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -68,7 +71,8 @@ var ErrSubagentModelRetired = errors.New(`subagentModel is retired: set "agents"
 // gives that agent a list. It reports whether it changed the file; a file without the key, or a
 // missing file, is left alone. The rewrite goes through Save with the read digest, so a concurrent
 // edit is ErrConflict and nothing is written.
-func MigrateSubagentModel(path string) (bool, error) {
+func MigrateSubagentModel(path string) (bool, error) { return migrateSubagentModel(path, saveConfig) }
+func migrateSubagentModel(path string, saveMigration func(string, File, string, bool) (string, error)) (bool, error) {
 	raw, err := readBounded(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
@@ -83,6 +87,27 @@ func MigrateSubagentModel(path string) (bool, error) {
 	obj, ok := generic.(map[string]any)
 	if !ok {
 		return false, nil
+	}
+	// An earlier supported migration may have landed the target but lost its
+	// final metadata acknowledgement. Reconcile the enrolled, pinned Global
+	// participant before declaring an idempotent no-op or retrying a prearm.
+	abs, er := filepath.Abs(path)
+	if er != nil {
+		return false, er
+	}
+	parent, er := safefs.CanonicalCatalogDirectory(filepath.Dir(abs))
+	if er != nil {
+		return false, er
+	}
+	p, present, er := participatingGlobal(filepath.Join(parent, filepath.Base(abs)))
+	if er != nil {
+		return false, er
+	}
+	if present {
+		defer p.Close()
+		if er = p.reconcileMigration(context.Background()); er != nil {
+			return false, er
+		}
 	}
 	value, ok := obj["subagentModel"]
 	if !ok {
@@ -116,7 +141,7 @@ func MigrateSubagentModel(path string) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("config %s: %w", path, err)
 	}
-	if _, err := Save(path, f, Digest(raw)); err != nil {
+	if _, err := saveMigration(path, f, Digest(raw), true); err != nil {
 		return false, err
 	}
 	return true, nil

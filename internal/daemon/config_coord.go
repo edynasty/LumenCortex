@@ -403,10 +403,17 @@ func (d *Daemon) handleMCPConfigUpdate(ctx context.Context, client *Authenticate
 		if d.testMCPSave != nil {
 			save = d.testMCPSave
 		}
+		// The coordinator selected this participant and armed its Engines. Pin
+		// the requested physical parent before publication; a later spelling
+		// alone cannot derive a different Engine's discharge authority.
+		participant, entry, _ := safefs.PinCatalogAliasParticipant(path)
+		if participant != nil {
+			defer participant.Close()
+		}
 		newDigest, serr := save(path, servers, p.ExpectedDigest)
 		var finalizeErr error
 		var result *safefs.PublicationError
-		if errors.As(serr, &result) && result.Evidence.Outcome == safefs.PostcommitFinalizeUnknown && result.Evidence.Document == path && result.Evidence.Expected == p.ExpectedDigest && result.Evidence.Transaction != "" && result.Evidence.Target != "" {
+		if errors.As(serr, &result) && result.Evidence.Outcome == safefs.PostcommitFinalizeUnknown && safefs.SameCatalogParticipant(participant, entry, result.Evidence.Document) && safefs.SameCatalogParticipant(participant, entry, path) && result.Evidence.Expected == p.ExpectedDigest && result.Evidence.Transaction != "" && result.Evidence.Target != "" {
 			// The validated document committed. Keep this fact distinct from the
 			// failure of metadata finalization and still join actual release.
 			newDigest, finalizeErr, serr = result.Evidence.Target, serr, nil
@@ -658,6 +665,9 @@ func mapConfigError(err error) *hostapi.Error {
 		return he
 	}
 	switch {
+	case errors.Is(err, config.ErrTrustMembershipUnresolved):
+		return hostapi.NewError(hostapi.CodePreconditionFailed, "trusted workspace membership cannot change until the previous physical membership is verified").
+			WithDetails(map[string]string{"reason": "GTA_OPAQUE_MEMBERSHIP_RECOVERY_LIMITATION"})
 	case errors.Is(err, config.ErrConflict):
 		return hostapi.NewError(hostapi.CodePreconditionFailed, "configuration file changed concurrently")
 	case errors.Is(err, config.ErrInvalidConfig):

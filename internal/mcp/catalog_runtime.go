@@ -33,6 +33,20 @@ func OpenCatalogParticipants(ws, dir, global, project, trustDoc string) (*Catalo
 	if dir == "" || !filepath.IsAbs(dir) || !outsideWorkspace(ws, dir) || global == "" || project == "" || trustDoc == "" {
 		return nil, errNoDeploymentGate
 	}
+	// Only the configured application directory is a supported alias here;
+	// neither authority directories nor workspace/project leaves are followed.
+	if gd, er := config.GlobalDir(); er == nil {
+		real, er := safefs.CanonicalCatalogDirectory(gd)
+		if er != nil {
+			return nil, er
+		}
+		if filepath.Dir(global) == gd && filepath.Base(global) == config.MCPFileName {
+			global = filepath.Join(real, config.MCPFileName)
+		}
+		if filepath.Dir(trustDoc) == gd && filepath.Base(trustDoc) == config.FileName {
+			trustDoc = filepath.Join(real, config.FileName)
+		}
+	}
 	w, e := safefs.PhysicalCatalogDirectory(ws)
 	if e != nil {
 		return nil, e
@@ -146,16 +160,22 @@ func (g *docLeasePair) capture(ws string, cfg Config, scope string, inst, gen, f
 	}
 	return c, nil
 }
-func (d *CatalogParticipantSet) capture(key string, cfg Config, scope string, inst, gen, fence uint64) (catalogCapture, error) {
+func (d *CatalogParticipantSet) capture(ctx context.Context, key string, cfg Config, scope string, inst, gen, fence uint64) (catalogCapture, error) {
 	if d.path(key, cfg) == "" {
 		return catalogCapture{}, errAuthorityFenced
 	}
-	g, e := d.j.docs.forWork()
+	g, x, e := d.j.acquireWork(ctx, -2)
 	if e != nil {
 		return catalogCapture{}, e
 	}
 	defer g.close()
-	return g.capture(d.wsH, cfg, scope, inst, gen, fence)
+	defer x.lock.Close()
+	c, e := g.capture(d.wsH, cfg, scope, inst, gen, fence)
+	if e != nil {
+		return catalogCapture{}, e
+	}
+	c.observed, e = x.observed(c.Workspace, c.ID)
+	return c, e
 }
 func matchesOwner(d []any, c catalogCapture) bool {
 	return d[0] == c.Kind && d[1] == c.ScopeKey && d[2] == c.ScopeInc && d[3] == c.BindEpoch && d[4] == c.Projection && d[5] == c.LegacyFP && d[6] == c.BindingDigest && d[10] == c.TrustInc && d[11] == c.TrustEpoch && d[12] == c.TrustState
@@ -164,20 +184,16 @@ func (d *CatalogParticipantSet) read(ctx context.Context, key string, cfg Config
 	if d.path(key, cfg) == "" {
 		return nil, false, nil
 	}
-	g, e := d.j.docs.forWork()
+	g, x, e := d.j.acquireWork(ctx, -2)
 	if e != nil {
 		return nil, false, e
 	}
 	defer g.close()
+	defer x.lock.Close()
 	c, e := g.capture(d.wsH, cfg, scope, 0, 0, 0)
 	if e != nil {
 		return nil, false, e
 	}
-	x, e := d.j.open(ctx)
-	if e != nil {
-		return nil, false, e
-	}
-	defer x.lock.Close()
 	_, s, e := x.r.slot(c.Workspace, c.ID, false)
 	if e != nil && !errors.Is(e, errAuthorityFenced) {
 		return nil, false, e
@@ -215,8 +231,9 @@ func (d *CatalogParticipantSet) recover(ctx context.Context) (recoverySlice, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
+	ctx = safefs.WithCatalogRetry(ctx)
 	var errs []error
-	if e := d.trust.Reconcile(ctx); e != nil {
+	if e := safefs.RetryCatalogContention(ctx, func() error { return d.trust.Reconcile(ctx) }); e != nil {
 		errs = append(errs, e)
 	}
 	for k := 0; k <= 1; k++ {
@@ -296,7 +313,15 @@ func (r *Registry) ActivateCatalog(ctx context.Context, dir string, d *CatalogPa
 		r.SetStateDir(dir)
 		return nil
 	}
-	if d.dir != dir || d.ws != r.workspace || d.j.docs[0].doc != r.globalConfigPath || d.j.docs[1].doc != r.projectConfigPath {
+	sameGlobal := d.j.docs[0].doc == r.globalConfigPath
+	if !sameGlobal {
+		p, name, e := safefs.PinCatalogAliasParticipant(d.j.docs[0].doc)
+		if e == nil {
+			sameGlobal = safefs.SameCatalogParticipant(p, name, r.globalConfigPath)
+			p.Close()
+		}
+	}
+	if d.dir != dir || d.ws != r.workspace || !sameGlobal || d.j.docs[1].doc != r.projectConfigPath {
 		d.Close()
 		r.SetStateDir("")
 		r.liveOnly.Store(true)

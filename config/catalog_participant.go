@@ -2,7 +2,6 @@ package config
 
 import (
 	"context"
-	"errors"
 	"github.com/edynasty/LumenCortex/internal/safefs"
 	"os"
 	"path/filepath"
@@ -30,6 +29,13 @@ func (s *CatalogTrustSnapshot) Close() {
 	}
 }
 func OpenCatalogTrustParticipant(meta, doc, workspace string) (*CatalogTrustParticipant, error) {
+	if gd, err := GlobalDir(); err == nil && (filepath.Clean(filepath.Dir(doc)) == filepath.Clean(gd) || sameDir(filepath.Dir(doc), gd)) {
+		canon, er := safefs.CanonicalCatalogDirectory(gd)
+		if er != nil {
+			return nil, er
+		}
+		doc = filepath.Join(canon, filepath.Base(doc))
+	}
 	r, e := safefs.Open(meta)
 	if e != nil {
 		return nil, e
@@ -62,6 +68,13 @@ func (p *CatalogTrustParticipant) original() bool {
 	return e == nil && k == p.docParent
 }
 func (p *CatalogTrustParticipant) Hold(ctx context.Context) (*CatalogTrustSnapshot, error) {
+	var snap *CatalogTrustSnapshot
+	e := safefs.RetryCatalogContention(ctx, func() error { var er error; snap, er = p.TryHold(ctx); return er })
+	return snap, e
+}
+
+// TryHold is a single, nonwaiting acquisition for a larger ordered read-set.
+func (p *CatalogTrustParticipant) TryHold(ctx context.Context) (*CatalogTrustSnapshot, error) {
 	if !p.original() {
 		return nil, errTrustUnknown
 	}
@@ -86,26 +99,26 @@ func (p *CatalogTrustParticipant) Hold(ctx context.Context) (*CatalogTrustSnapsh
 		return bad(errTrustUnknown)
 	}
 	d := docWitness(raw, present)
-	if t.prep == nil && d != t.doc {
-		t.quarantine = 1
-		return bad(errors.Join(errTrustUnknown, j.store(t)))
+	if (t.prep == nil && d != t.doc) || (t.prep != nil && d != t.prep.prevDoc && d != t.prep.targetDoc) {
+		return bad(fenceTrust(t, j.store))
 	}
-	keys, e := planMembership(raw, present, p.key)
+	obs, e := observeMembership(raw, present, p.key, false)
 	if e != nil {
 		return bad(e)
 	}
-	h, e := setWitness(keys)
-	if e != nil {
-		return bad(e)
-	}
-	if t.prep == nil {
-		if t.doc != d || t.set != h {
-			t.quarantine = 1
-			return bad(errors.Join(errTrustUnknown, j.store(t)))
+	// Scope a decision to this physical workspace. A missing unrelated path
+	// cannot supply the key: only a positively resolved live membership and
+	// a pre-existing matching durable row can grant. No missing identity enrolls.
+	if len(obs.missing) == 0 {
+		expected := t.set
+		if t.prep != nil && d == t.prep.targetDoc {
+			expected = t.prep.targetSet
 		}
-	} else if !((t.prep.prevDoc == d && t.prep.prevSet == h) || (t.prep.targetDoc == d && t.prep.targetSet == h)) {
-		return bad(errTrustUnknown)
+		if sum, er := setWitness(obs.live); er != nil || sum != expected {
+			return bad(errTrustUnknown)
+		}
 	}
+	keys := obs.live
 	ws, e := physicalMembership([]string{p.workspace}, p.key)
 	if e != nil || len(ws) != 1 {
 		return bad(errTrustUnknown)
@@ -120,6 +133,37 @@ func (p *CatalogTrustParticipant) Hold(ctx context.Context) (*CatalogTrustSnapsh
 	return bad(errTrustUnknown)
 }
 func (p *CatalogTrustParticipant) Reconcile(ctx context.Context) error {
+	ctx = safefs.WithCatalogRetry(ctx)
+	return safefs.RetryCatalogContention(ctx, func() error { return p.reconcileOnce(ctx) })
+}
+func (p *CatalogTrustParticipant) reconcileMigration(ctx context.Context) error {
+	return safefs.RetryCatalogContention(ctx, func() error {
+		if !p.original() {
+			return errTrustUnknown
+		}
+		l, e := p.root.TryCatalogLease("trust.lock", false, false)
+		if e != nil {
+			return e
+		}
+		defer l.Close()
+		j := trustJournal{l, p.key}
+		t, e := j.read()
+		if e != nil {
+			return e
+		}
+		if t.quarantine != 0 {
+			return errTrustUnknown
+		}
+		if t.prep == nil {
+			return nil
+		}
+		if t.prep.kind != 1 {
+			return errTrustBusy
+		}
+		return j.recover(ctx, p.doc)
+	})
+}
+func (p *CatalogTrustParticipant) reconcileOnce(ctx context.Context) error {
 	if !p.original() {
 		return errTrustUnknown
 	}
@@ -131,6 +175,9 @@ func (p *CatalogTrustParticipant) Reconcile(ctx context.Context) error {
 	return (trustJournal{l, p.key}).recover(ctx, p.doc)
 }
 func (p *CatalogTrustParticipant) save(ctx context.Context, raw []byte, expected string) (safefs.Publication, error) {
+	return p.saveMode(ctx, raw, expected, false)
+}
+func (p *CatalogTrustParticipant) saveMode(ctx context.Context, raw []byte, expected string, legacyMigration bool) (safefs.Publication, error) {
 	if !p.original() {
 		q := safefs.NewPublication(p.doc, expected, Digest(raw))
 		return q, q.Rejected("trust-parent-changed", errTrustUnknown)
@@ -148,7 +195,7 @@ func (p *CatalogTrustParticipant) save(ctx context.Context, raw []byte, expected
 		return q, q.Rejected("pin-trust-document", er)
 	}
 	defer pinned.Close()
-	return j.saveWith(ctx, p.doc, raw, expected, trustWrites{pinned.Publish, j.store})
+	return j.saveWithMode(ctx, p.doc, raw, expected, trustWrites{pinned.Publish, j.store}, legacyMigration)
 }
 
 // Never enroll on open/inspection. A domain is provisioned only by an independently
@@ -172,8 +219,9 @@ func participatingGlobal(path string) (*CatalogTrustParticipant, bool, error) {
 	if e != nil {
 		return nil, false, nil
 	}
-	if canonical, e := filepath.EvalSymlinks(gd); e == nil {
-		gd = canonical
+	gd, e = safefs.CanonicalCatalogDirectory(gd)
+	if e != nil {
+		return nil, false, e
 	}
 	global := filepath.Join(gd, FileName)
 	if filepath.Base(path) != filepath.Base(global) {

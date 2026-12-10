@@ -11,6 +11,17 @@ import (
 
 // Resolve legacy compatibility aliases only when the original physically named
 // scope is not enrolled. Existing enrolled files are always descriptor-read.
+var scopeVolatile safefs.CatalogProcessFences
+
+func fenceScope(l lockedScope) error {
+	l.t.quarantine = 1
+	e := l.persist()
+	if e != nil {
+		scopeVolatile.Remember(l.t.key, l.t.inc)
+	}
+	return errors.Join(errAuthorityUnknown, e)
+}
+
 func scopeWriteTarget(abs string) (string, error) {
 	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
 		parent, e := filepath.EvalSymlinks(filepath.Dir(abs))
@@ -88,7 +99,7 @@ func writeEnrolledScopeKind(ctx context.Context, path string, target []byte, exp
 	if e != nil {
 		return rej("incompatible-or-unverified-scope", e)
 	}
-	if filepath.Base(path) != "mcp.json" || (wantKind >= 0 && s.kind != wantKind) || s.quarantine != 0 || s.prep != nil {
+	if filepath.Base(path) != "mcp.json" || (wantKind >= 0 && s.kind != wantKind) || s.quarantine != 0 || scopeVolatile.Denied(s.key, s.inc) {
 		return rej("unknown-scope", errAuthorityUnknown)
 	}
 	f, e := safefs.PinCatalogDocument(path)
@@ -105,11 +116,19 @@ func writeEnrolledScopeKind(ctx context.Context, path string, target []byte, exp
 	oldEntries := map[string]Config{}
 	if present {
 		actual = configDigest(old)
+		prev = chash(append([]byte("lc.catalog.config.v2\x00\x01"), old...))
+	}
+	if (s.prep == nil && prev != s.current) || (s.prep != nil && prev != s.prep.prev && prev != s.prep.target) {
+		return rej("observed-scope-drift", fenceScope(lockedScope{l, s}))
+	}
+	if s.prep != nil {
+		return rej("pending-scope", errAuthorityUnknown)
+	}
+	if present {
 		oldEntries, e = parseConfigBytes(old)
 		if e != nil {
 			return rej("old-config", e)
 		}
-		prev = chash(append([]byte("lc.catalog.config.v2\x00\x01"), old...))
 	}
 	if actual != expected {
 		return true, p, p.Conflict(ErrConfigConflict)

@@ -46,6 +46,13 @@ var ErrSaveUnpublished = safefs.ErrSaveUnpublished
 //
 // It returns the digest of the written file.
 func Save(path string, cfg File, expectedDigest string) (string, error) {
+	return saveConfig(path, cfg, expectedDigest, false)
+}
+
+func saveConfig(path string, cfg File, expectedDigest string, legacyMigration bool) (string, error) {
+	return safefs.RetryUnpublishedCatalogSave(context.Background(), func() (string, error) { return saveConfigOnce(path, cfg, expectedDigest, legacyMigration) })
+}
+func saveConfigOnce(path string, cfg File, expectedDigest string, legacyMigration bool) (string, error) {
 	p := safefs.NewPublication(path, expectedDigest, "")
 	if err := Validate(cfg); err != nil {
 		return "", p.Rejected("validate", err)
@@ -61,8 +68,11 @@ func Save(path string, cfg File, expectedDigest string) (string, error) {
 	// Check the authorized document's fixed original entry BEFORE any legacy
 	// final-component resolution. An enrolled writer must use the pinned leaf.
 	original := path
-	if d, e := filepath.EvalSymlinks(filepath.Dir(path)); e == nil {
+	if d, e := safefs.CanonicalCatalogDirectory(filepath.Dir(path)); e == nil {
 		original = filepath.Join(d, filepath.Base(path))
+		path = original
+	} else {
+		return "", p.Rejected("configured-parent", e)
 	}
 	if t, exists, e := participatingGlobal(original); e != nil {
 		return "", p.Rejected("trust-participant", e)
@@ -73,7 +83,7 @@ func Save(path string, cfg File, expectedDigest string) (string, error) {
 			return "", p.Rejected("lock", e)
 		}
 		defer u()
-		q, e := t.save(context.Background(), raw, expectedDigest)
+		q, e := t.saveMode(context.Background(), raw, expectedDigest, legacyMigration)
 		if e != nil {
 			return "", e
 		}
@@ -98,7 +108,7 @@ func Save(path string, cfg File, expectedDigest string) (string, error) {
 		return "", p.Rejected("trust-participant", e)
 	} else if exists {
 		defer t.Close()
-		q, e := t.save(context.Background(), raw, expectedDigest)
+		q, e := t.saveMode(context.Background(), raw, expectedDigest, legacyMigration)
 		if e != nil {
 			return "", e
 		}

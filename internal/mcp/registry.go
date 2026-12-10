@@ -1121,6 +1121,7 @@ func (r *Registry) server(id, workspace string) (*server, error) {
 // one the project file shadows while untrusted, starts from its global entry as if the project file
 // did not exist.
 func (r *Registry) Start(ctx context.Context, id, workspace string) (Status, error) {
+	ctx = safefs.WithCatalogRetry(ctx)
 	srv, err := r.server(id, workspace)
 	if err != nil {
 		return Status{}, err
@@ -1270,7 +1271,7 @@ func (r *Registry) States(workspace string) ([]ServerState, error) {
 				entry.lastErr = diag
 			}
 		}
-		if entry.lastErr == "" && (r.liveOnly.Load() || r.managed.Load() != nil) {
+		if entry.lastErr == "" && workspace == r.workspace && (r.liveOnly.Load() || r.managed.Load() != nil) {
 			entry.lastErr = r.catalogHealthDiagnostic()
 		}
 		snapshots = append(snapshots, entry)
@@ -1340,11 +1341,17 @@ func (r *Registry) tracked(workspace, id string) *server {
 }
 
 func (r *Registry) RefreshTools(ctx context.Context, id, workspace string) ([]Tool, error) {
+	ctx = safefs.WithCatalogRetry(ctx)
 	srv, err := r.server(id, workspace)
 	if err != nil {
 		return nil, err
 	}
-	r.managedTrigger(ctx)
+	if e := r.managedTrigger(ctx); errors.Is(e, safefs.ErrCatalogContention) {
+		return nil, e
+	}
+	if e := ctx.Err(); e != nil {
+		return nil, e
+	}
 	return srv.refreshTools(ctx)
 }
 
@@ -2062,7 +2069,10 @@ func SaveConfigCAS(path string, servers map[string]Config, expected string) (str
 func SaveProjectConfigCAS(path string, servers map[string]Config, expected string) (string, error) {
 	return saveScopeCAS(path, servers, expected, true)
 }
-func saveScopeCAS(path string, servers map[string]Config, expectedDigest string, project bool) (digest string, retErr error) {
+func saveScopeCAS(path string, servers map[string]Config, expectedDigest string, project bool) (string, error) {
+	return safefs.RetryUnpublishedCatalogSave(context.Background(), func() (string, error) { return saveScopeCASOnce(path, servers, expectedDigest, project) })
+}
+func saveScopeCASOnce(path string, servers map[string]Config, expectedDigest string, project bool) (digest string, retErr error) {
 	p := safefs.NewPublication(path, expectedDigest, "")
 	// A validation, lock or CAS failure before PublishDocument cannot have
 	// changed the target or detached a live resource for this invocation.
@@ -2140,6 +2150,13 @@ func saveScopeCAS(path string, servers map[string]Config, expectedDigest string,
 	}
 	defer unlock()
 
+	if used, q, e := writeEnrolledScope(context.Background(), abs, raw, expectedDigest); used {
+		prepublish = false
+		if e != nil {
+			return "", e
+		}
+		return q.Target, nil
+	}
 	b, there, rerr := boundedScopeBytes(abs)
 	if rerr != nil {
 		return "", rerr
@@ -2152,12 +2169,6 @@ func saveScopeCAS(path string, servers map[string]Config, expectedDigest string,
 		return "", ErrConfigConflict
 	}
 	prepublish = false
-	if used, q, e := writeEnrolledScope(context.Background(), abs, raw, expectedDigest); used {
-		if e != nil {
-			return "", e
-		}
-		return q.Target, nil
-	}
 	p, err = safefs.PublishDocument(p, raw)
 	if err != nil {
 		return "", err

@@ -42,6 +42,10 @@ type trustTable struct {
 }
 
 var errTrustUnknown = errors.New("catalog trust authority is not established")
+
+// ErrTrustMembershipUnresolved reports that a vanished member prevents proof
+// of the previous physical trust set. The proposed configuration was not published.
+var ErrTrustMembershipUnresolved = fmt.Errorf("previous trusted workspace membership cannot be verified: %w", errTrustUnknown)
 var errTrustBusy = errors.New("catalog trust transaction is unresolved")
 var errTrustFull = errors.New("catalog trust authority at capacity")
 
@@ -303,6 +307,12 @@ func (t *trustTable) prepare(oldDoc, newDoc string, oldSet, newSet map[string]bo
 	next, e := setWitness(newSet)
 	if e != nil {
 		return e
+	}
+	return t.prepareSets(oldDoc, newDoc, oldSet, newSet, prev, next)
+}
+func (t *trustTable) prepareSets(oldDoc, newDoc string, oldSet, newSet map[string]bool, prev, next string) error {
+	if t.quarantine != 0 || t.prep != nil {
+		return errTrustUnknown
 	}
 	if !safefs.HexWidth(newDoc, 64) || oldDoc != t.doc || prev != t.set {
 		return errTrustUnknown

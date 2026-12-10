@@ -1,9 +1,12 @@
 package config
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -24,7 +27,11 @@ func (j trustJournal) read() (*trustTable, error) {
 	if e != nil {
 		return nil, e
 	}
-	return decodeTrust(b, j.key)
+	t, e := decodeTrust(b, j.key)
+	if e == nil && trustVolatile.Denied(j.key, t.inc) {
+		return nil, errTrustUnknown
+	}
+	return t, e
 }
 func (j trustJournal) store(t *trustTable) error {
 	if t == nil || t.key != j.key {
@@ -69,6 +76,113 @@ func physicalMembership(entries []string, authorityKey string) (map[string]bool,
 	}
 	return keys, nil
 }
+
+var trustVolatile safefs.CatalogProcessFences
+
+func fenceTrust(t *trustTable, store func(*trustTable) error) error {
+	t.quarantine = 1
+	e := store(t)
+	if e != nil {
+		trustVolatile.Remember(t.key, t.inc)
+	}
+	return errors.Join(errTrustUnknown, e)
+}
+
+type membershipObservation struct{ live, missing, spellings map[string]bool }
+
+func observeMembership(raw []byte, present bool, key string, legacy bool) (membershipObservation, error) {
+	o := membershipObservation{map[string]bool{}, map[string]bool{}, map[string]bool{}}
+	if !present {
+		return o, nil
+	}
+	f, e := membershipFile(raw, legacy)
+	if e != nil {
+		return o, e
+	}
+	for _, path := range f.TrustedWorkspaces {
+		if !filepath.IsAbs(path) {
+			continue
+		}
+		path = filepath.Clean(path)
+		o.spellings[path] = true
+		real, e := filepath.EvalSymlinks(path)
+		if errors.Is(e, os.ErrNotExist) {
+			o.missing[path] = true
+			continue
+		}
+		if e != nil {
+			return o, e
+		}
+		id, e := safefs.PhysicalCatalogDirectory(real)
+		if errors.Is(e, os.ErrNotExist) {
+			o.missing[path] = true
+			continue
+		}
+		if e != nil {
+			return o, e
+		}
+		o.live[trustH([]byte("lc.catalog.workspace.v2\x00"+key+"\x00"+id))] = true
+	}
+	return o, nil
+}
+
+// Only a matching digest authenticates a reconstructed previous set. Rows
+// are bounded durable evidence, never inferred paths and never proof of a live grant.
+func (o membershipObservation) prior(t *trustTable, want string, target bool) (map[string]bool, bool) {
+	out := maps.Clone(o.live)
+	if h, _ := setWitness(out); h == want {
+		return out, true
+	}
+	if len(o.missing) == 0 {
+		return nil, false
+	}
+	for i, r := range t.rows {
+		member := r.member
+		if target && t.prep != nil {
+			for _, d := range t.prep.deltas {
+				if d.index == i {
+					member = d.member
+					break
+				}
+			}
+		}
+		if member == 1 {
+			out[r.key] = true
+		}
+	}
+	h, e := setWitness(out)
+	return out, e == nil && h == want
+}
+func (t *trustTable) prepareObservation(oldDoc, newDoc string, old, next membershipObservation) error {
+	before, ok := old.prior(t, t.set, false)
+	if !ok { // no data can recover an opaque untracked key from a single hash
+		if len(old.missing) == 0 {
+			return errTrustUnknown
+		}
+		if !maps.Equal(old.spellings, next.spellings) || !maps.Equal(old.missing, next.missing) || !maps.Equal(old.live, next.live) {
+			return ErrTrustMembershipUnresolved
+		}
+		rows := map[string]bool{}
+		for _, r := range t.rows {
+			if r.member == 1 {
+				rows[r.key] = true
+			}
+		}
+		return t.prepareSets(oldDoc, newDoc, rows, rows, t.set, t.set)
+	}
+	after := maps.Clone(next.live)
+	if len(next.missing) > 0 { // no new unresolved name can confer a grant
+		if !maps.Equal(old.missing, next.missing) {
+			return errTrustUnknown
+		}
+		for k := range before {
+			if !old.live[k] {
+				after[k] = true
+			}
+		}
+	}
+	return t.prepare(oldDoc, newDoc, before, after)
+}
 func scopeDoc(path string) ([]byte, bool, error) {
 	p, e := safefs.PinCatalogDocument(path)
 	if e != nil {
@@ -78,14 +192,43 @@ func scopeDoc(path string) ([]byte, bool, error) {
 	return p.Read(maxFileBytes)
 }
 func planMembership(raw []byte, present bool, key string) (map[string]bool, error) {
+	return planMembershipMode(raw, present, key, false)
+}
+func planMembershipMode(raw []byte, present bool, key string, legacy bool) (map[string]bool, error) {
 	if !present {
 		return map[string]bool{}, nil
 	}
-	f, e := Parse(raw)
+	f, e := membershipFile(raw, legacy)
 	if e != nil {
 		return nil, e
 	}
 	return physicalMembership(f.TrustedWorkspaces, key)
+}
+
+// Parse the retired field only for the migration's fingerprinted preimage (or
+// that exact prepared preimage on recovery). Normal config parsing is unchanged.
+func membershipFile(raw []byte, legacy bool) (File, error) {
+	f, e := Parse(raw)
+	if !legacy || !errors.Is(e, ErrSubagentModelRetired) {
+		return f, e
+	}
+	v, er := decodeGeneric(bytes.TrimPrefix(raw, []byte("\xef\xbb\xbf")))
+	if er != nil {
+		return File{}, er
+	}
+	obj, ok := v.(map[string]any)
+	if !ok {
+		return File{}, ErrInvalidConfig
+	}
+	if _, ok = obj["subagentModel"].(string); !ok {
+		return File{}, ErrInvalidConfig
+	}
+	delete(obj, "subagentModel")
+	b, er := json.Marshal(obj)
+	if er != nil {
+		return File{}, er
+	}
+	return Parse(b)
 }
 func (j trustJournal) bootstrap(doc, set string) error {
 	raw, e := j.lock.ReadAuthority("trust.v2")
@@ -108,6 +251,9 @@ func (j trustJournal) save(ctx context.Context, path string, newRaw []byte, expe
 	return j.saveWith(ctx, path, newRaw, expected, trustWrites{safefs.PublishDocument, j.store})
 }
 func (j trustJournal) saveWith(ctx context.Context, path string, newRaw []byte, expected string, w trustWrites) (safefs.Publication, error) {
+	return j.saveWithMode(ctx, path, newRaw, expected, w, false)
+}
+func (j trustJournal) saveWithMode(ctx context.Context, path string, newRaw []byte, expected string, w trustWrites, legacyMigration bool) (safefs.Publication, error) {
 	p := safefs.NewPublication(path, expected, Digest(newRaw))
 	eb := func(phase string, err error) (safefs.Publication, error) { return p, p.Rejected(phase, err) }
 	if err := ctx.Err(); err != nil {
@@ -121,23 +267,32 @@ func (j trustJournal) saveWith(ctx context.Context, path string, newRaw []byte, 
 	if present {
 		prevDigest = Digest(old)
 	}
-	if prevDigest != expected {
-		return p, p.Conflict(ErrConflict)
-	}
 	t, e := j.read()
 	if e != nil {
 		return eb("read-trust", e)
 	}
-	oldSet, e := planMembership(old, present, j.key)
+	prevDoc, targetDoc := docWitness(old, present), docWitness(newRaw, true)
+	if t.quarantine != 0 {
+		return eb("quarantined", errTrustUnknown)
+	}
+	if (t.prep == nil && prevDoc != t.doc) || (t.prep != nil && prevDoc != t.prep.prevDoc && prevDoc != t.prep.targetDoc) {
+		return eb("observed-trust-drift", fenceTrust(t, w.store))
+	}
+	if prevDigest != expected {
+		return p, p.Conflict(ErrConflict)
+	}
+	if t.prep != nil {
+		return eb("prepare-trust", errTrustBusy)
+	}
+	before, e := observeMembership(old, present, j.key, legacyMigration)
 	if e != nil {
 		return eb("previous-membership", e)
 	}
-	newSet, e := planMembership(newRaw, true, j.key)
+	after, e := observeMembership(newRaw, true, j.key, false)
 	if e != nil {
 		return eb("target-membership", e)
 	}
-	prevDoc, targetDoc := docWitness(old, present), docWitness(newRaw, true)
-	if e = t.prepare(prevDoc, targetDoc, oldSet, newSet); e != nil {
+	if e = t.prepareObservation(prevDoc, targetDoc, before, after); e != nil {
 		return eb("prepare-trust", e)
 	}
 	q := t.prep.txn
@@ -212,24 +367,30 @@ func (j trustJournal) recover(ctx context.Context, path string) error {
 		return e
 	}
 	doc := docWitness(raw, present)
-	if t.prep == nil && t.doc != doc {
-		t.quarantine = 1
-		return errors.Join(errTrustUnknown, j.store(t))
-	}
-	keys, e := planMembership(raw, present, j.key)
-	if e != nil {
-		return e
-	}
-	d, e := setWitness(keys)
-	if e != nil {
-		return e
+	if (t.prep == nil && t.doc != doc) || (t.prep != nil && doc != t.prep.prevDoc && doc != t.prep.targetDoc) {
+		return fenceTrust(t, j.store)
 	}
 	if t.prep == nil {
-		if doc != t.doc || d != t.set {
-			t.quarantine = 1
-			return errors.Join(errTrustUnknown, j.store(t))
+		obs, e := observeMembership(raw, present, j.key, false)
+		if e != nil {
+			return e
+		}
+		if _, ok := obs.prior(t, t.set, false); !ok {
+			return errTrustUnknown
 		}
 		return nil
+	} // No enrollment or grant from reconstructed historical keys.
+	obs, e := observeMembership(raw, present, j.key, doc == t.prep.prevDoc)
+	if e != nil {
+		return e
+	}
+	target := doc == t.prep.targetDoc
+	d := t.prep.prevSet
+	if target {
+		d = t.prep.targetSet
+	}
+	if _, ok := obs.prior(t, d, target); !ok && !(len(obs.missing) > 0 && t.prep.kind == 1) {
+		return errTrustUnknown
 	}
 	q := t.prep.txn
 	switch t.decision {

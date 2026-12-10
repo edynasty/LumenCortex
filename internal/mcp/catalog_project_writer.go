@@ -75,18 +75,18 @@ func fixedScopeSnapshot(pin *safefs.PinnedCatalogDocument) (map[string]Config, s
 }
 func fixedProjectPublish(pin *safefs.PinnedCatalogDocument, fixed string, raw []byte, expected string) (string, error) {
 	p := safefs.NewPublication(fixed, expected, configDigest(raw))
+	if used, q, e := writeEnrolledScopeKind(context.Background(), fixed, raw, expected, 1); used {
+		if e != nil {
+			return "", e
+		}
+		return q.Target, nil
+	}
 	_, actual, e := fixedScopeSnapshot(pin)
 	if e != nil {
 		return "", p.Rejected("physical-project", e)
 	}
 	if actual != expected {
 		return "", p.Conflict(ErrConfigConflict)
-	}
-	if used, q, e := writeEnrolledScopeKind(context.Background(), fixed, raw, expected, 1); used {
-		if e != nil {
-			return "", e
-		}
-		return q.Target, nil
 	}
 	q, e := pin.Publish(p, raw)
 	if e != nil {

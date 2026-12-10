@@ -432,6 +432,9 @@ func (r *Root) TryCatalogLease(path string, bootstrap, stage bool) (*CatalogLeas
 		return failed(err)
 	}
 	if err = unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		if !bootstrap && !stage && (name == "root.lock" || name == "scope.lock" || name == "trust.lock") && (errors.Is(err, unix.EWOULDBLOCK) || errors.Is(err, unix.EAGAIN)) {
+			err = errors.Join(ErrCatalogContention, err)
+		}
 		return failed(err)
 	}
 	if err = exactCatalogFile(pfd, name, fd); err != nil {

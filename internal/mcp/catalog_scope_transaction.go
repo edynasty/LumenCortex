@@ -31,11 +31,12 @@ func (j rootJournal) saveScope(ctx context.Context, target []byte, expected stri
 	if e != nil {
 		return before("validate", e)
 	}
-	guards, e := j.docs.hold()
+	guards, x, e := j.acquireWork(ctx, -1)
 	if e != nil {
 		return before("document-locks", e)
 	}
 	defer guards.close()
+	defer x.lock.Close()
 	l := guards.byKind[0]
 	t := l.t
 	old, oldDigest, e := readBoundedScopeDocument(src.doc)
@@ -53,11 +54,6 @@ func (j rootJournal) saveScope(ctx context.Context, target []byte, expected stri
 	q := t.prep
 	txn := unum(q.txn)
 	p.Transaction = t.inc + ":" + q.txn
-	x, e := j.open(ctx)
-	if e != nil {
-		return before("root-lock", e)
-	}
-	defer x.lock.Close()
 	// Compute the whole in-memory bounded local root delta before persisting
 	// any prepare. Pending retirement in an affected lane is not overwritten.
 	for _, v := range x.r.slots {
@@ -162,11 +158,12 @@ func (j rootJournal) reconcileScopeKind(ctx context.Context, k int) error {
 	if j.docs == nil {
 		return errNoDeploymentGate
 	}
-	g, e := j.docs.holdFor(k)
+	g, x, e := j.acquireWork(ctx, k)
 	if e != nil {
 		return e
 	}
 	defer g.close()
+	defer x.lock.Close()
 	l := g.byKind[k]
 	t := l.t
 	if t.prep == nil {
@@ -187,11 +184,6 @@ func (j rootJournal) reconcileScopeKind(ctx context.Context, k int) error {
 	if present {
 		doc = chash(append([]byte("lc.catalog.config.v2\x00\x01"), raw...))
 	}
-	x, e := j.open(ctx)
-	if e != nil {
-		return e
-	}
-	defer x.lock.Close()
 	switch t.state {
 	case 1:
 		if doc != q.prev {

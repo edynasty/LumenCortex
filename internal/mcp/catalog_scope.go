@@ -170,7 +170,7 @@ func (s *scopeTableV2) prepare(oldDoc, newDoc string, old, next map[string]Confi
 		return errAuthorityUnknown
 	}
 	if s.current != oldDoc {
-		return ErrConfigConflict
+		return errAuthorityUnknown
 	}
 	if !hx(newDoc, 64) || len(next) > MaxServers || len(old) != len(s.rows) {
 		return errAuthorityUnknown
@@ -298,7 +298,11 @@ func (p *catalogDocPair) acquire(recoveryKind int, partial bool) (*docLeasePair,
 	}
 	l := &docLeasePair{order: [2]int{0, 1}, workspace: p[0].executionWorkspace}
 	if src := p[0].trust; src != nil {
-		l.trust, l.trustErr = src.Hold(context.Background())
+		l.trust, l.trustErr = src.TryHold(context.Background())
+		if errors.Is(l.trustErr, safefs.ErrCatalogContention) {
+			l.close()
+			return nil, l.trustErr
+		}
 	}
 
 	if p[1].key < p[0].key {
@@ -308,7 +312,7 @@ func (p *catalogDocPair) acquire(recoveryKind int, partial bool) (*docLeasePair,
 	for _, k := range l.order {
 		s, e := p[k].readFor(k == recoveryKind)
 		if e != nil {
-			if partial && k != recoveryKind {
+			if partial && k != recoveryKind && !errors.Is(e, safefs.ErrCatalogContention) {
 				failures = append(failures, e)
 				continue
 			}
@@ -427,7 +431,7 @@ func (s scopeProofSource) readFor(recovery bool) (lockedScope, error) {
 	if e == nil {
 		t, e = readScopeV2(b, s.key)
 	}
-	if e == nil && (t.kind != s.kind || t.quarantine != 0 || t.prep != nil && !recovery) {
+	if e == nil && (scopeVolatile.Denied(t.key, t.inc) || t.kind != s.kind || t.quarantine != 0 || t.prep != nil && !recovery) {
 		e = errAuthorityUnknown
 	}
 	if e != nil {
@@ -461,8 +465,7 @@ func (s scopeProofSource) readFor(recovery bool) (lockedScope, error) {
 		// This was a verified settled table. A directly observed unmatched
 		// document is not a reversible formatting guess: preserve rows and
 		// fence this incarnation persistently; no automatic owner repair.
-		t.quarantine = 1
-		er := (lockedScope{l, t}).persist()
+		er := fenceScope(lockedScope{l, t})
 		l.Close()
 		return lockedScope{}, errors.Join(errAuthorityUnknown, er)
 	}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/edynasty/LumenCortex/internal/safefs"
 	"io"
 	"net"
 	"os/exec"
@@ -607,7 +608,8 @@ func (s *server) finishStart(ctx context.Context, done chan struct{}, cfg Config
 	}
 	defer releaseReservation()
 
-	origin := s.captureDiscovery(cfg, gen, 0)
+	ctx = safefs.WithCatalogRetry(ctx)
+	origin := s.captureDiscovery(ctx, cfg, gen, 0)
 	started, err := s.start(ctx, cfg, workspace, gen)
 
 	if errors.Is(err, shell.ErrCleanup) && s.registry != nil {
@@ -764,7 +766,7 @@ func (s *server) finishStart(ctx context.Context, done chan struct{}, cfg Config
 	}
 	if !pendingInvalid {
 		if shouldPersistStartup {
-			_ = s.flushCatalogPersistence(startTicket)
+			_ = s.flushCatalogPersistenceContext(ctx, startTicket)
 		} else if waitRetireCh != nil {
 			_ = s.waitAndFlushRetirement(waitRetireCh, startTicket)
 		}
@@ -936,7 +938,7 @@ func (s *server) ensureAutoRefreshLocked(instanceID, gen uint64) {
 
 // startFetchLocked allocates and launches one new shared catalog fetch under s.mu after the caller
 // has verified capacity (len(s.inFlightFetches) < maxInFlightCatalogFetches). Caller holds s.mu.
-func (s *server) startFetchLocked(client session, instanceID, gen uint64, cfg Config) *catalogRefreshOp {
+func (s *server) startFetchLocked(ctx context.Context, client session, instanceID, gen uint64, cfg Config) *catalogRefreshOp {
 	lctx := s.ensureLifecycleCtxLocked()
 	s.nextFetchSeq++
 	op := &catalogRefreshOp{
@@ -953,7 +955,7 @@ func (s *server) startFetchLocked(client session, instanceID, gen uint64, cfg Co
 	}
 	s.inFlightFetches[op] = struct{}{}
 	s.broadcastFetchChangedLocked()
-	go s.runSharedFetch(lctx, client, op)
+	go s.runSharedFetch(safefs.InheritCatalogRetry(lctx, ctx), client, op)
 	return op
 }
 
@@ -993,7 +995,7 @@ func (s *server) acquireOrStartFetch(ctx context.Context, client session, instan
 			return op, minFetchSeq, nil
 		}
 		if len(s.inFlightFetches) < maxInFlightCatalogFetches {
-			op := s.startFetchLocked(client, instanceID, gen, cfg)
+			op := s.startFetchLocked(ctx, client, instanceID, gen, cfg)
 			s.mu.Unlock()
 			return op, minFetchSeq, nil
 		}
@@ -1039,9 +1041,9 @@ func (s *server) runSharedFetch(lifecycleCtx context.Context, client session, op
 	}()
 
 	stepCtx, stepCancel := context.WithTimeout(lifecycleCtx, DefaultCatalogTimeout)
-	origin := s.captureDiscovery(op.cfg, op.gen, op.fetchSeq)
+	defer stepCancel()
+	origin := s.captureDiscovery(stepCtx, op.cfg, op.gen, op.fetchSeq)
 	tools, err := fetchClientTools(stepCtx, client)
-	stepCancel()
 
 	var trustSeq uint64
 	var trusted bool
@@ -1213,7 +1215,7 @@ func (s *server) runSharedFetch(lifecycleCtx context.Context, client session, op
 	}
 
 	if shouldPersist {
-		op.persistErr = s.flushCatalogPersistence(ticket)
+		op.persistErr = s.flushCatalogPersistenceContext(stepCtx, ticket)
 	} else if waitRetireCh != nil {
 		op.persistErr = s.waitAndFlushRetirement(waitRetireCh, ticket)
 	}
@@ -1418,6 +1420,9 @@ func (s *server) waitAndFlushRetirement(waitCh <-chan struct{}, ticket catalogWr
 // re-evaluates the single unified predicate, executes either checked retirement (empty) or atomic
 // Rename (non-empty), and advances disk commit witnesses and server persisted revisions atomically.
 func (s *server) flushCatalogPersistence(ticket catalogWriteTicket) error {
+	return s.flushCatalogPersistenceContext(context.Background(), ticket)
+}
+func (s *server) flushCatalogPersistenceContext(ctx context.Context, ticket catalogWriteTicket) error {
 	ended := false
 	endWaiterLocked := func() {
 		if !ended {
@@ -1441,7 +1446,7 @@ func (s *server) flushCatalogPersistence(ticket catalogWriteTicket) error {
 	}
 
 	if d := s.registry.managed.Load(); d != nil {
-		return s.flushManaged(d, ticket)
+		return s.flushManaged(ctx, d, ticket)
 	}
 	if s.registry.liveOnly.Load() {
 		return nil
