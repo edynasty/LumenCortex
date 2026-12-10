@@ -1,0 +1,90 @@
+{
+  "schema_version": "1.0",
+  "updated_at_utc": "2026-12-10T15:46:31Z",
+  "executor": {
+    "agent": "Gemini 4 Neon High",
+    "effort": "high"
+  },
+  "candidate": {
+    "branch": "fix/core-runtime-reliability-astra-20261210",
+    "source_commit": "058e1e2b41952e8f30125f30654cc619685c6c09",
+    "source_tree": "6832c9749dfe884750802074cc08fbb92be0c06e",
+    "astra_evidence_commit": "3f4452438f36ad5f45aaa624b7c7687b98400da5",
+    "baseline_d5_commit": "d7711826c91ff487d1f6d6e4ca9d99aecf95159b",
+    "hp2_integration_anchor": "604db79988d06eabe055a69958cd40dfa9d00e5a",
+    "main_head_observed": "955e3f2a5cdd25088c7660c09d31521c3739d421"
+  },
+  "gates": {
+    "d5_f4_r2": {
+      "status": "CLOSED_AND_PUBLISHED",
+      "commit": "d7711826c91ff487d1f6d6e4ca9d99aecf95159b"
+    },
+    "runtime_targeted_independent_review": {
+      "status": "CORE_RUNTIME_NEON_TARGETED_INDEPENDENT_PASS",
+      "manifest_sha256": "3e7146af73be7096a079a8a0174c78a2403b6f3832169cb29b73f0777696c1fa"
+    },
+    "runtime_checkpoint_retention_remediation": {
+      "status": "PASS_CLOSED",
+      "commit": "058e1e2b41952e8f30125f30654cc619685c6c09"
+    },
+    "runtime_full_normal": {
+      "status": "PASS",
+      "command": "CGO_ENABLED=1 go test -json -count=1 -timeout=75m ./runtime",
+      "package_elapsed_s": 1011.93,
+      "wall_elapsed_s": 1013.029,
+      "inventory": 969,
+      "pass": 942,
+      "fail": 0,
+      "skip": 27,
+      "subtests_pass": 551,
+      "cr19_tests_pass": "71/71"
+    },
+    "runtime_full_race": {
+      "status": "PASS",
+      "command": "CGO_ENABLED=1 go test -json -race -count=1 -timeout=90m ./runtime",
+      "package_elapsed_s": 1539.131,
+      "wall_elapsed_s": 1554.514,
+      "inventory": 969,
+      "pass": 942,
+      "fail": 0,
+      "skip": 27,
+      "subtests_pass": 551,
+      "data_race_warnings": 0,
+      "cr19_tests_pass": "71/71"
+    },
+    "runtime_full_gate": {
+      "status": "CLOSED_VERIFIED_ON_DARWIN_ARM64",
+      "prior_hold": "RUNTIME_REGRESSION_UNRESOLVED",
+      "note": "Closed cleanly via unfiltered Normal and Race PASS on clean export of 058e1e2b without filters or test changes."
+    },
+    "full_repository_normal": {
+      "status": "NOT_RUN"
+    },
+    "full_repository_race": {
+      "status": "NOT_RUN"
+    },
+    "hosted_ci": {
+      "status": "NOT_RUN"
+    },
+    "native_linux": {
+      "status": "NOT_RUN"
+    },
+    "native_windows": {
+      "status": "NOT_RUN"
+    },
+    "hp2_integration": {
+      "status": "NOT_INTEGRATED",
+      "anchor_commit": "604db79988d06eabe055a69958cd40dfa9d00e5a",
+      "note": "Runtime Darwin gate prerequisite is now closed on 058e1e2b; HP2 integration itself awaits explicit Planner authorization."
+    },
+    "deployment_admission": {
+      "status": "BLOCKED"
+    },
+    "main_merge": {
+      "status": "NOT_AUTHORIZED"
+    },
+    "release": {
+      "status": "NOT_AUTHORIZED"
+    }
+  }
+}

@@ -1,0 +1,720 @@
+{
+  "schema_version": "1.0",
+  "generated_at_utc": "2026-12-10T15:46:31Z",
+  "executor": {
+    "agent": "Gemini 4 Neon High",
+    "effort": "high",
+    "role": "Independent Runtime engineering reviewer & final gate executor"
+  },
+  "candidate": {
+    "source_commit": "058e1e2b41952e8f30125f30654cc619685c6c09",
+    "source_tree": "6832c9749dfe884750802074cc08fbb92be0c06e",
+    "baseline_commit": "d7711826c91ff487d1f6d6e4ca9d99aecf95159b",
+    "astra_evidence_commit": "3f4452438f36ad5f45aaa624b7c7687b98400da5",
+    "hp2_integration_anchor": "604db79988d06eabe055a69958cd40dfa9d00e5a",
+    "main_head_observed": "955e3f2a5cdd25088c7660c09d31521c3739d421",
+    "execution_source": "Clean git archive export of 058e1e2b41952e8f30125f30654cc619685c6c09 in /tmp/lc-neon-rt-final-058e1e2b (deleted after Race completion)"
+  },
+  "static_inventory": {
+    "file": "raw_logs/00_static_inventory.txt",
+    "bytes": 44588,
+    "sha256": "13771e921b0defc2115bec897e5055c219ade6e948ce7d7e52108322696cf8f0",
+    "test_count": 969,
+    "includes_cr19_target": true
+  },
+  "gates": {
+    "runtime_full_normal": {
+      "gate": "runtime_full_normal",
+      "status": "PASS",
+      "command": "CGO_ENABLED=1 go test -json -count=1 -timeout=75m ./runtime",
+      "start_utc": "2026-12-10T15:02:47Z",
+      "end_utc": "2026-12-10T15:19:40Z",
+      "wall_elapsed_s": 1013.029,
+      "package_elapsed_s": 1011.93,
+      "exit_code": 0,
+      "package_outcome": "pass",
+      "packages": [
+        "github.com/edynasty/LumenCortex/runtime"
+      ],
+      "raw_jsonl": {
+        "file": "raw_logs/01_runtime_full_normal.jsonl",
+        "bytes": 1415899,
+        "sha256": "6c19a3eaeeb4d6332c553938a62aa1ac8f41b595d86a9f10ca235d74ca4cc637"
+      },
+      "stderr": {
+        "file": "raw_logs/01_runtime_full_normal.stderr.txt",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "meta_file": {
+        "file": "raw_logs/01_runtime_full_normal.meta.json",
+        "bytes": 567,
+        "sha256": "6061181cb0188603e96f951c81eaebc0462284102e1c0eeee15e7a36fa676044"
+      },
+      "environment": {
+        "go_version": "go version go1.26.5 darwin/arm64",
+        "go_env": {
+          "CGO_ENABLED": "1",
+          "GOOS": "darwin",
+          "GOARCH": "arm64"
+        },
+        "uname": "macOS-27.0.1-arm64-arm-64bit",
+        "ulimit_n": "1048575"
+      },
+      "inventory_reconciliation": {
+        "static_inventory_count": 969,
+        "executed_top_level_outcomes": 969,
+        "missing_from_execution": [],
+        "unexpected_top_level_tests": []
+      },
+      "top_level_counts": {
+        "pass": 942,
+        "fail": 0,
+        "skip": 27
+      },
+      "subtest_counts": {
+        "pass": 551,
+        "fail": 0,
+        "skip": 0
+      },
+      "reported_data_race_warnings": 0,
+      "non_json_lines": 0,
+      "legitimate_skips": [
+        {
+          "test": "TestAgentLoopDebugsRealDelve",
+          "elapsed_s": 0,
+          "reason": "dap_agent_delve_test.go:213: set LC_TEST_DELVE for the real adapter"
+        },
+        {
+          "test": "TestAgentLoopDebugsRealLLDB",
+          "elapsed_s": 0,
+          "reason": "dap_agent_lldb_test.go:348: set LC_TEST_LLDB for the real adapter"
+        },
+        {
+          "test": "TestAgentScientificWorkflowPassesIndependentCheckAfterLanguageRoundTrip",
+          "elapsed_s": 0,
+          "reason": "eval_science_test.go:154: set LCX_TEST_PYTHON to a Python with NumPy/SciPy/Matplotlib; dependencies are never installed by this test"
+        },
+        {
+          "test": "TestCapabilityExecutionArms",
+          "elapsed_s": 0,
+          "reason": "capability_experiment_test.go:19: explicit deterministic experiment"
+        },
+        {
+          "test": "TestDebugEngineRealGrantRevocationAndDurableEvents",
+          "elapsed_s": 0,
+          "reason": "dap_debugger_test.go:17: set LC_TEST_LLDB for real adapter"
+        },
+        {
+          "test": "TestDebugEngineRealPreparedAttach",
+          "elapsed_s": 0,
+          "reason": "dap_attach_test.go:18: set LC_TEST_LLDB"
+        },
+        {
+          "test": "TestDelveExceptionStop",
+          "elapsed_s": 0,
+          "reason": "dap_agent_delve_test.go:258: set LC_TEST_DELVE for the real adapter"
+        },
+        {
+          "test": "TestFailedChildStartRevokesTheSharedKernelGrant",
+          "elapsed_s": 0,
+          "reason": "eval_integration_test.go:196: LCX_TEST_PYTHON is not set: the shared-kernel scenario needs a Python runtime"
+        },
+        {
+          "test": "TestFakeDAPAdapterHelper",
+          "elapsed_s": 0,
+          "reason": "dap_e1_test.go:26: only runs as a fake DAP adapter child"
+        },
+        {
+          "test": "TestHelperChildRecoveryGrantCrash",
+          "elapsed_s": 0,
+          "reason": "child_recovery_grant_unix_test.go:33: helper process only"
+        },
+        {
+          "test": "TestHelperCognitionPosture",
+          "elapsed_s": 0,
+          "reason": "cognition_posture_process_test.go:72: cognition posture helper process only"
+        },
+        {
+          "test": "TestHelperCrashAfterATool",
+          "elapsed_s": 0,
+          "reason": "crash_combined_unix_test.go:32: helper process only"
+        },
+        {
+          "test": "TestHelperCrashAtRequestPoint",
+          "elapsed_s": 0,
+          "reason": "request_crash_unix_test.go:38: helper process only"
+        },
+        {
+          "test": "TestHelperCrashAtToolPoint",
+          "elapsed_s": 0,
+          "reason": "execution_crash_unix_test.go:52: helper process only"
+        },
+        {
+          "test": "TestHelperCrossProcess",
+          "elapsed_s": 0,
+          "reason": "crossprocess_unix_test.go:103: helper process only"
+        },
+        {
+          "test": "TestHelperE1JobEngine",
+          "elapsed_s": 0,
+          "reason": "jobs_e1_process_unix_test.go:48: owner child of TestE1EngineProcess only"
+        },
+        {
+          "test": "TestHelperHoldRun",
+          "elapsed_s": 0,
+          "reason": "runlock_process_unix_test.go:31: helper process only"
+        },
+        {
+          "test": "TestHelperKillDuringDeletion",
+          "elapsed_s": 0,
+          "reason": "deletion_crash_unix_test.go:28: helper process only"
+        },
+        {
+          "test": "TestHelperNativeChildRecoveryOwner",
+          "elapsed_s": 0,
+          "reason": "lifecycle_child_reconciliation_unix_test.go:27: helper process only"
+        },
+        {
+          "test": "TestHelperOpenWorkspace",
+          "elapsed_s": 0,
+          "reason": "state_test.go:546: helper process only"
+        },
+        {
+          "test": "TestHelperPausedEffectInspection",
+          "elapsed_s": 0,
+          "reason": "lifecycle_effect_inspection_unix_test.go:102: helper process only"
+        },
+        {
+          "test": "TestHelperRuntimeMCPServer",
+          "elapsed_s": 0,
+          "reason": "execution_test.go:35: helper process only"
+        },
+        {
+          "test": "TestP2OpusF01EngineCloseSlowReaderChild",
+          "elapsed_s": 0,
+          "reason": "p2_opus_f01_event_close_test.go:87: child body; driven by TestP2OpusF01EngineCloseSlowReaderProcess"
+        },
+        {
+          "test": "TestRealLLDBAdapterCrashIsLost",
+          "elapsed_s": 0,
+          "reason": "dap_real_test.go:74: set LC_TEST_LLDB for the real adapter"
+        },
+        {
+          "test": "TestRealLLDBExceptionStopCarriesInfo",
+          "elapsed_s": 0,
+          "reason": "dap_real_test.go:18: set LC_TEST_LLDB for the real adapter"
+        },
+        {
+          "test": "TestScenarioCExecutionChildSharedKernelAndReview",
+          "elapsed_s": 0,
+          "reason": "verification_flow_test.go:222: LCX_TEST_PYTHON is not set: the shared-kernel scenario needs a Python runtime"
+        },
+        {
+          "test": "TestT1PerfBaseline",
+          "elapsed_s": 0,
+          "reason": "t1_perf_test.go:80: measurement only: set LCX_T1_PERF=1"
+        }
+      ],
+      "cr19_summary": {
+        "total_cr19_top_level_tests": 71,
+        "cr19_pass_count": 71,
+        "cr19_fail_count": 0,
+        "cr19_skip_count": 0,
+        "neon_adversarial_probes_refused_pre_effect": {
+          "outcome": "pass",
+          "elapsed": 1.84
+        },
+        "neon_adversarial_probes_subtests": {
+          "TestCR19ScopeClosure_NeonAdversarialProbesRefusedPreEffect/P1_no_rollback_kidnap_of_third_object": {
+            "outcome": "pass",
+            "elapsed": 0.61
+          },
+          "TestCR19ScopeClosure_NeonAdversarialProbesRefusedPreEffect/P2_no_cross_workspace_stranding": {
+            "outcome": "pass",
+            "elapsed": 0.62
+          },
+          "TestCR19ScopeClosure_NeonAdversarialProbesRefusedPreEffect/P3_P4_no_stale_path_or_vault_reentry_on_explicit_restore": {
+            "outcome": "pass",
+            "elapsed": 0.61
+          }
+        }
+      },
+      "focus_checkpoint_and_cr19_tests": {
+        "TestCR19ScopeClosure_NeonAdversarialProbesRefusedPreEffect": {
+          "outcome": "pass",
+          "elapsed": 1.84
+        },
+        "TestNativeChildRetentionAndLateResumeAfterDeletion": {
+          "outcome": "pass",
+          "elapsed": 0.71
+        },
+        "TestChildStopCheckpointOwnershipBoundary": {
+          "outcome": "pass",
+          "elapsed": 0.31
+        },
+        "TestChildStopCheckpointAfterRelease": {
+          "outcome": "pass",
+          "elapsed": 0.57
+        },
+        "TestChildStopCheckpointPersistenceFailure": {
+          "outcome": "pass",
+          "elapsed": 0.33
+        }
+      },
+      "top_20_slowest_tests": [
+        {
+          "test": "TestCrossProcessBusyIsAStorageFailure",
+          "elapsed_s": 40.5,
+          "outcome": "pass"
+        },
+        {
+          "test": "TestCognitionCheckFailureAndRealRevalidationDeadline",
+          "elapsed_s": 20.4,
+          "outcome": "pass"
+        },
+        {
+          "test": "TestSolBatchD5Exec01MCPExecutionBoundaryEnforcement",
+          "elapsed_s": 18.41,
+          "outcome": "pass"
+        },
+        {
+          "test": "TestCognitionFiveAssertionSupportBoundaries",
+          "elapsed_s": 14.17,
+          "outcome": "pass"
+        },
+        {
+          "test": "TestCrossProcessFenceIsLinearizedWithAdmission",
+          "elapsed_s": 13.35,
+          "outcome": "pass"
+        },
+        {
+          "test": "TestCrossProcessRevocationIsLinearizedWithAdmission",
+          "elapsed_s": 13.11,
+          "outcome": "pass"
+        },
+        {
+          "test": "TestCrossFindingRegression",
+          "elapsed_s": 12.54,
+          "outcome": "pass"
+        },
+        {
+          "test": "TestFableRequeueOfCoBatchedSourceIsIdempotent",
+          "elapsed_s": 11.55,
+          "outcome": "pass"
+        },
+        {
+          "test": "TestFableCoBatchedSourceRecoversAfterWithdrawal",
+          "elapsed_s": 11.5,
+          "outcome": "pass"
+        },
+        {
+          "test": "TestIndependentFreshAtUse",
+          "elapsed_s": 11.14,
+          "outcome": "pass"
+        },
+        {
+          "test": "TestExperienceA2MCPReplayEligibilityFailClosedAndVerifiedControls",
+          "elapsed_s": 10.67,
+          "outcome": "pass"
+        },
+        {
+          "test": "TestConcurrentAppliesAreSerializedOnTheTarget",
+          "elapsed_s": 10.61,
+          "outcome": "pass"
+        },
+        {
+          "test": "TestCognitionR2CompoundRecovery",
+          "elapsed_s": 10.32,
+          "outcome": "pass"
+        },
+        {
+          "test": "TestExperienceErasedWithItsOwnerIsNotExtractedAgain",
+          "elapsed_s": 10.05,
+          "outcome": "pass"
+        },
+        {
+          "test": "TestCognitionPrivacySIGKILLRecovery",
+          "elapsed_s": 9.44,
+          "outcome": "pass"
+        },
+        {
+          "test": "TestCognitionWorkUnitFailureDefinitionAndApprovalIsolation",
+          "elapsed_s": 9.01,
+          "outcome": "pass"
+        },
+        {
+          "test": "TestIndependentBatchCap",
+          "elapsed_s": 8.93,
+          "outcome": "pass"
+        },
+        {
+          "test": "TestCognitionWorkUnitFailureEpisodeInterleaving",
+          "elapsed_s": 8.66,
+          "outcome": "pass"
+        },
+        {
+          "test": "TestReviewExperienceActionsObserveLiveWorkflow",
+          "elapsed_s": 8.63,
+          "outcome": "pass"
+        },
+        {
+          "test": "TestMCPIdleTimerSparesInFlightCall",
+          "elapsed_s": 8.07,
+          "outcome": "pass"
+        }
+      ]
+    },
+    "runtime_full_race": {
+      "gate": "runtime_full_race",
+      "status": "PASS",
+      "command": "CGO_ENABLED=1 go test -json -race -count=1 -timeout=90m ./runtime",
+      "start_utc": "2026-12-10T15:20:01Z",
+      "end_utc": "2026-12-10T15:45:55Z",
+      "wall_elapsed_s": 1554.514,
+      "package_elapsed_s": 1539.131,
+      "exit_code": 0,
+      "package_outcome": "pass",
+      "packages": [
+        "github.com/edynasty/LumenCortex/runtime"
+      ],
+      "raw_jsonl": {
+        "file": "raw_logs/02_runtime_full_race.jsonl",
+        "bytes": 1415914,
+        "sha256": "09be9737f31b2cae4a1fb5a4dcaa7c1fa7366eab58690590ebe161eadf4c31c4"
+      },
+      "stderr": {
+        "file": "raw_logs/02_runtime_full_race.stderr.txt",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "meta_file": {
+        "file": "raw_logs/02_runtime_full_race.meta.json",
+        "bytes": 571,
+        "sha256": "b1c10fc3a348c7534a80bdc37ad26d4c616137cb9141a09cc2a1c0a82ad4c4d3"
+      },
+      "environment": {
+        "go_version": "go version go1.26.5 darwin/arm64",
+        "go_env": {
+          "CGO_ENABLED": "1",
+          "GOOS": "darwin",
+          "GOARCH": "arm64"
+        },
+        "uname": "macOS-27.0.1-arm64-arm-64bit",
+        "ulimit_n": "1048575"
+      },
+      "inventory_reconciliation": {
+        "static_inventory_count": 969,
+        "executed_top_level_outcomes": 969,
+        "missing_from_execution": [],
+        "unexpected_top_level_tests": []
+      },
+      "top_level_counts": {
+        "pass": 942,
+        "fail": 0,
+        "skip": 27
+      },
+      "subtest_counts": {
+        "pass": 551,
+        "fail": 0,
+        "skip": 0
+      },
+      "reported_data_race_warnings": 0,
+      "non_json_lines": 0,
+      "legitimate_skips": [
+        {
+          "test": "TestAgentLoopDebugsRealDelve",
+          "elapsed_s": 0,
+          "reason": "dap_agent_delve_test.go:213: set LC_TEST_DELVE for the real adapter"
+        },
+        {
+          "test": "TestAgentLoopDebugsRealLLDB",
+          "elapsed_s": 0,
+          "reason": "dap_agent_lldb_test.go:348: set LC_TEST_LLDB for the real adapter"
+        },
+        {
+          "test": "TestAgentScientificWorkflowPassesIndependentCheckAfterLanguageRoundTrip",
+          "elapsed_s": 0,
+          "reason": "eval_science_test.go:154: set LCX_TEST_PYTHON to a Python with NumPy/SciPy/Matplotlib; dependencies are never installed by this test"
+        },
+        {
+          "test": "TestCapabilityExecutionArms",
+          "elapsed_s": 0,
+          "reason": "capability_experiment_test.go:19: explicit deterministic experiment"
+        },
+        {
+          "test": "TestDebugEngineRealGrantRevocationAndDurableEvents",
+          "elapsed_s": 0,
+          "reason": "dap_debugger_test.go:17: set LC_TEST_LLDB for real adapter"
+        },
+        {
+          "test": "TestDebugEngineRealPreparedAttach",
+          "elapsed_s": 0,
+          "reason": "dap_attach_test.go:18: set LC_TEST_LLDB"
+        },
+        {
+          "test": "TestDelveExceptionStop",
+          "elapsed_s": 0,
+          "reason": "dap_agent_delve_test.go:258: set LC_TEST_DELVE for the real adapter"
+        },
+        {
+          "test": "TestFailedChildStartRevokesTheSharedKernelGrant",
+          "elapsed_s": 0,
+          "reason": "eval_integration_test.go:196: LCX_TEST_PYTHON is not set: the shared-kernel scenario needs a Python runtime"
+        },
+        {
+          "test": "TestFakeDAPAdapterHelper",
+          "elapsed_s": 0,
+          "reason": "dap_e1_test.go:26: only runs as a fake DAP adapter child"
+        },
+        {
+          "test": "TestHelperChildRecoveryGrantCrash",
+          "elapsed_s": 0,
+          "reason": "child_recovery_grant_unix_test.go:33: helper process only"
+        },
+        {
+          "test": "TestHelperCognitionPosture",
+          "elapsed_s": 0,
+          "reason": "cognition_posture_process_test.go:72: cognition posture helper process only"
+        },
+        {
+          "test": "TestHelperCrashAfterATool",
+          "elapsed_s": 0,
+          "reason": "crash_combined_unix_test.go:32: helper process only"
+        },
+        {
+          "test": "TestHelperCrashAtRequestPoint",
+          "elapsed_s": 0,
+          "reason": "request_crash_unix_test.go:38: helper process only"
+        },
+        {
+          "test": "TestHelperCrashAtToolPoint",
+          "elapsed_s": 0,
+          "reason": "execution_crash_unix_test.go:52: helper process only"
+        },
+        {
+          "test": "TestHelperCrossProcess",
+          "elapsed_s": 0,
+          "reason": "crossprocess_unix_test.go:103: helper process only"
+        },
+        {
+          "test": "TestHelperE1JobEngine",
+          "elapsed_s": 0,
+          "reason": "jobs_e1_process_unix_test.go:48: owner child of TestE1EngineProcess only"
+        },
+        {
+          "test": "TestHelperHoldRun",
+          "elapsed_s": 0,
+          "reason": "runlock_process_unix_test.go:31: helper process only"
+        },
+        {
+          "test": "TestHelperKillDuringDeletion",
+          "elapsed_s": 0,
+          "reason": "deletion_crash_unix_test.go:28: helper process only"
+        },
+        {
+          "test": "TestHelperNativeChildRecoveryOwner",
+          "elapsed_s": 0,
+          "reason": "lifecycle_child_reconciliation_unix_test.go:27: helper process only"
+        },
+        {
+          "test": "TestHelperOpenWorkspace",
+          "elapsed_s": 0,
+          "reason": "state_test.go:546: helper process only"
+        },
+        {
+          "test": "TestHelperPausedEffectInspection",
+          "elapsed_s": 0,
+          "reason": "lifecycle_effect_inspection_unix_test.go:102: helper process only"
+        },
+        {
+          "test": "TestHelperRuntimeMCPServer",
+          "elapsed_s": 0,
+          "reason": "execution_test.go:35: helper process only"
+        },
+        {
+          "test": "TestP2OpusF01EngineCloseSlowReaderChild",
+          "elapsed_s": 0,
+          "reason": "p2_opus_f01_event_close_test.go:87: child body; driven by TestP2OpusF01EngineCloseSlowReaderProcess"
+        },
+        {
+          "test": "TestRealLLDBAdapterCrashIsLost",
+          "elapsed_s": 0,
+          "reason": "dap_real_test.go:74: set LC_TEST_LLDB for the real adapter"
+        },
+        {
+          "test": "TestRealLLDBExceptionStopCarriesInfo",
+          "elapsed_s": 0,
+          "reason": "dap_real_test.go:18: set LC_TEST_LLDB for the real adapter"
+        },
+        {
+          "test": "TestScenarioCExecutionChildSharedKernelAndReview",
+          "elapsed_s": 0,
+          "reason": "verification_flow_test.go:222: LCX_TEST_PYTHON is not set: the shared-kernel scenario needs a Python runtime"
+        },
+        {
+          "test": "TestT1PerfBaseline",
+          "elapsed_s": 0,
+          "reason": "t1_perf_test.go:80: measurement only: set LCX_T1_PERF=1"
+        }
+      ],
+      "cr19_summary": {
+        "total_cr19_top_level_tests": 71,
+        "cr19_pass_count": 71,
+        "cr19_fail_count": 0,
+        "cr19_skip_count": 0,
+        "neon_adversarial_probes_refused_pre_effect": {
+          "outcome": "pass",
+          "elapsed": 2.2
+        },
+        "neon_adversarial_probes_subtests": {
+          "TestCR19ScopeClosure_NeonAdversarialProbesRefusedPreEffect/P1_no_rollback_kidnap_of_third_object": {
+            "outcome": "pass",
+            "elapsed": 0.74
+          },
+          "TestCR19ScopeClosure_NeonAdversarialProbesRefusedPreEffect/P2_no_cross_workspace_stranding": {
+            "outcome": "pass",
+            "elapsed": 0.74
+          },
+          "TestCR19ScopeClosure_NeonAdversarialProbesRefusedPreEffect/P3_P4_no_stale_path_or_vault_reentry_on_explicit_restore": {
+            "outcome": "pass",
+            "elapsed": 0.72
+          }
+        }
+      },
+      "focus_checkpoint_and_cr19_tests": {
+        "TestCR19ScopeClosure_NeonAdversarialProbesRefusedPreEffect": {
+          "outcome": "pass",
+          "elapsed": 2.2
+        },
+        "TestNativeChildRetentionAndLateResumeAfterDeletion": {
+          "outcome": "pass",
+          "elapsed": 0.99
+        },
+        "TestChildStopCheckpointOwnershipBoundary": {
+          "outcome": "pass",
+          "elapsed": 0.38
+        },
+        "TestChildStopCheckpointAfterRelease": {
+          "outcome": "pass",
+          "elapsed": 0.78
+        },
+        "TestChildStopCheckpointPersistenceFailure": {
+          "outcome": "pass",
+          "elapsed": 0.4
+        }
+      },
+      "top_20_slowest_tests": [
+        {
+          "test": "TestCrossProcessBusyIsAStorageFailure",
+          "elapsed_s": 41.73,
+          "outcome": "pass"
+        },
+        {
+          "test": "TestSolBatchD5Exec01MCPExecutionBoundaryEnforcement",
+          "elapsed_s": 38.59,
+          "outcome": "pass"
+        },
+        {
+          "test": "TestCognitionPostureIndependentProcessesBothOrders",
+          "elapsed_s": 29.82,
+          "outcome": "pass"
+        },
+        {
+          "test": "TestCrossProcessRevocationIsLinearizedWithAdmission",
+          "elapsed_s": 24.57,
+          "outcome": "pass"
+        },
+        {
+          "test": "TestExperienceA2MCPReplayEligibilityFailClosedAndVerifiedControls",
+          "elapsed_s": 24.16,
+          "outcome": "pass"
+        },
+        {
+          "test": "TestCrossProcessFenceIsLinearizedWithAdmission",
+          "elapsed_s": 23.62,
+          "outcome": "pass"
+        },
+        {
+          "test": "TestCognitionCheckFailureAndRealRevalidationDeadline",
+          "elapsed_s": 21.4,
+          "outcome": "pass"
+        },
+        {
+          "test": "TestCognitionFiveAssertionSupportBoundaries",
+          "elapsed_s": 17.95,
+          "outcome": "pass"
+        },
+        {
+          "test": "TestKilledAroundAToolIsUnknownAndNotReplayed",
+          "elapsed_s": 15.81,
+          "outcome": "pass"
+        },
+        {
+          "test": "TestCrossFindingRegression",
+          "elapsed_s": 15.79,
+          "outcome": "pass"
+        },
+        {
+          "test": "TestConcurrentAppliesAreSerializedOnTheTarget",
+          "elapsed_s": 15.67,
+          "outcome": "pass"
+        },
+        {
+          "test": "TestFableRequeueOfCoBatchedSourceIsIdempotent",
+          "elapsed_s": 14.53,
+          "outcome": "pass"
+        },
+        {
+          "test": "TestExperienceErasedWithItsOwnerIsNotExtractedAgain",
+          "elapsed_s": 13.9,
+          "outcome": "pass"
+        },
+        {
+          "test": "TestFableCoBatchedSourceRecoversAfterWithdrawal",
+          "elapsed_s": 13.84,
+          "outcome": "pass"
+        },
+        {
+          "test": "TestShellSnapshotLatencyOn10kFiles",
+          "elapsed_s": 13.74,
+          "outcome": "pass"
+        },
+        {
+          "test": "TestReadOnlyChildInheritsUnlimitedOrExplicitSteps",
+          "elapsed_s": 13.35,
+          "outcome": "pass"
+        },
+        {
+          "test": "TestIndependentFreshAtUse",
+          "elapsed_s": 13.09,
+          "outcome": "pass"
+        },
+        {
+          "test": "TestCognitionWorkUnitFailureDefinitionAndApprovalIsolation",
+          "elapsed_s": 12.69,
+          "outcome": "pass"
+        },
+        {
+          "test": "TestReviewExperienceActionsObserveLiveWorkflow",
+          "elapsed_s": 12.55,
+          "outcome": "pass"
+        },
+        {
+          "test": "TestCognitionR2CompoundRecovery",
+          "elapsed_s": 12.52,
+          "outcome": "pass"
+        }
+      ]
+    }
+  },
+  "paired_normal_vs_race_summary": {
+    "paired_passing_tests": 942,
+    "normal_sum_s": 1010.28,
+    "race_sum_s": 1535.42,
+    "aggregate_race_to_normal_ratio": 1.52,
+    "median_race_to_normal_ratio": 1.419,
+    "p90_race_to_normal_ratio": 2.099,
+    "normal_and_race_skips_identical": true
+  }
+}

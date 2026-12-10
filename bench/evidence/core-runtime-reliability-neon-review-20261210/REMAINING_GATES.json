@@ -1,0 +1,72 @@
+{
+  "schema_version": "1.0",
+  "reviewed_at_utc": "2026-12-10T14:34:50Z",
+  "reviewer": {
+    "agent": "Gemini 4 Neon High",
+    "effort": "high"
+  },
+  "candidate": {
+    "status_at_entry": "CORE_RUNTIME_REMEDIATION_EVIDENCE_HOLD",
+    "source_commit": "058e1e2b41952e8f30125f30654cc619685c6c09",
+    "source_tree": "6832c9749dfe884750802074cc08fbb92be0c06e",
+    "evidence_commit": "3f4452438f36ad5f45aaa624b7c7687b98400da5",
+    "evidence_tree": "c55adc2882f0b09aa723bb3f252d36e81331dbaf",
+    "baseline_commit": "d7711826c91ff487d1f6d6e4ca9d99aecf95159b",
+    "hp2_integration_anchor": "604db79988d06eabe055a69958cd40dfa9d00e5a",
+    "main_head_observed": "955e3f2a5cdd25088c7660c09d31521c3739d421"
+  },
+  "overall_targeted_verdict": "CORE_RUNTIME_NEON_TARGETED_INDEPENDENT_PASS",
+  "gates": {
+    "d5_f4_r2": {
+      "status": "CLOSED_AND_PUBLISHED",
+      "commit": "d7711826c91ff487d1f6d6e4ca9d99aecf95159b",
+      "note": "Preserved unchanged; three named D5 preservation tests verified in Normal and Race on 058e1e2b."
+    },
+    "runtime_checkpoint_retention_remediation": {
+      "status": "PASS_CLOSED",
+      "commit": "058e1e2b41952e8f30125f30654cc619685c6c09",
+      "note": "Verified by 4/4 baseline RED, 4/4 candidate GREEN Normal/Race, 10/10 unmodified retention Race, O07/O08 lifecycle, and 5/5 mutation kills."
+    },
+    "runtime_full_normal": {
+      "status": "NOT_RUN_HOLD",
+      "provisional_budget": "75m",
+      "note": "Unfiltered ./runtime (969 top-level tests, Normal) not yet executed on 058e1e2b."
+    },
+    "runtime_full_race": {
+      "status": "NOT_RUN_HOLD",
+      "provisional_budget": "90m",
+      "note": "Unfiltered ./runtime (969 top-level tests, Race) not yet executed on 058e1e2b."
+    },
+    "runtime_full_gate": {
+      "status": "HOLD",
+      "state_label": "RUNTIME_REGRESSION_UNRESOLVED",
+      "note": "Remains HOLD until authorized unfiltered ./runtime Normal and Race runs pass on 058e1e2b without test filtering."
+    },
+    "full_repository_normal": {
+      "status": "NOT_RUN"
+    },
+    "full_repository_race": {
+      "status": "NOT_RUN"
+    },
+    "hosted_ci": {
+      "status": "NOT_RUN"
+    },
+    "native_linux": {
+      "status": "NOT_RUN"
+    },
+    "native_windows": {
+      "status": "NOT_RUN"
+    },
+    "hp2_integration": {
+      "status": "NOT_INTEGRATED",
+      "anchor_commit": "604db79988d06eabe055a69958cd40dfa9d00e5a"
+    },
+    "deployment_admission": {
+      "status": "BLOCKED",
+      "state_label": "D5_F4_R2_DEPLOYMENT_ADMISSION_BLOCKED"
+    },
+    "main_merge_and_release": {
+      "status": "NOT_AUTHORIZED"
+    }
+  }
+}

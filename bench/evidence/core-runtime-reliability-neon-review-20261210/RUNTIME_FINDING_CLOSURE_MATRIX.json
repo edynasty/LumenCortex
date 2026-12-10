@@ -1,0 +1,193 @@
+{
+  "schema_version": "1.0",
+  "reviewer": {
+    "agent": "Gemini 4 Neon High",
+    "effort": "high",
+    "role": "Primary independent Runtime engineering reviewer"
+  },
+  "governance": {
+    "planner": "GPT-6.2 Sol",
+    "implementer": "GPT-6.2 Astra Ultra",
+    "primary_reviewer": "Gemini 4 Neon High",
+    "escalation_reviewer": "Claude Opus 5.5 XHigh"
+  },
+  "candidate_identity": {
+    "entry_status": "CORE_RUNTIME_REMEDIATION_EVIDENCE_HOLD",
+    "source_commit": "058e1e2b41952e8f30125f30654cc619685c6c09",
+    "source_tree": "6832c9749dfe884750802074cc08fbb92be0c06e",
+    "baseline_commit": "d7711826c91ff487d1f6d6e4ca9d99aecf95159b",
+    "baseline_tree": "6929ad6ab11093dbab2f3cde7bb6219fda645eb8",
+    "evidence_commit": "3f4452438f36ad5f45aaa624b7c7687b98400da5",
+    "evidence_tree": "c55adc2882f0b09aa723bb3f252d36e81331dbaf",
+    "worktree": "wt/core-runtime-reliability-astra-20261210",
+    "branch": "fix/core-runtime-reliability-astra-20261210",
+    "hp2_integration_anchor": "604db79988d06eabe055a69958cd40dfa9d00e5a",
+    "main_head_observed": "955e3f2a5cdd25088c7660c09d31521c3739d421",
+    "delta_summary": "5 files changed (+272/-13): runtime/agent.go, runtime/supervisor.go, runtime/subagents.go, runtime/hub_control_test.go, runtime/child_stop_checkpoint_test.go"
+  },
+  "overall_verdict": "CORE_RUNTIME_NEON_TARGETED_INDEPENDENT_PASS",
+  "separate_verdicts": {
+    "checkpoint_retention_remediation": "PASS_CLOSED",
+    "runtime_lifecycle_correctness": "PASS_VERIFIED",
+    "o07_compatibility": "PASS_VERIFIED",
+    "regression_test_effectiveness": "PASS_VERIFIED",
+    "historical_normal_timeout_causality": "CUMULATIVE_BUDGET_EXHAUSTION_SUPPORTED",
+    "historical_race_timeout_causality": "CUMULATIVE_BUDGET_EXHAUSTION_SUPPORTED_WITH_HISTORICAL_RETENTION_DEFECT",
+    "cr19_defensive_contract": "INTACT_AND_UNAFFECTED",
+    "cr19_validation_blocker": "PROCEDURAL_EXECUTION_BOUNDARY_MISCLASSIFICATION_NOT_TECHNICAL",
+    "adjacent_regression_preservation": "PASS_TARGETED_VERIFIED",
+    "full_runtime_normal": "NOT_RUN_HOLD",
+    "full_runtime_race": "NOT_RUN_HOLD",
+    "evidence_integrity": "PASS_VERIFIED",
+    "opus_escalation_necessity": "NOT_REQUIRED"
+  },
+  "finding_closures": [
+    {
+      "id": "RUNTIME-CHECKPOINT-RETENTION-01",
+      "title": "Post-release child subagent.stopped checkpoint write evicts 200th retained ordinary checkpoint and misattributes successor run state",
+      "status": "CLOSED_VERIFIED",
+      "production_locations": [
+        "runtime/supervisor.go:369-412",
+        "runtime/subagents.go:469-491",
+        "runtime/agent.go:1251-1253"
+      ],
+      "regression_tests": [
+        "runtime/child_stop_checkpoint_test.go:TestChildStopCheckpointOwnershipBoundary",
+        "runtime/child_stop_checkpoint_test.go:TestChildStopCheckpointAfterRelease/retention",
+        "runtime/child_stop_checkpoint_test.go:TestChildStopCheckpointAfterRelease/resume",
+        "runtime/child_stop_checkpoint_test.go:TestChildStopCheckpointPersistenceFailure",
+        "runtime/child_retention_deletion_test.go:TestNativeChildRetentionAndLateResumeAfterDeletion"
+      ],
+      "verification": {
+        "baseline_red": "4/4 behavioral failures reproduced on immutable d7711826",
+        "candidate_green_normal_and_race": "PASS (0 races)",
+        "unmodified_retention_race_10x": "10/10 PASS (0 races)",
+        "mutation_kills": "5/5 faults killed (M1-M5), M0 control survived"
+      }
+    },
+    {
+      "id": "RUNTIME-TIMEOUT-NORMAL-224",
+      "title": "Historical ./runtime Normal timeout at 12m0s (224.jsonl)",
+      "status": "ADJUDICATED_CUMULATIVE_BUDGET_EXHAUSTION",
+      "metrics": {
+        "started": 234,
+        "pass": 230,
+        "skip": 3,
+        "fail": 0,
+        "pending_at_alarm": "TestT3B_CausalAuthorshipConcurrencyAndIgnoredFilesMatrix (started at 720.430s, 0.204s before alarm)",
+        "sum_completed_elapsed_s": 719.75,
+        "overlaps": 0,
+        "max_intertest_gap_s": 0.0112,
+        "goroutines_at_timeout": 4
+      },
+      "conclusion": "Cumulative sequential cost of 233 completed tests exhausted the 720s package budget; zero deadlocks, zero leaks, zero T3B hang."
+    },
+    {
+      "id": "RUNTIME-TIMEOUT-RACE-234",
+      "title": "Historical ./runtime Race timeout at 12m0s and assertion failure (234.jsonl)",
+      "status": "ADJUDICATED_CUMULATIVE_BUDGET_EXHAUSTION_WITH_HISTORICAL_RETENTION_DEFECT",
+      "metrics": {
+        "started": 215,
+        "pass": 210,
+        "skip": 3,
+        "fail": 1,
+        "fail_test": "TestNativeChildRetentionAndLateResumeAfterDeletion (retained 199 ordinary checkpoints, 2.09s)",
+        "pending_at_alarm": "TestCognitiveReverificationPreservesOriginalInvalidation (started at 719.368s, 1.346s before alarm)",
+        "sum_completed_elapsed_s": 718.64,
+        "overlaps": 0,
+        "max_intertest_gap_s": 0.0036,
+        "data_race_warnings": 0,
+        "goroutines_at_timeout": 11
+      },
+      "conclusion": "Cumulative sequential cost of 214 completed tests exhausted the 720s budget alongside the historical checkpoint retention assertion failure (now closed in 058e1e2b); zero deadlocks, zero leaks, zero data races."
+    },
+    {
+      "id": "RUNTIME-CR19-BLOCKER-01",
+      "title": "Exclusion of runtime.TestCR19ScopeClosure_NeonAdversarialProbesRefusedPreEffect prevented unfiltered execution",
+      "status": "ADJUDICATED_PROCEDURAL_MISCLASSIFICATION_NO_CODE_CHANGE",
+      "source_location": "runtime/dt04_cr19_safety_scope_closure_test.go:415-512",
+      "commits_touching_cr19_since_a4f2a700": 0,
+      "conclusion": "Test constructs isolated t.TempDir() fixtures and asserts pre-effect refusal (renameCalls==0, ErrQuarantineRestoreUnsupported / ErrQuarantineItemNotFound); contains zero live exploit primitives. Omission resulted solely from procedural keyword misclassification."
+    },
+    {
+      "id": "RUNTIME-O07-O08-LIFECYCLE",
+      "title": "Opus O07 immediate run-lock availability upon LeaveRun and O08 Engine.Close drain semantics",
+      "status": "PRESERVED_VERIFIED",
+      "verification": "Verified by host.TestWorkflowGateApprovalThroughTheClient Normal/Race, 12 runtime lifecycle tests Normal/Race, TestChildStopCheckpointOwnershipBoundary, and mutant M5 kill."
+    },
+    {
+      "id": "D5-PRESERVATION",
+      "title": "Prior closed D5_F4_R2 catalog authority and isolation invariants",
+      "status": "PRESERVED_TARGETED_VERIFIED",
+      "verification": "Zero D5 production edits in d7711826..058e1e2b; TestEngRem03/04/07 passed Normal and Race cleanly from 058e1e2b export."
+    }
+  ],
+  "section_8_classification": {
+    "confirmed_production_defect": [],
+    "regression_test_defect": [],
+    "evidence_insufficiency": [
+      {
+        "id": "INSUFF-RT-01",
+        "item": "Full unfiltered ./runtime Normal execution on 058e1e2b",
+        "status": "NOT_RUN_HOLD",
+        "detail": "Historical log 224.jsonl covered 234 of 969 tests (24.1%) before 12m timeout; remaining 735 tests (75.9%) require unfiltered execution under a provisional 75m budget."
+      },
+      {
+        "id": "INSUFF-RT-02",
+        "item": "Full unfiltered ./runtime Race execution on 058e1e2b",
+        "status": "NOT_RUN_HOLD",
+        "detail": "Historical log 234.jsonl covered 215 of 969 tests (22.2%) before 12m timeout; remaining 754 tests require unfiltered -race execution under a provisional 90m budget."
+      },
+      {
+        "id": "INSUFF-RT-03",
+        "item": "Full repository Normal/Race, Hosted CI, Native Linux, and Native Windows validation",
+        "status": "NOT_RUN",
+        "detail": "Outside targeted local Runtime review boundary."
+      }
+    ],
+    "infrastructure_limitation": [
+      {
+        "id": "INFRA-RT-01",
+        "item": "Historical 12m0s package timeout insufficient for 969 sequential ./runtime tests",
+        "detail": "Naive linear extrapolation from 224/234 indicates ~49.89m Normal and ~54.23m Race, with 75.9% of the test inventory unmeasured in those historical runs; provisional 75m/90m initial ceilings are reasonable measurement budgets, not guarantees."
+      }
+    ],
+    "procedural_or_governance_blocker": [
+      {
+        "id": "PROC-RT-01",
+        "item": "Astra exclusion of TestCR19ScopeClosure_NeonAdversarialProbesRefusedPreEffect",
+        "detail": "Triggered by keyword/label boundary ('historical adversarial vulnerability replay') rather than actual test behavior (runtime/dt04_cr19_safety_scope_closure_test.go:415-512 uses safe t.TempDir() fixtures with renameAtNoReplaceFn asserting renameCalls == 0). Requires Sol/Owner execution clearance for unmodified unfiltered ./runtime runs."
+      }
+    ],
+    "non_blocking_observation": [
+      {
+        "id": "OBS-RT-01",
+        "severity": "P3",
+        "status": "PRE_EXISTING_NON_BLOCKING",
+        "location": "host/handlers.go:641",
+        "detail": "RunView gates ActiveHere on id.Status == 'running' && ok && active.RunID == id.RunID; pre-existing and unaffected for O07 workflow-gate flows."
+      },
+      {
+        "id": "OBS-RT-02",
+        "severity": "P3",
+        "status": "CLOSED_BY_NEON_CLEAN_ARCHIVE_VERIFICATION",
+        "location": "Astra TEST_RECEIPT.json vs commit 058e1e2b timestamp (2026-12-10T13:43:23Z)",
+        "detail": "Astra's earlier targeted suites ran between 13:40:37Z and 13:43:20Z (up to 2m46s before commit creation, though immutable_lifecycle ran post-commit at 13:43:39Z-13:43:48Z). Disclosed by Astra and closed by Neon's 18-run + 5-mutant verification from clean post-commit git archive exports."
+      },
+      {
+        "id": "OBS-RT-03",
+        "severity": "P3",
+        "status": "ACCEPTABLE_CONSISTENT_WITH_EXISTING_TESTS",
+        "location": "runtime/child_stop_checkpoint_test.go:1",
+        "detail": "Carries //go:build cgo (matching existing SQLite trigger tests in package runtime); non-CGO builds exclude this test."
+      }
+    ]
+  },
+  "preserved_gates": {
+    "d5_f4_r2": "CLOSED_AND_PUBLISHED",
+    "runtime_full_gate": "HOLD (RUNTIME_REGRESSION_UNRESOLVED)",
+    "hp2": "NOT_INTEGRATED",
+    "deployment": "BLOCKED",
+    "main_merge_and_release": "NOT_AUTHORIZED"
+  }
+}

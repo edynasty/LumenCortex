@@ -1,0 +1,24 @@
+{"Time":"2026-12-10T22:27:57.431061+08:00","Action":"start","Package":"github.com/edynasty/LumenCortex/runtime"}
+{"Time":"2026-12-10T22:27:58.06614+08:00","Action":"run","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestChildStopCheckpointOwnershipBoundary"}
+{"Time":"2026-12-10T22:27:58.066207+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestChildStopCheckpointOwnershipBoundary","Output":"=== RUN   TestChildStopCheckpointOwnershipBoundary\n"}
+{"Time":"2026-12-10T22:27:58.479189+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestChildStopCheckpointOwnershipBoundary","Output":"--- PASS: TestChildStopCheckpointOwnershipBoundary (0.41s)\n"}
+{"Time":"2026-12-10T22:27:58.479208+08:00","Action":"pass","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestChildStopCheckpointOwnershipBoundary","Elapsed":0.41}
+{"Time":"2026-12-10T22:27:58.479446+08:00","Action":"run","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestChildStopCheckpointAfterRelease"}
+{"Time":"2026-12-10T22:27:58.47945+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestChildStopCheckpointAfterRelease","Output":"=== RUN   TestChildStopCheckpointAfterRelease\n"}
+{"Time":"2026-12-10T22:27:58.479464+08:00","Action":"run","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestChildStopCheckpointAfterRelease/retention"}
+{"Time":"2026-12-10T22:27:58.479465+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestChildStopCheckpointAfterRelease/retention","Output":"=== RUN   TestChildStopCheckpointAfterRelease/retention\n"}
+{"Time":"2026-12-10T22:27:58.808301+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestChildStopCheckpointAfterRelease/retention","Output":"--- PASS: TestChildStopCheckpointAfterRelease/retention (0.33s)\n"}
+{"Time":"2026-12-10T22:27:58.808319+08:00","Action":"pass","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestChildStopCheckpointAfterRelease/retention","Elapsed":0.33}
+{"Time":"2026-12-10T22:27:58.808329+08:00","Action":"run","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestChildStopCheckpointAfterRelease/resume"}
+{"Time":"2026-12-10T22:27:58.808331+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestChildStopCheckpointAfterRelease/resume","Output":"=== RUN   TestChildStopCheckpointAfterRelease/resume\n"}
+{"Time":"2026-12-10T22:27:59.109843+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestChildStopCheckpointAfterRelease/resume","Output":"--- PASS: TestChildStopCheckpointAfterRelease/resume (0.30s)\n"}
+{"Time":"2026-12-10T22:27:59.109874+08:00","Action":"pass","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestChildStopCheckpointAfterRelease/resume","Elapsed":0.3}
+{"Time":"2026-12-10T22:27:59.109879+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestChildStopCheckpointAfterRelease","Output":"--- PASS: TestChildStopCheckpointAfterRelease (0.63s)\n"}
+{"Time":"2026-12-10T22:27:59.109881+08:00","Action":"pass","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestChildStopCheckpointAfterRelease","Elapsed":0.63}
+{"Time":"2026-12-10T22:27:59.109884+08:00","Action":"run","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestChildStopCheckpointPersistenceFailure"}
+{"Time":"2026-12-10T22:27:59.109885+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestChildStopCheckpointPersistenceFailure","Output":"=== RUN   TestChildStopCheckpointPersistenceFailure\n"}
+{"Time":"2026-12-10T22:27:59.444695+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestChildStopCheckpointPersistenceFailure","Output":"--- PASS: TestChildStopCheckpointPersistenceFailure (0.33s)\n"}
+{"Time":"2026-12-10T22:27:59.444716+08:00","Action":"pass","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestChildStopCheckpointPersistenceFailure","Elapsed":0.33}
+{"Time":"2026-12-10T22:27:59.444778+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Output":"PASS\n"}
+{"Time":"2026-12-10T22:27:59.450921+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Output":"ok  \tgithub.com/edynasty/LumenCortex/runtime\t2.019s\n"}
+{"Time":"2026-12-10T22:27:59.450963+08:00","Action":"pass","Package":"github.com/edynasty/LumenCortex/runtime","Elapsed":2.02}

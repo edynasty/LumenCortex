@@ -1,0 +1,8 @@
+{"Time":"2026-12-10T22:24:56.197553+08:00","Action":"start","Package":"github.com/edynasty/LumenCortex/host"}
+{"Time":"2026-12-10T22:24:56.78523+08:00","Action":"run","Package":"github.com/edynasty/LumenCortex/host","Test":"TestWorkflowGateApprovalThroughTheClient"}
+{"Time":"2026-12-10T22:24:56.785299+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/host","Test":"TestWorkflowGateApprovalThroughTheClient","Output":"=== RUN   TestWorkflowGateApprovalThroughTheClient\n"}
+{"Time":"2026-12-10T22:24:57.027857+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/host","Test":"TestWorkflowGateApprovalThroughTheClient","Output":"--- PASS: TestWorkflowGateApprovalThroughTheClient (0.24s)\n"}
+{"Time":"2026-12-10T22:24:57.027896+08:00","Action":"pass","Package":"github.com/edynasty/LumenCortex/host","Test":"TestWorkflowGateApprovalThroughTheClient","Elapsed":0.24}
+{"Time":"2026-12-10T22:24:57.027982+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/host","Output":"PASS\n"}
+{"Time":"2026-12-10T22:24:58.036264+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/host","Output":"ok  \tgithub.com/edynasty/LumenCortex/host\t1.838s\n"}
+{"Time":"2026-12-10T22:24:58.036343+08:00","Action":"pass","Package":"github.com/edynasty/LumenCortex/host","Elapsed":1.839}

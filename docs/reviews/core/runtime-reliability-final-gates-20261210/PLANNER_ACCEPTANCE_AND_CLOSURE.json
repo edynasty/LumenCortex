@@ -1,0 +1,60 @@
+{
+  "schema_version": "1.0",
+  "recorded_at_utc": "2026-12-10T15:46:31Z",
+  "governance": {
+    "planner": "GPT-6.2 Sol",
+    "implementer": "GPT-6.2 Astra Ultra",
+    "reviewer_and_final_gate_executor": "Gemini 4 Neon High (effort: high)",
+    "escalation_reviewer": "Claude Opus 5.5 XHigh (NOT_REQUIRED)"
+  },
+  "immutable_candidate": {
+    "branch": "fix/core-runtime-reliability-astra-20261210",
+    "source_commit": "058e1e2b41952e8f30125f30654cc619685c6c09",
+    "source_tree": "6832c9749dfe884750802074cc08fbb92be0c06e",
+    "astra_evidence_commit": "3f4452438f36ad5f45aaa624b7c7687b98400da5",
+    "astra_evidence_tree": "c55adc2882f0b09aa723bb3f252d36e81331dbaf",
+    "baseline_d5_published": "d7711826c91ff487d1f6d6e4ca9d99aecf95159b",
+    "hp2_integration_anchor": "604db79988d06eabe055a69958cd40dfa9d00e5a",
+    "main_head_observed": "955e3f2a5cdd25088c7660c09d31521c3739d421",
+    "production_or_test_changes_after_058e1e2b": 0
+  },
+  "planner_decisions_recorded": {
+    "accepted_targeted_review_verdict": "CORE_RUNTIME_NEON_TARGETED_INDEPENDENT_PASS",
+    "accepted_conclusions": [
+      "Checkpoint retention remediation closed cleanly in 058e1e2b",
+      "Runtime lifecycle correctness and O07/O08 compatibility verified",
+      "Deterministic 4/4 baseline RED, candidate GREEN Normal/Race, and 5/5 mutation kills verified",
+      "Historical 224.jsonl/234.jsonl 12m timeouts caused by cumulative sequential suite cost (plus R1 failure in 234.jsonl)",
+      "CR19 defensive contract intact and unaffected (0 commits since a4f2a700)",
+      "OPUS_ESCALATION_NOT_REQUIRED"
+    ],
+    "cr19_execution_authorization": "Sol accepted Neon determination that TestCR19ScopeClosure_NeonAdversarialProbesRefusedPreEffect (runtime/dt04_cr19_safety_scope_closure_test.go:415-512) is an isolated defensive unit-test fixture and authorized unmodified unfiltered execution of ./runtime in both Normal and Race."
+  },
+  "complete_gate_closure": {
+    "runtime_full_normal": "PASS",
+    "runtime_full_race": "PASS",
+    "runtime_regression_unresolved_closed": true,
+    "closing_evidence_bundle": "bench/evidence/core-runtime-reliability-final-gates-20261210/",
+    "governed_mirror_bundle": "docs/reviews/core/runtime-reliability-final-gates-20261210/",
+    "independent_review_bundle": "bench/evidence/core-runtime-reliability-neon-review-20261210/",
+    "independent_review_mirror": "docs/reviews/core/runtime-reliability-neon-review-20261210/"
+  },
+  "hp2_integration_readiness": {
+    "runtime_reliability_prerequisite_on_darwin": "READY_CLOSED_ON_058E1E2B",
+    "hp2_anchor_status": "NOT_INTEGRATED (604db79988d06eabe055a69958cd40dfa9d00e5a unchanged)",
+    "remaining_external_or_unrun_gates": [
+      "Explicit Sol/Owner authorization before merging or rebasing Runtime fix with HP2",
+      "Full repository Normal/Race (./...): NOT_RUN",
+      "Hosted CI: NOT_RUN",
+      "Native Linux: NOT_RUN",
+      "Native Windows: NOT_RUN"
+    ]
+  },
+  "preserved_boundaries": {
+    "d5_f4_r2": "CLOSED_AND_PUBLISHED",
+    "hp2": "NOT_INTEGRATED",
+    "deployment_admission": "BLOCKED",
+    "main_merge": "NOT_AUTHORIZED",
+    "release": "NOT_AUTHORIZED"
+  }
+}

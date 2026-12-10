@@ -1,0 +1,18 @@
+{
+  "gate": "runtime_full_race",
+  "command": "CGO_ENABLED=1 go test -json -race -count=1 -timeout=90m ./runtime",
+  "source_commit": "058e1e2b41952e8f30125f30654cc619685c6c09",
+  "source_tree": "6832c9749dfe884750802074cc08fbb92be0c06e",
+  "start_utc": "2026-12-10T15:20:01Z",
+  "end_utc": "2026-12-10T15:45:55Z",
+  "wall_elapsed_s": 1554.514,
+  "exit_code": 0,
+  "go_version": "go version go1.26.5 darwin/arm64",
+  "go_env": {
+    "CGO_ENABLED": "1",
+    "GOOS": "darwin",
+    "GOARCH": "arm64"
+  },
+  "uname": "macOS-27.0.1-arm64-arm-64bit",
+  "ulimit_n": "1048575"
+}

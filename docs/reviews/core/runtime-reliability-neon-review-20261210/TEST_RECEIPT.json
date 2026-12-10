@@ -1,0 +1,889 @@
+{
+  "schema_version": "1.0",
+  "generated_at_utc": "2026-12-10T14:34:50Z",
+  "reviewer": {
+    "agent": "Gemini 4 Neon High",
+    "effort": "high",
+    "role": "Primary independent Runtime engineering reviewer"
+  },
+  "environment": {
+    "go_version": "go1.26.5",
+    "os_arch": "darwin/arm64",
+    "cgo_enabled": "1",
+    "isolation_mode": "Ephemeral clean git archive exports in /tmp removed via trap on exit (canonical /private/tmp resolved for go -overlay); wt and LumenCortex-Core remained read-only"
+  },
+  "candidate": {
+    "entry_status": "CORE_RUNTIME_REMEDIATION_EVIDENCE_HOLD",
+    "source_commit": "058e1e2b41952e8f30125f30654cc619685c6c09",
+    "source_tree": "6832c9749dfe884750802074cc08fbb92be0c06e",
+    "baseline_commit": "d7711826c91ff487d1f6d6e4ca9d99aecf95159b",
+    "baseline_tree": "6929ad6ab11093dbab2f3cde7bb6219fda645eb8",
+    "evidence_commit": "3f4452438f36ad5f45aaa624b7c7687b98400da5",
+    "evidence_tree": "c55adc2882f0b09aa723bb3f252d36e81331dbaf",
+    "hp2_integration_anchor": "604db79988d06eabe055a69958cd40dfa9d00e5a",
+    "main_head_observed": "955e3f2a5cdd25088c7660c09d31521c3739d421"
+  },
+  "overall_verdict": "CORE_RUNTIME_NEON_TARGETED_INDEPENDENT_PASS",
+  "static_checks": {
+    "gofmt": {
+      "command": "gofmt -l runtime/agent.go runtime/supervisor.go runtime/subagents.go runtime/hub_control_test.go runtime/child_stop_checkpoint_test.go",
+      "file": "raw_logs/01_gofmt.txt",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "unformatted_files": 0,
+      "status": "PASS"
+    },
+    "go_vet": {
+      "command": "go vet ./runtime ./internal/session ./internal/daemon ./host",
+      "file": "raw_logs/02_govet.txt",
+      "packages": [
+        "./runtime",
+        "./internal/session",
+        "./internal/daemon",
+        "./host"
+      ],
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "diagnostics": 0,
+      "status": "PASS"
+    }
+  },
+  "baseline_red_reproduction": {
+    "file": "raw_logs/03_baseline_red_normal.jsonl",
+    "bytes": 5808,
+    "sha256": "3176825fb99dd6f108bad8571dd36b1ad0811d33b63065aafa364a499e14ae51",
+    "packages": [
+      "github.com/edynasty/LumenCortex/runtime"
+    ],
+    "package_outcome": "fail",
+    "package_elapsed_s": 2.5540000000000003,
+    "top_level_counts": {
+      "pass": 0,
+      "fail": 3,
+      "skip": 0
+    },
+    "top_level_tests": {
+      "TestChildStopCheckpointOwnershipBoundary": {
+        "outcome": "fail",
+        "elapsed": 0.65
+      },
+      "TestChildStopCheckpointAfterRelease": {
+        "outcome": "fail",
+        "elapsed": 0.6
+      },
+      "TestChildStopCheckpointPersistenceFailure": {
+        "outcome": "fail",
+        "elapsed": 0.34
+      }
+    },
+    "race_warnings": 0,
+    "command": "go test -json -count=1 -timeout=2m -overlay red_overlay.json -run '^TestChildStopCheckpoint(OwnershipBoundary|AfterRelease|PersistenceFailure)$' ./runtime",
+    "subtest_and_test_outcomes": {
+      "TestChildStopCheckpointOwnershipBoundary": "fail",
+      "TestChildStopCheckpointAfterRelease/retention": "fail",
+      "TestChildStopCheckpointAfterRelease/resume": "fail",
+      "TestChildStopCheckpointAfterRelease": "fail",
+      "TestChildStopCheckpointPersistenceFailure": "fail"
+    },
+    "description": "Immutable baseline d7711826 with overlaid candidate runtime/child_stop_checkpoint_test.go (expected behavioral RED)",
+    "status": "EXPECTED_RED_FAIL_VERIFIED"
+  },
+  "candidate_verification_runs": [
+    {
+      "file": "raw_logs/04_cand_new_normal.jsonl",
+      "bytes": 4581,
+      "sha256": "f2bce183d1e399239467a0712659c74bc8c33e63d02d6748337106f6d70dcaea",
+      "packages": [
+        "github.com/edynasty/LumenCortex/runtime"
+      ],
+      "package_outcome": "pass",
+      "package_elapsed_s": 2.002,
+      "top_level_counts": {
+        "pass": 3,
+        "fail": 0,
+        "skip": 0
+      },
+      "top_level_tests": {
+        "TestChildStopCheckpointOwnershipBoundary": {
+          "outcome": "pass",
+          "elapsed": 0.44
+        },
+        "TestChildStopCheckpointAfterRelease": {
+          "outcome": "pass",
+          "elapsed": 0.65
+        },
+        "TestChildStopCheckpointPersistenceFailure": {
+          "outcome": "pass",
+          "elapsed": 0.35
+        }
+      },
+      "race_warnings": 0,
+      "description": "Candidate new targeted child stop checkpoint tests (Normal)",
+      "mode": "normal",
+      "command": "go test -json -count=1 -timeout=2m -run '^TestChildStopCheckpoint(OwnershipBoundary|AfterRelease|PersistenceFailure)$' ./runtime",
+      "observed_top_level_test_names": [
+        "TestChildStopCheckpointAfterRelease",
+        "TestChildStopCheckpointOwnershipBoundary",
+        "TestChildStopCheckpointPersistenceFailure"
+      ],
+      "status": "PASS"
+    },
+    {
+      "file": "raw_logs/05_cand_new_race.jsonl",
+      "bytes": 4580,
+      "sha256": "aa07ab8de0588680e0863135b091a53d41a59ed9f6409d8486e156d3e2457037",
+      "packages": [
+        "github.com/edynasty/LumenCortex/runtime"
+      ],
+      "package_outcome": "pass",
+      "package_elapsed_s": 3.481,
+      "top_level_counts": {
+        "pass": 3,
+        "fail": 0,
+        "skip": 0
+      },
+      "top_level_tests": {
+        "TestChildStopCheckpointOwnershipBoundary": {
+          "outcome": "pass",
+          "elapsed": 0.52
+        },
+        "TestChildStopCheckpointAfterRelease": {
+          "outcome": "pass",
+          "elapsed": 0.79
+        },
+        "TestChildStopCheckpointPersistenceFailure": {
+          "outcome": "pass",
+          "elapsed": 0.41
+        }
+      },
+      "race_warnings": 0,
+      "description": "Candidate new targeted child stop checkpoint tests (Race)",
+      "mode": "race",
+      "command": "go test -json -race -count=1 -timeout=3m -run '^TestChildStopCheckpoint(OwnershipBoundary|AfterRelease|PersistenceFailure)$' ./runtime",
+      "observed_top_level_test_names": [
+        "TestChildStopCheckpointAfterRelease",
+        "TestChildStopCheckpointOwnershipBoundary",
+        "TestChildStopCheckpointPersistenceFailure"
+      ],
+      "status": "PASS"
+    },
+    {
+      "file": "raw_logs/06_cand_retention_race_10x.jsonl",
+      "bytes": 9168,
+      "sha256": "aca8f37c447dff43dfe1d1096d67a60ac1ac468ba0a3982b13ff2517fb162378",
+      "packages": [
+        "github.com/edynasty/LumenCortex/runtime"
+      ],
+      "package_outcome": "pass",
+      "package_elapsed_s": 11.342,
+      "top_level_counts": {
+        "pass": 1,
+        "fail": 0,
+        "skip": 0
+      },
+      "top_level_tests": {
+        "TestNativeChildRetentionAndLateResumeAfterDeletion": {
+          "outcome": "pass",
+          "elapsed": 1.03
+        }
+      },
+      "race_warnings": 0,
+      "description": "Original retention and late resume after deletion 10x (Race)",
+      "mode": "race",
+      "command": "go test -json -race -count=10 -timeout=5m -run '^TestNativeChildRetentionAndLateResumeAfterDeletion$' ./runtime",
+      "observed_top_level_test_names": [
+        "TestNativeChildRetentionAndLateResumeAfterDeletion"
+      ],
+      "status": "PASS"
+    },
+    {
+      "file": "raw_logs/07_host_o07_normal.jsonl",
+      "bytes": 1328,
+      "sha256": "a0cb16f3a9cfccb5b371550946fd9c1406d3f8f7ff2edbf4e931a2f61e07c78e",
+      "packages": [
+        "github.com/edynasty/LumenCortex/host"
+      ],
+      "package_outcome": "pass",
+      "package_elapsed_s": 0.765,
+      "top_level_counts": {
+        "pass": 1,
+        "fail": 0,
+        "skip": 0
+      },
+      "top_level_tests": {
+        "TestWorkflowGateApprovalThroughTheClient": {
+          "outcome": "pass",
+          "elapsed": 0.19
+        }
+      },
+      "race_warnings": 0,
+      "description": "Opus O07 host workflow gate compatibility (Normal)",
+      "mode": "normal",
+      "command": "go test -json -count=1 -timeout=2m -run '^TestWorkflowGateApprovalThroughTheClient$' ./host",
+      "observed_top_level_test_names": [
+        "TestWorkflowGateApprovalThroughTheClient"
+      ],
+      "status": "PASS"
+    },
+    {
+      "file": "raw_logs/08_host_o07_race.jsonl",
+      "bytes": 1328,
+      "sha256": "f33d0b92d2ef5b1789dd0465d916a661297f9396db456e4a7203f9a17a2ba5ca",
+      "packages": [
+        "github.com/edynasty/LumenCortex/host"
+      ],
+      "package_outcome": "pass",
+      "package_elapsed_s": 1.839,
+      "top_level_counts": {
+        "pass": 1,
+        "fail": 0,
+        "skip": 0
+      },
+      "top_level_tests": {
+        "TestWorkflowGateApprovalThroughTheClient": {
+          "outcome": "pass",
+          "elapsed": 0.24
+        }
+      },
+      "race_warnings": 0,
+      "description": "Opus O07 host workflow gate compatibility (Race)",
+      "mode": "race",
+      "command": "go test -json -race -count=1 -timeout=2m -run '^TestWorkflowGateApprovalThroughTheClient$' ./host",
+      "observed_top_level_test_names": [
+        "TestWorkflowGateApprovalThroughTheClient"
+      ],
+      "status": "PASS"
+    },
+    {
+      "file": "raw_logs/09_runtime_lifecycle_normal.jsonl",
+      "bytes": 14081,
+      "sha256": "fcb44354ff896c233fbdb905274f8b77f0f9dbbfa0332fb405634c961a60e3c7",
+      "packages": [
+        "github.com/edynasty/LumenCortex/runtime"
+      ],
+      "package_outcome": "pass",
+      "package_elapsed_s": 3.175,
+      "top_level_counts": {
+        "pass": 12,
+        "fail": 0,
+        "skip": 0
+      },
+      "top_level_tests": {
+        "TestPriorRunStopKeepsSuccessorRunIdentity": {
+          "outcome": "pass",
+          "elapsed": 0.23
+        },
+        "TestHostSubtreeStopsSelectedChildOfIdleParent": {
+          "outcome": "pass",
+          "elapsed": 0.09
+        },
+        "TestHubCancelWhilePausedIsNotReportedPausedOnceStopped": {
+          "outcome": "pass",
+          "elapsed": 0.09
+        },
+        "TestEngineCloseWaitsForRunStopped": {
+          "outcome": "pass",
+          "elapsed": 0.16
+        },
+        "TestHubCancelThenCloseDoesNotKeepThePause": {
+          "outcome": "pass",
+          "elapsed": 0.12
+        },
+        "TestEngineCloseWaitsForARunThatAlreadyLeft": {
+          "outcome": "pass",
+          "elapsed": 0.35
+        },
+        "TestEngineCloseWaitsForAChildStopCheckpoint": {
+          "outcome": "pass",
+          "elapsed": 0.41
+        },
+        "TestJournalAndParentCheckpointHoldNoBodySentinels": {
+          "outcome": "pass",
+          "elapsed": 0.3
+        },
+        "TestRunLockIsReleasedOnEveryExitPath": {
+          "outcome": "pass",
+          "elapsed": 0.15
+        },
+        "TestApprovalLeavesStatusAloneAndStartContinues": {
+          "outcome": "pass",
+          "elapsed": 0.13
+        },
+        "TestXReviewHubAckedMessageIsNotReplayedByAHandedOffRun": {
+          "outcome": "pass",
+          "elapsed": 0.18
+        },
+        "TestXReviewHubCloseDuringAHandoffSettlesEverything": {
+          "outcome": "pass",
+          "elapsed": 0.32
+        }
+      },
+      "race_warnings": 0,
+      "description": "Runtime O07/O08/Close/Handoff/RunLock/Events lifecycle suite (Normal)",
+      "mode": "normal",
+      "command": "go test -json -count=1 -timeout=3m -run '^Test(EngineCloseWaitsForAChildStopCheckpoint|EngineCloseWaitsForARunThatAlreadyLeft|EngineCloseWaitsForRunStopped|HubCancelWhilePausedIsNotReportedPausedOnceStopped|HubCancelThenCloseDoesNotKeepThePause|RunLockIsReleasedOnEveryExitPath|ApprovalLeavesStatusAloneAndStartContinues|HostSubtreeStopsSelectedChildOfIdleParent|JournalAndParentCheckpointHoldNoBodySentinels|XReviewHubAckedMessageIsNotReplayedByAHandedOffRun|XReviewHubCloseDuringAHandoffSettlesEverything|PriorRunStopKeepsSuccessorRunIdentity)$' ./runtime",
+      "observed_top_level_test_names": [
+        "TestApprovalLeavesStatusAloneAndStartContinues",
+        "TestEngineCloseWaitsForAChildStopCheckpoint",
+        "TestEngineCloseWaitsForARunThatAlreadyLeft",
+        "TestEngineCloseWaitsForRunStopped",
+        "TestHostSubtreeStopsSelectedChildOfIdleParent",
+        "TestHubCancelThenCloseDoesNotKeepThePause",
+        "TestHubCancelWhilePausedIsNotReportedPausedOnceStopped",
+        "TestJournalAndParentCheckpointHoldNoBodySentinels",
+        "TestPriorRunStopKeepsSuccessorRunIdentity",
+        "TestRunLockIsReleasedOnEveryExitPath",
+        "TestXReviewHubAckedMessageIsNotReplayedByAHandedOffRun",
+        "TestXReviewHubCloseDuringAHandoffSettlesEverything"
+      ],
+      "status": "PASS"
+    },
+    {
+      "file": "raw_logs/10_runtime_lifecycle_race.jsonl",
+      "bytes": 14077,
+      "sha256": "be51286b181afd73e21bab366a78930aadd2d56a65d1f78ab7397af59b044fd9",
+      "packages": [
+        "github.com/edynasty/LumenCortex/runtime"
+      ],
+      "package_outcome": "pass",
+      "package_elapsed_s": 5.209,
+      "top_level_counts": {
+        "pass": 12,
+        "fail": 0,
+        "skip": 0
+      },
+      "top_level_tests": {
+        "TestPriorRunStopKeepsSuccessorRunIdentity": {
+          "outcome": "pass",
+          "elapsed": 0.33
+        },
+        "TestHostSubtreeStopsSelectedChildOfIdleParent": {
+          "outcome": "pass",
+          "elapsed": 0.15
+        },
+        "TestHubCancelWhilePausedIsNotReportedPausedOnceStopped": {
+          "outcome": "pass",
+          "elapsed": 0.14
+        },
+        "TestEngineCloseWaitsForRunStopped": {
+          "outcome": "pass",
+          "elapsed": 0.23
+        },
+        "TestHubCancelThenCloseDoesNotKeepThePause": {
+          "outcome": "pass",
+          "elapsed": 0.17
+        },
+        "TestEngineCloseWaitsForARunThatAlreadyLeft": {
+          "outcome": "pass",
+          "elapsed": 0.41
+        },
+        "TestEngineCloseWaitsForAChildStopCheckpoint": {
+          "outcome": "pass",
+          "elapsed": 0.43
+        },
+        "TestJournalAndParentCheckpointHoldNoBodySentinels": {
+          "outcome": "pass",
+          "elapsed": 0.44
+        },
+        "TestRunLockIsReleasedOnEveryExitPath": {
+          "outcome": "pass",
+          "elapsed": 0.3
+        },
+        "TestApprovalLeavesStatusAloneAndStartContinues": {
+          "outcome": "pass",
+          "elapsed": 0.21
+        },
+        "TestXReviewHubAckedMessageIsNotReplayedByAHandedOffRun": {
+          "outcome": "pass",
+          "elapsed": 0.28
+        },
+        "TestXReviewHubCloseDuringAHandoffSettlesEverything": {
+          "outcome": "pass",
+          "elapsed": 0.39
+        }
+      },
+      "race_warnings": 0,
+      "description": "Runtime O07/O08/Close/Handoff/RunLock/Events lifecycle suite (Race)",
+      "mode": "race",
+      "command": "go test -json -race -count=1 -timeout=3m -run '^Test(EngineCloseWaitsForAChildStopCheckpoint|EngineCloseWaitsForARunThatAlreadyLeft|EngineCloseWaitsForRunStopped|HubCancelWhilePausedIsNotReportedPausedOnceStopped|HubCancelThenCloseDoesNotKeepThePause|RunLockIsReleasedOnEveryExitPath|ApprovalLeavesStatusAloneAndStartContinues|HostSubtreeStopsSelectedChildOfIdleParent|JournalAndParentCheckpointHoldNoBodySentinels|XReviewHubAckedMessageIsNotReplayedByAHandedOffRun|XReviewHubCloseDuringAHandoffSettlesEverything|PriorRunStopKeepsSuccessorRunIdentity)$' ./runtime",
+      "observed_top_level_test_names": [
+        "TestApprovalLeavesStatusAloneAndStartContinues",
+        "TestEngineCloseWaitsForAChildStopCheckpoint",
+        "TestEngineCloseWaitsForARunThatAlreadyLeft",
+        "TestEngineCloseWaitsForRunStopped",
+        "TestHostSubtreeStopsSelectedChildOfIdleParent",
+        "TestHubCancelThenCloseDoesNotKeepThePause",
+        "TestHubCancelWhilePausedIsNotReportedPausedOnceStopped",
+        "TestJournalAndParentCheckpointHoldNoBodySentinels",
+        "TestPriorRunStopKeepsSuccessorRunIdentity",
+        "TestRunLockIsReleasedOnEveryExitPath",
+        "TestXReviewHubAckedMessageIsNotReplayedByAHandedOffRun",
+        "TestXReviewHubCloseDuringAHandoffSettlesEverything"
+      ],
+      "status": "PASS"
+    },
+    {
+      "file": "raw_logs/11_session_persist_normal.jsonl",
+      "bytes": 5136,
+      "sha256": "a59ef99d70c6cd3f57e18c277bf30bfd29ade15d5fb12d31f72ba821d3d7ccb4",
+      "packages": [
+        "github.com/edynasty/LumenCortex/internal/session"
+      ],
+      "package_outcome": "pass",
+      "package_elapsed_s": 11.964,
+      "top_level_counts": {
+        "pass": 5,
+        "fail": 0,
+        "skip": 0
+      },
+      "top_level_tests": {
+        "TestAppendCheckpointWaitsForAnotherStoresWriteLock": {
+          "outcome": "pass",
+          "elapsed": 0.4
+        },
+        "TestAppendCheckpointFailsAfterTheRealBusyTimeout": {
+          "outcome": "pass",
+          "elapsed": 5.51
+        },
+        "TestAppendCheckpointCancelledWhileWaitingWritesNothing": {
+          "outcome": "pass",
+          "elapsed": 5.47
+        },
+        "TestConcurrentAppendCheckpointAcrossStoresKeepsEverySeq": {
+          "outcome": "pass",
+          "elapsed": 0.09
+        },
+        "TestAppendCheckpointRollsBackWhenInsertOrPruneFails": {
+          "outcome": "pass",
+          "elapsed": 0.07
+        }
+      },
+      "race_warnings": 0,
+      "description": "Session checkpoint persistence suite (Normal)",
+      "mode": "normal",
+      "command": "go test -json -count=1 -timeout=3m -run '^Test(AppendCheckpointWaitsForAnotherStoresWriteLock|AppendCheckpointFailsAfterTheRealBusyTimeout|AppendCheckpointCancelledWhileWaitingWritesNothing|ConcurrentAppendCheckpointAcrossStoresKeepsEverySeq|AppendCheckpointRollsBackWhenInsertOrPruneFails)$' ./internal/session",
+      "observed_top_level_test_names": [
+        "TestAppendCheckpointCancelledWhileWaitingWritesNothing",
+        "TestAppendCheckpointFailsAfterTheRealBusyTimeout",
+        "TestAppendCheckpointRollsBackWhenInsertOrPruneFails",
+        "TestAppendCheckpointWaitsForAnotherStoresWriteLock",
+        "TestConcurrentAppendCheckpointAcrossStoresKeepsEverySeq"
+      ],
+      "status": "PASS"
+    },
+    {
+      "file": "raw_logs/12_session_persist_race.jsonl",
+      "bytes": 5136,
+      "sha256": "16cc4b1e0bd9d1bad8480202cbb7c85d0fdbd8da01f0299e9e7f71cc4b984257",
+      "packages": [
+        "github.com/edynasty/LumenCortex/internal/session"
+      ],
+      "package_outcome": "pass",
+      "package_elapsed_s": 12.942,
+      "top_level_counts": {
+        "pass": 5,
+        "fail": 0,
+        "skip": 0
+      },
+      "top_level_tests": {
+        "TestAppendCheckpointWaitsForAnotherStoresWriteLock": {
+          "outcome": "pass",
+          "elapsed": 0.38
+        },
+        "TestAppendCheckpointFailsAfterTheRealBusyTimeout": {
+          "outcome": "pass",
+          "elapsed": 5.47
+        },
+        "TestAppendCheckpointCancelledWhileWaitingWritesNothing": {
+          "outcome": "pass",
+          "elapsed": 5.48
+        },
+        "TestConcurrentAppendCheckpointAcrossStoresKeepsEverySeq": {
+          "outcome": "pass",
+          "elapsed": 0.08
+        },
+        "TestAppendCheckpointRollsBackWhenInsertOrPruneFails": {
+          "outcome": "pass",
+          "elapsed": 0.08
+        }
+      },
+      "race_warnings": 0,
+      "description": "Session checkpoint persistence suite (Race)",
+      "mode": "race",
+      "command": "go test -json -race -count=1 -timeout=3m -run '^Test(AppendCheckpointWaitsForAnotherStoresWriteLock|AppendCheckpointFailsAfterTheRealBusyTimeout|AppendCheckpointCancelledWhileWaitingWritesNothing|ConcurrentAppendCheckpointAcrossStoresKeepsEverySeq|AppendCheckpointRollsBackWhenInsertOrPruneFails)$' ./internal/session",
+      "observed_top_level_test_names": [
+        "TestAppendCheckpointCancelledWhileWaitingWritesNothing",
+        "TestAppendCheckpointFailsAfterTheRealBusyTimeout",
+        "TestAppendCheckpointRollsBackWhenInsertOrPruneFails",
+        "TestAppendCheckpointWaitsForAnotherStoresWriteLock",
+        "TestConcurrentAppendCheckpointAcrossStoresKeepsEverySeq"
+      ],
+      "status": "PASS"
+    },
+    {
+      "file": "raw_logs/13_daemon_cancel_normal.jsonl",
+      "bytes": 1548,
+      "sha256": "f71bc405e5b2713f2ab275ea9d7713d83c04af3cf3265bb1a336600d8a3c258a",
+      "packages": [
+        "github.com/edynasty/LumenCortex/internal/daemon"
+      ],
+      "package_outcome": "pass",
+      "package_elapsed_s": 1.059,
+      "top_level_counts": {
+        "pass": 1,
+        "fail": 0,
+        "skip": 0
+      },
+      "top_level_tests": {
+        "TestP2OpusF04CancelWhileWaitingForOtherOpenerSettlesRejected": {
+          "outcome": "pass",
+          "elapsed": 0.53
+        }
+      },
+      "race_warnings": 0,
+      "description": "Daemon cancellation while waiting for other opener (Normal)",
+      "mode": "normal",
+      "command": "go test -json -count=1 -timeout=2m -run '^TestP2OpusF04CancelWhileWaitingForOtherOpenerSettlesRejected$' ./internal/daemon",
+      "observed_top_level_test_names": [
+        "TestP2OpusF04CancelWhileWaitingForOtherOpenerSettlesRejected"
+      ],
+      "status": "PASS"
+    },
+    {
+      "file": "raw_logs/14_daemon_cancel_race.jsonl",
+      "bytes": 1548,
+      "sha256": "27aadb8f48f57a07741c63c8aab08831c5b6c9ac60d92826af94caa7e39006de",
+      "packages": [
+        "github.com/edynasty/LumenCortex/internal/daemon"
+      ],
+      "package_outcome": "pass",
+      "package_elapsed_s": 2.212,
+      "top_level_counts": {
+        "pass": 1,
+        "fail": 0,
+        "skip": 0
+      },
+      "top_level_tests": {
+        "TestP2OpusF04CancelWhileWaitingForOtherOpenerSettlesRejected": {
+          "outcome": "pass",
+          "elapsed": 0.57
+        }
+      },
+      "race_warnings": 0,
+      "description": "Daemon cancellation while waiting for other opener (Race)",
+      "mode": "race",
+      "command": "go test -json -race -count=1 -timeout=2m -run '^TestP2OpusF04CancelWhileWaitingForOtherOpenerSettlesRejected$' ./internal/daemon",
+      "observed_top_level_test_names": [
+        "TestP2OpusF04CancelWhileWaitingForOtherOpenerSettlesRejected"
+      ],
+      "status": "PASS"
+    },
+    {
+      "file": "raw_logs/15_d5_preservation_normal.jsonl",
+      "bytes": 7085,
+      "sha256": "d4d2b09ebc52b69476c2f5574ceda903ff43f016d690c2cbee99f4610217b47e",
+      "packages": [
+        "github.com/edynasty/LumenCortex/runtime"
+      ],
+      "package_outcome": "pass",
+      "package_elapsed_s": 16.456,
+      "top_level_counts": {
+        "pass": 3,
+        "fail": 0,
+        "skip": 0
+      },
+      "top_level_tests": {
+        "TestEngRem03FreshEmptyHistoricalImage": {
+          "outcome": "pass",
+          "elapsed": 5.5
+        },
+        "TestEngRem04RefreshContendedRoot": {
+          "outcome": "pass",
+          "elapsed": 8.74
+        },
+        "TestEngRem07AuxiliaryWorkspaceIsolation": {
+          "outcome": "pass",
+          "elapsed": 1.82
+        }
+      },
+      "race_warnings": 0,
+      "description": "Targeted D5 ENG03/04/07 preservation suite (Normal)",
+      "mode": "normal",
+      "command": "go test -json -count=1 -timeout=3m -run '^TestEngRem(03FreshEmptyHistoricalImage|04RefreshContendedRoot|07AuxiliaryWorkspaceIsolation)$' ./runtime",
+      "observed_top_level_test_names": [
+        "TestEngRem03FreshEmptyHistoricalImage",
+        "TestEngRem04RefreshContendedRoot",
+        "TestEngRem07AuxiliaryWorkspaceIsolation"
+      ],
+      "status": "PASS"
+    },
+    {
+      "file": "raw_logs/16_d5_preservation_race.jsonl",
+      "bytes": 7087,
+      "sha256": "0775db2c1c3bb0b28a13b0cea00d7529f21111949ef90a45b31575ba1514a3fa",
+      "packages": [
+        "github.com/edynasty/LumenCortex/runtime"
+      ],
+      "package_outcome": "pass",
+      "package_elapsed_s": 24.561,
+      "top_level_counts": {
+        "pass": 3,
+        "fail": 0,
+        "skip": 0
+      },
+      "top_level_tests": {
+        "TestEngRem03FreshEmptyHistoricalImage": {
+          "outcome": "pass",
+          "elapsed": 9.06
+        },
+        "TestEngRem04RefreshContendedRoot": {
+          "outcome": "pass",
+          "elapsed": 10.56
+        },
+        "TestEngRem07AuxiliaryWorkspaceIsolation": {
+          "outcome": "pass",
+          "elapsed": 3.4
+        }
+      },
+      "race_warnings": 0,
+      "description": "Targeted D5 ENG03/04/07 preservation suite (Race)",
+      "mode": "race",
+      "command": "go test -json -race -count=1 -timeout=3m -run '^TestEngRem(03FreshEmptyHistoricalImage|04RefreshContendedRoot|07AuxiliaryWorkspaceIsolation)$' ./runtime",
+      "observed_top_level_test_names": [
+        "TestEngRem03FreshEmptyHistoricalImage",
+        "TestEngRem04RefreshContendedRoot",
+        "TestEngRem07AuxiliaryWorkspaceIsolation"
+      ],
+      "status": "PASS"
+    },
+    {
+      "file": "raw_logs/17_cr19_safe_contract_normal.jsonl",
+      "bytes": 6154,
+      "sha256": "465f87e9f558cbb15d9fbb29ee3574474f3325f9f5a9cc43be738c6a36e6e022",
+      "packages": [
+        "github.com/edynasty/LumenCortex/runtime"
+      ],
+      "package_outcome": "pass",
+      "package_elapsed_s": 4.523,
+      "top_level_counts": {
+        "pass": 2,
+        "fail": 0,
+        "skip": 0
+      },
+      "top_level_tests": {
+        "TestCR19ScopeClosure_EntryEnumerationRefusesBeforeFirstMove": {
+          "outcome": "pass",
+          "elapsed": 2.62
+        },
+        "TestCR19ScopeClosure_SafeOperationsAndTruthfulResults": {
+          "outcome": "pass",
+          "elapsed": 1.44
+        }
+      },
+      "race_warnings": 0,
+      "description": "CR19 safe non-effect contract tests excluding TestCR19ScopeClosure_NeonAdversarialProbesRefusedPreEffect (Normal)",
+      "mode": "normal",
+      "command": "go test -json -count=1 -timeout=2m -run '^TestCR19ScopeClosure_(EntryEnumerationRefusesBeforeFirstMove|SafeOperationsAndTruthfulResults)$' ./runtime",
+      "observed_top_level_test_names": [
+        "TestCR19ScopeClosure_EntryEnumerationRefusesBeforeFirstMove",
+        "TestCR19ScopeClosure_SafeOperationsAndTruthfulResults"
+      ],
+      "status": "PASS"
+    },
+    {
+      "file": "raw_logs/18_cr19_safe_contract_race.jsonl",
+      "bytes": 6159,
+      "sha256": "39ab564b7bfa6f154f6551aa365b86d575051f705e5a600d7e0155013b2fbded",
+      "packages": [
+        "github.com/edynasty/LumenCortex/runtime"
+      ],
+      "package_outcome": "pass",
+      "package_elapsed_s": 6.005,
+      "top_level_counts": {
+        "pass": 2,
+        "fail": 0,
+        "skip": 0
+      },
+      "top_level_tests": {
+        "TestCR19ScopeClosure_EntryEnumerationRefusesBeforeFirstMove": {
+          "outcome": "pass",
+          "elapsed": 2.97
+        },
+        "TestCR19ScopeClosure_SafeOperationsAndTruthfulResults": {
+          "outcome": "pass",
+          "elapsed": 1.53
+        }
+      },
+      "race_warnings": 0,
+      "description": "CR19 safe non-effect contract tests excluding TestCR19ScopeClosure_NeonAdversarialProbesRefusedPreEffect (Race)",
+      "mode": "race",
+      "command": "go test -json -race -count=1 -timeout=2m -run '^TestCR19ScopeClosure_(EntryEnumerationRefusesBeforeFirstMove|SafeOperationsAndTruthfulResults)$' ./runtime",
+      "observed_top_level_test_names": [
+        "TestCR19ScopeClosure_EntryEnumerationRefusesBeforeFirstMove",
+        "TestCR19ScopeClosure_SafeOperationsAndTruthfulResults"
+      ],
+      "status": "PASS"
+    }
+  ],
+  "independent_mutation_verification": {
+    "summary_file": "raw_logs/19_mutants_summary.json",
+    "summary_sha256": "37398511a42d141562793c4c642ba3fa5ca44e780dc4dcf1a791121ea8e6f073",
+    "target_tests": [
+      "TestChildStopCheckpointOwnershipBoundary",
+      "TestChildStopCheckpointAfterRelease",
+      "TestChildStopCheckpointPersistenceFailure"
+    ],
+    "mutants": [
+      {
+        "mutant": "M0_control_unmutated",
+        "target_file": "runtime/supervisor.go",
+        "command": "go test -json -count=1 -timeout=45s -overlay M0_control_unmutated.overlay.json -run '^TestChildStopCheckpoint(OwnershipBoundary|AfterRelease|PersistenceFailure)$' ./runtime",
+        "exit_code": 0,
+        "verdict": "SURVIVED",
+        "killing_assertions": [],
+        "raw_log": "raw_logs/19_mutant_M0_control_unmutated.jsonl",
+        "bytes": 4578,
+        "sha256": "942b748f848a810e18df5378e6e9718deb81ddc425a5395d6d11360ef716166e",
+        "package_elapsed_s": 2.02
+      },
+      {
+        "mutant": "M1_revert_checkpoint_after_release",
+        "target_file": "runtime/supervisor.go",
+        "command": "go test -json -count=1 -timeout=45s -overlay M1_revert_checkpoint_after_release.overlay.json -run '^TestChildStopCheckpoint(OwnershipBoundary|AfterRelease|PersistenceFailure)$' ./runtime",
+        "exit_code": 1,
+        "verdict": "KILLED",
+        "killing_assertions": [
+          "TestChildStopCheckpointOwnershipBoundary: child_stop_checkpoint_test.go:50: ownership released before the parent stop-checkpoint attempt",
+          "TestChildStopCheckpointAfterRelease/retention: child_stop_checkpoint_test.go:135: joined stop retained 199 ordinary checkpoints; want 200",
+          "TestChildStopCheckpointAfterRelease/resume: child_stop_checkpoint_test.go:165: old stop was attributed to successor: {\"childSessionId\":\"session_fb4abbcb5bc1f1af4a0c89e0\",\"error\":\"user stopped run: context canceled\",\"status\":\"running\"} (<nil>)"
+        ],
+        "raw_log": "raw_logs/19_mutant_M1_revert_checkpoint_after_release.jsonl",
+        "bytes": 5538,
+        "sha256": "dea14a7561a3924352ddabdf6eb96863681bdfb88e9c01d37f76b6a766fd1396",
+        "package_elapsed_s": 1.847
+      },
+      {
+        "mutant": "M2_release_runlock_before_checkpoint",
+        "target_file": "runtime/supervisor.go",
+        "command": "go test -json -count=1 -timeout=45s -overlay M2_release_runlock_before_checkpoint.overlay.json -run '^TestChildStopCheckpoint(OwnershipBoundary|AfterRelease|PersistenceFailure)$' ./runtime",
+        "exit_code": 1,
+        "verdict": "KILLED",
+        "killing_assertions": [
+          "TestChildStopCheckpointOwnershipBoundary: child_stop_checkpoint_test.go:58: peer deletion while stop owns child: <nil>"
+        ],
+        "raw_log": "raw_logs/19_mutant_M2_release_runlock_before_checkpoint.jsonl",
+        "bytes": 4850,
+        "sha256": "6e59f0d6dbbcbff87481aef74397316807a5822e82c8123d3366b6209e73e8bf",
+        "package_elapsed_s": 2.021
+      },
+      {
+        "mutant": "M3_suppress_checkpoint_failure_warn",
+        "target_file": "runtime/subagents.go",
+        "command": "go test -json -count=1 -timeout=45s -overlay M3_suppress_checkpoint_failure_warn.overlay.json -run '^TestChildStopCheckpoint(OwnershipBoundary|AfterRelease|PersistenceFailure)$' ./runtime",
+        "exit_code": 1,
+        "verdict": "KILLED",
+        "killing_assertions": [
+          "TestChildStopCheckpointPersistenceFailure: child_stop_checkpoint_test.go:241: failed terminal checkpoint has no diagnostic"
+        ],
+        "raw_log": "raw_logs/19_mutant_M3_suppress_checkpoint_failure_warn.jsonl",
+        "bytes": 4853,
+        "sha256": "52ad6a73c579654e0b6262f165801cf84fbaa9cbbc443d2daecc3023b26fe6d4",
+        "package_elapsed_s": 1.9060000000000001
+      },
+      {
+        "mutant": "M4_swap_subagent_stopped_before_run_stopped",
+        "target_file": "runtime/supervisor.go",
+        "command": "go test -json -count=1 -timeout=45s -overlay M4_swap_subagent_stopped_before_run_stopped.overlay.json -run '^TestChildStopCheckpoint(OwnershipBoundary|AfterRelease|PersistenceFailure)$' ./runtime",
+        "exit_code": 1,
+        "verdict": "KILLED",
+        "killing_assertions": [
+          "TestChildStopCheckpointPersistenceFailure: child_stop_checkpoint_test.go:231: event order/ownership: stops=0 active=false"
+        ],
+        "raw_log": "raw_logs/19_mutant_M4_swap_subagent_stopped_before_run_stopped.jsonl",
+        "bytes": 4842,
+        "sha256": "e26428b0022afb25443b1009c196740aa7d0a8805b759d72b94f4f2a2176c61c",
+        "package_elapsed_s": 2.121
+      },
+      {
+        "mutant": "M5_break_o07_lock_release_after_leave",
+        "target_file": "runtime/supervisor.go",
+        "command": "go test -json -count=1 -timeout=45s -overlay M5_break_o07_lock_release_after_leave.overlay.json -run '^TestChildStopCheckpoint(OwnershipBoundary|AfterRelease|PersistenceFailure)$' ./runtime",
+        "exit_code": 1,
+        "verdict": "KILLED",
+        "killing_assertions": [
+          "TestChildStopCheckpointOwnershipBoundary: child_stop_checkpoint_test.go:67: O07: inactive session lock not immediately available: run is active in another process or engine",
+          "TestChildStopCheckpointAfterRelease/resume: child_stop_checkpoint_test.go:151: successor admission at ownership release: {SessionID: RunID: Epoch:0 FaultDebit:false} run is active in another process or engine"
+        ],
+        "raw_log": "raw_logs/19_mutant_M5_break_o07_lock_release_after_leave.jsonl",
+        "bytes": 5239,
+        "sha256": "3ae94e2a57a1046231f180eb8da088220eba528a68aeca7ecd6758b17a0d4310",
+        "package_elapsed_s": 2.07
+      }
+    ]
+  },
+  "summary_counts": {
+    "targeted_candidate_runs": 15,
+    "targeted_candidate_runs_passed": 15,
+    "targeted_candidate_runs_failed": 0,
+    "targeted_top_level_pass": 55,
+    "targeted_top_level_fail": 0,
+    "targeted_top_level_skip": 0,
+    "targeted_data_race_warnings": 0,
+    "baseline_red_top_level_fail": 3,
+    "baseline_red_leaf_cases_failed": 4,
+    "mutation_control_survived": 1,
+    "mutation_faults_killed": 5,
+    "mutation_faults_survived": 0,
+    "not_run_gates": 8
+  },
+  "not_run": [
+    {
+      "id": "full_runtime_normal",
+      "scope": "./runtime (unfiltered 969 tests, Normal)",
+      "status": "NOT_RUN_HOLD",
+      "reason": "Full package validation deferred to authorized single-shot 75m acceptance run after procedural CR19 clearance."
+    },
+    {
+      "id": "full_runtime_race",
+      "scope": "./runtime (unfiltered 969 tests, Race)",
+      "status": "NOT_RUN_HOLD",
+      "reason": "Full package validation deferred to authorized single-shot 90m acceptance run after procedural CR19 clearance."
+    },
+    {
+      "id": "TestCR19ScopeClosure_NeonAdversarialProbesRefusedPreEffect",
+      "scope": "runtime/dt04_cr19_safety_scope_closure_test.go:415-512",
+      "status": "NOT_RUN",
+      "reason": "Excluded by Astra procedural execution-boundary misclassification; kept NOT_RUN in Neon read-only review per WP-N3 rules pending Sol/Owner acceptance authorization."
+    },
+    {
+      "id": "full_repository_normal",
+      "scope": "./...",
+      "status": "NOT_RUN",
+      "reason": "Out of scope for targeted Runtime independent review."
+    },
+    {
+      "id": "full_repository_race",
+      "scope": "./... -race",
+      "status": "NOT_RUN",
+      "reason": "Out of scope for targeted Runtime independent review."
+    },
+    {
+      "id": "hosted_ci",
+      "scope": "GitHub Actions / Hosted CI",
+      "status": "NOT_RUN",
+      "reason": "Local-only immutable candidate; push/CI not authorized."
+    },
+    {
+      "id": "native_linux",
+      "scope": "Native Linux runtime/filesystem suite",
+      "status": "NOT_RUN",
+      "reason": "Not executed on darwin/arm64 review host."
+    },
+    {
+      "id": "native_windows",
+      "scope": "Native Windows runtime/filesystem suite",
+      "status": "NOT_RUN",
+      "reason": "Not executed on darwin/arm64 review host."
+    }
+  ]
+}

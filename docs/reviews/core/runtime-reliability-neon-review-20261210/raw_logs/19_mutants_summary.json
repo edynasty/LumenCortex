@@ -1,0 +1,57 @@
+[
+  {
+    "mutant": "M0_control_unmutated",
+    "target": "runtime/supervisor.go",
+    "rc": 0,
+    "verdict": "SURVIVED",
+    "killing_assertions": []
+  },
+  {
+    "mutant": "M1_revert_checkpoint_after_release",
+    "target": "runtime/supervisor.go",
+    "rc": 1,
+    "verdict": "KILLED",
+    "killing_assertions": [
+      "TestChildStopCheckpointOwnershipBoundary: child_stop_checkpoint_test.go:50: ownership released before the parent stop-checkpoint attempt",
+      "TestChildStopCheckpointAfterRelease/retention: child_stop_checkpoint_test.go:135: joined stop retained 199 ordinary checkpoints; want 200",
+      "TestChildStopCheckpointAfterRelease/resume: child_stop_checkpoint_test.go:165: old stop was attributed to successor: {\"childSessionId\":\"session_fb4abbcb5bc1f1af4a0c89e0\",\"error\":\"user stopped run: context canceled\",\"status\":\"running\"} (<nil>)"
+    ]
+  },
+  {
+    "mutant": "M2_release_runlock_before_checkpoint",
+    "target": "runtime/supervisor.go",
+    "rc": 1,
+    "verdict": "KILLED",
+    "killing_assertions": [
+      "TestChildStopCheckpointOwnershipBoundary: child_stop_checkpoint_test.go:58: peer deletion while stop owns child: <nil>"
+    ]
+  },
+  {
+    "mutant": "M3_suppress_checkpoint_failure_warn",
+    "target": "runtime/subagents.go",
+    "rc": 1,
+    "verdict": "KILLED",
+    "killing_assertions": [
+      "TestChildStopCheckpointPersistenceFailure: child_stop_checkpoint_test.go:241: failed terminal checkpoint has no diagnostic"
+    ]
+  },
+  {
+    "mutant": "M4_swap_subagent_stopped_before_run_stopped",
+    "target": "runtime/supervisor.go",
+    "rc": 1,
+    "verdict": "KILLED",
+    "killing_assertions": [
+      "TestChildStopCheckpointPersistenceFailure: child_stop_checkpoint_test.go:231: event order/ownership: stops=0 active=false"
+    ]
+  },
+  {
+    "mutant": "M5_break_o07_lock_release_after_leave",
+    "target": "runtime/supervisor.go",
+    "rc": 1,
+    "verdict": "KILLED",
+    "killing_assertions": [
+      "TestChildStopCheckpointOwnershipBoundary: child_stop_checkpoint_test.go:67: O07: inactive session lock not immediately available: run is active in another process or engine",
+      "TestChildStopCheckpointAfterRelease/resume: child_stop_checkpoint_test.go:151: successor admission at ownership release: {SessionID: RunID: Epoch:0 FaultDebit:false} run is active in another process or engine"
+    ]
+  }
+]
