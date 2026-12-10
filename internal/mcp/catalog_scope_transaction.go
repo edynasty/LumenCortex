@@ -16,6 +16,25 @@ func (l lockedScope) persist() error {
 	_, e = l.lock.WriteAuthority("scope.v2", b)
 	return e
 }
+
+// Interpret the observed bytes using the existing durable transaction tag.
+func (s *scopeTableV2) permitsObservation(doc string, present bool) bool {
+	q := s.prep
+	if q == nil {
+		return doc == s.current
+	}
+	switch s.state {
+	case 1:
+		return doc == q.prev
+	case 2, 5:
+		return doc == q.prev || (present && doc == q.target)
+	case 3:
+		return present && doc == q.target
+	default:
+		return false
+	}
+}
+
 func (j rootJournal) saveScope(ctx context.Context, target []byte, expected string) (safefs.Publication, error) {
 	p := safefs.NewPublication("", expected, configDigest(target))
 	before := func(stage string, e error) (safefs.Publication, error) { return p, p.Rejected(stage, e) }
@@ -184,11 +203,11 @@ func (j rootJournal) reconcileScopeKind(ctx context.Context, k int) error {
 	if present {
 		doc = chash(append([]byte("lc.catalog.config.v2\x00\x01"), raw...))
 	}
+	if !t.permitsObservation(doc, present) {
+		return fenceScope(l)
+	}
 	switch t.state {
 	case 1:
-		if doc != q.prev {
-			return errAuthorityUnknown
-		}
 		finishScopeClaims(x, t, false)
 		if e = x.save(); e != nil {
 			return e

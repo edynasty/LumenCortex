@@ -99,7 +99,7 @@ func (p *CatalogTrustParticipant) TryHold(ctx context.Context) (*CatalogTrustSna
 		return bad(errTrustUnknown)
 	}
 	d := docWitness(raw, present)
-	if (t.prep == nil && d != t.doc) || (t.prep != nil && d != t.prep.prevDoc && d != t.prep.targetDoc) {
+	if !t.permitsObservation(d, present) {
 		return bad(fenceTrust(t, j.store))
 	}
 	obs, e := observeMembership(raw, present, p.key, false)
@@ -109,9 +109,13 @@ func (p *CatalogTrustParticipant) TryHold(ctx context.Context) (*CatalogTrustSna
 	// Scope a decision to this physical workspace. A missing unrelated path
 	// cannot supply the key: only a positively resolved live membership and
 	// a pre-existing matching durable row can grant. No missing identity enrolls.
-	if len(obs.missing) == 0 {
+	if t.prep == nil {
+		if !obs.settledMembership(t) {
+			return bad(errTrustUnknown)
+		}
+	} else if len(obs.missing) == 0 {
 		expected := t.set
-		if t.prep != nil && d == t.prep.targetDoc {
+		if d == t.prep.targetDoc {
 			expected = t.prep.targetSet
 		}
 		if sum, er := setWitness(obs.live); er != nil || sum != expected {

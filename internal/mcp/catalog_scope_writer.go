@@ -118,7 +118,7 @@ func writeEnrolledScopeKind(ctx context.Context, path string, target []byte, exp
 		actual = configDigest(old)
 		prev = chash(append([]byte("lc.catalog.config.v2\x00\x01"), old...))
 	}
-	if (s.prep == nil && prev != s.current) || (s.prep != nil && prev != s.prep.prev && prev != s.prep.target) {
+	if !s.permitsObservation(prev, present) {
 		return rej("observed-scope-drift", fenceScope(lockedScope{l, s}))
 	}
 	if s.prep != nil {

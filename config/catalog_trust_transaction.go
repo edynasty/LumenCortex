@@ -153,6 +153,57 @@ func (o membershipObservation) prior(t *trustTable, want string, target bool) (m
 	h, e := setWitness(out)
 	return out, e == nil && h == want
 }
+
+// settledMembership is a read-only consistency check, not reconstructed grant
+// evidence. If a member is opaque, a healthy workspace still needs its own
+// physically resolved key and matching enrolled row in TryHold.
+func (o membershipObservation) settledMembership(t *trustTable) bool {
+	if prior, exact := o.prior(t, t.set, false); exact {
+		for _, r := range t.rows {
+			if r.member != tmember(prior[r.key]) {
+				return false
+			}
+		}
+		return true
+	}
+	// An opaque vanished identity can explain an unverifiable set digest;
+	// it cannot explain a positively observed nonmember becoming a member.
+	// Each distinct absent active row also needs its own missing spelling.
+	// If those rows account for *all* missing spellings, the reconstruction
+	// above would have matched: there is no opaque identity left to explain it.
+	unseenActive := 0
+	for _, r := range t.rows {
+		if o.live[r.key] {
+			if r.member != 1 {
+				return false
+			}
+		} else if r.member == 1 {
+			unseenActive++
+		}
+	}
+	return unseenActive < len(o.missing)
+}
+
+// A missing document is distinguishable from a file containing zero bytes.
+// Prearm cannot have published; committed cannot point to the preimage.
+// Started/unknown with the preimage remains unresolved, not quarantined by itself.
+func (t *trustTable) permitsObservation(doc string, present bool) bool {
+	q := t.prep
+	if q == nil {
+		return doc == t.doc
+	}
+	switch t.decision {
+	case 1:
+		return doc == q.prevDoc
+	case 2, 5:
+		return doc == q.prevDoc || (present && doc == q.targetDoc)
+	case 3:
+		return present && doc == q.targetDoc
+	default:
+		return false
+	}
+}
+
 func (t *trustTable) prepareObservation(oldDoc, newDoc string, old, next membershipObservation) error {
 	before, ok := old.prior(t, t.set, false)
 	if !ok { // no data can recover an opaque untracked key from a single hash
@@ -173,7 +224,7 @@ func (t *trustTable) prepareObservation(oldDoc, newDoc string, old, next members
 	after := maps.Clone(next.live)
 	if len(next.missing) > 0 { // no new unresolved name can confer a grant
 		if !maps.Equal(old.missing, next.missing) {
-			return errTrustUnknown
+			return ErrTrustMembershipUnresolved
 		}
 		for k := range before {
 			if !old.live[k] {
@@ -275,7 +326,7 @@ func (j trustJournal) saveWithMode(ctx context.Context, path string, newRaw []by
 	if t.quarantine != 0 {
 		return eb("quarantined", errTrustUnknown)
 	}
-	if (t.prep == nil && prevDoc != t.doc) || (t.prep != nil && prevDoc != t.prep.prevDoc && prevDoc != t.prep.targetDoc) {
+	if !t.permitsObservation(prevDoc, present) {
 		return eb("observed-trust-drift", fenceTrust(t, w.store))
 	}
 	if prevDigest != expected {
@@ -367,7 +418,7 @@ func (j trustJournal) recover(ctx context.Context, path string) error {
 		return e
 	}
 	doc := docWitness(raw, present)
-	if (t.prep == nil && t.doc != doc) || (t.prep != nil && doc != t.prep.prevDoc && doc != t.prep.targetDoc) {
+	if !t.permitsObservation(doc, present) {
 		return fenceTrust(t, j.store)
 	}
 	if t.prep == nil {
@@ -375,7 +426,7 @@ func (j trustJournal) recover(ctx context.Context, path string) error {
 		if e != nil {
 			return e
 		}
-		if _, ok := obs.prior(t, t.set, false); !ok {
+		if !obs.settledMembership(t) {
 			return errTrustUnknown
 		}
 		return nil
