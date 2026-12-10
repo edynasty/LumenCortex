@@ -1,0 +1,95 @@
+{
+  "review": "D5-F4-R2-neon-final-independent-adjudication",
+  "reviewer": {
+    "model": "Gemini 4 Neon High",
+    "effort": "high",
+    "mode": "READ_ONLY_BOUNDED_CLOSURE"
+  },
+  "reviewedDate": "2026-12-10",
+  "verdict": "D5_F4_R2_NEON_TARGETED_ENGINEERING_FINAL_PASS",
+  "separateConclusions": {
+    "1_productionCorrectness": "PASS",
+    "2_finalTestValidityDefectClosure": "CLOSED",
+    "3_cumulativeMutationEvidenceSufficiency": "SUFFICIENT_12_OF_12_VIA_VERIFIED_CARRY_FORWARD",
+    "4_sameRoundValidationCompleteness": "INCOMPLETE_SAME_ROUND_PROCEDURAL_GAP",
+    "5_targetedEngineeringFindingClosure": "ALL_FOUR_CLOSED",
+    "6_runtimeGate": "RUNTIME_REGRESSION_UNRESOLVED",
+    "7_deploymentAdmission": "D5_F4_R2_DEPLOYMENT_ADMISSION_BLOCKED",
+    "8_hp2Integration": "NOT_INTEGRATED"
+  },
+  "identities": {
+    "priorReviewedProductionCommit": "1d19e3df5edca8848ed7d62f520f52c92b1b14f8",
+    "priorReviewedProductionTree": "3f79b8947c2be69006ac83fbe52991a2aba4b1ef",
+    "priorEvidenceCommit": "86d680654cdbf2c65494317422f837f59d71974a",
+    "priorEvidenceTree": "c595c8818cc0433008bbf1686e3f1bc75688c02a",
+    "finalTestCandidateCommit": "cac6b671d12e4ce31c1615b0c560662632e0c0d0",
+    "finalTestCandidateTree": "0a0b13ec9619017da4f94e1c250c7ffad964302a",
+    "finalEvidenceChildCommit": "cc7a4c5797a5b865c7b50bf5923e5677d48a2dfb",
+    "finalEvidenceChildTree": "8afecb07efadd44ca47e541fb24286677a71f35a",
+    "localBranch": "fix/core-d5-f4-r2-final-test-astra-20261210",
+    "remoteStatus": "LOCAL_ONLY_UNPUSHED_HOLD",
+    "productionFilesModifiedBetween1d19AndCac6": 0,
+    "unchangedProductionGoFilesCount": 571,
+    "unchangedNonEvidencePathsCount": 2817,
+    "singleChangedNonEvidencePath": "config/catalog_three_p2_test.go",
+    "testOnlyPatchSHA256": "e2580fa546ba69dcf63d06b6d6cd43dfcdc38ba37504d22212e484484bcf58ea",
+    "nonEvidencePathsInEvidenceChild": 0
+  },
+  "findings": {
+    "NEON-F4R2-SUCC-01": {
+      "area": "ENG-05",
+      "title": "Pending-Transaction Observed Drift Fails to Quarantine",
+      "productionCodeStatus": "PASS_BYTE_IDENTICAL_TO_1d19e3df",
+      "currentRoundTests": "PASS (TestThreeP2ScopePendingObservation 13/13 Normal & Race independently completed by Neon; P2T, P2S, P2D KILLED on cac6b671)",
+      "carriedForwardChecks": [
+        "NM-SUCC01-TRUST-REVERT (KILLED on byte-identical source+test in 1d19e3df)",
+        "NM-SUCC01-SCOPE-REVERT (KILLED on byte-identical source+test in 1d19e3df)",
+        "Historical witnesses W3, W4, W6 (flipped on byte-identical production in 1d19e3df)"
+      ],
+      "verdict": "CLOSED"
+    },
+    "NEON-F4R2-SUCC-02": {
+      "area": "ENG-02",
+      "title": "Settled trustJournal.recover() Fails on Vanished Untracked Workspace",
+      "productionCodeStatus": "PASS_BYTE_IDENTICAL_TO_1d19e3df",
+      "currentRoundTests": "PASS (TestThreeP2SettledMembership 8/8 Normal & Race; unfiltered ./config 141/141 Normal & Race; P2O, NM-SUCC02-CONTRA, NM-SUCC02-BOUND-TRUE, NM-SUCC02-BOUND-LEQ all KILLED on cac6b671)",
+      "carriedForwardChecks": [
+        "Historical witnesses W1, W7 (flipped on byte-identical production in 1d19e3df)"
+      ],
+      "verdict": "CLOSED"
+    },
+    "NEON-F4R2-SUCC-03": {
+      "area": "ENG-02",
+      "title": "Unresolved Missing-Member Save Returns Raw errTrustUnknown",
+      "productionCodeStatus": "PASS_BYTE_IDENTICAL_TO_1d19e3df",
+      "currentRoundTests": "PASS (unfiltered ./config 141/141 Normal & Race; P2E & NM-SUCC03-RPC KILLED on cac6b671; control TestThreeP2MembershipRPC PASS 3/3)",
+      "carriedForwardChecks": [
+        "Historical witnesses W2, W5 (flipped on byte-identical production in 1d19e3df)"
+      ],
+      "verdict": "CLOSED"
+    },
+    "NEON-F4R2-3P2-01": {
+      "area": "ENG-02 / Test Validity",
+      "title": "Vacuous Assertion in TestThreeP2SettledMembership",
+      "location": "config/catalog_three_p2_test.go:188-344",
+      "previousCandidateResult": "SURVIVED NM-SUCC02-BOUND-TRUE & NM-SUCC02-BOUND-LEQ (134/134 passed on 1d19e3df)",
+      "finalCandidateResult": "KILLED NM-SUCC02-BOUND-TRUE (4 failed leaves) and NM-SUCC02-BOUND-LEQ (2 failed leaves) in both Astra raw streams and Neon independent verification; 8/8 focused & 141/141 ./config Normal/Race PASS",
+      "verdict": "CLOSED"
+    }
+  },
+  "preservedEngClosures": {
+    "ENG-01": "PRESERVED_PASS_NO_REGRESSION",
+    "ENG-03": "PRESERVED_PASS_NO_REGRESSION",
+    "ENG-04": "PRESERVED_PASS_NO_REGRESSION (M4 KILLED on cac6b671)",
+    "ENG-06": "PRESERVED_PASS_NO_REGRESSION",
+    "ENG-07": "PRESERVED_PASS_NO_REGRESSION",
+    "ENG-08": "PRESERVED_PASS_NO_REGRESSION"
+  },
+  "newBlockingFindings": [],
+  "preservedNonBlockingObservations": [
+    "Obs-T1 (P3): pending-observation tests only revert to previous, not target (target behavior verified in Neon 1d19e3df probe).",
+    "Obs-T2 (P3): Astra mutation scripts omit NM-SUCC01-TRUST-REVERT and NM-SUCC01-SCOPE-REVERT (covered by verified carry-forward from 1d19e3df).",
+    "Obs-P3-1 (P3): Pre-existing non-membership Save consistency boundary in config/catalog_trust_transaction.go:208-223 (no grant leaked).",
+    "Obs-E1 (INFO): Branch fix/core-d5-f4-r2-final-test-astra-20261210 remains local-only on HOLD."
+  ]
+}

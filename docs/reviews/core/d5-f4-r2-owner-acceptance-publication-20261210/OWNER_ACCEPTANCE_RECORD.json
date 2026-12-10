@@ -1,0 +1,81 @@
+{
+  "schema": "D5-F4-R2-owner-evidence-acceptance/v1",
+  "ownerAuthorizationDate": "2026-12-10",
+  "basisAdjudication": "D5_F4_R2_NEON_TARGETED_ENGINEERING_FINAL_PASS",
+  "adjudicator": {
+    "model": "Gemini 4 Neon High",
+    "effort": "high",
+    "adjudicationManifestSHA256": "567b319161d78af4289d4ea80f32c3118e9c505e34badf994bda33a7b3d2d2a6",
+    "adjudicationDirectory": "bench/evidence/core-d5-f4-r2-final-test-neon-adjudication-20261210/",
+    "adjudicationMirror": "docs/reviews/core/d5-f4-r2-final-test-neon-adjudication-20261210/"
+  },
+  "acceptedDecisions": [
+    "SUFFICIENT_12_OF_12_VIA_VERIFIED_CARRY_FORWARD",
+    "ALL_FOUR_CLOSED",
+    "PRESERVED_PASS_NO_REGRESSION"
+  ],
+  "closedTargetedFindings": [
+    "NEON-F4R2-SUCC-01",
+    "NEON-F4R2-SUCC-02",
+    "NEON-F4R2-SUCC-03",
+    "NEON-F4R2-3P2-01"
+  ],
+  "preservedClosedEngDimensions": [
+    "ENG-01",
+    "ENG-03",
+    "ENG-04",
+    "ENG-06",
+    "ENG-07",
+    "ENG-08"
+  ],
+  "resolvedHold": "HOLD: ORIGINAL_MATRIX_INCOMPLETE",
+  "resolutionMechanism": "EXPLICIT_OWNER_CARRY_FORWARD_ACCEPTANCE",
+  "preservedHistoricalFact": "INCOMPLETE_SAME_ROUND_PROCEDURAL_GAP",
+  "historicalExecutionIntegrity": {
+    "currentRoundCandidateCommit": "cac6b671d12e4ce31c1615b0c560662632e0c0d0",
+    "currentRoundMutantsDefined": 12,
+    "currentRoundMutantsKilled": 10,
+    "currentRoundMutantsNotRun": 2,
+    "notRunMutantIds": [
+      "NM-SUCC01-TRUST-REVERT",
+      "NM-SUCC01-SCOPE-REVERT"
+    ],
+    "carriedForwardWitnessesFrom1d19e3df": 7,
+    "currentRoundWitnessesReplayed": 0,
+    "notRunRewrittenAsKilled": false,
+    "claimedAll12ExecutedInFinalRound": false,
+    "byteIdenticalCarryForwardSourceCommit": "1d19e3df5edca8848ed7d62f520f52c92b1b14f8"
+  },
+  "immutableCandidateIdentities": {
+    "branch": "fix/core-d5-f4-r2-final-test-astra-20261210",
+    "priorPublishedAncestor": "0efc89da52f532e62cd2c9dd3bf0840e1fabec1a",
+    "reviewedProductionCommit": "1d19e3df5edca8848ed7d62f520f52c92b1b14f8",
+    "reviewedProductionTree": "3f79b8947c2be69006ac83fbe52991a2aba4b1ef",
+    "priorEvidenceCommit": "86d680654cdbf2c65494317422f837f59d71974a",
+    "priorEvidenceTree": "c595c8818cc0433008bbf1686e3f1bc75688c02a",
+    "finalTestCandidateCommit": "cac6b671d12e4ce31c1615b0c560662632e0c0d0",
+    "finalTestCandidateTree": "0a0b13ec9619017da4f94e1c250c7ffad964302a",
+    "astraFinalEvidenceCommit": "cc7a4c5797a5b865c7b50bf5923e5677d48a2dfb",
+    "astraFinalEvidenceTree": "8afecb07efadd44ca47e541fb24286677a71f35a",
+    "astraFinalEvidenceManifestSHA256": "a6a5d6b119ca99761ddc67bb0b50d9111453411745b0a312a95768eda51b96e3",
+    "productionFilesChangedSince1d19e3df": 0,
+    "testOnlyChangedPathSince1d19e3df": "config/catalog_three_p2_test.go",
+    "testOnlyPatchSHA256": "e2580fa546ba69dcf63d06b6d6cd43dfcdc38ba37504d22212e484484bcf58ea"
+  },
+  "preservedRemainingGates": {
+    "runtime_gate": "RUNTIME_REGRESSION_UNRESOLVED",
+    "runtime_causality": "BASELINE_FAILURE_SUPPORTED_BY_EVIDENCE",
+    "deployment_admission": "D5_F4_R2_DEPLOYMENT_ADMISSION_BLOCKED",
+    "hp2_integration": "HP2_NOT_INTEGRATED",
+    "hp2_anchor": "604db79988d06eabe055a69958cd40dfa9d00e5a",
+    "full_repository_normal_race": "NOT_RUN",
+    "hosted_ci": "NOT_RUN",
+    "native_linux": "NOT_RUN",
+    "native_windows": "NOT_RUN",
+    "main_merge": "NOT_AUTHORIZED",
+    "release": "NOT_AUTHORIZED"
+  },
+  "separateHandoffs": {
+    "runtimeRemediationHandoff": "bench/evidence/core-runtime-remediation-handoff-20261210/RUNTIME_REMEDIATION_HANDOFF.md"
+  }
+}

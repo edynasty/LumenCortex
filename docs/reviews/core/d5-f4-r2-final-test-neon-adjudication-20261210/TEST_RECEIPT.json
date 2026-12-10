@@ -1,0 +1,129 @@
+{
+  "reviewer": "Gemini 4 Neon High",
+  "effort": "high",
+  "testedCandidateCommit": "cac6b671d12e4ce31c1615b0c560662632e0c0d0",
+  "testedCandidateTree": "0a0b13ec9619017da4f94e1c250c7ffad964302a",
+  "environment": {
+    "goVersion": "go1.26.5 darwin/arm64",
+    "kernel": "Darwin 27.0.0 RELEASE_ARM64_T6000 arm64",
+    "offlineFlags": "GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local GOENV=off GOWORK=off GOFLAGS=-buildvcs=false CI=1"
+  },
+  "staticChecks": {
+    "log": "raw_logs/00_env_static.log",
+    "sha256": "902e36f7eca32005f15ef1c440dedcfaa442add873b476e7f47214b8f764edfc",
+    "gofmtConfigThreeP2TestEmpty": true,
+    "gofmtExitCode": 0,
+    "goVetConfigExitCode": 0
+  },
+  "independentTestRuns": [
+    {
+      "log": "raw_logs/01_focused_normal.log",
+      "sha256": "13fe2947c24a718d504df90a29ea7c2836653f8ee9eab70cc3193613ed514f41",
+      "package": "config",
+      "mode": "normal",
+      "filter": "^TestThreeP2SettledMembership$",
+      "exitCode": 0,
+      "topLevelPass": 1,
+      "totalPassEvents": 8,
+      "failEvents": 0,
+      "skipEvents": 0,
+      "duration": "0.965s"
+    },
+    {
+      "log": "raw_logs/02_focused_race.log",
+      "sha256": "505ec74a07ee0f154259e34ae5935fca877cfcfa1bad8ba2a321ff5810875976",
+      "package": "config",
+      "mode": "race",
+      "filter": "^TestThreeP2SettledMembership$",
+      "exitCode": 0,
+      "topLevelPass": 1,
+      "totalPassEvents": 8,
+      "failEvents": 0,
+      "skipEvents": 0,
+      "duration": "1.685s"
+    },
+    {
+      "log": "raw_logs/03_config_normal.log",
+      "sha256": "f325526044591cf9f089fffaff69dc00bd806e0ff0343b7948a6e1d8dd976810",
+      "package": "config",
+      "mode": "normal",
+      "unfiltered": true,
+      "exitCode": 0,
+      "topLevelPass": 102,
+      "totalPassEvents": 141,
+      "failEvents": 0,
+      "skipEvents": 0,
+      "duration": "4.490s"
+    },
+    {
+      "log": "raw_logs/04_config_race.log",
+      "sha256": "b9a40dc643aa0cc20e6d7f35175ce62f20dc023f1ffb58860e2a585690233171",
+      "package": "config",
+      "mode": "race",
+      "unfiltered": true,
+      "exitCode": 0,
+      "topLevelPass": 102,
+      "totalPassEvents": 141,
+      "failEvents": 0,
+      "skipEvents": 0,
+      "duration": "5.936s"
+    },
+    {
+      "log": "raw_logs/05_positive_scope_normal.log",
+      "sha256": "293da169af18b07fbaad2a19458f22f22c4949ed4081d8c7d3de8838c6b5d607",
+      "package": "internal/mcp",
+      "mode": "normal",
+      "filter": "^TestThreeP2ScopePendingObservation$",
+      "exitCode": 0,
+      "topLevelPass": 1,
+      "totalPassEvents": 13,
+      "failEvents": 0,
+      "skipEvents": 0,
+      "duration": "20.749s"
+    },
+    {
+      "log": "raw_logs/06_positive_scope_race.log",
+      "sha256": "0f534f2fd0638427153220fee3bad53c6fec634af5741da3a609d8d0ecebe814",
+      "package": "internal/mcp",
+      "mode": "race",
+      "filter": "^TestThreeP2ScopePendingObservation$",
+      "exitCode": 0,
+      "topLevelPass": 1,
+      "totalPassEvents": 13,
+      "failEvents": 0,
+      "skipEvents": 0,
+      "duration": "22.837s"
+    }
+  ],
+  "independentSafeMutationRuns": {
+    "json": "raw_logs/07_safe_mutations.json",
+    "jsonSHA256": "b41f87f3468b71a266e1bcb6b3f2c41bbdcbbf50f16a8e8316cb03ac177b9ba5",
+    "log": "raw_logs/07_safe_mutations.log",
+    "logSHA256": "8f5f10c6065533380fbd1b26302d646001cbebf7484d8da5e309b92b06ebe313",
+    "executedSafeMutants": 4,
+    "killed": 4,
+    "notReexecutedGuardDisablingMutants": [
+      "NM-SUCC01-TRUST-REVERT",
+      "NM-SUCC01-SCOPE-REVERT"
+    ]
+  },
+  "immutabilityAndManifestAudit": {
+    "log": "raw_logs/08_immutability_and_manifests.log",
+    "sha256": "b6f9e152eefa1424fc86eb0c705fa64ea226d1cf32ec1af7175f4738c3625218",
+    "remainingEphemeralTmpDirs": 0,
+    "wtFinalHead": "cc7a4c5797a5b865c7b50bf5923e5677d48a2dfb",
+    "wtFinalClean": true,
+    "wtPrevHead": "86d680654cdbf2c65494317422f837f59d71974a",
+    "wtPrevClean": true,
+    "coreHead": "955e3f2a5cdd25088c7660c09d31521c3739d421",
+    "astraFinalManifestVerified": "68/68 canonical + 68/68 mirror (diff=0)",
+    "freezeReceiptManifestVerified": "2/2",
+    "priorNeon3P2ManifestVerified": "35/35 canonical + 35/35 mirror",
+    "priorNeonEng0108ManifestVerified": "40/40 canonical + 40/40 mirror",
+    "astraRawJsonlStreamsVerified": {
+      "regressionRuns": "8/8 SHA-256 and counts verified",
+      "mutationRuns": "10/10 SHA-256 and failing leaves verified",
+      "baselineVsCandidateRuns": "4/4 SHA-256 verified (BOUND-TRUE & BOUND-LEQ SURVIVED->KILLED parity)"
+    }
+  }
+}

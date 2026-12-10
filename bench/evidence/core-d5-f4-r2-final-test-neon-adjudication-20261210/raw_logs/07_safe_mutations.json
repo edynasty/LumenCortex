@@ -1,0 +1,132 @@
+{
+  "results": [
+    {
+      "label": "P2O",
+      "mutatedFile": "config/catalog_trust_transaction.go",
+      "priorSHA256": "786e02c6754c0d30fd38983fe2a4b11ceb3162ec94eec124223edfadf62491bc",
+      "mutantSHA256": "d9cce8823b03bbff41f202bc7a10151f533771d2ab6c1e70160b2df1ee6c3f23",
+      "description": "Refuse settled fallback unconditionally",
+      "package": "config",
+      "testFilter": "TestThreeP2SettledMembership",
+      "exitCode": 1,
+      "killed": true,
+      "buildOrTimeout": false,
+      "packageActions": [
+        "fail"
+      ],
+      "passedTestEvents": 5,
+      "failedTests": [
+        "TestThreeP2SettledMembership/exact-and-unrelated-disappearance",
+        "TestThreeP2SettledMembership/below-one-of-two",
+        "TestThreeP2SettledMembership"
+      ],
+      "leafOutputs": {
+        "TestThreeP2SettledMembership/exact-and-unrelated-disappearance": [
+          "catalog_three_p2_test.go:248: unrelated disappearance must not block settled recovery: catalog trust authority is not established"
+        ],
+        "TestThreeP2SettledMembership/below-one-of-two": [
+          "catalog_three_p2_test.go:340: settled=false, want true (unseen active=1, missing=2, live member=true)"
+        ]
+      },
+      "elapsedSeconds": 1.347,
+      "rawSHA256": "167bdebc9c599fb4ed20c6a03179e282edf788f5288ce1bc9596e0a3d696be25"
+    },
+    {
+      "label": "NM-SUCC02-CONTRA",
+      "mutatedFile": "config/catalog_trust_transaction.go",
+      "priorSHA256": "786e02c6754c0d30fd38983fe2a4b11ceb3162ec94eec124223edfadf62491bc",
+      "mutantSHA256": "90207f539006cf9cda8c9f0c9a3439b5a4e1d7d6a4be1bd84f370315fd243d5c",
+      "description": "Drop live revoked-row contradiction check in settledMembership()",
+      "package": "config",
+      "testFilter": "TestThreeP2SettledMembership",
+      "exitCode": 1,
+      "killed": true,
+      "buildOrTimeout": false,
+      "packageActions": [
+        "fail"
+      ],
+      "passedTestEvents": 6,
+      "failedTests": [
+        "TestThreeP2SettledMembership/contradictory-live-row",
+        "TestThreeP2SettledMembership"
+      ],
+      "leafOutputs": {
+        "TestThreeP2SettledMembership/contradictory-live-row": [
+          "catalog_three_p2_test.go:340: settled=true, want false (unseen active=0, missing=1, live member=false)"
+        ]
+      },
+      "elapsedSeconds": 1.168,
+      "rawSHA256": "29f8b05da2e4e4facdd897f2c8cc76017a22d6ddb6394e064ff3604d9f8a707a"
+    },
+    {
+      "label": "NM-SUCC02-BOUND-TRUE",
+      "mutatedFile": "config/catalog_trust_transaction.go",
+      "priorSHA256": "786e02c6754c0d30fd38983fe2a4b11ceb3162ec94eec124223edfadf62491bc",
+      "mutantSHA256": "39b97c595736fe52124efb63e50440988930d23571132655d1207ba32aca609e",
+      "description": "Weaken settledMembership return unseenActive < len(o.missing) -> return true (ENTIRE ./config)",
+      "package": "config",
+      "testFilter": "<ALL_TESTS_IN_PACKAGE>",
+      "exitCode": 1,
+      "killed": true,
+      "buildOrTimeout": false,
+      "packageActions": [
+        "fail"
+      ],
+      "passedTestEvents": 136,
+      "failedTests": [
+        "TestThreeP2SettledMembership/inode-replaced-untracked",
+        "TestThreeP2SettledMembership/zero-missing-one-unseen",
+        "TestThreeP2SettledMembership/equal-one-of-one",
+        "TestThreeP2SettledMembership/above-two-of-one",
+        "TestThreeP2SettledMembership"
+      ],
+      "leafOutputs": {
+        "TestThreeP2SettledMembership/inode-replaced-untracked": [
+          "catalog_three_p2_test.go:283: settled comparison accepted an inode replacement with zero missing spellings"
+        ],
+        "TestThreeP2SettledMembership/zero-missing-one-unseen": [
+          "catalog_three_p2_test.go:340: settled=true, want false (unseen active=1, missing=0, live member=true)"
+        ],
+        "TestThreeP2SettledMembership/equal-one-of-one": [
+          "catalog_three_p2_test.go:340: settled=true, want false (unseen active=1, missing=1, live member=true)"
+        ],
+        "TestThreeP2SettledMembership/above-two-of-one": [
+          "catalog_three_p2_test.go:340: settled=true, want false (unseen active=2, missing=1, live member=true)"
+        ]
+      },
+      "elapsedSeconds": 5.275,
+      "rawSHA256": "8e1a1789470ac3ec79e9228cb598b024a688a1d47c12b59621ccf76751bdd1f5"
+    },
+    {
+      "label": "NM-SUCC02-BOUND-LEQ",
+      "mutatedFile": "config/catalog_trust_transaction.go",
+      "priorSHA256": "786e02c6754c0d30fd38983fe2a4b11ceb3162ec94eec124223edfadf62491bc",
+      "mutantSHA256": "92c7e0ecc46316b78916c6a8352f028c1a5caf51941d4995c8d4c8d0c9223545",
+      "description": "Weaken settledMembership return unseenActive < len(o.missing) -> return unseenActive <= len(o.missing) (ENTIRE ./config)",
+      "package": "config",
+      "testFilter": "<ALL_TESTS_IN_PACKAGE>",
+      "exitCode": 1,
+      "killed": true,
+      "buildOrTimeout": false,
+      "packageActions": [
+        "fail"
+      ],
+      "passedTestEvents": 138,
+      "failedTests": [
+        "TestThreeP2SettledMembership/inode-replaced-untracked",
+        "TestThreeP2SettledMembership/equal-one-of-one",
+        "TestThreeP2SettledMembership"
+      ],
+      "leafOutputs": {
+        "TestThreeP2SettledMembership/inode-replaced-untracked": [
+          "catalog_three_p2_test.go:283: settled comparison accepted an inode replacement with zero missing spellings"
+        ],
+        "TestThreeP2SettledMembership/equal-one-of-one": [
+          "catalog_three_p2_test.go:340: settled=true, want false (unseen active=1, missing=1, live member=true)"
+        ]
+      },
+      "elapsedSeconds": 5.289,
+      "rawSHA256": "e62146bf9860f160e3b309b378f8dddb4e2059c3620500392ed7cd5fd4264e53"
+    }
+  ]
+}

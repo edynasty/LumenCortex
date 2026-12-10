@@ -1,0 +1,125 @@
+{
+  "schema": "LumenCortex-runtime-remediation-handoff/v1",
+  "handoffDate": "2026-12-10",
+  "runtimeGateStatus": "RUNTIME_REGRESSION_UNRESOLVED",
+  "runtimeCausality": "BASELINE_FAILURE_SUPPORTED_BY_EVIDENCE",
+  "runtimeModifiedInD5Publication": false,
+  "identities": {
+    "baselineCommit": "6bdbb4fdafa552aa0b973e593836f8907f95f8ff",
+    "eng0108SourceCommit": "1b43f0fddbd523f3b04af8b571750784263cb7b8",
+    "eng0108SourceTree": "172f628cccc67da22e3aa53d1818a0686de50821",
+    "threeP2SourceCommit": "1d19e3df5edca8848ed7d62f520f52c92b1b14f8",
+    "threeP2SourceTree": "3f79b8947c2be69006ac83fbe52991a2aba4b1ef",
+    "d5FinalTestCandidateCommit": "cac6b671d12e4ce31c1615b0c560662632e0c0d0",
+    "d5FinalTestCandidateTree": "0a0b13ec9619017da4f94e1c250c7ffad964302a",
+    "astraFinalEvidenceCommit": "cc7a4c5797a5b865c7b50bf5923e5677d48a2dfb",
+    "mainCommit": "955e3f2a5cdd25088c7660c09d31521c3739d421",
+    "hp2AnchorCommit": "604db79988d06eabe055a69958cd40dfa9d00e5a",
+    "hp2AnchorTree": "fdf71709cc61e1772760ddf23b9df0ed6130bb3c"
+  },
+  "verifiedSourceFileSHA256OnCac6b671": {
+    "runtime/supervisor.go": "33d1d893a076ee33ad2e5171d3f6247ba640b1092adf4099fe665a2a3f0c489a",
+    "runtime/child_retention_deletion_test.go": "85b05c17636cf6278418d0f5323d38da0d6174986dd73ddb5b1b01959ce8b52d",
+    "internal/session/relations.go": "b96f14a27662df410020c18d668cde406a4d5c001249373f303569b562b1a833",
+    "runtime/context_space_t3_test.go": "724ecba7be88ea56afcf6049e71f2a9199642b76beca7e5810eb43ea4f142b11",
+    "runtime/cognitive_reverification_test.go": "dca655d6acfad6ba94abfd9e6555fb6c2ee85874300d88e1bd3b216ece875bd2",
+    "runtime/catalog_eng_remediation_test.go": "f9241bebf070a1a3171c1fc0652427b661ce87b7f9a2c5908e4e85847507791d"
+  },
+  "existingReproductionEvidence": {
+    "eng0108PatchBundleManifestSHA256": "7d7596104f1bec6ab671f399040dbb902b05ceb9776b6a45d145e3a0e239e22c",
+    "eng0108PatchBundlePath": "wt/core-d5-f4-r2-neon-eng01-08-remediation-20261210-patch/bench/evidence/core-d5-f4-r2-neon-eng01-08-remediation-20261210/",
+    "log224": {
+      "path": "raw_logs/224.jsonl",
+      "sha256": "9578d47c6065402224a4962b4e513e66d047c6bef52821f2f49014bedf0a7e77",
+      "command": "go test -count=1 -json -timeout=12m ./runtime",
+      "exitCode": 1,
+      "binaryElapsed": "720.634s",
+      "launcherDurationSeconds": 734.276,
+      "started": 234,
+      "passed": 230,
+      "skipped": 3,
+      "assertionFailures": 0,
+      "activeAtTimeout": "TestT3B_CausalAuthorshipConcurrencyAndIgnoredFilesMatrix",
+      "coUnfinishedAtTimeout": [
+        "TestCapabilityExecutionArms",
+        "TestHelperChildRecoveryGrantCrash",
+        "TestHelperCognitionPosture"
+      ]
+    },
+    "log234": {
+      "path": "raw_logs/234.jsonl",
+      "sha256": "e43c04fccbc87aa0fa19da080389c087d658edbfa3fe08238f88bb705ea7ffb3",
+      "command": "go test -race -count=1 -json -timeout=12m ./runtime",
+      "exitCode": 1,
+      "binaryElapsed": "720.708s",
+      "started": 215,
+      "passed": 210,
+      "skipped": 3,
+      "assertionFailure": {
+        "test": "TestNativeChildRetentionAndLateResumeAfterDeletion",
+        "location": "runtime/child_retention_deletion_test.go:138",
+        "elapsed": "2.09s",
+        "message": "after-resume: retained 199 ordinary checkpoints"
+      },
+      "dataRaceWarnings": 0,
+      "activeAtTimeout": "TestCognitiveReverificationPreservesOriginalInvalidation",
+      "coUnfinishedAtTimeout": [
+        "TestCapabilityExecutionArms",
+        "TestHelperChildRecoveryGrantCrash",
+        "TestHelperCognitionPosture"
+      ]
+    },
+    "isolatedReruns282": {
+      "baselineLogSHA256": "0afd296c8222422a3bc0d6fb22ef6319ab4ca33f7b98a9ce0782e1a53d3d7387",
+      "baselineElapsedSeconds": 20.219,
+      "looseSuccessorLogSHA256": "1128838c0b84685db2f7f1ef153c7300f76bedee3cc997eb513d77bd0dfa18e1",
+      "looseSuccessorElapsedSeconds": 4.493,
+      "exitCode": 0,
+      "cancelsPackageFailure": false
+    },
+    "deterministicBaselineWitness": {
+      "reviewDirectory": "bench/evidence/core-d5-f4-r2-eng01-08-neon-targeted-review-20261210/",
+      "reviewManifestSHA256": "b50f5a77c93141bfaccc1c6a39db58457dbfb53bc2dba01ed1f3f8ce44df4812",
+      "witnessTestName": "TestNeonRuntimeCausalityWitness_AfterResume199",
+      "witnessSource": "probes_new/runtime__neon_runtime_causality_witness_test.go",
+      "witnessSourceSHA256": "f3fa2ed12fc64a19a10f5548987ed283b81157253452034765f94b2f6e3f0187",
+      "log": "raw_logs/18_runtime_baseline_witness.log",
+      "logSHA256": "61a8ed8ab009c741d7a55fb668592df0abb4cc51fabee3f8e3bfb3f4f877ed06",
+      "baseline6bdbb4fdResult": "PASS_REPRODUCED_199_DETERMINISTICALLY (0.80s -race)",
+      "successor1b43f0fdResult": "PASS_REPRODUCED_199_DETERMINISTICALLY (0.77s -race)"
+    }
+  },
+  "checkpointRetentionDefect": {
+    "supervisorCleanupLines": "runtime/supervisor.go:369-404",
+    "testCallSiteLines": "runtime/child_retention_deletion_test.go:130-138",
+    "pruneSQLLines": "internal/session/relations.go:211-235",
+    "mechanism": "RunSupervisor deletes s.runs[sessionID] at line 376 (preserving Opus O07 ActiveHere==false before stop-checkpoint) before checkpointSubagentStop executes at line 399 and closes run.done at line 403. waitInactive observes s.runs[child] absent, prune('after-resume') writes 202 checkpoints capped to 200 across all non-exempt reasons combined, and a subsequent subagent.stopped append invokes pruneCheckpoints which evicts 1 after-resume row leaving 199.",
+    "constraintToPreserve": "Preserve Opus O07 invariant (run lock and active entry end before ActiveHere==false) while preventing subagent.stopped checkpoint races from spuriously evicting ordinary retention checkpoints."
+  },
+  "requiredInvestigationsAndTests": [
+    "Resolve RunSupervisor stop-checkpoint / pruneCheckpoints ordering or reason-window accounting while preserving Opus O07 (ActiveHere==false semantics).",
+    "Add permanent Normal & -race deterministic barrier regression using testHookBeforeStopCheckpoint reproducing the waitInactive -> prune -> checkpointSubagentStop interleaving.",
+    "Verify unmodified TestNativeChildRetentionAndLateResumeAfterDeletion (-race -count=10) and existing Opus O07 tests.",
+    "Profile per-test runtime durations across all ~967 top-level ./runtime tests (Normal and -race) to separate 12m cumulative suite exhaustion from specific hangs/leaks.",
+    "Audit TestT3B_CausalAuthorshipConcurrencyAndIgnoredFilesMatrix (Git + database/sql + MCPStart lifecycle) and TestCognitiveReverificationPreservesOriginalInvalidation (jobs.Manager, diag.Open, schedule.Scheduler, os/exec, startDiagnosticsBridge teardown), plus co-unfinished tests (TestCapabilityExecutionArms, TestHelperChildRecoveryGrantCrash, TestHelperCognitionPosture).",
+    "Close RUNTIME_REGRESSION_UNRESOLVED only with unfiltered go test -count=1 ./runtime and go test -race -count=1 ./runtime passing with 0 failures, 0 timeouts, 0 data races, and zero weakened assertions."
+  ],
+  "hp2AndIntegrationDependencies": {
+    "hp2Status": "HP2_NOT_INTEGRATED",
+    "hp2AnchorCommit": "604db79988d06eabe055a69958cd40dfa9d00e5a",
+    "overlappingFile": "internal/mcp/registry.go (PrepareReloadScope/PrepareReloadScopeForCommand and Close cleanup region)",
+    "relatedCutoverAlignment": [
+      "internal/daemon/daemon.go: GlobalEffect.verifyCleanup per-target deduplication and six-outcome save semantics per REVISED_HP2_COMPATIBILITY.md",
+      "Preserve strict disjointness: Catalog persistence errors never create or clear external HP2 cleanup_pending obligations",
+      "Combined integration requires schedules X1-X3 plus Normal/-race across internal/mcp, internal/daemon, host, internal/toolset, runtime"
+    ],
+    "downstreamBlockedGates": [
+      "D5_F4_R2_DEPLOYMENT_ADMISSION_BLOCKED",
+      "Full Repository Normal/Race (NOT_RUN)",
+      "Hosted CI (NOT_RUN)",
+      "Native Linux (NOT_RUN)",
+      "Native Windows (NOT_RUN)",
+      "main merge & release (NOT_AUTHORIZED)"
+    ]
+  }
+}

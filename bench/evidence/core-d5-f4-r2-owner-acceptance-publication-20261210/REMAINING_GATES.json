@@ -1,0 +1,50 @@
+{
+  "schema": "D5-F4-R2-remaining-gates/v2",
+  "updatedUTC": "2026-12-10",
+  "targetedEngineeringStatus": "CLOSED_VIA_OWNER_CARRY_FORWARD_ACCEPTANCE",
+  "reviewedProductionCommit": "1d19e3df5edca8848ed7d62f520f52c92b1b14f8",
+  "finalTestCandidateCommit": "cac6b671d12e4ce31c1615b0c560662632e0c0d0",
+  "finalTestCandidateTree": "0a0b13ec9619017da4f94e1c250c7ffad964302a",
+  "astraEvidenceCommit": "cc7a4c5797a5b865c7b50bf5923e5677d48a2dfb",
+  "gates": {
+    "same_round_procedural_hold": {
+      "originalGate": "HOLD: ORIGINAL_MATRIX_INCOMPLETE",
+      "disposition": "RESOLVED_BY_OWNER_ACCEPTANCE",
+      "preservedHistoricalFact": "INCOMPLETE_SAME_ROUND_PROCEDURAL_GAP",
+      "note": "Astra ran 10/12 mutants (2 NOT_RUN: NM-SUCC01-TRUST-REVERT, NM-SUCC01-SCOPE-REVERT) and 0/7 fresh historical witnesses (W1-W7 NOT_RUN) on cac6b671. Owner explicitly accepted SUFFICIENT_12_OF_12_VIA_VERIFIED_CARRY_FORWARD without rewriting NOT_RUN as KILLED."
+    },
+    "runtime_gate": {
+      "status": "RUNTIME_REGRESSION_UNRESOLVED",
+      "causality": "BASELINE_FAILURE_SUPPORTED_BY_EVIDENCE",
+      "handoff": "bench/evidence/core-runtime-remediation-handoff-20261210/RUNTIME_REMEDIATION_HANDOFF.md"
+    },
+    "deployment_admission": {
+      "status": "D5_F4_R2_DEPLOYMENT_ADMISSION_BLOCKED",
+      "note": "Targeted D5 engineering closure and evidence publication do not unblock deployment admission."
+    },
+    "hp2_integration": {
+      "status": "HP2_NOT_INTEGRATED",
+      "anchor": "604db79988d06eabe055a69958cd40dfa9d00e5a",
+      "tree": "fdf71709cc61e1772760ddf23b9df0ed6130bb3c"
+    },
+    "full_repository_normal_race": {
+      "status": "NOT_RUN"
+    },
+    "hosted_ci": {
+      "status": "NOT_RUN"
+    },
+    "native_linux": {
+      "status": "NOT_RUN"
+    },
+    "native_windows": {
+      "status": "NOT_RUN"
+    },
+    "main_merge": {
+      "status": "NOT_AUTHORIZED",
+      "mainHead": "955e3f2a5cdd25088c7660c09d31521c3739d421"
+    },
+    "release": {
+      "status": "NOT_AUTHORIZED"
+    }
+  }
+}

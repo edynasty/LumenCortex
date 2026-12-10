@@ -1,0 +1,45 @@
+{
+  "reviewedSourceCommit": "1d19e3df5edca8848ed7d62f520f52c92b1b14f8",
+  "reviewedTestCommit": "cac6b671d12e4ce31c1615b0c560662632e0c0d0",
+  "reviewedTestTree": "0a0b13ec9619017da4f94e1c250c7ffad964302a",
+  "targetedEngineeringVerdict": "D5_F4_R2_NEON_TARGETED_ENGINEERING_FINAL_PASS",
+  "gates": {
+    "runtime_gate": {
+      "status": "RUNTIME_REGRESSION_UNRESOLVED",
+      "causality": "BASELINE_FAILURE_SUPPORTED_BY_EVIDENCE",
+      "note": "Zero changes to runtime/ or internal/session/ across both 1d19e3df and cac6b671."
+    },
+    "deployment_admission": {
+      "status": "D5_F4_R2_DEPLOYMENT_ADMISSION_BLOCKED",
+      "note": "Targeted engineering pass does not authorize deployment admission."
+    },
+    "hp2_integration": {
+      "status": "NOT_INTEGRATED",
+      "anchor": "604db79988d06eabe055a69958cd40dfa9d00e5a",
+      "note": "Untouched and unintegrated."
+    },
+    "full_repository_normal_race": {
+      "status": "NOT_RUN"
+    },
+    "hosted_ci": {
+      "status": "NOT_RUN"
+    },
+    "native_linux": {
+      "status": "NOT_RUN",
+      "note": "Cross-compile check does not substitute for native Linux execution."
+    },
+    "native_windows": {
+      "status": "NOT_RUN",
+      "note": "Cross-compile check does not substitute for native Windows execution."
+    },
+    "remote_publication": {
+      "status": "NOT_ATTEMPTED_LOCAL_ONLY",
+      "branch": "fix/core-d5-f4-r2-final-test-astra-20261210",
+      "note": "Branch remains local-only on HOLD pending Owner/Planner authorization."
+    },
+    "same_round_procedural_matrix_gap": {
+      "status": "CARRY_FORWARD_ACCEPTED_FOR_ENGINEERING_CLOSURE_OWNER_WAIVER_OPTIONAL",
+      "note": "Astra final round ran 10/12 mutants (2 NOT_RUN: NM-SUCC01-TRUST-REVERT, NM-SUCC01-SCOPE-REVERT) and 0/7 historical witness replays (W1-W7 NOT_RUN). Technically complete via verified carry-forward on byte-identical 1d19e3df files; strict same-round procedural checklist remains a governance decision for Owner/Planner."
+    }
+  }
+}
