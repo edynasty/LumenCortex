@@ -1,0 +1,12 @@
+{"Time":"2026-12-10T19:19:56.03129+08:00","Action":"start","Package":"github.com/edynasty/LumenCortex/runtime"}
+{"Time":"2026-12-10T19:19:56.611637+08:00","Action":"run","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestEngRem04RefreshContendedRoot"}
+{"Time":"2026-12-10T19:19:56.611695+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestEngRem04RefreshContendedRoot","Output":"=== RUN   TestEngRem04RefreshContendedRoot\n"}
+{"Time":"2026-12-10T19:19:56.61172+08:00","Action":"run","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestEngRem04RefreshContendedRoot/transient"}
+{"Time":"2026-12-10T19:19:56.61173+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestEngRem04RefreshContendedRoot/transient","Output":"=== RUN   TestEngRem04RefreshContendedRoot/transient\n"}
+{"Time":"2026-12-10T19:19:59.077112+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestEngRem04RefreshContendedRoot/transient","Output":"--- PASS: TestEngRem04RefreshContendedRoot/transient (2.47s)\n"}
+{"Time":"2026-12-10T19:19:59.077172+08:00","Action":"pass","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestEngRem04RefreshContendedRoot/transient","Elapsed":2.47}
+{"Time":"2026-12-10T19:19:59.077199+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestEngRem04RefreshContendedRoot","Output":"--- PASS: TestEngRem04RefreshContendedRoot (2.47s)\n"}
+{"Time":"2026-12-10T19:19:59.077208+08:00","Action":"pass","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestEngRem04RefreshContendedRoot","Elapsed":2.47}
+{"Time":"2026-12-10T19:19:59.077349+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Output":"PASS\n"}
+{"Time":"2026-12-10T19:19:59.079222+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Output":"ok  \tgithub.com/edynasty/LumenCortex/runtime\t3.048s\n"}
+{"Time":"2026-12-10T19:19:59.079258+08:00","Action":"pass","Package":"github.com/edynasty/LumenCortex/runtime","Elapsed":3.048}

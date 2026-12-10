@@ -1,0 +1,13 @@
+{"Time":"2026-12-10T19:20:52.839274+08:00","Action":"start","Package":"github.com/edynasty/LumenCortex/config"}
+{"Time":"2026-12-10T19:20:53.261989+08:00","Action":"run","Package":"github.com/edynasty/LumenCortex/config","Test":"TestThreeP2UnresolvedSave"}
+{"Time":"2026-12-10T19:20:53.266325+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestThreeP2UnresolvedSave","Output":"=== RUN   TestThreeP2UnresolvedSave\n"}
+{"Time":"2026-12-10T19:20:53.266397+08:00","Action":"run","Package":"github.com/edynasty/LumenCortex/config","Test":"TestThreeP2UnresolvedSave/new-unavailable"}
+{"Time":"2026-12-10T19:20:53.266428+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestThreeP2UnresolvedSave/new-unavailable","Output":"=== RUN   TestThreeP2UnresolvedSave/new-unavailable\n"}
+{"Time":"2026-12-10T19:20:53.397178+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestThreeP2UnresolvedSave/new-unavailable","Output":"    catalog_three_p2_test.go:372: expected distinct prior-publication refusal document publication (prepare-trust): catalog trust authority is not established\n"}
+{"Time":"2026-12-10T19:20:53.398249+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestThreeP2UnresolvedSave/new-unavailable","Output":"--- FAIL: TestThreeP2UnresolvedSave/new-unavailable (0.14s)\n"}
+{"Time":"2026-12-10T19:20:53.398271+08:00","Action":"fail","Package":"github.com/edynasty/LumenCortex/config","Test":"TestThreeP2UnresolvedSave/new-unavailable","Elapsed":0.14}
+{"Time":"2026-12-10T19:20:53.398288+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestThreeP2UnresolvedSave","Output":"--- FAIL: TestThreeP2UnresolvedSave (0.14s)\n"}
+{"Time":"2026-12-10T19:20:53.398297+08:00","Action":"fail","Package":"github.com/edynasty/LumenCortex/config","Test":"TestThreeP2UnresolvedSave","Elapsed":0.14}
+{"Time":"2026-12-10T19:20:53.398305+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Output":"FAIL\n"}
+{"Time":"2026-12-10T19:20:53.399622+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Output":"FAIL\tgithub.com/edynasty/LumenCortex/config\t0.560s\n"}
+{"Time":"2026-12-10T19:20:53.399654+08:00","Action":"fail","Package":"github.com/edynasty/LumenCortex/config","Elapsed":0.56}

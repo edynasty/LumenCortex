@@ -1,0 +1,16 @@
+{"Time":"2026-12-10T19:19:54.5717+08:00","Action":"start","Package":"github.com/edynasty/LumenCortex/internal/daemon"}
+{"Time":"2026-12-10T19:19:55.151675+08:00","Action":"run","Package":"github.com/edynasty/LumenCortex/internal/daemon","Test":"TestThreeP2MembershipRPC"}
+{"Time":"2026-12-10T19:19:55.15177+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/internal/daemon","Test":"TestThreeP2MembershipRPC","Output":"=== RUN   TestThreeP2MembershipRPC\n"}
+{"Time":"2026-12-10T19:19:55.151871+08:00","Action":"run","Package":"github.com/edynasty/LumenCortex/internal/daemon","Test":"TestThreeP2MembershipRPC/partial-revocation"}
+{"Time":"2026-12-10T19:19:55.151888+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/internal/daemon","Test":"TestThreeP2MembershipRPC/partial-revocation","Output":"=== RUN   TestThreeP2MembershipRPC/partial-revocation\n"}
+{"Time":"2026-12-10T19:19:55.30852+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/internal/daemon","Test":"TestThreeP2MembershipRPC/partial-revocation","Output":"--- PASS: TestThreeP2MembershipRPC/partial-revocation (0.16s)\n"}
+{"Time":"2026-12-10T19:19:55.308565+08:00","Action":"pass","Package":"github.com/edynasty/LumenCortex/internal/daemon","Test":"TestThreeP2MembershipRPC/partial-revocation","Elapsed":0.16}
+{"Time":"2026-12-10T19:19:55.308591+08:00","Action":"run","Package":"github.com/edynasty/LumenCortex/internal/daemon","Test":"TestThreeP2MembershipRPC/new-unavailable"}
+{"Time":"2026-12-10T19:19:55.308601+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/internal/daemon","Test":"TestThreeP2MembershipRPC/new-unavailable","Output":"=== RUN   TestThreeP2MembershipRPC/new-unavailable\n"}
+{"Time":"2026-12-10T19:19:55.392327+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/internal/daemon","Test":"TestThreeP2MembershipRPC/new-unavailable","Output":"--- PASS: TestThreeP2MembershipRPC/new-unavailable (0.08s)\n"}
+{"Time":"2026-12-10T19:19:55.392364+08:00","Action":"pass","Package":"github.com/edynasty/LumenCortex/internal/daemon","Test":"TestThreeP2MembershipRPC/new-unavailable","Elapsed":0.08}
+{"Time":"2026-12-10T19:19:55.392382+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/internal/daemon","Test":"TestThreeP2MembershipRPC","Output":"--- PASS: TestThreeP2MembershipRPC (0.24s)\n"}
+{"Time":"2026-12-10T19:19:55.39246+08:00","Action":"pass","Package":"github.com/edynasty/LumenCortex/internal/daemon","Test":"TestThreeP2MembershipRPC","Elapsed":0.24}
+{"Time":"2026-12-10T19:19:55.392508+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/internal/daemon","Output":"PASS\n"}
+{"Time":"2026-12-10T19:19:55.393696+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/internal/daemon","Output":"ok  \tgithub.com/edynasty/LumenCortex/internal/daemon\t0.822s\n"}
+{"Time":"2026-12-10T19:19:55.393749+08:00","Action":"pass","Package":"github.com/edynasty/LumenCortex/internal/daemon","Elapsed":0.822}

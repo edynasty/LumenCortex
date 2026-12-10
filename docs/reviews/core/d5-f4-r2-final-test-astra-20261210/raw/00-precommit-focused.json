@@ -1,0 +1,56 @@
+{
+  "label": "00-precommit-focused",
+  "sourceCommit": "86d680654cdbf2c65494317422f837f59d71974a",
+  "sourceTree": "c595c8818cc0433008bbf1686e3f1bc75688c02a",
+  "trackedStatus": "M config/catalog_three_p2_test.go",
+  "testFileSHA256": "84061b5a08925b14827f6514bd8c63bf088eb918ece27c8da5aaa7547313e15e",
+  "go": "go version go1.26.5 darwin/arm64",
+  "offline": true,
+  "command": [
+    "go",
+    "test",
+    "-count=1",
+    "-json",
+    "-timeout=150s",
+    "-run",
+    "^TestThreeP2SettledMembership$",
+    "./config"
+  ],
+  "startUTC": "2026-12-10T11:18:06.246965+00:00",
+  "wallSeconds": 2.562,
+  "exitCode": 0,
+  "raw": "00-precommit-focused.go.jsonl",
+  "rawSHA256": "ba532e58ef99bf0d76f590511c73e7921077278357f464da4b6e276b2d033212",
+  "package": "config",
+  "selector": "^TestThreeP2SettledMembership$",
+  "race": false,
+  "runs": [
+    "TestThreeP2SettledMembership",
+    "TestThreeP2SettledMembership/exact-and-unrelated-disappearance",
+    "TestThreeP2SettledMembership/inode-replaced-untracked",
+    "TestThreeP2SettledMembership/zero-missing-one-unseen",
+    "TestThreeP2SettledMembership/below-one-of-two",
+    "TestThreeP2SettledMembership/equal-one-of-one",
+    "TestThreeP2SettledMembership/above-two-of-one",
+    "TestThreeP2SettledMembership/contradictory-live-row"
+  ],
+  "passes": [
+    "TestThreeP2SettledMembership/exact-and-unrelated-disappearance",
+    "TestThreeP2SettledMembership/inode-replaced-untracked",
+    "TestThreeP2SettledMembership/zero-missing-one-unseen",
+    "TestThreeP2SettledMembership/below-one-of-two",
+    "TestThreeP2SettledMembership/equal-one-of-one",
+    "TestThreeP2SettledMembership/above-two-of-one",
+    "TestThreeP2SettledMembership/contradictory-live-row",
+    "TestThreeP2SettledMembership"
+  ],
+  "failures": [],
+  "skips": [],
+  "packageTerminal": [
+    "pass"
+  ],
+  "buildOrTimeoutOrPanic": false,
+  "nonJson": [],
+  "completedEvents": true,
+  "cleanPass": true
+}

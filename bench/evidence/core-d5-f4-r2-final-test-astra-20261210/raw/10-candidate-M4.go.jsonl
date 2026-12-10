@@ -1,0 +1,18 @@
+{"Time":"2026-12-10T19:20:53.930074+08:00","Action":"start","Package":"github.com/edynasty/LumenCortex/runtime"}
+{"Time":"2026-12-10T19:20:54.568213+08:00","Action":"run","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestEngRem04RefreshContendedRoot"}
+{"Time":"2026-12-10T19:20:54.568379+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestEngRem04RefreshContendedRoot","Output":"=== RUN   TestEngRem04RefreshContendedRoot\n"}
+{"Time":"2026-12-10T19:20:54.568451+08:00","Action":"run","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestEngRem04RefreshContendedRoot/transient"}
+{"Time":"2026-12-10T19:20:54.568469+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestEngRem04RefreshContendedRoot/transient","Output":"=== RUN   TestEngRem04RefreshContendedRoot/transient\n"}
+{"Time":"2026-12-10T19:20:58.050081+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestEngRem04RefreshContendedRoot/transient","Output":"    catalog_eng_remediation_test.go:128: [] catalog authority lease is busy\n"}
+{"Time":"2026-12-10T19:20:58.050211+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestEngRem04RefreshContendedRoot/transient","Output":"        resource temporarily unavailable\n"}
+{"Time":"2026-12-10T19:20:58.050228+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestEngRem04RefreshContendedRoot/transient","Output":"        catalog authority lease is busy\n"}
+{"Time":"2026-12-10T19:20:58.050237+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestEngRem04RefreshContendedRoot/transient","Output":"        resource temporarily unavailable\n"}
+{"Time":"2026-12-10T19:20:58.050246+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestEngRem04RefreshContendedRoot/transient","Output":"        catalog authority lease is busy\n"}
+{"Time":"2026-12-10T19:20:58.050253+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestEngRem04RefreshContendedRoot/transient","Output":"        resource temporarily unavailable\n"}
+{"Time":"2026-12-10T19:20:58.086023+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestEngRem04RefreshContendedRoot/transient","Output":"--- FAIL: TestEngRem04RefreshContendedRoot/transient (3.52s)\n"}
+{"Time":"2026-12-10T19:20:58.086066+08:00","Action":"fail","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestEngRem04RefreshContendedRoot/transient","Elapsed":3.52}
+{"Time":"2026-12-10T19:20:58.086103+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestEngRem04RefreshContendedRoot","Output":"--- FAIL: TestEngRem04RefreshContendedRoot (3.52s)\n"}
+{"Time":"2026-12-10T19:20:58.086123+08:00","Action":"fail","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestEngRem04RefreshContendedRoot","Elapsed":3.52}
+{"Time":"2026-12-10T19:20:58.086411+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Output":"FAIL\n"}
+{"Time":"2026-12-10T19:20:58.088563+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Output":"FAIL\tgithub.com/edynasty/LumenCortex/runtime\t4.156s\n"}
+{"Time":"2026-12-10T19:20:58.088592+08:00","Action":"fail","Package":"github.com/edynasty/LumenCortex/runtime","Elapsed":4.159}

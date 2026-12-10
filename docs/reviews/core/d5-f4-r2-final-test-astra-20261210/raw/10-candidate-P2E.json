@@ -1,0 +1,46 @@
+{
+  "label": "10-candidate-P2E",
+  "sourceCommit": "cac6b671d12e4ce31c1615b0c560662632e0c0d0",
+  "sourceTree": "0a0b13ec9619017da4f94e1c250c7ffad964302a",
+  "trackedStatus": "",
+  "testFileSHA256": "84061b5a08925b14827f6514bd8c63bf088eb918ece27c8da5aaa7547313e15e",
+  "go": "go version go1.26.5 darwin/arm64",
+  "offline": true,
+  "command": [
+    "go",
+    "test",
+    "-count=1",
+    "-json",
+    "-timeout=150s",
+    "-run",
+    "^TestThreeP2UnresolvedSave$/^new\\-unavailable$",
+    "-overlay",
+    "/var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T/lc-final-test-one-scope-xvr9k9q6/overlay.json",
+    "./config"
+  ],
+  "startUTC": "2026-12-10T11:20:52.066883+00:00",
+  "wallSeconds": 1.489,
+  "exitCode": 1,
+  "raw": "10-candidate-P2E.go.jsonl",
+  "rawSHA256": "78966e6b61d230de7b705ae2bee2e4a999199d2a6b5ec78a5cb901e41d488c11",
+  "package": "config",
+  "selector": "^TestThreeP2UnresolvedSave$/^new\\-unavailable$",
+  "race": false,
+  "runs": [
+    "TestThreeP2UnresolvedSave",
+    "TestThreeP2UnresolvedSave/new-unavailable"
+  ],
+  "passes": [],
+  "failures": [
+    "TestThreeP2UnresolvedSave/new-unavailable",
+    "TestThreeP2UnresolvedSave"
+  ],
+  "skips": [],
+  "packageTerminal": [
+    "fail"
+  ],
+  "buildOrTimeoutOrPanic": false,
+  "nonJson": [],
+  "completedEvents": true,
+  "cleanPass": false
+}

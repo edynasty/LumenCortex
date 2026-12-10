@@ -1,0 +1,13 @@
+{"Time":"2026-12-10T19:20:49.272743+08:00","Action":"start","Package":"github.com/edynasty/LumenCortex/config"}
+{"Time":"2026-12-10T19:20:49.680391+08:00","Action":"run","Package":"github.com/edynasty/LumenCortex/config","Test":"TestThreeP2TrustPendingObservation"}
+{"Time":"2026-12-10T19:20:49.68048+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestThreeP2TrustPendingObservation","Output":"=== RUN   TestThreeP2TrustPendingObservation\n"}
+{"Time":"2026-12-10T19:20:49.680564+08:00","Action":"run","Package":"github.com/edynasty/LumenCortex/config","Test":"TestThreeP2TrustPendingObservation/started-previous-indeterminate"}
+{"Time":"2026-12-10T19:20:49.680579+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestThreeP2TrustPendingObservation/started-previous-indeterminate","Output":"=== RUN   TestThreeP2TrustPendingObservation/started-previous-indeterminate\n"}
+{"Time":"2026-12-10T19:20:49.748209+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestThreeP2TrustPendingObservation/started-previous-indeterminate","Output":"    catalog_three_p2_test.go:81: pending identity/decision/rows were not retained, fence=false\n"}
+{"Time":"2026-12-10T19:20:49.749557+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestThreeP2TrustPendingObservation/started-previous-indeterminate","Output":"--- FAIL: TestThreeP2TrustPendingObservation/started-previous-indeterminate (0.07s)\n"}
+{"Time":"2026-12-10T19:20:49.749588+08:00","Action":"fail","Package":"github.com/edynasty/LumenCortex/config","Test":"TestThreeP2TrustPendingObservation/started-previous-indeterminate","Elapsed":0.07}
+{"Time":"2026-12-10T19:20:49.749736+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestThreeP2TrustPendingObservation","Output":"--- FAIL: TestThreeP2TrustPendingObservation (0.07s)\n"}
+{"Time":"2026-12-10T19:20:49.749752+08:00","Action":"fail","Package":"github.com/edynasty/LumenCortex/config","Test":"TestThreeP2TrustPendingObservation","Elapsed":0.07}
+{"Time":"2026-12-10T19:20:49.749767+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Output":"FAIL\n"}
+{"Time":"2026-12-10T19:20:49.750561+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Output":"FAIL\tgithub.com/edynasty/LumenCortex/config\t0.469s\n"}
+{"Time":"2026-12-10T19:20:49.750591+08:00","Action":"fail","Package":"github.com/edynasty/LumenCortex/config","Elapsed":0.478}

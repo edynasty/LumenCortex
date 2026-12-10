@@ -1,0 +1,44 @@
+{
+  "label": "05-control-scope",
+  "sourceCommit": "cac6b671d12e4ce31c1615b0c560662632e0c0d0",
+  "sourceTree": "0a0b13ec9619017da4f94e1c250c7ffad964302a",
+  "trackedStatus": "",
+  "testFileSHA256": "84061b5a08925b14827f6514bd8c63bf088eb918ece27c8da5aaa7547313e15e",
+  "go": "go version go1.26.5 darwin/arm64",
+  "offline": true,
+  "command": [
+    "go",
+    "test",
+    "-count=1",
+    "-json",
+    "-timeout=150s",
+    "-run",
+    "^TestThreeP2ScopePendingObservation$/^unknown-previous-indeterminate$",
+    "./internal/mcp"
+  ],
+  "startUTC": "2026-12-10T11:19:43.557803+00:00",
+  "wallSeconds": 7.812,
+  "exitCode": 0,
+  "raw": "05-control-scope.go.jsonl",
+  "rawSHA256": "e3eb12a7f4fc25276d88aa3a5dc2188cc9c658200c910de1c4a172b17715a892",
+  "package": "internal/mcp",
+  "selector": "^TestThreeP2ScopePendingObservation$/^unknown-previous-indeterminate$",
+  "race": false,
+  "runs": [
+    "TestThreeP2ScopePendingObservation",
+    "TestThreeP2ScopePendingObservation/unknown-previous-indeterminate"
+  ],
+  "passes": [
+    "TestThreeP2ScopePendingObservation/unknown-previous-indeterminate",
+    "TestThreeP2ScopePendingObservation"
+  ],
+  "failures": [],
+  "skips": [],
+  "packageTerminal": [
+    "pass"
+  ],
+  "buildOrTimeoutOrPanic": false,
+  "nonJson": [],
+  "completedEvents": true,
+  "cleanPass": true
+}

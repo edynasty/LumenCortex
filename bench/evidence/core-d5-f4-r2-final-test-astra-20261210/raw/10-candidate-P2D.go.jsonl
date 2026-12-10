@@ -1,0 +1,9 @@
+{"Time":"2026-12-10T19:20:52.712491+08:00","Action":"start","Package":"github.com/edynasty/LumenCortex/config"}
+{"Time":"2026-12-10T19:20:53.213172+08:00","Action":"run","Package":"github.com/edynasty/LumenCortex/config","Test":"TestThreeP2TrustPendingWriteStorageFault"}
+{"Time":"2026-12-10T19:20:53.213289+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestThreeP2TrustPendingWriteStorageFault","Output":"=== RUN   TestThreeP2TrustPendingWriteStorageFault\n"}
+{"Time":"2026-12-10T19:20:53.321719+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestThreeP2TrustPendingWriteStorageFault","Output":"    catalog_three_p2_test.go:137: fault truth: document publication (observed-trust-drift): catalog trust authority is not established, \u003cnil\u003e\n"}
+{"Time":"2026-12-10T19:20:53.326524+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestThreeP2TrustPendingWriteStorageFault","Output":"--- FAIL: TestThreeP2TrustPendingWriteStorageFault (0.11s)\n"}
+{"Time":"2026-12-10T19:20:53.326579+08:00","Action":"fail","Package":"github.com/edynasty/LumenCortex/config","Test":"TestThreeP2TrustPendingWriteStorageFault","Elapsed":0.11}
+{"Time":"2026-12-10T19:20:53.326598+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Output":"FAIL\n"}
+{"Time":"2026-12-10T19:20:53.32743+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Output":"FAIL\tgithub.com/edynasty/LumenCortex/config\t0.615s\n"}
+{"Time":"2026-12-10T19:20:53.327479+08:00","Action":"fail","Package":"github.com/edynasty/LumenCortex/config","Elapsed":0.615}

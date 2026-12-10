@@ -1,0 +1,46 @@
+{
+  "label": "10-candidate-P2T",
+  "sourceCommit": "cac6b671d12e4ce31c1615b0c560662632e0c0d0",
+  "sourceTree": "0a0b13ec9619017da4f94e1c250c7ffad964302a",
+  "trackedStatus": "",
+  "testFileSHA256": "84061b5a08925b14827f6514bd8c63bf088eb918ece27c8da5aaa7547313e15e",
+  "go": "go version go1.26.5 darwin/arm64",
+  "offline": true,
+  "command": [
+    "go",
+    "test",
+    "-count=1",
+    "-json",
+    "-timeout=150s",
+    "-run",
+    "^TestThreeP2TrustPendingObservation$/^started\\-previous\\-indeterminate$",
+    "-overlay",
+    "/var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T/lc-final-test-one-scope-aupj9l2y/overlay.json",
+    "./config"
+  ],
+  "startUTC": "2026-12-10T11:20:48.387058+00:00",
+  "wallSeconds": 1.402,
+  "exitCode": 1,
+  "raw": "10-candidate-P2T.go.jsonl",
+  "rawSHA256": "7483b782cbdeab87e07233c9c61d33cb70f822e3463f5b74cb9632aee1427c81",
+  "package": "config",
+  "selector": "^TestThreeP2TrustPendingObservation$/^started\\-previous\\-indeterminate$",
+  "race": false,
+  "runs": [
+    "TestThreeP2TrustPendingObservation",
+    "TestThreeP2TrustPendingObservation/started-previous-indeterminate"
+  ],
+  "passes": [],
+  "failures": [
+    "TestThreeP2TrustPendingObservation/started-previous-indeterminate",
+    "TestThreeP2TrustPendingObservation"
+  ],
+  "skips": [],
+  "packageTerminal": [
+    "fail"
+  ],
+  "buildOrTimeoutOrPanic": false,
+  "nonJson": [],
+  "completedEvents": true,
+  "cleanPass": false
+}

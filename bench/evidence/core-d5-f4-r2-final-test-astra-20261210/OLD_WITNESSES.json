@@ -1,0 +1,18 @@
+{
+  "currentFreshReplays": 0,
+  "freshStatus": {
+    "W1": "NOT_RUN",
+    "W2": "NOT_RUN",
+    "W3": "NOT_RUN",
+    "W4": "NOT_RUN",
+    "W5": "NOT_RUN",
+    "W6": "NOT_RUN",
+    "W7": "NOT_RUN"
+  },
+  "historicalRunOn": "1d19e3df5edca8848ed7d62f520f52c92b1b14f8",
+  "originalFileAndMirrorVerified": true,
+  "originalLog": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/bench/evidence/core-d5-f4-r2-three-p2-neon-review-20261210/raw_logs/19_old_bug_witnesses_flipped.log",
+  "originalSHA256": "8fc4edb0e5aa9a032cf2bf13c5524c42d48d1220da4499ba7aac8372e084d1f8",
+  "reason": "Historical defect witness replay not executed. No substitute or indirect rerun. Independent historical evidence remains immutable; the current positive boundary/ordinary control evidence is a different gate.",
+  "reviewerReport": "7/7 historical old-expectation flips"
+}

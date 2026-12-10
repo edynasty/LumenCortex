@@ -1,0 +1,13 @@
+{"Time":"2026-12-10T19:20:45.7399+08:00","Action":"start","Package":"github.com/edynasty/LumenCortex/internal/mcp"}
+{"Time":"2026-12-10T19:20:46.241015+08:00","Action":"run","Package":"github.com/edynasty/LumenCortex/internal/mcp","Test":"TestThreeP2ScopePendingObservation"}
+{"Time":"2026-12-10T19:20:46.241124+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/internal/mcp","Test":"TestThreeP2ScopePendingObservation","Output":"=== RUN   TestThreeP2ScopePendingObservation\n"}
+{"Time":"2026-12-10T19:20:46.241169+08:00","Action":"run","Package":"github.com/edynasty/LumenCortex/internal/mcp","Test":"TestThreeP2ScopePendingObservation/unknown-previous-indeterminate"}
+{"Time":"2026-12-10T19:20:46.241183+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/internal/mcp","Test":"TestThreeP2ScopePendingObservation/unknown-previous-indeterminate","Output":"=== RUN   TestThreeP2ScopePendingObservation/unknown-previous-indeterminate\n"}
+{"Time":"2026-12-10T19:20:48.030699+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/internal/mcp","Test":"TestThreeP2ScopePendingObservation/unknown-previous-indeterminate","Output":"    catalog_three_p2_test.go:105: incorrect disposition or lost prepared evidence\n"}
+{"Time":"2026-12-10T19:20:48.044622+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/internal/mcp","Test":"TestThreeP2ScopePendingObservation/unknown-previous-indeterminate","Output":"--- FAIL: TestThreeP2ScopePendingObservation/unknown-previous-indeterminate (1.80s)\n"}
+{"Time":"2026-12-10T19:20:48.044657+08:00","Action":"fail","Package":"github.com/edynasty/LumenCortex/internal/mcp","Test":"TestThreeP2ScopePendingObservation/unknown-previous-indeterminate","Elapsed":1.8}
+{"Time":"2026-12-10T19:20:48.044728+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/internal/mcp","Test":"TestThreeP2ScopePendingObservation","Output":"--- FAIL: TestThreeP2ScopePendingObservation (1.80s)\n"}
+{"Time":"2026-12-10T19:20:48.044748+08:00","Action":"fail","Package":"github.com/edynasty/LumenCortex/internal/mcp","Test":"TestThreeP2ScopePendingObservation","Elapsed":1.8}
+{"Time":"2026-12-10T19:20:48.044761+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/internal/mcp","Output":"FAIL\n"}
+{"Time":"2026-12-10T19:20:48.046032+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/internal/mcp","Output":"FAIL\tgithub.com/edynasty/LumenCortex/internal/mcp\t2.303s\n"}
+{"Time":"2026-12-10T19:20:48.046054+08:00","Action":"fail","Package":"github.com/edynasty/LumenCortex/internal/mcp","Elapsed":2.306}

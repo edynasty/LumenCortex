@@ -1,0 +1,213 @@
+diff --git a/config/catalog_three_p2_test.go b/config/catalog_three_p2_test.go
+index f42b59f5b2535c81c32a2e7d9ba5fa92ba6754f6..c591ec7531096c71f56c5f1edddb76cdda973759 100644
+--- a/config/catalog_three_p2_test.go
++++ b/config/catalog_three_p2_test.go
+@@ -186,59 +186,160 @@ func TestThreeP2TrustObserverRetainsFence(t *testing.T) {
+ }
+ 
+ func TestThreeP2SettledMembership(t *testing.T) {
+-	meta, doc, key, a, b := catalogGTAFixture(t)
+-	j, done := openGTAFixture(t, meta, key)
+-	defer done()
+-	hidden := filepath.Join(filepath.Dir(doc), "untracked")
+-	if err := os.Mkdir(hidden, 0700); err != nil {
+-		t.Fatal(err)
+-	}
+-	image, e := json.Marshal(File{TrustedWorkspaces: []string{a, b, hidden}})
+-	if e != nil {
+-		t.Fatal(e)
+-	}
+-	if _, e = j.save(context.Background(), doc, image, Digest([]byte("{}"))); e != nil {
+-		t.Fatal(e)
+-	}
+-	established, e := j.lock.ReadAuthority("trust.v2")
+-	if e != nil {
+-		t.Fatal(e)
+-	}
+-	for _, d := range []string{hidden, b} {
+-		if e = os.Rename(d, d+"-parked"); e != nil {
+-			t.Fatal(e)
++	// Use a fresh journal per filesystem subtest. All recovery below is
++	// read-only: also check the original config and journal bytes at cleanup.
++	setup := func(t *testing.T) (trustJournal, string, string, string, []byte) {
++		t.Helper()
++		meta, doc, key, a, b := catalogGTAFixture(t)
++		j, done := openGTAFixture(t, meta, key)
++		t.Cleanup(done)
++		untracked := filepath.Join(filepath.Dir(doc), "untracked")
++		if err := os.Mkdir(untracked, 0700); err != nil {
++			t.Fatal(err)
+ 		}
+-		if e = j.recover(context.Background(), doc); e != nil {
+-			t.Fatalf("healthy unrelated workspace must stay operational: %v", e)
++		image, err := json.Marshal(File{TrustedWorkspaces: []string{a, b, untracked}})
++		if err != nil {
++			t.Fatal(err)
+ 		}
+-		got, er := j.lock.ReadAuthority("trust.v2")
+-		if er != nil || !bytes.Equal(got, established) {
+-			t.Fatal("settled read changed authority", er)
++		if _, err = j.save(context.Background(), doc, image, Digest([]byte("{}"))); err != nil {
++			t.Fatal(err)
+ 		}
+-	}
+-	// A surviving tracked row contradicted by actual membership is never
+-	// accepted under the opaque exception. This pure comparison makes no grant.
+-	current, e := j.read()
+-	if e != nil {
+-		t.Fatal(e)
+-	}
+-	obs, e := observeMembership(image, true, key, false)
+-	if e != nil {
+-		t.Fatal(e)
+-	}
+-	known := wsTrustTestKey(t, a, key)
+-	for i, row := range current.rows {
+-		if row.key == known {
+-			current.rows[i].member = 0
++		original, err := j.lock.ReadAuthority("trust.v2")
++		if err != nil {
++			t.Fatal(err)
+ 		}
++		t.Cleanup(func() {
++			stored, err := j.lock.ReadAuthority("trust.v2")
++			if err != nil || !bytes.Equal(stored, original) {
++				t.Error("settled read changed the journal", err)
++			}
++			raw, err := os.ReadFile(doc)
++			if err != nil || !bytes.Equal(raw, image) {
++				t.Error("settled read changed the document", err)
++			}
++		})
++		return j, doc, b, untracked, image
+ 	}
+-	if obs.settledMembership(current) {
+-		t.Fatal("unrelated missing directories hid a surviving row contradiction")
+-	}
+-	// Without missing spellings the recorded physical set fingerprint is mandatory.
+-	obs.missing = map[string]bool{}
+-	if obs.settledMembership(current) {
+-		t.Fatal("incomplete set treated as exact")
++
++	t.Run("exact-and-unrelated-disappearance", func(t *testing.T) {
++		j, doc, b, untracked, image := setup(t)
++		tab, err := j.read()
++		if err != nil {
++			t.Fatal(err)
++		}
++		obs, err := observeMembership(image, true, j.key, false)
++		if err != nil {
++			t.Fatal(err)
++		}
++		if _, exact := obs.prior(tab, tab.set, false); !exact || len(obs.missing) != 0 {
++			t.Fatal("fixture must start with an exact, fully visible set")
++		}
++		if !obs.settledMembership(tab) {
++			t.Fatal("complete matching set was rejected")
++		}
++		if err = j.recover(context.Background(), doc); err != nil {
++			t.Fatal(err)
++		}
++		for _, d := range []string{untracked, b} {
++			if err = os.Rename(d, d+"-parked"); err != nil {
++				t.Fatal(err)
++			}
++			if err = j.recover(context.Background(), doc); err != nil {
++				t.Fatalf("unrelated disappearance must not block settled recovery: %v", err)
++			}
++		}
++	})
++
++	t.Run("inode-replaced-untracked", func(t *testing.T) {
++		j, doc, _, untracked, image := setup(t)
++		before := wsTrustTestKey(t, untracked, j.key)
++		if err := os.Rename(untracked, untracked+"-parked"); err != nil {
++			t.Fatal(err)
++		}
++		if err := os.Mkdir(untracked, 0700); err != nil {
++			t.Fatal(err)
++		}
++		after := wsTrustTestKey(t, untracked, j.key)
++		tab, err := j.read()
++		if err != nil {
++			t.Fatal(err)
++		}
++		obs, err := observeMembership(image, true, j.key, false)
++		if err != nil {
++			t.Fatal(err)
++		}
++		if before == after || obs.live[before] || !obs.live[after] || len(obs.missing) != 0 {
++			t.Fatal("fixture must have a distinct live identity at the same spelling")
++		}
++		if _, exact := obs.prior(tab, tab.set, false); exact {
++			t.Fatal("physical replacement unexpectedly reproduced the stored membership digest")
++		}
++		for _, row := range tab.rows {
++			if !obs.live[row.key] || row.member != 1 || row.key == before || row.key == after {
++				t.Fatal("replacement must be untracked; all tracked rows must be live members")
++			}
++		}
++		if obs.settledMembership(tab) {
++			t.Fatal("settled comparison accepted an inode replacement with zero missing spellings")
++		}
++		if err := j.recover(context.Background(), doc); !errors.Is(err, errTrustUnknown) {
++			t.Fatalf("settled journal recovery must reject physical replacement: %v", err)
++		}
++	})
++
++	// Exercise the strict count independently of the exact-set and live-row
++	// guards. The extra untracked identity makes prior() inexact even after
++	// adding back all unseen active rows. No snapshot or grant is requested.
++	for _, tc := range []struct {
++		name                    string
++		unseen, missing         int
++		liveMember, wantSettled bool
++	}{
++		{"zero-missing-one-unseen", 1, 0, true, false},
++		{"below-one-of-two", 1, 2, true, true},
++		{"equal-one-of-one", 1, 1, true, false},
++		{"above-two-of-one", 2, 1, true, false},
++		{"contradictory-live-row", 0, 1, false, false},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			live := trustH([]byte("visible"))
++			recorded := map[string]bool{live: true, trustH([]byte("untracked")): true}
++			unseen := []string{trustH([]byte("first")), trustH([]byte("second"))}[:tc.unseen]
++			for _, k := range unseen {
++				recorded[k] = true
++			}
++			set, err := setWitness(recorded)
++			if err != nil {
++				t.Fatal(err)
++			}
++			tab, err := newTrustTable(trustH([]byte("fixture")), docWitness(nil, true), set)
++			if err != nil {
++				t.Fatal(err)
++			}
++			if _, err = tab.enroll(live, tc.liveMember); err != nil {
++				t.Fatal(err)
++			}
++			for _, k := range unseen {
++				if _, err = tab.enroll(k, true); err != nil {
++					t.Fatal(err)
++				}
++			}
++			obs := membershipObservation{live: map[string]bool{live: true}, missing: map[string]bool{}}
++			for _, p := range []string{"absent-a", "absent-b"}[:tc.missing] {
++				obs.missing[p] = true
++			}
++			if _, exact := obs.prior(tab, tab.set, false); exact {
++				t.Fatal("fixture would return on exact reconstruction before the fallback")
++			}
++			// There is exactly one visible row. All other rows are active and
++			// unseen, so no unrelated mismatch can preempt a boundary assertion.
++			if _, ok := tab.witness(live, tc.liveMember); !ok || len(tab.rows) != 1+tc.unseen {
++				t.Fatal("incorrect fixture row membership")
++			}
++			if got := obs.settledMembership(tab); got != tc.wantSettled {
++				t.Fatalf("settled=%t, want %t (unseen active=%d, missing=%d, live member=%t)", got, tc.wantSettled, tc.unseen, tc.missing, tc.liveMember)
++			}
++		})
+ 	}
+ }
+ 

@@ -1,0 +1,48 @@
+{
+  "label": "10-candidate-NM-SUCC03-RPC",
+  "sourceCommit": "cac6b671d12e4ce31c1615b0c560662632e0c0d0",
+  "sourceTree": "0a0b13ec9619017da4f94e1c250c7ffad964302a",
+  "trackedStatus": "",
+  "testFileSHA256": "84061b5a08925b14827f6514bd8c63bf088eb918ece27c8da5aaa7547313e15e",
+  "go": "go version go1.26.5 darwin/arm64",
+  "offline": true,
+  "command": [
+    "go",
+    "test",
+    "-count=1",
+    "-json",
+    "-timeout=150s",
+    "-run",
+    "^TestThreeP2MembershipRPC$",
+    "-overlay",
+    "/var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T/lc-final-test-one-scope-cq1rhc2_/overlay.json",
+    "./internal/daemon"
+  ],
+  "startUTC": "2026-12-10T11:20:42.710617+00:00",
+  "wallSeconds": 9.157,
+  "exitCode": 1,
+  "raw": "10-candidate-NM-SUCC03-RPC.go.jsonl",
+  "rawSHA256": "245f8dae5cceaaee8641f1e7b1c8f610f2dff94af8160e4dfb0c2361e8af1c15",
+  "package": "internal/daemon",
+  "selector": "^TestThreeP2MembershipRPC$",
+  "race": false,
+  "runs": [
+    "TestThreeP2MembershipRPC",
+    "TestThreeP2MembershipRPC/partial-revocation",
+    "TestThreeP2MembershipRPC/new-unavailable"
+  ],
+  "passes": [],
+  "failures": [
+    "TestThreeP2MembershipRPC/partial-revocation",
+    "TestThreeP2MembershipRPC/new-unavailable",
+    "TestThreeP2MembershipRPC"
+  ],
+  "skips": [],
+  "packageTerminal": [
+    "fail"
+  ],
+  "buildOrTimeoutOrPanic": false,
+  "nonJson": [],
+  "completedEvents": true,
+  "cleanPass": false
+}

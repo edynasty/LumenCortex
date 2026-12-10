@@ -1,0 +1,36 @@
+{"Time":"2026-12-10T19:19:07.507844+08:00","Action":"start","Package":"github.com/edynasty/LumenCortex/config"}
+{"Time":"2026-12-10T19:19:07.80618+08:00","Action":"run","Package":"github.com/edynasty/LumenCortex/config","Test":"TestThreeP2SettledMembership"}
+{"Time":"2026-12-10T19:19:07.80628+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestThreeP2SettledMembership","Output":"=== RUN   TestThreeP2SettledMembership\n"}
+{"Time":"2026-12-10T19:19:07.806305+08:00","Action":"run","Package":"github.com/edynasty/LumenCortex/config","Test":"TestThreeP2SettledMembership/exact-and-unrelated-disappearance"}
+{"Time":"2026-12-10T19:19:07.80632+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestThreeP2SettledMembership/exact-and-unrelated-disappearance","Output":"=== RUN   TestThreeP2SettledMembership/exact-and-unrelated-disappearance\n"}
+{"Time":"2026-12-10T19:19:07.974345+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestThreeP2SettledMembership/exact-and-unrelated-disappearance","Output":"--- PASS: TestThreeP2SettledMembership/exact-and-unrelated-disappearance (0.17s)\n"}
+{"Time":"2026-12-10T19:19:07.978079+08:00","Action":"pass","Package":"github.com/edynasty/LumenCortex/config","Test":"TestThreeP2SettledMembership/exact-and-unrelated-disappearance","Elapsed":0.17}
+{"Time":"2026-12-10T19:19:07.978171+08:00","Action":"run","Package":"github.com/edynasty/LumenCortex/config","Test":"TestThreeP2SettledMembership/inode-replaced-untracked"}
+{"Time":"2026-12-10T19:19:07.978198+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestThreeP2SettledMembership/inode-replaced-untracked","Output":"=== RUN   TestThreeP2SettledMembership/inode-replaced-untracked\n"}
+{"Time":"2026-12-10T19:19:08.106918+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestThreeP2SettledMembership/inode-replaced-untracked","Output":"--- PASS: TestThreeP2SettledMembership/inode-replaced-untracked (0.13s)\n"}
+{"Time":"2026-12-10T19:19:08.107087+08:00","Action":"pass","Package":"github.com/edynasty/LumenCortex/config","Test":"TestThreeP2SettledMembership/inode-replaced-untracked","Elapsed":0.13}
+{"Time":"2026-12-10T19:19:08.107114+08:00","Action":"run","Package":"github.com/edynasty/LumenCortex/config","Test":"TestThreeP2SettledMembership/zero-missing-one-unseen"}
+{"Time":"2026-12-10T19:19:08.107121+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestThreeP2SettledMembership/zero-missing-one-unseen","Output":"=== RUN   TestThreeP2SettledMembership/zero-missing-one-unseen\n"}
+{"Time":"2026-12-10T19:19:08.107135+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestThreeP2SettledMembership/zero-missing-one-unseen","Output":"--- PASS: TestThreeP2SettledMembership/zero-missing-one-unseen (0.00s)\n"}
+{"Time":"2026-12-10T19:19:08.107142+08:00","Action":"pass","Package":"github.com/edynasty/LumenCortex/config","Test":"TestThreeP2SettledMembership/zero-missing-one-unseen","Elapsed":0}
+{"Time":"2026-12-10T19:19:08.10715+08:00","Action":"run","Package":"github.com/edynasty/LumenCortex/config","Test":"TestThreeP2SettledMembership/below-one-of-two"}
+{"Time":"2026-12-10T19:19:08.107157+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestThreeP2SettledMembership/below-one-of-two","Output":"=== RUN   TestThreeP2SettledMembership/below-one-of-two\n"}
+{"Time":"2026-12-10T19:19:08.107187+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestThreeP2SettledMembership/below-one-of-two","Output":"--- PASS: TestThreeP2SettledMembership/below-one-of-two (0.00s)\n"}
+{"Time":"2026-12-10T19:19:08.107194+08:00","Action":"pass","Package":"github.com/edynasty/LumenCortex/config","Test":"TestThreeP2SettledMembership/below-one-of-two","Elapsed":0}
+{"Time":"2026-12-10T19:19:08.1072+08:00","Action":"run","Package":"github.com/edynasty/LumenCortex/config","Test":"TestThreeP2SettledMembership/equal-one-of-one"}
+{"Time":"2026-12-10T19:19:08.10728+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestThreeP2SettledMembership/equal-one-of-one","Output":"=== RUN   TestThreeP2SettledMembership/equal-one-of-one\n"}
+{"Time":"2026-12-10T19:19:08.107291+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestThreeP2SettledMembership/equal-one-of-one","Output":"--- PASS: TestThreeP2SettledMembership/equal-one-of-one (0.00s)\n"}
+{"Time":"2026-12-10T19:19:08.107296+08:00","Action":"pass","Package":"github.com/edynasty/LumenCortex/config","Test":"TestThreeP2SettledMembership/equal-one-of-one","Elapsed":0}
+{"Time":"2026-12-10T19:19:08.107303+08:00","Action":"run","Package":"github.com/edynasty/LumenCortex/config","Test":"TestThreeP2SettledMembership/above-two-of-one"}
+{"Time":"2026-12-10T19:19:08.107307+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestThreeP2SettledMembership/above-two-of-one","Output":"=== RUN   TestThreeP2SettledMembership/above-two-of-one\n"}
+{"Time":"2026-12-10T19:19:08.107312+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestThreeP2SettledMembership/above-two-of-one","Output":"--- PASS: TestThreeP2SettledMembership/above-two-of-one (0.00s)\n"}
+{"Time":"2026-12-10T19:19:08.107316+08:00","Action":"pass","Package":"github.com/edynasty/LumenCortex/config","Test":"TestThreeP2SettledMembership/above-two-of-one","Elapsed":0}
+{"Time":"2026-12-10T19:19:08.107322+08:00","Action":"run","Package":"github.com/edynasty/LumenCortex/config","Test":"TestThreeP2SettledMembership/contradictory-live-row"}
+{"Time":"2026-12-10T19:19:08.107326+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestThreeP2SettledMembership/contradictory-live-row","Output":"=== RUN   TestThreeP2SettledMembership/contradictory-live-row\n"}
+{"Time":"2026-12-10T19:19:08.107331+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestThreeP2SettledMembership/contradictory-live-row","Output":"--- PASS: TestThreeP2SettledMembership/contradictory-live-row (0.00s)\n"}
+{"Time":"2026-12-10T19:19:08.107336+08:00","Action":"pass","Package":"github.com/edynasty/LumenCortex/config","Test":"TestThreeP2SettledMembership/contradictory-live-row","Elapsed":0}
+{"Time":"2026-12-10T19:19:08.107341+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestThreeP2SettledMembership","Output":"--- PASS: TestThreeP2SettledMembership (0.30s)\n"}
+{"Time":"2026-12-10T19:19:08.107362+08:00","Action":"pass","Package":"github.com/edynasty/LumenCortex/config","Test":"TestThreeP2SettledMembership","Elapsed":0.3}
+{"Time":"2026-12-10T19:19:08.107367+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Output":"PASS\n"}
+{"Time":"2026-12-10T19:19:08.107849+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Output":"ok  \tgithub.com/edynasty/LumenCortex/config\t0.600s\n"}
+{"Time":"2026-12-10T19:19:08.111832+08:00","Action":"pass","Package":"github.com/edynasty/LumenCortex/config","Elapsed":0.604}

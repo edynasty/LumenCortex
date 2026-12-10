@@ -1,0 +1,27 @@
+{
+  "afterFileSHA256": "84061b5a08925b14827f6514bd8c63bf088eb918ece27c8da5aaa7547313e15e",
+  "allProductionGoPathsUnchanged": 571,
+  "beforeFileSHA256": "87ca44e5b9dfa341b393ff1c527aca18ef127cddbb1882ccc49ba7102f09e946",
+  "branch": "fix/core-d5-f4-r2-final-test-astra-20261210",
+  "cumulativeChangedPaths": 131,
+  "cumulativeNonEvidenceDelta": [
+    "config/catalog_three_p2_test.go"
+  ],
+  "entireUnchangedCumulativePathCount": 3870,
+  "equalCandidateSHA256": "ccb565371f43d5f1ce147cfd27c2bc795bf3c90acaabf9886f9f7d54983e401f",
+  "immediateNumstat": "149\t48\tconfig/catalog_three_p2_test.go",
+  "independentReviewDispatched": false,
+  "onlyImmediatePath": "config/catalog_three_p2_test.go",
+  "parent": "86d680654cdbf2c65494317422f837f59d71974a",
+  "parentTree": "c595c8818cc0433008bbf1686e3f1bc75688c02a",
+  "patchSHA256": "e2580fa546ba69dcf63d06b6d6cd43dfcdc38ba37504d22212e484484bcf58ea",
+  "priorEvidenceOnlyPaths": 130,
+  "reviewedSource": "1d19e3df5edca8848ed7d62f520f52c92b1b14f8",
+  "reviewedTree": "3f79b8947c2be69006ac83fbe52991a2aba4b1ef",
+  "source": "cac6b671d12e4ce31c1615b0c560662632e0c0d0",
+  "testFunctionOnly": true,
+  "tree": "0a0b13ec9619017da4f94e1c250c7ffad964302a",
+  "unchangedPathModeTypeAndBlobSHA256": "ccb565371f43d5f1ce147cfd27c2bc795bf3c90acaabf9886f9f7d54983e401f",
+  "unchangedPrefixSHA256": "5498bfcf5c2138db7aa0952fe9dd9feac16763b18722d167aff93fc6730f4ba1",
+  "unchangedSuffixSHA256": "d9df0283490677196a3f94beaa23990328e3336f55adaa3f14b2c2369256ac3a"
+}

@@ -1,0 +1,12 @@
+{"Time":"2026-12-10T19:19:48.587583+08:00","Action":"start","Package":"github.com/edynasty/LumenCortex/internal/mcp"}
+{"Time":"2026-12-10T19:19:49.070037+08:00","Action":"run","Package":"github.com/edynasty/LumenCortex/internal/mcp","Test":"TestThreeP2ScopePendingObservation"}
+{"Time":"2026-12-10T19:19:49.070453+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/internal/mcp","Test":"TestThreeP2ScopePendingObservation","Output":"=== RUN   TestThreeP2ScopePendingObservation\n"}
+{"Time":"2026-12-10T19:19:49.070494+08:00","Action":"run","Package":"github.com/edynasty/LumenCortex/internal/mcp","Test":"TestThreeP2ScopePendingObservation/unknown-previous-indeterminate"}
+{"Time":"2026-12-10T19:19:49.070508+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/internal/mcp","Test":"TestThreeP2ScopePendingObservation/unknown-previous-indeterminate","Output":"=== RUN   TestThreeP2ScopePendingObservation/unknown-previous-indeterminate\n"}
+{"Time":"2026-12-10T19:19:51.293766+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/internal/mcp","Test":"TestThreeP2ScopePendingObservation/unknown-previous-indeterminate","Output":"--- PASS: TestThreeP2ScopePendingObservation/unknown-previous-indeterminate (2.22s)\n"}
+{"Time":"2026-12-10T19:19:51.293844+08:00","Action":"pass","Package":"github.com/edynasty/LumenCortex/internal/mcp","Test":"TestThreeP2ScopePendingObservation/unknown-previous-indeterminate","Elapsed":2.22}
+{"Time":"2026-12-10T19:19:51.294249+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/internal/mcp","Test":"TestThreeP2ScopePendingObservation","Output":"--- PASS: TestThreeP2ScopePendingObservation (2.22s)\n"}
+{"Time":"2026-12-10T19:19:51.294271+08:00","Action":"pass","Package":"github.com/edynasty/LumenCortex/internal/mcp","Test":"TestThreeP2ScopePendingObservation","Elapsed":2.22}
+{"Time":"2026-12-10T19:19:51.294282+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/internal/mcp","Output":"PASS\n"}
+{"Time":"2026-12-10T19:19:51.295234+08:00","Action":"output","Package":"github.com/edynasty/LumenCortex/internal/mcp","Output":"ok  \tgithub.com/edynasty/LumenCortex/internal/mcp\t2.707s\n"}
+{"Time":"2026-12-10T19:19:51.295258+08:00","Action":"pass","Package":"github.com/edynasty/LumenCortex/internal/mcp","Elapsed":2.708}

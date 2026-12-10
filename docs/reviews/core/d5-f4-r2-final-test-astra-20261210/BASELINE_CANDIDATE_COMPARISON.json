@@ -1,0 +1,140 @@
+{
+  "NM-SUCC02-BOUND-LEQ": {
+    "frozenBaseline": {
+      "definitionRunnerSHA256": "c6c4b6feddf679c909bb5ec1a78c0394f82367c5bd3eae3f40988785aba82fad",
+      "exit": 0,
+      "expectedFailureNames": [],
+      "filter": "<ALL_TESTS_IN_PACKAGE>",
+      "label": "NM-SUCC02-BOUND-LEQ",
+      "leafAssertions": {},
+      "observedFailureNames": [],
+      "originalSourceSHA256": "786e02c6754c0d30fd38983fe2a4b11ceb3162ec94eec124223edfadf62491bc",
+      "originalSpecAndFilterMatch": true,
+      "overlaySHA256": "92c7e0ecc46316b78916c6a8352f028c1a5caf51941d4995c8d4c8d0c9223545",
+      "package": "config",
+      "passed": 134,
+      "phase": "baseline",
+      "ran": 134,
+      "raw": "10-baseline-NM-SUCC02-BOUND-LEQ.go.jsonl",
+      "rawSHA256": "77cfc7e79f73150bdfd99caeb33742d031c7ede3d14348eb7fa84a758827e18b",
+      "runReceipt": "10-baseline-NM-SUCC02-BOUND-LEQ.json",
+      "sourceCommit": "1d19e3df5edca8848ed7d62f520f52c92b1b14f8",
+      "status": "SURVIVED",
+      "tree": "3f79b8947c2be69006ac83fbe52991a2aba4b1ef"
+    },
+    "frozenCandidate": {
+      "definitionRunnerSHA256": "c6c4b6feddf679c909bb5ec1a78c0394f82367c5bd3eae3f40988785aba82fad",
+      "exit": 1,
+      "expectedFailureNames": [
+        "TestThreeP2SettledMembership",
+        "TestThreeP2SettledMembership/inode-replaced-untracked",
+        "TestThreeP2SettledMembership/equal-one-of-one"
+      ],
+      "filter": "<ALL_TESTS_IN_PACKAGE>",
+      "label": "NM-SUCC02-BOUND-LEQ",
+      "leafAssertions": {
+        "TestThreeP2SettledMembership": [],
+        "TestThreeP2SettledMembership/equal-one-of-one": [
+          "catalog_three_p2_test.go:340: settled=true, want false (unseen active=1, missing=1, live member=true)"
+        ],
+        "TestThreeP2SettledMembership/inode-replaced-untracked": [
+          "catalog_three_p2_test.go:283: settled comparison accepted an inode replacement with zero missing spellings"
+        ]
+      },
+      "observedFailureNames": [
+        "TestThreeP2SettledMembership/inode-replaced-untracked",
+        "TestThreeP2SettledMembership/equal-one-of-one",
+        "TestThreeP2SettledMembership"
+      ],
+      "originalSourceSHA256": "786e02c6754c0d30fd38983fe2a4b11ceb3162ec94eec124223edfadf62491bc",
+      "originalSpecAndFilterMatch": true,
+      "overlaySHA256": "92c7e0ecc46316b78916c6a8352f028c1a5caf51941d4995c8d4c8d0c9223545",
+      "package": "config",
+      "passed": 138,
+      "phase": "candidate",
+      "ran": 141,
+      "raw": "10-candidate-NM-SUCC02-BOUND-LEQ.go.jsonl",
+      "rawSHA256": "2d0b794f60879544f0d93957a917eaedeb027054fc900785c0bbf6bcb1f74a15",
+      "runReceipt": "10-candidate-NM-SUCC02-BOUND-LEQ.json",
+      "sourceCommit": "cac6b671d12e4ce31c1615b0c560662632e0c0d0",
+      "status": "KILLED",
+      "tree": "0a0b13ec9619017da4f94e1c250c7ffad964302a"
+    },
+    "sameOverlayBytes": true,
+    "unfilteredConfigBoth": true
+  },
+  "NM-SUCC02-BOUND-TRUE": {
+    "frozenBaseline": {
+      "definitionRunnerSHA256": "c6c4b6feddf679c909bb5ec1a78c0394f82367c5bd3eae3f40988785aba82fad",
+      "exit": 0,
+      "expectedFailureNames": [],
+      "filter": "<ALL_TESTS_IN_PACKAGE>",
+      "label": "NM-SUCC02-BOUND-TRUE",
+      "leafAssertions": {},
+      "observedFailureNames": [],
+      "originalSourceSHA256": "786e02c6754c0d30fd38983fe2a4b11ceb3162ec94eec124223edfadf62491bc",
+      "originalSpecAndFilterMatch": true,
+      "overlaySHA256": "39b97c595736fe52124efb63e50440988930d23571132655d1207ba32aca609e",
+      "package": "config",
+      "passed": 134,
+      "phase": "baseline",
+      "ran": 134,
+      "raw": "10-baseline-NM-SUCC02-BOUND-TRUE.go.jsonl",
+      "rawSHA256": "33bb29480483b06a893578df4838ae0f51dc33ba343b064d97c5b500cd9bd8e7",
+      "runReceipt": "10-baseline-NM-SUCC02-BOUND-TRUE.json",
+      "sourceCommit": "1d19e3df5edca8848ed7d62f520f52c92b1b14f8",
+      "status": "SURVIVED",
+      "tree": "3f79b8947c2be69006ac83fbe52991a2aba4b1ef"
+    },
+    "frozenCandidate": {
+      "definitionRunnerSHA256": "c6c4b6feddf679c909bb5ec1a78c0394f82367c5bd3eae3f40988785aba82fad",
+      "exit": 1,
+      "expectedFailureNames": [
+        "TestThreeP2SettledMembership",
+        "TestThreeP2SettledMembership/inode-replaced-untracked",
+        "TestThreeP2SettledMembership/zero-missing-one-unseen",
+        "TestThreeP2SettledMembership/equal-one-of-one",
+        "TestThreeP2SettledMembership/above-two-of-one"
+      ],
+      "filter": "<ALL_TESTS_IN_PACKAGE>",
+      "label": "NM-SUCC02-BOUND-TRUE",
+      "leafAssertions": {
+        "TestThreeP2SettledMembership": [],
+        "TestThreeP2SettledMembership/above-two-of-one": [
+          "catalog_three_p2_test.go:340: settled=true, want false (unseen active=2, missing=1, live member=true)"
+        ],
+        "TestThreeP2SettledMembership/equal-one-of-one": [
+          "catalog_three_p2_test.go:340: settled=true, want false (unseen active=1, missing=1, live member=true)"
+        ],
+        "TestThreeP2SettledMembership/inode-replaced-untracked": [
+          "catalog_three_p2_test.go:283: settled comparison accepted an inode replacement with zero missing spellings"
+        ],
+        "TestThreeP2SettledMembership/zero-missing-one-unseen": [
+          "catalog_three_p2_test.go:340: settled=true, want false (unseen active=1, missing=0, live member=true)"
+        ]
+      },
+      "observedFailureNames": [
+        "TestThreeP2SettledMembership/inode-replaced-untracked",
+        "TestThreeP2SettledMembership/zero-missing-one-unseen",
+        "TestThreeP2SettledMembership/equal-one-of-one",
+        "TestThreeP2SettledMembership/above-two-of-one",
+        "TestThreeP2SettledMembership"
+      ],
+      "originalSourceSHA256": "786e02c6754c0d30fd38983fe2a4b11ceb3162ec94eec124223edfadf62491bc",
+      "originalSpecAndFilterMatch": true,
+      "overlaySHA256": "39b97c595736fe52124efb63e50440988930d23571132655d1207ba32aca609e",
+      "package": "config",
+      "passed": 136,
+      "phase": "candidate",
+      "ran": 141,
+      "raw": "10-candidate-NM-SUCC02-BOUND-TRUE.go.jsonl",
+      "rawSHA256": "42eb5e6a7526e8284d258ae52ad48542d128510c641acb6a46e72022706c3b15",
+      "runReceipt": "10-candidate-NM-SUCC02-BOUND-TRUE.json",
+      "sourceCommit": "cac6b671d12e4ce31c1615b0c560662632e0c0d0",
+      "status": "KILLED",
+      "tree": "0a0b13ec9619017da4f94e1c250c7ffad964302a"
+    },
+    "sameOverlayBytes": true,
+    "unfilteredConfigBoth": true
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "label": "NM-SUCC02-BOUND-LEQ",
+  "phase": "baseline",
+  "status": "SURVIVED",
+  "package": "config",
+  "filter": "<ALL_TESTS_IN_PACKAGE>",
+  "definitionRunnerSHA256": "c6c4b6feddf679c909bb5ec1a78c0394f82367c5bd3eae3f40988785aba82fad",
+  "originalSourceSHA256": "786e02c6754c0d30fd38983fe2a4b11ceb3162ec94eec124223edfadf62491bc",
+  "overlaySHA256": "92c7e0ecc46316b78916c6a8352f028c1a5caf51941d4995c8d4c8d0c9223545",
+  "originalSpecAndFilterMatch": true,
+  "sourceCommit": "1d19e3df5edca8848ed7d62f520f52c92b1b14f8",
+  "tree": "3f79b8947c2be69006ac83fbe52991a2aba4b1ef",
+  "runReceipt": "10-baseline-NM-SUCC02-BOUND-LEQ.json",
+  "raw": "10-baseline-NM-SUCC02-BOUND-LEQ.go.jsonl",
+  "rawSHA256": "77cfc7e79f73150bdfd99caeb33742d031c7ede3d14348eb7fa84a758827e18b",
+  "expectedFailureNames": [],
+  "observedFailureNames": [],
+  "leafAssertions": {},
+  "passed": 134,
+  "ran": 134,
+  "exit": 0
+}

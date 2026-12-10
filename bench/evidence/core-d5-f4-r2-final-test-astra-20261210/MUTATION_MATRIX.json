@@ -1,0 +1,184 @@
+{
+  "complete": false,
+  "currentBehavioralKills": 10,
+  "currentNotRun": 2,
+  "currentSource": "cac6b671d12e4ce31c1615b0c560662632e0c0d0",
+  "defined": 12,
+  "originalResultSHA256": "64665fe0d260d0c6a3e6c5885f8a457579ea82937662b27198d26a2c1db2097a",
+  "originalReview": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/bench/evidence/core-d5-f4-r2-three-p2-neon-review-20261210",
+  "originalRunnerSHA256": "c6c4b6feddf679c909bb5ec1a78c0394f82367c5bd3eae3f40988785aba82fad",
+  "rows": [
+    {
+      "current": "KILLED",
+      "details": "raw/10-candidate-M4.result.json",
+      "exit": 1,
+      "id": "M4",
+      "leafAssertions": {
+        "TestEngRem04RefreshContendedRoot/transient": [
+          "catalog_eng_remediation_test.go:128: [] catalog authority lease is busy"
+        ]
+      },
+      "originalByteDefinitionAndTestFilter": true,
+      "predecessorIndependent": "KILLED",
+      "rawSHA256": "77f4bebd47371eb752c6af72db80ea87c66da6b01e951b41c4d8d2db4f61ac04"
+    },
+    {
+      "current": "KILLED",
+      "details": "raw/10-candidate-P2T.result.json",
+      "exit": 1,
+      "id": "P2T",
+      "leafAssertions": {
+        "TestThreeP2TrustPendingObservation/started-previous-indeterminate": [
+          "catalog_three_p2_test.go:81: pending identity/decision/rows were not retained, fence=false"
+        ]
+      },
+      "originalByteDefinitionAndTestFilter": true,
+      "predecessorIndependent": "KILLED",
+      "rawSHA256": "7483b782cbdeab87e07233c9c61d33cb70f822e3463f5b74cb9632aee1427c81"
+    },
+    {
+      "current": "KILLED",
+      "details": "raw/10-candidate-P2S.result.json",
+      "exit": 1,
+      "id": "P2S",
+      "leafAssertions": {
+        "TestThreeP2ScopePendingObservation/unknown-previous-indeterminate": [
+          "catalog_three_p2_test.go:105: incorrect disposition or lost prepared evidence"
+        ]
+      },
+      "originalByteDefinitionAndTestFilter": true,
+      "predecessorIndependent": "KILLED",
+      "rawSHA256": "48f2b99b96d4f7a95595b7738d8e4c4c905f4bfb6a71978933b5d27f34f8f19b"
+    },
+    {
+      "current": "KILLED",
+      "details": "raw/10-candidate-P2D.result.json",
+      "exit": 1,
+      "id": "P2D",
+      "leafAssertions": {
+        "TestThreeP2TrustPendingWriteStorageFault": [
+          "catalog_three_p2_test.go:137: fault truth: document publication (observed-trust-drift): catalog trust authority is not established, <nil>"
+        ]
+      },
+      "originalByteDefinitionAndTestFilter": true,
+      "predecessorIndependent": "KILLED",
+      "rawSHA256": "b02d61038df53502d86f1901877849ee73f9e3b4cf9b3ef943353cd0af6d827d"
+    },
+    {
+      "current": "KILLED",
+      "details": "raw/10-candidate-P2O.result.json",
+      "exit": 1,
+      "id": "P2O",
+      "leafAssertions": {
+        "TestThreeP2SettledMembership/below-one-of-two": [
+          "catalog_three_p2_test.go:340: settled=false, want true (unseen active=1, missing=2, live member=true)"
+        ],
+        "TestThreeP2SettledMembership/exact-and-unrelated-disappearance": [
+          "catalog_three_p2_test.go:248: unrelated disappearance must not block settled recovery: catalog trust authority is not established"
+        ]
+      },
+      "originalByteDefinitionAndTestFilter": true,
+      "predecessorIndependent": "KILLED",
+      "rawSHA256": "b73906cfe48f53004719a64fe962a9ebad39005229a3fcdea36bfccf20c1bfa1"
+    },
+    {
+      "current": "KILLED",
+      "details": "raw/10-candidate-P2E.result.json",
+      "exit": 1,
+      "id": "P2E",
+      "leafAssertions": {
+        "TestThreeP2UnresolvedSave/new-unavailable": [
+          "catalog_three_p2_test.go:372: expected distinct prior-publication refusal document publication (prepare-trust): catalog trust authority is not established"
+        ]
+      },
+      "originalByteDefinitionAndTestFilter": true,
+      "predecessorIndependent": "KILLED",
+      "rawSHA256": "78966e6b61d230de7b705ae2bee2e4a999199d2a6b5ec78a5cb901e41d488c11"
+    },
+    {
+      "current": "NOT_RUN",
+      "currentExecutionOrPassClaim": false,
+      "id": "NM-SUCC01-TRUST-REVERT",
+      "predecessorIndependent": "KILLED",
+      "reason": "Original mutation disables the actual pending-state quarantine safeguard in a historical failure path; not replayed."
+    },
+    {
+      "current": "NOT_RUN",
+      "currentExecutionOrPassClaim": false,
+      "id": "NM-SUCC01-SCOPE-REVERT",
+      "predecessorIndependent": "KILLED",
+      "reason": "Original mutation disables the actual pending-state quarantine safeguard in a historical failure path; not replayed."
+    },
+    {
+      "current": "KILLED",
+      "details": "raw/10-candidate-NM-SUCC02-CONTRA.result.json",
+      "exit": 1,
+      "id": "NM-SUCC02-CONTRA",
+      "leafAssertions": {
+        "TestThreeP2SettledMembership/contradictory-live-row": [
+          "catalog_three_p2_test.go:340: settled=true, want false (unseen active=0, missing=1, live member=false)"
+        ]
+      },
+      "originalByteDefinitionAndTestFilter": true,
+      "predecessorIndependent": "KILLED",
+      "rawSHA256": "c599c514bdc8d8659655d43dd145ca3912ec1893fb31b59c81b45497dff6da89"
+    },
+    {
+      "current": "KILLED",
+      "details": "raw/10-candidate-NM-SUCC02-BOUND-TRUE.result.json",
+      "exit": 1,
+      "id": "NM-SUCC02-BOUND-TRUE",
+      "leafAssertions": {
+        "TestThreeP2SettledMembership/above-two-of-one": [
+          "catalog_three_p2_test.go:340: settled=true, want false (unseen active=2, missing=1, live member=true)"
+        ],
+        "TestThreeP2SettledMembership/equal-one-of-one": [
+          "catalog_three_p2_test.go:340: settled=true, want false (unseen active=1, missing=1, live member=true)"
+        ],
+        "TestThreeP2SettledMembership/inode-replaced-untracked": [
+          "catalog_three_p2_test.go:283: settled comparison accepted an inode replacement with zero missing spellings"
+        ],
+        "TestThreeP2SettledMembership/zero-missing-one-unseen": [
+          "catalog_three_p2_test.go:340: settled=true, want false (unseen active=1, missing=0, live member=true)"
+        ]
+      },
+      "originalByteDefinitionAndTestFilter": true,
+      "predecessorIndependent": "SURVIVED",
+      "rawSHA256": "42eb5e6a7526e8284d258ae52ad48542d128510c641acb6a46e72022706c3b15"
+    },
+    {
+      "current": "KILLED",
+      "details": "raw/10-candidate-NM-SUCC02-BOUND-LEQ.result.json",
+      "exit": 1,
+      "id": "NM-SUCC02-BOUND-LEQ",
+      "leafAssertions": {
+        "TestThreeP2SettledMembership/equal-one-of-one": [
+          "catalog_three_p2_test.go:340: settled=true, want false (unseen active=1, missing=1, live member=true)"
+        ],
+        "TestThreeP2SettledMembership/inode-replaced-untracked": [
+          "catalog_three_p2_test.go:283: settled comparison accepted an inode replacement with zero missing spellings"
+        ]
+      },
+      "originalByteDefinitionAndTestFilter": true,
+      "predecessorIndependent": "SURVIVED",
+      "rawSHA256": "2d0b794f60879544f0d93957a917eaedeb027054fc900785c0bbf6bcb1f74a15"
+    },
+    {
+      "current": "KILLED",
+      "details": "raw/10-candidate-NM-SUCC03-RPC.result.json",
+      "exit": 1,
+      "id": "NM-SUCC03-RPC",
+      "leafAssertions": {
+        "TestThreeP2MembershipRPC/new-unavailable": [
+          "catalog_three_p2_test.go:126: expected PRECONDITION_FAILED INTERNAL: configuration operation failed"
+        ],
+        "TestThreeP2MembershipRPC/partial-revocation": [
+          "catalog_three_p2_test.go:126: expected PRECONDITION_FAILED INTERNAL: configuration operation failed"
+        ]
+      },
+      "originalByteDefinitionAndTestFilter": true,
+      "predecessorIndependent": "KILLED",
+      "rawSHA256": "245f8dae5cceaaee8641f1e7b1c8f610f2dff94af8160e4dfb0c2361e8af1c15"
+    }
+  ]
+}

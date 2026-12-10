@@ -1,0 +1,31 @@
+{
+  "historicalWitnessAdapter": "Not created; proposed write was declined. No retry, alternate mechanism or witness execution.",
+  "hookControls": "Normal Git clone/worktree, default hook discovery, no executable active hooks. No config changes, hook bypass, remote writes or paid requests.",
+  "preflightRetry": "First local inventory incorrectly expected a hooks directory to exist and stopped read-only with FileNotFoundError. Revised inventory treated absence as zero hooks and verified all tracked paths had no applicable filter; no change was made to hooks or config.",
+  "supplementalTimeouts": {
+    "06-scope-positive-normal": {
+      "countsTowardRequiredGates": false,
+      "outerExit": 143,
+      "outerTimeoutSeconds": 45,
+      "packageTerminal": [],
+      "passes": 9,
+      "raw": "raw/06-scope-positive-normal.go.jsonl",
+      "rawSHA256": "5b229fef8a4f733b6d6fa455a5fec4cf750e69d7731b5cc4df3b4c88711c0d06",
+      "role": "unmodified optional full scope-observation supplemental run",
+      "runs": 11,
+      "status": "INCOMPLETE_COMMAND_TIMEOUT"
+    },
+    "06-scope-positive-race": {
+      "countsTowardRequiredGates": false,
+      "outerExit": 143,
+      "outerTimeoutSeconds": 45,
+      "packageTerminal": [],
+      "passes": 7,
+      "raw": "raw/06-scope-positive-race.go.jsonl",
+      "rawSHA256": "c302979b5898a63cc831695903d33b537536232eabc73e0be28a71a84b92b03c",
+      "role": "unmodified optional full scope-observation supplemental run",
+      "runs": 9,
+      "status": "INCOMPLETE_COMMAND_TIMEOUT"
+    }
+  }
+}

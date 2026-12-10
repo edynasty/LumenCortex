@@ -1,0 +1,59 @@
+{
+  "label": "10-candidate-P2O",
+  "sourceCommit": "cac6b671d12e4ce31c1615b0c560662632e0c0d0",
+  "sourceTree": "0a0b13ec9619017da4f94e1c250c7ffad964302a",
+  "trackedStatus": "",
+  "testFileSHA256": "84061b5a08925b14827f6514bd8c63bf088eb918ece27c8da5aaa7547313e15e",
+  "go": "go version go1.26.5 darwin/arm64",
+  "offline": true,
+  "command": [
+    "go",
+    "test",
+    "-count=1",
+    "-json",
+    "-timeout=150s",
+    "-run",
+    "^TestThreeP2SettledMembership$",
+    "-overlay",
+    "/var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T/lc-final-test-one-scope-n82q9gcr/overlay.json",
+    "./config"
+  ],
+  "startUTC": "2026-12-10T11:20:49.963558+00:00",
+  "wallSeconds": 1.756,
+  "exitCode": 1,
+  "raw": "10-candidate-P2O.go.jsonl",
+  "rawSHA256": "b73906cfe48f53004719a64fe962a9ebad39005229a3fcdea36bfccf20c1bfa1",
+  "package": "config",
+  "selector": "^TestThreeP2SettledMembership$",
+  "race": false,
+  "runs": [
+    "TestThreeP2SettledMembership",
+    "TestThreeP2SettledMembership/exact-and-unrelated-disappearance",
+    "TestThreeP2SettledMembership/inode-replaced-untracked",
+    "TestThreeP2SettledMembership/zero-missing-one-unseen",
+    "TestThreeP2SettledMembership/below-one-of-two",
+    "TestThreeP2SettledMembership/equal-one-of-one",
+    "TestThreeP2SettledMembership/above-two-of-one",
+    "TestThreeP2SettledMembership/contradictory-live-row"
+  ],
+  "passes": [
+    "TestThreeP2SettledMembership/inode-replaced-untracked",
+    "TestThreeP2SettledMembership/zero-missing-one-unseen",
+    "TestThreeP2SettledMembership/equal-one-of-one",
+    "TestThreeP2SettledMembership/above-two-of-one",
+    "TestThreeP2SettledMembership/contradictory-live-row"
+  ],
+  "failures": [
+    "TestThreeP2SettledMembership/exact-and-unrelated-disappearance",
+    "TestThreeP2SettledMembership/below-one-of-two",
+    "TestThreeP2SettledMembership"
+  ],
+  "skips": [],
+  "packageTerminal": [
+    "fail"
+  ],
+  "buildOrTimeoutOrPanic": false,
+  "nonJson": [],
+  "completedEvents": true,
+  "cleanPass": false
+}

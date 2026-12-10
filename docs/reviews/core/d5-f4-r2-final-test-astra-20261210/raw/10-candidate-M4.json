@@ -1,0 +1,46 @@
+{
+  "label": "10-candidate-M4",
+  "sourceCommit": "cac6b671d12e4ce31c1615b0c560662632e0c0d0",
+  "sourceTree": "0a0b13ec9619017da4f94e1c250c7ffad964302a",
+  "trackedStatus": "",
+  "testFileSHA256": "84061b5a08925b14827f6514bd8c63bf088eb918ece27c8da5aaa7547313e15e",
+  "go": "go version go1.26.5 darwin/arm64",
+  "offline": true,
+  "command": [
+    "go",
+    "test",
+    "-count=1",
+    "-json",
+    "-timeout=150s",
+    "-run",
+    "^TestEngRem04RefreshContendedRoot$/^transient$",
+    "-overlay",
+    "/var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T/lc-final-test-one-scope-owb8h4pb/overlay.json",
+    "./runtime"
+  ],
+  "startUTC": "2026-12-10T11:20:42.736615+00:00",
+  "wallSeconds": 15.414,
+  "exitCode": 1,
+  "raw": "10-candidate-M4.go.jsonl",
+  "rawSHA256": "77f4bebd47371eb752c6af72db80ea87c66da6b01e951b41c4d8d2db4f61ac04",
+  "package": "runtime",
+  "selector": "^TestEngRem04RefreshContendedRoot$/^transient$",
+  "race": false,
+  "runs": [
+    "TestEngRem04RefreshContendedRoot",
+    "TestEngRem04RefreshContendedRoot/transient"
+  ],
+  "passes": [],
+  "failures": [
+    "TestEngRem04RefreshContendedRoot/transient",
+    "TestEngRem04RefreshContendedRoot"
+  ],
+  "skips": [],
+  "packageTerminal": [
+    "fail"
+  ],
+  "buildOrTimeoutOrPanic": false,
+  "nonJson": [],
+  "completedEvents": true,
+  "cleanPass": false
+}

@@ -1,0 +1,22 @@
+{
+  "deployment": "D5_F4_R2_DEPLOYMENT_ADMISSION_BLOCKED",
+  "finding": "NEON-F4R2-3P2-01",
+  "fullRepoNormal": "NOT_RUN",
+  "fullRepoRace": "NOT_RUN",
+  "hostedCI": "NOT_RUN",
+  "hp2": "NOT_INTEGRATED",
+  "hp2Anchor": "604db79988d06eabe055a69958cd40dfa9d00e5a",
+  "independentVerdictIssued": false,
+  "localTestCandidate": "FROZEN",
+  "nativeLinux": "NOT_RUN",
+  "nativeWindows": "NOT_RUN",
+  "oldWitnessReplay": "NOT_RUN",
+  "protectedHistorical030": "NOT_RUN",
+  "protectedHistorical031": "NOT_RUN",
+  "readyKeyIssued": false,
+  "remote": "NOT_ATTEMPTED_LOCAL_FREEZE_ONLY",
+  "requiredMatrix": "INCOMPLETE_10_KILLED_2_NOT_RUN",
+  "runtime": "RUNTIME_REGRESSION_UNRESOLVED",
+  "runtimeCausality": "BASELINE_FAILURE_SUPPORTED_BY_EVIDENCE",
+  "solDispatch": "NOT_SENT"
+}

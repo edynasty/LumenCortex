@@ -1,0 +1,30 @@
+{
+  "label": "P2D",
+  "phase": "candidate",
+  "status": "KILLED",
+  "package": "config",
+  "filter": "TestThreeP2TrustPendingWriteStorageFault",
+  "definitionRunnerSHA256": "c6c4b6feddf679c909bb5ec1a78c0394f82367c5bd3eae3f40988785aba82fad",
+  "originalSourceSHA256": "786e02c6754c0d30fd38983fe2a4b11ceb3162ec94eec124223edfadf62491bc",
+  "overlaySHA256": "a25a4a1ed8f030a90d024e59fd11157b266f22ef51d360a1f2ee38db2e213e95",
+  "originalSpecAndFilterMatch": true,
+  "sourceCommit": "cac6b671d12e4ce31c1615b0c560662632e0c0d0",
+  "tree": "0a0b13ec9619017da4f94e1c250c7ffad964302a",
+  "runReceipt": "10-candidate-P2D.json",
+  "raw": "10-candidate-P2D.go.jsonl",
+  "rawSHA256": "b02d61038df53502d86f1901877849ee73f9e3b4cf9b3ef943353cd0af6d827d",
+  "expectedFailureNames": [
+    "TestThreeP2TrustPendingWriteStorageFault"
+  ],
+  "observedFailureNames": [
+    "TestThreeP2TrustPendingWriteStorageFault"
+  ],
+  "leafAssertions": {
+    "TestThreeP2TrustPendingWriteStorageFault": [
+      "catalog_three_p2_test.go:137: fault truth: document publication (observed-trust-drift): catalog trust authority is not established, <nil>"
+    ]
+  },
+  "passed": 0,
+  "ran": 1,
+  "exit": 1
+}

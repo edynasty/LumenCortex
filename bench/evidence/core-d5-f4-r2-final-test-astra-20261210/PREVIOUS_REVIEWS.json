@@ -1,0 +1,26 @@
+[
+  {
+    "canonical": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/bench/evidence/core-d5-f4-r2-eng01-08-neon-targeted-review-20261210",
+    "entriesEach": 40,
+    "manifestSHA256": "b50f5a77c93141bfaccc1c6a39db58457dbfb53bc2dba01ed1f3f8ce44df4812",
+    "mirror": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/docs/reviews/core/d5-f4-r2-eng01-08-neon-targeted-review-20261210",
+    "parity": "BYTE_IDENTICAL",
+    "role": "earlier independent Neon targeted review"
+  },
+  {
+    "canonical": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/bench/evidence/core-d5-f4-r2-three-p2-neon-review-20261210",
+    "entriesEach": 35,
+    "manifestSHA256": "b66c04b82ede9070974d07f0f95a5d93bf082f9101a910bfb0e53984de1e227e",
+    "mirror": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/docs/reviews/core/d5-f4-r2-three-p2-neon-review-20261210",
+    "parity": "BYTE_IDENTICAL",
+    "role": "latest independent Neon review"
+  },
+  {
+    "canonical": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-d5-f4-r2-final-test-astra-20261210/bench/evidence/core-d5-f4-r2-three-p2-astra-20261210",
+    "entriesEach": 64,
+    "manifestSHA256": "be476dea7ac26f471987e00b1c72d7f61cbe63f4f169de0564c3592b8daa84bc",
+    "mirror": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-d5-f4-r2-final-test-astra-20261210/docs/reviews/core/d5-f4-r2-three-p2-astra-20261210",
+    "parity": "BYTE_IDENTICAL",
+    "role": "previous Astra implementation evidence; not independent"
+  }
+]

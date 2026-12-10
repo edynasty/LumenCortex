@@ -1,0 +1,46 @@
+{
+  "label": "10-candidate-P2S",
+  "sourceCommit": "cac6b671d12e4ce31c1615b0c560662632e0c0d0",
+  "sourceTree": "0a0b13ec9619017da4f94e1c250c7ffad964302a",
+  "trackedStatus": "",
+  "testFileSHA256": "84061b5a08925b14827f6514bd8c63bf088eb918ece27c8da5aaa7547313e15e",
+  "go": "go version go1.26.5 darwin/arm64",
+  "offline": true,
+  "command": [
+    "go",
+    "test",
+    "-count=1",
+    "-json",
+    "-timeout=150s",
+    "-run",
+    "^TestThreeP2ScopePendingObservation$/^unknown\\-previous\\-indeterminate$",
+    "-overlay",
+    "/var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T/lc-final-test-one-scope-wls6xwkr/overlay.json",
+    "./internal/mcp"
+  ],
+  "startUTC": "2026-12-10T11:20:42.745987+00:00",
+  "wallSeconds": 5.392,
+  "exitCode": 1,
+  "raw": "10-candidate-P2S.go.jsonl",
+  "rawSHA256": "48f2b99b96d4f7a95595b7738d8e4c4c905f4bfb6a71978933b5d27f34f8f19b",
+  "package": "internal/mcp",
+  "selector": "^TestThreeP2ScopePendingObservation$/^unknown\\-previous\\-indeterminate$",
+  "race": false,
+  "runs": [
+    "TestThreeP2ScopePendingObservation",
+    "TestThreeP2ScopePendingObservation/unknown-previous-indeterminate"
+  ],
+  "passes": [],
+  "failures": [
+    "TestThreeP2ScopePendingObservation/unknown-previous-indeterminate",
+    "TestThreeP2ScopePendingObservation"
+  ],
+  "skips": [],
+  "packageTerminal": [
+    "fail"
+  ],
+  "buildOrTimeoutOrPanic": false,
+  "nonJson": [],
+  "completedEvents": true,
+  "cleanPass": false
+}

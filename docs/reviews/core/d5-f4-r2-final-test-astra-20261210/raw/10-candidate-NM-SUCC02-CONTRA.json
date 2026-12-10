@@ -1,0 +1,59 @@
+{
+  "label": "10-candidate-NM-SUCC02-CONTRA",
+  "sourceCommit": "cac6b671d12e4ce31c1615b0c560662632e0c0d0",
+  "sourceTree": "0a0b13ec9619017da4f94e1c250c7ffad964302a",
+  "trackedStatus": "",
+  "testFileSHA256": "84061b5a08925b14827f6514bd8c63bf088eb918ece27c8da5aaa7547313e15e",
+  "go": "go version go1.26.5 darwin/arm64",
+  "offline": true,
+  "command": [
+    "go",
+    "test",
+    "-count=1",
+    "-json",
+    "-timeout=150s",
+    "-run",
+    "^TestThreeP2SettledMembership$",
+    "-overlay",
+    "/var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T/lc-final-test-one-scope-15ndg_al/overlay.json",
+    "./config"
+  ],
+  "startUTC": "2026-12-10T11:20:53.596747+00:00",
+  "wallSeconds": 2.306,
+  "exitCode": 1,
+  "raw": "10-candidate-NM-SUCC02-CONTRA.go.jsonl",
+  "rawSHA256": "c599c514bdc8d8659655d43dd145ca3912ec1893fb31b59c81b45497dff6da89",
+  "package": "config",
+  "selector": "^TestThreeP2SettledMembership$",
+  "race": false,
+  "runs": [
+    "TestThreeP2SettledMembership",
+    "TestThreeP2SettledMembership/exact-and-unrelated-disappearance",
+    "TestThreeP2SettledMembership/inode-replaced-untracked",
+    "TestThreeP2SettledMembership/zero-missing-one-unseen",
+    "TestThreeP2SettledMembership/below-one-of-two",
+    "TestThreeP2SettledMembership/equal-one-of-one",
+    "TestThreeP2SettledMembership/above-two-of-one",
+    "TestThreeP2SettledMembership/contradictory-live-row"
+  ],
+  "passes": [
+    "TestThreeP2SettledMembership/exact-and-unrelated-disappearance",
+    "TestThreeP2SettledMembership/inode-replaced-untracked",
+    "TestThreeP2SettledMembership/zero-missing-one-unseen",
+    "TestThreeP2SettledMembership/below-one-of-two",
+    "TestThreeP2SettledMembership/equal-one-of-one",
+    "TestThreeP2SettledMembership/above-two-of-one"
+  ],
+  "failures": [
+    "TestThreeP2SettledMembership/contradictory-live-row",
+    "TestThreeP2SettledMembership"
+  ],
+  "skips": [],
+  "packageTerminal": [
+    "fail"
+  ],
+  "buildOrTimeoutOrPanic": false,
+  "nonJson": [],
+  "completedEvents": true,
+  "cleanPass": false
+}

@@ -1,0 +1,33 @@
+{
+  "label": "M4",
+  "phase": "candidate",
+  "status": "KILLED",
+  "package": "runtime",
+  "filter": "TestEngRem04RefreshContendedRoot/transient",
+  "definitionRunnerSHA256": "c6c4b6feddf679c909bb5ec1a78c0394f82367c5bd3eae3f40988785aba82fad",
+  "originalSourceSHA256": "4200a71c37bfaeb98c1ee4ae00e308d2ad8344ae11c755f6b9f984dd16c99f28",
+  "overlaySHA256": "dffa6cd5c8d978d710f53cd0c6bd97516b95a7f14c6c84e0588b46ac1d2edf62",
+  "originalSpecAndFilterMatch": true,
+  "sourceCommit": "cac6b671d12e4ce31c1615b0c560662632e0c0d0",
+  "tree": "0a0b13ec9619017da4f94e1c250c7ffad964302a",
+  "runReceipt": "10-candidate-M4.json",
+  "raw": "10-candidate-M4.go.jsonl",
+  "rawSHA256": "77f4bebd47371eb752c6af72db80ea87c66da6b01e951b41c4d8d2db4f61ac04",
+  "expectedFailureNames": [
+    "TestEngRem04RefreshContendedRoot/transient",
+    "TestEngRem04RefreshContendedRoot"
+  ],
+  "observedFailureNames": [
+    "TestEngRem04RefreshContendedRoot/transient",
+    "TestEngRem04RefreshContendedRoot"
+  ],
+  "leafAssertions": {
+    "TestEngRem04RefreshContendedRoot/transient": [
+      "catalog_eng_remediation_test.go:128: [] catalog authority lease is busy"
+    ],
+    "TestEngRem04RefreshContendedRoot": []
+  },
+  "passed": 0,
+  "ran": 2,
+  "exit": 1
+}

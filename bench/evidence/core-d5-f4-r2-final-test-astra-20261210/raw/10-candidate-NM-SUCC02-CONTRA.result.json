@@ -1,0 +1,33 @@
+{
+  "label": "NM-SUCC02-CONTRA",
+  "phase": "candidate",
+  "status": "KILLED",
+  "package": "config",
+  "filter": "TestThreeP2SettledMembership",
+  "definitionRunnerSHA256": "c6c4b6feddf679c909bb5ec1a78c0394f82367c5bd3eae3f40988785aba82fad",
+  "originalSourceSHA256": "786e02c6754c0d30fd38983fe2a4b11ceb3162ec94eec124223edfadf62491bc",
+  "overlaySHA256": "90207f539006cf9cda8c9f0c9a3439b5a4e1d7d6a4be1bd84f370315fd243d5c",
+  "originalSpecAndFilterMatch": true,
+  "sourceCommit": "cac6b671d12e4ce31c1615b0c560662632e0c0d0",
+  "tree": "0a0b13ec9619017da4f94e1c250c7ffad964302a",
+  "runReceipt": "10-candidate-NM-SUCC02-CONTRA.json",
+  "raw": "10-candidate-NM-SUCC02-CONTRA.go.jsonl",
+  "rawSHA256": "c599c514bdc8d8659655d43dd145ca3912ec1893fb31b59c81b45497dff6da89",
+  "expectedFailureNames": [
+    "TestThreeP2SettledMembership",
+    "TestThreeP2SettledMembership/contradictory-live-row"
+  ],
+  "observedFailureNames": [
+    "TestThreeP2SettledMembership/contradictory-live-row",
+    "TestThreeP2SettledMembership"
+  ],
+  "leafAssertions": {
+    "TestThreeP2SettledMembership/contradictory-live-row": [
+      "catalog_three_p2_test.go:340: settled=true, want false (unseen active=0, missing=1, live member=false)"
+    ],
+    "TestThreeP2SettledMembership": []
+  },
+  "passed": 6,
+  "ran": 8,
+  "exit": 1
+}
