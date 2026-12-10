@@ -1,0 +1,21 @@
+=== CWD: /tmp/lc-neon-final-src ===
+=== CMD: go test -race -count=1 -v -timeout=180s -run ^TestThreeP2SettledMembership$ ./config ===
+=== RUN   TestThreeP2SettledMembership
+=== RUN   TestThreeP2SettledMembership/exact-and-unrelated-disappearance
+=== RUN   TestThreeP2SettledMembership/inode-replaced-untracked
+=== RUN   TestThreeP2SettledMembership/zero-missing-one-unseen
+=== RUN   TestThreeP2SettledMembership/below-one-of-two
+=== RUN   TestThreeP2SettledMembership/equal-one-of-one
+=== RUN   TestThreeP2SettledMembership/above-two-of-one
+=== RUN   TestThreeP2SettledMembership/contradictory-live-row
+--- PASS: TestThreeP2SettledMembership (0.23s)
+    --- PASS: TestThreeP2SettledMembership/exact-and-unrelated-disappearance (0.13s)
+    --- PASS: TestThreeP2SettledMembership/inode-replaced-untracked (0.09s)
+    --- PASS: TestThreeP2SettledMembership/zero-missing-one-unseen (0.00s)
+    --- PASS: TestThreeP2SettledMembership/below-one-of-two (0.00s)
+    --- PASS: TestThreeP2SettledMembership/equal-one-of-one (0.00s)
+    --- PASS: TestThreeP2SettledMembership/above-two-of-one (0.00s)
+    --- PASS: TestThreeP2SettledMembership/contradictory-live-row (0.00s)
+PASS
+ok  	github.com/edynasty/LumenCortex/config	1.685s
+EXIT_CODE=0

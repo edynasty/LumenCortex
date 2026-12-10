@@ -1,0 +1,288 @@
+=== CWD: /tmp/lc-neon-final-src ===
+=== CMD: go test -race -count=1 -v -timeout=240s ./config ===
+=== RUN   TestBuiltinAgentsWithoutConfiguration
+--- PASS: TestBuiltinAgentsWithoutConfiguration (0.00s)
+=== RUN   TestBuiltinAgentFixedFieldsAreRejected
+--- PASS: TestBuiltinAgentFixedFieldsAreRejected (0.02s)
+=== RUN   TestDelegationAgentRules
+--- PASS: TestDelegationAgentRules (0.00s)
+=== RUN   TestSubagentModelIsRetiredWithItsReplacementNamed
+--- PASS: TestSubagentModelIsRetiredWithItsReplacementNamed (0.00s)
+=== RUN   TestMigrateSubagentModel
+--- PASS: TestMigrateSubagentModel (0.02s)
+=== RUN   TestAgentCatalogDefaultsAndReferences
+--- PASS: TestAgentCatalogDefaultsAndReferences (0.12s)
+=== RUN   TestUntrustedWorkspaceAgents
+--- PASS: TestUntrustedWorkspaceAgents (0.03s)
+=== RUN   TestTrustedWorkspaceAgents
+--- PASS: TestTrustedWorkspaceAgents (0.05s)
+=== RUN   TestAutoEffortDefaults
+--- PASS: TestAutoEffortDefaults (0.00s)
+=== RUN   TestAutoEffortConfiguredCeilingAndTimeout
+--- PASS: TestAutoEffortConfiguredCeilingAndTimeout (0.00s)
+=== RUN   TestUntrustedWorkspaceAutoModel
+--- PASS: TestUntrustedWorkspaceAutoModel (0.05s)
+=== RUN   TestTrustedWorkspaceAutoModel
+--- PASS: TestTrustedWorkspaceAutoModel (0.02s)
+=== RUN   TestUnknownAutoModelFailsLoad
+--- PASS: TestUnknownAutoModelFailsLoad (0.00s)
+=== RUN   TestEffortAutoIsARequestNotALevel
+--- PASS: TestEffortAutoIsARequestNotALevel (0.00s)
+=== RUN   TestStage2CacheCostRatesAreDeepCloned
+--- PASS: TestStage2CacheCostRatesAreDeepCloned (0.00s)
+=== RUN   TestCachePolicyOptInRequiresAnthropicPackage
+--- PASS: TestCachePolicyOptInRequiresAnthropicPackage (0.00s)
+=== RUN   TestCachePolicyWorkspaceOffClearsInheritedValue
+--- PASS: TestCachePolicyWorkspaceOffClearsInheritedValue (0.00s)
+=== RUN   TestEngRem01ConfigDirectoryAlias
+--- PASS: TestEngRem01ConfigDirectoryAlias (0.03s)
+=== RUN   TestEngRem02RemovedTrackedWorkspace
+--- PASS: TestEngRem02RemovedTrackedWorkspace (0.15s)
+=== RUN   TestEngRem08EnrolledMigration
+=== RUN   TestEngRem08EnrolledMigration/ordinary
+=== RUN   TestEngRem08EnrolledMigration/prearmed
+=== RUN   TestEngRem08EnrolledMigration/landed-finalization
+--- PASS: TestEngRem08EnrolledMigration (0.28s)
+    --- PASS: TestEngRem08EnrolledMigration/ordinary (0.08s)
+    --- PASS: TestEngRem08EnrolledMigration/prearmed (0.11s)
+    --- PASS: TestEngRem08EnrolledMigration/landed-finalization (0.09s)
+=== RUN   TestEngRem05TrustDurableDriftAndStorageFault
+=== RUN   TestEngRem05TrustDurableDriftAndStorageFault/fault=false
+=== RUN   TestEngRem05TrustDurableDriftAndStorageFault/fault=true
+--- PASS: TestEngRem05TrustDurableDriftAndStorageFault (0.10s)
+    --- PASS: TestEngRem05TrustDurableDriftAndStorageFault/fault=false (0.06s)
+    --- PASS: TestEngRem05TrustDurableDriftAndStorageFault/fault=true (0.05s)
+=== RUN   TestEngRem02OpaqueMembershipSave
+--- PASS: TestEngRem02OpaqueMembershipSave (0.18s)
+=== RUN   TestThreeP2TrustPendingObservation
+=== RUN   TestThreeP2TrustPendingObservation/prearmed-foreign
+=== RUN   TestThreeP2TrustPendingObservation/prearmed-target
+=== RUN   TestThreeP2TrustPendingObservation/committed-previous
+=== RUN   TestThreeP2TrustPendingObservation/committed-absent
+=== RUN   TestThreeP2TrustPendingObservation/started-other
+=== RUN   TestThreeP2TrustPendingObservation/unknown-other
+=== RUN   TestThreeP2TrustPendingObservation/started-previous-indeterminate
+=== RUN   TestThreeP2TrustPendingObservation/unknown-previous-indeterminate
+=== RUN   TestThreeP2TrustPendingObservation/prearm-previous
+=== RUN   TestThreeP2TrustPendingObservation/started-target
+=== RUN   TestThreeP2TrustPendingObservation/committed-target
+=== RUN   TestThreeP2TrustPendingObservation/unknown-target
+--- PASS: TestThreeP2TrustPendingObservation (0.82s)
+    --- PASS: TestThreeP2TrustPendingObservation/prearmed-foreign (0.06s)
+    --- PASS: TestThreeP2TrustPendingObservation/prearmed-target (0.06s)
+    --- PASS: TestThreeP2TrustPendingObservation/committed-previous (0.06s)
+    --- PASS: TestThreeP2TrustPendingObservation/committed-absent (0.07s)
+    --- PASS: TestThreeP2TrustPendingObservation/started-other (0.07s)
+    --- PASS: TestThreeP2TrustPendingObservation/unknown-other (0.07s)
+    --- PASS: TestThreeP2TrustPendingObservation/started-previous-indeterminate (0.05s)
+    --- PASS: TestThreeP2TrustPendingObservation/unknown-previous-indeterminate (0.05s)
+    --- PASS: TestThreeP2TrustPendingObservation/prearm-previous (0.06s)
+    --- PASS: TestThreeP2TrustPendingObservation/started-target (0.10s)
+    --- PASS: TestThreeP2TrustPendingObservation/committed-target (0.09s)
+    --- PASS: TestThreeP2TrustPendingObservation/unknown-target (0.09s)
+=== RUN   TestThreeP2TrustPendingWriteStorageFault
+--- PASS: TestThreeP2TrustPendingWriteStorageFault (0.06s)
+=== RUN   TestThreeP2TrustObserverRetainsFence
+--- PASS: TestThreeP2TrustObserverRetainsFence (0.08s)
+=== RUN   TestThreeP2SettledMembership
+=== RUN   TestThreeP2SettledMembership/exact-and-unrelated-disappearance
+=== RUN   TestThreeP2SettledMembership/inode-replaced-untracked
+=== RUN   TestThreeP2SettledMembership/zero-missing-one-unseen
+=== RUN   TestThreeP2SettledMembership/below-one-of-two
+=== RUN   TestThreeP2SettledMembership/equal-one-of-one
+=== RUN   TestThreeP2SettledMembership/above-two-of-one
+=== RUN   TestThreeP2SettledMembership/contradictory-live-row
+--- PASS: TestThreeP2SettledMembership (0.19s)
+    --- PASS: TestThreeP2SettledMembership/exact-and-unrelated-disappearance (0.09s)
+    --- PASS: TestThreeP2SettledMembership/inode-replaced-untracked (0.10s)
+    --- PASS: TestThreeP2SettledMembership/zero-missing-one-unseen (0.00s)
+    --- PASS: TestThreeP2SettledMembership/below-one-of-two (0.00s)
+    --- PASS: TestThreeP2SettledMembership/equal-one-of-one (0.00s)
+    --- PASS: TestThreeP2SettledMembership/above-two-of-one (0.00s)
+    --- PASS: TestThreeP2SettledMembership/contradictory-live-row (0.00s)
+=== RUN   TestThreeP2UnresolvedSave
+=== RUN   TestThreeP2UnresolvedSave/partial-revocation
+=== RUN   TestThreeP2UnresolvedSave/new-unavailable
+--- PASS: TestThreeP2UnresolvedSave (0.17s)
+    --- PASS: TestThreeP2UnresolvedSave/partial-revocation (0.09s)
+    --- PASS: TestThreeP2UnresolvedSave/new-unavailable (0.09s)
+=== RUN   TestD5ManagedTrustContinuity
+--- PASS: TestD5ManagedTrustContinuity (0.19s)
+=== RUN   TestD5TrustWireStates
+--- PASS: TestD5TrustWireStates (0.00s)
+=== RUN   TestD5TrustSemanticBoundary
+    catalog_trust_test.go:201: semantic_gta256_full_delta_bytes=30487
+--- PASS: TestD5TrustSemanticBoundary (0.01s)
+=== RUN   TestD5TrustJournalProcessRestart
+=== RUN   TestD5TrustJournalProcessRestart/store1
+=== RUN   TestD5TrustJournalProcessRestart/store2
+=== RUN   TestD5TrustJournalProcessRestart/document
+=== RUN   TestD5TrustJournalProcessRestart/store3
+=== RUN   TestD5TrustJournalProcessRestart/store4
+--- PASS: TestD5TrustJournalProcessRestart (0.71s)
+    --- PASS: TestD5TrustJournalProcessRestart/store1 (0.11s)
+    --- PASS: TestD5TrustJournalProcessRestart/store2 (0.11s)
+    --- PASS: TestD5TrustJournalProcessRestart/document (0.14s)
+    --- PASS: TestD5TrustJournalProcessRestart/store3 (0.14s)
+    --- PASS: TestD5TrustJournalProcessRestart/store4 (0.21s)
+=== RUN   TestSecretReferenceResolvesThroughTheCredentialResolver
+--- PASS: TestSecretReferenceResolvesThroughTheCredentialResolver (0.00s)
+=== RUN   TestEachReferencePicksExactlyOneSource
+--- PASS: TestEachReferencePicksExactlyOneSource (0.00s)
+=== RUN   TestNilResolverWithSecretRefNamesOnlyTheReference
+--- PASS: TestNilResolverWithSecretRefNamesOnlyTheReference (0.00s)
+=== RUN   TestResolverErrorsNeverCarryTheSecretValue
+--- PASS: TestResolverErrorsNeverCarryTheSecretValue (0.00s)
+=== RUN   TestSecretValueExposure
+--- PASS: TestSecretValueExposure (0.00s)
+=== RUN   TestSaveRoundTripsASecretReference
+--- PASS: TestSaveRoundTripsASecretReference (0.02s)
+=== RUN   TestCredentialRedirectTreatsSecretReferencesLikeEnvReferences
+--- PASS: TestCredentialRedirectTreatsSecretReferencesLikeEnvReferences (0.00s)
+=== RUN   TestFileCredentialStoreLifecycle
+--- PASS: TestFileCredentialStoreLifecycle (0.05s)
+=== RUN   TestFileCredentialStoreDefaultPath
+--- PASS: TestFileCredentialStoreDefaultPath (0.00s)
+=== RUN   TestFileCredentialStoreValidatesNamesAndValues
+--- PASS: TestFileCredentialStoreValidatesNamesAndValues (0.00s)
+=== RUN   TestFileCredentialStorePerms
+--- PASS: TestFileCredentialStorePerms (0.02s)
+=== RUN   TestFileCredentialStoreAtomicWriteLeavesNoTempAndKeepsTheOldValue
+--- PASS: TestFileCredentialStoreAtomicWriteLeavesNoTempAndKeepsTheOldValue (0.01s)
+=== RUN   TestFileCredentialStoreCorruptFile
+--- PASS: TestFileCredentialStoreCorruptFile (0.00s)
+=== RUN   TestFileCredentialStoreNeverLeaksValues
+--- PASS: TestFileCredentialStoreNeverLeaksValues (0.03s)
+=== RUN   TestFileCredentialStoreConcurrentSetsLoseNothing
+--- PASS: TestFileCredentialStoreConcurrentSetsLoseNothing (0.41s)
+=== RUN   TestGlobalDir
+--- PASS: TestGlobalDir (0.00s)
+=== RUN   TestGlobalDirSymlinkAndMissing
+--- PASS: TestGlobalDirSymlinkAndMissing (0.00s)
+=== RUN   TestLegacyGlobalFilesAreReportedNotReadNorMoved
+--- PASS: TestLegacyGlobalFilesAreReportedNotReadNorMoved (0.00s)
+=== RUN   TestNoLegacyWarningWhenGlobalDirIsTheOldDirectory
+--- PASS: TestNoLegacyWarningWhenGlobalDirIsTheOldDirectory (0.00s)
+=== RUN   TestLegacySymlinkToGlobalDirIsNotReported
+--- PASS: TestLegacySymlinkToGlobalDirIsNotReported (0.00s)
+=== RUN   TestSubagentMaxWorkspaceMayOnlyNarrowGlobal
+--- PASS: TestSubagentMaxWorkspaceMayOnlyNarrowGlobal (0.00s)
+=== RUN   TestMergeProviderSettings
+--- PASS: TestMergeProviderSettings (0.00s)
+=== RUN   TestLoadWithoutAnyFile
+--- PASS: TestLoadWithoutAnyFile (0.00s)
+=== RUN   TestLoadGlobalOnlyAndNoWorkspace
+--- PASS: TestLoadGlobalOnlyAndNoWorkspace (0.00s)
+=== RUN   TestUntrustedWorkspaceOnlyChoosesAmongGlobalModels
+--- PASS: TestUntrustedWorkspaceOnlyChoosesAmongGlobalModels (0.03s)
+=== RUN   TestUntrustedModelOutsideGlobalProvidersIsDropped
+--- PASS: TestUntrustedModelOutsideGlobalProvidersIsDropped (0.03s)
+=== RUN   TestTrustedWorkspaceMergesProvidersAndChecks
+--- PASS: TestTrustedWorkspaceMergesProvidersAndChecks (0.03s)
+=== RUN   TestTrustedWorkspaceCannotRedirectGlobalCredentials
+--- PASS: TestTrustedWorkspaceCannotRedirectGlobalCredentials (0.16s)
+=== RUN   TestRedirectedProviderDoesNotInheritGlobalHeaders
+--- PASS: TestRedirectedProviderDoesNotInheritGlobalHeaders (0.03s)
+=== RUN   TestExplicitEmptyHeadersClearGlobalHeaders
+--- PASS: TestExplicitEmptyHeadersClearGlobalHeaders (0.04s)
+=== RUN   TestTrustedModelReferencesMustResolve
+--- PASS: TestTrustedModelReferencesMustResolve (0.08s)
+=== RUN   TestTrustUsesResolvedPaths
+=== RUN   TestTrustUsesResolvedPaths/trusted_entry_is_a_symlink_to_the_workspace
+=== RUN   TestTrustUsesResolvedPaths/workspace_opened_through_a_symlink
+=== RUN   TestTrustUsesResolvedPaths/lexical_dot-dot_does_not_escape_the_trusted_directory
+=== RUN   TestTrustUsesResolvedPaths/a_subdirectory_or_parent_of_a_trusted_workspace_is_not_trusted
+=== RUN   TestTrustUsesResolvedPaths/a_trusted_entry_that_no_longer_exists_trusts_nothing
+--- PASS: TestTrustUsesResolvedPaths (0.01s)
+    --- PASS: TestTrustUsesResolvedPaths/trusted_entry_is_a_symlink_to_the_workspace (0.00s)
+    --- PASS: TestTrustUsesResolvedPaths/workspace_opened_through_a_symlink (0.00s)
+    --- PASS: TestTrustUsesResolvedPaths/lexical_dot-dot_does_not_escape_the_trusted_directory (0.00s)
+    --- PASS: TestTrustUsesResolvedPaths/a_subdirectory_or_parent_of_a_trusted_workspace_is_not_trusted (0.00s)
+    --- PASS: TestTrustUsesResolvedPaths/a_trusted_entry_that_no_longer_exists_trusts_nothing (0.00s)
+=== RUN   TestWorkspaceCannotTrustItself
+--- PASS: TestWorkspaceCannotTrustItself (0.00s)
+=== RUN   TestWorkspaceEqualToGlobalDirIsNotAnOverride
+--- PASS: TestWorkspaceEqualToGlobalDirIsNotAnOverride (0.00s)
+=== RUN   TestConcurrencyIsReadFromTheGlobalFileOnly
+--- PASS: TestConcurrencyIsReadFromTheGlobalFileOnly (0.00s)
+=== RUN   TestConcurrencyOutsideItsBoundsIsInvalid
+--- PASS: TestConcurrencyOutsideItsBoundsIsInvalid (0.00s)
+=== RUN   TestExecutionIsReadFromTheGlobalFileOnly
+--- PASS: TestExecutionIsReadFromTheGlobalFileOnly (0.00s)
+=== RUN   TestRetryCopiesAreIsolated
+--- PASS: TestRetryCopiesAreIsolated (0.00s)
+=== RUN   TestExecutionShellTimeoutDefaultsAndClamp
+--- PASS: TestExecutionShellTimeoutDefaultsAndClamp (0.00s)
+=== RUN   TestLSPIsReadFromTheGlobalFileOnly
+--- PASS: TestLSPIsReadFromTheGlobalFileOnly (0.00s)
+=== RUN   TestMalformedFilesAreErrorsNamingThePath
+--- PASS: TestMalformedFilesAreErrorsNamingThePath (0.00s)
+=== RUN   TestModelRefUTF8ByteBoundsEnforcedOnMultiByteCodepoints
+--- PASS: TestModelRefUTF8ByteBoundsEnforcedOnMultiByteCodepoints (0.00s)
+=== RUN   TestAgentPresetsAreValidCatalogEntries
+--- PASS: TestAgentPresetsAreValidCatalogEntries (0.00s)
+=== RUN   TestAgentPresetsReturnsFreshCopies
+--- PASS: TestAgentPresetsReturnsFreshCopies (0.00s)
+=== RUN   TestAgentPresetsNameNoRemovedTool
+--- PASS: TestAgentPresetsNameNoRemovedTool (0.00s)
+=== RUN   TestOMPRoleModelsConvertsRoles
+--- PASS: TestOMPRoleModelsConvertsRoles (0.00s)
+=== RUN   TestOMPRoleModelsCapsTheList
+--- PASS: TestOMPRoleModelsCapsTheList (0.00s)
+=== RUN   TestOMPRoleModelsMissingFileIsEmpty
+--- PASS: TestOMPRoleModelsMissingFileIsEmpty (0.00s)
+=== RUN   TestResolveAgentPresetsFillsModelsFromRoles
+--- PASS: TestResolveAgentPresetsFillsModelsFromRoles (0.00s)
+=== RUN   TestResolveAgentPresetsWithoutOMPConfig
+--- PASS: TestResolveAgentPresetsWithoutOMPConfig (0.00s)
+=== RUN   TestOMPAgentDirHonorsTheEnvironment
+--- PASS: TestOMPAgentDirHonorsTheEnvironment (0.00s)
+=== RUN   TestReasoningFormatIsValidatedPerPackage
+--- PASS: TestReasoningFormatIsValidatedPerPackage (0.02s)
+=== RUN   TestReasoningFormatIsCheckedOnTheMergedCatalog
+--- PASS: TestReasoningFormatIsCheckedOnTheMergedCatalog (0.04s)
+=== RUN   TestReasoningFormatsPerPackage
+--- PASS: TestReasoningFormatsPerPackage (0.01s)
+=== RUN   TestSaveRoundTripAndDigest
+--- PASS: TestSaveRoundTripAndDigest (0.03s)
+=== RUN   TestSavePreservesSemanticFilesDeclaration
+=== RUN   TestSavePreservesSemanticFilesDeclaration/undeclared
+=== RUN   TestSavePreservesSemanticFilesDeclaration/self-contained
+=== RUN   TestSavePreservesSemanticFilesDeclaration/oracle
+--- PASS: TestSavePreservesSemanticFilesDeclaration (0.07s)
+    --- PASS: TestSavePreservesSemanticFilesDeclaration/undeclared (0.02s)
+    --- PASS: TestSavePreservesSemanticFilesDeclaration/self-contained (0.02s)
+    --- PASS: TestSavePreservesSemanticFilesDeclaration/oracle (0.02s)
+=== RUN   TestSaveConflictDetection
+--- PASS: TestSaveConflictDetection (0.02s)
+=== RUN   TestSaveConcurrentWritersSingleWinner
+--- PASS: TestSaveConcurrentWritersSingleWinner (0.08s)
+=== RUN   TestSaveFailuresLeaveNothingBehind
+--- PASS: TestSaveFailuresLeaveNothingBehind (0.02s)
+=== RUN   TestSaveThroughSymlinkReplacesTarget
+--- PASS: TestSaveThroughSymlinkReplacesTarget (0.02s)
+=== RUN   TestSaveKeepsExplicitEmptyFailover
+--- PASS: TestSaveKeepsExplicitEmptyFailover (0.01s)
+=== RUN   TestSaveLockIsNotInTheSharedTempDirectory
+--- PASS: TestSaveLockIsNotInTheSharedTempDirectory (0.01s)
+=== RUN   TestSchemaValidFixtures
+--- PASS: TestSchemaValidFixtures (0.01s)
+=== RUN   TestSchemaInvalidFixtures
+--- PASS: TestSchemaInvalidFixtures (0.00s)
+=== RUN   TestUnknownKeysRejectedAtEveryLevel
+--- PASS: TestUnknownKeysRejectedAtEveryLevel (0.00s)
+=== RUN   TestGoValidationMatchesSchema
+--- PASS: TestGoValidationMatchesSchema (0.00s)
+=== RUN   TestValidationErrorsDoNotLeakValues
+--- PASS: TestValidationErrorsDoNotLeakValues (0.00s)
+=== RUN   TestParseToleratesBOM
+--- PASS: TestParseToleratesBOM (0.00s)
+=== RUN   TestLiteralAPIKeyRejectedOnLoadAndSave
+--- PASS: TestLiteralAPIKeyRejectedOnLoadAndSave (0.00s)
+=== RUN   TestEnvReferenceResolutionAndExposure
+--- PASS: TestEnvReferenceResolutionAndExposure (0.03s)
+=== RUN   TestResolveDefaultsAndWarnings
+--- PASS: TestResolveDefaultsAndWarnings (0.00s)
+PASS
+ok  	github.com/edynasty/LumenCortex/config	5.936s
+EXIT_CODE=0

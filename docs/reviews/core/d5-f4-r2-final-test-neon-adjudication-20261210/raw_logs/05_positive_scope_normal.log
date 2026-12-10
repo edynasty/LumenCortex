@@ -1,0 +1,31 @@
+=== CWD: /tmp/lc-neon-final-src ===
+=== CMD: go test -count=1 -v -timeout=180s -run ^TestThreeP2ScopePendingObservation$ ./internal/mcp ===
+=== RUN   TestThreeP2ScopePendingObservation
+=== RUN   TestThreeP2ScopePendingObservation/prearm-target
+=== RUN   TestThreeP2ScopePendingObservation/prearm-other
+=== RUN   TestThreeP2ScopePendingObservation/committed-previous
+=== RUN   TestThreeP2ScopePendingObservation/committed-absent
+=== RUN   TestThreeP2ScopePendingObservation/started-other
+=== RUN   TestThreeP2ScopePendingObservation/unknown-other
+=== RUN   TestThreeP2ScopePendingObservation/started-previous-indeterminate
+=== RUN   TestThreeP2ScopePendingObservation/unknown-previous-indeterminate
+=== RUN   TestThreeP2ScopePendingObservation/prearm-previous
+=== RUN   TestThreeP2ScopePendingObservation/started-target
+=== RUN   TestThreeP2ScopePendingObservation/committed-target
+=== RUN   TestThreeP2ScopePendingObservation/unknown-target
+--- PASS: TestThreeP2ScopePendingObservation (20.32s)
+    --- PASS: TestThreeP2ScopePendingObservation/prearm-target (1.72s)
+    --- PASS: TestThreeP2ScopePendingObservation/prearm-other (1.55s)
+    --- PASS: TestThreeP2ScopePendingObservation/committed-previous (1.72s)
+    --- PASS: TestThreeP2ScopePendingObservation/committed-absent (1.59s)
+    --- PASS: TestThreeP2ScopePendingObservation/started-other (1.63s)
+    --- PASS: TestThreeP2ScopePendingObservation/unknown-other (1.68s)
+    --- PASS: TestThreeP2ScopePendingObservation/started-previous-indeterminate (1.82s)
+    --- PASS: TestThreeP2ScopePendingObservation/unknown-previous-indeterminate (1.71s)
+    --- PASS: TestThreeP2ScopePendingObservation/prearm-previous (1.81s)
+    --- PASS: TestThreeP2ScopePendingObservation/started-target (1.66s)
+    --- PASS: TestThreeP2ScopePendingObservation/committed-target (1.66s)
+    --- PASS: TestThreeP2ScopePendingObservation/unknown-target (1.76s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/mcp	20.749s
+EXIT_CODE=0

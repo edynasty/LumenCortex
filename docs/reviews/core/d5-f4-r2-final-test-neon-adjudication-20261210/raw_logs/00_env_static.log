@@ -1,0 +1,14 @@
+=== ENV & STATIC CHECKS ===
+TIMESTAMP_UTC=2026-12-10T11:59:32Z
+CANDIDATE_COMMIT=cac6b671d12e4ce31c1615b0c560662632e0c0d0
+CANDIDATE_TREE=0a0b13ec9619017da4f94e1c250c7ffad964302a
+go version go1.26.5 darwin/arm64
+Darwin 192.168.0.104 27.0.0 Darwin Kernel Version 27.0.0: Tue Aug 11 21:22:49 PDT 2026; root:xnu-13432.1.9~1/RELEASE_ARM64_T6000 arm64
+GOMODCACHE=/Users/tangxingpeng/go/pkg/mod
+GOCACHE=/Users/tangxingpeng/Library/Caches/go-build
+--- gofmt -l config/catalog_three_p2_test.go ---
+
+GOFMT_EMPTY=1
+GOFMT_EXIT=0
+--- go vet ./config ---
+GOVET_EXIT=0

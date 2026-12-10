@@ -1,0 +1,5 @@
+P2O                    status=KILLED   rc=1 pass=  5 failed=['TestThreeP2SettledMembership/exact-and-unrelated-disappearance', 'TestThreeP2SettledMembership/below-one-of-two', 'TestThreeP2SettledMembership'] (1.347s)
+NM-SUCC02-CONTRA       status=KILLED   rc=1 pass=  6 failed=['TestThreeP2SettledMembership/contradictory-live-row', 'TestThreeP2SettledMembership'] (1.168s)
+NM-SUCC02-BOUND-TRUE   status=KILLED   rc=1 pass=136 failed=['TestThreeP2SettledMembership/inode-replaced-untracked', 'TestThreeP2SettledMembership/zero-missing-one-unseen', 'TestThreeP2SettledMembership/equal-one-of-one', 'TestThreeP2SettledMembership/above-two-of-one', 'TestThreeP2SettledMembership'] (5.275s)
+NM-SUCC02-BOUND-LEQ    status=KILLED   rc=1 pass=138 failed=['TestThreeP2SettledMembership/inode-replaced-untracked', 'TestThreeP2SettledMembership/equal-one-of-one', 'TestThreeP2SettledMembership'] (5.289s)
+EXIT_CODE=0
