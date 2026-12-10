@@ -1,0 +1,2776 @@
+diff --git a/config/agents.go b/config/agents.go
+index f4408dd6e2e4ba0c2f6f5bd7b607da11cb000c76..f6f6658ee1bfd46f2d08d949117493571f08fa8c 100644
+--- a/config/agents.go
++++ b/config/agents.go
+@@ -2,12 +2,15 @@ package config
+ 
+ import (
+ 	"bytes"
++	"context"
+ 	"crypto/sha256"
+ 	"encoding/hex"
+ 	"encoding/json"
+ 	"errors"
+ 	"fmt"
++	"github.com/edynasty/LumenCortex/internal/safefs"
+ 	"os"
++	"path/filepath"
+ 	"slices"
+ 	"strings"
+ 	"unicode/utf8"
+@@ -68,7 +71,8 @@ var ErrSubagentModelRetired = errors.New(`subagentModel is retired: set "agents"
+ // gives that agent a list. It reports whether it changed the file; a file without the key, or a
+ // missing file, is left alone. The rewrite goes through Save with the read digest, so a concurrent
+ // edit is ErrConflict and nothing is written.
+-func MigrateSubagentModel(path string) (bool, error) {
++func MigrateSubagentModel(path string) (bool, error) { return migrateSubagentModel(path, saveConfig) }
++func migrateSubagentModel(path string, saveMigration func(string, File, string, bool) (string, error)) (bool, error) {
+ 	raw, err := readBounded(path)
+ 	if errors.Is(err, os.ErrNotExist) {
+ 		return false, nil
+@@ -84,6 +88,27 @@ func MigrateSubagentModel(path string) (bool, error) {
+ 	if !ok {
+ 		return false, nil
+ 	}
++	// An earlier supported migration may have landed the target but lost its
++	// final metadata acknowledgement. Reconcile the enrolled, pinned Global
++	// participant before declaring an idempotent no-op or retrying a prearm.
++	abs, er := filepath.Abs(path)
++	if er != nil {
++		return false, er
++	}
++	parent, er := safefs.CanonicalCatalogDirectory(filepath.Dir(abs))
++	if er != nil {
++		return false, er
++	}
++	p, present, er := participatingGlobal(filepath.Join(parent, filepath.Base(abs)))
++	if er != nil {
++		return false, er
++	}
++	if present {
++		defer p.Close()
++		if er = p.reconcileMigration(context.Background()); er != nil {
++			return false, er
++		}
++	}
+ 	value, ok := obj["subagentModel"]
+ 	if !ok {
+ 		return false, nil
+@@ -116,7 +141,7 @@ func MigrateSubagentModel(path string) (bool, error) {
+ 	if err != nil {
+ 		return false, fmt.Errorf("config %s: %w", path, err)
+ 	}
+-	if _, err := Save(path, f, Digest(raw)); err != nil {
++	if _, err := saveMigration(path, f, Digest(raw), true); err != nil {
+ 		return false, err
+ 	}
+ 	return true, nil
+diff --git a/config/catalog_eng_remediation_test.go b/config/catalog_eng_remediation_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..ff6812a4282bfb3af40363b941782982db062a33
+--- /dev/null
++++ b/config/catalog_eng_remediation_test.go
+@@ -0,0 +1,372 @@
++//go:build linux || darwin
++
++package config
++
++import (
++	"bytes"
++	"context"
++	"encoding/json"
++	"errors"
++	"fmt"
++	"github.com/edynasty/LumenCortex/internal/safefs"
++	"os"
++	"path/filepath"
++	"testing"
++)
++
++func TestEngRem01ConfigDirectoryAlias(t *testing.T) {
++	base, e := filepath.EvalSymlinks(t.TempDir())
++	if e != nil {
++		t.Fatal(e)
++	}
++	real := filepath.Join(base, "real")
++	link := filepath.Join(base, "alias")
++	if e = os.Mkdir(real, 0700); e != nil {
++		t.Fatal(e)
++	}
++	if e = os.Symlink(real, link); e != nil {
++		t.Fatal(e)
++	}
++	t.Setenv("XDG_CONFIG_HOME", link)
++	t.Setenv("XDG_CACHE_HOME", filepath.Join(base, "cache"))
++	gd, _ := GlobalDir()
++	path := filepath.Join(gd, FileName)
++	dig, e := Save(path, File{Model: "local/chat"}, "")
++	if e != nil {
++		t.Fatal(e)
++	}
++	raw, e := os.ReadFile(filepath.Join(real, "lumencortex", FileName))
++	if e != nil || Digest(raw) != dig {
++		t.Fatal(dig, e)
++	}
++	ws := filepath.Join(base, "ws", ".lumencortex")
++	if e = os.MkdirAll(ws, 0700); e != nil {
++		t.Fatal(e)
++	}
++	if _, e = SaveWorkspace(filepath.Join(ws, FileName), File{}, ""); e != nil {
++		t.Fatal(e)
++	}
++}
++func TestEngRem02RemovedTrackedWorkspace(t *testing.T) {
++	ctx := context.Background()
++	base, err := filepath.EvalSymlinks(t.TempDir())
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Setenv("XDG_STATE_HOME", filepath.Join(base, "state"))
++	t.Setenv("XDG_CONFIG_HOME", filepath.Join(base, "cfg"))
++	t.Setenv("XDG_CACHE_HOME", filepath.Join(base, "cache"))
++	gd, err := GlobalDir()
++	if err != nil {
++		t.Fatal(err)
++	}
++	w1 := filepath.Join(base, "w1")
++	w2 := filepath.Join(base, "w2")
++	for _, d := range []string{gd, w1, w2} {
++		if err := os.MkdirAll(d, 0o700); err != nil {
++			t.Fatal(err)
++		}
++	}
++	doc := filepath.Join(gd, FileName)
++	rawInit, err := json.Marshal(File{TrustedWorkspaces: []string{w1, w2}})
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err := os.WriteFile(doc, rawInit, 0o600); err != nil {
++		t.Fatal(err)
++	}
++	meta, _, err := safefs.CatalogDocumentAddress(doc, "trust")
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err := os.MkdirAll(meta, 0o700); err != nil {
++		t.Fatal(err)
++	}
++	p0, err := OpenCatalogTrustParticipant(meta, doc, w1)
++	if err != nil {
++		t.Fatal(err)
++	}
++	l0, err := p0.root.TryCatalogLease("trust.lock", true, false)
++	if err != nil {
++		p0.Close()
++		t.Fatal(err)
++	}
++	j0 := trustJournal{l0, p0.key}
++	km0, err := physicalMembership([]string{w1, w2}, p0.key)
++	if err != nil {
++		l0.Close()
++		p0.Close()
++		t.Fatal(err)
++	}
++	sw0, err := setWitness(km0)
++	if err != nil {
++		l0.Close()
++		p0.Close()
++		t.Fatal(err)
++	}
++	if err := j0.bootstrap(docWitness(rawInit, true), sw0); err != nil {
++		l0.Close()
++		p0.Close()
++		t.Fatal(err)
++	}
++	for k := range km0 {
++		if _, err := j0.enroll(k, true); err != nil {
++			l0.Close()
++			p0.Close()
++			t.Fatal(err)
++		}
++	}
++	l0.Close()
++	p0.Close()
++	prevDigest := Digest(rawInit)
++	p, e := OpenCatalogTrustParticipant(meta, doc, w1)
++	if e != nil {
++		t.Fatal(e)
++	}
++	defer p.Close()
++	s, e := p.Hold(ctx)
++	if e != nil || !s.Granted || !s.Tracked {
++		t.Fatal(s, e)
++	}
++	epoch := s.Epoch
++	s.Close()
++	if e = os.Remove(w2); e != nil {
++		t.Fatal(e)
++	}
++	s, e = p.Hold(ctx)
++	if e != nil || !s.Granted || s.Epoch != epoch {
++		t.Fatal(s, e)
++	}
++	s.Close()
++	d, e := Save(doc, File{Model: "local/a", TrustedWorkspaces: []string{w1, w2}}, prevDigest)
++	if e != nil {
++		t.Fatal(e)
++	}
++	if e = p.Reconcile(ctx); e != nil {
++		t.Fatal(e)
++	}
++	if _, e = Save(doc, File{Model: "local/a", TrustedWorkspaces: []string{w1}}, d); e != nil {
++		t.Fatal(e)
++	}
++	s, e = p.Hold(ctx)
++	if e != nil || !s.Granted || s.Epoch != epoch {
++		t.Fatal(s, e)
++	}
++	s.Close()
++	if e = os.Mkdir(w2, 0700); e != nil {
++		t.Fatal(e)
++	}
++	re, e := OpenCatalogTrustParticipant(meta, doc, w2)
++	if e != nil {
++		t.Fatal(e)
++	}
++	defer re.Close()
++	s, e = re.Hold(ctx)
++	if e != nil || s.Granted {
++		t.Fatal(s, e)
++	}
++	s.Close()
++}
++func TestEngRem08EnrolledMigration(t *testing.T) {
++	for _, phase := range []string{"ordinary", "prearmed", "landed-finalization"} {
++		t.Run(phase, func(t *testing.T) {
++			realBase, err := filepath.EvalSymlinks(t.TempDir())
++			if err != nil {
++				t.Fatal(err)
++			}
++			xdg := filepath.Join(realBase, "xdg")
++			t.Setenv("XDG_STATE_HOME", filepath.Join(realBase, "state"))
++			t.Setenv("XDG_CONFIG_HOME", xdg)
++			t.Setenv("XDG_CACHE_HOME", filepath.Join(realBase, "cache"))
++			gd, err := GlobalDir()
++			if err != nil {
++				t.Fatal(err)
++			}
++			w1 := filepath.Join(realBase, "w1")
++			for _, d := range []string{gd, w1} {
++				if err := os.MkdirAll(d, 0o700); err != nil {
++					t.Fatal(err)
++				}
++			}
++			globalDoc := filepath.Join(gd, FileName)
++			legacyRaw := fmt.Sprintf(`{"model":"test/b0","subagentModel":"test/b0","providers":{"test":{"settings":{"baseURL":"http://127.0.0.1:9/v1"},"models":{"b0":{"modelID":"b0"}}}},"trustedWorkspaces":[%q]}`, w1)
++			if err := os.WriteFile(globalDoc, []byte(legacyRaw), 0o600); err != nil {
++				t.Fatal(err)
++			}
++			tm, _, err := safefs.CatalogDocumentAddress(globalDoc, "trust")
++			if err != nil {
++				t.Fatal(err)
++			}
++			if err := os.MkdirAll(tm, 0o700); err != nil {
++				t.Fatal(err)
++			}
++			p, err := OpenCatalogTrustParticipant(tm, globalDoc, w1)
++			if err != nil {
++				t.Fatal(err)
++			}
++			defer p.Close()
++			l, err := p.root.TryCatalogLease("trust.lock", true, false)
++			if err != nil {
++				t.Fatal(err)
++			}
++			j := trustJournal{l, p.key}
++			km, err := physicalMembership([]string{w1}, p.key)
++			if err != nil {
++				l.Close()
++				t.Fatal(err)
++			}
++			sw, err := setWitness(km)
++			if err != nil {
++				l.Close()
++				t.Fatal(err)
++			}
++			if err := j.bootstrap(docWitness([]byte(legacyRaw), true), sw); err != nil {
++				l.Close()
++				t.Fatal(err)
++			}
++			for k := range km {
++				if _, err := j.enroll(k, true); err != nil {
++					l.Close()
++					t.Fatal(err)
++				}
++			}
++			l.Close()
++			if _, er := Parse([]byte(legacyRaw)); !errors.Is(er, ErrSubagentModelRetired) {
++				t.Fatal(er)
++			}
++			if phase == "prearmed" {
++				lj, done := openGTAFixture(t, tm, p.key)
++				tab, e := lj.read()
++				if e != nil {
++					t.Fatal(e)
++				}
++				if e = tab.prepare(tab.doc, docWitness([]byte("reserved distinct target"), true), km, km); e != nil {
++					t.Fatal(e)
++				}
++				if e = lj.store(tab); e != nil {
++					t.Fatal(e)
++				}
++				done()
++			}
++			if phase == "landed-finalization" {
++				changed, er := migrateSubagentModel(globalDoc, func(path string, f File, expected string, legacy bool) (string, error) {
++					if !legacy {
++						t.Fatal("migration contract")
++					}
++					raw, e := marshalFile(f)
++					if e != nil {
++						return "", e
++					}
++					lj, done := openGTAFixture(t, tm, p.key)
++					defer done()
++					pin, e := safefs.PinCatalogDocument(globalDoc)
++					if e != nil {
++						return "", e
++					}
++					defer pin.Close()
++					w := trustWrites{pin.Publish, func(tab *trustTable) error {
++						if tab.decision == 3 {
++							return errors.New("simulated final sync interruption")
++						}
++						return lj.store(tab)
++					}}
++					receipt, e := lj.saveWithMode(context.Background(), globalDoc, raw, expected, w, true)
++					return receipt.Target, e
++				})
++				var pe *safefs.PublicationError
++				if changed || !errors.As(er, &pe) || pe.Evidence.Outcome != safefs.PostcommitFinalizeUnknown {
++					t.Fatal(changed, er)
++				}
++			} else {
++				migrated, er := MigrateSubagentModel(globalDoc)
++				if !migrated || er != nil {
++					t.Fatal(migrated, er)
++				}
++			}
++			unchanged, er := MigrateSubagentModel(globalDoc)
++			if unchanged || er != nil {
++				t.Fatal(unchanged, er)
++			}
++			s, er := p.Hold(context.Background())
++			if er != nil || !s.Tracked || !s.Granted {
++				t.Fatal(s, er)
++			}
++			s.Close()
++			raw, er := os.ReadFile(globalDoc)
++			if er != nil {
++				t.Fatal(er)
++			}
++			f, er := Parse(raw)
++			if er != nil || len(f.TrustedWorkspaces) != 1 || f.TrustedWorkspaces[0] != w1 || f.Model != "test/b0" {
++				t.Fatal(f, er)
++			}
++		})
++	}
++}
++func TestEngRem05TrustDurableDriftAndStorageFault(t *testing.T) {
++	for _, fail := range []bool{false, true} {
++		t.Run(fmt.Sprint("fault=", fail), func(t *testing.T) {
++			meta, doc, key, _, _ := catalogGTAFixture(t)
++			j, done := openGTAFixture(t, meta, key)
++			defer done()
++			ctx := context.Background()
++			prearmStop := errors.New("stop before the publication-start tag reaches storage")
++			prearm := trustWrites{safefs.PublishDocument, func(row *trustTable) error {
++				if row.decision == 2 {
++					return prearmStop
++				}
++				return j.store(row)
++			}}
++			if _, e := j.saveWith(ctx, doc, []byte(`{"model":"local/a"}`), Digest([]byte("{}")), prearm); !errors.Is(e, prearmStop) || !errors.Is(e, safefs.ErrSaveUnpublished) {
++				t.Fatalf("could not leave a real unpublished prearm: %v", e)
++			}
++			n, e := j.read()
++			if e != nil {
++				t.Fatal(e)
++			}
++			if n.prep == nil || n.decision != 1 {
++				t.Fatal("prearm not retained")
++			}
++			original, e := n.encode()
++			if e != nil {
++				t.Fatal(e)
++			}
++			// Owned harmless formatting drift, no grant/request/foreign workspace.
++			current := []byte("{ }\n")
++			if e = os.WriteFile(doc, current, 0600); e != nil {
++				t.Fatal(e)
++			}
++			w := trustWrites{safefs.PublishDocument, j.store}
++			fault := errors.New("simulated authority sync failure")
++			if fail {
++				w.store = func(*trustTable) error { return fault }
++			}
++			_, e = j.saveWith(ctx, doc, []byte("{}"), Digest(current), w)
++			if !errors.Is(e, errTrustUnknown) || errors.Is(e, ErrConflict) || !errors.Is(e, safefs.ErrSaveUnpublished) {
++				t.Fatal(e)
++			}
++			if fail {
++				raw, readErr := j.lock.ReadAuthority("trust.v2")
++				if !errors.Is(e, fault) || !trustVolatile.Denied(n.key, n.inc) || readErr != nil || !bytes.Equal(raw, original) {
++					t.Fatalf("storage failure must remain visible without claiming durable quarantine: %v, read %v", e, readErr)
++				}
++			} else {
++				z, er := j.read()
++				if er != nil || z.quarantine != 1 {
++					t.Fatalf("quarantine marker not persisted: %v", er)
++				}
++				z.quarantine = 0 // Compare the previously stored transaction and all other fields.
++				kept, er := z.encode()
++				if er != nil || !bytes.Equal(kept, original) {
++					t.Fatalf("quarantine did not preserve the prepared journal: %v", er)
++				}
++			}
++			if e = os.WriteFile(doc, []byte("{}"), 0600); e != nil {
++				t.Fatal(e)
++			}
++			if e = j.recover(ctx, doc); !errors.Is(e, errTrustUnknown) {
++				t.Fatalf("matching document bytes must not clear the observed fence: %v", e)
++			}
++		})
++	}
++}
+diff --git a/config/catalog_membership_boundary_test.go b/config/catalog_membership_boundary_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..97731c3a0943dac4be33ecf9d1bbb14c594e497c
+--- /dev/null
++++ b/config/catalog_membership_boundary_test.go
+@@ -0,0 +1,135 @@
++//go:build darwin || linux
++
++package config
++
++import (
++	"context"
++	"errors"
++	"os"
++	"path/filepath"
++	"testing"
++
++	"github.com/edynasty/LumenCortex/internal/safefs"
++)
++
++func TestEngRem02OpaqueMembershipSave(t *testing.T) {
++	ctx := context.Background()
++	base, err := filepath.EvalSymlinks(t.TempDir())
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Setenv("XDG_CONFIG_HOME", filepath.Join(base, "config"))
++	t.Setenv("XDG_STATE_HOME", filepath.Join(base, "state"))
++	gd, err := GlobalDir()
++	if err != nil {
++		t.Fatal(err)
++	}
++	known, untracked, added := filepath.Join(base, "known"), filepath.Join(base, "untracked"), filepath.Join(base, "added")
++	for _, dir := range []string{gd, known, added} {
++		if err = os.MkdirAll(dir, 0o700); err != nil {
++			t.Fatal(err)
++		}
++	}
++	doc := filepath.Join(gd, FileName)
++	old, err := Save(doc, File{TrustedWorkspaces: []string{untracked}}, "")
++	if err != nil {
++		t.Fatal("legacy config with a missing directory", err)
++	}
++	cfg := File{TrustedWorkspaces: []string{known, untracked}}
++	dig, err := Save(doc, cfg, old)
++	if err != nil {
++		t.Fatal("legacy membership change with a missing directory", err)
++	}
++	if err = os.Mkdir(untracked, 0o700); err != nil {
++		t.Fatal(err)
++	}
++	meta, _, err := safefs.CatalogDocumentAddress(doc, "trust")
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err = os.MkdirAll(meta, 0o700); err != nil {
++		t.Fatal(err)
++	}
++	p, err := OpenCatalogTrustParticipant(meta, doc, known)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer p.Close()
++	initialize := func() {
++		l, err := p.root.TryCatalogLease("trust.lock", true, false)
++		if err != nil {
++			t.Fatal(err)
++		}
++		defer l.Close()
++		j := trustJournal{l, p.key}
++		raw, err := os.ReadFile(doc)
++		if err != nil {
++			t.Fatal(err)
++		}
++		members, err := physicalMembership(cfg.TrustedWorkspaces, p.key)
++		if err != nil {
++			t.Fatal(err)
++		}
++		set, err := setWitness(members)
++		if err != nil {
++			t.Fatal(err)
++		}
++		if err = j.bootstrap(docWitness(raw, true), set); err != nil {
++			t.Fatal(err)
++		}
++		if _, err = j.enroll(wsTrustTestKey(t, known, p.key), true); err != nil {
++			t.Fatal(err)
++		}
++	}
++	initialize()
++	hold := func() string {
++		t.Helper()
++		snap, err := p.Hold(ctx)
++		if err != nil || !snap.Tracked || !snap.Granted {
++			t.Fatalf("established workspace became unavailable: %+v %v", snap, err)
++		}
++		defer snap.Close()
++		return snap.Epoch
++	}
++	epoch := hold()
++	parked := filepath.Join(base, "parked")
++	if err = os.Rename(untracked, parked); err != nil {
++		t.Fatal(err)
++	}
++	cfg.Model = "local/updated"
++	dig, err = Save(doc, cfg, dig)
++	if err != nil {
++		t.Fatal("ordinary save preserving the unresolved set", err)
++	}
++	cfg.TrustedWorkspaces = append(cfg.TrustedWorkspaces, added)
++	if _, err = Save(doc, cfg, dig); !errors.Is(err, ErrTrustMembershipUnresolved) || !errors.Is(err, ErrSaveUnpublished) || errors.Is(err, ErrConflict) {
++		t.Fatalf("want a distinct pre-publication membership refusal, got %v", err)
++	}
++	assertDigest := func(want string) {
++		t.Helper()
++		got, err := ReadDocument(doc)
++		if err != nil || got.Digest != want {
++			t.Fatalf("configuration changed despite refusal: digest=%s error=%v", got.Digest, err)
++		}
++	}
++	assertDigest(dig)
++	if hold() != epoch {
++		t.Fatal("unrelated membership epoch changed")
++	}
++	if err = os.Rename(parked, untracked); err != nil {
++		t.Fatal(err)
++	}
++	dig, err = Save(doc, cfg, dig)
++	if err != nil || hold() != epoch {
++		t.Fatalf("membership change with positively established identities failed: %v", err)
++	}
++
++	// Simulate an unavailable authority record while its managed namespace remains.
++	if err = os.Rename(filepath.Join(meta, "trust.v2"), filepath.Join(meta, "saved.v2")); err != nil {
++		t.Fatal(err)
++	}
++	if _, err = Save(doc, File{}, dig); !errors.Is(err, ErrSaveUnpublished) || errors.Is(err, ErrTrustMembershipUnresolved) {
++		t.Fatalf("remaining managed namespace must prevent legacy publication: %v", err)
++	}
++	assertDigest(dig)
++}
+diff --git a/config/catalog_participant.go b/config/catalog_participant.go
+index 1477a657eb27830addb4803ec8934cf699850469..ccd1dbeb621c5590d5eeef648a05caa44a7e12b7 100644
+--- a/config/catalog_participant.go
++++ b/config/catalog_participant.go
+@@ -2,7 +2,6 @@ package config
+ 
+ import (
+ 	"context"
+-	"errors"
+ 	"github.com/edynasty/LumenCortex/internal/safefs"
+ 	"os"
+ 	"path/filepath"
+@@ -30,6 +29,13 @@ func (s *CatalogTrustSnapshot) Close() {
+ 	}
+ }
+ func OpenCatalogTrustParticipant(meta, doc, workspace string) (*CatalogTrustParticipant, error) {
++	if gd, err := GlobalDir(); err == nil && (filepath.Clean(filepath.Dir(doc)) == filepath.Clean(gd) || sameDir(filepath.Dir(doc), gd)) {
++		canon, er := safefs.CanonicalCatalogDirectory(gd)
++		if er != nil {
++			return nil, er
++		}
++		doc = filepath.Join(canon, filepath.Base(doc))
++	}
+ 	r, e := safefs.Open(meta)
+ 	if e != nil {
+ 		return nil, e
+@@ -62,6 +68,13 @@ func (p *CatalogTrustParticipant) original() bool {
+ 	return e == nil && k == p.docParent
+ }
+ func (p *CatalogTrustParticipant) Hold(ctx context.Context) (*CatalogTrustSnapshot, error) {
++	var snap *CatalogTrustSnapshot
++	e := safefs.RetryCatalogContention(ctx, func() error { var er error; snap, er = p.TryHold(ctx); return er })
++	return snap, e
++}
++
++// TryHold is a single, nonwaiting acquisition for a larger ordered read-set.
++func (p *CatalogTrustParticipant) TryHold(ctx context.Context) (*CatalogTrustSnapshot, error) {
+ 	if !p.original() {
+ 		return nil, errTrustUnknown
+ 	}
+@@ -86,26 +99,26 @@ func (p *CatalogTrustParticipant) Hold(ctx context.Context) (*CatalogTrustSnapsh
+ 		return bad(errTrustUnknown)
+ 	}
+ 	d := docWitness(raw, present)
+-	if t.prep == nil && d != t.doc {
+-		t.quarantine = 1
+-		return bad(errors.Join(errTrustUnknown, j.store(t)))
+-	}
+-	keys, e := planMembership(raw, present, p.key)
+-	if e != nil {
+-		return bad(e)
++	if (t.prep == nil && d != t.doc) || (t.prep != nil && d != t.prep.prevDoc && d != t.prep.targetDoc) {
++		return bad(fenceTrust(t, j.store))
+ 	}
+-	h, e := setWitness(keys)
++	obs, e := observeMembership(raw, present, p.key, false)
+ 	if e != nil {
+ 		return bad(e)
+ 	}
+-	if t.prep == nil {
+-		if t.doc != d || t.set != h {
+-			t.quarantine = 1
+-			return bad(errors.Join(errTrustUnknown, j.store(t)))
++	// Scope a decision to this physical workspace. A missing unrelated path
++	// cannot supply the key: only a positively resolved live membership and
++	// a pre-existing matching durable row can grant. No missing identity enrolls.
++	if len(obs.missing) == 0 {
++		expected := t.set
++		if t.prep != nil && d == t.prep.targetDoc {
++			expected = t.prep.targetSet
++		}
++		if sum, er := setWitness(obs.live); er != nil || sum != expected {
++			return bad(errTrustUnknown)
+ 		}
+-	} else if !((t.prep.prevDoc == d && t.prep.prevSet == h) || (t.prep.targetDoc == d && t.prep.targetSet == h)) {
+-		return bad(errTrustUnknown)
+ 	}
++	keys := obs.live
+ 	ws, e := physicalMembership([]string{p.workspace}, p.key)
+ 	if e != nil || len(ws) != 1 {
+ 		return bad(errTrustUnknown)
+@@ -120,6 +133,37 @@ func (p *CatalogTrustParticipant) Hold(ctx context.Context) (*CatalogTrustSnapsh
+ 	return bad(errTrustUnknown)
+ }
+ func (p *CatalogTrustParticipant) Reconcile(ctx context.Context) error {
++	ctx = safefs.WithCatalogRetry(ctx)
++	return safefs.RetryCatalogContention(ctx, func() error { return p.reconcileOnce(ctx) })
++}
++func (p *CatalogTrustParticipant) reconcileMigration(ctx context.Context) error {
++	return safefs.RetryCatalogContention(ctx, func() error {
++		if !p.original() {
++			return errTrustUnknown
++		}
++		l, e := p.root.TryCatalogLease("trust.lock", false, false)
++		if e != nil {
++			return e
++		}
++		defer l.Close()
++		j := trustJournal{l, p.key}
++		t, e := j.read()
++		if e != nil {
++			return e
++		}
++		if t.quarantine != 0 {
++			return errTrustUnknown
++		}
++		if t.prep == nil {
++			return nil
++		}
++		if t.prep.kind != 1 {
++			return errTrustBusy
++		}
++		return j.recover(ctx, p.doc)
++	})
++}
++func (p *CatalogTrustParticipant) reconcileOnce(ctx context.Context) error {
+ 	if !p.original() {
+ 		return errTrustUnknown
+ 	}
+@@ -131,6 +175,9 @@ func (p *CatalogTrustParticipant) Reconcile(ctx context.Context) error {
+ 	return (trustJournal{l, p.key}).recover(ctx, p.doc)
+ }
+ func (p *CatalogTrustParticipant) save(ctx context.Context, raw []byte, expected string) (safefs.Publication, error) {
++	return p.saveMode(ctx, raw, expected, false)
++}
++func (p *CatalogTrustParticipant) saveMode(ctx context.Context, raw []byte, expected string, legacyMigration bool) (safefs.Publication, error) {
+ 	if !p.original() {
+ 		q := safefs.NewPublication(p.doc, expected, Digest(raw))
+ 		return q, q.Rejected("trust-parent-changed", errTrustUnknown)
+@@ -148,7 +195,7 @@ func (p *CatalogTrustParticipant) save(ctx context.Context, raw []byte, expected
+ 		return q, q.Rejected("pin-trust-document", er)
+ 	}
+ 	defer pinned.Close()
+-	return j.saveWith(ctx, p.doc, raw, expected, trustWrites{pinned.Publish, j.store})
++	return j.saveWithMode(ctx, p.doc, raw, expected, trustWrites{pinned.Publish, j.store}, legacyMigration)
+ }
+ 
+ // Never enroll on open/inspection. A domain is provisioned only by an independently
+@@ -172,8 +219,9 @@ func participatingGlobal(path string) (*CatalogTrustParticipant, bool, error) {
+ 	if e != nil {
+ 		return nil, false, nil
+ 	}
+-	if canonical, e := filepath.EvalSymlinks(gd); e == nil {
+-		gd = canonical
++	gd, e = safefs.CanonicalCatalogDirectory(gd)
++	if e != nil {
++		return nil, false, e
+ 	}
+ 	global := filepath.Join(gd, FileName)
+ 	if filepath.Base(path) != filepath.Base(global) {
+diff --git a/config/catalog_trust.go b/config/catalog_trust.go
+index 0b52528e8cb5c247d8d150987697ae56c9f1b506..299c23c88d1fa0acb3237f338edfd16bc92d0ac3 100644
+--- a/config/catalog_trust.go
++++ b/config/catalog_trust.go
+@@ -42,6 +42,10 @@ type trustTable struct {
+ }
+ 
+ var errTrustUnknown = errors.New("catalog trust authority is not established")
++
++// ErrTrustMembershipUnresolved reports that a vanished member prevents proof
++// of the previous physical trust set. The proposed configuration was not published.
++var ErrTrustMembershipUnresolved = fmt.Errorf("previous trusted workspace membership cannot be verified: %w", errTrustUnknown)
+ var errTrustBusy = errors.New("catalog trust transaction is unresolved")
+ var errTrustFull = errors.New("catalog trust authority at capacity")
+ 
+@@ -304,6 +308,12 @@ func (t *trustTable) prepare(oldDoc, newDoc string, oldSet, newSet map[string]bo
+ 	if e != nil {
+ 		return e
+ 	}
++	return t.prepareSets(oldDoc, newDoc, oldSet, newSet, prev, next)
++}
++func (t *trustTable) prepareSets(oldDoc, newDoc string, oldSet, newSet map[string]bool, prev, next string) error {
++	if t.quarantine != 0 || t.prep != nil {
++		return errTrustUnknown
++	}
+ 	if !safefs.HexWidth(newDoc, 64) || oldDoc != t.doc || prev != t.set {
+ 		return errTrustUnknown
+ 	}
+diff --git a/config/catalog_trust_transaction.go b/config/catalog_trust_transaction.go
+index e513905e562a33fc40ab4a310d83b75515a4c72d..e49e5a29dbc9913ae3675fa02c72f96f0b239fee 100644
+--- a/config/catalog_trust_transaction.go
++++ b/config/catalog_trust_transaction.go
+@@ -1,9 +1,12 @@
+ package config
+ 
+ import (
++	"bytes"
+ 	"context"
++	"encoding/json"
+ 	"errors"
+ 	"fmt"
++	"maps"
+ 	"os"
+ 	"path/filepath"
+ 	"sort"
+@@ -24,7 +27,11 @@ func (j trustJournal) read() (*trustTable, error) {
+ 	if e != nil {
+ 		return nil, e
+ 	}
+-	return decodeTrust(b, j.key)
++	t, e := decodeTrust(b, j.key)
++	if e == nil && trustVolatile.Denied(j.key, t.inc) {
++		return nil, errTrustUnknown
++	}
++	return t, e
+ }
+ func (j trustJournal) store(t *trustTable) error {
+ 	if t == nil || t.key != j.key {
+@@ -69,6 +76,113 @@ func physicalMembership(entries []string, authorityKey string) (map[string]bool,
+ 	}
+ 	return keys, nil
+ }
++
++var trustVolatile safefs.CatalogProcessFences
++
++func fenceTrust(t *trustTable, store func(*trustTable) error) error {
++	t.quarantine = 1
++	e := store(t)
++	if e != nil {
++		trustVolatile.Remember(t.key, t.inc)
++	}
++	return errors.Join(errTrustUnknown, e)
++}
++
++type membershipObservation struct{ live, missing, spellings map[string]bool }
++
++func observeMembership(raw []byte, present bool, key string, legacy bool) (membershipObservation, error) {
++	o := membershipObservation{map[string]bool{}, map[string]bool{}, map[string]bool{}}
++	if !present {
++		return o, nil
++	}
++	f, e := membershipFile(raw, legacy)
++	if e != nil {
++		return o, e
++	}
++	for _, path := range f.TrustedWorkspaces {
++		if !filepath.IsAbs(path) {
++			continue
++		}
++		path = filepath.Clean(path)
++		o.spellings[path] = true
++		real, e := filepath.EvalSymlinks(path)
++		if errors.Is(e, os.ErrNotExist) {
++			o.missing[path] = true
++			continue
++		}
++		if e != nil {
++			return o, e
++		}
++		id, e := safefs.PhysicalCatalogDirectory(real)
++		if errors.Is(e, os.ErrNotExist) {
++			o.missing[path] = true
++			continue
++		}
++		if e != nil {
++			return o, e
++		}
++		o.live[trustH([]byte("lc.catalog.workspace.v2\x00"+key+"\x00"+id))] = true
++	}
++	return o, nil
++}
++
++// Only a matching digest authenticates a reconstructed previous set. Rows
++// are bounded durable evidence, never inferred paths and never proof of a live grant.
++func (o membershipObservation) prior(t *trustTable, want string, target bool) (map[string]bool, bool) {
++	out := maps.Clone(o.live)
++	if h, _ := setWitness(out); h == want {
++		return out, true
++	}
++	if len(o.missing) == 0 {
++		return nil, false
++	}
++	for i, r := range t.rows {
++		member := r.member
++		if target && t.prep != nil {
++			for _, d := range t.prep.deltas {
++				if d.index == i {
++					member = d.member
++					break
++				}
++			}
++		}
++		if member == 1 {
++			out[r.key] = true
++		}
++	}
++	h, e := setWitness(out)
++	return out, e == nil && h == want
++}
++func (t *trustTable) prepareObservation(oldDoc, newDoc string, old, next membershipObservation) error {
++	before, ok := old.prior(t, t.set, false)
++	if !ok { // no data can recover an opaque untracked key from a single hash
++		if len(old.missing) == 0 {
++			return errTrustUnknown
++		}
++		if !maps.Equal(old.spellings, next.spellings) || !maps.Equal(old.missing, next.missing) || !maps.Equal(old.live, next.live) {
++			return ErrTrustMembershipUnresolved
++		}
++		rows := map[string]bool{}
++		for _, r := range t.rows {
++			if r.member == 1 {
++				rows[r.key] = true
++			}
++		}
++		return t.prepareSets(oldDoc, newDoc, rows, rows, t.set, t.set)
++	}
++	after := maps.Clone(next.live)
++	if len(next.missing) > 0 { // no new unresolved name can confer a grant
++		if !maps.Equal(old.missing, next.missing) {
++			return errTrustUnknown
++		}
++		for k := range before {
++			if !old.live[k] {
++				after[k] = true
++			}
++		}
++	}
++	return t.prepare(oldDoc, newDoc, before, after)
++}
+ func scopeDoc(path string) ([]byte, bool, error) {
+ 	p, e := safefs.PinCatalogDocument(path)
+ 	if e != nil {
+@@ -78,15 +192,44 @@ func scopeDoc(path string) ([]byte, bool, error) {
+ 	return p.Read(maxFileBytes)
+ }
+ func planMembership(raw []byte, present bool, key string) (map[string]bool, error) {
++	return planMembershipMode(raw, present, key, false)
++}
++func planMembershipMode(raw []byte, present bool, key string, legacy bool) (map[string]bool, error) {
+ 	if !present {
+ 		return map[string]bool{}, nil
+ 	}
+-	f, e := Parse(raw)
++	f, e := membershipFile(raw, legacy)
+ 	if e != nil {
+ 		return nil, e
+ 	}
+ 	return physicalMembership(f.TrustedWorkspaces, key)
+ }
++
++// Parse the retired field only for the migration's fingerprinted preimage (or
++// that exact prepared preimage on recovery). Normal config parsing is unchanged.
++func membershipFile(raw []byte, legacy bool) (File, error) {
++	f, e := Parse(raw)
++	if !legacy || !errors.Is(e, ErrSubagentModelRetired) {
++		return f, e
++	}
++	v, er := decodeGeneric(bytes.TrimPrefix(raw, []byte("\xef\xbb\xbf")))
++	if er != nil {
++		return File{}, er
++	}
++	obj, ok := v.(map[string]any)
++	if !ok {
++		return File{}, ErrInvalidConfig
++	}
++	if _, ok = obj["subagentModel"].(string); !ok {
++		return File{}, ErrInvalidConfig
++	}
++	delete(obj, "subagentModel")
++	b, er := json.Marshal(obj)
++	if er != nil {
++		return File{}, er
++	}
++	return Parse(b)
++}
+ func (j trustJournal) bootstrap(doc, set string) error {
+ 	raw, e := j.lock.ReadAuthority("trust.v2")
+ 	if e == nil || !errors.Is(e, os.ErrNotExist) || len(raw) > 0 {
+@@ -108,6 +251,9 @@ func (j trustJournal) save(ctx context.Context, path string, newRaw []byte, expe
+ 	return j.saveWith(ctx, path, newRaw, expected, trustWrites{safefs.PublishDocument, j.store})
+ }
+ func (j trustJournal) saveWith(ctx context.Context, path string, newRaw []byte, expected string, w trustWrites) (safefs.Publication, error) {
++	return j.saveWithMode(ctx, path, newRaw, expected, w, false)
++}
++func (j trustJournal) saveWithMode(ctx context.Context, path string, newRaw []byte, expected string, w trustWrites, legacyMigration bool) (safefs.Publication, error) {
+ 	p := safefs.NewPublication(path, expected, Digest(newRaw))
+ 	eb := func(phase string, err error) (safefs.Publication, error) { return p, p.Rejected(phase, err) }
+ 	if err := ctx.Err(); err != nil {
+@@ -121,23 +267,32 @@ func (j trustJournal) saveWith(ctx context.Context, path string, newRaw []byte,
+ 	if present {
+ 		prevDigest = Digest(old)
+ 	}
+-	if prevDigest != expected {
+-		return p, p.Conflict(ErrConflict)
+-	}
+ 	t, e := j.read()
+ 	if e != nil {
+ 		return eb("read-trust", e)
+ 	}
+-	oldSet, e := planMembership(old, present, j.key)
++	prevDoc, targetDoc := docWitness(old, present), docWitness(newRaw, true)
++	if t.quarantine != 0 {
++		return eb("quarantined", errTrustUnknown)
++	}
++	if (t.prep == nil && prevDoc != t.doc) || (t.prep != nil && prevDoc != t.prep.prevDoc && prevDoc != t.prep.targetDoc) {
++		return eb("observed-trust-drift", fenceTrust(t, w.store))
++	}
++	if prevDigest != expected {
++		return p, p.Conflict(ErrConflict)
++	}
++	if t.prep != nil {
++		return eb("prepare-trust", errTrustBusy)
++	}
++	before, e := observeMembership(old, present, j.key, legacyMigration)
+ 	if e != nil {
+ 		return eb("previous-membership", e)
+ 	}
+-	newSet, e := planMembership(newRaw, true, j.key)
++	after, e := observeMembership(newRaw, true, j.key, false)
+ 	if e != nil {
+ 		return eb("target-membership", e)
+ 	}
+-	prevDoc, targetDoc := docWitness(old, present), docWitness(newRaw, true)
+-	if e = t.prepare(prevDoc, targetDoc, oldSet, newSet); e != nil {
++	if e = t.prepareObservation(prevDoc, targetDoc, before, after); e != nil {
+ 		return eb("prepare-trust", e)
+ 	}
+ 	q := t.prep.txn
+@@ -212,24 +367,30 @@ func (j trustJournal) recover(ctx context.Context, path string) error {
+ 		return e
+ 	}
+ 	doc := docWitness(raw, present)
+-	if t.prep == nil && t.doc != doc {
+-		t.quarantine = 1
+-		return errors.Join(errTrustUnknown, j.store(t))
++	if (t.prep == nil && t.doc != doc) || (t.prep != nil && doc != t.prep.prevDoc && doc != t.prep.targetDoc) {
++		return fenceTrust(t, j.store)
+ 	}
+-	keys, e := planMembership(raw, present, j.key)
++	if t.prep == nil {
++		obs, e := observeMembership(raw, present, j.key, false)
++		if e != nil {
++			return e
++		}
++		if _, ok := obs.prior(t, t.set, false); !ok {
++			return errTrustUnknown
++		}
++		return nil
++	} // No enrollment or grant from reconstructed historical keys.
++	obs, e := observeMembership(raw, present, j.key, doc == t.prep.prevDoc)
+ 	if e != nil {
+ 		return e
+ 	}
+-	d, e := setWitness(keys)
+-	if e != nil {
+-		return e
++	target := doc == t.prep.targetDoc
++	d := t.prep.prevSet
++	if target {
++		d = t.prep.targetSet
+ 	}
+-	if t.prep == nil {
+-		if doc != t.doc || d != t.set {
+-			t.quarantine = 1
+-			return errors.Join(errTrustUnknown, j.store(t))
+-		}
+-		return nil
++	if _, ok := obs.prior(t, d, target); !ok && !(len(obs.missing) > 0 && t.prep.kind == 1) {
++		return errTrustUnknown
+ 	}
+ 	q := t.prep.txn
+ 	switch t.decision {
+diff --git a/config/catalog_workspace.go b/config/catalog_workspace.go
+index 1e84c79130f85343436cad1db61e700633804732..da3cff672f712091290fa70486b7ae4c427e4295 100644
+--- a/config/catalog_workspace.go
++++ b/config/catalog_workspace.go
+@@ -50,6 +50,10 @@ func SaveWorkspace(path string, cfg File, expected string) (string, error) {
+ 	if e != nil {
+ 		return "", q.Rejected("resolve-global-identity", e)
+ 	}
++	gd, e = safefs.CanonicalCatalogDirectory(gd)
++	if e != nil {
++		return "", q.Rejected("global-identity", e)
++	}
+ 	if id, er := safefs.PhysicalCatalogDirectory(gd); er == nil && id == p.ParentID() {
+ 		return "", q.Rejected("workspace-is-global", ErrInvalidConfig)
+ 	} else if er != nil && !errors.Is(er, os.ErrNotExist) {
+diff --git a/config/save.go b/config/save.go
+index de92af03a7a3b9e0d4033737aa72a06def72fa56..4041eb6105542cd504ddc492d69af0df1f689dd3 100644
+--- a/config/save.go
++++ b/config/save.go
+@@ -46,6 +46,13 @@ var ErrSaveUnpublished = safefs.ErrSaveUnpublished
+ //
+ // It returns the digest of the written file.
+ func Save(path string, cfg File, expectedDigest string) (string, error) {
++	return saveConfig(path, cfg, expectedDigest, false)
++}
++
++func saveConfig(path string, cfg File, expectedDigest string, legacyMigration bool) (string, error) {
++	return safefs.RetryUnpublishedCatalogSave(context.Background(), func() (string, error) { return saveConfigOnce(path, cfg, expectedDigest, legacyMigration) })
++}
++func saveConfigOnce(path string, cfg File, expectedDigest string, legacyMigration bool) (string, error) {
+ 	p := safefs.NewPublication(path, expectedDigest, "")
+ 	if err := Validate(cfg); err != nil {
+ 		return "", p.Rejected("validate", err)
+@@ -61,8 +68,11 @@ func Save(path string, cfg File, expectedDigest string) (string, error) {
+ 	// Check the authorized document's fixed original entry BEFORE any legacy
+ 	// final-component resolution. An enrolled writer must use the pinned leaf.
+ 	original := path
+-	if d, e := filepath.EvalSymlinks(filepath.Dir(path)); e == nil {
++	if d, e := safefs.CanonicalCatalogDirectory(filepath.Dir(path)); e == nil {
+ 		original = filepath.Join(d, filepath.Base(path))
++		path = original
++	} else {
++		return "", p.Rejected("configured-parent", e)
+ 	}
+ 	if t, exists, e := participatingGlobal(original); e != nil {
+ 		return "", p.Rejected("trust-participant", e)
+@@ -73,7 +83,7 @@ func Save(path string, cfg File, expectedDigest string) (string, error) {
+ 			return "", p.Rejected("lock", e)
+ 		}
+ 		defer u()
+-		q, e := t.save(context.Background(), raw, expectedDigest)
++		q, e := t.saveMode(context.Background(), raw, expectedDigest, legacyMigration)
+ 		if e != nil {
+ 			return "", e
+ 		}
+@@ -98,7 +108,7 @@ func Save(path string, cfg File, expectedDigest string) (string, error) {
+ 		return "", p.Rejected("trust-participant", e)
+ 	} else if exists {
+ 		defer t.Close()
+-		q, e := t.save(context.Background(), raw, expectedDigest)
++		q, e := t.saveMode(context.Background(), raw, expectedDigest, legacyMigration)
+ 		if e != nil {
+ 			return "", e
+ 		}
+diff --git a/internal/daemon/catalog_eng_remediation_test.go b/internal/daemon/catalog_eng_remediation_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..e7e755e90bff4e1010cdf28dd38d1431cddde766
+--- /dev/null
++++ b/internal/daemon/catalog_eng_remediation_test.go
+@@ -0,0 +1,127 @@
++//go:build !windows
++
++package daemon
++
++import (
++	"encoding/json"
++	"errors"
++	"os"
++	"path/filepath"
++	"testing"
++
++	"github.com/edynasty/LumenCortex/config"
++	"github.com/edynasty/LumenCortex/hostapi"
++	"github.com/edynasty/LumenCortex/internal/mcp"
++	"github.com/edynasty/LumenCortex/internal/safefs"
++	"github.com/edynasty/LumenCortex/internal/session"
++)
++
++func TestEngRem06AliasPostCommitAttribution(t *testing.T) {
++	e := p2flEnv(t)
++	owner, tok := e.register(t, "owner", nil)
++	ns := e.handshake(t, tok)
++	e.mustOpen(t, tok, ns, "open-eng06")
++
++	realXDG := filepath.Join(e.base, "real-xdg")
++	linkXDG := filepath.Join(e.base, "link-xdg")
++	realGD := filepath.Join(realXDG, "lumencortex")
++	if err := os.MkdirAll(realGD, 0o700); err != nil {
++		t.Fatal(err)
++	}
++	// Preserve existing lumencortex.json in the new XDG directory.
++	oldGlobal, err := os.ReadFile(filepath.Join(e.base, "home", "xdg", "lumencortex", config.FileName))
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err := os.WriteFile(filepath.Join(realGD, config.FileName), oldGlobal, 0o600); err != nil {
++		t.Fatal(err)
++	}
++	if err := os.WriteFile(filepath.Join(realGD, config.MCPFileName), []byte("{}\n"), 0o600); err != nil {
++		t.Fatal(err)
++	}
++	if err := os.Symlink(realXDG, linkXDG); err != nil {
++		t.Fatal(err)
++	}
++	t.Setenv("XDG_CONFIG_HOME", linkXDG)
++
++	linkMCPPath := filepath.Join(linkXDG, "lumencortex", config.MCPFileName)
++	realMCPPath, err := filepath.EvalSymlinks(filepath.Join(realGD, config.MCPFileName))
++	if err != nil {
++		t.Fatal(err)
++	}
++	if realMCPPath == linkMCPPath {
++		t.Fatalf("symlink fixture collapsed unexpectedly: %q == %q", linkMCPPath, realMCPPath)
++	}
++
++	// Prove real SaveConfigCAS resolves Evidence.Document to realMCPPath when an enrolled scope write
++	// returns a PublicationError, NOT linkMCPPath.
++	probeDir := filepath.Join(e.base, "probe-scope")
++	probeReal := filepath.Join(probeDir, "real")
++	probeLink := filepath.Join(probeDir, "link")
++	if err := os.MkdirAll(probeReal, 0o700); err != nil {
++		t.Fatal(err)
++	}
++	if err := os.Symlink(probeReal, probeLink); err != nil {
++		t.Fatal(err)
++	}
++	probeLinkDoc := filepath.Join(probeLink, "mcp.json")
++	probeRealDoc, err := filepath.EvalSymlinks(filepath.Join(probeReal, "mcp.json"))
++	if err != nil {
++		// File doesn't exist yet, resolve parent.
++		p, err2 := filepath.EvalSymlinks(probeReal)
++		if err2 != nil {
++			t.Fatal(err2)
++		}
++		probeRealDoc = filepath.Join(p, "mcp.json")
++	}
++	p, err := safefs.PublishDocument(safefs.NewPublication(probeRealDoc, "", "x"), []byte("{}"))
++	if err != nil {
++		t.Fatal(err)
++	}
++	if p.Document != probeRealDoc || probeRealDoc == probeLinkDoc {
++		t.Fatalf("expected canonical document provenance: got=%q real=%q link=%q", p.Document, probeRealDoc, probeLinkDoc)
++	}
++
++	// Now inject real SaveConfigCAS followed by canonical Evidence.Document PostcommitFinalizeUnknown,
++	// matching real scopeWriteTarget/writeEnrolledScope behavior under XDG symlink parent.
++	var passedPath string
++	e.d.coordMu.Lock()
++	e.d.testMCPSave = func(path string, servers map[string]mcp.Config, expected string) (string, error) {
++		passedPath = path
++		digest, cerr := mcp.SaveConfigCAS(path, servers, expected)
++		if cerr != nil {
++			return "", cerr
++		}
++		return "", &safefs.PublicationError{
++			Evidence: safefs.Publication{
++				Document:    realMCPPath,
++				Expected:    expected,
++				Target:      digest,
++				Transaction: "canonical-enrolled-txn",
++				Outcome:     safefs.PostcommitFinalizeUnknown,
++				Stage:       "authority-finalization",
++			},
++			Cause: errors.New("scope.v2 finalize sync failed"),
++		}
++	}
++	e.d.coordMu.Unlock()
++
++	_, expectedDigest, err := mcp.ReadConfigDocument(linkMCPPath)
++	if err != nil {
++		t.Fatal(err)
++	}
++	_, he, _ := callDaemonRPC[hostapi.MCPConfigView](t, e.cli, tok, hostapi.MethodMCPConfigUpdate, hostapi.MCPConfigUpdateRequest{
++		ScopeKind:      hostapi.ConfigScopeGlobal,
++		ExpectedDigest: expectedDigest,
++		Servers:        json.RawMessage("{}"),
++	}, &hostapi.IPCCommandMeta{CommandNamespace: ns, CommandID: "eng06-symlink-finalize"})
++
++	rec := p2flGlobal(t, e.d, ns, "eng06-symlink-finalize", owner)
++	obs := p2flObligations(t, e.d)
++	if passedPath != linkMCPPath {
++		t.Fatalf("daemon resolved unexpected path %q want %q", passedPath, linkMCPPath)
++	}
++	if he == nil || he.Code != hostapi.CodeOutcomeUnknown || rec.Disposition == session.HostDispositionCleanupPending || len(obs) != 0 {
++		t.Fatalf("known commit must join real releases, not fabricate debt: rec=%v obs=%v he=%v", rec, obs, he)
++	}
++}
+diff --git a/internal/daemon/catalog_membership_boundary_test.go b/internal/daemon/catalog_membership_boundary_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..4bd75f1505fa1f961845d12428cbc87ffb1cf603
+--- /dev/null
++++ b/internal/daemon/catalog_membership_boundary_test.go
+@@ -0,0 +1,131 @@
++//go:build darwin || linux
++
++package daemon
++
++import (
++	"bytes"
++	"encoding/json"
++	"fmt"
++	"os"
++	"path/filepath"
++	"strings"
++	"testing"
++
++	"github.com/edynasty/LumenCortex/config"
++	"github.com/edynasty/LumenCortex/hostapi"
++	"github.com/edynasty/LumenCortex/internal/safefs"
++	"github.com/edynasty/LumenCortex/internal/session"
++)
++
++func TestEngRem02MembershipRefusalIsDurableAndDistinct(t *testing.T) {
++	e := p2oNewEnv(t, nil)
++	base, err := filepath.EvalSymlinks(e.base)
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Setenv("XDG_CONFIG_HOME", filepath.Join(base, "home", "xdg"))
++	t.Setenv("XDG_STATE_HOME", filepath.Join(base, "home", "xdg-state"))
++	owner, tok := e.register(t, "fixture owner", nil)
++	ns := e.handshake(t, tok)
++	ws := e.mustOpen(t, tok, ns, "open").Workspace.WorkspaceID
++	gd, err := config.GlobalDir()
++	if err != nil {
++		t.Fatal(err)
++	}
++	doc := filepath.Join(gd, config.FileName)
++	before, err := config.ReadDocument(doc)
++	if err != nil {
++		t.Fatal(err)
++	}
++	untracked := filepath.Join(base, "untracked")
++	if err = os.Mkdir(untracked, 0o700); err != nil {
++		t.Fatal(err)
++	}
++	before.File.TrustedWorkspaces = []string{untracked}
++	dig, err := config.Save(doc, before.File, before.Digest)
++	if err != nil {
++		t.Fatal(err)
++	}
++	raw, err := os.ReadFile(doc)
++	if err != nil {
++		t.Fatal(err)
++	}
++	initializeUntrackedMembershipFixture(t, doc, untracked, raw)
++	if err = os.Remove(untracked); err != nil {
++		t.Fatal(err)
++	}
++
++	request := hostapi.ConfigTrustSetRequest{Scope: hostapi.Scope{WorkspaceID: ws}, Trusted: true, ExpectedGlobalDigest: dig}
++	call := func(cid string, req hostapi.ConfigTrustSetRequest) *hostapi.Error {
++		t.Helper()
++		_, he, _ := callDaemonRPC[hostapi.ConfigTrustSetResult](t, e.cli, tok, hostapi.MethodConfigTrustSet, req,
++			&hostapi.IPCCommandMeta{CommandNamespace: ns, CommandID: cid})
++		return he
++	}
++	checkRefusal := func(he *hostapi.Error) {
++		t.Helper()
++		var details struct{ Reason string }
++		if he == nil || he.Code != hostapi.CodePreconditionFailed || json.Unmarshal(he.Details, &details) != nil || details.Reason != "GTA_OPAQUE_MEMBERSHIP_RECOVERY_LIMITATION" {
++			t.Fatalf("want a distinct membership refusal, got %+v", he)
++		}
++	}
++	checkRefusal(call("membership", request))
++	rec := p2flGlobal(t, e.d, ns, "membership", owner)
++	if rec.Phase != session.HostReceiptRejected {
++		t.Fatalf("unpublished document saved a non-rejection receipt: %+v", rec)
++	}
++	checkRefusal(call("membership", request))
++	stale := request
++	stale.ExpectedGlobalDigest = before.Digest
++	if he := call("stale", stale); he == nil || he.Code != hostapi.CodePreconditionFailed || len(he.Details) != 0 {
++		t.Fatalf("ordinary digest conflict must remain distinct: %+v", he)
++	}
++	after, err := os.ReadFile(doc)
++	if err != nil || !bytes.Equal(raw, after) {
++		t.Fatalf("refusal modified the configuration document: %v", err)
++	}
++}
++
++// This isolated journal records an untracked member. There is no enrolled row
++// or managed Engine; the fixture cannot grant any catalog access.
++func initializeUntrackedMembershipFixture(t *testing.T, doc, workspace string, raw []byte) {
++	t.Helper()
++	meta, _, err := safefs.CatalogDocumentAddress(doc, "trust")
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err = os.MkdirAll(meta, 0o700); err != nil {
++		t.Fatal(err)
++	}
++	identity := func(dir string) string {
++		t.Helper()
++		id, err := safefs.PhysicalCatalogDirectory(dir)
++		if err != nil {
++			t.Fatal(err)
++		}
++		return id
++	}
++	hash := func(s string) string { return strings.TrimPrefix(config.Digest([]byte(s)), "sha256:") }
++	key := hash("lc.catalog.trust-document.v2\x00" + identity(meta) + "\x00" + identity(filepath.Dir(doc)) + "\x00" + filepath.Base(doc))
++	member := hash("lc.catalog.workspace.v2\x00" + key + "\x00" + identity(workspace))
++	docWitness := hash("lc.catalog.config.v2\x00\x01" + string(raw))
++	setWitness := hash("lc.catalog.trust-set.v2\x00\x40" + member)
++	zero := fmt.Sprintf("%016x", 0)
++	journal, err := safefs.SealAuthority([]any{2, key, strings.Repeat("a", 32), zero, zero, docWitness, setWitness, 0, 0, []any{}, nil, nil}, 11, safefs.CatalogTrustBytes)
++	if err != nil {
++		t.Fatal(err)
++	}
++	fs, err := safefs.Open(meta)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer fs.Close()
++	lease, err := fs.TryCatalogLease("trust.lock", true, false)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer lease.Close()
++	if _, err = lease.WriteAuthority("trust.v2", journal); err != nil {
++		t.Fatal(err)
++	}
++}
+diff --git a/internal/daemon/config_coord.go b/internal/daemon/config_coord.go
+index 8153fd61e0ff885eaead7844748eece79b221886..c357b7009b88f6004a84345b91f86df32f94110f 100644
+--- a/internal/daemon/config_coord.go
++++ b/internal/daemon/config_coord.go
+@@ -403,10 +403,17 @@ func (d *Daemon) handleMCPConfigUpdate(ctx context.Context, client *Authenticate
+ 		if d.testMCPSave != nil {
+ 			save = d.testMCPSave
+ 		}
++		// The coordinator selected this participant and armed its Engines. Pin
++		// the requested physical parent before publication; a later spelling
++		// alone cannot derive a different Engine's discharge authority.
++		participant, entry, _ := safefs.PinCatalogAliasParticipant(path)
++		if participant != nil {
++			defer participant.Close()
++		}
+ 		newDigest, serr := save(path, servers, p.ExpectedDigest)
+ 		var finalizeErr error
+ 		var result *safefs.PublicationError
+-		if errors.As(serr, &result) && result.Evidence.Outcome == safefs.PostcommitFinalizeUnknown && result.Evidence.Document == path && result.Evidence.Expected == p.ExpectedDigest && result.Evidence.Transaction != "" && result.Evidence.Target != "" {
++		if errors.As(serr, &result) && result.Evidence.Outcome == safefs.PostcommitFinalizeUnknown && safefs.SameCatalogParticipant(participant, entry, result.Evidence.Document) && safefs.SameCatalogParticipant(participant, entry, path) && result.Evidence.Expected == p.ExpectedDigest && result.Evidence.Transaction != "" && result.Evidence.Target != "" {
+ 			// The validated document committed. Keep this fact distinct from the
+ 			// failure of metadata finalization and still join actual release.
+ 			newDigest, finalizeErr, serr = result.Evidence.Target, serr, nil
+@@ -658,6 +665,9 @@ func mapConfigError(err error) *hostapi.Error {
+ 		return he
+ 	}
+ 	switch {
++	case errors.Is(err, config.ErrTrustMembershipUnresolved):
++		return hostapi.NewError(hostapi.CodePreconditionFailed, "trusted workspace membership cannot change until the previous physical membership is verified").
++			WithDetails(map[string]string{"reason": "GTA_OPAQUE_MEMBERSHIP_RECOVERY_LIMITATION"})
+ 	case errors.Is(err, config.ErrConflict):
+ 		return hostapi.NewError(hostapi.CodePreconditionFailed, "configuration file changed concurrently")
+ 	case errors.Is(err, config.ErrInvalidConfig):
+diff --git a/internal/mcp/catalog_authority.go b/internal/mcp/catalog_authority.go
+index 2595c8d2d889c2bc4e26dcb936682466a2f0c4df..276aac2b01d82f65499526969b8a660892821c72 100644
+--- a/internal/mcp/catalog_authority.go
++++ b/internal/mcp/catalog_authority.go
+@@ -50,6 +50,31 @@ func (j rootJournal) open(ctx context.Context) (*rootTxn, error) {
+ 	l.Close()
+ 	return nil, e
+ }
++
++// Acquire GTA -> ordered Scope -> Root as one restartable read-set. No lock
++// survives a retry sleep, and no target/staging action is replayed.
++func (j rootJournal) acquireWork(ctx context.Context, kind int) (*docLeasePair, *rootTxn, error) {
++	var g *docLeasePair
++	var x *rootTxn
++	e := safefs.RetryCatalogContention(ctx, func() error {
++		var err error
++		if kind == -2 {
++			g, err = j.docs.forWork()
++		} else {
++			g, err = j.docs.holdFor(kind)
++		}
++		if err != nil {
++			return err
++		}
++		x, err = j.open(ctx)
++		if err != nil {
++			g.close()
++			g = nil
++		}
++		return err
++	})
++	return g, x, e
++}
+ func (x *rootTxn) save() error {
+ 	b, e := x.r.encode()
+ 	if e != nil {
+@@ -90,7 +115,35 @@ type catalogCapture struct {
+ 	// Process/lifetime and publication guards are sampled before this call. A
+ 	// changing live generation cannot be relabeled onto an earlier stage.
+ 	Instance, Generation, LiveFence uint64
++	observed                        catalogObservedSlot // in-memory pre-network ownership only, never serialized
+ }
++
++// A response cannot delete a different cross-process publication that landed
++// after the network observation began, even under an unchanged binding epoch.
++type catalogObservedSlot struct{ root, slot, retire, seq, hash, stage string }
++
++func (x *rootTxn) observed(ws, id string) (catalogObservedSlot, error) {
++	z := catalogObservedSlot{root: x.r.inc}
++	_, s, e := x.r.slot(ws, id, false)
++	if errors.Is(e, errAuthorityFenced) {
++		return z, nil
++	}
++	if e != nil {
++		return z, e
++	}
++	z.slot = s[2].(string)
++	z.retire = s[3].(string)
++	if s[4] != nil {
++		d := s[4].([]any)
++		z.seq = d[7].(string)
++		z.hash = d[8].(string)
++	}
++	if s[5] != nil {
++		z.stage = s[5].([]any)[1].(string)
++	}
++	return z, nil
++}
++
+ type catalogV2Image struct {
+ 	Version                                  int `json:"v"`
+ 	Root, Incarnation, Slot, Sequence, Owner string
+@@ -150,19 +203,15 @@ func (j rootJournal) begin(ctx context.Context, c catalogCapture, tools json.Raw
+ 	if !goodDesc(c.desc(ustr(1), chash(tools), len(tools)), 1) {
+ 		return nil, errAuthorityUnknown
+ 	}
+-	guards, e := j.docs.forWork()
++	guards, x, e := j.acquireWork(ctx, -2)
+ 	if e != nil {
+ 		return nil, e
+ 	}
+ 	defer guards.close()
++	defer x.lock.Close()
+ 	if !guards.permit(c, false) {
+ 		return nil, errAuthorityFenced
+ 	}
+-	x, e := j.open(ctx)
+-	if e != nil {
+-		return nil, e
+-	}
+-	defer x.lock.Close()
+ 	i, a, e := x.r.slot(c.Workspace, c.ID, true)
+ 	if e != nil {
+ 		return nil, e
+@@ -210,19 +259,15 @@ func (s *catalogStager) finishWith(ctx context.Context, current catalogCapture,
+ 	if !s.wrote || current != s.cap {
+ 		return errAuthorityFenced
+ 	}
+-	guards, e := s.j.docs.forWork()
++	guards, x, e := s.j.acquireWork(ctx, -2)
+ 	if e != nil {
+ 		return e
+ 	}
+ 	defer guards.close()
++	defer x.lock.Close()
+ 	if !guards.permit(current, false) {
+ 		return errAuthorityFenced
+ 	}
+-	x, e := s.j.open(ctx)
+-	if e != nil {
+-		return e
+-	}
+-	defer x.lock.Close()
+ 	if x.r.inc != s.inc || s.index < 0 || s.index >= len(x.r.slots) || x.r.slots[s.index] == nil {
+ 		return errAuthorityFenced
+ 	}
+@@ -422,15 +467,11 @@ type cursorResume struct {
+ 
+ func (j rootJournal) recoverFrom(ctx context.Context, deadline time.Time, resume *cursorResume) (recoverySlice, error) {
+ 	var report recoverySlice
+-	guards, e := j.docs.forWork()
++	guards, x, e := j.acquireWork(ctx, -2)
+ 	if e != nil {
+ 		return report, e
+ 	}
+ 	defer guards.close()
+-	x, e := j.open(ctx)
+-	if e != nil {
+-		return report, e
+-	}
+ 	defer x.lock.Close()
+ 	if deadline.IsZero() || time.Until(deadline) > 2*time.Second {
+ 		deadline = time.Now().Add(2 * time.Second)
+diff --git a/internal/mcp/catalog_eng_remediation_test.go b/internal/mcp/catalog_eng_remediation_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..f971ad02138442eb665831a07d9c8156bc3aef6d
+--- /dev/null
++++ b/internal/mcp/catalog_eng_remediation_test.go
+@@ -0,0 +1,222 @@
++//go:build linux || darwin
++
++package mcp
++
++import (
++	"bytes"
++	"context"
++	"errors"
++	"github.com/edynasty/LumenCortex/internal/safefs"
++	"os"
++	"path/filepath"
++	"testing"
++	"time"
++)
++
++func TestEngRem04RevalidatesAfterDroppingOuterLeases(t *testing.T) {
++	_, j := rootFixtureV2(t)
++	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
++	defer cancel()
++	held, e := j.open(ctx)
++	if e != nil {
++		t.Fatal(e)
++	}
++	started := make(chan struct{})
++	done := make(chan error, 1)
++	go func() {
++		close(started)
++		g, x, er := j.acquireWork(ctx, -2)
++		if er == nil {
++			x.lock.Close()
++			g.close()
++		}
++		done <- er
++	}()
++	<-started
++	time.Sleep(20 * time.Millisecond)
++	src := j.docs[0]
++	var l *safefs.CatalogLease
++	e = safefs.RetryCatalogContention(ctx, func() error { var err error; l, err = src.fs.TryCatalogLease("scope.lock", false, false); return err })
++	if e != nil {
++		held.lock.Close()
++		t.Fatal("outer lock retained across sleep", e)
++	}
++	raw, e := l.ReadAuthority("scope.v2")
++	if e != nil {
++		l.Close()
++		held.lock.Close()
++		t.Fatal(e)
++	}
++	state, e := readScopeV2(raw, src.key)
++	if e != nil {
++		l.Close()
++		held.lock.Close()
++		t.Fatal(e)
++	}
++	state.quarantine = 1
++	e = (lockedScope{l, state}).persist()
++	l.Close()
++	held.lock.Close()
++	if e != nil {
++		t.Fatal(e)
++	}
++	if e = <-done; !errors.Is(e, errAuthorityUnknown) {
++		t.Fatal("changed readset was not revalidated", e)
++	}
++}
++func TestEngRem03OlderObservationPreservesNewerPositive(t *testing.T) {
++	p, j := rootFixtureV2(t)
++	ctx := context.Background()
++	c := rootTestCap()
++	s := rootStart(t, j, c, "first")
++	if e := s.finish(ctx, c); e != nil {
++		t.Fatal(e)
++	}
++	s.close()
++	g, x, e := j.acquireWork(ctx, -2)
++	if e != nil {
++		t.Fatal(e)
++	}
++	c.observed, e = x.observed(c.Workspace, c.ID)
++	x.lock.Close()
++	g.close()
++	if e != nil {
++		t.Fatal(e)
++	}
++	newer := rootStart(t, j, c, "new")
++	if e = newer.finish(ctx, c); e != nil {
++		t.Fatal(e)
++	}
++	newer.close()
++	file := filepath.Join(p, positiveRel(c.Workspace, c.ID))
++	before, e := os.ReadFile(file)
++	if e != nil {
++		t.Fatal(e)
++	}
++	e = j.retireEmpty(ctx, c, nil)
++	if !errors.Is(e, errAuthorityFenced) {
++		t.Fatal(e)
++	}
++	after, e := os.ReadFile(file)
++	if e != nil || string(after) != string(before) {
++		t.Fatal("new publication changed", e)
++	}
++}
++func TestEngRem05ScopeObservedDriftDoesNotReportCAS(t *testing.T) {
++	base, e := filepath.EvalSymlinks(t.TempDir())
++	if e != nil {
++		t.Fatal(e)
++	}
++	t.Setenv("XDG_STATE_HOME", filepath.Join(base, "state"))
++	doc := filepath.Join(base, "mcp.json")
++	b := []byte("{}")
++	if e = os.WriteFile(doc, b, 0600); e != nil {
++		t.Fatal(e)
++	}
++	meta, key, e := safefs.CatalogDocumentAddress(doc, "scope")
++	if e != nil {
++		t.Fatal(e)
++	}
++	if e = os.MkdirAll(meta, 0700); e != nil {
++		t.Fatal(e)
++	}
++	fs, e := safefs.Open(meta)
++	if e != nil {
++		t.Fatal(e)
++	}
++	defer fs.Close()
++	l, e := fs.TryCatalogLease("scope.lock", true, false)
++	if e != nil {
++		t.Fatal(e)
++	}
++	im, _ := scopeDocImage(doc)
++	s, e := newScopeV2(0, key, im)
++	if e != nil {
++		t.Fatal(e)
++	}
++	if e = (lockedScope{l, s}).persist(); e != nil {
++		t.Fatal(e)
++	}
++	l.Close()
++	_, e = SaveConfigCAS(doc, nil, "wrong-CAS")
++	if !errors.Is(e, ErrConfigConflict) {
++		t.Fatal(e)
++	}
++	changed := []byte("{ }\n")
++	if e = os.WriteFile(doc, changed, 0600); e != nil {
++		t.Fatal(e)
++	}
++	_, e = SaveConfigCAS(doc, nil, configDigest(changed))
++	if !errors.Is(e, errAuthorityUnknown) || errors.Is(e, ErrConfigConflict) || !errors.Is(e, safefs.ErrSaveUnpublished) {
++		t.Fatal(e)
++	}
++	l, e = fs.TryCatalogLease("scope.lock", false, false)
++	if e != nil {
++		t.Fatal(e)
++	}
++	defer l.Close()
++	raw, e := l.ReadAuthority("scope.v2")
++	if e != nil {
++		t.Fatal(e)
++	}
++	tab, e := readScopeV2(raw, key)
++	if e != nil || tab.quarantine != 1 || tab.current != im {
++		t.Fatal(tab, e)
++	}
++}
++
++func TestEngRem05ScopeDriftPreservesRetirement(t *testing.T) {
++	ctx := context.Background()
++	base, j := rootFixtureV2(t)
++	c := rootTestCap()
++	staged := rootStart(t, j, c, "owned fixture")
++	err := staged.finish(ctx, c)
++	staged.close()
++	if err != nil {
++		t.Fatal(err)
++	}
++	src := j.docs[0]
++	_, expected, err := readBoundedScopeDocument(src.doc)
++	if err != nil {
++		t.Fatal(err)
++	}
++	original := []byte("{}")
++	if p, err := j.saveScope(ctx, original, expected); err != nil || p.Outcome != safefs.DurablyPublished {
++		t.Fatalf("could not create a committed retirement obligation: %+v %v", p, err)
++	}
++	readRoot := func() []byte {
++		t.Helper()
++		x, err := j.open(ctx)
++		if err != nil {
++			t.Fatal(err)
++		}
++		defer x.lock.Close()
++		_, s, err := x.r.slot(c.Workspace, c.ID, false)
++		if err != nil || s[6] == nil || s[6].([]any)[14] != 1 {
++			t.Fatalf("committed retirement evidence missing: %v", err)
++		}
++		raw, err := x.lock.ReadAuthority("manifest.v2")
++		if err != nil {
++			t.Fatal(err)
++		}
++		return raw
++	}
++	rootBefore := readRoot()
++	positivePath := filepath.Join(base, positiveRel(c.Workspace, c.ID))
++	positiveBefore, err := os.ReadFile(positivePath)
++	if err != nil {
++		t.Fatal(err)
++	}
++	for _, doc := range [][]byte{[]byte("{ }\n"), original} {
++		if err := os.WriteFile(src.doc, doc, 0o600); err != nil {
++			t.Fatal(err)
++		}
++		report, err := j.recoverOne(ctx, time.Now().Add(time.Second))
++		if !errors.Is(err, errAuthorityUnknown) || report.Settled != 0 || !bytes.Equal(rootBefore, readRoot()) {
++			t.Fatalf("unverifiable scope changed retirement evidence: %+v %v", report, err)
++		}
++		if raw, err := os.ReadFile(positivePath); err != nil || !bytes.Equal(raw, positiveBefore) {
++			t.Fatalf("catalog image changed without verified continuity: %v", err)
++		}
++	}
++}
+diff --git a/internal/mcp/catalog_project_writer.go b/internal/mcp/catalog_project_writer.go
+index 74a1621a0dd5a454e3f78c772f67605ba3650254..fff03f19d9e8a8e2f7b5093180549103618c8f00 100644
+--- a/internal/mcp/catalog_project_writer.go
++++ b/internal/mcp/catalog_project_writer.go
+@@ -75,6 +75,12 @@ func fixedScopeSnapshot(pin *safefs.PinnedCatalogDocument) (map[string]Config, s
+ }
+ func fixedProjectPublish(pin *safefs.PinnedCatalogDocument, fixed string, raw []byte, expected string) (string, error) {
+ 	p := safefs.NewPublication(fixed, expected, configDigest(raw))
++	if used, q, e := writeEnrolledScopeKind(context.Background(), fixed, raw, expected, 1); used {
++		if e != nil {
++			return "", e
++		}
++		return q.Target, nil
++	}
+ 	_, actual, e := fixedScopeSnapshot(pin)
+ 	if e != nil {
+ 		return "", p.Rejected("physical-project", e)
+@@ -82,12 +88,6 @@ func fixedProjectPublish(pin *safefs.PinnedCatalogDocument, fixed string, raw []
+ 	if actual != expected {
+ 		return "", p.Conflict(ErrConfigConflict)
+ 	}
+-	if used, q, e := writeEnrolledScopeKind(context.Background(), fixed, raw, expected, 1); used {
+-		if e != nil {
+-			return "", e
+-		}
+-		return q.Target, nil
+-	}
+ 	q, e := pin.Publish(p, raw)
+ 	if e != nil {
+ 		return "", e
+diff --git a/internal/mcp/catalog_runtime.go b/internal/mcp/catalog_runtime.go
+index ee97d116e3557d8eca6aceacd349f6baf592a669..af871627a74c45ec770d3ee413eaa9ebb5f127dc 100644
+--- a/internal/mcp/catalog_runtime.go
++++ b/internal/mcp/catalog_runtime.go
+@@ -33,6 +33,20 @@ func OpenCatalogParticipants(ws, dir, global, project, trustDoc string) (*Catalo
+ 	if dir == "" || !filepath.IsAbs(dir) || !outsideWorkspace(ws, dir) || global == "" || project == "" || trustDoc == "" {
+ 		return nil, errNoDeploymentGate
+ 	}
++	// Only the configured application directory is a supported alias here;
++	// neither authority directories nor workspace/project leaves are followed.
++	if gd, er := config.GlobalDir(); er == nil {
++		real, er := safefs.CanonicalCatalogDirectory(gd)
++		if er != nil {
++			return nil, er
++		}
++		if filepath.Dir(global) == gd && filepath.Base(global) == config.MCPFileName {
++			global = filepath.Join(real, config.MCPFileName)
++		}
++		if filepath.Dir(trustDoc) == gd && filepath.Base(trustDoc) == config.FileName {
++			trustDoc = filepath.Join(real, config.FileName)
++		}
++	}
+ 	w, e := safefs.PhysicalCatalogDirectory(ws)
+ 	if e != nil {
+ 		return nil, e
+@@ -146,16 +160,22 @@ func (g *docLeasePair) capture(ws string, cfg Config, scope string, inst, gen, f
+ 	}
+ 	return c, nil
+ }
+-func (d *CatalogParticipantSet) capture(key string, cfg Config, scope string, inst, gen, fence uint64) (catalogCapture, error) {
++func (d *CatalogParticipantSet) capture(ctx context.Context, key string, cfg Config, scope string, inst, gen, fence uint64) (catalogCapture, error) {
+ 	if d.path(key, cfg) == "" {
+ 		return catalogCapture{}, errAuthorityFenced
+ 	}
+-	g, e := d.j.docs.forWork()
++	g, x, e := d.j.acquireWork(ctx, -2)
+ 	if e != nil {
+ 		return catalogCapture{}, e
+ 	}
+ 	defer g.close()
+-	return g.capture(d.wsH, cfg, scope, inst, gen, fence)
++	defer x.lock.Close()
++	c, e := g.capture(d.wsH, cfg, scope, inst, gen, fence)
++	if e != nil {
++		return catalogCapture{}, e
++	}
++	c.observed, e = x.observed(c.Workspace, c.ID)
++	return c, e
+ }
+ func matchesOwner(d []any, c catalogCapture) bool {
+ 	return d[0] == c.Kind && d[1] == c.ScopeKey && d[2] == c.ScopeInc && d[3] == c.BindEpoch && d[4] == c.Projection && d[5] == c.LegacyFP && d[6] == c.BindingDigest && d[10] == c.TrustInc && d[11] == c.TrustEpoch && d[12] == c.TrustState
+@@ -164,20 +184,16 @@ func (d *CatalogParticipantSet) read(ctx context.Context, key string, cfg Config
+ 	if d.path(key, cfg) == "" {
+ 		return nil, false, nil
+ 	}
+-	g, e := d.j.docs.forWork()
++	g, x, e := d.j.acquireWork(ctx, -2)
+ 	if e != nil {
+ 		return nil, false, e
+ 	}
+ 	defer g.close()
++	defer x.lock.Close()
+ 	c, e := g.capture(d.wsH, cfg, scope, 0, 0, 0)
+ 	if e != nil {
+ 		return nil, false, e
+ 	}
+-	x, e := d.j.open(ctx)
+-	if e != nil {
+-		return nil, false, e
+-	}
+-	defer x.lock.Close()
+ 	_, s, e := x.r.slot(c.Workspace, c.ID, false)
+ 	if e != nil && !errors.Is(e, errAuthorityFenced) {
+ 		return nil, false, e
+@@ -215,8 +231,9 @@ func (d *CatalogParticipantSet) recover(ctx context.Context) (recoverySlice, err
+ 	}
+ 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+ 	defer cancel()
++	ctx = safefs.WithCatalogRetry(ctx)
+ 	var errs []error
+-	if e := d.trust.Reconcile(ctx); e != nil {
++	if e := safefs.RetryCatalogContention(ctx, func() error { return d.trust.Reconcile(ctx) }); e != nil {
+ 		errs = append(errs, e)
+ 	}
+ 	for k := 0; k <= 1; k++ {
+@@ -296,7 +313,15 @@ func (r *Registry) ActivateCatalog(ctx context.Context, dir string, d *CatalogPa
+ 		r.SetStateDir(dir)
+ 		return nil
+ 	}
+-	if d.dir != dir || d.ws != r.workspace || d.j.docs[0].doc != r.globalConfigPath || d.j.docs[1].doc != r.projectConfigPath {
++	sameGlobal := d.j.docs[0].doc == r.globalConfigPath
++	if !sameGlobal {
++		p, name, e := safefs.PinCatalogAliasParticipant(d.j.docs[0].doc)
++		if e == nil {
++			sameGlobal = safefs.SameCatalogParticipant(p, name, r.globalConfigPath)
++			p.Close()
++		}
++	}
++	if d.dir != dir || d.ws != r.workspace || !sameGlobal || d.j.docs[1].doc != r.projectConfigPath {
+ 		d.Close()
+ 		r.SetStateDir("")
+ 		r.liveOnly.Store(true)
+diff --git a/internal/mcp/catalog_runtime_persist.go b/internal/mcp/catalog_runtime_persist.go
+index 6c40860b459102ac7abe63d84fc074ad278b3eb5..f8b7e74c98b5cab7d43c93bbbe9eb9c23119ae39 100644
+--- a/internal/mcp/catalog_runtime_persist.go
++++ b/internal/mcp/catalog_runtime_persist.go
+@@ -9,7 +9,7 @@ import (
+ 	"time"
+ )
+ 
+-func (s *server) captureDiscovery(cfg Config, gen, fence uint64) *catalogCapture {
++func (s *server) captureDiscovery(ctx context.Context, cfg Config, gen, fence uint64) *catalogCapture {
+ 	r := s.registry
+ 	if r == nil {
+ 		return nil
+@@ -21,7 +21,13 @@ func (s *server) captureDiscovery(cfg Config, gen, fence uint64) *catalogCapture
+ 	s.mu.Lock()
+ 	key, sc, inst := s.key, s.scope, s.instanceID
+ 	s.mu.Unlock()
+-	c, e := d.capture(key, cfg, sc, inst, gen, fence)
++	// This managed root belongs only to the primary physical workspace.
++	// An auxiliary live server is not a failed managed publication. Genuine
++	// transport/lifecycle failures still belong to that server's own LastError.
++	if ws, _, ok := strings.Cut(key, "\x00"); ok && ws != d.ws {
++		return nil
++	}
++	c, e := d.capture(ctx, key, cfg, sc, inst, gen, fence)
+ 	if e != nil {
+ 		r.noteManagedFailure(e)
+ 		return nil
+@@ -33,12 +39,13 @@ func sameDiscoveryOwner(a, b *catalogCapture) bool {
+ 		return a == b
+ 	}
+ 	x, y := *a, *b
++	x.observed, y.observed = catalogObservedSlot{}, catalogObservedSlot{}
+ 	x.LiveFence = 0
+ 	y.LiveFence = 0
+ 	return x == y
+ }
+-func (s *server) flushManaged(d *CatalogParticipantSet, ticket catalogWriteTicket) error {
+-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
++func (s *server) flushManaged(parent context.Context, d *CatalogParticipantSet, ticket catalogWriteTicket) error {
++	ctx, cancel := context.WithTimeout(parent, 2*time.Second)
+ 	defer cancel()
+ 	r := s.registry
+ 	seq, tr := r.sampleProjectTrust()
+@@ -124,19 +131,22 @@ func (s *server) flushManaged(d *CatalogParticipantSet, ticket catalogWriteTicke
+ 	return nil
+ }
+ func (j rootJournal) retireEmpty(ctx context.Context, c catalogCapture, guard func() (func(), error)) error {
+-	g, e := j.docs.forWork()
++	g, x, e := j.acquireWork(ctx, -2)
+ 	if e != nil {
+ 		return e
+ 	}
+ 	defer g.close()
++	defer x.lock.Close()
+ 	if !g.permit(c, false) {
+ 		return errAuthorityFenced
+ 	}
+-	x, e := j.open(ctx)
++	now, e := x.observed(c.Workspace, c.ID)
+ 	if e != nil {
+ 		return e
+ 	}
+-	defer x.lock.Close()
++	if c.observed.root == "" || now != c.observed {
++		return errAuthorityFenced
++	}
+ 	if guard != nil {
+ 		u, e := guard()
+ 		if e != nil {
+@@ -169,13 +179,17 @@ func (j rootJournal) retireEmpty(ctx context.Context, c catalogCapture, guard fu
+ 		return j.fs.ConfirmCatalogAbsent(rel)
+ 	}
+ 	desc := s[4].([]any)
+-	if !matchesOwner(desc, c) {
++	// Current binding authority validated the fresh empty. The independently
++	// authenticated prior Root descriptor supplies the obligation, not a grant.
++	kind := desc[0].(int)
++	historical := catalogCapture{Workspace: c.Workspace, ID: c.ID, Kind: kind, ScopeKey: desc[1].(string), ScopeInc: desc[2].(string), BindEpoch: desc[3].(string), Projection: desc[4].(string), LegacyFP: desc[5].(string), BindingDigest: desc[6].(string), TrustInc: desc[10].(string), TrustEpoch: desc[11].(string), TrustState: desc[12].(int)}
++	if !g.permit(historical, true) {
+ 		return errAuthorityFenced
+ 	}
+-	lane := 6 + c.Kind
++	lane := 6 + kind
+ 	if s[lane] == nil {
+-		stamp := g.byKind[c.Kind].t.current
+-		if e = x.r.arm(s, c.Kind, 0, stamp, stamp); e != nil {
++		stamp := g.byKind[kind].t.current
++		if e = x.r.arm(s, kind, 0, stamp, stamp); e != nil {
+ 			return e
+ 		}
+ 		cl := s[lane].([]any)
+diff --git a/internal/mcp/catalog_scope.go b/internal/mcp/catalog_scope.go
+index d40b3e406c2028627b709eadfe7ce73a06a68f85..004310834c77804a7c89cb80acab4783ed359ab0 100644
+--- a/internal/mcp/catalog_scope.go
++++ b/internal/mcp/catalog_scope.go
+@@ -170,7 +170,7 @@ func (s *scopeTableV2) prepare(oldDoc, newDoc string, old, next map[string]Confi
+ 		return errAuthorityUnknown
+ 	}
+ 	if s.current != oldDoc {
+-		return ErrConfigConflict
++		return errAuthorityUnknown
+ 	}
+ 	if !hx(newDoc, 64) || len(next) > MaxServers || len(old) != len(s.rows) {
+ 		return errAuthorityUnknown
+@@ -298,7 +298,11 @@ func (p *catalogDocPair) acquire(recoveryKind int, partial bool) (*docLeasePair,
+ 	}
+ 	l := &docLeasePair{order: [2]int{0, 1}, workspace: p[0].executionWorkspace}
+ 	if src := p[0].trust; src != nil {
+-		l.trust, l.trustErr = src.Hold(context.Background())
++		l.trust, l.trustErr = src.TryHold(context.Background())
++		if errors.Is(l.trustErr, safefs.ErrCatalogContention) {
++			l.close()
++			return nil, l.trustErr
++		}
+ 	}
+ 
+ 	if p[1].key < p[0].key {
+@@ -308,7 +312,7 @@ func (p *catalogDocPair) acquire(recoveryKind int, partial bool) (*docLeasePair,
+ 	for _, k := range l.order {
+ 		s, e := p[k].readFor(k == recoveryKind)
+ 		if e != nil {
+-			if partial && k != recoveryKind {
++			if partial && k != recoveryKind && !errors.Is(e, safefs.ErrCatalogContention) {
+ 				failures = append(failures, e)
+ 				continue
+ 			}
+@@ -427,7 +431,7 @@ func (s scopeProofSource) readFor(recovery bool) (lockedScope, error) {
+ 	if e == nil {
+ 		t, e = readScopeV2(b, s.key)
+ 	}
+-	if e == nil && (t.kind != s.kind || t.quarantine != 0 || t.prep != nil && !recovery) {
++	if e == nil && (scopeVolatile.Denied(t.key, t.inc) || t.kind != s.kind || t.quarantine != 0 || t.prep != nil && !recovery) {
+ 		e = errAuthorityUnknown
+ 	}
+ 	if e != nil {
+@@ -461,8 +465,7 @@ func (s scopeProofSource) readFor(recovery bool) (lockedScope, error) {
+ 		// This was a verified settled table. A directly observed unmatched
+ 		// document is not a reversible formatting guess: preserve rows and
+ 		// fence this incarnation persistently; no automatic owner repair.
+-		t.quarantine = 1
+-		er := (lockedScope{l, t}).persist()
++		er := fenceScope(lockedScope{l, t})
+ 		l.Close()
+ 		return lockedScope{}, errors.Join(errAuthorityUnknown, er)
+ 	}
+diff --git a/internal/mcp/catalog_scope_transaction.go b/internal/mcp/catalog_scope_transaction.go
+index 8ed33984106f9919bccae26e782842c0f3c4c1df..db7b543074f67332ef09c12a9069f361ecdf5aff 100644
+--- a/internal/mcp/catalog_scope_transaction.go
++++ b/internal/mcp/catalog_scope_transaction.go
+@@ -31,11 +31,12 @@ func (j rootJournal) saveScope(ctx context.Context, target []byte, expected stri
+ 	if e != nil {
+ 		return before("validate", e)
+ 	}
+-	guards, e := j.docs.hold()
++	guards, x, e := j.acquireWork(ctx, -1)
+ 	if e != nil {
+ 		return before("document-locks", e)
+ 	}
+ 	defer guards.close()
++	defer x.lock.Close()
+ 	l := guards.byKind[0]
+ 	t := l.t
+ 	old, oldDigest, e := readBoundedScopeDocument(src.doc)
+@@ -53,11 +54,6 @@ func (j rootJournal) saveScope(ctx context.Context, target []byte, expected stri
+ 	q := t.prep
+ 	txn := unum(q.txn)
+ 	p.Transaction = t.inc + ":" + q.txn
+-	x, e := j.open(ctx)
+-	if e != nil {
+-		return before("root-lock", e)
+-	}
+-	defer x.lock.Close()
+ 	// Compute the whole in-memory bounded local root delta before persisting
+ 	// any prepare. Pending retirement in an affected lane is not overwritten.
+ 	for _, v := range x.r.slots {
+@@ -162,11 +158,12 @@ func (j rootJournal) reconcileScopeKind(ctx context.Context, k int) error {
+ 	if j.docs == nil {
+ 		return errNoDeploymentGate
+ 	}
+-	g, e := j.docs.holdFor(k)
++	g, x, e := j.acquireWork(ctx, k)
+ 	if e != nil {
+ 		return e
+ 	}
+ 	defer g.close()
++	defer x.lock.Close()
+ 	l := g.byKind[k]
+ 	t := l.t
+ 	if t.prep == nil {
+@@ -187,11 +184,6 @@ func (j rootJournal) reconcileScopeKind(ctx context.Context, k int) error {
+ 	if present {
+ 		doc = chash(append([]byte("lc.catalog.config.v2\x00\x01"), raw...))
+ 	}
+-	x, e := j.open(ctx)
+-	if e != nil {
+-		return e
+-	}
+-	defer x.lock.Close()
+ 	switch t.state {
+ 	case 1:
+ 		if doc != q.prev {
+diff --git a/internal/mcp/catalog_scope_writer.go b/internal/mcp/catalog_scope_writer.go
+index 142b45170d9779e6750ae1748f26302114248278..6d233cb5c89eb4941e8e2dfde263fbed3c1dfddd 100644
+--- a/internal/mcp/catalog_scope_writer.go
++++ b/internal/mcp/catalog_scope_writer.go
+@@ -11,6 +11,17 @@ import (
+ 
+ // Resolve legacy compatibility aliases only when the original physically named
+ // scope is not enrolled. Existing enrolled files are always descriptor-read.
++var scopeVolatile safefs.CatalogProcessFences
++
++func fenceScope(l lockedScope) error {
++	l.t.quarantine = 1
++	e := l.persist()
++	if e != nil {
++		scopeVolatile.Remember(l.t.key, l.t.inc)
++	}
++	return errors.Join(errAuthorityUnknown, e)
++}
++
+ func scopeWriteTarget(abs string) (string, error) {
+ 	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
+ 		parent, e := filepath.EvalSymlinks(filepath.Dir(abs))
+@@ -88,7 +99,7 @@ func writeEnrolledScopeKind(ctx context.Context, path string, target []byte, exp
+ 	if e != nil {
+ 		return rej("incompatible-or-unverified-scope", e)
+ 	}
+-	if filepath.Base(path) != "mcp.json" || (wantKind >= 0 && s.kind != wantKind) || s.quarantine != 0 || s.prep != nil {
++	if filepath.Base(path) != "mcp.json" || (wantKind >= 0 && s.kind != wantKind) || s.quarantine != 0 || scopeVolatile.Denied(s.key, s.inc) {
+ 		return rej("unknown-scope", errAuthorityUnknown)
+ 	}
+ 	f, e := safefs.PinCatalogDocument(path)
+@@ -105,11 +116,19 @@ func writeEnrolledScopeKind(ctx context.Context, path string, target []byte, exp
+ 	oldEntries := map[string]Config{}
+ 	if present {
+ 		actual = configDigest(old)
++		prev = chash(append([]byte("lc.catalog.config.v2\x00\x01"), old...))
++	}
++	if (s.prep == nil && prev != s.current) || (s.prep != nil && prev != s.prep.prev && prev != s.prep.target) {
++		return rej("observed-scope-drift", fenceScope(lockedScope{l, s}))
++	}
++	if s.prep != nil {
++		return rej("pending-scope", errAuthorityUnknown)
++	}
++	if present {
+ 		oldEntries, e = parseConfigBytes(old)
+ 		if e != nil {
+ 			return rej("old-config", e)
+ 		}
+-		prev = chash(append([]byte("lc.catalog.config.v2\x00\x01"), old...))
+ 	}
+ 	if actual != expected {
+ 		return true, p, p.Conflict(ErrConfigConflict)
+diff --git a/internal/mcp/registry.go b/internal/mcp/registry.go
+index 0782a430ffddfaa8731ccdf7c0e693dfac602cef..18ddb7e4216d174930e3087a957eb81bc955ee49 100644
+--- a/internal/mcp/registry.go
++++ b/internal/mcp/registry.go
+@@ -1121,6 +1121,7 @@ func (r *Registry) server(id, workspace string) (*server, error) {
+ // one the project file shadows while untrusted, starts from its global entry as if the project file
+ // did not exist.
+ func (r *Registry) Start(ctx context.Context, id, workspace string) (Status, error) {
++	ctx = safefs.WithCatalogRetry(ctx)
+ 	srv, err := r.server(id, workspace)
+ 	if err != nil {
+ 		return Status{}, err
+@@ -1270,7 +1271,7 @@ func (r *Registry) States(workspace string) ([]ServerState, error) {
+ 				entry.lastErr = diag
+ 			}
+ 		}
+-		if entry.lastErr == "" && (r.liveOnly.Load() || r.managed.Load() != nil) {
++		if entry.lastErr == "" && workspace == r.workspace && (r.liveOnly.Load() || r.managed.Load() != nil) {
+ 			entry.lastErr = r.catalogHealthDiagnostic()
+ 		}
+ 		snapshots = append(snapshots, entry)
+@@ -1340,11 +1341,17 @@ func (r *Registry) tracked(workspace, id string) *server {
+ }
+ 
+ func (r *Registry) RefreshTools(ctx context.Context, id, workspace string) ([]Tool, error) {
++	ctx = safefs.WithCatalogRetry(ctx)
+ 	srv, err := r.server(id, workspace)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	r.managedTrigger(ctx)
++	if e := r.managedTrigger(ctx); errors.Is(e, safefs.ErrCatalogContention) {
++		return nil, e
++	}
++	if e := ctx.Err(); e != nil {
++		return nil, e
++	}
+ 	return srv.refreshTools(ctx)
+ }
+ 
+@@ -2062,7 +2069,10 @@ func SaveConfigCAS(path string, servers map[string]Config, expected string) (str
+ func SaveProjectConfigCAS(path string, servers map[string]Config, expected string) (string, error) {
+ 	return saveScopeCAS(path, servers, expected, true)
+ }
+-func saveScopeCAS(path string, servers map[string]Config, expectedDigest string, project bool) (digest string, retErr error) {
++func saveScopeCAS(path string, servers map[string]Config, expectedDigest string, project bool) (string, error) {
++	return safefs.RetryUnpublishedCatalogSave(context.Background(), func() (string, error) { return saveScopeCASOnce(path, servers, expectedDigest, project) })
++}
++func saveScopeCASOnce(path string, servers map[string]Config, expectedDigest string, project bool) (digest string, retErr error) {
+ 	p := safefs.NewPublication(path, expectedDigest, "")
+ 	// A validation, lock or CAS failure before PublishDocument cannot have
+ 	// changed the target or detached a live resource for this invocation.
+@@ -2140,6 +2150,13 @@ func saveScopeCAS(path string, servers map[string]Config, expectedDigest string,
+ 	}
+ 	defer unlock()
+ 
++	if used, q, e := writeEnrolledScope(context.Background(), abs, raw, expectedDigest); used {
++		prepublish = false
++		if e != nil {
++			return "", e
++		}
++		return q.Target, nil
++	}
+ 	b, there, rerr := boundedScopeBytes(abs)
+ 	if rerr != nil {
+ 		return "", rerr
+@@ -2152,12 +2169,6 @@ func saveScopeCAS(path string, servers map[string]Config, expectedDigest string,
+ 		return "", ErrConfigConflict
+ 	}
+ 	prepublish = false
+-	if used, q, e := writeEnrolledScope(context.Background(), abs, raw, expectedDigest); used {
+-		if e != nil {
+-			return "", e
+-		}
+-		return q.Target, nil
+-	}
+ 	p, err = safefs.PublishDocument(p, raw)
+ 	if err != nil {
+ 		return "", err
+diff --git a/internal/mcp/session.go b/internal/mcp/session.go
+index 129c64a6ccd7067bd0c89d3408aca5cce9b0ee44..c469c8e344539686f6c86d5c463b71b3ba45c559 100644
+--- a/internal/mcp/session.go
++++ b/internal/mcp/session.go
+@@ -5,6 +5,7 @@ import (
+ 	"encoding/json"
+ 	"errors"
+ 	"fmt"
++	"github.com/edynasty/LumenCortex/internal/safefs"
+ 	"io"
+ 	"net"
+ 	"os/exec"
+@@ -607,7 +608,8 @@ func (s *server) finishStart(ctx context.Context, done chan struct{}, cfg Config
+ 	}
+ 	defer releaseReservation()
+ 
+-	origin := s.captureDiscovery(cfg, gen, 0)
++	ctx = safefs.WithCatalogRetry(ctx)
++	origin := s.captureDiscovery(ctx, cfg, gen, 0)
+ 	started, err := s.start(ctx, cfg, workspace, gen)
+ 
+ 	if errors.Is(err, shell.ErrCleanup) && s.registry != nil {
+@@ -764,7 +766,7 @@ func (s *server) finishStart(ctx context.Context, done chan struct{}, cfg Config
+ 	}
+ 	if !pendingInvalid {
+ 		if shouldPersistStartup {
+-			_ = s.flushCatalogPersistence(startTicket)
++			_ = s.flushCatalogPersistenceContext(ctx, startTicket)
+ 		} else if waitRetireCh != nil {
+ 			_ = s.waitAndFlushRetirement(waitRetireCh, startTicket)
+ 		}
+@@ -936,7 +938,7 @@ func (s *server) ensureAutoRefreshLocked(instanceID, gen uint64) {
+ 
+ // startFetchLocked allocates and launches one new shared catalog fetch under s.mu after the caller
+ // has verified capacity (len(s.inFlightFetches) < maxInFlightCatalogFetches). Caller holds s.mu.
+-func (s *server) startFetchLocked(client session, instanceID, gen uint64, cfg Config) *catalogRefreshOp {
++func (s *server) startFetchLocked(ctx context.Context, client session, instanceID, gen uint64, cfg Config) *catalogRefreshOp {
+ 	lctx := s.ensureLifecycleCtxLocked()
+ 	s.nextFetchSeq++
+ 	op := &catalogRefreshOp{
+@@ -953,7 +955,7 @@ func (s *server) startFetchLocked(client session, instanceID, gen uint64, cfg Co
+ 	}
+ 	s.inFlightFetches[op] = struct{}{}
+ 	s.broadcastFetchChangedLocked()
+-	go s.runSharedFetch(lctx, client, op)
++	go s.runSharedFetch(safefs.InheritCatalogRetry(lctx, ctx), client, op)
+ 	return op
+ }
+ 
+@@ -993,7 +995,7 @@ func (s *server) acquireOrStartFetch(ctx context.Context, client session, instan
+ 			return op, minFetchSeq, nil
+ 		}
+ 		if len(s.inFlightFetches) < maxInFlightCatalogFetches {
+-			op := s.startFetchLocked(client, instanceID, gen, cfg)
++			op := s.startFetchLocked(ctx, client, instanceID, gen, cfg)
+ 			s.mu.Unlock()
+ 			return op, minFetchSeq, nil
+ 		}
+@@ -1039,9 +1041,9 @@ func (s *server) runSharedFetch(lifecycleCtx context.Context, client session, op
+ 	}()
+ 
+ 	stepCtx, stepCancel := context.WithTimeout(lifecycleCtx, DefaultCatalogTimeout)
+-	origin := s.captureDiscovery(op.cfg, op.gen, op.fetchSeq)
++	defer stepCancel()
++	origin := s.captureDiscovery(stepCtx, op.cfg, op.gen, op.fetchSeq)
+ 	tools, err := fetchClientTools(stepCtx, client)
+-	stepCancel()
+ 
+ 	var trustSeq uint64
+ 	var trusted bool
+@@ -1213,7 +1215,7 @@ func (s *server) runSharedFetch(lifecycleCtx context.Context, client session, op
+ 	}
+ 
+ 	if shouldPersist {
+-		op.persistErr = s.flushCatalogPersistence(ticket)
++		op.persistErr = s.flushCatalogPersistenceContext(stepCtx, ticket)
+ 	} else if waitRetireCh != nil {
+ 		op.persistErr = s.waitAndFlushRetirement(waitRetireCh, ticket)
+ 	}
+@@ -1418,6 +1420,9 @@ func (s *server) waitAndFlushRetirement(waitCh <-chan struct{}, ticket catalogWr
+ // re-evaluates the single unified predicate, executes either checked retirement (empty) or atomic
+ // Rename (non-empty), and advances disk commit witnesses and server persisted revisions atomically.
+ func (s *server) flushCatalogPersistence(ticket catalogWriteTicket) error {
++	return s.flushCatalogPersistenceContext(context.Background(), ticket)
++}
++func (s *server) flushCatalogPersistenceContext(ctx context.Context, ticket catalogWriteTicket) error {
+ 	ended := false
+ 	endWaiterLocked := func() {
+ 		if !ended {
+@@ -1441,7 +1446,7 @@ func (s *server) flushCatalogPersistence(ticket catalogWriteTicket) error {
+ 	}
+ 
+ 	if d := s.registry.managed.Load(); d != nil {
+-		return s.flushManaged(d, ticket)
++		return s.flushManaged(ctx, d, ticket)
+ 	}
+ 	if s.registry.liveOnly.Load() {
+ 		return nil
+diff --git a/internal/safefs/catalog_document.go b/internal/safefs/catalog_document.go
+index 0b5c07e104e3f87ec2ae6797baf9cf06d95367cd..af5904c3c51d80fda3c7af5026e24ddf1b901913 100644
+--- a/internal/safefs/catalog_document.go
++++ b/internal/safefs/catalog_document.go
+@@ -31,6 +31,85 @@ func CatalogDocumentAddress(doc, role string) (meta, key string, err error) {
+ 	meta = filepath.Join(home, "lumencortex", "catalog-authorities-v2", role, key)
+ 	return meta, key, nil
+ }
++
++// CanonicalCatalogDirectory resolves a configured application-directory spelling,
++// including a missing suffix below a verified existing directory. It never follows
++// a document leaf, treats a dangling alias as absent, or creates any entry.
++func CanonicalCatalogDirectory(dir string) (string, error) {
++	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
++		return "", ErrCatalogIdentity
++	}
++	p := dir
++	var tail []string
++	for {
++		resolved, err := filepath.EvalSymlinks(p)
++		if err == nil {
++			info, er := os.Stat(resolved)
++			if er != nil {
++				return "", er
++			}
++			if !info.IsDir() {
++				return "", ErrCatalogIdentity
++			}
++			for i := len(tail) - 1; i >= 0; i-- {
++				resolved = filepath.Join(resolved, tail[i])
++			}
++			return resolved, nil
++		}
++		if !errors.Is(err, os.ErrNotExist) {
++			return "", err
++		}
++		if _, le := os.Lstat(p); !errors.Is(le, os.ErrNotExist) {
++			if le != nil {
++				return "", le
++			}
++			return "", ErrCatalogIdentity
++		}
++		up := filepath.Dir(p)
++		if up == p {
++			return "", err
++		}
++		tail = append(tail, filepath.Base(p))
++		p = up
++	}
++}
++
++// PinCatalogAliasParticipant does not derive authority from a path alias. The caller
++// already selected a document. Pin its physical parent before a publication and
++// compare that same directory descriptor plus fixed entry name with the receipt.
++func PinCatalogAliasParticipant(path string) (*os.File, string, error) {
++	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
++		return nil, "", ErrCatalogIdentity
++	}
++	dir, err := CanonicalCatalogDirectory(filepath.Dir(path))
++	if err != nil {
++		return nil, "", err
++	}
++	file, err := os.Open(dir)
++	if err != nil {
++		return nil, "", err
++	}
++	info, err := file.Stat()
++	if err != nil || !info.IsDir() {
++		file.Close()
++		return nil, "", ErrCatalogIdentity
++	}
++	return file, filepath.Base(path), nil
++}
++func SameCatalogParticipant(held *os.File, name, path string) bool {
++	if held == nil || name == "" || name != filepath.Base(path) {
++		return false
++	}
++	other, otherName, e := PinCatalogAliasParticipant(path)
++	if e != nil {
++		return false
++	}
++	defer other.Close()
++	a, e := held.Stat()
++	b, f := other.Stat()
++	return otherName == name && e == nil && f == nil && os.SameFile(a, b)
++}
++
+ func CatalogParticipantExists(meta string) (bool, error) {
+ 	st, e := os.Lstat(meta)
+ 	if errors.Is(e, os.ErrNotExist) {
+diff --git a/internal/safefs/catalog_lock_unix.go b/internal/safefs/catalog_lock_unix.go
+index f82b9aa66f5d8d35ebf3acb705514cf90a3c39ad..ebfb5580c8eec00e182f221e5d3f9425328d649d 100644
+--- a/internal/safefs/catalog_lock_unix.go
++++ b/internal/safefs/catalog_lock_unix.go
+@@ -432,6 +432,9 @@ func (r *Root) TryCatalogLease(path string, bootstrap, stage bool) (*CatalogLeas
+ 		return failed(err)
+ 	}
+ 	if err = unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); err != nil {
++		if !bootstrap && !stage && (name == "root.lock" || name == "scope.lock" || name == "trust.lock") && (errors.Is(err, unix.EWOULDBLOCK) || errors.Is(err, unix.EAGAIN)) {
++			err = errors.Join(ErrCatalogContention, err)
++		}
+ 		return failed(err)
+ 	}
+ 	if err = exactCatalogFile(pfd, name, fd); err != nil {
+diff --git a/internal/safefs/catalog_retry.go b/internal/safefs/catalog_retry.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..5e563064ba7332b5e7568c4c816728d52615bf1b
+--- /dev/null
++++ b/internal/safefs/catalog_retry.go
+@@ -0,0 +1,129 @@
++package safefs
++
++import (
++	"context"
++	"errors"
++	"sync"
++	"time"
++)
++
++// Only contended stable participant descriptors carry this classification.
++// Staging/bank leases, invalid identities, writes and unknown outcomes never do.
++var ErrCatalogContention = errors.New("catalog authority lease is busy")
++
++// Retry only a typed before-target refusal. It may be retried only after the
++// whole invocation returns and releases its cooperative/participant locks.
++func RetryUnpublishedCatalogSave(ctx context.Context, once func() (string, error)) (string, error) {
++	var digest string
++	var original error
++	e := RetryCatalogContention(ctx, func() error {
++		digest, original = once()
++		if errors.Is(original, ErrSaveUnpublished) && errors.Is(original, ErrCatalogContention) {
++			return original
++		}
++		return nil
++	})
++	if e != nil {
++		return "", e
++	}
++	return digest, original
++}
++
++type retryKey struct{}
++type retryBudget struct {
++	mu    sync.Mutex
++	until time.Time
++}
++
++func WithCatalogRetry(ctx context.Context) context.Context {
++	if _, ok := ctx.Value(retryKey{}).(*retryBudget); ok {
++		return ctx
++	}
++	return context.WithValue(ctx, retryKey{}, &retryBudget{})
++}
++func InheritCatalogRetry(worker, caller context.Context) context.Context {
++	return context.WithValue(worker, retryKey{}, WithCatalogRetry(caller).Value(retryKey{}))
++}
++
++// Attempt must unwind every acquired authority lock on contention and must
++// not have begun a target effect. Its read-set is rebuilt on every attempt.
++func RetryCatalogContention(ctx context.Context, attempt func() error) error {
++	ctx = WithCatalogRetry(ctx)
++	b := ctx.Value(retryKey{}).(*retryBudget)
++	delay := 5 * time.Millisecond
++	for {
++		if e := ctx.Err(); e != nil {
++			return e
++		}
++		e := attempt()
++		if !errors.Is(e, ErrCatalogContention) {
++			return e
++		}
++		b.mu.Lock()
++		if b.until.IsZero() {
++			b.until = time.Now().Add(time.Second)
++		}
++		until := b.until
++		b.mu.Unlock()
++		if d, ok := ctx.Deadline(); ok && d.Before(until) {
++			until = d
++		}
++		left := time.Until(until)
++		if left <= 0 {
++			if ctx.Err() != nil {
++				return ctx.Err()
++			}
++			return e
++		}
++		pause := min(left, delay)
++		tm := time.NewTimer(pause)
++		select {
++		case <-ctx.Done():
++			tm.Stop()
++			return ctx.Err()
++		case <-tm.C:
++		}
++		if time.Now().After(until) {
++			if ctx.Err() != nil {
++				return ctx.Err()
++			}
++			return e
++		}
++		delay = min(40*time.Millisecond, delay*2)
++	}
++}
++
++// CatalogProcessFences remembers a positively observed but not positively
++// durable failure for the lifetime of this process. The fixed bound never evicts
++// an uncertain incarnation: saturation denies this whole role until restart.
++// This is NOT a persistent grant, repair or cross-restart continuity claim.
++type CatalogProcessFences struct {
++	mu   sync.Mutex
++	ids  map[string]bool
++	full bool
++}
++
++func (f *CatalogProcessFences) Remember(key, inc string) {
++	f.mu.Lock()
++	defer f.mu.Unlock()
++	if f.full {
++		return
++	}
++	if f.ids == nil {
++		f.ids = make(map[string]bool)
++	}
++	s := key + ":" + inc
++	if f.ids[s] {
++		return
++	}
++	if len(f.ids) >= 256 {
++		f.full = true
++		return
++	}
++	f.ids[s] = true
++}
++func (f *CatalogProcessFences) Denied(key, inc string) bool {
++	f.mu.Lock()
++	defer f.mu.Unlock()
++	return f.full || f.ids[key+":"+inc]
++}
+diff --git a/runtime/catalog_eng_remediation_test.go b/runtime/catalog_eng_remediation_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..81fcd2c04b1d473cb3b7f59f3f2fe9fd48372781
+--- /dev/null
++++ b/runtime/catalog_eng_remediation_test.go
+@@ -0,0 +1,192 @@
++//go:build linux || darwin
++
++package runtime
++
++import (
++	"context"
++	"errors"
++	"github.com/edynasty/LumenCortex/config"
++	"github.com/edynasty/LumenCortex/internal/mcp"
++	"github.com/edynasty/LumenCortex/internal/safefs"
++	"os"
++	"path/filepath"
++	"testing"
++	"time"
++)
++
++func TestEngRem03FreshEmptyHistoricalImage(t *testing.T) {
++	ctx := context.Background()
++
++	t.Run("ExposureEdit", func(t *testing.T) {
++		z := e22setup(t)
++		eng := e22open(t, z.ws, true)
++		e22start(t, eng)
++		if err := eng.MCPStop(ctx, "", "owned"); err != nil {
++			t.Fatal(err)
++		}
++		modified := z.cfg
++		modified.Name = "exposure-only-rename"
++		if err := eng.MCPUpsertConfigScope(mcp.ScopeGlobal, modified); err != nil {
++			t.Fatal(err)
++		}
++		e22file(t, filepath.Join(z.svc, "offers"), nil)
++		st, err := eng.MCPStart(ctx, "", "owned")
++		if err != nil {
++			t.Fatalf("MCPStart failed unexpectedly: %v", err)
++		}
++		if st.Tools != 0 {
++			t.Fatalf("expected 0 live tools, got %d", st.Tools)
++		}
++		if _, er := os.Stat(z.image); !errors.Is(er, os.ErrNotExist) {
++			t.Fatalf("exact historical image not retired: %v", er)
++		}
++		states, er := eng.MCPServerStates(ctx, "")
++		if er != nil || len(states) != 1 || states[0].LastError != "" {
++			t.Fatal(states, er)
++		}
++		e22close(t, eng)
++		eng = e22open(t, z.ws, true)
++		defer e22close(t, eng)
++		if _, er = os.Stat(z.image); !errors.Is(er, os.ErrNotExist) {
++			t.Fatal("restart", er)
++		}
++	})
++	t.Run("GlobalToProjectShadow", func(t *testing.T) {
++		z := e22setup(t)
++		eng := e22open(t, z.ws, true)
++		e22start(t, eng)
++		if err := eng.MCPStop(ctx, "", "owned"); err != nil {
++			t.Fatal(err)
++		}
++		ps := filepath.Join(z.base, "proj-empty-svc")
++		e22mkdir(t, ps)
++		e22file(t, filepath.Join(ps, "offers"), nil)
++		e22file(t, filepath.Join(ps, "requests"), nil)
++		projCfg := z.cfg
++		projCfg.Env = map[string]string{"LC_TEST_CATALOG22_SERVICE": ps}
++		if err := eng.MCPUpsertConfigScope(mcp.ScopeProject, projCfg); err != nil {
++			t.Fatal(err)
++		}
++		if _, err := config.Save(z.trust, config.File{TrustedWorkspaces: []string{z.ws}}, config.Digest(e22raw(t, z.trust))); err != nil {
++			t.Fatal(err)
++		}
++		st, err := eng.MCPStart(ctx, "", "owned")
++		if err != nil {
++			t.Fatalf("MCPStart failed unexpectedly: %v", err)
++		}
++		if st.Tools != 0 {
++			t.Fatalf("expected 0 tools from shadowed empty project server, got %d", st.Tools)
++		}
++		if _, er := os.Stat(z.image); !errors.Is(er, os.ErrNotExist) {
++			t.Fatalf("exact historical image not retired: %v", er)
++		}
++		states, er := eng.MCPServerStates(ctx, "")
++		if er != nil || len(states) != 1 || states[0].LastError != "" {
++			t.Fatal(states, er)
++		}
++		e22close(t, eng)
++		eng = e22open(t, z.ws, true)
++		defer e22close(t, eng)
++		if _, er = os.Stat(z.image); !errors.Is(er, os.ErrNotExist) {
++			t.Fatal("restart", er)
++		}
++	})
++}
++func TestEngRem04RefreshContendedRoot(t *testing.T) {
++	for _, mode := range []string{"transient", "sustained", "cancel"} {
++		t.Run(mode, func(t *testing.T) {
++			ctx := context.Background()
++			z := e22setup(t)
++			eng := e22open(t, z.ws, true)
++			defer e22close(t, eng)
++			e22start(t, eng)
++			fs, e := safefs.Open(z.root)
++			if e != nil {
++				t.Fatal(e)
++			}
++			defer fs.Close()
++			lease, e := fs.TryCatalogLease("v2/.meta/root.lock", false, false)
++			if e != nil {
++				t.Fatal(e)
++			}
++			e22file(t, filepath.Join(z.svc, "offers"), []byte("beta"))
++			var cancel context.CancelFunc
++			if mode == "cancel" {
++				ctx, cancel = context.WithTimeout(ctx, 45*time.Millisecond)
++				defer cancel()
++			}
++			released := make(chan struct{})
++			if mode == "transient" {
++				go func() { time.Sleep(80 * time.Millisecond); lease.Close(); close(released) }()
++			}
++			start := time.Now()
++			tools, e := eng.MCPRefreshTools(ctx, "", "owned")
++			elapsed := time.Since(start)
++			if mode == "transient" {
++				<-released
++				if e != nil || len(tools) != 1 || tools[0].Name != "beta" {
++					t.Fatal(tools, e)
++				}
++			} else {
++				lease.Close()
++				if mode == "sustained" && (!errors.Is(e, safefs.ErrCatalogContention) || elapsed < 900*time.Millisecond || elapsed > 1500*time.Millisecond) {
++					t.Fatal(elapsed, e)
++				}
++				if mode == "cancel" && (!errors.Is(e, context.DeadlineExceeded) || elapsed > 400*time.Millisecond) {
++					t.Fatal(elapsed, e)
++				}
++			}
++		})
++	}
++}
++func TestEngRem07AuxiliaryWorkspaceIsolation(t *testing.T) {
++	ctx := context.Background()
++	z := e22setup(t)
++	eng := e22open(t, z.ws, true)
++	e22start(t, eng)
++
++	// Confirm healthy primary state first.
++	statesBefore, err := eng.MCPServerStates(ctx, "")
++	if err != nil || len(statesBefore) != 1 || statesBefore[0].LastError != "" {
++		t.Fatalf("expected clean state before aux worktree start: %+v err=%v", statesBefore, err)
++	}
++
++	ws2 := filepath.Join(z.base, "aux-worktree")
++	e22mkdir(t, ws2)
++	if _, err := eng.mcpRegistry.Start(ctx, "owned", ws2); err != nil {
++		t.Fatalf("aux worktree start failed: %v", err)
++	}
++	statesAfter, err := eng.MCPServerStates(ctx, "")
++	if err != nil || len(statesAfter) != 1 {
++		t.Fatalf("statesAfter=%+v err=%v", statesAfter, err)
++	}
++	if statesAfter[0].LastError != "" {
++		t.Fatal("primary diagnostic", statesAfter[0].LastError)
++	}
++	aux, er := eng.mcpRegistry.States(ws2)
++	if er != nil || len(aux) != 1 || aux[0].LastError != "" {
++		t.Fatal(aux, er)
++	}
++	// An actual auxiliary transport/list failure remains with that operation,
++	// without overwriting the existing primary server state.
++	broken := filepath.Join(z.base, "aux-failing")
++	e22mkdir(t, broken)
++	offers := filepath.Join(z.svc, "offers")
++	if er = os.Rename(offers, offers+".saved"); er != nil {
++		t.Fatal(er)
++	}
++	_, failed := eng.mcpRegistry.Start(ctx, "owned", broken)
++	er = os.Rename(offers+".saved", offers)
++	if er != nil {
++		t.Fatal(er)
++	}
++	bad, er := eng.mcpRegistry.States(broken)
++	if er != nil || len(bad) != 1 || (failed == nil && bad[0].LastError == "") {
++		t.Fatal("missing auxiliary diagnostic", bad, failed, er)
++	}
++	primary, er := eng.MCPServerStates(ctx, "")
++	if er != nil || len(primary) != 1 || primary[0].LastError != "" {
++		t.Fatal(primary, er)
++	}
++	e22close(t, eng)
++}

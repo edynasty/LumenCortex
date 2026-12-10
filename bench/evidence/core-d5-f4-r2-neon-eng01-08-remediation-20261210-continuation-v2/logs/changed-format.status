@@ -1,0 +1,4 @@
+startedUTC=2026-12-10T02:13:26Z
+command=gofmt -l config/catalog_trust.go config/catalog_trust_transaction.go config/catalog_eng_remediation_test.go config/catalog_membership_boundary_test.go internal/daemon/config_coord.go internal/daemon/catalog_membership_boundary_test.go internal/mcp/catalog_eng_remediation_test.go 
+exit=0
+finishedUTC=2026-12-10T02:13:26Z

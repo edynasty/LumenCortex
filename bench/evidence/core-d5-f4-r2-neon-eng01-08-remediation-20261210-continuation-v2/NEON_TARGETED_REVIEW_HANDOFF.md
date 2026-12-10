@@ -1,0 +1,16 @@
+# D5 F4-R2 ENG01–08 — Targeted Neon handoff
+
+Scope: immutable successor for non-author review, not engineering acceptance or deployment approval. The Owner arranges the review; no reviewer has been dispatched. This continuation was performed by `local/combo/gpt-6.2-sol`; no independently recorded reasoning effort. Astra Max is the recorded author of the sealed predecessor patch, not of this continuation.
+
+Use [Candidate identity](CANDIDATE_IDENTITY.json) to check out the **source commit**, not the evidence-only successor commit. Verify `SHA256SUMS`, the changed-file and portable inventory, and the source tree. For the original ENG01–08 remediation, start with the sealed 180-entry predecessor bundle, whose manifest SHA-256 is `7d7596104f1bec6ab671f399040dbb902b05ceb9776b6a45d145e3a0e239e22c`. The preceding loose patch, original findings, mutation results and all execution logs remain unchanged. The predecessor patch and continuation are not separate independent approvals.
+
+## Targeted review order
+
+1. **ENG-02:** Verify the [revised boundary](ENG02_BOUNDED_MEMBERSHIP_CONTRACT.md), the actual `config.Save` and Daemon refusal/receipt/replay behavior, the tracked-member and healthy-Hold controls, and absence of a new grant or legacy fallback. Confirm that the distinguishable refusal does not modify the document. Permanently unreconstructable untracked identities still have no supported force-reset route.
+2. **ENG-05:** Inspect the existing drift fencing and the [defensive evidence](ENG05_REMAINING_VERIFICATION.md). Read prior receipts as historical. Verify the prepared Trust and committed retirement evidence remain intact, and that failed writes are not called durable. Original ENG05a/ENG05b and M1/M3 remain `NOT_RUN`; independent verification is open. No claim of detecting unobserved edits or of cross-restart fencing after failed storage.
+3. **Other ENG items:** Use the unchanged original closure matrix and sealed logs for ENG01/03/04/06/07/08. The continuation does not change the hardened authority, retirement, retry, release attribution, diagnostics routing or migration implementation beyond the scoped ENG-02 diagnostic. Use the [test receipt](ENG02_CONTRACT_TEST_RECEIPT.json) to distinguish exact continuation checks from original source-tree evidence.
+4. **Runtime:** Review is authorized despite `RUNTIME_REGRESSION_UNRESOLVED`. The [attribution report](RUNTIME_FAILURE_ATTRIBUTION.md) preserves both unfiltered failures and the inconclusive isolated control. Do not accept Runtime as a package, dismiss the assertion as a proven flake, or use filtered GREEN to close the integration gate.
+
+## Gates retained
+
+`D5_F4_R2_DEPLOYMENT_ADMISSION_BLOCKED`. [Remaining gates](REMAINING_GATES.json) distinguishes Hosted CI, whole-repository Normal/Race, native qualification, and HP2 integration. Offline Linux guest tests only cover the historical specialized selectors. No changes to F1–F3, HP2, P3-C, later stages, product branches or release state are authorized by this handoff.

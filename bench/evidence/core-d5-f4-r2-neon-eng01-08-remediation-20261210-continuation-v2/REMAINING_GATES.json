@@ -1,0 +1,36 @@
+{
+  "scope": "candidate publication for targeted independent review only",
+  "deployment": "D5_F4_R2_DEPLOYMENT_ADMISSION_BLOCKED",
+  "eng02": {
+    "status": "PLANNER_APPROVED_BOUNDED_LIMITATION_PENDING_INDEPENDENT_REVIEW",
+    "reasonCode": "GTA_OPAQUE_MEMBERSHIP_RECOVERY_LIMITATION",
+    "boundedContract": "ENG02_BOUNDED_MEMBERSHIP_CONTRACT.md",
+    "permanentlyUnrecoverableUntrackedIdentityProcedure": "QUALIFICATION_PREREQUISITE_NO_SUPPORTED_FORCE_RESET"
+  },
+  "eng05": {
+    "status": "INDEPENDENT_VERIFICATION_OPEN",
+    "defensiveReplacementEvidence": "ENG05_REMAINING_VERIFICATION.md",
+    "originalWitnesses": {"ENG05a": "NOT_RUN", "ENG05b": "NOT_RUN"},
+    "mutations": {"M1": "NOT_RUN", "M2": "HISTORICAL_BEHAVIORAL_KILL_ON_SEALED_PATCH", "M3": "NOT_RUN", "M4": "HISTORICAL_BEHAVIORAL_KILL_ON_SEALED_PATCH"},
+    "failedStorageWriteCrossRestartFence": "NOT_ESTABLISHED"
+  },
+  "runtime": {
+    "status": "RUNTIME_REGRESSION_UNRESOLVED",
+    "unfilteredNormal224": "TIMEOUT",
+    "unfilteredRace234": "TIMEOUT_AND_ASSERTION_FAIL",
+    "isolatedDiagnostic282": "ONE_PASS_EACH_BASELINE_AND_SEALED_PATCH_NOT_CAUSAL",
+    "blocksFinalIntegratedEngineeringAcceptance": true,
+    "blocksAuthorizedReadOnlyTargetedReview": false
+  },
+  "independentNeonReview": "PENDING_OWNER_ARRANGEMENT_NOT_DISPATCHED",
+  "hostedCI": "NOT_RUN_NO_WORKFLOW_DISPATCH",
+  "fullRepositoryNormal": "NOT_RUN",
+  "fullRepositoryRace": "NOT_RUN",
+  "nativeLinuxQualification": "NOT_RUN_OFFLINE_LINUX_GUEST_EVIDENCE_ONLY",
+  "nativeWindowsQualification": "NOT_RUN",
+  "deploymentUnderlayAndDurabilityQualification": "NOT_RUN",
+  "hp2Integration": "NOT_AUTHORIZED_NOT_RUN",
+  "historicalRun030": "NOT_RUN",
+  "historicalRun031": "NOT_RUN",
+  "mainMergeReleaseAndDeployment": "NOT_AUTHORIZED"
+}

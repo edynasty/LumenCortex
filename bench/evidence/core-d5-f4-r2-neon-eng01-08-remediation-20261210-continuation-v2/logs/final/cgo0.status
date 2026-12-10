@@ -1,0 +1,4 @@
+startedUTC=2026-12-10T02:18:46Z
+command=env CGO_ENABLED=0 go build ./cmd/lcx-go ./hostapi/... 
+exit=0
+finishedUTC=2026-12-10T02:18:50Z

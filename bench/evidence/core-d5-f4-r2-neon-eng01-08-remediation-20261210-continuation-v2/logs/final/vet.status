@@ -1,0 +1,4 @@
+startedUTC=2026-12-10T02:18:45Z
+command=go vet ./config ./internal/safefs ./internal/mcp ./internal/daemon ./runtime ./cmd/lcx-go 
+exit=0
+finishedUTC=2026-12-10T02:18:46Z

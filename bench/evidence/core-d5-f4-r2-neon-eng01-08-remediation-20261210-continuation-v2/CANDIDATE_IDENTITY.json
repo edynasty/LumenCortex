@@ -1,0 +1,214 @@
+{
+  "status": "SOURCE_FROZEN_PENDING_REMOTE_VERIFICATION",
+  "branch": "fix/core-d5-f4-r2-neon-eng01-08-remediation-20261210",
+  "sourceCommit": "1b43f0fddbd523f3b04af8b571750784263cb7b8",
+  "sourceTree": "172f628cccc67da22e3aa53d1818a0686de50821",
+  "parent": "6bdbb4fdafa552aa0b973e593836f8907f95f8ff",
+  "previouslyReviewedProduction": "3ff6cc881249d32097a5b91af4a3216881539df5",
+  "precedingLooseEvidence": {
+    "treeNotCommit": "0ade899c08892474ea0315417161d934008949a4",
+    "patchSHA256": "2783554c21191c7150e34e7676bb62ad48e0de53a1a1db14600d980089d85379",
+    "manifestSHA256": "7d7596104f1bec6ab671f399040dbb902b05ceb9776b6a45d145e3a0e239e22c",
+    "manifestPayloads": 180
+  },
+  "successorPatch": {
+    "path": "CANDIDATE_SOURCE.patch",
+    "sha256": "f52e1b13ea1d73ee89418393e30342171bfdffbab139277314e62961620be138",
+    "indexReplayTree": "172f628cccc67da22e3aa53d1818a0686de50821"
+  },
+  "portableManifest": {
+    "path": "PORTABLE_SOURCE_MANIFEST.json",
+    "sha256": "2634c336cbd75a8cd6e31c1b8c30a524fef1d2f66d1f630146d73f7685c7e540",
+    "entries": 2101
+  },
+  "trackedLeaves": 3772,
+  "changedPaths": 25,
+  "continuationDeltaPaths": [
+    "config/catalog_eng_remediation_test.go",
+    "config/catalog_membership_boundary_test.go",
+    "config/catalog_trust.go",
+    "config/catalog_trust_transaction.go",
+    "internal/daemon/catalog_membership_boundary_test.go",
+    "internal/daemon/config_coord.go",
+    "internal/mcp/catalog_eng_remediation_test.go"
+  ],
+  "delta": [
+    {
+      "path": "config/agents.go",
+      "oldBlob": "f4408dd6e2e4ba0c2f6f5bd7b607da11cb000c76",
+      "mode": "100644",
+      "blob": "f6f6658ee1bfd46f2d08d949117493571f08fa8c",
+      "sha256": "9a974e0a5ceee7cfedf399a8aab3051ccd18db6edb9c6e582889c97316bcd535"
+    },
+    {
+      "path": "config/catalog_eng_remediation_test.go",
+      "oldBlob": null,
+      "mode": "100644",
+      "blob": "ff6812a4282bfb3af40363b941782982db062a33",
+      "sha256": "00e0355c0fcd2cf805b16878156300395cacf5ada601483819e29e12681c223a"
+    },
+    {
+      "path": "config/catalog_membership_boundary_test.go",
+      "oldBlob": null,
+      "mode": "100644",
+      "blob": "97731c3a0943dac4be33ecf9d1bbb14c594e497c",
+      "sha256": "ead3cecefa3b81fa24c2c41451a31e95b99e0f83cfc044a311aa0b5ade788dd4"
+    },
+    {
+      "path": "config/catalog_participant.go",
+      "oldBlob": "1477a657eb27830addb4803ec8934cf699850469",
+      "mode": "100644",
+      "blob": "ccd1dbeb621c5590d5eeef648a05caa44a7e12b7",
+      "sha256": "e8aa892ee9240422b0e0b3a662faa328e00935bc8a6c29e765924f775046c859"
+    },
+    {
+      "path": "config/catalog_trust.go",
+      "oldBlob": "0b52528e8cb5c247d8d150987697ae56c9f1b506",
+      "mode": "100644",
+      "blob": "299c23c88d1fa0acb3237f338edfd16bc92d0ac3",
+      "sha256": "8707ee7962ab4db7f118faad41eed227859ca18917fa2c39b52f37f439d5da65"
+    },
+    {
+      "path": "config/catalog_trust_transaction.go",
+      "oldBlob": "e513905e562a33fc40ab4a310d83b75515a4c72d",
+      "mode": "100644",
+      "blob": "e49e5a29dbc9913ae3675fa02c72f96f0b239fee",
+      "sha256": "d8fb1670c456dab4abd37296fafaa45eb300a018fa169ff6dfb90eb7c4afd99a"
+    },
+    {
+      "path": "config/catalog_workspace.go",
+      "oldBlob": "1e84c79130f85343436cad1db61e700633804732",
+      "mode": "100644",
+      "blob": "da3cff672f712091290fa70486b7ae4c427e4295",
+      "sha256": "f73d83bba70f1620400050be166d19fa9cf2ed4aa78fc7b42956272052758a73"
+    },
+    {
+      "path": "config/save.go",
+      "oldBlob": "de92af03a7a3b9e0d4033737aa72a06def72fa56",
+      "mode": "100644",
+      "blob": "4041eb6105542cd504ddc492d69af0df1f689dd3",
+      "sha256": "86d8b1a912e18080b95bbb13d69727f5214dffc6e983fd05ad3edcf075a3cc56"
+    },
+    {
+      "path": "internal/daemon/catalog_eng_remediation_test.go",
+      "oldBlob": null,
+      "mode": "100644",
+      "blob": "e7e755e90bff4e1010cdf28dd38d1431cddde766",
+      "sha256": "187bb18b01d9d8bdf77dad1fc4e591e40204d88f4e1169accf074535654c20b1"
+    },
+    {
+      "path": "internal/daemon/catalog_membership_boundary_test.go",
+      "oldBlob": null,
+      "mode": "100644",
+      "blob": "4bd75f1505fa1f961845d12428cbc87ffb1cf603",
+      "sha256": "dbc8d50c8c338937faaba433e26679462eb7ca546ab05b669afdfe102b230cc9"
+    },
+    {
+      "path": "internal/daemon/config_coord.go",
+      "oldBlob": "8153fd61e0ff885eaead7844748eece79b221886",
+      "mode": "100644",
+      "blob": "c357b7009b88f6004a84345b91f86df32f94110f",
+      "sha256": "860aceb41dbafbed5145685b5dcf95a7f21c07e31b549e0f4794220004e7ef64"
+    },
+    {
+      "path": "internal/mcp/catalog_authority.go",
+      "oldBlob": "2595c8d2d889c2bc4e26dcb936682466a2f0c4df",
+      "mode": "100644",
+      "blob": "276aac2b01d82f65499526969b8a660892821c72",
+      "sha256": "e174c7eb8dbab52e6d95581185b7df09b0259a1df4c54484df23eaf75538a848"
+    },
+    {
+      "path": "internal/mcp/catalog_eng_remediation_test.go",
+      "oldBlob": null,
+      "mode": "100644",
+      "blob": "f971ad02138442eb665831a07d9c8156bc3aef6d",
+      "sha256": "5ec40cb8c0a441dcdc6d0cbd4495f5afbad791094f2ea3ff77af89aecdeac421"
+    },
+    {
+      "path": "internal/mcp/catalog_project_writer.go",
+      "oldBlob": "74a1621a0dd5a454e3f78c772f67605ba3650254",
+      "mode": "100644",
+      "blob": "fff03f19d9e8a8e2f7b5093180549103618c8f00",
+      "sha256": "88bcd5de355a397bf94ddddcd6d36585307343d8961d22715991fcdae61634a5"
+    },
+    {
+      "path": "internal/mcp/catalog_runtime.go",
+      "oldBlob": "ee97d116e3557d8eca6aceacd349f6baf592a669",
+      "mode": "100644",
+      "blob": "af871627a74c45ec770d3ee413eaa9ebb5f127dc",
+      "sha256": "d91c349fef80d313ba57d9baca33e6d657b34f7e7ebc747355ea90cbef341b3e"
+    },
+    {
+      "path": "internal/mcp/catalog_runtime_persist.go",
+      "oldBlob": "6c40860b459102ac7abe63d84fc074ad278b3eb5",
+      "mode": "100644",
+      "blob": "f8b7e74c98b5cab7d43c93bbbe9eb9c23119ae39",
+      "sha256": "3a0c4daf6062ecaedbfd2a1064fc1bc9ff57f9782ea74398bef8dbd94c9f8cb9"
+    },
+    {
+      "path": "internal/mcp/catalog_scope.go",
+      "oldBlob": "d40b3e406c2028627b709eadfe7ce73a06a68f85",
+      "mode": "100644",
+      "blob": "004310834c77804a7c89cb80acab4783ed359ab0",
+      "sha256": "6a45df12d204358faf695e0396b94a5721431b84456495712bd801ef950ed40c"
+    },
+    {
+      "path": "internal/mcp/catalog_scope_transaction.go",
+      "oldBlob": "8ed33984106f9919bccae26e782842c0f3c4c1df",
+      "mode": "100644",
+      "blob": "db7b543074f67332ef09c12a9069f361ecdf5aff",
+      "sha256": "7a4f077f14f46563b5f5b6667746d2832656c8105801e9337cc69c8ff1d09020"
+    },
+    {
+      "path": "internal/mcp/catalog_scope_writer.go",
+      "oldBlob": "142b45170d9779e6750ae1748f26302114248278",
+      "mode": "100644",
+      "blob": "6d233cb5c89eb4941e8e2dfde263fbed3c1dfddd",
+      "sha256": "eef72b8454b3d0b68ae6d6ba795169ef157ca89f53fe178214511199702bb561"
+    },
+    {
+      "path": "internal/mcp/registry.go",
+      "oldBlob": "0782a430ffddfaa8731ccdf7c0e693dfac602cef",
+      "mode": "100644",
+      "blob": "18ddb7e4216d174930e3087a957eb81bc955ee49",
+      "sha256": "05812d3f0f35ca5744881eab3ec8a17271d113bbdc051964f26af140e3c68445"
+    },
+    {
+      "path": "internal/mcp/session.go",
+      "oldBlob": "129c64a6ccd7067bd0c89d3408aca5cce9b0ee44",
+      "mode": "100644",
+      "blob": "c469c8e344539686f6c86d5c463b71b3ba45c559",
+      "sha256": "dec1bfd2baa5c82baf67c7001cca5c6b87063356fc9a98cac35b70c46866740d"
+    },
+    {
+      "path": "internal/safefs/catalog_document.go",
+      "oldBlob": "0b5c07e104e3f87ec2ae6797baf9cf06d95367cd",
+      "mode": "100644",
+      "blob": "af5904c3c51d80fda3c7af5026e24ddf1b901913",
+      "sha256": "999c78e918afd0b45ddff852c4d372355da9da617df7752faa339fb2d83134c8"
+    },
+    {
+      "path": "internal/safefs/catalog_lock_unix.go",
+      "oldBlob": "f82b9aa66f5d8d35ebf3acb705514cf90a3c39ad",
+      "mode": "100644",
+      "blob": "ebfb5580c8eec00e182f221e5d3f9425328d649d",
+      "sha256": "699f8530ad6606eb808f5b8a11cc738c50461075f0bf603bd921914984366ee3"
+    },
+    {
+      "path": "internal/safefs/catalog_retry.go",
+      "oldBlob": null,
+      "mode": "100644",
+      "blob": "5e563064ba7332b5e7568c4c816728d52615bf1b",
+      "sha256": "4200a71c37bfaeb98c1ee4ae00e308d2ad8344ae11c755f6b9f984dd16c99f28"
+    },
+    {
+      "path": "runtime/catalog_eng_remediation_test.go",
+      "oldBlob": null,
+      "mode": "100644",
+      "blob": "81fcd2c04b1d473cb3b7f59f3f2fe9fd48372781",
+      "sha256": "f9241bebf070a1a3171c1fc0652427b661ce87b7f9a2c5908e4e85847507791d"
+    }
+  ],
+  "verifiedCleanSourceCheckout": true,
+  "testProvenance": "Focused tests ran on the isolated, content-attested tree before the commit existed. The commit tree matches it exactly; tests were not run against the evidence commit."
+}

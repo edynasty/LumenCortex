@@ -1,0 +1,178 @@
+{"Time":"2026-12-10T02:17:27.222305Z","Action":"start","Package":"github.com/edynasty/LumenCortex/config"}
+{"Time":"2026-12-10T02:17:27.298092Z","Action":"start","Package":"github.com/edynasty/LumenCortex/internal/mcp"}
+{"Time":"2026-12-10T02:17:27.51697Z","Action":"run","Package":"github.com/edynasty/LumenCortex/config","Test":"TestEngRem01ConfigDirectoryAlias"}
+{"Time":"2026-12-10T02:17:27.517054Z","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestEngRem01ConfigDirectoryAlias","Output":"=== RUN   TestEngRem01ConfigDirectoryAlias\n"}
+{"Time":"2026-12-10T02:17:27.576234Z","Action":"run","Package":"github.com/edynasty/LumenCortex/internal/mcp","Test":"TestD5RootRetirementRestart"}
+{"Time":"2026-12-10T02:17:27.577887Z","Action":"output","Package":"github.com/edynasty/LumenCortex/internal/mcp","Test":"TestD5RootRetirementRestart","Output":"=== RUN   TestD5RootRetirementRestart\n"}
+{"Time":"2026-12-10T02:17:27.578817Z","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestEngRem01ConfigDirectoryAlias","Output":"--- PASS: TestEngRem01ConfigDirectoryAlias (0.07s)\n"}
+{"Time":"2026-12-10T02:17:27.578842Z","Action":"pass","Package":"github.com/edynasty/LumenCortex/config","Test":"TestEngRem01ConfigDirectoryAlias","Elapsed":0.07}
+{"Time":"2026-12-10T02:17:27.578857Z","Action":"run","Package":"github.com/edynasty/LumenCortex/config","Test":"TestEngRem02RemovedTrackedWorkspace"}
+{"Time":"2026-12-10T02:17:27.578863Z","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestEngRem02RemovedTrackedWorkspace","Output":"=== RUN   TestEngRem02RemovedTrackedWorkspace\n"}
+{"Time":"2026-12-10T02:17:27.920295Z","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestEngRem02RemovedTrackedWorkspace","Output":"--- PASS: TestEngRem02RemovedTrackedWorkspace (0.34s)\n"}
+{"Time":"2026-12-10T02:17:27.92038Z","Action":"pass","Package":"github.com/edynasty/LumenCortex/config","Test":"TestEngRem02RemovedTrackedWorkspace","Elapsed":0.34}
+{"Time":"2026-12-10T02:17:27.920409Z","Action":"run","Package":"github.com/edynasty/LumenCortex/config","Test":"TestEngRem08EnrolledMigration"}
+{"Time":"2026-12-10T02:17:27.924772Z","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestEngRem08EnrolledMigration","Output":"=== RUN   TestEngRem08EnrolledMigration\n"}
+{"Time":"2026-12-10T02:17:27.925332Z","Action":"run","Package":"github.com/edynasty/LumenCortex/config","Test":"TestEngRem08EnrolledMigration/ordinary"}
+{"Time":"2026-12-10T02:17:27.925494Z","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestEngRem08EnrolledMigration/ordinary","Output":"=== RUN   TestEngRem08EnrolledMigration/ordinary\n"}
+{"Time":"2026-12-10T02:17:28.10258Z","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestEngRem08EnrolledMigration/ordinary","Output":"--- PASS: TestEngRem08EnrolledMigration/ordinary (0.18s)\n"}
+{"Time":"2026-12-10T02:17:28.102666Z","Action":"pass","Package":"github.com/edynasty/LumenCortex/config","Test":"TestEngRem08EnrolledMigration/ordinary","Elapsed":0.18}
+{"Time":"2026-12-10T02:17:28.102681Z","Action":"run","Package":"github.com/edynasty/LumenCortex/config","Test":"TestEngRem08EnrolledMigration/prearmed"}
+{"Time":"2026-12-10T02:17:28.102705Z","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestEngRem08EnrolledMigration/prearmed","Output":"=== RUN   TestEngRem08EnrolledMigration/prearmed\n"}
+{"Time":"2026-12-10T02:17:28.379215Z","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestEngRem08EnrolledMigration/prearmed","Output":"--- PASS: TestEngRem08EnrolledMigration/prearmed (0.28s)\n"}
+{"Time":"2026-12-10T02:17:28.379277Z","Action":"pass","Package":"github.com/edynasty/LumenCortex/config","Test":"TestEngRem08EnrolledMigration/prearmed","Elapsed":0.28}
+{"Time":"2026-12-10T02:17:28.37939Z","Action":"run","Package":"github.com/edynasty/LumenCortex/config","Test":"TestEngRem08EnrolledMigration/landed-finalization"}
+{"Time":"2026-12-10T02:17:28.379757Z","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestEngRem08EnrolledMigration/landed-finalization","Output":"=== RUN   TestEngRem08EnrolledMigration/landed-finalization\n"}
+{"Time":"2026-12-10T02:17:28.628772Z","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestEngRem08EnrolledMigration/landed-finalization","Output":"--- PASS: TestEngRem08EnrolledMigration/landed-finalization (0.25s)\n"}
+{"Time":"2026-12-10T02:17:28.628801Z","Action":"pass","Package":"github.com/edynasty/LumenCortex/config","Test":"TestEngRem08EnrolledMigration/landed-finalization","Elapsed":0.25}
+{"Time":"2026-12-10T02:17:28.628822Z","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestEngRem08EnrolledMigration","Output":"--- PASS: TestEngRem08EnrolledMigration (0.71s)\n"}
+{"Time":"2026-12-10T02:17:28.628829Z","Action":"pass","Package":"github.com/edynasty/LumenCortex/config","Test":"TestEngRem08EnrolledMigration","Elapsed":0.71}
+{"Time":"2026-12-10T02:17:28.628835Z","Action":"run","Package":"github.com/edynasty/LumenCortex/config","Test":"TestEngRem05TrustDurableDriftAndStorageFault"}
+{"Time":"2026-12-10T02:17:28.628841Z","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestEngRem05TrustDurableDriftAndStorageFault","Output":"=== RUN   TestEngRem05TrustDurableDriftAndStorageFault\n"}
+{"Time":"2026-12-10T02:17:28.628846Z","Action":"run","Package":"github.com/edynasty/LumenCortex/config","Test":"TestEngRem05TrustDurableDriftAndStorageFault/fault=false"}
+{"Time":"2026-12-10T02:17:28.628863Z","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestEngRem05TrustDurableDriftAndStorageFault/fault=false","Output":"=== RUN   TestEngRem05TrustDurableDriftAndStorageFault/fault=false\n"}
+{"Time":"2026-12-10T02:17:28.660317Z","Action":"start","Package":"github.com/edynasty/LumenCortex/internal/daemon"}
+{"Time":"2026-12-10T02:17:28.761049Z","Action":"start","Package":"github.com/edynasty/LumenCortex/runtime"}
+{"Time":"2026-12-10T02:17:28.761105Z","Action":"start","Package":"github.com/edynasty/LumenCortex/cmd/lcx-go"}
+{"Time":"2026-12-10T02:17:28.765136Z","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestEngRem05TrustDurableDriftAndStorageFault/fault=false","Output":"--- PASS: TestEngRem05TrustDurableDriftAndStorageFault/fault=false (0.14s)\n"}
+{"Time":"2026-12-10T02:17:28.765392Z","Action":"pass","Package":"github.com/edynasty/LumenCortex/config","Test":"TestEngRem05TrustDurableDriftAndStorageFault/fault=false","Elapsed":0.14}
+{"Time":"2026-12-10T02:17:28.765515Z","Action":"run","Package":"github.com/edynasty/LumenCortex/config","Test":"TestEngRem05TrustDurableDriftAndStorageFault/fault=true"}
+{"Time":"2026-12-10T02:17:28.765563Z","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestEngRem05TrustDurableDriftAndStorageFault/fault=true","Output":"=== RUN   TestEngRem05TrustDurableDriftAndStorageFault/fault=true\n"}
+{"Time":"2026-12-10T02:17:28.864931Z","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestEngRem05TrustDurableDriftAndStorageFault/fault=true","Output":"--- PASS: TestEngRem05TrustDurableDriftAndStorageFault/fault=true (0.10s)\n"}
+{"Time":"2026-12-10T02:17:28.865039Z","Action":"pass","Package":"github.com/edynasty/LumenCortex/config","Test":"TestEngRem05TrustDurableDriftAndStorageFault/fault=true","Elapsed":0.1}
+{"Time":"2026-12-10T02:17:28.865076Z","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestEngRem05TrustDurableDriftAndStorageFault","Output":"--- PASS: TestEngRem05TrustDurableDriftAndStorageFault (0.24s)\n"}
+{"Time":"2026-12-10T02:17:28.865095Z","Action":"pass","Package":"github.com/edynasty/LumenCortex/config","Test":"TestEngRem05TrustDurableDriftAndStorageFault","Elapsed":0.24}
+{"Time":"2026-12-10T02:17:28.865108Z","Action":"run","Package":"github.com/edynasty/LumenCortex/config","Test":"TestEngRem02OpaqueMembershipSave"}
+{"Time":"2026-12-10T02:17:28.865115Z","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestEngRem02OpaqueMembershipSave","Output":"=== RUN   TestEngRem02OpaqueMembershipSave\n"}
+{"Time":"2026-12-10T02:17:29.03478Z","Action":"run","Package":"github.com/edynasty/LumenCortex/internal/daemon","Test":"TestEngRem06AliasPostCommitAttribution"}
+{"Time":"2026-12-10T02:17:29.03654Z","Action":"output","Package":"github.com/edynasty/LumenCortex/internal/daemon","Test":"TestEngRem06AliasPostCommitAttribution","Output":"=== RUN   TestEngRem06AliasPostCommitAttribution\n"}
+{"Time":"2026-12-10T02:17:29.101252Z","Action":"run","Package":"github.com/edynasty/LumenCortex/cmd/lcx-go","Test":"TestTrustedWorkspaceRedirectWithoutOwnKeyFailsTheCLI"}
+{"Time":"2026-12-10T02:17:29.105594Z","Action":"output","Package":"github.com/edynasty/LumenCortex/cmd/lcx-go","Test":"TestTrustedWorkspaceRedirectWithoutOwnKeyFailsTheCLI","Output":"=== RUN   TestTrustedWorkspaceRedirectWithoutOwnKeyFailsTheCLI\n"}
+{"Time":"2026-12-10T02:17:29.133166Z","Action":"output","Package":"github.com/edynasty/LumenCortex/cmd/lcx-go","Test":"TestTrustedWorkspaceRedirectWithoutOwnKeyFailsTheCLI","Output":"--- PASS: TestTrustedWorkspaceRedirectWithoutOwnKeyFailsTheCLI (0.03s)\n"}
+{"Time":"2026-12-10T02:17:29.133196Z","Action":"pass","Package":"github.com/edynasty/LumenCortex/cmd/lcx-go","Test":"TestTrustedWorkspaceRedirectWithoutOwnKeyFailsTheCLI","Elapsed":0.03}
+{"Time":"2026-12-10T02:17:29.133216Z","Action":"output","Package":"github.com/edynasty/LumenCortex/cmd/lcx-go","Output":"PASS\n"}
+{"Time":"2026-12-10T02:17:29.134453Z","Action":"output","Package":"github.com/edynasty/LumenCortex/cmd/lcx-go","Output":"ok  \tgithub.com/edynasty/LumenCortex/cmd/lcx-go\t0.370s\n"}
+{"Time":"2026-12-10T02:17:29.137377Z","Action":"pass","Package":"github.com/edynasty/LumenCortex/cmd/lcx-go","Elapsed":0.376}
+{"Time":"2026-12-10T02:17:29.157579Z","Action":"run","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestEngRem03FreshEmptyHistoricalImage"}
+{"Time":"2026-12-10T02:17:29.160951Z","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestEngRem03FreshEmptyHistoricalImage","Output":"=== RUN   TestEngRem03FreshEmptyHistoricalImage\n"}
+{"Time":"2026-12-10T02:17:29.161075Z","Action":"run","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestEngRem03FreshEmptyHistoricalImage/ExposureEdit"}
+{"Time":"2026-12-10T02:17:29.161097Z","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestEngRem03FreshEmptyHistoricalImage/ExposureEdit","Output":"=== RUN   TestEngRem03FreshEmptyHistoricalImage/ExposureEdit\n"}
+{"Time":"2026-12-10T02:17:29.30476Z","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestEngRem02OpaqueMembershipSave","Output":"--- PASS: TestEngRem02OpaqueMembershipSave (0.44s)\n"}
+{"Time":"2026-12-10T02:17:29.308288Z","Action":"pass","Package":"github.com/edynasty/LumenCortex/config","Test":"TestEngRem02OpaqueMembershipSave","Elapsed":0.44}
+{"Time":"2026-12-10T02:17:29.30834Z","Action":"run","Package":"github.com/edynasty/LumenCortex/config","Test":"TestD5ManagedTrustContinuity"}
+{"Time":"2026-12-10T02:17:29.308394Z","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestD5ManagedTrustContinuity","Output":"=== RUN   TestD5ManagedTrustContinuity\n"}
+{"Time":"2026-12-10T02:17:29.834842Z","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestD5ManagedTrustContinuity","Output":"--- PASS: TestD5ManagedTrustContinuity (0.53s)\n"}
+{"Time":"2026-12-10T02:17:29.834879Z","Action":"pass","Package":"github.com/edynasty/LumenCortex/config","Test":"TestD5ManagedTrustContinuity","Elapsed":0.53}
+{"Time":"2026-12-10T02:17:29.839598Z","Action":"run","Package":"github.com/edynasty/LumenCortex/config","Test":"TestD5TrustJournalProcessRestart"}
+{"Time":"2026-12-10T02:17:29.839646Z","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestD5TrustJournalProcessRestart","Output":"=== RUN   TestD5TrustJournalProcessRestart\n"}
+{"Time":"2026-12-10T02:17:29.839664Z","Action":"run","Package":"github.com/edynasty/LumenCortex/config","Test":"TestD5TrustJournalProcessRestart/store1"}
+{"Time":"2026-12-10T02:17:29.839678Z","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestD5TrustJournalProcessRestart/store1","Output":"=== RUN   TestD5TrustJournalProcessRestart/store1\n"}
+{"Time":"2026-12-10T02:17:30.016532Z","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestD5TrustJournalProcessRestart/store1","Output":"--- PASS: TestD5TrustJournalProcessRestart/store1 (0.18s)\n"}
+{"Time":"2026-12-10T02:17:30.020539Z","Action":"pass","Package":"github.com/edynasty/LumenCortex/config","Test":"TestD5TrustJournalProcessRestart/store1","Elapsed":0.18}
+{"Time":"2026-12-10T02:17:30.020564Z","Action":"run","Package":"github.com/edynasty/LumenCortex/config","Test":"TestD5TrustJournalProcessRestart/store2"}
+{"Time":"2026-12-10T02:17:30.020569Z","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestD5TrustJournalProcessRestart/store2","Output":"=== RUN   TestD5TrustJournalProcessRestart/store2\n"}
+{"Time":"2026-12-10T02:17:30.203029Z","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestD5TrustJournalProcessRestart/store2","Output":"--- PASS: TestD5TrustJournalProcessRestart/store2 (0.19s)\n"}
+{"Time":"2026-12-10T02:17:30.203063Z","Action":"pass","Package":"github.com/edynasty/LumenCortex/config","Test":"TestD5TrustJournalProcessRestart/store2","Elapsed":0.19}
+{"Time":"2026-12-10T02:17:30.203072Z","Action":"run","Package":"github.com/edynasty/LumenCortex/config","Test":"TestD5TrustJournalProcessRestart/document"}
+{"Time":"2026-12-10T02:17:30.203078Z","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestD5TrustJournalProcessRestart/document","Output":"=== RUN   TestD5TrustJournalProcessRestart/document\n"}
+{"Time":"2026-12-10T02:17:30.496953Z","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestD5TrustJournalProcessRestart/document","Output":"--- PASS: TestD5TrustJournalProcessRestart/document (0.29s)\n"}
+{"Time":"2026-12-10T02:17:30.496996Z","Action":"pass","Package":"github.com/edynasty/LumenCortex/config","Test":"TestD5TrustJournalProcessRestart/document","Elapsed":0.29}
+{"Time":"2026-12-10T02:17:30.497011Z","Action":"run","Package":"github.com/edynasty/LumenCortex/config","Test":"TestD5TrustJournalProcessRestart/store3"}
+{"Time":"2026-12-10T02:17:30.497022Z","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestD5TrustJournalProcessRestart/store3","Output":"=== RUN   TestD5TrustJournalProcessRestart/store3\n"}
+{"Time":"2026-12-10T02:17:30.724821Z","Action":"output","Package":"github.com/edynasty/LumenCortex/internal/daemon","Test":"TestEngRem06AliasPostCommitAttribution","Output":"--- PASS: TestEngRem06AliasPostCommitAttribution (1.69s)\n"}
+{"Time":"2026-12-10T02:17:30.729748Z","Action":"pass","Package":"github.com/edynasty/LumenCortex/internal/daemon","Test":"TestEngRem06AliasPostCommitAttribution","Elapsed":1.69}
+{"Time":"2026-12-10T02:17:30.729827Z","Action":"run","Package":"github.com/edynasty/LumenCortex/internal/daemon","Test":"TestEngRem02MembershipRefusalIsDurableAndDistinct"}
+{"Time":"2026-12-10T02:17:30.734811Z","Action":"output","Package":"github.com/edynasty/LumenCortex/internal/daemon","Test":"TestEngRem02MembershipRefusalIsDurableAndDistinct","Output":"=== RUN   TestEngRem02MembershipRefusalIsDurableAndDistinct\n"}
+{"Time":"2026-12-10T02:17:30.830905Z","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestD5TrustJournalProcessRestart/store3","Output":"--- PASS: TestD5TrustJournalProcessRestart/store3 (0.33s)\n"}
+{"Time":"2026-12-10T02:17:30.83514Z","Action":"pass","Package":"github.com/edynasty/LumenCortex/config","Test":"TestD5TrustJournalProcessRestart/store3","Elapsed":0.33}
+{"Time":"2026-12-10T02:17:30.835169Z","Action":"run","Package":"github.com/edynasty/LumenCortex/config","Test":"TestD5TrustJournalProcessRestart/store4"}
+{"Time":"2026-12-10T02:17:30.835177Z","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestD5TrustJournalProcessRestart/store4","Output":"=== RUN   TestD5TrustJournalProcessRestart/store4\n"}
+{"Time":"2026-12-10T02:17:31.116889Z","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestD5TrustJournalProcessRestart/store4","Output":"--- PASS: TestD5TrustJournalProcessRestart/store4 (0.29s)\n"}
+{"Time":"2026-12-10T02:17:31.121943Z","Action":"pass","Package":"github.com/edynasty/LumenCortex/config","Test":"TestD5TrustJournalProcessRestart/store4","Elapsed":0.29}
+{"Time":"2026-12-10T02:17:31.122007Z","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestD5TrustJournalProcessRestart","Output":"--- PASS: TestD5TrustJournalProcessRestart (1.28s)\n"}
+{"Time":"2026-12-10T02:17:31.122016Z","Action":"pass","Package":"github.com/edynasty/LumenCortex/config","Test":"TestD5TrustJournalProcessRestart","Elapsed":1.28}
+{"Time":"2026-12-10T02:17:31.122071Z","Action":"run","Package":"github.com/edynasty/LumenCortex/config","Test":"TestSaveRoundTripAndDigest"}
+{"Time":"2026-12-10T02:17:31.12208Z","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestSaveRoundTripAndDigest","Output":"=== RUN   TestSaveRoundTripAndDigest\n"}
+{"Time":"2026-12-10T02:17:31.206078Z","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestSaveRoundTripAndDigest","Output":"--- PASS: TestSaveRoundTripAndDigest (0.09s)\n"}
+{"Time":"2026-12-10T02:17:31.206114Z","Action":"pass","Package":"github.com/edynasty/LumenCortex/config","Test":"TestSaveRoundTripAndDigest","Elapsed":0.09}
+{"Time":"2026-12-10T02:17:31.206125Z","Action":"run","Package":"github.com/edynasty/LumenCortex/config","Test":"TestSaveConflictDetection"}
+{"Time":"2026-12-10T02:17:31.206131Z","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestSaveConflictDetection","Output":"=== RUN   TestSaveConflictDetection\n"}
+{"Time":"2026-12-10T02:17:31.283712Z","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestSaveConflictDetection","Output":"--- PASS: TestSaveConflictDetection (0.08s)\n"}
+{"Time":"2026-12-10T02:17:31.284081Z","Action":"pass","Package":"github.com/edynasty/LumenCortex/config","Test":"TestSaveConflictDetection","Elapsed":0.08}
+{"Time":"2026-12-10T02:17:31.289839Z","Action":"run","Package":"github.com/edynasty/LumenCortex/config","Test":"TestSaveConcurrentWritersSingleWinner"}
+{"Time":"2026-12-10T02:17:31.289866Z","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestSaveConcurrentWritersSingleWinner","Output":"=== RUN   TestSaveConcurrentWritersSingleWinner\n"}
+{"Time":"2026-12-10T02:17:31.457337Z","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Test":"TestSaveConcurrentWritersSingleWinner","Output":"--- PASS: TestSaveConcurrentWritersSingleWinner (0.17s)\n"}
+{"Time":"2026-12-10T02:17:31.461821Z","Action":"pass","Package":"github.com/edynasty/LumenCortex/config","Test":"TestSaveConcurrentWritersSingleWinner","Elapsed":0.17}
+{"Time":"2026-12-10T02:17:31.46186Z","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Output":"PASS\n"}
+{"Time":"2026-12-10T02:17:31.46191Z","Action":"output","Package":"github.com/edynasty/LumenCortex/config","Output":"ok  \tgithub.com/edynasty/LumenCortex/config\t4.239s\n"}
+{"Time":"2026-12-10T02:17:31.461925Z","Action":"pass","Package":"github.com/edynasty/LumenCortex/config","Elapsed":4.24}
+{"Time":"2026-12-10T02:17:31.698608Z","Action":"output","Package":"github.com/edynasty/LumenCortex/internal/daemon","Test":"TestEngRem02MembershipRefusalIsDurableAndDistinct","Output":"--- PASS: TestEngRem02MembershipRefusalIsDurableAndDistinct (0.97s)\n"}
+{"Time":"2026-12-10T02:17:31.698661Z","Action":"pass","Package":"github.com/edynasty/LumenCortex/internal/daemon","Test":"TestEngRem02MembershipRefusalIsDurableAndDistinct","Elapsed":0.97}
+{"Time":"2026-12-10T02:17:31.698675Z","Action":"run","Package":"github.com/edynasty/LumenCortex/internal/daemon","Test":"TestC7_ConfigTrustCredentialsMCPAndMultiEnginePlugins"}
+{"Time":"2026-12-10T02:17:31.698705Z","Action":"output","Package":"github.com/edynasty/LumenCortex/internal/daemon","Test":"TestC7_ConfigTrustCredentialsMCPAndMultiEnginePlugins","Output":"=== RUN   TestC7_ConfigTrustCredentialsMCPAndMultiEnginePlugins\n"}
+{"Time":"2026-12-10T02:17:31.86203Z","Action":"output","Package":"github.com/edynasty/LumenCortex/internal/mcp","Test":"TestD5RootRetirementRestart","Output":"--- PASS: TestD5RootRetirementRestart (4.29s)\n"}
+{"Time":"2026-12-10T02:17:31.866834Z","Action":"pass","Package":"github.com/edynasty/LumenCortex/internal/mcp","Test":"TestD5RootRetirementRestart","Elapsed":4.29}
+{"Time":"2026-12-10T02:17:31.866856Z","Action":"run","Package":"github.com/edynasty/LumenCortex/internal/mcp","Test":"TestEngRem04RevalidatesAfterDroppingOuterLeases"}
+{"Time":"2026-12-10T02:17:31.86687Z","Action":"output","Package":"github.com/edynasty/LumenCortex/internal/mcp","Test":"TestEngRem04RevalidatesAfterDroppingOuterLeases","Output":"=== RUN   TestEngRem04RevalidatesAfterDroppingOuterLeases\n"}
+{"Time":"2026-12-10T02:17:33.095075Z","Action":"output","Package":"github.com/edynasty/LumenCortex/internal/daemon","Test":"TestC7_ConfigTrustCredentialsMCPAndMultiEnginePlugins","Output":"--- PASS: TestC7_ConfigTrustCredentialsMCPAndMultiEnginePlugins (1.40s)\n"}
+{"Time":"2026-12-10T02:17:33.095133Z","Action":"pass","Package":"github.com/edynasty/LumenCortex/internal/daemon","Test":"TestC7_ConfigTrustCredentialsMCPAndMultiEnginePlugins","Elapsed":1.4}
+{"Time":"2026-12-10T02:17:33.095149Z","Action":"run","Package":"github.com/edynasty/LumenCortex/internal/daemon","Test":"TestP2FinalLifecycleMCPUpdateWithoutGlobalLayerSettlesClean"}
+{"Time":"2026-12-10T02:17:33.095156Z","Action":"output","Package":"github.com/edynasty/LumenCortex/internal/daemon","Test":"TestP2FinalLifecycleMCPUpdateWithoutGlobalLayerSettlesClean","Output":"=== RUN   TestP2FinalLifecycleMCPUpdateWithoutGlobalLayerSettlesClean\n"}
+{"Time":"2026-12-10T02:17:33.619749Z","Action":"output","Package":"github.com/edynasty/LumenCortex/internal/daemon","Test":"TestP2FinalLifecycleMCPUpdateWithoutGlobalLayerSettlesClean","Output":"--- PASS: TestP2FinalLifecycleMCPUpdateWithoutGlobalLayerSettlesClean (0.52s)\n"}
+{"Time":"2026-12-10T02:17:33.623074Z","Action":"pass","Package":"github.com/edynasty/LumenCortex/internal/daemon","Test":"TestP2FinalLifecycleMCPUpdateWithoutGlobalLayerSettlesClean","Elapsed":0.52}
+{"Time":"2026-12-10T02:17:33.62353Z","Action":"output","Package":"github.com/edynasty/LumenCortex/internal/daemon","Output":"PASS\n"}
+{"Time":"2026-12-10T02:17:33.623603Z","Action":"output","Package":"github.com/edynasty/LumenCortex/internal/daemon","Output":"ok  \tgithub.com/edynasty/LumenCortex/internal/daemon\t4.963s\n"}
+{"Time":"2026-12-10T02:17:33.623618Z","Action":"pass","Package":"github.com/edynasty/LumenCortex/internal/daemon","Elapsed":4.963}
+{"Time":"2026-12-10T02:17:34.151052Z","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestEngRem03FreshEmptyHistoricalImage/ExposureEdit","Output":"--- PASS: TestEngRem03FreshEmptyHistoricalImage/ExposureEdit (4.99s)\n"}
+{"Time":"2026-12-10T02:17:34.151103Z","Action":"pass","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestEngRem03FreshEmptyHistoricalImage/ExposureEdit","Elapsed":4.99}
+{"Time":"2026-12-10T02:17:34.151118Z","Action":"run","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestEngRem03FreshEmptyHistoricalImage/GlobalToProjectShadow"}
+{"Time":"2026-12-10T02:17:34.15115Z","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestEngRem03FreshEmptyHistoricalImage/GlobalToProjectShadow","Output":"=== RUN   TestEngRem03FreshEmptyHistoricalImage/GlobalToProjectShadow\n"}
+{"Time":"2026-12-10T02:17:34.894717Z","Action":"output","Package":"github.com/edynasty/LumenCortex/internal/mcp","Test":"TestEngRem04RevalidatesAfterDroppingOuterLeases","Output":"--- PASS: TestEngRem04RevalidatesAfterDroppingOuterLeases (3.03s)\n"}
+{"Time":"2026-12-10T02:17:34.894752Z","Action":"pass","Package":"github.com/edynasty/LumenCortex/internal/mcp","Test":"TestEngRem04RevalidatesAfterDroppingOuterLeases","Elapsed":3.03}
+{"Time":"2026-12-10T02:17:34.894774Z","Action":"run","Package":"github.com/edynasty/LumenCortex/internal/mcp","Test":"TestEngRem03OlderObservationPreservesNewerPositive"}
+{"Time":"2026-12-10T02:17:34.894782Z","Action":"output","Package":"github.com/edynasty/LumenCortex/internal/mcp","Test":"TestEngRem03OlderObservationPreservesNewerPositive","Output":"=== RUN   TestEngRem03OlderObservationPreservesNewerPositive\n"}
+{"Time":"2026-12-10T02:17:37.331884Z","Action":"output","Package":"github.com/edynasty/LumenCortex/internal/mcp","Test":"TestEngRem03OlderObservationPreservesNewerPositive","Output":"--- PASS: TestEngRem03OlderObservationPreservesNewerPositive (2.44s)\n"}
+{"Time":"2026-12-10T02:17:37.331921Z","Action":"pass","Package":"github.com/edynasty/LumenCortex/internal/mcp","Test":"TestEngRem03OlderObservationPreservesNewerPositive","Elapsed":2.44}
+{"Time":"2026-12-10T02:17:37.331932Z","Action":"run","Package":"github.com/edynasty/LumenCortex/internal/mcp","Test":"TestEngRem05ScopeObservedDriftDoesNotReportCAS"}
+{"Time":"2026-12-10T02:17:37.331938Z","Action":"output","Package":"github.com/edynasty/LumenCortex/internal/mcp","Test":"TestEngRem05ScopeObservedDriftDoesNotReportCAS","Output":"=== RUN   TestEngRem05ScopeObservedDriftDoesNotReportCAS\n"}
+{"Time":"2026-12-10T02:17:37.371782Z","Action":"output","Package":"github.com/edynasty/LumenCortex/internal/mcp","Test":"TestEngRem05ScopeObservedDriftDoesNotReportCAS","Output":"--- PASS: TestEngRem05ScopeObservedDriftDoesNotReportCAS (0.04s)\n"}
+{"Time":"2026-12-10T02:17:37.371818Z","Action":"pass","Package":"github.com/edynasty/LumenCortex/internal/mcp","Test":"TestEngRem05ScopeObservedDriftDoesNotReportCAS","Elapsed":0.04}
+{"Time":"2026-12-10T02:17:37.371831Z","Action":"run","Package":"github.com/edynasty/LumenCortex/internal/mcp","Test":"TestEngRem05ScopeDriftPreservesRetirement"}
+{"Time":"2026-12-10T02:17:37.371838Z","Action":"output","Package":"github.com/edynasty/LumenCortex/internal/mcp","Test":"TestEngRem05ScopeDriftPreservesRetirement","Output":"=== RUN   TestEngRem05ScopeDriftPreservesRetirement\n"}
+{"Time":"2026-12-10T02:17:37.651721Z","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestEngRem03FreshEmptyHistoricalImage/GlobalToProjectShadow","Output":"--- PASS: TestEngRem03FreshEmptyHistoricalImage/GlobalToProjectShadow (3.50s)\n"}
+{"Time":"2026-12-10T02:17:37.651762Z","Action":"pass","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestEngRem03FreshEmptyHistoricalImage/GlobalToProjectShadow","Elapsed":3.5}
+{"Time":"2026-12-10T02:17:37.651771Z","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestEngRem03FreshEmptyHistoricalImage","Output":"--- PASS: TestEngRem03FreshEmptyHistoricalImage (8.49s)\n"}
+{"Time":"2026-12-10T02:17:37.65179Z","Action":"pass","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestEngRem03FreshEmptyHistoricalImage","Elapsed":8.49}
+{"Time":"2026-12-10T02:17:37.651805Z","Action":"run","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestEngRem04RefreshContendedRoot"}
+{"Time":"2026-12-10T02:17:37.65182Z","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestEngRem04RefreshContendedRoot","Output":"=== RUN   TestEngRem04RefreshContendedRoot\n"}
+{"Time":"2026-12-10T02:17:37.651826Z","Action":"run","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestEngRem04RefreshContendedRoot/transient"}
+{"Time":"2026-12-10T02:17:37.651831Z","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestEngRem04RefreshContendedRoot/transient","Output":"=== RUN   TestEngRem04RefreshContendedRoot/transient\n"}
+{"Time":"2026-12-10T02:17:40.074257Z","Action":"output","Package":"github.com/edynasty/LumenCortex/internal/mcp","Test":"TestEngRem05ScopeDriftPreservesRetirement","Output":"--- PASS: TestEngRem05ScopeDriftPreservesRetirement (2.70s)\n"}
+{"Time":"2026-12-10T02:17:40.074569Z","Action":"pass","Package":"github.com/edynasty/LumenCortex/internal/mcp","Test":"TestEngRem05ScopeDriftPreservesRetirement","Elapsed":2.7}
+{"Time":"2026-12-10T02:17:40.074626Z","Action":"output","Package":"github.com/edynasty/LumenCortex/internal/mcp","Output":"PASS\n"}
+{"Time":"2026-12-10T02:17:40.075572Z","Action":"output","Package":"github.com/edynasty/LumenCortex/internal/mcp","Output":"ok  \tgithub.com/edynasty/LumenCortex/internal/mcp\t12.777s\n"}
+{"Time":"2026-12-10T02:17:40.079506Z","Action":"pass","Package":"github.com/edynasty/LumenCortex/internal/mcp","Elapsed":12.781}
+{"Time":"2026-12-10T02:17:40.572299Z","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestEngRem04RefreshContendedRoot/transient","Output":"--- PASS: TestEngRem04RefreshContendedRoot/transient (2.92s)\n"}
+{"Time":"2026-12-10T02:17:40.572346Z","Action":"pass","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestEngRem04RefreshContendedRoot/transient","Elapsed":2.92}
+{"Time":"2026-12-10T02:17:40.572357Z","Action":"run","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestEngRem04RefreshContendedRoot/sustained"}
+{"Time":"2026-12-10T02:17:40.572364Z","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestEngRem04RefreshContendedRoot/sustained","Output":"=== RUN   TestEngRem04RefreshContendedRoot/sustained\n"}
+{"Time":"2026-12-10T02:17:43.94841Z","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestEngRem04RefreshContendedRoot/sustained","Output":"--- PASS: TestEngRem04RefreshContendedRoot/sustained (3.38s)\n"}
+{"Time":"2026-12-10T02:17:43.948452Z","Action":"pass","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestEngRem04RefreshContendedRoot/sustained","Elapsed":3.38}
+{"Time":"2026-12-10T02:17:43.948464Z","Action":"run","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestEngRem04RefreshContendedRoot/cancel"}
+{"Time":"2026-12-10T02:17:43.948471Z","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestEngRem04RefreshContendedRoot/cancel","Output":"=== RUN   TestEngRem04RefreshContendedRoot/cancel\n"}
+{"Time":"2026-12-10T02:17:46.186378Z","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestEngRem04RefreshContendedRoot/cancel","Output":"--- PASS: TestEngRem04RefreshContendedRoot/cancel (2.24s)\n"}
+{"Time":"2026-12-10T02:17:46.186419Z","Action":"pass","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestEngRem04RefreshContendedRoot/cancel","Elapsed":2.24}
+{"Time":"2026-12-10T02:17:46.18643Z","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestEngRem04RefreshContendedRoot","Output":"--- PASS: TestEngRem04RefreshContendedRoot (8.53s)\n"}
+{"Time":"2026-12-10T02:17:46.186454Z","Action":"pass","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestEngRem04RefreshContendedRoot","Elapsed":8.53}
+{"Time":"2026-12-10T02:17:46.186461Z","Action":"run","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestEngRem07AuxiliaryWorkspaceIsolation"}
+{"Time":"2026-12-10T02:17:46.186468Z","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestEngRem07AuxiliaryWorkspaceIsolation","Output":"=== RUN   TestEngRem07AuxiliaryWorkspaceIsolation\n"}
+{"Time":"2026-12-10T02:17:48.238764Z","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestEngRem07AuxiliaryWorkspaceIsolation","Output":"--- PASS: TestEngRem07AuxiliaryWorkspaceIsolation (2.05s)\n"}
+{"Time":"2026-12-10T02:17:48.238803Z","Action":"pass","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestEngRem07AuxiliaryWorkspaceIsolation","Elapsed":2.05}
+{"Time":"2026-12-10T02:17:48.238811Z","Action":"run","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestD5Engine22AdmissionEmptyAndRemovalRestart"}
+{"Time":"2026-12-10T02:17:48.238876Z","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestD5Engine22AdmissionEmptyAndRemovalRestart","Output":"=== RUN   TestD5Engine22AdmissionEmptyAndRemovalRestart\n"}
+{"Time":"2026-12-10T02:17:50.186062Z","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestD5Engine22AdmissionEmptyAndRemovalRestart","Output":"    catalog_engine22_test.go:548: owned admitted Engine open=40.300708ms; verified single cold lookup=1.960166ms (no network)\n"}
+{"Time":"2026-12-10T02:17:50.533956Z","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestD5Engine22AdmissionEmptyAndRemovalRestart","Output":"    catalog_engine22_test.go:596: new OS process recovery observed after 1 bounded startup/close pairs; no discovery\n"}
+{"Time":"2026-12-10T02:17:50.549178Z","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestD5Engine22AdmissionEmptyAndRemovalRestart","Output":"--- PASS: TestD5Engine22AdmissionEmptyAndRemovalRestart (2.31s)\n"}
+{"Time":"2026-12-10T02:17:50.549232Z","Action":"pass","Package":"github.com/edynasty/LumenCortex/runtime","Test":"TestD5Engine22AdmissionEmptyAndRemovalRestart","Elapsed":2.31}
+{"Time":"2026-12-10T02:17:50.549347Z","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Output":"PASS\n"}
+{"Time":"2026-12-10T02:17:50.551832Z","Action":"output","Package":"github.com/edynasty/LumenCortex/runtime","Output":"ok  \tgithub.com/edynasty/LumenCortex/runtime\t21.791s\n"}
+{"Time":"2026-12-10T02:17:50.551881Z","Action":"pass","Package":"github.com/edynasty/LumenCortex/runtime","Elapsed":21.791}

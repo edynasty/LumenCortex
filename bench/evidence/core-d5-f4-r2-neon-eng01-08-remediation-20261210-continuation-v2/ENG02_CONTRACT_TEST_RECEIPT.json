@@ -1,0 +1,542 @@
+{
+  "scope": "Author-side focused exact-tree verification, not independent acceptance or a Runtime package pass",
+  "sourceCommit": "1b43f0fddbd523f3b04af8b571750784263cb7b8",
+  "treeTestedAndCommitted": "172f628cccc67da22e3aa53d1818a0686de50821",
+  "environment": "logs/final/environment.txt",
+  "failureHistory": {
+    "firstFixtureRun": {
+      "startedUTC": "2026-12-10T02:13:36Z",
+      "command": "go test -count=1 -timeout=3m -json -run ^(TestEngRem(01ConfigDirectoryAlias|02RemovedTrackedWorkspace|02OpaqueMembershipSave|02MembershipRefusalIsDurableAndDistinct|03FreshEmptyHistoricalImage|03OlderObservationPreservesNewerPositive|04RevalidatesAfterDroppingOuterLeases|04RefreshContendedRoot|05TrustDurableDriftAndStorageFault|05ScopeObservedDriftDoesNotReportCAS|05ScopeDriftPreservesRetirement|06AliasPostCommitAttribution|07AuxiliaryWorkspaceIsolation|08EnrolledMigration)|TestSave(RoundTripAndDigest|ConflictDetection|ConcurrentWritersSingleWinner)|TestD5(ManagedTrustContinuity|TrustJournalProcessRestart|RootRetirementRestart|Engine22AdmissionEmptyAndRemovalRestart)|TestC7_ConfigTrustCredentialsMCPAndMultiEnginePlugins|TestP2FinalLifecycleMCPUpdateWithoutGlobalLayerSettlesClean|TestTrustedWorkspaceRedirectWithoutOwnKeyFailsTheCLI)$ ./config ./internal/mcp ./internal/daemon ./runtime ./cmd/lcx-go",
+      "exit": 1,
+      "finishedUTC": "2026-12-10T02:14:02Z",
+      "stdout": "logs/focused-normal.stdout",
+      "stderr": "logs/focused-normal.stderr",
+      "stdoutSHA256": "c034b093ea42cfbca8359de1329d03075321a5b07adeedb6d92a4e395eab7a03",
+      "stderrSHA256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "tree": "302be1687b3e5d2ad91cbc170a52097a6933e0e1",
+    "cause": "The test passed the Darwin /tmp alias to descriptor-scoped fixture setup. Only the test fixture was corrected to use physical config/state paths. Earlier logs retained."
+  },
+  "runs": {
+    "changed-format": {
+      "startedUTC": "2026-12-10T02:17:23Z",
+      "command": "gofmt -l config/catalog_trust.go config/catalog_trust_transaction.go config/catalog_eng_remediation_test.go config/catalog_membership_boundary_test.go internal/daemon/config_coord.go internal/daemon/catalog_membership_boundary_test.go internal/mcp/catalog_eng_remediation_test.go",
+      "exit": 0,
+      "finishedUTC": "2026-12-10T02:17:23Z",
+      "stdout": "logs/final/changed-format.stdout",
+      "stderr": "logs/final/changed-format.stderr",
+      "stdoutSHA256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderrSHA256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "discover": {
+      "startedUTC": "2026-12-10T02:17:23Z",
+      "command": "go test -list ^(TestEngRem(01ConfigDirectoryAlias|02RemovedTrackedWorkspace|02OpaqueMembershipSave|02MembershipRefusalIsDurableAndDistinct|03FreshEmptyHistoricalImage|03OlderObservationPreservesNewerPositive|04RevalidatesAfterDroppingOuterLeases|04RefreshContendedRoot|05TrustDurableDriftAndStorageFault|05ScopeObservedDriftDoesNotReportCAS|05ScopeDriftPreservesRetirement|06AliasPostCommitAttribution|07AuxiliaryWorkspaceIsolation|08EnrolledMigration)|TestSave(RoundTripAndDigest|ConflictDetection|ConcurrentWritersSingleWinner)|TestD5(ManagedTrustContinuity|TrustJournalProcessRestart|RootRetirementRestart|Engine22AdmissionEmptyAndRemovalRestart)|TestC7_ConfigTrustCredentialsMCPAndMultiEnginePlugins|TestP2FinalLifecycleMCPUpdateWithoutGlobalLayerSettlesClean|TestTrustedWorkspaceRedirectWithoutOwnKeyFailsTheCLI)$ ./config ./internal/mcp ./internal/daemon ./runtime ./cmd/lcx-go",
+      "exit": 0,
+      "finishedUTC": "2026-12-10T02:17:26Z",
+      "stdout": "logs/final/discover.stdout",
+      "stderr": "logs/final/discover.stderr",
+      "stdoutSHA256": "d209946a5e7aff03e1454c4047dfbc63ad4dfd41b4e3bfe1465c3073779d2760",
+      "stderrSHA256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "focused-normal": {
+      "startedUTC": "2026-12-10T02:17:26Z",
+      "command": "go test -count=1 -timeout=3m -json -run ^(TestEngRem(01ConfigDirectoryAlias|02RemovedTrackedWorkspace|02OpaqueMembershipSave|02MembershipRefusalIsDurableAndDistinct|03FreshEmptyHistoricalImage|03OlderObservationPreservesNewerPositive|04RevalidatesAfterDroppingOuterLeases|04RefreshContendedRoot|05TrustDurableDriftAndStorageFault|05ScopeObservedDriftDoesNotReportCAS|05ScopeDriftPreservesRetirement|06AliasPostCommitAttribution|07AuxiliaryWorkspaceIsolation|08EnrolledMigration)|TestSave(RoundTripAndDigest|ConflictDetection|ConcurrentWritersSingleWinner)|TestD5(ManagedTrustContinuity|TrustJournalProcessRestart|RootRetirementRestart|Engine22AdmissionEmptyAndRemovalRestart)|TestC7_ConfigTrustCredentialsMCPAndMultiEnginePlugins|TestP2FinalLifecycleMCPUpdateWithoutGlobalLayerSettlesClean|TestTrustedWorkspaceRedirectWithoutOwnKeyFailsTheCLI)$ ./config ./internal/mcp ./internal/daemon ./runtime ./cmd/lcx-go",
+      "exit": 0,
+      "finishedUTC": "2026-12-10T02:17:50Z",
+      "stdout": "logs/final/focused-normal.stdout",
+      "stderr": "logs/final/focused-normal.stderr",
+      "stdoutSHA256": "b7be09699ed05d52781bf0c5cfd373ed2bc113a714704dc6e48ddbd1cd99dfc6",
+      "stderrSHA256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "summary": {
+        "mode": "normal",
+        "top": 24,
+        "sub": 15,
+        "failed": 0,
+        "skipped": 0
+      },
+      "testTerminals": [
+        [
+          "github.com/edynasty/LumenCortex/cmd/lcx-go",
+          "TestTrustedWorkspaceRedirectWithoutOwnKeyFailsTheCLI",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/config",
+          "TestD5ManagedTrustContinuity",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/config",
+          "TestD5TrustJournalProcessRestart",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/config",
+          "TestD5TrustJournalProcessRestart/document",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/config",
+          "TestD5TrustJournalProcessRestart/store1",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/config",
+          "TestD5TrustJournalProcessRestart/store2",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/config",
+          "TestD5TrustJournalProcessRestart/store3",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/config",
+          "TestD5TrustJournalProcessRestart/store4",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/config",
+          "TestEngRem01ConfigDirectoryAlias",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/config",
+          "TestEngRem02OpaqueMembershipSave",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/config",
+          "TestEngRem02RemovedTrackedWorkspace",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/config",
+          "TestEngRem05TrustDurableDriftAndStorageFault",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/config",
+          "TestEngRem05TrustDurableDriftAndStorageFault/fault=false",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/config",
+          "TestEngRem05TrustDurableDriftAndStorageFault/fault=true",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/config",
+          "TestEngRem08EnrolledMigration",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/config",
+          "TestEngRem08EnrolledMigration/landed-finalization",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/config",
+          "TestEngRem08EnrolledMigration/ordinary",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/config",
+          "TestEngRem08EnrolledMigration/prearmed",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/config",
+          "TestSaveConcurrentWritersSingleWinner",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/config",
+          "TestSaveConflictDetection",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/config",
+          "TestSaveRoundTripAndDigest",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/internal/daemon",
+          "TestC7_ConfigTrustCredentialsMCPAndMultiEnginePlugins",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/internal/daemon",
+          "TestEngRem02MembershipRefusalIsDurableAndDistinct",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/internal/daemon",
+          "TestEngRem06AliasPostCommitAttribution",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/internal/daemon",
+          "TestP2FinalLifecycleMCPUpdateWithoutGlobalLayerSettlesClean",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/internal/mcp",
+          "TestD5RootRetirementRestart",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/internal/mcp",
+          "TestEngRem03OlderObservationPreservesNewerPositive",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/internal/mcp",
+          "TestEngRem04RevalidatesAfterDroppingOuterLeases",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/internal/mcp",
+          "TestEngRem05ScopeDriftPreservesRetirement",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/internal/mcp",
+          "TestEngRem05ScopeObservedDriftDoesNotReportCAS",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/runtime",
+          "TestD5Engine22AdmissionEmptyAndRemovalRestart",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/runtime",
+          "TestEngRem03FreshEmptyHistoricalImage",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/runtime",
+          "TestEngRem03FreshEmptyHistoricalImage/ExposureEdit",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/runtime",
+          "TestEngRem03FreshEmptyHistoricalImage/GlobalToProjectShadow",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/runtime",
+          "TestEngRem04RefreshContendedRoot",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/runtime",
+          "TestEngRem04RefreshContendedRoot/cancel",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/runtime",
+          "TestEngRem04RefreshContendedRoot/sustained",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/runtime",
+          "TestEngRem04RefreshContendedRoot/transient",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/runtime",
+          "TestEngRem07AuxiliaryWorkspaceIsolation",
+          "pass"
+        ]
+      ]
+    },
+    "focused-race": {
+      "startedUTC": "2026-12-10T02:17:50Z",
+      "command": "go test -race -count=1 -timeout=3m -json -run ^(TestEngRem(01ConfigDirectoryAlias|02RemovedTrackedWorkspace|02OpaqueMembershipSave|02MembershipRefusalIsDurableAndDistinct|03FreshEmptyHistoricalImage|03OlderObservationPreservesNewerPositive|04RevalidatesAfterDroppingOuterLeases|04RefreshContendedRoot|05TrustDurableDriftAndStorageFault|05ScopeObservedDriftDoesNotReportCAS|05ScopeDriftPreservesRetirement|06AliasPostCommitAttribution|07AuxiliaryWorkspaceIsolation|08EnrolledMigration)|TestSave(RoundTripAndDigest|ConflictDetection|ConcurrentWritersSingleWinner)|TestD5(ManagedTrustContinuity|TrustJournalProcessRestart|RootRetirementRestart|Engine22AdmissionEmptyAndRemovalRestart)|TestC7_ConfigTrustCredentialsMCPAndMultiEnginePlugins|TestP2FinalLifecycleMCPUpdateWithoutGlobalLayerSettlesClean|TestTrustedWorkspaceRedirectWithoutOwnKeyFailsTheCLI)$ ./config ./internal/mcp ./internal/daemon ./runtime ./cmd/lcx-go",
+      "exit": 0,
+      "finishedUTC": "2026-12-10T02:18:41Z",
+      "stdout": "logs/final/focused-race.stdout",
+      "stderr": "logs/final/focused-race.stderr",
+      "stdoutSHA256": "fc60b53c85d388932a059859cd6520a2f07603371122e38e37fbfb99619ab3b9",
+      "stderrSHA256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "summary": {
+        "mode": "race",
+        "top": 24,
+        "sub": 15,
+        "failed": 0,
+        "skipped": 0
+      },
+      "testTerminals": [
+        [
+          "github.com/edynasty/LumenCortex/cmd/lcx-go",
+          "TestTrustedWorkspaceRedirectWithoutOwnKeyFailsTheCLI",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/config",
+          "TestD5ManagedTrustContinuity",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/config",
+          "TestD5TrustJournalProcessRestart",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/config",
+          "TestD5TrustJournalProcessRestart/document",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/config",
+          "TestD5TrustJournalProcessRestart/store1",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/config",
+          "TestD5TrustJournalProcessRestart/store2",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/config",
+          "TestD5TrustJournalProcessRestart/store3",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/config",
+          "TestD5TrustJournalProcessRestart/store4",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/config",
+          "TestEngRem01ConfigDirectoryAlias",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/config",
+          "TestEngRem02OpaqueMembershipSave",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/config",
+          "TestEngRem02RemovedTrackedWorkspace",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/config",
+          "TestEngRem05TrustDurableDriftAndStorageFault",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/config",
+          "TestEngRem05TrustDurableDriftAndStorageFault/fault=false",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/config",
+          "TestEngRem05TrustDurableDriftAndStorageFault/fault=true",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/config",
+          "TestEngRem08EnrolledMigration",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/config",
+          "TestEngRem08EnrolledMigration/landed-finalization",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/config",
+          "TestEngRem08EnrolledMigration/ordinary",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/config",
+          "TestEngRem08EnrolledMigration/prearmed",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/config",
+          "TestSaveConcurrentWritersSingleWinner",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/config",
+          "TestSaveConflictDetection",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/config",
+          "TestSaveRoundTripAndDigest",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/internal/daemon",
+          "TestC7_ConfigTrustCredentialsMCPAndMultiEnginePlugins",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/internal/daemon",
+          "TestEngRem02MembershipRefusalIsDurableAndDistinct",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/internal/daemon",
+          "TestEngRem06AliasPostCommitAttribution",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/internal/daemon",
+          "TestP2FinalLifecycleMCPUpdateWithoutGlobalLayerSettlesClean",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/internal/mcp",
+          "TestD5RootRetirementRestart",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/internal/mcp",
+          "TestEngRem03OlderObservationPreservesNewerPositive",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/internal/mcp",
+          "TestEngRem04RevalidatesAfterDroppingOuterLeases",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/internal/mcp",
+          "TestEngRem05ScopeDriftPreservesRetirement",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/internal/mcp",
+          "TestEngRem05ScopeObservedDriftDoesNotReportCAS",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/runtime",
+          "TestD5Engine22AdmissionEmptyAndRemovalRestart",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/runtime",
+          "TestEngRem03FreshEmptyHistoricalImage",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/runtime",
+          "TestEngRem03FreshEmptyHistoricalImage/ExposureEdit",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/runtime",
+          "TestEngRem03FreshEmptyHistoricalImage/GlobalToProjectShadow",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/runtime",
+          "TestEngRem04RefreshContendedRoot",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/runtime",
+          "TestEngRem04RefreshContendedRoot/cancel",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/runtime",
+          "TestEngRem04RefreshContendedRoot/sustained",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/runtime",
+          "TestEngRem04RefreshContendedRoot/transient",
+          "pass"
+        ],
+        [
+          "github.com/edynasty/LumenCortex/runtime",
+          "TestEngRem07AuxiliaryWorkspaceIsolation",
+          "pass"
+        ]
+      ]
+    },
+    "build": {
+      "startedUTC": "2026-12-10T02:18:41Z",
+      "command": "go build ./config ./internal/safefs ./internal/mcp ./internal/daemon ./runtime ./cmd/lcx-go",
+      "exit": 0,
+      "finishedUTC": "2026-12-10T02:18:45Z",
+      "stdout": "logs/final/build.stdout",
+      "stderr": "logs/final/build.stderr",
+      "stdoutSHA256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderrSHA256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "vet": {
+      "startedUTC": "2026-12-10T02:18:45Z",
+      "command": "go vet ./config ./internal/safefs ./internal/mcp ./internal/daemon ./runtime ./cmd/lcx-go",
+      "exit": 0,
+      "finishedUTC": "2026-12-10T02:18:46Z",
+      "stdout": "logs/final/vet.stdout",
+      "stderr": "logs/final/vet.stderr",
+      "stdoutSHA256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderrSHA256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "cgo0": {
+      "startedUTC": "2026-12-10T02:18:46Z",
+      "command": "env CGO_ENABLED=0 go build ./cmd/lcx-go ./hostapi/...",
+      "exit": 0,
+      "finishedUTC": "2026-12-10T02:18:50Z",
+      "stdout": "logs/final/cgo0.stdout",
+      "stderr": "logs/final/cgo0.stderr",
+      "stdoutSHA256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderrSHA256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  },
+  "inheritedOnly": {
+    "qualifiedTree": "0ade899c08892474ea0315417161d934008949a4",
+    "DARWIN_unfilteredNormalRace": {
+      "config": [
+        220,
+        230
+      ],
+      "internal/safefs": [
+        221,
+        231
+      ],
+      "internal/mcp": [
+        222,
+        233
+      ],
+      "internal/daemon": [
+        223,
+        232
+      ],
+      "cmd/lcx-go": [
+        225,
+        235
+      ]
+    },
+    "separateSpecializedDarwinAndOfflineLinuxGuest": true,
+    "threePriorDaemonRegressionsAndTenControls": true,
+    "originalEngineRestartAndF4Matrix": true,
+    "M2M4BehavioralKills": true
+  },
+  "notRun": [
+    "ENG05a",
+    "ENG05b",
+    "M1",
+    "M3",
+    "Hosted CI",
+    "full-repository Normal",
+    "full-repository Race",
+    "unfiltered Runtime on successor",
+    "native Linux qualification",
+    "native Windows qualification",
+    "HP2 integration"
+  ]
+}

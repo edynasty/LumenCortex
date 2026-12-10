@@ -1,0 +1,17 @@
+# Runtime package gate — `RUNTIME_REGRESSION_UNRESOLVED`
+
+Input: immutable 180-entry ENG01–08 patch evidence, manifest SHA-256 `7d7596104f1bec6ab671f399040dbb902b05ceb9776b6a45d145e3a0e239e22c`. The full raw streams and Goroutine dumps are retained there under `raw_logs/224.jsonl` and `raw_logs/234.jsonl`; they were not overwritten or reproduced with an unrestricted package invocation.
+
+| Attempt | Actual observation |
+|---|---|
+| Normal 224 | `go test -count=1 -json -timeout=12m ./runtime`, exit 1, binary elapsed 720.634 s. 230 top-level PASS, 3 SKIP, then incomplete at `TestT3B_CausalAuthorshipConcurrencyAndIgnoredFilesMatrix`, active for 0 s in the dump. No earlier assertion failure. |
+| Race 234 | Same 12-minute package timeout with `-race`, exit 1, binary elapsed 720.708 s. 210 top-level PASS, 3 SKIP, one assertion FAIL: `TestNativeChildRetentionAndLateResumeAfterDeletion`, `child_retention_deletion_test.go:138: after-resume: retained 199 ordinary checkpoints`. The package later timed out at `TestCognitiveReverificationPreservesOriginalInvalidation`, active for 1 s. No `WARNING: DATA RACE` in the raw stream; not a Race pass. |
+| Isolated Race 282 | One exact unchanged baseline run and one sealed patch run of the retention test, both exit 0. Launcher times 20.219 s and 4.493 s are not a comparable performance measurement or a reproduction of the assertion. Neither run cancels the earlier failure. |
+
+## Bounded causal assessment
+
+No source delta in the retention test, `runtime/supervisor.go`, `runtime/subagents.go`, the checkpoint retention SQL, or `internal/session`/`internal/migrate`. The patch affects config and MCP, which Runtime imports, so unchanged retention files alone cannot prove non-attribution. Ordinary fixture creation uses an isolated temp repository and a scripted provider; it never enrolls managed catalog authority.
+
+A concrete timing sensitivity exists in unchanged code. `waitInactive` observes `RunSupervisor.Active`; the finished child is removed from the supervisor's run map **before** the deferred `checkpointSubagentStop` appends a parent checkpoint. `Store.AppendCheckpoint` prunes the overall per-session rolling window (`internal/session/relations.go`), not a count reserved for the test's `after-resume` reason. An interleaved parent stop checkpoint can occupy one of the 200 slots. This is a source-level explanation consistent with the 199-count symptom, not a reproduced schedule, regression attribution, or a proven flake. The timeout dumps show different newly active tests, with no changed managed-catalog frames identified; that is consistent with an exhausted package budget, not proof that all code made progress or that no separate issue exists.
+
+The three added Runtime regressions (`TestEngRem03FreshEmptyHistoricalImage`, `TestEngRem04RefreshContendedRoot`, `TestEngRem07AuxiliaryWorkspaceIsolation`) each passed in both historical package attempts; their exact continuation results are recorded separately. The original raw streams are attributable to the sealed patch, not a later Git commit. Run 282 and the source trace are sufficient for this bounded diagnostic; no broader re-run or unrelated retention edit. The full Runtime gate remains a final integration blocker. It does not prevent the Planner-authorized read-only review of the frozen successor.
