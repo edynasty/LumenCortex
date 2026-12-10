@@ -604,8 +604,8 @@ func TestEngineCloseWaitsForARunThatAlreadyLeft(t *testing.T) {
 }
 
 // TestEngineCloseWaitsForAChildStopCheckpoint pins that the parent's subagent.stopped checkpoint is
-// written before Engine.Close returns: the hook holds a finished child after its run.stopped, just
-// before the checkpoint, and Close must wait for it.
+// written before Engine.Close returns: the hook holds a finished child just before the
+// checkpoint, and Close must wait for it.
 func TestEngineCloseWaitsForAChildStopCheckpoint(t *testing.T) {
 	useGlobalConfig(t, withConcurrency(4, 3))
 	dir := t.TempDir()

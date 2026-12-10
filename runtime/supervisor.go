@@ -366,6 +366,16 @@ func (s *RunSupervisor) start(ctx context.Context, sessionID string, opts AgentO
 			if !handoff {
 				s.engine.releaseHeldLeases(sessionID)
 			}
+			// Snapshot and finish the child's last store write while this generation still
+			// owns its run lock. Its parent checkpoint must not race a successor.
+			// Notification is separate: preserve child run.stopped before parent subagent.stopped.
+			var childStop map[string]any
+			if opts.parentSessionID != "" {
+				if testHookBeforeStopCheckpoint != nil {
+					testHookBeforeStopCheckpoint()
+				}
+				childStop = s.engine.checkpointSubagentStop(opts.parentSessionID, sessionID, runErr)
+			}
 			// The Engine's run record and run lock end BEFORE the run leaves s.runs (matching the
 			// cleanup contract above, Opus O07), so any host observing ActiveHere==false can
 			// immediately approve a workflow gate or Start a successor without spurious RUN_HELD.
@@ -392,11 +402,8 @@ func (s *RunSupervisor) start(ctx context.Context, sessionID string, opts AgentO
 				data["error"] = runErr.Error()
 			}
 			s.engine.events.publish("run.stopped", sessionID, data)
-			if opts.parentSessionID != "" {
-				if testHookBeforeStopCheckpoint != nil {
-					testHookBeforeStopCheckpoint()
-				}
-				s.engine.checkpointSubagentStop(opts.parentSessionID, sessionID, runErr)
+			if childStop != nil {
+				s.engine.events.publish("subagent.stopped", opts.parentSessionID, childStop)
 			}
 			// done closes last: RunSupervisor.Close and Engine.Close wait on it (and on stopping), so the
 			// stopped event and the parent's checkpoint are written before the Engine closes its bus and store.

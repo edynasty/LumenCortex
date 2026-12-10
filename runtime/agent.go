@@ -1248,8 +1248,8 @@ var (
 	// testHookBeforeRunStopped runs in a supervised run's cleanup after the run released its resources,
 	// just before it publishes run.stopped and closes its done channel.
 	testHookBeforeRunStopped func()
-	// testHookBeforeStopCheckpoint runs in a supervised child run's cleanup after it published
-	// run.stopped, just before it writes the parent's subagent.stopped checkpoint.
+	// testHookBeforeStopCheckpoint runs just before the parent's subagent.stopped checkpoint,
+	// while the supervised child still owns its run lock.
 	testHookBeforeStopCheckpoint func()
 )
 

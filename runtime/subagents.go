@@ -465,8 +465,8 @@ func (e *Engine) SessionCheckpoints(ctx context.Context, sessionID string, limit
 // checkpointSubagentStop records a finished child on its parent. The checkpoint carries the three
 // fields a parent needs to follow a child — which child, how it ended, which agent ran it — and no
 // copy of the child's final text or failure message: those live on the child's session row and in
-// the event below, which the Desktop reads.
-func (e *Engine) checkpointSubagentStop(parentID, childID string, runErr error) {
+// the event returned to the supervisor for publication after run.stopped.
+func (e *Engine) checkpointSubagentStop(parentID, childID string, runErr error) map[string]any {
 	event := map[string]any{"childSessionId": childID}
 	checkpoint := map[string]any{"childSessionId": childID}
 	if value, err := e.store.Get(context.Background(), childID); err == nil {
@@ -482,8 +482,12 @@ func (e *Engine) checkpointSubagentStop(parentID, childID string, runErr error) 
 	if runErr != nil {
 		event["error"] = runErr.Error()
 	}
-	_, _ = e.store.AppendCheckpoint(context.Background(), parentID, "subagent.stopped", checkpoint)
-	e.events.publish("subagent.stopped", parentID, event)
+	if _, err := e.store.AppendCheckpoint(context.Background(), parentID, "subagent.stopped", checkpoint); err != nil && e.log != nil {
+		// The stop notification describes the terminal run, not a successful disk write.
+		// Do not retain ownership forever or retry a stale generation after a store failure.
+		e.log.Warn("subagent.stop_checkpoint_failed", "parentSessionId", parentID, "childSessionId", childID)
+	}
+	return event
 }
 
 func subagentEventData(eventType, childID string, data map[string]any) map[string]any {
