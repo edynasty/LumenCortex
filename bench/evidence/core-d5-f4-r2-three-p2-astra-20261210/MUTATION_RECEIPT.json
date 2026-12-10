@@ -1,0 +1,51 @@
+{
+  "sourceCommit": "1d19e3df5edca8848ed7d62f520f52c92b1b14f8",
+  "tree": "3f79b8947c2be69006ac83fbe52991a2aba4b1ef",
+  "executedAndBehaviorallyKilled": [
+    {
+      "id": "M4",
+      "test": "TestEngRem04RefreshContendedRoot/transient",
+      "behavioralKill": true,
+      "reason": "historical immediate backpressure (no retry); safe, stricter availability only",
+      "receipt": "logs/33-M4.json"
+    },
+    {
+      "id": "P2D",
+      "test": "TestThreeP2TrustPendingWriteStorageFault",
+      "behavioralKill": true,
+      "reason": "hide the storage diagnostic while retaining the real safety fence",
+      "receipt": "logs/33-P2D.json"
+    },
+    {
+      "id": "P2E",
+      "test": "TestThreeP2UnresolvedSave/new-unavailable",
+      "behavioralKill": true,
+      "reason": "substitute generic refusal; target still never written",
+      "receipt": "logs/33-P2E.json"
+    },
+    {
+      "id": "P2O",
+      "test": "TestThreeP2SettledMembership",
+      "behavioralKill": true,
+      "reason": "refuse all unreconstructable sets including healthy read-only reconciliation",
+      "receipt": "logs/33-P2O.json"
+    },
+    {
+      "id": "P2S",
+      "test": "TestThreeP2ScopePendingObservation/unknown-previous-indeterminate",
+      "behavioralKill": true,
+      "reason": "over-quarantine possible-outcome previous; never authorizes more",
+      "receipt": "logs/33-P2S.json"
+    },
+    {
+      "id": "P2T",
+      "test": "TestThreeP2TrustPendingObservation/started-previous-indeterminate",
+      "behavioralKill": true,
+      "reason": "over-quarantine the legitimate unresolved previous state; not a guard bypass",
+      "receipt": "logs/33-P2T.json"
+    }
+  ],
+  "historicalM1M2M3ThisRun": "NOT_RUN; no removal of projection or quarantine guards; historic Neon result is not this candidate",
+  "originalPriorUnsafeReproduction": "NOT_RUN",
+  "reference": "Five additional conservative/diagnostic mutants do not replace historical M1\u2013M3. Positive owned empty/no-authority data checks validate durable/volatile disposition."
+}

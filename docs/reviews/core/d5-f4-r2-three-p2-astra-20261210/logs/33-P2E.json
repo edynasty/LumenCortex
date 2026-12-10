@@ -1,0 +1,23 @@
+{
+  "label": "P2E",
+  "actualSourceCommit": "1d19e3df5edca8848ed7d62f520f52c92b1b14f8",
+  "mutatedFile": "config/catalog_trust_transaction.go",
+  "priorSHA256": "786e02c6754c0d30fd38983fe2a4b11ceb3162ec94eec124223edfadf62491bc",
+  "mutantSHA256": "997c2478d0c56f8570622b871a48ef0920976bf0d47a0bc0ef984b0e9c54ce50",
+  "mutatedSourceNeverInstalled": true,
+  "meaning": "substitute generic refusal; target still never written",
+  "package": "config",
+  "test": "TestThreeP2UnresolvedSave/new-unavailable",
+  "exitCode": 1,
+  "events": [
+    "run",
+    "fail"
+  ],
+  "packageFinal": [
+    "fail"
+  ],
+  "buildOrTimeout": false,
+  "behavioralKill": true,
+  "elapsedSeconds": 4.305,
+  "rawSHA256": "cfc5f6f85d0c366743c3f705cf182e329836b0df8b13fddcdd47b121e1c05adc"
+}

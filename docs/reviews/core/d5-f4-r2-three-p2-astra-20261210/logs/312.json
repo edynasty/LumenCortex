@@ -1,0 +1,93 @@
+{
+  "id": "312",
+  "group": "safefs-full",
+  "mode": "normal",
+  "goVersion": "go version go1.26.5 darwin/arm64",
+  "startedUTC": "2026-12-10T09:06:45.522771+00:00",
+  "seconds": 2.622,
+  "branch": "fix/core-d5-f4-r2-three-p2-astra-20261210",
+  "checkedOutCommit": "1d19e3df5edca8848ed7d62f520f52c92b1b14f8",
+  "checkedOutTree": "3f79b8947c2be69006ac83fbe52991a2aba4b1ef",
+  "testedSourcePathsClean": true,
+  "precommitIteration": false,
+  "package": "internal/safefs",
+  "runExpression": null,
+  "overlay": null,
+  "goExitCode": 0,
+  "packages": {
+    "github.com/edynasty/LumenCortex/internal/safefs": "pass"
+  },
+  "allNames": {
+    "TestD5StagingLeaseOwnership": [
+      "run",
+      "pass"
+    ],
+    "TestD5CanonicalAuthorityRejectsNoncanonical": [
+      "run",
+      "pass"
+    ],
+    "TestD5OwnedDarwinCatalogSyncPrimitive": [
+      "run",
+      "pass"
+    ],
+    "TestD5NestedMetadataDoesNotChangeConfigOutcome": [
+      "run",
+      "pass"
+    ],
+    "TestD5CheckedDocumentPhysicalOutcomes": [
+      "run",
+      "pass"
+    ],
+    "TestD5CheckedDocumentPhysicalOutcomes/durable": [
+      "run",
+      "pass"
+    ],
+    "TestD5CheckedDocumentPhysicalOutcomes/file-sync": [
+      "run",
+      "pass"
+    ],
+    "TestD5CheckedDocumentPhysicalOutcomes/rename-indeterminate-before": [
+      "run",
+      "pass"
+    ],
+    "TestD5CheckedDocumentPhysicalOutcomes/rename-indeterminate-after": [
+      "run",
+      "pass"
+    ],
+    "TestD5CheckedDocumentPhysicalOutcomes/parent-sync": [
+      "run",
+      "pass"
+    ],
+    "TestRejectsSymlinkReadsWritesAndTraversal": [
+      "run",
+      "pass"
+    ],
+    "TestSpecialFilesRejectWithoutBlocking": [
+      "run",
+      "pass"
+    ],
+    "TestValidatedDescriptorSurvivesPathSwap": [
+      "run",
+      "pass"
+    ],
+    "TestDirectoryReplacementRaceStaysInside": [
+      "run",
+      "pass"
+    ],
+    "TestBoundsAndRevokedHandle": [
+      "run",
+      "pass"
+    ],
+    "TestRemovalDoesNotFollowDirectorySymlink": [
+      "run",
+      "pass"
+    ],
+    "TestConcurrentArtifactCreationPreservesWinner": [
+      "run",
+      "pass"
+    ]
+  },
+  "rawOutputSHA256": "df97b9829d8ef7330097a6d33b5a6c036144ccb910ccd48b97a8912acfec4b1a",
+  "publicEventStreamSHA256": "a41b1c9637b7bfe0dd0af0c576f3a6473afadd5a70688f5e8c534ac6328110b4",
+  "goCount": 1
+}

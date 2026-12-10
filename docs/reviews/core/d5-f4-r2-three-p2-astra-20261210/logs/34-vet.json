@@ -1,0 +1,23 @@
+{
+  "check": "vet",
+  "source": "1d19e3df5edca8848ed7d62f520f52c92b1b14f8",
+  "tree": "3f79b8947c2be69006ac83fbe52991a2aba4b1ef",
+  "nativeRunner": "Darwin/arm64",
+  "go": "go version go1.26.5 darwin/arm64",
+  "command": [
+    "go",
+    "vet",
+    "./config",
+    "./internal/mcp",
+    "./internal/daemon",
+    "./internal/safefs",
+    "./runtime",
+    "./cmd/lcx-go"
+  ],
+  "envOverrides": {},
+  "exitCode": 0,
+  "okay": true,
+  "seconds": 24.574,
+  "rawSHA256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "emptyOutput": true
+}

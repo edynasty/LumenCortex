@@ -1,0 +1,61 @@
+{
+  "id": "315",
+  "group": "engine-controls",
+  "mode": "normal",
+  "goVersion": "go version go1.26.5 darwin/arm64",
+  "startedUTC": "2026-12-10T09:06:45.522766+00:00",
+  "seconds": 82.718,
+  "branch": "fix/core-d5-f4-r2-three-p2-astra-20261210",
+  "checkedOutCommit": "1d19e3df5edca8848ed7d62f520f52c92b1b14f8",
+  "checkedOutTree": "3f79b8947c2be69006ac83fbe52991a2aba4b1ef",
+  "testedSourcePathsClean": true,
+  "precommitIteration": false,
+  "package": "runtime",
+  "runExpression": "^(TestD5Engine22AdmissionEmptyAndRemovalRestart|TestEngRem03FreshEmptyHistoricalImage|TestEngRem04RefreshContendedRoot|TestEngRem07AuxiliaryWorkspaceIsolation)$",
+  "overlay": null,
+  "goExitCode": 0,
+  "packages": {
+    "github.com/edynasty/LumenCortex/runtime": "pass"
+  },
+  "allNames": {
+    "TestEngRem03FreshEmptyHistoricalImage": [
+      "run",
+      "pass"
+    ],
+    "TestEngRem03FreshEmptyHistoricalImage/ExposureEdit": [
+      "run",
+      "pass"
+    ],
+    "TestEngRem03FreshEmptyHistoricalImage/GlobalToProjectShadow": [
+      "run",
+      "pass"
+    ],
+    "TestEngRem04RefreshContendedRoot": [
+      "run",
+      "pass"
+    ],
+    "TestEngRem04RefreshContendedRoot/transient": [
+      "run",
+      "pass"
+    ],
+    "TestEngRem04RefreshContendedRoot/sustained": [
+      "run",
+      "pass"
+    ],
+    "TestEngRem04RefreshContendedRoot/cancel": [
+      "run",
+      "pass"
+    ],
+    "TestEngRem07AuxiliaryWorkspaceIsolation": [
+      "run",
+      "pass"
+    ],
+    "TestD5Engine22AdmissionEmptyAndRemovalRestart": [
+      "run",
+      "pass"
+    ]
+  },
+  "rawOutputSHA256": "fbe4bd5041af06698ecfe88e11fec602f6f626cad52a92266fcae22255befa8e",
+  "publicEventStreamSHA256": "769f2ec902e7cbb36fb15fd478c951de331f1065c305f200d44670629eeed3a1",
+  "goCount": 1
+}

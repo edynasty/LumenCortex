@@ -1,0 +1,43 @@
+{
+  "version": "D5-F4-R2-three-P2/1",
+  "model": "gpt-6.2-astra",
+  "reasoningEffort": "max",
+  "sourceCommit": "1d19e3df5edca8848ed7d62f520f52c92b1b14f8",
+  "sourceTree": "3f79b8947c2be69006ac83fbe52991a2aba4b1ef",
+  "sourceParent": "0efc89da52f532e62cd2c9dd3bf0840e1fabec1a",
+  "reviewedProduction": "1b43f0fddbd523f3b04af8b571750784263cb7b8",
+  "reviewedTree": "172f628cccc67da22e3aa53d1818a0686de50821",
+  "previousBase": "6bdbb4fdafa552aa0b973e593836f8907f95f8ff",
+  "branch": "fix/core-d5-f4-r2-three-p2-astra-20261210",
+  "independentSourceReview": "not performed by implementer",
+  "requestedIndependentReviewer": "GPT-6.2 Sol, owner-managed handoff",
+  "scope": [
+    "NEON-F4R2-SUCC-01",
+    "NEON-F4R2-SUCC-02",
+    "NEON-F4R2-SUCC-03"
+  ],
+  "noRuntimeChanges": true,
+  "olderClosuresPreserved": [
+    "ENG-01",
+    "ENG-03",
+    "ENG-04",
+    "ENG-06",
+    "ENG-07",
+    "ENG-08"
+  ],
+  "runtimeCausality": "BASELINE_FAILURE_SUPPORTED_BY_EVIDENCE",
+  "fullRuntimeGate": "RUNTIME_REGRESSION_UNRESOLVED",
+  "fullRepositoryNormal": "NOT_RUN",
+  "fullRepositoryRace": "NOT_RUN",
+  "historicalRuns030And031": "NOT_RUN",
+  "hostedCI": "NOT_RUN; no permissible exact-ref suite; check post-publication observation separately",
+  "nativeDarwin": "local execution, no power-loss or managed fleet qualification",
+  "nativeLinux": "NOT_RUN",
+  "nativeWindows": "NOT_RUN",
+  "deployment": "D5_F4_R2_DEPLOYMENT_ADMISSION_BLOCKED",
+  "hp2": {
+    "anchor": "604db79988d06eabe055a69958cd40dfa9d00e5a",
+    "integrated": false
+  },
+  "allUnverifiedClaimsExcluded": true
+}

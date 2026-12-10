@@ -1,0 +1,23 @@
+{
+  "label": "P2S",
+  "actualSourceCommit": "1d19e3df5edca8848ed7d62f520f52c92b1b14f8",
+  "mutatedFile": "internal/mcp/catalog_scope_transaction.go",
+  "priorSHA256": "8b490003a9f5776ac9457e91fc2beee06f7282008ba23270878fc73c7ea3e868",
+  "mutantSHA256": "0a43ea84d47870feb39d1b90c7c19b78093826e3a3846911ac0f665a3e8cb941",
+  "mutatedSourceNeverInstalled": true,
+  "meaning": "over-quarantine possible-outcome previous; never authorizes more",
+  "package": "internal/mcp",
+  "test": "TestThreeP2ScopePendingObservation/unknown-previous-indeterminate",
+  "exitCode": 1,
+  "events": [
+    "run",
+    "fail"
+  ],
+  "packageFinal": [
+    "fail"
+  ],
+  "buildOrTimeout": false,
+  "behavioralKill": true,
+  "elapsedSeconds": 10.981,
+  "rawSHA256": "c317ce7d9e4ceafa6c0bc96f06a005799c5e8bff449f1edf60f8fdfcbe306c08"
+}

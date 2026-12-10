@@ -1,0 +1,113 @@
+{
+  "id": "323",
+  "group": "daemon-controls",
+  "mode": "race",
+  "goVersion": "go version go1.26.5 darwin/arm64",
+  "startedUTC": "2026-12-10T09:07:27.806256+00:00",
+  "seconds": 58.343,
+  "branch": "fix/core-d5-f4-r2-three-p2-astra-20261210",
+  "checkedOutCommit": "1d19e3df5edca8848ed7d62f520f52c92b1b14f8",
+  "checkedOutTree": "3f79b8947c2be69006ac83fbe52991a2aba4b1ef",
+  "testedSourcePathsClean": true,
+  "precommitIteration": false,
+  "package": "internal/daemon",
+  "runExpression": "^(TestThreeP2MembershipRPC|TestEngRem02MembershipRefusalIsDurableAndDistinct|TestEngRem06AliasPostCommitAttribution|TestD5F4CleanupAttributionMatrix|TestC7_ConfigTrustCredentialsMCPAndMultiEnginePlugins|TestP2Final03SettlementTruthRecoveryRevocationAndGlobalMatrix|TestOpusO05RequiredCapabilitiesAndCrossProcessRevocation)$",
+  "overlay": null,
+  "goExitCode": 0,
+  "packages": {
+    "github.com/edynasty/LumenCortex/internal/daemon": "pass"
+  },
+  "allNames": {
+    "TestEngRem06AliasPostCommitAttribution": [
+      "run",
+      "pass"
+    ],
+    "TestEngRem02MembershipRefusalIsDurableAndDistinct": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2MembershipRPC": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2MembershipRPC/partial-revocation": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2MembershipRPC/new-unavailable": [
+      "run",
+      "pass"
+    ],
+    "TestC7_ConfigTrustCredentialsMCPAndMultiEnginePlugins": [
+      "run",
+      "pass"
+    ],
+    "TestD5F4CleanupAttributionMatrix": [
+      "run",
+      "pass"
+    ],
+    "TestD5F4CleanupAttributionMatrix/workspace.close/success": [
+      "run",
+      "pass"
+    ],
+    "TestD5F4CleanupAttributionMatrix/workspace.close/cache_only": [
+      "run",
+      "pass"
+    ],
+    "TestD5F4CleanupAttributionMatrix/workspace.close/release_only": [
+      "run",
+      "pass"
+    ],
+    "TestD5F4CleanupAttributionMatrix/workspace.close/mixed": [
+      "run",
+      "pass"
+    ],
+    "TestD5F4CleanupAttributionMatrix/mcp.config.update/success": [
+      "run",
+      "pass"
+    ],
+    "TestD5F4CleanupAttributionMatrix/mcp.config.update/cache_only": [
+      "run",
+      "pass"
+    ],
+    "TestD5F4CleanupAttributionMatrix/mcp.config.update/release_only": [
+      "run",
+      "pass"
+    ],
+    "TestD5F4CleanupAttributionMatrix/mcp.config.update/mixed": [
+      "run",
+      "pass"
+    ],
+    "TestP2Final03SettlementTruthRecoveryRevocationAndGlobalMatrix": [
+      "run",
+      "pass"
+    ],
+    "TestP2Final03SettlementTruthRecoveryRevocationAndGlobalMatrix/WorkspaceCommitFailureRetryAndNormalRestart": [
+      "run",
+      "pass"
+    ],
+    "TestP2Final03SettlementTruthRecoveryRevocationAndGlobalMatrix/GlobalCommitFailureRetryAndNormalRestart": [
+      "run",
+      "pass"
+    ],
+    "TestP2Final03SettlementTruthRecoveryRevocationAndGlobalMatrix/RevocationDuringPostEffectFailureReturnsPermissionDeniedZeroDisclosure": [
+      "run",
+      "pass"
+    ],
+    "TestP2Final03SettlementTruthRecoveryRevocationAndGlobalMatrix/DeleteSessionCommitFailureO02AndCrashRecoveryF03": [
+      "run",
+      "pass"
+    ],
+    "TestP2Final03SettlementTruthRecoveryRevocationAndGlobalMatrix/RemainingGlobalMutationsPostEffectAndConfigO03": [
+      "run",
+      "pass"
+    ],
+    "TestOpusO05RequiredCapabilitiesAndCrossProcessRevocation": [
+      "run",
+      "pass"
+    ]
+  },
+  "rawOutputSHA256": "db45def476003fa19bce54d5e7172b7609494f5589e9677a569a651762ed5e4f",
+  "publicEventStreamSHA256": "0cd731551c3912364a5322e42a967199df0e138759af52d50d02264637e7c3f8",
+  "goCount": 1
+}

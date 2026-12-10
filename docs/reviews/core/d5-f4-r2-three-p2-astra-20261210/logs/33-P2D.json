@@ -1,0 +1,23 @@
+{
+  "label": "P2D",
+  "actualSourceCommit": "1d19e3df5edca8848ed7d62f520f52c92b1b14f8",
+  "mutatedFile": "config/catalog_trust_transaction.go",
+  "priorSHA256": "786e02c6754c0d30fd38983fe2a4b11ceb3162ec94eec124223edfadf62491bc",
+  "mutantSHA256": "a25a4a1ed8f030a90d024e59fd11157b266f22ef51d360a1f2ee38db2e213e95",
+  "mutatedSourceNeverInstalled": true,
+  "meaning": "hide the storage diagnostic while retaining the real safety fence",
+  "package": "config",
+  "test": "TestThreeP2TrustPendingWriteStorageFault",
+  "exitCode": 1,
+  "events": [
+    "run",
+    "fail"
+  ],
+  "packageFinal": [
+    "fail"
+  ],
+  "buildOrTimeout": false,
+  "behavioralKill": true,
+  "elapsedSeconds": 3.475,
+  "rawSHA256": "18c9f13f4c5ec90963ffb7d45f2e8a7955a43e177a3db503d0a1ca27030a6721"
+}

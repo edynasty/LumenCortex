@@ -1,0 +1,23 @@
+{
+  "label": "M4",
+  "actualSourceCommit": "1d19e3df5edca8848ed7d62f520f52c92b1b14f8",
+  "mutatedFile": "internal/safefs/catalog_retry.go",
+  "priorSHA256": "4200a71c37bfaeb98c1ee4ae00e308d2ad8344ae11c755f6b9f984dd16c99f28",
+  "mutantSHA256": "dffa6cd5c8d978d710f53cd0c6bd97516b95a7f14c6c84e0588b46ac1d2edf62",
+  "mutatedSourceNeverInstalled": true,
+  "meaning": "historical immediate backpressure (no retry); safe, stricter availability only",
+  "package": "runtime",
+  "test": "TestEngRem04RefreshContendedRoot/transient",
+  "exitCode": 1,
+  "events": [
+    "run",
+    "fail"
+  ],
+  "packageFinal": [
+    "fail"
+  ],
+  "buildOrTimeout": false,
+  "behavioralKill": true,
+  "elapsedSeconds": 30.283,
+  "rawSHA256": "70da32de421cac0d9a855636769c91c1858fd3e6621454e500ad1b60258788fd"
+}

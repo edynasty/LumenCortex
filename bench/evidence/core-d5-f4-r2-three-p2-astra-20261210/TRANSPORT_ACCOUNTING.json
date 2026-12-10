@@ -1,0 +1,17 @@
+{
+  "outer": [
+    "run_checks Normal batch",
+    "run_checks Race batch"
+  ],
+  "observation": "MCP caller timed out; no relaunch. Independently inspected per-process uncached raw streams and emitted package exit receipts. Each internal/mcp stream ended with pass for the package (203 run/pass test and subtest identities). No timeout was attributed to Go or hidden.",
+  "normal": {
+    "id": 311,
+    "outer": "MCP request timed out",
+    "goExit": 0
+  },
+  "race": {
+    "id": 321,
+    "outer": "MCP request timed out",
+    "goExit": 0
+  }
+}

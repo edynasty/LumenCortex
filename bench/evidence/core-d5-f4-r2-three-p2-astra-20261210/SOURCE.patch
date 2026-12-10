@@ -1,0 +1,826 @@
+diff --git a/config/catalog_participant.go b/config/catalog_participant.go
+index ccd1dbeb621c5590d5eeef648a05caa44a7e12b7..ec22b25c289dc42e0027fff6f378eb96ea7f08ae 100644
+--- a/config/catalog_participant.go
++++ b/config/catalog_participant.go
+@@ -99,7 +99,7 @@ func (p *CatalogTrustParticipant) TryHold(ctx context.Context) (*CatalogTrustSna
+ 		return bad(errTrustUnknown)
+ 	}
+ 	d := docWitness(raw, present)
+-	if (t.prep == nil && d != t.doc) || (t.prep != nil && d != t.prep.prevDoc && d != t.prep.targetDoc) {
++	if !t.permitsObservation(d, present) {
+ 		return bad(fenceTrust(t, j.store))
+ 	}
+ 	obs, e := observeMembership(raw, present, p.key, false)
+@@ -109,9 +109,13 @@ func (p *CatalogTrustParticipant) TryHold(ctx context.Context) (*CatalogTrustSna
+ 	// Scope a decision to this physical workspace. A missing unrelated path
+ 	// cannot supply the key: only a positively resolved live membership and
+ 	// a pre-existing matching durable row can grant. No missing identity enrolls.
+-	if len(obs.missing) == 0 {
++	if t.prep == nil {
++		if !obs.settledMembership(t) {
++			return bad(errTrustUnknown)
++		}
++	} else if len(obs.missing) == 0 {
+ 		expected := t.set
+-		if t.prep != nil && d == t.prep.targetDoc {
++		if d == t.prep.targetDoc {
+ 			expected = t.prep.targetSet
+ 		}
+ 		if sum, er := setWitness(obs.live); er != nil || sum != expected {
+diff --git a/config/catalog_three_p2_test.go b/config/catalog_three_p2_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..f42b59f5b2535c81c32a2e7d9ba5fa92ba6754f6
+--- /dev/null
++++ b/config/catalog_three_p2_test.go
+@@ -0,0 +1,280 @@
++//go:build darwin || linux
++
++package config
++
++import (
++	"bytes"
++	"context"
++	"encoding/json"
++	"errors"
++	"os"
++	"path/filepath"
++	"reflect"
++	"testing"
++
++	"github.com/edynasty/LumenCortex/internal/safefs"
++)
++
++// These isolated documents change formatting only. The pending transactions
++// never add a workspace grant. Read back the actual journal, not just an error.
++func TestThreeP2TrustPendingObservation(t *testing.T) {
++	for _, c := range []struct {
++		name              string
++		state             int
++		disk              string
++		wantFence, settle bool
++	}{
++		{"prearmed-foreign", 1, "other", true, false}, {"prearmed-target", 1, "target", true, false},
++		{"committed-previous", 3, "previous", true, false}, {"committed-absent", 3, "absent", true, false},
++		{"started-other", 2, "other", true, false}, {"unknown-other", 5, "other", true, false},
++		{"started-previous-indeterminate", 2, "previous", false, false}, {"unknown-previous-indeterminate", 5, "previous", false, false},
++		{"prearm-previous", 1, "previous", false, true}, {"started-target", 2, "target", false, true},
++		{"committed-target", 3, "target", false, true}, {"unknown-target", 5, "target", false, true},
++	} {
++		t.Run(c.name, func(t *testing.T) {
++			meta, doc, key, _, _ := catalogGTAFixture(t)
++			j, close := openGTAFixture(t, meta, key)
++			defer close()
++			x, err := j.read()
++			if err != nil {
++				t.Fatal(err)
++			}
++			before, target, other := []byte("{}"), []byte("{ }\n"), []byte("indeterminate input")
++			if err = x.prepare(docWitness(before, true), docWitness(target, true), nil, nil); err != nil {
++				t.Fatal(err)
++			}
++			id := x.prep.txn
++			if c.state != 1 {
++				if err = x.mark(id, 1, 2); err != nil {
++					t.Fatal(err)
++				}
++			}
++			if c.state == 3 || c.state == 5 {
++				if err = x.mark(id, 2, c.state); err != nil {
++					t.Fatal(err)
++				}
++			}
++			if err = j.store(x); err != nil {
++				t.Fatal(err)
++			}
++			if c.disk == "absent" {
++				err = os.Remove(doc)
++			} else {
++				err = os.WriteFile(doc, map[string][]byte{"previous": before, "target": target, "other": other}[c.disk], 0600)
++			}
++			if err != nil {
++				t.Fatal(err)
++			}
++			err = j.recover(context.Background(), doc)
++			if c.settle && err != nil || !c.settle && !errors.Is(err, errTrustUnknown) {
++				t.Fatalf("recovery: %v", err)
++			}
++			got, err := j.read()
++			if err != nil {
++				t.Fatal(err)
++			}
++			if !c.settle {
++				if c.wantFence {
++					x.quarantine = 1
++				}
++				if !reflect.DeepEqual(x, got) {
++					t.Fatalf("pending identity/decision/rows were not retained, fence=%v", c.wantFence)
++				}
++				if c.wantFence {
++					if err = os.WriteFile(doc, before, 0600); err != nil {
++						t.Fatal(err)
++					}
++					if err = j.recover(context.Background(), doc); !errors.Is(err, errTrustUnknown) {
++						t.Fatal("quarantine cleared", err)
++					}
++					again, e := j.read()
++					if e != nil || !reflect.DeepEqual(again, got) {
++						t.Fatal("stable quarantine changed", e)
++					}
++				}
++			} else if got.prep != nil || got.quarantine != 0 || (got.decision != 0 && got.decision != 4) {
++				t.Fatal("legitimate recovery did not settle")
++			}
++		})
++	}
++}
++
++func TestThreeP2TrustPendingWriteStorageFault(t *testing.T) {
++	meta, doc, key, _, _ := catalogGTAFixture(t)
++	j, done := openGTAFixture(t, meta, key)
++	defer done()
++	x, err := j.read()
++	if err != nil {
++		t.Fatal(err)
++	}
++	before, target := []byte("{}"), []byte("{ }\n")
++	if err = x.prepare(docWitness(before, true), docWitness(target, true), nil, nil); err != nil {
++		t.Fatal(err)
++	}
++	if err = j.store(x); err != nil {
++		t.Fatal(err)
++	}
++	existing, err := j.lock.ReadAuthority("trust.v2")
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err = os.WriteFile(doc, target, 0600); err != nil {
++		t.Fatal(err)
++	}
++	fault := errors.New("test quarantine storage not confirmed")
++	w := trustWrites{func(p safefs.Publication, _ []byte) (safefs.Publication, error) {
++		t.Fatal("candidate document unexpectedly reached publication")
++		return p, nil
++	}, func(table *trustTable) error {
++		if table.quarantine != 1 || table.prep.txn != x.prep.txn {
++			t.Fatal("lost intent")
++		}
++		return fault
++	}}
++	_, err = j.saveWith(context.Background(), doc, before, Digest(target), w)
++	raw, e := j.lock.ReadAuthority("trust.v2")
++	if !errors.Is(err, ErrSaveUnpublished) || !errors.Is(err, fault) || errors.Is(err, ErrConflict) || e != nil || !bytes.Equal(raw, existing) || !trustVolatile.Denied(x.key, x.inc) {
++		t.Fatalf("fault truth: %v, %v", err, e)
++	}
++	if _, er := j.read(); !errors.Is(er, errTrustUnknown) {
++		t.Fatal("volatile fence not consulted", er)
++	}
++}
++
++func TestThreeP2TrustObserverRetainsFence(t *testing.T) {
++	meta, doc, key, workspace, _ := catalogGTAFixture(t)
++	j, close := openGTAFixture(t, meta, key)
++	tab, e := j.read()
++	if e != nil {
++		t.Fatal(e)
++	}
++	target := []byte("{ }\n")
++	if e = tab.prepare(tab.doc, docWitness(target, true), nil, nil); e != nil {
++		t.Fatal(e)
++	}
++	if e = j.store(tab); e != nil {
++		t.Fatal(e)
++	}
++	close()
++	if e = os.WriteFile(doc, target, 0600); e != nil {
++		t.Fatal(e)
++	}
++	r, e := safefs.Open(meta)
++	if e != nil {
++		t.Fatal(e)
++	}
++	defer r.Close()
++	parent, e := safefs.PhysicalCatalogDirectory(filepath.Dir(doc))
++	if e != nil {
++		t.Fatal(e)
++	}
++	p := CatalogTrustParticipant{root: r, doc: doc, docParent: parent, key: key, workspace: workspace}
++	snap, e := p.TryHold(context.Background())
++	if snap != nil {
++		snap.Close()
++		t.Fatal("unexpected snapshot")
++	}
++	if !errors.Is(e, errTrustUnknown) {
++		t.Fatal(e)
++	}
++	j, close = openGTAFixture(t, meta, key)
++	defer close()
++	got, e := j.read()
++	if e != nil || got.quarantine != 1 || got.prep == nil || got.prep.txn != tab.prep.txn || got.decision != 1 {
++		t.Fatal("read observer did not retain the pending disposition", e)
++	}
++}
++
++func TestThreeP2SettledMembership(t *testing.T) {
++	meta, doc, key, a, b := catalogGTAFixture(t)
++	j, done := openGTAFixture(t, meta, key)
++	defer done()
++	hidden := filepath.Join(filepath.Dir(doc), "untracked")
++	if err := os.Mkdir(hidden, 0700); err != nil {
++		t.Fatal(err)
++	}
++	image, e := json.Marshal(File{TrustedWorkspaces: []string{a, b, hidden}})
++	if e != nil {
++		t.Fatal(e)
++	}
++	if _, e = j.save(context.Background(), doc, image, Digest([]byte("{}"))); e != nil {
++		t.Fatal(e)
++	}
++	established, e := j.lock.ReadAuthority("trust.v2")
++	if e != nil {
++		t.Fatal(e)
++	}
++	for _, d := range []string{hidden, b} {
++		if e = os.Rename(d, d+"-parked"); e != nil {
++			t.Fatal(e)
++		}
++		if e = j.recover(context.Background(), doc); e != nil {
++			t.Fatalf("healthy unrelated workspace must stay operational: %v", e)
++		}
++		got, er := j.lock.ReadAuthority("trust.v2")
++		if er != nil || !bytes.Equal(got, established) {
++			t.Fatal("settled read changed authority", er)
++		}
++	}
++	// A surviving tracked row contradicted by actual membership is never
++	// accepted under the opaque exception. This pure comparison makes no grant.
++	current, e := j.read()
++	if e != nil {
++		t.Fatal(e)
++	}
++	obs, e := observeMembership(image, true, key, false)
++	if e != nil {
++		t.Fatal(e)
++	}
++	known := wsTrustTestKey(t, a, key)
++	for i, row := range current.rows {
++		if row.key == known {
++			current.rows[i].member = 0
++		}
++	}
++	if obs.settledMembership(current) {
++		t.Fatal("unrelated missing directories hid a surviving row contradiction")
++	}
++	// Without missing spellings the recorded physical set fingerprint is mandatory.
++	obs.missing = map[string]bool{}
++	if obs.settledMembership(current) {
++		t.Fatal("incomplete set treated as exact")
++	}
++}
++
++func TestThreeP2UnresolvedSave(t *testing.T) {
++	for _, caseName := range []string{"partial-revocation", "new-unavailable"} {
++		t.Run(caseName, func(t *testing.T) {
++			meta, doc, key, a, b := catalogGTAFixture(t)
++			j, done := openGTAFixture(t, meta, key)
++			defer done()
++			initial, _ := json.Marshal(File{TrustedWorkspaces: []string{a, b}})
++			if _, e := j.save(context.Background(), doc, initial, Digest([]byte("{}"))); e != nil {
++				t.Fatal(e)
++			}
++			original, e := j.lock.ReadAuthority("trust.v2")
++			if e != nil {
++				t.Fatal(e)
++			}
++			next := []string{a, b, filepath.Join(filepath.Dir(doc), "not-created")}
++			if caseName == "partial-revocation" {
++				for _, dir := range []string{a, b} {
++					if e = os.Rename(dir, dir+"-parked"); e != nil {
++						t.Fatal(e)
++					}
++				}
++				next = []string{b}
++			}
++			request, _ := json.Marshal(File{TrustedWorkspaces: next})
++			_, err := j.save(context.Background(), doc, request, Digest(initial))
++			if !errors.Is(err, ErrTrustMembershipUnresolved) || !errors.Is(err, ErrSaveUnpublished) || errors.Is(err, ErrConflict) {
++				t.Fatal("expected distinct prior-publication refusal", err)
++			}
++			got, e := os.ReadFile(doc)
++			im, ie := j.lock.ReadAuthority("trust.v2")
++			if e != nil || ie != nil || !bytes.Equal(initial, got) || !bytes.Equal(original, im) {
++				t.Fatal("refusal changed input or journal", e, ie)
++			}
++		})
++	}
++}
+diff --git a/config/catalog_trust_transaction.go b/config/catalog_trust_transaction.go
+index e49e5a29dbc9913ae3675fa02c72f96f0b239fee..10e09b14d44146575297c9ee9c609956d8aa0459 100644
+--- a/config/catalog_trust_transaction.go
++++ b/config/catalog_trust_transaction.go
+@@ -153,6 +153,57 @@ func (o membershipObservation) prior(t *trustTable, want string, target bool) (m
+ 	h, e := setWitness(out)
+ 	return out, e == nil && h == want
+ }
++
++// settledMembership is a read-only consistency check, not reconstructed grant
++// evidence. If a member is opaque, a healthy workspace still needs its own
++// physically resolved key and matching enrolled row in TryHold.
++func (o membershipObservation) settledMembership(t *trustTable) bool {
++	if prior, exact := o.prior(t, t.set, false); exact {
++		for _, r := range t.rows {
++			if r.member != tmember(prior[r.key]) {
++				return false
++			}
++		}
++		return true
++	}
++	// An opaque vanished identity can explain an unverifiable set digest;
++	// it cannot explain a positively observed nonmember becoming a member.
++	// Each distinct absent active row also needs its own missing spelling.
++	// If those rows account for *all* missing spellings, the reconstruction
++	// above would have matched: there is no opaque identity left to explain it.
++	unseenActive := 0
++	for _, r := range t.rows {
++		if o.live[r.key] {
++			if r.member != 1 {
++				return false
++			}
++		} else if r.member == 1 {
++			unseenActive++
++		}
++	}
++	return unseenActive < len(o.missing)
++}
++
++// A missing document is distinguishable from a file containing zero bytes.
++// Prearm cannot have published; committed cannot point to the preimage.
++// Started/unknown with the preimage remains unresolved, not quarantined by itself.
++func (t *trustTable) permitsObservation(doc string, present bool) bool {
++	q := t.prep
++	if q == nil {
++		return doc == t.doc
++	}
++	switch t.decision {
++	case 1:
++		return doc == q.prevDoc
++	case 2, 5:
++		return doc == q.prevDoc || (present && doc == q.targetDoc)
++	case 3:
++		return present && doc == q.targetDoc
++	default:
++		return false
++	}
++}
++
+ func (t *trustTable) prepareObservation(oldDoc, newDoc string, old, next membershipObservation) error {
+ 	before, ok := old.prior(t, t.set, false)
+ 	if !ok { // no data can recover an opaque untracked key from a single hash
+@@ -173,7 +224,7 @@ func (t *trustTable) prepareObservation(oldDoc, newDoc string, old, next members
+ 	after := maps.Clone(next.live)
+ 	if len(next.missing) > 0 { // no new unresolved name can confer a grant
+ 		if !maps.Equal(old.missing, next.missing) {
+-			return errTrustUnknown
++			return ErrTrustMembershipUnresolved
+ 		}
+ 		for k := range before {
+ 			if !old.live[k] {
+@@ -275,7 +326,7 @@ func (j trustJournal) saveWithMode(ctx context.Context, path string, newRaw []by
+ 	if t.quarantine != 0 {
+ 		return eb("quarantined", errTrustUnknown)
+ 	}
+-	if (t.prep == nil && prevDoc != t.doc) || (t.prep != nil && prevDoc != t.prep.prevDoc && prevDoc != t.prep.targetDoc) {
++	if !t.permitsObservation(prevDoc, present) {
+ 		return eb("observed-trust-drift", fenceTrust(t, w.store))
+ 	}
+ 	if prevDigest != expected {
+@@ -367,7 +418,7 @@ func (j trustJournal) recover(ctx context.Context, path string) error {
+ 		return e
+ 	}
+ 	doc := docWitness(raw, present)
+-	if (t.prep == nil && t.doc != doc) || (t.prep != nil && doc != t.prep.prevDoc && doc != t.prep.targetDoc) {
++	if !t.permitsObservation(doc, present) {
+ 		return fenceTrust(t, j.store)
+ 	}
+ 	if t.prep == nil {
+@@ -375,7 +426,7 @@ func (j trustJournal) recover(ctx context.Context, path string) error {
+ 		if e != nil {
+ 			return e
+ 		}
+-		if _, ok := obs.prior(t, t.set, false); !ok {
++		if !obs.settledMembership(t) {
+ 			return errTrustUnknown
+ 		}
+ 		return nil
+diff --git a/internal/daemon/catalog_three_p2_test.go b/internal/daemon/catalog_three_p2_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..21452a3b2ecbb84f2ef28cacb69be68b41b61c21
+--- /dev/null
++++ b/internal/daemon/catalog_three_p2_test.go
+@@ -0,0 +1,143 @@
++//go:build darwin || linux
++
++package daemon
++
++import (
++	"bytes"
++	"encoding/json"
++	"fmt"
++	"os"
++	"path/filepath"
++	"sort"
++	"strings"
++	"testing"
++
++	"github.com/edynasty/LumenCortex/config"
++	"github.com/edynasty/LumenCortex/hostapi"
++	"github.com/edynasty/LumenCortex/internal/safefs"
++	"github.com/edynasty/LumenCortex/internal/session"
++)
++
++// All three members are pre-existing, deliberately enrolled fixture directories.
++func threeP2EnrolledMembers(t *testing.T, path string, raw []byte, dirs []string) {
++	t.Helper()
++	meta, _, err := safefs.CatalogDocumentAddress(path, "trust")
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err = os.MkdirAll(meta, 0700); err != nil {
++		t.Fatal(err)
++	}
++	id := func(p string) string {
++		v, e := safefs.PhysicalCatalogDirectory(p)
++		if e != nil {
++			t.Fatal(e)
++		}
++		return v
++	}
++	h := func(s string) string { return strings.TrimPrefix(config.Digest([]byte(s)), "sha256:") }
++	key := h("lc.catalog.trust-document.v2\x00" + id(meta) + "\x00" + id(filepath.Dir(path)) + "\x00" + filepath.Base(path))
++	var members []string
++	for _, d := range dirs {
++		members = append(members, h("lc.catalog.workspace.v2\x00"+key+"\x00"+id(d)))
++	}
++	sort.Strings(members)
++	st := "lc.catalog.trust-set.v2\x00"
++	var rows []any
++	for i, m := range members {
++		st += "\x40" + m
++		rows = append(rows, []any{m, fmt.Sprintf("%016x", i+1), 1})
++	}
++	body, e := safefs.SealAuthority([]any{2, key, strings.Repeat("b", 32), fmt.Sprintf("%016x", len(rows)), fmt.Sprintf("%016x", 0), h("lc.catalog.config.v2\x00\x01" + string(raw)), h(st), 0, 0, rows, nil, nil}, 11, safefs.CatalogTrustBytes)
++	if e != nil {
++		t.Fatal(e)
++	}
++	f, e := safefs.Open(meta)
++	if e != nil {
++		t.Fatal(e)
++	}
++	defer f.Close()
++	l, e := f.TryCatalogLease("trust.lock", true, false)
++	if e != nil {
++		t.Fatal(e)
++	}
++	defer l.Close()
++	if _, e = l.WriteAuthority("trust.v2", body); e != nil {
++		t.Fatal(e)
++	}
++}
++
++func TestThreeP2MembershipRPC(t *testing.T) {
++	for _, which := range []string{"partial-revocation", "new-unavailable"} {
++		t.Run(which, func(t *testing.T) {
++			e := p2oNewEnv(t, nil)
++			base, err := filepath.EvalSymlinks(e.base)
++			if err != nil {
++				t.Fatal(err)
++			}
++			t.Setenv("XDG_CONFIG_HOME", filepath.Join(base, "home", "xdg"))
++			t.Setenv("XDG_STATE_HOME", filepath.Join(base, "home", "xdg-state"))
++			owner, tok := e.register(t, "local fixture owner", nil)
++			ns := e.handshake(t, tok)
++			gd, err := config.GlobalDir()
++			if err != nil {
++				t.Fatal(err)
++			}
++			doc := filepath.Join(gd, config.FileName)
++			v, err := config.ReadDocument(doc)
++			if err != nil {
++				t.Fatal(err)
++			}
++			dirs := []string{filepath.Join(base, "member-A"), filepath.Join(base, "member-B"), filepath.Join(base, "member-C")}
++			for _, d := range dirs {
++				if err = os.Mkdir(d, 0700); err != nil {
++					t.Fatal(err)
++				}
++			}
++			v.File.TrustedWorkspaces = dirs
++			dg, err := config.Save(doc, v.File, v.Digest)
++			if err != nil {
++				t.Fatal(err)
++			}
++			before, err := os.ReadFile(doc)
++			if err != nil {
++				t.Fatal(err)
++			}
++			threeP2EnrolledMembers(t, doc, before, dirs)
++			if which == "partial-revocation" {
++				for _, d := range dirs[1:] {
++					if err = os.Rename(d, d+"-parked"); err != nil {
++						t.Fatal(err)
++					}
++				}
++				v.File.TrustedWorkspaces = []string{dirs[0], dirs[2]}
++			} else {
++				v.File.TrustedWorkspaces = append(append([]string{}, dirs...), filepath.Join(base, "not-created"))
++			}
++			payload, err := json.Marshal(v.File)
++			if err != nil {
++				t.Fatal(err)
++			}
++			q := hostapi.ConfigPatchRequest{ScopeKind: hostapi.ConfigScopeGlobal, ExpectedDigest: dg, Document: payload}
++			const cid = "safe-membership-update"
++			for range 2 {
++				_, he, _ := callDaemonRPC[hostapi.ConfigPatchResult](t, e.cli, tok, hostapi.MethodConfigPatch, q, &hostapi.IPCCommandMeta{CommandNamespace: ns, CommandID: cid})
++				if he == nil || he.Code != hostapi.CodePreconditionFailed {
++					t.Fatal("expected PRECONDITION_FAILED", he)
++				}
++				var d map[string]string
++				if err = json.Unmarshal(he.Details, &d); err != nil || len(d) != 1 || d["reason"] != "GTA_OPAQUE_MEMBERSHIP_RECOVERY_LIMITATION" || strings.Contains(he.Message, base) || strings.Contains(he.Message, dg) {
++					t.Fatal("unexpected disclosure or diagnostic", he)
++				}
++			}
++			rec := p2flGlobal(t, e.d, ns, cid, owner)
++			if rec.Phase != session.HostReceiptRejected {
++				t.Fatal("wrong receipt", rec.Phase)
++			}
++			after, err := os.ReadFile(doc)
++			if err != nil || !bytes.Equal(before, after) {
++				t.Fatal("rejection changed document", err)
++			}
++		})
++	}
++}
+diff --git a/internal/mcp/catalog_scope_transaction.go b/internal/mcp/catalog_scope_transaction.go
+index db7b543074f67332ef09c12a9069f361ecdf5aff..b983bcc3f9500ebe7d0c3b1735c6d407fc543aab 100644
+--- a/internal/mcp/catalog_scope_transaction.go
++++ b/internal/mcp/catalog_scope_transaction.go
+@@ -16,6 +16,25 @@ func (l lockedScope) persist() error {
+ 	_, e = l.lock.WriteAuthority("scope.v2", b)
+ 	return e
+ }
++
++// Interpret the observed bytes using the existing durable transaction tag.
++func (s *scopeTableV2) permitsObservation(doc string, present bool) bool {
++	q := s.prep
++	if q == nil {
++		return doc == s.current
++	}
++	switch s.state {
++	case 1:
++		return doc == q.prev
++	case 2, 5:
++		return doc == q.prev || (present && doc == q.target)
++	case 3:
++		return present && doc == q.target
++	default:
++		return false
++	}
++}
++
+ func (j rootJournal) saveScope(ctx context.Context, target []byte, expected string) (safefs.Publication, error) {
+ 	p := safefs.NewPublication("", expected, configDigest(target))
+ 	before := func(stage string, e error) (safefs.Publication, error) { return p, p.Rejected(stage, e) }
+@@ -184,11 +203,11 @@ func (j rootJournal) reconcileScopeKind(ctx context.Context, k int) error {
+ 	if present {
+ 		doc = chash(append([]byte("lc.catalog.config.v2\x00\x01"), raw...))
+ 	}
++	if !t.permitsObservation(doc, present) {
++		return fenceScope(l)
++	}
+ 	switch t.state {
+ 	case 1:
+-		if doc != q.prev {
+-			return errAuthorityUnknown
+-		}
+ 		finishScopeClaims(x, t, false)
+ 		if e = x.save(); e != nil {
+ 			return e
+diff --git a/internal/mcp/catalog_scope_writer.go b/internal/mcp/catalog_scope_writer.go
+index 6d233cb5c89eb4941e8e2dfde263fbed3c1dfddd..b23e48daafc9fba8a2a3f810f280afed8af91477 100644
+--- a/internal/mcp/catalog_scope_writer.go
++++ b/internal/mcp/catalog_scope_writer.go
+@@ -118,7 +118,7 @@ func writeEnrolledScopeKind(ctx context.Context, path string, target []byte, exp
+ 		actual = configDigest(old)
+ 		prev = chash(append([]byte("lc.catalog.config.v2\x00\x01"), old...))
+ 	}
+-	if (s.prep == nil && prev != s.current) || (s.prep != nil && prev != s.prep.prev && prev != s.prep.target) {
++	if !s.permitsObservation(prev, present) {
+ 		return rej("observed-scope-drift", fenceScope(lockedScope{l, s}))
+ 	}
+ 	if s.prep != nil {
+diff --git a/internal/mcp/catalog_three_p2_test.go b/internal/mcp/catalog_three_p2_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..f609c5e0682f7ae3ed35941dbc0f5d1113aa6efa
+--- /dev/null
++++ b/internal/mcp/catalog_three_p2_test.go
+@@ -0,0 +1,200 @@
++//go:build darwin || linux
++
++package mcp
++
++import (
++	"bytes"
++	"context"
++	"errors"
++	"os"
++	"path/filepath"
++	"reflect"
++	"testing"
++
++	"github.com/edynasty/LumenCortex/internal/safefs"
++)
++
++// Project kind 1 in the test fixture has an empty document and no bindings;
++// these tests exercise journal/file consistency, not an external service.
++func TestThreeP2ScopePendingObservation(t *testing.T) {
++	for _, c := range []struct {
++		name              string
++		state             int
++		disk              string
++		wantFence, settle bool
++	}{
++		{"prearm-target", 1, "target", true, false}, {"prearm-other", 1, "other", true, false},
++		{"committed-previous", 3, "previous", true, false}, {"committed-absent", 3, "absent", true, false},
++		{"started-other", 2, "other", true, false}, {"unknown-other", 5, "other", true, false},
++		{"started-previous-indeterminate", 2, "previous", false, false}, {"unknown-previous-indeterminate", 5, "previous", false, false},
++		{"prearm-previous", 1, "previous", false, true}, {"started-target", 2, "target", false, true}, {"committed-target", 3, "target", false, true}, {"unknown-target", 5, "target", false, true},
++	} {
++		t.Run(c.name, func(t *testing.T) {
++			_, j := rootFixtureV2(t)
++			src := j.docs[1]
++			previous, er := os.ReadFile(src.doc)
++			if er != nil {
++				t.Fatal(er)
++			}
++			target := []byte("{ }\n")
++			other := []byte("indeterminate input")
++			read := func() lockedScope {
++				t.Helper()
++				l, e := src.fs.TryCatalogLease("scope.lock", false, false)
++				if e != nil {
++					t.Fatal(e)
++				}
++				b, e := l.ReadAuthority("scope.v2")
++				if e != nil {
++					l.Close()
++					t.Fatal(e)
++				}
++				x, e := readScopeV2(b, src.key)
++				if e != nil {
++					l.Close()
++					t.Fatal(e)
++				}
++				return lockedScope{l, x}
++			}
++			l := read()
++			x := l.t
++			th := chash(append([]byte("lc.catalog.config.v2\x00\x01"), target...))
++			if er = x.prepare(x.current, th, nil, nil); er != nil {
++				t.Fatal(er)
++			}
++			id := x.prep.txn
++			if c.state != 1 {
++				if er = x.advance(id, 1, 2); er != nil {
++					t.Fatal(er)
++				}
++			}
++			if c.state == 3 || c.state == 5 {
++				if er = x.advance(id, 2, c.state); er != nil {
++					t.Fatal(er)
++				}
++			}
++			er = l.persist()
++			l.lock.Close()
++			if er != nil {
++				t.Fatal(er)
++			}
++			// Compare two separately decoded records (nil vs empty decoded row slices).
++			snap := read()
++			x = snap.t
++			snap.lock.Close()
++			if c.disk == "absent" {
++				er = os.Remove(src.doc)
++			} else {
++				er = os.WriteFile(src.doc, map[string][]byte{"previous": previous, "target": target, "other": other}[c.disk], 0600)
++			}
++			if er != nil {
++				t.Fatal(er)
++			}
++			er = j.reconcileScopeKind(context.Background(), 1)
++			if c.settle && er != nil || !c.settle && !errors.Is(er, errAuthorityUnknown) {
++				t.Fatalf("recovery %v", er)
++			}
++			now := read()
++			current := now.t
++			now.lock.Close()
++			if !c.settle {
++				if c.wantFence {
++					x.quarantine = 1
++				}
++				if !reflect.DeepEqual(x, current) {
++					t.Fatal("incorrect disposition or lost prepared evidence")
++				}
++				if c.wantFence {
++					if er = os.WriteFile(src.doc, previous, 0600); er != nil {
++						t.Fatal(er)
++					}
++					if er = j.reconcileScopeKind(context.Background(), 1); !errors.Is(er, errAuthorityUnknown) {
++						t.Fatal("fence did not persist", er)
++					}
++					next := read()
++					defer next.lock.Close()
++					if !reflect.DeepEqual(current, next.t) {
++						t.Fatal("changed fenced transaction")
++					}
++				}
++			} else if current.prep != nil || current.quarantine != 0 || (current.state != 0 && current.state != 4) {
++				t.Fatal("legitimate recovery did not settle")
++			}
++		})
++	}
++}
++
++func TestThreeP2ScopePendingWriter(t *testing.T) {
++	base, err := filepath.EvalSymlinks(t.TempDir())
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Setenv("XDG_STATE_HOME", filepath.Join(base, "state"))
++	path := filepath.Join(base, "mcp.json")
++	prev, target := []byte("{}"), []byte("{ }\n")
++	if err = os.WriteFile(path, prev, 0600); err != nil {
++		t.Fatal(err)
++	}
++	meta, key, err := safefs.CatalogDocumentAddress(path, "scope")
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err = os.MkdirAll(meta, 0700); err != nil {
++		t.Fatal(err)
++	}
++	fs, err := safefs.Open(meta)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer fs.Close()
++	l, err := fs.TryCatalogLease("scope.lock", true, false)
++	if err != nil {
++		t.Fatal(err)
++	}
++	h := func(raw []byte) string { return chash(append([]byte("lc.catalog.config.v2\x00\x01"), raw...)) }
++	tab, err := newScopeV2(0, key, h(prev))
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err = tab.prepare(h(prev), h(target), nil, nil); err != nil {
++		t.Fatal(err)
++	}
++	err = (lockedScope{l, tab}).persist()
++	l.Close()
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err = os.WriteFile(path, target, 0600); err != nil {
++		t.Fatal(err)
++	}
++	used, _, err := writeEnrolledScopeKind(context.Background(), path, prev, "wrong-CAS", 0)
++	if !used || !errors.Is(err, errAuthorityUnknown) || !errors.Is(err, safefs.ErrSaveUnpublished) || errors.Is(err, ErrConfigConflict) {
++		t.Fatal("incorrect pending observation", err)
++	}
++	l, err = fs.TryCatalogLease("scope.lock", false, false)
++	if err != nil {
++		t.Fatal(err)
++	}
++	stored, err := l.ReadAuthority("scope.v2")
++	l.Close()
++	if err != nil {
++		t.Fatal(err)
++	}
++	got, err := readScopeV2(stored, key)
++	if err != nil || got.quarantine != 1 || got.prep == nil || got.prep.txn != tab.prep.txn || got.state != 1 {
++		t.Fatal("persisted scope disposition", err)
++	}
++	// Simulate failed persistence with this test's already closed lease. It
++	// cannot publish or weaken any real record; this memory fence is not disk proof.
++	tmp, err := newScopeV2(0, key, h(prev))
++	if err != nil {
++		t.Fatal(err)
++	}
++	q := lockedScope{l, tmp}
++	if e := fenceScope(q); !errors.Is(e, errAuthorityUnknown) || !scopeVolatile.Denied(tmp.key, tmp.inc) {
++		t.Fatal("missing volatile failure disposition", e)
++	}
++	if b, e := os.ReadFile(path); e != nil || !bytes.Equal(b, target) {
++		t.Fatal("writer changed document on refusal", e)
++	}
++}

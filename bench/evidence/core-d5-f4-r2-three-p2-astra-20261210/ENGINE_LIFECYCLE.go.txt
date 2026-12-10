@@ -1,0 +1,57 @@
+//go:build darwin || linux
+
+package runtime
+
+import (
+	"context"
+	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/internal/mcp"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+// Only core's public managed lifecycle on two deliberately provisioned
+// local fixture paths. No model, external server, or production workspace.
+func TestThreeP2HealthyManagedEngine(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	z := e22setup(t)
+	sibling := filepath.Join(z.base, "unused-member")
+	e22mkdir(t, sibling)
+	if _, err := config.Save(z.trust, config.File{TrustedWorkspaces: []string{z.ws, sibling}}, config.Digest(e22raw(t, z.trust))); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(sibling, sibling+"-parked"); err != nil {
+		t.Fatal(err)
+	}
+	for cycle := 0; cycle != 2; cycle++ {
+		func() {
+			eng := e22open(t, z.ws, true)
+			defer func() {
+				if err := eng.Close(); err != nil {
+					t.Error("successful close of healthy Engine", err)
+				}
+			}()
+			e22start(t, eng)
+			for range 3 {
+				if _, err := eng.MCPRefreshTools(ctx, "", "owned"); err != nil {
+					t.Fatal("healthy refresh", err)
+				}
+			}
+			ss, err := eng.MCPServerStates(ctx, "")
+			if err != nil || len(ss) != 1 || ss[0].LastError != "" {
+				t.Fatal("healthy state", err, ss)
+			}
+			c := z.cfg
+			c.ID = "aux-fixture"
+			if err = eng.MCPUpsertConfigScope(mcp.ScopeGlobal, c); err != nil {
+				t.Fatal("healthy upsert", err)
+			}
+			if err = eng.MCPDeleteConfigScope(mcp.ScopeGlobal, c.ID); err != nil {
+				t.Fatal("healthy delete", err)
+			}
+		}()
+	}
+}

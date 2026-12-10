@@ -1,0 +1,23 @@
+{
+  "label": "P2T",
+  "actualSourceCommit": "1d19e3df5edca8848ed7d62f520f52c92b1b14f8",
+  "mutatedFile": "config/catalog_trust_transaction.go",
+  "priorSHA256": "786e02c6754c0d30fd38983fe2a4b11ceb3162ec94eec124223edfadf62491bc",
+  "mutantSHA256": "4ddd8bec65891f69dc0cd64b3713bbe3357d8c028bb1e3b86a68b487369f87de",
+  "mutatedSourceNeverInstalled": true,
+  "meaning": "over-quarantine the legitimate unresolved previous state; not a guard bypass",
+  "package": "config",
+  "test": "TestThreeP2TrustPendingObservation/started-previous-indeterminate",
+  "exitCode": 1,
+  "events": [
+    "run",
+    "fail"
+  ],
+  "packageFinal": [
+    "fail"
+  ],
+  "buildOrTimeout": false,
+  "behavioralKill": true,
+  "elapsedSeconds": 4.25,
+  "rawSHA256": "ec4668b505dddbf6c3a34f4eaeddb610085f042d55c6e358ebb0887fe490d0e1"
+}

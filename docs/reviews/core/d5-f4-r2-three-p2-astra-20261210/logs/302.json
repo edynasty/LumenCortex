@@ -1,0 +1,81 @@
+{
+  "id": "302",
+  "group": "mcp-focused",
+  "mode": "normal",
+  "goVersion": "go version go1.26.5 darwin/arm64",
+  "startedUTC": "2026-12-10T09:04:57.358093+00:00",
+  "seconds": 48.476,
+  "branch": "fix/core-d5-f4-r2-three-p2-astra-20261210",
+  "checkedOutCommit": "0efc89da52f532e62cd2c9dd3bf0840e1fabec1a",
+  "checkedOutTree": "9535038b3bd9f28e3ce26376ca19ef99e7fa6dfe",
+  "testedSourcePathsClean": false,
+  "precommitIteration": true,
+  "package": "internal/mcp",
+  "runExpression": "^TestThreeP2",
+  "overlay": null,
+  "goExitCode": 0,
+  "packages": {
+    "github.com/edynasty/LumenCortex/internal/mcp": "pass"
+  },
+  "allNames": {
+    "TestThreeP2ScopePendingObservation": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2ScopePendingObservation/prearm-target": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2ScopePendingObservation/prearm-other": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2ScopePendingObservation/committed-previous": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2ScopePendingObservation/committed-absent": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2ScopePendingObservation/started-other": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2ScopePendingObservation/unknown-other": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2ScopePendingObservation/started-previous-indeterminate": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2ScopePendingObservation/unknown-previous-indeterminate": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2ScopePendingObservation/prearm-previous": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2ScopePendingObservation/started-target": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2ScopePendingObservation/committed-target": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2ScopePendingObservation/unknown-target": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2ScopePendingWriter": [
+      "run",
+      "pass"
+    ]
+  },
+  "rawOutputSHA256": "304c1a671ffc0105f59957d8dbe02b96f79f8cd83844e336a9493c170d048fc3",
+  "publicEventStreamSHA256": "7886ffc191535c10787e9f5d80b792aa658db6fcd0c8798daa1cb146f69b0917",
+  "goCount": 1
+}

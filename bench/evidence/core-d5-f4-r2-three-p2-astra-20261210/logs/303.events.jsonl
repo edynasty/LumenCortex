@@ -1,0 +1,7 @@
+{"Package":"github.com/edynasty/LumenCortex/internal/daemon","Test":"TestThreeP2MembershipRPC","Action":"run"}
+{"Package":"github.com/edynasty/LumenCortex/internal/daemon","Test":"TestThreeP2MembershipRPC/partial-revocation","Action":"run"}
+{"Package":"github.com/edynasty/LumenCortex/internal/daemon","Test":"TestThreeP2MembershipRPC/partial-revocation","Action":"pass","Elapsed":0.28}
+{"Package":"github.com/edynasty/LumenCortex/internal/daemon","Test":"TestThreeP2MembershipRPC/new-unavailable","Action":"run"}
+{"Package":"github.com/edynasty/LumenCortex/internal/daemon","Test":"TestThreeP2MembershipRPC/new-unavailable","Action":"pass","Elapsed":0.31}
+{"Package":"github.com/edynasty/LumenCortex/internal/daemon","Test":"TestThreeP2MembershipRPC","Action":"pass","Elapsed":0.6}
+{"Package":"github.com/edynasty/LumenCortex/internal/daemon","Action":"pass","Elapsed":1.236}

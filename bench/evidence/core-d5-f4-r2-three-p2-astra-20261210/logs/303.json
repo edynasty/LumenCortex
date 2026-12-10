@@ -1,0 +1,37 @@
+{
+  "id": "303",
+  "group": "daemon-focused",
+  "mode": "normal",
+  "goVersion": "go version go1.26.5 darwin/arm64",
+  "startedUTC": "2026-12-10T09:04:50.565843+00:00",
+  "seconds": 16.462,
+  "branch": "fix/core-d5-f4-r2-three-p2-astra-20261210",
+  "checkedOutCommit": "0efc89da52f532e62cd2c9dd3bf0840e1fabec1a",
+  "checkedOutTree": "9535038b3bd9f28e3ce26376ca19ef99e7fa6dfe",
+  "testedSourcePathsClean": false,
+  "precommitIteration": true,
+  "package": "internal/daemon",
+  "runExpression": "^TestThreeP2",
+  "overlay": null,
+  "goExitCode": 0,
+  "packages": {
+    "github.com/edynasty/LumenCortex/internal/daemon": "pass"
+  },
+  "allNames": {
+    "TestThreeP2MembershipRPC": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2MembershipRPC/partial-revocation": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2MembershipRPC/new-unavailable": [
+      "run",
+      "pass"
+    ]
+  },
+  "rawOutputSHA256": "01dc1065076ef5a1b6fdafc14d8b23c20caaab9287c842d38a9b935d81bd9677",
+  "publicEventStreamSHA256": "c1a60f829396c01adeca7283eaf8af03c98f90e6b712303711e5d222fbdea572",
+  "goCount": 1
+}

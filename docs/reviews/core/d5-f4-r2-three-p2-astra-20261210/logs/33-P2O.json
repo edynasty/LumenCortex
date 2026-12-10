@@ -1,0 +1,23 @@
+{
+  "label": "P2O",
+  "actualSourceCommit": "1d19e3df5edca8848ed7d62f520f52c92b1b14f8",
+  "mutatedFile": "config/catalog_trust_transaction.go",
+  "priorSHA256": "786e02c6754c0d30fd38983fe2a4b11ceb3162ec94eec124223edfadf62491bc",
+  "mutantSHA256": "d9cce8823b03bbff41f202bc7a10151f533771d2ab6c1e70160b2df1ee6c3f23",
+  "mutatedSourceNeverInstalled": true,
+  "meaning": "refuse all unreconstructable sets including healthy read-only reconciliation",
+  "package": "config",
+  "test": "TestThreeP2SettledMembership",
+  "exitCode": 1,
+  "events": [
+    "run",
+    "fail"
+  ],
+  "packageFinal": [
+    "fail"
+  ],
+  "buildOrTimeout": false,
+  "behavioralKill": true,
+  "elapsedSeconds": 4.033,
+  "rawSHA256": "ecda7ab12e65b7c0070142af0c99b498fefd64ba652d2b4dbb96d8a94ee83bf2"
+}

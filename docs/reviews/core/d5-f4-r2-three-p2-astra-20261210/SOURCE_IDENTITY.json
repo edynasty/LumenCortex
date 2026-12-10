@@ -1,0 +1,50 @@
+{
+  "sourceCommit": "1d19e3df5edca8848ed7d62f520f52c92b1b14f8",
+  "sourceTree": "3f79b8947c2be69006ac83fbe52991a2aba4b1ef",
+  "parent": "0efc89da52f532e62cd2c9dd3bf0840e1fabec1a",
+  "reviewedProduction": "1b43f0fddbd523f3b04af8b571750784263cb7b8",
+  "reviewedProductionTree": "172f628cccc67da22e3aa53d1818a0686de50821",
+  "sourceOnly": true,
+  "sourcePatchSHA256": "afda0cb73cb008c001b90140444fbe8fefcf48b98cac28301db157faba300cdd",
+  "files": [
+    {
+      "path": "config/catalog_participant.go",
+      "sourceBlob": "ec22b25c289dc42e0027fff6f378eb96ea7f08ae",
+      "fileSHA256": "7636dca849626526d834a33e50649e61e32ee34ce394206b616b11b98e7b4ce2"
+    },
+    {
+      "path": "config/catalog_three_p2_test.go",
+      "sourceBlob": "f42b59f5b2535c81c32a2e7d9ba5fa92ba6754f6",
+      "fileSHA256": "87ca44e5b9dfa341b393ff1c527aca18ef127cddbb1882ccc49ba7102f09e946"
+    },
+    {
+      "path": "config/catalog_trust_transaction.go",
+      "sourceBlob": "10e09b14d44146575297c9ee9c609956d8aa0459",
+      "fileSHA256": "786e02c6754c0d30fd38983fe2a4b11ceb3162ec94eec124223edfadf62491bc"
+    },
+    {
+      "path": "internal/daemon/catalog_three_p2_test.go",
+      "sourceBlob": "21452a3b2ecbb84f2ef28cacb69be68b41b61c21",
+      "fileSHA256": "718b97bf6a43c28d13a85fe317475ee893ec1a3027cf22ff768327bb564cb22c"
+    },
+    {
+      "path": "internal/mcp/catalog_scope_transaction.go",
+      "sourceBlob": "b983bcc3f9500ebe7d0c3b1735c6d407fc543aab",
+      "fileSHA256": "8b490003a9f5776ac9457e91fc2beee06f7282008ba23270878fc73c7ea3e868"
+    },
+    {
+      "path": "internal/mcp/catalog_scope_writer.go",
+      "sourceBlob": "b23e48daafc9fba8a2a3f810f280afed8af91477",
+      "fileSHA256": "4aba0c8ffa214e31299770703da3ee3133e458d7203b14253deb6281723d38aa"
+    },
+    {
+      "path": "internal/mcp/catalog_three_p2_test.go",
+      "sourceBlob": "f609c5e0682f7ae3ed35941dbc0f5d1113aa6efa",
+      "fileSHA256": "90fdfc0a480983fc0b9e3fedca63b73693f89d0faa668f6a363d94e1552fe52e"
+    }
+  ],
+  "runtimeUnchanged": true,
+  "hp2Integration": false,
+  "productionChanges": 4,
+  "positiveTestFiles": 3
+}

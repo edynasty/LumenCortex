@@ -1,0 +1,561 @@
+{
+  "id": "320",
+  "group": "config-full",
+  "mode": "race",
+  "goVersion": "go version go1.26.5 darwin/arm64",
+  "startedUTC": "2026-12-10T09:06:55.562913+00:00",
+  "seconds": 19.249,
+  "branch": "fix/core-d5-f4-r2-three-p2-astra-20261210",
+  "checkedOutCommit": "1d19e3df5edca8848ed7d62f520f52c92b1b14f8",
+  "checkedOutTree": "3f79b8947c2be69006ac83fbe52991a2aba4b1ef",
+  "testedSourcePathsClean": true,
+  "precommitIteration": false,
+  "package": "config",
+  "runExpression": null,
+  "overlay": null,
+  "goExitCode": 0,
+  "packages": {
+    "github.com/edynasty/LumenCortex/config": "pass"
+  },
+  "allNames": {
+    "TestBuiltinAgentsWithoutConfiguration": [
+      "run",
+      "pass"
+    ],
+    "TestBuiltinAgentFixedFieldsAreRejected": [
+      "run",
+      "pass"
+    ],
+    "TestDelegationAgentRules": [
+      "run",
+      "pass"
+    ],
+    "TestSubagentModelIsRetiredWithItsReplacementNamed": [
+      "run",
+      "pass"
+    ],
+    "TestMigrateSubagentModel": [
+      "run",
+      "pass"
+    ],
+    "TestAgentCatalogDefaultsAndReferences": [
+      "run",
+      "pass"
+    ],
+    "TestUntrustedWorkspaceAgents": [
+      "run",
+      "pass"
+    ],
+    "TestTrustedWorkspaceAgents": [
+      "run",
+      "pass"
+    ],
+    "TestAutoEffortDefaults": [
+      "run",
+      "pass"
+    ],
+    "TestAutoEffortConfiguredCeilingAndTimeout": [
+      "run",
+      "pass"
+    ],
+    "TestUntrustedWorkspaceAutoModel": [
+      "run",
+      "pass"
+    ],
+    "TestTrustedWorkspaceAutoModel": [
+      "run",
+      "pass"
+    ],
+    "TestUnknownAutoModelFailsLoad": [
+      "run",
+      "pass"
+    ],
+    "TestEffortAutoIsARequestNotALevel": [
+      "run",
+      "pass"
+    ],
+    "TestStage2CacheCostRatesAreDeepCloned": [
+      "run",
+      "pass"
+    ],
+    "TestCachePolicyOptInRequiresAnthropicPackage": [
+      "run",
+      "pass"
+    ],
+    "TestCachePolicyWorkspaceOffClearsInheritedValue": [
+      "run",
+      "pass"
+    ],
+    "TestEngRem01ConfigDirectoryAlias": [
+      "run",
+      "pass"
+    ],
+    "TestEngRem02RemovedTrackedWorkspace": [
+      "run",
+      "pass"
+    ],
+    "TestEngRem08EnrolledMigration": [
+      "run",
+      "pass"
+    ],
+    "TestEngRem08EnrolledMigration/ordinary": [
+      "run",
+      "pass"
+    ],
+    "TestEngRem08EnrolledMigration/prearmed": [
+      "run",
+      "pass"
+    ],
+    "TestEngRem08EnrolledMigration/landed-finalization": [
+      "run",
+      "pass"
+    ],
+    "TestEngRem05TrustDurableDriftAndStorageFault": [
+      "run",
+      "pass"
+    ],
+    "TestEngRem05TrustDurableDriftAndStorageFault/fault=false": [
+      "run",
+      "pass"
+    ],
+    "TestEngRem05TrustDurableDriftAndStorageFault/fault=true": [
+      "run",
+      "pass"
+    ],
+    "TestEngRem02OpaqueMembershipSave": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2TrustPendingObservation": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2TrustPendingObservation/prearmed-foreign": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2TrustPendingObservation/prearmed-target": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2TrustPendingObservation/committed-previous": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2TrustPendingObservation/committed-absent": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2TrustPendingObservation/started-other": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2TrustPendingObservation/unknown-other": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2TrustPendingObservation/started-previous-indeterminate": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2TrustPendingObservation/unknown-previous-indeterminate": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2TrustPendingObservation/prearm-previous": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2TrustPendingObservation/started-target": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2TrustPendingObservation/committed-target": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2TrustPendingObservation/unknown-target": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2TrustPendingWriteStorageFault": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2TrustObserverRetainsFence": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2SettledMembership": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2UnresolvedSave": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2UnresolvedSave/partial-revocation": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2UnresolvedSave/new-unavailable": [
+      "run",
+      "pass"
+    ],
+    "TestD5ManagedTrustContinuity": [
+      "run",
+      "pass"
+    ],
+    "TestD5TrustWireStates": [
+      "run",
+      "pass"
+    ],
+    "TestD5TrustSemanticBoundary": [
+      "run",
+      "pass"
+    ],
+    "TestD5TrustJournalProcessRestart": [
+      "run",
+      "pass"
+    ],
+    "TestD5TrustJournalProcessRestart/store1": [
+      "run",
+      "pass"
+    ],
+    "TestD5TrustJournalProcessRestart/store2": [
+      "run",
+      "pass"
+    ],
+    "TestD5TrustJournalProcessRestart/document": [
+      "run",
+      "pass"
+    ],
+    "TestD5TrustJournalProcessRestart/store3": [
+      "run",
+      "pass"
+    ],
+    "TestD5TrustJournalProcessRestart/store4": [
+      "run",
+      "pass"
+    ],
+    "TestSecretReferenceResolvesThroughTheCredentialResolver": [
+      "run",
+      "pass"
+    ],
+    "TestEachReferencePicksExactlyOneSource": [
+      "run",
+      "pass"
+    ],
+    "TestNilResolverWithSecretRefNamesOnlyTheReference": [
+      "run",
+      "pass"
+    ],
+    "TestResolverErrorsNeverCarryTheSecretValue": [
+      "run",
+      "pass"
+    ],
+    "TestSecretValueExposure": [
+      "run",
+      "pass"
+    ],
+    "TestSaveRoundTripsASecretReference": [
+      "run",
+      "pass"
+    ],
+    "TestCredentialRedirectTreatsSecretReferencesLikeEnvReferences": [
+      "run",
+      "pass"
+    ],
+    "TestFileCredentialStoreLifecycle": [
+      "run",
+      "pass"
+    ],
+    "TestFileCredentialStoreDefaultPath": [
+      "run",
+      "pass"
+    ],
+    "TestFileCredentialStoreValidatesNamesAndValues": [
+      "run",
+      "pass"
+    ],
+    "TestFileCredentialStorePerms": [
+      "run",
+      "pass"
+    ],
+    "TestFileCredentialStoreAtomicWriteLeavesNoTempAndKeepsTheOldValue": [
+      "run",
+      "pass"
+    ],
+    "TestFileCredentialStoreCorruptFile": [
+      "run",
+      "pass"
+    ],
+    "TestFileCredentialStoreNeverLeaksValues": [
+      "run",
+      "pass"
+    ],
+    "TestFileCredentialStoreConcurrentSetsLoseNothing": [
+      "run",
+      "pass"
+    ],
+    "TestGlobalDir": [
+      "run",
+      "pass"
+    ],
+    "TestGlobalDirSymlinkAndMissing": [
+      "run",
+      "pass"
+    ],
+    "TestLegacyGlobalFilesAreReportedNotReadNorMoved": [
+      "run",
+      "pass"
+    ],
+    "TestNoLegacyWarningWhenGlobalDirIsTheOldDirectory": [
+      "run",
+      "pass"
+    ],
+    "TestLegacySymlinkToGlobalDirIsNotReported": [
+      "run",
+      "pass"
+    ],
+    "TestSubagentMaxWorkspaceMayOnlyNarrowGlobal": [
+      "run",
+      "pass"
+    ],
+    "TestMergeProviderSettings": [
+      "run",
+      "pass"
+    ],
+    "TestLoadWithoutAnyFile": [
+      "run",
+      "pass"
+    ],
+    "TestLoadGlobalOnlyAndNoWorkspace": [
+      "run",
+      "pass"
+    ],
+    "TestUntrustedWorkspaceOnlyChoosesAmongGlobalModels": [
+      "run",
+      "pass"
+    ],
+    "TestUntrustedModelOutsideGlobalProvidersIsDropped": [
+      "run",
+      "pass"
+    ],
+    "TestTrustedWorkspaceMergesProvidersAndChecks": [
+      "run",
+      "pass"
+    ],
+    "TestTrustedWorkspaceCannotRedirectGlobalCredentials": [
+      "run",
+      "pass"
+    ],
+    "TestRedirectedProviderDoesNotInheritGlobalHeaders": [
+      "run",
+      "pass"
+    ],
+    "TestExplicitEmptyHeadersClearGlobalHeaders": [
+      "run",
+      "pass"
+    ],
+    "TestTrustedModelReferencesMustResolve": [
+      "run",
+      "pass"
+    ],
+    "TestTrustUsesResolvedPaths": [
+      "run",
+      "pass"
+    ],
+    "TestTrustUsesResolvedPaths/trusted_entry_is_a_symlink_to_the_workspace": [
+      "run",
+      "pass"
+    ],
+    "TestTrustUsesResolvedPaths/workspace_opened_through_a_symlink": [
+      "run",
+      "pass"
+    ],
+    "TestTrustUsesResolvedPaths/lexical_dot-dot_does_not_escape_the_trusted_directory": [
+      "run",
+      "pass"
+    ],
+    "TestTrustUsesResolvedPaths/a_subdirectory_or_parent_of_a_trusted_workspace_is_not_trusted": [
+      "run",
+      "pass"
+    ],
+    "TestTrustUsesResolvedPaths/a_trusted_entry_that_no_longer_exists_trusts_nothing": [
+      "run",
+      "pass"
+    ],
+    "TestWorkspaceCannotTrustItself": [
+      "run",
+      "pass"
+    ],
+    "TestWorkspaceEqualToGlobalDirIsNotAnOverride": [
+      "run",
+      "pass"
+    ],
+    "TestConcurrencyIsReadFromTheGlobalFileOnly": [
+      "run",
+      "pass"
+    ],
+    "TestConcurrencyOutsideItsBoundsIsInvalid": [
+      "run",
+      "pass"
+    ],
+    "TestExecutionIsReadFromTheGlobalFileOnly": [
+      "run",
+      "pass"
+    ],
+    "TestRetryCopiesAreIsolated": [
+      "run",
+      "pass"
+    ],
+    "TestExecutionShellTimeoutDefaultsAndClamp": [
+      "run",
+      "pass"
+    ],
+    "TestLSPIsReadFromTheGlobalFileOnly": [
+      "run",
+      "pass"
+    ],
+    "TestMalformedFilesAreErrorsNamingThePath": [
+      "run",
+      "pass"
+    ],
+    "TestModelRefUTF8ByteBoundsEnforcedOnMultiByteCodepoints": [
+      "run",
+      "pass"
+    ],
+    "TestAgentPresetsAreValidCatalogEntries": [
+      "run",
+      "pass"
+    ],
+    "TestAgentPresetsReturnsFreshCopies": [
+      "run",
+      "pass"
+    ],
+    "TestAgentPresetsNameNoRemovedTool": [
+      "run",
+      "pass"
+    ],
+    "TestOMPRoleModelsConvertsRoles": [
+      "run",
+      "pass"
+    ],
+    "TestOMPRoleModelsCapsTheList": [
+      "run",
+      "pass"
+    ],
+    "TestOMPRoleModelsMissingFileIsEmpty": [
+      "run",
+      "pass"
+    ],
+    "TestResolveAgentPresetsFillsModelsFromRoles": [
+      "run",
+      "pass"
+    ],
+    "TestResolveAgentPresetsWithoutOMPConfig": [
+      "run",
+      "pass"
+    ],
+    "TestOMPAgentDirHonorsTheEnvironment": [
+      "run",
+      "pass"
+    ],
+    "TestReasoningFormatIsValidatedPerPackage": [
+      "run",
+      "pass"
+    ],
+    "TestReasoningFormatIsCheckedOnTheMergedCatalog": [
+      "run",
+      "pass"
+    ],
+    "TestReasoningFormatsPerPackage": [
+      "run",
+      "pass"
+    ],
+    "TestSaveRoundTripAndDigest": [
+      "run",
+      "pass"
+    ],
+    "TestSavePreservesSemanticFilesDeclaration": [
+      "run",
+      "pass"
+    ],
+    "TestSavePreservesSemanticFilesDeclaration/undeclared": [
+      "run",
+      "pass"
+    ],
+    "TestSavePreservesSemanticFilesDeclaration/self-contained": [
+      "run",
+      "pass"
+    ],
+    "TestSavePreservesSemanticFilesDeclaration/oracle": [
+      "run",
+      "pass"
+    ],
+    "TestSaveConflictDetection": [
+      "run",
+      "pass"
+    ],
+    "TestSaveConcurrentWritersSingleWinner": [
+      "run",
+      "pass"
+    ],
+    "TestSaveFailuresLeaveNothingBehind": [
+      "run",
+      "pass"
+    ],
+    "TestSaveThroughSymlinkReplacesTarget": [
+      "run",
+      "pass"
+    ],
+    "TestSaveKeepsExplicitEmptyFailover": [
+      "run",
+      "pass"
+    ],
+    "TestSaveLockIsNotInTheSharedTempDirectory": [
+      "run",
+      "pass"
+    ],
+    "TestSchemaValidFixtures": [
+      "run",
+      "pass"
+    ],
+    "TestSchemaInvalidFixtures": [
+      "run",
+      "pass"
+    ],
+    "TestUnknownKeysRejectedAtEveryLevel": [
+      "run",
+      "pass"
+    ],
+    "TestGoValidationMatchesSchema": [
+      "run",
+      "pass"
+    ],
+    "TestValidationErrorsDoNotLeakValues": [
+      "run",
+      "pass"
+    ],
+    "TestParseToleratesBOM": [
+      "run",
+      "pass"
+    ],
+    "TestLiteralAPIKeyRejectedOnLoadAndSave": [
+      "run",
+      "pass"
+    ],
+    "TestEnvReferenceResolutionAndExposure": [
+      "run",
+      "pass"
+    ],
+    "TestResolveDefaultsAndWarnings": [
+      "run",
+      "pass"
+    ]
+  },
+  "rawOutputSHA256": "98e987bd68b02cfcb67bf06c22ec9385188ed19bcee58de3b4754e07940bc74c",
+  "publicEventStreamSHA256": "b93258d32025b45b0949d0bf2cfa34d6cfb2deae07e21d418e66b59720a4d146",
+  "goCount": 1
+}

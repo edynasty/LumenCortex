@@ -1,0 +1,29 @@
+{
+  "id": "324",
+  "group": "engine",
+  "mode": "race",
+  "goVersion": "go version go1.26.5 darwin/arm64",
+  "startedUTC": "2026-12-10T09:08:26.504430+00:00",
+  "seconds": 54.536,
+  "branch": "fix/core-d5-f4-r2-three-p2-astra-20261210",
+  "checkedOutCommit": "1d19e3df5edca8848ed7d62f520f52c92b1b14f8",
+  "checkedOutTree": "3f79b8947c2be69006ac83fbe52991a2aba4b1ef",
+  "testedSourcePathsClean": true,
+  "precommitIteration": false,
+  "package": "runtime",
+  "runExpression": "^TestThreeP2HealthyManagedEngine$",
+  "overlay": "ENGINE_LIFECYCLE.go.txt",
+  "goExitCode": 0,
+  "packages": {
+    "github.com/edynasty/LumenCortex/runtime": "pass"
+  },
+  "allNames": {
+    "TestThreeP2HealthyManagedEngine": [
+      "run",
+      "pass"
+    ]
+  },
+  "rawOutputSHA256": "18a62487ced1d51c0ed93d3dc40075030673fbd9d082e62612b82aaf365de804",
+  "publicEventStreamSHA256": "e4ed787788555b6a0e5a48842ac4e70a4de5fe510fc21f93aa50320412136632",
+  "goCount": 1
+}

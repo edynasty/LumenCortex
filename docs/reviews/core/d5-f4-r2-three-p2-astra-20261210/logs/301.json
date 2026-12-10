@@ -1,0 +1,97 @@
+{
+  "id": "301",
+  "group": "config-focused",
+  "mode": "normal",
+  "goVersion": "go version go1.26.5 darwin/arm64",
+  "startedUTC": "2026-12-10T09:04:50.565719+00:00",
+  "seconds": 6.566,
+  "branch": "fix/core-d5-f4-r2-three-p2-astra-20261210",
+  "checkedOutCommit": "0efc89da52f532e62cd2c9dd3bf0840e1fabec1a",
+  "checkedOutTree": "9535038b3bd9f28e3ce26376ca19ef99e7fa6dfe",
+  "testedSourcePathsClean": false,
+  "precommitIteration": true,
+  "package": "config",
+  "runExpression": "^TestThreeP2",
+  "overlay": null,
+  "goExitCode": 0,
+  "packages": {
+    "github.com/edynasty/LumenCortex/config": "pass"
+  },
+  "allNames": {
+    "TestThreeP2TrustPendingObservation": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2TrustPendingObservation/prearmed-foreign": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2TrustPendingObservation/prearmed-target": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2TrustPendingObservation/committed-previous": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2TrustPendingObservation/committed-absent": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2TrustPendingObservation/started-other": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2TrustPendingObservation/unknown-other": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2TrustPendingObservation/started-previous-indeterminate": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2TrustPendingObservation/unknown-previous-indeterminate": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2TrustPendingObservation/prearm-previous": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2TrustPendingObservation/started-target": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2TrustPendingObservation/committed-target": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2TrustPendingObservation/unknown-target": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2TrustPendingWriteStorageFault": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2SettledMembership": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2UnresolvedSave": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2UnresolvedSave/partial-revocation": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2UnresolvedSave/new-unavailable": [
+      "run",
+      "pass"
+    ]
+  },
+  "rawOutputSHA256": "930a1c9eb014e8f39b9f052dc1c9c4f1864a7e220fb29d95f5d21f4532c6ba8f",
+  "publicEventStreamSHA256": "a59b5478613976d71fc71fb6fa714473e9de2604405f71d1dedbf923749a04ec",
+  "goCount": 1
+}

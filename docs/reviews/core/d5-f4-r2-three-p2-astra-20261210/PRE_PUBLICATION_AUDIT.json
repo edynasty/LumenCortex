@@ -1,0 +1,87 @@
+{
+  "actualReadOnly": {
+    "utc": "2026-12-10T09:09:14.458321+00:00",
+    "repo": "edynasty/LumenCortex",
+    "public": true,
+    "default": "main",
+    "workflowRegistrations": [
+      [
+        ".github/workflows/ci.yml",
+        "active"
+      ],
+      [
+        ".github/workflows/deepseek-public-no-key-smoke.yml",
+        "active"
+      ],
+      [
+        ".github/workflows/deepseek-v4-free-real-agent.yml",
+        "active"
+      ],
+      [
+        ".github/workflows/deepseek-v4-real-agent.yml",
+        "active"
+      ],
+      [
+        ".github/workflows/go-runtime.yml",
+        "active"
+      ],
+      [
+        ".github/workflows/harness-ci.yml",
+        "active"
+      ],
+      [
+        ".github/workflows/release.yml",
+        "active"
+      ],
+      [
+        ".github/workflows/search-benchmark.yml",
+        "active"
+      ],
+      [
+        ".github/workflows/vm-long-memory-real-agent.yml",
+        "active"
+      ],
+      [
+        ".github/workflows/vm-real-agent-smoke.yml",
+        "active"
+      ]
+    ],
+    "readErrors": [],
+    "refs": [
+      "0efc89da52f532e62cd2c9dd3bf0840e1fabec1a\trefs/heads/fix/core-d5-f4-r2-neon-eng01-08-remediation-20261210",
+      "955e3f2a5cdd25088c7660c09d31521c3739d421\trefs/heads/main"
+    ],
+    "candidateWorkflowDelta": "",
+    "existingEvidenceNonEvidencePaths": [],
+    "candidatePaths": [
+      "config/catalog_participant.go",
+      "config/catalog_three_p2_test.go",
+      "config/catalog_trust_transaction.go",
+      "internal/daemon/catalog_three_p2_test.go",
+      "internal/mcp/catalog_scope_transaction.go",
+      "internal/mcp/catalog_scope_writer.go",
+      "internal/mcp/catalog_three_p2_test.go"
+    ]
+  },
+  "candidateAndBaseWorkflowTriggers": {
+    ".github/workflows/ci.yml": "on:\n  push:\n    branches: [main]\n    paths:\n      - 'src/**'\n      - 'tests/**'\n      - 'package.json'\n      - 'package-lock.json'\n      - '.github/workflows/ci.yml'\n  pull_request:\n    branches: [main]\n    paths:\n      - 'src/**'\n      - 'tests/**'\n      - 'package.json'\n      - 'package-lock.json'\n      - '.github/workflows/ci.yml'\n  workflow_dispatch:",
+    ".github/workflows/go-runtime.yml": "on:\n  push:\n    branches: [main]\n    paths-ignore:\n      - '*.md'\n      - 'docs/**/*.md'\n      - 'bench/**'\n  pull_request:\n    branches: [main]\n    paths-ignore:\n      - '*.md'\n      - 'docs/**/*.md'\n      - 'bench/**'\n  workflow_dispatch:\n    inputs:\n      candidate_sha:\n        description: Exact 40-hex commit SHA to verify on the dispatched ref\n        required: true\n        type: string\n      run_windows_process:\n        description: Also run native Windows process-tree and stale-owner checks\n        required: false\n        default: false\n        type: boolean",
+    ".github/workflows/release.yml": "on:\n  push:\n    tags:\n      - \"v*\"",
+    ".github/workflows/search-benchmark.yml": "on:\n  workflow_dispatch:"
+  },
+  "defaultBranchRegistrations": {
+    ".github/workflows/ci.yml": "on:\n  push:\n  pull_request:",
+    ".github/workflows/deepseek-public-no-key-smoke.yml": "on:\n  push:\n    branches: [main]\n    paths:\n      - \".github/workflows/deepseek-public-no-key-smoke.yml\"\n  workflow_dispatch:",
+    ".github/workflows/deepseek-v4-free-real-agent.yml": "on:\n  workflow_dispatch:",
+    ".github/workflows/deepseek-v4-real-agent.yml": "on:\n  workflow_dispatch:\n  push:\n    branches: [main]\n    paths:\n      - \".github/workflows/deepseek-v4-real-agent.yml\"",
+    ".github/workflows/go-runtime.yml": "on:\n  push:\n  pull_request:\n  workflow_dispatch:\n    inputs:\n      candidate_sha:\n        description: Full SHA of the integrated evolution branch tip\n        required: true\n        type: string",
+    ".github/workflows/harness-ci.yml": "on:\n  push:\n    branches: [main]\n    paths:\n      - \"src/search-index.js\"\n      - \"src/database.js\"\n      - \"src/repository.js\"\n      - \"src/session.js\"\n      - \"src/lsp.js\"\n      - \"src/mcp.js\"\n      - \"src/subagent.js\"\n      - \"src/parallel.js\"\n      - \"src/tui.js\"\n      - \"src/tools.js\"\n      - \"src/runtime.js\"\n      - \"src/cli.js\"\n      - \"tests/search-index.test.js\"\n      - \"tests/lsp.test.js\"\n      - \"tests/mcp.test.js\"\n      - \"tests/subagent-parallel.test.js\"\n      - \"tests/tui.test.js\"\n      - \".github/workflows/harness-ci.yml\"\n  workflow_dispatch:",
+    ".github/workflows/release.yml": "on:\n  push:\n    tags:\n      - \"v*\"",
+    ".github/workflows/search-benchmark.yml": "on:\n  push:\n    branches: [main]\n    paths:\n      - \"src/search-index.js\"\n      - \"src/graph.js\"\n      - \"src/repository.js\"\n      - \"src/database.js\"\n      - \"scripts/benchmark-search.js\"\n      - \"scripts/benchmark-mutation.js\"\n      - \".github/workflows/search-benchmark.yml\"\n  workflow_dispatch:",
+    ".github/workflows/vm-long-memory-real-agent.yml": "on:\n  push:\n    branches: [main]\n    paths:\n      - \".github/workflows/vm-long-memory-real-agent.yml\"\n      - \"src/database.js\"\n      - \"src/repository.js\"\n      - \"src/session.js\"\n      - \"src/search-index.js\"\n      - \"src/runtime.js\"\n  workflow_dispatch:",
+    ".github/workflows/vm-real-agent-smoke.yml": "on:\n  push:\n    branches: [main]\n    paths:\n      - \".github/workflows/vm-real-agent-smoke.yml\"\n      - \"src/agent.js\"\n      - \"src/cli.js\"\n      - \"src/tools.js\"\n      - \"src/provider.js\"\n      - \"src/tui.js\"\n  workflow_dispatch:"
+  },
+  "interpretation": "A push uses the workflows from the pushed target ref. Main differs and is not the checkout. The branch push, with no tag, no PR and no dispatch, matches no inherited candidate workflow; no workflow_run/create trigger is present. Reconfirm refs and hooks immediately before push. This evidence is not the remote push receipt.",
+  "eligibleHostedWorkflowForThisPush": false,
+  "doNotDispatchFullConformance": true
+}

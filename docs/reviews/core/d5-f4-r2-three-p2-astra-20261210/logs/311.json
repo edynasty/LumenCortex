@@ -1,0 +1,837 @@
+{
+  "id": "311",
+  "group": "mcp-full",
+  "mode": "normal",
+  "goVersion": "go version go1.26.5 darwin/arm64",
+  "startedUTC": "2026-12-10T09:07:00.151348+00:00",
+  "seconds": 273.214,
+  "branch": "fix/core-d5-f4-r2-three-p2-astra-20261210",
+  "checkedOutCommit": "1d19e3df5edca8848ed7d62f520f52c92b1b14f8",
+  "checkedOutTree": "3f79b8947c2be69006ac83fbe52991a2aba4b1ef",
+  "testedSourcePathsClean": true,
+  "precommitIteration": false,
+  "package": "internal/mcp",
+  "runExpression": null,
+  "overlay": null,
+  "goExitCode": 0,
+  "packages": {
+    "github.com/edynasty/LumenCortex/internal/mcp": "pass"
+  },
+  "allNames": {
+    "TestD5RootRetirementRestart": [
+      "run",
+      "pass"
+    ],
+    "TestD5RootPreemptedCatalogProcess": [
+      "run",
+      "pass"
+    ],
+    "TestD5ScopeRestartOutcomeEvidence": [
+      "run",
+      "pass"
+    ],
+    "TestD5ScopeRestartOutcomeEvidence/prearmed": [
+      "run",
+      "pass"
+    ],
+    "TestD5ScopeRestartOutcomeEvidence/precommit-old": [
+      "run",
+      "pass"
+    ],
+    "TestD5ScopeRestartOutcomeEvidence/precommit-target": [
+      "run",
+      "pass"
+    ],
+    "TestD5ScopeRestartOutcomeEvidence/known-commit-target": [
+      "run",
+      "pass"
+    ],
+    "TestD5ScopeRestartOutcomeEvidence/unknown-old": [
+      "run",
+      "pass"
+    ],
+    "TestD5ScopeRestartOutcomeEvidence/unknown-target": [
+      "run",
+      "pass"
+    ],
+    "TestD5ScopeSemanticBoundary": [
+      "run",
+      "pass"
+    ],
+    "TestD5RootCapacityAndBasename": [
+      "run",
+      "pass"
+    ],
+    "TestD5Scope22PreparedWithStagedWriter": [
+      "run",
+      "pass"
+    ],
+    "TestD5Scope22CapacityPendingClaim": [
+      "run",
+      "pass"
+    ],
+    "TestEngRem04RevalidatesAfterDroppingOuterLeases": [
+      "run",
+      "pass"
+    ],
+    "TestEngRem03OlderObservationPreservesNewerPositive": [
+      "run",
+      "pass"
+    ],
+    "TestEngRem05ScopeObservedDriftDoesNotReportCAS": [
+      "run",
+      "pass"
+    ],
+    "TestEngRem05ScopeDriftPreservesRetirement": [
+      "run",
+      "pass"
+    ],
+    "TestD5OwnedStagingKillBoundaries22": [
+      "run",
+      "pass"
+    ],
+    "TestD5OwnedStagingKillBoundaries22/before-reservation": [
+      "run",
+      "pass"
+    ],
+    "TestD5OwnedStagingKillBoundaries22/after-record-before-temp": [
+      "run",
+      "pass"
+    ],
+    "TestD5OwnedStagingKillBoundaries22/partial-temp": [
+      "run",
+      "pass"
+    ],
+    "TestD5OwnedStagingKillBoundaries22/fully-staged": [
+      "run",
+      "pass"
+    ],
+    "TestD5OwnedStagingKillBoundaries22/settled": [
+      "run",
+      "pass"
+    ],
+    "TestD5Projection22ProcessPublicationBoundaries": [
+      "run",
+      "pass"
+    ],
+    "TestD5Projection22ProcessPublicationBoundaries/prearmed": [
+      "run",
+      "pass"
+    ],
+    "TestD5Projection22ProcessPublicationBoundaries/started": [
+      "run",
+      "pass"
+    ],
+    "TestD5Projection22ProcessPublicationBoundaries/published": [
+      "run",
+      "pass"
+    ],
+    "TestD5Catalog22NativeResources": [
+      "run",
+      "pass"
+    ],
+    "TestD5Projection22MultiProcess": [
+      "run",
+      "pass"
+    ],
+    "TestD5Scope22ActualMaxAndPriorVersion": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2ScopePendingObservation": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2ScopePendingObservation/prearm-target": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2ScopePendingObservation/prearm-other": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2ScopePendingObservation/committed-previous": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2ScopePendingObservation/committed-absent": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2ScopePendingObservation/started-other": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2ScopePendingObservation/unknown-other": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2ScopePendingObservation/started-previous-indeterminate": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2ScopePendingObservation/unknown-previous-indeterminate": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2ScopePendingObservation/prearm-previous": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2ScopePendingObservation/started-target": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2ScopePendingObservation/committed-target": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2ScopePendingObservation/unknown-target": [
+      "run",
+      "pass"
+    ],
+    "TestThreeP2ScopePendingWriter": [
+      "run",
+      "pass"
+    ],
+    "TestHelperMCPServer": [
+      "run",
+      "pass"
+    ],
+    "TestLegacyMCPDiscoveryAndToolInvocation": [
+      "run",
+      "pass"
+    ],
+    "TestModernMCPAddsProtocolMetadata": [
+      "run",
+      "pass"
+    ],
+    "TestMCPToolResultIsBounded": [
+      "run",
+      "pass"
+    ],
+    "TestMCPRequestCancellationReleasesPending": [
+      "run",
+      "pass"
+    ],
+    "TestMCPReadLineRejectsOversizedMessage": [
+      "run",
+      "pass"
+    ],
+    "TestMCPPendingMapLimit": [
+      "run",
+      "pass"
+    ],
+    "TestMCPProtocolConstantsAreDistinct": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityModelBoundedEnumeration": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityConformanceAgainstRealRegistry": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityConformanceAgainstRealRegistry/SOL08_empty_fail_retire": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityConformanceAgainstRealRegistry/SOL08_empty_notify_retire": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityConformanceAgainstRealRegistry/SOL09_detached_ABA": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityConformanceAgainstRealRegistry/OPUS_E_delete_recreate": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityConformanceAgainstRealRegistry/OPUS_F2_detached_S1_vs_detached_S2": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityConformanceAgainstRealRegistry/G_fail_empty_then_fenced_nonempty": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityConformanceAgainstRealRegistry/H_fail_nonempty_then_empty_then_fail": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityConformanceAgainstRealRegistry/G_commit_first_keeps_newer_nonempty": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityConformanceAgainstRealRegistry/U2_trust_flip_fences_old_writer": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityConformanceAgainstRealRegistry/J1_retire_fault_exposure_edit_settle": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityConformanceAgainstRealRegistry/J2_retire_fault_close_settle": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityConformanceAgainstRealRegistry/J3_exposure_edit_forces_restage": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityModelRaceReplayOnRealGoroutines": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityScheduleA_EmptyRetirementBeforeStagingAndAfterNotify": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityScheduleA_EmptyRetirementBeforeStagingAndAfterNotify/newer_fetch_failure": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityScheduleA_EmptyRetirementBeforeStagingAndAfterNotify/tools_list_changed": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityScheduleBC_StagedEmptyInvalidationCommitOrderAndIOFailure": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityScheduleBC_StagedEmptyInvalidationCommitOrderAndIOFailure/C_commit_first_keeps_newer_nonempty": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityScheduleBC_StagedEmptyInvalidationCommitOrderAndIOFailure/C_remove_io_failure_masks_u4_and_recovers": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityScheduleD_DetachedConfigABAAndReload": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityScheduleD_DetachedConfigABAAndReload/upsert_aba": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityScheduleD_DetachedConfigABAAndReload/reload_scope_aba": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityScheduleE_DeleteRecreateShadowedAndTrustFlipU2": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityScheduleE_DeleteRecreateShadowedAndTrustFlipU2/E1_detached_delete_recreate_identical": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityScheduleE_DeleteRecreateShadowedAndTrustFlipU2/E2_U2_dynamic_trust_flip_and_global_project_global_fences_old_writer": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityScheduleE_DeleteRecreateShadowedAndTrustFlipU2/E3_shadowed_edit_does_not_disrupt_active_sibling": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityScheduleF_CrossInstanceF1F2AndStartClaim": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityScheduleF_CrossInstanceF1F2AndStartClaim/F2_detached_S1_vs_detached_S2": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityScheduleF_CrossInstanceF1F2AndStartClaim/F3_same_server_start_claim_fences_older_gen_drain": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityScheduleGH_GFailAndHFailRetireW": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityScheduleGH_GFailAndHFailRetireW/G_fail_empty_then_fenced_nonempty_retires_W": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityScheduleGH_GFailAndHFailRetireW/H_fail_staged_nonempty_then_empty_then_failure_retires_W": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityScheduleI_U1IdenticalOverlapOwnerFailureAndRetry": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityScheduleJ_FailedRetirementExposureEditAndFailedDeleteABA": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityScheduleJ_FailedRetirementExposureEditAndFailedDeleteABA/J1_exposure_edit_never_rerecords_retired_cache": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityScheduleJ_FailedRetirementExposureEditAndFailedDeleteABA/J2_failed_delete_scope_retains_transition_debt_across_recreate": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityScheduleJ_FailedRetirementExposureEditAndFailedDeleteABA/J3_exposure_only_ABA_forces_restage_via_projRev": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityScheduleK_BoundsCorruptStateDirAndHP2Separation": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityScheduleK_BoundsCorruptStateDirAndHP2Separation/K1_slot_limit_refuses_before_spawn_and_reclaims": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityScheduleK_BoundsCorruptStateDirAndHP2Separation/K2_positive_writer_cap_preserves_reserved_retirement_slot": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityScheduleK_BoundsCorruptStateDirAndHP2Separation/K3_corrupt_oversized_nonregular_never_treated_as_absent": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityScheduleK_BoundsCorruptStateDirAndHP2Separation/K3_corrupt_oversized_nonregular_never_treated_as_absent/corrupt_json": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityScheduleK_BoundsCorruptStateDirAndHP2Separation/K3_corrupt_oversized_nonregular_never_treated_as_absent/oversized": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityScheduleK_BoundsCorruptStateDirAndHP2Separation/K3_corrupt_oversized_nonregular_never_treated_as_absent/directory": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityScheduleK_BoundsCorruptStateDirAndHP2Separation/K4_late_SetStateDir_retarget_refused": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityScheduleK_BoundsCorruptStateDirAndHP2Separation/K5_Close_reports_unresolved_retirement_without_polluting_HP2_failures": [
+      "run",
+      "pass"
+    ],
+    "TestHelperD5StdioNotifyServer": [
+      "run",
+      "pass"
+    ],
+    "TestD5NotificationInvalidationRefreshFailureRetryAndRevocation": [
+      "run",
+      "pass"
+    ],
+    "TestD5OldGenerationNotificationAndMultipleIndependentServers": [
+      "run",
+      "pass"
+    ],
+    "TestD5ConcurrentNotificationAndToolExecution": [
+      "run",
+      "pass"
+    ],
+    "TestD5StreamableHTTPSSEListChangedAndReplayFreshness": [
+      "run",
+      "pass"
+    ],
+    "TestD5F01StalePreNotificationListingAndFailureCannotOverwriteNewerCatalog": [
+      "run",
+      "pass"
+    ],
+    "TestD5F01StalePreNotificationListingAndFailureCannotOverwriteNewerCatalog/explicit_refresh_stale_v1_discarded": [
+      "run",
+      "pass"
+    ],
+    "TestD5F01StalePreNotificationListingAndFailureCannotOverwriteNewerCatalog/replay_revalidation_stale_v1_discarded": [
+      "run",
+      "pass"
+    ],
+    "TestD5F01StalePreNotificationListingAndFailureCannotOverwriteNewerCatalog/explicit_refresh_stale_failure_discarded": [
+      "run",
+      "pass"
+    ],
+    "TestD5F01StalePreNotificationListingAndFailureCannotOverwriteNewerCatalog/replay_revalidation_stale_failure_discarded": [
+      "run",
+      "pass"
+    ],
+    "TestD5F02DeterministicNotificationAfterPublishBeforeCleanupIsNeverLost": [
+      "run",
+      "pass"
+    ],
+    "TestD5F03CallerCancellationIsolationSingleflightAndServerTeardown": [
+      "run",
+      "pass"
+    ],
+    "TestD5F03CallerCancellationIsolationSingleflightAndServerTeardown/explicit-refresh": [
+      "run",
+      "pass"
+    ],
+    "TestD5F03CallerCancellationIsolationSingleflightAndServerTeardown/replay-revalidation": [
+      "run",
+      "pass"
+    ],
+    "TestD5F03CallerCancellationIsolationSingleflightAndServerTeardown/server_close_cancels_and_joins_shared_fetch": [
+      "run",
+      "pass"
+    ],
+    "TestD5F03CallerCancellationIsolationSingleflightAndServerTeardown/server_replacement_prevents_old_gen_publish": [
+      "run",
+      "pass"
+    ],
+    "TestD5Persist04CatalogConsistencyAndFailureTruthfulness": [
+      "run",
+      "pass"
+    ],
+    "TestD5Persist04CatalogConsistencyAndFailureTruthfulness/overlapping_identical_refresh_preserves_persisted_catalog": [
+      "run",
+      "pass"
+    ],
+    "TestD5Persist04CatalogConsistencyAndFailureTruthfulness/adversarial_delayed_older_change_never_overwrites_newer_change": [
+      "run",
+      "pass"
+    ],
+    "TestD5Persist04CatalogConsistencyAndFailureTruthfulness/persistence_failure_truthful_error_recovery_and_restart": [
+      "run",
+      "pass"
+    ],
+    "TestD5Persist04CatalogConsistencyAndFailureTruthfulness/empty_catalog_and_repeated_same_gen_and_replacement": [
+      "run",
+      "pass"
+    ],
+    "TestD5Persist04CatalogConsistencyAndFailureTruthfulness/close_joins_in_flight_persistence": [
+      "run",
+      "pass"
+    ],
+    "TestD5R2F01ReplayRevalidationFreshnessAndBoundedFanout": [
+      "run",
+      "pass"
+    ],
+    "TestD5R2F01ReplayRevalidationFreshnessAndBoundedFanout/older-explicit-refresh": [
+      "run",
+      "pass"
+    ],
+    "TestD5R2F01ReplayRevalidationFreshnessAndBoundedFanout/older-replay-fetch": [
+      "run",
+      "pass"
+    ],
+    "TestD5R2F01ReplayRevalidationFreshnessAndBoundedFanout/concurrent_replays_bounded_fanout_and_post_entry_coalescing": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityStopCloseAndDeletePersistence": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityStopCloseAndDeletePersistence/stop_flushes_pending_published_catalog": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityStopCloseAndDeletePersistence/close_flushes_pending_published_catalog": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityStopCloseAndDeletePersistence/stop_during_pending_write_disk_failure_returns_truthful_error_and_recovers": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityStopCloseAndDeletePersistence/delete_and_reconfigure_abort_pending_write_without_recreating_stale_cache": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityStopCloseAndDeletePersistence/delete_and_reconfigure_abort_pending_write_without_recreating_stale_cache/delete": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityStopCloseAndDeletePersistence/delete_and_reconfigure_abort_pending_write_without_recreating_stale_cache/reconfigure": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityEmptyCatalogLifecycleAndFailureRecovery": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityEmptyCatalogLifecycleAndFailureRecovery/empty_restart_without_and_with_refresh_clears_retired_cache": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityEmptyCatalogLifecycleAndFailureRecovery/empty_catalog_deletion_failure_observable_and_recoverable": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityGlobalConcurrencyCapAndCancellation": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityGlobalConcurrencyCapAndCancellation/mixed_sources_enforce_global_cap_and_cancelled_waiters_release_cleanly": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityGlobalConcurrencyCapAndCancellation/server_replacement_releases_waiting_ops_cleanly": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityFailedFetchPublicationFence": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityFailedFetchPublicationFence/newer_failed_replay_fences_older_success_memory_disk_and_dispatch": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityFailedFetchPublicationFence/newer_failed_explicit_refresh_fences_older_replay": [
+      "run",
+      "pass"
+    ],
+    "TestD5AuthorityFailedFetchPublicationFence/older_delayed_failure_cannot_revoke_newer_success": [
+      "run",
+      "pass"
+    ],
+    "TestD5CommitFencingNewerFailureDuringOldWrite": [
+      "run",
+      "pass"
+    ],
+    "TestD5CommitFencingNewerFailureDuringOldWrite/newer_failed_fetch_fences_staged_old_rename": [
+      "run",
+      "pass"
+    ],
+    "TestD5CommitFencingNewerFailureDuringOldWrite/tools_list_changed_and_failed_auto_refresh_fences_staged_rename": [
+      "run",
+      "pass"
+    ],
+    "TestD5CommitFencingDeleteDuringOldWrite": [
+      "run",
+      "pass"
+    ],
+    "TestD5CommitFencingDeleteDuringOldWrite/delete_scope_joins_and_fences_paused_writer": [
+      "run",
+      "pass"
+    ],
+    "TestD5CommitFencingDeleteDuringOldWrite/stop_then_delete_scope_joins_persisting_writer": [
+      "run",
+      "pass"
+    ],
+    "TestD5CommitFencingReconfigureDuringOldWrite": [
+      "run",
+      "pass"
+    ],
+    "TestD5CommitFencingReconfigureDuringOldWrite/endpoint_reconfigure_fences_old_writer_even_after_new_config_persists": [
+      "run",
+      "pass"
+    ],
+    "TestD5CommitFencingReconfigureDuringOldWrite/exposure_only_edit_re_stages_instead_of_writing_stale_fingerprint": [
+      "run",
+      "pass"
+    ],
+    "TestD5CommitFencingEmptyCatalogInteraction": [
+      "run",
+      "pass"
+    ],
+    "TestD5CommitFencingEmptyCatalogInteraction/older_non_empty_writer_cannot_resurrect_after_authoritative_empty_catalog": [
+      "run",
+      "pass"
+    ],
+    "TestD5CommitFencingEmptyCatalogInteraction/failure_during_empty_catalog_write_truthful_error_and_no_resurrection": [
+      "run",
+      "pass"
+    ],
+    "TestD5CommitFencingEmptyCatalogInteraction/delete_scope_during_empty_catalog_write": [
+      "run",
+      "pass"
+    ],
+    "TestHTTPClientHandshakeAndCall": [
+      "run",
+      "pass"
+    ],
+    "TestHTTPClientReadsAnEventStream": [
+      "run",
+      "pass"
+    ],
+    "TestHTTPClientResolvesHeaderReference": [
+      "run",
+      "pass"
+    ],
+    "TestHTTPClientMissingEnvReference": [
+      "run",
+      "pass"
+    ],
+    "TestHTTPClientHungCallIsCutByTheServerTimeout": [
+      "run",
+      "pass"
+    ],
+    "TestHTTPClientUnixSocketEndpoint": [
+      "run",
+      "pass"
+    ],
+    "TestHTTPClientURLReferenceNeverInErrors": [
+      "run",
+      "pass"
+    ],
+    "TestHTTPClientURLReferenceNeverInErrors/invalid_userinfo": [
+      "run",
+      "pass"
+    ],
+    "TestHTTPClientURLReferenceNeverInErrors/invalid_port": [
+      "run",
+      "pass"
+    ],
+    "TestMCPLateTransportFailureKeepsRestartedClient": [
+      "run",
+      "pass"
+    ],
+    "TestMCPCallRefusesExcludedTool": [
+      "run",
+      "pass"
+    ],
+    "TestMCPQueuedCallToolDeadlineBoundsTheSlotWait": [
+      "run",
+      "pass"
+    ],
+    "TestMCPCallTimeoutBoundsTheSlotWait": [
+      "run",
+      "pass"
+    ],
+    "TestMCPExpiredCallStartsNoServer": [
+      "run",
+      "pass"
+    ],
+    "TestMCP002_DeleteGlobalPreservesShadowedProjectCatalog": [
+      "run",
+      "pass"
+    ],
+    "TestMCP002_DeleteDuringInFlightStartDropsClientAndSkipsCatalog": [
+      "run",
+      "pass"
+    ],
+    "TestOpusF05MCPLegacyWritersCoordinateWithCASNoLostUpdate": [
+      "run",
+      "pass"
+    ],
+    "TestWorkpackBReloadPropagatesAndJoinsReleaseFailure": [
+      "run",
+      "pass"
+    ],
+    "TestWorkpackBCloseJoinsDelayedReloadFinish": [
+      "run",
+      "pass"
+    ],
+    "TestWorkpackBReloadJoinsEarlierScopeCleanup": [
+      "run",
+      "pass"
+    ],
+    "TestWorkpackBCloseIsTerminal": [
+      "run",
+      "pass"
+    ],
+    "TestWorkpackBBoundSessionStopFailureIsReported": [
+      "run",
+      "pass"
+    ],
+    "TestWorkpackBCloseJoinsInFlightStart": [
+      "run",
+      "pass"
+    ],
+    "TestWorkpackBInFlightBindingIsNotVerifiedAtDetach": [
+      "run",
+      "pass"
+    ],
+    "TestHelperMCPServerWithChild": [
+      "run",
+      "pass"
+    ],
+    "TestMCPStdioServerExitKillsItsProcessGroup": [
+      "run",
+      "pass"
+    ],
+    "TestMCPStdioCloseKillsItsProcessGroup": [
+      "run",
+      "pass"
+    ],
+    "TestRegistryCloseStopsServersTogether": [
+      "run",
+      "pass"
+    ],
+    "TestRegistryPersistsConfigWithoutAutostart": [
+      "run",
+      "pass"
+    ],
+    "TestRegistryRuntimeIsolationAndAgentTools": [
+      "run",
+      "pass"
+    ],
+    "TestRegistryRejectsInvalidServerID": [
+      "run",
+      "pass"
+    ],
+    "TestAgentToolNameIsBoundedAndDeterministic": [
+      "run",
+      "pass"
+    ],
+    "TestRegistryDisabledServerCannotStartAndStopsRunningInstances": [
+      "run",
+      "pass"
+    ],
+    "TestLayeredRegistryProjectOverridesGlobalAndFallsBack": [
+      "run",
+      "pass"
+    ],
+    "TestUntrustedProjectServerIsRefusedWithoutSpawning": [
+      "run",
+      "pass"
+    ],
+    "TestGlobalServerStartsWhileProjectIsUntrusted": [
+      "run",
+      "pass"
+    ],
+    "TestUntrustedProjectShadowResolvesToGlobalEntry": [
+      "run",
+      "pass"
+    ],
+    "TestAgentToolsDropProjectServerWhenTrustIsWithdrawn": [
+      "run",
+      "pass"
+    ],
+    "TestEffectivePermissionPrecedence": [
+      "run",
+      "pass"
+    ],
+    "TestToolPermissionOverrideReachesAgentTools": [
+      "run",
+      "pass"
+    ],
+    "TestInvalidToolPermissionIsRejected": [
+      "run",
+      "pass"
+    ],
+    "TestListingFieldsAreNotPersisted": [
+      "run",
+      "pass"
+    ],
+    "TestProjectTrustIsIndependentOfTheRuntimeWorkspace": [
+      "run",
+      "pass"
+    ],
+    "TestCatalogFingerprintCoversEnvAndHeaders": [
+      "run",
+      "pass"
+    ],
+    "TestRegistryCallAgentToolExecutionBoundary": [
+      "run",
+      "pass"
+    ],
+    "TestSolResidualD5Catalog01AuthoritativeRefreshDispatch": [
+      "run",
+      "pass"
+    ],
+    "TestBoundSessionStopOutsideIncludeIsReported": [
+      "run",
+      "pass"
+    ]
+  },
+  "rawOutputSHA256": "8e74665d4aee13b55e6c7789641b9352d1d16f333552348462c805bcc51fd2e6",
+  "publicEventStreamSHA256": "92b66f47ebef73a6976e32197981d6c7e2b6bf6a6ab497f0b86e52efa35cc3c2",
+  "goCount": 1
+}
