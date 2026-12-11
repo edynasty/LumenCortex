@@ -42,7 +42,7 @@ A feature being present in source code is not enough. Readiness claims require a
 | Persistent Work Units | Implemented baseline | dependency/evidence/verification/final-answer gate tests | Ready experimental baseline |
 | Hot/warm/cold storage metadata | Implemented baseline | SQLite schema-v3/backfill/access/compaction tests | Logical graph remains intact; physical tier separation is not claimed |
 | Graph Governor / Cortex Epochs | Go main: read-only Analyze / Plan / Validate | Go Engine shared-SQLite snapshot, deterministic plan, validation, and no-mutation tests | Model Curator fails closed before provider invocation; Apply and Cortex Epoch execution are not claimed in Go main. Expanded P0 remains unmerged. |
-| Go cognitive-control baseline | Implemented baseline | Go CI: shared profile, System One HTTP, bounded generative Decision fallback, retrieval confidence/relation gates, Category failover/circuit, dynamic Think effort, Work Unit gates | This is a Go implementation baseline, not a Node/Go parity commitment. |
+| Go cognitive-control baseline | Removed in M2.3 (`09d83f8b`, [ADR-0004](adr/0004-m23-model-runtime-decisions.md)) | Historical Go CI before M2.3: shared profile, System One HTTP, bounded generative Decision fallback, retrieval confidence/relation gates, Category failover/circuit, dynamic Think effort, Work Unit gates | The shared profile, System One (Jev/Laya) HTTP, Decision fallback, Router and Category chains are not current Go capabilities. Work Unit gates remain (Persistent Work Units row). |
 
 ## Primary-agent evidence gates
 

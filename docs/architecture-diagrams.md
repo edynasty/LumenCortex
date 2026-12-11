@@ -51,7 +51,7 @@ Graph Governor
     <-> durable cognitive state
 ```
 
-Jev/Laya are advisory Decision Layer providers. Category chains contain generative execution/reasoning models only.
+Historical design: Jev/Laya were advisory Decision Layer providers and Category chains contained generative execution/reasoning models only. Both were removed from Go in M2.3 (`09d83f8b`, [ADR-0004](adr/0004-m23-model-runtime-decisions.md)).
 
 ## Agent execution logic
 

@@ -5,9 +5,9 @@ LumenCortex is a Go-based cognitive coding-agent system. **Go is the sole produc
 ## Start here
 
 - [System overview (English)](system-overview.md) · [中文](system-overview.zh-CN.md)
-- [Architecture (English)](architecture.md) · [中文](architecture.zh-CN.md)
+- [Architecture (English)](architecture.md) · [中文](architecture.zh-CN.md) — the English page keeps v0.6 design history; current Go capabilities are in [Harness capabilities](harness/capabilities.md).
 - [Architecture diagrams (English)](architecture-diagrams.md) · [中文](architecture-diagrams.zh-CN.md)
-- [Agent execution flow (English)](execution-flow.md) · [中文](execution-flow.zh-CN.md)
+- [Agent execution flow (English)](execution-flow.md) · [中文](execution-flow.zh-CN.md) — the English page is a historical design record; Go source and tests are authoritative.
 - [Agent runtime (English)](agent-runtime.md) · [中文](agent-runtime.zh-CN.md)
 - [Go runtime migration (English)](go-runtime-migration.md) · [中文](go-runtime-migration.zh-CN.md)
 
@@ -62,7 +62,7 @@ The authoritative implementation and evidence matrix is [Standalone readiness](s
 2. **Mandatory isolation** — Worktree execution is available as an option; it is not mandatory for every Agent run.
 3. **Vision and browser automation** — not implemented as built-in runtime capabilities.
 4. **TUI interaction depth** — editor-grade navigation and interaction remain UX work; the current Go CLI is a source-run preview surface.
-5. **Model calibration** — live Jev/Laya validation and broad multi-model routing calibration remain open.
+5. **Model calibration** — broad multi-model calibration remains open. The Jev/Laya Decision Layer and Category routing were removed from Go in M2.3 ([ADR-0004](adr/0004-m23-model-runtime-decisions.md)).
 6. **Graph governance** — Go main exposes read-only Analyze / Plan / Validate. Model Curator is disabled before provider invocation until request-envelope admission exists; Apply and Cortex Epoch execution are not claimed in Go main.
 7. **Physical storage tiers and GC** — hot/warm/cold metadata exists, but separate physical stores and destructive cognitive garbage collection are not claimed.
 8. **Linux and Desktop release gates** — real Linux DAP, host/VM cgroup and UID Broker, and native interactive Wails acceptance require their own platform evidence.
