@@ -95,7 +95,7 @@ and persists the tree in one transaction. Plugins are trusted in-process code, n
 
 The next architecture stage separates adaptive cognition into five roles:
 
-> **Removed from Go in M2.3 (`09d83f8b`, [ADR-0004](adr/0004-m23-model-runtime-decisions.md)):** the Decision Layer with its Jev/Laya adapters, Category model chains, the Router and `cognition.json` providers and health are not part of the Go Runtime, and ADR-0004 rules out reintroducing them. The "Implemented baseline" statuses below record the historical design. Current Go model selection, failover and effort are described in [Go providers](go-provider.md).
+> **Removed from Go in M2.3 (`09d83f8b`, [ADR-0004](adr/0004-m23-model-runtime-decisions.md)):** the Decision Layer with its Jev/Laya adapters, Category model chains, the Router and the `cognition.json` provider and health settings are not part of the Go Runtime, and ADR-0004 rules out reintroducing them. The "Implemented baseline" statuses below record the historical design. Current Go model selection, failover and effort are described in [Go providers](go-provider.md).
 
 | Role | Responsibility | Status |
 |---|---|---|
@@ -339,7 +339,7 @@ All providers use the same tool-calling Agent Loop.
 | Graph Governor | Implemented baseline (Analyzer + optional model Curator + validator + safe/semantic executor) |
 | Governor scheduler | Implemented opt-in baseline: revision/cooldown pressure gate, persistent pending plan, stale-plan rejection, explicit apply |
 | Cortex Epochs | Implemented baseline (durable marker + Cognitive Git commit/revert) |
-| Go cognitive control plane | Removed in M2.3 (`09d83f8b`, ADR-0004): Router, Jev/Laya-compatible Decision Layer, Category chains, provider health and the shared profile. Work Units remain (row above); model selection and effort follow [Go providers](go-provider.md) |
+| Go cognitive control plane | Removed in M2.3 (`09d83f8b`, ADR-0004): Router, Jev/Laya-compatible Decision Layer, Category chains, the shared `cognition.json` profile and its Decision/Category circuit breaker. Work Units remain (row above). Model selection, failover, per-model availability health with Retry-After cooldowns, and effort follow [Go providers](go-provider.md) |
 | Go evaluator | Implemented (M4.1): configured checks run in the session's workspace; `runtime`/`human:*` results at the workspace fingerprint decide the completion gate, work-unit completion and evidence auto-done; logs and diffs are content-addressed artifacts |
 | Go Graph Governor | Partial: Analyzer/Curator/Validator + read-only shared SQLite snapshot; mutation/apply remains Node-only |
 
