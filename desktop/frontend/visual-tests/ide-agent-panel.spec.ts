@@ -88,8 +88,15 @@ test("a switch leaves the panel's conversation as it was: no Core reads, the sam
   await openInPanel(page, "Provider settings refactor");
   const composer = panel(page).getByRole("textbox", { name: FOLLOW_UP, includeHidden: true });
   await composer.fill("draft typed in the panel");
-  await page.waitForTimeout(300);
-  await calls(page);
+  // The baseline comes after the stub's start-up runtime events, which the app answers with reads,
+  // and after calls have stopped for two 250ms windows in a row (as in workspace-modes.spec.ts): a
+  // fixed sleep let those reads land in the switch count on a loaded machine.
+  await page.waitForFunction(() => (window as unknown as { __lcxEventsDelivered?: boolean }).__lcxEventsDelivered === true);
+  for (let empty = 0, round = 0; empty < 2; round++) {
+    expect(round, "calls never went quiet").toBeLessThan(40);
+    await page.waitForTimeout(250);
+    empty = (await calls(page)).length ? 0 : empty + 1;
+  }
 
   for (let round = 0; round < 3; round++) {
     await page.keyboard.press("Control+Meta+1");
