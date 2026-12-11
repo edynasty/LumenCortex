@@ -2,6 +2,7 @@
 
 - **Status:** Accepted architectural direction; implementation and independent verification are tracked separately.
 - **Baseline:** the integrated E1 commit `017488f`. Schema at that baseline: 0017.
+- **Later lineage (header note only; the decision text below is unchanged):** the Core 2.0 unified trunk carries schema 0032; migrations 0018–0032 were added after this baseline, alongside post-RC3 work such as the CR-19 worktree/vault safety fixes and 0031 Host command receipts. This note does not amend the decision.
 - **Authority:** the Core planner's SR-00..SR-06 decisions and Q12..Q19 ruling, 2026-11-29. This record does not approve a release or the pending ADR-0024 specification revision.
 
 ## Ownership and lifetime
