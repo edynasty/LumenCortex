@@ -249,28 +249,54 @@ type Registry struct {
 	// detached client never outlives the operation that detached it or the shutdown that joined it.
 	chain *releaseLink
 	// failures are the release failures this registry has seen. They are never dropped before Close:
-	// a close that did not finish keeps the cleanup unverified, so a later reload of the same scope
-	// and Close itself keep reporting it instead of claiming a clean completion.
-	failures         []releaseFailure
-	failuresOverflow bool
+	// a close that did not finish keeps the cleanup unverified. Each failure is attributed to the
+	// detached server instance/generation (and command when available) so unrelated reloads in the
+	// same scope are not poisoned while Close remains authoritative across the entire registry.
+	failures             []releaseFailure
+	failuresOverflow     bool
+	unattributedOverflow bool
 }
 
-// releaseFailure is one detached release that did not close cleanly, attributed to the operation
-// scope whose configuration change detached it.
+// releaseTarget identifies one detached server lifecycle instance and generation.
+type releaseTarget struct {
+	server *server
+	gen    uint64
+	scope  string
+}
+
+// releaseFailure is one detached release that did not close cleanly, attributed to the detached
+// server instance/generation and originating command/scope when available.
 type releaseFailure struct {
-	scope string
-	err   error
+	commandID      string
+	opScope        string
+	effectiveScope string
+	server         *server
+	serverID       string
+	gen            uint64
+	link           *releaseLink
+	err            error
+}
+
+// releaseOutcome pairs one detached release target with the non-nil close error it produced.
+// Stored on the releaseLink that performed the close so any reload bound to that link consumes
+// the authoritative outcome directly, independent of the bounded diagnostic failure history.
+type releaseOutcome struct {
+	target releaseTarget
+	err    error
 }
 
 // releaseLink is one operation's detached clients: the work a reload, stop or Close must finish
 // before it can report, and the node a later operation joins. Exactly one claimer closes it.
 type releaseLink struct {
-	prev  *releaseLink
-	scope string
-	rels  []release
-	done  chan struct{}
-	once  sync.Once
-	err   error
+	prev      *releaseLink
+	scope     string
+	commandID string
+	rels      []release
+	targets   []releaseTarget
+	done      chan struct{}
+	once      sync.Once
+	err       error
+	outcomes  []releaseOutcome
 	// Published before done by the first claimer, even if the original caller never finishes.
 	publishCatalogFailure func()
 }
@@ -662,7 +688,13 @@ func (r *Registry) DeleteScope(scope, id string) error {
 // includes both external release and advisory catalog failures. Receipt owners must instead
 // consume PrepareReloadScopeResult. ErrScopeUnavailable and ErrRegistryClosed have no finish.
 func (r *Registry) PrepareReloadScope(scope string, configs map[string]Config) (func() error, error) {
-	finish, err := r.PrepareReloadScopeResult(scope, configs)
+	return r.PrepareReloadScopeForCommand("", scope, configs)
+}
+
+// PrepareReloadScopeForCommand preserves the aggregate error API for callers that do not own
+// durable cleanup receipts, while attributing real releases to their command and generation.
+func (r *Registry) PrepareReloadScopeForCommand(commandID, scope string, configs map[string]Config) (func() error, error) {
+	finish, err := r.PrepareReloadScopeObservedForCommand(commandID, scope, configs, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -694,6 +726,12 @@ func (r *Registry) PrepareReloadScopeResult(scope string, configs map[string]Con
 // observe must be a bounded, non-reentrant notification. It runs outside registry locks and only
 // once, before the link is done, even when shutdown or a subsequent operation claims it first.
 func (r *Registry) PrepareReloadScopeObserved(scope string, configs map[string]Config, observe func(error)) (func() CleanupResult, error) {
+	return r.PrepareReloadScopeObservedForCommand("", scope, configs, observe)
+}
+
+// PrepareReloadScopeObservedForCommand keeps the Catalog observer on the joinable release link;
+// only external cleanup outcomes enter the command/instance/generation settlement below.
+func (r *Registry) PrepareReloadScopeObservedForCommand(commandID, scope string, configs map[string]Config, observe func(error)) (func() CleanupResult, error) {
 	// Sample dynamic project trust strictly OUTSIDE r.mu.
 	managedErr := r.managedTrigger(context.Background())
 	trustSeq, trusted := r.sampleProjectTrust()
@@ -721,7 +759,43 @@ func (r *Registry) PrepareReloadScopeObserved(scope string, configs map[string]C
 	effTrusted := r.acceptTrustObservationLocked(trustSeq, trusted)
 	stopped, catErr := r.applyScopeImageLocked(scope, next, effTrusted)
 	catErr = errors.Join(catErr, managedErr)
-	link := r.linkLocked(scope, stopped)
+	targets := make([]releaseTarget, 0, len(stopped))
+	detachedServers := make(map[*server]bool, len(stopped))
+	for _, rel := range stopped {
+		if rel.server == nil {
+			continue
+		}
+		targets = append(targets, releaseTarget{
+			server: rel.server,
+			gen:    rel.gen,
+			scope:  rel.scope,
+		})
+		detachedServers[rel.server] = true
+	}
+	var inherited []*releaseLink
+	for prev := r.chain; prev != nil; prev = prev.prev {
+		if prev.completed() {
+			continue
+		}
+		if commandID != "" && prev.commandID == commandID && prev.scope == scope {
+			inherited = append(inherited, prev)
+			continue
+		}
+		if prev.commandID != "" || len(detachedServers) == 0 {
+			continue
+		}
+		matched := false
+		for _, pt := range prev.targets {
+			if detachedServers[pt.server] {
+				targets = append(targets, pt)
+				matched = true
+			}
+		}
+		if matched {
+			inherited = append(inherited, prev)
+		}
+	}
+	link := r.linkLockedWithCommand(commandID, scope, stopped)
 	if catErr != nil && observe != nil {
 		link.publishCatalogFailure = func() { observe(catErr) }
 	}
@@ -734,11 +808,14 @@ func (r *Registry) PrepareReloadScopeObserved(scope string, configs map[string]C
 	finish := func() CleanupResult {
 		once.Do(func() {
 			// Claiming the chain closes this reload's clients and every earlier detached one, so a
-			// caller that never reached its own finish cannot leave cleanup unresolved; then the
-			// scope's retained failures decide whether the reload may report completion. Advisory
-			// catalog errors (catErr) are reported truthfully without entering HP2 r.failures.
+			// caller that never reached its own finish cannot leave cleanup unresolved. Claiming each
+			// explicitly inherited link guarantees its authoritative outcomes are settled before
+			// failuresForReload consumes them, independent of the bounded diagnostic failure history.
 			r.claimChain(link)
-			result = cleanupResult(errors.Join(r.failuresFor(scope)...), catErr)
+			for _, prev := range inherited {
+				_ = r.claim(prev)
+			}
+			result = cleanupResult(errors.Join(r.failuresForReload(link, inherited, commandID, scope, targets)...), catErr)
 		})
 		return result
 	}
@@ -1837,11 +1914,33 @@ func (r *Registry) CallAgentTool(ctx context.Context, req AgentCallRequest) (Cal
 // links are dropped here: their outcome is already retained in r.failures, so only in-flight work
 // keeps the chain long.
 func (r *Registry) linkLocked(scope string, rels []release) *releaseLink {
+	return r.linkLockedWithCommand("", scope, rels)
+}
+
+func (r *Registry) linkLockedWithCommand(commandID, scope string, rels []release) *releaseLink {
 	prev := r.chain
 	for prev != nil && prev.completed() {
 		prev = prev.prev
 	}
-	link := &releaseLink{prev: prev, scope: scope, rels: rels, done: make(chan struct{})}
+	var targets []releaseTarget
+	for _, rel := range rels {
+		if rel.server == nil {
+			continue
+		}
+		targets = append(targets, releaseTarget{
+			server: rel.server,
+			gen:    rel.gen,
+			scope:  rel.scope,
+		})
+	}
+	link := &releaseLink{
+		prev:      prev,
+		scope:     scope,
+		commandID: commandID,
+		rels:      rels,
+		targets:   targets,
+		done:      make(chan struct{}),
+	}
 	r.chain = link
 	return link
 }
@@ -1879,8 +1978,29 @@ func (r *Registry) claimContext(link *releaseLink, ctx context.Context) error {
 		// failure, and a stop call that timed out leaves a session unconfirmed. Only a clean nil means
 		// the clients are gone.
 		link.err = errors.Join(errs...)
-		if link.err != nil {
-			r.recordFailure(link.scope, link.err)
+		for i, err := range errs {
+			if err == nil {
+				continue
+			}
+			rel := rels[i]
+			link.outcomes = append(link.outcomes, releaseOutcome{
+				target: releaseTarget{
+					server: rel.server,
+					gen:    rel.gen,
+					scope:  rel.scope,
+				},
+				err: err,
+			})
+			r.recordReleaseFailure(releaseFailure{
+				commandID:      link.commandID,
+				opScope:        link.scope,
+				effectiveScope: rel.scope,
+				server:         rel.server,
+				serverID:       rel.cfg.ID,
+				gen:            rel.gen,
+				link:           link,
+				err:            err,
+			})
 		}
 		close(link.done)
 		// A completed tail is no longer needed: its outcome is retained in r.failures. Drop it (and any
@@ -1911,33 +2031,97 @@ func (r *Registry) claimChain(tail *releaseLink) error {
 	return errors.Join(errs...)
 }
 
-// recordFailure retains one unverified release, attributed to the operation scope whose change
-// detached it, until Close. A reload of the same scope reports it again instead of claiming a clean
-// completion the registry cannot prove.
+// recordFailure retains one unattributed release failure (e.g., a start-race cleanup error outside
+// a release link) until Close. Because it cannot be narrowed to a single server instance/generation,
+// both reloads and Close treat it fail-closed.
 func (r *Registry) recordFailure(scope string, err error) {
 	if err == nil {
 		return
 	}
+	r.recordReleaseFailure(releaseFailure{
+		opScope:        scope,
+		effectiveScope: scope,
+		err:            err,
+	})
+}
+
+// recordReleaseFailure retains one unverified release failure until Close.
+func (r *Registry) recordReleaseFailure(failure releaseFailure) {
+	if failure.err == nil {
+		return
+	}
 	r.mu.Lock()
 	if len(r.failures) < maxReleaseFailures {
-		r.failures = append(r.failures, releaseFailure{scope: scope, err: err})
+		r.failures = append(r.failures, failure)
 	} else {
 		r.failuresOverflow = true
+		if failure.server == nil {
+			r.unattributedOverflow = true
+		}
 	}
 	r.mu.Unlock()
 }
 
-// failuresFor lists the retained release failures of one scope.
-func (r *Registry) failuresFor(scope string) []error {
+// failuresForReload lists the release failures attributable to one reload operation: its own link's
+// close errors, the authoritative outcomes of any in-flight release links it inherited, any retained
+// diagnostic failure matching its commandID+scope or detached (server, generation, scope) targets,
+// and any unattributed (server == nil) failure fail-closed.
+func (r *Registry) failuresForReload(link *releaseLink, inherited []*releaseLink, commandID, scope string, targets []releaseTarget) []error {
+	out := make([]error, 0, len(targets)+len(inherited)+2)
+	bound := make(map[*releaseLink]bool, len(inherited)+1)
+	if link != nil {
+		bound[link] = true
+		if link.err != nil {
+			out = append(out, link.err)
+		}
+	}
+	matchesTarget := func(target releaseTarget) bool {
+		if target.server == nil {
+			return false
+		}
+		for _, t := range targets {
+			if t.server == target.server && t.gen == target.gen && (t.scope == "" || target.scope == "" || t.scope == target.scope) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, prev := range inherited {
+		if prev == nil {
+			continue
+		}
+		bound[prev] = true
+		if commandID != "" && prev.commandID == commandID && prev.scope == scope {
+			if prev.err != nil {
+				out = append(out, prev.err)
+			}
+			continue
+		}
+		for _, outcome := range prev.outcomes {
+			if outcome.target.server == nil || matchesTarget(outcome.target) {
+				out = append(out, outcome.err)
+			}
+		}
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	out := make([]error, 0, len(r.failures)+1)
 	for _, failure := range r.failures {
-		if failure.scope == scope || failure.scope == "" {
+		if bound[failure.link] {
+			continue
+		}
+		if failure.server == nil {
+			out = append(out, failure.err)
+			continue
+		}
+		if commandID != "" && failure.commandID == commandID && failure.opScope == scope {
+			out = append(out, failure.err)
+			continue
+		}
+		if matchesTarget(releaseTarget{server: failure.server, gen: failure.gen, scope: failure.effectiveScope}) {
 			out = append(out, failure.err)
 		}
 	}
-	if r.failuresOverflow {
+	if r.unattributedOverflow {
 		out = append(out, errReleaseFailuresOverflow)
 	}
 	return out
@@ -1998,8 +2182,16 @@ func (r *Registry) CloseResult() CleanupResult {
 		wg.Add(1)
 		go func(srv *server) {
 			defer wg.Done()
-			if err := srv.joinStarts(context.Background(), srv.generation()); err != nil {
-				r.recordFailure("", err)
+			gen := srv.generation()
+			if err := srv.joinStarts(context.Background(), gen); err != nil {
+				cfg, scope := srv.config()
+				r.recordReleaseFailure(releaseFailure{
+					effectiveScope: scope,
+					server:         srv,
+					serverID:       cfg.ID,
+					gen:            gen,
+					err:            err,
+				})
 			}
 		}(srv)
 	}

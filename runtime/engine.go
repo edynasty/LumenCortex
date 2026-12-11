@@ -720,20 +720,33 @@ func (e *Engine) ReloadMCPConfig(scope string, configs map[string]mcp.Config) er
 // PrepareReloadMCPConfig orders in-memory publication with the daemon's disk
 // CAS. Its returned release must run outside the daemon coordinator lock.
 func (e *Engine) PrepareReloadMCPConfig(scope string, configs map[string]mcp.Config) (func() error, error) {
+	return e.PrepareReloadMCPConfigForCommand("", scope, configs)
+}
+
+// PrepareReloadMCPConfigForCommand orders in-memory publication with the daemon's disk CAS and
+// attributes detached MCP server releases to commandID in addition to each detached server
+// instance and generation.
+func (e *Engine) PrepareReloadMCPConfigForCommand(commandID, scope string, configs map[string]mcp.Config) (func() error, error) {
 	if e.mcpRegistry == nil {
 		return nil, mcp.ErrScopeUnavailable
 	}
-	return e.mcpRegistry.PrepareReloadScope(scope, configs)
+	return e.mcpRegistry.PrepareReloadScopeForCommand(commandID, scope, configs)
 }
 
 // PrepareMCPReloadRelease is the two-phase reload for owners of durable external cleanup
 // obligations. Only release errors invalidate their proof. The registry still retains failed
 // catalog retirements for its bounded retries, and diagnostics identify the cache failure.
 func (e *Engine) PrepareMCPReloadRelease(scope string, configs map[string]mcp.Config) (func() error, error) {
+	return e.PrepareMCPReloadReleaseForCommand("", scope, configs)
+}
+
+// PrepareMCPReloadReleaseForCommand returns external-release evidence for the daemon's
+// durable command; Catalog diagnostics remain independently observable even during shutdown.
+func (e *Engine) PrepareMCPReloadReleaseForCommand(commandID, scope string, configs map[string]mcp.Config) (func() error, error) {
 	if e.mcpRegistry == nil {
 		return nil, mcp.ErrScopeUnavailable
 	}
-	finish, err := e.mcpRegistry.PrepareReloadScopeObserved(scope, configs, func(err error) {
+	finish, err := e.mcpRegistry.PrepareReloadScopeObservedForCommand(commandID, scope, configs, func(err error) {
 		e.reportCatalogCleanup("mcp.config.update", err)
 	})
 	if err != nil {
