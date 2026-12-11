@@ -517,3 +517,83 @@ func TestScheduleJournalIsContentFree(t *testing.T) {
 		t.Fatalf("the journal kept the command: %v", payload)
 	}
 }
+
+func TestCR18R01RecordScheduleResultSurvivesConcurrentUpdateAndMonotonicUpdatedAt(t *testing.T) {
+	ctx := context.Background()
+	store, _ := newScheduleFixture(t)
+	slot := time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
+	next := slot.Add(time.Minute)
+	if err := store.CreateSchedule(ctx, intervalTask("schedule_cr18_r01", "initial", time.Minute, slot)); err != nil {
+		t.Fatal(err)
+	}
+	claim, ok, err := store.ClaimSchedule(ctx, mustRow(t, store, "schedule_cr18_r01"), &next, slot)
+	if err != nil || !ok {
+		t.Fatalf("claim: ok=%v err=%v", ok, err)
+	}
+
+	// Concurrent UpdateSchedule changes name, interval, next_run_at, and updated_at while claim is in flight.
+	afterClaim := mustRow(t, store, "schedule_cr18_r01")
+	edited := afterClaim
+	edited.Name = "renamed during admission"
+	edited.Interval = 5 * time.Minute
+	rescheduled := slot.Add(6 * time.Minute)
+	edited.NextRunAt = &rescheduled
+	if ok, err := store.UpdateSchedule(ctx, edited, afterClaim); err != nil || !ok {
+		t.Fatalf("concurrent update: ok=%v err=%v", ok, err)
+	}
+	afterEdit := mustRow(t, store, "schedule_cr18_r01")
+
+	// RevertScheduleClaim must remain fenced by updated_at/next_run_at so it cannot clobber the edit.
+	if ok, err := store.RevertScheduleClaim(ctx, claim, &slot); err != nil || ok {
+		t.Fatalf("revert after concurrent update: ok=%v err=%v, want false", ok, err)
+	}
+
+	// RecordScheduleResult must still settle this claimed occurrence, preserve the edit, and advance updated_at monotonically.
+	if ok, err := store.RecordScheduleResult(ctx, claim, ScheduleStatusFired, "job_admitted_1", ""); err != nil || !ok {
+		t.Fatalf("record after concurrent update: ok=%v err=%v, want true", ok, err)
+	}
+	settled := mustRow(t, store, "schedule_cr18_r01")
+	if settled.LastStatus != ScheduleStatusFired || settled.LastRef != "job_admitted_1" {
+		t.Fatalf("settled row = %+v, want fired + job_admitted_1", settled)
+	}
+	if settled.Name != "renamed during admission" || settled.Interval != 5*time.Minute || settled.NextRunAt == nil || !settled.NextRunAt.Equal(rescheduled) {
+		t.Fatalf("concurrent edit clobbered by settlement: %+v", settled)
+	}
+	if !settled.UpdatedAt.After(afterEdit.UpdatedAt) {
+		t.Fatalf("updated_at regressed or stalled: settled=%v <= edit=%v", settled.UpdatedAt, afterEdit.UpdatedAt)
+	}
+
+	// Duplicate settlement of the same claim must be rejected.
+	if ok, err := store.RecordScheduleResult(ctx, claim, ScheduleStatusFailed, "job_dup", "dup"); err != nil || ok {
+		t.Fatalf("duplicate settlement: ok=%v err=%v, want false", ok, err)
+	}
+
+	// ScheduleHasActiveJob reflects queued/running jobs by schedule_id regardless of last_ref.
+	if active, err := store.ScheduleHasActiveJob(ctx, "schedule_cr18_r01"); err != nil || active {
+		t.Fatalf("active before insert = (%v, %v), want false", active, err)
+	}
+	if err := store.InsertJob(ctx, Job{
+		ID:         "job_cr18_active_1",
+		Kind:       "shell",
+		Source:     JobSourceSchedule,
+		ScheduleID: "schedule_cr18_r01",
+		Workspace:  t.TempDir(),
+		Command:    "sleep 10",
+		Timeout:    time.Minute,
+		State:      JobQueued,
+		RunnerID:   "runner_cr18_test",
+		RunnerPID:  1234,
+		CreatedAt:  slot,
+	}, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	if active, err := store.ScheduleHasActiveJob(ctx, "schedule_cr18_r01"); err != nil || !active {
+		t.Fatalf("active while queued = (%v, %v), want true", active, err)
+	}
+	if _, err := store.db.ExecContext(ctx, `UPDATE jobs SET state = ? WHERE job_id = ?`, JobCompleted, "job_cr18_active_1"); err != nil {
+		t.Fatal(err)
+	}
+	if active, err := store.ScheduleHasActiveJob(ctx, "schedule_cr18_r01"); err != nil || active {
+		t.Fatalf("active after completion = (%v, %v), want false", active, err)
+	}
+}

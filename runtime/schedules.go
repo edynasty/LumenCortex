@@ -97,6 +97,11 @@ func (a scheduleActions) RunShell(ctx context.Context, t schedule.Task) (string,
 	}
 	ref, err := jobs.SubmitScheduled(ctx, t.ID, t.SessionID, t.Shell.Command,
 		time.Duration(t.Shell.TimeoutSeconds)*time.Second)
+	if errors.Is(err, session.ErrJobScheduleActive) {
+		// InsertJob refused admission inside its BEGIN IMMEDIATE transaction because this schedule
+		// already has a queued or running job; map to ErrBusy so the scheduler records overlap.
+		return "", schedule.ErrBusy
+	}
 	if errors.Is(err, session.ErrJobQueueFull) {
 		// InsertJob returns this from the transaction before inserting a job.
 		return "", schedule.NotAdmitted(err)
@@ -137,15 +142,23 @@ func (a scheduleActions) RunAgent(ctx context.Context, t schedule.Task) (string,
 }
 
 // Active reports whether the previous firing is still running: the job of a shell task, or the run on
-// an agent task's session.
+// an agent task's session. For shell tasks, when ref is empty or no longer reports active, the
+// authoritative jobs table is also consulted by schedule_id so an unconfirmed outcome_unknown firing
+// cannot allow an overlapping shell job.
 func (a scheduleActions) Active(ctx context.Context, t schedule.Task, ref string) (bool, error) {
 	switch t.Kind {
 	case schedule.KindShell:
 		jobs := a.engine.scheduledJobQueue()
-		if jobs == nil {
-			return false, nil
+		if jobs != nil && ref != "" {
+			active, err := jobs.JobActive(ctx, ref)
+			if err != nil || active {
+				return active, err
+			}
 		}
-		return jobs.JobActive(ctx, ref)
+		if a.engine != nil && a.engine.store != nil {
+			return a.engine.store.ScheduleHasActiveJob(ctx, t.ID)
+		}
+		return false, nil
 	case schedule.KindAgent:
 		runner := a.engine.agentRunnerRef()
 		if runner == nil {

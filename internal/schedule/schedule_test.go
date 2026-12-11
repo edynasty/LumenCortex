@@ -1750,3 +1750,72 @@ func TestSchedulerStartCancelledMidApplyMissedThenLiveStart(t *testing.T) {
 		t.Fatalf("schedule after live retry = %+v", row)
 	}
 }
+
+type cr18EditDuringAdmissionActions struct {
+	*fakeActions
+	once sync.Once
+	edit func()
+}
+
+func (a *cr18EditDuringAdmissionActions) RunShell(ctx context.Context, task Task) (string, error) {
+	a.once.Do(a.edit)
+	return a.fakeActions.RunShell(ctx, task)
+}
+
+func TestCR18R01EditDuringAdmissionPreservesRefAndBlocksOverlap(t *testing.T) {
+	ctx := context.Background()
+	clock := newFakeClock(testBase)
+	store := openScheduleStore(t, filepath.Join(t.TempDir(), ".lumencortex"))
+	defer store.Close()
+
+	actions := &cr18EditDuringAdmissionActions{fakeActions: newFakeActions()}
+	s := newTestScheduler(t, store, actions, clock, nil)
+	var (
+		editErr error
+		id      string
+	)
+	actions.edit = func() {
+		name := "renamed during admission"
+		trig := Trigger{Kind: TriggerInterval, Every: 2 * time.Minute}
+		_, editErr = s.Update(ctx, id, Patch{Name: &name, Trigger: &trig})
+	}
+	if err := s.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	task, err := s.Create(ctx, shellSpec("slow", "sleep 3600", Trigger{Kind: TriggerInterval, Every: time.Minute}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id = task.ID
+
+	clock.Advance(time.Minute)
+	s.Wake()
+	waitFor(t, "first admission", func() bool { n, _ := actions.count(); return n == 1 })
+	waitFor(t, "settlement after edit", func() bool {
+		row := mustTask(t, store, id)
+		return row.Name == "renamed during admission" && row.LastStatus == session.ScheduleStatusFired
+	})
+	if editErr != nil {
+		t.Fatalf("mid-admission update failed: %v", editErr)
+	}
+	first := mustTask(t, store, id)
+	if first.LastRef != "ref-1" || first.Interval != 2*time.Minute || first.NextRunAt == nil || !first.NextRunAt.Equal(testBase.Add(3*time.Minute)) {
+		t.Fatalf("post-edit settled row = %+v, want ref-1 + 2m interval + next at +3m", first)
+	}
+
+	// Keep ref-1 active when the new +3m slot arrives: scheduler must record skipped_overlap and not double-fire.
+	actions.setActive("ref-1", true)
+	clock.Advance(2 * time.Minute)
+	s.Wake()
+	waitFor(t, "second occurrence settled", func() bool {
+		row := mustTask(t, store, id)
+		return row.FireCount == 2 && row.LastStatus == session.ScheduleStatusSkippedOverlap
+	})
+	if n, _ := actions.count(); n != 1 {
+		t.Fatalf("overlapping shell action admitted: count=%d, want 1", n)
+	}
+	second := mustTask(t, store, id)
+	if second.LastRef != "ref-1" {
+		t.Fatalf("overlap lost active ref: %+v", second)
+	}
+}

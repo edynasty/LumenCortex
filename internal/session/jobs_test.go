@@ -3,7 +3,9 @@ package session
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 )
@@ -368,5 +370,99 @@ func TestPrivacyDeletionRefusesConcurrentActiveJob(t *testing.T) {
 	}
 	if _, _, err := store.BeginPrivacyDeletion(ctx, []string{"session_jobs"}); err != nil {
 		t.Fatalf("deletion after the job is terminal: %v", err)
+	}
+}
+
+func TestInsertJobScheduleOverlapAtomicInTransaction(t *testing.T) {
+	ctx := context.Background()
+	store := openJobsStore(t)
+	now := time.Now().UTC().Truncate(time.Second)
+
+	// Create a real schedule row for FK / schedule_id reference consistency.
+	next := now.Add(time.Minute)
+	if err := store.CreateSchedule(ctx, ScheduledTask{
+		ID:           "sched_atomic_tx",
+		Name:         "atomic tx schedule",
+		Kind:         ScheduleKindShell,
+		Payload:      []byte(`{"command":"sleep 30"}`),
+		TriggerKind:  ScheduleInterval,
+		Interval:     time.Minute,
+		MissedPolicy: ScheduleSkip,
+		Enabled:      true,
+		NextRunAt:    &next,
+		CreatedAt:    now,
+		UpdatedAt:    now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Concurrent InsertJob calls for the same schedule_id must serialize inside BEGIN IMMEDIATE:
+	// exactly 1 succeeds and all others receive ErrJobScheduleActive.
+	const contenders = 6
+	gate := make(chan struct{})
+	errs := make([]error, contenders)
+	var wg sync.WaitGroup
+	for i := range contenders {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			<-gate
+			row := jobRow(fmt.Sprintf("job_race_%d", idx), JobQueued, now)
+			row.Source = JobSourceSchedule
+			row.ScheduleID = "sched_atomic_tx"
+			errs[idx] = store.InsertJob(ctx, row, 0, 0)
+		}(i)
+	}
+	close(gate)
+	wg.Wait()
+
+	wins := 0
+	overlaps := 0
+	var winnerID string
+	for i, err := range errs {
+		switch {
+		case err == nil:
+			wins++
+			winnerID = fmt.Sprintf("job_race_%d", i)
+		case errors.Is(err, ErrJobScheduleActive):
+			overlaps++
+		default:
+			t.Fatalf("contender %d unexpected error: %v", i, err)
+		}
+	}
+	if wins != 1 || overlaps != contenders-1 {
+		t.Fatalf("concurrent InsertJob: wins=%d overlaps=%d (errs=%v), want 1 win and %d overlaps", wins, overlaps, errs, contenders-1)
+	}
+
+	// ErrJobScheduleActive takes precedence over ErrJobQueueFull (so overlapping schedules map to
+	// ErrBusy / skipped_overlap rather than a queue-full failure).
+	rowBusy := jobRow("job_busy_over_full", JobQueued, now)
+	rowBusy.Source = JobSourceSchedule
+	rowBusy.ScheduleID = "sched_atomic_tx"
+	if err := store.InsertJob(ctx, rowBusy, 1, 0); !errors.Is(err, ErrJobScheduleActive) {
+		t.Fatalf("InsertJob with active schedule + full queue = %v, want ErrJobScheduleActive", err)
+	}
+
+	// Transition winner to running -> still blocks new admission.
+	if ok, err := store.UpdateJob(ctx, winnerID, JobQueued, JobChange{State: JobRunning}); err != nil || !ok {
+		t.Fatalf("UpdateJob running = (%v, %v)", ok, err)
+	}
+	rowWhileRunning := jobRow("job_while_running", JobQueued, now)
+	rowWhileRunning.Source = JobSourceSchedule
+	rowWhileRunning.ScheduleID = "sched_atomic_tx"
+	if err := store.InsertJob(ctx, rowWhileRunning, 0, 0); !errors.Is(err, ErrJobScheduleActive) {
+		t.Fatalf("InsertJob while running = %v, want ErrJobScheduleActive", err)
+	}
+
+	// Transition winner to terminal -> next round is legally admitted.
+	doneAt := now.Add(time.Second)
+	if ok, err := store.UpdateJob(ctx, winnerID, JobRunning, JobChange{State: JobCompleted, FinishedAt: &doneAt}); err != nil || !ok {
+		t.Fatalf("UpdateJob completed = (%v, %v)", ok, err)
+	}
+	rowNext := jobRow("job_next_round", JobQueued, now.Add(2*time.Second))
+	rowNext.Source = JobSourceSchedule
+	rowNext.ScheduleID = "sched_atomic_tx"
+	if err := store.InsertJob(ctx, rowNext, 0, 0); err != nil {
+		t.Fatalf("InsertJob after completion = %v, want nil", err)
 	}
 }

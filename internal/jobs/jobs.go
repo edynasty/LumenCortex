@@ -55,9 +55,10 @@ const (
 // Errors the manager returns. ErrQueueFull and ErrRunJobLimit come from the store's transactional
 // check; ErrClosed reports that the manager no longer accepts or starts work.
 var (
-	ErrQueueFull   = session.ErrJobQueueFull
-	ErrRunJobLimit = session.ErrJobRunLimit
-	ErrClosed      = errors.New("job manager is closed")
+	ErrQueueFull         = session.ErrJobQueueFull
+	ErrRunJobLimit       = session.ErrJobRunLimit
+	ErrScheduleJobActive = session.ErrJobScheduleActive
+	ErrClosed            = errors.New("job manager is closed")
 )
 
 // Store is the part of the session store the manager uses. The SQL stays in internal/session.
