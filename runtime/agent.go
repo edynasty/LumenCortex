@@ -98,9 +98,10 @@ type AgentOptions struct {
 	// Enabled false runs none, and no model request is made for a review.
 	Review *ReviewOptions `json:"review,omitempty"`
 	// Debug configures safe-boundary observation; it never grants tool authority.
-	Debug     *AgentDebugOptions `json:"debug,omitempty"`
-	ownerRun  *managedRun
-	hostStart *hostRunStart
+	Debug         *AgentDebugOptions `json:"debug,omitempty"`
+	ownerRun      *managedRun
+	hostStart     *hostRunStart
+	handoffLeases *session.TaskLeaseTransfer
 	// sessionTask marks an execution child launched under its parent Session, not the creating Turn.
 	sessionTask bool
 
@@ -945,6 +946,7 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 		start.CommitGuard = opts.hostStart.commit
 		start.HostReceipt = opts.hostStart.durableReceipt
 	}
+	start.TaskLeaseTransfer = opts.handoffLeases
 	start.Recovery = opts.recovery
 	if opts.resumeToolCeiling != nil {
 		// Compare the verified ceiling against the registry actually bound to
@@ -1098,10 +1100,11 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 			Reviewer:            reviewer,
 			DebugBoundary: func(ctx context.Context, point agent.DebugBoundary) error {
 				point.Agent = plan.agentID
-				// A worker renews its Task Lease claims at the model step boundary: the lease then expires
-				// only for a worker that stopped making progress.
+				// A worker renews its Task Lease claims at the model step boundary while its run context is
+				// still live: retryable/failed calls under a live context keep renewing the worker's claims,
+				// whereas a cancelled run (including stopForHandoff) never renews or mutates its lease tuple.
 				if point.Event == "AfterModelCall" {
-					e.renewHeldLeases(sessionID)
+					e.renewHeldLeasesIfLive(ctx, sessionID)
 				}
 				err := debugControl.Boundary(ctx, point, func() error { return e.runtimeEventAccess(ctx, sessionID) })
 				if errors.Is(err, agent.ErrDebugPersistence) {

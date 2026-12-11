@@ -74,7 +74,8 @@ func TestHubHandoffThroughASymlinkedWorkspaceReleasesTheSourcesWriteLeases(t *te
 		t.Fatal(err)
 	}
 	p.waitRequest(t)
-	if _, err := e.ClaimHubTask(ctx, HubLeaseRequest{Root: source, Unit: "u1", Holder: source, TTL: time.Minute}); err != nil {
+	u1, err := e.ClaimHubTask(ctx, HubLeaseRequest{Root: source, Unit: "u1", Holder: source, TTL: time.Minute})
+	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.AcquireWriteLease(ctx, WriteLeaseRequest{Path: "shared.txt", Holder: source}); err != nil {
@@ -88,7 +89,13 @@ func TestHubHandoffThroughASymlinkedWorkspaceReleasesTheSourcesWriteLeases(t *te
 		t.Fatal(err)
 	}
 
-	got, err := sup.Handoff(ctx, HubHandoff{Source: source, Target: target, Note: "own the workspace"})
+	got, err := sup.Handoff(ctx, HubHandoff{
+		Source: source,
+		Target: target,
+		Mode:   HubHandoffModeTaskTransfer,
+		Leases: []HubTaskLeaseRef{leaseRefFor(u1)},
+		Note:   "own the workspace",
+	})
 	if err != nil || got != target {
 		t.Fatalf("handoff through a symlinked workspace: %q, %v (want %s)", got, err, target)
 	}

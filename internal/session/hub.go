@@ -2,7 +2,9 @@ package session
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"strings"
 	"time"
@@ -302,41 +304,68 @@ WHERE root_id=? AND unit_id=? AND holder=? AND lease_id=? AND expires_at > ?`,
 
 // RenewHeldTaskLeases extends every live lease holder owns, whatever its root, and returns them. It is
 // the step-boundary renewal of a worker's own claims; nothing is written for a holder that owns none.
+// Unlike writeTx (which commits with context.WithoutCancel), renewal observes ctx cancellation strictly
+// up to the SQLite COMMIT boundary so a cancelled run never durably mutates a held lease tuple after
+// cancellation.
 func (s *Store) RenewHeldTaskLeases(ctx context.Context, holder string, ttl time.Duration) ([]TaskLease, error) {
 	if holder == "" || ttl <= 0 {
 		return nil, ErrInvalid
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, `BEGIN IMMEDIATE`); err != nil {
+		return nil, err
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_, _ = conn.ExecContext(context.WithoutCancel(ctx), `ROLLBACK`)
+		}
+	}()
 	at := time.Now().UTC()
 	expires := at.Add(ttl)
 	var out []TaskLease
-	err := s.writeTx(ctx, func(conn *sql.Conn) error {
-		rows, err := conn.QueryContext(ctx, `SELECT root_id, unit_id, lease_id, expires_at FROM work_unit_leases WHERE holder=? AND expires_at > ?`, holder, at.Format(time.RFC3339Nano))
-		if err != nil {
-			return err
+	rows, err := conn.QueryContext(ctx, `SELECT root_id, unit_id, lease_id, expires_at FROM work_unit_leases WHERE holder=? AND expires_at > ?`, holder, at.Format(time.RFC3339Nano))
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		l := TaskLease{Holder: holder, UpdatedAt: at, ExpiresAt: expires}
+		var prior string
+		if err := rows.Scan(&l.RootID, &l.UnitID, &l.LeaseID, &prior); err != nil {
+			rows.Close()
+			return nil, err
 		}
-		for rows.Next() {
-			l := TaskLease{Holder: holder, UpdatedAt: at, ExpiresAt: expires}
-			var prior string
-			if err := rows.Scan(&l.RootID, &l.UnitID, &l.LeaseID, &prior); err != nil {
-				rows.Close()
-				return err
-			}
-			_ = prior
-			out = append(out, l)
-		}
-		err = rows.Err()
-		rows.Close()
-		if err != nil {
-			return err
-		}
-		if len(out) == 0 {
-			return nil
-		}
-		_, err = conn.ExecContext(ctx, `UPDATE work_unit_leases SET expires_at=?, updated_at=? WHERE holder=? AND expires_at > ?`,
-			expires.Format(time.RFC3339Nano), at.Format(time.RFC3339Nano), holder, at.Format(time.RFC3339Nano))
-		return err
-	})
-	return out, err
+		_ = prior
+		out = append(out, l)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return nil, err
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	if _, err := conn.ExecContext(ctx, `UPDATE work_unit_leases SET expires_at=?, updated_at=? WHERE holder=? AND expires_at > ?`,
+		expires.Format(time.RFC3339Nano), at.Format(time.RFC3339Nano), holder, at.Format(time.RFC3339Nano)); err != nil {
+		return nil, err
+	}
+	// Linearization boundary: never commit a cancelled renewal via context.WithoutCancel(ctx).
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if _, err := conn.ExecContext(ctx, `COMMIT`); err != nil {
+		return nil, err
+	}
+	committed = true
+	return out, nil
 }
 
 // ReleaseTaskLease drops one lease the holder owns, returning its unit to ready at once.
@@ -394,22 +423,356 @@ func (s *Store) ReleaseTaskLeasesOf(ctx context.Context, holder string) ([]TaskL
 	return out, err
 }
 
-// MoveTaskLeases reassigns every lease of from to to, the handoff of a unit's ownership, and gives the
-// moved rows the ttl of the new holder's claim: the target renews only at its step boundaries, and its
+// TaskLeaseRef names one exact live Task Lease row to verify and transfer. All fields
+// (root, unit, holder, lease ID, expiry, and UpdatedAt version token) are checked atomically
+// inside a BEGIN IMMEDIATE transaction.
+type TaskLeaseRef struct {
+	RootID    string    `json:"rootId"`
+	UnitID    string    `json:"unitId"`
+	Holder    string    `json:"holder,omitempty"`
+	LeaseID   string    `json:"leaseId"`
+	ExpiresAt time.Time `json:"expiresAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
+}
+
+// TaskLeaseTransfer describes an atomic exact-identity Task Lease transfer from From to To.
+// Every lease in Leases must still be live (ExpiresAt > now) and match its exact holder,
+// lease ID, expiry, and UpdatedAt version token; otherwise the entire transfer fails closed
+// with ErrLeaseNotHeld and modifies zero rows.
+type TaskLeaseTransfer struct {
+	From   string
+	To     string
+	TTL    time.Duration
+	Leases []TaskLeaseRef
+	// Transferred, when non-nil, receives the exact committed before/after lease receipts
+	// after the enclosing transaction commits.
+	Transferred *[]TransferredTaskLease
+}
+
+// TransferredTaskLease records the exact pre-transfer and post-transfer identity of one
+// transferred row so audit events and explicit rollback target only that exact transfer.
+type TransferredTaskLease struct {
+	Before TaskLease
+	After  TaskLease
+}
+
+func newTaskLeaseID() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	return "tl_" + hex.EncodeToString(b[:]), nil
+}
+
+// MoveTaskLeases reassigns every live lease of from to to, the handoff of a unit's ownership, and gives
+// the moved rows the ttl of the new holder's claim: the target renews only at its step boundaries, and its
 // first one is a whole model request away, so the source's remaining time cannot bound the new claim.
-// A non-positive ttl is refused rather than silently keeping an expiry meant for another holder.
+// Expired rows are never moved or resurrected, each moved row receives a fresh lease ID and advanced
+// UpdatedAt version token, and a non-positive ttl is refused.
 func (s *Store) MoveTaskLeases(ctx context.Context, from, to string, ttl time.Duration) (int, error) {
 	if from == "" || to == "" || from == to || ttl <= 0 {
 		return 0, ErrInvalid
 	}
-	at := time.Now().UTC()
-	result, err := s.db.ExecContext(ctx, `UPDATE work_unit_leases SET holder=?, expires_at=?, updated_at=? WHERE holder=?`,
-		to, at.Add(ttl).Format(time.RFC3339Nano), at.Format(time.RFC3339Nano), from)
+	var moved int
+	err := s.writeTx(ctx, func(conn *sql.Conn) error {
+		at := time.Now().UTC()
+		rows, err := conn.QueryContext(ctx,
+			`SELECT root_id, unit_id, lease_id, expires_at, updated_at FROM work_unit_leases WHERE holder=? ORDER BY root_id, unit_id`,
+			from)
+		if err != nil {
+			return err
+		}
+		type liveRow struct {
+			rootID, unitID, leaseID string
+			expiresStr, updatedStr  string
+			updatedAt               time.Time
+		}
+		var live []liveRow
+		for rows.Next() {
+			var r liveRow
+			if err := rows.Scan(&r.rootID, &r.unitID, &r.leaseID, &r.expiresStr, &r.updatedStr); err != nil {
+				rows.Close()
+				return err
+			}
+			expiresAt := parseTime(r.expiresStr)
+			if expiresAt.IsZero() || !expiresAt.After(at) {
+				continue
+			}
+			r.updatedAt = parseTime(r.updatedStr)
+			live = append(live, r)
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return err
+		}
+		if len(live) == 0 {
+			return nil
+		}
+		nextExpires := at.Add(ttl).Format(time.RFC3339Nano)
+		for _, r := range live {
+			nextID, err := newTaskLeaseID()
+			if err != nil {
+				return err
+			}
+			nextUpdated := at
+			if !nextUpdated.After(r.updatedAt) {
+				nextUpdated = r.updatedAt.Add(time.Nanosecond)
+			}
+			result, err := conn.ExecContext(ctx,
+				`UPDATE work_unit_leases SET holder=?, lease_id=?, expires_at=?, updated_at=?
+WHERE root_id=? AND unit_id=? AND holder=? AND lease_id=? AND expires_at=? AND updated_at=?`,
+				to, nextID, nextExpires, nextUpdated.Format(time.RFC3339Nano),
+				r.rootID, r.unitID, from, r.leaseID, r.expiresStr, r.updatedStr)
+			if err != nil {
+				return err
+			}
+			n, err := result.RowsAffected()
+			if err != nil {
+				return err
+			}
+			if n != 1 {
+				return ErrLeaseNotHeld
+			}
+			moved++
+		}
+		return nil
+	})
+	return moved, err
+}
+
+// TransferTaskLeases atomically verifies and transfers the exact live leases named in transfer
+// from transfer.From to transfer.To. Every lease must match its exact root, unit, holder, lease ID,
+// expiry, and UpdatedAt version token and remain unexpired; any mismatch rolls back the entire batch
+// with ErrLeaseNotHeld. Each transferred lease receives a fresh lease ID, advanced UpdatedAt version,
+// and full receiver TTL.
+func (s *Store) TransferTaskLeases(ctx context.Context, transfer TaskLeaseTransfer) ([]TransferredTaskLease, error) {
+	var moved []TransferredTaskLease
+	err := s.writeTx(ctx, func(conn *sql.Conn) error {
+		var txErr error
+		moved, txErr = transferTaskLeasesIn(ctx, conn, transfer.To, &transfer)
+		return txErr
+	})
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	n, err := result.RowsAffected()
-	return int(n), err
+	if transfer.Transferred != nil {
+		*transfer.Transferred = append([]TransferredTaskLease(nil), moved...)
+	}
+	return moved, nil
+}
+
+// transferTaskLeasesIn executes an exact-identity Task Lease transfer on an open BEGIN IMMEDIATE
+// connection so callers (TransferTaskLeases or BeginRun) can couple lease transfer atomically with
+// target admission.
+func transferTaskLeasesIn(ctx context.Context, conn *sql.Conn, targetSessionID string, transfer *TaskLeaseTransfer) ([]TransferredTaskLease, error) {
+	if transfer == nil {
+		return nil, nil
+	}
+	if transfer.From == "" || len(transfer.From) > 128 ||
+		transfer.To == "" || len(transfer.To) > 128 ||
+		(targetSessionID != "" && targetSessionID != transfer.To) ||
+		transfer.TTL <= 0 || len(transfer.Leases) == 0 {
+		return nil, ErrInvalid
+	}
+	type unitKey struct{ rootID, unitID string }
+	seen := make(map[unitKey]struct{}, len(transfer.Leases))
+	for _, ref := range transfer.Leases {
+		if ref.RootID == "" || len(ref.RootID) > 128 ||
+			ref.UnitID == "" || len(ref.UnitID) > 128 ||
+			ref.LeaseID == "" || len(ref.LeaseID) > 128 ||
+			ref.ExpiresAt.IsZero() || ref.UpdatedAt.IsZero() {
+			return nil, ErrInvalid
+		}
+		if ref.Holder != "" && ref.Holder != transfer.From {
+			return nil, ErrLeaseNotHeld
+		}
+		k := unitKey{rootID: ref.RootID, unitID: ref.UnitID}
+		if _, dup := seen[k]; dup {
+			return nil, ErrInvalid
+		}
+		seen[k] = struct{}{}
+	}
+	if err := sessionExists(ctx, conn, transfer.From); err != nil {
+		return nil, err
+	}
+	if err := sessionExists(ctx, conn, transfer.To); err != nil {
+		return nil, err
+	}
+	if _, fenced, err := consumerFence(ctx, conn, transfer.To); err != nil {
+		return nil, err
+	} else if fenced {
+		return nil, ErrFenced
+	}
+	at := time.Now().UTC()
+	nextExpires := at.Add(transfer.TTL)
+	nextExpiresStr := nextExpires.Format(time.RFC3339Nano)
+	moved := make([]TransferredTaskLease, 0, len(transfer.Leases))
+	for _, ref := range transfer.Leases {
+		if err := sessionExists(ctx, conn, ref.RootID); err != nil {
+			return nil, err
+		}
+		var holder, leaseID, expiresStr, updatedStr string
+		err := conn.QueryRowContext(ctx,
+			`SELECT holder, lease_id, expires_at, updated_at FROM work_unit_leases WHERE root_id=? AND unit_id=?`,
+			ref.RootID, ref.UnitID,
+		).Scan(&holder, &leaseID, &expiresStr, &updatedStr)
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil, ErrLeaseNotHeld
+			}
+			return nil, err
+		}
+		storedExpires := parseTime(expiresStr)
+		storedUpdated := parseTime(updatedStr)
+		if holder != transfer.From ||
+			leaseID != ref.LeaseID ||
+			storedExpires.IsZero() || !storedExpires.After(at) ||
+			!storedExpires.Equal(ref.ExpiresAt) ||
+			storedUpdated.IsZero() || !storedUpdated.Equal(ref.UpdatedAt) {
+			return nil, ErrLeaseNotHeld
+		}
+		nextLeaseID, err := newTaskLeaseID()
+		if err != nil {
+			return nil, err
+		}
+		for nextLeaseID == leaseID {
+			if nextLeaseID, err = newTaskLeaseID(); err != nil {
+				return nil, err
+			}
+		}
+		nextUpdated := at
+		if !nextUpdated.After(storedUpdated) {
+			nextUpdated = storedUpdated.Add(time.Nanosecond)
+		}
+		nextUpdatedStr := nextUpdated.Format(time.RFC3339Nano)
+		result, err := conn.ExecContext(ctx,
+			`UPDATE work_unit_leases SET holder=?, lease_id=?, expires_at=?, updated_at=?
+WHERE root_id=? AND unit_id=? AND holder=? AND lease_id=? AND expires_at=? AND updated_at=?`,
+			transfer.To, nextLeaseID, nextExpiresStr, nextUpdatedStr,
+			ref.RootID, ref.UnitID, transfer.From, leaseID, expiresStr, updatedStr)
+		if err != nil {
+			return nil, err
+		}
+		changed, err := result.RowsAffected()
+		if err != nil {
+			return nil, err
+		}
+		if changed != 1 {
+			return nil, ErrLeaseNotHeld
+		}
+		moved = append(moved, TransferredTaskLease{
+			Before: TaskLease{
+				RootID:    ref.RootID,
+				UnitID:    ref.UnitID,
+				Holder:    transfer.From,
+				LeaseID:   leaseID,
+				ExpiresAt: storedExpires,
+				UpdatedAt: storedUpdated,
+			},
+			After: TaskLease{
+				RootID:    ref.RootID,
+				UnitID:    ref.UnitID,
+				Holder:    transfer.To,
+				LeaseID:   nextLeaseID,
+				ExpiresAt: nextExpires,
+				UpdatedAt: nextUpdated,
+			},
+		})
+	}
+	return moved, nil
+}
+
+// RollbackTaskLeases reverses only the exact lease transfers recorded in moved. Each row is restored
+// to its original Before identity (holder, lease ID, expiry, UpdatedAt) ONLY if the current row still
+// matches After exactly (root, unit, holder, lease ID, expiry, UpdatedAt). Pre-existing leases of the
+// target, released leases, or leases renewed/reclaimed after transfer are never touched.
+func (s *Store) RollbackTaskLeases(ctx context.Context, moved []TransferredTaskLease) (int, error) {
+	if len(moved) == 0 {
+		return 0, nil
+	}
+	for _, entry := range moved {
+		if entry.Before.RootID == "" || entry.Before.UnitID == "" ||
+			entry.Before.Holder == "" || entry.Before.LeaseID == "" ||
+			entry.Before.ExpiresAt.IsZero() || entry.Before.UpdatedAt.IsZero() ||
+			entry.After.RootID != entry.Before.RootID || entry.After.UnitID != entry.Before.UnitID ||
+			entry.After.Holder == "" || entry.After.LeaseID == "" ||
+			entry.After.ExpiresAt.IsZero() || entry.After.UpdatedAt.IsZero() {
+			return 0, ErrInvalid
+		}
+	}
+	var restored int
+	err := s.writeTx(ctx, func(conn *sql.Conn) error {
+		for _, entry := range moved {
+			var holder, leaseID, expiresStr, updatedStr string
+			err := conn.QueryRowContext(ctx,
+				`SELECT holder, lease_id, expires_at, updated_at FROM work_unit_leases WHERE root_id=? AND unit_id=?`,
+				entry.After.RootID, entry.After.UnitID,
+			).Scan(&holder, &leaseID, &expiresStr, &updatedStr)
+			if errors.Is(err, sql.ErrNoRows) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if holder != entry.After.Holder ||
+				leaseID != entry.After.LeaseID ||
+				!parseTime(expiresStr).Equal(entry.After.ExpiresAt) ||
+				!parseTime(updatedStr).Equal(entry.After.UpdatedAt) {
+				continue
+			}
+			result, err := conn.ExecContext(ctx,
+				`UPDATE work_unit_leases SET holder=?, lease_id=?, expires_at=?, updated_at=?
+WHERE root_id=? AND unit_id=? AND holder=? AND lease_id=? AND expires_at=? AND updated_at=?`,
+				entry.Before.Holder, entry.Before.LeaseID,
+				entry.Before.ExpiresAt.Format(time.RFC3339Nano),
+				entry.Before.UpdatedAt.Format(time.RFC3339Nano),
+				entry.After.RootID, entry.After.UnitID,
+				holder, leaseID, expiresStr, updatedStr)
+			if err != nil {
+				return err
+			}
+			changed, err := result.RowsAffected()
+			if err != nil {
+				return err
+			}
+			if changed == 1 {
+				restored++
+			}
+		}
+		return nil
+	})
+	return restored, err
+}
+
+// LiveTaskLeasesOnRoot returns only non-expired leases under root, ordered by unit_id.
+func (s *Store) LiveTaskLeasesOnRoot(ctx context.Context, root string) ([]TaskLease, error) {
+	all, err := s.TaskLeases(ctx, root)
+	if err != nil {
+		return nil, err
+	}
+	live := make([]TaskLease, 0, len(all))
+	for _, l := range all {
+		if !l.Expired {
+			live = append(live, l)
+		}
+	}
+	return live, nil
+}
+
+// LiveTaskLeasesHeldBy returns only non-expired leases holder owns, ordered by root_id, unit_id.
+func (s *Store) LiveTaskLeasesHeldBy(ctx context.Context, holder string) ([]TaskLease, error) {
+	all, err := s.TaskLeasesHeldBy(ctx, holder)
+	if err != nil {
+		return nil, err
+	}
+	live := make([]TaskLease, 0, len(all))
+	for _, l := range all {
+		if !l.Expired {
+			live = append(live, l)
+		}
+	}
+	return live, nil
 }
 
 // TaskLeases returns the leases under root. Expired rows are reported with Expired set; recovery deletes

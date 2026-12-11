@@ -90,7 +90,8 @@ func TestXReviewHubCloseDuringAHandoffSettlesEverything(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.waitRequest(t)
-	if _, err := e.ClaimHubTask(ctx, HubLeaseRequest{Root: source, Unit: "u1", Holder: source, TTL: time.Minute}); err != nil {
+	u1, err := e.ClaimHubTask(ctx, HubLeaseRequest{Root: source, Unit: "u1", Holder: source, TTL: time.Minute})
+	if err != nil {
 		t.Fatal(err)
 	}
 	// Hold the source's cleanup just before run.stopped: the handoff is inside stopForHandoff and the
@@ -100,7 +101,13 @@ func TestXReviewHubCloseDuringAHandoffSettlesEverything(t *testing.T) {
 	defer func() { testHookBeforeRunStopped = nil }()
 	handoffResult := make(chan error, 1)
 	go func() {
-		_, err := sup.Handoff(ctx, HubHandoff{Source: source, Target: target, Note: "close during handoff"})
+		_, err := sup.Handoff(ctx, HubHandoff{
+			Source: source,
+			Target: target,
+			Mode:   HubHandoffModeTaskTransfer,
+			Leases: []HubTaskLeaseRef{leaseRefFor(u1)},
+			Note:   "close during handoff",
+		})
 		handoffResult <- err
 	}()
 	select {
@@ -178,18 +185,23 @@ func TestXReviewHubEventReplayCarriesTheLeaseAndHandoffPaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := &finalProvider{}
+	p := &handoffProvider{hold: true, gate: make(chan struct{})}
 	root, worker := workerAndRoot(t, e, p)
 	ctx := context.Background()
 	if err := e.ConfigureHub(ctx, root, []HubTaskSpec{{ID: "u1", Goal: "HUB:unit"}}); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := sup.Start(ctx, root, AgentOptions{Policy: "read-only", Interactive: true, MaxSteps: 3}); err != nil {
+		t.Fatal(err)
+	}
+	p.waitRequest(t)
 	page, err := e.QueryRuntimeEvents(ctx, RuntimeEventQuery{SessionID: root, Limit: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
 	cursor := page.HighWatermark
-	if _, err := e.ClaimHubTask(ctx, HubLeaseRequest{Root: root, Unit: "u1", Holder: root, TTL: time.Minute}); err != nil {
+	u1, err := e.ClaimHubTask(ctx, HubLeaseRequest{Root: root, Unit: "u1", Holder: root, TTL: time.Minute})
+	if err != nil {
 		t.Fatal(err)
 	}
 	message, err := e.SendWorkerMessage(ctx, root, root, worker, "m1", "replay this")
@@ -199,10 +211,18 @@ func TestXReviewHubEventReplayCarriesTheLeaseAndHandoffPaths(t *testing.T) {
 	if _, err := e.AckWorkerMessages(ctx, root, worker, message.Seq); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := sup.Handoff(ctx, HubHandoff{Source: root, Target: worker, Note: "replay the transfer"}); err != nil {
+	if _, err := sup.Handoff(ctx, HubHandoff{
+		Source: root,
+		Target: worker,
+		Mode:   HubHandoffModeTaskTransfer,
+		Leases: []HubTaskLeaseRef{leaseRefFor(u1)},
+		Note:   "replay the transfer",
+	}); err != nil {
 		t.Fatal(err)
 	}
-	waitInactive(t, sup, worker)
+	p.waitCount(t, 2)
+	p.release()
+	waitInactive(t, sup, root, worker)
 	sup.Close()
 	if err := e.Close(); err != nil {
 		t.Fatal(err)

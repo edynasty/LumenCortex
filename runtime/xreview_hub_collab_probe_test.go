@@ -35,13 +35,20 @@ func TestXReviewHubHandoffReleasesTheStoppedSourcesWriteLease(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.waitRequest(t)
-	if _, err := e.ClaimHubTask(ctx, HubLeaseRequest{Root: source, Unit: "u1", Holder: source, TTL: time.Minute}); err != nil {
+	u1, err := e.ClaimHubTask(ctx, HubLeaseRequest{Root: source, Unit: "u1", Holder: source, TTL: time.Minute})
+	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.AcquireWriteLease(ctx, WriteLeaseRequest{Path: "shared.txt", Holder: source}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := sup.Handoff(ctx, HubHandoff{Source: source, Target: target, Note: "own the workspace"}); err != nil {
+	if _, err := sup.Handoff(ctx, HubHandoff{
+		Source: source,
+		Target: target,
+		Mode:   HubHandoffModeTaskTransfer,
+		Leases: []HubTaskLeaseRef{leaseRefFor(u1)},
+		Note:   "own the workspace",
+	}); err != nil {
 		t.Fatal(err)
 	}
 	leases, err := e.HubTaskLeases(ctx, source)
@@ -102,7 +109,8 @@ func TestXReviewHubHandoffRefusedAfterTheStopKeepsTheClaimsWithTheSource(t *test
 		t.Fatal(err)
 	}
 	p.waitRequest(t)
-	if _, err := e.ClaimHubTask(ctx, HubLeaseRequest{Root: source, Unit: "u1", Holder: source, TTL: time.Minute}); err != nil {
+	u1, err := e.ClaimHubTask(ctx, HubLeaseRequest{Root: source, Unit: "u1", Holder: source, TTL: time.Minute})
+	if err != nil {
 		t.Fatal(err)
 	}
 	// Hold the source's cleanup at its handoff lease decision: the target is started inside that window,
@@ -112,7 +120,12 @@ func TestXReviewHubHandoffRefusedAfterTheStopKeepsTheClaimsWithTheSource(t *test
 	defer func() { testHookAfterHandoffLeaseDecision = nil }()
 	result := make(chan error, 1)
 	go func() {
-		_, err := sup.Handoff(ctx, HubHandoff{Source: source, Target: target})
+		_, err := sup.Handoff(ctx, HubHandoff{
+			Source: source,
+			Target: target,
+			Mode:   HubHandoffModeTaskTransfer,
+			Leases: []HubTaskLeaseRef{leaseRefFor(u1)},
+		})
 		result <- err
 	}()
 	select {

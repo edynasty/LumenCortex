@@ -60,6 +60,9 @@ type RunStart struct {
 	// HostReceipt, when non-nil, records the durable admitted Host API receipt inside the same
 	// BEGIN IMMEDIATE transaction as the Run start (P2-ENG-02).
 	HostReceipt *HostCommandReceipt
+	// TaskLeaseTransfer, when non-nil, atomically validates and transfers the exact live Task Leases
+	// on BeginRun's existing connection in the same BEGIN IMMEDIATE transaction as target admission.
+	TaskLeaseTransfer *TaskLeaseTransfer
 }
 
 // BeginRun is the Start transaction. The caller holds the session's run lock and
@@ -310,6 +313,10 @@ func (s *Store) BeginRun(ctx context.Context, sessionID string, start RunStart) 
 			return Session{}, nil, err
 		}
 	}
+	movedLeases, err := transferTaskLeasesIn(ctx, conn, sessionID, start.TaskLeaseTransfer)
+	if err != nil {
+		return Session{}, nil, err
+	}
 	commit := func() error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -326,6 +333,9 @@ func (s *Store) BeginRun(ctx context.Context, sessionID string, start RunStart) 
 		return Session{}, nil, err
 	}
 	committed = true
+	if start.TaskLeaseTransfer != nil && start.TaskLeaseTransfer.Transferred != nil {
+		*start.TaskLeaseTransfer.Transferred = append([]TransferredTaskLease(nil), movedLeases...)
+	}
 	row.StartRecoveryNotice = recoveryAdded
 	return row, seqs, nil
 }

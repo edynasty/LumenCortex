@@ -37,12 +37,19 @@ func TestHubHandoffOfALiveSourceKeepsItsTaskLeases(t *testing.T) {
 				t.Fatal(err)
 			}
 			p.waitRequest(t)
-			if _, err := e.ClaimHubTask(ctx, HubLeaseRequest{Root: source, Unit: "u1", Holder: source, TTL: time.Minute}); err != nil {
+			u1, err := e.ClaimHubTask(ctx, HubLeaseRequest{Root: source, Unit: "u1", Holder: source, TTL: time.Minute})
+			if err != nil {
 				t.Fatal(err)
 			}
 			h := HubHandoff{Source: source, Note: "own the unit"}
 			if !sameSession {
+				// Zero-mode cross-session handoff while holding live task leases must fail closed.
+				if _, err := sup.Handoff(ctx, HubHandoff{Source: source, Target: target, Note: "implicit rejected"}); !errors.Is(err, ErrHubHandoffInvalid) {
+					t.Fatalf("zero-mode cross-session handoff with live lease err = %v, want ErrHubHandoffInvalid", err)
+				}
 				h.Target = target
+				h.Mode = HubHandoffModeTaskTransfer
+				h.Leases = []HubTaskLeaseRef{leaseRefFor(u1)}
 			}
 			got, err := sup.Handoff(ctx, h)
 			if err != nil || got != target {
@@ -85,7 +92,8 @@ func TestHubCancelledHandoffReleasesLeasesRetainedByCleanup(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.waitRequest(t)
-	if _, err := e.ClaimHubTask(ctx, HubLeaseRequest{Root: source, Unit: "u1", Holder: source, TTL: time.Minute}); err != nil {
+	u1, err := e.ClaimHubTask(ctx, HubLeaseRequest{Root: source, Unit: "u1", Holder: source, TTL: time.Minute})
+	if err != nil {
 		t.Fatal(err)
 	}
 	decision, release := make(chan struct{}), make(chan struct{})
@@ -94,7 +102,13 @@ func TestHubCancelledHandoffReleasesLeasesRetainedByCleanup(t *testing.T) {
 	handoffCtx, cancel := context.WithCancel(ctx)
 	result := make(chan error, 1)
 	go func() {
-		_, err := sup.Handoff(handoffCtx, HubHandoff{Source: source, Target: other, Note: "cancel during stop"})
+		_, err := sup.Handoff(handoffCtx, HubHandoff{
+			Source: source,
+			Target: other,
+			Mode:   HubHandoffModeTaskTransfer,
+			Leases: []HubTaskLeaseRef{leaseRefFor(u1)},
+			Note:   "cancel during stop",
+		})
 		result <- err
 	}()
 	select {

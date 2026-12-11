@@ -192,12 +192,24 @@ func TestHubHandoffMovesTaskLeasesAndReturnsOnFailure(t *testing.T) {
 	if err := e.ConfigureHub(ctx, source, []HubTaskSpec{{ID: "u1", Goal: "HUB:unit"}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.ClaimHubTask(ctx, HubLeaseRequest{Root: source, Unit: "u1", Holder: source, TTL: time.Minute}); err != nil {
+	if _, err := sup.Start(ctx, source, AgentOptions{Policy: "read-only", Interactive: true, MaxSteps: 3}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := sup.Handoff(ctx, HubHandoff{Source: source, Target: target, Note: "own the unit"}); err != nil {
+	p.waitRequest(t)
+	u1, err := e.ClaimHubTask(ctx, HubLeaseRequest{Root: source, Unit: "u1", Holder: source, TTL: time.Minute})
+	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := sup.Handoff(ctx, HubHandoff{
+		Source: source,
+		Target: target,
+		Mode:   HubHandoffModeTaskTransfer,
+		Leases: []HubTaskLeaseRef{leaseRefFor(u1)},
+		Note:   "own the unit",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	p.waitCount(t, 2)
 	// The target is live and holds the unit while it works.
 	leases, err := e.HubTaskLeases(ctx, source)
 	if err != nil {
@@ -211,7 +223,17 @@ func TestHubHandoffMovesTaskLeasesAndReturnsOnFailure(t *testing.T) {
 	if _, err := e.RevokeSource(ctx, SourceSession, fenced, "handoff_test"); err != nil {
 		t.Fatal(err)
 	}
+	// Non-holder source -> fenced fails closed before touching leases.
 	if _, err := sup.Handoff(ctx, HubHandoff{Source: source, Target: fenced}); err == nil {
+		t.Fatal("handoff from non-holder to revoked session was accepted")
+	}
+	// Live holder target -> fenced fails closed leaving u1 untouched on target.
+	if _, err := sup.Handoff(ctx, HubHandoff{
+		Source: target,
+		Target: fenced,
+		Mode:   HubHandoffModeTaskTransfer,
+		Leases: []HubTaskLeaseRef{leaseRefFor(leases[0])},
+	}); err == nil {
 		t.Fatal("handoff to a revoked session was accepted")
 	}
 	leases, err = e.HubTaskLeases(ctx, source)
