@@ -524,3 +524,163 @@ func findToolSpec(specs []protocol.ToolSpec, name string) (protocol.ToolSpec, bo
 	}
 	return protocol.ToolSpec{}, false
 }
+
+// RT-state-20 + D4 Policy Option 2: Host CreateNotebook (and execution-notebook create/import)
+// must fail closed with ErrNotebookWithdrawn on a withdrawn session (both revoked source and fenced
+// reader, including after fence projection), emitting no events/journal rows, while preserving the
+// agent's own notebook creation and keeping post-fence notebooks withdrawn on host reads.
+func TestCreateNotebookOfAWithdrawnSessionIsRefusedAndPreservesPolicy2(t *testing.T) {
+	engine, parent := notebookEngine(t)
+	ctx := context.Background()
+	child, _ := childWithNotebook(t, engine, parent)
+
+	reader := &notebookProvider{responses: []protocol.ProviderResponse{
+		toolCallResponse("nb1", "notebook_read", `{"notebook":"research","session_id":"`+child+`"}`),
+		finalResponse("read"),
+	}}
+	if r, err := engine.runAgentWith(ctx, parent, reader, AgentOptions{Input: "read the child's notebook", Policy: "read-only", MaxSteps: 3}); err != nil || r.Status != "completed" {
+		t.Fatalf("reader run %+v %v", r, err)
+	}
+	rev, err := engine.RevokeSource(ctx, SourceSession, child, "user_revoked")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Acknowledge projection on the parent so consumerFence clears (SessionFenced == false) while
+	// sessionFence remains active (SessionWithdrawn == true): D4 Policy Option 2 forbids consumerFence fallback.
+	if err := engine.store.AcknowledgeProjection(ctx, parent, rev.Epoch); err != nil {
+		t.Fatal(err)
+	}
+	if fenced, err := engine.store.SessionFenced(ctx, parent); err != nil || fenced {
+		t.Fatalf("expected parent consumerFence projected (false), got fenced=%v err=%v", fenced, err)
+	}
+	if withdrawn, err := engine.store.SessionWithdrawn(ctx, parent); err != nil || !withdrawn {
+		t.Fatalf("expected parent sessionFence still withdrawn (true), got withdrawn=%v err=%v", withdrawn, err)
+	}
+
+	stream, cancel := engine.Events(32)
+	defer cancel()
+
+	for _, tc := range []struct {
+		name      string
+		sessionID string
+	}{
+		{"revoked child", child},
+		{"fenced projected parent", parent},
+	} {
+		if doc, err := engine.CreateNotebook(ctx, tc.sessionID, "host-new", "# X\n"); !errors.Is(err, ErrNotebookWithdrawn) {
+			t.Fatalf("CreateNotebook(%s) = %+v, %v; want ErrNotebookWithdrawn", tc.name, doc, err)
+		}
+		if nb, err := engine.CreateExecutionNotebook(ctx, tc.sessionID, "exec-new", ""); !errors.Is(err, ErrNotebookWithdrawn) {
+			t.Fatalf("CreateExecutionNotebook(%s) = %+v, %v; want ErrNotebookWithdrawn", tc.name, nb, err)
+		}
+		if nb, err := engine.ImportExecutionNotebook(ctx, tc.sessionID, "exec-import", `{"nbformat":4,"nbformat_minor":5,"metadata":{},"cells":[]}`); !errors.Is(err, ErrNotebookWithdrawn) {
+			t.Fatalf("ImportExecutionNotebook(%s) = %+v, %v; want ErrNotebookWithdrawn", tc.name, nb, err)
+		}
+	}
+
+	select {
+	case ev := <-stream:
+		t.Fatalf("refused host CreateNotebook emitted an event: %+v", ev)
+	default:
+	}
+
+	// Agent's own notebook_update(op=create) on the fenced continuing parent still succeeds,
+	// and D4 Policy Option 2 keeps that post-fence notebook withdrawn on every host read/export/save.
+	if _, err := newNotebookAccess(engine, parent, "run-post").Update(ctx, toolset.NotebookUpdate{
+		Notebook: "post-fence-agent", Op: "create", Content: "# Post\n\n## Findings\nPOST-FENCE-SECRET\n", Expected: -1,
+	}); err != nil {
+		t.Fatalf("agent create on fenced continuing session failed: %v", err)
+	}
+	infos, err := engine.Notebooks(ctx, parent)
+	if err != nil || len(infos) != 1 || !infos[0].Withdrawn || infos[0].Title != "" || len(infos[0].Sections) != 0 {
+		t.Fatalf("host Notebooks after post-fence agent create = %+v, %v; want withdrawn metadata only", infos, err)
+	}
+	doc, err := engine.Notebook(ctx, parent, infos[0].ID)
+	if err != nil || !doc.Withdrawn || doc.Body != "" || doc.Title != "" {
+		t.Fatalf("host Notebook after post-fence agent create = %+v, %v; want withdrawn empty body", doc, err)
+	}
+	if md, fn, err := engine.ExportNotebook(ctx, parent, infos[0].ID); !errors.Is(err, ErrNotebookWithdrawn) || md != "" || fn != "" {
+		t.Fatalf("host ExportNotebook after post-fence agent create = %q, %q, %v; want ErrNotebookWithdrawn", md, fn, err)
+	}
+	if _, err := engine.SaveNotebook(ctx, parent, infos[0].ID, "overwrite", doc.Version); !errors.Is(err, ErrNotebookWithdrawn) {
+		t.Fatalf("host SaveNotebook after post-fence agent create = %v; want ErrNotebookWithdrawn", err)
+	}
+}
+
+// RT-state-15 & RT-state-16 through Engine API and agent notebook_update tool:
+// UTF-8 revision byte lengths, CRLF->LF normalization, and input-side byte bounds across all ops.
+func TestNotebookCRLFNormalizationUTF8BytesAndInputBoundsThroughEngine(t *testing.T) {
+	engine, sessionID := notebookEngine(t)
+	ctx := context.Background()
+
+	raw := "# 计划\r\n\r\n## Handoff\r\n完成🎉\r\n"
+	wantLF := "# 计划\n\n## Handoff\n完成🎉\n"
+	doc, err := engine.CreateNotebook(ctx, sessionID, "plan", raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if doc.Body != wantLF || doc.Bytes != len(wantLF) {
+		t.Fatalf("Engine.CreateNotebook = %q (%d), want %q (%d)", doc.Body, doc.Bytes, wantLF, len(wantLF))
+	}
+	revs, err := engine.NotebookRevisions(ctx, sessionID, doc.ID)
+	if err != nil || len(revs) != 1 || revs[0].Bytes != len(wantLF) {
+		t.Fatalf("Engine.NotebookRevisions = %+v, %v; want Bytes=%d", revs, err, len(wantLF))
+	}
+	rev1, err := engine.NotebookRevision(ctx, sessionID, doc.ID, 1)
+	if err != nil || rev1.Bytes != len(wantLF) || rev1.Body != wantLF {
+		t.Fatalf("Engine.NotebookRevision(1) = %+v, %v; want Bytes=%d", rev1, err, len(wantLF))
+	}
+
+	set, err := toolset.New(toolset.Options{
+		Workspace: engine.workspace, Policy: toolset.PolicyReadOnly,
+		Notebook: newNotebookAccess(engine, sessionID, "run1"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Subsequent append with CRLF stores LF without rewriting any earlier line endings.
+	res, err := set.Execute(ctx, "notebook_update", map[string]any{
+		"notebook": "plan", "op": "append", "content": "下一步\r\n",
+	}, nil)
+	if err != nil || !res.OK {
+		t.Fatalf("append = %+v, %v", res, err)
+	}
+	afterAppend, err := engine.Notebook(ctx, sessionID, doc.ID)
+	wantV2 := wantLF + "\n下一步\n"
+	if err != nil || afterAppend.Body != wantV2 || afterAppend.Bytes != len(wantV2) {
+		t.Fatalf("after append = %q (%d), want %q (%d)", afterAppend.Body, afterAppend.Bytes, wantV2, len(wantV2))
+	}
+	revs, err = engine.NotebookRevisions(ctx, sessionID, doc.ID)
+	if err != nil || len(revs) != 2 || revs[0].Bytes != len(wantV2) || revs[1].Bytes != len(wantLF) {
+		t.Fatalf("revisions after append = %+v, %v", revs, err)
+	}
+
+	// Raw input exceeding MaxNotebookBytes with CRLF must be refused BEFORE normalization shrinks it.
+	oversizedCRLF := strings.Repeat("\r\n", MaxNotebookBytes/2+1)
+	if _, err := engine.CreateNotebook(ctx, sessionID, "too-big", oversizedCRLF); err == nil {
+		t.Fatal("Engine.CreateNotebook accepted oversized raw CRLF input")
+	}
+	if _, err := engine.SaveNotebook(ctx, sessionID, doc.ID, oversizedCRLF, afterAppend.Version); err == nil {
+		t.Fatal("Engine.SaveNotebook accepted oversized raw CRLF input")
+	}
+	for _, args := range []map[string]any{
+		{"notebook": "too-big-agent", "op": "create", "content": oversizedCRLF},
+		{"notebook": "plan", "op": "replace", "content": oversizedCRLF, "expected_version": afterAppend.Version},
+		{"notebook": "plan", "op": "append", "content": oversizedCRLF},
+		{"notebook": "plan", "op": "section", "section": "Handoff", "content": oversizedCRLF},
+	} {
+		res, err := set.Execute(ctx, "notebook_update", args, nil)
+		if err != nil {
+			t.Fatalf("notebook_update %v returned hard error: %v", args["op"], err)
+		}
+		if res.OK || !strings.Contains(res.Content, "more than") {
+			t.Fatalf("notebook_update %v oversized CRLF = %+v, want refusal mentioning limit", args["op"], res)
+		}
+	}
+	still, err := engine.Notebook(ctx, sessionID, doc.ID)
+	if err != nil || still.Version != afterAppend.Version || still.Body != wantV2 {
+		t.Fatalf("refused oversized writes mutated notebook: %+v, %v", still, err)
+	}
+}

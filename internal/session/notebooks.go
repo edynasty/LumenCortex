@@ -37,7 +37,7 @@ var (
 	// ErrNotebookVersionConflict means a write expected a version the notebook no longer has.
 	ErrNotebookVersionConflict = errors.New("notebook version conflict")
 	// ErrNotebookWithdrawn means the session is withdrawn as a source (a revocation or a privacy
-	// deletion fences it): a host neither exports its notebooks nor replaces one of them.
+	// deletion fences it): a host neither creates, exports nor replaces one of its notebooks.
 	ErrNotebookWithdrawn = errors.New("the session is withdrawn as a source: its notebooks are not readable or writable by the host")
 )
 
@@ -117,8 +117,8 @@ func checkNotebookTitle(title string) (string, error) {
 	return title, nil
 }
 
-// checkNotebookBody validates a body and returns it with CRLF read as LF (the shape internal/notebook
-// reads and writes).
+// checkNotebookBody validates raw UTF-8 and input byte bounds and returns the body with CRLF and
+// lone CR normalized to LF (the shape internal/notebook reads and writes).
 func checkNotebookBody(body string) (string, error) {
 	if !utf8.ValidString(body) {
 		return "", invalid("notebook body must be valid UTF-8")
@@ -126,7 +126,7 @@ func checkNotebookBody(body string) (string, error) {
 	if len(body) > MaxNotebookBytes {
 		return "", invalid("notebook body is %d bytes, more than the %d byte limit", len(body), MaxNotebookBytes)
 	}
-	return body, nil
+	return notebook.Normalize(body), nil
 }
 
 // checkNotebookAuthor validates updated_by: "host" or "agent:<run id>".
@@ -139,6 +139,10 @@ func checkNotebookAuthor(author string) error {
 
 // CreateNotebook writes a notebook of the session with body as version 1. It refuses a session at the
 // notebook limit, a title the session already uses and a body past the limit.
+//
+// A create by "host" of a session withdrawn as a source is refused with ErrNotebookWithdrawn inside
+// the write transaction (matching UpdateNotebook), writing nothing. A run's write of its own session
+// is not refused: a fenced reader that continues keeps its own notebooks.
 func (s *Store) CreateNotebook(ctx context.Context, sessionID, title, body, author string) (NotebookDoc, error) {
 	if err := checkID("session id", sessionID); err != nil {
 		return NotebookDoc{}, err
@@ -160,6 +164,13 @@ func (s *Store) CreateNotebook(ctx context.Context, sessionID, title, body, auth
 	now := time.Now().UTC()
 	var doc NotebookDoc
 	err = s.writeTx(ctx, func(conn *sql.Conn) error {
+		if author == "host" {
+			if _, withdrawn, err := sessionFence(ctx, conn, sessionID); err != nil {
+				return err
+			} else if withdrawn {
+				return ErrNotebookWithdrawn
+			}
+		}
 		if err := sessionExists(ctx, conn, sessionID); err != nil {
 			return err
 		}
@@ -445,7 +456,7 @@ func (s *Store) NotebookRevisions(ctx context.Context, sessionID, ref string) ([
 		return nil, err
 	}
 	rows, err := s.db.QueryContext(ctx, `
-SELECT version, op, updated_by, length(body), created_at FROM notebook_revisions
+SELECT version, op, updated_by, length(CAST(body AS BLOB)), created_at FROM notebook_revisions
 WHERE notebook_id = ? ORDER BY version DESC
 `, current.ID)
 	if err != nil {
@@ -477,7 +488,7 @@ func (s *Store) NotebookRevision(ctx context.Context, sessionID, ref string, ver
 	revision := NotebookRevision{NotebookID: current.ID}
 	var created string
 	err = s.db.QueryRowContext(ctx, `
-SELECT version, op, updated_by, length(body), created_at, body FROM notebook_revisions
+SELECT version, op, updated_by, length(CAST(body AS BLOB)), created_at, body FROM notebook_revisions
 WHERE notebook_id = ? AND version = ?
 `, current.ID, version).Scan(&revision.Version, &revision.Op, &revision.UpdatedBy, &revision.Bytes, &created, &revision.Body)
 	if errors.Is(err, sql.ErrNoRows) {
