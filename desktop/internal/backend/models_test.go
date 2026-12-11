@@ -99,8 +99,14 @@ func TestSessionModelPinningAcrossConfigurationChanges(t *testing.T) {
 		t.Fatalf("request model=%q pin=%q identity=%s/%s", seen.last(), pinned.ModelRef, pinned.Provider, pinned.Model)
 	}
 
+	// Terminal status and Host ActiveRuns can change before the run lock is released.
+	waitForTurnRelease := func() {
+		waitUntil(t, "the previous turn to release its lock", func() bool { return !r.supervisor.Active(session.ID) })
+	}
+
 	// 4. The configured default moves to test/a; Continue without a ModelRef stays on b.
 	setDefaultModel(t, r, "test/a")
+	waitForTurnRelease()
 	if _, err := r.ContinueAgent(ctx, session.ID, "second turn", AgentConfig{MaxSteps: 2}); err != nil {
 		t.Fatal(err)
 	}
@@ -114,6 +120,7 @@ func TestSessionModelPinningAcrossConfigurationChanges(t *testing.T) {
 	}
 
 	// Sending the pinned ref again is not a change either.
+	waitForTurnRelease()
 	if _, err := r.ContinueAgent(ctx, session.ID, "third turn", AgentConfig{ModelRef: "test/b", MaxSteps: 2}); err != nil {
 		t.Fatal(err)
 	}
@@ -123,6 +130,7 @@ func TestSessionModelPinningAcrossConfigurationChanges(t *testing.T) {
 	}
 
 	// 5. An explicit selection of test/a re-pins the session.
+	waitForTurnRelease()
 	if _, err := r.ContinueAgent(ctx, session.ID, "switch", AgentConfig{ModelRef: "test/a", MaxSteps: 2}); err != nil {
 		t.Fatal(err)
 	}
@@ -137,6 +145,7 @@ func TestSessionModelPinningAcrossConfigurationChanges(t *testing.T) {
 
 	// The new pin survives the next default change too, and the listing carries it.
 	setDefaultModel(t, r, "test/b")
+	waitForTurnRelease()
 	if _, err := r.ContinueAgent(ctx, session.ID, "after the re-pin", AgentConfig{MaxSteps: 2}); err != nil {
 		t.Fatal(err)
 	}
