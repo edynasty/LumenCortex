@@ -4,6 +4,7 @@ package shell
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -74,7 +75,10 @@ func treeHandle(t *testing.T, dir, role string) windows.Handle {
 			t.Cleanup(func() { _ = windows.TerminateProcess(h, 1); _ = windows.CloseHandle(h) })
 			return h
 		}
-		if !os.IsNotExist(err) || time.Now().After(deadline) {
+		// The helper publishes by renaming its .tmp over this name; an open that races the rename
+		// fails with a sharing violation on Windows, which is not-yet-ready, not a failure.
+		pending := os.IsNotExist(err) || errors.Is(err, windows.ERROR_SHARING_VIOLATION)
+		if !pending || time.Now().After(deadline) {
 			t.Fatalf("helper %s did not report readiness: %v", role, err)
 		}
 		time.Sleep(10 * time.Millisecond)
