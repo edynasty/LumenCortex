@@ -56,10 +56,13 @@ Object.defineProperty(window, "go", { configurable: true, value: { main: { App: 
 // Runtime events arrive once, shortly after start, to whichever listeners are subscribed then
 // (the app resubscribes when its handlers change, as with the real Wails runtime). The app answers some
 // of them with reads (GetState), so a test that counts calls waits for window.__lcxEventsDelivered.
+// Like Go's emitRuntimeEvent (app.go), each carries the workspace generation it was emitted under;
+// the app drops an event of another generation. The stub's own read is not logged in __lcxCalls.
 const listeners = new Map<string, Set<(event: unknown) => void>>();
 const forName = (name: string) => listeners.get(name) ?? listeners.set(name, new Set()).get(name)!;
-window.setTimeout(() => {
-  visualEvents.forEach((event) => forName("runtime:event").forEach((listener) => listener(event)));
+window.setTimeout(async () => {
+  const workspaceGeneration = (await app.GetState()).workspaceGeneration ?? 0;
+  visualEvents.forEach((event) => forName("runtime:event").forEach((listener) => listener({ ...event, workspaceGeneration })));
   Object.defineProperty(window, "__lcxEventsDelivered", { configurable: true, value: true });
 }, 400);
 // Tests send a native menu command the way Go's EventsEmit does.

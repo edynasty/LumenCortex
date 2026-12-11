@@ -76,9 +76,12 @@ test("at its narrowest, the header keeps its tabs whole and the strip keeps its 
     await page.goto(`/visual.html?locale=${locale}`);
     await page.locator(".lc-window").waitFor();
     // A title too long for the strip, set the way a rename does (Core's session ui key), then re-read.
+    // The event carries the workspace generation, as Go's emitter stamps it.
     await page.evaluate(async (title) => {
-      await window.go!.main.App.UpdateSessionUI("session-demo", { title });
-      window.__lcxEmit("runtime:event", { type: "run.stopped", sessionId: "session-demo" });
+      const app = window.go!.main.App;
+      await app.UpdateSessionUI("session-demo", { title });
+      const { workspaceGeneration } = await app.GetState();
+      window.__lcxEmit("runtime:event", { type: "run.stopped", sessionId: "session-demo", workspaceGeneration: workspaceGeneration ?? 0 });
     }, long);
     await openThread(page, long);
     await page.keyboard.press("ControlOrMeta+i");
