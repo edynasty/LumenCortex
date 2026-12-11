@@ -71,6 +71,8 @@ type WorkspaceView struct {
 	DisplayName string `json:"displayName"`
 	Trusted     bool   `json:"trusted"`
 	StateMode   string `json:"stateMode,omitempty"`
+	// ResourceRevision (Host API 1.4) is an opaque equality/CAS token; never compare by ordering.
+	ResourceRevision string `json:"resourceRevision,omitempty"`
 }
 
 // DescribeWorkspaceRequest reads the workspace view.
@@ -128,6 +130,15 @@ type SessionView struct {
 	Kind      string  `json:"kind"`
 	Final     *string `json:"final,omitempty"`
 	ErrorKind string  `json:"errorKind,omitempty"`
+	// ResourceRevision (Host API 1.4) is an opaque equality token for this session view; never ordered.
+	ResourceRevision string `json:"resourceRevision,omitempty"`
+	// ContentOmitted, OmittedFields, and OriginalBytes (Host API 1.4, V12-04) mark
+	// bounded text omissions, including in Get, List and mutation results. Get is
+	// not an unbounded full-content endpoint. The revision describes the full
+	// projection; omission never modifies stored content.
+	ContentOmitted bool     `json:"contentOmitted,omitempty"`
+	OmittedFields  []string `json:"omittedFields,omitempty"`
+	OriginalBytes  int      `json:"originalBytes,omitempty"`
 }
 
 // CreateSessionRequest creates a session. Input is the first transcript row; empty uses Goal. The

@@ -84,7 +84,7 @@ func TestCR19HostKeepBranchCannotDeleteIgnoredEntries(t *testing.T) {
 func TestCR19HostV13VersionAndCapabilityNegotiation(t *testing.T) {
 	h := newHarness(t, answer("done"), harnessOptions{git: true})
 	ctx := context.Background()
-	transports := map[string]*host.Embedded{"1.3": h.server}
+	transports := map[string]*host.Embedded{hostapi.APIVersion: h.server}
 
 	handshake := func(ver string, required ...string) (hostapi.HandshakeResponse, error) {
 		raw, err := json.Marshal(hostapi.HandshakeRequest{

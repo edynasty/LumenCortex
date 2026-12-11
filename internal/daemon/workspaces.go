@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	goruntime "runtime"
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/host"
@@ -17,6 +19,15 @@ import (
 	"github.com/edynasty/LumenCortex/internal/migrate"
 	"github.com/edynasty/LumenCortex/protocol"
 	"github.com/edynasty/LumenCortex/runtime"
+)
+
+const (
+	// Default daemon-wide workspace pool budgets and idle-close timings (HP-14).
+	DefaultMaxWorkspaces           = 16
+	DefaultMaxMemoryBytes          = 2 << 30 // 2 GiB daemon-wide heap admission cap
+	DefaultPerWorkspaceMemoryBytes = 64 << 20
+	DefaultIdleWorkspaceTimeout    = 5 * time.Minute
+	DefaultIdleSweepInterval       = 30 * time.Second
 )
 
 // WorkspaceManagerConfig configures how the daemon opens Core Engines for canonical workspaces.
@@ -30,6 +41,35 @@ type WorkspaceManagerConfig struct {
 	// OnWorkspaceOpened, when set, runs after a workspace Engine is opened (before clients can
 	// submit commands to it) so the daemon can verify external receipt continuity (P2-FINAL-01).
 	OnWorkspaceOpened func(ctx context.Context, workspaceID string, eng *runtime.Engine) error
+
+	// HP-14 daemon-wide budgets & idle eviction policy.
+	// MaxWorkspaces caps concurrently open/opening workspaces (zero defaults to DefaultMaxWorkspaces).
+	MaxWorkspaces int
+	// MaxMemoryBytes caps estimated daemon heap + incoming workspace headroom before refusing new
+	// workspace opens (zero defaults to DefaultMaxMemoryBytes; negative disables the memory cap).
+	MaxMemoryBytes int64
+	// PerWorkspaceMemoryBytes is the admission headroom reserved per newly opened workspace Engine
+	// (zero defaults to DefaultPerWorkspaceMemoryBytes).
+	PerWorkspaceMemoryBytes int64
+	// MemoryUsage returns current daemon memory bytes for admission checks (nil reads Go HeapInuse).
+	MemoryUsage func() uint64
+	// IdleTimeout closes a ready workspace when attachments == 0, !keepOpen, and no active execution
+	// work exists for at least IdleTimeout. Zero uses DefaultIdleWorkspaceTimeout; negative disables
+	// automatic idle closing.
+	IdleTimeout time.Duration
+	// IdleSweepInterval controls how often the background idle reaper runs.
+	IdleSweepInterval time.Duration
+	// Clock overrides time.Now in tests.
+	Clock func() time.Time
+}
+
+// WorkspaceBudgetStats reports live pool occupancy and HP-14 budget counters.
+type WorkspaceBudgetStats struct {
+	ActiveWorkspaces int
+	MaxWorkspaces    int
+	MemoryBytes      uint64
+	MaxMemoryBytes   uint64
+	IdleClosedCount  int64
 }
 
 type managedAttachment struct {
@@ -45,6 +85,9 @@ type managedWorkspace struct {
 	faultErr      error
 	keepOpen      bool
 	dbIncarnation string
+	idleSince     time.Time
+	idleClosing   bool // one idle-only attempt is active or its teardown remains unverified
+	idleChecking  bool
 
 	openDone chan struct{}
 
@@ -60,18 +103,254 @@ type managedWorkspace struct {
 type WorkspaceManager struct {
 	cfg WorkspaceManagerConfig
 
-	mu        sync.Mutex
-	byID      map[string]*managedWorkspace
-	quiescing bool
-	stopping  bool
+	maxWorkspaces           int
+	maxMemoryBytes          uint64
+	memoryCapEnabled        bool
+	perWorkspaceMemoryBytes uint64
+	idleTimeout             time.Duration
+	idleSweepInterval       time.Duration
+
+	mu              sync.Mutex
+	byID            map[string]*managedWorkspace
+	quiescing       bool
+	stopping        bool
+	idleClosedCount int64
+
+	reaperStop chan struct{}
+	reaperDone chan struct{}
+	reaperOnce sync.Once
 }
 
-// NewWorkspaceManager constructs an empty WorkspaceManager.
+func defaultProcessMemoryBytes() uint64 {
+	var ms goruntime.MemStats
+	goruntime.ReadMemStats(&ms)
+	return ms.HeapInuse
+}
+
+// NewWorkspaceManager constructs an empty WorkspaceManager and starts its idle reaper when enabled.
 func NewWorkspaceManager(cfg WorkspaceManagerConfig) *WorkspaceManager {
-	return &WorkspaceManager{
-		cfg:  cfg,
-		byID: map[string]*managedWorkspace{},
+	maxWS := cfg.MaxWorkspaces
+	if maxWS <= 0 {
+		maxWS = DefaultMaxWorkspaces
 	}
+	memCapEnabled := cfg.MaxMemoryBytes >= 0
+	var maxMem uint64
+	if cfg.MaxMemoryBytes > 0 {
+		maxMem = uint64(cfg.MaxMemoryBytes)
+	} else if cfg.MaxMemoryBytes == 0 {
+		maxMem = DefaultMaxMemoryBytes
+	}
+	perWS := uint64(DefaultPerWorkspaceMemoryBytes)
+	if cfg.PerWorkspaceMemoryBytes > 0 {
+		perWS = uint64(cfg.PerWorkspaceMemoryBytes)
+	}
+	idleTimeout := cfg.IdleTimeout
+	if idleTimeout == 0 {
+		idleTimeout = DefaultIdleWorkspaceTimeout
+	}
+	sweepInterval := cfg.IdleSweepInterval
+	if idleTimeout > 0 && sweepInterval <= 0 {
+		sweepInterval = DefaultIdleSweepInterval
+		if half := idleTimeout / 2; half < sweepInterval {
+			sweepInterval = half
+		}
+		if sweepInterval < 10*time.Millisecond {
+			sweepInterval = 10 * time.Millisecond
+		}
+	}
+	m := &WorkspaceManager{
+		cfg:                     cfg,
+		maxWorkspaces:           maxWS,
+		maxMemoryBytes:          maxMem,
+		memoryCapEnabled:        memCapEnabled,
+		perWorkspaceMemoryBytes: perWS,
+		idleTimeout:             idleTimeout,
+		idleSweepInterval:       sweepInterval,
+		byID:                    map[string]*managedWorkspace{},
+		reaperStop:              make(chan struct{}),
+		reaperDone:              make(chan struct{}),
+	}
+	if idleTimeout > 0 {
+		go m.runIdleReaper()
+	} else {
+		close(m.reaperDone)
+	}
+	return m
+}
+
+func (m *WorkspaceManager) now() time.Time {
+	if m.cfg.Clock != nil {
+		return m.cfg.Clock()
+	}
+	return time.Now()
+}
+
+func (m *WorkspaceManager) memoryUsageBytes() uint64 {
+	if m.cfg.MemoryUsage != nil {
+		return m.cfg.MemoryUsage()
+	}
+	return defaultProcessMemoryBytes()
+}
+
+func (m *WorkspaceManager) activeWorkspacesLocked() int {
+	n := 0
+	for _, entry := range m.byID {
+		switch entry.state {
+		case hostapi.WorkspaceStateOpening, hostapi.WorkspaceStateReady, hostapi.WorkspaceStateQuiescing, hostapi.WorkspaceStateStopping:
+			n++
+		}
+	}
+	return n
+}
+
+func (m *WorkspaceManager) overMemoryBudget() bool {
+	if !m.memoryCapEnabled || m.maxMemoryBytes == 0 {
+		return false
+	}
+	cur := m.memoryUsageBytes()
+	return cur >= m.maxMemoryBytes || cur+m.perWorkspaceMemoryBytes > m.maxMemoryBytes
+}
+
+// BudgetStats returns live daemon-wide workspace pool occupancy and budget counters.
+func (m *WorkspaceManager) BudgetStats() WorkspaceBudgetStats {
+	m.mu.Lock()
+	active := m.activeWorkspacesLocked()
+	idleClosed := m.idleClosedCount
+	m.mu.Unlock()
+	return WorkspaceBudgetStats{
+		ActiveWorkspaces: active,
+		MaxWorkspaces:    m.maxWorkspaces,
+		MemoryBytes:      m.memoryUsageBytes(),
+		MaxMemoryBytes:   m.maxMemoryBytes,
+		IdleClosedCount:  idleClosed,
+	}
+}
+
+func (m *WorkspaceManager) runIdleReaper() {
+	defer close(m.reaperDone)
+	ticker := time.NewTicker(m.idleSweepInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-m.reaperStop:
+			return
+		case <-ticker.C:
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			m.SweepIdle(ctx)
+			cancel()
+		}
+	}
+}
+
+func (m *WorkspaceManager) stopReaper() {
+	m.reaperOnce.Do(func() {
+		close(m.reaperStop)
+	})
+	<-m.reaperDone
+}
+
+// SweepIdle closes every ready workspace that has attachments == 0, !keepOpen, no active execution
+// work, and has remained idle for at least IdleTimeout. Returns the number of workspaces closed.
+func (m *WorkspaceManager) SweepIdle(ctx context.Context) int {
+	if m.idleTimeout <= 0 {
+		return 0
+	}
+	return m.sweepIdle(ctx)
+}
+
+func (m *WorkspaceManager) sweepIdle(ctx context.Context) int {
+	type candidate struct {
+		wsID      string
+		entry     *managedWorkspace
+		eng       *runtime.Engine
+		facade    *host.WorkspaceFacade
+		idleSince time.Time
+	}
+	now := m.now()
+	m.mu.Lock()
+	if m.stopping {
+		m.mu.Unlock()
+		return 0
+	}
+	var cands []candidate
+	for wsID, entry := range m.byID {
+		if (entry.state != hostapi.WorkspaceStateReady && !entry.idleClosing) || entry.idleChecking || entry.engine == nil {
+			continue
+		}
+		if entry.keepOpen || len(entry.attachments) > 0 || entry.idleSince.IsZero() {
+			continue
+		}
+		if !entry.idleClosing && now.Sub(entry.idleSince) < m.idleTimeout {
+			continue
+		}
+		cands = append(cands, candidate{
+			wsID:      wsID,
+			entry:     entry,
+			eng:       entry.engine,
+			facade:    entry.facade,
+			idleSince: entry.idleSince,
+		})
+	}
+	m.mu.Unlock()
+
+	// Evict oldest-idle workspaces first (deterministic tie-break by workspaceID).
+	slices.SortFunc(cands, func(a, b candidate) int {
+		if !a.idleSince.Equal(b.idleSince) {
+			if a.idleSince.Before(b.idleSince) {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a.wsID, b.wsID)
+	})
+
+	closedCount := 0
+	for _, c := range cands {
+		if ctx.Err() != nil {
+			break
+		}
+		m.mu.Lock()
+		if m.stopping || m.byID[c.wsID] != c.entry || c.entry.idleChecking ||
+			(c.entry.state != hostapi.WorkspaceStateReady && !c.entry.idleClosing) ||
+			c.entry.keepOpen || len(c.entry.attachments) > 0 || c.entry.idleSince != c.idleSince ||
+			(!c.entry.idleClosing && m.now().Sub(c.entry.idleSince) < m.idleTimeout) {
+			m.mu.Unlock()
+			continue
+		}
+		// Serialize attachments and closes while the Engine makes the idle-only
+		// decision. No Supervisor shutdown or SQLite wait under the pool mutex.
+		c.entry.state = hostapi.WorkspaceStateStopping
+		c.entry.idleClosing, c.entry.idleChecking = true, true
+		c.facade.SetQuiescing(true)
+		m.mu.Unlock()
+
+		res, _ := c.eng.ShutdownIdle(ctx)
+		m.mu.Lock()
+		c.entry.idleChecking = false
+		switch res.State {
+		case runtime.ShutdownClosed, runtime.ShutdownDraining, runtime.ShutdownUnconfirmed:
+			// Close only cancels the facade; Engine shutdown owns actual resource cleanup.
+			_ = c.facade.Close()
+			if res.State == runtime.ShutdownClosed && m.byID[c.wsID] == c.entry && !m.stopping {
+				delete(m.byID, c.wsID)
+				m.idleClosedCount++
+				closedCount++
+			}
+		default:
+			if m.byID[c.wsID] == c.entry && !m.stopping {
+				c.entry.idleClosing = false
+				c.entry.idleSince = now
+				if m.quiescing {
+					c.entry.state = hostapi.WorkspaceStateQuiescing
+				} else {
+					c.entry.state = hostapi.WorkspaceStateReady
+				}
+				c.facade.SetQuiescing(m.quiescing)
+			}
+		}
+		m.mu.Unlock()
+	}
+	return closedCount
 }
 
 // Open attaches clientID to the canonical workspace at rawPath, opening a single Engine +
@@ -113,6 +392,7 @@ func (m *WorkspaceManager) Open(ctx context.Context, client *AuthenticatedClient
 				if keepOpen {
 					entry.keepOpen = true
 				}
+				entry.idleSince = time.Time{}
 				attID := newAttachmentID()
 				entry.attachments[attID] = managedAttachment{ID: attID, ClientID: client.ClientID}
 				view := m.openViewLocked(entry, attID)
@@ -122,6 +402,23 @@ func (m *WorkspaceManager) Open(ctx context.Context, client *AuthenticatedClient
 				// Previously failed (open_failed / blocked_schema / needs_repair): allow retry by
 				// replacing the fault record with a fresh single-flight opening attempt.
 			}
+		}
+
+		// Admission has no eviction side effect. The independent idle reaper owns reclamation.
+		atWorkspaceCap := m.activeWorkspacesLocked() >= m.maxWorkspaces
+		atMemoryCap := !atWorkspaceCap && m.overMemoryBudget()
+		if atWorkspaceCap || atMemoryCap {
+			m.mu.Unlock()
+			if atWorkspaceCap {
+				return hostapi.WorkspaceOpenView{}, markPreEffect(hostapi.NewError(
+					hostapi.CodeCapacityExceeded,
+					fmt.Sprintf("daemon workspace capacity limit (%d) reached; close or release an idle workspace", m.maxWorkspaces),
+				))
+			}
+			return hostapi.WorkspaceOpenView{}, markPreEffect(hostapi.NewError(
+				hostapi.CodeCapacityExceeded,
+				"daemon memory budget reached; close or release an idle workspace before opening another",
+			))
 		}
 
 		opening := &managedWorkspace{
@@ -290,6 +587,9 @@ func (m *WorkspaceManager) Release(client *AuthenticatedClient, wsID, attachment
 		return hostapi.WorkspaceReleaseResult{}, hostapi.NewError(hostapi.CodeNotFound, "attachment not found")
 	}
 	delete(entry.attachments, attachmentID)
+	if len(entry.attachments) == 0 {
+		entry.idleSince = m.now()
+	}
 	return hostapi.WorkspaceReleaseResult{
 		WorkspaceID:          wsID,
 		AttachmentID:         attachmentID,
@@ -493,6 +793,10 @@ func (m *WorkspaceManager) StopAll(ctx context.Context) (unconfirmed bool) {
 	m.mu.Lock()
 	m.stopping = true
 	m.quiescing = true
+	m.mu.Unlock()
+	m.stopReaper()
+
+	m.mu.Lock()
 	type target struct {
 		wsID   string
 		entry  *managedWorkspace
@@ -643,13 +947,15 @@ func workspaceViewForEngine(wsID string, eng *runtime.Engine) hostapi.WorkspaceV
 	info := eng.StateInfo()
 	cfg, err := config.Load(info.Workspace)
 	trusted := err == nil && cfg.Effective().Trusted
-	return hostapi.WorkspaceView{
+	v := hostapi.WorkspaceView{
 		WorkspaceID: wsID,
 		Path:        info.Workspace,
 		DisplayName: filepath.Base(info.Workspace),
 		StateMode:   string(info.Mode),
 		Trusted:     trusted,
 	}
+	v.ResourceRevision = host.WorkspaceResourceRevision(v, info.DBIncarnation)
+	return v
 }
 
 func toInventoryView(inv runtime.HostResourceInventory) hostapi.HostResourceInventoryView {

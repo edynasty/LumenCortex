@@ -197,4 +197,6 @@ type TaskStateView struct {
 	ReadyForReview         bool            `json:"readyForReview"`
 	EvidenceError          bool            `json:"evidenceError,omitempty"`
 	NotificationsTruncated bool            `json:"notificationsTruncated,omitempty"`
+	// ResourceRevision (Host API 1.4) is an opaque equality token for this task state view; never ordered.
+	ResourceRevision string `json:"resourceRevision,omitempty"`
 }

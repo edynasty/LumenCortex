@@ -120,6 +120,8 @@ func handleTaskView(ctx context.Context, h *callEnv, raw json.RawMessage) (any, 
 		}
 	}
 	out := hostapi.TaskView{SessionID: view.SessionID, Revision: "tv" + strconv.FormatInt(view.Version, 10), RevisionBasis: "stored_version", StoredVersion: view.Version, PendingEdits: view.PendingEdits, PendingEditState: editState, Resolution: view.Resolution, ResolutionBy: view.ResolutionBy, Brief: view.Brief, BriefBytes: view.BriefBytes, BriefOmitted: view.BriefOmitted, Obligations: view.Obligations, ReadyForReview: view.ReadyForReview, EvidenceUnavailable: view.EvidenceUnavailable, Withdrawn: view.Withdrawn, StateUnavailable: view.StateUnavailable, Tasks: []hostapi.TaskViewItem{}, Notes: []hostapi.TaskViewNote{}, Notifications: []hostapi.TaskNotificationView{}, NotificationsHasMore: view.NotificationsHasMore}
+	// Include the fixed-width revision in the response byte budget.
+	out.ResourceRevision = resourceRevisionPrefix + "000000000000000000000000"
 	// Keep the summary from starving a paged mark chronicle, even if every summary row is large.
 	summaryBudget := hostapi.MaxProjectionPageBytes/2 - encodedSize(out) - 128
 	for _, item := range view.Tasks {
@@ -153,6 +155,10 @@ func handleTaskView(ctx context.Context, h *callEnv, raw json.RawMessage) (any, 
 		}
 		out.Notifications = append(out.Notifications, v)
 		out.NotificationsNextSeq = n.Seq
+	}
+	out.ResourceRevision, err = taskViewRevision(out)
+	if err != nil {
+		return nil, err
 	}
 	return out, nil
 }

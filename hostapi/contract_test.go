@@ -15,13 +15,14 @@ import (
 	"github.com/edynasty/LumenCortex/hostapi"
 )
 
-// updateSchema regenerates only the current additive schema; 1.0, 1.1 and 1.2 are frozen.
-var updateSchema = flag.Bool("update-schema", false, "regenerate the Host API 1.3 schema only")
+// updateSchema regenerates only the current additive schema; 1.0, 1.1, 1.2 and 1.3 are frozen.
+var updateSchema = flag.Bool("update-schema", false, "regenerate the Host API 1.4 schema only")
 
 const schemaPath = "schema/host-api-v1.json"
 const schemaV11Path = "schema/host-api-v1.1.json"
 const schemaV12Path = "schema/host-api-v1.2.json"
 const schemaV13Path = "schema/host-api-v1.3.json"
+const schemaV14Path = "schema/host-api-v1.4.json"
 
 // dtos are the named types of the contract, by the names the catalog uses. Every type the catalog
 // names must be here, and every type reachable from them must belong to this package or be one of the
@@ -40,6 +41,15 @@ var v11DTOs = map[string]bool{}
 var v12DTOs = map[string]bool{}
 
 var v13DTOs = map[string]bool{}
+
+var v14DTOs = map[string]bool{}
+
+func registerV14(vs ...any) {
+	register(vs...)
+	for _, v := range vs {
+		v14DTOs[reflect.TypeOf(v).Name()] = true
+	}
+}
 
 func registerV13(vs ...any) {
 	register(vs...)
@@ -110,6 +120,12 @@ func init() {
 		hostapi.PluginsDesiredUpdateRequest{}, hostapi.PluginsDesiredUpdateResult{},
 		hostapi.AcknowledgeReceiptRequest{}, hostapi.AcknowledgeReceiptResult{},
 	)
+	registerV14(
+		hostapi.WriteFileLeaseAcquireRequest{}, hostapi.WriteFileLeaseRenewRequest{}, hostapi.WriteFileLeaseReleaseRequest{},
+		hostapi.WriteFileLeaseView{}, hostapi.WriteFileLeaseReleaseResult{},
+		hostapi.WriteFileCASRequest{}, hostapi.WriteFileCASResult{}, hostapi.FileWriteConflictDetails{},
+		hostapi.GitDiffPairRequest{}, hostapi.GitDiffPairSideView{}, hostapi.GitDiffPairView{},
+	)
 	codes := hostapi.Codes()
 	names := make([]string, len(codes))
 	for i, c := range codes {
@@ -139,6 +155,23 @@ var openEnums = map[reflect.Type][]string{
 		string(hostapi.WorktreeRefusalDiscardStale), string(hostapi.WorktreeRefusalUnbindable), string(hostapi.WorktreeRefusalDependents),
 		string(hostapi.WorktreeRefusalVaultFull), string(hostapi.WorktreeRefusalVaultUnaccountable), string(hostapi.WorktreeRefusalAutoMoveUnsupported),
 		string(hostapi.WorktreeRefusalRegistrationPending),
+	},
+	reflect.TypeOf(hostapi.FileWriteConflictReason("")): {
+		string(hostapi.FileWriteConflictStaleRevision), string(hostapi.FileWriteConflictAlreadyExists),
+		string(hostapi.FileWriteConflictExternalModification), string(hostapi.FileWriteConflictLeaseConflict),
+		string(hostapi.FileWriteConflictLeaseExpired), string(hostapi.FileWriteConflictLeaseScopeMismatch),
+		string(hostapi.FileWriteConflictBinaryFile), string(hostapi.FileWriteConflictNotUTF8),
+		string(hostapi.FileWriteConflictUnsupportedFilesystem), string(hostapi.FileWriteConflictOutcomeUnknown),
+	},
+	reflect.TypeOf(hostapi.GitDiffPairMode("")): {
+		string(hostapi.GitDiffPairStaged), string(hostapi.GitDiffPairUnstaged), string(hostapi.GitDiffPairHeadToWorktree),
+	},
+	reflect.TypeOf(hostapi.GitDiffPairSideKind("")): {
+		string(hostapi.GitDiffSideHead), string(hostapi.GitDiffSideIndex), string(hostapi.GitDiffSideWorktree),
+	},
+	reflect.TypeOf(hostapi.GitDiffPairSideState("")): {
+		string(hostapi.GitDiffSideComplete), string(hostapi.GitDiffSideMissing), string(hostapi.GitDiffSideBinary),
+		string(hostapi.GitDiffSideTooLarge), string(hostapi.GitDiffSideOmitted), string(hostapi.GitDiffSideUnmerged),
 	},
 	reflect.TypeOf(hostapi.Code("")): nil, // filled from Codes()
 }
@@ -244,7 +277,7 @@ func TestCatalogIsConsistent(t *testing.T) {
 		if m.Kind != hostapi.KindQuery && m.Kind != hostapi.KindCommand && m.Kind != hostapi.KindStream {
 			t.Fatalf("%s: kind %q", m.Name, m.Kind)
 		}
-		if !supported[m.Capability] || (m.Since != "1.0" && m.Since != "1.1" && m.Since != "1.2" && m.Since != "1.3") {
+		if !supported[m.Capability] || (m.Since != "1.0" && m.Since != "1.1" && m.Since != "1.2" && m.Since != "1.3" && m.Since != "1.4") {
 			t.Fatalf("%s: capability %s since %s", m.Name, m.Capability, m.Since)
 		}
 		if got, ok := hostapi.LookupMethod(m.Name); !ok || got != m {
@@ -294,7 +327,7 @@ func TestSchemaMatchesTheDTOs(t *testing.T) {
 	for _, spec := range []struct {
 		path  string
 		minor int
-	}{{schemaPath, 0}, {schemaV11Path, 1}, {schemaV12Path, 2}, {schemaV13Path, 3}} {
+	}{{schemaPath, 0}, {schemaV11Path, 1}, {schemaV12Path, 2}, {schemaV13Path, 3}, {schemaV14Path, 4}} {
 		t.Run(spec.path, func(t *testing.T) {
 			got, err := json.MarshalIndent(generateSchema(spec.minor), "", "  ")
 			if err != nil {
@@ -397,6 +430,9 @@ func generateSchema(minor int) map[string]any {
 					if minor < 3 && isV13Field(name, jname) {
 						continue
 					}
+					if minor < 4 && isV14Field(name, jname) {
+						continue
+					}
 					props[jname] = define(f.Type)
 					if !legacy && name == "ExecutionLimits" {
 						maximum := int64(hostapi.MaxIntentCount)
@@ -429,7 +465,7 @@ func generateSchema(minor int) map[string]any {
 	}
 	names := make([]string, 0, len(dtos))
 	for name := range dtos {
-		if (legacy && v11DTOs[name]) || (minor < 2 && v12DTOs[name]) || (minor < 3 && v13DTOs[name]) {
+		if (legacy && v11DTOs[name]) || (minor < 2 && v12DTOs[name]) || (minor < 3 && v13DTOs[name]) || (minor < 4 && v14DTOs[name]) {
 			continue
 		}
 		names = append(names, name)
@@ -445,6 +481,10 @@ func generateSchema(minor int) map[string]any {
 		unsupported[hostapi.CapDaemonDetach] = "HP-P2: local daemon host"
 		unsupported[hostapi.CapConfiguration] = "not in Host API v1"
 	}
+	if minor < 4 {
+		// Frozen v1.0, v1.1, v1.2 and v1.3 schemas listed CapFilesWriteCAS as unsupported.
+		unsupported[hostapi.CapFilesWriteCAS] = "not in Host API v1 (CORE-REQ-02 writes are not implemented in Core)"
+	}
 	unsupportedNames := make([]string, 0, len(unsupported))
 	for name := range unsupported {
 		if minor < 3 && name == hostapi.CapQuarantineRestore {
@@ -457,8 +497,8 @@ func generateSchema(minor int) map[string]any {
 	for _, name := range unsupportedNames {
 		unsupportedList = append(unsupportedList, map[string]string{"name": name, "reason": unsupported[name]})
 	}
-	id := [...]string{hostapi.SchemaID, hostapi.SchemaV11ID, hostapi.SchemaV12ID, hostapi.SchemaV13ID}[minor]
-	version := [...]string{"1.0", "1.1", "1.2", "1.3"}[minor]
+	id := [...]string{hostapi.SchemaID, hostapi.SchemaV11ID, hostapi.SchemaV12ID, hostapi.SchemaV13ID, hostapi.SchemaV14ID}[minor]
+	version := [...]string{"1.0", "1.1", "1.2", "1.3", "1.4"}[minor]
 	transports := []string{hostapi.TransportEmbedded}
 	durability := []string{hostapi.ReceiptDurabilityProcess}
 	if minor >= 3 {
@@ -501,6 +541,24 @@ func isV13Field(dto, name string) bool {
 		return name == "expect" || name == "requiredCapabilities"
 	case "DeleteSessionResult":
 		return name == "ignoredFiles" || name == "quarantined" || name == "quarantineId"
+	}
+	return false
+}
+
+func isV14Field(dto, name string) bool {
+	if name == "resourceRevision" {
+		switch dto {
+		case "WorkspaceView", "SessionView", "RunView", "TaskView", "TaskStateView", "EventEnvelope":
+			return true
+		}
+	}
+	switch dto {
+	case "SessionView":
+		return name == "contentOmitted" || name == "omittedFields" || name == "originalBytes"
+	case "RunView":
+		return name == "owner"
+	case "ObservedRun":
+		return name == "activeHere" || name == "owner"
 	}
 	return false
 }

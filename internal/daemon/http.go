@@ -508,6 +508,14 @@ func (s *IPCServer) serveDaemonHandler(
 func prepareIPCResponse(minor int, method string, result json.RawMessage, receipt *hostapi.CommandReceipt) (json.RawMessage, []byte, error) {
 	projectedResult, err := host.ProjectResponse(minor, method, result)
 	if err != nil {
+		if hostapi.CodeOf(err) == hostapi.CodePayloadTooLarge {
+			if receipt != nil {
+				// The canonical receipt is already durable. This is a delivery
+				// failure, not a business refusal or permission to resubmit.
+				return nil, nil, hostapi.NewError(hostapi.CodeOutcomeUnknown, "command settled, but the result exceeds the negotiated API limit; reconcile via command.receipt")
+			}
+			return nil, nil, err
+		}
 		return nil, nil, hostapi.NewError(hostapi.CodeInternal, "failed to project response")
 	}
 	if len(projectedResult) > hostapi.MaxPageBytes {
@@ -821,7 +829,9 @@ func (s *IPCServer) defaultHandshake(_ context.Context, client *AuthenticatedCli
 func daemonHandshakeCapabilities(gate *host.GrantGate, minor int) []hostapi.CapabilityStatus {
 	var out []hostapi.CapabilityStatus
 	for _, name := range hostapi.SupportedCapabilities() {
-		if (minor < 3 && hostapi.IsV13AddedCapability(name)) || (minor < 2 && name == hostapi.CapStartRefusals) {
+		if (minor < 3 && hostapi.IsV13AddedCapability(name)) ||
+			(minor < 4 && hostapi.IsV14AddedCapability(name)) ||
+			(minor < 2 && name == hostapi.CapStartRefusals) {
 			continue
 		}
 		if minor < 3 {
@@ -837,6 +847,10 @@ func daemonHandshakeCapabilities(gate *host.GrantGate, minor int) []hostapi.Capa
 				continue
 			}
 		}
+		if minor < 4 && name == hostapi.CapFilesWriteCAS {
+			out = append(out, hostapi.CapabilityStatus{Name: name, Reason: "not in Host API v1 (CORE-REQ-02 writes are not implemented in Core)"})
+			continue
+		}
 		if hostapi.IsEmbeddedOnlyCapability(name) {
 			out = append(out, hostapi.CapabilityStatus{Name: name, Reason: "embedded-only legacy capability"})
 			continue
@@ -851,7 +865,7 @@ func daemonHandshakeCapabilities(gate *host.GrantGate, minor int) []hostapi.Capa
 	unsup := hostapi.UnsupportedCapabilities()
 	unsupNames := make([]string, 0, len(unsup))
 	for name := range unsup {
-		if minor < 3 && hostapi.IsV13AddedCapability(name) {
+		if (minor < 3 && hostapi.IsV13AddedCapability(name)) || (minor < 4 && hostapi.IsV14AddedCapability(name)) {
 			continue
 		}
 		unsupNames = append(unsupNames, name)

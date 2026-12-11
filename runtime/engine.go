@@ -116,11 +116,12 @@ type Options struct {
 type Engine struct {
 	// shutdownDone is closed when the one teardown started by Close or Shutdown finishes; closeErr is written before
 	// that close. Both are guarded by runsMu, which also counts jobAdmissions in flight.
-	shutdownDone    chan struct{}
-	shutdownInv     ShutdownInventory
-	closeErr        error // release/teardown result; published before shutdownDone closes
-	closeCatalogErr error // advisory MCP catalog outcome; reported separately from release proof
-	jobAdmissions   int
+	shutdownDone     chan struct{}
+	shutdownInv      ShutdownInventory
+	closeErr         error // release/teardown result; published before shutdownDone closes
+	closeCatalogErr  error // advisory MCP catalog outcome; reported separately from release proof
+	jobAdmissions    int
+	workspaceEffects int // schedule claims, child provisioning and privacy cleanup; guarded by runsMu
 	// jobAdmissionRevision changes whenever an admission starts or finishes, under runsMu.
 	jobAdmissionRevision      uint64
 	workspace                 string
@@ -474,10 +475,11 @@ func openContextWithCatalogDeployment(ctx context.Context, opts Options, resolve
 	// The scheduler opens with the store and starts once the durable state is reconciled; it logs to the
 	// diagnostics log (OBS-001).
 	engine.schedules, err = schedule.New(schedule.Options{
-		Store:   store,
-		Actions: scheduleActions{engine: engine},
-		Logger:  engine.log,
-		Notify:  engine.scheduleFired,
+		Store:       store,
+		Actions:     scheduleActions{engine: engine},
+		Logger:      engine.log,
+		Notify:      engine.scheduleFired,
+		BeginEffect: engine.beginWorkspaceEffect,
 	})
 	if err != nil {
 		_ = engine.Close()
@@ -966,6 +968,121 @@ func (e *Engine) RunIdentity(ctx context.Context, sessionID string) (RunIdentity
 	return RunIdentity{RunID: v.CurrentRunID, Epoch: v.RunEpoch, Status: v.Status, Error: v.Error}, nil
 }
 
+// ObservedRunInfo combines durable session run identity with live local-supervisor and cross-process
+// OS run-lock observation (HP-14 / HP-G07/08). Owner is "local" when executed by sup, "foreign" when
+// another live Engine/process holds the session's exclusive runlock, "unknown" when durable status is
+// "running" outside sup without a proven live owner lock, and "" when status is not "running".
+type ObservedRunInfo struct {
+	SessionID       string
+	RunID           string
+	Epoch           int64
+	Status          string
+	ActiveHere      bool
+	Owner           string
+	CancelRequested bool
+	StartedAt       *time.Time
+}
+
+// ObserveRun reads the authoritative durable run identity of sessionID and classifies live ownership
+// across local supervisor and foreign OS run-lock holders. A foreign live run is never reported idle.
+func (e *Engine) ObserveRun(ctx context.Context, sup *RunSupervisor, sessionID string) (ObservedRunInfo, error) {
+	id, err := e.RunIdentity(ctx, sessionID)
+	if err != nil {
+		return ObservedRunInfo{}, err
+	}
+	obs := ObservedRunInfo{
+		SessionID: sessionID,
+		RunID:     id.RunID,
+		Epoch:     id.Epoch,
+		Status:    id.Status,
+	}
+	if id.Status != "running" {
+		return obs, nil
+	}
+	if sup != nil {
+		if active, ok := sup.ActiveRun(sessionID); ok && active.RunID != "" && active.RunID == id.RunID {
+			started := active.StartedAt
+			obs.ActiveHere = true
+			obs.Owner = "local"
+			obs.CancelRequested = active.CancelRequested
+			obs.StartedAt = &started
+			return obs, nil
+		}
+	}
+	held, lockErr := runlock.ExclusiveHeld(e.runDir(), sessionID)
+	if lockErr == nil && held {
+		obs.Owner = "foreign"
+	} else {
+		obs.Owner = "unknown"
+	}
+	return obs, nil
+}
+
+// ObservedActiveRuns merges local supervisor active runs with durable SQLite running sessions owned
+// by foreign Engines/processes (HP-14 / HP-G07/08), bounded by limit.
+func (e *Engine) ObservedActiveRuns(ctx context.Context, sup *RunSupervisor, limit int) ([]ObservedRunInfo, bool, error) {
+	if limit <= 0 {
+		limit = 200
+	}
+	seen := make(map[string]bool, limit)
+	out := make([]ObservedRunInfo, 0, limit)
+	truncated := false
+
+	if sup != nil {
+		localRows, moreLocal := sup.HostActiveRuns(limit)
+		if moreLocal {
+			truncated = true
+		}
+		for _, r := range localRows {
+			seen[r.SessionID] = true
+			out = append(out, ObservedRunInfo{
+				SessionID:       r.SessionID,
+				RunID:           r.RunID,
+				Epoch:           r.Epoch,
+				Status:          "running",
+				ActiveHere:      true,
+				Owner:           "local",
+				CancelRequested: r.CancelRequested,
+			})
+		}
+	}
+
+	// Query SQLite for durable running sessions not already accounted for by sup.
+	queryLimit := limit + len(seen)
+	if queryLimit > 500 {
+		queryLimit = 500
+	}
+	durableRows, moreDurable, err := e.store.RunningSessions(ctx, queryLimit)
+	if err != nil {
+		return nil, false, err
+	}
+	if moreDurable {
+		truncated = true
+	}
+	for _, r := range durableRows {
+		if seen[r.ID] {
+			continue
+		}
+		if len(out) >= limit {
+			truncated = true
+			break
+		}
+		owner := "unknown"
+		if held, lockErr := runlock.ExclusiveHeld(e.runDir(), r.ID); lockErr == nil && held {
+			owner = "foreign"
+		}
+		out = append(out, ObservedRunInfo{
+			SessionID:  r.ID,
+			RunID:      r.CurrentRunID,
+			Epoch:      r.RunEpoch,
+			Status:     "running",
+			ActiveHere: false,
+			Owner:      owner,
+		})
+	}
+	return out, truncated, nil
+}
+
 func (e *Engine) ListSessions(ctx context.Context, limit, offset int) ([]SessionInfo, error) {
 	items, err := e.store.List(ctx, limit, offset)
 	if err != nil {
@@ -974,6 +1091,29 @@ func (e *Engine) ListSessions(ctx context.Context, limit, offset int) ([]Session
 	out := make([]SessionInfo, 0, len(items))
 	for _, item := range items {
 		out = append(out, sessionInfo(item))
+	}
+	return out, nil
+}
+
+// SessionCursorInfo pairs a projected SessionInfo with its exact raw SQLite updated_at keyset value.
+type SessionCursorInfo struct {
+	Info         SessionInfo
+	UpdatedAtRaw string
+}
+
+// ListSessionsKeyset returns sessions ordered by (updated_at DESC, id DESC) strictly older than
+// (beforeUpdatedAtRaw, beforeID) for cursor-consistent pagination without offset drift (V12-02).
+func (e *Engine) ListSessionsKeyset(ctx context.Context, beforeUpdatedAtRaw, beforeID string, limit int) ([]SessionCursorInfo, error) {
+	items, err := e.store.ListKeyset(ctx, beforeUpdatedAtRaw, beforeID, limit)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]SessionCursorInfo, 0, len(items))
+	for _, item := range items {
+		out = append(out, SessionCursorInfo{
+			Info:         sessionInfo(item.Session),
+			UpdatedAtRaw: item.UpdatedAtRaw,
+		})
 	}
 	return out, nil
 }

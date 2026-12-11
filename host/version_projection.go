@@ -15,42 +15,78 @@ var capabilitySince = func() map[string]int {
 		}
 	}
 	out[hostapi.CapStartRefusals] = 2 // Opt-in capability, not a method.
-	// These capabilities existed as unsupported placeholders before they gained a daemon method.
+	// These capabilities existed as unsupported placeholders before they gained a method.
 	out[hostapi.CapDaemonDetach] = 0
 	out[hostapi.CapReceiptsDurable] = 0
 	out[hostapi.CapConfiguration] = 0
+	out[hostapi.CapFilesWriteCAS] = 0
 	return out
 }()
 
 func capabilityAvailableAt(name string, minor int) bool {
-	return (minor >= 3 || !hostapi.IsV13AddedCapability(name)) && minor >= capabilitySince[name]
+	return (minor >= 3 || !hostapi.IsV13AddedCapability(name)) &&
+		(minor >= 4 || !hostapi.IsV14AddedCapability(name)) &&
+		minor >= capabilitySince[name]
 }
 
 // ProjectResponse returns the wire view of a result for the effective Host API minor. The
 // current result must be stored before projection so later replay can use the caller's version.
 // For an attached IPC envelope receipt, pass MethodCommandReceipt as the method.
 func ProjectResponse(minor int, method string, raw json.RawMessage) (json.RawMessage, error) {
-	if minor >= 3 || len(raw) == 0 {
+	if minor >= 4 || len(raw) == 0 {
 		return raw, nil
 	}
 	m, ok := hostapi.LookupMethod(method)
 	if !ok {
 		return raw, nil
 	}
+	if err := requireCompleteLegacySession(m.Response, raw); err != nil {
+		return nil, err
+	}
 	var remove []string
 	switch m.Response {
 	case "CommandReceipt":
-		return projectReceipt(minor, raw)
+		if minor < 3 {
+			return projectReceipt(minor, raw)
+		}
+		return raw, nil
 	case "DeleteSessionResult":
-		remove = []string{"ignoredFiles", "quarantined", "quarantineId"}
+		if minor < 3 {
+			remove = []string{"ignoredFiles", "quarantined", "quarantineId"}
+		}
 	case "CheckApprovalView":
 		if minor < 1 {
 			remove = []string{"approvalRevision"}
 		}
 	case "TaskStateView":
+		remove = []string{"resourceRevision"}
 		if minor < 1 {
-			remove = []string{"notificationsTruncated"}
+			remove = append(remove, "notificationsTruncated")
 		}
+	case "TaskView":
+		remove = []string{"resourceRevision"}
+	case "WorkspaceView":
+		remove = []string{"resourceRevision"}
+	case "SessionView":
+		remove = []string{"resourceRevision", "contentOmitted", "omittedFields", "originalBytes"}
+	case "RunView":
+		remove = []string{"owner", "resourceRevision"}
+	case "HandshakeResponse", "WorkspaceOpenView":
+		return projectNestedField(raw, "workspace", "resourceRevision")
+	case "WorkspaceListView", "DaemonDrainResult":
+		return projectNestedSliceField(raw, "workspaces", "workspace", "resourceRevision")
+	case "SessionPage":
+		return projectSliceFields(raw, "sessions", "resourceRevision", "contentOmitted", "omittedFields", "originalBytes")
+	case "SessionRow":
+		return projectNestedField(raw, "session", "resourceRevision", "contentOmitted", "omittedFields", "originalBytes")
+	case "SessionRowPage":
+		return projectNestedSliceField(raw, "sessions", "session", "resourceRevision", "contentOmitted", "omittedFields", "originalBytes")
+	case "EventPage", "EventsHistoryPage":
+		return projectSliceFields(raw, "events", "resourceRevision")
+	case "EventDetailView":
+		return projectNestedField(raw, "event", "resourceRevision")
+	case "ActiveRunsView":
+		return projectSliceFields(raw, "runs", "activeHere", "owner")
 	}
 	if len(remove) == 0 {
 		return raw, nil
@@ -63,6 +99,153 @@ func ProjectResponse(minor int, method string, raw json.RawMessage) (json.RawMes
 		delete(fields, key)
 	}
 	return json.Marshal(fields)
+}
+
+func requireCompleteLegacySession(response string, raw json.RawMessage) error {
+	type sessionShape struct {
+		ContentOmitted bool `json:"contentOmitted"`
+	}
+	var omitted bool
+	switch response {
+	case "SessionView":
+		var v sessionShape
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return err
+		}
+		omitted = v.ContentOmitted
+	case "SessionRow":
+		var v struct {
+			Session sessionShape `json:"session"`
+		}
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return err
+		}
+		omitted = v.Session.ContentOmitted
+	case "SessionPage":
+		var v struct {
+			Sessions []sessionShape `json:"sessions"`
+		}
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return err
+		}
+		for _, s := range v.Sessions {
+			omitted = omitted || s.ContentOmitted
+		}
+	case "SessionRowPage":
+		var v struct {
+			Sessions []struct {
+				Session sessionShape `json:"session"`
+			} `json:"sessions"`
+		}
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return err
+		}
+		for _, s := range v.Sessions {
+			omitted = omitted || s.Session.ContentOmitted
+		}
+	}
+	if omitted {
+		return hostapi.NewError(hostapi.CodePayloadTooLarge, "complete Session response exceeds the negotiated API limit")
+	}
+	return nil
+}
+
+func projectNestedField(raw json.RawMessage, nestedKey string, removeKeys ...string) (json.RawMessage, error) {
+	if string(raw) == "null" {
+		return raw, nil
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return nil, err
+	}
+	nestedRaw, ok := obj[nestedKey]
+	if !ok || string(nestedRaw) == "null" {
+		return raw, nil
+	}
+	var nested map[string]json.RawMessage
+	if err := json.Unmarshal(nestedRaw, &nested); err != nil {
+		return nil, err
+	}
+	for _, k := range removeKeys {
+		delete(nested, k)
+	}
+	encoded, err := json.Marshal(nested)
+	if err != nil {
+		return nil, err
+	}
+	obj[nestedKey] = encoded
+	return json.Marshal(obj)
+}
+
+func projectSliceFields(raw json.RawMessage, sliceKey string, removeKeys ...string) (json.RawMessage, error) {
+	if string(raw) == "null" {
+		return raw, nil
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return nil, err
+	}
+	sliceRaw, ok := obj[sliceKey]
+	if !ok || string(sliceRaw) == "null" {
+		return raw, nil
+	}
+	var items []map[string]json.RawMessage
+	if err := json.Unmarshal(sliceRaw, &items); err != nil {
+		return nil, err
+	}
+	for i := range items {
+		for _, k := range removeKeys {
+			delete(items[i], k)
+		}
+	}
+	encoded, err := json.Marshal(items)
+	if err != nil {
+		return nil, err
+	}
+	obj[sliceKey] = encoded
+	return json.Marshal(obj)
+}
+
+func projectNestedSliceField(raw json.RawMessage, sliceKey, nestedKey string, removeKeys ...string) (json.RawMessage, error) {
+	if string(raw) == "null" {
+		return raw, nil
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return nil, err
+	}
+	sliceRaw, ok := obj[sliceKey]
+	if !ok || string(sliceRaw) == "null" {
+		return raw, nil
+	}
+	var items []map[string]json.RawMessage
+	if err := json.Unmarshal(sliceRaw, &items); err != nil {
+		return nil, err
+	}
+	for i := range items {
+		nestedRaw, ok := items[i][nestedKey]
+		if !ok || string(nestedRaw) == "null" {
+			continue
+		}
+		var nested map[string]json.RawMessage
+		if err := json.Unmarshal(nestedRaw, &nested); err != nil {
+			return nil, err
+		}
+		for _, k := range removeKeys {
+			delete(nested, k)
+		}
+		encoded, err := json.Marshal(nested)
+		if err != nil {
+			return nil, err
+		}
+		items[i][nestedKey] = encoded
+	}
+	encodedSlice, err := json.Marshal(items)
+	if err != nil {
+		return nil, err
+	}
+	obj[sliceKey] = encodedSlice
+	return json.Marshal(obj)
 }
 
 func projectReceipt(minor int, raw json.RawMessage) (json.RawMessage, error) {

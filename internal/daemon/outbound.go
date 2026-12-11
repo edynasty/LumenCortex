@@ -52,20 +52,44 @@ type connBinding struct {
 //     ConnTracker.Bind(gen): if SeverOlderThan(clientID, newGen) already ran with newGen > gen,
 //     Bind immediately rejects the stale binding and refuses outbound delivery.
 type ConnTracker struct {
-	mu          sync.Mutex
-	nextID      uint64
-	minGen      map[string]uint64
-	byClient    map[string]map[uint64]*connBinding
-	streamCount int
-	streamBytes int64
-	closed      atomic.Bool
+	mu             sync.Mutex
+	nextID         uint64
+	minGen         map[string]uint64
+	byClient       map[string]map[uint64]*connBinding
+	maxStreams     int
+	maxStreamBytes int64
+	streamCount    int
+	streamBytes    int64
+	closed         atomic.Bool
 }
 
-// NewConnTracker creates an empty ConnTracker.
+// ConnTrackerConfig configures daemon-wide stream concurrency and queued-byte budgets (HP-14).
+// Zero values fall back to MaxGlobalStreams and MaxGlobalStreamBytes.
+type ConnTrackerConfig struct {
+	MaxGlobalStreams     int
+	MaxGlobalStreamBytes int64
+}
+
+// NewConnTracker creates an empty ConnTracker with default daemon-wide stream budgets.
 func NewConnTracker() *ConnTracker {
+	return NewConnTrackerWithConfig(ConnTrackerConfig{})
+}
+
+// NewConnTrackerWithConfig creates an empty ConnTracker with explicit stream limits.
+func NewConnTrackerWithConfig(cfg ConnTrackerConfig) *ConnTracker {
+	maxStreams := cfg.MaxGlobalStreams
+	if maxStreams <= 0 {
+		maxStreams = MaxGlobalStreams
+	}
+	maxBytes := cfg.MaxGlobalStreamBytes
+	if maxBytes <= 0 {
+		maxBytes = MaxGlobalStreamBytes
+	}
 	return &ConnTracker{
-		minGen:   map[string]uint64{},
-		byClient: map[string]map[uint64]*connBinding{},
+		minGen:         map[string]uint64{},
+		byClient:       map[string]map[uint64]*connBinding{},
+		maxStreams:     maxStreams,
+		maxStreamBytes: maxBytes,
 	}
 }
 
@@ -179,10 +203,14 @@ func severBindings(list []*connBinding) {
 	}
 }
 
-// AcquireStream reserves one global stream slot up to MaxGlobalStreams.
+// AcquireStream reserves one global stream slot up to the tracker's configured maxStreams limit.
 func (t *ConnTracker) AcquireStream() (func(), bool) {
 	t.mu.Lock()
-	if t.closed.Load() || t.streamCount >= MaxGlobalStreams {
+	limit := t.maxStreams
+	if limit <= 0 {
+		limit = MaxGlobalStreams
+	}
+	if t.closed.Load() || t.streamCount >= limit {
 		t.mu.Unlock()
 		return nil, false
 	}
@@ -201,14 +229,18 @@ func (t *ConnTracker) AcquireStream() (func(), bool) {
 	}, true
 }
 
-// TryReserveStreamBytes reserves n queued bytes against MaxGlobalStreamBytes.
+// TryReserveStreamBytes reserves n queued bytes against the tracker's configured stream byte budget.
 func (t *ConnTracker) TryReserveStreamBytes(n int64) bool {
 	if n <= 0 {
 		return true
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.streamBytes+n > MaxGlobalStreamBytes {
+	limit := t.maxStreamBytes
+	if limit <= 0 {
+		limit = MaxGlobalStreamBytes
+	}
+	if t.streamBytes+n > limit {
 		return false
 	}
 	t.streamBytes += n
@@ -236,4 +268,24 @@ func (t *ConnTracker) ActiveStreams() int {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.streamCount
+}
+
+// ActiveStreamBytes reports the total queued bytes currently reserved across active IPC streams.
+func (t *ConnTracker) ActiveStreamBytes() int64 {
+	if t == nil {
+		return 0
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.streamBytes
+}
+
+// StreamLimits returns the configured global stream slot cap and total queued-byte cap.
+func (t *ConnTracker) StreamLimits() (maxStreams int, maxBytes int64) {
+	if t == nil {
+		return MaxGlobalStreams, MaxGlobalStreamBytes
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.maxStreams, t.maxStreamBytes
 }

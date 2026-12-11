@@ -1,6 +1,9 @@
 package editing
 
 import (
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -274,6 +277,8 @@ func (s *SnapshotStore) prune(ss *sessionSnapshots, keepPath string) {
 // model gives each writing agent its own work tree, so a lease is only needed when a work tree is
 // really shared.
 type Lease struct {
+	// ID is an opaque lease generation identity allocated when a lease is created and preserved on renewal.
+	ID string `json:"id,omitempty"`
 	// Root is the workspace the target was resolved in.
 	Root string `json:"root"`
 	// Target is the canonical absolute path or directory the lease covers.
@@ -285,6 +290,15 @@ type Lease struct {
 	// AcquiredAt and Expires bound the lease.
 	AcquiredAt time.Time `json:"acquiredAt"`
 	Expires    time.Time `json:"expires"`
+}
+
+// ErrLeaseNotFound reports a lease ID that does not exist or has expired.
+var ErrLeaseNotFound = errors.New("write lease not found or expired")
+
+func newLeaseID() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	return "wlease_" + hex.EncodeToString(b[:])
 }
 
 // Covers reports whether the lease covers path.
@@ -342,11 +356,14 @@ func (s *LeaseStore) Acquire(root, target, holder string, prefix bool, ttl time.
 			if held.Holder != holder {
 				return Lease{}, &LeaseConflict{Path: target, Holder: held.Holder, Until: held.Expires}
 			}
+			if held.ID == "" {
+				held.ID = newLeaseID()
+			}
 			held.Expires = now.Add(ttl)
 			return *held, nil
 		}
 	}
-	candidate := Lease{Root: root, Target: target, Holder: holder, Prefix: prefix, AcquiredAt: now, Expires: now.Add(ttl)}
+	candidate := Lease{ID: newLeaseID(), Root: root, Target: target, Holder: holder, Prefix: prefix, AcquiredAt: now, Expires: now.Add(ttl)}
 	for _, held := range s.leases {
 		if held.Holder == holder {
 			continue
@@ -382,6 +399,35 @@ func (s *LeaseStore) Renew(target, holder string, ttl time.Duration) (Lease, err
 	return Lease{}, &LeaseConflict{Path: target, Holder: "", Until: time.Time{}}
 }
 
+// RenewByID extends an active lease identified by id, enforcing exact holder ownership.
+func (s *LeaseStore) RenewByID(id, holder string, ttl time.Duration) (Lease, error) {
+	if strings.TrimSpace(id) == "" || strings.TrimSpace(holder) == "" {
+		return Lease{}, ErrLeaseNotFound
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.now()
+	s.pruneLocked(now)
+	if ttl <= 0 {
+		ttl = DefaultLeaseTTL
+	}
+	if ttl > maxLeaseTTL {
+		ttl = maxLeaseTTL
+	}
+	for i := range s.leases {
+		held := &s.leases[i]
+		if held.ID != id {
+			continue
+		}
+		if held.Holder != holder {
+			return Lease{}, &LeaseConflict{Path: held.Target, Holder: held.Holder, Until: held.Expires}
+		}
+		held.Expires = now.Add(ttl)
+		return *held, nil
+	}
+	return Lease{}, ErrLeaseNotFound
+}
+
 // Release drops a lease the holder has. Releasing a lease that is not held is not an error: a run
 // that ends twice must not fail its second cleanup.
 func (s *LeaseStore) Release(target, holder string) {
@@ -397,18 +443,75 @@ func (s *LeaseStore) Release(target, holder string) {
 	s.leases = kept
 }
 
-// Check refuses a write by holder to path when another holder's lease covers it.
-func (s *LeaseStore) Check(holder, path string) error {
+// ReleaseByID drops an active lease identified by id when owned by holder. If another holder owns
+// that lease ID, it returns a LeaseConflict without releasing it. Releasing a missing or already
+// expired lease returns released=false, err=nil (idempotent cleanup).
+func (s *LeaseStore) ReleaseByID(id, holder string) (bool, error) {
+	if strings.TrimSpace(id) == "" || strings.TrimSpace(holder) == "" {
+		return false, nil
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	now := s.now()
-	s.pruneLocked(now)
-	for _, held := range s.leases {
-		if held.Holder == holder {
+	s.pruneLocked(s.now())
+	for i, held := range s.leases {
+		if held.ID != id {
 			continue
 		}
-		if held.Covers(path) {
-			return &LeaseConflict{Path: path, Holder: held.Holder, Until: held.Expires}
+		if held.Holder != holder {
+			return false, &LeaseConflict{Path: held.Target, Holder: held.Holder, Until: held.Expires}
+		}
+		s.leases = append(s.leases[:i], s.leases[i+1:]...)
+		return true, nil
+	}
+	return false, nil
+}
+
+// Check refuses a write by holder to path when another holder's lease covers it.
+func (s *LeaseStore) Check(holder, path string) error {
+	return s.CheckRequired(holder, "", path)
+}
+
+// CheckRequired refuses a write by holder to path when another holder's lease covers it or, when
+// requiredLeaseID is non-empty, when that exact lease ID is missing/expired, owned by another
+// holder, or does not cover path.
+func (s *LeaseStore) CheckRequired(holder, requiredLeaseID, path string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.pruneLocked(s.now())
+	return s.checkLocked(holder, requiredLeaseID, []string{path})
+}
+
+func (s *LeaseStore) checkLocked(holder, requiredLeaseID string, paths []string) error {
+	for _, path := range paths {
+		for _, held := range s.leases {
+			if held.Holder != holder && held.Covers(path) {
+				return &LeaseConflict{Path: path, Holder: held.Holder, Until: held.Expires}
+			}
+		}
+	}
+	if requiredLeaseID == "" {
+		return nil
+	}
+	var matched *Lease
+	for i := range s.leases {
+		if s.leases[i].ID == requiredLeaseID {
+			matched = &s.leases[i]
+			break
+		}
+	}
+	firstPath := ""
+	if len(paths) > 0 {
+		firstPath = paths[0]
+	}
+	if matched == nil {
+		return &Error{Code: CodeLeaseConflict, Path: firstPath, Detail: "required write lease is missing or expired"}
+	}
+	if matched.Holder != holder {
+		return &LeaseConflict{Path: firstPath, Holder: matched.Holder, Until: matched.Expires}
+	}
+	for _, path := range paths {
+		if !matched.Covers(path) {
+			return &Error{Code: CodeLeaseConflict, Path: path, Detail: "required write lease does not cover target path"}
 		}
 	}
 	return nil
@@ -417,15 +520,17 @@ func (s *LeaseStore) Check(holder, path string) error {
 // admit holds the lease mutation lock from the final admission check through
 // mutation/rollback. A lease cannot be acquired or reassigned during that window.
 func (s *LeaseStore) admit(holder string, paths []string) (func(), error) {
+	return s.admitWithLeaseID(holder, "", paths)
+}
+
+// admitWithLeaseID atomically verifies both non-conflict and optional requiredLeaseID ownership/coverage
+// while holding LeaseStore.mu across the commit publication window.
+func (s *LeaseStore) admitWithLeaseID(holder, requiredLeaseID string, paths []string) (func(), error) {
 	s.mu.Lock()
 	s.pruneLocked(s.now())
-	for _, path := range paths {
-		for _, held := range s.leases {
-			if held.Holder != holder && held.Covers(path) {
-				s.mu.Unlock()
-				return nil, &LeaseConflict{Path: path, Holder: held.Holder, Until: held.Expires}
-			}
-		}
+	if err := s.checkLocked(holder, requiredLeaseID, paths); err != nil {
+		s.mu.Unlock()
+		return nil, err
 	}
 	return s.mu.Unlock, nil
 }

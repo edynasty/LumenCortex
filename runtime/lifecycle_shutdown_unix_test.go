@@ -4,6 +4,7 @@ package runtime
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/edynasty/LumenCortex/internal/schedule"
 	"github.com/edynasty/LumenCortex/internal/session"
 )
 
@@ -340,5 +342,72 @@ func TestShutdownRetriesJobAdmissionDuringInventory(t *testing.T) {
 	}
 	if len(result.Inventory.Jobs) != 1 || result.Inventory.Jobs[0].ID != job.ID {
 		t.Fatalf("inventory jobs = %+v, want exactly the admitted job %s", result.Inventory.Jobs, job.ID)
+	}
+}
+
+func TestSolP3IdleShutdownKeepsAdmittedScheduleAndPendingCleanup(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	engine, err := Open(Options{Workspace: t.TempDir(), RepoDir: t.TempDir(), DeferScheduler: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer engine.Close()
+	if err := engine.schedules.Close(); err != nil {
+		t.Fatal(err)
+	}
+	jobAdmitted, settle := make(chan struct{}), make(chan struct{})
+	engine.schedules, err = schedule.New(schedule.Options{Store: engine.store, BeginEffect: engine.beginWorkspaceEffect,
+		Actions: scheduleActionBoundary{scheduleActions{engine}, func(actionCtx context.Context) {
+			close(jobAdmitted)
+			select {
+			case <-settle:
+			case <-ctx.Done():
+			case <-actionCtx.Done():
+			}
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cancel() // unblock a startup if an assertion exits before settlement
+	at := time.Now().UTC().Add(-5 * time.Minute)
+	row := session.ScheduledTask{ID: "sched_idle", Name: "idle gate", Kind: string(schedule.KindShell),
+		Payload: json.RawMessage(`{"command":"true"}`), TriggerKind: session.ScheduleOnce,
+		Enabled: true, MissedPolicy: session.ScheduleRunOnce, RunAt: &at, NextRunAt: &at}
+	if err := engine.store.CreateSchedule(ctx, row); err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan error, 1)
+	go func() { started <- engine.StartScheduler(ctx) }()
+	select {
+	case <-jobAdmitted:
+	case <-ctx.Done():
+		t.Fatal("schedule never admitted its Job")
+	}
+	if res, err := engine.ShutdownIdle(ctx); err != nil || res.State != ShutdownConfirmationRequired {
+		t.Fatalf("claimed schedule must keep the Engine open: %+v %v", res, err)
+	}
+	close(settle)
+	select {
+	case err := <-started:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		t.Fatal("schedule did not settle")
+	}
+	if got, err := engine.Schedule(ctx, row.ID); err != nil || got.LastStatus != session.ScheduleStatusFired || got.LastRef == "" || got.FireCount != 1 {
+		t.Fatalf("schedule settlement: %+v %v", got, err)
+	}
+	handle := newTestSession(t, engine, "pending privacy cleanup")
+	if _, _, err := engine.store.BeginPrivacyDeletion(ctx, []string{handle.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := engine.ShutdownIdle(ctx); err == nil || res.State != "" {
+		t.Fatalf("pending cleanup must not be treated as idle: %+v %v", res, err)
+	}
+	if pending, err := engine.store.PendingPrivacyDeletions(ctx); err != nil || len(pending) != 1 {
+		t.Fatalf("idle decision lost durable cleanup: %+v %v", pending, err)
 	}
 }

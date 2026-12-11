@@ -1,0 +1,10 @@
+{
+  "path": "string-1",
+  "previousRevision": "string-1",
+  "revision": "string-1",
+  "size": 2,
+  "created": true,
+  "changed": true,
+  "bom": true,
+  "eol": "string-1"
+}

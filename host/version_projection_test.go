@@ -38,3 +38,44 @@ func TestLegacyReconciliationReceiptProjectionKeepsUncertainty(t *testing.T) {
 		}
 	}
 }
+
+// daemon.drain carries the same nested WorkspaceView as workspace.list. Fresh results and
+// durable replays are both projected from the stored canonical bytes, so this one function
+// decides both wire forms; the canonical bytes themselves keep the 1.4 field.
+func TestDaemonDrainResultProjectsWorkspaceRevisionPerMinor(t *testing.T) {
+	canonical, err := json.Marshal(hostapi.DaemonDrainResult{
+		State: "quiescing", Unconfirmed: true,
+		Workspaces: []hostapi.ManagedWorkspaceView{{
+			Workspace: hostapi.WorkspaceView{WorkspaceID: "ws_1", Path: "/w", DisplayName: "w", ResourceRevision: "rev-1"},
+			State:     "ready", Attachments: 1, KeepOpen: true, DBIncarnation: "inc",
+			Inventory: hostapi.HostResourceInventoryView{ActiveRunSessions: []string{"s1"}, ActiveJobs: 2},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored := string(canonical)
+	for minor := 0; minor <= hostapi.APIMinor; minor++ {
+		raw, err := ProjectResponse(minor, hostapi.MethodDaemonDrain, canonical)
+		if err != nil {
+			t.Fatalf("1.%d: %v", minor, err)
+		}
+		var got hostapi.DaemonDrainResult
+		if err := json.Unmarshal(raw, &got); err != nil {
+			t.Fatalf("1.%d: %v", minor, err)
+		}
+		wantRev := ""
+		if minor >= 4 {
+			wantRev = "rev-1"
+		}
+		w := got.Workspaces
+		if got.State != "quiescing" || !got.Unconfirmed || len(w) != 1 || w[0].Workspace.ResourceRevision != wantRev ||
+			w[0].Workspace.WorkspaceID != "ws_1" || !w[0].KeepOpen || w[0].DBIncarnation != "inc" ||
+			w[0].Inventory.ActiveJobs != 2 || len(w[0].Inventory.ActiveRunSessions) != 1 {
+			t.Errorf("1.%d drain projection = %s", minor, raw)
+		}
+	}
+	if string(canonical) != stored {
+		t.Fatalf("projection mutated the canonical result: %s", canonical)
+	}
+}

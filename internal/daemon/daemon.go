@@ -37,6 +37,17 @@ type Config struct {
 	// CleanupRetry is the first delay before Core re-verifies an unverified cleanup obligation of a
 	// cleanup_pending global receipt (doubling on each failed attempt). Zero uses the default.
 	CleanupRetry time.Duration
+
+	// HP-14 daemon-wide workspace, memory, stream budgets, and idle auto-close policy.
+	MaxWorkspaces           int
+	MaxMemoryBytes          int64
+	PerWorkspaceMemoryBytes int64
+	MemoryUsage             func() uint64
+	MaxActiveStreams        int
+	MaxGlobalStreamBytes    int64
+	IdleTimeout             time.Duration
+	IdleSweepInterval       time.Duration
+	Clock                   func() time.Time
 }
 
 // Daemon is the single-instance local Go daemon hosting shared canonical workspace Engines and
@@ -83,7 +94,10 @@ func Start(cfg Config) (*Daemon, error) {
 		return nil, err
 	}
 
-	tracker := NewConnTracker()
+	tracker := NewConnTrackerWithConfig(ConnTrackerConfig{
+		MaxGlobalStreams:     cfg.MaxActiveStreams,
+		MaxGlobalStreamBytes: cfg.MaxGlobalStreamBytes,
+	})
 	clients, err := OpenClientStore(paths.StateDir, tracker)
 	if err != nil {
 		_ = inst.Close()
@@ -100,10 +114,17 @@ func Start(cfg Config) (*Daemon, error) {
 		version = "dev"
 	}
 	wsMgr := NewWorkspaceManager(WorkspaceManagerConfig{
-		ProductVersion:     version,
-		ProviderFactory:    cfg.ProviderFactory,
-		CredentialResolver: cfg.CredentialResolver,
-		OpenEngine:         cfg.OpenEngine,
+		ProductVersion:          version,
+		ProviderFactory:         cfg.ProviderFactory,
+		CredentialResolver:      cfg.CredentialResolver,
+		OpenEngine:              cfg.OpenEngine,
+		MaxWorkspaces:           cfg.MaxWorkspaces,
+		MaxMemoryBytes:          cfg.MaxMemoryBytes,
+		PerWorkspaceMemoryBytes: cfg.PerWorkspaceMemoryBytes,
+		MemoryUsage:             cfg.MemoryUsage,
+		IdleTimeout:             cfg.IdleTimeout,
+		IdleSweepInterval:       cfg.IdleSweepInterval,
+		Clock:                   cfg.Clock,
 		OnWorkspaceOpened: func(ctx context.Context, workspaceID string, eng *runtime.Engine) error {
 			return globalReceipts.ReconcileWorkspaceOnOpen(
 				ctx,

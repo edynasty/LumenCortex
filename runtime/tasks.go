@@ -281,6 +281,11 @@ func validProposalBudget(b config.Budget) bool {
 // materializeProposedTask starts a proposal's child, or completes an earlier start of it. A child that has left its
 // unstarted state is observed and never started again; one still reserved while this process holds it is refused.
 func (s *RunSupervisor) materializeProposedTask(ctx context.Context, parentID, child, agentID string, task taskstate.Task) (ExecutionTask, error) {
+	releaseEffect, admitted := s.engine.beginWorkspaceEffect()
+	if !admitted {
+		return ExecutionTask{}, ErrRunSupervisorClosed
+	}
+	defer releaseEffect()
 	var row session.Session
 	if child != "" {
 		var err error
@@ -350,6 +355,11 @@ func (s *RunSupervisor) startExecutionTask(ctx context.Context, parentID, object
 		return ExecutionTask{}, err
 	}
 	e := s.engine
+	releaseEffect, admitted := e.beginWorkspaceEffect()
+	if !admitted {
+		return ExecutionTask{}, ErrRunSupervisorClosed
+	}
+	defer releaseEffect()
 	// Checked before the session and worktree exist: an ineligible agent leaves nothing behind.
 	agentID = cmp.Or(strings.TrimSpace(agentID), config.AgentWorker)
 	if err := e.delegationAgent(agentID, config.AgentInfo.TaskEligible); err != nil {

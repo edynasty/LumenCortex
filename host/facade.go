@@ -236,6 +236,9 @@ func (f *WorkspaceFacade) CallWithWriter(ctx context.Context, cc *CallContext, m
 		}
 		projected, err := ProjectResponse(cc.HostAPIMinor, method, out)
 		if err != nil {
+			if m, ok := hostapi.LookupMethod(method); ok && m.Kind == hostapi.KindCommand && hostapi.CodeOf(err) == hostapi.CodePayloadTooLarge {
+				return hostapi.NewError(hostapi.CodeOutcomeUnknown, "command took effect, but the result exceeds the negotiated API limit; refresh Session state")
+			}
 			return f.mapError(err)
 		}
 		return write(projected)

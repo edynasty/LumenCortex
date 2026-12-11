@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"sort"
 	"time"
@@ -65,6 +66,21 @@ func (e *Engine) Shutdown(ctx context.Context, opts ShutdownOptions) (ShutdownRe
 	return e.shutdown(ctx, opts, e.ownedShutdownJobs)
 }
 
+// ShutdownIdle uses the same linearization point as Run and Job admission.
+// Missing inventory or pending durable cleanup is not proof of idleness.
+func (e *Engine) ShutdownIdle(ctx context.Context) (ShutdownResult, error) {
+	return e.shutdown(ctx, ShutdownOptions{}, func(ctx context.Context) ([]ShutdownJob, error) {
+		pending, err := e.store.PendingPrivacyDeletions(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if len(pending) != 0 {
+			return nil, errors.New("workspace has pending privacy cleanup")
+		}
+		return e.ownedShutdownJobs(ctx)
+	})
+}
+
 // shutdown is Shutdown with the job read injected, so a test can change the owned work while it is read.
 func (e *Engine) shutdown(ctx context.Context, opts ShutdownOptions, readJobs func(context.Context) ([]ShutdownJob, error)) (ShutdownResult, error) {
 	bounded, cancel := context.WithTimeout(ctx, shutdownBound)
@@ -108,7 +124,7 @@ func (e *Engine) shutdown(ctx context.Context, opts ShutdownOptions, readJobs fu
 		}
 		// The sessions are gathered at this lock, after the read, so a Run that registered during the read is seen.
 		inv := ShutdownInventory{SessionIDs: e.trackedSessionsLocked(), Jobs: rows, AdmittingJobs: e.jobAdmissions}
-		if !inv.empty() && !opts.Confirm {
+		if !opts.Confirm && (!inv.empty() || e.workspaceEffects != 0) {
 			e.runsMu.Unlock()
 			return ShutdownResult{State: ShutdownConfirmationRequired, Inventory: inv}, nil
 		}
@@ -177,6 +193,23 @@ func (e *Engine) ownedShutdownJobs(ctx context.Context) ([]ShutdownJob, error) {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out, nil
+}
+
+// beginWorkspaceEffect fences idle shutdown from before a durable effect through settlement.
+func (e *Engine) beginWorkspaceEffect() (func(), bool) {
+	e.runsMu.Lock()
+	defer e.runsMu.Unlock()
+	if e.closing {
+		return nil, false
+	}
+	e.workspaceEffects++
+	e.jobAdmissionRevision++
+	return func() {
+		e.runsMu.Lock()
+		e.workspaceEffects--
+		e.jobAdmissionRevision++
+		e.runsMu.Unlock()
+	}, true
 }
 
 // HostResourceInventory summarizes every live resource currently owned by this Engine so a host

@@ -13,7 +13,7 @@ import (
 // No daemon IPC router may auto-expose methods from Catalog().
 func TestIPCAllowlistCoversEntireCatalog(t *testing.T) {
 	cat := hostapi.Catalog()
-	var existingTotal, existingIPC, existingExcluded, v13Total, v13IPC int
+	var existingTotal, existingIPC, existingExcluded, v13Total, v13IPC, v14Total, v14IPC int
 	seen := map[string]bool{}
 	for _, m := range cat {
 		if seen[m.Name] {
@@ -35,7 +35,12 @@ func TestIPCAllowlistCoversEntireCatalog(t *testing.T) {
 				t.Fatalf("IPC command %s must classify a non-none MutationClass and RequiresCommandID=true (P2-ENG-02): %+v", m.Name, spec)
 			}
 		}
-		if m.Since == "1.3" {
+		if m.Since == "1.4" {
+			v14Total++
+			if spec.Exposure == hostapi.ExposureIPC {
+				v14IPC++
+			}
+		} else if m.Since == "1.3" {
 			v13Total++
 			if spec.Exposure == hostapi.ExposureIPC {
 				v13IPC++
@@ -54,6 +59,9 @@ func TestIPCAllowlistCoversEntireCatalog(t *testing.T) {
 	}
 	if v13Total != 19 || v13IPC != 19 {
 		t.Fatalf("v1.3 method split=%d total (%d IPC), want 19/19 (17 HP-P2 + 2 CR-19)", v13Total, v13IPC)
+	}
+	if v14Total != 5 || v14IPC != 5 {
+		t.Fatalf("v1.4 method split=%d total (%d IPC), want 5/5 (4 WP5 + 1 WP7)", v14Total, v14IPC)
 	}
 
 	wantExcluded := []string{
@@ -165,6 +173,34 @@ func TestV13AddedCapabilitiesMatchFrozenSchemas(t *testing.T) {
 	}
 	if hostapi.IsV13AddedCapability("future.unknown.v1") {
 		t.Fatal("an unknown capability is not a 1.3 addition")
+	}
+}
+
+func TestV14AddedCapabilitiesMatchFrozenSchemas(t *testing.T) {
+	frozen := map[string]bool{}
+	for _, path := range []string{schemaPath, schemaV11Path, schemaV12Path, schemaV13Path} {
+		for _, name := range schemaCapabilityNames(t, path) {
+			frozen[name] = true
+		}
+	}
+	current := schemaCapabilityNames(t, schemaV14Path)
+	added := 0
+	for _, name := range current {
+		if got, want := hostapi.IsV14AddedCapability(name), !frozen[name]; got != want {
+			t.Errorf("IsV14AddedCapability(%q) = %v, want %v", name, got, want)
+		}
+		if !frozen[name] {
+			added++
+		}
+	}
+	if added != 2 {
+		t.Fatalf("expected 2 new 1.4 capabilities (CapFilesWriteLease, CapGitDiffPair), got %d", added)
+	}
+	if hostapi.IsV14AddedCapability(hostapi.CapFilesWriteCAS) {
+		t.Fatalf("%s was listed in frozen 1.0..1.3 schemas and must not be filtered out as a 1.4-only addition", hostapi.CapFilesWriteCAS)
+	}
+	if hostapi.IsV14AddedCapability("future.unknown.v1") {
+		t.Fatal("an unknown capability is not a 1.4 addition")
 	}
 }
 

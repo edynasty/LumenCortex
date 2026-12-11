@@ -114,6 +114,7 @@ func (f *WorkspaceFacade) envelope(e runtime.Event, b eventCursor) hostapi.Event
 	} else {
 		v.Data = e.Data
 	}
+	v.ResourceRevision = EventResourceRevision(v)
 	return v
 }
 
@@ -255,7 +256,7 @@ func (h *callEnv) openEventStream(ctx context.Context, method string, request js
 	b := h.cursorBinding(filter, cursorSchema)
 	stream := &eventStream{
 		h: h.WorkspaceFacade, gate: h.cc.Gate, capability: m.Capability, sessionID: scope.SessionID, ctx: subCtx, events: events,
-		binding: b, generation: generation, scoped: scoped, wake: wake,
+		binding: b, generation: generation, minor: h.cc.HostAPIMinor, scoped: scoped, wake: wake,
 		release: func() { stop(); cancel(); unsubscribe() },
 	}
 	if scoped {
@@ -275,6 +276,7 @@ type eventStream struct {
 	events     <-chan runtime.Event
 	binding    eventCursor
 	generation uint64
+	minor      int
 	scoped     bool
 	// wake is the stream's signal that the captured grant generation was replaced; nil on the
 	// legacy Embedded stream, whose items are admitted at their next delivery.
@@ -349,6 +351,9 @@ func (s *eventStream) encode(e runtime.Event) ([]byte, error) {
 		item = hostapi.ScopedStreamItem{Kind: hostapi.StreamGap, Gap: s.gap(e.Data)}
 	} else {
 		v := s.h.envelope(e, s.binding)
+		if s.minor < 4 {
+			v.ResourceRevision = ""
+		}
 		item.Event = &v
 	}
 	if s.scoped {

@@ -219,7 +219,7 @@ func (s *Store) List(ctx context.Context, limit, offset int) ([]Session, error) 
 		offset = 0
 	}
 	rows, err := s.db.QueryContext(ctx, `
-SELECT id FROM sessions ORDER BY updated_at DESC LIMIT ? OFFSET ?
+SELECT id FROM sessions ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?
 `, limit, offset)
 	if err != nil {
 		return nil, err
@@ -247,6 +247,76 @@ SELECT id FROM sessions ORDER BY updated_at DESC LIMIT ? OFFSET ?
 			return nil, err
 		}
 		out = append(out, v)
+	}
+	return out, nil
+}
+
+// SessionCursorItem pairs a loaded Session with its exact raw SQLite updated_at text value
+// so keyset pagination matches SQLite's exact lexicographical ordering (V12-02).
+type SessionCursorItem struct {
+	Session      Session
+	UpdatedAtRaw string
+}
+
+// ListKeyset selects and hydrates a bounded window in one SQLite read snapshot.
+// Across requests a mutable ordering can still move rows; consumers reconcile by ID.
+func (s *Store) ListKeyset(ctx context.Context, beforeUpdatedAtRaw, beforeID string, limit int) ([]SessionCursorItem, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 50
+	}
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	var rows *sql.Rows
+	if beforeUpdatedAtRaw == "" && beforeID == "" {
+		rows, err = tx.QueryContext(ctx, `
+SELECT id, updated_at FROM sessions
+ORDER BY updated_at DESC, id DESC
+LIMIT ?
+`, limit)
+	} else {
+		rows, err = tx.QueryContext(ctx, `
+SELECT id, updated_at FROM sessions
+WHERE (updated_at < ? OR (updated_at = ? AND id < ?))
+ORDER BY updated_at DESC, id DESC
+LIMIT ?
+`, beforeUpdatedAtRaw, beforeUpdatedAtRaw, beforeID, limit)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	type rowKey struct {
+		id           string
+		updatedAtRaw string
+	}
+	keys := make([]rowKey, 0, limit)
+	for rows.Next() {
+		var k rowKey
+		if err := rows.Scan(&k.id, &k.updatedAtRaw); err != nil {
+			return nil, err
+		}
+		keys = append(keys, k)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	out := make([]SessionCursorItem, 0, len(keys))
+	for _, k := range keys {
+		v, err := getSession(ctx, tx, k.id)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, SessionCursorItem{Session: v, UpdatedAtRaw: k.updatedAtRaw})
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
 	}
 	return out, nil
 }

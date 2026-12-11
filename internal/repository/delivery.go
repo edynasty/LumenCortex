@@ -37,7 +37,8 @@ func (s *Service) CaptureDelivery(ctx context.Context, d *taskstate.DeliveryCont
 		}
 	}
 	if d.Commit {
-		head, cut, err := runBoundedEnv(ctx, s.workspace, 256, readOnlyGit, snapshotGit(), "rev-parse", "--verify", "HEAD")
+		head, cut, err := runBoundedExactEnv(ctx, s.workspace, 256, noReplaceGitEnv(readOnlyGit...), snapshotGit(),
+			noReplaceGitArgs("rev-parse", "--verify", "HEAD")...)
 		if err != nil || cut {
 			d.BaselineIssues = append(d.BaselineIssues, taskstate.DeliveryIssue{Phase: "baseline", Path: deliveryHeadPath, Reason: fmt.Sprintf("commit baseline unavailable: %v (truncated=%t)", err, cut)})
 		} else {
@@ -395,14 +396,14 @@ func (s *Service) deliveryGitMissing(ctx context.Context, d *taskstate.DeliveryC
 			return nil, errors.New("delivery commit baseline unavailable")
 		}
 		// A new descendant with an actual tree delta, not an empty commit or checkout.
-		_, _, ancestorErr := runBoundedEnv(ctx, s.workspace, 1024, readOnlyGit, snapshotGit(), "merge-base", "--is-ancestor", d.BaseHead, "HEAD")
+		_, _, ancestorErr := runBoundedExactEnv(ctx, s.workspace, 1024, noReplaceGitEnv(readOnlyGit...), snapshotGit(),
+			noReplaceGitArgs("merge-base", "--is-ancestor", d.BaseHead, "HEAD")...)
 		var exit *exec.ExitError
 		if ancestorErr != nil && (!errors.As(ancestorErr, &exit) || exit.ExitCode() != 1) {
 			return nil, ancestorErr
 		}
-		args := []string{"--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--name-only", d.BaseHead, "HEAD", "--"}
-		args = append(args, paths...)
-		delta, cut, err := runBoundedEnv(ctx, s.workspace, MaxStatusBytes, readOnlyGit, snapshotGit(), args...)
+		args := append(noReplaceGitArgs("--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--name-only", d.BaseHead, "HEAD", "--"), paths...)
+		delta, cut, err := runBoundedExactEnv(ctx, s.workspace, MaxStatusBytes, noReplaceGitEnv(readOnlyGit...), snapshotGit(), args...)
 		if err != nil || cut {
 			return nil, fmt.Errorf("commit delta unavailable: %v (truncated=%t)", err, cut)
 		}
@@ -410,9 +411,8 @@ func (s *Service) deliveryGitMissing(ctx context.Context, d *taskstate.DeliveryC
 			missing = append(missing, "commit with delivered changes is required")
 		}
 		// Only declared files must be clean; without a file list the contract covers the workspace.
-		args = []string{"--literal-pathspecs", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--"}
-		args = append(args, paths...)
-		dirty, cut, err := runBoundedEnv(ctx, s.workspace, MaxStatusBytes, readOnlyGit, snapshotGit(), args...)
+		args = append(noReplaceGitArgs("--literal-pathspecs", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--"), paths...)
+		dirty, cut, err := runBoundedExactEnv(ctx, s.workspace, MaxStatusBytes, noReplaceGitEnv(readOnlyGit...), snapshotGit(), args...)
 		if err != nil || cut {
 			return nil, fmt.Errorf("commit status unavailable: %v (truncated=%t)", err, cut)
 		}
@@ -431,8 +431,8 @@ func (s *Service) deliveryGitMissing(ctx context.Context, d *taskstate.DeliveryC
 			}
 		}
 		if len(commitPaths) > 0 {
-			args := append([]string{"--literal-pathspecs", "ls-tree", "-z", "HEAD", "--"}, commitPaths...)
-			entries, cut, err := runBoundedEnv(ctx, s.workspace, MaxStatusBytes, readOnlyGit, snapshotGit(), args...)
+			args := append(noReplaceGitArgs("--literal-pathspecs", "ls-tree", "-z", "HEAD", "--"), commitPaths...)
+			entries, cut, err := runBoundedExactEnv(ctx, s.workspace, MaxStatusBytes, noReplaceGitEnv(readOnlyGit...), snapshotGit(), args...)
 			if err != nil || cut {
 				return nil, errors.New("committed delivery files cannot be inspected")
 			}
@@ -515,9 +515,9 @@ func (w *deliveryIndexWriter) Write(p []byte) (int, error) {
 
 func (s *Service) flaggedDeliveryPaths(ctx context.Context) ([]string, error) {
 	w := &deliveryIndexWriter{}
-	cmd := exec.CommandContext(ctx, snapshotGit(), "ls-files", "-v", "-z")
+	cmd := exec.CommandContext(ctx, snapshotGit(), noReplaceGitArgs("ls-files", "-v", "-z")...)
 	cmd.Dir = s.workspace
-	cmd.Env = append(os.Environ(), readOnlyGit...)
+	cmd.Env = noReplaceGitEnv(readOnlyGit...)
 	cmd.Stdout = w
 	cmd.Stderr = &cappedWriter{max: 64 << 10}
 	if err := cmd.Run(); err != nil {

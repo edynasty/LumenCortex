@@ -179,6 +179,8 @@ type TaskView struct {
 	NotificationsHasMore bool                   `json:"notificationsHasMore,omitempty"`
 	NotificationsNextSeq int64                  `json:"notificationsNextSeq,omitempty"`
 	NotificationsOmitted int                    `json:"notificationsOmitted,omitempty"`
+	// ResourceRevision (Host API 1.4) is an opaque equality token for this task view; never ordered.
+	ResourceRevision string `json:"resourceRevision,omitempty"`
 }
 
 // TaskViewItem is one execution task of the thread. Objective is bounded; a larger one is omitted.

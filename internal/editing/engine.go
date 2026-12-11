@@ -129,6 +129,9 @@ type Plan struct {
 	Validate []Validator
 	// Preview computes the result and the diffs but writes nothing.
 	Preview bool
+	// RequiredLeaseID, when non-empty, requires Actor.Session to currently hold that exact active
+	// write lease covering every path in Changes, verified atomically across the publication window.
+	RequiredLeaseID string
 }
 
 // PublishState describes one destination at its last observation during Commit.
@@ -499,11 +502,15 @@ func (e *Engine) Commit(ctx context.Context, plan Plan) (Result, error) {
 	defer unlock()
 
 	for _, p := range prep {
-		if err := e.lease.Check(plan.Actor.Session, p.key); err != nil {
+		if err := e.lease.CheckRequired(plan.Actor.Session, plan.RequiredLeaseID, p.key); err != nil {
 			var conflict *LeaseConflict
 			if errors.As(err, &conflict) {
 				err = &Error{Code: CodeLeaseConflict, Path: p.rel, Holder: conflict.Holder,
 					Detail: fmt.Sprintf("a write lease is held until %s", conflict.Until.UTC().Format(time.RFC3339))}
+			} else if editErr, ok := AsError(err); ok && editErr.Path != "" {
+				cp := *editErr
+				cp.Path = filepath.ToSlash(p.rel)
+				err = &cp
 			}
 			return refuse(p, err)
 		}
@@ -541,12 +548,16 @@ func (e *Engine) Commit(ctx context.Context, plan Plan) (Result, error) {
 		relByKey[p.key] = filepath.ToSlash(p.rel)
 		relByKey[p.abs] = filepath.ToSlash(p.rel)
 	}
-	release, err := e.lease.admit(plan.Actor.Session, keys)
+	release, err := e.lease.admitWithLeaseID(plan.Actor.Session, plan.RequiredLeaseID, keys)
 	if err != nil {
 		var conflict *LeaseConflict
 		if errors.As(err, &conflict) {
 			err = &Error{Code: CodeLeaseConflict, Path: e.relativizeDiagnosticPath(conflict.Path, relByKey), Holder: conflict.Holder,
 				Detail: fmt.Sprintf("a write lease is held until %s", conflict.Until.UTC().Format(time.RFC3339))}
+		} else if editErr, ok := AsError(err); ok && editErr.Path != "" {
+			cp := *editErr
+			cp.Path = e.relativizeDiagnosticPath(editErr.Path, relByKey)
+			err = &cp
 		}
 		return refuse(nil, err)
 	}
