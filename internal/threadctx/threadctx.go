@@ -74,6 +74,21 @@ func (t Thread) Title() string {
 	return Cut(strings.TrimSpace(title), 120)
 }
 
+// RawEvidenceHit locates one authorized raw historical message or tool unit supporting a recall
+// hit. ReadBefore is the exact `before` cursor for read_thread(id=SessionID, transcript=true,
+// before=ReadBefore). Coverage is the lexical IDF share (0..1) of query terms in the unit: an
+// observability signal, never a factual truth probability or workspace applicability claim.
+type RawEvidenceHit struct {
+	SessionID  string  `json:"sessionId"`
+	FirstSeq   int64   `json:"firstSeq"`
+	LastSeq    int64   `json:"lastSeq"`
+	ReadBefore int64   `json:"readBefore"`
+	Kind       string  `json:"kind"`
+	Tool       string  `json:"tool,omitempty"`
+	Snippet    string  `json:"snippet"`
+	Coverage   float64 `json:"coverage,omitempty"`
+}
+
 // Hit is one recall result.
 type Hit struct {
 	ID string `json:"id"`
@@ -88,6 +103,12 @@ type Hit struct {
 	UpdatedAt  time.Time `json:"updatedAt"`
 	Snippet    string    `json:"snippet,omitempty"`
 	Notes      []NoteHit `json:"notes,omitempty"`
+	// MatchSource records which retrieval lane(s) matched this session: "summary", "raw", or
+	// "summary+raw". Omitted when unset by direct threadctx.Recall callers.
+	MatchSource string `json:"matchSource,omitempty"`
+	// Evidence carries bounded raw historical message/tool locators and snippets when authorized
+	// raw-history retrieval matched this session.
+	Evidence []RawEvidenceHit `json:"evidence,omitempty"`
 	// score orders hits; it is not part of the result.
 	score float64
 }
