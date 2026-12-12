@@ -829,7 +829,7 @@ func reclaimStoreCapacityIn(
 			SELECT r.rowid FROM host_command_receipts r
 			JOIN host_command_namespaces n ON n.namespace = r.namespace
 			WHERE n.status = 'retired' AND `+predicate+`
-			ORDER BY r.updated_at ASC, r.rowid ASC
+			ORDER BY `+HostReceiptTimestampOrderSQL("r.updated_at")+` ASC, r.rowid ASC
 			LIMIT ?)`, need)
 		if err != nil {
 			return err
@@ -878,7 +878,7 @@ func hostReclaimCandidatesIn(ctx context.Context, conn interface {
 		JOIN host_command_receipts r ON r.namespace = n.namespace
 		WHERE n.status = 'active' AND `+predicate+`
 		GROUP BY n.namespace
-		ORDER BY clean DESC, n.created_at ASC, n.namespace ASC`)
+		ORDER BY clean DESC, `+HostReceiptTimestampOrderSQL("n.created_at")+` ASC, n.namespace ASC`)
 	if err != nil {
 		return nil, err
 	}
@@ -1435,7 +1435,7 @@ func (s *Store) CompactRetiredHostReceipts(ctx context.Context, keepRows int) (i
 			  AND (r.namespace, r.command_id) NOT IN (
 				SELECT namespace, command_id FROM host_command_receipts
 				WHERE phase IN ('settled', 'rejected')
-				ORDER BY updated_at DESC LIMIT ?
+				ORDER BY `+HostReceiptTimestampOrderSQL("updated_at")+` DESC, rowid DESC LIMIT ?
 			  )`, at, keepRows)
 		if err != nil {
 			return err
@@ -1609,7 +1609,7 @@ func pruneRetiredHostReceiptsIn(ctx context.Context, conn *sql.Conn, maxRetiredR
 		return 0, 0, err
 	}
 	resRec, err := conn.ExecContext(ctx, `WITH reclaimable AS (
-			SELECT r.rowid, ROW_NUMBER() OVER (ORDER BY r.updated_at DESC, r.rowid DESC) AS keep
+			SELECT r.rowid, ROW_NUMBER() OVER (ORDER BY `+HostReceiptTimestampOrderSQL("r.updated_at")+` DESC, r.rowid DESC) AS keep
 			FROM host_command_receipts r
 			JOIN host_command_namespaces n ON n.namespace=r.namespace
 			WHERE n.status='retired' AND `+predicate+`
@@ -1630,7 +1630,7 @@ func pruneRetiredHostReceiptsIn(ctx context.Context, conn *sql.Conn, maxRetiredR
 		  AND namespace NOT IN (
 			SELECT namespace FROM host_command_namespaces
 			WHERE status = 'retired'
-			ORDER BY COALESCE(retired_at, created_at) DESC, namespace DESC
+			ORDER BY `+HostReceiptTimestampOrderSQL("COALESCE(retired_at, created_at)")+` DESC, namespace DESC
 			LIMIT ?
 		  )`, maxRetiredNamespaces)
 	if err != nil {

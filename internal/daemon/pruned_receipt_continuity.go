@@ -25,11 +25,11 @@ CREATE INDEX IF NOT EXISTS idx_pruned_ws_id ON pruned_workspace_receipt_continui
 CREATE INDEX IF NOT EXISTS idx_pruned_ws_principal ON pruned_workspace_receipt_continuity(principal_id);
 `
 
-const prunableGlobalNamespaces = `SELECT n.namespace FROM host_command_namespaces n
+var prunableGlobalNamespaces = `SELECT n.namespace FROM host_command_namespaces n
   WHERE n.status = 'retired'
     AND NOT EXISTS (SELECT 1 FROM host_command_receipts r WHERE r.namespace = n.namespace)
     AND n.namespace NOT IN (SELECT namespace FROM host_command_namespaces WHERE status = 'retired'
-      ORDER BY COALESCE(retired_at, created_at) DESC, namespace DESC LIMIT ?)`
+      ORDER BY ` + session.HostReceiptTimestampOrderSQL("COALESCE(retired_at, created_at)") + ` DESC, namespace DESC LIMIT ?)`
 
 // Bound rows, not just namespaces: a namespace may have visited many workspaces.
 // Retention is independent of the namespace budget; churn in empty namespaces
@@ -43,7 +43,7 @@ func capturePrunedWorkspaceIn(ctx context.Context, conn *sql.Conn, limit int) er
 		FROM workspace_receipt_continuity c JOIN host_command_namespaces n ON n.namespace = c.namespace
 		WHERE c.status = 'active' AND c.principal_id = n.principal_id AND c.committed_seq > 0
 		AND c.namespace IN (`+prunableGlobalNamespaces+`)
-		ORDER BY COALESCE(n.retired_at, n.created_at), c.namespace, c.workspace_id`, limit); err != nil {
+		ORDER BY `+session.HostReceiptTimestampOrderSQL("COALESCE(n.retired_at, n.created_at)")+`, c.namespace, c.workspace_id`, limit); err != nil {
 		return err
 	}
 	_, err := conn.ExecContext(ctx, `DELETE FROM pruned_workspace_receipt_continuity

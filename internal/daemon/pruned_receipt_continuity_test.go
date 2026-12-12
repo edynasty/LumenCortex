@@ -153,4 +153,58 @@ func TestPrunedReceiptContinuityCapsWorkspaceProofsNotNamespaces(t *testing.T) {
 			t.Fatalf("proof %d: %v, want %v", index, err, want)
 		}
 	}
+	t.Run("chronological-retention", testGlobalChronologicalRetention)
+}
+
+func testGlobalChronologicalRetention(t *testing.T) {
+	ctx := context.Background()
+	g, err := OpenGlobalReceiptStoreForAdmin(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer g.Close()
+	if err := g.writeTx(ctx, func(c *sql.Conn) error {
+		for _, r := range [][2]string{{"old-z", "2026-01-01T00:00:00Z"}, {"late-a", "2026-01-01T00:00:00.000000001Z"}, {"tie-z", "2026-01-01T00:00:00.000000001Z"}} {
+			if _, err := c.ExecContext(ctx, `INSERT INTO host_command_namespaces(namespace,principal_id,workspace_id,status,created_at,retired_at) VALUES (?, 'p','w','retired',?,?)`, r[0], r[1], r[1]); err != nil {
+				return err
+			}
+			if _, err := c.ExecContext(ctx, `INSERT INTO workspace_receipt_continuity(namespace,workspace_id,principal_id,store_id,db_incarnation,committed_seq,pending_seq,status,updated_at) VALUES (?, 'w','p','store','inc',1,1,'active',?)`, r[0], r[1]); err != nil {
+				return err
+			}
+		}
+		if _, err := c.ExecContext(ctx, `INSERT INTO host_command_namespaces(namespace,principal_id,workspace_id,status,created_at) VALUES ('receipt-ns','p','w','retired','2025-12-31T23:59:59Z')`); err != nil {
+			return err
+		}
+		for _, r := range [][2]string{{"earlier", "2026-01-01T00:00:00Z"}, {"later-first", "2026-01-01T00:00:00.1Z"}, {"later-last", "2026-01-01T00:00:00.100000000Z"}} {
+			if _, err := c.ExecContext(ctx, `INSERT INTO host_command_receipts(namespace,command_id,principal_id,workspace_id,method,intent_digest,phase,created_at,updated_at) VALUES ('receipt-ns',?,'p','w','m','d','settled',?,?)`, r[0], r[1], r[1]); err != nil {
+				return err
+			}
+		}
+		nr, nn, err := pruneGlobalRetiredIn(ctx, c, 1, 1)
+		if err != nil {
+			return err
+		}
+		if nr != 2 || nn != 2 {
+			t.Fatalf("pruned receipts/namespaces = %d/%d, want 2/2", nr, nn)
+		}
+		var empty, retained, first, last string
+		if err := c.QueryRowContext(ctx, `SELECT namespace FROM host_command_namespaces WHERE namespace!='receipt-ns'`).Scan(&empty); err != nil {
+			return err
+		}
+		if err := c.QueryRowContext(ctx, `SELECT command_id FROM host_command_receipts`).Scan(&retained); err != nil {
+			return err
+		}
+		if err := c.QueryRowContext(ctx, `SELECT namespace FROM pruned_workspace_receipt_continuity ORDER BY rowid ASC LIMIT 1`).Scan(&first); err != nil {
+			return err
+		}
+		if err := c.QueryRowContext(ctx, `SELECT namespace FROM pruned_workspace_receipt_continuity ORDER BY rowid DESC LIMIT 1`).Scan(&last); err != nil {
+			return err
+		}
+		if empty != "tie-z" || retained != "later-last" || first != "old-z" || last != "late-a" {
+			t.Fatalf("survivors %q/%q, captured order %q/%q", empty, retained, first, last)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 }
