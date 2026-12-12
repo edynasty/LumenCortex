@@ -779,7 +779,7 @@ func reclaimStoreCapacityIn(
 			SELECT r.rowid FROM host_command_receipts r
 			JOIN host_command_namespaces n ON n.namespace = r.namespace
 			WHERE n.status = 'retired' AND r.`+cleanReceiptPredicate+`
-			ORDER BY r.updated_at ASC, r.rowid ASC
+			ORDER BY `+HostReceiptTimestampOrderSQL("r.updated_at")+` ASC, r.rowid ASC
 			LIMIT ?)`, need)
 		if err != nil {
 			return err
@@ -821,7 +821,7 @@ func hostReclaimCandidatesIn(ctx context.Context, conn rowsQuerier) ([]HostComma
 		JOIN host_command_receipts r ON r.namespace = n.namespace
 		WHERE n.status = 'active' AND r.`+cleanReceiptPredicate+`
 		GROUP BY n.namespace
-		ORDER BY clean DESC, n.created_at ASC, n.namespace ASC`)
+		ORDER BY clean DESC, `+HostReceiptTimestampOrderSQL("n.created_at")+` ASC, n.namespace ASC`)
 	if err != nil {
 		return nil, err
 	}
@@ -1375,7 +1375,7 @@ func (s *Store) CompactRetiredHostReceipts(ctx context.Context, keepRows int) (i
 			  AND (namespace, command_id) NOT IN (
 				SELECT namespace, command_id FROM host_command_receipts
 				WHERE phase IN ('settled', 'rejected')
-				ORDER BY updated_at DESC LIMIT ?
+				ORDER BY `+HostReceiptTimestampOrderSQL("updated_at")+` DESC, rowid DESC LIMIT ?
 			  )`, at, keepRows)
 		if err != nil {
 			return err
@@ -1554,7 +1554,7 @@ func pruneRetiredHostReceiptsIn(ctx context.Context, conn *sql.Conn, maxRetiredR
 			WHERE n2.status = 'retired'
 			  AND r2.phase IN ('settled', 'rejected', 'tombstone')
 			  AND r2.disposition NOT IN ('outcome_unknown', 'cleanup_pending')
-			ORDER BY r2.updated_at DESC, r2.rowid DESC
+			ORDER BY `+HostReceiptTimestampOrderSQL("r2.updated_at")+` DESC, r2.rowid DESC
 			LIMIT ?
 		  )`, maxRetiredReceipts)
 	if err != nil {
@@ -1572,7 +1572,7 @@ func pruneRetiredHostReceiptsIn(ctx context.Context, conn *sql.Conn, maxRetiredR
 		  AND namespace NOT IN (
 			SELECT namespace FROM host_command_namespaces
 			WHERE status = 'retired'
-			ORDER BY COALESCE(retired_at, created_at) DESC, namespace DESC
+			ORDER BY `+HostReceiptTimestampOrderSQL("COALESCE(retired_at, created_at)")+` DESC, namespace DESC
 			LIMIT ?
 		  )`, maxRetiredNamespaces)
 	if err != nil {

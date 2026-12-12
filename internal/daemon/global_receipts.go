@@ -1231,7 +1231,7 @@ func pruneGlobalRetiredIn(ctx context.Context, conn *sql.Conn, maxRetiredReceipt
 			WHERE n2.status = 'retired'
 			  AND r2.phase IN ('settled', 'rejected', 'tombstone')
 			  AND r2.disposition NOT IN ('outcome_unknown', 'cleanup_pending')
-			ORDER BY r2.updated_at DESC, r2.rowid DESC
+			ORDER BY `+session.HostReceiptTimestampOrderSQL("r2.updated_at")+` DESC, r2.rowid DESC
 			LIMIT ?
 		  )`, maxRetiredReceipts)
 	if err != nil {
