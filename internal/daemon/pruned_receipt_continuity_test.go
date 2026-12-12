@@ -114,10 +114,30 @@ func TestPrunedReceiptContinuityCapsWorkspaceProofsNotNamespaces(t *testing.T) {
 		t.Fatal(err)
 	}
 	g.SetRetentionPolicy(session.HostReceiptRetentionPolicy{MaxRetiredNamespaces: 1})
-	for range 2 {
-		if _, err := g.RotateNamespace(ctx, "owner"); err != nil {
-			t.Fatal(err)
+	if _, err := g.RotateNamespace(ctx, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	// Make the proof-bearing namespace strictly older than the next
+	// retirement. Equal clock ticks otherwise sort by random namespace ID.
+	if err := g.writeTx(ctx, func(c *sql.Conn) error {
+		res, err := c.ExecContext(ctx, `UPDATE host_command_namespaces SET retired_at = ?
+			WHERE namespace = ? AND status = 'retired'`, "2000-01-01T00:00:00Z", ns.Namespace)
+		if err != nil {
+			return err
 		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return fmt.Errorf("expected one retired fixture namespace, updated %d", n)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.RotateNamespace(ctx, "owner"); err != nil {
+		t.Fatal(err)
 	}
 	var n int
 	if err := g.db.QueryRow(`SELECT COUNT(*) FROM pruned_workspace_receipt_continuity`).Scan(&n); err != nil || n != maxPrunedWorkspaceProofs {
