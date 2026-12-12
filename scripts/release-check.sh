@@ -10,7 +10,7 @@
 #                   v<runtime version> on HEAD. Core must be released before Desktop.
 #   --mode local    A local check; no tag is required. Default.
 #   --allow-dirty   Local mode only: list uncommitted changes as warnings instead of failing.
-#   --skip-tests    Run only the static checks.
+#   --skip-tests    Local preflight only: no Go checks or release acceptance.
 #
 # Version agreement: runtime.GoRuntimePreviewVersion is the runtime API version. Its numeric core
 # (X.Y.Z) must equal the module tag, so a tag v0.1.0 ships a runtime reporting 0.1.0-preview.
@@ -27,22 +27,41 @@ step() {
   printf '\n== %s ==\n' "$*"
 }
 
-mode=local
+usage_error() {
+  printf 'FAIL: %s\n' "$*" >&2
+  exit 2
+}
+
+if [[ $# -eq 1 && ( "$1" == -h || "$1" == --help ) ]]; then
+  sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
+  exit 0
+fi
+
+mode=
 allow_dirty=0
 skip_tests=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --mode) mode="${2:-}"; shift 2 ;;
-    --mode=*) mode="${1#*=}"; shift ;;
-    --allow-dirty) allow_dirty=1; shift ;;
-    --skip-tests) skip_tests=1; shift ;;
-    -h|--help) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
-    *) die "unknown argument: $1" ;;
+    --mode|--mode=*)
+      [[ -z "$mode" ]] || usage_error "--mode may only be specified once"
+      if [[ "$1" == --mode ]]; then
+        shift
+        mode="${1:-}"
+      else
+        mode="${1#*=}"
+      fi
+      [[ "$mode" == local || "$mode" == release ]] || usage_error "--mode must be local or release"
+      ;;
+    --allow-dirty) allow_dirty=1 ;;
+    --skip-tests) skip_tests=1 ;;
+    *) usage_error "unknown argument: $1" ;;
   esac
+  shift
 done
-[[ "$mode" == local || "$mode" == release ]] || die "--mode must be local or release (got: $mode)"
-if [[ "$allow_dirty" -eq 1 && "$mode" == release ]]; then
-  die "--allow-dirty cannot be combined with --mode release"
+mode=${mode:-local}
+if [[ "$mode" == release ]]; then
+  [[ "$allow_dirty" -eq 0 ]] || usage_error "--allow-dirty cannot be combined with --mode release"
+  [[ "$skip_tests" -eq 0 ]] || usage_error "--skip-tests cannot be combined with --mode release"
 fi
 
 step "Repository state (mode: $mode)"
@@ -97,14 +116,16 @@ printf 'platform: %s (%s)\n' "$(uname -s 2>/dev/null || printf 'unknown')" "$(un
 printf 'cgo: %s\n' "$(go env CGO_ENABLED 2>/dev/null || printf 'unknown')"
 
 if [[ "$skip_tests" -eq 1 ]]; then
-  step "Tests skipped (--skip-tests)"
-else
-  step "Go checks"
-  go mod verify
-  go build ./...
-  go vet ./...
-  go test -count=1 -timeout=30m ./...
+  step "Result"
+  printf 'PREFLIGHT_STATIC_ONLY: NOT_A_RELEASE_PASS (mode=local, Go checks not run, commit %s)\n' "$commit"
+  exit 0
 fi
 
+step "Go checks"
+go mod verify
+go build ./...
+go vet ./...
+go test -count=1 -timeout=30m ./...
+
 step "Result"
-printf 'OK: release check passed (mode=%s, runtime %s, commit %s)\n' "$mode" "$runtime_version" "$commit"
+printf 'OK: %s check passed (mode=%s, runtime %s, commit %s)\n' "$mode" "$mode" "$runtime_version" "$commit"
