@@ -26,11 +26,8 @@ func TestReviewMethodRenameResolvesReceiver(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = commit(t, dirSource{root: root}, target, e, Op{Kind: OpRename, Symbol: "A.Foo", NewName: "Bar"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := readFile(t, target)
+	view := checkUpdate(t, dirSource{root: root}, target, e, 1, Op{Kind: OpRename, Symbol: "A.Foo", NewName: "Bar"})
+	got := view.text(t, target)
 	if !strings.Contains(got, "A{}.Bar()*10+B{}.Foo()") {
 		t.Fatalf("rename changed receiver behavior:\n%s", got)
 	}

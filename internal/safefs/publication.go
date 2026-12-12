@@ -22,6 +22,7 @@ const (
 	PrecommitOutcomeUnknown
 	PostcommitFinalizeUnknown
 	Superseded
+	FileSyncedAndRenamed // plain Windows config only; not a directory durability receipt
 )
 
 var ErrSaveUnpublished = errors.New("document save definitely did not publish")
@@ -120,10 +121,13 @@ type publishIO struct {
 	rename        func(*os.File, string, string) error
 	syncFile      func(*os.File) error
 	syncDirectory func(*os.File) error
+	// Only the non-enrolled Windows config path uses a write-through move
+	// instead of claiming that the directory handle was flushed.
+	configMove func(parent *os.File, from, to string, replace bool) error
 }
 
 func systemPublicationIO() publishIO {
-	return publishIO{renamePublicationTemp, (*os.File).Sync, syncPublicationDirectory}
+	return publishIO{rename: renamePublicationTemp, syncFile: (*os.File).Sync, syncDirectory: syncPublicationDirectory}
 }
 
 // PublishDocument must be entered under the caller's canonical document lock,
@@ -144,7 +148,16 @@ func publishDocument(p Publication, data []byte, h publishIO) (Publication, erro
 	}
 	// Sync newly created directory entries up to the existing ancestor. A
 	// child file+directory sync alone cannot establish their reachability.
-	if err := makePublicationParent(dir); err != nil {
+	var err error
+	if h.configMove != nil {
+		if p.Transaction != "" {
+			return before("managed-config", errors.New("transaction requires directory durability"))
+		}
+		err = os.MkdirAll(dir, 0700)
+	} else {
+		err = makePublicationParent(dir)
+	}
+	if err != nil {
 		return before("prepare-parent", err)
 	}
 	parent, err := openPublicationDirectory(dir)
@@ -154,7 +167,7 @@ func publishDocument(p Publication, data []byte, h publishIO) (Publication, erro
 	defer parent.Close()
 	return publishDocumentAt(parent, base, p, data, h)
 }
-func publishDocumentAt(parent *os.File, base string, p Publication, data []byte, h publishIO) (Publication, error) {
+func publishDocumentAt(parent *os.File, base string, p Publication, data []byte, h publishIO) (result Publication, retErr error) {
 	before := func(stage string, err error) (Publication, error) {
 		return p.failed(DefinitelyUnpublished, stage, true, err)
 	}
@@ -173,7 +186,10 @@ func publishDocumentAt(parent *os.File, base string, p Publication, data []byte,
 	renamed := false
 	defer func() {
 		if !renamed {
-			_ = discardPublicationTemp(parent, name)
+			cleanup := discardPublicationTemp(parent, name)
+			if h.configMove != nil && cleanup != nil && !errors.Is(cleanup, os.ErrNotExist) {
+				retErr = WithPublicationDiagnostic(retErr, cleanup)
+			}
 		}
 	}()
 	n, werr := tmp.Write(data)
@@ -189,6 +205,14 @@ func publishDocumentAt(parent *os.File, base string, p Publication, data []byte,
 	}
 	// A failed remote/interrupted rename may have had an effect. Do not infer
 	// non-publication from a syscall error or a read-back of previous bytes.
+	if h.configMove != nil {
+		if err = h.configMove(parent, name, base, p.Expected != ""); err != nil {
+			return p.failed(PrecommitOutcomeUnknown, "write-through-rename", false, err)
+		}
+		renamed = true
+		p.Outcome, p.Stage, p.NoEffect = FileSyncedAndRenamed, "write-through-rename", false
+		return p, nil
+	}
 	if err = h.rename(parent, name, base); err != nil {
 		return p.failed(PrecommitOutcomeUnknown, "rename", false, err)
 	}

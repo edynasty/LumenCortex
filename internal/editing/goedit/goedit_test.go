@@ -105,17 +105,15 @@ func readFile(t *testing.T, path string) string {
 // A1: the body of (*T).Foo is replaced and every byte outside it, comments included, is unchanged.
 func TestReplaceBodyBySymbol(t *testing.T) {
 	src, target, engine := fixture(t)
-	if _, err := commit(t, src, target, engine, Op{Kind: OpReplaceBody, Symbol: "(*T).Foo", Text: "{\n\treturn x * 3\n}"}); err != nil {
-		t.Fatalf("commit: %v", err)
-	}
-	got := readFile(t, target)
+	view := checkUpdate(t, src, target, engine, 1, Op{Kind: OpReplaceBody, Symbol: "(*T).Foo", Text: "{\n\treturn x * 3\n}"})
+	got := view.text(t, target)
 	if !strings.Contains(got, "// Foo keeps this comment.") || !strings.Contains(got, "return x * 3") {
 		t.Fatalf("body not replaced in place:\n%s", got)
 	}
 	if strings.Contains(got, "y := x * 2") {
 		t.Fatalf("old body remains:\n%s", got)
 	}
-	if other := readFile(t, filepath.Join(filepath.Dir(target), "b.go")); other != fileB {
+	if other := view.text(t, filepath.Join(filepath.Dir(target), "b.go")); other != fileB {
 		t.Fatalf("b.go changed:\n%s", other)
 	}
 }
@@ -123,17 +121,15 @@ func TestReplaceBodyBySymbol(t *testing.T) {
 // A2: renaming the parameter x to count renames its uses only; the shadowed x and helper's x survive.
 func TestRenameParamIsScopeAware(t *testing.T) {
 	src, target, engine := fixture(t)
-	if _, err := commit(t, src, target, engine, Op{Kind: OpRenameParam, Symbol: "(*T).Foo", Name: "x", NewName: "count"}); err != nil {
-		t.Fatalf("commit: %v", err)
-	}
-	got := readFile(t, target)
+	view := checkUpdate(t, src, target, engine, 1, Op{Kind: OpRenameParam, Symbol: "(*T).Foo", Name: "x", NewName: "count"})
+	got := view.text(t, target)
 	for _, want := range []string{"Foo(count int)", "y := count * 2", "x := 100", "return y + count", "func helper(x int)"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("missing %q in:\n%s", want, got)
 		}
 	}
 	// A naive textual rename would break the package; the scope-aware one keeps it type-correct.
-	if _, err := Plan(src, target, []Op{{Kind: OpFind, Symbol: "helper"}}); err != nil {
+	if _, err := Plan(view, target, []Op{{Kind: OpFind, Symbol: "helper"}}); err != nil {
 		t.Fatalf("the package no longer resolves: %v", err)
 	}
 }
@@ -154,23 +150,11 @@ func TestRenameParamRefusesCapture(t *testing.T) {
 // A4: a package-level rename reaches every file and every use.
 func TestRenamePackageSymbolAcrossFiles(t *testing.T) {
 	src, target, engine := fixture(t)
-	plan, err := Plan(src, target, []Op{{Kind: OpRename, Symbol: "helper", NewName: "render"}})
-	if err != nil {
-		t.Fatalf("plan: %v", err)
-	}
-	if len(plan.Changes) != 2 {
-		t.Fatalf("rename touched %d files, want 2: %+v", len(plan.Changes), plan.Changes)
-	}
-	if _, err := engine.Commit(context.Background(), editing.Plan{
-		Actor: editing.Actor{Session: "s"}, Tool: "edit_go", Changes: plan.Changes,
-		Validate: []editing.Validator{editing.GoTypes()},
-	}); err != nil {
-		t.Fatalf("commit: %v", err)
-	}
-	if got := readFile(t, filepath.Join(filepath.Dir(target), "b.go")); strings.Count(got, "render(") != 2 {
+	view := checkUpdate(t, src, target, engine, 2, Op{Kind: OpRename, Symbol: "helper", NewName: "render"})
+	if got := view.text(t, filepath.Join(filepath.Dir(target), "b.go")); strings.Count(got, "render(") != 2 {
 		t.Fatalf("call sites not renamed:\n%s", got)
 	}
-	if got := readFile(t, target); !strings.Contains(got, "func render(x int)") {
+	if got := view.text(t, target); !strings.Contains(got, "func render(x int)") {
 		t.Fatalf("declaration not renamed:\n%s", got)
 	}
 }
@@ -178,13 +162,11 @@ func TestRenamePackageSymbolAcrossFiles(t *testing.T) {
 // A5: an added import and a body that uses it pass the type check.
 func TestAddImportAndUseIt(t *testing.T) {
 	src, target, engine := fixture(t)
-	if _, err := commit(t, src, target, engine,
+	view := checkUpdate(t, src, target, engine, 1,
 		Op{Kind: OpAddImport, ImportPath: "strings"},
 		Op{Kind: OpReplaceBody, Symbol: "helper", Text: "{ return strings.Repeat(fmt.Sprint(x), 1) }"},
-	); err != nil {
-		t.Fatalf("commit: %v", err)
-	}
-	if got := readFile(t, target); !strings.Contains(got, `"strings"`) {
+	)
+	if got := view.text(t, target); !strings.Contains(got, `"strings"`) {
 		t.Fatalf("import missing:\n%s", got)
 	}
 }
@@ -248,14 +230,12 @@ func use() int {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := commit(t, dirSource{root: root}, filepath.Join(root, "a.go"), engine,
-		Op{Kind: OpRename, Symbol: "(*T).Foo", NewName: "Bar"}); err != nil {
-		t.Fatalf("commit: %v", err)
-	}
-	if got := readFile(t, filepath.Join(root, "a.go")); !strings.Contains(got, "func (t *T) Bar()") {
+	view := checkUpdate(t, dirSource{root: root}, filepath.Join(root, "a.go"), engine, 2,
+		Op{Kind: OpRename, Symbol: "(*T).Foo", NewName: "Bar"})
+	if got := view.text(t, filepath.Join(root, "a.go")); !strings.Contains(got, "func (t *T) Bar()") {
 		t.Fatalf("declaration not renamed:\n%s", got)
 	}
-	if got := readFile(t, filepath.Join(root, "b.go")); !strings.Contains(got, "t.Bar()") {
+	if got := view.text(t, filepath.Join(root, "b.go")); !strings.Contains(got, "t.Bar()") {
 		t.Fatalf("call site not renamed:\n%s", got)
 	}
 }
@@ -278,22 +258,28 @@ type Config struct {
 	}
 	src := dirSource{root: root}
 	target := filepath.Join(root, "a.go")
-	if _, err := commit(t, src, target, engine, Op{Kind: OpAddMember, Symbol: "Config", Name: "Size", Text: "Size int"}); err != nil {
-		t.Fatalf("add: %v", err)
+	// A refused update leaves no new disk base. Re-plan each growing prefix
+	// there, but continue to exercise three successive writes where supported.
+	ops := []Op{
+		{Kind: OpAddMember, Symbol: "Config", Name: "Size", Text: "Size int"},
+		{Kind: OpReplaceMember, Symbol: "Config", Name: "Size", Text: "Size int64"},
+		{Kind: OpRemoveMember, Symbol: "Config", Name: "Name"},
 	}
-	if got := readFile(t, target); !strings.Contains(got, "\tName string\n\tSize int\n") {
+	step := func(i int) string {
+		t.Helper()
+		start := i
+		if !hasExchange {
+			start = 0
+		}
+		return checkUpdate(t, src, target, engine, 1, ops[start:i+1]...).text(t, target)
+	}
+	if got := step(0); !strings.Contains(got, "\tName string\n\tSize int\n") {
 		t.Fatalf("member not added:\n%s", got)
 	}
-	if _, err := commit(t, src, target, engine, Op{Kind: OpReplaceMember, Symbol: "Config", Name: "Size", Text: "Size int64"}); err != nil {
-		t.Fatalf("replace: %v", err)
-	}
-	if got := readFile(t, target); !strings.Contains(got, "\tSize int64\n") {
+	if got := step(1); !strings.Contains(got, "\tSize int64\n") {
 		t.Fatalf("member not replaced:\n%s", got)
 	}
-	if _, err := commit(t, src, target, engine, Op{Kind: OpRemoveMember, Symbol: "Config", Name: "Name"}); err != nil {
-		t.Fatalf("remove: %v", err)
-	}
-	if got := readFile(t, target); strings.Contains(got, "Name string") || !strings.Contains(got, "\tSize int64\n") {
+	if got := step(2); strings.Contains(got, "Name string") || !strings.Contains(got, "\tSize int64\n") {
 		t.Fatalf("member not removed cleanly:\n%s", got)
 	}
 }

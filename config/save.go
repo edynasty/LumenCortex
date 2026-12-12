@@ -44,7 +44,10 @@ var ErrSaveUnpublished = safefs.ErrSaveUnpublished
 // or the new file, never a mix, and a failure removes the temporary file. A writer that bypasses
 // Save is caught by the digest check but can still race the rename itself.
 //
-// It returns the digest of the written file.
+// It returns the digest of the written file. For a non-enrolled Windows document
+// this confirms a file flush and same-directory write-through move, not POSIX
+// directory fsync or protection against a power loss. Managed saves retain their
+// separate, stricter durability requirement.
 func Save(path string, cfg File, expectedDigest string) (string, error) {
 	return saveConfig(path, cfg, expectedDigest, false)
 }
@@ -114,7 +117,7 @@ func saveConfigOnce(path string, cfg File, expectedDigest string, legacyMigratio
 		}
 		return q.Target, nil
 	}
-	p, err = safefs.PublishDocument(p, raw)
+	p, err = safefs.PublishPlainConfig(p, raw)
 	if err != nil {
 		return "", err
 	}
