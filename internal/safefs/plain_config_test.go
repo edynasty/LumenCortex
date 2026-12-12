@@ -2,6 +2,7 @@ package safefs
 
 import (
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -47,7 +48,8 @@ func TestPlainConfigMoveOutcomes(t *testing.T) {
 					if staged == nil || moved || replace != (p.Expected != "") || filepath.Join(parent.Name(), to) != path {
 						t.Fatal("incorrect flush, move, target or replacement policy")
 					}
-					if _, err := staged.Stat(); !errors.Is(err, os.ErrClosed) {
+					// Seek uses Go's closed-file check on both Unix and Windows.
+					if _, err := staged.Seek(0, io.SeekCurrent); !errors.Is(err, os.ErrClosed) {
 						t.Fatalf("staging file was not closed: %v", err)
 					}
 					moved = true
