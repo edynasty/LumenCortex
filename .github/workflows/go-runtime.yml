@@ -19,6 +19,11 @@ on:
         description: Exact 40-hex commit SHA to verify on the dispatched ref
         required: true
         type: string
+      run_native_qualification:
+        description: 'MP-01 only: manually request this exact Neon-approved C2 on the qualification ref'
+        required: false
+        default: false
+        type: boolean
       run_windows_process:
         description: Also run native Windows process-tree and stale-owner checks
         required: false
@@ -34,6 +39,7 @@ concurrency:
 
 jobs:
   test:
+    if: ${{ !startsWith(github.ref, 'refs/heads/qualification/') && !startsWith(github.head_ref, 'qualification/') && !inputs.run_native_qualification }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -53,7 +59,7 @@ jobs:
             echo "::error::dispatched ref tip ($ACTUAL_SHA) does not match candidate_sha ($EXPECTED_SHA)"
             exit 1
           fi
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: ${{ github.event_name == 'workflow_dispatch' && github.sha || '' }}
           persist-credentials: false
@@ -72,9 +78,9 @@ jobs:
             echo "::error::checked-out HEAD does not match candidate_sha"
             exit 1
           fi
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@4dc6199c7b1a012772edbd06daecab0f50c9053c
         with:
-          go-version: '1.27.x'
+          go-version: '1.27.4'
           cache: true
       - run: go mod download
       - run: go test -count=1 -timeout=30m ./...
@@ -92,7 +98,7 @@ jobs:
             jq -c 'select(.Action == "pass" or .Action == "fail" or .Action == "skip" or .Action == "output" or .Action == "build-output")'
 
   windows-process:
-    if: github.event_name == 'workflow_dispatch' && inputs.run_windows_process
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_windows_process && !startsWith(github.ref, 'refs/heads/qualification/') && !startsWith(github.head_ref, 'qualification/') && !inputs.run_native_qualification }}
     runs-on: windows-2022
     timeout-minutes: 15
     steps:
@@ -104,13 +110,13 @@ jobs:
           if ($env:EXPECTED_SHA -cnotmatch '^[a-f0-9]{40}$' -or $env:EXPECTED_SHA -cne $env:GITHUB_SHA) {
             throw "Dispatch must name the exact 40-hex candidate SHA for the dispatched ref (expected=$($env:EXPECTED_SHA) actual=$($env:GITHUB_SHA))."
           }
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@4dc6199c7b1a012772edbd06daecab0f50c9053c
         with:
-          go-version: '1.27.x'
+          go-version: '1.27.4'
           cache: false
       - name: Native Windows process tree and stale-owner checks
         shell: pwsh
@@ -126,3 +132,691 @@ jobs:
           foreach ($name in $tests) {
             if (@($events | Where-Object { $_.Test -ceq $name -and $_.Action -ceq 'pass' }).Count -ne 1) { throw "Missing PASS: $name" }
           }
+
+  native-qualification:
+    name: mp01-${{ matrix.key }}
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'edynasty/LumenCortex' &&
+      github.ref == 'refs/heads/qualification/core-unified-native-acceptance-20261212-v4' &&
+      inputs.run_native_qualification && !inputs.run_windows_process &&
+      inputs.candidate_sha == github.sha
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {key: darwin-arm64, label: macos-26, goos: darwin, arch: arm64}
+          - {key: linux-amd64, label: ubuntu-26.04, goos: linux, arch: amd64}
+          - {key: windows-amd64, label: windows-2022, goos: windows, arch: amd64}
+    runs-on: ${{ matrix.label }}
+    timeout-minutes: 210
+    env:
+      MP_KEY: ${{ matrix.key }}
+      MP_LABEL: ${{ matrix.label }}
+      MP_GOOS: ${{ matrix.goos }}
+      MP_ARCH: ${{ matrix.arch }}
+      MP_WF_SHA: ${{ github.workflow_sha }}
+      MP_WF_REF: ${{ github.workflow_ref }}
+      MP_CANDIDATE: ${{ inputs.candidate_sha }}
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+      GOTOOLCHAIN: local
+      GOWORK: 'off'
+      CGO_ENABLED: '1'
+      GOFLAGS: '-mod=readonly'
+    steps:
+      - name: Bind exact run attempt and native job
+        id: bind
+        env:
+          READ_JOBS: ${{ github.token }}
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then py=python; else py=python3; fi
+          exec "$py" - <<'MP01_PY'
+          import http.client, os, json, platform, re, time, urllib.request, urllib.error
+          from pathlib import Path
+          e=os.environ
+          p=Path(e['RUNNER_TEMP'])/'mp01'
+          p.mkdir()
+          for f in ('raw.jsonl','exit_codes.jsonl','skips.jsonl','stdout','stderr'):
+              (p/f).touch()
+          for f in ('inventory','skip_reconciliation'):
+              (p/(f+'.json')).write_text('{"status":"NOT_RUN"}\n')
+          meta={k:e.get(k) for k in ('GITHUB_REPOSITORY','GITHUB_REPOSITORY_ID','GITHUB_RUN_ID',
+                'GITHUB_RUN_ATTEMPT','GITHUB_SHA','GITHUB_REF','GITHUB_JOB','RUNNER_NAME','RUNNER_OS',
+                'RUNNER_ARCH','ImageOS','ImageVersion','MP_KEY','MP_LABEL','MP_CANDIDATE','MP_WF_REF','MP_WF_SHA')}
+          meta.update(kernel=platform.release(),platform=platform.platform(),machine=platform.machine(),
+                      numeric_job_id=None,lookups=[],L2='NOT_RUN/HOLD')
+          def save():
+              (p/'identity.json').write_text(json.dumps(meta,indent=2)+'\n')
+          def need(ok,msg):
+              if not ok: raise SystemExit('HOLD: '+msg)
+          save()
+          repo='edynasty/LumenCortex'
+          run,attempt=e['GITHUB_RUN_ID'],e['GITHUB_RUN_ATTEMPT']
+          need(e['GITHUB_REPOSITORY_ID']=='1336806354' and e['GITHUB_REPOSITORY']==repo,'repository')
+          need(all(re.fullmatch('[1-9][0-9]*',x) for x in (run,attempt)),'run identity')
+          need(re.fullmatch('[0-9a-f]{40}',e['GITHUB_SHA']) and
+               e['GITHUB_SHA']==e['MP_CANDIDATE']==e['MP_WF_SHA'],'candidate identity')
+          base=f'https://api.github.com/repos/{repo}/actions'
+          url=f'{base}/runs/{run}/attempts/{attempt}/jobs?per_page=100'
+          req=urllib.request.Request(url,headers={'Authorization':'Bearer '+e['READ_JOBS'],
+              'Accept':'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28',
+              'User-Agent':'LumenCortex-MP01-JobBinding'})
+          # Never forward the Actions token or accept a binding from a redirected endpoint.
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*args): return None
+          client=urllib.request.build_opener(NoRedirect)
+          def lookup():
+              try:
+                  with client.open(req,timeout=15) as response:
+                      need(response.geturl()==url,'Jobs endpoint')
+                      data=json.load(response)
+              except urllib.error.HTTPError as exc:
+                  if exc.code==429 or 500<=exc.code<=599: return None,'HTTP '+str(exc.code)
+                  raise SystemExit('HOLD: Jobs HTTP '+str(exc.code)) from None
+              except (urllib.error.URLError,TimeoutError,ConnectionError,http.client.IncompleteRead) as exc:
+                  return None,type(exc).__name__
+              need(isinstance(data,dict) and isinstance(data.get('jobs'),list),'Jobs response')
+              jobs=data['jobs']
+              need(data.get('total_count')==len(jobs) and len(jobs)<=100,'incomplete Jobs page')
+              need(all(isinstance(j,dict) and isinstance(j.get('name'),str) for j in jobs),'missing job name')
+              matches=[j for j in jobs if j['name']=='mp01-'+e['MP_KEY']]
+              if not matches: return None,'not visible yet'
+              need(len(matches)==1,'ambiguous job')
+              j=matches[0]
+              need(all(type(j.get(k)) is int and j[k]>0 for k in ('id','run_id','run_attempt','runner_id')),'numeric identity')
+              need(j['run_id']==int(run) and j['run_attempt']==int(attempt) and j.get('head_sha')==e['GITHUB_SHA'],'run/attempt/SHA')
+              need(j.get('url')==base+'/jobs/'+str(j['id']) and j.get('run_url')==base+'/runs/'+run,'repository or job URL')
+              need(e['RUNNER_NAME'] and j.get('runner_name')==e['RUNNER_NAME'] and
+                   isinstance(j.get('labels'),list) and e['MP_LABEL'] in j['labels'],'runner or label')
+              return j,'bound'
+          for index in range(5):
+              row,reason=lookup()
+              meta['lookups'].append(dict(attempt=index+1,result=reason))
+              save()
+              if row: break
+              if index<4: time.sleep(index+2)
+          else: raise SystemExit('HOLD: Jobs binding budget exhausted')
+          meta.update(numeric_job_id=row['id'],job_name=row['name'],runner_id=row['runner_id'])
+          save()
+          with open(e['GITHUB_OUTPUT'],'a') as out:
+              print('job_id='+str(row['id']),file=out)
+
+          MP01_PY
+
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        id: checkout
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: actions/setup-go@4dc6199c7b1a012772edbd06daecab0f50c9053c
+        id: setup_go
+        with:
+          go-version: '1.27.4'
+          check-latest: false
+          cache: false
+
+      - name: L0 native preflight and compilation only
+        id: static
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then py=python; else py=python3; fi
+          exec "$py" - <<'MP01_PY'
+          import os, sys, json, hashlib, shutil, subprocess, platform, stat, textwrap, time
+          from pathlib import Path
+          e = os.environ
+          tmp = Path(e['RUNNER_TEMP'])
+          p = tmp / 'mp01'
+          wf = '.github/workflows/go-runtime.yml'
+          def save(name,v):
+              (p/name).write_text(json.dumps(v,ensure_ascii=True,indent=2)+'\n')
+          def need(b,reason):
+              if not b: raise SystemExit('HOLD: '+reason)
+          def cmd(key,*argv):
+              start=time.time()
+              with (p/(key+'.stdout')).open('wb') as out,(p/(key+'.stderr')).open('wb') as err:
+                  proc=subprocess.run(argv,stdout=out,stderr=err)
+              record=dict(key=key,argv=argv,exit=proc.returncode,start=start,end=time.time(),type='static')
+              with (p/'exit_codes.jsonl').open('a') as f: print(json.dumps(record),file=f)
+              need(proc.returncode==0,key)
+              return (p/(key+'.stdout')).read_text(encoding='utf-8',errors='replace').strip()
+          head=cmd('head','git','rev-parse','HEAD')
+          tree=cmd('tree','git','rev-parse','HEAD^{tree}')
+          parent=cmd('parent','git','show','-s','--format=%P','HEAD')
+          pt=cmd('parent_tree','git','rev-parse','HEAD~1^{tree}')
+          base=cmd('base','git','rev-parse','HEAD~2')
+          blob=cmd('workflow_blob','git','rev-parse','HEAD:'+wf)
+          actual=cmd('workflow_file','git','hash-object','--no-filters',wf)
+          save('source.json',dict(qualification='C2-R3',source_checkpoint='C1-R1',head=head,tree=tree,parent=parent,parent_tree=pt,base=base,workflow=wf,blob=blob,disk_blob=actual,
+              workflow_sha=e['MP_WF_SHA'],workflow_ref=e['MP_WF_REF'],workflow_sha256=hashlib.sha256(Path(wf).read_bytes()).hexdigest(),
+              go_mod=hashlib.sha256(Path('go.mod').read_bytes()).hexdigest(),go_sum=hashlib.sha256(Path('go.sum').read_bytes()).hexdigest()))
+          need(head==e['MP_CANDIDATE']==e['GITHUB_SHA']==e['MP_WF_SHA'] and actual==blob,'checkout/workflow')
+          need(e['GITHUB_REF']=='refs/heads/qualification/core-unified-native-acceptance-20261212-v4' and e['MP_WF_REF']==e['GITHUB_REPOSITORY']+'/'+wf+'@'+e['GITHUB_REF'],'ref')
+          need(parent=='f0a443e79c067700600bfdaf552c680f1c970cf1' and pt=='49fab15829be876f210c5d7082b819c4e6ca2d2c' and base=='72da35a5b756fa2e78fcb032bbb805d8e1a1c7f0' and cmd('parent_parent','git','show','-s','--format=%P','HEAD~1')==base,'C1-R1')
+          need(cmd('delta','git','diff','--name-status',parent,head)=='M\t'+wf,'delta')
+          cmd('parity','git','diff','--exit-code',parent,head,'--','.',':(exclude,top)'+wf)
+          need(not cmd('clean','git','status','--porcelain'),'dirty checkout')
+          osname=e['MP_GOOS']
+          arch=e['MP_ARCH']
+          native={'arm64':'arm64','aarch64':'arm64','amd64':'amd64','x86_64':'amd64'}
+          cap={'os':platform.system().lower(),'machine':platform.machine().lower(),'image':e.get('ImageVersion'),
+              'label':e['MP_LABEL'],'L2':'NOT_RUN/HOLD','darwin_seatbelt':'NOT_RUN/HOLD','windows_job_objects':'NOT_RUN/HOLD'}
+          if osname=='linux':
+              def inspect(path):
+                  try: return Path(path).read_text().strip()
+                  except OSError as ex: return str(ex)
+              choices=[e.pop('XDG_RUNTIME_DIR',''), '/run/user/'+str(os.getuid())]
+              for path in choices:
+                  try:
+                      st=os.lstat(path)
+                      if os.path.isabs(path) and stat.S_ISDIR(st.st_mode) and st.st_uid==os.getuid():
+                          e['XDG_RUNTIME_DIR']=path
+                          break
+                  except OSError: pass
+              cap.update(uid=os.getuid(),xdg_candidates=choices,xdg_runtime=e.get('XDG_RUNTIME_DIR'),
+                 xdg_dependent='NOT_RUN/HOLD' if not e.get('XDG_RUNTIME_DIR') else 'owned directory only',
+                 bwrap=shutil.which('bwrap'),cgroup=inspect('/proc/self/cgroup'),controllers=inspect('/sys/fs/cgroup/cgroup.controllers'),
+                 namespaces=inspect('/proc/sys/user/max_user_namespaces'),apparmor=inspect('/proc/sys/kernel/apparmor_restrict_unprivileged_userns'),
+                 standard_L2='NOT_RUN/HOLD',production_host_L2='NOT_RUN/HOLD')
+          save('capabilities.json',cap)
+          need(cap['os']==osname and native.get(cap['machine'])==arch and cap['image'],'native tuple/ImageVersion')
+          need(e['RUNNER_ARCH']==('ARM64' if arch=='arm64' else 'X64'),'runner arch')
+          cache=tmp/'mp01-tools'
+          cache.mkdir()
+          e.update(GOMODCACHE=str(cache/'mod'),GOCACHE=str(cache/'build'))
+          g=json.loads(cmd('go_env','go','env','-json','GOVERSION','GOOS','GOARCH','GOHOSTOS','GOHOSTARCH','GOTOOLCHAIN','CGO_ENABLED','CC','GOMODCACHE','GOCACHE'))
+          cmd('go_version','go','version')
+          cmd('compiler',g['CC'],'--version')
+          need(g['GOVERSION']=='go1.27.4' and g['GOTOOLCHAIN']=='local' and g['CGO_ENABLED']=='1','Go/CGO')
+          need(g['GOHOSTOS']==g['GOOS']==osname and g['GOHOSTARCH']==g['GOARCH']==arch,'Go target')
+          bash=shutil.which('bash') if osname!='windows' else str(Path(e['ProgramFiles'])/'Git/bin/bash.exe')
+          pre=cmd('static_only',bash,'scripts/release-check.sh','--mode','local','--skip-tests')
+          need('PREFLIGHT_STATIC_ONLY: NOT_A_RELEASE_PASS' in pre,'static receipt')
+          cmd('dependencies','go','mod','download')
+          e['GOPROXY']='off'
+          cmd('module','go','mod','verify')
+          files=cmd('sources','git','ls-files','*.go').splitlines()
+          fmt=[]
+          for i in range(0,len(files),50):
+              fmt.extend(cmd('fmt_%04d'%i,'gofmt','-l',*files[i:i+50]).replace('\\','/').splitlines())
+          fmt=sorted(fmt)
+          digest=hashlib.sha256(('\n'.join(fmt)+'\n').encode()).hexdigest()
+          save('format.json',dict(paths=fmt,sha256=digest,expected='0085f9ab5f7e42a893824f19be818ae73bf7b8f2b6815a83434dc24b0cbaa310',historical=9,baseline_debt=13))
+          need(len(fmt)==22 and digest=='0085f9ab5f7e42a893824f19be818ae73bf7b8f2b6815a83434dc24b0cbaa310','format disposition changed')
+          cmd('build','go','build','./...')
+          cmd('vet','go','vet','./...')
+          cmd('compiled_list','go','list','-compiled','-test','-json','./...')
+          listing=cmd('packages','go','list','-f','{{.ImportPath}} {{join .TestGoFiles " "}} {{join .XTestGoFiles " "}}','./...')
+          pkgs={row.split()[0]:row.split()[1:] for row in listing.splitlines()}
+          save('packages.json',pkgs)
+          need(len(pkgs)==(56 if osname=='linux' else 55),'package inventory')
+          if osname!='windows':
+              race=cmd('packages_race','go','list','-race','-f','{{.ImportPath}} {{join .TestGoFiles " "}} {{join .XTestGoFiles " "}}','./...')
+              need(pkgs=={r.split()[0]:r.split()[1:] for r in race.splitlines()},'Normal/Race file applicability differs')
+          # A temporary standard-library parser reads declarations only. No Core imports,
+          # package initializers, TestMain or test binaries run during this inventory.
+          reader=cache/'declarations.go'
+          reader.write_text("""package main
+          import ("encoding/json"; "go/ast"; "go/parser"; "go/token"; "os"; "strings"; "unicode"; "unicode/utf8")
+          func main() {
+              var paths []string
+              data,err:=os.ReadFile(os.Args[1]); if err!=nil {panic(err)}
+              if err=json.Unmarshal(data,&paths); err!=nil {panic(err)}
+              tests:=map[string][]string{}
+              for _,path:=range paths {
+                  tree,err:=parser.ParseFile(token.NewFileSet(),path,nil,parser.SkipObjectResolution)
+                  if err!=nil {panic(err)}
+                  names:=[]string{}
+                  for _,node:=range tree.Decls {
+                      f,ok:=node.(*ast.FuncDecl); if !ok || f.Recv!=nil {continue}
+                      name:=f.Name.Name
+                      if !strings.HasPrefix(name,"Test") || name=="TestMain" {continue}
+                      r,_:=utf8.DecodeRuneInString(name[4:])
+                      if !unicode.IsLower(r) {names=append(names,name)}
+                  }
+                  tests[path]=names
+              }
+              if err=json.NewEncoder(os.Stdout).Encode(tests); err!=nil {panic(err)}
+          }
+          """)
+          prefix='github.com/edynasty/LumenCortex/'
+          need(all(k.startswith(prefix) for k,v in pkgs.items() if v),'module path')
+          paths=sorted(f'{k[len(prefix):]}/{name}' for k,v in pkgs.items() for name in v)
+          need(len(paths)==len(set(paths)),'duplicate compiled file')
+          save('compiled_paths.json',paths)
+          declarations=json.loads(cmd('parse_tests','go','run',str(reader),str(p/'compiled_paths.json')))
+          need(sorted(declarations)==paths,'declaration file coverage')
+          save('declarations.json',declarations)
+          bins=cache/'bin'
+          bins.mkdir()
+          suffix='.test.exe' if osname=='windows' else '.test'
+          wanted=sorted(pkg.rsplit('/',1)[-1]+suffix for pkg,tests in pkgs.items() if tests)
+          need(len(wanted)==len(set(wanted)),'duplicate binary names')
+          cmd('compile','go','test','-c','-o',str(bins)+os.sep,'./...')
+          actual=sorted(x.name for x in bins.iterdir() if x.is_file() and x.stat().st_size>0)
+          save('compile.json',dict(expected=wanted,actual=actual,result_type='COMPILE_ONLY'))
+          need(wanted==actual,'compile inventory')
+          need(not cmd('post_static','git','status','--porcelain'),'tracked or untracked source drift')
+          save('static_result.json',dict(status='STATIC_ONLY_NOT_RELEASE',tree=tree,head=head))
+
+          MP01_PY
+
+      - name: L1 behavioral batches and L3 native projections
+        id: behavior
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then py=python; else py=python3; fi
+          exec "$py" - <<'MP01_PY'
+          import hashlib, json, os, re, shutil, subprocess, time
+          from pathlib import Path
+          from collections import defaultdict
+          e=os.environ
+          tmp=Path(e['RUNNER_TEMP'])
+          p=tmp/'mp01'
+          wf=Path('.github/workflows/go-runtime.yml')
+          src=json.loads((p/'source.json').read_text())
+          def need(ok,msg):
+              if not ok: raise SystemExit('HOLD: '+msg)
+          def dump(path,v):
+              path.write_text(json.dumps(v,sort_keys=True,indent=2)+'\n')
+          need(hashlib.sha256(wf.read_bytes()).hexdigest()==src['workflow_sha256'],'workflow drift')
+          osname=e['MP_GOOS']
+          modes=['Normal'] if osname=='windows' else ['Normal','Race']
+          prefix='github.com/edynasty/LumenCortex/'
+          pkgs=json.loads((p/'packages.json').read_text())
+          declarations=json.loads((p/'declarations.json').read_text())
+          compiled={pkg[len(prefix):]+'/'+base for pkg,files in pkgs.items() for base in files}
+          need(compiled==set(declarations),'incomplete compiled test declarations')
+          # Compile applicability is the union of positive and explicitly withheld rows
+          # for a file; execution is decided separately for each (OS, file, parent).
+          policy={
+              'HP-G18-PLATFORM-SCOPE':('hostclient/ipc_test.go','NOT_APPLICABLE_NOT_PASS'),
+              'WINDOWS_SYMLINK_SKIP_ON_C1':('config/merge_test.go','NOT_RUN/HOLD'),
+              'UNIX_PATH_TEST_FIXTURE_ON_C1':('config/presets_test.go','NOT_RUN/HOLD')}
+          selected=defaultdict(dict)
+          excluded=[]
+          seen=set()
+          applies=defaultdict(set)
+          decisions=set()
+          for line in wf.read_text(encoding='utf-8').splitlines():
+              if not line.startswith(('# MP01 ','# MP01-EXCLUDE ')): continue
+              fields=line.split()
+              need(len(fields)>=6,'invalid row')
+              _,kind,file,x,y,*names=fields
+              omit=kind=='MP01-EXCLUDE'
+              targets=(x if omit else y).split(',')
+              need(set(targets)<={'darwin','linux','windows'} and len(targets)==len(set(targets)),'OS list')
+              need(re.fullmatch(r'[a-zA-Z0-9_./-]+_test\.go',file) and '..' not in file and not file.startswith('/') and
+                   '/' in file and all(re.fullmatch(r'Test[A-Za-z0-9_]+',n) and n!='TestMain' for n in names),'bad entry')
+              pkg,base=file.rsplit('/',1)
+              if omit:
+                  need(targets==['windows'] and y in policy and policy[y][0]==file,'invalid exclusion policy')
+              else:
+                  need(x in ('1','13'),'lane')
+              applies[file].update(targets)
+              for name in names:
+                  for target in targets:
+                      key=target,pkg,name
+                      need(key not in seen,'duplicate or overlapping decision: '+name)
+                      seen.add(key)
+                  if osname not in targets: continue
+                  need(file in compiled and name in declarations[file],'unknown or uncompiled test: '+file+'::'+name)
+                  decisions.add((file,name))
+                  if omit:
+                      excluded.append(dict(file=file,name=name,os=osname,reason=y,status=policy[y][1],disposition=policy[y][1]+': '+y))
+                  else:
+                      selected[pkg][name]={'file':file,'L3':x=='13'}
+          for file,targets in applies.items():
+              need((osname in targets)==(file in compiled),'build applicability: '+file)
+          parents=[(file,n) for file,names in declarations.items() for n in names]
+          need(len(parents)==len({(f.rsplit('/',1)[0],n) for f,n in parents}),'ambiguous compiled parent')
+          held=[dict(file=f,name=n,status='NOT_RUN/HOLD') for f,n in sorted(parents) if (f,n) not in decisions]
+          count=sum(map(len,selected.values()))
+          need(len(parents)==count+len(excluded)+len(held),'unreconciled parents')
+          need(len(applies)==110 and len(selected)==28 and count==(435 if osname=='windows' else 464),'bounded set size')
+          need(len(excluded)==(5 if osname=='windows' else 0),'exclusion count')
+          need(sum(e['L3'] for group in selected.values() for e in group.values())==(10 if osname=='windows' else 34),'L3 size')
+          go=shutil.which('go')
+          def plan(pkg,mode,batch):
+              pattern='^('+'|'.join(re.escape(n) for n in batch)+')$'
+              argv=[go,'test','-json','-count=1','-timeout='+('45m' if mode=='Race' else '30m')]
+              if mode=='Race': argv.append('-race')
+              argv+=['-run',pattern,'./'+pkg]
+              size=len(pattern.encode('utf-8'))
+              # Every argument except the absolute executable is an ASCII token with no spaces or quotes.
+              # Include quoted executable and NUL. Bound all-quoted form as well; no cmd.exe layer.
+              units=1+len(subprocess.list2cmdline(argv).encode('utf-16-le'))//2
+              bound=units+2*len(argv)
+              if len(batch)>150 or size>8192 or (osname=='windows' and bound>=30000): return None
+              return dict(pkg=prefix+pkg,mode=mode,names=batch,argv=argv,selector_bytes=size,argv_utf16_bound=bound)
+          batches=[]
+          for mode in modes:
+              for pkg,entries in sorted(selected.items()):
+                  current=[]
+                  for n in sorted(entries,key=lambda s:s.encode()):
+                      if not plan(pkg,mode,current+[n]):
+                          need(current,'unrepresentable selector')
+                          batches.append(plan(pkg,mode,current))
+                          current=[]
+                      current.append(n)
+                      need(plan(pkg,mode,current),'single entry oversized')
+                  if current: batches.append(plan(pkg,mode,current))
+          need(len(batches)==28*len(modes) and all(batches),'invalid batch')
+          dump(p/'inventory.json',dict(status='BOUNDED_POSITIVE_SET_ONLY',entries=selected,batches=batches,
+               exclusions=excluded,held=held,compiled_parent_count=len(parents),selected_count=count,expected_skips=0,
+               discovery='Go Test parents; TestMain is setup, not a selected test',
+               qualification='C2-R3',source_commit=src['parent'],source_tree=src['parent_tree'],workflow_blob=src['blob'],
+               modes=modes,tree=src['tree'],source=src['head'],L3='same events, project by file; not additional invocations',
+               unlisted='NOT_RUN/HOLD',L2='NOT_RUN/HOLD',windows_ipc='NOT_APPLICABLE_NOT_PASS: HP-G18-PLATFORM-SCOPE',
+               windows_full_cgo_race='PROVISIONAL_NOT_RUN',subtests='complete descendants; independent reconciliation required'))
+          tools=tmp/'mp01-tools'
+          # Preserve only preexisting, correctly owned XDG runtime directories. All other profiles are private.
+          env={k:v for k,v in e.items() if not k.startswith(('LC_','LCX_','GITHUB_','ACTIONS_','INPUT_','MP_'))}
+          env.update(GOPROXY='off',GOMODCACHE=str(tools/'mod'),GOCACHE=str(tools/'build'))
+          if osname=='linux':
+              env.pop('XDG_RUNTIME_DIR',None)
+              cap=json.loads((p/'capabilities.json').read_text())
+              x=cap.get('xdg_runtime')
+              if x and Path(x).is_dir() and not Path(x).is_symlink() and os.stat(x).st_uid==os.getuid():
+                  env['XDG_RUNTIME_DIR']=x
+              dump(p/'linux_behavior_capability.json',dict(runtime=env.get('XDG_RUNTIME_DIR'),
+                   dependent='NOT_RUN/HOLD' if not env.get('XDG_RUNTIME_DIR') else 'directory only',L2='NOT_RUN/HOLD'))
+          if osname=='windows':
+              # Direct .NET ArgumentList, no string command evaluation; the JSON argv is generated above.
+              wrapper=tools/'native.ps1'
+              wrapper.write_text("""$ErrorActionPreference = 'Stop'
+              $a = Get-Content -LiteralPath $args[0] -Raw | ConvertFrom-Json
+              $psi = [System.Diagnostics.ProcessStartInfo]::new()
+              $psi.FileName = $a.argv[0]
+              $psi.UseShellExecute = $false
+              foreach ($word in $a.argv[1..($a.argv.Count-1)]) { $psi.ArgumentList.Add($word) }
+              $proc = [System.Diagnostics.Process]::Start($psi)
+              $proc.WaitForExit()
+              exit $proc.ExitCode
+              """)
+          failed=[]
+          for i,batch in enumerate(batches):
+              key='%s-%03d'%(batch['mode'],i)
+              job=p/key
+              job.mkdir()
+              dump(job/'argv.json',batch)
+              profile=tools/key
+              for var in ('HOME','XDG_CONFIG_HOME','XDG_DATA_HOME','XDG_STATE_HOME','XDG_CACHE_HOME','TMPDIR'):
+                  d=profile/var
+                  d.mkdir(parents=True)
+                  env[var]=str(d)
+              env.update(USERPROFILE=env['HOME'],APPDATA=env['XDG_CONFIG_HOME'],LOCALAPPDATA=env['XDG_DATA_HOME'],
+                  TEMP=env['TMPDIR'],TMP=env['TMPDIR'])
+              argv=batch['argv']
+              if osname=='windows':
+                  argv=['pwsh','-NoLogo','-NoProfile','-NonInteractive','-File',str(wrapper),str(job/'argv.json')]
+              t=time.time()
+              with (job/'stdout').open('wb') as out,(job/'stderr').open('wb') as err:
+                  rc=subprocess.run(argv,stdout=out,stderr=err,env=env,shell=False).returncode
+              rec={'key':key,'argv':argv,'exit':rc,'start':t,'end':time.time(),'mode':batch['mode'],'type':'go-test'}
+              with (p/'exit_codes.jsonl').open('a') as f: print(json.dumps(rec),file=f)
+              shutil.copyfile(job/'stdout',job/'raw.jsonl')
+              # The finalizer frames the derived aggregate once, leaving raw bytes intact.
+              if rc: failed.append([key,rc])
+          dump(p/'execution.json',dict(qualification='C2-R3',checkout=src['head'],source_commit=src['parent'],
+               source_tree=src['parent_tree'],workflow_blob=src['blob'],failures=failed,attempted=len(batches),
+               admission='HOLD_PENDING_INDEPENDENT_RECONCILIATION'))
+          need(not failed,'command failures; see raw evidence')
+
+          MP01_PY
+
+      - name: Finalize original evidence even on failure
+        if: always()
+        env:
+          BIND_STATUS: ${{ steps.bind.outcome }}
+          CHECKOUT_STATUS: ${{ steps.checkout.outcome }}
+          SETUP_GO_STATUS: ${{ steps.setup_go.outcome }}
+          STATIC_STATUS: ${{ steps.static.outcome }}
+          BEHAVIOR_STATUS: ${{ steps.behavior.outcome }}
+          JOB_STATUS: ${{ job.status }}
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then py=python; else py=python3; fi
+          exec "$py" - <<'MP01_PY'
+          import os,json,hashlib,subprocess,shutil
+          from pathlib import Path
+          e=os.environ
+          p=Path(e['RUNNER_TEMP'])/'mp01'
+          p.mkdir(exist_ok=True)
+          statuses=('BIND_STATUS','CHECKOUT_STATUS','SETUP_GO_STATUS','STATIC_STATUS','BEHAVIOR_STATUS','JOB_STATUS')
+          meta={k:e.get(k) for k in statuses+('MP_KEY','GITHUB_RUN_ID','GITHUB_RUN_ATTEMPT','GITHUB_SHA','MP_WF_SHA')}
+          issues=[k+': '+str(meta[k]) for k in statuses if meta[k]!='success']
+          meta.update(binding_ok=False,inventory_complete=False,inventory_sha256=None,issues=issues,
+                      status='INCOMPLETE/HOLD',admission='HOLD_PENDING_INDEPENDENT_RECONCILIATION')
+          def sha(f):
+              with f.open('rb') as fd:
+                  h=hashlib.sha256()
+                  for chunk in iter(lambda:fd.read(1048576),b''): h.update(chunk)
+                  return h.hexdigest()
+          def record(name):
+              try:
+                  value=json.loads((p/name).read_bytes())
+                  if isinstance(value,dict): return value
+              except (OSError,ValueError): pass
+              issues.append('missing or invalid '+name)
+              return {}
+          def write(name,data):
+              (p/name).write_text(json.dumps(data,indent=2)+'\n')
+          def emit(f,obj):
+              f.write(json.dumps(obj,ensure_ascii=True).encode('ascii')+b'\n')
+          try:
+              for name in ('stdout','stderr','exit_codes.jsonl','raw.jsonl','skips.jsonl'):
+                  (p/name).touch(exist_ok=True)
+              ident=record('identity.json')
+              source=record('source.json')
+              meta.update(qualification='C2-R3',source_commit=source.get('parent'),source_tree=source.get('parent_tree'),
+                          workflow_blob=source.get('blob'))
+              inv=record('inventory.json')
+              execution=record('execution.json')
+              if (p/'inventory.json').is_file(): meta['inventory_sha256']=sha(p/'inventory.json')
+              batches=inv.get('batches')
+              if (inv.get('status')=='BOUNDED_POSITIVE_SET_ONLY' and isinstance(batches,list) and batches
+                  and inv.get('source')==e.get('GITHUB_SHA') and inv.get('tree')==source.get('tree') and source.get('tree')):
+                  meta['inventory_complete']=True
+              else:
+                  issues.append('incomplete inventory')
+                  batches=[]
+              if execution.get('attempted')!=len(batches) or execution.get('failures')!=[]:
+                  issues.append('incomplete or failed execution')
+              if meta['CHECKOUT_STATUS']=='success':
+                  for k,argv in [('post_head',['git','rev-parse','HEAD']),('post_tree',['git','rev-parse','HEAD^{tree}']),
+                                 ('post_status',['git','status','--porcelain']),('post_blob',['git','hash-object','--no-filters','.github/workflows/go-runtime.yml'])]:
+                      v=subprocess.run(argv,capture_output=True)
+                      (p/(k+'.stdout')).write_bytes(v.stdout)
+                      (p/(k+'.stderr')).write_bytes(v.stderr)
+                      meta[k]=v.stdout.decode(errors='replace').strip() if not v.returncode else None
+                      with (p/'exit_codes.jsonl').open('ab') as f:
+                          emit(f,dict(key=k,argv=argv,exit=v.returncode,type='identity'))
+              meta['binding_ok']=bool(all(meta[k]=='success' for k in statuses[:4])
+                  and type(ident.get('numeric_job_id')) is int and ident['numeric_job_id']>0
+                  and all(ident.get(k)==e.get(k) and e.get(k) for k in ('GITHUB_RUN_ID','GITHUB_RUN_ATTEMPT','MP_KEY','GITHUB_SHA'))
+                  and meta.get('post_head')==source.get('head')==e.get('GITHUB_SHA')==e.get('MP_WF_SHA')==e.get('MP_CANDIDATE')
+                  and meta.get('post_tree')==source.get('tree') and source.get('tree') and meta.get('post_status')==''
+                  and meta.get('post_blob')==source.get('blob') and source.get('blob'))
+              if not meta['binding_ok']: issues.append('source or job binding incomplete')
+              for name in ('stdout','stderr'):
+                  with (p/name).open('wb') as out:
+                      for f in sorted(list(p.glob('*.'+name))+list(p.glob('*/'+name))):
+                          with f.open('rb') as inp: shutil.copyfileobj(inp,out)
+              expected={'%s-%03d'%(b['mode'],i):b for i,b in enumerate(batches)}
+              streams={s.parent.name:s for s in p.glob('*/raw.jsonl')}
+              if set(streams)!=set(expected): issues.append('missing or extra batch streams')
+              skips=bad=events=0
+              # Preserve per-batch bytes untouched, even if the last line lacks LF.
+              # This derived stream has a single schema and explicit batch and mode.
+              with (p/'raw.jsonl').open('wb') as joined,(p/'skips.jsonl').open('wb') as skipped:
+                  for key,raw in sorted(streams.items()):
+                      batch=expected.get(key,{})
+                      output=raw.parent/'stdout'
+                      if not output.is_file() or not raw.stat().st_size or sha(raw)!=sha(output):
+                          issues.append('empty or inconsistent stream: '+key)
+                      with raw.open('rb') as lines:
+                          for line in lines:
+                              try: ev=json.loads(line)
+                              except ValueError: ev=None
+                              if not isinstance(ev,dict) or not isinstance(ev.get('Action'),str) or not ev['Action']:
+                                  bad+=1
+                                  continue
+                              row=dict(batch=key,mode=batch.get('mode'),event=ev)
+                              emit(joined,row)
+                              events+=1
+                              if ev['Action']=='skip':
+                                  emit(skipped,row)
+                                  skips+=1
+              meta.update(events=events,skips=skips,malformed=bad)
+              if not events or bad or skips: issues.append('absent, malformed or skipped events')
+              write('skip_reconciliation.json',dict(skips=skips,malformed=bad,expected_skips=0,
+                  state='HOLD_OFFLINE_REVIEW_REQUIRED',source='skips.jsonl',skipped_is_pass=False))
+              if not issues: meta['status']='CAPTURED_PENDING_RECONCILIATION'
+          except Exception as exc:
+              issues.append('finalizer: '+type(exc).__name__)
+              raise
+          finally:
+              write('post.json',meta)
+              files=sorted(f for f in p.rglob('*') if f.is_file() and f!=p/'SHA256SUMS')
+              (p/'SHA256SUMS').write_bytes(''.join(sha(f)+'  '+f.relative_to(p).as_posix()+'\n' for f in files).encode())
+          if issues: raise SystemExit('HOLD: '+'; '.join(issues))
+
+          MP01_PY
+
+      - name: Preserve native evidence independent of outcome
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: core-qual-${{ github.run_id }}-a${{ github.run_attempt }}-j${{ steps.bind.outputs.job_id || 'unbound' }}-${{ matrix.key }}
+          path: ${{ runner.temp }}/mp01/
+          retention-days: 30
+          if-no-files-found: error
+          overwrite: false
+
+# Closed positive workload; selectors are never supplied by the dispatching user.
+# File, projection (1 or 13), OS applicability and whole-parent IDs. No other
+# parents, no subtest fragments, no negatives, no whole-package fallback.
+# Keep these lines here: the runner reads this verified workflow blob as data.
+# Unlisted workloads remain NOT_RUN/HOLD; neither CI success nor upload grants acceptance.
+# MP01 config/cache_cost_test.go 1 darwin,linux,windows TestStage2CacheCostRatesAreDeepCloned
+# MP01 config/cache_policy_test.go 1 darwin,linux,windows TestCachePolicyOptInRequiresAnthropicPackage TestCachePolicyWorkspaceOffClearsInheritedValue
+# MP01 config/catalog_membership_boundary_test.go 13 darwin,linux TestEngRem02OpaqueMembershipSave
+# MP01 config/catalog_three_p2_test.go 13 darwin,linux TestThreeP2SettledMembership TestThreeP2TrustObserverRetainsFence TestThreeP2TrustPendingObservation TestThreeP2TrustPendingWriteStorageFault TestThreeP2UnresolvedSave
+# MP01 config/effort_test.go 1 darwin,linux,windows TestSubagentMaxWorkspaceMayOnlyNarrowGlobal
+# MP01 config/merge_test.go 1 darwin,linux,windows TestConcurrencyIsReadFromTheGlobalFileOnly TestConcurrencyOutsideItsBoundsIsInvalid TestExecutionIsReadFromTheGlobalFileOnly TestExecutionShellTimeoutDefaultsAndClamp TestExplicitEmptyHeadersClearGlobalHeaders TestLSPIsReadFromTheGlobalFileOnly TestLoadGlobalOnlyAndNoWorkspace TestLoadWithoutAnyFile TestMalformedFilesAreErrorsNamingThePath TestMergeProviderSettings TestRedirectedProviderDoesNotInheritGlobalHeaders TestRetryCopiesAreIsolated TestTrustedModelReferencesMustResolve TestTrustedWorkspaceCannotRedirectGlobalCredentials TestTrustedWorkspaceMergesProvidersAndChecks TestUntrustedModelOutsideGlobalProvidersIsDropped TestUntrustedWorkspaceOnlyChoosesAmongGlobalModels TestWorkspaceCannotTrustItself TestWorkspaceEqualToGlobalDirIsNotAnOverride
+# MP01 config/merge_test.go 1 darwin,linux TestTrustUsesResolvedPaths
+# MP01-EXCLUDE config/merge_test.go windows WINDOWS_SYMLINK_SKIP_ON_C1 TestTrustUsesResolvedPaths
+# MP01 config/model_ref_bounds_test.go 1 darwin,linux,windows TestModelRefUTF8ByteBoundsEnforcedOnMultiByteCodepoints
+# MP01 config/presets_test.go 1 darwin,linux,windows TestAgentPresetsAreValidCatalogEntries TestAgentPresetsNameNoRemovedTool TestAgentPresetsReturnsFreshCopies TestOMPRoleModelsCapsTheList TestOMPRoleModelsConvertsRoles TestOMPRoleModelsMissingFileIsEmpty TestResolveAgentPresetsFillsModelsFromRoles TestResolveAgentPresetsWithoutOMPConfig
+# MP01 config/presets_test.go 1 darwin,linux TestOMPAgentDirHonorsTheEnvironment
+# MP01-EXCLUDE config/presets_test.go windows UNIX_PATH_TEST_FIXTURE_ON_C1 TestOMPAgentDirHonorsTheEnvironment
+# MP01 config/reasoning_test.go 1 darwin,linux,windows TestReasoningFormatIsCheckedOnTheMergedCatalog TestReasoningFormatIsValidatedPerPackage TestReasoningFormatsPerPackage
+# MP01 config/schema_test.go 1 darwin,linux,windows TestGoValidationMatchesSchema TestParseToleratesBOM TestSchemaInvalidFixtures TestSchemaValidFixtures TestUnknownKeysRejectedAtEveryLevel TestValidationErrorsDoNotLeakValues
+# MP01 evalapi/boundary_test.go 1 darwin,linux,windows TestBoundaryRejectsIncompleteStaleAndMismatchedProof
+# MP01 evalapi/evalapi_test.go 1 darwin,linux,windows TestBudgetMergeAndDefaults TestErrorsAreDistinct TestManifestDeclarations TestRequestCapabilities TestResultClassification TestRoles TestWireJSONRoundTrip
+# MP01 hostapi/contract_test.go 1 darwin,linux,windows TestCatalogIsConsistent TestContractPackagesImportOnlyTheStandardLibrary TestDTOsExposeNoCoreTypes TestSchemaMatchesTheDTOs TestUnknownEnumValuesAreConservative
+# MP01 hostapi/fixtures_test.go 1 darwin,linux,windows TestV1WireFixturesStillDecode
+# MP01 hostapi/ipc_allowlist_test.go 1 darwin,linux,windows TestIPCAllowlistCoversEntireCatalog TestMethodAvailableAt TestQuarantineCatalogIsReadOnly TestV13AddedCapabilitiesMatchFrozenSchemas TestV14AddedCapabilitiesMatchFrozenSchemas
+# MP01 hostclient/consumer_test.go 1 darwin,linux,windows TestConsumerOperationsDoNotFallBackOnOlderServers
+# MP01 hostclient/ipc_test.go 1 darwin,linux TestIPCTransportEnvelopeProxyImmunityNoAutoRetryAndStream TestIPCTransportPinsNegotiatedVersionAndRefreshesNamespace TestV13ClientMethodsRequireHostAPI13
+# MP01-EXCLUDE hostclient/ipc_test.go windows HP-G18-PLATFORM-SCOPE TestIPCTransportEnvelopeProxyImmunityNoAutoRetryAndStream TestIPCTransportPinsNegotiatedVersionAndRefreshesNamespace TestV13ClientMethodsRequireHostAPI13
+# MP01 hostclient/negotiation_test.go 1 darwin,linux,windows TestOldServerCannotSilentlyDropIntentLimits TestV12ServerCannotSilentlyDropDeleteExpect
+# MP01 hostclient/p3_opus_targeted_regression_test.go 1 darwin,linux,windows TestOpusP3ConfirmationIsFencedByGeneration TestOpusP3SharedRefreshLifecycleIsGenerationOwned TestOpusP3StitchedScanHoldsMissingIDUntilProven
+# MP01 hostclient/p3_publication_regression_test.go 1 darwin,linux,windows TestSolP3ApplyCannotCommitAfterGenerationAdvance TestSolP3MembershipCallbackFailureRemainsRetryable TestSolP3MembershipPrepareFencedOnReconnectAndStop TestSolP3MembershipProgressSharesPageBudget TestSolP3PartialMembershipDoesNotForgetDeletionBaseline
+# MP01 hostclient/reconciler_test.go 1 darwin,linux,windows TestReconcilerDegradedOnGapAndApplyFailureRecoversCleanly TestReconcilerGenerationDropPreventsStaleApply TestReconcilerSingleFlightDirtyCoalescing
+# MP01 hostclient/revalidator_test.go 1 darwin,linux,windows TestRevalidatorBudgetedRoundRobinAndMembershipDiff TestRevalidatorTriggerReconnectRefocusAndAuthHalt
+# MP01 hostclient/tracker_test.go 1 darwin,linux,windows TestBlockedPageDoesNotAdvance TestExpiryDoesNotUnlock TestNewerSchemaWithReusedIDResyncs TestOptionalUnknownRefreshes TestRequiredUnknownBlocksTheAppliedCursor TestScopedBindingMismatchResyncs TestStreamClassification TestSupersededRunStopIsStale TestUnclassifiedTypeIsConservative
+# MP01 internal/cognition/governor_test.go 1 darwin,linux,windows TestDeterministicGovernorPlanContainsOnlySafeActions TestGovernorAnalyzerMatchesNodeCandidateSemantics TestGovernorAnalyzerUsesAccessTelemetryWithoutChangingEvidence TestGovernorCuratorProducesBoundedPlanWithoutMutatingGraph TestGovernorDuplicateGroupsSkipArchivedAndCanonicalizedAliases TestGovernorValidatorProtectsEvidenceAndCanonicalGrade
+# MP01 internal/daemon/catalog_three_p2_test.go 13 darwin,linux TestThreeP2MembershipRPC
+# MP01 internal/daemon/p3_capacity_effect_regression_test.go 13 darwin,linux TestSolP3OpenDoesNotClaimPreEffectAfterEviction
+# MP01 internal/daemon/p3_idle_owner_regression_test.go 13 darwin,linux TestSolP3IdleSweepDoesNotCancelLateAdmittedRun
+# MP01 internal/daemon/p3_session_projection_regression_test.go 13 darwin,linux TestSolP3LegacyIPCSessionProjectionPreservesCanonicalReceipt
+# MP01 internal/daemon/p3_wp1_budgets_foreign_test.go 13 darwin,linux TestP3WP1DaemonMemoryCapAdmissionBackpressure TestP3WP1DaemonStreamCapBackpressure TestP3WP1DaemonWorkspaceCapBackpressureAndIndependentReclamation TestP3WP1ForeignOwnerLiveRunObservationAndV13Projection TestP3WP1IdleSweepPolicy TestP3WP1IdleWorkspaceAutoCloseRespectsKeepOpenAndActiveWork TestP3WP1MultiWorkspaceStressBudgets
+# MP01 internal/daemon/p3_wp2_convergence_test.go 13 darwin,linux TestP3WP2MultiClientConvergenceAndUnifiedResourceRevisions TestP3WP2ResourceRevisionWireProjectionV10ToV13
+# MP01 internal/daemon/p3_wp3_cross_engine_revalidation_test.go 13 darwin,linux TestP3WP3CrossEngineDirectStorePeriodicAndTriggeredRevalidation
+# MP01 internal/daemon/p3b_negotiation_test.go 13 darwin,linux TestDaemonP3BNegotiationAndMultiClientHolderIsolation
+# MP01 internal/daemon/pruned_receipt_continuity_test.go 1 darwin,linux,windows TestPrunedReceiptContinuityCapsWorkspaceProofsNotNamespaces TestPrunedReceiptContinuityMigrationAndFences
+# MP01 internal/diag/diag_test.go 1 darwin,linux,windows TestCloseIsIdempotentAndDropsAfterClose TestCloseStopsWriterGoroutine TestFlushMakesNewestRecordsReadable TestNonBlockingQueueDropsWhenWriterStalls TestRecordLargerThanBoundBecomesStub TestRetentionDeletesOldFiles TestRotationKeepsMaxFilesAndBoundedBytes TestStatsReportQueueCapacity TestWritesJSONLinesAndCloses
+# MP01 internal/diag/query_test.go 1 darwin,linux,windows TestExportCancellationRemovesNothingButFails TestExportEmptyLogIsStillValid TestExportZipIsValidAndRedacted TestParseLevel TestQueryFiltersAndOrders TestQueryMemoryIsBoundedByLimit TestQueryReadsAcrossRotatedFiles TestQueryRespectsCancellation TestQuerySkipsCorruptLines
+# MP01 internal/diag/redact_test.go 1 darwin,linux,windows TestBenignKeysAreNotSecret TestByteStringsBecomeContentStubs TestContentKeysAreReducedToTheirLength TestDebugKeepsCommandAndArgsTruncated TestDebugKeepsCommandMasked TestExportContainsNoSecrets TestInlineGroupAttributesRedacted TestLongStringsAreCapped TestMessageIsMasked TestSanitizeMapRedactsByKey TestSecretKeysAreRedactedAtEveryLevel TestSecretKeysAreRedactedInsideGroupsAndWithAttrs TestSecretShapedValuesAreMaskedInsideStrings
+# MP01 internal/editing/goedit/goedit_test.go 1 darwin,linux,windows TestAddImportAndUseIt TestPreviewWritesNothing TestRenameMethodUpdatesCallSites TestRenamePackageSymbolAcrossFiles TestRenameParamIsScopeAware TestRenameParamRefusesCapture TestReplaceBodyBySymbol TestReplacementWithSyntaxErrorIsRefused TestReplacementWithTypeErrorIsRefused TestStructMemberOperations TestUnqualifiedMethodPathIsRefused
+# MP01 internal/editing/goedit/review_regression_test.go 1 darwin,linux,windows TestReviewMethodRenameResolvesReceiver TestReviewPackageRenameRejectsCapture
+# MP01 internal/editing/goedit/review_residual_test.go 1 darwin,linux,windows TestReviewMethodRenameRejectsAnonymousPromotedCapture TestReviewMethodRenameRejectsPromotedFieldCapture TestReviewMethodRenameRejectsPromotedSelectorCapture TestReviewMethodRenameRejectsReversePromotedCapture TestReviewMethodRenameRejectsReversePromotedInterfaceCapture TestReviewPackageRenameRejectsUniverseCapture
+# MP01 internal/editing/platform_exchange_none_test.go 13 windows TestOpusV01ExistingFileUpdateRefusedWithoutExchange
+# MP01 internal/editing/r7r2_windows_test.go 13 windows TestR7R2WindowsLastWriteTimeAcrossClose TestR7R2WindowsLongNameCreateVerifies TestR7R2WindowsPublishContentionCleansPrivateTemp
+# MP01 internal/ipynb/ipynb_remediation_test.go 1 darwin,linux,windows TestJSONMimeValueSurvivesRoundTrip TestNormalizeRegeneratesAnIllegalCellID TestNormalizeWritesTheFormatItActuallyWrites TestSVGPayloadStaysText TestStandardMetadataSubkeysArePreserved
+# MP01 internal/ipynb/ipynb_test.go 1 darwin,linux,windows TestCellEdits TestExportIsStrictNbformat TestFitDropsOldestOutputsToStayStorable TestHistoryIsBounded TestLimits TestMarshalIsStableAndCompact TestOutputsAreBounded TestParseRefusesUnsupportedFormat TestParseStandardNotebook TestResetExecution
+# MP01 internal/knowledge/application_test.go 1 darwin,linux,windows TestApplicationReproducedRequiresTheOriginStepOutcomes
+# MP01 internal/knowledge/experience_eligibility_test.go 1 darwin,linux,windows TestExperienceExecutionEligibilityToolAndActionMatrix TestExperienceTraceSplitTruncationAndLegacyConservativeRead
+# MP01 internal/knowledge/experience_failed_action_review_test.go 1 darwin,linux,windows TestExperiencePositivePromotionRequiresNoFailedOriginAction
+# MP01 internal/knowledge/experience_settlement_review_test.go 1 darwin,linux,windows TestExperienceRunBoundAdoptionIsClosedOnlyUnappliedByALaterRun
+# MP01 internal/knowledge/experience_test.go 1 darwin,linux,windows TestExperienceAdoptionBindsExactDefinition TestExperienceFeedbackRequiresIndependentLaterEvidence TestExperienceNodeScopeAndPayloadInvariants TestExperienceObservationBindsExactClaim TestExperiencePromotionRequiresExactPassingObservations TestExperienceProposalBoundsAndSecretFields TestExperienceProposalStrictAndSafe TestExperienceRevisionAndRecordBounds
+# MP01 internal/knowledge/knowledge_test.go 1 darwin,linux,windows TestAssertionIdentity TestCleanPath TestDecideOrder TestDedupeKeyChangesWithVersionScopeAndNothingElse TestParseOutputIsStrictPerEntry TestSourceRefValidateRefusesWhatCoreCannotProduce TestValidateKeepsOnlyReferencesCoreIssued
+# MP01 internal/knowledge/record_room_review_test.go 1 darwin,linux,windows TestRecordFilledByContentTakesTheWidestLifecycleRevision TestRecordKeepsTheRoomOfTheFeedbackOfItsOpenUses TestRecordThatAdmitsAUseHoldsTheWidestOne
+# MP01 internal/knowledge/semantics_test.go 1 darwin,linux,windows TestClaimsConflictRespectsScopeAndValidTime TestEvidenceAuthorityAndUseTime TestScopeVisibilityAndInheritance TestTimeValidityAndFreshnessBoundaries
+# MP01 internal/mcp/catalog_combined22_test.go 13 darwin,linux TestD5Scope22CapacityPendingClaim TestD5Scope22PreparedWithStagedWriter
+# MP01 internal/mcp/catalog_eng_remediation_test.go 13 darwin,linux TestEngRem03OlderObservationPreservesNewerPositive TestEngRem04RevalidatesAfterDroppingOuterLeases TestEngRem05ScopeDriftPreservesRetirement TestEngRem05ScopeObservedDriftDoesNotReportCAS
+# MP01 internal/mcp/catalog_three_p2_test.go 13 darwin,linux TestThreeP2ScopePendingObservation TestThreeP2ScopePendingWriter
+# MP01 internal/mcptemplates/templates_test.go 1 darwin,linux,windows TestDescribeAll TestShippedTemplatesAreValid TestTemplateCredentialMustBeAReference TestTemplateIncludeAndPermissions TestTemplateMustBeDisabled TestUnknownTemplate
+# MP01 internal/notebook/notebook_test.go 1 darwin,linux,windows TestAppendKeepsOneBlankLine TestChecklistExtractsItemsWithTheirSection TestHeadingRequiresTwoHashesAndSpace TestParseHandlesCRLFAndNoPreamble TestParseSplitsSectionsOutsideFences TestSectionReadsTheFirstDuplicate TestUpsertSectionAndAppendNormalizeContentCRLF TestUpsertSectionReplacesOrAppends
+# MP01 internal/rawrecall/rawrecall_test.go 1 darwin,linux,windows TestClassifyQueryAndLaneBudgets TestCoreSecSOL02StrictRoleAndBoundaryIntegrity TestDecodeRowsReasoningBoundaryAndMalformedSkip TestExtractFiltersAndGranularities TestExtractSkipsExcludedDerivativeAndNoteTools TestIndexCoverageDampedBM25AndSnippetSafety TestSOL02_01_02_03_StandaloneDecodeAndExtract TestTokensLCMatchesThreadctxAndTokensCodeAddsSpans TestWP2R2WireBoundsFlatteningAndUnicodeShortFlag TestWP2R4SOL02PositiveIdentificationAndRoleMismatchUnit
+# MP01 internal/resource/manager_test.go 1 darwin,linux,windows TestAcquireAgentHonorsLimitAndReleasesExactlyOnce TestReserveHonorsHardLimitAndRelease
+# MP01 internal/schedule/cr18_claim_cancellation_test.go 1 darwin,linux,windows TestSolCR18CancelAtClaimDoesNotSilentlyConsumeOneShot
+# MP01 internal/schedule/cron_test.go 1 darwin,linux,windows TestCronFiresOnceInRepeatedHour TestCronNext TestCronNextInTimezone TestCronNoNextFireIsBounded TestCronSkipsNonexistentLocalTime TestCronSpringForwardResumesAtTheNextValidTime TestCronTaskTrigger TestParseCron
+# MP01 internal/schedule/schedule_test.go 1 darwin,linux,windows TestActionFailureIsRecorded TestAgentPayloadKeepsToolFilters TestBusyActionIsSkippedAsOverlap TestBusyOnceTaskFiresWhenTheSessionIsFree TestCR18R01EditDuringAdmissionPreservesRefAndBlocksOverlap TestCloseStopsTheLoop TestCreateAgentTaskNeedsAnExistingSession TestCreateDefaults TestCreateRefusesBadCron TestCreateValidates TestCronMissedPolicyAcrossRestart TestCronTaskFiresAtItsZoneTime TestDeleteStopsFiring TestDisableStopsAndEnableRecomputes TestIntervalFiresWithoutCatchUpBurst TestMissedPolicyAcrossRestart TestNoRunnerKeepsTaskDue TestObserveRefRecordsTerminalStatus TestOnceFiresExactlyOnce TestOverlapIsSkipped TestSchedulerConcurrentStartRunsApplyMissedOnceAndClosesCleanly TestSchedulerStartCancelledMidApplyMissedThenLiveStart TestSchedulerStartCloseRaceWaitsForInFlightApplyMissed TestSchedulerStartCloseStressRace TestSchedulerStartRespectsCancelledContext TestSecondStartLeavesRecentOccurrencesToTheLiveScheduler TestTaskDeletedDuringFiringIsTolerated TestTwoSchedulersFireOneOccurrence TestUnschedulableTaskIsDisabled TestUpdateRacingAFiringDoesNotRefire TestVanishedTaskIsTolerated
+# MP01 internal/schedule/settlement_test.go 1 darwin,linux,windows TestScheduleCancellationAfterClaimBeforeDispatchRestoresSlot
+# MP01 internal/session/checkpoint_write_lock_test.go 1 darwin,linux,windows TestAppendCheckpointCancelledWhileWaitingWritesNothing TestAppendCheckpointFailsAfterTheRealBusyTimeout TestAppendCheckpointRollsBackWhenInsertOrPruneFails TestAppendCheckpointWaitsForAnotherStoresWriteLock TestConcurrentAppendCheckpointAcrossStoresKeepsEverySeq
+# MP01 internal/session/child_recovery_grant_test.go 1 darwin,linux,windows TestChildRecoveryGrantDoesNotWidenLimits TestChildRecoveryGrantRollbackAndCompetingOwners TestChildRecoveryStopRequiresHostOrigin
+# MP01 internal/session/txcount_test.go 1 darwin,linux,windows TestEachStoreWriteIsExactlyOneTransaction TestEveryAttemptTakesOneAdmissionTransaction
+# MP01 internal/streambuf/headtail_test.go 1 darwin,linux,windows TestHeadTailRetainsBoundedMemory
+# MP01 internal/taskstate/add_started_task_test.go 1 darwin,linux,windows TestAddStartedTaskIsIdempotent
+# MP01 internal/taskstate/constraints_test.go 1 darwin,linux,windows TestDecideConstraintKeepsTheUsersDeviation
+# MP01 internal/taskstate/delivery_test.go 1 darwin,linux,windows TestDeliveryBranchNameIsValidatedWithoutGit TestDeliveryContractCannotBeWeakenedOnResume
+# MP01 internal/taskstate/notes_test.go 1 darwin,linux,windows TestNormalizeCitePaths TestNormalizeNoteTextReportsActualByteLength TestNoteLimitsAndUserEdits TestQueuedUserNoteIDIsStable TestRenderNotesWithinTheirBudget TestRenderShowsTheNewestNoteWithLongCites
+# MP01 internal/taskstate/provenance_test.go 1 darwin,linux,windows TestEntryDiffs TestUserRewriteOfAgentTextNeedsReview TestUserTakeOverOfASuggestionNamesIt
+# MP01 internal/taskstate/render_block_test.go 1 darwin,linux,windows TestRenderBlockExposesOnlyRenderedItemsBeforeCutoff TestRenderBlockReceiptBaseRequiresCompleteNotesOnlySuffix
+# MP01 internal/taskstate/resolution_test.go 1 darwin,linux,windows TestEvidenceRuleAcceptanceSources
+# MP01 internal/taskstate/verification_test.go 1 darwin,linux,windows TestClaimsAreDurableTaskState TestRequiredClaims
+# MP01 internal/taskstate/workunit_test.go 1 darwin,linux,windows TestPreEvaluatorVersionDecodesWithoutModelVerdicts TestWorkUnitCompletionGateAndDependencyOrder TestWorkUnitDependencyCycle TestWorkUnitRejectsRoutingFields TestWorkUnitsCannotCarryCheckResults
+# MP01 internal/threadctx/catalog_test.go 1 darwin,linux,windows TestCatalogBoundsPathsChecksAndEntries TestCatalogKeepsOnlyCurrentUnwithdrawnCites TestRenderCatalogIsBoundedAndCountsWhatDoesNotFit
+# MP01 internal/threadctx/threadctx_test.go 1 darwin,linux,windows TestApplyDecidesApplicabilityAndWithholdsText TestMarkStaleFlagsChangedAndMissingCites TestRecallMatchesChineseAndBounds TestRecallRanksByFieldWeightRarityAndRecency TestSnippetIsBoundedAtRuneBoundaries TestTokensSplitIdentifiersAndCJK
+# MP01 internal/verify/gates_test.go 1 darwin,linux,windows TestBlankCurrentFingerprintNeverReusesAConfirmation TestClaimRules TestConfirmationWithoutProofIsRefused TestDeliveryPassDoesNotImplySemanticPass TestGateFeedbackIsBounded TestInvalidateStaleClaims TestModelSelfCheckNeverPassesAHostFailure TestRejectedRequiredClaimBlocks TestRepairBudgetIsFiniteAndAttemptsPreserved TestRequiredClaimsMustBeConfirmedAtTheCurrentState TestReviewNormalization TestSemanticLevelRequiresIndependentSource TestUnknownSourceNeverPasses
+# MP01 internal/verify/hooks_platform_test.go 1 darwin,linux,windows TestAuditLimitCannotSkipSecurity TestHookModificationRequiresExplicitDecisionAndSchema TestHookRecursionFailsClosed TestObservationFailureDoesNotHideLaterObserver TestSafetyDenialNeverExpires
+# MP01 internal/verify/hooks_remediation_test.go 1 darwin,linux,windows TestCancelledHookReturnsAtOnce TestHookTimeoutStopsWaitingForTheHook TestHooksHoldNoLiveReferences TestInvalidArgumentReplacementIsRefused TestRequireIndependentImpliesSemantic TestSafetyHooksDecideTheFinalArguments
+# MP01 internal/verify/hooks_test.go 1 darwin,linux,windows TestDenyShortCircuits TestExplicitFailOpenContinues TestFeedbackIsBounded TestHookSeesTypedToolResult TestHookTimeoutFailsClosed TestHooksRunInDeterministicOrder TestMutableArgsOnlyFromMutableHook TestRegistryRefusesInvalidHooks TestSafetyHookAlwaysFailsClosed TestStopDenialsAreFinite
+# MP01 internal/window/estimate_test.go 1 darwin,linux,windows TestEstimateFormulaAndDeterminism TestEstimateSurvivesInvalidToolArguments TestReserveTokensForBytesGoldenAndMonotonicity
+# MP01 internal/window/window_test.go 1 darwin,linux,windows TestBuildProperties TestCapacityRetryHalvesTranscript TestE5Regression TestEchoTokensCountTowardGroup TestEstimateDeterministic TestGroupsUnpaired TestOverflow
+# MP01 internal/workflow/workflow_test.go 1 darwin,linux,windows TestAutomaticCycleFailsClosed TestConditionComparators TestEffectiveAllowlistPreservesDenyAll TestHumanGateWithFalseEqualsAndSnapshotRestore TestHumanGateWithoutEqualsWaitsThroughCloneAndRestore TestUnsafePathRejected TestVerifiedCodeFixParity
+# MP01 protocol/cache_usage_test.go 1 darwin,linux,windows TestStage2CacheUsageAccumulatesCoverageAndRoundTrips
+# MP01 protocol/echo_test.go 1 darwin,linux,windows TestEchoNeverSerialized
+# MP01 provider/anthropic/cache_accounting_test.go 1 darwin,linux,windows TestStage2AnthropicStreamUsageMergesCacheBuckets TestStage2AnthropicTotal
+# MP01 provider/anthropic/cache_test.go 1 darwin,linux,windows TestMarkedWireRequestGolden TestStage2CacheDisabledBodyIsByteIdentical TestStage2CachePolicyDoesNotCreateMarkersWhenOffOrEmpty TestStage2CachePolicyMarksOnlyEligibleWireBlocks TestStage2CachePolicyPreservesFutureUserBlockFields TestStage2CachePolicyRebuildsStableMarkersForAppendedToolResult TestStage2CachePolicySingleSystemString TestStage2CacheTTLValidation TestStage2CacheUnsupportedBodyRequiresExactStructuredMessage TestStage2CacheUnsupportedRequiresMarkedHTTP400AndNeverRetriesInAdapter TestStage2FromModelCarriesPromptCacheOptIn
+# MP01 provider/anthropic/client_test.go 1 darwin,linux,windows TestHeadersAuthAndOverride TestIdleAndRequestTimeouts TestNewRequiresEndpointOrBaseURL TestNonStreamingResponse TestReasoningFormatReachesTheWire TestResponseBudget TestStreamingAssembly TestStreamingRedactedThinking TestStreamingSplitChunksAndComments TestUnimplementedReasoningFormatSendsNothing
+# MP01 provider/anthropic/combined_policy_test.go 1 darwin,linux,windows TestCombinedCacheAndReasoningAdmission
+# MP01 provider/anthropic/effort_conformance_test.go 1 darwin,linux,windows TestEffortEncodingControlsActualHTTP
+# MP01 provider/anthropic/engine_budget_test.go 1 darwin,linux,windows TestEngineAdaptiveConfiguredOutputLimitRefusesWithoutMetering TestEngineAutoBudgetAdmission TestEngineLegacyAutoWithoutAListedLevelSendsNoReasoning TestEngineLegacyEffortLockAndDefault
+# MP01 provider/anthropic/engine_test.go 1 darwin,linux,windows TestEngineRunThroughFakeAnthropic
+# MP01 provider/anthropic/errors_test.go 1 darwin,linux,windows TestAdapterClassifiesHTTPStatuses TestCancellationMidStream TestErrorsNeverContainTheKey TestMalformedStreamIsAvailability TestMissingInputIsAnObjectOnlyAfterANormalStop TestRetryAfterIsReportedNotSlept TestStreamErrorEventsClassify TestStreamWithoutMessageStopIsAvailability TestTransportErrorIsAvailability TestWithheldReplyIsNotAResponse
+# MP01 provider/anthropic/factory_test.go 1 darwin,linux,windows TestFromModelCarriesTheReasoningFormat TestFromModelUsesResolvedSettings
+# MP01 provider/anthropic/planner_test.go 1 darwin,linux,windows TestPlannedOutputForLegacyEffort
+# MP01 provider/anthropic/prefix_evidence_test.go 1 darwin,linux,windows TestPrefixEvidenceMatchesFailoverAndReopenedWire
+# MP01 provider/anthropic/projection_test.go 1 darwin,linux,windows TestProjectedHistoryIsAWellFormedConversation
+# MP01 provider/anthropic/redaction_test.go 1 darwin,linux,windows TestErrorsRedactSentCredentials
+# MP01 provider/anthropic/response_test.go 1 darwin,linux,windows TestResponseRefusesToolUseWithoutName TestResponseToProtocol TestStopReasonMapping TestThinkingEchoIsSentBackVerbatim TestThinkingMapping
+# MP01 provider/anthropic/tool_wire_order_test.go 1 darwin,linux,windows TestToolWireOrderIsIndependentOfAllowlistOrder
+# MP01 provider/anthropic/v2_output_limit_test.go 1 darwin,linux,windows TestV2ConfiguredOutputLimitRefusesBeforeTransport
+# MP01 provider/anthropic/wire_test.go 1 darwin,linux,windows TestAdaptiveReasoningFormat TestBudgetFormatRequestBytesUnchanged TestMaxTokensAlwaysPresent TestNonObjectArgumentsBecomeEmptyInput TestRequestRefusesImpossibleConversations TestRequestShapeForTextConversation TestRequestSystemBlocksForSeveralSystemMessages TestRequestToolUseAndToolResultMerging TestRequestToolsAndChoice TestThinkingBudgetFollowsTheLadder TestUnimplementedReasoningFormatIsRefused
+# MP01 provider/internal/wireusage/partial_input_test.go 1 darwin,linux,windows TestPartialPriceTotalOnlyUsesMaximumConfiguredRate TestPartialPriceUsesTariffsForKnownReadAndConservativeRemainder TestPartialReadDerivesInputFromBothCacheBuckets TestPartialReadIsInputEvenWithoutInclusiveTotal TestPartialReadNullDetailsKeepsNativeHitAndDerivesOrdinary
+# MP01 provider/internal/wireusage/usage_test.go 1 darwin,linux,windows TestCacheUsageAnthropicFieldsMergeCumulatively TestCacheUsageDerivesMissingOpenAICacheSide TestCacheUsageDistinguishesZeroAndInvalidOpenAICounters TestCacheUsageMalformedOpenAIDetailsPreserveResponseDecode TestCacheUsageMarksMismatchedOpenAITotalInvalid TestCacheUsageNormalizesInclusiveOpenAICounters TestCacheUsageReportsOpenAITotalWithoutSplit
+# MP01 runtime/child_first_launch_sqlite_cgo_test.go 13 darwin,linux,windows TestFirstChildRunErrorOnlyClassifiesSQLiteTriggerRefusal
+# MP01 runtime/child_first_launch_successor_cgo_test.go 13 darwin,linux,windows TestSuccessorProvisionAbortRetainsReservedIdentity
+# MP01 runtime/child_stop_checkpoint_test.go 13 darwin,linux,windows TestChildStopCheckpointAfterRelease TestChildStopCheckpointOwnershipBoundary TestChildStopCheckpointPersistenceFailure
+# MP01 config/plain_config_windows_test.go 13 windows TestWindowsPlainConfigPublication
+# MP01 internal/safefs/plain_config_test.go 1 darwin,linux,windows TestPlainConfigMoveOutcomes
