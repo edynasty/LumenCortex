@@ -61,6 +61,17 @@ type ProviderError struct {
 	Status int
 	// RetryAfter is the delay the provider asked for, 0 when it did not ask.
 	RetryAfter time.Duration
+	// PreSend is true ONLY when the adapter proved the request failed locally before
+	// transmitting bytes on the network (e.g., request validation or JSON marshaling
+	// before httpClient.Do). HTTP status responses and transport errors never set PreSend.
+	PreSend bool
+	// ObservedOutputTokensEstimate is a conservative local estimate derived from
+	// streamed output/reasoning/tool-argument bytes observed on a post-2xx stream
+	// before failure. It is metering context only and is never a hard upper bound.
+	ObservedOutputTokensEstimate int
+	// Diagnostic carries an optional closed diagnostic code (no raw IDs, credentials,
+	// or private reasoning).
+	Diagnostic string
 	// Err is the adapter's own error. It may carry provider detail and is for display and
 	// diagnostics; Class is the only part the runtime branches on.
 	Err error

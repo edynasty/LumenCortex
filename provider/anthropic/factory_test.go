@@ -47,6 +47,7 @@ func TestFromModelUsesResolvedSettings(t *testing.T) {
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		gotModelID, _ = body["model"].(string)
 		gotMaxTokens = body["max_tokens"]
+		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprint(w, `{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{}}`)
 	}))
 	defer server.Close()
@@ -102,6 +103,7 @@ func TestFromModelCarriesTheReasoningFormat(t *testing.T) {
 		hits.Add(1)
 		body = nil
 		_ = json.NewDecoder(r.Body).Decode(&body)
+		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprint(w, `{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{}}`)
 	}))
 	defer server.Close()

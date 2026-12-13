@@ -35,6 +35,8 @@ package anthropic
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -132,14 +134,14 @@ type systemBlock struct {
 // default, the budget encoding).
 func requestFromProtocol(model string, req protocol.ProviderRequest, stream bool, defaultMaxTokens int, reasoningFormat string) (messagesRequest, error) {
 	if len(req.Messages) == 0 {
-		return messagesRequest{}, &badRequestError{errors.New("request has no messages")}
+		return messagesRequest{}, &badRequestError{err: errors.New("request has no messages"), preSend: true}
 	}
 	format, err := normalizeReasoningFormat(reasoningFormat)
 	if err != nil {
 		return messagesRequest{}, err
 	}
 	if level := strings.ToLower(strings.TrimSpace(req.ReasoningEffort)); level != "" && EffortEncoding(format, level) == "" {
-		return messagesRequest{}, &badRequestError{fmt.Errorf("reasoning effort %q is not supported by this wire encoding", level)}
+		return messagesRequest{}, &badRequestError{err: fmt.Errorf("reasoning effort %q is not supported by this wire encoding", level), preSend: true}
 	}
 	var system []string
 	type merged struct {
@@ -176,14 +178,14 @@ func requestFromProtocol(model string, req protocol.ProviderRequest, stream bool
 			}
 			add("assistant", blocks)
 		default:
-			return messagesRequest{}, &badRequestError{fmt.Errorf("message %d has role %q, want system, user, assistant or tool", i, message.Role)}
+			return messagesRequest{}, &badRequestError{err: fmt.Errorf("message %d has role %q, want system, user, assistant or tool", i, message.Role), preSend: true}
 		}
 	}
 	if len(conversation) == 0 {
-		return messagesRequest{}, &badRequestError{errors.New("request has only system messages")}
+		return messagesRequest{}, &badRequestError{err: errors.New("request has only system messages"), preSend: true}
 	}
 	if conversation[0].role != "user" {
-		return messagesRequest{}, &badRequestError{fmt.Errorf("the first message is a %s message: the API requires the conversation to start with a user message", conversation[0].role)}
+		return messagesRequest{}, &badRequestError{err: fmt.Errorf("the first message is a %s message: the API requires the conversation to start with a user message", conversation[0].role), preSend: true}
 	}
 	messages := make([]wireMessage, len(conversation))
 	for i, m := range conversation {
@@ -273,7 +275,7 @@ func assistantBlocks(message protocol.Message, echo protocol.Echo) ([]json.RawMe
 	if echo.Kind() == echoThinking {
 		var echoed []json.RawMessage
 		if err := json.Unmarshal(echo.Data(), &echoed); err != nil || len(echoed) == 0 {
-			return nil, &badRequestError{errors.New("the assistant message's thinking echo is not a block array")}
+			return nil, &badRequestError{err: errors.New("the assistant message's thinking echo is not a block array"), preSend: true}
 		}
 		blocks = append(blocks, echoed...)
 	}
@@ -316,7 +318,7 @@ func wireToolChoice(choice string) (json.RawMessage, string, error) {
 			Type string `json:"type"`
 		}{Type: "any"}), "any", nil
 	default:
-		return nil, "", &badRequestError{fmt.Errorf("tool choice %q is not one of auto, required, none", choice)}
+		return nil, "", &badRequestError{err: fmt.Errorf("tool choice %q is not one of auto, required, none", choice), preSend: true}
 	}
 }
 
@@ -330,8 +332,11 @@ func normalizeReasoningFormat(format string) (string, error) {
 	case "", config.ReasoningAdaptive:
 		return format, nil
 	default:
-		return "", &badRequestError{fmt.Errorf("reasoning format %q is not one the anthropic-messages adapter implements (accepted: \"\" and %q)",
-			format, config.ReasoningAdaptive)}
+		return "", &badRequestError{
+			err: fmt.Errorf("reasoning format %q is not one the anthropic-messages adapter implements (accepted: \"\" and %q)",
+				format, config.ReasoningAdaptive),
+			preSend: true,
+		}
 	}
 }
 
@@ -402,10 +407,10 @@ func thinkingBudget(effort string, maxTokens int) (int, error) {
 	}
 	budget, ok := thinkingBudgets[level]
 	if !ok {
-		return 0, &badRequestError{fmt.Errorf("unsupported budget thinking effort %q", level)}
+		return 0, &badRequestError{err: fmt.Errorf("unsupported budget thinking effort %q", level), preSend: true}
 	}
 	if maxTokens < budget+thinkingOutputReserve {
-		return 0, &badRequestError{fmt.Errorf("effort %s needs %d thinking tokens plus %d output tokens; max_tokens is %d: lower effort or configure sufficient output capacity", level, budget, thinkingOutputReserve, maxTokens)}
+		return 0, &badRequestError{err: fmt.Errorf("effort %s needs %d thinking tokens plus %d output tokens; max_tokens is %d: lower effort or configure sufficient output capacity", level, budget, thinkingOutputReserve, maxTokens), preSend: true}
 	}
 	return budget, nil
 }
@@ -425,9 +430,31 @@ func mustJSON(v any) json.RawMessage {
 	return raw
 }
 
+func hashResponseID(id string) string {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(id))
+	return hex.EncodeToString(sum[:])
+}
+
+func observedOutputTokens(bytes int64) int {
+	if bytes <= 0 {
+		return 0
+	}
+	est := int((bytes + 3) / 4)
+	if est < 1 {
+		est = 1
+	}
+	return est
+}
+
 // messagesResponse is one non-streamed response. Content stays raw so thinking blocks can be
 // echoed back byte for byte.
 type messagesResponse struct {
+	ID         string            `json:"id"`
+	Model      string            `json:"model"`
 	Content    []json.RawMessage `json:"content"`
 	StopReason string            `json:"stop_reason"`
 	Usage      responseUsage     `json:"usage"`
@@ -437,6 +464,10 @@ type responseUsage wireusage.Anthropic
 
 func (u responseUsage) toProtocol() protocol.Usage {
 	return wireusage.Anthropic(u).Usage()
+}
+
+func (u responseUsage) summary() wireusage.Result {
+	return wireusage.Anthropic(u).Summary()
 }
 
 func (u *responseUsage) update(v responseUsage) {
@@ -472,7 +503,10 @@ func responseToProtocol(resp messagesResponse) (protocol.ProviderResponse, error
 				return protocol.ProviderResponse{}, err
 			}
 			if strings.TrimSpace(block.Name) == "" {
-				return protocol.ProviderResponse{}, errors.New("provider returned a tool_use block without a name")
+				return protocol.ProviderResponse{}, &malformedError{
+					err:        errors.New("provider returned a tool_use block without a name"),
+					diagnostic: protocol.DiagnosticMalformedToolCallMissingName,
+				}
 			}
 			input := bytes.TrimSpace(block.Input)
 			if len(input) == 0 {
@@ -483,10 +517,23 @@ func responseToProtocol(resp messagesResponse) (protocol.ProviderResponse, error
 			thinking = append(thinking, raw)
 		}
 	}
+	summary := resp.Usage.summary()
+	meta := &protocol.ResponseMeta{
+		Model:                     strings.TrimSpace(resp.Model),
+		ResponseIDSHA256:          hashResponseID(resp.ID),
+		RawFinishReason:           resp.StopReason,
+		Termination:               protocol.TerminationNonStreaming,
+		DrainStatus:               protocol.DrainStatusNotApplicable,
+		ProviderInlineCostHintUSD: summary.InlineCostHintUSD,
+	}
+	for _, code := range summary.Diagnostics {
+		meta.AppendDiagnostic(code)
+	}
 	return protocol.ProviderResponse{
 		Message:      message,
 		FinishReason: finish,
-		Usage:        resp.Usage.toProtocol(),
+		Usage:        summary.Usage,
+		Meta:         meta,
 		Echo:         thinkingEcho(thinking),
 	}, nil
 }
@@ -496,7 +543,7 @@ func responseToProtocol(resp messagesResponse) (protocol.ProviderResponse, error
 // it again, so it is a bad request; the content and tool calls are never returned.
 func stopError(reason string) error {
 	if reason == "refusal" {
-		return &badRequestError{fmt.Errorf("provider withheld the reply (stop_reason %s)", reason)}
+		return &badRequestError{err: fmt.Errorf("provider withheld the reply (stop_reason %s)", reason)}
 	}
 	return nil
 }
@@ -532,9 +579,13 @@ func thinkingEcho(blocks []json.RawMessage) protocol.Echo {
 // streamEvent is one decoded SSE event. Delta stays raw: it is a content delta for
 // content_block_delta and a stop-reason delta for message_delta.
 type streamEvent struct {
-	Type string `json:"type"`
-	// Message carries the usage of message_start.
+	Type  string `json:"type"`
+	ID    string `json:"id"`
+	Model string `json:"model"`
+	// Message carries the metadata and usage of message_start.
 	Message *struct {
+		ID    string        `json:"id"`
+		Model string        `json:"model"`
 		Usage responseUsage `json:"usage"`
 	} `json:"message"`
 	Index        int             `json:"index"`
@@ -574,11 +625,16 @@ type streamBlock struct {
 }
 
 type streamBuilder struct {
-	blocks     map[int]*streamBlock
-	stopReason string
-	usage      responseUsage
-	maxBytes   int64
-	usedBytes  int64
+	blocks              map[int]*streamBlock
+	stopReason          string
+	usage               responseUsage
+	model               string
+	responseID          string
+	conflictingModel    bool
+	conflictingID       bool
+	maxBytes            int64
+	usedBytes           int64
+	observedOutputBytes int64
 }
 
 func (b *streamBuilder) block(index int) *streamBlock {
@@ -601,14 +657,60 @@ func (b *streamBuilder) reserve(size int) error {
 	return nil
 }
 
+func (b *streamBuilder) recordIdentity(model, id string) error {
+	if m := strings.TrimSpace(model); m != "" {
+		if b.model == "" {
+			b.model = m
+		} else if b.model != m {
+			b.conflictingModel = true
+			return &malformedError{
+				err:        errors.New("provider stream response model changed mid-stream"),
+				diagnostic: protocol.DiagnosticConflictingResponseModel,
+			}
+		}
+	}
+	if rid := strings.TrimSpace(id); rid != "" {
+		if b.responseID == "" {
+			b.responseID = rid
+		} else if b.responseID != rid {
+			b.conflictingID = true
+			return &malformedError{
+				err:        errors.New("provider stream response id changed mid-stream"),
+				diagnostic: protocol.DiagnosticConflictingResponseID,
+			}
+		}
+	}
+	return nil
+}
+
 // apply folds one event into the response under construction.
 func (b *streamBuilder) apply(event streamEvent) error {
+	if event.Type == "error" {
+		if event.Error == nil {
+			return &streamError{errType: "invalid_request_error", message: "the stream failed without an error payload"}
+		}
+		return &streamError{errType: event.Error.Type, message: event.Error.Message}
+	}
+	if event.Message != nil {
+		if err := b.recordIdentity(event.Message.Model, event.Message.ID); err != nil {
+			return err
+		}
+	}
+	if err := b.recordIdentity(event.Model, event.ID); err != nil {
+		return err
+	}
 	switch event.Type {
 	case "message_start":
 		if event.Message != nil {
 			b.usage.update(event.Message.Usage)
 		}
 	case "content_block_start":
+		if event.Index < 0 {
+			return &malformedError{
+				err:        fmt.Errorf("provider streamed negative content block index %d", event.Index),
+				diagnostic: protocol.DiagnosticMalformedToolCallDelta,
+			}
+		}
 		block := b.block(event.Index)
 		var head struct {
 			Type string `json:"type"`
@@ -643,9 +745,24 @@ func (b *streamBuilder) apply(event streamEvent) error {
 			}
 		}
 	case "content_block_delta":
+		if event.Index < 0 {
+			return &malformedError{
+				err:        fmt.Errorf("provider streamed negative content block delta index %d", event.Index),
+				diagnostic: protocol.DiagnosticMalformedToolCallDelta,
+			}
+		}
 		var delta deltaEvent
 		if err := json.Unmarshal(event.Delta, &delta); err != nil {
 			return err
+		}
+		if delta.Type == "input_json_delta" {
+			existing := b.blocks[event.Index]
+			if existing == nil || existing.kind != "tool_use" {
+				return &malformedError{
+					err:        fmt.Errorf("provider streamed input_json_delta for non-tool_use block index %d", event.Index),
+					diagnostic: protocol.DiagnosticMalformedToolCallDelta,
+				}
+			}
 		}
 		block := b.block(event.Index)
 		switch delta.Type {
@@ -654,16 +771,19 @@ func (b *streamBuilder) apply(event streamEvent) error {
 				return err
 			}
 			block.text.WriteString(delta.Text)
+			b.observedOutputBytes += int64(len(delta.Text))
 		case "input_json_delta":
 			if err := b.reserve(len(delta.PartialJSON)); err != nil {
 				return err
 			}
 			block.input.WriteString(delta.PartialJSON)
+			b.observedOutputBytes += int64(len(delta.PartialJSON))
 		case "thinking_delta":
 			if err := b.reserve(len(delta.Thinking)); err != nil {
 				return err
 			}
 			block.thinking.WriteString(delta.Thinking)
+			b.observedOutputBytes += int64(len(delta.Thinking))
 		case "signature_delta":
 			if err := b.reserve(len(delta.Signature)); err != nil {
 				return err
@@ -690,11 +810,6 @@ func (b *streamBuilder) apply(event streamEvent) error {
 		}
 	case "message_stop", "ping":
 		// message_stop ends the stream (the reader stops on it); ping is a keepalive.
-	case "error":
-		if event.Error == nil {
-			return &streamError{errType: "invalid_request_error", message: "the stream failed without an error payload"}
-		}
-		return &streamError{errType: event.Error.Type, message: event.Error.Message}
 	default:
 		// Unknown event types are ignored: the API adds keepalives and annotations without notice.
 	}
@@ -703,6 +818,10 @@ func (b *streamBuilder) apply(event streamEvent) error {
 
 // result assembles the protocol response from the folded events.
 func (b *streamBuilder) result() (protocol.ProviderResponse, error) {
+	return b.resultWithMeta(protocol.DrainStatusNotApplicable)
+}
+
+func (b *streamBuilder) resultWithMeta(drainStatus string, extraDiags ...string) (protocol.ProviderResponse, error) {
 	if err := stopError(b.stopReason); err != nil {
 		return protocol.ProviderResponse{}, err
 	}
@@ -721,7 +840,10 @@ func (b *streamBuilder) result() (protocol.ProviderResponse, error) {
 			message.Content += block.text.String()
 		case "tool_use":
 			if strings.TrimSpace(block.name) == "" {
-				return protocol.ProviderResponse{}, errors.New("provider streamed a tool_use block without a name")
+				return protocol.ProviderResponse{}, &malformedError{
+					err:        errors.New("provider streamed a tool_use block without a name"),
+					diagnostic: protocol.DiagnosticMalformedToolCallMissingName,
+				}
 			}
 			input := json.RawMessage(strings.TrimSpace(block.input.String()))
 			if len(input) == 0 {
@@ -742,10 +864,32 @@ func (b *streamBuilder) result() (protocol.ProviderResponse, error) {
 			}{Type: "redacted_thinking", Data: block.data}))
 		}
 	}
+	summary := b.usage.summary()
+	meta := &protocol.ResponseMeta{
+		Model:                     b.model,
+		ResponseIDSHA256:          hashResponseID(b.responseID),
+		RawFinishReason:           b.stopReason,
+		Termination:               protocol.TerminationMessageStop,
+		DrainStatus:               drainStatus,
+		ProviderInlineCostHintUSD: summary.InlineCostHintUSD,
+	}
+	if b.conflictingModel {
+		meta.AppendDiagnostic(protocol.DiagnosticConflictingResponseModel)
+	}
+	if b.conflictingID {
+		meta.AppendDiagnostic(protocol.DiagnosticConflictingResponseID)
+	}
+	for _, code := range summary.Diagnostics {
+		meta.AppendDiagnostic(code)
+	}
+	for _, code := range extraDiags {
+		meta.AppendDiagnostic(code)
+	}
 	return protocol.ProviderResponse{
 		Message:      message,
 		FinishReason: finish,
-		Usage:        b.usage.toProtocol(),
+		Usage:        summary.Usage,
+		Meta:         meta,
 		Echo:         thinkingEcho(thinking),
 	}, nil
 }
@@ -755,8 +899,9 @@ var errStreamCut = errors.New("provider stream ended before message_stop")
 
 // streamError is an error event the API sent mid-stream.
 type streamError struct {
-	errType string
-	message string
+	errType    string
+	message    string
+	diagnostic string
 }
 
 func (e *streamError) Error() string {

@@ -358,6 +358,7 @@ func TestStage2CacheDisabledBodyIsByteIdentical(t *testing.T) {
 	var received []byte
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		received, _ = io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprint(w, `{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{}}`)
 	}))
 	defer server.Close()
@@ -386,6 +387,7 @@ func TestStage2FromModelCarriesPromptCacheOptIn(t *testing.T) {
 	var body map[string]any
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewDecoder(r.Body).Decode(&body)
+		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprint(w, `{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{}}`)
 	}))
 	defer server.Close()
@@ -432,6 +434,7 @@ func TestMarkedWireRequestGolden(t *testing.T) {
 			t.Error(err)
 		}
 		body <- string(b)
+		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprint(w, `{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{}}`)
 	}))
 	defer srv.Close()
