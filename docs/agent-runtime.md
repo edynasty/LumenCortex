@@ -1,5 +1,7 @@
 # Agent runtime — v0.6
 
+> **Historical v0.6 design.** The graph-promotion loop below is not the current Go request builder. For the current path and tests see the [Go runtime evidence map](go-runtime-evidence.md).
+
 LumenCortex v0.6 is both a cognitive runtime and a standalone coding-agent harness.
 
 ## Runtime loop
@@ -22,7 +24,7 @@ Goal
   -> final / max_steps
 ```
 
-Full session history is durable on disk. The model only receives the current Active Subgraph plus a bounded number of complete recent assistant/tool rounds.
+In this historical model the current Active Subgraph and recent complete rounds formed the model input. The Go request budget is enforced by `window.Build`, not by this diagram.
 
 Each Start has no implicit step cap (`config.DefaultMaxSteps=-1`, shared by CLI and Loop).
 `MaxSteps=0` means unspecified; `-1` explicitly removes the cap; a positive value is the host's limit.

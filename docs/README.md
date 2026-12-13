@@ -4,11 +4,13 @@ LumenCortex is a Go-based cognitive coding-agent system. **Go is the sole produc
 
 ## Start here
 
+**Current Go behavior:** start with the [Go runtime evidence map](go-runtime-evidence.md). It links the request builder, model policy, Work Units and evaluator directly to Go code and tests. Diagrams, matrices and historical benchmark results are not release receipts.
+
 - [System overview (English)](system-overview.md) · [中文](system-overview.zh-CN.md)
-- [Architecture (English)](architecture.md) · [中文](architecture.zh-CN.md)
-- [Architecture diagrams (English)](architecture-diagrams.md) · [中文](architecture-diagrams.zh-CN.md)
-- [Agent execution flow (English)](execution-flow.md) · [中文](execution-flow.zh-CN.md)
-- [Agent runtime (English)](agent-runtime.md) · [中文](agent-runtime.zh-CN.md)
+- [Architecture (English)](architecture.md) · [中文](architecture.zh-CN.md) — the English page records v0.6 design history. The [Harness capability matrix](harness/capabilities.md) is a dated overview.
+- [Architecture diagrams (English)](architecture-diagrams.md) · [中文](architecture-diagrams.zh-CN.md) — historical topology; not the current request builder.
+- [Agent execution flow (English)](execution-flow.md) · [中文](execution-flow.zh-CN.md) — the English page is a historical design record; Go source and tests are authoritative.
+- [Agent runtime (English)](agent-runtime.md) · [中文](agent-runtime.zh-CN.md) — the English v0.6 loop is historical.
 - [Go runtime migration (English)](go-runtime-migration.md) · [中文](go-runtime-migration.zh-CN.md)
 
 ## Agent Harness
@@ -54,18 +56,18 @@ LumenCortex is a Go-based cognitive coding-agent system. **Go is the sole produc
 
 ## Current major engineering gaps
 
-The [Cognitive Core capability matrix](cognitive-core/capabilities.md) and [Harness capability matrix](harness/capabilities.md) distinguish implemented Go main behavior from unmerged candidates and design targets.
+The [Cognitive Core capability matrix](cognitive-core/capabilities.md) and [Harness capability matrix](harness/capabilities.md) describe particular snapshots. Check the [Go runtime evidence map](go-runtime-evidence.md) before using a historical status as a claim about a different revision.
 
-The authoritative implementation and evidence matrix is [Standalone readiness](standalone-readiness.md). Current limitations include:
+[Standalone readiness](standalone-readiness.md) combines records from different releases. For an acceptance claim, require an exact Go candidate and its scoped test receipts. Current limitations include:
 
 1. **Local-session rollback** — arbitrary workspace mutations made by shell commands do not have whole-run rollback. Go session Worktrees can be isolated and safely discarded or handed off.
 2. **Mandatory isolation** — Worktree execution is available as an option; it is not mandatory for every Agent run.
 3. **Vision and browser automation** — not implemented as built-in runtime capabilities.
 4. **TUI interaction depth** — editor-grade navigation and interaction remain UX work; the current Go CLI is a source-run preview surface.
-5. **Model calibration** — live Jev/Laya validation and broad multi-model routing calibration remain open.
-6. **Graph governance** — Go main exposes read-only Analyze / Plan / Validate. Model Curator is disabled before provider invocation until request-envelope admission exists; Apply and Cortex Epoch execution are not claimed in Go main.
+5. **Model calibration** — broad multi-model calibration remains open. The Jev/Laya Decision Layer and Category routing were removed from Go in M2.3 ([ADR-0004](adr/0004-m23-model-runtime-decisions.md)).
+6. **Graph governance** — Analysis, deterministic planning and validation are read-only. The model Curator is disabled. [Host-selected lifecycle changes](../runtime/cognitive_lifecycle.go) are a separate, revision-checked write path, not autonomous application of a plan.
 7. **Physical storage tiers and GC** — hot/warm/cold metadata exists, but separate physical stores and destructive cognitive garbage collection are not claimed.
 8. **Linux and Desktop release gates** — real Linux DAP, host/VM cgroup and UID Broker, and native interactive Wails acceptance require their own platform evidence.
-9. **Host Platform & Daemon integration** — Stable Host API v1.2 (`9ccc2007`) is independently accepted; HP-P2 Local Go Daemon (`7802fa87`) and Core 2.0 final-completion hardening (`feat/core-2.0-final-completion`) await independent non-author acceptance before `main` merge or release tagging. See [Validation](validation.md) for current baselines.
+9. **Host Platform & Daemon integration** — [Host API and wire versions](../hostapi/version.go) differ. Historical consumer and daemon records in [Validation](validation.md) do not establish live compatibility for a later pair.
 
 Historical Node.js capabilities and pre-RC3 `208ad6b` snapshots may be described in historical design documents, but they must not be presented as current Go Core 2.0 production authority.
