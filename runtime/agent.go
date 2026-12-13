@@ -318,7 +318,7 @@ func (r *preparedRun) execute(ctx context.Context) (AgentResult, error) {
 	if r.parentSessionID != "" {
 		s := result.Spend
 		persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		spendErr := r.engine.store.RecordChildSpend(persistCtx, r.loopOpts.RecoveryOwner, session.ChildSpend{Requests: s.ModelRequests, Tools: s.ToolCalls, Tokens: s.KnownTokens + s.EstimatedTokens, Cost: s.KnownCostUSD + s.EstimatedCostUSD, Unpriced: s.UnknownCostRequests})
+		spendErr := r.engine.store.RecordChildSpend(persistCtx, r.loopOpts.RecoveryOwner, session.ChildSpend{Requests: s.ModelRequests, Tools: s.ToolCalls, Tokens: s.KnownTokens + s.EstimatedTokens, Cost: s.KnownCostUSD + s.EstimatedCostUSD, Unpriced: s.UnknownCostRequests, UncertainUsage: s.UncertainUsageRequests})
 		cancel()
 		err = errors.Join(err, spendErr)
 	}
