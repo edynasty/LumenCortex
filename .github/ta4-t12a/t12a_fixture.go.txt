@@ -1,0 +1,71 @@
+package agent
+
+import (
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/edynasty/LumenCortex/config"
+)
+
+// Only ADR-0024 T12-A. No engine, configuration table, database, or provider.
+func TestTA4T12AOfflineModelRef(t *testing.T) {
+	maxEmojiRef := config.ModelRef(strings.Repeat("🚀", 16) + "/" + strings.Repeat("🧠", 48))
+	var tenChunks []string
+	for _, tc := range []struct {
+		name string
+		ref  config.ModelRef
+	}{
+		{"ordinary", "openai/gpt-5"},
+		{"spaces_percent_tilde", "custom%~prov/model with spaces & %7E ~ symbols"},
+		{"chinese", config.ModelRef(strings.Repeat("语", 21) + "/" + strings.Repeat("模", 64))},
+		{"emoji_exact_ten", maxEmojiRef},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			chunks, err := EncodeEnvelopeModelRef(tc.ref)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.ref == maxEmojiRef {
+				tenChunks = chunks
+				if len(chunks) != 10 || !strings.HasPrefix(chunks[9], "model~9.~") {
+					t.Fatalf("expected exactly 10 chunks with terminal seal: %v", chunks)
+				}
+			}
+			got, err := DecodeEnvelopeModelRef(chunks)
+			if err != nil || got != tc.ref {
+				t.Fatalf("decoded %q, %v; want exact %q", got, err, tc.ref)
+			}
+		})
+	}
+	if len(tenChunks) != 10 {
+		t.Fatal("no complete ten-piece reference for rejection cases")
+	}
+	t.Run("missing_terminal_typed", func(t *testing.T) {
+		got, err := DecodeEnvelopeModelRef(tenChunks[:9])
+		if got != "" || !errors.Is(err, ErrIncompleteModelRefChunks) {
+			t.Fatalf("got ref %q and error %T %v; want no reference and ErrIncompleteModelRefChunks", got, err, err)
+		}
+		t.Log("decoded reference empty; errors.Is(err, ErrIncompleteModelRefChunks)=true")
+	})
+	premature := slices.Clone(tenChunks)
+	premature[1] = strings.Replace(premature[1], "model~1~", "model~1.~", 1)
+	for _, tc := range []struct {
+		name string
+		refs []string
+	}{
+		{"no_model", []string{"sys:prompt:123456"}},
+		{"mixed", append([]string{"model:openai/gpt"}, tenChunks...)},
+		{"reordered", []string{tenChunks[1], tenChunks[0], tenChunks[9]}},
+		{"gap", []string{tenChunks[0], tenChunks[2], tenChunks[9]}},
+		{"duplicate", []string{tenChunks[0], tenChunks[0], tenChunks[9]}},
+		{"premature", premature},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got, err := DecodeEnvelopeModelRef(tc.refs); err == nil {
+				t.Fatalf("unexpected partial or complete reference: %q", got)
+			}
+		})
+	}
+}
