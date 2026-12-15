@@ -1,0 +1,132 @@
+//go:build darwin || linux
+
+package daemon
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/edynasty/LumenCortex/hostapi"
+	"github.com/edynasty/LumenCortex/runtime"
+)
+
+// TestWorkspaceLiveReopenContinuity observes a single local daemon through two
+// distinct open commands. The fixture owns the only Run; the provider barrier
+// spans both ordered sets of reads, not a cross-request snapshot.
+func TestWorkspaceLiveReopenContinuity(t *testing.T) {
+	provider := &blockingProvider{started: make(chan struct{}), release: make(chan struct{})}
+	defer close(provider.release)
+	d, base, _, cli := newTestDaemonEnv(t, provider)
+	defer cli.CloseIdleConnections()
+
+	dir := filepath.Join(base, "workspace")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal("temporary workspace creation failed")
+	}
+	canonical, err := runtime.CanonicalWorkspacePath(dir)
+	if err != nil || canonical == "" {
+		t.Fatal("temporary workspace identity unavailable")
+	}
+	ws := hostapi.Scope{WorkspaceID: runtime.WorkspaceIDForCanonical(canonical)}
+	_, token, err := d.Clients().Register(RegisterOptions{
+		ClientID:      "continuity",
+		PrincipalName: "continuity",
+		Grants: []string{
+			hostapi.CapHandshake, hostapi.CapDaemonDetach, hostapi.CapSessionsWrite,
+			hostapi.CapActiveRuns, hostapi.CapExecutionRead,
+		},
+		WorkspaceScopes: []string{canonical},
+	})
+	if err != nil || token == "" {
+		t.Fatal("fixture client setup failed")
+	}
+	hs, rpcErr, _ := callDaemonRPC[hostapi.HandshakeResponse](t, cli, token, hostapi.MethodHandshake,
+		hostapi.HandshakeRequest{ClientName: "continuity", HostAPI: "1.4"}, nil)
+	if rpcErr != nil || hs.HostAPI != "1.4" || hs.Transport != hostapi.TransportDaemon || hs.CommandNamespace == "" {
+		t.Fatal("local daemon handshake failed")
+	}
+	command := func(id string) *hostapi.IPCCommandMeta {
+		return &hostapi.IPCCommandMeta{CommandNamespace: hs.CommandNamespace, CommandID: id}
+	}
+	open := func(path, id string) string {
+		t.Helper()
+		v, e, _ := callDaemonRPC[hostapi.WorkspaceOpenView](t, cli, token, hostapi.MethodWorkspaceOpen,
+			hostapi.WorkspaceOpenRequest{Path: path}, command(id))
+		if e != nil || v.Workspace.WorkspaceID != ws.WorkspaceID || v.Workspace.Path != canonical ||
+			v.State != hostapi.WorkspaceStateReady || v.AttachmentID == "" {
+			t.Fatalf("%s: missing ready canonical workspace attachment", id)
+		}
+		return v.AttachmentID
+	}
+	first := open(canonical, "open-first")
+	engine := d.Workspaces().Engines()[ws.WorkspaceID]
+	facade, path, err := d.Workspaces().ResolveWorkspace(ws.WorkspaceID)
+	if err != nil || path != canonical || engine == nil || facade == nil {
+		t.Fatal("initial workspace binding unavailable")
+	}
+	supervisor := facade.Supervisor()
+	if supervisor == nil || !supervisor.OwnsEngine(engine) {
+		t.Fatal("initial supervisor is not bound to the workspace engine")
+	}
+	sess, rpcErr, _ := callDaemonRPC[hostapi.SessionView](t, cli, token, hostapi.MethodCreateSession,
+		hostapi.CreateSessionRequest{Scope: ws, Goal: "continuity"}, command("session-create"))
+	if rpcErr != nil || sess.SessionID == "" {
+		t.Fatal("fixture session creation failed")
+	}
+	_, runID, err := supervisor.StartRun(context.Background(), sess.SessionID,
+		runtime.AgentOptions{Input: "wait", Policy: "read-only"})
+	if err != nil || runID == "" {
+		t.Fatal("fixture Run did not start")
+	}
+	select {
+	case <-provider.started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("fixture Run did not reach the provider barrier")
+	}
+
+	observe := func(stage string) string {
+		t.Helper()
+		list, e, _ := callDaemonRPC[hostapi.ActiveRunsView](t, cli, token, hostapi.MethodActiveRuns,
+			hostapi.ActiveRunsRequest{Scope: ws}, nil)
+		if e != nil || list.Truncated || len(list.Runs) != 1 {
+			t.Fatalf("%s: expected the single fixture Run in the activity view", stage)
+		}
+		activity := list.Runs[0]
+		run, e, _ := callDaemonRPC[hostapi.RunView](t, cli, token, hostapi.MethodGetExecution,
+			hostapi.GetExecutionRequest{Scope: hostapi.Scope{WorkspaceID: ws.WorkspaceID, SessionID: sess.SessionID}}, nil)
+		if e != nil || run.SessionID != sess.SessionID || run.RunID != runID || run.Status != hostapi.SessionRunning ||
+			!run.ActiveHere || run.Owner != hostapi.RunOwnerLocal || run.CancelRequested {
+			t.Fatalf("%s: authoritative execution is not the live fixture Run", stage)
+		}
+		if epoch, err := strconv.ParseInt(run.SessionEpoch, 10, 64); err != nil || epoch <= 0 {
+			t.Fatalf("%s: authoritative Run epoch missing or invalid", stage)
+		}
+		if activity.SessionID != run.SessionID || activity.RunID != run.RunID || activity.SessionEpoch != run.SessionEpoch ||
+			activity.ActiveHere == nil || *activity.ActiveHere != run.ActiveHere || activity.Owner != run.Owner ||
+			activity.CancelRequested != run.CancelRequested {
+			t.Fatalf("%s: activity differs from authoritative execution", stage)
+		}
+		t.Logf("%s: single local active Run; session, committed Run ID and epoch agree across both views", stage)
+		return run.SessionEpoch
+	}
+	before := observe("before")
+	// Append a literal dot rather than using Join, which would clean it away.
+	second := open(canonical+"/.", "open-second")
+	if first == second {
+		t.Fatal("the second open did not issue a fresh attachment")
+	}
+	reopened, path, err := d.Workspaces().ResolveWorkspace(ws.WorkspaceID)
+	if err != nil || path != canonical || reopened == nil || d.Workspaces().Engines()[ws.WorkspaceID] != engine ||
+		reopened.Supervisor() != supervisor || !supervisor.OwnsEngine(engine) {
+		t.Fatal("the live reopen changed the engine or supervisor")
+	}
+	t.Log("reopen: distinct attachment to same canonical workspace, engine and supervisor")
+	if after := observe("after"); after != before {
+		t.Fatal("the live reopen changed the Run epoch")
+	}
+	t.Log("continuity: unchanged active Run and epoch across the second open")
+}

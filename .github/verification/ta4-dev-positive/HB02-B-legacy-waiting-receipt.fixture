@@ -1,0 +1,214 @@
+package host_test
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/host"
+	"github.com/edynasty/LumenCortex/hostapi"
+	"github.com/edynasty/LumenCortex/protocol"
+	"github.com/edynasty/LumenCortex/runtime"
+)
+
+// The stock harness dials the current version in its constructor. Here the
+// first and only connection must be pinned by the legacy offer itself.
+func TestEmbeddedLegacyWaitingReceiptAfterSuccessor(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal("resolve isolated fixture directory")
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("APPDATA", filepath.Join(home, "appdata"))
+	t.Setenv("LOCALAPPDATA", filepath.Join(home, "localappdata"))
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
+	t.Setenv("XDG_STATE_HOME", filepath.Join(home, "state"))
+	for _, name := range []string{"LCX_MODEL", "LCX_ENDPOINT", "LCX_BASE_URL", "LCX_API_KEY", "LCX_REASONING_FORMAT"} {
+		t.Setenv(name, "")
+		if os.Unsetenv(name) != nil {
+			t.Fatal("isolate model settings")
+		}
+	}
+	ws := filepath.Join(home, "ws")
+	dir := filepath.Join(home, "xdg", "lumencortex")
+	if os.MkdirAll(ws, 0o700) != nil || os.MkdirAll(dir, 0o700) != nil {
+		t.Fatal("create isolated fixture")
+	}
+	const catalog = `{"model":"test/m0","providers":{"test":{"settings":{"baseURL":"http://127.0.0.1:9/v1"},"models":{"m0":{"modelID":"m0"}}}}}`
+	if os.WriteFile(filepath.Join(dir, config.FileName), []byte(catalog), 0o600) != nil {
+		t.Fatal("write isolated model catalog")
+	}
+	provider := answer("unused")
+	engine, err := runtime.Open(runtime.Options{
+		Workspace:       ws,
+		ProviderFactory: func(config.ResolvedModel) (protocol.Provider, error) { return provider, nil },
+	})
+	if err != nil {
+		t.Fatal("open isolated engine")
+	}
+	defer engine.Close()
+	sup, err := runtime.NewRunSupervisor(engine)
+	if err != nil {
+		t.Fatal("create supervisor")
+	}
+	defer sup.Close()
+	caps := []string{hostapi.CapSessionsWrite, hostapi.CapExecutionStart, hostapi.CapExecutionRead, hostapi.CapReceiptsProcess}
+	server, err := host.NewEmbedded(host.Config{
+		Engine: engine, Supervisor: sup, Principal: host.Principal{Name: "fixture"},
+		Grants: append([]string{hostapi.CapHandshake, hostapi.CapWorkspace, hostapi.CapSessionsRead}, caps...),
+	})
+	if err != nil {
+		t.Fatal("create embedded transport")
+	}
+	defer server.Close()
+	call := func(method string, req, dest any) json.RawMessage {
+		t.Helper()
+		body, err := json.Marshal(req)
+		if err != nil {
+			t.Fatalf("%s: encode request", method)
+		}
+		raw, err := server.Call(ctx, method, body)
+		if err != nil || json.Unmarshal(raw, dest) != nil {
+			t.Fatalf("%s: expected a valid response", method)
+		}
+		return raw
+	}
+
+	var hs hostapi.HandshakeResponse
+	call(hostapi.MethodHandshake, hostapi.HandshakeRequest{
+		ClientName: "fixture", HostAPI: "1.0", RequiredCapabilities: caps,
+	}, &hs)
+	if hs.HostAPI != "1.1" || hs.Transport != hostapi.TransportEmbedded || hs.ServerInstanceID == "" ||
+		hs.CommandNamespace == "" || hs.Workspace.WorkspaceID == "" || hs.Workspace.WorkspaceID != server.WorkspaceID() {
+		t.Fatal("legacy negotiation or binding mismatch")
+	}
+	for _, name := range caps {
+		usable := false
+		for _, c := range hs.Capabilities {
+			if c.Name == name && c.Usable() {
+				usable = true
+			}
+		}
+		if !usable {
+			t.Fatal("missing negotiated capability")
+		}
+	}
+	t.Log("offer=1.0 negotiated=1.1 transport=embedded binding=verified")
+	scope := hostapi.Scope{WorkspaceID: hs.Workspace.WorkspaceID}
+	var session hostapi.SessionView
+	call(hostapi.MethodCreateSession, hostapi.CreateSessionRequest{Scope: scope, Goal: "wait for review"}, &session)
+	if session.SessionID == "" {
+		t.Fatal("missing fixture session")
+	}
+	scope.SessionID = session.SessionID
+
+	// Subscribe before any run. The supervisor removes an active entry before
+	// delivering its settlement callback, but publishes run.stopped only after it.
+	stops, unsubscribe, err := engine.SubscribeRuntimeEventsFiltered(ctx, scope.SessionID, "run.stopped", 8)
+	if err != nil {
+		t.Fatal("subscribe to fixture stops")
+	}
+	defer unsubscribe()
+	waiting := func(run string) int64 {
+		t.Helper()
+		select {
+		case <-ctx.Done():
+			t.Fatal("expected a stop event for this run")
+		case event, ok := <-stops:
+			if !ok || event.Type != "run.stopped" || event.SessionID != scope.SessionID ||
+				run == "" || event.RunID != run || sup.Active(scope.SessionID) {
+				t.Fatal("missing or mismatched stop event")
+			}
+		}
+		var view hostapi.RunView
+		call(hostapi.MethodGetExecution, hostapi.GetExecutionRequest{Scope: scope}, &view)
+		wf, err := engine.SessionWorkflow(ctx, scope.SessionID)
+		if err != nil || run == "" || view.SessionID != scope.SessionID || view.RunID != run || view.ActiveHere ||
+			view.Status != hostapi.SessionWaitingGate || wf.SessionID != scope.SessionID || wf.RunID != run ||
+			wf.RunEpoch <= 0 || view.SessionEpoch != strconv.FormatInt(wf.RunEpoch, 10) ||
+			wf.SessionStatus != "waiting_gate" || wf.WorkflowStatus != "waiting_gate" || !wf.Present ||
+			wf.WorkflowID != "approval" || wf.CurrentAction != "done" || len(wf.WaitingGates) != 1 ||
+			wf.WaitingGates[0].ID != "ship" || !wf.WaitingGates[0].WaitingForApproval || provider.calls.Load() != 0 {
+			t.Fatal("expected an idle run bound to the pending human gate")
+		}
+		t.Logf("run.stopped session_match=true run_match=true epoch=%d", wf.RunEpoch)
+		return wf.RunEpoch
+	}
+
+	// Workflow is a public Core start option, not a legacy Host request field.
+	// This predecessor only supplies the real persistent workflow, never a receipt.
+	_, seedID, err := sup.StartRun(ctx, scope.SessionID, runtime.AgentOptions{
+		Workflow: json.RawMessage(gateWorkflow), Policy: string(hostapi.PolicyReadOnly), MaxSteps: 2,
+	})
+	if err != nil {
+		t.Fatal("start workflow predecessor")
+	}
+	seedEpoch := waiting(seedID)
+	t.Logf("predecessor epoch=%d waiting_gate idle provider_calls=0", seedEpoch)
+
+	// Decode the very same bytes with only the fields an old consumer knows.
+	// No extension may be needed to distinguish finished from running/success.
+	check := func(raw json.RawMessage, r hostapi.CommandReceipt, id string, historical bool) {
+		t.Helper()
+		var legacy struct {
+			CommandNamespace string          `json:"commandNamespace"`
+			CommandID        string          `json:"commandId"`
+			SessionID        string          `json:"sessionId"`
+			RunID            string          `json:"runId"`
+			Phase            string          `json:"phase"`
+			Outcome          json.RawMessage `json:"outcome"`
+			Error            json.RawMessage `json:"error"`
+			Durability       string          `json:"durability"`
+		}
+		if json.Unmarshal(raw, &legacy) != nil || legacy.CommandNamespace != hs.CommandNamespace ||
+			legacy.CommandID != id || legacy.SessionID != scope.SessionID || legacy.RunID == "" ||
+			legacy.RunID != r.RunID || legacy.Durability != "process" || legacy.Error != nil || legacy.Outcome != nil {
+			t.Fatal("legacy receipt identity or payload mismatch")
+		}
+		if !historical && legacy.Phase == "admitted" && r.SettlementKind == "" {
+			return
+		}
+		if legacy.Phase != "settled" || r.Phase != hostapi.PhaseSettled ||
+			r.SettlementKind != "waiting_for_approval" || r.Outcome != "" {
+			t.Fatal("expected settled waiting without a reported outcome")
+		}
+	}
+	start := func(id string, priorEpoch int64) hostapi.CommandReceipt {
+		t.Helper()
+		var r hostapi.CommandReceipt
+		raw := call(hostapi.MethodStartExecution, hostapi.StartExecutionRequest{
+			CommandNamespace: hs.CommandNamespace, CommandID: id, Scope: scope, Policy: hostapi.PolicyReadOnly,
+		}, &r)
+		check(raw, r, id, false)
+		epoch := waiting(r.RunID)
+		if r.RunID == seedID || epoch != priorEpoch+1 || r.SessionEpoch != strconv.FormatInt(epoch, 10) {
+			t.Fatal("Host command did not admit a distinct matching run")
+		}
+		t.Logf("command=%s epoch=%d waiting_gate idle provider_calls=0", id, epoch)
+		return r
+	}
+
+	original := start("first", seedEpoch)
+	next := start("next", seedEpoch+1)
+	if next.RunID == original.RunID {
+		t.Fatal("expected a distinct successor")
+	}
+	// First lookup of the original command is after the successor has stopped.
+	var got hostapi.CommandReceipt
+	raw := call(hostapi.MethodCommandReceipt, hostapi.ReceiptRequest{
+		Scope: scope, CommandNamespace: hs.CommandNamespace, CommandID: "first",
+	}, &got)
+	check(raw, got, "first", true)
+	if got.RunID != original.RunID || got.SessionEpoch != original.SessionEpoch || provider.calls.Load() != 0 {
+		t.Fatal("receipt not bound to the original stopped run")
+	}
+	t.Logf("historical=first original_run_match=true epoch=%s phase=settled outcome=absent settlementKind=waiting_for_approval provider_calls=0", got.SessionEpoch)
+}

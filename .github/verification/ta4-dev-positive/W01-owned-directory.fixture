@@ -1,0 +1,86 @@
+//go:build windows && amd64 && !race
+
+package config_test
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/edynasty/LumenCortex/config"
+)
+
+// This is a single-owner, single-directory observation. Only the case of
+// the final component differs. Both names must already resolve to the same
+// real object before either configuration read. No links or ACL changes.
+func TestOwnedDirectoryConfig(t *testing.T) {
+	root, err := filepath.Abs(t.TempDir())
+	if err != nil || !filepath.IsAbs(root) {
+		t.Fatal("setup: missing absolute temporary root")
+	}
+	// Keep GlobalDir and both Windows legacy lookups inside test storage.
+	local := filepath.Join(root, "profile")
+	t.Setenv("USERPROFILE", local)
+	t.Setenv("APPDATA", filepath.Join(local, "AppData", "Roaming"))
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(root, "settings"))
+	global := filepath.Join(root, "settings", "lumencortex")
+	if dir, err := config.GlobalDir(); err != nil || dir != global {
+		t.Fatal("setup: isolated configuration root unavailable")
+	}
+	if err := os.MkdirAll(global, 0o700); err != nil {
+		t.Fatal("setup: cannot create isolated configuration root")
+	}
+	names := [...]string{"SampleProject", "sampleproject"}
+	first := filepath.Join(root, names[0])
+	second := filepath.Join(root, names[1])
+	if filepath.Clean(first) == filepath.Clean(second) {
+		t.Fatal("setup: distinct spellings required")
+	}
+	if err := os.Mkdir(first, 0o700); err != nil {
+		t.Fatal("setup: cannot create owned project")
+	}
+	a, err := os.Stat(first)
+	if err != nil || !a.IsDir() {
+		t.Fatal("setup: first name does not resolve to a directory")
+	}
+	b, err := os.Stat(second)
+	if err != nil || !b.IsDir() || !os.SameFile(a, b) {
+		t.Fatal("setup: same-directory identity under both spellings is unproven")
+	}
+	t.Logf("identity first=%s second=%s distinct=true same_object=true", names[0], names[1])
+
+	// One record names the owned object once. Never add a second entry
+	// between the two reads or create a second project.
+	settings, err := json.Marshal(map[string][]string{"trustedWorkspaces": {first}})
+	if err != nil || os.WriteFile(filepath.Join(global, config.FileName), settings, 0o600) != nil {
+		t.Fatal("setup: cannot install temporary configuration")
+	}
+	workspace := []byte("{}\n")
+	if err := os.WriteFile(filepath.Join(first, config.FileName), workspace, 0o600); err != nil {
+		t.Fatal("setup: cannot install empty project document")
+	}
+
+	var trusted [2]bool
+	for i, name := range names {
+		cfg, err := config.Load(filepath.Join(root, name))
+		if err != nil || cfg == nil {
+			t.Fatalf("observation name=%s load failed", name)
+		}
+		eff := cfg.Effective()
+		if eff.GlobalDir != global || cfg.Global().Digest != config.Digest(settings) ||
+			cfg.Workspace().Digest != config.Digest(workspace) || !filepath.IsAbs(eff.Workspace) {
+			t.Fatalf("observation name=%s effective input mismatch", name)
+		}
+		info, err := os.Stat(eff.Workspace)
+		if err != nil || !info.IsDir() || !os.SameFile(a, info) {
+			t.Fatalf("observation name=%s effective directory mismatch", name)
+		}
+		trusted[i] = eff.Trusted
+		t.Logf("observation name=%s same_object=true documents_match=true trusted=%t", name, trusted[i])
+	}
+	if trusted[0] != trusted[1] || !trusted[0] || !trusted[1] {
+		t.Fatal("result: both readings must be affirmative and equal")
+	}
+	t.Log("result same_decision=true both_affirmative=true")
+}
