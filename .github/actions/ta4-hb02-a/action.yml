@@ -1,0 +1,45 @@
+name: Core v9 exact HB02-A original collection
+description: Run only the reviewed ordinary positive Go receipt test on separate exact C2 checkout.
+inputs:
+  slot:
+    description: One hard-coded native slot
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Checkout exact tested C2, separate from transport
+      uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      with:
+        ref: f46065fa0d1b84a02976ece021445994704045e7
+        path: hb02-tested-c2
+        fetch-depth: 2
+        persist-credentials: false
+    - name: Set up exact Go
+      uses: actions/setup-go@4dc6199c7b1a012772edbd06daecab0f50c9053c
+      with:
+        go-version: '1.27.4'
+        check-latest: false
+        cache: false
+    - name: Verify identity and collect one exact HB02-A original
+      shell: bash
+      env:
+        HB02_SLOT: ${{ inputs.slot }}
+        HB02_BINDING: ${{ github.event.inputs.candidate_sha }}
+        HB02_AUTHORIZATION: ${{ github.event.inputs.authorization_id }}
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        set -euo pipefail
+        if [[ "$RUNNER_OS" == 'Windows' ]]; then
+          python -IB .github/actions/ta4-hb02-a/collect.py
+        else
+          python3 -IB .github/actions/ta4-hb02-a/collect.py
+        fi
+    - name: Preserve originals including attempted-run failures
+      if: always()
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      with:
+        name: hb02-a-${{ inputs.slot }}-${{ github.run_id }}-a${{ github.run_attempt }}
+        path: ${{ runner.temp }}/hb02-a-evidence
+        if-no-files-found: warn
+        overwrite: false
+        retention-days: 14
