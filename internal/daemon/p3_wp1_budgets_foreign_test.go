@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -449,6 +450,17 @@ func TestP3WP1DaemonStreamCapBackpressure(t *testing.T) {
 }
 
 func TestP3WP1IdleWorkspaceAutoCloseRespectsKeepOpenAndActiveWork(t *testing.T) {
+	testIdleWorkspaceAutoClose(t, true)
+}
+
+func TestP3WP1IdleSweepPolicy(t *testing.T) {
+	testIdleWorkspaceAutoClose(t, false)
+}
+
+// The integration case relies only on the real ticker. The policy case parks the
+// ticker and drives the same fixture at precise boundaries, including cancellation.
+func testIdleWorkspaceAutoClose(t *testing.T, background bool) {
+	const timeout = 5 * time.Minute
 	var mu sync.Mutex
 	curTime := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
 	nowFn := func() time.Time {
@@ -464,11 +476,17 @@ func TestP3WP1IdleWorkspaceAutoCloseRespectsKeepOpenAndActiveWork(t *testing.T) 
 
 	bp := &blockingProvider{started: make(chan struct{}), release: make(chan struct{})}
 	d, base, cli := newTestDaemonWithConfig(t, func(cfg *Config) {
-		cfg.IdleTimeout = 5 * time.Minute
-		cfg.IdleSweepInterval = 20 * time.Millisecond
+		cfg.IdleTimeout = timeout
+		cfg.IdleSweepInterval = time.Hour
+		if background {
+			cfg.IdleSweepInterval = 20 * time.Millisecond
+		}
 		cfg.Clock = nowFn
 		cfg.ProviderFactory = func(config.ResolvedModel) (protocol.Provider, error) { return bp, nil }
 	})
+	release := sync.OnceFunc(func() { close(bp.release) })
+	t.Cleanup(release)
+
 	tok := registerAdminClient(t, d, "c1")
 	hs, herr, _ := callDaemonRPC[hostapi.HandshakeResponse](t, cli, tok, hostapi.MethodHandshake, hostapi.HandshakeRequest{
 		ClientName: "c1", ClientVersion: "1.0", HostAPI: hostapi.APIVersion,
@@ -497,6 +515,27 @@ func TestP3WP1IdleWorkspaceAutoCloseRespectsKeepOpenAndActiveWork(t *testing.T) 
 	if herr != nil {
 		t.Fatalf("open busy: %+v", herr)
 	}
+
+	idleID, keepID, busyID := openIdle.Workspace.WorkspaceID, openKeep.Workspace.WorkspaceID, openBusy.Workspace.WorkspaceID
+	wm := d.Workspaces()
+	type decision struct {
+		id  string
+		res runtime.ShutdownResult
+		err error
+	}
+	// Buffered so the sweep can finish in either candidate order, even when
+	// driven synchronously. Never block shutdown on a failed assertion.
+	observed := make(chan decision, 3)
+	wm.mu.Lock()
+	eng, sup := wm.byID[busyID].engine, wm.byID[busyID].supervisor
+	wm.observeIdleShutdown = func(id string, res runtime.ShutdownResult, err error) {
+		select {
+		case observed <- decision{id, res, err}:
+		default:
+			t.Errorf("unexpected extra idle decision for %s: %s, %v", id, res.State, err)
+		}
+	}
+	wm.mu.Unlock()
 
 	// Start a real blocking run in wsBusy.
 	sess, herr, _ := callDaemonRPC[hostapi.SessionView](t, cli, tok, hostapi.MethodCreateSession,
@@ -537,75 +576,153 @@ func TestP3WP1IdleWorkspaceAutoCloseRespectsKeepOpenAndActiveWork(t *testing.T) 
 		}
 	}
 
-	// Advance clock by 6 minutes -> background reaper closes ONLY wsIdle.
-	advance(6 * time.Minute)
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		list, lerr, _ := callDaemonRPC[hostapi.WorkspaceListView](t, cli, tok, hostapi.MethodWorkspaceList, hostapi.WorkspaceListRequest{}, nil)
-		if lerr != nil {
-			t.Fatalf("workspace.list: %+v", lerr)
+	requireWaiting := func(id string, since time.Time) {
+		t.Helper()
+		wm.mu.Lock()
+		defer wm.mu.Unlock()
+		e := wm.byID[id]
+		if e == nil || e.state != hostapi.WorkspaceStateReady || len(e.attachments) != 0 ||
+			e.idleChecking || e.idleClosing || e.keepOpen != (id == keepID) || !e.idleSince.Equal(since) {
+			t.Fatalf("workspace %s: want ready, unattached, idle since %v (keepOpen=%v)", id, since, id == keepID)
+		}
+	}
+	requireList := func(wantBusy bool) {
+		t.Helper()
+		list, err, _ := callDaemonRPC[hostapi.WorkspaceListView](t, cli, tok, hostapi.MethodWorkspaceList, hostapi.WorkspaceListRequest{}, nil)
+		if err != nil {
+			t.Fatalf("workspace.list: %+v", err)
 		}
 		present := map[string]bool{}
 		for _, w := range list.Workspaces {
 			present[w.Workspace.WorkspaceID] = true
 		}
-		if !present[openIdle.Workspace.WorkspaceID] {
-			if !present[openKeep.Workspace.WorkspaceID] {
-				t.Fatal("keepOpen workspace was incorrectly auto-closed")
-			}
-			if !present[openBusy.Workspace.WorkspaceID] {
-				t.Fatal("workspace with active execution work was incorrectly auto-closed")
-			}
-			break
+		if present[idleID] || !present[keepID] || present[busyID] != wantBusy {
+			t.Fatalf("workspace.list: idle=%v keep=%v busy=%v, want false true %v", present[idleID], present[keepID], present[busyID], wantBusy)
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("wsIdle was not auto-closed by background idle reaper; workspaces=%+v", list.Workspaces)
+		t.Logf("workspace.list: idle=false keep=true busy=%v", wantBusy)
+	}
+	// Each callback follows the manager's decision and unlock. In particular,
+	// disappearance of ws-idle does not mean ws-busy has left Stopping.
+	awaitDecisions := func(want map[string]string) {
+		t.Helper()
+		deadline := time.After(5 * time.Second)
+		for len(want) > 0 {
+			select {
+			case got := <-observed:
+				state, ok := want[got.id]
+				if !ok || got.err != nil || got.res.State != state ||
+					(state == runtime.ShutdownConfirmationRequired && !slices.Contains(got.res.Inventory.SessionIDs, sess.SessionID)) {
+					t.Fatalf("sweep ShutdownIdle(%s): state=%q err=%v sessions=%v; want %v (held session %s)", got.id,
+						got.res.State, got.err, got.res.Inventory.SessionIDs, want, sess.SessionID)
+				}
+				t.Logf("sweep ShutdownIdle(%s): state=%q err=%v sessions=%v", got.id, got.res.State, got.err, got.res.Inventory.SessionIDs)
+				delete(want, got.id)
+			case <-deadline:
+				t.Fatalf("missing sweep ShutdownIdle decisions: %v", want)
+			}
 		}
-		time.Sleep(25 * time.Millisecond)
 	}
 
-	// Release the active run in wsBusy, wait for completion, advance another 6 minutes -> wsBusy closes, wsKeep stays open!
-	close(bp.release)
-	runDeadline := time.Now().Add(5 * time.Second)
-	for {
-		rv, rerr, _ := callDaemonRPC[hostapi.RunView](t, cli, tok, hostapi.MethodGetExecution,
-			hostapi.GetExecutionRequest{Scope: hostapi.Scope{WorkspaceID: openBusy.Workspace.WorkspaceID, SessionID: sess.SessionID}}, nil)
-		if rerr != nil {
-			t.Fatalf("execution.get: %+v", rerr)
+	t0 := nowFn()
+	for _, id := range []string{idleID, keepID, busyID} {
+		requireWaiting(id, t0)
+	}
+	var closed int
+	if !background {
+		advance(timeout - time.Second)
+		if n := wm.SweepIdle(context.Background()); n != 0 || len(observed) != 0 {
+			t.Fatalf("sweep before timeout: closed=%d decisions=%d", n, len(observed))
 		}
-		if !rv.ActiveHere && rv.Status != hostapi.SessionRunning {
+		advance(time.Second)
+		done, cancel := context.WithCancel(context.Background())
+		cancel()
+		if n := wm.SweepIdle(done); n != 0 || len(observed) != 0 {
+			t.Fatalf("sweep under done context: closed=%d decisions=%d", n, len(observed))
+		}
+		for _, id := range []string{idleID, keepID, busyID} {
+			requireWaiting(id, t0)
+		}
+		closed = wm.SweepIdle(context.Background())
+	} else {
+		advance(timeout)
+	}
+	awaitDecisions(map[string]string{idleID: runtime.ShutdownClosed, busyID: runtime.ShutdownConfirmationRequired})
+	if !background && closed != 1 {
+		t.Fatalf("expiring sweep closed %d, want 1", closed)
+	}
+	requireWaiting(busyID, nowFn())
+	requireWaiting(keepID, t0)
+	requireList(true)
+	if !sup.Active(sess.SessionID) || !slices.Contains(eng.ResourceInventory(context.Background()).ActiveRunSessions, sess.SessionID) {
+		t.Fatal("busy run lost ownership before provider release")
+	}
+	if stats := wm.BudgetStats(); stats.IdleClosedCount != 1 || stats.ActiveWorkspaces != 2 {
+		t.Fatalf("after active refusal: %+v", stats)
+	}
+
+	// Keep the clock frozen until the Engine and Supervisor have both
+	// relinquished ownership. A durable terminal status can precede either.
+	release()
+	drain, cancelDrain := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancelDrain()
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		inv := eng.ResourceInventory(drain)
+		active := sup.Active(sess.SessionID)
+		if !inv.HasActiveExecutionWork() && !active && drain.Err() == nil {
 			break
 		}
-		if time.Now().After(runDeadline) {
-			t.Fatalf("busy run did not finish: %+v", rv)
+		select {
+		case <-drain.Done():
+			t.Fatalf("busy run did not drain: inventory=%+v supervisor active=%v", inv, active)
+		case <-tick.C:
 		}
-		time.Sleep(20 * time.Millisecond)
 	}
-	advance(6 * time.Minute)
-	closeDeadline := time.Now().Add(5 * time.Second)
-	for {
-		list, lerr, _ := callDaemonRPC[hostapi.WorkspaceListView](t, cli, tok, hostapi.MethodWorkspaceList, hostapi.WorkspaceListRequest{}, nil)
-		if lerr != nil {
-			t.Fatalf("workspace.list: %+v", lerr)
-		}
-		present := map[string]bool{}
-		for _, w := range list.Workspaces {
-			present[w.Workspace.WorkspaceID] = true
-		}
-		if !present[openBusy.Workspace.WorkspaceID] {
-			if !present[openKeep.Workspace.WorkspaceID] {
-				t.Fatal("keepOpen workspace was closed after busy workspace finished")
-			}
-			break
-		}
-		if time.Now().After(closeDeadline) {
-			t.Fatalf("wsBusy did not auto-close after run completed and idle timeout elapsed; workspaces=%+v", list.Workspaces)
-		}
-		time.Sleep(25 * time.Millisecond)
+	rv, rerr, _ := callDaemonRPC[hostapi.RunView](t, cli, tok, hostapi.MethodGetExecution,
+		hostapi.GetExecutionRequest{Scope: hostapi.Scope{WorkspaceID: busyID, SessionID: sess.SessionID}}, nil)
+	if rerr != nil {
+		t.Fatalf("execution.get: %+v", rerr)
 	}
-	if stats := d.Workspaces().BudgetStats(); stats.IdleClosedCount < 2 {
-		t.Fatalf("expected IdleClosedCount >= 2, got %+v", stats)
+	if rv.SessionID != sess.SessionID || rv.ActiveHere || rv.Status != hostapi.SessionCompleted {
+		t.Fatalf("execution.get after drain: %+v, want held session completed and inactive", rv)
 	}
+	t.Logf("drained: no tracked work; execution.get: session=%s activeHere=%v status=%s", rv.SessionID, rv.ActiveHere, rv.Status)
+
+	if !background {
+		advance(timeout - time.Second)
+		if n := wm.SweepIdle(context.Background()); n != 0 || len(observed) != 0 {
+			t.Fatalf("sweep before renewed timeout: closed=%d decisions=%d", n, len(observed))
+		}
+		requireWaiting(busyID, t0.Add(timeout))
+		advance(time.Second)
+		if n := wm.SweepIdle(context.Background()); n != 1 {
+			t.Fatalf("sweep at renewed timeout closed %d, want 1", n)
+		}
+	} else {
+		advance(timeout)
+	}
+	awaitDecisions(map[string]string{busyID: runtime.ShutdownClosed})
+	requireWaiting(keepID, t0)
+	requireList(false)
+	if stats := wm.BudgetStats(); stats.IdleClosedCount != 2 || stats.ActiveWorkspaces != 1 {
+		t.Fatalf("after busy close: %+v", stats)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := d.Shutdown(ctx); err != nil {
+		t.Fatalf("daemon shutdown: %v", err)
+	}
+	select {
+	case <-wm.reaperDone:
+	default:
+		t.Fatal("idle reaper still running after daemon shutdown")
+	}
+	if stats := wm.BudgetStats(); stats.IdleClosedCount != 2 || stats.ActiveWorkspaces != 0 || len(observed) != 0 {
+		t.Fatalf("after daemon shutdown: stats=%+v extra decisions=%d", stats, len(observed))
+	}
+	t.Log("daemon shutdown joined idle reaper; two idle closes")
 }
 
 func TestP3WP1ForeignOwnerLiveRunObservationAndV13Projection(t *testing.T) {

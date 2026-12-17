@@ -116,6 +116,9 @@ type WorkspaceManager struct {
 	stopping        bool
 	idleClosedCount int64
 
+	// Test observer, snapshotted under mu and called after the decision, outside mu.
+	observeIdleShutdown func(string, runtime.ShutdownResult, error)
+
 	reaperStop chan struct{}
 	reaperDone chan struct{}
 	reaperOnce sync.Once
@@ -322,9 +325,10 @@ func (m *WorkspaceManager) sweepIdle(ctx context.Context) int {
 		c.entry.state = hostapi.WorkspaceStateStopping
 		c.entry.idleClosing, c.entry.idleChecking = true, true
 		c.facade.SetQuiescing(true)
+		observe := m.observeIdleShutdown
 		m.mu.Unlock()
 
-		res, _ := c.eng.ShutdownIdle(ctx)
+		res, err := c.eng.ShutdownIdle(ctx)
 		m.mu.Lock()
 		c.entry.idleChecking = false
 		switch res.State {
@@ -349,6 +353,9 @@ func (m *WorkspaceManager) sweepIdle(ctx context.Context) int {
 			}
 		}
 		m.mu.Unlock()
+		if observe != nil {
+			observe(c.wsID, res, err)
+		}
 	}
 	return closedCount
 }
