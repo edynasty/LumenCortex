@@ -15,6 +15,101 @@ import (
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
+func TestTaskNoticeAdmissionAdvance(t *testing.T) {
+	for _, mode := range []string{"first", "append", "deleted", "replaced", "changed_with_append"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := context.Background()
+			s, err := Open(filepath.Join(t.TempDir(), "state"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			gapSession(t, s, "parent", "created", "")
+			finish := func(child string) (string, int64) {
+				t.Helper()
+				gapSession(t, s, child, "created", "")
+				if err := s.AddRelation(ctx, Relation{ParentSessionID: "parent", ChildSessionID: child, Kind: "subagent"}); err != nil {
+					t.Fatal(err)
+				}
+				done := "completed"
+				if err := s.Update(ctx, child, Patch{Status: &done}); err != nil {
+					t.Fatal(err)
+				}
+				var id string
+				var seq int64
+				if err := s.db.QueryRow(`SELECT notification_id,seq FROM task_state_inbox WHERE session_id='parent' AND json->>'$.sourceId'=?`, child).Scan(&id, &seq); err != nil || id == "" || seq <= 0 {
+					t.Fatalf("terminal mark for %s: %q@%d %v", child, id, seq, err)
+				}
+				return id, seq
+			}
+			var prevID string
+			var prevSeq int64
+			if mode != "first" {
+				prevID, prevSeq = finish("old")
+			}
+			v, _, err := s.BeginRun(ctx, "parent", RunStart{RunID: "run", Input: &protocol.Message{Role: "user", Content: "read notices"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			rows, basis, err := s.AppendTaskNotices(ctx, RunOwner{SessionID: "parent", RunID: "run", Epoch: v.RunEpoch})
+			if err != nil || basis.TerminalID != prevID {
+				t.Fatalf("basis=%+v err=%v", basis, err)
+			}
+			seq := int64(0)
+			adm := RequestAdmission{SessionID: "parent", RunID: "run", Purpose: PurposeMain, RequestID: "stale", FirstSeq: &seq, LastSeq: &seq}
+			if prevID != "" {
+				if len(rows) != 1 {
+					t.Fatalf("projected rows=%d", len(rows))
+				}
+				seq = rows[0].Seq
+				adm.Refs = []string{"origin:runtime_notice", "notice:id:" + prevID}
+				basis.Visible = []ProjectedNotice{{Seq: seq, Content: rows[0].Message.Content, ID: prevID}}
+			}
+			adm.Notices = basis
+			var currID string
+			var currSeq int64
+			if mode != "deleted" {
+				currID, currSeq = finish("new")
+			}
+			switch mode {
+			case "deleted", "replaced":
+				if _, err := s.db.Exec(`DELETE FROM task_state_inbox WHERE notification_id=?`, prevID); err != nil {
+					t.Fatal(err)
+				}
+			case "changed_with_append":
+				if _, err := s.db.Exec(`UPDATE session_messages SET json=json_set(json,'$.content','changed') WHERE session_id='parent' AND seq=?`, seq); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, err = s.AdmitRequest(ctx, adm)
+			var adv *TerminalNoticeAdvanceError
+			wantAdvance := mode == "first" || mode == "append"
+			if !errors.Is(err, ErrTaskStateConflict) || errors.As(err, &adv) != wantAdvance {
+				t.Fatalf("wrong conflict: %T %v", err, err)
+			}
+			if wantAdvance && *adv != (TerminalNoticeAdvanceError{PrevTerminalID: prevID, PrevSeq: prevSeq, CurrTerminalID: currID, CurrSeq: currSeq}) {
+				t.Fatalf("advance=%+v, want %s@%d -> %s@%d", adv, prevID, prevSeq, currID, currSeq)
+			}
+			if mode == "changed_with_append" && !strings.Contains(err.Error(), fmt.Sprintf("runtime notice at seq %d changed", seq)) {
+				t.Fatalf("content conflict did not take precedence: %v", err)
+			}
+			if _, err := s.Request(ctx, adm.RequestID); !errors.Is(err, ErrRequestNotFound) {
+				t.Fatalf("rejected envelope persisted: %v", err)
+			}
+			marks, err := s.TaskNotifications(ctx, "parent")
+			want := map[string]int{"first": 1, "append": 2, "deleted": 0, "replaced": 1, "changed_with_append": 2}[mode]
+			if err != nil || len(marks) != want {
+				t.Fatalf("marks=%+v err=%v", marks, err)
+			}
+			for _, m := range marks {
+				if m.AckRequestID != "" {
+					t.Fatalf("rejected ACK: %+v", m)
+				}
+			}
+		})
+	}
+}
+
 func TestTaskNoticeTerminalRollbackReopenAndLostACK(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "state")

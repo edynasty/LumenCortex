@@ -175,6 +175,25 @@ func (s *Store) AppendTaskNotices(ctx context.Context, owner RunOwner) ([]Runtim
 	return out, basis, nil
 }
 
+// TerminalNoticeAdvanceError reports that request admission failed solely because newer terminal
+// notice(s) were appended to task_state_inbox after NoticeBasis was formed, while run ownership,
+// epoch, all projected runtime_notice rows, and the prior terminal tip (if any) remained intact.
+type TerminalNoticeAdvanceError struct {
+	PrevTerminalID string
+	PrevSeq        int64
+	CurrTerminalID string
+	CurrSeq        int64
+}
+
+func (e *TerminalNoticeAdvanceError) Error() string {
+	return fmt.Sprintf("%s: terminal notice set advanced (%s@%d -> %s@%d)",
+		ErrTaskStateConflict.Error(), e.PrevTerminalID, e.PrevSeq, e.CurrTerminalID, e.CurrSeq)
+}
+
+func (e *TerminalNoticeAdvanceError) Unwrap() error {
+	return ErrTaskStateConflict
+}
+
 // Compare inside the envelope writer. A peer can retire the run, publish a terminal
 // or redact a notice after window construction but before request admission.
 func admitNoticeBasis(ctx context.Context, conn *sql.Conn, a RequestAdmission, refs []string) error {
@@ -190,17 +209,18 @@ func admitNoticeBasis(ctx context.Context, conn *sql.Conn, a RequestAdmission, r
 	if a.Purpose != PurposeMain {
 		return invalid("notice projection outside main request")
 	}
-	var tip string
-	err := conn.QueryRowContext(ctx, `SELECT `+noticeTip+` FROM sessions WHERE id=? AND status='running' AND current_run_id=? AND run_epoch=?`, a.SessionID, a.SessionID, a.RunID, b.Epoch).Scan(&tip)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrRunSuperseded
-	}
-	if err != nil {
+	// Check the owner and tip on this writer, without yielding the transaction.
+	if err := requireNoticeOwner(ctx, conn, RunOwner{SessionID: a.SessionID, RunID: a.RunID, Epoch: b.Epoch}); err != nil {
 		return err
 	}
-	if tip != b.TerminalID {
-		return fmt.Errorf("%w: terminal notice set changed", ErrTaskStateConflict)
+	var tipSeq int64
+	var tipID string
+	err := conn.QueryRowContext(ctx, `SELECT seq, notification_id FROM task_state_inbox WHERE session_id=? AND notification_id IS NOT NULL ORDER BY seq DESC LIMIT 1`, a.SessionID).Scan(&tipSeq, &tipID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
 	}
+
+	// Changed content takes precedence over even a genuine concurrent append.
 	for _, row := range b.Visible {
 		if row.Seq < *a.FirstSeq || row.Seq > *a.LastSeq {
 			return invalid("notice outside transcript window")
@@ -212,6 +232,25 @@ func admitNoticeBasis(ctx context.Context, conn *sql.Conn, a RequestAdmission, r
 		if !same {
 			return fmt.Errorf("%w: runtime notice at seq %d changed", ErrTaskStateConflict, row.Seq)
 		}
+	}
+	if tipID != b.TerminalID {
+		if tipID != "" && tipSeq > 0 {
+			var prevSeq int64
+			if b.TerminalID != "" {
+				err := conn.QueryRowContext(ctx, `SELECT seq FROM task_state_inbox WHERE session_id=? AND notification_id=?`, a.SessionID, b.TerminalID).Scan(&prevSeq)
+				if err != nil && !errors.Is(err, sql.ErrNoRows) {
+					return err
+				}
+			}
+			if b.TerminalID == "" || (prevSeq > 0 && prevSeq < tipSeq) {
+				return &TerminalNoticeAdvanceError{PrevTerminalID: b.TerminalID, PrevSeq: prevSeq, CurrTerminalID: tipID, CurrSeq: tipSeq}
+			}
+		}
+		return fmt.Errorf("%w: terminal notice set changed", ErrTaskStateConflict)
+	}
+
+	// Only the exact admitted projection can acknowledge marks.
+	for _, row := range b.Visible {
 		if row.ID == "" || !slices.Contains(refs, "notice:id:"+row.ID) {
 			continue
 		}

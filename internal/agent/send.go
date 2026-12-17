@@ -871,6 +871,8 @@ func (l *Loop) send(
 		recovering = true
 		return recoverFrom(idx, protocol.ClassCapacity, overErr, nil)
 	}
+	const maxSameStepNoticeAdvances = 16 // Eight active jobs and eight concurrent children.
+candidateLoop:
 	for i := 0; ; {
 		cand := cands[i]
 		m := l.Models[cand.Ref]
@@ -1025,90 +1027,155 @@ func (l *Loop) send(
 				continue
 			}
 		}
+		// Retry admission only, never the input boundary, turn write or provider call.
+		decisionBase := len(*decisions)
+		compactHookFired := false
+		lastAdvanceSeq := int64(0)
+		var projection *PromptProjection
+		var lineage bool
+		var req protocol.ProviderRequest
+		var receipt session.RequestEffort
+		for noticeAttempt := 0; ; noticeAttempt++ {
+			built := proj.Window
+			renderedRefs := canonical.StateRefs
+			if canonical.epochSeq > 0 && (built.FirstSeq > canonical.epochSeq-1 || built.LastSeq < canonical.epochSeq-1) {
+				renderedRefs = canonical.current.ItemRefs
+			}
+			if built.Dropped > 0 && !compactHookFired {
+				pre := l.runHook(ctx, sessionID, opts.RunID, verify.EventBeforeCompact, HookRequest{Step: step, Detail: map[string]any{"droppedGroups": built.Dropped}})
+				if pre.Denied() {
+					return attempt{}, &ExitCause{Status: StatusInterrupted, Kind: "hook_denied", Err: errors.New(hookFeedback(pre))}
+				}
+				compactHookFired = true
+				l.runHook(ctx, sessionID, opts.RunID, verify.EventAfterCompact, HookRequest{Step: step, Detail: map[string]any{"droppedGroups": built.Dropped}})
+			}
+			if m.DefaultContext {
+				*decisions = append(*decisions, DefaultContextDecision(cand.Ref, cand.Context))
+			}
+			*decisions = append(*decisions, prefixDec)
+			if built.Dropped+r.trimmed > 0 {
+				*decisions = append(*decisions, WindowDroppedDecision(cand.Ref, proj.Budget, proj.Fixed, groups+r.trimmed, built.Costs))
+			}
+			if proj.FloorRelaxed && proj.FloorRelaxedDecision != nil {
+				*decisions = append(*decisions, *proj.FloorRelaxedDecision)
+			}
+			// Every attempt (failover and capacity retries included) is a new request the budget admits
+			// before its envelope exists (ADR-0019 §6), and before its effort and output are planned.
+			if cause := r.spend.admitRequest(opts.Budget, m, built.Tokens); cause != nil {
+				return attempt{}, cause
+			}
+			def, ceiling := opts.EffortDefault, opts.EffortAutoCeiling
+			if ce, ok := opts.CandidateEfforts[cand.Ref]; ok {
+				def, ceiling = ce.Default, ce.AutoCeiling
+			}
+			// max_tokens is what the caller asked for, else what the model's configuration says, else
+			// nothing: the effective default only reserves capacity (D4). It is never scaled by effort.
+			maxTokens := opts.MaxTokens
+			if maxTokens <= 0 && m.OutputSet {
+				maxTokens = m.Output
+			}
+			planner, _ := m.Client.(protocol.EffortOutputPlanner)
+			sent, reserved, effortDecision, cause := planEffortOutput(effortPlanInput{
+				ref: cand.Ref, def: def, override: opts.Effort, ceiling: ceiling, efforts: WireEfforts(m.Client, m.Efforts),
+				taskState: taskStateVersion, planner: planner,
+				explicit: opts.MaxTokens, limit: m.Output, limitSet: m.OutputSet,
+				reserve: OutputBudget(opts.MaxTokens, cand), maxTokens: maxTokens,
+				input: built.Tokens, budget: opts.Budget, spend: r.spend, price: m.Price,
+			})
+			if cause != nil {
+				return attempt{}, cause
+			}
+			*decisions = append(*decisions, effortDecision)
+			req = protocol.ProviderRequest{
+				Messages: built.Messages, Tools: proj.Tools, ToolChoice: "auto", Temperature: opts.Temperature,
+				MaxTokens: reserved, ReasoningEffort: string(sent),
+				Echo: proj.Echo,
+			}
+			req.DisablePromptCache = r.cacheUnsupported[cand.Ref] ||
+				(opts.Budget.CostLimitUSD > 0 &&
+					(m.Price == nil || m.Price.CacheRead == nil || m.Price.CacheWrite == nil))
+			receipt = session.RequestEffort{Requested: def, Effective: sent, Source: "default", Encoding: wireEffortKey(m.Client, sent)}
+			switch {
+			case opts.Effort != "":
+				receipt.Requested, receipt.Source = opts.Effort, "override"
+			case ceiling != "":
+				receipt.Requested, receipt.Resolved, receipt.Source = config.EffortAuto, def, opts.EffortAutoSource
+				if receipt.Source == "" {
+					receipt.Source = "auto"
+				}
+			default:
+				if _, ok := opts.CandidateEfforts[cand.Ref]; ok {
+					receipt.Source = "candidate"
+				}
+			}
+			if opts.DelegatedEffort.Max.IsLevel() {
+				receipt.SubagentMax = opts.DelegatedEffort.Max
+			}
+			if child := opts.ChildEffort; child != nil {
+				receipt.ChildSource, receipt.ChildRequested = child.Source, child.Requested
+				if prior := opts.RestoredEffort; prior != nil && (sent != prior.Effective || receipt.Encoding != prior.Encoding) {
+					return attempt{}, &ExitCause{Status: StatusFailed, Kind: KindConfig, Err: fmt.Errorf("model %s no longer represents the admitted child effort", cand.Ref)}
+				}
+			}
+			projection, lineage, cause = l.admit(ctx, sessionID, step, attempts, &opts, &m, receipt, taskStateVersion, renderedRefs, &proj, req.DisablePromptCache, r.notices)
+			if cause == nil {
+				break
+			}
+
+			var adv *session.TerminalNoticeAdvanceError
+			store, ok := l.Store.(runtimeNoticeStore)
+			if !errors.As(cause.Err, &adv) || noticeAttempt >= maxSameStepNoticeAdvances ||
+				r.notices.Epoch <= 0 || adv.CurrTerminalID == "" || adv.CurrTerminalID == r.notices.TerminalID ||
+				adv.CurrSeq <= lastAdvanceSeq || !ok {
+				return attempt{}, cause
+			}
+			if ctx.Err() != nil {
+				cancelled := exitFor(protocol.ClassCancelled, ctx.Err())
+				return attempt{}, &cancelled
+			}
+
+			prevTerminalID, prevEpoch := r.notices.TerminalID, r.notices.Epoch
+			rows, newBasis, nerr := store.AppendTaskNotices(ctx, sessionID)
+			if nerr != nil {
+				if errors.Is(nerr, session.ErrFenced) {
+					return attempt{}, &ExitCause{Status: StatusFailed, Kind: KindFenced, Err: nerr}
+				}
+				return attempt{}, &ExitCause{Status: StatusFailed, Kind: KindStorage, Err: nerr}
+			}
+			if newBasis.Epoch != prevEpoch || newBasis.TerminalID == "" || newBasis.TerminalID == prevTerminalID {
+				return attempt{}, cause
+			}
+			lastAdvanceSeq = adv.CurrSeq
+			r.notices = newBasis
+			for _, row := range rows {
+				r.appendRow(row.Seq, row.Message)
+			}
+			if len(rows) > 0 {
+				repair, err = r.deriveRepairContext(ctx, l.Store, sessionID)
+				if err != nil {
+					return attempt{}, &ExitCause{Status: StatusFailed, Kind: KindStorage, Err: err}
+				}
+				minReqSeq = minPositiveSeq(turnProgressSeq, repair.MinRequiredSeq)
+				if g, gerr := r.groups(l.maxContext()); gerr == nil {
+					groups = len(g)
+				}
+			}
+			*decisions = (*decisions)[:decisionBase]
+			var rebuildErr error
+			proj, prefixDec, rebuildErr = projectCandidateForSend(r, cand, m, opts, canonical, r.transcript, repair, minReqSeq, turnProgressSeq, floorRelaxedMode)
+			if errors.Is(rebuildErr, window.ErrUnpaired) {
+				return attempt{}, &ExitCause{Status: StatusFailed, Kind: KindTranscriptUnpaired, Err: rebuildErr}
+			}
+			if rebuildErr != nil {
+				next, overCause := handleOverflow(i, cand, rebuildErr)
+				if overCause != nil {
+					return attempt{}, overCause
+				}
+				i = next
+				continue candidateLoop
+			}
+		}
 		built := proj.Window
-		renderedRefs := canonical.StateRefs
-		if canonical.epochSeq > 0 && (built.FirstSeq > canonical.epochSeq-1 || built.LastSeq < canonical.epochSeq-1) {
-			renderedRefs = canonical.current.ItemRefs
-		}
-		if built.Dropped > 0 {
-			pre := l.runHook(ctx, sessionID, opts.RunID, verify.EventBeforeCompact, HookRequest{Step: step, Detail: map[string]any{"droppedGroups": built.Dropped}})
-			if pre.Denied() {
-				return attempt{}, &ExitCause{Status: StatusInterrupted, Kind: "hook_denied", Err: errors.New(hookFeedback(pre))}
-			}
-			l.runHook(ctx, sessionID, opts.RunID, verify.EventAfterCompact, HookRequest{Step: step, Detail: map[string]any{"droppedGroups": built.Dropped}})
-		}
-		if m.DefaultContext {
-			*decisions = append(*decisions, DefaultContextDecision(cand.Ref, cand.Context))
-		}
-		*decisions = append(*decisions, prefixDec)
-		if built.Dropped+r.trimmed > 0 {
-			*decisions = append(*decisions, WindowDroppedDecision(cand.Ref, proj.Budget, proj.Fixed, groups+r.trimmed, built.Costs))
-		}
-		if proj.FloorRelaxed && proj.FloorRelaxedDecision != nil {
-			*decisions = append(*decisions, *proj.FloorRelaxedDecision)
-		}
-		// Every attempt (failover and capacity retries included) is a new request the budget admits
-		// before its envelope exists (ADR-0019 §6), and before its effort and output are planned.
-		if cause := r.spend.admitRequest(opts.Budget, m, built.Tokens); cause != nil {
-			return attempt{}, cause
-		}
-		def, ceiling := opts.EffortDefault, opts.EffortAutoCeiling
-		if ce, ok := opts.CandidateEfforts[cand.Ref]; ok {
-			def, ceiling = ce.Default, ce.AutoCeiling
-		}
-		// max_tokens is what the caller asked for, else what the model's configuration says, else
-		// nothing: the effective default only reserves capacity (D4). It is never scaled by effort.
-		maxTokens := opts.MaxTokens
-		if maxTokens <= 0 && m.OutputSet {
-			maxTokens = m.Output
-		}
-		planner, _ := m.Client.(protocol.EffortOutputPlanner)
-		sent, reserved, effortDecision, cause := planEffortOutput(effortPlanInput{
-			ref: cand.Ref, def: def, override: opts.Effort, ceiling: ceiling, efforts: WireEfforts(m.Client, m.Efforts),
-			taskState: taskStateVersion, planner: planner,
-			explicit: opts.MaxTokens, limit: m.Output, limitSet: m.OutputSet,
-			reserve: OutputBudget(opts.MaxTokens, cand), maxTokens: maxTokens,
-			input: built.Tokens, budget: opts.Budget, spend: r.spend, price: m.Price,
-		})
-		if cause != nil {
-			return attempt{}, cause
-		}
-		*decisions = append(*decisions, effortDecision)
-		req := protocol.ProviderRequest{
-			Messages: built.Messages, Tools: proj.Tools, ToolChoice: "auto", Temperature: opts.Temperature,
-			MaxTokens: reserved, ReasoningEffort: string(sent),
-			Echo: proj.Echo,
-		}
-		req.DisablePromptCache = r.cacheUnsupported[cand.Ref] ||
-			(opts.Budget.CostLimitUSD > 0 &&
-				(m.Price == nil || m.Price.CacheRead == nil || m.Price.CacheWrite == nil))
-		receipt := session.RequestEffort{Requested: def, Effective: sent, Source: "default", Encoding: wireEffortKey(m.Client, sent)}
-		switch {
-		case opts.Effort != "":
-			receipt.Requested, receipt.Source = opts.Effort, "override"
-		case ceiling != "":
-			receipt.Requested, receipt.Resolved, receipt.Source = config.EffortAuto, def, opts.EffortAutoSource
-			if receipt.Source == "" {
-				receipt.Source = "auto"
-			}
-		default:
-			if _, ok := opts.CandidateEfforts[cand.Ref]; ok {
-				receipt.Source = "candidate"
-			}
-		}
-		if opts.DelegatedEffort.Max.IsLevel() {
-			receipt.SubagentMax = opts.DelegatedEffort.Max
-		}
-		if child := opts.ChildEffort; child != nil {
-			receipt.ChildSource, receipt.ChildRequested = child.Source, child.Requested
-			if prior := opts.RestoredEffort; prior != nil && (sent != prior.Effective || receipt.Encoding != prior.Encoding) {
-				return attempt{}, &ExitCause{Status: StatusFailed, Kind: KindConfig, Err: fmt.Errorf("model %s no longer represents the admitted child effort", cand.Ref)}
-			}
-		}
-		projection, lineage, cause := l.admit(ctx, sessionID, step, attempts, &opts, &m, receipt, taskStateVersion, renderedRefs, &proj, req.DisablePromptCache, r.notices)
-		if cause != nil {
-			return attempt{}, cause
-		}
 		requestID := projection.RequestID
 		attempts++
 		l.emit("llm.request", sessionID, map[string]any{
