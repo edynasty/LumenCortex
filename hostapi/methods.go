@@ -141,6 +141,23 @@ var v15Catalog = []Method{
 	{MethodRecoveryChildAuthorize, KindCommand, CapRecoveryChildAuthorize, "RecoveryChildAuthorizeRequest", "RecoveryChildAuthorizeResult", true, "1.5"},
 	{MethodRecoveryChildRecover, KindCommand, CapRecoveryChildRecover, "RecoveryChildRecoverRequest", "RecoveryChildRecoverResult", true, "1.5"},
 	{MethodSessionConfirmMembership, KindQuery, CapSessionsConfirmMembership, "SessionMembershipConfirmRequest", "SessionMembershipConfirmResponse", true, "1.5"},
+	{MethodWP8SubagentsTreeDetail, KindQuery, CapWP8SubagentsTreeDetail, "WP8SubagentsTreeDetailRequest", "WP8SubagentsTreeDetailResponse", true, "1.5"},
+	{MethodWP8PluginsCatalogInspect, KindQuery, CapWP8PluginsCatalogInspect, "WP8PluginsCatalogInspectRequest", "WP8PluginsCatalogInspectResponse", true, "1.5"},
+	{MethodWP8ReadScoped, KindQuery, CapWP8ReadScoped, "WP8ReadScopedRequest", "WP8ReadScopedResponse", true, "1.5"},
+	{MethodWP8ChecksSessionDetail, KindQuery, CapWP8ChecksSessionDetail, "WP8ChecksSessionDetailRequest", "WP8ChecksSessionDetailResponse", true, "1.5"},
+	{MethodWP8TaskContextView, KindQuery, CapWP8TaskContextView, "WP8TaskContextViewRequest", "WP8TaskContextViewResponse", true, "1.5"},
+	{MethodWP8EventsHistorySearch, KindQuery, CapWP8EventsHistorySearch, "WP8EventsHistorySearchRequest", "WP8EventsHistorySearchResponse", true, "1.5"},
+	{MethodWP8WorkspaceStorageHealth, KindQuery, CapWP8WorkspaceStorageHealth, "WP8WorkspaceStorageHealthRequest", "WP8WorkspaceStorageHealthResponse", true, "1.5"},
+	{MethodWP8HubView, KindQuery, CapWP8HubView, "WP8HubViewRequest", "WP8HubViewResponse", true, "1.5"},
+	{MethodWP8HubMessages, KindQuery, CapWP8HubMessages, "WP8HubMessagesRequest", "WP8HubMessagesResponse", true, "1.5"},
+	{MethodWP8FilesInventory, KindQuery, CapWP8FilesInventory, "WP8FilesInventoryRequest", "WP8FilesInventoryResponse", true, "1.5"},
+	{MethodWP8FilesRevision, KindQuery, CapWP8FilesRevision, "WP8FilesRevisionRequest", "WP8FilesRevisionResponse", true, "1.5"},
+	{MethodWP8FilesEditDiff, KindQuery, CapWP8FilesEditDiff, "WP8FilesEditDiffRequest", "WP8FilesEditDiffResponse", true, "1.5"},
+	{MethodWP8GitStatus, KindQuery, CapWP8GitStatus, "WP8GitStatusRequest", "WP8GitStatusResponse", true, "1.5"},
+	{MethodWP8GitPatch, KindQuery, CapWP8GitPatch, "WP8GitPatchRequest", "WP8GitPatchResponse", true, "1.5"},
+	{MethodWP8WorktreesInspect, KindQuery, CapWP8WorktreesInspect, "WP8WorktreesInspectRequest", "WP8WorktreesInspectResponse", true, "1.5"},
+	{MethodWP8SkillsList, KindQuery, CapWP8SkillsList, "WP8SkillsListRequest", "WP8SkillsListResponse", true, "1.5"},
+	{MethodWP8SkillsContent, KindQuery, CapWP8SkillsContent, "WP8SkillsContentRequest", "WP8SkillsContentResponse", true, "1.5"},
 }
 
 var catalog = buildCatalog()

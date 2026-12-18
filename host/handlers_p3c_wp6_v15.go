@@ -79,6 +79,9 @@ func (h *callEnv) admitP3(ctx context.Context, m hostapi.Method, raw json.RawMes
 	if strings.TrimSpace(h.cc.ClientID) == "" || h.cc.Principal.Name == "" {
 		return hostapi.NewError(hostapi.CodeNotAuthenticated, "")
 	}
+	if IsWP8Method(m.Name) {
+		return h.admitWP8(ctx, m, grant, explicit)
+	}
 	if m.Kind == hostapi.KindCommand && (h.cc.TransportKind != hostapi.TransportDaemon || h.cc.WorkspaceContinuity == nil) {
 		return hostapi.NewError(hostapi.CodeNotSupported, "recovery requires daemon receipt continuity")
 	}
@@ -242,7 +245,19 @@ func (h *callEnv) recheckP3(ctx context.Context) error {
 	if p.incarnation == "" || p.incarnation != h.engine.StateInfo().DBIncarnation {
 		return p3Stale()
 	}
-	if p.method.Name != hostapi.MethodSessionConfirmMembership {
+	if IsWP8Method(p.method.Name) {
+		// WP8 read-only queries never gate on workspace trust and never load config;
+		// the scope session itself is the only access basis.
+		if id := p.scope.SessionID; id != "" {
+			check := h.engine.WP8SessionAccess
+			if p.method.Name == hostapi.MethodWP8HubView || p.method.Name == hostapi.MethodWP8HubMessages {
+				check = h.engine.WP8RootAccess
+			}
+			if err := check(ctx, id); err != nil {
+				return h.p3Error(err)
+			}
+		}
+	} else if p.method.Name != hostapi.MethodSessionConfirmMembership {
 		if ws, err := h.workspaceView(); err != nil || !ws.Trusted {
 			return hostapi.NewError(hostapi.CodeWorkspaceUntrusted, "")
 		}

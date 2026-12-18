@@ -53,6 +53,15 @@ func approvalFailure(err error) error {
 	return err
 }
 
+// safeCheckIdentity projects any path-bearing fingerprint or worktree identity into its
+// opaque form. Path-free values (the legacy local fingerprints) pass through unchanged.
+func safeCheckIdentity(s string) string {
+	if strings.ContainsAny(s, "/\\") {
+		return runtime.OpaqueCheckFingerprint(s)
+	}
+	return s
+}
+
 // ---- view mappers ----
 
 func checkResultView(r *runtime.CheckResult) *hostapi.CheckResultView {
@@ -60,7 +69,7 @@ func checkResultView(r *runtime.CheckResult) *hostapi.CheckResultView {
 		return nil
 	}
 	return &hostapi.CheckResultView{Seq: r.Seq, CheckID: r.Check, Kind: r.Kind, Status: r.Status,
-		Provenance: r.Provenance, Fingerprint: r.Fingerprint, SpecDigest: r.SpecDigest, ApprovalEpoch: r.ApprovalEpoch,
+		Provenance: r.Provenance, Fingerprint: safeCheckIdentity(r.Fingerprint), SpecDigest: r.SpecDigest, ApprovalEpoch: r.ApprovalEpoch,
 		EpisodeID: r.EpisodeID, EpisodeStatus: r.EpisodeStatus, At: r.At, WorkUnitID: r.WorkUnitID}
 }
 
@@ -68,7 +77,7 @@ func sessionChecksView(info runtime.ChecksInfo) hostapi.SessionChecksView {
 	v := hostapi.SessionChecksView{SessionID: info.SessionID, SetDigest: info.SetDigest, Approved: info.Approved,
 		Epoch: info.Epoch, ApprovalRevision: info.ApprovalRevision,
 		Env: hostapi.CheckEnvView{Head: info.Env.Head, DirtyHash: info.Env.DirtyHash, IgnoredHash: info.Env.IgnoredHash,
-			WorktreeID: info.Env.WorktreeID, Truncated: info.Env.Truncated},
+			WorktreeID: safeCheckIdentity(info.Env.WorktreeID), Truncated: info.Env.Truncated},
 		Checks: make([]hostapi.SessionCheckView, 0, len(info.Checks))}
 	for _, c := range info.Checks {
 		item := hostapi.SessionCheckView{ID: c.Spec.ID, Kind: c.Spec.Kind, Required: c.Spec.Required, Source: c.Spec.Source,
@@ -76,7 +85,7 @@ func sessionChecksView(info runtime.ChecksInfo) hostapi.SessionChecksView {
 			Deciding: checkResultView(c.Deciding), Newest: checkResultView(c.Newest), Refused: c.Refused}
 		if c.Acceptance != nil {
 			item.Acceptance = &hostapi.AcceptanceTargetView{SpecDigest: c.Acceptance.SpecDigest,
-				ApprovalEpoch: c.Acceptance.ApprovalEpoch, Fingerprint: c.Acceptance.Fingerprint}
+				ApprovalEpoch: c.Acceptance.ApprovalEpoch, Fingerprint: safeCheckIdentity(c.Acceptance.Fingerprint)}
 		}
 		v.Checks = append(v.Checks, item)
 	}
@@ -231,12 +240,15 @@ func handleAcceptCheckResult(ctx context.Context, h *callEnv, raw json.RawMessag
 	if err := h.checkPostEffectHook(hostapi.MethodAcceptCheckResult); err != nil {
 		return nil, err
 	}
+	if req.ExpectedFingerprint == runtime.OpaqueCheckFingerprint(result.Fingerprint) {
+		result.Fingerprint = req.ExpectedFingerprint
+	}
 	return acceptanceView(req.Scope.SessionID, result), nil
 }
 
 func acceptanceView(sessionID string, r runtime.CheckResult) hostapi.CheckAcceptanceView {
 	return hostapi.CheckAcceptanceView{SessionID: sessionID, CheckID: r.Check, Seq: r.Seq, Status: r.Status,
-		Provenance: r.Provenance, Fingerprint: r.Fingerprint, SpecDigest: r.SpecDigest, ApprovalEpoch: r.ApprovalEpoch,
+		Provenance: r.Provenance, Fingerprint: safeCheckIdentity(r.Fingerprint), SpecDigest: r.SpecDigest, ApprovalEpoch: r.ApprovalEpoch,
 		EpisodeID: r.EpisodeID, EpisodeStatus: r.EpisodeStatus, At: r.At}
 }
 

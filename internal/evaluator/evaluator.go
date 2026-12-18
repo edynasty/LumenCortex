@@ -214,6 +214,17 @@ const (
 // EpisodeStatus are the episode it belongs to; PreFingerprint and PostFingerprint are the fingerprints
 // of the check before the episode's first check ran and after its last one did. A person's acceptance
 // is an episode of its own, closed at the fingerprint the person saw.
+// OpaqueFingerprint deterministically projects a raw fingerprint into a path-free token for
+// read-only WP8 surfaces. The raw value is never recoverable from the projection, and equality
+// is stable across projections of the same value.
+func OpaqueFingerprint(value string) string {
+	if value == "" {
+		return ""
+	}
+	d := sha256.Sum256([]byte("lc.check.fingerprint.v1\x00" + value))
+	return "sha256:" + hex.EncodeToString(d[:])
+}
+
 type Result struct {
 	Seq             int64     `json:"seq,omitempty"`
 	WorkUnitID      string    `json:"workUnitId,omitempty"`

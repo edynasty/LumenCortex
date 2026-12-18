@@ -152,6 +152,24 @@ var ipcAllowlist = map[string]IPCMethodSpec{
 	MethodWriteFileLeaseRelease: {MethodWriteFileLeaseRelease, ExposureIPC, MutationDurableReceipt, true, "guarded host write lease release + durable receipt"},
 	MethodWriteFileCAS:          {MethodWriteFileCAS, ExposureIPC, MutationDurableReceipt, true, "single-file UTF-8 CAS write through editing.Engine + durable receipt"},
 	MethodGitDiffPair:           {MethodGitDiffPair, ExposureIPC, MutationNone, false, "bounded read-only two-sided Git diff pair"},
+
+	MethodWP8SubagentsTreeDetail:    {MethodWP8SubagentsTreeDetail, ExposureIPC, MutationNone, false, "bounded read-only WP8 projection"},
+	MethodWP8PluginsCatalogInspect:  {MethodWP8PluginsCatalogInspect, ExposureIPC, MutationNone, false, "bounded read-only WP8 projection"},
+	MethodWP8ReadScoped:             {MethodWP8ReadScoped, ExposureIPC, MutationNone, false, "bounded read-only WP8 projection"},
+	MethodWP8ChecksSessionDetail:    {MethodWP8ChecksSessionDetail, ExposureIPC, MutationNone, false, "bounded read-only WP8 projection"},
+	MethodWP8TaskContextView:        {MethodWP8TaskContextView, ExposureIPC, MutationNone, false, "bounded read-only WP8 projection"},
+	MethodWP8EventsHistorySearch:    {MethodWP8EventsHistorySearch, ExposureIPC, MutationNone, false, "bounded read-only WP8 projection"},
+	MethodWP8WorkspaceStorageHealth: {MethodWP8WorkspaceStorageHealth, ExposureIPC, MutationNone, false, "bounded read-only WP8 projection"},
+	MethodWP8HubView:                {MethodWP8HubView, ExposureIPC, MutationNone, false, "bounded read-only WP8 projection"},
+	MethodWP8HubMessages:            {MethodWP8HubMessages, ExposureIPC, MutationNone, false, "bounded read-only WP8 projection"},
+	MethodWP8FilesInventory:         {MethodWP8FilesInventory, ExposureIPC, MutationNone, false, "bounded read-only WP8 projection"},
+	MethodWP8FilesRevision:          {MethodWP8FilesRevision, ExposureIPC, MutationNone, false, "bounded read-only WP8 projection"},
+	MethodWP8FilesEditDiff:          {MethodWP8FilesEditDiff, ExposureIPC, MutationNone, false, "bounded read-only WP8 projection"},
+	MethodWP8GitStatus:              {MethodWP8GitStatus, ExposureIPC, MutationNone, false, "bounded read-only WP8 projection"},
+	MethodWP8GitPatch:               {MethodWP8GitPatch, ExposureIPC, MutationNone, false, "bounded read-only WP8 projection"},
+	MethodWP8WorktreesInspect:       {MethodWP8WorktreesInspect, ExposureIPC, MutationNone, false, "bounded read-only WP8 projection"},
+	MethodWP8SkillsList:             {MethodWP8SkillsList, ExposureIPC, MutationNone, false, "bounded read-only WP8 projection"},
+	MethodWP8SkillsContent:          {MethodWP8SkillsContent, ExposureIPC, MutationNone, false, "bounded read-only WP8 projection"},
 }
 
 // LookupIPCMethod returns the explicit A3 classification for method.
@@ -223,7 +241,8 @@ func IsV13AddedCapability(name string) bool {
 // IsV15AddedCapability omits the legacy recovery placeholder intentionally.
 func IsV15AddedCapability(name string) bool {
 	switch name {
-	case CapSessionContextWindow, CapSessionContextGraph, CapVerificationRead, CapRecoveryChildRead, CapRecoveryChildInspect, CapRecoveryChildReview, CapRecoveryChildReconcile, CapRecoveryChildAuthorize, CapRecoveryChildRecover, CapSessionsConfirmMembership, CapSessionContextExperience:
+	case CapSessionContextWindow, CapSessionContextGraph, CapVerificationRead, CapRecoveryChildRead, CapRecoveryChildInspect, CapRecoveryChildReview, CapRecoveryChildReconcile, CapRecoveryChildAuthorize, CapRecoveryChildRecover, CapSessionsConfirmMembership, CapSessionContextExperience,
+		CapWP8SubagentsTreeDetail, CapWP8PluginsCatalogInspect, CapWP8ReadScoped, CapWP8ChecksSessionDetail, CapWP8TaskContextView, CapWP8EventsHistorySearch, CapWP8WorkspaceStorageHealth, CapWP8HubView, CapWP8HubMessages, CapWP8FilesInventory, CapWP8FilesRevision, CapWP8FilesEditDiff, CapWP8GitStatus, CapWP8GitPatch, CapWP8WorktreesInspect, CapWP8SkillsList, CapWP8SkillsContent:
 		return true
 	}
 	return false

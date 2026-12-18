@@ -38,6 +38,25 @@ type WorktreeApplyResult struct {
 }
 
 func (e *Engine) WorktreeHandoffPlan(ctx context.Context, sessionID string) (WorktreeHandoffPlan, error) {
+	return e.worktreeHandoffPlan(ctx, sessionID, nil)
+}
+
+// wp8PlanStatus carries the WP8 pinned checkouts into the shared plan computation so the
+// status observation happens exactly once, through the caller's authorized reads.
+type wp8PlanStatus struct {
+	source, target WP8Checkout
+	incomplete     bool
+}
+
+// WP8WorktreePlan is the WP8 plan read: both checkouts are the caller's pinned ones, the
+// status observation happens once through them, and cut observations report as incomplete.
+func (e *Engine) WP8WorktreePlan(ctx context.Context, id string, src, dst WP8Checkout) (WorktreeHandoffPlan, bool, error) {
+	ob := wp8PlanStatus{source: src, target: dst}
+	p, err := e.worktreeHandoffPlan(ctx, id, &ob)
+	return p, ob.incomplete, err
+}
+
+func (e *Engine) worktreeHandoffPlan(ctx context.Context, sessionID string, observed *wp8PlanStatus) (WorktreeHandoffPlan, error) {
 	identity, err := e.SessionRuntime(ctx, sessionID)
 	if err != nil {
 		return WorktreeHandoffPlan{}, err
@@ -54,11 +73,23 @@ func (e *Engine) WorktreeHandoffPlan(ctx context.Context, sessionID string) (Wor
 	if err != nil {
 		return WorktreeHandoffPlan{}, err
 	}
-	sourceStatus, err := sourceRepo.GitStatus(ctx)
-	if err != nil {
-		return WorktreeHandoffPlan{}, err
+	var sourceStatus, targetStatus repository.GitStatus
+	if observed != nil {
+		if role == WorktreeUncertain || identity.Head == "" || !sameDirectory(identity.Path, observed.source.root) {
+			return WorktreeHandoffPlan{}, ErrWP8CheckoutUnavailable
+		}
+		var sc, tc bool
+		sourceStatus.Files, sc, err = observed.source.Status(ctx)
+		if err == nil {
+			targetStatus.Files, tc, err = observed.target.Status(ctx)
+		}
+		observed.incomplete = !sc || !tc
+	} else {
+		sourceStatus, err = sourceRepo.GitStatus(ctx)
+		if err == nil {
+			targetStatus, err = e.repo.GitStatus(ctx)
+		}
 	}
-	targetStatus, err := e.repo.GitStatus(ctx)
 	if err != nil {
 		return WorktreeHandoffPlan{}, err
 	}

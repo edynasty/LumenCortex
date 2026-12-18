@@ -268,6 +268,17 @@ func (s *IPCServer) handleRPC(w http.ResponseWriter, r *http.Request, client *Au
 		return
 	}
 
+	// WP8 parameters are strictly decoded and granted before workspace resolution.
+	wp8 := host.IsWP8Method(m.Name)
+	if wp8 {
+		ctx, err := host.PreflightWP8Read(r.Context(), minor, client.Gate, m.Name, envReq.Params, envReq.Command, hostapi.TransportDaemon)
+		if err != nil {
+			writeHostError(w, err)
+			return
+		}
+		r = r.WithContext(ctx)
+	}
+
 	// Enforce P2-ENG-01 / P2-ENG-02 business command identity on IPC mutations and Opus O05
 	// IPCCommandMeta.RequiredCapabilities on all RPCs carrying requiredCapabilities.
 	spec, hasSpec := hostapi.LookupIPCMethod(m.Name)
@@ -344,10 +355,17 @@ func (s *IPCServer) handleRPC(w http.ResponseWriter, r *http.Request, client *Au
 	}
 	facade, canonicalPath, err := s.cfg.Workspaces.ResolveWorkspace(wsID)
 	if err != nil {
+		if wp8 && !client.WorkspaceAllowed("", wsID) {
+			err = hostapi.NewError(hostapi.CodeNotFound, "workspace not available")
+		}
 		writeHostError(w, err)
 		return
 	}
 	if !client.WorkspaceAllowed(canonicalPath, wsID) {
+		if wp8 {
+			writeHostError(w, hostapi.NewError(hostapi.CodeNotFound, "workspace not available"))
+			return
+		}
 		writeHostError(w, hostapi.NewError(hostapi.CodePermissionDenied, "client is not authorized for this workspace"))
 		return
 	}

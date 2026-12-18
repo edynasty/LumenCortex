@@ -28,6 +28,8 @@ type Protected struct {
 	// Legacy is a directory in which only the state files an earlier build keeps are protected
 	// (legacyStateGlobs); its other files, such as mcp.json and skills/, are project configuration.
 	Legacy string
+	// WP8 additionally refuses every lexical or resolved .git/.lumencortex path component.
+	WP8 bool
 }
 
 // legacyStateGlobs are the names, matched case-insensitively against the first component under
@@ -57,6 +59,9 @@ func (s *Set) resolve(input string, allowMissing bool) (string, string, error) {
 	rel, err := filepath.Rel(s.workspace, candidate)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return "", "", fmt.Errorf("%w: %s", ErrPathEscape, input)
+	}
+	if s.protected.WP8 && wp8Forbidden(rel) {
+		return "", "", fmt.Errorf("%w: %s", ErrProtectedPath, input)
 	}
 	check := candidate
 	if allowMissing {
@@ -102,6 +107,12 @@ func (s *Set) resolve(input string, allowMissing bool) (string, string, error) {
 // hard link, a case or Unicode spelling the file system folds, and a path through a protected
 // directory whose contents are not listed (runs).
 func (s *Set) guard(anchor, full string) error {
+	if s.protected.WP8 {
+		rel, err := filepath.Rel(s.realWorkspace, full)
+		if err != nil || !filepath.IsLocal(rel) || wp8Forbidden(rel) {
+			return ErrProtectedPath
+		}
+	}
 	if s.protected.empty() {
 		return nil
 	}
@@ -124,6 +135,17 @@ func (s *Set) guard(anchor, full string) error {
 			return nil
 		}
 	}
+}
+
+// wp8Forbidden reports whether any slash-separated path component names repository or
+// LumenCortex state, case-insensitively.
+func wp8Forbidden(rel string) bool {
+	for _, part := range strings.Split(filepath.ToSlash(rel), "/") {
+		if strings.EqualFold(part, ".git") || strings.EqualFold(part, ".lumencortex") {
+			return true
+		}
+	}
+	return false
 }
 
 // protectedByName reports whether the resolved path lies in a protected tree or is a state file
@@ -277,7 +299,11 @@ func (s *Set) openRead(path string) (*os.File, os.FileInfo, error) {
 	if testHookBeforeOpen != nil {
 		testHookBeforeOpen(path)
 	}
-	f, err := os.Open(path)
+	flags := os.O_RDONLY
+	if s.protected.WP8 {
+		flags |= wp8Nonblock
+	}
+	f, err := os.OpenFile(path, flags, 0)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -46,21 +46,40 @@ func (e *Engine) sessionEvaluator(ctx context.Context, sessionID string) (*evalu
 }
 
 // effectiveChecks loads the effective configuration's checks and the warnings for checks it dropped.
+// Under the WP8 read marker it uses the narrow ReadCheckSettings read: same merge machinery, no
+// legacy filesystem scanning, and the coherent trust bit is carried to the caller.
 func (e *Engine) effectiveChecks() ([]evaluator.Spec, []config.Warning, error) {
-	cfg, err := config.Load(e.workspace)
-	if err != nil {
-		return nil, nil, err
+	return e.effectiveChecksFor(context.Background())
+}
+
+func (e *Engine) effectiveChecksFor(ctx context.Context) ([]evaluator.Spec, []config.Warning, error) {
+	var checks map[string]config.Check
+	var all []config.Warning
+	if st, ok := ctx.Value(wp8ReadKey{}).(*wp8ReadState); ok && st != nil {
+		var trusted bool
+		var err error
+		checks, all, trusted, err = config.ReadCheckSettings(e.workspace)
+		if err != nil {
+			return nil, nil, err
+		}
+		st.trusted = trusted
+	} else {
+		cfg, err := config.Load(e.workspace)
+		if err != nil {
+			return nil, nil, err
+		}
+		eff := cfg.Effective()
+		checks, all = eff.Checks, eff.Warnings
 	}
-	eff := cfg.Effective()
 	var warnings []config.Warning
-	for _, w := range eff.Warnings {
+	for _, w := range all {
 		if strings.HasPrefix(w.Key, "checks.") {
 			warnings = append(warnings, w)
 		}
 	}
 	// Inputs are read here, in the Engine workspace (configScope), so the approval covers the content
 	// of the scripts and schemas the definitions run (CHECKS-002).
-	return evaluator.ResolveInputs(e.workspace, evaluator.Specs(eff.Checks)), warnings, nil
+	return evaluator.ResolveInputs(e.workspace, evaluator.Specs(checks)), warnings, nil
 }
 
 func required(specs []evaluator.Spec) []evaluator.Spec {
@@ -280,6 +299,24 @@ type ChecksInfo struct {
 	Warnings         []config.Warning `json:"warnings,omitempty"`
 }
 
+// OpaqueCheckFingerprint projects a raw workspace fingerprint for WP8 read-only surfaces.
+func OpaqueCheckFingerprint(s string) string { return evaluator.OpaqueFingerprint(s) }
+
+// WP8SessionChecks is the WP8 read-only checks projection: the session access check is the
+// session's own existence and fence state, the configuration read uses the narrow marker path,
+// and the coherent trust bit comes back with the same read.
+func (e *Engine) WP8SessionChecks(ctx context.Context, sessionID string) (ChecksInfo, bool, error) {
+	if err := e.WP8SessionAccess(ctx, sessionID); err != nil {
+		return ChecksInfo{}, false, err
+	}
+	ctx, st := withWP8Read(ctx)
+	info, err := e.SessionChecks(ctx, sessionID)
+	if err != nil {
+		return ChecksInfo{}, false, err
+	}
+	return info, st.trusted, nil
+}
+
 // SessionChecks reports the configured checks for the session's workspace. It reads only; it runs no
 // check and takes no lock.
 func (e *Engine) SessionChecks(ctx context.Context, sessionID string) (ChecksInfo, error) {
@@ -433,7 +470,7 @@ func (e *Engine) PrepareCheckAcceptance(ctx context.Context, req AcceptCheckRequ
 	default:
 		return nil, fmt.Errorf("%w: %q cannot be accepted (%s)", ErrSpecUnapproved, spec.ID, refused)
 	}
-	if expected := strings.TrimSpace(req.ExpectedFingerprint); expected != "" && expected != fingerprint {
+	if expected := req.ExpectedFingerprint; expected != "" && expected != fingerprint && expected != evaluator.OpaqueFingerprint(fingerprint) {
 		return nil, fmt.Errorf("%w: the workspace is not at the fingerprint the acceptance was prepared for", ErrAcceptanceStale)
 	}
 	if strings.TrimSpace(req.Actor) == "" {

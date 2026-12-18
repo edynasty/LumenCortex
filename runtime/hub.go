@@ -97,6 +97,10 @@ func (e *Engine) ConfigureHub(ctx context.Context, root string, specs []HubTaskS
 
 func (e *Engine) hubTasks(ctx context.Context, root string, state taskstate.State) ([]HubTask, error) {
 	out := []HubTask{}
+	access := e.runtimeEventAccess
+	if wp8Marked(ctx) {
+		access = e.WP8SessionAccess
+	}
 	byUnit := make(map[string]taskstate.Task, len(state.Tasks))
 	for _, task := range state.Tasks {
 		if task.WorkUnitID != "" {
@@ -116,7 +120,7 @@ func (e *Engine) hubTasks(ctx context.Context, root string, state taskstate.Stat
 		}
 		view.TaskID, view.WorkerID, view.Agent = task.ID, task.SessionID, task.Agent
 		if task.SessionID != "" {
-			if err := e.runtimeEventAccess(ctx, task.SessionID); err != nil {
+			if err := access(ctx, task.SessionID); err != nil {
 				view.State = "blocked"
 				view.Goal = ""
 				view.Error = "worker source unavailable"

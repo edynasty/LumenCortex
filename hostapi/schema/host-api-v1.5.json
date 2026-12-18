@@ -5535,6 +5535,1954 @@
       ],
       "type": "object"
     },
+    "WP8CheckEnvironment": {
+      "properties": {
+        "dirtyHash": {
+          "type": "string"
+        },
+        "head": {
+          "type": "string"
+        },
+        "ignoredHash": {
+          "type": "string"
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "dirtyHash",
+        "head"
+      ],
+      "type": "object"
+    },
+    "WP8CheckResult": {
+      "properties": {
+        "approvalEpoch": {
+          "type": "integer"
+        },
+        "artifactHashes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "checkId": {
+          "type": "string"
+        },
+        "episodeId": {
+          "type": "string"
+        },
+        "episodeStatus": {
+          "type": "string"
+        },
+        "fingerprint": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "provenance": {
+          "type": "string"
+        },
+        "seq": {
+          "type": "integer"
+        },
+        "specDigest": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "workUnitId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "artifactHashes",
+        "at",
+        "checkId",
+        "kind",
+        "provenance",
+        "seq",
+        "status"
+      ],
+      "type": "object"
+    },
+    "WP8CheckView": {
+      "properties": {
+        "acceptance": {
+          "$ref": "#/$defs/AcceptanceTargetView"
+        },
+        "approved": {
+          "type": "boolean"
+        },
+        "commandSummary": {
+          "type": "string"
+        },
+        "deciding": {
+          "$ref": "#/$defs/WP8CheckResult"
+        },
+        "files": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "newest": {
+          "$ref": "#/$defs/WP8CheckResult"
+        },
+        "refused": {
+          "type": "string"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "satisfied": {
+          "type": "boolean"
+        },
+        "source": {
+          "type": "string"
+        },
+        "specDigest": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "approved",
+        "id",
+        "kind",
+        "required",
+        "satisfied",
+        "source",
+        "specDigest"
+      ],
+      "type": "object"
+    },
+    "WP8ChecksSessionDetailRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "scope"
+      ],
+      "type": "object"
+    },
+    "WP8ChecksSessionDetailResponse": {
+      "properties": {
+        "approvalRevision": {
+          "type": "integer"
+        },
+        "approved": {
+          "type": "boolean"
+        },
+        "checks": {
+          "items": {
+            "$ref": "#/$defs/WP8CheckView"
+          },
+          "type": "array"
+        },
+        "env": {
+          "$ref": "#/$defs/WP8CheckEnvironment"
+        },
+        "epoch": {
+          "type": "integer"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "setDigest": {
+          "type": "string"
+        },
+        "trustActionAllowed": {
+          "type": "boolean"
+        },
+        "warningCodes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "approved",
+        "checks",
+        "env",
+        "sessionId",
+        "setDigest",
+        "trustActionAllowed",
+        "warningCodes"
+      ],
+      "type": "object"
+    },
+    "WP8ChildNode": {
+      "properties": {
+        "active": {
+          "type": "boolean"
+        },
+        "agentId": {
+          "type": "string"
+        },
+        "children": {
+          "items": {
+            "$ref": "#/$defs/WP8ChildNode"
+          },
+          "type": "array"
+        },
+        "completion": {
+          "type": "string"
+        },
+        "createdAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "delivery": {
+          "$ref": "#/$defs/WP8Delivery"
+        },
+        "goal": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string"
+        },
+        "modelRef": {
+          "type": "string"
+        },
+        "parentSessionId": {
+          "type": "string"
+        },
+        "review": {
+          "$ref": "#/$defs/WP8ChildReview"
+        },
+        "runId": {
+          "type": "string"
+        },
+        "runtime": {
+          "$ref": "#/$defs/WP8ChildRuntime"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "x-open-enum": [
+            "created",
+            "running",
+            "waiting_gate",
+            "interrupted",
+            "failed",
+            "completed"
+          ]
+        },
+        "updatedAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "usage": {
+          "$ref": "#/$defs/WP8Usage"
+        },
+        "verification": {
+          "type": "string"
+        },
+        "withdrawn": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind",
+        "parentSessionId",
+        "sessionId"
+      ],
+      "type": "object"
+    },
+    "WP8ChildReview": {
+      "properties": {
+        "at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "findings": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "findingsOmitted": {
+          "type": "boolean"
+        },
+        "passed": {
+          "type": "boolean"
+        },
+        "source": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "passed"
+      ],
+      "type": "object"
+    },
+    "WP8ChildRuntime": {
+      "properties": {
+        "base": {
+          "type": "string"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "head": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "provisioning": {
+          "type": "boolean"
+        },
+        "role": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "provisioning"
+      ],
+      "type": "object"
+    },
+    "WP8Delivery": {
+      "properties": {
+        "files": {
+          "items": {
+            "$ref": "#/$defs/WP8DeliveryFile"
+          },
+          "type": "array"
+        },
+        "issueClasses": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "missing": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "omitted": {
+          "type": "boolean"
+        },
+        "runId": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "type": "object"
+    },
+    "WP8DeliveryFile": {
+      "properties": {
+        "change": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "change",
+        "path"
+      ],
+      "type": "object"
+    },
+    "WP8EventsHistorySearchRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "after": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "integer"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "search": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "scope",
+        "search"
+      ],
+      "type": "object"
+    },
+    "WP8EventsHistorySearchResponse": {
+      "properties": {
+        "cursorSchema": {
+          "type": "integer"
+        },
+        "events": {
+          "items": {
+            "$ref": "#/$defs/EventEnvelope"
+          },
+          "type": "array"
+        },
+        "filter": {
+          "type": "string"
+        },
+        "hasMore": {
+          "type": "boolean"
+        },
+        "highWatermark": {
+          "type": "string"
+        },
+        "instance": {
+          "type": "string"
+        },
+        "nextCursor": {
+          "type": "string"
+        },
+        "prunedThrough": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "cursorSchema",
+        "events",
+        "hasMore"
+      ],
+      "type": "object"
+    },
+    "WP8FilesEditDiffRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "afterRev": {
+          "type": "string"
+        },
+        "beforeRev": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "path",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "WP8FilesEditDiffResponse": {
+      "properties": {
+        "afterRev": {
+          "type": "string"
+        },
+        "beforeRev": {
+          "type": "string"
+        },
+        "bytes": {
+          "type": "integer"
+        },
+        "patch": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "afterRev",
+        "beforeRev",
+        "bytes",
+        "patch",
+        "path"
+      ],
+      "type": "object"
+    },
+    "WP8FilesInventoryRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "integer"
+        },
+        "operation": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "query": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "operation",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "WP8FilesInventoryResponse": {
+      "properties": {
+        "checkoutRef": {
+          "type": "string"
+        },
+        "engine": {
+          "type": "string"
+        },
+        "hasMore": {
+          "type": "boolean"
+        },
+        "incompleteReason": {
+          "type": "string"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/WP8InventoryItem"
+          },
+          "type": "array"
+        },
+        "next": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "checkoutRef",
+        "hasMore",
+        "items"
+      ],
+      "type": "object"
+    },
+    "WP8FilesRevisionRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "path",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "WP8FilesRevisionResponse": {
+      "properties": {
+        "exists": {
+          "type": "boolean"
+        },
+        "path": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "exists",
+        "path",
+        "revision"
+      ],
+      "type": "object"
+    },
+    "WP8GitPatchRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "staged": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "scope",
+        "staged"
+      ],
+      "type": "object"
+    },
+    "WP8GitPatchResponse": {
+      "properties": {
+        "bytes": {
+          "type": "integer"
+        },
+        "checkoutRef": {
+          "type": "string"
+        },
+        "content": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "staged": {
+          "type": "boolean"
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "bytes",
+        "checkoutRef",
+        "content",
+        "staged",
+        "truncated"
+      ],
+      "type": "object"
+    },
+    "WP8GitStatusRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "integer"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "scope"
+      ],
+      "type": "object"
+    },
+    "WP8GitStatusResponse": {
+      "properties": {
+        "checkoutRef": {
+          "type": "string"
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "files": {
+          "items": {
+            "$ref": "#/$defs/WP8StatusItem"
+          },
+          "type": "array"
+        },
+        "hasMore": {
+          "type": "boolean"
+        },
+        "next": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "checkoutRef",
+        "complete",
+        "files",
+        "hasMore"
+      ],
+      "type": "object"
+    },
+    "WP8HubAgent": {
+      "properties": {
+        "active": {
+          "type": "boolean"
+        },
+        "agent": {
+          "type": "string"
+        },
+        "boundary": {
+          "type": "string"
+        },
+        "debugState": {
+          "type": "string"
+        },
+        "evalState": {
+          "type": "string"
+        },
+        "jobs": {
+          "items": {
+            "$ref": "#/$defs/WP8HubJob"
+          },
+          "type": "array"
+        },
+        "jobsState": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "parentSessionId": {
+          "type": "string"
+        },
+        "pausedAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "revision": {
+          "type": "string"
+        },
+        "role": {
+          "type": "string"
+        },
+        "runId": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "usage": {
+          "$ref": "#/$defs/WP8Usage"
+        }
+      },
+      "required": [
+        "active",
+        "debugState",
+        "evalState",
+        "jobsState",
+        "role",
+        "sessionId",
+        "state"
+      ],
+      "type": "object"
+    },
+    "WP8HubCursor": {
+      "properties": {
+        "cursor": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "type": "object"
+    },
+    "WP8HubJob": {
+      "properties": {
+        "jobId": {
+          "type": "string"
+        },
+        "runId": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "jobId",
+        "state"
+      ],
+      "type": "object"
+    },
+    "WP8HubMessage": {
+      "properties": {
+        "ackedAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "attempts": {
+          "type": "integer"
+        },
+        "body": {
+          "type": "string"
+        },
+        "createdAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "deliveredAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "deliveredRun": {
+          "type": "string"
+        },
+        "deliveredSeq": {
+          "type": "integer"
+        },
+        "delivery": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "receivedAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "recipientId": {
+          "type": "string"
+        },
+        "senderId": {
+          "type": "string"
+        },
+        "seq": {
+          "type": "integer"
+        },
+        "withdrawn": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "attempts",
+        "createdAt",
+        "delivery",
+        "id",
+        "recipientId",
+        "senderId",
+        "seq"
+      ],
+      "type": "object"
+    },
+    "WP8HubMessagesRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "after": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "integer"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "scope"
+      ],
+      "type": "object"
+    },
+    "WP8HubMessagesResponse": {
+      "properties": {
+        "hasMore": {
+          "type": "boolean"
+        },
+        "messages": {
+          "items": {
+            "$ref": "#/$defs/WP8HubMessage"
+          },
+          "type": "array"
+        },
+        "next": {
+          "type": "string"
+        },
+        "root": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "hasMore",
+        "messages",
+        "root"
+      ],
+      "type": "object"
+    },
+    "WP8HubTask": {
+      "properties": {
+        "agent": {
+          "type": "string"
+        },
+        "dependsOn": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "goal": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "lease": {
+          "$ref": "#/$defs/WP8Lease"
+        },
+        "state": {
+          "type": "string"
+        },
+        "taskId": {
+          "type": "string"
+        },
+        "verification": {
+          "type": "string"
+        },
+        "withheld": {
+          "type": "boolean"
+        },
+        "workerId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "state"
+      ],
+      "type": "object"
+    },
+    "WP8HubViewRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "scope"
+      ],
+      "type": "object"
+    },
+    "WP8HubViewResponse": {
+      "properties": {
+        "agents": {
+          "items": {
+            "$ref": "#/$defs/WP8HubAgent"
+          },
+          "type": "array"
+        },
+        "eventCursor": {
+          "$ref": "#/$defs/WP8HubCursor"
+        },
+        "generatedAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "incomplete": {
+          "type": "boolean"
+        },
+        "leases": {
+          "items": {
+            "$ref": "#/$defs/WP8Lease"
+          },
+          "type": "array"
+        },
+        "leasesState": {
+          "type": "string"
+        },
+        "root": {
+          "type": "string"
+        },
+        "tasks": {
+          "items": {
+            "$ref": "#/$defs/WP8HubTask"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "agents",
+        "eventCursor",
+        "generatedAt",
+        "incomplete",
+        "leasesState",
+        "root",
+        "tasks"
+      ],
+      "type": "object"
+    },
+    "WP8InventoryItem": {
+      "properties": {
+        "column": {
+          "type": "integer"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "size": {
+          "type": "integer"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "WP8Lease": {
+      "properties": {
+        "expiresAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "holder": {
+          "type": "string"
+        },
+        "leaseId": {
+          "type": "string"
+        },
+        "unitId": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "format": "date-time",
+          "type": "string"
+        }
+      },
+      "required": [
+        "expiresAt",
+        "holder",
+        "leaseId",
+        "unitId",
+        "updatedAt"
+      ],
+      "type": "object"
+    },
+    "WP8PluginCatalogRow": {
+      "properties": {
+        "builtin": {
+          "type": "boolean"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "error": {
+          "type": "string"
+        },
+        "failures": {
+          "type": "integer"
+        },
+        "importSource": {
+          "$ref": "#/$defs/WP8PluginImportSource"
+        },
+        "lastFailureAt": {
+          "type": "string"
+        },
+        "manifest": {
+          "$ref": "#/$defs/WP8PluginManifest"
+        },
+        "state": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "builtin",
+        "enabled",
+        "failures",
+        "manifest",
+        "state"
+      ],
+      "type": "object"
+    },
+    "WP8PluginImportSource": {
+      "properties": {
+        "converter": {
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "converter",
+        "id",
+        "name"
+      ],
+      "type": "object"
+    },
+    "WP8PluginManifest": {
+      "properties": {
+        "apiVersion": {
+          "type": "integer"
+        },
+        "capabilities": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "description": {
+          "type": "string"
+        },
+        "icon": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "apiVersion",
+        "capabilities",
+        "id",
+        "name",
+        "version"
+      ],
+      "type": "object"
+    },
+    "WP8PluginsCatalogInspectRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "scope"
+      ],
+      "type": "object"
+    },
+    "WP8PluginsCatalogInspectResponse": {
+      "properties": {
+        "pluginApiVersion": {
+          "type": "integer"
+        },
+        "plugins": {
+          "items": {
+            "$ref": "#/$defs/WP8PluginCatalogRow"
+          },
+          "type": "array"
+        },
+        "stateError": {
+          "type": "string"
+        },
+        "statePath": {
+          "$ref": "#/$defs/WP8SymbolicLocation"
+        },
+        "stateReadable": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "pluginApiVersion",
+        "plugins",
+        "stateReadable"
+      ],
+      "type": "object"
+    },
+    "WP8ReadScopedRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "path",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "WP8ReadScopedResponse": {
+      "properties": {
+        "checkoutRef": {
+          "type": "string"
+        },
+        "file": {
+          "$ref": "#/$defs/FileView"
+        }
+      },
+      "required": [
+        "checkoutRef",
+        "file"
+      ],
+      "type": "object"
+    },
+    "WP8SkillCatalogItem": {
+      "properties": {
+        "bytes": {
+          "type": "integer"
+        },
+        "description": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "error": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "linked": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "overridden": {
+          "type": "boolean"
+        },
+        "readOnly": {
+          "type": "boolean"
+        },
+        "scope": {
+          "type": "string"
+        },
+        "shadowedBy": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "enabled",
+        "id",
+        "linked",
+        "name",
+        "overridden",
+        "readOnly",
+        "scope",
+        "source"
+      ],
+      "type": "object"
+    },
+    "WP8SkillIdentity": {
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "scope",
+        "source"
+      ],
+      "type": "object"
+    },
+    "WP8SkillsContentRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "basis": {
+          "type": "string"
+        },
+        "catalogScope": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "skillScope": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "basis",
+        "catalogScope",
+        "id",
+        "scope",
+        "skillScope",
+        "source"
+      ],
+      "type": "object"
+    },
+    "WP8SkillsContentResponse": {
+      "properties": {
+        "bytes": {
+          "type": "integer"
+        },
+        "content": {
+          "type": "string"
+        },
+        "identity": {
+          "$ref": "#/$defs/WP8SkillIdentity"
+        },
+        "revision": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "bytes",
+        "content",
+        "identity",
+        "revision"
+      ],
+      "type": "object"
+    },
+    "WP8SkillsListRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "catalogScope": {
+          "type": "string"
+        },
+        "cursor": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "integer"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "scope"
+      ],
+      "type": "object"
+    },
+    "WP8SkillsListResponse": {
+      "properties": {
+        "basis": {
+          "type": "string"
+        },
+        "hasMore": {
+          "type": "boolean"
+        },
+        "incompleteReason": {
+          "type": "string"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/WP8SkillCatalogItem"
+          },
+          "type": "array"
+        },
+        "next": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "basis",
+        "hasMore",
+        "items"
+      ],
+      "type": "object"
+    },
+    "WP8StatusItem": {
+      "properties": {
+        "index": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "worktree": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "index",
+        "path",
+        "worktree"
+      ],
+      "type": "object"
+    },
+    "WP8StorageBudget": {
+      "properties": {
+        "hardBytes": {
+          "type": "integer"
+        },
+        "maxAgents": {
+          "type": "integer"
+        },
+        "softBytes": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "hardBytes",
+        "maxAgents",
+        "softBytes"
+      ],
+      "type": "object"
+    },
+    "WP8SubagentsTreeDetailRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "scope"
+      ],
+      "type": "object"
+    },
+    "WP8SubagentsTreeDetailResponse": {
+      "properties": {
+        "incomplete": {
+          "type": "boolean"
+        },
+        "nodes": {
+          "items": {
+            "$ref": "#/$defs/WP8ChildNode"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "incomplete",
+        "nodes"
+      ],
+      "type": "object"
+    },
+    "WP8SymbolicLocation": {
+      "properties": {
+        "kind": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    "WP8TaskContextViewRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "notificationAfter": {
+          "type": "integer"
+        },
+        "notificationLimit": {
+          "type": "integer"
+        },
+        "referenceAfter": {
+          "type": "string"
+        },
+        "referenceLimit": {
+          "type": "integer"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "scope"
+      ],
+      "type": "object"
+    },
+    "WP8TaskContextViewResponse": {
+      "properties": {
+        "brief": {
+          "type": "string"
+        },
+        "briefBytes": {
+          "type": "integer"
+        },
+        "briefOmitted": {
+          "type": "boolean"
+        },
+        "evidenceUnavailable": {
+          "type": "boolean"
+        },
+        "evidenceWarning": {
+          "type": "string"
+        },
+        "notes": {
+          "items": {
+            "$ref": "#/$defs/TaskViewNote"
+          },
+          "type": "array"
+        },
+        "notesTruncated": {
+          "type": "boolean"
+        },
+        "notifications": {
+          "items": {
+            "$ref": "#/$defs/TaskNotificationView"
+          },
+          "type": "array"
+        },
+        "notificationsHasMore": {
+          "type": "boolean"
+        },
+        "notificationsNextSeq": {
+          "type": "integer"
+        },
+        "notificationsOmitted": {
+          "type": "integer"
+        },
+        "obligations": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "pendingEditState": {
+          "type": "string"
+        },
+        "pendingEdits": {
+          "type": "integer"
+        },
+        "readyForReview": {
+          "type": "boolean"
+        },
+        "referenceHasMore": {
+          "type": "boolean"
+        },
+        "referenceNext": {
+          "type": "string"
+        },
+        "references": {
+          "items": {
+            "$ref": "#/$defs/WP8TaskReference"
+          },
+          "type": "array"
+        },
+        "resolution": {
+          "type": "string"
+        },
+        "resolutionBy": {
+          "type": "string"
+        },
+        "resourceRevision": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "string"
+        },
+        "revisionBasis": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "stateUnavailable": {
+          "type": "boolean"
+        },
+        "storedVersion": {
+          "type": "integer"
+        },
+        "tasks": {
+          "items": {
+            "$ref": "#/$defs/TaskViewItem"
+          },
+          "type": "array"
+        },
+        "tasksTruncated": {
+          "type": "boolean"
+        },
+        "windowStartSeq": {
+          "type": "integer"
+        },
+        "withdrawn": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "notifications",
+        "pendingEditState",
+        "pendingEdits",
+        "revision",
+        "revisionBasis",
+        "sessionId",
+        "storedVersion"
+      ],
+      "type": "object"
+    },
+    "WP8TaskReference": {
+      "properties": {
+        "at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "by": {
+          "type": "string"
+        },
+        "from": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        },
+        "noteOmitted": {
+          "type": "boolean"
+        },
+        "state": {
+          "type": "string"
+        },
+        "target": {
+          "type": "string"
+        },
+        "targetWithheld": {
+          "type": "boolean"
+        }
+      },
+      "required": null,
+      "type": "object"
+    },
+    "WP8Usage": {
+      "properties": {
+        "completionTokens": {
+          "type": "integer"
+        },
+        "promptTokens": {
+          "type": "integer"
+        },
+        "requests": {
+          "type": "integer"
+        },
+        "totalTokens": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "completionTokens",
+        "promptTokens",
+        "requests",
+        "totalTokens"
+      ],
+      "type": "object"
+    },
+    "WP8WorkspaceStorageHealthRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "scope"
+      ],
+      "type": "object"
+    },
+    "WP8WorkspaceStorageHealthResponse": {
+      "properties": {
+        "activeAgents": {
+          "type": "integer"
+        },
+        "budget": {
+          "$ref": "#/$defs/WP8StorageBudget"
+        },
+        "database": {
+          "$ref": "#/$defs/WP8SymbolicLocation"
+        },
+        "pressure": {
+          "type": "boolean"
+        },
+        "usedBytes": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "activeAgents",
+        "budget",
+        "database",
+        "pressure",
+        "usedBytes"
+      ],
+      "type": "object"
+    },
+    "WP8WorktreeConflict": {
+      "properties": {
+        "owners": {
+          "items": {
+            "$ref": "#/$defs/WP8WorktreeOwner"
+          },
+          "type": "array"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "owners",
+        "path"
+      ],
+      "type": "object"
+    },
+    "WP8WorktreeInspection": {
+      "properties": {
+        "branch": {
+          "type": "string"
+        },
+        "branchExists": {
+          "type": "boolean"
+        },
+        "checkoutIdentity": {
+          "type": "string"
+        },
+        "dirtyFiles": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "exists": {
+          "type": "boolean"
+        },
+        "head": {
+          "type": "string"
+        },
+        "ignoredFiles": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "owner": {
+          "type": "string"
+        },
+        "registered": {
+          "type": "boolean"
+        },
+        "role": {
+          "type": "string"
+        },
+        "runtimeKind": {
+          "type": "string"
+        },
+        "statusDigest": {
+          "type": "string"
+        },
+        "targetHead": {
+          "type": "string"
+        },
+        "treeWitness": {
+          "type": "string"
+        },
+        "unappliedCommits": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "uncertain": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "runtimeKind",
+        "uncertain"
+      ],
+      "type": "object"
+    },
+    "WP8WorktreeOwner": {
+      "properties": {
+        "branch": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    "WP8WorktreePlan": {
+      "properties": {
+        "blockedReason": {
+          "type": "string"
+        },
+        "canApply": {
+          "type": "boolean"
+        },
+        "commits": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "overlappingFiles": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "runtime": {
+          "$ref": "#/$defs/WP8WorktreeRuntime"
+        },
+        "sourceDirty": {
+          "type": "boolean"
+        },
+        "sourceFiles": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "sourceHead": {
+          "type": "string"
+        },
+        "targetBranch": {
+          "type": "string"
+        },
+        "targetDirty": {
+          "type": "boolean"
+        },
+        "targetFiles": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "targetHead": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "canApply",
+        "commits",
+        "overlappingFiles",
+        "runtime",
+        "sourceFiles",
+        "targetFiles"
+      ],
+      "type": "object"
+    },
+    "WP8WorktreeRuntime": {
+      "properties": {
+        "base": {
+          "type": "string"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "head": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "owner": {
+          "type": "string"
+        },
+        "provisioning": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind",
+        "provisioning"
+      ],
+      "type": "object"
+    },
+    "WP8WorktreesInspectRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "integer"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "kind",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "WP8WorktreesInspectResponse": {
+      "properties": {
+        "conflicts": {
+          "items": {
+            "$ref": "#/$defs/WP8WorktreeConflict"
+          },
+          "type": "array"
+        },
+        "hasMore": {
+          "type": "boolean"
+        },
+        "incomplete": {
+          "type": "boolean"
+        },
+        "inspection": {
+          "$ref": "#/$defs/WP8WorktreeInspection"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "next": {
+          "type": "string"
+        },
+        "plan": {
+          "$ref": "#/$defs/WP8WorktreePlan"
+        },
+        "runtime": {
+          "$ref": "#/$defs/WP8WorktreeRuntime"
+        }
+      },
+      "required": [
+        "hasMore",
+        "incomplete",
+        "kind"
+      ],
+      "type": "object"
+    },
     "WorkflowGateView": {
       "properties": {
         "description": {
@@ -6107,11 +8055,13 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "capabilities": {
     "supported": [
+      "agents.subagents.detail.v1",
       "agents.subagents.read.v1",
       "checks.approval.current.write.v1",
       "checks.approval.read.v1",
       "checks.approval.write.v1",
       "checks.session.accept.v1",
+      "checks.session.detail.v1",
       "checks.session.read.v1",
       "commands.receipts.acknowledge.v1",
       "commands.receipts.durable.v1",
@@ -6127,6 +8077,7 @@
       "events.session.detail.v1",
       "events.session.history.v1",
       "events.session.query.v1",
+      "events.session.search.v1",
       "events.session.subscribe.scoped.v1",
       "events.session.subscribe.v1",
       "execution.cancel.v1",
@@ -6136,13 +8087,22 @@
       "execution.start.v1",
       "execution.stop-run.v1",
       "execution.stop-subtree.v1",
+      "files.edit-diff.read.v1",
+      "files.inventory.read.v1",
+      "files.read.scoped.v1",
       "files.read.v1",
+      "files.revision.read.v1",
       "files.write.cas.v1",
       "files.write.lease.v1",
       "git.diff.pair.v1",
+      "git.patch.read.v1",
+      "git.status.read.v1",
       "host.handshake.v1",
+      "hub.messages.read.v1",
+      "hub.view.read.v1",
       "jobs.cancel.v1",
       "jobs.read.v1",
+      "plugins.catalog.detail.v1",
       "plugins.catalog.v1",
       "recovery.native-child.authorize.v1",
       "recovery.native-child.inspect.v1",
@@ -6160,6 +8120,9 @@
       "sessions.message-views.read.v1",
       "sessions.read.v1",
       "sessions.write.v1",
+      "skills.catalog.read.v1",
+      "skills.content.read.v1",
+      "tasks.context.read.v1",
       "tasks.result.read.v1",
       "tasks.state.read.v1",
       "tasks.view.read.v1",
@@ -6171,6 +8134,8 @@
       "workflows.read.v1",
       "workspace.active-runs.read.v1",
       "workspace.describe.v1",
+      "workspace.storage.health.v1",
+      "worktrees.inspect.v1",
       "worktrees.quarantine.read.v1"
     ],
     "unsupported": [
@@ -7112,6 +9077,159 @@
       "capability": "sessions.membership.confirm.v1",
       "request": "SessionMembershipConfirmRequest",
       "response": "SessionMembershipConfirmResponse",
+      "idempotent": true,
+      "since": "1.5"
+    },
+    {
+      "name": "subagents.tree.detail",
+      "kind": "query",
+      "capability": "agents.subagents.detail.v1",
+      "request": "WP8SubagentsTreeDetailRequest",
+      "response": "WP8SubagentsTreeDetailResponse",
+      "idempotent": true,
+      "since": "1.5"
+    },
+    {
+      "name": "plugins.catalog.inspect",
+      "kind": "query",
+      "capability": "plugins.catalog.detail.v1",
+      "request": "WP8PluginsCatalogInspectRequest",
+      "response": "WP8PluginsCatalogInspectResponse",
+      "idempotent": true,
+      "since": "1.5"
+    },
+    {
+      "name": "files.readScoped",
+      "kind": "query",
+      "capability": "files.read.scoped.v1",
+      "request": "WP8ReadScopedRequest",
+      "response": "WP8ReadScopedResponse",
+      "idempotent": true,
+      "since": "1.5"
+    },
+    {
+      "name": "checks.sessionDetail",
+      "kind": "query",
+      "capability": "checks.session.detail.v1",
+      "request": "WP8ChecksSessionDetailRequest",
+      "response": "WP8ChecksSessionDetailResponse",
+      "idempotent": true,
+      "since": "1.5"
+    },
+    {
+      "name": "task.contextView",
+      "kind": "query",
+      "capability": "tasks.context.read.v1",
+      "request": "WP8TaskContextViewRequest",
+      "response": "WP8TaskContextViewResponse",
+      "idempotent": true,
+      "since": "1.5"
+    },
+    {
+      "name": "events.history.search",
+      "kind": "query",
+      "capability": "events.session.search.v1",
+      "request": "WP8EventsHistorySearchRequest",
+      "response": "WP8EventsHistorySearchResponse",
+      "idempotent": true,
+      "since": "1.5"
+    },
+    {
+      "name": "workspace.storageHealth",
+      "kind": "query",
+      "capability": "workspace.storage.health.v1",
+      "request": "WP8WorkspaceStorageHealthRequest",
+      "response": "WP8WorkspaceStorageHealthResponse",
+      "idempotent": true,
+      "since": "1.5"
+    },
+    {
+      "name": "hub.view",
+      "kind": "query",
+      "capability": "hub.view.read.v1",
+      "request": "WP8HubViewRequest",
+      "response": "WP8HubViewResponse",
+      "idempotent": true,
+      "since": "1.5"
+    },
+    {
+      "name": "hub.messages",
+      "kind": "query",
+      "capability": "hub.messages.read.v1",
+      "request": "WP8HubMessagesRequest",
+      "response": "WP8HubMessagesResponse",
+      "idempotent": true,
+      "since": "1.5"
+    },
+    {
+      "name": "files.inventory",
+      "kind": "query",
+      "capability": "files.inventory.read.v1",
+      "request": "WP8FilesInventoryRequest",
+      "response": "WP8FilesInventoryResponse",
+      "idempotent": true,
+      "since": "1.5"
+    },
+    {
+      "name": "files.revision",
+      "kind": "query",
+      "capability": "files.revision.read.v1",
+      "request": "WP8FilesRevisionRequest",
+      "response": "WP8FilesRevisionResponse",
+      "idempotent": true,
+      "since": "1.5"
+    },
+    {
+      "name": "files.editDiff",
+      "kind": "query",
+      "capability": "files.edit-diff.read.v1",
+      "request": "WP8FilesEditDiffRequest",
+      "response": "WP8FilesEditDiffResponse",
+      "idempotent": true,
+      "since": "1.5"
+    },
+    {
+      "name": "git.status",
+      "kind": "query",
+      "capability": "git.status.read.v1",
+      "request": "WP8GitStatusRequest",
+      "response": "WP8GitStatusResponse",
+      "idempotent": true,
+      "since": "1.5"
+    },
+    {
+      "name": "git.patch",
+      "kind": "query",
+      "capability": "git.patch.read.v1",
+      "request": "WP8GitPatchRequest",
+      "response": "WP8GitPatchResponse",
+      "idempotent": true,
+      "since": "1.5"
+    },
+    {
+      "name": "worktrees.inspect",
+      "kind": "query",
+      "capability": "worktrees.inspect.v1",
+      "request": "WP8WorktreesInspectRequest",
+      "response": "WP8WorktreesInspectResponse",
+      "idempotent": true,
+      "since": "1.5"
+    },
+    {
+      "name": "skills.list",
+      "kind": "query",
+      "capability": "skills.catalog.read.v1",
+      "request": "WP8SkillsListRequest",
+      "response": "WP8SkillsListResponse",
+      "idempotent": true,
+      "since": "1.5"
+    },
+    {
+      "name": "skills.content",
+      "kind": "query",
+      "capability": "skills.content.read.v1",
+      "request": "WP8SkillsContentRequest",
+      "response": "WP8SkillsContentResponse",
       "idempotent": true,
       "since": "1.5"
     }

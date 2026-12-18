@@ -137,37 +137,54 @@ func (e *Engine) FileRevision(host Host, path string) (rev, relative string, err
 // file a commit has written is diffable, and a revision the bounded history no longer holds is refused
 // as unknown_rev, never approximated.
 func (e *Engine) Diff(host Host, path, before, after string) (string, error) {
+	_, patch, err := e.DiffResolved(host, path, before, after)
+	return patch, err
+}
+
+// DiffResolved is Diff that also reports the exact revision observed for the after endpoint from the
+// same read when after is empty ("" when the file is currently absent on disk).
+func (e *Engine) DiffResolved(host Host, path, before, after string) (resolvedAfter, patch string, err error) {
+	return e.DiffResolvedWithReader(host, path, before, after, readCurrent)
+}
+
+// DiffResolvedWithReader is DiffResolved with the live endpoint read supplied by the caller. The
+// reader receives the resolved absolute path and reports (content, exists, error). It is invoked
+// at the same point as the default live read: after history lookup, only for a tracked before
+// revision with an empty after endpoint.
+func (e *Engine) DiffResolvedWithReader(host Host, path, before, after string, read func(string) ([]byte, bool, error)) (resolvedAfter, patch string, err error) {
 	if host == nil {
 		host = e.host
 	}
 	abs, rel, err := host.Resolve(path, true)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	key := canonicalPath(abs)
 	beforeContent, ok, tracked := e.history.lookup(key, before)
 	if !tracked {
-		return "", &Error{Code: CodeUnknownRev, Path: rel, Rev: before, Detail: "no committed edit of this file is held"}
+		return "", "", &Error{Code: CodeUnknownRev, Path: rel, Rev: before, Detail: "no committed edit of this file is held"}
 	}
 	if !ok {
-		return "", &Error{Code: CodeUnknownRev, Path: rel, Rev: before, Detail: "that revision is not in the bounded edit history"}
+		return "", "", &Error{Code: CodeUnknownRev, Path: rel, Rev: before, Detail: "that revision is not in the bounded edit history"}
 	}
 	var afterContent []byte
 	if after == "" {
-		raw, exists, err := readCurrent(abs)
+		liveContent, liveExists, err := read(abs)
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
-		if exists {
-			afterContent = raw
+		if liveExists {
+			afterContent = liveContent
+			resolvedAfter = RevOf(liveContent)
 		}
 	} else {
 		afterContent, ok, _ = e.history.lookup(key, after)
 		if !ok {
-			return "", &Error{Code: CodeUnknownRev, Path: rel, Rev: after, Detail: "that revision is not in the bounded edit history"}
+			return "", "", &Error{Code: CodeUnknownRev, Path: rel, Rev: after, Detail: "that revision is not in the bounded edit history"}
 		}
+		resolvedAfter = after
 	}
-	return UnifiedDiff(rel, beforeContent, afterContent), nil
+	return resolvedAfter, UnifiedDiff(rel, beforeContent, afterContent), nil
 }
 
 func readCurrent(abs string) ([]byte, bool, error) {

@@ -173,6 +173,16 @@ func (e *Engine) ResetContext(ctx context.Context, sessionID string) (TaskStateI
 }
 
 func (e *Engine) loadTaskState(ctx context.Context, sessionID string) (taskstate.State, error) {
+	if wp8Marked(ctx) {
+		row, large, err := e.store.LatestTaskStateBounded(ctx, sessionID, MaxHostTaskStateBytes)
+		if err != nil {
+			return taskstate.State{}, err
+		}
+		if large {
+			return taskstate.State{}, ErrContextProjectionTooLarge
+		}
+		return taskstate.Decode(row.Version, row.JSON)
+	}
 	row, err := e.store.LatestTaskState(ctx, sessionID)
 	if err != nil {
 		return taskstate.State{}, err

@@ -265,7 +265,7 @@ func (e *Engine) projectID() string {
 // project's newest approval, and returns the definitions with the approval epoch they run under (0 for
 // all of them unless the whole set is approved as it is now).
 func (e *Engine) approvedChecks(ctx context.Context) ([]evaluator.Spec, checkApproval, []config.Warning, error) {
-	specs, warnings, err := e.effectiveChecks()
+	specs, warnings, err := e.effectiveChecksFor(ctx)
 	if err != nil {
 		return nil, checkApproval{}, nil, err
 	}

@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/runlock"
@@ -184,6 +186,64 @@ func newPluginRegistry(events *eventBus, hooks *hookDispatcher, statePath string
 		r.noteFailure(pluginID, err)
 	}
 	return r
+}
+
+// ValidWP8PluginManifest is the WP8 read-projection validator: the manifest must already be
+// acceptable to the registry, carry no trimming ambiguity, and its text fields must be safe
+// to render. Unlike the registry validator this never mutates or normalizes.
+func ValidWP8PluginManifest(m pluginapi.Manifest) bool {
+	if _, err := validatePluginManifest(m); err != nil {
+		return false
+	}
+	if m.ID != strings.TrimSpace(m.ID) || m.Name != strings.TrimSpace(m.Name) ||
+		m.Version != strings.TrimSpace(m.Version) || m.Icon != strings.TrimSpace(m.Icon) {
+		return false
+	}
+	if !pluginIDPattern.MatchString(m.ID) {
+		return false
+	}
+	for _, value := range []string{m.Name, m.Version, m.Description, m.Icon} {
+		if validatePluginTextField("field", value) != nil {
+			return false
+		}
+	}
+	return true
+}
+
+// ValidWP8PluginText reports whether manifest or import text is safe for a WP8 read
+// projection: valid UTF-8 without control or format characters (including bidi overrides),
+// no markup, no active URLs and no absolute filesystem paths, embedded or leading.
+func ValidWP8PluginText(value string) bool {
+	return validatePluginTextField("field", value) == nil
+}
+
+// validatePluginTextField rejects manifest text that could act as markup, a control sequence,
+// or an active locator when a host renders it: control and format characters (including bidi
+// overrides), angle brackets, URL schemes, and absolute filesystem paths.
+func validatePluginTextField(name, value string) error {
+	if !utf8.ValidString(value) {
+		return fmt.Errorf("%s is not valid UTF-8", name)
+	}
+	for _, r := range value {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return fmt.Errorf("%s contains a control or format character", name)
+		}
+	}
+	if strings.ContainsAny(value, "<>") {
+		return fmt.Errorf("%s contains markup", name)
+	}
+	lower := strings.ToLower(value)
+	for _, scheme := range []string{"http:", "https:", "javascript:", "data:", "file:"} {
+		if strings.Contains(lower, scheme) {
+			return fmt.Errorf("%s contains an active URL", name)
+		}
+	}
+	for _, word := range strings.Fields(value) {
+		if strings.HasPrefix(word, "/") || strings.HasPrefix(word, "\\") || (len(word) > 2 && word[1] == ':' && ((word[0] >= 'a' && word[0] <= 'z') || (word[0] >= 'A' && word[0] <= 'Z'))) {
+			return fmt.Errorf("%s contains an absolute path", name)
+		}
+	}
+	return nil
 }
 
 func validatePluginManifest(m pluginapi.Manifest) (pluginapi.Manifest, error) {

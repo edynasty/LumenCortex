@@ -17,6 +17,13 @@ import (
 	"github.com/edynasty/LumenCortex/runtime"
 )
 
+// Register WP8 without modifying the published legacy dispatcher entries.
+func init() {
+	for name, entry := range wp8Routes {
+		handlers[name] = entry.handle
+	}
+}
+
 // ---- handshake and workspace ----
 
 func handleHandshake(_ context.Context, h *callEnv, raw json.RawMessage) (any, error) {

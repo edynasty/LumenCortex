@@ -266,6 +266,13 @@ func (f *WorkspaceFacade) CallWithReceiptWriter(
 	if cc == nil || cc.Gate == nil {
 		return hostapi.NewError(hostapi.CodeInternal, "missing caller authorization context")
 	}
+	if IsWP8Method(method) {
+		var err error
+		ctx, err = PreflightWP8Read(ctx, cc.HostAPIMinor, cc.Gate, method, request, cc.CommandMeta, cc.TransportKind)
+		if err != nil {
+			return err
+		}
+	}
 	env := &callEnv{WorkspaceFacade: f, cc: cc}
 	m, err := env.admit(ctx, method, hostapi.KindQuery, hostapi.KindCommand)
 	if err != nil {
@@ -277,6 +284,11 @@ func (f *WorkspaceFacade) CallWithReceiptWriter(
 	grant, err := cc.Gate.Capture(m.Capability)
 	if err != nil {
 		return err
+	}
+	if IsWP8Method(method) {
+		if a, ok := ctx.Value(wp8PreflightKey{}).(*wp8Preflight); !ok || grant != a.generation {
+			return hostapi.NewError(hostapi.CodePermissionDenied, "authorization changed")
+		}
 	}
 	if cc.ObservedGeneration != nil {
 		cc.ObservedGeneration(grant)

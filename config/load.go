@@ -157,28 +157,8 @@ func Load(workspace string) (*Config, error) {
 }
 
 func load(globalDir, workspace string) (*Config, error) {
-	c := &Config{}
-	c.eff.GlobalDir = globalDir
-	var err error
-	if c.global, err = ReadDocument(filepath.Join(globalDir, FileName)); err != nil {
-		return nil, err
-	}
-	if workspace != "" {
-		if c.eff.Workspace, err = canonical(workspace); err != nil {
-			return nil, fmt.Errorf("config: workspace %s: %w", workspace, err)
-		}
-		wsPath := filepath.Join(c.eff.Workspace, FileName)
-		// The global file read as a workspace file (workspace == GlobalDir) is the same document.
-		if !sameFile(wsPath, c.global.Path) {
-			if c.workspace, err = ReadDocument(wsPath); err != nil {
-				return nil, err
-			}
-		} else {
-			c.workspace = Document{Path: wsPath}
-		}
-		c.eff.Trusted = isTrusted(c.eff.Workspace, c.global.File.TrustedWorkspaces)
-	}
-	if err := c.merge(); err != nil {
+	c, err := readMerged(globalDir, workspace)
+	if err != nil {
 		return nil, err
 	}
 	c.eff.Warnings = append(c.eff.Warnings, LegacyWarnings(globalDir)...)
@@ -193,6 +173,50 @@ func load(globalDir, workspace string) (*Config, error) {
 		}
 	}
 	return c, nil
+}
+
+// readMerged reads and merges the global and workspace documents but skips the legacy
+// filesystem scanning (legacy global paths, cognition.json probes) that full Load performs.
+func readMerged(globalDir, workspace string) (*Config, error) {
+	c := &Config{}
+	c.eff.GlobalDir = globalDir
+	var err error
+	if c.global, err = ReadDocument(filepath.Join(globalDir, FileName)); err != nil {
+		return nil, err
+	}
+	if workspace != "" {
+		if c.eff.Workspace, err = canonical(workspace); err != nil {
+			return nil, fmt.Errorf("config: workspace %s: %w", workspace, err)
+		}
+		wsPath := filepath.Join(c.eff.Workspace, FileName)
+		if !sameFile(wsPath, c.global.Path) {
+			if c.workspace, err = ReadDocument(wsPath); err != nil {
+				return nil, err
+			}
+		} else {
+			c.workspace = Document{Path: wsPath}
+		}
+		c.eff.Trusted = isTrusted(c.eff.Workspace, c.global.File.TrustedWorkspaces)
+	}
+	if err := c.merge(); err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+// ReadCheckSettings reads only the merged checks, warnings and trust state for workspace,
+// using the same merge machinery as Load but without legacy file scanning. It exists for
+// read-only projection paths that must never enumerate unrelated configuration locations.
+func ReadCheckSettings(workspace string) (map[string]Check, []Warning, bool, error) {
+	globalDir, err := GlobalDir()
+	if err != nil {
+		return nil, nil, false, fmt.Errorf("config: no global directory: %w", err)
+	}
+	c, err := readMerged(globalDir, workspace)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	return c.eff.Checks, c.eff.Warnings, c.eff.Trusted, nil
 }
 
 func sameFile(a, b string) bool {

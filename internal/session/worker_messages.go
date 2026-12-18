@@ -138,7 +138,7 @@ func (s *Store) ReadWorkerMessages(ctx context.Context, root, reader string, aft
 		limit = 50
 	}
 	limit = min(limit, 100)
-	err := s.writeTx(ctx, func(conn *sql.Conn) error {
+	read := func(conn messageQuery) error {
 		if err := workerMember(ctx, conn, root, reader); err != nil {
 			return err
 		}
@@ -154,6 +154,7 @@ delivery_state,delivered_seq,delivered_run,delivered_at,acked_at,attempts FROM w
 		if err != nil {
 			return err
 		}
+		defer rows.Close()
 		for rows.Next() {
 			m := WorkerMessage{RootID: root}
 			var created, received, deliveredAt, ackedAt string
@@ -220,8 +221,30 @@ WHERE seq=? AND (received_at='' OR acked_at='')`, stamp, stamp, WorkerMessageAck
 			}
 		}
 		return nil
-	})
-	return page, err
+	}
+	if !ack {
+		tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		if err != nil {
+			return WorkerMessagePage{}, err
+		}
+		defer tx.Rollback()
+		if err := read(tx); err != nil {
+			return WorkerMessagePage{}, err
+		}
+		return page, nil
+	}
+	err := s.writeTx(ctx, func(conn *sql.Conn) error { return read(conn) })
+	if err != nil {
+		return WorkerMessagePage{}, err
+	}
+	return page, nil
+}
+
+// messageQuery is the shared surface of *sql.Conn and *sql.Tx the inbox read uses, so the same
+// closure runs inside a read-only transaction or the acking write transaction.
+type messageQuery interface {
+	querier
+	rowsQuerier
 }
 
 // PendingWorkerMessages returns the messages a run of recipient must still write into its request

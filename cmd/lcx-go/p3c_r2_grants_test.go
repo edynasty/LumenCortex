@@ -41,16 +41,46 @@ func TestP3CR2AllGrantsRequireExplicitV15Selection(t *testing.T) {
 		t.Fatalf("existing grants not preserved: %v", all)
 	}
 	added := 0
+	v15Added := 0
 	for _, cap := range hostapi.SupportedCapabilities() {
-		if cap != hostapi.CapRecoveryChild && !hostapi.IsV15AddedCapability(cap) {
+		isV15 := hostapi.IsV15AddedCapability(cap)
+		if cap != hostapi.CapRecoveryChild && !isV15 {
 			continue
+		}
+		if isV15 {
+			v15Added++
 		}
 		added++
 		if slices.Contains(all, cap) || !slices.Equal(parseGrantsFlag(cap), []string{cap}) {
 			t.Errorf("v1.5 grant %s must be explicit", cap)
 		}
 	}
-	if added != 12 {
-		t.Fatalf("expected 12 v1.5 additions, got %d", added)
+	if v15Added != 28 {
+		t.Fatalf("expected 28 IsV15AddedCapability entries (11 Sub-WP1 + 17 Sub-WP2 WP8), got %d", v15Added)
+	}
+	if added != 29 {
+		t.Fatalf("expected 29 explicit-only v1.5 capabilities (28 IsV15AddedCapability + CapRecoveryChild), got %d", added)
+	}
+
+	err = func() error {
+		original := os.Stdout
+		os.Stdout = sink
+		defer func() { os.Stdout = original }()
+		return runDaemonClient([]string{"grants", "--runtime-dir", runtimeDir, "--state-dir", stateDir, "--grants", "all", "fixture-r2"})
+	}()
+	if err != nil {
+		t.Fatal(err)
+	}
+	views, err = store.List()
+	if err != nil || len(views) != 1 {
+		t.Fatalf("expected one persisted CLI registration after grants update: entries=%d err=%v", len(views), err)
+	}
+	for _, cap := range hostapi.SupportedCapabilities() {
+		if cap != hostapi.CapRecoveryChild && !hostapi.IsV15AddedCapability(cap) {
+			continue
+		}
+		if slices.Contains(views[0].Grants, cap) {
+			t.Errorf("grants --grants all must exclude v1.5 capability %s", cap)
+		}
 	}
 }

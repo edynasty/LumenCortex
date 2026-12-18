@@ -161,7 +161,9 @@ func (s *Store) HostNoticePage(ctx context.Context, sessionID string, refs []Hos
 	}
 	var b strings.Builder
 	b.WriteString(`SELECT seq, notification_id,
-		CASE WHEN length(CAST(json_remove(json,'$.final') AS BLOB)) <= 4096 THEN json_remove(json,'$.final') END
+		CASE WHEN json_type(CASE WHEN json_valid(json)=1 THEN json END)='object'
+			AND length(CAST(json_remove(CASE WHEN json_valid(json)=1 THEN json END,'$.final') AS BLOB)) <= 4096
+		THEN json_remove(CASE WHEN json_valid(json)=1 THEN json END,'$.final') END
 		FROM task_state_inbox WHERE session_id = ? AND notification_id IS NOT NULL AND seq IN (`)
 	for i := range refs {
 		if i > 0 {

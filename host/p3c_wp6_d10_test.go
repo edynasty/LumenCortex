@@ -65,7 +65,7 @@ func TestP3CVersionPinAndExplicitGrants(t *testing.T) {
 				}
 				rejected++
 			}
-			if minor < 5 && rejected != 15 || minor == 5 && rejected != 5 {
+			if minor < 5 && rejected != 32 || minor == 5 && rejected != 5 {
 				t.Fatalf("checked %d refusals", rejected)
 			}
 		})
@@ -80,8 +80,49 @@ func TestP3CConjunctionFirstAndQuiesce(t *testing.T) {
 	cc.TransportKind = hostapi.TransportDaemon
 	cc.AllowEmbeddedLegacy = false
 	cc.WorkspaceContinuity = &d10ReceiptContinuity{}
+	wp8ScopeWS := hostapi.Scope{WorkspaceID: "ws_00000000000000000000000000000000"}
+	wp8ScopeSess := hostapi.Scope{WorkspaceID: "ws_00000000000000000000000000000000", SessionID: "s_0"}
+	wp8ValidPayloads := map[string]struct {
+		raw   json.RawMessage
+		scope hostapi.Scope
+		op    string
+	}{
+		hostapi.MethodWP8SubagentsTreeDetail:    {mustJSON(t, hostapi.WP8SubagentsTreeDetailRequest{Scope: wp8ScopeSess}), wp8ScopeSess, ""},
+		hostapi.MethodWP8PluginsCatalogInspect:  {mustJSON(t, hostapi.WP8PluginsCatalogInspectRequest{Scope: wp8ScopeWS}), wp8ScopeWS, ""},
+		hostapi.MethodWP8ReadScoped:             {mustJSON(t, hostapi.WP8ReadScopedRequest{Scope: wp8ScopeSess, Path: "README.md"}), wp8ScopeSess, ""},
+		hostapi.MethodWP8ChecksSessionDetail:    {mustJSON(t, hostapi.WP8ChecksSessionDetailRequest{Scope: wp8ScopeSess}), wp8ScopeSess, ""},
+		hostapi.MethodWP8TaskContextView:        {mustJSON(t, hostapi.WP8TaskContextViewRequest{Scope: wp8ScopeSess}), wp8ScopeSess, ""},
+		hostapi.MethodWP8EventsHistorySearch:    {mustJSON(t, hostapi.WP8EventsHistorySearchRequest{Scope: wp8ScopeSess, Search: "q"}), wp8ScopeSess, ""},
+		hostapi.MethodWP8WorkspaceStorageHealth: {mustJSON(t, hostapi.WP8WorkspaceStorageHealthRequest{Scope: wp8ScopeWS}), wp8ScopeWS, ""},
+		hostapi.MethodWP8HubView:                {mustJSON(t, hostapi.WP8HubViewRequest{Scope: wp8ScopeSess}), wp8ScopeSess, ""},
+		hostapi.MethodWP8HubMessages:            {mustJSON(t, hostapi.WP8HubMessagesRequest{Scope: wp8ScopeSess}), wp8ScopeSess, ""},
+		hostapi.MethodWP8FilesInventory:         {mustJSON(t, hostapi.WP8FilesInventoryRequest{Scope: wp8ScopeSess, Operation: "searchText", Query: "q"}), wp8ScopeSess, "searchText"},
+		hostapi.MethodWP8FilesRevision:          {mustJSON(t, hostapi.WP8FilesRevisionRequest{Scope: wp8ScopeWS, Path: "README.md"}), wp8ScopeWS, ""},
+		hostapi.MethodWP8FilesEditDiff:          {mustJSON(t, hostapi.WP8FilesEditDiffRequest{Scope: wp8ScopeWS, Path: "README.md"}), wp8ScopeWS, ""},
+		hostapi.MethodWP8GitStatus:              {mustJSON(t, hostapi.WP8GitStatusRequest{Scope: wp8ScopeSess}), wp8ScopeSess, ""},
+		hostapi.MethodWP8GitPatch:               {mustJSON(t, hostapi.WP8GitPatchRequest{Scope: wp8ScopeSess, Staged: true}), wp8ScopeSess, ""},
+		hostapi.MethodWP8WorktreesInspect:       {mustJSON(t, hostapi.WP8WorktreesInspectRequest{Scope: wp8ScopeSess, Kind: "runtime"}), wp8ScopeSess, ""},
+		hostapi.MethodWP8SkillsList:             {mustJSON(t, hostapi.WP8SkillsListRequest{Scope: wp8ScopeWS}), wp8ScopeWS, ""},
+		hostapi.MethodWP8SkillsContent:          {mustJSON(t, hostapi.WP8SkillsContentRequest{Scope: wp8ScopeWS, CatalogScope: "effective", SkillScope: "project", Source: "lumencortex", ID: "demo", Basis: strings.Repeat("a", 64)}), wp8ScopeWS, ""},
+	}
 	for _, m := range hostapi.Catalog() {
 		if m.Since != "1.5" {
+			continue
+		}
+		if sample, ok := wp8ValidPayloads[m.Name]; ok {
+			// Locked Spec §3b: WP8 methods decode DTOs strictly before grant checks, then check conjunctive grants before workspace/session routing.
+			cc.Gate = NewGrantGate(nil, nil)
+			if out, e := f.h.facade.Call(ctx, &cc, m.Name, json.RawMessage("{}")); hostapi.CodeOf(e) != hostapi.CodeInvalidArgument || len(out) != 0 {
+				t.Errorf("%s malformed DTO did not fail INVALID_ARGUMENT before grant check: %s %v", m.Name, out, e)
+			}
+			required := append([]string{m.Capability}, hostapi.WP8BaseCapabilities(m.Name, sample.scope, sample.op)...)
+			for _, drop := range required {
+				grants := slices.DeleteFunc(hostapi.SupportedCapabilities(), func(s string) bool { return s == drop })
+				cc.Gate = NewGrantGate(grants, nil)
+				if out, e := f.h.facade.Call(ctx, &cc, m.Name, sample.raw); hostapi.CodeOf(e) != hostapi.CodePermissionDenied || len(out) != 0 {
+					t.Errorf("%s without %s: %s %v", m.Name, drop, out, e)
+				}
+			}
 			continue
 		}
 		required := []string{m.Capability, hostapi.CapSessionsRead}

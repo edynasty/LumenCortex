@@ -91,14 +91,22 @@ func (e *Engine) SessionReadWorkspaceFile(ctx context.Context, sessionID, path s
 }
 
 func (e *Engine) readWorkspaceFile(ctx context.Context, workspace, path string) (WorkspaceFile, error) {
-	raw, rel, err := toolset.ReadHostFile(ctx, workspace, e.protected, path)
+	return readWorkspaceFileProtected(ctx, workspace, e.protected, path)
+}
+
+func readWorkspaceFileProtected(ctx context.Context, workspace string, protected toolset.Protected, path string) (WorkspaceFile, error) {
+	raw, rel, err := toolset.ReadHostFile(ctx, workspace, protected, path)
 	if err != nil {
 		return WorkspaceFile{}, err
 	}
+	return workspaceFileFromBytes(raw, rel), nil
+}
+
+func workspaceFileFromBytes(raw []byte, rel string) WorkspaceFile {
 	file := WorkspaceFile{Path: rel, Revision: editing.RevOf(raw), Size: int64(len(raw))}
 	if bytes.IndexByte(raw, 0) >= 0 || !utf8.Valid(raw) {
 		file.Binary = true
-		return file, nil
+		return file
 	}
 	file.BOM, file.EOL = editing.Shape(raw)
 	text := raw
@@ -106,7 +114,7 @@ func (e *Engine) readWorkspaceFile(ctx context.Context, workspace, path string) 
 		text = raw[len("\uFEFF"):]
 	}
 	file.Content = string(text)
-	return file, nil
+	return file
 }
 
 // HostWriteLease is the checkout-relative host projection of an active editing write lease.

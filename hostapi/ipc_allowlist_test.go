@@ -76,7 +76,7 @@ func TestIPCAllowlistCoversEntireCatalog(t *testing.T) {
 		t.Fatalf("v1.4 method split=%d total (%d IPC), want 5/5 (4 WP5 + 1 WP7)", v14Total, v14IPC)
 	}
 
-	if len(cat) != 46+19+5+15 || v15Reads != 10 || v15Commands != 5 {
+	if len(cat) != 46+19+5+32 || v15Reads != 27 || v15Commands != 5 {
 		t.Fatalf("1.5 split %d/%d total %d", v15Reads, v15Commands, len(cat))
 	}
 	wantExcluded := []string{

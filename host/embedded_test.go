@@ -276,6 +276,23 @@ func TestScopeIsBoundToTheServedWorkspace(t *testing.T) {
 		hostapi.MethodWriteFileLeaseRelease:        `{"scope":` + foreignWS + `,"leaseId":"wlease_x"}`,
 		hostapi.MethodWriteFileCAS:                 `{"scope":` + foreignWS + `,"path":"README.md","content":"x","createIfMissing":true}`,
 		hostapi.MethodGitDiffPair:                  `{"scope":` + foreignWS + `,"path":"README.md","mode":"unstaged"}`,
+		hostapi.MethodWP8SubagentsTreeDetail:       `{"scope":` + foreignSess + `}`,
+		hostapi.MethodWP8PluginsCatalogInspect:     `{"scope":` + foreignWS + `}`,
+		hostapi.MethodWP8ReadScoped:                `{"scope":` + foreignSess + `,"path":"README.md"}`,
+		hostapi.MethodWP8ChecksSessionDetail:       `{"scope":` + foreignSess + `}`,
+		hostapi.MethodWP8TaskContextView:           `{"scope":` + foreignSess + `}`,
+		hostapi.MethodWP8EventsHistorySearch:       `{"scope":` + foreignSess + `,"search":"q"}`,
+		hostapi.MethodWP8WorkspaceStorageHealth:    `{"scope":` + foreignWS + `}`,
+		hostapi.MethodWP8HubView:                   `{"scope":` + foreignSess + `}`,
+		hostapi.MethodWP8HubMessages:               `{"scope":` + foreignSess + `}`,
+		hostapi.MethodWP8FilesInventory:            `{"scope":` + foreignWS + `,"operation":"list"}`,
+		hostapi.MethodWP8FilesRevision:             `{"scope":` + foreignWS + `,"path":"README.md"}`,
+		hostapi.MethodWP8FilesEditDiff:             `{"scope":` + foreignWS + `,"path":"README.md"}`,
+		hostapi.MethodWP8GitStatus:                 `{"scope":` + foreignWS + `}`,
+		hostapi.MethodWP8GitPatch:                  `{"scope":` + foreignWS + `,"staged":false}`,
+		hostapi.MethodWP8WorktreesInspect:          `{"scope":` + foreignSess + `,"kind":"runtime"}`,
+		hostapi.MethodWP8SkillsList:                `{"scope":` + foreignWS + `}`,
+		hostapi.MethodWP8SkillsContent:             `{"scope":` + foreignWS + `,"catalogScope":"effective","skillScope":"project","source":"lumencortex","id":"demo","basis":"` + strings.Repeat("a", 64) + `"}`,
 	}
 	for _, m := range hostapi.Catalog() {
 		if m.Kind == hostapi.KindStream || m.Name == hostapi.MethodHandshake {
