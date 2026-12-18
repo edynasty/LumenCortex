@@ -28,6 +28,7 @@ import type { WorktreeCleanupTarget } from "./components/worktree/WorktreeCleanu
 import { workbench } from "./workbench/store/store";
 import { useComposerTargets } from "./app/hooks/useComposerTargets";
 import { pruneComposerQuotes, useComposerQuotes } from "./app/hooks/useEditorSelectionQuotes";
+import { useContextGraphOwner } from "./lib/context-graph-store";
 
 const PANEL_NEW_DRAFT = "panel:new";
 export default function App() {
@@ -58,6 +59,7 @@ export default function App() {
     pickWorkspace: pickWorkspaceState,
     openWorkspace: openWorkspaceState,
   } = useWorkspaceController({ setError, activationWarning: t.schedulerActivationUnknown });
+  useContextGraphOwner(state.workspace, state.workspaceGeneration); // DT07-AUDIT-F01: graphs belong to one owner
   const projectSwitch = useProjectSwitch({
     workspace: state.workspace,
     activeRuns: state.activeRuns.length,

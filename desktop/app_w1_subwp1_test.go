@@ -79,6 +79,40 @@ func TestW1SubWP1ContextPickersRefuseAnOwnerChangedWhileTheDialogWasOpen(t *test
 	}
 }
 
+// NEON-W1-N04: with no workspace open the pickers refuse before any dialog opens, from the one Owner
+// snapshot that would also give the dialog its folder.
+func TestW1SubWP1bContextPickersRefuseWithoutAnOwnerBeforeTheDialog(t *testing.T) {
+	app := NewApp()
+	defer app.shutdown(context.Background())
+	app.openFilesDialog = func(context.Context, wailsruntime.OpenDialogOptions) ([]string, error) {
+		t.Fatal("the files dialog opened without a workspace")
+		return nil, nil
+	}
+	app.openDirectoryDialog = func(context.Context, wailsruntime.OpenDialogOptions) (string, error) {
+		t.Fatal("the directory dialog opened without a workspace")
+		return "", nil
+	}
+	if _, err := app.PickContextFiles(); !errors.Is(err, backend.ErrNoWorkspace) {
+		t.Fatalf("files: want ErrNoWorkspace, got %v", err)
+	}
+	if _, err := app.PickContextDirectory(); !errors.Is(err, backend.ErrNoWorkspace) {
+		t.Fatalf("directory: want ErrNoWorkspace, got %v", err)
+	}
+	// The dialog opens at the snapshot's workspace.
+	ws := pickerWorkspace(t, "a.txt")
+	if _, err := app.OpenWorkspace(ws); err != nil {
+		t.Fatal(err)
+	}
+	var folder string
+	app.openFilesDialog = func(_ context.Context, options wailsruntime.OpenDialogOptions) ([]string, error) {
+		folder = options.DefaultDirectory
+		return nil, nil
+	}
+	if _, err := app.PickContextFiles(); err != nil || folder != app.backend.Owner().Workspace {
+		t.Fatalf("dialog folder %q (owner %q), err %v", folder, app.backend.Owner().Workspace, err)
+	}
+}
+
 func pickerWorkspace(t *testing.T, file string) string {
 	t.Helper()
 	root, err := filepath.EvalSymlinks(t.TempDir())

@@ -283,16 +283,10 @@ func (a *App) ApplySessionWorktree(sessionID string) (backend.WorktreeApplyResul
 }
 
 func (a *App) PickContextFiles() ([]string, error) {
-	state, err := a.backend.State(context.Background())
+	owner, err := a.contextPickerOwner()
 	if err != nil {
 		return nil, err
 	}
-	if state.Workspace == "" {
-		return nil, backend.ErrNoWorkspace
-	}
-	// The dialog is modal for this window only: the workspace can change while it is open. The
-	// chosen paths belong to the owner the dialog was opened for, and are refused for any other.
-	owner := a.backend.Owner()
 	paths, err := a.openFilesDialog(a.ctx, wailsruntime.OpenDialogOptions{
 		Title:            "Attach workspace files",
 		DefaultDirectory: owner.Workspace,
@@ -304,14 +298,10 @@ func (a *App) PickContextFiles() ([]string, error) {
 }
 
 func (a *App) PickContextDirectory() ([]string, error) {
-	state, err := a.backend.State(context.Background())
+	owner, err := a.contextPickerOwner()
 	if err != nil {
 		return nil, err
 	}
-	if state.Workspace == "" {
-		return nil, backend.ErrNoWorkspace
-	}
-	owner := a.backend.Owner()
 	path, err := a.openDirectoryDialog(a.ctx, wailsruntime.OpenDialogOptions{
 		Title:            "Attach workspace folder",
 		DefaultDirectory: owner.Workspace,
@@ -320,6 +310,21 @@ func (a *App) PickContextDirectory() ([]string, error) {
 		return nil, err
 	}
 	return a.backend.NormalizeContextPathsOwned(owner, []string{path})
+}
+
+// contextPickerOwner is the owner a context picker opens for. The dialog is modal for this window only:
+// the workspace can change while it is open, so the chosen paths belong to this owner and are refused
+// for any other. One Owner snapshot decides both whether a workspace is open and the dialog's folder
+// (NEON-W1-N04); the State read stays the binding's registered Host read and passes its failure on.
+func (a *App) contextPickerOwner() (backend.WorkspaceOwner, error) {
+	if _, err := a.backend.State(context.Background()); err != nil {
+		return backend.WorkspaceOwner{}, err
+	}
+	owner := a.backend.Owner()
+	if owner.Workspace == "" {
+		return backend.WorkspaceOwner{}, backend.ErrNoWorkspace
+	}
+	return owner, nil
 }
 
 func (a *App) MessagePage(sessionID string, beforeSeq int64, limit int) (backend.MessagePage, error) {

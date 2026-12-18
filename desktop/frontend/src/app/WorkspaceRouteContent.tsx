@@ -100,7 +100,7 @@ export function WorkspaceRouteContent({
 
   // The Notebook view (module-2-agents DESIGN §15): only while Core's execution runtimes are on.
   if (route.kind === "thread" && current?.id === route.sessionId && view === "notebook") {
-    return <ExecutionNotebookWorkspace sessionId={route.sessionId} labels={labels} events={events} />;
+    return <ExecutionNotebookWorkspace key={`${workspace}\0${workspaceGeneration ?? 0}\0${route.sessionId}`} sessionId={route.sessionId} labels={labels} events={events} />;
   }
 
   if (route.kind === "thread" && current && view === "changes") {

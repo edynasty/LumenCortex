@@ -41,6 +41,9 @@ func TestWritesRequireCommandIdentity(t *testing.T) {
 	metas := map[string]hostapi.IPCCommandMeta{
 		"no namespace": {CommandID: "a4-unit"},
 		"no ID":        {CommandNamespace: "a4-unit"},
+		// NEON-W1-N03: blank parts are refused here too, without a round trip to Core.
+		"blank namespace": {CommandNamespace: " \t", CommandID: "a4-unit"},
+		"blank ID":        {CommandNamespace: "a4-unit", CommandID: "\n  "},
 	}
 	for name, write := range writes {
 		for missing, meta := range metas {

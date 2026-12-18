@@ -159,10 +159,14 @@ export function useIdeNavigate({ workspace, checkout, tetherError, labels, onErr
     const { tether } = workbench.getState().ide;
     const go = () => {
       setAsk(null);
+      // A confirmation runs later, on a click (DT07-AUDIT-O01): a newer navigation or another project
+      // since the ask makes it stale, and the tether is read as it is now, not as it was when asked.
+      if (mine !== request.current || workbench.project() !== workspace) return;
       setPending({ key: destination.key, path: target.path, line });
       showIde();
       // Following the thread whose checkout this is already brings it forward; anything else is pinned.
-      if (tether.pinned !== null || tether.followed !== pin) workbench.dispatch({ type: "ideTether", pinned: pin });
+      const now = workbench.getState().ide.tether;
+      if (now.pinned !== null || now.followed !== pin) workbench.dispatch({ type: "ideTether", pinned: pin });
     };
     if (tether.pinned !== null && tether.pinned !== pin) {
       setAsk({ from: checkoutName(current.current, labels), to: checkoutName(destination, labels), confirm: go });

@@ -87,6 +87,35 @@ describe("useIdeNavigate", () => {
     expect(stashed).not.toContain("b.go");
   });
 
+  // DT07-AUDIT-O01: the confirmation runs later, on a click; a newer navigation or another project in
+  // the window since the question makes it stale, and it then changes nothing.
+  it("a confirmation of an older question does nothing once a newer navigation started", async () => {
+    act(() => workbench.dispatch({ type: "ideTether", pinned: "" }));
+    const { result } = setup();
+    await settle();
+    await act(() => result.current.navigate({ session: "s2", path: "b.go" }));
+    const stale = result.current.ask!.confirm;
+    await act(() => result.current.navigate({ session: "s1", path: "src/a.go" }));
+    act(() => stale());
+    await settle();
+    expect(workbench.getState().ide.tether.pinned).toBe("");
+    expect(openPaths()).not.toContain("b.go");
+  });
+
+  it("a confirmation does nothing once the window shows another project", async () => {
+    act(() => workbench.dispatch({ type: "ideTether", pinned: "" }));
+    const { result } = setup();
+    await settle();
+    await act(() => result.current.navigate({ session: "s2", path: "b.go" }));
+    const stale = result.current.ask!.confirm;
+    act(() => workbench.load("/other"));
+    act(() => stale());
+    await settle();
+    expect(workbench.project()).toBe("/other");
+    expect(workbench.getState().ide.tether.pinned).toBeNull();
+    expect(workbench.getState().mode).not.toBe("ide");
+  });
+
   it("cancelling the question leaves the pin and the editors as they were", async () => {
     act(() => workbench.dispatch({ type: "ideTether", pinned: "" }));
     const { result } = setup();

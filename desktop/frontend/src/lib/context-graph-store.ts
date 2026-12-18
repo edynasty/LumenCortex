@@ -8,8 +8,15 @@
  *
  * It also carries the "show me this item" request from the chip to the Inspector: a focus on one
  * attention node of one session, consumed once by the page that shows it.
+ *
+ * Every snapshot, read and focus belongs to the window's workspace owner (DT07-AUDIT-F01): the same
+ * session ID can exist in two projects, and Go generations tell two openings of one project apart.
+ * When the owner changes the store forgets everything, and a read that was on its way for the
+ * previous owner is dropped when it lands. A consumer opening a session joins a read on its way; a
+ * refresh because Core's answer changed after that read started (a run ended during it) is made once
+ * more after it, never merged into the older answer.
  */
-import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { bridge } from "./bridge";
 import type { ContextGraphView } from "./context-evidence-types";
 
@@ -22,9 +29,19 @@ export type ContextGraphEntry = {
 };
 
 const EMPTY: ContextGraphEntry = { loading: false };
+/** The current owner's snapshots and reads by session ID; an owner change clears all three. */
 const entries = new Map<string, ContextGraphEntry>();
 const inflight = new Map<string, Promise<void>>();
+/** Slots whose answer changed while their read was on its way: one more read follows it. */
+const again = new Set<string>();
 const listeners = new Set<() => void>();
+
+let owner = { workspace: "", generation: 0 };
+/**
+ * Advances with every owner change. A read remembers the epoch it was made in and writes nothing
+ * once it differs, so A -> B -> A never revives what was read for the first A.
+ */
+let epoch = 0;
 
 export type ContextFocus = { sessionId: string; nodeId: string; nonce: number };
 let focus: ContextFocus | null = null;
@@ -34,9 +51,9 @@ function emit() {
   for (const listener of listeners) listener();
 }
 
-function put(sessionId: string, entry: ContextGraphEntry) {
-  entries.delete(sessionId);
-  entries.set(sessionId, entry);
+function put(key: string, entry: ContextGraphEntry) {
+  entries.delete(key);
+  entries.set(key, entry);
   while (entries.size > MAX_SESSIONS) {
     const oldest = entries.keys().next().value as string;
     entries.delete(oldest);
@@ -44,27 +61,72 @@ function put(sessionId: string, entry: ContextGraphEntry) {
   emit();
 }
 
-/** Reads the session's graph unless a read of it is already on its way; the last snapshot stays meanwhile. */
-export function loadContextGraph(sessionId: string): Promise<void> {
-  if (!sessionId) return Promise.resolve();
-  const running = inflight.get(sessionId);
-  if (running) return running;
-  const before = entries.get(sessionId) ?? EMPTY;
-  put(sessionId, { ...before, loading: true });
+/** One read of the session for the owner epoch `mine`, then the one asked for meanwhile, if any. */
+function read(sessionId: string, mine: number): Promise<void> {
+  put(sessionId, { ...(entries.get(sessionId) ?? EMPTY), loading: true });
   // A synchronous throw (a binding this build lacks) becomes the read's failure like any other.
-  const read = Promise.resolve().then(() => bridge.contextGraph(sessionId)).then(
-    (graph) => put(sessionId, { graph, loading: false }),
+  return Promise.resolve().then(() => bridge.contextGraph(sessionId)).then(
+    (graph) => {
+      if (mine === epoch) put(sessionId, { graph, loading: false });
+    },
     (cause) => {
       console.warn("GetContextGraph failed", cause); // consumers show the class, never the raw text
-      put(sessionId, { ...(entries.get(sessionId) ?? EMPTY), error: cause ?? "error", loading: false });
+      if (mine === epoch) put(sessionId, { ...(entries.get(sessionId) ?? EMPTY), error: cause ?? "error", loading: false });
     },
-  ).finally(() => inflight.delete(sessionId));
-  inflight.set(sessionId, read);
-  return read;
+  ).then(() => {
+    if (mine === epoch && again.delete(sessionId)) return read(sessionId, mine);
+  });
+}
+
+/**
+ * Reads the session's graph for the current owner; the last snapshot stays meanwhile. A read already
+ * on its way is joined. `changed` says Core's answer may have changed after that read started: then
+ * one more read follows it (however many ask meanwhile), and the promise settles after both.
+ */
+export function loadContextGraph(sessionId: string, changed = false): Promise<void> {
+  if (!sessionId) return Promise.resolve();
+  const running = inflight.get(sessionId);
+  if (running) {
+    if (changed) again.add(sessionId);
+    return running;
+  }
+  // A previous owner's read of the same session ID may still settle later: it only removes itself.
+  const chain: Promise<void> = read(sessionId, epoch).finally(() => {
+    if (inflight.get(sessionId) === chain) inflight.delete(sessionId);
+  });
+  inflight.set(sessionId, chain);
+  return chain;
 }
 
 export function contextGraphEntry(sessionId: string): ContextGraphEntry {
   return entries.get(sessionId) ?? EMPTY;
+}
+
+/**
+ * Makes `workspace` at `generation` the owner of every snapshot. A change forgets every snapshot,
+ * pending follow-up and focus of the previous owner; its reads still on their way are dropped.
+ */
+export function setContextGraphOwner(workspace: string, generation = 0) {
+  if (owner.workspace === workspace && owner.generation === generation) return;
+  owner = { workspace, generation };
+  epoch += 1;
+  entries.clear();
+  inflight.clear();
+  again.clear();
+  focus = null;
+  emit();
+}
+
+/**
+ * Publishes the window's workspace owner to the store. A layout effect: it runs before any consumer's
+ * effect of the same commit can read, so a first read is never asked for the previous owner.
+ */
+export function useContextGraphOwner(workspace: string, generation: number | undefined) {
+  useLayoutEffect(() => setContextGraphOwner(workspace, generation ?? 0), [workspace, generation]);
+}
+
+function currentEpoch() {
+  return epoch;
 }
 
 function subscribe(listener: () => void) {
@@ -78,22 +140,26 @@ function subscribe(listener: () => void) {
  */
 export function useContextGraph(sessionId: string, readIfMissing = true) {
   const entry = useSyncExternalStore(subscribe, () => contextGraphEntry(sessionId));
+  const ownerEpoch = useSyncExternalStore(subscribe, currentEpoch);
   useEffect(() => {
     if (!sessionId || !readIfMissing) return;
     const known = entries.get(sessionId);
     if (!known?.graph && !known?.error && !inflight.has(sessionId)) void loadContextGraph(sessionId);
-  }, [sessionId, readIfMissing]);
+  }, [sessionId, readIfMissing, ownerEpoch]);
   const load = useCallback(() => loadContextGraph(sessionId), [sessionId]);
   return { ...entry, load };
 }
 
-/** Reads the session's graph again when a run of it ends: the run may have changed what Core projects. */
+/**
+ * Reads the session's graph again when a run of it ends: the run may have changed what Core projects,
+ * so a read that started before the end is followed by one more (DT07-AUDIT-F01).
+ */
 export function useRefreshContextOnRunEnd(sessionId: string, running: boolean) {
   const was = useRef({ sessionId, running });
   useEffect(() => {
     const before = was.current;
     was.current = { sessionId, running };
-    if (sessionId && before.sessionId === sessionId && before.running && !running) void loadContextGraph(sessionId);
+    if (sessionId && before.sessionId === sessionId && before.running && !running) void loadContextGraph(sessionId, true);
   }, [sessionId, running]);
 }
 
@@ -115,10 +181,13 @@ export function clearContextFocus(handled: number) {
   emit();
 }
 
-/** Test seam: forget every snapshot and focus. */
+/** Test seam: forget every snapshot and focus, with no owner. */
 export function resetContextGraphStore() {
+  owner = { workspace: "", generation: 0 };
+  epoch += 1;
   entries.clear();
   inflight.clear();
+  again.clear();
   focus = null;
   emit();
 }

@@ -5,6 +5,7 @@ package hostipc
 import (
 	"context"
 	"encoding/json"
+	"strings"
 
 	"github.com/edynasty/LumenCortex/hostapi"
 	"github.com/edynasty/LumenCortex/hostclient"
@@ -46,14 +47,18 @@ func (c *Client) Patch(ctx context.Context, scope *hostapi.Scope, kind, digest s
 	return c.Host.ConfigPatch(ctx, hostapi.ConfigPatchRequest{Scope: scope, ScopeKind: kind, ExpectedDigest: digest, Document: document})
 }
 
-// command attaches the caller's command identity to a durable write. A missing namespace or ID is
-// refused before dispatch: the client never invents an ID, so Core can reconcile by the caller's one.
+// command attaches the caller's command identity to a durable write. A missing or blank namespace or
+// ID is refused before dispatch: the client never invents an ID, so Core can reconcile by the caller's
+// one, and a blank one (which Core's commandMetaOf refuses too) fails here without a round trip.
 func command(ctx context.Context, meta hostapi.IPCCommandMeta) (context.Context, error) {
-	if meta.CommandNamespace == "" || meta.CommandID == "" {
+	if blank(meta.CommandNamespace) || blank(meta.CommandID) {
 		return nil, hostapi.NewError(hostapi.CodeInvalidArgument, "command namespace and command ID are required")
 	}
 	return hostclient.WithCommand(ctx, meta), nil
 }
+
+// blank is Core's own test of a command identity part (hostapi commandMetaOf): empty after trimming.
+func blank(s string) bool { return strings.TrimSpace(s) == "" }
 
 // PatchWithCommand is Patch under an explicit command identity. One call; a CAS refusal is returned as-is.
 func (c *Client) PatchWithCommand(ctx context.Context, meta hostapi.IPCCommandMeta, scope *hostapi.Scope, kind, digest string, document json.RawMessage) (hostapi.ConfigPatchResult, error) {
@@ -122,7 +127,7 @@ func (c *Client) UpdatePluginsDesired(ctx context.Context, meta hostapi.IPCComma
 // Acknowledge records an explicit decision after inspection of authoritative state/history.
 // target is the original workspace (or empty for global commands), namespace and command ID.
 func (c *Client) Acknowledge(ctx context.Context, target hostapi.ReceiptRequest) (hostapi.AcknowledgeReceiptResult, error) {
-	if target.CommandNamespace == "" || target.CommandID == "" {
+	if blank(target.CommandNamespace) || blank(target.CommandID) {
 		return hostapi.AcknowledgeReceiptResult{}, hostapi.NewError(hostapi.CodeInvalidArgument, "original namespace and command ID are required")
 	}
 	receipt, err := c.Host.CommandReceipt(ctx, target)
