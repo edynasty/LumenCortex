@@ -1,4 +1,5 @@
 import type { AppCopy } from "../../lib/i18n/app-copy";
+import { fill } from "../../lib/i18n/fill";
 import type { ConfigWarning } from "../../types";
 
 export type WarningLabels = Pick<
@@ -12,10 +13,6 @@ export type WarningView = {
   trustable: boolean;
   lines: string[];
 };
-
-function fill(template: string, values: Record<string, string | undefined>): string {
-  return template.replace(/\{(\w+)\}/g, (_, name: string) => values[name] ?? "");
-}
 
 // Core's warning codes are a closed set this build knows; a code it does not know is shown by the
 // message Core sent, so a newer Core never hides a finding.

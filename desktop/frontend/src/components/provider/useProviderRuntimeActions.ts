@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { bridge } from "../../lib/bridge";
+import { fill } from "../../lib/i18n/fill";
 import type { ProviderCatalog } from "../../types";
 import { cloneCatalog, modelKeyFromUpstream } from "./provider-settings-model";
 
@@ -49,7 +50,7 @@ export function useProviderRuntimeActions({
       onExpandedProvider(providerId);
       setProviderNotice((current) => ({
         ...current,
-        [providerId]: discoveredModelsLabel.replace("{count}", String(discovered.length)),
+        [providerId]: fill(discoveredModelsLabel, { count: discovered.length }),
       }));
     } catch (err) {
       onError(String(err));

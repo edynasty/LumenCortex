@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { PathLabel } from "../primitives/PathLabel";
 import { presentError } from "../../lib/error-presentation";
 import type { AppCopy } from "../../lib/i18n/app-copy";
+import { fill } from "../../lib/i18n/fill";
 import { reviewReady } from "../../lib/session-phase";
 import type { RuntimeEvent, TaskReference, TaskResolutionState, ThreadTask } from "../../types";
 import { EmptyState } from "../primitives/EmptyState";
@@ -165,7 +166,7 @@ export function TaskStatePanel({ sessionId, running, events, labels, pane = "tas
       <>
         <InspectorSection title={labels.taskContext}>
           <p className="tp-pane-muted">
-            {windowStart > 0 ? labels.taskWindowStart.replace("{seq}", String(windowStart)) : labels.taskWindowFull}
+            {windowStart > 0 ? fill(labels.taskWindowStart, { seq: windowStart }) : labels.taskWindowFull}
           </p>
           <button
             type="button"
@@ -192,7 +193,7 @@ export function TaskStatePanel({ sessionId, running, events, labels, pane = "tas
         <div className="tp-pane-inbox" role="status">
           <Icon name="inbox" size={14} />
           <div>
-            <strong>{labels.taskPendingEdits.replace("{count}", String(info?.pendingEdits))}</strong>
+            <strong>{fill(labels.taskPendingEdits, { count: info?.pendingEdits })}</strong>
           </div>
         </div>
       )}
@@ -288,7 +289,7 @@ export function TaskStatePanel({ sessionId, running, events, labels, pane = "tas
           </p>
         )}
         {info?.evidenceError && (
-          <p className="tp-pane-muted">{labels.taskEvidenceError.replace("{error}", info.evidenceError)}</p>
+          <p className="tp-pane-muted">{fill(labels.taskEvidenceError, { error: info.evidenceError })}</p>
         )}
       </InspectorSection>
 

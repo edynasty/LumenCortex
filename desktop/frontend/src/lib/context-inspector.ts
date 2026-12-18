@@ -114,6 +114,26 @@ function whisperKind(item: AttentionItem): ContextWhisperKind | undefined {
   return undefined;
 }
 
+const TONE_RANK = { bad: 1, warn: 2, neutral: 3 } as const;
+
+function attentionRank(item: AttentionItem): number {
+  return item.reason === "experience_counterexample" ? 0 : TONE_RANK[contextTone(item.reason, item.freshness)];
+}
+
+/**
+ * Core's attention list with each node once (CP-F08): Core can name a node for several reasons, and the
+ * node is shown and counted for its most pressing one — a counterexample, then a bad, a warning, a plain
+ * reason; the first of equals. Nodes keep the order of their first entry.
+ */
+export function dedupeAttention(items: readonly AttentionItem[]): AttentionItem[] {
+  const kept = new Map<string, AttentionItem>();
+  for (const item of items) {
+    const held = kept.get(item.nodeId);
+    if (!held || attentionRank(item) < attentionRank(held)) kept.set(item.nodeId, item);
+  }
+  return [...kept.values()];
+}
+
 const WHISPER_ORDER: readonly ContextWhisperKind[] = ["counterexample", "stale", "condition"];
 
 /**
@@ -124,7 +144,7 @@ const WHISPER_ORDER: readonly ContextWhisperKind[] = ["counterexample", "stale",
 export function contextWhisper(graph: ContextGraphView | undefined): ContextWhisper | undefined {
   if (!graph) return undefined;
   const found = new Map<ContextWhisperKind, AttentionItem[]>();
-  for (const item of graph.attention) {
+  for (const item of dedupeAttention(graph.attention)) {
     const kind = whisperKind(item);
     if (kind) found.set(kind, [...(found.get(kind) ?? []), item]);
   }

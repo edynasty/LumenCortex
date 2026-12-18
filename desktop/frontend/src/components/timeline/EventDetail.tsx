@@ -5,7 +5,8 @@ import type { RuntimeEventDetails } from "../../types";
 import { Icon } from "../primitives/Icon";
 import { InspectorArtifact } from "../inspector/InspectorArtifact";
 import { formatByteSize } from "../../lib/omp-import";
-import { clockTime, describeRow, fill } from "./timeline-copy";
+import { fill } from "../../lib/i18n/fill";
+import { clockTime, describeRow } from "./timeline-copy";
 import type { TimelineRow } from "./timeline-model";
 
 function text(value: unknown): string {

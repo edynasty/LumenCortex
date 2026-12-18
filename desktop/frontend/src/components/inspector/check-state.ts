@@ -1,4 +1,5 @@
 import type { AppCopy } from "../../lib/i18n/app-copy";
+import { fill } from "../../lib/i18n/fill";
 import type { CheckInfo } from "../../types";
 
 export type CheckStateLabels = Pick<
@@ -25,7 +26,7 @@ export function checkStatusLabel(labels: CheckStateLabels, status: string): stri
 
 export function checkProvenanceLabel(labels: CheckStateLabels, provenance: string): string {
   if (provenance === "runtime") return labels.checksByRuntime;
-  if (provenance.startsWith("human:")) return labels.checksByHuman.replace("{actor}", provenance.slice("human:".length));
+  if (provenance.startsWith("human:")) return fill(labels.checksByHuman, { actor: provenance.slice("human:".length) });
   return provenance;
 }
 

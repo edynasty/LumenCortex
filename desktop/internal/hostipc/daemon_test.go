@@ -19,14 +19,27 @@ import (
 	"github.com/edynasty/LumenCortex/hostclient"
 )
 
-// The opt-in acceptance test uses the pinned Core executable, not a substitute HTTP endpoint.
-func TestPinnedDaemonConsumer(t *testing.T) {
+// fixtureSecret is stored before the daemon starts; no response may ever contain it.
+const fixtureSecret = "wave0-fixture-not-a-real-credential"
+
+// pinnedDaemon is a served pinned Core executable in a private fixture root.
+type pinnedDaemon struct {
+	root, ws, socket string
+	tokens           []string // in registration order
+	dials            atomic.Int32
+	open             func(token string) *Client
+}
+
+// startPinnedDaemon registers principals (name, grants) and then serves the pinned Core executable.
+// Cleanups close clients, stop the daemon, remove the root and cancel ctx, in that order.
+func startPinnedDaemon(t *testing.T, principals ...[2]string) (context.Context, *pinnedDaemon) {
+	t.Helper()
 	binary := os.Getenv("LCX_WAVE0_DAEMON")
 	if binary == "" {
 		t.Skip("set LCX_WAVE0_DAEMON to the pinned Core executable")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
+	t.Cleanup(cancel)
 	// macOS limits UDS paths to 104 bytes. Use a short, private fixture root.
 	root, err := os.MkdirTemp("/tmp", "lcx-w0-")
 	if err != nil {
@@ -36,16 +49,15 @@ func TestPinnedDaemonConsumer(t *testing.T) {
 	t.Setenv("HOME", root)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(root, "config"))
 	t.Setenv("XDG_STATE_HOME", filepath.Join(root, "user-state"))
-	ws := filepath.Join(root, "project")
-	if err = os.Mkdir(ws, 0700); err != nil {
+	d := &pinnedDaemon{root: root, ws: filepath.Join(root, "project")}
+	if err = os.Mkdir(d.ws, 0700); err != nil {
 		t.Fatal(err)
 	}
 	path, err := config.DefaultCredentialStorePath()
 	if err != nil {
 		t.Fatal(err)
 	}
-	const marker = "wave0-fixture-not-a-real-credential"
-	if err = config.NewFileCredentialStore(path).Set("WAVE0_FIXTURE", marker); err != nil {
+	if err = config.NewFileCredentialStore(path).Set("WAVE0_FIXTURE", fixtureSecret); err != nil {
 		t.Fatal(err)
 	}
 	flags := []string{"--runtime-dir", filepath.Join(root, "run"), "--state-dir", filepath.Join(root, "state")}
@@ -58,17 +70,15 @@ func TestPinnedDaemonConsumer(t *testing.T) {
 		}
 		return out
 	}
-	register := func(name, grants string) string {
+	for _, p := range principals {
 		var view struct {
 			Token string `json:"token"`
 		}
-		if e := json.Unmarshal(cli("daemon", "client", "register", "--principal", name, "--grants", grants), &view); e != nil || view.Token == "" {
+		if e := json.Unmarshal(cli("daemon", "client", "register", "--principal", p[0], "--grants", p[1]), &view); e != nil || view.Token == "" {
 			t.Fatal("registration failed")
 		}
-		return view.Token
+		d.tokens = append(d.tokens, view.Token)
 	}
-	token := register("wave0-owner", "all")
-	reader := register("wave0-reader", hostapi.CapSessionsRead)
 	cmd := exec.CommandContext(ctx, binary, append([]string{"daemon", "serve"}, flags...)...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -77,19 +87,19 @@ func TestPinnedDaemonConsumer(t *testing.T) {
 	if err = cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = cmd.Process.Signal(os.Interrupt); _ = cmd.Wait() }()
+	t.Cleanup(func() { _ = cmd.Process.Signal(os.Interrupt); _ = cmd.Wait() })
 	var endpoint struct {
 		Socket string `json:"socketPath"`
 	}
 	if err = json.NewDecoder(bufio.NewReader(stdout)).Decode(&endpoint); err != nil || endpoint.Socket == "" {
 		t.Fatalf("daemon endpoint: %v", err)
 	}
-	var dials atomic.Int32
-	open := func(token string) *Client {
+	d.socket = endpoint.Socket
+	d.open = func(token string) *Client {
 		t.Helper()
-		c, e := Open(ctx, hostclient.IPCConfig{SocketPath: endpoint.Socket, Token: token, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			dials.Add(1)
-			return (&net.Dialer{}).DialContext(ctx, "unix", endpoint.Socket)
+		c, e := Open(ctx, hostclient.IPCConfig{SocketPath: d.socket, Token: token, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			d.dials.Add(1)
+			return (&net.Dialer{}).DialContext(ctx, "unix", d.socket)
 		}})
 		if e != nil {
 			t.Fatal(e)
@@ -97,6 +107,13 @@ func TestPinnedDaemonConsumer(t *testing.T) {
 		t.Cleanup(c.Close)
 		return c
 	}
+	return ctx, d
+}
+
+// The opt-in acceptance test uses the pinned Core executable, not a substitute HTTP endpoint.
+func TestPinnedDaemonConsumer(t *testing.T) {
+	ctx, d := startPinnedDaemon(t, [2]string{"wave0-owner", "all"}, [2]string{"wave0-reader", hostapi.CapSessionsRead})
+	root, ws, open, token, reader := d.root, d.ws, d.open, d.tokens[0], d.tokens[1]
 	c := open(token)
 	hs := c.Host.Handshake()
 	if hs.HostAPI != "1.3" {
@@ -122,7 +139,7 @@ func TestPinnedDaemonConsumer(t *testing.T) {
 		View        hostapi.ConfigView
 		Credentials hostapi.CredentialsStatusView
 	}{persisted, creds})
-	if err != nil || persisted.GlobalDigest != patch.Digest || strings.Contains(string(encoded), marker) || !strings.Contains(string(persisted.GlobalDocument), "WAVE0_FIXTURE") {
+	if err != nil || persisted.GlobalDigest != patch.Digest || strings.Contains(string(encoded), fixtureSecret) || !strings.Contains(string(persisted.GlobalDocument), "WAVE0_FIXTURE") {
 		t.Fatal("CAS or redaction regression")
 	}
 	denied := open(reader)
@@ -187,7 +204,7 @@ func TestPinnedDaemonConsumer(t *testing.T) {
 	t.Log("real settled-unknown receipt reconciled from authoritative workspace state and ACKed twice; original outcome stayed unknown")
 	sessionScope := hostapi.Scope{WorkspaceID: scope.WorkspaceID, SessionID: s.SessionID}
 	// Negotiate a lower minor on a separate socket pool; no fake server or rewritten reply.
-	older, e := hostclient.NewIPCTransport(hostclient.IPCConfig{SocketPath: endpoint.Socket, Token: token})
+	older, e := hostclient.NewIPCTransport(hostclient.IPCConfig{SocketPath: d.socket, Token: token})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -220,9 +237,9 @@ func TestPinnedDaemonConsumer(t *testing.T) {
 		t.Fatal(e)
 	}
 	t.Logf("selected 1.2 on separate transport; switched minor and incompatible major refused; 1.2 pooled and reconnected reads worked")
-	before := dials.Load()
+	before := d.dials.Load()
 	c.transport.Close() // Force a new socket without renegotiating.
-	if page, e := c.Host.ListSessions(ctx, hostapi.ListSessionsRequest{Scope: scope}); e != nil || len(page.Sessions) != 1 || page.Sessions[0].SessionID != s.SessionID || dials.Load() <= before {
+	if page, e := c.Host.ListSessions(ctx, hostapi.ListSessionsRequest{Scope: scope}); e != nil || len(page.Sessions) != 1 || page.Sessions[0].SessionID != s.SessionID || d.dials.Load() <= before {
 		t.Fatalf("reconnect query: %v", e)
 	}
 	stream, err := c.Host.SubscribeEventsScoped(ctx, hostapi.SubscribeEventsScopedRequest{Scope: sessionScope})
@@ -235,7 +252,7 @@ func TestPinnedDaemonConsumer(t *testing.T) {
 	_ = stream.Close()
 	for _, key := range []string{"LCX_WAVE0_PRIOR_IPC", "LCX_WAVE0_SUPPORTED_IPC"} {
 		if bin := os.Getenv(key); bin != "" {
-			client := exec.CommandContext(ctx, bin, endpoint.Socket, scope.WorkspaceID, s.SessionID)
+			client := exec.CommandContext(ctx, bin, d.socket, scope.WorkspaceID, s.SessionID)
 			client.Env = append(os.Environ(), "LCX_WAVE0_TOKEN="+token)
 			out, e := client.Output()
 			if e != nil {
@@ -252,4 +269,178 @@ func requireCode(t *testing.T, err error, code hostapi.Code) {
 	if !errors.Is(err, &hostapi.Error{Code: code}) {
 		t.Fatalf("want %s, got %v", code, err)
 	}
+}
+
+// Host API 1.3 write primitives against the pinned Core executable: caller-owned command identity,
+// CAS refusals returned as-is, names-only credentials and capability refusals.
+func TestPinnedDaemonHost13Primitives(t *testing.T) {
+	ctx, d := startPinnedDaemon(t,
+		[2]string{"a4-owner", "all"},
+		[2]string{"a4-reader", hostapi.CapSessionsRead},
+		[2]string{"a4-config", hostapi.CapConfiguration})
+	c := d.open(d.tokens[0])
+	ns := c.Host.Handshake().CommandNamespace
+	meta := func(id string) hostapi.IPCCommandMeta {
+		return hostapi.IPCCommandMeta{CommandNamespace: ns, CommandID: id}
+	}
+	receipt := func(id string) hostapi.CommandReceipt {
+		t.Helper()
+		r, err := c.Host.CommandReceipt(ctx, hostapi.ReceiptRequest{CommandNamespace: ns, CommandID: id})
+		if err != nil || r.CommandID != id || r.CommandNamespace != ns {
+			t.Fatalf("receipt %s: %+v %v", id, r, err)
+		}
+		return r
+	}
+	const secret = "a4-fixture-secret-not-a-real-credential"
+	var responses []any // every response and receipt; none may carry a secret value
+
+	// Plugins first: with no open Engine Core skips the registration check, and a missing
+	// plugins.json has the empty digest.
+	var sunk *hostapi.CommandReceipt
+	sink := hostclient.WithReceiptSink(ctx, func(r *hostapi.CommandReceipt) { sunk = r })
+	plugin, err := c.UpdatePluginsDesired(sink, meta("a4-plugins"), hostapi.PluginsDesiredUpdateRequest{PluginID: "a4-fixture"})
+	if err != nil || plugin.Enabled || plugin.Digest == "" || len(plugin.Workspaces) != 0 || sunk == nil || sunk.CommandID != "a4-plugins" || sunk.Outcome != hostapi.OutcomeSucceeded {
+		t.Fatalf("plugins desired: %+v %+v %v", plugin, sunk, err)
+	}
+	_, err = c.UpdatePluginsDesired(ctx, meta("a4-plugins-stale"), hostapi.PluginsDesiredUpdateRequest{PluginID: "a4-fixture", Enabled: true})
+	requireCode(t, err, hostapi.CodePreconditionFailed)
+	responses = append(responses, plugin, receipt("a4-plugins"), receipt("a4-plugins-stale"))
+
+	_, initial, err := c.Config(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := json.RawMessage(`{"providers":{"dummy":{"settings":{"apiKey":"{secret:WAVE0_FIXTURE}"},"models":{"a":{"modelID":"a"}}}}}`)
+	patch, err := c.PatchWithCommand(ctx, meta("a4-patch"), nil, hostapi.ConfigScopeGlobal, initial.GlobalDigest, body)
+	if err != nil || patch.Digest == initial.GlobalDigest || receipt("a4-patch").Outcome != hostapi.OutcomeSucceeded {
+		t.Fatalf("CAS write: %+v %v", patch, err)
+	}
+	_, err = c.PatchWithCommand(ctx, meta("a4-patch-stale"), nil, hostapi.ConfigScopeGlobal, initial.GlobalDigest, json.RawMessage(`{}`))
+	requireCode(t, err, hostapi.CodePreconditionFailed)
+	// Core settles the CAS refusal as a rejected receipt under the caller's command ID.
+	stale := receipt("a4-patch-stale")
+	if stale.Phase != hostapi.PhaseRejected || stale.Error == nil || stale.Error.Code != hostapi.CodePreconditionFailed {
+		t.Fatalf("stale receipt: %+v", stale)
+	}
+	responses = append(responses, patch, stale)
+
+	set, err := c.SetCredential(ctx, meta("a4-cred-set"), hostapi.CredentialsSetRequest{Name: "A4_FIXTURE", Value: secret})
+	if err != nil || set.Name != "A4_FIXTURE" || !set.Configured {
+		t.Fatalf("credential set: %+v %v", set, err)
+	}
+	names := func() map[string]bool {
+		t.Helper()
+		status, e := c.CredentialsStatus(ctx)
+		if e != nil || !status.StoreAvailable {
+			t.Fatalf("credential status: %v", e)
+		}
+		responses = append(responses, status)
+		out := map[string]bool{}
+		for _, item := range status.Credentials {
+			out[item.Name] = item.Configured
+		}
+		return out
+	}
+	if got := names(); !got["A4_FIXTURE"] || !got["WAVE0_FIXTURE"] {
+		t.Fatalf("names after set: %v", got)
+	}
+	del, err := c.DeleteCredential(ctx, meta("a4-cred-delete"), hostapi.CredentialsDeleteRequest{Name: "A4_FIXTURE"})
+	if err != nil || del.Name != "A4_FIXTURE" || del.Configured {
+		t.Fatalf("credential delete: %+v %v", del, err)
+	}
+	if got := names(); len(got) != 1 || !got["WAVE0_FIXTURE"] {
+		t.Fatalf("names after delete: %v", got)
+	}
+	responses = append(responses, set, del, receipt("a4-cred-set"), receipt("a4-cred-delete"))
+
+	w, err := c.Host.WorkspaceOpen(ctx, hostapi.WorkspaceOpenRequest{Path: d.ws})
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := hostapi.Scope{WorkspaceID: w.Workspace.WorkspaceID}
+	_, before, err := c.Config(ctx, &scope)
+	if err != nil || before.Trusted || before.GlobalDigest != patch.Digest {
+		t.Fatalf("workspace config: %v", err)
+	}
+	trust, err := c.SetWorkspaceTrust(ctx, meta("a4-trust"), hostapi.ConfigTrustSetRequest{Scope: scope, Trusted: true, ExpectedGlobalDigest: before.GlobalDigest})
+	if err != nil || !trust.Trusted || trust.WorkspaceID != scope.WorkspaceID || trust.GlobalDigest == before.GlobalDigest {
+		t.Fatalf("trust set: %+v %v", trust, err)
+	}
+	if _, after, e := c.Config(ctx, &scope); e != nil || !after.Trusted || after.GlobalDigest != trust.GlobalDigest {
+		t.Fatalf("trust readback: %v", e)
+	}
+	_, err = c.SetWorkspaceTrust(ctx, meta("a4-trust-stale"), hostapi.ConfigTrustSetRequest{Scope: scope, ExpectedGlobalDigest: before.GlobalDigest})
+	requireCode(t, err, hostapi.CodePreconditionFailed)
+	responses = append(responses, trust)
+
+	// A missing global mcp.json reads as no servers with the empty digest. The literal env value
+	// must come back redacted.
+	empty, err := c.MCPConfig(ctx, hostapi.MCPConfigGetRequest{ScopeKind: hostapi.ConfigScopeGlobal})
+	if err != nil || empty.Digest != "" {
+		t.Fatalf("MCP read: %+v %v", empty, err)
+	}
+	servers := json.RawMessage(`{"a4":{"command":"/usr/bin/true","disabled":true,"env":{"A4_LITERAL":"` + secret + `"}}}`)
+	mcp, err := c.UpdateMCPConfig(ctx, meta("a4-mcp"), hostapi.MCPConfigUpdateRequest{ScopeKind: hostapi.ConfigScopeGlobal, Servers: servers})
+	if err != nil || mcp.Digest == "" || !strings.Contains(string(mcp.Servers), `"a4"`) {
+		t.Fatalf("MCP update: %+v %v", mcp, err)
+	}
+	if read, e := c.MCPConfig(ctx, hostapi.MCPConfigGetRequest{ScopeKind: hostapi.ConfigScopeGlobal}); e != nil || read.Digest != mcp.Digest {
+		t.Fatalf("MCP readback: %+v %v", read, e)
+	} else {
+		responses = append(responses, read)
+	}
+	_, err = c.UpdateMCPConfig(ctx, meta("a4-mcp-stale"), hostapi.MCPConfigUpdateRequest{ScopeKind: hostapi.ConfigScopeGlobal, Servers: json.RawMessage(`{}`)})
+	requireCode(t, err, hostapi.CodePreconditionFailed)
+	responses = append(responses, mcp, receipt("a4-mcp"), receipt("a4-mcp-stale"))
+
+	// With an Engine open, Core refuses a plugin no open Engine registers before any write.
+	_, err = c.UpdatePluginsDesired(ctx, meta("a4-plugins-unregistered"), hostapi.PluginsDesiredUpdateRequest{PluginID: "a4-fixture", Enabled: true, ExpectedDigest: plugin.Digest})
+	requireCode(t, err, hostapi.CodeNotFound)
+
+	encoded, _ := json.Marshal(responses)
+	if strings.Contains(string(encoded), secret) || strings.Contains(string(encoded), fixtureSecret) {
+		t.Fatal("a secret value leaked into a response or receipt")
+	}
+
+	// Missing command identity is refused before dispatch: nothing is written and no receipt exists.
+	_, err = c.SetCredential(ctx, hostapi.IPCCommandMeta{CommandNamespace: ns}, hostapi.CredentialsSetRequest{Name: "A4_NO_ID", Value: secret})
+	requireCode(t, err, hostapi.CodeInvalidArgument)
+	_, err = c.SetCredential(ctx, hostapi.IPCCommandMeta{CommandID: "a4-no-namespace"}, hostapi.CredentialsSetRequest{Name: "A4_NO_ID", Value: secret})
+	requireCode(t, err, hostapi.CodeInvalidArgument)
+	if got := names(); got["A4_NO_ID"] {
+		t.Fatal("a write without command identity reached Core")
+	}
+	_, err = c.Host.CommandReceipt(ctx, hostapi.ReceiptRequest{CommandNamespace: ns, CommandID: "a4-no-namespace"})
+	requireCode(t, err, hostapi.CodeNotFound)
+
+	// hostclient refuses ungranted capabilities from the handshake grants before sending.
+	writes := func(denied *Client, id string) map[string]error {
+		m := hostapi.IPCCommandMeta{CommandNamespace: denied.Host.Handshake().CommandNamespace, CommandID: id}
+		out := map[string]error{}
+		_, out["trust"] = denied.SetWorkspaceTrust(ctx, m, hostapi.ConfigTrustSetRequest{Scope: scope, ExpectedGlobalDigest: trust.GlobalDigest})
+		_, out["credential set"] = denied.SetCredential(ctx, m, hostapi.CredentialsSetRequest{Name: "A4_DENIED", Value: secret})
+		_, out["credential delete"] = denied.DeleteCredential(ctx, m, hostapi.CredentialsDeleteRequest{Name: "WAVE0_FIXTURE"})
+		_, out["mcp"] = denied.UpdateMCPConfig(ctx, m, hostapi.MCPConfigUpdateRequest{ScopeKind: hostapi.ConfigScopeGlobal, ExpectedDigest: mcp.Digest, Servers: json.RawMessage(`{}`)})
+		_, out["plugins"] = denied.UpdatePluginsDesired(ctx, m, hostapi.PluginsDesiredUpdateRequest{PluginID: "a4-fixture", ExpectedDigest: plugin.Digest})
+		_, out["credential status"] = denied.CredentialsStatus(ctx)
+		return out
+	}
+	reader, configOnly := d.open(d.tokens[1]), d.open(d.tokens[2])
+	readerErrs := writes(reader, "a4-denied-reader")
+	_, readerErrs["patch"] = reader.PatchWithCommand(ctx, meta("a4-denied-reader-patch"), nil, hostapi.ConfigScopeGlobal, trust.GlobalDigest, json.RawMessage(`{}`))
+	_, readerErrs["mcp read"] = reader.MCPConfig(ctx, hostapi.MCPConfigGetRequest{ScopeKind: hostapi.ConfigScopeGlobal})
+	for name, e := range readerErrs {
+		t.Run("reader/"+name, func(t *testing.T) { requireCode(t, e, hostapi.CodePermissionDenied) })
+	}
+	for name, e := range writes(configOnly, "a4-denied-config") {
+		t.Run("configuration-only/"+name, func(t *testing.T) { requireCode(t, e, hostapi.CodePermissionDenied) })
+	}
+	// The daemon enforces the same grant when the local check is bypassed on the raw transport.
+	params, _ := json.Marshal(hostapi.CredentialsSetRequest{Name: "A4_DENIED", Value: secret})
+	_, err = configOnly.transport.Call(hostclient.WithCommand(ctx, hostapi.IPCCommandMeta{CommandNamespace: configOnly.Host.Handshake().CommandNamespace, CommandID: "a4-denied-raw"}), hostapi.MethodCredentialsSet, params)
+	requireCode(t, err, hostapi.CodePermissionDenied)
+	if got := names(); len(got) != 1 || !got["WAVE0_FIXTURE"] {
+		t.Fatalf("names after denied writes: %v", got)
+	}
+	t.Logf("namespace=%s plugins/config/trust/MCP CAS writes committed then stale digests refused; credential set/delete names-only; unregistered plugin NOT_FOUND with an open Engine; missing identity and ungranted capabilities refused", ns)
 }

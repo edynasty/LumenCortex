@@ -8,11 +8,12 @@
  * page reads it again once, a whisper's click brings its item into view, and a source that is a file of
  * the session's checkout can be opened in the IDE; every other source is shown as what it is.
  */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { clearContextFocus, useContextFocus, useContextGraph } from "../../lib/context-graph-store";
-import { contextTone, contextWord, graphBehind, graphRaced, groupNodes, sourceKind, sourceWord, type ContextGroup } from "../../lib/context-inspector";
+import { contextTone, contextWord, dedupeAttention, graphBehind, graphRaced, groupNodes, sourceKind, sourceWord, type ContextGroup } from "../../lib/context-inspector";
 import type { ContextNode } from "../../lib/context-evidence-types";
 import type { AppCopy } from "../../lib/i18n/app-copy";
+import { fill } from "../../lib/i18n/fill";
 import type { RuntimeEvent } from "../../types";
 import { RegionErrorBanner } from "../primitives/ContributionBoundary";
 import { Icon } from "../primitives/Icon";
@@ -73,7 +74,7 @@ function Group({ title, nodes, labels, onOpenSource }: { title: string; nodes: C
       badge={<span className="tp-pane-count">{nodes.length}</span>}
       action={nodes.length > GROUP_SHOWN && (
         <button type="button" className="link-btn" onClick={() => setAll(!all)}>
-          {all ? labels.ctxShowFewer : labels.ctxShowAll.replace("{count}", String(nodes.length))}
+          {all ? labels.ctxShowFewer : fill(labels.ctxShowAll, { count: nodes.length })}
         </button>
       )}
     >
@@ -116,12 +117,14 @@ export function ContextInspector({ sessionId, events, labels, onOpenSource }: {
     return () => window.clearTimeout(timer);
   }, [flash]);
 
+  // Each node once, for its most pressing reason: the list, its count and "empty" all agree.
+  const attention = useMemo(() => dedupeAttention(graph?.attention ?? []), [graph]);
   const behind = graphBehind(graph, events, sessionId);
   const refresh = <IconButton label={labels.runtimeRefresh} size="sm" icon={<Icon name="refresh" size={13} />} disabled={loading} onClick={() => void load()} />;
 
   if (!sessionId) return null;
   const groups = graph ? groupNodes(graph.nodes) : undefined;
-  const empty = groups && GROUPS.every(({ id }) => groups[id].length === 0) && graph?.attention.length === 0;
+  const empty = groups && GROUPS.every(({ id }) => groups[id].length === 0) && attention.length === 0;
   return (
     <>
       <InspectorSection
@@ -150,10 +153,10 @@ export function ContextInspector({ sessionId, events, labels, onOpenSource }: {
         {empty && <p className="tp-pane-muted">{labels.ctxEmpty}</p>}
       </InspectorSection>
 
-      {graph && graph.attention.length > 0 && (
-        <InspectorSection title={labels.contextAttention} badge={<span className="tp-pane-count">{graph.attention.length}</span>}>
+      {graph && attention.length > 0 && (
+        <InspectorSection title={labels.contextAttention} badge={<span className="tp-pane-count">{attention.length}</span>}>
           <ol className="ctx-attention" ref={attentionRef}>
-            {graph.attention.map((item) => {
+            {attention.map((item) => {
               const node = graph.nodes.find((candidate) => candidate.id === item.nodeId);
               return (
                 <li
@@ -181,9 +184,10 @@ export function ContextInspector({ sessionId, events, labels, onOpenSource }: {
         <p className="tp-pane-muted ctx-foot">
           {(graph.truncated || graph.prunedThrough > 0) && <>{labels.ctxTruncated} </>}
           {graph.rejectedCandidates > 0 && <>{labels.contextCandidatesRejected}: {graph.rejectedCandidates} · </>}
-          {labels.ctxSnapshot
-            .replace("{version}", String(graph.stateVersion))
-            .replace("{time}", new Date(graph.capturedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }))}
+          {fill(labels.ctxSnapshot, {
+            version: graph.stateVersion,
+            time: new Date(graph.capturedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }),
+          })}
         </p>
       )}
     </>

@@ -10,7 +10,7 @@ import { PlanForm, TaskDetail } from "./TaskDetail";
 import { agentName, TimelineAgents, TimelineTaskList } from "./TimelineAgents";
 import { TimelineList } from "./TimelineList";
 import { TimelineToolbar, type TimelineLayout } from "./TimelineToolbar";
-import { fill } from "./timeline-copy";
+import { fill } from "../../lib/i18n/fill";
 import { matchesFilter, timelineGroups, timelineRows, type TimelineFilter, type TimelineRow } from "./timeline-model";
 import { useAgentHub } from "./useAgentHub";
 import { useTimelineEvents, WINDOW_EVENTS } from "./useTimelineEvents";

@@ -1,5 +1,6 @@
 import {
   forwardRef,
+  useCallback,
   useEffect,
   useId,
   useImperativeHandle,
@@ -62,8 +63,14 @@ export function pickerGroups(
   const groups: PickerGroup[] = recent.length
     ? [{ key: "recent", label: recentLabel, options: recent }]
     : [];
+  // A provider label can head more than one run (catalog order is kept), so the key carries the
+  // label's run count; the digits end at the first ":", so no label can forge another run's key.
+  const runs = new Map<string, number>();
   for (const { group, options } of groupPickerOptions(filtered)) {
-    groups.push({ key: `group-${group ?? ""}`, label: group, options });
+    const label = group ?? "";
+    const repeat = runs.get(label) ?? 0;
+    runs.set(label, repeat + 1);
+    groups.push({ key: `group:${repeat}:${label}`, label: group, options });
   }
   return groups;
 }
@@ -119,6 +126,7 @@ export const ModelPicker = forwardRef<ModelPickerHandle, PickerProps & {
 ) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  // Position among enabled rows; only readers translate it to a flat entry index.
   const [activeIndex, setActiveIndex] = useState(-1);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -128,6 +136,16 @@ export const ModelPicker = forwardRef<ModelPickerHandle, PickerProps & {
   const filtered = useMemo(() => filterPickerOptions(options, query), [options, query]);
   const groups = useMemo(() => pickerGroups(filtered, recentRefs, recentLabel), [filtered, recentRefs, recentLabel]);
   const entries = useMemo(() => pickerEntries(groups, listId), [groups, listId]);
+  // Index of each group's first row in `entries`. A Recent row and its provider row share one
+  // option object, so a row's index comes from its position, never from looking the option up.
+  const groupStarts = useMemo(() => {
+    let start = 0;
+    return groups.map((group) => {
+      const first = start;
+      start += group.options.length;
+      return first;
+    });
+  }, [groups]);
   // Keyboard navigation skips disabled rows; they stay visible with their reason.
   const enabledIndexes = useMemo(
     () => entries.map((entry, index) => (entry.option.disabled ? -1 : index)).filter((index) => index >= 0),
@@ -141,21 +159,18 @@ export const ModelPicker = forwardRef<ModelPickerHandle, PickerProps & {
     document.getElementById(entries[index].id)?.scrollIntoView?.({ block: "nearest" });
   }, [activeIndex, enabledIndexes, entries]);
 
-  useImperativeHandle(ref, () => ({
-    open: () => {
-      if (disabled) return;
-      setQuery("");
-      setActiveIndex(-1);
-      setOpen(true);
-    },
-  }), [disabled]);
+  // Reset in the same update as opening, so focus never exposes a previous query or active row.
+  const openPicker = useCallback(() => {
+    if (disabled) return;
+    setQuery("");
+    setActiveIndex(-1);
+    setOpen(true);
+  }, [disabled]);
+  useImperativeHandle(ref, () => ({ open: openPicker }), [openPicker]);
 
-  // Opening resets the search and focuses it; closing (Esc, outside press, selection) returns
-  // focus to the chip so the keyboard flow never falls into the transcript.
+  // Closing (Esc, outside press, selection) returns focus to the chip, not the transcript.
   useEffect(() => {
     if (!open) return;
-    setActiveIndex(-1);
-    setQuery("");
     searchRef.current?.focus();
     return () => triggerRef.current?.focus();
   }, [open]);
@@ -168,22 +183,21 @@ export const ModelPicker = forwardRef<ModelPickerHandle, PickerProps & {
 
   const moveActive = (delta: number) => {
     if (!enabledIndexes.length) return;
-    const current = enabledIndexes.indexOf(activeIndex);
-    const next = current < 0 ? 0 : (current + delta + enabledIndexes.length) % enabledIndexes.length;
-    setActiveIndex(enabledIndexes[next]);
+    const count = enabledIndexes.length;
+    setActiveIndex((current) => current < 0 || current >= count ? 0 : (current + delta + count) % count);
   };
 
   const onSearchKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       // From the input (no active row) ArrowDown lands on the first enabled row.
-      moveActive(activeIndex < 0 ? 0 : event.key === "ArrowDown" ? 1 : -1);
+      moveActive(event.key === "ArrowDown" ? 1 : -1);
     } else if (event.key === "Home") {
       event.preventDefault();
-      if (enabledIndexes.length) setActiveIndex(enabledIndexes[0]);
+      if (enabledIndexes.length) setActiveIndex(0);
     } else if (event.key === "End") {
       event.preventDefault();
-      if (enabledIndexes.length) setActiveIndex(enabledIndexes[enabledIndexes.length - 1]);
+      if (enabledIndexes.length) setActiveIndex(enabledIndexes.length - 1);
     } else if (event.key === "Enter") {
       event.preventDefault();
       // Enter with no row walked to yet picks the first enabled match.
@@ -200,7 +214,7 @@ export const ModelPicker = forwardRef<ModelPickerHandle, PickerProps & {
         type="button"
         className={`chip model-chip ${selected?.badgeTone === "warning" ? "is-warn" : ""}`}
         disabled={disabled}
-        onClick={() => setOpen(!open)}
+        onClick={() => open ? setOpen(false) : openPicker()}
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label={`${ariaLabel}: ${selected?.label ?? placeholder}`}
@@ -231,11 +245,11 @@ export const ModelPicker = forwardRef<ModelPickerHandle, PickerProps & {
         </div>
         <div className="model-list" role="listbox" aria-label={ariaLabel} id={listId}>
           {groups.length === 0 && <p className="popover-empty">{emptyLabel}</p>}
-          {groups.map((group) => (
+          {groups.map((group, groupIndex) => (
             <div key={group.key} className="model-group">
               {group.label && <div className="menu-label">{group.label}</div>}
-              {group.options.map((option) => {
-                const index = entries.findIndex((entry) => entry.option === option);
+              {group.options.map((option, optionIndex) => {
+                const index = groupStarts[groupIndex] + optionIndex;
                 const isActive = enabledIndexes[activeIndex] === index;
                 return (
                   <button

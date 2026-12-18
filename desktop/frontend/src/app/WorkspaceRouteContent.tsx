@@ -77,7 +77,7 @@ export function WorkspaceRouteContent({
   onOpenInIde,
 }: Props) {
   const current = conversation.session;
-  const view = shownThreadView(route, useExecutionEnabled());
+  const view = shownThreadView(route, useExecutionEnabled(workspaceGeneration));
 
   if (route.kind === "sessions" || route.kind === "scm" || route.kind === "context") return <>{pageContent}</>;
   // The settings tab is shown by the settings host in the shell (WorkspaceLayers), not here.

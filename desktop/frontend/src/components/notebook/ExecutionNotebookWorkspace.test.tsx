@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { copy } from "../../lib/i18n/app-copy";
+import { fill } from "../../lib/i18n/fill";
 import type { ExecutionNotebook, ExecutionNotebookInfo, ExecutionRuntimeInfo, NotebookOutput, RuntimeEvent } from "../../types";
 import { ExecutionNotebookWorkspace } from "./ExecutionNotebookWorkspace";
 import { clearNotebookViewMemory, rememberNotebookView } from "./notebook-view-memory";
@@ -142,7 +143,7 @@ describe("execution notebook page", () => {
     expect(indexOf(1)).toBe("1");
     expect(indexOf(2)).toBe("2");
     const order = screen.getByText("[7]");
-    expect(order).toHaveAttribute("title", labels.notebookCellExecution.replace("{count}", "7"));
+    expect(order).toHaveAttribute("title", fill(labels.notebookCellExecution, { count: 7 }));
     expect(within(screen.getByRole("region", { name: `${labels.notebookCell} 1` })).queryByText(/^\[\d+\]$/)).toBeNull();
   });
 
@@ -392,7 +393,7 @@ describe("execution notebook page", () => {
     // Core accepted it: the same text is now Core's, at the version Core returned, with no mark left.
     await waitFor(() => expect(screen.queryByText(labels.notebookCellDirty)).toBeNull());
     expect(screen.getByDisplayValue("print(2)")).toBeInTheDocument();
-    expect(await screen.findByText(labels.notebookVersion.replace("{version}", "4"))).toBeInTheDocument();
+    expect(await screen.findByText(fill(labels.notebookVersion, { version: 4 }))).toBeInTheDocument();
   });
 
   // A draft belongs to the document it was typed in. The memory remembers the notebook last open in the

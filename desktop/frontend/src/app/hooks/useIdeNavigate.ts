@@ -16,6 +16,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { bridge } from "../../lib/bridge";
 import type { AppCopy } from "../../lib/i18n/app-copy";
+import { fill } from "../../lib/i18n/fill";
 import { checkoutEndpoint, checkoutName } from "../../components/ide/checkout-endpoint";
 import type { FileReadProblem } from "../../types";
 import { fileRef, linePosition } from "../../workbench/ide/resources";
@@ -122,7 +123,7 @@ export function useIdeNavigate({ workspace, checkout, tetherError, labels, onErr
     try {
       to = await resolve(target);
     } catch (err) {
-      if (mine === request.current) onError(labels.ideNavFailed.replace("{error}", err instanceof Error ? err.message : String(err)));
+      if (mine === request.current) onError(fill(labels.ideNavFailed, { error: err instanceof Error ? err.message : String(err) }));
       return;
     }
     if (mine !== request.current) return;
@@ -136,15 +137,15 @@ export function useIdeNavigate({ workspace, checkout, tetherError, labels, onErr
         const read = await checkoutEndpoint(to).readFile(target.path);
         if (mine !== request.current) return;
         if (!read.file) {
-          onError(labels.ideNavUnreadable.replace("{path}", target.path).replace("{reason}", read.problem ? problemText(read.problem, labels) : "—"));
+          onError(fill(labels.ideNavUnreadable, { path: target.path, reason: read.problem ? problemText(read.problem, labels) : "—" }));
           return;
         }
         if (target.revision && read.file.revision !== target.revision) {
           line = undefined;
-          onNotice({ text: labels.ideNavChanged.replace("{path}", target.path) });
+          onNotice({ text: fill(labels.ideNavChanged, { path: target.path }) });
         }
       } catch (err) {
-        if (mine === request.current) onError(labels.ideNavUnreadable.replace("{path}", target.path).replace("{reason}", err instanceof Error ? err.message : String(err)));
+        if (mine === request.current) onError(fill(labels.ideNavUnreadable, { path: target.path, reason: err instanceof Error ? err.message : String(err) }));
         return;
       }
     }

@@ -1,0 +1,305 @@
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { copy } from "../../lib/i18n/app-copy";
+import { fill } from "../../lib/i18n/fill";
+
+// xterm draws to a canvas jsdom does not have. The stand-in keeps what the panel relies on, per instance:
+// one data listener (what the person types), focus, disposal, the host it opened in, and a size the fit
+// addon sets from `size` (so a refit after a resize has something new to tell Core).
+type FakeTerminal = { type: (data: string) => void; focused: number; disposed: boolean; host: HTMLElement | null };
+const terminals = vi.hoisted(() => [] as FakeTerminal[]);
+const size = vi.hoisted(() => ({ cols: 80, rows: 24 }));
+vi.mock("@xterm/xterm", () => ({
+  Terminal: class {
+    cols = 80;
+    rows = 24;
+    options: Record<string, unknown> = {};
+    private listener: (data: string) => void = () => undefined;
+    private fake: FakeTerminal = { type: (data) => this.listener(data), focused: 0, disposed: false, host: null };
+    constructor() {
+      terminals.push(this.fake);
+    }
+    loadAddon(addon: { activate: (terminal: unknown) => void }) {
+      addon.activate(this);
+    }
+    open(host: HTMLElement) {
+      this.fake.host = host;
+    }
+    reset() {}
+    write() {}
+    dispose() {
+      this.fake.disposed = true;
+    }
+    focus() {
+      this.fake.focused += 1;
+    }
+    onData(listener: (data: string) => void) {
+      this.listener = listener;
+      return { dispose: () => undefined };
+    }
+  },
+}));
+vi.mock("@xterm/addon-fit", () => ({
+  FitAddon: class {
+    private terminal: { cols: number; rows: number } | null = null;
+    activate(terminal: { cols: number; rows: number }) {
+      this.terminal = terminal;
+    }
+    fit() {
+      if (!this.terminal) return;
+      this.terminal.cols = size.cols;
+      this.terminal.rows = size.rows;
+    }
+  },
+}));
+vi.mock("@xterm/xterm/css/xterm.css", () => ({}));
+const mocks = vi.hoisted(() => ({
+  terminalWrite: vi.fn(),
+  terminalClose: vi.fn(),
+  terminalResize: vi.fn(),
+  output: [] as ((event: { id: string; data: string }) => void)[],
+  exit: [] as ((event: { id: string; code: number }) => void)[],
+}));
+vi.mock("../../lib/bridge", () => ({
+  bridge: { terminalWrite: mocks.terminalWrite, terminalClose: mocks.terminalClose, terminalResize: mocks.terminalResize },
+  onTerminalOutput: (listener: (event: { id: string; data: string }) => void) => {
+    mocks.output.push(listener);
+    return () => mocks.output.splice(mocks.output.indexOf(listener), 1);
+  },
+  onTerminalExit: (listener: (event: { id: string; code: number }) => void) => {
+    mocks.exit.push(listener);
+    return () => mocks.exit.splice(mocks.exit.indexOf(listener), 1);
+  },
+}));
+
+import TerminalPanel from "../inspector/TerminalPanel";
+
+const labels = copy.en;
+const project = { key: "", name: "Project checkout", path: "/repo" };
+
+/** Starts that answer term-1, term-2, … in order. */
+function counter() {
+  let next = 0;
+  return vi.fn(async () => `term-${(next += 1)}`);
+}
+
+function panel(start: (cols: number, rows: number) => Promise<string>, workspace = "/repo", workspaceGeneration?: number) {
+  return (
+    <TerminalPanel
+      workspace={workspace}
+      workspaceGeneration={workspaceGeneration}
+      workspaceOpen
+      checkout={project}
+      start={start}
+      visible
+      focusRequest={0}
+      onClose={() => undefined}
+      labels={labels}
+    />
+  );
+}
+
+const addButton = () => screen.getByRole("button", { name: new RegExp(`^${labels.terminalAdd}`) });
+const tabs = () => within(screen.getByRole("tablist", { name: labels.terminalTabs })).getAllByRole("tab");
+const tabName = (ordinal: number) => fill(labels.terminalTabLabel, { ordinal, checkout: project.name });
+const hosts = () => [...document.querySelectorAll<HTMLElement>(".terminal-host")];
+
+async function add(times = 1) {
+  for (let index = 0; index < times; index += 1) await act(async () => addButton().click());
+}
+
+describe("TerminalPanel with several terminals", () => {
+  beforeEach(() => {
+    vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+    // jsdom lays nothing out; a host is as wide as a shown element would be, and 0 inside a hidden one.
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return this.closest("[hidden]") ? 0 : 640;
+    });
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(function (this: HTMLElement) {
+      return this.closest("[hidden]") ? 0 : 240;
+    });
+    terminals.length = 0;
+    mocks.output.length = 0;
+    mocks.exit.length = 0;
+    size.cols = 80;
+    size.rows = 24;
+    for (const mock of [mocks.terminalWrite, mocks.terminalClose, mocks.terminalResize]) mock.mockReset().mockResolvedValue(undefined);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("adds terminals in the IDE's checkout as tabs, and the new one takes the keyboard", async () => {
+    const start = counter();
+    render(panel(start));
+    await act(async () => undefined);
+    // One shell needs no tabs (VS Code hides them for a single terminal).
+    expect(screen.queryByRole("tablist", { name: labels.terminalTabs })).toBeNull();
+
+    await add(2);
+    expect(start).toHaveBeenCalledTimes(3);
+    expect(tabs().map((tab) => tab.textContent)).toEqual([tabName(1), tabName(2), tabName(3)]);
+    expect(tabs().map((tab) => tab.getAttribute("aria-selected"))).toEqual(["false", "false", "true"]);
+    expect(terminals[2].focused).toBe(1);
+
+    terminals[1].type("ls");
+    expect(mocks.terminalWrite).toHaveBeenLastCalledWith("term-2", "ls");
+  });
+
+  it("switching tabs keeps every other shell mounted, focuses the one shown and refits only it", async () => {
+    render(panel(counter()));
+    await act(async () => undefined);
+    await add(2);
+    mocks.terminalResize.mockClear();
+    size.cols = 120;
+
+    await act(async () => tabs()[0].click());
+    expect(terminals.map((terminal) => terminal.disposed)).toEqual([false, false, false]);
+    expect(hosts()).toHaveLength(3);
+    expect(terminals.map((terminal) => Boolean(terminal.host) && !terminal.host!.closest("[hidden]"))).toEqual([true, false, false]);
+    expect(terminals[0].focused).toBe(1);
+    expect(mocks.terminalResize.mock.calls).toEqual([["term-1", 120, 24]]);
+
+    // Arrow keys move along the tabs, as in any tab list: the keyboard stays in the list to go on.
+    const focusedBefore = terminals[1].focused;
+    await act(async () => fireEvent.keyDown(tabs()[0], { key: "ArrowRight" }));
+    expect(tabs()[1].getAttribute("aria-selected")).toBe("true");
+    expect(tabs()[1]).toHaveFocus();
+    expect(terminals[1].focused).toBe(focusedBefore);
+    expect(terminals[1].host!.closest("[hidden]")).toBeNull();
+  });
+
+  it("allows eight terminals: the add button is then disabled and says why", async () => {
+    const start = counter();
+    render(panel(start));
+    await act(async () => undefined);
+    await add(7);
+
+    expect(start).toHaveBeenCalledTimes(8);
+    expect(tabs()).toHaveLength(8);
+    expect(addButton()).toBeDisabled();
+    expect(addButton()).toHaveAccessibleName(fill(labels.terminalAddLimit, { max: 8 }));
+    await act(async () => fireEvent.click(addButton()));
+    expect(start).toHaveBeenCalledTimes(8);
+  });
+
+  it("shows Core refusing another shell as that tab's error, leaving the others running", async () => {
+    const start = vi.fn().mockResolvedValueOnce("term-1").mockRejectedValueOnce(new Error("too many terminals"));
+    render(panel(start));
+    await act(async () => undefined);
+    await add();
+
+    expect(screen.getByText(`${labels.terminalFailed}: too many terminals`)).toBeVisible();
+    await act(async () => tabs()[0].click());
+    expect(screen.queryByText(`${labels.terminalFailed}: too many terminals`)).not.toBeVisible();
+    terminals[0].type("pwd");
+    expect(mocks.terminalWrite).toHaveBeenLastCalledWith("term-1", "pwd");
+  });
+
+  it("closing a tab ends its shell and hands the keyboard to its neighbour", async () => {
+    render(panel(counter()));
+    await act(async () => undefined);
+    await add(2);
+    await act(async () => tabs()[1].click());
+    const focused = terminals[2].focused;
+
+    await act(async () => screen.getByRole("button", { name: fill(labels.terminalTabClose, { name: tabName(2) }) }).click());
+    expect(mocks.terminalClose.mock.calls).toEqual([["term-2"]]);
+    expect(terminals[1].disposed).toBe(true);
+    expect(tabs().map((tab) => tab.textContent)).toEqual([tabName(1), tabName(3)]);
+    expect(tabs()[1].getAttribute("aria-selected")).toBe("true");
+    expect(terminals[2].focused).toBe(focused + 1);
+
+    // The last tab closed leaves one shell: no tabs, and the next one added takes the free number.
+    await act(async () => screen.getByRole("button", { name: fill(labels.terminalTabClose, { name: tabName(3) }) }).click());
+    expect(mocks.terminalClose).toHaveBeenLastCalledWith("term-3");
+    expect(screen.queryByRole("tablist", { name: labels.terminalTabs })).toBeNull();
+    expect(terminals[0].focused).toBe(1);
+    await add();
+    expect(tabs().map((tab) => tab.textContent)).toEqual([tabName(1), tabName(2)]);
+  });
+
+  it("a shell that exits marks only its own tab", async () => {
+    render(panel(counter()));
+    await act(async () => undefined);
+    await add();
+
+    await act(async () => mocks.exit.forEach((listener) => listener({ id: "term-1", code: 3 })));
+    expect(tabs()[0]).toHaveTextContent(labels.terminalTabExited);
+    expect(tabs()[1]).not.toHaveTextContent(labels.terminalTabExited);
+    expect(screen.getByText(fill(labels.terminalExited, { code: 3 }))).not.toBeVisible();
+
+    terminals[0].type("x");
+    terminals[1].type("y");
+    expect(mocks.terminalWrite.mock.calls).toEqual([["term-2", "y"]]);
+    await act(async () => tabs()[0].click());
+    expect(screen.getByText(fill(labels.terminalExited, { code: 3 }))).toBeVisible();
+  });
+
+  it("another workspace drops every shell of the old one, and closes one that started too late", async () => {
+    const late = Promise.withResolvers<string>();
+    let next = 0;
+    const start = vi.fn((): Promise<string> => {
+      next += 1;
+      if (next === 3) return late.promise;
+      return Promise.resolve(`term-${next}`);
+    });
+    const view = render(panel(start));
+    await act(async () => undefined);
+    await add(2);
+    expect(start).toHaveBeenCalledTimes(3);
+
+    view.rerender(panel(start, "/other"));
+    await act(async () => undefined);
+    expect(terminals.slice(0, 3).map((terminal) => terminal.disposed)).toEqual([true, true, true]);
+    expect(start).toHaveBeenCalledTimes(4);
+    expect(screen.queryByRole("tablist", { name: labels.terminalTabs })).toBeNull();
+    expect(hosts()).toHaveLength(1);
+
+    mocks.terminalClose.mockClear();
+    mocks.terminalWrite.mockClear();
+    mocks.terminalResize.mockClear();
+    await act(async () => late.resolve("term-late"));
+    expect(mocks.terminalClose.mock.calls).toEqual([["term-late"]]);
+    terminals[3].type("echo");
+    expect(mocks.terminalWrite.mock.calls).toEqual([["term-4", "echo"]]);
+    expect(mocks.terminalResize).not.toHaveBeenCalled();
+  });
+
+  // Reopening the same path installs a new Host generation, whose switch has closed the old shells.
+  it("a new workspace generation of the same path drops the old shells too, and closes a late one", async () => {
+    const late = Promise.withResolvers<string>();
+    let next = 0;
+    const start = vi.fn((): Promise<string> => {
+      next += 1;
+      if (next === 2) return late.promise;
+      return Promise.resolve(`term-${next}`);
+    });
+    const view = render(panel(start, "/repo", 1));
+    await act(async () => undefined);
+    await add();
+    terminals[0].type("old");
+    mocks.terminalWrite.mockClear();
+
+    view.rerender(panel(start, "/repo", 2));
+    await act(async () => undefined);
+    expect(terminals.slice(0, 2).map((terminal) => terminal.disposed)).toEqual([true, true]);
+    expect(start).toHaveBeenCalledTimes(3);
+    expect(hosts()).toHaveLength(1);
+
+    mocks.terminalClose.mockClear();
+    mocks.terminalResize.mockClear();
+    await act(async () => late.resolve("term-late"));
+    expect(mocks.terminalClose.mock.calls).toEqual([["term-late"]]);
+    terminals[2].type("new");
+    expect(mocks.terminalWrite.mock.calls).toEqual([["term-3", "new"]]);
+    expect(mocks.terminalResize).not.toHaveBeenCalled();
+
+    // The same generation again is no switch: the shell lives on.
+    view.rerender(panel(start, "/repo", 2));
+    await act(async () => undefined);
+    expect(start).toHaveBeenCalledTimes(3);
+    expect(terminals[2].disposed).toBe(false);
+  });
+});

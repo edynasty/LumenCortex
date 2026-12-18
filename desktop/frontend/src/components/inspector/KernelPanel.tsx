@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { bridge } from "../../lib/bridge";
 import type { AppCopy } from "../../lib/i18n/app-copy";
+import { fill } from "../../lib/i18n/fill";
 import type { EvalKernel, EvalKernelInspection, EvalKernelResult } from "../../lib/eval-kernel-types";
 import { Button } from "../primitives/Button";
 import "./runtime-inspector.css";
@@ -71,7 +72,7 @@ export function KernelPanel({ sessionId, labels }: { sessionId: string; labels: 
 		try {
 			const outcome = await bridge.interruptEvalKernel(sessionId, target.id, target.activeRequestId, target.generation);
 			if (mounted.current) {
-				setNotice(labels.kernelInterruptDone.replace("{status}", outcome.status));
+				setNotice(fill(labels.kernelInterruptDone, { status: outcome.status }));
 				if (!running) setRefresh(n => n + 1);
 			}
 		} catch (cause) {

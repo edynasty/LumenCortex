@@ -18,7 +18,7 @@ import { sessionRuntime } from "../../../lib/session-runtime";
 import { sessionUI } from "../../../lib/session-ui";
 import type { Session } from "../../../types";
 import type { Checkout } from "../../../workbench/store/types";
-import { fill } from "../../timeline/timeline-copy";
+import { fill } from "../../../lib/i18n/fill";
 import type { BreakpointMark, DebugMarks, FrameMark } from "../code/engine";
 import { breakpointStatus, checkoutRoot, debugHost, inCheckout, isBroken, isGone, MAX_DEBUG_SESSIONS, splitArgs } from "./debug-model";
 import { coreErrorText } from "./debug-copy";

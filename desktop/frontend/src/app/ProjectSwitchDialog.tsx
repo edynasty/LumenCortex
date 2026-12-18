@@ -1,6 +1,7 @@
 import { Button } from "../components/primitives/Button";
 import { Dialog } from "../components/primitives/Dialog";
 import type { AppCopy } from "../lib/i18n/app-copy";
+import { fill } from "../lib/i18n/fill";
 import type { ProjectSwitchConfirm } from "./hooks/useProjectSwitch";
 
 /** Asks before a project switch stops the running threads of the current project. */
@@ -8,7 +9,7 @@ export function ProjectSwitchDialog({ confirm, labels }: { confirm: ProjectSwitc
   return (
     <Dialog
       open={confirm.open}
-      title={labels.projectSwitchTitle.replace("{n}", String(confirm.runs))}
+      title={fill(labels.projectSwitchTitle, { n: confirm.runs })}
       description={labels.projectSwitchBody}
       onOpenChange={(open) => {
         if (!open) confirm.cancel();

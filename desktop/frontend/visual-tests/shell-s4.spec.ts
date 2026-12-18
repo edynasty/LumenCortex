@@ -23,6 +23,8 @@ async function openSession(page: Page, title: string) {
   if (!(await row.isVisible())) await page.getByRole("button", { name: /Toggle sidebar/ }).click();
   await row.click();
   await expect(page.locator('[role="tab"][aria-selected="true"]')).toContainText(title);
+  // A closing drawer keeps its rows mounted during exit. Wait before the next visibility check.
+  await expect(page.locator(".drawer.drawer-start")).toBeHidden();
 }
 
 const palette = (page: Page, name: string | RegExp = "Command palette") => page.getByRole("dialog", { name });

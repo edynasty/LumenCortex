@@ -1,4 +1,5 @@
 import type { AppCopy } from "../../lib/i18n/app-copy";
+import { fill } from "../../lib/i18n/fill";
 import type { AgentEntry } from "../../types";
 import { Button } from "../primitives/Button";
 import { Icon } from "../primitives/Icon";
@@ -47,7 +48,7 @@ export function AgentPresetPicker({ labels, presets, loading, error, onPick, onC
                 <span className="agents-preset-desc">{preset.description}</span>
                 {preset.ompRole && preset.models?.length ? (
                   <span className="agents-preset-note">
-                    {labels.agentsPresetsModelsFromRole.replace("{role}", preset.ompRole)}
+                    {fill(labels.agentsPresetsModelsFromRole, { role: preset.ompRole })}
                   </span>
                 ) : null}
               </button>

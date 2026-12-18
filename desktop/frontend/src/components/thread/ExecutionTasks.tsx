@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import type { TaskNotice } from "../../app/hooks/useThreadTasks";
 import { findNode, runningNodes, taskPhase, tasksInOrder, verification, type TaskPhase, type Verification } from "../../lib/execution-tasks";
 import type { AppCopy } from "../../lib/i18n/app-copy";
+import { fill } from "../../lib/i18n/fill";
 import { sessionPhase } from "../../lib/session-phase";
 import type { SubagentNode, TaskResult, ThreadTask } from "../../types";
 import { Button } from "../primitives/Button";
@@ -111,12 +112,12 @@ export function ResultFacts({ result, labels }: { result: TaskResult; labels: Ex
         <span className="task-fact">{labels.taskNoChanges}</span>
       )}
       {handoff?.exists && handoff.unappliedCommits > 0 && (
-        <span className="task-fact">{labels.taskUnappliedCommits.replace("{count}", String(handoff.unappliedCommits))}</span>
+        <span className="task-fact">{fill(labels.taskUnappliedCommits, { count: handoff.unappliedCommits })}</span>
       )}
       {handoff?.exists && handoff.dirtyCount > 0 && (
-        <span className="task-fact">{labels.taskDirtyFiles.replace("{count}", String(handoff.dirtyCount))}</span>
+        <span className="task-fact">{fill(labels.taskDirtyFiles, { count: handoff.dirtyCount })}</span>
       )}
-      {openUnits > 0 && <span className="task-fact">{labels.taskOpenUnits.replace("{count}", String(openUnits))}</span>}
+      {openUnits > 0 && <span className="task-fact">{fill(labels.taskOpenUnits, { count: openUnits })}</span>}
     </>
   );
 }

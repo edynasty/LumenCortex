@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { AppCopy } from "../../lib/i18n/app-copy";
+import { fill } from "../../lib/i18n/fill";
 import { bridge } from "../../lib/bridge";
 import type { AgentEntry, EffectivePrompt, PromptLayer } from "../../types";
 import { agentName } from "../../app/agent-catalog";
@@ -189,7 +190,7 @@ function PromptLayerRow({ layer, labels }: { layer: PromptLayer; labels: AppCopy
             <code className="mono agents-prompt-layer-source" title={layer.source}>{layer.source}</code>
           ) : null}
           {layer.scope ? <span className="agents-note">{layerScopeLabel(layer.scope, labels)}</span> : null}
-          <span className="agents-note">{labels.promptBytes.replace("{bytes}", String(layer.bytes))}</span>
+          <span className="agents-note">{fill(labels.promptBytes, { bytes: layer.bytes })}</span>
         </summary>
         <div className="agents-prompt-layer-body">
           {!layer.included && layer.reason ? (

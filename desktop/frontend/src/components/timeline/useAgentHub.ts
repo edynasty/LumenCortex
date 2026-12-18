@@ -13,6 +13,7 @@ import type {
 } from "../../lib/hub-types";
 import { stopOutcomeNotice } from "../../lib/execution-tasks";
 import type { AppCopy } from "../../lib/i18n/app-copy";
+import { fill } from "../../lib/i18n/fill";
 import type { HostEvent } from "../../types";
 import { isOutputEvent } from "./timeline-model";
 import { useHubStream, type HubReadToken } from "./useHubStream";
@@ -683,7 +684,7 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy, workspace = 
   const handoff = useCallback(async (agentId: string, args: { target?: string; agent?: string; note?: string }): Promise<boolean> => {
     const outcome = await command(agentId, "handoff", args);
     if (!outcome || outcome.status === "rejected") return false;
-    if (mounted.current) setNotice(labels.hubHandoffDone.replace("{target}", outcome.target || args.target || agentId));
+    if (mounted.current) setNotice(fill(labels.hubHandoffDone, { target: outcome.target || args.target || agentId }));
     return true;
   }, [command, labels]);
 

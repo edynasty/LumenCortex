@@ -9,7 +9,7 @@ import { useEffect, useRef, useState } from "react";
 import type { AppCopy } from "../../../lib/i18n/app-copy";
 import { Button } from "../../primitives/Button";
 import { Icon } from "../../primitives/Icon";
-import { fill } from "../../timeline/timeline-copy";
+import { fill } from "../../../lib/i18n/fill";
 import { DebugAgents, type DebugAgentRuns } from "./DebugAgents";
 import { DebugBreakpoints } from "./DebugBreakpoints";
 import { DebugGrantCard, DebugPermissions } from "./DebugGrant";

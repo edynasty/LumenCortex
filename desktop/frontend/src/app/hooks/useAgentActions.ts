@@ -2,6 +2,7 @@ import { useRef, type Dispatch, type FormEvent, type SetStateAction } from "reac
 import { composeFollowUpInput } from "../agent-config";
 import { composeQuotedInput, quotesSendable, type EditorSelectionQuote, type QuoteCopy, type QuoteTarget } from "./useEditorSelectionQuotes";
 import { bridge } from "../../lib/bridge";
+import { fill } from "../../lib/i18n/fill";
 import { continueAgentRun, startAgentRun, withStartedRow } from "../../lib/agent-pause-points";
 import { isStartOutcomeUnknown } from "../../lib/start-refusal";
 import { stopOutcomeNotice, type StopNoticeCopy } from "../../lib/execution-tasks";
@@ -260,7 +261,7 @@ export function useAgentActions({
       // a local run when the user requested an isolated worktree.
       if (created.worktreeError) {
         const message = worktreeProvisionFailed
-          ? worktreeProvisionFailed.replace("{error}", created.worktreeError)
+          ? fill(worktreeProvisionFailed, { error: created.worktreeError })
           : `Worktree creation failed (session created in local mode, run not started): ${created.worktreeError}`;
         setError(message);
         return;

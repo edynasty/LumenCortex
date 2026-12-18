@@ -69,6 +69,23 @@ func (r *Runtime) NormalizeContextPaths(paths []string) ([]string, error) {
 	return normalizeContextPaths(workspace, paths)
 }
 
+// NormalizeContextPathsOwned normalizes paths a caller collected for owner, typically across a native
+// dialog during which the workspace can be switched (A -> B, or A -> B -> A, which installs a new
+// generation of A). Paths chosen for another owner are refused rather than resolved against the
+// workspace that is open now.
+func (r *Runtime) NormalizeContextPathsOwned(owner WorkspaceOwner, paths []string) ([]string, error) {
+	r.mu.RLock()
+	workspace, generation := r.workspace, r.generation
+	r.mu.RUnlock()
+	if workspace == "" {
+		return nil, ErrNoWorkspace
+	}
+	if workspace != owner.Workspace || generation != owner.Generation {
+		return nil, ErrWorkspaceChanged
+	}
+	return normalizeContextPaths(owner.Workspace, paths)
+}
+
 // CreateSessionWithContext creates a session with context attachments through the Engine (the
 // session's contextPaths metadata has no Host write) and answers with its Host row.
 func (r *Runtime) CreateSessionWithContext(ctx context.Context, goal string, paths []string) (Session, error) {

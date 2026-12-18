@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { isChildSession } from "../../lib/session-ui";
 import { copyText } from "../../lib/clipboard";
+import { fill } from "../../lib/i18n/fill";
 import type { CheckTally } from "../../lib/thread-signals";
 import type { Message, Session } from "../../types";
 import { Button } from "../primitives/Button";
@@ -24,10 +25,6 @@ type Labels = {
   outcomeOpenChanges: string;
   outcomeOpenInIde: string;
 };
-
-function fill(template: string, values: Record<string, number>): string {
-  return template.replace(/\{(\w+)\}/g, (match, key: string) => (key in values ? String(values[key]) : match));
-}
 
 /**
  * How the run ended, at the foot of the transcript: a failure block with Core's cause and Retry, a

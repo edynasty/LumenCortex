@@ -87,6 +87,11 @@ describe("Inspector subject and pin (module-2-agents DESIGN §8)", () => {
     expect(onPinnedChange).toHaveBeenCalledWith(false);
   });
 
+  it("names a pinned session whose title holds $ patterns verbatim", () => {
+    render(<Inspector {...baseProps} subject={{ title: "a$&b$$c$'d {title}", pinned: true, elsewhere: true }} />);
+    expect(screen.getByRole("button", { name: "Open a$&b$$c$'d {title}" })).toBeInTheDocument();
+  });
+
   it("leaves the composer's run settings to the composer in front while pinned elsewhere", () => {
     const { rerender } = render(<Inspector {...baseProps} subject={{ title: "Fix login", pinned: true, elsewhere: true }} />);
     expect(screen.getByText(labels.inspectorPinnedSettings)).toBeInTheDocument();

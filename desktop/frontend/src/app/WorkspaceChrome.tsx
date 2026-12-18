@@ -59,6 +59,7 @@ export type WorkspaceChromeProps = {
   locale: Locale;
   labels: AppCopy;
   workspace: string;
+  workspaceGeneration?: number;
   groups: SidebarGroup[];
   recentProjects: string[];
   missingProjects: string[];
@@ -116,11 +117,11 @@ export function WorkspaceChrome(props: WorkspaceChromeProps) {
   const mode = workbenchState.mode;
   const agents = mode === "agents";
   const threadRoute = route.kind === "thread";
-  const pageBarProps = { runtime: props.runtime, running: props.running, busy: props.busy, labels, onSetRoute: props.onSetRoute, onCleanupWorktree: props.onCleanupWorktree, onCancelAgent: props.onCancelAgent, onStartAgent: props.onStartAgent };
+  const pageBarProps = { runtime: props.runtime, running: props.running, busy: props.busy, labels, onSetRoute: props.onSetRoute, onCleanupWorktree: props.onCleanupWorktree, onCancelAgent: props.onCancelAgent, onStartAgent: props.onStartAgent, workspaceGeneration: props.workspaceGeneration };
   const tab = activeTab(workbenchState.agents);
   const page = routePage(route);
   // The inspector's toggle and ⌘I exist on its pages only: the new task and a session's conversation.
-  const agentsInspectorPage = carriesInspector(route, useExecutionEnabled());
+  const agentsInspectorPage = carriesInspector(route, useExecutionEnabled(props.workspaceGeneration));
   const inspectorAvailable = agents && agentsInspectorPage;
   const attentionGroup = props.groups.find((group) => group.key === "attention");
   const worktrees = props.sessions.filter((session) => sessionRuntime(session, props.workspace).kind === "worktree").length;
@@ -283,6 +284,7 @@ export function WorkspaceChrome(props: WorkspaceChromeProps) {
           mode={mode}
           panel={props.panel}
           workspace={props.workspace}
+          workspaceGeneration={props.workspaceGeneration}
           checkout={terminalCheckout}
           startTerminal={ide.endpoint.startTerminal}
           debug={props.ideDebug}

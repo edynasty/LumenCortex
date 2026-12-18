@@ -14,7 +14,7 @@
 #
 # Usage: scripts/release-candidate.sh [--mode local|release] [--arch arm64|universal] [--force]
 #                                     [--skip-check] [--core <path>] [--core-ref <rev>]
-#                                     [--core-git <path>] [--overlay <path>]...
+#                                     [--overlay <path>]...
 #
 #   --mode local    (default) The Core pin may be a pseudo-version or a local replace; the build uses
 #                   the sibling Core checkout and the artifacts are recorded as non-release.
@@ -24,55 +24,137 @@
 #                   building, to verify a change set before it is committed; every overlaid path is
 #                   recorded in manifest.json, and nothing else from the working tree is included.
 #   --mode release  Requires the exact tag v<productVersion> on HEAD and a SemVer Core pin. The
-#                   pre-flight check runs in a temporary clean worktree of HEAD, so local changes in
-#                   this checkout are neither required to be absent nor included.
-#   --core-git <path> Release mode only: resolve an unpushed Core tag from this checkout (see
-#                   scripts/release-check.sh); recorded as an unpublished Core dependency.
+#                   pre-flight runs in a temporary clean worktree of HEAD. This checkout must also
+#                   be clean: signing and packaging logic must come from the same revision.
+#   Public release: universal only, matching published Core tag, no local overrides.
+#   Signing and keychain prerequisites: docs/release-process.md.
 #   --force         Move an existing output directory to <output root>/.backup/<name>-<ts> instead of
 #                   refusing. A release directory built from a different commit is never replaced.
-#   --skip-check    Skip scripts/release-check.sh (CI runs it as a separate step).
+#   --skip-check    Local candidates only. Public builds always run the full visual release gate.
 set -Eeuo pipefail
 
 cd "$(dirname "$0")/.."
 # shellcheck source=scripts/release-lib.sh
 source scripts/release-lib.sh
 
+usage_error() {
+  printf 'FAIL: %s\n' "$*" >&2
+  exit 2
+}
+
+if [[ $# -eq 1 && ( "$1" == -h || "$1" == --help ) ]]; then
+  sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//'
+  exit 0
+fi
+
 mode=local
+seen_mode=
+seen_arch=
+seen_core=
+seen_core_ref=
+seen_core_git=
 arch=arm64
 force=0
 skip_check=0
 core_source="${LCX_CORE_SOURCE:-../LumenCortex-Core}"
 core_ref=""
+custom_core=0
 core_git=""
 overlays=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --mode) mode="${2:-}"; shift 2 ;;
-    --mode=*) mode="${1#*=}"; shift ;;
-    --arch) arch="${2:-}"; shift 2 ;;
-    --arch=*) arch="${1#*=}"; shift ;;
-    --core) core_source="${2:-}"; shift 2 ;;
-    --core=*) core_source="${1#*=}"; shift ;;
-    --core-ref) core_ref="${2:-}"; shift 2 ;;
-    --core-ref=*) core_ref="${1#*=}"; shift ;;
-    --core-git) core_git="${2:-}"; shift 2 ;;
-    --core-git=*) core_git="${1#*=}"; shift ;;
-    --overlay) overlays+=("${2:-}"); shift 2 ;;
-    --overlay=*) overlays+=("${1#*=}"); shift ;;
+    --mode|--mode=*)
+      [[ -z "$seen_mode" ]] || usage_error "duplicate --mode"
+      seen_mode=1
+      if [[ "$1" == --mode ]]; then
+        [[ $# -ge 2 ]] || usage_error "--mode requires a value"
+        mode="$2"; shift 2
+      else
+        mode="${1#*=}"; shift
+      fi
+      [[ -n "$mode" ]] || usage_error "--mode requires a value"
+      [[ "$mode" == local || "$mode" == release ]] || usage_error "--mode must be local or release (got: $mode)" ;;
+    --arch|--arch=*)
+      [[ -z "$seen_arch" ]] || usage_error "duplicate --arch"
+      seen_arch=1
+      if [[ "$1" == --arch ]]; then
+        [[ $# -ge 2 ]] || usage_error "--arch requires a value"
+        arch="$2"; shift 2
+      else
+        arch="${1#*=}"; shift
+      fi
+      [[ -n "$arch" ]] || usage_error "--arch requires a value"
+      case "$arch" in
+        arm64|x86_64|universal) ;;
+        *) usage_error "unsupported architecture: $arch (expected arm64, x86_64, or universal)" ;;
+      esac ;;
+    --core|--core=*)
+      [[ -z "$seen_core" ]] || usage_error "duplicate --core"
+      seen_core=1; custom_core=1
+      if [[ "$1" == --core ]]; then
+        [[ $# -ge 2 ]] || usage_error "--core requires a value"
+        core_source="$2"; shift 2
+      else
+        core_source="${1#*=}"; shift
+      fi
+      [[ -n "$core_source" && "$core_source" != -* ]] || usage_error "--core requires a value" ;;
+    --core-ref|--core-ref=*)
+      [[ -z "$seen_core_ref" ]] || usage_error "duplicate --core-ref"
+      seen_core_ref=1
+      if [[ "$1" == --core-ref ]]; then
+        [[ $# -ge 2 ]] || usage_error "--core-ref requires a value"
+        core_ref="$2"; shift 2
+      else
+        core_ref="${1#*=}"; shift
+      fi
+      [[ -n "$core_ref" && "$core_ref" != -* ]] || usage_error "--core-ref requires a value" ;;
+    --core-git|--core-git=*)
+      [[ -z "$seen_core_git" ]] || usage_error "duplicate --core-git"
+      seen_core_git=1
+      if [[ "$1" == --core-git ]]; then
+        [[ $# -ge 2 ]] || usage_error "--core-git requires a value"
+        core_git="$2"; shift 2
+      else
+        core_git="${1#*=}"; shift
+      fi
+      [[ -n "$core_git" && "$core_git" != -* ]] || usage_error "--core-git requires a value" ;;
+    --overlay|--overlay=*)
+      if [[ "$1" == --overlay ]]; then
+        [[ $# -ge 2 ]] || usage_error "--overlay requires a value"
+        overlay_val="$2"; shift 2
+      else
+        overlay_val="${1#*=}"; shift
+      fi
+      [[ -n "$overlay_val" && "$overlay_val" != -* ]] || usage_error "--overlay requires a value"
+      overlays+=("$overlay_val") ;;
     --force) force=1; shift ;;
     --skip-check) skip_check=1; shift ;;
-    -h|--help) sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
-    *) lcx_die "unknown argument: $1" ;;
+    -h|--help) usage_error "$1 must be the only argument" ;;
+    *) usage_error "unknown argument: $1" ;;
   esac
 done
-[[ "$mode" == local || "$mode" == release ]] || lcx_die "--mode must be local or release (got: $mode)"
 if [[ "$mode" == release && "${#overlays[@]}" -gt 0 ]]; then
-  lcx_die "--overlay is for local candidates; a release is built from the tagged commit only"
+  usage_error "--overlay is for local candidates; a release is built from the tagged commit only"
 fi
-if [[ -n "$core_git" && "$mode" != release ]]; then
-  lcx_die "--core-git is for --mode release"
+[[ -z "$core_git" ]] || usage_error "--core-git is limited to standalone preflight, not packaging"
+if [[ "$mode" == release ]]; then
+  [[ "$skip_check" == 0 ]] || usage_error "--skip-check is local-only"
+  [[ "$custom_core" == 0 && -z "$core_ref" ]] || usage_error "local Core overrides are forbidden"
+  [[ "$arch" == universal ]] || usage_error "public distribution requires --arch universal"
 fi
-lcx_arch_check "$arch"
+
+distribution() {
+  /usr/bin/python3 -I -B scripts/release-signing.py "$@"
+}
+if [[ "$mode" == release ]]; then
+  [[ -z "${GOFLAGS:-}" ]] || lcx_die "unset GOFLAGS for release"
+  export GOENV=off LCX_ALLOW_PROBE_BUNDLE=0 LCX_EXPECT_BUNDLE_ID=com.wails.lumencortex-desktop
+  export PATH="/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+  distribution preflight
+  active_workspace="$(go env GOWORK)" || lcx_die "cannot check workspace mode"
+  [[ ! -e go.work && ( -z "$active_workspace" || "$active_workspace" == off ) ]] ||
+    lcx_die "a workspace override cannot enter a release"
+fi
 
 version="$(lcx_read_version .)"
 lcx_semver "$version" || lcx_die "wails.json info.productVersion is not SemVer: '${version}'"
@@ -86,6 +168,9 @@ if [[ "$mode" == "release" && "$tag" != "v$version" ]]; then
 fi
 
 if [[ "$mode" == release ]]; then
+  [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || lcx_die "stable Desktop version required"
+  source_status="$(git status --porcelain --untracked-files=normal)"
+  [[ -z "$source_status" ]] || lcx_die "public release requires a clean checkout"
   out_root="build/releases"
   out_name="$version"
   base="LumenCortex-Desktop-${version}-macos-${arch}"
@@ -100,9 +185,10 @@ backup_root="$out_root/.backup"
 # Fail before the long build when the destination is taken. A published version is immutable: a
 # release directory recorded for another commit is never replaced, even with --force.
 if [[ -d "$out_dir" && -n "$(ls -A "$out_dir" 2>/dev/null)" ]]; then
-  if [[ "$mode" == release && -f "$out_dir/manifest.json" ]]; then
+  if [[ "$mode" == release ]]; then
+    [[ -f "$out_dir/manifest.json" ]] || lcx_die "cannot establish existing release identity"
     existing="$(/usr/bin/python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); print(m.get("buildMode",""), m.get("gitCommit",""))' "$out_dir/manifest.json" 2>/dev/null || true)"
-    if [[ "${existing%% *}" == release && "${existing#* }" != "$commit" ]]; then
+    if [[ "$existing" != "release $commit" ]]; then
       lcx_die "$out_dir already holds release $version from commit ${existing#* }; bump the version instead of rebuilding it from $commit"
     fi
   fi
@@ -111,10 +197,8 @@ if [[ -d "$out_dir" && -n "$(ls -A "$out_dir" 2>/dev/null)" ]]; then
 fi
 
 export LCX_CORE_TAG_COMMIT=""
-if [[ -n "$core_git" ]]; then
-  pinned="$(git show HEAD:go.mod | awk '$1 == "github.com/edynasty/LumenCortex" { print $2; exit }')"
-  lcx_use_unpublished_core "$core_git" "$pinned"
-fi
+core_desc=""
+core_local_commit=""
 
 check_worktree=""
 if [[ "$skip_check" -eq 0 ]]; then
@@ -122,12 +206,10 @@ if [[ "$skip_check" -eq 0 ]]; then
     # The artifact is built from HEAD only, so a dirty working tree is recorded, not fatal.
     scripts/release-check.sh --mode local --allow-dirty
   else
-    # The release gate demands a clean tree; check a clean worktree of the exact commit instead of
-    # this checkout, whose unrelated local files are not part of the release either way.
+    # Check the exact tagged revision in a second clean worktree without local build outputs.
     check_worktree="$(mktemp -d "${TMPDIR:-/tmp}/lcx-release-check.XXXXXX")"
     git worktree add --detach --quiet "$check_worktree/tree" "$commit"
-    check_args=(--mode release)
-    [[ -z "$core_git" ]] || check_args+=(--core-git "$(cd "$core_git" && pwd -P)")
+    check_args=(--mode release --with-visual)
     if ! (cd "$check_worktree/tree" && scripts/release-check.sh "${check_args[@]}"); then
       git worktree remove --force "$check_worktree/tree" || true
       rm -rf "$check_worktree"
@@ -139,8 +221,8 @@ if [[ "$skip_check" -eq 0 ]]; then
   fi
 fi
 
-staging="$out_root/.staging/$out_name-$$"
-mkdir -p "$staging"
+mkdir -p "$out_root/.staging"
+staging="$(mktemp -d "$out_root/.staging/$out_name.XXXXXX")"
 log="$staging/build.log"
 exec > >(tee -a "$log") 2>&1
 on_error() {
@@ -152,6 +234,7 @@ trap on_error ERR
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/lcx-rc.XXXXXX")"
 mnt=""
+dmg=""
 # A mounted DMG must be detached before the temporary tree can be removed; a busy volume is retried
 # and then force-detached, and if it is still mounted the tree is left in place rather than deleted.
 detach_dmg() {
@@ -162,11 +245,13 @@ detach_dmg() {
     fi
     sleep 1
   done
-  hdiutil detach "$mnt" -force -quiet >/dev/null 2>&1 || true
-  return 0
+  hdiutil detach "$mnt" -force -quiet >/dev/null 2>&1
 }
 cleanup() {
-  detach_dmg
+  detach_dmg || { printf 'warning: could not detach image; retaining %s\n' "$work" >&2; return 0; }
+  if [[ -n "$dmg" && -f "$dmg" ]]; then
+    lcx_detach_image "$dmg" || true
+  fi
   if [[ -n "$mnt" ]] && mount | grep -q " on ${mnt} "; then
     printf 'warning: DMG is still mounted at %s; leaving %s in place\n' "$mnt" "$work" >&2
     return 0
@@ -178,7 +263,7 @@ trap cleanup EXIT
 lcx_step "Source (commit $commit, mode $mode, arch $arch)"
 src="$work/src"
 mkdir -p "$src"
-git archive --format=tar HEAD | tar -x -C "$src"
+git archive --format=tar "$commit" | tar -x -C "$src"
 [[ -f "$src/wails.json" ]] || lcx_die "git archive did not produce a project tree"
 if [[ "${#overlays[@]}" -gt 0 ]]; then
   for path in "${overlays[@]}"; do
@@ -216,14 +301,9 @@ if [[ "$mode" == local ]]; then
   (cd "$src" && go mod edit -replace="github.com/edynasty/LumenCortex=$core_dir")
   printf 'source: git archive of %s\n' "$commit"
 else
-  if (cd "$src" && go list -m -f '{{if .Replace}}{{.Replace.Path}}{{end}}' github.com/edynasty/LumenCortex | grep -q .); then
-    lcx_die "release mode forbids a Core replace directive"
-  fi
-  if [[ -n "$core_git" ]]; then
-    printf 'source: git archive of %s (tag %s)\ncore: unpublished local tag %s at %s\n' "$commit" "$tag" "$pinned" "$LCX_CORE_TAG_COMMIT"
-  else
-    printf 'source: git archive of %s (tag %s)\ncore: published module pin\n' "$commit" "$tag"
-  fi
+  resolved="$(cd "$src" && lcx_core_pin)" || lcx_die "Core resolution failed"
+  [[ "$resolved" == "v$version|" ]] || lcx_die "expected matching stable Core without replace"
+  printf 'source: git archive of %s (tag %s)\ncore: published module pin\n' "$commit" "$tag"
 fi
 
 lcx_step "Build"
@@ -243,6 +323,31 @@ if [[ "$skip_check" -eq 0 ]]; then
   (cd "$src/frontend" && npx tsc --noEmit && npm test)
 fi
 
+if [[ "$mode" == release ]]; then
+  lcx_step "Developer ID and app notarization"
+  distribution app "$work" "$app" "$version" "$commit"
+  scripts/verify-macos-bundle.sh "$app" "$arch" "$version"
+fi
+
+verify_dmg() {
+  # hdiutil verify can fail transiently while the image is attached. Retain the bounded retry
+  # for integrity checks, but do not use integrity as evidence of detachment.
+  local phase="${1:-ordinary}" verify_attempt=0
+  while :; do
+    if [[ "$phase" == pre-sign ]]; then
+      lcx_detach_image "$dmg" || exit 1
+    else
+      lcx_detach_image "$dmg" || true
+    fi
+    if hdiutil verify "$dmg" >/dev/null; then
+      return 0
+    fi
+    verify_attempt=$((verify_attempt + 1))
+    [[ "$verify_attempt" -lt 5 ]] || lcx_die "hdiutil verify failed for $dmg"
+    sleep 2
+  done
+}
+
 lcx_step "Package"
 dmg="$staging/${base}.dmg"
 zip_path="$staging/${base}.zip"
@@ -252,19 +357,17 @@ ditto "$app" "$dmg_stage/LumenCortex Desktop.app"
 ln -s /Applications "$dmg_stage/Applications"
 hdiutil create -quiet -volname "LumenCortex Desktop ${version}" -srcfolder "$dmg_stage" -ov -format UDZO "$dmg"
 ditto -c -k --sequesterRsrc --keepParent "$app" "$zip_path"
+if [[ "$mode" == release ]]; then
+  verify_dmg pre-sign
+  lcx_step "Developer ID and disk image notarization"
+  # Use a fresh authoritative snapshot immediately before signing; do not detach here.
+  lcx_require_image_detached "$dmg" || exit 1
+  distribution image "$work" "$dmg" "$zip_path"
+fi
 printf 'dmg: %s\nzip: %s\n' "$dmg" "$zip_path"
 
 lcx_step "Verify DMG"
-# hdiutil fails with EAGAIN while the image is attached elsewhere (a stale image from an interrupted
-# run, or an unmounted attachment the system makes right after `hdiutil create`). Detach any
-# attachment of this exact image, then retry before declaring the artifact broken.
-verify_attempt=0
-until hdiutil verify "$dmg" >/dev/null 2>&1; do
-  verify_attempt=$((verify_attempt + 1))
-  [[ "$verify_attempt" -lt 5 ]] || lcx_die "hdiutil verify failed for $dmg"
-  lcx_detach_image "$dmg"
-  sleep 2
-done
+verify_dmg
 lcx_ok "hdiutil verify"
 mnt="$work/mnt"
 mkdir -p "$mnt"
@@ -273,13 +376,16 @@ attach_attempt=0
 until hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$mnt" "$dmg" >/dev/null 2>&1; do
   attach_attempt=$((attach_attempt + 1))
   [[ "$attach_attempt" -lt 5 ]] || lcx_die "cannot mount $dmg read-only"
-  lcx_detach_image "$dmg"
+  lcx_detach_image "$dmg" || true
   sleep 2
 done
 [[ -L "$mnt/Applications" ]] || lcx_die "DMG has no /Applications symlink"
 [[ "$(readlink "$mnt/Applications")" == "/Applications" ]] || lcx_die "DMG Applications link does not point at /Applications"
+if [[ "$mode" == release ]]; then
+  distribution copy "$work" "$mnt/LumenCortex Desktop.app" dmg
+fi
 scripts/verify-macos-bundle.sh "$mnt/LumenCortex Desktop.app" "$arch" "$version"
-detach_dmg
+detach_dmg || lcx_die "failed to detach verified disk image"
 mnt=""
 
 lcx_step "Verify ZIP"
@@ -288,11 +394,15 @@ lcx_ok "zip integrity"
 extract="$work/extract"
 mkdir -p "$extract"
 ditto -x -k "$zip_path" "$extract"
+if [[ "$mode" == release ]]; then
+  distribution copy "$work" "$extract/LumenCortex Desktop.app" zip
+fi
 scripts/verify-macos-bundle.sh "$extract/LumenCortex Desktop.app" "$arch" "$version"
 
 lcx_step "Launch check"
 launch_log="$work/launch.log"
 launch_seconds="${LCX_LAUNCH_SECONDS:-8}"
+if [[ "$mode" == release ]]; then launch_seconds=8; fi
 if launch_result="$(lcx_launch_check "$extract/LumenCortex Desktop.app" "$launch_seconds" "$launch_log")"; then
   lcx_ok "launch check: $launch_result"
   cp "$launch_log" "$staging/launch.log"
@@ -300,6 +410,9 @@ else
   lcx_die "launch check failed (log: $launch_log)"
 fi
 
+if [[ "$mode" == release ]]; then
+  distribution seal "$work" "$app" "$dmg" "$zip_path"
+fi
 lcx_step "Checksums"
 (
   cd "$staging"
@@ -313,7 +426,12 @@ app_field() {
   printf '%s' "$app_json" | /usr/bin/python3 -c 'import json,sys; print(json.load(sys.stdin).get(sys.argv[1], ""))' "$1"
 }
 core_artifact_version="$(app_field coreVersion)"
-core_required_version="$(cd "$src" && go list -m -f '{{.Version}}' github.com/edynasty/LumenCortex 2>/dev/null || true)"
+if [[ "$mode" == release ]]; then
+  core_required_version="$(cd "$src" && go list -m -f '{{.Version}}' github.com/edynasty/LumenCortex)"
+  [[ "$core_required_version" == "v$version" ]] || lcx_die "Core pin drifted during build"
+else
+  core_required_version="$(cd "$src" && go list -m -f '{{.Version}}' github.com/edynasty/LumenCortex 2>/dev/null || true)"
+fi
 core_version="${core_required_version:-$core_artifact_version}"
 core_local="$(app_field coreLocal)"
 core_local_path="$(app_field coreLocalPath)"
@@ -339,6 +457,7 @@ else
 fi
 git --no-pager log -n 40 --pretty=format:'- %h %s' "$change_range" > "$staging/changes.txt" || true
 
+LCX_DISTRIBUTION_PROOF="$work/verified-distribution.json" \
 LCX_MANIFEST_PATH="$staging/manifest.json" \
 LCX_VERSION="$version" \
 LCX_MODE="$mode" \
@@ -364,7 +483,7 @@ LCX_DMG="$dmg" \
 LCX_ZIP="$zip_path" \
 LCX_LAUNCH_RESULT="$launch_result" \
 LCX_OVERLAY="${overlays[*]:-}" \
-/usr/bin/python3 - <<'PY'
+/usr/bin/python3 -I -B - <<'PY'
 import hashlib, json, os
 from datetime import datetime, timezone
 
@@ -419,7 +538,21 @@ manifest = {
         "launch": env["LCX_LAUNCH_RESULT"],
     },
 }
-with open(env["LCX_MANIFEST_PATH"], "w", encoding="utf-8") as handle:
+if manifest["release"]:
+    with open(env["LCX_DISTRIBUTION_PROOF"], encoding="utf-8") as proof_file:
+        proof = json.load(proof_file)
+    app = proof["app"]
+    core = manifest["core"]
+    if not (app["commit"] == manifest["gitCommit"] and app["version"] == manifest["version"]
+            and core["releasePinned"] and core["published"] and not core["localPath"]
+            and core["version"] == core["artifactVersion"] == "v" + manifest["version"]
+            and app["status"] == proof["dmg"]["status"] == "Accepted"
+            and app["staplerValidated"] and proof["dmg"]["staplerValidated"]
+            and [a["sha256"] for a in manifest["artifacts"]] ==
+                [proof["dmg"]["sha256"], proof["zip"]["sha256"]]):
+        raise SystemExit("release identity or notarization evidence mismatch")
+    manifest.update(signing="developer-id", notarized=True, distribution=proof)
+with open(env["LCX_MANIFEST_PATH"], "x", encoding="utf-8") as handle:
     json.dump(manifest, handle, indent=2, ensure_ascii=False)
     handle.write("\n")
 PY
@@ -441,7 +574,7 @@ LCX_STAGING="$staging" \
 LCX_OVERLAY="${overlays[*]:-}" \
 LCX_DMG_NAME="$(basename "$dmg")" \
 LCX_ZIP_NAME="$(basename "$zip_path")" \
-/usr/bin/python3 - <<'PY'
+/usr/bin/python3 -I -B - <<'PY'
 import os
 
 env = os.environ
@@ -471,6 +604,16 @@ overlay_line = ""
 if env.get("LCX_OVERLAY"):
     overlay_line = "\n- Pre-commit overlay (not yet in the commit): " + env["LCX_OVERLAY"].replace(" ", ", ")
 
+signing_status = """- Signing: **ad-hoc** (`codesign --sign -`). This is not Developer ID signing.
+- Notarization: **not notarized** (no Apple notary ticket, nothing stapled).
+
+macOS Gatekeeper treats a downloaded ad-hoc-signed app as untrusted. For local use, right-click the
+app and choose Open, or build it yourself with `scripts/release-candidate.sh`."""
+if env["LCX_MODE"] == "release":
+    signing_status = ("Developer ID Application with hardened runtime and secure timestamp. "
+                      "Apple accepted the app and disk image. Both tickets were stapled and "
+                      "verified. The ZIP contains the stapled app; ZIP files are not stapled.")
+
 notes = f"""# LumenCortex Desktop {env['LCX_VERSION']}
 
 {status}
@@ -498,11 +641,7 @@ notes = f"""# LumenCortex Desktop {env['LCX_VERSION']}
 
 ## Signing and notarization
 
-- Signing: **ad-hoc** (`codesign --sign -`). This is not Developer ID signing.
-- Notarization: **not notarized** (no Apple notary ticket, nothing stapled).
-
-macOS Gatekeeper treats a downloaded ad-hoc-signed app as untrusted. For local use, right-click the
-app and choose Open, or build it yourself with `scripts/release-candidate.sh`.
+{signing_status}
 
 ## Install
 
@@ -522,6 +661,13 @@ app and choose Open, or build it yourself with `scripts/release-candidate.sh`.
 with open(env["LCX_NOTES_PATH"], "w", encoding="utf-8") as handle:
     handle.write(notes)
 PY
+
+(cd "$staging" && shasum -a 256 -c SHA256SUMS)
+if [[ "$mode" == release ]]; then
+  (cd "$staging" && /usr/bin/python3 -I -B "$OLDPWD/scripts/release-signing.py" publish "$version" "$commit")
+  [[ "$(git rev-parse HEAD)" == "$commit" && "$(git rev-parse "refs/tags/$tag^{commit}")" == "$commit" ]] ||
+    lcx_die "source identity moved during packaging"
+fi
 
 lcx_step "Publish"
 if [[ -d "$out_dir" ]]; then

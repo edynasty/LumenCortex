@@ -18,6 +18,7 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import { languageFromPath } from "../../lib/code-language";
 import type { AppCopy } from "../../lib/i18n/app-copy";
+import { fill } from "../../lib/i18n/fill";
 import { checkoutName } from "../../components/ide/checkout-endpoint";
 import { selectionIn } from "../../components/ide/code/CodeView";
 import { diffSelectionIn } from "../../components/review/diff-selection";
@@ -228,8 +229,8 @@ export function composeQuotedInput(task: string, quotes: readonly EditorSelectio
   const blocks = quotes.map((quote) => {
     const fence = fenceFor(quote.snippet);
     const source = quote.revision
-      ? copy.source.replace("{checkout}", quote.checkoutLabel).replace("{revision}", shortRevision(quote.revision))
-      : copy.sourceDiff.replace("{checkout}", quote.checkoutLabel);
+      ? fill(copy.source, { checkout: quote.checkoutLabel, revision: shortRevision(quote.revision) })
+      : fill(copy.sourceDiff, { checkout: quote.checkoutLabel });
     const notes = [source];
     if (target && copy.otherCheckout && quoteStatus(quote, target) === "confirmed") notes.push(copy.otherCheckout);
     if (quote.truncated) notes.push(copy.truncated);

@@ -406,6 +406,10 @@ func (r *Runtime) worktreeRefusal(pin workspacePin, sessionID string, err error,
 		{lcx.ErrWorktreeOwnership, WorktreeRefusalOwnership},
 		{lcx.ErrWorktreeBorrowed, WorktreeRefusalBorrowed},
 		{lcx.ErrDiscardStale, WorktreeRefusalStale},
+		// OPUS-HBS08-I01: Core 1.3 compares the confirmed head and status digest under its lease and
+		// refuses a change made after Desktop's last check. That is the same stale target the user must
+		// review again, with Core's fresh inspection bound above.
+		{lcx.ErrWorktreeChanged, WorktreeRefusalStale},
 		{lcx.ErrWorktreeBusy, WorktreeRefusalBusy},
 		{lcx.ErrRunHeld, WorktreeRefusalRunHeld},
 	}

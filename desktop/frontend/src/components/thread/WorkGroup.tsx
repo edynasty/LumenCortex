@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { fill } from "../../lib/i18n/fill";
 import type { Message } from "../../types";
 import { Icon } from "../primitives/Icon";
 import type { IconName } from "../primitives/icons";
@@ -119,7 +120,7 @@ export function WorkGroup({ messages, live, settled = false, labels }: { message
   const summary =
     calls.length === 1
       ? `${first.name} ${firstMeta.target.replace(/\\/g, "/").split("/").pop() ?? ""}`.trim()
-      : labels.workCalls.replace("{count}", String(calls.length));
+      : fill(labels.workCalls, { count: calls.length });
 
   return (
     <div className={`work-group ${live ? "is-live" : ""} ${expanded ? "is-open" : ""}${settled ? " is-settled" : ""}`}>

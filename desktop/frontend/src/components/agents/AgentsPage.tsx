@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { AppCopy } from "../../lib/i18n/app-copy";
+import { fill } from "../../lib/i18n/fill";
 import { coreErrorKey } from "../../lib/core-errors";
 import {
   AGENT_LIMITS, agentName, copyAgentName, emptyAgent, pendingAgentImportNotice, sameAgentDraft, validateAgentDraft,
@@ -218,13 +219,13 @@ export function AgentsPage({ labels, agents, models, recentModelRefs, effortOpti
             <strong>{labels.agentsImportTitle}</strong>
             <p>
               {importNotice.imported
-                ? labels.agentsImportBody.replace("{file}", importNotice.renamedTo ?? "agents.json.imported")
+                ? fill(labels.agentsImportBody, { file: importNotice.renamedTo ?? "agents.json.imported" })
                 : importNotice.alreadyImported
-                  ? labels.agentsImportAlready.replace("{file}", importNotice.renamedTo ?? "agents.json.imported")
+                  ? fill(labels.agentsImportAlready, { file: importNotice.renamedTo ?? "agents.json.imported" })
                   : labels.agentsImportNotImported}
             </p>
             {importNotice.skipped > 0 && (
-              <p>{labels.agentsImportSkipped.replace("{count}", String(importNotice.skipped))}</p>
+              <p>{fill(labels.agentsImportSkipped, { count: importNotice.skipped })}</p>
             )}
             {importNotice.warnings?.length ? (
               <>

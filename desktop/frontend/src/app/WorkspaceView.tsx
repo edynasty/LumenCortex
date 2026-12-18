@@ -151,6 +151,7 @@ export function WorkspaceView(props: Props) {
       locale={props.locale}
       labels={labels}
       workspace={workspace}
+      workspaceGeneration={props.workspaceGeneration}
       groups={groups}
       recentProjects={props.recentProjects}
       missingProjects={props.missingProjects}

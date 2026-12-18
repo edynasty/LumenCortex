@@ -18,11 +18,27 @@ concurrency:
 
 jobs:
   release-macos:
-    runs-on: macos-latest
+    # Restricted, disposable runner group for this protected tag workflow only.
+    # The macos-release environment must require approval before the job starts.
+    runs-on:
+      group: lcx-macos-release
+      labels: lcx-release
+    environment: macos-release
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
+      - name: Bind exact checkout and stable tag
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          [[ "$(git rev-parse "refs/tags/$GITHUB_REF_NAME^{commit}")" == "$GITHUB_SHA" ]]
+          echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-go@v6
         with:
           go-version: "1.27.x"
@@ -32,22 +48,36 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: frontend/package-lock.json
+      - run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.16.0
       - name: Install frontend dependencies and Playwright browser
         working-directory: frontend
         run: |
           npm ci
           npx playwright install chromium
-      - name: Release check (tag, version, Core pin, tests)
-        run: scripts/release-check.sh --mode release --with-visual
-      - name: Build isolated release artifacts
-        run: scripts/release-candidate.sh --mode release --arch universal --skip-check
+      - name: Check exact tag with visual QA, package, sign and notarize
+        env:
+          LCX_DEVELOPER_ID_SHA1: ${{ vars.LCX_DEVELOPER_ID_SHA1 }}
+          LCX_TEAM_ID: ${{ vars.LCX_TEAM_ID }}
+          LCX_NOTARY_PROFILE: ${{ vars.LCX_NOTARY_PROFILE }}
+        run: scripts/release-candidate.sh --mode release --arch universal
+      - name: Validate the exact publication set
+        shell: bash
+        env:
+          VERSION: ${{ steps.source.outputs.version }}
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          cd "build/releases/$VERSION"
+          shasum -a 256 -c SHA256SUMS
+          /usr/bin/python3 -I -B ../../../scripts/release-signing.py publish "$VERSION" "$GITHUB_SHA"
       - uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
-          prerelease: ${{ contains(github.ref_name, '-') }}
+          fail_on_unmatched_files: true
+          overwrite_files: false
           files: |
-            build/releases/*/*.dmg
-            build/releases/*/*.zip
-            build/releases/*/SHA256SUMS
-            build/releases/*/manifest.json
-            build/releases/*/RELEASE_NOTES.md
+            build/releases/${{ steps.source.outputs.version }}/LumenCortex-Desktop-${{ steps.source.outputs.version }}-macos-universal.dmg
+            build/releases/${{ steps.source.outputs.version }}/LumenCortex-Desktop-${{ steps.source.outputs.version }}-macos-universal.zip
+            build/releases/${{ steps.source.outputs.version }}/SHA256SUMS
+            build/releases/${{ steps.source.outputs.version }}/manifest.json
+            build/releases/${{ steps.source.outputs.version }}/RELEASE_NOTES.md

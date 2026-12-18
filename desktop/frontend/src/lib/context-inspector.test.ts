@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { contextTone, contextWhisper, contextWord, graphBehind, graphRaced, groupNodes, sourceKind } from "./context-inspector";
+import { contextTone, contextWhisper, contextWord, dedupeAttention, graphBehind, graphRaced, groupNodes, sourceKind } from "./context-inspector";
 import type { AttentionItem } from "./context-evidence-types";
 import type { ContextGraphView, ContextNode } from "./context-evidence-types";
 import { copy } from "./i18n/app-copy";
@@ -71,6 +71,15 @@ describe("contextWhisper", () => {
     expect(contextWhisper(withAttention([attention("experience:a", "experience_condition_check", "requires_condition_check")]))?.kind).toBe("condition");
   });
 
+  // Core can name one node for several reasons (CP-F08): the whisper counts nodes, not entries.
+  it("counts a node Core names twice once", () => {
+    expect(contextWhisper(withAttention([
+      attention("experience:a", "experience_counterexample", "requires_condition_check"),
+      attention("experience:a", "experience_condition_check", "requires_condition_check"),
+      attention("experience:a", "experience_counterexample", "requires_condition_check"),
+    ]))).toEqual({ kind: "counterexample", count: 1, nodeId: "experience:a", total: 1 });
+  });
+
   it("stays quiet for attention that has its own surface, and without a snapshot", () => {
     expect(contextWhisper(withAttention([
       attention("reference:r", "selected_reference"),
@@ -79,6 +88,30 @@ describe("contextWhisper", () => {
       attention("worker:w", "worker_result"),
     ]))).toBeUndefined();
     expect(contextWhisper(undefined)).toBeUndefined();
+  });
+});
+
+describe("dedupeAttention", () => {
+  it("keeps one entry per node, the most pressing, in the order the nodes first appear", () => {
+    const counterexample = attention("experience:a", "experience_counterexample", "requires_condition_check");
+    const failure = attention("tool:x", "recent_tool_failure", "historical");
+    const reference = attention("reference:r", "selected_reference");
+    expect(dedupeAttention([
+      attention("experience:a", "experience_condition_check", "requires_condition_check"),
+      reference,
+      attention("tool:x", "selected_reference", "stale"),
+      counterexample,
+      failure,
+      attention("reference:r", "worker_result"),
+    ])).toEqual([counterexample, reference, failure]);
+  });
+
+  it("prefers a counterexample to any other bad reason, and the first of equals", () => {
+    const first = attention("verification", "unresolved_verification", "stale");
+    const counterexample = { ...attention("verification", "experience_counterexample"), summary: "second" };
+    expect(dedupeAttention([first, attention("verification", "unresolved_delivery"), counterexample])).toEqual([counterexample]);
+    expect(dedupeAttention([first, attention("verification", "unresolved_delivery")])).toEqual([first]);
+    expect(dedupeAttention([])).toEqual([]);
   });
 });
 

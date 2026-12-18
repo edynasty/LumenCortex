@@ -12,7 +12,7 @@ import { clearBreakpoints, removeBreakpoint, setBreakpointEnabled, useExceptionF
 import { baseName } from "../../../workbench/ide/resources";
 import { Icon } from "../../primitives/Icon";
 import { IconButton } from "../../primitives/IconButton";
-import { fill } from "../../timeline/timeline-copy";
+import { fill } from "../../../lib/i18n/fill";
 import { breakpointStatus, isGone, type BreakpointStatus } from "./debug-model";
 import { DebugSection } from "./DebugSection";
 import type { IdeDebug } from "./useIdeDebug";

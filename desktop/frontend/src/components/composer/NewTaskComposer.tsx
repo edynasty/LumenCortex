@@ -1,6 +1,7 @@
 import type { FormEvent, Ref } from "react";
 import { BrandMark } from "../brand/A1Mark";
 import type { AppCopy } from "../../lib/i18n/app-copy";
+import { fill } from "../../lib/i18n/fill";
 import type { AgentEffort, AgentPolicy, RuntimeKind } from "../../types";
 import { Composer, type ComposerAgent, type ComposerCopy } from "./Composer";
 import type { QuoteChips } from "./SelectionQuotes";
@@ -97,7 +98,7 @@ export function NewTaskComposer({
   onSubmit,
 }: Props) {
   const canSubmit = Boolean(workspace && goal.trim());
-  const heading = workspaceName ? title.replace("{project}", workspaceName) : title;
+  const heading = workspaceName ? fill(title, { project: workspaceName }) : title;
 
   return (
     <div className="new-thread">

@@ -7,6 +7,7 @@ import {
   type Ref,
 } from "react";
 import type { AppCopy } from "../../lib/i18n/app-copy";
+import { fill } from "../../lib/i18n/fill";
 import type { AgentEffort, AgentPolicy } from "../../types";
 import { agentDescription, agentName, POLICY_ORDER, underCeiling, type ComposerAgent } from "../../app/agent-catalog";
 import { AUTO_EFFORT, EFFORT_LABEL_KEY } from "../../app/model-selection";
@@ -198,7 +199,7 @@ export function Composer({
   // The selected agent's ceiling caps the permission chip to what Core will actually run (ADR-0009).
   const selectedAgent = agent.agents.find((entry) => entry.id === agent.selectedId);
   const policyCap = underCeiling(POLICY_ORDER, policy, selectedAgent?.policy ?? "full");
-  const capReason = selectedAgent ? copy.agentCapsControls.replace("{agent}", agentName(selectedAgent, copy)) : undefined;
+  const capReason = selectedAgent ? fill(copy.agentCapsControls, { agent: agentName(selectedAgent, copy) }) : undefined;
 
   // A thread's composer continues that thread (CP-F07); it never starts another task.
   const prompt = variant === "new" ? copy.composerPlaceholder : running ? copy.followUpWhileRunning : copy.followUpPlaceholder;

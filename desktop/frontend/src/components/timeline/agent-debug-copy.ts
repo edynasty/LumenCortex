@@ -4,7 +4,7 @@
  */
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import type { PausePoint } from "../../lib/agent-pause-points";
-import { fill } from "./timeline-copy";
+import { fill } from "../../lib/i18n/fill";
 
 export function boundaryWord(event: string, labels: AppCopy): string {
   switch (event) {

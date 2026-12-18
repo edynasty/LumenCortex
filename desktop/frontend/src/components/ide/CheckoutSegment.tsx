@@ -9,6 +9,7 @@
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { loadCheckoutChoices, type CheckoutChoice } from "../../app/hooks/useTether";
 import type { AppCopy } from "../../lib/i18n/app-copy";
+import { fill } from "../../lib/i18n/fill";
 import { baseName } from "../../workbench/ide/resources";
 import type { Checkout, Tether } from "../../workbench/store/types";
 import { ContextMenu, type ContextMenuItem } from "../primitives/ContextMenu";
@@ -54,9 +55,9 @@ export function useCheckoutMenu({ workspace, checkout, tether, error, sessionIds
   }, [menuAt]);
 
   const mode = following
-    ? labels.ideTetherFollowing.replace("{session}", tether.followed ? sessionTitle(tether.followed) : labels.scmCheckout)
+    ? fill(labels.ideTetherFollowing, { session: tether.followed ? sessionTitle(tether.followed) : labels.scmCheckout })
     : labels.ideTetherPinned;
-  const errorText = error ? labels.ideTetherError.replace("{error}", error) : "";
+  const errorText = error ? fill(labels.ideTetherError, { error }) : "";
   const hint = [errorText, `${mode} · ${path}`].filter(Boolean).join("\n");
 
   const listed = choices ?? [];

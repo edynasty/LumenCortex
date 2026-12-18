@@ -6,7 +6,8 @@ import { Icon } from "../primitives/Icon";
 import { AgentPauseBar, PauseNextToggle, PausePoints, useRunDebug } from "./AgentDebug";
 import { boundaryWord } from "./agent-debug-copy";
 import { agentName, HubStateMark } from "./TimelineAgents";
-import { clockTime, coreTime, fill, hubState } from "./timeline-copy";
+import { fill } from "../../lib/i18n/fill";
+import { clockTime, coreTime, hubState } from "./timeline-copy";
 import type { AgentHub } from "./useAgentHub";
 
 function deliveryWord(message: WorkerMessage, labels: AppCopy): string {

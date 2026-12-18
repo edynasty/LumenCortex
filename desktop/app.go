@@ -12,8 +12,8 @@ import (
 var errAppClosing = errors.New("application is shutting down")
 
 type App struct {
-	ctx        context.Context
-	backend    *backend.Runtime
+	ctx     context.Context
+	backend *backend.Runtime
 	// lifecycleMu serializes App.OpenWorkspace and App.shutdown so workspace switches and teardown
 	// agree on one generation owner and stale opens cannot tear down a newer workspace's streams,
 	// terminals, or event forwarder (SR-01).
@@ -29,8 +29,8 @@ type App struct {
 	// Runtime workspace generation that owns it (hubOwnerGen), and hubMinOwnerGen / hubStopEpoch
 	// prevent old workspace cleanup or late in-flight subscribes from disturbing a newer owner
 	// (R2-SOL-01, R3 A1/A5).
-	hubMu           sync.Mutex
-	stopHubEvents   func()
+	hubMu         sync.Mutex
+	stopHubEvents func()
 	// hubStreams numbers StartHubEvents calls; each stream's notices carry its number.
 	hubStreams      int64
 	hubActiveStream int64
@@ -56,6 +56,12 @@ type App struct {
 	emitHubEvent     func(ctx context.Context, notice backend.HubEventNotice)
 	emitRuntimeEvent func(ctx context.Context, event backend.Event, generation uint64)
 
+	// The native file pickers behind PickContextFiles and PickContextDirectory. They are fields because
+	// the dialogs need the lifecycle context and a user; a test replaces them to switch the workspace
+	// while a picker is open.
+	openFilesDialog     func(ctx context.Context, options wailsruntime.OpenDialogOptions) ([]string, error)
+	openDirectoryDialog func(ctx context.Context, options wailsruntime.OpenDialogOptions) (string, error)
+
 	// afterBackendOpenHook, when set by a test, runs in OpenWorkspace immediately after backend.OpenWorkspace
 	// succeeds (SR-01). Nil in production.
 	afterBackendOpenHook func(path string)
@@ -74,6 +80,8 @@ func NewApp() *App {
 	app.emitHubEvent = func(ctx context.Context, notice backend.HubEventNotice) {
 		wailsruntime.EventsEmit(ctx, hubEventName, notice)
 	}
+	app.openFilesDialog = wailsruntime.OpenMultipleFilesDialog
+	app.openDirectoryDialog = wailsruntime.OpenDirectoryDialog
 	app.emitRuntimeEvent = func(ctx context.Context, event backend.Event, generation uint64) {
 		wailsruntime.EventsEmit(ctx, "runtime:event", struct {
 			backend.Event
@@ -282,14 +290,17 @@ func (a *App) PickContextFiles() ([]string, error) {
 	if state.Workspace == "" {
 		return nil, backend.ErrNoWorkspace
 	}
-	paths, err := wailsruntime.OpenMultipleFilesDialog(a.ctx, wailsruntime.OpenDialogOptions{
+	// The dialog is modal for this window only: the workspace can change while it is open. The
+	// chosen paths belong to the owner the dialog was opened for, and are refused for any other.
+	owner := a.backend.Owner()
+	paths, err := a.openFilesDialog(a.ctx, wailsruntime.OpenDialogOptions{
 		Title:            "Attach workspace files",
-		DefaultDirectory: state.Workspace,
+		DefaultDirectory: owner.Workspace,
 	})
 	if err != nil {
 		return nil, err
 	}
-	return a.backend.NormalizeContextPaths(paths)
+	return a.backend.NormalizeContextPathsOwned(owner, paths)
 }
 
 func (a *App) PickContextDirectory() ([]string, error) {
@@ -300,14 +311,15 @@ func (a *App) PickContextDirectory() ([]string, error) {
 	if state.Workspace == "" {
 		return nil, backend.ErrNoWorkspace
 	}
-	path, err := wailsruntime.OpenDirectoryDialog(a.ctx, wailsruntime.OpenDialogOptions{
+	owner := a.backend.Owner()
+	path, err := a.openDirectoryDialog(a.ctx, wailsruntime.OpenDialogOptions{
 		Title:            "Attach workspace folder",
-		DefaultDirectory: state.Workspace,
+		DefaultDirectory: owner.Workspace,
 	})
 	if err != nil || path == "" {
 		return nil, err
 	}
-	return a.backend.NormalizeContextPaths([]string{path})
+	return a.backend.NormalizeContextPathsOwned(owner, []string{path})
 }
 
 func (a *App) MessagePage(sessionID string, beforeSeq int64, limit int) (backend.MessagePage, error) {

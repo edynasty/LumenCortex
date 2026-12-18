@@ -10,7 +10,7 @@ import type { ProgramDebugGrant } from "../../../lib/program-debug-types";
 import { Button } from "../../primitives/Button";
 import { Dialog } from "../../primitives/Dialog";
 import { Icon } from "../../primitives/Icon";
-import { fill } from "../../timeline/timeline-copy";
+import { fill } from "../../../lib/i18n/fill";
 import { DebugSection } from "./DebugSection";
 
 type GrantProps = { title: string; busy: boolean; labels: AppCopy; onGrant: (grant: ProgramDebugGrant) => void };

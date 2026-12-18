@@ -1,14 +1,13 @@
 # LumenCortex Desktop release process
 
 This document is the release contract for LumenCortex Desktop. Core and Desktop remain independent
-Git repositories with independent tags. Every stage below is implemented by a script in
+Git repositories with separate tags. Every stage below is implemented by a script in
 `scripts/`; the tag-triggered GitHub workflow calls the same scripts, so CI and local runs cannot
 drift apart.
 
-**Signing and notarization are not implemented.** Builds are ad-hoc signed for local and private
-use. A public download still needs Developer ID signing and notarization (see
-[Signing](#3-signing-developer-id-not-implemented) and
-[Notarization](#4-notarization-not-implemented)).
+**Local builds and candidates remain ad-hoc and not notarized.** Public packaging requires a
+protected Mac, Developer ID Application signing and fresh Apple tickets. Engineering fixtures
+are not proof of Apple acceptance. The real credential-backed qualification remains pending.
 
 ## Artifact types
 
@@ -113,7 +112,7 @@ build/releases/<version>/                         build/candidates/<version>-<co
 
 Verification performed before the artifacts are published into that directory:
 
-1. bundle structure, executable, architecture, ad-hoc signature (`codesign --verify --deep --strict`);
+1. bundle structure, executable, architecture and signature (`codesign --verify --deep --strict`);
 2. Info.plist identifier, executable and version, and `iconfile.icns` present;
 3. the bundled binary's `--version` matches the Info.plist version;
 4. `--self-check` opens and closes a Core Engine;
@@ -126,7 +125,10 @@ Verification performed before the artifacts are published into that directory:
 
 `manifest.json` records version, commit, `dirty: false`, build mode, architecture, the Core module
 version and whether it is release-pinned, the toolchain, artifact sizes and SHA-256 values,
-`signing: "ad-hoc"`, `notarized: false`, the overlay (if any) and the launch result.
+the overlay (if any) and the launch result. Local candidates always record `signing: "ad-hoc"`
+and `notarized: false`. A public manifest records `developer-id` and `notarized: true` only after
+the checks below. The additive `distribution` field records the team, public certificate fingerprint,
+pre-staple submission IDs and digests, app file-set digest and final DMG/ZIP digests.
 
 ### Pre-flight check details
 
@@ -135,40 +137,66 @@ version and whether it is release-pinned, the toolchain, artifact sizes and SHA-
 - tracked modifications, or untracked files that are not ignored (`--allow-dirty` downgrades this to
   a warning and is rejected in `--mode release`);
 - a tag on HEAD that is not `v` + `productVersion`;
-- in `--mode release`: a missing tag, a Core pseudo-version, a Core `replace`, a `go.work`, or a
-  Core module that cannot be downloaded;
+- in `--mode release`: a missing tag, a Core pseudo-version, a Core `replace`, a `go.work`, a
+  Core module that cannot be downloaded, or (for public release without `--core-git`) a non-stable
+  version or Core pin that does not match `v<productVersion>`;
 - a Node.js older than 22, or a missing Wails CLI.
 
 It then runs `go build ./...`, `go vet ./...`, `go test -count=1 ./...`, `npx tsc --noEmit`,
 `npm test`, `npm run build`, and optionally `npm run visual:test` (`--with-visual`).
 
-## 3. Signing (Developer ID) — not implemented
+## 3. Developer ID signing
 
-Current artifacts are ad-hoc signed (`codesign --sign -`). This validates bundle integrity locally
-but is **not** Developer ID signing and does not satisfy Gatekeeper for public downloads. To add it:
+Only the protected public workflow uses signing credentials. On a dedicated, disposable Apple Silicon
+Mac with a trusted toolchain (full current Xcode, macOS 14+), the operator must pre-provision an
+unlocked signing keychain with a valid **Developer ID Application** identity and a notarytool
+keychain profile for the same team. Use a constrained runner account, a clean tool PATH and tightly
+controlled key access; destroy the session and revoke access after the job. Never pass private
+keys, passwords, Apple IDs or API tokens to these scripts, logs, workflow variables or artifacts.
 
-1. import a Developer ID Application certificate into a temporary keychain in CI;
-2. sign the app with `codesign --force --deep --options runtime --timestamp --sign "Developer ID
-   Application: …"`;
-3. sign the DMG, then notarize and staple (below);
-4. set `manifest.json` `signing` to `developer-id` in the same change.
+Set only these selectors on the runner or in the protected `macos-release` environment:
 
-Never commit certificates, API keys or keychain passwords, and never print them in CI logs.
+- `LCX_DEVELOPER_ID_SHA1`: 40 hexadecimal digits identifying the exact public leaf certificate.
+- `LCX_TEAM_ID`: ten uppercase alphanumeric characters.
+- `LCX_NOTARY_PROFILE`: non-secret local keychain alias (letters, digits, underscore, dot, hyphen).
 
-## 4. Notarization (notarytool + staple) — not implemented
+The tag workflow requires protected stable tags and an approval-gated release environment. Restrict
+the `lcx-macos-release` runner group to the trusted release workflow, never pull requests or
+untrusted refs. Use the `lcx-release` label only there. Do not provision it unless this isolation
+is enforced and the tag, build dependencies and release actions have been reviewed.
 
-No artifact is notarized and nothing is stapled. The documented path:
+`scripts/release-check.sh` is source preflight, not a distribution verdict. Release mode rejects
+`--skip-tests`. The `--core-git` option remains only for a non-publishable local pin preflight.
+Public `release-candidate.sh` rejects `--skip-check`, local Core overrides and overlays. It repeats
+the full clean-tag preflight with visual tests. The final app must be the current single-executable
+Wails layout, bundle ID `com.wails.lumencortex-desktop`, Universal 2, exact version, commit and
+matching released Core. Unexpected nested code requires an explicit inside-out signing design.
+Signing uses hardened runtime and a secure timestamp, with no added entitlement or deep signing.
+Verification requires the exact Apple Developer ID certificate, Team ID, timestamp and runtime
+flags on both slices. See [Apple distribution signing](https://developer.apple.com/documentation/xcode/creating-distribution-signed-code-for-the-mac/).
 
-```bash
-xcrun notarytool submit <dmg> --keychain-profile <profile> --wait
-xcrun stapler staple <dmg>
-xcrun stapler validate <dmg>
-spctl --assess --type open --context context:primary-signature -v <dmg>
-```
+## 4. Notarization and delivery verification
 
-Only after stapling should `manifest.json` set `notarized: true` and the release notes stop warning
-about Gatekeeper. Until then, the release notes state that Gatekeeper will warn and that the app is
-for local/private use.
+The existing packaging flow invokes `scripts/release-signing.py` via the system Python in isolated
+mode. It submits a temporary ZIP containing the signed app, waits for acceptance, verifies the
+Apple log against the exact job, filename and submitted SHA-256, then staples and validates the app.
+It builds the final ZIP and disk image from that stapled app. ZIP files cannot be stapled. The
+DMG receives its own timestamped Developer ID signature, separate submission and staple. A timeout,
+malformed response or unavailable credentials stop publication. Never infer acceptance from process
+exit alone. Raw notary logs are not published; authorized operators can retrieve details by job ID.
+
+Both packaged app copies must match the stapled original, pass strict signature and ticket checks,
+Gatekeeper and `syspolicy_check distribution`. The DMG must pass image verification and Gatekeeper's
+primary-signature assessment. Final artifact sizes and hashes are computed **after** stapling;
+the publication check requires a matching commit, tag, version, manifest, checksums and release
+notes for exactly the named universal assets. The original bundle diagnostics, isolated launch
+and archive checks remain mandatory. See [Apple notarization](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)
+and [packaging guidance](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution).
+
+Run `/usr/bin/python3 -I -B scripts/release-signing_test.py` on macOS for offline recording fixtures.
+Before actual distribution, qualify both downloads on a fresh Mac, including offline launch of their
+stapled apps, restore/upgrade, and compare final checksums to the approved evidence. Fixtures do
+not satisfy this requirement or authorize a tag, signing, submission or publication.
 
 ## 5. Formal release
 
@@ -179,36 +207,27 @@ Order is fixed: **Core first, Desktop second.**
    `git tag -l vX.Y.Z` and `git ls-remote --tags origin vX.Y.Z` are both empty), then run
    `scripts/release-check.sh --mode release`. The tag must agree with the numeric core of
    `runtime.GoRuntimePreviewVersion` (for example `0.1.0-preview` ↔ `v0.1.0`).
-2. **Desktop pin**: point `go.mod` at the Core tag. Before the tag is pushed, resolve it from the
-   local checkout with the same environment `--core-git` uses:
-
-   ```bash
-   GOPRIVATE=github.com/edynasty/LumenCortex GIT_CONFIG_COUNT=1 \
-   GIT_CONFIG_KEY_0="url.file://$(cd ../LumenCortex-Core && pwd -P).insteadOf" \
-   GIT_CONFIG_VALUE_0=https://github.com/edynasty/LumenCortex \
-     go get github.com/edynasty/LumenCortex@vX.Y.Z && go mod tidy
-   ```
-
-   Review the `go.mod`/`go.sum` diff and commit the pin (with the version bump, if any). The
-   `go.sum` hash depends only on the tagged tree, so it is the hash the checksum database records
-   once the same tag is pushed.
+2. **Desktop pin**: publish and verify the approved Core tag first. Pin precisely that same stable
+   version in `go.mod` and `go.sum`, without a workspace override or replacement. Use
+   `scripts/bump-version.sh` for Desktop. Review and commit the pin and version change only when
+   separately authorized.
 3. **Desktop tag**: check that `vX.Y.Z` does not exist locally or on `origin`, then create the
    annotated tag on the pin commit. Never move or recreate an existing tag; a fix is a new version.
-4. **Build**: `scripts/release-candidate.sh --mode release --arch arm64|universal`, adding
-   `--core-git ../LumenCortex-Core` while the Core tag is unpushed. It runs `release-check.sh
-   --mode release` in a clean temporary worktree of the tag, builds from `git archive` of the tag,
-   verifies, and publishes `build/releases/X.Y.Z/`. The manifest records `core.published: false`
-   and `core.tagCommit` for a locally resolved Core tag; the release notes say the tags must be
-   pushed unchanged before distribution.
+4. **Build** (separately authorized only): `scripts/release-candidate.sh --mode release --arch universal`.
+   On a clean tagged checkout this runs the full preflight and builds the exact commit into
+   `build/releases/X.Y.Z/`. This command uses the signing key and **submits artifacts to Apple**.
 5. **Record**: write the commit, tags, artifact paths and SHA-256 values in a report.
-6. **Publish** (owner): push the Core commit and tag, then the Desktop commit and tag. The
+6. **Publish** (owner): after the approved Core publication, push the Desktop commit and tag. The
    `macOS release` workflow re-runs the check against the published Core module, builds the
    isolated universal artifacts and attaches DMG, ZIP, `SHA256SUMS`, `manifest.json` and
    `RELEASE_NOTES.md` to the GitHub Release. Download them and verify `SHA256SUMS` before calling
    the release delivered.
 
-Core and Desktop tags are independent even when the numbers match. Never tag a dirty tree, and
-never create or push tags without owner authorization.
+Core and Desktop remain separate Git repositories with separate tags; for unified public releases
+(including `v0.3.0`), Desktop `vX.Y.Z` must pin the matching published stable Core tag `vX.Y.Z`.
+Whether future independent Desktop patch releases (for example Desktop `v0.3.1` over Core `v0.3.0`)
+should be allowed is an open future product-policy question requiring an explicit owner decision.
+Never tag a dirty tree, and never create or push tags without owner authorization.
 
 ## 6. Upgrade and data compatibility
 
@@ -235,8 +254,8 @@ never create or push tags without owner authorization.
 
 - [ ] `scripts/release-check.sh --mode release` passes on the exact tag commit.
 - [ ] Core tag published before Desktop pins it; no `replace`, no `go.work`, no pseudo-version.
-- [ ] `scripts/release-candidate.sh --mode release` produced DMG, ZIP, `SHA256SUMS`,
+- [ ] `scripts/release-candidate.sh --mode release --arch universal` produced DMG, ZIP, `SHA256SUMS`,
       `manifest.json`, `RELEASE_NOTES.md`.
 - [ ] Launch check and all bundle/DMG/ZIP verifications passed.
-- [ ] Signing/notarization status stated in `RELEASE_NOTES.md` (currently ad-hoc / not notarized).
+- [ ] Genuine signing, Apple receipt linkage and staple validation recorded; both downloads verified.
 - [ ] Tag pushed; CI artifacts downloaded and checksums verified.

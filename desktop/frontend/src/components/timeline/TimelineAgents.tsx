@@ -5,7 +5,8 @@ import { Button } from "../primitives/Button";
 import { Icon } from "../primitives/Icon";
 import { IconButton } from "../primitives/IconButton";
 import { LumenIndicator } from "../primitives/LumenIndicator";
-import { fill, hubState, taskState } from "./timeline-copy";
+import { fill } from "../../lib/i18n/fill";
+import { hubState, taskState } from "./timeline-copy";
 
 const MAX_TREE_ROWS = 200;
 

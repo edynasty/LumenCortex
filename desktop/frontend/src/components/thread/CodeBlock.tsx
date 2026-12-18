@@ -1,6 +1,7 @@
 import { Check, Copy } from "lucide-react";
 import { createContext, useContext, useMemo, useState } from "react";
 import { copyText } from "../../lib/clipboard";
+import { fill } from "../../lib/i18n/fill";
 import { normalizeLanguage } from "../../lib/code-language";
 import { HighlightedLine } from "../code/HighlightedLine";
 import { useHighlight } from "../code/useHighlight";
@@ -68,7 +69,7 @@ export function CodeBlock({ code, language }: Props) {
       </code></pre>
       {foldable && (
         <button type="button" className="thread-code-fold" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-          {expanded ? labels.showLess : labels.showAll.replace("{n}", String(lines.length))}
+          {expanded ? labels.showLess : fill(labels.showAll, { n: lines.length })}
         </button>
       )}
     </div>

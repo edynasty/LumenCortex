@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { bridge } from "../../lib/bridge";
+import { fill } from "../../lib/i18n/fill";
 import type { CredentialStatus, ProviderCatalogScope } from "../../types";
 import { Button } from "../primitives/Button";
 import { Icon } from "../primitives/Icon";
@@ -129,7 +130,7 @@ export function ProviderCredentialSection({
       : status.source === "stored"
         ? t.keySaved
         : status.source === "env"
-          ? (status.set ? t.keyEnvSet : t.keyEnvUnset).replace("{name}", envName)
+          ? fill(status.set ? t.keyEnvSet : t.keyEnvUnset, { name: envName })
           : t.keyNone;
 
   // A placeholder names a variable (plain text); anything else may be a literal (masked).

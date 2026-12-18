@@ -5,7 +5,7 @@
  */
 import type { AppCopy } from "../../../lib/i18n/app-copy";
 import type { ProgramDebugSession } from "../../../lib/program-debug-types";
-import { fill } from "../../timeline/timeline-copy";
+import { fill } from "../../../lib/i18n/fill";
 
 export function stateWord(state: string, labels: AppCopy): string {
   switch (state) {

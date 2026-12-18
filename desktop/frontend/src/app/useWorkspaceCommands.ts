@@ -7,6 +7,7 @@ import type { SettingsPane } from "../components/settings/SettingsSheet";
 import { focusSettingsSearch } from "../components/settings/SettingsSearch";
 import { focusSessionsSearch } from "../components/sessions/SessionsPageBar";
 import { copy, type AppCopy, type Locale } from "../lib/i18n/app-copy";
+import { fill } from "../lib/i18n/fill";
 import { normalizeQuery } from "../lib/search-text";
 import type { ThemePreference } from "../lib/theme";
 import type { Session } from "../types";
@@ -54,6 +55,7 @@ type Input = {
   /** The window shell's actions (sidebar, inspector, bottom panel), set by AppShell while mounted. */
   shell: MutableRefObject<ShellActions | null>;
   workspace: string;
+  workspaceGeneration?: number;
   locale: Locale;
   labels: AppCopy;
   settings: SettingsState;
@@ -112,7 +114,7 @@ function dispatchChanged(action: WorkbenchAction): boolean {
  */
 export function useWorkspaceCommands(input: Input) {
   const { route, current, workspace, labels, settings } = input;
-  const executionEnabled = useExecutionEnabled();
+  const executionEnabled = useExecutionEnabled(input.workspaceGeneration);
 
   // With a project open Settings is a tab in the main pane (an editor when the IDE is in front); the
   // sheet remains on the welcome screen. Without a pane, an open settings tab is only focused (it keeps
@@ -200,7 +202,7 @@ export function useWorkspaceCommands(input: Input) {
   const canCloseTab = inIde ? activeEditor(ideState) !== undefined : active.ref.kind !== "home";
   const canReopenTab = inIde ? ideState.closed.length > 0 : input.workbenchState.agents.closed.length > 0;
   const ideEntry = (title: (labels: AppCopy) => string) => (each: AppCopy) => `${each.modeIde}: ${title(each)}`;
-  const paneEntry = (pane: (labels: AppCopy) => string) => (each: AppCopy) => each.settingsPaneEntry.replace("{pane}", pane(each));
+  const paneEntry = (pane: (labels: AppCopy) => string) => (each: AppCopy) => fill(each.settingsPaneEntry, { pane: pane(each) });
   const pageAction = (page: WorkspacePage) => {
     const entry = agentsPage(page);
     return action(`page-${page}`, entry.icon, entry.title, () => navigate(page));

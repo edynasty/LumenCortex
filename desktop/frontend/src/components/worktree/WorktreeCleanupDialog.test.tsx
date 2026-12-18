@@ -200,4 +200,33 @@ describe("WorktreeCleanupDialog", () => {
     expect(mocks.deleteSession).toHaveBeenLastCalledWith("s1", expect.objectContaining({ keepBranch: true, inspectionToken: "tok-3", expectedStatusDigest: "digest-2" }));
     expect(onCompleted).toHaveBeenCalledWith(["s1"]);
   });
+
+  // OPUS-HBS08-I01: Core refuses a KeepBranch Remove whose checkout changed after Desktop's last check,
+  // and the backend now answers that refusal as a typed stale refusal carrying Core's fresh inspection.
+  it("after a late change refuses a KeepBranch remove, shows the fresh risks and binds only a new confirmation to the new token", async () => {
+    const user = userEvent.setup();
+    const clean: WorktreeInspection = { ...dirty, dirtyFiles: [], unappliedCommits: ["c0ffee0000aa"], removeInspectionToken: "rtok-1" };
+    const withEnv: WorktreeInspection = { ...clean, statusDigest: "digest-2", ignoredFiles: [".env"], removeInspectionToken: "rtok-2" };
+    mocks.inspectSessionWorktree.mockResolvedValue(clean);
+    mocks.removeSessionWorktree
+      .mockResolvedValueOnce({ refusal: { code: "stale", message: "session worktree changed since it was inspected", inspection: withEnv } })
+      .mockResolvedValueOnce({ result: { action: "removed", branchKept: true } });
+    const onCompleted = vi.fn();
+    render(<WorktreeCleanupDialog target={{ mode: "remove", sessionId: "s1" }} labels={labels} onClose={vi.fn()} onCompleted={onCompleted} />);
+
+    expect(await screen.findByText("c0ffee0000")).toBeInTheDocument();
+    expect(screen.queryByText(".env")).toBeNull();
+    await user.click(screen.getByRole("button", { name: labels.worktreeKeepBranch }));
+    expect(mocks.removeSessionWorktree).toHaveBeenLastCalledWith("s1", expect.objectContaining({ keepBranch: true, inspectionToken: "rtok-1", expectedStatusDigest: "digest-1" }));
+    expect(await screen.findByText(labels.worktreeRefusalChanged)).toBeInTheDocument();
+    expect(await screen.findByText(".env")).toBeInTheDocument();
+    // Nothing is sent again on its own: the refusal waits for the user.
+    expect(mocks.removeSessionWorktree).toHaveBeenCalledTimes(1);
+    expect(onCompleted).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: labels.worktreeKeepBranch }));
+    expect(mocks.removeSessionWorktree).toHaveBeenCalledTimes(2);
+    expect(mocks.removeSessionWorktree).toHaveBeenLastCalledWith("s1", expect.objectContaining({ keepBranch: true, inspectionToken: "rtok-2", expectedStatusDigest: "digest-2" }));
+    expect(onCompleted).toHaveBeenCalledWith([]);
+  });
 });

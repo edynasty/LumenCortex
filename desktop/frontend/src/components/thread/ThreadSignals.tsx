@@ -10,6 +10,7 @@
  */
 import { useCallback, useRef } from "react";
 import type { AppCopy } from "../../lib/i18n/app-copy";
+import { fill } from "../../lib/i18n/fill";
 import { sessionPhase } from "../../lib/session-phase";
 import { focusContextNode, useContextGraph, useRefreshContextOnRunEnd } from "../../lib/context-graph-store";
 import { contextWhisper, type ContextWhisper } from "../../lib/context-inspector";
@@ -25,10 +26,6 @@ export type SignalLabels = Pick<
   | "signalInterrupted" | "signalInterruptedAction" | "signalUnknown" | "signalUnknownHint"
   | "ctxExperienceCounterexample" | "ctxStaleEvidence" | "ctxExperienceConditionCheck" | "ctxWhisperHint"
 >;
-
-function fill(template: string, values: Record<string, string | number>): string {
-  return template.replace(/\{(\w+)\}/g, (match, key: string) => (key in values ? String(values[key]) : match));
-}
 
 /**
  * The chips at the end of the thread's meta line; each only when Core reported it. The context whisper

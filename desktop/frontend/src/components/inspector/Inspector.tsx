@@ -1,5 +1,6 @@
 import type { FormEvent, ReactNode } from "react";
 import type { LSPWorkspaceStatus } from "../../lib/lsp-status";
+import { fill } from "../../lib/i18n/fill";
 import type { LSPDiagnostic, RuntimeEvent, SubagentNode } from "../../types";
 import { Icon } from "../primitives/Icon";
 import { IconButton } from "../primitives/IconButton";
@@ -139,7 +140,7 @@ export function Inspector({
             <button
               type="button"
               className="inspector-subject-title"
-              aria-label={labels.inspectorOpenSubject.replace("{title}", subject.title)}
+              aria-label={fill(labels.inspectorOpenSubject, { title: subject.title })}
               title={subject.title}
               onClick={onOpenSubject}
             >

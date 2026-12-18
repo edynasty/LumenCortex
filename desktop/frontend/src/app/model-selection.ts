@@ -1,4 +1,5 @@
 import type { AgentEffort, ConfigState, ModelInfo, Session } from "../types";
+import { fill } from "../lib/i18n/fill";
 
 // Core owns the catalog, candidate order and failover. This file only decides what the picker
 // shows and whether a send names a model; it never chooses a candidate.
@@ -162,7 +163,7 @@ export function pickerPlaceholder(
   labels: { noModels: string; modelUnavailable: string },
 ): string {
   if (!modelRef || options.some((option) => option.ref === modelRef)) return labels.noModels;
-  return labels.modelUnavailable.replace("{ref}", modelRef);
+  return fill(labels.modelUnavailable, { ref: modelRef });
 }
 
 /** The picker's rows as a composer shows them: a missing provider key warns, the configured default is marked. */

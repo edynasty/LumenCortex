@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import type { AppCopy } from "../../lib/i18n/app-copy";
+import { fill } from "../../lib/i18n/fill";
 import { maxNoteBytes, noteBytes } from "../../lib/note-text";
 import type { TaskNote, TaskNoteEdit } from "../../types";
 import { Icon } from "../primitives/Icon";
@@ -86,7 +87,7 @@ export function NotesSection({ notes, ready, busy, labels, editNote }: Props) {
         />
         <div className="brief-edit-actions">
           <span className={draftBytes > maxNoteBytes ? "tp-pane-error" : "tp-pane-muted"}>
-            {labels.taskNoteBytes.replace("{used}", String(draftBytes)).replace("{max}", String(maxNoteBytes))}
+            {fill(labels.taskNoteBytes, { used: draftBytes, max: maxNoteBytes })}
           </span>
           <button
             className="btn btn-sm btn-secondary"

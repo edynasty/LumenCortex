@@ -3,6 +3,7 @@ import { bridge } from "../../lib/bridge";
 import { buildRows, useBuildInfo, versionSummary } from "../../lib/build-info";
 import { coreErrorKey } from "../../lib/core-errors";
 import type { AppCopy, Locale } from "../../lib/i18n/app-copy";
+import { fill } from "../../lib/i18n/fill";
 import type { ThemePreference } from "../../lib/theme";
 import type { AgentConcurrency, ConfigState, Health } from "../../types";
 import { AppIcon, BrandMark } from "../brand/A1Mark";
@@ -76,8 +77,6 @@ export function GeneralPane({ locale, labels, workspace, themePreference, config
   );
 }
 
-const fill = (template: string, value: number) => template.replace("{value}", String(value));
-
 type ConcurrencyTexts = Record<keyof AgentConcurrency, string>;
 const CONCURRENCY_KEYS: (keyof AgentConcurrency)[] = ["maxAgents", "maxChildrenPerParent"];
 const sameTexts = (a: ConcurrencyTexts, b: ConcurrencyTexts) =>
@@ -112,7 +111,7 @@ export function ConcurrencySection({ labels, workspace, config, onConfigChanged,
   };
   const invalidKey = CONCURRENCY_KEYS.find((key) => !valid(key));
   const invalid = invalidKey
-    ? labels.settingsConcurrencyRange.replace("{field}", label(invalidKey)).replace("{max}", String(state.max[invalidKey]))
+    ? fill(labels.settingsConcurrencyRange, { field: label(invalidKey), max: state.max[invalidKey] })
     : undefined;
   const defaults = textsOf(state.default);
   const change = (key: keyof AgentConcurrency) => (event: ChangeEvent<HTMLInputElement>) => {
@@ -146,7 +145,7 @@ export function ConcurrencySection({ labels, workspace, config, onConfigChanged,
     <label className="setting-row">
       <span className="setting-list-main">
         <span>{label(key)}</span>
-        <span className="pane-hint">{fill(hint, state.default[key])}</span>
+        <span className="pane-hint">{fill(hint, { value: state.default[key] })}</span>
       </span>
       <input
         className="input concurrency-input"

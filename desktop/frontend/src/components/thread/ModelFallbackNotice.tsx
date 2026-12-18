@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import type { AppCopy } from "../../lib/i18n/app-copy";
+import { fill } from "../../lib/i18n/fill";
 import { currentFallback } from "../../lib/model-fallback";
 import type { RuntimeEvent } from "../../types";
 import { Icon } from "../primitives/Icon";
@@ -15,10 +16,7 @@ export function ModelFallbackNotice({ events, sessionId, labels }: { events: Run
     fallback.reason === "availability" ? labels.fallbackReasonAvailability :
     fallback.reason === "capacity" ? labels.fallbackReasonCapacity :
     fallback.reason;
-  const text = labels.modelFallbackNotice
-    .replaceAll("{answeredBy}", fallback.answeredBy)
-    .replaceAll("{from}", fallback.from)
-    .replaceAll("{reason}", reason);
+  const text = fill(labels.modelFallbackNotice, { answeredBy: fallback.answeredBy, from: fallback.from, reason });
   return (
     <p className="notice-line tone-info" role="status">
       <Icon name="model" size={14} />

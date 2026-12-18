@@ -6,6 +6,7 @@
  */
 import { useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { AppCopy, Locale } from "../../lib/i18n/app-copy";
+import { fill } from "../../lib/i18n/fill";
 import { keysFor } from "../../workbench/commands/default-keybindings";
 import { chordLabel } from "../../workbench/commands/keymap";
 import { EmptyState } from "../primitives/EmptyState";
@@ -152,12 +153,13 @@ export function SettingsSearchResults({ search, labels, listId, where, paneTitle
   onOpen: (entry: SettingEntry) => void;
 }) {
   const { results, active } = search;
-  const count = labels.settingsSearchCount.replace("{count}", String(results.length));
+  const count = fill(labels.settingsSearchCount, { count: results.length });
+  const empty = fill(labels.settingsSearchEmpty, { query: search.query.trim() });
   return (
     <div className="settings-results">
-      <p className="sr-only" role="status">{results.length > 0 ? count : labels.settingsSearchEmpty.replace("{query}", search.query.trim())}</p>
+      <p className="sr-only" role="status">{results.length > 0 ? count : empty}</p>
       {results.length === 0 ? (
-        <EmptyState icon={<Icon name="search" size={18} />} title={labels.settingsSearchEmpty.replace("{query}", search.query.trim())} />
+        <EmptyState icon={<Icon name="search" size={18} />} title={empty} />
       ) : (
         <div id={listId} className="settings-result-list" role="listbox" aria-label={labels.settingsSearchResults}>
           {results.map((entry, index) => (

@@ -1,5 +1,6 @@
 import type { ChangeEvent, FormEvent } from "react";
 import type { LSPWorkspaceStatus } from "../../lib/lsp-status";
+import { fill } from "../../lib/i18n/fill";
 import type { LSPDiagnostic, RuntimeEvent, SubagentNode } from "../../types";
 import { DesktopSelect, type SelectOption } from "../primitives/Select";
 import { LSPSettingsPanel } from "./LSPSettingsPanel";
@@ -163,7 +164,7 @@ export function RunSettingsPanel({
   // the grants above the ceiling with the reason, so the inspector cannot promise more than Core does.
   const ceiling = underCeiling(POLICY_ORDER, policy, agentCeiling?.policy ?? "full");
   const capReason = agentCeiling
-    ? labels.agentCapsControls.replace("{agent}", agentCeiling.label)
+    ? fill(labels.agentCapsControls, { agent: agentCeiling.label })
     : undefined;
 
   return (

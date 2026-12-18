@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { bridge } from "../../lib/bridge";
 import type { AppCopy } from "../../lib/i18n/app-copy";
+import { fill } from "../../lib/i18n/fill";
 import type {
   EvalConfig,
   ExecutionKernel,
@@ -70,8 +71,8 @@ export function useExecutionNotebook(sessionId: string, labels: AppCopy) {
   const artifactFailures = useRef<Record<string, string>>({});
   // The save in flight per cell, so a blur save and a run never write twice or race.
   const pendingSaves = useRef<Map<string, Promise<boolean>>>(new Map());
-  // The kernel mutation in flight (a reset or a close). A run waits for it: Core refuses to execute on
-  // a kernel that is being reset, and the keyboard shortcut reaches a run even while its button is
+  // The kernel mutation in flight (a restart, a reset or a close). A run waits for it: Core refuses to
+  // execute on a kernel that is being reset, and the keyboard shortcut reaches a run even while its button is
   // disabled, so the ordering has to be enforced here and not only by the controls.
   const mutationTail = useRef<Promise<void>>(Promise.resolve());
 
@@ -294,7 +295,7 @@ export function useExecutionNotebook(sessionId: string, labels: AppCopy) {
     if (imported) {
       setDrafts({});
       await loadNotebooks();
-      set({ notice: labels.notebookImported.replace("{title}", imported.title) });
+      set({ notice: fill(labels.notebookImported, { title: imported.title }) });
     }
     return imported;
   }, [labels, loadNotebooks, sessionId, set, write]);
@@ -307,7 +308,7 @@ export function useExecutionNotebook(sessionId: string, labels: AppCopy) {
     set({ busy: "export", error: "" });
     try {
       const saved = await bridge.exportExecutionNotebook(sessionId, nb.id, path);
-      set({ notice: labels.notebookExportDone.replace("{path}", saved) });
+      set({ notice: fill(labels.notebookExportDone, { path: saved }) });
     } catch (err) {
       set({ error: message(err, labels) });
     } finally {
@@ -454,25 +455,42 @@ export function useExecutionNotebook(sessionId: string, labels: AppCopy) {
   }, [labels, loadRuns, sessionId, set]);
 
   /**
-   * Reset or close the kernel of one language. The call is registered as the notebook's pending kernel
-   * mutation before it starts, so a run that lands while it is in flight waits for it: Core refuses to
-   * execute on a kernel that is being reset, and "Reset, then Run" must not surface that.
+   * Run one kernel mutation, then read the kernels back and say it is done. The call is registered as
+   * the notebook's pending kernel mutation before it starts, so a run that lands while it is in flight
+   * waits for it: Core refuses to execute on a kernel that is being reset or restarted, and "Reset, then
+   * Run" must not surface that.
    */
-  const controlKernel = useCallback(async (action: "reset" | "close", language: string) => {
+  const mutateKernel = useCallback(async (action: "reset" | "close" | "restart", call: () => Promise<unknown>, done: string) => {
     set({ busy: action, error: "" });
     const work = mutationTail.current
       .catch(() => undefined)
       .then(async () => {
-        if (action === "reset") await bridge.resetExecutionKernel(sessionId, language);
-        else await bridge.closeExecutionKernel(sessionId, language);
+        await call();
         await loadKernels();
-        set({ notice: action === "reset" ? labels.notebookKernelResetDone : labels.notebookKernelCloseDone });
+        set({ notice: done });
       })
       .catch((err: unknown) => set({ error: message(err, labels) }))
       .finally(() => set({ busy: "" }));
     mutationTail.current = work;
     await work;
-  }, [labels, loadKernels, sessionId, set]);
+  }, [labels, loadKernels, set]);
+
+  /** Reset (clear its variables) or close the kernel of one language. */
+  const controlKernel = useCallback((action: "reset" | "close", language: string) => mutateKernel(
+    action,
+    () => action === "reset" ? bridge.resetExecutionKernel(sessionId, language) : bridge.closeExecutionKernel(sessionId, language),
+    action === "reset" ? labels.notebookKernelResetDone : labels.notebookKernelCloseDone,
+  ), [labels, mutateKernel, sessionId]);
+
+  /**
+   * Restart one kernel's process by its id: its variables go, the files in its workspace stay. Unlike
+   * a reset it is addressed to the kernel the toolbar shows, not to a language.
+   */
+  const restartKernel = useCallback((kernelId: string) => mutateKernel(
+    "restart",
+    () => bridge.restartEvalKernel(sessionId, kernelId),
+    labels.notebookKernelRestartDone,
+  ), [labels, mutateKernel, sessionId]);
 
   /**
    * Read one artifact's bytes as a data URL, once per artifact and once while it is in flight.
@@ -556,7 +574,7 @@ export function useExecutionNotebook(sessionId: string, labels: AppCopy) {
     runs, activeRun, running, status,
     actions: {
       refresh, open, create, remove, importFile, exportFile, addCell, saveCell, deleteCell,
-      moveCell, setCellLanguage, runCell, runAll, cancel, controlKernel, loadArtifact, retryArtifact,
+      moveCell, setCellLanguage, runCell, runAll, cancel, controlKernel, restartKernel, loadArtifact, retryArtifact,
       setDraft: (cellId: string, value: string) => setDrafts((prev) => ({ ...prev, [cellId]: value })),
       clearNotice: () => set({ notice: "", error: "" }),
     },

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { AppCopy } from "../../lib/i18n/app-copy";
+import { fill } from "../../lib/i18n/fill";
 import { clipNote, maxNoteBytes, noteBytes } from "../../lib/note-text";
 import { Icon } from "../primitives/Icon";
 
@@ -49,11 +50,11 @@ export function RememberEditor({ text, labels, onRemember, onClose }: EditorProp
   return (
     <div className="brief-edit remember-edit" role="group" aria-label={labels.rememberTitle}>
       <textarea aria-label={labels.remember} value={draft} rows={3} onChange={(event) => setDraft(event.target.value)} autoFocus />
-      {seed.clipped && <p className="tp-pane-muted">{labels.rememberClipped.replace("{max}", String(maxNoteBytes))}</p>}
+      {seed.clipped && <p className="tp-pane-muted">{fill(labels.rememberClipped, { max: maxNoteBytes })}</p>}
       {error && <p className="tp-pane-error" role="alert">{error}</p>}
       <div className="brief-edit-actions">
         <span className={bytes > maxNoteBytes ? "tp-pane-error" : "tp-pane-muted"}>
-          {labels.taskNoteBytes.replace("{used}", String(bytes)).replace("{max}", String(maxNoteBytes))}
+          {fill(labels.taskNoteBytes, { used: bytes, max: maxNoteBytes })}
         </span>
         <button type="button" className="btn btn-sm btn-ghost" onClick={() => onClose(false)}>
           {labels.rememberCancel}

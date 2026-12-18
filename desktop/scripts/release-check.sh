@@ -18,37 +18,75 @@
 #   --allow-dirty   Local mode only: list uncommitted changes as warnings instead of failing. The
 #                   isolated build still uses the exact HEAD commit.
 #   --with-visual   Also run the Playwright suite (requires installed browsers).
-#   --skip-tests    Run only the static checks.
+#   --skip-tests    Local preflight only. Never a release result.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 # shellcheck source=scripts/release-lib.sh
 source scripts/release-lib.sh
 
+usage_error() {
+  printf 'FAIL: %s\n' "$*" >&2
+  exit 2
+}
+
+if [[ $# -eq 1 && ( "$1" == -h || "$1" == --help ) ]]; then
+  sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'
+  exit 0
+fi
+
 mode=local
+seen_mode=
+seen_core_git=
 allow_dirty=0
 with_visual=0
 skip_tests=0
 core_git=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --mode) mode="${2:-}"; shift 2 ;;
-    --mode=*) mode="${1#*=}"; shift ;;
+    --mode|--mode=*)
+      [[ -z "$seen_mode" ]] || usage_error "duplicate --mode"
+      seen_mode=1
+      if [[ "$1" == --mode ]]; then
+        [[ $# -ge 2 ]] || usage_error "--mode requires a value"
+        mode="$2"; shift 2
+      else
+        mode="${1#*=}"; shift
+      fi
+      [[ -n "$mode" ]] || usage_error "--mode requires a value"
+      [[ "$mode" == local || "$mode" == release ]] || usage_error "--mode must be local or release (got: $mode)" ;;
     --allow-dirty) allow_dirty=1; shift ;;
     --with-visual) with_visual=1; shift ;;
     --skip-tests) skip_tests=1; shift ;;
-    --core-git) core_git="${2:-}"; shift 2 ;;
-    --core-git=*) core_git="${1#*=}"; shift ;;
-    -h|--help) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
-    *) lcx_die "unknown argument: $1" ;;
+    --core-git|--core-git=*)
+      [[ -z "$seen_core_git" ]] || usage_error "duplicate --core-git"
+      seen_core_git=1
+      if [[ "$1" == --core-git ]]; then
+        [[ $# -ge 2 ]] || usage_error "--core-git requires a value"
+        core_git="$2"; shift 2
+      else
+        core_git="${1#*=}"; shift
+      fi
+      [[ -n "$core_git" && "$core_git" != -* ]] || usage_error "--core-git requires a value" ;;
+    -h|--help) usage_error "$1 must be the only argument" ;;
+    *) usage_error "unknown argument: $1" ;;
   esac
 done
-[[ "$mode" == local || "$mode" == release ]] || lcx_die "--mode must be local or release (got: $mode)"
+if [[ "$mode" == release && "$skip_tests" -eq 1 ]]; then
+  usage_error "--skip-tests is local-only"
+fi
 if [[ "$allow_dirty" -eq 1 && "$mode" == release ]]; then
-  lcx_die "--allow-dirty cannot be combined with --mode release"
+  usage_error "--allow-dirty cannot be combined with --mode release"
 fi
 if [[ -n "$core_git" && "$mode" != release ]]; then
-  lcx_die "--core-git is for --mode release; local mode builds against a Core checkout with a replace"
+  usage_error "--core-git is for --mode release; local mode builds against a Core checkout with a replace"
+fi
+if [[ "$mode" == release ]]; then
+  [[ -z "${GOFLAGS:-}" ]] || lcx_die "unset GOFLAGS for release"
+  export GOENV=off PATH="/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+  if [[ -z "$core_git" ]]; then
+    /usr/bin/python3 -I -B scripts/release-signing.py preflight
+  fi
 fi
 if [[ -n "$core_git" ]]; then
   # Resolve before anything asks the module system about Core.
@@ -109,7 +147,7 @@ if [[ -n "$core_replace_path" ]]; then
 else
   printf 'replace: none\n'
 fi
-gowork="$(go env GOWORK 2>/dev/null || true)"
+gowork="$(go env GOWORK)" || lcx_die "cannot check workspace mode"
 if [[ -n "$gowork" && "$gowork" != "off" ]]; then
   printf 'go.work: %s\n' "$gowork"
 else
@@ -118,12 +156,17 @@ fi
 
 if [[ "$mode" == release ]]; then
   [[ -z "$core_replace_path" ]] || lcx_die "release mode forbids a Core replace directive (found: $core_replace_path)"
-  [[ -z "$gowork" || "$gowork" == "off" ]] || lcx_die "release mode forbids a go.work workspace ($gowork)"
+  [[ ! -e go.work && ( -z "$gowork" || "$gowork" == "off" ) ]] ||
+    lcx_die "release mode forbids a go.work workspace ($gowork)"
   if lcx_pseudo_version "$core_version"; then
     lcx_die "release mode requires a published Core SemVer tag, not a pseudo-version ($core_version)"
   fi
   [[ "$core_version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] ||
     lcx_die "release mode requires a Core SemVer tag (got: $core_version)"
+  if [[ -z "$core_git" ]]; then
+    [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$core_version" == "v$version" ]] ||
+      lcx_die "public release requires a matching stable Core pin"
+  fi
   if [[ -n "$core_git" ]]; then
     lcx_ok "Core pin $core_version is a SemVer tag, resolved locally (not yet published: push it before publishing Desktop)"
   else
@@ -171,4 +214,10 @@ else
 fi
 
 lcx_step "Result"
-lcx_ok "release check passed (mode=$mode, version=$version, commit=$commit)"
+if [[ "$skip_tests" == 1 ]]; then
+  lcx_ok "PREFLIGHT_STATIC_ONLY: NOT_A_RELEASE_PASS"
+elif [[ "$mode" == local || -n "$core_git" ]]; then
+  lcx_ok "development checks passed; not a release (commit=$commit)"
+else
+  lcx_ok "source preflight passed; signing and distribution checks still required (commit=$commit)"
+fi

@@ -1,4 +1,5 @@
 import type { AppCopy } from "../../lib/i18n/app-copy";
+import { fill } from "../../lib/i18n/fill";
 import { Icon } from "../primitives/Icon";
 import type { IconName } from "../primitives/icons";
 import type { SettingScope } from "./settings-registry";
@@ -15,8 +16,8 @@ export function scopeLabel(scope: SettingScope, labels: AppCopy): string {
 /** Where a scope keeps its values, for the tag's tooltip (module-1-shell DESIGN §7.7). */
 export function scopeLocation(scope: SettingScope, labels: AppCopy, where: ScopeWhere): string {
   if (scope === "local") return labels.scopeLocalHint;
-  if (scope === "global") return labels.scopeGlobalHint.replace("{path}", where.globalPath || "~/.config/lumencortex");
-  return labels.scopeProjectHint.replace("{path}", where.workspace || "—");
+  if (scope === "global") return fill(labels.scopeGlobalHint, { path: where.globalPath || "~/.config/lumencortex" });
+  return fill(labels.scopeProjectHint, { path: where.workspace || "—" });
 }
 
 /** Where a setting is kept, as an icon and a word; the tooltip names the place. */

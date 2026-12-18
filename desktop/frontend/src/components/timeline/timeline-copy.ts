@@ -4,6 +4,7 @@
  * describe is written as Core's type name. The result word always says what the colour repeats.
  */
 import type { AppCopy } from "../../lib/i18n/app-copy";
+import { fill } from "../../lib/i18n/fill";
 import type { IconName } from "../primitives/icons";
 import type { TimelineGroup, TimelineOutcome, TimelineRow } from "./timeline-model";
 
@@ -12,10 +13,6 @@ export type RowText = { title: string; detail: string; end: string; icon: IconNa
 
 function text(value: unknown): string {
   return typeof value === "string" ? value : typeof value === "number" ? String(value) : "";
-}
-
-export function fill(template: string, values: Record<string, string | number>): string {
-  return template.replace(/\{(\w+)\}/g, (match, key: string) => (key in values ? String(values[key]) : match));
 }
 
 export function formatDuration(ms: number, labels: AppCopy): string {

@@ -1,4 +1,5 @@
 import type { AppCopy } from "../../lib/i18n/app-copy";
+import { fill } from "../../lib/i18n/fill";
 import type { CommandId } from "../commands/default-keybindings";
 import { ideViewForCommand } from "./views";
 
@@ -16,7 +17,7 @@ export type CommandMeta = {
 
 const goTo = (n: number): CommandMeta => ({
   category: "tabs",
-  title: (labels) => labels.cmdGoToTab.replace("{n}", String(n)),
+  title: (labels) => fill(labels.cmdGoToTab, { n }),
 });
 
 const ideView = (id: CommandId): CommandMeta => ({

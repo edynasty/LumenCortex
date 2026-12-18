@@ -6,7 +6,7 @@
  */
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { AppCopy } from "../../../lib/i18n/app-copy";
-import { fill } from "../../timeline/timeline-copy";
+import { fill } from "../../../lib/i18n/fill";
 import { Icon } from "../../primitives/Icon";
 import { IconButton } from "../../primitives/IconButton";
 import { reasonWord, stateWord } from "./debug-copy";

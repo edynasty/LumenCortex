@@ -110,24 +110,69 @@ lcx_use_unpublished_core() {
   printf 'core: %s resolved from unpublished local tag (%s at %s)\n' "$version" "$dir" "$LCX_CORE_TAG_COMMIT"
 }
 
-# lcx_detach_image <image-path> detaches every attachment of that disk image. Something outside the
-# script (observed on macOS 27 right after `hdiutil create`) can attach a fresh image without
-# mounting it, and hdiutil verify then fails with EAGAIN until it is detached.
+# Print the whole-disk device for each attachment record of the exact canonical image.
+# Empty output proves absence only when both hdiutil and the full plist validation succeed.
+lcx_image_attachments() (
+  set -o pipefail
+  if ! hdiutil info -plist | /usr/bin/python3 -I -B -c '
+import os, plistlib, re, sys
+
+def inventory(raw, target):
+    data = plistlib.loads(raw)
+    if not isinstance(data, dict) or not isinstance(data.get("images"), list):
+        raise ValueError("missing images inventory")
+    devices = {}
+    for item in data["images"]:
+        if not isinstance(item, dict):
+            raise ValueError("invalid image record")
+        path = item.get("image-path")
+        entities = item.get("system-entities")
+        if (not isinstance(path, str) or not os.path.isabs(path) or "\0" in path
+                or not isinstance(entities, list) or any(not isinstance(e, dict) for e in entities)):
+            raise ValueError("invalid image record")
+        if os.path.realpath(path) != target:
+            continue
+        # Partition entries are not independent attachments. The first whole disk in
+        # a record is the primary image device; re-read the inventory before signing.
+        whole = next((p for e in entities for p in [e.get("dev-entry")]
+                      if isinstance(p, str) and re.fullmatch(r"/dev/disk[0-9]+", p)), None)
+        if whole is None:
+            raise ValueError("target attachment has no whole-disk device")
+        devices[whole] = None
+    return devices
+
+try:
+    devices = inventory(sys.stdin.buffer.read(), os.path.realpath(sys.argv[1]))
+except (ValueError, TypeError, OSError, OverflowError, plistlib.InvalidFileException):
+    sys.exit(1)
+for device in devices:
+    print(device)
+' "$1"; then
+    printf 'FAIL: cannot read disk image attachment inventory for %s\n' "$1" >&2
+    return 1
+  fi
+)
+
 lcx_detach_image() {
-  local image dev
-  image="$(cd "$(dirname "$1")" && pwd -P)/$(basename "$1")"
-  hdiutil info -plist 2>/dev/null | /usr/bin/python3 -c '
-import plistlib, sys
-image = sys.argv[1]
-for item in plistlib.load(sys.stdin.buffer).get("images", []):
-    if item.get("image-path") == image:
-        devs = [e["dev-entry"] for e in item.get("system-entities", []) if "dev-entry" in e]
-        if devs:
-            print(min(devs, key=len))
-' "$image" | while read -r dev; do
-    printf 'detaching stale attachment %s of %s\n' "$dev" "$image"
-    hdiutil detach "$dev" -quiet >/dev/null 2>&1 || hdiutil detach "$dev" -force -quiet >/dev/null 2>&1 || true
-  done
+  local devices dev
+  devices="$(lcx_image_attachments "$1")" || return 1
+  [[ -n "$devices" ]] || return 0
+  while IFS= read -r dev; do
+    printf 'detaching stale attachment %s of %s\n' "$dev" "$1"
+    if ! hdiutil detach "$dev" -quiet && ! hdiutil detach "$dev" -force -quiet; then
+      printf 'FAIL: cannot detach target disk image %s (%s)\n' "$1" "$dev" >&2
+      return 1
+    fi
+  done <<< "$devices"
+}
+
+lcx_require_image_detached() {
+  local devices
+  devices="$(lcx_image_attachments "$1")" || return 1
+  if [[ -n "$devices" ]]; then
+    printf 'FAIL: target disk image remains attached: %s\n' "$1" >&2
+    return 1
+  fi
 }
 
 # lcx_launch_check <app-bundle> <seconds> <log-path>

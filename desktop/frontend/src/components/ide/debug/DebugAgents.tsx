@@ -10,7 +10,7 @@ import { sessionUI } from "../../../lib/session-ui";
 import type { Session } from "../../../types";
 import { Icon } from "../../primitives/Icon";
 import { boundaryWord, pauseReasonWord } from "../../timeline/agent-debug-copy";
-import { fill } from "../../timeline/timeline-copy";
+import { fill } from "../../../lib/i18n/fill";
 import { DebugSection } from "./DebugSection";
 import { usePausedAgents, type PausedAgent } from "./usePausedAgents";
 

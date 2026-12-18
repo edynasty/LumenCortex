@@ -1,5 +1,6 @@
 import { presentError } from "../../lib/error-presentation";
 import type { AppCopy } from "../../lib/i18n/app-copy";
+import { fill } from "../../lib/i18n/fill";
 import type { CheckArtifact, CheckInfo, CheckResult, RuntimeEvent } from "../../types";
 import { checkProvenanceLabel, checkState, checkStatusLabel, checkTime } from "./check-state";
 import { ConfigWarnings } from "../config/ConfigWarnings";
@@ -124,7 +125,7 @@ export function ChecksPanel({ sessionId, events, configKey, trusting, labels, on
         {info && (
           <p className="tp-pane-muted">
             {head
-              ? `${labels.checksEnvHead.replace("{head}", head.slice(0, 7))} · ${info.env.dirtyHash ? labels.checksEnvDirty : labels.checksEnvClean}`
+              ? `${fill(labels.checksEnvHead, { head: head.slice(0, 7) })} · ${info.env.dirtyHash ? labels.checksEnvDirty : labels.checksEnvClean}`
               : labels.checksEnvNoGit}
           </p>
         )}

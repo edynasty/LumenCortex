@@ -43,6 +43,19 @@ describe("ContextInspector", () => {
     expect(screen.queryByText(labels.ctxGroupOther)).toBeNull();
   });
 
+  // Core can name one node for several reasons: the list shows the node once, for its most pressing one.
+  it("shows a node Core names twice once, for its most pressing reason", async () => {
+    const check = { nodeId: "experience:x", reason: "experience_condition_check", summary: "Implicit rowid breaks", sourceRef: "cognition:x@3", validation: "contested", freshness: "requires_condition_check" };
+    bridge.contextGraph.mockResolvedValue(graph(1, { attention: [check, { ...check, reason: "experience_counterexample" }] }));
+    render(<ContextInspector sessionId="s1" events={[]} labels={labels} />);
+    const item = (await screen.findByText(labels.ctxExperienceCounterexample)).closest("li");
+    expect(item).toHaveClass("tone-bad");
+    expect(screen.queryByText(labels.ctxExperienceConditionCheck)).toBeNull();
+    expect(document.querySelectorAll(".ctx-attention-item")).toHaveLength(1);
+    const section = screen.getByText(labels.contextAttention).closest("section");
+    expect(section?.querySelector(".tp-pane-count")).toHaveTextContent("1");
+  });
+
   it("keeps the last snapshot on screen while it refreshes", async () => {
     bridge.contextGraph.mockResolvedValueOnce(graph(1));
     render(<ContextInspector sessionId="s1" events={[]} labels={labels} />);

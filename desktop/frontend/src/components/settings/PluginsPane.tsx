@@ -8,6 +8,7 @@
  */
 import { useId } from "react";
 import type { AppCopy, Locale } from "../../lib/i18n/app-copy";
+import { fill } from "../../lib/i18n/fill";
 import { PLUGIN_STATE_LABEL, PLUGIN_STATE_TONE, pluginIcon, primaryEntry } from "../../lib/plugins";
 import { setPluginRailVisible, useHiddenPluginIds } from "../../lib/rail-plugins";
 import { formatRelative } from "../../lib/relative-time";
@@ -17,9 +18,6 @@ import { Icon } from "../primitives/Icon";
 import { LoadingState } from "../primitives/LoadingState";
 import type { PluginCatalogController } from "../plugins/usePluginCatalog";
 import "./plugins.css";
-
-const fill = (template: string, value: string) => template.replace("{value}", value);
-const fillCount = (template: string, count: number) => template.replace("{count}", String(count));
 
 type PaneProps = {
   labels: AppCopy;
@@ -160,8 +158,8 @@ function PluginRow({ plugin, labels, locale, controller, shown, onOpenImport }: 
           {plugin.error && <p className="plugin-error" role="alert">{plugin.error}</p>}
           {failures > 0 && (
             <p className="plugin-failure-count">
-              {fillCount(labels.pluginsFailures, failures)}
-              {plugin.lastFailureAt && ` · ${fill(labels.pluginsLastFailure, formatRelative(plugin.lastFailureAt, Date.now(), locale))}`}
+              {fill(labels.pluginsFailures, { count: failures })}
+              {plugin.lastFailureAt && ` · ${fill(labels.pluginsLastFailure, { value: formatRelative(plugin.lastFailureAt, Date.now(), locale) })}`}
             </p>
           )}
         </div>

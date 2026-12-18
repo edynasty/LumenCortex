@@ -10,7 +10,7 @@ import type { AppCopy } from "../../../lib/i18n/app-copy";
 import { checkoutBreakpoints, enabledLines, saveExceptionFilters, savedExceptionFilters, useBreakpoints } from "../../../lib/program-breakpoints";
 import type { ProgramDebugControl, ProgramDebugGrant, ProgramDebugSession, ProgramDebugState, ProgramDebugStop, ProgramDebugStopInfo } from "../../../lib/program-debug-types";
 import { cleanupText, coreErrorText, errorMessage } from "./debug-copy";
-import { fill } from "../../timeline/timeline-copy";
+import { fill } from "../../../lib/i18n/fill";
 import { isGone } from "./debug-model";
 
 /** Seconds an advancing command waits for its stop (DESIGN §3.5); after that the events take over. */

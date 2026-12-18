@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import type { AppCopy } from "../../lib/i18n/app-copy";
+import { fill } from "../../lib/i18n/fill";
 import type { NotebookCell, NotebookCellStatus, NotebookOutputExtension } from "../../types";
 import { DesktopSelect } from "../primitives/Select";
 import { Icon } from "../primitives/Icon";
@@ -53,7 +54,7 @@ export function NotebookCellCard({
     <section className={`nb-cell ${isCode ? "is-code" : "is-text"} is-${status}`} aria-label={`${labels.notebookCell} ${index + 1}`}>
       <header className="nb-cell-head">
         {/* The position, for every cell; a code cell's execution order is its own "[n]" below. */}
-        <span className="nb-cell-index" title={labels.notebookCellCount.replace("{count}", String(index + 1))}>
+        <span className="nb-cell-index" title={fill(labels.notebookCellCount, { count: index + 1 })}>
           {index + 1}
         </span>
         <span className="nb-cell-kind">{kindLabel(cell.cell_type, labels)}</span>
@@ -77,12 +78,12 @@ export function NotebookCellCard({
           {statusLabel(status, labels)}
         </span>
         {isCode && cell.execution_count ? (
-          <span className="nb-cell-meta" title={labels.notebookCellExecution.replace("{count}", String(cell.execution_count))}>
+          <span className="nb-cell-meta" title={fill(labels.notebookCellExecution, { count: cell.execution_count })}>
             [{cell.execution_count}]
           </span>
         ) : null}
         {cell.metadata?.lc?.durationMs ? (
-          <span className="nb-cell-meta">{labels.notebookCellDuration.replace("{ms}", String(cell.metadata.lc.durationMs))}</span>
+          <span className="nb-cell-meta">{fill(labels.notebookCellDuration, { ms: cell.metadata.lc.durationMs })}</span>
         ) : null}
         {cell.metadata?.lc?.exitCode !== undefined && cell.metadata.lc.exitCode !== 0 ? (
           <span className="nb-cell-meta is-error">exit {cell.metadata.lc.exitCode}</span>

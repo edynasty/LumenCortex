@@ -1,4 +1,5 @@
 import type { AppCopy } from "../../lib/i18n/app-copy";
+import { fill } from "../../lib/i18n/fill";
 import type { ChecksInfo, GitStatus, RuntimeKind, TaskStateInfo, WorktreeConflict, WorktreeHandoffPlan, WorktreeInspection } from "../../types";
 import { checkState, type CheckStateLabels } from "../inspector/check-state";
 import { obligationLabel, type ObligationLabels } from "../inspector/task-obligation";
@@ -96,11 +97,6 @@ export type DeliverySources = {
 };
 
 type Decision = { conclusion: Conclusion; text: string; details?: DeliveryDetail[]; source?: string };
-
-/** Fills {name} slots in a template once; values are never re-scanned. */
-export function fill(template: string, values: Record<string, string | number>): string {
-  return template.replace(/\{(\w+)\}/g, (slot, name: string) => (name in values ? String(values[name]) : slot));
-}
 
 function item<T>(
   id: DeliveryItemId,

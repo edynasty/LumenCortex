@@ -6,7 +6,8 @@ import { Icon } from "../primitives/Icon";
 import { IconButton } from "../primitives/IconButton";
 import { SegmentedControl } from "../primitives/SegmentedControl";
 import { agentName, treeRows } from "./TimelineAgents";
-import { fill, hubState } from "./timeline-copy";
+import { fill } from "../../lib/i18n/fill";
+import { hubState } from "./timeline-copy";
 import { TIMELINE_FILTERS, type TimelineFilter } from "./timeline-model";
 
 export type TimelineLayout = "wide" | "medium" | "narrow";

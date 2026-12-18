@@ -12,6 +12,7 @@ import type { SettingsPane } from "../components/settings/SettingsView";
 import { ModelFallbackNotice } from "../components/thread/ModelFallbackNotice";
 import { ThreadWorkspace } from "../components/thread/ThreadWorkspace";
 import type { AppCopy } from "../lib/i18n/app-copy";
+import { fill } from "../lib/i18n/fill";
 import { isRunningElsewhere, kindLabel, sessionCause } from "../lib/session-status";
 import type { AgentPolicy, ConfigState, Delegation, RuntimeEvent } from "../types";
 import { agentName } from "./agent-catalog";
@@ -172,7 +173,7 @@ export function ConversationView({
       onOpenSession={onOpenSession}
       onDelegationChange={onDelegationChange}
       delegationCeiling={threadAgent?.delegation ?? "isolated"}
-      delegationCappedReason={threadAgent ? labels.agentCapsControls.replace("{agent}", agentName(threadAgent, labels)) : undefined}
+      delegationCappedReason={threadAgent ? fill(labels.agentCapsControls, { agent: agentName(threadAgent, labels) }) : undefined}
     >
       {(extras) => (
         <ThreadWorkspace

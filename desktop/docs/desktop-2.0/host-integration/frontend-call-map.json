@@ -498,6 +498,7 @@
       "callers": [
         "components/timeline/useAgentHub.ts",
         "components/timeline/useTimelineEvents.ts",
+        "components/worktree/WorktreeCleanupDialog.tsx",
         "lib/host-events-history-error.ts"
       ]
     },
@@ -896,7 +897,8 @@
       "target": "host",
       "coreTypes": 2,
       "callers": [
-        "components/inspector/KernelPanel.tsx"
+        "components/inspector/KernelPanel.tsx",
+        "components/notebook/useKernelVariables.ts"
       ]
     },
     {
@@ -1195,7 +1197,8 @@
       "target": "host",
       "coreTypes": 3,
       "callers": [
-        "components/inspector/KernelPanel.tsx"
+        "components/inspector/KernelPanel.tsx",
+        "components/notebook/useExecutionNotebook.ts"
       ]
     },
     {
@@ -1646,7 +1649,7 @@
       "target": "desktop-resource",
       "coreTypes": 0,
       "callers": [
-        "components/inspector/TerminalPanel.tsx"
+        "components/terminal/TerminalView.tsx"
       ]
     },
     {
@@ -1655,7 +1658,7 @@
       "target": "desktop-resource",
       "coreTypes": 0,
       "callers": [
-        "components/inspector/TerminalPanel.tsx"
+        "components/terminal/TerminalView.tsx"
       ]
     },
     {
@@ -1673,7 +1676,7 @@
       "target": "desktop-resource",
       "coreTypes": 0,
       "callers": [
-        "components/inspector/TerminalPanel.tsx"
+        "components/terminal/TerminalView.tsx"
       ]
     },
     {
@@ -1789,7 +1792,7 @@
       "domain": "execution",
       "target": "desktop-resource",
       "callers": [
-        "components/inspector/TerminalPanel.tsx"
+        "components/terminal/TerminalView.tsx"
       ]
     },
     {
@@ -1797,7 +1800,7 @@
       "domain": "execution",
       "target": "desktop-resource",
       "callers": [
-        "components/inspector/TerminalPanel.tsx"
+        "components/terminal/TerminalView.tsx"
       ]
     },
     {

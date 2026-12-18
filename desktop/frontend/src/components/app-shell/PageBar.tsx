@@ -24,6 +24,8 @@ type Props = {
   onCleanupWorktree: () => void;
   onCancelAgent: () => void;
   onStartAgent: () => void;
+  /** The project's open generation: whether the Notebook view exists is read per generation. */
+  workspaceGeneration?: number;
 };
 
 function WorktreePill({ runtime, running, busy, labels, onOpenScm, onCleanup }: {
@@ -80,9 +82,9 @@ function WorktreePill({ runtime, running, busy, labels, onOpenScm, onCleanup }: 
   );
 }
 
-export function PageBar({ route, size, current, parent, runtime, running, busy, labels, onSetRoute, onCleanupWorktree, onCancelAgent, onStartAgent }: Props) {
+export function PageBar({ route, size, current, parent, runtime, running, busy, labels, onSetRoute, onCleanupWorktree, onCancelAgent, onStartAgent, workspaceGeneration }: Props) {
   const { compact, narrow } = size;
-  const executionEnabled = useExecutionEnabled();
+  const executionEnabled = useExecutionEnabled(workspaceGeneration);
   // A child is not started here: Core refuses a plain Start of it (HB-D08); its parent's task starts it.
   const startable = !running && !isChildSession(current) && (current.status === "created" || current.status === "interrupted");
   const startLabel = current.status === "interrupted" ? labels.resume : labels.start;

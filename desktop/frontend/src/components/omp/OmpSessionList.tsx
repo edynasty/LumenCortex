@@ -1,5 +1,6 @@
 import type { OmpLoadState } from "../../app/hooks/useOmpImport";
 import type { AppCopy, Locale } from "../../lib/i18n/app-copy";
+import { fill } from "../../lib/i18n/fill";
 import { formatByteSize, IMPORT_LIST_LIMIT, ompSessionTitle } from "../../lib/omp-import";
 import { formatRelative } from "../../lib/relative-time";
 import { useNow } from "../../lib/use-now";
@@ -88,7 +89,7 @@ export function OmpSessionList({ sessions, state, error, selected, labels, local
         />
       ))}
       {sessions.length >= IMPORT_LIST_LIMIT && (
-        <p className="omp-list-note">{labels.ompImportLimit.replace("{limit}", String(IMPORT_LIST_LIMIT))}</p>
+        <p className="omp-list-note">{fill(labels.ompImportLimit, { limit: IMPORT_LIST_LIMIT })}</p>
       )}
     </nav>
   );

@@ -21,7 +21,7 @@ import { ContextMenu } from "../primitives/ContextMenu";
 import { Icon } from "../primitives/Icon";
 import { IconButton } from "../primitives/IconButton";
 import { boundaryWord, pausePointText, pauseReasonWord } from "./agent-debug-copy";
-import { fill } from "./timeline-copy";
+import { fill } from "../../lib/i18n/fill";
 import type { AgentHub } from "./useAgentHub";
 
 export type RunDebug = { snapshot?: AgentDebugSnapshot; error: string; reload: () => void };

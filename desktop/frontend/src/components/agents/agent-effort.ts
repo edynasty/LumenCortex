@@ -1,4 +1,5 @@
 import type { AppCopy } from "../../lib/i18n/app-copy";
+import { fill } from "../../lib/i18n/fill";
 import type { AgentEffort } from "../../types";
 import { clampEffort, EFFORT_LABEL_KEY, type EffortChoice } from "../../app/model-selection";
 import type { PickerOption } from "../composer/ComposerPickers";
@@ -10,11 +11,9 @@ function clampNote(choice: EffortChoice, lists: (string[] | undefined)[], labels
   if (!choice.clampedFor.length) return undefined;
   if (lists.length === 1) {
     const level = clampEffort(choice.level, lists[0] ?? []);
-    return labels.agentsEffortClampedOne.replace("{level}", labels[EFFORT_LABEL_KEY[level]]);
+    return fill(labels.agentsEffortClampedOne, { level: labels[EFFORT_LABEL_KEY[level]] });
   }
-  return labels.agentsEffortClamped
-    .replace("{count}", String(choice.clampedFor.length))
-    .replace("{total}", String(lists.length));
+  return fill(labels.agentsEffortClamped, { count: choice.clampedFor.length, total: lists.length });
 }
 
 /**

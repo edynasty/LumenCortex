@@ -1,5 +1,6 @@
 import type { Delegation, Message, StopOutcome, SubagentNode, TaskResult, ThreadTask } from "../types";
 import { phaseFolder, sessionPhase } from "./session-phase";
+import { fill } from "./i18n/fill";
 
 // How a task card presents an execution task (ADR-0006 D4). Task State says whether the task was
 // proposed or started; the child's run status comes from SubagentTree. A run that ended "completed"
@@ -145,7 +146,7 @@ export type StopNoticeCopy = {
  * truncated list, a run in another process, a changed run and an unknown state each say so.
  */
 export function stopOutcomeNotice(copy: StopNoticeCopy, outcome: StopOutcome): { tone: "info" | "danger"; text: string } | null {
-  const count = (text: string, n: number) => text.replace("{count}", String(n));
+  const count = (text: string, n: number) => fill(text, { count: n });
   const parts: string[] = [];
   if (outcome.truncated) parts.push(copy.taskStopTruncated);
   if (outcome.elsewhere.length) parts.push(count(copy.taskStopElsewhere, outcome.elsewhere.length));

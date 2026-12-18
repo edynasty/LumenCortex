@@ -7,7 +7,7 @@
 import { lazy, Suspense } from "react";
 import { DebugConsole } from "../components/ide/debug/DebugConsole";
 import type { IdeDebug } from "../components/ide/debug/useIdeDebug";
-import type { TerminalCheckout } from "../components/inspector/TerminalPanel";
+import type { StartTerminal, TerminalCheckout } from "../components/terminal/types";
 import type { AppCopy } from "../lib/i18n/app-copy";
 import type { WorkbenchMode } from "../workbench/store/types";
 import type { PanelDock, PanelView } from "./hooks/usePanelDock";
@@ -19,9 +19,11 @@ type Props = {
   mode: WorkbenchMode;
   panel: PanelDock;
   workspace: string;
+  /** The Host's workspace generation: a new one (even for the same path) has closed every shell. */
+  workspaceGeneration?: number;
   /** The checkout a new shell starts in. */
   checkout: TerminalCheckout;
-  startTerminal: (cols: number, rows: number) => Promise<string>;
+  startTerminal: StartTerminal;
   debug: IdeDebug;
   labels: AppCopy;
 };
@@ -50,7 +52,7 @@ function PanelTabs({ shown, onShow, labels }: { shown: PanelView; onShow: (view:
   );
 }
 
-export function WorkspacePanel({ mode, panel, workspace, checkout, startTerminal, debug, labels }: Props) {
+export function WorkspacePanel({ mode, panel, workspace, workspaceGeneration, checkout, startTerminal, debug, labels }: Props) {
   const ide = mode === "ide";
   const tabs = ide ? <PanelTabs shown={panel.shown} onShow={panel.show} labels={labels} /> : undefined;
   const terminalShown = panel.shown === "terminal";
@@ -62,6 +64,7 @@ export function WorkspacePanel({ mode, panel, workspace, checkout, startTerminal
           <Suspense fallback={<p className="tp-pane-muted files-note">{labels.terminalStarting}</p>}>
             <TerminalPanel
               workspace={workspace}
+              workspaceGeneration={workspaceGeneration}
               workspaceOpen={Boolean(workspace)}
               checkout={checkout}
               start={startTerminal}

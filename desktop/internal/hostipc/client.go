@@ -46,6 +46,79 @@ func (c *Client) Patch(ctx context.Context, scope *hostapi.Scope, kind, digest s
 	return c.Host.ConfigPatch(ctx, hostapi.ConfigPatchRequest{Scope: scope, ScopeKind: kind, ExpectedDigest: digest, Document: document})
 }
 
+// command attaches the caller's command identity to a durable write. A missing namespace or ID is
+// refused before dispatch: the client never invents an ID, so Core can reconcile by the caller's one.
+func command(ctx context.Context, meta hostapi.IPCCommandMeta) (context.Context, error) {
+	if meta.CommandNamespace == "" || meta.CommandID == "" {
+		return nil, hostapi.NewError(hostapi.CodeInvalidArgument, "command namespace and command ID are required")
+	}
+	return hostclient.WithCommand(ctx, meta), nil
+}
+
+// PatchWithCommand is Patch under an explicit command identity. One call; a CAS refusal is returned as-is.
+func (c *Client) PatchWithCommand(ctx context.Context, meta hostapi.IPCCommandMeta, scope *hostapi.Scope, kind, digest string, document json.RawMessage) (hostapi.ConfigPatchResult, error) {
+	ctx, err := command(ctx, meta)
+	if err != nil {
+		return hostapi.ConfigPatchResult{}, err
+	}
+	return c.Host.ConfigPatch(ctx, hostapi.ConfigPatchRequest{Scope: scope, ScopeKind: kind, ExpectedDigest: digest, Document: document})
+}
+
+// SetWorkspaceTrust changes trust in the global config against the caller's expected global digest.
+func (c *Client) SetWorkspaceTrust(ctx context.Context, meta hostapi.IPCCommandMeta, req hostapi.ConfigTrustSetRequest) (hostapi.ConfigTrustSetResult, error) {
+	ctx, err := command(ctx, meta)
+	if err != nil {
+		return hostapi.ConfigTrustSetResult{}, err
+	}
+	return c.Host.ConfigTrustSet(ctx, req)
+}
+
+// CredentialsStatus lists stored secret names only; Core never returns values.
+func (c *Client) CredentialsStatus(ctx context.Context) (hostapi.CredentialsStatusView, error) {
+	return c.Host.CredentialsStatus(ctx)
+}
+
+// SetCredential hands a write-only secret to Core's credential store. The value is never echoed back.
+func (c *Client) SetCredential(ctx context.Context, meta hostapi.IPCCommandMeta, req hostapi.CredentialsSetRequest) (hostapi.CredentialsMutationResult, error) {
+	ctx, err := command(ctx, meta)
+	if err != nil {
+		return hostapi.CredentialsMutationResult{}, err
+	}
+	return c.Host.CredentialsSet(ctx, req)
+}
+
+// DeleteCredential removes one named secret from Core's credential store.
+func (c *Client) DeleteCredential(ctx context.Context, meta hostapi.IPCCommandMeta, req hostapi.CredentialsDeleteRequest) (hostapi.CredentialsMutationResult, error) {
+	ctx, err := command(ctx, meta)
+	if err != nil {
+		return hostapi.CredentialsMutationResult{}, err
+	}
+	return c.Host.CredentialsDelete(ctx, req)
+}
+
+// MCPConfig reads one scope's redacted MCP servers and CAS digest.
+func (c *Client) MCPConfig(ctx context.Context, req hostapi.MCPConfigGetRequest) (hostapi.MCPConfigView, error) {
+	return c.Host.MCPConfigGet(ctx, req)
+}
+
+// UpdateMCPConfig replaces one scope's MCP servers under CAS. A refusal is returned as-is.
+func (c *Client) UpdateMCPConfig(ctx context.Context, meta hostapi.IPCCommandMeta, req hostapi.MCPConfigUpdateRequest) (hostapi.MCPConfigView, error) {
+	ctx, err := command(ctx, meta)
+	if err != nil {
+		return hostapi.MCPConfigView{}, err
+	}
+	return c.Host.MCPConfigUpdate(ctx, req)
+}
+
+// UpdatePluginsDesired toggles one plugin's desired state under CAS; Core reconciles open Engines.
+func (c *Client) UpdatePluginsDesired(ctx context.Context, meta hostapi.IPCCommandMeta, req hostapi.PluginsDesiredUpdateRequest) (hostapi.PluginsDesiredUpdateResult, error) {
+	ctx, err := command(ctx, meta)
+	if err != nil {
+		return hostapi.PluginsDesiredUpdateResult{}, err
+	}
+	return c.Host.PluginsDesiredUpdate(ctx, req)
+}
+
 // Acknowledge records an explicit decision after inspection of authoritative state/history.
 // target is the original workspace (or empty for global commands), namespace and command ID.
 func (c *Client) Acknowledge(ctx context.Context, target hostapi.ReceiptRequest) (hostapi.AcknowledgeReceiptResult, error) {

@@ -101,6 +101,7 @@ function SessionNotebookPage({ sessionId, labels, events }: Props) {
   return (
     <div className="notebook-view">
       <NotebookToolbar
+        sessionId={sessionId}
         notebooks={notebooks}
         notebook={notebook}
         kernels={kernels}
@@ -117,6 +118,7 @@ function SessionNotebookPage({ sessionId, labels, events }: Props) {
         onReplay={() => void actions.runAll(true)}
         onCancel={() => void actions.cancel()}
         onRefresh={() => void actions.refresh()}
+        onRestartKernel={(kernelId) => void actions.restartKernel(kernelId)}
         onResetKernel={(language) => void actions.controlKernel("reset", language)}
         onCloseKernel={(language) => void actions.controlKernel("close", language)}
       />
@@ -207,7 +209,7 @@ function SessionNotebookPage({ sessionId, labels, events }: Props) {
             languages={languages}
             defaultLanguage={defaultLanguage}
             busy={status.busy !== ""}
-            kernelBusy={status.busy === "reset" || status.busy === "close"}
+            kernelBusy={status.busy === "reset" || status.busy === "close" || status.busy === "restart"}
             running={running}
             artifactUrls={artifacts}
             artifactErrors={artifactErrors}

@@ -9,7 +9,7 @@ import type { ProgramDebugSession, ProgramDebugStopInfo } from "../../../lib/pro
 import { Button } from "../../primitives/Button";
 import { Icon } from "../../primitives/Icon";
 import { IconButton } from "../../primitives/IconButton";
-import { fill } from "../../timeline/timeline-copy";
+import { fill } from "../../../lib/i18n/fill";
 import { deadlineText, ownerWord, reasonWord, stateWord } from "./debug-copy";
 import { isBroken, isGone } from "./debug-model";
 import type { DebugCommand, ProgramDebug } from "./useProgramDebug";

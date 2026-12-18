@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AppCopy } from "../../lib/i18n/app-copy";
+import { fill } from "../../lib/i18n/fill";
 import { bridge, onRuntimeEvent } from "../../lib/bridge";
 import { copyText } from "../../lib/clipboard";
 import { editEventOf, type EditEvent, type WriteLease } from "../../lib/editing-types";
@@ -103,8 +104,8 @@ function useEditState(workspace: string, enabled: boolean, editsHere: (sessionId
 function leaseText(lease: WriteLease, now: number, labels: AppCopy): string {
   const ttl = leaseRemaining(lease.expires, now);
   return ttl
-    ? labels.filesLeaseBadge.replace("{holder}", lease.holder).replace("{ttl}", ttl)
-    : labels.filesLeaseExpired.replace("{holder}", lease.holder);
+    ? fill(labels.filesLeaseBadge, { holder: lease.holder, ttl })
+    : fill(labels.filesLeaseExpired, { holder: lease.holder });
 }
 
 // FilesPanel is the inspector's file tree: one Core listing per expanded directory, loaded when
@@ -217,8 +218,8 @@ export function FilesPanel({ workspace, workspaceOpen, editsHere, labels, onOpen
           })()}
           {conflict && (() => {
             const text = [
-              labels.filesConflictBadge.replace("{code}", conflict.code ?? "—"),
-              conflict.holder ? labels.filesConflictHolder.replace("{holder}", conflict.holder) : "",
+              fill(labels.filesConflictBadge, { code: conflict.code ?? "—" }),
+              conflict.holder ? fill(labels.filesConflictHolder, { holder: conflict.holder }) : "",
               conflict.hint ?? "",
             ].filter(Boolean).join("\n");
             return (

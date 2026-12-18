@@ -1,4 +1,5 @@
 import type { AppCopy } from "./i18n/app-copy";
+import { fill } from "./i18n/fill";
 import { coreErrorKey, type CoreErrorKey } from "./core-errors";
 import limits from "./core-limits.json";
 import desktopMarkers from "./desktop-errors.json";
@@ -109,7 +110,7 @@ export function presentError(labels: ErrorLabels, error: string): string {
   const hostCode = /^(?:Error: )?([A-Z_]+|cleanup_pending):/.exec(error)?.[1];
   if (hostCode && Object.prototype.hasOwnProperty.call(labels.hostErrors, hostCode)) return labels.hostErrors[hostCode as keyof AppCopy["hostErrors"]];
   const desktop = desktopErrorKey(error);
-  if (desktop) return labels[desktopLabelKey[desktop]].replace("{limit}", requestLimitText());
+  if (desktop) return fill(labels[desktopLabelKey[desktop]], { limit: requestLimitText() });
   const key = coreErrorKey(error);
   if (!key) return error;
   const text = labels[labelKey[key]];
