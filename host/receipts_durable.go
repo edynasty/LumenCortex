@@ -181,6 +181,11 @@ func canonicalIntentDigest(method string, raw json.RawMessage, requiredCaps []st
 	if len(raw) > 0 && json.Unmarshal(raw, &obj) == nil && obj != nil {
 		delete(obj, "commandNamespace")
 		delete(obj, "commandId")
+		if method == hostapi.MethodRecoveryChildAuthorize || method == hostapi.MethodRecoveryChildRecover {
+			if v, ok := obj["confirmWorktreeDigest"]; ok && v == "" {
+				delete(obj, "confirmWorktreeDigest")
+			}
+		}
 		body, _ = json.Marshal(obj)
 	} else {
 		body = raw
@@ -837,12 +842,44 @@ func (h *callEnv) durableLookupReceipt(ctx context.Context, req hostapi.ReceiptR
 		}
 		return hostapi.CommandReceipt{}, h.mapDurableReceiptError(ctx, h.cc, err)
 	}
-	if req.Scope.SessionID != "" && rec.SessionID != "" && req.Scope.SessionID != rec.SessionID {
+	if strings.HasPrefix(rec.Method, "recovery.child.") {
+		m, known := hostapi.LookupMethod(rec.Method)
+		if !known || h.cc.HostAPIMinor < 5 || m.Kind != hostapi.KindCommand {
+			return hostapi.CommandReceipt{}, hostapi.NewError(hostapi.CodeNotSupported, "")
+		}
+		gen, _ := ctx.Value(callGrantKey{}).(uint64)
+		proof, bound := p3Binding(rec)
+		required := p3Conjunction(rec.Method)
+		if bound {
+			required = append(required, proof.Required...)
+		}
+		release, err := h.holdGrantGeneration(ctx, m.Capability, gen, required...)
+		if err != nil {
+			return hostapi.CommandReceipt{}, err
+		}
+		defer release()
+		// Without private parent/action binding, a retained legacy or
+		// compacted receipt cannot authorize even a redacted public lookup.
+		if !bound || rec.Method == hostapi.MethodRecoveryChildRecover &&
+			!slices.Contains(required, hostapi.CapExecutionIntent) &&
+			!slices.Contains(required, hostapi.CapStopRun) {
+			return hostapi.CommandReceipt{}, p3Hidden()
+		}
+		for _, id := range []string{proof.Parent, rec.SessionID} {
+			if err := h.engine.HostSessionAccess(ctx, id); err != nil {
+				return hostapi.CommandReceipt{}, h.p3Error(err)
+			}
+		}
+		if req.Scope.SessionID != "" && rec.SessionID != "" && req.Scope.SessionID != rec.SessionID {
+			return hostapi.CommandReceipt{}, p3Hidden()
+		}
+		h.outboundReceiptCaps = append(required, m.Capability)
+	} else if req.Scope.SessionID != "" && rec.SessionID != "" && req.Scope.SessionID != rec.SessionID {
 		return hostapi.CommandReceipt{}, hostapi.NewError(hostapi.CodeNotFound, "no command with this id was received for this session")
 	}
 	out := durableToPublicReceipt(rec)
 	// Receipt lookup is not an opt-in request for the command's structured refusal details.
-	if out.Error != nil && len(out.Error.Details) > 0 && (rec.Method == hostapi.MethodStartIntent || rec.Method == hostapi.MethodStartExecution || rec.Method == hostapi.MethodDeleteSession) {
+	if out.Error != nil && len(out.Error.Details) > 0 && (rec.Method == hostapi.MethodStartIntent || rec.Method == hostapi.MethodStartExecution || rec.Method == hostapi.MethodDeleteSession || strings.HasPrefix(rec.Method, "recovery.child.")) {
 		cp := *out.Error
 		cp.Details = nil
 		out.Error = &cp
@@ -1032,6 +1069,18 @@ func (f *WorkspaceFacade) callDurableWorkspaceMutation(
 		IntentDigest: digest,
 		SessionID:    reqSessionID,
 	}
+	if env.p3 != nil {
+		baseRec.RunID, baseRec.RunEpoch = env.p3.run, env.p3.epoch
+		if m.Name != hostapi.MethodRecoveryChildRecover && m.Name != hostapi.MethodRecoveryChildReconcile {
+			env.p3.native = session.NativeCommandID(baseRec, env.p3.incarnation)
+		}
+		meta, err := env.p3.seal(nil)
+		if err != nil {
+			return hostapi.NewError(hostapi.CodeInternal, "")
+		}
+		baseRec.ResultJSON = meta
+		env.p3.receipt = baseRec
+	}
 	existing, created, err := f.reserveWithContinuity(ctx, env.cc, baseRec)
 	if err != nil {
 		return err
@@ -1046,7 +1095,7 @@ func (f *WorkspaceFacade) callDurableWorkspaceMutation(
 		// WP-B2: Never falsely settle a command as 'rejected' once an irreversible side effect
 		// committed or entered an ambiguous write phase (e.g. post-commit read-back error,
 		// context cancellation during commit, or storage/IO ambiguity).
-		if env.effect.committed || (env.effect.inProgress && !isProvablyPreEffectError(ctx, execErr)) {
+		if env.effect.committed || (env.effect.inProgress && !isProvablyPreEffectError(ctx, execErr) && !p3RecoverCapacityRefusal(ctx, m.Name, execErr)) {
 			disp := env.effect.disposition
 			if disp == "" {
 				disp = session.HostDispositionOutcomeUnknown
@@ -1056,6 +1105,7 @@ func (f *WorkspaceFacade) callDurableWorkspaceMutation(
 				outcome = "succeeded"
 			}
 			unkRec := baseRec
+			unkRec.ResultJSON = "" // preserve the most recent binding on the reserved row
 			unkRec.Phase = session.HostReceiptSettled
 			unkRec.Outcome = outcome
 			unkRec.Disposition = disp
@@ -1087,10 +1137,14 @@ func (f *WorkspaceFacade) callDurableWorkspaceMutation(
 	}
 
 	out, encErr := f.encodeChecked(m.Name, resp)
+	if env.p3 != nil && encErr == nil {
+		encErr = ctx.Err()
+	}
 	if encErr != nil {
 		// V12-04 / P2-FINAL-03: Core mutation ALREADY committed; preserve settled truth with
 		// outcome_unknown disposition and NEVER overwrite to rejected or disclose to revoked client.
 		unknownRec := baseRec
+		unknownRec.ResultJSON = "" // preserve the most recent binding on the reserved row
 		unknownRec.Phase = session.HostReceiptSettled
 		unknownRec.Outcome = "succeeded"
 		unknownRec.Disposition = session.HostDispositionOutcomeUnknown
@@ -1110,6 +1164,20 @@ func (f *WorkspaceFacade) callDurableWorkspaceMutation(
 	settledRec.Phase = session.HostReceiptSettled
 	settledRec.Outcome = "succeeded"
 	settledRec.ResultJSON = string(out)
+	if env.p3 != nil {
+		sealed, sealErr := env.p3.seal(out)
+		if sealErr != nil {
+			settledRec.Outcome = "outcome_unknown"
+			settledRec.ResultJSON = ""
+			settledRec.Disposition = session.HostDispositionOutcomeUnknown
+			_ = f.engine.CommitHostReceipt(context.WithoutCancel(ctx), settledRec)
+			if authErr := f.checkOutboundGrant(ctx, env.cc.Gate, m.Capability, grant, reqCaps...); authErr != nil {
+				return authErr
+			}
+			return hostapi.NewError(hostapi.CodeOutcomeUnknown, "")
+		}
+		settledRec.ResultJSON = sealed
+	}
 	if sid := extractResponseSessionID(resp); sid != "" {
 		settledRec.SessionID = sid
 	} else if env.effect.sessionID != "" {
@@ -1127,7 +1195,14 @@ func (f *WorkspaceFacade) callDurableWorkspaceMutation(
 	}
 	f.maybeRotateSaturatedDaemonNamespace(ctx, env.cc, ns)
 	pubReceipt := durableToPublicReceipt(settledRec)
-	return f.deliverGuardedResponse(ctx, env.cc.Gate, m.Capability, grant, reqCaps, out, &pubReceipt, write)
+	return f.deliverGuardedResponse(ctx, env.cc.Gate, m.Capability, grant, reqCaps, out, &pubReceipt, env.p3GuardedWrite(ctx, write))
+}
+
+// A recovery capacity error is pre-effect only when performD10 has not marked
+// the effect committed (it does so if native lookup finds a record or is ambiguous).
+func p3RecoverCapacityRefusal(ctx context.Context, method string, err error) bool {
+	he, ok := hostapi.AsError(err)
+	return ctx.Err() == nil && method == hostapi.MethodRecoveryChildRecover && ok && he.Code == hostapi.CodeCapacityExceeded
 }
 
 // commitRejectedReceipt durably settles a provably pre-effect refusal as 'rejected'. When that write
@@ -1161,8 +1236,21 @@ func (f *WorkspaceFacade) deliverReplayedMutation(
 		if authErr := f.checkOutboundGrant(ctx, env.cc.Gate, capability, grant, reqCaps...); authErr != nil {
 			return authErr
 		}
+		if env.p3 != nil {
+			if err := env.recheckP3(ctx); err != nil {
+				return err
+			}
+		}
 		return decodeSanitizedError(rec.ErrorJSON)
 	case session.HostReceiptSettled, session.HostReceiptTombstone:
+		if env.p3 != nil {
+			if authErr := f.checkOutboundGrant(ctx, env.cc.Gate, capability, grant, reqCaps...); authErr != nil {
+				return authErr
+			}
+			if err := env.recheckP3(ctx); err != nil {
+				return err
+			}
+		}
 		if rec.Disposition != "" || strings.TrimSpace(rec.ResultJSON) == "" {
 			if authErr := f.checkOutboundGrant(ctx, env.cc.Gate, capability, grant, reqCaps...); authErr != nil {
 				return authErr
@@ -1172,10 +1260,29 @@ func (f *WorkspaceFacade) deliverReplayedMutation(
 				WithDetails(pub)
 		}
 		pub := durableToPublicReceipt(rec)
+		if env.p3 != nil {
+			proof, ok := p3Open(rec)
+			if !ok || proof.Parent != env.p3.parent || proof.Revision != env.p3.revision {
+				return hostapi.NewError(hostapi.CodeOutcomeUnknown, "")
+			}
+			if rec.Method == hostapi.MethodRecoveryChildRecover {
+				var v hostapi.RecoveryChildRecoverResult
+				if json.Unmarshal(proof.Reply, &v) != nil || v.Result.ResultSessionID == "" {
+					return hostapi.NewError(hostapi.CodeOutcomeUnknown, "")
+				}
+				env.p3.successor = v.Result.ResultSessionID
+			}
+			return f.deliverGuardedResponse(ctx, env.cc.Gate, capability, grant, reqCaps, proof.Reply, &pub, env.p3GuardedWrite(ctx, write))
+		}
 		return f.deliverGuardedResponse(ctx, env.cc.Gate, capability, grant, reqCaps, json.RawMessage(rec.ResultJSON), &pub, write)
 	default:
 		if authErr := f.checkOutboundGrant(ctx, env.cc.Gate, capability, grant, reqCaps...); authErr != nil {
 			return authErr
+		}
+		if env.p3 != nil {
+			if err := env.recheckP3(ctx); err != nil {
+				return err
+			}
 		}
 		pub := durableToPublicReceipt(rec)
 		return hostapi.NewError(hostapi.CodeOutcomeUnknown, "command is not yet settled; read its receipt again").

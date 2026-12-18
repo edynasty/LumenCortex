@@ -9,6 +9,26 @@ import (
 
 // ChildReconciliation is the advisory result of ReconcileNativeChild.
 type ChildReconciliation = session.ChildReconciliation
+type NativeChildSubject = session.NativeChildSubject
+
+var ErrChildSubjectChanged = session.ErrChildSubjectChanged
+
+func (e *Engine) NativeChildSubject(ctx context.Context, parentID, childID string) (NativeChildSubject, error) {
+	return e.store.NativeChildSubject(ctx, parentID, childID)
+}
+
+func (e *Engine) ReconcileNativeChildExpected(ctx context.Context, parentID, childID, runID string, epoch int64, revision string) (out ChildReconciliation, err error) {
+	lock, err := e.acquireRun(ctx, childID)
+	if err != nil {
+		return ChildReconciliation{}, err
+	}
+	defer func() {
+		if releaseErr := lock.Release(); releaseErr != nil {
+			out, err = ChildReconciliation{}, errors.Join(err, releaseErr)
+		}
+	}()
+	return e.store.ReconcileNativeChildExpected(ctx, parentID, childID, runID, epoch, revision)
+}
 
 const (
 	ChildReconciled      = session.ChildReconciled

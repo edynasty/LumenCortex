@@ -1118,6 +1118,17 @@ func (e *Engine) ListSessionsKeyset(ctx context.Context, beforeUpdatedAtRaw, bef
 	return out, nil
 }
 
+// ConfirmSessionMembership delegates to the workspace's single authorized read snapshot.
+// revision derives only the Host equality token from the projected in-memory row.
+func (e *Engine) ConfirmSessionMembership(ctx context.Context, ids []string, revision func(SessionInfo) string) ([]session.SessionMembership, error) {
+	if revision == nil {
+		return nil, session.ErrInvalid
+	}
+	return e.store.ConfirmSessionMembership(ctx, ids, func(row session.Session) string {
+		return revision(sessionInfo(row))
+	})
+}
+
 func (s *SessionHandle) RecentMessages(ctx context.Context, limit int) ([]Message, error) {
 	items, err := s.engine.store.RecentMessages(ctx, s.ID, limit)
 	if err != nil {

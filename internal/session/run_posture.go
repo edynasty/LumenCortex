@@ -412,6 +412,39 @@ func runCognitionAllowed(ctx context.Context, q rowQuerier, id string) (bool, er
 	return enabled, err
 }
 
+// contextExperienceCognitionAllowed is specific to the explicit Host 16b
+// observation. Unlike legacy terminal recovery, a missing executed posture
+// proves no authority. The caller pins this check and the page in one snapshot.
+func contextExperienceCognitionAllowed(ctx context.Context, q rowQuerier, id string) (bool, error) {
+	h, err := readChildLaunchState(ctx, q, id)
+	if err != nil {
+		return false, err
+	}
+	own, err := executedPosture(ctx, q, id)
+	if err != nil {
+		return false, err
+	}
+	if err := checkChildRelation(h.marked, h.parent, own); err != nil {
+		return false, err
+	}
+	if h.aborted || h.attempt.Valid || !enabledContextExperiencePosture(own) {
+		return false, nil
+	}
+	if h.parent == "" {
+		return true, nil
+	}
+	if err := checkParentSession(ctx, q, h.parent); err != nil {
+		return false, err
+	}
+	parent, err := executedPosture(ctx, q, h.parent)
+	return enabledContextExperiencePosture(parent), err
+}
+
+func enabledContextExperiencePosture(a *RunAdmission) bool {
+	return a != nil && a.RunID != "" && a.Enabled &&
+		(a.Requested == CognitionEnabled || a.Requested == CognitionInherit)
+}
+
 // RunCognitionAllowed is also used by terminal recovery, which has no in-memory
 // credential after a restart. It does not activate cognition or mutate a Run.
 func (s *Store) RunCognitionAllowed(ctx context.Context, id string) (bool, error) {

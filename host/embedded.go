@@ -113,7 +113,7 @@ func NewEmbedded(cfg Config) (*Embedded, error) {
 	if err != nil {
 		return nil, err
 	}
-	gate := NewGrantGate(cfg.Grants, nil)
+	gate := NewGrantGate(embeddedGrants(cfg.Grants), nil)
 	return &Embedded{
 		facade: facade,
 		gate:   gate,
@@ -132,7 +132,21 @@ func NewEmbedded(cfg Config) (*Embedded, error) {
 
 // SetGrants replaces the principal's grants atomically and drains every in-flight effect admitted
 // under an older generation. It must not be called from inside a guarded effect.
-func (h *Embedded) SetGrants(grants []string) { h.gate.SetGrants(grants) }
+func (h *Embedded) SetGrants(grants []string) { h.gate.SetGrants(embeddedGrants(grants)) }
+
+// Preserve the trusted legacy surface, but never opt a caller into 1.5 by omission.
+func embeddedGrants(grants []string) []string {
+	if grants != nil {
+		return grants
+	}
+	var legacy []string
+	for _, c := range hostapi.SupportedCapabilities() {
+		if c != hostapi.CapRecoveryChild && !hostapi.IsV15AddedCapability(c) {
+			legacy = append(legacy, c)
+		}
+	}
+	return legacy
+}
 
 // Close ends the server's streams and refuses further calls with SERVER_DRAINING, then waits for
 // already admitted effects to leave. Runs it started keep running under their supervisor.
@@ -191,58 +205,73 @@ func (h *Embedded) callContext() CallContext {
 type handler func(ctx context.Context, h *callEnv, raw json.RawMessage) (any, error)
 
 var handlers = map[string]handler{
-	hostapi.MethodHandshake:             handleHandshake,
-	hostapi.MethodDescribeWorkspace:     handleDescribeWorkspace,
-	hostapi.MethodCreateSession:         handleCreateSession,
-	hostapi.MethodListSessions:          handleListSessions,
-	hostapi.MethodGetSession:            handleGetSession,
-	hostapi.MethodSessionMessages:       handleMessages,
-	hostapi.MethodUpdateSessionUI:       handleUpdateSessionUI,
-	hostapi.MethodDeleteSession:         handleDeleteSession,
-	hostapi.MethodListSessionRows:       handleListSessionRows,
-	hostapi.MethodGetSessionRow:         handleGetSessionRow,
-	hostapi.MethodPatchPresentation:     handlePatchPresentation,
-	hostapi.MethodStartExecution:        handleStartExecution,
-	hostapi.MethodCancelExecution:       handleCancelExecution,
-	hostapi.MethodGetExecution:          handleGetExecution,
-	hostapi.MethodCommandReceipt:        handleCommandReceipt,
-	hostapi.MethodAcknowledgeReceipt:    handleAcknowledgeReceipt,
-	hostapi.MethodStopRun:               handleStopRun,
-	hostapi.MethodPreviewStopSubtree:    handlePreviewStopSubtree,
-	hostapi.MethodStopSubtree:           handleStopSubtree,
-	hostapi.MethodStartIntent:           handleStartIntent,
-	hostapi.MethodActiveRuns:            handleActiveRuns,
-	hostapi.MethodEventsHistory:         handleEventsHistory,
-	hostapi.MethodEventsDetail:          handleEventsDetail,
-	hostapi.MethodMessageViews:          handleMessageViews,
-	hostapi.MethodTaskView:              handleTaskView,
-	hostapi.MethodTaskResult:            handleTaskResult,
-	hostapi.MethodToolPolicyGet:         handleToolPolicyGet,
-	hostapi.MethodToolPolicyUpdate:      handleToolPolicyUpdate,
-	hostapi.MethodApproveCurrentChecks:  handleApproveCurrentChecks,
-	hostapi.MethodSessionChecks:         handleChecksSessionView,
-	hostapi.MethodAcceptCheckResult:     handleAcceptCheckResult,
-	hostapi.MethodWorkflowSummary:       handleWorkflowSummary,
-	hostapi.MethodApproveWorkflowGate:   handleApproveWorkflowGate,
-	hostapi.MethodListJobs:              handleListJobs,
-	hostapi.MethodGetJob:                handleGetJob,
-	hostapi.MethodJobOutput:             handleJobOutput,
-	hostapi.MethodCancelJob:             handleCancelJob,
-	hostapi.MethodTaskState:             handleTaskState,
-	hostapi.MethodQueryEvents:           handleQueryEvents,
-	hostapi.MethodToolCapabilities:      handleToolCapabilities,
-	hostapi.MethodReadFile:              handleReadFile,
-	hostapi.MethodCheckApproval:         handleCheckApproval,
-	hostapi.MethodApproveChecks:         handleApproveChecks,
-	hostapi.MethodPlugins:               handlePlugins,
-	hostapi.MethodSubagentTree:          handleSubagentTree,
-	hostapi.MethodQuarantineList:        handleQuarantineList,
-	hostapi.MethodQuarantineInspect:     handleQuarantineInspect,
-	hostapi.MethodWriteFileLeaseAcquire: handleWriteFileLeaseAcquire,
-	hostapi.MethodWriteFileLeaseRenew:   handleWriteFileLeaseRenew,
-	hostapi.MethodWriteFileLeaseRelease: handleWriteFileLeaseRelease,
-	hostapi.MethodWriteFileCAS:          handleWriteFileCAS,
-	hostapi.MethodGitDiffPair:           handleGitDiffPair,
+	hostapi.MethodSessionContextWindow:         handleSessionContextWindow,
+	hostapi.MethodSessionContextGraph:          handleSessionContextGraph,
+	hostapi.MethodVerificationGet:              handleVerificationGet,
+	hostapi.MethodRecoveryChildPlan:            handleRecoveryChildPlan,
+	hostapi.MethodRecoveryChildEffects:         handleRecoveryChildEffects,
+	hostapi.MethodRecoveryChildInspections:     handleRecoveryChildInspections,
+	hostapi.MethodRecoveryChildInspection:      handleRecoveryChildInspection,
+	hostapi.MethodRecoveryChildReadObservation: handleRecoveryChildReadObservation,
+	hostapi.MethodRecoveryChildDecision:        handleRecoveryChildDecision,
+	hostapi.MethodRecoveryChildInspect:         handleRecoveryChildInspect,
+	hostapi.MethodRecoveryChildReview:          handleRecoveryChildReview,
+	hostapi.MethodRecoveryChildReconcile:       handleRecoveryChildReconcile,
+	hostapi.MethodRecoveryChildAuthorize:       handleRecoveryChildAuthorize,
+	hostapi.MethodRecoveryChildRecover:         handleRecoveryChildRecover,
+	hostapi.MethodSessionConfirmMembership:     handleConfirmSessionMembership,
+	hostapi.MethodHandshake:                    handleHandshake,
+	hostapi.MethodDescribeWorkspace:            handleDescribeWorkspace,
+	hostapi.MethodCreateSession:                handleCreateSession,
+	hostapi.MethodListSessions:                 handleListSessions,
+	hostapi.MethodGetSession:                   handleGetSession,
+	hostapi.MethodSessionMessages:              handleMessages,
+	hostapi.MethodUpdateSessionUI:              handleUpdateSessionUI,
+	hostapi.MethodDeleteSession:                handleDeleteSession,
+	hostapi.MethodListSessionRows:              handleListSessionRows,
+	hostapi.MethodGetSessionRow:                handleGetSessionRow,
+	hostapi.MethodPatchPresentation:            handlePatchPresentation,
+	hostapi.MethodStartExecution:               handleStartExecution,
+	hostapi.MethodCancelExecution:              handleCancelExecution,
+	hostapi.MethodGetExecution:                 handleGetExecution,
+	hostapi.MethodCommandReceipt:               handleCommandReceipt,
+	hostapi.MethodAcknowledgeReceipt:           handleAcknowledgeReceipt,
+	hostapi.MethodStopRun:                      handleStopRun,
+	hostapi.MethodPreviewStopSubtree:           handlePreviewStopSubtree,
+	hostapi.MethodStopSubtree:                  handleStopSubtree,
+	hostapi.MethodStartIntent:                  handleStartIntent,
+	hostapi.MethodActiveRuns:                   handleActiveRuns,
+	hostapi.MethodEventsHistory:                handleEventsHistory,
+	hostapi.MethodEventsDetail:                 handleEventsDetail,
+	hostapi.MethodMessageViews:                 handleMessageViews,
+	hostapi.MethodTaskView:                     handleTaskView,
+	hostapi.MethodTaskResult:                   handleTaskResult,
+	hostapi.MethodToolPolicyGet:                handleToolPolicyGet,
+	hostapi.MethodToolPolicyUpdate:             handleToolPolicyUpdate,
+	hostapi.MethodApproveCurrentChecks:         handleApproveCurrentChecks,
+	hostapi.MethodSessionChecks:                handleChecksSessionView,
+	hostapi.MethodAcceptCheckResult:            handleAcceptCheckResult,
+	hostapi.MethodWorkflowSummary:              handleWorkflowSummary,
+	hostapi.MethodApproveWorkflowGate:          handleApproveWorkflowGate,
+	hostapi.MethodListJobs:                     handleListJobs,
+	hostapi.MethodGetJob:                       handleGetJob,
+	hostapi.MethodJobOutput:                    handleJobOutput,
+	hostapi.MethodCancelJob:                    handleCancelJob,
+	hostapi.MethodTaskState:                    handleTaskState,
+	hostapi.MethodQueryEvents:                  handleQueryEvents,
+	hostapi.MethodToolCapabilities:             handleToolCapabilities,
+	hostapi.MethodReadFile:                     handleReadFile,
+	hostapi.MethodCheckApproval:                handleCheckApproval,
+	hostapi.MethodApproveChecks:                handleApproveChecks,
+	hostapi.MethodPlugins:                      handlePlugins,
+	hostapi.MethodSubagentTree:                 handleSubagentTree,
+	hostapi.MethodQuarantineList:               handleQuarantineList,
+	hostapi.MethodQuarantineInspect:            handleQuarantineInspect,
+	hostapi.MethodWriteFileLeaseAcquire:        handleWriteFileLeaseAcquire,
+	hostapi.MethodWriteFileLeaseRenew:          handleWriteFileLeaseRenew,
+	hostapi.MethodWriteFileLeaseRelease:        handleWriteFileLeaseRelease,
+	hostapi.MethodWriteFileCAS:                 handleWriteFileCAS,
+	hostapi.MethodGitDiffPair:                  handleGitDiffPair,
 }
 
 func (f *WorkspaceFacade) encodeResponse(resp any) (json.RawMessage, error) {
@@ -353,7 +382,22 @@ func checkJSONValue(d *json.Decoder, token json.Token, typ reflect.Type) bool {
 			if err != nil || !ok || !exists {
 				return false
 			}
-			if _, duplicate := seen[name]; duplicate || !checkJSON(d, field.typ) {
+			if _, duplicate := seen[name]; duplicate {
+				return false
+			}
+			// A null review head explicitly means no previous review. Absence is
+			// rejected by required-field accounting, as for every other CAS operand.
+			if typ == reflect.TypeOf(hostapi.RecoveryChildReviewRequest{}) && name == "expectedReviewId" {
+				v, err := d.Token()
+				if err != nil {
+					return false
+				}
+				if v != nil {
+					if _, ok := v.(string); !ok {
+						return false
+					}
+				}
+			} else if !checkJSON(d, field.typ) {
 				return false
 			}
 			seen[name] = struct{}{}

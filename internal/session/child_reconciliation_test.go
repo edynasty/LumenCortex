@@ -13,6 +13,53 @@ import (
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
+// Both callers start from the same observed running state. The committed
+// transition invalidates that revision before the second writer can settle it.
+func TestChildReconciliationExpectedRevisionCAS(t *testing.T) {
+	ctx := context.Background()
+	s, child := reconcileFixture(t)
+	settledFixture(t, s, child)
+	peer, err := Open(filepath.Dir(s.Path()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer peer.Close()
+	sub, err := s.NativeChildSubject(ctx, "p", child)
+	if err != nil || sub.Status != "running" || sub.Revision == "" {
+		t.Fatalf("unexpected initial subject: %+v, %v", sub, err)
+	}
+	ready := make(chan struct{})
+	results := make(chan error, 2)
+	for _, store := range []*Store{s, peer} {
+		go func() {
+			<-ready
+			r, err := store.ReconcileNativeChildExpected(ctx, "p", child, sub.RunID, sub.RunEpoch, sub.Revision)
+			if err == nil && (r.AppendedToolRows != 1 || r.Status != "interrupted") {
+				err = errors.New("reconciliation failed to settle exactly one fixture row")
+			}
+			results <- err
+		}()
+	}
+	close(ready)
+	accepted, stale := 0, 0
+	for range 2 {
+		switch err := <-results; {
+		case err == nil:
+			accepted++
+		case errors.Is(err, ErrChildSubjectChanged):
+			stale++
+		default:
+			t.Fatal(err)
+		}
+	}
+	if accepted != 1 || stale != 1 {
+		t.Fatalf("accepted %d, stale %d", accepted, stale)
+	}
+	if _, err := s.ReconcileNativeChildExpected(ctx, "p", child, sub.RunID, sub.RunEpoch+1, sub.Revision); !errors.Is(err, ErrRunSuperseded) {
+		t.Fatalf("epoch mismatch: %v", err)
+	}
+}
+
 const reconcileDigest = "sha256:8888888888888888888888888888888888888888888888888888888888888888"
 
 // reconcileFixture is a completed parent and a native child whose first Run (run1) is recorded as running.

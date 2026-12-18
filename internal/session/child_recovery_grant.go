@@ -11,6 +11,33 @@ import (
 
 type hostRecoveryKey struct{}
 
+type recoveryRevisionKey struct{}
+type recoveryRevisionPin struct {
+	command  ChildRecoveryCommand
+	revision string
+}
+
+// WithRecoveryRevision binds an explicit Host decision to the source subject.
+// It does not itself confer Host authority.
+func WithRecoveryRevision(ctx context.Context, c ChildRecoveryCommand, revision string) context.Context {
+	return context.WithValue(ctx, recoveryRevisionKey{}, recoveryRevisionPin{c, revision})
+}
+
+func (s *Store) checkRecoveryRevisionIn(ctx context.Context, conn *sql.Conn, c ChildRecoveryCommand) error {
+	p, ok := ctx.Value(recoveryRevisionKey{}).(recoveryRevisionPin)
+	if !ok {
+		return nil
+	}
+	if p.command != c || p.revision == "" {
+		return ErrRunAdmission
+	}
+	state, err := nativeChildState(ctx, conn, c.ParentID, c.ChildID)
+	if err != nil {
+		return err
+	}
+	return s.checkNativeChildRevision(ctx, conn, c.ParentID, state, c.RunID, c.Epoch, p.revision)
+}
+
 // WithHostRecovery marks one exact command at the trusted runtime Host boundary.
 // Inherited contexts confer no authority over another command, child or epoch.
 func WithHostRecovery(ctx context.Context, c ChildRecoveryCommand) context.Context {
@@ -73,6 +100,9 @@ func (s *Store) AuthorizeChildRecovery(ctx context.Context, c ChildRecoveryComma
 		return err
 	}
 	return s.writeTx(ctx, func(conn *sql.Conn) error {
+		if err := s.checkRecoveryRevisionIn(ctx, conn, c); err != nil {
+			return err
+		}
 		if ok, err := recoveryGrant(ctx, conn, c); err != nil {
 			return err
 		} else if ok {

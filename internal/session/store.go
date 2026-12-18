@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/edynasty/LumenCortex/internal/migrate"
 )
@@ -314,6 +315,93 @@ LIMIT ?
 			return nil, err
 		}
 		out = append(out, SessionCursorItem{Session: v, UpdatedAtRaw: k.updatedAtRaw})
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// SessionMembership is evidence from the authorized Store's one read-only snapshot.
+// Revision is populated only for a proven unfenced present row; it is opaque to the Store.
+type SessionMembership struct {
+	SessionID string
+	Status    string
+	Revision  string
+}
+
+// ConfirmSessionMembership proves up to 50 identities in this Store only. The trusted revision
+// callback must be a pure, in-memory projection of its row; neither callback nor Store may
+// perform repair or read a different snapshot. Hydrate just the projection fields, one row at a
+// time, never the transcript, task state, usage or retry contract.
+func (s *Store) ConfirmSessionMembership(ctx context.Context, ids []string, revision func(Session) string) ([]SessionMembership, error) {
+	if len(ids) == 0 || len(ids) > 50 || revision == nil {
+		return nil, ErrInvalid
+	}
+	seen := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		if id == "" || len(id) > 128 || !utf8.ValidString(id) {
+			return nil, ErrInvalid
+		}
+		if _, exists := seen[id]; exists {
+			return nil, ErrInvalid
+		}
+		seen[id] = struct{}{}
+	}
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+
+	out := make([]SessionMembership, 0, len(ids))
+	for _, id := range ids {
+		var present bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sessions WHERE id = ?)`, id).Scan(&present); err != nil {
+			return nil, err
+		}
+		if !present {
+			// Rows deleted after a fence are still absent; do not confuse the tombstone
+			// with a live row or consult any other workspace to resolve it.
+			out = append(out, SessionMembership{SessionID: id, Status: "absent"})
+			continue
+		}
+		_, fenced, err := sessionFence(ctx, tx, id)
+		if err != nil {
+			return nil, err
+		}
+		if fenced {
+			out = append(out, SessionMembership{SessionID: id, Status: "fenced"})
+			continue
+		}
+
+		var row Session
+		var updated, metadata string
+		var modelRef, agentID, final, errJSON sql.NullString
+		err = tx.QueryRowContext(ctx, `
+SELECT id, updated_at, status, model_ref, agent_id, goal, metadata_json, final, error_json
+FROM sessions WHERE id = ?`, id).Scan(&row.ID, &updated, &row.Status, &modelRef, &agentID, &row.Goal, &metadata, &final, &errJSON)
+		if err != nil {
+			// Existence is already established by this exact snapshot. A failed projection
+			// cannot be reinterpreted as authoritative absence.
+			if errors.Is(err, sql.ErrNoRows) {
+				out = append(out, SessionMembership{SessionID: id, Status: "unknown"})
+				continue
+			}
+			return nil, err
+		}
+		row.UpdatedAt, _ = time.Parse(time.RFC3339Nano, updated)
+		row.ModelRef, row.AgentID = modelRef.String, agentID.String
+		row.Metadata, row.Error = json.RawMessage(metadata), json.RawMessage(errJSON.String)
+		if final.Valid {
+			row.Final = &final.String
+		}
+		rev := revision(row)
+		if rev == "" {
+			out = append(out, SessionMembership{SessionID: id, Status: "unknown"})
+			continue
+		}
+		out = append(out, SessionMembership{SessionID: id, Status: "present", Revision: rev})
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err

@@ -44,6 +44,23 @@ type IPCMethodSpec struct {
 // ipcAllowlist explicitly classifies EVERY method in Catalog(). TestIPCAllowlistCoversEntireCatalog
 // fails if any catalog method is missing an IPC classification.
 var ipcAllowlist = map[string]IPCMethodSpec{
+	// ---- v1.5 WP6 and PD03 ----
+	MethodSessionContextWindow:         {MethodSessionContextWindow, ExposureIPC, MutationNone, false, "bounded authorized projection"},
+	MethodSessionContextGraph:          {MethodSessionContextGraph, ExposureIPC, MutationNone, false, "bounded authorized projection"},
+	MethodVerificationGet:              {MethodVerificationGet, ExposureIPC, MutationNone, false, "bounded authorized projection"},
+	MethodRecoveryChildPlan:            {MethodRecoveryChildPlan, ExposureIPC, MutationNone, false, "bounded authorized projection"},
+	MethodRecoveryChildEffects:         {MethodRecoveryChildEffects, ExposureIPC, MutationNone, false, "bounded authorized projection"},
+	MethodRecoveryChildInspections:     {MethodRecoveryChildInspections, ExposureIPC, MutationNone, false, "bounded authorized projection"},
+	MethodRecoveryChildInspection:      {MethodRecoveryChildInspection, ExposureIPC, MutationNone, false, "bounded authorized projection"},
+	MethodRecoveryChildReadObservation: {MethodRecoveryChildReadObservation, ExposureIPC, MutationNone, false, "bounded authorized projection"},
+	MethodRecoveryChildDecision:        {MethodRecoveryChildDecision, ExposureIPC, MutationNone, false, "bounded authorized projection"},
+	MethodRecoveryChildInspect:         {MethodRecoveryChildInspect, ExposureIPC, MutationDurableReceipt, true, "explicit daemon decision, durable native authority"},
+	MethodRecoveryChildReview:          {MethodRecoveryChildReview, ExposureIPC, MutationDurableReceipt, true, "explicit daemon decision, durable native authority"},
+	MethodRecoveryChildReconcile:       {MethodRecoveryChildReconcile, ExposureIPC, MutationDurableReceipt, true, "explicit daemon decision, durable native authority"},
+	MethodRecoveryChildAuthorize:       {MethodRecoveryChildAuthorize, ExposureIPC, MutationDurableReceipt, true, "explicit daemon decision, durable native authority"},
+	MethodRecoveryChildRecover:         {MethodRecoveryChildRecover, ExposureIPC, MutationDurableReceipt, true, "explicit daemon decision, durable native authority"},
+	MethodSessionConfirmMembership:     {MethodSessionConfirmMembership, ExposureIPC, MutationNone, false, "bounded authorized projection"},
+
 	// ---- v1.0 handshake (1) ----
 	MethodHandshake: {MethodHandshake, ExposureIPC, MutationNone, false, "authenticated peer+token handshake"},
 
@@ -178,7 +195,7 @@ func IsDaemonOnlyCapability(name string) bool {
 	case CapDaemonDetach, CapReceiptsDurable, CapDaemonAdmin,
 		CapConfiguration, CapCredentialsRead, CapCredentialsWrite,
 		CapConfigTrustWrite, CapConfigMCPWrite, CapConfigPluginsWrite,
-		CapReceiptsAcknowledge:
+		CapReceiptsAcknowledge, CapRecoveryChild, CapRecoveryChildInspect, CapRecoveryChildReview, CapRecoveryChildReconcile, CapRecoveryChildAuthorize, CapRecoveryChildRecover:
 		return true
 	default:
 		return false
@@ -201,6 +218,15 @@ func IsV13AddedCapability(name string) bool {
 	default:
 		return false
 	}
+}
+
+// IsV15AddedCapability omits the legacy recovery placeholder intentionally.
+func IsV15AddedCapability(name string) bool {
+	switch name {
+	case CapSessionContextWindow, CapSessionContextGraph, CapVerificationRead, CapRecoveryChildRead, CapRecoveryChildInspect, CapRecoveryChildReview, CapRecoveryChildReconcile, CapRecoveryChildAuthorize, CapRecoveryChildRecover, CapSessionsConfirmMembership, CapSessionContextExperience:
+		return true
+	}
+	return false
 }
 
 // IsV14AddedCapability reports whether Host API 1.4 introduced name. Handshakes that negotiate

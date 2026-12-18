@@ -159,6 +159,39 @@ func (e *Engine) ReviewNativeChildEffect(ctx context.Context, parentID, childID 
 	return out, nil
 }
 
+func (e *Engine) ReviewNativeChildEffectCAS(ctx context.Context, parentID, childID string, c ChildInspectionReview, expectedExecutionID, expectedEvidenceDigest string, expectedReviewID *string) (out ChildInspectionReceipt, err error) {
+	runLock, err := e.acquireRun(ctx, childID)
+	if err != nil {
+		return ChildInspectionReceipt{}, err
+	}
+	defer func() {
+		if releaseErr := runLock.Release(); releaseErr != nil {
+			out, err = ChildInspectionReceipt{}, errors.Join(err, releaseErr)
+		}
+	}()
+	return e.store.ReviewChildInspectionCAS(ctx, parentID, childID, c, expectedExecutionID, expectedEvidenceDigest, expectedReviewID)
+}
+
+type ChildCurrentEffect = session.ChildCurrentEffect
+
+func (e *Engine) NativeChildCurrentEffect(ctx context.Context, parentID, childID, runID string, epoch int64, executionID string) (ChildCurrentEffect, error) {
+	return e.store.NativeChildCurrentEffect(ctx, parentID, childID, runID, epoch, executionID)
+}
+
+func (e *Engine) NativeChildInspectionWithCurrent(ctx context.Context, parentID, childID, runID string, epoch int64, commandID string, revision ...string) (ChildInspectionReceipt, ChildCurrentEffect, error) {
+	return e.store.NativeChildInspectionWithCurrent(ctx, parentID, childID, runID, epoch, commandID, revision...)
+}
+
+type ChildEffectsWithCurrentPage = session.ChildEffectsWithCurrentPage
+
+func (e *Engine) NativeChildEffectsWithCurrent(ctx context.Context, parentID, childID string, q ChildEffectQuery, revision ...string) (ChildEffectsWithCurrentPage, error) {
+	return e.store.NativeChildEffectsWithCurrent(ctx, parentID, childID, q, revision...)
+}
+
+func (e *Engine) NativeChildHistoricalInspection(ctx context.Context, parentID, childID, runID string, epoch int64, commandID string) (ChildInspectionReceipt, error) {
+	return e.store.NativeChildHistoricalInspection(ctx, parentID, childID, runID, epoch, commandID)
+}
+
 // GetNativeChildInspection returns one stored inspection or review of the named Run and epoch. It reads only receipts.
 func (e *Engine) GetNativeChildInspection(ctx context.Context, parentID, childID, runID string, epoch int64, commandID string) (ChildInspectionReceipt, error) {
 	return e.store.GetChildInspection(ctx, parentID, childID, runID, epoch, commandID)
@@ -176,4 +209,23 @@ type ChildReadObservation = session.ChildReadObservation
 // result. It takes no lock, writes nothing and runs no tool.
 func (e *Engine) ObserveNativeChildRead(ctx context.Context, parentID, childID, runID string, epoch int64, requestID, toolCallID string) (ChildReadObservation, error) {
 	return e.store.ObserveChildRead(ctx, parentID, childID, runID, epoch, requestID, toolCallID)
+}
+
+// ObserveNativeChildReadExpected retains the established single-snapshot
+// observation. Bracket it with the pinned subject; never return the observation
+// when the revision changed while resolving the read.
+func (e *Engine) ObserveNativeChildReadExpected(ctx context.Context, parentID, childID, runID string, epoch int64, requestID, toolCallID, revision string) (ChildReadObservation, error) {
+	pin := d10RecoveryPin{revision: revision}
+	command := ChildRecoveryCommand{ParentID: parentID, ChildID: childID, RunID: runID, Epoch: epoch}
+	if err := e.checkD10RecoveryPin(ctx, command, pin); err != nil {
+		return ChildReadObservation{}, err
+	}
+	out, err := e.store.ObserveChildRead(ctx, parentID, childID, runID, epoch, requestID, toolCallID)
+	if err != nil {
+		return ChildReadObservation{}, err
+	}
+	if err := e.checkD10RecoveryPin(ctx, command, pin); err != nil {
+		return ChildReadObservation{}, err
+	}
+	return out, nil
 }

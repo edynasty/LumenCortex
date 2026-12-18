@@ -15,8 +15,8 @@ import (
 	"github.com/edynasty/LumenCortex/hostapi"
 )
 
-// updateSchema regenerates only the current additive schema; 1.0, 1.1, 1.2 and 1.3 are frozen.
-var updateSchema = flag.Bool("update-schema", false, "regenerate the Host API 1.4 schema only")
+// updateSchema regenerates only the current additive schema; 1.0, 1.1, 1.2, 1.3 and 1.4 are frozen.
+var updateSchema = flag.Bool("update-schema", false, "regenerate the Host API 1.5 schema only")
 
 const schemaPath = "schema/host-api-v1.json"
 const schemaV11Path = "schema/host-api-v1.1.json"
@@ -43,6 +43,16 @@ var v12DTOs = map[string]bool{}
 var v13DTOs = map[string]bool{}
 
 var v14DTOs = map[string]bool{}
+var v15DTOs = map[string]bool{}
+
+const schemaV15Path = "schema/host-api-v1.5.json"
+
+func registerV15(vs ...any) {
+	register(vs...)
+	for _, v := range vs {
+		v15DTOs[reflect.TypeOf(v).Name()] = true
+	}
+}
 
 func registerV14(vs ...any) {
 	register(vs...)
@@ -73,6 +83,23 @@ func registerV11(vs ...any) {
 }
 
 func init() {
+	registerV15(
+		hostapi.ContextWindowRequest{}, hostapi.ContextWindowView{},
+		hostapi.ContextGraphRequest{}, hostapi.ContextGraphView{},
+		hostapi.VerificationGetRequest{}, hostapi.VerificationView{},
+		hostapi.RecoveryChildPlanRequest{}, hostapi.RecoveryChildPlanResult{},
+		hostapi.RecoveryChildEffectsRequest{}, hostapi.RecoveryChildEffectsResult{},
+		hostapi.RecoveryChildInspectionsRequest{}, hostapi.RecoveryChildInspectionsResult{},
+		hostapi.RecoveryChildInspectionRequest{}, hostapi.RecoveryChildInspectionResult{},
+		hostapi.RecoveryChildReadObservationRequest{}, hostapi.RecoveryChildReadObservationResult{},
+		hostapi.RecoveryChildDecisionRequest{}, hostapi.RecoveryChildDecisionResult{},
+		hostapi.RecoveryChildInspectRequest{}, hostapi.RecoveryChildInspectResult{},
+		hostapi.RecoveryChildReviewRequest{}, hostapi.RecoveryChildReviewResult{},
+		hostapi.RecoveryChildReconcileRequest{}, hostapi.RecoveryChildReconcileResult{},
+		hostapi.RecoveryChildAuthorizeRequest{}, hostapi.RecoveryChildAuthorizeResult{},
+		hostapi.RecoveryChildRecoverRequest{}, hostapi.RecoveryChildRecoverResult{},
+		hostapi.SessionMembershipConfirmRequest{}, hostapi.SessionMembershipConfirmResponse{},
+	)
 	register(
 		hostapi.HandshakeRequest{}, hostapi.HandshakeResponse{}, hostapi.DescribeWorkspaceRequest{}, hostapi.WorkspaceView{},
 		hostapi.CreateSessionRequest{}, hostapi.SessionView{}, hostapi.ListSessionsRequest{}, hostapi.SessionPage{},
@@ -277,7 +304,7 @@ func TestCatalogIsConsistent(t *testing.T) {
 		if m.Kind != hostapi.KindQuery && m.Kind != hostapi.KindCommand && m.Kind != hostapi.KindStream {
 			t.Fatalf("%s: kind %q", m.Name, m.Kind)
 		}
-		if !supported[m.Capability] || (m.Since != "1.0" && m.Since != "1.1" && m.Since != "1.2" && m.Since != "1.3" && m.Since != "1.4") {
+		if !supported[m.Capability] || (m.Since != "1.0" && m.Since != "1.1" && m.Since != "1.2" && m.Since != "1.3" && m.Since != "1.4" && m.Since != "1.5") {
 			t.Fatalf("%s: capability %s since %s", m.Name, m.Capability, m.Since)
 		}
 		if got, ok := hostapi.LookupMethod(m.Name); !ok || got != m {
@@ -327,7 +354,7 @@ func TestSchemaMatchesTheDTOs(t *testing.T) {
 	for _, spec := range []struct {
 		path  string
 		minor int
-	}{{schemaPath, 0}, {schemaV11Path, 1}, {schemaV12Path, 2}, {schemaV13Path, 3}, {schemaV14Path, 4}} {
+	}{{schemaPath, 0}, {schemaV11Path, 1}, {schemaV12Path, 2}, {schemaV13Path, 3}, {schemaV14Path, 4}, {schemaV15Path, 5}} {
 		t.Run(spec.path, func(t *testing.T) {
 			got, err := json.MarshalIndent(generateSchema(spec.minor), "", "  ")
 			if err != nil {
@@ -377,6 +404,11 @@ func generateSchema(minor int) map[string]any {
 	}
 	if minor >= 3 {
 		requests["IPCCommandMeta"], requests["IPCRequest"] = true, true
+	}
+	if minor >= 5 {
+		supported[hostapi.CapRecoveryChild] = true
+		supported[hostapi.CapSessionContextExperience] = true
+		requests["RecoveryCommandRef"] = true
 	}
 	supportedNames := make([]string, 0, len(supported))
 	for s := range supported {
@@ -434,6 +466,34 @@ func generateSchema(minor int) map[string]any {
 						continue
 					}
 					props[jname] = define(f.Type)
+					if minor >= 5 {
+						if f.Type.Kind() == reflect.Pointer && !strings.Contains(opts, "omitempty") && (v15DTOs[name] || name == "RecoveryCurrentEffect" || name == "ContextTokens" || name == "ContextSegment") {
+							props[jname] = map[string]any{"anyOf": []any{props[jname], map[string]any{"type": "null"}}}
+						}
+						if strings.HasPrefix(name, "Recovery") {
+							switch jname {
+							case "runEpoch", "resultEpoch":
+								props[jname] = map[string]any{"type": "string", "pattern": "^[1-9][0-9]{0,18}$"}
+							case "subjectRevision", "expectedEvidenceDigest", "confirmWorktreeDigest", "evidenceDigest":
+								props[jname] = map[string]any{"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}
+							case "parentId", "runId", "executionId", "recordId", "inspectionId", "requestId":
+								props[jname] = map[string]any{"type": "string", "pattern": "^[A-Za-z0-9._:-]{1,128}$"}
+							case "limit":
+								props[jname] = map[string]any{"type": "integer", "minimum": 0, "maximum": 100}
+							case "action":
+								if name == "RecoveryChildAuthorizeRequest" {
+									props[jname] = map[string]any{"const": "resume"}
+								} else {
+									props[jname] = map[string]any{"enum": []string{"resume", "abandon", "restart", "re-explore"}}
+								}
+							case "disposition":
+								props[jname] = map[string]any{"enum": []string{"acknowledge", "request_repair", "request_authorization"}}
+							}
+						}
+						if name == "SessionMembershipConfirmRequest" && jname == "sessionIds" {
+							props[jname] = map[string]any{"type": "array", "minItems": 1, "maxItems": 50, "uniqueItems": true, "items": map[string]any{"type": "string", "minLength": 1, "maxLength": 128, "x-max-utf8-bytes": 128}}
+						}
+					}
 					if !legacy && name == "ExecutionLimits" {
 						maximum := int64(hostapi.MaxIntentCount)
 						if jname == "tokenBudget" {
@@ -465,7 +525,7 @@ func generateSchema(minor int) map[string]any {
 	}
 	names := make([]string, 0, len(dtos))
 	for name := range dtos {
-		if (legacy && v11DTOs[name]) || (minor < 2 && v12DTOs[name]) || (minor < 3 && v13DTOs[name]) || (minor < 4 && v14DTOs[name]) {
+		if (legacy && v11DTOs[name]) || (minor < 2 && v12DTOs[name]) || (minor < 3 && v13DTOs[name]) || (minor < 4 && v14DTOs[name]) || (minor < 5 && v15DTOs[name]) {
 			continue
 		}
 		names = append(names, name)
@@ -475,6 +535,9 @@ func generateSchema(minor int) map[string]any {
 		define(dtos[name])
 	}
 	unsupported := hostapi.UnsupportedCapabilities()
+	if minor < 5 {
+		unsupported[hostapi.CapRecoveryChild] = hostapi.LegacyRecoveryChildReason
+	}
 	if minor < 3 {
 		// Frozen v1.0, v1.1 and v1.2 schemas listed HP-P2 capabilities as unsupported.
 		unsupported[hostapi.CapReceiptsDurable] = "HP-P2: durable admission receipts"
@@ -497,8 +560,8 @@ func generateSchema(minor int) map[string]any {
 	for _, name := range unsupportedNames {
 		unsupportedList = append(unsupportedList, map[string]string{"name": name, "reason": unsupported[name]})
 	}
-	id := [...]string{hostapi.SchemaID, hostapi.SchemaV11ID, hostapi.SchemaV12ID, hostapi.SchemaV13ID, hostapi.SchemaV14ID}[minor]
-	version := [...]string{"1.0", "1.1", "1.2", "1.3", "1.4"}[minor]
+	id := [...]string{hostapi.SchemaID, hostapi.SchemaV11ID, hostapi.SchemaV12ID, hostapi.SchemaV13ID, hostapi.SchemaV14ID, hostapi.SchemaV15ID}[minor]
+	version := [...]string{"1.0", "1.1", "1.2", "1.3", "1.4", "1.5"}[minor]
 	transports := []string{hostapi.TransportEmbedded}
 	durability := []string{hostapi.ReceiptDurabilityProcess}
 	if minor >= 3 {

@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -640,9 +641,9 @@ func (s *Store) ReserveHostReceiptWithContinuity(ctx context.Context, rec HostCo
 		if _, err := conn.ExecContext(ctx, `INSERT INTO host_command_receipts(
 				namespace, command_id, principal_id, workspace_id, method, intent_digest,
 				phase, session_id, run_id, run_epoch, outcome, result_json, error_json, disposition, created_at, updated_at)
-			VALUES(?, ?, ?, ?, ?, ?, 'reserved', ?, NULL, 0, NULL, NULL, NULL, '', ?, ?)`,
+			VALUES(?, ?, ?, ?, ?, ?, 'reserved', ?, ?, ?, NULL, ?, NULL, '', ?, ?)`,
 			rec.Namespace, rec.CommandID, rec.PrincipalID, rec.WorkspaceID, rec.Method, rec.IntentDigest,
-			nullIfEmpty(rec.SessionID), at, at); err != nil {
+			nullIfEmpty(rec.SessionID), nullIfEmpty(rec.RunID), rec.RunEpoch, nullIfEmpty(rec.ResultJSON), at, at); err != nil {
 			return err
 		}
 		seq, err := bumpHostNamespaceSeqIn(ctx, conn, rec.Namespace, minSeq)
@@ -734,9 +735,54 @@ func CheckHostReceiptAdmissionIn(
 	return nil
 }
 
-// cleanReceiptPredicate selects terminal receipts with no unresolved duty: the only rows reclaim may
-// ever delete (and only once their namespace is retired).
-const cleanReceiptPredicate = `phase IN ('settled', 'rejected', 'tombstone') AND disposition NOT IN ('outcome_unknown', 'cleanup_pending')`
+// NativeCommandID deterministically binds native recovery to the original Host
+// intent and its authenticated principal, logical namespace and DB incarnation.
+// The receipt's workspace identity is independently checked by the caller.
+func NativeCommandID(rec HostCommandReceipt, dbIncarnation string) string {
+	h := sha256.New()
+	h.Write([]byte("lc.d10.nativecmd.v1\x00"))
+	var length [8]byte
+	for _, field := range []string{rec.PrincipalID, dbIncarnation, rec.Namespace, rec.CommandID, rec.Method, rec.IntentDigest} {
+		binary.BigEndian.PutUint64(length[:], uint64(len(field)))
+		h.Write(length[:])
+		h.Write([]byte(field))
+	}
+	return "hcmd_" + hex.EncodeToString(h.Sum(nil))[:48]
+}
+
+// cleanReceiptPredicate selects terminal receipts with no unresolved duty.
+// Workspace receipts additionally protect the successful H1 for the current
+// tuple until its unique native grant is consumed. Global Control stores share
+// the reclaim algorithm but do not own the native recovery tables.
+func cleanReceiptPredicate(ctx context.Context, q rowQuerier, alias string) (string, error) {
+	qual := alias + "."
+	predicate := qual + "phase IN ('settled', 'rejected', 'tombstone') AND " + qual + "disposition NOT IN ('outcome_unknown', 'cleanup_pending')"
+	var workspace bool
+	if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='child_recovery_grants')`).Scan(&workspace); err != nil {
+		return "", err
+	}
+	if !workspace {
+		return predicate, nil
+	}
+	// Protect a live, unconsumed H1 even after an explicit acknowledgement
+	// moved it to a tombstone. Rejected attempts and ordinary tombstones do
+	// not own the grant. Old successful rows without the private binding
+	// use the tuple; new binding envelopes must identify the native grant.
+	return predicate + ` AND NOT (` + qual + `method='recovery.child.authorize'
+		AND ` + qual + `result_json IS NOT NULL AND ` + qual + `error_json IS NULL
+		AND ((` + qual + `phase='settled' AND ` + qual + `outcome='succeeded')
+		  OR (` + qual + `phase='tombstone' AND ` + qual + `outcome IN ('acknowledged_outcome_unknown', 'acknowledged_succeeded')))
+		AND EXISTS (
+			SELECT 1 FROM child_recovery_grants g JOIN sessions s ON s.id=g.child_id
+			WHERE g.child_id=` + qual + `session_id AND g.previous_run=` + qual + `run_id
+			  AND g.previous_epoch=` + qual + `run_epoch AND s.current_run_id=g.previous_run AND s.run_epoch=g.previous_epoch
+			  AND s.status <> 'closed'
+			  AND CASE WHEN json_valid(` + qual + `result_json)
+			    THEN COALESCE(json_extract(` + qual + `result_json, '$.Native'), g.command_id) = g.command_id
+			    ELSE 1 END
+			  AND NOT EXISTS (SELECT 1 FROM child_recovery_commands c WHERE c.command_id=g.command_id)
+		))`, nil
+}
 
 // reclaimStoreCapacityIn frees exactly enough rows for one admission when the store-wide bound is
 // reached. It never deletes an unresolved row or a row of an active namespace:
@@ -765,6 +811,10 @@ func reclaimStoreCapacityIn(
 			return err
 		}
 	}
+	predicate, err := cleanReceiptPredicate(ctx, conn, "r")
+	if err != nil {
+		return err
+	}
 	skipped := map[string]bool{}
 	for {
 		var total int
@@ -778,7 +828,7 @@ func reclaimStoreCapacityIn(
 		res, err := conn.ExecContext(ctx, `DELETE FROM host_command_receipts WHERE rowid IN (
 			SELECT r.rowid FROM host_command_receipts r
 			JOIN host_command_namespaces n ON n.namespace = r.namespace
-			WHERE n.status = 'retired' AND r.`+cleanReceiptPredicate+`
+			WHERE n.status = 'retired' AND `+predicate+`
 			ORDER BY r.updated_at ASC, r.rowid ASC
 			LIMIT ?)`, need)
 		if err != nil {
@@ -815,11 +865,18 @@ func reclaimStoreCapacityIn(
 
 // hostReclaimCandidatesIn lists active namespaces holding clean (reclaimable) rows, heaviest first,
 // then oldest, then by name (deterministic victim order).
-func hostReclaimCandidatesIn(ctx context.Context, conn rowsQuerier) ([]HostCommandNamespace, error) {
+func hostReclaimCandidatesIn(ctx context.Context, conn interface {
+	rowsQuerier
+	rowQuerier
+}) ([]HostCommandNamespace, error) {
+	predicate, err := cleanReceiptPredicate(ctx, conn, "r")
+	if err != nil {
+		return nil, err
+	}
 	rows, err := conn.QueryContext(ctx, `SELECT n.namespace, n.principal_id, n.workspace_id, n.status, n.created_at, COALESCE(n.retired_at, ''), COUNT(r.rowid) AS clean
 		FROM host_command_namespaces n
 		JOIN host_command_receipts r ON r.namespace = n.namespace
-		WHERE n.status = 'active' AND r.`+cleanReceiptPredicate+`
+		WHERE n.status = 'active' AND `+predicate+`
 		GROUP BY n.namespace
 		ORDER BY clean DESC, n.created_at ASC, n.namespace ASC`)
 	if err != nil {
@@ -1359,20 +1416,23 @@ func (s *Store) ReconcileOrphanedHostReceipts(ctx context.Context) (int, error) 
 // CompactRetiredHostReceipts compacts settled/rejected receipts in retired namespaces beyond
 // keepRows into payload-free 'tombstone' rows that preserve the exact (namespace, command_id,
 // principal_id, workspace_id, method, intent_digest) replay fence. It NEVER touches 'reserved',
-// 'admitted', 'outcome_unknown', or 'cleanup_pending' receipts.
+// 'admitted', 'outcome_unknown', 'cleanup_pending', or live unconsumed H1 receipts.
 func (s *Store) CompactRetiredHostReceipts(ctx context.Context, keepRows int) (int, error) {
 	if keepRows < 0 {
 		keepRows = 0
 	}
 	compacted := 0
 	err := s.writeTx(ctx, func(conn *sql.Conn) error {
+		predicate, err := cleanReceiptPredicate(ctx, conn, "r")
+		if err != nil {
+			return err
+		}
 		at := now()
-		res, err := conn.ExecContext(ctx, `UPDATE host_command_receipts
+		res, err := conn.ExecContext(ctx, `UPDATE host_command_receipts AS r
 			SET phase = 'tombstone', result_json = NULL, error_json = NULL, updated_at = ?
-			WHERE phase IN ('settled', 'rejected')
-			  AND disposition NOT IN ('outcome_unknown', 'cleanup_pending')
-			  AND namespace IN (SELECT namespace FROM host_command_namespaces WHERE status = 'retired')
-			  AND (namespace, command_id) NOT IN (
+			WHERE r.phase IN ('settled', 'rejected') AND `+predicate+`
+			  AND r.namespace IN (SELECT namespace FROM host_command_namespaces WHERE status = 'retired')
+			  AND (r.namespace, r.command_id) NOT IN (
 				SELECT namespace, command_id FROM host_command_receipts
 				WHERE phase IN ('settled', 'rejected')
 				ORDER BY updated_at DESC LIMIT ?
@@ -1544,19 +1604,17 @@ func pruneRetiredHostReceiptsIn(ctx context.Context, conn *sql.Conn, maxRetiredR
 	if maxRetiredNamespaces < 0 {
 		maxRetiredNamespaces = 0
 	}
-	resRec, err := conn.ExecContext(ctx, `DELETE FROM host_command_receipts
-		WHERE phase IN ('settled', 'rejected', 'tombstone')
-		  AND disposition NOT IN ('outcome_unknown', 'cleanup_pending')
-		  AND namespace IN (SELECT namespace FROM host_command_namespaces WHERE status = 'retired')
-		  AND rowid NOT IN (
-			SELECT r2.rowid FROM host_command_receipts r2
-			JOIN host_command_namespaces n2 ON n2.namespace = r2.namespace
-			WHERE n2.status = 'retired'
-			  AND r2.phase IN ('settled', 'rejected', 'tombstone')
-			  AND r2.disposition NOT IN ('outcome_unknown', 'cleanup_pending')
-			ORDER BY r2.updated_at DESC, r2.rowid DESC
-			LIMIT ?
-		  )`, maxRetiredReceipts)
+	predicate, err := cleanReceiptPredicate(ctx, conn, "r")
+	if err != nil {
+		return 0, 0, err
+	}
+	resRec, err := conn.ExecContext(ctx, `WITH reclaimable AS (
+			SELECT r.rowid, ROW_NUMBER() OVER (ORDER BY r.updated_at DESC, r.rowid DESC) AS keep
+			FROM host_command_receipts r
+			JOIN host_command_namespaces n ON n.namespace=r.namespace
+			WHERE n.status='retired' AND `+predicate+`
+		)
+		DELETE FROM host_command_receipts WHERE rowid IN (SELECT rowid FROM reclaimable WHERE keep > ?)`, maxRetiredReceipts)
 	if err != nil {
 		return 0, 0, err
 	}

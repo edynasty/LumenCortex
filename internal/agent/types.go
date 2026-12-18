@@ -390,6 +390,24 @@ type stepRecord struct {
 	Window *windowSummary `json:"window,omitempty"`
 	// Projection describes the request that answered the step; nil for records written before it existed.
 	Projection *PromptProjection `json:"projection,omitempty"`
+	// ContextBudget describes only the answered attempt. Older steps omit it.
+	ContextBudget *ContextBudget `json:"contextBudget,omitempty"`
+}
+
+// ContextBudget is the numeric budget ledger of an answered main request. It excludes all
+// model/provider identifiers, raw prompt content, and provider-private echo fields.
+type ContextBudget struct {
+	Version         int    `json:"version"`
+	ContextLimit    int    `json:"contextLimit"`
+	LimitSource     string `json:"limitSource"`
+	OutputReserve   int    `json:"outputReserve"`
+	EffectiveMargin int    `json:"effectiveMargin"`
+	UsableLimit     int    `json:"usableLimit"`
+	WindowStartSeq  int64  `json:"windowStartSeq"`
+	System          int    `json:"system"`
+	State           int    `json:"state"`
+	Tools           int    `json:"tools"`
+	History         int    `json:"history"`
 }
 
 // PromptProjection describes the request that answered one recorded step: the projection that was

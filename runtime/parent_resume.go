@@ -12,6 +12,12 @@ func (c *subagentController) RecoveryPlan(ctx context.Context, after string) (an
 	return c.supervisor.engine.store.ParentRecoveryPlan(ctx, c.parentID, after)
 }
 
+type NativeChildRecoveryPlanEntry = session.NativeChildRecoveryPlanEntry
+
+func (e *Engine) NativeChildRecoveryPlan(ctx context.Context, parentID, after string) ([]NativeChildRecoveryPlanEntry, error) {
+	return e.store.NativeChildRecoveryPlan(ctx, parentID, after)
+}
+
 // Resume is deliberately not RecoverNativeChild: a model neither speaks for the
 // Host nor owns an idle parent. No callback, tool argument or persisted hint
 // can create a live parent Run or supply a Host grant.

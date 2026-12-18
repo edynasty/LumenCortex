@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -19,6 +20,112 @@ import (
 	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/runtime"
 )
+
+// TestP3CHandshakeProjection checks both discovery and dispatch, including
+// the unsupported placeholder older clients already depended upon.
+func TestP3CHandshakeProjection(t *testing.T) {
+	gate := host.NewGrantGate(hostapi.SupportedCapabilities(), nil)
+	if hostapi.WireProtocolVersion != "1.0" {
+		t.Fatal(hostapi.WireProtocolVersion)
+	}
+	for minor := 0; minor <= 5; minor++ {
+		want := max(1, minor)
+		offered := ipcVersion(minor)
+		req := httptest.NewRequest("POST", "http://"+ExpectedIPCHost+"/host/handshake", nil)
+		got, e := negotiatedIPCMinor(req, nil, &offered)
+		if e != nil || got != want {
+			t.Fatalf("offer %s: %d %v", offered, got, e)
+		}
+		visible := map[string]hostapi.CapabilityStatus{}
+		for _, c := range daemonHandshakeCapabilities(gate, got) {
+			if _, ok := visible[c.Name]; ok {
+				t.Fatalf("duplicate capability %s", c.Name)
+			}
+			visible[c.Name] = c
+			if got < 5 && hostapi.IsV15AddedCapability(c.Name) {
+				t.Errorf("legacy %d advertised %s", minor, c.Name)
+			}
+		}
+		old, ok := visible[hostapi.CapRecoveryChild]
+		if !ok || got < 5 && (old.Supported || old.Permitted || old.Reason != hostapi.LegacyRecoveryChildReason) || got == 5 && !old.Usable() {
+			t.Fatalf("minor %d: %+v", minor, old)
+		}
+		for _, m := range hostapi.Catalog() {
+			if m.Since != "1.5" {
+				continue
+			}
+			if hostapi.MethodAvailableAt(m, got) != (got == 5) || got == 5 && !visible[m.Capability].Usable() {
+				t.Errorf("wrong exposure %s for minor %d", m.Name, got)
+			}
+		}
+	}
+}
+
+// A decision read cannot implicitly create, repair or fence continuity.
+// Exercise the real global SQLite authority, both before and after rotation.
+func TestP3CDecisionProofIsReadOnly(t *testing.T) {
+	ctx := context.Background()
+	g, err := OpenGlobalReceiptStoreForAdmin(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer g.Close()
+	ns, err := g.EnsureActiveNamespace(ctx, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := host.WorkspaceContinuityInfo{Namespace: ns.Namespace, PrincipalID: "owner", WorkspaceID: "workspace", StoreID: "store", DBIncarnation: "db"}
+	seq, err := g.BeginReserve(ctx, info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info.CurrentSeq = seq
+	if err := g.ConfirmReserve(ctx, info, seq); err != nil {
+		t.Fatal(err)
+	}
+	check := func() {
+		t.Helper()
+		before, after := int64(0), int64(0)
+		if err := g.db.QueryRowContext(ctx, "SELECT total_changes()").Scan(&before); err != nil {
+			t.Fatal(err)
+		}
+		if !g.ReadWorkspaceProof(ctx, info) {
+			t.Fatal("lost authorized historical binding")
+		}
+		bad := info
+		bad.PrincipalID = "another"
+		if g.ReadWorkspaceProof(ctx, bad) {
+			t.Fatal("cross-principal proof")
+		}
+		bad = info
+		bad.DBIncarnation = "changed"
+		if g.ReadWorkspaceProof(ctx, bad) {
+			t.Fatal("changed workspace proof")
+		}
+		bad = info
+		bad.CurrentSeq = 0
+		if g.ReadWorkspaceProof(ctx, bad) {
+			t.Fatal("uncommitted proof")
+		}
+		if !g.ReadWorkspaceProof(ctx, info) {
+			t.Fatal("query mutated a valid binding")
+		}
+		if err := g.db.QueryRowContext(ctx, "SELECT total_changes()").Scan(&after); err != nil || before != after {
+			t.Fatalf("global proof wrote rows: %d -> %d, %v", before, after, err)
+		}
+	}
+	check()
+	g.SetRetentionPolicy(session.HostReceiptRetentionPolicy{MaxRetiredNamespaces: 1})
+	for range 3 {
+		if _, err := g.RotateNamespace(ctx, "owner"); err != nil {
+			t.Fatal(err)
+		}
+		check()
+	}
+	if _, _, err := g.Verify(ctx, info); !errors.Is(err, session.ErrHostNamespacePruned) {
+		t.Fatalf("fixture did not exercise pruned continuity: %v", err)
+	}
+}
 
 func TestUnifiedIPCVersionStaysPinnedAcrossHandshakesAndCalls(t *testing.T) {
 	h := newIPCTestHarness(t, nil)

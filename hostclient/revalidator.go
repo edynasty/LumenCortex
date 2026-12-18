@@ -65,6 +65,69 @@ type MembershipConfirmation struct {
 	Absent  []string
 }
 
+// ConfirmSessionMembership issues one versioned query for this client's already attached workspace.
+func (c *Client) ConfirmSessionMembership(ctx context.Context, req hostapi.SessionMembershipConfirmRequest) (hostapi.SessionMembershipConfirmResponse, error) {
+	var zero hostapi.SessionMembershipConfirmResponse
+	if major, minor, err := hostapi.ParseVersion(c.handshake.HostAPI); err != nil || major != hostapi.APIMajor || minor < 5 {
+		return zero, hostapi.NewError(hostapi.CodeNotSupported, "membership confirmation requires Host API 1.5")
+	}
+	for _, cap := range []string{hostapi.CapSessionsConfirmMembership, hostapi.CapSessionsRead} {
+		if err := c.require(cap); err != nil {
+			return zero, err
+		}
+	}
+	if err := req.Validate(); err != nil {
+		return zero, err
+	}
+	if workspaceID := c.Workspace().WorkspaceID; (workspaceID != "" || c.handshake.Transport != hostapi.TransportDaemon) && req.Scope.WorkspaceID != workspaceID {
+		return zero, hostapi.NewError(hostapi.CodeNotFound, "the workspace is not served here")
+	}
+	return callAs[hostapi.SessionMembershipConfirmResponse](ctx, c, hostapi.MethodSessionConfirmMembership, req)
+}
+
+// NewConfirmMembershipAdapter returns nil on a route without both usable capabilities.
+// A batch is checked in full before any individual presence or absence can be published.
+func NewConfirmMembershipAdapter(client *Client) MembershipConfirmFunc {
+	if client == nil || (client.Workspace().WorkspaceID == "" && client.handshake.Transport != hostapi.TransportDaemon) {
+		return nil
+	}
+	if major, minor, err := hostapi.ParseVersion(client.handshake.HostAPI); err != nil || major != hostapi.APIMajor || minor < 5 ||
+		!client.Capability(hostapi.CapSessionsConfirmMembership).Usable() || !client.Capability(hostapi.CapSessionsRead).Usable() {
+		return nil
+	}
+	return func(ctx context.Context, workspaceID string, ids []string) (MembershipConfirmation, error) {
+		got, err := client.ConfirmSessionMembership(ctx, hostapi.SessionMembershipConfirmRequest{
+			Scope: hostapi.Scope{WorkspaceID: workspaceID}, SessionIDs: ids,
+		})
+		if err != nil {
+			return MembershipConfirmation{}, err
+		}
+		bad := func() (MembershipConfirmation, error) {
+			return MembershipConfirmation{}, hostapi.NewError(hostapi.CodeInternal, "invalid membership confirmation response")
+		}
+		if got.WorkspaceID != workspaceID || len(got.Entries) != len(ids) {
+			return bad()
+		}
+		out := MembershipConfirmation{Present: make(map[string]string)}
+		for i, entry := range got.Entries {
+			if entry.SessionID != ids[i] || (entry.Status == hostapi.MembershipPresent) != (entry.ResourceRevision != "") {
+				return bad()
+			}
+			switch entry.Status {
+			case hostapi.MembershipPresent:
+				out.Present[entry.SessionID] = entry.ResourceRevision
+			case hostapi.MembershipAbsent:
+				out.Absent = append(out.Absent, entry.SessionID)
+			case hostapi.MembershipFenced, hostapi.MembershipUnknown:
+				// Unresolved; never publish removal.
+			default:
+				return bad()
+			}
+		}
+		return out, nil
+	}
+}
+
 // MembershipConfirmFunc checks list membership of ids with one bounded authoritative request,
 // in the same workspace and list scope and with the same client authority as ListMembership.
 // Its error means the whole request failed and is handled like a ListMembership error,
@@ -180,6 +243,7 @@ func NewRevalidator(cfg RevalidatorConfig) *Revalidator {
 	if cfg.MaxConfirmationsPerRequest <= 0 {
 		cfg.MaxConfirmationsPerRequest = DefaultMaxConfirmationsPerRequest
 	}
+	cfg.MaxConfirmationsPerRequest = min(cfg.MaxConfirmationsPerRequest, hostapi.MaxMembershipConfirmIDs)
 	generation := cfg.Reconciler
 	if generation == nil {
 		generation = NewReconciler(nil, nil)
@@ -568,6 +632,9 @@ func (v *Revalidator) scanPage(ctx context.Context, gen *viewGeneration, w *memb
 	if stitched {
 		for sid, rev := range w.applied {
 			if _, ok := next[sid]; !ok {
+				if len(next) >= v.cfg.MaxMembershipEntries {
+					return true, false, hostapi.NewError(hostapi.CodeCapacityExceeded, "membership view with held entries exceeds local entry budget")
+				}
 				next[sid] = rev
 				if held == nil {
 					held = make(map[string]struct{})

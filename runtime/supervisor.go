@@ -230,6 +230,9 @@ func (s *RunSupervisor) start(ctx context.Context, sessionID string, opts AgentO
 	}
 	if opts.recovery != nil {
 		opts, err = s.engine.admitChildRecovery(ctx, sessionID, opts)
+		if err == nil && opts.recoveryRevision != "" {
+			ctx = session.WithRecoveryRevision(ctx, *opts.recovery, opts.recoveryRevision)
+		}
 	} else {
 		opts, err = s.engine.admitCognitionRun(ctx, sessionID, opts)
 	}

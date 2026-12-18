@@ -4,9 +4,76 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 )
+
+// The newest observation deliberately has a lexicographically smaller key.
+// Two distinct reviews with the same expectation must not both append.
+func TestChildInspectionReviewLatestInsertionCAS(t *testing.T) {
+	ctx := context.Background()
+	s, child := inspectorFixture(t)
+	peer, err := Open(filepath.Dir(s.Path()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer peer.Close()
+	sub, err := s.NativeChildSubject(ctx, "p", child)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := ChildInspectionCommand{CommandID: "zz-old", RunID: sub.RunID, RunEpoch: sub.RunEpoch, ExecutionID: "witnessed-write", SubjectRevision: sub.Revision}
+	calls := 0
+	old, err := s.InspectChild(ctx, "p", child, cmd, fixedObserver(&calls))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd.CommandID = "aa-new"
+	latest, err := s.InspectChild(ctx, "p", child, cmd, fixedObserver(&calls))
+	if err != nil || calls != 2 || old.EvidenceDigest == latest.EvidenceDigest {
+		t.Fatalf("independent inspections: %+v, %+v; calls %d, error %v", old, latest, calls, err)
+	}
+	read, current, err := s.NativeChildInspectionWithCurrent(ctx, "p", child, sub.RunID, sub.RunEpoch, old.CommandID, sub.Revision)
+	if err != nil || read.CommandID != old.CommandID || current.LatestInspectionID == nil || *current.LatestInspectionID != latest.CommandID || current.ReviewSatisfied {
+		t.Fatalf("wrong same-cut current record: %+v %+v %v", read, current, err)
+	}
+	review := ChildInspectionReview{CommandID: "review-outdated", RunID: sub.RunID, RunEpoch: sub.RunEpoch, InspectionID: old.CommandID, Disposition: InspectDisposeAck, SubjectRevision: sub.Revision}
+	if _, err := s.ReviewChildInspectionCAS(ctx, "p", child, review, cmd.ExecutionID, old.EvidenceDigest, nil); !errors.Is(err, ErrChildSubjectChanged) {
+		t.Fatalf("old inspection was not refused: %v", err)
+	}
+	review.InspectionID = latest.CommandID
+	if _, err := s.ReviewChildInspectionCAS(ctx, "p", child, review, cmd.ExecutionID, old.EvidenceDigest, nil); !errors.Is(err, ErrChildSubjectChanged) {
+		t.Fatalf("wrong evidence digest was not refused: %v", err)
+	}
+	ready := make(chan struct{})
+	results := make(chan error, 2)
+	for i, store := range []*Store{s, peer} {
+		c := review
+		c.CommandID = fmt.Sprintf("review-%d", i)
+		go func() {
+			<-ready
+			_, err := store.ReviewChildInspectionCAS(ctx, "p", child, c, cmd.ExecutionID, latest.EvidenceDigest, nil)
+			results <- err
+		}()
+	}
+	close(ready)
+	accepted, stale := 0, 0
+	for range 2 {
+		switch err := <-results; {
+		case err == nil:
+			accepted++
+		case errors.Is(err, ErrChildSubjectChanged):
+			stale++
+		default:
+			t.Fatal(err)
+		}
+	}
+	current, err = s.NativeChildCurrentEffect(ctx, "p", child, sub.RunID, sub.RunEpoch, cmd.ExecutionID)
+	if accepted != 1 || stale != 1 || err != nil || !current.ReviewSatisfied {
+		t.Fatalf("accepted %d, stale %d; later read %+v %v", accepted, stale, current, err)
+	}
+}
 
 // inspectorFixture is an interrupted native child with one unknown effect carrying a witness, admitted before the crash.
 func inspectorFixture(t *testing.T) (*Store, string) {

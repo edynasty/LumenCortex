@@ -1138,6 +1138,13 @@ func TestLoopFailoverTraceAcrossStepsAndHealth(t *testing.T) {
 		if rec.ModelRef != b {
 			t.Fatalf("step %d answered by %s, want %s", step, rec.ModelRef, b)
 		}
+		budget := rec.ContextBudget
+		if budget == nil || budget.Version != 1 || budget.ContextLimit != loop.Models[b].Context ||
+			budget.UsableLimit != budget.ContextLimit-budget.OutputReserve-budget.EffectiveMargin ||
+			budget.System+budget.State+budget.Tools+budget.History != rec.Window.Tokens ||
+			budget.History < 0 || budget.LimitSource != "configured" {
+			t.Fatalf("step %d budget does not describe answered fallback: %+v, window %+v", step, budget, rec.Window)
+		}
 	}
 	second := store.steps[2].(stepRecord)
 	var in candidatesInputs

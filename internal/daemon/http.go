@@ -365,7 +365,7 @@ func (s *IPCServer) handleRPC(w http.ResponseWriter, r *http.Request, client *Au
 	}()
 
 	var ns string
-	if s.cfg.NamespaceForClient != nil {
+	if s.cfg.NamespaceForClient != nil && !(m.Since == "1.5" && m.Kind == hostapi.KindQuery) {
 		ns = s.cfg.NamespaceForClient(client.ClientID, wsID)
 	}
 	cc := &host.CallContext{
@@ -826,10 +826,37 @@ func (s *IPCServer) defaultHandshake(_ context.Context, client *AuthenticatedCli
 	}, nil, nil
 }
 
+// ReadWorkspaceProof is the non-mutating sibling of Verify for historical
+// decision reads. A query must neither install a new continuity binding nor
+// repair or fence an existing one. A pruned proof is history-only.
+func (g *GlobalReceiptStore) ReadWorkspaceProof(ctx context.Context, info host.WorkspaceContinuityInfo) bool {
+	if g == nil || info.CurrentSeq < 1 || info.Namespace == "" || info.PrincipalID == "" || info.WorkspaceID == "" || info.DBIncarnation == "" || info.StoreID == "" {
+		return false
+	}
+	var matches int
+	err := g.db.QueryRowContext(ctx, `SELECT EXISTS(
+ SELECT 1 FROM host_command_namespaces n JOIN workspace_receipt_continuity w
+   ON w.namespace=n.namespace AND w.principal_id=n.principal_id
+ WHERE n.namespace=?1 AND n.status IN ('active','retired') AND n.principal_id=?2
+   AND w.workspace_id=?3 AND w.store_id=?4 AND w.db_incarnation=?5 AND w.status='active'
+   AND w.committed_seq=?6 AND w.pending_seq<=?6
+ UNION ALL
+ SELECT 1 FROM pruned_workspace_receipt_continuity p
+ WHERE p.namespace=?1 AND p.principal_id=?2 AND p.workspace_id=?3
+   AND p.store_id=?4 AND p.db_incarnation=?5 AND p.min_seq<=?6
+   AND NOT EXISTS (SELECT 1 FROM host_command_namespaces WHERE namespace=?1)
+ )`, info.Namespace, info.PrincipalID, info.WorkspaceID, info.StoreID, info.DBIncarnation, info.CurrentSeq).Scan(&matches)
+	return err == nil && matches == 1
+}
+
 func daemonHandshakeCapabilities(gate *host.GrantGate, minor int) []hostapi.CapabilityStatus {
 	var out []hostapi.CapabilityStatus
 	for _, name := range hostapi.SupportedCapabilities() {
-		if (minor < 3 && hostapi.IsV13AddedCapability(name)) ||
+		if minor < 5 && name == hostapi.CapRecoveryChild {
+			out = append(out, hostapi.CapabilityStatus{Name: name, Reason: hostapi.LegacyRecoveryChildReason})
+			continue
+		}
+		if (minor < 5 && hostapi.IsV15AddedCapability(name)) || (minor < 3 && hostapi.IsV13AddedCapability(name)) ||
 			(minor < 4 && hostapi.IsV14AddedCapability(name)) ||
 			(minor < 2 && name == hostapi.CapStartRefusals) {
 			continue

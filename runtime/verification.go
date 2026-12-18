@@ -751,6 +751,87 @@ type CoverageView struct {
 	Missing   []string `json:"missing,omitempty"`
 }
 
+type VerificationClaimsObservation struct {
+	Required  int  `json:"required"`
+	Confirmed int  `json:"confirmed"`
+	Stale     int  `json:"stale"`
+	Unsettled int  `json:"unsettled"`
+	Rejected  int  `json:"rejected"`
+	Complete  bool `json:"complete"`
+}
+
+type VerificationObservation struct {
+	Cut          string                        `json:"-"`
+	RecordStatus string                        `json:"recordStatus"`
+	UpdatedAt    *time.Time                    `json:"updatedAt,omitempty"`
+	Freshness    string                        `json:"freshness"`
+	Claims       VerificationClaimsObservation `json:"claims"`
+	VerifiedNow  *bool                         `json:"verifiedNow"`
+}
+
+func projectVerificationObservation(state taskstate.State, fingerprint string) VerificationObservation {
+	c := state.ClaimCoverage(fingerprint)
+	out := VerificationObservation{RecordStatus: "unknown", Freshness: "unknown",
+		Claims: VerificationClaimsObservation{c.Required, c.Confirmed, c.Stale, c.Unsettled, c.Rejected, c.Complete()}}
+	if !out.Claims.Complete {
+		verified := false
+		out.VerifiedNow = &verified
+	}
+	if record := state.Verification; record != nil {
+		out.RecordStatus = contextCode(record.Status, "passed", "failed", "unknown", "error", "spec_unapproved")
+		out.UpdatedAt = contextPoint(record.UpdatedAt)
+		if record.Fingerprint != "" && fingerprint != "" {
+			out.Freshness = "stale"
+			if record.Fingerprint == fingerprint {
+				out.Freshness = "current"
+			}
+		}
+		switch {
+		case out.RecordStatus == "failed" || out.RecordStatus == "error" || out.RecordStatus == "spec_unapproved" ||
+			out.Freshness == "stale" || !out.Claims.Complete:
+			verified := false
+			out.VerifiedNow = &verified
+		case out.RecordStatus == "passed" && out.Freshness == "current":
+			verified := true
+			out.VerifiedNow = &verified
+		}
+	}
+	return out
+}
+
+// ObserveVerification never reruns verification. Bracket the external fingerprint read with
+// the current durable task/run identity and fail on non-monotonic evidence that cannot be pinned.
+func (e *Engine) ObserveVerification(ctx context.Context, id string) (VerificationObservation, error) {
+	if err := e.runtimeEventAccess(ctx, id); err != nil {
+		return VerificationObservation{}, err
+	}
+	current, err := e.store.ReadContextVerificationBasis(ctx, id)
+	if err != nil {
+		return VerificationObservation{}, err
+	}
+	state, err := taskstate.Decode(current.Task.Version, current.Task.JSON)
+	if err != nil {
+		return VerificationObservation{}, err
+	}
+	fingerprint, err := e.workspaceFingerprint(ctx, id)
+	if err != nil {
+		return VerificationObservation{}, err
+	}
+	after, err := e.store.ReadContextVerificationBasis(ctx, id)
+	if err != nil {
+		return VerificationObservation{}, err
+	}
+	if current.Task.Version != after.Task.Version || current.RunID != after.RunID || current.RunEpoch != after.RunEpoch {
+		return VerificationObservation{}, ErrContextObservationDrift
+	}
+	out := projectVerificationObservation(state, fingerprint)
+	out.Cut = contextDigest(struct {
+		Version, Epoch   int64
+		Run, Fingerprint string
+	}{current.Task.Version, current.RunEpoch, current.RunID, fingerprint})
+	return out, ctx.Err()
+}
+
 // SessionVerification returns the session's last gate outcome and its current claim coverage.
 func (e *Engine) SessionVerification(ctx context.Context, sessionID string) (VerificationView, error) {
 	state, err := e.loadTaskState(ctx, sessionID)

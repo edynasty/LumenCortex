@@ -32,27 +32,30 @@ const (
 
 // ChildInspectionCommand names one unknown effect of a native child, pinned to its Run and epoch.
 type ChildInspectionCommand struct {
-	CommandID   string `json:"commandId"`
-	RunID       string `json:"runId"`
-	RunEpoch    int64  `json:"runEpoch"`
-	ExecutionID string `json:"executionId"`
+	SubjectRevision string `json:"-"`
+	CommandID       string `json:"commandId"`
+	RunID           string `json:"runId"`
+	RunEpoch        int64  `json:"runEpoch"`
+	ExecutionID     string `json:"executionId"`
 }
 
 // ChildInspectionReview is a host disposition of one committed inspection of the same child, Run and epoch.
 type ChildInspectionReview struct {
-	CommandID    string `json:"commandId"`
-	RunID        string `json:"runId"`
-	RunEpoch     int64  `json:"runEpoch"`
-	InspectionID string `json:"inspectionId"`
-	Disposition  string `json:"disposition"`
+	SubjectRevision string `json:"-"`
+	CommandID       string `json:"commandId"`
+	RunID           string `json:"runId"`
+	RunEpoch        int64  `json:"runEpoch"`
+	InspectionID    string `json:"inspectionId"`
+	Disposition     string `json:"disposition"`
 }
 
 // ChildInspectionQuery pages a child's inspections and reviews of one Run and epoch, keyset-ordered by command id.
 type ChildInspectionQuery struct {
-	RunID    string `json:"runId"`
-	RunEpoch int64  `json:"runEpoch"`
-	After    string `json:"after,omitempty"`
-	Limit    int    `json:"limit,omitempty"`
+	SubjectRevision string `json:"-"`
+	RunID           string `json:"runId"`
+	RunEpoch        int64  `json:"runEpoch"`
+	After           string `json:"after,omitempty"`
+	Limit           int    `json:"limit,omitempty"`
 }
 
 // ChildInspectionReceipt is the body-free projection of one inspection or review. It holds identifiers and digests only.
@@ -306,17 +309,19 @@ func validInspectionSummary(r ChildInspectionReceipt) bool {
 	return true
 }
 
+var ErrStoredInspectionCorrupt = errors.New("stored inspection receipt corrupted")
+
 // decodeReceipt reads a stored body strictly: known fields, a valid evidence digest, and the kind of its verb.
 func decodeReceipt(raw, verb string) (ChildInspectionReceipt, error) {
 	var r ChildInspectionReceipt
 	dec := json.NewDecoder(strings.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if len(raw) > maxInspectionReceipt || !json.Valid([]byte(raw)) || dec.Decode(&r) != nil || r.Kind != verb || r.InspectorVersion != InspectorVersion {
-		return ChildInspectionReceipt{}, fmt.Errorf("%w: malformed stored receipt", ErrInvalid)
+		return ChildInspectionReceipt{}, fmt.Errorf("%w: malformed stored receipt", ErrStoredInspectionCorrupt)
 	}
 	sealed, err := sealReceipt(r)
 	if err != nil || sealed.EvidenceDigest != r.EvidenceDigest {
-		return ChildInspectionReceipt{}, fmt.Errorf("%w: receipt digest mismatch", ErrInvalid)
+		return ChildInspectionReceipt{}, fmt.Errorf("%w: receipt digest mismatch", ErrStoredInspectionCorrupt)
 	}
 	return r, nil
 }
@@ -343,7 +348,7 @@ func storedReceipt(ctx context.Context, q rowQuerier, childID, commandID string)
 		return ChildInspectionReceipt{}, false, err
 	}
 	if r.CommandID != commandID || r.SessionID != childID || r.RunID != runID || r.CreatedAt != created {
-		return ChildInspectionReceipt{}, false, fmt.Errorf("%w: receipt columns disagree with its body", ErrInvalid)
+		return ChildInspectionReceipt{}, false, fmt.Errorf("%w: receipt columns disagree with its body", ErrStoredInspectionCorrupt)
 	}
 	return r, true, nil
 }
@@ -479,6 +484,12 @@ func (s *Store) InspectChild(ctx context.Context, parentID, childID string, c Ch
 		_ = snap.Rollback()
 		return ChildInspectionReceipt{}, err
 	}
+	if c.SubjectRevision != "" {
+		if err := s.checkNativeChildRevision(ctx, snap, parentID, st, c.RunID, c.RunEpoch, c.SubjectRevision); err != nil {
+			_ = snap.Rollback()
+			return ChildInspectionReceipt{}, err
+		}
+	}
 	stored, found, err := storedReceipt(ctx, snap, childID, c.CommandID)
 	if err != nil {
 		_ = snap.Rollback()
@@ -513,7 +524,7 @@ func (s *Store) InspectChild(ctx context.Context, parentID, childID string, c Ch
 	if err != nil {
 		return ChildInspectionReceipt{}, err
 	}
-	return s.commitInspection(ctx, parentID, childID, c.CommandID, r, fp)
+	return s.commitInspection(ctx, parentID, childID, c.CommandID, r, fp, c.SubjectRevision)
 }
 
 func tierOf(src ledgerSource) string {
@@ -532,12 +543,17 @@ func tierOf(src ledgerSource) string {
 
 // commitInspection rechecks the subject and the source in one write transaction and inserts the receipt. A source that changed
 // since sampling yields ErrInvalid and no receipt. A concurrent identical command returns the stored receipt.
-func (s *Store) commitInspection(ctx context.Context, parentID, childID, commandID string, r ChildInspectionReceipt, fingerprint string) (ChildInspectionReceipt, error) {
+func (s *Store) commitInspection(ctx context.Context, parentID, childID, commandID string, r ChildInspectionReceipt, fingerprint, revision string) (ChildInspectionReceipt, error) {
 	var out ChildInspectionReceipt
 	err := s.writeTx(ctx, func(conn *sql.Conn) error {
 		state, err := pin(ctx, conn, parentID, childID, r.RunID, r.RunEpoch)
 		if err != nil {
 			return err
+		}
+		if revision != "" {
+			if err := s.checkNativeChildRevision(ctx, conn, parentID, state, r.RunID, r.RunEpoch, revision); err != nil {
+				return err
+			}
 		}
 		if state.Status != "interrupted" {
 			return ErrInvalidTransition
@@ -577,7 +593,10 @@ ON CONFLICT(command_id) DO NOTHING`, commandID, childID, r.RunID, verbInspect, s
 			return nil
 		}
 		stored, found, err := storedReceipt(ctx, conn, childID, commandID)
-		if err != nil || !found {
+		if err != nil {
+			return err
+		}
+		if !found {
 			return fmt.Errorf("%w: command id names another command", ErrInvalid)
 		}
 		if !sameIntent(stored, r) {
@@ -595,6 +614,20 @@ ON CONFLICT(command_id) DO NOTHING`, commandID, childID, r.RunID, verbInspect, s
 // ReviewChildInspection records one host disposition of a committed inspection of the same child, Run and epoch. It names the
 // receipt it reviews and changes no execution, receipt or observation.
 func (s *Store) ReviewChildInspection(ctx context.Context, parentID, childID string, c ChildInspectionReview) (ChildInspectionReceipt, error) {
+	return s.reviewChildInspection(ctx, parentID, childID, c, "", "", nil)
+}
+
+// ReviewChildInspectionCAS compares the latest committed evidence and review
+// under the same writer that admits a new review. Nil expects no prior review.
+func (s *Store) ReviewChildInspectionCAS(ctx context.Context, parentID, childID string, c ChildInspectionReview, expectedExecutionID, expectedEvidenceDigest string, expectedReviewID *string) (ChildInspectionReceipt, error) {
+	if checkID("execution id", expectedExecutionID) != nil || !digestRE.MatchString(expectedEvidenceDigest) ||
+		(expectedReviewID != nil && checkID("expected review id", *expectedReviewID) != nil) {
+		return ChildInspectionReceipt{}, ErrInvalid
+	}
+	return s.reviewChildInspection(ctx, parentID, childID, c, expectedExecutionID, expectedEvidenceDigest, expectedReviewID)
+}
+
+func (s *Store) reviewChildInspection(ctx context.Context, parentID, childID string, c ChildInspectionReview, expectedExecutionID, expectedEvidenceDigest string, expectedReviewID *string) (ChildInspectionReceipt, error) {
 	if err := checkID("parent session id", parentID); err != nil {
 		return ChildInspectionReceipt{}, err
 	}
@@ -615,8 +648,14 @@ func (s *Store) ReviewChildInspection(ctx context.Context, parentID, childID str
 	}
 	var out ChildInspectionReceipt
 	err := s.writeTx(ctx, func(conn *sql.Conn) error {
-		if _, err := pin(ctx, conn, parentID, childID, c.RunID, c.RunEpoch); err != nil {
+		state, err := pin(ctx, conn, parentID, childID, c.RunID, c.RunEpoch)
+		if err != nil {
 			return err
+		}
+		if c.SubjectRevision != "" {
+			if err := s.checkNativeChildRevision(ctx, conn, parentID, state, c.RunID, c.RunEpoch, c.SubjectRevision); err != nil {
+				return err
+			}
 		}
 		stored, found, err := storedReceipt(ctx, conn, childID, c.CommandID)
 		if err != nil {
@@ -629,6 +668,9 @@ func (s *Store) ReviewChildInspection(ctx context.Context, parentID, childID str
 		if !ok || target.Kind != verbInspect || target.ParentID != parentID || target.RunID != c.RunID || target.RunEpoch != c.RunEpoch {
 			return ErrNotFound
 		}
+		if expectedExecutionID != "" && (target.ExecutionID != expectedExecutionID || target.EvidenceDigest != expectedEvidenceDigest) {
+			return ErrChildSubjectChanged
+		}
 		want := ChildInspectionReceipt{Kind: verbReview, CommandID: c.CommandID, SessionID: childID, ParentID: parentID,
 			RunID: c.RunID, RunEpoch: c.RunEpoch, InspectionID: c.InspectionID, Disposition: c.Disposition,
 			ExecutionID: target.ExecutionID, InspectorVersion: InspectorVersion}
@@ -638,6 +680,15 @@ func (s *Store) ReviewChildInspection(ctx context.Context, parentID, childID str
 			}
 			out = stored
 			return nil
+		}
+		if expectedExecutionID != "" {
+			current, err := childCurrentEffectIn(ctx, conn, parentID, childID, c.RunID, c.RunEpoch, expectedExecutionID)
+			if err != nil {
+				return err
+			}
+			if current.LatestInspectionID == nil || *current.LatestInspectionID != c.InspectionID || !sameOptionalID(current.LatestReviewID, expectedReviewID) {
+				return ErrChildSubjectChanged
+			}
 		}
 		r := want
 		r.Decision, r.Reason, r.Observation = target.Decision, target.Reason, target.Observation
@@ -662,6 +713,251 @@ func (s *Store) ReviewChildInspection(ctx context.Context, parentID, childID str
 		return ChildInspectionReceipt{}, err
 	}
 	return out, nil
+}
+
+func sameOptionalID(a, b *string) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+// ChildCurrentEffect is derived from the latest inserted records, not page key order.
+type ChildCurrentEffect struct {
+	ExecutionID        string
+	LatestInspectionID *string
+	LatestReviewID     *string
+	LatestDisposition  string
+	ReviewSatisfied    bool
+}
+
+func childCurrentEffectIn(ctx context.Context, q rowQuerier, parentID, childID, runID string, epoch int64, executionID string) (ChildCurrentEffect, error) {
+	src, err := loadSource(ctx, q, childID, executionID)
+	if err != nil {
+		return ChildCurrentEffect{}, err
+	}
+	if src.Outcome != "outcome_unknown" {
+		return ChildCurrentEffect{}, ErrNotFound
+	}
+	latest := func(verb string) (*ChildInspectionReceipt, error) {
+		var id string
+		err := q.QueryRowContext(ctx, `SELECT command_id FROM hub_commands
+			WHERE session_id=? AND run_id=? AND verb=? AND json_extract(result,'$.executionId')=?
+			ORDER BY rowid DESC LIMIT 1`, childID, runID, verb, executionID).Scan(&id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		r, ok, err := storedReceipt(ctx, q, childID, id)
+		if err != nil {
+			return nil, err
+		}
+		if !ok || r.Kind != verb || r.ParentID != parentID || r.RunID != runID || r.RunEpoch != epoch ||
+			r.ExecutionID != executionID || r.OriginID != src.OriginID || r.ArgsDigest != src.ArgsDigest {
+			return nil, fmt.Errorf("%w: stored receipt disagrees with current effect", ErrStoredInspectionCorrupt)
+		}
+		return &r, nil
+	}
+	inspection, err := latest(verbInspect)
+	if err != nil {
+		return ChildCurrentEffect{}, err
+	}
+	review, err := latest(verbReview)
+	if err != nil {
+		return ChildCurrentEffect{}, err
+	}
+	out := ChildCurrentEffect{ExecutionID: executionID}
+	if inspection != nil {
+		out.LatestInspectionID = &inspection.CommandID
+	}
+	if review != nil {
+		out.LatestReviewID = &review.CommandID
+		out.LatestDisposition = review.Disposition
+		out.ReviewSatisfied = inspection != nil && review.InspectionID == inspection.CommandID && review.Disposition == InspectDisposeAck
+	}
+	return out, nil
+}
+
+func (s *Store) NativeChildCurrentEffect(ctx context.Context, parentID, childID, runID string, epoch int64, executionID string) (ChildCurrentEffect, error) {
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return ChildCurrentEffect{}, err
+	}
+	defer tx.Rollback()
+	if _, err := pin(ctx, tx, parentID, childID, runID, epoch); err != nil {
+		return ChildCurrentEffect{}, err
+	}
+	return childCurrentEffectIn(ctx, tx, parentID, childID, runID, epoch, executionID)
+}
+
+func (s *Store) NativeChildInspectionWithCurrent(ctx context.Context, parentID, childID, runID string, epoch int64, commandID string, revision ...string) (ChildInspectionReceipt, ChildCurrentEffect, error) {
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return ChildInspectionReceipt{}, ChildCurrentEffect{}, err
+	}
+	defer tx.Rollback()
+	state, err := pin(ctx, tx, parentID, childID, runID, epoch)
+	if err != nil {
+		return ChildInspectionReceipt{}, ChildCurrentEffect{}, err
+	}
+	if len(revision) != 0 {
+		if err := s.checkNativeChildRevision(ctx, tx, parentID, state, runID, epoch, revision[0]); err != nil {
+			return ChildInspectionReceipt{}, ChildCurrentEffect{}, err
+		}
+	}
+	r, found, err := storedReceipt(ctx, tx, childID, commandID)
+	if err != nil {
+		return ChildInspectionReceipt{}, ChildCurrentEffect{}, err
+	}
+	if !found || r.ParentID != parentID || r.RunID != runID || r.RunEpoch != epoch {
+		return ChildInspectionReceipt{}, ChildCurrentEffect{}, ErrNotFound
+	}
+	current, err := childCurrentEffectIn(ctx, tx, parentID, childID, runID, epoch, r.ExecutionID)
+	if err != nil {
+		return ChildInspectionReceipt{}, ChildCurrentEffect{}, err
+	}
+	return r, current, nil
+}
+
+// ChildEffectsWithCurrentPage is a single-cut projection of the bounded effect
+// page and its current evidence. No locks, worktree sampling or writes.
+type ChildEffectWithCurrent struct {
+	UnknownChildEffect
+	Current ChildCurrentEffect
+}
+
+type ChildEffectsWithCurrentPage struct {
+	Effects []ChildEffectWithCurrent
+	Next    int64
+}
+
+func (s *Store) NativeChildEffectsWithCurrent(ctx context.Context, parentID, id string, query ChildEffectQuery, revision ...string) (ChildEffectsWithCurrentPage, error) {
+	if err := checkID("run id", query.RunID); err != nil {
+		return ChildEffectsWithCurrentPage{}, err
+	}
+	if query.RunEpoch <= 0 || query.After < 0 || query.Limit < 0 || query.Limit > maxChildEffectLimit {
+		return ChildEffectsWithCurrentPage{}, fmt.Errorf("%w: invalid effect page query", ErrInvalid)
+	}
+	limit := query.Limit
+	if limit == 0 {
+		limit = defaultChildEffectLimit
+	}
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return ChildEffectsWithCurrentPage{}, err
+	}
+	defer tx.Rollback()
+	state, err := nativeChildState(ctx, tx, parentID, id)
+	if err != nil {
+		return ChildEffectsWithCurrentPage{}, err
+	}
+	if state.RunID != query.RunID || state.RunEpoch != query.RunEpoch {
+		return ChildEffectsWithCurrentPage{}, ErrRunSuperseded
+	}
+	if len(revision) != 0 {
+		if err := s.checkNativeChildRevision(ctx, tx, parentID, state, query.RunID, query.RunEpoch, revision[0]); err != nil {
+			return ChildEffectsWithCurrentPage{}, err
+		}
+	}
+	if state.Status != "interrupted" {
+		return ChildEffectsWithCurrentPage{}, fmt.Errorf("%w: native child is not interrupted", ErrInvalidTransition)
+	}
+	unsettled, err := hasUnsettledChildJobs(ctx, tx, id)
+	if err != nil {
+		return ChildEffectsWithCurrentPage{}, err
+	}
+	if unsettled {
+		return ChildEffectsWithCurrentPage{}, fmt.Errorf("%w: native child has unsettled jobs", ErrInvalidTransition)
+	}
+	var unreconciled bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM derived_origins WHERE session_id = ? AND kind = 'execution' AND outcome = 'admitted')
+		OR EXISTS(SELECT 1 FROM request_envelopes WHERE session_id = ? AND state = 'admitted')`, id, id).Scan(&unreconciled); err != nil {
+		return ChildEffectsWithCurrentPage{}, err
+	}
+	if unreconciled {
+		return ChildEffectsWithCurrentPage{}, fmt.Errorf("%w: reconciliation required", ErrInvalidTransition)
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT id, execution_id, COALESCE(run_id, ''), tool_name, args_digest,
+		(pre_ref IS NOT NULL AND pre_ref <> '' AND pre_unavailable = 0)
+		FROM derived_origins WHERE session_id = ? AND kind = 'execution' AND outcome = 'outcome_unknown' AND id > ?
+		ORDER BY id LIMIT ?`, id, query.After, limit+1)
+	if err != nil {
+		return ChildEffectsWithCurrentPage{}, err
+	}
+	defer rows.Close()
+	page := ChildEffectsWithCurrentPage{Effects: make([]ChildEffectWithCurrent, 0, limit)}
+	var last int64
+	for rows.Next() {
+		var cursor int64
+		var e UnknownChildEffect
+		if err := rows.Scan(&cursor, &e.ExecutionID, &e.RunID, &e.Tool, &e.ArgsDigest, &e.HasPreState); err != nil {
+			return ChildEffectsWithCurrentPage{}, err
+		}
+		if err := checkID("execution id", e.ExecutionID); err != nil {
+			return ChildEffectsWithCurrentPage{}, err
+		}
+		if err := checkID("tool name", e.Tool); err != nil {
+			return ChildEffectsWithCurrentPage{}, err
+		}
+		if e.RunID != "" {
+			if err := checkID("run id", e.RunID); err != nil {
+				return ChildEffectsWithCurrentPage{}, err
+			}
+		}
+		if e.ArgsDigest == "" {
+			return ChildEffectsWithCurrentPage{}, invalid("missing args digest")
+		}
+		if err := checkDigest("args digest", e.ArgsDigest); err != nil {
+			return ChildEffectsWithCurrentPage{}, err
+		}
+		if len(page.Effects) == limit {
+			page.Next = last
+			break
+		}
+		page.Effects = append(page.Effects, ChildEffectWithCurrent{UnknownChildEffect: e})
+		last = cursor
+	}
+	if err := rows.Err(); err != nil {
+		return ChildEffectsWithCurrentPage{}, err
+	}
+	if err := rows.Close(); err != nil {
+		return ChildEffectsWithCurrentPage{}, err
+	}
+	for i := range page.Effects {
+		row := &page.Effects[i]
+		row.Current, err = childCurrentEffectIn(ctx, tx, parentID, id, query.RunID, query.RunEpoch, row.ExecutionID)
+		if err != nil {
+			return ChildEffectsWithCurrentPage{}, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return ChildEffectsWithCurrentPage{}, err
+	}
+	return page, nil
+}
+
+// NativeChildHistoricalInspection is only for an authenticated exact Host
+// decision reference. It pins present visibility, not the current run epoch,
+// so moving the child forward does not fabricate or discard old evidence.
+func (s *Store) NativeChildHistoricalInspection(ctx context.Context, parentID, childID, runID string, epoch int64, commandID string) (ChildInspectionReceipt, error) {
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return ChildInspectionReceipt{}, err
+	}
+	defer tx.Rollback()
+	if _, err := nativeChildState(ctx, tx, parentID, childID); err != nil {
+		return ChildInspectionReceipt{}, err
+	}
+	r, found, err := storedReceipt(ctx, tx, childID, commandID)
+	if err != nil {
+		return ChildInspectionReceipt{}, err
+	}
+	if !found || r.ParentID != parentID || r.RunID != runID || r.RunEpoch != epoch {
+		return ChildInspectionReceipt{}, ErrNotFound
+	}
+	return r, nil
 }
 
 // GetChildInspection returns one stored inspection or review of the named Run and epoch, from one read snapshot.
@@ -710,8 +1006,14 @@ func (s *Store) ListChildInspections(ctx context.Context, parentID, childID stri
 		return ChildInspectionPage{}, err
 	}
 	defer snap.Rollback()
-	if _, err := pin(ctx, snap, parentID, childID, q.RunID, q.RunEpoch); err != nil {
+	state, err := pin(ctx, snap, parentID, childID, q.RunID, q.RunEpoch)
+	if err != nil {
 		return ChildInspectionPage{}, err
+	}
+	if q.SubjectRevision != "" {
+		if err := s.checkNativeChildRevision(ctx, snap, parentID, state, q.RunID, q.RunEpoch, q.SubjectRevision); err != nil {
+			return ChildInspectionPage{}, err
+		}
 	}
 	rows, err := snap.QueryContext(ctx, `SELECT command_id, result, verb, run_id, created_at FROM hub_commands
 		WHERE session_id = ? AND verb IN (?, ?) AND run_id = ? AND command_id > ? ORDER BY command_id LIMIT ?`,
@@ -728,7 +1030,7 @@ func (s *Store) ListChildInspections(ctx context.Context, parentID, childID stri
 		}
 		r, err := decodeReceipt(raw, verb)
 		if err != nil || r.CommandID != id || r.ParentID != parentID || r.RunID != q.RunID || r.RunEpoch != q.RunEpoch || r.CreatedAt != created || r.SessionID != childID {
-			return ChildInspectionPage{}, fmt.Errorf("%w: corrupt receipt in list", ErrInvalid)
+			return ChildInspectionPage{}, fmt.Errorf("%w: corrupt receipt in list", ErrStoredInspectionCorrupt)
 		}
 		if len(page.Inspections) == limit {
 			page.Next = page.Inspections[limit-1].CommandID

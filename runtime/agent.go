@@ -25,6 +25,7 @@ import (
 )
 
 type AgentOptions struct {
+	recoveryRevision string // exact post-reconcile subject bound to this admission
 	// Cognition is resolved once at Runtime admission, before preparation can
 	// execute checks or call a model. Zero inherits persistent activation.
 	Cognition         CognitionMode `json:"cognition,omitempty"`

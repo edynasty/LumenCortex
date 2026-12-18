@@ -341,7 +341,8 @@ func parseGrantsFlag(raw string) []string {
 	if strings.EqualFold(strings.TrimSpace(raw), "all") {
 		var out []string
 		for _, c := range hostapi.SupportedCapabilities() {
-			if !hostapi.IsEmbeddedOnlyCapability(c) {
+			// v1.5 also activates the legacy advertised recovery placeholder.
+			if !hostapi.IsEmbeddedOnlyCapability(c) && c != hostapi.CapRecoveryChild && !hostapi.IsV15AddedCapability(c) {
 				out = append(out, c)
 			}
 		}

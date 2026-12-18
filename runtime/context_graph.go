@@ -2,11 +2,15 @@ package runtime
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
 	"sort"
+	"strconv"
 	"time"
 
 	"github.com/edynasty/LumenCortex/internal/diag"
@@ -62,13 +66,261 @@ type ContextGraphView struct {
 	Sources            []string        `json:"sources,omitempty"`
 }
 
+var (
+	ErrContextObservationDrift      = errors.New("context changed during projection; refresh")
+	ErrContextExperienceUnavailable = errors.New("context experience unavailable")
+	ErrContextProjectionTooLarge    = errors.New("context projection exceeds its size budget")
+)
+
+type ContextTransition struct {
+	Sequence string     `json:"sequence"`
+	At       *time.Time `json:"at,omitempty"`
+}
+
+type ContextTokens struct {
+	Quality string `json:"quality"`
+	Tokens  *int   `json:"tokens"`
+}
+
+type ContextSegment struct {
+	Kind string `json:"kind"`
+	ContextTokens
+}
+
+// ContextWindowObservation is already scrubbed. Cut is private equality evidence for Host delivery,
+// not a public identifier, cursor or credential.
+type ContextWindowObservation struct {
+	Cut               string             `json:"-"`
+	SampleStatus      string             `json:"sampleStatus"`
+	ProjectionMode    string             `json:"projectionMode"`
+	LimitSource       string             `json:"limitSource"`
+	SampleRelation    string             `json:"sampleRelation"`
+	Step              string             `json:"step,omitempty"`
+	AnsweredSeq       string             `json:"answeredSeq,omitempty"`
+	AnsweredAt        *time.Time         `json:"answeredAt,omitempty"`
+	DroppedGroups     string             `json:"droppedGroups,omitempty"`
+	FirstIncludedSeq  string             `json:"firstIncludedSeq,omitempty"`
+	WindowStartSeq    string             `json:"windowStartSeq,omitempty"`
+	LastReset         *ContextTransition `json:"lastReset"`
+	LastCompaction    *ContextTransition `json:"lastCompaction"`
+	ModelContextLimit ContextTokens      `json:"modelContextLimit"`
+	OutputReserve     ContextTokens      `json:"outputReserve"`
+	EffectiveMargin   ContextTokens      `json:"effectiveMargin"`
+	UsableLimit       ContextTokens      `json:"usableLimit"`
+	Used              ContextTokens      `json:"used"`
+	Segments          []ContextSegment   `json:"segments"`
+	Occupancy         *float64           `json:"occupancy,omitempty"`
+}
+
+type ProjectedContextSource struct {
+	Kind     string `json:"kind"`
+	Ref      string `json:"ref"`
+	Revision string `json:"revision,omitempty"`
+}
+
+type ProjectedContextNode struct {
+	ID         string                 `json:"id"`
+	Kind       string                 `json:"kind"`
+	Source     ProjectedContextSource `json:"source"`
+	Status     string                 `json:"status"`
+	Validation string                 `json:"validation"`
+	Freshness  string                 `json:"freshness"`
+	LabelCode  string                 `json:"labelCode"`
+}
+
+type ProjectedContextAttention struct {
+	NodeID     string `json:"nodeId"`
+	Reason     string `json:"reason"`
+	Validation string `json:"validation"`
+	Freshness  string `json:"freshness"`
+}
+
+type ContextGraphObservation struct {
+	Cut              string                      `json:"-"`
+	StateVersion     string                      `json:"stateVersion"`
+	Nodes            []ProjectedContextNode      `json:"nodes"`
+	Links            []ContextLink               `json:"links"`
+	Attention        []ProjectedContextAttention `json:"attention"`
+	ExperienceStatus string                      `json:"experienceStatus"`
+	Truncated        bool                        `json:"truncated"`
+	PartialReasons   []string                    `json:"partialReasons"`
+	PrunedThrough    string                      `json:"prunedThrough"`
+	AlertCoverage    string                      `json:"alertCoverage"`
+}
+
+func contextDigest(v any) string {
+	// Call sites hash only concrete, JSON-safe private descriptions of a materialized cut.
+	data, _ := json.Marshal(v)
+	digest := sha256.Sum256(data)
+	return hex.EncodeToString(digest[:])
+}
+
+func contextPoint(at time.Time) *time.Time {
+	if at.IsZero() {
+		return nil
+	}
+	at = at.UTC()
+	return &at
+}
+
+func contextQuantity(n int, quality string) ContextTokens {
+	if n < 0 || n > 1<<31-1 {
+		return ContextTokens{Quality: "unknown"}
+	}
+	return ContextTokens{Quality: quality, Tokens: &n}
+}
+
+func projectContextWindow(s session.ContextWindowSample, live bool) ContextWindowObservation {
+	unknown := ContextTokens{Quality: "unknown"}
+	out := ContextWindowObservation{
+		SampleStatus: "unknown", ProjectionMode: "unknown", LimitSource: "unknown", SampleRelation: "unknown",
+		ModelContextLimit: unknown, OutputReserve: unknown, EffectiveMargin: unknown, UsableLimit: unknown, Used: unknown,
+		Segments: []ContextSegment{{"system", unknown}, {"state", unknown}, {"tools", unknown}, {"history", unknown}},
+		Cut: contextDigest(struct {
+			Sample session.ContextWindowSample
+			Live   bool
+		}{s, live}),
+	}
+	if s.WindowFloor >= 0 && s.StateVersion > 0 {
+		out.WindowStartSeq = strconv.FormatInt(s.WindowFloor, 10)
+	}
+	if s.ResetFloor.Valid && s.ResetFloor.Int64 > 0 && s.ResetFloor.Int64 <= s.WindowFloor {
+		out.LastReset = &ContextTransition{Sequence: strconv.FormatInt(s.ResetFloor.Int64, 10), At: contextPoint(s.ResetAt)}
+	}
+	if s.RequestID == "" {
+		if !s.AssistantExists {
+			out.SampleStatus = "no_answer"
+		}
+		return out
+	}
+	if !s.AnswerRetained || !s.AnsweredSeq.Valid || s.AnsweredSeq.Int64 < 0 {
+		return out
+	}
+	out.AnsweredSeq = strconv.FormatInt(s.AnsweredSeq.Int64, 10)
+	out.AnsweredAt = contextPoint(s.AnsweredAt)
+	knownFloor := s.StateVersion > 0 && s.WindowFloor >= 0
+	if knownFloor && s.AnsweredSeq.Int64 < s.WindowFloor {
+		out.SampleRelation = "prior_window"
+	}
+	if !s.Step.Valid || s.Step.Int64 < 0 {
+		return out
+	}
+	out.Step = strconv.FormatInt(s.Step.Int64, 10)
+	if s.RunID == "" || s.LinkedRequestID != s.RequestID {
+		if !s.StepRowExists && live && s.Status == "running" && s.RunID != "" && s.RunID == s.CurrentRunID {
+			out.SampleStatus = "pending_record"
+		}
+		return out
+	}
+	out.SampleStatus = "partial"
+	switch s.Mode {
+	case "full", "compact":
+		out.ProjectionMode = s.Mode
+	}
+	if s.FirstSeq.Valid && s.FirstSeq.Int64 >= 0 {
+		out.FirstIncludedSeq = strconv.FormatInt(s.FirstSeq.Int64, 10)
+	}
+	if s.DroppedGroups.Valid && s.DroppedGroups.Int64 >= 0 {
+		out.DroppedGroups = strconv.FormatInt(s.DroppedGroups.Int64, 10)
+	}
+	if s.Used.Valid && s.Used.Int64 >= 0 && s.Used.Int64 <= 1<<31-1 {
+		out.Used = contextQuantity(int(s.Used.Int64), "estimated")
+	}
+	// Decode nullable scalar fields: absent and JSON null are not zero budgets. Reject any
+	// unproved decomposition or range before computing ratios.
+	var budget struct {
+		Version                                                   int
+		ContextLimit, OutputReserve, EffectiveMargin, UsableLimit *int
+		WindowStartSeq                                            *int64
+		LimitSource                                               string
+		System, State, Tools, History                             *int
+	}
+	if out.Used.Tokens == nil || json.Unmarshal([]byte(s.Budget), &budget) != nil || budget.Version != 1 ||
+		out.ProjectionMode == "unknown" || (budget.LimitSource != "configured" && budget.LimitSource != "default") {
+		return out
+	}
+	for _, n := range []*int{budget.ContextLimit, budget.OutputReserve, budget.EffectiveMargin, budget.UsableLimit, budget.System, budget.State, budget.Tools, budget.History} {
+		if n == nil || *n < 0 || *n > 1<<31-1 {
+			return out
+		}
+	}
+	usable := int64(*budget.ContextLimit) - int64(*budget.OutputReserve) - int64(*budget.EffectiveMargin)
+	total := int64(*budget.System) + int64(*budget.State) + int64(*budget.Tools) + int64(*budget.History)
+	if usable <= 0 || usable != int64(*budget.UsableLimit) || total != s.Used.Int64 ||
+		budget.WindowStartSeq == nil || *budget.WindowStartSeq < 0 || s.AnsweredSeq.Int64 < *budget.WindowStartSeq ||
+		(s.FirstSeq.Valid && s.FirstSeq.Int64 < *budget.WindowStartSeq) {
+		return out
+	}
+	out.LimitSource = budget.LimitSource
+	out.ModelContextLimit = contextQuantity(*budget.ContextLimit, "exact")
+	out.OutputReserve = contextQuantity(*budget.OutputReserve, "exact")
+	out.EffectiveMargin = contextQuantity(*budget.EffectiveMargin, "exact")
+	out.UsableLimit = contextQuantity(*budget.UsableLimit, "exact")
+	for i, n := range []*int{budget.System, budget.State, budget.Tools, budget.History} {
+		out.Segments[i].ContextTokens = contextQuantity(*n, "estimated")
+	}
+	out.SampleStatus = "available"
+	if knownFloor && *budget.WindowStartSeq < s.WindowFloor {
+		out.SampleRelation = "prior_window"
+	}
+	if knownFloor && out.SampleRelation != "prior_window" && *budget.WindowStartSeq == s.WindowFloor &&
+		(!s.LastSeq.Valid || s.LastSeq.Int64 >= s.WindowFloor) {
+		out.SampleRelation = "current_window"
+		if total <= usable {
+			ratio := float64(total) / float64(usable)
+			out.Occupancy = &ratio
+		}
+	}
+	return out
+}
+
+func (e *Engine) ObserveContextWindow(ctx context.Context, id string) (ContextWindowObservation, error) {
+	if err := e.runtimeEventAccess(ctx, id); err != nil {
+		return ContextWindowObservation{}, err
+	}
+	sample, err := e.store.ReadContextWindowSample(ctx, id)
+	if err != nil {
+		return ContextWindowObservation{}, err
+	}
+	e.runsMu.Lock()
+	live := e.runs[id] != nil
+	e.runsMu.Unlock()
+	out := projectContextWindow(sample, live)
+	return out, ctx.Err()
+}
+
 // GetContextGraph reads a bounded neighborhood of the selected session. It never
 // writes Workflow facts or changes references, verification, or delivery status.
 func (e *Engine) GetContextGraph(ctx context.Context, id string) (ContextGraphView, error) {
+	return e.getContextGraph(ctx, id, nil)
+}
+
+type contextProjectionOptions struct {
+	includeExperience             bool
+	experienceMore                bool
+	locators                      []knowledge.Node
+	highWatermark                 uint64
+	eventTruncated, nodeTruncated bool
+	taskVersion, runEpoch         int64
+	runID                         string
+}
+
+func (e *Engine) getContextGraph(ctx context.Context, id string, projection *contextProjectionOptions) (ContextGraphView, error) {
 	if err := e.runtimeEventAccess(ctx, id); err != nil {
 		return ContextGraphView{}, err
 	}
-	state, err := e.loadTaskState(ctx, id)
+	var state taskstate.State
+	var err error
+	if projection == nil {
+		state, err = e.loadTaskState(ctx, id)
+	} else {
+		basis, readErr := e.store.ReadContextVerificationBasis(ctx, id)
+		if readErr != nil {
+			return ContextGraphView{}, readErr
+		}
+		projection.taskVersion, projection.runEpoch, projection.runID = basis.Task.Version, basis.RunEpoch, basis.RunID
+		state, err = taskstate.Decode(basis.Task.Version, basis.Task.JSON)
+	}
 	if err != nil {
 		return ContextGraphView{}, err
 	}
@@ -83,10 +335,14 @@ func (e *Engine) GetContextGraph(ctx context.Context, id string) (ContextGraphVi
 	if err := e.applyNotes(ctx, workspace, id, true, state.Notes, notes); err != nil {
 		return ContextGraphView{}, err
 	}
-	return e.contextGraph(ctx, id, state, notes)
+	return e.contextGraphSelected(ctx, id, state, notes, projection)
 }
 
 func (e *Engine) contextGraph(ctx context.Context, id string, state taskstate.State, notes []ThreadNote) (ContextGraphView, error) {
+	return e.contextGraphSelected(ctx, id, state, notes, nil)
+}
+
+func (e *Engine) contextGraphSelected(ctx context.Context, id string, state taskstate.State, notes []ThreadNote, projection *contextProjectionOptions) (ContextGraphView, error) {
 	view := ContextGraphView{SessionID: id, StateVersion: state.Version, CapturedAt: time.Now().UTC(), Nodes: []ContextNode{}, Links: []ContextLink{}, Attention: []AttentionItem{}}
 	if err := e.runtimeEventAccess(ctx, id); err != nil {
 		return view, err
@@ -96,11 +352,17 @@ func (e *Engine) contextGraph(ctx context.Context, id string, state taskstate.St
 		return view, err
 	}
 	view.PrunedThrough = page.PrunedThrough
+	if projection != nil {
+		projection.highWatermark = page.HighWatermark
+	}
 	events, truncated, err := e.store.ContextEvents(ctx, id, MaxContextEvents)
 	if err != nil {
 		return view, err
 	}
 	view.Truncated = truncated
+	if projection != nil {
+		projection.eventTruncated = truncated
+	}
 	root := "session:" + id
 	view.Nodes = append(view.Nodes, ContextNode{ID: root, Kind: "session", SourceRef: root, Status: "context", Validation: "record_checked", Freshness: "current"})
 	seen := map[string]bool{root: true}
@@ -110,6 +372,9 @@ func (e *Engine) contextGraph(ctx context.Context, id string, state taskstate.St
 		}
 		if len(view.Nodes) >= MaxContextNodes {
 			view.Truncated = true
+			if projection != nil {
+				projection.nodeTruncated = true
+			}
 			return
 		}
 		seen[n.ID] = true
@@ -117,6 +382,39 @@ func (e *Engine) contextGraph(ctx context.Context, id string, state taskstate.St
 		n.SourceRef = diag.MaskSecrets(n.SourceRef)
 		view.Nodes = append(view.Nodes, n)
 		view.Links = append(view.Links, ContextLink{From: root, To: n.ID, Kind: relation})
+	}
+	addExperience := func(n knowledge.Node) error {
+		x := n.Experience
+		add(ContextNode{ID: "experience:" + n.ID, Kind: "experience", Summary: x.Definition.ProblemPattern,
+			SourceRef: fmt.Sprintf("cognition:%s@%d", n.ID, n.Version), Status: x.State, Validation: x.Confidence, Freshness: "requires_condition_check"}, "experience")
+		if !seen["experience:"+n.ID] {
+			return nil
+		}
+		// The locator carries the origin's definition, not the aggregate owner's private Uses.
+		// Keep the owner's withdrawal check without making this reader derive from co-consumers.
+		if err := e.runtimeEventAccess(ctx, n.SessionID); err != nil {
+			return err
+		}
+		if origin := x.Origin.Source.SessionID; !slices.Contains(view.Sources, origin) {
+			view.Sources = append(view.Sources, origin)
+		}
+		// A current counterexample warning does convey consumer-derived information. Its readers
+		// must remain reachable by withdrawal, unlike readers of the origin-only validated locator.
+		if x.State == knowledge.ExperienceNeedsRevision && !slices.Contains(view.Sources, n.SessionID) {
+			view.Sources = append(view.Sources, n.SessionID)
+		}
+		return nil
+	}
+	// Public 16b reserves its bounded node space for represented counterexamples
+	// before ordinary nodes can consume it. The legacy native order is unchanged.
+	if projection != nil && projection.includeExperience {
+		for _, n := range projection.locators {
+			if n.Experience.State == knowledge.ExperienceNeedsRevision {
+				if err := addExperience(n); err != nil {
+					return view, err
+				}
+			}
+		}
 	}
 	// Verification is taken from the authoritative Task State, never event payload.
 	// Historical delivery is not a fresh filesystem verification and cannot be reused.
@@ -217,34 +515,26 @@ func (e *Engine) contextGraph(ctx context.Context, id string, state taskstate.St
 		}
 		add(ContextNode{ID: "note:" + note.ID, Kind: "note", Summary: note.Text, SourceRef: "note:" + note.ID, Status: "context", Validation: validation, Freshness: note.Applicability}, "cites")
 	}
-	if cognitionReadAllowed(ctx) {
-		reader, err := e.cognitiveReader(ctx, id)
-		if err != nil {
-			return ContextGraphView{}, err
-		}
-		cognitive, err := e.store.ExperienceContext(ctx, reader)
-		if err != nil {
-			return ContextGraphView{}, err
-		}
-		for _, n := range cognitive {
-			x := n.Experience
-			add(ContextNode{ID: "experience:" + n.ID, Kind: "experience", Summary: x.Definition.ProblemPattern,
-				SourceRef: fmt.Sprintf("cognition:%s@%d", n.ID, n.Version), Status: x.State, Validation: x.Confidence, Freshness: "requires_condition_check"}, "experience")
-			if !seen["experience:"+n.ID] {
-				continue
-			}
-			// The locator carries the origin's definition, not the aggregate owner's private Uses.
-			// Keep the owner's withdrawal check without making this reader derive from co-consumers.
-			if err := e.runtimeEventAccess(ctx, n.SessionID); err != nil {
+	if (projection == nil && cognitionReadAllowed(ctx)) || (projection != nil && projection.includeExperience) {
+		var cognitive []knowledge.Node
+		if projection == nil {
+			reader, err := e.cognitiveReader(ctx, id)
+			if err != nil {
 				return ContextGraphView{}, err
 			}
-			if origin := x.Origin.Source.SessionID; !slices.Contains(view.Sources, origin) {
-				view.Sources = append(view.Sources, origin)
+			cognitive, err = e.store.ExperienceContext(ctx, reader)
+			if err != nil {
+				return ContextGraphView{}, err
 			}
-			// A current counterexample warning does convey consumer-derived information. Its readers
-			// must remain reachable by withdrawal, unlike readers of the origin-only validated locator.
-			if x.State == knowledge.ExperienceNeedsRevision && !slices.Contains(view.Sources, n.SessionID) {
-				view.Sources = append(view.Sources, n.SessionID)
+		} else {
+			cognitive = projection.locators
+		}
+		for _, n := range cognitive {
+			if projection != nil && n.Experience.State == knowledge.ExperienceNeedsRevision {
+				continue // already considered in the reserved public pass
+			}
+			if err := addExperience(n); err != nil {
+				return view, err
 			}
 		}
 	}
@@ -263,7 +553,16 @@ func (e *Engine) contextGraph(ctx context.Context, id string, state taskstate.St
 		return ContextGraphView{}, err
 	}
 	if latest.Version != state.Version {
-		return ContextGraphView{}, errors.New("context changed during projection; refresh")
+		return ContextGraphView{}, ErrContextObservationDrift
+	}
+	if projection != nil {
+		after, err := e.QueryRuntimeEvents(ctx, RuntimeEventQuery{SessionID: id, Limit: 1})
+		if err != nil {
+			return ContextGraphView{}, err
+		}
+		if after.HighWatermark != page.HighWatermark || after.PrunedThrough != page.PrunedThrough {
+			return ContextGraphView{}, ErrContextObservationDrift
+		}
 	}
 	return view, nil
 }
@@ -355,7 +654,214 @@ func (e *Engine) contextExecution(ctx context.Context, id string, event Event) (
 	return node, true, nil
 }
 
-func contextAttention(nodes []ContextNode) []AttentionItem {
+func scopedContextHandle(scopeKey, domain, sessionID, value string) string {
+	h := hmac.New(sha256.New, []byte(scopeKey))
+	for _, v := range []string{domain, sessionID, value} {
+		_, _ = fmt.Fprintf(h, "%d:%s", len(v), v)
+	}
+	return "ref_" + hex.EncodeToString(h.Sum(nil)[:24])
+}
+
+func contextCode(input string, allowed ...string) string {
+	if slices.Contains(allowed, input) {
+		return input
+	}
+	return "unknown"
+}
+
+func publicContextStatus(kind, input string) string {
+	switch kind {
+	case "session", "note":
+		return contextCode(input, "context")
+	case "verification":
+		return contextCode(input, "passed", "failed", "unknown", "error", "spec_unapproved", "confirmed", "revalidated", "rejected", "stale", "unsettled", "needs_evidence", "pending", "refuted", "open", "proposed", "invalidated")
+	case "delivery":
+		if input == DeliveryUnavailable {
+			return "unavailable"
+		}
+		return contextCode(input, "verified", "unverified", "pending", "failed", "unknown", "stale", "blocked", "unavailable")
+	case "workflow", "worker":
+		return contextCode(input, "open", "queued", "proposed", "running", "completed", "failed", "interrupted", "waiting", "waiting_gate", "ready_to_finish", "blocked", "done", "resolved", "dropped", "pending", "active", "cancelled", "ready", "assigned", "verifying")
+	case "tool":
+		return contextCode(input, "completed", "failed", "unknown", "denied", "abandoned", "cancelled", "outcome_unknown")
+	case "reference":
+		return contextCode(input, "selected", "active", "included", "proven", "pending")
+	case "experience":
+		return contextCode(input, knowledge.ExperienceCandidate, knowledge.ExperienceValidated, knowledge.ExperienceNeedsEvidence, knowledge.ExperienceRejected, knowledge.ExperienceNeedsRevision)
+	}
+	return "unknown"
+}
+
+func (e *Engine) contextExperienceSnapshot(ctx context.Context, id string) ([]knowledge.Node, bool, error) {
+	reader, err := e.cognitiveReader(ctx, id)
+	if err != nil {
+		return nil, false, err
+	}
+	locators, more, err := e.store.ExperienceContextBounded(ctx, reader)
+	if errors.Is(err, ErrCognitionDisabled) {
+		return nil, false, ErrContextExperienceUnavailable
+	}
+	return locators, more, err
+}
+
+type experienceContextVersion struct {
+	ID      string
+	Version int64
+}
+
+func contextExperienceRevisions(nodes []knowledge.Node) []experienceContextVersion {
+	out := make([]experienceContextVersion, 0, len(nodes))
+	for _, n := range nodes {
+		out = append(out, experienceContextVersion{n.ID, n.Version})
+	}
+	return out
+}
+
+// ObserveContextGraph uses the bounded native authority, but constructs a separate allowlisted
+// projection. scopeKey is supplied only by the authenticated Host; it is never an input field.
+func (e *Engine) ObserveContextGraph(ctx context.Context, id string, includeExperience bool, scopeKey string) (ContextGraphObservation, error) {
+	if scopeKey == "" {
+		return ContextGraphObservation{}, session.ErrInvalid
+	}
+	if err := e.runtimeEventAccess(ctx, id); err != nil {
+		return ContextGraphObservation{}, err
+	}
+	projection := contextProjectionOptions{includeExperience: includeExperience}
+	var xp []experienceContextVersion
+	if includeExperience {
+		if !cognitionReadAllowed(ctx) {
+			return ContextGraphObservation{}, ErrRunCognitionDisabled
+		}
+		var err error
+		projection.locators, projection.experienceMore, err = e.contextExperienceSnapshot(ctx, id)
+		if err != nil {
+			return ContextGraphObservation{}, err
+		}
+		xp = contextExperienceRevisions(projection.locators)
+	}
+	graph, err := e.getContextGraph(ctx, id, &projection)
+	if err != nil {
+		return ContextGraphObservation{}, err
+	}
+	if includeExperience {
+		current, more, err := e.contextExperienceSnapshot(ctx, id)
+		if err != nil {
+			return ContextGraphObservation{}, err
+		}
+		if more != projection.experienceMore || !slices.Equal(xp, contextExperienceRevisions(current)) {
+			return ContextGraphObservation{}, ErrContextObservationDrift
+		}
+	}
+	basis, err := e.store.ReadContextVerificationBasis(ctx, id)
+	if err != nil {
+		return ContextGraphObservation{}, err
+	}
+	if basis.Task.Version != projection.taskVersion || basis.RunEpoch != projection.runEpoch || basis.RunID != projection.runID {
+		return ContextGraphObservation{}, ErrContextObservationDrift
+	}
+	return projectContextGraph(graph, projection, scopeKey)
+}
+
+func projectContextGraph(graph ContextGraphView, projection contextProjectionOptions, scopeKey string) (ContextGraphObservation, error) {
+	out := ContextGraphObservation{
+		StateVersion: strconv.FormatInt(graph.StateVersion, 10), PrunedThrough: strconv.FormatUint(graph.PrunedThrough, 10),
+		Nodes: []ProjectedContextNode{}, Links: []ContextLink{}, Attention: []ProjectedContextAttention{}, PartialReasons: []string{},
+		ExperienceStatus: "not_requested", AlertCoverage: "complete_for_snapshot",
+	}
+	if projection.includeExperience {
+		out.ExperienceStatus = "included"
+	}
+	if projection.eventTruncated {
+		out.PartialReasons = append(out.PartialReasons, "event_limit")
+	}
+	if projection.nodeTruncated {
+		out.PartialReasons = append(out.PartialReasons, "node_limit")
+	}
+	if projection.experienceMore {
+		out.PartialReasons = append(out.PartialReasons, "experience_source_limit")
+		out.ExperienceStatus = "partial"
+	}
+	if graph.PrunedThrough > 0 {
+		out.PartialReasons = append(out.PartialReasons, "history_pruned")
+	}
+	if len(out.PartialReasons) > 0 {
+		out.AlertCoverage = "partial"
+		if projection.includeExperience && projection.nodeTruncated {
+			out.ExperienceStatus = "partial"
+		}
+	}
+	key := func(domain, value string) string {
+		return scopedContextHandle(scopeKey, domain, graph.SessionID, value)
+	}
+	nodeMap := make(map[string]ProjectedContextNode, len(graph.Nodes))
+	revisions := make(map[string]string, len(projection.locators))
+	for _, n := range projection.locators {
+		revisions["experience:"+n.ID] = strconv.FormatInt(n.Version, 10)
+	}
+	for _, node := range graph.Nodes {
+		if node.Kind == "experience" && !projection.includeExperience {
+			continue
+		}
+		kind := contextCode(node.Kind, "session", "verification", "delivery", "workflow", "worker", "tool", "reference", "note", "experience")
+		validation := contextCode(node.Validation, "record_checked", "unverified", "conditional", "contested", "unknown")
+		freshness := contextCode(node.Freshness, "current", "stale", "historical", "requires_condition_check", "unknown", "source_checked", "unverified")
+		label := kind
+		if node.Kind == "experience" && node.Status == knowledge.ExperienceNeedsRevision {
+			label = "experience_counterexample"
+		}
+		safe := ProjectedContextNode{ID: key("node", node.ID), Kind: kind, Status: publicContextStatus(kind, node.Status), Validation: validation, Freshness: freshness, LabelCode: label,
+			Source: ProjectedContextSource{Kind: kind, Ref: key("source", node.SourceRef), Revision: revisions[node.ID]}}
+		out.Nodes = append(out.Nodes, safe)
+		nodeMap[node.ID] = safe
+	}
+	for _, link := range graph.Links {
+		from, fok := nodeMap[link.From]
+		to, tok := nodeMap[link.To]
+		if fok && tok {
+			out.Links = append(out.Links, ContextLink{From: from.ID, To: to.ID,
+				Kind: contextCode(link.Kind, "records", "requires", "constrains", "observed", "delegates", "includes", "cites", "experience")})
+		}
+	}
+	// Reuse the native attention rank before imposing the separate byte/count limit on
+	// the encoded public items. A condition-check alert is not a substitute for a counterexample.
+	for _, alert := range contextAttentionCandidates(graph.Nodes, true) {
+		node, ok := nodeMap[alert.NodeID]
+		if !ok {
+			continue
+		}
+		item := ProjectedContextAttention{NodeID: node.ID, Reason: alert.Reason, Validation: node.Validation, Freshness: node.Freshness}
+		next := append(out.Attention, item)
+		raw, err := json.Marshal(next)
+		if err != nil {
+			return ContextGraphObservation{}, err
+		}
+		if len(next) > MaxAttentionItems || len(raw) > MaxAttentionBytes {
+			out.PartialReasons = append(out.PartialReasons, "attention_limit")
+			out.AlertCoverage = "partial"
+			break
+		}
+		out.Attention = next
+	}
+	out.Truncated = len(out.PartialReasons) > 0
+	data, err := json.Marshal(out)
+	if err != nil {
+		return ContextGraphObservation{}, err
+	}
+	if len(data) > 128<<10 {
+		return ContextGraphObservation{}, ErrContextProjectionTooLarge
+	}
+	out.Cut = contextDigest(struct {
+		Graph      json.RawMessage
+		Watermark  uint64
+		Sources    []string
+		Experience []experienceContextVersion
+		RunEpoch   int64
+		RunID      string
+	}{data, projection.highWatermark, graph.Sources, contextExperienceRevisions(projection.locators), projection.runEpoch, projection.runID})
+	return out, nil
+}
+
+func contextAttentionCandidates(nodes []ContextNode, allExperienceReasons bool) []AttentionItem {
 	type candidate struct {
 		node     ContextNode
 		priority int
@@ -372,6 +878,9 @@ func contextAttention(nodes []ContextNode) []AttentionItem {
 			priority, reason = 1, "experience_condition_check"
 			if node.Status == knowledge.ExperienceNeedsRevision {
 				priority, reason = 5, "experience_counterexample"
+				if allExperienceReasons {
+					priority = 6
+				}
 			}
 		case "verification":
 			if node.Status != "passed" || node.Freshness != "current" {
@@ -395,12 +904,22 @@ func contextAttention(nodes []ContextNode) []AttentionItem {
 		if priority > 0 {
 			candidates = append(candidates, candidate{node, priority, reason})
 		}
+		if allExperienceReasons && reason == "experience_counterexample" {
+			candidates = append(candidates, candidate{node, 1, "experience_condition_check"})
+		}
 	}
 	sort.SliceStable(candidates, func(i, j int) bool { return candidates[i].priority > candidates[j].priority })
+	out := make([]AttentionItem, 0, len(candidates))
+	for _, c := range candidates {
+		out = append(out, AttentionItem{NodeID: c.node.ID, Reason: c.reason, Summary: c.node.Summary, SourceRef: c.node.SourceRef, Validation: c.node.Validation, Freshness: c.node.Freshness})
+	}
+	return out
+}
+
+func contextAttention(nodes []ContextNode) []AttentionItem {
 	out := []AttentionItem{}
 	bytes := 2
-	for _, c := range candidates {
-		item := AttentionItem{NodeID: c.node.ID, Reason: c.reason, Summary: c.node.Summary, SourceRef: c.node.SourceRef, Validation: c.node.Validation, Freshness: c.node.Freshness}
+	for _, item := range contextAttentionCandidates(nodes, false) {
 		raw, _ := json.Marshal(item)
 		if len(out) == MaxAttentionItems || bytes+len(raw)+1 > MaxAttentionBytes {
 			break

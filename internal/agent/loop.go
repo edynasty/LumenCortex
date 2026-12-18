@@ -432,15 +432,16 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			return l.exit(ctx, state, usage, debugFailureExit(err))
 		}
 		record := stepRecord{
-			Step:         step,
-			FinishReason: response.FinishReason,
-			Content:      assistant.Content,
-			Provider:     answered.Model.ProviderID,
-			Model:        answered.Model.ModelID,
-			ModelRef:     answered.Model.Ref,
-			Decisions:    stepDecisions,
-			Window:       &windowSummary{FirstSeq: answered.Window.FirstSeq, Dropped: answered.Window.Dropped + r.trimmed, Tokens: answered.Window.Tokens},
-			Projection:   answered.Projection,
+			Step:          step,
+			FinishReason:  response.FinishReason,
+			Content:       assistant.Content,
+			Provider:      answered.Model.ProviderID,
+			Model:         answered.Model.ModelID,
+			ModelRef:      answered.Model.Ref,
+			Decisions:     stepDecisions,
+			Window:        &windowSummary{FirstSeq: answered.Window.FirstSeq, Dropped: answered.Window.Dropped + r.trimmed, Tokens: answered.Window.Tokens},
+			Projection:    answered.Projection,
+			ContextBudget: answered.ContextBudget,
 		}
 		if activeWorkUnit != nil {
 			record.WorkUnit = map[string]any{

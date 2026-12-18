@@ -92,6 +92,57 @@ type Method struct {
 	Since      string     `json:"since"`
 }
 
+// Host 1.5: projection grants are independent of lifecycle and recovery authority.
+const (
+	MethodSessionContextWindow         = "session.contextWindow"
+	MethodSessionContextGraph          = "session.contextGraph"
+	MethodVerificationGet              = "verification.get"
+	MethodRecoveryChildPlan            = "recovery.child.plan"
+	MethodRecoveryChildEffects         = "recovery.child.effects"
+	MethodRecoveryChildInspections     = "recovery.child.inspections"
+	MethodRecoveryChildInspection      = "recovery.child.inspection"
+	MethodRecoveryChildReadObservation = "recovery.child.readObservation"
+	MethodRecoveryChildDecision        = "recovery.child.decision"
+	MethodRecoveryChildInspect         = "recovery.child.inspect"
+	MethodRecoveryChildReview          = "recovery.child.review"
+	MethodRecoveryChildReconcile       = "recovery.child.reconcile"
+	MethodRecoveryChildAuthorize       = "recovery.child.authorize"
+	MethodRecoveryChildRecover         = "recovery.child.recover"
+	MethodSessionConfirmMembership     = "session.confirmMembership"
+
+	CapSessionContextWindow      = "sessions.context.window.v1"
+	CapSessionContextGraph       = "sessions.context.graph.v1"
+	CapVerificationRead          = "verification.read.v1"
+	CapRecoveryChildRead         = "recovery.native-child.read.v1"
+	CapRecoveryChildInspect      = "recovery.native-child.inspect.v1"
+	CapRecoveryChildReview       = "recovery.native-child.review.v1"
+	CapRecoveryChildReconcile    = "recovery.native-child.reconcile.v1"
+	CapRecoveryChildAuthorize    = "recovery.native-child.authorize.v1"
+	CapRecoveryChildRecover      = "recovery.native-child.recover.v1"
+	CapSessionsConfirmMembership = "sessions.membership.confirm.v1"
+	CapSessionContextExperience  = "sessions.context.experience.v1"
+
+	LegacyRecoveryChildReason = "HP-P3: recovery and reconciliation through the host"
+)
+
+var v15Catalog = []Method{
+	{MethodSessionContextWindow, KindQuery, CapSessionContextWindow, "ContextWindowRequest", "ContextWindowView", true, "1.5"},
+	{MethodSessionContextGraph, KindQuery, CapSessionContextGraph, "ContextGraphRequest", "ContextGraphView", true, "1.5"},
+	{MethodVerificationGet, KindQuery, CapVerificationRead, "VerificationGetRequest", "VerificationView", true, "1.5"},
+	{MethodRecoveryChildPlan, KindQuery, CapRecoveryChildRead, "RecoveryChildPlanRequest", "RecoveryChildPlanResult", true, "1.5"},
+	{MethodRecoveryChildEffects, KindQuery, CapRecoveryChildRead, "RecoveryChildEffectsRequest", "RecoveryChildEffectsResult", true, "1.5"},
+	{MethodRecoveryChildInspections, KindQuery, CapRecoveryChildRead, "RecoveryChildInspectionsRequest", "RecoveryChildInspectionsResult", true, "1.5"},
+	{MethodRecoveryChildInspection, KindQuery, CapRecoveryChildRead, "RecoveryChildInspectionRequest", "RecoveryChildInspectionResult", true, "1.5"},
+	{MethodRecoveryChildReadObservation, KindQuery, CapRecoveryChildRead, "RecoveryChildReadObservationRequest", "RecoveryChildReadObservationResult", true, "1.5"},
+	{MethodRecoveryChildDecision, KindQuery, CapRecoveryChildRead, "RecoveryChildDecisionRequest", "RecoveryChildDecisionResult", true, "1.5"},
+	{MethodRecoveryChildInspect, KindCommand, CapRecoveryChildInspect, "RecoveryChildInspectRequest", "RecoveryChildInspectResult", true, "1.5"},
+	{MethodRecoveryChildReview, KindCommand, CapRecoveryChildReview, "RecoveryChildReviewRequest", "RecoveryChildReviewResult", true, "1.5"},
+	{MethodRecoveryChildReconcile, KindCommand, CapRecoveryChildReconcile, "RecoveryChildReconcileRequest", "RecoveryChildReconcileResult", true, "1.5"},
+	{MethodRecoveryChildAuthorize, KindCommand, CapRecoveryChildAuthorize, "RecoveryChildAuthorizeRequest", "RecoveryChildAuthorizeResult", true, "1.5"},
+	{MethodRecoveryChildRecover, KindCommand, CapRecoveryChildRecover, "RecoveryChildRecoverRequest", "RecoveryChildRecoverResult", true, "1.5"},
+	{MethodSessionConfirmMembership, KindQuery, CapSessionsConfirmMembership, "SessionMembershipConfirmRequest", "SessionMembershipConfirmResponse", true, "1.5"},
+}
+
 var catalog = buildCatalog()
 
 func buildCatalog() []Method {
@@ -136,7 +187,8 @@ func buildCatalog() []Method {
 	methods = append(methods, v13ConfigCatalog...)
 	methods = append(methods, v13ReceiptCatalog...)
 	methods = append(methods, V13QuarantineCatalog()...)
-	return append(methods, v14P3BCatalog...)
+	methods = append(methods, v14P3BCatalog...)
+	return append(methods, v15Catalog...)
 }
 
 // Catalog returns a copy of the v1 method catalog, in a stable order.
@@ -166,7 +218,6 @@ func MethodAvailableAt(m Method, minor int) bool {
 // Unsupported capabilities of v1 and the phase that delivers each (ADR-0026 frontier).
 var unsupported = map[string]string{
 	CapTaskStateEdit:      "not in Host API v1; planned with the Task domain extension",
-	CapRecoveryChild:      "HP-P3: recovery and reconciliation through the host",
 	CapTerminalAttach:     "HP-P4: PTY hosting",
 	CapDebugDAP:           "HP-P4: DAP lifecycle",
 	CapLSP:                "HP-P4: LSP lifecycle",
@@ -188,7 +239,7 @@ func UnsupportedCapabilities() map[string]string {
 // SupportedCapabilities lists the capabilities the v1 catalog implements, sorted, including the
 // process-scoped and durable receipts that no method is named after.
 func SupportedCapabilities() []string {
-	seen := map[string]bool{CapReceiptsProcess: true, CapReceiptsDurable: true, CapStartRefusals: true, CapSessionDeleteConfirm: true}
+	seen := map[string]bool{CapReceiptsProcess: true, CapReceiptsDurable: true, CapStartRefusals: true, CapSessionDeleteConfirm: true, CapRecoveryChild: true, CapSessionContextExperience: true}
 	for _, m := range catalog {
 		seen[m.Capability] = true
 	}

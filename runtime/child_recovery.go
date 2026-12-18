@@ -34,6 +34,48 @@ func (s *RunSupervisor) RecoverNativeChild(ctx context.Context, c ChildRecoveryC
 	return s.recoverNativeChild(session.WithHostRecovery(ctx, c), c)
 }
 
+type d10RecoveryKey struct{}
+type d10RecoveryPin struct {
+	revision   string
+	freshGrant bool
+}
+
+// RecoverNativeChildExpected shares the supervisor's authoritative admission
+// path. An H2 may consume its retained H1 once; returning another H2's native
+// result would incorrectly acknowledge a distinct Host intent.
+func (s *RunSupervisor) RecoverNativeChildExpected(ctx context.Context, c ChildRecoveryCommand, revision string, consumeFreshGrant bool) (ChildRecoveryResult, error) {
+	if revision == "" || c.IsParentResume() || (consumeFreshGrant && c.Action != ChildResume) {
+		return ChildRecoveryResult{}, session.ErrRunAdmission
+	}
+	return s.RecoverNativeChild(context.WithValue(session.WithRecoveryRevision(ctx, c, revision), d10RecoveryKey{}, d10RecoveryPin{revision, consumeFreshGrant}), c)
+}
+
+func (e *Engine) checkD10RecoveryPin(ctx context.Context, c ChildRecoveryCommand, expected d10RecoveryPin) error {
+	if expected.revision == "" {
+		return nil
+	}
+	subject, err := e.store.NativeChildSubject(ctx, c.ParentID, c.ChildID)
+	if err != nil {
+		return err
+	}
+	if subject.RunID != c.RunID || subject.RunEpoch != c.Epoch {
+		return session.ErrRunSuperseded
+	}
+	if subject.Revision != expected.revision {
+		return session.ErrChildSubjectChanged
+	}
+	if expected.freshGrant {
+		state, err := e.store.NativeChildGrant(ctx, c, true)
+		if err != nil {
+			return err
+		}
+		if state != "recorded" {
+			return session.ErrRunAdmission
+		}
+	}
+	return nil
+}
+
 // Internal callers do not acquire the Host's authority by entering dispatch.
 func (s *RunSupervisor) recoverNativeChild(ctx context.Context, c ChildRecoveryCommand) (result ChildRecoveryResult, err error) {
 	e := s.engine
@@ -46,7 +88,11 @@ func (s *RunSupervisor) recoverNativeChild(ctx context.Context, c ChildRecoveryC
 	if err != nil {
 		return ChildRecoveryResult{}, err
 	}
+	expected, _ := ctx.Value(d10RecoveryKey{}).(d10RecoveryPin)
 	if found && prior.RunID != "" {
+		if expected.freshGrant {
+			return ChildRecoveryResult{}, session.ErrRunAdmission
+		}
 		return prior, nil
 	}
 	switch c.Action {
@@ -63,7 +109,7 @@ func (s *RunSupervisor) recoverNativeChild(ctx context.Context, c ChildRecoveryC
 		if _, err := s.Start(ctx, c.ChildID, opts); err != nil {
 			return ChildRecoveryResult{}, err
 		}
-	case ChildAbandon, ChildRestart, ChildReexplore:
+	case ChildAbandon:
 		lock, lockErr := e.acquireRun(ctx, c.ChildID)
 		if lockErr != nil {
 			return ChildRecoveryResult{}, lockErr
@@ -76,14 +122,55 @@ func (s *RunSupervisor) recoverNativeChild(ctx context.Context, c ChildRecoveryC
 		if found && prior.RunID != "" {
 			return prior, nil
 		}
-		if err := e.reconcileRecoveryOwner(ctx, c); err != nil {
+		ctx, err = e.reconcileRecoveryOwner(ctx, c)
+		if err != nil {
 			return ChildRecoveryResult{}, err
 		}
-		if c.Action == ChildAbandon {
-			if err := e.store.AbandonChild(ctx, c); err != nil {
-				return ChildRecoveryResult{}, err
-			}
-		} else if err := s.startChildSuccessor(ctx, c, prior.SessionID); err != nil {
+		if err := e.store.AbandonChild(ctx, c); err != nil {
+			return ChildRecoveryResult{}, err
+		}
+	case ChildRestart, ChildReexplore:
+		lock, lockErr := e.acquireRun(ctx, c.ChildID)
+		if lockErr != nil {
+			return ChildRecoveryResult{}, lockErr
+		}
+		defer func() { err = errors.Join(err, lock.Release()) }()
+		prior, found, err = e.store.ChildCommandResult(ctx, c)
+		if err != nil {
+			return ChildRecoveryResult{}, err
+		}
+		if found && prior.RunID != "" {
+			return prior, nil
+		}
+		old, err := e.store.ChildLaunch(ctx, c.ChildID)
+		if err != nil {
+			return ChildRecoveryResult{}, err
+		}
+		if old == nil || old.ParentID != c.ParentID {
+			return ChildRecoveryResult{}, ErrChildLaunchContract
+		}
+		if c.Action == ChildReexplore && old.Kind != RelationSubagent {
+			return ChildRecoveryResult{}, session.ErrRunAdmission
+		}
+		if err := e.checkD10RecoveryPin(ctx, c, expected); err != nil {
+			return ChildRecoveryResult{}, err
+		}
+		row, err := e.store.Get(ctx, c.ChildID)
+		if err != nil {
+			return ChildRecoveryResult{}, err
+		}
+		if row.CurrentRunID != c.RunID || row.RunEpoch != c.Epoch {
+			return ChildRecoveryResult{}, session.ErrRunSuperseded
+		}
+		capacity, err := e.reserveCapacity(ctx, c.ParentID)
+		if err != nil {
+			return ChildRecoveryResult{}, err
+		}
+		defer capacity.release()
+		if row.Status != "completed" && row.Status != "failed" && row.Status != "closed" {
+			return ChildRecoveryResult{}, session.ErrInvalidTransition
+		}
+		if err := s.startChildSuccessor(ctx, c, old, prior.SessionID, &capacity); err != nil {
 			return ChildRecoveryResult{}, err
 		}
 	default:
@@ -103,25 +190,38 @@ func (s *RunSupervisor) recoverNativeChild(ctx context.Context, c ChildRecoveryC
 
 // Called under the subject's run lock. Reconciliation is safe only after the
 // expected owner is pinned: a stale command cannot settle a different Run.
-func (e *Engine) reconcileRecoveryOwner(ctx context.Context, c ChildRecoveryCommand) error {
+func (e *Engine) reconcileRecoveryOwner(ctx context.Context, c ChildRecoveryCommand) (context.Context, error) {
+	expected, _ := ctx.Value(d10RecoveryKey{}).(d10RecoveryPin)
+	if err := e.checkD10RecoveryPin(ctx, c, expected); err != nil {
+		return ctx, err
+	}
 	row, err := e.store.Get(ctx, c.ChildID)
 	if err != nil {
-		return err
+		return ctx, err
 	}
 	if row.CurrentRunID != c.RunID || row.RunEpoch != c.Epoch {
-		return session.ErrRunSuperseded
+		return ctx, session.ErrRunSuperseded
 	}
 	if row.Status != "running" && row.Status != "interrupted" {
-		return nil
+		return ctx, nil
 	}
-	r, err := e.store.ReconcileNativeChild(ctx, c.ParentID, c.ChildID)
+	var r session.ChildReconciliation
+	if expected.revision == "" {
+		r, err = e.store.ReconcileNativeChild(ctx, c.ParentID, c.ChildID)
+	} else {
+		r, err = e.store.ReconcileNativeChildExpected(ctx, c.ParentID, c.ChildID, c.RunID, c.Epoch, expected.revision)
+		if err == nil && r.RecoveryRevision != "" {
+			expected.revision = r.RecoveryRevision
+			ctx = context.WithValue(session.WithRecoveryRevision(ctx, c, expected.revision), d10RecoveryKey{}, expected)
+		}
+	}
 	if err != nil {
-		return err
+		return ctx, err
 	}
 	if r.Decision == session.ChildNeedsRepair {
-		return fmt.Errorf("%w: child Jobs are not quiescent", session.ErrInvalidTransition)
+		return ctx, fmt.Errorf("%w: child Jobs are not quiescent", session.ErrInvalidTransition)
 	}
-	return nil
+	return ctx, nil
 }
 
 func recoveryOptions(c *session.ChildLaunchContract) AgentOptions {
@@ -143,8 +243,13 @@ func (e *Engine) admitChildRecovery(ctx context.Context, id string, opts AgentOp
 				return opts, err
 			}
 		}
-		if err := e.reconcileRecoveryOwner(ctx, c); err != nil {
+		var err error
+		ctx, err = e.reconcileRecoveryOwner(ctx, c)
+		if err != nil {
 			return opts, err
+		}
+		if pin, ok := ctx.Value(d10RecoveryKey{}).(d10RecoveryPin); ok {
+			opts.recoveryRevision = pin.revision
 		}
 		run, err := newRunID()
 		if err != nil {
@@ -179,23 +284,8 @@ func (e *Engine) admitChildRecovery(ctx context.Context, id string, opts AgentOp
 	return opts, nil
 }
 
-func (s *RunSupervisor) startChildSuccessor(ctx context.Context, c ChildRecoveryCommand, reserved string) (err error) {
+func (s *RunSupervisor) startChildSuccessor(ctx context.Context, c ChildRecoveryCommand, old *session.ChildLaunchContract, reserved string, capacity *runCapacity) (err error) {
 	e := s.engine
-	old, err := e.store.ChildLaunch(ctx, c.ChildID)
-	if err != nil {
-		return err
-	}
-	if old == nil || old.ParentID != c.ParentID {
-		return ErrChildLaunchContract
-	}
-	if c.Action == ChildReexplore && old.Kind != RelationSubagent {
-		return session.ErrRunAdmission
-	}
-	capacity, err := e.reserveCapacity(ctx, c.ParentID)
-	if err != nil {
-		return err
-	}
-	defer capacity.release()
 	id := reserved
 	if id != "" {
 		if err := e.store.CheckChildLaunch(ctx, id, nil); err != nil {
@@ -292,6 +382,6 @@ func (s *RunSupervisor) startChildSuccessor(ctx context.Context, c ChildRecovery
 			return err
 		}
 	}
-	_, err = s.startWithCapacity(ctx, id, opts, &capacity)
+	_, err = s.startWithCapacity(ctx, id, opts, capacity)
 	return err
 }

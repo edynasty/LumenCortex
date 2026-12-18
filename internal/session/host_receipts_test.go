@@ -6,7 +6,64 @@ import (
 	"fmt"
 	"sync"
 	"testing"
+
+	"github.com/edynasty/LumenCortex/config"
 )
+
+func TestHostRecoveryAuthorizationReceiptRetainedUntilNativeDebit(t *testing.T) {
+	ctx := context.Background()
+	store, c := recoveryTree(t, config.Budget{}, nil)
+	c = exhaustFaults(t, store, c)
+	ns, err := store.EnsureActiveHostNamespace(ctx, "h1-principal", "h1-workspace")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := HostCommandReceipt{Namespace: ns.Namespace, CommandID: "h1", PrincipalID: ns.PrincipalID, WorkspaceID: ns.WorkspaceID, Method: "recovery.child.authorize", IntentDigest: reconcileDigest, SessionID: c.ChildID, RunID: c.RunID, RunEpoch: c.Epoch}
+	c.CommandID = NativeCommandID(rec, store.DBIncarnation())
+	if _, created, err := store.ReserveHostReceipt(ctx, rec); err != nil || !created {
+		t.Fatalf("reserve H1 (%v, %v)", created, err)
+	}
+	if got, err := store.GetHostReceipt(ctx, rec.Namespace, rec.CommandID, rec.PrincipalID, rec.WorkspaceID); err != nil || got.RunID != c.RunID || got.RunEpoch != c.Epoch || got.SessionID != c.ChildID {
+		t.Fatalf("reserved subject link missing: %+v (%v)", got, err)
+	}
+	if err := store.AuthorizeChildRecovery(WithHostRecovery(ctx, c), c, ""); err != nil {
+		t.Fatal(err)
+	}
+	if state, err := store.NativeChildGrant(ctx, c, true); state != "recorded" || err != nil {
+		t.Fatalf("grant did not start recorded: %s (%v)", state, err)
+	}
+	rec.Phase, rec.Outcome, rec.ResultJSON = HostReceiptSettled, "succeeded", `{"decision":"recorded"}`
+	if err := store.CommitHostReceipt(ctx, rec); err != nil {
+		t.Fatal(err)
+	}
+	// A zero retired-retention bound proves H1 does not consume a normal
+	// retired slot and would have been deleted absent active-grant protection.
+	policy := DefaultHostReceiptRetentionPolicy()
+	policy.MaxRetiredReceipts = 0
+	store.SetHostReceiptRetentionPolicy(policy)
+	if _, err := store.RotateHostNamespace(ctx, ns.PrincipalID, ns.WorkspaceID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.MaintainHostReceipts(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := store.GetHostReceipt(ctx, rec.Namespace, rec.CommandID, rec.PrincipalID, rec.WorkspaceID); err != nil || got.Phase != HostReceiptSettled {
+		t.Fatalf("live H1 evicted: %+v (%v)", got, err)
+	}
+	r, err := recoveryBegin(t, store, c, "sixth")
+	if err != nil || r.RunEpoch != c.Epoch+1 {
+		t.Fatalf("matching continuation failed: %+v (%v)", r, err)
+	}
+	if state, err := store.NativeChildGrant(ctx, c, true); state != "consumed" || err != nil {
+		t.Fatalf("expected consumed, got %s (%v)", state, err)
+	}
+	if _, err := store.MaintainHostReceipts(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := retryInt(t, store, `SELECT count(*) FROM host_command_receipts WHERE namespace=? AND command_id=?`, rec.Namespace, rec.CommandID); n != 0 {
+		t.Fatalf("consumed H1 was not reclaimable: %d receipts", n)
+	}
+}
 
 func TestDBIncarnationPersistsAcrossReopenAndChangesOnRebuild(t *testing.T) {
 	dir1 := t.TempDir()

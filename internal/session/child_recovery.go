@@ -291,6 +291,9 @@ func (s *Store) AdmitChildRecovery(ctx context.Context, c ChildRecoveryCommand, 
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		if err := s.checkRecoveryRevisionIn(ctx, conn, c); err != nil {
+			return err
+		}
 		launch, on, _, err := checkRecovery(ctx, conn, c)
 		if err != nil {
 			return err
@@ -427,6 +430,9 @@ func (s *Store) AbandonChild(ctx context.Context, c ChildRecoveryCommand) error 
 		return ErrRunAdmission
 	}
 	return s.writeTx(ctx, func(conn *sql.Conn) error {
+		if err := s.checkRecoveryRevisionIn(ctx, conn, c); err != nil {
+			return err
+		}
 		if _, _, _, err := checkRecovery(ctx, conn, c); err != nil {
 			return err
 		}

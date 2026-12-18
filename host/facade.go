@@ -104,6 +104,7 @@ type WorkspaceFacade struct {
 	workspaceID    string
 	workspacePath  string
 
+	p3CursorKey        [32]byte
 	receipts           receiptTable
 	flight             durableFlight
 	continuityMu       sync.Mutex
@@ -150,6 +151,10 @@ func NewWorkspaceFacade(cfg FacadeConfig) (*WorkspaceFacade, error) {
 		workspacePath:  info.Workspace,
 		ctx:            ctx,
 		cancel:         cancel,
+	}
+	if _, err := rand.Read(f.p3CursorKey[:]); err != nil {
+		cancel()
+		return nil, err
 	}
 	f.receipts.init(f.instanceID)
 	return f, nil
@@ -208,8 +213,10 @@ func (f *WorkspaceFacade) MapError(err error) *hostapi.Error { return f.mapError
 // ambient or global principal state.
 type callEnv struct {
 	*WorkspaceFacade
-	cc     *CallContext
-	effect *mutationEffect
+	cc                  *CallContext
+	effect              *mutationEffect
+	p3                  *p3Call
+	outboundReceiptCaps []string
 }
 
 // Call executes one unary Host API method for the caller in cc and returns the encoded response.
@@ -286,6 +293,12 @@ func (f *WorkspaceFacade) CallWithReceiptWriter(
 			return err
 		}
 	}
+	if m.Since == "1.5" {
+		if err := env.admitP3(ctx, m, request, grant, reqCaps); err != nil {
+			return err
+		}
+		reqCaps = env.p3.required
+	}
 	hfn, ok := handlers[m.Name]
 	if !ok {
 		return hostapi.NewError(hostapi.CodeNotSupported, fmt.Sprintf("method %q is not implemented on this facade", method))
@@ -337,7 +350,27 @@ func (f *WorkspaceFacade) CallWithReceiptWriter(
 		}
 		return nil
 	}
-	return f.deliverGuardedResponse(ctx, cc.Gate, m.Capability, grant, reqCaps, out, nil, write)
+	if env.p3 != nil {
+		reqCaps = env.p3.required
+	}
+	reqCaps = append(reqCaps, env.outboundReceiptCaps...)
+	return f.deliverGuardedResponse(ctx, cc.Gate, m.Capability, grant, reqCaps, out, nil, env.p3GuardedWrite(ctx, write))
+}
+
+func (h *callEnv) p3GuardedWrite(ctx context.Context, write func(json.RawMessage, *hostapi.CommandReceipt) error) func(json.RawMessage, *hostapi.CommandReceipt) error {
+	if h.p3 == nil {
+		return write
+	}
+	return func(out json.RawMessage, receipt *hostapi.CommandReceipt) error {
+		if err := h.recheckP3(ctx); err != nil {
+			return err
+		}
+		if write != nil {
+			return write(out, receipt)
+		}
+		return nil
+	}
+
 }
 
 // OpenStream opens one Host API event stream bound to cc's GrantGate and workspace scope.
@@ -352,7 +385,7 @@ func (f *WorkspaceFacade) OpenStream(ctx context.Context, cc *CallContext, metho
 
 func isQuiesceBlockedMethod(method string) bool {
 	switch method {
-	case hostapi.MethodCreateSession, hostapi.MethodStartExecution, hostapi.MethodStartIntent:
+	case hostapi.MethodCreateSession, hostapi.MethodStartExecution, hostapi.MethodStartIntent, hostapi.MethodRecoveryChildRecover:
 		return true
 	default:
 		return false

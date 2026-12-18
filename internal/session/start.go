@@ -145,6 +145,11 @@ func (s *Store) BeginRun(ctx context.Context, sessionID string, start RunStart) 
 			return Session{}, nil, ErrRunAdmission
 		}
 	}
+	if start.Recovery != nil {
+		if err := s.checkRecoveryRevisionIn(ctx, conn, *start.Recovery); err != nil {
+			return Session{}, nil, err
+		}
+	}
 	if err := commitChildAdmission(ctx, conn, admission, start); err != nil {
 		return Session{}, nil, err
 	}

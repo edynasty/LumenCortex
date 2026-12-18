@@ -43,6 +43,8 @@ func handleHandshake(_ context.Context, h *callEnv, raw json.RawMessage) (any, e
 	case minor == 3:
 		// A 1.3 client must stay on 1.3 and never see 1.4-only fields or capabilities.
 		version = "1.3"
+	case minor == 4:
+		version = "1.4"
 	}
 	_, effective, _ := hostapi.ParseVersion(version)
 	if h.cc.embeddedPinned && h.cc.HostAPIMinor != effective {
@@ -60,6 +62,13 @@ func handleHandshake(_ context.Context, h *callEnv, raw json.RawMessage) (any, e
 				caps[i] = hostapi.CapabilityStatus{Name: c.Name, Reason: "HP-P2: local daemon host"}
 			case hostapi.CapConfiguration:
 				caps[i] = hostapi.CapabilityStatus{Name: c.Name, Reason: "not in Host API v1"}
+			}
+		}
+	}
+	if effective < 5 {
+		for i, c := range caps {
+			if c.Name == hostapi.CapRecoveryChild {
+				caps[i] = hostapi.CapabilityStatus{Name: c.Name, Reason: hostapi.LegacyRecoveryChildReason}
 			}
 		}
 	}
@@ -696,7 +705,7 @@ func (h *callEnv) requireCapabilityStatus(name string) error {
 }
 
 func (h *callEnv) checkCapabilityStatus(name string, strictGrantErrors bool) error {
-	if !capabilityAvailableAt(name, h.cc.HostAPIMinor) || (h.cc.HostAPIMinor < 3 && hostapi.IsDaemonOnlyCapability(name)) {
+	if (h.cc.HostAPIMinor < 5 && name == hostapi.CapRecoveryChild) || !capabilityAvailableAt(name, h.cc.HostAPIMinor) || (h.cc.HostAPIMinor < 3 && hostapi.IsDaemonOnlyCapability(name)) {
 		return hostapi.NewError(hostapi.CodeNotSupported, "a required capability is not available at this Host API version")
 	}
 	for _, c := range h.capabilities() {

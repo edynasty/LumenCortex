@@ -520,3 +520,430 @@ func TestP2Final03RemainingWorkspaceMutationsPostEffectAndRevocation(t *testing.
 		}
 	}
 }
+
+// The D-10 facade is tested with deterministic in-process providers. The
+// fixture never invokes a real provider, shell, crash helper or sandbox.
+type d10ReceiptProvider func(context.Context, protocol.ProviderRequest) (protocol.ProviderResponse, error)
+
+func (d10ReceiptProvider) Model() string { return "d10-receipt-fixture" }
+
+func (p d10ReceiptProvider) Complete(ctx context.Context, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+	return p(ctx, req)
+}
+
+type d10ReceiptNamespace struct {
+	owner, status string
+	committed     int64
+	pending       int64
+}
+
+// d10ReceiptContinuity represents the independent coordinator's public
+// contract, not the daemon transport. Actual reservations, settlements,
+// rotation, and GC are performed by the production facade and SQLite stores.
+type d10ReceiptContinuity struct {
+	workspace, store, incarnation string
+	ns                            map[string]*d10ReceiptNamespace
+}
+
+func (d *d10ReceiptContinuity) Verify(_ context.Context, i WorkspaceContinuityInfo) (string, string, error) {
+	n := d.ns[i.Namespace]
+	if n == nil || i.WorkspaceID != d.workspace || i.StoreID != d.store || i.DBIncarnation != d.incarnation {
+		return "", "", session.ErrHostNamespaceUnknown
+	}
+	if n.owner != i.PrincipalID {
+		return "", "", session.ErrHostReceiptForbidden
+	}
+	if i.CurrentSeq != n.committed || n.pending != 0 {
+		return "", "", errors.New("fixture continuity sequence mismatch")
+	}
+	return n.status, i.Namespace, nil
+}
+
+func (d *d10ReceiptContinuity) BeginReserve(ctx context.Context, i WorkspaceContinuityInfo) (int64, error) {
+	status, _, err := d.Verify(ctx, i)
+	if err != nil {
+		return 0, err
+	}
+	if status != session.HostNamespaceActive {
+		return 0, session.ErrHostNamespaceUnknown
+	}
+	n := d.ns[i.Namespace]
+	n.pending = n.committed + 1
+	return n.pending, nil
+}
+
+func (d *d10ReceiptContinuity) ConfirmReserve(_ context.Context, i WorkspaceContinuityInfo, seq int64) error {
+	n := d.ns[i.Namespace]
+	if n == nil || n.owner != i.PrincipalID || seq != n.pending || n.pending != n.committed+1 {
+		return errors.New("fixture confirmation did not match reservation")
+	}
+	n.committed, n.pending = seq, 0
+	return nil
+}
+
+func (d *d10ReceiptContinuity) AbortReserve(_ context.Context, i WorkspaceContinuityInfo, seq int64) {
+	if n := d.ns[i.Namespace]; n != nil && n.owner == i.PrincipalID && n.pending == seq {
+		n.pending = 0
+	}
+}
+
+func (d *d10ReceiptContinuity) FilterRetiredNamespaces(_ context.Context, workspace string, ids []string) ([]string, error) {
+	if workspace != d.workspace {
+		return nil, session.ErrHostNamespaceUnknown
+	}
+	var retired []string
+	for _, id := range ids {
+		if n := d.ns[id]; n != nil && n.status == session.HostNamespaceRetired {
+			retired = append(retired, id)
+		}
+	}
+	return retired, nil
+}
+
+func TestP3CD10AuthorizationSurvivesGCAndIsConsumedOnce(t *testing.T) {
+	for _, encodeFault := range []bool{false, true} {
+		t.Run(strconv.FormatBool(encodeFault), func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			home := t.TempDir()
+			ws := t.TempDir()
+			if canonical, err := filepath.EvalSymlinks(ws); err == nil {
+				ws = canonical
+			}
+			t.Setenv("HOME", home)
+			t.Setenv("XDG_STATE_HOME", filepath.Join(home, "state"))
+			t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "config"))
+			t.Setenv("LCX_COGNITION", "0")
+			for _, name := range []string{"LCX_MODEL", "LCX_ENDPOINT", "LCX_BASE_URL", "LCX_API_KEY", "LCX_REASONING_FORMAT"} {
+				t.Setenv(name, "")
+				os.Unsetenv(name)
+			}
+			dir := filepath.Join(home, "config", "lumencortex")
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			doc := `{"trustedWorkspaces":[` + strconv.Quote(ws) + `],"model":"test/parent","agents":{"explore":{"models":[{"model":"test/child"}]}},"providers":{"test":{"settings":{"baseURL":"http://127.0.0.1:9/v1"},"models":{"parent":{"modelID":"synthetic-parent"},"child":{"modelID":"synthetic-child"}}}}}`
+			if err := os.WriteFile(filepath.Join(dir, config.FileName), []byte(doc), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			parentFinish := make(chan struct{})
+			childCalls := make(chan struct{}, 16)
+			spawned := false
+			parentProvider := d10ReceiptProvider(func(ctx context.Context, _ protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+				if !spawned {
+					spawned = true
+					return protocol.ProviderResponse{
+						Message: protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{{
+							ID: "synthetic-spawn", Name: "spawn_subagent", Arguments: json.RawMessage(`{"goal":"report a fixture observation"}`),
+						}}}, FinishReason: "tool_calls",
+					}, nil
+				}
+				select {
+				case <-parentFinish:
+					return protocol.ProviderResponse{Message: protocol.Message{Role: "assistant", Content: "parent settled"}, FinishReason: "stop"}, nil
+				case <-ctx.Done():
+					return protocol.ProviderResponse{}, ctx.Err()
+				}
+			})
+			childProvider := d10ReceiptProvider(func(context.Context, protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+				select {
+				case childCalls <- struct{}{}:
+				default:
+					return protocol.ProviderResponse{}, errors.New("fixture dispatched too many child requests")
+				}
+				return protocol.ProviderResponse{Message: protocol.Message{Role: "assistant", Content: "fixture observed"}, FinishReason: "stop"}, nil
+			})
+			eng, err := runtime.Open(runtime.Options{Workspace: ws, RepoDir: t.TempDir(), DeferScheduler: true, ProviderFactory: func(m config.ResolvedModel) (protocol.Provider, error) {
+				switch m.Ref {
+				case "test/parent":
+					return parentProvider, nil
+				case "test/child":
+					return childProvider, nil
+				default:
+					return nil, errors.New("unexpected fixture route")
+				}
+			}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer eng.Close()
+			supervisor, err := runtime.NewRunSupervisor(eng)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer supervisor.Close()
+			f, err := NewWorkspaceFacade(FacadeConfig{Engine: eng, Supervisor: supervisor})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+
+			parent, err := eng.NewSession(ctx, runtime.SessionOptions{Goal: "seed the read-only child"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := supervisor.Start(ctx, parent.ID, runtime.AgentOptions{Policy: "read-only", MaxSteps: 4}); err != nil {
+				t.Fatal(err)
+			}
+			waitTick := func() {
+				t.Helper()
+				select {
+				case <-ctx.Done():
+					t.Fatal(ctx.Err())
+				case <-time.After(2 * time.Millisecond):
+				}
+			}
+			var childID string
+			for childID == "" {
+				nodes, err := supervisor.SubagentTree(ctx, parent.ID)
+				if err != nil || len(nodes) > 1 {
+					t.Fatalf("expected one synthetic child: %+v err=%v", nodes, err)
+				}
+				if len(nodes) == 1 && nodes[0].Status == "completed" && !supervisor.Active(nodes[0].SessionID) {
+					childID = nodes[0].SessionID
+				} else {
+					waitTick()
+				}
+			}
+			close(parentFinish)
+			for supervisor.Active(parent.ID) {
+				waitTick()
+			}
+			if len(childCalls) != 1 {
+				t.Fatalf("initial child made %d synthetic requests", len(childCalls))
+			}
+			peer, err := session.Open(eng.StateInfo().Path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer peer.Close()
+			db := openRawSQLite(t, eng.StateInfo().Path)
+			// Seed only the already-abandoned owner state after the real first
+			// launch. Keep its immutable contract, epoch and answered envelope.
+			if _, err := db.ExecContext(ctx, `UPDATE sessions SET status='running', final=NULL WHERE id=? AND status='completed'`, childID); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := peer.ReconcileNativeChild(ctx, parent.ID, childID); err != nil {
+				t.Fatal(err)
+			}
+			before, err := eng.NativeChildSubject(ctx, parent.ID, childID)
+			if err != nil || before.Status != "interrupted" || before.RunEpoch != 1 {
+				t.Fatalf("first synthetic stale owner: %+v %v", before, err)
+			}
+			// Each fault uses the real SQLite recovery debit and advances the
+			// generation. Reconcile the inactive owner without spawning workers.
+			for i := range session.DefaultChildFaultRecoveries {
+				n := strconv.Itoa(i)
+				cmd := session.ChildRecoveryCommand{
+					CommandID: "ordinary-fault-" + n, ParentID: parent.ID, ChildID: childID,
+					RunID: before.RunID, Epoch: before.RunEpoch, Action: session.ChildResume,
+				}
+				hctx := session.WithHostRecovery(ctx, cmd)
+				a, _, err := peer.AdmitChildRecovery(hctx, cmd, "abandoned-run-"+n)
+				if err != nil {
+					t.Fatal(err)
+				}
+				row, _, err := peer.BeginRun(hctx, childID, session.RunStart{RunID: a.RunID, Admission: &a, Recovery: &cmd})
+				if err != nil || row.RunEpoch != before.RunEpoch+1 {
+					t.Fatalf("fault %d failed to advance: %+v %v", i, row, err)
+				}
+				result, found, err := peer.ChildCommandResult(hctx, cmd)
+				if err != nil || !found || !result.FaultDebit || result.Epoch != row.RunEpoch {
+					t.Fatalf("fault %d lacked a real debit: %+v %t %v", i, result, found, err)
+				}
+				if _, err := peer.ReconcileNativeChild(ctx, parent.ID, childID); err != nil {
+					t.Fatal(err)
+				}
+				before, err = eng.NativeChildSubject(ctx, parent.ID, childID)
+				if err != nil || before.Status != "interrupted" {
+					t.Fatalf("fault %d stale-owner proof: %+v %v", i, before, err)
+				}
+			}
+
+			workspace := f.WorkspaceID()
+			ccStore := &d10ReceiptContinuity{
+				workspace: workspace, store: eng.HostReceiptStoreID(), incarnation: eng.StateInfo().DBIncarnation,
+				ns: make(map[string]*d10ReceiptNamespace),
+			}
+			newNS := func(owner string) string {
+				t.Helper()
+				n, err := eng.EnsureActiveHostNamespace(ctx, owner, workspace)
+				if err != nil {
+					t.Fatal(err)
+				}
+				ccStore.ns[n.Namespace] = &d10ReceiptNamespace{owner: owner, status: session.HostNamespaceActive}
+				return n.Namespace
+			}
+			rotate := func(old, owner string) string {
+				t.Helper()
+				n, err := eng.RotateHostNamespace(ctx, owner, workspace)
+				if err != nil || n.Namespace == old || n.Namespace == "" {
+					t.Fatalf("rotation: %+v %v", n, err)
+				}
+				ccStore.ns[old].status = session.HostNamespaceRetired
+				ccStore.ns[n.Namespace] = &d10ReceiptNamespace{owner: owner, status: session.HostNamespaceActive}
+				return n.Namespace
+			}
+			gate := NewGrantGate(hostapi.SupportedCapabilities(), nil)
+			call := func(owner, ns, id, method string, req any) ([]byte, *hostapi.CommandReceipt, error) {
+				t.Helper()
+				cc := &CallContext{
+					ClientID: owner, Principal: Principal{Name: owner}, Gate: gate,
+					HostAPIMinor: 5, TransportKind: hostapi.TransportDaemon, WireProtocol: hostapi.WireProtocolVersion,
+					HandshakeNamespace: ns, WorkspaceContinuity: ccStore, StrictGrantErrors: true,
+					CommandMeta: &hostapi.IPCCommandMeta{CommandNamespace: ns, CommandID: id},
+				}
+				var out []byte
+				var receipt *hostapi.CommandReceipt
+				err := f.CallWithReceiptWriter(ctx, cc, method, mustJSON(t, req), func(b json.RawMessage, r *hostapi.CommandReceipt) error {
+					out = append([]byte(nil), b...)
+					receipt = r
+					return nil
+				})
+				return out, receipt, err
+			}
+			old := newNS("owner")
+			scope := hostapi.Scope{WorkspaceID: workspace, SessionID: childID}
+			recover := hostapi.RecoveryChildRecoverRequest{
+				Scope: scope, ParentID: parent.ID, RunID: before.RunID, RunEpoch: strconv.FormatInt(before.RunEpoch, 10),
+				SubjectRevision: before.Revision, Action: "resume",
+			}
+			authorize := hostapi.RecoveryChildAuthorizeRequest{
+				Scope: scope, ParentID: parent.ID, RunID: before.RunID, RunEpoch: recover.RunEpoch,
+				SubjectRevision: before.Revision, Action: "resume",
+			}
+			checkStill := func() {
+				t.Helper()
+				now, err := eng.NativeChildSubject(ctx, parent.ID, childID)
+				if err != nil || now != before || supervisor.Active(childID) || len(childCalls) != 1 {
+					t.Fatalf("refusal or grant changed child: before=%+v after=%+v sends=%d err=%v", before, now, len(childCalls), err)
+				}
+			}
+			if out, _, err := call("owner", old, "unapproved", hostapi.MethodRecoveryChildRecover, recover); hostapi.CodeOf(err) != hostapi.CodePreconditionFailed || len(out) != 0 {
+				t.Fatalf("unapproved extra fault: %s %v", out, err)
+			}
+			checkStill()
+			h1, pub, err := call("owner", old, "grant", hostapi.MethodRecoveryChildAuthorize, authorize)
+			var grant hostapi.RecoveryChildAuthorizeResult
+			if err != nil || pub == nil || pub.Phase != hostapi.PhaseSettled ||
+				json.Unmarshal(h1, &grant) != nil || grant.Authorization.CommandNamespace != old ||
+				grant.Authorization.CommandID != "grant" || grant.Decision != "recorded" {
+				t.Fatalf("H1: %s %+v %v", h1, pub, err)
+			}
+			checkStill()
+
+			// Create more retired clean receipts than this test's policy retains.
+			// MaintainHostReceipts must demonstrably reclaim controls while H1 stays.
+			for i := range 3 {
+				_, _, err := call("owner", old, "clean-"+strconv.Itoa(i), hostapi.MethodCreateSession,
+					hostapi.CreateSessionRequest{Scope: hostapi.Scope{WorkspaceID: workspace}, Goal: "retired clean control"})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			active := rotate(old, "owner")
+			policy := eng.HostReceiptRetentionPolicy()
+			policy.MaxRetiredReceipts = 0
+			eng.SetHostReceiptRetentionPolicy(policy)
+			gc, err := eng.MaintainHostReceipts(ctx)
+			if err != nil || gc.DeletedRetiredReceipts < 3 {
+				t.Fatalf("GC did not clean retired control receipts: %+v %v", gc, err)
+			}
+			h1Rec, err := eng.GetHostReceipt(ctx, old, "grant", "owner", workspace)
+			if err != nil || h1Rec.SessionID != childID || h1Rec.RunID != before.RunID || h1Rec.RunEpoch != before.RunEpoch {
+				t.Fatalf("H1 not retained with original subject while outstanding: %+v %v", h1Rec, err)
+			}
+			recover.Authorization = &grant.Authorization
+			foreign := newNS("different-owner")
+			if out, _, err := call("different-owner", foreign, "wrong-owner", hostapi.MethodRecoveryChildRecover, recover); hostapi.CodeOf(err) != hostapi.CodePreconditionFailed || len(out) != 0 {
+				t.Fatalf("wrong H1 owner: %s %v", out, err)
+			}
+			checkStill()
+			changed := recover
+			changed.ConfirmWorktreeDigest = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+			if out, _, err := call("owner", active, "wrong-digest", hostapi.MethodRecoveryChildRecover, changed); hostapi.CodeOf(err) != hostapi.CodePreconditionFailed || len(out) != 0 {
+				t.Fatalf("different H1 digest: %s %v", out, err)
+			}
+			checkStill()
+
+			// Small caps trigger maintenance inside every terminal receipt commit.
+			// Use the ordinary cap for H2 so physical deletion can be attributed
+			// to the explicit post-debit GC instead of the commit's automatic GC.
+			if _, err := eng.GetHostReceipt(ctx, old, "grant", "owner", workspace); err != nil {
+				t.Fatalf("negative H2 controls lost an outstanding grant: %v", err)
+			}
+			probePolicy := policy
+			probePolicy.MaxRetiredReceipts = session.DefaultHostMaxRetiredReceipts
+			eng.SetHostReceiptRetentionPolicy(probePolicy)
+
+			encodedEvents := 0
+			if encodeFault {
+				f.testEncodeHook = func(method string, resp any) error {
+					if method == hostapi.MethodRecoveryChildRecover {
+						encodedEvents++
+						return errors.New("fixture post-effect encode failure")
+					}
+					return nil
+				}
+			}
+			h2, pub, err := call("owner", active, "resume", hostapi.MethodRecoveryChildRecover, recover)
+			f.testEncodeHook = nil
+			if encodeFault {
+				if hostapi.CodeOf(err) != hostapi.CodeOutcomeUnknown || len(h2) != 0 || encodedEvents != 1 {
+					t.Fatalf("post-effect failure: %s %v, hooks=%d", h2, err, encodedEvents)
+				}
+				row, err := eng.GetHostReceipt(ctx, active, "resume", "owner", workspace)
+				if err != nil || row.Phase != session.HostReceiptSettled || row.Disposition != session.HostDispositionOutcomeUnknown {
+					t.Fatalf("post-effect result was not durably uncertain: %+v %v", row, err)
+				}
+			} else {
+				var result hostapi.RecoveryChildRecoverResult
+				if err != nil || pub == nil || pub.Phase != hostapi.PhaseSettled || json.Unmarshal(h2, &result) != nil ||
+					result.Result.ResultSessionID != childID || result.Result.ResultRunID == "" ||
+					result.Result.ResultEpoch != strconv.FormatInt(before.RunEpoch+1, 10) || !result.Result.FaultDebit ||
+					result.Result.Stage != "admitted" {
+					t.Fatalf("H2: %s %+v %v", h2, pub, err)
+				}
+			}
+			for supervisor.Active(childID) {
+				waitTick()
+			}
+			after, err := eng.NativeChildSubject(ctx, parent.ID, childID)
+			if err != nil || after.RunEpoch != before.RunEpoch+1 || after.RunID == before.RunID ||
+				after.Status != "completed" || len(childCalls) != 2 {
+				t.Fatalf("H2 did not resume exactly once: %+v %v sends=%d", after, err, len(childCalls))
+			}
+			if _, err := eng.GetHostReceipt(ctx, old, "grant", "owner", workspace); err != nil {
+				t.Fatalf("H1 disappeared before the explicit post-debit GC: %v", err)
+			}
+			eng.SetHostReceiptRetentionPolicy(policy)
+			gc, err = eng.MaintainHostReceipts(ctx)
+			if err != nil || gc.DeletedRetiredReceipts == 0 {
+				t.Fatalf("consumed H1 did not become reclaimable: %+v %v", gc, err)
+			}
+			// A missing retired receipt must not appear never executed to a caller.
+			if _, err := eng.GetHostReceipt(ctx, old, "grant", "owner", workspace); !errors.Is(err, session.ErrHostNamespaceUnknown) {
+				t.Fatalf("missing retired H1 must require reconciliation: %v", err)
+			}
+			var kept int
+			if err := db.QueryRowContext(ctx, "SELECT count(*) FROM host_command_receipts WHERE namespace=? AND command_id=?", old, "grant").Scan(&kept); err != nil || kept != 0 {
+				t.Fatalf("consumed H1 physical rows after explicit GC: %d, %v", kept, err)
+			}
+
+			if replay, _, err := call("owner", active, "resume", hostapi.MethodRecoveryChildRecover, recover); encodeFault &&
+				(hostapi.CodeOf(err) != hostapi.CodeOutcomeUnknown || len(replay) != 0) ||
+				!encodeFault && (err != nil || string(replay) != string(h2)) {
+				t.Fatalf("same H2 did not replay the durable disposition: %s %v", replay, err)
+			}
+			if out, _, err := call("owner", active, "different-H2", hostapi.MethodRecoveryChildRecover, recover); hostapi.CodeOf(err) != hostapi.CodeStaleEpoch || len(out) != 0 {
+				t.Fatalf("different H2 reused consumed authorization: %s %v", out, err)
+			}
+			last, err := eng.NativeChildSubject(ctx, parent.ID, childID)
+			if err != nil || last != after || len(childCalls) != 2 {
+				t.Fatalf("replay/refusal dispatched another Run: %+v %v sends=%d", last, err, len(childCalls))
+			}
+
+		})
+	}
+}

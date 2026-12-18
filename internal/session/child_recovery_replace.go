@@ -17,6 +17,9 @@ func (s *Store) ReserveChildSuccessor(ctx context.Context, c ChildRecoveryComman
 		return ErrRunAdmission
 	}
 	return s.writeTx(ctx, func(conn *sql.Conn) error {
+		if err := s.checkRecoveryRevisionIn(ctx, conn, c); err != nil {
+			return err
+		}
 		launch, cognition, _, err := checkRecovery(ctx, conn, c)
 		if err != nil {
 			return err

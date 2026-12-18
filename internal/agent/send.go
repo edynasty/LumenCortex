@@ -56,7 +56,8 @@ type attempt struct {
 	RequestID string
 	Lineage   bool
 	// Projection is the projection of the answered request (nil without a request ID).
-	Projection *PromptProjection
+	Projection    *PromptProjection
+	ContextBudget *ContextBudget
 }
 
 // canonicalStepInput holds the immutable step-level canonical prefix and filtered tools before
@@ -102,6 +103,31 @@ type candidateProjection struct {
 	Budget                 window.Budget
 	Window                 window.Result
 	Echo                   []protocol.Echo
+}
+
+// contextBudget accounts for the final sent prefix, including the receipt-note variant.
+func (p candidateProjection) contextBudget(defaultContext bool, floor int64) *ContextBudget {
+	if len(p.Window.Messages) < len(p.System)+1 {
+		return nil
+	}
+	system := 0
+	for _, msg := range p.Window.Messages[:len(p.System)] {
+		system += window.Estimate(msg)
+	}
+	state := window.Estimate(p.Window.Messages[len(p.System)])
+	history := p.Window.Tokens - p.Fixed
+	if history < 0 || system+state+p.ToolTokens != p.Fixed {
+		return nil // never persist a fabricated residual
+	}
+	source := "configured"
+	if defaultContext {
+		source = "default"
+	}
+	return &ContextBudget{
+		Version: 1, ContextLimit: p.Budget.Context, LimitSource: source,
+		OutputReserve: p.Budget.Output, EffectiveMargin: p.Budget.Margin, UsableLimit: p.UsableInput,
+		WindowStartSeq: floor, System: system, State: state, Tools: p.ToolTokens, History: history,
+	}
 }
 
 // receipt describes the projection sent as request id: the digests of the system messages and the
@@ -1229,7 +1255,8 @@ candidateLoop:
 					"outageMs": time.Since(down.start).Milliseconds(),
 				})
 			}
-			return attempt{Response: response, Model: m, Mode: proj.Mode, Elapsed: elapsed, Window: built, RequestID: requestID, Lineage: lineage, Projection: projection}, nil
+			return attempt{Response: response, Model: m, Mode: proj.Mode, Elapsed: elapsed, Window: built, RequestID: requestID, Lineage: lineage, Projection: projection,
+				ContextBudget: proj.contextBudget(m.DefaultContext, r.ts.WindowStartSeq)}, nil
 		}
 		// A request that failed after it was sent may still be billed: its input is estimated.
 		r.spend.record(m, protocol.Usage{}, built.Tokens, 0)
