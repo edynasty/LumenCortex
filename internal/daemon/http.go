@@ -148,6 +148,9 @@ func (s *IPCServer) SetDraining(v bool) { s.draining.Store(v) }
 // Serve accepts Unix domain socket connections from ln, enforcing OS peer-credential checks before
 // HTTP parsing.
 func (s *IPCServer) Serve(ln net.Listener) error {
+	if ln == nil {
+		return net.ErrClosed
+	}
 	wrapped := &peerCredListener{Listener: ln, verify: s.cfg.PeerVerifier}
 	return s.httpServer.Serve(wrapped)
 }

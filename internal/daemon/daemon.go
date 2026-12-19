@@ -234,11 +234,12 @@ func Start(cfg Config) (*Daemon, error) {
 		},
 	})
 
+	ln := inst.Listener
 	go func() {
 		defer close(d.serveDone)
-		if err := d.ipc.Serve(inst.Listener); err != nil && !errors.Is(err, http.ErrServerClosed) && !errors.Is(err, net.ErrClosed) {
-			// Listener exited unexpectedly; trigger shutdown cleanup.
-			_ = d.Shutdown(context.Background())
+		if err := d.ipc.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) && !errors.Is(err, net.ErrClosed) {
+			// Shutdown joins this goroutine, so it cannot run inline here.
+			go d.Shutdown(context.Background())
 		}
 	}()
 
@@ -310,14 +311,16 @@ func (d *Daemon) Shutdown(ctx context.Context) error {
 			ctx = context.Background()
 		}
 		httpCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		_ = d.ipc.Shutdown(httpCtx)
+		if err := d.ipc.Shutdown(httpCtx); err != nil {
+			_ = d.ipc.Close()
+		}
 		cancel()
+		<-d.serveDone
 
 		d.workspaces.StopAll(ctx)
 		d.cleanup.close(ctx)
 		_ = d.globalReceipts.Close()
 		shutErr = d.instance.Close()
-		<-d.serveDone
 	})
 	return shutErr
 }

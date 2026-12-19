@@ -9,12 +9,14 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/edynasty/LumenCortex/evalruntime"
 	"github.com/edynasty/LumenCortex/hostapi"
 	"github.com/edynasty/LumenCortex/internal/debugger/dapfake"
 	"github.com/edynasty/LumenCortex/runtime"
@@ -24,6 +26,18 @@ type dapHostFixture struct {
 	*p4Fixture
 	ctx   context.Context
 	scope hostapi.Scope
+}
+
+func p4DAPTestSandbox(t *testing.T) evalruntime.SandboxOptions {
+	t.Helper()
+	if goruntime.GOOS != "linux" {
+		return evalruntime.SandboxOptions{}
+	}
+	path := os.Getenv("LC_TEST_SANDBOX_BWRAP")
+	if path == "" {
+		t.Skip("Linux DAP tests need LC_TEST_SANDBOX_BWRAP, a caller-isolated bubblewrap path; the program sandbox refuses an unverified caller")
+	}
+	return evalruntime.SandboxOptions{BubblewrapPath: path, RequireCallerIsolation: true}
 }
 
 func newDAPHostFixture(t *testing.T, cfg dapfake.Config) *dapHostFixture {
@@ -40,7 +54,10 @@ func newDAPHostFixture(t *testing.T, cfg dapfake.Config) *dapHostFixture {
 		}
 		args := dapfake.Args(path)
 		args[0] = "-test.run=^TestP4WP2ProgramDAPHostLifecycle$"
-		opts.Debug = &runtime.DebugOptions{Adapters: []runtime.DebugAdapter{{ID: "fake", Command: exe, Args: args}}}
+		opts.Debug = &runtime.DebugOptions{
+			Adapters: []runtime.DebugAdapter{{ID: "fake", Command: exe, Args: args}},
+			Sandbox:  p4DAPTestSandbox(t),
+		}
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	t.Cleanup(cancel)

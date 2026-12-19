@@ -31,6 +31,10 @@ func TestP4WP1SessionWorktreeCWD(t *testing.T) {
 	run := func(args ...string) string {
 		cmd := exec.Command("git", args...)
 		cmd.Dir = f.ws
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=LumenCortex Test", "GIT_AUTHOR_EMAIL=test@example.invalid",
+			"GIT_COMMITTER_NAME=LumenCortex Test", "GIT_COMMITTER_EMAIL=test@example.invalid",
+		)
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("git %v: %v: %s", args, err, out)

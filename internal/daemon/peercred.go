@@ -40,7 +40,17 @@ type peerAuthedConn struct {
 	creds PeerCredentials
 }
 
+func (l *peerCredListener) Close() error {
+	if l == nil || l.Listener == nil {
+		return nil
+	}
+	return l.Listener.Close()
+}
+
 func (l *peerCredListener) Accept() (net.Conn, error) {
+	if l == nil || l.Listener == nil {
+		return nil, net.ErrClosed
+	}
 	for {
 		c, err := l.Listener.Accept()
 		if err != nil {
