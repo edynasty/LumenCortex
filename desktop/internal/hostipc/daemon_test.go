@@ -329,6 +329,28 @@ func TestPinnedDaemonHost15Reads(t *testing.T) {
 		_, err = legacyGrants.WorkspaceStorageHealth(ctx, req)
 		refused(t, hostapi.MethodWP8WorkspaceStorageHealth, req, err)
 	})
+	t.Run(hostapi.MethodWP8PluginsCatalogInspect, func(t *testing.T) {
+		req := hostapi.WP8PluginsCatalogInspectRequest{Scope: ws}
+		catalog, err := owner.PluginsCatalog(ctx, req)
+		if err != nil || catalog.PluginAPIVersion < 1 || catalog.Plugins == nil || !catalog.StateReadable || catalog.StateError != "" {
+			t.Fatalf("plugin catalog: %+v %v", catalog, err)
+		}
+		if catalog.StatePath != nil && catalog.StatePath.Kind != "global_plugins_file" {
+			t.Fatalf("plugin state location: %+v", catalog.StatePath)
+		}
+		// The redacted projection carries symbolic locations only: no fixture root or home path.
+		wire, err := json.Marshal(catalog)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, private := range []string{d.ws, filepath.Dir(d.ws), "plugins.json", "defaultRoot"} {
+			if strings.Contains(string(wire), private) {
+				t.Fatalf("plugin catalog discloses %q: %s", private, wire)
+			}
+		}
+		_, err = legacyGrants.PluginsCatalog(ctx, req)
+		refused(t, hostapi.MethodWP8PluginsCatalogInspect, req, err)
+	})
 	t.Run(hostapi.MethodSessionContextWindow, func(t *testing.T) {
 		req := hostapi.ContextWindowRequest{Scope: session}
 		window, err := owner.SessionContextWindow(ctx, req)

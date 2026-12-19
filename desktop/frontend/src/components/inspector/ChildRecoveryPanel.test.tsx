@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { copy } from "../../lib/i18n/app-copy";
 import type { RecoveryCapabilities, RecoveryObservation, RecoverySubject } from "../../types";
+import { ChildRecoveryEvidence } from "./ChildRecoveryEvidence";
 import { ChildRecoveryPanel } from "./ChildRecoveryPanel";
 
 const reads = vi.hoisted(() => ({
@@ -95,5 +96,84 @@ describe("Child recovery", () => {
     fireEvent.submit(lookup);
     await waitFor(() => expect(within(lookup).getByText("unavailable: stale")).toBeInTheDocument());
     expect(reads.recoveryChildReadObservation).toHaveBeenCalledWith(7, subject, "request", "call");
+  });
+
+  // NEON-SUBWP2-N02: the panel resets itself; no parent key is needed when its props move on.
+  it("starts over for another child, parent or generation passed as props, with no outer key", async () => {
+    const other: RecoverySubject = { ...subject, scope: { ...subject.scope, sessionId: "other" } };
+    reads.recoveryChildPlan.mockImplementation(async (_generation: number, _parent: string) => ({
+      entries: [{ childId: "child", subject, reason: "requires_inspection_or_repair" }, { childId: "other", subject: other, reason: "requires_inspection_or_repair" }],
+    }));
+    reads.recoveryChildEffects.mockImplementation(async (_generation: number, which: RecoverySubject, cursor: string) => (
+      which.scope.sessionId === "child" && !cursor ? { effects: [], next: "next-effect" }
+        : { effects: [{ executionId: `effect-${which.scope.sessionId}`, tool: `tool-${which.scope.sessionId}`, current: { reviewSatisfied: false } }] }
+    ));
+    reads.recoveryChildInspections.mockResolvedValue({ records: [record] });
+    reads.recoveryChildInspection.mockResolvedValue({ record, current: { reviewSatisfied: true } });
+    reads.recoveryChildDecision.mockResolvedValue({ state: "unknown" });
+
+    const view = render(<ChildRecoveryPanel generation={7} parentId="parent" childId="child" labels={labels} />);
+    fireEvent.click(screen.getByText(labels.title));
+    fireEvent.click(await screen.findByRole("button", { name: labels.more }));
+    expect(await screen.findByText("tool-child")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: labels.openRecord }));
+    expect(await screen.findByText(labels.reviewSatisfied)).toBeInTheDocument();
+    const decision = screen.getByRole("form", { name: labels.decision });
+    fireEvent.change(within(decision).getByLabelText(labels.namespace), { target: { value: "namespace" } });
+    fireEvent.change(within(decision).getByLabelText(labels.commandId), { target: { value: "command" } });
+    fireEvent.submit(decision);
+    expect(await screen.findByText(labels.decisionUnknown)).toBeInTheDocument();
+
+    view.rerender(<ChildRecoveryPanel generation={7} parentId="parent" childId="other" labels={labels} />);
+    expect(await screen.findByText("tool-other")).toBeInTheDocument();
+    expect(screen.queryByText("tool-child")).toBeNull();
+    expect(screen.queryByText(labels.reviewSatisfied)).toBeNull();
+    expect(screen.queryByText(labels.decisionUnknown)).toBeNull();
+    expect(within(screen.getByRole("form", { name: labels.decision })).getByLabelText(labels.commandId)).toHaveValue("");
+    expect(reads.recoveryChildEffects).toHaveBeenLastCalledWith(7, other, "");
+
+    reads.recoveryChildEffects.mockClear();
+    view.rerender(<ChildRecoveryPanel generation={8} parentId="parent" childId="other" labels={labels} />);
+    await waitFor(() => expect(reads.recoveryChildEffects).toHaveBeenCalledWith(8, other, ""));
+    expect(reads.recoveryChildPlan).toHaveBeenLastCalledWith(8, "parent", "");
+    expect(reads.recoveryChildCapabilityStatus).toHaveBeenLastCalledWith(8);
+  });
+
+  it("drops the older child's late plan answer after the props move on", async () => {
+    let answer!: (page: { entries: unknown[] }) => void;
+    reads.recoveryChildPlan.mockImplementationOnce(() => new Promise((done) => { answer = done; }))
+      .mockResolvedValue({ entries: [] });
+    const view = render(<ChildRecoveryPanel generation={7} parentId="parent" childId="child" labels={labels} />);
+    fireEvent.click(screen.getByText(labels.title));
+    await waitFor(() => expect(reads.recoveryChildPlan).toHaveBeenCalledWith(7, "parent", ""));
+    view.rerender(<ChildRecoveryPanel generation={7} parentId="parent-b" childId="child-b" labels={labels} />);
+    expect(await screen.findByText(labels.noPlan)).toBeInTheDocument();
+    await act(async () => answer({ entries: [{ childId: "child", subject, reason: "requires_inspection_or_repair", faultRecoveriesRemaining: 2 }] }));
+    expect(screen.getByText(labels.noPlan)).toBeInTheDocument();
+    expect(screen.queryByText(`${labels.faultRemaining}: 2`)).toBeNull();
+    expect(reads.recoveryChildEffects).not.toHaveBeenCalled();
+  });
+
+  it("clears evidence pages and the selected record when only the subject revision changes", async () => {
+    reads.recoveryChildEffects.mockImplementation(async (_generation: number, which: RecoverySubject, cursor: string) => (
+      !cursor ? { effects: [], next: "next-effect" }
+        : { effects: [{ executionId: "effect", tool: `tool-${which.subjectRevision}`, current: { reviewSatisfied: false } }] }
+    ));
+    reads.recoveryChildInspections.mockResolvedValue({ records: [record] });
+    reads.recoveryChildInspection.mockResolvedValue({ record, current: { reviewSatisfied: true } });
+
+    const view = render(<ChildRecoveryEvidence generation={7} subject={subject} labels={labels} />);
+    fireEvent.click(await screen.findByRole("button", { name: labels.more }));
+    expect(await screen.findByText("tool-revision")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: labels.openRecord }));
+    expect(await screen.findByText(labels.reviewSatisfied)).toBeInTheDocument();
+
+    const revised = { ...subject, subjectRevision: "revision-2" };
+    view.rerender(<ChildRecoveryEvidence generation={7} subject={revised} labels={labels} />);
+    expect(await screen.findByRole("button", { name: labels.more })).toBeInTheDocument();
+    expect(screen.queryByText("tool-revision")).toBeNull();
+    expect(screen.queryByText(labels.reviewSatisfied)).toBeNull();
+    expect(reads.recoveryChildEffects).toHaveBeenLastCalledWith(7, revised, "");
+    expect(reads.recoveryChildInspections).toHaveBeenLastCalledWith(7, revised, "");
   });
 });

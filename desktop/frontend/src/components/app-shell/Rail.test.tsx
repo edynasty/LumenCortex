@@ -21,6 +21,7 @@ const ompPlugin: PluginInfo = {
   builtin: true,
   enabled: true,
   state: "running",
+  failures: 0,
   importSource: { id: "omp", name: "OMP", converter: 1 },
 };
 
@@ -29,6 +30,7 @@ const quietPlugin: PluginInfo = {
   builtin: false,
   enabled: true,
   state: "registered",
+  failures: 0,
 };
 
 function renderRail(overrides: Partial<ComponentProps<typeof Rail>> = {}) {

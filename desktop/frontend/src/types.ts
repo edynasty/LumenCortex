@@ -1394,8 +1394,11 @@ export type ImportResult = {
 };
 
 // Plugins (ADR-0012). A plugin is an in-process extension Core starts and stops; the Settings →
-// Plugins pane shows this catalog and flips a plugin's enablement.
+// Plugins pane shows this catalog and flips a plugin's enablement. The catalog is the Host's
+// redacted projection (plugins.catalog.inspect, DT04-CR-04): symbolic locations and closed codes,
+// never a path or a raw error.
 
+/** The lifecycle states this Desktop knows; a newer Core may report another (`PluginInfo.state`). */
 export type PluginState = "registered" | "running" | "disabled" | "stopped" | "failed";
 
 export type PluginManifest = {
@@ -1410,26 +1413,44 @@ export type PluginManifest = {
   icon?: string;
 };
 
+/** The session import source a plugin registered: its id, name and converter, never its directory. */
+export type PluginImportSource = {
+  id: string;
+  name: string;
+  converter: number;
+};
+
+/** Where plugin enablement lives, by kind ("global_plugins_file"); never a path. */
+export type PluginStateLocation = {
+  kind: string;
+};
+
 export type PluginInfo = {
   manifest: PluginManifest;
   // Builtin plugins ship with Core; the others were supplied by the host.
   builtin: boolean;
   enabled: boolean;
-  state: PluginState;
-  // Error is the last start, stop, hook or panic failure; Failures counts them since open.
+  // One of PluginState, or a state this Desktop does not know yet (shown as unknown).
+  state: string;
+  // A closed code (PLUGIN_FAILURE_RECORDED) when a start, stop, hook or panic failure is recorded;
+  // Failures counts them since open, lastFailureAt is the RFC 3339 instant of the last one.
   error?: string;
-  failures?: number;
+  failures: number;
   lastFailureAt?: string;
   // ImportSource describes the source a session-import plugin provides.
-  importSource?: ImportSource;
+  importSource?: PluginImportSource;
 };
 
 export type PluginCatalog = {
+  // The plugin API version, not the Host's.
   apiVersion: number;
   plugins: PluginInfo[];
-  // StatePath is the global plugins.json that records disabled plugins.
-  statePath?: string;
-  // StateError is set when that file cannot be read; enablement changes are refused until fixed.
+  // False while the global enablement document cannot be read: every plugin then counts as
+  // enabled and enablement changes are refused until it is fixed or removed.
+  stateReadable: boolean;
+  // The kind of location that records disabled plugins, absent when none is configured.
+  statePath?: PluginStateLocation;
+  // A closed code (PLUGIN_STATE_UNREADABLE) the page localizes.
   stateError?: string;
 };
 

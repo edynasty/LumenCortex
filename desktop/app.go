@@ -672,7 +672,8 @@ func (a *App) ImportSession(source, path string) (backend.ImportResult, error) {
 	return a.backend.ImportSession(context.Background(), source, "", path)
 }
 
-// Plugins lists the registered plugins with their enablement, state and failures (ADR-0012).
+// Plugins lists the registered plugins with their enablement, state and failures (ADR-0012) from
+// the Host's redacted catalog (DT04-CR-04): symbolic locations and closed codes, no paths.
 func (a *App) Plugins() (backend.PluginCatalog, error) {
 	return a.backend.Plugins(context.Background())
 }

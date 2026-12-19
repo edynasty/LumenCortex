@@ -5,7 +5,7 @@
  * Desktop knows how to run.
  */
 import type { IconName } from "../components/primitives/icons";
-import type { PluginInfo, PluginState } from "../types";
+import type { PluginCatalog, PluginInfo, PluginState } from "../types";
 import type { AppCopy } from "./i18n/app-copy";
 
 // The semantic names a manifest may carry (manifest.icon). Anything else falls back to the
@@ -35,8 +35,37 @@ export const PLUGIN_STATE_TONE: Record<PluginState, string> = {
   failed: "tone-bad",
 };
 
+function knownState(state: string): state is PluginState {
+  return Object.hasOwn(PLUGIN_STATE_LABEL, state);
+}
+
+/** The lifecycle badge text; a state a newer Core reports reads as unknown, never blank. */
 export function pluginStateLabel(plugin: PluginInfo, labels: AppCopy): string {
-  return labels[PLUGIN_STATE_LABEL[plugin.state]] as string;
+  return knownState(plugin.state) ? labels[PLUGIN_STATE_LABEL[plugin.state]] as string : labels.pluginsStateUnknown;
+}
+
+/** The lifecycle badge tone; an unknown state stays neutral. */
+export function pluginStateTone(plugin: PluginInfo): string {
+  return knownState(plugin.state) ? PLUGIN_STATE_TONE[plugin.state] : "";
+}
+
+/**
+ * The Host's closed codes as the page says them. Any recorded failure, a newer code included, is
+ * the localized failure note: the code itself is never shown.
+ */
+export function pluginFailureMessage(plugin: PluginInfo, labels: AppCopy): string {
+  return plugin.error ? labels.pluginsFailureRecorded : "";
+}
+
+/** The catalog-level alert: an unreadable enablement document, whatever code the Host used. */
+export function pluginStateAlert(catalog: PluginCatalog, labels: AppCopy): string {
+  return !catalog.stateReadable || catalog.stateError ? labels.pluginsStateUnreadable : "";
+}
+
+/** Where enablement lives, as a location hint: the global plugins file, or a generic Core location. */
+export function pluginStateLocation(catalog: PluginCatalog, labels: AppCopy): string {
+  if (!catalog.statePath) return "";
+  return catalog.statePath.kind === "global_plugins_file" ? labels.pluginsStateLocationGlobal : labels.pluginsStateLocationOther;
 }
 
 /** A plugin's entry: what Settings → Plugins offers to run and the activity bar can pin. */

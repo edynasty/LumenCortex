@@ -70,7 +70,9 @@ export const visualPlugins: PluginInfo[] = [
     builtin: true,
     enabled: true,
     state: "running",
-    importSource: visualImportSources[0],
+    failures: 0,
+    // The Host's catalog row names the source without its directory (DT04-CR-04).
+    importSource: { id: "omp", name: "OMP", converter: 1 },
   },
 ];
 

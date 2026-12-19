@@ -50,7 +50,7 @@ export function WorkspaceView(props: Props) {
   const panel = usePanelDock(props.workbenchState.mode);
   const { run, navigate, openSessionsFolder, openSettings, closeSettings, openThread, openTimeline, paletteActions, recovery } = useWorkspaceCommands({ ...props, current, shell, ide, debug, panel });
   runCommand.current = run;
-  const plugins = usePluginCatalog({ enabled: Boolean(workspace), labels, onError: props.onError });
+  const plugins = usePluginCatalog({ workspace, workspaceGeneration: props.workspaceGeneration, labels, onError: props.onError });
   const page = useWorkspacePages(props);
   const home = useHomeSections(props.sessions, props.activeRunIds);
   const needsYou = useNeedsYou(

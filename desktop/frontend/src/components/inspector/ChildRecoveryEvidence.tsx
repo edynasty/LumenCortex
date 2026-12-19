@@ -47,7 +47,7 @@ function RecoveryPages<T>({ title, empty, labels, getPage, renderItem }: {
       }
     })();
     return () => { cancelled = true; };
-    // The parent remounts this page on a recovery subject change or explicit refresh.
+    // ChildRecoveryEvidence keys these pages by the subject, so getPage only changes with a remount.
   }, [cursor]);
   return (
     <section className="child-recovery-group" aria-label={title}>
@@ -101,9 +101,20 @@ function RecoveryLookup<T>({ title, fields, labels, lookup, renderValue }: {
   );
 }
 
-export function ChildRecoveryEvidence({ generation, subject, labels }: {
-  generation: number; subject: RecoverySubject; labels: ChildRecoveryLabels;
-}) {
+type EvidenceProps = { generation: number; subject: RecoverySubject; labels: ChildRecoveryLabels };
+
+/** One recovery subject's identity: any field of a new subject, its revision included, starts over. */
+function subjectKey(generation: number, subject: RecoverySubject): string {
+  const { scope, parentId, runId, runEpoch, subjectRevision } = subject;
+  return JSON.stringify([generation, scope.workspaceId, scope.sessionId, parentId, runId, runEpoch, subjectRevision]);
+}
+
+/** Pages, selection and lookups belong to one subject: a changed subject remounts them empty. */
+export function ChildRecoveryEvidence(props: EvidenceProps) {
+  return <RecoveryEvidence key={subjectKey(props.generation, props.subject)} {...props} />;
+}
+
+function RecoveryEvidence({ generation, subject, labels }: EvidenceProps) {
   const [selected, setSelected] = useState<ReadResult<{ record: RecoveryObservation; current: RecoveryCurrentEffect }> & { id?: string }>({ pending: false });
   async function openRecord(id: string) {
     setSelected({ id, pending: true });
@@ -164,6 +175,7 @@ export function ChildRecoveryDecision({ generation, parentId, childId, labels }:
 }) {
   return (
     <RecoveryLookup<RecoveryDecision>
+      key={JSON.stringify([generation, parentId, childId])}
       title={labels.decision} fields={[labels.namespace, labels.commandId]} labels={labels}
       lookup={(commandNamespace, commandId) => bridge.recoveryChildDecision(generation, parentId, childId, { commandNamespace, commandId })}
       renderValue={(value) => (

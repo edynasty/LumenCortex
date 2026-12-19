@@ -21,7 +21,7 @@ vi.mock("../../lib/bridge", async (importOriginal) => {
 
 const noop = () => undefined;
 const plugins: PluginCatalogController = {
-  catalog: { apiVersion: 1, plugins: [] },
+  catalog: { apiVersion: 1, plugins: [], stateReadable: true },
   state: "ready",
   error: "",
   busyId: "",

@@ -1,7 +1,7 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { copy } from "../../lib/i18n/app-copy";
+import { copy, type Locale } from "../../lib/i18n/app-copy";
 import type { PluginCatalog, PluginInfo } from "../../types";
 import { usePluginCatalog } from "../plugins/usePluginCatalog";
 import { PluginsPane } from "./PluginsPane";
@@ -28,29 +28,54 @@ const ompPlugin: PluginInfo = {
   builtin: true,
   enabled: true,
   state: "running",
-  importSource: { id: "omp", name: "OMP", converter: 1, defaultRoot: "/home/.omp/agent/sessions" },
+  failures: 0,
+  importSource: { id: "omp", name: "OMP", converter: 1 },
 };
 
 function catalog(plugins: PluginInfo[], patch: Partial<PluginCatalog> = {}): PluginCatalog {
   return {
     apiVersion: 1,
     plugins,
-    statePath: "/home/.config/lumencortex/plugins.json",
+    stateReadable: true,
+    statePath: { kind: "global_plugins_file" },
     ...patch,
   };
 }
 
+type PaneProps = {
+  onError: (message: string) => void;
+  onOpenImport: (sourceId: string) => void;
+  workspace?: string;
+  generation?: number;
+  locale?: Locale;
+};
+
 // The pane over the controller the workspace owns (WorkspaceView), reading Core through the bridge.
-function Pane({ onError, onOpenImport }: { onError: (message: string) => void; onOpenImport: (sourceId: string) => void }) {
-  const controller = usePluginCatalog({ enabled: true, labels, onError });
-  return <PluginsPane labels={labels} locale="en" controller={controller} onOpenImport={onOpenImport} />;
+function Pane({ onError, onOpenImport, workspace = "/ws/a", generation = 1, locale = "en" }: PaneProps) {
+  const controller = usePluginCatalog({ workspace, workspaceGeneration: generation, labels: copy[locale], onError });
+  return <PluginsPane labels={copy[locale]} locale={locale} controller={controller} onOpenImport={onOpenImport} />;
 }
 
-function renderPane() {
+function renderPane(props: Partial<PaneProps> = {}) {
   const onError = vi.fn();
   const onOpenImport = vi.fn();
-  render(<Pane onError={onError} onOpenImport={onOpenImport} />);
-  return { onError, onOpenImport };
+  const view = render(<Pane onError={onError} onOpenImport={onOpenImport} {...props} />);
+  const rerender = (next: Partial<PaneProps>) => view.rerender(<Pane onError={onError} onOpenImport={onOpenImport} {...props} {...next} />);
+  return { onError, onOpenImport, rerender };
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
+// No physical location, closed code or raw failure text may reach the page.
+function expectNoLeak() {
+  const text = document.body.textContent ?? "";
+  for (const raw of ["PLUGIN_FAILURE_RECORDED", "PLUGIN_STATE_UNREADABLE", "global_plugins_file", "plugins.json", "undefined", "/home/"]) {
+    expect(text).not.toContain(raw);
+  }
 }
 
 const railSwitch = () => screen.getByRole("switch", { name: `${labels.pluginRailShow} OMP session import` });
@@ -70,8 +95,22 @@ describe("PluginsPane", () => {
     expect(screen.getByText("session-import")).toBeInTheDocument();
     expect(screen.getByText(labels.pluginsBuiltin)).toBeInTheDocument();
     expect(screen.getByText(labels.pluginsStateRunning)).toBeInTheDocument();
-    expect(screen.getByText("/home/.config/lumencortex/plugins.json")).toBeInTheDocument();
+    expect(screen.getByText(`${labels.pluginsStatePath}: ${labels.pluginsStateLocationGlobal}`)).toBeInTheDocument();
     expect(screen.getByRole("switch", { name: "OMP session import" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expectNoLeak();
+  });
+
+  it("names an unfamiliar location kind generically and omits an absent one", async () => {
+    mocks.plugins.mockResolvedValueOnce(catalog([ompPlugin], { statePath: { kind: "future_store" } }));
+    const { rerender } = renderPane();
+    expect(await screen.findByText(`${labels.pluginsStatePath}: ${labels.pluginsStateLocationOther}`)).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain("future_store");
+
+    mocks.plugins.mockResolvedValueOnce(catalog([ompPlugin], { statePath: undefined }));
+    rerender({ generation: 2 });
+    await screen.findByText("OMP session import");
+    expect(screen.queryByText(new RegExp(labels.pluginsStatePath))).toBeNull();
   });
 
   it("runs the plugin's entry on its import source", async () => {
@@ -108,16 +147,51 @@ describe("PluginsPane", () => {
     expect(JSON.parse(localStorage.getItem("lcx-rail-plugins") ?? "[]")).toEqual([]);
   });
 
-  it("shows a failed plugin's error, failure count and last failure", async () => {
+  it("shows a failed plugin's localized failure, count and when it last failed (NEON-W1-N02)", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-19T12:00:00Z"));
+    try {
+      mocks.plugins.mockResolvedValue(catalog([
+        { ...ompPlugin, enabled: true, state: "failed", error: "PLUGIN_FAILURE_RECORDED", failures: 3, lastFailureAt: "2026-12-19T11:55:00Z" },
+      ]));
+      renderPane();
+
+      expect(await screen.findByText(labels.pluginsStateFailed)).toBeInTheDocument();
+      expect(screen.getByRole("alert")).toHaveTextContent(labels.pluginsFailureRecorded);
+      const counts = screen.getByText(new RegExp(labels.pluginsFailures.replace("{count}", "3")));
+      // The {time} slot is filled with the relative time: no placeholder is left in the text.
+      expect(counts.textContent).toMatch(/Last failure: \S/);
+      expect(counts.textContent).not.toMatch(/[{}]/);
+      expect(counts.textContent).toContain("5");
+      expectNoLeak();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps a running plugin's recorded failure visible in Chinese", async () => {
     mocks.plugins.mockResolvedValue(catalog([
-      { ...ompPlugin, enabled: true, state: "failed", error: "start: omp directory is unreadable", failures: 3, lastFailureAt: new Date().toISOString() },
+      { ...ompPlugin, state: "running", error: "PLUGIN_FAILURE_RECORDED", failures: 1, lastFailureAt: new Date(Date.now() - 60_000).toISOString() },
     ]));
+    renderPane({ locale: "zh-CN" });
+
+    const zh = copy["zh-CN"];
+    expect(await screen.findByText(zh.pluginsStateRunning)).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent(zh.pluginsFailureRecorded);
+    const counts = screen.getByText(new RegExp(zh.pluginsFailures.replace("{count}", "1")));
+    expect(counts.textContent).not.toMatch(/[{}]/);
+    expect(counts.textContent).toContain(zh.pluginsLastFailure.split("{time}")[0]);
+    expectNoLeak();
+  });
+
+  it("labels a lifecycle state this Desktop does not know without a blank or undefined badge", async () => {
+    mocks.plugins.mockResolvedValue(catalog([{ ...ompPlugin, state: "quarantined" }]));
     renderPane();
 
-    expect(await screen.findByText(labels.pluginsStateFailed)).toBeInTheDocument();
-    expect(screen.getByRole("alert")).toHaveTextContent("omp directory is unreadable");
-    const counts = screen.getByText(new RegExp(labels.pluginsFailures.replace("{count}", "3")));
-    expect(counts).toHaveTextContent(labels.pluginsLastFailure.split("{value}")[0].trim());
+    const badge = await screen.findByText(labels.pluginsStateUnknown);
+    expect(badge.className.trim()).toBe("badge");
+    expect(document.body.textContent).not.toContain("quarantined");
+    expectNoLeak();
   });
 
   it("disables the plugin through the bridge and re-reads the catalog", async () => {
@@ -151,11 +225,51 @@ describe("PluginsPane", () => {
     expect(mocks.plugins).toHaveBeenCalledTimes(1);
   });
 
-  it("shows the state file error Core reports", async () => {
-    mocks.plugins.mockResolvedValue(catalog([ompPlugin], { stateError: "plugins.json: invalid JSON" }));
-    renderPane();
+  it("explains an unreadable enablement state in either language, never by its code", async () => {
+    mocks.plugins.mockResolvedValue(catalog([ompPlugin], { stateReadable: false, stateError: "PLUGIN_STATE_UNREADABLE" }));
+    const { rerender } = renderPane();
+    expect(await screen.findByRole("alert")).toHaveTextContent(labels.pluginsStateUnreadable);
+    expectNoLeak();
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("plugins.json: invalid JSON");
+    rerender({ locale: "zh-CN" });
+    expect(await screen.findByRole("alert")).toHaveTextContent(copy["zh-CN"].pluginsStateUnreadable);
+    expectNoLeak();
+  });
+
+  it("clears the previous project's catalog at once and drops its late answer", async () => {
+    const late = deferred<PluginCatalog>();
+    mocks.plugins.mockReturnValueOnce(late.promise).mockResolvedValueOnce(catalog([{ ...ompPlugin, manifest: { ...ompPlugin.manifest, name: "B plugin" } }]));
+    const { rerender } = renderPane({ workspace: "/ws/a", generation: 1 });
+    expect(screen.getByText(labels.pluginsLoading)).toBeInTheDocument();
+
+    rerender({ workspace: "/ws/b", generation: 2 });
+    expect(await screen.findByText("B plugin")).toBeInTheDocument();
+    await act(async () => late.resolve(catalog([ompPlugin])));
+    expect(screen.getByText("B plugin")).toBeInTheDocument();
+    expect(screen.queryByText("OMP session import")).toBeNull();
+  });
+
+  it("shows loading, not the old rows, when the same root is reopened, and drops an overtaken read", async () => {
+    mocks.plugins.mockResolvedValueOnce(catalog([ompPlugin]));
+    const { rerender } = renderPane({ workspace: "/ws/a", generation: 1 });
+    await screen.findByText("OMP session import");
+
+    const slow = deferred<PluginCatalog>();
+    mocks.plugins.mockReturnValueOnce(slow.promise);
+    rerender({ workspace: "/ws/a", generation: 2 });
+    expect(screen.getByText(labels.pluginsLoading)).toBeInTheDocument();
+    expect(screen.queryByText("OMP session import")).toBeNull();
+
+    rerender({ workspace: "", generation: 3 });
+    await act(async () => slow.resolve(catalog([ompPlugin])));
+    expect(screen.queryByText("OMP session import")).toBeNull();
+    expect(screen.getByText(labels.pluginsLoading)).toBeInTheDocument();
+  });
+
+  it("does not read without an open workspace", () => {
+    renderPane({ workspace: "" });
+    expect(mocks.plugins).not.toHaveBeenCalled();
+    expect(screen.getByText(labels.pluginsLoading)).toBeInTheDocument();
   });
 
   it("says so when no plugin is registered", async () => {
@@ -163,5 +277,104 @@ describe("PluginsPane", () => {
     renderPane();
 
     expect(await screen.findByText(labels.pluginsEmpty)).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  // NEON-SUBWP3-N01: an empty catalog still says that enablement could not be read, and where it lives.
+  it("keeps the unreadable-state alert and location on an empty catalog", async () => {
+    mocks.plugins.mockResolvedValue(catalog([], { stateReadable: false, stateError: "PLUGIN_STATE_UNREADABLE" }));
+    renderPane();
+
+    expect(await screen.findByText(labels.pluginsEmpty)).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent(labels.pluginsStateUnreadable);
+    expect(screen.getByText(`${labels.pluginsStatePath}: ${labels.pluginsStateLocationGlobal}`)).toBeInTheDocument();
+    expectNoLeak();
+  });
+});
+
+// NEON-SUBWP3-F01 / N02: a toggle started for one workspace never reaches into the next one.
+describe("usePluginCatalog toggle across owners", () => {
+  beforeEach(() => {
+    for (const fn of Object.values(mocks)) fn.mockReset();
+    localStorage.clear();
+  });
+
+  const pluginB: PluginInfo = { ...ompPlugin, manifest: { ...ompPlugin.manifest, id: "b-plugin", name: "Plugin B" } };
+
+  async function toggleInFlight() {
+    const write = deferred<void>();
+    mocks.setPluginEnabled.mockReturnValueOnce(write.promise);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("switch", { name: "OMP session import" }));
+    expect(mocks.setPluginEnabled).toHaveBeenCalledWith("omp-import", false);
+    return write;
+  }
+
+  for (const [name, next] of [
+    ["another project", { workspace: "/ws/b", generation: 2 }],
+    ["the same root reopened", { workspace: "/ws/a", generation: 2 }],
+  ] as const) {
+    it(`does not re-read for A or stall ${name} when A's toggle finishes after the switch`, async () => {
+      mocks.plugins.mockResolvedValueOnce(catalog([ompPlugin]));
+      const { rerender } = renderPane({ workspace: "/ws/a", generation: 1 });
+      const write = await toggleInFlight();
+
+      const readB = deferred<PluginCatalog>();
+      mocks.plugins.mockReturnValueOnce(readB.promise);
+      rerender(next);
+      expect(mocks.plugins).toHaveBeenCalledTimes(2);
+
+      await act(async () => write.resolve());
+      expect(mocks.plugins).toHaveBeenCalledTimes(2);
+
+      await act(async () => readB.resolve(catalog([pluginB])));
+      expect(await screen.findByText("Plugin B")).toBeInTheDocument();
+      expect(screen.queryByText(labels.pluginsLoading)).toBeNull();
+      expect(mocks.plugins).toHaveBeenCalledTimes(2);
+    });
+  }
+
+  it("does not read without a workspace when A's toggle finishes after the window closed it", async () => {
+    mocks.plugins.mockResolvedValueOnce(catalog([ompPlugin]));
+    const { rerender, onError } = renderPane({ workspace: "/ws/a", generation: 1 });
+    const write = await toggleInFlight();
+
+    rerender({ workspace: "", generation: 2 });
+    await act(async () => write.resolve());
+
+    expect(mocks.plugins).toHaveBeenCalledTimes(1);
+    expect(onError).not.toHaveBeenCalled();
+    expect(screen.getByText(labels.pluginsLoading)).toBeInTheDocument();
+  });
+
+  // Every render's controller, so the frame right after a switch is observed, not only the settled one.
+  function Probe({ workspace, generation, frames }: { workspace: string; generation: number; frames: Array<{ owner: string; busyId: string; toggleError: string }> }) {
+    const controller = usePluginCatalog({ workspace, workspaceGeneration: generation, labels, onError: () => {} });
+    frames.push({ owner: `${workspace}#${generation}`, busyId: controller.busyId, toggleError: controller.toggleError });
+    return (
+      <button type="button" onClick={() => void controller.toggle(ompPlugin)}>
+        toggle
+      </button>
+    );
+  }
+
+  it("shows the next owner no busy plugin and no toggle error from its first render", async () => {
+    const frames: Array<{ owner: string; busyId: string; toggleError: string }> = [];
+    mocks.plugins.mockResolvedValue(catalog([ompPlugin]));
+    const write = deferred<void>();
+    mocks.setPluginEnabled.mockReturnValueOnce(write.promise).mockRejectedValueOnce("refused");
+    const view = render(<Probe workspace="/ws/a" generation={1} frames={frames} />);
+    const user = userEvent.setup();
+
+    await user.click(screen.getByRole("button", { name: "toggle" }));
+    expect(frames.at(-1)).toMatchObject({ owner: "/ws/a#1", busyId: "omp-import" });
+    view.rerender(<Probe workspace="/ws/b" generation={2} frames={frames} />);
+    expect(frames.filter((frame) => frame.owner === "/ws/b#2" && frame.busyId !== "")).toEqual([]);
+    await act(async () => write.resolve());
+
+    await user.click(screen.getByRole("button", { name: "toggle" }));
+    await waitFor(() => expect(frames.at(-1)?.toggleError).toContain("refused"));
+    view.rerender(<Probe workspace="/ws/c" generation={3} frames={frames} />);
+    expect(frames.filter((frame) => frame.owner === "/ws/c#3" && (frame.toggleError !== "" || frame.busyId !== ""))).toEqual([]);
   });
 });

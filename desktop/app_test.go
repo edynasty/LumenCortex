@@ -177,6 +177,12 @@ func TestWireTypesMatchGoDTOs(t *testing.T) {
 		"Message":                 reflect.TypeOf(backend.PageMessage{}),
 		"MessagePage":             reflect.TypeOf(backend.MessagePage{}),
 		"RuntimeEventDetails":     reflect.TypeOf(backend.RuntimeEventDetails{}),
+		// DT04-CR-04: the redacted plugin catalog the Host answers, as the page reads it.
+		"PluginCatalog":       reflect.TypeOf(backend.PluginCatalog{}),
+		"PluginInfo":          reflect.TypeOf(backend.PluginInfo{}),
+		"PluginManifest":      reflect.TypeOf(backend.PluginManifest{}),
+		"PluginImportSource":  reflect.TypeOf(backend.PluginImportSource{}),
+		"PluginStateLocation": reflect.TypeOf(backend.PluginStateLocation{}),
 	} {
 		ts, goSide := tsFields(t, src, name), goFields(typ)
 		if !reflect.DeepEqual(ts, goSide) {

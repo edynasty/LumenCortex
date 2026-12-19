@@ -89,7 +89,7 @@ function RecoveryReadout({ generation, parentId, childId, labels }: Props) {
 }
 
 export function ChildRecoveryPanel(props: Props) {
-  const { labels } = props;
+  const { generation, parentId, childId, labels } = props;
   const [open, setOpen] = useState(false);
   const [refresh, setRefresh] = useState(0);
   return (
@@ -97,7 +97,8 @@ export function ChildRecoveryPanel(props: Props) {
       <summary>{labels.title}</summary>
       {open && <div className="child-recovery-body">
         <Button size="sm" onClick={() => setRefresh((version) => version + 1)}>{labels.refresh}</Button>
-        <RecoveryReadout key={refresh} {...props} />
+        {/* Keyed by the owner so another generation, parent or child never sees this child's reads. */}
+        <RecoveryReadout key={`${generation}\u0000${parentId}\u0000${childId}\u0000${refresh}`} {...props} />
       </div>}
     </details>
   );

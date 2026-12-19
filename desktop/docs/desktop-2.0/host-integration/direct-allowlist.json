@@ -1667,16 +1667,18 @@
     },
     {
       "binding": "Plugins",
-      "classification": "BLOCKED",
+      "classification": "MIGRATED_HOST",
       "domain": "plugins",
-      "coreCalls": [
-        "(*runtime.Engine).Plugins"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).WP8PluginsCatalogInspect",
+        "(*hostclient.Client).Workspace"
       ],
-      "reason": "PluginView lacks importSource (the session-import entry), error, lastFailureAt, statePath and stateError (DT04-CR-04)",
-      "precondition": "Embedded direct call kept unchanged until Core projects every field the page reads; no partial migration",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P1C amendment (projection parity)",
-      "retireSlice": "DT-04b after the Core requirement"
+      "reason": "plugins.catalog.inspect through hostclient (DT04-CR-04, Host API 1.5): redacted registry projection (at most 256 rows and 256 KiB), symbolic statePath {kind: global_plugins_file}, closed codes PLUGIN_FAILURE_RECORDED / PLUGIN_STATE_UNREADABLE localized by the page, importSource {id, name, converter} without defaultRoot; refusals returned as-is with no Engine fallback.",
+      "precondition": "read-only; requires plugins.catalog.detail.v1 and plugins.catalog.v1; classification confirmed only after the non-author redacted functional parity review passes",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP3 (candidate, pending independent redacted parity review)"
     },
     {
       "binding": "PreviewImport",

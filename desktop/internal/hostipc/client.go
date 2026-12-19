@@ -124,6 +124,11 @@ func (c *Client) UpdatePluginsDesired(ctx context.Context, meta hostapi.IPCComma
 	return c.Host.PluginsDesiredUpdate(ctx, req)
 }
 
+// PluginsCatalog reads the daemon's redacted plugin catalog (plugins.catalog.inspect, DT04-CR-04).
+func (c *Client) PluginsCatalog(ctx context.Context, req hostapi.WP8PluginsCatalogInspectRequest) (hostapi.WP8PluginsCatalogInspectResponse, error) {
+	return c.Host.WP8PluginsCatalogInspect(ctx, req)
+}
+
 // WorkspaceStorageHealth reads the daemon's workspace storage and budget projection.
 func (c *Client) WorkspaceStorageHealth(ctx context.Context, req hostapi.WP8WorkspaceStorageHealthRequest) (hostapi.WP8WorkspaceStorageHealthResponse, error) {
 	return c.Host.WP8WorkspaceStorageHealth(ctx, req)

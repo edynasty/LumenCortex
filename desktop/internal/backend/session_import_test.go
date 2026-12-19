@@ -346,14 +346,14 @@ func TestDisablingImportPluginRemovesItsSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if catalog.APIVersion < 1 || catalog.StatePath == "" || catalog.StateError != "" {
+	if catalog.APIVersion < 1 || catalog.StatePath == nil || catalog.StatePath.Kind != "global_plugins_file" || !catalog.StateReadable || catalog.StateError != "" {
 		t.Fatalf("catalog = %+v", catalog)
 	}
 	if len(catalog.Plugins) != 1 {
 		t.Fatalf("plugins = %+v", catalog.Plugins)
 	}
 	plugin := catalog.Plugins[0]
-	if plugin.Manifest.ID != ompPluginID || !plugin.Builtin || !plugin.Enabled || plugin.State != lcx.PluginRunning {
+	if plugin.Manifest.ID != ompPluginID || !plugin.Builtin || !plugin.Enabled || plugin.State != string(lcx.PluginRunning) {
 		t.Fatalf("plugin = %+v", plugin)
 	}
 	if len(plugin.Manifest.Capabilities) != 1 || plugin.Manifest.Capabilities[0] != "session-import" {
@@ -380,7 +380,7 @@ func TestDisablingImportPluginRemovesItsSource(t *testing.T) {
 	}
 	if catalog, err := r.Plugins(ctx); err != nil {
 		t.Fatal(err)
-	} else if catalog.Plugins[0].Enabled || catalog.Plugins[0].State != lcx.PluginDisabled {
+	} else if catalog.Plugins[0].Enabled || catalog.Plugins[0].State != string(lcx.PluginDisabled) {
 		t.Fatalf("disabled plugin = %+v", catalog.Plugins[0])
 	}
 

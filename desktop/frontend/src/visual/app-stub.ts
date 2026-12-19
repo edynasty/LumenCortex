@@ -605,7 +605,8 @@ export function visualApp(projectOpen: boolean, withSessions = true): AppAPI {
     Plugins: async () => ({
       apiVersion: 1,
       plugins: visualPlugins.map((plugin) => ({ ...plugin })),
-      statePath: "/Users/demo/.config/lumencortex/plugins.json",
+      stateReadable: true,
+      statePath: { kind: "global_plugins_file" },
     }),
     GetBuildInfo: async () => visualBuildInfo,
     // Execution notebook: one fixture notebook with a cell of each kind. Execution is off as on a

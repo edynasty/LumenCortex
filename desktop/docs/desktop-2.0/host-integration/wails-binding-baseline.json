@@ -1949,17 +1949,16 @@
       "method": "Plugins",
       "params": [],
       "results": [
-        "core/runtime.PluginCatalog",
+        "desktop/backend.PluginCatalog",
         "error"
       ],
       "domain": "plugins",
       "target": "host",
       "coreTypes": [
-        "core/pluginapi.ImportSourceInfo",
-        "core/pluginapi.Manifest",
-        "core/runtime.PluginCatalog",
-        "core/runtime.PluginInfo",
-        "core/runtime.PluginState"
+        "core/hostapi.WP8PluginCatalogRow",
+        "core/hostapi.WP8PluginImportSource",
+        "core/hostapi.WP8PluginManifest",
+        "core/hostapi.WP8SymbolicLocation"
       ]
     },
     {
@@ -4037,6 +4036,39 @@
         "state string"
       ]
     },
+    "core/hostapi.WP8PluginCatalogRow": {
+      "kind": "struct",
+      "fields": [
+        "manifest core/hostapi.WP8PluginManifest",
+        "builtin bool",
+        "enabled bool",
+        "state string",
+        "failures int",
+        "error string ,omitempty",
+        "lastFailureAt string ,omitempty",
+        "importSource *core/hostapi.WP8PluginImportSource ,omitempty"
+      ]
+    },
+    "core/hostapi.WP8PluginImportSource": {
+      "kind": "struct",
+      "fields": [
+        "id string",
+        "name string",
+        "converter int"
+      ]
+    },
+    "core/hostapi.WP8PluginManifest": {
+      "kind": "struct",
+      "fields": [
+        "id string",
+        "name string",
+        "version string",
+        "description string ,omitempty",
+        "icon string ,omitempty",
+        "apiVersion int",
+        "capabilities []string"
+      ]
+    },
     "core/hostapi.WP8SkillCatalogItem": {
       "kind": "struct",
       "fields": [
@@ -5053,18 +5085,6 @@
         "message string"
       ]
     },
-    "core/pluginapi.Manifest": {
-      "kind": "struct",
-      "fields": [
-        "id string",
-        "name string",
-        "version string",
-        "description string ,omitempty",
-        "icon string ,omitempty",
-        "apiVersion int",
-        "capabilities []string"
-      ]
-    },
     "core/protocol.InputUsage": {
       "kind": "struct",
       "fields": [
@@ -5404,31 +5424,6 @@
         "json encoding/json.RawMessage",
         "withheld bool ,omitempty"
       ]
-    },
-    "core/runtime.PluginCatalog": {
-      "kind": "struct",
-      "fields": [
-        "apiVersion int",
-        "plugins []core/runtime.PluginInfo",
-        "statePath string ,omitempty",
-        "stateError string ,omitempty"
-      ]
-    },
-    "core/runtime.PluginInfo": {
-      "kind": "struct",
-      "fields": [
-        "manifest core/pluginapi.Manifest",
-        "builtin bool",
-        "enabled bool",
-        "state core/runtime.PluginState",
-        "error string ,omitempty",
-        "failures int ,omitempty",
-        "lastFailureAt *time.Time ,omitempty",
-        "importSource *core/pluginapi.ImportSourceInfo ,omitempty"
-      ]
-    },
-    "core/runtime.PluginState": {
-      "kind": "string"
     },
     "core/runtime.ProcessInfo": {
       "kind": "struct",
@@ -6241,6 +6236,16 @@
         "withheld bool ,omitempty",
         "contentOmitted bool ,omitempty",
         "contentBytes int ,omitempty"
+      ]
+    },
+    "desktop/backend.PluginCatalog": {
+      "kind": "struct",
+      "fields": [
+        "apiVersion int",
+        "plugins []core/hostapi.WP8PluginCatalogRow",
+        "stateReadable bool",
+        "statePath *core/hostapi.WP8SymbolicLocation ,omitempty",
+        "stateError string ,omitempty"
       ]
     },
     "desktop/backend.ProgramDebugAdapter": {

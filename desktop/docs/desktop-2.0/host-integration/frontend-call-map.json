@@ -1103,7 +1103,7 @@
       "method": "Plugins",
       "domain": "plugins",
       "target": "host",
-      "coreTypes": 5,
+      "coreTypes": 4,
       "callers": [
         "components/plugins/usePluginCatalog.ts"
       ]

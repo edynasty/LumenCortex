@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 
+	"github.com/edynasty/LumenCortex/hostapi"
 	lcx "github.com/edynasty/LumenCortex/runtime"
 )
 
@@ -42,11 +43,32 @@ type ImportChildPreview = lcx.ImportChildPreview
 // defaults to 100.
 type ImportListOptions = lcx.ImportListOptions
 
-// PluginCatalog is every registered plugin with its enablement, state and failures.
-type PluginCatalog = lcx.PluginCatalog
+// PluginCatalog is the Host's redacted plugin catalog (plugins.catalog.inspect, DT04-CR-04): every
+// registered plugin from one registry read. It names no file: StatePath is the symbolic location of
+// the global enablement document, absent when none is configured, and StateError is a closed code
+// (PLUGIN_STATE_UNREADABLE) that the page localizes, never a filesystem error.
+type PluginCatalog struct {
+	// APIVersion is the plugin API version (the Host's pluginApiVersion), not a Host minor.
+	APIVersion    int                  `json:"apiVersion"`
+	Plugins       []PluginInfo         `json:"plugins"`
+	StateReadable bool                 `json:"stateReadable"`
+	StatePath     *PluginStateLocation `json:"statePath,omitempty"`
+	StateError    string               `json:"stateError,omitempty"`
+}
 
-// PluginInfo is one plugin as the Settings pane shows it.
-type PluginInfo = lcx.PluginInfo
+// PluginInfo is one plugin as the Settings pane shows it. Error is the closed code
+// PLUGIN_FAILURE_RECORDED, LastFailureAt an RFC 3339 instant, and ImportSource only the registered
+// {id, name, converter}: never the source's default directory.
+type PluginInfo = hostapi.WP8PluginCatalogRow
+
+// PluginManifest is a plugin's declared identity and capabilities.
+type PluginManifest = hostapi.WP8PluginManifest
+
+// PluginImportSource is the session import source a plugin registered, without its directory.
+type PluginImportSource = hostapi.WP8PluginImportSource
+
+// PluginStateLocation names where plugin enablement lives by kind ("global_plugins_file").
+type PluginStateLocation = hostapi.WP8SymbolicLocation
 
 // ImportSources lists the session import sources whose plugin is running. A disabled or failed
 // plugin has no source, so it does not appear here.
@@ -88,14 +110,34 @@ func (r *Runtime) ImportSession(ctx context.Context, source, root, path string) 
 	return engine.ImportSession(ctx, source, root, path)
 }
 
-// Plugins lists the registered plugins of the open workspace's Engine with their enablement, state
-// and failures. Enablement is global: a change applies to every workspace at its next open.
+// Plugins reads the registered plugins with their enablement, state and failures through the Host
+// (plugins.catalog.inspect). The Host checks both the detail and the base catalog grants; any refusal
+// or error is returned as it is, with no read of the Engine, the database or the plugins file.
+// Enablement is global: a change applies to every workspace at its next open.
 func (r *Runtime) Plugins(ctx context.Context) (PluginCatalog, error) {
-	engine, err := r.currentEngine()
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	h, err := r.hostLocked()
 	if err != nil {
 		return PluginCatalog{}, err
 	}
-	return engine.Plugins(), nil
+	view, err := h.client.WP8PluginsCatalogInspect(ctx, hostapi.WP8PluginsCatalogInspectRequest{Scope: h.client.Workspace()})
+	if err != nil {
+		return PluginCatalog{}, err
+	}
+	plugins := view.Plugins
+	if plugins == nil {
+		plugins = []PluginInfo{}
+	}
+	for i := range plugins {
+		if plugins[i].Manifest.Capabilities == nil {
+			plugins[i].Manifest.Capabilities = []string{}
+		}
+	}
+	return PluginCatalog{
+		APIVersion: view.PluginAPIVersion, Plugins: plugins, StateReadable: view.StateReadable,
+		StatePath: view.StatePath, StateError: view.StateError,
+	}, nil
 }
 
 // SetPluginEnabled records a plugin's enablement and applies it to the open Engine now.
