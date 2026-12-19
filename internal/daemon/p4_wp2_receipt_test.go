@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -201,6 +202,9 @@ func TestFakeDAPAdapterHelper(t *testing.T) {
 }
 
 func TestP4WP2ProgramDAPUDS(t *testing.T) {
+	if runtime.GOOS == "linux" && os.Getenv("LC_TEST_SANDBOX_BWRAP") == "" {
+		t.Skip("Linux DAP tests need LC_TEST_SANDBOX_BWRAP, a caller-isolated bubblewrap path; the program sandbox refuses an unverified caller")
+	}
 	e, root := p4WP2TrustedDaemon(t)
 	const count = 300
 	chunk := strings.Repeat("out!", 256)
