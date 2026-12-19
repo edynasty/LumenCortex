@@ -9,11 +9,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/edynasty/LumenCortex/evalapi"
 	"github.com/edynasty/LumenCortex/internal/ipynb"
@@ -35,6 +37,21 @@ const (
 	// notebookArtifactSidecarBytes bounds one artifact's metadata file.
 	notebookArtifactSidecarBytes = 4 << 10
 )
+
+// ErrExecutionArtifactTooLarge distinguishes a size refusal from a missing artifact.
+var ErrExecutionArtifactTooLarge = errors.New("execution artifact exceeds the size limit")
+
+func validNotebookArtifact(media string, size int64, digest string, data []byte) bool {
+	if size != int64(len(data)) || strings.IndexFunc(media, unicode.IsControl) >= 0 {
+		return false
+	}
+	kind, _, err := mime.ParseMediaType(media)
+	if err != nil || !strings.Contains(kind, "/") {
+		return false
+	}
+	sum := sha256.Sum256(data)
+	return strings.TrimPrefix(digest, "sha256:") == hex.EncodeToString(sum[:])
+}
 
 // notebookArtifactLocks serializes the quota check and the write of one session's artifacts: two
 // notebooks of one session must not both pass the quota and then both write. The map holds one mutex
@@ -140,7 +157,10 @@ func (h *executionNotebookHost) putNotebookArtifact(ctx context.Context, session
 	}()
 	// The same content is stored once: an existing, verified artifact is returned as it is and is not
 	// charged to the quota a second time.
-	if existing, ok := readStoredArtifact(dir, id); ok && bytes.Equal(existing.data, data) {
+	if existing, err := readStoredArtifact(dir, id); err == nil && bytes.Equal(existing.data, data) {
+		if existing.meta.MIME != artifact.MIME {
+			return ipynb.OutputLC{}, evalapi.ErrInvalid
+		}
 		kept = true
 		return ipynb.OutputLC{
 			ArtifactID: existing.meta.ArtifactID, SessionID: sessionID, MIME: existing.meta.MIME,
@@ -204,27 +224,55 @@ func (h *executionNotebookHost) notebookArtifact(ctx context.Context, sessionID,
 	unlock := lockNotebookArtifacts(sessionID)
 	defer unlock()
 	dir := h.engine.notebookArtifactDir(sessionID)
-	raw, err := readFileBounded(filepath.Join(dir, id+".json"), notebookArtifactSidecarBytes)
+	stored, err := readStoredArtifact(dir, id)
 	if err != nil {
-		return ExecutionArtifact{}, fmt.Errorf("notebook artifact %s: %w", id, err)
+		return ExecutionArtifact{}, err
 	}
-	var meta notebookArtifactMeta
-	if err := json.Unmarshal(raw, &meta); err != nil {
-		return ExecutionArtifact{}, fmt.Errorf("notebook artifact %s: %w", id, err)
-	}
-	// The bytes are read through a bound, so a corrupted or replaced file cannot allocate past it.
-	data, err := readFileBounded(filepath.Join(dir, id+".bin"), ExecutionArtifactMaxBytes)
+	meta, data := stored.meta, stored.data
+	// Sidecars can outlive a deleted/replaced cell until the next collection.
+	// Require a matching current output owned by the requesting session, not
+	// just a digest-shaped file. Old sidecars without a cell ID are resolved
+	// from the owning document.
+	cellID, err := h.artifactCell(ctx, sessionID, meta)
 	if err != nil {
-		return ExecutionArtifact{}, fmt.Errorf("notebook artifact %s: %w", id, err)
-	}
-	sum := sha256.Sum256(data)
-	if hex.EncodeToString(sum[:]) != id || (meta.Size > 0 && meta.Size != int64(len(data))) {
-		return ExecutionArtifact{}, fmt.Errorf("notebook artifact %s does not match its recorded digest", id)
+		return ExecutionArtifact{}, err
 	}
 	return ExecutionArtifact{
-		ArtifactID: id, SessionID: sessionID, CellID: meta.CellID, MIME: meta.MIME,
+		ArtifactID: id, SessionID: sessionID, CellID: cellID, MIME: meta.MIME,
 		Size: meta.Size, SHA256: meta.SHA256, CreatedAt: meta.CreatedAt, Data: data,
 	}, nil
+}
+
+func (h *executionNotebookHost) artifactCell(ctx context.Context, sessionID string, meta notebookArtifactMeta) (string, error) {
+	infos, err := h.engine.store.ListNotebooks(ctx, sessionID)
+	if err != nil {
+		return "", err
+	}
+	for _, info := range infos {
+		if !isExecutionNotebookTitle(info.Title) {
+			continue
+		}
+		stored, err := h.engine.store.GetNotebook(ctx, sessionID, info.ID)
+		if err != nil {
+			return "", err
+		}
+		doc, err := ipynb.Parse(stored.Body)
+		if err != nil {
+			return "", err
+		}
+		for _, cell := range doc.Cells {
+			if meta.CellID != "" && meta.CellID != cell.ID {
+				continue
+			}
+			for _, o := range cell.Outputs {
+				r := o.LC
+				if r != nil && !r.NotDurable && r.SessionID == sessionID && r.ArtifactID == meta.ArtifactID && r.MIME == meta.MIME && r.Size == meta.Size && r.SHA256 == meta.SHA256 {
+					return cell.ID, nil
+				}
+			}
+		}
+	}
+	return "", evalapi.ErrNotFound
 }
 
 // storedArtifact is one artifact read back for verification.
@@ -234,29 +282,41 @@ type storedArtifact struct {
 }
 
 // readStoredArtifact reads an artifact's sidecar and bytes when both exist and the digest matches.
-// ok is false for anything that is not a verified copy.
-func readStoredArtifact(dir, id string) (storedArtifact, bool) {
+
+func readStoredArtifact(dir, id string) (storedArtifact, error) {
 	raw, err := readFileBounded(filepath.Join(dir, id+".json"), notebookArtifactSidecarBytes)
 	if err != nil {
-		return storedArtifact{}, false
+		return storedArtifact{}, err
 	}
 	var meta notebookArtifactMeta
 	if err := json.Unmarshal(raw, &meta); err != nil {
-		return storedArtifact{}, false
+		return storedArtifact{}, evalapi.ErrInvalid
 	}
-	data, err := readFileBounded(filepath.Join(dir, id+".bin"), ExecutionArtifactMaxBytes)
+	if meta.Size > ExecutionNotebookArtifactMaxBytes {
+		return storedArtifact{}, ErrExecutionArtifactTooLarge
+	}
+	if meta.ArtifactID != id || meta.SHA256 != "sha256:"+id {
+		return storedArtifact{}, evalapi.ErrInvalid
+	}
+	data, err := readFileBounded(filepath.Join(dir, id+".bin"), ExecutionNotebookArtifactMaxBytes)
 	if err != nil {
-		return storedArtifact{}, false
+		return storedArtifact{}, err
 	}
-	sum := sha256.Sum256(data)
-	if hex.EncodeToString(sum[:]) != id {
-		return storedArtifact{}, false
+	if !validNotebookArtifact(meta.MIME, meta.Size, meta.SHA256, data) {
+		return storedArtifact{}, evalapi.ErrInvalid
 	}
-	return storedArtifact{meta: meta, data: data}, true
+	return storedArtifact{meta: meta, data: data}, nil
 }
 
 // readFileBounded reads at most limit bytes, refusing a file that is larger before it allocates it.
 func readFileBounded(path string, limit int64) ([]byte, error) {
+	before, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !before.Mode().IsRegular() {
+		return nil, evalapi.ErrInvalid
+	}
 	file, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -266,15 +326,18 @@ func readFileBounded(path string, limit int64) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	if !os.SameFile(before, info) {
+		return nil, evalapi.ErrInvalid
+	}
 	if info.Size() > limit {
-		return nil, fmt.Errorf("%s is %d bytes, more than the %d byte limit", filepath.Base(path), info.Size(), limit)
+		return nil, ErrExecutionArtifactTooLarge
 	}
 	data, err := io.ReadAll(io.LimitReader(file, limit+1))
 	if err != nil {
 		return nil, err
 	}
 	if int64(len(data)) > limit {
-		return nil, fmt.Errorf("%s is more than the %d byte limit", filepath.Base(path), limit)
+		return nil, ErrExecutionArtifactTooLarge
 	}
 	return data, nil
 }

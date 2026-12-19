@@ -36,6 +36,7 @@ type WorkspaceManagerConfig struct {
 	ProductVersion     string
 	ProviderFactory    func(config.ResolvedModel) (protocol.Provider, error)
 	CredentialResolver config.CredentialResolver
+	Eval               *runtime.EvalOptions
 	// OpenEngine overrides runtime.Open in tests when needed; nil uses runtime.Open with canonical
 	// workspace path and zero RepoDir override.
 	OpenEngine func(ctx context.Context, canonicalPath string) (*runtime.Engine, error)
@@ -138,6 +139,8 @@ func defaultProcessMemoryBytes() uint64 {
 
 // NewWorkspaceManager constructs an empty WorkspaceManager and starts its idle reaper when enabled.
 func NewWorkspaceManager(cfg WorkspaceManagerConfig) *WorkspaceManager {
+	// Pin the daemon's startup config for both global reads and future engine opens.
+	cfg.Eval = runtime.CloneEvalOptions(cfg.Eval)
 	maxWS := cfg.MaxWorkspaces
 	if maxWS <= 0 {
 		maxWS = DefaultMaxWorkspaces
@@ -540,6 +543,7 @@ func (m *WorkspaceManager) openWorkspaceRuntime(ctx context.Context, canonical s
 		eng, err = runtime.OpenContext(ctx, runtime.Options{
 			Workspace:       canonical,
 			Debug:           debug,
+			Eval:            m.cfg.Eval,
 			ProviderFactory: m.cfg.ProviderFactory,
 			DeferScheduler:  true,
 		})

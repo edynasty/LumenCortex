@@ -180,14 +180,38 @@ func (x engineExecutor) interrupt(ctx context.Context, sessionID, evalSessionID 
 }
 
 func (x engineExecutor) artifact(ctx context.Context, sessionID, evalSessionID, artifactID string) (evalapi.Artifact, []byte, error) {
-	return x.engine.EvalArtifact(ctx, sessionID, evalSessionID, artifactID)
+	// A read grant to a foreign kernel is not ownership. In particular an
+	// imported output reference must never start an Eval manager on export.
+	kernel, err := x.engine.HostEvalSession(ctx, sessionID, evalSessionID)
+	if err != nil {
+		return evalapi.Artifact{}, nil, err
+	}
+	if kernel.ID != evalSessionID || !kernel.Alive() {
+		return evalapi.Artifact{}, nil, evalapi.ErrNotFound
+	}
+	manager, err := x.engine.existingEvalHost(ctx)
+	if err != nil {
+		return evalapi.Artifact{}, nil, err
+	}
+	meta, data, err := manager.Artifact(ctx, evalSessionID, sessionID, artifactID)
+	if err != nil {
+		return evalapi.Artifact{}, nil, err
+	}
+	if len(data) > ExecutionArtifactMaxBytes || meta.Size > ExecutionArtifactMaxBytes {
+		return evalapi.Artifact{}, nil, ErrExecutionArtifactTooLarge
+	}
+	if meta.ID != artifactID || meta.SessionID != evalSessionID || !validNotebookArtifact(meta.MIME, meta.Size, meta.SHA256, data) {
+		return evalapi.Artifact{}, nil, evalapi.ErrInvalid
+	}
+	return meta, data, nil
 }
 
 // executionNotebookHost is the execution-notebook API bound to one Engine and one executor. The
 // Engine methods below each build the production host; tests build it with a fake executor.
 type executionNotebookHost struct {
-	engine *Engine
-	exec   executionExecutor
+	engine   *Engine
+	exec     executionExecutor
+	observer *notebookRunObserver
 }
 
 // executionNotebooks is the production host of the Engine's execution-notebook methods.
@@ -387,6 +411,20 @@ func (h *executionNotebookHost) create(ctx context.Context, sessionID, title, la
 			return ExecutionNotebook{}, err
 		}
 	}
+	return h.createDocument(ctx, sessionID, title, language)
+}
+
+// HostCreateExecutionNotebook records the editor's language choice. Resolving
+// a plugin can start interpreter probes and belongs only to an explicit run.
+func (e *Engine) HostCreateExecutionNotebook(ctx context.Context, sessionID, title, language string) (ExecutionNotebook, error) {
+	title, err := checkExecutionNotebookTitle(title)
+	if err != nil {
+		return ExecutionNotebook{}, err
+	}
+	return e.executionNotebooks().createDocument(ctx, sessionID, title, language)
+}
+
+func (h *executionNotebookHost) createDocument(ctx context.Context, sessionID, title, language string) (ExecutionNotebook, error) {
 	document := ipynb.New(language)
 	body, err := ipynb.Marshal(document)
 	if err != nil {
@@ -501,13 +539,14 @@ func (h *executionNotebookHost) inlineArtifacts(ctx context.Context, sessionID s
 			if output.LC == nil || output.LC.ArtifactID == "" {
 				continue
 			}
-			if budget <= 0 {
+			if budget <= 0 || output.LC.Size > ipynb.MaxInlineBytes {
 				output.Data = artifactNote(output.LC)
 				continue
 			}
 			budget--
 			meta, data, err := h.artifactBytes(ctx, sessionID, output.LC)
-			if err != nil || len(data) > ipynb.MaxInlineBytes {
+			if err != nil || len(data) > ipynb.MaxInlineBytes || meta.CellID != document.Cells[i].ID ||
+				meta.MIME != output.LC.MIME || meta.Size != output.LC.Size || meta.SHA256 != output.LC.SHA256 {
 				output.Data = artifactNote(output.LC)
 				continue
 			}
@@ -527,6 +566,9 @@ func (h *executionNotebookHost) inlineArtifacts(ctx context.Context, sessionID s
 // durable, from the kernel that produced it when it is not.
 func (h *executionNotebookHost) artifactBytes(ctx context.Context, sessionID string, reference *ipynb.OutputLC) (evalapi.Artifact, []byte, error) {
 	if !reference.NotDurable {
+		if reference.SessionID != sessionID {
+			return evalapi.Artifact{}, nil, evalapi.ErrNotFound
+		}
 		stored, err := h.notebookArtifact(ctx, sessionID, reference.ArtifactID)
 		if err != nil {
 			return evalapi.Artifact{}, nil, err

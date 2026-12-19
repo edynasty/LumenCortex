@@ -13,15 +13,25 @@ import (
 	"github.com/edynasty/LumenCortex/internal/ipynb"
 )
 
+// A copied workspace can have the same stored ids but never owns another Engine's kernels.
+type executionRunKey struct {
+	engine     *Engine
+	sessionID  string
+	notebookID string
+}
+
+type executionRunTarget struct {
+	kernelID string
+	evalapi.InterruptTarget
+	finished bool
+}
+
 // executionRunState is one run of one notebook: what it runs and when it started.
 type executionRunState struct {
 	CellID    string
 	Replay    bool
 	StartedAt time.Time
-	// KernelID and RequestID name the execution the run waits for right now, so an interrupt of the
-	// notebook stops exactly that cell and nothing else that runs on the same kernel.
-	KernelID  string
-	RequestID string
+	target    executionRunTarget
 }
 
 // executionRuns is the run in flight per notebook. A notebook runs one thing at a time, and a second
@@ -31,16 +41,12 @@ type executionRunState struct {
 // so a page that opens while a run is in flight shows that run instead of guessing from its own state.
 var executionRuns = struct {
 	mu   sync.Mutex
-	held map[string]executionRunState
-}{held: map[string]executionRunState{}}
+	held map[executionRunKey]executionRunState
+}{held: map[executionRunKey]executionRunState{}}
 
-// executionRunKey is the registry key of one notebook of one session.
-func executionRunKey(sessionID, notebookID string) string { return sessionID + "\x00" + notebookID }
-
-// beginExecutionRun claims the notebook's run slot. It reports the run already in flight, if any, so
+// begin claims the notebook's run slot. It reports the run already in flight, if any, so
 // the caller can say which run refused it.
-func beginExecutionRun(sessionID, notebookID, cellID string, replay bool) (executionRunState, bool) {
-	key := executionRunKey(sessionID, notebookID)
+func (key executionRunKey) begin(cellID string, replay bool) (executionRunState, bool) {
 	executionRuns.mu.Lock()
 	defer executionRuns.mu.Unlock()
 	if held, busy := executionRuns.held[key]; busy {
@@ -50,45 +56,38 @@ func beginExecutionRun(sessionID, notebookID, cellID string, replay bool) (execu
 	return executionRunState{}, true
 }
 
-// setExecutionRunTarget records the execution the notebook's run is about to wait for.
-func setExecutionRunTarget(sessionID, notebookID, kernelID, requestID string) {
-	key := executionRunKey(sessionID, notebookID)
+func (key executionRunKey) setTarget(target executionRunTarget) {
 	executionRuns.mu.Lock()
 	defer executionRuns.mu.Unlock()
 	if held, ok := executionRuns.held[key]; ok {
-		held.KernelID, held.RequestID = kernelID, requestID
+		held.target = target
 		executionRuns.held[key] = held
 	}
 }
 
-// executionRunTarget returns the execution the notebook's run waits for, if any.
-func executionRunTarget(sessionID, notebookID string) (kernelID, requestID string) {
+func (key executionRunKey) target() executionRunTarget {
 	executionRuns.mu.Lock()
 	defer executionRuns.mu.Unlock()
-	held := executionRuns.held[executionRunKey(sessionID, notebookID)]
-	return held.KernelID, held.RequestID
+	return executionRuns.held[key].target
 }
 
-// endExecutionRun releases the notebook's run slot.
-func endExecutionRun(sessionID, notebookID string) {
-	key := executionRunKey(sessionID, notebookID)
+func (key executionRunKey) end() {
 	executionRuns.mu.Lock()
 	delete(executionRuns.held, key)
 	executionRuns.mu.Unlock()
 }
 
-// executionNotebookRuns lists the runs in flight in this process for one session, oldest first.
-func executionNotebookRuns(sessionID string) []ExecutionNotebookRun {
-	prefix := sessionID + "\x00"
+// executionNotebookRuns lists the runs in flight on this Engine for one session, oldest first.
+func (e *Engine) executionNotebookRuns(sessionID string) []ExecutionNotebookRun {
 	executionRuns.mu.Lock()
 	defer executionRuns.mu.Unlock()
-	out := make([]ExecutionNotebookRun, 0, len(executionRuns.held))
+	out := make([]ExecutionNotebookRun, 0)
 	for key, held := range executionRuns.held {
-		if !strings.HasPrefix(key, prefix) {
+		if key.engine != e || key.sessionID != sessionID {
 			continue
 		}
 		out = append(out, ExecutionNotebookRun{
-			NotebookID: strings.TrimPrefix(key, prefix),
+			NotebookID: key.notebookID,
 			CellID:     held.CellID, Replay: held.Replay, StartedAt: held.StartedAt,
 		})
 	}
@@ -115,16 +114,37 @@ func (e *ExecutionNotebookBusyError) Error() string {
 		target, e.StartedAt.UTC().Format(time.RFC3339))
 }
 
+// Seed skipped dispositions from the target list, never from prior execution metadata.
+func (h *executionNotebookHost) runTargets(document ipynb.Document, cellID string) []string {
+	targets := make([]string, 0, len(document.Cells))
+	if h.observer != nil {
+		h.observer.cells = h.observer.cells[:0]
+	}
+	for _, cell := range document.Cells {
+		if cell.CellType != ipynb.CellCode || (cellID != "" && cell.ID != cellID) {
+			continue
+		}
+		targets = append(targets, cell.ID)
+		if h.observer != nil {
+			h.observer.cells = append(h.observer.cells, HostNotebookCellOutcome{
+				CellID: cell.ID, Language: document.CellLanguage(cell), Status: ipynb.StatusSkipped,
+			})
+		}
+	}
+	return targets
+}
+
 // run implements RunExecutionCell (cellID set) and RunExecutionNotebook (cellID empty).
 func (h *executionNotebookHost) run(ctx context.Context, sessionID, ref, cellID string, replay bool) (ExecutionNotebook, error) {
 	stored, err := h.stored(ctx, sessionID, ref)
 	if err != nil {
 		return ExecutionNotebook{}, err
 	}
-	if held, ok := beginExecutionRun(sessionID, stored.ID, cellID, replay); !ok {
+	key := executionRunKey{h.engine, sessionID, stored.ID}
+	if held, ok := key.begin(cellID, replay); !ok {
 		return ExecutionNotebook{}, &ExecutionNotebookBusyError{NotebookID: stored.ID, CellID: held.CellID, StartedAt: held.StartedAt}
 	}
-	defer endExecutionRun(sessionID, stored.ID)
+	defer key.end()
 
 	// Read again now that this run owns the notebook: the document it starts from is the one a
 	// previous run finished writing.
@@ -138,6 +158,7 @@ func (h *executionNotebookHost) run(ctx context.Context, sessionID, ref, cellID 
 	}
 	notebookID := stored.ID
 	latest := executionNotebookOf(stored, document)
+	targets := h.runTargets(document, cellID)
 
 	if replay {
 		for _, language := range document.Languages() {
@@ -147,7 +168,11 @@ func (h *executionNotebookHost) run(ctx context.Context, sessionID, ref, cellID 
 		}
 		// Write the clean document first: a run that dies halfway leaves the results of this run, never
 		// a mixture with the previous one.
-		latest, err = h.mutate(ctx, sessionID, notebookID, -1, func(next *ipynb.Document) error {
+		if err := h.observer.check(ctx); err != nil {
+			return latest, err
+		}
+		// Do not replay a different document from the one whose kernels closed.
+		latest, err = h.mutate(ctx, sessionID, notebookID, stored.Version, func(next *ipynb.Document) error {
 			ipynb.ResetExecution(next)
 			return nil
 		})
@@ -156,30 +181,23 @@ func (h *executionNotebookHost) run(ctx context.Context, sessionID, ref, cellID 
 		}
 		document = latest.Document
 	}
-
-	targets := make([]string, 0, len(document.Cells))
-	for _, cell := range document.Cells {
-		if cell.CellType != ipynb.CellCode {
-			continue
-		}
-		if cellID != "" && cell.ID != cellID {
-			continue
-		}
-		targets = append(targets, cell.ID)
-	}
 	if cellID != "" && len(targets) == 0 {
 		return ExecutionNotebook{}, fmt.Errorf("the notebook holds no code cell %q", cellID)
 	}
 
 	kernels := make(map[string]evalapi.Session, 2)
-	for _, id := range targets {
+	for i, id := range targets {
 		cell, ok := document.Find(id)
-		if !ok {
-			// The cell was deleted while the run was in flight; there is nothing to execute.
+		if !ok || cell.CellType != ipynb.CellCode {
+			// The code cell was removed while the run was in flight.
 			continue
+		}
+		if err := h.observer.check(ctx); err != nil {
+			return latest, err
 		}
 		language := document.CellLanguage(cell)
 		if language == "" {
+			h.observer.failed(i, language)
 			latest, err = h.mutate(ctx, sessionID, notebookID, -1, func(next *ipynb.Document) error {
 				markCellFailure(next, id, "a cell needs a language before it can run")
 				return nil
@@ -194,10 +212,18 @@ func (h *executionNotebookHost) run(ctx context.Context, sessionID, ref, cellID 
 		}
 		kernel, ok := kernels[language]
 		if !ok {
-			kernel, err = h.kernel(ctx, sessionID, language)
+			var start string
+			kernel, start, err = h.selectKernel(ctx, sessionID, language)
+			if err == nil && start != "" {
+				if err := h.observer.check(ctx); err != nil {
+					return latest, err
+				}
+				kernel, err = h.exec.create(ctx, sessionID, start)
+			}
 			if err != nil {
+				h.observer.failed(i, language)
 				recorded, recErr := h.mutate(ctx, sessionID, notebookID, -1, func(next *ipynb.Document) error {
-					markCellFailure(next, id, err.Error())
+					markCellFailure(next, id, h.executionFailure(err))
 					return nil
 				})
 				if recErr != nil {
@@ -210,25 +236,57 @@ func (h *executionNotebookHost) run(ctx context.Context, sessionID, ref, cellID 
 		}
 		requestID, err := newEvalRequestID()
 		if err != nil {
+			h.observer.failed(i, language)
 			return ExecutionNotebook{}, err
 		}
-		setExecutionRunTarget(sessionID, notebookID, kernel.ID, requestID)
-		startedAt := time.Now().UTC()
-		h.publishCell(ctx, sessionID, notebookID, id, language, ipynb.StatusRunning)
-		result, execErr := h.exec.execute(ctx, sessionID, evalapi.Request{
+		request := evalapi.Request{
 			ID:        requestID,
 			SessionID: kernel.ID,
 			CellID:    id,
 			Language:  language,
 			Code:      string(cell.Source),
-		})
+		}
+		if err := h.observer.check(ctx); err != nil {
+			return latest, err
+		}
+		startedAt := time.Now().UTC()
+		h.publishCell(ctx, sessionID, notebookID, id, language, ipynb.StatusRunning)
+		target := executionRunTarget{
+			kernelID:        kernel.ID,
+			InterruptTarget: evalapi.InterruptTarget{RequestID: requestID, Generation: kernel.Generation},
+		}
+		key.setTarget(target)
+		var result evalapi.Result
+		var execErr error
+		if x, ok := h.exec.(engineExecutor); ok && h.observer != nil {
+			// Recheck the exact generation and authority after waiting in the
+			// kernel queue, not only before entering Execute.
+			var refused error
+			result, execErr = x.engine.HostExecuteEval(ctx, sessionID, request, kernel.Generation, func(c context.Context) error {
+				refused = h.observer.check(c)
+				return refused
+			})
+			if refused != nil {
+				h.publishCell(ctx, sessionID, notebookID, id, language, ipynb.StatusSkipped)
+				return latest, refused
+			}
+		} else {
+			result, execErr = h.exec.execute(ctx, sessionID, request)
+		}
+		// The run is still active while it records the output, but the request is already over.
+		target.finished = true
+		key.setTarget(target)
 		if execErr != nil {
 			status := ipynb.StatusError
-			if ctx.Err() != nil || errors.Is(execErr, context.Canceled) {
+			if ctx.Err() != nil || errors.Is(execErr, context.Canceled) || errors.Is(execErr, context.DeadlineExceeded) {
 				status = ipynb.StatusCancelled
 			}
-			recorded, recErr := h.mutate(ctx, sessionID, notebookID, -1, func(next *ipynb.Document) error {
-				markCellOutcome(next, id, language, kernel, startedAt, status, execErr.Error(), nil, nil, nil)
+			h.observer.executed(i, kernel, request, result, status)
+			recorded, recErr := h.recordAfterExecution(ctx, sessionID, notebookID, func(next *ipynb.Document) error {
+				markCellOutcome(next, id, language, kernel, startedAt, status, h.executionFailure(execErr), nil, nil, nil)
+				if idx := next.Index(id); idx >= 0 {
+					next.Cells[idx].Metadata.LC.RequestID = request.ID
+				}
 				return nil
 			})
 			if recErr != nil {
@@ -239,8 +297,10 @@ func (h *executionNotebookHost) run(ctx context.Context, sessionID, ref, cellID 
 			h.publishCell(ctx, sessionID, notebookID, id, language, cellStatus(recorded.Document, id))
 			return recorded, execErr
 		}
+		result.CellID = id
+		h.observer.executed(i, kernel, request, result, resultStatus(result))
 		produced, artifactRefs, releaseArtifacts := h.persistResultArtifacts(ctx, sessionID, kernel.ID, &result)
-		latest, err = h.mutate(ctx, sessionID, notebookID, -1, func(next *ipynb.Document) error {
+		latest, err = h.recordAfterExecution(ctx, sessionID, notebookID, func(next *ipynb.Document) error {
 			markCellOutcome(next, id, language, kernel, startedAt, "", "", &result, artifactRefs, produced)
 			return nil
 		})
@@ -266,26 +326,23 @@ func (h *executionNotebookHost) run(ctx context.Context, sessionID, ref, cellID 
 	return latest, nil
 }
 
-// kernel returns the kernel of one language, creating it when the session has none. A kernel that is
-// stopped, failed or disposed is not reused: the next run starts a clean one.
-func (h *executionNotebookHost) kernel(ctx context.Context, sessionID, language string) (evalapi.Session, error) {
-	if strings.TrimSpace(language) == "" {
-		return evalapi.Session{}, errors.New("a cell needs a language before it can run")
-	}
+// selectKernel returns a live kernel or the runtime to start. Creation is a separate
+// effect so a rejected grant cannot be recorded as a kernel failure on the cell.
+func (h *executionNotebookHost) selectKernel(ctx context.Context, sessionID, language string) (evalapi.Session, string, error) {
 	sessions, sessionErr := h.exec.sessions(ctx, sessionID)
 	if sessionErr == nil {
 		if live, ok := currentKernel(ownedKernels(sessions, sessionID), language); ok {
-			return live, nil
+			return live, "", nil
 		}
 	}
 	runtimeID, err := h.runtimeID(ctx, language)
 	if err != nil {
 		if sessionErr != nil {
-			return evalapi.Session{}, sessionErr
+			return evalapi.Session{}, "", sessionErr
 		}
-		return evalapi.Session{}, err
+		return evalapi.Session{}, "", err
 	}
-	return h.exec.create(ctx, sessionID, runtimeID)
+	return evalapi.Session{}, runtimeID, nil
 }
 
 // ownedKernels is the kernels of one session. A kernel executes for its immutable owner and for nobody
@@ -351,7 +408,7 @@ func (h *executionNotebookHost) kernels(ctx context.Context, sessionID string) (
 	for _, value := range sessions {
 		out = append(out, ExecutionKernel{
 			Language: value.Language, RuntimeID: value.RuntimeID, SessionID: value.ID,
-			State: value.State, Generation: value.Generation, Alive: kernelAlive(value.State),
+			State: value.State, Generation: value.Generation, Alive: value.Alive(),
 			CreatedAt: value.CreatedAt,
 		})
 	}
@@ -364,7 +421,7 @@ func (h *executionNotebookHost) runs(ctx context.Context, sessionID string) ([]E
 	if _, err := h.engine.store.Get(ctx, sessionID); err != nil {
 		return nil, err
 	}
-	return executionNotebookRuns(sessionID), nil
+	return h.engine.executionNotebookRuns(sessionID), nil
 }
 
 // controlLanguage implements ResetExecutionKernel, CloseExecutionKernel and the replay's clean start.
@@ -378,8 +435,15 @@ func (h *executionNotebookHost) controlLanguage(ctx context.Context, sessionID, 
 	}
 	var firstErr error
 	for _, kernel := range liveKernels(ownedKernels(sessions, sessionID), language) {
-		if err := h.exec.control(ctx, sessionID, kernel.ID, action); err != nil && firstErr == nil {
-			firstErr = err
+		if err := h.observer.check(ctx); err != nil {
+			return err
+		}
+		if err := h.exec.control(ctx, sessionID, kernel.ID, action); err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+		} else if h.observer != nil {
+			h.observer.controlled = true
 		}
 	}
 	return firstErr
@@ -387,17 +451,28 @@ func (h *executionNotebookHost) controlLanguage(ctx context.Context, sessionID, 
 
 // interrupt implements InterruptExecutionNotebook.
 func (h *executionNotebookHost) interrupt(ctx context.Context, sessionID, ref string) error {
+	_, err := h.interruptOutcome(ctx, sessionID, ref)
+	return err
+}
+
+func (h *executionNotebookHost) interruptOutcome(ctx context.Context, sessionID, ref string) (evalapi.InterruptOutcome, error) {
 	stored, err := h.stored(ctx, sessionID, ref)
 	if err != nil {
-		return err
+		return evalapi.InterruptOutcome{}, err
 	}
-	kernelID, requestID := executionRunTarget(sessionID, stored.ID)
-	if requestID == "" {
-		// The notebook runs nothing: there is nothing of it to stop.
-		return nil
+	target := executionRunKey{h.engine, sessionID, stored.ID}.target()
+	if target.RequestID == "" {
+		return evalapi.InterruptOutcome{Status: evalapi.InterruptNoActiveExecution}, nil
 	}
-	_, err = h.exec.interrupt(ctx, sessionID, kernelID, evalapi.InterruptTarget{RequestID: requestID})
-	return err
+	if target.finished {
+		return evalapi.InterruptOutcome{
+			Status: evalapi.InterruptTargetFinished, RequestID: target.RequestID, Generation: target.Generation,
+		}, nil
+	}
+	if err := h.observer.check(ctx); err != nil {
+		return evalapi.InterruptOutcome{}, err
+	}
+	return h.exec.interrupt(ctx, sessionID, target.kernelID, target.InterruptTarget)
 }
 
 // artifact implements ExecutionArtifact.
@@ -407,7 +482,7 @@ func (h *executionNotebookHost) artifact(ctx context.Context, sessionID, evalSes
 		return ExecutionArtifact{}, err
 	}
 	if len(data) > ExecutionArtifactMaxBytes {
-		return ExecutionArtifact{}, fmt.Errorf("artifact %s is %d bytes, more than the %d byte limit", artifactID, len(data), ExecutionArtifactMaxBytes)
+		return ExecutionArtifact{}, ErrExecutionArtifactTooLarge
 	}
 	return ExecutionArtifact{
 		ArtifactID: meta.ID, SessionID: meta.SessionID, CellID: meta.CellID, MIME: meta.MIME,
@@ -415,7 +490,7 @@ func (h *executionNotebookHost) artifact(ctx context.Context, sessionID, evalSes
 	}, nil
 }
 
-// mutate applies one change as a single compare-and-set-free write: it reads the current document
+// mutate applies one change as a single version-checked write: it reads the current document
 // inside the write transaction and applies the change to it, so a result never overwrites a cell edit
 // that committed while a run was in flight. A document that no longer fits is fitted by ipynb.Fit.
 func (h *executionNotebookHost) mutate(ctx context.Context, sessionID, notebookID string, expectedVersion int64, apply func(*ipynb.Document) error) (ExecutionNotebook, error) {
@@ -449,7 +524,7 @@ func (h *executionNotebookHost) mutate(ctx context.Context, sessionID, notebookI
 }
 
 // markCellFailure records a host-side failure on one cell: the cell is at status error with the
-// reason, and it keeps the outputs it had.
+// reason, without claiming the previous request produced this outcome.
 func markCellFailure(document *ipynb.Document, cellID, reason string) {
 	index := document.Index(cellID)
 	if index < 0 {
@@ -459,7 +534,8 @@ func markCellFailure(document *ipynb.Document, cellID, reason string) {
 	if cell.Metadata.LC == nil {
 		cell.Metadata.LC = &ipynb.CellLC{}
 	}
-	cell.Metadata.LC.Status = ipynb.StatusError
+	cell.Metadata.LC = &ipynb.CellLC{Language: cell.Metadata.LC.Language, Status: ipynb.StatusError}
+	cell.ExecutionCount = nil
 	cell.Outputs = []ipynb.Output{{OutputType: ipynb.OutputError, EName: "ExecutionError", EValue: reason}}
 }
 
@@ -477,7 +553,8 @@ func markCellOutcome(document *ipynb.Document, cellID, language string, kernel e
 		cell.Metadata.LC = &ipynb.CellLC{}
 	}
 	lc := cell.Metadata.LC
-	lc.Language = language
+	*lc = ipynb.CellLC{Language: language}
+	cell.ExecutionCount = nil
 	lc.Kernel = kernel.ID
 	lc.Generation = kernel.Generation
 	lc.StartedAt = &startedAt
@@ -598,10 +675,11 @@ func (h *executionNotebookHost) persistResultArtifacts(ctx context.Context, sess
 		}
 	}
 	for _, artifact := range result.Artifacts {
-		owner := artifact.SessionID
-		if owner == "" {
-			owner = kernelSessionID
-		}
+		// Bind durable metadata to the actual execution, not an optional or
+		// stale cell label on the plugin artifact.
+		owner := kernelSessionID
+		artifact.SessionID = owner
+		artifact.CellID = result.CellID
 		reference, data, ok := h.durableReference(ctx, sessionID, owner, artifact)
 		if !ok {
 			reference = volatileArtifactReference(artifact, owner)
@@ -632,6 +710,9 @@ func (h *executionNotebookHost) durableReference(ctx context.Context, sessionID,
 	}
 	meta, data, err := h.exec.artifact(ctx, sessionID, owner, artifact.ID)
 	if err != nil {
+		return ipynb.OutputLC{}, nil, false
+	}
+	if meta.ID != artifact.ID || meta.SessionID != owner || (meta.CellID != "" && meta.CellID != artifact.CellID) || (meta.MIME != "" && artifact.MIME != "" && meta.MIME != artifact.MIME) {
 		return ipynb.OutputLC{}, nil, false
 	}
 	if meta.MIME != "" && artifact.MIME == "" {

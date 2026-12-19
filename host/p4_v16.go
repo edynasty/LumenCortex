@@ -85,6 +85,9 @@ func p4ProofBinding(rec session.HostCommandReceipt) (p4ReceiptProof, bool) {
 // and admitP4 (after it), so a request can never be admitted under a shape the preflight refused.
 // It returns the envelope scope and attachment id; nothing client-supplied is ever authority.
 func validateP4Wire(m hostapi.Method, raw json.RawMessage) (hostapi.Scope, string, error) {
+	if hostapi.IsV16WP3Method(m.Name) {
+		return validateP4WP3(m.Name, raw)
+	}
 	if hostapi.IsV16WP2Method(m.Name) {
 		return validateP4WP2(m.Name, raw)
 	}
@@ -316,7 +319,7 @@ func (h *callEnv) admitP4(ctx context.Context, m hostapi.Method, raw json.RawMes
 	// Workspace scope is mandatory; a session is optional — when present it is validated below
 	// against existence and fencing, when absent the terminal or server belongs to the root.
 	if err := h.scope(scope, false); err != nil {
-		if hostapi.IsV16WP2Method(m.Name) {
+		if hostapi.IsV16WP2Method(m.Name) || hostapi.IsV16WP3Method(m.Name) {
 			return hostapi.NewError(hostapi.CodeNotFound, "")
 		}
 		return err
@@ -325,7 +328,7 @@ func (h *callEnv) admitP4(ctx context.Context, m hostapi.Method, raw json.RawMes
 	// The live attachment of THIS client is mandatory; it is never an authorization credential.
 	release, err := h.cc.CheckAttachment(h.workspaceID, attachmentID)
 	if err != nil {
-		if hostapi.IsV16WP2Method(m.Name) {
+		if hostapi.IsV16WP2Method(m.Name) || hostapi.IsV16WP3Method(m.Name) {
 			return hostapi.NewError(hostapi.CodeNotFound, "")
 		}
 		return h.p4Error(err)
@@ -345,11 +348,16 @@ func (h *callEnv) admitP4(ctx context.Context, m hostapi.Method, raw json.RawMes
 	// Session existence and fencing; a borrowed owner's visibility is enforced inside Core.
 	if sessionID != "" {
 		if err := h.engine.HostSessionAccess(ctx, sessionID); err != nil {
+			if hostapi.IsV16WP3Method(m.Name) {
+				return hostapi.NewError(hostapi.CodeNotFound, "")
+			}
 			return h.p3Error(err)
 		}
-		// Pin the exact checkout resolution now; recheck compares it.
-		if _, _, err := h.engine.HostTerminalCwd(ctx, sessionID); err != nil {
-			return h.p4Error(err)
+		// WP3 uses the checkout pinned above, never a terminal working directory.
+		if !hostapi.IsV16WP3Method(m.Name) {
+			if _, _, err := h.engine.HostTerminalCwd(ctx, sessionID); err != nil {
+				return h.p4Error(err)
+			}
 		}
 	}
 
@@ -362,15 +370,16 @@ func (h *callEnv) admitP4(ctx context.Context, m hostapi.Method, raw json.RawMes
 	// Trust is required for anything that starts or injects a shell, starts or syncs a language
 	// server, or supplies sensitive output; explicit cleanup (close, control release, stop) is
 	// never blocked by untrust.
-	ws, err := h.workspaceView()
-	if err != nil {
-		return err
-	}
-	trusted := ws.Trusted
-	p.trusted = trusted
 	p.requiresTrust = p4RequiresTrust(m.Name, raw)
-	if p.requiresTrust && !trusted {
-		return hostapi.NewError(hostapi.CodeWorkspaceUntrusted, "")
+	if !p.wp3Query() {
+		ws, err := h.workspaceView()
+		if err != nil {
+			return err
+		}
+		p.trusted = ws.Trusted
+		if p.requiresTrust && !ws.Trusted {
+			return hostapi.NewError(hostapi.CodeWorkspaceUntrusted, "")
+		}
 	}
 
 	release2, err := h.holdGrantGeneration(ctx, m.Capability, grant, required...)
@@ -385,6 +394,10 @@ func (h *callEnv) admitP4(ctx context.Context, m hostapi.Method, raw json.RawMes
 // p4RequiresTrust classifies the effecting operations. Reads and explicit cleanup are exempt at
 // admission; sensitive supply is still cut the moment trust is lost through recheckP4.
 func p4RequiresTrust(method string, raw json.RawMessage) bool {
+	if hostapi.IsV16WP3Method(method) {
+		m, _ := hostapi.LookupMethod(method)
+		return m.Kind == hostapi.KindCommand
+	}
 	switch method {
 	case hostapi.MethodDebugDAPStart, hostapi.MethodDebugDAPTakeover, hostapi.MethodDebugDAPInspect,
 		hostapi.MethodDebugDAPEvaluate, hostapi.MethodDebugDAPOutput, hostapi.MethodDebugDAPSetBreakpoints,
@@ -421,6 +434,11 @@ func p4RequiresTrust(method string, raw json.RawMessage) bool {
 	}
 }
 
+// WP3 queries do not load configuration or gate on workspace trust.
+func (p *p4Call) wp3Query() bool {
+	return p.method.Kind == hostapi.KindQuery && hostapi.IsV16WP3Method(p.method.Name)
+}
+
 func (h *callEnv) recheckP4(ctx context.Context) error {
 	p := h.p4
 	if err := ctx.Err(); err != nil {
@@ -446,16 +464,21 @@ func (h *callEnv) recheckP4(ctx context.Context) error {
 	}
 	if p.sessionID != "" {
 		if err := h.engine.HostSessionAccess(ctx, p.sessionID); err != nil {
+			if hostapi.IsV16WP3Method(p.method.Name) {
+				return hostapi.NewError(hostapi.CodeNotFound, "")
+			}
 			return h.p3Error(err)
 		}
 	}
 	if current, cerr := h.p4Checkout(ctx, p.scope); cerr != nil || current != p.checkoutDigest {
 		return hostapi.NewError(hostapi.CodeNotFound, "")
 	}
-	ws, err := h.workspaceView()
-	if err != nil || !ws.Trusted {
-		if p.requiresTrust || p.trusted != (err == nil && ws.Trusted) {
-			return hostapi.NewError(hostapi.CodeWorkspaceUntrusted, "")
+	if !p.wp3Query() {
+		ws, err := h.workspaceView()
+		if err != nil || !ws.Trusted {
+			if p.requiresTrust || p.trusted != (err == nil && ws.Trusted) {
+				return hostapi.NewError(hostapi.CodeWorkspaceUntrusted, "")
+			}
 		}
 	}
 	if p.revalidate != nil {

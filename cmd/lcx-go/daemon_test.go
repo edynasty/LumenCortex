@@ -55,6 +55,8 @@ func TestDaemonCLIEndToEndEnsureClientRegisterAndStop(t *testing.T) {
 			"HOME="+home,
 			"XDG_CONFIG_HOME="+filepath.Join(home, "xdg"),
 			"XDG_STATE_HOME="+filepath.Join(home, "xdg-state"),
+			"LCX_EVAL_ENABLED=1", "LCX_EVAL_PYTHON=", "LCX_EVAL_JAVASCRIPT="+filepath.Join(base, "private-js"),
+			"LCX_EVAL_BROKER_SOCKET=", "LCX_EVAL_BROKER_GRANT=", "LCX_EVAL_REQUIRE_BOUNDARY=0",
 		)
 		out, err := cmd.CombinedOutput()
 		if err != nil {
@@ -79,6 +81,16 @@ func TestDaemonCLIEndToEndEnsureClientRegisterAndStop(t *testing.T) {
 	listRaw := runCLI("daemon", "client", "list", "--profile", "cli", "--runtime-dir", rtDir, "--state-dir", stDir)
 	if strings.Contains(string(listRaw), regResp.Token) {
 		t.Fatal("daemon client list leaked plaintext token")
+	}
+
+	// This reader has the two explicit grants needed for the global query, not workspace access.
+	var reader struct {
+		Token string `json:"token"`
+	}
+	rawReader := runCLI("daemon", "client", "register", "--profile", "cli", "--runtime-dir", rtDir, "--state-dir", stDir,
+		"--principal", "eval-reader", "--grants", hostapi.CapDaemonDetach+","+hostapi.CapEvalRead)
+	if err := json.Unmarshal(rawReader, &reader); err != nil || reader.Token == "" {
+		t.Fatal("register eval reader failed")
 	}
 
 	// 3. Ensure starts a detached real lcx-go daemon process!
@@ -120,6 +132,22 @@ func TestDaemonCLIEndToEndEnsureClientRegisterAndStop(t *testing.T) {
 	cli, err := hostclient.Dial(ctx, tr, "cli-e2e", "1.0", hostapi.CapDaemonDetach, hostapi.CapDaemonAdmin)
 	if err != nil {
 		t.Fatalf("hostclient.Dial to real daemon process failed: %v", err)
+	}
+	if cli.Capability(hostapi.CapEvalRead).Permitted {
+		t.Fatal("--grants all implicitly granted eval.read")
+	}
+	readerTransport, err := hostclient.NewIPCTransport(hostclient.IPCConfig{SocketPath: ensureResp.Endpoint.SocketPath, Token: reader.Token})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer readerTransport.Close()
+	readClient, err := hostclient.Dial(ctx, readerTransport, "eval-reader", "1.0", hostapi.CapEvalRead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := readClient.EvalConfig(ctx, hostapi.EvalConfigRequest{})
+	if err != nil || !view.Enabled || view.PythonExplicit || !view.JavaScriptExplicit {
+		t.Fatalf("daemon serve did not project its own eval opt-in: %v", err)
 	}
 	wsOpen, err := cli.WorkspaceOpen(ctx, hostapi.WorkspaceOpenRequest{Path: wsDir})
 	if err != nil || wsOpen.Workspace.WorkspaceID == "" || wsOpen.State != hostapi.WorkspaceStateReady {

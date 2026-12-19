@@ -14,7 +14,7 @@ import (
 func TestIPCAllowlistCoversEntireCatalog(t *testing.T) {
 	cat := hostapi.Catalog()
 	var existingTotal, existingIPC, existingExcluded, v13Total, v13IPC, v14Total, v14IPC, v15Reads, v15Commands, v16Reads, v16Commands int
-	var wp2Reads, wp2Commands, wp2Global int
+	var wp2Reads, wp2Commands, wp2Global, wp3Reads, wp3Commands int
 	seen := map[string]bool{}
 	for _, m := range cat {
 		if seen[m.Name] {
@@ -54,12 +54,16 @@ func TestIPCAllowlistCoversEntireCatalog(t *testing.T) {
 			case (m.Kind == hostapi.KindQuery || m.Kind == hostapi.KindStream) && spec.Mutation == hostapi.MutationNone && !spec.RequiresCommandID:
 				if wp2 {
 					wp2Reads++
+				} else if hostapi.IsV16WP3Method(m.Name) {
+					wp3Reads++
 				} else {
 					v16Reads++
 				}
 			case m.Kind == hostapi.KindCommand && spec.Mutation == hostapi.MutationDurableReceipt && spec.RequiresCommandID:
 				if wp2 {
 					wp2Commands++
+				} else if hostapi.IsV16WP3Method(m.Name) {
+					wp3Commands++
 				} else {
 					v16Commands++
 				}
@@ -107,7 +111,7 @@ func TestIPCAllowlistCoversEntireCatalog(t *testing.T) {
 		t.Fatalf("v1.4 method split=%d total (%d IPC), want 5/5 (4 WP5 + 1 WP7)", v14Total, v14IPC)
 	}
 
-	if len(cat) != 46+19+5+32+13+33 || v15Reads != 27 || v15Commands != 5 {
+	if len(cat) != 46+19+5+32+13+33+29 || v15Reads != 27 || v15Commands != 5 {
 		t.Fatalf("1.5 split %d/%d total %d", v15Reads, v15Commands, len(cat))
 	}
 	if v16Reads != 5 || v16Commands != 8 {
@@ -115,6 +119,9 @@ func TestIPCAllowlistCoversEntireCatalog(t *testing.T) {
 	}
 	if wp2Reads != 15 || wp2Commands != 15 || wp2Global != 3 {
 		t.Fatalf("1.6 SubWP2 split %d/%d/%d, want 15 reads+streams / 15 workspace / 3 global commands", wp2Reads, wp2Commands, wp2Global)
+	}
+	if wp3Reads != 13 || wp3Commands != 16 {
+		t.Fatalf("1.6 SubWP3 split %d/%d, want 13 reads / 16 commands", wp3Reads, wp3Commands)
 	}
 	wantExcluded := []string{
 		hostapi.MethodSessionMessages,

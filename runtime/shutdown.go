@@ -7,6 +7,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/edynasty/LumenCortex/internal/agent"
 	"github.com/edynasty/LumenCortex/internal/jobs"
 	"github.com/edynasty/LumenCortex/internal/session"
 )
@@ -230,6 +231,15 @@ type HostResourceInventory struct {
 	LiveTerminals    int
 	PendingTerminals int
 	HostLSPActive    int
+
+	// Paused DAP sessions are a subset of ActiveDebugSessions. Agent debug
+	// controllers, including paused ones, belong to tracked runs.
+	PausedDebugSessions      int
+	ActiveAgentDebugSessions int
+	DisablingPlugins         int
+	ActiveEvalKernels        int
+	ActiveNotebookRuns       int
+	incomplete               bool
 }
 
 // HasActiveExecutionWork reports whether the Engine currently owns active runs, queued/running
@@ -239,43 +249,69 @@ func (inv HostResourceInventory) HasActiveExecutionWork() bool {
 		inv.LiveTerminals > 0 || inv.PendingTerminals > 0 || inv.HostLSPActive > 0
 }
 
-// ResourceInventory reads a point-in-time snapshot of all resources owned by this Engine.
+// SafeToReplace is stricter than the existing close-confirmation policy. A
+// failed inventory read is not evidence of idleness. This observation does
+// not fence new admissions or initiate shutdown.
+func (inv HostResourceInventory) SafeToReplace() bool {
+	return !inv.incomplete && !inv.HasActiveExecutionWork() &&
+		inv.LSPServers == 0 && inv.MCPServers == 0 &&
+		inv.RunningPlugins == 0 && inv.DisablingPlugins == 0 &&
+		inv.ActiveDebugSessions == 0 && inv.PausedDebugSessions == 0 &&
+		inv.ActiveAgentDebugSessions == 0 && inv.ActiveEvalKernels == 0 && inv.ActiveNotebookRuns == 0
+}
+
+// ResourceInventory samples the Engine's existing registries. Each manager
+// provides a consistent snapshot; no Engine lock spans database or broker I/O.
 func (e *Engine) ResourceInventory(ctx context.Context) HostResourceInventory {
 	var inv HostResourceInventory
+	var controls []*agent.DebugControl
 	e.runsMu.Lock()
 	inv.ActiveRunSessions = e.trackedSessionsLocked()
 	inv.AdmittingJobs = e.jobAdmissions
+	revision := e.jobAdmissionRevision
+	for _, run := range e.runs {
+		if run.debug != nil {
+			controls = append(controls, run.debug)
+		}
+	}
 	e.runsMu.Unlock()
+	// A debug transition can persist under the control lock. Never nest it
+	// inside runsMu or ask the controller for breakpoints and payloads.
+	for _, control := range controls {
+		if _, live := control.WatchSnapshot(); live != nil {
+			inv.ActiveAgentDebugSessions++
+		}
+	}
 	if inv.ActiveRunSessions == nil {
 		inv.ActiveRunSessions = []string{}
 	}
-	if rows, err := e.ownedShutdownJobs(ctx); err == nil {
-		inv.ActiveJobs = len(rows)
-	}
+	rows, err := e.ownedShutdownJobs(ctx)
+	inv.ActiveJobs = len(rows)
+	e.runsMu.Lock()
+	inv.incomplete = err != nil || revision != e.jobAdmissionRevision
+	e.runsMu.Unlock()
 	e.lspMu.Lock()
 	for _, mgr := range e.lspManagers {
-		for _, srv := range mgr.Servers() {
-			if srv.State == "running" || srv.PID > 0 {
-				inv.LSPServers++
-			}
-		}
+		servers, hostActive := mgr.InventoryCounts()
+		inv.LSPServers += servers
+		inv.HostLSPActive += hostActive
 	}
 	e.lspMu.Unlock()
 	if e.mcpRegistry != nil {
-		if statuses, err := e.mcpRegistry.Statuses(""); err == nil {
-			for _, st := range statuses {
-				if st.Running {
-					inv.MCPServers++
-				}
-			}
-		}
+		inv.MCPServers = e.mcpRegistry.RunningCount()
 	}
-	if e.plugins != nil {
-		for _, p := range e.plugins.Catalog().Plugins {
-			if p.State == PluginRunning {
+	if r := e.plugins; r != nil {
+		r.mu.RLock()
+		for _, p := range r.plugins {
+			if p.state == PluginRunning {
 				inv.RunningPlugins++
+			} else if p.state == PluginDraining || p.drain != nil ||
+				p.leasedHandles != 0 || (p.state == PluginFailed && p.workers != 0) {
+				// A timed-out drain can leave a failed instance with a live worker.
+				inv.DisablingPlugins++
 			}
 		}
+		r.mu.RUnlock()
 	}
 	// P4 hosted terminals: the manager snapshot counts live and pending terminals without
 	// creating the manager as a side effect of the inventory itself.
@@ -287,16 +323,11 @@ func (e *Engine) ResourceInventory(ctx context.Context) HostResourceInventory {
 		inv.LiveTerminals = live
 		inv.PendingTerminals = pending
 	}
-	// Host-tracked language servers share the engine's LSP managers: the manager itself accounts
-	// host-admitting starts, explicit stops in progress and live host-managed clients — within
-	// the same single lock pass, never a second Servers walk.
-	e.lspMu.Lock()
-	for _, mgr := range e.lspManagers {
-		inv.HostLSPActive += mgr.HostActiveCount()
-	}
-	e.lspMu.Unlock()
 	if e.dapManager != nil {
-		inv.ActiveDebugSessions = e.dapManager.ActiveCount()
+		inv.ActiveDebugSessions, inv.PausedDebugSessions = e.dapManager.InventoryCounts()
 	}
+	inv.ActiveNotebookRuns = e.hostActiveNotebookRuns()
+	inv.ActiveEvalKernels, err = e.activeEvalKernels(ctx)
+	inv.incomplete = inv.incomplete || err != nil
 	return inv
 }

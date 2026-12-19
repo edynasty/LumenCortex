@@ -33,7 +33,7 @@ const (
 	MethodLSPWatch        = "lsp.watch"
 )
 
-var v16Catalog = append([]Method{
+var v16Catalog = append(append([]Method{
 	{MethodTerminalList, KindQuery, CapTerminalAttach, "TerminalListRequest", "TerminalListView", true, "1.6"},
 	{MethodTerminalStart, KindCommand, CapTerminalStart, "TerminalStartRequest", "TerminalView", true, "1.6"},
 	{MethodTerminalControl, KindCommand, CapTerminalControl, "TerminalControlRequest", "TerminalControlResult", true, "1.6"},
@@ -47,7 +47,7 @@ var v16Catalog = append([]Method{
 	{MethodLSPSyncDisk, KindCommand, CapLSPManage, "LSPSyncDiskRequest", "LSPSyncDiskResult", true, "1.6"},
 	{MethodLSPDiagnostics, KindQuery, CapLSP, "LSPDiagnosticsRequest", "LSPDiagnosticsView", true, "1.6"},
 	{MethodLSPWatch, KindStream, CapLSP, "LSPWatchRequest", "LSPWatchItem", true, "1.6"},
-}, v16WP2Catalog...)
+}, v16WP2Catalog...), v16WP3Catalog...)
 
 // IsV16AddedCapability reports whether Host API 1.6 introduced name as a brand-new capability
 // (the five promoted placeholders are not additions).
@@ -56,7 +56,9 @@ func IsV16AddedCapability(c string) bool {
 	case CapTerminalStart, CapTerminalControl, CapLSPManage,
 		CapDebugDAPControl, CapDebugDAPEvaluate, CapDebugDAPAdmin,
 		CapAgentDebugRead, CapAgentDebugControl, CapAgentDebugStart,
-		CapMCPLiveRead, CapMCPLiveManage, CapSessionImportRead, CapSessionImportWrite:
+		CapMCPLiveRead, CapMCPLiveManage, CapSessionImportRead, CapSessionImportWrite,
+		CapNotebooksRead, CapNotebooksWrite, CapNotebooksExecute,
+		CapEvalRead, CapEvalManage, CapEvalExecute, CapProcessesCensusRead:
 		return true
 	}
 	return false
@@ -106,6 +108,20 @@ func V16RequiredCapabilities(method string, session bool, workspace ...bool) []s
 		caps = []string{CapLSPManage, CapLSP, CapFilesRead}
 	case MethodLSPDiagnostics:
 		caps = []string{CapLSP, CapFilesRead}
+	case MethodNotebooksRuntimes, MethodNotebooksKernels, MethodNotebooksResources, MethodNotebooksArtifactLive:
+		caps = []string{CapNotebooksRead, CapEvalRead}
+	case MethodNotebooksCreate, MethodNotebooksDelete, MethodNotebooksImport, MethodNotebooksCellAdd, MethodNotebooksCellUpdate, MethodNotebooksCellDelete, MethodNotebooksCellMove:
+		caps = []string{CapNotebooksWrite, CapNotebooksRead}
+	case MethodNotebooksCellRun, MethodNotebooksRun:
+		caps = []string{CapNotebooksExecute, CapNotebooksRead, CapEvalExecute}
+	case MethodNotebooksInterrupt:
+		caps = []string{CapNotebooksExecute, CapNotebooksRead}
+	case MethodNotebooksKernelControl:
+		caps = []string{CapNotebooksExecute, CapNotebooksRead, CapEvalManage}
+	case MethodEvalKernelCreate, MethodEvalKernelExecute, MethodEvalKernelInterrupt, MethodEvalKernelRestart, MethodEvalKernelLifecycle:
+		caps = []string{m.Capability, CapEvalRead}
+	case MethodNotebooksList, MethodNotebooksGet, MethodNotebooksExport, MethodNotebooksRuns, MethodNotebooksArtifactStored, MethodEvalConfig, MethodEvalKernelsList, MethodEvalKernelInspect, MethodProcessesCensus:
+		caps = []string{m.Capability}
 	default:
 		caps = wp2Capabilities(m)
 	}
@@ -113,7 +129,7 @@ func V16RequiredCapabilities(method string, session bool, workspace ...bool) []s
 	switch method {
 	case MethodDebugDAPDiscoverySet:
 		scoped = false
-	case MethodDebugDAPHost, MethodMCPConfigScopeGet, MethodMCPConfigRecordUpsert, MethodMCPConfigRecordDelete:
+	case MethodDebugDAPHost, MethodMCPConfigScopeGet, MethodMCPConfigRecordUpsert, MethodMCPConfigRecordDelete, MethodEvalConfig:
 		scoped = len(workspace) == 0 || workspace[0] || session
 	}
 	if scoped {

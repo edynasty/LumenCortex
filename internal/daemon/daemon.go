@@ -30,6 +30,8 @@ type Config struct {
 	ProductVersion     string
 	ProviderFactory    func(config.ResolvedModel) (protocol.Provider, error)
 	CredentialResolver config.CredentialResolver
+	// Eval is a host-only startup opt-in. Nil disables eval for every workspace.
+	Eval *runtime.EvalOptions
 	// OpenEngine overrides runtime.Open in tests when needed.
 	OpenEngine func(ctx context.Context, canonicalPath string) (*runtime.Engine, error)
 	// PeerVerifier overrides OS peer-credential verification in tests.
@@ -118,6 +120,7 @@ func Start(cfg Config) (*Daemon, error) {
 		ProductVersion:          version,
 		ProviderFactory:         cfg.ProviderFactory,
 		CredentialResolver:      cfg.CredentialResolver,
+		Eval:                    cfg.Eval,
 		OpenEngine:              cfg.OpenEngine,
 		MaxWorkspaces:           cfg.MaxWorkspaces,
 		MaxMemoryBytes:          cfg.MaxMemoryBytes,
@@ -203,6 +206,7 @@ func Start(cfg Config) (*Daemon, error) {
 		ReclaimNamespace: func(ctx context.Context, namespace string) (string, string, bool, error) {
 			return d.globalReceipts.ReclaimNamespace(ctx, namespace)
 		},
+		GlobalEvalConfig:         d.handleGlobalEvalConfig,
 		GlobalReceiptLookup:      d.handleGlobalCommandReceipt,
 		GlobalReceiptAcknowledge: d.handleGlobalReceiptAcknowledge,
 		DaemonHandlers: map[string]DaemonMethodHandler{
@@ -742,6 +746,10 @@ func (d *Daemon) RunGlobalDurable(
 	}
 	pub := globalReceiptToPublic(settledRec)
 	return json.RawMessage(rawOut), &pub, nil
+}
+
+func (d *Daemon) handleGlobalEvalConfig(context.Context, *AuthenticatedClient, hostapi.IPCRequest) (any, *hostapi.CommandReceipt, error) {
+	return host.P4EvalConfig(d.workspaces.cfg.Eval), nil, nil
 }
 
 func (d *Daemon) handleGlobalCommandReceipt(ctx context.Context, client *AuthenticatedClient, req hostapi.ReceiptRequest) (hostapi.CommandReceipt, error) {

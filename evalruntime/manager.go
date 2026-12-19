@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/edynasty/LumenCortex/evalapi"
+	"github.com/edynasty/LumenCortex/internal/commandeffect"
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
@@ -45,7 +46,11 @@ type Options struct {
 	JavaScript string
 	Budget     evalapi.Budget
 	OnEvent    func(evalapi.Event)
-	Sandbox    SandboxOptions
+	// PrepareWorkspace optionally prepares a host-owned directory after slot
+	// admission. It runs under createMu and must not re-enter the manager.
+	// Without it Create requires an existing workspace.
+	PrepareWorkspace func(context.Context, string) error
+	Sandbox          SandboxOptions
 	// Boundary enables fresh host inspection before every cell. Nil preserves
 	// the explicitly selected local-development execution path.
 	Boundary *evalapi.BoundaryContext
@@ -362,7 +367,15 @@ func (m *Manager) Create(ctx context.Context, opts evalapi.CreateOptions) (evala
 		m.createMu.Unlock()
 		return evalapi.Session{}, fmt.Errorf("%w: no free kernel slot in this workspace", evalapi.ErrLimit)
 	}
-	s, err := newSession(m, p, opts, slot)
+	// allocateSlot only selects a slot. Capacity is charged when we publish
+	// the session below, so neither preparation nor newSession can leak it.
+	if prepare := m.opts.PrepareWorkspace; prepare != nil {
+		if err := prepare(ctx, workspace); err != nil {
+			m.createMu.Unlock()
+			return evalapi.Session{}, err
+		}
+	}
+	s, err := newSession(ctx, m, p, opts, slot)
 	if err != nil {
 		m.createMu.Unlock()
 		return evalapi.Session{}, err
@@ -617,6 +630,20 @@ func isMethodNotFound(err error) bool {
 // Execute runs one cell. Admission is checked here again: a grant authorizes the
 // heap, never a broader workspace, permission or tool policy.
 func (m *Manager) Execute(ctx context.Context, req evalapi.Request, caller evalapi.ToolCaller) (evalapi.Result, error) {
+	return m.execute(ctx, req, caller, 0, nil)
+}
+
+// ErrEvalStaleGeneration means the pinned worker can no longer accept a cell.
+var ErrEvalStaleGeneration = errors.New("eval: stale kernel generation")
+
+// ExecuteGuarded is the host's callback-free execution path. Recheck authority
+// after waiting for the slot, before launching a worker or staging any input.
+// A nonzero generation forbids even recovery onto a replacement worker.
+func (m *Manager) ExecuteGuarded(ctx context.Context, req evalapi.Request, generation uint64, before func(context.Context) error) (evalapi.Result, error) {
+	return m.execute(ctx, req, nil, generation, before)
+}
+
+func (m *Manager) execute(ctx context.Context, req evalapi.Request, caller evalapi.ToolCaller, generation uint64, before func(context.Context) error) (evalapi.Result, error) {
 	if err := m.ensureOpen(); err != nil {
 		return evalapi.Result{}, err
 	}
@@ -657,7 +684,7 @@ func (m *Manager) Execute(ctx context.Context, req evalapi.Request, caller evala
 	}
 	// A request id is single-use for the kernel's lifetime, so a retry cannot
 	// silently re-execute a cell whose result was trimmed from the history.
-	record, err := s.admitRequestID(req.ID)
+	record, err := s.admitRequestID(req.ID, generation)
 	if err != nil {
 		return evalapi.Result{}, err
 	}
@@ -701,7 +728,7 @@ func (m *Manager) Execute(ctx context.Context, req evalapi.Request, caller evala
 	select {
 	case s.execSem <- struct{}{}:
 	case <-record.cancel:
-		return cancelledBeforeStart(req), nil
+		return s.cancelledBeforeStart(req, record.generation), nil
 	case <-waitCtx.Done():
 		if ctx.Err() != nil {
 			return evalapi.Result{}, ctx.Err()
@@ -709,6 +736,12 @@ func (m *Manager) Execute(ctx context.Context, req evalapi.Request, caller evala
 		return evalapi.Result{}, fmt.Errorf("%w: waited past the deadline for the kernel", evalapi.ErrExpired)
 	}
 	defer func() { <-s.execSem }()
+
+	if before != nil {
+		if err := before(waitCtx); err != nil {
+			return evalapi.Result{}, err
+		}
+	}
 
 	// Re-check at actual admission: while this cell waited, its grant may have
 	// been revoked or expired, the lease may have ended, or the kernel closed.
@@ -759,8 +792,13 @@ func (m *Manager) Execute(ctx context.Context, req evalapi.Request, caller evala
 	// cancels it here) or active (and signals it), never neither.
 	if record.cancelled {
 		s.mu.Unlock()
-		return cancelledBeforeStart(req), nil
+		return s.cancelledBeforeStart(req, record.generation), nil
 	}
+	if !s.matchesGenerationLocked(generation) {
+		s.mu.Unlock()
+		return evalapi.Result{}, ErrEvalStaleGeneration
+	}
+	w := s.worker
 	ref.generation = s.generation
 	s.executing = true
 	s.active = ref
@@ -779,10 +817,12 @@ func (m *Manager) Execute(ctx context.Context, req evalapi.Request, caller evala
 		close(ref.done)
 	}()
 
-	w, err := s.startWorker(ctx)
-	if err != nil {
-		s.setState(evalapi.StateFailed, err.Error())
-		return evalapi.Result{}, err
+	if generation == 0 {
+		w, err = s.startWorker(ctx)
+		if err != nil {
+			s.setState(evalapi.StateFailed, err.Error())
+			return evalapi.Result{}, err
+		}
 	}
 	// A restart bumps the generation; the ref follows the worker that will
 	// actually run the cell, so interrupt escalation and revocation compare the
@@ -798,7 +838,10 @@ func (m *Manager) Execute(ctx context.Context, req evalapi.Request, caller evala
 	if err := m.admitBoundary(waitCtx, w, req.ID); err != nil {
 		return evalapi.Result{}, err
 	}
-	if err := s.materializeInputs(agent, req.Inputs); err != nil {
+	if err := waitCtx.Err(); err != nil {
+		return evalapi.Result{}, err
+	}
+	if err := s.materializeInputs(ctx, agent, req.Inputs); err != nil {
 		return evalapi.Result{}, err
 	}
 
@@ -853,6 +896,7 @@ func (m *Manager) Execute(ctx context.Context, req evalapi.Request, caller evala
 		resCh <- execOutcome{result: wireResult{Status: evalapi.ResultStatusCancelled, StateStatus: evalapi.StateStatusOK,
 			Error: "KeyboardInterrupt: interrupted before the cell started"}}
 	} else {
+		commandeffect.Mark(ctx)
 		go func() {
 			res, execErr := w.execute(execCtx, wire)
 			resCh <- execOutcome{result: res, err: execErr}
@@ -956,12 +1000,13 @@ func (m *Manager) Execute(ctx context.Context, req evalapi.Request, caller evala
 
 // cancelledBeforeStart is the result of a request an interrupt cancelled while
 // it waited for the kernel: it never ran, and the kernel was not touched.
-func cancelledBeforeStart(req evalapi.Request) evalapi.Result {
+func (s *session) cancelledBeforeStart(req evalapi.Request, generation uint64) evalapi.Result {
 	cellID := strings.TrimSpace(req.CellID)
 	if cellID == "" {
 		cellID = req.ID
 	}
 	return evalapi.Result{RequestID: req.ID, SessionID: req.SessionID, CellID: cellID, Status: evalapi.ResultStatusCancelled,
+		Generation: generation, RuntimeID: s.manifest.ID, Language: s.manifest.Language,
 		StateStatus: evalapi.StateStatusOK, Error: "KeyboardInterrupt: interrupted before the cell started"}
 }
 
@@ -1194,10 +1239,16 @@ func (m *Manager) InterruptExecution(ctx context.Context, sessionID, agentID str
 		s.mu.Unlock()
 		return evalapi.InterruptOutcome{Status: evalapi.InterruptTargetFinished, RequestID: id, ActiveRequestID: activeID}, nil
 	default:
-		// Admitted but not yet active: it waits for the kernel.
+		// Admitted but not yet active: it waits for the kernel. Reject a
+		// mismatched target before permanently cancelling the queued request.
+		if target.Generation != 0 && target.Generation != record.generation {
+			s.mu.Unlock()
+			return evalapi.InterruptOutcome{Status: evalapi.InterruptGenerationMismatch, RequestID: id, Generation: record.generation, ActiveRequestID: activeID}, nil
+		}
+		commandeffect.Mark(ctx)
 		record.cancelled = true
 		close(record.cancel)
-		outcome := evalapi.InterruptOutcome{Status: evalapi.InterruptCancelledBeforeStart, RequestID: id, ActiveRequestID: activeID}
+		outcome := evalapi.InterruptOutcome{Status: evalapi.InterruptCancelledBeforeStart, RequestID: id, Generation: record.generation, ActiveRequestID: activeID}
 		record.interrupt = &outcome
 		s.mu.Unlock()
 		return outcome, nil
@@ -1209,6 +1260,7 @@ func (m *Manager) InterruptExecution(ctx context.Context, sessionID, agentID str
 	op := ref.interrupt
 	owner := op == nil
 	if owner {
+		commandeffect.Mark(ctx)
 		op = &interruptOp{done: make(chan struct{})}
 		ref.interrupt = op
 		if record != nil {
@@ -1396,6 +1448,7 @@ func (m *Manager) reset(ctx context.Context, sessionID, agentID string, clearWor
 		s.mu.Unlock()
 		return errSessionClosed
 	}
+	commandeffect.Mark(ctx)
 	w := s.worker
 	s.state = evalapi.StateResetting
 	s.mu.Unlock()
@@ -1467,6 +1520,7 @@ func (m *Manager) Close(ctx context.Context, sessionID, agentID string) error {
 		s.mu.Unlock()
 		return nil
 	}
+	commandeffect.Mark(ctx)
 	s.closed = true
 	s.state = evalapi.StateStopping
 	w := s.worker
@@ -1772,6 +1826,7 @@ func (s *session) startWorker(ctx context.Context) (*worker, error) {
 	generation := s.generation + 1
 	s.mu.Unlock()
 
+	commandeffect.Mark(ctx)
 	w := &worker{s: s, m: s.m, generation: generation}
 	if err := w.start(ctx); err != nil {
 		return nil, err
@@ -1830,7 +1885,7 @@ func (s *session) onWorkerExit(w *worker) {
 
 // materializeInputs copies authorized artifacts into the kernel workspace before
 // a cell runs. The source session's read grant is checked for the executing agent.
-func (s *session) materializeInputs(agentID string, inputs []evalapi.Input) error {
+func (s *session) materializeInputs(ctx context.Context, agentID string, inputs []evalapi.Input) error {
 	var total int64
 	for _, input := range inputs {
 		source, err := s.m.session(input.SessionID)
@@ -1855,6 +1910,8 @@ func (s *session) materializeInputs(agentID string, inputs []evalapi.Input) erro
 		if err := s.writeInput(name, data); err != nil {
 			return err
 		}
+		// A later input can fail after this one's atomic rename.
+		commandeffect.Mark(ctx)
 	}
 	return nil
 }

@@ -13,6 +13,7 @@ import (
 
 	"github.com/edynasty/LumenCortex/evalapi"
 	"github.com/edynasty/LumenCortex/evalruntime"
+	"github.com/edynasty/LumenCortex/internal/commandeffect"
 	"github.com/edynasty/LumenCortex/internal/toolset"
 	"github.com/edynasty/LumenCortex/protocol"
 )
@@ -79,7 +80,12 @@ func (e *Engine) evalHost(ctx context.Context) (evalruntime.Host, error) {
 	if e.evalOptions.Broker != nil {
 		manager, err = evalruntime.DialBroker(ctx, *e.evalOptions.Broker, onEvent)
 	} else {
-		manager, err = evalruntime.New(evalruntime.Options{Root: filepath.Join(e.repoDir, "eval"), Python: e.evalOptions.Python, JavaScript: e.evalOptions.JavaScript, Budget: e.evalOptions.Budget, Boundary: e.evalOptions.Boundary, Sandbox: evalruntime.SandboxOptions{BubblewrapPath: e.evalOptions.Bubblewrap, RequireCallerIsolation: e.evalOptions.RequireCallerIsolation}, OnEvent: onEvent})
+		manager, err = evalruntime.New(evalruntime.Options{
+			Root: filepath.Join(e.repoDir, "eval"), Python: e.evalOptions.Python, JavaScript: e.evalOptions.JavaScript,
+			Budget: e.evalOptions.Budget, Boundary: e.evalOptions.Boundary,
+			Sandbox: evalruntime.SandboxOptions{BubblewrapPath: e.evalOptions.Bubblewrap, RequireCallerIsolation: e.evalOptions.RequireCallerIsolation},
+			OnEvent: onEvent, PrepareWorkspace: prepareEvalWorkspace,
+		})
 	}
 	if err != nil {
 		return nil, err
@@ -148,7 +154,10 @@ func (e *Engine) EvalSessions(ctx context.Context, sessionID string) ([]evalapi.
 	if err := e.evalSessionAllowed(ctx, sessionID); err != nil {
 		return nil, err
 	}
-	manager, err := e.evalHost(ctx)
+	manager, err := e.existingEvalHost(ctx)
+	if errors.Is(err, evalapi.ErrNotFound) {
+		return []evalapi.Session{}, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -173,10 +182,10 @@ func (e *Engine) EvalSessions(ctx context.Context, sessionID string) ([]evalapi.
 // CreateEvalSession creates a private calculation workspace, never the host's state directory
 // or another session's workspace. Import source data using an explicitly authorized tool.
 func (e *Engine) CreateEvalSession(ctx context.Context, sessionID, runtimeID string) (evalapi.Session, error) {
-	return e.createEvalSession(ctx, sessionID, runtimeID, "")
+	return e.createEvalSession(ctx, sessionID, runtimeID, "", nil)
 }
 
-func (e *Engine) createEvalSession(ctx context.Context, sessionID, runtimeID, parentID string) (evalapi.Session, error) {
+func (e *Engine) createEvalSession(ctx context.Context, sessionID, runtimeID, parentID string, before func(context.Context) error) (evalapi.Session, error) {
 	ctx, done, err := e.trackEval(ctx, sessionID)
 	if err != nil {
 		return evalapi.Session{}, err
@@ -186,15 +195,34 @@ func (e *Engine) createEvalSession(ctx context.Context, sessionID, runtimeID, pa
 	if err != nil {
 		return evalapi.Session{}, err
 	}
+	// Cold manager initialization may have blocked on interpreter discovery.
+	if before != nil {
+		if err := before(ctx); err != nil {
+			return evalapi.Session{}, err
+		}
+	}
 	// LC identifiers are stored identities, but path construction still rejects separators.
 	if sessionID == "" || filepath.Base(sessionID) != sessionID || sessionID == "." || sessionID == ".." {
 		return evalapi.Session{}, errors.New("invalid session identity")
 	}
 	workspace := filepath.Join(e.repoDir, "eval-workspaces", sessionID)
-	if err := os.MkdirAll(workspace, 0700); err != nil {
-		return evalapi.Session{}, err
-	}
 	return manager.Create(ctx, evalapi.CreateOptions{RuntimeID: runtimeID, OwnerID: sessionID, AgentID: sessionID, ParentAgentID: parentID, Workspace: workspace, Permission: toolset.PolicyWorkspace, Budget: e.evalOptions.Budget})
+}
+
+// The state root already exists. Mark each directory we actually create,
+// including the parent if creating the owner directory subsequently fails.
+func prepareEvalWorkspace(ctx context.Context, workspace string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	for _, dir := range [...]string{filepath.Dir(workspace), workspace} {
+		if err := os.Mkdir(dir, 0700); err == nil {
+			commandeffect.Mark(ctx)
+		} else if !errors.Is(err, os.ErrExist) {
+			return err
+		}
+	}
+	return nil
 }
 
 // ExecuteEval is the host/UI entry. It grants no callbacks implicitly. Agent executions
@@ -204,12 +232,21 @@ func (e *Engine) ExecuteEval(ctx context.Context, sessionID string, req evalapi.
 }
 
 func (e *Engine) executeEvalWith(ctx context.Context, sessionID string, req evalapi.Request, caller evalapi.ToolCaller) (evalapi.Result, error) {
+	return e.executeEval(ctx, sessionID, req, caller, 0, nil)
+}
+
+func (e *Engine) executeEval(ctx context.Context, sessionID string, req evalapi.Request, caller evalapi.ToolCaller, generation uint64, before func(context.Context) error) (evalapi.Result, error) {
 	ctx, done, err := e.trackEval(ctx, sessionID)
 	if err != nil {
 		return evalapi.Result{}, err
 	}
 	defer done()
-	manager, err := e.evalHost(ctx)
+	var manager evalruntime.Host
+	if before != nil {
+		manager, err = e.existingEvalHost(ctx)
+	} else {
+		manager, err = e.evalHost(ctx)
+	}
 	if err != nil {
 		return evalapi.Result{}, err
 	}
@@ -231,8 +268,42 @@ func (e *Engine) executeEvalWith(ctx context.Context, sessionID string, req eval
 		req.ID = id
 	}
 	// Session access is checked by the manager again at execution admission.
-	if _, err := manager.Session(ctx, req.SessionID, sessionID); err != nil {
+	kernel, err := manager.Session(ctx, req.SessionID, sessionID)
+	if err != nil {
 		return evalapi.Result{}, err
+	}
+	var guarded evalruntime.GuardedExecutor
+	if before != nil || generation != 0 {
+		if kernel.OwnerID != sessionID {
+			return evalapi.Result{}, evalapi.ErrNotFound
+		}
+		if generation != 0 && kernel.Generation != generation {
+			return evalapi.Result{}, evalruntime.ErrEvalStaleGeneration
+		}
+		// The host session fence covers the owner, not an arbitrary agent
+		// which once granted this kernel access to an artifact.
+		for _, input := range req.Inputs {
+			if input.SessionID == kernel.ID {
+				continue
+			}
+			source, err := manager.Session(ctx, input.SessionID, sessionID)
+			if err != nil {
+				return evalapi.Result{}, err
+			}
+			if source.OwnerID != sessionID {
+				return evalapi.Result{}, evalapi.ErrNotFound
+			}
+		}
+		if before != nil {
+			if err := before(ctx); err != nil {
+				return evalapi.Result{}, err
+			}
+		}
+		var ok bool
+		guarded, ok = manager.(evalruntime.GuardedExecutor)
+		if !ok {
+			return evalapi.Result{}, evalapi.ErrUnsupportedCapability
+		}
 	}
 	// Host lifecycle hooks run on every path, the UI's ExecuteEval included: a configured PreEval
 	// safety hook can refuse an execution, and PostEval observes what it decided. This is the same
@@ -244,7 +315,13 @@ func (e *Engine) executeEvalWith(ctx context.Context, sessionID string, req eval
 	if pre.Denied() {
 		return evalapi.Result{}, fmt.Errorf("eval execution denied by a lifecycle hook: %s", pre.FeedbackText())
 	}
-	result, execErr := manager.Execute(ctx, req, caller)
+	var result evalapi.Result
+	var execErr error
+	if guarded != nil {
+		result, execErr = guarded.ExecuteGuarded(ctx, req, generation, before)
+	} else {
+		result, execErr = manager.Execute(ctx, req, caller)
+	}
 	// PostEval is advisory: the execution already happened, so a deny is recorded by the hook's audit
 	// entry and never rewrites the result.
 	_, _ = e.DispatchExecutionHook(ctx, LifecycleRequest{Event: LifecycleAfterEval, SessionID: sessionID, RunID: req.RunID, ToolCallID: req.ID, ToolName: "eval", Detail: map[string]any{"evalSessionId": req.SessionID, "cellId": req.CellID, "status": result.Status, "stateStatus": result.StateStatus}})
@@ -289,7 +366,7 @@ func (e *Engine) EvalInspect(ctx context.Context, sessionID, evalID string, opts
 		return evalapi.Inspection{}, err
 	}
 	defer done()
-	manager, err := e.evalHost(ctx)
+	manager, err := e.existingEvalHost(ctx)
 	if err != nil {
 		return evalapi.Inspection{}, err
 	}
@@ -329,7 +406,7 @@ func (e *Engine) EvalResults(ctx context.Context, sessionID, evalID string) ([]e
 	if err := e.evalSessionAllowed(ctx, sessionID); err != nil {
 		return nil, err
 	}
-	manager, err := e.evalHost(ctx)
+	manager, err := e.existingEvalHost(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -339,7 +416,7 @@ func (e *Engine) EvalArtifact(ctx context.Context, sessionID, evalID, artifactID
 	if err := e.evalSessionAllowed(ctx, sessionID); err != nil {
 		return evalapi.Artifact{}, nil, err
 	}
-	manager, err := e.evalHost(ctx)
+	manager, err := e.existingEvalHost(ctx)
 	if err != nil {
 		return evalapi.Artifact{}, nil, err
 	}
@@ -396,7 +473,7 @@ func (a runEval) Sessions(ctx context.Context) ([]evalapi.Session, error) {
 	return a.engine.EvalSessions(ctx, a.sessionID)
 }
 func (a runEval) Create(ctx context.Context, id string) (evalapi.Session, error) {
-	return a.engine.createEvalSession(ctx, a.sessionID, id, a.parentID)
+	return a.engine.createEvalSession(ctx, a.sessionID, id, a.parentID, nil)
 }
 func (a runEval) Execute(ctx context.Context, req evalapi.Request) (evalapi.Result, error) {
 	req.RunID = a.runID

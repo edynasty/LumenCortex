@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/edynasty/LumenCortex/evalapi"
+	"github.com/edynasty/LumenCortex/internal/commandeffect"
 	"github.com/edynasty/LumenCortex/internal/safefs"
 )
 
@@ -90,7 +91,7 @@ type session struct {
 	executing bool
 }
 
-func newSession(m *Manager, p *provider, opts evalapi.CreateOptions, slot int) (*session, error) {
+func newSession(ctx context.Context, m *Manager, p *provider, opts evalapi.CreateOptions, slot int) (*session, error) {
 	workspace, err := filepath.Abs(opts.Workspace)
 	if err != nil {
 		return nil, err
@@ -161,6 +162,7 @@ func newSession(m *Manager, p *provider, opts evalapi.CreateOptions, slot int) (
 		s.spaceFS.Close()
 		return nil, err
 	}
+	commandeffect.Mark(ctx)
 	if err = s.spaceFS.MkdirAll(filepath.Base(control) + "/artifacts"); err != nil {
 		s.spaceFS.Close()
 		return nil, err
@@ -789,18 +791,26 @@ const (
 	maxTrackedCallbacks = 500_000
 )
 
+// A generation names the live worker, not just the session's last counter.
+func (s *session) matchesGenerationLocked(generation uint64) bool {
+	return generation == 0 || (s.generation == generation && s.worker.alive() && s.worker.generation == generation)
+}
+
 // admitRequestID reserves a request id for the session's lifetime and returns
-// its record.
-func (s *session) admitRequestID(id string) (*requestRecord, error) {
+// its record. A stale request never enters the interruptible queue.
+func (s *session) admitRequestID(id string, generation uint64) (*requestRecord, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if !s.matchesGenerationLocked(generation) {
+		return nil, ErrEvalStaleGeneration
+	}
 	if _, exists := s.requestIDs[id]; exists {
 		return nil, fmt.Errorf("%w: request id %q was already used in session %s", evalapi.ErrInvalid, id, s.id)
 	}
 	if len(s.requestIDs) >= maxTrackedRequests {
 		return nil, fmt.Errorf("%w: session %s reached its request id limit; start a new kernel", evalapi.ErrLimit, s.id)
 	}
-	record := &requestRecord{cancel: make(chan struct{})}
+	record := &requestRecord{cancel: make(chan struct{}), generation: s.generation}
 	s.requestIDs[id] = record
 	return record, nil
 }
@@ -808,6 +818,8 @@ func (s *session) admitRequestID(id string) (*requestRecord, error) {
 // requestRecord is what the session remembers of one request id. Guarded by
 // the session mutex.
 type requestRecord struct {
+	// Generation observed when queued, before an active executionRef exists.
+	generation uint64
 	// finished is set when the request's Execute call is over, in the same
 	// critical section that stops it from being the active execution.
 	finished bool

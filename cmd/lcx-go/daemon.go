@@ -64,6 +64,7 @@ func runDaemonServe(ctx context.Context, args []string) error {
 		ProductVersion:     "0.1.0",
 		ProviderFactory:    providerFactory,
 		CredentialResolver: cliCredentials(),
+		Eval:               evalOptionsFromEnv(),
 	})
 	if err != nil {
 		return err

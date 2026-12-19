@@ -41,7 +41,7 @@ func PreflightP4(ctx context.Context, minor int, gate *GrantGate, method string,
 			return ctx, hostapi.NewError(hostapi.CodeInvalidArgument, "commandNamespace and commandId are required")
 		}
 		// Reject aliases before the legacy receipt stores trim their keys.
-		if hostapi.IsV16WP2Method(method) && (!hostapi.ValidP4ID(meta.CommandNamespace) || !hostapi.ValidP4ID(meta.CommandID)) {
+		if (hostapi.IsV16WP2Method(method) || hostapi.IsV16WP3Method(method)) && (!hostapi.ValidP4ID(meta.CommandNamespace) || !hostapi.ValidP4ID(meta.CommandID)) {
 			return ctx, p3Invalid()
 		}
 	default:

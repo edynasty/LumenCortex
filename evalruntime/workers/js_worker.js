@@ -834,7 +834,11 @@ class Worker {
     const entries = names.slice(0, limit).map((name) => {
       let kind = 'unknown';
       try {
-        const value = this.state[name];
+        // The cell can define accessors on __lc_state. Never invoke them
+        // during a read, even just to determine the value's type.
+        const descriptor = Object.getOwnPropertyDescriptor(this.state, name);
+        if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) return { name, type: kind };
+        const value = descriptor.value;
         if (value === null) kind = 'null';
         else if (Array.isArray(value)) kind = 'array';
         else kind = typeof value;

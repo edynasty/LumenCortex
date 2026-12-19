@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/edynasty/LumenCortex/evalapi"
+	"github.com/edynasty/LumenCortex/internal/commandeffect"
 )
 
 type brokerCallback struct {
@@ -98,6 +99,11 @@ func (b *BrokerClient) call(ctx context.Context, c brokerCall, out any) error {
 	c.Deadline = time.Now().Add(5 * time.Minute)
 	if deadline, ok := ctx.Deadline(); ok && deadline.Before(c.Deadline) {
 		c.Deadline = deadline
+	}
+	// Past dispatch the remote host can act even if the reply is lost.
+	switch c.Method {
+	case "create", "interrupt", "reset", "close":
+		commandeffect.Mark(ctx)
 	}
 	raw, err := b.rpc.call(ctx, "request", c)
 	if err != nil {

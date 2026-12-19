@@ -547,6 +547,9 @@ func generateSchema(minor int) map[string]any {
 		supported[hostapi.CapSessionContextExperience] = true
 		requests["RecoveryCommandRef"] = true
 	}
+	if minor >= 6 {
+		requests["EvalInput"], requests["NotebookCellInput"] = true, true
+	}
 	supportedNames := make([]string, 0, len(supported))
 	for s := range supported {
 		supportedNames = append(supportedNames, s)
@@ -605,6 +608,9 @@ func generateSchema(minor int) map[string]any {
 					props[jname] = define(f.Type)
 					if minor >= 6 && requests[name] && v16DTOs[name] {
 						if schema := wp2Constraint(name, jname); schema != nil {
+							props[jname] = schema
+						}
+						if schema := wp3Constraint(name, jname); schema != nil {
 							props[jname] = schema
 						}
 					}

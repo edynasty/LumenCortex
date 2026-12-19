@@ -137,6 +137,8 @@ print(" ".join(m for m in mods if u.find_spec(m) is not None))`
 	return found
 }
 
+const builtinManifestVersion = "1.0.0"
+
 func pythonManifest(exe, worker string, caps map[string]bool, limits evalapi.Limits, allowSubprocess bool) evalapi.Manifest {
 	capabilities := []evalapi.Capability{
 		{Name: evalapi.CapPersistent, Supported: true},
@@ -154,7 +156,7 @@ func pythonManifest(exe, worker string, caps map[string]bool, limits evalapi.Lim
 	}
 	return evalapi.Manifest{
 		ID:             "python",
-		Version:        "1.0.0",
+		Version:        builtinManifestVersion,
 		SPIVersion:     evalapi.SPIVersion,
 		Language:       "python",
 		RuntimeVersion: "",
@@ -174,7 +176,7 @@ func pythonManifest(exe, worker string, caps map[string]bool, limits evalapi.Lim
 func javascriptManifest(exe, worker string, limits evalapi.Limits, allowSubprocess bool) evalapi.Manifest {
 	return evalapi.Manifest{
 		ID:         "javascript",
-		Version:    "1.0.0",
+		Version:    builtinManifestVersion,
 		SPIVersion: evalapi.SPIVersion,
 		Language:   "javascript",
 		Executable: exe,

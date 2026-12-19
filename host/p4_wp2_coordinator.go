@@ -9,7 +9,7 @@ import (
 
 func p4CoordinatorMethod(method string) bool {
 	switch method {
-	case hostapi.MethodDebugDAPHost, hostapi.MethodDebugDAPDiscoverySet,
+	case hostapi.MethodEvalConfig, hostapi.MethodDebugDAPHost, hostapi.MethodDebugDAPDiscoverySet,
 		hostapi.MethodMCPConfigScopeGet, hostapi.MethodMCPConfigRecordUpsert, hostapi.MethodMCPConfigRecordDelete:
 		return true
 	}

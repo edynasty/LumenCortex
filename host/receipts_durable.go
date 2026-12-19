@@ -1,6 +1,7 @@
 package host
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -180,7 +181,17 @@ func canonicalCommandRequiredCaps(meta *hostapi.IPCCommandMeta) ([]string, error
 func canonicalIntentPreimage(method string, raw json.RawMessage, requiredCaps []string) []byte {
 	var body []byte
 	var obj map[string]any
-	if len(raw) > 0 && json.Unmarshal(raw, &obj) == nil && obj != nil {
+	// Do not alias two adjacent int64 CAS operands through float64. Keep
+	// canonicalization of all prior versions byte-for-byte compatible.
+	var err error
+	if hostapi.IsV16WP3Method(method) {
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.UseNumber()
+		err = dec.Decode(&obj)
+	} else {
+		err = json.Unmarshal(raw, &obj)
+	}
+	if err == nil && obj != nil {
 		delete(obj, "commandNamespace")
 		delete(obj, "commandId")
 		if method == hostapi.MethodRecoveryChildAuthorize || method == hostapi.MethodRecoveryChildRecover {
@@ -647,7 +658,11 @@ func (f *WorkspaceFacade) encodeChecked(method string, resp any) (json.RawMessag
 			return nil, err
 		}
 	}
-	return f.encodeResponse(resp)
+	out, err := f.encodeResponse(resp)
+	if hostapi.IsV16WP3Method(method) && len(out) > hostapi.MaxProjectionPageBytes {
+		return nil, hostapi.NewError(hostapi.CodePayloadTooLarge, "")
+	}
+	return out, err
 }
 
 // durableStartHost implements durable SQLite-backed execution.startIntent over daemon IPC (P2-ENG-02).
@@ -948,6 +963,7 @@ func (h *callEnv) durableLookupReceipt(ctx context.Context, req hostapi.ReceiptR
 			return hostapi.CommandReceipt{}, hostapi.NewError(hostapi.CodeOutcomeUnknown, "previous command execution requires reconciliation")
 		}
 		h.outboundReceiptCaps = append(h.outboundReceiptCaps, required...)
+		h.outboundReceiptProof = &proof
 	} else if strings.HasPrefix(rec.Method, "recovery.child.") {
 		m, known := hostapi.LookupMethod(rec.Method)
 		if !known || h.cc.HostAPIMinor < 5 || m.Kind != hostapi.KindCommand {
@@ -1158,11 +1174,15 @@ func (f *WorkspaceFacade) callDurableWorkspaceMutation(
 		return hostapi.NewError(hostapi.CodeNotAuthenticated, "missing authenticated client identity")
 	}
 	var digest string
+	sensitive := hostapi.IsV16WP3Method(m.Name)
 	switch m.Name {
 	case hostapi.MethodTerminalWrite, hostapi.MethodTerminalControl, hostapi.MethodTerminalResize,
 		hostapi.MethodTerminalClose, hostapi.MethodLSPSyncDisk,
 		hostapi.MethodDebugDAPEvaluate, hostapi.MethodDebugDAPStart, hostapi.MethodDebugDAPSetBreakpoints,
 		hostapi.MethodDebugAgentControl, hostapi.MethodPluginsDeclarativeAction, hostapi.MethodSessionImportCommit:
+		sensitive = true
+	}
+	if sensitive {
 		// Input-sensitive payloads — PTY input, controller authority over a live terminal, and
 		// controlled file paths — are bound by a server-keyed HMAC, never an offline enumerable
 		// plain digest of canonical plaintext. The HMAC input is the exact canonical digest
@@ -1176,7 +1196,7 @@ func (f *WorkspaceFacade) callDurableWorkspaceMutation(
 		if digest == "" {
 			return hostapi.NewError(hostapi.CodeNotSupported, "input-sensitive digest authority is unavailable on this transport")
 		}
-	default:
+	} else {
 		digest = canonicalIntentDigest(m.Name, request, reqCaps)
 	}
 	reqSessionID := extractRequestSessionID(request)
@@ -1222,11 +1242,22 @@ func (f *WorkspaceFacade) callDurableWorkspaceMutation(
 		return err
 	}
 	if !created && existing != nil {
+		if hostapi.IsV16WP3Method(m.Name) {
+			if err := env.checkMutationErrorAccess(ctx, m.Capability, grant, reqCaps...); err != nil {
+				return err
+			}
+		}
 		return f.deliverReplayedMutation(ctx, env, m.Capability, grant, reqCaps, *existing, write)
 	}
 
 	env.effect = &mutationEffect{}
-	resp, execErr := hfn(ctx, env, request)
+	var resp any
+	var execErr error
+	if hostapi.IsV16WP3Method(m.Name) {
+		resp, execErr = env.executeWP3(ctx, request, hfn)
+	} else {
+		resp, execErr = hfn(ctx, env, request)
+	}
 	if execErr != nil {
 		// WP-B2: Never falsely settle a command as 'rejected' once an irreversible side effect
 		// committed or entered an ambiguous write phase (e.g. post-commit read-back error,
@@ -1249,7 +1280,7 @@ func (f *WorkspaceFacade) callDurableWorkspaceMutation(
 				unkRec.SessionID = env.effect.sessionID
 			}
 			cerr := f.engine.CommitHostReceipt(context.WithoutCancel(ctx), unkRec)
-			if authErr := f.checkOutboundGrant(ctx, env.cc.Gate, m.Capability, grant, reqCaps...); authErr != nil {
+			if authErr := env.checkMutationErrorAccess(ctx, m.Capability, grant, reqCaps...); authErr != nil {
 				return authErr
 			}
 			if cerr != nil {
@@ -1263,7 +1294,7 @@ func (f *WorkspaceFacade) callDurableWorkspaceMutation(
 		if rejectErr == nil {
 			f.maybeRotateSaturatedDaemonNamespace(ctx, env.cc, ns)
 		}
-		if authErr := f.checkOutboundGrant(ctx, env.cc.Gate, m.Capability, grant, reqCaps...); authErr != nil {
+		if authErr := env.checkMutationErrorAccess(ctx, m.Capability, grant, reqCaps...); authErr != nil {
 			return authErr
 		}
 		if rejectErr != nil {
@@ -1307,7 +1338,14 @@ func (f *WorkspaceFacade) callDurableWorkspaceMutation(
 			// not a replayable value or a valid future variables reference.
 			reply = mustMarshalP4(hostapi.DebugDAPEvaluateResult{Omitted: true})
 		}
-		sealed, sealErr := env.p4.p4Seal(reply)
+		var sealed string
+		var sealErr error
+		if hostapi.IsV16WP3Method(m.Name) {
+			reply, sealErr = wp3ReceiptReply(resp)
+		}
+		if sealErr == nil {
+			sealed, sealErr = env.p4.p4Seal(reply)
+		}
 		if sealErr != nil {
 			settledRec.Outcome = "outcome_unknown"
 			settledRec.ResultJSON = ""
@@ -1460,6 +1498,21 @@ func (f *WorkspaceFacade) deliverReplayedMutation(
 		return hostapi.NewError(hostapi.CodeOutcomeUnknown, "command is not yet settled; read its receipt again").
 			WithDetails(pub)
 	}
+}
+
+// An error can carry a public receipt. Recheck the original scope under the
+// grant hold even on failure, without cancelling durable settlement itself.
+func (h *callEnv) checkMutationErrorAccess(ctx context.Context, capability string, grant uint64, required ...string) error {
+	if h.p4 == nil || !hostapi.IsV16WP3Method(h.p4.method.Name) {
+		return h.checkOutboundGrant(ctx, h.cc.Gate, capability, grant, required...)
+	}
+	ctx = context.WithoutCancel(ctx)
+	release, err := h.cc.Gate.HoldGeneration(ctx, capability, grant, required...)
+	if err != nil {
+		return h.mapError(err)
+	}
+	defer release()
+	return h.recheckP4(ctx)
 }
 
 func (f *WorkspaceFacade) checkOutboundGrant(ctx context.Context, gate *GrantGate, capability string, grant uint64, required ...string) error {

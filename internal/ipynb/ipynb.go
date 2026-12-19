@@ -1232,6 +1232,9 @@ func ResetExecution(doc *Document) {
 			lc.PartialEffects = false
 			lc.Truncated = false
 			lc.RequestID = ""
+			lc.StateStatus = ""
+			lc.Kernel = ""
+			lc.Generation = 0
 		}
 	}
 	doc.Extension().ExecutionCount = 0

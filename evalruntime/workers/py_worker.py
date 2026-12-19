@@ -718,22 +718,20 @@ class Worker:
             limit = 100
         wanted = params.get("names") or []
         keep = {name for name in wanted if isinstance(name, str)} if isinstance(wanted, list) else set()
-        names = [name for name in self.g
-                 if isinstance(name, str) and name not in self._INSPECT_HIDDEN
-                 and not name.startswith("__")]
-        if keep:
-            names = [name for name in names if name in keep]
-        names.sort()
+        # Do not call a str subclass's hash/comparison methods, look a key
+        # back up in user globals, or invoke a metaclass's __getattribute__.
+        items = [(name, value) for name, value in self.g.items()
+                 if type(name) is str and name not in self._INSPECT_HIDDEN
+                 and not name.startswith("__") and (not keep or name in keep)]
+        items.sort(key=lambda item: item[0])
+        type_name = type.__dict__["__name__"].__get__
         entries = []
-        for name in names[:limit]:
-            try:
-                kind = type(self.g[name]).__name__
-            except Exception:  # noqa: BLE001 - inspection never fails a kernel
-                kind = "unknown"
-            entries.append({"name": name, "type": kind})
+        for name, value in items[:limit]:
+            kind = type_name(type(value))
+            entries.append({"name": name, "type": kind if type(kind) is str else "unknown"})
         return {"generation": self.generation, "pid": os.getpid(),
-                "entries": entries, "total": len(names),
-                "truncated": len(names) > limit}
+                "entries": entries, "total": len(items),
+                "truncated": len(items) > limit}
 
     def _health(self, params):
         return {"status": "ok", "generation": self.generation, "pid": os.getpid(),

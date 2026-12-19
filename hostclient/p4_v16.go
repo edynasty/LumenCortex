@@ -35,7 +35,7 @@ func queryV16[Resp any](ctx context.Context, c *Client, method string, req any, 
 	if err := c.requireV16(p4Caps(method, session, workspace...)...); err != nil {
 		return zero, err
 	}
-	if _, ok := ctx.Value(commandMetaKey{}).(hostapi.IPCCommandMeta); ok && hostapi.IsV16WP2Method(method) {
+	if _, ok := ctx.Value(commandMetaKey{}).(hostapi.IPCCommandMeta); ok && (hostapi.IsV16WP2Method(method) || hostapi.IsV16WP3Method(method)) {
 		return zero, hostapi.NewError(hostapi.CodeInvalidArgument, "")
 	}
 	return callAs[Resp](ctx, c, method, req)
@@ -49,7 +49,7 @@ func commandV16[Resp any](ctx context.Context, c *Client, method string, ref hos
 	if err := c.requireV16(p4Caps(method, session, workspace...)...); err != nil {
 		return out, nil, err
 	}
-	if hostapi.IsV16WP2Method(method) {
+	if hostapi.IsV16WP2Method(method) || hostapi.IsV16WP3Method(method) {
 		if !hostapi.ValidP4ID(ref.CommandNamespace) || !hostapi.ValidP4ID(ref.CommandID) {
 			return out, nil, hostapi.NewError(hostapi.CodeInvalidArgument, "")
 		}

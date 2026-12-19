@@ -52,7 +52,7 @@ func wp2Constraint(name, property string) map[string]any {
 func TestP4WP2Contract(t *testing.T) {
 	// Hash the exact d4768660 catalog prefix, not a list rebuilt from the new catalog.
 	catalog := hostapi.Catalog()
-	if len(catalog) != 148 {
+	if len(catalog) != 177 {
 		t.Fatalf("catalog size: %d", len(catalog))
 	}
 	prefix, err := json.Marshal(catalog[:115])
@@ -68,7 +68,7 @@ plugins.runtime.status plugins.declarative.catalog plugins.declarative.data plug
 mcp.config.scope.get mcp.config.record.upsert mcp.config.record.delete
 mcp.live.statuses mcp.live.tools mcp.live.refreshTools mcp.live.start mcp.live.stop
 sessions.import.sources sessions.import.list sessions.import.preview sessions.import.commit`)
-	for i, row := range catalog[115:] {
+	for i, row := range catalog[115:148] {
 		kind, mutation := hostapi.KindCommand, hostapi.MutationDurableReceipt
 		switch i + 1 {
 		case 1, 4, 11, 15, 18, 19, 20, 22, 25, 26, 30, 31, 32:
@@ -107,7 +107,7 @@ sessions.import.sources sessions.import.list sessions.import.preview sessions.im
 		t.Fatal("unsupported capability frontier changed")
 	}
 	explicit := slices.DeleteFunc(hostapi.SupportedCapabilities(), func(s string) bool { return !hostapi.IsV16ExplicitCapability(s) })
-	if len(explicit) != 18 {
+	if len(explicit) != 18+7 {
 		t.Fatalf("explicit grants: %v", explicit)
 	}
 }

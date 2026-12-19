@@ -296,11 +296,12 @@ func (f *WorkspaceFacade) MapError(err error) *hostapi.Error { return f.mapError
 // ambient or global principal state.
 type callEnv struct {
 	*WorkspaceFacade
-	cc                  *CallContext
-	effect              *mutationEffect
-	p3                  *p3Call
-	p4                  *p4Call
-	outboundReceiptCaps []string
+	cc                   *CallContext
+	effect               *mutationEffect
+	p3                   *p3Call
+	p4                   *p4Call
+	outboundReceiptCaps  []string
+	outboundReceiptProof *p4ReceiptProof
 }
 
 // Call executes one unary Host API method for the caller in cc and returns the encoded response.
@@ -478,6 +479,19 @@ func (f *WorkspaceFacade) CallWithReceiptWriter(
 }
 
 func (h *callEnv) p3GuardedWrite(ctx context.Context, write func(json.RawMessage, *hostapi.CommandReceipt) error) func(json.RawMessage, *hostapi.CommandReceipt) error {
+	// Receipt lookup/ack are older methods; the proof's session, not the
+	// caller's optional filter, must still be visible at actual delivery.
+	if p := h.outboundReceiptProof; p != nil {
+		return func(out json.RawMessage, receipt *hostapi.CommandReceipt) error {
+			if err := h.CheckP4ReceiptCheckout(ctx, p.Scope, p.CheckoutDigest); err != nil {
+				return err
+			}
+			if write == nil {
+				return nil
+			}
+			return write(out, receipt)
+		}
+	}
 	if h.p3 == nil && h.p4 != nil {
 		return h.p4GuardedWrite(ctx, write)
 	}
@@ -535,7 +549,9 @@ func isQuiesceBlockedMethod(method string) bool {
 	switch method {
 	case hostapi.MethodCreateSession, hostapi.MethodStartExecution, hostapi.MethodStartIntent, hostapi.MethodRecoveryChildRecover,
 		hostapi.MethodTerminalStart, hostapi.MethodLSPStart, hostapi.MethodDebugDAPStart,
-		hostapi.MethodDebugAgentStart, hostapi.MethodMCPLiveStart:
+		hostapi.MethodDebugAgentStart, hostapi.MethodMCPLiveStart,
+		hostapi.MethodEvalKernelCreate, hostapi.MethodEvalKernelExecute, hostapi.MethodEvalKernelRestart,
+		hostapi.MethodNotebooksRun, hostapi.MethodNotebooksCellRun:
 		return true
 	default:
 		return false

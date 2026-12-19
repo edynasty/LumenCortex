@@ -131,7 +131,17 @@ func (w *worker) id() string {
 }
 
 func (w *worker) alive() bool {
-	return w != nil && w.proc != nil && !w.dead.Load()
+	if w == nil || w.proc == nil || w.dead.Load() {
+		return false
+	}
+	// Wait may have completed before the exit observer sets dead. A queued
+	// cell or inspection must not use a worker known to have exited.
+	select {
+	case <-w.proc.waitCh:
+		return false
+	default:
+		return true
+	}
 }
 
 func (w *worker) start(ctx context.Context) error {

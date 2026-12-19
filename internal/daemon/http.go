@@ -64,6 +64,8 @@ type IPCServerConfig struct {
 	// ReclaimNamespace lets the namespace authority rotate a daemon-issued namespace of any principal
 	// that a workspace store selected as a store-wide reclaim victim (P2INC-OPUS-F05).
 	ReclaimNamespace func(ctx context.Context, namespace string) (principalID, activeNamespace string, rotated bool, err error)
+	// GlobalEvalConfig serves only the unscoped form. Scoped reads require a live attachment.
+	GlobalEvalConfig DaemonMethodHandler
 	// GlobalReceiptLookup resolves command.receipt calls whose scope.workspaceId is empty against
 	// the daemon's Global Control Receipt Domain (<stateDir>/global_receipts.db).
 	GlobalReceiptLookup func(ctx context.Context, client *AuthenticatedClient, req hostapi.ReceiptRequest) (hostapi.CommandReceipt, error)
@@ -281,7 +283,7 @@ func (s *IPCServer) handleRPC(w http.ResponseWriter, r *http.Request, client *Au
 		}
 		r = r.WithContext(ctx)
 	}
-	// Host API 1.6 terminal/LSP parameters are validated and authorized before workspace
+	// All Host API 1.6 parameters are validated and authorized before workspace
 	// resolution too: no workspace probe or namespace creation happens for a refused request.
 	if hostapi.IsV16Method(m.Name) {
 		ctx, err := host.PreflightP4(r.Context(), minor, client.Gate, m.Name, envReq.Params, envReq.Command)
@@ -337,6 +339,11 @@ func (s *IPCServer) handleRPC(w http.ResponseWriter, r *http.Request, client *Au
 			s.serveDaemonHandler(w, r, tc, client, m, envReq, s.defaultHandshake)
 			return
 		}
+		// PreflightP4 accepts only an absent scope for the global form of eval.config.
+		if m.Name == hostapi.MethodEvalConfig && s.cfg.GlobalEvalConfig != nil {
+			s.serveDaemonHandler(w, r, tc, client, m, envReq, s.cfg.GlobalEvalConfig)
+			return
+		}
 		if m.Name == hostapi.MethodCommandReceipt && s.cfg.GlobalReceiptLookup != nil {
 			s.serveDaemonHandler(w, r, tc, client, m, envReq, func(ctx context.Context, cli *AuthenticatedClient, req hostapi.IPCRequest) (any, *hostapi.CommandReceipt, error) {
 				var rr hostapi.ReceiptRequest
@@ -367,7 +374,7 @@ func (s *IPCServer) handleRPC(w http.ResponseWriter, r *http.Request, client *Au
 		return
 	}
 	facade, canonicalPath, err := s.cfg.Workspaces.ResolveWorkspace(wsID)
-	if hostapi.IsV16WP2Method(m.Name) && (err != nil || !client.WorkspaceAllowed(canonicalPath, wsID)) {
+	if (hostapi.IsV16WP2Method(m.Name) || hostapi.IsV16WP3Method(m.Name)) && (err != nil || !client.WorkspaceAllowed(canonicalPath, wsID)) {
 		writeHostError(w, hostapi.NewError(hostapi.CodeNotFound, ""))
 		return
 	}
@@ -503,15 +510,10 @@ func (s *IPCServer) serveDaemonHandler(
 			return
 		}
 	}
-	gen, err := client.Gate.Capture(m.Capability)
-	if err != nil {
-		writeHostError(w, err)
-		return
-	}
-	hold := func(ctx context.Context) (func(), error) {
-		return client.Gate.HoldGeneration(ctx, m.Capability, gen, reqCaps...)
-	}
-	if hostapi.IsV16WP2Method(m.Name) {
+	var gen uint64
+	var hold func(context.Context) (func(), error)
+	if hostapi.IsV16Method(m.Name) {
+		// Reuse the full conjunction and generation captured before routing.
 		admission, aerr := s.admitP4Global(r.Context(), client, m, envReq)
 		if aerr != nil {
 			writeHostError(w, aerr)
@@ -520,6 +522,16 @@ func (s *IPCServer) serveDaemonHandler(
 		gen = admission.Generation()
 		hold = admission.Hold
 		r = r.WithContext(context.WithValue(r.Context(), p4GlobalKey{}, admission))
+	} else {
+		var err error
+		gen, err = client.Gate.Capture(m.Capability)
+		if err != nil {
+			writeHostError(w, err)
+			return
+		}
+		hold = func(ctx context.Context) (func(), error) {
+			return client.Gate.HoldGeneration(ctx, m.Capability, gen, reqCaps...)
+		}
 	}
 	if m.Name == hostapi.MethodCommandReceipt || m.Name == hostapi.MethodAcknowledgeReceipt {
 		delivery := &p4ReceiptDelivery{client: client, capability: m.Capability, generation: gen, required: reqCaps}
@@ -566,7 +578,7 @@ func (s *IPCServer) serveDaemonHandler(
 	}
 	defer unlock()
 
-	if hostapi.IsV16WP2Method(m.Name) && len(out) > 512<<10 {
+	if hostapi.IsV16Method(m.Name) && len(out) > 512<<10 {
 		writeHostError(w, hostapi.NewError(hostapi.CodePayloadTooLarge, ""))
 		return
 	}

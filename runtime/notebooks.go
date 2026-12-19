@@ -8,6 +8,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/edynasty/LumenCortex/internal/commandeffect"
 	"github.com/edynasty/LumenCortex/internal/notebook"
 	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/internal/toolset"
@@ -217,6 +218,7 @@ func (e *Engine) deleteNotebook(ctx context.Context, sessionID, id string) error
 	if err != nil {
 		return err
 	}
+	commandeffect.Mark(ctx)
 	e.events.publish("notebook.deleted", sessionID, map[string]any{
 		"notebookId": deleted.ID, "version": deleted.Version, "bytes": deleted.Bytes,
 	})
@@ -254,6 +256,7 @@ func (e *Engine) ExportNotebook(ctx context.Context, sessionID, id string) (mark
 // notebookUpdated publishes and journals one notebook write. Neither carries the body: the event is
 // what a host refreshes on, the journal row is the content-free durable trace.
 func (e *Engine) notebookUpdated(ctx context.Context, sessionID string, doc NotebookDoc) {
+	commandeffect.Mark(ctx)
 	e.events.publish("notebook.updated", sessionID, map[string]any{
 		"notebookId": doc.ID, "version": doc.Version, "bytes": doc.Bytes,
 	})

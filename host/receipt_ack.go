@@ -79,6 +79,7 @@ func (h *callEnv) durableAcknowledgeReceipt(ctx context.Context, req hostapi.Ack
 			return hostapi.AcknowledgeReceiptResult{}, hostapi.NewError(hostapi.CodeOutcomeUnknown, "previous command execution requires reconciliation")
 		}
 		h.outboundReceiptCaps = append(h.outboundReceiptCaps, required...)
+		h.outboundReceiptProof = &proof
 	}
 	if req.Scope.SessionID != "" {
 		if gerr != nil {

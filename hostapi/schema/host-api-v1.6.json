@@ -2603,6 +2603,710 @@
       ],
       "type": "object"
     },
+    "EvalArtifactView": {
+      "properties": {
+        "artifactId": {
+          "type": "string"
+        },
+        "cellId": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "evalSessionId": {
+          "type": "string"
+        },
+        "mime": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "runtimeId": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "size": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "artifactId",
+        "createdAt",
+        "evalSessionId",
+        "mime",
+        "runtimeId",
+        "sha256",
+        "size"
+      ],
+      "type": "object"
+    },
+    "EvalConfigRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "attachmentId": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": null,
+      "type": "object"
+    },
+    "EvalConfigView": {
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "javaScriptExplicit": {
+          "type": "boolean"
+        },
+        "pythonExplicit": {
+          "type": "boolean"
+        },
+        "runtimes": {
+          "items": {
+            "$ref": "#/$defs/ExecutionRuntimeView"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "enabled",
+        "javaScriptExplicit",
+        "pythonExplicit",
+        "runtimes"
+      ],
+      "type": "object"
+    },
+    "EvalDisplay": {
+      "properties": {
+        "artifactId": {
+          "type": "string"
+        },
+        "encoding": {
+          "type": "string"
+        },
+        "mime": {
+          "type": "string"
+        },
+        "omitted": {
+          "type": "boolean"
+        },
+        "size": {
+          "type": "integer"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "mime"
+      ],
+      "type": "object"
+    },
+    "EvalEnforcement": {
+      "properties": {
+        "cpu": {
+          "type": "string"
+        },
+        "disk": {
+          "type": "string"
+        },
+        "memory": {
+          "type": "string"
+        },
+        "memoryLimitBytes": {
+          "type": "integer"
+        },
+        "memoryPollMs": {
+          "type": "integer"
+        },
+        "memoryRuntimeCapBytes": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "cpu",
+        "disk",
+        "memory"
+      ],
+      "type": "object"
+    },
+    "EvalInput": {
+      "additionalProperties": false,
+      "properties": {
+        "artifactId": {
+          "type": "string"
+        },
+        "evalSessionId": {
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 120,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "artifactId",
+        "evalSessionId",
+        "name"
+      ],
+      "type": "object"
+    },
+    "EvalInspectEntry": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "type"
+      ],
+      "type": "object"
+    },
+    "EvalKernelCreateRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "attachmentId": {
+          "type": "string"
+        },
+        "runtimeId": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "attachmentId",
+        "runtimeId",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "EvalKernelExecuteRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "attachmentId": {
+          "type": "string"
+        },
+        "cellId": {
+          "type": "string"
+        },
+        "code": {
+          "maxLength": 65536,
+          "type": "string"
+        },
+        "expectedGeneration": {
+          "pattern": "^[1-9][0-9]{0,19}$",
+          "type": "string"
+        },
+        "inputs": {
+          "items": {
+            "$ref": "#/$defs/EvalInput"
+          },
+          "maxItems": 64,
+          "type": "array"
+        },
+        "kernelId": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "attachmentId",
+        "code",
+        "kernelId",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "EvalKernelExecuteResult": {
+      "properties": {
+        "artifacts": {
+          "items": {
+            "$ref": "#/$defs/EvalArtifactView"
+          },
+          "type": "array"
+        },
+        "cellId": {
+          "type": "string"
+        },
+        "displays": {
+          "items": {
+            "$ref": "#/$defs/EvalDisplay"
+          },
+          "type": "array"
+        },
+        "enforcement": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        },
+        "exitCode": {
+          "type": "integer"
+        },
+        "generation": {
+          "type": "string"
+        },
+        "kernelId": {
+          "type": "string"
+        },
+        "language": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "string"
+        },
+        "lost": {
+          "type": "boolean"
+        },
+        "omitted": {
+          "type": "boolean"
+        },
+        "outputTruncated": {
+          "type": "boolean"
+        },
+        "partialEffects": {
+          "type": "boolean"
+        },
+        "requestId": {
+          "type": "string"
+        },
+        "runtimeId": {
+          "type": "string"
+        },
+        "stateStatus": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "stderr": {
+          "type": "string"
+        },
+        "stdout": {
+          "type": "string"
+        },
+        "traceback": {
+          "type": "string"
+        },
+        "usage": {
+          "$ref": "#/$defs/EvalUsage"
+        }
+      },
+      "required": [
+        "artifacts",
+        "displays",
+        "exitCode",
+        "generation",
+        "kernelId",
+        "language",
+        "lost",
+        "outputTruncated",
+        "partialEffects",
+        "requestId",
+        "runtimeId",
+        "stateStatus",
+        "status",
+        "usage"
+      ],
+      "type": "object"
+    },
+    "EvalKernelInspectRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "attachmentId": {
+          "type": "string"
+        },
+        "kernelId": {
+          "type": "string"
+        },
+        "limit": {
+          "maximum": 1000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "names": {
+          "items": {
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 1000,
+          "type": "array"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "attachmentId",
+        "kernelId",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "EvalKernelInspectView": {
+      "properties": {
+        "alive": {
+          "type": "boolean"
+        },
+        "enforcement": {
+          "$ref": "#/$defs/EvalEnforcement"
+        },
+        "entries": {
+          "items": {
+            "$ref": "#/$defs/EvalInspectEntry"
+          },
+          "type": "array"
+        },
+        "generation": {
+          "type": "string"
+        },
+        "kernelId": {
+          "type": "string"
+        },
+        "language": {
+          "type": "string"
+        },
+        "runtimeId": {
+          "type": "string"
+        },
+        "total": {
+          "type": "integer"
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "alive",
+        "enforcement",
+        "entries",
+        "generation",
+        "kernelId",
+        "language",
+        "runtimeId",
+        "total",
+        "truncated"
+      ],
+      "type": "object"
+    },
+    "EvalKernelInterruptOutcome": {
+      "properties": {
+        "activeRequestId": {
+          "type": "string"
+        },
+        "generation": {
+          "type": "string"
+        },
+        "requestId": {
+          "type": "string"
+        },
+        "resultStatus": {
+          "type": "string"
+        },
+        "stateStatus": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "requestId",
+        "status"
+      ],
+      "type": "object"
+    },
+    "EvalKernelInterruptRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "attachmentId": {
+          "type": "string"
+        },
+        "generation": {
+          "pattern": "^[1-9][0-9]{0,19}$",
+          "type": "string"
+        },
+        "kernelId": {
+          "type": "string"
+        },
+        "requestId": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "attachmentId",
+        "generation",
+        "kernelId",
+        "requestId",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "EvalKernelLifecycleRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "reset",
+            "close"
+          ],
+          "type": "string"
+        },
+        "attachmentId": {
+          "type": "string"
+        },
+        "kernelId": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "action",
+        "attachmentId",
+        "kernelId",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "EvalKernelLifecycleResult": {
+      "properties": {
+        "action": {
+          "type": "string"
+        },
+        "closed": {
+          "type": "boolean"
+        },
+        "kernel": {
+          "$ref": "#/$defs/EvalKernelView"
+        },
+        "kernelId": {
+          "type": "string"
+        },
+        "workspaceCleared": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "action",
+        "closed",
+        "kernelId",
+        "workspaceCleared"
+      ],
+      "type": "object"
+    },
+    "EvalKernelRestartRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "attachmentId": {
+          "type": "string"
+        },
+        "kernelId": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "attachmentId",
+        "kernelId",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "EvalKernelRestartResult": {
+      "properties": {
+        "kernel": {
+          "$ref": "#/$defs/EvalKernelView"
+        },
+        "workspacePreserved": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kernel",
+        "workspacePreserved"
+      ],
+      "type": "object"
+    },
+    "EvalKernelView": {
+      "properties": {
+        "activeRequestId": {
+          "type": "string"
+        },
+        "alive": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "enforcement": {
+          "$ref": "#/$defs/EvalEnforcement"
+        },
+        "generation": {
+          "type": "string"
+        },
+        "kernelId": {
+          "type": "string"
+        },
+        "language": {
+          "type": "string"
+        },
+        "runtimeId": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "alive",
+        "createdAt",
+        "enforcement",
+        "generation",
+        "kernelId",
+        "language",
+        "runtimeId",
+        "state",
+        "updatedAt"
+      ],
+      "type": "object"
+    },
+    "EvalKernelsListRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "attachmentId": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "attachmentId",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "EvalKernelsListView": {
+      "properties": {
+        "kernels": {
+          "items": {
+            "$ref": "#/$defs/EvalKernelView"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "kernels"
+      ],
+      "type": "object"
+    },
+    "EvalResourceResult": {
+      "properties": {
+        "artifacts": {
+          "items": {
+            "$ref": "#/$defs/EvalArtifactView"
+          },
+          "type": "array"
+        },
+        "cellId": {
+          "type": "string"
+        },
+        "generation": {
+          "type": "string"
+        },
+        "requestId": {
+          "type": "string"
+        },
+        "stateStatus": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "usage": {
+          "$ref": "#/$defs/EvalUsage"
+        }
+      },
+      "required": [
+        "artifacts",
+        "generation",
+        "requestId",
+        "stateStatus",
+        "status",
+        "usage"
+      ],
+      "type": "object"
+    },
+    "EvalUsage": {
+      "properties": {
+        "artifactBytes": {
+          "type": "integer"
+        },
+        "callbacks": {
+          "type": "integer"
+        },
+        "cpuMs": {
+          "type": "integer"
+        },
+        "depth": {
+          "type": "integer"
+        },
+        "memoryPeakBytes": {
+          "type": "integer"
+        },
+        "outputBytes": {
+          "type": "integer"
+        },
+        "outputTruncated": {
+          "type": "boolean"
+        },
+        "toolCalls": {
+          "type": "integer"
+        },
+        "wallMs": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "artifactBytes",
+        "callbacks",
+        "cpuMs",
+        "depth",
+        "memoryPeakBytes",
+        "outputBytes",
+        "outputTruncated",
+        "toolCalls",
+        "wallMs"
+      ],
+      "type": "object"
+    },
     "EventDetailRequest": {
       "additionalProperties": false,
       "properties": {
@@ -2832,6 +3536,28 @@
         }
       },
       "required": null,
+      "type": "object"
+    },
+    "ExecutionRuntimeView": {
+      "properties": {
+        "language": {
+          "type": "string"
+        },
+        "runtimeId": {
+          "type": "string"
+        },
+        "runtimeVersion": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "language",
+        "runtimeId",
+        "version"
+      ],
       "type": "object"
     },
     "FileView": {
@@ -4788,6 +5514,1017 @@
       ],
       "type": "object"
     },
+    "NotebookArtifactView": {
+      "properties": {
+        "artifactId": {
+          "type": "string"
+        },
+        "cellId": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "dataBase64": {
+          "type": "string"
+        },
+        "evalSessionId": {
+          "type": "string"
+        },
+        "mime": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "size": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "artifactId",
+        "cellId",
+        "createdAt",
+        "dataBase64",
+        "mime",
+        "sessionId",
+        "sha256",
+        "size"
+      ],
+      "type": "object"
+    },
+    "NotebookCellInput": {
+      "additionalProperties": false,
+      "properties": {
+        "cellId": {
+          "pattern": "^[A-Za-z0-9_-]{1,64}$",
+          "type": "string"
+        },
+        "cellType": {
+          "enum": [
+            "code",
+            "markdown",
+            "raw"
+          ],
+          "type": "string"
+        },
+        "language": {
+          "type": "string"
+        },
+        "source": {
+          "maxLength": 65536,
+          "type": "string"
+        }
+      },
+      "required": [
+        "cellType",
+        "source"
+      ],
+      "type": "object"
+    },
+    "NotebookCellOutcome": {
+      "properties": {
+        "cellId": {
+          "type": "string"
+        },
+        "generation": {
+          "type": "string"
+        },
+        "kernelId": {
+          "type": "string"
+        },
+        "language": {
+          "type": "string"
+        },
+        "partialEffects": {
+          "type": "boolean"
+        },
+        "requestId": {
+          "type": "string"
+        },
+        "runtimeId": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "cellId",
+        "partialEffects",
+        "status"
+      ],
+      "type": "object"
+    },
+    "NotebookCellView": {
+      "properties": {
+        "cellId": {
+          "type": "string"
+        },
+        "cellType": {
+          "type": "string"
+        },
+        "executionCount": {
+          "type": "integer"
+        },
+        "generation": {
+          "type": "string"
+        },
+        "kernelId": {
+          "type": "string"
+        },
+        "language": {
+          "type": "string"
+        },
+        "outputs": {
+          "items": {
+            "$ref": "#/$defs/NotebookOutputRef"
+          },
+          "type": "array"
+        },
+        "partialEffects": {
+          "type": "boolean"
+        },
+        "requestId": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "stateStatus": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "cellId",
+        "cellType",
+        "outputs",
+        "source"
+      ],
+      "type": "object"
+    },
+    "NotebookDeleteResult": {
+      "properties": {
+        "deleted": {
+          "type": "boolean"
+        },
+        "notebookId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "deleted",
+        "notebookId"
+      ],
+      "type": "object"
+    },
+    "NotebookExportView": {
+      "properties": {
+        "data": {
+          "type": "string"
+        },
+        "filename": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "data",
+        "filename"
+      ],
+      "type": "object"
+    },
+    "NotebookInfo": {
+      "properties": {
+        "bytes": {
+          "type": "integer"
+        },
+        "notebookId": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "type": "string"
+        },
+        "updatedBy": {
+          "type": "string"
+        },
+        "version": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "bytes",
+        "notebookId",
+        "sessionId",
+        "title",
+        "updatedAt",
+        "updatedBy",
+        "version"
+      ],
+      "type": "object"
+    },
+    "NotebookInterruptResult": {
+      "properties": {
+        "generation": {
+          "type": "string"
+        },
+        "notebookId": {
+          "type": "string"
+        },
+        "requestId": {
+          "type": "string"
+        },
+        "resultStatus": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "notebookId",
+        "status"
+      ],
+      "type": "object"
+    },
+    "NotebookKernelControlResult": {
+      "properties": {
+        "action": {
+          "type": "string"
+        },
+        "applied": {
+          "type": "boolean"
+        },
+        "language": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "action",
+        "applied",
+        "language"
+      ],
+      "type": "object"
+    },
+    "NotebookKernelView": {
+      "properties": {
+        "alive": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "generation": {
+          "type": "string"
+        },
+        "kernelId": {
+          "type": "string"
+        },
+        "language": {
+          "type": "string"
+        },
+        "runtimeId": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "alive",
+        "createdAt",
+        "generation",
+        "kernelId",
+        "language",
+        "runtimeId",
+        "state"
+      ],
+      "type": "object"
+    },
+    "NotebookOutputRef": {
+      "properties": {
+        "artifactId": {
+          "type": "string"
+        },
+        "evalSessionId": {
+          "type": "string"
+        },
+        "mime": {
+          "type": "string"
+        },
+        "notDurable": {
+          "type": "boolean"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "size": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "artifactId",
+        "mime",
+        "notDurable",
+        "sha256",
+        "size"
+      ],
+      "type": "object"
+    },
+    "NotebookResourceView": {
+      "properties": {
+        "activeRequestId": {
+          "type": "string"
+        },
+        "alive": {
+          "type": "boolean"
+        },
+        "enforcement": {
+          "$ref": "#/$defs/EvalEnforcement"
+        },
+        "generation": {
+          "type": "string"
+        },
+        "kernelId": {
+          "type": "string"
+        },
+        "language": {
+          "type": "string"
+        },
+        "results": {
+          "items": {
+            "$ref": "#/$defs/EvalResourceResult"
+          },
+          "type": "array"
+        },
+        "runtimeId": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "alive",
+        "enforcement",
+        "generation",
+        "kernelId",
+        "language",
+        "results",
+        "runtimeId",
+        "state"
+      ],
+      "type": "object"
+    },
+    "NotebookRunResult": {
+      "properties": {
+        "cells": {
+          "items": {
+            "$ref": "#/$defs/NotebookCellOutcome"
+          },
+          "type": "array"
+        },
+        "notebook": {
+          "$ref": "#/$defs/NotebookView"
+        },
+        "partial": {
+          "type": "boolean"
+        },
+        "replay": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "cells",
+        "notebook",
+        "partial",
+        "replay"
+      ],
+      "type": "object"
+    },
+    "NotebookRunView": {
+      "properties": {
+        "cellId": {
+          "type": "string"
+        },
+        "notebookId": {
+          "type": "string"
+        },
+        "replay": {
+          "type": "boolean"
+        },
+        "startedAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "notebookId",
+        "replay",
+        "startedAt"
+      ],
+      "type": "object"
+    },
+    "NotebookRuntimesView": {
+      "properties": {
+        "runtimes": {
+          "items": {
+            "$ref": "#/$defs/ExecutionRuntimeView"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "runtimes"
+      ],
+      "type": "object"
+    },
+    "NotebookView": {
+      "properties": {
+        "cells": {
+          "items": {
+            "$ref": "#/$defs/NotebookCellView"
+          },
+          "type": "array"
+        },
+        "defaultLanguage": {
+          "type": "string"
+        },
+        "document": {
+          "type": "string"
+        },
+        "notebookId": {
+          "type": "string"
+        },
+        "omitted": {
+          "type": "boolean"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "type": "string"
+        },
+        "updatedBy": {
+          "type": "string"
+        },
+        "version": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "notebookId",
+        "sessionId",
+        "updatedAt",
+        "updatedBy",
+        "version"
+      ],
+      "type": "object"
+    },
+    "NotebooksArtifactLiveRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "artifactId": {
+          "type": "string"
+        },
+        "attachmentId": {
+          "type": "string"
+        },
+        "evalSessionId": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "artifactId",
+        "attachmentId",
+        "evalSessionId",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "NotebooksArtifactStoredRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "artifactId": {
+          "pattern": "^(sha256:)?[a-fA-F0-9]{64}$",
+          "type": "string"
+        },
+        "attachmentId": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "artifactId",
+        "attachmentId",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "NotebooksCellAddRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "attachmentId": {
+          "type": "string"
+        },
+        "cell": {
+          "$ref": "#/$defs/NotebookCellInput"
+        },
+        "expectedVersion": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "index": {
+          "maximum": 199,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "notebookId": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "attachmentId",
+        "cell",
+        "expectedVersion",
+        "index",
+        "notebookId",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "NotebooksCellDeleteRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "attachmentId": {
+          "type": "string"
+        },
+        "cellId": {
+          "pattern": "^[A-Za-z0-9_-]{1,64}$",
+          "type": "string"
+        },
+        "expectedVersion": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "notebookId": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "attachmentId",
+        "cellId",
+        "expectedVersion",
+        "notebookId",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "NotebooksCellMoveRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "attachmentId": {
+          "type": "string"
+        },
+        "cellId": {
+          "pattern": "^[A-Za-z0-9_-]{1,64}$",
+          "type": "string"
+        },
+        "expectedVersion": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "index": {
+          "maximum": 199,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "notebookId": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "attachmentId",
+        "cellId",
+        "expectedVersion",
+        "index",
+        "notebookId",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "NotebooksCellRunRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "attachmentId": {
+          "type": "string"
+        },
+        "cellId": {
+          "pattern": "^[A-Za-z0-9_-]{1,64}$",
+          "type": "string"
+        },
+        "notebookId": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "attachmentId",
+        "cellId",
+        "notebookId",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "NotebooksCellUpdateRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "attachmentId": {
+          "type": "string"
+        },
+        "cell": {
+          "$ref": "#/$defs/NotebookCellInput"
+        },
+        "expectedVersion": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "notebookId": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "attachmentId",
+        "cell",
+        "expectedVersion",
+        "notebookId",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "NotebooksCreateRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "attachmentId": {
+          "type": "string"
+        },
+        "language": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "title": {
+          "maxLength": 96,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "attachmentId",
+        "scope",
+        "title"
+      ],
+      "type": "object"
+    },
+    "NotebooksDeleteRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "attachmentId": {
+          "type": "string"
+        },
+        "notebookId": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "attachmentId",
+        "notebookId",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "NotebooksExportRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "attachmentId": {
+          "type": "string"
+        },
+        "notebookId": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "attachmentId",
+        "notebookId",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "NotebooksGetRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "attachmentId": {
+          "type": "string"
+        },
+        "notebookId": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "attachmentId",
+        "notebookId",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "NotebooksImportRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "attachmentId": {
+          "type": "string"
+        },
+        "data": {
+          "maxLength": 262144,
+          "minLength": 1,
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "title": {
+          "maxLength": 96,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "attachmentId",
+        "data",
+        "scope",
+        "title"
+      ],
+      "type": "object"
+    },
+    "NotebooksInterruptRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "attachmentId": {
+          "type": "string"
+        },
+        "notebookId": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "attachmentId",
+        "notebookId",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "NotebooksKernelControlRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "reset",
+            "close"
+          ],
+          "type": "string"
+        },
+        "attachmentId": {
+          "type": "string"
+        },
+        "language": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "action",
+        "attachmentId",
+        "language",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "NotebooksKernelsRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "attachmentId": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "attachmentId",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "NotebooksKernelsView": {
+      "properties": {
+        "kernels": {
+          "items": {
+            "$ref": "#/$defs/NotebookKernelView"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "kernels"
+      ],
+      "type": "object"
+    },
+    "NotebooksListRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "attachmentId": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "attachmentId",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "NotebooksListView": {
+      "properties": {
+        "notebooks": {
+          "items": {
+            "$ref": "#/$defs/NotebookInfo"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "notebooks"
+      ],
+      "type": "object"
+    },
+    "NotebooksResourcesRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "attachmentId": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "attachmentId",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "NotebooksResourcesView": {
+      "properties": {
+        "kernels": {
+          "items": {
+            "$ref": "#/$defs/NotebookResourceView"
+          },
+          "type": "array"
+        },
+        "runtimes": {
+          "items": {
+            "$ref": "#/$defs/ExecutionRuntimeView"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "kernels",
+        "runtimes"
+      ],
+      "type": "object"
+    },
+    "NotebooksRunRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "attachmentId": {
+          "type": "string"
+        },
+        "notebookId": {
+          "type": "string"
+        },
+        "replay": {
+          "type": "boolean"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "attachmentId",
+        "notebookId",
+        "replay",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "NotebooksRunsRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "attachmentId": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "attachmentId",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "NotebooksRunsView": {
+      "properties": {
+        "runs": {
+          "items": {
+            "$ref": "#/$defs/NotebookRunView"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "runs"
+      ],
+      "type": "object"
+    },
+    "NotebooksRuntimesRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "attachmentId": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "attachmentId",
+        "scope"
+      ],
+      "type": "object"
+    },
     "ObservedRun": {
       "properties": {
         "activeHere": {
@@ -5278,6 +7015,121 @@
       },
       "required": [
         "scope"
+      ],
+      "type": "object"
+    },
+    "ProcessOwner": {
+      "properties": {
+        "component": {
+          "type": "string"
+        },
+        "objectId": {
+          "type": "string"
+        },
+        "runId": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId"
+      ],
+      "type": "object"
+    },
+    "ProcessView": {
+      "properties": {
+        "cpuEnforcement": {
+          "type": "string"
+        },
+        "cpuMs": {
+          "type": "integer"
+        },
+        "diskEnforcement": {
+          "type": "string"
+        },
+        "memoryEnforcement": {
+          "type": "string"
+        },
+        "memoryLimitBytes": {
+          "type": "integer"
+        },
+        "memoryPeakBytes": {
+          "type": "integer"
+        },
+        "memoryPollMs": {
+          "type": "integer"
+        },
+        "memoryRuntimeCapBytes": {
+          "type": "integer"
+        },
+        "owner": {
+          "$ref": "#/$defs/ProcessOwner"
+        },
+        "pid": {
+          "type": "integer"
+        },
+        "rssBytes": {
+          "type": "integer"
+        },
+        "startedAt": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "treePids": {
+          "items": {
+            "type": "integer"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "cpuEnforcement",
+        "cpuMs",
+        "diskEnforcement",
+        "memoryEnforcement",
+        "memoryLimitBytes",
+        "memoryPeakBytes",
+        "memoryPollMs",
+        "memoryRuntimeCapBytes",
+        "owner",
+        "pid",
+        "rssBytes",
+        "state",
+        "treePids"
+      ],
+      "type": "object"
+    },
+    "ProcessesCensusRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "attachmentId": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "attachmentId",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "ProcessesCensusView": {
+      "properties": {
+        "processes": {
+          "items": {
+            "$ref": "#/$defs/ProcessView"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "processes"
       ],
       "type": "object"
     },
@@ -11261,6 +13113,9 @@
       "debug.dap.control.v1",
       "debug.dap.evaluate.v1",
       "debug.dap.v1",
+      "eval.execute.v1",
+      "eval.manage.v1",
+      "eval.read.v1",
       "events.session.detail.v1",
       "events.session.history.v1",
       "events.session.query.v1",
@@ -11293,10 +13148,14 @@
       "lsp.v1",
       "mcp.live.manage.v1",
       "mcp.live.read.v1",
+      "notebooks.execute.v1",
+      "notebooks.read.v1",
+      "notebooks.write.v1",
       "plugins.catalog.detail.v1",
       "plugins.catalog.v1",
       "plugins.declarative.v1",
       "plugins.manage.v1",
+      "processes.census.read.v1",
       "recovery.native-child.authorize.v1",
       "recovery.native-child.inspect.v1",
       "recovery.native-child.read.v1",
@@ -12822,6 +14681,267 @@
       "capability": "sessions.import.write.v1",
       "request": "SessionImportCommitRequest",
       "response": "SessionImportCommitResult",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "notebooks.runtimes",
+      "kind": "query",
+      "capability": "notebooks.read.v1",
+      "request": "NotebooksRuntimesRequest",
+      "response": "NotebookRuntimesView",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "notebooks.list",
+      "kind": "query",
+      "capability": "notebooks.read.v1",
+      "request": "NotebooksListRequest",
+      "response": "NotebooksListView",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "notebooks.get",
+      "kind": "query",
+      "capability": "notebooks.read.v1",
+      "request": "NotebooksGetRequest",
+      "response": "NotebookView",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "notebooks.create",
+      "kind": "command",
+      "capability": "notebooks.write.v1",
+      "request": "NotebooksCreateRequest",
+      "response": "NotebookView",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "notebooks.delete",
+      "kind": "command",
+      "capability": "notebooks.write.v1",
+      "request": "NotebooksDeleteRequest",
+      "response": "NotebookDeleteResult",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "notebooks.import",
+      "kind": "command",
+      "capability": "notebooks.write.v1",
+      "request": "NotebooksImportRequest",
+      "response": "NotebookView",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "notebooks.export",
+      "kind": "query",
+      "capability": "notebooks.read.v1",
+      "request": "NotebooksExportRequest",
+      "response": "NotebookExportView",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "notebooks.cell.add",
+      "kind": "command",
+      "capability": "notebooks.write.v1",
+      "request": "NotebooksCellAddRequest",
+      "response": "NotebookView",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "notebooks.cell.update",
+      "kind": "command",
+      "capability": "notebooks.write.v1",
+      "request": "NotebooksCellUpdateRequest",
+      "response": "NotebookView",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "notebooks.cell.delete",
+      "kind": "command",
+      "capability": "notebooks.write.v1",
+      "request": "NotebooksCellDeleteRequest",
+      "response": "NotebookView",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "notebooks.cell.move",
+      "kind": "command",
+      "capability": "notebooks.write.v1",
+      "request": "NotebooksCellMoveRequest",
+      "response": "NotebookView",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "notebooks.cell.run",
+      "kind": "command",
+      "capability": "notebooks.execute.v1",
+      "request": "NotebooksCellRunRequest",
+      "response": "NotebookRunResult",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "notebooks.run",
+      "kind": "command",
+      "capability": "notebooks.execute.v1",
+      "request": "NotebooksRunRequest",
+      "response": "NotebookRunResult",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "notebooks.interrupt",
+      "kind": "command",
+      "capability": "notebooks.execute.v1",
+      "request": "NotebooksInterruptRequest",
+      "response": "NotebookInterruptResult",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "notebooks.kernels",
+      "kind": "query",
+      "capability": "notebooks.read.v1",
+      "request": "NotebooksKernelsRequest",
+      "response": "NotebooksKernelsView",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "notebooks.runs",
+      "kind": "query",
+      "capability": "notebooks.read.v1",
+      "request": "NotebooksRunsRequest",
+      "response": "NotebooksRunsView",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "notebooks.resources",
+      "kind": "query",
+      "capability": "notebooks.read.v1",
+      "request": "NotebooksResourcesRequest",
+      "response": "NotebooksResourcesView",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "notebooks.kernel.control",
+      "kind": "command",
+      "capability": "notebooks.execute.v1",
+      "request": "NotebooksKernelControlRequest",
+      "response": "NotebookKernelControlResult",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "notebooks.artifact.live",
+      "kind": "query",
+      "capability": "notebooks.read.v1",
+      "request": "NotebooksArtifactLiveRequest",
+      "response": "NotebookArtifactView",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "notebooks.artifact.stored",
+      "kind": "query",
+      "capability": "notebooks.read.v1",
+      "request": "NotebooksArtifactStoredRequest",
+      "response": "NotebookArtifactView",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "eval.config",
+      "kind": "query",
+      "capability": "eval.read.v1",
+      "request": "EvalConfigRequest",
+      "response": "EvalConfigView",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "eval.kernels.list",
+      "kind": "query",
+      "capability": "eval.read.v1",
+      "request": "EvalKernelsListRequest",
+      "response": "EvalKernelsListView",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "eval.kernel.create",
+      "kind": "command",
+      "capability": "eval.manage.v1",
+      "request": "EvalKernelCreateRequest",
+      "response": "EvalKernelView",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "eval.kernel.execute",
+      "kind": "command",
+      "capability": "eval.execute.v1",
+      "request": "EvalKernelExecuteRequest",
+      "response": "EvalKernelExecuteResult",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "eval.kernel.inspect",
+      "kind": "query",
+      "capability": "eval.read.v1",
+      "request": "EvalKernelInspectRequest",
+      "response": "EvalKernelInspectView",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "eval.kernel.interrupt",
+      "kind": "command",
+      "capability": "eval.manage.v1",
+      "request": "EvalKernelInterruptRequest",
+      "response": "EvalKernelInterruptOutcome",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "eval.kernel.restart",
+      "kind": "command",
+      "capability": "eval.manage.v1",
+      "request": "EvalKernelRestartRequest",
+      "response": "EvalKernelRestartResult",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "eval.kernel.lifecycle",
+      "kind": "command",
+      "capability": "eval.manage.v1",
+      "request": "EvalKernelLifecycleRequest",
+      "response": "EvalKernelLifecycleResult",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "processes.census",
+      "kind": "query",
+      "capability": "processes.census.read.v1",
+      "request": "ProcessesCensusRequest",
+      "response": "ProcessesCensusView",
       "idempotent": true,
       "since": "1.6"
     }
