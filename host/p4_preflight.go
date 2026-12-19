@@ -40,19 +40,18 @@ func PreflightP4(ctx context.Context, minor int, gate *GrantGate, method string,
 		if meta == nil || meta.CommandNamespace == "" || meta.CommandID == "" {
 			return ctx, hostapi.NewError(hostapi.CodeInvalidArgument, "commandNamespace and commandId are required")
 		}
+		// Reject aliases before the legacy receipt stores trim their keys.
+		if hostapi.IsV16WP2Method(method) && (!hostapi.ValidP4ID(meta.CommandNamespace) || !hostapi.ValidP4ID(meta.CommandID)) {
+			return ctx, p3Invalid()
+		}
 	default:
 		if meta != nil {
 			return ctx, hostapi.NewError(hostapi.CodeInvalidArgument, "queries and streams do not carry command identity")
 		}
 	}
-	if _, _, err := validateP4Wire(m, raw); err != nil {
+	scope, _, err := validateP4Wire(m, raw)
+	if err != nil {
 		return ctx, err
-	}
-	var envelope struct {
-		Scope hostapi.Scope `json:"scope"`
-	}
-	if err := json.Unmarshal(raw, &envelope); err != nil {
-		return ctx, p3Invalid()
 	}
 	required, err := canonicalCommandRequiredCaps(meta)
 	if err != nil {
@@ -64,7 +63,7 @@ func PreflightP4(ctx context.Context, minor int, gate *GrantGate, method string,
 			return ctx, hostapi.NewError(hostapi.CodeNotSupported, "required capabilities are not supported")
 		}
 	}
-	required = append(required, hostapi.V16RequiredCapabilities(method, envelope.Scope.SessionID != "")...)
+	required = append(required, hostapi.V16RequiredCapabilities(method, scope.SessionID != "", scope.WorkspaceID != "")...)
 	slices.Sort(required)
 	required = slices.Compact(required)
 	required = slices.Clone(required)

@@ -55,12 +55,12 @@ func (m *Manager) nodeTarget(ctx context.Context, s *session, msg dap.Message) (
 	if err != nil {
 		return err
 	}
-	client := dap.New(conn)
+	client := dap.NewWithOutput(conn, s.output)
 	s.children = append(s.children, client)
 	m.mu.Lock()
 	s.client = client
 	m.mu.Unlock()
-	go m.events(s, client)
+	m.startEvents(s, client)
 	if err = client.Request(ctx, "initialize", map[string]any{"clientID": "lumencortex", "adapterID": s.adapter.ID, "pathFormat": "path", "linesStartAt1": true, "columnsStartAt1": true, "supportsVariableType": true, "supportsVariablePaging": true, "supportsRunInTerminalRequest": false}, nil); err != nil {
 		return err
 	}

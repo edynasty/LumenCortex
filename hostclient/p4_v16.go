@@ -26,14 +26,17 @@ func (c *Client) requireV16(names ...string) error {
 
 // p4Caps mirrors the exact server conjunction: the SDK preflights the identical set and never
 // sends a call it cannot authorize.
-func p4Caps(method string, session bool) []string {
-	return hostapi.V16RequiredCapabilities(method, session)
+func p4Caps(method string, session bool, workspace ...bool) []string {
+	return hostapi.V16RequiredCapabilities(method, session, workspace...)
 }
 
-func queryV16[Resp any](ctx context.Context, c *Client, method string, req any, session bool) (Resp, error) {
+func queryV16[Resp any](ctx context.Context, c *Client, method string, req any, session bool, workspace ...bool) (Resp, error) {
 	var zero Resp
-	if err := c.requireV16(p4Caps(method, session)...); err != nil {
+	if err := c.requireV16(p4Caps(method, session, workspace...)...); err != nil {
 		return zero, err
+	}
+	if _, ok := ctx.Value(commandMetaKey{}).(hostapi.IPCCommandMeta); ok && hostapi.IsV16WP2Method(method) {
+		return zero, hostapi.NewError(hostapi.CodeInvalidArgument, "")
 	}
 	return callAs[Resp](ctx, c, method, req)
 }
@@ -41,10 +44,20 @@ func queryV16[Resp any](ctx context.Context, c *Client, method string, req any, 
 // commandV16 executes one durable 1.6 command with the explicit caller-chosen identity. The SDK
 // never mints a namespace or ID; a missing or malformed identity refuses before any packet, and a
 // transport that cannot return durable receipts is incompatible by construction.
-func commandV16[Resp any](ctx context.Context, c *Client, method string, ref hostapi.IPCCommandMeta, req any, session bool) (Resp, *hostapi.CommandReceipt, error) {
+func commandV16[Resp any](ctx context.Context, c *Client, method string, ref hostapi.IPCCommandMeta, req any, session bool, workspace ...bool) (Resp, *hostapi.CommandReceipt, error) {
 	var out Resp
-	if err := c.requireV16(p4Caps(method, session)...); err != nil {
+	if err := c.requireV16(p4Caps(method, session, workspace...)...); err != nil {
 		return out, nil, err
+	}
+	if hostapi.IsV16WP2Method(method) {
+		if !hostapi.ValidP4ID(ref.CommandNamespace) || !hostapi.ValidP4ID(ref.CommandID) {
+			return out, nil, hostapi.NewError(hostapi.CodeInvalidArgument, "")
+		}
+		for _, name := range ref.RequiredCapabilities {
+			if err := c.require(name); err != nil {
+				return out, nil, err
+			}
+		}
 	}
 	if strings.TrimSpace(ref.CommandNamespace) == "" || strings.TrimSpace(ref.CommandID) == "" {
 		return out, nil, hostapi.NewError(hostapi.CodeInvalidArgument, "an explicit durable command namespace and ID are required")
@@ -164,6 +177,9 @@ func (s *LSPWatchStream) Close() error { return s.s.Close() }
 func (c *Client) openP4Stream(ctx context.Context, method string, req any, session bool) (hostapi.Stream, error) {
 	if err := c.requireV16(p4Caps(method, session)...); err != nil {
 		return nil, err
+	}
+	if _, ok := ctx.Value(commandMetaKey{}).(hostapi.IPCCommandMeta); ok && hostapi.IsV16WP2Method(method) {
+		return nil, hostapi.NewError(hostapi.CodeInvalidArgument, "")
 	}
 	raw, err := json.Marshal(req)
 	if err != nil {

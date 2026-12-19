@@ -43,6 +43,17 @@ type Config struct {
 	Unverified bool `json:"unverified"`
 	// ExitOnContinue terminates the target instead of stopping again.
 	ExitOnContinue bool `json:"exitOnContinue"`
+	// RunAfterStep acknowledges a step without any continued/stopped event.
+	RunAfterStep bool `json:"runAfterStep"`
+	// StopBeforeConfigureReply holds the acknowledgement until the manager
+	// has observed the stop and requested its stack. No timing assumptions.
+	StopBeforeConfigureReply bool   `json:"stopBeforeConfigureReply"`
+	RunAfterConfigure        bool   `json:"runAfterConfigure"`
+	RunAfterContinue         bool   `json:"runAfterContinue"`
+	Output                   string `json:"output"`
+	OutputCount              int    `json:"outputCount"`
+	Trace                    bool   `json:"trace"`
+	BreakpointMove           int    `json:"breakpointMove"`
 	// ThrowOnResume is a target that throws whenever it resumes: configurationDone
 	// and continue stop with reason "exception" while the adapter holds an
 	// exception breakpoint filter, at the breakpoint otherwise. Only filters this
@@ -167,15 +178,16 @@ func Serve(in io.Reader, out io.Writer, cfg Config) error {
 }
 
 type server struct {
-	cfg        Config
-	w          *bufio.Writer
-	mu         sync.Mutex
-	seq        int64
-	requests   int
-	stopSeq    int
-	stopped    bool
-	launchPath string
-	breakpoint int
+	cfg           Config
+	w             *bufio.Writer
+	mu            sync.Mutex
+	seq           int64
+	requests      int
+	stopSeq       int
+	stopped       bool
+	launchPath    string
+	breakpoint    int
+	pendingConfig *message
 	// exceptionFilters is the last setExceptionBreakpoints request's list; only
 	// the request loop reads or writes it.
 	exceptionFilters []string
@@ -224,13 +236,43 @@ func (s *server) stop(reason string) {
 		if delay > 0 {
 			time.Sleep(delay)
 		}
-		s.mu.Lock()
-		s.stopSeq++
-		seq := s.stopSeq
-		s.stopped = true
-		s.mu.Unlock()
-		_ = s.event("stopped", map[string]any{"reason": reason, "threadId": 1, "allThreadsStopped": true, "description": stopDescription(reason), "text": "fake stop " + strconv.Itoa(seq)})
+		_ = s.stopNow(reason)
 	}()
+}
+
+func (s *server) stopNow(reason string) error {
+	s.mu.Lock()
+	s.stopSeq++
+	seq := s.stopSeq
+	s.stopped = true
+	s.mu.Unlock()
+	return s.event("stopped", map[string]any{"reason": reason, "threadId": 1, "allThreadsStopped": true, "description": stopDescription(reason), "text": "fake stop " + strconv.Itoa(seq)})
+}
+
+// TraceName contains command names and the disconnect mode, never arguments,
+// output, source locations or evaluated data.
+const TraceName = ".dapfake-commands"
+
+func trace(req message) error {
+	f, err := os.OpenFile(TraceName, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	line := req.Command
+	if req.Command == "disconnect" {
+		var args struct {
+			Terminate *bool `json:"terminateDebuggee"`
+		}
+		if err := json.Unmarshal(req.Arguments, &args); err != nil {
+			return err
+		}
+		if args.Terminate != nil {
+			line += ":" + strconv.FormatBool(*args.Terminate)
+		}
+	}
+	_, err = fmt.Fprintln(f, line)
+	return err
 }
 
 // resumeReason is the stop a resumed target reaches.
@@ -258,6 +300,11 @@ func stopDescription(reason string) string {
 }
 
 func (s *server) handle(req message) error {
+	if s.cfg.Trace {
+		if err := trace(req); err != nil {
+			return err
+		}
+	}
 	switch req.Command {
 	case "initialize":
 		return s.reply(req, map[string]any{
@@ -287,10 +334,21 @@ func (s *server) handle(req message) error {
 		}
 		return nil
 	case "configurationDone":
+		for range s.cfg.OutputCount {
+			if err := s.event("output", map[string]any{"category": "stdout", "output": s.cfg.Output}); err != nil {
+				return err
+			}
+		}
+		if s.cfg.StopBeforeConfigureReply {
+			s.pendingConfig = &req
+			return s.stopNow(s.resumeReason())
+		}
 		if err := s.reply(req, nil); err != nil {
 			return err
 		}
-		s.stop(s.resumeReason())
+		if !s.cfg.RunAfterConfigure {
+			s.stop(s.resumeReason())
+		}
 		return nil
 	case "setBreakpoints":
 		var args struct {
@@ -305,7 +363,7 @@ func (s *server) handle(req message) error {
 		out := make([]map[string]any, 0, len(args.Breakpoints))
 		for _, bp := range args.Breakpoints {
 			s.breakpoint++
-			out = append(out, map[string]any{"id": s.breakpoint, "verified": !s.cfg.Unverified, "line": bp.Line, "column": 18, "source": map[string]any{"name": "fixture.c", "path": args.Source.Path}})
+			out = append(out, map[string]any{"id": s.breakpoint, "verified": !s.cfg.Unverified, "line": bp.Line + s.cfg.BreakpointMove, "column": 18, "source": map[string]any{"name": "fixture.c", "path": args.Source.Path}})
 		}
 		return s.reply(req, map[string]any{"breakpoints": out})
 	case "setExceptionBreakpoints":
@@ -326,10 +384,26 @@ func (s *server) handle(req message) error {
 		}
 		base, _, _ := s.references(seq)
 		line := 4 + seq - 1
-		return s.reply(req, map[string]any{"stackFrames": []map[string]any{
+		frames := []map[string]any{
 			{"id": base, "name": "scale", "line": line, "column": 18, "source": map[string]any{"name": "fixture.c", "path": s.launchPath}},
 			{"id": base + 1, "name": "main", "line": 8, "column": 15, "source": map[string]any{"name": "fixture.c", "path": s.launchPath}},
-		}})
+		}
+		var page struct{ StartFrame, Levels int }
+		_ = json.Unmarshal(req.Arguments, &page)
+		first := min(max(page.StartFrame, 0), len(frames))
+		last := len(frames)
+		if page.Levels > 0 {
+			last = first + min(page.Levels, len(frames)-first)
+		}
+		if err := s.reply(req, map[string]any{"stackFrames": frames[first:last], "totalFrames": len(frames)}); err != nil {
+			return err
+		}
+		if s.pendingConfig != nil {
+			pending := s.pendingConfig
+			s.pendingConfig = nil
+			return s.reply(*pending, nil)
+		}
+		return nil
 	case "scopes":
 		var args struct {
 			FrameID int `json:"frameId"`
@@ -397,6 +471,9 @@ func (s *server) handle(req message) error {
 		s.mu.Lock()
 		s.stopped = false
 		s.mu.Unlock()
+		if s.cfg.RunAfterStep {
+			return nil
+		}
 		reason := "step"
 		if s.cfg.Exception {
 			reason = "exception"
@@ -411,6 +488,9 @@ func (s *server) handle(req message) error {
 		s.stopped = false
 		exit := s.cfg.ExitOnContinue
 		s.mu.Unlock()
+		if s.cfg.RunAfterContinue {
+			return nil
+		}
 		if exit {
 			go func() {
 				delay := time.Duration(s.cfg.StopDelayMS) * time.Millisecond

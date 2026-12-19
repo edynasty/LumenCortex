@@ -40,7 +40,7 @@ func TestWP8EmbeddedExplicitGrantsAndVersion(t *testing.T) {
 	}
 	// WP8 adds the final seventeen rows of the append-only v1.5 catalog.
 	catalog := hostapi.Catalog()
-	if len(catalog) != 115 {
+	if len(catalog) != 148 {
 		t.Fatalf("wrong catalog size: %d", len(catalog))
 	}
 	for _, m := range catalog[85:102] {

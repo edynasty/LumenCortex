@@ -66,6 +66,9 @@ type server struct {
 	// gen changes whenever the running client is taken (stop, detach, reconfigure, idle, drop), so a
 	// start that finishes afterwards knows its client no longer describes the entry and closes it.
 	gen uint64
+	// liveGeneration names the installed (instanceID, gen) pair for observers.
+	// Neither component alone survives both same-entry restarts and pruning.
+	liveGeneration uint64
 	// lastUsed is when the last call or tool listing touched the server; the idle timer stops it.
 	lastUsed           time.Time
 	idleTimer          *time.Timer
@@ -528,39 +531,48 @@ func (s *server) tools() ([]Tool, string) {
 // catalog timeout so a server that never answers cannot hold a run.
 func (s *server) ensure(ctx context.Context) (session, error) {
 	s.mu.Lock()
+	finish, err := s.beginEnsureLocked(ctx)
+	s.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	return finish()
+}
+
+// beginEnsureLocked claims or joins the single start under s.mu. The caller
+// must run finish exactly once outside the registry, server and admission locks.
+func (s *server) beginEnsureLocked(ctx context.Context) (func() (session, error), error) {
 	if s.removed {
-		s.mu.Unlock()
 		return nil, ErrNotConnected
 	}
 	if s.cfg.Disabled {
-		s.mu.Unlock()
 		return nil, fmt.Errorf("%w: %s", ErrServerDisabled, s.cfg.ID)
 	}
 	if s.current != nil {
 		current := s.current
 		s.touchLocked()
-		s.mu.Unlock()
-		return current, nil
+		return func() (session, error) { return current, nil }, nil
 	}
 	if s.starting {
 		done := s.startDone
-		s.mu.Unlock()
-		select {
-		case <-done:
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
-		s.mu.Lock()
-		current := s.current
-		lastErr := s.lastErr
-		s.mu.Unlock()
-		if current != nil {
-			return current, nil
-		}
-		if lastErr == "" {
-			lastErr = ErrNotConnected.Error()
-		}
-		return nil, fmt.Errorf("%w: %s", ErrNotConnected, lastErr)
+		return func() (session, error) {
+			select {
+			case <-done:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+			s.mu.Lock()
+			current := s.current
+			lastErr := s.lastErr
+			s.mu.Unlock()
+			if current != nil {
+				return current, nil
+			}
+			if lastErr == "" {
+				lastErr = ErrNotConnected.Error()
+			}
+			return nil, fmt.Errorf("%w: %s", ErrNotConnected, lastErr)
+		}, nil
 	}
 	s.starting = true
 	s.startDone = make(chan struct{})
@@ -571,26 +583,25 @@ func (s *server) ensure(ctx context.Context) (session, error) {
 	cfgLife := s.cfgLife
 	instanceID := s.instanceID
 	workspace := s.workspace
-	s.mu.Unlock()
-
-	var reservedPath string
-	if s.registry != nil {
-		var resErr error
-		reservedPath, resErr = s.registry.reserveCatalogSlot(s.key, cfg, scope, cfgLife, instanceID)
-		if resErr != nil {
-			s.mu.Lock()
-			s.starting = false
-			s.lastStartAttempt = time.Now()
-			s.lastStartFailed = true
-			s.lastErr = resErr.Error()
-			close(done)
-			s.mu.Unlock()
-			s.settleStart(gen)
-			return nil, resErr
+	return func() (session, error) {
+		var reservedPath string
+		if s.registry != nil {
+			var resErr error
+			reservedPath, resErr = s.registry.reserveCatalogSlot(s.key, cfg, scope, cfgLife, instanceID)
+			if resErr != nil {
+				s.mu.Lock()
+				s.starting = false
+				s.lastStartAttempt = time.Now()
+				s.lastStartFailed = true
+				s.lastErr = resErr.Error()
+				close(done)
+				s.mu.Unlock()
+				s.settleStart(gen)
+				return nil, resErr
+			}
 		}
-	}
-
-	return s.finishStart(ctx, done, cfg, gen, workspace, reservedPath)
+		return s.finishStart(ctx, done, cfg, gen, workspace, reservedPath)
+	}, nil
 }
 
 // finishStart runs one start attempt and settles it. The client is installed only when the entry is
@@ -668,6 +679,10 @@ func (s *server) finishStart(ctx context.Context, done chan struct{}, cfg Config
 	var startTicket catalogWriteTicket
 	if err == nil {
 		s.current = started
+		if s.registry != nil {
+			s.registry.liveEpoch++
+			s.liveGeneration = s.registry.liveEpoch
+		}
 		s.ensureLifecycleCtxLocked()
 		s.setLiveCatalogLocked(s.gen, started.Tools())
 		s.sem = make(chan struct{}, cfg.maxConcurrent())
@@ -984,18 +999,7 @@ func (s *server) acquireOrStartFetch(ctx context.Context, client session, instan
 			s.mu.Unlock()
 			return nil, minFetchSeq, ErrNotConnected
 		}
-		if s.activeFetch != nil &&
-			s.activeFetch.instanceID == instanceID &&
-			s.activeFetch.gen == gen &&
-			s.activeFetch.startSeq == s.notifySeq &&
-			s.activeFetch.fetchSeq > minFetchSeq &&
-			sameSpawnConfig(s.activeFetch.cfg, cfg) {
-			op := s.activeFetch
-			s.mu.Unlock()
-			return op, minFetchSeq, nil
-		}
-		if len(s.inFlightFetches) < maxInFlightCatalogFetches {
-			op := s.startFetchLocked(ctx, client, instanceID, gen, cfg)
+		if op := s.tryFetchLocked(ctx, minFetchSeq); op != nil {
 			s.mu.Unlock()
 			return op, minFetchSeq, nil
 		}
@@ -1011,6 +1015,19 @@ func (s *server) acquireOrStartFetch(ctx context.Context, client session, instan
 		}
 		s.mu.Lock()
 	}
+}
+
+// tryFetchLocked joins or starts a fetch for the verified current client.
+// Callers that hold admission authority must not wait for a free slot under it.
+func (s *server) tryFetchLocked(ctx context.Context, minFetchSeq uint64) *catalogRefreshOp {
+	if op := s.activeFetch; op != nil && op.instanceID == s.instanceID && op.gen == s.gen &&
+		op.startSeq == s.notifySeq && op.fetchSeq > minFetchSeq && sameSpawnConfig(op.cfg, s.cfg) {
+		return op
+	}
+	if len(s.inFlightFetches) >= maxInFlightCatalogFetches {
+		return nil
+	}
+	return s.startFetchLocked(ctx, s.current, s.instanceID, s.gen, s.cfg)
 }
 
 func fetchClientTools(ctx context.Context, client session) ([]Tool, error) {
@@ -2137,6 +2154,7 @@ func (s *server) takeLocked() release {
 		inFlightDone: inFlightDone,
 	}
 	s.current = nil
+	s.liveGeneration = 0
 	s.liveCatalog = nil
 	s.liveCatalogGen = 0
 	s.liveCatalogValid = false

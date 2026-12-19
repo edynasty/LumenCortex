@@ -21,48 +21,47 @@ type AgentDebugCommand struct {
 	Breakpoints []AgentDebugBreakpoint `json:"breakpoints,omitempty"`
 }
 
-func (e *Engine) AgentDebugSnapshot(ctx context.Context, sessionID string) (AgentDebugSnapshot, error) {
+// trackRun closes the controller under its own lock before untracking the
+// run. A pinned controller can therefore never act on its successor.
+func (e *Engine) agentDebugRun(ctx context.Context, sessionID string) (*agent.DebugControl, context.CancelFunc, error) {
 	if err := e.runtimeEventAccess(ctx, sessionID); err != nil {
-		return AgentDebugSnapshot{}, err
+		return nil, nil, err
 	}
 	e.runsMu.Lock()
-	run := e.runs[sessionID]
-	var control *agent.DebugControl
-	if run != nil {
-		control = run.debug
+	defer e.runsMu.Unlock()
+	if run := e.runs[sessionID]; run != nil {
+		return run.debug, run.cancel, nil
 	}
-	e.runsMu.Unlock()
+	return nil, nil, nil
+}
+
+func (e *Engine) AgentDebugSnapshot(ctx context.Context, sessionID string) (AgentDebugSnapshot, error) {
+	control, _, err := e.agentDebugRun(ctx, sessionID)
+	if err != nil {
+		return AgentDebugSnapshot{}, err
+	}
 	if control == nil {
 		return AgentDebugSnapshot{State: "inactive"}, nil
 	}
 	return control.Snapshot(), nil
 }
+
 func (e *Engine) ControlAgentDebug(ctx context.Context, command AgentDebugCommand) (AgentDebugSnapshot, error) {
 	if err := ctx.Err(); err != nil {
 		return AgentDebugSnapshot{}, err
 	}
-	if err := e.runtimeEventAccess(ctx, command.SessionID); err != nil {
+	control, cancel, err := e.agentDebugRun(ctx, command.SessionID)
+	if err != nil {
 		return AgentDebugSnapshot{}, err
 	}
-	e.runsMu.Lock()
-	run := e.runs[command.SessionID]
-	var control *agent.DebugControl
-	if run != nil {
-		control = run.debug
-	}
-	e.runsMu.Unlock()
 	if control == nil {
-		return AgentDebugSnapshot{}, errors.New("agent has no active debug controller")
-	}
-	snapshot := control.Snapshot()
-	if snapshot.RunID != command.RunID || snapshot.Revision != command.Revision {
 		return AgentDebugSnapshot{}, agent.ErrDebugStale
 	}
-	if command.Action == "cancel" || command.Action == "close" {
-		run.cancel()
-		return control.Snapshot(), nil
+	if command.Action == "close" {
+		// Legacy native API only. The Host wire never accepts this alias.
+		command.Action = "cancel"
 	}
-	snapshot, err := control.Command(command.Revision, command.Action, command.Breakpoints)
+	snapshot, err := control.CommandForRun(ctx, command.RunID, command.Revision, command.Action, command.Breakpoints, cancel)
 	if errors.Is(err, agent.ErrDebugPersistence) {
 		e.events.publish("hub.state.error", command.SessionID, map[string]any{"phase": "resume", "runId": command.RunID, "error": "resume persistence failed"})
 	}

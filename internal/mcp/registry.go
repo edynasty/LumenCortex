@@ -2,7 +2,9 @@ package mcp
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -215,6 +217,7 @@ type Registry struct {
 	projectConfigs    map[string]Config
 	servers           map[string]*server
 	nextInstanceID    uint64
+	liveEpoch         uint64
 	trustObsSeq       uint64
 	trustObsVal       bool
 	nextCfgLife       uint64
@@ -339,8 +342,15 @@ func NewLayeredRegistry(workspace, globalConfigPath, projectConfigPath string) (
 			return nil, err
 		}
 	}
+	// The live API has one decimal generation, not a separate daemon ID.
+	// Start a fresh sequence even when reopening the same workspace and DB.
+	var seed [8]byte
+	if _, err := rand.Read(seed[:]); err != nil {
+		return nil, err
+	}
 	r := &Registry{
 		workspace:               root,
+		liveEpoch:               binary.BigEndian.Uint64(seed[:]) >> 1,
 		globalConfigPath:        globalConfigPath,
 		projectConfigPath:       projectConfigPath,
 		globalConfigs:           make(map[string]Config),
@@ -1175,6 +1185,10 @@ func (r *Registry) server(id, workspace string) (*server, error) {
 	trustSeq, trusted := r.sampleProjectTrust()
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return r.configuredServerLocked(id, workspace, trustSeq, trusted)
+}
+
+func (r *Registry) configuredServerLocked(id, workspace string, trustSeq uint64, trusted bool) (*server, error) {
 	if r.closed {
 		return nil, ErrRegistryClosed
 	}
@@ -1185,7 +1199,7 @@ func (r *Registry) server(id, workspace string) (*server, error) {
 		if projectDefined && !effTrusted {
 			return nil, fmt.Errorf("%w: %s", ErrUntrustedProject, id)
 		}
-		return nil, fmt.Errorf("unknown mcp server: %s", id)
+		return nil, fmt.Errorf("%w: %s", ErrLiveNotFound, id)
 	}
 	if cfg.Disabled {
 		return nil, fmt.Errorf("%w: %s", ErrServerDisabled, id)
@@ -1231,6 +1245,10 @@ func (r *Registry) Stop(id, workspace string) error {
 		retryPath = r.catalogPath(key, Config{ID: trimmedID})
 	}
 	r.mu.Unlock()
+	return r.finishStop(link, retryPath)
+}
+
+func (r *Registry) finishStop(link *releaseLink, retryPath string) error {
 	claimErr := r.claim(link)
 	r.managedTrigger(context.Background())
 	if retryPath != "" {

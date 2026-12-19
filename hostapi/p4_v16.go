@@ -33,7 +33,7 @@ const (
 	MethodLSPWatch        = "lsp.watch"
 )
 
-var v16Catalog = []Method{
+var v16Catalog = append([]Method{
 	{MethodTerminalList, KindQuery, CapTerminalAttach, "TerminalListRequest", "TerminalListView", true, "1.6"},
 	{MethodTerminalStart, KindCommand, CapTerminalStart, "TerminalStartRequest", "TerminalView", true, "1.6"},
 	{MethodTerminalControl, KindCommand, CapTerminalControl, "TerminalControlRequest", "TerminalControlResult", true, "1.6"},
@@ -47,21 +47,28 @@ var v16Catalog = []Method{
 	{MethodLSPSyncDisk, KindCommand, CapLSPManage, "LSPSyncDiskRequest", "LSPSyncDiskResult", true, "1.6"},
 	{MethodLSPDiagnostics, KindQuery, CapLSP, "LSPDiagnosticsRequest", "LSPDiagnosticsView", true, "1.6"},
 	{MethodLSPWatch, KindStream, CapLSP, "LSPWatchRequest", "LSPWatchItem", true, "1.6"},
-}
+}, v16WP2Catalog...)
 
 // IsV16AddedCapability reports whether Host API 1.6 introduced name as a brand-new capability
-// (the promoted placeholders terminal.attach.v1 and lsp.v1 are not additions).
+// (the five promoted placeholders are not additions).
 func IsV16AddedCapability(c string) bool {
-	return c == CapTerminalStart || c == CapTerminalControl || c == CapLSPManage
+	switch c {
+	case CapTerminalStart, CapTerminalControl, CapLSPManage,
+		CapDebugDAPControl, CapDebugDAPEvaluate, CapDebugDAPAdmin,
+		CapAgentDebugRead, CapAgentDebugControl, CapAgentDebugStart,
+		CapMCPLiveRead, CapMCPLiveManage, CapSessionImportRead, CapSessionImportWrite:
+		return true
+	}
+	return false
 }
 
 // IsV16ExplicitCapability reports whether name is any capability a 1.6 method conjunction requires
-// beyond the pre-existing shared ones: the three additions plus the two promoted placeholders.
+// beyond the pre-existing shared ones. Neither implicit grant policy opts clients in.
 func IsV16ExplicitCapability(c string) bool {
-	return IsV16AddedCapability(c) || c == CapTerminalAttach || c == CapLSP
+	return IsV16AddedCapability(c) || LegacyV16Reason(c) != ""
 }
 
-// IsV16Method reports whether method belongs to the Host API 1.6 terminal/LSP surface.
+// IsV16Method reports whether method belongs to the Host API 1.6 surface.
 func IsV16Method(method string) bool {
 	_, ok := v16Methods[method]
 	return ok
@@ -76,12 +83,13 @@ var v16Methods = func() map[string]Method {
 }()
 
 // V16RequiredCapabilities is the sole shared conjunction builder for the 1.6 surface: the catalog
-// primary capability first, then the undeletable conjunction of its row. Every row adds
-// workspace.describe.v1 and daemon.detach.v1; session-scoped requests add sessions.read.v1;
-// disk synchronization and diagnostics add files.read.v1; every command adds
-// commands.receipts.durable.v1 and execution.read.v1. T never grants input, L never grants
-// start/stop, S never comes with control authority implied beyond its own row.
-func V16RequiredCapabilities(method string, session bool) []string {
+// primary first, then the fixed row. Workspace scope defaults to required for existing
+// callers; only methods which support a global form may omit workspace.describe.
+func V16RequiredCapabilities(method string, session bool, workspace ...bool) []string {
+	m, ok := v16Methods[method]
+	if !ok {
+		return nil
+	}
 	var caps []string
 	switch method {
 	case MethodTerminalList, MethodTerminalOutput:
@@ -99,13 +107,23 @@ func V16RequiredCapabilities(method string, session bool) []string {
 	case MethodLSPDiagnostics:
 		caps = []string{CapLSP, CapFilesRead}
 	default:
-		return nil
+		caps = wp2Capabilities(m)
 	}
-	caps = append(caps, CapWorkspace, CapDaemonDetach)
+	scoped := true
+	switch method {
+	case MethodDebugDAPDiscoverySet:
+		scoped = false
+	case MethodDebugDAPHost, MethodMCPConfigScopeGet, MethodMCPConfigRecordUpsert, MethodMCPConfigRecordDelete:
+		scoped = len(workspace) == 0 || workspace[0] || session
+	}
+	if scoped {
+		caps = append(caps, CapWorkspace)
+	}
+	caps = append(caps, CapDaemonDetach)
 	if session {
 		caps = append(caps, CapSessionsRead)
 	}
-	if m, ok := v16Methods[method]; ok && m.Kind == KindCommand {
+	if m.Kind == KindCommand {
 		caps = append(caps, CapReceiptsDurable, CapExecutionRead)
 	}
 	return caps

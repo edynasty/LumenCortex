@@ -235,12 +235,9 @@ func MethodAvailableAt(m Method, minor int) bool {
 
 // Unsupported capabilities of v1 and the phase that delivers each (ADR-0026 frontier).
 var unsupported = map[string]string{
-	CapTaskStateEdit:      "not in Host API v1; planned with the Task domain extension",
-	CapDebugDAP:           "HP-P4: DAP lifecycle",
-	CapPluginsManage:      "HP-P4: plugin lifecycle",
-	CapPluginsDeclarative: "HP-P4: declarative plugin contributions",
-	CapCognitive:          "not in Host API v1",
-	CapQuarantineRestore:  "DT04-CR-19 Sol Option A: automated POSIX directory restore is not supported because POSIX rename cannot prove atomic source-identity authorization; perform trusted local filesystem recovery",
+	CapTaskStateEdit:     "not in Host API v1; planned with the Task domain extension",
+	CapCognitive:         "not in Host API v1",
+	CapQuarantineRestore: "DT04-CR-19 Sol Option A: automated POSIX directory restore is not supported because POSIX rename cannot prove atomic source-identity authorization; perform trusted local filesystem recovery",
 }
 
 // UnsupportedCapabilities returns the defined but unimplemented capability names and their reasons.

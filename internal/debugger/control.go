@@ -16,7 +16,8 @@ var (
 	ErrStaleReference = errors.New("debug reference is from an earlier stop; re-read stack/scopes")
 	// ErrEvaluateNotGranted is distinct from ErrDebugDisabled: the session is
 	// usable and only expression evaluation was not granted by the host.
-	ErrEvaluateNotGranted = errors.New("expression evaluation is not granted for this session")
+	ErrEvaluateNotGranted    = errors.New("expression evaluation is not granted for this session")
+	ErrEvaluationChangedStop = errors.New("evaluation was sent but the stop changed")
 )
 
 // MaxWait caps how long a control call may wait for a stop.
@@ -97,16 +98,14 @@ func commandFor(action string) (string, bool) {
 	return "", false
 }
 
-// watermark captures the epoch and the channel that the next complete stop
-// closes. Both are read before the request is sent, so a stop that arrives
-// while the adapter answers cannot be lost.
-func (m *Manager) watermark(s *session) (uint64, chan struct{}) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if s.stopReady == nil {
-		s.stopReady = make(chan struct{})
-	}
-	return s.stopEpoch, s.stopReady
+// resumed requires m.mu. A successful resume can invalidate adapter IDs
+// without a corresponding continued event.
+func (s *session) resumed() {
+	s.stopEpoch++
+	s.snapshot.State = "running"
+	s.snapshot.StopEpoch = s.stopEpoch
+	s.snapshot.StopReason = ""
+	s.lastStop = nil
 }
 
 // ControlAndWait sends a control command and, unless asynchronous, blocks
@@ -120,28 +119,71 @@ func (m *Manager) ControlAndWait(ctx context.Context, c Control, w WaitOptions) 
 	if !ok {
 		return Snapshot{}, StopInfo{}, ErrDenied
 	}
-	s, unlock, err := m.lock(ctx, c)
+	s, unlock, err := m.lock(ctx, c, controlOperation)
 	if err != nil {
 		return Snapshot{}, StopInfo{}, err
 	}
-	defer unlock()
-	since, ready := m.watermark(s)
-	if _, err = m.request(ctx, s, command, map[string]any{"threadId": c.ThreadID}); err != nil {
+	m.mu.Lock()
+	since := s.stopEpoch
+	err = s.check(c, controlOperation)
+	if c.Host != nil && err == nil {
+		switch command {
+		case "configurationDone":
+			if s.snapshot.State != "configuring" {
+				err = ErrState
+			}
+		case "continue", "next", "stepIn", "stepOut":
+			if s.snapshot.State != "stopped" {
+				err = ErrState
+			}
+		case "pause":
+			if s.snapshot.State != "running" {
+				err = ErrState
+			}
+		}
+	}
+	m.mu.Unlock()
+	if err != nil {
+		unlock()
 		return Snapshot{}, StopInfo{}, err
 	}
-	// CORE-REQ-15: Advance configuring -> running once configurationDone succeeds (preserving any
-	// already-delivered stopped/terminated event).
-	if command == "configurationDone" {
-		m.mu.Lock()
+	release, err := c.Host.enter()
+	if err != nil {
+		unlock()
+		return Snapshot{}, StopInfo{}, err
+	}
+	m.mu.Lock()
+	if c.Host != nil && s.stopEpoch != since {
+		err = ErrStaleReference
+	} else {
+		err = s.check(c, controlOperation)
+	}
+	m.mu.Unlock()
+	if err == nil {
+		_, err = m.request(ctx, s, command, map[string]any{"threadId": c.ThreadID})
+	}
+	release()
+	if err != nil {
+		unlock()
+		return Snapshot{}, StopInfo{}, err
+	}
+	m.mu.Lock()
+	switch command {
+	case "configurationDone":
+		// CORE-REQ-15: no extra continue and no overwrite of a newer stop.
 		if s.snapshot.State == "configuring" {
 			s.snapshot.State = "running"
 		}
-		m.mu.Unlock()
+	case "continue", "next", "stepIn", "stepOut":
+		if s.stopEpoch == since && s.snapshot.State == "stopped" && s.adapter.MCPServer == "" {
+			s.resumed()
+		}
 	}
-	snapshot, err := m.Snapshot(c.SessionID, c.DebugID)
-	if err != nil {
-		return Snapshot{}, StopInfo{}, err
-	}
+	snapshot := s.view()
+	m.mu.Unlock()
+	// An accepted resume can now be paused or disconnected, even by a
+	// concurrent caller. The progress wait holds neither authority nor op.
+	unlock()
 	if w.Async {
 		return snapshot, StopInfo{Reason: "pending", ThreadID: snapshot.ThreadID, StopEpoch: snapshot.StopEpoch, State: snapshot.State}, nil
 	}
@@ -159,20 +201,29 @@ func (m *Manager) ControlAndWait(ctx context.Context, c Control, w WaitOptions) 
 		if s.lastStop != nil && s.lastStop.StopEpoch > since {
 			stop := *s.lastStop
 			stop.TopFrames = append([]FrameSummary(nil), s.lastStop.TopFrames...)
-			snapshot := s.snapshot
+			snapshot := s.view()
 			m.mu.Unlock()
 			return snapshot, stop, nil
 		}
-		ready = s.stopReady
+		ready := s.stopReady
+		snapshot = s.view()
 		m.mu.Unlock()
 		select {
 		case <-ready:
-		case <-wait.Done():
-			snapshot, snapErr := m.Snapshot(c.SessionID, c.DebugID)
-			if snapErr != nil {
-				return Snapshot{}, StopInfo{}, snapErr
+		case <-s.done:
+			m.mu.Lock()
+			snapshot = s.view()
+			stop := StopInfo{Reason: "terminated", State: snapshot.State, StopEpoch: snapshot.StopEpoch}
+			if s.lastStop != nil && s.lastStop.StopEpoch > since {
+				stop = *s.lastStop
 			}
-			if ctx.Err() != nil {
+			m.mu.Unlock()
+			return snapshot, stop, nil
+		case <-wait.Done():
+			m.mu.Lock()
+			snapshot = s.view()
+			m.mu.Unlock()
+			if ctx.Err() != nil && c.Host == nil {
 				return snapshot, StopInfo{}, ctx.Err()
 			}
 			return snapshot, StopInfo{Reason: "timeout", ThreadID: snapshot.ThreadID, StopEpoch: snapshot.StopEpoch, State: snapshot.State}, nil
@@ -186,7 +237,7 @@ func (m *Manager) SetExceptionBreakpoints(ctx context.Context, c Control, filter
 	if len(filters) > 16 {
 		return nil, ErrDenied
 	}
-	s, unlock, err := m.lock(ctx, c)
+	s, unlock, err := m.lock(ctx, c, controlOperation)
 	if err != nil {
 		return nil, err
 	}
@@ -204,6 +255,11 @@ func (m *Manager) SetExceptionBreakpoints(ctx context.Context, c Control, filter
 		}
 	}
 	out := map[string]any{"filters": filters, "supported": supported}
+	release, err := c.Host.enter()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	// The request replaces the adapter's filters, so an empty list must reach it
 	// to clear them; DAP sends it to every adapter that declared filters.
 	if len(supported) > 0 {
@@ -211,12 +267,16 @@ func (m *Manager) SetExceptionBreakpoints(ctx context.Context, c Control, filter
 		if err != nil {
 			return nil, err
 		}
-		if len(raw) > 0 {
+		if len(raw) > 0 && string(raw) != "null" {
 			if err = json.Unmarshal(raw, &out); err != nil {
 				return nil, err
 			}
 		}
-		out["filters"] = filters
+		// DAP need not echo filters. If an adapter does report a different
+		// applied set, the Host must not claim every requested filter stuck.
+		if c.Host == nil {
+			out["filters"] = filters
+		}
 		out["supported"] = supported
 	}
 	return boundJSON(mustMarshal(out), m.stopEpochOf(s)), nil
@@ -226,27 +286,26 @@ func (m *Manager) SetExceptionBreakpoints(ctx context.Context, c Control, filter
 // adapter to exit, then falls back to killing it. It reports which cleanup ran:
 // "disconnect", "detach" (an IDE-owned session) or "kill".
 func (m *Manager) Disconnect(ctx context.Context, c Control, terminateDebuggee bool) (Snapshot, string, error) {
-	s, err := m.lookup(c.SessionID, c.DebugID)
+	s, unlock, err := m.lock(ctx, c, disconnectOperation)
 	if err != nil {
 		return Snapshot{}, "", err
 	}
-	m.mu.Lock()
-	owner, alreadyClosed := s.snapshot.Owner, s.snapshot.State == "closed" || s.snapshot.State == "cleanup_failed"
-	m.mu.Unlock()
-	// Stopping is never an escalation, so a stale epoch is accepted for the
-	// session's owner; only another actor is refused.
-	if c.Actor != "human" && c.Actor != owner {
-		return Snapshot{}, "", ErrStale
+	release, err := c.Host.enter()
+	if err != nil {
+		unlock()
+		return Snapshot{}, "", err
 	}
-	if alreadyClosed {
-		m.mu.Lock()
-		snapshot := s.snapshot
+	m.mu.Lock()
+	if err = s.check(c, disconnectOperation); err != nil {
 		m.mu.Unlock()
-		return snapshot, "kill", nil
+		release()
+		unlock()
+		return Snapshot{}, "", err
 	}
-	m.mu.Lock()
 	s.closing = true
-	s.snapshot.State = "stopping"
+	if s.snapshot.State != "terminated" && s.snapshot.State != "lost" {
+		s.snapshot.State = "stopping"
+	}
 	m.mu.Unlock()
 	cleanup := "kill"
 	if s.adapter.MCPServer != "" {
@@ -255,18 +314,21 @@ func (m *Manager) Disconnect(ctx context.Context, c Control, terminateDebuggee b
 		request, cancel := context.WithTimeout(ctx, 2*time.Second)
 		if _, err := m.request(request, s, "disconnect", map[string]any{"terminateDebuggee": terminateDebuggee}); err == nil {
 			cleanup = "disconnect"
-			if s.process != nil {
-				select {
-				case <-s.process.Done():
-				case <-time.After(2 * time.Second):
-				}
-			}
 		}
 		cancel()
 	}
+	release()
+	if cleanup == "disconnect" {
+		select {
+		case <-s.process.Done():
+		case <-time.After(2 * time.Second):
+			cleanup = "kill"
+		}
+	}
+	unlock() // stopSession acquires the slot itself
 	err = m.stopSession(s)
 	m.mu.Lock()
-	snapshot := s.snapshot
+	snapshot := s.view()
 	m.mu.Unlock()
 	return snapshot, cleanup, err
 }
@@ -316,13 +378,16 @@ func (m *Manager) staleReference(s *session, frames bool, reference int) error {
 	return nil
 }
 
-func (m *Manager) recordReferences(s *session, frames bool, refs ...int) {
+func (m *Manager) recordReferences(s *session, epoch uint64, frames bool, refs ...int) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if epoch != s.stopEpoch {
+		return
+	}
 	epochs := s.minted(frames)
 	for _, ref := range refs {
 		if ref > 0 {
-			epochs[ref] = s.stopEpoch
+			epochs[ref] = epoch
 		}
 	}
 }

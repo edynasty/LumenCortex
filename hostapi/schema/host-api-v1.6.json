@@ -118,6 +118,189 @@
       ],
       "type": "object"
     },
+    "AgentDebugBoundary": {
+      "properties": {
+        "agent": {
+          "type": "string"
+        },
+        "denied": {
+          "type": "boolean"
+        },
+        "event": {
+          "type": "string"
+        },
+        "failed": {
+          "type": "boolean"
+        },
+        "step": {
+          "type": "integer"
+        },
+        "tool": {
+          "type": "string"
+        },
+        "toolCallId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "denied",
+        "event",
+        "failed",
+        "step"
+      ],
+      "type": "object"
+    },
+    "AgentDebugBreakpointSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "type": "string"
+        },
+        "conditions": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "event": {
+          "enum": [
+            "BeforeModelCall",
+            "AfterModelCall",
+            "BeforeToolCall",
+            "AfterToolCall",
+            "ToolFailure",
+            "PermissionDenied",
+            "BeforeSubagentStart",
+            "AfterSubagentEnd",
+            "WorkflowTransition",
+            "BeforeDelivery"
+          ],
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "once": {
+          "type": "boolean"
+        },
+        "tool": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "enabled",
+        "event",
+        "id"
+      ],
+      "type": "object"
+    },
+    "AgentDebugSnapshotView": {
+      "properties": {
+        "boundary": {
+          "$ref": "#/$defs/AgentDebugBoundary"
+        },
+        "events": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "string"
+        },
+        "runId": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "boundary",
+        "events",
+        "revision",
+        "state"
+      ],
+      "type": "object"
+    },
+    "AgentDebugStartIntent": {
+      "additionalProperties": false,
+      "properties": {
+        "continueFlag": {
+          "type": "boolean"
+        },
+        "deniedToolIds": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "effort": {
+          "type": "string"
+        },
+        "input": {
+          "type": "string"
+        },
+        "limits": {
+          "$ref": "#/$defs/ExecutionLimits"
+        },
+        "mode": {
+          "enum": [
+            "interactive",
+            "non_interactive"
+          ],
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "mode"
+      ],
+      "type": "object"
+    },
+    "AgentDebugStartOptions": {
+      "additionalProperties": false,
+      "properties": {
+        "breakpoints": {
+          "items": {
+            "$ref": "#/$defs/AgentDebugBreakpointSpec"
+          },
+          "type": "array"
+        },
+        "pauseOnStart": {
+          "type": "boolean"
+        }
+      },
+      "required": null,
+      "type": "object"
+    },
+    "AgentDebugWatchItem": {
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "sequence": {
+          "type": "string"
+        },
+        "snapshot": {
+          "$ref": "#/$defs/AgentDebugSnapshotView"
+        }
+      },
+      "required": [
+        "kind",
+        "sequence",
+        "snapshot"
+      ],
+      "type": "object"
+    },
     "ApprovalView": {
       "properties": {
         "actor": {
@@ -1239,6 +1422,989 @@
         "state",
         "wireProtocol",
         "workspaceCount"
+      ],
+      "type": "object"
+    },
+    "DebugAgentControlRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "pause",
+            "continue",
+            "step_agent",
+            "step_model",
+            "step_tool",
+            "step_turn",
+            "breakpoints",
+            "cancel"
+          ],
+          "type": "string"
+        },
+        "attachmentId": {
+          "type": "string"
+        },
+        "breakpoints": {
+          "items": {
+            "$ref": "#/$defs/AgentDebugBreakpointSpec"
+          },
+          "type": "array"
+        },
+        "revision": {
+          "pattern": "^[1-9][0-9]{0,19}$",
+          "type": "string"
+        },
+        "runId": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "action",
+        "attachmentId",
+        "revision",
+        "runId",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "DebugAgentSnapshotRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "attachmentId": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "attachmentId",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "DebugAgentStartRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "attachmentId": {
+          "type": "string"
+        },
+        "debug": {
+          "$ref": "#/$defs/AgentDebugStartOptions"
+        },
+        "intent": {
+          "$ref": "#/$defs/AgentDebugStartIntent"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "attachmentId",
+        "debug",
+        "intent",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "DebugAgentWatchRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "attachmentId": {
+          "type": "string"
+        },
+        "runId": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "attachmentId",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "DebugDAPAdapterView": {
+      "properties": {
+        "available": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "language": {
+          "type": "string"
+        },
+        "preset": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "available",
+        "id",
+        "language",
+        "preset"
+      ],
+      "type": "object"
+    },
+    "DebugDAPBreakpointSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "condition": {
+          "type": "string"
+        },
+        "hitCondition": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "line"
+      ],
+      "type": "object"
+    },
+    "DebugDAPBreakpointView": {
+      "properties": {
+        "line": {
+          "type": "integer"
+        },
+        "requestedLine": {
+          "type": "integer"
+        },
+        "verified": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "line",
+        "requestedLine",
+        "verified"
+      ],
+      "type": "object"
+    },
+    "DebugDAPBreakpointsResult": {
+      "properties": {
+        "breakpoints": {
+          "items": {
+            "$ref": "#/$defs/DebugDAPBreakpointView"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "breakpoints"
+      ],
+      "type": "object"
+    },
+    "DebugDAPControlAndWaitRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "configure",
+            "continue",
+            "pause",
+            "step_over",
+            "step_into",
+            "step_out",
+            "stop"
+          ],
+          "type": "string"
+        },
+        "async": {
+          "type": "boolean"
+        },
+        "attachmentId": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "target": {
+          "$ref": "#/$defs/DebugDAPRef"
+        },
+        "terminateDebuggee": {
+          "type": "boolean"
+        },
+        "threadId": {
+          "type": "integer"
+        },
+        "timeoutMs": {
+          "maximum": 30000,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "action",
+        "attachmentId",
+        "scope",
+        "target"
+      ],
+      "type": "object"
+    },
+    "DebugDAPControlWaitResult": {
+      "properties": {
+        "accepted": {
+          "type": "boolean"
+        },
+        "cleanup": {
+          "type": "string"
+        },
+        "exceptionId": {
+          "type": "string"
+        },
+        "session": {
+          "$ref": "#/$defs/DebugDAPSessionView"
+        },
+        "stopReason": {
+          "type": "string"
+        },
+        "terminateDebuggee": {
+          "type": "boolean"
+        },
+        "waitOutcome": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "accepted",
+        "session",
+        "waitOutcome"
+      ],
+      "type": "object"
+    },
+    "DebugDAPDiscoveryResult": {
+      "properties": {
+        "discover": {
+          "type": "boolean"
+        },
+        "effectiveOnNextOpen": {
+          "type": "boolean"
+        },
+        "revision": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "discover",
+        "effectiveOnNextOpen",
+        "revision"
+      ],
+      "type": "object"
+    },
+    "DebugDAPDiscoverySetRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "discover": {
+          "type": "boolean"
+        },
+        "expectedRevision": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "discover",
+        "expectedRevision"
+      ],
+      "type": "object"
+    },
+    "DebugDAPEvaluateRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "attachmentId": {
+          "type": "string"
+        },
+        "expression": {
+          "type": "string"
+        },
+        "frameId": {
+          "type": "integer"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "sideEffects": {
+          "type": "boolean"
+        },
+        "stopEpoch": {
+          "pattern": "^[1-9][0-9]{0,19}$",
+          "type": "string"
+        },
+        "target": {
+          "$ref": "#/$defs/DebugDAPRef"
+        }
+      },
+      "required": [
+        "attachmentId",
+        "expression",
+        "frameId",
+        "scope",
+        "sideEffects",
+        "stopEpoch",
+        "target"
+      ],
+      "type": "object"
+    },
+    "DebugDAPEvaluateResult": {
+      "properties": {
+        "omitted": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "string"
+        },
+        "stopEpoch": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        },
+        "variablesReference": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "omitted",
+        "result",
+        "stopEpoch",
+        "variablesReference"
+      ],
+      "type": "object"
+    },
+    "DebugDAPExceptionBreakpointsResult": {
+      "properties": {
+        "breakpoints": {
+          "items": {
+            "$ref": "#/$defs/DebugDAPBreakpointView"
+          },
+          "type": "array"
+        },
+        "filters": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "breakpoints",
+        "filters"
+      ],
+      "type": "object"
+    },
+    "DebugDAPFrame": {
+      "properties": {
+        "id": {
+          "type": "integer"
+        },
+        "line": {
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "line",
+        "name"
+      ],
+      "type": "object"
+    },
+    "DebugDAPGrantSetRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "allowAttach": {
+          "type": "boolean"
+        },
+        "allowEvaluate": {
+          "type": "boolean"
+        },
+        "attachmentId": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "allowAttach",
+        "allowEvaluate",
+        "attachmentId",
+        "enabled",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "DebugDAPGrantView": {
+      "properties": {
+        "allowAttach": {
+          "type": "boolean"
+        },
+        "allowEvaluate": {
+          "type": "boolean"
+        },
+        "enabled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "allowAttach",
+        "allowEvaluate",
+        "enabled"
+      ],
+      "type": "object"
+    },
+    "DebugDAPHostRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "attachmentId": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": null,
+      "type": "object"
+    },
+    "DebugDAPHostView": {
+      "properties": {
+        "adapters": {
+          "items": {
+            "$ref": "#/$defs/DebugDAPAdapterView"
+          },
+          "type": "array"
+        },
+        "discoverPreference": {
+          "type": "boolean"
+        },
+        "discoveryFailed": {
+          "type": "boolean"
+        },
+        "effectiveSource": {
+          "type": "string"
+        },
+        "environment": {
+          "type": "boolean"
+        },
+        "revision": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "adapters",
+        "discoverPreference",
+        "discoveryFailed",
+        "effectiveSource",
+        "environment",
+        "revision"
+      ],
+      "type": "object"
+    },
+    "DebugDAPInspectRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "attachmentId": {
+          "type": "string"
+        },
+        "count": {
+          "type": "integer"
+        },
+        "kind": {
+          "enum": [
+            "threads",
+            "stackTrace",
+            "scopes",
+            "variables"
+          ],
+          "type": "string"
+        },
+        "reference": {
+          "type": "integer"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "start": {
+          "type": "integer"
+        },
+        "stopEpoch": {
+          "pattern": "^[1-9][0-9]{0,19}$",
+          "type": "string"
+        },
+        "target": {
+          "$ref": "#/$defs/DebugDAPRef"
+        }
+      },
+      "required": [
+        "attachmentId",
+        "kind",
+        "scope",
+        "stopEpoch",
+        "target"
+      ],
+      "type": "object"
+    },
+    "DebugDAPInspectView": {
+      "properties": {
+        "omitted": {
+          "type": "boolean"
+        },
+        "scopes": {
+          "items": {
+            "$ref": "#/$defs/DebugDAPScope"
+          },
+          "type": "array"
+        },
+        "stackFrames": {
+          "items": {
+            "$ref": "#/$defs/DebugDAPFrame"
+          },
+          "type": "array"
+        },
+        "stopEpoch": {
+          "type": "string"
+        },
+        "threads": {
+          "items": {
+            "$ref": "#/$defs/DebugDAPThread"
+          },
+          "type": "array"
+        },
+        "totalFrames": {
+          "type": "integer"
+        },
+        "variables": {
+          "items": {
+            "$ref": "#/$defs/DebugDAPVariable"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "omitted",
+        "scopes",
+        "stackFrames",
+        "stopEpoch",
+        "threads",
+        "variables"
+      ],
+      "type": "object"
+    },
+    "DebugDAPOutputItem": {
+      "properties": {
+        "dataBase64": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "nextOffset": {
+          "type": "string"
+        },
+        "offset": {
+          "type": "string"
+        },
+        "omissionVisible": {
+          "type": "boolean"
+        },
+        "state": {
+          "type": "string"
+        },
+        "target": {
+          "$ref": "#/$defs/DebugDAPRef"
+        }
+      },
+      "required": [
+        "kind",
+        "nextOffset",
+        "offset",
+        "omissionVisible",
+        "target"
+      ],
+      "type": "object"
+    },
+    "DebugDAPOutputRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "attachmentId": {
+          "type": "string"
+        },
+        "offset": {
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "target": {
+          "$ref": "#/$defs/DebugDAPRef"
+        }
+      },
+      "required": [
+        "attachmentId",
+        "offset",
+        "scope",
+        "target"
+      ],
+      "type": "object"
+    },
+    "DebugDAPRef": {
+      "additionalProperties": false,
+      "properties": {
+        "controlEpoch": {
+          "pattern": "^[1-9][0-9]{0,19}$",
+          "type": "string"
+        },
+        "debugId": {
+          "type": "string"
+        },
+        "serverInstanceId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "controlEpoch",
+        "debugId",
+        "serverInstanceId"
+      ],
+      "type": "object"
+    },
+    "DebugDAPScope": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "variablesReference": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "variablesReference"
+      ],
+      "type": "object"
+    },
+    "DebugDAPSessionView": {
+      "properties": {
+        "adapterId": {
+          "type": "string"
+        },
+        "exceptionFilters": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "firstOffset": {
+          "type": "string"
+        },
+        "nextOffset": {
+          "type": "string"
+        },
+        "owner": {
+          "type": "string"
+        },
+        "runId": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "stopEpoch": {
+          "type": "string"
+        },
+        "stopReason": {
+          "type": "string"
+        },
+        "target": {
+          "$ref": "#/$defs/DebugDAPRef"
+        },
+        "threadId": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "adapterId",
+        "exceptionFilters",
+        "firstOffset",
+        "nextOffset",
+        "owner",
+        "state",
+        "stopEpoch",
+        "target"
+      ],
+      "type": "object"
+    },
+    "DebugDAPSetBreakpointsRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "attachmentId": {
+          "type": "string"
+        },
+        "breakpoints": {
+          "items": {
+            "$ref": "#/$defs/DebugDAPBreakpointSpec"
+          },
+          "type": "array"
+        },
+        "path": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "target": {
+          "$ref": "#/$defs/DebugDAPRef"
+        }
+      },
+      "required": [
+        "attachmentId",
+        "breakpoints",
+        "path",
+        "scope",
+        "target"
+      ],
+      "type": "object"
+    },
+    "DebugDAPSetExceptionBreakpointsRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "attachmentId": {
+          "type": "string"
+        },
+        "filters": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "target": {
+          "$ref": "#/$defs/DebugDAPRef"
+        }
+      },
+      "required": [
+        "attachmentId",
+        "filters",
+        "scope",
+        "target"
+      ],
+      "type": "object"
+    },
+    "DebugDAPStartRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "adapterId": {
+          "type": "string"
+        },
+        "args": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "attachmentId": {
+          "type": "string"
+        },
+        "prepareForAttach": {
+          "type": "boolean"
+        },
+        "program": {
+          "type": "string"
+        },
+        "runId": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "adapterId",
+        "attachmentId",
+        "program",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "DebugDAPStateRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "attachmentId": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "attachmentId",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "DebugDAPStateView": {
+      "properties": {
+        "adapters": {
+          "items": {
+            "$ref": "#/$defs/DebugDAPAdapterView"
+          },
+          "type": "array"
+        },
+        "grant": {
+          "$ref": "#/$defs/DebugDAPGrantView"
+        },
+        "sessions": {
+          "items": {
+            "$ref": "#/$defs/DebugDAPSessionView"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "adapters",
+        "grant",
+        "sessions"
+      ],
+      "type": "object"
+    },
+    "DebugDAPStopRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "attachmentId": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "target": {
+          "$ref": "#/$defs/DebugDAPRef"
+        },
+        "terminateDebuggee": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "attachmentId",
+        "scope",
+        "target",
+        "terminateDebuggee"
+      ],
+      "type": "object"
+    },
+    "DebugDAPStopResult": {
+      "properties": {
+        "adapterState": {
+          "type": "string"
+        },
+        "cleanup": {
+          "type": "string"
+        },
+        "session": {
+          "$ref": "#/$defs/DebugDAPSessionView"
+        },
+        "targetOutcome": {
+          "type": "string"
+        },
+        "terminateDebuggee": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "adapterState",
+        "cleanup",
+        "session",
+        "targetOutcome",
+        "terminateDebuggee"
+      ],
+      "type": "object"
+    },
+    "DebugDAPTakeoverRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "attachmentId": {
+          "type": "string"
+        },
+        "owner": {
+          "enum": [
+            "human",
+            "agent"
+          ],
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "target": {
+          "$ref": "#/$defs/DebugDAPRef"
+        }
+      },
+      "required": [
+        "attachmentId",
+        "owner",
+        "scope",
+        "target"
+      ],
+      "type": "object"
+    },
+    "DebugDAPThread": {
+      "properties": {
+        "id": {
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "type": "object"
+    },
+    "DebugDAPVariable": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        },
+        "variablesReference": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "value",
+        "variablesReference"
       ],
       "type": "object"
     },
@@ -2630,6 +3796,416 @@
       ],
       "type": "object"
     },
+    "MCPConfigMaskedValue": {
+      "properties": {
+        "masked": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "masked"
+      ],
+      "type": "object"
+    },
+    "MCPConfigPersisted": {
+      "properties": {
+        "configGeneration": {
+          "type": "string"
+        },
+        "digest": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "configGeneration",
+        "digest"
+      ],
+      "type": "object"
+    },
+    "MCPConfigReconciledWorkspace": {
+      "properties": {
+        "degraded": {
+          "type": "boolean"
+        },
+        "workspaceId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "degraded",
+        "workspaceId"
+      ],
+      "type": "object"
+    },
+    "MCPConfigRecordDeleteRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "attachmentId": {
+          "type": "string"
+        },
+        "expectedDigest": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "scopeKind": {
+          "enum": [
+            "global",
+            "workspace"
+          ],
+          "type": "string"
+        },
+        "serverId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "expectedDigest",
+        "scopeKind",
+        "serverId"
+      ],
+      "type": "object"
+    },
+    "MCPConfigRecordMutationResult": {
+      "properties": {
+        "persisted": {
+          "$ref": "#/$defs/MCPConfigPersisted"
+        },
+        "reload": {
+          "$ref": "#/$defs/MCPConfigReload"
+        }
+      },
+      "required": [
+        "persisted",
+        "reload"
+      ],
+      "type": "object"
+    },
+    "MCPConfigRecordPatch": {
+      "additionalProperties": false,
+      "properties": {
+        "args": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "callTimeoutSeconds": {
+          "type": "integer"
+        },
+        "command": {
+          "type": "string"
+        },
+        "disabled": {
+          "type": "boolean"
+        },
+        "env": {
+          "additionalProperties": {
+            "$ref": "#/$defs/MCPConfigSecretPatch"
+          },
+          "type": "object"
+        },
+        "headers": {
+          "additionalProperties": {
+            "$ref": "#/$defs/MCPConfigSecretPatch"
+          },
+          "type": "object"
+        },
+        "hostOnly": {
+          "type": "boolean"
+        },
+        "idleTimeoutSeconds": {
+          "type": "integer"
+        },
+        "include": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "maxConcurrentCalls": {
+          "type": "integer"
+        },
+        "maxResultBytes": {
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "protocolMode": {
+          "type": "string"
+        },
+        "removeSession": {
+          "type": "boolean"
+        },
+        "serverId": {
+          "type": "string"
+        },
+        "session": {
+          "$ref": "#/$defs/MCPConfigSession"
+        },
+        "template": {
+          "type": "string"
+        },
+        "tools": {
+          "additionalProperties": {
+            "$ref": "#/$defs/MCPConfigTool"
+          },
+          "type": "object"
+        },
+        "transport": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "serverId"
+      ],
+      "type": "object"
+    },
+    "MCPConfigRecordUpsertRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "attachmentId": {
+          "type": "string"
+        },
+        "expectedDigest": {
+          "type": "string"
+        },
+        "record": {
+          "$ref": "#/$defs/MCPConfigRecordPatch"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "scopeKind": {
+          "enum": [
+            "global",
+            "workspace"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "expectedDigest",
+        "record",
+        "scopeKind"
+      ],
+      "type": "object"
+    },
+    "MCPConfigRecordView": {
+      "properties": {
+        "argsMasked": {
+          "type": "boolean"
+        },
+        "blockedByTrust": {
+          "type": "boolean"
+        },
+        "commandMasked": {
+          "type": "boolean"
+        },
+        "disabled": {
+          "type": "boolean"
+        },
+        "effectiveScope": {
+          "type": "string"
+        },
+        "env": {
+          "additionalProperties": {
+            "$ref": "#/$defs/MCPConfigMaskedValue"
+          },
+          "type": "object"
+        },
+        "headers": {
+          "additionalProperties": {
+            "$ref": "#/$defs/MCPConfigMaskedValue"
+          },
+          "type": "object"
+        },
+        "hostOnly": {
+          "type": "boolean"
+        },
+        "include": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "protocolMode": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "string"
+        },
+        "serverId": {
+          "type": "string"
+        },
+        "session": {
+          "$ref": "#/$defs/MCPConfigSession"
+        },
+        "shadowed": {
+          "type": "boolean"
+        },
+        "tools": {
+          "additionalProperties": {
+            "$ref": "#/$defs/MCPConfigTool"
+          },
+          "type": "object"
+        },
+        "transport": {
+          "type": "string"
+        },
+        "urlMasked": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "argsMasked",
+        "blockedByTrust",
+        "commandMasked",
+        "disabled",
+        "effectiveScope",
+        "env",
+        "headers",
+        "hostOnly",
+        "include",
+        "protocolMode",
+        "scope",
+        "serverId",
+        "shadowed",
+        "tools",
+        "transport",
+        "urlMasked"
+      ],
+      "type": "object"
+    },
+    "MCPConfigReload": {
+      "properties": {
+        "reconciledWorkspaces": {
+          "items": {
+            "$ref": "#/$defs/MCPConfigReconciledWorkspace"
+          },
+          "type": "array"
+        },
+        "required": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "reconciledWorkspaces",
+        "required"
+      ],
+      "type": "object"
+    },
+    "MCPConfigScopeGetRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "attachmentId": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "scopeKind": {
+          "enum": [
+            "global",
+            "workspace",
+            "effective"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "scopeKind"
+      ],
+      "type": "object"
+    },
+    "MCPConfigScopeView": {
+      "properties": {
+        "configGeneration": {
+          "type": "string"
+        },
+        "records": {
+          "items": {
+            "$ref": "#/$defs/MCPConfigRecordView"
+          },
+          "type": "array"
+        },
+        "scopeDigest": {
+          "type": "string"
+        },
+        "scopeKind": {
+          "type": "string"
+        },
+        "scopeRevision": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "configGeneration",
+        "records",
+        "scopeDigest",
+        "scopeKind",
+        "scopeRevision"
+      ],
+      "type": "object"
+    },
+    "MCPConfigSecretPatch": {
+      "additionalProperties": false,
+      "properties": {
+        "preserveExisting": {
+          "type": "boolean"
+        },
+        "remove": {
+          "type": "boolean"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": null,
+      "type": "object"
+    },
+    "MCPConfigSession": {
+      "additionalProperties": false,
+      "properties": {
+        "argument": {
+          "type": "string"
+        },
+        "sessionIdField": {
+          "type": "string"
+        },
+        "startTool": {
+          "type": "string"
+        },
+        "stopArgument": {
+          "type": "string"
+        },
+        "stopTool": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "argument"
+      ],
+      "type": "object"
+    },
+    "MCPConfigTool": {
+      "additionalProperties": false,
+      "properties": {
+        "permission": {
+          "type": "string"
+        }
+      },
+      "required": null,
+      "type": "object"
+    },
     "MCPConfigUpdateRequest": {
       "additionalProperties": false,
       "properties": {
@@ -2673,6 +4249,248 @@
         "digest",
         "scopeKind",
         "servers"
+      ],
+      "type": "object"
+    },
+    "MCPLiveRefreshResult": {
+      "properties": {
+        "status": {
+          "$ref": "#/$defs/MCPLiveStatusView"
+        },
+        "tools": {
+          "items": {
+            "$ref": "#/$defs/MCPLiveToolView"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "status",
+        "tools"
+      ],
+      "type": "object"
+    },
+    "MCPLiveRefreshToolsRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "attachmentId": {
+          "type": "string"
+        },
+        "expectedInstanceGeneration": {
+          "pattern": "^[1-9][0-9]{0,19}$",
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "serverId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "attachmentId",
+        "scope",
+        "serverId"
+      ],
+      "type": "object"
+    },
+    "MCPLiveStartRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "attachmentId": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "serverId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "attachmentId",
+        "scope",
+        "serverId"
+      ],
+      "type": "object"
+    },
+    "MCPLiveStatusView": {
+      "properties": {
+        "blockedByTrust": {
+          "type": "boolean"
+        },
+        "catalogGeneration": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "instanceGeneration": {
+          "type": "string"
+        },
+        "running": {
+          "type": "boolean"
+        },
+        "scope": {
+          "type": "string"
+        },
+        "serverId": {
+          "type": "string"
+        },
+        "tools": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "blockedByTrust",
+        "catalogGeneration",
+        "enabled",
+        "instanceGeneration",
+        "running",
+        "scope",
+        "serverId",
+        "tools"
+      ],
+      "type": "object"
+    },
+    "MCPLiveStatusesRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "attachmentId": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "attachmentId",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "MCPLiveStatusesView": {
+      "properties": {
+        "servers": {
+          "items": {
+            "$ref": "#/$defs/MCPLiveStatusView"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "servers"
+      ],
+      "type": "object"
+    },
+    "MCPLiveStopRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "attachmentId": {
+          "type": "string"
+        },
+        "expectedInstanceGeneration": {
+          "pattern": "^[1-9][0-9]{0,19}$",
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "serverId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "attachmentId",
+        "scope",
+        "serverId"
+      ],
+      "type": "object"
+    },
+    "MCPLiveStopResult": {
+      "properties": {
+        "instanceGeneration": {
+          "type": "string"
+        },
+        "serverId": {
+          "type": "string"
+        },
+        "stopped": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "instanceGeneration",
+        "serverId",
+        "stopped"
+      ],
+      "type": "object"
+    },
+    "MCPLiveToolView": {
+      "properties": {
+        "available": {
+          "type": "boolean"
+        },
+        "catalogGeneration": {
+          "type": "string"
+        },
+        "instanceGeneration": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "readOnly": {
+          "type": "boolean"
+        },
+        "scope": {
+          "type": "string"
+        },
+        "serverId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "available",
+        "catalogGeneration",
+        "instanceGeneration",
+        "name",
+        "readOnly",
+        "scope",
+        "serverId"
+      ],
+      "type": "object"
+    },
+    "MCPLiveToolsRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "attachmentId": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "serverId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "attachmentId",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "MCPLiveToolsView": {
+      "properties": {
+        "tools": {
+          "items": {
+            "$ref": "#/$defs/MCPLiveToolView"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "tools"
       ],
       "type": "object"
     },
@@ -2999,6 +4817,21 @@
       ],
       "type": "object"
     },
+    "PluginActionView": {
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "kind"
+      ],
+      "type": "object"
+    },
     "PluginCatalogView": {
       "properties": {
         "pluginApiVersion": {
@@ -3018,6 +4851,86 @@
         "pluginApiVersion",
         "plugins",
         "stateReadable"
+      ],
+      "type": "object"
+    },
+    "PluginContributionView": {
+      "properties": {
+        "actions": {
+          "items": {
+            "$ref": "#/$defs/PluginActionView"
+          },
+          "type": "array"
+        },
+        "available": {
+          "type": "boolean"
+        },
+        "contributionApiVersion": {
+          "type": "integer"
+        },
+        "contributionId": {
+          "type": "string"
+        },
+        "pluginId": {
+          "type": "string"
+        },
+        "pluginInstanceGeneration": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "renderer": {
+          "type": "string"
+        },
+        "requiredContributionVersion": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "actions",
+        "available",
+        "contributionApiVersion",
+        "contributionId",
+        "pluginId",
+        "pluginInstanceGeneration",
+        "renderer",
+        "requiredContributionVersion"
+      ],
+      "type": "object"
+    },
+    "PluginRuntimeView": {
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "failures": {
+          "type": "integer"
+        },
+        "instanceGeneration": {
+          "type": "string"
+        },
+        "leasedHandles": {
+          "type": "integer"
+        },
+        "pending": {
+          "type": "boolean"
+        },
+        "pluginId": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "enabled",
+        "failures",
+        "instanceGeneration",
+        "leasedHandles",
+        "pending",
+        "pluginId",
+        "state"
       ],
       "type": "object"
     },
@@ -3093,6 +5006,163 @@
       ],
       "type": "object"
     },
+    "PluginsDeclarativeActionRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "actionId": {
+          "type": "string"
+        },
+        "attachmentId": {
+          "type": "string"
+        },
+        "contributionId": {
+          "type": "string"
+        },
+        "params": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "pluginId": {
+          "type": "string"
+        },
+        "pluginInstanceGeneration": {
+          "pattern": "^[1-9][0-9]{0,19}$",
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "actionId",
+        "attachmentId",
+        "contributionId",
+        "pluginId",
+        "pluginInstanceGeneration",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "PluginsDeclarativeActionResult": {
+      "properties": {
+        "applied": {
+          "type": "boolean"
+        },
+        "pluginInstanceGeneration": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "applied",
+        "pluginInstanceGeneration"
+      ],
+      "type": "object"
+    },
+    "PluginsDeclarativeCatalogRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "attachmentId": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "attachmentId",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "PluginsDeclarativeCatalogView": {
+      "properties": {
+        "contributions": {
+          "items": {
+            "$ref": "#/$defs/PluginContributionView"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "contributions"
+      ],
+      "type": "object"
+    },
+    "PluginsDeclarativeDataRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "actionId": {
+          "type": "string"
+        },
+        "attachmentId": {
+          "type": "string"
+        },
+        "contributionId": {
+          "type": "string"
+        },
+        "cursor": {
+          "type": "string"
+        },
+        "limit": {
+          "maximum": 200,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pluginId": {
+          "type": "string"
+        },
+        "pluginInstanceGeneration": {
+          "pattern": "^[1-9][0-9]{0,19}$",
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "actionId",
+        "attachmentId",
+        "contributionId",
+        "pluginId",
+        "pluginInstanceGeneration",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "PluginsDeclarativeDataView": {
+      "properties": {
+        "complete": {
+          "type": "boolean"
+        },
+        "nextCursor": {
+          "type": "string"
+        },
+        "omitted": {
+          "type": "boolean"
+        },
+        "pluginInstanceGeneration": {
+          "type": "string"
+        },
+        "rows": {
+          "items": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "complete",
+        "omitted",
+        "pluginInstanceGeneration",
+        "rows"
+      ],
+      "type": "object"
+    },
     "PluginsDesiredUpdateRequest": {
       "additionalProperties": false,
       "properties": {
@@ -3152,6 +5222,40 @@
       },
       "required": [
         "scope"
+      ],
+      "type": "object"
+    },
+    "PluginsRuntimeStatusRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "attachmentId": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "attachmentId",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "PluginsRuntimeStatusView": {
+      "properties": {
+        "observedGeneration": {
+          "type": "string"
+        },
+        "plugins": {
+          "items": {
+            "$ref": "#/$defs/PluginRuntimeView"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "observedGeneration",
+        "plugins"
       ],
       "type": "object"
     },
@@ -4593,6 +6697,321 @@
         "env",
         "sessionId",
         "setDigest"
+      ],
+      "type": "object"
+    },
+    "SessionImportChildView": {
+      "properties": {
+        "aborted": {
+          "type": "boolean"
+        },
+        "rows": {
+          "type": "integer"
+        },
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "aborted",
+        "rows",
+        "sessionId"
+      ],
+      "type": "object"
+    },
+    "SessionImportCommitRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "attachmentId": {
+          "type": "string"
+        },
+        "entryId": {
+          "type": "string"
+        },
+        "expectedSha256": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "source": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "attachmentId",
+        "entryId",
+        "scope",
+        "source"
+      ],
+      "type": "object"
+    },
+    "SessionImportCommitResult": {
+      "properties": {
+        "alreadyImported": {
+          "type": "boolean"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "sessions": {
+          "type": "integer"
+        },
+        "sourceChanged": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "alreadyImported",
+        "sessionId",
+        "sessions",
+        "sourceChanged"
+      ],
+      "type": "object"
+    },
+    "SessionImportEntryView": {
+      "properties": {
+        "alreadyImported": {
+          "type": "boolean"
+        },
+        "children": {
+          "type": "integer"
+        },
+        "entryId": {
+          "type": "string"
+        },
+        "sourceChanged": {
+          "type": "boolean"
+        },
+        "title": {
+          "type": "string"
+        },
+        "workspaceMatch": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "alreadyImported",
+        "children",
+        "entryId",
+        "sourceChanged",
+        "workspaceMatch"
+      ],
+      "type": "object"
+    },
+    "SessionImportListRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "all": {
+          "type": "boolean"
+        },
+        "attachmentId": {
+          "type": "string"
+        },
+        "cursor": {
+          "type": "string"
+        },
+        "limit": {
+          "maximum": 200,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "query": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "source": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "attachmentId",
+        "scope",
+        "source"
+      ],
+      "type": "object"
+    },
+    "SessionImportListView": {
+      "properties": {
+        "complete": {
+          "type": "boolean"
+        },
+        "entries": {
+          "items": {
+            "$ref": "#/$defs/SessionImportEntryView"
+          },
+          "type": "array"
+        },
+        "nextCursor": {
+          "type": "string"
+        },
+        "omitted": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "complete",
+        "entries",
+        "omitted"
+      ],
+      "type": "object"
+    },
+    "SessionImportPreviewRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "attachmentId": {
+          "type": "string"
+        },
+        "entryId": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "source": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "attachmentId",
+        "entryId",
+        "scope",
+        "source"
+      ],
+      "type": "object"
+    },
+    "SessionImportPreviewView": {
+      "properties": {
+        "alreadyImported": {
+          "type": "boolean"
+        },
+        "children": {
+          "items": {
+            "$ref": "#/$defs/SessionImportChildView"
+          },
+          "type": "array"
+        },
+        "childrenSkipped": {
+          "type": "integer"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "sourceChanged": {
+          "type": "boolean"
+        },
+        "stats": {
+          "$ref": "#/$defs/SessionImportStats"
+        },
+        "warnings": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "alreadyImported",
+        "children",
+        "childrenSkipped",
+        "sessionId",
+        "sha256",
+        "sourceChanged",
+        "stats",
+        "warnings"
+      ],
+      "type": "object"
+    },
+    "SessionImportSourceView": {
+      "properties": {
+        "available": {
+          "type": "boolean"
+        },
+        "converter": {
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "available",
+        "converter",
+        "id",
+        "name"
+      ],
+      "type": "object"
+    },
+    "SessionImportSourcesRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "attachmentId": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "attachmentId",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "SessionImportSourcesView": {
+      "properties": {
+        "sources": {
+          "items": {
+            "$ref": "#/$defs/SessionImportSourceView"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "sources"
+      ],
+      "type": "object"
+    },
+    "SessionImportStats": {
+      "properties": {
+        "assistantMessages": {
+          "type": "integer"
+        },
+        "markers": {
+          "type": "integer"
+        },
+        "notices": {
+          "type": "integer"
+        },
+        "rows": {
+          "type": "integer"
+        },
+        "toolCalls": {
+          "type": "integer"
+        },
+        "toolResults": {
+          "type": "integer"
+        },
+        "userMessages": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "assistantMessages",
+        "markers",
+        "notices",
+        "rows",
+        "toolCalls",
+        "toolResults",
+        "userMessages"
       ],
       "type": "object"
     },
@@ -8835,6 +11254,13 @@
       "credentials.write.v1",
       "daemon.admin.v1",
       "daemon.detach.v1",
+      "debug.agent.control.v1",
+      "debug.agent.read.v1",
+      "debug.agent.start.v1",
+      "debug.dap.admin.v1",
+      "debug.dap.control.v1",
+      "debug.dap.evaluate.v1",
+      "debug.dap.v1",
       "events.session.detail.v1",
       "events.session.history.v1",
       "events.session.query.v1",
@@ -8865,8 +11291,12 @@
       "jobs.read.v1",
       "lsp.manage.v1",
       "lsp.v1",
+      "mcp.live.manage.v1",
+      "mcp.live.read.v1",
       "plugins.catalog.detail.v1",
       "plugins.catalog.v1",
+      "plugins.declarative.v1",
+      "plugins.manage.v1",
       "recovery.native-child.authorize.v1",
       "recovery.native-child.inspect.v1",
       "recovery.native-child.read.v1",
@@ -8879,6 +11309,8 @@
       "sessions.context.window.v1",
       "sessions.delete.confirm.v1",
       "sessions.delete.v1",
+      "sessions.import.read.v1",
+      "sessions.import.write.v1",
       "sessions.membership.confirm.v1",
       "sessions.message-views.read.v1",
       "sessions.read.v1",
@@ -8908,18 +11340,6 @@
       {
         "name": "cognitive.v1",
         "reason": "not in Host API v1"
-      },
-      {
-        "name": "debug.dap.v1",
-        "reason": "HP-P4: DAP lifecycle"
-      },
-      {
-        "name": "plugins.declarative.v1",
-        "reason": "HP-P4: declarative plugin contributions"
-      },
-      {
-        "name": "plugins.manage.v1",
-        "reason": "HP-P4: plugin lifecycle"
       },
       {
         "name": "tasks.state.edit.v1",
@@ -10105,6 +12525,303 @@
       "capability": "lsp.v1",
       "request": "LSPWatchRequest",
       "response": "LSPWatchItem",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "debug.dap.host",
+      "kind": "query",
+      "capability": "debug.dap.v1",
+      "request": "DebugDAPHostRequest",
+      "response": "DebugDAPHostView",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "debug.dap.discovery.set",
+      "kind": "command",
+      "capability": "debug.dap.admin.v1",
+      "request": "DebugDAPDiscoverySetRequest",
+      "response": "DebugDAPDiscoveryResult",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "debug.dap.grant.set",
+      "kind": "command",
+      "capability": "debug.dap.admin.v1",
+      "request": "DebugDAPGrantSetRequest",
+      "response": "DebugDAPGrantView",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "debug.dap.state",
+      "kind": "query",
+      "capability": "debug.dap.v1",
+      "request": "DebugDAPStateRequest",
+      "response": "DebugDAPStateView",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "debug.dap.start",
+      "kind": "command",
+      "capability": "debug.dap.control.v1",
+      "request": "DebugDAPStartRequest",
+      "response": "DebugDAPSessionView",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "debug.dap.controlAndWait",
+      "kind": "command",
+      "capability": "debug.dap.control.v1",
+      "request": "DebugDAPControlAndWaitRequest",
+      "response": "DebugDAPControlWaitResult",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "debug.dap.stop",
+      "kind": "command",
+      "capability": "debug.dap.control.v1",
+      "request": "DebugDAPStopRequest",
+      "response": "DebugDAPStopResult",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "debug.dap.takeover",
+      "kind": "command",
+      "capability": "debug.dap.control.v1",
+      "request": "DebugDAPTakeoverRequest",
+      "response": "DebugDAPSessionView",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "debug.dap.breakpoints.set",
+      "kind": "command",
+      "capability": "debug.dap.control.v1",
+      "request": "DebugDAPSetBreakpointsRequest",
+      "response": "DebugDAPBreakpointsResult",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "debug.dap.exceptionBreakpoints.set",
+      "kind": "command",
+      "capability": "debug.dap.control.v1",
+      "request": "DebugDAPSetExceptionBreakpointsRequest",
+      "response": "DebugDAPExceptionBreakpointsResult",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "debug.dap.inspect",
+      "kind": "query",
+      "capability": "debug.dap.v1",
+      "request": "DebugDAPInspectRequest",
+      "response": "DebugDAPInspectView",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "debug.dap.evaluate",
+      "kind": "command",
+      "capability": "debug.dap.evaluate.v1",
+      "request": "DebugDAPEvaluateRequest",
+      "response": "DebugDAPEvaluateResult",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "debug.dap.output",
+      "kind": "stream",
+      "capability": "debug.dap.v1",
+      "request": "DebugDAPOutputRequest",
+      "response": "DebugDAPOutputItem",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "debug.agent.start",
+      "kind": "command",
+      "capability": "debug.agent.start.v1",
+      "request": "DebugAgentStartRequest",
+      "response": "CommandReceipt",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "debug.agent.snapshot",
+      "kind": "query",
+      "capability": "debug.agent.read.v1",
+      "request": "DebugAgentSnapshotRequest",
+      "response": "AgentDebugSnapshotView",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "debug.agent.control",
+      "kind": "command",
+      "capability": "debug.agent.control.v1",
+      "request": "DebugAgentControlRequest",
+      "response": "AgentDebugSnapshotView",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "debug.agent.watch",
+      "kind": "stream",
+      "capability": "debug.agent.read.v1",
+      "request": "DebugAgentWatchRequest",
+      "response": "AgentDebugWatchItem",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "plugins.runtime.status",
+      "kind": "query",
+      "capability": "plugins.manage.v1",
+      "request": "PluginsRuntimeStatusRequest",
+      "response": "PluginsRuntimeStatusView",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "plugins.declarative.catalog",
+      "kind": "query",
+      "capability": "plugins.declarative.v1",
+      "request": "PluginsDeclarativeCatalogRequest",
+      "response": "PluginsDeclarativeCatalogView",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "plugins.declarative.data",
+      "kind": "query",
+      "capability": "plugins.declarative.v1",
+      "request": "PluginsDeclarativeDataRequest",
+      "response": "PluginsDeclarativeDataView",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "plugins.declarative.action",
+      "kind": "command",
+      "capability": "plugins.declarative.v1",
+      "request": "PluginsDeclarativeActionRequest",
+      "response": "PluginsDeclarativeActionResult",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "mcp.config.scope.get",
+      "kind": "query",
+      "capability": "configuration.v1",
+      "request": "MCPConfigScopeGetRequest",
+      "response": "MCPConfigScopeView",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "mcp.config.record.upsert",
+      "kind": "command",
+      "capability": "config.mcp.write.v1",
+      "request": "MCPConfigRecordUpsertRequest",
+      "response": "MCPConfigRecordMutationResult",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "mcp.config.record.delete",
+      "kind": "command",
+      "capability": "config.mcp.write.v1",
+      "request": "MCPConfigRecordDeleteRequest",
+      "response": "MCPConfigRecordMutationResult",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "mcp.live.statuses",
+      "kind": "query",
+      "capability": "mcp.live.read.v1",
+      "request": "MCPLiveStatusesRequest",
+      "response": "MCPLiveStatusesView",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "mcp.live.tools",
+      "kind": "query",
+      "capability": "mcp.live.read.v1",
+      "request": "MCPLiveToolsRequest",
+      "response": "MCPLiveToolsView",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "mcp.live.refreshTools",
+      "kind": "command",
+      "capability": "mcp.live.manage.v1",
+      "request": "MCPLiveRefreshToolsRequest",
+      "response": "MCPLiveRefreshResult",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "mcp.live.start",
+      "kind": "command",
+      "capability": "mcp.live.manage.v1",
+      "request": "MCPLiveStartRequest",
+      "response": "MCPLiveStatusView",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "mcp.live.stop",
+      "kind": "command",
+      "capability": "mcp.live.manage.v1",
+      "request": "MCPLiveStopRequest",
+      "response": "MCPLiveStopResult",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "sessions.import.sources",
+      "kind": "query",
+      "capability": "sessions.import.read.v1",
+      "request": "SessionImportSourcesRequest",
+      "response": "SessionImportSourcesView",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "sessions.import.list",
+      "kind": "query",
+      "capability": "sessions.import.read.v1",
+      "request": "SessionImportListRequest",
+      "response": "SessionImportListView",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "sessions.import.preview",
+      "kind": "query",
+      "capability": "sessions.import.read.v1",
+      "request": "SessionImportPreviewRequest",
+      "response": "SessionImportPreviewView",
+      "idempotent": true,
+      "since": "1.6"
+    },
+    {
+      "name": "sessions.import.commit",
+      "kind": "command",
+      "capability": "sessions.import.write.v1",
+      "request": "SessionImportCommitRequest",
+      "response": "SessionImportCommitResult",
       "idempotent": true,
       "since": "1.6"
     }

@@ -623,7 +623,14 @@ func durableToPublicReceipt(rec session.HostCommandReceipt) hostapi.CommandRecei
 	if rec.Disposition == session.HostDispositionOutcomeUnknown && out.Phase == hostapi.PhaseSettled && out.Outcome == "" {
 		out.Outcome = hostapi.OutcomeUnknown
 	}
-	if rec.Method == hostapi.MethodStartIntent || rec.Method == hostapi.MethodStartExecution {
+	if rec.Method == hostapi.MethodDebugAgentStart {
+		if proof, ok := p4ProofBinding(rec); ok && len(proof.Reply) > 0 {
+			var effective hostapi.EffectiveIntent
+			if json.Unmarshal(proof.Reply, &effective) == nil && effective.Mode != "" {
+				out.EffectiveIntent = &effective
+			}
+		}
+	} else if rec.Method == hostapi.MethodStartIntent || rec.Method == hostapi.MethodStartExecution {
 		if rec.ResultJSON != "" {
 			var eff hostapi.EffectiveIntent
 			if json.Unmarshal([]byte(rec.ResultJSON), &eff) == nil && eff.Mode != "" {
@@ -656,7 +663,9 @@ func (h *callEnv) durableStartHost(
 	if err != nil {
 		return hostapi.CommandReceipt{}, err
 	}
-	if len(metaCaps) > 0 {
+	// Debug starts have no nested requiredCapabilities field. Their HMAC
+	// already binds the preflight union, including every caller addition.
+	if len(metaCaps) > 0 && h.p4 == nil {
 		if len(required) > 0 {
 			paramCaps := slices.Clone(required)
 			slices.Sort(paramCaps)
@@ -695,6 +704,35 @@ func (h *callEnv) durableStartHost(
 	if limits != nil {
 		methodName = hostapi.MethodStartIntent
 	}
+	if h.p4 != nil {
+		methodName = h.p4.method.Name
+		guard = func(effectCtx context.Context, effect func() error) error {
+			// BeginRun already owns the only SQLite connection here and
+			// checks session fences in that transaction. Never query the
+			// store recursively from its commit guard.
+			p := h.p4
+			release, err := h.cc.Gate.HoldGeneration(effectCtx, capability, p.generation, p.required...)
+			if err != nil {
+				return wp8MapHoldError(err)
+			}
+			defer release()
+			if h.closed.Load() || h.quiescing.Load() {
+				return hostapi.NewError(hostapi.CodeServerDraining, "")
+			}
+			if _, err := h.cc.CheckAttachment(h.workspaceID, p.attachment); err != nil {
+				return hostapi.NewError(hostapi.CodeNotFound, "")
+			}
+			select {
+			case <-p.release:
+				return hostapi.NewError(hostapi.CodeNotFound, "")
+			default:
+			}
+			if view, err := h.workspaceView(); err != nil || !view.Trusted {
+				return hostapi.NewError(hostapi.CodeWorkspaceUntrusted, "")
+			}
+			return effect()
+		}
+	}
 
 	releaseFlight, err := h.flight.acquire(ctx, namespace+"\x00"+commandID)
 	if err != nil {
@@ -711,17 +749,40 @@ func (h *callEnv) durableStartHost(
 		IntentDigest: digest,
 		SessionID:    scope.SessionID,
 	}
+	if h.p4 != nil {
+		baseRec.ResultJSON, err = h.p4.p4Seal(nil)
+		if err != nil {
+			return hostapi.CommandReceipt{}, hostapi.NewError(hostapi.CodeInternal, "")
+		}
+	}
 	existing, created, err := h.reserveWithContinuity(ctx, h.cc, baseRec)
 	if err != nil {
 		return hostapi.CommandReceipt{}, err
 	}
 	if !created && existing != nil {
+		if h.p4 != nil {
+			proof, ok := p4ProofBinding(*existing)
+			if !ok || proof.Scope != scope || proof.CheckoutDigest != h.p4.checkoutDigest || !slices.Equal(proof.Required, required) {
+				return hostapi.CommandReceipt{}, hostapi.NewError(hostapi.CodeOutcomeUnknown, "")
+			}
+		}
 		return h.replayDurableStartReceipt(ctx, *existing, capability, required)
 	}
 
 	commitRec := baseRec
 	commitRec.Phase = session.HostReceiptAdmitted
-	admitted, runErr := h.supervisor.StartHostRunWithReceipt(ctx, scope.SessionID, opts, limits, &commitRec, guard, nil)
+	var admitted runtime.HostRunAdmission
+	var runErr error
+	if h.p4 != nil {
+		// The full checkout guard must run outside the transaction.
+		runErr = h.recheckP4(ctx)
+		if runErr == nil && methodName == hostapi.MethodDebugAgentStart && opts.Input == "" {
+			runErr = h.checkP4DebugStart(ctx)
+		}
+	}
+	if runErr == nil {
+		admitted, runErr = h.supervisor.StartHostRunWithReceipt(ctx, scope.SessionID, opts, limits, &commitRec, guard, nil)
+	}
 	if runErr != nil && admitted.RunID == "" {
 		// WP-B2 / P2-FINAL-03: verify SQLite did not already commit phase='admitted'/'settled'
 		// before recording rejected. If GetHostReceipt itself fails on a non-pre-effect error,
@@ -780,6 +841,9 @@ func (h *callEnv) durableStartHost(
 			updateRec.RunID = admitted.RunID
 			updateRec.RunEpoch = admitted.Epoch
 			updateRec.ResultJSON = string(effRaw)
+			if h.p4 != nil {
+				updateRec.ResultJSON, _ = h.p4.p4Seal(effRaw)
+			}
 			_ = h.engine.CommitHostReceipt(context.WithoutCancel(ctx), updateRec)
 		}
 	}
@@ -1096,7 +1160,9 @@ func (f *WorkspaceFacade) callDurableWorkspaceMutation(
 	var digest string
 	switch m.Name {
 	case hostapi.MethodTerminalWrite, hostapi.MethodTerminalControl, hostapi.MethodTerminalResize,
-		hostapi.MethodTerminalClose, hostapi.MethodLSPSyncDisk:
+		hostapi.MethodTerminalClose, hostapi.MethodLSPSyncDisk,
+		hostapi.MethodDebugDAPEvaluate, hostapi.MethodDebugDAPStart, hostapi.MethodDebugDAPSetBreakpoints,
+		hostapi.MethodDebugAgentControl, hostapi.MethodPluginsDeclarativeAction, hostapi.MethodSessionImportCommit:
 		// Input-sensitive payloads — PTY input, controller authority over a live terminal, and
 		// controlled file paths — are bound by a server-keyed HMAC, never an offline enumerable
 		// plain digest of canonical plaintext. The HMAC input is the exact canonical digest
@@ -1235,7 +1301,13 @@ func (f *WorkspaceFacade) callDurableWorkspaceMutation(
 	settledRec.Outcome = "succeeded"
 	settledRec.ResultJSON = string(out)
 	if env.p4 != nil {
-		sealed, sealErr := env.p4.p4Seal(out)
+		reply := out
+		if m.Name == hostapi.MethodDebugDAPEvaluate {
+			// An adapter may echo the expression verbatim. A live result is
+			// not a replayable value or a valid future variables reference.
+			reply = mustMarshalP4(hostapi.DebugDAPEvaluateResult{Omitted: true})
+		}
+		sealed, sealErr := env.p4.p4Seal(reply)
 		if sealErr != nil {
 			settledRec.Outcome = "outcome_unknown"
 			settledRec.ResultJSON = ""

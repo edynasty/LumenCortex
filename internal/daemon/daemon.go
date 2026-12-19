@@ -114,6 +114,7 @@ func Start(cfg Config) (*Daemon, error) {
 		version = "dev"
 	}
 	wsMgr := NewWorkspaceManager(WorkspaceManagerConfig{
+		debugStateDir:           paths.StateDir,
 		ProductVersion:          version,
 		ProviderFactory:         cfg.ProviderFactory,
 		CredentialResolver:      cfg.CredentialResolver,
@@ -205,22 +206,27 @@ func Start(cfg Config) (*Daemon, error) {
 		GlobalReceiptLookup:      d.handleGlobalCommandReceipt,
 		GlobalReceiptAcknowledge: d.handleGlobalReceiptAcknowledge,
 		DaemonHandlers: map[string]DaemonMethodHandler{
-			hostapi.MethodWorkspaceOpen:        d.handleWorkspaceOpen,
-			hostapi.MethodWorkspaceRelease:     d.handleWorkspaceRelease,
-			hostapi.MethodWorkspaceClose:       d.handleWorkspaceClose,
-			hostapi.MethodWorkspaceList:        d.handleWorkspaceList,
-			hostapi.MethodDaemonHealth:         d.handleDaemonHealth,
-			hostapi.MethodDaemonDrain:          d.handleDaemonDrain,
-			hostapi.MethodConfigSchema:         d.handleConfigSchema,
-			hostapi.MethodConfigGet:            d.handleConfigGet,
-			hostapi.MethodConfigPatch:          d.handleConfigPatch,
-			hostapi.MethodConfigTrustSet:       d.handleConfigTrustSet,
-			hostapi.MethodCredentialsStatus:    d.handleCredentialsStatus,
-			hostapi.MethodCredentialsSet:       d.handleCredentialsSet,
-			hostapi.MethodCredentialsDelete:    d.handleCredentialsDelete,
-			hostapi.MethodMCPConfigGet:         d.handleMCPConfigGet,
-			hostapi.MethodMCPConfigUpdate:      d.handleMCPConfigUpdate,
-			hostapi.MethodPluginsDesiredUpdate: d.handlePluginsDesiredUpdate,
+			hostapi.MethodWorkspaceOpen:         d.handleWorkspaceOpen,
+			hostapi.MethodWorkspaceRelease:      d.handleWorkspaceRelease,
+			hostapi.MethodWorkspaceClose:        d.handleWorkspaceClose,
+			hostapi.MethodWorkspaceList:         d.handleWorkspaceList,
+			hostapi.MethodDaemonHealth:          d.handleDaemonHealth,
+			hostapi.MethodDaemonDrain:           d.handleDaemonDrain,
+			hostapi.MethodConfigSchema:          d.handleConfigSchema,
+			hostapi.MethodConfigGet:             d.handleConfigGet,
+			hostapi.MethodConfigPatch:           d.handleConfigPatch,
+			hostapi.MethodConfigTrustSet:        d.handleConfigTrustSet,
+			hostapi.MethodCredentialsStatus:     d.handleCredentialsStatus,
+			hostapi.MethodCredentialsSet:        d.handleCredentialsSet,
+			hostapi.MethodCredentialsDelete:     d.handleCredentialsDelete,
+			hostapi.MethodMCPConfigGet:          d.handleMCPConfigGet,
+			hostapi.MethodMCPConfigUpdate:       d.handleMCPConfigUpdate,
+			hostapi.MethodPluginsDesiredUpdate:  d.handlePluginsDesiredUpdate,
+			hostapi.MethodDebugDAPHost:          d.handleDebugDAPHost,
+			hostapi.MethodDebugDAPDiscoverySet:  d.handleDebugDAPDiscoverySet,
+			hostapi.MethodMCPConfigScopeGet:     d.handleMCPConfigScopeGet,
+			hostapi.MethodMCPConfigRecordUpsert: d.handleMCPConfigRecordUpsert,
+			hostapi.MethodMCPConfigRecordDelete: d.handleMCPConfigRecordDelete,
 		},
 	})
 
@@ -562,7 +568,9 @@ func (d *Daemon) RunGlobalDurable(
 		}
 		// Opus O05: bind canonical requiredCapabilities into intentDigest so reusing the same
 		// commandId with a different requiredCapabilities set returns IDEMPOTENCY_CONFLICT.
-		intentDigest = PlainIntentDigest(method+"#reqcaps", client.ClientID, []byte(intentDigest+"\x00"+strings.Join(reqCaps, ",")))
+		if !hostapi.IsV16WP2Method(method) {
+			intentDigest = PlainIntentDigest(method+"#reqcaps", client.ClientID, []byte(intentDigest+"\x00"+strings.Join(reqCaps, ",")))
+		}
 	}
 	ns := strings.TrimSpace(req.Command.CommandNamespace)
 	cid := strings.TrimSpace(req.Command.CommandID)
@@ -579,6 +587,15 @@ func (d *Daemon) RunGlobalDurable(
 		WorkspaceID:  GlobalControlWorkspace,
 		Method:       method,
 		IntentDigest: intentDigest,
+	}
+	var binding p4GlobalBinding
+	if hostapi.IsV16WP2Method(method) {
+		a, ok := ctx.Value(p4GlobalKey{}).(*host.P4Coordinator)
+		if !ok || a.Method() != method || !strings.HasPrefix(intentDigest, "hmac-sha256:") {
+			return nil, nil, hostapi.NewError(hostapi.CodeNotSupported, "")
+		}
+		binding.Scope, binding.Checkout, binding.Required = a.ReceiptBinding()
+		baseRec.ResultJSON = binding.seal(nil)
 	}
 	existing, created, err := d.globalReceipts.Reserve(ctx, baseRec)
 	if err != nil {
@@ -606,6 +623,15 @@ func (d *Daemon) RunGlobalDurable(
 		case session.HostReceiptSettled, session.HostReceiptTombstone:
 			if existing.Disposition != "" || strings.TrimSpace(existing.ResultJSON) == "" {
 				return nil, nil, hostapi.NewError(hostapi.CodeOutcomeUnknown, "previous global command requires reconciliation").WithDetails(pub)
+			}
+			if hostapi.IsV16WP2Method(method) {
+				var prior p4GlobalBinding
+				if json.Unmarshal([]byte(existing.ResultJSON), &prior) != nil || len(prior.Reply) == 0 ||
+					prior.Scope != binding.Scope || prior.Checkout != binding.Checkout || !slices.Equal(prior.Required, binding.Required) ||
+					existing.Outcome != "succeeded" {
+					return nil, nil, hostapi.NewError(hostapi.CodeOutcomeUnknown, "")
+				}
+				return prior.Reply, &pub, nil
 			}
 			return json.RawMessage(existing.ResultJSON), &pub, nil
 		default:
@@ -704,6 +730,9 @@ func (d *Daemon) RunGlobalDurable(
 	settledRec.Outcome = "succeeded"
 	settledRec.Disposition = effect.disposition
 	settledRec.ResultJSON = string(rawOut)
+	if hostapi.IsV16WP2Method(method) {
+		settledRec.ResultJSON = binding.seal(rawOut)
+	}
 	if cerr := commit(settledRec); cerr != nil {
 		// P2-FINAL-03 (SOL-P2-F03): global side effect ALREADY committed, but durable receipt
 		// settlement write failed. Never return INTERNAL or fabricate unpersisted settled receipt
@@ -728,6 +757,11 @@ func (d *Daemon) handleGlobalCommandReceipt(ctx context.Context, client *Authent
 	if err != nil {
 		return hostapi.CommandReceipt{}, d.mapGlobalReceiptError(ctx, client.ClientID, err)
 	}
+	if hostapi.IsV16WP2Method(rec.Method) {
+		if err := d.holdP4GlobalReceipt(ctx, client, rec); err != nil {
+			return hostapi.CommandReceipt{}, err
+		}
+	}
 	return globalReceiptToPublic(rec), nil
 }
 
@@ -744,6 +778,13 @@ func (d *Daemon) handleGlobalReceiptAcknowledge(ctx context.Context, client *Aut
 		return hostapi.AcknowledgeReceiptResult{}, err
 	}
 	release()
+	if rec, gerr := d.globalReceipts.Get(ctx, req.CommandNamespace, req.CommandID, client.ClientID); gerr == nil && hostapi.IsV16WP2Method(rec.Method) {
+		if err := d.holdP4GlobalReceipt(ctx, client, rec); err != nil {
+			return hostapi.AcknowledgeReceiptResult{}, err
+		}
+	} else if gerr != nil {
+		return hostapi.AcknowledgeReceiptResult{}, host.AcknowledgeReceiptError(gerr)
+	}
 	res, err := d.globalReceipts.AcknowledgeOutcomeUnknown(ctx, req.CommandNamespace, req.CommandID, client.ClientID)
 	if err != nil {
 		return hostapi.AcknowledgeReceiptResult{}, host.AcknowledgeReceiptError(err)

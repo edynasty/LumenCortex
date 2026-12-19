@@ -44,6 +44,39 @@ type IPCMethodSpec struct {
 // ipcAllowlist explicitly classifies EVERY method in Catalog(). TestIPCAllowlistCoversEntireCatalog
 // fails if any catalog method is missing an IPC classification.
 var ipcAllowlist = map[string]IPCMethodSpec{
+	MethodDebugDAPHost:                    {MethodDebugDAPHost, ExposureIPC, MutationNone, false, "Host API 1.6 dap query"},
+	MethodDebugDAPDiscoverySet:            {MethodDebugDAPDiscoverySet, ExposureIPC, MutationGlobalControl, true, "Host API 1.6 dap command"},
+	MethodDebugDAPGrantSet:                {MethodDebugDAPGrantSet, ExposureIPC, MutationDurableReceipt, true, "Host API 1.6 dap command"},
+	MethodDebugDAPState:                   {MethodDebugDAPState, ExposureIPC, MutationNone, false, "Host API 1.6 dap query"},
+	MethodDebugDAPStart:                   {MethodDebugDAPStart, ExposureIPC, MutationDurableReceipt, true, "Host API 1.6 dap command"},
+	MethodDebugDAPControlAndWait:          {MethodDebugDAPControlAndWait, ExposureIPC, MutationDurableReceipt, true, "Host API 1.6 dap command"},
+	MethodDebugDAPStop:                    {MethodDebugDAPStop, ExposureIPC, MutationDurableReceipt, true, "Host API 1.6 dap command"},
+	MethodDebugDAPTakeover:                {MethodDebugDAPTakeover, ExposureIPC, MutationDurableReceipt, true, "Host API 1.6 dap command"},
+	MethodDebugDAPSetBreakpoints:          {MethodDebugDAPSetBreakpoints, ExposureIPC, MutationDurableReceipt, true, "Host API 1.6 dap command"},
+	MethodDebugDAPSetExceptionBreakpoints: {MethodDebugDAPSetExceptionBreakpoints, ExposureIPC, MutationDurableReceipt, true, "Host API 1.6 dap command"},
+	MethodDebugDAPInspect:                 {MethodDebugDAPInspect, ExposureIPC, MutationNone, false, "Host API 1.6 dap query"},
+	MethodDebugDAPEvaluate:                {MethodDebugDAPEvaluate, ExposureIPC, MutationDurableReceipt, true, "Host API 1.6 dap command"},
+	MethodDebugDAPOutput:                  {MethodDebugDAPOutput, ExposureIPC, MutationNone, false, "Host API 1.6 dap stream"},
+	MethodDebugAgentStart:                 {MethodDebugAgentStart, ExposureIPC, MutationDurableReceipt, true, "Host API 1.6 agent command"},
+	MethodDebugAgentSnapshot:              {MethodDebugAgentSnapshot, ExposureIPC, MutationNone, false, "Host API 1.6 agent query"},
+	MethodDebugAgentControl:               {MethodDebugAgentControl, ExposureIPC, MutationDurableReceipt, true, "Host API 1.6 agent command"},
+	MethodDebugAgentWatch:                 {MethodDebugAgentWatch, ExposureIPC, MutationNone, false, "Host API 1.6 agent stream"},
+	MethodPluginsRuntimeStatus:            {MethodPluginsRuntimeStatus, ExposureIPC, MutationNone, false, "Host API 1.6 plugins query"},
+	MethodPluginsDeclarativeCatalog:       {MethodPluginsDeclarativeCatalog, ExposureIPC, MutationNone, false, "Host API 1.6 plugins query"},
+	MethodPluginsDeclarativeData:          {MethodPluginsDeclarativeData, ExposureIPC, MutationNone, false, "Host API 1.6 plugins query"},
+	MethodPluginsDeclarativeAction:        {MethodPluginsDeclarativeAction, ExposureIPC, MutationDurableReceipt, true, "Host API 1.6 plugins command"},
+	MethodMCPConfigScopeGet:               {MethodMCPConfigScopeGet, ExposureIPC, MutationNone, false, "Host API 1.6 mcp query"},
+	MethodMCPConfigRecordUpsert:           {MethodMCPConfigRecordUpsert, ExposureIPC, MutationGlobalControl, true, "Host API 1.6 mcp command"},
+	MethodMCPConfigRecordDelete:           {MethodMCPConfigRecordDelete, ExposureIPC, MutationGlobalControl, true, "Host API 1.6 mcp command"},
+	MethodMCPLiveStatuses:                 {MethodMCPLiveStatuses, ExposureIPC, MutationNone, false, "Host API 1.6 mcp query"},
+	MethodMCPLiveTools:                    {MethodMCPLiveTools, ExposureIPC, MutationNone, false, "Host API 1.6 mcp query"},
+	MethodMCPLiveRefreshTools:             {MethodMCPLiveRefreshTools, ExposureIPC, MutationDurableReceipt, true, "Host API 1.6 mcp command"},
+	MethodMCPLiveStart:                    {MethodMCPLiveStart, ExposureIPC, MutationDurableReceipt, true, "Host API 1.6 mcp command"},
+	MethodMCPLiveStop:                     {MethodMCPLiveStop, ExposureIPC, MutationDurableReceipt, true, "Host API 1.6 mcp command"},
+	MethodSessionImportSources:            {MethodSessionImportSources, ExposureIPC, MutationNone, false, "Host API 1.6 import query"},
+	MethodSessionImportList:               {MethodSessionImportList, ExposureIPC, MutationNone, false, "Host API 1.6 import query"},
+	MethodSessionImportPreview:            {MethodSessionImportPreview, ExposureIPC, MutationNone, false, "Host API 1.6 import query"},
+	MethodSessionImportCommit:             {MethodSessionImportCommit, ExposureIPC, MutationDurableReceipt, true, "Host API 1.6 import command"},
 	// ---- v1.5 WP6 and PD03 ----
 	MethodSessionContextWindow:         {MethodSessionContextWindow, ExposureIPC, MutationNone, false, "bounded authorized projection"},
 	MethodSessionContextGraph:          {MethodSessionContextGraph, ExposureIPC, MutationNone, false, "bounded authorized projection"},
@@ -224,12 +257,14 @@ func EmbeddedOnlyMethods() []Method {
 // IsDaemonOnlyCapability reports whether name is served only by the local daemon transport
 // and must be reported as Supported=false on Embedded handshakes.
 func IsDaemonOnlyCapability(name string) bool {
+	if IsV16ExplicitCapability(name) {
+		return true
+	}
 	switch name {
 	case CapDaemonDetach, CapReceiptsDurable, CapDaemonAdmin,
 		CapConfiguration, CapCredentialsRead, CapCredentialsWrite,
 		CapConfigTrustWrite, CapConfigMCPWrite, CapConfigPluginsWrite,
-		CapReceiptsAcknowledge, CapRecoveryChild, CapRecoveryChildInspect, CapRecoveryChildReview, CapRecoveryChildReconcile, CapRecoveryChildAuthorize, CapRecoveryChildRecover,
-		CapTerminalAttach, CapTerminalStart, CapTerminalControl, CapLSP, CapLSPManage:
+		CapReceiptsAcknowledge, CapRecoveryChild, CapRecoveryChildInspect, CapRecoveryChildReview, CapRecoveryChildReconcile, CapRecoveryChildAuthorize, CapRecoveryChildRecover:
 		return true
 	default:
 		return false

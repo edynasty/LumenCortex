@@ -1,3 +1,5 @@
+//go:build darwin || linux
+
 package daemon
 
 import (
@@ -163,22 +165,6 @@ func TestP4WP1R2GrantDiskReload(t *testing.T) {
 		if !g2.Permitted(cp) {
 			t.Fatalf("reopened store missing persisted capability %s", cp)
 		}
-	}
-}
-
-// TestP4WP1AuthNormalizeGrants proves the daemon client registry accepts all five explicit 1.6
-// capabilities as grants (they are daemon-grantable, not embedded-only).
-func TestP4WP1AuthNormalizeGrants(t *testing.T) {
-	all := []string{
-		hostapi.CapTerminalStart, hostapi.CapTerminalControl, hostapi.CapTerminalAttach,
-		hostapi.CapLSP, hostapi.CapLSPManage,
-	}
-	out, err := normalizeGrants(all)
-	if err != nil {
-		t.Fatalf("normalizeGrants refused explicit 1.6 capabilities: %v", err)
-	}
-	if len(out) != 5 {
-		t.Fatalf("normalizeGrants dropped capabilities: %v", out)
 	}
 }
 

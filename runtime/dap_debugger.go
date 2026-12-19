@@ -74,6 +74,10 @@ func (e *Engine) DebugAdapters() []DebugAdapter {
 	return e.dapManager.Adapters()
 }
 func (e *Engine) SetDebugGrant(ctx context.Context, id string, grant DebugGrant) error {
+	return e.setDebugGrant(ctx, id, grant, nil)
+}
+
+func (e *Engine) setDebugGrant(ctx context.Context, id string, grant DebugGrant, enter func() (func(), error)) error {
 	if e.dapManager == nil {
 		return ErrDebugDisabled
 	}
@@ -81,11 +85,27 @@ func (e *Engine) SetDebugGrant(ctx context.Context, id string, grant DebugGrant)
 		return err
 	}
 	e.dapMu.Lock()
+	var release func()
+	if enter != nil {
+		var err error
+		release, err = enter()
+		if err != nil {
+			e.dapMu.Unlock()
+			return err
+		}
+	}
 	old := e.dapGrants[id]
 	e.dapGrants[id] = grant
-	e.dapMu.Unlock()
+	var cleanup func() error
 	if !grant.Enabled || (old.AllowAttach && !grant.AllowAttach) || (old.AllowEvaluate && !grant.AllowEvaluate) {
-		return e.dapManager.CloseOwner(id)
+		cleanup = e.dapManager.RevokeOwner(id)
+	}
+	e.dapMu.Unlock()
+	if release != nil {
+		release()
+	}
+	if cleanup != nil {
+		return cleanup()
 	}
 	return nil
 }
@@ -140,6 +160,11 @@ func (e *Engine) startProgramDebug(ctx, owner context.Context, opts DebugStartOp
 	}
 	opts.Workspace = workspace
 	opts.Actor = actor
+	// Bind tool and Host launches alike, before the target is discoverable.
+	opts.CheckoutDigest = e.debugCheckoutDigest(workspace, opts.SessionID)
+	if opts.Host != nil && (opts.CheckoutDigest == "" || opts.CheckoutDigest != opts.Host.CheckoutDigest) {
+		return DebugSnapshot{}, debugger.ErrNotFound
+	}
 	// Serialize grant revocation with admission. Revocation cannot miss a start
 	// between its grant update and owned-process cleanup.
 	e.dapMu.Lock()
@@ -159,9 +184,8 @@ func (e *Engine) startProgramDebug(ctx, owner context.Context, opts DebugStartOp
 	stopped := stop()
 	if err != nil || !stopped || ctx.Err() != nil {
 		cancel()
-		if result.ID != "" {
-			_ = e.dapManager.CloseOwner(opts.SessionID)
-		}
+		// Only this launch owns life. Its completion watcher cleans up this
+		// adapter, never siblings of the same session.
 		return DebugSnapshot{}, errors.Join(err, ctx.Err())
 	}
 	// Manager lifetime bounds execution; cancelling the call after Start returns

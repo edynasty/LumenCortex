@@ -88,3 +88,34 @@ type simpleErr string
 
 func (e simpleErr) Error() string { return string(e) }
 func errSimple(s string) error    { return simpleErr(s) }
+
+// A stable public scope fingerprint distinguishes a different caller/target
+// from a new incarnation of the same target. Only the second MAC authorizes
+// use. A changed per-facade key expires cursors instead of changing scope.
+func p4PageScope(h *callEnv, target ...string) string {
+	values := []string{h.cc.ClientID, h.cc.Principal.Name, h.workspaceID, h.p4.sessionID, h.p4.method.Name}
+	digest := sha256.Sum256(mustMarshalP4(append(values, target...)))
+	return hex.EncodeToString(digest[:])
+}
+
+func p4PageCursor(h *callEnv, scope, snapshot string, index int) string {
+	binding := p4CursorMac(h, "wp2-page", scope, h.p4.incarnation, h.p4.checkoutDigest, snapshot, strconv.Itoa(index))
+	return encodeP4DiagCursor(index, scope, binding, false)
+}
+
+func p4PageIndex(h *callEnv, cursor, scope, snapshot string) (int, error) {
+	if cursor == "" {
+		return 0, nil
+	}
+	i, got, _, _, err := decodeP4DiagCursor(cursor)
+	if err != nil {
+		return 0, hostapi.NewError(hostapi.CodeCursorExpired, "")
+	}
+	if !hmac.Equal([]byte(got), []byte(scope)) {
+		return 0, hostapi.NewError(hostapi.CodeCursorScopeMismatch, "")
+	}
+	if !hmac.Equal([]byte(cursor), []byte(p4PageCursor(h, scope, snapshot, i))) {
+		return 0, hostapi.NewError(hostapi.CodeCursorExpired, "")
+	}
+	return i, nil
+}

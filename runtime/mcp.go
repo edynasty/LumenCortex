@@ -62,14 +62,18 @@ func (e *Engine) MCPStart(ctx context.Context, sessionID, serverID string) (MCPS
 	}
 	status, err := e.mcpRegistry.Start(ctx, serverID, workspace)
 	if err == nil {
-		e.events.publish("mcp.started", sessionID, map[string]any{
-			"serverId":  serverID,
-			"workspace": workspace,
-			"pid":       status.PID,
-			"tools":     status.Tools,
-		})
+		e.publishMCPStarted(sessionID, serverID, workspace, status.PID, status.Tools)
 	}
 	return status, err
+}
+
+func (e *Engine) publishMCPStarted(sessionID, serverID, workspace string, pid, tools int) {
+	e.events.publish("mcp.started", sessionID, map[string]any{
+		"serverId":  serverID,
+		"workspace": workspace,
+		"pid":       pid,
+		"tools":     tools,
+	})
 }
 
 func (e *Engine) MCPStop(ctx context.Context, sessionID, serverID string) error {
@@ -83,11 +87,15 @@ func (e *Engine) MCPStop(ctx context.Context, sessionID, serverID string) error 
 	if err := e.mcpRegistry.Stop(serverID, workspace); err != nil {
 		return err
 	}
+	e.publishMCPStopped(sessionID, serverID, workspace)
+	return nil
+}
+
+func (e *Engine) publishMCPStopped(sessionID, serverID, workspace string) {
 	e.events.publish("mcp.stopped", sessionID, map[string]any{
 		"serverId":  serverID,
 		"workspace": workspace,
 	})
-	return nil
 }
 
 func (e *Engine) MCPStatuses(ctx context.Context, sessionID string) ([]MCPStatus, error) {

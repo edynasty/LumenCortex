@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -373,115 +375,175 @@ func (d *Daemon) handleMCPConfigUpdate(ctx context.Context, client *Authenticate
 
 	digest := PlainIntentDigest(hostapi.MethodMCPConfigUpdate, client.ClientID, req.Params)
 	return d.RunGlobalDurable(ctx, client, hostapi.MethodMCPConfigUpdate, req, digest, func(effect *GlobalEffect) (any, error) {
-		d.coordMu.Lock()
-		// Bind a workspace update to the currently authorized Engine, not an
-		// earlier incarnation that may have closed while the command was reserved.
-		path, _, wsEng, err := d.resolveMCPConfigTarget(client, p.Scope, scopeKind)
+		commit, err := d.commitMCPConfig(ctx, client, effect, mcpConfigWrite{
+			scope: p.Scope, kind: scopeKind, expected: p.ExpectedDigest, replacement: servers,
+		})
 		if err != nil {
-			d.coordMu.Unlock()
 			return nil, err
 		}
-		var engines []*runtime.Engine
-		scope := mcp.ScopeProject
-		if scopeKind == hostapi.ConfigScopeGlobal {
-			scope = mcp.ScopeGlobal
-			for _, eng := range d.workspaces.Engines() {
-				engines = append(engines, eng)
-			}
-		} else if wsEng != nil {
-			engines = append(engines, wsEng)
-		}
-		if err := effect.armCleanup(ctx, engines...); err != nil {
-			d.coordMu.Unlock()
-			return nil, err
-		}
-		effect.MarkInProgress()
-		save := mcp.SaveConfigCAS
-		if scope == mcp.ScopeProject {
-			save = mcp.SaveProjectConfigCAS
-		}
-		if d.testMCPSave != nil {
-			save = d.testMCPSave
-		}
-		// The coordinator selected this participant and armed its Engines. Pin
-		// the requested physical parent before publication; a later spelling
-		// alone cannot derive a different Engine's discharge authority.
-		participant, entry, _ := safefs.PinCatalogAliasParticipant(path)
-		if participant != nil {
-			defer participant.Close()
-		}
-		newDigest, serr := save(path, servers, p.ExpectedDigest)
-		var finalizeErr error
-		var result *safefs.PublicationError
-		if errors.As(serr, &result) && result.Evidence.Outcome == safefs.PostcommitFinalizeUnknown && safefs.SameCatalogParticipant(participant, entry, result.Evidence.Document) && safefs.SameCatalogParticipant(participant, entry, path) && result.Evidence.Expected == p.ExpectedDigest && result.Evidence.Transaction != "" && result.Evidence.Target != "" {
-			// The validated document committed. Keep this fact distinct from the
-			// failure of metadata finalization and still join actual release.
-			newDigest, finalizeErr, serr = result.Evidence.Target, serr, nil
-			effect.MarkCommitted()
-		}
-		if serr != nil {
-			d.coordMu.Unlock()
-			if !errors.Is(serr, mcp.ErrSaveUnpublished) {
-				// A visible-but-unsynced or otherwise ambiguous attempt cannot
-				// prove this command left each armed Engine untouched.
-				return nil, markEffectUncertain(hostapi.NewError(hostapi.CodeOutcomeUnknown, "MCP document publication is not confirmed"))
-			}
-			for _, eng := range engines {
-				effect.verifyCleanup(eng)
-			}
-			if errors.Is(serr, mcp.ErrConfigConflict) {
-				return nil, markPreEffect(hostapi.NewError(hostapi.CodePreconditionFailed, "MCP configuration changed concurrently"))
-			}
-			return nil, markPreEffect(hostapi.NewError(hostapi.CodeInvalidArgument, serr.Error()))
-		}
-		gen := d.BumpConfigGeneration()
-		// Order live publication with disk CAS. No release waits under coordMu.
-		type prepared struct {
-			engine *runtime.Engine
-			finish func() error
-		}
-		releases := make([]prepared, 0, len(engines))
-		commandKey := ""
-		if effect != nil && effect.base.CommandID != "" {
-			commandKey = effect.base.Namespace + "\x00" + effect.base.CommandID
-		}
-		for _, eng := range engines {
-			finish, err := eng.PrepareMCPReloadReleaseForCommand(commandKey, scope, servers)
-			if errors.Is(err, mcp.ErrScopeUnavailable) {
-				effect.verifyCleanup(eng)
-			} else if err == nil {
-				releases = append(releases, prepared{eng, finish})
-			}
-		}
-		d.coordMu.Unlock()
-		effect.MarkCommitted()
-
-		for _, release := range releases {
-			if err := release.finish(); err == nil {
-				effect.verifyCleanup(release.engine)
-			}
-		}
-		if finalizeErr != nil {
-			for _, eng := range engines {
-				eng.ReportMCPCatalogFinalization(finalizeErr)
-			}
-			return nil, markEffectUncertain(hostapi.NewError(hostapi.CodeOutcomeUnknown, "MCP configuration committed; persistence finalization requires reconciliation"))
-		}
-		if herr := d.checkPostEffectHook(hostapi.MethodMCPConfigUpdate); herr != nil {
-			return nil, herr
-		}
-
 		canonicalRaw, merr := json.Marshal(redactMCPServers(servers))
 		if merr != nil {
 			return nil, hostapi.NewError(hostapi.CodeInternal, "failed to encode updated MCP configuration")
 		}
 		return hostapi.MCPConfigView{
 			ScopeKind:        scopeKind,
-			Digest:           newDigest,
-			ConfigGeneration: gen,
+			Digest:           commit.digest,
+			ConfigGeneration: commit.generation,
 			Servers:          json.RawMessage(canonicalRaw),
 		}, nil
 	})
+}
+
+// Only the 1.3 document method supplies a replacement. Record edits operate on
+// the current disk image, never on the caller's redacted scope projection.
+type mcpConfigWrite struct {
+	scope       *hostapi.Scope
+	kind        string
+	expected    string
+	replacement map[string]mcp.Config
+	record      *p4MCPRecordEdit
+}
+
+type mcpConfigCommit struct {
+	digest     string
+	generation uint64
+	reload     hostapi.MCPConfigReload
+}
+
+func (d *Daemon) commitMCPConfig(ctx context.Context, client *AuthenticatedClient, effect *GlobalEffect, w mcpConfigWrite) (*mcpConfigCommit, error) {
+	d.coordMu.Lock()
+	// Bind to the currently authorized Engine, not an earlier incarnation
+	// that may have closed while the command was reserved.
+	path, _, wsEng, err := d.resolveMCPConfigTarget(client, w.scope, w.kind)
+	if err != nil {
+		d.coordMu.Unlock()
+		if w.record != nil && w.kind == hostapi.ConfigScopeWorkspace {
+			return nil, hostapi.NewError(hostapi.CodeNotFound, "")
+		}
+		return nil, err
+	}
+	servers := w.replacement
+	if w.record != nil {
+		if w.kind == hostapi.ConfigScopeWorkspace && wsEng == nil {
+			d.coordMu.Unlock()
+			return nil, hostapi.NewError(hostapi.CodeNotFound, "")
+		}
+		servers, err = w.record.apply(path, w.kind, w.expected)
+		if err != nil {
+			d.coordMu.Unlock()
+			return nil, err
+		}
+	}
+	scope := mcp.ScopeProject
+	targets := make(map[string]*runtime.Engine)
+	save := mcp.SaveProjectConfigCAS
+	if w.kind == hostapi.ConfigScopeGlobal {
+		scope = mcp.ScopeGlobal
+		targets = d.workspaces.Engines()
+		save = mcp.SaveConfigCAS
+	} else if wsEng != nil {
+		targets[w.scope.WorkspaceID] = wsEng
+	}
+	ids := slices.Sorted(maps.Keys(targets))
+	engines := make([]*runtime.Engine, 0, len(ids))
+	for _, id := range ids {
+		engines = append(engines, targets[id])
+	}
+	if err := effect.armCleanup(ctx, engines...); err != nil {
+		d.coordMu.Unlock()
+		return nil, err
+	}
+	if d.testMCPSave != nil {
+		save = d.testMCPSave
+	}
+	// Pin the requested physical parent before publication; a later spelling
+	// alone cannot derive a different Engine's discharge authority.
+	participant, entry, _ := safefs.PinCatalogAliasParticipant(path)
+	if participant != nil {
+		defer participant.Close()
+	}
+	var newDigest string
+	var serr error
+	if w.record == nil {
+		effect.MarkInProgress()
+		newDigest, serr = save(path, servers, w.expected)
+	} else {
+		release, err := holdP4Global(ctx)
+		if err != nil {
+			d.coordMu.Unlock()
+			for _, eng := range engines {
+				effect.verifyCleanup(eng)
+			}
+			return nil, markPreEffect(err)
+		}
+		effect.MarkInProgress()
+		newDigest, serr = save(path, servers, w.expected)
+		release()
+	}
+	var finalizeErr error
+	var result *safefs.PublicationError
+	if errors.As(serr, &result) && result.Evidence.Outcome == safefs.PostcommitFinalizeUnknown && safefs.SameCatalogParticipant(participant, entry, result.Evidence.Document) && safefs.SameCatalogParticipant(participant, entry, path) && result.Evidence.Expected == w.expected && result.Evidence.Transaction != "" && result.Evidence.Target != "" {
+		// The validated document committed. Keep this fact distinct from the
+		// failure of metadata finalization and still join actual release.
+		newDigest, finalizeErr, serr = result.Evidence.Target, serr, nil
+		effect.MarkCommitted()
+	}
+	if serr != nil {
+		d.coordMu.Unlock()
+		if !errors.Is(serr, mcp.ErrSaveUnpublished) {
+			// A visible-but-unsynced or otherwise ambiguous attempt cannot
+			// prove this command left each armed Engine untouched.
+			return nil, markEffectUncertain(hostapi.NewError(hostapi.CodeOutcomeUnknown, "MCP document publication is not confirmed"))
+		}
+		for _, eng := range engines {
+			effect.verifyCleanup(eng)
+		}
+		if errors.Is(serr, mcp.ErrConfigConflict) {
+			return nil, markPreEffect(hostapi.NewError(hostapi.CodePreconditionFailed, "MCP configuration changed concurrently"))
+		}
+		if w.record != nil {
+			return nil, markPreEffect(hostapi.NewError(hostapi.CodeInvalidArgument, "MCP configuration cannot be saved"))
+		}
+		return nil, markPreEffect(hostapi.NewError(hostapi.CodeInvalidArgument, serr.Error()))
+	}
+	gen := d.BumpConfigGeneration()
+	// Order live publication with disk CAS. No release waits under coordMu.
+	finishes := make([]func() error, len(engines))
+	commandKey := effect.base.Namespace + "\x00" + effect.base.CommandID
+	for i, eng := range engines {
+		finish, err := eng.PrepareMCPReloadReleaseForCommand(commandKey, scope, servers)
+		if errors.Is(err, mcp.ErrScopeUnavailable) {
+			// No resources in this layer, but this Engine cannot apply the edit.
+			effect.verifyCleanup(eng)
+		} else if err == nil {
+			finishes[i] = finish
+		}
+	}
+	d.coordMu.Unlock()
+	effect.MarkCommitted()
+
+	reload := hostapi.MCPConfigReload{ReconciledWorkspaces: make([]hostapi.MCPConfigReconciledWorkspace, 0, len(ids))}
+	for i, finish := range finishes {
+		degraded := finish == nil || finish() != nil
+		if !degraded {
+			effect.verifyCleanup(engines[i])
+		}
+		reload.Required = reload.Required || degraded
+		// Reconcile every affected Engine, but disclose only visible IDs.
+		if w.record != nil && client.WorkspaceAllowed(engines[i].StateInfo().Workspace, ids[i]) {
+			reload.ReconciledWorkspaces = append(reload.ReconciledWorkspaces, hostapi.MCPConfigReconciledWorkspace{WorkspaceID: ids[i], Degraded: degraded})
+		}
+	}
+	if finalizeErr != nil {
+		for _, eng := range engines {
+			eng.ReportMCPCatalogFinalization(finalizeErr)
+		}
+		return nil, markEffectUncertain(hostapi.NewError(hostapi.CodeOutcomeUnknown, "MCP configuration committed; persistence finalization requires reconciliation"))
+	}
+	if herr := d.checkPostEffectHook(effect.base.Method); herr != nil {
+		return nil, herr
+	}
+	return &mcpConfigCommit{digest: newDigest, generation: gen, reload: reload}, nil
 }
 
 func (d *Daemon) handlePluginsDesiredUpdate(ctx context.Context, client *AuthenticatedClient, req hostapi.IPCRequest) (any, *hostapi.CommandReceipt, error) {

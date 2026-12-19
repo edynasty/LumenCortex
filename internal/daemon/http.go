@@ -367,6 +367,10 @@ func (s *IPCServer) handleRPC(w http.ResponseWriter, r *http.Request, client *Au
 		return
 	}
 	facade, canonicalPath, err := s.cfg.Workspaces.ResolveWorkspace(wsID)
+	if hostapi.IsV16WP2Method(m.Name) && (err != nil || !client.WorkspaceAllowed(canonicalPath, wsID)) {
+		writeHostError(w, hostapi.NewError(hostapi.CodeNotFound, ""))
+		return
+	}
 	if err != nil {
 		if wp8 && !client.WorkspaceAllowed("", wsID) {
 			err = hostapi.NewError(hostapi.CodeNotFound, "workspace not available")
@@ -504,6 +508,25 @@ func (s *IPCServer) serveDaemonHandler(
 		writeHostError(w, err)
 		return
 	}
+	hold := func(ctx context.Context) (func(), error) {
+		return client.Gate.HoldGeneration(ctx, m.Capability, gen, reqCaps...)
+	}
+	if hostapi.IsV16WP2Method(m.Name) {
+		admission, aerr := s.admitP4Global(r.Context(), client, m, envReq)
+		if aerr != nil {
+			writeHostError(w, aerr)
+			return
+		}
+		gen = admission.Generation()
+		hold = admission.Hold
+		r = r.WithContext(context.WithValue(r.Context(), p4GlobalKey{}, admission))
+	}
+	if m.Name == hostapi.MethodCommandReceipt || m.Name == hostapi.MethodAcknowledgeReceipt {
+		delivery := &p4ReceiptDelivery{client: client, capability: m.Capability, generation: gen, required: reqCaps}
+		defer delivery.close()
+		hold = delivery.hold
+		r = r.WithContext(context.WithValue(r.Context(), p4ReceiptDeliveryKey{}, delivery))
+	}
 	unbind, ok := s.cfg.Tracker.Bind(tc, client.ClientID, gen, nil)
 	if !ok {
 		writeHostError(w, hostapi.NewError(hostapi.CodePermissionDenied, "authorization changed"))
@@ -516,7 +539,7 @@ func (s *IPCServer) serveDaemonHandler(
 		// P2-FINAL-03 / Opus O05: verify grant generation and requiredCapabilities before returning
 		// error/reconciliation details so a client revoked or downgraded concurrently receives
 		// PERMISSION_DENIED with zero disclosure.
-		unlockErr, herr := client.Gate.HoldGeneration(context.WithoutCancel(r.Context()), m.Capability, gen, reqCaps...)
+		unlockErr, herr := hold(context.WithoutCancel(r.Context()))
 		if herr != nil {
 			writeHostError(w, herr)
 			return
@@ -527,7 +550,7 @@ func (s *IPCServer) serveDaemonHandler(
 	}
 	out, err := json.Marshal(resp)
 	if err != nil {
-		unlockErr, herr := client.Gate.HoldGeneration(context.WithoutCancel(r.Context()), m.Capability, gen, reqCaps...)
+		unlockErr, herr := hold(context.WithoutCancel(r.Context()))
 		if herr != nil {
 			writeHostError(w, herr)
 			return
@@ -536,13 +559,17 @@ func (s *IPCServer) serveDaemonHandler(
 		writeHostError(w, hostapi.NewError(hostapi.CodeInternal, "failed to encode response"))
 		return
 	}
-	unlock, err := client.Gate.HoldGeneration(r.Context(), m.Capability, gen, reqCaps...)
+	unlock, err := hold(r.Context())
 	if err != nil {
 		writeHostError(w, err)
 		return
 	}
 	defer unlock()
 
+	if hostapi.IsV16WP2Method(m.Name) && len(out) > 512<<10 {
+		writeHostError(w, hostapi.NewError(hostapi.CodePayloadTooLarge, ""))
+		return
+	}
 	var headerWritten bool
 	if err := s.writeIPCResponse(w, tc, minor, m.Name, out, receipt, m.Name == hostapi.MethodHandshake, &headerWritten); err != nil && !headerWritten {
 		writeHostError(w, err)
@@ -672,6 +699,10 @@ func (s *IPCServer) handleStream(w http.ResponseWriter, r *http.Request, client 
 		return
 	}
 	facade, canonicalPath, err := s.cfg.Workspaces.ResolveWorkspace(wsID)
+	if hostapi.IsV16WP2Method(m.Name) && (err != nil || !client.WorkspaceAllowed(canonicalPath, wsID)) {
+		writeHostError(w, hostapi.NewError(hostapi.CodeNotFound, ""))
+		return
+	}
 	if err != nil {
 		writeHostError(w, err)
 		return
@@ -747,7 +778,7 @@ func (s *IPCServer) handleStream(w http.ResponseWriter, r *http.Request, client 
 	// P4 streams deliver through their own guarded seam: the stream itself revalidates the exact
 	// grant generation, conjunction and live attachment across the ACTUAL write, and output gaps
 	// are exact PTY byte ranges — never the generic event overflow frame.
-	if holder, ok := stream.(p4Delivery); ok && (m.Name == hostapi.MethodTerminalOutput || m.Name == hostapi.MethodLSPWatch) {
+	if holder, ok := stream.(p4Delivery); ok && hostapi.IsV16Method(m.Name) {
 		s.serveP4Stream(w, streamCtx, stream, holder, tc, flusher0(w), m)
 		return
 	}
@@ -933,11 +964,7 @@ func daemonHandshakeCapabilities(gate *host.GrantGate, minor int) []hostapi.Capa
 			(minor < 2 && name == hostapi.CapStartRefusals) {
 			continue
 		}
-		if minor < 6 && (name == hostapi.CapTerminalAttach || name == hostapi.CapLSP) {
-			reason := "HP-P4: PTY hosting"
-			if name == hostapi.CapLSP {
-				reason = "HP-P4: LSP lifecycle"
-			}
+		if reason := hostapi.LegacyV16Reason(name); minor < 6 && reason != "" {
 			out = append(out, hostapi.CapabilityStatus{Name: name, Reason: reason})
 			continue
 		}

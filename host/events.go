@@ -185,6 +185,10 @@ func (h *callEnv) openStream(ctx context.Context, method string, request json.Ra
 		return h.openP4TerminalStream(ctx, request)
 	case hostapi.MethodLSPWatch:
 		return h.openP4LSPWatchStream(ctx, request)
+	case hostapi.MethodDebugDAPOutput:
+		return h.openP4DebugStream(ctx, method, request, openP4DebugDAPOutputSource)
+	case hostapi.MethodDebugAgentWatch:
+		return h.openP4DebugStream(ctx, method, request, openP4DebugAgentWatchSource)
 	default:
 		_, err := h.admit(ctx, method, hostapi.KindStream)
 		return nil, err

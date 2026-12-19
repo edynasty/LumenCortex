@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -70,6 +71,7 @@ var knownCapabilities = map[string]bool{
 	pluginapi.CapabilitySessionImport:       true,
 	pluginapi.CapabilityEvents:              true,
 	pluginapi.CapabilityBeforeSessionImport: true,
+	pluginapi.CapabilityDeclarative:         true,
 }
 
 // PluginState is a plugin's lifecycle state.
@@ -78,6 +80,7 @@ type PluginState string
 const (
 	PluginRegistered PluginState = "registered"
 	PluginRunning    PluginState = "running"
+	PluginDraining   PluginState = "draining"
 	PluginDisabled   PluginState = "disabled"
 	PluginStopped    PluginState = "stopped"
 	PluginFailed     PluginState = "failed"
@@ -118,20 +121,33 @@ type pluginEntry struct {
 	failures      int
 	lastFailureAt time.Time
 	host          *pluginHost
+
+	instanceGeneration uint64
+	instanceCtx        context.Context
+	withdraw           context.CancelFunc
+	leasedHandles      int
+	workers            int
+	drain              *pluginDrain
+	contributions      []pluginContribution
+	dataEpoch          uint64
+	snapshots          map[PluginActionRef]PluginDataSnapshot
 }
 
 // PluginRegistry owns deterministic registration and lifecycle of in-process extensions.
 type PluginRegistry struct {
-	mu               sync.RWMutex
-	lifecycleMu      sync.Mutex
-	lifecycleTimeout time.Duration
-	plugins          map[string]*pluginEntry
-	started          bool
-	statePath        string
-	disabled         map[string]bool
-	stateErr         error
-	events           *eventBus
-	hooks            *hookDispatcher
+	mu                 sync.RWMutex
+	lifecycleMu        sync.Mutex
+	lifecycleTimeout   time.Duration
+	plugins            map[string]*pluginEntry
+	started            bool
+	closed             bool
+	observedGeneration uint64
+	nextInstance       uint64
+	statePath          string
+	disabled           map[string]bool
+	stateErr           error
+	events             *eventBus
+	hooks              *hookDispatcher
 }
 
 func (r *PluginRegistry) callTimeout() time.Duration {
@@ -144,14 +160,17 @@ func (r *PluginRegistry) callTimeout() time.Duration {
 	return d
 }
 
-// runBounded executes one plugin lifecycle/import call under a bounded context deadline. If the
-// plugin blocks past the deadline (even ignoring ctx.Done), runBounded returns a timeout error
-// immediately so Engine.Open/Close/Reconcile and sibling plugins are never wedged (PLUGIN-003).
-func (r *PluginRegistry) runBounded(ctx context.Context, op string, fn func(context.Context) error) (err error, panicked bool, timedOut bool) {
+// The caller's lease can end before an uncooperative in-process worker exits.
+// Count the latter separately so neither Stop nor a new Start can race it.
+func (r *PluginRegistry) runBounded(ctx context.Context, entry *pluginEntry, op string, fn func(context.Context) error) (err error, panicked bool, timedOut bool) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	callCtx, cancel := context.WithTimeout(ctx, r.callTimeout())
+	if err := ctx.Err(); err != nil {
+		return err, false, false
+	}
+	timeout := r.callTimeout()
+	callCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	type callResult struct {
@@ -159,25 +178,44 @@ func (r *PluginRegistry) runBounded(ctx context.Context, op string, fn func(cont
 		panicked bool
 	}
 	done := make(chan callResult, 1)
+	r.mu.Lock()
+	entry.workers++
+	r.mu.Unlock()
 	go func() {
 		var p bool
-		cerr := recoverCallReport(func() error { return fn(callCtx) }, &p)
+		cerr := recoverCallReport(func() error {
+			if err := callCtx.Err(); err != nil {
+				return err
+			}
+			return fn(callCtx)
+		}, &p)
+		r.mu.Lock()
+		entry.workers--
+		entry.signalIdleLocked()
+		r.mu.Unlock()
 		done <- callResult{err: cerr, panicked: p}
 	}()
 
+	var res callResult
 	select {
-	case res := <-done:
-		return res.err, res.panicked, false
+	case res = <-done:
 	case <-callCtx.Done():
-		if errors.Is(callCtx.Err(), context.DeadlineExceeded) {
-			return fmt.Errorf("%s timed out after %s: %w", op, r.callTimeout(), context.DeadlineExceeded), false, true
-		}
-		return fmt.Errorf("%s cancelled: %w", op, callCtx.Err()), false, false
 	}
+	// Cancellation wins even if a late result was also ready in the select.
+	if err := callCtx.Err(); err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return fmt.Errorf("%s timed out after %s: %w", op, timeout, err), false, true
+		}
+		return fmt.Errorf("%s cancelled: %w", op, err), false, false
+	}
+	return res.err, res.panicked, false
 }
 
 func newPluginRegistry(events *eventBus, hooks *hookDispatcher, statePath string) *PluginRegistry {
 	r := &PluginRegistry{plugins: map[string]*pluginEntry{}, events: events, hooks: hooks, statePath: statePath}
+	// Disjoint starting points across workspaces and reopens. Generations
+	// identify instances; they are not credentials or an enablement store.
+	r.nextInstance = rand.Uint64() >> 1
 	hooks.onFailure = func(pluginID string, err error, panicked bool) {
 		if panicked {
 			r.fail(pluginID, err)
@@ -296,6 +334,11 @@ func (r *PluginRegistry) Register(plugin pluginapi.Plugin, builtin bool) error {
 		return err
 	}
 	entry := &pluginEntry{plugin: plugin, manifest: manifest, builtin: builtin, state: PluginRegistered}
+	if slices.Contains(manifest.Capabilities, pluginapi.CapabilityDeclarative) {
+		if err := r.registerContributions(entry); err != nil {
+			return err
+		}
+	}
 	if slices.Contains(manifest.Capabilities, pluginapi.CapabilitySessionImport) {
 		source, ok := plugin.(pluginapi.SessionImportSource)
 		if !ok {
@@ -312,7 +355,7 @@ func (r *PluginRegistry) Register(plugin pluginapi.Plugin, builtin bool) error {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.started {
+	if r.started || r.closed {
 		return ErrPluginRegistryStarted
 	}
 	if _, exists := r.plugins[manifest.ID]; exists {
@@ -336,12 +379,13 @@ func (r *PluginRegistry) StartAll(ctx context.Context) {
 	r.lifecycleMu.Lock()
 	defer r.lifecycleMu.Unlock()
 	r.mu.Lock()
-	if r.started {
+	if r.started || r.closed {
 		r.mu.Unlock()
 		return
 	}
 	r.started = true
 	r.disabled, r.stateErr = readPluginState(r.statePath)
+	r.observedGeneration++
 	ids := r.sortedIDsLocked()
 	r.mu.Unlock()
 	for _, id := range ids {
@@ -363,13 +407,17 @@ func (r *PluginRegistry) StartAll(ctx context.Context) {
 func (r *PluginRegistry) start(ctx context.Context, id string) error {
 	r.mu.RLock()
 	entry := r.plugins[id]
+	busy := entry.workers != 0 || entry.leasedHandles != 0 || entry.drain != nil
 	r.mu.RUnlock()
+	if busy {
+		return ErrPluginBusy
+	}
 	capabilities := make(map[string]bool, len(entry.manifest.Capabilities))
 	for _, capability := range entry.manifest.Capabilities {
 		capabilities[capability] = true
 	}
 	host := &pluginHost{pluginID: id, capabilities: capabilities, events: r.events, hooks: r.hooks}
-	if err, _, _ := r.runBounded(ctx, "start", func(callCtx context.Context) error {
+	if err, _, _ := r.runBounded(ctx, entry, "start", func(callCtx context.Context) error {
 		return entry.plugin.Start(callCtx, host)
 	}); err != nil {
 		host.close()
@@ -379,46 +427,79 @@ func (r *PluginRegistry) start(ctx context.Context, id string) error {
 	}
 	r.mu.Lock()
 	entry.host = host
+	r.advanceInstanceLocked(entry)
+	entry.instanceCtx, entry.withdraw = context.WithCancel(context.Background())
 	entry.state = PluginRunning
 	r.mu.Unlock()
 	return nil
 }
 
-// stop runs one plugin's Stop and removes what its host registered. The caller holds lifecycleMu.
+// stop withdraws this instance before any wait or callback. A pending
+// disable must not block reconciliation of other plugins or Engines.
 func (r *PluginRegistry) stop(ctx context.Context, id string, next PluginState) error {
 	r.mu.Lock()
 	entry := r.plugins[id]
+	if entry.state != PluginRunning {
+		r.mu.Unlock()
+		return nil
+	}
 	host := entry.host
 	entry.host = nil
-	entry.state = next
+	entry.state = PluginDraining
+	r.advanceInstanceLocked(entry)
+	var drain *pluginDrain
+	if entry.leasedHandles != 0 || entry.workers != 0 {
+		drain = &pluginDrain{idle: make(chan struct{}), done: make(chan struct{})}
+		entry.drain = drain
+	}
 	r.mu.Unlock()
 	if host != nil {
 		host.close()
 	}
 	r.hooks.removePlugin(id)
-	if err, _, _ := r.runBounded(ctx, "stop", func(callCtx context.Context) error {
+	if drain != nil {
+		go r.finishDrain(entry, drain, r.callTimeout())
+		return nil
+	}
+	return r.finishStop(ctx, entry, next)
+}
+
+func (r *PluginRegistry) finishStop(ctx context.Context, entry *pluginEntry, next PluginState) error {
+	id := entry.manifest.ID
+	if err, _, _ := r.runBounded(ctx, entry, "stop", func(callCtx context.Context) error {
 		return entry.plugin.Stop(callCtx)
 	}); err != nil {
 		r.fail(id, fmt.Errorf("stop: %w", err))
 		return fmt.Errorf("stop plugin %s: %w", id, err)
 	}
+	r.setState(id, next)
 	return nil
 }
 
 // StopAll stops running plugins in reverse id order.
 func (r *PluginRegistry) StopAll(ctx context.Context) error {
 	r.lifecycleMu.Lock()
-	defer r.lifecycleMu.Unlock()
-	r.mu.RLock()
+	r.mu.Lock()
+	r.closed = true
 	ids := r.sortedIDsLocked()
-	r.mu.RUnlock()
+	r.mu.Unlock()
 	var joined error
+	var drains []*pluginDrain
 	for i := len(ids) - 1; i >= 0; i-- {
+		joined = errors.Join(joined, r.stop(ctx, ids[i], PluginStopped))
 		r.mu.RLock()
-		running := r.plugins[ids[i]].state == PluginRunning
+		if drain := r.plugins[ids[i]].drain; drain != nil {
+			drains = append(drains, drain)
+		}
 		r.mu.RUnlock()
-		if running {
-			joined = errors.Join(joined, r.stop(ctx, ids[i], PluginStopped))
+	}
+	r.lifecycleMu.Unlock()
+	for _, drain := range drains {
+		select {
+		case <-drain.done:
+			joined = errors.Join(joined, drain.err)
+		case <-ctx.Done():
+			return errors.Join(joined, ctx.Err())
 		}
 	}
 	return joined
@@ -433,6 +514,9 @@ func (r *PluginRegistry) StopAll(ctx context.Context) error {
 func (r *PluginRegistry) SetEnabled(ctx context.Context, id string, enabled bool) error {
 	r.lifecycleMu.Lock()
 	defer r.lifecycleMu.Unlock()
+	if r.closed {
+		return errPluginClosed
+	}
 	r.mu.RLock()
 	entry := r.plugins[id]
 	if entry == nil {
@@ -491,18 +575,9 @@ func (r *PluginRegistry) SetEnabled(ctx context.Context, id string, enabled bool
 		}
 	}
 	r.disabled = disabled
-	state := entry.state
+	r.observedGeneration++
 	r.mu.Unlock()
-
-	switch {
-	case enabled && state != PluginRunning:
-		return r.start(ctx, id)
-	case !enabled && state == PluginRunning:
-		return r.stop(ctx, id, PluginDisabled)
-	case !enabled:
-		r.setState(id, PluginDisabled)
-	}
-	return nil
+	return r.reconcilePlugin(ctx, id)
 }
 
 // ReconcileDesired applies an already-persisted desired disabled map to this PluginRegistry WITHOUT
@@ -511,6 +586,9 @@ func (r *PluginRegistry) SetEnabled(ctx context.Context, id string, enabled bool
 func (r *PluginRegistry) ReconcileDesired(ctx context.Context, disabled map[string]bool) error {
 	r.lifecycleMu.Lock()
 	defer r.lifecycleMu.Unlock()
+	if r.closed {
+		return errPluginClosed
+	}
 
 	r.mu.Lock()
 	r.disabled = maps.Clone(disabled)
@@ -518,34 +596,38 @@ func (r *PluginRegistry) ReconcileDesired(ctx context.Context, disabled map[stri
 		r.disabled = map[string]bool{}
 	}
 	r.stateErr = nil
+	r.observedGeneration++
 	ids := r.sortedIDsLocked()
 	r.mu.Unlock()
 
 	var joined error
 	for _, id := range ids {
-		if ctx.Err() != nil {
-			return errors.Join(joined, ctx.Err())
-		}
-		r.mu.RLock()
-		entry := r.plugins[id]
-		state := entry.state
-		wantEnabled := !r.disabled[id]
-		r.mu.RUnlock()
-
-		switch {
-		case wantEnabled && state != PluginRunning:
-			if err := r.start(ctx, id); err != nil {
-				joined = errors.Join(joined, err)
-			}
-		case !wantEnabled && state == PluginRunning:
-			if err := r.stop(ctx, id, PluginDisabled); err != nil {
-				joined = errors.Join(joined, err)
-			}
-		case !wantEnabled:
-			r.setState(id, PluginDisabled)
-		}
+		joined = errors.Join(joined, r.reconcilePlugin(ctx, id))
 	}
-	return joined
+	return errors.Join(joined, ctx.Err())
+}
+
+func (r *PluginRegistry) reconcilePlugin(ctx context.Context, id string) error {
+	r.mu.RLock()
+	entry := r.plugins[id]
+	state, disabled := entry.state, r.disabled[id]
+	draining := entry.drain != nil
+	busy := entry.workers != 0 || entry.leasedHandles != 0
+	r.mu.RUnlock()
+	switch {
+	case draining:
+		// The drain owner applies the latest desired state after Stop.
+		return nil
+	case disabled && state == PluginRunning:
+		return r.stop(ctx, id, PluginDisabled)
+	case state != PluginRunning && busy:
+		return ErrPluginBusy
+	case disabled:
+		r.setState(id, PluginDisabled)
+	case state != PluginRunning && ctx.Err() == nil:
+		return r.start(ctx, id)
+	}
+	return ctx.Err()
 }
 
 func (r *PluginRegistry) setState(id string, state PluginState) {
@@ -561,9 +643,12 @@ func (r *PluginRegistry) setState(id string, state PluginState) {
 func (r *PluginRegistry) fail(id string, err error) {
 	r.mu.Lock()
 	entry := r.plugins[id]
-	if entry == nil {
+	if entry == nil || (entry.state == PluginFailed && entry.drain != nil) {
 		r.mu.Unlock()
 		return
+	}
+	if entry.state == PluginRunning {
+		r.advanceInstanceLocked(entry)
 	}
 	entry.state = PluginFailed
 	entry.lastErr = err.Error()
@@ -642,7 +727,7 @@ func (r *PluginRegistry) importSources() []registeredSource {
 	var out []registeredSource
 	for _, id := range r.sortedIDsLocked() {
 		entry := r.plugins[id]
-		if entry.state != PluginRunning || entry.source == nil {
+		if !r.runningLocked(entry) || entry.source == nil {
 			continue
 		}
 		out = append(out, registeredSource{pluginID: id, info: *entry.source, source: entry.plugin.(pluginapi.SessionImportSource)})
@@ -673,22 +758,13 @@ func (r *PluginRegistry) call(pluginID string, fn func() error) error {
 // PluginFailed (bounding uncooperative in-process goroutines to <= 1 per hung plugin until HP-P4
 // out-of-process isolation; Go cannot forcibly kill an uncooperative in-process goroutine).
 func (r *PluginRegistry) callBounded(ctx context.Context, pluginID, op string, fn func(context.Context) error) error {
-	r.mu.RLock()
-	entry := r.plugins[pluginID]
-	failed := entry != nil && entry.state == PluginFailed
-	lastErr := ""
-	if entry != nil {
-		lastErr = entry.lastErr
+	r.mu.Lock()
+	lease, err := r.leaseLocked(r.plugins[pluginID])
+	r.mu.Unlock()
+	if err != nil {
+		return err
 	}
-	r.mu.RUnlock()
-	if failed {
-		return fmt.Errorf("plugin %s %s refused: plugin is already failed (%s)", pluginID, op, lastErr)
-	}
-	err, panicked, timedOut := r.runBounded(ctx, op, fn)
-	if panicked || timedOut {
-		r.fail(pluginID, err)
-	}
-	return err
+	return lease.call(ctx, op, false, fn)
 }
 
 func recoverCall(fn func() error) error {

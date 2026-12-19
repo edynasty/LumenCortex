@@ -17,6 +17,10 @@ func handleStartIntent(ctx context.Context, h *callEnv, raw json.RawMessage) (an
 	if err := decode(raw, &req); err != nil {
 		return nil, err
 	}
+	return startHostIntent(ctx, h, req, nil, raw)
+}
+
+func startHostIntent(ctx context.Context, h *callEnv, req hostapi.StartIntentRequest, debug *runtime.AgentDebugOptions, raw json.RawMessage) (any, error) {
 	invalid := func(message string) error { return hostapi.NewError(hostapi.CodeInvalidArgument, message) }
 	if req.Mode != hostapi.ModeInteractive && req.Mode != hostapi.ModeNonInteractive {
 		return nil, invalid("mode must be interactive or non_interactive")
@@ -31,27 +35,14 @@ func handleStartIntent(ctx context.Context, h *callEnv, raw json.RawMessage) (an
 	default:
 		return nil, invalid("invalid requested delegation")
 	}
-	if len(req.DeniedToolIDs) > hostapi.MaxIntentToolIDs {
-		return nil, invalid("too many denied tools")
-	}
-	for _, id := range req.DeniedToolIDs {
-		if id == "" || len(id) > hostapi.MaxIntentToolIDBytes || strings.ContainsAny(id, " \t\r\n\x00") {
-			return nil, invalid("invalid denied tool ID")
-		}
+	if err := validateIntentBounds(req.DeniedToolIDs, req.Limits); err != nil {
+		return nil, err
 	}
 	req.DeniedToolIDs = canonicalStrings(protocol.CanonicalToolNames(req.DeniedToolIDs))
 	req.RequiredCapabilities = canonicalStrings(req.RequiredCapabilities)
 	limits := runtime.HostIntentLimits{PolicyCeiling: string(h.cc.IntentAuthority.Policy), DelegationCeiling: h.cc.IntentAuthority.Delegation}
 	if req.Limits != nil {
 		l := req.Limits
-		for _, v := range []*int{l.MaxSteps, l.MaxTokens, l.MaxToolCallsPerStep, l.MaxToolCalls, l.MaxModelRequests} {
-			if !positiveBound(v, hostapi.MaxIntentCount) {
-				return nil, invalid("execution count limit is out of range")
-			}
-		}
-		if !positiveBound(l.TokenBudget, hostapi.MaxIntentTokenBudget) || !positiveBound(l.CostLimit, hostapi.MaxIntentCostMicrosUSD) {
-			return nil, invalid("token or cost limit is out of range")
-		}
 		limits.MaxSteps, limits.MaxTokens, limits.MaxToolCallsPerStep = valueOf(l.MaxSteps), valueOf(l.MaxTokens), valueOf(l.MaxToolCallsPerStep)
 		limits.Budget = config.Budget{MaxToolCalls: valueOf(l.MaxToolCalls), MaxModelRequests: valueOf(l.MaxModelRequests), TokenBudget: valueOf(l.TokenBudget), CostLimitUSD: float64(valueOf(l.CostLimit)) / 1e6}
 		if *l == (hostapi.ExecutionLimits{}) {
@@ -75,7 +66,43 @@ func handleStartIntent(ctx context.Context, h *callEnv, raw json.RawMessage) (an
 		}
 	}
 	req.CommandNamespace, req.CommandID = "", ""
+	if debug != nil {
+		if h.p4 == nil || h.p4.method.Name != hostapi.MethodDebugAgentStart || h.cc.SensitiveDigest == nil {
+			return nil, hostapi.NewError(hostapi.CodeNotSupported, "")
+		}
+		digest := h.cc.SensitiveDigest(h.p4.method.Name, canonicalIntentPreimage(h.p4.method.Name, raw, h.p4.required))
+		if digest == "" {
+			return nil, hostapi.NewError(hostapi.CodeNotSupported, "")
+		}
+		opts.Debug = debug
+		return h.startHost(ctx, req.Scope, namespace, command, digest, hostapi.CapAgentDebugStart, h.p4.required, opts, &limits)
+	}
 	return h.startHost(ctx, req.Scope, namespace, command, digestIntent(hostapi.MethodStartIntent, req), hostapi.CapExecutionIntent, req.RequiredCapabilities, opts, &limits)
+}
+
+// validateIntentBounds is the single static envelope for denied tool IDs and execution limits,
+// shared by the interactive start path and the 1.6 wire admission. Order and messages are stable.
+func validateIntentBounds(ids []string, l *hostapi.ExecutionLimits) error {
+	invalid := func(message string) error { return hostapi.NewError(hostapi.CodeInvalidArgument, message) }
+	if len(ids) > hostapi.MaxIntentToolIDs {
+		return invalid("too many denied tools")
+	}
+	for _, id := range ids {
+		if id == "" || len(id) > hostapi.MaxIntentToolIDBytes || strings.ContainsAny(id, " \t\r\n\x00") {
+			return invalid("invalid denied tool ID")
+		}
+	}
+	if l != nil {
+		for _, v := range []*int{l.MaxSteps, l.MaxTokens, l.MaxToolCallsPerStep, l.MaxToolCalls, l.MaxModelRequests} {
+			if !positiveBound(v, hostapi.MaxIntentCount) {
+				return invalid("execution count limit is out of range")
+			}
+		}
+		if !positiveBound(l.TokenBudget, hostapi.MaxIntentTokenBudget) || !positiveBound(l.CostLimit, hostapi.MaxIntentCostMicrosUSD) {
+			return invalid("token or cost limit is out of range")
+		}
+	}
+	return nil
 }
 
 func canonicalStrings(values []string) []string {

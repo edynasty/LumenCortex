@@ -932,8 +932,8 @@ func (g *GlobalReceiptStore) Reserve(ctx context.Context, rec session.HostComman
 		if _, err := conn.ExecContext(ctx, `INSERT INTO host_command_receipts(
 				namespace, command_id, principal_id, workspace_id, method, intent_digest,
 				phase, session_id, run_id, run_epoch, outcome, result_json, error_json, disposition, created_at, updated_at)
-			VALUES(?, ?, ?, ?, ?, ?, 'reserved', NULL, NULL, 0, NULL, NULL, NULL, '', ?, ?)`,
-			rec.Namespace, rec.CommandID, rec.PrincipalID, rec.WorkspaceID, rec.Method, rec.IntentDigest, at, at); err != nil {
+			VALUES(?, ?, ?, ?, ?, ?, 'reserved', NULL, NULL, 0, NULL, NULLIF(?, ''), NULL, '', ?, ?)`,
+			rec.Namespace, rec.CommandID, rec.PrincipalID, rec.WorkspaceID, rec.Method, rec.IntentDigest, rec.ResultJSON, at, at); err != nil {
 			return err
 		}
 		created = true

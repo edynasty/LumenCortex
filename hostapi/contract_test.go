@@ -93,6 +93,97 @@ func registerV11(vs ...any) {
 
 func init() {
 	registerV16(
+		hostapi.DebugDAPHostRequest{},
+		hostapi.DebugDAPDiscoverySetRequest{},
+		hostapi.DebugDAPGrantSetRequest{},
+		hostapi.DebugDAPStateRequest{},
+		hostapi.DebugDAPStartRequest{},
+		hostapi.DebugDAPControlAndWaitRequest{},
+		hostapi.DebugDAPStopRequest{},
+		hostapi.DebugDAPTakeoverRequest{},
+		hostapi.DebugDAPSetBreakpointsRequest{},
+		hostapi.DebugDAPSetExceptionBreakpointsRequest{},
+		hostapi.DebugDAPInspectRequest{},
+		hostapi.DebugDAPEvaluateRequest{},
+		hostapi.DebugDAPOutputRequest{},
+		hostapi.DebugDAPRef{},
+		hostapi.DebugDAPAdapterView{},
+		hostapi.DebugDAPHostView{},
+		hostapi.DebugDAPDiscoveryResult{},
+		hostapi.DebugDAPGrantView{},
+		hostapi.DebugDAPStateView{},
+		hostapi.DebugDAPSessionView{},
+		hostapi.DebugDAPControlWaitResult{},
+		hostapi.DebugDAPStopResult{},
+		hostapi.DebugDAPBreakpointSpec{},
+		hostapi.DebugDAPBreakpointView{},
+		hostapi.DebugDAPBreakpointsResult{},
+		hostapi.DebugDAPExceptionBreakpointsResult{},
+		hostapi.DebugDAPThread{},
+		hostapi.DebugDAPFrame{},
+		hostapi.DebugDAPScope{},
+		hostapi.DebugDAPVariable{},
+		hostapi.DebugDAPInspectView{},
+		hostapi.DebugDAPEvaluateResult{},
+		hostapi.DebugDAPOutputItem{},
+		hostapi.DebugAgentStartRequest{},
+		hostapi.DebugAgentSnapshotRequest{},
+		hostapi.DebugAgentControlRequest{},
+		hostapi.DebugAgentWatchRequest{},
+		hostapi.AgentDebugStartIntent{},
+		hostapi.AgentDebugStartOptions{},
+		hostapi.AgentDebugBreakpointSpec{},
+		hostapi.AgentDebugBoundary{},
+		hostapi.AgentDebugSnapshotView{},
+		hostapi.AgentDebugWatchItem{},
+		hostapi.PluginsRuntimeStatusRequest{},
+		hostapi.PluginsDeclarativeCatalogRequest{},
+		hostapi.PluginsDeclarativeDataRequest{},
+		hostapi.PluginsDeclarativeActionRequest{},
+		hostapi.PluginRuntimeView{},
+		hostapi.PluginsRuntimeStatusView{},
+		hostapi.PluginActionView{},
+		hostapi.PluginContributionView{},
+		hostapi.PluginsDeclarativeCatalogView{},
+		hostapi.PluginsDeclarativeDataView{},
+		hostapi.PluginsDeclarativeActionResult{},
+		hostapi.MCPConfigScopeGetRequest{},
+		hostapi.MCPConfigRecordUpsertRequest{},
+		hostapi.MCPConfigRecordDeleteRequest{},
+		hostapi.MCPLiveStatusesRequest{},
+		hostapi.MCPLiveToolsRequest{},
+		hostapi.MCPLiveRefreshToolsRequest{},
+		hostapi.MCPLiveStartRequest{},
+		hostapi.MCPLiveStopRequest{},
+		hostapi.MCPConfigSecretPatch{},
+		hostapi.MCPConfigMaskedValue{},
+		hostapi.MCPConfigTool{},
+		hostapi.MCPConfigSession{},
+		hostapi.MCPConfigRecordPatch{},
+		hostapi.MCPConfigRecordView{},
+		hostapi.MCPConfigScopeView{},
+		hostapi.MCPConfigPersisted{},
+		hostapi.MCPConfigReconciledWorkspace{},
+		hostapi.MCPConfigReload{},
+		hostapi.MCPConfigRecordMutationResult{},
+		hostapi.MCPLiveStatusView{},
+		hostapi.MCPLiveStatusesView{},
+		hostapi.MCPLiveToolView{},
+		hostapi.MCPLiveToolsView{},
+		hostapi.MCPLiveRefreshResult{},
+		hostapi.MCPLiveStopResult{},
+		hostapi.SessionImportSourcesRequest{},
+		hostapi.SessionImportListRequest{},
+		hostapi.SessionImportPreviewRequest{},
+		hostapi.SessionImportCommitRequest{},
+		hostapi.SessionImportSourceView{},
+		hostapi.SessionImportSourcesView{},
+		hostapi.SessionImportEntryView{},
+		hostapi.SessionImportListView{},
+		hostapi.SessionImportChildView{},
+		hostapi.SessionImportStats{},
+		hostapi.SessionImportPreviewView{},
+		hostapi.SessionImportCommitResult{},
 		hostapi.TerminalRef{}, hostapi.LSPRef{},
 		hostapi.TerminalListRequest{}, hostapi.TerminalStartRequest{}, hostapi.TerminalControlRequest{},
 		hostapi.TerminalWriteRequest{}, hostapi.TerminalResizeRequest{}, hostapi.TerminalCloseRequest{},
@@ -419,6 +510,14 @@ func TestSchemaMatchesTheDTOs(t *testing.T) {
 func generateSchema(minor int) map[string]any {
 	legacy := minor == 0
 	requests := map[string]bool{"Scope": true, "Preconditions": true, "WorktreeDiscard": true}
+	if minor >= 6 {
+		for _, name := range []string{
+			"DebugDAPRef", "DebugDAPBreakpointSpec", "AgentDebugStartIntent", "AgentDebugStartOptions",
+			"AgentDebugBreakpointSpec", "MCPConfigRecordPatch", "MCPConfigSecretPatch", "MCPConfigTool", "MCPConfigSession",
+		} {
+			requests[name] = true
+		}
+	}
 	methods := make([]hostapi.Method, 0)
 	supported := map[string]bool{hostapi.CapReceiptsProcess: true}
 	if minor >= 2 {
@@ -504,6 +603,11 @@ func generateSchema(minor int) map[string]any {
 						continue
 					}
 					props[jname] = define(f.Type)
+					if minor >= 6 && requests[name] && v16DTOs[name] {
+						if schema := wp2Constraint(name, jname); schema != nil {
+							props[jname] = schema
+						}
+					}
 					if minor >= 5 {
 						if f.Type.Kind() == reflect.Pointer && !strings.Contains(opts, "omitempty") && (v15DTOs[name] || name == "RecoveryCurrentEffect" || name == "ContextTokens" || name == "ContextSegment") {
 							props[jname] = map[string]any{"anyOf": []any{props[jname], map[string]any{"type": "null"}}}
@@ -577,8 +681,11 @@ func generateSchema(minor int) map[string]any {
 		unsupported[hostapi.CapRecoveryChild] = hostapi.LegacyRecoveryChildReason
 	}
 	if minor < 6 {
-		unsupported[hostapi.CapTerminalAttach] = "HP-P4: PTY hosting"
-		unsupported[hostapi.CapLSP] = "HP-P4: LSP lifecycle"
+		for _, c := range hostapi.SupportedCapabilities() {
+			if reason := hostapi.LegacyV16Reason(c); reason != "" {
+				unsupported[c] = reason
+			}
+		}
 	}
 	if minor < 3 {
 		// Frozen v1.0, v1.1 and v1.2 schemas listed HP-P2 capabilities as unsupported.

@@ -45,6 +45,7 @@ type p4Call struct {
 	release        <-chan struct{}
 	sessionID      string
 	checkoutDigest string
+	debugContinue  bool
 }
 
 // p4ReceiptProof is the private durable-authority envelope sealed into the receipt row of every
@@ -84,6 +85,9 @@ func p4ProofBinding(rec session.HostCommandReceipt) (p4ReceiptProof, bool) {
 // and admitP4 (after it), so a request can never be admitted under a shape the preflight refused.
 // It returns the envelope scope and attachment id; nothing client-supplied is ever authority.
 func validateP4Wire(m hostapi.Method, raw json.RawMessage) (hostapi.Scope, string, error) {
+	if hostapi.IsV16WP2Method(m.Name) {
+		return validateP4WP2(m.Name, raw)
+	}
 	var scope hostapi.Scope
 	var attachmentID, sessionID string
 	decodeBase := func(v any) error {
@@ -262,10 +266,11 @@ func (h *callEnv) admitP4(ctx context.Context, m hostapi.Method, raw json.RawMes
 	if h.cc.TransportKind != hostapi.TransportDaemon {
 		return hostapi.NewError(hostapi.CodeNotSupported, "terminal and language server hosting require the local daemon")
 	}
-	if m.Kind == hostapi.KindCommand && h.cc.WorkspaceContinuity == nil {
+	coordinator := p4CoordinatorMethod(m.Name)
+	if m.Kind == hostapi.KindCommand && !coordinator && h.cc.WorkspaceContinuity == nil {
 		return hostapi.NewError(hostapi.CodeNotSupported, "terminal and language server commands require daemon receipt continuity")
 	}
-	if h.cc.CheckAttachment == nil {
+	if !coordinator && h.cc.CheckAttachment == nil {
 		return hostapi.NewError(hostapi.CodeNotSupported, "live workspace attachment validation is unavailable on this transport")
 	}
 	p := &p4Call{method: m, generation: grant}
@@ -278,7 +283,7 @@ func (h *callEnv) admitP4(ctx context.Context, m hostapi.Method, raw json.RawMes
 
 	// Capability conjunction: catalog primary first, exact row union, caller additions may only
 	// narrow. One generation covers the whole conjunction.
-	required := append(slices.Clone(explicit), hostapi.V16RequiredCapabilities(m.Name, sessionID != "")...)
+	required := append(slices.Clone(explicit), hostapi.V16RequiredCapabilities(m.Name, sessionID != "", scope.WorkspaceID != "")...)
 	slices.Sort(required)
 	required = slices.Compact(required)
 	for _, c := range required {
@@ -293,19 +298,36 @@ func (h *callEnv) admitP4(ctx context.Context, m hostapi.Method, raw json.RawMes
 	// The front-door preflight generation is the only authorization basis: admission never
 	// recaptures a changed generation — a mismatch is a refusal, not a re-authorization.
 	if pf, ok := ctx.Value(p4PreflightKey{}).(*p4Preflight); ok {
-		if pf.gate != h.cc.Gate || pf.method != m.Name || pf.generation != grant {
+		if pf.gate != h.cc.Gate || pf.method != m.Name || pf.generation != grant || !slices.Equal(pf.required, required) {
 			return hostapi.NewError(hostapi.CodePermissionDenied, "authorization changed")
 		}
+	}
+	if coordinator && scope.WorkspaceID == "" {
+		unlock, err := h.cc.Gate.HoldGeneration(ctx, m.Capability, grant, required...)
+		if err != nil {
+			return wp8MapHoldError(err)
+		}
+		unlock()
+		return nil
+	}
+	if h.WorkspaceFacade == nil || h.cc.CheckAttachment == nil {
+		return hostapi.NewError(hostapi.CodeNotFound, "")
 	}
 	// Workspace scope is mandatory; a session is optional — when present it is validated below
 	// against existence and fencing, when absent the terminal or server belongs to the root.
 	if err := h.scope(scope, false); err != nil {
+		if hostapi.IsV16WP2Method(m.Name) {
+			return hostapi.NewError(hostapi.CodeNotFound, "")
+		}
 		return err
 	}
 
 	// The live attachment of THIS client is mandatory; it is never an authorization credential.
 	release, err := h.cc.CheckAttachment(h.workspaceID, attachmentID)
 	if err != nil {
+		if hostapi.IsV16WP2Method(m.Name) {
+			return hostapi.NewError(hostapi.CodeNotFound, "")
+		}
 		return h.p4Error(err)
 	}
 	p.release = release
@@ -328,6 +350,12 @@ func (h *callEnv) admitP4(ctx context.Context, m hostapi.Method, raw json.RawMes
 		// Pin the exact checkout resolution now; recheck compares it.
 		if _, _, err := h.engine.HostTerminalCwd(ctx, sessionID); err != nil {
 			return h.p4Error(err)
+		}
+	}
+
+	if hostapi.IsV16WP2Method(m.Name) {
+		if err := h.checkP4WP2Owner(ctx, m.Name, raw); err != nil {
+			return err
 		}
 	}
 
@@ -358,6 +386,22 @@ func (h *callEnv) admitP4(ctx context.Context, m hostapi.Method, raw json.RawMes
 // admission; sensitive supply is still cut the moment trust is lost through recheckP4.
 func p4RequiresTrust(method string, raw json.RawMessage) bool {
 	switch method {
+	case hostapi.MethodDebugDAPStart, hostapi.MethodDebugDAPTakeover, hostapi.MethodDebugDAPInspect,
+		hostapi.MethodDebugDAPEvaluate, hostapi.MethodDebugDAPOutput, hostapi.MethodDebugDAPSetBreakpoints,
+		hostapi.MethodDebugDAPSetExceptionBreakpoints, hostapi.MethodDebugAgentStart, hostapi.MethodDebugAgentWatch,
+		hostapi.MethodPluginsDeclarativeData, hostapi.MethodPluginsDeclarativeAction,
+		hostapi.MethodSessionImportList, hostapi.MethodSessionImportPreview, hostapi.MethodSessionImportCommit:
+		return true
+	case hostapi.MethodDebugDAPGrantSet:
+		var req hostapi.DebugDAPGrantSetRequest
+		_ = json.Unmarshal(raw, &req)
+		return req.Enabled
+	case hostapi.MethodDebugDAPControlAndWait, hostapi.MethodDebugAgentControl:
+		var req struct {
+			Action string `json:"action"`
+		}
+		_ = json.Unmarshal(raw, &req)
+		return req.Action != "cancel" && req.Action != "stop"
 	case hostapi.MethodTerminalStart, hostapi.MethodTerminalWrite, hostapi.MethodTerminalResize,
 		hostapi.MethodLSPStart, hostapi.MethodLSPSyncDisk:
 		return true

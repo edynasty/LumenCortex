@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"sync"
+
 	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/internal/verify"
-	"sync"
 )
 
 // DebugBoundary contains observable execution metadata only, never model content.
@@ -49,12 +51,17 @@ var ErrDebugStale = errors.New("debug control is stale; refresh the run snapshot
 var ErrDebugState = errors.New("debug command is not valid in the current state")
 var ErrDebugPersistence = errors.New("debug state could not be persisted")
 
-func ValidDebugEvent(event string) bool {
-	switch event {
-	case "BeforeModelCall", "AfterModelCall", "BeforeToolCall", "AfterToolCall", "ToolFailure", "PermissionDenied", "BeforeSubagentStart", "AfterSubagentEnd", "WorkflowTransition", "BeforeDelivery":
-		return true
+// DebugEvents returns the ordered boundary vocabulary, not an execution trace.
+func DebugEvents() []string {
+	return []string{
+		"BeforeModelCall", "AfterModelCall", "BeforeToolCall", "AfterToolCall",
+		"ToolFailure", "PermissionDenied", "BeforeSubagentStart", "AfterSubagentEnd",
+		"WorkflowTransition", "BeforeDelivery",
 	}
-	return false
+}
+
+func ValidDebugEvent(event string) bool {
+	return slices.Contains(DebugEvents(), event)
 }
 
 func copyBreakpoints(in []DebugBreakpoint) ([]DebugBreakpoint, error) {
@@ -122,6 +129,20 @@ func (d *DebugControl) Snapshot() DebugSnapshot {
 	defer d.mu.Unlock()
 	return d.snapshotLocked()
 }
+
+// WatchSnapshot pairs metadata with the signal for the very next change. A
+// reader can drop either value without releasing a pause or owning a subscription.
+func (d *DebugControl) WatchSnapshot() (DebugSnapshot, <-chan struct{}) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	s := d.snapshot
+	s.Breakpoints = nil
+	if s.State == "closed" {
+		return s, nil
+	}
+	return s, d.changed
+}
+
 func (d *DebugControl) wakeLocked() {
 	close(d.changed)
 	d.changed = make(chan struct{})
@@ -144,8 +165,14 @@ func (d *DebugControl) pauseLocked(reason string) error {
 	return nil
 }
 
-// Command is called only after the Engine has validated live ownership and fences.
+// Command addresses this controller directly. Its RunID is immutable.
 func (d *DebugControl) Command(revision uint64, action string, breakpoints []DebugBreakpoint) (DebugSnapshot, error) {
+	return d.CommandForRun(context.Background(), d.snapshot.RunID, revision, action, breakpoints, nil)
+}
+
+// CommandForRun linearizes all commands, including cancellation, with a pause,
+// resume or Close. cancel must be the owning run's non-blocking context cancel.
+func (d *DebugControl) CommandForRun(ctx context.Context, runID string, revision uint64, action string, breakpoints []DebugBreakpoint, cancel context.CancelFunc) (DebugSnapshot, error) {
 	var copied []DebugBreakpoint
 	if action == "breakpoints" {
 		var err error
@@ -155,15 +182,26 @@ func (d *DebugControl) Command(revision uint64, action string, breakpoints []Deb
 		}
 	}
 	d.mu.Lock()
-	if revision != d.snapshot.Revision {
+	if err := ctx.Err(); err != nil {
+		d.mu.Unlock()
+		return DebugSnapshot{}, err
+	}
+	if runID != d.snapshot.RunID || revision != d.snapshot.Revision {
 		d.mu.Unlock()
 		return DebugSnapshot{}, ErrDebugStale
 	}
-	if d.snapshot.State == "closed" {
+	if d.snapshot.State == "closed" || d.snapshot.State == "cancel_requested" {
 		d.mu.Unlock()
 		return DebugSnapshot{}, ErrDebugState
 	}
 	switch action {
+	case "cancel":
+		if cancel == nil {
+			d.mu.Unlock()
+			return DebugSnapshot{}, ErrDebugState
+		}
+		d.snapshot.State, d.snapshot.Reason, d.mode = "cancel_requested", "", ""
+		cancel()
 	case "pause":
 		if d.snapshot.State != "paused" {
 			d.snapshot.State = "pause_requested"
@@ -196,7 +234,8 @@ func (d *DebugControl) Command(revision uint64, action string, breakpoints []Deb
 	d.wakeLocked()
 	s := d.snapshotLocked()
 	d.mu.Unlock()
-	if d.emit != nil {
+	// Cancellation is a request, not a resume or the run's terminal event.
+	if d.emit != nil && action != "cancel" {
 		d.emit(s)
 	}
 	return s, nil
@@ -242,7 +281,7 @@ func matchesBreakpoint(b DebugBreakpoint, p DebugBoundary) bool {
 func (d *DebugControl) Observe(point DebugBoundary) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.snapshot.State == "closed" {
+	if d.snapshot.State == "closed" || d.snapshot.State == "cancel_requested" {
 		return
 	}
 	for i, breakpoint := range d.snapshot.Breakpoints {
@@ -265,11 +304,14 @@ func (d *DebugControl) Boundary(ctx context.Context, p DebugBoundary, recheck fu
 		return err
 	}
 	d.mu.Lock()
+	if d.snapshot.State == "cancel_requested" {
+		d.mu.Unlock()
+		return context.Canceled
+	}
 	if d.snapshot.State == "closed" {
 		d.mu.Unlock()
 		return ErrDebugState
 	}
-	d.snapshot.Boundary = p
 	reason := d.pendingReason
 	d.pendingReason = ""
 	if d.snapshot.State == "pause_requested" {
@@ -301,6 +343,8 @@ func (d *DebugControl) Boundary(ctx context.Context, p DebugBoundary, recheck fu
 		}
 	}
 	if reason == "" {
+		d.snapshot.Boundary = p
+		d.wakeLocked()
 		d.mu.Unlock()
 		return ctx.Err()
 	}
@@ -311,11 +355,18 @@ func (d *DebugControl) Boundary(ctx context.Context, p DebugBoundary, recheck fu
 		}
 	}
 	d.mu.Lock()
+	if d.snapshot.State == "cancel_requested" {
+		d.mu.Unlock()
+		return context.Canceled
+	}
 	if d.snapshot.State == "closed" {
 		d.mu.Unlock()
 		return ErrDebugState
 	}
+	prev := d.snapshot.Boundary
+	d.snapshot.Boundary = p
 	if err := d.pauseLocked(reason); err != nil {
+		d.snapshot.Boundary = prev
 		d.mu.Unlock()
 		return err
 	}
@@ -346,6 +397,9 @@ func (d *DebugControl) Boundary(ctx context.Context, p DebugBoundary, recheck fu
 		d.mu.Unlock()
 		if state == "closed" {
 			return ErrDebugState
+		}
+		if state == "cancel_requested" {
+			return context.Canceled
 		}
 		if state != "paused" {
 			if err := ctx.Err(); err != nil || recheck == nil {

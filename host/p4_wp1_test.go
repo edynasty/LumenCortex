@@ -45,6 +45,14 @@ func newP4Fixture(t *testing.T, trusted bool) *p4Fixture {
 }
 
 func newP4FixtureWS(t *testing.T, trusted bool, wsOverride string) *p4Fixture {
+	return newP4FixtureWithWorkspace(t, trusted, wsOverride, nil)
+}
+
+func newP4FixtureOptions(t *testing.T, trusted bool, configure func(*runtime.Options)) *p4Fixture {
+	return newP4FixtureWithWorkspace(t, trusted, "", configure)
+}
+
+func newP4FixtureWithWorkspace(t *testing.T, trusted bool, wsOverride string, configure func(*runtime.Options)) *p4Fixture {
 	t.Helper()
 	home := t.TempDir()
 	if resolved, err := filepath.EvalSymlinks(home); err == nil {
@@ -82,9 +90,13 @@ func newP4FixtureWS(t *testing.T, trusted bool, wsOverride string) *p4Fixture {
 	if err := os.WriteFile(filepath.Join(home, "xdg", "lumencortex", config.FileName), []byte(doc), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	engine, err := runtime.Open(runtime.Options{Workspace: ws, ProviderFactory: func(config.ResolvedModel) (protocol.Provider, error) {
+	opts := runtime.Options{Workspace: ws, ProviderFactory: func(config.ResolvedModel) (protocol.Provider, error) {
 		return &countingAnswer{}, nil
-	}})
+	}}
+	if configure != nil {
+		configure(&opts)
+	}
+	engine, err := runtime.Open(opts)
 	if err != nil {
 		t.Fatal(err)
 	}

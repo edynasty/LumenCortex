@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -186,12 +187,8 @@ func (e *Engine) ListImportSessions(ctx context.Context, source string, opts Imp
 	if err != nil {
 		return nil, err
 	}
-	var found []pluginapi.ImportSourceSession
-	if err := e.plugins.callBounded(ctx, src.pluginID, "list_sessions", func(callCtx context.Context) error {
-		var err error
-		found, err = src.source.ListSessions(callCtx, pluginapi.ImportListRequest{Root: opts.Root})
-		return err
-	}); err != nil {
+	found, err := e.listImportSource(ctx, src, opts.Root)
+	if err != nil {
 		return nil, err
 	}
 	limit := opts.Limit
@@ -205,11 +202,8 @@ func (e *Engine) ListImportSessions(ctx context.Context, source string, opts Imp
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		match := e.inWorkspace(s.Cwd)
-		if (!opts.All && !match) || s.ID == "" {
-			continue
-		}
-		if query != "" && !strings.Contains(strings.ToLower(s.Title+"\n"+s.ID+"\n"+s.Cwd), query) {
+		match, include := e.matchImportSession(s, opts.All, query)
+		if !include {
 			continue
 		}
 		summary := importSummary(source, s, match)
@@ -224,10 +218,28 @@ func (e *Engine) ListImportSessions(ctx context.Context, source string, opts Imp
 	return out, nil
 }
 
+func (e *Engine) listImportSource(ctx context.Context, src registeredSource, root string) ([]pluginapi.ImportSourceSession, error) {
+	var found []pluginapi.ImportSourceSession
+	if err := e.plugins.callBounded(ctx, src.pluginID, "list_sessions", func(callCtx context.Context) error {
+		var err error
+		found, err = src.source.ListSessions(callCtx, pluginapi.ImportListRequest{Root: root})
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	return found, nil
+}
+
+func (e *Engine) matchImportSession(s pluginapi.ImportSourceSession, all bool, query string) (workspaceMatch, include bool) {
+	match := e.inWorkspace(s.Cwd)
+	return match, s.ID != "" && (all || match) &&
+		(query == "" || strings.Contains(strings.ToLower(s.Title+"\n"+s.ID+"\n"+s.Cwd), query))
+}
+
 // PreviewImport reads one top-level session through its source and reports what an import would
 // write. It writes nothing and runs no hook.
 func (e *Engine) PreviewImport(ctx context.Context, source, root, path string) (ImportPreview, error) {
-	plan, err := e.planImport(ctx, source, root, path)
+	plan, err := e.planImport(ctx, source, root, path, nil)
 	if err != nil {
 		return ImportPreview{}, err
 	}
@@ -245,10 +257,17 @@ func (e *Engine) ImportSession(ctx context.Context, source, root, path string) (
 	if err := e.hooks.beforeSessionImport(ctx, pluginapi.BeforeSessionImportRequest{Source: source, Workspace: e.workspace, Root: root, Path: path}); err != nil {
 		return ImportResult{}, err
 	}
-	plan, err := e.planImport(ctx, source, root, path)
+	plan, err := e.planImport(ctx, source, root, path, nil)
 	if err != nil {
 		return ImportResult{}, err
 	}
+	return e.commitImportPlan(ctx, plan)
+}
+
+// commitImportPlan never calls the converter again. The rows, provenance and relations
+// committed here must be the ones validated together in planImport.
+func (e *Engine) commitImportPlan(ctx context.Context, plan importPlan) (ImportResult, error) {
+	source := plan.preview.Source
 	result := ImportResult{SessionID: plan.preview.SessionID, Preview: plan.preview}
 	if plan.existing != nil {
 		result.AlreadyImported = true
@@ -257,13 +276,23 @@ func (e *Engine) ImportSession(ctx context.Context, source, root, path string) (
 	}
 	if err := e.store.ImportSessions(ctx, plan.items); err != nil {
 		if errors.Is(err, session.ErrSessionExists) {
-			result.AlreadyImported = true
-			return result, nil
+			// Another transaction may have won with different bytes. A colliding
+			// child alone, however, does not mean this root was imported.
+			ref, readErr := e.importRef(ctx, source.Source, source.ID, source.Size, plan.preview.SHA256)
+			if readErr != nil {
+				return ImportResult{}, readErr
+			}
+			if ref != nil {
+				result.AlreadyImported = true
+				result.SourceChanged = ref.SourceChanged
+				result.Preview.Source.Imported = ref
+				return result, nil
+			}
 		}
 		return ImportResult{}, err
 	}
 	result.Sessions = len(plan.items)
-	payload := map[string]any{"source": source, "plugin": plan.pluginID, "sessionId": result.SessionID, "sessions": result.Sessions, "rows": plan.rows}
+	payload := map[string]any{"source": source.Source, "plugin": plan.pluginID, "sessionId": result.SessionID, "sessions": result.Sessions, "rows": plan.rows}
 	e.events.publish("session.imported", result.SessionID, payload)
 	_ = e.store.Journal(ctx, "session.imported", payload)
 	return result, nil
@@ -277,7 +306,7 @@ type importPlan struct {
 	rows     int
 }
 
-func (e *Engine) planImport(ctx context.Context, source, root, path string) (importPlan, error) {
+func (e *Engine) planImport(ctx context.Context, source, root, path string, verify func(*pluginapi.ImportBundle) error) (importPlan, error) {
 	src, err := e.importSource(source)
 	if err != nil {
 		return importPlan{}, err
@@ -298,6 +327,11 @@ func (e *Engine) planImport(ctx context.Context, source, root, path string) (imp
 	}
 	if err := validateImportBundle(bundle); err != nil {
 		return importPlan{}, fmt.Errorf("%w from %s: %v", ErrInvalidImportBundle, src.pluginID, err)
+	}
+	if verify != nil {
+		if err := verify(bundle); err != nil {
+			return importPlan{}, err
+		}
 	}
 
 	now := time.Now().UTC()
@@ -400,7 +434,15 @@ func (e *Engine) planImport(ctx context.Context, source, root, path string) (imp
 // importedRows is a transcript's rows followed by Core's imported row, with Rows counting both.
 func importedRows(t *pluginapi.ImportTranscript) ([]protocol.Message, ImportStats) {
 	messages := make([]protocol.Message, 0, len(t.Messages)+1)
-	messages = append(messages, t.Messages...)
+	// A source may reuse its slices. Keep the validated plan independent of
+	// the converter even across the gap between preparation and commit.
+	for _, msg := range t.Messages {
+		msg.ToolCalls = slices.Clone(msg.ToolCalls)
+		for i := range msg.ToolCalls {
+			msg.ToolCalls[i].Arguments = slices.Clone(msg.ToolCalls[i].Arguments)
+		}
+		messages = append(messages, msg)
+	}
 	messages = append(messages, protocol.Message{Role: "user", Content: protocol.ImportedContent, Origin: protocol.OriginImported})
 	stats := t.Stats
 	stats.Rows = len(messages)

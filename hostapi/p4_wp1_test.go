@@ -48,9 +48,15 @@ func TestP4WP1CatalogShape(t *testing.T) {
 			}
 		}
 	}
-	// Total catalog grew exactly by 13 over the 1.5 count of 102.
-	if got := len(hostapi.Catalog()); got != 115 {
-		t.Fatalf("catalog size %d, want 115", got)
+	// The original 13 rows must still precede all SubWP2 additions.
+	catalog := hostapi.Catalog()
+	if got := len(catalog); got != 148 {
+		t.Fatalf("catalog size %d, want 148", got)
+	}
+	for i, name := range methods {
+		if catalog[102+i].Name != name {
+			t.Fatalf("unexpected method at %d: %s", 102+i, catalog[102+i].Name)
+		}
 	}
 }
 

@@ -47,6 +47,7 @@ type Client struct {
 	done           chan struct{}
 	readerDone     chan struct{}
 	events         chan Message
+	output         *Output
 	reverse        chan Message
 	seq            atomic.Int64
 	dropped        atomic.Uint64
@@ -54,13 +55,18 @@ type Client struct {
 }
 
 func New(conn Connection) *Client {
-	c := &Client{conn: conn, writer: make(chan struct{}, 1), pending: make(map[int64]pending), done: make(chan struct{}), readerDone: make(chan struct{}), events: make(chan Message, 256), reverse: make(chan Message, 16)}
+	return NewWithOutput(conn, &Output{})
+}
+
+func NewWithOutput(conn Connection, output *Output) *Client {
+	c := &Client{conn: conn, writer: make(chan struct{}, 1), pending: make(map[int64]pending), done: make(chan struct{}), readerDone: make(chan struct{}), events: make(chan Message, 256), reverse: make(chan Message, 16), output: output}
 	go c.readLoop()
 	go c.rejectReverse()
 	return c
 }
 func (c *Client) Done() <-chan struct{}  { return c.done }
 func (c *Client) Events() <-chan Message { return c.events }
+func (c *Client) Output() *Output        { return c.output }
 func (c *Client) DroppedOutput() uint64  { return c.dropped.Load() }
 func (c *Client) Err() error             { c.mu.Lock(); defer c.mu.Unlock(); return c.err }
 
@@ -142,20 +148,26 @@ func (c *Client) Request(ctx context.Context, command string, args any, out any)
 	if err = c.send(ctx, Message{Seq: seq, Type: "request", Command: command, Arguments: raw}); err != nil {
 		return err
 	}
+	var result Message
 	select {
-	case result := <-p.result:
-		if !result.Success {
-			return &ResponseError{Command: command, Message: result.Message, Body: result.Body}
-		}
-		if out != nil && len(result.Body) > 0 {
-			return json.Unmarshal(result.Body, out)
-		}
-		return nil
+	case result = <-p.result:
 	case <-ctx.Done():
 		return ctx.Err()
 	case <-c.done:
-		return c.Err()
+		// An adapter may exit immediately after acknowledging disconnect.
+		select {
+		case result = <-p.result:
+		default:
+			return c.Err()
+		}
 	}
+	if !result.Success {
+		return &ResponseError{Command: command, Message: result.Message, Body: result.Body}
+	}
+	if out != nil && len(result.Body) > 0 {
+		return json.Unmarshal(result.Body, out)
+	}
+	return nil
 }
 func (c *Client) readLoop() {
 	defer close(c.readerDone)
@@ -183,15 +195,20 @@ func (c *Client) readLoop() {
 				p.result <- m
 			}
 		case "event":
+			if m.Event == "output" {
+				var body struct {
+					Output string `json:"output"`
+				}
+				if json.Unmarshal(m.Body, &body) != nil || c.output.append(body.Output) {
+					c.dropped.Add(1)
+				}
+				continue
+			}
 			select {
 			case c.events <- m:
 			default:
-				if m.Event == "output" {
-					c.dropped.Add(1)
-				} else {
-					c.fail(ErrEventOverflow)
-					return
-				}
+				c.fail(ErrEventOverflow)
+				return
 			}
 		case "request":
 			select {

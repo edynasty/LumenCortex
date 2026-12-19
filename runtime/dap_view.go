@@ -34,6 +34,7 @@ type DebugInspection struct {
 	StackFrames []DebugFrame    `json:"stackFrames,omitempty"`
 	Scopes      []DebugScope    `json:"scopes,omitempty"`
 	Variables   []DebugVariable `json:"variables,omitempty"`
+	TotalFrames *int            `json:"totalFrames,omitempty"`
 	Truncated   bool            `json:"truncated"`
 }
 
@@ -45,6 +46,10 @@ func (e *Engine) DebugView(ctx context.Context, c DebugControl, kind string, ref
 	var view DebugInspection
 	if err = json.Unmarshal(raw, &view); err != nil {
 		return view, fmt.Errorf("invalid adapter inspection: %w", err)
+	}
+	if kind == "stackTrace" && view.TotalFrames != nil && *view.TotalFrames < 0 {
+		view.TotalFrames = nil
+		view.Truncated = true
 	}
 	if len(view.Threads) > 100 {
 		view.Threads = view.Threads[:100]

@@ -429,7 +429,7 @@ func (f *WorkspaceFacade) CallWithReceiptWriter(
 			switch m.Name {
 			case hostapi.MethodDeleteSession:
 				return f.callDurableDeleteSession(ctx, env, request, grant, reqCaps, write)
-			case hostapi.MethodStartIntent, hostapi.MethodStartExecution:
+			case hostapi.MethodStartIntent, hostapi.MethodStartExecution, hostapi.MethodDebugAgentStart:
 				resp, herr := hfn(ctx, env, request)
 				if herr != nil {
 					return f.mapError(herr)
@@ -443,7 +443,7 @@ func (f *WorkspaceFacade) CallWithReceiptWriter(
 					}
 					return hostapi.NewError(hostapi.CodeOutcomeUnknown, "execution started in Core, but response encoding failed; reconcile via command.receipt")
 				}
-				return f.deliverGuardedResponse(ctx, cc.Gate, m.Capability, grant, reqCaps, out, &rec, write)
+				return f.deliverGuardedResponse(ctx, cc.Gate, m.Capability, grant, reqCaps, out, &rec, env.p3GuardedWrite(ctx, write))
 			default:
 				return f.callDurableWorkspaceMutation(ctx, env, m, request, hfn, grant, reqCaps, write)
 			}
@@ -534,7 +534,8 @@ func (f *WorkspaceFacade) OpenStream(ctx context.Context, cc *CallContext, metho
 func isQuiesceBlockedMethod(method string) bool {
 	switch method {
 	case hostapi.MethodCreateSession, hostapi.MethodStartExecution, hostapi.MethodStartIntent, hostapi.MethodRecoveryChildRecover,
-		hostapi.MethodTerminalStart, hostapi.MethodLSPStart:
+		hostapi.MethodTerminalStart, hostapi.MethodLSPStart, hostapi.MethodDebugDAPStart,
+		hostapi.MethodDebugAgentStart, hostapi.MethodMCPLiveStart:
 		return true
 	default:
 		return false

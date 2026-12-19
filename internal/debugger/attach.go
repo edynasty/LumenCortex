@@ -8,7 +8,7 @@ import (
 // Attach never accepts a PID from the caller. The ID names a target started by
 // this manager; its parent keeps the child unreaped for the entire session.
 func (m *Manager) Attach(ctx context.Context, c Control) (Snapshot, error) {
-	s, unlock, err := m.lock(ctx, c)
+	s, unlock, err := m.lock(ctx, c, attachOperation)
 	if err != nil {
 		return Snapshot{}, err
 	}

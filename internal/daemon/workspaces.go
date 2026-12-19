@@ -32,6 +32,7 @@ const (
 
 // WorkspaceManagerConfig configures how the daemon opens Core Engines for canonical workspaces.
 type WorkspaceManagerConfig struct {
+	debugStateDir      string
 	ProductVersion     string
 	ProviderFactory    func(config.ResolvedModel) (protocol.Provider, error)
 	CredentialResolver config.CredentialResolver
@@ -81,6 +82,8 @@ type managedAttachment struct {
 }
 
 type managedWorkspace struct {
+	debugSource   string
+	debugFailed   bool
 	workspaceID   string
 	canonicalPath string
 	state         string
@@ -442,7 +445,8 @@ func (m *WorkspaceManager) Open(ctx context.Context, client *AuthenticatedClient
 		m.byID[wsID] = opening
 		m.mu.Unlock()
 
-		eng, sup, facade, dbInc, openErr := m.openWorkspaceRuntime(ctx, canonical)
+		debug, source, failed := p4DebugOptions(m.cfg.debugStateDir)
+		eng, sup, facade, dbInc, openErr := m.openWorkspaceRuntime(ctx, canonical, debug)
 		if openErr != nil {
 			faultState, faultCode := classifyWorkspaceOpenFault(openErr)
 			m.mu.Lock()
@@ -471,6 +475,7 @@ func (m *WorkspaceManager) Open(ctx context.Context, client *AuthenticatedClient
 			return hostapi.WorkspaceOpenView{}, markEffectUncertain(hostapi.NewError(hostapi.CodeServerDraining, "daemon is stopping"))
 		}
 		opening.engine = eng
+		opening.debugSource, opening.debugFailed = source, failed
 		opening.supervisor = sup
 		opening.facade = facade
 		opening.dbIncarnation = dbInc
@@ -523,7 +528,7 @@ func (m *WorkspaceManager) Open(ctx context.Context, client *AuthenticatedClient
 	}
 }
 
-func (m *WorkspaceManager) openWorkspaceRuntime(ctx context.Context, canonical string) (*runtime.Engine, *runtime.RunSupervisor, *host.WorkspaceFacade, string, error) {
+func (m *WorkspaceManager) openWorkspaceRuntime(ctx context.Context, canonical string, debug *runtime.DebugOptions) (*runtime.Engine, *runtime.RunSupervisor, *host.WorkspaceFacade, string, error) {
 	var (
 		eng *runtime.Engine
 		err error
@@ -534,6 +539,7 @@ func (m *WorkspaceManager) openWorkspaceRuntime(ctx context.Context, canonical s
 		// Never allow callers to supply RepoDir: Core always resolves canonical state dir.
 		eng, err = runtime.OpenContext(ctx, runtime.Options{
 			Workspace:       canonical,
+			Debug:           debug,
 			ProviderFactory: m.cfg.ProviderFactory,
 			DeferScheduler:  true,
 		})

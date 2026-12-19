@@ -91,19 +91,9 @@ func handleHandshake(_ context.Context, h *callEnv, raw json.RawMessage) (any, e
 	}
 	if effective < 6 {
 		// The 1.6-promoted placeholders keep their frozen unsupported view on older contracts.
-		for _, legacy := range []struct{ name, reason string }{
-			{hostapi.CapTerminalAttach, "HP-P4: PTY hosting"},
-			{hostapi.CapLSP, "HP-P4: LSP lifecycle"},
-		} {
-			found := false
-			for i, c := range caps {
-				if c.Name == legacy.name {
-					caps[i] = hostapi.CapabilityStatus{Name: c.Name, Reason: legacy.reason}
-					found = true
-				}
-			}
-			if !found {
-				caps = append(caps, hostapi.CapabilityStatus{Name: legacy.name, Reason: legacy.reason})
+		for _, name := range hostapi.SupportedCapabilities() {
+			if reason := hostapi.LegacyV16Reason(name); reason != "" {
+				caps = append(caps, hostapi.CapabilityStatus{Name: name, Reason: reason})
 			}
 		}
 	}
