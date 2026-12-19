@@ -116,3 +116,10 @@ func mapHostSettlementOutcome(status string) string {
 		return "outcome_unknown"
 	}
 }
+
+// HostTerminalStartProofs reads the sealed terminal.start proofs of one exact terminal id of
+// this principal and scope; the host layer uses the unique proof to authorize a lost-terminal
+// listing after a server instance restart. It is a read-only query.
+func (e *Engine) HostTerminalStartProofs(ctx context.Context, principalID, workspaceID, sessionID, terminalID string) ([]string, error) {
+	return e.store.HostTerminalStartProofs(ctx, principalID, workspaceID, sessionID, terminalID)
+}

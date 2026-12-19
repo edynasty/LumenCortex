@@ -43,6 +43,12 @@ func main() {
 	cancelLogFlag := flag.String("cancel-log", "", "append a cancelled request id here")
 	renameFileFlag := flag.String("rename-file", "", "file holding the workspace edit a rename answers with")
 	ignoreExitFlag := flag.Bool("ignore-exit", false, "never exit on the exit notification")
+	multiDiagFlag := flag.Int("multi-diag", 0, "publish this many diagnostics instead of one")
+	diagMessageBytesFlag := flag.Int("diag-message-bytes", 0, "fill each diagnostic message with this many plain bytes")
+	diagFirstPathFlag := flag.Bool("diag-first-path", false, "override the first diagnostic message with a synthetic path")
+	versionlessFlag := flag.Bool("versionless", false, "publish diagnostics without a document version")
+	emptyDiagFlag := flag.Bool("empty-diag", false, "publish an empty diagnostic set")
+	noPublishFlag := flag.Bool("no-publish", false, "never publish diagnostics")
 	flag.Parse()
 
 	startLog := firstNonEmpty(*startLogFlag, os.Getenv("FAKE_LSP_START_LOG"))
@@ -67,7 +73,13 @@ func main() {
 		slow = value
 	}
 	crashMethod := firstNonEmpty(*crashFlag, os.Getenv("FAKE_LSP_CRASH_METHOD"))
-	ignoreExit := *ignoreExitFlag || os.Getenv("FAKE_LSP_IGNORE_EXIT") == "1"
+	ignoreExit := *ignoreExitFlag
+	multiDiag := *multiDiagFlag
+	diagMessageBytes := *diagMessageBytesFlag
+	diagFirstPath := *diagFirstPathFlag
+	versionless := *versionlessFlag
+	emptyDiag := *emptyDiagFlag
+	noPublish := *noPublishFlag || os.Getenv("FAKE_LSP_IGNORE_EXIT") == "1"
 
 	for {
 		raw, err := readFrame(reader)
@@ -89,28 +101,56 @@ func main() {
 				appendLine(cancelLog, strings.TrimSpace(string(msg.Params)))
 			}
 			continue
-		case "textDocument/didOpen":
+		case "textDocument/didOpen", "textDocument/didChange":
 			var params struct {
 				TextDocument struct {
-					URI string `json:"uri"`
+					URI     string `json:"uri"`
+					Version int    `json:"version"`
 				} `json:"textDocument"`
 			}
 			_ = json.Unmarshal(msg.Params, &params)
+			if noPublish {
+				continue
+			}
+			count := 1
+			if multiDiag > 0 {
+				count = multiDiag
+			}
+			if emptyDiag {
+				count = 0
+			}
+			diags := make([]map[string]any, 0, count)
+			for i := 0; i < count; i++ {
+				message := "fake diagnostic"
+				if diagMessageBytes > 0 {
+					message = strings.Repeat("a", diagMessageBytes)
+				}
+				if diagFirstPath && i == 0 {
+					message = "problem inside /tmp/synthetic/leak.go at build"
+				}
+				diags = append(diags, map[string]any{
+					"range": map[string]any{
+						"start": map[string]any{"line": i, "character": 0},
+						"end":   map[string]any{"line": i, "character": 4},
+					},
+					"severity": 2,
+					"source":   "fake",
+					"message":  message,
+				})
+			}
+			diagParams := map[string]any{
+				"uri":         params.TextDocument.URI,
+				"diagnostics": diags,
+			}
+			// Versioned publications let the host bind exact document versions; unversioned ones
+			// are never evidence of a clean or current publication.
+			if params.TextDocument.Version > 0 && !versionless {
+				diagParams["version"] = params.TextDocument.Version
+			}
 			write(map[string]any{
 				"jsonrpc": "2.0",
 				"method":  "textDocument/publishDiagnostics",
-				"params": map[string]any{
-					"uri": params.TextDocument.URI,
-					"diagnostics": []map[string]any{{
-						"range": map[string]any{
-							"start": map[string]any{"line": 0, "character": 0},
-							"end":   map[string]any{"line": 0, "character": 4},
-						},
-						"severity": 2,
-						"source":   "fake",
-						"message":  "fake diagnostic",
-					}},
-				},
+				"params":  diagParams,
 			})
 			continue
 		}

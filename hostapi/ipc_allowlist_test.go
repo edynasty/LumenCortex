@@ -13,7 +13,7 @@ import (
 // No daemon IPC router may auto-expose methods from Catalog().
 func TestIPCAllowlistCoversEntireCatalog(t *testing.T) {
 	cat := hostapi.Catalog()
-	var existingTotal, existingIPC, existingExcluded, v13Total, v13IPC, v14Total, v14IPC, v15Reads, v15Commands int
+	var existingTotal, existingIPC, existingExcluded, v13Total, v13IPC, v14Total, v14IPC, v15Reads, v15Commands, v16Reads, v16Commands int
 	seen := map[string]bool{}
 	for _, m := range cat {
 		if seen[m.Name] {
@@ -35,7 +35,22 @@ func TestIPCAllowlistCoversEntireCatalog(t *testing.T) {
 				t.Fatalf("IPC command %s must classify a non-none MutationClass and RequiresCommandID=true (P2-ENG-02): %+v", m.Name, spec)
 			}
 		}
-		if m.Since == "1.5" {
+		if m.Since == "1.6" {
+			if spec.Exposure != hostapi.ExposureIPC {
+				t.Fatalf("1.6 method not exposed: %s", m.Name)
+			}
+			if !hostapi.IsDaemonOnlyCapability(m.Capability) {
+				t.Fatalf("1.6 method %s capability %s must be daemon-only", m.Name, m.Capability)
+			}
+			switch {
+			case (m.Kind == hostapi.KindQuery || m.Kind == hostapi.KindStream) && spec.Mutation == hostapi.MutationNone && !spec.RequiresCommandID:
+				v16Reads++
+			case m.Kind == hostapi.KindCommand && spec.Mutation == hostapi.MutationDurableReceipt && spec.RequiresCommandID:
+				v16Commands++
+			default:
+				t.Fatalf("invalid 1.6 classification: %+v", spec)
+			}
+		} else if m.Since == "1.5" {
 			if spec.Exposure != hostapi.ExposureIPC {
 				t.Fatalf("1.5 method not exposed: %s", m.Name)
 			}
@@ -76,8 +91,11 @@ func TestIPCAllowlistCoversEntireCatalog(t *testing.T) {
 		t.Fatalf("v1.4 method split=%d total (%d IPC), want 5/5 (4 WP5 + 1 WP7)", v14Total, v14IPC)
 	}
 
-	if len(cat) != 46+19+5+32 || v15Reads != 27 || v15Commands != 5 {
+	if len(cat) != 46+19+5+32+13 || v15Reads != 27 || v15Commands != 5 {
 		t.Fatalf("1.5 split %d/%d total %d", v15Reads, v15Commands, len(cat))
+	}
+	if v16Reads != 5 || v16Commands != 8 {
+		t.Fatalf("1.6 split %d/%d, want 5 reads+streams / 8 commands", v16Reads, v16Commands)
 	}
 	wantExcluded := []string{
 		hostapi.MethodSessionMessages,

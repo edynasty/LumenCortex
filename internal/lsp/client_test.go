@@ -47,17 +47,17 @@ func TestHelperLSPServer(t *testing.T) {
 			_ = json.Unmarshal(msg.Params, &params)
 			write(map[string]any{
 				"jsonrpc": "2.0",
-				"method": "textDocument/publishDiagnostics",
+				"method":  "textDocument/publishDiagnostics",
 				"params": map[string]any{
 					"uri": params.TextDocument.URI,
 					"diagnostics": []map[string]any{{
 						"range": map[string]any{
 							"start": map[string]any{"line": 0, "character": 0},
-							"end": map[string]any{"line": 0, "character": 4},
+							"end":   map[string]any{"line": 0, "character": 4},
 						},
 						"severity": 2,
-						"source": "helper",
-						"message": "helper diagnostic",
+						"source":   "helper",
+						"message":  "helper diagnostic",
 					}},
 				},
 			})
@@ -105,11 +105,11 @@ func TestClientManagedProcessAndLanguageFeatures(t *testing.T) {
 	t.Setenv("LCX_LSP_HELPER", "1")
 
 	client, err := Start(context.Background(), Config{
-		Name: "helper",
-		Command: os.Args[0],
-		Args: []string{"-test.run=TestHelperLSPServer"},
+		Name:       "helper",
+		Command:    os.Args[0],
+		Args:       []string{"-test.run=TestHelperLSPServer"},
 		LanguageID: "go",
-		Workspace: root,
+		Workspace:  root,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -165,8 +165,8 @@ func TestClientRequestCancellationRemovesPendingRequest(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("LCX_LSP_HELPER", "1")
 	client, err := Start(context.Background(), Config{
-		Command: os.Args[0],
-		Args: []string{"-test.run=TestHelperLSPServer"},
+		Command:   os.Args[0],
+		Args:      []string{"-test.run=TestHelperLSPServer"},
 		Workspace: root,
 	})
 	if err != nil {

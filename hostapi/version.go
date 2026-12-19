@@ -9,7 +9,7 @@ import (
 // The Host API version this package defines. APIMinor grows with additive, negotiated changes only.
 const (
 	APIMajor = 1
-	APIMinor = 5
+	APIMinor = 6
 )
 
 // APIVersion is "<major>.<minor>" of this package.
@@ -39,6 +39,9 @@ const SchemaV14ID = "lc.hostapi.v1.4"
 
 // SchemaV15ID identifies the additive Host contract; wire protocol remains 1.0.
 const SchemaV15ID = "lc.hostapi.v1.5"
+
+// SchemaV16ID identifies the additive Host 1.6 contract (CORE-P4-SubWP1); wire protocol remains 1.0.
+const SchemaV16ID = "lc.hostapi.v1.6"
 
 // Transport kinds a handshake reports.
 const (

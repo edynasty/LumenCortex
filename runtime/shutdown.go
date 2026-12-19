@@ -223,12 +223,20 @@ type HostResourceInventory struct {
 	MCPServers          int
 	RunningPlugins      int
 	ActiveDebugSessions int
+	// P4 hosted resources: live (unreaped) PTY terminals, pending (starting or ambiguously
+	// reaping) terminals, and host-tracked language servers including starting/stopping ones.
+	// They are real owned processes and descriptors: close/idle barriers must not treat the
+	// engine as quiescent while any of them exists.
+	LiveTerminals    int
+	PendingTerminals int
+	HostLSPActive    int
 }
 
 // HasActiveExecutionWork reports whether the Engine currently owns active runs, queued/running
 // jobs, or in-flight job admissions that require confirmation before an irreversible close.
 func (inv HostResourceInventory) HasActiveExecutionWork() bool {
-	return len(inv.ActiveRunSessions) > 0 || inv.ActiveJobs > 0 || inv.AdmittingJobs > 0
+	return len(inv.ActiveRunSessions) > 0 || inv.ActiveJobs > 0 || inv.AdmittingJobs > 0 ||
+		inv.LiveTerminals > 0 || inv.PendingTerminals > 0 || inv.HostLSPActive > 0
 }
 
 // ResourceInventory reads a point-in-time snapshot of all resources owned by this Engine.
@@ -269,6 +277,24 @@ func (e *Engine) ResourceInventory(ctx context.Context) HostResourceInventory {
 			}
 		}
 	}
+	// P4 hosted terminals: the manager snapshot counts live and pending terminals without
+	// creating the manager as a side effect of the inventory itself.
+	e.terminalsMu.Lock()
+	termMgr := e.terminals
+	e.terminalsMu.Unlock()
+	if termMgr != nil {
+		live, pending := termMgr.Snapshot()
+		inv.LiveTerminals = live
+		inv.PendingTerminals = pending
+	}
+	// Host-tracked language servers share the engine's LSP managers: the manager itself accounts
+	// host-admitting starts, explicit stops in progress and live host-managed clients — within
+	// the same single lock pass, never a second Servers walk.
+	e.lspMu.Lock()
+	for _, mgr := range e.lspManagers {
+		inv.HostLSPActive += mgr.HostActiveCount()
+	}
+	e.lspMu.Unlock()
 	if e.dapManager != nil {
 		inv.ActiveDebugSessions = e.dapManager.ActiveCount()
 	}

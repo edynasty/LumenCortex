@@ -1719,3 +1719,28 @@ func nullIfEmpty(s string) any {
 	}
 	return s
 }
+
+// HostTerminalStartProofs returns the sealed private proofs of settled successful terminal.start
+// receipts of one principal in one workspace+session scope whose reply targets exactly
+// terminalID. At most two rows are read: zero means no proof exists, one is the unique proof a
+// lost-terminal decision requires, two or more can never authorize uniqueness. This is the ONLY
+// read terminal.list performs — a query-side lookup, never a write.
+func (s *Store) HostTerminalStartProofs(ctx context.Context, principalID, workspaceID, sessionID, terminalID string) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT result_json FROM host_command_receipts WHERE principal_id=? AND workspace_id=? AND coalesce(session_id,'')=? AND method='terminal.start' AND phase='settled' AND outcome='succeeded' AND disposition='' AND CASE WHEN json_valid(result_json) THEN json_extract(result_json,'$.reply.target.terminalId') END=? LIMIT 2`, principalID, workspaceID, sessionID, terminalID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var b string
+		if err := rows.Scan(&b); err != nil {
+			return nil, err
+		}
+		out = append(out, b)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}

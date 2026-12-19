@@ -141,7 +141,7 @@ func embeddedGrants(grants []string) []string {
 	}
 	var legacy []string
 	for _, c := range hostapi.SupportedCapabilities() {
-		if c != hostapi.CapRecoveryChild && !hostapi.IsV15AddedCapability(c) {
+		if c != hostapi.CapRecoveryChild && !hostapi.IsV15AddedCapability(c) && !hostapi.IsV16ExplicitCapability(c) {
 			legacy = append(legacy, c)
 		}
 	}
@@ -220,6 +220,17 @@ var handlers = map[string]handler{
 	hostapi.MethodRecoveryChildAuthorize:       handleRecoveryChildAuthorize,
 	hostapi.MethodRecoveryChildRecover:         handleRecoveryChildRecover,
 	hostapi.MethodSessionConfirmMembership:     handleConfirmSessionMembership,
+	hostapi.MethodTerminalList:                 handleP4TerminalList,
+	hostapi.MethodTerminalStart:                handleP4TerminalStart,
+	hostapi.MethodTerminalControl:              handleP4TerminalControl,
+	hostapi.MethodTerminalWrite:                handleP4TerminalWrite,
+	hostapi.MethodTerminalResize:               handleP4TerminalResize,
+	hostapi.MethodTerminalClose:                handleP4TerminalClose,
+	hostapi.MethodLSPStatus:                    handleP4LSPStatus,
+	hostapi.MethodLSPStart:                     handleP4LSPStart,
+	hostapi.MethodLSPStop:                      handleP4LSPStop,
+	hostapi.MethodLSPSyncDisk:                  handleP4LSPSyncDisk,
+	hostapi.MethodLSPDiagnostics:               handleP4LSPDiagnostics,
 	hostapi.MethodHandshake:                    handleHandshake,
 	hostapi.MethodDescribeWorkspace:            handleDescribeWorkspace,
 	hostapi.MethodCreateSession:                handleCreateSession,

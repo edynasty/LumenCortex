@@ -181,6 +181,10 @@ func (h *callEnv) openStream(ctx context.Context, method string, request json.Ra
 		return h.openEventStream(ctx, method, request, false)
 	case hostapi.MethodSubscribeEventsScoped:
 		return h.openEventStream(ctx, method, request, true)
+	case hostapi.MethodTerminalOutput:
+		return h.openP4TerminalStream(ctx, request)
+	case hostapi.MethodLSPWatch:
+		return h.openP4LSPWatchStream(ctx, request)
 	default:
 		_, err := h.admit(ctx, method, hostapi.KindStream)
 		return nil, err

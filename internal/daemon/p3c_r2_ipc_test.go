@@ -75,8 +75,8 @@ func TestP3CR2DaemonExplicitMembershipAndRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	hs := c.Handshake()
-	if hs.Transport != hostapi.TransportDaemon || hs.HostAPI != "1.5" || hs.WireProtocol != "1.0" || hs.Workspace.WorkspaceID != "" || hs.CommandNamespace == "" {
-		t.Fatalf("expected unpinned v1.5 daemon handshake: transport=%s API=%s wire=%s workspace=%s namespace-set=%t", hs.Transport, hs.HostAPI, hs.WireProtocol, hs.Workspace.WorkspaceID, hs.CommandNamespace != "")
+	if hs.Transport != hostapi.TransportDaemon || hs.HostAPI != "1.6" || hs.WireProtocol != "1.0" || hs.Workspace.WorkspaceID != "" || hs.CommandNamespace == "" {
+		t.Fatalf("expected unpinned v1.6 daemon handshake: transport=%s API=%s wire=%s workspace=%s namespace-set=%t", hs.Transport, hs.HostAPI, hs.WireProtocol, hs.Workspace.WorkspaceID, hs.CommandNamespace != "")
 	}
 	opened, err := c.WorkspaceOpen(hostclient.WithCommand(ctx, hostapi.IPCCommandMeta{CommandNamespace: hs.CommandNamespace, CommandID: "fixture-open"}), hostapi.WorkspaceOpenRequest{Path: wsCanonical, KeepOpen: true})
 	if err != nil {

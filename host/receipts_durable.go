@@ -175,7 +175,9 @@ func canonicalCommandRequiredCaps(meta *hostapi.IPCCommandMeta) ([]string, error
 	return slices.Compact(out), nil
 }
 
-func canonicalIntentDigest(method string, raw json.RawMessage, requiredCaps []string) string {
+// canonicalIntentPreimage is the exact canonical byte string whose digest binds an intent to its
+// method, payload (sans transport envelope fields) and required-capability conjunction.
+func canonicalIntentPreimage(method string, raw json.RawMessage, requiredCaps []string) []byte {
 	var body []byte
 	var obj map[string]any
 	if len(raw) > 0 && json.Unmarshal(raw, &obj) == nil && obj != nil {
@@ -190,15 +192,20 @@ func canonicalIntentDigest(method string, raw json.RawMessage, requiredCaps []st
 	} else {
 		body = raw
 	}
-	h := sha256.New()
-	h.Write([]byte(method))
-	h.Write([]byte{'\n'})
-	h.Write(body)
+	var pre []byte
+	pre = append(pre, method...)
+	pre = append(pre, '\n')
+	pre = append(pre, body...)
 	if len(requiredCaps) > 0 {
-		h.Write([]byte("\nrequired:"))
-		h.Write([]byte(strings.Join(requiredCaps, ",")))
+		pre = append(pre, "\nrequired:"...)
+		pre = append(pre, strings.Join(requiredCaps, ",")...)
 	}
-	return "sha256:" + hex.EncodeToString(h.Sum(nil))
+	return pre
+}
+
+func canonicalIntentDigest(method string, raw json.RawMessage, requiredCaps []string) string {
+	sum := sha256.Sum256(canonicalIntentPreimage(method, raw, requiredCaps))
+	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
 func (f *WorkspaceFacade) activeDurableNamespace(ctx context.Context, cc *CallContext) string {
@@ -842,7 +849,42 @@ func (h *callEnv) durableLookupReceipt(ctx context.Context, req hostapi.ReceiptR
 		}
 		return hostapi.CommandReceipt{}, h.mapDurableReceiptError(ctx, h.cc, err)
 	}
-	if strings.HasPrefix(rec.Method, "recovery.child.") {
+	if hostapi.IsV16Method(rec.Method) {
+		m, known := hostapi.LookupMethod(rec.Method)
+		if !known || h.cc.HostAPIMinor < 6 || m.Kind != hostapi.KindCommand {
+			return hostapi.CommandReceipt{}, hostapi.NewError(hostapi.CodeNotSupported, "")
+		}
+		proof, bound := p4ProofBinding(rec)
+		if !bound {
+			return hostapi.CommandReceipt{}, hostapi.NewError(hostapi.CodeNotFound, "")
+		}
+		gen, _ := ctx.Value(callGrantKey{}).(uint64)
+		required := append(slices.Clone(proof.Required), m.Capability)
+		slices.Sort(required)
+		required = slices.Compact(required)
+		release, err := h.holdGrantGeneration(ctx, m.Capability, gen, required...)
+		if err != nil {
+			return hostapi.CommandReceipt{}, err
+		}
+		defer release()
+		// Session binding: the original session must still be visible, and a request-scoped
+		// session filter applies exactly — even when the request carries no session at all,
+		// the proof's own session is still validated.
+		if proof.Scope.SessionID != "" {
+			if err := h.engine.HostSessionAccess(ctx, proof.Scope.SessionID); err != nil {
+				return hostapi.CommandReceipt{}, h.p3Error(err)
+			}
+		}
+		if req.Scope.SessionID != "" && proof.Scope.SessionID != "" && req.Scope.SessionID != proof.Scope.SessionID {
+			return hostapi.CommandReceipt{}, hostapi.NewError(hostapi.CodeNotFound, "no command with this id was received for this session")
+		}
+		// Checkout rotation invalidates the authority the original execution was admitted
+		// under; the receipt stays durable truth but its conjunction is no longer live.
+		if current, cerr := h.p4Checkout(ctx, proof.Scope); cerr != nil || current != proof.CheckoutDigest {
+			return hostapi.CommandReceipt{}, hostapi.NewError(hostapi.CodeOutcomeUnknown, "previous command execution requires reconciliation")
+		}
+		h.outboundReceiptCaps = append(h.outboundReceiptCaps, required...)
+	} else if strings.HasPrefix(rec.Method, "recovery.child.") {
 		m, known := hostapi.LookupMethod(rec.Method)
 		if !known || h.cc.HostAPIMinor < 5 || m.Kind != hostapi.KindCommand {
 			return hostapi.CommandReceipt{}, hostapi.NewError(hostapi.CodeNotSupported, "")
@@ -1051,7 +1093,26 @@ func (f *WorkspaceFacade) callDurableWorkspaceMutation(
 	if principalID == "" {
 		return hostapi.NewError(hostapi.CodeNotAuthenticated, "missing authenticated client identity")
 	}
-	digest := canonicalIntentDigest(m.Name, request, reqCaps)
+	var digest string
+	switch m.Name {
+	case hostapi.MethodTerminalWrite, hostapi.MethodTerminalControl, hostapi.MethodTerminalResize,
+		hostapi.MethodTerminalClose, hostapi.MethodLSPSyncDisk:
+		// Input-sensitive payloads — PTY input, controller authority over a live terminal, and
+		// controlled file paths — are bound by a server-keyed HMAC, never an offline enumerable
+		// plain digest of canonical plaintext. The HMAC input is the exact canonical digest
+		// preimage INCLUDING the capability conjunction, so a replay under differing caps is a
+		// conflict, never a silent replay. The keyed digest is mandatory: without it the command
+		// fails closed before any effect rather than degrading to plaintext binding.
+		if env.cc.SensitiveDigest == nil {
+			return hostapi.NewError(hostapi.CodeNotSupported, "input-sensitive digest authority is unavailable on this transport")
+		}
+		digest = env.cc.SensitiveDigest(m.Name, canonicalIntentPreimage(m.Name, request, reqCaps))
+		if digest == "" {
+			return hostapi.NewError(hostapi.CodeNotSupported, "input-sensitive digest authority is unavailable on this transport")
+		}
+	default:
+		digest = canonicalIntentDigest(m.Name, request, reqCaps)
+	}
 	reqSessionID := extractRequestSessionID(request)
 
 	releaseFlight, err := f.flight.acquire(ctx, ns+"\x00"+cid)
@@ -1080,6 +1141,15 @@ func (f *WorkspaceFacade) callDurableWorkspaceMutation(
 		}
 		baseRec.ResultJSON = meta
 		env.p3.receipt = baseRec
+	}
+	if env.p4 != nil {
+		// Reserve the private proof atomically with the row: scope, exact conjunction and pinned
+		// checkout digest are bound before any effect runs, and preserved on failure.
+		meta, err := env.p4.p4Seal(nil)
+		if err != nil {
+			return hostapi.NewError(hostapi.CodeInternal, "")
+		}
+		baseRec.ResultJSON = meta
 	}
 	existing, created, err := f.reserveWithContinuity(ctx, env.cc, baseRec)
 	if err != nil {
@@ -1164,6 +1234,20 @@ func (f *WorkspaceFacade) callDurableWorkspaceMutation(
 	settledRec.Phase = session.HostReceiptSettled
 	settledRec.Outcome = "succeeded"
 	settledRec.ResultJSON = string(out)
+	if env.p4 != nil {
+		sealed, sealErr := env.p4.p4Seal(out)
+		if sealErr != nil {
+			settledRec.Outcome = "outcome_unknown"
+			settledRec.ResultJSON = ""
+			settledRec.Disposition = session.HostDispositionOutcomeUnknown
+			_ = f.engine.CommitHostReceipt(context.WithoutCancel(ctx), settledRec)
+			if authErr := f.checkOutboundGrant(ctx, env.cc.Gate, m.Capability, grant, reqCaps...); authErr != nil {
+				return authErr
+			}
+			return hostapi.NewError(hostapi.CodeOutcomeUnknown, "")
+		}
+		settledRec.ResultJSON = sealed
+	}
 	if env.p3 != nil {
 		sealed, sealErr := env.p3.seal(out)
 		if sealErr != nil {
@@ -1260,6 +1344,22 @@ func (f *WorkspaceFacade) deliverReplayedMutation(
 				WithDetails(pub)
 		}
 		pub := durableToPublicReceipt(rec)
+		if env.p4 != nil {
+			proof, ok := p4ProofOpen(rec)
+			// A replay is authorized only under the original scope, checkout identity and
+			// capability conjunction; anything else is a conflict, never a silent replay.
+			if !ok || proof.Scope != env.p4.scope || proof.CheckoutDigest != env.p4.checkoutDigest ||
+				!slices.Equal(proof.Required, env.p4.required) {
+				return hostapi.NewError(hostapi.CodeIdempotencyConflict, "a different command already uses this id")
+			}
+			if authErr := f.checkOutboundGrant(ctx, env.cc.Gate, capability, grant, reqCaps...); authErr != nil {
+				return authErr
+			}
+			if err := env.recheckP4(ctx); err != nil {
+				return err
+			}
+			return f.deliverGuardedResponse(ctx, env.cc.Gate, capability, grant, reqCaps, proof.Reply, &pub, env.p4GuardedWrite(ctx, write))
+		}
 		if env.p3 != nil {
 			proof, ok := p3Open(rec)
 			if !ok || proof.Parent != env.p3.parent || proof.Revision != env.p3.revision {

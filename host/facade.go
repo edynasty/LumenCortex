@@ -87,6 +87,14 @@ type CallContext struct {
 	// ObservedGeneration, if non-nil, receives the grant generation captured at call admission so
 	// the IPC transport can bind the live connection before outbound delivery (P2-ENG-03).
 	ObservedGeneration func(gen uint64)
+	// CheckAttachment, when set by the daemon transport, validates that workspaceID/attachmentID is
+	// a live attachment of the authenticated client and returns its release signal channel: the
+	// channel closes the moment the attachment is released or the workspace torn down, waking idle
+	// streams. Never an authorization credential by itself.
+	CheckAttachment func(workspaceID, attachmentID string) (<-chan struct{}, error)
+	// SensitiveDigest, when set, computes the server-keyed HMAC intent digest for input-sensitive
+	// durable commands so offline enumerable plaintext is never persisted.
+	SensitiveDigest func(method string, canonical []byte) string
 	// embeddedPinned distinguishes a negotiated Embedded version from its pre-handshake fallback.
 	embeddedPinned bool
 }
@@ -118,6 +126,14 @@ type WorkspaceFacade struct {
 	cancel    context.CancelFunc
 	quiescing atomic.Bool
 	closed    atomic.Bool
+
+	// P4 stream registry: admission, delivery-hold accounting and Close draining share p4Mu so
+	// no stream can register or begin a delivery after Close seals the facade, and Close waits
+	// for every watcher cleanup and bounded in-flight write. WaitGroup Adds happen only under
+	// p4Mu while unsealed, so no Add ever races the final Wait.
+	p4Mu      sync.Mutex
+	p4Streams map[hostapi.Stream]struct{}
+	p4Drained sync.WaitGroup
 }
 
 // NewWorkspaceFacade constructs a WorkspaceFacade over an open Engine and its RunSupervisor.
@@ -192,12 +208,79 @@ func (f *WorkspaceFacade) Quiescing() bool { return f.quiescing.Load() }
 // Closed reports whether Close has been called on this facade.
 func (f *WorkspaceFacade) Closed() bool { return f.closed.Load() }
 
-// Close stops new admissions and cancels open streams served by this facade.
+// Close stops new admissions, cancels open streams served by this facade and synchronously
+// drains them: every registered P4 stream is closed, its watcher cleanup (observer detach,
+// unwatch, reference release) completes, and every bounded in-flight delivery hold finishes
+// before Close returns. Repeated and concurrent Close calls are safe and all observe the same
+// drain. No frame is ever written after Close returns.
 func (f *WorkspaceFacade) Close() error {
 	if f.closed.CompareAndSwap(false, true) {
 		f.cancel()
 	}
+	f.p4Mu.Lock()
+	streams := make([]hostapi.Stream, 0, len(f.p4Streams))
+	for s := range f.p4Streams {
+		streams = append(streams, s)
+	}
+	f.p4Mu.Unlock()
+	for _, s := range streams {
+		_ = s.Close()
+	}
+	f.p4Drained.Wait()
 	return nil
+}
+
+// registerP4Stream admits one stream into the facade drain registry. Admission is sealed the
+// moment Close begins: a stream created concurrently with Close is refused instead of leaking
+// past the drain. The stream unregisters exactly once from its own close path.
+func (f *WorkspaceFacade) registerP4Stream(s hostapi.Stream) error {
+	f.p4Mu.Lock()
+	defer f.p4Mu.Unlock()
+	if f.closed.Load() {
+		return hostapi.NewError(hostapi.CodeServerDraining, "")
+	}
+	if f.p4Streams == nil {
+		f.p4Streams = make(map[hostapi.Stream]struct{})
+	}
+	f.p4Streams[s] = struct{}{}
+	// Two counts per stream: one for the stream registration itself (released by Close through
+	// unregisterP4Stream) and one for its lifetime watcher goroutine (released only when that
+	// goroutine actually terminates), so a synchronous facade Close waits for real cleanup.
+	f.p4Drained.Add(2)
+	return nil
+}
+
+// finishP4Watcher releases the watcher count of one stream drain exactly once per goroutine.
+func (f *WorkspaceFacade) finishP4Watcher() {
+	f.p4Drained.Done()
+}
+
+// unregisterP4Stream removes one stream exactly once and releases its drain count.
+func (f *WorkspaceFacade) unregisterP4Stream(s hostapi.Stream) {
+	f.p4Mu.Lock()
+	if _, ok := f.p4Streams[s]; ok {
+		delete(f.p4Streams, s)
+		f.p4Drained.Done()
+	}
+	f.p4Mu.Unlock()
+}
+
+// beginP4Delivery accounts one bounded in-flight delivery hold so Close waits for the actual
+// write to finish. Once the facade is sealed no new delivery begins.
+func (f *WorkspaceFacade) beginP4Delivery() (func(), bool) {
+	f.p4Mu.Lock()
+	if f.closed.Load() {
+		f.p4Mu.Unlock()
+		return nil, false
+	}
+	f.p4Drained.Add(1)
+	f.p4Mu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			f.p4Drained.Done()
+		})
+	}, true
 }
 
 // DecodeStrict validates and decodes raw strictly against the concrete struct pointer v using the
@@ -216,6 +299,7 @@ type callEnv struct {
 	cc                  *CallContext
 	effect              *mutationEffect
 	p3                  *p3Call
+	p4                  *p4Call
 	outboundReceiptCaps []string
 }
 
@@ -273,6 +357,16 @@ func (f *WorkspaceFacade) CallWithReceiptWriter(
 			return err
 		}
 	}
+	if hostapi.IsV16Method(method) {
+		if pm, known := hostapi.LookupMethod(method); known && cc.TransportKind == hostapi.TransportEmbedded && hostapi.IsDaemonOnlyCapability(pm.Capability) {
+			return hostapi.NewError(hostapi.CodeNotSupported, "this method requires local daemon host")
+		}
+		var err error
+		ctx, err = PreflightP4(ctx, cc.HostAPIMinor, cc.Gate, method, request, cc.CommandMeta)
+		if err != nil {
+			return err
+		}
+	}
 	env := &callEnv{WorkspaceFacade: f, cc: cc}
 	m, err := env.admit(ctx, method, hostapi.KindQuery, hostapi.KindCommand)
 	if err != nil {
@@ -287,6 +381,11 @@ func (f *WorkspaceFacade) CallWithReceiptWriter(
 	}
 	if IsWP8Method(method) {
 		if a, ok := ctx.Value(wp8PreflightKey{}).(*wp8Preflight); !ok || grant != a.generation {
+			return hostapi.NewError(hostapi.CodePermissionDenied, "authorization changed")
+		}
+	}
+	if hostapi.IsV16Method(method) {
+		if a, ok := ctx.Value(p4PreflightKey{}).(*p4Preflight); !ok || grant != a.generation {
 			return hostapi.NewError(hostapi.CodePermissionDenied, "authorization changed")
 		}
 	}
@@ -310,6 +409,12 @@ func (f *WorkspaceFacade) CallWithReceiptWriter(
 			return err
 		}
 		reqCaps = env.p3.required
+	}
+	if m.Since == "1.6" {
+		if err := env.admitP4(ctx, m, request, grant, reqCaps); err != nil {
+			return err
+		}
+		reqCaps = env.p4.required
 	}
 	hfn, ok := handlers[m.Name]
 	if !ok {
@@ -365,11 +470,17 @@ func (f *WorkspaceFacade) CallWithReceiptWriter(
 	if env.p3 != nil {
 		reqCaps = env.p3.required
 	}
+	if env.p4 != nil {
+		reqCaps = env.p4.required
+	}
 	reqCaps = append(reqCaps, env.outboundReceiptCaps...)
 	return f.deliverGuardedResponse(ctx, cc.Gate, m.Capability, grant, reqCaps, out, nil, env.p3GuardedWrite(ctx, write))
 }
 
 func (h *callEnv) p3GuardedWrite(ctx context.Context, write func(json.RawMessage, *hostapi.CommandReceipt) error) func(json.RawMessage, *hostapi.CommandReceipt) error {
+	if h.p3 == nil && h.p4 != nil {
+		return h.p4GuardedWrite(ctx, write)
+	}
 	if h.p3 == nil {
 		return write
 	}
@@ -385,10 +496,35 @@ func (h *callEnv) p3GuardedWrite(ctx context.Context, write func(json.RawMessage
 
 }
 
+func (h *callEnv) p4GuardedWrite(ctx context.Context, write func(json.RawMessage, *hostapi.CommandReceipt) error) func(json.RawMessage, *hostapi.CommandReceipt) error {
+	if h.p4 == nil {
+		return write
+	}
+	return func(out json.RawMessage, receipt *hostapi.CommandReceipt) error {
+		if err := h.recheckP4(ctx); err != nil {
+			return err
+		}
+		if write != nil {
+			return write(out, receipt)
+		}
+		return nil
+	}
+}
+
 // OpenStream opens one Host API event stream bound to cc's GrantGate and workspace scope.
 func (f *WorkspaceFacade) OpenStream(ctx context.Context, cc *CallContext, method string, request json.RawMessage) (hostapi.Stream, error) {
 	if cc == nil || cc.Gate == nil {
 		return nil, hostapi.NewError(hostapi.CodeInternal, "missing caller authorization context")
+	}
+	if hostapi.IsV16Method(method) {
+		if pm, known := hostapi.LookupMethod(method); known && cc.TransportKind == hostapi.TransportEmbedded && hostapi.IsDaemonOnlyCapability(pm.Capability) {
+			return nil, hostapi.NewError(hostapi.CodeNotSupported, "this method requires local daemon host")
+		}
+		var err error
+		ctx, err = PreflightP4(ctx, cc.HostAPIMinor, cc.Gate, method, request, cc.CommandMeta)
+		if err != nil {
+			return nil, err
+		}
 	}
 	env := &callEnv{WorkspaceFacade: f, cc: cc}
 	stream, err := env.openStream(ctx, method, request)
@@ -397,7 +533,8 @@ func (f *WorkspaceFacade) OpenStream(ctx context.Context, cc *CallContext, metho
 
 func isQuiesceBlockedMethod(method string) bool {
 	switch method {
-	case hostapi.MethodCreateSession, hostapi.MethodStartExecution, hostapi.MethodStartIntent, hostapi.MethodRecoveryChildRecover:
+	case hostapi.MethodCreateSession, hostapi.MethodStartExecution, hostapi.MethodStartIntent, hostapi.MethodRecoveryChildRecover,
+		hostapi.MethodTerminalStart, hostapi.MethodLSPStart:
 		return true
 	default:
 		return false

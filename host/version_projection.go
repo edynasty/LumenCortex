@@ -25,6 +25,7 @@ var capabilitySince = func() map[string]int {
 
 func capabilityAvailableAt(name string, minor int) bool {
 	return (minor >= 5 || !hostapi.IsV15AddedCapability(name)) &&
+		(minor >= 6 || !hostapi.IsV16AddedCapability(name)) &&
 		(minor >= 3 || !hostapi.IsV13AddedCapability(name)) &&
 		(minor >= 4 || !hostapi.IsV14AddedCapability(name)) &&
 		minor >= capabilitySince[name]

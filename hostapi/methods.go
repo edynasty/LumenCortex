@@ -205,7 +205,8 @@ func buildCatalog() []Method {
 	methods = append(methods, v13ReceiptCatalog...)
 	methods = append(methods, V13QuarantineCatalog()...)
 	methods = append(methods, v14P3BCatalog...)
-	return append(methods, v15Catalog...)
+	methods = append(methods, v15Catalog...)
+	return append(methods, v16Catalog...)
 }
 
 // Catalog returns a copy of the v1 method catalog, in a stable order.
@@ -235,9 +236,7 @@ func MethodAvailableAt(m Method, minor int) bool {
 // Unsupported capabilities of v1 and the phase that delivers each (ADR-0026 frontier).
 var unsupported = map[string]string{
 	CapTaskStateEdit:      "not in Host API v1; planned with the Task domain extension",
-	CapTerminalAttach:     "HP-P4: PTY hosting",
 	CapDebugDAP:           "HP-P4: DAP lifecycle",
-	CapLSP:                "HP-P4: LSP lifecycle",
 	CapPluginsManage:      "HP-P4: plugin lifecycle",
 	CapPluginsDeclarative: "HP-P4: declarative plugin contributions",
 	CapCognitive:          "not in Host API v1",

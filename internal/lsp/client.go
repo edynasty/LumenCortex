@@ -26,6 +26,23 @@ var (
 	ErrDocumentTooLarge = errors.New("lsp document exceeds runtime limit")
 )
 
+const (
+	// maxPublicationURIs bounds distinct document URIs with retained publications per client.
+	maxPublicationURIs = 256
+	// maxPublicationBytes bounds the instance-wide retained publication evidence: encoded item
+	// content approximated by message/source/code bytes plus per-entry and per-URI overhead.
+	maxPublicationBytes = 16 << 20
+)
+
+// publicationCost approximates the retained bytes of one publication for budget accounting.
+func publicationCost(uri string, p Publication) int {
+	n := len(uri) + 64
+	for _, d := range p.Items {
+		n += len(d.Message) + len(d.Source) + len(d.Code) + 96
+	}
+	return n
+}
+
 type Client struct {
 	cfg    Config
 	cmd    *exec.Cmd
@@ -46,6 +63,10 @@ type Client struct {
 
 	docMu     sync.Mutex
 	documents map[string]documentState
+
+	pubMu        sync.Mutex
+	publications map[string][]Publication
+	pubSeq       uint64
 
 	statusMu  sync.RWMutex
 	lastError string
@@ -99,16 +120,17 @@ func Start(ctx context.Context, cfg Config) (*Client, error) {
 	}
 
 	c := &Client{
-		cfg:         cfg,
-		cmd:         cmd,
-		stdin:       stdin,
-		stdout:      bufio.NewReaderSize(stdoutPipe, 64<<10),
-		cancel:      cancel,
-		pending:     make(map[int64]chan response),
-		diagnostics: make(map[string][]Diagnostic),
-		diagUpdates: make(chan struct{}),
-		documents:   make(map[string]documentState),
-		done:        make(chan struct{}),
+		cfg:          cfg,
+		cmd:          cmd,
+		stdin:        stdin,
+		stdout:       bufio.NewReaderSize(stdoutPipe, 64<<10),
+		cancel:       cancel,
+		pending:      make(map[int64]chan response),
+		diagnostics:  make(map[string][]Diagnostic),
+		diagUpdates:  make(chan struct{}),
+		documents:    make(map[string]documentState),
+		publications: make(map[string][]Publication),
+		done:         make(chan struct{}),
 	}
 	go c.readLoop(stderr)
 
@@ -307,9 +329,10 @@ func (c *Client) handleNotification(msg envelope) {
 	switch msg.Method {
 	case "textDocument/publishDiagnostics":
 		var params PublishDiagnosticsParams
-		if err := json.Unmarshal(msg.Params, &params); err != nil {
+		if err := json.Unmarshal(msg.Params, &params); err != nil || params.Diagnostics == nil || params.URI == "" {
 			return
 		}
+		preTruncationCount := len(params.Diagnostics)
 		if len(params.Diagnostics) > MaxDiagnostics {
 			params.Diagnostics = params.Diagnostics[:MaxDiagnostics]
 		}
@@ -318,6 +341,21 @@ func (c *Client) handleNotification(msg envelope) {
 		close(c.diagUpdates)
 		c.diagUpdates = make(chan struct{})
 		c.diagMu.Unlock()
+		pub := Publication{Items: append([]Diagnostic(nil), params.Diagnostics...), At: time.Now(), TotalCount: preTruncationCount}
+		if params.Version != nil {
+			pub.Version = *params.Version
+			pub.HasVersion = true
+		}
+		c.pubMu.Lock()
+		c.pubSeq++
+		pub.Sequence = c.pubSeq
+		log := append(c.publications[params.URI], pub)
+		if len(log) > maxPublicationLog {
+			log = log[len(log)-maxPublicationLog:]
+		}
+		c.publications[params.URI] = log
+		c.evictPublicationsLocked()
+		c.pubMu.Unlock()
 	case "window/logMessage", "window/showMessage":
 		var payload struct {
 			Message string `json:"message"`

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/edynasty/LumenCortex/protocol"
@@ -56,7 +57,8 @@ type Manager struct {
 	tickStop      chan struct{}
 	tickerPeriod  time.Duration
 
-	watch sync.WaitGroup
+	hostAdapter *HostService
+	watch       sync.WaitGroup
 	// Registered under mu before detaching or starting a client. Close seals
 	// admissions and joins these operations before reporting success.
 	retiring  sync.WaitGroup
@@ -89,7 +91,37 @@ type server struct {
 	failures    int
 	nextAttempt time.Time
 	pid         int
+	// Host adapter state (Host API 1.6): hostGeneration is the globally unique, monotonically
+	// increasing identity of the currently installed client, assigned at install from a package
+	// counter so generations never collide across reopens, roots or restarts. hostSyncs are the
+	// confirmed (path -> version,digest) disk-sync bindings of exactly this generation and are
+	// invalidated with it. hostWatchers are the coalescing notification channels of watch streams
+	// pinned to a generation. hostStopping marks an explicit host stop in progress.
+	hostGeneration uint64
+	hostSyncs      map[string]hostSyncEntry
+	hostSyncTick   uint64
+	hostWatchers   map[chan struct{}]uint64
+	hostStopping   bool
+	// hostAdmitting counts in-flight host starts/stops of this server; hostManaged marks the
+	// currently installed client as host-started. Both are resource truth for the shutdown
+	// inventory: a host server exists even while merely starting or stopping.
+	hostAdmitting int
+	hostManaged   bool
+	// hostSignal is the strictly monotonically increasing watch signal of this server: every
+	// state change visible to watchers advances it, so a coalesced wake can prove how many
+	// changes were merged and emit an exact gap instead of pretending continuity.
+	hostSignal uint64
 }
+
+// hostSyncEntry is one cached disk-sync binding with its LRU use stamp.
+type hostSyncEntry struct {
+	SyncedDoc
+	used uint64
+}
+
+// hostGenerationCounter is the process-wide monotone source of host generations: two installs never
+// share a generation, even across managers, workspaces or rapid stop/start cycles.
+var hostGenerationCounter atomic.Uint64
 
 // NewManager returns a manager for workspace. Nothing is started: the first request starts the server
 // of its language, and Available reports whether any server could serve this workspace at all.
@@ -324,6 +356,7 @@ func (m *Manager) Start(ctx context.Context, cfg Config) (Status, error) {
 		m.retiring.Add(1)
 		srv.state = StateStopped
 		srv.pid = 0
+		m.invalidateHostLocked(srv)
 	}
 	m.mu.Unlock()
 	if previous != nil {
@@ -374,6 +407,7 @@ func (m *Manager) stop(ctx context.Context) error {
 		srv.state = StateStopped
 		srv.pid = 0
 		srv.lastError = ""
+		m.invalidateHostLocked(srv)
 	}
 	m.stopTickerLocked()
 	m.mu.Unlock()
@@ -726,6 +760,7 @@ func (m *Manager) reserveLocked(srv *server) (*server, *Client, error) {
 	victim.client = nil
 	victim.state = StateStopped
 	victim.pid = 0
+	m.invalidateHostLocked(victim)
 	return victim, client, nil
 }
 
@@ -746,6 +781,10 @@ func (m *Manager) install(srv *server, client *Client, started time.Time, byRun 
 	srv.failures = 0
 	srv.nextAttempt = time.Time{}
 	srv.pid = client.Status().PID
+	srv.hostGeneration = hostGenerationCounter.Add(1)
+	srv.hostSyncs = nil
+	srv.hostStopping = false
+	m.signalHostWatchersLocked(srv)
 	m.ensureTickerLocked()
 	m.watch.Add(1)
 	m.mu.Unlock()
@@ -779,6 +818,7 @@ func (m *Manager) clientExited(srv *server, client *Client) {
 	srv.pid = 0
 	srv.state = StateUnavailable
 	srv.lastError = lastError
+	m.invalidateHostLocked(srv)
 	srv.failures++
 	srv.nextAttempt = time.Now().Add(m.backoff(srv.failures))
 	backoff := time.Until(srv.nextAttempt).Round(time.Millisecond)
@@ -852,6 +892,7 @@ func (m *Manager) begin(srv *server) {
 	if srv.client != nil {
 		srv.state = StateRunning
 	}
+	m.signalHostWatchersLocked(srv)
 	m.mu.Unlock()
 }
 
@@ -965,6 +1006,7 @@ func (m *Manager) reclaimIdle() {
 		srv.state = StateStopped
 		srv.pid = 0
 		srv.lastError = ""
+		m.invalidateHostLocked(srv)
 	}
 	if len(stops) > 0 {
 		m.retiring.Add(1)
@@ -1011,6 +1053,26 @@ func (m *Manager) serverForPath(path string) *server {
 	return nil
 }
 
+// signalHostWatchersLocked nudges every host watcher of srv: coalescing, nonblocking, never a queue.
+func (m *Manager) signalHostWatchersLocked(srv *server) {
+	srv.hostSignal++
+	for ch := range srv.hostWatchers {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// invalidateHostLocked ends the generation of a detached client: watchers are told the exact
+// instance is gone and every confirmed sync binding of the dead generation is dropped, so no
+// diagnostic is ever served against a server that no longer runs.
+func (m *Manager) invalidateHostLocked(srv *server) {
+	srv.hostSyncs = nil
+	srv.hostManaged = false
+	m.signalHostWatchersLocked(srv)
+}
+
 // serverForLanguage returns the server of language, adding one for an explicit start the catalog does
 // not name.
 func (m *Manager) serverForLanguage(language string, cfg Config) *server {
@@ -1032,6 +1094,19 @@ func (m *Manager) serverForLanguage(language string, cfg Config) *server {
 	m.order = append(m.order, language)
 	m.byLanguage[language] = srv
 	return srv
+}
+
+// HostService returns the Host API 1.6 adapter of this manager. The adapter owns no lifecycle of
+// its own: it exposes exact-generation references over the SAME clients and processes the
+// manager's tool access uses, so a host and a run always share one server per language. Identity
+// is stable: one manager hands out one adapter.
+func (m *Manager) HostService() *HostService {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.hostAdapter == nil {
+		m.hostAdapter = &HostService{m: m}
+	}
+	return m.hostAdapter
 }
 
 // commandPath resolves a server command once and caches the answer: the catalog is fixed, and a
@@ -1075,4 +1150,19 @@ func errorCode(err error) string {
 		return "closed"
 	}
 	return "failed"
+}
+
+// HostActiveCount reports how many servers currently count as host-owned resources for shutdown
+// inventory: an in-flight host start/stop, an explicit stop in progress, or a live host-managed
+// client. A server a run alone started does not count here.
+func (m *Manager) HostActiveCount() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	n := 0
+	for _, srv := range m.byLanguage {
+		if srv.hostStopping || srv.hostAdmitting > 0 || (srv.hostManaged && srv.client != nil) {
+			n++
+		}
+	}
+	return n
 }

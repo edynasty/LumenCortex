@@ -170,6 +170,21 @@ var ipcAllowlist = map[string]IPCMethodSpec{
 	MethodWP8WorktreesInspect:       {MethodWP8WorktreesInspect, ExposureIPC, MutationNone, false, "bounded read-only WP8 projection"},
 	MethodWP8SkillsList:             {MethodWP8SkillsList, ExposureIPC, MutationNone, false, "bounded read-only WP8 projection"},
 	MethodWP8SkillsContent:          {MethodWP8SkillsContent, ExposureIPC, MutationNone, false, "bounded read-only WP8 projection"},
+
+	// ---- v1.6 CORE-P4-SubWP1 daemon-hosted terminal & disk LSP (13, all IPC allowed, daemon-only) ----
+	MethodTerminalList:    {MethodTerminalList, ExposureIPC, MutationNone, false, "bounded terminal inventory of the authorized scope"},
+	MethodTerminalStart:   {MethodTerminalStart, ExposureIPC, MutationDurableReceipt, true, "guarded PTY start + durable receipt"},
+	MethodTerminalControl: {MethodTerminalControl, ExposureIPC, MutationDurableReceipt, true, "controller CAS acquire/release + durable receipt"},
+	MethodTerminalWrite:   {MethodTerminalWrite, ExposureIPC, MutationDurableReceipt, true, "sequenced PTY input write + durable receipt"},
+	MethodTerminalResize:  {MethodTerminalResize, ExposureIPC, MutationDurableReceipt, true, "guarded PTY resize + durable receipt"},
+	MethodTerminalClose:   {MethodTerminalClose, ExposureIPC, MutationDurableReceipt, true, "guarded PTY close/reap + durable receipt"},
+	MethodTerminalOutput:  {MethodTerminalOutput, ExposureIPC, MutationNone, false, "offset-bound PTY byte stream"},
+	MethodLSPStatus:       {MethodLSPStatus, ExposureIPC, MutationNone, false, "attach-only language server inventory"},
+	MethodLSPStart:        {MethodLSPStart, ExposureIPC, MutationDurableReceipt, true, "guarded language server start + durable receipt"},
+	MethodLSPStop:         {MethodLSPStop, ExposureIPC, MutationDurableReceipt, true, "exact-generation language server stop + durable receipt"},
+	MethodLSPSyncDisk:     {MethodLSPSyncDisk, ExposureIPC, MutationDurableReceipt, true, "guarded disk-byte document sync + durable receipt"},
+	MethodLSPDiagnostics:  {MethodLSPDiagnostics, ExposureIPC, MutationNone, false, "published-only sanitized diagnostics page"},
+	MethodLSPWatch:        {MethodLSPWatch, ExposureIPC, MutationNone, false, "reference-counted language server status stream"},
 }
 
 // LookupIPCMethod returns the explicit A3 classification for method.
@@ -213,7 +228,8 @@ func IsDaemonOnlyCapability(name string) bool {
 	case CapDaemonDetach, CapReceiptsDurable, CapDaemonAdmin,
 		CapConfiguration, CapCredentialsRead, CapCredentialsWrite,
 		CapConfigTrustWrite, CapConfigMCPWrite, CapConfigPluginsWrite,
-		CapReceiptsAcknowledge, CapRecoveryChild, CapRecoveryChildInspect, CapRecoveryChildReview, CapRecoveryChildReconcile, CapRecoveryChildAuthorize, CapRecoveryChildRecover:
+		CapReceiptsAcknowledge, CapRecoveryChild, CapRecoveryChildInspect, CapRecoveryChildReview, CapRecoveryChildReconcile, CapRecoveryChildAuthorize, CapRecoveryChildRecover,
+		CapTerminalAttach, CapTerminalStart, CapTerminalControl, CapLSP, CapLSPManage:
 		return true
 	default:
 		return false

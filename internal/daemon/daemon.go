@@ -190,6 +190,9 @@ func Start(cfg Config) (*Daemon, error) {
 			return ns.Namespace
 		},
 		WorkspaceContinuity: d.globalReceipts,
+		SensitiveIntentDigest: func(method, clientID string, canonical []byte) string {
+			return d.globalReceipts.SensitiveIntentDigest(method, clientID, string(canonical))
+		},
 		ResolveNamespace: func(ctx context.Context, clientID, namespace string) (string, string, error) {
 			return d.globalReceipts.LookupNamespace(ctx, namespace, clientID)
 		},

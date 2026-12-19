@@ -75,6 +75,9 @@ type WorkspaceBudgetStats struct {
 type managedAttachment struct {
 	ID       string
 	ClientID string
+	// released closes exactly once when the attachment is released or the workspace torn down;
+	// it wakes idle P4 streams bound to the attachment.
+	released chan struct{}
 }
 
 type managedWorkspace struct {
@@ -401,7 +404,7 @@ func (m *WorkspaceManager) Open(ctx context.Context, client *AuthenticatedClient
 				}
 				entry.idleSince = time.Time{}
 				attID := newAttachmentID()
-				entry.attachments[attID] = managedAttachment{ID: attID, ClientID: client.ClientID}
+				entry.attachments[attID] = managedAttachment{ID: attID, ClientID: client.ClientID, released: make(chan struct{})}
 				view := m.openViewLocked(entry, attID)
 				m.mu.Unlock()
 				return view, nil
@@ -512,7 +515,7 @@ func (m *WorkspaceManager) Open(ctx context.Context, client *AuthenticatedClient
 			opening.state = hostapi.WorkspaceStateReady
 		}
 		attID := newAttachmentID()
-		opening.attachments[attID] = managedAttachment{ID: attID, ClientID: client.ClientID}
+		opening.attachments[attID] = managedAttachment{ID: attID, ClientID: client.ClientID, released: make(chan struct{})}
 		view := m.openViewLocked(opening, attID)
 		close(opening.openDone)
 		m.mu.Unlock()
@@ -594,6 +597,9 @@ func (m *WorkspaceManager) Release(client *AuthenticatedClient, wsID, attachment
 		return hostapi.WorkspaceReleaseResult{}, hostapi.NewError(hostapi.CodeNotFound, "attachment not found")
 	}
 	delete(entry.attachments, attachmentID)
+	if att.released != nil {
+		close(att.released)
+	}
 	if len(entry.attachments) == 0 {
 		entry.idleSince = m.now()
 	}
@@ -704,6 +710,15 @@ func (m *WorkspaceManager) teardownWorkspace(
 	m.mu.Lock()
 	if cur, still := m.byID[wsID]; still && cur == entry {
 		delete(m.byID, wsID)
+	}
+	// Tear-down releases every live attachment: bound P4 streams wake and end.
+	for _, att := range entry.attachments {
+		if att.released != nil {
+			func() {
+				defer func() { _ = recover() }()
+				close(att.released)
+			}()
+		}
 	}
 	m.mu.Unlock()
 
@@ -1054,4 +1069,29 @@ func newAttachmentID() string {
 	var b [8]byte
 	_, _ = rand.Read(b[:])
 	return "att_" + hex.EncodeToString(b[:])
+}
+
+// CheckAttachment validates that workspaceID/attachmentID is a live attachment of clientID and
+// returns its release signal channel. All failure shapes collapse to the same byte-identical
+// NOT_FOUND so existence probing leaks nothing.
+func (m *WorkspaceManager) CheckAttachment(clientID, wsID, attachmentID string) (<-chan struct{}, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	entry, ok := m.byID[wsID]
+	if !ok {
+		return nil, hostapi.NewError(hostapi.CodeNotFound, "")
+	}
+	att, ok := entry.attachments[attachmentID]
+	if !ok || att.ClientID != clientID {
+		return nil, hostapi.NewError(hostapi.CodeNotFound, "")
+	}
+	if att.released == nil {
+		return nil, hostapi.NewError(hostapi.CodeNotFound, "")
+	}
+	select {
+	case <-att.released:
+		return nil, hostapi.NewError(hostapi.CodeNotFound, "")
+	default:
+	}
+	return att.released, nil
 }

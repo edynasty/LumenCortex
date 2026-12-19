@@ -17,7 +17,7 @@ func (c *Client) Hover(ctx context.Context, path string, line, character int) (j
 	var result json.RawMessage
 	err = c.Request(ctx, "textDocument/hover", map[string]any{
 		"textDocument": map[string]any{"uri": doc.uri},
-		"position": Position{Line: max(0, line), Character: max(0, character)},
+		"position":     Position{Line: max(0, line), Character: max(0, character)},
 	}, &result)
 	return result, err
 }
@@ -30,7 +30,7 @@ func (c *Client) Definition(ctx context.Context, path string, line, character in
 	var result json.RawMessage
 	err = c.Request(ctx, "textDocument/definition", map[string]any{
 		"textDocument": map[string]any{"uri": doc.uri},
-		"position": Position{Line: max(0, line), Character: max(0, character)},
+		"position":     Position{Line: max(0, line), Character: max(0, character)},
 	}, &result)
 	return result, err
 }
@@ -43,8 +43,8 @@ func (c *Client) References(ctx context.Context, path string, line, character in
 	var result json.RawMessage
 	err = c.Request(ctx, "textDocument/references", map[string]any{
 		"textDocument": map[string]any{"uri": doc.uri},
-		"position": Position{Line: max(0, line), Character: max(0, character)},
-		"context": map[string]any{"includeDeclaration": includeDeclaration},
+		"position":     Position{Line: max(0, line), Character: max(0, character)},
+		"context":      map[string]any{"includeDeclaration": includeDeclaration},
 	}, &result)
 	return result, err
 }
@@ -78,8 +78,8 @@ func (c *Client) Rename(ctx context.Context, path string, line, character int, n
 	var result json.RawMessage
 	err = c.Request(ctx, "textDocument/rename", map[string]any{
 		"textDocument": map[string]any{"uri": doc.uri},
-		"position": Position{Line: max(0, line), Character: max(0, character)},
-		"newName": newName,
+		"position":     Position{Line: max(0, line), Character: max(0, character)},
+		"newName":      newName,
 	}, &result)
 	return result, err
 }
@@ -112,10 +112,10 @@ func (c *Client) syncDocument(path string) (syncedDocument, error) {
 		c.docMu.Unlock()
 		if err := c.Notify("textDocument/didOpen", map[string]any{
 			"textDocument": map[string]any{
-				"uri": uri,
+				"uri":        uri,
 				"languageId": languageID,
-				"version": state.version,
-				"text": content,
+				"version":    state.version,
+				"text":       content,
 			},
 		}); err != nil {
 			return syncedDocument{}, err
@@ -132,7 +132,7 @@ func (c *Client) syncDocument(path string) (syncedDocument, error) {
 	c.docMu.Unlock()
 
 	if err := c.Notify("textDocument/didChange", map[string]any{
-		"textDocument": map[string]any{"uri": uri, "version": state.version},
+		"textDocument":   map[string]any{"uri": uri, "version": state.version},
 		"contentChanges": []map[string]any{{"text": content}},
 	}); err != nil {
 		return syncedDocument{}, err

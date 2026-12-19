@@ -26,6 +26,39 @@ const fixtureV12Dir = "testdata/v1.2"
 const fixtureV13Dir = "testdata/v1.3"
 const fixtureV14Dir = "testdata/v1.4"
 
+// Field-preservation wire samples of the 1.6 CORE-P4-SubWP1 contract.
+var v16WireSamples = map[string]string{
+	"TerminalRef":            `{"serverInstanceId":"serverinstanceid_1","terminalId":"terminalid_1","generation":"1"}`,
+	"LSPRef":                 `{"serverInstanceId":"serverinstanceid_1","language":"language_1","generation":"1"}`,
+	"TerminalListRequest":    `{"scope":{"workspaceId":"ws_alpha","sessionId":"s1"},"attachmentId":"attachmentid_1","target":{"serverInstanceId":"serverinstanceid_1","terminalId":"terminalid_1","generation":"1"}}`,
+	"TerminalStartRequest":   `{"scope":{"workspaceId":"ws_alpha","sessionId":"s1"},"attachmentId":"attachmentid_1","cols":1,"rows":1}`,
+	"TerminalControlRequest": `{"scope":{"workspaceId":"ws_alpha","sessionId":"s1"},"attachmentId":"attachmentid_1","target":{"serverInstanceId":"serverinstanceid_1","terminalId":"terminalid_1","generation":"1"},"observerId":"observerid_1","action":"acquire","expectedControllerGeneration":"1"}`,
+	"TerminalWriteRequest":   `{"scope":{"workspaceId":"ws_alpha","sessionId":"s1"},"attachmentId":"attachmentid_1","target":{"serverInstanceId":"serverinstanceid_1","terminalId":"terminalid_1","generation":"1"},"observerId":"observerid_1","controllerGeneration":"1","inputSequence":"1","dataBase64":"AAE="}`,
+	"TerminalResizeRequest":  `{"scope":{"workspaceId":"ws_alpha","sessionId":"s1"},"attachmentId":"attachmentid_1","target":{"serverInstanceId":"serverinstanceid_1","terminalId":"terminalid_1","generation":"1"},"observerId":"observerid_1","controllerGeneration":"1","cols":1,"rows":1}`,
+	"TerminalCloseRequest":   `{"scope":{"workspaceId":"ws_alpha","sessionId":"s1"},"attachmentId":"attachmentid_1","target":{"serverInstanceId":"serverinstanceid_1","terminalId":"terminalid_1","generation":"1"},"observerId":"observerid_1","controllerGeneration":"1"}`,
+	"TerminalOutputRequest":  `{"scope":{"workspaceId":"ws_alpha","sessionId":"s1"},"attachmentId":"attachmentid_1","target":{"serverInstanceId":"serverinstanceid_1","terminalId":"terminalid_1","generation":"1"},"offset":"0"}`,
+	"TerminalView":           `{"target":{"serverInstanceId":"serverinstanceid_1","terminalId":"terminalid_1","generation":"1"},"state":"state_1","cwdKind":"workspace","cols":1,"rows":1,"controllerGeneration":"1","controlled":true,"firstOffset":"0","nextOffset":"1","exitKnown":true,"exitCode":1}`,
+	"TerminalListView":       `{"items":[{"target":{"serverInstanceId":"serverinstanceid_1","terminalId":"terminalid_1","generation":"1"},"state":"state_1","cwdKind":"workspace","cols":1,"rows":1,"controllerGeneration":"1","controlled":true,"firstOffset":"0","nextOffset":"1","exitKnown":true,"exitCode":1}]}`,
+	"TerminalControlResult":  `{"target":{"serverInstanceId":"serverinstanceid_1","terminalId":"terminalid_1","generation":"1"},"controllerGeneration":"1","held":true,"nextInputSequence":"1"}`,
+	"TerminalWriteResult":    `{"target":{"serverInstanceId":"serverinstanceid_1","terminalId":"terminalid_1","generation":"1"},"controllerGeneration":"1","inputSequence":"1","acceptedBytes":1}`,
+	"TerminalSizeResult":     `{"target":{"serverInstanceId":"serverinstanceid_1","terminalId":"terminalid_1","generation":"1"},"cols":1,"rows":1}`,
+	"TerminalCloseResult":    `{"target":{"serverInstanceId":"serverinstanceid_1","terminalId":"terminalid_1","generation":"1"},"state":"state_1","reaped":true,"exitKnown":true,"exitCode":1}`,
+	"TerminalOutputItem":     `{"kind":"data","target":{"serverInstanceId":"serverinstanceid_1","terminalId":"terminalid_1","generation":"1"},"offset":"0","nextOffset":"1","observerId":"observerid_1","dataBase64":"AAE=","state":"state_1","exitKnown":true,"exitCode":1}`,
+	"LSPStatusRequest":       `{"scope":{"workspaceId":"ws_alpha","sessionId":"s1"},"attachmentId":"attachmentid_1"}`,
+	"LSPStartRequest":        `{"scope":{"workspaceId":"ws_alpha","sessionId":"s1"},"attachmentId":"attachmentid_1","language":"language_1"}`,
+	"LSPStopRequest":         `{"scope":{"workspaceId":"ws_alpha","sessionId":"s1"},"attachmentId":"attachmentid_1","target":{"serverInstanceId":"serverinstanceid_1","language":"language_1","generation":"1"}}`,
+	"LSPSyncDiskRequest":     `{"scope":{"workspaceId":"ws_alpha","sessionId":"s1"},"attachmentId":"attachmentid_1","target":{"serverInstanceId":"serverinstanceid_1","language":"language_1","generation":"1"},"path":"path_1","expectedRevision":"sha256:0000000000000000000000000000000000000000000000000000000000000000"}`,
+	"LSPDiagnosticsRequest":  `{"scope":{"workspaceId":"ws_alpha","sessionId":"s1"},"attachmentId":"attachmentid_1","language":"language_1","path":"path_1","expectedRevision":"sha256:0000000000000000000000000000000000000000000000000000000000000000","cursor":"cursor_1","limit":1}`,
+	"LSPWatchRequest":        `{"scope":{"workspaceId":"ws_alpha","sessionId":"s1"},"attachmentId":"attachmentid_1","target":{"serverInstanceId":"serverinstanceid_1","language":"language_1","generation":"1"}}`,
+	"LSPServerView":          `{"language":"language_1","name":"name_1","state":"state_1","ready":true,"target":{"serverInstanceId":"serverinstanceid_1","language":"language_1","generation":"1"},"startedAt":"2030-01-01T00:00:00Z","lastUsedAt":"2030-01-01T00:00:00Z","reason":"reason_1"}`,
+	"LSPStatusView":          `{"items":[{"language":"language_1","name":"name_1","state":"state_1","ready":true,"target":{"serverInstanceId":"serverinstanceid_1","language":"language_1","generation":"1"},"startedAt":"2030-01-01T00:00:00Z","lastUsedAt":"2030-01-01T00:00:00Z","reason":"reason_1"}],"complete":true}`,
+	"LSPStopResult":          `{"target":{"serverInstanceId":"serverinstanceid_1","language":"language_1","generation":"1"},"stopped":true}`,
+	"LSPSyncDiskResult":      `{"target":{"serverInstanceId":"serverinstanceid_1","language":"language_1","generation":"1"},"revision":"sha256:0000000000000000000000000000000000000000000000000000000000000000","documentVersion":"1"}`,
+	"LSPDiagnosticView":      `{"startLine":1,"startCharacter":1,"endLine":1,"endCharacter":1,"severity":1,"code":"code_1","source":"source_1","message":"message_1","omitted":true}`,
+	"LSPDiagnosticsView":     `{"state":"published","target":{"serverInstanceId":"serverinstanceid_1","language":"language_1","generation":"1"},"revision":"sha256:0000000000000000000000000000000000000000000000000000000000000000","publishedRevision":"sha256:0000000000000000000000000000000000000000000000000000000000000000","stale":true,"diagnostics":[{"startLine":1,"startCharacter":1,"endLine":1,"endCharacter":1,"severity":1,"code":"code_1","source":"source_1","message":"message_1","omitted":true}],"omitted":true,"complete":true,"nextCursor":"nextcursor_1"}`,
+	"LSPWatchItem":           `{"kind":"status","target":{"serverInstanceId":"serverinstanceid_1","language":"language_1","generation":"1"},"sequence":"1","server":{"language":"language_1","name":"name_1","state":"state_1","ready":true,"target":{"serverInstanceId":"serverinstanceid_1","language":"language_1","generation":"1"},"startedAt":"2030-01-01T00:00:00Z","lastUsedAt":"2030-01-01T00:00:00Z","reason":"reason_1"}}`,
+}
+
 // Field-preservation wire samples (not business-state assertions).
 var v15WireSamples = map[string]string{
 	"ContextWindowRequest":                `{"scope":{"workspaceId":"ws_alpha","sessionId":"s1"}}`,
@@ -133,6 +166,8 @@ func TestV1WireFixturesStillDecode(t *testing.T) {
 		var err error
 		if v15DTOs[name] {
 			want = []byte(v15WireSamples[name])
+		} else if v16DTOs[name] {
+			want = []byte(v16WireSamples[name])
 		} else {
 			want, err = os.ReadFile(path)
 		}

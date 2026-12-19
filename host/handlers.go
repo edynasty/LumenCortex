@@ -52,6 +52,9 @@ func handleHandshake(_ context.Context, h *callEnv, raw json.RawMessage) (any, e
 		version = "1.3"
 	case minor == 4:
 		version = "1.4"
+	case minor == 5:
+		// A 1.5 client must stay on 1.5 and never see 1.6-only methods or capabilities.
+		version = "1.5"
 	}
 	_, effective, _ := hostapi.ParseVersion(version)
 	if h.cc.embeddedPinned && h.cc.HostAPIMinor != effective {
@@ -83,6 +86,24 @@ func handleHandshake(_ context.Context, h *callEnv, raw json.RawMessage) (any, e
 		for i, c := range caps {
 			if c.Name == hostapi.CapFilesWriteCAS {
 				caps[i] = hostapi.CapabilityStatus{Name: c.Name, Reason: "not in Host API v1 (CORE-REQ-02 writes are not implemented in Core)"}
+			}
+		}
+	}
+	if effective < 6 {
+		// The 1.6-promoted placeholders keep their frozen unsupported view on older contracts.
+		for _, legacy := range []struct{ name, reason string }{
+			{hostapi.CapTerminalAttach, "HP-P4: PTY hosting"},
+			{hostapi.CapLSP, "HP-P4: LSP lifecycle"},
+		} {
+			found := false
+			for i, c := range caps {
+				if c.Name == legacy.name {
+					caps[i] = hostapi.CapabilityStatus{Name: c.Name, Reason: legacy.reason}
+					found = true
+				}
+			}
+			if !found {
+				caps = append(caps, hostapi.CapabilityStatus{Name: legacy.name, Reason: legacy.reason})
 			}
 		}
 	}

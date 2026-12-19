@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/edynasty/LumenCortex/hostapi"
@@ -47,8 +48,39 @@ func (h *callEnv) durableAcknowledgeReceipt(ctx context.Context, req hostapi.Ack
 	if pruned, err := h.verifyDaemonNamespace(ctx, h.cc, req.CommandNamespace); err != nil && !pruned {
 		return hostapi.AcknowledgeReceiptResult{}, err
 	}
+	rec, gerr := h.engine.GetHostReceipt(ctx, req.CommandNamespace, req.CommandID, principalID, h.workspaceID)
+	if gerr == nil && hostapi.IsV16Method(rec.Method) {
+		// A 1.6 acknowledgement is authorized only under the original proof: negotiated minor,
+		// the exact capability conjunction, the proof's own session even when the request
+		// carries none, and the un-rotated checkout binding.
+		m, known := hostapi.LookupMethod(rec.Method)
+		if !known || h.cc.HostAPIMinor < 6 {
+			return hostapi.AcknowledgeReceiptResult{}, hostapi.NewError(hostapi.CodeNotSupported, "")
+		}
+		proof, bound := p4ProofBinding(rec)
+		if !bound {
+			return hostapi.AcknowledgeReceiptResult{}, hostapi.NewError(hostapi.CodeNotFound, "")
+		}
+		gen, _ := ctx.Value(callGrantKey{}).(uint64)
+		required := append(slices.Clone(proof.Required), m.Capability)
+		slices.Sort(required)
+		required = slices.Compact(required)
+		release, err := h.holdGrantGeneration(ctx, m.Capability, gen, required...)
+		if err != nil {
+			return hostapi.AcknowledgeReceiptResult{}, err
+		}
+		defer release()
+		if proof.Scope.SessionID != "" {
+			if err := h.engine.HostSessionAccess(ctx, proof.Scope.SessionID); err != nil {
+				return hostapi.AcknowledgeReceiptResult{}, h.p3Error(err)
+			}
+		}
+		if current, cerr := h.p4Checkout(ctx, proof.Scope); cerr != nil || current != proof.CheckoutDigest {
+			return hostapi.AcknowledgeReceiptResult{}, hostapi.NewError(hostapi.CodeOutcomeUnknown, "previous command execution requires reconciliation")
+		}
+		h.outboundReceiptCaps = append(h.outboundReceiptCaps, required...)
+	}
 	if req.Scope.SessionID != "" {
-		rec, gerr := h.engine.GetHostReceipt(ctx, req.CommandNamespace, req.CommandID, principalID, h.workspaceID)
 		if gerr != nil {
 			return hostapi.AcknowledgeReceiptResult{}, AcknowledgeReceiptError(gerr)
 		}

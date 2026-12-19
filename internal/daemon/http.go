@@ -70,6 +70,9 @@ type IPCServerConfig struct {
 	// GlobalReceiptAcknowledge resolves execution.receipt.acknowledge calls whose scope.workspaceId is
 	// empty against the Global Control Receipt Domain (P2INC-OPUS-F03).
 	GlobalReceiptAcknowledge func(ctx context.Context, client *AuthenticatedClient, cmd *hostapi.IPCCommandMeta, req hostapi.AcknowledgeReceiptRequest) (hostapi.AcknowledgeReceiptResult, error)
+	// SensitiveIntentDigest computes the server-keyed HMAC binding for input-sensitive durable
+	// commands (terminal.write); wired to the daemon's global receipt domain.
+	SensitiveIntentDigest func(method, clientID string, canonical []byte) string
 	// UnaryWriteTimeout overrides DefaultUnaryWriteTimeout when positive.
 	UnaryWriteTimeout time.Duration
 	// StreamWriteTimeout overrides DefaultStreamWriteTimeout when positive.
@@ -278,6 +281,16 @@ func (s *IPCServer) handleRPC(w http.ResponseWriter, r *http.Request, client *Au
 		}
 		r = r.WithContext(ctx)
 	}
+	// Host API 1.6 terminal/LSP parameters are validated and authorized before workspace
+	// resolution too: no workspace probe or namespace creation happens for a refused request.
+	if hostapi.IsV16Method(m.Name) {
+		ctx, err := host.PreflightP4(r.Context(), minor, client.Gate, m.Name, envReq.Params, envReq.Command)
+		if err != nil {
+			writeHostError(w, err)
+			return
+		}
+		r = r.WithContext(ctx)
+	}
 
 	// Enforce P2-ENG-01 / P2-ENG-02 business command identity on IPC mutations and Opus O05
 	// IPCCommandMeta.RequiredCapabilities on all RPCs carrying requiredCapabilities.
@@ -383,7 +396,8 @@ func (s *IPCServer) handleRPC(w http.ResponseWriter, r *http.Request, client *Au
 	}()
 
 	var ns string
-	if s.cfg.NamespaceForClient != nil && !(m.Since == "1.5" && m.Kind == hostapi.KindQuery) {
+	if s.cfg.NamespaceForClient != nil && !(m.Since == "1.5" && m.Kind == hostapi.KindQuery) &&
+		!(m.Since == "1.6" && m.Kind != hostapi.KindCommand) {
 		ns = s.cfg.NamespaceForClient(client.ClientID, wsID)
 	}
 	cc := &host.CallContext{
@@ -400,6 +414,21 @@ func (s *IPCServer) handleRPC(w http.ResponseWriter, r *http.Request, client *Au
 		CommandMeta:         envReq.Command,
 		HandshakeNamespace:  ns,
 		WorkspaceContinuity: s.cfg.WorkspaceContinuity,
+		CheckAttachment: func(workspaceID, attachmentID string) (<-chan struct{}, error) {
+			checker, ok := s.cfg.Workspaces.(interface {
+				CheckAttachment(clientID, wsID, attachmentID string) (<-chan struct{}, error)
+			})
+			if !ok {
+				return nil, hostapi.NewError(hostapi.CodeNotSupported, "")
+			}
+			return checker.CheckAttachment(client.ClientID, workspaceID, attachmentID)
+		},
+		SensitiveDigest: func(method string, canonical []byte) string {
+			if s.cfg.SensitiveIntentDigest == nil {
+				return ""
+			}
+			return s.cfg.SensitiveIntentDigest(method, client.ClientID, canonical)
+		},
 		ResolveDaemonNamespace: func(ctx context.Context, namespace string) (string, string, error) {
 			if s.cfg.ResolveNamespace == nil {
 				return "", "", nil
@@ -621,6 +650,14 @@ func (s *IPCServer) handleStream(w http.ResponseWriter, r *http.Request, client 
 		writeHostError(w, err)
 		return
 	}
+	if hostapi.IsV16Method(m.Name) {
+		ctx, err := host.PreflightP4(r.Context(), minor, client.Gate, m.Name, envReq.Params, envReq.Command)
+		if err != nil {
+			writeHostError(w, err)
+			return
+		}
+		r = r.WithContext(ctx)
+	}
 	wsID, err := extractWorkspaceID(envReq.Params)
 	if err != nil {
 		writeHostError(w, err)
@@ -686,6 +723,15 @@ func (s *IPCServer) handleStream(w http.ResponseWriter, r *http.Request, client 
 			}
 			unbindConn = release
 		},
+		CheckAttachment: func(workspaceID, attachmentID string) (<-chan struct{}, error) {
+			checker, ok := s.cfg.Workspaces.(interface {
+				CheckAttachment(clientID, wsID, attachmentID string) (<-chan struct{}, error)
+			})
+			if !ok {
+				return nil, hostapi.NewError(hostapi.CodeNotSupported, "")
+			}
+			return checker.CheckAttachment(client.ClientID, workspaceID, attachmentID)
+		},
 	}
 
 	stream, err := facade.OpenStream(streamCtx, cc, m.Name, envReq.Params)
@@ -696,6 +742,13 @@ func (s *IPCServer) handleStream(w http.ResponseWriter, r *http.Request, client 
 	defer stream.Close()
 	if bindFailed || capturedGen == 0 {
 		writeHostError(w, hostapi.NewError(hostapi.CodePermissionDenied, "authorization changed"))
+		return
+	}
+	// P4 streams deliver through their own guarded seam: the stream itself revalidates the exact
+	// grant generation, conjunction and live attachment across the ACTUAL write, and output gaps
+	// are exact PTY byte ranges — never the generic event overflow frame.
+	if holder, ok := stream.(p4Delivery); ok && (m.Name == hostapi.MethodTerminalOutput || m.Name == hostapi.MethodLSPWatch) {
+		s.serveP4Stream(w, streamCtx, stream, holder, tc, flusher0(w), m)
 		return
 	}
 
@@ -876,7 +929,16 @@ func daemonHandshakeCapabilities(gate *host.GrantGate, minor int) []hostapi.Capa
 		}
 		if (minor < 5 && hostapi.IsV15AddedCapability(name)) || (minor < 3 && hostapi.IsV13AddedCapability(name)) ||
 			(minor < 4 && hostapi.IsV14AddedCapability(name)) ||
+			(minor < 6 && hostapi.IsV16AddedCapability(name)) ||
 			(minor < 2 && name == hostapi.CapStartRefusals) {
+			continue
+		}
+		if minor < 6 && (name == hostapi.CapTerminalAttach || name == hostapi.CapLSP) {
+			reason := "HP-P4: PTY hosting"
+			if name == hostapi.CapLSP {
+				reason = "HP-P4: LSP lifecycle"
+			}
+			out = append(out, hostapi.CapabilityStatus{Name: name, Reason: reason})
 			continue
 		}
 		if minor < 3 {
@@ -1235,4 +1297,90 @@ func (q *boundedStreamQueue) Close() {
 		q.signal()
 	}
 	q.mu.Unlock()
+}
+
+// p4Delivery is the optional guarded-delivery seam implemented by Host API 1.6 streams: the held
+// generation covers the actual header/frame write, not just enqueueing.
+type p4Delivery interface {
+	HoldDelivery(ctx context.Context) (func(), error)
+}
+
+func flusher0(w http.ResponseWriter) http.Flusher {
+	f, _ := w.(http.Flusher)
+	return f
+}
+
+// serveP4Stream is the direct bounded one-item pull writer for terminal.output and lsp.watch:
+// no generic event queue, no synthetic overflow frame. A slow reader simply backs pressure into
+// the pull, bounded by the write deadline; revocation/attachment release ends the stream without
+// further frames.
+func (s *IPCServer) serveP4Stream(w http.ResponseWriter, streamCtx context.Context, stream hostapi.Stream, holder p4Delivery, tc *TrackedConn, flusher http.Flusher, m hostapi.Method) {
+	unlockHead, err := holder.HoldDelivery(streamCtx)
+	if err != nil {
+		writeHostError(w, err)
+		return
+	}
+	if tc != nil && tc.conn != nil {
+		_ = tc.conn.SetWriteDeadline(time.Now().Add(s.streamTimeout))
+	}
+	w.Header().Set("Content-Type", "application/x-ndjson")
+	w.WriteHeader(http.StatusOK)
+	if flusher != nil {
+		flusher.Flush()
+	}
+	unlockHead()
+	// writeFrame performs one bounded, generation-held, byte-accounted frame write. The global
+	// stream byte budget covers every byte including the newline; a frame that cannot be
+	// accounted is never written. Returns false when the response must end.
+	writeFrame := func(frame []byte) bool {
+		if len(frame) > 64<<10 {
+			return false
+		}
+		if !s.cfg.Tracker.TryReserveStreamBytes(int64(len(frame) + 1)) {
+			return false
+		}
+		unlock, gerr := holder.HoldDelivery(streamCtx)
+		if gerr != nil {
+			s.cfg.Tracker.ReleaseStreamBytes(int64(len(frame) + 1))
+			return false
+		}
+		if tc != nil && tc.conn != nil {
+			_ = tc.conn.SetWriteDeadline(time.Now().Add(s.streamTimeout))
+		}
+		_, writeErr := w.Write(append(frame, '\n'))
+		if writeErr == nil && flusher != nil {
+			flusher.Flush()
+		}
+		unlock()
+		s.cfg.Tracker.ReleaseStreamBytes(int64(len(frame) + 1))
+		return writeErr == nil
+	}
+	for {
+		item, recvErr := stream.Recv(streamCtx)
+		if recvErr != nil {
+			he, isHost := hostapi.AsError(host.ProjectError(6, recvErr))
+			if !isHost {
+				he = hostapi.NewError(hostapi.CodeUnavailable, "stream ended; re-read state")
+			}
+			frame, _ := json.Marshal(struct {
+				Error *hostapi.Error `json:"error"`
+			}{Error: he})
+			if len(frame) <= 64<<10 {
+				writeFrame(frame)
+			}
+			return
+		}
+		var probe struct {
+			Kind string `json:"kind"`
+		}
+		_ = json.Unmarshal(item, &probe)
+		if !writeFrame(item) {
+			return
+		}
+		// A terminal end frame is the last byte of the stream: the response closes with EOF —
+		// never a trailing error frame after end.
+		if probe.Kind == "end" {
+			return
+		}
+	}
 }

@@ -36,6 +36,7 @@ import (
 	"github.com/edynasty/LumenCortex/internal/shell"
 	"github.com/edynasty/LumenCortex/internal/skills"
 	"github.com/edynasty/LumenCortex/internal/streambuf"
+	"github.com/edynasty/LumenCortex/internal/terminal"
 	"github.com/edynasty/LumenCortex/internal/toolset"
 	"github.com/edynasty/LumenCortex/internal/verify"
 	"github.com/edynasty/LumenCortex/pluginapi"
@@ -153,11 +154,16 @@ type Engine struct {
 	dapCancel        context.CancelFunc
 	// jobs is the background job queue of this process (ADR-0019 §3): the workers, the recovery of the
 	// jobs of a dead owner, and the retention sweep. It is closed before the store.
-	jobs         *jobs.Manager
-	lspMu        sync.Mutex
-	lspClosing   bool
-	lspRetiring  sync.WaitGroup
-	lspRetireErr error
+	jobs       *jobs.Manager
+	lspMu      sync.Mutex
+	lspClosing bool
+
+	terminalsMu              sync.Mutex
+	terminalInstanceIDPinned string
+	terminals                *terminal.Manager
+	terminalsClosed          bool
+	lspRetiring              sync.WaitGroup
+	lspRetireErr             error
 	// noteMu makes the user-note limit check and the queueing of the add one step in this Engine.
 	noteMu        sync.Mutex
 	lspManagers   map[string]*lsp.Manager
@@ -667,6 +673,7 @@ func (e *Engine) close() error {
 	for _, manager := range managers {
 		closeErr = errors.Join(closeErr, manager.Close())
 	}
+	e.closeTerminals()
 	e.lspRetiring.Wait()
 	closeErr = errors.Join(closeErr, e.lspRetireErr)
 	if e.mcpRegistry != nil {
