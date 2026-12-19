@@ -26,7 +26,7 @@ export function useThreadSignals(sessionId: string, running: boolean, events: re
   const [reads, setReads] = useState(0);
   const seen = useRef(-1);
 
-  // A different thread starts without signals; a re-read of the same one keeps the last ones on screen.
+  // A different thread starts without signals; a refusal also clears the domain it could not read.
   useEffect(() => {
     setChecks(undefined);
     setHub(undefined);
@@ -34,8 +34,8 @@ export function useThreadSignals(sessionId: string, running: boolean, events: re
 
   useEffect(() => {
     let current = true;
-    bridge.sessionChecks(sessionId).then((info) => { if (current) setChecks(info); }, () => undefined);
-    bridge.hubView(sessionId).then((view) => { if (current) setHub(view); }, () => undefined);
+    bridge.sessionChecks(sessionId).then((info) => { if (current) setChecks(info); }, () => { if (current) setChecks(undefined); });
+    bridge.hubView(sessionId).then((view) => { if (current) setHub(view); }, () => { if (current) setHub(undefined); });
     return () => { current = false; };
   }, [sessionId, reads]);
 

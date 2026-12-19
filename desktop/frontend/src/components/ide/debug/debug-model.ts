@@ -3,8 +3,8 @@
  * debugging, where a frame's file is in the checkout, how the argument line splits, which states of
  * Core's debug session still take commands, and what a saved breakpoint's mark says.
  */
-import type { SavedBreakpoint } from "../../../lib/program-breakpoints";
-import type { ProgramDebugSession } from "../../../lib/program-debug-types";
+import { isCheckoutPath, type SavedBreakpoint } from "../../../lib/program-breakpoints";
+import type { ProgramDebugFrame, ProgramDebugSession } from "../../../lib/program-debug-types";
 import type { Checkout } from "../../../workbench/store/types";
 import type { BreakpointAnswer } from "./useProgramDebug";
 
@@ -31,28 +31,9 @@ export function debugHost(checkout: Checkout, chatActive: string, runtimeKind: s
   return { kind: "none", reason: runtimeKind ? "otherCheckout" : "unknown" };
 }
 
-/** The absolute directory of the checkout: a worktree's path, else the project's. */
-export function checkoutRoot(workspace: string, checkout: Checkout): string {
-  return checkout.key || workspace;
-}
-
-/**
- * A frame's file as a checkout-relative path, or null when it is outside the checkout or not a file.
- * macOS reports a temporary directory as /var or /private/var, so either spelling matches.
- */
-export function inCheckout(root: string, path: string | undefined): string | null {
-  if (!root || !path || !path.startsWith("/")) return null;
-  const spellings = (value: string) => {
-    const trimmed = value.replace(/\/+$/, "");
-    return trimmed.startsWith("/private/") ? [trimmed, trimmed.slice("/private".length)] : [trimmed, `/private${trimmed}`];
-  };
-  for (const base of spellings(root)) {
-    if (path.startsWith(`${base}/`)) {
-      const rel = path.slice(base.length + 1);
-      if (rel && !rel.split("/").some((part) => part === "" || part === "." || part === "..")) return rel;
-    }
-  }
-  return null;
+/** The Wails debugger bridge sends a relative path only for an in-checkout source. */
+export function framePath(source: ProgramDebugFrame["source"] | undefined): string | null {
+  return source && !source.outsideCheckout && source.path && isCheckoutPath(source.path) ? source.path : null;
 }
 
 /**

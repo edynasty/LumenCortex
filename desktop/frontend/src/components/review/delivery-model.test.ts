@@ -44,12 +44,12 @@ const result = (patch: Partial<CheckResult> = {}): CheckResult => ({
 });
 
 const check = (id: string, required: boolean, patch: Partial<CheckInfo> = {}): CheckInfo => ({
-  spec: { id, kind: "test", timeout: 1, required, source: "global" },
+  spec: { id, kind: "test", required, source: "global" },
   satisfied: false,
   ...patch,
 });
 
-const checks = (list: CheckInfo[], head = "abcdef1234567"): ChecksInfo => ({ sessionId: "s1", env: { head, dirtyHash: "", worktreeId: "" }, checks: list });
+const checks = (list: CheckInfo[], head = "abcdef1234567"): ChecksInfo => ({ sessionId: "s1", env: { head, dirtyHash: "" }, checks: list });
 
 const task = (patch: Partial<TaskStateInfo> = {}, resolution = "open"): TaskStateInfo => ({
   sessionId: "s1",
@@ -68,7 +68,7 @@ function sources(patch: Partial<DeliverySources> = {}): DeliverySources {
     sessionStatus: "idle",
     worktree: ok(inspection()),
     checkout: ok({ files: [] }),
-    conflicts: ok([]),
+    conflicts: ok({ conflicts: [], incomplete: false }),
     handoff: ok(plan()),
     checks: ok(checks([check("go-test", true, { satisfied: true })])),
     task: ok(task()),
@@ -81,6 +81,16 @@ function items(patch: Partial<DeliverySources> = {}): Record<string, DeliveryIte
 }
 
 describe("delivery checklist conclusions", () => {
+  it("cannot conclude that everything is committed from an incomplete empty Git status", () => {
+    expect(items({ runtimeKind: "local", checkout: ok({ files: [], incomplete: true }) }).committed)
+      .toMatchObject({ conclusion: "unknown", text: labels.gitStatusIncomplete });
+  });
+
+  it("does not mistake withheld handoff data for a plan with no commits", () => {
+    expect(items({ handoff: ok(plan({ commits: [], canApply: false, blockedReason: "incomplete" })) }).handoff)
+      .toMatchObject({ conclusion: "unknown", text: labels.handoffIncomplete });
+  });
+
   it("says met only where Core's report shows the condition holds", () => {
     const all = items();
     expect(Object.values(all).map((entry) => entry.conclusion)).toEqual(["met", "met", "met", "met", "met"]);
@@ -151,19 +161,25 @@ describe("delivery checklist conclusions", () => {
     expect(all.handoff).toBeUndefined();
   });
 
+  it("does not treat an empty incomplete report as proof of no conflicts", () => {
+    expect(items({ conflicts: ok({ conflicts: [], incomplete: true }) }).conflicts)
+      .toMatchObject({ conclusion: "unknown", text: labels.worktreeConflictsIncomplete });
+  });
+
   it("keeps only the conflicts that concern this session and names the other checkouts", () => {
-    const conflicts = ok([
+    const conflicts = ok({ incomplete: true, conflicts: [
       { path: "mine.go", owners: [{ sessionId: "s1", kind: "worktree" as const, path: "/wt/s1", branch: "lumencortex/s1" }, { kind: "local" as const, path: "/repo" }] },
-      { path: "theirs.go", owners: [{ sessionId: "s2", kind: "worktree" as const, path: "/wt/s2" }, { kind: "local" as const, path: "/repo" }] },
-    ]);
+      { path: "theirs.go", owners: [{ sessionId: "s2", kind: "worktree" as const, path: "", branch: "lumencortex/s2" }, { kind: "local" as const, path: "" }] },
+    ] });
     const worktree = items({ conflicts }).conflicts;
-    expect(worktree).toMatchObject({ conclusion: "unmet", text: "Also uncommitted in another checkout: 1 files" });
+    expect(worktree).toMatchObject({ conclusion: "unmet" });
+    expect(worktree.text).toContain(labels.worktreeConflictsIncomplete);
     expect(worktree.details).toEqual([{ key: "mine.go", tone: "bad", text: "mine.go", mono: true, meta: labels.localRuntime }]);
 
     const local = items({ runtimeKind: "local", conflicts }).conflicts;
     expect(local.details.map((detail) => [detail.text, detail.meta])).toEqual([
       ["mine.go", "lumencortex/s1"],
-      ["theirs.go", "/wt/s2"],
+      ["theirs.go", "lumencortex/s2"],
     ]);
   });
 

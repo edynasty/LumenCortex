@@ -23,7 +23,7 @@ const inspectedA: WorktreeInspection & {
 } = {
   sessionId: "shared-s1",
   role: "owner",
-  path: "/ws-a/.lumencortex-worktrees/shared-s1",
+  checkoutIdentity: "sha256:" + "a".repeat(64),
   branch: "lumencortex/shared-s1",
   exists: true,
   registered: true,
@@ -42,7 +42,7 @@ describe("R4 Workpack F (R3-SOL-07) — End-to-end Delete/Remove owner binding",
     for (const fn of Object.values(mocks)) fn.mockReset();
   });
 
-  it("sends full immutable owner binding (workspace, workspaceGeneration, checkoutPath, operation, inspectionToken) on Delete and Remove", async () => {
+  it("sends full immutable owner binding (workspace, workspaceGeneration, checkoutIdentity, operation, inspectionToken) on Delete and Remove", async () => {
     const user = userEvent.setup();
     mocks.inspectSessionWorktree.mockResolvedValue(inspectedA);
     mocks.deleteSession.mockResolvedValue({
@@ -57,7 +57,7 @@ describe("R4 Workpack F (R3-SOL-07) — End-to-end Delete/Remove owner binding",
       sessionId: "shared-s1",
       workspace: "/ws-a",
       workspaceGen: 1,
-      checkoutPath: "/ws-a/.lumencortex-worktrees/shared-s1",
+      checkoutIdentity: inspectedA.checkoutIdentity,
     };
     const view = render(
       <WorktreeCleanupDialog
@@ -76,7 +76,7 @@ describe("R4 Workpack F (R3-SOL-07) — End-to-end Delete/Remove owner binding",
       discard: { expectHead: "head-a", expectStatusDigest: "digest-a" },
       expectedWorkspace: "/ws-a",
       expectedWorkspaceGeneration: 1,
-      expectedCheckoutPath: "/ws-a/.lumencortex-worktrees/shared-s1",
+      expectedCheckoutIdentity: inspectedA.checkoutIdentity,
       expectedOperation: "delete",
       inspectionToken: "wtinsp-1-1",
       expectedHead: "head-a",
@@ -99,7 +99,7 @@ describe("R4 Workpack F (R3-SOL-07) — End-to-end Delete/Remove owner binding",
       discard: { expectHead: "head-a", expectStatusDigest: "digest-a" },
       expectedWorkspace: "/ws-a",
       expectedWorkspaceGeneration: 1,
-      expectedCheckoutPath: "/ws-a/.lumencortex-worktrees/shared-s1",
+      expectedCheckoutIdentity: inspectedA.checkoutIdentity,
       expectedOperation: "remove",
       inspectionToken: "wtinsp-1-2",
       expectedHead: "head-a",
@@ -107,11 +107,11 @@ describe("R4 Workpack F (R3-SOL-07) — End-to-end Delete/Remove owner binding",
     });
   });
 
-  it("refuses to submit Delete/Remove if inspection owner or checkoutPath drifted from the opened target", async () => {
+  it("refuses to submit Delete/Remove if inspection owner or checkoutIdentity drifted from the opened target", async () => {
     const user = userEvent.setup();
     mocks.inspectSessionWorktree.mockResolvedValue({
       ...inspectedA,
-      path: "/ws-a/.lumencortex-worktrees/different-checkout",
+      checkoutIdentity: "sha256:" + "b".repeat(64),
     });
     const onClose = vi.fn();
 
@@ -124,7 +124,7 @@ describe("R4 Workpack F (R3-SOL-07) — End-to-end Delete/Remove owner binding",
           sessionId: "shared-s1",
           workspace: "/ws-a",
           workspaceGen: 1,
-          checkoutPath: "/ws-a/.lumencortex-worktrees/shared-s1",
+          checkoutIdentity: inspectedA.checkoutIdentity,
         }}
         labels={labels}
         onClose={onClose}
@@ -132,7 +132,7 @@ describe("R4 Workpack F (R3-SOL-07) — End-to-end Delete/Remove owner binding",
       />,
     );
 
-    // Flush inspection promise: drifted checkout path must NOT offer a confirm button bound to the wrong checkout!
+    // Flush inspection promise: a different checkout identity must NOT offer a confirm button bound to the wrong checkout!
     await act(async () => {
       await Promise.resolve();
       await Promise.resolve();

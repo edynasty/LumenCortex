@@ -1,4 +1,4 @@
-import type { Skill, SkillScope } from "../types";
+import type { Skill, SkillContentIdentity, SkillScope } from "../types";
 
 /**
  * The visual harness's skill roots and catalogue (ADR-0015): LumenCortex's own directories plus the
@@ -7,16 +7,8 @@ import type { Skill, SkillScope } from "../types";
  * toggling, saving and deleting are visible in the harness.
  */
 
-type FixtureSkill = Skill & { content: string };
-
-const ROOTS = {
-  globalLumenCortex: "/Users/demo/.config/lumencortex/skills",
-  globalAgents: "/Users/demo/.agents/skills",
-  globalClaude: "/Users/demo/.claude/skills",
-  projectLumenCortex: "/Users/demo/Projects/lumencortex/.lumencortex/skills",
-  projectAgents: "/Users/demo/Projects/lumencortex/.agents/skills",
-  projectClaude: "/Users/demo/Projects/lumencortex/.claude/skills",
-};
+type HostFlags = "linked" | "readOnly" | "overridden";
+type FixtureSkill = Omit<Skill, "basis" | HostFlags> & Partial<Pick<Skill, HostFlags>> & { content: string };
 
 /** Root precedence within a scope, highest first. */
 const PRECEDENCE = ["lumencortex", "agents", "claude"] as const;
@@ -31,8 +23,6 @@ const seed: FixtureSkill[] = [
     description: "Go service conventions, error handling and test layout",
     scope: "global",
     source: "lumencortex",
-    root: ROOTS.globalLumenCortex,
-    path: `${ROOTS.globalLumenCortex}/go-runtime/SKILL.md`,
     enabled: true,
     bytes: 488,
     content: body("Go Runtime", "Go service conventions, error handling and test layout", [
@@ -47,8 +37,6 @@ const seed: FixtureSkill[] = [
     description: "Desktop interaction and visual standards",
     scope: "global",
     source: "lumencortex",
-    root: ROOTS.globalLumenCortex,
-    path: `${ROOTS.globalLumenCortex}/frontend-desktop/SKILL.md`,
     enabled: true,
     bytes: 612,
     content: body("Desktop UI", "Desktop interaction and visual standards", [
@@ -62,10 +50,7 @@ const seed: FixtureSkill[] = [
     description: "Deploy services to the internal Alibaba Cloud environment",
     scope: "global",
     source: "agents",
-    root: ROOTS.globalAgents,
-    path: `${ROOTS.globalAgents}/company-deploy/SKILL.md`,
     linked: true,
-    realPath: "/Users/demo/src/shared-skills/company-deploy",
     readOnly: true,
     enabled: true,
     bytes: 9800,
@@ -80,12 +65,10 @@ const seed: FixtureSkill[] = [
     description: "Review a change against the Lumen Glass acceptance",
     scope: "global",
     source: "agents",
-    root: ROOTS.globalAgents,
-    path: `${ROOTS.globalAgents}/design-review/SKILL.md`,
     linked: true,
     readOnly: true,
     enabled: true,
-    error: "broken link: /Users/demo/src/design-review",
+    error: "SKILL_SOURCE_UNAVAILABLE",
     content: "",
   },
   {
@@ -94,8 +77,6 @@ const seed: FixtureSkill[] = [
     description: "Claude's copy of the desktop UI skill",
     scope: "global",
     source: "claude",
-    root: ROOTS.globalClaude,
-    path: `${ROOTS.globalClaude}/frontend-desktop/SKILL.md`,
     readOnly: true,
     enabled: true,
     bytes: 540,
@@ -107,8 +88,6 @@ const seed: FixtureSkill[] = [
     description: "This repository's own desktop UI rules",
     scope: "project",
     source: "lumencortex",
-    root: ROOTS.projectLumenCortex,
-    path: `${ROOTS.projectLumenCortex}/frontend-desktop/SKILL.md`,
     enabled: true,
     bytes: 640,
     content: body("Desktop UI (project)", "This repository's own desktop UI rules", [
@@ -122,10 +101,7 @@ const seed: FixtureSkill[] = [
     description: "Shared testing checklist for this repository",
     scope: "project",
     source: "agents",
-    root: ROOTS.projectAgents,
-    path: `${ROOTS.projectAgents}/testing/SKILL.md`,
     linked: true,
-    realPath: "/Users/demo/src/shared-skills/testing",
     readOnly: true,
     enabled: true,
     bytes: 2200,
@@ -137,8 +113,6 @@ const seed: FixtureSkill[] = [
     description: "Documentation voice and structure",
     scope: "project",
     source: "claude",
-    root: ROOTS.projectClaude,
-    path: `${ROOTS.projectClaude}/docs-style/SKILL.md`,
     readOnly: true,
     enabled: false,
     bytes: 1200,
@@ -157,7 +131,8 @@ function scopeSkills(scope: "global" | "project"): Skill[] {
     for (const item of rows.filter((row) => row.source === source)) {
       const { content: _content, ...skill } = item;
       const shadow = owner.get(item.id);
-      out.push(shadow ? { ...skill, shadowedBy: shadow } : skill);
+      // The Host always sends the three flags; the seed spells out only the true ones.
+      out.push({ linked: false, readOnly: false, overridden: false, ...skill, basis: scope, shadowedBy: shadow });
       if (!shadow) owner.set(item.id, `${scope}:${source}`);
     }
   }
@@ -186,12 +161,12 @@ function parseMetadata(content: string, fallback: string): { name: string; descr
 }
 
 export function visualSkillList(scope: SkillScope): Skill[] {
-  return scope === "effective" ? effectiveSkills() : scopeSkills(scope);
+  return scope === "effective" ? effectiveSkills().map((skill) => ({ ...skill, basis: scope })) : scopeSkills(scope);
 }
 
-export function visualSkillContent(scope: SkillScope, id: string): string {
-  const rows = scope === "effective" ? effectiveSkills() : scopeSkills(scope);
-  const skill = rows.find((row) => row.id === id && !row.shadowedBy);
+export function visualSkillContent({ catalogScope, skillScope, id, source, basis }: SkillContentIdentity): string {
+  const rows = visualSkillList(catalogScope);
+  const skill = rows.find((row) => row.id === id && row.scope === skillScope && row.source === source && row.basis === basis && !row.shadowedBy);
   if (!skill) throw new Error("file does not exist");
   if (skill.error) throw new Error(skill.error);
   const item = state.find(
@@ -205,7 +180,6 @@ export function visualSaveSkill(scope: SkillScope, id: string, content: string):
   if (scope !== "global" && scope !== "project") {
     throw new Error("skill write scope must be global or project");
   }
-  const root = scope === "global" ? ROOTS.globalLumenCortex : ROOTS.projectLumenCortex;
   const meta = parseMetadata(content, id);
   const existing = state.find(
     (row) => row.scope === scope && row.id === id && row.source === "lumencortex" && !row.linked
@@ -223,8 +197,6 @@ export function visualSaveSkill(scope: SkillScope, id: string, content: string):
     description: meta.description,
     scope,
     source: "lumencortex",
-    root,
-    path: `${root}/${id}/SKILL.md`,
     enabled: true,
     bytes: content.length,
     content,
@@ -242,7 +214,7 @@ export function visualDeleteSkill(scope: SkillScope, id: string): void {
     const other = state.find((row) => row.scope === scope && row.id === id);
     if (other) {
       throw new Error(
-        `skill ${id} is read-only here (${other.root}): remove it with the tool that installed it, or disable it`
+        `skill ${id} is read-only here: remove it with the tool that installed it, or disable it`
       );
     }
     throw new Error("file does not exist");

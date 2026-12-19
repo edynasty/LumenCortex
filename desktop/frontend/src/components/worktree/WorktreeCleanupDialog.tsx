@@ -47,7 +47,7 @@ export function WorktreeCleanupDialog({ workspace = "", workspaceGeneration, tar
   const targetMode = target?.mode;
   const targetWorkspace = target?.workspace ?? "";
   const targetGen = target?.workspaceGen;
-  const targetCheckout = target?.checkoutPath;
+  const targetCheckout = target?.checkoutIdentity;
   // R2-SOL-04 / R3 C1: active workspace and generation MUST match the target's identity; switching
   // workspace A -> B (even with an identical sessionId) immediately invalidates any stale confirmation.
   const invalidated = Boolean(
@@ -89,13 +89,13 @@ export function WorktreeCleanupDialog({ workspace = "", workspaceGeneration, tar
     const ownerGen = value.workspaceGeneration ?? expectedGen;
     if (value.workspaceGeneration !== undefined && expectedGen !== undefined && value.workspaceGeneration !== expectedGen) return false;
     if (ownerGen !== undefined && activeGenRef.current !== undefined && ownerGen !== activeGenRef.current) return false;
-    const inspectedPath = value.path ?? "";
-    if (expectedCheckout !== undefined && inspectedPath !== expectedCheckout) return false;
+    const identity = value.checkoutIdentity ?? "";
+    if (expectedCheckout !== undefined && identity !== expectedCheckout) return false;
     inspectedOwnerRef.current = {
       workspace: ownerWorkspace,
       workspaceGen: ownerGen,
       sessionId: expectedSessionId,
-      checkoutPath: inspectedPath,
+      checkoutIdentity: identity,
       inspectionToken: (operation === "remove" ? value.removeInspectionToken : value.inspectionToken) ?? "",
       role: value.role ?? "",
       head: value.head ?? "",
@@ -174,11 +174,11 @@ export function WorktreeCleanupDialog({ workspace = "", workspaceGeneration, tar
       closeRef.current();
       return;
     }
-    if (target.checkoutPath !== undefined && inspected.checkoutPath !== target.checkoutPath) {
+    if (target.checkoutIdentity !== undefined && inspected.checkoutIdentity !== target.checkoutIdentity) {
       closeRef.current();
       return;
     }
-    // A discard destroys uncommitted work and Core 9ccc200 only honors it for an owner checkout; for
+    // A discard destroys uncommitted work and Core only honors it for an owner checkout; for
     // a local or borrowed target planCleanup would ignore it silently. Never issue that call.
     if (choice.cleanup.discard && !discardAllowedForRole(inspected.role)) {
       setError(labels.worktreeRefusalChanged);
@@ -214,7 +214,7 @@ export function WorktreeCleanupDialog({ workspace = "", workspaceGeneration, tar
         const outcome = await bridge.deleteSession(targetSessionId, boundCleanup);
         if (!outcome.refusal && !outcome.result) throw new Error("OUTCOME_UNKNOWN: session deletion returned no result");
         if (outcome.refusal) {
-          if (current()) refused(outcome.refusal, mine, targetSessionId, opWorkspace, inspected.workspaceGen, target.checkoutPath, opMode);
+          if (current()) refused(outcome.refusal, mine, targetSessionId, opWorkspace, inspected.workspaceGen, target.checkoutIdentity, opMode);
           return;
         }
         // SR-04 + R3 C3: deletion committed on Core. Close the dialog only if still showing this operation.
@@ -233,7 +233,7 @@ export function WorktreeCleanupDialog({ workspace = "", workspaceGeneration, tar
         const outcome = await bridge.removeSessionWorktree(targetSessionId, boundCleanup);
         if (!outcome.refusal && !outcome.result) throw new Error("OUTCOME_UNKNOWN: worktree removal returned no result");
         if (outcome.refusal) {
-          if (current()) refused(outcome.refusal, mine, targetSessionId, opWorkspace, inspected.workspaceGen, target.checkoutPath, opMode);
+          if (current()) refused(outcome.refusal, mine, targetSessionId, opWorkspace, inspected.workspaceGen, target.checkoutIdentity, opMode);
           return;
         }
         if (current()) closeRef.current();
@@ -271,10 +271,10 @@ export function WorktreeCleanupDialog({ workspace = "", workspaceGeneration, tar
       return;
     }
     setRefusal(value);
-    if (value.inspection) {
-      if (!acceptInspection(value.inspection, expectedSessionId, expectedWorkspace, expectedGen, expectedCheckout, operation)) {
-        closeRef.current();
-      }
+    // Embedded Remove may include advisory details; only a Host inspection can issue a new token.
+    const refreshed = value.inspection;
+    if (refreshed && (operation === "remove" ? refreshed.removeInspectionToken : refreshed.inspectionToken)) {
+      if (!acceptInspection(refreshed, expectedSessionId, expectedWorkspace, expectedGen, expectedCheckout, operation)) closeRef.current();
       return;
     }
     const reqId = ++inspectSeq.current;

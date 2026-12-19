@@ -105,13 +105,11 @@ type Runtime struct {
 	deleteDispatchHook func(op, workspace string, generation uint64, sessionID string)
 }
 
-type Health = lcx.Health
 type Message = lcx.Message
 type ShellResult = lcx.ShellResult
 type Event = lcx.Event
 type SearchResult = lcx.SearchResult
 type FileResult = lcx.FileResult
-type GitStatus = lcx.GitStatus
 type GitDiff = lcx.GitDiff
 type GitActionResult = lcx.GitActionResult
 type SessionUIPatch = lcx.SessionUIPatch
@@ -144,7 +142,7 @@ type AgentConfig struct {
 // MIGRATED_HOST): Workspace is Core's canonical workspace path (workspace.describe), Sessions the first
 // page of session rows (SessionsMore when Core has more), ActiveRuns the runs this server observes
 // (ActiveRunsTruncated when Core bounded the list). Both lists are [] when empty, never null. Core's
-// storage health is not part of it: GetHealth reads it separately (the registered Embedded read, CR-14).
+// storage health is not part of it: GetHealth reads it separately through workspace.storageHealth.
 type WorkspaceState struct {
 	Workspace                  string      `json:"workspace"`
 	WorkspaceGeneration        uint64      `json:"workspaceGeneration,omitempty"`
@@ -508,19 +506,6 @@ func (h *hostAdapter) state(ctx context.Context) (WorkspaceState, error) {
 	}, nil
 }
 
-// Health reads Core's storage health of the open workspace. It is the registered Embedded read of the
-// GetHealth binding (CR-14: a minimal daemon health is HP-P2, the storage projection HP-P3); nothing
-// else is read through it.
-func (r *Runtime) Health() (*Health, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	if r.engine == nil {
-		return nil, nil
-	}
-	health := r.engine.Health()
-	return &health, nil
-}
-
 // CreateSession creates a session through the Host (DT-04b, MIGRATED_HOST). A Host refusal is the
 // answer: nothing falls back to the Engine.
 func (r *Runtime) CreateSession(ctx context.Context, goal string) (Session, error) {
@@ -559,68 +544,6 @@ func (r *Runtime) RecentMessages(ctx context.Context, sessionID string, limit in
 		return nil, err
 	}
 	return handle.RecentMessages(ctx, limit)
-}
-
-func (r *Runtime) SearchText(ctx context.Context, query, path string, limit int) (SearchResult, error) {
-	r.mu.RLock()
-	engine := r.engine
-	r.mu.RUnlock()
-	if engine == nil {
-		return SearchResult{}, ErrNoWorkspace
-	}
-	return engine.SearchText(ctx, query, path, limit)
-}
-
-func (r *Runtime) FindFiles(ctx context.Context, pattern, path string, limit int) (FileResult, error) {
-	r.mu.RLock()
-	engine := r.engine
-	r.mu.RUnlock()
-	if engine == nil {
-		return FileResult{}, ErrNoWorkspace
-	}
-	return engine.FindFiles(ctx, pattern, path, limit)
-}
-
-// SessionSearchText and SessionFindFiles search the session's checkout (its worktree, or the
-// workspace for a local session); Core applies the same confinement and bounds.
-func (r *Runtime) SessionSearchText(ctx context.Context, sessionID, query, path string, limit int) (SearchResult, error) {
-	r.mu.RLock()
-	engine := r.engine
-	r.mu.RUnlock()
-	if engine == nil {
-		return SearchResult{}, ErrNoWorkspace
-	}
-	return engine.SessionSearchText(ctx, sessionID, query, path, limit)
-}
-
-func (r *Runtime) SessionFindFiles(ctx context.Context, sessionID, pattern, path string, limit int) (FileResult, error) {
-	r.mu.RLock()
-	engine := r.engine
-	r.mu.RUnlock()
-	if engine == nil {
-		return FileResult{}, ErrNoWorkspace
-	}
-	return engine.SessionFindFiles(ctx, sessionID, pattern, path, limit)
-}
-
-func (r *Runtime) GitStatus(ctx context.Context) (GitStatus, error) {
-	r.mu.RLock()
-	engine := r.engine
-	r.mu.RUnlock()
-	if engine == nil {
-		return GitStatus{}, ErrNoWorkspace
-	}
-	return engine.GitStatus(ctx)
-}
-
-func (r *Runtime) GitDiff(ctx context.Context, path string, staged bool) (GitDiff, error) {
-	r.mu.RLock()
-	engine := r.engine
-	r.mu.RUnlock()
-	if engine == nil {
-		return GitDiff{}, ErrNoWorkspace
-	}
-	return engine.GitDiff(ctx, path, staged)
 }
 
 func (r *Runtime) GitStage(ctx context.Context, path string) (GitActionResult, error) {

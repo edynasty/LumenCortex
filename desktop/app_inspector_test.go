@@ -77,11 +77,11 @@ func TestSessionTerminalStartsInTheSessionCheckout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	identity, err := app.GetSessionRuntime(session.ID)
+	checkout, err := app.backend.SessionCheckoutRoot(t.Context(), session.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	worktree, err := filepath.EvalSymlinks(identity.Path)
+	worktree, err := filepath.EvalSymlinks(checkout)
 	if err != nil {
 		t.Fatal(err)
 	}

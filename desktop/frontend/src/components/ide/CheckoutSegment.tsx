@@ -42,7 +42,6 @@ export function useCheckoutMenu({ workspace, checkout, tether, error, sessionIds
   const opened = useRef(0);
   const following = tether.pinned === null;
   const name = checkoutName(checkout, labels);
-  const path = checkout.key || workspace;
 
   // Read the open sessions' worktrees each time the menu opens; a later opening wins.
   useEffect(() => {
@@ -58,7 +57,7 @@ export function useCheckoutMenu({ workspace, checkout, tether, error, sessionIds
     ? fill(labels.ideTetherFollowing, { session: tether.followed ? sessionTitle(tether.followed) : labels.scmCheckout })
     : labels.ideTetherPinned;
   const errorText = error ? fill(labels.ideTetherError, { error }) : "";
-  const hint = [errorText, `${mode} · ${path}`].filter(Boolean).join("\n");
+  const hint = [errorText, checkout.key ? mode : `${mode} · ${workspace}`].filter(Boolean).join("\n");
 
   const listed = choices ?? [];
   // The checkout in front is always offered, even when its session is no longer open.

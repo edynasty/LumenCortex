@@ -15,13 +15,11 @@ import (
 type HubTaskSpec = lcx.HubTaskSpec
 type HubTask = lcx.HubTask
 type HubTaskLease = lcx.HubTaskLease
-type HubView = lcx.HubView
 type HubAgent = lcx.HubAgent
 type HubCommand = lcx.HubCommand
 type HubArgs = lcx.HubArgs
 type HubCommandResult = lcx.HubCommandResult
 type WorkerMessage = lcx.WorkerMessage
-type WorkerMessagePage = lcx.WorkerMessagePage
 
 // Hub command refusal codes. Core decides whether a command may run; Desktop only names the refusal so
 // the UI can offer the right next step (refresh the view, start a run, release the session) instead of
@@ -42,8 +40,8 @@ const (
 	// SR-09): a child runs only under its parent's launch authority and limits (Core HB-RC3-05).
 	HubOutcomeChildRequiresParent = "child_requires_parent"
 	HubOutcomeRejected            = "rejected"
-	HubOutcomeInvalid       = "invalid"
-	HubOutcomeDuplicate     = "duplicate"
+	HubOutcomeInvalid             = "invalid"
+	HubOutcomeDuplicate           = "duplicate"
 	// HubOutcomePending answers a retried command id whose first execution has no recorded outcome yet;
 	// Core does not run it again. HubOutcomeUnrecorded marks a command that ran but whose outcome Core
 	// could not journal. Neither is a refusal: the UI reads the view again instead of resending.
@@ -79,19 +77,6 @@ func (r *Runtime) ConfigureHub(ctx context.Context, id string, specs []HubTaskSp
 		return err
 	}
 	return e.ConfigureHub(ctx, id, specs)
-}
-
-// HubView reads the root's Hub projection: the agent tree with each agent's live state, boundary,
-// current tool, model, start time, usage, jobs, DAP sessions, Eval kernels and Task Lease holdings, the
-// task DAG with its claims, and the event cursor a subscriber resumes from.
-func (r *Runtime) HubView(ctx context.Context, id string) (HubView, error) {
-	r.mu.RLock()
-	supervisor := r.supervisor
-	r.mu.RUnlock()
-	if supervisor == nil {
-		return HubView{}, ErrNoWorkspace
-	}
-	return supervisor.View(ctx, id)
 }
 
 // ControlHub routes one Hub command to Core. CommandID makes the call idempotent — the same id returns
@@ -286,14 +271,4 @@ func (r *Runtime) SendWorkerMessage(ctx context.Context, root, recipient, id, bo
 		return WorkerMessage{}, err
 	}
 	return e.SendWorkerMessage(ctx, root, root, recipient, id, body)
-}
-
-// WorkerMessages reads the root's messages after a cursor. Delivery state (receivedAt) is Core's record
-// of a pushed message the recipient has actually read.
-func (r *Runtime) WorkerMessages(ctx context.Context, root string, after int64) (WorkerMessagePage, error) {
-	e, err := r.currentEngine()
-	if err != nil {
-		return WorkerMessagePage{}, err
-	}
-	return e.WorkerMessages(ctx, root, root, after, 100, false)
 }

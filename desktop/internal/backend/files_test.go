@@ -65,11 +65,11 @@ func TestRevealInFinderConfinesToTheListing(t *testing.T) {
 	}
 	defer runtime.Close()
 
-	original := openInFinder
-	defer func() { openInFinder = original }()
+	original := finderOpenHook
+	defer func() { finderOpenHook = original }()
 	var revealed []string
 	var asReveal []bool
-	openInFinder = func(_ context.Context, path string, reveal bool) error {
+	finderOpenHook = func(_ context.Context, path string, reveal bool) error {
 		revealed = append(revealed, path)
 		asReveal = append(asReveal, reveal)
 		return nil

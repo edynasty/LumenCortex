@@ -22,6 +22,7 @@ type TaskProps = {
 
 /** One task of the Hub's DAG (module-2-agents DESIGN §14.7): its goal, state, dependencies, worker and lease. */
 export function TaskDetail({ task, agents, busy, labels, onStart, onCancelWorker, onSelectAgent, stopNotice, error }: TaskProps) {
+  if (task.withheld) return <div className="tl-detail-body"><h3><code>{task.id}</code></h3><p role="status">{labels.tlContentWithheld}</p></div>;
   const state = taskState(task.state, labels);
   const worker = agents.find((row) => row.sessionId === task.workerId);
   return (

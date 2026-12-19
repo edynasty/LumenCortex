@@ -1,6 +1,6 @@
 /*
  * Program breakpoints (module-4-debug DESIGN §3.9): lines of a checkout's files, kept on this Mac by
- * the checkout's absolute root, because Core keeps a debug session's breakpoints only for that session
+ * project root or opaque worktree identity, because Core keeps breakpoints only for a debug session
  * and takes none before one starts. A launch sends them file by file; a change while a session lives
  * sends that file's enabled lines again. Paths are checkout-relative with forward slashes.
  *
@@ -18,6 +18,13 @@ export const MAX_CHECKOUT_BREAKPOINTS = 512;
 const MAX_CHECKOUTS = 32;
 const MAX_PATH = 4096;
 const KEY = "lcx-program-breakpoints";
+const WORKTREE_KEY = /^sha256:[0-9a-f]{64}$/;
+
+/** Project checkouts retain their preferences; a legacy path cannot identify a worktree. */
+export function debugCheckoutKey(workspace: string, checkoutKey: string): string {
+  if (!checkoutKey) return workspace;
+  return WORKTREE_KEY.test(checkoutKey) ? checkoutKey : "";
+}
 
 type StoredCheckout = { files: Record<string, SavedBreakpoint[]>; usedAt: number };
 type Stored = Record<string, StoredCheckout>;
@@ -53,7 +60,7 @@ function parse(raw: string): Stored {
     if (!value || typeof value !== "object" || Array.isArray(value)) return {};
     const out: Stored = {};
     for (const [root, entry] of Object.entries(value as Record<string, unknown>)) {
-      if (!root.startsWith("/") || !entry || typeof entry !== "object") continue;
+      if ((!root.startsWith("/") && !WORKTREE_KEY.test(root)) || !entry || typeof entry !== "object") continue;
       const row = entry as Record<string, unknown>;
       const files: Record<string, SavedBreakpoint[]> = {};
       let total = 0;

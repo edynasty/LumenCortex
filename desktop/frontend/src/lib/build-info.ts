@@ -4,7 +4,7 @@
  * wails.json — Core's runtime version is a separate row, never the app version.
  */
 import { useEffect, useState } from "react";
-import type { BuildInfo } from "../types";
+import type { BuildInfo, Health } from "../types";
 import { bridge } from "./bridge";
 import type { AppCopy, Locale } from "./i18n/app-copy";
 
@@ -68,12 +68,17 @@ export function buildRows(info: BuildInfo | null, labels: AppCopy, locale: Local
   ];
 }
 
-/** What "Copy version info" writes: the same rows, plus the project and database paths. */
-export function versionSummary(info: BuildInfo | null, labels: AppCopy, locale: Locale, workspace: string, database: string): string {
+/** Display only the symbolic location, never a physical database path. */
+export function databaseLabel(labels: AppCopy, workspace: string, database?: Health["database"]): string {
+  return workspace && database?.kind === "workspace_store" ? labels.aboutWorkspaceDatabase : "—";
+}
+
+/** What "Copy version info" writes: the same rows as About, including symbolic database availability. */
+export function versionSummary(info: BuildInfo | null, labels: AppCopy, locale: Locale, workspace: string, database?: Health["database"]): string {
   const rows = [
     ...buildRows(info, labels, locale),
     { key: "workspace", label: labels.aboutWorkspace, value: workspace || "—" },
-    { key: "database", label: labels.aboutDatabase, value: database || "—" },
+    { key: "database", label: labels.aboutDatabase, value: databaseLabel(labels, workspace, database) },
   ];
   return rows.map((row) => `${row.label}: ${row.value}`).join("\n");
 }

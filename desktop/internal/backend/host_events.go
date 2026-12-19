@@ -20,8 +20,8 @@ import (
 //     repairs gaps from history and stops at anything it cannot prove it may ignore. Live items are
 //     notifications; the panel's state stays Core's Hub view, which it re-reads.
 //   - The timeline reads durable history page by page (EventsHistory). Its text search is a separate
-//     product query that the page routes to Core's search before calling (ResumeRuntimeEvents); a
-//     history read the Host refuses is never retried through the search entry.
+//     Host query (events.history.search, ResumeRuntimeEvents). A refusal is never retried through
+//     the other method.
 
 // HostEvent is one event as the Host delivers it. Cursor is opaque and bound to the stream or history
 // binding it came from; Data is absent with its size when the Host left it out for its size.
@@ -78,9 +78,6 @@ func (r *Runtime) EventsHistory(ctx context.Context, sessionID, after string, li
 	r.mu.RUnlock()
 	if err != nil {
 		return HostEventsPage{}, err
-	}
-	if known == nil {
-		known = desktopKnowsEvent
 	}
 	page, err := h.client.EventsHistory(ctx, hostapi.EventsHistoryRequest{Scope: h.client.Session(sessionID), After: after, Limit: limit})
 	if reset, ok := cursorReset(err); ok {
@@ -142,9 +139,13 @@ func knownEventSchemas(events []hostapi.EventEnvelope) error {
 // validateHistoryPage applies the exact fail-closed validation rules of hostclient.Tracker to an
 // events.history page: cursor schema, envelope schema, and required/unpublished unknown event types.
 func validateHistoryPage(page hostapi.EventsHistoryPage, known func(string) bool) error {
-	if page.CursorSchema > hostapi.CursorSchemaV11 {
+	return validateHistoryPageSchema(page, known, hostapi.CursorSchemaV11)
+}
+
+func validateHistoryPageSchema(page hostapi.EventsHistoryPage, known func(string) bool, maxCursorSchema int) error {
+	if page.CursorSchema > maxCursorSchema {
 		return refuse(ErrEventCursorSchemaUnsupported, hostapi.CodeSchemaTooNew,
-			"cursor schema %d, this Desktop reads up to %d", page.CursorSchema, hostapi.CursorSchemaV11)
+			"cursor schema %d, this Desktop reads up to %d", page.CursorSchema, maxCursorSchema)
 	}
 	if err := knownEventSchemas(page.Events); err != nil {
 		return err

@@ -11,7 +11,7 @@
  * the drafts (a thread's id, or the new conversation's own key), so a composer that moves to another
  * thread shows that thread's quotes and finds the first thread's again on its way back. Whether a quote
  * may go to the target is decided from identities, never from names: the project path and the checkout
- * key (the IDE's checkout: "" for the project checkout, else the worktree path Core named). A quote from
+ * key ("" for the project checkout, else the Host's opaque checkout identity). A quote from
  * another checkout of the same project waits for the user's confirmation for that target; one from
  * another project, or towards a checkout this client cannot identify, cannot be sent as is.
  */
@@ -24,7 +24,6 @@ import { selectionIn } from "../../components/ide/code/CodeView";
 import { diffSelectionIn } from "../../components/review/diff-selection";
 import { sessionRuntime } from "../../lib/session-runtime";
 import type { RuntimeKind, Session, SessionRuntimeView } from "../../types";
-import { baseName } from "../../workbench/ide/resources";
 import type { IdeState } from "../../workbench/store/types";
 
 export type EditorSelectionQuote = {
@@ -135,7 +134,7 @@ export function quoteFocusedEditor(ide: Pick<IdeState, "activeGroupId" | "checko
 /**
  * Where a composer would send its quotes: the project and checkout of the thread it shows, or what a
  * new conversation would run on. `checkoutKey` is null when this client cannot identify the checkout: a
- * new worktree (it does not exist yet), or a thread that says it runs in a worktree without its path.
+ * new worktree (it does not exist yet), or a worktree with no checkout identity from the Host.
  * `id` changes whenever the target does, so a confirmation given for one target never carries over.
  */
 export type QuoteTarget = { workspace: string; checkoutKey: string | null; label: string; id: string };
@@ -151,9 +150,9 @@ export function quoteTargetOf(
     // The session's runtime with its checkout once Core named it (useResolvedRuntime); without one a
     // worktree or unrecorded runtime is an unknown checkout, never the project's (CP-F03).
     const runtime = input.runtime ?? sessionRuntime(session, workspace);
-    if (runtime.kind === "worktree" && runtime.path) {
-      checkoutKey = runtime.path;
-      label = runtime.branch || baseName(runtime.path) || runtime.path;
+    if (runtime.kind === "worktree" && runtime.checkoutIdentity) {
+      checkoutKey = runtime.checkoutIdentity;
+      label = runtime.branch || labels.quoteTargetUnknown;
     } else if (runtime.kind === "local") {
       checkoutKey = "";
       label = labels.scmCheckout;

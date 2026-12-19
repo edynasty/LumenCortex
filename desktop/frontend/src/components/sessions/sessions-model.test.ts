@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { copy } from "../../lib/i18n/app-copy";
 import type { Session } from "../../types";
 import {
-  boardColumns, firstLine, folderCounts, homeSections, HOME_NEEDS_YOU_ROWS, LIVE_WINDOW, mergeSessions, needsYouEntries,
+  boardColumns, firstLine, folderCounts, homeSections, HOME_NEEDS_YOU_ROWS, mergeSessions, needsYouEntries,
   sessionEntries, situation, sortEntries, visibleEntries,
 } from "./sessions-model";
 
@@ -26,47 +26,23 @@ describe("mergeSessions", () => {
   it("keeps one copy per id, the newer one, newest first", () => {
     const fetched = [session("a", { updatedAt: at(5), status: "running" }), session("b", { updatedAt: at(3) }), session("a", { updatedAt: at(4) })];
     const live = [session("a", { updatedAt: at(9), status: "completed" })];
-    const merged = mergeSessions(fetched, live, new Set(["a"]));
+    const merged = mergeSessions(fetched, live);
     expect(ids(merged)).toEqual(["a", "b"]);
     expect(merged[0].status).toBe("completed");
   });
 
   it("keeps the live copy on a tie and a newer read copy over a stale live one", () => {
-    const tie = mergeSessions([session("a", { updatedAt: at(5), status: "running" })], [session("a", { updatedAt: at(5), status: "failed" })], new Set(["a"]));
+    const tie = mergeSessions([session("a", { updatedAt: at(5), status: "running" })], [session("a", { updatedAt: at(5), status: "failed" })]);
     expect(tie[0].status).toBe("failed");
-    const stale = mergeSessions([session("a", { updatedAt: at(6), status: "completed" })], [session("a", { updatedAt: at(5), status: "running" })], new Set(["a"]));
+    const stale = mergeSessions([session("a", { updatedAt: at(6), status: "completed" })], [session("a", { updatedAt: at(5), status: "running" })]);
     expect(stale[0].status).toBe("completed");
   });
 
-  it("drops a read session that left a window with room: it was deleted", () => {
-    const merged = mergeSessions([session("a", { updatedAt: at(5) }), session("b", { updatedAt: at(4) })], [session("b", { updatedAt: at(4) })], new Set(["a", "b"]));
-    expect(ids(merged)).toEqual(["b"]);
-  });
-
-  it("keeps a read session the window never held: another process created it", () => {
-    const merged = mergeSessions([session("new", { updatedAt: at(8) })], [session("b", { updatedAt: at(4) })], new Set(["b"]));
-    expect(ids(merged)).toEqual(["new", "b"]);
-  });
-
-  it("in a full window, drops only what is newer than its oldest; older ones were pushed out, not deleted", () => {
-    const live = Array.from({ length: LIVE_WINDOW }, (_, index) => session(`live${index}`, { updatedAt: at(100 + index) }));
-    const fetched = [session("gone", { updatedAt: at(150) }), session("aged", { updatedAt: at(50) })];
-    const merged = mergeSessions(fetched, live, new Set(["gone", "aged", ...ids(live)]));
-    expect(ids(merged)).toContain("aged");
-    expect(ids(merged)).not.toContain("gone");
-    expect(merged).toHaveLength(LIVE_WINDOW + 1);
-  });
-
-  // HB-D13: the Host ended the live page short of its row count (its encoding budget) and said it has more.
-  it("in a short window Core says is incomplete, keeps a session older than its oldest", () => {
-    const live = Array.from({ length: 40 }, (_, index) => session(`live${index}`, { updatedAt: at(100 + index) }));
-    const fetched = [session("older", { updatedAt: at(60) }), session("gone", { updatedAt: at(120) })];
-    const seen = new Set(["older", "gone", ...ids(live)]);
-    const merged = mergeSessions(fetched, live, seen, true);
-    expect(ids(merged)).toContain("older");
-    expect(ids(merged)).not.toContain("gone");
-    // A complete short window still says an earlier-seen session that left it was deleted.
-    expect(ids(mergeSessions(fetched, live, seen, false))).not.toContain("older");
+  it("retains rows omitted from later sources", () => {
+    const remembered = [session("older", { updatedAt: at(2) }), session("missing", { updatedAt: at(8) })];
+    const listed = [session("new", { updatedAt: at(9) })];
+    const live = [session("recent", { updatedAt: at(6) })];
+    expect(ids(mergeSessions(remembered, listed, live))).toEqual(["new", "missing", "recent", "older"]);
   });
 });
 

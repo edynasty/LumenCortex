@@ -1,18 +1,17 @@
 /*
  * The call stack (module-4-debug DESIGN §3.6): grouped by thread when there is more than one, the
  * stopped thread open. A frame inside the checkout opens its file at the line; one outside it (a
- * system library, `dyld`start`) is greyed and only names its full path in the tooltip.
+ * system library, `dyld`start`) is greyed and cannot open a file.
  */
 import { useState } from "react";
 import type { AppCopy } from "../../../lib/i18n/app-copy";
 import type { ProgramDebugFrame } from "../../../lib/program-debug-types";
 import { Icon } from "../../primitives/Icon";
-import { inCheckout } from "./debug-model";
+import { framePath } from "./debug-model";
 import type { DebugInspection } from "./useDebugInspection";
 
 type Props = {
   inspection: DebugInspection;
-  root: string;
   stoppedThread?: number;
   labels: AppCopy;
   onOpenFrame: (path: string, line: number) => void;
@@ -23,14 +22,14 @@ function frameLocation(frame: ProgramDebugFrame): string {
   return file ? `${file}:${frame.line}` : "";
 }
 
-export function DebugStack({ inspection, root, stoppedThread, labels, onOpenFrame }: Props) {
+export function DebugStack({ inspection, stoppedThread, labels, onOpenFrame }: Props) {
   const { view, readable } = inspection;
   const [collapsed, setCollapsed] = useState<ReadonlySet<number>>(new Set());
   if (!view.threads.length) return <p className="rd-empty">{readable ? labels.rdReading : labels.rdNotPaused}</p>;
   const many = view.threads.length > 1;
   const pick = (threadId: number, frame: ProgramDebugFrame) => {
     inspection.openFrame(threadId, frame.id);
-    const path = inCheckout(root, frame.source.path);
+    const path = framePath(frame.source);
     if (path) onOpenFrame(path, frame.line);
   };
 
@@ -67,7 +66,7 @@ export function DebugStack({ inspection, root, stoppedThread, labels, onOpenFram
             {frames ? (
               <ul className="rd-frames" role="list">
                 {frames.map((frame, index) => {
-                  const path = inCheckout(root, frame.source.path);
+                  const path = framePath(frame.source);
                   const selected = view.threadId === thread.id && view.frameId === frame.id;
                   const location = frameLocation(frame);
                   return (

@@ -34,7 +34,7 @@ func boundCleanupFromInspection(in WorktreeInspection, op string) WorktreeCleanu
 	out := WorktreeCleanup{
 		ExpectedWorkspace:           in.Workspace,
 		ExpectedWorkspaceGeneration: in.WorkspaceGeneration,
-		ExpectedCheckoutPath:        in.Path,
+		ExpectedCheckoutIdentity:    in.CheckoutIdentity,
 		ExpectedOperation:           op,
 		InspectionToken:             in.InspectionToken,
 		ExpectedHead:                in.Head,
@@ -85,11 +85,7 @@ func TestR4DeleteRemoveRejectsStaleWorkspaceSameSessionID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create session in B: %v", err)
 	}
-	healthB, err := r.Health()
-	if err != nil || healthB == nil || healthB.Database == "" {
-		t.Fatalf("health B: %+v, %v", healthB, err)
-	}
-	dbB := healthB.Database
+	dbB := filepath.Join(r.engine.StateInfo().Path, "lumencortex.db")
 	if err := r.Close(); err != nil {
 		t.Fatalf("close B before rekey: %v", err)
 	}
@@ -104,7 +100,7 @@ func TestR4DeleteRemoveRejectsStaleWorkspaceSameSessionID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("inspect A: %v", err)
 	}
-	if inspA.Workspace != stateA2.Workspace || inspA.WorkspaceGeneration != stateA2.WorkspaceGeneration || inspA.InspectionToken == "" || inspA.Path == "" {
+	if inspA.Workspace != stateA2.Workspace || inspA.WorkspaceGeneration != stateA2.WorkspaceGeneration || inspA.InspectionToken == "" || inspA.CheckoutIdentity == "" {
 		t.Fatalf("incomplete inspection binding on A: %+v (state=%+v)", inspA, stateA2)
 	}
 
@@ -242,8 +238,8 @@ func TestR4DeleteRemoveRejectsCheckoutDriftAndOperationMismatch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("inspect: %v", err)
 	}
-	if insp.Path == "" {
-		t.Fatalf("expected non-empty worktree checkout path, got %+v", insp)
+	if insp.CheckoutIdentity == "" || insp.Path != "" {
+		t.Fatalf("expected an opaque checkout identity and no physical path, got %+v", insp)
 	}
 
 	// 1. Operation mismatch: DeleteSession given expectedOperation="remove" and vice versa.
@@ -256,18 +252,22 @@ func TestR4DeleteRemoveRejectsCheckoutDriftAndOperationMismatch(t *testing.T) {
 		wantStale(t, "RemoveSessionWorktree with op=delete", out.Refusal, out.Result != nil, err)
 	}
 
-	// 2. Checkout path mismatch against inspection token.
-	wrongPath := boundCleanupFromInspection(insp, "delete")
-	wrongPath.ExpectedCheckoutPath = filepath.Join(filepath.Dir(insp.Path), "other-checkout")
+	// 2. Checkout identity mismatch against inspection token.
+	wrongIdentity := boundCleanupFromInspection(insp, "delete")
+	wrongIdentity.ExpectedCheckoutIdentity = "sha256:other-checkout"
 	{
-		out, err := r.DeleteSession(ctx, sess.ID, wrongPath)
-		wantStale(t, "DeleteSession with wrong checkoutPath", out.Refusal, out.Result != nil, err)
+		out, err := r.DeleteSession(ctx, sess.ID, wrongIdentity)
+		wantStale(t, "DeleteSession with wrong checkout identity", out.Refusal, out.Result != nil, err)
 	}
 
 	// CR-19 refuses moves; resolve only this checkout locally, then bind a new Remove.
 	out, err := r.RemoveSessionWorktree(ctx, sess.ID, boundCleanupFromInspection(insp, "remove"))
 	refused(t, out, err, WorktreeRefusalAutoMoveUnsupported)
-	resolveFixtureCheckout(t, wsA, insp.Path)
+	checkout, err := r.SessionCheckoutRoot(ctx, sess.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolveFixtureCheckout(t, wsA, checkout)
 	resolved, err := r.InspectSessionWorktree(ctx, sess.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -293,7 +293,7 @@ func TestR4DeleteRemoveRejectsCheckoutDriftAndOperationMismatch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("fresh inspect after remove: %v", err)
 	}
-	if freshInsp.Path != "" || strings.EqualFold(freshInsp.InspectionToken, insp.InspectionToken) {
+	if freshInsp.CheckoutIdentity != "" || strings.EqualFold(freshInsp.InspectionToken, insp.InspectionToken) {
 		t.Fatalf("expected fresh empty-checkout inspection token, got %+v vs old %+v", freshInsp, insp)
 	}
 	rereadForDelete(t, r, sess.ID)

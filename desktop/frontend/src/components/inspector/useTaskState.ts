@@ -50,9 +50,15 @@ export function useTaskState({ sessionId, events }: Options) {
     if (!sessionId) return;
     try {
       const next = await bridge.taskState(sessionId);
-      if (current.current === sessionId) setInfo(next);
+      if (current.current === sessionId) {
+        setInfo(next);
+        setError("");
+      }
     } catch (err) {
-      if (current.current === sessionId) setError(String(err));
+      if (current.current === sessionId) {
+        setInfo(null);
+        setError(String(err));
+      }
     }
   }, [sessionId]);
 

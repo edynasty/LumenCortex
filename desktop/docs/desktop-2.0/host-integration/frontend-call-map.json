@@ -92,6 +92,15 @@
       ]
     },
     {
+      "method": "ConfirmSessionMembership",
+      "domain": "session",
+      "target": "host",
+      "coreTypes": 2,
+      "callers": [
+        "components/sessions/useAllSessions.ts"
+      ]
+    },
+    {
       "method": "ContinueAgent",
       "domain": "execution",
       "target": "host",
@@ -452,7 +461,7 @@
       "method": "GetContextGraph",
       "domain": "cognitive",
       "target": "host",
-      "coreTypes": 4,
+      "coreTypes": 1,
       "callers": [
         "lib/context-graph-store.ts"
       ]
@@ -520,7 +529,7 @@
       "method": "GetHealth",
       "domain": "workspace",
       "target": "host",
-      "coreTypes": 2,
+      "coreTypes": 3,
       "callers": [
         "app/hooks/useStorageHealth.ts"
       ]
@@ -529,7 +538,7 @@
       "method": "GetHubView",
       "domain": "task",
       "target": "host",
-      "coreTypes": 13,
+      "coreTypes": 7,
       "callers": [
         "components/ide/debug/usePausedAgents.ts",
         "components/thread/useThreadSignals.ts",
@@ -685,11 +694,20 @@
       "method": "GetSessionChecks",
       "domain": "task",
       "target": "host",
-      "coreTypes": 8,
+      "coreTypes": 3,
       "callers": [
         "components/inspector/useChecks.ts",
         "components/review/useDeliveryReads.ts",
         "components/thread/useThreadSignals.ts"
+      ]
+    },
+    {
+      "method": "GetSessionContextWindow",
+      "domain": "cognitive",
+      "target": "host",
+      "coreTypes": 5,
+      "callers": [
+        "components/inspector/SessionAuthoritySections.tsx"
       ]
     },
     {
@@ -698,9 +716,7 @@
       "target": "host",
       "coreTypes": 1,
       "callers": [
-        "app/hooks/useIdeNavigate.ts",
         "app/hooks/useResolvedRuntime.ts",
-        "app/hooks/useTether.ts",
         "components/scm/useSourceControlPage.tsx"
       ]
     },
@@ -739,7 +755,7 @@
       "method": "GetSubagentTree",
       "domain": "agent",
       "target": "host",
-      "coreTypes": 8,
+      "coreTypes": 5,
       "callers": [
         "app/hooks/useInspectorSubject.ts",
         "app/hooks/useSessionRuntimeState.ts"
@@ -749,7 +765,7 @@
       "method": "GetTaskState",
       "domain": "task",
       "target": "host",
-      "coreTypes": 43,
+      "coreTypes": 2,
       "callers": [
         "components/context/useContextPage.tsx",
         "components/inspector/useTaskState.ts",
@@ -766,10 +782,19 @@
       ]
     },
     {
+      "method": "GetVerification",
+      "domain": "task",
+      "target": "host",
+      "coreTypes": 3,
+      "callers": [
+        "components/inspector/SessionAuthoritySections.tsx"
+      ]
+    },
+    {
       "method": "GetWorkerMessages",
       "domain": "task",
       "target": "host",
-      "coreTypes": 2,
+      "coreTypes": 1,
       "callers": [
         "components/timeline/useAgentHub.ts"
       ]
@@ -840,7 +865,7 @@
       "method": "GitStatus",
       "domain": "workspace",
       "target": "host",
-      "coreTypes": 2,
+      "coreTypes": 1,
       "callers": [
         "components/review/useReviewState.ts",
         "components/scm/useSourceControlPage.tsx"
@@ -905,7 +930,7 @@
       "method": "InspectProgramDebug",
       "domain": "debug",
       "target": "host",
-      "coreTypes": 6,
+      "coreTypes": 4,
       "callers": [
         "components/ide/debug/useDebugInspection.ts"
       ]
@@ -916,9 +941,12 @@
       "target": "host",
       "coreTypes": 1,
       "callers": [
+        "app/hooks/useResolvedRuntime.ts",
+        "app/hooks/useTether.ts",
         "components/review/useDeliveryReads.ts",
         "components/scm/useSourceControlPage.tsx",
-        "components/worktree/WorktreeCleanupDialog.tsx"
+        "components/worktree/WorktreeCleanupDialog.tsx",
+        "lib/checkout-identity.ts"
       ]
     },
     {
@@ -1122,6 +1150,69 @@
       "callers": []
     },
     {
+      "method": "RecoveryChildCapabilityStatus",
+      "domain": "agent",
+      "target": "host",
+      "coreTypes": 1,
+      "callers": [
+        "components/inspector/ChildRecoveryPanel.tsx"
+      ]
+    },
+    {
+      "method": "RecoveryChildDecision",
+      "domain": "agent",
+      "target": "host",
+      "coreTypes": 5,
+      "callers": [
+        "components/inspector/ChildRecoveryEvidence.tsx"
+      ]
+    },
+    {
+      "method": "RecoveryChildEffects",
+      "domain": "agent",
+      "target": "host",
+      "coreTypes": 5,
+      "callers": [
+        "components/inspector/ChildRecoveryEvidence.tsx"
+      ]
+    },
+    {
+      "method": "RecoveryChildInspection",
+      "domain": "agent",
+      "target": "host",
+      "coreTypes": 5,
+      "callers": [
+        "components/inspector/ChildRecoveryEvidence.tsx"
+      ]
+    },
+    {
+      "method": "RecoveryChildInspections",
+      "domain": "agent",
+      "target": "host",
+      "coreTypes": 4,
+      "callers": [
+        "components/inspector/ChildRecoveryEvidence.tsx"
+      ]
+    },
+    {
+      "method": "RecoveryChildPlan",
+      "domain": "agent",
+      "target": "host",
+      "coreTypes": 4,
+      "callers": [
+        "components/inspector/ChildRecoveryPanel.tsx"
+      ]
+    },
+    {
+      "method": "RecoveryChildReadObservation",
+      "domain": "agent",
+      "target": "host",
+      "coreTypes": 3,
+      "callers": [
+        "components/inspector/ChildRecoveryEvidence.tsx"
+      ]
+    },
+    {
       "method": "RefreshMCPTools",
       "domain": "tools",
       "target": "host",
@@ -1134,7 +1225,7 @@
       "method": "ReleaseWriteLease",
       "domain": "workspace",
       "target": "host",
-      "coreTypes": 1,
+      "coreTypes": 0,
       "callers": []
     },
     {
@@ -1205,7 +1296,7 @@
       "method": "ResumeRuntimeEvents",
       "domain": "events",
       "target": "host",
-      "coreTypes": 3,
+      "coreTypes": 0,
       "callers": [
         "components/timeline/useTimelineEvents.ts"
       ]
@@ -1400,7 +1491,7 @@
       "method": "SessionGitStatus",
       "domain": "workspace",
       "target": "host",
-      "coreTypes": 2,
+      "coreTypes": 1,
       "callers": [
         "components/review/useDeliveryReads.ts",
         "components/review/useReviewState.ts"

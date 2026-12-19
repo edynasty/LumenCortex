@@ -147,12 +147,14 @@ function fileNote(state: FileState, labels: AppCopy): Note | null {
           return { icon: "file", title: labels.ideFileTooLarge, body: labels.ideFileTooLargeBody(state.size ? formatByteSize(state.size) : "") };
         case "not_regular":
           return { icon: "file", title: labels.ideFileNotRegular, body: labels.ideFileNotRegularBody };
-        case "protected":
-          return { icon: "lock", title: labels.ideFileProtected, body: labels.ideFileProtectedBody };
         case "refused":
           return { icon: "lock", title: labels.ideFileRefused, body: labels.ideFileRefusedBody };
         case "worktree_missing":
           return { icon: "failed", title: labels.ideFileWorktreeMissing, body: labels.ideFileWorktreeMissingBody };
+        case "worktree_not_ready":
+          return { icon: "failed", title: labels.ideFileWorktreeNotReady, body: labels.ideFileWorktreeNotReadyBody, alert: true };
+        case "worktree_unavailable":
+          return { icon: "failed", title: labels.ideFileWorktreeUnavailable, body: labels.ideFileWorktreeUnavailableBody, alert: true };
       }
   }
 }

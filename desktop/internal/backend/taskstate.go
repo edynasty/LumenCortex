@@ -33,15 +33,6 @@ func (r *Runtime) currentEngine() (*lcx.Engine, error) {
 	return engine, nil
 }
 
-// TaskState reads the session's Task State without any lock, so it works while a run is active.
-func (r *Runtime) TaskState(ctx context.Context, sessionID string) (TaskStateInfo, error) {
-	engine, err := r.currentEngine()
-	if err != nil {
-		return TaskStateInfo{}, err
-	}
-	return engine.TaskState(ctx, sessionID)
-}
-
 // SetTaskBrief queues a brief edit; "" restores the goal. A running loop applies it at its next step.
 func (r *Runtime) SetTaskBrief(ctx context.Context, sessionID, brief string) (TaskStateInfo, error) {
 	engine, err := r.currentEngine()
@@ -99,12 +90,13 @@ func (r *Runtime) ThreadNotes(ctx context.Context, sessionID string) ([]ThreadNo
 }
 
 // ResolveThread sets the thread's resolution (open, done or dropped) as the user.
-func (r *Runtime) ResolveThread(ctx context.Context, sessionID, state, actor string) (TaskStateInfo, error) {
+func (r *Runtime) ResolveThread(ctx context.Context, sessionID, state string) (TaskStateInfo, error) {
 	engine, err := r.currentEngine()
 	if err != nil {
 		return TaskStateInfo{}, err
 	}
-	return engine.ResolveThread(ctx, sessionID, state, actor)
+	// Thread resolution has no Host method yet (Q9). The embedded caller shares the local principal.
+	return engine.ResolveThread(ctx, sessionID, state, hostPrincipal)
 }
 
 // ResetContext starts later requests after the current transcript. It returns ErrRunHeld while a run

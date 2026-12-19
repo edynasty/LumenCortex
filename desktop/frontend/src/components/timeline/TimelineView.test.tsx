@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { copy } from "../../lib/i18n/app-copy";
 import type { HubAgent, HubCommandOutcome, HubEventNotice, HubView, WorkerMessage } from "../../lib/hub-types";
-import type { HostEvent, HostEventsPage, RuntimeEvent, RuntimeEventPage } from "../../types";
+import type { HostEvent, HostEventsPage, RuntimeEvent } from "../../types";
 import { fill } from "../../lib/i18n/fill";
 import { formatByteSize } from "../../lib/omp-import";
 import { TimelineView } from "./TimelineView";
@@ -51,7 +51,7 @@ function view(patch: Partial<HubView> = {}): HubView {
   return {
     root: "s1",
     generatedAt: "2026-11-11T00:00:00Z",
-    cursor: 12,
+    eventCursor: { state: "available", cursor: "c1.12" },
     agents: [
       agent(),
       agent({
@@ -95,11 +95,6 @@ function historyPage(events: RuntimeEvent[], after: string): HostEventsPage {
   };
 }
 
-function page(events: RuntimeEvent[]): RuntimeEventPage {
-  const cursor = events.at(-1)?.cursor ?? 0;
-  return { events, cursor, highWatermark: cursor, prunedThrough: 0, hasMore: false };
-}
-
 const EVENTS = [
   runtimeEvent(1, "run.started"),
   runtimeEvent(2, "llm.request", { data: { step: 1, messages: 3 } }),
@@ -119,7 +114,7 @@ beforeEach(() => {
   mocks.agentDebugSnapshot.mockResolvedValue({ runId: "r1", state: "running", revision: 7, boundary: { event: "", step: 0 }, breakpoints: [] });
   mocks.controlAgentDebug.mockResolvedValue({ runId: "r1", state: "running", revision: 8, boundary: { event: "", step: 0 }, breakpoints: [] });
   mocks.hubView.mockResolvedValue(view());
-  mocks.workerMessages.mockResolvedValue({ messages: [], cursor: 0, hasMore: false });
+  mocks.workerMessages.mockResolvedValue({ messages: [], hasMore: false });
   streamId = 0;
   mocks.startHubEvents.mockImplementation(() => { streamId += 1; seq = 0; return Promise.resolve(streamId); });
   mocks.stopHubEvents.mockResolvedValue(undefined);
@@ -128,7 +123,11 @@ beforeEach(() => {
     return () => undefined;
   });
   mocks.onRuntimeEvent.mockImplementation(() => () => undefined);
-  mocks.resumeRuntimeEvents.mockImplementation(({ sessionId }: { sessionId: string }) => Promise.resolve(page(sessionId === "s1" ? EVENTS : [runtimeEvent(9, "llm.request", { sessionId: "c1" })])))
+  mocks.resumeRuntimeEvents.mockImplementation(async ({ sessionId, after }: { sessionId: string; after: string }) => {
+    const page = historyPage(sessionId === "s1" ? EVENTS : [runtimeEvent(9, "llm.request", { sessionId: "c1" })], after);
+    const cursor = page.nextCursor ?? "";
+    return { ...page, cursor, highWatermark: cursor, prunedThrough: "" };
+  });
   mocks.eventsHistory.mockImplementation((sessionId: string, after: string) => Promise.resolve(historyPage(sessionId === "s1" ? EVENTS : [runtimeEvent(9, "llm.request", { sessionId: "c1" })], after)));
   mocks.runtimeEventDetails.mockResolvedValue({ contentStatus: "metadata_only" });
   mocks.controlHub.mockResolvedValue(outcome());
@@ -466,7 +465,7 @@ describe("TimelineView: Hub", () => {
       seq: 1, rootId: "s1", senderId: "s1", recipientId: "c1", id: "m1", body: "look here",
       createdAt: "2026-11-11T00:00:00Z", delivery: "acked", ackedAt: "2026-11-11T00:01:00Z",
     };
-    mocks.workerMessages.mockResolvedValue({ messages: [message], cursor: 1, hasMore: false });
+    mocks.workerMessages.mockResolvedValue({ messages: [message], hasMore: false });
     await timeline();
     expect(await within(detail()).findByText(labels.hubDeliveryAcked)).toBeInTheDocument();
     expect(within(detail()).getByText("look here")).toBeInTheDocument();

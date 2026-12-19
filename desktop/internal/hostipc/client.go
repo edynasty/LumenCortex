@@ -124,6 +124,21 @@ func (c *Client) UpdatePluginsDesired(ctx context.Context, meta hostapi.IPCComma
 	return c.Host.PluginsDesiredUpdate(ctx, req)
 }
 
+// WorkspaceStorageHealth reads the daemon's workspace storage and budget projection.
+func (c *Client) WorkspaceStorageHealth(ctx context.Context, req hostapi.WP8WorkspaceStorageHealthRequest) (hostapi.WP8WorkspaceStorageHealthResponse, error) {
+	return c.Host.WP8WorkspaceStorageHealth(ctx, req)
+}
+
+// SessionContextWindow reads the daemon's context window projection for a session.
+func (c *Client) SessionContextWindow(ctx context.Context, req hostapi.ContextWindowRequest) (hostapi.ContextWindowView, error) {
+	return c.Host.SessionContextWindow(ctx, req)
+}
+
+// RecoveryChildPlan reads the daemon's recovery plan for a parent session's children.
+func (c *Client) RecoveryChildPlan(ctx context.Context, req hostapi.RecoveryChildPlanRequest) (hostapi.RecoveryChildPlanResult, error) {
+	return c.Host.RecoveryChildPlan(ctx, req)
+}
+
 // Acknowledge records an explicit decision after inspection of authoritative state/history.
 // target is the original workspace (or empty for global commands), namespace and command ID.
 func (c *Client) Acknowledge(ctx context.Context, target hostapi.ReceiptRequest) (hostapi.AcknowledgeReceiptResult, error) {

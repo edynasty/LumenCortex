@@ -15,7 +15,7 @@ import { pickerPlaceholder, type ConfiguredModelOption } from "./model-selection
 import type { WorkspaceRoute } from "./workspace-route";
 
 /** What follows the subject rather than the thread in front; the props below supply it. */
-type SubjectFields = "events" | "selectedSessionId" | "subject" | "subagents" | "checkpoints" | "running" | "onRunShell" | "onPinnedChange" | "onOpenSubject";
+type SubjectFields = "events" | "selectedSessionId" | "subject" | "subagents" | "subagentsIncomplete" | "checkpoints" | "running" | "onRunShell" | "onPinnedChange" | "onOpenSubject";
 
 type Props = Omit<ComponentProps<typeof WorkspaceInspector>, "tab" | "models" | "modelPlaceholder" | "workspaceOpen" | "editsHere" | "onTabChange" | "onClose" | SubjectFields> & {
   inspectorTab: InspectorTab;
@@ -64,8 +64,10 @@ export function AgentsInspector(props: Props) {
       lspDiagnosticPath={props.lspDiagnosticPath}
       lspDiagnostics={props.lspDiagnostics}
       subagents={subject.subagents}
+      subagentsIncomplete={subject.subagentsIncomplete}
       checkpoints={subject.checkpoints}
       workspace={props.workspace}
+      workspaceGeneration={props.workspaceGeneration}
       editsHere={(sessionId) => {
         const session = props.sessions.find((candidate) => candidate.id === sessionId);
         return session !== undefined && sessionRuntime(session, props.workspace).kind === "local";
@@ -98,7 +100,6 @@ export function AgentsInspector(props: Props) {
       onRunShell={(event) => props.onRunShell(event, subject.sessionId)}
       onPinnedChange={(pinned) => workbench.dispatch({ type: "inspectorPin", sessionId: pinned ? subject.sessionId : "" })}
       onOpenSubject={() => props.onSetRoute({ kind: "thread", sessionId: subject.sessionId })}
-      onOpenSource={props.onOpenSource}
       onOpenFile={props.onOpenFile}
     />
   );

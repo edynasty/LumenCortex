@@ -239,7 +239,7 @@ export function CommandPalette({ entry, labels, locale, groups, actions, recentF
   if (kind === "files") {
     if (recentFiles === null) empty = { text: labels.paletteFilesNeedProject };
     else if (files.error) empty = { text: `${labels.ideQuickOpenFailed}: ${files.error}`, alert: true };
-    else if (files.pattern && files.found && flat.length === 0) empty = { text: labels.ideQuickOpenEmpty };
+    else if (files.pattern && files.found && !files.found.truncated && flat.length === 0) empty = { text: labels.ideQuickOpenEmpty };
   } else if (flat.length === 0) {
     empty = { text: labels.paletteNoResults };
   }

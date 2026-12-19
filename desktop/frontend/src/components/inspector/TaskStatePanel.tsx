@@ -46,6 +46,11 @@ export type TaskStateLabels = NotesLabels & Pick<
   | "taskObligationTasks"
   | "taskPendingEdits"
   | "taskEvidenceError"
+  | "taskEvidenceUnavailable"
+  | "taskStateUnavailable"
+  | "taskStateWithdrawn"
+  | "taskStatePartial"
+  | "taskReferenceWithheld"
   | "taskContext"
   | "taskWindowStart"
   | "taskWindowFull"
@@ -128,10 +133,6 @@ function taskStateLabel(labels: TaskStateLabels, state: string): string {
   return state;
 }
 
-
-// TaskStatePanel is the user's control over the thread's Task State (design §7, ADR-0006): the brief
-// the agent works toward, the context references it should read, the thread's resolution, and the
-// context reset. Core owns every rule; the panel shows Core's view and sends one edit at a time.
 export function TaskStatePanel({ sessionId, running, events, labels, pane = "task", onOpenTask, sessionStatus }: Props) {
   const { info, error, busy, setBrief, editReference, editNote, resolve, resetContext } = useTaskState({ sessionId, events });
   const brief = info?.state.brief ?? "";
@@ -146,7 +147,9 @@ export function TaskStatePanel({ sessionId, running, events, labels, pane = "tas
   const references: TaskReference[] = info?.state.references ?? [];
   const obligations = info?.obligations ?? [];
   const tasks: ThreadTask[] = info?.state.tasks ?? [];
-  const windowStart = info?.state.windowStartSeq ?? 0;
+  const windowStart = info?.state.windowStartSeq;
+  const unavailable = info?.withdrawn ? labels.taskStateWithdrawn : info?.stateUnavailable ? labels.taskStateUnavailable : "";
+  if (unavailable) return <p className="tp-pane-muted" role="status">{unavailable}</p>;
 
   const saveBrief = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -158,20 +161,21 @@ export function TaskStatePanel({ sessionId, running, events, labels, pane = "tas
     if (!target) return;
     if (await editReference({ kind: "path", target, state: "included" })) setNewPath("");
   };
-  const setReference = (ref: TaskReference, state: "included" | "excluded" | "removed") =>
-    void editReference({ kind: ref.kind === "thread" ? "thread" : "path", target: ref.target, state });
+  const setReference = (ref: TaskReference, state: "included" | "excluded" | "removed") => {
+    if (!ref.targetWithheld && ref.target) void editReference({ kind: ref.kind === "thread" ? "thread" : "path", target: ref.target, state });
+  };
 
   if (pane === "window") {
     return (
       <>
         <InspectorSection title={labels.taskContext}>
-          <p className="tp-pane-muted">
+          {windowStart !== undefined && <p className="tp-pane-muted">
             {windowStart > 0 ? fill(labels.taskWindowStart, { seq: windowStart }) : labels.taskWindowFull}
-          </p>
+          </p>}
           <button
             type="button"
             className="btn btn-sm btn-secondary"
-            disabled={busy || !info || running}
+            disabled={busy || !info || running || windowStart === undefined}
             onClick={() => void resetContext()}
           >
             {labels.taskResetContext}
@@ -189,6 +193,7 @@ export function TaskStatePanel({ sessionId, running, events, labels, pane = "tas
 
   return (
     <>
+      {(info?.briefOmitted || info?.tasksTruncated || info?.notesTruncated || info?.notificationsHasMore || Boolean(info?.notificationsOmitted)) && <p className="tp-pane-muted" role="status">{labels.taskStatePartial}</p>}
       {(info?.pendingEdits ?? 0) > 0 && (
         <div className="tp-pane-inbox" role="status">
           <Icon name="inbox" size={14} />
@@ -205,11 +210,11 @@ export function TaskStatePanel({ sessionId, running, events, labels, pane = "tas
             value={draft}
             rows={4}
             onChange={(event) => setDraft(event.target.value)}
-            disabled={!info}
+            disabled={!info || info.briefOmitted}
           />
           <div className="brief-edit-actions">
             <span className="tp-pane-muted">{labels.taskBriefHint}</span>
-            <button className="btn btn-sm btn-primary" type="submit" disabled={busy || !info || draft.trim() === brief}>
+            <button className="btn btn-sm btn-primary" type="submit" disabled={busy || !info || info.briefOmitted || draft.trim() === brief}>
               {labels.taskBriefSave}
             </button>
           </div>
@@ -228,13 +233,13 @@ export function TaskStatePanel({ sessionId, running, events, labels, pane = "tas
               <li key={ref.id} className={`ref-row state-${ref.state}`}>
                 <Icon name={ref.kind === "thread" ? "discussion" : "file"} size={14} className="ref-kind" />
                 <div className="ref-main">
-                  {ref.kind === "path" ? <PathLabel path={ref.target} /> : <span className="ref-name">{ref.target}</span>}
+                  {ref.kind === "path" && ref.target ? <PathLabel path={ref.target} /> : <span className="ref-name">{ref.targetWithheld ? labels.taskReferenceWithheld : ref.target}</span>}
                   <span className="ref-meta">
-                    {referenceStateLabel(labels, ref.state)}
-                    {ref.note ? ` · ${ref.note}` : ""}
+                    {ref.state && referenceStateLabel(labels, ref.state)}
+                    {ref.note ? ` · ${ref.note}` : ref.noteOmitted ? ` · ${labels.taskStatePartial}` : ""}
                   </span>
                 </div>
-                <span className="ref-actions">
+                {ref.target && !ref.targetWithheld && <span className="ref-actions">
                   {ref.state !== "included" && (
                     <button type="button" className="link-btn" disabled={busy} onClick={() => setReference(ref, "included")}>
                       {labels.taskReferenceInclude}
@@ -248,7 +253,7 @@ export function TaskStatePanel({ sessionId, running, events, labels, pane = "tas
                   <button type="button" className="link-btn is-danger" disabled={busy} onClick={() => setReference(ref, "removed")}>
                     {labels.taskReferenceRemove}
                   </button>
-                </span>
+                </span>}
               </li>
             ))}
           </ul>
@@ -270,7 +275,7 @@ export function TaskStatePanel({ sessionId, running, events, labels, pane = "tas
 
       <NotesSection notes={info?.state.notes ?? []} ready={Boolean(info)} busy={busy} labels={labels} editNote={editNote} />
 
-      <InspectorSection title={labels.taskResolution}>
+      {resolution && <InspectorSection title={labels.taskResolution}>
         <SegmentedControl
           ariaLabel={labels.taskResolution}
           value={(resolution?.state ?? "open") as TaskResolutionState}
@@ -288,10 +293,9 @@ export function TaskStatePanel({ sessionId, running, events, labels, pane = "tas
             {labels.taskReadyForReview}
           </p>
         )}
-        {info?.evidenceError && (
-          <p className="tp-pane-muted">{fill(labels.taskEvidenceError, { error: info.evidenceError })}</p>
-        )}
-      </InspectorSection>
+      </InspectorSection>}
+      {info?.evidenceUnavailable ? <p className="tp-pane-muted" role="status">{labels.taskEvidenceUnavailable}</p>
+        : info?.evidenceError && <p className="tp-pane-muted">{fill(labels.taskEvidenceError, { error: info.evidenceError })}</p>}
 
       {resolution?.state === "open" && obligations.length > 0 && (
         <InspectorSection
@@ -324,7 +328,7 @@ export function TaskStatePanel({ sessionId, running, events, labels, pane = "tas
                   onClick={() => task.sessionId && onOpenTask?.(task.sessionId)}
                 >
                   <Icon name="task" size={14} />
-                  <span className="task-row-title">{task.objective}</span>
+                  <span className="task-row-title">{task.objectiveOmitted ? labels.taskStatePartial : task.objective}</span>
                   <span className="tp-pane-muted">{taskStateLabel(labels, task.state)}</span>
                 </button>
               </li>

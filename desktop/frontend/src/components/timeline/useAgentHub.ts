@@ -325,17 +325,16 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy, workspace = 
   );
   const { live: streamLive, beginRead, viewRead, getAppliedCursor, isCurrentRead, advanceReconciledCursor, handleHistoryReset } = stream;
 
-  // SR-02 B3 & R3-B5: track committed worker-message cursor and rows per root session so a mid-pagination
-  // failure never drops committed pages or jumps past unapplied data, and unacked messages refresh in place.
-  const workerStateRef = useRef<{ root: string; cursor: number; messages: WorkerMessage[] }>({
+  // Commit rows with their replay position so retries never skip unapplied pages or in-place delivery updates.
+  const workerStateRef = useRef<{ root: string; cursor: string; messages: WorkerMessage[] }>({
     root: rootSessionId,
-    cursor: 0,
+    cursor: "",
     messages: [],
   });
   useEffect(() => {
     rootRef.current = rootSessionId;
     scopeRef.current = `${workspace}\0${workspaceGeneration}\0${rootSessionId}`;
-    workerStateRef.current = { root: rootSessionId, cursor: 0, messages: [] };
+    workerStateRef.current = { root: rootSessionId, cursor: "", messages: [] };
     pendingSteers.current.clear();
     seenDurableEvents.current.clear();
     seenUnidentifiedSteerApplied.current.clear();
@@ -566,36 +565,24 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy, workspace = 
       reading = true;
       try {
         if (workerStateRef.current.root !== rootSessionId) {
-          workerStateRef.current = { root: rootSessionId, cursor: 0, messages: [] };
+          workerStateRef.current = { root: rootSessionId, cursor: "", messages: [] };
         }
         let committed = workerStateRef.current.messages;
-        let committedCursor = workerStateRef.current.cursor;
-        // R3-B5: Core updates WorkerMessage delivery ("queued" -> "delivered" -> "acked") in place
-        // without changing seq. Re-query from oldest unacked seq - 1 while any retained message is
-        // unacked, then resume incremental polling from committedCursor once all are acked.
-        let oldestUnackedSeq = 0;
-        for (const m of committed) {
-          if (isUnackedWorkerMessage(m) && (oldestUnackedSeq === 0 || m.seq < oldestUnackedSeq)) {
-            oldestUnackedSeq = m.seq;
-          }
-        }
-        let nextCursor = oldestUnackedSeq > 0 ? Math.max(0, oldestUnackedSeq - 1) : committedCursor;
+        let after = workerStateRef.current.cursor;
+        let replay: string | undefined;
         for (;;) {
-          const page = await bridge.workerMessages(rootSessionId, nextCursor);
+          const page = await bridge.workerMessages(rootSessionId, after);
           if (disposed || workerStateRef.current.root !== rootSessionId) return;
-          if (page.hasMore && page.cursor <= nextCursor) {
-            throw new Error(labels.runtimeUnavailable);
-          }
-          if (page.messages.length > 0) {
-            committed = mergeWorkerMessages(committed, page.messages);
-          }
-          const pageCursor = page.cursor > nextCursor ? page.cursor : nextCursor;
-          committedCursor = Math.max(committedCursor, pageCursor);
-          // Commit each completed page atomically: messages and cursor advance together (SR-02 B3).
-          workerStateRef.current = { root: rootSessionId, cursor: committedCursor, messages: committed };
+          const next = page.hasMore ? page.cursor : undefined;
+          if (page.hasMore && (!next || next === after)) throw new Error(labels.runtimeUnavailable);
+          // Delivery can change without a new seq. Revisit the first page with an unacked row.
+          if (replay === undefined && page.messages.some(isUnackedWorkerMessage)) replay = after;
+          committed = mergeWorkerMessages(committed, page.messages);
+          // The Host only issues a continuation when another page exists. Replay the tail next poll.
+          workerStateRef.current = { root: rootSessionId, cursor: replay ?? next ?? after, messages: committed };
           setMessages(committed);
-          nextCursor = pageCursor;
-          if (!page.hasMore) break;
+          if (!next) break;
+          after = next;
         }
         failures = 0;
         retryAt = 0;

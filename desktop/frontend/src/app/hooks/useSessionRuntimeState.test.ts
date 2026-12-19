@@ -23,7 +23,7 @@ describe("useSessionRuntimeState", () => {
     for (const fn of Object.values(mocks)) fn.mockReset();
     mocks.messagePage.mockResolvedValue(page);
     mocks.workflowSummary.mockResolvedValue({ currentAction: "verify" });
-    mocks.subagentTree.mockResolvedValue([]);
+    mocks.subagentTree.mockResolvedValue({ nodes: [], incomplete: false });
     mocks.sessionCheckpoints.mockResolvedValue([]);
     mocks.getSession.mockResolvedValue({
       id: "session-1",
@@ -125,7 +125,7 @@ describe("useSessionRuntimeState across a thread switch", () => {
   beforeEach(() => {
     for (const fn of Object.values(mocks)) fn.mockReset();
     mocks.workflowSummary.mockResolvedValue({ currentAction: "verify" });
-    mocks.subagentTree.mockResolvedValue([]);
+    mocks.subagentTree.mockResolvedValue({ nodes: [], incomplete: false });
     mocks.sessionCheckpoints.mockResolvedValue([]);
     mocks.getSession.mockImplementation(async (id: string) => ({ id, status: "completed", goal: id }));
   });

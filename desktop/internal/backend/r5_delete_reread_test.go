@@ -33,7 +33,7 @@ func keepBranchDelete(in WorktreeInspection) WorktreeCleanup {
 		KeepBranch:                  true,
 		ExpectedWorkspace:           in.Workspace,
 		ExpectedWorkspaceGeneration: in.WorkspaceGeneration,
-		ExpectedCheckoutPath:        in.Path,
+		ExpectedCheckoutIdentity:    in.CheckoutIdentity,
 		ExpectedOperation:           "delete",
 		InspectionToken:             in.InspectionToken,
 		ExpectedHead:                in.Head,
@@ -114,7 +114,7 @@ func TestR5DeleteRereadMustStartAfterTheConfirmationWasIssued(t *testing.T) {
 	cleanup := boundCleanupFromInspection(insp, "delete")
 	dispatched := newDispatchCounter(r)
 
-	same := insp.WorktreeInspection
+	same := insp
 	r.bindWorktreeInspection(pin, session.ID, same, early)
 	out, err := r.DeleteSessionBound(ctx, session.ID, cleanup)
 	wantStale(t, "re-read that started before the confirmation", out.Refusal, out.Result != nil, err)

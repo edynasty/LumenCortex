@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/edynasty/LumenCortex/hostapi"
 )
 
 // openEditingRuntime opens a workspace whose provider writes a file on request, so an agent run
@@ -107,18 +109,16 @@ func TestEditingLeasesAndLiveEvents(t *testing.T) {
 	ctx := context.Background()
 	path := "a.txt"
 
-	lease, err := run.r.AcquireWriteLease(ctx, WriteLeaseRequest{Path: path, Holder: "other-holder", TTLSeconds: 120})
+	client := run.r.host.client
+	lease, err := client.AcquireWriteFileLease(ctx, hostapi.WriteFileLeaseAcquireRequest{Scope: client.Workspace(), Path: path, TTLSeconds: 120})
 	if err != nil {
 		t.Fatal(err)
-	}
-	if lease.Holder != "other-holder" || lease.Expires.IsZero() || !strings.HasSuffix(lease.Target, "a.txt") {
-		t.Fatalf("lease = %+v", lease)
 	}
 	leases, err := run.r.WriteLeases(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(leases) != 1 || leases[0].Holder != "other-holder" {
+	if len(leases) != 1 || !strings.HasSuffix(leases[0].Target, "a.txt") || leases[0].Expires.IsZero() {
 		t.Fatalf("lease list = %+v", leases)
 	}
 
@@ -134,7 +134,7 @@ func TestEditingLeasesAndLiveEvents(t *testing.T) {
 	if !seen {
 		t.Fatal("the lease conflict never reached the Desktop subscriber")
 	}
-	if conflict.path != path || conflict.holder != "other-holder" || conflict.code == "" {
+	if conflict.path != path || conflict.holder != leases[0].Holder || conflict.code == "" {
 		t.Fatalf("conflict = %+v", conflict)
 	}
 	if conflict.actor != run.sessionID || conflict.tool != "write_file" {
@@ -145,7 +145,7 @@ func TestEditingLeasesAndLiveEvents(t *testing.T) {
 	}
 
 	// The holder releases; the agent's next write commits and carries both revisions.
-	if err = run.r.ReleaseWriteLease(ctx, WriteLeaseRequest{Path: path, Holder: "other-holder"}); err != nil {
+	if err = run.r.ReleaseWriteLease(ctx, ReleaseWriteLeaseRequest{LeaseID: lease.LeaseID}); err != nil {
 		t.Fatal(err)
 	}
 	leases, err = run.r.WriteLeases(ctx)

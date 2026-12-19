@@ -187,7 +187,7 @@ describe("Run and Debug", () => {
     mocks.state.mockResolvedValue({ adapters: [], sessions: [paused("d1")], grant: openGrant } satisfies ProgramDebugState);
     mocks.inspect.mockImplementation(async (_target, kind: string) => ({
       threads: [{ id: 1, name: "main" }],
-      stackFrames: [{ id: 9, name: "main", line: 3, source: { path: `${ROOT}/main.c` } }],
+      stackFrames: [{ id: 9, name: "main", line: 3, source: { path: "main.c", outsideCheckout: false } }],
       scopes: [{ name: "Locals", variablesReference: 5 }],
       variables: [{ name: "path", value: long, type: "char *", variablesReference: 0 }],
       truncated: false,

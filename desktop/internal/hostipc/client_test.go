@@ -37,6 +37,10 @@ func TestWritesRequireCommandIdentity(t *testing.T) {
 			_, err := c.UpdatePluginsDesired(ctx, m, hostapi.PluginsDesiredUpdateRequest{PluginID: "a4-unit"})
 			return err
 		},
+		"Acknowledge": func(m hostapi.IPCCommandMeta) error {
+			_, err := c.Acknowledge(ctx, hostapi.ReceiptRequest{CommandNamespace: m.CommandNamespace, CommandID: m.CommandID})
+			return err
+		},
 	}
 	metas := map[string]hostapi.IPCCommandMeta{
 		"no namespace": {CommandID: "a4-unit"},

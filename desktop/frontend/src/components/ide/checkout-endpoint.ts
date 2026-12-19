@@ -7,12 +7,11 @@
 import { bridge } from "../../lib/bridge";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import type { DirListing, FileRead, FileResult, SearchResult } from "../../types";
-import { baseName } from "../../workbench/ide/resources";
 import type { Checkout } from "../../workbench/store/types";
 import { checkoutGitEndpoint, sessionGitEndpoint, type GitEndpoint } from "../review/useReviewState";
 
 export type CheckoutEndpoint = {
-  /** The checkout's identity: "" for the project checkout, else the worktree's path. */
+  /** The checkout's identity: "" for the project checkout, else the worktree's opaque identity. */
   key: string;
   git: GitEndpoint;
   listDir: (path: string) => Promise<DirListing>;
@@ -63,8 +62,8 @@ export function checkoutEndpoint(checkout: Pick<Checkout, "key" | "session">): C
   };
 }
 
-/** What a checkout is called on screen: "Project checkout", else its branch (its folder when detached). */
-export function checkoutName(checkout: Pick<Checkout, "key" | "branch">, labels: Pick<AppCopy, "scmCheckout">): string {
+/** What a checkout is called on screen: project, worktree branch, or generic worktree label. */
+export function checkoutName(checkout: Pick<Checkout, "key" | "branch">, labels: Pick<AppCopy, "scmCheckout" | "worktreeRuntime">): string {
   if (checkout.key === "") return labels.scmCheckout;
-  return checkout.branch || baseName(checkout.key) || checkout.key;
+  return checkout.branch || labels.worktreeRuntime;
 }

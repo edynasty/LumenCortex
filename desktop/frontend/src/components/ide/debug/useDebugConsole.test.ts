@@ -188,7 +188,7 @@ describe("evaluating in the Debug Console", () => {
     const other: ProgramDebugSession = { ...paused, id: "d2", epoch: 7, stopEpoch: 5 };
     // Each session's adapter has its own frames: d1 has 9 and 10, d2 has 50.
     const framesOf: Record<string, number[]> = { d1: [9, 10], d2: [50] };
-    const frame = (id: number) => ({ id, name: `f${id}`, line: id, source: { path: "/w/main.go" } });
+    const frame = (id: number) => ({ id, name: `f${id}`, line: id, source: { path: "main.go", outsideCheckout: false } });
     function live() {
       mocks.inspect.mockImplementation(async (control: { debugId: string }, kind: string, reference: number) => {
         if (kind === "threads") return { threads: [{ id: 1, name: "main" }], truncated: false };

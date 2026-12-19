@@ -28,8 +28,8 @@ const paused: ProgramDebugSession = {
 };
 const target = { sessionId: "s1", debugId: "d1", epoch: 1 };
 const frames = [
-  { id: 9, name: "main", line: 3, source: { path: `${ROOT}/main.c` } },
-  { id: 10, name: "caller", line: 12, source: { path: `${ROOT}/caller.c` } },
+  { id: 9, name: "main", line: 3, source: { path: "main.c", outsideCheckout: false } },
+  { id: 10, name: "caller", line: 12, source: { path: "caller.c", outsideCheckout: false } },
 ];
 
 function view() {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { contextTone, contextWhisper, contextWord, dedupeAttention, graphBehind, graphRaced, groupNodes, sourceKind } from "./context-inspector";
+import { contextTone, contextWhisper, contextWord, dedupeAttention, graphBehind, graphRaced, groupNodes } from "./context-inspector";
 import type { AttentionItem } from "./context-evidence-types";
 import type { ContextGraphView, ContextNode } from "./context-evidence-types";
 import { copy } from "./i18n/app-copy";
@@ -49,7 +49,7 @@ describe("graphBehind", () => {
 
 describe("graphRaced", () => {
   it("tells a projection race from every other failure", () => {
-    expect(graphRaced(new Error("context changed during projection; refresh"))).toBe(true);
+    expect(graphRaced(new Error("PRECONDITION_FAILED: refresh the authorized observation"))).toBe(true);
     expect(graphRaced(new TypeError("api(...).GetContextGraph is not a function"))).toBe(false);
     expect(graphRaced(new Error("permission denied"))).toBe(false);
   });
@@ -112,28 +112,5 @@ describe("dedupeAttention", () => {
     expect(dedupeAttention([first, attention("verification", "unresolved_delivery"), counterexample])).toEqual([counterexample]);
     expect(dedupeAttention([first, attention("verification", "unresolved_delivery")])).toEqual([first]);
     expect(dedupeAttention([])).toEqual([]);
-  });
-});
-
-describe("sourceKind", () => {
-  const ref = (kind: string, sourceRef: string, summary?: string) => sourceKind({ kind, sourceRef, summary });
-  it("treats only a path reference inside the checkout as a file", () => {
-    expect(ref("reference", "src/a.go", "path: src/a.go")).toBe("file");
-    expect(ref("reference", "../a.go", "path: ../a.go")).toBe("unknown");
-    expect(ref("reference", "/etc/passwd", "path: /etc/passwd")).toBe("unknown");
-    expect(ref("reference", "C:/x", "path: C:/x")).toBe("unknown");
-    expect(ref("reference", "src/a.go", "thread: src/a.go")).toBe("session");
-    // A summary Core did not write as "path: <ref>" proves nothing.
-    expect(ref("reference", "src/a.go", "src/a.go")).toBe("unknown");
-  });
-
-  it("names records, memory and sessions by Core's ref forms and leaves anything else unknown", () => {
-    expect(ref("verification", "task_state:3:verification")).toBe("record");
-    expect(ref("tool", "event:e1")).toBe("record");
-    expect(ref("tool", "message:s1:4")).toBe("record");
-    expect(ref("note", "note:n1")).toBe("record");
-    expect(ref("experience", "cognition:x@2")).toBe("memory");
-    expect(ref("worker", "session:w1")).toBe("session");
-    expect(ref("tool", "src/a.go")).toBe("unknown");
   });
 });

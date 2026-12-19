@@ -1,6 +1,7 @@
 package main
 
 import (
+	"maps"
 	"os"
 	"reflect"
 	"regexp"
@@ -143,7 +144,13 @@ func tsFields(t *testing.T, src, name string) map[string]bool {
 func goFields(typ reflect.Type) map[string]bool {
 	out := map[string]bool{}
 	for i := range typ.NumField() {
-		tag := typ.Field(i).Tag.Get("json")
+		f := typ.Field(i)
+		tag := f.Tag.Get("json")
+		// encoding/json promotes the fields of an untagged embedded struct (backend.Skill embeds the Host item).
+		if tag == "" && f.Anonymous && f.Type.Kind() == reflect.Struct {
+			maps.Copy(out, goFields(f.Type))
+			continue
+		}
 		if tag == "" || tag == "-" {
 			continue
 		}

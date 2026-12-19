@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/edynasty/LumenCortex/hostapi"
 	lcx "github.com/edynasty/LumenCortex/runtime"
 )
 
@@ -56,7 +57,7 @@ func approveChecks(t *testing.T, r *Runtime) {
 	}
 }
 
-func statusCheck(t *testing.T, r *Runtime, sessionID string) lcx.CheckInfo {
+func statusCheck(t *testing.T, r *Runtime, sessionID string) CheckInfo {
 	t.Helper()
 	info, err := r.SessionChecks(context.Background(), sessionID)
 	if err != nil {
@@ -79,15 +80,24 @@ func TestAcceptRecordsAHumanResultAtTheCurrentFingerprint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c := statusCheck(t, r, session.ID); c.Satisfied || c.Deciding != nil {
-		t.Fatalf("before accepting: %+v", c)
+	shown := statusCheck(t, r, session.ID)
+	if shown.Satisfied || shown.Deciding != nil || shown.Acceptance == nil || !strings.HasPrefix(shown.Acceptance.Fingerprint, "sha256:") || len(shown.Acceptance.Fingerprint) != 71 {
+		t.Fatalf("before accepting: %+v", shown)
 	}
-
-	accepted, err := r.AcceptCheck(ctx, session.ID, "status", "desktop-user")
+	target := CheckAcceptanceTarget{SpecDigest: shown.Acceptance.SpecDigest, ApprovalEpoch: shown.Acceptance.ApprovalEpoch, Fingerprint: shown.Acceptance.Fingerprint, DecisionRef: "displayed-check-1"}
+	spy := recordCheckAcceptance(t, r)
+	accepted, err := r.AcceptCheck(ctx, session.ID, shown.Spec.ID, target)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if accepted.Provenance != "human:desktop-user" || accepted.Status != "passed" || accepted.Check != "status" {
+	want := hostapi.AcceptCheckResultRequest{Scope: r.host.client.Session(session.ID), CheckID: shown.Spec.ID,
+		ExpectedSpecDigest: shown.Acceptance.SpecDigest, ExpectedApprovalEpoch: shown.Acceptance.ApprovalEpoch,
+		ExpectedFingerprint: shown.Acceptance.Fingerprint, DecisionRef: "displayed-check-1"}
+	if len(spy.accepted) != 1 || spy.accepted[0] != want {
+		t.Fatalf("acceptResult sent %+v, expected the rendered target %+v", spy.accepted, want)
+	}
+	if accepted.Provenance != "human:"+hostPrincipal || accepted.Status != "passed" || accepted.Check != shown.Spec.ID ||
+		accepted.SpecDigest != target.SpecDigest || accepted.ApprovalEpoch != target.ApprovalEpoch || accepted.Fingerprint != target.Fingerprint {
 		t.Fatalf("acceptance=%+v", accepted)
 	}
 	c := statusCheck(t, r, session.ID)
@@ -116,6 +126,15 @@ func TestAcceptRecordsAHumanResultAtTheCurrentFingerprint(t *testing.T) {
 	}
 	if c := statusCheck(t, r, session.ID); c.Satisfied || c.Newest == nil || c.Newest.Seq != accepted.Seq {
 		t.Fatalf("the acceptance outlived a workspace change: %+v", c)
+	}
+	if _, err := r.AcceptCheck(ctx, session.ID, shown.Spec.ID, target); hostCode(err) != hostapi.CodePreconditionFailed {
+		t.Fatalf("Host must refuse the stale rendered fingerprint: %v", err)
+	}
+	if len(spy.accepted) != 2 || spy.accepted[1] != want {
+		t.Fatalf("stale click must not refresh or substitute its expectations: %+v", spy.accepted)
+	}
+	if results, err := r.CheckResults(ctx, session.ID, -1, 0); err != nil || len(results) != 1 || results[0].Seq != accepted.Seq {
+		t.Fatalf("stale acceptance wrote a result: %+v, %v", results, err)
 	}
 }
 
@@ -186,8 +205,7 @@ func TestCheckResultsPageAndArtifactsReadAsText(t *testing.T) {
 	}
 }
 
-// Outside git there is no fingerprint to accept: Core refuses, and the refusal carries the sentinel the
-// frontend recognises. An unknown check is refused the same way.
+// Outside git there is no fingerprint to accept, even with a well-formed expectation from the UI.
 func TestAcceptOutsideGitIsRefused(t *testing.T) {
 	r := openChecksWorkspace(t, t.TempDir(), nil)
 	ctx := context.Background()
@@ -195,10 +213,19 @@ func TestAcceptOutsideGitIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.AcceptCheck(ctx, session.ID, "status", "desktop-user"); !errors.Is(err, lcx.ErrNoFingerprint) {
+	shown := statusCheck(t, r, session.ID)
+	if shown.Acceptance != nil || shown.Refused != "no_fingerprint" {
+		t.Fatalf("outside Git check view: %+v", shown)
+	}
+	target := CheckAcceptanceTarget{SpecDigest: shown.SpecDigest}
+	if _, err := r.AcceptCheck(ctx, session.ID, shown.Spec.ID, target); hostCode(err) != hostapi.CodeInvalidArgument {
+		t.Fatalf("empty expected fingerprint: %v", err)
+	}
+	target.Fingerprint = "sha256:" + strings.Repeat("0", 64)
+	if _, err := r.AcceptCheck(ctx, session.ID, shown.Spec.ID, target); hostCode(err) != hostapi.CodePreconditionFailed {
 		t.Fatalf("accept outside git: %v", err)
 	}
-	if _, err := r.AcceptCheck(ctx, session.ID, "nope", "desktop-user"); !errors.Is(err, lcx.ErrUnknownCheck) {
+	if _, err := r.AcceptCheck(ctx, session.ID, "nope", target); hostCode(err) != hostapi.CodeNotFound {
 		t.Fatalf("accept of an unknown check: %v", err)
 	}
 	if results, _ := r.CheckResults(ctx, session.ID, -1, 0); len(results) != 0 {

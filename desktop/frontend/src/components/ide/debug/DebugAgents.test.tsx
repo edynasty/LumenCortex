@@ -33,7 +33,7 @@ function agent(overrides: Partial<HubAgent>): HubAgent {
   return { sessionId: "x", role: "main", state: "running", live: true, boundary: { event: "" }, revision: 1, ...overrides };
 }
 function view(root: string, agents: HubAgent[]): HubView {
-  return { root, generatedAt: "", cursor: 0, agents, tasks: [] };
+  return { root, generatedAt: "", eventCursor: { state: "withheld" }, agents, tasks: [] };
 }
 const reviewer = agent({
   sessionId: "sub-1", parentSessionId: "root-a", role: "subagent", agent: "reviewer", state: "paused", runId: "r2",

@@ -68,19 +68,20 @@ export function TimelineTaskList({ tasks, selected, labels, onSelect, onPlan }: 
         </button>
       ) : tasks.map((task) => {
         const state = taskState(task.state, labels);
+        const name = task.withheld ? `${task.id} · ${labels.tlContentWithheld}` : task.goal || task.id;
         return (
           <button
             key={task.id}
             type="button"
             className={`tl-side-row${selected === task.id ? " is-selected" : ""}`}
             aria-pressed={selected === task.id}
-            title={`${task.id} · ${task.goal} · ${state.word}`}
+            title={task.withheld ? name : `${task.id} · ${task.goal} · ${state.word}`}
             onClick={() => onSelect(task.id)}
           >
             <Icon name={state.icon} size={13} className={`status-glyph ${state.tone}`} />
             {/* The goal is what a person reads; the unit id is in the tooltip and the task's detail. */}
-            <span className="tl-side-name"><span className="tl-side-text">{task.goal}</span></span>
-            <span className="tl-side-state">{state.word}</span>
+            <span className="tl-side-name"><span className="tl-side-text">{name}</span></span>
+            {!task.withheld && <span className="tl-side-state">{state.word}</span>}
           </button>
         );
       })}

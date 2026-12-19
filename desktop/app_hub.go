@@ -213,7 +213,7 @@ func (a *App) SendWorkerMessage(root, recipient, id, body string) (backend.Worke
 	return a.backend.SendWorkerMessage(ctx, root, recipient, id, body)
 }
 
-func (a *App) GetWorkerMessages(root string, after int64) (backend.WorkerMessagePage, error) {
+func (a *App) GetWorkerMessages(root string, after string) (backend.WorkerMessagePage, error) {
 	ctx, cancel := a.inspectionContext()
 	defer cancel()
 	return a.backend.WorkerMessages(ctx, root, after)

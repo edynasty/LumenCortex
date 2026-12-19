@@ -195,6 +195,7 @@ export function TimelineView({ rootSessionId, workspace = "", workspaceGeneratio
           />
         )}
         <div className="tl-events">
+          {hub.view?.incomplete && <p className="tl-banner" role="status">{labels.hubViewIncomplete}</p>}
           {hub.streamExhausted && !hub.streamLive && (
             <div className="tl-banner" role="status">
               <span>{labels.hubStreamDegraded}</span>

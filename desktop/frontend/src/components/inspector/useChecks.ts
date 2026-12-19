@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { bridge } from "../../lib/bridge";
-import type { CheckArtifact, CheckResult, ChecksInfo, RuntimeEvent } from "../../types";
+import type { CheckAcceptanceTarget, CheckArtifact, CheckResult, ChecksInfo, RuntimeEvent } from "../../types";
 
 export const checkResultsPage = 20;
 
@@ -42,13 +42,25 @@ export function useChecks({ sessionId, events, configKey }: Options) {
   const load = useCallback(async () => {
     if (!sessionId) return;
     try {
-      const [next, page] = await Promise.all([bridge.sessionChecks(sessionId), bridge.checkResults(sessionId, -1, checkResultsPage)]);
+      const next = await bridge.sessionChecks(sessionId);
       if (current.current !== sessionId) return;
-      const rows = page ?? [];
       setInfo(next);
+      setError("");
+    } catch (err) {
+      if (current.current === sessionId) {
+        setInfo(null);
+        setResults([]);
+        setHasMore(false);
+        setArtifact(null);
+        setError(String(err));
+      }
+      return;
+    }
+    try {
+      const rows = (await bridge.checkResults(sessionId, -1, checkResultsPage)) ?? [];
+      if (current.current !== sessionId) return;
       setResults(rows);
       setHasMore(rows.length === checkResultsPage);
-      setError("");
     } catch (err) {
       if (current.current === sessionId) setError(String(err));
     }
@@ -89,12 +101,12 @@ export function useChecks({ sessionId, events, configKey }: Options) {
   }, [sessionId, results]);
 
   const accept = useCallback(
-    async (checkId: string) => {
+    async (checkId: string, target: CheckAcceptanceTarget) => {
       if (!sessionId) return;
       setAccepting(checkId);
       setError("");
       try {
-        await bridge.acceptCheck(sessionId, checkId);
+        await bridge.acceptCheck(sessionId, checkId, target);
         await load();
       } catch (err) {
         if (current.current === sessionId) setError(String(err));

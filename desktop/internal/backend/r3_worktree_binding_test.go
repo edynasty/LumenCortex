@@ -67,7 +67,7 @@ func TestR3E_PreflightAllowsBareRepoAndDashShorthand(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if rt.Kind != RuntimeWorktree || rt.Path == "" {
+		if rt.Kind != RuntimeWorktree || rt.Branch == "" || rt.Path != "" {
 			t.Fatalf("expected worktree runtime for '-', got %+v", rt)
 		}
 	})
@@ -230,4 +230,3 @@ func TestR3E_SwitchDuringAttachLinearizesAndNeverTouchesB(t *testing.T) {
 		t.Fatalf("expected attached worktree on A, got rt=%+v err=%v", rt, err)
 	}
 }
-

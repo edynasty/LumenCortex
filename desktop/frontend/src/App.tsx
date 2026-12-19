@@ -257,7 +257,6 @@ export default function App() {
       themePreference={themePreference}
       workspace={state.workspace} workspaceGeneration={state.workspaceGeneration ?? 0}
       sessions={state.sessions}
-      sessionsMore={state.sessionsMore}
       liveRevision={liveRevision}
       activeRunIds={activeRunIds}
       groups={sessionGroups}

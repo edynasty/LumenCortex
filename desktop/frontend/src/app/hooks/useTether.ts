@@ -1,7 +1,7 @@
 /*
  * Resolves the IDE's tether (docs/desktop-2.0/module-3-ide/DESIGN.md §4.4): the session it follows or
- * is pinned to becomes a checkout through one GetSessionRuntime read, a local SQLite read that never
- * polls. It runs when the intent changes, when a project is loaded, and when the window regains focus
+ * is pinned to becomes a checkout through the Host's worktree inspection. It never polls. It runs
+ * when the intent changes, when a project is loaded, and when the window regains focus
  * (a branch may have been switched outside). A failed read leaves the checkout in front as it is and
  * says why; the screen never names one checkout while the IDE works on another.
  */
@@ -9,7 +9,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { bridge } from "../../lib/bridge";
 import { sessionUI } from "../../lib/session-ui";
 import type { CheckoutSegmentProps } from "../../components/ide/CheckoutSegment";
-import type { Session, SessionRuntime } from "../../types";
+import type { Session } from "../../types";
+import { inspectedCheckout } from "../../lib/checkout-identity";
 import { activeTab } from "../../workbench/store/reducer";
 import { workbench } from "../../workbench/store/store";
 import { PROJECT_CHECKOUT, type Checkout, type Tether, type WorkbenchState } from "../../workbench/store/types";
@@ -25,9 +26,12 @@ export function tetherIntent(tether: Tether): string {
  * A session's checkout: its worktree, or the project checkout for a local session. A borrower reaches
  * the worktree through its owner, so Core never refuses a Git write as a borrower's.
  */
-export function checkoutOf(sessionId: string, runtime: SessionRuntime): Checkout {
-  if (runtime.kind === "worktree" && runtime.path) return { key: runtime.path, session: runtime.owner || sessionId, branch: runtime.branch ?? "" };
-  return { ...PROJECT_CHECKOUT };
+export async function readSessionCheckout(sessionId: string, unavailable: string): Promise<Checkout> {
+  const inspection = await bridge.inspectSessionWorktree(sessionId);
+  if (inspection.runtimeKind === "local" && !inspection.incomplete) return PROJECT_CHECKOUT;
+  const checkout = await inspectedCheckout(inspection);
+  if (checkout.role !== "owner" || !checkout.checkoutIdentity) throw new Error(unavailable);
+  return { key: checkout.checkoutIdentity, session: checkout.sessionId, branch: checkout.branch ?? "" };
 }
 
 export type TetherResolution = {
@@ -37,7 +41,7 @@ export type TetherResolution = {
   retry: () => void;
 };
 
-export function useTether(workspace: string, intent: string): TetherResolution {
+export function useTether(workspace: string, intent: string, unavailable: string): TetherResolution {
   const [error, setError] = useState("");
   // An answer for an earlier intent or project, or older than the newest request, is dropped.
   const latest = useRef(0);
@@ -52,15 +56,15 @@ export function useTether(workspace: string, intent: string): TetherResolution {
       return;
     }
     try {
-      const runtime = await bridge.sessionRuntime(wanted);
+      const checkout = await readSessionCheckout(wanted, unavailable);
       if (request !== latest.current) return;
-      workbench.dispatch({ type: "ideCheckout", checkout: checkoutOf(wanted, runtime) });
+      workbench.dispatch({ type: "ideCheckout", checkout });
       setError("");
     } catch (err) {
       if (request !== latest.current) return;
       setError(err instanceof Error ? err.message : String(err));
     }
-  }, []);
+  }, [unavailable]);
 
   useEffect(() => {
     if (!workspace) {
@@ -130,7 +134,7 @@ export type CheckoutChoice = { session: string; checkout: Checkout };
 export async function loadCheckoutChoices(sessions: string[]): Promise<CheckoutChoice[]> {
   const read = await Promise.all(sessions.map(async (session) => {
     try {
-      return { session, checkout: checkoutOf(session, await bridge.sessionRuntime(session)) };
+      return { session, checkout: await readSessionCheckout(session, "") };
     } catch {
       return null;
     }

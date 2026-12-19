@@ -177,7 +177,7 @@ export function ExplorerView({ workspace, endpoint, name, visible, activePath, d
     <section className="ide-view" aria-label={labels.ideExplorer}>
       <header className="ide-view-head">
         <h2>{labels.ideExplorer}</h2>
-        <span className="ide-view-sub" title={endpoint.key || workspace}>{name}</span>
+        <span className="ide-view-sub" title={endpoint.key ? undefined : workspace}>{name}</span>
         <span className="ide-view-actions">
           <IconButton size="sm" label={labels.filesRefresh} icon={<Icon name="refresh" size={14} />} onClick={tree.refresh} />
           <IconButton size="sm" label={labels.ideCollapseFolders} icon={<Icon name="collapse" size={14} />} onClick={tree.collapseAll} />
@@ -201,7 +201,7 @@ export function ExplorerView({ workspace, endpoint, name, visible, activePath, d
         </div>
       ) : null}
       {tree.loading[""] && !root ? <p className="ide-view-note">{labels.filesLoading}</p> : null}
-      {root && root.entries.length === 0 ? <p className="ide-view-note">{labels.filesEmpty}</p> : null}
+      {root && !root.truncated && root.entries.length === 0 ? <p className="ide-view-note">{labels.filesEmpty}</p> : null}
       <div ref={treeRef} className="ide-tree" role="tree" aria-label={labels.ideExplorer} tabIndex={-1} onKeyDown={onKeyDown}>
         {rows.map((row) => {
           const indent = { paddingLeft: 6 + row.depth * 12 };

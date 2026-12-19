@@ -63,7 +63,7 @@ const row = (label: string) => screen.getByText(label).closest("li") as HTMLElem
 beforeEach(() => {
   for (const mock of Object.values(mocks)) mock.mockReset();
   mocks.inspectSessionWorktree.mockImplementation(async (id: string) => inspection(id));
-  mocks.worktreeConflicts.mockResolvedValue([]);
+  mocks.worktreeConflicts.mockResolvedValue({ conflicts: [], incomplete: false });
   mocks.sessionChecks.mockImplementation(async (id: string) => ({
     sessionId: id,
     env: { head: "abcdef1234567", dirtyHash: "", worktreeId: "" },
@@ -174,7 +174,7 @@ describe("DeliveryChecklist", () => {
 
   it("opens the details of an unmet or unknown item by default and says which item a toggle opens", async () => {
     const user = userEvent.setup();
-    mocks.worktreeConflicts.mockResolvedValue([{ path: "shared.go", owners: [{ sessionId: "s1", kind: "worktree", path: "/wt/s1" }, { kind: "local", path: "/repo" }] }]);
+    mocks.worktreeConflicts.mockResolvedValue({ conflicts: [{ path: "shared.go", owners: [{ sessionId: "s1", kind: "worktree", path: "" }, { kind: "local", path: "" }] }], incomplete: true });
     render(<Harness sessionId="s1" />);
     await waitFor(() => expect(screen.getByText("shared.go")).toBeInTheDocument());
 

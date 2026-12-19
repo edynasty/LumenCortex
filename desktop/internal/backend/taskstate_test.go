@@ -95,8 +95,15 @@ func TestResetContextDuringRunReturnsRunHeld(t *testing.T) {
 	if _, err := g.r.ResetContext(ctx, g.sessionID); !errors.Is(err, ErrRunHeld) {
 		t.Fatalf("reset during a run: err=%v, want ErrRunHeld", err)
 	}
-	if during, _ := g.r.TaskState(ctx, g.sessionID); during.State.WindowStartSeq != before.State.WindowStartSeq {
-		t.Fatalf("a refused reset moved windowStartSeq %d -> %d", before.State.WindowStartSeq, during.State.WindowStartSeq)
+	during, err := g.r.TaskState(ctx, g.sessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.State.WindowStartSeq == nil || during.State.WindowStartSeq == nil {
+		t.Fatal("Host omitted the window start for an accessible session")
+	}
+	if *during.State.WindowStartSeq != *before.State.WindowStartSeq {
+		t.Fatalf("a refused reset moved windowStartSeq %d -> %d", *before.State.WindowStartSeq, *during.State.WindowStartSeq)
 	}
 	g.release(t)
 
@@ -189,17 +196,17 @@ func TestTaskReferencesAndResolution(t *testing.T) {
 		t.Fatal("the host may not write a suggested reference")
 	}
 
-	info, err = r.ResolveThread(ctx, session.ID, "done", "desktop-user")
+	info, err = r.ResolveThread(ctx, session.ID, "done")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := info.State.Resolution; got.State != "done" || got.By != "user" || got.Actor != "desktop-user" {
 		t.Fatalf("resolution %+v", got)
 	}
-	if _, err := r.ResolveThread(ctx, session.ID, "finished", "desktop-user"); err == nil {
+	if _, err := r.ResolveThread(ctx, session.ID, "finished"); err == nil {
 		t.Fatal("an unknown resolution was accepted")
 	}
-	if info, _ = r.TaskState(ctx, session.ID); info.PendingEdits != 4 {
+	if info, _ := r.TaskState(ctx, session.ID); info.PendingEdits != 4 {
 		t.Fatalf("pending edits %d, want the 4 accepted ones", info.PendingEdits)
 	}
 }

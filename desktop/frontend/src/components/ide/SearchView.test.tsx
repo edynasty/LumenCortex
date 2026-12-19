@@ -36,6 +36,16 @@ describe("SearchView scope", () => {
     expect(screen.queryByTitle("b.ts")).toBeNull();
   });
 
+  it("does not say there are no matches when the Host stopped searching early", async () => {
+    mocks.searchText.mockResolvedValue({ ...answer(), truncated: true });
+    render(view(""));
+    const box = screen.getByRole("textbox", { name: labels.ideSearchPlaceholder });
+    fireEvent.change(box, { target: { value: "x" } });
+    await act(async () => { fireEvent.keyDown(box, { key: "Enter" }); });
+    expect(screen.getByText(labels.ideSearchTruncated)).toBeInTheDocument();
+    expect(screen.queryByText(labels.ideSearchEmpty)).not.toBeInTheDocument();
+  });
+
   it("drops an answer that was asked for another scope", async () => {
     let resolve: (value: SearchResult) => void = () => {};
     mocks.searchText.mockReturnValue(new Promise<SearchResult>((r) => { resolve = r; }));

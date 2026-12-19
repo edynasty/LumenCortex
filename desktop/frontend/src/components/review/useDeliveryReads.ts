@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
 import { bridge } from "../../lib/bridge";
-import type { ChecksInfo, GitStatus, RuntimeKind, TaskStateInfo, WorktreeConflict, WorktreeInspection } from "../../types";
+import type { ChecksInfo, GitStatus, RuntimeKind, TaskStateInfo, WorktreeConflictReport, WorktreeInspection } from "../../types";
 import type { Read } from "./delivery-model";
 
 export type DeliveryReads = {
   worktree: Read<WorktreeInspection>;
   checkout: Read<GitStatus>;
-  conflicts: Read<WorktreeConflict[]>;
+  conflicts: Read<WorktreeConflictReport>;
   checks: Read<ChecksInfo>;
   task: Read<TaskStateInfo>;
 };

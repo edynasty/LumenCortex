@@ -16,8 +16,6 @@ export type WorkspacePagesInput = {
   workspace: string;
   workspaceGeneration?: number;
   sessions: Session[];
-  /** Core has more sessions than the live window holds (WorkspaceState.sessionsMore). */
-  sessionsMore?: boolean;
   liveRevision?: number;
   activeRunIds: ReadonlySet<string>;
   catalog: AgentCatalogController;
@@ -67,7 +65,6 @@ export function useWorkspacePages(input: WorkspacePagesInput): Pages {
     sessions,
     workspaceGeneration: input.workspaceGeneration,
     liveRevision: input.liveRevision,
-    sessionsMore: input.sessionsMore,
     activeRunIds: input.activeRunIds,
     agents: input.catalog.agents,
     labels,

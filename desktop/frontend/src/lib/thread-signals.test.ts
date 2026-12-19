@@ -27,7 +27,7 @@ describe("currentTool", () => {
 describe("checkTally", () => {
   const check = (id: string, required: boolean, satisfied: boolean) => ({ spec: { id, kind: "test", timeout: 0, required, source: "workspace" }, satisfied });
   it("counts required checks only, and none when there is none", () => {
-    const info = { sessionId: "s1", env: { head: "", dirtyHash: "", worktreeId: "" }, checks: [check("a", true, true), check("b", true, false), check("c", false, true)] } satisfies ChecksInfo;
+    const info = { sessionId: "s1", env: { head: "", dirtyHash: "" }, checks: [check("a", true, true), check("b", true, false), check("c", false, true)] } satisfies ChecksInfo;
     expect(checkTally(info)).toEqual({ satisfied: 1, required: 2 });
     expect(checkTally({ ...info, checks: [check("c", false, true)] })).toBeUndefined();
     expect(checkTally({ ...info, checks: null })).toBeUndefined();
@@ -48,7 +48,7 @@ describe("usage", () => {
 
   it("reads the session's own spend from the Hub view, and nothing for an empty one", () => {
     const view = {
-      root: "s1", generatedAt: "", cursor: 0, tasks: [],
+      root: "s1", generatedAt: "", eventCursor: { state: "withheld" }, tasks: [],
       agents: [
         { sessionId: "s1", role: "root", state: "idle", live: false, boundary: { event: "" }, revision: 1, spend: { requests: 4, promptTokens: 10, completionTokens: 5, totalTokens: 15, costKnown: false } },
         { sessionId: "s2", role: "worker", state: "idle", live: false, boundary: { event: "" }, revision: 1, spend: { requests: 0, promptTokens: 0, completionTokens: 0, totalTokens: 0, costKnown: false } },

@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	lcx "github.com/edynasty/LumenCortex/runtime"
@@ -86,12 +87,31 @@ type ProgramDebugStopResult struct {
 	Cleanup string            `json:"cleanup"`
 }
 
+// ProgramDebugFrame names a source for display and opens it only if the debugger's path was inside
+// the session's checkout. Raw debugger paths are not part of the Desktop inspection contract.
+type ProgramDebugFrame struct {
+	ID     int                     `json:"id"`
+	Name   string                  `json:"name"`
+	Line   int                     `json:"line"`
+	Source ProgramDebugFrameSource `json:"source"`
+}
+
+type ProgramDebugFrameSource struct {
+	Name            string `json:"name,omitempty"`
+	Path            string `json:"path,omitempty"` // checkout-relative
+	OutsideCheckout bool   `json:"outsideCheckout"`
+}
+
 // ProgramDebugInspection is one bounded stack/scope/variables read. Stale reports that the reference
 // was minted at an earlier stop; the caller must refresh threads/stack instead of reading an empty
 // list as a fact.
 type ProgramDebugInspection struct {
-	lcx.DebugInspection
-	Stale bool `json:"stale,omitempty"`
+	Threads     []lcx.DebugThread   `json:"threads,omitempty"`
+	StackFrames []ProgramDebugFrame `json:"stackFrames,omitempty"`
+	Scopes      []lcx.DebugScope    `json:"scopes,omitempty"`
+	Variables   []lcx.DebugVariable `json:"variables,omitempty"`
+	Truncated   bool                `json:"truncated"`
+	Stale       bool                `json:"stale,omitempty"`
 }
 
 // staleReferenceMarker is Core's stale-reference text. Core keeps the sentinel inside its debugger
@@ -394,7 +414,50 @@ func (r *Runtime) ProgramDebugView(ctx context.Context, c ProgramDebugControl, k
 		}
 		return ProgramDebugInspection{}, err
 	}
-	return ProgramDebugInspection{DebugInspection: view}, nil
+	result := ProgramDebugInspection{Threads: view.Threads, Scopes: view.Scopes, Variables: view.Variables, Truncated: view.Truncated}
+	if len(view.StackFrames) != 0 {
+		// The debugger is still an Embedded seam. Resolve the checkout only after the scoped
+		// debugger read succeeds, using the same Engine. A missing binding leaves frames readable,
+		// but not navigable.
+		root, _ := sessionCheckoutRoot(ctx, e, c.SessionID)
+		result.StackFrames = make([]ProgramDebugFrame, 0, len(view.StackFrames))
+		for _, frame := range view.StackFrames {
+			result.StackFrames = append(result.StackFrames, ProgramDebugFrame{
+				ID: frame.ID, Name: frame.Name, Line: frame.Line, Source: debugFrameSource(root, frame.Source.Name, frame.Source.Path),
+			})
+		}
+	}
+	return result, nil
+}
+
+func debugFrameSource(root, name, path string) ProgramDebugFrameSource {
+	if name == "" {
+		name = path
+	}
+	// Adapter labels often contain the full path, including Windows paths from remote adapters.
+	name = name[strings.LastIndexAny(name, `/\`)+1:]
+	source := ProgramDebugFrameSource{Name: name, OutsideCheckout: true}
+	if !filepath.IsAbs(root) || !filepath.IsAbs(path) || path != filepath.Clean(path) {
+		return source
+	}
+	if runtime.GOOS == "darwin" {
+		// Core and the adapter may use different spellings of macOS's /var and /tmp roots.
+		root = trimDebugPrivatePrefix(root)
+		path = trimDebugPrivatePrefix(path)
+	}
+	rel, err := filepath.Rel(root, path)
+	if err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		source.Path = filepath.ToSlash(rel)
+		source.OutsideCheckout = false
+	}
+	return source
+}
+
+func trimDebugPrivatePrefix(path string) string {
+	if strings.HasPrefix(path, "/private/var/") || strings.HasPrefix(path, "/private/tmp/") {
+		return strings.TrimPrefix(path, "/private")
+	}
+	return path
 }
 
 // ProgramDebugEvaluate evaluates one expression in a frame. A not-granted refusal is a distinct

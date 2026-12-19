@@ -27,6 +27,8 @@ type Props = {
   lspDiagnosticPath: string;
   lspDiagnostics: LSPDiagnostic[];
   subagents: SubagentNode[];
+  subagentsIncomplete?: boolean;
+  workspaceGeneration?: number;
   workspaceOpen: boolean;
   selectedSessionId: string;
   running: boolean;
@@ -81,6 +83,8 @@ export function Inspector({
   lspDiagnosticPath,
   lspDiagnostics,
   subagents,
+  subagentsIncomplete,
+  workspaceGeneration,
   workspaceOpen,
   selectedSessionId,
   running,
@@ -182,6 +186,8 @@ export function Inspector({
             lspDiagnosticPath={lspDiagnosticPath}
             lspDiagnostics={lspDiagnostics}
             subagents={subagents}
+            subagentsIncomplete={subagentsIncomplete}
+            workspaceGeneration={workspaceGeneration}
             workspaceOpen={workspaceOpen}
             selectedSessionId={selectedSessionId}
             busy={busy}

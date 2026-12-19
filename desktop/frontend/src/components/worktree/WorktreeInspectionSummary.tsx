@@ -8,6 +8,9 @@ const shownItems = 8;
 
 export function WorktreeInspectionSummary({ inspection, labels }: { inspection: WorktreeInspection; labels: AppCopy }) {
   const role = inspection.role || "";
+  if (inspection.incomplete && (role === "owner" || !role)) {
+    return <p className="worktree-cleanup-note warning" role="status">{labels.worktreeInspectionIncomplete}</p>;
+  }
   if (role === "") return <p className="worktree-cleanup-note">{labels.worktreeNone}</p>;
 
   const dirty = inspection.dirtyFiles ?? [];

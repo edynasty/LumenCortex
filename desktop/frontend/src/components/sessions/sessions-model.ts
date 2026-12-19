@@ -21,9 +21,6 @@ export const SESSIONS_FOLDERS: readonly SessionsFolder[] = ["all", "attention", 
 /** The board's columns, most urgent first. */
 export const PHASE_FOLDERS: readonly PhaseFolder[] = ["attention", "running", "created", "completed", "unknown"];
 
-/** The live window: the most recent sessions the app's state holds (internal/backend/runtime.go State). */
-export const LIVE_WINDOW = 100;
-
 export type SessionEntry = {
   session: Session;
   title: string;
@@ -36,33 +33,16 @@ export type SessionEntry = {
 };
 
 /**
- * One entry per id from Core's pages and the live window. A session in both keeps the copy with the
- * newer `updatedAt` (the live one on a tie: it is refreshed by run events). Every write to a session
- * moves its `updated_at`, so a session that changed since the pages were read is in the live window.
- * A read session that the window held earlier and no longer holds, although it would still belong
- * there by time (the window is complete, or the session is newer than the window's oldest), was
- * deleted (DESIGN §3.3). One the window never held (created by another process before the app's state
- * refreshed) stays; one deleted by another process shows until the pages are read again. The result
- * is newest first.
+ * Merge known rows with fresh sources, keeping the newest copy of each ID. Later sources win ties
+ * (the live window goes last). Omission from a source says nothing about membership.
  */
-export function mergeSessions(fetched: readonly Session[], live: readonly Session[], seenLive: ReadonlySet<string>, liveMore = false): Session[] {
-  const liveIds = new Set(live.map((session) => session.id));
-  // The window ends before Core's last session: Core said it has more, or the window is at its row
-  // count. A page the Host ended short of its row count is not complete (HB-D13).
-  const full = liveMore || live.length >= LIVE_WINDOW;
-  const oldest = full ? Math.min(...live.map((session) => time(session.updatedAt))) : 0;
-  const deleted = (session: Session) =>
-    seenLive.has(session.id) && !liveIds.has(session.id) && (!full || time(session.updatedAt) > oldest);
+export function mergeSessions(...sources: Iterable<Session>[]): Session[] {
   const byId = new Map<string, Session>();
-  for (const session of fetched) {
-    if (deleted(session)) continue;
-    const seen = byId.get(session.id);
-    // Offset pages can repeat a session pushed down between two reads.
-    if (!seen || newer(session, seen)) byId.set(session.id, session);
-  }
-  for (const session of live) {
-    const seen = byId.get(session.id);
-    if (!seen || !newer(seen, session)) byId.set(session.id, session);
+  for (const rows of sources) {
+    for (const row of rows) {
+      const previous = byId.get(row.id);
+      if (!previous || !newer(previous, row)) byId.set(row.id, row);
+    }
   }
   return [...byId.values()].sort((a, b) => time(b.updatedAt) - time(a.updatedAt));
 }

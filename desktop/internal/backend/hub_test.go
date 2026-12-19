@@ -37,7 +37,7 @@ func openHubWorkspace(t *testing.T, reply http.HandlerFunc) *Runtime {
 
 // awaitHubAgent waits until the root's Hub projection reports state ("" accepts any state) and returns
 // the agent row it saw, so a test never sleeps on a fixed duration.
-func awaitHubAgent(t *testing.T, r *Runtime, id, state string) HubAgent {
+func awaitHubAgent(t *testing.T, r *Runtime, id, state string) HubViewAgent {
 	t.Helper()
 	deadline := time.Now().Add(15 * time.Second)
 	var last HubView
@@ -55,7 +55,7 @@ func awaitHubAgent(t *testing.T, r *Runtime, id, state string) HubAgent {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatalf("agent %s never reached %q: %+v", id, state, last.Agents)
-	return HubAgent{}
+	return HubViewAgent{}
 }
 
 func hubArgs(t *testing.T, args HubArgs) json.RawMessage {
@@ -123,7 +123,7 @@ func TestHubControlPlaneDrivesARealRun(t *testing.T) {
 		root.Revision != paused.Revision || root.RunID == "" || root.Model == "" {
 		t.Fatalf("projected root %+v", root)
 	}
-	if view.Cursor == 0 {
+	if view.EventCursor.State != "available" || view.EventCursor.Cursor == "" {
 		t.Fatal("hub view has no event cursor")
 	}
 
@@ -235,7 +235,7 @@ func TestHubControlPlaneDrivesARealRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if afterRetry.RetryOf != "" || after.Status != before.Status || !after.UpdatedAt.Equal(before.UpdatedAt) {
+	if afterRetry.Live || after.Status != before.Status || !after.UpdatedAt.Equal(before.UpdatedAt) {
 		t.Fatalf("a refused retry changed the session: %+v -> %+v (%+v)", before, after, afterRetry)
 	}
 	// The same command id sent again is refused the same way: no journal record makes it a duplicate.

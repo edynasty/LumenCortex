@@ -81,7 +81,7 @@ func worktreeSession(t *testing.T, r *Runtime, goal string) (Session, SessionRun
 	if err != nil {
 		t.Fatal(err)
 	}
-	identity, err := r.SessionRuntime(context.Background(), session.ID)
+	identity, err := r.engine.SessionRuntime(context.Background(), session.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,8 +217,12 @@ func TestWorktreeCleanupOutcomes(t *testing.T) {
 
 	t.Run("uncertain ownership is retained only", func(t *testing.T) {
 		session, identity := worktreeSession(t, r, "switched")
+		confirmed := inspected(t, r, session.ID)
 		gitIn(t, identity.Path, "checkout", "-q", "-b", "elsewhere")
-		outcome, err := r.RemoveSessionWorktree(ctx, session.ID, inspected(t, r, session.ID))
+		if _, err := r.InspectSessionWorktree(ctx, session.ID); hostCode(err) != hostapi.CodePreconditionFailed {
+			t.Fatalf("an unprovable checkout must be refused by the Host: %v", err)
+		}
+		outcome, err := r.RemoveSessionWorktree(ctx, session.ID, confirmed)
 		refused(t, outcome, err, WorktreeRefusalOwnership)
 		outcome, err = r.RemoveSessionWorktree(ctx, session.ID, WorktreeCleanup{KeepBranch: true})
 		if err != nil || outcome.Result == nil || outcome.Result.Action != "retained" || !exists(identity.Path) {
@@ -235,11 +239,11 @@ func TestWorktreeCleanupOutcomes(t *testing.T) {
 		if err != nil || in.Exists || !in.BranchExists {
 			t.Fatalf("inspection=%+v err=%v", in, err)
 		}
-		// The Host does not classify a missing worktree (DT04-CR-05 / DT04-CR-16): the Start is refused
-		// as INTERNAL and the page's diagnosis comes from InspectSessionWorktree above.
+		// Host API 1.5 classifies a missing worktree as NOT_FOUND (DT04-CR-05); the page's diagnosis
+		// still comes from InspectSessionWorktree above.
 		_, err = r.StartAgent(ctx, session.ID, AgentConfig{Policy: "read-only", MaxSteps: 1})
-		if hostCode(err) != hostapi.CodeInternal {
-			t.Fatalf("Start on a missing worktree: err=%v, want INTERNAL", err)
+		if hostCode(err) != hostapi.CodeNotFound {
+			t.Fatalf("Start on a missing worktree: err=%v, want NOT_FOUND", err)
 		}
 		outcome, err := r.RemoveSessionWorktree(ctx, session.ID, WorktreeCleanup{})
 		refused(t, outcome, err, WorktreeRefusalRegistrationPending)
@@ -350,10 +354,10 @@ func TestBorrowerAndDependentsThroughDesktop(t *testing.T) {
 	waitUntil(t, "the parent's run to end", func() bool { return !r.isActive(t, parent.ID) })
 
 	tree, err := r.SubagentTree(ctx, parent.ID)
-	if err != nil || len(tree) != 1 {
+	if err != nil || len(tree.Nodes) != 1 {
 		t.Fatalf("subagent tree=%+v err=%v", tree, err)
 	}
-	child := tree[0].SessionID
+	child := tree.Nodes[0].SessionID
 	if r.isActive(t, child) {
 		t.Fatal("owned child survived parent completion")
 	}
@@ -371,7 +375,7 @@ func TestBorrowerAndDependentsThroughDesktop(t *testing.T) {
 		t.Fatalf("a refused child start wrote to the transcript: %d -> %d rows, err=%v", len(before), len(after), err)
 	}
 	childRuntime, err := r.InspectSessionWorktree(ctx, child)
-	if err != nil || childRuntime.Role != lcx.WorktreeBorrower || childRuntime.Owner != parent.ID || childRuntime.Path != identity.Path {
+	if err != nil || childRuntime.Role != lcx.WorktreeBorrower || childRuntime.Owner != parent.ID || childRuntime.Path != "" || !childRuntime.Incomplete {
 		t.Fatalf("child inspection=%+v err=%v", childRuntime, err)
 	}
 

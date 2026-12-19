@@ -56,7 +56,7 @@ export function ScmChangesView({ endpoint, revision, sessionId, labels }: Props)
   // Core's conflicts on the files of this checkout: the worktree's own for a session, the
   // project's local side for the main checkout.
   const relevantConflicts = useMemo(
-    () => review.conflicts.filter((conflict) =>
+    () => review.conflicts.conflicts.filter((conflict) =>
       sessionId
         ? conflict.owners.some((owner) => owner.sessionId === sessionId)
         : conflict.owners.some((owner) => owner.kind === "local"),
@@ -69,7 +69,10 @@ export function ScmChangesView({ endpoint, revision, sessionId, labels }: Props)
       <div className="changes-view">
         <div className="changes-empty">
           <Icon name="changes" size={22} />
-          <p>{labels.noChanges}</p>
+          {review.error ? <p className="review-error" role="alert">{review.error}</p> : (
+            <p role={review.status.incomplete ? "status" : undefined}>{review.status.incomplete ? labels.gitStatusIncomplete : labels.noChanges}</p>
+          )}
+          {review.conflicts.incomplete && <p role="status">{labels.worktreeConflictsIncomplete}</p>}
         </div>
       </div>
     );
@@ -77,6 +80,7 @@ export function ScmChangesView({ endpoint, revision, sessionId, labels }: Props)
 
   return (
     <div className="changes-view">
+      {review.status.incomplete && <p className="scm-note" role="status">{labels.gitStatusIncomplete}</p>}
       <div className="changes-toolbar">
         <span className="changes-summary">
           <span className="changes-summary-text">{labels.scmFilesChanged(review.status.files.length)}</span>
@@ -112,6 +116,7 @@ export function ScmChangesView({ endpoint, revision, sessionId, labels }: Props)
       {review.diff.truncated && <div className="review-warning">{labels.diffTruncated}</div>}
       {review.error && <div className="review-error">{review.error}</div>}
       {review.notice && <div className="review-notice">{review.notice}</div>}
+      {review.conflicts.incomplete && <p className="scm-note" role="status">{labels.worktreeConflictsIncomplete}</p>}
       {relevantConflicts.length > 0 && (
         <div className="review-conflicts">
           <strong>{labels.worktreeConflictTitle}</strong>

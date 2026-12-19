@@ -100,7 +100,7 @@ export function graphBehind(graph: ContextGraphView | undefined, events: readonl
  * the area's error banner (RegionErrorBanner), which also tells a Core without the graph apart.
  */
 export function graphRaced(cause: unknown): boolean {
-  return String(cause).includes("context changed during projection");
+  return /^(?:Error: )?PRECONDITION_FAILED:/.test(String(cause));
 }
 
 /** What a whisper on the thread says (CP-F08, INN-01): the most pressing kind first, with how many. */
@@ -156,38 +156,3 @@ export function contextWhisper(graph: ContextGraphView | undefined): ContextWhis
   return undefined;
 }
 
-/**
- * What a node's sourceRef names (CP-F08 §6.4), from the node's kind and Core's ref forms
- * (runtime/context_graph.go). Only a path reference the user or agent attached is a file, and only when
- * it stays inside the checkout (relative, no `..`); anything else is never treated as a path.
- */
-export type SourceKind = "file" | "record" | "memory" | "session" | "unknown";
-
-export function sourceKind(node: Pick<ContextNode, "kind" | "summary" | "sourceRef">): SourceKind {
-  const ref = node.sourceRef;
-  if (node.kind === "reference") {
-    if (node.summary === `path: ${ref}` && insideCheckout(ref)) return "file";
-    if (node.summary === `thread: ${ref}`) return "session";
-    return "unknown";
-  }
-  if (ref.startsWith("cognition:")) return "memory";
-  if (ref.startsWith("session:")) return "session";
-  if (ref.startsWith("task_state:") || ref.startsWith("event:") || ref.startsWith("message:") || ref.startsWith("note:")) return "record";
-  return "unknown";
-}
-
-function insideCheckout(path: string): boolean {
-  return path !== "" && !path.startsWith("/") && !/^[A-Za-z]:/.test(path) && !path.split("/").includes("..");
-}
-
-const SOURCE_WORDS: Record<SourceKind, CopyKey> = {
-  file: "ctxSourceFile",
-  record: "ctxSourceRecord",
-  memory: "ctxSourceMemory",
-  session: "ctxSourceSession",
-  unknown: "ctxSourceUnknown",
-};
-
-export function sourceWord(kind: SourceKind, labels: AppCopy): string {
-  return String(labels[SOURCE_WORDS[kind]]);
-}

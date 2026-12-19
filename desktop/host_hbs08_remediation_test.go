@@ -131,17 +131,25 @@ func TestHBS08R_SwitchToAnotherProjectStillStopsTheRun(t *testing.T) {
 	}
 }
 
-// seedOversizedRow writes, through Core directly, a session whose row the Host cannot page: its goal is
-// larger than a page. It stands in for an imported or historical row; Desktop's composer refuses such
-// a goal before it writes (HB-D11).
-func seedOversizedRow(t *testing.T, workspace string) {
+// seedUnreadableState gives workspace a state database Core cannot read. Host API 1.5 omits oversized
+// session fields instead of failing the page (V12-04), so an oversized row no longer makes an open fail;
+// a database that is not one does, under any Core version.
+func seedUnreadableState(t *testing.T, workspace string) {
 	t.Helper()
 	engine, err := lcx.Open(lcx.Options{Workspace: workspace})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer engine.Close()
-	if _, err := engine.NewSession(context.Background(), lcx.SessionOptions{Goal: strings.Repeat("x", 5<<20)}); err != nil {
+	dir := engine.StateInfo().Path
+	if err := engine.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, suffix := range []string{"-wal", "-shm"} {
+		if err := os.Remove(filepath.Join(dir, "lumencortex.db"+suffix)); err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "lumencortex.db"), []byte(strings.Repeat("not a database ", 512)), 0o600); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -153,7 +161,7 @@ func TestHBS08R_FailedOpenKeepsTheOpenProject(t *testing.T) {
 	p := newScriptedProvider(t, "reply after the failed open")
 	baselineHome(t, p.catalog())
 	bad, good := canonicalTempDir(t), canonicalTempDir(t)
-	seedOversizedRow(t, bad)
+	seedUnreadableState(t, bad)
 	app, _ := baselineApp(t, good)
 	control, err := app.CreateSession("a row of the open project")
 	if err != nil {
@@ -169,9 +177,16 @@ func TestHBS08R_FailedOpenKeepsTheOpenProject(t *testing.T) {
 		t.Fatal(err)
 	}
 	generation := app.backend.Generation()
-	for range 2 {
-		if _, err := app.OpenWorkspace(bad); err == nil || !strings.Contains(err.Error(), "PAYLOAD_TOO_LARGE") {
-			t.Fatalf("open of the unreadable project = %v, want PAYLOAD_TOO_LARGE", err)
+	var first error
+	for i := range 2 {
+		_, err := app.OpenWorkspace(bad)
+		if err == nil {
+			t.Fatal("open of the unreadable project succeeded")
+		}
+		if i == 0 {
+			first = err
+		} else if err.Error() != first.Error() {
+			t.Fatalf("the second open failed differently: %v, first %v", err, first)
 		}
 	}
 	if app.backend.Generation() != generation || app.backend.WorkspacePath() != good {

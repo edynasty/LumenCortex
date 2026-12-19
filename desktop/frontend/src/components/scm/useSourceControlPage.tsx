@@ -38,7 +38,7 @@ export function useSourceControlPage(input: {
 
   const [mainCount, setMainCount] = useState<number | null | undefined>(undefined);
   const [inspections, setInspections] = useState<Record<string, WorktreeInspection>>({});
-  // Each worktree's checkout as Core names it (GetSessionRuntime): the path and base its row does not carry.
+  // Host runtime metadata adds the fork base and HEAD, not a physical path.
   const [resolved, setResolved] = useState<Record<string, SessionRuntime>>({});
   const [revision, setRevision] = useState(0);
   const [readError, setReadError] = useState<"worktree" | "checkout" | "">("");
@@ -80,7 +80,7 @@ export function useSourceControlPage(input: {
           ),
         ]);
         if (cancelled) return;
-        setMainCount(status.files.length);
+        setMainCount(status.incomplete ? null : status.files.length);
         const next: Record<string, WorktreeInspection> = {};
         const nextRuntimes: Record<string, SessionRuntime> = {};
         let failed = false;
@@ -118,7 +118,7 @@ export function useSourceControlPage(input: {
     const map: Record<string, { ahead: number; dirty: number }> = {};
     worktrees.forEach((row) => {
       const inspection = inspections[row.session.id];
-      if (inspection) {
+      if (inspection && !inspection.incomplete) {
         map[row.session.id] = {
           ahead: inspection.unappliedCommits?.length ?? 0,
           dirty: inspection.dirtyFiles?.length ?? 0,
@@ -133,7 +133,7 @@ export function useSourceControlPage(input: {
       const inspection = inspections[row.session.id];
       return {
         sessionId: row.session.id,
-        branch: row.runtime.branch || row.runtime.path || "",
+        branch: row.runtime.branch || "",
         dirty: inspection?.dirtyFiles?.length ?? 0,
         commits: inspection?.unappliedCommits ?? [],
       };

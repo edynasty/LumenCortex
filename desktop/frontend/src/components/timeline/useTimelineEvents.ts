@@ -6,6 +6,7 @@ import { compareEvents, eventKey, isTimelineEvent } from "./timeline-model";
 export const WINDOW_EVENTS = 500;
 export const WINDOW_BYTES = 2 * 1024 * 1024;
 const PAGE = 1000;
+const SEARCH_PAGE = 200;
 const POLL_MS = 1000;
 const FLUSH_MS = 100;
 const encoder = new TextEncoder();
@@ -27,10 +28,6 @@ export function windowEvents(previous: RuntimeEvent[], incoming: RuntimeEvent[])
     start--;
   }
   return { events: sorted.slice(start), trimmed: start > 0 };
-}
-
-function cursorExpired(cause: unknown): boolean {
-  return String(cause).includes("cursor expired");
 }
 
 /**
@@ -57,9 +54,8 @@ export function historyEvent(event: HostEvent, order: number): RuntimeEvent {
  * A cursor the Host cannot resume (retention, another instance) is a reset: the read starts again from the
  * beginning and ids dedupe the overlap.
  *
- * A search is a separate product query, routed before any call to Core's search (ResumeRuntimeEvents, a
- * registered Embedded entry): Core does the matching and the poll alone brings new matches. A history read
- * the Host refuses is never retried through the search entry.
+ * A search uses events.history.search instead. Core matches against redacted durable events, and the
+ * poll alone brings new matches. A refusal is never retried through the other method.
  *
  * `live` off freezes what is shown once the history read has caught up; reading continues, and turning it
  * back on shows the current window.
@@ -88,8 +84,6 @@ export function useTimelineEvents(sessionId: string, search: string, workspaceGe
     let reading = false;
     let failed = false;
     let caughtUp = false;
-    // The search's cursor (Core's, numeric) and the history's (the Host's, opaque); one of them is used.
-    let cursor = 0;
     let after = "";
     let order = 0;
     let stash: RuntimeEvent[] = [];
@@ -104,19 +98,11 @@ export function useTimelineEvents(sessionId: string, search: string, workspaceGe
       if (liveRef.current) setEvents(next.events);
     };
 
-    // One page of the search from Core; returns whether there is more.
-    const searchPage = async (): Promise<boolean> => {
-      const page = await bridge.resumeRuntimeEvents({ sessionId, search, after: cursor, limit: PAGE });
-      if (disposed) return false;
-      if (page.hasMore && page.cursor <= cursor) throw new Error("Core returned a page that does not advance the cursor");
-      cursor = Math.max(cursor, page.cursor);
-      setPruned(page.prunedThrough > 0);
-      merge(page.events.filter((event) => isTimelineEvent(event.type)));
-      return page.hasMore;
-    };
-    // One page of durable history through the Host; returns whether there is more.
-    const historyPage = async (): Promise<boolean> => {
-      const page = await bridge.eventsHistory(sessionId, after, PAGE);
+    // Both methods use opaque cursors and the same history reset semantics.
+    const nextPage = async (): Promise<boolean> => {
+      const page = search
+        ? await bridge.resumeRuntimeEvents({ sessionId, search, after, limit: SEARCH_PAGE })
+        : await bridge.eventsHistory(sessionId, after, PAGE);
       if (disposed) return false;
       if (page.reset) {
         if (!after) throw new Error(`the Host refused the start of the history (${page.reset})`);
@@ -125,19 +111,18 @@ export function useTimelineEvents(sessionId: string, search: string, workspaceGe
         setTrimmed(true);
         return true;
       }
-      if (page.hasMore && (!page.nextCursor || page.nextCursor === after)) throw new Error("the Host returned a page that does not advance the cursor");
-      if (page.nextCursor) after = page.nextCursor;
+      const next = "cursor" in page ? page.cursor : page.nextCursor;
+      if (page.hasMore && (!next || next === after)) throw new Error("the Host returned a page that does not advance the cursor");
+      if (next) after = next;
       setPruned(Boolean(page.prunedThrough));
       merge(page.events.filter((event) => isTimelineEvent(event.type)).map((event) => historyEvent(event, ++order)));
       return page.hasMore;
     };
-    const nextPage = search ? searchPage : historyPage;
 
     // Pages from the cursor until there is no more. The first call is the history read.
     const read = async () => {
       if (disposed || reading || failed) return;
       reading = true;
-      let again = false;
       try {
         while (await nextPage()) {
           if (disposed) return;
@@ -155,21 +140,12 @@ export function useTimelineEvents(sessionId: string, search: string, workspaceGe
         setError("");
       } catch (cause) {
         if (disposed) return;
-        if (search && cursorExpired(cause) && cursor > 0) {
-          // Retention passed the cursor: read again at once from the start of what Core keeps (the
-          // history read has not caught up yet, so no poll would). Ids dedupe the overlap.
-          cursor = 0;
-          setTrimmed(true);
-          again = true;
-        } else {
-          failed = true;
-          setError(String(cause));
-        }
+        failed = true;
+        setError(String(cause));
       } finally {
         reading = false;
         if (!disposed) setLoading(false);
       }
-      if (again && !disposed) void read();
     };
     resume.current = () => { failed = false; void read(); };
 

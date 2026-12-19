@@ -26,6 +26,7 @@ type Props = {
   session: Session;
   events: RuntimeEvent[];
   subagents: SubagentNode[];
+  subagentsIncomplete?: boolean;
   messages: Message[];
   running: boolean;
   busy: boolean;
@@ -46,6 +47,7 @@ export function ThreadTasksLayer({
   session,
   events,
   subagents,
+  subagentsIncomplete,
   messages,
   running,
   busy,
@@ -80,7 +82,7 @@ export function ThreadTasksLayer({
 
   const info = thread.info;
   let resolution: ThreadTaskExtras["resolution"];
-  if (info) {
+  if (info?.state.resolution) {
     const state = info.state.resolution.state;
     const tone = state === "done" ? "done" : state === "dropped" ? "dropped" : reviewReady(info.readyForReview, session.status) ? "review" : "open";
     const text =
@@ -102,6 +104,7 @@ export function ThreadTasksLayer({
           <ExecutionTasks
             tasks={thread.tasks}
             nodes={subagents}
+            subagentsIncomplete={subagentsIncomplete}
             results={results}
             parentBusy={parentBusy}
             pending={thread.pending}

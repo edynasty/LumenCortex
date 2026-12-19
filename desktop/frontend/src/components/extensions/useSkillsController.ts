@@ -133,12 +133,15 @@ export function useSkillsController({ workspace, trusted, onError }: Options) {
 
   // Core has no body for a blocked row (for a shadowed id it would answer with the winner's). The body
   // is loaded once per row; a refresh of the lists (toggle, another save) does not reload it.
-  const loadId = selected && !blocked ? selected.id : "";
+  const skillScope = selected?.scope;
+  const source = selected?.source;
+  const id = selected?.id;
+  const basis = selected?.basis;
   useEffect(() => {
-    if (!loadId) return;
+    if (!loading || !skillScope || !source || !id || !basis) return;
     const key = selectedKey;
     let cancelled = false;
-    bridge.skillContent(view, loadId)
+    bridge.skillContent({ catalogScope: view, skillScope, source, id, basis })
       .then((next) => {
         if (!cancelled) setLoaded({ key, content: next });
       })
@@ -148,7 +151,7 @@ export function useSkillsController({ workspace, trusted, onError }: Options) {
     return () => {
       cancelled = true;
     };
-  }, [loadId, selectedKey]);
+  }, [basis, id, loading, onError, selectedKey, skillScope, source, view]);
 
   function select(key: string) {
     guard.request(key, () => {

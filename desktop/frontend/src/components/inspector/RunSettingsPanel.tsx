@@ -39,6 +39,9 @@ export type RunSettingsLabels = Pick<
   | "unknown"
   | "failed"
   | "subagentImported"
+  | "subagentTreeIncomplete"
+  | "subagentWithdrawn"
+  | "childRecovery"
   | "terminal"
   | "shellCommand"
   | "runCommand"
@@ -97,6 +100,8 @@ type Props = {
   lspDiagnosticPath: string;
   lspDiagnostics: LSPDiagnostic[];
   subagents: SubagentNode[];
+  subagentsIncomplete?: boolean;
+  workspaceGeneration?: number;
   workspaceOpen: boolean;
   selectedSessionId: string;
   busy: boolean;
@@ -140,6 +145,8 @@ export function RunSettingsPanel({
   lspDiagnosticPath,
   lspDiagnostics,
   subagents,
+  subagentsIncomplete,
+  workspaceGeneration,
   workspaceOpen,
   selectedSessionId,
   busy,
@@ -234,6 +241,9 @@ export function RunSettingsPanel({
       {selectedSessionId && (
         <SubagentTreePanel
           nodes={subagents}
+          incomplete={subagentsIncomplete}
+          parentId={selectedSessionId}
+          workspaceGeneration={workspaceGeneration}
           labels={{
             title: labels.subagents,
             empty: labels.noSubagents,
@@ -246,6 +256,9 @@ export function RunSettingsPanel({
             unknown: labels.unknown,
             failed: labels.failed,
             imported: labels.subagentImported,
+            incomplete: labels.subagentTreeIncomplete,
+            withdrawn: labels.subagentWithdrawn,
+            childRecovery: labels.childRecovery,
           }}
           onOpenSession={onOpenSubagent}
         />

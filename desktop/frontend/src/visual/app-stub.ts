@@ -257,7 +257,7 @@ function runtimeOf(sessionId: string): SessionRuntime {
 function handoff(sessionId: string): WorktreeHandoffPlan {
   return {
     sessionId,
-    runtime: runtimeOf(sessionId),
+    runtime: { ...runtimeOf(sessionId), path: "" },
     targetBranch: "main",
     targetHead: "0f6c33a",
     sourceHead: "98ab42f6d1e05c3b7a2f4e8d9c1b0a7e6f5d4c3b",
@@ -314,14 +314,14 @@ export function visualApp(projectOpen: boolean, withSessions = true): AppAPI {
     HideWindow: async () => { (window as unknown as { __lcxHideWindowCalls: number }).__lcxHideWindowCalls = ((window as unknown as { __lcxHideWindowCalls?: number }).__lcxHideWindowCalls ?? 0) + 1; },
     GetHubView: async id => {
       const root = sessions.find((item) => item.id === id);
-      return root ? visualHubView(id, root) : { root: id, generatedAt: new Date(0).toISOString(), cursor: 0, agents: [], tasks: [] };
+      return root ? visualHubView(id, root) : { root: id, generatedAt: new Date(0).toISOString(), eventCursor: { state: "unavailable" }, agents: [], tasks: [] };
     },
     ControlHub: async () => { throw new Error("Visual fixture has no live Hub run"); },
     StartHubEvents: async () => 0,
     StopHubEvents: async () => undefined,
     ConfigureHub: async () => { throw new Error("Visual fixture has no Hub runtime"); },
     SendWorkerMessage: async () => { throw new Error("Visual fixture has no Hub runtime"); },
-    GetWorkerMessages: async () => ({ messages: [], cursor: 0, hasMore: false }),
+    GetWorkerMessages: async () => ({ messages: [], hasMore: false }),
     GetAgentDebugSnapshot: async (id) => visualAgentDebugSnapshot(id),
     ControlAgentDebug: async () => { throw new Error("Visual fixture has no executing agent"); },
     SetProgramDebugDiscovery: async () => undefined,
@@ -355,7 +355,19 @@ export function visualApp(projectOpen: boolean, withSessions = true): AppAPI {
     GetEditDiff: async () => "",
     GetEditSnapshot: async () => ({ leaseCount: 0 }),
     QueryRuntimeEvents: queryEvents,
-    ResumeRuntimeEvents: queryEvents,
+    ResumeRuntimeEvents: async ({ sessionId, search, type, after, limit }) => {
+      const from = after ? Number(after.slice(3)) : 0;
+      const rows = visualEvents.filter(event => event.sessionId === sessionId && event.reliability !== "live" && (!type || event.type === type));
+      const matches = rows.filter(event => (event.cursor ?? event.seq) > from && JSON.stringify(event).toLowerCase().includes(search.toLowerCase()));
+      const events = matches.slice(0, limit || 50);
+      const last = events.at(-1);
+      const tail = rows.at(-1);
+      return {
+        events: events.map(event => ({ id: event.id ?? `${sessionId}:${event.seq}`, type: event.type, schemaVersion: event.schemaVersion ?? 1, reliability: "durable", sessionId: event.sessionId, runId: event.runId, workerId: event.workerId, taskId: event.taskId, phase: event.phase, at: event.at, cursor: `cs.${event.cursor ?? event.seq}`, data: event.data })),
+        cursor: last ? `cs.${last.cursor ?? last.seq}` : after,
+        highWatermark: tail ? `cs.${tail.cursor ?? tail.seq}` : "", prunedThrough: "", hasMore: matches.length > events.length,
+      };
+    },
     // Core's durable history through the Host, from the same FIXTURE DATA; the cursor is opaque.
     GetEventsHistory: async (id, after, limit) => {
       const rows = visualEvents.filter(event => event.sessionId === id && event.reliability !== "live");
@@ -374,6 +386,22 @@ export function visualApp(projectOpen: boolean, withSessions = true): AppAPI {
     GetWorkerTree: async id => ({ root: { sessionId: id, kind: "main", goal: find(id).goal, status: find(id).status, active: find(id).status === "running", createdAt: find(id).createdAt, updatedAt: find(id).updatedAt, runtime: runtimeOf(id), children: id === session.id ? subagents : [] }, capturedAt: at(45), maxDepth: 4, maxNodes: 100 }),
     // FIXTURE DATA in Core's shape (runtime/context_graph.go): one of each group and an Experience with a counterexample.
     GetContextGraph: async (id) => visualContextGraph(id),
+    GetSessionContextWindow: async (id) => ({
+      scope: { workspaceId: workspace, sessionId: id }, capturedAt: at(45), observationId: "visual-window",
+      sampleStatus: "available", answeredAt: at(44), projectionMode: "compact", sampleRelation: "current_window",
+      limitSource: "configured", modelContextLimit: { quality: "exact", tokens: 32_768 },
+      outputReserve: { quality: "exact", tokens: 4_096 }, effectiveMargin: { quality: "exact", tokens: 672 },
+      usableLimit: { quality: "exact", tokens: 28_000 }, used: { quality: "estimated", tokens: 14_000 },
+      segments: [
+        { kind: "system", quality: "estimated", tokens: 2_000 }, { kind: "state", quality: "estimated", tokens: 1_500 },
+        { kind: "tools", quality: "estimated", tokens: 2_500 }, { kind: "history", quality: "estimated", tokens: 8_000 },
+      ],
+      occupancy: 0.5, lastReset: null, lastCompaction: null,
+    }),
+    GetVerification: async (id) => ({
+      scope: { workspaceId: workspace, sessionId: id }, recordStatus: "passed", freshness: "stale", updatedAt: at(44),
+      claims: { required: 2, confirmed: 1, stale: 1, unsettled: 0, rejected: 0, complete: false }, verifiedNow: false,
+    }),
     ExecutionResources: async () => { throw new Error("Visual fixture has no live kernel resource probe"); },
     GetRuntimeEventDetails: async (id, eventId) => {
       const event = visualEvents.find(item => item.sessionId === id && item.id === eventId);
@@ -404,27 +432,59 @@ export function visualApp(projectOpen: boolean, withSessions = true): AppAPI {
       const page = sessions.slice(offset, offset + limit);
       return { sessions: page, nextPageToken: offset + limit < sessions.length ? String(offset + limit) : undefined };
     },
+    ConfirmSessionMembership: async (_generation, ids) => ids.map((sessionId) => {
+      const row = sessions.find((item) => item.id === sessionId);
+      return row ? { sessionId, status: "present", resourceRevision: row.updatedAt } : { sessionId, status: "absent" };
+    }),
+    RecoveryChildCapabilityStatus: async () => {
+      const unavailable = { supported: false, available: false, permitted: false, reason: "HP-P2: requires local daemon host" };
+      return {
+        transport: "embedded",
+        inspect: { ...unavailable, name: "recovery.native-child.inspect.v1" },
+        review: { ...unavailable, name: "recovery.native-child.review.v1" },
+        reconcile: { ...unavailable, name: "recovery.native-child.reconcile.v1" },
+        authorize: { ...unavailable, name: "recovery.native-child.authorize.v1" },
+        recover: { ...unavailable, name: "recovery.native-child.recover.v1" },
+      };
+    },
+    RecoveryChildPlan: async (_generation, parentId) => ({ entries: subagents.filter((child) => child.parentSessionId === parentId && child.mode !== "imported")
+      .map((child) => ({ childId: child.sessionId, status: child.status, reason: child.status === "interrupted" ? "requires_inspection_or_repair" : "not_interrupted" })) }),
+    RecoveryChildEffects: async () => { throw new Error("NOT_FOUND: no verified recovery subject in this fixture"); },
+    RecoveryChildInspections: async () => { throw new Error("NOT_FOUND: no verified recovery subject in this fixture"); },
+    RecoveryChildInspection: async () => { throw new Error("NOT_FOUND: no inspection record in this fixture"); },
+    RecoveryChildReadObservation: async () => { throw new Error("NOT_FOUND: no verified recovery subject in this fixture"); },
+    RecoveryChildDecision: async () => ({ state: "unknown" }),
     GetSession: async (id) => find(id),
     UpdateSessionUI: async (id, patch) => ({ sessionId: id, written: true, session: replace({ ...find(id), ...patch }) }),
     CreateSession: async (goal) => createSession(goal, "local"),
     CreateSessionWithContext: async (goal) => createSession(goal, "local"),
     CreateSessionWithRuntime: async (goal, _paths, kind) => createSession(goal, kind),
-    GetSessionRuntime: async (id) => runtimeOf(id),
-    InspectSessionWorktree: async (id) => ({
-      sessionId: id,
-      role: "owner",
-      owner: id,
-      path: runtimeOf(id).path,
-      branch: runtimeOf(id).branch,
-      exists: true,
-      registered: true,
-      branchExists: true,
-      head: "98ab42f",
-      targetHead: "0f6c33a",
-      dirtyFiles: [],
-      statusDigest: "sha256:clean",
-      unappliedCommits: handoff(id).commits,
-    }),
+    GetSessionRuntime: async (id) => ({ ...runtimeOf(id), path: "" }),
+    InspectSessionWorktree: async (id) => {
+      const binding = runtimeOf(id);
+      if (binding.kind === "local") {
+        return { sessionId: id, runtimeKind: "local", exists: false, registered: false, branchExists: false };
+      }
+      // The Host gives worktrees opaque, stable witnesses instead of local paths.
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(binding.path));
+      const checkoutIdentity = `sha256:${Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+      return {
+        sessionId: id,
+        runtimeKind: binding.kind,
+        role: "owner",
+        owner: id,
+        checkoutIdentity,
+        branch: binding.branch,
+        exists: true,
+        registered: true,
+        branchExists: true,
+        head: binding.head,
+        targetHead: "0f6c33a",
+        dirtyFiles: [],
+        statusDigest: "sha256:clean",
+        unappliedCommits: handoff(id).commits,
+      };
+    },
     RemoveSessionWorktree: async () => ({ result: { action: "removed", directoryRemoved: true, branchDeleted: true } }),
     DeleteSession: async (id) => {
       sessions = sessions.filter((item) => item.id !== id);
@@ -500,7 +560,7 @@ export function visualApp(projectOpen: boolean, withSessions = true): AppAPI {
     GetMCPConfigs: async () => visualAppStub().GetMCPConfigsScope("effective"),
     SaveMCPConfig: async () => undefined,
     DeleteMCPConfig: async () => undefined,
-    GetSubagentTree: async (id) => (id === tasks.id ? visualTaskTree() : id === session.id ? subagents : []),
+    GetSubagentTree: async (id) => ({ nodes: id === tasks.id ? visualTaskTree() : id === session.id ? subagents : [], incomplete: false }),
     GetSessionCheckpoints: async (id) => (id === session.id ? checkpoints : []),
     // Session import (ADR-0012): the running sources, the fixture list of the chosen one, its
     // previews, and an import that adds a session the thread view then opens. The imported row keeps

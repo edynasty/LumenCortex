@@ -54,7 +54,12 @@ export type ProgramDebugBreakpointResult = {
 
 export type ProgramDebugExceptionResult = { selected: string[]; supported: string[] };
 
-export type ProgramDebugFrame = { id: number; name: string; line: number; source: { name?: string; path?: string } };
+export type ProgramDebugFrame = {
+  id: number;
+  name: string;
+  line: number;
+  source: { name?: string; path?: string; outsideCheckout: boolean };
+};
 export type ProgramDebugVariable = { name: string; value: string; type: string; variablesReference: number };
 
 // One bounded inspection. `stale` reports that the reference was minted at an earlier stop, so the

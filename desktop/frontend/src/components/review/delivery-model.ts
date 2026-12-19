@@ -1,6 +1,6 @@
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import { fill } from "../../lib/i18n/fill";
-import type { ChecksInfo, GitStatus, RuntimeKind, TaskStateInfo, WorktreeConflict, WorktreeHandoffPlan, WorktreeInspection } from "../../types";
+import type { ChecksInfo, GitStatus, RuntimeKind, TaskStateInfo, WorktreeConflict, WorktreeConflictReport, WorktreeHandoffPlan, WorktreeInspection } from "../../types";
 import { checkState, type CheckStateLabels } from "../inspector/check-state";
 import { obligationLabel, type ObligationLabels } from "../inspector/task-obligation";
 import { handoffBlockedReason } from "./WorktreeHandoffCard";
@@ -43,9 +43,12 @@ export type DeliveryLabels = CheckStateLabels &
     | "deliveryBorrowed"
     | "deliveryUncertain"
     | "deliveryUnknownReason"
+    | "gitStatusIncomplete"
+    | "handoffIncomplete"
     | "deliveryWorktreeMissing"
     | "deliveryConflicts"
     | "deliveryNoConflicts"
+    | "worktreeConflictsIncomplete"
     | "deliveryConflictFiles"
     | "deliveryHandoff"
     | "deliveryHandoffReady"
@@ -76,6 +79,10 @@ export type DeliveryLabels = CheckStateLabels &
     | "handoffNoCommits"
     | "handoffOverlap"
     | "checksRequired"
+    | "checksUntrusted"
+    | "taskEvidenceUnavailable"
+    | "taskStateUnavailable"
+    | "taskStateWithdrawn"
     | "checksOptional"
     | "localRuntime"
   >;
@@ -89,7 +96,7 @@ export type DeliverySources = {
   worktree: Read<WorktreeInspection>;
   /** Read for a local session: the project checkout. */
   checkout: Read<GitStatus>;
-  conflicts: Read<WorktreeConflict[]>;
+  conflicts: Read<WorktreeConflictReport>;
   /** Read for a worktree session. */
   handoff: Read<WorktreeHandoffPlan>;
   checks: Read<ChecksInfo>;
@@ -116,7 +123,7 @@ function item<T>(
 function committed(sources: DeliverySources, labels: DeliveryLabels, present: (error: string) => string): DeliveryItem {
   if (sources.runtimeKind === "worktree") {
     return item("committed", labels.deliveryCommitted, labels.deliverySourceWorktree, sources.worktree, labels, present, (inspection) => {
-      if (inspection.role === "uncertain" || inspection.uncertain) {
+      if (inspection.role === "uncertain" || inspection.uncertain || (inspection.incomplete && inspection.role !== "borrower")) {
         return { conclusion: "unknown", text: fill(labels.deliveryUncertain, { reason: inspection.uncertain || labels.deliveryUnknownReason }) };
       }
       // A borrower's worktree belongs to another session, which delivers it. Core answers for a
@@ -131,6 +138,7 @@ function committed(sources: DeliverySources, labels: DeliveryLabels, present: (e
   }
   return item("committed", labels.deliveryCommitted, labels.deliverySourceGit, sources.checkout, labels, present, (status) => {
     const dirty = status.files.length;
+    if (status.incomplete && dirty === 0) return { conclusion: "unknown", text: labels.gitStatusIncomplete };
     return dirty ? { conclusion: "unmet", text: fill(labels.deliveryUncommittedCheckout, { n: dirty }) } : { conclusion: "met", text: labels.deliveryCommittedClean };
   });
 }
@@ -143,12 +151,15 @@ export function relevantConflicts(conflicts: WorktreeConflict[], runtimeKind: Ru
 }
 
 function conflicts(sources: DeliverySources, labels: DeliveryLabels, present: (error: string) => string): DeliveryItem {
-  return item("conflicts", labels.deliveryConflicts, labels.deliverySourceConflicts, sources.conflicts, labels, present, (all) => {
-    const mine = relevantConflicts(all, sources.runtimeKind, sources.sessionId);
-    if (!mine.length) return { conclusion: "met", text: labels.deliveryNoConflicts };
+  return item("conflicts", labels.deliveryConflicts, labels.deliverySourceConflicts, sources.conflicts, labels, present, (report) => {
+    const mine = relevantConflicts(report.conflicts, sources.runtimeKind, sources.sessionId);
+    if (!mine.length) return report.incomplete
+      ? { conclusion: "unknown", text: labels.worktreeConflictsIncomplete }
+      : { conclusion: "met", text: labels.deliveryNoConflicts };
+    const summary = fill(labels.deliveryConflictFiles, { n: mine.length });
     return {
       conclusion: "unmet",
-      text: fill(labels.deliveryConflictFiles, { n: mine.length }),
+      text: report.incomplete ? `${summary} · ${labels.worktreeConflictsIncomplete}` : summary,
       details: mine.map((conflict) => ({
         key: conflict.path,
         tone: "bad" as const,
@@ -176,12 +187,15 @@ function handoff(sources: DeliverySources, labels: DeliveryLabels, present: (err
     const commits: DeliveryDetail[] = plan.commits.map((commit) => ({ key: `c:${commit}`, tone: "muted", text: commit.slice(0, 7), title: commit, mono: true }));
     const target = plan.targetBranch || plan.targetHead?.slice(0, 7) || "HEAD";
     if (plan.canApply) return { conclusion: "met", text: fill(labels.deliveryHandoffReady, { n: plan.commits.length, target }), details: commits };
+    if (plan.blockedReason === "incomplete") return { conclusion: "unknown", text: labels.handoffIncomplete, details: commits };
     if (!plan.commits.length && !plan.sourceDirty) return { conclusion: "na", text: labels.deliveryHandoffNothing };
     const reason = handoffBlockedReason(plan, {
       sourceDirty: labels.handoffSourceDirty,
       targetDirty: labels.handoffTargetDirty,
       noCommits: labels.handoffNoCommits,
       overlap: labels.handoffOverlap,
+      incomplete: labels.handoffIncomplete,
+      precondition: labels.deliveryHandoffBlocked,
     });
     const overlap: DeliveryDetail[] = plan.overlappingFiles.map((path) => ({ key: `o:${path}`, tone: "bad", text: path, mono: true }));
     // Core's own reason may be one of its errors; a refusal without any reason still says it is refused.
@@ -202,7 +216,7 @@ function checks(sources: DeliverySources, labels: DeliveryLabels, present: (erro
         const tone: DetailTone = state.tone === "passed" ? "ok" : state.tone === "pending" ? "muted" : "bad";
         return { key: `k:${check.spec.id}`, tone, text: check.spec.id, mono: true, meta: `${check.spec.required ? labels.checksRequired : labels.checksOptional} · ${state.detail}` };
       }),
-      ...(info.warnings ?? []).map((warning, index) => ({ key: `w:${index}`, tone: "warn" as const, text: warning.message })),
+      ...(info.warningCodes?.includes("untrusted_override") ? [{ key: "w:untrusted", tone: "warn" as const, text: labels.checksUntrusted }] : []),
     ];
     if (!required.length) {
       return { conclusion: "na", text: optional ? fill(labels.deliveryChecksNoneOptional, { n: optional }) : labels.deliveryChecksNone, details, source };
@@ -219,9 +233,12 @@ function obligations(sources: DeliverySources, labels: DeliveryLabels, present: 
     return { id: "obligations", label: labels.deliveryObligations, source: labels.deliverySourceTask, conclusion: "na", text: labels.deliveryNotStarted, details: [] };
   }
   return item("obligations", labels.deliveryObligations, labels.deliverySourceTask, sources.task, labels, present, (info) => {
-    const state = info.state.resolution.state;
+    if (info.withdrawn) return { conclusion: "unknown", text: labels.taskStateWithdrawn };
+    if (info.stateUnavailable) return { conclusion: "unknown", text: labels.taskStateUnavailable };
+    const state = info.state.resolution?.state;
     if (state === "done") return { conclusion: "met", text: labels.deliveryResolvedDone };
     if (state === "dropped") return { conclusion: "na", text: labels.deliveryResolvedDropped };
+    if (info.evidenceUnavailable) return { conclusion: "unknown", text: labels.taskEvidenceUnavailable };
     if (info.evidenceError) return { conclusion: "unknown", text: fill(labels.deliveryEvidenceError, { error: present(info.evidenceError) }) };
     const left = info.obligations ?? [];
     if (!left.length) return { conclusion: "met", text: labels.deliveryObligationsNone };

@@ -30,15 +30,13 @@ export type SkillLabels = {
   deleteBody: string;
   cancel: string;
   error: string;
+  linkError: string;
   linked: string;
   readOnly: string;
   shadowedBy: string;
   overridesGlobal: string;
-  path: string;
-  root: string;
-  realPath: string;
   readOnlyNote: string;
-  /** A broken link: why no run receives it (the target follows). */
+  /** An unavailable source: the Host does not disclose its filesystem details. */
   brokenNote: string;
   /** A shadowed duplicate: why no run receives it (the winner follows). */
   shadowedNote: string;
@@ -140,13 +138,11 @@ export type ExtensionsLabels = {
   skillDeleteTitle: string;
   skillDeleteBody: string;
   skillError: string;
+  skillLinkError: string;
   skillLinked: string;
   skillReadOnly: string;
   skillShadowedBy: string;
   skillOverridesGlobal: string;
-  skillPath: string;
-  skillRoot: string;
-  skillRealPath: string;
   skillReadOnlyNote: string;
   skillBrokenNote: string;
   skillShadowedNote: string;

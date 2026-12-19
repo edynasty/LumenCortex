@@ -3,7 +3,7 @@ import type { HubCommand, HubCommandOutcome, HubEventNotice, HubTaskSpec, HubVie
 import type { ProgramDebugHost, ProgramDebugState, ProgramDebugGrant, ProgramDebugSession, ProgramDebugStart, ProgramDebugControl, ProgramBreakpoint, ProgramDebugView, ProgramDebugStop, ProgramDebugStopResult, ProgramDebugBreakpointResult, ProgramDebugExceptionResult, ProgramDebugEvaluation } from "./program-debug-types";
 import { debugDiscovery, noteProjectOpened, setDebugDiscovery } from "./debug-discovery";
 import type { EvalKernel, EvalKernelInput, EvalKernelInspection, EvalKernelResult, EvalKernelInterruptOutcome, ProcessInfo } from "./eval-kernel-types";
-import type { WriteLease, WriteLeaseRequest, EditSnapshot } from "./editing-types";
+import type { WriteLease, WriteLeaseRequest, ReleaseWriteLeaseRequest, EditSnapshot } from "./editing-types";
 import type { WorktreeVault, WorktreeVaultItem } from "./worktree-vault-types";
 import type {
   AgentCatalog,
@@ -26,6 +26,7 @@ import type {
   CheckArtifact,
   CheckResult,
   ChecksInfo,
+  CheckAcceptanceTarget,
   MCPConfigScope,
   MCPStatus,
   Message,
@@ -49,23 +50,38 @@ import type {
   SearchResult,
   RuntimeEvent,
   RuntimeEventQuery,
+  RuntimeEventSearchPage,
+  RuntimeEventSearchQuery,
   RuntimeEventPage,
   HostEventsPage,
   StopOutcome,
   RunSnapshot,
   WorkerTree,
   RuntimeEventDetails,
+  SessionContextWindow,
+  SessionVerification,
   AgentDebugSnapshot, AgentDebugCommand,
   Session,
   SessionPage,
+  SessionMembershipEntry,
+  RecoveryCapabilities,
+  RecoveryPlanEntry,
+  RecoverySubject,
+  RecoveryEffect,
+  RecoveryObservation,
+  RecoveryCurrentEffect,
+  RecoveryReadObservation,
+  RecoveryCommandRef,
+  RecoveryDecision,
   SessionPresentationResult,
   StartOutcome,
   Skill,
+  SkillContentIdentity,
   SkillScope,
   SessionRuntime,
   SessionUIPatch,
   ShellResult,
-  SubagentNode,
+  SubagentTreeView,
   ExecutionTask,
   TaskNoteEdit,
   TaskReferenceEdit,
@@ -89,14 +105,14 @@ import type {
   WorktreeApplyResult,
   WorktreeCleanup,
   WorktreeCleanupOutcome,
-  WorktreeConflict,
+  WorktreeConflictReport,
   WorktreeHandoffPlan,
   WorktreeInspection,
   DeleteSessionOutcome
 } from "../types";
 
 import { HostEventsHistoryError } from "./host-events-history-error";
-import type { HostEventsHistoryResult } from "./host-events-history-error";
+import type { HostEventsHistoryRefusal, HostEventsHistoryResult } from "./host-events-history-error";
 export type { HostEventsHistoryRefusal, HostEventsHistoryResult } from "./host-events-history-error";
 export { HostEventsHistoryError, isHostEventsHistoryError, isTerminalHostEventsHistoryError } from "./host-events-history-error";
 
@@ -107,15 +123,17 @@ export type AppAPI = {
   StartHubEvents(sessionId: string, after: string): Promise<number>;
   StopHubEvents(): Promise<void>;
   SendWorkerMessage(root: string, recipient: string, id: string, body: string): Promise<WorkerMessage>;
-  GetWorkerMessages(root: string, after: number): Promise<WorkerMessagePage>;
+  GetWorkerMessages(root: string, after: string): Promise<WorkerMessagePage>;
   QueryRuntimeEvents(query: RuntimeEventQuery): Promise<RuntimeEventPage>;
-  ResumeRuntimeEvents(query: RuntimeEventQuery): Promise<RuntimeEventPage>;
+  ResumeRuntimeEvents(query: RuntimeEventSearchQuery): Promise<RuntimeEventSearchPage & { refusal?: HostEventsHistoryRefusal }>;
   GetEventsHistory(sessionId: string, after: string, limit: number): Promise<HostEventsHistoryResult>;
   GetExecutionTimeline(query: RuntimeEventQuery): Promise<RuntimeEventPage>;
   GetRunSnapshot(sessionId: string): Promise<RunSnapshot>;
   GetWorkerTree(sessionId: string): Promise<WorkerTree>;
   GetRuntimeEventDetails(sessionId: string, eventId: string): Promise<RuntimeEventDetails>;
   GetContextGraph(sessionId: string): Promise<ContextGraphView>;
+  GetSessionContextWindow(sessionId: string): Promise<SessionContextWindow>;
+  GetVerification(sessionId: string): Promise<SessionVerification>;
   ExecutionResources(sessionId: string): Promise<ExecutionResource[]>;
   GetAgentDebugSnapshot(sessionId: string): Promise<AgentDebugSnapshot>;
   ControlAgentDebug(command: AgentDebugCommand): Promise<AgentDebugSnapshot>;
@@ -144,7 +162,7 @@ export type AppAPI = {
   CloseEvalKernel(sessionId: string, kernelId: string): Promise<void>;
   WriteLeases(): Promise<WriteLease[]>;
   AcquireWriteLease(request: WriteLeaseRequest): Promise<WriteLease>;
-  ReleaseWriteLease(request: WriteLeaseRequest): Promise<void>;
+  ReleaseWriteLease(request: ReleaseWriteLeaseRequest): Promise<void>;
   GetFileRevision(path: string): Promise<string>;
   GetEditDiff(path: string, beforeRev: string, afterRev: string): Promise<string>;
   GetEditSnapshot(): Promise<EditSnapshot>;
@@ -154,6 +172,14 @@ export type AppAPI = {
   GetState(): Promise<WorkspaceState>;
   GetHealth(): Promise<Health | null>;
   ListSessions(limit: number, pageToken: string): Promise<SessionPage>;
+  ConfirmSessionMembership(generation: number, sessionIds: string[]): Promise<SessionMembershipEntry[]>;
+  RecoveryChildCapabilityStatus(generation: number): Promise<RecoveryCapabilities>;
+  RecoveryChildPlan(generation: number, parentId: string, cursor: string): Promise<{ entries: RecoveryPlanEntry[]; next?: string }>;
+  RecoveryChildEffects(generation: number, req: RecoverySubject & { cursor: string }): Promise<{ effects: RecoveryEffect[]; next?: string }>;
+  RecoveryChildInspections(generation: number, req: RecoverySubject & { cursor: string }): Promise<{ records: RecoveryObservation[]; next?: string }>;
+  RecoveryChildInspection(generation: number, req: RecoverySubject & { recordId: string }): Promise<{ record: RecoveryObservation; current: RecoveryCurrentEffect }>;
+  RecoveryChildReadObservation(generation: number, req: RecoverySubject & { requestId: string; toolCallId: string }): Promise<RecoveryReadObservation>;
+  RecoveryChildDecision(generation: number, parentId: string, childId: string, ref: RecoveryCommandRef): Promise<RecoveryDecision>;
   GetSession(sessionId: string): Promise<Session>;
   UpdateSessionUI(sessionId: string, patch: SessionUIPatch): Promise<SessionPresentationResult>;
   CreateSession(goal: string): Promise<Session>;
@@ -165,7 +191,7 @@ export type AppAPI = {
   InspectWorktreeVault(generation: number, id: string): Promise<WorktreeVaultItem>;
   RemoveSessionWorktree(sessionId: string, cleanup: WorktreeCleanup): Promise<WorktreeCleanupOutcome>;
   DeleteSession(sessionId: string, cleanup: WorktreeCleanup): Promise<DeleteSessionOutcome>;
-  WorktreeConflicts(): Promise<WorktreeConflict[]>;
+  WorktreeConflicts(): Promise<WorktreeConflictReport>;
   WorktreeHandoffPlan(sessionId: string): Promise<WorktreeHandoffPlan>;
   ApplySessionWorktree(sessionId: string): Promise<WorktreeApplyResult>;
   PickContextFiles(): Promise<string[]>;
@@ -201,7 +227,7 @@ export type AppAPI = {
   GetSessionChecks(sessionId: string): Promise<ChecksInfo>;
   GetCheckResults(sessionId: string, beforeSeq: number, limit: number): Promise<CheckResult[] | null>;
   GetCheckArtifact(sessionId: string, hash: string): Promise<CheckArtifact>;
-  AcceptCheck(sessionId: string, checkId: string): Promise<CheckResult>;
+  AcceptCheck(sessionId: string, checkId: string, target: CheckAcceptanceTarget): Promise<CheckResult>;
   SearchText(query: string, path: string, limit: number): Promise<SearchResult>;
   SessionSearchText(sessionId: string, query: string, path: string, limit: number): Promise<SearchResult>;
   FindFiles(pattern: string, path: string, limit: number): Promise<FileResult>;
@@ -246,11 +272,11 @@ export type AppAPI = {
   StopMCP(sessionId: string, serverId: string): Promise<void>;
   GetMCPStatuses(sessionId: string): Promise<MCPStatus[]>;
   GetMCPTools(sessionId: string): Promise<MCPAgentTool[]>;
-  GetSubagentTree(parentSessionId: string): Promise<SubagentNode[]>;
+  GetSubagentTree(parentSessionId: string): Promise<SubagentTreeView>;
   GetSessionCheckpoints(sessionId: string, limit: number): Promise<SessionCheckpoint[]>;
   RefreshMCPTools(sessionId: string, serverId: string): Promise<void>;
   GetSkills(scope: SkillScope): Promise<Skill[]>;
-  GetSkillContent(scope: SkillScope, id: string): Promise<string>;
+  GetSkillContent(identity: SkillContentIdentity): Promise<string>;
   SaveSkill(scope: SkillScope, id: string, content: string): Promise<void>;
   DeleteSkill(scope: SkillScope, id: string): Promise<void>;
   SetSkillEnabled(scope: SkillScope, id: string, enabled: boolean): Promise<void>;
@@ -325,9 +351,13 @@ export const bridge = {
   startHubEvents: (sessionId: string, after = "") => api().StartHubEvents(sessionId, after),
   stopHubEvents: () => api().StopHubEvents(),
   sendWorkerMessage: (root: string, recipient: string, id: string, body: string) => api().SendWorkerMessage(root, recipient, id, body),
-  workerMessages: (root: string, after = 0) => api().GetWorkerMessages(root, after),
+  workerMessages: (root: string, after = "") => api().GetWorkerMessages(root, after),
   queryRuntimeEvents: (query: RuntimeEventQuery) => api().QueryRuntimeEvents(query),
-  resumeRuntimeEvents: (query: RuntimeEventQuery) => api().ResumeRuntimeEvents(query),
+  resumeRuntimeEvents: async (query: RuntimeEventSearchQuery): Promise<RuntimeEventSearchPage> => {
+    const result = await api().ResumeRuntimeEvents(query);
+    if (result.refusal) throw new HostEventsHistoryError(result.refusal);
+    return result;
+  },
   /**
    * One page of durable history through the Host (events.history); the timeline's search goes to
    * `resumeRuntimeEvents` instead. A refused read arrives in the result's `refusal` and is thrown as
@@ -345,6 +375,8 @@ export const bridge = {
   workerTree: (sessionId: string) => api().GetWorkerTree(sessionId),
   runtimeEventDetails: (sessionId: string, eventId: string) => api().GetRuntimeEventDetails(sessionId, eventId),
   contextGraph: (sessionId: string) => api().GetContextGraph(sessionId),
+  sessionContextWindow: (sessionId: string) => api().GetSessionContextWindow(sessionId),
+  verification: (sessionId: string) => api().GetVerification(sessionId),
   executionResources: (sessionId: string) => api().ExecutionResources(sessionId),
   // Core's supervised-process census of the session: kernels, adapters, jobs, hooks.
   processCensus: (sessionId: string) => api().ProcessCensus(sessionId),
@@ -394,6 +426,16 @@ export const bridge = {
   /** The recent-project paths that are no longer a directory on this Mac. */
   missingDirectories: (paths: string[]) => api().MissingDirectories(paths),
   listSessions: (limit = 100, pageToken = "") => api().ListSessions(limit, pageToken),
+  confirmSessionMembership: (generation: number, sessionIds: string[]) => api().ConfirmSessionMembership(generation, sessionIds),
+  recoveryChildCapabilityStatus: (generation: number) => api().RecoveryChildCapabilityStatus(generation),
+  recoveryChildPlan: (generation: number, parentId: string, cursor = "") => api().RecoveryChildPlan(generation, parentId, cursor),
+  recoveryChildEffects: (generation: number, subject: RecoverySubject, cursor = "") => api().RecoveryChildEffects(generation, { ...subject, cursor }),
+  recoveryChildInspections: (generation: number, subject: RecoverySubject, cursor = "") => api().RecoveryChildInspections(generation, { ...subject, cursor }),
+  recoveryChildInspection: (generation: number, subject: RecoverySubject, recordId: string) => api().RecoveryChildInspection(generation, { ...subject, recordId }),
+  recoveryChildReadObservation: (generation: number, subject: RecoverySubject, requestId: string, toolCallId: string) =>
+    api().RecoveryChildReadObservation(generation, { ...subject, requestId, toolCallId }),
+  recoveryChildDecision: (generation: number, parentId: string, childId: string, ref: RecoveryCommandRef) =>
+    api().RecoveryChildDecision(generation, parentId, childId, ref),
   getSession: (sessionId: string) => api().GetSession(sessionId),
   updateSessionUI: (sessionId: string, patch: SessionUIPatch) => api().UpdateSessionUI(sessionId, patch),
   createSession: (goal: string) => api().CreateSession(goal),
@@ -443,7 +485,7 @@ export const bridge = {
   sessionChecks: (sessionId: string) => api().GetSessionChecks(sessionId),
   checkResults: (sessionId: string, beforeSeq = -1, limit = 20) => api().GetCheckResults(sessionId, beforeSeq, limit),
   checkArtifact: (sessionId: string, hash: string) => api().GetCheckArtifact(sessionId, hash),
-  acceptCheck: (sessionId: string, checkId: string) => api().AcceptCheck(sessionId, checkId),
+  acceptCheck: (sessionId: string, checkId: string, target: CheckAcceptanceTarget) => api().AcceptCheck(sessionId, checkId, target),
   searchText: (query: string, path = "", limit = 200) => api().SearchText(query, path, limit),
   sessionSearchText: (sessionId: string, query: string, path = "", limit = 200) => api().SessionSearchText(sessionId, query, path, limit),
   findFiles: (pattern: string, path = "", limit = 200) => api().FindFiles(pattern, path, limit),
@@ -491,7 +533,7 @@ export const bridge = {
   mcpTools: (sessionId: string) => api().GetMCPTools(sessionId),
   refreshMCPTools: (sessionId: string, serverId: string) => api().RefreshMCPTools(sessionId, serverId),
   skills: (scope: SkillScope) => api().GetSkills(scope),
-  skillContent: (scope: SkillScope, id: string) => api().GetSkillContent(scope, id),
+  skillContent: (identity: SkillContentIdentity) => api().GetSkillContent(identity),
   saveSkill: (scope: SkillScope, id: string, content: string) => api().SaveSkill(scope, id, content),
   deleteSkill: (scope: SkillScope, id: string) => api().DeleteSkill(scope, id),
   setSkillEnabled: (scope: SkillScope, id: string, enabled: boolean) => api().SetSkillEnabled(scope, id, enabled),
@@ -557,7 +599,7 @@ export const bridge = {
   // Editing: live leases, a file's revision and the diff of a committed change.
   writeLeases: () => api().WriteLeases(),
   acquireWriteLease: (request: WriteLeaseRequest) => api().AcquireWriteLease(request),
-  releaseWriteLease: (request: WriteLeaseRequest) => api().ReleaseWriteLease(request),
+  releaseWriteLease: (request: ReleaseWriteLeaseRequest) => api().ReleaseWriteLease(request),
   fileRevision: (path: string) => api().GetFileRevision(path),
   editDiff: (path: string, beforeRev: string, afterRev: string) => api().GetEditDiff(path, beforeRev, afterRev),
   editSnapshot: () => api().GetEditSnapshot(),

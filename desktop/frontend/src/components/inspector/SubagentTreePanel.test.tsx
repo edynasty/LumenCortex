@@ -5,7 +5,7 @@ import type { SubagentNode } from "../../types";
 import { SubagentTreePanel } from "./SubagentTreePanel";
 
 const en = copy.en;
-const labels = { ...en, title: "Subagents", empty: "No subagents", imported: en.subagentImported };
+const labels = { ...en, title: "Subagents", empty: "No subagents", imported: en.subagentImported, incomplete: en.subagentTreeIncomplete, withdrawn: en.subagentWithdrawn };
 
 function node(overrides: Partial<SubagentNode> = {}): SubagentNode {
   return {
@@ -73,6 +73,22 @@ describe("SubagentTreePanel", () => {
   it("shows a status this build does not know as Core stored it", () => {
     render(<SubagentTreePanel nodes={[node({ mode: "read-only", status: "paused" })]} labels={labels} onOpenSession={vi.fn()} />);
     expect(lineOf("Scout1")).toHaveTextContent("paused");
+  });
+
+  it("does not show a complete empty tree or offer to open a withdrawn child", () => {
+    const onOpenSession = vi.fn();
+    const { rerender } = render(<SubagentTreePanel nodes={[]} incomplete labels={labels} onOpenSession={onOpenSession} />);
+    expect(screen.getByRole("status")).toHaveTextContent(labels.incomplete);
+    expect(screen.queryByText(labels.empty)).not.toBeInTheDocument();
+    rerender(<SubagentTreePanel nodes={[node({ withdrawn: true, runtime: undefined, goal: "", status: "" })]} incomplete labels={labels} onOpenSession={onOpenSession} />);
+    expect(screen.getByRole("button", { name: new RegExp(labels.withdrawn) })).toBeDisabled();
+  });
+
+  it("offers recovery for a native child but not for imported history", () => {
+    const native = node({ sessionId: "native", mode: "read-only", status: "interrupted" });
+    render(<SubagentTreePanel nodes={[node(), native]} labels={labels} onOpenSession={vi.fn()} parentId="parent-1" workspaceGeneration={7} />);
+    expect(screen.getAllByText(labels.childRecovery.title)).toHaveLength(1);
+    expect(screen.getByText(labels.childRecovery.title).closest(".subagent-tree-node")).toHaveTextContent(labels.interrupted);
   });
 
   it("opens the selected child session", () => {

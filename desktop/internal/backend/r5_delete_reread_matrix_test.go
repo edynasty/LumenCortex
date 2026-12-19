@@ -161,14 +161,14 @@ func TestR5DeleteRereadMatrixLocalToWorktree(t *testing.T) {
 		t.Fatal(err)
 	}
 	insp, err := r.InspectSessionWorktree(ctx, session.ID)
-	if err != nil || insp.Role != "" || insp.Path != "" {
+	if err != nil || insp.Role != "" || insp.CheckoutIdentity != "" {
 		t.Fatalf("local inspection = %+v, %v", insp, err)
 	}
 	identity, err := r.engine.AttachWorktree(ctx, session.ID, "HEAD")
 	if err != nil || identity.Path == "" {
 		t.Fatalf("attach path=%q err=%v", identity.Path, err)
 	}
-	r.host.embedded.SetGrants([]string{hostapi.CapSessionsRead})
+	r.host.embedded.SetGrants([]string{hostapi.CapSessionsRead, hostapi.CapFilesRead, hostapi.CapWP8WorktreesInspect})
 	t.Cleanup(func() { r.host.embedded.SetGrants(nil) })
 	wantDeleteRefusedAfterReread(t, r, session.ID, boundCleanupFromInspection(insp, "delete"), "local -> worktree")
 	if !exists(identity.Path) {
@@ -199,7 +199,7 @@ func TestR5DeleteRereadMatrixGrantRevokedAndEveryDeleteNeedsItsOwnRead(t *testin
 	ctx := context.Background()
 	rereadForDelete(t, r, session.ID)
 	dispatched := newDispatchCounter(r)
-	r.host.embedded.SetGrants([]string{hostapi.CapSessionsRead})
+	r.host.embedded.SetGrants([]string{hostapi.CapSessionsRead, hostapi.CapFilesRead, hostapi.CapWP8WorktreesInspect})
 	t.Cleanup(func() { r.host.embedded.SetGrants(nil) })
 
 	out, err := r.DeleteSessionBound(ctx, session.ID, keepBranchDelete(insp))

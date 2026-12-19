@@ -73,12 +73,12 @@ describe("WorktreeCleanupDialog", () => {
     expect(onCompleted).not.toHaveBeenCalled();
   });
 
-  it("after a stale refusal, shows Core's fresh state and binds the next discard to it", async () => {
+  it("after a stale Embedded refusal, reads the Host witness and binds the next discard to it", async () => {
     const user = userEvent.setup();
     const fresh: WorktreeInspection = { ...dirty, statusDigest: "digest-2", dirtyFiles: ["draft.txt", "newer.txt"] };
-    mocks.inspectSessionWorktree.mockResolvedValue(dirty);
+    mocks.inspectSessionWorktree.mockResolvedValueOnce(dirty).mockResolvedValue(fresh);
     mocks.removeSessionWorktree
-      .mockResolvedValueOnce({ refusal: { code: "stale", message: "changed", inspection: fresh } })
+      .mockResolvedValueOnce({ refusal: { code: "stale", message: "changed", inspection: { ...dirty, statusDigest: "advisory-not-confirmed" } } })
       .mockResolvedValueOnce({ result: { action: "removed", discarded: true } });
     const onCompleted = vi.fn();
     render(<WorktreeCleanupDialog target={{ mode: "remove", sessionId: "s1" }} labels={labels} onClose={vi.fn()} onCompleted={onCompleted} />);
@@ -86,7 +86,8 @@ describe("WorktreeCleanupDialog", () => {
     await user.click(await screen.findByRole("button", { name: labels.worktreeDiscard }));
     expect(mocks.removeSessionWorktree).toHaveBeenLastCalledWith("s1", { discard: { expectHead: "head-1", expectStatusDigest: "digest-1" } });
     expect(await screen.findByText(labels.worktreeRefusalChanged)).toBeInTheDocument();
-    expect(screen.getByText("newer.txt")).toBeInTheDocument();
+    expect(await screen.findByText("newer.txt")).toBeInTheDocument();
+    expect(mocks.inspectSessionWorktree).toHaveBeenCalledTimes(2);
     expect(onCompleted).not.toHaveBeenCalled();
 
     await user.click(screen.getByRole("button", { name: labels.worktreeDiscard }));

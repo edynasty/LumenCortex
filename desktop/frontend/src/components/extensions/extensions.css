@@ -66,7 +66,6 @@
 .skill-row.is-blocked .run-dot { background: var(--fg-4); }
 
 .skill-description { margin: 0; font-size: var(--text-xs); color: var(--fg-2); line-height: 1.5; }
-.skill-paths dd { overflow-wrap: anywhere; }
 
 /* Fields and the select fill their form column. */
 .extensions-editor .input, .extensions-editor .desktop-select-trigger { width: 100%; }

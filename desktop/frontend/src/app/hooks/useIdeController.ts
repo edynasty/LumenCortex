@@ -40,17 +40,18 @@ export function recentFiles(ide: IdeState): string[] {
 
 type Input = {
   workspace: string;
+  checkoutUnavailable: string;
   workbenchState: WorkbenchState;
   onError: (message: string) => void;
   /** ⌘L: quotes the editor selection into the Agent panel (the editor head's Ask Agent button runs it too). */
   onAskAgent?: () => boolean;
 };
 
-export function useIdeController({ workspace, workbenchState, onError, onAskAgent }: Input) {
+export function useIdeController({ workspace, checkoutUnavailable, workbenchState, onError, onAskAgent }: Input) {
   const ide = workbenchState.ide;
   const inFront = workbenchState.mode === "ide";
   const [layout, setLayout] = useLayoutPreference("ide");
-  const tether = useTether(workspace, tetherIntent(ide.tether));
+  const tether = useTether(workspace, tetherIntent(ide.tether), checkoutUnavailable);
   // The workbench state belongs to the project it was loaded for, and the render that first sees a new
   // project still carries the previous one (useWorkbenchRoute loads the store in a layout effect, after
   // this render). Until the store holds this project the IDE works on the project checkout: no read and

@@ -119,7 +119,7 @@ export function ScmWorktreeView({ session, runtime, inspection, labels, onOpenTh
                   onCleanupWorktree({
                     mode: "remove",
                     sessionId: session.id,
-                    checkoutPath: runtime.kind === "worktree" ? runtime.path : undefined,
+                    checkoutIdentity: inspection?.checkoutIdentity,
                   });
                 }}
               >
@@ -156,6 +156,8 @@ export function ScmWorktreeView({ session, runtime, inspection, labels, onOpenTh
           targetDirty: labels.handoffTargetDirty,
           noCommits: labels.handoffNoCommits,
           overlap: labels.handoffOverlap,
+          incomplete: labels.handoffIncomplete,
+          precondition: labels.deliveryHandoffBlocked,
           apply: labels.handoffApply,
           refresh: labels.handoffRefresh,
           confirmTitle: labels.handoffConfirmTitle,

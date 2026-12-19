@@ -30,8 +30,7 @@ const worktreeSession: Session = {
   runtime: { kind: "worktree", branch: "lumencortex/s-wt" },
 };
 
-/** Core's GetSessionRuntime answer for s-wt: the checkout path and base its row does not carry. */
-const worktreeRuntime = { kind: "worktree" as const, path: "/demo/.lumencortex-worktrees/s-wt", branch: "lumencortex/s-wt", base: "main", head: "98ab42f" };
+const worktreeRuntime = { kind: "worktree" as const, path: "", branch: "lumencortex/s-wt", base: "main", head: "98ab42f" };
 
 const localSession: Session = {
   id: "s-local",
@@ -86,7 +85,7 @@ beforeEach(() => {
   mocks.sessionRuntime.mockResolvedValue(worktreeRuntime);
   mocks.sessionGitStatus.mockResolvedValue({ files: mainFiles });
   mocks.sessionGitDiff.mockResolvedValue({ path: "docs/architecture.md", content: "@@ -1 +1 @@\n-old\n+new", bytes: 30, truncated: false, staged: false });
-  mocks.worktreeConflicts.mockResolvedValue([]);
+  mocks.worktreeConflicts.mockResolvedValue({ conflicts: [], incomplete: false });
   mocks.worktreeHandoffPlan.mockResolvedValue(plan);
   mocks.applySessionWorktree.mockResolvedValue({ plan, action: { output: "Fast-forwarded main to 98ab42f", truncated: false }, targetHead: "98ab42f" });
 });
@@ -118,6 +117,15 @@ function Host({ enabled = true, checkout = "main", onSelectCheckout = vi.fn() }:
 }
 
 describe("useSourceControlPage", () => {
+  it("does not present an empty partial status as clean", async () => {
+    mocks.gitStatus.mockResolvedValue({ files: [], incomplete: true });
+    mocks.worktreeConflicts.mockResolvedValue({ conflicts: [], incomplete: true });
+    render(<Host checkout="main" />);
+    expect(await screen.findByText(labels.gitStatusIncomplete)).toBeInTheDocument();
+    expect(await screen.findByText(labels.worktreeConflictsIncomplete)).toBeInTheDocument();
+    expect(screen.queryByText(labels.noChanges)).not.toBeInTheDocument();
+  });
+
   it("lists Core's files for the main checkout", async () => {
     render(<Host checkout="main" />);
 

@@ -47,13 +47,11 @@ const labels: SkillLabels = {
   deleteBody: "Delete it",
   cancel: "Cancel",
   error: "Skill error",
+  linkError: copy.en.skillLinkError,
   linked: "Link",
   readOnly: "Read-only",
   shadowedBy: "Shadowed by",
   overridesGlobal: "Overrides global",
-  path: "Path",
-  root: "Root",
-  realPath: "Real path",
   readOnlyNote: "LumenCortex never modifies this skill.",
   brokenNote: "The link target does not exist.",
   shadowedNote: "A higher-priority source wins.",
@@ -62,77 +60,78 @@ const labels: SkillLabels = {
   select: "Select a skill to see its details",
 };
 
-const lcGlobal: Skill = {
+// The Host always sends linked, readOnly and overridden; each row names only the true ones.
+const skill = (row: Omit<Skill, "linked" | "readOnly" | "overridden"> & Partial<Skill>): Skill => ({
+  linked: false,
+  readOnly: false,
+  overridden: false,
+  ...row,
+});
+
+const lcGlobal = skill({
   id: "go-runtime",
   name: "Go Runtime",
   description: "Backend runtime rules",
   scope: "global",
   source: "lumencortex",
-  root: "/home/.config/lumencortex/skills",
-  path: "/home/.config/lumencortex/skills/go-runtime/SKILL.md",
+  basis: "global-basis",
   enabled: true,
-};
+});
 
-const agentsLinked: Skill = {
+const agentsLinked = skill({
   id: "company-deploy",
   name: "Company deploy",
   scope: "global",
   source: "agents",
-  root: "/home/.agents/skills",
-  path: "/home/.agents/skills/company-deploy/SKILL.md",
+  basis: "global-basis",
   linked: true,
-  realPath: "/home/src/shared-skills/company-deploy",
   readOnly: true,
   enabled: true,
-};
+});
 
-const claudeDuplicate: Skill = {
+const claudeDuplicate = skill({
   id: "go-runtime",
   name: "Go Runtime (Claude)",
   scope: "global",
   source: "claude",
-  root: "/home/.claude/skills",
-  path: "/home/.claude/skills/go-runtime/SKILL.md",
+  basis: "global-basis",
   readOnly: true,
   enabled: true,
   shadowedBy: "global:lumencortex",
-};
+});
 
-const brokenLink: Skill = {
+const brokenLink = skill({
   id: "design-review",
   name: "Design review",
   scope: "global",
   source: "agents",
-  root: "/home/.agents/skills",
-  path: "/home/.agents/skills/design-review/SKILL.md",
+  basis: "global-basis",
   linked: true,
   readOnly: true,
   enabled: true,
-  error: "broken link: /home/src/design-review",
-};
+  error: "SKILL_SOURCE_UNAVAILABLE",
+});
 
-const projectOwned: Skill = {
+const projectOwned = skill({
   id: "frontend-desktop",
   name: "Desktop UI (project)",
   description: "This repository's desktop rules",
   scope: "project",
   source: "lumencortex",
-  root: "/repo/.lumencortex/skills",
-  path: "/repo/.lumencortex/skills/frontend-desktop/SKILL.md",
+  basis: "project-basis",
   enabled: true,
   overridden: true,
-};
+});
 
-const projectClaude: Skill = {
+const projectClaude = skill({
   id: "docs-style",
   name: "Docs style",
   scope: "project",
   source: "claude",
-  root: "/repo/.claude/skills",
-  path: "/repo/.claude/skills/docs-style/SKILL.md",
+  basis: "project-basis",
   readOnly: true,
   enabled: true,
-};
+});
 
 function setupScopes(options: { global?: Skill[]; project?: Skill[]; effective?: Skill[] }) {
   const global = options.global ?? [];
@@ -171,7 +170,7 @@ describe("SkillsPanel", () => {
     mocks.setSkillEnabled.mockResolvedValue(undefined);
   });
 
-  it("shows each skill's source, scope and link badges with the resolved path", async () => {
+  it("shows each skill's source, scope and link badges without a physical target", async () => {
     renderPanel();
     await showScope("Global");
 
@@ -180,7 +179,7 @@ describe("SkillsPanel", () => {
     expect(within(linked).getByText("Link")).toBeInTheDocument();
     expect(within(linked).getByText("Read-only")).toBeInTheDocument();
     expect(within(linked).getByText("Global")).toBeInTheDocument();
-    expect(within(linked).getByTitle("/home/src/shared-skills/company-deploy")).toBeInTheDocument();
+    expect(within(linked).queryByTitle(/shared-skills/)).not.toBeInTheDocument();
 
     const owned = screen.getByRole("button", { name: /Go Runtime/ });
     expect(within(owned).getByText("LumenCortex")).toBeInTheDocument();
@@ -203,27 +202,27 @@ describe("SkillsPanel", () => {
     expect(shadowed).toHaveAttribute("aria-current", "true");
     expect(screen.getByRole("button", { name: /^Go Runtime\b(?! \(Claude\))/ })).not.toHaveAttribute("aria-current");
     expect(await screen.findByRole("alert")).toHaveTextContent("A higher-priority source wins.");
-    expect(screen.getByText("/home/.claude/skills/go-runtime/SKILL.md")).toBeInTheDocument();
     expect(screen.queryByLabelText("SKILL.md content")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Enabled" })).not.toBeInTheDocument();
     expect(mocks.skillContent.mock.calls.length).toBe(before);
   });
 
-  it("opens a broken link for its path and target, never for a body", async () => {
-    setupScopes({ global: [lcGlobal, brokenLink] });
+  it("distinguishes an unavailable link from other source errors without exposing a path or fetching its body", async () => {
+    const unavailable = { ...brokenLink, id: "offline", name: "Offline source", linked: false };
+    setupScopes({ global: [lcGlobal, brokenLink, unavailable] });
     renderPanel();
     await showScope("Global");
 
     const row = await screen.findByRole("button", { name: /Design review/ });
-    expect(row).toHaveTextContent("broken link: /home/src/design-review");
+    expect(row).toHaveTextContent("Unavailable or broken link");
+    expect(screen.getByRole("button", { name: /Offline source/ })).toHaveTextContent(labels.error);
 
     await userEvent.setup().click(row);
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("The link target does not exist.");
-    expect(alert).toHaveTextContent("broken link: /home/src/design-review");
-    expect(screen.getByText("/home/.agents/skills/design-review/SKILL.md")).toBeInTheDocument();
+    expect(alert).toHaveTextContent(labels.brokenNote);
+    expect(screen.queryByText(/\.agents\/skills\/design-review/)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Save as LumenCortex copy" })).not.toBeInTheDocument();
-    expect(mocks.skillContent).not.toHaveBeenCalledWith("global", "design-review");
+    expect(mocks.skillContent).not.toHaveBeenCalledWith(expect.objectContaining({ id: "design-review" }));
   });
 
   it("toggles a read-only skill and offers no delete or edit", async () => {
@@ -232,6 +231,7 @@ describe("SkillsPanel", () => {
     await showScope("Global");
 
     const editor = await screen.findByLabelText("SKILL.md content");
+    expect(mocks.skillContent).toHaveBeenCalledWith({ catalogScope: "global", skillScope: "global", source: "agents", id: "company-deploy", basis: "global-basis" });
     expect(editor).toHaveAttribute("readonly");
     expect(screen.queryByRole("button", { name: "Delete" })).not.toBeInTheDocument();
 

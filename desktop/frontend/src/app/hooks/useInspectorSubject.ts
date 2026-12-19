@@ -17,10 +17,10 @@ export function inspectorSubject(pin: string, frontSessionId: string, sessions: 
 /** The run events after which a pinned session's subagents and checkpoints are read again: the same as the thread in front's. */
 const REREAD = new Set(["subagent.spawned", "subagent.event", "subagent.stopped"]);
 
-type Front = { subagents: SubagentNode[]; checkpoints: SessionCheckpoint[] };
-type Loaded = { sessionId: string; subagents: SubagentNode[]; checkpoints: SessionCheckpoint[] };
+type Front = { subagents: SubagentNode[]; subagentsIncomplete: boolean; checkpoints: SessionCheckpoint[] };
+type Loaded = Front & { sessionId: string };
 
-const NONE: Loaded = { sessionId: "", subagents: [], checkpoints: [] };
+const NONE: Loaded = { sessionId: "", subagents: [], subagentsIncomplete: false, checkpoints: [] };
 
 /** What the inspector shows. `elsewhere`: pinned to a session other than the one in front. */
 export type InspectorSubject = {
@@ -29,6 +29,7 @@ export type InspectorSubject = {
   pinned: boolean;
   elsewhere: boolean;
   subagents: SubagentNode[];
+  subagentsIncomplete: boolean;
   checkpoints: SessionCheckpoint[];
 };
 
@@ -44,11 +45,15 @@ export function useInspectorSubject(input: { pin: string; frontSessionId: string
   target.current = elsewhere ? sessionId : "";
 
   const read = useCallback((id: string) => {
-    Promise.all([bridge.subagentTree(id), bridge.sessionCheckpoints(id, 20)])
-      .then(([subagents, checkpoints]) => {
-        if (target.current === id) setLoaded({ sessionId: id, subagents, checkpoints });
-      })
-      .catch(() => undefined);
+    void Promise.allSettled([bridge.subagentTree(id), bridge.sessionCheckpoints(id, 20)]).then(([tree, checkpoints]) => {
+      if (target.current !== id) return;
+      setLoaded({
+        sessionId: id,
+        subagents: tree.status === "fulfilled" ? tree.value.nodes : NONE.subagents,
+        subagentsIncomplete: tree.status === "rejected" || tree.value.incomplete,
+        checkpoints: checkpoints.status === "fulfilled" ? checkpoints.value : NONE.checkpoints,
+      });
+    });
   }, []);
 
   useEffect(() => {
@@ -62,5 +67,5 @@ export function useInspectorSubject(input: { pin: string; frontSessionId: string
 
   // Until its own data has arrived, a pinned session shows none rather than the previous subject's.
   const own = elsewhere ? (loaded.sessionId === sessionId ? loaded : NONE) : input.front;
-  return { sessionId, pinned, elsewhere, subagents: own.subagents, checkpoints: own.checkpoints, handleRuntimeEvent };
+  return { sessionId, pinned, elsewhere, subagents: own.subagents, subagentsIncomplete: own.subagentsIncomplete, checkpoints: own.checkpoints, handleRuntimeEvent };
 }

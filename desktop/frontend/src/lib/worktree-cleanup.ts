@@ -10,14 +10,14 @@ export type WorktreeCleanupTarget = {
   sessionId: string;
   workspace?: string;
   workspaceGen?: number;
-  checkoutPath?: string;
+  checkoutIdentity?: string;
 };
 
 export type InspectedWorktreeOwner = {
   workspace: string;
   workspaceGen?: number;
   sessionId: string;
-  checkoutPath: string;
+  checkoutIdentity: string;
   inspectionToken: string;
   /** Core's role for the inspected target ("" for a session without a worktree). */
   role?: WorktreeInspection["role"];
@@ -65,7 +65,7 @@ export const cleanupDependentReason: Record<SessionDependent["reason"], keyof Ap
 };
 
 /**
- * Attaches Desktop's immutable target-owner binding (workspace, generation, checkoutPath,
+ * Attaches Desktop's immutable target-owner binding (workspace, generation, checkoutIdentity,
  * operation, inspectionToken) to a WorktreeCleanup payload whenever owner metadata is present
  * (always true for real Core InspectSessionWorktree and workspace-scoped dialogs, R3-SOL-07).
  *
@@ -86,14 +86,14 @@ export function buildBoundWorktreeCleanup(
     boundWorkspace ||
     (boundGen !== undefined && boundGen !== 0) ||
     inspected.inspectionToken ||
-    target.checkoutPath !== undefined,
+    target.checkoutIdentity !== undefined,
   );
   if (!hasBinding) return base;
   return {
     ...base,
     ...(boundWorkspace ? { expectedWorkspace: boundWorkspace } : {}),
     ...(boundGen !== undefined ? { expectedWorkspaceGeneration: boundGen } : {}),
-    expectedCheckoutPath: inspected.checkoutPath,
+    expectedCheckoutIdentity: inspected.checkoutIdentity,
     expectedOperation: mode,
     ...(inspected.inspectionToken ? { inspectionToken: inspected.inspectionToken } : {}),
     ...(inspected.head ? { expectedHead: inspected.head } : {}),
@@ -112,6 +112,7 @@ export function discardAllowedForRole(role: WorktreeInspection["role"] | undefin
 // user is shown, so newer work refuses it as stale instead of being destroyed.
 export function worktreeCleanupChoices(inspection: WorktreeInspection, mode: WorktreeCleanupMode): WorktreeCleanupChoice[] {
   const role = inspection.role || "";
+  if (inspection.incomplete && (role === "owner" || !role)) return [];
   if (role === "") return mode === "delete" ? [{ kind: "default", cleanup: {} }] : [];
   if (role === "borrower") return [{ kind: "default", cleanup: {} }];
   if (role === "uncertain") return [{ kind: "keepBranch", cleanup: { keepBranch: true } }];
@@ -123,10 +124,10 @@ export function worktreeCleanupChoices(inspection: WorktreeInspection, mode: Wor
 
   const choices: WorktreeCleanupChoice[] = [];
   if (!dirty) choices.push({ kind: "keepBranch", cleanup: { keepBranch: true } });
-  if (inspection.head && discardAllowedForRole(role)) {
+  if (inspection.head && inspection.statusDigest && discardAllowedForRole(role)) {
     choices.push({
       kind: "discard",
-      cleanup: { discard: { expectHead: inspection.head, expectStatusDigest: inspection.statusDigest ?? "" } },
+      cleanup: { discard: { expectHead: inspection.head, expectStatusDigest: inspection.statusDigest } },
     });
   }
   return choices;

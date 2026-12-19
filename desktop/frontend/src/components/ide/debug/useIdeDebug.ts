@@ -12,7 +12,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { bridge } from "../../../lib/bridge";
 import { useDebugDiscovery, useProjectOpens } from "../../../lib/debug-discovery";
 import type { AppCopy } from "../../../lib/i18n/app-copy";
-import { MAX_CHECKOUT_BREAKPOINTS, MAX_FILE_BREAKPOINTS, toggleBreakpoint, useBreakpoints } from "../../../lib/program-breakpoints";
+import { debugCheckoutKey, MAX_CHECKOUT_BREAKPOINTS, MAX_FILE_BREAKPOINTS, toggleBreakpoint, useBreakpoints } from "../../../lib/program-breakpoints";
 import type { ProgramDebugHost } from "../../../lib/program-debug-types";
 import { sessionRuntime } from "../../../lib/session-runtime";
 import { sessionUI } from "../../../lib/session-ui";
@@ -20,7 +20,7 @@ import type { Session } from "../../../types";
 import type { Checkout } from "../../../workbench/store/types";
 import { fill } from "../../../lib/i18n/fill";
 import type { BreakpointMark, DebugMarks, FrameMark } from "../code/engine";
-import { breakpointStatus, checkoutRoot, debugHost, inCheckout, isBroken, isGone, MAX_DEBUG_SESSIONS, splitArgs } from "./debug-model";
+import { breakpointStatus, debugHost, framePath, isBroken, isGone, MAX_DEBUG_SESSIONS, splitArgs } from "./debug-model";
 import { coreErrorText } from "./debug-copy";
 import { lastLaunch } from "./launch-memory";
 import { useDebugConsole } from "./useDebugConsole";
@@ -82,10 +82,10 @@ export function useIdeDebug({ workspace, checkout, chatActive, sessions, inFront
   const hostId = host.kind === "session" && config?.source ? host.sessionId : "";
   const hostSession = host.kind === "session" ? sessions.find((session) => session.id === host.sessionId) : undefined;
   const hostTitle = hostSession ? sessionUI(hostSession).title : host.kind === "session" ? host.sessionId.slice(0, 8) : "";
-  const root = checkoutRoot(workspace, checkout);
-  const debug = useProgramDebug({ host: hostId, opened: opens, root, labels });
+  const storageKey = debugCheckoutKey(workspace, checkout.key);
+  const debug = useProgramDebug({ host: hostId, opened: opens, root: storageKey, labels });
   const inspection = useDebugInspection(hostId, debug.selected);
-  const breakpoints = useBreakpoints(root);
+  const breakpoints = useBreakpoints(storageKey);
   const debugConsole = useDebugConsole({
     host: hostId, session: debug.selected, inspection, labels,
     codeGranted: Boolean(debug.selected && debug.runsCode(debug.selected)),
@@ -112,15 +112,15 @@ export function useIdeDebug({ workspace, checkout, chatActive, sessions, inFront
     if (!stopKey) return NO_FRAMES;
     const lines: PausedLine[] = [];
     const top = view.frames[view.stoppedThread]?.[0];
-    const topPath = inCheckout(root, top?.source.path);
+    const topPath = framePath(top?.source);
     if (top && topPath) lines.push({ path: topPath, line: top.line, kind: "top" });
     if (view.frameId !== undefined && view.frameId !== top?.id) {
       const frame = view.frames[view.threadId]?.find((item) => item.id === view.frameId);
-      const path = inCheckout(root, frame?.source.path);
+      const path = framePath(frame?.source);
       if (frame && path) lines.push({ path, line: frame.line, kind: "selected" });
     }
     return lines;
-  }, [stopKey, view, root]);
+  }, [stopKey, view]);
   const frameKey = stopKey ? `${stopKey}:${view.threadId}:${view.frameId ?? ""}` : "";
 
   // A new stop opens the top frame's file at its line, once; a frame outside the checkout opens nothing.
@@ -166,7 +166,7 @@ export function useIdeDebug({ workspace, checkout, chatActive, sessions, inFront
     host,
     hostId,
     hostTitle,
-    root,
+    storageKey,
     /** Core's debug sessions under the host and the actions on them. */
     program: debug,
     inspection,
@@ -189,7 +189,7 @@ export function useIdeDebug({ workspace, checkout, chatActive, sessions, inFront
         void debug.command("continue");
         return true;
       }
-      const form = lastLaunch(root);
+      const form = lastLaunch(storageKey);
       const adapter = config?.adapters.find((item) => item.id === form.adapter && item.available);
       const args = splitArgs(form.args);
       const program = form.program.trim();
@@ -220,7 +220,7 @@ export function useIdeDebug({ workspace, checkout, chatActive, sessions, inFront
     },
     /** F9 and the gutter: a breakpoint on the line of a checkout file, added or removed. */
     toggleBreakpointAt: (path: string, line: number) => {
-      if (toggleBreakpoint(root, path, line)) return;
+      if (!storageKey || toggleBreakpoint(storageKey, path, line)) return;
       onError(fill(labels.rdBpLimit, { file: MAX_FILE_BREAKPOINTS, total: MAX_CHECKOUT_BREAKPOINTS }));
     },
   };

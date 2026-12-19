@@ -44,7 +44,7 @@ func TestR5DeleteRefusesChangedCheckoutBeforeDispatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	old, err := r.InspectSessionWorktree(ctx, session.ID)
-	if err != nil || old.Path != "" || old.InspectionToken == "" {
+	if err != nil || old.CheckoutIdentity != "" || old.InspectionToken == "" {
 		t.Fatalf("local inspection = %+v, %v", old, err)
 	}
 	// A legitimate public Core change under the same workspace owner: the session gains a worktree
@@ -56,7 +56,7 @@ func TestR5DeleteRefusesChangedCheckoutBeforeDispatch(t *testing.T) {
 	dispatched := newDispatchCounter(r)
 	// Withhold the delete grant: the correct path stops before dispatch; a wrong path would reach the
 	// Host and be refused there, which the dispatch count exposes.
-	r.host.embedded.SetGrants([]string{hostapi.CapSessionsRead})
+	r.host.embedded.SetGrants([]string{hostapi.CapSessionsRead, hostapi.CapFilesRead, hostapi.CapWP8WorktreesInspect})
 	t.Cleanup(func() { r.host.embedded.SetGrants(nil) })
 
 	{
@@ -73,7 +73,7 @@ func TestR5DeleteRefusesChangedCheckoutBeforeDispatch(t *testing.T) {
 	// A fresh inspection is the current target: it reaches the granted boundary exactly once, and the
 	// withheld grant (not a Desktop guess) is what refuses the deletion.
 	fresh, err := r.InspectSessionWorktree(ctx, session.ID)
-	if err != nil || fresh.Path != identity.Path {
+	if err != nil || fresh.CheckoutIdentity == "" || fresh.Path != "" {
 		t.Fatalf("read after refusal: inspection=%+v err=%v", fresh, err)
 	}
 	rereadForDelete(t, r, session.ID)
@@ -149,7 +149,7 @@ func TestR5DeleteRequiresInspectedHeadAndDigestForOwnerRemoval(t *testing.T) {
 	useConfigDir(t)
 	r, _ := worktreeRuntime(t)
 	ctx := context.Background()
-	session, _ := worktreeSession(t, r, "owner removal binding")
+	session, identity := worktreeSession(t, r, "owner removal binding")
 	insp, err := r.InspectSessionWorktree(ctx, session.ID)
 	if err != nil || insp.Role != lcx.WorktreeOwner || !insp.Exists || insp.Head == "" {
 		t.Fatalf("owner inspection = %+v, %v", insp, err)
@@ -159,7 +159,7 @@ func TestR5DeleteRequiresInspectedHeadAndDigestForOwnerRemoval(t *testing.T) {
 	unboundIdentity := WorktreeCleanup{
 		ExpectedWorkspace:           insp.Workspace,
 		ExpectedWorkspaceGeneration: insp.WorkspaceGeneration,
-		ExpectedCheckoutPath:        insp.Path,
+		ExpectedCheckoutIdentity:    insp.CheckoutIdentity,
 		ExpectedOperation:           "delete",
 		InspectionToken:             insp.InspectionToken,
 	}
@@ -180,8 +180,8 @@ func TestR5DeleteRequiresInspectedHeadAndDigestForOwnerRemoval(t *testing.T) {
 			t.Fatalf("owner removal with another digest dispatched %d times, want 0", dispatched.Load())
 		}
 	}
-	if _, err := r.GetSession(ctx, session.ID); err != nil || !exists(insp.Path) {
-		t.Fatalf("refusals changed the fixture: session err=%v checkout exists=%v", err, exists(insp.Path))
+	if _, err := r.GetSession(ctx, session.ID); err != nil || !exists(identity.Path) {
+		t.Fatalf("refusals changed the fixture: session err=%v checkout exists=%v", err, exists(identity.Path))
 	}
 
 	// Valid user confirmation reaches Core, which still refuses to move the checkout.
@@ -189,7 +189,7 @@ func TestR5DeleteRequiresInspectedHeadAndDigestForOwnerRemoval(t *testing.T) {
 	valid.ExpectedHead = insp.Head
 	valid.ExpectedStatusDigest = insp.StatusDigest
 	rereadForDelete(t, r, session.ID)
-	if out, err := r.DeleteSession(ctx, session.ID, valid); err != nil || out.Result != nil || out.Refusal == nil || out.Refusal.Code != WorktreeRefusalAutoMoveUnsupported || !exists(insp.Path) {
+	if out, err := r.DeleteSession(ctx, session.ID, valid); err != nil || out.Result != nil || out.Refusal == nil || out.Refusal.Code != WorktreeRefusalAutoMoveUnsupported || !exists(identity.Path) {
 		t.Fatalf("valid bound Delete = %+v, %v", out, err)
 	}
 	if dispatched.Load() != 1 {
@@ -236,7 +236,7 @@ func TestR5RemoveRefusesLocalToWorktreeDriftBeforeDispatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	insp, err := r.InspectSessionWorktree(ctx, session.ID)
-	if err != nil || insp.Path != "" {
+	if err != nil || insp.CheckoutIdentity != "" {
 		t.Fatalf("local inspection = %+v, %v", insp, err)
 	}
 	identity, err := r.engine.AttachWorktree(ctx, session.ID, "HEAD")
@@ -333,8 +333,8 @@ func TestR5RefusesOperationMismatchBeforeDispatch(t *testing.T) {
 // known branch change is always a different target. An unprovable branch fails closed only where the
 // action can touch the checkout (an owner removal); a borrower or uncertain binding touches no disk.
 func TestR5DeleteRuntimeDriftComparesHostBranch(t *testing.T) {
-	owner := lcx.WorktreeInspection{Role: lcx.WorktreeOwner, Path: "/managed/session_a", Branch: "lumencortex/a"}
-	borrower := lcx.WorktreeInspection{Role: lcx.WorktreeBorrower, Path: "/managed/session_a", Branch: "lumencortex/a"}
+	owner := lcx.WorktreeInspection{RuntimeKind: lcx.RuntimeWorktree, Role: lcx.WorktreeOwner, Branch: "lumencortex/a"}
+	borrower := lcx.WorktreeInspection{RuntimeKind: lcx.RuntimeWorktree, Role: lcx.WorktreeBorrower, Branch: "lumencortex/a"}
 	cases := []struct {
 		name      string
 		inspected lcx.WorktreeInspection
@@ -344,7 +344,7 @@ func TestR5DeleteRuntimeDriftComparesHostBranch(t *testing.T) {
 		{"owner on the inspected branch", owner, &SessionRuntimeRecord{Kind: lcx.RuntimeWorktree, Branch: owner.Branch}, false},
 		{"owner re-bound to another branch", owner, &SessionRuntimeRecord{Kind: lcx.RuntimeWorktree, Branch: "lumencortex/b"}, true},
 		{"owner branch unprovable", owner, &SessionRuntimeRecord{Kind: lcx.RuntimeWorktree}, true},
-		{"owner branch missing from the inspection", lcx.WorktreeInspection{Role: lcx.WorktreeOwner, Path: "/managed/session_a"}, &SessionRuntimeRecord{Kind: lcx.RuntimeWorktree, Branch: "lumencortex/a"}, true},
+		{"owner branch missing from the inspection", lcx.WorktreeInspection{RuntimeKind: lcx.RuntimeWorktree, Role: lcx.WorktreeOwner}, &SessionRuntimeRecord{Kind: lcx.RuntimeWorktree, Branch: "lumencortex/a"}, true},
 		{"local target stays local", lcx.WorktreeInspection{}, &SessionRuntimeRecord{Kind: lcx.RuntimeLocal}, false},
 		{"local target became a worktree", lcx.WorktreeInspection{}, &SessionRuntimeRecord{Kind: lcx.RuntimeWorktree, Branch: "lumencortex/a"}, true},
 		{"worktree target became local", owner, &SessionRuntimeRecord{Kind: lcx.RuntimeLocal}, true},
@@ -391,27 +391,13 @@ func TestR5DeleteRefusesHostBranchNotNamedByInspectionBeforeDispatch(t *testing.
 	r.mu.RLock()
 	pin := workspacePin{generation: r.generation, workspace: r.workspace, engine: r.engine, host: r.host}
 	r.mu.RUnlock()
-	otherBranch := lcx.WorktreeInspection{
-		SessionID:        insp.SessionID,
-		Role:             insp.Role,
-		Owner:            insp.Owner,
-		Path:             insp.Path,
-		Branch:           identity.Branch + "-rebound",
-		Exists:           insp.Exists,
-		Registered:       insp.Registered,
-		BranchExists:     insp.BranchExists,
-		Head:             insp.Head,
-		TargetHead:       insp.TargetHead,
-		DirtyFiles:       insp.DirtyFiles,
-		IgnoredFiles:     insp.IgnoredFiles,
-		StatusDigest:     insp.StatusDigest,
-		UnappliedCommits: insp.UnappliedCommits,
-	}
+	otherBranch := insp
+	otherBranch.Branch = identity.Branch + "-rebound"
 	token := r.bindWorktreeInspection(pin, session.ID, otherBranch, r.worktreeObservationMark()).InspectionToken
 	cleanup := boundCleanupFromInspection(insp, "delete")
 	cleanup.InspectionToken = token
 	dispatched := newDispatchCounter(r)
-	r.host.embedded.SetGrants([]string{hostapi.CapSessionsRead})
+	r.host.embedded.SetGrants([]string{hostapi.CapSessionsRead, hostapi.CapFilesRead, hostapi.CapWP8WorktreesInspect})
 	t.Cleanup(func() { r.host.embedded.SetGrants(nil) })
 
 	{

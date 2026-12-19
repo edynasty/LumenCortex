@@ -5,8 +5,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
+
+	"github.com/edynasty/LumenCortex/hostapi"
 )
 
 func setupGitWorkspace(t *testing.T) string {
@@ -53,7 +54,7 @@ func TestDesktopWorktreeRuntimeLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	identity, err := r.SessionRuntime(context.Background(), session.ID)
+	identity, err := r.engine.SessionRuntime(context.Background(), session.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +96,7 @@ func TestDesktopWorktreeRuntimeLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if after.Kind != RuntimeLocal || after.Path != root {
+	if after.Kind != RuntimeLocal || after.Path != "" {
 		t.Fatalf("runtime after cleanup=%#v", after)
 	}
 }
@@ -118,7 +119,7 @@ func TestSessionCheckoutScopesSearchFindAndReveal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	identity, err := r.SessionRuntime(ctx, isolated.ID)
+	identity, err := r.engine.SessionRuntime(ctx, isolated.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,10 +149,10 @@ func TestSessionCheckoutScopesSearchFindAndReveal(t *testing.T) {
 		t.Fatalf("project find must not see the worktree: %+v err=%v", project, err)
 	}
 
-	original := openInFinder
-	defer func() { openInFinder = original }()
+	original := finderOpenHook
+	defer func() { finderOpenHook = original }()
 	var revealed []string
-	openInFinder = func(_ context.Context, path string, _ bool) error {
+	finderOpenHook = func(_ context.Context, path string, _ bool) error {
 		revealed = append(revealed, path)
 		return nil
 	}
@@ -162,7 +163,7 @@ func TestSessionCheckoutScopesSearchFindAndReveal(t *testing.T) {
 		t.Fatal("the project checkout has no only_here.go to reveal")
 	}
 	// Refused because the path leaves the worktree, not for some other reason (I3T-IR-O08).
-	if err := r.SessionRevealInFinder(ctx, isolated.ID, "../"+filepath.Base(root)+"/README.md"); err == nil || !strings.Contains(err.Error(), "escapes") {
+	if err := r.SessionRevealInFinder(ctx, isolated.ID, "../"+filepath.Base(root)+"/README.md"); hostCode(err) != hostapi.CodeInvalidArgument {
 		t.Fatalf("a path out of the worktree must be refused as escaping it, got %v", err)
 	}
 	if len(revealed) != 1 || revealed[0] != filepath.Join(identity.Path, "only_here.go") {

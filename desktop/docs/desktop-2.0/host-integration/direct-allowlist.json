@@ -4,16 +4,18 @@
   "entries": [
     {
       "binding": "AcceptCheck",
-      "classification": "BLOCKED",
+      "classification": "MIGRATED_HOST",
       "domain": "permissions",
-      "coreCalls": [
-        "(*runtime.Engine).AcceptCheck"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).AcceptCheckResult",
+        "(*hostclient.Client).Session"
       ],
-      "reason": "DT04-CR-10: checks.sessionView lacks the check command, result artifact hashes and config warnings the Checks panel renders; acceptResult needs the target from that view, so the pair migrates together",
+      "reason": "checks.acceptResult through hostclient (DT04-CR-10, Q4): submits the rendered check id, specDigest, approvalEpoch and fingerprint; the Host supplies the actor (no Desktop literal).",
       "precondition": "trusted in-process Embedded only; same Engine/RunSupervisor",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P1C (v1.1)",
-      "retireSlice": "DT-04c (after DT04-CR-10)"
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
     },
     {
       "binding": "AcquireWriteLease",
@@ -130,6 +132,20 @@
       "embeddedOnly": true,
       "targetPhase": "HP-P3",
       "retireSlice": "HP-P3 consumer slice"
+    },
+    {
+      "binding": "ConfirmSessionMembership",
+      "classification": "MIGRATED_HOST",
+      "domain": "session",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).ConfirmSessionMembership",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "session.membership.confirm through hostclient (PD-03, OPUS-P3A-N01-HOST-GAP): bounded 1..50 unique non-empty IDs (\u003c=128 UTF-8 bytes), pinned by workspace generation; the whole answer (workspaceId, count, order, state domain, present-only non-empty resourceRevision) is validated before any entry is exposed. All Sessions removes a row only on an explicit absent.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / PD-03)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
     },
     {
       "binding": "ContinueAgent",
@@ -355,22 +371,18 @@
       "binding": "DeleteSession",
       "classification": "MIGRATED_HOST",
       "domain": "session",
-      "coreCalls": [
-        "(runtime.WorktreeInspection).Expectation"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).Capability",
         "(*hostclient.Client).DeleteSession",
         "(*hostclient.Client).GetSessionRow",
-        "(*hostclient.Client).Session"
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).WP8WorktreesInspect"
       ],
-      "transitionCalls": {
-        "(runtime.WorktreeInspection).Expectation": "Converts the inspected witness to the Host 1.3 confirmation DTO without an Engine effect."
-      },
-      "reason": "Host session.delete only. Wails passes the inspected witness and requires the 1.3 confirmation capability. Registration/move refusals require local resolution and a new witness; ambiguous outcomes are not success and are not replayed.",
+      "reason": "Host session.delete only. The Host worktrees.inspect witness (checkoutIdentity, head, status digest) is rechecked immediately before dispatch and mapped directly into Expect (Q3); requires the 1.3 confirmation capability. Ambiguous outcomes are not success and are not replayed.",
       "embeddedOnly": false,
-      "targetPhase": "Wave 0 (Host 1.3 delete confirmation)",
-      "retireSlice": "DESK-W0 (done)"
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
     },
     {
       "binding": "DeleteSkill",
@@ -578,15 +590,18 @@
     },
     {
       "binding": "FindFiles",
-      "classification": "DEFERRED_P3",
+      "classification": "MIGRATED_HOST",
       "domain": "workspace",
-      "coreCalls": [
-        "(*runtime.Engine).FindFiles"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).WP8FilesInventory",
+        "(*hostclient.Client).Workspace"
       ],
-      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P3",
-      "retireSlice": "HP-P3 consumer slice"
+      "reason": "files.inventory (find, workspace scope) through hostclient (WP8, Host API 1.5): keeps Desktop's result cap and reports partial results as truncated.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
     },
     {
       "binding": "GetAgentDebugSnapshot",
@@ -689,27 +704,32 @@
     },
     {
       "binding": "GetContextGraph",
-      "classification": "DEFERRED_P3",
+      "classification": "MIGRATED_HOST",
       "domain": "cognitive",
-      "coreCalls": [
-        "(*runtime.Engine).GetContextGraph"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).SessionContextGraph"
       ],
-      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P3",
-      "retireSlice": "HP-P3 consumer slice"
+      "reason": "session.contextGraph through hostclient (WP6 16b, Q5): includeExperience only when the negotiated grant allows it; a NOT_SUPPORTED/PERMISSION_DENIED experience refusal is retried once in the Host with includeExperience:false; never Engine.GetContextGraph.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP6)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
     },
     {
       "binding": "GetEditDiff",
-      "classification": "DEFERRED_P3",
+      "classification": "MIGRATED_HOST",
       "domain": "workspace",
-      "coreCalls": [
-        "(*runtime.Engine).EditDiff"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).WP8FilesEditDiff",
+        "(*hostclient.Client).Workspace"
       ],
-      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P3",
-      "retireSlice": "HP-P3 consumer slice"
+      "reason": "files.editDiff through hostclient (WP8, Host API 1.5): returns the Host patch or its typed refusal (including unknown_rev).",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
     },
     {
       "binding": "GetEditSnapshot",
@@ -773,40 +793,46 @@
     },
     {
       "binding": "GetFileRevision",
-      "classification": "DEFERRED_P3",
+      "classification": "MIGRATED_HOST",
       "domain": "workspace",
-      "coreCalls": [
-        "(*runtime.Engine).FileRevision"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).WP8FilesRevision",
+        "(*hostclient.Client).Workspace"
       ],
-      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P3",
-      "retireSlice": "HP-P3 consumer slice"
+      "reason": "files.revision through hostclient (WP8, Host API 1.5): returns the Host-authorized revision only.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
     },
     {
       "binding": "GetHealth",
-      "classification": "EMBEDDED_TRANSITION",
+      "classification": "MIGRATED_HOST",
       "domain": "workspace",
-      "coreCalls": [
-        "(*runtime.Engine).Health"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).WP8WorkspaceStorageHealth",
+        "(*hostclient.Client).Workspace"
       ],
-      "reason": "DT04-CR-14: storage health (database state, usedBytes, soft/hard budget, maxAgents) has no Host projection; split out of GetState so the state itself is a Host read. A failed health read does not fail the workspace state",
+      "reason": "workspace.storageHealth through hostclient (DT04-CR-14, Q7): resource budget and symbolic database kind (workspace_store / unavailable), no physical path.",
       "precondition": "trusted in-process Embedded only; read-only",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P2 (minimal daemon health) / HP-P3 (storage projection)",
-      "retireSlice": "after DT04-CR-14"
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
     },
     {
       "binding": "GetHubView",
-      "classification": "DEFERRED_P3",
+      "classification": "MIGRATED_HOST",
       "domain": "task",
-      "coreCalls": [
-        "(*runtime.RunSupervisor).View"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).WP8HubView"
       ],
-      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P3",
-      "retireSlice": "HP-P3 consumer slice"
+      "reason": "hub.view through hostclient (WP8, Host API 1.5): projected agent/task state and the opaque, possibly withheld event cursor.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
     },
     {
       "binding": "GetLSPDiagnostics",
@@ -1015,52 +1041,75 @@
     },
     {
       "binding": "GetSessionChecks",
-      "classification": "BLOCKED",
+      "classification": "MIGRATED_HOST",
       "domain": "task",
-      "coreCalls": [
-        "(*runtime.Engine).SessionChecks"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).WP8ChecksSessionDetail"
       ],
-      "reason": "DT04-CR-10: checks.sessionView lacks the check command, result artifact hashes and config warnings the Checks panel renders; acceptResult needs the target from that view, so the pair migrates together",
+      "reason": "checks.sessionDetail through hostclient (DT04-CR-10, Host API 1.5): redacted check view plus the acceptance target the panel renders (opaque fingerprints, Q4).",
       "precondition": "trusted in-process Embedded only; same Engine/RunSupervisor",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P1C (v1.1)",
-      "retireSlice": "DT-04c (after DT04-CR-10)"
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
+    },
+    {
+      "binding": "GetSessionContextWindow",
+      "classification": "MIGRATED_HOST",
+      "domain": "cognitive",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).SessionContextWindow"
+      ],
+      "reason": "session.contextWindow through hostclient (WP6 16a): the latest answered main request's four-segment window with exact/estimated/unknown quality; no storage or memory bytes.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP6)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
     },
     {
       "binding": "GetSessionRuntime",
-      "classification": "DEFERRED_P3",
+      "classification": "MIGRATED_HOST",
       "domain": "workspace",
-      "coreCalls": [
-        "(*runtime.Engine).SessionRuntime"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).WP8WorktreesInspect",
+        "(*hostclient.Client).Workspace"
       ],
-      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P3",
-      "retireSlice": "HP-P3 consumer slice"
+      "reason": "worktrees.inspect (runtime) through hostclient (WP8, Host API 1.5): runtime metadata without a physical path.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
     },
     {
       "binding": "GetSkillContent",
-      "classification": "DEFERRED_P2",
+      "classification": "MIGRATED_HOST",
       "domain": "tools",
-      "coreCalls": [
-        "(*runtime.Engine).SkillContent"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).WP8SkillsContent",
+        "(*hostclient.Client).Workspace"
       ],
-      "reason": "configuration, credentials, catalog or trust writes: single-writer configuration and credentials owner are HP-P2",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P2",
-      "retireSlice": "HP-P2 consumer slice"
+      "reason": "skills.content through hostclient (WP8, Host API 1.5): read by catalog scope, skill scope, source, id and basis; stale or shadowed identities are refused.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
     },
     {
       "binding": "GetSkills",
-      "classification": "DEFERRED_P2",
+      "classification": "MIGRATED_HOST",
       "domain": "tools",
-      "coreCalls": [
-        "(*runtime.Engine).Skills"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).WP8SkillsList",
+        "(*hostclient.Client).Workspace"
       ],
-      "reason": "configuration, credentials, catalog or trust writes: single-writer configuration and credentials owner are HP-P2",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P2",
-      "retireSlice": "HP-P2 consumer slice"
+      "reason": "skills.list through hostclient (WP8, Host API 1.5): paginated under one owner; every item carries its catalog basis.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
     },
     {
       "binding": "GetState",
@@ -1081,29 +1130,33 @@
     },
     {
       "binding": "GetSubagentTree",
-      "classification": "BLOCKED",
+      "classification": "MIGRATED_HOST",
       "domain": "agent",
-      "coreCalls": [
-        "(*runtime.RunSupervisor).SubagentTree"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).WP8SubagentsTreeDetail"
       ],
-      "reason": "SubagentNodeView lacks mode, runtime, delivery, review and usage the subagent tree and task layer read (DT04-CR-03)",
+      "reason": "subagents.tree.detail through hostclient (DT04-CR-03, Host API 1.5): recursive child projections, withdrawn nodes and an explicit incomplete flag.",
       "precondition": "Embedded direct call kept unchanged until Core projects every field the page reads; no partial migration",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P1C amendment (projection parity)",
-      "retireSlice": "DT-04b after the Core requirement"
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
     },
     {
       "binding": "GetTaskState",
-      "classification": "BLOCKED",
+      "classification": "MIGRATED_HOST",
       "domain": "task",
-      "coreCalls": [
-        "(*runtime.Engine).TaskState"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).WP8TaskContextView"
       ],
-      "reason": "DT04-CR-12: task.view has no context references or windowStartSeq; v1.0 task.state.get carries the full state but gives evidenceError only as a bool (the panel and delivery model show the error text) and refuses state over 512 KiB with PAYLOAD_TOO_LARGE. Its opaque revision cannot be ordered; Desktop can track request order itself, so that part is not asked of Core",
+      "reason": "task.contextView through hostclient (DT04-CR-12, Host API 1.5): windowStartSeq, paged references and evidence/state unavailable flags.",
       "precondition": "Embedded direct call kept unchanged until Core projects every field the page reads; no partial migration",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P3 (task projection)",
-      "retireSlice": "DT-04c after the Core requirement"
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
     },
     {
       "binding": "GetToolPermissions",
@@ -1121,16 +1174,32 @@
       "retireSlice": "DT-04c (done)"
     },
     {
-      "binding": "GetWorkerMessages",
-      "classification": "DEFERRED_P3",
+      "binding": "GetVerification",
+      "classification": "MIGRATED_HOST",
       "domain": "task",
-      "coreCalls": [
-        "(*runtime.Engine).WorkerMessages"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).VerificationGet"
       ],
-      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P3",
-      "retireSlice": "HP-P3 consumer slice"
+      "reason": "verification.get through hostclient (WP6 16c): read-only authority verdict, record freshness and claim coverage.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP6)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
+    },
+    {
+      "binding": "GetWorkerMessages",
+      "classification": "MIGRATED_HOST",
+      "domain": "task",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).WP8HubMessages"
+      ],
+      "reason": "hub.messages through hostclient (WP8, Host API 1.5): side-effect-free read, opaque cursors passed through unchanged; the tail page is re-read to pick up in-place acknowledgements without duplicate rows.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
     },
     {
       "binding": "GetWorkerTree",
@@ -1173,15 +1242,18 @@
     },
     {
       "binding": "GitDiff",
-      "classification": "DEFERRED_P3",
+      "classification": "MIGRATED_HOST",
       "domain": "workspace",
-      "coreCalls": [
-        "(*runtime.Engine).GitDiff"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).WP8GitPatch",
+        "(*hostclient.Client).Workspace"
       ],
-      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P3",
-      "retireSlice": "HP-P3 consumer slice"
+      "reason": "git.patch (workspace scope) through hostclient (WP8, Host API 1.5): preserves path, staged state and truncation.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
     },
     {
       "binding": "GitPush",
@@ -1221,15 +1293,18 @@
     },
     {
       "binding": "GitStatus",
-      "classification": "DEFERRED_P3",
+      "classification": "MIGRATED_HOST",
       "domain": "workspace",
-      "coreCalls": [
-        "(*runtime.Engine).GitStatus"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).WP8GitStatus",
+        "(*hostclient.Client).Workspace"
       ],
-      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P3",
-      "retireSlice": "HP-P3 consumer slice"
+      "reason": "git.status (workspace scope) through hostclient (WP8, Host API 1.5): exhausts pages and keeps complete:false as not clean.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
     },
     {
       "binding": "GitUnstage",
@@ -1306,24 +1381,27 @@
       "classification": "DEFERRED_P4",
       "domain": "debug",
       "coreCalls": [
-        "(*runtime.Engine).DebugView"
+        "(*runtime.Engine).DebugView",
+        "(*runtime.Engine).SessionRuntime"
       ],
-      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "reason": "Embedded debugger inspection remains HP-P4. After a successful scoped DebugView, Desktop uses SessionRuntime on the same Engine only to map DAP frame source paths into checkout-relative paths; the physical checkout root is not returned.",
       "embeddedOnly": true,
       "targetPhase": "HP-P4",
       "retireSlice": "HP-P4 consumer slice"
     },
     {
       "binding": "InspectSessionWorktree",
-      "classification": "DEFERRED_P3",
+      "classification": "MIGRATED_HOST",
       "domain": "workspace",
-      "coreCalls": [
-        "(*runtime.Engine).InspectSessionWorktree"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).WP8WorktreesInspect"
       ],
-      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P3",
-      "retireSlice": "HP-P3 consumer slice"
+      "reason": "worktrees.inspect (inspection) through hostclient (WP8, Host API 1.5, Q3): confirmation tokens are issued only from Host witnesses; inspection.checkoutIdentity binds the cleanup target.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
     },
     {
       "binding": "InspectWorktreeVault",
@@ -1366,15 +1444,18 @@
     },
     {
       "binding": "ListDir",
-      "classification": "DEFERRED_P3",
+      "classification": "MIGRATED_HOST",
       "domain": "workspace",
-      "coreCalls": [
-        "(*runtime.Engine).ListDir"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).WP8FilesInventory",
+        "(*hostclient.Client).Workspace"
       ],
-      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P3",
-      "retireSlice": "HP-P3 consumer slice"
+      "reason": "files.inventory (list, workspace scope) through hostclient (WP8, Host API 1.5): paginated authorized entries; an incomplete listing is reported as truncated, never as an empty directory; refusals are returned, never answered from the Engine or the filesystem.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
     },
     {
       "binding": "ListImportSessions",
@@ -1662,6 +1743,100 @@
       "retireSlice": "retire with its feature or migrate with its domain"
     },
     {
+      "binding": "RecoveryChildCapabilityStatus",
+      "classification": "MIGRATED_HOST",
+      "domain": "agent",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).Handshake"
+      ],
+      "reason": "Reports from the negotiated handshake/capabilities why each daemon-only recovery.child command is unavailable (D-10); dispatches nothing.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / D-10)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
+    },
+    {
+      "binding": "RecoveryChildDecision",
+      "classification": "MIGRATED_HOST",
+      "domain": "agent",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).RecoveryChildDecision",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "recovery.child.decision through hostclient (D-10): looks up an original command reference without reissuing it.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / D-10)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
+    },
+    {
+      "binding": "RecoveryChildEffects",
+      "classification": "MIGRATED_HOST",
+      "domain": "agent",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).RecoveryChildEffects"
+      ],
+      "reason": "recovery.child.effects through hostclient (D-10): effects for the exact Host-issued subject, read-only.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / D-10)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
+    },
+    {
+      "binding": "RecoveryChildInspection",
+      "classification": "MIGRATED_HOST",
+      "domain": "agent",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).RecoveryChildInspection"
+      ],
+      "reason": "recovery.child.inspection through hostclient (D-10): one record and its current effect state, read-only.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / D-10)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
+    },
+    {
+      "binding": "RecoveryChildInspections",
+      "classification": "MIGRATED_HOST",
+      "domain": "agent",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).RecoveryChildInspections"
+      ],
+      "reason": "recovery.child.inspections through hostclient (D-10): inspection and review records, read-only.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / D-10)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
+    },
+    {
+      "binding": "RecoveryChildPlan",
+      "classification": "MIGRATED_HOST",
+      "domain": "agent",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).RecoveryChildPlan",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "recovery.child.plan through hostclient (D-10): the parent session's Host-authorized recovery plan, read-only.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / D-10)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
+    },
+    {
+      "binding": "RecoveryChildReadObservation",
+      "classification": "MIGRATED_HOST",
+      "domain": "agent",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).RecoveryChildReadObservation"
+      ],
+      "reason": "recovery.child.readObservation through hostclient (D-10): lookup by request and tool-call ID, read-only.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / D-10)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
+    },
+    {
       "binding": "RefreshMCPTools",
       "classification": "DEFERRED_P4",
       "domain": "tools",
@@ -1675,15 +1850,17 @@
     },
     {
       "binding": "ReleaseWriteLease",
-      "classification": "DEFERRED_P3",
+      "classification": "MIGRATED_HOST",
       "domain": "workspace",
-      "coreCalls": [
-        "(*runtime.Engine).ReleaseWriteLease"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).ReleaseWriteFileLease",
+        "(*hostclient.Client).Session"
       ],
-      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P3",
-      "retireSlice": "HP-P3 consumer slice"
+      "reason": "files.write.lease.release through hostclient (Host API 1.4, Q6): releases by {sessionId, leaseId} under the authenticated Host owner, never by path.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.4)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
     },
     {
       "binding": "RemoveProviderCredential",
@@ -1708,14 +1885,16 @@
       "coreCalls": [
         "(*host.GrantGate).Capture",
         "(*host.GrantGate).HoldGeneration",
-        "(*runtime.Engine).InspectSessionWorktree",
-        "(*runtime.Engine).RemoveSessionWorktree",
-        "(runtime.WorktreeInspection).Expectation"
+        "(*runtime.Engine).RemoveSessionWorktree"
       ],
-      "reason": "Embedded-only Remove transition; no Host Remove RPC. Core re-inspects the exact witness under its lease. Desktop checks the live grant through dispatch and never moves the checkout or prunes registrations.",
+      "hostCalls": [
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).WP8WorktreesInspect"
+      ],
+      "reason": "Embedded-only Remove transition; no Host Remove RPC. Desktop rechecks the Host worktrees.inspect witness (checkoutIdentity, head, status digest) immediately before the guarded Embedded mutation; Core re-inspects under its lease. Desktop checks the live grant through dispatch and never moves the checkout or prunes registrations.",
       "embeddedOnly": true,
       "targetPhase": "HP-P3",
-      "retireSlice": "HP-P3 consumer slice"
+      "retireSlice": "retire when the Host exposes a worktree removal RPC"
     },
     {
       "binding": "ResetContext",
@@ -1789,28 +1968,32 @@
     },
     {
       "binding": "ResumeRuntimeEvents",
-      "classification": "EMBEDDED_TRANSITION",
+      "classification": "MIGRATED_HOST",
       "domain": "events",
-      "coreCalls": [
-        "(*runtime.Engine).ResumeRuntimeEvents"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).WP8EventsHistorySearch"
       ],
-      "reason": "DT04-CR-13: the timeline's text search only. events.history has no text search, so useTimelineEvents routes a non-empty search here before any call; every unsearched read (the timeline's history and the Hub stream) goes through events.history. A history read the Host refuses is never retried through this entry",
+      "reason": "events.history.search through hostclient (DT04-CR-13, Host API 1.5): opaque filter-bound cursors, history reset and structured refusals; unknown required events reject the page. No Engine fallback after a refusal.",
       "precondition": "Embedded profile only, and only with a search: a daemon profile shows no timeline search until Core's history read can search (DT04-CR-13 residual)",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P1C amendment (history search)",
-      "retireSlice": "after Core adds history search"
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
     },
     {
       "binding": "RevealInFinder",
-      "classification": "DEFERRED_P3",
+      "classification": "MIGRATED_HOST",
       "domain": "workspace",
-      "coreCalls": [
-        "(*runtime.Engine).ListDir"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).WP8FilesInventory",
+        "(*hostclient.Client).Workspace"
       ],
-      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P3",
-      "retireSlice": "HP-P3 consumer slice"
+      "reason": "files.inventory (list, workspace scope) authorizes every target, the workspace root included, under the Runtime lock that pins the open workspace; only after Host success is that workspace's own path revealed. A Host refusal never reaches open (NEON-SUBWP2-F01).",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
     },
     {
       "binding": "RunExecutionCell",
@@ -1986,15 +2169,18 @@
     },
     {
       "binding": "SearchText",
-      "classification": "DEFERRED_P3",
+      "classification": "MIGRATED_HOST",
       "domain": "workspace",
-      "coreCalls": [
-        "(*runtime.Engine).SearchText"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).WP8FilesInventory",
+        "(*hostclient.Client).Workspace"
       ],
-      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P3",
-      "retireSlice": "HP-P3 consumer slice"
+      "reason": "files.inventory (searchText, workspace scope) through hostclient (WP8, Host API 1.5): Host-owned scanning and authorization; an incomplete scan is reported, an expired cursor is a refusal rather than mixed snapshots.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
     },
     {
       "binding": "SendWorkerMessage",
@@ -2010,15 +2196,18 @@
     },
     {
       "binding": "SessionFindFiles",
-      "classification": "DEFERRED_P3",
+      "classification": "MIGRATED_HOST",
       "domain": "workspace",
-      "coreCalls": [
-        "(*runtime.Engine).SessionFindFiles"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).WP8FilesInventory",
+        "(*hostclient.Client).Workspace"
       ],
-      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P3",
-      "retireSlice": "HP-P3 consumer slice"
+      "reason": "files.inventory (find, session scope) through hostclient (WP8, Host API 1.5): matches names only in the session's checkout.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
     },
     {
       "binding": "SessionGitCommit",
@@ -2034,15 +2223,18 @@
     },
     {
       "binding": "SessionGitDiff",
-      "classification": "DEFERRED_P3",
+      "classification": "MIGRATED_HOST",
       "domain": "workspace",
-      "coreCalls": [
-        "(*runtime.Engine).SessionGitDiff"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).WP8GitPatch",
+        "(*hostclient.Client).Workspace"
       ],
-      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P3",
-      "retireSlice": "HP-P3 consumer slice"
+      "reason": "git.patch (session scope) through hostclient (WP8, Host API 1.5): preserves path, staged state and truncation.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
     },
     {
       "binding": "SessionGitPush",
@@ -2082,15 +2274,18 @@
     },
     {
       "binding": "SessionGitStatus",
-      "classification": "DEFERRED_P3",
+      "classification": "MIGRATED_HOST",
       "domain": "workspace",
-      "coreCalls": [
-        "(*runtime.Engine).SessionGitStatus"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).WP8GitStatus",
+        "(*hostclient.Client).Workspace"
       ],
-      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P3",
-      "retireSlice": "HP-P3 consumer slice"
+      "reason": "git.status (session scope) through hostclient (WP8, Host API 1.5): exhausts pages and keeps complete:false as not clean.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
     },
     {
       "binding": "SessionGitUnstage",
@@ -2106,54 +2301,67 @@
     },
     {
       "binding": "SessionListDir",
-      "classification": "DEFERRED_P3",
+      "classification": "MIGRATED_HOST",
       "domain": "workspace",
-      "coreCalls": [
-        "(*runtime.Engine).SessionListDir"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).WP8FilesInventory",
+        "(*hostclient.Client).Workspace"
       ],
-      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P3",
-      "retireSlice": "HP-P3 consumer slice"
+      "reason": "files.inventory (list, session scope) through hostclient (WP8, Host API 1.5): lists only the session's own checkout; refusals are returned without a project-checkout fallback.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
     },
     {
       "binding": "SessionReadWorkspaceFile",
-      "classification": "BLOCKED",
+      "classification": "MIGRATED_HOST",
       "domain": "workspace",
-      "coreCalls": [
-        "(*runtime.Engine).SessionListDir",
-        "(*runtime.Engine).SessionReadWorkspaceFile"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).WP8ReadScoped"
       ],
-      "reason": "runtime.ErrWorktreeMissing maps to INTERNAL, so the editor's removed-worktree state would be lost (DT04-CR-05)",
+      "reason": "files.readScoped through hostclient (DT04-CR-05, Host API 1.5): PRECONDITION_FAILED reasons worktree_missing / worktree_not_ready / worktree_unavailable map to distinct problems, separate from a missing file; zero fallback to the main checkout.",
       "precondition": "Embedded direct call kept unchanged until Core projects every field the page reads; no partial migration",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P1C amendment (projection parity)",
-      "retireSlice": "DT-04b after the Core requirement"
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
     },
     {
       "binding": "SessionRevealInFinder",
-      "classification": "DEFERRED_P3",
+      "classification": "MIGRATED_HOST",
       "domain": "workspace",
       "coreCalls": [
-        "(*runtime.Engine).SessionListDir",
         "(*runtime.Engine).SessionRuntime"
       ],
-      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P3",
-      "retireSlice": "HP-P3 consumer slice"
+      "hostCalls": [
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).WP8FilesInventory"
+      ],
+      "transitionCalls": {
+        "(*runtime.Engine).SessionRuntime": "Local physical-path mapping for the OS reveal only, after the Host authorized the target; retire when the Host supplies a reveal target."
+      },
+      "reason": "Session-scoped files.inventory (list) authorizes the target first (Q3); only after Host success is the session checkout mapped to a local path for the OS reveal. A Host refusal never reaches open -R.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
     },
     {
       "binding": "SessionSearchText",
-      "classification": "DEFERRED_P3",
+      "classification": "MIGRATED_HOST",
       "domain": "workspace",
-      "coreCalls": [
-        "(*runtime.Engine).SessionSearchText"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).WP8FilesInventory",
+        "(*hostclient.Client).Workspace"
       ],
-      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P3",
-      "retireSlice": "HP-P3 consumer slice"
+      "reason": "files.inventory (searchText, session scope) through hostclient (WP8, Host API 1.5): searches only the session's checkout.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
     },
     {
       "binding": "SessionTerminalStart",
@@ -2560,27 +2768,33 @@
     },
     {
       "binding": "WorktreeConflicts",
-      "classification": "DEFERRED_P3",
+      "classification": "MIGRATED_HOST",
       "domain": "workspace",
-      "coreCalls": [
-        "(*runtime.Engine).WorktreeConflicts"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).WP8WorktreesInspect",
+        "(*hostclient.Client).Workspace"
       ],
-      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P3",
-      "retireSlice": "HP-P3 consumer slice"
+      "reason": "worktrees.inspect (conflicts) through hostclient (WP8, Host API 1.5): exhausts pages and returns {conflicts, incomplete}; an empty incomplete report is unknown, never 'no conflicts'.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
     },
     {
       "binding": "WorktreeHandoffPlan",
-      "classification": "DEFERRED_P3",
+      "classification": "MIGRATED_HOST",
       "domain": "workspace",
-      "coreCalls": [
-        "(*runtime.Engine).WorktreeHandoffPlan"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).WP8WorktreesInspect",
+        "(*hostclient.Client).Workspace"
       ],
-      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P3",
-      "retireSlice": "HP-P3 consumer slice"
+      "reason": "worktrees.inspect (plan) through hostclient (WP8, Host API 1.5): preserves the blocked and incomplete states.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
     },
     {
       "binding": "WriteLeases",

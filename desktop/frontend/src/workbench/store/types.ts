@@ -95,9 +95,8 @@ export type Tether = {
 };
 
 /**
- * A checkout the IDE works on. `key` is its identity: "" for the project checkout, else the worktree's
- * absolute path, so sessions sharing a checkout share its editors. `session` is the session Core is asked
- * through (the worktree's owner; "" for the project checkout).
+ * A checkout the IDE works on. `key` is the opaque worktree identity or "" for the project, so
+ * sessions sharing a checkout share its editors. `session` is the worktree's owner or "" for the project.
  */
 export type Checkout = { key: string; session: string; branch: string };
 

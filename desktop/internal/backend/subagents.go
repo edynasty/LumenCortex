@@ -6,18 +6,7 @@ import (
 	lcx "github.com/edynasty/LumenCortex/runtime"
 )
 
-type SubagentNode = lcx.SubagentNode
 type SessionCheckpoint = lcx.SessionCheckpoint
-
-func (r *Runtime) SubagentTree(ctx context.Context, parentSessionID string) ([]SubagentNode, error) {
-	r.mu.RLock()
-	supervisor := r.supervisor
-	r.mu.RUnlock()
-	if supervisor == nil {
-		return nil, ErrNoWorkspace
-	}
-	return supervisor.SubagentTree(ctx, parentSessionID)
-}
 
 func (r *Runtime) SessionCheckpoints(ctx context.Context, sessionID string, limit int) ([]SessionCheckpoint, error) {
 	r.mu.RLock()

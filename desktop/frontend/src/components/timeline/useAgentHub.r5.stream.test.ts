@@ -40,7 +40,7 @@ beforeEach(() => {
   mocks.hubView.mockResolvedValue({ root, agents: [{ sessionId: root, runId: "run-1", revision: 1 }], tasks: [], cursor: 1 });
   mocks.startHubEvents.mockResolvedValue(1);
   mocks.stopHubEvents.mockResolvedValue(undefined);
-  mocks.workerMessages.mockResolvedValue({ messages: [], cursor: 0, hasMore: false });
+  mocks.workerMessages.mockResolvedValue({ messages: [], hasMore: false });
   mocks.controlHub.mockResolvedValue({ status: "accepted", verb: "steer" });
   mocks.eventsHistory.mockResolvedValue({ events: [], nextCursor: "", hasMore: false });
 });

@@ -221,6 +221,14 @@ describe("CommandPalette", () => {
     expect(onOpenFile).not.toHaveBeenCalled();
   });
 
+  it("does not claim that no file matches when the file inventory is incomplete", async () => {
+    mocks.findFiles.mockResolvedValue({ paths: [], truncated: true });
+    render(palette([], { entry: "files" }));
+    type("foo");
+    expect(await screen.findByText(copy.en.ideQuickOpenTruncated)).toBeInTheDocument();
+    expect(screen.queryByText(copy.en.ideQuickOpenEmpty)).not.toBeInTheDocument();
+  });
+
   it("typing `>` in Go to File lists the commands", () => {
     render(palette(entries(), { entry: "files", recentFiles: [] }));
     type(">");

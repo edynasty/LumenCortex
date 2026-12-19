@@ -31,7 +31,7 @@ beforeEach(() => {
   mocks.onHubEvent.mockImplementation(callback => { notify = callback; return () => {}; });
   mocks.startHubEvents.mockResolvedValueOnce(1).mockResolvedValueOnce(2).mockResolvedValueOnce(3);
   mocks.stopHubEvents.mockResolvedValue(undefined);
-  mocks.workerMessages.mockResolvedValue({ messages: [], cursor: 0, hasMore: false });
+  mocks.workerMessages.mockResolvedValue({ messages: [], hasMore: false });
   mocks.hubView.mockResolvedValue({ root, agents: [{ sessionId: root, runId: "r1", revision: 7 }], tasks: [], cursor: 99 });
   mocks.controlHub.mockResolvedValue({ status: "accepted", verb: "steer", note: "queued" });
 });

@@ -7,10 +7,6 @@
  */
 import type { AppAPI } from "../lib/bridge";
 import type { ProgramDebugSession, ProgramDebugView } from "../lib/program-debug-types";
-import { runtime } from "./fixture-data";
-
-// The conversations the fixture pauses in run in the demo worktree, so its frames point there.
-const ROOT = runtime.path;
 
 const session = (sessionId: string): ProgramDebugSession => ({
   id: "dbg-fixture", sessionId, adapterId: "lldb", state: "stopped", owner: "human", epoch: 3,
@@ -22,9 +18,9 @@ const session = (sessionId: string): ProgramDebugSession => ({
 
 // The top frame is a line the fixture's runtime.go really has, so the editor's paused line is honest.
 const frames = [
-  { id: 1001, name: "backend.(*Backend).Open", line: 34, source: { name: "runtime.go", path: `${ROOT}/internal/backend/runtime.go` } },
-  { id: 1002, name: "main.(*App).OpenWorkspace", line: 88, source: { name: "app.go", path: `${ROOT}/app.go` } },
-  { id: 1003, name: "runtime.goexit", line: 1700, source: { name: "asm_arm64.s", path: "/usr/local/go/src/runtime/asm_arm64.s" } },
+  { id: 1001, name: "backend.(*Backend).Open", line: 34, source: { name: "runtime.go", path: "internal/backend/runtime.go", outsideCheckout: false } },
+  { id: 1002, name: "main.(*App).OpenWorkspace", line: 88, source: { name: "app.go", path: "app.go", outsideCheckout: false } },
+  { id: 1003, name: "runtime.goexit", line: 1700, source: { name: "asm_arm64.s", outsideCheckout: true } },
 ];
 
 function inspect(kind: string, reference: number): ProgramDebugView {

@@ -39,6 +39,18 @@ describe("TaskStatePanel", () => {
     for (const mock of Object.values(mocks)) mock.mockReset();
   });
 
+  it("distinguishes unavailable evidence from withheld task state and disables edits to withheld references", async () => {
+    mocks.taskState.mockResolvedValueOnce(info({ references: [{ id: "hidden", targetWithheld: true }] }, { evidenceUnavailable: true, notesTruncated: true }));
+    const { rerender } = render(<TaskStatePanel sessionId="s1" running={false} events={[]} labels={labels} />);
+    expect(await screen.findByText(labels.taskStatePartial)).toBeInTheDocument();
+    expect(screen.getByText(labels.taskEvidenceUnavailable)).toBeInTheDocument();
+    expect(screen.getByText(labels.taskReferenceWithheld)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: labels.taskReferenceRemove })).not.toBeInTheDocument();
+    mocks.taskState.mockResolvedValueOnce(info({}, { withdrawn: true }));
+    rerender(<TaskStatePanel sessionId="s2" running={false} events={[]} labels={labels} />);
+    expect(await screen.findByRole("status")).toHaveTextContent(labels.taskStateWithdrawn);
+    expect(screen.queryByRole("textbox", { name: labels.taskBrief })).not.toBeInTheDocument();
+  });
   it("shows Core's view, sets the resolution as the user, and hides obligations once resolved", async () => {
     const obligations: TaskStateInfo["obligations"] = ["work_units", "pending_application"];
     mocks.taskState.mockResolvedValue(info({}, { obligations }));

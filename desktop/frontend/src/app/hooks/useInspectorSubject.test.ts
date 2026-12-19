@@ -1,6 +1,6 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Session, SessionCheckpoint, SubagentNode } from "../../types";
+import type { Session, SessionCheckpoint, SubagentNode, SubagentTreeView } from "../../types";
 import { inspectorSubject, useInspectorSubject } from "./useInspectorSubject";
 
 const mocks = vi.hoisted(() => ({
@@ -33,7 +33,7 @@ function checkpoint(sessionId: string, seq: number): SessionCheckpoint {
 }
 
 const sessions = [session("a"), session("b")];
-const front = { subagents: [child("b", "b-front")], checkpoints: [checkpoint("b", 1)] };
+const front = { subagents: [child("b", "b-front")], subagentsIncomplete: false, checkpoints: [checkpoint("b", 1)] };
 
 /** A promise the test settles by hand, to order Core replies against pin changes. */
 function deferred<T>() {
@@ -67,7 +67,7 @@ describe("useInspectorSubject", () => {
   });
 
   it("reads a session pinned elsewhere from Core, showing none of the front's data meanwhile", async () => {
-    const reply = deferred<SubagentNode[]>();
+    const reply = deferred<SubagentTreeView>();
     mocks.subagentTree.mockReturnValue(reply.promise);
     mocks.sessionCheckpoints.mockResolvedValue([checkpoint("a", 7)]);
     const { result } = renderHook(() => useInspectorSubject({ pin: "a", frontSessionId: "b", sessions, front }));
@@ -76,27 +76,29 @@ describe("useInspectorSubject", () => {
     expect(mocks.subagentTree).toHaveBeenCalledWith("a");
     expect(mocks.sessionCheckpoints).toHaveBeenCalledWith("a", 20);
 
-    await act(async () => reply.resolve([child("a", "a-1")]));
+    await act(async () => reply.resolve({ nodes: [child("a", "a-1")], incomplete: true }));
+    expect(result.current.subagentsIncomplete).toBe(true);
     expect(result.current.subagents.map((node) => node.sessionId)).toEqual(["a-1"]);
     expect(result.current.checkpoints.map((entry) => entry.seq)).toEqual([7]);
   });
 
   it("drops a reply for a session the pin has already left", async () => {
-    const late = deferred<SubagentNode[]>();
-    mocks.subagentTree.mockReturnValueOnce(late.promise).mockResolvedValue([child("c", "c-1")]);
+    const late = deferred<SubagentTreeView>();
+    mocks.subagentTree.mockReturnValueOnce(late.promise).mockResolvedValue({ nodes: [child("c", "c-1")], incomplete: false });
     mocks.sessionCheckpoints.mockResolvedValue([]);
     const all = [...sessions, session("c")];
     const { result, rerender } = renderHook((pin: string) => useInspectorSubject({ pin, frontSessionId: "b", sessions: all, front }), { initialProps: "a" });
 
     rerender("c");
     await waitFor(() => expect(result.current.subagents.map((node) => node.sessionId)).toEqual(["c-1"]));
-    await act(async () => late.resolve([child("a", "a-late")]));
+    await act(async () => late.resolve({ nodes: [child("a", "a-late")], incomplete: true }));
+    expect(result.current.subagentsIncomplete).toBe(false);
     expect(result.current.sessionId).toBe("c");
     expect(result.current.subagents.map((node) => node.sessionId)).toEqual(["c-1"]);
   });
 
   it("reads the pinned session again after its own subagent events only", async () => {
-    mocks.subagentTree.mockResolvedValue([]);
+    mocks.subagentTree.mockResolvedValue({ nodes: [], incomplete: false });
     mocks.sessionCheckpoints.mockResolvedValue([]);
     const { result } = renderHook(() => useInspectorSubject({ pin: "a", frontSessionId: "b", sessions, front }));
     await waitFor(() => expect(mocks.subagentTree).toHaveBeenCalledTimes(1));

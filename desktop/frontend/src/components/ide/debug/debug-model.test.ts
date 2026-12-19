@@ -1,5 +1,39 @@
 import { describe, expect, it } from "vitest";
-import { breakpointStatus } from "./debug-model";
+import { checkoutBreakpoints, debugCheckoutKey, toggleBreakpoint } from "../../../lib/program-breakpoints";
+import { breakpointStatus, framePath } from "./debug-model";
+import { lastLaunch, rememberLaunch } from "./launch-memory";
+
+it("uses a checkout-relative frame path and never opens an outside frame", () => {
+  expect(framePath({ path: "src/main.c", outsideCheckout: false })).toBe("src/main.c");
+  expect(framePath({ path: "src/main.c", outsideCheckout: true })).toBeNull();
+  expect(framePath({ path: "../other/main.c", outsideCheckout: false })).toBeNull();
+  expect(framePath({ path: "/outside/main.c", outsideCheckout: false })).toBeNull();
+});
+
+it("keeps worktree breakpoints and launches separate without reusing legacy path preferences", () => {
+  localStorage.clear();
+  const workspace = "/repo";
+  const legacyWorktree = "/worktrees/old";
+  const a = debugCheckoutKey(workspace, `sha256:${"a".repeat(64)}`);
+  const b = debugCheckoutKey(workspace, `sha256:${"b".repeat(64)}`);
+  try {
+    toggleBreakpoint(legacyWorktree, "src/main.c", 20);
+    rememberLaunch(legacyWorktree, { adapter: "lldb", program: "old", args: "" });
+    toggleBreakpoint(a, "src/main.c", 42);
+    rememberLaunch(a, { adapter: "lldb", program: "build/worktree-a", args: "" });
+    rememberLaunch(workspace, { adapter: "lldb", program: "build/project", args: "" });
+    expect(checkoutBreakpoints(a)["src/main.c"]).toEqual([{ line: 42, enabled: true }]);
+    expect(lastLaunch(a).program).toBe("build/worktree-a");
+    expect(checkoutBreakpoints(b)).toEqual({});
+    expect(lastLaunch(b).program).toBe("");
+    const unresolved = debugCheckoutKey(workspace, legacyWorktree);
+    expect(checkoutBreakpoints(unresolved)).toEqual({});
+    expect(lastLaunch(unresolved).program).toBe("");
+    expect(lastLaunch(debugCheckoutKey(workspace, "")).program).toBe("build/project");
+  } finally {
+    localStorage.clear();
+  }
+});
 
 // What a saved breakpoint's mark says (module-4-debug DESIGN §3.9): the gutter and the Breakpoints
 // list both read this, so a hollow dot in one is never a filled dot in the other.

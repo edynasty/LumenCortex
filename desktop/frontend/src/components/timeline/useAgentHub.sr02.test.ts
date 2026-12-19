@@ -35,7 +35,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   mocks.onHubEvent.mockImplementation(callback => { notify = callback; return () => {}; });
   mocks.stopHubEvents.mockResolvedValue(undefined);
-  mocks.workerMessages.mockResolvedValue({ messages: [], cursor: 0, hasMore: false });
+  mocks.workerMessages.mockResolvedValue({ messages: [], hasMore: false });
   mocks.hubView.mockResolvedValue({ root, agents: [{ sessionId: root, runId: "r1", revision: 7 }], tasks: [], cursor: 99 });
   mocks.controlHub.mockResolvedValue({ status: "accepted", verb: "steer", note: "queued" });
   mocks.eventsHistory.mockResolvedValue({ events: [], nextCursor: "", hasMore: false });
@@ -94,10 +94,9 @@ describe("SR-02: Hub stream recovery, worker message pagination, and trailing no
   it("preserves page 1 worker messages when page 2 fails and does not wipe them on subsequent polls", async () => {
     mocks.startHubEvents.mockResolvedValue(1);
     mocks.workerMessages
-      .mockResolvedValueOnce({ messages: [msg(1, "first"), msg(2, "second")], cursor: 2, hasMore: true })
+      .mockResolvedValueOnce({ messages: [msg(1, "first"), msg(2, "second")], cursor: "opaque-continuation", hasMore: true })
       .mockRejectedValueOnce(new Error("page 2 transient failure"))
-      .mockResolvedValueOnce({ messages: [msg(3, "third")], cursor: 3, hasMore: false })
-      .mockResolvedValue({ messages: [], cursor: 3, hasMore: false });
+      .mockResolvedValue({ messages: [msg(3, "third")], hasMore: false });
 
     const hub = renderHook(() => useAgentHub(root, labels));
     await advance(0);
@@ -106,12 +105,12 @@ describe("SR-02: Hub stream recovery, worker message pagination, and trailing no
     expect(hub.result.current.messages.map(m => m.seq)).toEqual([1, 2]);
     expect(hub.result.current.error).toContain("page 2 transient failure");
 
-    // Wait for readRetryAt(3000ms) -> next 2s poll at t=4000ms retries from cursor 2 and appends page 2.
+    // After backoff, the poll retries from the last applied page's continuation.
     await advance(4500);
-    expect(mocks.workerMessages).toHaveBeenNthCalledWith(3, root, 2);
+    expect(mocks.workerMessages).toHaveBeenNthCalledWith(3, root, "opaque-continuation");
     expect(hub.result.current.messages.map(m => m.seq)).toEqual([1, 2, 3]);
 
-    // Subsequent poll at cursor 3 returns empty page -> must keep [1, 2, 3] intact!
+    // Replaying the terminal page neither drops the first page nor duplicates the last row.
     await advance(2500);
     expect(hub.result.current.messages.map(m => m.seq)).toEqual([1, 2, 3]);
   });

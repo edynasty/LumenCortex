@@ -24,7 +24,7 @@ import { workbench } from "../../workbench/store/store";
 import { PROJECT_CHECKOUT, type Checkout } from "../../workbench/store/types";
 import type { AppNotice } from "../NoticeToast";
 import { showIde } from "./useIdeController";
-import { checkoutOf, loadCheckoutChoices, openSessions } from "./useTether";
+import { readSessionCheckout, loadCheckoutChoices, openSessions } from "./useTether";
 
 export type IdeTarget = {
   /** The session whose checkout holds it: its worktree, else the project checkout. */
@@ -44,8 +44,9 @@ export type IdeSwitchAsk = { from: string; to: string; confirm: () => void };
 
 export type NavigateLabels = Pick<
   AppCopy,
-  | "scmCheckout" | "ideNavNoCheckout" | "ideNavUnreadable" | "ideNavChanged" | "ideNavFailed"
-  | "ideFileNotFound" | "ideFileTooLarge" | "ideFileNotRegular" | "ideFileProtected" | "ideFileRefused" | "ideFileWorktreeMissing"
+  | "scmCheckout" | "worktreeRuntime" | "ideNavNoCheckout" | "ideNavUnreadable" | "ideNavChanged" | "ideNavFailed"
+  | "ideFileNotFound" | "ideFileTooLarge" | "ideFileNotRegular" | "ideFileRefused"
+  | "ideFileWorktreeMissing" | "ideFileWorktreeNotReady" | "ideFileWorktreeUnavailable"
 >;
 
 export function problemText(problem: FileReadProblem, labels: NavigateLabels): string {
@@ -53,9 +54,10 @@ export function problemText(problem: FileReadProblem, labels: NavigateLabels): s
     case "not_found": return labels.ideFileNotFound;
     case "too_large": return labels.ideFileTooLarge;
     case "not_regular": return labels.ideFileNotRegular;
-    case "protected": return labels.ideFileProtected;
     case "refused": return labels.ideFileRefused;
     case "worktree_missing": return labels.ideFileWorktreeMissing;
+    case "worktree_not_ready": return labels.ideFileWorktreeNotReady;
+    case "worktree_unavailable": return labels.ideFileWorktreeUnavailable;
     default: return String(problem);
   }
 }
@@ -109,13 +111,13 @@ export function useIdeNavigate({ workspace, checkout, tetherError, labels, onErr
   }, [pending, tetherError]);
 
   const resolve = useCallback(async (target: IdeTarget): Promise<Checkout | null> => {
-    if (target.session) return checkoutOf(target.session, await bridge.sessionRuntime(target.session));
+    if (target.session) return readSessionCheckout(target.session, labels.ideNavNoCheckout);
     const key = target.checkoutKey ?? "";
     if (key === "") return { ...PROJECT_CHECKOUT };
     if (current.current.key === key) return current.current;
     const choices = await loadCheckoutChoices(openSessions(workbench.getState()));
     return choices.find((choice) => choice.checkout.key === key)?.checkout ?? null;
-  }, []);
+  }, [labels.ideNavNoCheckout]);
 
   const navigate = useCallback(async (target: IdeTarget) => {
     const mine = ++request.current;

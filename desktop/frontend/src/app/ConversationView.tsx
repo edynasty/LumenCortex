@@ -165,6 +165,7 @@ export function ConversationView({
       session={current}
       events={events}
       subagents={c.subagents}
+      subagentsIncomplete={c.subagentsIncomplete}
       messages={c.messages}
       running={c.running}
       busy={c.busy}

@@ -15,6 +15,9 @@ export type ExecutionTaskLabels = Pick<
   | "taskKicker"
   | "proposalKicker"
   | "taskAgent"
+  | "taskStatePartial"
+  | "subagentTreeIncomplete"
+  | "subagentWithdrawn"
   | "taskProposed"
   | "taskStarting"
   | "taskRunning"
@@ -47,6 +50,7 @@ export type ExecutionTaskLabels = Pick<
 type Props = {
   tasks: ThreadTask[];
   nodes: SubagentNode[];
+  subagentsIncomplete?: boolean;
   // The newest delivered task_result of each child, by child session id.
   results: Map<string, TaskResult>;
   // The parent runs (here or in another process): Core refuses a Start under its run lock.
@@ -147,7 +151,8 @@ function TaskCard({
   const childId = task.sessionId;
   // A delivered result describes the run it was delivered for; it is shown only while the child
   // still has that status, so a resumed child never shows its previous outcome.
-  const current = result && node && result.status === node.status ? result : undefined;
+  const current = result && node && !node.withdrawn && result.status === node.status ? result : undefined;
+  const objective = task.objectiveOmitted ? labels.taskStatePartial : task.objective;
   const branch = node?.runtime?.branch;
   // The proposal names its agent before a child exists; the child's pin after.
   const agentId = node?.agent || task.agent;
@@ -166,8 +171,8 @@ function TaskCard({
           )}
         </span>
         <span className="block-kicker">{phase === "proposed" ? labels.proposalKicker : labels.taskKicker}</span>
-        <h3 className="task-objective" title={task.objective}>{task.objective}</h3>
-        <span className={`task-state ${phaseTone[phase]}`}>{phaseLabel(labels, phase)}</span>
+        <h3 className="task-objective" title={objective}>{objective}</h3>
+        <span className={`task-state ${phaseTone[phase]}`}>{node?.withdrawn ? labels.subagentWithdrawn : phaseLabel(labels, phase)}</span>
       </header>
       <div className="task-meta">
         {agentId && (
@@ -214,7 +219,7 @@ function TaskCard({
             {labels.taskStop}
           </Button>
         )}
-        {childId && (
+        {childId && !node?.withdrawn && (
           <Button
             variant="secondary"
             size="sm"
@@ -235,6 +240,7 @@ function TaskCard({
 export function ExecutionTasks({
   tasks,
   nodes,
+  subagentsIncomplete,
   results,
   parentBusy,
   pending,
@@ -244,7 +250,7 @@ export function ExecutionTasks({
   onStop,
   onOpen,
 }: Props) {
-  if (tasks.length === 0) return null;
+  if (tasks.length === 0) return subagentsIncomplete ? <p className="tp-pane-muted" role="status">{labels.subagentTreeIncomplete}</p> : null;
   const ordered = tasksInOrder(tasks, nodes);
   const executionNodes = nodes.filter((node) => node.kind === "execution");
   const { here } = runningNodes(executionNodes);
@@ -268,6 +274,7 @@ export function ExecutionTasks({
           </button>
         )}
       </header>
+      {subagentsIncomplete && <p className="tp-pane-muted" role="status">{labels.subagentTreeIncomplete}</p>}
       {notice && <p className={`execution-tasks-notice ${notice.tone}`} role={notice.tone === "danger" ? "alert" : "status"}>{notice.text}</p>}
       <ul>
         {ordered.map((task) => {

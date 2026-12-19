@@ -5,11 +5,49 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 )
+
+func TestProgramDebugFrameSourceMapsWorkspaceAndWorktree(t *testing.T) {
+	useConfigDir(t)
+	r, workspace := worktreeRuntime(t)
+	ctx := t.Context()
+	local, err := r.CreateSession(ctx, "debug in the workspace")
+	if err != nil {
+		t.Fatal(err)
+	}
+	worktree, identity := worktreeSession(t, r, "debug in a separate worktree")
+	for _, tc := range []struct {
+		name, session, path string
+		want                ProgramDebugFrameSource
+	}{
+		{"worktree frame", worktree.ID, filepath.Join(identity.Path, "src", "main.go"), ProgramDebugFrameSource{Name: "main.go", Path: "src/main.go"}},
+		{"project frame", local.ID, filepath.Join(workspace, "src", "main.go"), ProgramDebugFrameSource{Name: "main.go", Path: "src/main.go"}},
+		{"another checkout", worktree.ID, filepath.Join(workspace, "src", "main.go"), ProgramDebugFrameSource{Name: "main.go", OutsideCheckout: true}},
+		{"sibling with same prefix", local.ID, filepath.Join(workspace+"-other", "main.go"), ProgramDebugFrameSource{Name: "main.go", OutsideCheckout: true}},
+		{"not resolved by debugger", local.ID, "src/main.go", ProgramDebugFrameSource{Name: "main.go", OutsideCheckout: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, err := sessionCheckoutRoot(ctx, r.engine, tc.session)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := debugFrameSource(root, tc.path, tc.path); got != tc.want {
+				t.Fatalf("frame source = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+	if runtime.GOOS == "darwin" {
+		want := ProgramDebugFrameSource{Name: "main.go", Path: "main.go"}
+		if got := debugFrameSource("/private/var/checkout", "main.go", "/var/checkout/main.go"); got != want {
+			t.Fatalf("alternate macOS path = %+v, want %+v", got, want)
+		}
+	}
+}
 
 func TestDebugHostConfigurationRejectsAmbiguousInput(t *testing.T) {
 	dir := t.TempDir()

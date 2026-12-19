@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/edynasty/LumenCortex/hostapi"
@@ -144,22 +145,34 @@ func TestR3B5_RealCoreWorkerMessageAckReflectsOnReread(t *testing.T) {
 		t.Fatalf("AckWorkerMessages: %v", err)
 	}
 
-	// Polling after=sent.Seq sees 0 updates because seq did not change.
-	afterSame, err := r.WorkerMessages(ctx, parent.ID, sent.Seq)
+	for i := range 50 {
+		if _, err := r.SendWorkerMessage(ctx, parent.ID, workerID, fmt.Sprintf("additional-%02d", i), "review this"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first, err := r.WorkerMessages(ctx, parent.ID, "")
+	if err != nil || !first.HasMore || first.Cursor == "" || len(first.Messages) != 50 || first.Messages[0].ID != sent.ID || first.Messages[0].Delivery != "acked" || first.Messages[0].AckedAt == nil {
+		t.Fatalf("Hub message first page: %+v, %v", first, err)
+	}
+	// Re-reading the last page uses the same opaque input token, since the Host returns no successor.
+	reread, err := r.WorkerMessages(ctx, parent.ID, first.Cursor)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(afterSame.Messages) != 0 {
-		t.Fatalf("expected 0 messages for after=%d, got %+v", sent.Seq, afterSame.Messages)
+	if reread.HasMore || reread.Cursor != "" || len(reread.Messages) != 1 || reread.Messages[0].ID != "additional-49" || reread.Messages[0].ReceivedAt != nil {
+		t.Fatalf("worker message continuation: %+v", reread)
 	}
-
-	// Re-reading from after=sent.Seq-1 returns the live updated delivery="acked" & AckedAt.
-	reread, err := r.WorkerMessages(ctx, parent.ID, sent.Seq-1)
+	other, err := r.CreateSession(ctx, "different scope")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(reread.Messages) != 1 || reread.Messages[0].ID != "msg-ack-1" || reread.Messages[0].Delivery != "acked" || reread.Messages[0].AckedAt == nil {
-		t.Fatalf("re-read after=%d did not reflect acked state: %+v", sent.Seq-1, reread.Messages)
+	if _, err := r.WorkerMessages(ctx, other.ID, first.Cursor); hostCode(err) != hostapi.CodeCursorScopeMismatch {
+		t.Fatalf("the Host reused a cursor in a different root: %v", err)
+	}
+	r.host.embedded.SetGrants([]string{hostapi.CapSessionsRead})
+	t.Cleanup(func() { r.host.embedded.SetGrants(nil) })
+	if page, err := r.WorkerMessages(ctx, parent.ID, first.Cursor); hostCode(err) != hostapi.CodePermissionDenied || len(page.Messages) != 0 {
+		t.Fatalf("revoked Hub messages read returned %+v, %v", page, err)
 	}
 	_ = lcx.HubVerbSteer
 }

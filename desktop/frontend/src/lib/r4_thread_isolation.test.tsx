@@ -56,12 +56,12 @@ beforeEach(() => {
   mocks.getSession.mockImplementation(async (id: string) => row(id));
   mocks.messagePage.mockResolvedValue({ messages: [], hasMore: false });
   mocks.workflowSummary.mockResolvedValue(null);
-  mocks.subagentTree.mockResolvedValue([]);
+  mocks.subagentTree.mockResolvedValue({ nodes: [], incomplete: false });
   mocks.sessionCheckpoints.mockResolvedValue([]);
   mocks.state.mockResolvedValue({ workspace: "/a", sessions: [], activeRuns: [] });
   mocks.sessionGitStatus.mockResolvedValue({ branch: "main", files: [{ path: "src/a.ts", index: " ", worktree: "M" }] });
   mocks.sessionGitDiff.mockResolvedValue({ path: "src/a.ts", content: "--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-a\n+b\n", bytes: 40, truncated: false });
-  mocks.worktreeConflicts.mockResolvedValue([]);
+  mocks.worktreeConflicts.mockResolvedValue({ conflicts: [], incomplete: false });
   mocks.sessionChecks.mockResolvedValue({ env: { head: "abc" }, checks: [] });
   mocks.taskState.mockResolvedValue({ state: { tasks: [], resolution: { state: "done" } } });
   mocks.inspectSessionWorktree.mockResolvedValue({ sessionId: "s1", runtime: { kind: "local" } });

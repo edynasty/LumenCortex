@@ -4,7 +4,7 @@ import { Button } from "../primitives/Button";
 import { Dialog } from "../primitives/Dialog";
 import { Icon } from "../primitives/Icon";
 
-export type HandoffReasonLabels = { sourceDirty: string; targetDirty: string; noCommits: string; overlap: string };
+export type HandoffReasonLabels = { sourceDirty: string; targetDirty: string; noCommits: string; overlap: string; incomplete: string; precondition: string };
 export type HandoffApplyLabels = { apply: string; confirmTitle: string; confirmBody: string; cancel: string };
 
 type Props = {
@@ -30,10 +30,12 @@ type Props = {
 
 /** Why Core's plan cannot be applied, in the order a person would fix it. */
 export function handoffBlockedReason(plan: WorktreeHandoffPlan, labels: HandoffReasonLabels) {
+  if (plan.blockedReason === "incomplete") return labels.incomplete;
   if (plan.sourceDirty) return labels.sourceDirty;
   if (plan.targetDirty) return labels.targetDirty;
   if (!plan.commits.length) return labels.noCommits;
   if (plan.overlappingFiles.length) return labels.overlap;
+  if (plan.blockedReason === "worktree_precondition") return labels.precondition;
   return plan.blockedReason || "";
 }
 

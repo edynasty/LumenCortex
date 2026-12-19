@@ -8,6 +8,7 @@ export const SESSIONS_PAGE = 200;
 export const SESSIONS_MAX = 5000;
 export const TOMBSTONE_MAX = 2000;
 const MAX_TOMBSTONE_WORKSPACES = 16;
+const MEMBERSHIP_BATCH = 50;
 
 export type AllSessionsStatus = "loading" | "ready" | "error";
 
@@ -18,8 +19,6 @@ type Input = {
   /** Sequence of the already-validated WorkspaceState publication, not a prop/reference counter. */
   liveRevision?: number;
   live: readonly Session[];
-  /** A short Host page is not necessarily complete. */
-  liveMore?: boolean;
 };
 
 export type AllSessions = {
@@ -31,11 +30,11 @@ export type AllSessions = {
   forget: (sessionIds: readonly string[], targetWorkspace?: string) => void;
 };
 
-type Projection = { owner: string; sessions: Session[]; capped: boolean };
+type Projection = { owner: string; read: number; sessions: Session[]; capped: boolean };
 type Fence = { ids: Set<string>; through?: number; overflow: boolean };
 const EMPTY_ROWS: readonly Session[] = [];
 
-export function useAllSessions({ enabled, workspace, workspaceGeneration, liveRevision, live, liveMore = false }: Input): AllSessions {
+export function useAllSessions({ enabled, workspace, workspaceGeneration, liveRevision, live }: Input): AllSessions {
   const owner = `${workspace}\0${workspaceGeneration ?? 0}`;
   const [fetched, setFetched] = useState<Projection | null>(null);
   const [failed, setFailed] = useState("");
@@ -43,11 +42,12 @@ export function useAllSessions({ enabled, workspace, workspaceGeneration, liveRe
   const [revision, repaint] = useState(0);
   const read = useRef(0);
   const fences = useRef(new Map<string, Fence>());
-  const active = useRef({ owner, workspace, liveRevision });
+  const active = useRef({ owner, workspace, liveRevision, live, enabled });
   const reading = useRef(false);
-  active.current = { owner, workspace, liveRevision };
-  const seen = useRef({ owner, ids: new Set<string>() });
-  if (seen.current.owner !== owner) seen.current = { owner, ids: new Set() };
+  active.current = { owner, workspace, liveRevision, live, enabled };
+  const known = useRef({ owner, rows: new Map<string, Session>(), seenLive: new Set<string>() });
+  if (known.current.owner !== owner) known.current = { owner, rows: new Map(), seenLive: new Set() };
+  const confirmed = useRef<{ read: number; ids: Set<string> } | null>(null);
 
   useEffect(() => {
     if (!enabled || !workspace) return;
@@ -67,7 +67,7 @@ export function useAllSessions({ enabled, workspace, workspaceGeneration, liveRe
         } while (token && sessions.length < SESSIONS_MAX);
         const ids = fences.current.get(workspace)?.ids;
         const visible = ids?.size ? sessions.filter((row) => !ids.has(row.id)) : sessions;
-        setFetched({ owner, sessions: visible.slice(0, SESSIONS_MAX), capped: Boolean(token) || visible.length > SESSIONS_MAX });
+        setFetched({ owner, read: request, sessions: visible.slice(0, SESSIONS_MAX), capped: Boolean(token) || visible.length > SESSIONS_MAX });
       } catch {
         if (valid()) setFailed(owner);
       } finally {
@@ -86,10 +86,6 @@ export function useAllSessions({ enabled, workspace, workspaceGeneration, liveRe
     (liveRevision === undefined || fence.through === undefined || liveRevision <= fence.through));
   const effectiveLive = invalidLive ? EMPTY_ROWS : live;
   useEffect(() => {
-    for (const session of effectiveLive) {
-      if (seen.current.ids.size >= SESSIONS_MAX) break;
-      seen.current.ids.add(session.id);
-    }
     if (fence && !reading.current && liveRevision !== undefined && fence.through !== undefined && liveRevision > fence.through) {
       fences.current.delete(workspace);
       repaint((n) => n + 1);
@@ -99,10 +95,75 @@ export function useAllSessions({ enabled, workspace, workspaceGeneration, liveRe
   const { sessions, capped } = useMemo(() => {
     void revision;
     if (!enabled) return { sessions: [], capped: false };
-    const visible = (rows: readonly Session[]) => fence?.ids.size ? rows.filter((row) => !fence.ids.has(row.id)) : rows;
-    const merged = mergeSessions(visible(ownFetched?.sessions ?? EMPTY_ROWS), visible(effectiveLive), invalidLive ? new Set() : seen.current.ids, liveMore);
-    return { sessions: merged.slice(0, SESSIONS_MAX), capped: Boolean(ownFetched?.capped) || merged.length > SESSIONS_MAX };
-  }, [enabled, revision, ownFetched, effectiveLive, fence, invalidLive, liveMore]);
+    const absences = confirmed.current?.read === ownFetched?.read ? confirmed.current?.ids : undefined;
+    const pages = ownFetched?.sessions ?? EMPTY_ROWS;
+    const merged = mergeSessions(
+      known.current.rows.values(),
+      absences?.size ? pages.filter((row) => !absences.has(row.id)) : pages,
+      effectiveLive,
+    );
+    const visible = fence?.ids.size ? merged.filter((row) => !fence.ids.has(row.id)) : merged;
+    return { sessions: visible.slice(0, SESSIONS_MAX), capped: Boolean(ownFetched?.capped) || visible.length > SESSIONS_MAX };
+  }, [enabled, revision, ownFetched, effectiveLive, fence]);
+
+  useEffect(() => {
+    if (!enabled || !workspace) return;
+    const cache = known.current;
+    const liveIDs = new Set(effectiveLive.map((row) => row.id));
+    const oldLive = cache.seenLive;
+    const previous = cache.rows;
+    cache.rows = new Map();
+    cache.seenLive = new Set();
+    for (const row of sessions) {
+      cache.rows.set(row.id, row);
+      if (liveIDs.has(row.id) || oldLive.has(row.id)) cache.seenLive.add(row.id);
+    }
+    if (!ownFetched || workspaceGeneration === undefined || invalidLive) return;
+    if (confirmed.current?.read !== ownFetched.read) confirmed.current = { read: ownFetched.read, ids: new Set() };
+    const observation = confirmed.current;
+    const listed = new Set(ownFetched.sessions.map((row) => row.id));
+    // An earlier live row can vanish while it is still in the cached page; an earlier listed row
+    // can vanish from a newly stitched scan. Neither omission is proof of deletion.
+    const candidates: string[] = [];
+    for (const id of previous.keys()) {
+      if (cache.rows.has(id) && !liveIDs.has(id) && (oldLive.has(id) || !listed.has(id))) candidates.push(id);
+    }
+    if (!candidates.length) return;
+    const request = read.current;
+    let cancelled = false;
+    const valid = () => {
+      const current = active.current;
+      return !cancelled && request === read.current && current.owner === owner && current.enabled &&
+        current.liveRevision === liveRevision && current.live === live;
+    };
+    void (async () => {
+      const absent: string[] = [];
+      for (let i = 0; i < candidates.length; i += MEMBERSHIP_BATCH) {
+        const ids = candidates.slice(i, i + MEMBERSHIP_BATCH);
+        try {
+          const answer = await bridge.confirmSessionMembership(workspaceGeneration, ids);
+          if (!valid()) return;
+          // Go also validates the opaque workspace scope, before returning any entries.
+          if (!Array.isArray(answer) || answer.length !== ids.length || !answer.every((item, index) =>
+            item?.sessionId === ids[index] && (item.status === "present"
+              ? typeof item.resourceRevision === "string" && item.resourceRevision.length > 0
+              : (item.status === "absent" || item.status === "fenced" || item.status === "unknown") && !Object.hasOwn(item, "resourceRevision")))) continue;
+          for (const item of answer) if (item.status === "absent") absent.push(item.sessionId);
+        } catch {
+          if (!valid()) return;
+        }
+      }
+      if (!absent.length) return;
+      for (const id of absent) {
+        if (listed.has(id)) observation.ids.add(id);
+        cache.rows.delete(id);
+        cache.seenLive.delete(id);
+      }
+      repaint((n) => n + 1);
+    })();
+    return () => { cancelled = true; };
+    // Membership publication only repaints; it must not start a new proof for the same observation.
+  }, [enabled, workspace, workspaceGeneration, owner, ownFetched, effectiveLive, live, liveRevision, invalidLive]);
 
   const reload = useCallback(() => { ++read.current; setAttempt((n) => n + 1); }, []);
   const forget = useCallback((ids: readonly string[], targetWorkspace?: string) => {
@@ -130,6 +191,15 @@ export function useAllSessions({ enabled, workspace, workspaceGeneration, liveRe
     }
     if (!activeTarget) return;
     const gone = new Set(ids);
+    if (next.overflow) {
+      known.current.rows.clear();
+      known.current.seenLive.clear();
+    } else {
+      for (const id of gone) {
+        known.current.rows.delete(id);
+        known.current.seenLive.delete(id);
+      }
+    }
     setFetched((prev) => prev?.owner === current.owner
       ? (next.overflow ? null : { ...prev, sessions: prev.sessions.filter((row) => !gone.has(row.id)) })
       : prev);

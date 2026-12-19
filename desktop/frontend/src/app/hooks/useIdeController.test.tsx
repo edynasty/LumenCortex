@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // The IDE's calls go to Core through the bridge; the controller is read for the checkout it works on
 // and the shell it starts, which are the two things a project switch can aim at the wrong project.
 const mocks = vi.hoisted(() => ({
-  sessionRuntime: vi.fn(),
+  inspectSessionWorktree: vi.fn(),
   gitStatus: vi.fn(),
   sessionGitStatus: vi.fn(),
   terminalStart: vi.fn(),
@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("../../lib/bridge", () => ({
   bridge: {
-    sessionRuntime: mocks.sessionRuntime,
+    inspectSessionWorktree: mocks.inspectSessionWorktree,
     gitStatus: mocks.gitStatus,
     sessionGitStatus: mocks.sessionGitStatus,
     terminalStart: mocks.terminalStart,
@@ -35,7 +35,7 @@ function stateOnWorktree(): WorkbenchState {
 }
 
 function setup(workspace: string, workbenchState: WorkbenchState) {
-  return renderHook(({ ws, state }: { ws: string; state: WorkbenchState }) => useIdeController({ workspace: ws, workbenchState: state, onError: () => undefined }), {
+  return renderHook(({ ws, state }: { ws: string; state: WorkbenchState }) => useIdeController({ workspace: ws, checkoutUnavailable: "Checkout unavailable", workbenchState: state, onError: () => undefined }), {
     initialProps: { ws: workspace, state: workbenchState },
   });
 }

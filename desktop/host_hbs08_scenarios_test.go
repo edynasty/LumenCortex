@@ -54,7 +54,7 @@ func runEvents(events []backend.HostEvent) []string {
 	return out
 }
 
-func hubAgentOf(t *testing.T, app *App, sessionID string) backend.HubAgent {
+func hubAgentOf(t *testing.T, app *App, sessionID string) backend.HubViewAgent {
 	t.Helper()
 	view, err := app.GetHubView(sessionID)
 	if err != nil {
@@ -66,7 +66,7 @@ func hubAgentOf(t *testing.T, app *App, sessionID string) backend.HubAgent {
 		}
 	}
 	t.Fatalf("the Hub view of %s has no agent for it: %+v", sessionID, view.Agents)
-	return backend.HubAgent{}
+	return backend.HubViewAgent{}
 }
 
 func sessionIDs(sessions []backend.Session) []string {

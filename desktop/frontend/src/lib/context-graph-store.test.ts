@@ -3,6 +3,7 @@
  * refresh asked for while an older read is on its way is made, not merged into the older answer.
  */
 import { act, renderHook } from "@testing-library/react";
+import { useEffect } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ContextGraphView } from "./context-evidence-types";
 
@@ -112,6 +113,23 @@ describe("context-graph-store owner isolation", () => {
     // One read for B, answered for B; nothing of A is shown meanwhile or after.
     expect(bridge.contextGraph).toHaveBeenCalledTimes(2);
     expect(view.result.current.graph).toEqual(graph("read-2"));
+  });
+
+  it("reloads an effect-driven consumer when the owner generation changes with the same session ID", async () => {
+    bridge.contextGraph.mockResolvedValueOnce(graph("old")).mockResolvedValueOnce(graph("new"));
+    const view = renderHook(({ generation }) => {
+      useContextGraphOwner("/a", generation);
+      const { graph: snapshot, load } = useContextGraph("s1", false);
+      useEffect(() => { void load(); }, [load]);
+      return snapshot;
+    }, { initialProps: { generation: 1 } });
+    await settle();
+    expect(view.result.current).toEqual(graph("old"));
+
+    view.rerender({ generation: 2 });
+    await settle();
+    expect(view.result.current).toEqual(graph("new"));
+    expect(bridge.contextGraph).toHaveBeenCalledTimes(2);
   });
 });
 

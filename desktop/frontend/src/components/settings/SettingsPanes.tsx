@@ -1,6 +1,6 @@
 import { useMemo, useState, type ChangeEvent } from "react";
 import { bridge } from "../../lib/bridge";
-import { buildRows, useBuildInfo, versionSummary } from "../../lib/build-info";
+import { buildRows, databaseLabel, useBuildInfo, versionSummary } from "../../lib/build-info";
 import { coreErrorKey } from "../../lib/core-errors";
 import type { AppCopy, Locale } from "../../lib/i18n/app-copy";
 import { fill } from "../../lib/i18n/fill";
@@ -237,7 +237,7 @@ export function AboutPane({ labels, locale, health, workspace, onError }: {
     : [{ key: "app", label: labels.aboutVersion, value: "—" }];
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(versionSummary(build, labels, locale, workspace, health?.database ?? ""));
+      await navigator.clipboard.writeText(versionSummary(build, labels, locale, workspace, health?.database));
       setCopied(true);
       window.setTimeout(() => setCopied(false), 2000);
     } catch (err) {
@@ -261,7 +261,7 @@ export function AboutPane({ labels, locale, health, workspace, onError }: {
           </div>
         ))}
         <div className="setting-row"><span>{labels.aboutWorkspace}</span><span className="mono muted">{workspace || "—"}</span></div>
-        <div className="setting-row"><span>{labels.aboutDatabase}</span><span className="mono muted">{health?.database || "—"}</span></div>
+        <div className="setting-row"><span>{labels.aboutDatabase}</span><span className="mono muted">{databaseLabel(labels, workspace, health?.database)}</span></div>
       </section>
       <div className="editor-actions">
         <Button size="sm" variant="ghost" icon={<Icon name="copy" size={13} />} onClick={() => void copy()}>

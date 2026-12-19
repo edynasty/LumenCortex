@@ -1,31 +1,5 @@
 package backend
 
-import (
-	lcx "github.com/edynasty/LumenCortex/runtime"
-)
-
-type Skill = lcx.Skill
-
-func (r *Runtime) Skills(scope string) ([]Skill, error) {
-	r.mu.RLock()
-	engine := r.engine
-	r.mu.RUnlock()
-	if engine == nil {
-		return nil, ErrNoWorkspace
-	}
-	return engine.Skills(scope)
-}
-
-func (r *Runtime) SkillContent(scope, id string) (string, error) {
-	r.mu.RLock()
-	engine := r.engine
-	r.mu.RUnlock()
-	if engine == nil {
-		return "", ErrNoWorkspace
-	}
-	return engine.SkillContent(scope, id)
-}
-
 func (r *Runtime) SaveSkill(scope, id, content string) error {
 	r.mu.RLock()
 	engine := r.engine

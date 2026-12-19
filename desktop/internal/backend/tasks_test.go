@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/edynasty/LumenCortex/hostapi"
 	"github.com/edynasty/LumenCortex/protocol"
 	lcx "github.com/edynasty/LumenCortex/runtime"
 )
@@ -148,7 +149,7 @@ func TestDelegationGrantProposalStartAndDelivery(t *testing.T) {
 	if len(info.State.Tasks) != 1 || info.State.Tasks[0].State != "proposed" || info.State.Tasks[0].SessionID != "" {
 		t.Fatalf("tasks after a propose turn = %+v", info.State.Tasks)
 	}
-	if tree, err := r.SubagentTree(ctx, session.ID); err != nil || len(tree) != 0 {
+	if tree, err := r.SubagentTree(ctx, session.ID); err != nil || len(tree.Nodes) != 0 {
 		t.Fatalf("a proposal started a child: %+v %v", tree, err)
 	}
 	proposal := info.State.Tasks[0]
@@ -170,8 +171,17 @@ func TestDelegationGrantProposalStartAndDelivery(t *testing.T) {
 	}
 	waitSessionsIdle(t, r, started.SessionID)
 	tree, err := r.SubagentTree(ctx, session.ID)
-	if err != nil || len(tree) != 1 || tree[0].Kind != "execution" || tree[0].SessionID != started.SessionID || tree[0].Status != "completed" {
+	if err != nil || len(tree.Nodes) != 1 || tree.Nodes[0].Kind != "execution" || tree.Nodes[0].SessionID != started.SessionID || tree.Nodes[0].Status != "completed" {
 		t.Fatalf("tree = %+v %v", tree, err)
+	}
+	if tree.Incomplete || tree.Nodes[0].Runtime == nil || tree.Nodes[0].Runtime.Role != "owner" {
+		t.Fatalf("Host execution child has no scoped runtime: %+v", tree)
+	}
+	r.host.embedded.SetGrants([]string{hostapi.CapSessionsRead})
+	refusedTree, err := r.SubagentTree(ctx, session.ID)
+	r.host.embedded.SetGrants(nil)
+	if hostCode(err) != hostapi.CodePermissionDenied || len(refusedTree.Nodes) != 0 {
+		t.Fatalf("subagent tree fell back after Host refusal: %+v, %v", refusedTree, err)
 	}
 	// The child wrote in its own worktree, never in the main checkout.
 	if _, err := os.Stat(filepath.Join(workspace, "ok.txt")); !os.IsNotExist(err) {

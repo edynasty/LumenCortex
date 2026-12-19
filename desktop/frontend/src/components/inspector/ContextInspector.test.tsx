@@ -80,7 +80,7 @@ describe("ContextInspector", () => {
   });
 
   it("explains a projection race and a Core without the graph instead of the raw error", async () => {
-    bridge.contextGraph.mockRejectedValueOnce(new Error("context changed during projection; refresh"));
+    bridge.contextGraph.mockRejectedValueOnce(new Error("PRECONDITION_FAILED: refresh the authorized observation"));
     const { unmount } = render(<ContextInspector sessionId="s1" events={[]} labels={labels} />);
     expect(await screen.findByRole("alert")).toHaveTextContent(labels.ctxChanged);
     unmount();
@@ -117,26 +117,17 @@ describe("ContextInspector", () => {
     expect(await screen.findByText(new RegExp(labels.ctxTruncated.slice(0, 20)))).toBeInTheDocument();
   });
 
-  // CP-F08 §6.4: only a path reference inside the checkout is a file; a memory, a record or a path
-  // outside the checkout is shown as what it is and never offered as a file to open.
-  it("offers to open a checkout file source and nothing else", async () => {
-    const onOpenSource = vi.fn();
+  it("shows a scoped ref without turning it into a checkout path and discloses partial alert coverage", async () => {
+    const sourceRef = "ref_0a913477cfc5e92fc45da457a49428fd3c8579a0f0c2cc97";
     bridge.contextGraph.mockResolvedValue(graph(1, {
-      nodes: [
-        ...graph(1).nodes,
-        { id: "reference:out", kind: "reference", summary: "path: ../secret.txt", sourceRef: "../secret.txt", status: "included", validation: "record_checked", freshness: "unknown" },
-        { id: "verification", kind: "verification", summary: "Verification: failed", sourceRef: "task_state:4:verification", status: "failed", validation: "record_checked", freshness: "stale" },
-      ],
+      nodes: [{ id: "ref_node", kind: "reference", sourceRef, status: "included", validation: "record_checked", freshness: "unknown" }],
+      attention: [], alertCoverage: "partial", truncated: true,
     }));
-    render(<ContextInspector sessionId="s1" events={[]} labels={labels} onOpenSource={onOpenSource} />);
-    const open = await screen.findAllByRole("button", { name: labels.ctxOpenSource });
-    expect(open).toHaveLength(1);
-    fireEvent.click(open[0]);
-    expect(onOpenSource).toHaveBeenCalledWith("a.go");
-    const outside = screen.getByTitle("../secret.txt").closest(".ctx-source");
-    expect(outside).toHaveTextContent(labels.ctxSourceUnknown);
-    expect(screen.getByTitle("task_state:4:verification").closest(".ctx-source")).toHaveTextContent(labels.ctxSourceRecord);
-    expect(screen.getAllByTitle("cognition:x@3")[0].closest(".ctx-source")).toHaveTextContent(labels.ctxSourceMemory);
+    render(<ContextInspector sessionId="s1" events={[]} labels={labels} />);
+    expect(await screen.findByText(labels.ctxNodeKinds.reference)).toBeInTheDocument();
+    expect(screen.getByTitle(sourceRef)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /open/i })).toBeNull();
+    expect(screen.getByText(new RegExp(labels.ctxPartialAlerts.slice(0, 18)))).toBeInTheDocument();
   });
 
   it("brings the item a whisper names into view on its session's page only", async () => {

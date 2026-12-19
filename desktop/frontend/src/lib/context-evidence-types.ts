@@ -5,7 +5,8 @@ export type AttentionItem = { nodeId: string; reason: string; summary: string; s
 export type ContextGraphView = {
   sessionId: string; stateVersion: number; capturedAt: string;
   nodes: ContextNode[]; links: { from: string; to: string; kind: string }[];
-  attention: AttentionItem[]; truncated: boolean; prunedThrough: number; rejectedCandidates: number; sources?: string[];
+  attention: AttentionItem[]; truncated: boolean; prunedThrough: number; rejectedCandidates: number;
+  alertCoverage?: string;
 };
 export type ExecutionResource = {
   kernel: ExecutionKernel;

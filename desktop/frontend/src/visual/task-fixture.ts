@@ -19,7 +19,7 @@ export const taskSession: Session = {
   delegation: "propose",
 };
 
-function node(id: string, goal: string, status: string, active: boolean): SubagentNode {
+function node(id: string, goal: string, status: string, active: boolean): SubagentNode & { runtime: ExecutionTask["runtime"] } {
   return {
     sessionId: id,
     parentSessionId: taskSession.id,
@@ -42,7 +42,7 @@ export const visualTasks: ThreadTask[] = [
   { id: "task-proposed", objective: "Split ProviderSettingsPanel.tsx below the 350-line component threshold without changing behaviour", state: "proposed", agent: "worker", proposedAt: "2026-09-22T01:30:00Z" },
 ];
 
-export const visualTaskNodes: SubagentNode[] = [
+export const visualTaskNodes = [
   node("task-a", visualTasks[0].objective, "completed", false),
   node("task-b", visualTasks[1].objective, "failed", false),
   node("task-c", visualTasks[2].objective, "waiting_gate", false),
@@ -95,7 +95,7 @@ export const taskThreadMessages: Message[] = [
 
 // The stub's Core state: Task State's tasks and the SubagentTree, changed only by the two actions.
 let tasksNow: ThreadTask[] = visualTasks;
-let nodesNow: SubagentNode[] = visualTaskNodes;
+let nodesNow = visualTaskNodes;
 export const visualTaskList = () => structuredClone(tasksNow);
 export const visualTaskTree = () => structuredClone(nodesNow);
 

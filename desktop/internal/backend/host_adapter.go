@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 	"errors"
+	"os"
 	"sync"
 
 	"github.com/edynasty/LumenCortex/host"
@@ -54,7 +55,12 @@ type embeddedHost struct {
 	grantMu    sync.Mutex
 }
 
+// SetGrants replaces the grants of both gates. nil restores Desktop's own grant set
+// (desktopEmbeddedGrants), not Core's nil default: Core's nil keeps every Host API 1.5 addition out.
 func (h *embeddedHost) SetGrants(grants []string) {
+	if grants == nil {
+		grants = desktopEmbeddedGrants()
+	}
 	h.grantMu.Lock()
 	defer h.grantMu.Unlock()
 	h.removeGate.SetGrants([]string{})
@@ -70,15 +76,39 @@ func (h *hostAdapter) startIntent(ctx context.Context, req hostapi.StartIntentRe
 	return h.client.StartIntent(ctx, req)
 }
 
-// openHostAdapter serves the Host API over engine and supervisor in process. Grants are nil: Desktop
-// is the trusted in-process host and may use every supported capability; Core still applies its own
-// authorization (scopes, fences, run admission, trust) behind every method.
+// cognitionEnabled reports the Cognitive opt-in (LCX_COGNITION=1). Desktop v0.3.0 ships with it off;
+// Core's handshake does not read it, so Desktop withholds the experience grant itself.
+func cognitionEnabled() bool { return os.Getenv("LCX_COGNITION") == "1" }
+
+// desktopEmbeddedGrants is the explicit grant set of the trusted in-process host: every supported
+// capability except the daemon-only ones (durable receipts, configuration, credentials, the native
+// child recovery commands), and the context-graph experience unless Cognitive is on. It is never nil:
+// Core's embeddedGrants(nil) leaves out every Host API 1.5 addition and the native-child recovery read.
+func desktopEmbeddedGrants() []string {
+	grants := []string{}
+	for _, c := range hostapi.SupportedCapabilities() {
+		if hostapi.IsDaemonOnlyCapability(c) {
+			continue
+		}
+		if c == hostapi.CapSessionContextExperience && !cognitionEnabled() {
+			continue
+		}
+		grants = append(grants, c)
+	}
+	return grants
+}
+
+// openHostAdapter serves the Host API over engine and supervisor in process under Desktop's explicit
+// grant set (desktopEmbeddedGrants); Core still applies its own authorization (scopes, fences, run
+// admission, trust) behind every method.
 func openHostAdapter(ctx context.Context, engine *lcx.Engine, supervisor *lcx.RunSupervisor) (*hostAdapter, error) {
 	authority := hostIntentAuthority
+	grants := desktopEmbeddedGrants()
 	embedded, err := host.NewEmbedded(host.Config{
 		Engine:          engine,
 		Supervisor:      supervisor,
 		Principal:       host.Principal{Name: hostPrincipal},
+		Grants:          grants,
 		IntentAuthority: &authority,
 	})
 	if err != nil {
@@ -91,7 +121,7 @@ func openHostAdapter(ctx context.Context, engine *lcx.Engine, supervisor *lcx.Ru
 	}
 	selected := client.Handshake().HostAPI
 	_, minor, _ := hostapi.ParseVersion(selected) // Dial validated the selected major/version.
-	return &hostAdapter{embedded: &embeddedHost{Embedded: embedded, removeGate: host.NewGrantGate(nil, nil)}, client: client, apiVersion: selected, apiMinor: minor}, nil
+	return &hostAdapter{embedded: &embeddedHost{Embedded: embedded, removeGate: host.NewGrantGate(grants, nil)}, client: client, apiVersion: selected, apiMinor: minor}, nil
 }
 
 // close stops admitting Host calls. It runs before the supervisor and the Engine close.

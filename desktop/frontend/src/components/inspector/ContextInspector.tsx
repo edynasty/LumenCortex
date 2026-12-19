@@ -5,12 +5,12 @@
  * moved past it, when Core's projection raced a change, and when this Core has no context graph at all.
  *
  * The snapshot is the one the thread's whisper reads (lib/context-graph-store.ts, CP-F08): opening the
- * page reads it again once, a whisper's click brings its item into view, and a source that is a file of
- * the session's checkout can be opened in the IDE; every other source is shown as what it is.
+ * page reads it again once and a whisper's click brings its item into view. The Host supplies only
+ * scoped source handles; nothing in this projection can be opened as a local file.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { clearContextFocus, useContextFocus, useContextGraph } from "../../lib/context-graph-store";
-import { contextTone, contextWord, dedupeAttention, graphBehind, graphRaced, groupNodes, sourceKind, sourceWord, type ContextGroup } from "../../lib/context-inspector";
+import { contextTone, contextWord, dedupeAttention, graphBehind, graphRaced, groupNodes, type ContextGroup } from "../../lib/context-inspector";
 import type { ContextNode } from "../../lib/context-evidence-types";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import { fill } from "../../lib/i18n/fill";
@@ -35,36 +35,26 @@ function Word({ value, labels }: { value: string; labels: AppCopy }) {
   return known ? <span className="ctx-word">{known}</span> : <code className="ctx-word is-raw">{value}</code>;
 }
 
-/** Where a node's source is: what kind it is, its ref, and for a checkout file the way to open it. */
-function SourceLine({ node, labels, onOpenSource }: { node: Pick<ContextNode, "kind" | "summary" | "sourceRef">; labels: AppCopy; onOpenSource?: (path: string) => void }) {
-  const kind = sourceKind(node);
-  return (
-    <span className="ctx-source">
-      <span className={`ctx-source-kind is-${kind}`}>{sourceWord(kind, labels)}</span>
-      <code className="ctx-node-ref" title={node.sourceRef}>{node.sourceRef}</code>
-      {kind === "file" && onOpenSource && (
-        <button type="button" className="link-btn ctx-source-open" onClick={() => onOpenSource(node.sourceRef)}>{labels.ctxOpenSource}</button>
-      )}
-    </span>
-  );
+function SourceLine({ sourceRef }: { sourceRef?: string }) {
+  return sourceRef ? <code className="ctx-node-ref" title={sourceRef}>{sourceRef}</code> : null;
 }
 
-function NodeRow({ node, labels, onOpenSource }: { node: ContextNode; labels: AppCopy; onOpenSource?: (path: string) => void }) {
+function NodeRow({ node, labels }: { node: ContextNode; labels: AppCopy }) {
   const tone = contextTone("", node.freshness);
   return (
     <li className={`ctx-node tone-${tone}`} data-node-id={node.id}>
-      <span className="ctx-node-summary" title={node.summary || node.id}>{node.summary || node.id}</span>
+      <span className="ctx-node-summary">{node.summary || contextKindLabel(node.kind, labels)}</span>
       <span className="ctx-node-meta">
         {node.status && <code className="ctx-word is-raw">{node.status}</code>}
         <Word value={node.validation} labels={labels} />
         <Word value={node.freshness} labels={labels} />
       </span>
-      <SourceLine node={node} labels={labels} onOpenSource={onOpenSource} />
+      <SourceLine sourceRef={node.sourceRef} />
     </li>
   );
 }
 
-function Group({ title, nodes, labels, onOpenSource }: { title: string; nodes: ContextNode[]; labels: AppCopy; onOpenSource?: (path: string) => void }) {
+function Group({ title, nodes, labels }: { title: string; nodes: ContextNode[]; labels: AppCopy }) {
   const [all, setAll] = useState(false);
   if (nodes.length === 0) return null;
   const shown = all ? nodes : nodes.slice(0, GROUP_SHOWN);
@@ -78,17 +68,20 @@ function Group({ title, nodes, labels, onOpenSource }: { title: string; nodes: C
         </button>
       )}
     >
-      <ol className="ctx-nodes">{shown.map((node) => <NodeRow key={node.id} node={node} labels={labels} onOpenSource={onOpenSource} />)}</ol>
+      <ol className="ctx-nodes">{shown.map((node) => <NodeRow key={node.id} node={node} labels={labels} />)}</ol>
     </InspectorSection>
   );
 }
 
-export function ContextInspector({ sessionId, events, labels, onOpenSource }: {
+function contextKindLabel(kind: string, labels: AppCopy): string {
+  return Object.hasOwn(labels.ctxNodeKinds, kind) ? labels.ctxNodeKinds[kind as keyof AppCopy["ctxNodeKinds"]] : kind;
+}
+
+export function ContextInspector({ sessionId, events, labels, configKey }: {
   sessionId: string;
   events: RuntimeEvent[];
   labels: AppCopy;
-  /** Opens a checkout file of this session in the IDE (useIdeNavigate); absent where nothing can. */
-  onOpenSource?: (path: string) => void;
+  configKey?: string;
 }) {
   const { graph, error, loading, load } = useContextGraph(sessionId, false);
   const focus = useContextFocus();
@@ -99,7 +92,7 @@ export function ContextInspector({ sessionId, events, labels, onOpenSource }: {
   // screen meanwhile. Without a session (a new task) there is no graph: Core refuses the read for "".
   useEffect(() => {
     if (sessionId) void load();
-  }, [sessionId, load]);
+  }, [sessionId, load, configKey]);
 
   // A whisper's click: its item comes into view and is marked for a moment. The focus is used once, so
   // coming back to the page later does not mark it again.
@@ -158,6 +151,7 @@ export function ContextInspector({ sessionId, events, labels, onOpenSource }: {
           <ol className="ctx-attention" ref={attentionRef}>
             {attention.map((item) => {
               const node = graph.nodes.find((candidate) => candidate.id === item.nodeId);
+              const summary = item.summary || (node && contextKindLabel(node.kind, labels));
               return (
                 <li
                   key={item.nodeId}
@@ -165,12 +159,12 @@ export function ContextInspector({ sessionId, events, labels, onOpenSource }: {
                   className={`ctx-attention-item tone-${contextTone(item.reason, item.freshness)}${flash === item.nodeId ? " is-flash" : ""}`}
                 >
                   <span className="ctx-attention-reason"><Word value={item.reason} labels={labels} /></span>
-                  <span className="ctx-node-summary" title={item.summary}>{item.summary || item.nodeId}</span>
+                  {summary && <span className="ctx-node-summary">{summary}</span>}
                   <span className="ctx-node-meta">
                     <Word value={item.validation} labels={labels} />
                     <Word value={item.freshness} labels={labels} />
                   </span>
-                  <SourceLine node={{ kind: node?.kind ?? "", summary: node?.summary, sourceRef: item.sourceRef }} labels={labels} onOpenSource={onOpenSource} />
+                  <SourceLine sourceRef={node?.sourceRef || item.sourceRef} />
                 </li>
               );
             })}
@@ -178,12 +172,12 @@ export function ContextInspector({ sessionId, events, labels, onOpenSource }: {
         </InspectorSection>
       )}
 
-      {groups && GROUPS.map(({ id, title }) => <Group key={id} title={String(labels[title])} nodes={groups[id]} labels={labels} onOpenSource={onOpenSource} />)}
+      {groups && GROUPS.map(({ id, title }) => <Group key={id} title={String(labels[title])} nodes={groups[id]} labels={labels} />)}
 
       {graph && (
         <p className="tp-pane-muted ctx-foot">
+          {graph.alertCoverage === "partial" && <>{labels.ctxPartialAlerts} </>}
           {(graph.truncated || graph.prunedThrough > 0) && <>{labels.ctxTruncated} </>}
-          {graph.rejectedCandidates > 0 && <>{labels.contextCandidatesRejected}: {graph.rejectedCandidates} · </>}
           {fill(labels.ctxSnapshot, {
             version: graph.stateVersion,
             time: new Date(graph.capturedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }),

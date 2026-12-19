@@ -10,15 +10,14 @@ import (
 func w1RemoveConfirmation(in WorktreeInspection) WorktreeCleanup {
 	return WorktreeCleanup{
 		KeepBranch: true, ExpectedWorkspace: in.Workspace, ExpectedWorkspaceGeneration: in.WorkspaceGeneration,
-		ExpectedCheckoutPath: in.Path, ExpectedOperation: "remove", InspectionToken: in.RemoveInspectionToken,
+		ExpectedCheckoutIdentity: in.CheckoutIdentity, ExpectedOperation: "remove", InspectionToken: in.RemoveInspectionToken,
 		ExpectedHead: in.Head, ExpectedStatusDigest: in.StatusDigest,
 	}
 }
 
 // OPUS-HBS08-I01: a change written after every Desktop check of a Remove is refused by Core 1.3 under
-// its lease (ErrWorktreeChanged). The refusal reaches the dialog typed as stale with Core's fresh
-// inspection and a new token, like any other stale target, instead of an untyped error that drops the
-// state the user must now review. Nothing is removed, and the old confirmation stays refused.
+// its lease (ErrWorktreeChanged). The refusal reaches the dialog typed as stale with advisory
+// inspection. The dialog must fetch a new Host-backed confirmation, and the old one stays refused.
 func TestW1SubWP1RemoveLateChangeIsATypedStaleRefusal(t *testing.T) {
 	r, root, session, identity, insp := keepBranchFixture(t)
 	late := filepath.Join(identity.Path, ".env")
@@ -43,9 +42,8 @@ func TestW1SubWP1RemoveLateChangeIsATypedStaleRefusal(t *testing.T) {
 	if !slices.Contains(fresh.IgnoredFiles, ".env") || fresh.StatusDigest == insp.StatusDigest {
 		t.Fatalf("the refusal's inspection is not Core's current state: ignored=%v digest=%q", fresh.IgnoredFiles, fresh.StatusDigest)
 	}
-	if fresh.Workspace != insp.Workspace || fresh.WorkspaceGeneration != insp.WorkspaceGeneration ||
-		fresh.RemoveInspectionToken == "" || fresh.RemoveInspectionToken == insp.RemoveInspectionToken {
-		t.Fatalf("the fresh inspection is not bound to the owner with a new token: %+v", fresh)
+	if fresh.RemoveInspectionToken != "" || fresh.Path != "" {
+		t.Fatalf("advisory Embedded refusal must not mint a token or expose a path: %+v", fresh)
 	}
 	if !exists(identity.Path) || !exists(late) || !hasBranch(root, identity.Branch) {
 		t.Fatal("a refused Remove changed the checkout, the late file or the branch")
@@ -58,7 +56,11 @@ func TestW1SubWP1RemoveLateChangeIsATypedStaleRefusal(t *testing.T) {
 	}
 	// A confirmation of the fresh state is accepted by Desktop and decided by Core. Under Core 1.3 an
 	// existing owner checkout is never moved automatically (OPUS-HBS08-O02), so that is a typed refusal.
-	confirmed, err := r.RemoveSessionWorktreeBound(context.Background(), session.ID, w1RemoveConfirmation(*fresh))
+	reviewed, err := r.InspectSessionWorktree(context.Background(), session.ID)
+	if err != nil || reviewed.RemoveInspectionToken == "" || reviewed.RemoveInspectionToken == insp.RemoveInspectionToken || reviewed.StatusDigest != fresh.StatusDigest {
+		t.Fatalf("fresh Host witness = %+v, %v", reviewed, err)
+	}
+	confirmed, err := r.RemoveSessionWorktreeBound(context.Background(), session.ID, w1RemoveConfirmation(reviewed))
 	if err != nil || confirmed.Refusal == nil || confirmed.Refusal.Code != WorktreeRefusalAutoMoveUnsupported {
 		t.Fatalf("a confirmation of the fresh state: refusal=%+v err=%v", confirmed.Refusal, err)
 	}

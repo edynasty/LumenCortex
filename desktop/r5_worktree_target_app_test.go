@@ -57,14 +57,18 @@ func TestR5AppRefusesOwnerRemovalWithoutInspectedIdentity(t *testing.T) {
 		t.Fatalf("create worktree session: %+v, %v", session, err)
 	}
 	insp, err := app.InspectSessionWorktree(session.ID)
-	if err != nil || insp.Role != "owner" || !insp.Exists || insp.Head == "" || insp.Path == "" {
+	if err != nil || insp.Role != "owner" || !insp.Exists || insp.Head == "" || insp.CheckoutIdentity == "" || insp.Path != "" {
 		t.Fatalf("inspection = %+v, %v", insp, err)
 	}
 
+	checkout, err := app.backend.SessionCheckoutRoot(t.Context(), session.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	base := backend.WorktreeCleanup{
 		ExpectedWorkspace:           insp.Workspace,
 		ExpectedWorkspaceGeneration: insp.WorkspaceGeneration,
-		ExpectedCheckoutPath:        insp.Path,
+		ExpectedCheckoutIdentity:    insp.CheckoutIdentity,
 		ExpectedOperation:           "delete",
 		InspectionToken:             insp.InspectionToken,
 	}
@@ -77,7 +81,7 @@ func TestR5AppRefusesOwnerRemovalWithoutInspectedIdentity(t *testing.T) {
 	if out, err := app.DeleteSession(session.ID, other); err != nil || out.Refusal == nil || out.Refusal.Code != backend.WorktreeRefusalStale || out.Result != nil {
 		t.Fatalf("owner removal with another digest = %+v, %v; want a stale refusal", out, err)
 	}
-	if _, err := os.Stat(insp.Path); err != nil {
+	if _, err := os.Stat(checkout); err != nil {
 		t.Fatalf("refused removals changed the checkout: %v", err)
 	}
 	if _, err := app.GetSession(session.ID); err != nil {
@@ -94,7 +98,7 @@ func TestR5AppRefusesOwnerRemovalWithoutInspectedIdentity(t *testing.T) {
 	if err != nil || out.Result != nil || out.Refusal == nil || out.Refusal.Code != backend.WorktreeRefusalAutoMoveUnsupported {
 		t.Fatalf("valid bound delete = %+v, %v", out, err)
 	}
-	if _, err := os.Stat(insp.Path); err != nil {
+	if _, err := os.Stat(checkout); err != nil {
 		t.Fatalf("Core changed the checkout despite refusal: %v", err)
 	}
 }
@@ -106,7 +110,7 @@ func TestR5AppRefusesDiscardForLocalSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	insp, err := app.InspectSessionWorktree(session.ID)
-	if err != nil || insp.Role != "" || insp.Path != "" {
+	if err != nil || insp.Role != "" || insp.CheckoutIdentity != "" {
 		t.Fatalf("local inspection = %+v, %v", insp, err)
 	}
 	cleanup := backend.WorktreeCleanup{

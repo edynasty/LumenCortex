@@ -2,11 +2,10 @@ package backend
 
 import (
 	"context"
+
 	"github.com/edynasty/LumenCortex/evalapi"
-	lcx "github.com/edynasty/LumenCortex/runtime"
 )
 
-type ContextGraphView = lcx.ContextGraphView
 type KernelHealth = evalapi.Health
 type ExecutionLimits = evalapi.Limits
 
@@ -17,12 +16,15 @@ type ExecutionResource struct {
 	LastUsage *evalapi.Usage  `json:"lastUsage,omitempty"`
 }
 
+// GetContextGraph reads the bounded context projection through the open owner's Host.
 func (r *Runtime) GetContextGraph(ctx context.Context, id string) (ContextGraphView, error) {
-	e, err := r.currentEngine()
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	h, err := r.hostLocked()
 	if err != nil {
 		return ContextGraphView{}, err
 	}
-	return e.GetContextGraph(ctx, id)
+	return h.contextGraph(ctx, id)
 }
 
 func (r *Runtime) ExecutionResources(ctx context.Context, id string) ([]ExecutionResource, error) {

@@ -16,7 +16,7 @@ func (a *App) AcquireWriteLease(request backend.WriteLeaseRequest) (backend.Writ
 	return a.backend.AcquireWriteLease(ctx, request)
 }
 
-func (a *App) ReleaseWriteLease(request backend.WriteLeaseRequest) error {
+func (a *App) ReleaseWriteLease(request backend.ReleaseWriteLeaseRequest) error {
 	ctx, cancel := a.inspectionContext()
 	defer cancel()
 	return a.backend.ReleaseWriteLease(ctx, request)

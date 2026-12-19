@@ -54,7 +54,7 @@ export function ThreadDetail({ session, state, notes, freshness, threadTitle, la
   onSelectItem: (id: string) => void;
   onForgetNote: (noteId: string) => Promise<void>;
 }) {
-  const resolution = state?.state.resolution.state;
+  const resolution = state?.state.resolution?.state;
   const references = state?.state.references ?? [];
   return (
     <article className="context-article">
@@ -78,21 +78,16 @@ export function ThreadDetail({ session, state, notes, freshness, threadTitle, la
           <p className="context-article-muted">{labels.contextNoReferences}</p>
         ) : (
           <ul className="cite-list">
-            {references.map((ref) => (
-              <ReferenceRow
-                key={ref.id}
-                labels={labels}
-                target={ref.kind === "path"
-                  ? <PathLabel path={ref.target} />
-                  : threadTitle(ref.target) ?? <span className="mono">{ref.target}</span>}
-                state={ref.state}
-                by={ref.by}
-                note={ref.note}
-                onSelectTarget={ref.kind === "path"
-                  ? () => onSelectItem(fileItem(ref.target))
-                  : threadTitle(ref.target) !== undefined ? () => onSelectItem(ref.target) : undefined}
-              />
-            ))}
+            {references.map((ref) => {
+              const target = ref.targetWithheld ? undefined : ref.target;
+              return <ReferenceRow key={ref.id} labels={labels}
+                target={!target ? labels.taskReferenceWithheld : ref.kind === "path" ? <PathLabel path={target} />
+                  : threadTitle(target) ?? <span className="mono">{target}</span>}
+                state={ref.state} by={ref.by} note={ref.note}
+                onSelectTarget={target && ref.kind === "path" ? () => onSelectItem(fileItem(target))
+                  : target && threadTitle(target) !== undefined ? () => onSelectItem(target) : undefined}
+              />;
+            })}
           </ul>
         )}
       </section>

@@ -11,6 +11,7 @@ export type WriteLease = {
 };
 
 export type WriteLeaseRequest = { root?: string; path: string; holder: string; prefix?: boolean; ttlSeconds?: number };
+export type ReleaseWriteLeaseRequest = { sessionId: string; leaseId: string };
 
 // EditSnapshot is what the host verified about editing: the live lease count Core answered. There is no
 // workspace-wide "diff available" flag: Core's diff needs a revision it still holds for one path, so the

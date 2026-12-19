@@ -18,6 +18,7 @@ export type HubTask = HubTaskSpec & {
   verification?: string;
   error?: string;
   lease?: HubTaskLease;
+  withheld?: boolean;
 };
 
 /** A run's recorded usage; cost is unknown because Core does not persist a price per request. */
@@ -40,7 +41,7 @@ export type HubBoundary = {
 export type HubCurrentTool = { name: string; toolCallId?: string };
 export type HubDebugSession = { runId?: string; state?: string; revision?: number; reason?: string };
 export type HubEvalKernel = { language: string; runtimeId: string; state: string; generation: number; alive: boolean; createdAt: string };
-export type HubJob = { jobId: string; source: string; state: string; command: string; exitCode?: number; error?: string };
+export type HubJob = { jobId: string; runId?: string; source?: string; state: string; command?: string; exitCode?: number; error?: string };
 export type HubPause = { runId: string; reason?: string; boundary?: string; step?: number; pausedAt: string };
 
 /** One agent of the Hub tree. Core carries metadata only: no goal body, no model content. */
@@ -64,16 +65,22 @@ export type HubAgent = {
   revision: number;
   retryOf?: string;
   paused?: HubPause;
+  pausedAt?: string;
+  jobsState?: string;
+  debugState?: string;
+  evalState?: string;
 };
 
 /** Core's whole observable state of one root: the agent tree, the task DAG and the event cursor. */
 export type HubView = {
   root: string;
   generatedAt: string;
-  cursor: number;
+  eventCursor: { state: string; cursor?: string };
   agents: HubAgent[];
   tasks: HubTask[];
   leases?: HubTaskLease[];
+  leasesState?: string;
+  incomplete?: boolean;
 };
 
 /** The payload of the verbs that take one; unused fields are ignored per verb. */
@@ -168,4 +175,4 @@ export type WorkerMessage = {
   ackedAt?: string;
   attempts?: number;
 };
-export type WorkerMessagePage = { messages: WorkerMessage[]; cursor: number; hasMore: boolean };
+export type WorkerMessagePage = { messages: WorkerMessage[]; cursor?: string; hasMore: boolean };

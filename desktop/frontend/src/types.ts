@@ -19,16 +19,22 @@ export type Skill = {
   description?: string;
   scope: "global" | "project";
   source: SkillSource;
-  root: string;
-  path: string;
-  linked?: boolean;
-  realPath?: string;
-  readOnly?: boolean;
+  basis: string;
+  linked: boolean;
+  readOnly: boolean;
   enabled: boolean;
-  overridden?: boolean;
+  overridden: boolean;
   shadowedBy?: string;
   bytes?: number;
   error?: string;
+};
+
+export type SkillContentIdentity = {
+  catalogScope: SkillScope;
+  skillScope: Skill["scope"];
+  source: SkillSource;
+  id: string;
+  basis: string;
 };
 
 export type MCPProtocolMode = "legacy" | "modern";
@@ -182,12 +188,10 @@ export type BuildInfo = {
 };
 
 export type Health = {
-  version: string;
-  workspace: string;
-  database: string;
+  database: { kind: "workspace_store" | "unavailable" };
   budget: Budget;
   usedBytes: number;
-  activeAgents?: number;
+  activeAgents: number;
   pressure: boolean;
 };
 
@@ -195,11 +199,13 @@ export type RuntimeKind = "local" | "worktree";
 
 /**
  * A session's runtime as the page shows it. `kind` "unknown" is a row that records no binding: it is not
- * local. A worktree's `path` (and base/head) is present only once Core's GetSessionRuntime answered.
+ * local. A worktree's physical path is not projected by the Host.
  */
 export type SessionRuntimeView = {
   kind: RuntimeKind | "unknown";
   path?: string;
+  checkoutIdentity?: string;
+  owner?: string;
   branch?: string;
   base?: string;
   head?: string;
@@ -214,6 +220,7 @@ export type SessionRuntime = {
   head?: string;
   /** The session that created the worktree (Core's owner); a read-only subagent borrows it. */
   owner?: string;
+  provisioning?: boolean;
 };
 
 export type RuntimeOwner = {
@@ -226,6 +233,11 @@ export type RuntimeOwner = {
 export type WorktreeConflict = {
   path: string;
   owners: RuntimeOwner[];
+};
+
+export type WorktreeConflictReport = {
+  conflicts: WorktreeConflict[];
+  incomplete: boolean;
 };
 
 export type WorktreeHandoffPlan = {
@@ -256,9 +268,12 @@ export type WorktreeRole = "" | "owner" | "borrower" | "uncertain";
 
 export type WorktreeInspection = {
   sessionId: string;
+  runtimeKind?: RuntimeKind;
   role?: WorktreeRole;
   owner?: string;
   path?: string;
+  checkoutIdentity?: string;
+  incomplete?: boolean;
   branch?: string;
   exists: boolean;
   registered: boolean;
@@ -281,15 +296,14 @@ export type WorktreeInspection = {
 // The default cleanup is {}. keepBranch and discard widen it; Core re-validates a
 // discard against the head and digest the user reviewed. Expected* fields bind the
 // destructive action to the inspected workspace, generation, checkout, operation, and token (R3-SOL-07).
-// expectedHead/expectedStatusDigest are Desktop's own confirmation of the inspected owner checkout
-// (Core 9ccc200 only compares them for a discard): a removal of an existing owner checkout that does
-// not name them is refused before dispatch.
+// Desktop requires the inspected identity, HEAD and status digest before dispatching cleanup of an
+// existing owner checkout. Core compares that witness again under its cleanup lease.
 export type WorktreeCleanup = {
   keepBranch?: boolean;
   discard?: { expectHead: string; expectStatusDigest: string };
   expectedWorkspace?: string;
   expectedWorkspaceGeneration?: number;
-  expectedCheckoutPath?: string;
+  expectedCheckoutIdentity?: string;
   expectedOperation?: "delete" | "remove";
   inspectionToken?: string;
   expectedHead?: string;
@@ -344,6 +358,74 @@ export type DeleteSessionOutcome = {
   refusal?: WorktreeRefusal;
 };
 
+/** A validated entry from the Host's workspace-scoped membership snapshot. */
+export type SessionMembershipEntry = { sessionId: string } & (
+  | { status: "present"; resourceRevision: string }
+  | { status: "absent" | "fenced" | "unknown"; resourceRevision?: never }
+);
+
+export type RecoveryCommandRef = { commandNamespace: string; commandId: string };
+export type RecoverySubject = {
+  scope: { workspaceId: string; sessionId: string };
+  parentId: string;
+  runId: string;
+  runEpoch: string;
+  subjectRevision: string;
+};
+export type RecoveryPlanEntry = {
+  childId: string;
+  kind?: string;
+  status?: string;
+  subject?: RecoverySubject;
+  reason: string;
+  faultRecoveriesRemaining?: number;
+  withdrawn?: boolean;
+};
+export type RecoveryCurrentEffect = {
+  executionId: string;
+  latestInspectionId: string | null;
+  latestReviewId: string | null;
+  latestDisposition?: string;
+  reviewSatisfied: boolean;
+};
+export type RecoveryEffect = {
+  executionId: string;
+  sourceRunId?: string;
+  tool: string;
+  argsDigest: string;
+  hasPreState: boolean;
+  current: RecoveryCurrentEffect;
+};
+export type RecoveryObservation = {
+  recordId: string;
+  kind: string;
+  executionId: string;
+  sourceRunId?: string;
+  observation: string;
+  decision: string;
+  reason: string;
+  inspectorVersion: number;
+  evidenceDigest: string;
+  createdAt: string;
+  inspectionId?: string;
+  disposition?: string;
+};
+export type RecoveryReadObservation = { requestId: string; toolCallDigest: string; observation: string; reason: string };
+export type RecoveryDecision = {
+  state: string;
+  inspection?: RecoveryObservation;
+  grant?: { authorization: RecoveryCommandRef; state: string };
+  recovery?: { action: string; resultSessionId: string; resultRunId?: string; resultEpoch?: string; faultDebit: boolean; stage: string };
+};
+export type RecoveryWriteVerb = "inspect" | "review" | "reconcile" | "authorize" | "recover";
+export type RecoveryCapabilities = { transport: string } & Record<RecoveryWriteVerb, {
+  name: string;
+  supported: boolean;
+  available: boolean;
+  permitted: boolean;
+  reason?: string;
+}>;
+
 // Core runtime.SubagentNode. kind is the relation: "subagent" (read-only helper) or "execution"
 // (an execution task in its own worktree, ADR-0006 D4). active: this process runs it.
 export type SubagentNode = {
@@ -356,17 +438,22 @@ export type SubagentNode = {
   agent?: string;
   goal: string;
   status: string;
-  final?: string;
   active: boolean;
-  createdAt: string;
-  updatedAt: string;
-  runtime: SessionRuntime;
+  createdAt?: string;
+  updatedAt?: string;
+  runtime?: Omit<SessionRuntime, "path"> & { path?: string; role?: string; provisioning?: boolean };
   modelRef?: string;
   runId?: string;
   usage?: Usage;
   withdrawn?: boolean;
+  verification?: string;
+  completion?: string;
+  delivery?: { status: string; runId?: string; files?: { path: string; change: string }[]; missing?: string[]; issueClasses?: string[]; omitted?: boolean };
+  review?: { passed: boolean; source?: string; at: string; findings?: string[]; findingsOmitted?: boolean };
   children?: SubagentNode[];
 };
+
+export type SubagentTreeView = { nodes: SubagentNode[]; incomplete: boolean };
 
 export type SessionCheckpoint = {
   sessionId: string;
@@ -401,6 +488,7 @@ export type ExecutionTask = {
 export type ThreadTask = {
   id: string;
   objective: string;
+  objectiveOmitted?: boolean;
   state: "proposed" | "started" | string;
   // The catalog agent the task runs (ADR-0009 A3); absent in tasks recorded before it.
   agent?: string;
@@ -618,6 +706,49 @@ export type HostEvent = {
  * resumed; the page is then empty and the reader starts again from the beginning.
  */
 export type HostEventsPage = { events: HostEvent[]; nextCursor?: string; prunedThrough?: string; hasMore: boolean; reset?: string };
+
+export type RuntimeEventSearchQuery = { sessionId: string; search: string; type?: string; after: string; limit?: number };
+export type RuntimeEventSearchPage = {
+  events: HostEvent[]; cursor: string; highWatermark: string; prunedThrough: string; hasMore: boolean; reset?: string;
+};
+type HostSessionScope = { workspaceId: string; sessionId: string };
+type ContextTokenCount = { quality: "exact" | "estimated" | "unknown"; tokens: number | null };
+
+/** The most recent answered main request, not the live prompt or host memory. */
+export type SessionContextWindow = {
+  scope: HostSessionScope;
+  capturedAt: string;
+  observationId: string;
+  sampleStatus: string;
+  step?: string;
+  answeredSeq?: string;
+  answeredAt?: string;
+  projectionMode: string;
+  modelContextLimit: ContextTokenCount;
+  limitSource: string;
+  outputReserve: ContextTokenCount;
+  effectiveMargin: ContextTokenCount;
+  usableLimit: ContextTokenCount;
+  used: ContextTokenCount;
+  segments: (ContextTokenCount & { kind: "system" | "state" | "tools" | "history" })[];
+  occupancy?: number;
+  droppedGroups?: string;
+  firstIncludedSeq?: string;
+  windowStartSeq?: string;
+  lastReset: { sequence: string; at?: string } | null;
+  lastCompaction: { sequence: string; at?: string } | null;
+  sampleRelation: string;
+};
+
+/** Read-only verification against current evidence. `null` is not a negative verdict. */
+export type SessionVerification = {
+  scope: HostSessionScope;
+  recordStatus: string;
+  updatedAt?: string;
+  freshness: string;
+  claims: { required: number; confirmed: number; stale: number; unsettled: number; rejected: number; complete: boolean };
+  verifiedNow: boolean | null;
+};
 /**
  * Core's answer to a subtree Stop, by target state (backend.StopOutcome). `requested` is a request, not
  * a confirmation: a run has stopped when Core's state says so. `elsewhere` runs in another process;
@@ -927,12 +1058,14 @@ export type SubagentModelMigration = {
 // Task State (Core runtime.TaskStateInfo, ADR-0006). The host view already includes queued edits.
 export type TaskReference = {
   id: string;
-  kind: "path" | "thread" | string;
-  target: string;
+  kind?: "path" | "thread" | string;
+  target?: string;
   note?: string;
-  state: "included" | "excluded" | "suggested" | string;
-  by: string;
-  at: string;
+  state?: "included" | "excluded" | "suggested" | string;
+  by?: string;
+  at?: string;
+  targetWithheld?: boolean;
+  noteOmitted?: boolean;
 };
 
 // A note the agent (note_write) or the user wrote (ADR-0010 D1). Cites are workspace paths with the
@@ -981,14 +1114,22 @@ export type TaskStateInfo = {
     references?: TaskReference[];
     // Newest last, as Core stores them.
     notes?: TaskNote[];
-    resolution: TaskResolution;
-    windowStartSeq: number;
+    resolution?: TaskResolution;
+    windowStartSeq?: number;
     // The execution tasks the thread proposed or started, oldest first.
     tasks?: ThreadTask[];
   };
   obligations: TaskObligation[] | null;
   readyForReview: boolean;
   evidenceError?: string;
+  evidenceUnavailable?: boolean;
+  stateUnavailable?: boolean;
+  withdrawn?: boolean;
+  briefOmitted?: boolean;
+  tasksTruncated?: boolean;
+  notesTruncated?: boolean;
+  notificationsHasMore?: boolean;
+  notificationsOmitted?: number;
 };
 
 export type TaskReferenceEdit = {
@@ -1003,10 +1144,8 @@ export type TaskReferenceEdit = {
 export type CheckSpec = {
   id: string;
   kind: "test" | "build" | "schema" | string;
-  command?: string;
-  schema?: string;
+  commandSummary?: string;
   files?: string[];
-  timeout: number; // nanoseconds
   required: boolean;
   source: "global" | "workspace" | string;
 };
@@ -1023,19 +1162,29 @@ export type CheckResult = {
   at: string;
 };
 
+export type CheckAcceptanceTarget = {
+  specDigest: string;
+  approvalEpoch: number;
+  fingerprint: string;
+  decisionRef?: string;
+};
+
 export type CheckInfo = {
   spec: CheckSpec;
   satisfied: boolean;
   deciding?: CheckResult;
   newest?: CheckResult;
+  acceptance?: CheckAcceptanceTarget;
+  refused?: string;
 };
 
 export type ChecksInfo = {
   sessionId: string;
   // head is "" outside git: no result is reused there and nothing can be accepted.
-  env: { head: string; dirtyHash: string; worktreeId: string };
+  env: { head: string; dirtyHash: string; truncated?: boolean };
   checks: CheckInfo[] | null;
-  warnings?: ConfigWarning[];
+  warningCodes?: string[];
+  trustActionAllowed?: boolean;
 };
 
 export type CheckArtifact = {
@@ -1094,12 +1243,11 @@ export type WorkspaceFile = {
   eol: "lf" | "crlf" | "";
 };
 
-/** Why Core would not read a file; anything else rejects the call. */
-/** `refused` is the Host's generic refusal of a project read (a protected path, a path out of the checkout or a withheld
- * grant, not told apart); `protected` is Core's own sentinel on the session read, still a direct call. */
-export type FileReadProblem = "not_found" | "too_large" | "not_regular" | "protected" | "refused" | "worktree_missing";
+/** Why the Host would not read a file. `refused` does not distinguish withheld grants and protected paths. */
+export type FileReadProblem = "not_found" | "too_large" | "not_regular" | "refused"
+  | "worktree_missing" | "worktree_not_ready" | "worktree_unavailable";
 
-/** The file, or Core's reason for not reading it; a file too large to read carries its listed size. */
+/** The file, or the Host's reason for not reading it. Size is absent if not provided. */
 export type FileRead = { file?: WorkspaceFile; problem?: FileReadProblem; size?: number };
 
 export type GitFileStatus = {
@@ -1110,6 +1258,7 @@ export type GitFileStatus = {
 
 export type GitStatus = {
   files: GitFileStatus[];
+  incomplete?: boolean;
 };
 
 export type GitDiff = {

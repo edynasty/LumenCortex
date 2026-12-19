@@ -49,7 +49,7 @@ type Props = {
 };
 
 export function DebugView({ debug, links, labels, focusRequest, agentRuns, onOpenFile }: Props) {
-  const { config, configError, host, hostId, hostTitle, root, program, inspection } = debug;
+  const { config, configError, host, hostId, hostTitle, storageKey, program, inspection } = debug;
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState("");
   const body = useRef<HTMLDivElement>(null);
@@ -165,7 +165,7 @@ export function DebugView({ debug, links, labels, focusRequest, agentRuns, onOpe
       {noticeLine(program, labels)}
       <DebugSection key={anyLive ? "live" : "idle"} title={labels.rdLaunch} defaultOpen={!anyLive}>
         {live >= MAX_DEBUG_SESSIONS ? <p className="rd-hint is-warning">{fill(labels.rdLimit, { n: MAX_DEBUG_SESSIONS })}</p> : null}
-        <DebugLaunch root={root} adapters={config.adapters} busy={program.busy || live >= MAX_DEBUG_SESSIONS} labels={labels} onLaunch={(request) => void program.launch(request)} />
+        <DebugLaunch key={storageKey} root={storageKey} adapters={config.adapters} busy={program.busy || live >= MAX_DEBUG_SESSIONS} labels={labels} onLaunch={(request) => void program.launch(request)} />
         {config.environment ? <p className="rd-hint">{labels.rdFromEnvironment}</p> : null}
       </DebugSection>
       {selected ? (
@@ -174,7 +174,7 @@ export function DebugView({ debug, links, labels, focusRequest, agentRuns, onOpe
             <DebugVariables inspection={inspection} labels={labels} />
           </DebugSection>
           <DebugSection title={labels.rdCallStack}>
-            <DebugStack inspection={inspection} root={root} stoppedThread={selected.threadId} labels={labels} onOpenFrame={onOpenFile} />
+            <DebugStack inspection={inspection} stoppedThread={selected.threadId} labels={labels} onOpenFrame={onOpenFile} />
           </DebugSection>
           {inspection.view.error ? <p className="rd-hint is-error" role="alert">{inspection.view.error}</p> : null}
         </>

@@ -186,7 +186,7 @@ export function SearchView({ workspace, endpoint, labels, focusRequest, scope, o
       <p id="ide-search-hint" className="ide-view-note">{labels.ideSearchHint}</p>
       <div className="ide-search-results" aria-busy={loading}>
         {error ? <p className="ide-view-note is-error" role="alert">{`${labels.ideSearchFailed}: ${error}`}</p> : null}
-        {result && groups.length === 0 && !error ? <p className="ide-view-note">{labels.ideSearchEmpty}</p> : null}
+        {result && !result.value.truncated && groups.length === 0 && !error ? <p className="ide-view-note">{labels.ideSearchEmpty}</p> : null}
         {result && groups.length > 0 ? (
           <p className="ide-view-note" role="status">{labels.ideSearchSummary(result.value.matches.length, groups.length)}</p>
         ) : null}

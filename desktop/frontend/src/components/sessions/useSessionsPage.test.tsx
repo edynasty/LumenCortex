@@ -12,8 +12,8 @@ import { NoticeToast, type AppNotice } from "../../app/NoticeToast";
 import type { SessionMenuActions } from "./useSessionMenu";
 import { SESSIONS_PAGE } from "./useAllSessions";
 
-const mocks = vi.hoisted(() => ({ listSessions: vi.fn() }));
-vi.mock("../../lib/bridge", () => ({ bridge: { listSessions: mocks.listSessions } }));
+const mocks = vi.hoisted(() => ({ listSessions: vi.fn(), confirmSessionMembership: vi.fn() }));
+vi.mock("../../lib/bridge", () => ({ bridge: mocks }));
 
 const labels = copy.en;
 const at = (minute: number) => new Date(Date.UTC(2026, 10, 1, 0, minute)).toISOString();
@@ -41,7 +41,7 @@ type HarnessProps = {
 function Harness({ initial = { kind: "sessions", folder: "all", layout: "list" }, live, activeRunIds = new Set(), onOpenThread = () => {}, onNewTask = () => {}, actions = {} }: HarnessProps) {
   const [route, setRoute] = useState<WorkspaceRoute>(initial);
   const page = useSessionsPage({
-    route, workspace: "/repo", sessions: live, activeRunIds, agents, labels, locale: "en",
+    route, workspace: "/repo", workspaceGeneration: 9, sessions: live, activeRunIds, agents, labels, locale: "en",
     onSetRoute: setRoute, onOpenThread, onNewTask,
     onRename: () => {}, onPin: () => {}, onArchive: () => {}, onDelete: () => {},
     onUpdateSessions: async () => ({ done: [], failed: [] }), onNotice: () => {}, ...actions,
@@ -64,7 +64,7 @@ const folder = (name: string) => within(screen.getByRole("navigation", { name: l
 const menuItems = () => within(screen.getByRole("menu", { name: labels.threadMenu })).getAllByRole("menuitem");
 
 describe("All Sessions page", () => {
-  beforeEach(() => mocks.listSessions.mockReset());
+  beforeEach(() => vi.resetAllMocks());
 
   // Two Core pages means more than SESSIONS_PAGE rows rendered in jsdom: about 1 s alone, past Vitest's
   // 5 s default under the full parallel run (M2-L13). The budgets are explicit rather than shrinking what is proved.
@@ -253,12 +253,17 @@ describe("All Sessions page", () => {
     expect(screen.getByRole("textbox", { name: labels.sessionsSearch })).toHaveFocus();
   });
 
-  it("drops a session the live window deleted without another read", async () => {
+  it("drops a session that left the live window only after the Host confirms absence", async () => {
     const live = [session("a", 3), session("b", 2)];
     mocks.listSessions.mockResolvedValue(onePage(live));
+    const membership = Promise.withResolvers<{ sessionId: string; status: "absent" }[]>();
+    mocks.confirmSessionMembership.mockReturnValueOnce(membership.promise);
     const { rerender } = render(<Harness live={live} />);
     await waitFor(() => expect(titles()).toHaveLength(2));
     rerender(<Harness live={[live[1]]} />);
+    expect(titles()).toEqual(["Goal a", "Goal b"]);
+    expect(mocks.confirmSessionMembership).toHaveBeenCalledExactlyOnceWith(9, ["a"]);
+    await act(async () => membership.resolve([{ sessionId: "a", status: "absent" }]));
     expect(titles()).toEqual(["Goal b"]);
     expect(mocks.listSessions).toHaveBeenCalledTimes(1);
   });
@@ -372,7 +377,7 @@ const checked = () => screen.getAllByRole("checkbox")
 const notice = () => document.querySelector(".notice-toast-text")?.textContent ?? "";
 
 describe("All Sessions multi-select", () => {
-  beforeEach(() => mocks.listSessions.mockReset());
+  beforeEach(() => vi.resetAllMocks());
 
   it("archives the selection but the session running here, says so, and Undo restores exactly those (AC-A-07)", async () => {
     const initial = [

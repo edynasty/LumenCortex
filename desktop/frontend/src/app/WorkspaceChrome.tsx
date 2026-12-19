@@ -134,7 +134,7 @@ export function WorkspaceChrome(props: WorkspaceChromeProps) {
   // The checkout the IDE works on, as the command center and the status bar both show it.
   const ideCheckout = checkoutSegmentProps(props.workspace, ide, workbenchState, props.sessions);
   const terminalCheckout = useMemo(
-    () => ({ key: ide.checkout.key, name: checkoutName(ide.checkout, labels), path: ide.checkout.key || props.workspace }),
+    () => ({ key: ide.checkout.key, name: checkoutName(ide.checkout, labels), path: ide.checkout.key ? "" : props.workspace }),
     [ide.checkout, labels, props.workspace],
   );
   const { agentPanel: agentPanelSpec, agentsInspector: agentsInspectorSpec } = useInspectorSpecs(labels);

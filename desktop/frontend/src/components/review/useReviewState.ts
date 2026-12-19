@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { bridge } from "../../lib/bridge";
-import type { GitActionResult, GitDiff, GitFileStatus, GitStatus, WorktreeConflict } from "../../types";
+import type { GitActionResult, GitDiff, GitFileStatus, GitStatus, WorktreeConflictReport } from "../../types";
 
 export type DiffScope = "worktree" | "staged";
 
@@ -51,9 +51,11 @@ export function statusLabel(index: string, worktree: string) {
   return worktree === " " ? "M" : worktree;
 }
 
+const EMPTY_CONFLICTS: WorktreeConflictReport = { conflicts: [], incomplete: false };
+
 export function useReviewState(source: string | GitEndpoint) {
   const [status, setStatus] = useState<GitStatus>({ files: [] });
-  const [conflicts, setConflicts] = useState<WorktreeConflict[]>([]);
+  const [conflicts, setConflicts] = useState(EMPTY_CONFLICTS);
   const [selectedPath, setSelectedPath] = useState("");
   const [scope, setScope] = useState<DiffScope>("worktree");
   const [diff, setDiff] = useState<GitDiff>({ content: "", bytes: 0, truncated: false, staged: false });
@@ -71,7 +73,7 @@ export function useReviewState(source: string | GitEndpoint) {
   const refresh = useCallback(async () => {
     if (typeof source === "string" && !source) {
       setStatus({ files: [] });
-      setConflicts([]);
+      setConflicts(EMPTY_CONFLICTS);
       setSelectedPath("");
       return;
     }

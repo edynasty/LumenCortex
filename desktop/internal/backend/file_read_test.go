@@ -76,14 +76,7 @@ func TestSessionReadWorkspaceFileReadsTheSessionsCheckout(t *testing.T) {
 	if _, err := r.OpenWorkspace(ctx, root); err != nil {
 		t.Fatal(err)
 	}
-	isolated, err := r.CreateSessionWithRuntime(ctx, "isolated task", nil, RuntimeWorktree, "HEAD")
-	if err != nil {
-		t.Fatal(err)
-	}
-	identity, err := r.SessionRuntime(ctx, isolated.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	isolated, identity := worktreeSession(t, r, "isolated task")
 	if err := os.WriteFile(filepath.Join(identity.Path, "README.md"), []byte("worktree copy\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -92,13 +85,15 @@ func TestSessionReadWorkspaceFileReadsTheSessionsCheckout(t *testing.T) {
 	if err != nil || worktree.File == nil || worktree.File.Content != "worktree copy\n" {
 		t.Fatalf("worktree read: %+v err=%v", worktree, err)
 	}
-	// The session read is still Core's direct call: Core names a too-large file's size only in its
-	// error text, so the page gets the size Core lists for the file instead.
+	// The Host does not provide a size for a refused read; do not list to fill it in.
 	if err := os.WriteFile(filepath.Join(identity.Path, "big.txt"), bytes.Repeat([]byte("a"), 4<<20+1), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if big, err := r.SessionReadWorkspaceFile(ctx, isolated.ID, "big.txt"); err != nil || big.Problem != FileTooLarge || big.Size != 4<<20+1 {
-		t.Fatalf("too large in the worktree: %+v err=%v, want problem %q with size %d", big, err, FileTooLarge, 4<<20+1)
+	if big, err := r.SessionReadWorkspaceFile(ctx, isolated.ID, "big.txt"); err != nil || big.Problem != FileTooLarge || big.Size != 0 || big.File != nil {
+		t.Fatalf("too large in the worktree: %+v err=%v, want problem %q without size or content", big, err, FileTooLarge)
+	}
+	if absent, err := r.SessionReadWorkspaceFile(ctx, isolated.ID, "absent.txt"); err != nil || absent.Problem != FileNotFound || absent.File != nil {
+		t.Fatalf("absent file in live worktree: %+v err=%v", absent, err)
 	}
 	project, err := r.ReadWorkspaceFile(ctx, "README.md")
 	if err != nil || project.File == nil || project.File.Content == "worktree copy\n" || project.File.Revision == worktree.File.Revision {
@@ -108,7 +103,7 @@ func TestSessionReadWorkspaceFileReadsTheSessionsCheckout(t *testing.T) {
 	if err := os.RemoveAll(identity.Path); err != nil {
 		t.Fatal(err)
 	}
-	if gone, err := r.SessionReadWorkspaceFile(ctx, isolated.ID, "README.md"); err != nil || gone.Problem != FileWorktreeMissing {
+	if gone, err := r.SessionReadWorkspaceFile(ctx, isolated.ID, "README.md"); err != nil || gone.Problem != FileWorktreeMissing || gone.File != nil || gone.Size != 0 {
 		t.Fatalf("removed worktree: %+v err=%v, want problem %q", gone, err, FileWorktreeMissing)
 	}
 }

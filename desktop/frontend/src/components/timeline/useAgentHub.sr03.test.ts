@@ -33,7 +33,7 @@ beforeEach(() => {
   mocks.onHubEvent.mockImplementation(callback => { notify = callback; return () => {}; });
   mocks.startHubEvents.mockResolvedValue(1);
   mocks.stopHubEvents.mockResolvedValue(undefined);
-  mocks.workerMessages.mockResolvedValue({ messages: [], cursor: 0, hasMore: false });
+  mocks.workerMessages.mockResolvedValue({ messages: [], hasMore: false });
   mocks.hubView.mockResolvedValue({
     root,
     agents: [

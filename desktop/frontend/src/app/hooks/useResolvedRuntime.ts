@@ -1,24 +1,34 @@
 import { useEffect, useState } from "react";
 import { bridge } from "../../lib/bridge";
+import { inspectedCheckout } from "../../lib/checkout-identity";
 import type { Session, SessionRuntime } from "../../types";
 
-/**
- * Core's checkout of a worktree session (GetSessionRuntime): the path its Host row does not carry. It is
- * read once per session and recorded branch; anything else (a local or unrecorded row, a read in flight
- * or failed) answers undefined, which leaves the checkout unknown rather than guessed.
- */
-export function useResolvedRuntime(session: Session | undefined): SessionRuntime | undefined {
+type ResolvedRuntime = SessionRuntime & { checkoutIdentity?: string };
+
+/** A worktree's display metadata and its opaque identity, read from the Host. */
+export function useResolvedRuntime(session: Session | undefined): ResolvedRuntime | undefined {
   const id = session?.runtime?.kind === "worktree" ? session.id : "";
   const branch = session?.runtime?.branch ?? "";
-  const [resolved, setResolved] = useState<{ key: string; runtime: SessionRuntime } | null>(null);
+  const [resolved, setResolved] = useState<{ key: string; runtime: ResolvedRuntime } | null>(null);
   const key = id ? `${id}\n${branch}` : "";
   useEffect(() => {
     if (!id) return;
     let cancelled = false;
-    bridge.sessionRuntime(id).then(
-      (runtime) => { if (!cancelled) setResolved({ key, runtime }); },
-      () => { if (!cancelled) setResolved(null); },
-    );
+    void (async () => {
+      try {
+        const runtime = await bridge.sessionRuntime(id);
+        if (cancelled) return;
+        setResolved({ key, runtime });
+        if (runtime.kind !== "worktree" || runtime.provisioning) return;
+        const inspection = await bridge.inspectSessionWorktree(id);
+        const checkout = await inspectedCheckout(inspection);
+        if (!cancelled && checkout.role === "owner" && checkout.branch === runtime.branch) {
+          setResolved({ key, runtime: { ...runtime, checkoutIdentity: checkout.checkoutIdentity } });
+        }
+      } catch {
+        // A refused inspection never supplies an identity; keep any authorized runtime metadata.
+      }
+    })();
     return () => { cancelled = true; };
   }, [id, key]);
   return key && resolved?.key === key ? resolved.runtime : undefined;

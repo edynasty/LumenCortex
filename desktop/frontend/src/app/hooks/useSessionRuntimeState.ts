@@ -5,7 +5,7 @@ import type {
   Message,
   RuntimeEvent,
   SessionCheckpoint,
-  SubagentNode,
+  SubagentTreeView,
   WorkflowSummary,
   WorkspaceState,
 } from "../../types";
@@ -13,7 +13,7 @@ import type {
 const MESSAGE_PAGE_SIZE = 100;
 const MAX_LOADED_MESSAGES = 500;
 const NO_MESSAGES: Message[] = [];
-const NO_SUBAGENTS: SubagentNode[] = [];
+const NO_SUBAGENTS: SubagentTreeView = { nodes: [], incomplete: false };
 const NO_CHECKPOINTS: SessionCheckpoint[] = [];
 
 export type SliceStatus = "idle" | "ready" | "error";
@@ -54,7 +54,7 @@ function emptyWorkflowSlice(): OwnedSlice<WorkflowSummary | null> {
   return { owner: null, status: "idle", value: null, seq: 0 };
 }
 
-function emptySubagentsSlice(): OwnedSlice<SubagentNode[]> {
+function emptySubagentsSlice(): OwnedSlice<SubagentTreeView> {
   return { owner: null, status: "idle", value: NO_SUBAGENTS, seq: 0 };
 }
 
@@ -169,7 +169,7 @@ export function useSessionRuntimeState({
     });
   }, []);
 
-  const commitSubagents = useCallback((reqOwner: ThreadDomainOwner, seq: number, value: SubagentNode[]) => {
+  const commitSubagents = useCallback((reqOwner: ThreadDomainOwner, seq: number, value: SubagentTreeView) => {
     if (!mountedRef.current || !ownerMatches(activeOwnerRef.current, reqOwner)) return;
     setSubagentsSlice((prev) => {
       if (ownerMatches(prev.owner, reqOwner) && seq < prev.seq) return prev;
@@ -380,6 +380,7 @@ export function useSessionRuntimeState({
       ]).then(([subagentsRes, checkpointsRes]) => {
         if (!ownerMatches(activeOwnerRef.current, reqOwner)) return;
         if (subagentsRes.status === "fulfilled") commitSubagents(reqOwner, seq, subagentsRes.value);
+        else failSubagents(reqOwner, seq);
         if (checkpointsRes.status === "fulfilled") commitCheckpoints(reqOwner, seq, checkpointsRes.value);
       });
     }
@@ -417,7 +418,7 @@ export function useSessionRuntimeState({
         }
       });
     }
-  }, [commitCheckpoints, commitSubagents, commitWorkflow, currentAtLatest]);
+  }, [commitCheckpoints, commitSubagents, commitWorkflow, currentAtLatest, failSubagents]);
 
   const ownWorkflow = ownerMatches(workflowSlice.owner, activeOwner) && workflowSlice.status === "ready";
   const ownSubagents = ownerMatches(subagentsSlice.owner, activeOwner) && subagentsSlice.status === "ready";
@@ -428,7 +429,8 @@ export function useSessionRuntimeState({
     atLatest: currentAtLatest,
     loadingOlder,
     workflowSummary: ownWorkflow ? workflowSlice.value : null,
-    subagents: ownSubagents ? subagentsSlice.value : NO_SUBAGENTS,
+    subagents: (ownSubagents ? subagentsSlice.value : NO_SUBAGENTS).nodes,
+    subagentsIncomplete: ownerMatches(subagentsSlice.owner, activeOwner) && (subagentsSlice.value.incomplete || subagentsSlice.status === "error"),
     checkpoints: ownCheckpoints ? checkpointsSlice.value : NO_CHECKPOINTS,
     sliceStatus: {
       messages: ownerMatches(messagesSlice.owner, activeOwner) ? messagesSlice.status : "idle",

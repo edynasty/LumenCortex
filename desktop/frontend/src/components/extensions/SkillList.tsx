@@ -25,7 +25,7 @@ type Props = {
 /**
  * One row per discovered skill: source, scope, link and read-only badges, the description, and the
  * conflict Core reports (a shadowed duplicate or a broken link). A conflicting row is dimmed but
- * still opens: its details say where it lives and why no run receives it.
+ * still opens: its details say why no run receives it without exposing the source location.
  */
 export function SkillList({ skills, selectedKey, labels, trusted, onSelect, footer }: Props) {
   return (
@@ -51,7 +51,7 @@ export function SkillList({ skills, selectedKey, labels, trusted, onSelect, foot
                 <span aria-hidden>·</span>
                 <span className="badge skill-badge">{SOURCE_LABEL[skill.source]}</span>
                 {skill.linked && (
-                  <span className="badge skill-badge" title={skill.realPath ?? skill.path}>
+                  <span className="badge skill-badge">
                     <Icon name="link" size={10} />
                     {labels.linked}
                   </span>
@@ -69,7 +69,7 @@ export function SkillList({ skills, selectedKey, labels, trusted, onSelect, foot
               {skill.error && (
                 <span className="skill-row-error">
                   <Icon name="failed" size={12} />
-                  {skill.error}
+                  {skill.linked ? labels.linkError : labels.error}
                 </span>
               )}
             </button>

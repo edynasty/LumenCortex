@@ -134,19 +134,27 @@ function subscribe(listener: () => void) {
   return () => listeners.delete(listener);
 }
 
+/** Workspace opening/generation epoch for other session reads with the same owner boundary. */
+export function useContextOwnerEpoch(): number {
+  return useSyncExternalStore(subscribe, currentEpoch);
+}
+
 /**
  * The session's shared snapshot. `readIfMissing` reads once when there is none (and none is on its
  * way); the caller decides every later read.
  */
 export function useContextGraph(sessionId: string, readIfMissing = true) {
   const entry = useSyncExternalStore(subscribe, () => contextGraphEntry(sessionId));
-  const ownerEpoch = useSyncExternalStore(subscribe, currentEpoch);
+  const ownerEpoch = useContextOwnerEpoch();
   useEffect(() => {
     if (!sessionId || !readIfMissing) return;
     const known = entries.get(sessionId);
     if (!known?.graph && !known?.error && !inflight.has(sessionId)) void loadContextGraph(sessionId);
   }, [sessionId, readIfMissing, ownerEpoch]);
-  const load = useCallback(() => loadContextGraph(sessionId), [sessionId]);
+  const load = useCallback(() => {
+    if (ownerEpoch === epoch) return loadContextGraph(sessionId);
+    return Promise.resolve();
+  }, [sessionId, ownerEpoch]);
   return { ...entry, load };
 }
 

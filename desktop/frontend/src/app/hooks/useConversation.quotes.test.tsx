@@ -34,9 +34,9 @@ vi.mock("./useContextAttachments", () => ({
 
 const labels = copy.en;
 const PROJECT = "/work/demo";
-const WORKTREE = "/work/demo/.lcx/worktrees/feat-x";
+const WORKTREE = "sha256:" + "a".repeat(64);
 
-// The Host row names a worktree by branch only; its checkout path is Core's GetSessionRuntime answer.
+// The Host row names a worktree by branch; inspect supplies its opaque identity.
 function session(id: string, worktree?: string): Session {
   const runtime = worktree ? { kind: "worktree", branch: "feat/x" } : { kind: "local" };
   return { id, createdAt: "", updatedAt: "", status: "completed", goal: id, runtime };
@@ -81,8 +81,11 @@ function render(initial: { sessionId: string; workspace?: string; sessionList?: 
 beforeEach(() => {
   sent.options = [];
   vi.spyOn(bridge, "sessionRuntime").mockImplementation(async (id) => (
-    id === "w" ? { kind: "worktree", path: WORKTREE, branch: "feat/x" } : Promise.reject(new Error(`no checkout for ${id}`))
+    id === "w" ? { kind: "worktree", path: "", branch: "feat/x" } : Promise.reject(new Error(`no checkout for ${id}`))
   ));
+  vi.spyOn(bridge, "inspectSessionWorktree").mockResolvedValue({
+    sessionId: "w", runtimeKind: "worktree", role: "owner", checkoutIdentity: WORKTREE, branch: "feat/x", exists: true, registered: true, branchExists: true,
+  });
 });
 
 describe("useConversation quotes (CP-F03)", () => {

@@ -178,6 +178,7 @@ export function useConversation(options: Options) {
     loadingOlder: data.loadingOlder,
     workflowSummary: data.workflowSummary,
     subagents: data.subagents,
+    subagentsIncomplete: data.subagentsIncomplete,
     checkpoints: data.checkpoints,
     refresh: data.refreshCurrent,
     loadOlder: data.loadOlder,

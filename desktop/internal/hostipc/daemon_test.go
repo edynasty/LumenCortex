@@ -30,6 +30,18 @@ type pinnedDaemon struct {
 	open             func(token string) *Client
 }
 
+// daemonGrants lists daemon capabilities explicitly: "all" excludes the opt-in 1.5 capabilities.
+// These fixtures do not request Cognitive experience.
+func daemonGrants() string {
+	var grants []string
+	for _, cap := range hostapi.SupportedCapabilities() {
+		if !hostapi.IsEmbeddedOnlyCapability(cap) && cap != hostapi.CapSessionContextExperience {
+			grants = append(grants, cap)
+		}
+	}
+	return strings.Join(grants, ",")
+}
+
 // startPinnedDaemon registers principals (name, grants) and then serves the pinned Core executable.
 // Cleanups close clients, stop the daemon, remove the root and cancel ctx, in that order.
 func startPinnedDaemon(t *testing.T, principals ...[2]string) (context.Context, *pinnedDaemon) {
@@ -112,11 +124,11 @@ func startPinnedDaemon(t *testing.T, principals ...[2]string) (context.Context, 
 
 // The opt-in acceptance test uses the pinned Core executable, not a substitute HTTP endpoint.
 func TestPinnedDaemonConsumer(t *testing.T) {
-	ctx, d := startPinnedDaemon(t, [2]string{"wave0-owner", "all"}, [2]string{"wave0-reader", hostapi.CapSessionsRead})
+	ctx, d := startPinnedDaemon(t, [2]string{"wave0-owner", daemonGrants()}, [2]string{"wave0-reader", hostapi.CapSessionsRead})
 	root, ws, open, token, reader := d.root, d.ws, d.open, d.tokens[0], d.tokens[1]
 	c := open(token)
 	hs := c.Host.Handshake()
-	if hs.HostAPI != "1.3" {
+	if hs.HostAPI != hostapi.APIVersion {
 		t.Fatalf("selected %q", hs.HostAPI)
 	}
 	schema, initial, err := c.Config(ctx, nil)
@@ -264,6 +276,79 @@ func TestPinnedDaemonConsumer(t *testing.T) {
 	t.Logf("selected=%s schema=%s redacted CAS and names-only credential status; reconnect and scoped stream; clean receipt=%s rejected by ACK", hs.HostAPI, schema.Digest, receipt.CommandID)
 }
 
+// The "all" principal negotiates 1.5 but cannot use its explicit-only capabilities.
+func TestPinnedDaemonHost15Reads(t *testing.T) {
+	ctx, d := startPinnedDaemon(t, [2]string{"v15-owner", daemonGrants()}, [2]string{"v15-all", "all"})
+	owner, legacyGrants := d.open(d.tokens[0]), d.open(d.tokens[1])
+	for _, client := range []*Client{owner, legacyGrants} {
+		if got := client.Host.Handshake().HostAPI; got != hostapi.APIVersion {
+			t.Fatalf("selected %q, want %s", got, hostapi.APIVersion)
+		}
+	}
+	w, err := owner.Host.WorkspaceOpen(ctx, hostapi.WorkspaceOpenRequest{Path: d.ws})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws := hostapi.Scope{WorkspaceID: w.Workspace.WorkspaceID}
+	ns := owner.Host.Handshake().CommandNamespace
+	// WP6 and D-10 require workspace trust in addition to their grants.
+	_, cfg, err := owner.Config(ctx, &ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = owner.SetWorkspaceTrust(ctx, hostapi.IPCCommandMeta{CommandNamespace: ns, CommandID: "v15-trust"}, hostapi.ConfigTrustSetRequest{
+		Scope: ws, Trusted: true, ExpectedGlobalDigest: cfg.GlobalDigest,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta := hostapi.IPCCommandMeta{CommandNamespace: ns, CommandID: "v15-create"}
+	s, err := owner.Host.CreateSession(hostclient.WithCommand(ctx, meta), hostapi.CreateSessionRequest{Scope: ws, Goal: "Host 1.5 IPC fixture"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := hostapi.Scope{WorkspaceID: ws.WorkspaceID, SessionID: s.SessionID}
+
+	refused := func(t *testing.T, method string, req any, err error) {
+		t.Helper()
+		requireCode(t, err, hostapi.CodePermissionDenied)
+		// Check the daemon's gate as well as the typed client's handshake gate.
+		params, err := json.Marshal(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = legacyGrants.transport.Call(ctx, method, params)
+		requireCode(t, err, hostapi.CodePermissionDenied)
+	}
+	t.Run(hostapi.MethodWP8WorkspaceStorageHealth, func(t *testing.T) {
+		req := hostapi.WP8WorkspaceStorageHealthRequest{Scope: ws}
+		health, err := owner.WorkspaceStorageHealth(ctx, req)
+		if err != nil || health.Database.Kind != "workspace_store" {
+			t.Fatalf("workspace storage health: %+v %v", health, err)
+		}
+		_, err = legacyGrants.WorkspaceStorageHealth(ctx, req)
+		refused(t, hostapi.MethodWP8WorkspaceStorageHealth, req, err)
+	})
+	t.Run(hostapi.MethodSessionContextWindow, func(t *testing.T) {
+		req := hostapi.ContextWindowRequest{Scope: session}
+		window, err := owner.SessionContextWindow(ctx, req)
+		if err != nil || window.Scope != session || window.ObservationID == "" {
+			t.Fatalf("session context window: %+v %v", window, err)
+		}
+		_, err = legacyGrants.SessionContextWindow(ctx, req)
+		refused(t, hostapi.MethodSessionContextWindow, req, err)
+	})
+	t.Run(hostapi.MethodRecoveryChildPlan, func(t *testing.T) {
+		req := hostapi.RecoveryChildPlanRequest{Scope: session}
+		plan, err := owner.RecoveryChildPlan(ctx, req)
+		if err != nil || plan.Entries == nil || len(plan.Entries) != 0 || plan.Next != "" {
+			t.Fatalf("recovery plan for childless session: %+v %v", plan, err)
+		}
+		_, err = legacyGrants.RecoveryChildPlan(ctx, req)
+		refused(t, hostapi.MethodRecoveryChildPlan, req, err)
+	})
+}
+
 func requireCode(t *testing.T, err error, code hostapi.Code) {
 	t.Helper()
 	if !errors.Is(err, &hostapi.Error{Code: code}) {
@@ -275,7 +360,7 @@ func requireCode(t *testing.T, err error, code hostapi.Code) {
 // CAS refusals returned as-is, names-only credentials and capability refusals.
 func TestPinnedDaemonHost13Primitives(t *testing.T) {
 	ctx, d := startPinnedDaemon(t,
-		[2]string{"a4-owner", "all"},
+		[2]string{"a4-owner", daemonGrants()},
 		[2]string{"a4-reader", hostapi.CapSessionsRead},
 		[2]string{"a4-config", hostapi.CapConfiguration})
 	c := d.open(d.tokens[0])

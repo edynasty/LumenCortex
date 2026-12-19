@@ -216,9 +216,11 @@ func (a *App) ListSessions(limit int, pageToken string) (backend.SessionPage, er
 	return a.backend.ListSessions(context.Background(), limit, pageToken)
 }
 
-// GetHealth reads Core's storage health of the open workspace (the registered Embedded read, CR-14).
+// GetHealth reads the open workspace's symbolic storage health through workspace.storageHealth.
 func (a *App) GetHealth() (*backend.Health, error) {
-	return a.backend.Health()
+	ctx, cancel := a.inspectionContext()
+	defer cancel()
+	return a.backend.Health(ctx)
 }
 
 func (a *App) GetSession(sessionID string) (backend.Session, error) {
@@ -270,7 +272,7 @@ func (a *App) DeleteSession(sessionID string, cleanup backend.WorktreeCleanup) (
 	return a.backend.DeleteSessionBound(context.Background(), sessionID, cleanup)
 }
 
-func (a *App) WorktreeConflicts() ([]backend.WorktreeConflict, error) {
+func (a *App) WorktreeConflicts() (backend.WorktreeConflictReport, error) {
 	return a.backend.WorktreeConflicts(context.Background())
 }
 
@@ -426,7 +428,7 @@ func (a *App) ApproveWorkflowGate(sessionID, gateID string, shown backend.Workfl
 	return a.backend.ApproveWorkflowGate(context.Background(), sessionID, gateID, shown)
 }
 
-func (a *App) GetTaskState(sessionID string) (backend.TaskStateInfo, error) {
+func (a *App) GetTaskState(sessionID string) (backend.TaskContextView, error) {
 	return a.backend.TaskState(context.Background(), sessionID)
 }
 
@@ -448,7 +450,7 @@ func (a *App) ThreadNotes(sessionID string) ([]backend.ThreadNote, error) {
 }
 
 func (a *App) ResolveThread(sessionID, state string) (backend.TaskStateInfo, error) {
-	return a.backend.ResolveThread(context.Background(), sessionID, state, "desktop-user")
+	return a.backend.ResolveThread(context.Background(), sessionID, state)
 }
 
 func (a *App) ResetContext(sessionID string) (backend.TaskStateInfo, error) {
@@ -467,8 +469,8 @@ func (a *App) GetCheckArtifact(sessionID, hash string) (backend.CheckArtifact, e
 	return a.backend.CheckArtifact(context.Background(), sessionID, hash)
 }
 
-func (a *App) AcceptCheck(sessionID, checkID string) (backend.CheckResult, error) {
-	return a.backend.AcceptCheck(context.Background(), sessionID, checkID, "desktop-user")
+func (a *App) AcceptCheck(sessionID, checkID string, target backend.CheckAcceptanceTarget) (backend.CheckResult, error) {
+	return a.backend.AcceptCheck(context.Background(), sessionID, checkID, target)
 }
 
 func (a *App) SearchText(query, path string, limit int) (backend.SearchResult, error) {
@@ -607,7 +609,7 @@ func (a *App) RefreshMCPTools(sessionID, serverID string) error {
 	return a.backend.MCPRefreshTools(context.Background(), sessionID, serverID)
 }
 
-func (a *App) GetSubagentTree(parentSessionID string) ([]backend.SubagentNode, error) {
+func (a *App) GetSubagentTree(parentSessionID string) (backend.SubagentTreeView, error) {
 	return a.backend.SubagentTree(context.Background(), parentSessionID)
 }
 
@@ -616,11 +618,15 @@ func (a *App) GetSessionCheckpoints(sessionID string, limit int) ([]backend.Sess
 }
 
 func (a *App) GetSkills(scope string) ([]backend.Skill, error) {
-	return a.backend.Skills(scope)
+	ctx, cancel := a.inspectionContext()
+	defer cancel()
+	return a.backend.Skills(ctx, scope)
 }
 
-func (a *App) GetSkillContent(scope, id string) (string, error) {
-	return a.backend.SkillContent(scope, id)
+func (a *App) GetSkillContent(identity backend.SkillContentIdentity) (string, error) {
+	ctx, cancel := a.inspectionContext()
+	defer cancel()
+	return a.backend.SkillContent(ctx, identity)
 }
 
 func (a *App) SaveSkill(scope, id, content string) error {

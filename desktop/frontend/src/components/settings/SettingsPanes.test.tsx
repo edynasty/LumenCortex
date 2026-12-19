@@ -1,11 +1,12 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { copy } from "../../lib/i18n/app-copy";
-import type { BuildInfo, Health } from "../../types";
+import type { BuildInfo, Health, WorkspaceState } from "../../types";
+import { useStorageHealth } from "../../app/hooks/useStorageHealth";
 import { AboutPane } from "./SettingsPanes";
 
-const mocks = vi.hoisted(() => ({ buildInfo: vi.fn() }));
+const mocks = vi.hoisted(() => ({ buildInfo: vi.fn(), health: vi.fn() }));
 
 vi.mock("../../lib/bridge", () => ({ bridge: mocks }));
 
@@ -27,11 +28,10 @@ const build: BuildInfo = {
 };
 
 const health: Health = {
-  version: "9.9.9-runtime",
-  workspace: "/repo/demo",
-  database: "/home/demo/lumencortex.db",
+  database: { kind: "workspace_store" },
   budget: { softBytes: 1024, hardBytes: 2048, maxAgents: 4 },
   usedBytes: 0,
+  activeAgents: 0,
   pressure: false,
 };
 
@@ -56,9 +56,7 @@ describe("About pane", () => {
     expect(screen.getByText("0f6d921")).toBeInTheDocument();
     expect(screen.getByText("go1.24.3")).toBeInTheDocument();
     expect(screen.getByText("darwin/arm64")).toBeInTheDocument();
-    expect(screen.getByText("/home/demo/lumencortex.db")).toBeInTheDocument();
-    // Core's health version is the runtime, never presented as the app version.
-    expect(screen.queryByText("9.9.9-runtime")).toBeNull();
+    expect(screen.getByText("Workspace database")).toBeInTheDocument();
   });
 
   it("marks a local Core replace and a dirty commit", async () => {
@@ -84,6 +82,42 @@ describe("About pane", () => {
     expect(text).toContain("Commit: 0f6d921");
     expect(text).toContain("Current project: /repo/demo");
     expect(screen.getByRole("button", { name: labels.aboutCopiedVersion })).toBeInTheDocument();
+  });
+
+  describe.each([
+    { locale: "en" as const, label: "Database", available: "Workspace database" },
+    { locale: "zh-CN" as const, label: "数据库", available: "工作区数据库" },
+  ])("Q7 database status ($locale)", ({ locale, label, available }) => {
+    it.each(["workspace_store", "unavailable", "failed", "no workspace"] as const)("shows and copies only the symbolic status for %s", async (scenario) => {
+      const user = userEvent.setup();
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+      mocks.buildInfo.mockResolvedValue(build);
+      const state: WorkspaceState = { workspace: "/repo/demo", sessions: [], activeRuns: [], workspaceGeneration: 1 };
+      const privatePath = "/private/data/lumencortex.db";
+      mocks.health.mockResolvedValueOnce({ ...health, database: { kind: "workspace_store", path: privatePath } });
+      mocks.health.mockImplementationOnce(async () => {
+        if (scenario === "failed") throw new Error(`database unavailable: ${privatePath}`);
+        return { ...health, database: { kind: scenario, path: privatePath } };
+      });
+      function About({ state }: { state: WorkspaceState }) {
+        return <AboutPane labels={copy[locale]} locale={locale} health={useStorageHealth(state)} workspace={state.workspace} onError={vi.fn()} />;
+      }
+      const { rerender } = render(<About state={state} />);
+      await screen.findByText(available);
+      if (scenario !== "workspace_store") {
+        rerender(<About state={{ ...state, workspace: scenario === "no workspace" ? "" : state.workspace }} />);
+      }
+      const expected = scenario === "workspace_store" ? available : "—";
+      const row = screen.getByText(label).closest(".setting-row") as HTMLElement;
+      await waitFor(() => expect(within(row).getByText(expected)).toBeInTheDocument());
+      expect(mocks.health).toHaveBeenCalledTimes(scenario === "failed" || scenario === "unavailable" ? 2 : 1);
+      expect(screen.queryByText(privatePath)).not.toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: copy[locale].aboutCopyVersion }));
+      const text = writeText.mock.calls[0][0] as string;
+      expect(text.split("\n")).toContain(`${label}: ${expected}`);
+      expect(text).not.toContain(privatePath);
+    });
   });
 
   it("still shows the Desktop version row while GetBuildInfo is pending", () => {

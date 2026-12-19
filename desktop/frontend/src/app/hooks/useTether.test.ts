@@ -1,22 +1,23 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { SessionRuntime } from "../../types";
+import type { WorktreeInspection } from "../../types";
 import { workbench } from "../../workbench/store/store";
 import { PROJECT_CHECKOUT } from "../../workbench/store/types";
 
-const mocks = vi.hoisted(() => ({ sessionRuntime: vi.fn() }));
-vi.mock("../../lib/bridge", () => ({ bridge: { sessionRuntime: mocks.sessionRuntime } }));
+const mocks = vi.hoisted(() => ({ inspectSessionWorktree: vi.fn() }));
+vi.mock("../../lib/bridge", () => ({ bridge: { inspectSessionWorktree: mocks.inspectSessionWorktree } }));
 
 import { loadCheckoutChoices, useTether } from "./useTether";
 
-const WORKTREE: SessionRuntime = { kind: "worktree", path: "/repo/.lumencortex/worktrees/s1", branch: "lc/s1" };
+const WORKTREE = { sessionId: "s1", runtimeKind: "worktree", role: "owner", checkoutIdentity: "sha256:" + "a".repeat(64), branch: "lc/s1", exists: true, registered: true, branchExists: true } satisfies WorktreeInspection;
+const OTHER = { ...WORKTREE, sessionId: "s2", branch: "lc/s2", checkoutIdentity: "sha256:" + "b".repeat(64) };
 
 function pin(sessionId: string | null) {
   act(() => workbench.dispatch({ type: "ideTether", pinned: sessionId }));
 }
 
 function setup(intent: string) {
-  return renderHook(({ intent: wanted }: { intent: string }) => useTether("/repo", wanted), { initialProps: { intent } });
+  return renderHook(({ intent: wanted }: { intent: string }) => useTether("/repo", wanted, "Checkout unavailable"), { initialProps: { intent } });
 }
 
 const settle = () => act(async () => { await Promise.resolve(); await Promise.resolve(); });
@@ -24,7 +25,7 @@ const settle = () => act(async () => { await Promise.resolve(); await Promise.re
 beforeEach(() => {
   localStorage.clear();
   workbench.load("/repo");
-  mocks.sessionRuntime.mockReset();
+  mocks.inspectSessionWorktree.mockReset();
 });
 
 afterEach(() => {
@@ -35,18 +36,20 @@ afterEach(() => {
 describe("useTether", () => {
   // DESIGN §4.4: a borrowed worktree is reached through its owner, so Git writes are not refused.
   it("brings the session's worktree to the front, reached through its owner", async () => {
-    mocks.sessionRuntime.mockResolvedValue({ ...WORKTREE, owner: "parent" });
+    mocks.inspectSessionWorktree.mockImplementation(async (id) => id === "child"
+      ? { ...WORKTREE, sessionId: "child", role: "borrower", owner: "parent", checkoutIdentity: undefined }
+      : { ...WORKTREE, sessionId: "parent" });
     pin("child");
     const { result } = setup("child");
     await settle();
-    expect(mocks.sessionRuntime).toHaveBeenCalledWith("child");
-    expect(workbench.getState().ide.checkout).toEqual({ key: WORKTREE.path, session: "parent", branch: "lc/s1" });
+    expect(mocks.inspectSessionWorktree).toHaveBeenCalledWith("child");
+    expect(workbench.getState().ide.checkout).toEqual({ key: WORKTREE.checkoutIdentity, session: "parent", branch: "lc/s1" });
     expect(result.current.error).toBe("");
   });
 
   it("uses the project checkout for a local session", async () => {
-    act(() => workbench.dispatch({ type: "ideCheckout", checkout: { key: WORKTREE.path, session: "s0", branch: "x" } }));
-    mocks.sessionRuntime.mockResolvedValue({ kind: "local", path: "/repo" });
+    act(() => workbench.dispatch({ type: "ideCheckout", checkout: { key: WORKTREE.checkoutIdentity, session: "s0", branch: "x" } }));
+    mocks.inspectSessionWorktree.mockResolvedValue({ runtimeKind: "local" });
     pin("s1");
     setup("s1");
     await settle();
@@ -58,34 +61,44 @@ describe("useTether", () => {
   it("keeps the checkout in front and reports why when the session cannot be read", async () => {
     const before = { key: "/repo/.lumencortex/worktrees/s0", session: "s0", branch: "lc/s0" };
     act(() => workbench.dispatch({ type: "ideCheckout", checkout: before }));
-    mocks.sessionRuntime.mockRejectedValueOnce(new Error("session not found"));
+    mocks.inspectSessionWorktree.mockRejectedValueOnce(new Error("session not found"));
     pin("gone");
     const { result } = setup("gone");
     await settle();
     expect(workbench.getState().ide.checkout).toEqual(before);
     expect(result.current.error).toBe("session not found");
 
-    mocks.sessionRuntime.mockResolvedValueOnce(WORKTREE);
+    mocks.inspectSessionWorktree.mockResolvedValueOnce(WORKTREE);
     await act(async () => result.current.retry());
     await settle();
     expect(result.current.error).toBe("");
-    expect(workbench.getState().ide.checkout.key).toBe(WORKTREE.path);
+    expect(workbench.getState().ide.checkout.key).toBe(WORKTREE.checkoutIdentity);
   });
 
   // Two agents: the person moves from s1 to s2 before s1's read returns. s1's late answer must not
   // bring s1's worktree to the front over s2's.
   it("drops an answer for an intent that has since changed", async () => {
-    let answerS1: (runtime: SessionRuntime) => void = () => {};
-    mocks.sessionRuntime.mockImplementation((id: string) =>
-      id === "s1" ? new Promise<SessionRuntime>((resolve) => { answerS1 = resolve; }) : Promise.resolve({ kind: "worktree", path: "/wt/s2", branch: "lc/s2" }));
+    const { promise, resolve } = Promise.withResolvers<WorktreeInspection>();
+    mocks.inspectSessionWorktree.mockImplementation((id: string) => id === "s1" ? promise : Promise.resolve(OTHER));
     pin("s1");
     const { rerender } = setup("s1");
     pin("s2");
     rerender({ intent: "s2" });
     await settle();
-    expect(workbench.getState().ide.checkout.key).toBe("/wt/s2");
-    await act(async () => answerS1(WORKTREE));
-    expect(workbench.getState().ide.checkout.key).toBe("/wt/s2");
+    expect(workbench.getState().ide.checkout.key).toBe(OTHER.checkoutIdentity);
+    await act(async () => resolve(WORKTREE));
+    expect(workbench.getState().ide.checkout.key).toBe(OTHER.checkoutIdentity);
+  });
+
+  it("does not route an unidentified worktree to the project checkout", async () => {
+    const before = { key: OTHER.checkoutIdentity, session: "s2", branch: OTHER.branch };
+    act(() => workbench.dispatch({ type: "ideCheckout", checkout: before }));
+    mocks.inspectSessionWorktree.mockResolvedValue({ ...WORKTREE, checkoutIdentity: undefined });
+    pin("s1");
+    const { result } = setup("s1");
+    await settle();
+    expect(workbench.getState().ide.checkout).toEqual(before);
+    expect(result.current.error).toBe("Checkout unavailable");
   });
 
   it("pinned to the project checkout, asks Core nothing", async () => {
@@ -93,7 +106,7 @@ describe("useTether", () => {
     pin("");
     setup("");
     await settle();
-    expect(mocks.sessionRuntime).not.toHaveBeenCalled();
+    expect(mocks.inspectSessionWorktree).not.toHaveBeenCalled();
     expect(workbench.getState().ide.checkout).toEqual(PROJECT_CHECKOUT);
   });
 });
@@ -102,12 +115,13 @@ describe("loadCheckoutChoices", () => {
   // A borrower and its owner share one worktree: it is offered once. Local sessions and sessions that
   // cannot be read are not offered (the project checkout always is).
   it("offers each worktree once and skips local and unreadable sessions", async () => {
-    mocks.sessionRuntime.mockImplementation(async (id: string) => {
-      if (id === "local") return { kind: "local", path: "/repo" };
+    mocks.inspectSessionWorktree.mockImplementation(async (id: string) => {
+      if (id === "local") return { runtimeKind: "local" };
       if (id === "broken") throw new Error("gone");
-      return { ...WORKTREE, owner: "owner" };
+      if (id === "borrower") return { ...WORKTREE, sessionId: id, role: "borrower", owner: "owner", checkoutIdentity: undefined };
+      return { ...WORKTREE, sessionId: id };
     });
     const choices = await loadCheckoutChoices(["owner", "local", "borrower", "broken"]);
-    expect(choices).toEqual([{ session: "owner", checkout: { key: WORKTREE.path, session: "owner", branch: "lc/s1" } }]);
+    expect(choices).toEqual([{ session: "owner", checkout: { key: WORKTREE.checkoutIdentity, session: "owner", branch: "lc/s1" } }]);
   });
 });

@@ -21,7 +21,7 @@ func TestWorkspaceUsesEmbeddedLumenCortexRuntime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if health, err := r.Health(); err != nil || health == nil || state.Workspace == "" || state.Sessions == nil || state.ActiveRuns == nil {
+	if health, err := r.Health(context.Background()); err != nil || health == nil || state.Workspace == "" || state.Sessions == nil || state.ActiveRuns == nil {
 		t.Fatalf("unexpected state: %#v", state)
 	}
 	session, err := r.CreateSession(ctx, "desktop smoke")

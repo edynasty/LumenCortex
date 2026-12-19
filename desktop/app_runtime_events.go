@@ -112,11 +112,25 @@ func (a *App) GetEventsHistory(sessionID, after string, limit int) (HostEventsHi
 	}
 	return HostEventsHistoryResult{HostEventsPage: page}, nil
 }
-func (a *App) ResumeRuntimeEvents(q backend.RuntimeEventQuery) (backend.RuntimeEventPage, error) {
+
+// ResumeRuntimeEvents searches one session's durable events through events.history.search.
+func (a *App) ResumeRuntimeEvents(q backend.RuntimeEventSearchQuery) (RuntimeEventSearchResult, error) {
 	ctx, cancel := a.inspectionContext()
 	defer cancel()
-	return a.backend.ResumeRuntimeEvents(ctx, q)
+	page, err := a.backend.ResumeRuntimeEvents(ctx, q)
+	if err != nil {
+		page.Events = []backend.HostEvent{}
+		return RuntimeEventSearchResult{RuntimeEventSearchPage: page, Refusal: hostEventsHistoryRefusal(err)}, nil
+	}
+	return RuntimeEventSearchResult{RuntimeEventSearchPage: page}, nil
 }
+
+// RuntimeEventSearchResult preserves the search page keys and carries the same structured refusal as history.
+type RuntimeEventSearchResult struct {
+	backend.RuntimeEventSearchPage
+	Refusal *HostEventsHistoryRefusal `json:"refusal,omitempty"`
+}
+
 func (a *App) GetRunSnapshot(sessionID string) (backend.RunSnapshot, error) {
 	ctx, cancel := a.inspectionContext()
 	defer cancel()

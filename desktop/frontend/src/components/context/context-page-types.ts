@@ -110,7 +110,7 @@ export function contextGraph(threads: Session[], states: Map<string, TaskStateIn
       sessionId: session.id,
       title: ui.title,
       status: session.status,
-      finished: states.get(session.id)?.state.resolution.state === "done",
+      finished: states.get(session.id)?.state.resolution?.state === "done",
       pinned: ui.pinned,
     });
   }
@@ -127,7 +127,7 @@ export function contextGraph(threads: Session[], states: Map<string, TaskStateIn
     const info = states.get(session.id);
     for (const ref of info?.state.references ?? []) {
       // Excluded (and unknown) reference states are never edges.
-      if (ref.state !== "included" && ref.state !== "suggested") continue;
+      if (ref.targetWithheld || !ref.target || (ref.state !== "included" && ref.state !== "suggested")) continue;
       if (ref.kind === "path") {
         const id = fileItem(ref.target);
         let node = nodes.get(id);

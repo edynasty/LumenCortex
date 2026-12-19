@@ -133,6 +133,7 @@ export function ScmView({ checkout, git, labels, focusRequest, activeChange, onO
         <p className="ide-view-note is-error" role="alert">{labels.scmCheckoutReadError}</p>
       ) : null}
       {checkout.stale ? <p className="ide-view-note ide-scm-stale">{labels.ideScmStale}</p> : null}
+      {checkout.status?.incomplete && <p className="ide-view-note" role="status">{labels.gitStatusIncomplete}</p>}
       {checkout.error && !checkout.status ? null : (
         <>
           <div className="ide-scm-commit">
@@ -158,7 +159,7 @@ export function ScmView({ checkout, git, labels, focusRequest, activeChange, onO
             </Button>
           </div>
           {error ? <p className="ide-view-note is-error" role="alert">{error}</p> : null}
-          {checkout.status && staged.length === 0 && unstaged.length === 0 ? (
+          {checkout.status && !checkout.status.incomplete && staged.length === 0 && unstaged.length === 0 ? (
             <p className="ide-view-note">{labels.ideScmClean}</p>
           ) : null}
           {!checkout.status && checkout.loading ? <p className="ide-view-note">{labels.filesLoading}</p> : null}

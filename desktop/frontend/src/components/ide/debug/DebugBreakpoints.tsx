@@ -26,7 +26,7 @@ function statusNote(status: BreakpointStatus, labels: AppCopy): string {
 }
 
 export function DebugBreakpoints({ debug, labels, onOpenFile }: Props) {
-  const { root, breakpoints, program } = debug;
+  const { storageKey, breakpoints, program } = debug;
   const session = program.selected;
   const live = Boolean(session && !isGone(session));
   const supported = live && session?.owner === "human" ? session.exceptionFilters ?? [] : [];
@@ -43,7 +43,7 @@ export function DebugBreakpoints({ debug, labels, onOpenFile }: Props) {
     <DebugSection
       title={labels.rdBreakpoints}
       count={count}
-      actions={count ? <IconButton size="sm" label={labels.rdBpRemoveAll} icon={<Icon name="remove" size={13} />} onClick={() => clearBreakpoints(root)} /> : null}
+      actions={count ? <IconButton size="sm" label={labels.rdBpRemoveAll} icon={<Icon name="remove" size={13} />} onClick={() => clearBreakpoints(storageKey)} /> : null}
     >
       {supported.length ? (
         <div className="rd-filters" role="group" aria-label={labels.rdExceptionFilters}>
@@ -82,12 +82,12 @@ export function DebugBreakpoints({ debug, labels, onOpenFile }: Props) {
                       className="rd-bp-toggle"
                       aria-label={fill(labels.rdBpEnable, { where })}
                       checked={point.enabled}
-                      onChange={(event) => setBreakpointEnabled(root, path, point.line, event.target.checked)}
+                      onChange={(event) => setBreakpointEnabled(storageKey, path, point.line, event.target.checked)}
                     />
                     <span className={`rd-bp-dot is-${status.state}`} aria-hidden />
                     <button type="button" className="rd-bp-where" title={`${path}:${point.line}`} onClick={() => onOpenFile(path, point.line)}>{where}</button>
                     {note ? <span className="rd-bp-note" title={note}>{note}</span> : null}
-                    <IconButton size="sm" className="rd-bp-remove" label={fill(labels.rdBpRemove, { where })} icon={<Icon name="close" size={12} />} onClick={() => removeBreakpoint(root, path, point.line)} />
+                    <IconButton size="sm" className="rd-bp-remove" label={fill(labels.rdBpRemove, { where })} icon={<Icon name="close" size={12} />} onClick={() => removeBreakpoint(storageKey, path, point.line)} />
                   </li>
                 );
               })}

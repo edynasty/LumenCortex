@@ -476,12 +476,12 @@ export function visualHubView(rootId: string, root: Session): HubView {
     spend: { requests: 3, promptTokens: 18240, completionTokens: 2310, totalTokens: 20550, costKnown: false },
     jobs: live ? [{ jobId: "job-1", source: "shell", state: "running", command: "go test ./internal/backend/..." }] : [], revision: 14,
   };
-  if (rootId !== session.id) return { root: rootId, generatedAt: "2026-09-22T01:17:30Z", cursor: 26, agents: [main], tasks: [] };
+  if (rootId !== session.id) return { root: rootId, generatedAt: "2026-09-22T01:17:30Z", eventCursor: { state: "withheld" }, agents: [main], tasks: [] };
   const lease = { rootId, unitId: "review-tests", holder: "subagent-1", leaseId: "lease-1", expiresAt: "2026-09-22T01:41:00Z", updatedAt: "2026-09-22T01:11:00Z" };
   return {
     root: rootId,
     generatedAt: "2026-09-22T01:17:30Z",
-    cursor: 26,
+    eventCursor: { state: "withheld" },
     agents: [main, {
       // Held by a pause point before its second tool call (module-4-debug DESIGN §2.1).
       sessionId: "subagent-1", parentSessionId: rootId, role: "subagent", agent: "reviewer", model: "openai/gpt-5.6-mini", state: "paused", live: true,
@@ -499,9 +499,7 @@ export function visualHubView(rootId: string, root: Session): HubView {
 }
 
 export const health: Health = {
-  version: "0.1.0",
-  workspace,
-  database: "/Users/demo/Library/Application Support/LumenCortex/lumencortex.db",
+  database: { kind: "workspace_store" },
   budget: { softBytes: 67108864, hardBytes: 134217728, maxAgents: 4 },
   usedBytes: 24117248,
   activeAgents: 1,
@@ -614,17 +612,17 @@ const acceptedBuild: CheckResult = { seq: 3, check: "frontend-build", kind: "bui
 
 // The Checks tab's view: one failing required test with its log and diff, one build the user accepted,
 // one optional check never run, and a project check dropped because the project is not trusted.
+const visualAcceptance = { specDigest: "fixture-spec", approvalEpoch: 1, fingerprint: `sha256:${"a".repeat(64)}` };
 let visualChecks: ChecksInfo = {
   sessionId: session.id,
-  env: { head: "5f3c2a9e1b7d4c60a8e2f91b3d5c7a9e0f1b2c3d", dirtyHash: "sha256:dirty", worktreeId: "" },
+  env: { head: "5f3c2a9e1b7d4c60a8e2f91b3d5c7a9e0f1b2c3d", dirtyHash: "sha256:dirty" },
   checks: [
-    { spec: { id: "go-test", kind: "test", command: "go test -count=1 ./internal/backend/...", timeout: 600e9, required: true, source: "global" }, satisfied: false, newest: failedTest },
-    { spec: { id: "frontend-build", kind: "build", command: "npm --prefix frontend run build", timeout: 300e9, required: true, source: "global" }, satisfied: true, deciding: acceptedBuild, newest: acceptedBuild },
-    { spec: { id: "lint", kind: "test", command: "npx eslint frontend/src", timeout: 120e9, required: false, source: "global" }, satisfied: false },
+    { spec: { id: "go-test", kind: "test", commandSummary: "configured command", required: true, source: "global" }, satisfied: false, newest: failedTest, acceptance: visualAcceptance },
+    { spec: { id: "frontend-build", kind: "build", commandSummary: "configured command", required: true, source: "global" }, satisfied: true, deciding: acceptedBuild, newest: acceptedBuild },
+    { spec: { id: "lint", kind: "test", commandSummary: "configured command", required: false, source: "global" }, satisfied: false, acceptance: visualAcceptance },
   ],
-  warnings: [
-    { code: "untrusted_override", path: "/repo/lumencortex.json", key: "checks.e2e", trustEntry: "/repo/lumencortex", trustFile: "/home/.config/lumencortex/lumencortex.json", message: "ignored checks.e2e" },
-  ],
+  warningCodes: ["untrusted_override"],
+  trustActionAllowed: true,
 };
 let visualCheckResults: CheckResult[] = [
   acceptedBuild,
@@ -649,10 +647,11 @@ const visualArtifacts: Record<string, CheckArtifact> = {
   [earlierLogHash]: { hash: earlierLogHash, kind: "log", size: 64, truncated: false, text: "ok  \tgithub.com/edynasty/LumenCortex-Desktop/internal/backend\t1.118s\n" },
 };
 
-function acceptVisualCheck(checkId: string): CheckResult {
+function acceptVisualCheck(checkId: string, fingerprint: string): CheckResult {
   const check = visualChecks.checks?.find((item) => item.spec.id === checkId);
   if (!check) throw "check is not configured";
-  const result: CheckResult = { seq: visualCheckResults[0].seq! + 1, check: checkId, kind: check.spec.kind, status: "passed", provenance: "human:desktop-user", fingerprint: "sha256:current", artifacts: [], at: new Date().toISOString() };
+  if (check.acceptance?.fingerprint !== fingerprint) throw "PRECONDITION_FAILED: the workspace changed since the acceptance was prepared";
+  const result: CheckResult = { seq: visualCheckResults[0].seq! + 1, check: checkId, kind: check.spec.kind, status: "passed", provenance: "human:desktop-user", fingerprint, artifacts: [], at: new Date().toISOString() };
   visualCheckResults = [result, ...visualCheckResults];
   visualChecks = {
     ...visualChecks,
@@ -928,10 +927,9 @@ function visualRevision(text: string): string {
   return (hash >>> 0).toString(16).padStart(8, "0").repeat(8);
 }
 
-/** Core's ReadWorkspaceFile over the fixture tree: text, a binary, a refused path, a missing one. The project read
- * goes through the Host, which refuses a protected path generically; the session read keeps Core's sentinel. */
-export function visualReadFile(path: string, refusal: "refused" | "protected" = "refused"): FileRead {
-  if (path === ".lumencortex" || path.startsWith(".lumencortex/")) return { problem: refusal };
+/** Host-style reads over the fixture tree: text, a binary, a refused path, or a missing file. */
+export function visualReadFile(path: string): FileRead {
+  if (path === ".lumencortex" || path.startsWith(".lumencortex/")) return { problem: "refused" };
   const parent = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
   const entry = visualDirs[parent]?.entries.find((candidate) => candidate.path === path);
   if (!entry) return { problem: "not_found" };
@@ -1007,7 +1005,7 @@ export function visualAppStub() {
     ListDir: async (path: string) => visualDirListing(path),
     SessionListDir: async (_sessionId: string, path: string) => visualDirListing(path),
     ReadWorkspaceFile: async (path: string) => visualReadFile(path),
-    SessionReadWorkspaceFile: async (_sessionId: string, path: string) => visualReadFile(path, "protected"),
+    SessionReadWorkspaceFile: async (_sessionId: string, path: string) => visualReadFile(path),
     RevealInFinder: async () => undefined,
     SessionRevealInFinder: async () => undefined,
     // The harness has no pty: a started terminal stays blank and a closed one is simply gone.
@@ -1023,7 +1021,7 @@ export function visualAppStub() {
         { path: "frontend/src/components/provider/ProviderSettingsPanel.test.tsx", index: "A", worktree: " " },
       ],
     }),
-    WorktreeConflicts: async () => [],
+    WorktreeConflicts: async () => ({ conflicts: [], incomplete: false }),
     SessionGitDiff: async (_sessionId, path, staged) => ({
       path,
       content: reviewDiff,
@@ -1089,7 +1087,7 @@ export function visualAppStub() {
     RefreshMCPTools: async () => undefined,
 
     GetSkills: async (scope) => visualSkillList(scope),
-    GetSkillContent: async (scope, id) => visualSkillContent(scope, id),
+    GetSkillContent: async (identity) => visualSkillContent(identity),
     SaveSkill: async (scope, id, content) => visualSaveSkill(scope, id, content),
     DeleteSkill: async (scope, id) => visualDeleteSkill(scope, id),
     SetSkillEnabled: async (scope, id, enabled) => visualSetSkillEnabled(scope, id, enabled),
@@ -1155,7 +1153,7 @@ export function visualAppStub() {
       if (!artifact) throw "artifact not found";
       return structuredClone(artifact);
     },
-    AcceptCheck: async (_id, checkId) => acceptVisualCheck(checkId),
+    AcceptCheck: async (_id, checkId, target) => acceptVisualCheck(checkId, target.fingerprint),
   } satisfies Partial<AppAPI>;
 }
 

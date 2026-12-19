@@ -21,11 +21,13 @@ function result(seq: number, patch: Partial<CheckResult> = {}): CheckResult {
   return { seq, check: "go-test", kind: "test", status: "failed", provenance: "runtime", fingerprint: "fp", artifacts: ["sha256:log", "sha256:diff"], at: "2026-10-17T00:00:00Z", ...patch };
 }
 
+const acceptance = { specDigest: "rendered-spec", approvalEpoch: 7, fingerprint: `sha256:${"a".repeat(64)}` };
+
 function view(patch: Partial<ChecksInfo> = {}, newest: CheckResult | undefined = result(2)): ChecksInfo {
   return {
     sessionId: "s1",
-    env: { head: "abcdef1234567", dirtyHash: "", worktreeId: "" },
-    checks: [{ spec: { id: "go-test", kind: "test", command: "go test ./...", timeout: 1, required: true, source: "global" }, satisfied: false, newest }],
+    env: { head: "abcdef1234567", dirtyHash: "" },
+    checks: [{ spec: { id: "go-test", kind: "test", commandSummary: "configured command", required: true, source: "global" }, satisfied: false, newest, acceptance }],
     ...patch,
   };
 }
@@ -55,23 +57,41 @@ describe("ChecksPanel", () => {
 
     await userEvent.click(await screen.findByRole("button", { name: labels.checksAccept }));
 
-    expect(mocks.acceptCheck).toHaveBeenCalledWith("s1", "go-test");
+    expect(mocks.acceptCheck).toHaveBeenCalledWith("s1", "go-test", acceptance);
     expect(await screen.findByText(`${labels.checksSatisfied} · ${labels.checksByHuman.replace("{actor}", "desktop-user")}`)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: labels.checksAccept })).toBeNull();
   });
 
   it("offers no acceptance outside git and presents Core's refusal", async () => {
-    mocks.sessionChecks.mockResolvedValue(view({ env: { head: "", dirtyHash: "", worktreeId: "" } }));
+    mocks.sessionChecks.mockResolvedValue(view({ env: { head: "", dirtyHash: "" }, checks: [{ ...view().checks![0], acceptance: undefined, refused: "no_fingerprint" }] }));
     render(panel());
 
     expect(await screen.findByText(labels.checksEnvNoGit)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: labels.checksAccept })).toBeDisabled();
 
     mocks.sessionChecks.mockResolvedValue(view());
-    mocks.acceptCheck.mockRejectedValue("Error: workspace has no fingerprint (not a git repository with a commit)");
+    mocks.acceptCheck.mockRejectedValue("PRECONDITION_FAILED: the workspace has no check fingerprint to accept");
     await userEvent.click(screen.getByRole("button", { name: labels.checksRefresh }));
     await userEvent.click(await screen.findByRole("button", { name: labels.checksAccept }));
     expect(await screen.findByRole("alert")).toHaveTextContent(labels.errNoFingerprint);
+  });
+
+  it("does not open the embedded results history after a Host refusal", async () => {
+    mocks.sessionChecks.mockRejectedValue("PERMISSION_DENIED: ");
+    render(panel());
+    expect(await screen.findByRole("alert")).toHaveTextContent(labels.hostErrors.PERMISSION_DENIED);
+    expect(mocks.checkResults).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: labels.checksAccept })).not.toBeInTheDocument();
+  });
+
+  it("explains a stale acceptance without retrying it against a new view", async () => {
+    mocks.sessionChecks.mockResolvedValue(view());
+    mocks.acceptCheck.mockRejectedValue("PRECONDITION_FAILED: the workspace changed since the acceptance was prepared");
+    render(panel());
+    await userEvent.click(await screen.findByRole("button", { name: labels.checksAccept }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(labels.checksAcceptStale);
+    expect(mocks.acceptCheck).toHaveBeenCalledTimes(1);
+    expect(mocks.sessionChecks).toHaveBeenCalledTimes(1);
   });
 
   it("does not count a passing result from an earlier state as satisfied", async () => {
@@ -88,7 +108,7 @@ describe("ChecksPanel", () => {
         ? { hash, kind: "log", size: 10, truncated: true, text: "--- FAIL: TestX" }
         : { hash, kind: "diff", size: 10, truncated: false, text: "+changed line" });
     render(panel());
-    const card = (await screen.findByText("go test ./...")).closest("li")!;
+    const card = (await screen.findByText(labels.checksCommandConfigured)).closest("li")!;
 
     await userEvent.click(within(card).getByRole("button", { name: labels.checksArtifactLog }));
     expect(await screen.findByText("--- FAIL: TestX")).toBeInTheDocument();
@@ -117,11 +137,11 @@ describe("ChecksPanel", () => {
   });
 
   it("shows the trust prompt for checks the configuration dropped", async () => {
-    mocks.sessionChecks.mockResolvedValue(view({ warnings: [{ code: "untrusted_override", key: "checks.e2e", trustEntry: "/repo", message: "m" }] }));
+    mocks.sessionChecks.mockResolvedValue(view({ warningCodes: ["untrusted_override"], trustActionAllowed: true }));
     const onTrust = vi.fn();
     render(panel([], onTrust));
 
-    expect(await screen.findByText("checks.e2e")).toBeInTheDocument();
+    expect(await screen.findByText(labels.checksUntrusted)).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: labels.configTrustWorkspace }));
     expect(onTrust).toHaveBeenCalledTimes(1);
   });

@@ -7,13 +7,13 @@ import { act, renderHook } from "@testing-library/react";
 import { useSyncExternalStore } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { copy } from "../../lib/i18n/app-copy";
-import type { FileRead, SessionRuntime } from "../../types";
+import type { FileRead, WorktreeInspection } from "../../types";
 import { workbench } from "../../workbench/store/store";
 import { activeGroup } from "../../workbench/store/ide-reducer";
 import { editorPath } from "../../workbench/ide/resources";
 
 const mocks = vi.hoisted(() => ({
-  sessionRuntime: vi.fn(),
+  inspectSessionWorktree: vi.fn(),
   readWorkspaceFile: vi.fn(),
   sessionReadWorkspaceFile: vi.fn(),
 }));
@@ -23,10 +23,11 @@ import { useIdeNavigate } from "./useIdeNavigate";
 import { tetherIntent, useTether } from "./useTether";
 
 const labels = copy.en;
-const TREE = "/repo/.lumencortex/worktrees/s2";
-const runtimes: Record<string, SessionRuntime> = {
-  s1: { kind: "local", path: "/repo" },
-  s2: { kind: "worktree", path: TREE, branch: "lc/s2" },
+const TREE = "sha256:" + "a".repeat(64);
+const local = { runtimeKind: "local" as const, exists: false, registered: false, branchExists: false };
+const inspections: Record<string, WorktreeInspection> = {
+  s1: { ...local, sessionId: "s1" },
+  s2: { sessionId: "s2", runtimeKind: "worktree", role: "owner", checkoutIdentity: TREE, branch: "lc/s2", exists: true, registered: true, branchExists: true },
 };
 const file = (path: string, revision = "r1"): FileRead => ({ file: { path, revision, size: 1, binary: false, content: "x", bom: false, eol: "lf" } });
 
@@ -35,7 +36,7 @@ function setup() {
   const onNotice = vi.fn();
   const hook = renderHook(() => {
     const state = useSyncExternalStore(workbench.subscribe, workbench.getState);
-    const tether = useTether("/repo", tetherIntent(state.ide.tether));
+    const tether = useTether("/repo", tetherIntent(state.ide.tether), labels.ideNavNoCheckout);
     return useIdeNavigate({ workspace: "/repo", checkout: state.ide.checkout, tetherError: tether.error, labels, onError, onNotice });
   });
   return { ...hook, onError, onNotice };
@@ -47,7 +48,7 @@ const openPaths = () => activeGroup(workbench.getState().ide).editors.map((edito
 beforeEach(() => {
   localStorage.clear();
   workbench.load("/repo");
-  mocks.sessionRuntime.mockReset().mockImplementation(async (id: string) => runtimes[id]);
+  mocks.inspectSessionWorktree.mockReset().mockImplementation(async (id: string) => inspections[id]);
   mocks.readWorkspaceFile.mockReset().mockImplementation(async (path: string) => file(path));
   mocks.sessionReadWorkspaceFile.mockReset().mockImplementation(async (_session: string, path: string) => file(path));
 });
@@ -75,6 +76,8 @@ describe("useIdeNavigate", () => {
     await settle();
     await act(() => result.current.navigate({ session: "s2", path: "b.go" }));
     expect(result.current.ask).toMatchObject({ from: labels.scmCheckout, to: "lc/s2" });
+    expect(mocks.sessionReadWorkspaceFile).toHaveBeenCalledWith("s2", "b.go");
+    expect(mocks.readWorkspaceFile).not.toHaveBeenCalled();
     expect(workbench.getState().ide.tether.pinned).toBe("");
     expect(openPaths()).toEqual([]);
     act(() => result.current.ask?.confirm());
@@ -129,13 +132,27 @@ describe("useIdeNavigate", () => {
   });
 
   it("opens nothing when Core does not read the path in that checkout, and says why", async () => {
-    mocks.readWorkspaceFile.mockResolvedValue({ problem: "protected" } satisfies FileRead);
+    mocks.readWorkspaceFile.mockResolvedValue({ problem: "refused" } satisfies FileRead);
     const { result, onError } = setup();
     await settle();
     await act(() => result.current.navigate({ session: "s1", path: ".lumencortex/db" }));
-    expect(onError).toHaveBeenCalledWith(labels.ideNavUnreadable.replace("{path}", ".lumencortex/db").replace("{reason}", labels.ideFileProtected));
+    expect(onError).toHaveBeenCalledWith(labels.ideNavUnreadable.replace("{path}", ".lumencortex/db").replace("{reason}", labels.ideFileRefused));
     expect(openPaths()).toEqual([]);
     expect(workbench.getState().mode).not.toBe("ide");
+  });
+
+  it.each([
+    ["worktree_missing", labels.ideFileWorktreeMissing],
+    ["worktree_not_ready", labels.ideFileWorktreeNotReady],
+    ["worktree_unavailable", labels.ideFileWorktreeUnavailable],
+  ] as const)("reports %s without opening the project copy", async (problem, title) => {
+    mocks.sessionReadWorkspaceFile.mockResolvedValue({ problem } satisfies FileRead);
+    const { result, onError } = setup();
+    await settle();
+    await act(() => result.current.navigate({ session: "s2", path: "a.go" }));
+    expect(onError).toHaveBeenCalledWith(labels.ideNavUnreadable.replace("{path}", "a.go").replace("{reason}", title));
+    expect(mocks.readWorkspaceFile).not.toHaveBeenCalled();
+    expect(openPaths()).toEqual([]);
   });
 
   it("opens a quote's file without its lines when the revision moved, and says so", async () => {

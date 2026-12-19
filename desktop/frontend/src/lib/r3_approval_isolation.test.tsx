@@ -85,7 +85,7 @@ describe("R3 Workpack D — Approval Cross-Thread Isolation, Independent Readbac
     mocks.getSession.mockImplementation(async (id: string) => (id === "session-A" ? sessionA : sessionB));
     mocks.messagePage.mockResolvedValue({ messages: [], hasMore: false });
     mocks.workflowSummary.mockResolvedValue(summary([]));
-    mocks.subagentTree.mockResolvedValue([]);
+    mocks.subagentTree.mockResolvedValue({ nodes: [], incomplete: false });
     mocks.sessionCheckpoints.mockResolvedValue([]);
     const gitStatusPayload = {
       branch: "main",
@@ -101,7 +101,7 @@ describe("R3 Workpack D — Approval Cross-Thread Isolation, Independent Readbac
     mocks.gitDiff.mockResolvedValue(gitDiffPayload);
     mocks.sessionGitStatus.mockResolvedValue(gitStatusPayload);
     mocks.sessionGitDiff.mockResolvedValue(gitDiffPayload);
-    mocks.worktreeConflicts.mockResolvedValue([]);
+    mocks.worktreeConflicts.mockResolvedValue({ conflicts: [], incomplete: false });
     mocks.sessionChecks.mockResolvedValue({ env: { head: "abc123" }, checks: [] });
     mocks.taskState.mockResolvedValue({ state: { tasks: [], resolution: { state: "done" } } });
     mocks.inspectSessionWorktree.mockResolvedValue({ sessionId: "child-1", runtime: { kind: "local" } });

@@ -57,7 +57,7 @@ beforeEach(() => {
   m.missingDirectories.mockResolvedValue([]);
   m.messagePage.mockResolvedValue({ messages: [] });
   m.workflowSummary.mockResolvedValue(null);
-  m.subagentTree.mockResolvedValue([]);
+  m.subagentTree.mockResolvedValue({ nodes: [], incomplete: false });
   m.sessionCheckpoints.mockResolvedValue([]);
   m.cancelSubtree.mockResolvedValue({ requested: ["r1"], elsewhere: [], changed: [], unknown: [], truncated: false });
   m.continueAgent.mockResolvedValue({ sessionId: "s1", phase: "started" });

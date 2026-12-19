@@ -119,10 +119,13 @@ export function ReviewWorkspace({ sessionId, sessionStatus, runtime, agentBusy, 
       {!review.status.files.length && !review.loading ? (
         <div className="changes-empty">
           <Icon name="changes" size={22} />
-          <p>{labels.noChanges}</p>
+          {review.error ? <p className="review-error" role="alert">{review.error}</p> : (
+            <p role={review.status.incomplete ? "status" : undefined}>{review.status.incomplete ? labels.gitStatusIncomplete : labels.noChanges}</p>
+          )}
         </div>
       ) : (
         <>
+          {review.status.incomplete && <p className="scm-note" role="status">{labels.gitStatusIncomplete}</p>}
           <header className="changes-toolbar">
             <span className="changes-summary">
               <span className="changes-summary-text">{labels.changedFiles} · {review.status.files.length}</span>

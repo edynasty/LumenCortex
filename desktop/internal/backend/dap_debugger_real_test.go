@@ -150,6 +150,9 @@ func TestProgramDebuggerRealLLDB(t *testing.T) {
 		t.Fatal("no frames at a stop")
 	}
 	frame := stack.StackFrames[0]
+	if frame.Source.OutsideCheckout || frame.Source.Path != "prog.c" {
+		t.Fatalf("top frame must navigate to the checkout-relative source: %+v", frame.Source)
+	}
 	scopes, err := r.ProgramDebugView(ctx, control, "scopes", frame.ID, 0, 20)
 	if err != nil {
 		t.Fatal(err)

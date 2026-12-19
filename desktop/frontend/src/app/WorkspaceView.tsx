@@ -37,6 +37,7 @@ export function WorkspaceView(props: Props) {
   const shell = useRef<ShellActions | null>(null);
   const runCommand = useRef<(command: CommandId) => boolean>(() => false);
   const ide = useIdeController({
+    checkoutUnavailable: labels.ideNavNoCheckout,
     workspace, workbenchState: props.workbenchState, onError: props.onError,
     // The editor head's Ask Agent is the ⌘L command, which also shows the Agent panel first.
     onAskAgent: () => runCommand.current("agent.ask"),
@@ -169,7 +170,6 @@ export function WorkspaceView(props: Props) {
           onModelChange={c.selectModel}
           agentCeiling={selectedAgent ? { policy: selectedAgent.policy, label: agentName(selectedAgent, labels) } : undefined}
           configKey={props.config.globalDigest}
-          onOpenSource={(sessionId, path) => void ideNav.navigate({ session: sessionId, path })}
           onOpenFile={(path) => void ideNav.navigate({ checkoutKey: "", path })}
           onOpenProviders={openProviders}
         />
@@ -232,7 +232,7 @@ export function WorkspaceView(props: Props) {
       onPinSession={props.onPinSession}
       onArchiveSession={props.onArchiveSession}
       onDeleteSession={(sessionId) => props.onWorktreeCleanupTargetChange({ mode: "delete", sessionId, workspace, workspaceGen: props.workspaceGeneration })}
-      onCleanupWorktree={() => current && props.onWorktreeCleanupTargetChange({ mode: "remove", sessionId: current.id, workspace, workspaceGen: props.workspaceGeneration, checkoutPath: c.runtime.kind === "worktree" ? c.runtime.path : undefined })}
+      onCleanupWorktree={() => current && props.onWorktreeCleanupTargetChange({ mode: "remove", sessionId: current.id, workspace, workspaceGen: props.workspaceGeneration, checkoutIdentity: c.runtime.owner === current.id ? c.runtime.checkoutIdentity : undefined })}
       onCancelAgent={() => void c.cancel()}
       onStartAgent={() => void c.start()}
     >

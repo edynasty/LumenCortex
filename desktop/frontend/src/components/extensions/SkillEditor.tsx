@@ -104,28 +104,9 @@ export function SkillEditor({
           <Icon name="failed" size={13} />
           <span>
             {selected.error ? labels.brokenNote : labels.shadowedNote}
-            <span className="mono skill-note-detail">{selected.error ?? `${labels.shadowedBy} ${selected.shadowedBy}`}</span>
+            {!selected.error && <span className="mono skill-note-detail">{`${labels.shadowedBy} ${selected.shadowedBy}`}</span>}
           </span>
         </p>
-      )}
-
-      {selected && (
-        <dl className="extensions-stats skill-paths">
-          <div>
-            <dt>{labels.path}</dt>
-            <dd className="mono">{selected.path}</dd>
-          </div>
-          <div>
-            <dt>{labels.root}</dt>
-            <dd className="mono">{selected.root}</dd>
-          </div>
-          {selected.realPath && (
-            <div>
-              <dt>{labels.realPath}</dt>
-              <dd className="mono">{selected.realPath}</dd>
-            </div>
-          )}
-        </dl>
       )}
 
       {selected?.readOnly && !blocked && (

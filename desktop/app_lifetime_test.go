@@ -117,7 +117,7 @@ func TestControlHubStartedRunOutlivesTheCall(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	var paused backend.HubAgent
+	var paused backend.HubViewAgent
 	waitFor(t, "the run to pause", func() bool {
 		view, err := app.GetHubView(session.ID)
 		if err != nil {

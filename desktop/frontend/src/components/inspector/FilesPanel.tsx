@@ -279,7 +279,7 @@ export function FilesPanel({ workspace, workspaceOpen, editsHere, labels, onOpen
       {/* A failed root read is the area's banner, as a failed lease read is (CP-F12); Core's text stays out. */}
       {rootError ? <RegionErrorBanner error={rootError} labels={labels} onRetry={state.refresh} /> : null}
       {rootLoading && !root ? <p className="tp-pane-muted files-note">{labels.filesLoading}</p> : null}
-      {root && root.entries.length === 0 ? <p className="tp-pane-muted files-note">{labels.filesEmpty}</p> : null}
+      {root && !root.truncated && root.entries.length === 0 ? <p className="tp-pane-muted files-note">{labels.filesEmpty}</p> : null}
       <div className="files-tree" role="tree" aria-label={labels.files}>
         {rows}
       </div>

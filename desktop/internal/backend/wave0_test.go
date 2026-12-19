@@ -143,7 +143,7 @@ func TestHBS08Wave0OwnerCommitBeforeScheduler(t *testing.T) {
 		}
 		return e.StartScheduler(owner)
 	}
-	if state, err := r.OpenWorkspace(ctx, a); err != nil || state.HostAPI != "1.3" || state.SchedulerActivationUnknown {
+	if state, err := r.OpenWorkspace(ctx, a); err != nil || state.HostAPI != hostapi.APIVersion || state.SchedulerActivationUnknown {
 		t.Fatalf("open A: %+v %v", state, err)
 	}
 	first := r.Owner()

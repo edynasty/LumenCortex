@@ -64,6 +64,15 @@ describe("MessageItem ⌘L excerpts (CP-F02)", () => {
   });
 });
 
+it("Q8: never shows a user bubble for a raw row with a top-level runtime origin", () => {
+  const message = row("user", { role: "user", content: "Runtime rejected completion", origin: "completion_blocked" });
+  const { container, rerender } = render(<MessageItem labels={labels} message={message} />);
+  expect(screen.getByRole("note")).toHaveTextContent(t.originCompletionBlocked);
+  expect(container.querySelector(".msg-user-bubble")).toBeNull();
+  rerender(<MessageItem labels={labels} message={row("user", { role: "user", content: "Runtime rejected completion", origin: "" })} />);
+  expect(container.querySelector(".msg-user-bubble")).toHaveTextContent("Runtime rejected completion");
+});
+
 describe("MessageItem Remember", () => {
   it("seeds the editor with the message cut to the note bound and saves the edited text", async () => {
     const onRemember = vi.fn().mockResolvedValue("");

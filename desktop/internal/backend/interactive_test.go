@@ -45,7 +45,11 @@ func TestConversationTurnEndsWithAnOpenWorkUnit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if open := ts.State.Units().Incomplete(); len(open) != 1 || open[0].ID != "fix" {
+	durable, err := r.engine.TaskState(ctx, session.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if open := durable.State.Units().Incomplete(); len(open) != 1 || open[0].ID != "fix" {
 		t.Fatalf("open units %+v", open)
 	}
 	if ts.State.Resolution.State != "open" || !slices.Contains(ts.Obligations, "work_units") {

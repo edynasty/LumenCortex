@@ -12,6 +12,7 @@ import type { SelectOption } from "../primitives/Select";
 import { ChecksPanel } from "./ChecksPanel";
 import { FilesPanel } from "./FilesPanel";
 import { Inspector } from "./Inspector";
+import { VerificationSection } from "./SessionAuthoritySections";
 import { TaskStatePanel } from "./TaskStatePanel";
 import { HostMemorySection, WindowPane } from "./WindowPane";
 import type { InspectorLabels, InspectorPolicy, InspectorSubjectHead, InspectorTab, PolicyCeiling } from "./inspector-types";
@@ -37,9 +38,11 @@ type Props = {
   lspDiagnosticPath: string;
   lspDiagnostics: LSPDiagnostic[];
   subagents: SubagentNode[];
+  subagentsIncomplete?: boolean;
   checkpoints: SessionCheckpoint[];
   // The open workspace path: the Files tree and the terminal restart when it changes.
   workspace: string;
+  workspaceGeneration?: number;
   workspaceOpen: boolean;
   /** Whether a session works in the project checkout, whose tree the Files page shows (FilesPanel). */
   editsHere: (sessionId: string) => boolean;
@@ -73,8 +76,6 @@ type Props = {
   onTrustWorkspace: () => void;
   onPinnedChange: (pinned: boolean) => void;
   onOpenSubject: () => void;
-  /** Opens a file of a session's checkout in the IDE (the Context page's sources, CP-F08). */
-  onOpenSource?: (sessionId: string, path: string) => void;
   /** Opens a file of the project checkout in the IDE (the Files page, CP-F09). */
   onOpenFile?: (path: string) => void;
 };
@@ -98,6 +99,8 @@ export function WorkspaceInspector({
   lspDiagnosticPath,
   lspDiagnostics,
   subagents,
+  subagentsIncomplete,
+  workspaceGeneration,
   checkpoints,
   workspace,
   workspaceOpen,
@@ -129,7 +132,6 @@ export function WorkspaceInspector({
   onTrustWorkspace,
   onPinnedChange,
   onOpenSubject,
-  onOpenSource,
   onOpenFile,
 }: Props) {
   return (
@@ -149,6 +151,8 @@ export function WorkspaceInspector({
       lspDiagnosticPath={lspDiagnosticPath}
       lspDiagnostics={lspDiagnostics}
       subagents={subagents}
+      subagentsIncomplete={subagentsIncomplete}
+      workspaceGeneration={workspaceGeneration}
       workspaceOpen={workspaceOpen}
       selectedSessionId={selectedSessionId}
       running={running}
@@ -172,19 +176,22 @@ export function WorkspaceInspector({
           events={events}
           checkpoints={checkpoints}
           labels={labels}
-          onOpenSource={onOpenSource && selectedSessionId ? (path) => onOpenSource(selectedSessionId, path) : undefined}
+          configKey={configKey}
         />
       }
       hostMemory={<HostMemorySection health={health} pressure={pressure} labels={labels} />}
       checksPanel={
-        <ChecksPanel
-          sessionId={selectedSessionId}
-          events={events}
-          configKey={configKey}
-          trusting={trusting}
-          labels={labels}
-          onTrust={onTrustWorkspace}
-        />
+        <>
+          <VerificationSection sessionId={selectedSessionId} events={events} labels={labels} configKey={configKey} />
+          <ChecksPanel
+            sessionId={selectedSessionId}
+            events={events}
+            configKey={configKey}
+            trusting={trusting}
+            labels={labels}
+            onTrust={onTrustWorkspace}
+          />
+        </>
       }
       subject={subject}
       labels={{ ...labels, noModels: modelPlaceholder } satisfies InspectorLabels}

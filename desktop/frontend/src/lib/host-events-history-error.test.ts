@@ -16,9 +16,13 @@ function refusal(patch: Partial<HostEventsHistoryRefusal> = {}): HostEventsHisto
 }
 
 // The bridge reads the Wails surface off `window.go`; a test supplies the one method under test. The
-// cast is structural: AppAPI has 190+ members and this fixture answers only GetEventsHistory.
-function wailsApp(GetEventsHistory: (sessionId: string, after: string, limit: number) => Promise<unknown>) {
-  const app = { GetEventsHistory } as unknown as AppAPI;
+// cast is structural: the fixture answers only the history method under test.
+function wailsApp(read: (sessionId: string, after: string, limit: number) => Promise<unknown>) {
+  return mockApp({ GetEventsHistory: read });
+}
+
+function mockApp(methods: Partial<Record<"GetEventsHistory" | "ResumeRuntimeEvents", unknown>>) {
+  const app = methods as unknown as AppAPI;
   window.go = { main: { App: app } };
   return () => delete window.go;
 }
@@ -94,6 +98,21 @@ describe("bridge.eventsHistory", () => {
     try {
       await bridge.eventsHistory("s1", "c1", 200);
       expect(read).toHaveBeenCalledWith("s1", "c1", 200);
+    } finally {
+      restore();
+    }
+  });
+});
+
+describe("bridge.resumeRuntimeEvents", () => {
+  it("preserves the Host error code for a cursor from another search", async () => {
+    const restore = mockApp({ ResumeRuntimeEvents: async () => ({
+      events: [], hasMore: false, refusal: refusal({ code: "CURSOR_SCOPE_MISMATCH" }),
+    }) });
+    try {
+      await expect(bridge.resumeRuntimeEvents({ sessionId: "s1", search: "bash", after: "opaque.1" })).rejects.toMatchObject({
+        name: "HostEventsHistoryError", code: "CURSOR_SCOPE_MISMATCH", retry: "never",
+      });
     } finally {
       restore();
     }

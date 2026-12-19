@@ -2,9 +2,11 @@ package main
 
 import (
 	"os/exec"
+	"path/filepath"
 	"testing"
 
 	"github.com/edynasty/LumenCortex-Desktop/internal/backend"
+	lcx "github.com/edynasty/LumenCortex/runtime"
 )
 
 // wantStale asserts the Wails boundary's pre-dispatch stale stop: no result, no error, and the typed
@@ -60,14 +62,17 @@ func TestR4AppBoundaryEnforcesDeleteRemoveBinding(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateSession B: %v", err)
 	}
-	healthB, err := app.GetHealth()
-	if err != nil || healthB == nil || healthB.Database == "" {
-		t.Fatalf("GetHealth B: %+v, %v", healthB, err)
-	}
-	dbB := healthB.Database
-	// Close B by reopening A so SQLite is idle before rekeying B's row.
+	// Close B before asking the test fixture Engine for its state location and rekeying the row.
 	if _, err := app.OpenWorkspace(wsA); err != nil {
 		t.Fatalf("reopen A: %v", err)
+	}
+	probe, err := lcx.Open(lcx.Options{Workspace: wsB, DeferScheduler: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dbB := filepath.Join(probe.StateInfo().Path, "lumencortex.db")
+	if err := probe.Close(); err != nil {
+		t.Fatal(err)
 	}
 	sql := "PRAGMA foreign_keys = OFF; " +
 		"UPDATE sessions SET id = '" + sessA.ID + "' WHERE id = '" + sessB.ID + "';"
@@ -91,7 +96,7 @@ func TestR4AppBoundaryEnforcesDeleteRemoveBinding(t *testing.T) {
 	staleDelete := backend.WorktreeCleanup{
 		ExpectedWorkspace:           inspA.Workspace,
 		ExpectedWorkspaceGeneration: inspA.WorkspaceGeneration,
-		ExpectedCheckoutPath:        inspA.Path,
+		ExpectedCheckoutIdentity:    inspA.CheckoutIdentity,
 		ExpectedOperation:           "delete",
 		InspectionToken:             inspA.InspectionToken,
 	}
@@ -120,7 +125,7 @@ func TestR4AppBoundaryEnforcesDeleteRemoveBinding(t *testing.T) {
 	validDelete := backend.WorktreeCleanup{
 		ExpectedWorkspace:           inspB.Workspace,
 		ExpectedWorkspaceGeneration: inspB.WorkspaceGeneration,
-		ExpectedCheckoutPath:        inspB.Path,
+		ExpectedCheckoutIdentity:    inspB.CheckoutIdentity,
 		ExpectedOperation:           "delete",
 		InspectionToken:             inspB.InspectionToken,
 	}

@@ -48,7 +48,7 @@ beforeEach(() => {
   mocks.hubView.mockResolvedValue({ root, agents: [{ sessionId: root, runId: "run-1", revision: 1 }], tasks: [], cursor: 1 });
   mocks.startHubEvents.mockResolvedValue(1);
   mocks.stopHubEvents.mockResolvedValue(undefined);
-  mocks.workerMessages.mockResolvedValue({ messages: [], cursor: 0, hasMore: false });
+  mocks.workerMessages.mockResolvedValue({ messages: [], hasMore: false });
   mocks.controlHub.mockResolvedValue({ status: "accepted", verb: "steer", note: "queued" });
   mocks.eventsHistory.mockResolvedValue({ events: [], nextCursor: "", hasMore: false });
 });
@@ -251,8 +251,7 @@ describe("R3 Workpack B — Bounded Reconnect, Idempotency, Fail-Closed History,
   });
 
   // B5: WorkerMessage delivery updates in place on Core without changing seq (queued -> delivered -> acked).
-  // Desktop must refresh unacked messages using Core's existing GetWorkerMessages(after=oldestUnacked-1)
-  // and update their delivery state in place, then resume incremental polling once all are acked.
+  // Desktop must replay the page that holds an unacked message, even when the Host returned no successor.
   it("refreshes unacked WorkerMessage delivery state (queued -> delivered -> acked) without changing seq", async () => {
     vi.useFakeTimers();
     const msg1: WorkerMessage = {
@@ -279,43 +278,38 @@ describe("R3 Workpack B — Bounded Reconnect, Idempotency, Fail-Closed History,
       createdAt: "2026-12-03T00:00:02Z",
     };
     let delivery2: WorkerMessage["delivery"] = "queued";
-    const queriedAfters: number[] = [];
-    mocks.workerMessages.mockImplementation(async (_root: string, after: number) => {
+    const cursor = "opaque-first-page";
+    const queriedAfters: string[] = [];
+    mocks.workerMessages.mockImplementation(async (_root: string, after: string) => {
       queriedAfters.push(after);
-      const rows: WorkerMessage[] = [];
-      if (after < 1) rows.push(msg1);
-      if (after < 2) {
-        rows.push({
-          ...msg2Base,
-          delivery: delivery2,
-          ackedAt: delivery2 === "acked" ? "2026-12-03T00:00:05Z" : undefined,
-        });
-      }
-      return { messages: rows, cursor: 2, hasMore: false };
+      if (after === "") return { messages: [msg1], cursor, hasMore: true };
+      if (after !== cursor) throw new Error(`unknown cursor: ${after}`);
+      return { messages: [{ ...msg2Base, delivery: delivery2, ackedAt: delivery2 === "acked" ? "2026-12-03T00:00:05Z" : undefined }], hasMore: false };
     });
 
     const { result } = renderHook(() => useAgentHub(root, copy.en));
     await tick(0);
     expect(result.current.messages.map((m) => [m.seq, m.delivery])).toEqual([[1, "acked"], [2, "queued"]]);
 
-    // Because seq 1 is already acked and seq 2 is queued, next poll queries from after=1 (not 0!).
+    // The already acknowledged first page need not be fetched again.
     queriedAfters.length = 0;
     delivery2 = "delivered";
     await tick(2_000);
-    expect(queriedAfters).toEqual([1]);
+    expect(queriedAfters).toEqual([cursor]);
     expect(result.current.messages.map((m) => [m.seq, m.delivery])).toEqual([[1, "acked"], [2, "delivered"]]);
 
-    // Core marks seq=2 acked (seq unchanged) -> next poll queries after=1 and updates seq=2 to acked!
+    // Acknowledgement changes the same row in place.
     queriedAfters.length = 0;
     delivery2 = "acked";
     await tick(2_000);
-    expect(queriedAfters).toEqual([1]);
+    expect(queriedAfters).toEqual([cursor]);
     expect(result.current.messages.map((m) => [m.seq, m.delivery])).toEqual([[1, "acked"], [2, "acked"]]);
     expect(result.current.messages[1].ackedAt).toBe("2026-12-03T00:00:05Z");
 
-    // Once all messages are acked, subsequent polls resume incremental cursor (after=2)!
+    // With no successor cursor, a tail replay still must not duplicate either row.
     queriedAfters.length = 0;
     await tick(2_000);
-    expect(queriedAfters).toEqual([2]);
+    expect(queriedAfters).toEqual([cursor]);
+    expect(result.current.messages.map((m) => m.seq)).toEqual([1, 2]);
   });
 });

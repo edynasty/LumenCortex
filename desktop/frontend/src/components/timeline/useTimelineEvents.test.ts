@@ -1,6 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { HostEvent, HostEventsPage, RuntimeEvent, RuntimeEventPage } from "../../types";
+import type { HostEvent, HostEventsPage, RuntimeEvent, RuntimeEventSearchPage } from "../../types";
 import { useTimelineEvents, windowEvents, WINDOW_BYTES, WINDOW_EVENTS } from "./useTimelineEvents";
 
 const mocks = vi.hoisted(() => ({ resumeRuntimeEvents: vi.fn(), eventsHistory: vi.fn(), onRuntimeEvent: vi.fn() }));
@@ -10,7 +10,7 @@ function ev(cursor: number, type = "tool.end", patch: Partial<RuntimeEvent> = {}
   return { id: `e${cursor}`, seq: cursor, cursor, sessionId: "s1", at: "2026-11-28T10:00:00Z", type, data: {}, ...patch };
 }
 
-function page(events: RuntimeEvent[], cursor: number, hasMore = false, prunedThrough = 0): RuntimeEventPage {
+function page(events: HostEvent[], cursor: string, hasMore = false, prunedThrough = ""): RuntimeEventSearchPage {
   return { events, cursor, hasMore, prunedThrough, highWatermark: cursor };
 }
 
@@ -229,11 +229,11 @@ describe("useTimelineEvents: history through the Host", () => {
 
 describe("useTimelineEvents: search", () => {
   it("routes a search to Core's search entry before any call and never reads Host history", async () => {
-    mocks.resumeRuntimeEvents.mockResolvedValueOnce(page([ev(1)], 1, true)).mockResolvedValue(page([ev(3)], 3));
+    mocks.resumeRuntimeEvents.mockResolvedValueOnce(page([hev(1)], "opaque.z", true)).mockResolvedValue(page([hev(3)], "opaque.a"));
     const { result } = renderHook(() => useTimelineEvents("s1", "bash"));
     await elapse();
-    expect(mocks.resumeRuntimeEvents.mock.calls[0][0]).toMatchObject({ sessionId: "s1", search: "bash", after: 0 });
-    expect(mocks.resumeRuntimeEvents.mock.calls[1][0]).toMatchObject({ search: "bash", after: 1 });
+    expect(mocks.resumeRuntimeEvents.mock.calls[0][0]).toMatchObject({ sessionId: "s1", search: "bash", after: "", limit: 200 });
+    expect(mocks.resumeRuntimeEvents.mock.calls[1][0]).toMatchObject({ search: "bash", after: "opaque.z" });
     expect(ids(result.current.events)).toEqual(["e1", "e3"]);
     expect(mocks.eventsHistory).not.toHaveBeenCalled();
     expect(mocks.onRuntimeEvent).not.toHaveBeenCalled();
@@ -249,18 +249,18 @@ describe("useTimelineEvents: search", () => {
 
   it("reads the search again from the start when its cursor expired", async () => {
     mocks.resumeRuntimeEvents
-      .mockResolvedValueOnce(page([ev(1)], 1, true))
-      .mockRejectedValueOnce(new Error("runtime event cursor expired; reload snapshot"))
-      .mockResolvedValue(page([ev(5)], 5));
+      .mockResolvedValueOnce(page([hev(1)], "opaque.1", true))
+      .mockResolvedValueOnce({ ...page([], ""), reset: "retention" })
+      .mockResolvedValue(page([hev(5)], "opaque.5"));
     const { result } = renderHook(() => useTimelineEvents("s1", "bash"));
     await elapse();
     expect(ids(result.current.events)).toEqual(["e1", "e5"]);
-    expect(mocks.resumeRuntimeEvents.mock.calls[2][0]).toMatchObject({ after: 0 });
+    expect(mocks.resumeRuntimeEvents.mock.calls[2][0]).toMatchObject({ after: "" });
     expect(result.current.trimmed).toBe(true);
   });
 
   it("reports Core's retention boundary for a search", async () => {
-    mocks.resumeRuntimeEvents.mockResolvedValue(page([ev(9)], 9, false, 8));
+    mocks.resumeRuntimeEvents.mockResolvedValue(page([hev(9)], "opaque.9", false, "opaque.pruned"));
     const { result } = renderHook(() => useTimelineEvents("s1", "bash"));
     await elapse();
     expect(result.current.pruned).toBe(true);
