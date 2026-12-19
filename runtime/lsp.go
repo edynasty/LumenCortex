@@ -260,6 +260,12 @@ func (e *Engine) stopLSPWorkspace(ctx context.Context, workspace string) {
 }
 
 func (e *Engine) retireLSPManager(ctx context.Context, workspace string) error {
+	// The manager leaves lspManagers before the last process is reaped.
+	release, admitted := e.beginWorkspaceEffect()
+	if !admitted {
+		return lsp.ErrClosed
+	}
+	defer release()
 	e.lspMu.Lock()
 	if e.lspClosing {
 		e.lspMu.Unlock()

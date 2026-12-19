@@ -147,22 +147,25 @@ func openShared(ctx context.Context, path, stateDir string, set *Set, shared *ru
 	if v < set.Latest() {
 		return fail(nil, v, needMigrate, nil)
 	}
+	kind, err := openingMarker(ctx, stateDir)
+	if err != nil {
+		return fail(nil, v, needNothing, err)
+	}
+	if kind == markerVacuum && !skipScrub {
+		return fail(nil, v, needScrub, nil)
+	}
 	db, err := openDB(path)
 	if err != nil {
 		return fail(nil, v, needNothing, err)
 	}
-	kind, err := readMarker(stateDir)
-	if err != nil {
-		return fail(db, v, needNothing, err)
-	}
-	if kind == markerVacuum && !skipScrub {
-		return fail(db, v, needScrub, nil)
-	}
 	if err := useWAL(ctx, db); err != nil {
 		return fail(db, v, needNothing, err)
 	}
-	if err := completePending(ctx, db, stateDir); err != nil {
-		return fail(db, v, needNothing, err)
+	// A later publisher must complete or leave its own durable marker for the next Open.
+	if kind == markerCheckpoint {
+		if err := completePending(ctx, db, stateDir); err != nil {
+			return fail(db, v, needNothing, err)
+		}
 	}
 	if err := dropForeignSchemaVersion(ctx, db, path); err != nil {
 		return fail(db, v, needNothing, err)
@@ -212,6 +215,37 @@ func lockExclusive(ctx context.Context, stateDir string) (*runlock.Lock, error) 
 	}
 }
 
+// WaitWriterDrain proves that no writer, including a pre-checkpoint.lock
+// owner, is still publishing. The daemon has already sealed admissions and
+// closed its Engines. An abandoned publication must be resolved separately.
+func WaitWriterDrain(ctx context.Context, dir string) error {
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		db, err := runlock.TryAcquire(dir, dbLockID)
+		if err == nil {
+			checkpoint, checkErr := runlock.TryAcquire(dir, checkpointLockID)
+			if checkErr == nil {
+				_, publicationErr := readMarker(dir)
+				return errors.Join(publicationErr, checkpoint.Release(), db.Release())
+			}
+			if err = db.Release(); err != nil {
+				return err
+			}
+			err = checkErr
+		}
+		if !errors.Is(err, runlock.ErrHeld) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(retryDelay):
+		}
+	}
+}
+
 func statExisting(path string) error {
 	if _, err := os.Stat(path); err != nil {
 		return fmt.Errorf("no workspace database: %w", err)
@@ -236,18 +270,12 @@ const (
 // caller holds db.lock shared. Pin the connection after acquiring the checkpoint lock so both
 // the checkpoint and its connection-local busy_timeout use one connection.
 func completePending(ctx context.Context, db *sql.DB, stateDir string) (err error) {
-	// An absent marker means there is nothing for this Open to recover. A later publisher
-	// must still complete or leave its durable marker for the next Open.
-	kind, err := readMarker(stateDir)
-	if err != nil || kind != markerCheckpoint {
-		return err
-	}
 	checkpoint, err := LockCheckpoint(ctx, stateDir)
 	if err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, checkpoint.Close()) }()
-	kind, err = readMarker(stateDir)
+	kind, err := readMarker(stateDir)
 	if err != nil || kind != markerCheckpoint {
 		return err
 	}
@@ -289,8 +317,31 @@ func truncateCheckpoint(ctx context.Context, q querier) (bool, error) {
 	return busy == 0 && log == checkpointed, nil
 }
 
-// readMarker returns what <stateDir>/checkpoint.pending owes, or markerNone when it does not exist.
+var errIncompleteCheckpoint = errors.New("unfinished checkpoint.pending.tmp; stop old writers and resolve the incomplete publication before retrying")
+
+// A current publisher can be between create and rename under checkpoint.lock.
+// Wait for it, but never treat an unowned temp file as evidence of a clean drain.
+func openingMarker(ctx context.Context, stateDir string) (markerKind, error) {
+	kind, err := readMarker(stateDir)
+	if err != errIncompleteCheckpoint {
+		return kind, err
+	}
+	lock, err := LockCheckpoint(ctx, stateDir)
+	if err != nil {
+		return markerNone, err
+	}
+	kind, err = readMarker(stateDir)
+	return kind, errors.Join(err, lock.Close())
+}
+
+// readMarker refuses an unfinished publication even when a prior marker exists.
+// Pre-checkpoint.lock writers use this same name without taking that lock.
 func readMarker(stateDir string) (markerKind, error) {
+	if _, err := os.Lstat(filepath.Join(stateDir, pendingMarker+".tmp")); err == nil {
+		return markerNone, errIncompleteCheckpoint
+	} else if !os.IsNotExist(err) {
+		return markerNone, err
+	}
 	raw, err := os.ReadFile(filepath.Join(stateDir, pendingMarker))
 	if os.IsNotExist(err) {
 		return markerNone, nil
@@ -305,21 +356,15 @@ func readMarker(stateDir string) (markerKind, error) {
 }
 
 // createMarker publishes a marker under exclusive db.lock or under the checkpoint lock.
-// Only one publisher can use the temp name. After an interrupted publication, the next publisher
-// can reuse it. Sync the file before atomic replacement and the directory before erasing writes.
+// Never unlink the shared temp name: a legacy writer may own it, even just after
+// our rename. Only a successful publication consumes it. Sync before erasing writes.
 func createMarker(stateDir string, kind markerKind) error {
 	final := filepath.Join(stateDir, pendingMarker)
 	tmp := final + ".tmp"
-	// An interrupted writer can leave this private scratch name behind. Remove the name,
-	// then use O_EXCL rather than truncating any preexisting file through it.
-	if err := os.Remove(tmp); err != nil && !os.IsNotExist(err) {
-		return err
-	}
 	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}
-	defer os.Remove(tmp)
 	if _, err := f.WriteString(string(kind) + "\n"); err != nil {
 		f.Close()
 		return err

@@ -189,10 +189,7 @@ func (r *PluginRegistry) runBounded(ctx context.Context, entry *pluginEntry, op 
 			}
 			return fn(callCtx)
 		}, &p)
-		r.mu.Lock()
-		entry.workers--
-		entry.signalIdleLocked()
-		r.mu.Unlock()
+		r.workerDone(entry)
 		done <- callResult{err: cerr, panicked: p}
 	}()
 
@@ -209,6 +206,13 @@ func (r *PluginRegistry) runBounded(ctx context.Context, entry *pluginEntry, op 
 		return fmt.Errorf("%s cancelled: %w", op, err), false, false
 	}
 	return res.err, res.panicked, false
+}
+
+func (r *PluginRegistry) workerDone(entry *pluginEntry) {
+	r.mu.Lock()
+	entry.workers--
+	entry.signalIdleLocked()
+	r.mu.Unlock()
 }
 
 func newPluginRegistry(events *eventBus, hooks *hookDispatcher, statePath string) *PluginRegistry {
@@ -416,7 +420,7 @@ func (r *PluginRegistry) start(ctx context.Context, id string) error {
 	for _, capability := range entry.manifest.Capabilities {
 		capabilities[capability] = true
 	}
-	host := &pluginHost{pluginID: id, capabilities: capabilities, events: r.events, hooks: r.hooks}
+	host := &pluginHost{pluginID: id, capabilities: capabilities, events: r.events, registry: r}
 	if err, _, _ := r.runBounded(ctx, entry, "start", func(callCtx context.Context) error {
 		return entry.plugin.Start(callCtx, host)
 	}); err != nil {
@@ -500,6 +504,15 @@ func (r *PluginRegistry) StopAll(ctx context.Context) error {
 			joined = errors.Join(joined, drain.err)
 		case <-ctx.Done():
 			return errors.Join(joined, ctx.Err())
+		}
+	}
+	// A previous drain may already have timed out and cleared its handle.
+	// Failure withdraws the plugin but cannot kill an in-process worker.
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	for _, entry := range r.plugins {
+		if entry.workers != 0 || entry.leasedHandles != 0 || entry.drain != nil {
+			return errors.Join(joined, ErrPluginBusy)
 		}
 	}
 	return joined
@@ -981,7 +994,7 @@ type pluginHost struct {
 	pluginID     string
 	capabilities map[string]bool
 	events       *eventBus
-	hooks        *hookDispatcher
+	registry     *PluginRegistry
 	mu           sync.Mutex
 	closed       bool
 	cleanups     []func()
@@ -1021,7 +1034,7 @@ func (h *pluginHost) RegisterBeforeSessionImportHook(hook pluginapi.BeforeSessio
 	if h.closed {
 		return errors.New("plugin host is closed")
 	}
-	return h.hooks.registerBeforeSessionImport(h.pluginID, hook)
+	return h.registry.hooks.registerBeforeSessionImport(h, hook)
 }
 
 func (h *pluginHost) close() {
@@ -1036,7 +1049,7 @@ func (h *pluginHost) close() {
 }
 
 type beforeSessionImportEntry struct {
-	pluginID string
+	*pluginHost
 	sequence uint64
 	hook     pluginapi.BeforeSessionImportHook
 }
@@ -1055,7 +1068,7 @@ func newHookDispatcher(events *eventBus) *hookDispatcher {
 	return &hookDispatcher{events: events}
 }
 
-func (d *hookDispatcher) registerBeforeSessionImport(pluginID string, hook pluginapi.BeforeSessionImportHook) error {
+func (d *hookDispatcher) registerBeforeSessionImport(host *pluginHost, hook pluginapi.BeforeSessionImportHook) error {
 	if hook.Handle == nil {
 		return errors.New("hook handler is required")
 	}
@@ -1071,7 +1084,7 @@ func (d *hookDispatcher) registerBeforeSessionImport(pluginID string, hook plugi
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.nextSeq++
-	d.hooks = append(d.hooks, beforeSessionImportEntry{pluginID: pluginID, sequence: d.nextSeq, hook: hook})
+	d.hooks = append(d.hooks, beforeSessionImportEntry{pluginHost: host, sequence: d.nextSeq, hook: hook})
 	return nil
 }
 
@@ -1103,6 +1116,18 @@ func (d *hookDispatcher) beforeSessionImport(ctx context.Context, request plugin
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		// A copied hook can outlive its registration. Pin this exact instance
+		// before launching the callback, and count it until the goroutine
+		// returns, even if the caller has already timed out or canceled.
+		r := entry.registry
+		r.mu.Lock()
+		owner := r.plugins[entry.pluginID]
+		if owner.host != entry.pluginHost || !r.runningLocked(owner) {
+			r.mu.Unlock()
+			return ErrPluginStale
+		}
+		owner.workers++
+		r.mu.Unlock()
 		hookCtx, cancel := context.WithTimeout(ctx, entry.hook.Timeout)
 		type outcome struct {
 			err      error
@@ -1112,6 +1137,7 @@ func (d *hookDispatcher) beforeSessionImport(ctx context.Context, request plugin
 		go func(handle func(context.Context, pluginapi.BeforeSessionImportRequest) error) {
 			var o outcome
 			o.err = recoverCallReport(func() error { return handle(hookCtx, request) }, &o.panicked)
+			r.workerDone(owner)
 			done <- o
 		}(entry.hook.Handle)
 		var result outcome

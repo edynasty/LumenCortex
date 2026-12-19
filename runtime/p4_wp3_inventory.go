@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"errors"
 
 	"github.com/edynasty/LumenCortex/evalapi"
 	"github.com/edynasty/LumenCortex/evalruntime"
@@ -34,19 +35,23 @@ func (e *Engine) activeEvalKernels(ctx context.Context) (int, error) {
 			return count, err
 		}
 		for _, k := range kernels {
+			if k.OwnerID == "" || k.ID == "" {
+				return count, errors.New("incomplete eval kernel identity")
+			}
 			if k.OwnerID != owner {
 				continue
 			}
 			switch k.State {
-			case evalapi.StateStarting, evalapi.StateResetting, evalapi.StateCancelling, evalapi.StateStopping:
-				// The worker may still be present during these transitions.
+			case evalapi.StateReady, evalapi.StateBusy, evalapi.StateIdle,
+				evalapi.StateCreated, evalapi.StateStarting, evalapi.StateResetting, evalapi.StateCancelling, evalapi.StateStopping:
+				// Include admission and shutdown transitions, not just executable kernels.
 				count++
+			case evalapi.StateStopped, evalapi.StateFailed, evalapi.StateDisposed:
+				// Known terminal states hold no broker worker.
 			default:
-				if k.Alive() {
-					count++
-				}
+				return count, errors.New("unknown eval kernel state")
 			}
 		}
 	}
-	return count, nil
+	return count, ctx.Err()
 }

@@ -79,9 +79,10 @@ type Daemon struct {
 	testPostEffectHook func(method string) error
 	testMCPSave        func(string, map[string]mcp.Config, string) (string, error)
 
-	serveDone chan struct{}
-	stopOnce  sync.Once
-	stopCh    chan struct{}
+	serveDone  chan struct{}
+	stopErr    error  // published by closing stopCh
+	drainEpoch uint64 // cancels stale waiters without holding mu across inventory I/O
+	stopCh     chan struct{}
 }
 
 // Start acquires the single-instance profile lock, opens ClientStore, wires WorkspaceManager and
@@ -292,37 +293,19 @@ func (d *Daemon) State() string {
 	return hostapi.DaemonStateReady
 }
 
-// Shutdown irreversibly stops the daemon: refuses new admissions, drains HTTP/IPC, shuts down all
-// managed workspaces cleanly (releasing db.lock), closes all client GrantGates, removes endpoint &
-// socket, and releases the single-instance lock.
+// Shutdown joins the one irreversible shutdown. A caller's cancellation can
+// shorten the HTTP grace period, never abandon a writer or its locks.
 func (d *Daemon) Shutdown(ctx context.Context) error {
-	var shutErr error
-	d.stopOnce.Do(func() {
-		defer close(d.stopCh)
-		d.mu.Lock()
-		d.stopping = true
-		d.quiescing = true
-		d.mu.Unlock()
-
-		d.ipc.SetDraining(true)
-		d.clients.CloseAllGates()
-
-		if ctx == nil {
-			ctx = context.Background()
-		}
-		httpCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		if err := d.ipc.Shutdown(httpCtx); err != nil {
-			_ = d.ipc.Close()
-		}
-		cancel()
-		<-d.serveDone
-
-		d.workspaces.StopAll(ctx)
-		d.cleanup.close(ctx)
-		_ = d.globalReceipts.Close()
-		shutErr = d.instance.Close()
-	})
-	return shutErr
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	d.mu.Lock()
+	if !d.stopping {
+		d.startStoppingLocked(ctx, nil)
+	}
+	d.mu.Unlock()
+	<-d.stopCh
+	return d.stopErr
 }
 
 func (d *Daemon) acquireGlobalFlight(ctx context.Context, key string) (func(), error) {
@@ -735,6 +718,9 @@ func (d *Daemon) RunGlobalDurable(
 	settledRec := baseRec
 	settledRec.Phase = session.HostReceiptSettled
 	settledRec.Outcome = "succeeded"
+	if effect.disposition == session.HostDispositionOutcomeUnknown {
+		settledRec.Outcome = string(hostapi.OutcomeUnknown)
+	}
 	settledRec.Disposition = effect.disposition
 	settledRec.ResultJSON = string(rawOut)
 	if hostapi.IsV16WP2Method(method) {
@@ -907,85 +893,27 @@ func (d *Daemon) handleDaemonDrain(ctx context.Context, client *AuthenticatedCli
 		return nil, nil, err
 	}
 	digest := PlainIntentDigest(hostapi.MethodDaemonDrain, client.ClientID, req.Params)
-	return d.RunGlobalDurable(ctx, client, hostapi.MethodDaemonDrain, req, digest, func(effect *GlobalEffect) (any, error) {
-		switch p.Action {
-		case hostapi.DrainActionQuiesce:
-			d.mu.Lock()
-			if d.stopping {
-				d.mu.Unlock()
-				return nil, hostapi.NewError(hostapi.CodeServerDraining, "daemon is already stopping")
-			}
-			d.quiescing = true
-			d.mu.Unlock()
-			d.workspaces.SetQuiescing(true)
-			effect.MarkCommitted()
-			if herr := d.checkPostEffectHook(hostapi.MethodDaemonDrain); herr != nil {
-				return nil, herr
-			}
-			return hostapi.DaemonDrainResult{
-				State:      d.State(),
-				Workspaces: d.workspaces.List(ctx, client),
-			}, nil
-
-		case hostapi.DrainActionCancelQuiesce:
-			d.mu.Lock()
-			if d.stopping {
-				d.mu.Unlock()
-				return nil, hostapi.NewError(hostapi.CodePreconditionFailed, "cannot cancel quiesce: daemon is already stopping")
-			}
-			d.quiescing = false
-			d.mu.Unlock()
-			d.workspaces.SetQuiescing(false)
-			effect.MarkCommitted()
-			if herr := d.checkPostEffectHook(hostapi.MethodDaemonDrain); herr != nil {
-				return nil, herr
-			}
-			return hostapi.DaemonDrainResult{
-				State:      d.State(),
-				Workspaces: d.workspaces.List(ctx, client),
-			}, nil
-
-		case hostapi.DrainActionStop:
-			if d.workspaces.HasActiveExecutionWork(ctx) && !p.Confirm {
-				// Automatically enter reversible quiesce so no new work starts while caller decides.
-				d.mu.Lock()
-				if !d.stopping {
-					d.quiescing = true
-				}
-				d.mu.Unlock()
-				d.workspaces.SetQuiescing(true)
-				effect.MarkCommitted()
-				if herr := d.checkPostEffectHook(hostapi.MethodDaemonDrain); herr != nil {
-					return nil, herr
-				}
-				return hostapi.DaemonDrainResult{
-					State:       d.State(),
-					Unconfirmed: true,
-					Workspaces:  d.workspaces.List(ctx, client),
-				}, nil
-			}
-			d.mu.Lock()
-			d.stopping = true
-			d.quiescing = true
-			d.mu.Unlock()
-			effect.MarkCommitted()
-			wsSnap := d.workspaces.List(ctx, client)
-			// Trigger asynchronous shutdown right after returning the stopping confirmation so the
-			// caller receives a clean response before the listener closes.
-			go func() {
-				time.Sleep(20 * time.Millisecond)
-				_ = d.Shutdown(context.Background())
-			}()
-			if herr := d.checkPostEffectHook(hostapi.MethodDaemonDrain); herr != nil {
-				return nil, herr
-			}
-			return hostapi.DaemonDrainResult{
-				State:      hostapi.DaemonStateStopping,
-				Workspaces: wsSnap,
-			}, nil
-
-		default:
-			return nil, hostapi.NewError(hostapi.CodeInvalidArgument, "action must be quiesce, cancel_quiesce, or stop")
-		}
+	var stop *drainStop
+	result, receipt, err := d.RunGlobalDurable(ctx, client, hostapi.MethodDaemonDrain, req, digest, func(effect *GlobalEffect) (any, error) {
+		return d.drain(ctx, client, p, effect, &stop)
 	})
+	// The last writer is this command's settlement, including on an encode
+	// failure. Only its initiating call participates, never a replay.
+	if stop != nil {
+		defer stop.cancel()
+		close(stop.settled)
+		if stop.clean {
+			select {
+			case <-stop.released:
+				if d.stopErr != nil {
+					return nil, nil, hostapi.NewError(hostapi.CodeOutcomeUnknown, "daemon cleanup could not be confirmed")
+				}
+			case <-stop.wait.Done():
+				if err == nil {
+					return hostapi.DaemonDrainResult{State: hostapi.DaemonStateStopping, Unconfirmed: true, Workspaces: []hostapi.ManagedWorkspaceView{}}, receipt, nil
+				}
+			}
+		}
+	}
+	return result, receipt, err
 }

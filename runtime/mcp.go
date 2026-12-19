@@ -60,6 +60,11 @@ func (e *Engine) MCPStart(ctx context.Context, sessionID, serverID string) (MCPS
 	if err != nil {
 		return MCPStatus{}, err
 	}
+	release, admitted := e.beginWorkspaceEffect()
+	if !admitted {
+		return MCPStatus{}, mcp.ErrRegistryClosed
+	}
+	defer release()
 	status, err := e.mcpRegistry.Start(ctx, serverID, workspace)
 	if err == nil {
 		e.publishMCPStarted(sessionID, serverID, workspace, status.PID, status.Tools)
@@ -84,6 +89,11 @@ func (e *Engine) MCPStop(ctx context.Context, sessionID, serverID string) error 
 	if err != nil {
 		return err
 	}
+	release, admitted := e.beginWorkspaceEffect()
+	if !admitted {
+		return mcp.ErrRegistryClosed
+	}
+	defer release()
 	if err := e.mcpRegistry.Stop(serverID, workspace); err != nil {
 		return err
 	}
@@ -141,5 +151,11 @@ func (e *Engine) MCPRefreshTools(ctx context.Context, sessionID, serverID string
 	if err != nil {
 		return nil, err
 	}
+	// Unlike Host live refresh, this operation may start a client.
+	release, admitted := e.beginWorkspaceEffect()
+	if !admitted {
+		return nil, mcp.ErrRegistryClosed
+	}
+	defer release()
 	return e.mcpRegistry.RefreshTools(ctx, serverID, workspace)
 }

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"testing"
 	"time"
@@ -42,6 +43,33 @@ func TestP4WP3EvalConfigDoesNotProbe(t *testing.T) {
 	}
 }
 
+// A real Linux kernel needs a delegated cgroup. An installed Python alone
+// isn't sufficient inside an offline, unprivileged container. Keep exercising
+// the actual refusal and receipt there; never skip a failed live create when
+// the manager advertises Python or the user manager is reachable.
+func requireP4PythonWorker(t *testing.T, f *p4EvalFixture) {
+	t.Helper()
+	if goruntime.GOOS != "linux" || os.Geteuid() == 0 {
+		return
+	}
+	runtimes, err := f.engine.EvalRuntimes(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rt := range runtimes {
+		if rt.ID == "python" {
+			return
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if err := exec.CommandContext(ctx, "systemctl", "--user", "show", "--property=Version").Run(); err == nil || ctx.Err() != nil {
+		return
+	}
+	r3CheckRefusal(t, f, "python", hostapi.CodeNotFound)
+	t.Skip("Linux Python worker unavailable without a systemd user manager for cgroup delegation; verified pre-effect refusal")
+}
+
 func newP4PythonKernel(t *testing.T) (*p4EvalFixture, hostapi.EvalKernelView) {
 	t.Helper()
 	python := os.Getenv("LCX_TEST_PYTHON")
@@ -53,6 +81,7 @@ func newP4PythonKernel(t *testing.T) (*p4EvalFixture, hostapi.EvalKernelView) {
 		t.Skip("test Python interpreter not installed")
 	}
 	f := newP4EvalFixture(t, &runtime.EvalOptions{Python: path, JavaScript: filepath.Join(t.TempDir(), "absent"), Budget: evalapi.Budget{WallSeconds: 30, MaxWorkers: 2}})
+	requireP4PythonWorker(t, f)
 	var k hostapi.EvalKernelView
 	req := hostapi.EvalKernelCreateRequest{Scope: f.owner, AttachmentID: f.attachment, RuntimeID: "python"}
 	f.call("create", hostapi.MethodEvalKernelCreate, req, &k, "")

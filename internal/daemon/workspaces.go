@@ -17,6 +17,7 @@ import (
 	"github.com/edynasty/LumenCortex/host"
 	"github.com/edynasty/LumenCortex/hostapi"
 	"github.com/edynasty/LumenCortex/internal/migrate"
+
 	"github.com/edynasty/LumenCortex/protocol"
 	"github.com/edynasty/LumenCortex/runtime"
 )
@@ -121,6 +122,7 @@ type WorkspaceManager struct {
 	byID            map[string]*managedWorkspace
 	quiescing       bool
 	stopping        bool
+	transitions     sync.WaitGroup // added under mu before publishing an opening or close
 	idleClosedCount int64
 
 	// Test observer, snapshotted under mu and called after the decision, outside mu.
@@ -331,19 +333,25 @@ func (m *WorkspaceManager) sweepIdle(ctx context.Context) int {
 		}
 		// Serialize attachments and closes while the Engine makes the idle-only
 		// decision. No Supervisor shutdown or SQLite wait under the pool mutex.
+		if !c.entry.idleClosing && !c.facade.TrySealIdle() {
+			m.mu.Unlock()
+			continue
+		}
 		c.entry.state = hostapi.WorkspaceStateStopping
 		c.entry.idleClosing, c.entry.idleChecking = true, true
-		c.facade.SetQuiescing(true)
+		c.entry.setQuiescing(true)
 		observe := m.observeIdleShutdown
 		m.mu.Unlock()
 
 		res, err := c.eng.ShutdownIdle(ctx)
+		if res.State == runtime.ShutdownClosed || res.State == runtime.ShutdownDraining || res.State == runtime.ShutdownUnconfirmed {
+			// Stream cleanup may re-enter the attachment registry.
+			_ = c.facade.Close()
+		}
 		m.mu.Lock()
 		c.entry.idleChecking = false
 		switch res.State {
 		case runtime.ShutdownClosed, runtime.ShutdownDraining, runtime.ShutdownUnconfirmed:
-			// Close only cancels the facade; Engine shutdown owns actual resource cleanup.
-			_ = c.facade.Close()
 			if res.State == runtime.ShutdownClosed && m.byID[c.wsID] == c.entry && !m.stopping {
 				delete(m.byID, c.wsID)
 				m.idleClosedCount++
@@ -358,7 +366,8 @@ func (m *WorkspaceManager) sweepIdle(ctx context.Context) int {
 				} else {
 					c.entry.state = hostapi.WorkspaceStateReady
 				}
-				c.facade.SetQuiescing(m.quiescing)
+				c.entry.setQuiescing(m.quiescing)
+				c.facade.ResumeIdle()
 			}
 		}
 		m.mu.Unlock()
@@ -420,6 +429,10 @@ func (m *WorkspaceManager) Open(ctx context.Context, client *AuthenticatedClient
 			}
 		}
 
+		if m.quiescing {
+			m.mu.Unlock()
+			return hostapi.WorkspaceOpenView{}, markPreEffect(hostapi.NewError(hostapi.CodeServerDraining, "new workspaces are paused"))
+		}
 		// Admission has no eviction side effect. The independent idle reaper owns reclamation.
 		atWorkspaceCap := m.activeWorkspacesLocked() >= m.maxWorkspaces
 		atMemoryCap := !atWorkspaceCap && m.overMemoryBudget()
@@ -445,6 +458,8 @@ func (m *WorkspaceManager) Open(ctx context.Context, client *AuthenticatedClient
 			openDone:      make(chan struct{}),
 			attachments:   map[string]managedAttachment{},
 		}
+		m.transitions.Add(1)
+		defer m.transitions.Done()
 		m.byID[wsID] = opening
 		m.mu.Unlock()
 
@@ -518,7 +533,7 @@ func (m *WorkspaceManager) Open(ctx context.Context, client *AuthenticatedClient
 		}
 		if m.quiescing {
 			opening.state = hostapi.WorkspaceStateQuiescing
-			facade.SetQuiescing(true)
+			opening.setQuiescing(true)
 		} else {
 			opening.state = hostapi.WorkspaceStateReady
 		}
@@ -620,8 +635,8 @@ func (m *WorkspaceManager) Release(client *AuthenticatedClient, wsID, attachment
 	}, nil
 }
 
-// Close requests workspace close. When active execution work exists and !confirm, it transitions the
-// workspace to reversible quiescing and reports the inventory without destroying runs or jobs.
+// Close requires confirmation for protected work or an incomplete inventory.
+// Refusal quiesces the workspace without beginning teardown.
 // When idle or confirmed, arm registers cleanup before any irreversible teardown.
 // proven releases this command's intent when teardown succeeds or no effect starts.
 func (m *WorkspaceManager) Close(ctx context.Context, client *AuthenticatedClient, wsID string, confirm bool,
@@ -658,42 +673,58 @@ func (m *WorkspaceManager) Close(ctx context.Context, client *AuthenticatedClien
 			Inventory:   hostapi.HostResourceInventoryView{ActiveRunSessions: []string{}},
 		}, nil
 	}
+	if m.stopping {
+		m.mu.Unlock()
+		return hostapi.WorkspaceCloseResult{}, hostapi.NewError(hostapi.CodeServerDraining, "")
+	}
+	m.transitions.Add(1)
+	defer m.transitions.Done()
 	eng, sup, facade := entry.engine, entry.supervisor, entry.facade
 	m.mu.Unlock()
-
-	inv := eng.ResourceInventory(ctx)
-	invView := toInventoryView(inv)
-	if inv.HasActiveExecutionWork() && !confirm {
+	invView := toInventoryView(eng.ResourceInventory(ctx))
+	waiting := hostapi.WorkspaceCloseResult{WorkspaceID: wsID, State: hostapi.WorkspaceStateQuiescing, Unconfirmed: true, Inventory: invView}
+	if !confirm && (facade.Mutating() || !eng.CanShutdownIdle(ctx)) {
 		m.mu.Lock()
-		if m.byID[wsID] != entry || entry.state == hostapi.WorkspaceStateStopping {
-			m.mu.Unlock()
-			return hostapi.WorkspaceCloseResult{}, hostapi.NewError(hostapi.CodeServerDraining, "workspace is already stopping")
+		defer m.mu.Unlock()
+		if m.byID[wsID] != entry || m.stopping || entry.state == hostapi.WorkspaceStateStopping {
+			return hostapi.WorkspaceCloseResult{}, hostapi.NewError(hostapi.CodeServerDraining, "")
 		}
 		entry.state = hostapi.WorkspaceStateQuiescing
-		facade.SetQuiescing(true)
-		m.mu.Unlock()
-		return hostapi.WorkspaceCloseResult{
-			WorkspaceID: wsID,
-			State:       hostapi.WorkspaceStateQuiescing,
-			Closed:      false,
-			Unconfirmed: true,
-			Inventory:   invView,
-		}, nil
+		entry.setQuiescing(true)
+		return waiting, nil
 	}
-
 	if err := arm(eng); err != nil {
 		return hostapi.WorkspaceCloseResult{}, err
 	}
 	m.mu.Lock()
-	if m.byID[wsID] != entry || entry.state == hostapi.WorkspaceStateStopping {
+	if m.byID[wsID] != entry || entry.state == hostapi.WorkspaceStateStopping || m.stopping {
 		m.mu.Unlock()
-		proven(eng) // This command initiated no cleanup.
+		proven(eng)
 		return hostapi.WorkspaceCloseResult{}, hostapi.NewError(hostapi.CodeServerDraining, "workspace is already stopping")
 	}
+	entry.setQuiescing(true)
+	if !confirm && !facade.TrySealIdle() {
+		entry.state = hostapi.WorkspaceStateQuiescing
+		m.mu.Unlock()
+		proven(eng)
+		return waiting, nil
+	}
 	entry.state = hostapi.WorkspaceStateStopping
-	facade.SetQuiescing(true)
 	m.mu.Unlock()
-
+	// A late admission can win during the durable arm above. No supervisor
+	// cancellation is permitted until the Engine itself has committed to idle close.
+	if !confirm {
+		r, _ := eng.ShutdownIdle(ctx)
+		if r.State == "" || r.State == runtime.ShutdownConfirmationRequired {
+			m.mu.Lock()
+			entry.state = hostapi.WorkspaceStateQuiescing
+			facade.ResumeIdle()
+			m.mu.Unlock()
+			proven(eng)
+			waiting.Inventory = toInventoryView(eng.ResourceInventory(ctx))
+			return waiting, nil
+		}
+	}
 	res := m.teardownWorkspace(ctx, wsID, entry, eng, sup, facade, invView)
 	if res.Closed {
 		proven(eng)
@@ -721,14 +752,12 @@ func (m *WorkspaceManager) teardownWorkspace(
 	if cur, still := m.byID[wsID]; still && cur == entry {
 		delete(m.byID, wsID)
 	}
-	// Tear-down releases every live attachment: bound P4 streams wake and end.
-	for _, att := range entry.attachments {
+	// Release uses the same mutex and removes its attachment first.
+	for id, att := range entry.attachments {
 		if att.released != nil {
-			func() {
-				defer func() { _ = recover() }()
-				close(att.released)
-			}()
+			close(att.released)
 		}
+		delete(entry.attachments, id)
 	}
 	m.mu.Unlock()
 
@@ -778,6 +807,11 @@ func (m *WorkspaceManager) ResolveWorkspace(wsID string) (*host.WorkspaceFacade,
 	}
 }
 
+func (entry *managedWorkspace) setQuiescing(q bool) {
+	entry.facade.SetQuiescing(q)
+	entry.engine.SetSchedulerQuiescing(q)
+}
+
 // SetQuiescing toggles reversible quiesce across all open workspaces. Returns false if stopping.
 func (m *WorkspaceManager) SetQuiescing(quiesce bool) bool {
 	m.mu.Lock()
@@ -792,68 +826,118 @@ func (m *WorkspaceManager) SetQuiescing(quiesce bool) bool {
 		}
 		if quiesce && entry.state == hostapi.WorkspaceStateReady {
 			entry.state = hostapi.WorkspaceStateQuiescing
-			entry.facade.SetQuiescing(true)
+			entry.setQuiescing(true)
 		} else if !quiesce && entry.state == hostapi.WorkspaceStateQuiescing {
 			entry.state = hostapi.WorkspaceStateReady
-			entry.facade.SetQuiescing(false)
+			entry.setQuiescing(false)
 		}
 	}
 	return true
 }
 
-// HasActiveExecutionWork reports whether any open workspace currently owns active runs or jobs.
-func (m *WorkspaceManager) HasActiveExecutionWork(ctx context.Context) bool {
+// canStopIdle is advisory during reversible waiting. No pool lock spans
+// SQLite or broker I/O. Openers and unfinished closes are not empty slots.
+func (m *WorkspaceManager) canStopIdle(ctx context.Context) bool {
 	m.mu.Lock()
-	engines := make([]*runtime.Engine, 0, len(m.byID))
-	for _, entry := range m.byID {
-		if entry.engine != nil {
-			engines = append(engines, entry.engine)
+	if m.stopping || !m.quiescing {
+		m.mu.Unlock()
+		return false
+	}
+	entries := make([]*managedWorkspace, 0, len(m.byID))
+	for _, e := range m.byID {
+		if e.state == hostapi.WorkspaceStateOpening || e.state == hostapi.WorkspaceStateStopping {
+			m.mu.Unlock()
+			return false
+		}
+		if e.engine != nil {
+			entries = append(entries, e)
 		}
 	}
 	m.mu.Unlock()
-	for _, eng := range engines {
-		if eng.ResourceInventory(ctx).HasActiveExecutionWork() {
-			return true
+	for _, e := range entries {
+		if e.facade.Mutating() || !e.engine.CanShutdownIdle(ctx) {
+			return false
 		}
 	}
-	return false
+	return ctx.Err() == nil
 }
 
-// StopAll transitions the workspace pool into irreversible stopping and tears down every open
-// workspace cleanly so all SQLite db.lock handles are released.
-func (m *WorkspaceManager) StopAll(ctx context.Context) (unconfirmed bool) {
+// holdIdle seals each facade while the final check runs. On a failed
+// attempt no Engine has been shut down and cancel_quiesce remains legal.
+func (m *WorkspaceManager) holdIdle(ctx context.Context) ([]*host.WorkspaceFacade, bool) {
 	m.mu.Lock()
-	m.stopping = true
-	m.quiescing = true
-	m.mu.Unlock()
-	m.stopReaper()
-
-	m.mu.Lock()
-	type target struct {
-		wsID   string
-		entry  *managedWorkspace
-		eng    *runtime.Engine
-		sup    *runtime.RunSupervisor
-		facade *host.WorkspaceFacade
+	if !m.quiescing || m.stopping {
+		m.mu.Unlock()
+		return nil, false
 	}
-	var targets []target
-	for wsID, entry := range m.byID {
-		if entry.engine != nil {
-			entry.state = hostapi.WorkspaceStateStopping
-			if entry.facade != nil {
-				entry.facade.SetQuiescing(true)
-			}
-			targets = append(targets, target{wsID, entry, entry.engine, entry.supervisor, entry.facade})
-		} else if entry.state != hostapi.WorkspaceStateOpening {
-			delete(m.byID, wsID)
+	var engines []*runtime.Engine
+	var sealed []*host.WorkspaceFacade
+	for _, e := range m.byID {
+		if e.state == hostapi.WorkspaceStateOpening || e.state == hostapi.WorkspaceStateStopping || (e.engine != nil && !e.facade.TrySealIdle()) {
+			m.mu.Unlock()
+			return sealed, false
+		}
+		if e.engine != nil {
+			sealed = append(sealed, e.facade)
+			engines = append(engines, e.engine)
 		}
 	}
 	m.mu.Unlock()
+	for _, e := range engines {
+		if !e.CanShutdownIdle(ctx) {
+			return sealed, false
+		}
+	}
+	return sealed, ctx.Err() == nil
+}
 
-	for _, t := range targets {
-		inv := toInventoryView(t.eng.ResourceInventory(ctx))
-		res := m.teardownWorkspace(ctx, t.wsID, t.entry, t.eng, t.sup, t.facade, inv)
+func (m *WorkspaceManager) stateDirs() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var dirs []string
+	for _, e := range m.byID {
+		if e.engine != nil {
+			dirs = append(dirs, e.engine.StateInfo().Path)
+		}
+	}
+	return dirs
+}
+
+func (m *WorkspaceManager) beginStop() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.stopping, m.quiescing = true, true
+	for _, e := range m.byID {
+		if e.facade != nil && e.state != hostapi.WorkspaceStateOpening {
+			e.setQuiescing(true)
+		}
+	}
+}
+
+// StopAll joins openers, the reaper and the exact Engines before returning.
+// A timed-out Engine.Shutdown is not evidence of release: Close joins that
+// same teardown, even if the RPC has already reported Unconfirmed.
+func (m *WorkspaceManager) StopAll(ctx context.Context) (unconfirmed bool) {
+	m.beginStop()
+	m.stopReaper()
+	m.transitions.Wait()
+	m.mu.Lock()
+	var targets []*managedWorkspace
+	for id, e := range m.byID {
+		if e.engine == nil {
+			delete(m.byID, id)
+			continue
+		}
+		e.state = hostapi.WorkspaceStateStopping
+		targets = append(targets, e)
+	}
+	m.mu.Unlock()
+	for _, e := range targets {
+		res := m.teardownWorkspace(ctx, e.workspaceID, e, e.engine, e.supervisor, e.facade, hostapi.HostResourceInventoryView{})
 		if res.Unconfirmed {
+			// Join past the per-call shutdown bound. A terminal cleanup error or
+			// an unreadable initial inventory is never a clean receipt.
+			_ = e.engine.Close()
 			unconfirmed = true
 		}
 	}

@@ -610,12 +610,12 @@ func (e *Engine) admitOwnedJob(ctx context.Context, spec jobs.Spec, p *shell.For
 		return session.Job{}, jobs.ErrClosed
 	}
 	e.jobAdmissions++
-	e.jobAdmissionRevision++
+	e.admissionRevision++
 	e.runsMu.Unlock()
 	defer func() {
 		e.runsMu.Lock()
 		e.jobAdmissions--
-		e.jobAdmissionRevision++
+		e.admissionRevision++
 		e.runsMu.Unlock()
 	}()
 	if p != nil {

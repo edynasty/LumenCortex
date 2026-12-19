@@ -117,14 +117,16 @@ type Options struct {
 type Engine struct {
 	// shutdownDone is closed when the one teardown started by Close or Shutdown finishes; closeErr is written before
 	// that close. Both are guarded by runsMu, which also counts jobAdmissions in flight.
-	shutdownDone     chan struct{}
-	shutdownInv      ShutdownInventory
-	closeErr         error // release/teardown result; published before shutdownDone closes
-	closeCatalogErr  error // advisory MCP catalog outcome; reported separately from release proof
-	jobAdmissions    int
-	workspaceEffects int // schedule claims, child provisioning and privacy cleanup; guarded by runsMu
-	// jobAdmissionRevision changes whenever an admission starts or finishes, under runsMu.
-	jobAdmissionRevision      uint64
+	shutdownDone       chan struct{}
+	shutdownInv        ShutdownInventory
+	closeErr           error // release/teardown result; published before shutdownDone closes
+	closeCatalogErr    error // advisory MCP catalog outcome; reported separately from release proof
+	jobAdmissions      int
+	workspaceEffects   int  // effects and resource transitions in flight, guarded by runsMu
+	schedulerQuiescing bool // blocks new occurrences, not work already admitted
+	// A job/effect transition or a Run leaving resources behind invalidates an
+	// earlier inventory sample. Guarded by runsMu, as are the counts above.
+	admissionRevision         uint64
 	workspace                 string
 	repoDir                   string
 	state                     StateInfo
@@ -485,7 +487,7 @@ func openContextWithCatalogDeployment(ctx context.Context, opts Options, resolve
 		Actions:     scheduleActions{engine: engine},
 		Logger:      engine.log,
 		Notify:      engine.scheduleFired,
-		BeginEffect: engine.beginWorkspaceEffect,
+		BeginEffect: engine.beginScheduleEffect,
 	})
 	if err != nil {
 		_ = engine.Close()
@@ -673,7 +675,7 @@ func (e *Engine) close() error {
 	for _, manager := range managers {
 		closeErr = errors.Join(closeErr, manager.Close())
 	}
-	e.closeTerminals()
+	closeErr = errors.Join(closeErr, e.closeTerminals())
 	e.lspRetiring.Wait()
 	closeErr = errors.Join(closeErr, e.lspRetireErr)
 	if e.mcpRegistry != nil {
@@ -705,6 +707,11 @@ func (e *Engine) Plugins() PluginCatalog { return e.plugins.Catalog() }
 // SetPluginEnabled records a plugin's enablement for every workspace and applies it to this Engine
 // now. Other open Engines apply it when they next open.
 func (e *Engine) SetPluginEnabled(ctx context.Context, id string, enabled bool) error {
+	release, admitted := e.beginWorkspaceEffect()
+	if !admitted {
+		return errPluginClosed
+	}
+	defer release()
 	return e.plugins.SetEnabled(ctx, id, enabled)
 }
 
@@ -714,6 +721,11 @@ func (e *Engine) ReconcilePluginsDesired(ctx context.Context, disabled map[strin
 	if e.plugins == nil {
 		return nil
 	}
+	release, admitted := e.beginWorkspaceEffect()
+	if !admitted {
+		return errPluginClosed
+	}
+	defer release()
 	return e.plugins.ReconcileDesired(ctx, disabled)
 }
 

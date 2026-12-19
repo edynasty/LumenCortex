@@ -22,6 +22,9 @@ func runDaemonCommand(ctx context.Context, args []string) error {
 		return errors.New("usage: lcx-go daemon <serve|ensure|status|stop|client> [flags]")
 	}
 	switch args[0] {
+	case "--help", "-h", "help":
+		fmt.Println("usage: lcx-go daemon <serve|ensure|status|stop|client> [flags]")
+		return nil
 	case "serve":
 		return runDaemonServe(ctx, args[1:])
 	case "status":
@@ -79,7 +82,7 @@ func runDaemonServe(ctx context.Context, args []string) error {
 		defer cancel()
 		return d.Shutdown(shutCtx)
 	case <-d.Done():
-		return nil
+		return d.Shutdown(context.Background())
 	}
 }
 

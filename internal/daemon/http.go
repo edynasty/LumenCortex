@@ -93,6 +93,9 @@ type IPCServer struct {
 	mu             sync.RWMutex
 	daemonHandlers map[string]DaemonMethodHandler
 	draining       atomic.Bool
+	requests       map[*ipcRequest]context.CancelFunc // guarded by mu; sealed before waiting
+	requestsDone   sync.WaitGroup
+	sealed         bool
 }
 
 // NewIPCServer constructs an IPCServer ready to serve a Unix domain socket listener.
@@ -117,6 +120,7 @@ func NewIPCServer(cfg IPCServerConfig) *IPCServer {
 		unaryTimeout:   unaryTimeout,
 		streamTimeout:  streamTimeout,
 		daemonHandlers: handlers,
+		requests:       make(map[*ipcRequest]context.CancelFunc),
 	}
 	s.httpServer = &http.Server{
 		Handler:           s,
@@ -206,6 +210,31 @@ func (s *IPCServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeHostError(w, hostapi.NewError(hostapi.CodeInternal, "daemon client store is not configured"))
 		return
 	}
+	// Authenticate may synchronize revocations into the receipt store. Track
+	// even a stalled body, so shutdown can interrupt it before closing storage.
+	s.mu.Lock()
+	if s.sealed {
+		s.mu.Unlock()
+		writeHostError(w, hostapi.NewError(hostapi.CodeServerDraining, "daemon is shutting down"))
+		return
+	}
+	tc, _ := r.Context().Value(trackedConnKey{}).(*TrackedConn)
+	ticket := &ipcRequest{done: make(chan struct{}), conn: tc}
+	ctx, cancel := context.WithCancel(r.Context())
+	s.requests[ticket] = cancel
+	s.requestsDone.Add(1)
+	s.mu.Unlock()
+	defer func() {
+		cancel()
+		s.mu.Lock()
+		if _, ok := s.requests[ticket]; ok {
+			delete(s.requests, ticket)
+			s.requestsDone.Done()
+		}
+		s.mu.Unlock()
+		close(ticket.done)
+	}()
+	r = r.WithContext(context.WithValue(ctx, ipcRequestKey{}, ticket))
 	client, err := s.cfg.Clients.Authenticate(token)
 	if err != nil {
 		writeHostError(w, hostapi.NewError(hostapi.CodeNotAuthenticated, "client authentication failed"))

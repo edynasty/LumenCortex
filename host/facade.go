@@ -125,6 +125,7 @@ type WorkspaceFacade struct {
 	ctx       context.Context
 	cancel    context.CancelFunc
 	quiescing atomic.Bool
+	mutations atomic.Int64 // -1: idle close has sealed mutation admission
 	closed    atomic.Bool
 
 	// P4 stream registry: admission, delivery-hold accounting and Close draining share p4Mu so
@@ -204,6 +205,16 @@ func (f *WorkspaceFacade) SetQuiescing(q bool) { f.quiescing.Store(q) }
 
 // Quiescing reports whether this facade is currently quiescing.
 func (f *WorkspaceFacade) Quiescing() bool { return f.quiescing.Load() }
+
+// TrySealIdle excludes late mutations across the final idle inventory check.
+// A failed close must reopen admission; normal quiesce still allows controls.
+func (f *WorkspaceFacade) TrySealIdle() bool { return f.mutations.CompareAndSwap(0, -1) }
+
+// ResumeIdle releases a successful TrySealIdle when the owner declined shutdown.
+func (f *WorkspaceFacade) ResumeIdle() { f.mutations.CompareAndSwap(-1, 0) }
+
+// Mutating includes admissions not yet visible in the Engine's inventory.
+func (f *WorkspaceFacade) Mutating() bool { return f.mutations.Load() != 0 }
 
 // Closed reports whether Close has been called on this facade.
 func (f *WorkspaceFacade) Closed() bool { return f.closed.Load() }
@@ -372,6 +383,18 @@ func (f *WorkspaceFacade) CallWithReceiptWriter(
 	m, err := env.admit(ctx, method, hostapi.KindQuery, hostapi.KindCommand)
 	if err != nil {
 		return err
+	}
+	if m.Kind == hostapi.KindCommand {
+		for {
+			n := f.mutations.Load()
+			if n < 0 || f.closed.Load() {
+				return hostapi.NewError(hostapi.CodeServerDraining, "workspace is closing")
+			}
+			if f.mutations.CompareAndSwap(n, n+1) {
+				break
+			}
+		}
+		defer f.mutations.Add(-1)
 	}
 	if f.quiescing.Load() && isQuiesceBlockedMethod(m.Name) {
 		return hostapi.NewError(hostapi.CodeServerDraining, "workspace is quiescing; new top-level work is paused")
@@ -551,7 +574,8 @@ func isQuiesceBlockedMethod(method string) bool {
 		hostapi.MethodTerminalStart, hostapi.MethodLSPStart, hostapi.MethodDebugDAPStart,
 		hostapi.MethodDebugAgentStart, hostapi.MethodMCPLiveStart,
 		hostapi.MethodEvalKernelCreate, hostapi.MethodEvalKernelExecute, hostapi.MethodEvalKernelRestart,
-		hostapi.MethodNotebooksRun, hostapi.MethodNotebooksCellRun:
+		hostapi.MethodNotebooksRun, hostapi.MethodNotebooksCellRun, hostapi.MethodSessionImportCommit,
+		hostapi.MethodPluginsDeclarativeAction:
 		return true
 	default:
 		return false

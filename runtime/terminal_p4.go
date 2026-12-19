@@ -67,17 +67,24 @@ func (e *Engine) HostTerminalCwd(ctx context.Context, sessionID string) (cwd str
 	return path, terminal.CwdSessionWorktree, nil
 }
 
-// closeTerminals tears down every owned terminal as part of Engine close; owned resources never
-// survive the Engine.
-func (e *Engine) closeTerminals() {
+// Manager.Close bounds its reap wait. A timeout is not proof of process exit;
+// keep an unresolved manager visible to inventory and never certify cleanup.
+func (e *Engine) closeTerminals() error {
 	e.terminalsMu.Lock()
 	e.terminalsClosed = true
 	manager := e.terminals
+	e.terminalsMu.Unlock()
+	if manager == nil {
+		return nil
+	}
+	manager.Close()
+	if live, pending := manager.Snapshot(); live != 0 || pending != 0 {
+		return errors.New("terminal cleanup not confirmed")
+	}
+	e.terminalsMu.Lock()
 	e.terminals = nil
 	e.terminalsMu.Unlock()
-	if manager != nil {
-		manager.Close()
-	}
+	return nil
 }
 
 // HostServerInstanceID resolves the server-instance identity embedded in terminal and language

@@ -48,10 +48,6 @@ type ShutdownInventory struct {
 	AdmittingJobs int           `json:"admittingJobs,omitempty"`
 }
 
-func (inv ShutdownInventory) empty() bool {
-	return len(inv.SessionIDs) == 0 && len(inv.Jobs) == 0 && inv.AdmittingJobs == 0
-}
-
 // ShutdownResult is the outcome of a Shutdown call and the inventory it acted on.
 type ShutdownResult struct {
 	State     string            `json:"state"`
@@ -67,72 +63,93 @@ func (e *Engine) Shutdown(ctx context.Context, opts ShutdownOptions) (ShutdownRe
 	return e.shutdown(ctx, opts, e.ownedShutdownJobs)
 }
 
-// ShutdownIdle uses the same linearization point as Run and Job admission.
-// Missing inventory or pending durable cleanup is not proof of idleness.
+// CanShutdownIdle observes the same barrier as ShutdownIdle without starting or
+// joining teardown. Hosts must fence their own admissions across check and stop.
+func (e *Engine) CanShutdownIdle(ctx context.Context) bool {
+	bounded, cancel := context.WithTimeout(ctx, shutdownBound)
+	defer cancel()
+	d, err := e.decideShutdown(bounded, ShutdownOptions{}, e.ownedShutdownJobs, false)
+	return err == nil && d.idle && bounded.Err() == nil
+}
+
+// ShutdownIdle and unconfirmed Shutdown share one irreversible decision point.
 func (e *Engine) ShutdownIdle(ctx context.Context) (ShutdownResult, error) {
-	return e.shutdown(ctx, ShutdownOptions{}, func(ctx context.Context) ([]ShutdownJob, error) {
-		pending, err := e.store.PendingPrivacyDeletions(ctx)
-		if err != nil {
-			return nil, err
-		}
-		if len(pending) != 0 {
-			return nil, errors.New("workspace has pending privacy cleanup")
-		}
-		return e.ownedShutdownJobs(ctx)
-	})
+	return e.Shutdown(ctx, ShutdownOptions{})
 }
 
 // shutdown is Shutdown with the job read injected, so a test can change the owned work while it is read.
 func (e *Engine) shutdown(ctx context.Context, opts ShutdownOptions, readJobs func(context.Context) ([]ShutdownJob, error)) (ShutdownResult, error) {
 	bounded, cancel := context.WithTimeout(ctx, shutdownBound)
 	defer cancel()
+	d, err := e.decideShutdown(bounded, opts, readJobs, true)
+	if err != nil {
+		return ShutdownResult{}, err
+	}
+	if d.done == nil {
+		return ShutdownResult{State: ShutdownConfirmationRequired, Inventory: d.inventory}, nil
+	}
+	return e.awaitShutdown(bounded, d.done, d.inventory)
+}
+
+type shutdownDecision struct {
+	inventory ShutdownInventory
+	done      <-chan struct{}
+	idle      bool
+}
+
+func (e *Engine) decideShutdown(ctx context.Context, opts ShutdownOptions, readJobs func(context.Context) ([]ShutdownJob, error), start bool) (shutdownDecision, error) {
 	for {
-		// The job rows are read outside runsMu. Only the revision is captured under the first lock.
 		e.runsMu.Lock()
 		if e.shutdownDone != nil {
-			done, inv := e.shutdownDone, e.shutdownInv
+			d := shutdownDecision{inventory: e.shutdownInv, done: e.shutdownDone}
 			e.runsMu.Unlock()
-			return e.awaitShutdown(bounded, done, inv)
+			return d, nil
 		}
-		if err := bounded.Err(); err != nil {
-			e.runsMu.Unlock()
-			return ShutdownResult{}, err
-		}
-		revision := e.jobAdmissionRevision
+		revision := e.admissionRevision
 		e.runsMu.Unlock()
+		if err := ctx.Err(); err != nil {
+			return shutdownDecision{}, err
+		}
 
-		rows, err := readJobs(bounded)
+		// No SQL, eval broker, controller or manager lock under runsMu. An
+		// explicit confirmation keeps the existing job-only receipt and never
+		// waits for a broker to authorize teardown.
+		rows, err := readJobs(ctx)
+		var resources HostResourceInventory
+		if err == nil && !opts.Confirm {
+			resources, err = e.shutdownResources(ctx)
+		}
 
 		e.runsMu.Lock()
 		if e.shutdownDone != nil {
-			// A concurrent Close or Shutdown started the teardown while the rows were read: join it.
-			done, inv := e.shutdownDone, e.shutdownInv
+			// A concurrent close wins even if its teardown caused the read to fail.
+			d := shutdownDecision{inventory: e.shutdownInv, done: e.shutdownDone}
 			e.runsMu.Unlock()
-			return e.awaitShutdown(bounded, done, inv)
+			return d, nil
+		}
+		if err == nil {
+			err = ctx.Err()
 		}
 		if err != nil {
 			e.runsMu.Unlock()
-			return ShutdownResult{}, err
+			return shutdownDecision{}, err
 		}
-		if err := bounded.Err(); err != nil {
-			e.runsMu.Unlock()
-			return ShutdownResult{}, err
-		}
-		if revision != e.jobAdmissionRevision {
-			// An admission started or finished while the rows were read: read again so none slips past the check.
+		if revision != e.admissionRevision {
 			e.runsMu.Unlock()
 			continue
 		}
-		// The sessions are gathered at this lock, after the read, so a Run that registered during the read is seen.
-		inv := ShutdownInventory{SessionIDs: e.trackedSessionsLocked(), Jobs: rows, AdmittingJobs: e.jobAdmissions}
-		if !opts.Confirm && (!inv.empty() || e.workspaceEffects != 0) {
-			e.runsMu.Unlock()
-			return ShutdownResult{State: ShutdownConfirmationRequired, Inventory: inv}, nil
+		// A Run admitted during the reads is either still here (including
+		// its debug controller), or its exit invalidated the sample above.
+		e.finishInventoryLocked(&resources, len(rows))
+		d := shutdownDecision{inventory: ShutdownInventory{
+			SessionIDs: resources.ActiveRunSessions, Jobs: rows, AdmittingJobs: resources.AdmittingJobs,
+		}, idle: !opts.Confirm && resources.canShutdownIdle()}
+		if start && (opts.Confirm || d.idle) {
+			e.shutdownInv = d.inventory
+			d.done = e.beginShutdownLocked()
 		}
-		e.shutdownInv = inv
-		done := e.beginShutdownLocked()
 		e.runsMu.Unlock()
-		return e.awaitShutdown(bounded, done, inv)
+		return d, nil
 	}
 }
 
@@ -196,19 +213,45 @@ func (e *Engine) ownedShutdownJobs(ctx context.Context) ([]ShutdownJob, error) {
 	return out, nil
 }
 
+// SetSchedulerQuiescing reversibly fences new scheduled occurrences before
+// their durable claim. Existing occurrences keep their settlement path, and
+// pre-admitted Runs can still submit jobs or provision children.
+func (e *Engine) SetSchedulerQuiescing(quiescing bool) {
+	e.runsMu.Lock()
+	wake := e.schedulerQuiescing && !quiescing && !e.closing
+	e.schedulerQuiescing = quiescing
+	e.runsMu.Unlock()
+	if wake && e.schedules != nil {
+		e.schedules.Wake()
+	}
+}
+
+func (e *Engine) beginScheduleEffect() (func(), bool) {
+	e.runsMu.Lock()
+	defer e.runsMu.Unlock()
+	if e.schedulerQuiescing {
+		return nil, false
+	}
+	return e.beginWorkspaceEffectLocked()
+}
+
 // beginWorkspaceEffect fences idle shutdown from before a durable effect through settlement.
 func (e *Engine) beginWorkspaceEffect() (func(), bool) {
 	e.runsMu.Lock()
 	defer e.runsMu.Unlock()
+	return e.beginWorkspaceEffectLocked()
+}
+
+func (e *Engine) beginWorkspaceEffectLocked() (func(), bool) {
 	if e.closing {
 		return nil, false
 	}
 	e.workspaceEffects++
-	e.jobAdmissionRevision++
+	e.admissionRevision++
 	return func() {
 		e.runsMu.Lock()
 		e.workspaceEffects--
-		e.jobAdmissionRevision++
+		e.admissionRevision++
 		e.runsMu.Unlock()
 	}, true
 }
@@ -239,6 +282,8 @@ type HostResourceInventory struct {
 	DisablingPlugins         int
 	ActiveEvalKernels        int
 	ActiveNotebookRuns       int
+	workspaceEffects         int
+	idleBuiltins             int
 	incomplete               bool
 }
 
@@ -249,26 +294,40 @@ func (inv HostResourceInventory) HasActiveExecutionWork() bool {
 		inv.LiveTerminals > 0 || inv.PendingTerminals > 0 || inv.HostLSPActive > 0
 }
 
-// SafeToReplace is stricter than the existing close-confirmation policy. A
-// failed inventory read is not evidence of idleness. This observation does
-// not fence new admissions or initiate shutdown.
+// SafeToReplace requires an empty, complete inventory, even for resources
+// which an idle shutdown could reap. This observation never fences admissions.
 func (inv HostResourceInventory) SafeToReplace() bool {
-	return !inv.incomplete && !inv.HasActiveExecutionWork() &&
-		inv.LSPServers == 0 && inv.MCPServers == 0 &&
-		inv.RunningPlugins == 0 && inv.DisablingPlugins == 0 &&
+	return inv.canShutdownIdle() && inv.LSPServers == 0 && inv.RunningPlugins == 0
+}
+
+// The on-demand language cache and unleased, worker-free built-ins are
+// automatic services, not user sessions. Host-managed LSP is never exempt.
+func (inv HostResourceInventory) canShutdownIdle() bool {
+	return !inv.incomplete && inv.workspaceEffects == 0 && !inv.HasActiveExecutionWork() &&
+		inv.MCPServers == 0 && inv.RunningPlugins == inv.idleBuiltins && inv.DisablingPlugins == 0 &&
 		inv.ActiveDebugSessions == 0 && inv.PausedDebugSessions == 0 &&
 		inv.ActiveAgentDebugSessions == 0 && inv.ActiveEvalKernels == 0 && inv.ActiveNotebookRuns == 0
+}
+
+func (e *Engine) finishInventoryLocked(inv *HostResourceInventory, jobs int) {
+	inv.ActiveRunSessions = e.trackedSessionsLocked()
+	inv.ActiveJobs = jobs
+	inv.AdmittingJobs = e.jobAdmissions
+	inv.workspaceEffects = e.workspaceEffects
 }
 
 // ResourceInventory samples the Engine's existing registries. Each manager
 // provides a consistent snapshot; no Engine lock spans database or broker I/O.
 func (e *Engine) ResourceInventory(ctx context.Context) HostResourceInventory {
-	var inv HostResourceInventory
+	e.runsMu.Lock()
+	revision := e.admissionRevision
+	e.runsMu.Unlock()
+	rows, jobsErr := e.ownedShutdownJobs(ctx)
+	inv, err := e.shutdownResources(ctx)
 	var controls []*agent.DebugControl
 	e.runsMu.Lock()
-	inv.ActiveRunSessions = e.trackedSessionsLocked()
-	inv.AdmittingJobs = e.jobAdmissions
-	revision := e.jobAdmissionRevision
+	e.finishInventoryLocked(&inv, len(rows))
+	inv.incomplete = inv.incomplete || err != nil || jobsErr != nil || revision != e.admissionRevision || e.closing
 	for _, run := range e.runs {
 		if run.debug != nil {
 			controls = append(controls, run.debug)
@@ -285,30 +344,52 @@ func (e *Engine) ResourceInventory(ctx context.Context) HostResourceInventory {
 	if inv.ActiveRunSessions == nil {
 		inv.ActiveRunSessions = []string{}
 	}
-	rows, err := e.ownedShutdownJobs(ctx)
-	inv.ActiveJobs = len(rows)
-	e.runsMu.Lock()
-	inv.incomplete = err != nil || revision != e.jobAdmissionRevision
-	e.runsMu.Unlock()
+	inv.incomplete = inv.incomplete || ctx.Err() != nil
+	return inv
+}
+
+// Sample the potentially slow sources first, then the in-memory registries.
+// Revalidate the admission revision and active owners after all these reads.
+func (e *Engine) shutdownResources(ctx context.Context) (HostResourceInventory, error) {
+	var inv HostResourceInventory
+	if e.store == nil || e.jobs == nil {
+		return inv, ErrJobsUnavailable
+	}
+	kernels, err := e.activeEvalKernels(ctx)
+	inv.ActiveEvalKernels = kernels
+	pending, cleanupErr := e.store.PendingPrivacyDeletions(ctx)
+	if len(pending) != 0 {
+		cleanupErr = errors.New("workspace has pending privacy cleanup")
+	}
 	e.lspMu.Lock()
 	for _, mgr := range e.lspManagers {
 		servers, hostActive := mgr.InventoryCounts()
 		inv.LSPServers += servers
 		inv.HostLSPActive += hostActive
 	}
+	inv.incomplete = e.lspRetireErr != nil
 	e.lspMu.Unlock()
 	if e.mcpRegistry != nil {
 		inv.MCPServers = e.mcpRegistry.RunningCount()
 	}
 	if r := e.plugins; r != nil {
 		r.mu.RLock()
+		inv.incomplete = inv.incomplete || r.stateErr != nil
 		for _, p := range r.plugins {
+			busy := p.drain != nil || p.leasedHandles != 0 || p.workers != 0
 			if p.state == PluginRunning {
 				inv.RunningPlugins++
-			} else if p.state == PluginDraining || p.drain != nil ||
-				p.leasedHandles != 0 || (p.state == PluginFailed && p.workers != 0) {
+				if p.builtin && !busy {
+					inv.idleBuiltins++
+				}
+			} else if p.state == PluginDraining || busy {
 				// A timed-out drain can leave a failed instance with a live worker.
 				inv.DisablingPlugins++
+			} else if p.state == PluginDisabled {
+				// Re-enable may already be owed by an asynchronous drain owner.
+				inv.incomplete = inv.incomplete || !r.disabled[p.manifest.ID]
+			} else if p.state != PluginStopped && p.state != PluginFailed {
+				inv.incomplete = true
 			}
 		}
 		r.mu.RUnlock()
@@ -327,7 +408,5 @@ func (e *Engine) ResourceInventory(ctx context.Context) HostResourceInventory {
 		inv.ActiveDebugSessions, inv.PausedDebugSessions = e.dapManager.InventoryCounts()
 	}
 	inv.ActiveNotebookRuns = e.hostActiveNotebookRuns()
-	inv.ActiveEvalKernels, err = e.activeEvalKernels(ctx)
-	inv.incomplete = inv.incomplete || err != nil
-	return inv
+	return inv, errors.Join(err, cleanupErr)
 }

@@ -59,6 +59,7 @@ func TestP4WP3R3EvalCreateRefusal(t *testing.T) {
 	}
 	t.Run("full", func(t *testing.T) {
 		f := r3SingleSlot(t, os.Getenv("LCX_TEST_PYTHON"))
+		requireP4PythonWorker(t, f)
 		var k hostapi.EvalKernelView
 		f.call("fill", hostapi.MethodEvalKernelCreate, r3CreateRequest(f, "python"), &k, "")
 		other, err := f.engine.NewSession(context.Background(), runtime.SessionOptions{Goal: "second owner"})
@@ -82,6 +83,7 @@ func TestP4WP3R3EvalCreateRefusal(t *testing.T) {
 
 func TestP4WP3R3EvalCreateRecovery(t *testing.T) {
 	f := r3SingleSlot(t, os.Getenv("LCX_TEST_PYTHON"))
+	requireP4PythonWorker(t, f)
 	dir := r3PrivateDir(f)
 	req := r3CreateRequest(f, "python")
 	// A file in place of the parent prevents preparation. A file in place
@@ -111,6 +113,7 @@ func TestP4WP3R3EvalCreateRecovery(t *testing.T) {
 
 func TestP4WP3R3EvalCreatePostEffect(t *testing.T) {
 	f := r3SingleSlot(t, os.Getenv("LCX_TEST_PYTHON"))
+	requireP4PythonWorker(t, f)
 	const method = hostapi.MethodEvalKernelCreate
 	// Fail inside the handler after real startup, before executeWP3 can
 	// infer success from the return value. Only the effect marker remains.

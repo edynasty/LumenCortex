@@ -113,8 +113,9 @@ func TestP4WP1SessionWorktreeCWD(t *testing.T) {
 	if err := json.Unmarshal(ctrlRaw, &ctrl); err != nil {
 		t.Fatal(err)
 	}
-	// Probe: pwd plus the worktree-only marker.
-	probe := "pwd; ls " + marker + "\n"
+	// The PTY may echo input in its own frame. Only the shell's expansion
+	// after pwd may produce the complete worktree-only marker.
+	probe := "pwd; ls -1 P4WT-MARKER-*\n"
 	_, err = f.facade.Call(ctx, f.cc("cmd-wt-write"), hostapi.MethodTerminalWrite, p4MustJSON(t, hostapi.TerminalWriteRequest{
 		Scope: sessionScope, AttachmentID: f.attachment, Target: view.Target,
 		ObserverID: observerID, ControllerGeneration: ctrl.ControllerGeneration,

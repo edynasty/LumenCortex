@@ -581,6 +581,10 @@ func Downgrade(ctx context.Context, stateDir string, set *Set, to int) (from, no
 			return v, v, err
 		}
 	}
+	kind, err := readMarker(stateDir)
+	if err != nil {
+		return v, v, err
+	}
 
 	db, err := openDB(path)
 	if err != nil {
@@ -596,10 +600,6 @@ func Downgrade(ctx context.Context, stateDir string, set *Set, to int) (from, no
 		return v, v, err
 	}
 	if err := backup(ctx, conn, stateDir, v); err != nil {
-		return v, v, err
-	}
-	kind, err := readMarker(stateDir)
-	if err != nil {
 		return v, v, err
 	}
 	if kind == markerNone {

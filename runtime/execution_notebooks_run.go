@@ -140,6 +140,13 @@ func (h *executionNotebookHost) run(ctx context.Context, sessionID, ref, cellID 
 	if err != nil {
 		return ExecutionNotebook{}, err
 	}
+	// Keep ownership across the gaps between individual tracked Eval calls,
+	// through the final notebook write.
+	release, admitted := h.engine.beginWorkspaceEffect()
+	if !admitted {
+		return ExecutionNotebook{}, ErrRunSupervisorClosed
+	}
+	defer release()
 	key := executionRunKey{h.engine, sessionID, stored.ID}
 	if held, ok := key.begin(cellID, replay); !ok {
 		return ExecutionNotebook{}, &ExecutionNotebookBusyError{NotebookID: stored.ID, CellID: held.CellID, StartedAt: held.StartedAt}

@@ -137,6 +137,9 @@ func (e *Engine) trackRun(ctx context.Context, sessionID string) (context.Contex
 		e.runsMu.Lock()
 		if e.runs[sessionID] == run {
 			delete(e.runs, sessionID)
+			// A completed Run (including a host Eval request) can leave a
+			// live resource that an in-flight inventory read did not see.
+			e.admissionRevision++
 		}
 		e.runsMu.Unlock()
 		cancel()

@@ -143,6 +143,13 @@ func (e *Engine) DebugStart(ctx context.Context, opts DebugStartOptions) (DebugS
 	return e.startProgramDebug(ctx, e.dapContext, opts, "human")
 }
 func (e *Engine) startProgramDebug(ctx, owner context.Context, opts DebugStartOptions, actor string) (DebugSnapshot, error) {
+	// A launch is already owned while its pre-start hooks run, before the
+	// adapter is discoverable in the debugger manager.
+	release, admitted := e.beginWorkspaceEffect()
+	if !admitted {
+		return DebugSnapshot{}, ErrDebugDisabled
+	}
+	defer release()
 	_, err := e.debugAccess(ctx, opts.SessionID)
 	if err != nil {
 		return DebugSnapshot{}, err
