@@ -19,14 +19,16 @@ import (
 	"github.com/edynasty/LumenCortex/hostclient"
 )
 
-// Daemon session mode (DESK-W3 OD-W3-01). With LCX_DESKTOP_HOST=daemon, Desktop reaches Core only
-// through the local lcx-go daemon over its Unix socket: it opens no Engine or RunSupervisor of its own,
-// so the daemon is the single holder of each workspace store. A binding without a Host RPC refuses
-// with NOT_SUPPORTED; nothing falls back to an in-process Engine. Embedded stays the default.
+// Daemon session (DESK-W3 DT-08, the only mode). Desktop reaches Core only through the local lcx-go
+// daemon over its Unix socket: it opens no Engine or RunSupervisor of its own, so the daemon is the
+// single holder of each workspace store. A Host refusal is the answer; nothing falls back to an
+// in-process Engine.
 const (
-	DesktopHostEnv = "LCX_DESKTOP_HOST"
-	// DaemonBinaryEnv names the lcx-go executable; without it, lcx-go is looked up on PATH.
+	// DaemonBinaryEnv names the lcx-go executable; without it, the lcx-go next to the running
+	// executable (Contents/MacOS/lcx-go in the app bundle) and then lcx-go on PATH are used.
 	DaemonBinaryEnv = "LCX_WAVE0_DAEMON"
+	// daemonExecutableName is the companion executable shipped beside the app binary.
+	daemonExecutableName = "lcx-go"
 	// daemonTokenEnv supplies an already registered client token (the CLI reads the same name).
 	daemonTokenEnv = "LCX_DAEMON_TOKEN"
 	// daemonClientFileEnv overrides where Desktop keeps its registered client identity (tests).
@@ -35,9 +37,6 @@ const (
 	daemonRuntimeDirEnv = "LCX_DESKTOP_DAEMON_RUNTIME_DIR"
 	daemonStateDirEnv   = "LCX_DESKTOP_DAEMON_STATE_DIR"
 )
-
-// DaemonSessionMode reports the daemon opt-in.
-func DaemonSessionMode() bool { return os.Getenv(DesktopHostEnv) == "daemon" }
 
 // errDaemonUnsupported is the answer of a binding that has no Host RPC in the daemon session.
 func errDaemonUnsupported() error {
@@ -98,14 +97,9 @@ type daemonConn struct {
 // newDaemonConn sets up the daemon session's connection. It never returns nil: when the executable
 // cannot be found the connection carries that UNAVAILABLE refusal, which is also returned.
 func newDaemonConn() (*daemonConn, error) {
-	bin := os.Getenv(DaemonBinaryEnv)
-	if bin == "" {
-		found, err := exec.LookPath("lcx-go")
-		if err != nil {
-			initErr := hostapi.NewError(hostapi.CodeUnavailable, fmt.Sprintf("daemon session: set %s or put lcx-go on PATH", DaemonBinaryEnv))
-			return &daemonConn{initErr: initErr}, initErr
-		}
-		bin = found
+	bin, err := daemonExecutable()
+	if err != nil {
+		return &daemonConn{initErr: err}, err
 	}
 	var flags []string
 	if dir := os.Getenv(daemonRuntimeDirEnv); dir != "" {
@@ -135,6 +129,28 @@ func newDaemonConn() (*daemonConn, error) {
 		return out, nil
 	}
 	return d, nil
+}
+
+// daemonExecutable resolves the lcx-go executable: LCX_WAVE0_DAEMON, then the lcx-go beside the running
+// executable (os.Executable with symlinks resolved: Contents/MacOS/lcx-go inside the app bundle), then
+// lcx-go on PATH. None found is an UNAVAILABLE refusal.
+func daemonExecutable() (string, error) {
+	if bin := os.Getenv(DaemonBinaryEnv); bin != "" {
+		return bin, nil
+	}
+	if self, err := os.Executable(); err == nil {
+		if resolved, err := filepath.EvalSymlinks(self); err == nil {
+			self = resolved
+		}
+		sibling := filepath.Join(filepath.Dir(self), daemonExecutableName)
+		if info, err := os.Stat(sibling); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0 {
+			return sibling, nil
+		}
+	}
+	if found, err := exec.LookPath(daemonExecutableName); err == nil {
+		return found, nil
+	}
+	return "", hostapi.NewError(hostapi.CodeUnavailable, fmt.Sprintf("daemon session: no %s executable (set %s, ship it beside the app or put it on PATH)", daemonExecutableName, DaemonBinaryEnv))
 }
 
 // cli runs one lcx-go daemon subcommand. The instance flags (--runtime-dir, --state-dir) go right
@@ -413,7 +429,7 @@ func openDaemonHostAdapter(ctx context.Context, d *daemonConn, view hostapi.Work
 	}
 	selected := client.Handshake().HostAPI
 	_, minor, _ := hostapi.ParseVersion(selected)
-	return &hostAdapter{client: client, apiVersion: selected, apiMinor: minor, daemon: true}, nil
+	return &hostAdapter{client: client, apiVersion: selected, apiMinor: minor}, nil
 }
 
 // command is a fresh caller-chosen identity for one durable daemon command: the daemon-issued
@@ -429,12 +445,9 @@ func newCommandMeta(c *hostclient.Client, op string) hostapi.IPCCommandMeta {
 	return hostapi.IPCCommandMeta{CommandNamespace: c.Handshake().CommandNamespace, CommandID: "lcxd-" + op + "-" + hex.EncodeToString(b[:])}
 }
 
-// daemonHost returns the open workspace's daemon adapter and attachment, or NOT_SUPPORTED when the
-// session is Embedded (1.6 methods are daemon-only). The caller holds r.mu (read).
+// daemonHostLocked returns the open workspace's daemon adapter and attachment. The caller holds r.mu
+// (read).
 func (r *Runtime) daemonHostLocked() (*hostAdapter, daemonAttachment, error) {
-	if !r.daemonRequested {
-		return nil, daemonAttachment{}, hostapi.NewError(hostapi.CodeNotSupported, "this action needs the daemon session (LCX_DESKTOP_HOST=daemon)")
-	}
 	if r.daemonInitErr != nil {
 		return nil, daemonAttachment{}, r.daemonInitErr
 	}
@@ -449,26 +462,6 @@ func (r *Runtime) daemonHost() (*hostAdapter, daemonAttachment, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return r.daemonHostLocked()
-}
-
-// InDaemonSession reports whether this Runtime talks to Core only through the daemon. It is fixed at
-// New and holds even when the daemon cannot be reached: that session refuses rather than going Embedded.
-func (r *Runtime) InDaemonSession() bool { return r.daemonRequested }
-
-// noEngineLocked is the refusal of an Engine-bound binding with no Engine: NOT_SUPPORTED in the daemon
-// session (it has no Host RPC yet), ErrNoWorkspace otherwise. The caller holds r.mu (read).
-func (r *Runtime) noEngineLocked() error {
-	if r.daemonRequested && r.host != nil {
-		return errDaemonUnsupported()
-	}
-	return ErrNoWorkspace
-}
-
-// noEngine is noEngineLocked for a caller that released r.mu.
-func (r *Runtime) noEngine() error {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	return r.noEngineLocked()
 }
 
 // openDaemonWorkspace attaches to path in the daemon (workspace.open) and switches to it. The same
@@ -506,7 +499,7 @@ func (r *Runtime) openDaemonWorkspace(ctx context.Context, path string) (Workspa
 	}
 	r.mu.Lock()
 	previous := r.attachment
-	r.host, r.engine, r.supervisor = adapter, nil, nil
+	r.host = adapter
 	r.workspace = state.Workspace
 	r.attachment = daemonAttachment{ServerInstanceID: endpoint.ServerInstanceID, WorkspaceID: opened.Workspace.WorkspaceID, AttachmentID: opened.AttachmentID, DBIncarnation: opened.DBIncarnation}
 	r.generation++

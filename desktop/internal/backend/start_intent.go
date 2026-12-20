@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/edynasty/LumenCortex/hostapi"
-	lcx "github.com/edynasty/LumenCortex/runtime"
 )
 
 // Ordinary Start and Continue go through execution.startIntent (DT-04 CR-09, MIGRATED_HOST). Every
@@ -19,8 +18,8 @@ import (
 // to the supervisor. Debug starts use debug.agent.start in daemon mode and retain the Embedded path.
 
 // StartOutcome is a Start the Host admitted. Phase and Outcome are the receipt's ("admitted", or
-// "settled" with its outcome and settlement); Phase "embedded" is the Debug pre-dispatch. Session is the
-// authorized read of the row after the Start; when that read fails Session is nil and ReadError says
+// "settled" with its outcome and settlement). Session is the authorized read of the row after the
+// Start; when that read fails Session is nil and ReadError says
 // why. The run was started either way, and the Start is never sent again to obtain the row.
 type StartOutcome struct {
 	SessionID  string   `json:"sessionId"`
@@ -31,8 +30,6 @@ type StartOutcome struct {
 	Session    *Session `json:"session,omitempty"`
 	ReadError  string   `json:"readError,omitempty"`
 }
-
-const startPhaseEmbedded = "embedded"
 
 // StartRefusedPrefix starts the text of a Start Core refused with a known reason. The page maps the
 // reason after it to its own copy (lib/start-refusal.ts); a Go test keeps the two in step.
@@ -91,11 +88,6 @@ func (r *Runtime) startAgent(ctx context.Context, sessionID, input string, cfg A
 		return StartOutcome{}, ErrInvalidPolicy
 	}
 	if cfg.Debug != nil {
-		// r.daemonRequested is fixed at New. The Embedded path takes r.mu itself: holding the read lock across
-		// it would nest RLock, which deadlocks once an OpenWorkspace writer queues in between.
-		if !r.daemonRequested {
-			return r.startDebugEmbedded(ctx, sessionID, input, cfg)
-		}
 		r.mu.RLock()
 		defer r.mu.RUnlock()
 		return r.startDebugDaemonLocked(ctx, sessionID, input, cfg)
@@ -265,32 +257,4 @@ func startError(err error) error {
 		return err
 	}
 	return &StartRefusal{Code: e.Code, Retry: e.Retry, Reason: details.Reason}
-}
-
-// startDebugEmbedded is the Debug pre-dispatch (P4_DEFERRED_DEBUG_START): a Start with a Debug intent
-// runs on the trusted Embedded supervisor as before, decided before any Host call.
-func (r *Runtime) startDebugEmbedded(ctx context.Context, sessionID, input string, cfg AgentConfig) (StartOutcome, error) {
-	if !validEffort(cfg.Effort) {
-		return StartOutcome{}, fmt.Errorf("%w: %q", lcx.ErrInvalidEffort, strings.TrimSpace(cfg.Effort))
-	}
-	r.mu.RLock()
-	supervisor := r.supervisor
-	if supervisor == nil {
-		err := r.noEngineLocked()
-		r.mu.RUnlock()
-		return StartOutcome{}, err
-	}
-	_, err := supervisor.Start(ctx, sessionID, agentOptionsFor(cfg, mergeToolDenylists(cfg.ToolDenylist), input))
-	r.mu.RUnlock()
-	if err != nil {
-		return StartOutcome{}, err
-	}
-	out := StartOutcome{SessionID: sessionID, Phase: startPhaseEmbedded}
-	row, err := r.GetSession(ctx, sessionID)
-	if err != nil {
-		out.ReadError = err.Error()
-		return out, nil
-	}
-	out.Session = &row
-	return out, nil
 }

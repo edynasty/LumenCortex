@@ -135,7 +135,7 @@
       "method": "ControlHub",
       "domain": "task",
       "target": "host",
-      "coreTypes": 12,
+      "coreTypes": 6,
       "callers": [
         "components/timeline/useAgentHub.ts"
       ]
@@ -270,7 +270,7 @@
       "method": "EditTaskNote",
       "domain": "task",
       "target": "host",
-      "coreTypes": 43,
+      "coreTypes": 2,
       "callers": [
         "app/ThreadTasksLayer.tsx",
         "components/context/useContextPage.tsx",
@@ -281,7 +281,7 @@
       "method": "EditTaskReference",
       "domain": "task",
       "target": "host",
-      "coreTypes": 43,
+      "coreTypes": 2,
       "callers": [
         "components/inspector/useTaskState.ts"
       ]
@@ -435,7 +435,7 @@
       "method": "GetCheckArtifact",
       "domain": "task",
       "target": "host",
-      "coreTypes": 0,
+      "coreTypes": 1,
       "callers": [
         "components/inspector/useChecks.ts"
       ]
@@ -487,7 +487,7 @@
       "method": "GetEffectivePrompt",
       "domain": "agent",
       "target": "host",
-      "coreTypes": 5,
+      "coreTypes": 3,
       "callers": [
         "components/agents/EffectivePromptPanel.tsx"
       ]
@@ -666,7 +666,7 @@
       "method": "GetSessionCheckpoints",
       "domain": "session",
       "target": "host",
-      "coreTypes": 1,
+      "coreTypes": 2,
       "callers": [
         "app/hooks/useInspectorSubject.ts",
         "app/hooks/useSessionRuntimeState.ts"
@@ -1314,7 +1314,7 @@
       "method": "ResetContext",
       "domain": "task",
       "target": "host",
-      "coreTypes": 43,
+      "coreTypes": 2,
       "callers": [
         "components/inspector/useTaskState.ts"
       ]
@@ -1341,7 +1341,7 @@
       "method": "ResolveThread",
       "domain": "task",
       "target": "host",
-      "coreTypes": 43,
+      "coreTypes": 2,
       "callers": [
         "components/inspector/useTaskState.ts"
       ]
@@ -1397,7 +1397,7 @@
       "method": "RunShell",
       "domain": "execution",
       "target": "host",
-      "coreTypes": 2,
+      "coreTypes": 1,
       "callers": [
         "app/hooks/useSessionMaintenanceActions.ts"
       ]
@@ -1638,16 +1638,6 @@
       ]
     },
     {
-      "method": "SetProgramDebugDiscovery",
-      "domain": "configuration",
-      "target": "host",
-      "coreTypes": 0,
-      "callers": [
-        "app/hooks/useWorkspaceController.ts",
-        "components/settings/DebugPane.tsx"
-      ]
-    },
-    {
       "method": "SetProgramDebugGrant",
       "domain": "permissions",
       "target": "host",
@@ -1678,7 +1668,7 @@
       "method": "SetTaskBrief",
       "domain": "task",
       "target": "host",
-      "coreTypes": 43,
+      "coreTypes": 2,
       "callers": [
         "components/inspector/useTaskState.ts"
       ]
@@ -1732,7 +1722,7 @@
       "method": "StartProposedTask",
       "domain": "task",
       "target": "host",
-      "coreTypes": 2,
+      "coreTypes": 1,
       "callers": [
         "app/hooks/useThreadTasks.ts",
         "components/timeline/useAgentHub.ts"
@@ -1897,6 +1887,15 @@
       ]
     },
     {
+      "method": "WatchSessionEvents",
+      "domain": "events",
+      "target": "host",
+      "coreTypes": 0,
+      "callers": [
+        "app/hooks/useRuntimeEvents.ts"
+      ]
+    },
+    {
       "method": "WorktreeConflicts",
       "domain": "workspace",
       "target": "host",
@@ -1927,6 +1926,14 @@
   ],
   "events": [
     {
+      "event": "hub:event",
+      "domain": "events",
+      "target": "host",
+      "callers": [
+        "components/timeline/useHubStream.ts"
+      ]
+    },
+    {
       "event": "runtime:event",
       "domain": "events",
       "target": "host",
@@ -1939,14 +1946,6 @@
         "components/ide/debug/useProgramDebug.ts",
         "components/inspector/FilesPanel.tsx",
         "components/timeline/useTimelineEvents.ts"
-      ]
-    },
-    {
-      "event": "hub:event",
-      "domain": "events",
-      "target": "host",
-      "callers": [
-        "components/timeline/useHubStream.ts"
       ]
     },
     {

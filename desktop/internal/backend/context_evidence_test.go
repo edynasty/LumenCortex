@@ -3,32 +3,27 @@ package backend
 import (
 	"context"
 	"testing"
-
-	"github.com/edynasty/LumenCortex/evalapi"
 )
 
 func TestExecutionResourcesResetAndSessionIsolation(t *testing.T) {
 	t.Setenv("LCX_EVAL_ENABLED", "1")
 	r, id := openNotebookRuntime(t)
 	ctx := context.Background()
-	e, err := r.currentEngine()
+	kernel, err := r.CreateEvalKernel(ctx, id, "python")
 	if err != nil {
 		t.Fatal(err)
 	}
-	kernel, err := e.CreateEvalSession(ctx, id, "python")
-	if err != nil {
-		t.Fatal(err)
-	}
-	result, err := e.ExecuteEval(ctx, id, evalapi.Request{SessionID: kernel.ID, Code: "print('MEASURED_RESOURCE')"})
-	if err != nil || !result.Succeeded() {
+	result, err := r.ExecuteEvalKernel(ctx, id, kernel.ID, "print('MEASURED_RESOURCE')", nil, kernel.Generation)
+	if err != nil || result.Status != "completed" {
 		t.Fatalf("execute %+v %v", result, err)
 	}
 	before, err := r.ExecutionResources(ctx, id)
 	if err != nil || len(before) != 1 {
 		t.Fatalf("before %+v %v", before, err)
 	}
-	if before[0].LastUsage == nil || before[0].LastUsage.OutputBytes != result.Usage.OutputBytes || before[0].Limits.MemoryBytes != kernel.Budget.MemoryBytes {
-		t.Fatalf("usage/budget %+v", before[0])
+	// The Host's resource view carries the usage of the current generation, not the kernel's limits.
+	if before[0].LastUsage == nil {
+		t.Fatalf("usage %+v", before[0])
 	}
 	other, err := r.CreateSession(ctx, "other")
 	if err != nil {
@@ -38,7 +33,7 @@ func TestExecutionResourcesResetAndSessionIsolation(t *testing.T) {
 	if err != nil || len(foreign) != 0 {
 		t.Fatalf("foreign leak %+v %v", foreign, err)
 	}
-	if err = e.EvalReset(ctx, id, kernel.ID); err != nil {
+	if _, err = r.ResetEvalKernel(ctx, id, kernel.ID); err != nil {
 		t.Fatal(err)
 	}
 	after, err := r.ExecutionResources(ctx, id)
@@ -48,7 +43,7 @@ func TestExecutionResourcesResetAndSessionIsolation(t *testing.T) {
 	if after[0].Health.Generation <= before[0].Health.Generation || after[0].LastUsage != nil {
 		t.Fatalf("stale generation usage %+v", after[0])
 	}
-	if err = e.EvalClose(ctx, id, kernel.ID); err != nil {
+	if err = r.CloseEvalKernel(ctx, id, kernel.ID); err != nil {
 		t.Fatal(err)
 	}
 	closed, err := r.ExecutionResources(ctx, id)

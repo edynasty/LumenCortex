@@ -38,7 +38,6 @@ func main() {
 		AssetServer:      &assetserver.Options{Assets: assets},
 		OnStartup:        app.startup,
 		OnShutdown:       app.shutdown,
-		OnBeforeClose:    app.onBeforeClose,
 		Bind:             []interface{}{app},
 		BackgroundColour: initialWindowGround(),
 		Menu:             appMenu,

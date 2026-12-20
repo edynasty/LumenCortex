@@ -5,7 +5,7 @@ import { useAllSessions } from "../../components/sessions/useAllSessions";
 import { useRuntimeEvents } from "./useRuntimeEvents";
 import { readWorkspace, useWorkspaceController } from "./useWorkspaceController";
 
-const m = vi.hoisted(() => ({ state: vi.fn(), openWorkspace: vi.fn(), configState: vi.fn(), missingDirectories: vi.fn(), listSessions: vi.fn(), subscribe: vi.fn() }));
+const m = vi.hoisted(() => ({ state: vi.fn(), openWorkspace: vi.fn(), configState: vi.fn(), missingDirectories: vi.fn(), listSessions: vi.fn(), subscribe: vi.fn(), watchSessionEvents: vi.fn(async () => undefined) }));
 vi.mock("../../lib/bridge", () => ({ bridge: m, onRuntimeEvent: m.subscribe }));
 const noop = () => {};
 const noopAsync = async () => {};

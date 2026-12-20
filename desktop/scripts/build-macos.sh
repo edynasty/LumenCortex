@@ -15,12 +15,18 @@
 # release build that extracted an exact commit. A build of a working tree with uncommitted changes
 # records its commit as <sha>-dirty.
 #
+# The bundle also ships Contents/MacOS/lcx-go, the external daemon the app reaches Core through
+# (DT-08). It is built for the same architecture(s) from the Core module this tree is locked to
+# (scripts/release-lib.sh lcx_build_companion) and signed ad hoc on its own before the outer bundle.
+#
 # Extra arguments are passed to `wails build` (for example -v 2). A caller-provided -ldflags
 # replaces the version injection.
 # Usage: scripts/build-macos.sh
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
+# shellcheck source=scripts/release-lib.sh
+source scripts/release-lib.sh
 
 wails="$(command -v wails || true)"
 if [[ -z "$wails" ]]; then
@@ -114,6 +120,8 @@ fi
 icns="build/darwin/iconfile.icns"
 [[ -f "$icns" ]] || { echo "missing $icns (run: node scripts/generate-app-icon.mjs)" >&2; exit 1; }
 cp "$icns" "$bundle/Contents/Resources/iconfile.icns"
+# The companion daemon is nested code: it is signed on its own first, then the outer bundle seals it.
+lcx_build_companion "$bundle" "$arch" || { echo "could not build the bundled lcx-go daemon" >&2; exit 1; }
 codesign --force --sign - "$bundle" >/dev/null
 
 "$(dirname "$0")/verify-macos-bundle.sh" "$bundle" "$arch" "$version"

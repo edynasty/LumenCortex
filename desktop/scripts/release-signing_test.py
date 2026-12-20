@@ -26,7 +26,7 @@ INFO = {"appVersion": VER, "coreModule": sign.MODULE, "coreVersion": "v" + VER, 
         "commit": COMMIT, "coreRuntimeVersion": VER + "-preview", "goVersion": "go1.26.5"}
 
 
-def make_app(app):
+def make_app(app, companion=True):
     contents = app / "Contents"
     (contents / "MacOS").mkdir(parents=True)
     (contents / "Info.plist").write_bytes(plistlib.dumps({
@@ -35,6 +35,10 @@ def make_app(app):
     binary = contents / "MacOS" / "LumenCortex"
     binary.write_text("#!/bin/sh\necho '" + json.dumps(INFO) + "'\n")
     binary.chmod(0o700)
+    if companion:
+        daemon = contents / "MacOS" / "lcx-go"
+        daemon.write_text("#!/bin/sh\necho lcx-go fixture\n")
+        daemon.chmod(0o700)
 
 
 class AppleTools:
@@ -84,7 +88,8 @@ class AppleTools:
                                "archiveFilename": self.upload.name, "jobId": DMG_JOB if fault == "job" else self.job,
                                "sha256": "0" * 64 if fault == "digest" else sign.sha(self.upload)})
         if tool == sign.LIPO:
-            return "arm64" if fault == "thin" else "arm64 x86_64"
+            companion = path.name == "lcx-go"
+            return "arm64" if fault == "thin" or (fault == "thincompanion" and companion) else "arm64 x86_64"
         if tool == sign.DITTO:
             assert (Path(args[-2]) / "Contents" / "ticket").exists() is False
             path.write_bytes(b"signed-app-upload")
@@ -104,10 +109,12 @@ class AppleTools:
                 assert "anchor apple generic" in args[-2] and CERT in args[-2] and TEAM in args[-2]
                 return ""
             assert "--display" in args and display and (image or "--arch" in args)
-            details = "Identifier=" + sign.APP_ID + (".dmg" if image else "") + "\nTeamIdentifier=" + TEAM
+            companion = path.name == "lcx-go"
+            ident = sign.COMPANION_ID if companion and fault != "companionid" else sign.APP_ID
+            details = "Identifier=" + ident + (".dmg" if image else "") + "\nTeamIdentifier=" + TEAM
             if fault != "timestamp":
                 details += "\nTimestamp=2026-01-01"
-            if not image and not (fault == "runtime" and "x86_64" in args):
+            if not image and not (fault == "runtime" and "x86_64" in args) and not (fault == "companionruntime" and companion):
                 details += "\nCodeDirectory v=20500 flags=0x10000(runtime)"
             return details
         if tool == sign.SPCTL:
@@ -284,13 +291,17 @@ class Tests(unittest.TestCase):
     def test_fail_closed(self):
         for fault in ("--sign", "--verify", "submit", "log", "invalid", "malformed", "badlog", "job",
                       "digest", "staple", "validate", "--assess", "gatekeeper", "distribution", "runtime",
-                      "timestamp", "thin", "commit", "probe", "replace", "nested", "reuse", "copy", "zip", "dmg"):
+                      "timestamp", "thin", "commit", "probe", "replace", "nested", "reuse", "copy", "zip", "dmg",
+                      "thincompanion", "companionid", "companionruntime", "nocompanion", "extraexec",
+                      "companioncopy"):
             with self.subTest(fault=fault), patch.object(sign, "run", AppleTools(fault)):
                 work = self.root / fault
                 app = work / sign.APP
-                make_app(app)
+                make_app(app, companion=fault != "nocompanion")
                 if fault == "nested":
                     (app / "Contents/Frameworks").mkdir()
+                if fault == "extraexec":
+                    (app / "Contents/MacOS/helper").write_text("#!/bin/sh\n")
                 with self.assertRaises((sign.Rejected, json.JSONDecodeError)):
                     sign.sign_app(work, app, VER, COMMIT)
                     dmg, archive = work / "disk.dmg", work / "backup.zip"
@@ -302,11 +313,54 @@ class Tests(unittest.TestCase):
                         shutil.copytree(app, copy)
                         if fault == "copy" and kind == "zip":
                             (copy / "Contents/ticket").write_text("changed")
+                        if fault == "companioncopy" and kind == "dmg":
+                            (copy / sign.COMPANION).write_text("#!/bin/sh\necho swapped\n")
                         sign.verify_copy(work, copy, kind)
                     if fault in ("dmg", "zip"):
                         (dmg if fault == "dmg" else archive).write_bytes(b"changed")
                     sign.seal(work, app, dmg, archive)
                 self.assertFalse((work / "verified-distribution.json").exists())
+
+    def test_companion_signed_first_verified_and_recorded(self):
+        tools = AppleTools()
+        with patch.object(sign, "run", tools):
+            work = self.root / "companion"
+            app = work / sign.APP
+            make_app(app)
+            sign.sign_app(work, app, VER, COMMIT)
+        companion = app / sign.COMPANION
+        signs = [Path(args[-1]) for tool, args in tools.calls if tool == sign.CODESIGN and "--sign" in args]
+        self.assertEqual(signs, [companion, app], "the companion must be signed on its own before the bundle")
+        companion_sign = next(args for tool, args in tools.calls
+                              if tool == sign.CODESIGN and "--sign" in args and Path(args[-1]) == companion)
+        self.assertIn(sign.COMPANION_ID, companion_sign)
+        self.assertIn("runtime", companion_sign)
+        verified = [Path(args[-1]) for tool, args in tools.calls if tool == sign.CODESIGN and "--verify" in args]
+        self.assertIn(companion, verified)
+        displayed = {(Path(args[-1]), args[args.index("--arch") + 1]) for tool, args in tools.calls
+                     if tool == sign.CODESIGN and "--display" in args}
+        self.assertTrue({(companion, "arm64"), (companion, "x86_64")} <= displayed)
+        lipo = [Path(args[-1]) for tool, args in tools.calls if tool == sign.LIPO]
+        self.assertIn(companion, lipo)
+        record = sign.read(work, "app")
+        self.assertEqual(record["companion"], {"path": sign.COMPANION, "identifier": sign.COMPANION_ID,
+                                               "sha256": sign.sha(companion), "archs": ["arm64", "x86_64"]})
+
+    def test_bundle_digest_requires_and_covers_companion(self):
+        app = self.root / "digest" / sign.APP
+        make_app(app)
+        before = sign.bundle_id(app)
+        (app / sign.COMPANION).write_text("#!/bin/sh\necho other\n")
+        self.assertNotEqual(before, sign.bundle_id(app))
+        (app / sign.COMPANION).chmod(0o600)
+        with self.assertRaisesRegex(sign.Rejected, "not executable"):
+            sign.bundle_id(app)
+        (app / sign.COMPANION).unlink()
+        with self.assertRaisesRegex(sign.Rejected, "missing lcx-go companion"):
+            sign.bundle_id(app)
+        (app / "Contents/MacOS/lcx-go-other").write_text("x")
+        with self.assertRaisesRegex(sign.Rejected, "unexpected executable"):
+            sign.bundle_id(app)
 
     def candidate(self, mode, fault="", auto_attach=False, dmg_case="", want_error=""):
         # Use the real shell orchestration and inline manifest/notes writers in
@@ -480,6 +534,14 @@ class Tests(unittest.TestCase):
             sign.publication(VER, COMMIT)
             with self.assertRaises(sign.Rejected):
                 sign.publication(VER, "d" * 40)
+            self.assertEqual(m["distribution"]["app"]["companion"]["path"], sign.COMPANION)
+            bad = json.loads(json.dumps(m))
+            bad["distribution"]["app"]["companion"]["archs"] = ["arm64"]
+            Path("manifest.json").write_text(json.dumps(bad))
+            with self.assertRaisesRegex(sign.Rejected, "companion"):
+                sign.publication(VER, COMMIT)
+            Path("manifest.json").write_text(json.dumps(m))
+            sign.publication(VER, COMMIT)
             Path(m["artifacts"][1]["name"]).write_bytes(b"different")
             with self.assertRaises(sign.Rejected):
                 sign.publication(VER, COMMIT)

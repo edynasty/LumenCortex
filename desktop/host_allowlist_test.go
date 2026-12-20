@@ -7,14 +7,23 @@ package main
 // Engine call in a helper, and a new direct call cannot appear unregistered.
 //
 // What the walk does not see (HBS08-NEON-F06): a call through a function-typed field or variable
-// (startIntentHook, presentationWriteHook, rowReadHook, providerHook, debugRebuildHook,
-// attachWorktreeHook, worktreeCreateStageHook, afterBackendOpenHook, afterHubSubscribeHook, eventKnown,
-// openFilesDialog, openDirectoryDialog), through an interface method (credentialStore) or of a generic
-// function instantiated with several type arguments (*ast.IndexListExpr) is not followed to its target.
-// Such a seam must not call Core outside the Host contract on the production path: today each is nil
-// in production (test hooks), a Desktop-only predicate, or Core's own credential store handed to the
-// provider factory (HB-D09). A new one needs the same review, recorded here, because this test cannot
-// catch it. The HB-S08 review audited each by hand at 255cba5 and round-2 remediation.
+// (startIntentHook, presentationWriteHook, rowReadHook, worktreeCreateStageHook, deleteDispatchHook,
+// daemonImportCommitHook, finderOpenHook, afterBackendOpenHook, afterHubSubscribeHook, eventKnown,
+// emitHubEvent, emitRuntimeEvent, stopHubEvents, openFilesDialog, openDirectoryDialog), through an
+// interface method or of a generic function instantiated with several type arguments
+// (*ast.IndexListExpr) is not followed to its target. Such a seam must not call Core outside the Host
+// contract on the production path: today each is nil in production (test hooks), a Desktop-only
+// predicate, a Wails event emitter or dialog, or the stop of a Desktop-owned stream goroutine. A new one
+// needs the same review, recorded here, because this test cannot catch it. The HB-S08 review audited
+// each by hand at 255cba5 and round-2 remediation; DT-08 removed the Embedded seams (providerHook,
+// debugRebuildHook, attachWorktreeHook, credentialStore) with the Embedded session.
+//
+// Core rules (coreRules below) are the other exception: a few functions of Core's config package that
+// Desktop runs in its own process as shared rule code (the schema's names and limits, reference
+// parsing, the built-in agent table, the reasoning tables). They own no Core state, never reach the
+// Engine, the store or the daemon, and the daemon re-applies each rule on its own write. Each one is
+// listed with its reason; a binding's ruleCalls are computed like its coreCalls, and any other Core
+// function stays a coreCall.
 //
 // Regenerate the computed calls (classifications are kept) after a deliberate change, and review:
 //
@@ -47,10 +56,32 @@ const (
 	coreModule    = "github.com/edynasty/LumenCortex"
 )
 
-// Classifications of DT-04 §16.
+// Classifications of DT-04 §16. CORE_RULES (DT-08) is a binding answered from Core rules alone, with
+// no Host call and no other Core call.
 var allowlistClasses = map[string]bool{
 	"MIGRATED_HOST": true, "EMBEDDED_TRANSITION": true, "DEFERRED_P2": true, "DEFERRED_P3": true, "DEFERRED_P4": true,
-	"P4_DEFERRED_DEBUG_START": true, "DESKTOP_ONLY": true, "UNUSED": true, "BLOCKED": true,
+	"P4_DEFERRED_DEBUG_START": true, "DESKTOP_ONLY": true, "UNUSED": true, "BLOCKED": true, "CORE_RULES": true,
+}
+
+// coreRules are the Core functions Desktop may run in process as shared rule code (see the file
+// comment), each with why it is not Core state. Only functions of Core's config package qualify.
+var coreRules = map[string]string{
+	"(config.Effort).IsLevel":            "the effort levels of the schema; the daemon validates the effort of each start again",
+	"(*config.Concurrency).Limits":       "the schema's default concurrency limits, computed from constants",
+	"config.GlobalDir":                   "names where the global file is (XDG_CONFIG_HOME or ~/.config) for display; reads no file",
+	"config.EnvName":                     "parses an env:NAME credential reference",
+	"config.SecretName":                  "parses a secret:NAME credential reference",
+	"config.NormalizePackage":            "normalizes a provider package name before the daemon's config.patch validates it again",
+	"config.ValidateProviderReasoning":   "checks a provider's reasoning format against the schema's tables before config.patch, which checks again",
+	"(config.AgentInfo).ForConversation": "whether an agent use is offered for a conversation, from the agent table",
+	"(config.Effective).Agent":           "looks an agent up in the configuration the daemon returned (config.get)",
+	"config.IsBuiltinAgent":              "the built-in agent names",
+	"(config.ModelRef).Split":            "splits a provider/model reference",
+	"config.EffortLevels":                "the schema's effort levels",
+	"config.ReasoningFormats":            "the reasoning formats a provider package accepts",
+	"config.ReasoningEfforts":            "the efforts a reasoning format accepts",
+	"config.OMPConfigPath":               "names the user's oh-my-pi config file (not LumenCortex state)",
+	"config.ResolveAgentPresets":         "agent presets: Core's preset table plus model roles read from the user's oh-my-pi config, read-only; never LumenCortex configuration or credentials",
 }
 
 type allowlistEntry struct {
@@ -61,6 +92,8 @@ type allowlistEntry struct {
 	CoreCalls []string `json:"coreCalls"`
 	// HostCalls is computed: the contract calls (hostclient) the binding reaches.
 	HostCalls []string `json:"hostCalls,omitempty"`
+	// RuleCalls is computed: the Core rules (coreRules) the binding reaches.
+	RuleCalls []string `json:"ruleCalls,omitempty"`
 	// TransitionCalls are the CoreCalls a MIGRATED_HOST binding may still make, each with its reason.
 	TransitionCalls map[string]string `json:"transitionCalls,omitempty"`
 	Reason          string            `json:"reason"`
@@ -204,10 +237,11 @@ func callGraph(t *testing.T) (map[string][]*types.Func, []string) {
 	return graph, bindings
 }
 
-// reach collects, from root, the Core calls outside the contract and the hostclient calls.
-func reach(graph map[string][]*types.Func, root string) (core, hostCalls []string) {
+// reach collects, from root, the Core calls outside the contract, the hostclient calls and the Core
+// rules.
+func reach(graph map[string][]*types.Func, root string) (core, hostCalls, rules []string) {
 	seen := map[string]bool{}
-	coreSet, hostSet := map[string]bool{}, map[string]bool{}
+	coreSet, hostSet, ruleSet := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	var walk func(string)
 	walk = func(name string) {
 		if seen[name] {
@@ -224,6 +258,8 @@ func reach(graph map[string][]*types.Func, root string) (core, hostCalls []strin
 				hostSet[coreFuncName(fn)] = true
 			case pkg == coreModule+"/hostapi":
 				// contract types and helpers
+			case pkg == coreModule+"/config" && coreRules[coreFuncName(fn)] != "":
+				ruleSet[coreFuncName(fn)] = true
 			case pkg == coreModule || strings.HasPrefix(pkg, coreModule+"/"):
 				coreSet[coreFuncName(fn)] = true
 			case pkg == desktopModule || strings.HasPrefix(pkg, desktopModule+"/"):
@@ -238,17 +274,21 @@ func reach(graph map[string][]*types.Func, root string) (core, hostCalls []strin
 	for k := range hostSet {
 		hostCalls = append(hostCalls, k)
 	}
+	for k := range ruleSet {
+		rules = append(rules, k)
+	}
 	sort.Strings(core)
 	sort.Strings(hostCalls)
-	return core, hostCalls
+	sort.Strings(rules)
+	return core, hostCalls, rules
 }
 
 func TestHostDirectAllowlist(t *testing.T) {
 	graph, bindings := callGraph(t)
 	computed := map[string]allowlistEntry{}
 	for _, b := range bindings {
-		core, hostCalls := reach(graph, "(*"+desktopModule+".App)."+b)
-		computed[b] = allowlistEntry{Binding: b, CoreCalls: core, HostCalls: hostCalls}
+		core, hostCalls, rules := reach(graph, "(*"+desktopModule+".App)."+b)
+		computed[b] = allowlistEntry{Binding: b, CoreCalls: core, HostCalls: hostCalls, RuleCalls: rules}
 	}
 
 	raw, err := os.ReadFile(hostAllowlistPath)
@@ -271,7 +311,7 @@ func TestHostDirectAllowlist(t *testing.T) {
 		file.Entries = nil
 		for _, b := range bindings {
 			e := recorded[b]
-			e.Binding, e.CoreCalls, e.HostCalls = b, computed[b].CoreCalls, computed[b].HostCalls
+			e.Binding, e.CoreCalls, e.HostCalls, e.RuleCalls = b, computed[b].CoreCalls, computed[b].HostCalls, computed[b].RuleCalls
 			if e.CoreCalls == nil {
 				e.CoreCalls = []string{}
 			}
@@ -297,8 +337,8 @@ func TestHostDirectAllowlist(t *testing.T) {
 			continue
 		}
 		c := computed[b]
-		if strings.Join(e.CoreCalls, ",") != strings.Join(c.CoreCalls, ",") || strings.Join(e.HostCalls, ",") != strings.Join(c.HostCalls, ",") {
-			t.Errorf("%s: registered core=%v host=%v, the source calls core=%v host=%v", b, e.CoreCalls, e.HostCalls, c.CoreCalls, c.HostCalls)
+		if strings.Join(e.CoreCalls, ",") != strings.Join(c.CoreCalls, ",") || strings.Join(e.HostCalls, ",") != strings.Join(c.HostCalls, ",") || strings.Join(e.RuleCalls, ",") != strings.Join(c.RuleCalls, ",") {
+			t.Errorf("%s: registered core=%v host=%v rules=%v, the source calls core=%v host=%v rules=%v", b, e.CoreCalls, e.HostCalls, e.RuleCalls, c.CoreCalls, c.HostCalls, c.RuleCalls)
 		}
 		if !allowlistClasses[e.Classification] {
 			t.Errorf("%s: classification %q", b, e.Classification)
@@ -317,8 +357,12 @@ func TestHostDirectAllowlist(t *testing.T) {
 				}
 			}
 		case "DESKTOP_ONLY":
-			if len(c.CoreCalls) != 0 || len(c.HostCalls) != 0 {
-				t.Errorf("%s: Desktop-only but calls Core: %v %v", b, c.CoreCalls, c.HostCalls)
+			if len(c.CoreCalls) != 0 || len(c.HostCalls) != 0 || len(c.RuleCalls) != 0 {
+				t.Errorf("%s: Desktop-only but calls Core: %v %v %v", b, c.CoreCalls, c.HostCalls, c.RuleCalls)
+			}
+		case "CORE_RULES":
+			if len(c.CoreCalls) != 0 || len(c.HostCalls) != 0 || len(c.RuleCalls) == 0 {
+				t.Errorf("%s: Core rules only, but calls core=%v host=%v rules=%v", b, c.CoreCalls, c.HostCalls, c.RuleCalls)
 			}
 		}
 		for call := range e.TransitionCalls {

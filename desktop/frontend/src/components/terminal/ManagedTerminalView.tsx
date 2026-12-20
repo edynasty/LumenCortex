@@ -41,10 +41,13 @@ export function ManagedTerminalView({ instance, active, visible, focus, tabbed, 
     let outputFailed = false;
     let size = "";
     let input = Promise.resolve();
+    // Keystrokes typed before the view is attached (the terminal takes the keyboard first) wait here.
+    const early: string[] = [];
     let omitted = false;
 
     const disconnect = (reason: unknown) => {
       ready = false;
+      early.length = 0;
       setDisconnected(String(reason));
     };
     const fit = () => {
@@ -64,10 +67,9 @@ export function ManagedTerminalView({ instance, active, visible, focus, tabbed, 
     };
     fitRef.current = fit;
     focusRef.current = () => terminal.focus();
-    const typing = terminal.onData((data) => {
+    const send = (data: string) => {
       // xterm gives the input in order. Do not race Wails promises for input sequence, coalesce
       // distinct keystrokes, or send the same input again if a response goes missing.
-      if (!ready) return;
       const currentObserver = observer;
       input = input.then(async () => {
         if (detached || !ready || observer !== currentObserver) return;
@@ -77,6 +79,10 @@ export function ManagedTerminalView({ instance, active, visible, focus, tabbed, 
           if (!detached) setInputError(String(reason));
         }
       });
+    };
+    const typing = terminal.onData((data) => {
+      if (ready) send(data);
+      else if (early.length < 256) early.push(data);
     });
     const stopOutput = onManagedTerminalOutput((event) => {
       if (detached || event.id !== id || event.observer !== observer) return;
@@ -108,6 +114,7 @@ export function ManagedTerminalView({ instance, active, visible, focus, tabbed, 
       if (detached || event.id !== id || event.observer !== observer) return;
       exited = true;
       ready = false;
+      early.length = 0;
       offsets.delete(id);
       latest.current.onUpdate(key, { status: "exited", exitCode: event.code, error: "" });
     });
@@ -145,6 +152,7 @@ export function ManagedTerminalView({ instance, active, visible, focus, tabbed, 
       }
       if (!exited && !outputFailed) {
         ready = true;
+        for (const data of early.splice(0)) send(data);
         latest.current.onUpdate(key, { status: "running", error: "" });
         fit();
       }

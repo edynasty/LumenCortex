@@ -1,5 +1,5 @@
 import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
-import { onRuntimeEvent } from "../../lib/bridge";
+import { bridge, onRuntimeEvent } from "../../lib/bridge";
 import type { RuntimeEvent, WorkspaceState } from "../../types";
 import { currentWorkspaceGeneration, readWorkspace } from "./useWorkspaceController";
 
@@ -26,6 +26,12 @@ export function useRuntimeEvents({
   handleSessionRuntimeEvent,
 }: Options) {
   const [buffer, setBuffer] = useState<{ generation?: number; events: RuntimeEvent[] }>({ events: [] });
+
+  // The daemon streams one session's events, so the window watches the thread it shows. The next watch
+  // replaces the previous one in the backend; no cleanup stop, which could land after the replacement.
+  useEffect(() => {
+    void bridge.watchSessionEvents(selectedSessionId).catch(() => undefined);
+  }, [selectedSessionId, workspaceGeneration]);
 
   useEffect(() => onRuntimeEvent((event) => {
     const currentGeneration = workspaceGeneration === undefined ? undefined : currentWorkspaceGeneration(setWorkspaceState) ?? workspaceGeneration;

@@ -230,13 +230,6 @@ func (m *terminalManager) CloseAll() {
 	}
 }
 
-// desktopOwnedPTYs counts live PTYs registered in this Desktop process, never daemon terminals.
-func (m *terminalManager) desktopOwnedPTYs() int {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return len(m.sessions)
-}
-
 type terminalObservation struct {
 	ownerGen uint64
 	token    string

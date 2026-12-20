@@ -2,15 +2,11 @@ package backend
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
-	"time"
-	"unicode/utf8"
 
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/hostapi"
@@ -48,7 +44,7 @@ func findAgent(t *testing.T, catalog AgentCatalog, id string) AgentEntry {
 // eligibility for a conversation and the digest that identifies its definition.
 func TestAgentsListsTheCoreCatalog(t *testing.T) {
 	useCatalogDir(t)
-	r := New()
+	r := newTestRuntime(t)
 	t.Cleanup(func() { r.Close() })
 
 	catalog, err := r.Agents()
@@ -78,7 +74,7 @@ func TestAgentsListsTheCoreCatalog(t *testing.T) {
 // A custom agent is written whole; a built-in accepts only instructions, effort and models.
 func TestSaveAgentCreatesAndUpdates(t *testing.T) {
 	configPath := useCatalogDir(t)
-	r := New()
+	r := newTestRuntime(t)
 	t.Cleanup(func() { r.Close() })
 
 	catalog, err := r.Agents()
@@ -103,7 +99,7 @@ func TestSaveAgentCreatesAndUpdates(t *testing.T) {
 	}
 
 	// The catalog is the file: a second Runtime sees it.
-	reopened := New()
+	reopened := newTestRuntime(t)
 	t.Cleanup(func() { reopened.Close() })
 	other, err := reopened.Agents()
 	if err != nil || len(other.Agents) != 5 || findAgent(t, other, "code-reviewer").Instructions != "Lead with the risk." {
@@ -142,7 +138,7 @@ func TestSaveAgentCreatesAndUpdates(t *testing.T) {
 
 func TestSaveAgentRefusesBuiltinFixedFields(t *testing.T) {
 	useCatalogDir(t)
-	r := New()
+	r := newTestRuntime(t)
 	t.Cleanup(func() { r.Close() })
 	catalog, err := r.Agents()
 	if err != nil {
@@ -170,7 +166,7 @@ func TestSaveAgentRefusesBuiltinFixedFields(t *testing.T) {
 // Nothing is written on a stale digest or an invalid agent: the file keeps its exact bytes.
 func TestSaveAgentWritesNothingOnStaleDigestOrInvalidAgent(t *testing.T) {
 	configPath := useCatalogDir(t)
-	r := New()
+	r := newTestRuntime(t)
 	t.Cleanup(func() { r.Close() })
 	catalog, err := r.Agents()
 	if err != nil {
@@ -181,7 +177,7 @@ func TestSaveAgentWritesNothingOnStaleDigestOrInvalidAgent(t *testing.T) {
 	if _, err := r.SaveAgent("sha256:stale", AgentEntry{Name: "Nope"}); !errors.Is(err, config.ErrConflict) {
 		t.Fatalf("stale digest err = %v, want ErrConflict", err)
 	}
-	if _, err := r.DeleteAgent("sha256:stale", "ask"); !errors.Is(err, config.ErrConflict) {
+	if _, err := r.DeleteAgent("sha256:stale", "worker-custom"); !errors.Is(err, config.ErrConflict) {
 		t.Fatalf("delete stale digest err = %v, want ErrConflict", err)
 	}
 
@@ -210,7 +206,7 @@ func TestSaveAgentWritesNothingOnStaleDigestOrInvalidAgent(t *testing.T) {
 // Core refuses a model the merged catalog does not have, so a save naming one is refused too.
 func TestSaveAgentRefusesUnknownCatalogModel(t *testing.T) {
 	useCatalogDir(t)
-	r := New()
+	r := newTestRuntime(t)
 	t.Cleanup(func() { r.Close() })
 	catalog, err := r.Agents()
 	if err != nil {
@@ -220,11 +216,16 @@ func TestSaveAgentRefusesUnknownCatalogModel(t *testing.T) {
 	if !errors.Is(err, config.ErrInvalidConfig) {
 		t.Fatalf("err = %v, want ErrInvalidConfig", err)
 	}
+	// Nothing was written: the daemon still reads the same catalog.
+	again, err := r.Agents()
+	if err != nil || again.GlobalDigest != catalog.GlobalDigest {
+		t.Fatalf("after the refusal: digest %q -> %q, %v", catalog.GlobalDigest, again.GlobalDigest, err)
+	}
 }
 
 func TestSaveAgentEnforcesTheCustomLimit(t *testing.T) {
 	useCatalogDir(t)
-	r := New()
+	r := newTestRuntime(t)
 	t.Cleanup(func() { r.Close() })
 	catalog, err := r.Agents()
 	if err != nil {
@@ -243,7 +244,7 @@ func TestSaveAgentEnforcesTheCustomLimit(t *testing.T) {
 
 func TestDeleteAgentRemovesOnlyCustomAgents(t *testing.T) {
 	useCatalogDir(t)
-	r := New()
+	r := newTestRuntime(t)
 	t.Cleanup(func() { r.Close() })
 	catalog, err := r.Agents()
 	if err != nil {
@@ -290,394 +291,22 @@ func findAgentOpt(catalog AgentCatalog, id string) (AgentEntry, bool) {
 	return AgentEntry{}, false
 }
 
-// The one-time import of the retired agents.json: custom profiles become custom agents, built-in
-// profiles become overrides, a model outside the catalog is dropped with a warning, and the file is
-// renamed rather than deleted. A second run is a no-op.
-func TestLegacyAgentProfilesImport(t *testing.T) {
-	configPath := useCatalogDir(t)
-	r := New()
-	t.Cleanup(func() { r.Close() })
-	legacyPath := filepath.Join(filepath.Dir(configPath), legacyAgentProfilesFileName)
-	writeFile(t, legacyPath, `{
-  "version": 1,
-  "profiles": [
-    {"id": "ask", "name": "Ask", "base": "ask", "instructions": "Answer briefly.", "modelRef": "test/b", "effort": "low", "policy": "read-only", "builtin": true},
-    {"id": "agent", "name": "Agent", "base": "agent", "instructions": "Act carefully.", "policy": "full", "builtin": true},
-    {"id": "profile-1", "name": "Code reviewer", "description": "Reads diffs.", "base": "ask", "instructions": "Lead with the risk.", "modelRef": "test/a", "effort": "high", "policy": "full"},
-    {"id": "profile-2", "name": "Planner", "base": "agent", "instructions": "Plan first.", "modelRef": "gone/model", "policy": "workspace"}
-  ]
-}`)
-
-	catalog, err := r.Agents()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if catalog.Import == nil || !catalog.Import.Imported || catalog.Import.Custom != 2 {
-		t.Fatalf("import = %+v", catalog.Import)
-	}
-	if len(catalog.Import.BuiltinOverrides) != 2 || catalog.Import.RenamedTo != legacyPath+".imported" {
-		t.Fatalf("import = %+v", catalog.Import)
-	}
-	if !strings.Contains(strings.Join(catalog.Import.Warnings, "\n"), "gone/model") {
-		t.Fatalf("warnings = %v", catalog.Import.Warnings)
-	}
-
-	reviewer := findAgent(t, catalog, "code-reviewer")
-	if reviewer.Builtin || reviewer.Policy != "read-only" || reviewer.Delegation != "none" ||
-		reviewer.Instructions != "Lead with the risk." || reviewer.Effort != "high" ||
-		len(reviewer.Models) != 1 || reviewer.Models[0].Model != "test/a" || reviewer.Models[0].Effort != "high" {
-		t.Fatalf("reviewer = %+v", reviewer)
-	}
-	// base=agent caps nothing, and the unknown model is dropped: the agent inherits the default list.
-	planner := findAgent(t, catalog, "planner")
-	if planner.Policy != "full" || planner.Delegation != "isolated" || planner.Models != nil {
-		t.Fatalf("planner = %+v", planner)
-	}
-	// The legacy `policy` default is dropped (D6); the built-in overrides keep instructions only.
-	ask := findAgent(t, catalog, "ask")
-	if ask.Instructions != "Answer briefly." || ask.Policy != "read-only" || len(ask.Models) != 1 || ask.Effort != "low" {
-		t.Fatalf("ask = %+v", ask)
-	}
-
-	// The file is renamed, never deleted, and the catalog was written once.
-	if _, err := os.Stat(legacyPath); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("agents.json still exists: %v", err)
-	}
-	if _, err := os.Stat(legacyPath + ".imported"); err != nil {
-		t.Fatalf("backup missing: %v", err)
-	}
-	saved, err := config.ReadDocument(configPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(saved.File.Agents) != 4 {
-		t.Fatalf("written agents = %+v", saved.File.Agents)
-	}
-
-	// A second read imports nothing and reports the recorded outcome.
-	again, err := r.Agents()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if again.Import == nil || again.Import.Imported || !again.Import.AlreadyImported || len(again.Agents) != len(catalog.Agents) {
-		t.Fatalf("second import = %+v", again.Import)
-	}
-	if again.Warning == "" {
-		t.Fatal("the recorded import warnings are not surfaced")
-	}
-}
-
-// Colliding names get a suffix instead of being dropped, and entries beyond Core's limit are
-// reported rather than lost.
-func TestLegacyAgentProfilesImportSuffixesNamesAndReportsTheOverLimit(t *testing.T) {
-	configPath := useCatalogDir(t)
-	r := New()
-	t.Cleanup(func() { r.Close() })
-	profiles := []map[string]any{
-		{"id": "profile-1", "name": "Reviewer", "base": "agent"},
-		{"id": "profile-2", "name": "reviewer", "base": "agent"},
-	}
-	for i := 3; i <= 20; i++ {
-		profiles = append(profiles, map[string]any{"id": "profile-" + string(rune('a'+i)), "name": "Filler " + string(rune('a'+i)), "base": "agent"})
-	}
-	raw, err := json.Marshal(map[string]any{"version": 1, "profiles": profiles})
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeFile(t, filepath.Join(filepath.Dir(configPath), legacyAgentProfilesFileName), string(raw))
-
-	catalog, err := r.Agents()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if catalog.Import.Skipped == 0 || !strings.Contains(strings.Join(catalog.Import.Warnings, "\n"), "not imported") {
-		t.Fatalf("over-limit entries were not reported: %+v", catalog.Import)
-	}
-	if catalog.Import.Custom != config.MaxCustomAgents {
-		t.Fatalf("custom = %d, want %d", catalog.Import.Custom, config.MaxCustomAgents)
-	}
-	names := map[string]bool{}
-	for _, agent := range catalog.Agents {
-		if agent.Builtin {
-			continue
-		}
-		if names[strings.ToLower(agent.Name)] {
-			t.Fatalf("duplicate name %q in %v", agent.Name, agentIDs(catalog))
-		}
-		names[strings.ToLower(agent.Name)] = true
-	}
-	if !names["reviewer"] || !names["reviewer (2)"] {
-		t.Fatalf("colliding names were not suffixed: %v", names)
-	}
-}
-
-// A corrupt legacy file is left exactly as it was, the catalog still loads, and the result never
-// claims an import that did not happen.
-func TestLegacyAgentProfilesCorruptFileIsLeftAlone(t *testing.T) {
-	configPath := useCatalogDir(t)
-	r := New()
-	t.Cleanup(func() { r.Close() })
-	legacyPath := filepath.Join(filepath.Dir(configPath), legacyAgentProfilesFileName)
-	writeFile(t, legacyPath, "{not a catalog")
-
-	catalog, err := r.Agents()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(catalog.Agents) != 4 || catalog.Import == nil || len(catalog.Import.Warnings) == 0 {
-		t.Fatalf("catalog = %v import = %+v", agentIDs(catalog), catalog.Import)
-	}
-	if catalog.Import.Imported || catalog.Import.AlreadyImported {
-		t.Fatalf("a corrupt file was reported as imported: %+v", catalog.Import)
-	}
-	if !strings.Contains(catalog.Warning, "not a v1 profile catalog") {
-		t.Fatalf("warning = %q", catalog.Warning)
-	}
-	if got := readFile(t, legacyPath); got != "{not a catalog" {
-		t.Fatalf("the corrupt file was rewritten: %s", got)
-	}
-}
-
-// A file over the read bound is reported the same way: not imported, with the reason, and untouched.
-func TestLegacyAgentProfilesOversizedFileIsReported(t *testing.T) {
-	configPath := useCatalogDir(t)
-	r := New()
-	t.Cleanup(func() { r.Close() })
-	legacyPath := filepath.Join(filepath.Dir(configPath), legacyAgentProfilesFileName)
-	writeFile(t, legacyPath, strings.Repeat("x", maxLegacyProfilesFileBytes+1))
-
-	catalog, err := r.Agents()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(catalog.Agents) != 4 {
-		t.Fatalf("catalog = %v", agentIDs(catalog))
-	}
-	if catalog.Import == nil || catalog.Import.Imported || len(catalog.Import.Warnings) == 0 {
-		t.Fatalf("import = %+v", catalog.Import)
-	}
-	if !strings.Contains(catalog.Warning, "larger than") {
-		t.Fatalf("warning = %q", catalog.Warning)
-	}
-	if got := len(readFile(t, legacyPath)); got != maxLegacyProfilesFileBytes+1 {
-		t.Fatalf("the oversized file changed: %d bytes", got)
-	}
-}
-
-// A legacy name that a built-in (or the workspace) already holds is suffixed: importing it as is
-// would make every later config.Load fail on the duplicate name.
-func TestLegacyAgentProfilesImportSuffixesBuiltinAndWorkspaceNames(t *testing.T) {
-	configPath := useCatalogDir(t)
-	workspace := canonicalDir(t)
-	// The workspace is trusted, so its agent name takes part in the merged catalog.
-	writeFile(t, filepath.Join(workspace, config.FileName), `{"agents": {"local-helper": {"name": "Local helper", "description": "Reads.", "use": "conversation"}}}`)
-	r := openRuntime(t, workspace)
-	state, err := r.ConfigState()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := r.TrustWorkspace(state.GlobalDigest); err != nil {
-		t.Fatal(err)
-	}
-	writeFile(t, filepath.Join(filepath.Dir(configPath), legacyAgentProfilesFileName), `{
-  "version": 1,
-  "profiles": [
-    {"id": "p1", "name": "Explore", "base": "agent"},
-    {"id": "p2", "name": "Worker", "base": "agent"},
-    {"id": "p3", "name": "local helper", "base": "agent"}
-  ]
-}`)
-
-	catalog, err := r.Agents()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if catalog.Import == nil || !catalog.Import.Imported || catalog.Import.Custom != 3 {
-		t.Fatalf("import = %+v", catalog.Import)
-	}
-	names := map[string]bool{}
-	for _, agent := range catalog.Agents {
-		names[strings.ToLower(agent.Name)] = true
-	}
-	for _, want := range []string{"explore (2)", "worker (2)", "local helper (2)"} {
-		if !names[want] {
-			t.Fatalf("missing %q in %v", want, names)
-		}
-	}
-	// The file loads on its own too: no duplicate name is left behind.
-	if _, err := config.Load(workspace); err != nil {
-		t.Fatalf("load after import: %v", err)
-	}
-}
-
-// The retired store counted characters; Core counts bytes. A long CJK description is clipped on a
-// UTF-8 boundary with a warning instead of failing the save and blocking the whole import.
-func TestLegacyAgentProfilesImportClipsDescriptionToBytes(t *testing.T) {
-	configPath := useCatalogDir(t)
-	r := New()
-	t.Cleanup(func() { r.Close() })
-	writeFile(t, filepath.Join(filepath.Dir(configPath), legacyAgentProfilesFileName), `{
-  "version": 1,
-  "profiles": [
-    {"id": "p1", "name": "Researcher", "description": "`+strings.Repeat("描", 100)+`", "base": "agent"},
-    {"id": "p2", "name": "Planner", "description": "Plans.", "base": "agent"}
-  ]
-}`)
-
-	catalog, err := r.Agents()
-	if err != nil {
-		t.Fatalf("a long description blocked the import: %v", err)
-	}
-	researcher := findAgent(t, catalog, "researcher")
-	if len(researcher.Description) > config.MaxAgentDescriptionSize {
-		t.Fatalf("description is %d bytes", len(researcher.Description))
-	}
-	if !utf8.ValidString(researcher.Description) {
-		t.Fatal("the clip split a rune")
-	}
-	// The other profile still came through: one bad field never blocks the rest.
-	if findAgent(t, catalog, "planner").Description != "Plans." {
-		t.Fatalf("planner = %+v", findAgent(t, catalog, "planner"))
-	}
-	if !strings.Contains(strings.Join(catalog.Import.Warnings, "\n"), "description was shortened") {
-		t.Fatalf("warnings = %v", catalog.Import.Warnings)
-	}
-}
-
-// A failed rename (or a process that stopped between the save and the rename) must not import the
-// same profiles again: the record gates the import, not the file's existence.
-func TestLegacyAgentProfilesImportRunsOnceWhenTheRenameFails(t *testing.T) {
-	configPath := useCatalogDir(t)
-	r := New()
-	t.Cleanup(func() { r.Close() })
-	legacyPath := filepath.Join(filepath.Dir(configPath), legacyAgentProfilesFileName)
-	writeFile(t, legacyPath, `{"version": 1, "profiles": [{"id": "p1", "name": "Planner", "base": "agent"}]}`)
-
-	original := renameLegacyProfiles
-	t.Cleanup(func() { renameLegacyProfiles = original })
-	renameLegacyProfiles = func(string) (string, error) { return "", errors.New("permission denied") }
-
-	first, err := r.Agents()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !first.Import.Imported || first.Import.Custom != 1 {
-		t.Fatalf("first import = %+v", first.Import)
-	}
-	if !strings.Contains(strings.Join(first.Import.Warnings, "\n"), "could not be renamed") {
-		t.Fatalf("warnings = %v", first.Import.Warnings)
-	}
-	if _, err := os.Stat(legacyPath); err != nil {
-		t.Fatalf("the file should be left as a backup: %v", err)
-	}
-
-	renameLegacyProfiles = original
-	second, err := r.Agents()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if second.Import == nil || second.Import.Imported || !second.Import.AlreadyImported {
-		t.Fatalf("second import = %+v", second.Import)
-	}
-	custom := 0
-	for _, agent := range second.Agents {
-		if agent.Builtin {
-			continue
-		}
-		custom++
-		if strings.Contains(agent.Name, "(2)") {
-			t.Fatalf("the import ran twice: %v", agentIDs(second))
-		}
-	}
-	if custom != 1 {
-		t.Fatalf("custom agents = %d, want 1 (%v)", custom, agentIDs(second))
-	}
-}
-
-// The one-time notice is dismissed in the record, not by deleting it: what the import did stays
-// readable, a record written before the field existed reads as not dismissed, and a second dismiss
-// changes nothing.
-func TestDismissAgentImportRecordsTheNoticeAndKeepsTheRecord(t *testing.T) {
-	configPath := useCatalogDir(t)
-	r := New()
-	t.Cleanup(func() { r.Close() })
-	legacyPath := filepath.Join(filepath.Dir(configPath), legacyAgentProfilesFileName)
-	writeFile(t, legacyPath, `{"version": 1, "profiles": [{"id": "p1", "name": "Planner", "base": "agent"}]}`)
-
-	first, err := r.Agents()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if first.Import == nil || first.Import.DismissedAt != "" || first.Import.Custom != 1 {
-		t.Fatalf("first import = %+v", first.Import)
-	}
-
-	dismissed, err := r.DismissAgentImport()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if dismissed.Import == nil || dismissed.Import.DismissedAt == "" {
-		t.Fatalf("dismissed import = %+v", dismissed.Import)
-	}
-	// Everything else the record said survives, so the file still explains what the import did.
-	if !dismissed.Import.AlreadyImported || dismissed.Import.Custom != 1 || dismissed.Import.RenamedTo != legacyPath+".imported" {
-		t.Fatalf("dismissed import = %+v", dismissed.Import)
-	}
-	stamp := dismissed.Import.DismissedAt
-	if _, err := time.Parse(time.RFC3339, stamp); err != nil {
-		t.Fatalf("dismissedAt = %q: %v", stamp, err)
-	}
-
-	// A later read reports the dismissal, and dismissing again keeps the first stamp.
-	again, err := r.Agents()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if again.Import == nil || again.Import.DismissedAt != stamp {
-		t.Fatalf("second read = %+v", again.Import)
-	}
-	twice, err := r.DismissAgentImport()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if twice.Import == nil || twice.Import.DismissedAt != stamp {
-		t.Fatalf("second dismiss = %+v", twice.Import)
-	}
-}
-
-// A record written before dismissedAt existed is not dismissed, and a dismissal does not need one.
-func TestDismissAgentImportReadsOldRecordsAndNeedsARecord(t *testing.T) {
-	configPath := useCatalogDir(t)
-	r := New()
-	t.Cleanup(func() { r.Close() })
-	recordPath := filepath.Join(filepath.Dir(configPath), agentImportRecordFileName)
-
-	// No record at all: nothing to dismiss, and no file is created.
-	empty, err := r.DismissAgentImport()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if empty.Import != nil {
-		t.Fatalf("import = %+v, want none", empty.Import)
-	}
-	if _, err := os.Stat(recordPath); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("dismissing without a record wrote %s: %v", recordPath, err)
-	}
-
-	writeFile(t, recordPath, `{"imported": false, "alreadyImported": true, "custom": 0, "builtinOverrides": null, "skipped": 0, "warnings": null}`)
-	catalog, err := r.Agents()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if catalog.Import == nil || catalog.Import.DismissedAt != "" || !catalog.Import.AlreadyImported {
-		t.Fatalf("old record = %+v", catalog.Import)
-	}
-	dismissed, err := r.DismissAgentImport()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if dismissed.Import == nil || dismissed.Import.DismissedAt == "" || !dismissed.Import.AlreadyImported {
-		t.Fatalf("dismissed = %+v", dismissed.Import)
+// Legacy agent import, dismissal, subagent-model migration, and provider model discovery/test
+// have no Host RPC in the daemon-only backend and return typed NOT_SUPPORTED.
+func TestDaemonUnsupportedAgentAndProviderBindings(t *testing.T) {
+	r := newTestRuntime(t)
+	t.Cleanup(func() { _ = r.Close() })
+	if _, err := r.DismissAgentImport(); !isHostCode(err, hostapi.CodeNotSupported) {
+		t.Fatalf("DismissAgentImport: %v, want NOT_SUPPORTED", err)
+	}
+	if _, err := r.MigrateSubagentModel(); !isHostCode(err, hostapi.CodeNotSupported) {
+		t.Fatalf("MigrateSubagentModel: %v, want NOT_SUPPORTED", err)
+	}
+	if _, err := r.DiscoverProviderModels("test"); !isHostCode(err, hostapi.CodeNotSupported) {
+		t.Fatalf("DiscoverProviderModels: %v, want NOT_SUPPORTED", err)
+	}
+	if _, err := r.TestProviderConnection("test"); !isHostCode(err, hostapi.CodeNotSupported) {
+		t.Fatalf("TestProviderConnection: %v, want NOT_SUPPORTED", err)
 	}
 }
 
@@ -685,7 +314,7 @@ func TestDismissAgentImportReadsOldRecordsAndNeedsARecord(t *testing.T) {
 // read-only or workspace, and needs a description. A save round-trips.
 func TestSaveAgentBothUseClearsDelegation(t *testing.T) {
 	configPath := useCatalogDir(t)
-	r := New()
+	r := newTestRuntime(t)
 	t.Cleanup(func() { r.Close() })
 	catalog, err := r.Agents()
 	if err != nil {
@@ -723,78 +352,6 @@ func TestSaveAgentBothUseClearsDelegation(t *testing.T) {
 		if _, err := r.SaveAgent(saved.GlobalDigest, entry); !errors.Is(err, ErrInvalidAgent) {
 			t.Fatalf("%q err = %v, want ErrInvalidAgent", entry.Name, err)
 		}
-	}
-}
-
-// The one-click repair behind config.ErrSubagentModelRetired rewrites the global and the workspace
-// file, then the configuration loads again.
-func TestMigrateSubagentModelRepairsBothFiles(t *testing.T) {
-	configPath := useCatalogDir(t)
-	workspace := canonicalDir(t)
-	globalRaw := readFile(t, configPath)
-	writeFile(t, configPath, strings.Replace(globalRaw, `"model": "test/a",`, `"model": "test/a", "subagentModel": "test/b",`, 1))
-	writeFile(t, filepath.Join(workspace, config.FileName), `{"subagentModel": "test/b"}`)
-
-	r := openRuntime(t, workspace)
-	if _, err := r.ConfigState(); !errors.Is(err, config.ErrSubagentModelRetired) {
-		t.Fatalf("load err = %v, want ErrSubagentModelRetired", err)
-	}
-	migration, err := r.MigrateSubagentModel()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !migration.GlobalChanged || !migration.WorkspaceChanged {
-		t.Fatalf("migration = %+v", migration)
-	}
-	state, err := r.ConfigState()
-	if err != nil {
-		t.Fatalf("load after migration: %v", err)
-	}
-	if state.Model != "test/a" {
-		t.Fatalf("state = %+v", state)
-	}
-	saved, err := config.ReadDocument(configPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, id := range []string{config.AgentExplore, config.AgentWorker} {
-		if models := saved.File.Agents[id].Models; len(models) != 1 || models[0].Model != "test/b" {
-			t.Fatalf("agents.%s.models = %+v", id, models)
-		}
-	}
-	// A second click changes nothing.
-	again, err := r.MigrateSubagentModel()
-	if err != nil || again.GlobalChanged || again.WorkspaceChanged {
-		t.Fatalf("second migration = %+v err=%v", again, err)
-	}
-}
-
-// The bridge names the agent and sends the user's grant; it never caps on its own, and it never
-// sends instructions or a mode (ADR-0009).
-func TestAgentOptionsForNamesTheAgentAndKeepsTheGrant(t *testing.T) {
-	cases := []struct {
-		name       string
-		cfg        AgentConfig
-		wantPolicy string
-		wantDel    string
-	}{
-		{"the user's grant is passed unchanged", AgentConfig{Agent: "ask", Policy: "full", Delegation: "isolated"}, "full", "isolated"},
-		{"an empty policy still defaults to read-only", AgentConfig{Agent: "agent"}, "read-only", ""},
-		{"a propose grant survives", AgentConfig{Agent: "code-reviewer", Policy: "workspace", Delegation: "propose"}, "workspace", "propose"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			opts := agentOptionsFor(tc.cfg, nil, "")
-			if opts.Agent != strings.TrimSpace(tc.cfg.Agent) {
-				t.Fatalf("agent = %q, want %q", opts.Agent, tc.cfg.Agent)
-			}
-			if opts.Policy != tc.wantPolicy || opts.Delegation != tc.wantDel {
-				t.Fatalf("policy/delegation = %q/%q, want %q/%q", opts.Policy, opts.Delegation, tc.wantPolicy, tc.wantDel)
-			}
-			if !opts.Interactive {
-				t.Fatal("a Desktop turn is always interactive (ADR-0006 D3)")
-			}
-		})
 	}
 }
 
@@ -872,7 +429,7 @@ func TestAgentPresetsUseCoreDefinitionsAndOMPRoles(t *testing.T) {
     - test/b:xhigh
   smol: test/b:low
 `)
-	r := New()
+	r := newTestRuntime(t)
 	t.Cleanup(func() { r.Close() })
 
 	presets, err := r.AgentPresets()
@@ -925,7 +482,7 @@ func TestAgentPresetsUseCoreDefinitionsAndOMPRoles(t *testing.T) {
 func TestAgentPresetsWithoutOMPConfigInheritModels(t *testing.T) {
 	useCatalogDir(t)
 	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
-	r := New()
+	r := newTestRuntime(t)
 	t.Cleanup(func() { r.Close() })
 
 	presets, err := r.AgentPresets()

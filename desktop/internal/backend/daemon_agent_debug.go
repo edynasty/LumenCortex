@@ -53,9 +53,6 @@ const agentDebugWatchWait = 20 * time.Second
 // r.mu is held only to capture the attachment: a release or switch closes the adapter and so the
 // stream, and a waiting watch never holds up OpenWorkspace.
 func (r *Runtime) WatchAgentDebug(ctx context.Context, sessionID, runID, afterRevision string) (AgentDebugWatchBatch, error) {
-	if !r.daemonRequested {
-		return AgentDebugWatchBatch{Items: []AgentDebugWatchItem{}, Unavailable: true}, nil
-	}
 	h, attachment, err := r.daemonAgentDebugHost()
 	if err != nil {
 		return AgentDebugWatchBatch{}, err
@@ -201,60 +198,38 @@ func (r *Runtime) daemonAgentDebugHost() (*hostAdapter, daemonAttachment, error)
 }
 
 func (r *Runtime) AgentDebugSnapshot(ctx context.Context, id string) (AgentDebugSnapshot, error) {
-	if r.daemonRequested {
-		h, attachment, err := r.daemonAgentDebugHost()
-		if err != nil {
-			return AgentDebugSnapshot{}, err
-		}
-		if err := h.supported(hostapi.CapAgentDebugRead); err != nil {
-			return AgentDebugSnapshot{}, err
-		}
-		view, err := h.client.DebugAgentSnapshot(ctx, hostapi.DebugAgentSnapshotRequest{Scope: h.client.Session(id), AttachmentID: attachment.AttachmentID})
-		if err != nil {
-			return AgentDebugSnapshot{}, err
-		}
-		return daemonDebugSnapshot(view), nil
-	}
-	e, err := r.currentEngine()
+	h, attachment, err := r.daemonAgentDebugHost()
 	if err != nil {
 		return AgentDebugSnapshot{}, err
 	}
-	core, err := e.AgentDebugSnapshot(ctx, id)
+	if err := h.supported(hostapi.CapAgentDebugRead); err != nil {
+		return AgentDebugSnapshot{}, err
+	}
+	view, err := h.client.DebugAgentSnapshot(ctx, hostapi.DebugAgentSnapshotRequest{Scope: h.client.Session(id), AttachmentID: attachment.AttachmentID})
 	if err != nil {
 		return AgentDebugSnapshot{}, err
 	}
-	return agentDebugSnapshotFromCore(core), nil
+	return daemonDebugSnapshot(view), nil
 }
 
 func (r *Runtime) ControlAgentDebug(ctx context.Context, command AgentDebugCommand) (AgentDebugSnapshot, error) {
-	if r.daemonRequested {
-		h, attachment, err := r.daemonAgentDebugHost()
-		if err != nil {
-			return AgentDebugSnapshot{}, err
-		}
-		if err := h.supported(hostapi.CapAgentDebugControl); err != nil {
-			return AgentDebugSnapshot{}, err
-		}
-		if command.Action == "close" {
-			return AgentDebugSnapshot{}, hostapi.NewError(hostapi.CodeInvalidArgument, "")
-		}
-		specs := make([]hostapi.AgentDebugBreakpointSpec, len(command.Breakpoints))
-		for i, b := range command.Breakpoints {
-			specs[i] = hostapi.AgentDebugBreakpointSpec{ID: b.ID, Event: b.Event, Enabled: b.Enabled, Once: b.Once, Tool: b.Tool, Agent: b.Agent, Conditions: b.Conditions}
-		}
-		view, _, err := h.client.DebugAgentControl(ctx, h.command("agent-debug-control"), hostapi.DebugAgentControlRequest{Scope: h.client.Session(command.SessionID), AttachmentID: attachment.AttachmentID, RunID: command.RunID, Revision: strconv.FormatUint(command.Revision, 10), Action: command.Action, Breakpoints: specs})
-		if err != nil {
-			return AgentDebugSnapshot{}, err
-		}
-		return daemonDebugSnapshot(view), nil
-	}
-	e, err := r.currentEngine()
+	h, attachment, err := r.daemonAgentDebugHost()
 	if err != nil {
 		return AgentDebugSnapshot{}, err
 	}
-	result, err := e.ControlAgentDebug(ctx, command)
+	if err := h.supported(hostapi.CapAgentDebugControl); err != nil {
+		return AgentDebugSnapshot{}, err
+	}
+	if command.Action == "close" {
+		return AgentDebugSnapshot{}, hostapi.NewError(hostapi.CodeInvalidArgument, "")
+	}
+	specs := make([]hostapi.AgentDebugBreakpointSpec, len(command.Breakpoints))
+	for i, b := range command.Breakpoints {
+		specs[i] = hostapi.AgentDebugBreakpointSpec{ID: b.ID, Event: b.Event, Enabled: b.Enabled, Once: b.Once, Tool: b.Tool, Agent: b.Agent, Conditions: b.Conditions}
+	}
+	view, _, err := h.client.DebugAgentControl(ctx, h.command("agent-debug-control"), hostapi.DebugAgentControlRequest{Scope: h.client.Session(command.SessionID), AttachmentID: attachment.AttachmentID, RunID: command.RunID, Revision: strconv.FormatUint(command.Revision, 10), Action: command.Action, Breakpoints: specs})
 	if err != nil {
 		return AgentDebugSnapshot{}, err
 	}
-	return agentDebugSnapshotFromCore(result), nil
+	return daemonDebugSnapshot(view), nil
 }

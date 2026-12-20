@@ -40,11 +40,8 @@ func legacyMCPScope(scope string) string {
 	return scope
 }
 
-// MCPConfigScopeView returns nil only in Embedded, where the pane uses the unchanged bindings.
+// MCPConfigScopeView reads one MCP configuration scope through the daemon.
 func (r *Runtime) MCPConfigScopeView(ctx context.Context, scope string) (*DaemonMCPScopeView, error) {
-	if !r.daemonRequested {
-		return nil, nil
-	}
 	h, att, err := r.daemonHost()
 	if err != nil {
 		return nil, err

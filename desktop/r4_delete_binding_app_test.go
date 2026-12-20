@@ -28,7 +28,7 @@ func TestR4AppBoundaryEnforcesDeleteRemoveBinding(t *testing.T) {
 	wsA := t.TempDir()
 	wsB := t.TempDir()
 
-	app := NewApp()
+	app := newTestApp(t)
 	t.Cleanup(func() { app.shutdown(t.Context()) })
 
 	// 1. Open A and create session S.

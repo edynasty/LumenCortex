@@ -2,9 +2,6 @@ package backend
 
 import (
 	"context"
-	"path"
-	"path/filepath"
-	"strings"
 
 	"github.com/edynasty/LumenCortex/hostapi"
 	lcx "github.com/edynasty/LumenCortex/runtime"
@@ -123,17 +120,21 @@ func (h *hostAdapter) worktreeInspection(ctx context.Context, sessionID string) 
 	if err != nil {
 		return WorktreeInspection{}, err
 	}
-	v := view.Inspection
-	if v == nil {
+	if view.Inspection == nil {
 		return WorktreeInspection{}, missingInspection("inspection")
 	}
-	return WorktreeInspection{Incomplete: view.Incomplete, WorktreeInspection: lcx.WorktreeInspection{
+	return inspectionFromHost(sessionID, view.Inspection, view.Incomplete), nil
+}
+
+// inspectionFromHost maps the Host's worktree inspection.
+func inspectionFromHost(sessionID string, v *hostapi.WP8WorktreeInspection, incomplete bool) WorktreeInspection {
+	return WorktreeInspection{Incomplete: incomplete, WorktreeInspection: lcx.WorktreeInspection{
 		SessionID: sessionID, RuntimeKind: v.RuntimeKind, Role: v.Role, Owner: v.Owner,
 		Branch: v.Branch, CheckoutIdentity: v.CheckoutIdentity, Exists: wp8True(v.Exists),
 		Registered: wp8True(v.Registered), BranchExists: wp8True(v.BranchExists), Head: v.Head,
 		TargetHead: v.TargetHead, DirtyFiles: v.DirtyFiles, IgnoredFiles: v.IgnoredFiles,
 		StatusDigest: v.StatusDigest, TreeWitness: v.TreeWitness, UnappliedCommits: v.UnappliedCommits,
-	}}, nil
+	}}
 }
 
 func wp8True(value *bool) bool { return value != nil && *value }
@@ -198,37 +199,4 @@ func (r *Runtime) WorktreeHandoffPlan(ctx context.Context, sessionID string) (Wo
 		TargetFiles: v.TargetFiles, OverlappingFiles: v.OverlappingFiles, SourceDirty: wp8True(v.SourceDirty),
 		TargetDirty: wp8True(v.TargetDirty), CanApply: v.CanApply, BlockedReason: v.BlockedReason,
 	}, nil
-}
-
-// authorizeReveal asks the Host to list the target's parent within scope and returns the listed
-// checkout-relative path ("" for the root). The root is authorized by listing it too, so no target
-// reaches Finder without a Host answer.
-func authorizeReveal(ctx context.Context, h *hostAdapter, scope hostapi.Scope, file string) (string, error) {
-	clean := strings.TrimPrefix(strings.TrimSpace(strings.ReplaceAll(file, "\\", "/")), "/")
-	if clean != "" && (!filepath.IsLocal(filepath.FromSlash(clean)) || path.Clean(clean) != clean) {
-		return "", hostapi.NewError(hostapi.CodeInvalidArgument, "invalid reveal target")
-	}
-	root := clean == "" || clean == "."
-	req := hostapi.WP8FilesInventoryRequest{Scope: scope, Operation: "list", Limit: gitWorktreePageSize}
-	if !root {
-		req.Path = path.Dir(clean)
-	}
-	for {
-		page, err := h.client.WP8FilesInventory(ctx, req)
-		if err != nil {
-			return "", err
-		}
-		if root {
-			return "", nil
-		}
-		for _, item := range page.Items {
-			if item.Path == clean {
-				return item.Path, nil
-			}
-		}
-		if !page.HasMore {
-			return "", hostapi.NewError(hostapi.CodeNotFound, "target is not in the authorized checkout listing")
-		}
-		req.Cursor = page.Next
-	}
 }

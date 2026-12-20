@@ -50,9 +50,24 @@ and `scripts/verify-macos-bundle.sh` fails when the binary and Info.plist disagr
 
 `--version` prints one JSON object: `appVersion`, `commit`, `builtAt`, `coreModule`,
 `coreVersion`, `coreLocal`/`coreLocalPath` (set when the build used a `replace`),
-`coreRuntimeVersion`, `goVersion`, `goos`/`goarch`. `--self-check` additionally opens a Core Engine on a throwaway workspace with an
-isolated `HOME`, reports `Health()` and closes it; it exits non-zero on failure. Neither mode opens
-a window.
+`coreRuntimeVersion`, `goVersion`, `goos`/`goarch`. `--self-check` opens no Core Engine: the app
+reaches Core only through the external lcx-go daemon (DT-08), so the check finds lcx-go the way the
+app does (`LCX_WAVE0_DAEMON`, then `Contents/MacOS/lcx-go` beside the binary, then `PATH`), starts a
+private daemon instance in a fresh short `/tmp` root with an isolated `HOME`, registers a client
+limited to `daemon.detach.v1`, requires `daemon.health` over the Unix socket to answer `ready`, then
+runs `lcx-go daemon stop --confirm`, waits for the daemon process to exit and removes the root. It
+prints the build identity plus a `daemon` object (`executable`, `source`, `serverInstanceId`, `pid`,
+`hostApi`, `state`, `stopped`) and exits non-zero on failure. Neither mode opens a window.
+
+### Bundled daemon
+
+Every bundle ships `Contents/MacOS/lcx-go`, built by `scripts/build-macos.sh` (and the probe and
+candidate builds) from the Core module `go.mod`/`go.sum` lock (`-mod=readonly`, `-trimpath`, cgo on)
+for the bundle's architecture; `universal` compiles arm64 and amd64 separately and joins them with
+`lipo`. It is signed on its own (ad hoc, identifier `com.wails.lumencortex-desktop.lcx-go`) before
+the outer bundle, so `codesign --verify --deep --strict` covers it. Signing stays honest ad hoc
+(`codesign --sign -`): no Developer ID and no notarization are claimed for local builds and
+candidates.
 
 ## 1. Local development build
 
@@ -62,7 +77,9 @@ scripts/build-local-macos.sh           # build against the sibling Core checkout
 ```
 
 Both verify the bundle afterwards: structure, executable, architecture, ad-hoc signature, bundle
-identifier, icon, Info.plist version, the binary's `--version` agreement and `--self-check`. Only a
+identifier, icon, Info.plist version, the companion `Contents/MacOS/lcx-go` (present, executable,
+Mach-O of the requested architecture(s), own signature valid), the binary's `--version` agreement and
+`--self-check` against that bundled daemon. Only a
 bundle that passes replaces `build/local/LumenCortex Desktop.app` (the replaced one moves to
 `build/local/.previous/`); a failed build leaves both untouched.
 
@@ -115,13 +132,15 @@ Verification performed before the artifacts are published into that directory:
 1. bundle structure, executable, architecture and signature (`codesign --verify --deep --strict`);
 2. Info.plist identifier, executable and version, and `iconfile.icns` present;
 3. the bundled binary's `--version` matches the Info.plist version;
-4. `--self-check` opens and closes a Core Engine;
+4. `Contents/MacOS/lcx-go` is present, executable, of the bundle's architecture(s) and validly signed,
+   and `--self-check` starts that bundled daemon, gets a ready `daemon.health` and stops it;
 5. `hdiutil verify` on the DMG;
 6. the DMG mounts read-only, contains an `Applications` symlink and the app inside passes the same
    checks;
 7. `unzip -tq` plus extraction; the extracted app passes the same checks;
-8. launch check: the extracted app is started with an isolated `HOME`, confirmed alive for
-   `LCX_LAUNCH_SECONDS` (default 8), then terminated with `SIGTERM`.
+8. launch check: the extracted app is started with an isolated `HOME` and a private daemon instance
+   (short `/tmp` runtime/state directories), confirmed alive for `LCX_LAUNCH_SECONDS` (default 8),
+   then terminated with `SIGTERM`; the daemon it started is stopped with `lcx-go daemon stop --confirm`.
 
 `manifest.json` records version, commit, `dirty: false`, build mode, architecture, the Core module
 version and whether it is release-pinned, the toolchain, artifact sizes and SHA-256 values,
@@ -168,9 +187,14 @@ is enforced and the tag, build dependencies and release actions have been review
 `scripts/release-check.sh` is source preflight, not a distribution verdict. Release mode rejects
 `--skip-tests`. The `--core-git` option remains only for a non-publishable local pin preflight.
 Public `release-candidate.sh` rejects `--skip-check`, local Core overrides and overlays. It repeats
-the full clean-tag preflight with visual tests. The final app must be the current single-executable
-Wails layout, bundle ID `com.wails.lumencortex-desktop`, Universal 2, exact version, commit and
-matching released Core. Unexpected nested code requires an explicit inside-out signing design.
+the full clean-tag preflight with visual tests. The final app must be the Wails layout plus exactly
+one audited companion, `Contents/MacOS/lcx-go` (the DT-08 daemon), bundle ID
+`com.wails.lumencortex-desktop`, Universal 2 for both executables, exact version, commit and
+matching released Core. Any other nested code requires an explicit inside-out signing design.
+`scripts/release-signing.py` signs the companion first (identifier
+`com.wails.lumencortex-desktop.lcx-go`), then the bundle, verifies both signatures and records the
+companion's path, identifier, architectures and SHA-256 in the `distribution` evidence; every
+packaged copy must carry the same companion digest.
 Signing uses hardened runtime and a secure timestamp, with no added entitlement or deep signing.
 Verification requires the exact Apple Developer ID certificate, Team ID, timestamp and runtime
 flags on both slices. See [Apple distribution signing](https://developer.apple.com/documentation/xcode/creating-distribution-signed-code-for-the-mac/).

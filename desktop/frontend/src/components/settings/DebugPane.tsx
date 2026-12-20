@@ -1,5 +1,5 @@
 /*
- * Settings → Debugging (module-4-debug DESIGN §3.1): one switch of this Mac, "Find this Mac's
+ * Settings → Debugging (module-4-debug DESIGN §3.1): one switch, the daemon's "Find this Mac's
  * debuggers", and the debuggers the open project was built with. Core builds a project's debugger
  * when the project opens, so a change counts from the next open; until then the pane says so and
  * offers to open the project again. LCX_DEBUG_CONFIG, when set, decides instead and the switch is off
@@ -7,7 +7,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { bridge } from "../../lib/bridge";
-import { useDebugDiscovery, useProjectOpens } from "../../lib/debug-discovery";
+import { useProjectOpens } from "../../lib/debug-discovery";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import type { ProgramDebugHost } from "../../lib/program-debug-types";
 import { Button } from "../primitives/Button";
@@ -21,7 +21,6 @@ export function DebugPane({ labels, where, onReopenProject, onError }: {
   onReopenProject?: () => void;
   onError: (message: string) => void;
 }) {
-  const localDiscover = useDebugDiscovery();
   const opens = useProjectOpens();
   const [host, setHost] = useState<ProgramDebugHost | null>(null);
   const [saving, setSaving] = useState(false);
@@ -37,24 +36,21 @@ export function DebugPane({ labels, where, onReopenProject, onError }: {
       (cause) => { if (id === request.current) report.current(String(cause)); },
     );
     return () => { request.current++; };
-  }, [localDiscover, opens, where.workspace, refresh]);
+  }, [opens, where.workspace, refresh]);
 
-  const discover = host?.revision !== undefined ? host.discover : localDiscover;
+  const discover = host?.discover ?? false;
   const toggle = async () => {
+    if (!host) return;
     const id = request.current;
     setSaving(true);
     try {
-      if (host?.revision !== undefined) {
-        const next = await bridge.setDaemonProgramDebugDiscovery(!discover, host.revision);
-        if (id === request.current) setHost(next);
-        else setRefresh((value) => value + 1);
-      } else {
-        await bridge.setProgramDebugDiscovery(!discover);
-      }
+      const next = await bridge.setDaemonProgramDebugDiscovery(!discover, host.revision ?? "");
+      if (id === request.current) setHost(next);
+      else setRefresh((value) => value + 1);
     } catch (cause) {
       onError(String(cause));
       // Refresh the shown preference without resending the refused mutation.
-      if (host?.revision !== undefined) setRefresh((value) => value + 1);
+      setRefresh((value) => value + 1);
     } finally {
       setSaving(false);
     }

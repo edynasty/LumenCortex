@@ -2,16 +2,16 @@ package main
 
 // Desktop behaviour fixtures for the Stable Host Contract migration (docs/desktop-2.0/host-integration/
 // BASELINE.md). Each test drives the Wails-bound App methods exactly as the page does - through the
-// real Go adapter, the real Core Engine and RunSupervisor, a real SQLite store and a scripted local
-// provider (no model request leaves the process) - and asserts what the page observes: return values,
-// the runtime events App emits, and the durable state a later call reads.
+// real Go adapter, the test's own managed lcx-go daemon (DT-08) and a scripted local provider (no model
+// request leaves the machine) - and asserts what the page observes: return values and the durable state
+// (rows and Host event history) a later call reads.
 //
 // Two classes, named in each test:
-//   - INVARIANT: the Embedded Adapter (HP-P1) and the Daemon Client (HP-P2+) must keep it unchanged.
-//   - EMBEDDED_ONLY: today's behaviour while Desktop owns the Engine. HP-02 (Owner decision pending)
-//     is expected to change it; the fixture pins it so the change is deliberate and visible.
+//   - INVARIANT: kept unchanged from the Embedded Adapter (HP-P1) through the Daemon Client (DT-08).
+//   - DAEMON (HP-02 A): behaviour that changed deliberately with the daemon: a project switch or a quit
+//     only detaches the window, and what the daemon admitted keeps running (LIFE-01/02).
 //
-// Run them all with: scripts/with-local-core.sh go test -run 'TestHostBaseline' . ./internal/backend
+// Run them all with: go test -run 'TestHostBaseline' . ./internal/backend
 
 import (
 	"context"
@@ -27,7 +27,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/edynasty/LumenCortex-Desktop/internal/backend"
 )
@@ -107,51 +106,30 @@ func canonicalTempDir(t *testing.T) string {
 	return dir
 }
 
-// pageEvents records the runtime events App emits to the page.
-type pageEvents struct {
-	mu     sync.Mutex
-	events []backend.Event
-}
-
-func (p *pageEvents) emit(_ context.Context, event backend.Event, _ uint64) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.events = append(p.events, event)
-}
-
-// types returns the event types the page received for one session, in order.
-func (p *pageEvents) types(sessionID string) []string {
-	p.mu.Lock()
-	defer p.mu.Unlock()
+// historyTypes lists the types of a session's durable run.* and session.* events, in order: what the
+// page reads back from the Host (there is no in-process runtime event stream in the daemon session).
+func historyTypes(t *testing.T, app *App, sessionID string) []string {
+	t.Helper()
 	var out []string
-	for _, event := range p.events {
-		if event.SessionID == sessionID {
-			out = append(out, event.Type)
-		}
+	for _, event := range runEvents(history(t, app, sessionID)) {
+		out = append(out, event[:strings.IndexByte(event, '@')])
 	}
 	return out
 }
 
-func (p *pageEvents) count() int {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return len(p.events)
-}
-
 // baselineApp is an App as Wails runs it: a lifecycle context that lives until shutdown, and the
-// workspace opened through the bound OpenWorkspace, which also starts the page's event forwarder.
-func baselineApp(t *testing.T, workspace string) (*App, *pageEvents) {
+// workspace opened through the bound OpenWorkspace.
+func baselineApp(t *testing.T, workspace string) *App {
 	t.Helper()
-	page := &pageEvents{}
-	app := NewApp()
+	app := newTestApp(t)
 	app.ctx = context.Background()
 	app.emitHubEvent = func(context.Context, backend.HubEventNotice) {}
-	app.emitRuntimeEvent = page.emit
 	t.Cleanup(func() { app.shutdown(context.Background()) })
 	if _, err := app.OpenWorkspace(workspace); err != nil {
 		t.Fatal(err)
 	}
-	return app, page
+	trust(t, app)
+	return app
 }
 
 func activeRun(t *testing.T, app *App, sessionID string) bool {
@@ -192,20 +170,6 @@ func messageText(t *testing.T, app *App, sessionID string) string {
 		all.WriteByte('\n')
 	}
 	return all.String()
-}
-
-// settledCount is the page's event count once no event has arrived for 100ms (at most 2s).
-func settledCount(page *pageEvents) int {
-	count := page.count()
-	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); {
-		time.Sleep(100 * time.Millisecond)
-		next := page.count()
-		if next == count {
-			return count
-		}
-		count = next
-	}
-	return count
 }
 
 // assistantText is the text of the assistant rows of a session's history, so a reply is not found in
@@ -261,7 +225,7 @@ func TestHostBaseline_WS01_OpenWorkspaceState(t *testing.T) {
 	provider := newScriptedProvider(t, "done")
 	baselineHome(t, provider.catalog())
 	workspace := canonicalTempDir(t)
-	app, _ := baselineApp(t, workspace)
+	app := baselineApp(t, workspace)
 
 	state, err := app.GetState()
 	if err != nil {
@@ -294,7 +258,7 @@ func TestHostBaseline_WS01_OpenWorkspaceState(t *testing.T) {
 func TestHostBaseline_SES01_SessionCreateListReadPatch(t *testing.T) {
 	provider := newScriptedProvider(t, "done")
 	baselineHome(t, provider.catalog())
-	app, _ := baselineApp(t, canonicalTempDir(t))
+	app := baselineApp(t, canonicalTempDir(t))
 
 	session, err := app.CreateSession("a baseline session")
 	if err != nil {
@@ -325,14 +289,14 @@ func TestHostBaseline_SES01_SessionCreateListReadPatch(t *testing.T) {
 }
 
 // TestHostBaseline_SES02_RunEventsAndReply (INVARIANT): a run started through the binding outlives the
-// call, reaches the provider, and the page receives the runtime events it branches on (run.started,
+// call, reaches the provider, and the Host history carries the events the page branches on (run.started,
 // session.complete, run.stopped, in that order); afterwards the reply is in the durable history, the
 // session is completed and no run is active. The reply text arrives with the message re-read after
 // session.complete, not as text deltas (M2-L18).
 func TestHostBaseline_SES02_RunEventsAndReply(t *testing.T) {
 	provider := newScriptedProvider(t, "baseline reply")
 	baselineHome(t, provider.catalog())
-	app, page := baselineApp(t, canonicalTempDir(t))
+	app := baselineApp(t, canonicalTempDir(t))
 
 	session, err := app.CreateSession("answer the page")
 	if err != nil {
@@ -348,11 +312,11 @@ func TestHostBaseline_SES02_RunEventsAndReply(t *testing.T) {
 	waitFor(t, "the run to complete", func() bool {
 		return !activeRun(t, app, session.ID) && sessionStatus(t, app, session.ID) == "completed"
 	})
-	waitFor(t, "run.stopped to reach the page", func() bool {
-		return slices.Contains(page.types(session.ID), "run.stopped")
+	waitFor(t, "run.stopped in the history", func() bool {
+		return slices.Contains(historyTypes(t, app, session.ID), "run.stopped")
 	})
-	if got := page.types(session.ID); !containsInOrder(got, []string{"run.started", "session.complete", "run.stopped"}) {
-		t.Fatalf("the page received %v, want run.started, session.complete, run.stopped in order", got)
+	if got := historyTypes(t, app, session.ID); !containsInOrder(got, []string{"run.started", "session.complete", "run.stopped"}) {
+		t.Fatalf("the history holds %v, want run.started, session.complete, run.stopped in order", got)
 	}
 	if text := assistantText(t, app, session.ID); !strings.Contains(text, "baseline reply") {
 		t.Fatalf("the reply is not in the history: %s", messageText(t, app, session.ID))
@@ -364,11 +328,11 @@ func TestHostBaseline_SES02_RunEventsAndReply(t *testing.T) {
 
 // TestHostBaseline_SES03_CancelInterrupts (INVARIANT): the page's Stop (CancelSubtree) ends the run: the
 // model request is cancelled, no run stays active, the session is interrupted with the cause kind
-// "cancelled", and the page receives session.interrupted then run.stopped.
+// "cancelled", and the history carries session.interrupted then run.stopped.
 func TestHostBaseline_SES03_CancelInterrupts(t *testing.T) {
 	provider := newScriptedProvider(t, "never sent")
 	baselineHome(t, provider.catalog())
-	app, page := baselineApp(t, canonicalTempDir(t))
+	app := baselineApp(t, canonicalTempDir(t))
 	session := startHeldRun(t, app, provider, "a run the page stops")
 
 	outcome, err := app.CancelSubtree(session.ID)
@@ -387,9 +351,9 @@ func TestHostBaseline_SES03_CancelInterrupts(t *testing.T) {
 	if current.Status != "interrupted" || errorKind(t, current) != "cancelled" {
 		t.Fatalf("a stopped run left status %q, cause %+v; want interrupted / cancelled", current.Status, current.Cause)
 	}
-	waitFor(t, "run.stopped to reach the page", func() bool { return slices.Contains(page.types(session.ID), "run.stopped") })
-	if got := page.types(session.ID); !containsInOrder(got, []string{"run.started", "session.interrupted", "run.stopped"}) {
-		t.Fatalf("the page received %v, want run.started, session.interrupted, run.stopped in order", got)
+	waitFor(t, "run.stopped in the history", func() bool { return slices.Contains(historyTypes(t, app, session.ID), "run.stopped") })
+	if got := historyTypes(t, app, session.ID); !containsInOrder(got, []string{"run.started", "session.interrupted", "run.stopped"}) {
+		t.Fatalf("the history holds %v, want run.started, session.interrupted, run.stopped in order", got)
 	}
 }
 
@@ -401,7 +365,7 @@ func TestHostBaseline_SES04_ResumeInANewApp(t *testing.T) {
 	provider := newScriptedProvider(t, "first reply", "second reply")
 	baselineHome(t, provider.catalog())
 	workspace := canonicalTempDir(t)
-	first, _ := baselineApp(t, workspace)
+	first := baselineApp(t, workspace)
 	session, err := first.CreateSession("a session that outlives the app")
 	if err != nil {
 		t.Fatal(err)
@@ -414,7 +378,8 @@ func TestHostBaseline_SES04_ResumeInANewApp(t *testing.T) {
 	})
 	first.shutdown(context.Background())
 
-	second, page := baselineApp(t, workspace)
+	second := baselineApp(t, workspace)
+	stoppedBefore := strings.Count(strings.Join(historyTypes(t, second, session.ID), " "), "run.stopped")
 	listedPage, err := second.ListSessions(50, "")
 	if err != nil {
 		t.Fatal(err)
@@ -430,7 +395,7 @@ func TestHostBaseline_SES04_ResumeInANewApp(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, "the continued turn to complete", func() bool {
-		return slices.Contains(page.types(session.ID), "run.stopped") && !activeRun(t, second, session.ID)
+		return strings.Count(strings.Join(historyTypes(t, second, session.ID), " "), "run.stopped") > stoppedBefore && !activeRun(t, second, session.ID)
 	})
 	text := messageText(t, second, session.ID)
 	replies := assistantText(t, second, session.ID)
@@ -440,63 +405,60 @@ func TestHostBaseline_SES04_ResumeInANewApp(t *testing.T) {
 	}
 }
 
-// TestHostBaseline_LIFE01_ProjectSwitchStopsTheRun (EMBEDDED_ONLY, HP-02): switching project replaces the
-// Engine, so a run of the previous project is cancelled with it. Reopening that project shows the
-// session interrupted with the cause kind "cancelled", and no active run. Under HP-02 option A a switch
-// only detaches the view and the run continues in the daemon; this fixture then changes deliberately.
-func TestHostBaseline_LIFE01_ProjectSwitchStopsTheRun(t *testing.T) {
-	provider := newScriptedProvider(t, "never sent")
-	baselineHome(t, provider.catalog())
-	first := canonicalTempDir(t)
-	app, _ := baselineApp(t, first)
-	session := startHeldRun(t, app, provider, "a run across a project switch")
-
-	if _, err := app.OpenWorkspace(canonicalTempDir(t)); err != nil {
-		t.Fatal(err)
+// keepsRunning asserts that a held run of the project survived what the window did: back on the project,
+// the run is still active with its one model request uncancelled, and once the provider answers it
+// completes in the daemon with that reply.
+func keepsRunning(t *testing.T, app *App, provider *scriptedProvider, sessionID string) {
+	t.Helper()
+	if !activeRun(t, app, sessionID) || provider.cancelled.Load() != 0 || provider.requests.Load() != 1 {
+		t.Fatalf("the run did not survive: active=%v, status %q, %d requests, %d cancelled",
+			activeRun(t, app, sessionID), sessionStatus(t, app, sessionID), provider.requests.Load(), provider.cancelled.Load())
 	}
-	waitFor(t, "the model request to be cancelled", func() bool { return provider.cancelled.Load() > 0 })
-	if _, err := app.OpenWorkspace(first); err != nil {
-		t.Fatal(err)
-	}
-	current, err := app.GetSession(session.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if activeRun(t, app, session.ID) || current.Status != "interrupted" || errorKind(t, current) != "cancelled" {
-		t.Fatalf("after a project switch the run's session is %q, cause %+v (active=%v); the Embedded host interrupts it as cancelled",
-			current.Status, current.Cause, activeRun(t, app, session.ID))
+	provider.releaseAll()
+	waitFor(t, "the kept run to complete", func() bool {
+		return sessionStatus(t, app, sessionID) == "completed" && !activeRun(t, app, sessionID)
+	})
+	if text := assistantText(t, app, sessionID); !strings.Contains(text, "reply after the detach") || provider.cancelled.Load() != 0 {
+		t.Fatalf("the kept run's history %s, %d cancelled requests", text, provider.cancelled.Load())
 	}
 }
 
-// TestHostBaseline_LIFE02_ShutdownStopsTheRun (EMBEDDED_ONLY, HP-02): quitting the app (the quit prompt
-// warns about it, quit.go) cancels a run in flight; the next app over the project shows it interrupted
-// with the cause kind "cancelled", and the closed window receives no further events. Under HP-02 option A an admitted run belongs to the daemon and survives Desktop exit.
-func TestHostBaseline_LIFE02_ShutdownStopsTheRun(t *testing.T) {
-	provider := newScriptedProvider(t, "never sent")
+// TestHostBaseline_LIFE01_ProjectSwitchKeepsTheRun (DAEMON, HP-02 A): switching project only releases the
+// window's attachment; the daemon keeps the previous project's run, and reopening that project shows it
+// still running until it completes normally.
+func TestHostBaseline_LIFE01_ProjectSwitchKeepsTheRun(t *testing.T) {
+	provider := newScriptedProvider(t, "reply after the detach")
 	baselineHome(t, provider.catalog())
-	workspace := canonicalTempDir(t)
-	app, page := baselineApp(t, workspace)
-	session := startHeldRun(t, app, provider, "a run across a quit")
-	if got := app.countActiveRuns(); got != 1 {
-		t.Fatalf("the quit prompt would count %d runs, want 1", got)
-	}
+	first := canonicalTempDir(t)
+	app := baselineApp(t, first)
+	session := startHeldRun(t, app, provider, "a run across a project switch")
 
-	// Counted before the quit, once what the held run already sent has arrived: a closed window must not
-	// receive what the run emits while it is torn down.
-	delivered := settledCount(page)
-	app.shutdown(context.Background())
-	waitFor(t, "the model request to be cancelled", func() bool { return provider.cancelled.Load() > 0 })
-
-	next, _ := baselineApp(t, workspace)
-	current, err := next.GetSession(session.ID)
+	state, err := app.OpenWorkspace(canonicalTempDir(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if activeRun(t, next, session.ID) || current.Status != "interrupted" || errorKind(t, current) != "cancelled" {
-		t.Fatalf("after a quit the run's session is %q, cause %+v (active=%v); the Embedded host interrupts it as cancelled",
-			current.Status, current.Cause, activeRun(t, next, session.ID))
+	if len(state.ActiveRuns) != 0 {
+		t.Fatalf("the other project reports runs: %+v", state.ActiveRuns)
 	}
-	if page.count() != delivered {
-		t.Fatal("the closed window's page received events after shutdown")
+	if _, err := app.OpenWorkspace(first); err != nil {
+		t.Fatal(err)
 	}
+	keepsRunning(t, app, provider, session.ID)
+}
+
+// TestHostBaseline_LIFE02_QuitKeepsTheRun (DAEMON, HP-02 A): quitting the app only releases its
+// attachment; nothing asks first, and the next app over the project finds the run still running in the
+// daemon until it completes normally.
+func TestHostBaseline_LIFE02_QuitKeepsTheRun(t *testing.T) {
+	provider := newScriptedProvider(t, "reply after the detach")
+	baselineHome(t, provider.catalog())
+	workspace := canonicalTempDir(t)
+	app := baselineApp(t, workspace)
+	session := startHeldRun(t, app, provider, "a run across a quit")
+
+	app.shutdown(context.Background())
+	if app.backend.WorkspacePath() != "" {
+		t.Fatalf("the quit left the workspace attached: %q", app.backend.WorkspacePath())
+	}
+	keepsRunning(t, baselineApp(t, workspace), provider, session.ID)
 }

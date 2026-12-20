@@ -145,7 +145,7 @@ func TestR5HistoryResultWireShape(t *testing.T) {
 func TestR5GetEventsHistoryAnswersARefusalInsteadOfAnError(t *testing.T) {
 	provider := newScriptedProvider(t, "done")
 	baselineHome(t, provider.catalog())
-	app, _ := baselineApp(t, canonicalTempDir(t))
+	app := baselineApp(t, canonicalTempDir(t))
 
 	result, err := app.GetEventsHistory("session-under-test", "not-a-cursor-of-this-server", 10)
 	if err != nil {

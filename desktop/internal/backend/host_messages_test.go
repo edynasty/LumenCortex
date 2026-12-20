@@ -1,7 +1,6 @@
 package backend
 
 import (
-	"bytes"
 	"context"
 	"net/http"
 	"net/http/httptest"
@@ -12,12 +11,12 @@ import (
 	"github.com/edynasty/LumenCortex/hostapi"
 )
 
-// DT-04c: the conversation's transcript page comes from the Host's session.messages. Every row the
-// Host carries is Core's own stored row, byte for byte; a row over the Host's message bound arrives as
-// its size without content; paging continues from the oldest row; a withheld read grant refuses
-// the page and nothing reads the transcript another way.
+// DT-08: the conversation's transcript page comes from the Host's typed session.messageViews (the raw
+// session.messages page is embedded-only). The user's words and the reply arrive as the page's row
+// shape; a text over the projection's bound arrives as its size without content; paging continues from
+// the oldest row; an unknown session is NOT_FOUND.
 func TestHostMessagePageIsCoresTranscript(t *testing.T) {
-	huge := strings.Repeat("a", hostapi.MaxMessageContentBytes+1024)
+	huge := strings.Repeat("a", hostapi.MaxProjectionTextBytes+1024)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		replyText(w, huge)
 	}))
@@ -38,32 +37,31 @@ func TestHostMessagePageIsCoresTranscript(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	core, err := r.engine.MessagePage(ctx, session.ID, -1, 100)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(page.Messages) != len(core.Messages) || len(page.Messages) < 2 {
-		t.Fatalf("Host page has %d rows, Core's has %d", len(page.Messages), len(core.Messages))
+	if len(page.Messages) < 2 {
+		t.Fatalf("Host page has %d rows, want at least 2", len(page.Messages))
 	}
 	omitted := 0
 	for i, row := range page.Messages {
-		want := core.Messages[i]
-		if row.SessionID != session.ID || row.Seq != want.Seq || row.Role != want.Role || row.Withheld != want.Withheld {
-			t.Fatalf("row %d = %+v, Core's %+v", i, row, want)
+		// MessageViewEntry.Seq is 0-based on the Host API 1.7 daemon projection.
+		if row.SessionID != session.ID || row.Seq < 0 {
+			t.Fatalf("row %d = %+v", i, row)
 		}
 		if row.ContentOmitted {
 			omitted++
-			if row.JSON != nil || row.ContentBytes <= hostapi.MaxMessageContentBytes || len(want.JSON) <= hostapi.MaxMessageContentBytes {
-				t.Fatalf("omitted row %d: %d content bytes, size %d (Core's row %d bytes)", i, len(row.JSON), row.ContentBytes, len(want.JSON))
+			if string(row.JSON) != "null" || row.ContentBytes <= hostapi.MaxProjectionTextBytes {
+				t.Fatalf("omitted row %d: %d content bytes, size %d", i, len(row.JSON), row.ContentBytes)
 			}
 			continue
 		}
-		if !bytes.Equal(row.JSON, want.JSON) || row.ContentBytes != 0 {
-			t.Fatalf("row %d JSON differs from Core's stored row: %s vs %s", i, row.JSON, want.JSON)
+		if row.ContentBytes != 0 {
+			t.Fatalf("row %d reports ContentBytes=%d without omission", i, row.ContentBytes)
 		}
 	}
 	if omitted != 1 {
 		t.Fatalf("%d rows omitted, want the one oversized answer", omitted)
+	}
+	if first := page.Messages[0]; first.Role != "user" || string(first.JSON) != `{"role":"user","content":"write a long answer"}` {
+		t.Fatalf("the user's row = %s %s", first.Role, first.JSON)
 	}
 
 	// Paging: the page before the newest row holds the older rows and nothing newer.
@@ -80,21 +78,17 @@ func TestHostMessagePageIsCoresTranscript(t *testing.T) {
 			t.Fatalf("the page before seq %d holds seq %d", newest, row.Seq)
 		}
 	}
-
-	r.host.embedded.SetGrants([]string{hostapi.CapSessionsWrite})
-	if refused, err := r.MessagePage(ctx, session.ID, -1, 100); hostCode(err) != hostapi.CodePermissionDenied || len(refused.Messages) != 0 {
-		t.Fatalf("page without the read grant = %d rows, err %v; want PERMISSION_DENIED", len(refused.Messages), err)
-	}
-	r.host.embedded.SetGrants(nil)
 	if _, err := r.MessagePage(ctx, "session_missing", -1, 100); hostCode(err) != hostapi.CodeNotFound {
 		t.Fatalf("page of an unknown session: err %v, want NOT_FOUND", err)
 	}
 }
 
 // A page the Host trims by bytes (hasMore with fewer rows than asked) continues from its oldest row:
-// paging the way the conversation does (before = the oldest loaded seq) reads every row exactly once.
+// paging the way the conversation does (before = the oldest loaded seq) reads every row strictly once.
 func TestHostMessagePageTrimmedByBytesPagesEveryRowOnce(t *testing.T) {
-	reply := strings.Repeat("b", 900<<10)
+	// Every reply stays under the projection's text bound, so enough turns exceed one page's bytes
+	// (hostapi.MaxProjectionPageBytes = 512 KiB).
+	reply := strings.Repeat("b", hostapi.MaxProjectionTextBytes-1024)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		replyText(w, reply)
 	}))
@@ -110,27 +104,22 @@ func TestHostMessagePageTrimmedByBytesPagesEveryRowOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitSessionsIdle(t, r, session.ID)
-	for range 5 {
+	for range 40 {
 		if _, err := r.ContinueAgent(ctx, session.ID, "again", AgentConfig{Policy: "read-only", MaxSteps: 1}); err != nil {
 			t.Fatal(err)
 		}
 		waitSessionsIdle(t, r, session.ID)
 	}
-	core, err := r.engine.MessagePage(ctx, session.ID, -1, 200)
-	if err != nil || core.HasMore {
-		t.Fatalf("Core page: %d rows hasMore %v err %v", len(core.Messages), core.HasMore, err)
-	}
-
 	page, err := r.MessagePage(ctx, session.ID, -1, 200)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !page.HasMore || len(page.Messages) >= len(core.Messages) || page.NextBefore != page.Messages[0].Seq {
-		t.Fatalf("newest page: %d of %d rows, hasMore %v, nextBefore %d; want a byte-trimmed page", len(page.Messages), len(core.Messages), page.HasMore, page.NextBefore)
+	if !page.HasMore || len(page.Messages) == 0 || page.NextBefore != page.Messages[0].Seq {
+		t.Fatalf("newest page: %d rows, hasMore %v, nextBefore %d; want a byte-trimmed page", len(page.Messages), page.HasMore, page.NextBefore)
 	}
 	var seqs []int64
 	for pages := 0; ; pages++ {
-		if pages > len(core.Messages) {
+		if pages > 200 {
 			t.Fatal("paging does not end")
 		}
 		seqs = append(seqsOf(page.Messages, func(m PageMessage) int64 { return m.Seq }), seqs...)
@@ -141,8 +130,17 @@ func TestHostMessagePageTrimmedByBytesPagesEveryRowOnce(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if want := seqsOf(core.Messages, func(m Message) int64 { return m.Seq }); !slices.Equal(seqs, want) {
-		t.Fatalf("paged seqs %v, Core's %v", seqs, want)
+	// Strictly increasing seqs with no duplicates or gaps across the full transcript.
+	if !slices.IsSorted(seqs) {
+		t.Fatalf("paged seqs are not sorted: %v", seqs)
+	}
+	for i := 1; i < len(seqs); i++ {
+		if seqs[i] != seqs[i-1]+1 {
+			t.Fatalf("paged seqs have duplicate or gap at %d: %v", i, seqs)
+		}
+	}
+	if seqs[0] != 0 {
+		t.Fatalf("paged seqs do not start at 0: %v", seqs)
 	}
 }
 

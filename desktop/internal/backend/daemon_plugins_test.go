@@ -103,7 +103,7 @@ func TestDaemonPluginDeclarativeActionDoesNotResend(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := &Runtime{daemonRequested: true, daemon: &daemonConn{}, host: &hostAdapter{client: client}, attachment: daemonAttachment{AttachmentID: "attachment"}}
+	r := &Runtime{daemon: &daemonConn{}, host: &hostAdapter{client: client}, attachment: daemonAttachment{AttachmentID: "attachment"}}
 	_, err = r.PluginDeclarativeAction(t.Context(), PluginContributionTarget{
 		PluginID: "plugin", PluginInstanceGeneration: "1", ContributionID: "list", ActionID: "clear",
 	}, nil)

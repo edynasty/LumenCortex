@@ -2,7 +2,6 @@ package backend
 
 import (
 	"context"
-	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/edynasty/LumenCortex/hostapi"
 	lcx "github.com/edynasty/LumenCortex/runtime"
 )
 
@@ -47,7 +47,7 @@ func startGatedRun(t *testing.T) *gatedRun {
 	writeTestCatalog(t, useConfigDir(t), server.URL+"/v1", "test/a")
 
 	ctx := context.Background()
-	g.r = New()
+	g.r = newTestRuntime(t)
 	t.Cleanup(func() { g.r.Close() })
 	g.workspace = t.TempDir()
 	if _, err := g.r.OpenWorkspace(ctx, g.workspace); err != nil {
@@ -58,7 +58,18 @@ func startGatedRun(t *testing.T) *gatedRun {
 		t.Fatal(err)
 	}
 	g.sessionID = session.ID
-	events, stop, _ := g.r.Events(256)
+	events := make(chan HostEvent, 256)
+	stop, err := g.r.SubscribeHubEvents(ctx, session.ID, "", 256, func(n HubEventNotice) {
+		for _, e := range n.Events {
+			select {
+			case events <- e:
+			default:
+			}
+		}
+	})
+	if err != nil {
+		t.Fatalf("subscribe hub events: %v", err)
+	}
 	defer stop()
 	if _, err := g.r.StartAgent(ctx, session.ID, AgentConfig{Policy: "full", MaxSteps: 4}); err != nil {
 		t.Fatal(err)
@@ -92,8 +103,8 @@ func TestResetContextDuringRunReturnsRunHeld(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := g.r.ResetContext(ctx, g.sessionID); !errors.Is(err, ErrRunHeld) {
-		t.Fatalf("reset during a run: err=%v, want ErrRunHeld", err)
+	if _, err := g.r.ResetContext(ctx, g.sessionID); !isHostCode(err, hostapi.CodeRunHeld) {
+		t.Fatalf("reset during a run: err=%v, want RUN_HELD", err)
 	}
 	during, err := g.r.TaskState(ctx, g.sessionID)
 	if err != nil {
@@ -115,8 +126,8 @@ func TestResetContextDuringRunReturnsRunHeld(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := rows[len(rows)-1].Seq + 1; info.State.WindowStartSeq != want {
-		t.Fatalf("windowStartSeq after reset = %d, want %d", info.State.WindowStartSeq, want)
+	if want := rows[len(rows)-1].Seq + 1; info.State.WindowStartSeq == nil || *info.State.WindowStartSeq != want {
+		t.Fatalf("windowStartSeq after reset = %v, want %d", info.State.WindowStartSeq, want)
 	}
 }
 
@@ -161,7 +172,7 @@ func TestBriefEditDuringRunReachesNextStep(t *testing.T) {
 func TestTaskReferencesAndResolution(t *testing.T) {
 	useConfigDir(t)
 	ctx := context.Background()
-	r := New()
+	r := newTestRuntime(t)
 	defer r.Close()
 	if _, err := r.OpenWorkspace(ctx, t.TempDir()); err != nil {
 		t.Fatal(err)
@@ -200,7 +211,7 @@ func TestTaskReferencesAndResolution(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := info.State.Resolution; got.State != "done" || got.By != "user" || got.Actor != "desktop-user" {
+	if got := info.State.Resolution; got.State != "done" || got.By != "user" {
 		t.Fatalf("resolution %+v", got)
 	}
 	if _, err := r.ResolveThread(ctx, session.ID, "finished"); err == nil {
@@ -216,7 +227,7 @@ func TestTaskReferencesAndResolution(t *testing.T) {
 func TestTaskNotes(t *testing.T) {
 	useConfigDir(t)
 	ctx := context.Background()
-	r := New()
+	r := newTestRuntime(t)
 	defer r.Close()
 	if _, err := r.OpenWorkspace(ctx, t.TempDir()); err != nil {
 		t.Fatal(err)
@@ -248,7 +259,7 @@ func TestTaskNotes(t *testing.T) {
 		}
 	}
 	_, err = r.EditTaskNote(ctx, session.ID, TaskNoteEdit{Text: "one too many"})
-	if !errors.Is(err, lcx.ErrTooManyNotes) {
+	if !isHostCode(err, hostapi.CodePreconditionFailed) {
 		t.Fatalf("full thread: %v", err)
 	}
 }
@@ -290,7 +301,7 @@ func TestThreadNotesFreshness(t *testing.T) {
 	writeTestCatalog(t, useConfigDir(t), server.URL+"/v1", "test/a")
 
 	ctx := context.Background()
-	r := New()
+	r := newTestRuntime(t)
 	defer r.Close()
 	if _, err := r.OpenWorkspace(ctx, root); err != nil {
 		t.Fatal(err)

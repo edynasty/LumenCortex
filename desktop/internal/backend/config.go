@@ -3,15 +3,8 @@ package backend
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
-	"net/http"
-	"net/url"
-	"path/filepath"
-	"slices"
 	"strings"
-	"time"
 
 	"github.com/edynasty/LumenCortex/config"
 	coredocs "github.com/edynasty/LumenCortex/docs"
@@ -139,142 +132,41 @@ type ProviderConnectionResult struct {
 
 // ConfigState loads the effective configuration of the open workspace ("" when none is open).
 func (r *Runtime) ConfigState() (ConfigState, error) {
-	if r.daemonRequested {
-		state, _, err := r.daemonConfigView(context.Background(), r.currentWorkspace())
-		return state, err
-	}
-	cfg, err := config.Load(r.currentWorkspace())
-	if err != nil {
-		return ConfigState{}, err
-	}
-	state := configState(cfg)
-	r.applyCredentialAvailability(cfg, state.Models)
-	return state, nil
-}
-
-// applyCredentialAvailability re-reports each model's apiKeySet with the Desktop's credential
-// resolver: a {secret:NAME} reference counts as set exactly when the platform store holds it.
-// Core's Catalog() alone knows only the environment, so it reports secret references as unset.
-func (r *Runtime) applyCredentialAvailability(cfg *config.Config, models []ModelInfo) {
-	resolver := r.credentialResolver()
-	for i := range models {
-		m, err := cfg.Resolve(models[i].Ref)
-		if err != nil {
-			continue
-		}
-		models[i].APIKeySet = m.APIKeySet(resolver)
-	}
-}
-
-func configState(cfg *config.Config) ConfigState {
-	eff := cfg.Effective()
-	global := cfg.Global()
-	state := ConfigState{
-		Workspace:    eff.Workspace,
-		Trusted:      eff.Trusted,
-		Model:        string(eff.Model),
-		Failover:     make([]string, 0, len(eff.Failover)),
-		Models:       cfg.Catalog(),
-		Warnings:     append([]ConfigWarning{}, eff.Warnings...),
-		GlobalPath:   global.Path,
-		GlobalDigest: global.Digest,
-		Concurrency: Concurrency{
-			Current: eff.Concurrency,
-			Default: (*config.Concurrency)(nil).Limits(),
-			Max:     AgentConcurrency{MaxAgents: config.MaxMaxAgents, MaxChildrenPerParent: config.MaxMaxChildrenPerParent},
-		},
-	}
-	for _, ref := range eff.Failover {
-		state.Failover = append(state.Failover, string(ref))
-	}
-	if state.Models == nil {
-		state.Models = []ModelInfo{}
-	}
-	// default_limit is reported per resolved model, not on the merged view.
-	for _, info := range state.Models {
-		if resolved, err := cfg.Resolve(info.Ref); err == nil {
-			state.Warnings = append(state.Warnings, resolved.Warnings...)
-		}
-	}
-	return state
+	state, _, err := r.daemonConfigView(context.Background(), r.currentWorkspace())
+	return state, err
 }
 
 // TrustWorkspace lists the open workspace in the global trustedWorkspaces. globalDigest is the
 // GlobalDigest the UI last saw; a changed file is config.ErrConflict and nothing is written.
 func (r *Runtime) TrustWorkspace(globalDigest string) (ConfigState, error) {
-	if r.daemonRequested {
-		workspace := r.currentWorkspace()
-		if workspace == "" {
-			return ConfigState{}, ErrNoWorkspace
-		}
-		c, _, err := r.daemon.client(context.Background())
-		if err != nil {
-			return ConfigState{}, err
-		}
-		r.mu.RLock()
-		workspaceScope := hostapi.Scope{WorkspaceID: r.attachment.WorkspaceID}
-		r.mu.RUnlock()
-		view, err := c.ConfigTrustSet(context.Background(), hostapi.ConfigTrustSetRequest{Scope: workspaceScope, Trusted: true, ExpectedGlobalDigest: globalDigest})
-		if err != nil {
-			return ConfigState{}, err
-		}
-		state, _, err := r.daemonConfigView(context.Background(), workspace)
-		if err == nil {
-			state.Trusted = view.Trusted
-			state.GlobalDigest = view.GlobalDigest
-		}
-		return state, err
-	}
 	workspace := r.currentWorkspace()
 	if workspace == "" {
 		return ConfigState{}, ErrNoWorkspace
 	}
-	cfg, err := config.Load(workspace)
+	c, _, err := r.daemon.client(context.Background())
 	if err != nil {
 		return ConfigState{}, err
 	}
-	eff := cfg.Effective()
-	global := cfg.Global()
-	if global.Digest != globalDigest {
-		return ConfigState{}, fmt.Errorf("%w: %s", config.ErrConflict, global.Path)
+	r.mu.RLock()
+	workspaceScope := hostapi.Scope{WorkspaceID: r.attachment.WorkspaceID}
+	r.mu.RUnlock()
+	view, err := c.ConfigTrustSet(context.Background(), hostapi.ConfigTrustSetRequest{Scope: workspaceScope, Trusted: true, ExpectedGlobalDigest: globalDigest})
+	if err != nil {
+		return ConfigState{}, err
 	}
-	if !eff.Trusted {
-		file := global.File
-		file.TrustedWorkspaces = append(slices.Clone(file.TrustedWorkspaces), eff.Workspace)
-		if file.Schema == "" {
-			file.Schema = ProviderConfigSchema
-		}
-		if _, err := config.Save(global.Path, file, globalDigest); err != nil {
-			return ConfigState{}, err
-		}
+	state, _, err := r.daemonConfigView(context.Background(), workspace)
+	if err == nil {
+		state.Trusted = view.Trusted
+		state.GlobalDigest = view.GlobalDigest
 	}
-	return r.ConfigState()
+	return state, err
 }
 
 // SaveConcurrency writes concurrency to the global file; Core validates the bounds and reads the
 // limits at the next run start. globalDigest is the GlobalDigest the UI last saw: a changed file is
 // config.ErrConflict and nothing is written. Every other key of the file is kept.
 func (r *Runtime) SaveConcurrency(globalDigest string, limits AgentConcurrency) (ConfigState, error) {
-	if r.daemonRequested {
-		return r.daemonPatchConfig(globalDigest, "global", func(f *config.File) { f.Concurrency = &limits })
-	}
-	cfg, err := config.Load(r.currentWorkspace())
-	if err != nil {
-		return ConfigState{}, err
-	}
-	global := cfg.Global()
-	if global.Digest != globalDigest {
-		return ConfigState{}, fmt.Errorf("%w: %s", config.ErrConflict, global.Path)
-	}
-	file := global.File
-	file.Concurrency = &limits
-	if file.Schema == "" {
-		file.Schema = ProviderConfigSchema
-	}
-	if _, err := config.Save(global.Path, file, globalDigest); err != nil {
-		return ConfigState{}, err
-	}
-	return r.ConfigState()
+	return r.daemonPatchConfig(globalDigest, "global", func(f *config.File) { f.Concurrency = &limits })
 }
 
 func (r *Runtime) currentWorkspace() string {
@@ -283,51 +175,25 @@ func (r *Runtime) currentWorkspace() string {
 	return r.workspace
 }
 
-func (r *Runtime) scopePath(scope string) (string, error) {
-	switch strings.TrimSpace(scope) {
-	case "", "global":
-		dir, err := config.GlobalDir()
-		if err != nil {
-			return "", err
-		}
-		return filepath.Join(dir, config.FileName), nil
-	case "workspace":
-		workspace := r.currentWorkspace()
-		if workspace == "" {
-			return "", ErrNoWorkspace
-		}
-		return filepath.Join(workspace, config.FileName), nil
-	default:
-		return "", fmt.Errorf("invalid provider config scope %q", scope)
-	}
-}
-
 // ProviderCatalogScope reads one file raw, without the merge, for editing.
 func (r *Runtime) ProviderCatalogScope(scope string) (ProviderCatalogDocument, error) {
-	if r.daemonRequested {
-		_, view, err := r.daemonConfigView(context.Background(), r.currentWorkspace())
-		if err != nil {
-			return ProviderCatalogDocument{}, err
-		}
-		kind := normalizedScope(scope)
-		raw, digest := view.GlobalDocument, view.GlobalDigest
-		if kind == "workspace" {
-			raw, digest = view.WorkspaceDocument, view.WorkspaceDigest
-		}
-		if len(raw) == 0 {
-			return ProviderCatalogDocument{}, ErrNoWorkspace
-		}
-		var f config.File
-		if err := json.Unmarshal(raw, &f); err != nil {
-			return ProviderCatalogDocument{}, err
-		}
-		return ProviderCatalogDocument{Scope: kind, Digest: digest, Catalog: catalogFromFile(f)}, nil
-	}
-	path, err := r.scopePath(scope)
+	_, view, err := r.daemonConfigView(context.Background(), r.currentWorkspace())
 	if err != nil {
 		return ProviderCatalogDocument{}, err
 	}
-	return readCatalogDocument(normalizedScope(scope), path)
+	kind := normalizedScope(scope)
+	raw, digest := view.GlobalDocument, view.GlobalDigest
+	if kind == "workspace" {
+		raw, digest = view.WorkspaceDocument, view.WorkspaceDigest
+	}
+	if len(raw) == 0 {
+		return ProviderCatalogDocument{}, ErrNoWorkspace
+	}
+	var f config.File
+	if err := json.Unmarshal(raw, &f); err != nil {
+		return ProviderCatalogDocument{}, err
+	}
+	return ProviderCatalogDocument{Scope: kind, Digest: digest, Catalog: catalogFromFile(f)}, nil
 }
 
 func normalizedScope(scope string) string {
@@ -337,105 +203,52 @@ func normalizedScope(scope string) string {
 	return "global"
 }
 
-func readCatalogDocument(scope, path string) (ProviderCatalogDocument, error) {
-	doc, err := config.ReadDocument(path)
-	if err != nil {
-		return ProviderCatalogDocument{}, err
-	}
-	return ProviderCatalogDocument{Scope: scope, Path: doc.Path, Digest: doc.Digest, Catalog: catalogFromFile(doc.File)}, nil
-}
-
 // SaveProviderCatalogScope applies the DTO to the file it was read from and saves it through Core.
 // Providers and models absent from the DTO are deleted; every other field is kept. A file that
 // changed since doc.Digest was read is config.ErrConflict and stays as it is.
 func (r *Runtime) SaveProviderCatalogScope(scope string, doc ProviderCatalogDocument) (ProviderCatalogDocument, error) {
-	if r.daemonRequested {
-		kind := normalizedScope(scope)
-		_, view, err := r.daemonConfigView(context.Background(), r.currentWorkspace())
-		if err != nil {
-			return ProviderCatalogDocument{}, err
-		}
-		raw, digest := view.GlobalDocument, view.GlobalDigest
-		if kind == "workspace" {
-			raw, digest = view.WorkspaceDocument, view.WorkspaceDigest
-		}
-		if len(raw) == 0 {
-			return ProviderCatalogDocument{}, ErrNoWorkspace
-		}
-		if digest != doc.Digest {
-			return ProviderCatalogDocument{}, hostapi.NewError(hostapi.CodePreconditionFailed, "configuration digest changed")
-		}
-		var f config.File
-		if err := json.Unmarshal(raw, &f); err != nil {
-			return ProviderCatalogDocument{}, err
-		}
-		next, err := applyCatalog(f, doc.Catalog)
-		if err != nil {
-			return ProviderCatalogDocument{}, err
-		}
-		if err := checkReasoning(next); err != nil {
-			return ProviderCatalogDocument{}, err
-		}
-		encoded, err := json.Marshal(next)
-		if err != nil {
-			return ProviderCatalogDocument{}, err
-		}
-		_, err = r.daemonPatchDocument(context.Background(), kind, digest, encoded)
-		if err != nil {
-			return ProviderCatalogDocument{}, err
-		}
-		return r.ProviderCatalogScope(kind)
-	}
-	path, err := r.scopePath(scope)
+	kind := normalizedScope(scope)
+	_, view, err := r.daemonConfigView(context.Background(), r.currentWorkspace())
 	if err != nil {
 		return ProviderCatalogDocument{}, err
 	}
-	current, err := config.ReadDocument(path)
-	if err != nil {
+	raw, digest := view.GlobalDocument, view.GlobalDigest
+	if kind == "workspace" {
+		raw, digest = view.WorkspaceDocument, view.WorkspaceDigest
+	}
+	if len(raw) == 0 {
+		return ProviderCatalogDocument{}, ErrNoWorkspace
+	}
+	if digest != doc.Digest {
+		return ProviderCatalogDocument{}, hostapi.NewError(hostapi.CodePreconditionFailed, "configuration digest changed")
+	}
+	var f config.File
+	if err := json.Unmarshal(raw, &f); err != nil {
 		return ProviderCatalogDocument{}, err
 	}
-	if current.Digest != doc.Digest {
-		return ProviderCatalogDocument{}, fmt.Errorf("%w: %s", config.ErrConflict, path)
-	}
-	next, err := applyCatalog(current.File, doc.Catalog)
-	if err != nil {
-		return ProviderCatalogDocument{}, err
-	}
-	other, err := r.otherScopeFile(scope)
+	next, err := applyCatalog(f, doc.Catalog)
 	if err != nil {
 		return ProviderCatalogDocument{}, err
 	}
 	if err := checkReasoning(next); err != nil {
 		return ProviderCatalogDocument{}, err
 	}
+	other, err := otherScopeFile(view, kind)
+	if err != nil {
+		return ProviderCatalogDocument{}, err
+	}
 	if err := checkReferences(next, other); err != nil {
 		return ProviderCatalogDocument{}, err
 	}
-	if _, err := config.Save(path, next, doc.Digest); err != nil {
+	encoded, err := json.Marshal(next)
+	if err != nil {
 		return ProviderCatalogDocument{}, err
 	}
-	return readCatalogDocument(normalizedScope(scope), path)
-}
-
-// otherScopeFile reads the file of the scope that is not being saved, so a deletion cannot orphan
-// a model reference that file holds.
-func (r *Runtime) otherScopeFile(scope string) (config.File, error) {
-	other := "workspace"
-	if normalizedScope(scope) == "workspace" {
-		other = "global"
-	}
-	path, err := r.scopePath(other)
-	if errors.Is(err, ErrNoWorkspace) {
-		return config.File{}, nil
-	}
+	_, err = r.daemonPatchDocument(context.Background(), kind, digest, encoded)
 	if err != nil {
-		return config.File{}, err
+		return ProviderCatalogDocument{}, err
 	}
-	doc, err := config.ReadDocument(path)
-	if err != nil {
-		return config.File{}, err
-	}
-	return doc.File, nil
+	return r.ProviderCatalogScope(kind)
 }
 
 func catalogFromFile(f config.File) ProviderCatalog {
@@ -611,7 +424,9 @@ func checkReasoning(file config.File) error {
 }
 
 // checkReferences refuses a save that would leave a model reference, in either file, pointing at a
-// model no file defines any more: Core would then refuse to load the configuration at all.
+// model no file defines any more. The daemon's config.patch publishes such a file (it checks the
+// schema only) and every later config.get then refuses the whole configuration, so Desktop must not
+// send it.
 func checkReferences(edited, other config.File) error {
 	defined := map[config.ModelRef]bool{}
 	for _, f := range []config.File{edited, other} {
@@ -641,20 +456,24 @@ func checkReferences(edited, other config.File) error {
 	return nil
 }
 
+// otherScopeFile is the file of the scope that is not being saved, from the same config.get view, so
+// a save cannot orphan a model reference that file holds. Without a workspace it is empty.
+func otherScopeFile(view hostapi.ConfigView, kind string) (config.File, error) {
+	raw := view.WorkspaceDocument
+	if kind == "workspace" {
+		raw = view.GlobalDocument
+	}
+	var f config.File
+	if len(raw) == 0 {
+		return f, nil
+	}
+	err := json.Unmarshal(raw, &f)
+	return f, err
+}
+
 func (r *Runtime) DiscoverProviderModels(providerID string) ([]DiscoveredModel, error) {
-	if r.daemonRequested {
-		// It reads the local file and credential store and has no Host RPC yet.
-		return nil, errDaemonUnsupported()
-	}
-	cfg, err := config.Load(r.currentWorkspace())
-	if err != nil {
-		return nil, err
-	}
-	provider, err := cfg.Provider(providerID)
-	if err != nil {
-		return nil, err
-	}
-	return discoverProviderModels(provider, r.credentialResolver())
+	// It reads the local file and credential store and has no Host RPC yet.
+	return nil, errDaemonUnsupported()
 }
 
 func (r *Runtime) TestProviderConnection(providerID string) (ProviderConnectionResult, error) {
@@ -667,152 +486,4 @@ func (r *Runtime) TestProviderConnection(providerID string) (ProviderConnectionR
 		Models:  len(models),
 		Message: fmt.Sprintf("provider reachable; discovered %d models", len(models)),
 	}, nil
-}
-
-func providerModelsURL(provider config.ResolvedProvider) (string, error) {
-	chatPath, modelsPath := "/chat/completions", "/models"
-	if provider.Package == config.PackageAnthropicMessages {
-		chatPath, modelsPath = "/v1/messages", "/v1/models"
-	}
-	base := strings.TrimSpace(provider.BaseURL)
-	if base == "" {
-		if endpoint := strings.TrimSpace(provider.Endpoint); endpoint != "" {
-			base = strings.TrimSuffix(endpoint, chatPath)
-		}
-	}
-	if base == "" {
-		return "", errors.New("provider baseURL is required for model discovery")
-	}
-	parsed, err := url.Parse(base)
-	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
-		return "", errors.New("provider baseURL is invalid")
-	}
-	parsed.Path = strings.TrimRight(parsed.Path, "/") + modelsPath
-	parsed.RawQuery = ""
-	parsed.Fragment = ""
-	return parsed.String(), nil
-}
-
-const discoveryTimeout = 12 * time.Second
-
-// discoverProviderModels lists the provider's models with the settings Core resolved, speaking
-// the provider's own wire protocol: openai-compatible models authorize with a Bearer token,
-// anthropic-messages models with x-api-key plus anthropic-version. The provider's configured
-// headers win over both defaults. Redirects are refused, because Go would forward custom
-// credential headers to the redirect target. Errors never carry the key, not even when the
-// upstream echoes it in its error body: every error text passes the redactor.
-func discoverProviderModels(provider config.ResolvedProvider, resolver config.CredentialResolver) ([]DiscoveredModel, error) {
-	modelsURL, err := providerModelsURL(provider)
-	if err != nil {
-		return nil, err
-	}
-	key, err := provider.ResolveAPIKey(resolver)
-	if err != nil {
-		return nil, err
-	}
-	redact := secretRedactor(key)
-	ctx, cancel := context.WithTimeout(context.Background(), discoveryTimeout)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, modelsURL, nil)
-	if err != nil {
-		return nil, redact(err)
-	}
-	for name, value := range provider.Headers {
-		req.Header.Set(name, value)
-	}
-	req.Header.Set("Accept", "application/json")
-	switch provider.Package {
-	case config.PackageAnthropicMessages:
-		if key != "" && req.Header.Get("x-api-key") == "" {
-			req.Header.Set("x-api-key", key)
-		}
-		if req.Header.Get("anthropic-version") == "" {
-			req.Header.Set("anthropic-version", "2023-06-01")
-		}
-	default:
-		if key != "" && req.Header.Get("Authorization") == "" {
-			req.Header.Set("Authorization", "Bearer "+key)
-		}
-	}
-
-	client := &http.Client{
-		Timeout:       discoveryTimeout,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, redact(redactTransportError(err))
-	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
-	if err != nil {
-		return nil, redact(err)
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, redact(fmt.Errorf("provider models request failed: status=%d%s", resp.StatusCode, errorExcerpt(body)))
-	}
-	var payload struct {
-		Data []struct {
-			ID string `json:"id"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal(body, &payload); err != nil {
-		return nil, redact(fmt.Errorf("parse provider models response: %w", err))
-	}
-	out := make([]DiscoveredModel, 0, len(payload.Data))
-	seen := map[string]bool{}
-	for _, item := range payload.Data {
-		id := strings.TrimSpace(item.ID)
-		if id == "" || seen[id] {
-			continue
-		}
-		seen[id] = true
-		out = append(out, DiscoveredModel{ID: id})
-		if len(out) >= 500 {
-			break
-		}
-	}
-	return out, nil
-}
-
-// errorExcerpt is a one-line, bounded excerpt of an upstream error body so a failed request can
-// explain itself; secretRedactor strips the key from the assembled message before it is returned.
-func errorExcerpt(body []byte) string {
-	const max = 256
-	excerpt := strings.TrimSpace(string(body))
-	if len(excerpt) > max {
-		excerpt = excerpt[:max]
-	}
-	if i := strings.IndexAny(excerpt, "\r\n"); i >= 0 {
-		excerpt = excerpt[:i]
-	}
-	if excerpt == "" {
-		return ""
-	}
-	return ": " + excerpt
-}
-
-// secretRedactor returns a function that strips every occurrence of the secret from an error's
-// text; with an empty secret it is the identity. The wrapped error loses its identity, which is
-// acceptable only on this path: an error that carries the key cannot be shown at all.
-func secretRedactor(secret string) func(error) error {
-	if secret == "" {
-		return func(err error) error { return err }
-	}
-	return func(err error) error {
-		if err == nil || !strings.Contains(err.Error(), secret) {
-			return err
-		}
-		return errors.New(strings.ReplaceAll(err.Error(), secret, "[redacted]"))
-	}
-}
-
-// redactTransportError keeps the failure reason of a request error but not the request URL, which
-// a provider may have configured with a token in its query.
-func redactTransportError(err error) error {
-	var urlErr *url.Error
-	if errors.As(err, &urlErr) {
-		return fmt.Errorf("provider request failed: %w", urlErr.Err)
-	}
-	return err
 }

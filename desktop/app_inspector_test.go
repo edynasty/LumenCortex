@@ -14,11 +14,12 @@ import (
 // escape or an absolute path) is refused before any pty exists.
 func TestTerminalStartConfinesToTheWorkspace(t *testing.T) {
 	root := t.TempDir()
-	app := NewApp()
+	app := newTestApp(t)
 	app.terminals.shell = "/bin/sh"
 	if _, err := app.OpenWorkspace(root); err != nil {
 		t.Fatal(err)
 	}
+	trust(t, app)
 	defer app.shutdown(context.Background())
 
 	for _, cwd := range []string{"..", filepath.Dir(root), "/etc", "missing-dir"} {
@@ -26,10 +27,7 @@ func TestTerminalStartConfinesToTheWorkspace(t *testing.T) {
 			t.Fatalf("TerminalStart(%q) should be refused", cwd)
 		}
 	}
-	id, err := app.TerminalStart("", 80, 24)
-	if err != nil {
-		t.Fatal(err)
-	}
+	id := attached(t, app, func() (string, error) { return app.TerminalStart("", 80, 24) })
 	if err := app.TerminalResize(id, 100, 30); err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +40,7 @@ func TestTerminalStartConfinesToTheWorkspace(t *testing.T) {
 }
 
 func TestTerminalStartNeedsAWorkspace(t *testing.T) {
-	app := NewApp()
+	app := newTestApp(t)
 	if _, err := app.TerminalStart("", 80, 24); err == nil {
 		t.Fatal("a terminal without a workspace should be refused")
 	}
@@ -66,21 +64,19 @@ func TestSessionTerminalStartsInTheSessionCheckout(t *testing.T) {
 		}
 	}
 	sink := newEventSink()
-	app := NewApp()
+	app := newTestApp(t)
 	app.terminals = newTerminalManager(sink.emit)
 	app.terminals.shell = "/bin/sh"
 	if _, err := app.OpenWorkspace(root); err != nil {
 		t.Fatal(err)
 	}
+	trust(t, app)
 	defer app.shutdown(context.Background())
 	session, err := app.CreateSessionWithRuntime("isolated", nil, string(backend.RuntimeWorktree), "HEAD")
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkout, err := app.backend.SessionCheckoutRoot(t.Context(), session.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	checkout := sessionCheckout(t, app, session.ID)
 	worktree, err := filepath.EvalSymlinks(checkout)
 	if err != nil {
 		t.Fatal(err)
@@ -88,10 +84,7 @@ func TestSessionTerminalStartsInTheSessionCheckout(t *testing.T) {
 	if worktree == root {
 		t.Fatal("the worktree must be another directory")
 	}
-	id, err := app.SessionTerminalStart(session.ID, 80, 24)
-	if err != nil {
-		t.Fatal(err)
-	}
+	id := attached(t, app, func() (string, error) { return app.SessionTerminalStart(session.ID, 80, 24) })
 	if err := app.TerminalWrite(id, "pwd\n"); err != nil {
 		t.Fatal(err)
 	}

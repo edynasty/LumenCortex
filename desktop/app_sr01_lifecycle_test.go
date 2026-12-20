@@ -193,13 +193,6 @@ func TestSR01_AppShutdownSerializesWithOpenWorkspaceAndRejectsLateOpen(t *testin
 	if hubStreamRunning(app) {
 		t.Fatal("Hub stream still running after shutdown")
 	}
-	app.eventMu.Lock()
-	hasEvents := app.stopEvents != nil
-	app.eventMu.Unlock()
-	if hasEvents {
-		t.Fatal("event forwarder leaked after shutdown")
-	}
-
 	// A late OpenWorkspace after shutdown must be refused cleanly without opening an Engine.
 	if _, err := app.OpenWorkspace(t.TempDir()); err == nil {
 		t.Fatal("OpenWorkspace succeeded after shutdown")

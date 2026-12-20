@@ -3,7 +3,6 @@ package backend
 import (
 	"context"
 	"errors"
-	"time"
 
 	"github.com/edynasty/LumenCortex/evalapi"
 	"github.com/edynasty/LumenCortex/hostapi"
@@ -106,86 +105,15 @@ var (
 	ErrEvalKernelNotFound = errors.New("eval kernel is no longer listed for this session")
 )
 
-// evalKernel projects Core's session into the host view; interrupts holds each runtime's declared
-// interrupt capability (evalInterrupts).
-func evalKernel(session evalapi.Session, interrupts map[string]*evalapi.Capability) EvalKernel {
-	return EvalKernel{
-		ID: session.ID, RuntimeID: session.RuntimeID, Language: session.Language,
-		State: session.State, Alive: session.Alive(), Generation: session.Generation,
-		ActiveRequestID: session.ActiveRequestID, LastError: session.LastError, Label: session.Label,
-		Workspace: session.Workspace, Budget: &session.Budget, Enforcement: session.Enforcement,
-		Interrupt:  interrupts[session.RuntimeID],
-		LeaseUntil: rfc3339(session.LeaseUntil), CreatedAt: rfc3339(session.CreatedAt), UpdatedAt: rfc3339(session.UpdatedAt),
-	}
-}
-
-// evalInterrupts reads the interrupt capability each registered runtime declares in its manifest.
-func evalInterrupts(ctx context.Context, e *lcx.Engine) (map[string]*evalapi.Capability, error) {
-	manifests, err := e.EvalRuntimes(ctx)
-	if err != nil {
-		return nil, err
-	}
-	out := make(map[string]*evalapi.Capability, len(manifests))
-	for _, manifest := range manifests {
-		for _, capability := range manifest.Capabilities {
-			if capability.Name == evalapi.CapInterrupt {
-				out[manifest.ID] = &capability
-			}
-		}
-	}
-	return out, nil
-}
-
-func rfc3339(at time.Time) string {
-	if at.IsZero() {
-		return ""
-	}
-	return at.UTC().Format(time.RFC3339)
-}
-
 // EvalKernels lists the session's kernels with their live state and enforcement.
 func (r *Runtime) EvalKernels(ctx context.Context, sessionID string) ([]EvalKernel, error) {
-	if r.daemonRequested {
-		return r.daemonEvalKernels(ctx, sessionID)
-	}
-	e, err := r.currentEngine()
-	if err != nil {
-		return nil, err
-	}
-	sessions, err := e.EvalSessions(ctx, sessionID)
-	if err != nil {
-		return nil, err
-	}
-	interrupts, err := evalInterrupts(ctx, e)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]EvalKernel, 0, len(sessions))
-	for _, session := range sessions {
-		out = append(out, evalKernel(session, interrupts))
-	}
-	return out, nil
+	return r.daemonEvalKernels(ctx, sessionID)
 }
 
 // CreateEvalKernel creates a persistent Python ("python") or JavaScript ("javascript") kernel for
 // the session.
 func (r *Runtime) CreateEvalKernel(ctx context.Context, sessionID, runtimeID string) (EvalKernel, error) {
-	if r.daemonRequested {
-		return r.daemonCreateEvalKernel(ctx, sessionID, runtimeID)
-	}
-	e, err := r.currentEngine()
-	if err != nil {
-		return EvalKernel{}, err
-	}
-	session, err := e.CreateEvalSession(ctx, sessionID, runtimeID)
-	if err != nil {
-		return EvalKernel{}, err
-	}
-	interrupts, err := evalInterrupts(ctx, e)
-	if err != nil {
-		return EvalKernel{}, err
-	}
-	return evalKernel(session, interrupts), nil
+	return r.daemonCreateEvalKernel(ctx, sessionID, runtimeID)
 }
 
 // ExecuteEvalKernel runs one cell on the kernel and returns its output, status, usage and — when a
@@ -194,150 +122,42 @@ func (r *Runtime) CreateEvalKernel(ctx context.Context, sessionID, runtimeID str
 // generation, when not 0, is the kernel generation the caller read: the daemon session refuses the
 // cell on a kernel that restarted since. The Embedded session does not bind it.
 func (r *Runtime) ExecuteEvalKernel(ctx context.Context, sessionID, kernelID string, code string, inputs []EvalKernelInput, generation uint64) (EvalKernelResult, error) {
-	if r.daemonRequested {
-		return r.daemonExecuteEvalKernel(ctx, sessionID, kernelID, code, inputs, generation)
-	}
-	e, err := r.currentEngine()
-	if err != nil {
-		return EvalKernelResult{}, err
-	}
-	result, err := e.ExecuteEval(ctx, sessionID, evalapi.Request{
-		SessionID: kernelID, CellID: evalConsoleCell, Code: code, Inputs: inputs,
-	})
-	if err != nil {
-		return EvalKernelResult{}, err
-	}
-	return evalKernelResult(result), nil
-}
-
-func evalKernelResult(result evalapi.Result) EvalKernelResult {
-	return EvalKernelResult{
-		RequestID: result.RequestID, SessionID: result.SessionID, CellID: result.CellID,
-		RuntimeID: result.RuntimeID, Language: result.Language, Status: result.Status,
-		Stdout: result.Stdout, Stderr: result.Stderr, Error: result.Error, Traceback: result.Traceback,
-		StateStatus: result.StateStatus, Lost: result.StateStatus == evalapi.StateStatusLost,
-		Generation: result.Generation, ExitCode: result.ExitCode, PartialEffects: result.PartialEffects,
-		Displays: result.Displays, Artifacts: result.Artifacts, DurationMS: result.DurationMS,
-		Usage: result.Usage, Limit: result.Limit, Enforcement: result.Enforcement,
-		StartedAt: rfc3339(result.StartedAt), CompletedAt: rfc3339(result.CompletedAt),
-	}
+	return r.daemonExecuteEvalKernel(ctx, sessionID, kernelID, code, inputs, generation)
 }
 
 // InspectEvalKernel lists the names and types the kernel holds without evaluating code. Names limits
 // the result to those names; limit bounds the entries (Core defaults to 100, caps at 1000).
 func (r *Runtime) InspectEvalKernel(ctx context.Context, sessionID, kernelID string, names []string, limit int) (EvalKernelInspection, error) {
-	if r.daemonRequested {
-		return r.daemonInspectEvalKernel(ctx, sessionID, kernelID, names, limit)
-	}
-	e, err := r.currentEngine()
-	if err != nil {
-		return EvalKernelInspection{}, err
-	}
-	inspection, err := e.EvalInspect(ctx, sessionID, kernelID, evalapi.InspectOptions{Names: names, Limit: limit})
-	if err != nil {
-		return EvalKernelInspection{}, err
-	}
-	entries := inspection.Entries
-	if entries == nil {
-		entries = []evalapi.InspectEntry{}
-	}
-	return EvalKernelInspection{
-		SessionID: inspection.SessionID, RuntimeID: inspection.RuntimeID, Language: inspection.Language,
-		Generation: inspection.Generation, PID: inspection.PID, Alive: inspection.Alive,
-		Entries: entries, Total: inspection.Total, Truncated: inspection.Truncated, Enforcement: inspection.Enforcement,
-	}, nil
+	return r.daemonInspectEvalKernel(ctx, sessionID, kernelID, names, limit)
 }
 
 // RestartEvalKernel replaces the kernel process: live state is discarded, the kernel's workspace
 // files are kept, and the generation advances. This adapter reports the kernel that remains.
 func (r *Runtime) RestartEvalKernel(ctx context.Context, sessionID, kernelID string) (EvalKernel, error) {
-	if r.daemonRequested {
-		return r.daemonRestartEvalKernel(ctx, sessionID, kernelID)
-	}
-	if err := r.EvalKernelControl(ctx, sessionID, kernelID, "restart"); err != nil {
-		return EvalKernel{}, err
-	}
-	return r.evalKernelByID(ctx, sessionID, kernelID)
+	return r.daemonRestartEvalKernel(ctx, sessionID, kernelID)
 }
 
 // ResetEvalKernel is a restart plus a workspace wipe: live state is discarded, the files in the kernel's
 // workspace - those a cell wrote and the inputs Core materialized - are removed, and the generation
 // advances.
 func (r *Runtime) ResetEvalKernel(ctx context.Context, sessionID, kernelID string) (EvalKernel, error) {
-	if r.daemonRequested {
-		return r.daemonResetEvalKernel(ctx, sessionID, kernelID)
-	}
-	if err := r.EvalKernelControl(ctx, sessionID, kernelID, "reset"); err != nil {
-		return EvalKernel{}, err
-	}
-	return r.evalKernelByID(ctx, sessionID, kernelID)
-}
-
-// EvalKernelControl runs one of Core's kernel control actions ("reset", "restart", "close").
-func (r *Runtime) EvalKernelControl(ctx context.Context, sessionID, kernelID, action string) error {
-	e, err := r.currentEngine()
-	if err != nil {
-		return err
-	}
-	switch action {
-	case "reset":
-		return e.EvalReset(ctx, sessionID, kernelID)
-	case "restart":
-		return e.EvalRestart(ctx, sessionID, kernelID)
-	case "close":
-		return e.EvalClose(ctx, sessionID, kernelID)
-	}
-	return ErrUnknownEvalControl
+	return r.daemonResetEvalKernel(ctx, sessionID, kernelID)
 }
 
 // InterruptEvalKernel interrupts exactly the target request the caller names; a late interrupt whose
 // target already finished reports that and never stops the cell running now.
 func (r *Runtime) InterruptEvalKernel(ctx context.Context, sessionID, kernelID, requestID string, generation uint64) (EvalKernelInterruptOutcome, error) {
-	if r.daemonRequested {
-		return r.daemonInterruptEvalKernel(ctx, sessionID, kernelID, requestID, generation)
-	}
-	e, err := r.currentEngine()
-	if err != nil {
-		return EvalKernelInterruptOutcome{}, err
-	}
-	return e.EvalInterrupt(ctx, sessionID, kernelID, evalapi.InterruptTarget{RequestID: requestID, Generation: generation})
+	return r.daemonInterruptEvalKernel(ctx, sessionID, kernelID, requestID, generation)
 }
 
 // CloseEvalKernel closes one kernel; the next execution creates a new one.
 func (r *Runtime) CloseEvalKernel(ctx context.Context, sessionID, kernelID string) error {
-	if r.daemonRequested {
-		_, err := r.daemonEvalKernelLifecycle(ctx, sessionID, kernelID, hostapi.KernelActionClose)
-		return err
-	}
-	e, err := r.currentEngine()
-	if err != nil {
-		return err
-	}
-	return e.EvalClose(ctx, sessionID, kernelID)
+	_, err := r.daemonEvalKernelLifecycle(ctx, sessionID, kernelID, hostapi.KernelActionClose)
+	return err
 }
 
 // ProcessCensus lists the supervised child processes of the session (kernels, adapters, jobs,
 // hooks), with the enforcement actually applied. It is Core's own registry, not a scan of the host.
 func (r *Runtime) ProcessCensus(ctx context.Context, sessionID string) ([]ProcessInfo, error) {
-	if r.daemonRequested {
-		return r.daemonProcessCensus(ctx, sessionID)
-	}
-	e, err := r.currentEngine()
-	if err != nil {
-		return nil, err
-	}
-	return e.Processes(ctx, sessionID)
-}
-
-func (r *Runtime) evalKernelByID(ctx context.Context, sessionID, kernelID string) (EvalKernel, error) {
-	kernels, err := r.EvalKernels(ctx, sessionID)
-	if err != nil {
-		return EvalKernel{}, err
-	}
-	for _, kernel := range kernels {
-		if kernel.ID == kernelID {
-			return kernel, nil
-		}
-	}
-	return EvalKernel{}, ErrEvalKernelNotFound
+	return r.daemonProcessCensus(ctx, sessionID)
 }

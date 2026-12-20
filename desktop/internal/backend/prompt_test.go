@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/edynasty/LumenCortex/hostapi"
 )
 
 // effectiveLayer finds the layer of a kind in a result, failing when it is absent: every assembled
@@ -23,7 +25,7 @@ func effectiveLayer(t *testing.T, result EffectivePrompt, kind string) PromptLay
 
 func TestEffectivePromptNeedsAnOpenWorkspace(t *testing.T) {
 	useConfigDir(t)
-	_, err := New().EffectivePrompt(context.Background(), EffectivePromptRequest{Agent: "agent"})
+	_, err := newTestRuntime(t).EffectivePrompt(context.Background(), EffectivePromptRequest{Agent: "agent"})
 	if !errors.Is(err, ErrNoWorkspace) {
 		t.Fatalf("err=%v, want ErrNoWorkspace", err)
 	}
@@ -86,11 +88,13 @@ func TestEffectivePromptReportsProjectInstructionsByTrust(t *testing.T) {
 	if project.Reason != "" {
 		t.Fatalf("included layer carries reason %q", project.Reason)
 	}
-	if !strings.Contains(project.Text, "Prefer small diffs.") || !strings.Contains(project.Text, "AGENTS.md") {
-		t.Fatalf("project text=%q, want the file content and its path", project.Text)
+	// Core's projection masks the absolute path of the instructions file ("[local]").
+	if !strings.Contains(project.Text, "Prefer small diffs.") || !strings.Contains(project.Text, "[local]") {
+		t.Fatalf("project text=%q, want the file content with its local path masked", project.Text)
 	}
-	if project.Bytes != len(project.Text) {
-		t.Fatalf("bytes=%d, want len(text)=%d", project.Bytes, len(project.Text))
+	// Bytes is the size Core assembled; the projected Text is masked, so it can be shorter.
+	if project.Bytes < len("Prefer small diffs.") {
+		t.Fatalf("bytes=%d, want the assembled layer's size", project.Bytes)
 	}
 }
 
@@ -136,7 +140,7 @@ func TestEffectivePromptRefusesUnknownAgent(t *testing.T) {
 	r := openRuntime(t, canonicalDir(t))
 
 	_, err := r.EffectivePrompt(context.Background(), EffectivePromptRequest{Agent: "nope", Policy: "workspace"})
-	if err == nil || !strings.Contains(err.Error(), "nope") {
-		t.Fatalf("err=%v, want a refusal naming the agent", err)
+	if !isHostCode(err, hostapi.CodeInvalidArgument) {
+		t.Fatalf("err=%v, want INVALID_ARGUMENT for an agent the catalog lacks", err)
 	}
 }

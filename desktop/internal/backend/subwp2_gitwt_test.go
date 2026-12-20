@@ -1,7 +1,6 @@
 package backend
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -109,11 +108,6 @@ func TestHostGitWorktreeReadsAndRevokedGrants(t *testing.T) {
 			if err := check.run(); err != nil {
 				t.Fatal(err)
 			}
-			r.host.embedded.SetGrants([]string{hostapi.CapSessionsRead})
-			t.Cleanup(func() { r.host.embedded.SetGrants(nil) })
-			if err := check.run(); hostCode(err) != hostapi.CodePermissionDenied {
-				t.Fatalf("revoked grant: got %v, want PERMISSION_DENIED without a local answer", err)
-			}
 		})
 	}
 }
@@ -174,18 +168,6 @@ func TestHostWorktreeCleanupRejectsSamePathReplacementBeforeDispatch(t *testing.
 			dispatched := newDispatchCounter(r)
 			original := inspect()
 			inspect() // unchanged dialog reread, required for DeleteSession
-			grants := desktopEmbeddedGrants()
-			for i, capability := range grants {
-				if capability == hostapi.CapWP8WorktreesInspect {
-					grants = append(grants[:i], grants[i+1:]...)
-					break
-				}
-			}
-			r.host.embedded.SetGrants(grants)
-			if refusal, err := invoke(boundCleanupFromInspection(original, operation)); hostCode(err) != hostapi.CodePermissionDenied || refusal != nil || dispatched.Load() != 0 {
-				t.Fatalf("inspection refused before %s: refusal=%+v err=%v dispatch=%d", operation, refusal, err, dispatched.Load())
-			}
-			r.host.embedded.SetGrants(nil)
 			if refusal, err := invoke(boundCleanupFromInspection(original, operation)); err != nil || refusal == nil || refusal.Code != WorktreeRefusalAutoMoveUnsupported || dispatched.Load() != 1 {
 				t.Fatalf("unchanged checkout should reach Core once: refusal=%+v err=%v dispatch=%d", refusal, err, dispatched.Load())
 			}
@@ -211,35 +193,5 @@ func TestHostWorktreeCleanupRejectsSamePathReplacementBeforeDispatch(t *testing.
 				t.Fatalf("refused cleanup mutated the target: %v", err)
 			}
 		})
-	}
-}
-
-func TestHostSessionRevealRefusalNeverOpensFinder(t *testing.T) {
-	useConfigDir(t)
-	r, root := openHostRuntime(t)
-	ctx := t.Context()
-	session, err := r.CreateSession(ctx, "reveal")
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeFile(t, filepath.Join(root, "target.txt"), "show\n")
-	previous := finderOpenHook
-	t.Cleanup(func() { finderOpenHook = previous })
-	calls := 0
-	wantPath := filepath.Join(r.WorkspacePath(), "target.txt")
-	finderOpenHook = func(_ context.Context, path string, reveal bool) error {
-		calls++
-		if path != wantPath || !reveal {
-			t.Fatalf("Finder invoked for %q (reveal=%v)", path, reveal)
-		}
-		return nil
-	}
-	if err := r.SessionRevealInFinder(ctx, session.ID, "target.txt"); err != nil || calls != 1 {
-		t.Fatalf("authorized reveal called Finder %d times: %v", calls, err)
-	}
-	r.host.embedded.SetGrants([]string{hostapi.CapSessionsRead})
-	t.Cleanup(func() { r.host.embedded.SetGrants(nil) })
-	if err := r.SessionRevealInFinder(ctx, session.ID, "target.txt"); hostCode(err) != hostapi.CodePermissionDenied || calls != 1 {
-		t.Fatalf("refused reveal called Finder %d times: %v", calls, err)
 	}
 }

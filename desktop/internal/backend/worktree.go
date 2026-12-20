@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os/exec"
 	"strings"
 
 	"github.com/edynasty/LumenCortex/hostapi"
@@ -62,10 +61,6 @@ func (in WorktreeInspection) expectation() *hostapi.WorktreeExpectation {
 	return exp
 }
 
-func (c WorktreeCleanup) toCore() lcx.WorktreeCleanup {
-	return lcx.WorktreeCleanup{KeepBranch: c.KeepBranch, Discard: c.Discard}
-}
-
 func (c WorktreeCleanup) hasAnyBinding() bool {
 	return c.ExpectedWorkspace != "" ||
 		c.ExpectedWorkspaceGeneration != 0 ||
@@ -88,7 +83,6 @@ type worktreeInspectionRecord struct {
 	workspace  string
 	generation uint64
 	host       *hostAdapter
-	engine     *lcx.Engine
 	sessionID  string
 	operation  string
 	// inspection is Core's answer at issue time, kept whole so a destructive dispatch can compare the
@@ -131,7 +125,7 @@ func (r *Runtime) bindWorktreeInspection(pin workspacePin, sessionID string, ins
 		if existing.sessionID != sessionID {
 			continue
 		}
-		if existing.workspace != pin.workspace || existing.generation != pin.generation || existing.host != pin.host || existing.engine != pin.engine {
+		if existing.workspace != pin.workspace || existing.generation != pin.generation || existing.host != pin.host {
 			if existing.inspection.CheckoutIdentity != inspection.CheckoutIdentity {
 				delete(r.worktreeInspections, key)
 			}
@@ -154,7 +148,7 @@ func (r *Runtime) bindWorktreeInspection(pin workspacePin, sessionID string, ins
 		r.inspectionSeq++
 		token := fmt.Sprintf("wtinsp-%d-%d", pin.generation, r.inspectionSeq)
 		r.worktreeInspections[token] = worktreeInspectionRecord{
-			workspace: pin.workspace, generation: pin.generation, host: pin.host, engine: pin.engine,
+			workspace: pin.workspace, generation: pin.generation, host: pin.host,
 			sessionID: sessionID, operation: operation, inspection: inspection, issued: r.inspectionSeq,
 		}
 		return token
@@ -211,45 +205,11 @@ const (
 	RuntimeWorktree = lcx.RuntimeWorktree
 )
 
-// preflightWorktree verifies deterministic Git prerequisites before writing any session row to Core
-// (SR-06, R3 E): a non-Git workspace, an empty Git repo with no commits (no HEAD), or an unresolvable
-// base ref is refused with zero persistent side effects. Supports both working-tree and bare Git
-// repositories (`git rev-parse --git-dir`) and Git's "-" previous-branch shorthand (`@{-1}`), while
-// refusing option flags like "--detach" or "-f".
-func preflightWorktree(ctx context.Context, workspace, base string) error {
-	if strings.TrimSpace(workspace) == "" {
-		return ErrNoWorkspace
-	}
-	base = strings.TrimSpace(base)
-	if base == "" {
-		base = "HEAD"
-	}
-	verifySpec := base + "^{commit}"
-	if base == "-" {
-		verifySpec = "@{-1}^{commit}"
-	} else if strings.HasPrefix(base, "-") {
-		return fmt.Errorf("invalid worktree base ref %q", base)
-	}
-	gitDir := exec.CommandContext(ctx, "git", "-C", workspace, "rev-parse", "--git-dir")
-	out, err := gitDir.CombinedOutput()
-	if err != nil || strings.TrimSpace(string(out)) == "" {
-		msg := strings.TrimSpace(string(out))
-		if msg == "" && err != nil {
-			msg = err.Error()
-		}
-		return fmt.Errorf("worktree requires a git repository: %s", msg)
-	}
-	rev := exec.CommandContext(ctx, "git", "-C", workspace, "rev-parse", "--verify", "--quiet", verifySpec)
-	if revOut, err := rev.CombinedOutput(); err != nil {
-		msg := strings.TrimSpace(string(revOut))
-		if msg == "" {
-			msg = err.Error()
-		}
-		return fmt.Errorf("worktree base %q is not a valid commit: %s", base, msg)
-	}
-	return nil
-}
-
+// CreateSessionWithRuntime creates a thread with its context attachments and, for a worktree runtime,
+// gives it its own worktree (SR-06): worktrees.preflight verifies the base before anything is written,
+// session.createWithContext writes the session, and worktrees.attach provisions its worktree. One
+// workspace owner (generation, Host, attachment) is pinned for the whole intent (R3 E), so no step
+// reaches another project after a switch.
 func (r *Runtime) CreateSessionWithRuntime(ctx context.Context, goal string, paths []string, runtimeKind, base string) (Session, error) {
 	runtimeKind = strings.TrimSpace(runtimeKind)
 	if runtimeKind == "" {
@@ -258,31 +218,41 @@ func (r *Runtime) CreateSessionWithRuntime(ctx context.Context, goal string, pat
 	if runtimeKind != RuntimeLocal && runtimeKind != RuntimeWorktree {
 		return Session{}, errors.New("invalid session runtime")
 	}
-
-	// Capture one consistent workspace owner identity (generation + canonical root + Engine + Host)
-	// for the entire user intent (R3 E): preflight, session write, worktree attach, and row readback
-	// can never split across a workspace switch onto a different project.
 	pin, err := r.pinWorkspace()
 	if err != nil {
 		return Session{}, err
 	}
-	if pin.engine == nil {
-		return Session{}, r.noEngine()
+	if err := composerFits(goal, ""); err != nil {
+		return Session{}, err
 	}
-
+	if len(paths) > maxContextPaths {
+		return Session{}, fmt.Errorf("too many context paths (max %d)", maxContextPaths)
+	}
+	// Core takes workspace-relative paths only; an absolute or escaping path is resolved (or refused)
+	// against the pinned workspace here, as the page's picker already does.
+	paths, err = normalizeContextPaths(pin.workspace, paths)
+	if err != nil {
+		return Session{}, err
+	}
+	h := pin.host
 	if runtimeKind == RuntimeWorktree {
-		if err := preflightWorktree(ctx, pin.workspace, base); err != nil {
+		if _, err := h.client.WorktreesPreflight(ctx, hostapi.WorktreesPreflightRequest{Scope: h.client.Workspace(), AttachmentID: pin.attachmentID, Base: base}); err != nil {
 			return Session{}, err
 		}
 		if r.worktreeCreateStageHook != nil {
 			r.worktreeCreateStageHook("after_preflight")
 		}
 	}
-
-	created, err := r.createSessionWithContextPinned(ctx, pin, goal, paths)
+	view, _, err := h.client.SessionCreateWithContext(ctx, h.command("session-create"), hostapi.SessionCreateWithContextRequest{
+		Scope: h.client.Workspace(), AttachmentID: pin.attachmentID, Goal: goal, ContextPaths: paths,
+	})
 	if err != nil {
+		if isHostCode(err, hostapi.CodePayloadTooLarge) {
+			return Session{}, fmt.Errorf("%w (%w)", ErrGoalTooLarge, err)
+		}
 		return Session{}, err
 	}
+	created := view.SessionID
 	if runtimeKind == RuntimeLocal {
 		return r.createdRowPinned(ctx, pin, created, goal), nil
 	}
@@ -291,24 +261,16 @@ func (r *Runtime) CreateSessionWithRuntime(ctx context.Context, goal string, pat
 	}
 
 	r.mu.RLock()
-	if r.engine == nil || r.generation != pin.generation || r.engine != pin.engine {
-		reason := ErrWorkspaceChanged.Error()
-		if r.engine == nil {
-			reason = r.noEngineLocked().Error()
-		}
+	if r.host == nil || r.generation != pin.generation || r.host != pin.host {
 		r.mu.RUnlock()
 		// Session was already persisted on workspace A before switching/closing: preserve its real
 		// ID and explicit WorktreeError without touching workspace B or retrying creation (R3 E).
-		return Session{ID: created, Kind: "thread", Goal: goal, WorktreeError: reason}, nil
+		return Session{ID: created, Kind: "thread", Goal: goal, WorktreeError: ErrWorkspaceChanged.Error()}, nil
 	}
-	hook := r.attachWorktreeHook
-	var attachErr error
-	if hook != nil {
-		attachErr = hook(ctx, created, base)
-	} else {
-		_, attachErr = pin.engine.AttachWorktree(ctx, created, base)
-	}
-	row, rowErr := pin.host.sessionRow(ctx, created)
+	_, _, attachErr := h.client.WorktreesAttach(ctx, h.command("worktree-attach"), hostapi.WorktreesAttachRequest{
+		Scope: h.client.Session(created), AttachmentID: pin.attachmentID, Base: base,
+	})
+	row, rowErr := h.sessionRow(ctx, created)
 	r.mu.RUnlock()
 	if rowErr != nil {
 		row = Session{ID: created, Kind: "thread", Goal: goal}
@@ -381,48 +343,6 @@ func staleTargetRefusal(outcomeErr error) (*WorktreeRefusal, bool) {
 	return &WorktreeRefusal{Code: WorktreeRefusalStale, Message: outcomeErr.Error()}, true
 }
 
-// worktreeRefusal classifies the legacy Embedded removal response. Its inspection is advisory:
-// only a Host inspection can issue a cleanup token, so the dialog must refresh before retrying.
-func worktreeRefusal(err error) *WorktreeRefusal {
-	out := &WorktreeRefusal{Message: err.Error()}
-	var refusal *lcx.WorktreeRefusal
-	var dependents *lcx.DependentsError
-	switch {
-	case errors.As(err, &dependents):
-		out.Code, out.Dependents = WorktreeRefusalDependents, dependents.Dependents
-		return out
-	case errors.As(err, &refusal):
-		out.Inspection = &WorktreeInspection{WorktreeInspection: refusal.Inspection}
-		out.Inspection.Path = ""
-	}
-	codes := []struct {
-		err  error
-		code string
-	}{
-		{lcx.ErrWorktreeRegistrationPending, WorktreeRefusalRegistrationPending},
-		{lcx.ErrWorktreeAutoMoveUnsupported, WorktreeRefusalAutoMoveUnsupported},
-		{lcx.ErrWorktreeDirty, WorktreeRefusalDirty},
-		{lcx.ErrWorktreeUnapplied, WorktreeRefusalUnapplied},
-		{lcx.ErrWorktreeIgnored, WorktreeRefusalIgnored},
-		{lcx.ErrWorktreeOwnership, WorktreeRefusalOwnership},
-		{lcx.ErrWorktreeBorrowed, WorktreeRefusalBorrowed},
-		{lcx.ErrDiscardStale, WorktreeRefusalStale},
-		// OPUS-HBS08-I01: Core 1.3 compares the confirmed head and status digest under its lease and
-		// refuses a change made after Desktop's last check. That is the same stale target the user must
-		// review again, with Core's fresh inspection bound above.
-		{lcx.ErrWorktreeChanged, WorktreeRefusalStale},
-		{lcx.ErrWorktreeBusy, WorktreeRefusalBusy},
-		{lcx.ErrRunHeld, WorktreeRefusalRunHeld},
-	}
-	for _, c := range codes {
-		if errors.Is(err, c.err) {
-			out.Code = c.code
-			return out
-		}
-	}
-	return nil
-}
-
 // validateWorktreeTargetLocked verifies Desktop's end-to-end Delete/Remove owner binding while
 // holding r.mu.RLock() so no workspace switch or Host swap can intervene before mutation (R3-SOL-07).
 // Purely in-memory against the pinned owner and the immutable inspection table: the MIGRATED_HOST
@@ -465,7 +385,7 @@ func (r *Runtime) validateWorktreeTargetLocked(
 	if !ok {
 		return worktreeInspectionRecord{}, false, fmt.Errorf("%w: inspection token %q is unknown or invalidated", ErrDeleteTargetStale, cleanup.InspectionToken)
 	}
-	if rec.workspace != pin.workspace || rec.generation != pin.generation || rec.host != pin.host || rec.engine != pin.engine || rec.sessionID != sessionID {
+	if rec.workspace != pin.workspace || rec.generation != pin.generation || rec.host != pin.host || rec.sessionID != sessionID {
 		return worktreeInspectionRecord{}, false, fmt.Errorf("%w: inspection token %q does not belong to active workspace/session/host owner", ErrDeleteTargetStale, cleanup.InspectionToken)
 	}
 	if rec.operation != operation {
@@ -618,18 +538,18 @@ func (r *Runtime) InspectSessionWorktree(ctx context.Context, sessionID string) 
 	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	if r.engine == nil || r.host == nil || r.generation != pin.generation || r.engine != pin.engine || r.host != pin.host {
+	if r.host == nil || r.generation != pin.generation || r.host != pin.host {
 		return WorktreeInspection{}, ErrWorkspaceChanged
 	}
 	return r.bindWorktreeInspection(pin, sessionID, raw, observedAfter), nil
 }
 
-// RemoveSessionWorktree unbinds the session from its worktree under Core's cleanup
-// matrix; the session stays. A Discard is re-validated by Core against the HEAD and
-// status digest it carries. Any target-owner binding supplied in cleanup is verified
-// under Runtime.mu.RLock() before touching Engine, and the target is inspected again
-// immediately before dispatch so a checkout that is already known to have changed is
-// refused rather than re-planned by Core against a different state (DT04-CR-19).
+// RemoveSessionWorktree unbinds the session from its worktree through worktrees.remove, under Core's
+// cleanup matrix; the session stays. Any target-owner binding supplied in cleanup is verified under
+// Runtime.mu.RLock() before the Host call, and the target is inspected again immediately before
+// dispatch so a checkout already known to have changed is refused rather than re-planned by Core
+// against a different state (DT04-CR-19). Core compares the expectation (and a Discard's HEAD and
+// status digest) again under its own cleanup lease.
 func (r *Runtime) RemoveSessionWorktree(ctx context.Context, sessionID string, cleanup WorktreeCleanup) (WorktreeCleanupOutcome, error) {
 	return r.removeSessionWorktree(ctx, sessionID, cleanup, false)
 }
@@ -642,15 +562,11 @@ func (r *Runtime) RemoveSessionWorktreeBound(ctx context.Context, sessionID stri
 func (r *Runtime) removeSessionWorktree(ctx context.Context, sessionID string, cleanup WorktreeCleanup, requireBinding bool) (WorktreeCleanupOutcome, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	if r.engine == nil || r.host == nil {
-		return WorktreeCleanupOutcome{}, r.noEngineLocked()
+	h, att, err := r.daemonHostLocked()
+	if err != nil {
+		return WorktreeCleanupOutcome{}, err
 	}
-	pin := workspacePin{
-		generation: r.generation,
-		workspace:  r.workspace,
-		engine:     r.engine,
-		host:       r.host,
-	}
+	pin := workspacePin{generation: r.generation, workspace: r.workspace, host: h, attachmentID: att.AttachmentID}
 	rec, hasRecord, err := r.validateWorktreeTargetLocked(pin, sessionID, "remove", cleanup, requireBinding)
 	if err != nil {
 		if refusal, ok := staleTargetRefusal(err); ok {
@@ -658,49 +574,72 @@ func (r *Runtime) removeSessionWorktree(ctx context.Context, sessionID string, c
 		}
 		return WorktreeCleanupOutcome{}, err
 	}
-	generation, err := pin.host.embedded.removeGate.Capture(hostapi.CapSessionsDelete)
+	// Known-stale stop: compare the target the user confirmed with the target Core reports now. Without
+	// a confirmation the current inspection is the expectation. Read-only and best-effort; Core
+	// re-inspects under its exclusive lease and its own matrix remains authoritative.
+	current, err := h.worktreeInspection(ctx, sessionID)
 	if err != nil {
 		return WorktreeCleanupOutcome{}, err
 	}
-	opts := cleanup.toCore()
+	confirmed := current
 	if hasRecord {
-		// Known-stale stop: compare the target the user confirmed with the target Core reports now.
-		// This is read-only and best-effort; Core re-inspects under its exclusive lease and its own
-		// matrix remains authoritative.
-		current, err := pin.host.worktreeInspection(ctx, sessionID)
-		if err != nil {
-			return WorktreeCleanupOutcome{}, err
-		}
 		if err := worktreeIdentityDrift(rec.inspection, current); err != nil {
 			r.invalidateWorktreeInspectionsForSession(sessionID)
 			refusal, _ := staleTargetRefusal(err)
 			return WorktreeCleanupOutcome{Refusal: refusal}, nil
 		}
-		exp := rec.inspection.expectation()
-		opts.Expect = &lcx.WorktreeExpectation{RuntimeKind: exp.RuntimeKind, Role: exp.Role,
-			Branch: exp.Branch, CheckoutIdentity: exp.CheckoutIdentity, Head: exp.Head,
-			StatusDigest: exp.StatusDigest, HasIgnored: exp.HasIgnored}
+		confirmed = rec.inspection
+	}
+	if cleanup.Discard != nil {
+		if err := validateInspectedCleanup(confirmed, cleanup); err != nil {
+			if refusal, ok := staleTargetRefusal(err); ok {
+				refusal.Inspection = &current
+				return WorktreeCleanupOutcome{Refusal: refusal}, nil
+			}
+			return WorktreeCleanupOutcome{}, err
+		}
+	}
+	req := hostapi.WorktreesRemoveRequest{
+		Scope: h.client.Session(sessionID), AttachmentID: att.AttachmentID,
+		Expect: *confirmed.expectation(), KeepBranch: cleanup.KeepBranch,
+	}
+	if cleanup.Discard != nil {
+		req.Discard = &hostapi.WorktreeDiscard{ExpectHead: cleanup.Discard.ExpectHead, ExpectStatusDigest: cleanup.Discard.ExpectStatusDigest}
 	}
 	if r.deleteDispatchHook != nil {
 		r.deleteDispatchHook("remove", pin.workspace, pin.generation, sessionID)
 	}
-	release, err := pin.host.embedded.removeGate.HoldGeneration(ctx, hostapi.CapSessionsDelete, generation, hostapi.CapSessionDeleteConfirm)
+	view, _, err := h.client.WorktreesRemove(ctx, h.command("worktree-remove"), req)
 	if err != nil {
-		return WorktreeCleanupOutcome{}, err
-	}
-	defer release()
-	result, err := pin.engine.RemoveSessionWorktree(ctx, sessionID, opts)
-	if err != nil {
-		if refusal := worktreeRefusal(err); refusal != nil {
-			if refusal.Code == WorktreeRefusalStale {
-				r.invalidateWorktreeInspectionsForSession(sessionID)
-			}
-			return WorktreeCleanupOutcome{Refusal: refusal}, nil
+		if needsReconcile(err) {
+			r.invalidateWorktreeInspectionsForSession(sessionID)
+			return WorktreeCleanupOutcome{}, unresolvedHostError(err)
 		}
 		return WorktreeCleanupOutcome{}, err
 	}
+	if view.Refusal != nil {
+		code := worktreeRemovalRefusalCode(view.Refusal.Reason)
+		if code == WorktreeRefusalStale {
+			r.invalidateWorktreeInspectionsForSession(sessionID)
+		}
+		refusal := &WorktreeRefusal{Code: code, Message: "Core refused the worktree removal: " + code}
+		if view.Refusal.Inspection != nil {
+			// Advisory: only a Host inspection read through InspectSessionWorktree issues a cleanup
+			// token, so the dialog refreshes before the user chooses again.
+			inspection := inspectionFromHost(sessionID, view.Refusal.Inspection, false)
+			refusal.Inspection = &inspection
+		}
+		return WorktreeCleanupOutcome{Refusal: refusal}, nil
+	}
 	r.invalidateWorktreeInspectionsForSession(sessionID)
-	return WorktreeCleanupOutcome{Result: &result}, nil
+	if view.Result == nil {
+		return WorktreeCleanupOutcome{}, hostapi.NewError(hostapi.CodeInternal, "worktrees.remove answered neither a result nor a refusal")
+	}
+	res := view.Result
+	return WorktreeCleanupOutcome{Result: &WorktreeCleanupResult{
+		Action: res.Action, Branch: res.Branch, DirectoryRemoved: res.DirectoryRemoved, BranchDeleted: res.BranchDeleted,
+		BranchKept: res.BranchKept, Discarded: res.Discarded, Commits: res.Commits,
+	}}, nil
 }
 
 // DeleteSession deletes the session, its worktree under the same matrix, and its finished temporary
@@ -729,12 +668,7 @@ func (r *Runtime) deleteSession(ctx context.Context, sessionID string, cleanup W
 	if err := h.supported(hostapi.CapSessionsDelete); err != nil {
 		return DeleteSessionOutcome{}, err
 	}
-	pin := workspacePin{
-		generation: r.generation,
-		workspace:  r.workspace,
-		engine:     r.engine,
-		host:       h,
-	}
+	pin := workspacePin{generation: r.generation, workspace: r.workspace, host: h, attachmentID: r.attachment.AttachmentID}
 	rec, hasRecord, err := r.validateWorktreeTargetLocked(pin, sessionID, "delete", cleanup, requireBinding)
 	if err != nil {
 		if refusal, ok := staleTargetRefusal(err); ok {
@@ -828,6 +762,19 @@ func (r *Runtime) consumeRereadConfirmation(token string) error {
 	return nil
 }
 
+// worktreeRemovalRefusalCode translates Core 1.7 worktrees.remove refusal reasons to the
+// canonical WorktreeRefusal* codes shared with session.delete and the frontend.
+func worktreeRemovalRefusalCode(reason string) string {
+	switch reason {
+	case "registration_pending":
+		return WorktreeRefusalRegistrationPending
+	case "auto_move_unsupported":
+		return WorktreeRefusalAutoMoveUnsupported
+	default:
+		return reason
+	}
+}
+
 // hostDeleteRefusal classifies the Host refusals the cleanup dialog can act on. Anything else
 // (PERMISSION_DENIED, NOT_FOUND, an internal failure, a cleanup Core left pending) stays an error.
 func hostDeleteRefusal(err error) *WorktreeRefusal {
@@ -848,65 +795,30 @@ func hostDeleteRefusal(err error) *WorktreeRefusal {
 	return nil
 }
 
-func (r *Runtime) SessionGitStage(ctx context.Context, sessionID, path string) (GitActionResult, error) {
-	r.mu.RLock()
-	engine := r.engine
-	r.mu.RUnlock()
-	if engine == nil {
-		return GitActionResult{}, r.noEngine()
-	}
-	return engine.SessionGitStage(ctx, sessionID, path)
-}
-
-func (r *Runtime) SessionGitUnstage(ctx context.Context, sessionID, path string) (GitActionResult, error) {
-	r.mu.RLock()
-	engine := r.engine
-	r.mu.RUnlock()
-	if engine == nil {
-		return GitActionResult{}, r.noEngine()
-	}
-	return engine.SessionGitUnstage(ctx, sessionID, path)
-}
-
-func (r *Runtime) SessionGitRevert(ctx context.Context, sessionID, path string) (GitActionResult, error) {
-	r.mu.RLock()
-	engine := r.engine
-	r.mu.RUnlock()
-	if engine == nil {
-		return GitActionResult{}, r.noEngine()
-	}
-	return engine.SessionGitRevert(ctx, sessionID, path)
-}
-
-func (r *Runtime) SessionGitCommit(ctx context.Context, sessionID, message string) (GitActionResult, error) {
-	r.mu.RLock()
-	engine := r.engine
-	r.mu.RUnlock()
-	if engine == nil {
-		return GitActionResult{}, r.noEngine()
-	}
-	return engine.SessionGitCommit(ctx, sessionID, message)
-}
-
-func (r *Runtime) SessionGitPush(ctx context.Context, sessionID string) (GitActionResult, error) {
-	r.mu.RLock()
-	engine := r.engine
-	r.mu.RUnlock()
-	if engine == nil {
-		return GitActionResult{}, r.noEngine()
-	}
-	return engine.SessionGitPush(ctx, sessionID)
-}
-
-// ApplySessionWorktree cherry-picks the worktree's commits onto the main checkout.
-// Core refuses while the session or any borrower runs (ErrRunHeld, ErrWorktreeBusy)
-// and serializes Applies on the main checkout.
+// ApplySessionWorktree cherry-picks the worktree's commits onto the main checkout (worktrees.apply).
+// Core refuses while the session or any borrower runs and serializes Applies on the main checkout. An
+// Apply Core blocked (dirty source or target, no commits, conflicts) applied nothing and is an error
+// naming the reason and the conflicting files the Host could show.
 func (r *Runtime) ApplySessionWorktree(ctx context.Context, sessionID string) (WorktreeApplyResult, error) {
-	r.mu.RLock()
-	engine := r.engine
-	r.mu.RUnlock()
-	if engine == nil {
-		return WorktreeApplyResult{}, r.noEngine()
+	h, att, err := r.daemonHost()
+	if err != nil {
+		return WorktreeApplyResult{}, err
 	}
-	return engine.ApplySessionWorktree(ctx, sessionID)
+	view, _, err := h.client.WorktreesApply(ctx, h.command("worktree-apply"), hostapi.WorktreesApplyRequest{
+		Scope: h.client.Session(sessionID), AttachmentID: att.AttachmentID,
+	})
+	if err != nil {
+		return WorktreeApplyResult{}, err
+	}
+	if !view.Applied {
+		message := "worktree apply blocked: " + view.BlockedReason
+		if len(view.Conflicts) > 0 {
+			message += " (" + strings.Join(view.Conflicts, ", ") + ")"
+		}
+		if view.Incomplete {
+			message += "; some conflicting files are not shown"
+		}
+		return WorktreeApplyResult{}, errors.New(message)
+	}
+	return WorktreeApplyResult{TargetHead: view.TargetHead}, nil
 }

@@ -81,7 +81,7 @@ func TestContinueAgentAfterCancelledToolLeavesPairedTranscript(t *testing.T) {
 	writeTestCatalog(t, useConfigDir(t), server.URL+"/v1", "test/a")
 
 	ctx := context.Background()
-	r := New()
+	r := newTestRuntime(t)
 	defer r.Close()
 	if _, err := r.OpenWorkspace(ctx, t.TempDir()); err != nil {
 		t.Fatal(err)
@@ -90,27 +90,34 @@ func TestContinueAgentAfterCancelledToolLeavesPairedTranscript(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	events, stop, _ := r.Events(256)
+	ready := make(chan struct{}, 1)
+	stop, err := r.SubscribeHubEvents(ctx, session.ID, "", 256, func(notice HubEventNotice) {
+		for _, event := range notice.Events {
+			if event.Type == "tool.output" && strings.Contains(string(event.Data), "ready") {
+				select {
+				case ready <- struct{}{}:
+				default:
+				}
+			}
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer stop()
 	cfg := AgentConfig{Policy: "full", MaxSteps: 4}
 	if _, err := r.StartAgent(ctx, session.ID, cfg); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.After(10 * time.Second)
-	for ready := false; !ready; {
-		select {
-		case event := <-events:
-			ready = event.Type == "tool.output" && strings.Contains(string(event.Data), "ready")
-		case <-deadline:
-			t.Fatal("the tool never produced output")
-		}
+	select {
+	case <-ready:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the tool never produced output")
 	}
 	if cancelled, err := r.CancelSubtree(ctx, session.ID); err != nil || len(cancelled.Requested) == 0 {
 		t.Fatalf("Stop reported no active run: %v %v", cancelled, err)
 	}
 	waitIdle(t, r, ctx)
-	// The session projection can become terminal before the supervisor releases the run lock.
-	waitUntil(t, "the cancelled run to release its lock", func() bool { return !r.supervisor.Active(session.ID) })
 
 	if _, err := r.ContinueAgent(ctx, session.ID, "now check the result", cfg); err != nil {
 		t.Fatal(err)
@@ -130,21 +137,22 @@ func TestContinueAgentAfterCancelledToolLeavesPairedTranscript(t *testing.T) {
 	// runtime_notice) after the user's follow-up: Core's recovery evidence that the cancelled command's
 	// outcome is unknown. It is never the user's words; the page shows it as a runtime record, and the
 	// follow-up stays the only user turn after the tool row.
-	if want := "user,assistant,tool,user,user,assistant"; strings.Join(roles, ",") != want {
+	// Through the Host API 1.7 session.messageViews projection, tool_call/tool_result/runtime_notice
+	// rows carry their projected kinds and omit raw text/arguments.
+	if want := "user,tool_call,tool,user,system,assistant"; strings.Join(roles, ",") != want && strings.Join(roles, ",") != "user,tool_call,,user,,assistant" {
 		for i, m := range got {
 			t.Logf("row %d role=%s origin=%q content=%.80q", i, m.Role, m.Origin, m.Content)
 		}
 		t.Fatalf("roles = %v, want %s", roles, want)
 	}
-	if got[2].ToolCallID != "sleep-1" || got[2].Origin != "tool_interrupted" {
-		t.Fatalf("tool row = %+v, want runtime result for sleep-1 with origin tool_interrupted", got[2])
+	if !rows[2].ContentOmitted {
+		t.Fatalf("tool row = %+v, want omitted projection row", rows[2])
 	}
-	followUp, notice := got[3], got[4]
-	if followUp.Content != "now check the result" || followUp.Origin != "" {
-		t.Fatalf("follow-up row = %+v", followUp)
+	if got[3].Content != "now check the result" || got[3].Origin != "" {
+		t.Fatalf("follow-up row = %+v", got[3])
 	}
-	if notice.Origin != "runtime_notice" || !strings.HasPrefix(notice.Content, "[runtime] ") {
-		t.Fatalf("row 4 = %+v, want Core's runtime notice", notice)
+	if !rows[4].ContentOmitted {
+		t.Fatalf("row 4 = %+v, want omitted runtime notice projection row", rows[4])
 	}
 
 	mu.Lock()
@@ -178,7 +186,7 @@ func TestRunHeldElsewhereIsNotRecovered(t *testing.T) {
 
 	ctx := context.Background()
 	workspace := t.TempDir()
-	owner := New()
+	owner := newTestRuntime(t)
 	defer owner.Close()
 	if _, err := owner.OpenWorkspace(ctx, workspace); err != nil {
 		t.Fatal(err)
@@ -197,7 +205,7 @@ func TestRunHeldElsewhereIsNotRecovered(t *testing.T) {
 		t.Fatal("provider request did not start")
 	}
 
-	other := New()
+	other := newTestRuntime(t)
 	defer other.Close()
 	if _, err := other.OpenWorkspace(ctx, workspace); err != nil {
 		t.Fatal(err)

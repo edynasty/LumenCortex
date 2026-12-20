@@ -2,13 +2,6 @@ package main
 
 import "github.com/edynasty/LumenCortex-Desktop/internal/backend"
 
-// SetProgramDebugDiscovery hands the local preference to Embedded before a project opens. The
-// daemon ignores this handoff; its preference changes only via SetDaemonProgramDebugDiscovery.
-func (a *App) SetProgramDebugDiscovery(on bool) error {
-	a.backend.SetProgramDebugDiscovery(on)
-	return nil
-}
-
 // GetProgramDebugHost reports the debugger configuration and the open project's adapters; it needs
 // no session, so Settings can show it.
 func (a *App) GetProgramDebugHost() (backend.ProgramDebugHost, error) {

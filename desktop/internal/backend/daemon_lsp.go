@@ -397,26 +397,7 @@ func (r *Runtime) daemonLSPDiagnosticsRich(ctx context.Context, sessionID, path,
 // In Embedded mode it adapts the plain []LSPDiagnostic answer; in daemon mode it preserves the
 // explicit not-running, not-published, stale, clean, and published states without starting a server.
 func (r *Runtime) LSPDiagnosticsStatus(ctx context.Context, sessionID, path, language string, syncDisk bool) (LSPDiagnosticsResult, error) {
-	if r.daemonRequested {
-		return r.daemonLSPDiagnosticsRich(ctx, sessionID, path, language, syncDisk)
-	}
-	items, err := r.LSPDiagnostics(ctx, sessionID, path)
-	if err != nil {
-		return LSPDiagnosticsResult{}, err
-	}
-	state := LSPDiagClean
-	if len(items) > 0 {
-		state = LSPDiagPublished
-	}
-	if items == nil {
-		items = []LSPDiagnostic{}
-	}
-	return LSPDiagnosticsResult{
-		State:       state,
-		Language:    language,
-		Complete:    true,
-		Diagnostics: items,
-	}, nil
+	return r.daemonLSPDiagnosticsRich(ctx, sessionID, path, language, syncDisk)
 }
 
 // errLSPWatchUnavailable reports that no live target exists to watch.

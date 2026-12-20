@@ -62,7 +62,7 @@ func TestSaveProviderCatalogScopeRoundTripsReasoning(t *testing.T) {
   "settings": {"baseURL": "http://127.0.0.1:1"},
   "models": {"opus": {"modelID": "claude-opus", "reasoning": {"echo": "none"}}}}}}`)
 
-	r := New()
+	r := newTestRuntime(t)
 	doc, err := r.ProviderCatalogScope("global")
 	if err != nil {
 		t.Fatal(err)
@@ -125,7 +125,7 @@ func TestSaveProviderCatalogScopeRefusesReasoningCoreWouldReject(t *testing.T) {
   "models": {"m": {"modelID": "upstream"}}}}}`)
 			before := readFile(t, configPath)
 
-			r := New()
+			r := newTestRuntime(t)
 			doc, err := r.ProviderCatalogScope("global")
 			if err != nil {
 				t.Fatal(err)
@@ -157,7 +157,7 @@ func TestSaveProviderCatalogScopeLeavesEmptyReasoningOut(t *testing.T) {
 	writeFile(t, configPath, `{"providers": {"p": {
   "settings": {"baseURL": "http://127.0.0.1:1"},
   "models": {"m": {}, "e": {"reasoning": {"echo": "none"}}}}}}`)
-	r := New()
+	r := newTestRuntime(t)
 	doc, err := r.ProviderCatalogScope("global")
 	if err != nil {
 		t.Fatal(err)

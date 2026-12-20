@@ -117,13 +117,14 @@ test("a switch asks nothing of Core: a running thread, its runtime and the termi
 
   // Host baseline TAB-01 (docs/desktop-2.0/host-integration/BASELINE.md), with the whole shell mounted:
   // closing the running thread's tab is a view change. It may read what the next tab shows (Get / List /
-  // Read / Recent / Query / Search / Inspect / Describe calls); anything else - a stop, delete, interrupt,
-  // restart, release or write - fails it.
+  // Read / Recent / Query / Search / Inspect / Describe calls) and move the window's event watch to it
+  // (WatchSessionEvents, a read stream); anything else - a stop, delete, interrupt, restart, release or
+  // write - fails it.
   const runningTab = page.getByRole("tab", { name: /Provider settings refactor/ });
   await expect(runningTab).toHaveCount(1);
   await page.keyboard.press("ControlOrMeta+w");
   await expect(runningTab).toHaveCount(0);
-  const read = /^(Get|List|Read|Recent|Query|Search|Inspect|Describe)/;
+  const read = /^(Get|List|Read|Recent|Query|Search|Inspect|Describe|Watch)/;
   expect((await quiet()).filter((name) => !read.test(name)), "Core calls other than reads made by closing a running thread's tab").toEqual([]);
   await expect(page.locator(".xterm-helper-textarea")).toHaveCount(1);
 });

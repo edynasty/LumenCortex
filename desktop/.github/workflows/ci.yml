@@ -71,7 +71,8 @@ jobs:
   # The fetchable go.mod pin is the Core integration job: no unpublished replace and no moving main.
   backend:
     runs-on: macos-latest
-    timeout-minutes: 20
+    # Real-daemon suites (DT-08): ~4 min plain and ~4.5 min under -race on an M-series machine.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
@@ -85,18 +86,23 @@ jobs:
           node-version: 24
       - run: bash scripts/verify-core-dev-pin.sh
       - run: go mod tidy && git diff --exit-code -- go.mod go.sum
-      - run: go test -count=1 -timeout=5m ./... && go vet ./...
-      - name: Build the exact-pin IPC acceptance fixtures
+      # The backend is daemon-only (DT-08): every Go test reaches Core through the lcx-go daemon of the
+      # locked Core module. Build it once and inject it explicitly into all later steps (the test
+      # binaries would otherwise build their own when LCX_WAVE0_DAEMON is unset).
+      - name: Build the pinned lcx-go daemon
         run: |
-          bash scripts/wave0/freeze-ipc.sh
-          go build -trimpath -o build/wave0/bin/lcx-go github.com/edynasty/LumenCortex/cmd/lcx-go
+          go build -mod=readonly -trimpath -o build/wave0/bin/lcx-go github.com/edynasty/LumenCortex/cmd/lcx-go
+          echo "LCX_WAVE0_DAEMON=${GITHUB_WORKSPACE}/build/wave0/bin/lcx-go" >> "$GITHUB_ENV"
+      - run: go test -count=1 -timeout=15m ./... && go vet ./...
+      - name: Build the exact-pin IPC acceptance fixtures
+        run: bash scripts/wave0/freeze-ipc.sh
       - name: Run the real daemon consumer and frozen clients
         env:
           LCX_WAVE0_DAEMON: ${{ github.workspace }}/build/wave0/bin/lcx-go
           LCX_WAVE0_PRIOR_IPC: ${{ github.workspace }}/build/wave0/bin/prior-ipc
           LCX_WAVE0_SUPPORTED_IPC: ${{ github.workspace }}/build/wave0/bin/supported-ipc
         run: go test -race -v -count=1 -timeout=2m ./internal/hostipc
-      - run: go test -race -count=1 -timeout=5m ./internal/backend .
+      - run: go test -race -count=1 -timeout=15m ./internal/backend .
 
   macos-build:
     if: github.event_name != 'workflow_dispatch' || inputs.run_macos_build

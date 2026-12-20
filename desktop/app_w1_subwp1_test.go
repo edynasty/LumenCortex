@@ -17,7 +17,7 @@ import (
 func TestW1SubWP1ContextPickersRefuseAnOwnerChangedWhileTheDialogWasOpen(t *testing.T) {
 	a := pickerWorkspace(t, "a.txt")
 	b := pickerWorkspace(t, "b.txt")
-	app := NewApp()
+	app := newTestApp(t)
 	defer app.shutdown(context.Background())
 	open := func(path string) {
 		t.Helper()
@@ -82,7 +82,7 @@ func TestW1SubWP1ContextPickersRefuseAnOwnerChangedWhileTheDialogWasOpen(t *test
 // NEON-W1-N04: with no workspace open the pickers refuse before any dialog opens, from the one Owner
 // snapshot that would also give the dialog its folder.
 func TestW1SubWP1bContextPickersRefuseWithoutAnOwnerBeforeTheDialog(t *testing.T) {
-	app := NewApp()
+	app := newTestApp(t)
 	defer app.shutdown(context.Background())
 	app.openFilesDialog = func(context.Context, wailsruntime.OpenDialogOptions) ([]string, error) {
 		t.Fatal("the files dialog opened without a workspace")

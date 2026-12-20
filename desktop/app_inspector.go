@@ -12,7 +12,7 @@ import (
 )
 
 // Inspector surfaces that are Desktop integration rather than Core runtime: the workspace tree
-// and the Finder reveal go through Core's listing; the terminal is a local pty.
+// and the Finder reveal go through Core's listing; the terminal is a daemon-managed shell.
 
 func (a *App) ListDir(path string) (backend.DirListing, error) {
 	return a.backend.ListDir(context.Background(), path)
@@ -40,8 +40,9 @@ func (a *App) SessionRevealInFinder(sessionID, path string) error {
 	return a.backend.SessionRevealInFinder(context.Background(), sessionID, path)
 }
 
-// TerminalStart opens a shell in the workspace (or in cwd, a workspace-relative directory) and
-// returns its id. Output and exit arrive as terminal:output / terminal:exit events.
+// TerminalStart opens a daemon-managed shell at the workspace root and returns its id; cwd may name
+// only that root (Host 1.6 accepts a workspace or session scope, not an arbitrary directory). Output
+// and exit arrive as terminal:output / terminal:exit events.
 func (a *App) TerminalStart(cwd string, cols, rows int) (string, error) {
 	if a.isClosed() {
 		return "", errAppClosing
@@ -72,27 +73,15 @@ func (a *App) TerminalStart(cwd string, cols, rows int) (string, error) {
 	if a.isClosed() || a.backend.Generation() != owner.Generation {
 		return "", errAppClosing
 	}
-	if a.backend.InDaemonSession() {
-		// Host 1.6 accepts a workspace or session scope, not an arbitrary cwd.
-		if rel != "." {
-			return "", hostapi.NewError(hostapi.CodeNotSupported, "managed terminals must start at the workspace root")
-		}
-		return a.startManagedTerminal(owner.Generation, "", cols, rows)
+	if rel != "." {
+		return "", hostapi.NewError(hostapi.CodeNotSupported, "managed terminals must start at the workspace root")
 	}
-	id, err := a.terminals.StartOwned(owner.Generation, owner.Workspace, real, cols, rows)
-	if err != nil {
-		return "", err
-	}
-	if a.isClosed() || a.backend.Generation() != owner.Generation {
-		_ = a.terminals.Close(id)
-		return "", errAppClosing
-	}
-	return id, nil
+	return a.startManagedTerminal(owner.Generation, "", cols, rows)
 }
 
-// SessionTerminalStart opens a shell at the root of the session's checkout: its worktree, or the
-// workspace for a local session (the IDE tethered to that checkout). The directory comes from
-// Core's session record, never from the page.
+// SessionTerminalStart opens a daemon-managed shell at the root of the session's checkout: its
+// worktree, or the workspace for a local session. Core resolves the directory from the session
+// record, never from the page.
 func (a *App) SessionTerminalStart(sessionID string, cols, rows int) (string, error) {
 	if a.isClosed() {
 		return "", errAppClosing
@@ -101,59 +90,28 @@ func (a *App) SessionTerminalStart(sessionID string, cols, rows int) (string, er
 	if owner.Workspace == "" {
 		return "", backend.ErrNoWorkspace
 	}
-	if a.backend.InDaemonSession() {
-		if sessionID == "" {
-			return "", hostapi.NewError(hostapi.CodeInvalidArgument, "a session ID is required")
-		}
-		return a.startManagedTerminal(owner.Generation, sessionID, cols, rows)
+	if sessionID == "" {
+		return "", hostapi.NewError(hostapi.CodeInvalidArgument, "a session ID is required")
 	}
-	root, err := a.backend.SessionCheckoutRoot(context.Background(), sessionID)
-	if err != nil {
-		return "", err
-	}
-	if a.isClosed() || a.backend.Generation() != owner.Generation {
-		return "", errAppClosing
-	}
-	real, err := filepath.EvalSymlinks(root)
-	if err != nil {
-		return "", err
-	}
-	id, err := a.terminals.StartOwned(owner.Generation, owner.Workspace, real, cols, rows)
-	if err != nil {
-		return "", err
-	}
-	if a.isClosed() || a.backend.Generation() != owner.Generation {
-		_ = a.terminals.Close(id)
-		return "", errAppClosing
-	}
-	return id, nil
+	return a.startManagedTerminal(owner.Generation, sessionID, cols, rows)
 }
 
 func (a *App) TerminalWrite(id, data string) error {
-	if a.backend.InDaemonSession() {
-		return a.withTerminalObserver(id, func(ctx context.Context, observer *backend.ManagedTerminalObserver) error {
-			return observer.Write(ctx, data)
-		})
-	}
-	return a.terminals.Write(id, data)
+	return a.withTerminalObserver(id, func(ctx context.Context, observer *backend.ManagedTerminalObserver) error {
+		return observer.Write(ctx, data)
+	})
 }
 
 func (a *App) TerminalResize(id string, cols, rows int) error {
-	if a.backend.InDaemonSession() {
-		return a.withTerminalObserver(id, func(ctx context.Context, observer *backend.ManagedTerminalObserver) error {
-			return observer.Resize(ctx, cols, rows)
-		})
-	}
-	return a.terminals.Resize(id, cols, rows)
+	return a.withTerminalObserver(id, func(ctx context.Context, observer *backend.ManagedTerminalObserver) error {
+		return observer.Resize(ctx, cols, rows)
+	})
 }
 
 func (a *App) TerminalClose(id string) error {
-	if a.backend.InDaemonSession() {
-		return a.withTerminalObserver(id, func(ctx context.Context, observer *backend.ManagedTerminalObserver) error {
-			return observer.Close(ctx)
-		})
-	}
-	return a.terminals.Close(id)
+	return a.withTerminalObserver(id, func(ctx context.Context, observer *backend.ManagedTerminalObserver) error {
+		return observer.Close(ctx)
+	})
 }
 
 func (a *App) emitTerminal(event string, payload any) {

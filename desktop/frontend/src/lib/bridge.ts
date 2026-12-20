@@ -3,7 +3,7 @@ import type { HubCommand, HubCommandOutcome, HubEventNotice, HubTaskSpec, HubVie
 import type { ProgramDebugHost, ProgramDebugState, ProgramDebugGrant, ProgramDebugSession, ProgramDebugStart, ProgramDebugControl, ProgramBreakpoint, ProgramDebugView, ProgramDebugStop, ProgramDebugStopResult, ProgramDebugBreakpointResult, ProgramDebugExceptionResult, ProgramDebugEvaluation } from "./program-debug-types";
 // DESK-W3 Program DAP
 import type { ProgramDebugOutputBatch } from "./program-debug-types";
-import { debugDiscovery, noteProjectOpened, setDebugDiscovery } from "./debug-discovery";
+import { noteDiscoveryChanged, noteProjectOpened } from "./debug-discovery";
 import type { EvalKernel, EvalKernelInput, EvalKernelInspection, EvalKernelResult, EvalKernelInterruptOutcome, ProcessInfo } from "./eval-kernel-types";
 import type { WriteLease, ReleaseWriteLeaseRequest } from "./editing-types";
 import type { WorktreeVault, WorktreeVaultItem } from "./worktree-vault-types";
@@ -126,6 +126,7 @@ export type AppAPI = {
   ControlHub(command: HubCommand): Promise<HubCommandOutcome>;
   StartHubEvents(sessionId: string, after: string): Promise<number>;
   StopHubEvents(): Promise<void>;
+  WatchSessionEvents(sessionId: string): Promise<void>;
   SendWorkerMessage(root: string, recipient: string, id: string, body: string): Promise<WorkerMessage>;
   GetWorkerMessages(root: string, after: string): Promise<WorkerMessagePage>;
   ResumeRuntimeEvents(query: RuntimeEventSearchQuery): Promise<RuntimeEventSearchPage & { refusal?: HostEventsHistoryRefusal }>;
@@ -138,7 +139,6 @@ export type AppAPI = {
   GetAgentDebugSnapshot(sessionId: string): Promise<AgentDebugSnapshot>;
   WatchAgentDebug(sessionId: string, runId: string, afterRevision: string): Promise<AgentDebugWatchBatch>;
   ControlAgentDebug(command: AgentDebugCommand): Promise<AgentDebugSnapshot>;
-  SetProgramDebugDiscovery(on: boolean): Promise<void>;
   GetProgramDebugHost(): Promise<ProgramDebugHost>;
   GetProgramDebugState(id: string): Promise<ProgramDebugState>;
   SetProgramDebugGrant(id: string, grant: ProgramDebugGrant): Promise<void>;
@@ -363,6 +363,8 @@ export const bridge = {
   /** Replaces the window's Hub stream with one resuming after the page's applied cursor ("" starts at the end); returns the stream's number, which its notices on `onHubEvent` carry. */
   startHubEvents: (sessionId: string, after = "") => api().StartHubEvents(sessionId, after),
   stopHubEvents: () => api().StopHubEvents(),
+  /** Replaces the window's watched-session stream ("" stops it); its events arrive on `onRuntimeEvent`. */
+  watchSessionEvents: (sessionId: string) => api().WatchSessionEvents(sessionId),
   sendWorkerMessage: (root: string, recipient: string, id: string, body: string) => api().SendWorkerMessage(root, recipient, id, body),
   workerMessages: (root: string, after = "") => api().GetWorkerMessages(root, after),
   resumeRuntimeEvents: async (query: RuntimeEventSearchQuery): Promise<RuntimeEventSearchPage> => {
@@ -393,11 +395,6 @@ export const bridge = {
   controlAgentDebug: (command: AgentDebugCommand) => api().ControlAgentDebug(command),
   watchAgentDebug: (sessionId: string, runId: string, afterRevision: string) => api().WatchAgentDebug(sessionId, runId, afterRevision),
   programDebugHost: () => api().GetProgramDebugHost(),
-  /** Settings → Debugging: Go holds the value first, so a view re-reading the host on the change sees it. */
-  setProgramDebugDiscovery: async (on: boolean) => {
-    await api().SetProgramDebugDiscovery(on);
-    setDebugDiscovery(on);
-  },
   programDebugState: (id: string) => api().GetProgramDebugState(id),
   programDebugGrant: (id: string, grant: ProgramDebugGrant) => api().SetProgramDebugGrant(id, grant),
   programDebugStart: (options: ProgramDebugStart) => api().StartProgramDebug(options),
@@ -415,21 +412,23 @@ export const bridge = {
   programDebugInspect: (control: ProgramDebugControl, kind: string, reference: number, start = 0, count = 20) => api().InspectProgramDebug(control, kind, reference, start, count),
   programDebugEvaluate: (control: ProgramDebugControl, frame: number, expression: string, sideEffects: boolean) => api().EvaluateProgramDebug(control, frame, expression, sideEffects),
   // DESK-W3 Program DAP
-  setDaemonProgramDebugDiscovery: (on: boolean, expectedRevision: string) => api().SetDaemonProgramDebugDiscovery(on, expectedRevision),
+  /** Settings → Debugging: the daemon's preference, against the revision shown; a view re-reading the host after it sees the change. */
+  setDaemonProgramDebugDiscovery: async (on: boolean, expectedRevision: string) => {
+    const host = await api().SetDaemonProgramDebugDiscovery(on, expectedRevision);
+    noteDiscoveryChanged();
+    return host;
+  },
   readProgramDebugOutput: (control: ProgramDebugControl, offset: string) => api().ReadProgramDebugOutput(control, offset),
   state: () => api().GetState(),
   health: () => api().GetHealth(),
-  // Core builds a project's debugger when the project opens: Go hears the app's discovery setting
-  // first, and the open is counted for the views that show what it was built with (module-4-debug
-  // DESIGN §3.1).
+  // Core builds a project's debugger when the project opens: the open is counted for the views that
+  // show what it was built with (module-4-debug DESIGN §3.1).
   pickWorkspace: async () => {
-    await api().SetProgramDebugDiscovery(debugDiscovery());
     const state = await api().PickWorkspace();
     noteProjectOpened();
     return state;
   },
   openWorkspace: async (path: string) => {
-    await api().SetProgramDebugDiscovery(debugDiscovery());
     const state = await api().OpenWorkspace(path);
     noteProjectOpened();
     return state;

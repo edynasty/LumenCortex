@@ -110,26 +110,7 @@ func taskContextFromHost(v hostapi.WP8TaskContextViewResponse) TaskContextView {
 	if v.References != nil {
 		out.State.References = *v.References
 	}
-	if len(v.Tasks) != 0 {
-		out.State.Tasks = make([]TaskContextItem, 0, len(v.Tasks))
-		for _, t := range v.Tasks {
-			out.State.Tasks = append(out.State.Tasks, TaskContextItem{ID: t.TaskID, State: t.State, SessionID: t.SessionID,
-				Agent: t.AgentID, WorkUnitID: t.WorkUnitID, Objective: t.Objective, ObjectiveOmitted: t.ObjectiveOmitted,
-				ProposedAt: t.ProposedAt, StartedAt: t.StartedAt})
-		}
-	}
-	if len(v.Notes) != 0 {
-		out.State.Notes = make([]TaskContextNote, 0, len(v.Notes))
-		for _, n := range v.Notes {
-			note := TaskContextNote{ID: n.ID, Text: n.Text, By: n.By, At: n.At, NeedsReview: n.NeedsReview}
-			if len(n.Cites) != 0 {
-				note.Cites = make([]TaskContextNoteCite, 0, len(n.Cites))
-				for _, path := range n.Cites {
-					note.Cites = append(note.Cites, TaskContextNoteCite{Path: path})
-				}
-			}
-			out.State.Notes = append(out.State.Notes, note)
-		}
-	}
+	out.State.Tasks = taskContextItems(v.Tasks)
+	out.State.Notes = taskContextNotes(v.Notes)
 	return out
 }

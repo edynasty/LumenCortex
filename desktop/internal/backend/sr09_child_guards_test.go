@@ -15,6 +15,7 @@ func TestSR09_ControlHubRefusesDirectChildRetryAndStart(t *testing.T) {
 	workspace := setupGitWorkspace(t)
 	provider := &taskProvider{}
 	r := openChecksWorkspace(t, workspace, provider.serve)
+	trustOpen(t, r)
 	ctx := context.Background()
 
 	parent, err := r.CreateSession(ctx, "parent delegates one task")

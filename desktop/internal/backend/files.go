@@ -4,9 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os/exec"
-	"path/filepath"
 	"strings"
 
 	"github.com/edynasty/LumenCortex/hostapi"
@@ -104,73 +102,36 @@ func (r *Runtime) WorkspacePath() string {
 	return r.workspace
 }
 
-// RevealInFinder shows path (workspace-relative, forward slashes) in the macOS Finder. Every target,
-// the workspace root included, is first authorized by the Host's workspace listing (NEON-SUBWP2-F01);
-// the root and the Host are read under one lock, so a workspace switch cannot pair one workspace's
-// authorization with another's directory. A Host refusal ends the operation.
+// RevealInFinder shows path (workspace-relative, forward slashes; "" for the root) in the macOS Finder.
+// The local directory comes from the Host (files.localTarget), which authorizes the target against its
+// own listing of the main checkout; Desktop joins no path of its own. A Host refusal ends the operation.
 func (r *Runtime) RevealInFinder(ctx context.Context, path string) error {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	h, err := r.hostLocked()
-	if err != nil {
-		return err
-	}
-	listed, err := authorizeReveal(ctx, h, h.client.Workspace(), path)
-	if err != nil {
-		return err
-	}
-	return openInFinder(ctx, filepath.Join(r.workspace, filepath.FromSlash(listed)), listed != "")
+	return r.revealInFinder(ctx, "", path)
 }
 
-// SessionRevealInFinder authorizes the target on the pinned Host before mapping
-// the local checkout or invoking Finder. A Host refusal ends the operation.
+// SessionRevealInFinder is RevealInFinder in the session's checkout (its worktree, or the workspace for
+// a local session).
 func (r *Runtime) SessionRevealInFinder(ctx context.Context, sessionID, path string) error {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	h, err := r.hostLocked()
-	if err != nil {
-		return err
-	}
 	if sessionID == "" {
 		return hostapi.NewError(hostapi.CodeInvalidArgument, "invalid session reveal target")
 	}
-	listed, err := authorizeReveal(ctx, h, h.client.Session(sessionID), path)
+	return r.revealInFinder(ctx, sessionID, path)
+}
+
+func (r *Runtime) revealInFinder(ctx context.Context, sessionID, path string) error {
+	h, att, err := r.v17Host()
 	if err != nil {
 		return err
 	}
-	if r.engine == nil {
-		return r.noEngineLocked()
+	clean := strings.TrimPrefix(strings.TrimSpace(strings.ReplaceAll(path, "\\", "/")), "/")
+	if clean == "." {
+		clean = ""
 	}
-	root, err := sessionCheckoutRoot(ctx, r.engine, sessionID)
+	view, err := h.client.FilesLocalTarget(ctx, hostapi.FilesLocalTargetRequest{Scope: v17Scope(h, sessionID), AttachmentID: att, Path: clean})
 	if err != nil {
 		return err
 	}
-	return openInFinder(ctx, filepath.Join(root, filepath.FromSlash(listed)), listed != "")
-}
-
-// SessionCheckoutRoot is the directory a session works in: its worktree, or the workspace for a
-// local session. Core's session record names it; no caller supplies a path.
-func (r *Runtime) SessionCheckoutRoot(ctx context.Context, sessionID string) (string, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	if r.engine == nil {
-		return "", r.noEngineLocked()
-	}
-	return sessionCheckoutRoot(ctx, r.engine, sessionID)
-}
-
-func sessionCheckoutRoot(ctx context.Context, engine *lcx.Engine, sessionID string) (string, error) {
-	if engine == nil {
-		return "", ErrNoWorkspace
-	}
-	identity, err := engine.SessionRuntime(ctx, sessionID)
-	if err != nil {
-		return "", err
-	}
-	if identity.Path == "" {
-		return "", fmt.Errorf("session %s has no recorded checkout path", sessionID)
-	}
-	return identity.Path, nil
+	return openInFinder(ctx, view.Path, clean != "")
 }
 
 // finderOpenHook is nil in production; tests intercept the macOS open command.

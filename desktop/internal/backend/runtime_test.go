@@ -14,7 +14,7 @@ import (
 func TestWorkspaceUsesEmbeddedLumenCortexRuntime(t *testing.T) {
 	useConfigDir(t)
 	ctx := context.Background()
-	r := New()
+	r := newTestRuntime(t)
 	defer r.Close()
 
 	state, err := r.OpenWorkspace(ctx, t.TempDir())
@@ -55,7 +55,7 @@ func TestStartAgentRunsLatestEmbeddedHarness(t *testing.T) {
 	writeTestCatalog(t, configPath, server.URL+"/v1", "test/a")
 
 	ctx := context.Background()
-	r := New()
+	r := newTestRuntime(t)
 	defer r.Close()
 	if _, err := r.OpenWorkspace(ctx, t.TempDir()); err != nil {
 		t.Fatal(err)
@@ -65,9 +65,19 @@ func TestStartAgentRunsLatestEmbeddedHarness(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	events, stop, ok := r.Events(32)
-	if !ok {
-		t.Fatal("runtime event stream is unavailable")
+	completed := make(chan struct{}, 1)
+	stop, err := r.SubscribeHubEvents(ctx, session.ID, "", 32, func(notice HubEventNotice) {
+		for _, event := range notice.Events {
+			if event.Type == "session.complete" && event.SessionID == session.ID {
+				select {
+				case completed <- struct{}{}:
+				default:
+				}
+			}
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 	defer stop()
 
@@ -79,30 +89,24 @@ func TestStartAgentRunsLatestEmbeddedHarness(t *testing.T) {
 		t.Fatalf("started=%+v", started)
 	}
 
-	deadline := time.After(5 * time.Second)
-	for {
-		select {
-		case event := <-events:
-			if event.Type == "session.complete" && event.SessionID == session.ID {
-				current, err := r.GetSession(ctx, session.ID)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if current.Final == nil || *current.Final != "desktop agent complete" {
-					t.Fatalf("final=%v", current.Final)
-				}
-				messages, err := recentRows(ctx, r, session.ID, 8)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if len(messages) < 2 {
-					t.Fatalf("expected durable user/assistant transcript, got %d", len(messages))
-				}
-				return
-			}
-		case <-deadline:
-			t.Fatal("agent did not complete")
+	select {
+	case <-completed:
+		current, err := r.GetSession(ctx, session.ID)
+		if err != nil {
+			t.Fatal(err)
 		}
+		if current.Final == nil || *current.Final != "desktop agent complete" {
+			t.Fatalf("final=%v", current.Final)
+		}
+		messages, err := recentRows(ctx, r, session.ID, 8)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(messages) < 2 {
+			t.Fatalf("expected durable user/assistant transcript, got %d", len(messages))
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("agent did not complete")
 	}
 }
 
@@ -133,7 +137,7 @@ func TestCloseCancelsActiveAgentBeforeClosingEngine(t *testing.T) {
 	writeTestCatalog(t, configPath, server.URL+"/v1", "test/a")
 
 	ctx := context.Background()
-	r := New()
+	r := newTestRuntime(t)
 	if _, err := r.OpenWorkspace(ctx, t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +164,7 @@ func TestCloseCancelsActiveAgentBeforeClosingEngine(t *testing.T) {
 }
 
 func TestProviderCatalogResolvesConfiguredModelAndEnvKey(t *testing.T) {
-	configPath := useConfigDir(t)
+	useConfigDir(t)
 	t.Setenv("LCX_TEST_PROVIDER_KEY", "secret-from-env")
 	var gotAuthorization, gotModel string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -177,7 +181,7 @@ func TestProviderCatalogResolvesConfiguredModelAndEnvKey(t *testing.T) {
 	defer server.Close()
 
 	ctx := context.Background()
-	r := New()
+	r := newTestRuntime(t)
 	defer r.Close()
 	if _, err := r.OpenWorkspace(ctx, t.TempDir()); err != nil {
 		t.Fatal(err)
@@ -209,8 +213,10 @@ func TestProviderCatalogResolvesConfiguredModelAndEnvKey(t *testing.T) {
 	if saved.Catalog.Model != "test/coder" || saved.Catalog.Providers["test"].Models["coder"].ModelID != "real-model-id" {
 		t.Fatalf("unexpected catalog: %#v", saved.Catalog)
 	}
-	if saved.Path != configPath {
-		t.Fatalf("saved to %s, want %s", saved.Path, configPath)
+	// Core's daemon config.get does not serialize filesystem paths; Desktop returns an empty Path
+	// on ProviderCatalogDocument (the provider UI never displays doc.path).
+	if saved.Path != "" {
+		t.Fatalf("unexpected daemon path %q", saved.Path)
 	}
 
 	session, err := r.CreateSession(ctx, "provider catalog")
@@ -250,7 +256,7 @@ func TestWorkspaceStateReflectsCoreRunSupervisor(t *testing.T) {
 	writeTestCatalog(t, configPath, server.URL+"/v1", "test/a")
 
 	ctx := context.Background()
-	r := New()
+	r := newTestRuntime(t)
 	defer r.Close()
 	if _, err := r.OpenWorkspace(ctx, t.TempDir()); err != nil {
 		t.Fatal(err)

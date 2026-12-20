@@ -2,7 +2,6 @@ package backend
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -13,7 +12,6 @@ import (
 	"testing"
 
 	"github.com/edynasty/LumenCortex/hostapi"
-	lcx "github.com/edynasty/LumenCortex/runtime"
 )
 
 // openChecksWorkspace configures the global check "status" (passes only when ok.txt exists) and opens
@@ -30,7 +28,7 @@ func openChecksWorkspace(t *testing.T, workspace string, reply http.HandlerFunc)
   "checks": {"status": {"kind": "test", "command": "echo checking status; test -f ok.txt"}},
   "providers": {"test": {"settings": {"baseURL": %q}, "models": {"a": {"modelID": "upstream-a", "limit": {"context": 65536, "output": 8192}}}}}
 }`, server.URL+"/v1"))
-	r := New()
+	r := newTestRuntime(t)
 	t.Cleanup(func() { r.Close() })
 	if _, err := r.OpenWorkspace(context.Background(), workspace); err != nil {
 		t.Fatal(err)
@@ -41,18 +39,34 @@ func openChecksWorkspace(t *testing.T, workspace string, reply http.HandlerFunc)
 	return r
 }
 
-// approveChecks approves the workspace's current check set at the digest Core reports for it.
+// approveChecks approves the workspace's current check set at the digest the daemon reports for it.
 func approveChecks(t *testing.T, r *Runtime) {
 	t.Helper()
 	ctx := context.Background()
-	state, err := r.engine.CheckApprovalState(ctx)
+	r.mu.RLock()
+	h, err := r.hostLocked()
+	r.mu.RUnlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := h.client.CheckApproval(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if state.Approved {
 		return
 	}
-	if _, err := r.engine.ApproveChecks(ctx, lcx.ApproveChecksRequest{SetDigest: state.SetDigest, ApprovedBy: lcx.ApprovedByUser, Actor: "test"}); err != nil {
+	expectedState := ""
+	if state.Previous != nil {
+		expectedState = state.Previous.State
+	}
+	if _, err := h.client.ApproveCurrentChecks(ctx, hostapi.ApproveCurrentChecksRequest{
+		Scope:         h.client.Workspace(),
+		SetDigest:     state.SetDigest,
+		ExpectedEpoch: state.ApprovalRevision,
+		ExpectedState: expectedState,
+		DecisionRef:   "test-approve-checks",
+	}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -163,8 +177,16 @@ func TestCheckResultsPageAndArtifactsReadAsText(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitIdle(t, r, ctx)
-	// Wait for this supervisor's teardown, not just the terminal session projection.
-	waitUntil(t, "the first run to release its lease", func() bool { return !r.supervisor.Active(session.ID) })
+	waitUntil(t, "the first run to release its lease", func() bool {
+		r.mu.RLock()
+		h := r.host
+		r.mu.RUnlock()
+		if h == nil {
+			return false
+		}
+		v, err := h.client.GetExecution(ctx, session.ID)
+		return err == nil && !v.ActiveHere
+	})
 	if _, err := r.ContinueAgent(ctx, session.ID, "again", cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -200,7 +222,7 @@ func TestCheckResultsPageAndArtifactsReadAsText(t *testing.T) {
 	if !strings.Contains(texts["log"], "checking status") || !strings.Contains(texts["diff"], "edited by the run") {
 		t.Fatalf("artifact texts=%q", texts)
 	}
-	if _, err := r.CheckArtifact(ctx, session.ID, "sha256:"+strings.Repeat("0", 64)); !errors.Is(err, lcx.ErrArtifactNotFound) {
+	if _, err := r.CheckArtifact(ctx, session.ID, "sha256:"+strings.Repeat("0", 64)); !isHostCode(err, hostapi.CodeNotFound) {
 		t.Fatalf("missing artifact: %v", err)
 	}
 }

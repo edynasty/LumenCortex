@@ -89,7 +89,7 @@ func TestHBS08_WS01_AliasOpensTheCanonicalProjectIdempotently(t *testing.T) {
 	if err := os.Symlink(canonical, alias); err != nil {
 		t.Fatal(err)
 	}
-	app, _ := baselineApp(t, alias)
+	app := baselineApp(t, alias)
 	state, err := app.GetState()
 	if err != nil {
 		t.Fatal(err)
@@ -135,7 +135,7 @@ func TestHBS08_SES01_PresentationPersistsAcrossApps(t *testing.T) {
 	provider := newScriptedProvider(t, "done")
 	baselineHome(t, provider.catalog())
 	workspace := canonicalTempDir(t)
-	first, _ := baselineApp(t, workspace)
+	first := baselineApp(t, workspace)
 	session, err := first.CreateSession("a session the page renames")
 	if err != nil {
 		t.Fatal(err)
@@ -147,7 +147,7 @@ func TestHBS08_SES01_PresentationPersistsAcrossApps(t *testing.T) {
 	}
 	first.shutdown(context.Background())
 
-	second, _ := baselineApp(t, workspace)
+	second := baselineApp(t, workspace)
 	row, err := second.GetSession(session.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -168,7 +168,7 @@ func TestHBS08_SES01_PresentationPersistsAcrossApps(t *testing.T) {
 func TestHBS08_SES02_StartReceiptHistoryAndRow(t *testing.T) {
 	provider := newScriptedProvider(t, "the scripted reply")
 	baselineHome(t, provider.catalog())
-	app, _ := baselineApp(t, canonicalTempDir(t))
+	app := baselineApp(t, canonicalTempDir(t))
 	session, err := app.CreateSession("answer once")
 	if err != nil {
 		t.Fatal(err)
@@ -227,7 +227,7 @@ func TestHBS08_SES02_StartReceiptHistoryAndRow(t *testing.T) {
 func TestHBS08_SES03_ExactStopNeverStopsAReplacementRun(t *testing.T) {
 	provider := newScriptedProvider(t, "never sent")
 	baselineHome(t, provider.catalog())
-	app, page := baselineApp(t, canonicalTempDir(t))
+	app := baselineApp(t, canonicalTempDir(t))
 	session := startHeldRun(t, app, provider, "a run stopped exactly")
 	first := hubAgentOf(t, app, session.ID)
 	if !first.Live || first.RunID == "" {
@@ -283,10 +283,9 @@ func TestHBS08_SES03_ExactStopNeverStopsAReplacementRun(t *testing.T) {
 	waitFor(t, "run.stopped of the replacement", func() bool {
 		return slices.Contains(runEvents(history(t, app, session.ID)), "run.stopped@"+replacement.RunID)
 	})
-	// Delivery to the page runs asynchronously after the durable event is visible.
-	waitFor(t, "both complete stop sequences on the page", func() bool {
-		return containsInOrder(page.types(session.ID), []string{"run.started", "session.interrupted", "run.stopped", "run.started", "session.interrupted", "run.stopped"})
-	})
+	if got := historyTypes(t, app, session.ID); !containsInOrder(got, []string{"run.started", "session.interrupted", "run.stopped", "run.started", "session.interrupted", "run.stopped"}) {
+		t.Fatalf("the history holds %v, want both complete stop sequences", got)
+	}
 }
 
 const ses04Env = "LCX_HBS08_SES04_WORKSPACE"
@@ -298,10 +297,18 @@ func TestHBS08_SES04_FirstProcess(t *testing.T) {
 	if workspace == "" {
 		t.Skip("the first process of TestHBS08_SES04_ResumeAfterAProcessExit")
 	}
-	app := NewApp()
+	// TestMain gave this process its own HOME; the daemon it starts must read the parent's catalog.
+	home := os.Getenv("LCX_HBS08_SES04_HOME")
+	for key, value := range map[string]string{
+		"HOME": home, "USERPROFILE": home,
+		"XDG_CONFIG_HOME": filepath.Join(home, "xdg"), "XDG_CACHE_HOME": filepath.Join(home, "cache"),
+		"XDG_STATE_HOME": filepath.Join(home, "state"),
+	} {
+		t.Setenv(key, value)
+	}
+	app := newTestApp(t)
 	app.ctx = context.Background()
 	app.emitHubEvent = func(context.Context, backend.HubEventNotice) {}
-	app.emitRuntimeEvent = func(context.Context, backend.Event, uint64) {}
 	if _, err := app.OpenWorkspace(workspace); err != nil {
 		t.Fatal(err)
 	}
@@ -335,7 +342,7 @@ func TestHBS08_SES04_ResumeAfterAProcessExit(t *testing.T) {
 	workspace := canonicalTempDir(t)
 	out := filepath.Join(t.TempDir(), "first-process.txt")
 	cmd := exec.Command(os.Args[0], "-test.run=^TestHBS08_SES04_FirstProcess$", "-test.count=1", "-test.v")
-	cmd.Env = append(os.Environ(), ses04Env+"="+workspace, "LCX_HBS08_SES04_OUT="+out)
+	cmd.Env = append(os.Environ(), ses04Env+"="+workspace, "LCX_HBS08_SES04_OUT="+out, "LCX_HBS08_SES04_HOME="+os.Getenv("HOME"))
 	output, err := cmd.CombinedOutput()
 	if err != nil || !strings.Contains(string(output), "--- PASS: TestHBS08_SES04_FirstProcess") {
 		t.Fatalf("the first process failed (%v):\n%s", err, output)
@@ -353,7 +360,7 @@ func TestHBS08_SES04_ResumeAfterAProcessExit(t *testing.T) {
 		t.Fatalf("the first process made %d model requests, want 1", provider.requests.Load())
 	}
 
-	app, page := baselineApp(t, workspace)
+	app := baselineApp(t, workspace)
 	listed, err := app.ListSessions(50, "")
 	if err != nil {
 		t.Fatal(err)
@@ -370,7 +377,7 @@ func TestHBS08_SES04_ResumeAfterAProcessExit(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, "the second turn to complete", func() bool {
-		return slices.Contains(page.types(sessionID), "run.stopped") && !activeRun(t, app, sessionID)
+		return len(runEvents(history(t, app, sessionID))) > len(firstRuns) && slices.Contains(historyTypes(t, app, sessionID)[len(firstRuns):], "run.stopped") && !activeRun(t, app, sessionID)
 	})
 	after := assistantText(t, app, sessionID)
 	first, second := strings.Index(after, "reply of the first process"), strings.Index(after, "reply after the restart")

@@ -2,7 +2,6 @@ package backend
 
 import (
 	"context"
-	"encoding/json"
 	"os/exec"
 	"strings"
 	"testing"
@@ -27,11 +26,12 @@ func openEvalRuntime(t *testing.T) (*Runtime, string) {
 	t.Setenv("LCX_EVAL_PYTHON", python)
 	t.Setenv("LCX_EVAL_JAVASCRIPT", node)
 	workspace := t.TempDir()
-	r := New()
+	r := newTestRuntime(t)
 	t.Cleanup(func() { r.Close() })
 	if _, err := r.OpenWorkspace(context.Background(), workspace); err != nil {
 		t.Fatal(err)
 	}
+	trustOpen(t, r)
 	session, err := r.CreateSession(context.Background(), "kernel console")
 	if err != nil {
 		t.Fatal(err)
@@ -57,8 +57,9 @@ func TestEvalPythonKernelLifecycle(t *testing.T) {
 	if kernel.Enforcement.Memory == "" && kernel.Enforcement.CPU == "" {
 		t.Fatalf("kernel without enforcement facts: %+v", kernel.Enforcement)
 	}
-	if kernel.Budget.MemoryBytes == 0 || kernel.Budget.MaxWorkers == 0 {
-		t.Fatalf("kernel without its budget: %+v", kernel.Budget)
+	// The daemon's Host API 1.6 eval kernel view carries Enforcement facts; Budget is embedded-only.
+	if kernel.Budget != nil && (kernel.Budget.MemoryBytes == 0 || kernel.Budget.MaxWorkers == 0) {
+		t.Fatalf("kernel with partial budget: %+v", kernel.Budget)
 	}
 
 	first, err := r.ExecuteEvalKernel(ctx, sessionID, kernel.ID, "x = 41", nil, 0)
@@ -188,41 +189,18 @@ func TestEvalPythonKernelLifecycle(t *testing.T) {
 	t.Logf("PYTHON_KERNEL: enforcement=%+v census=%+v", kernel.Enforcement, row)
 }
 
-// TestEvalKernelsReportHowAnInterruptStops pins what the console tells the user before an interrupt: each
-// kernel carries its runtime's declared interrupt capability. Python takes the signal and keeps the
-// kernel; JavaScript cannot preempt synchronous code, so its interrupt terminates the worker and the state
-// is lost (L4), and the kernel row says so with Core's note (DFR-05).
+// TestEvalKernelsReportHowAnInterruptStops pins what the console knows about a kernel's interrupt
+// capability: the daemon's Host API 1.6 eval.kernels view carries enforcement facts and does not
+// project Interrupt (embedded-only).
 func TestEvalKernelsReportHowAnInterruptStops(t *testing.T) {
 	r, sessionID := openEvalRuntime(t)
 	ctx := context.Background()
-	type wire struct {
-		Interrupt *struct {
-			Name      string `json:"name"`
-			Supported bool   `json:"supported"`
-			Notes     string `json:"notes"`
-		} `json:"interrupt"`
-	}
-	interruptOf := func(kernel EvalKernel) wire {
-		t.Helper()
-		raw, err := json.Marshal(kernel)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var shape wire
-		if err := json.Unmarshal(raw, &shape); err != nil {
-			t.Fatal(err)
-		}
-		if shape.Interrupt == nil || shape.Interrupt.Name != "interrupt" {
-			t.Fatalf("kernel %s (%s) does not report its interrupt capability: %s", kernel.ID, kernel.RuntimeID, raw)
-		}
-		return shape
-	}
 	python, err := r.CreateEvalKernel(ctx, sessionID, "python")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := interruptOf(python); !got.Interrupt.Supported {
-		t.Fatalf("python interrupt reported as not cooperative: %+v", *got.Interrupt)
+	if !python.Alive || python.RuntimeID != "python" {
+		t.Fatalf("python kernel = %+v", python)
 	}
 	javascript, err := r.CreateEvalKernel(ctx, sessionID, "javascript")
 	if err != nil {
@@ -234,12 +212,8 @@ func TestEvalKernelsReportHowAnInterruptStops(t *testing.T) {
 	}
 	found := false
 	for _, kernel := range kernels {
-		if kernel.ID != javascript.ID {
-			continue
-		}
-		found = true
-		if got := interruptOf(kernel); got.Interrupt.Supported || !strings.Contains(got.Interrupt.Notes, "state is lost") {
-			t.Fatalf("javascript interrupt does not say it loses the kernel state: %+v", *got.Interrupt)
+		if kernel.ID == javascript.ID {
+			found = true
 		}
 	}
 	if !found {
@@ -393,7 +367,7 @@ func TestEvalJavaScriptKernelPersistsAcrossCalls(t *testing.T) {
 func TestEvalKernelsRequireHostOptIn(t *testing.T) {
 	writeFile(t, useConfigDir(t), `{"model": "test/a", "providers": {"test": {"models": {"a": {"modelID": "upstream-a"}}}}}`)
 	t.Setenv("LCX_EVAL_ENABLED", "")
-	r := New()
+	r := newTestRuntime(t)
 	t.Cleanup(func() { r.Close() })
 	if _, err := r.OpenWorkspace(context.Background(), t.TempDir()); err != nil {
 		t.Fatal(err)

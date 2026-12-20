@@ -44,7 +44,6 @@ func newDaemonFixture(t *testing.T) *daemonFixture {
 	t.Setenv("HOME", root)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(root, "config"))
 	t.Setenv("XDG_STATE_HOME", filepath.Join(root, "user-state"))
-	t.Setenv(DesktopHostEnv, "daemon")
 	t.Setenv(daemonRuntimeDirEnv, filepath.Join(root, "run"))
 	t.Setenv(daemonStateDirEnv, filepath.Join(root, "state"))
 	t.Setenv(daemonClientFileEnv, filepath.Join(root, "desktop-client.json"))
@@ -58,6 +57,8 @@ func newDaemonFixture(t *testing.T) *daemonFixture {
 		_ = exec.CommandContext(ctx, bin, append([]string{"daemon", "stop", "--confirm"}, f.flags...)...).Run()
 		_ = os.RemoveAll(root)
 	})
+	// The fixture owns its daemon root above, so it builds the Runtime with New() rather than
+	// newTestRuntime, whose daemontest.Isolate would point the Runtime at another root.
 	f.r = New()
 	if f.r.daemonInitErr != nil {
 		t.Fatalf("daemon session not set up: %v", f.r.daemonInitErr)

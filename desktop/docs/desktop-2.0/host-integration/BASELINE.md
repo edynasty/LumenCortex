@@ -65,6 +65,7 @@
 
 - **INVARIANT**：Embedded Adapter 与 Daemon Client 都必须保持。
 - **EMBEDDED_ONLY**：Desktop 自己持有 Engine 时的现状；HP-02（Owner 待决）预计改变它，fixture 把它钉住，改变时必须有意识地改测试。
+- **DAEMON**（DT-08，HP-02 A）：Desktop 只走受管外部 Daemon 之后有意改变的行为；原 EMBEDDED_ONLY 行改为此类，fixtures 驱动测试自己的受管 `lcx-go` Daemon。
 
 | ID | 类 | 行为 | 测试 |
 |---|---|---|---|
@@ -76,9 +77,9 @@
 | APR-01 | INVARIANT | 带人工闸门的工作流在任何模型请求之前停在 `waiting_gate`；闸门列为待处理；审批未知闸门、或以另一 Task State revision 的摘要审批（DT-04c 起审批绑定页面所见状态）被拒且不改变任何东西；以页面读到的摘要、`desktop-user` 审批后不再有待处理人工闸门，再次 Start 完成会话（会话卡与收件箱共用的路径，`lib/workflow-gate.ts`） | `internal/backend` `TestHostBaseline_APR01_HumanGateWaitsForApproval` |
 | PERM-01 | INVARIANT | 设置里禁用的工具（`SaveToolPermissions`）不被执行：模型请求 `write_file`，文件不出现，运行照常结束。页面只保存列表，不做权限判断 | `TestHostBaseline_PERM01_DisabledToolIsNotRun` |
 | PERM-02 | INVARIANT | 只读策略由 Core 执行：`write_file` 被拒、文件不出现；未知策略被拒 | `TestHostBaseline_PERM02_ReadOnlyPolicyRefusesWrites` |
-| LIFE-01 | EMBEDDED_ONLY（HP-02） | 切换项目替换 Engine，旧项目的在途运行被取消；回到该项目，会话 `interrupted` / `cancelled`，无活动运行 | `TestHostBaseline_LIFE01_ProjectSwitchStopsTheRun` |
-| LIFE-02 | EMBEDDED_ONLY（HP-02） | 退出 App（退出确认框已提示，`quit.go`）取消在途运行；下一个 App 读到 `interrupted` / `cancelled`；已关闭的窗口不再收到事件 | `TestHostBaseline_LIFE02_ShutdownStopsTheRun` |
-| TAB-01 | INVARIANT（前端） | Tab 是视图。Vitest：经 `useWorkspaceCommands` 的命令关闭运行中会话的 Tab、关闭其他、切到 IDE 再切回，不调用任何 bridge 方法。Playwright（整个外壳挂载、桥为替身、终端打开、运行中的会话在前台）：Agents / IDE 来回切换三次零 Core 调用；⌘W 关闭运行中会话的 Tab 之后只允许读取调用（`Get` / `List` / `Read` / `Recent` / `Query` / `Search` / `Inspect` / `Describe`，读下一个 Tab 要显示的内容），停止、删除、中断、重启、释放或写入都失败，终端仍在。停止只能是会话自己的 Stop | `useWorkspaceCommands.test.tsx` "closing and switching tabs sends nothing to Core"；`visual-tests/workspace-modes.spec.ts` "a switch asks nothing of Core…" |
+| LIFE-01 | DAEMON（DT-08，HP-02 A；原 EMBEDDED_ONLY） | 切换项目只释放窗口对旧项目的附着；Daemon 保留旧项目的在途运行，回到该项目看到它仍在运行，随后正常完成，没有取消 | `TestHostBaseline_LIFE01_ProjectSwitchKeepsTheRun` |
+| LIFE-02 | DAEMON（DT-08，HP-02 A；原 EMBEDDED_ONLY） | 退出 App 只释放其附着，不再弹退出确认（`quit.go` 删除）；下一个 App 打开该项目看到运行仍在 Daemon 中进行，随后正常完成；已关闭的窗口不再收到事件 | `TestHostBaseline_LIFE02_QuitKeepsTheRun` |
+| TAB-01 | INVARIANT（前端） | Tab 是视图。Vitest：经 `useWorkspaceCommands` 的命令关闭运行中会话的 Tab、关闭其他、切到 IDE 再切回，不调用任何 bridge 方法。Playwright（整个外壳挂载、桥为替身、终端打开、运行中的会话在前台）：Agents / IDE 来回切换三次零 Core 调用；⌘W 关闭运行中会话的 Tab 之后只允许读取调用（`Get` / `List` / `Read` / `Recent` / `Query` / `Search` / `Inspect` / `Describe`，读下一个 Tab 要显示的内容；以及 `WatchSessionEvents`，把窗口的只读事件观察流移到下一个 Tab，DT-08），停止、删除、中断、重启、释放或写入都失败，终端仍在。停止只能是会话自己的 Stop | `useWorkspaceCommands.test.tsx` "closing and switching tabs sends nothing to Core"；`visual-tests/workspace-modes.spec.ts` "a switch asks nothing of Core…" |
 
 APR-01 与 PERM-01/02 做过红绿核对：把禁用列表换成 `shell`、把策略换成 `workspace` 后两个 PERM 测试失败（文件被写出），还原后通过。
 
@@ -112,10 +113,11 @@ node scripts/host-baseline/frontend-call-map.mjs   # 重新生成调用映射
 
 ## 4. 本基线不证明什么
 
-- 不证明任何 Daemon 能力：没有 Daemon、没有 Host Client，Daemon 列一律 NOT_RUN。
+- HP-P1 时不证明任何 Daemon 能力（Daemon 列一律 NOT_RUN）；DT-08 起 fixtures 经 Host Client 驱动测试自己的受管 `lcx-go` Daemon（每个 `TestMain` 从固定的 Core 模块构建，不静默跳过），但仍只证明本机单 Daemon，不证明多机或远程。
 - 前端 Vitest 用替身 bridge，只证明页面行为（例如关 Tab 不调用 Core），**不是** Core 集成验收；Core 集成由 Go fixtures（真实 Core）与打包探针承担。
 - 脚本化模型端不证明真实 Provider 的流式、重试与计费。
-- `EMBEDDED_ONLY` 行不是目标行为，只是现状。
+- `EMBEDDED_ONLY` 行不是目标行为，只是现状；DT-08 之后已无 EMBEDDED_ONLY 行（LIFE-01/02 改为 DAEMON）。
+- §2 现状表是 HP-P1 基线时刻的快照（Embedded Adapter）；DT-08 之后 `internal/backend.Runtime` 不再持有 Engine / RunSupervisor，绑定的现行 Core 调用以 [direct-allowlist.json](direct-allowlist.json)（`coreCalls` 全空、无 `transitionCalls`）与 [wails-binding-baseline.json](wails-binding-baseline.json) 为准。
 
 ## 5. 对照：同一 Desktop 源码换到 RC3
 

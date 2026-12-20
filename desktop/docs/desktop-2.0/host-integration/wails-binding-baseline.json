@@ -153,7 +153,7 @@
       "method": "ConfigureHub",
       "params": [
         "string",
-        "[]core/runtime.HubTaskSpec"
+        "[]core/hostapi.HubTaskSpec"
       ],
       "results": [
         "error"
@@ -161,7 +161,7 @@
       "domain": "task",
       "target": "host",
       "coreTypes": [
-        "core/runtime.HubTaskSpec"
+        "core/hostapi.HubTaskSpec"
       ]
     },
     {
@@ -248,18 +248,12 @@
       "domain": "task",
       "target": "host",
       "coreTypes": [
-        "core/internal/agent.DebugBoundary",
-        "core/internal/debugger.Snapshot",
-        "core/internal/session.RunPause",
+        "core/hostapi.WP8HubJob",
         "core/internal/session.TaskLease",
         "core/protocol.InputUsage",
         "core/protocol.TokenBucket",
-        "core/runtime.ExecutionKernel",
-        "core/runtime.HubAgent",
         "core/runtime.HubCommand",
-        "core/runtime.HubSpend",
-        "core/runtime.HubTool",
-        "core/runtime.JobInfo"
+        "core/runtime.HubSpend"
       ]
     },
     {
@@ -481,55 +475,14 @@
         "desktop/backend.TaskNoteEdit"
       ],
       "results": [
-        "core/runtime.TaskStateInfo",
+        "desktop/backend.TaskContextView",
         "error"
       ],
       "domain": "task",
       "target": "host",
       "coreTypes": [
-        "core/config.Budget",
-        "core/config.Effort",
-        "core/internal/taskstate.ChildEffortInputs",
-        "core/internal/taskstate.Cite",
-        "core/internal/taskstate.ConstraintDecision",
-        "core/internal/taskstate.ConstraintDeviationAcceptance",
-        "core/internal/taskstate.ConstraintUse",
-        "core/internal/taskstate.DeliveryContract",
-        "core/internal/taskstate.DeliveryFile",
-        "core/internal/taskstate.DeliveryFileEvidence",
-        "core/internal/taskstate.DeliveryIssue",
-        "core/internal/taskstate.DeliveryResult",
-        "core/internal/taskstate.DeliverySnapshot",
-        "core/internal/taskstate.EvidenceRef",
-        "core/internal/taskstate.Note",
-        "core/internal/taskstate.Progress",
-        "core/internal/taskstate.Reference",
-        "core/internal/taskstate.Resolution",
-        "core/internal/taskstate.ReviewRecord",
-        "core/internal/taskstate.State",
-        "core/internal/taskstate.Task",
-        "core/internal/taskstate.TaskBounds",
-        "core/internal/taskstate.TaskMark",
-        "core/internal/taskstate.UnitCheck",
-        "core/internal/taskstate.VerificationRecord",
-        "core/internal/taskstate.WorkUnit",
-        "core/internal/taskstate.WorkUnitState",
-        "core/internal/taskstate.WorkUnitStatus",
-        "core/internal/verify.Attempt",
-        "core/internal/verify.Claim",
-        "core/internal/verify.ClaimEvent",
-        "core/internal/verify.ClaimKind",
-        "core/internal/verify.ClaimSource",
-        "core/internal/verify.ClaimStatus",
-        "core/internal/verify.ReviewFinding",
-        "core/internal/verify.Status",
-        "core/internal/workflow.Action",
-        "core/internal/workflow.Definition",
-        "core/internal/workflow.Gate",
-        "core/internal/workflow.Outcome",
-        "core/internal/workflow.Route",
-        "core/internal/workflow.Snapshot",
-        "core/runtime.TaskStateInfo"
+        "core/hostapi.TaskNotificationView",
+        "core/hostapi.WP8TaskReference"
       ]
     },
     {
@@ -539,55 +492,14 @@
         "desktop/backend.TaskReferenceEdit"
       ],
       "results": [
-        "core/runtime.TaskStateInfo",
+        "desktop/backend.TaskContextView",
         "error"
       ],
       "domain": "task",
       "target": "host",
       "coreTypes": [
-        "core/config.Budget",
-        "core/config.Effort",
-        "core/internal/taskstate.ChildEffortInputs",
-        "core/internal/taskstate.Cite",
-        "core/internal/taskstate.ConstraintDecision",
-        "core/internal/taskstate.ConstraintDeviationAcceptance",
-        "core/internal/taskstate.ConstraintUse",
-        "core/internal/taskstate.DeliveryContract",
-        "core/internal/taskstate.DeliveryFile",
-        "core/internal/taskstate.DeliveryFileEvidence",
-        "core/internal/taskstate.DeliveryIssue",
-        "core/internal/taskstate.DeliveryResult",
-        "core/internal/taskstate.DeliverySnapshot",
-        "core/internal/taskstate.EvidenceRef",
-        "core/internal/taskstate.Note",
-        "core/internal/taskstate.Progress",
-        "core/internal/taskstate.Reference",
-        "core/internal/taskstate.Resolution",
-        "core/internal/taskstate.ReviewRecord",
-        "core/internal/taskstate.State",
-        "core/internal/taskstate.Task",
-        "core/internal/taskstate.TaskBounds",
-        "core/internal/taskstate.TaskMark",
-        "core/internal/taskstate.UnitCheck",
-        "core/internal/taskstate.VerificationRecord",
-        "core/internal/taskstate.WorkUnit",
-        "core/internal/taskstate.WorkUnitState",
-        "core/internal/taskstate.WorkUnitStatus",
-        "core/internal/verify.Attempt",
-        "core/internal/verify.Claim",
-        "core/internal/verify.ClaimEvent",
-        "core/internal/verify.ClaimKind",
-        "core/internal/verify.ClaimSource",
-        "core/internal/verify.ClaimStatus",
-        "core/internal/verify.ReviewFinding",
-        "core/internal/verify.Status",
-        "core/internal/workflow.Action",
-        "core/internal/workflow.Definition",
-        "core/internal/workflow.Gate",
-        "core/internal/workflow.Outcome",
-        "core/internal/workflow.Route",
-        "core/internal/workflow.Snapshot",
-        "core/runtime.TaskStateInfo"
+        "core/hostapi.TaskNotificationView",
+        "core/hostapi.WP8TaskReference"
       ]
     },
     {
@@ -839,12 +751,14 @@
         "string"
       ],
       "results": [
-        "desktop/backend.CheckArtifact",
+        "core/hostapi.ChecksArtifactGetView",
         "error"
       ],
       "domain": "task",
       "target": "host",
-      "coreTypes": []
+      "coreTypes": [
+        "core/hostapi.ChecksArtifactGetView"
+      ]
     },
     {
       "method": "GetCheckResults",
@@ -933,17 +847,15 @@
         "desktop/backend.EffectivePromptRequest"
       ],
       "results": [
-        "core/runtime.EffectivePromptResult",
+        "desktop/backend.EffectivePrompt",
         "error"
       ],
       "domain": "agent",
       "target": "host",
       "coreTypes": [
-        "core/internal/agent.ProjectionMode",
-        "core/internal/agent.PromptProjection",
-        "core/runtime.EffectivePromptResult",
-        "core/runtime.PromptLayer",
-        "core/runtime.PromptTool"
+        "core/hostapi.AgentPromptLayer",
+        "core/hostapi.AgentPromptProjection",
+        "core/hostapi.AgentPromptTool"
       ]
     },
     {
@@ -1221,13 +1133,14 @@
         "int"
       ],
       "results": [
-        "[]core/internal/session.Checkpoint",
+        "[]core/hostapi.SessionCheckpointView",
         "error"
       ],
       "domain": "session",
       "target": "host",
       "coreTypes": [
-        "core/internal/session.Checkpoint"
+        "core/hostapi.SessionCheckpointDetail",
+        "core/hostapi.SessionCheckpointView"
       ]
     },
     {
@@ -2377,55 +2290,14 @@
         "string"
       ],
       "results": [
-        "core/runtime.TaskStateInfo",
+        "desktop/backend.TaskContextView",
         "error"
       ],
       "domain": "task",
       "target": "host",
       "coreTypes": [
-        "core/config.Budget",
-        "core/config.Effort",
-        "core/internal/taskstate.ChildEffortInputs",
-        "core/internal/taskstate.Cite",
-        "core/internal/taskstate.ConstraintDecision",
-        "core/internal/taskstate.ConstraintDeviationAcceptance",
-        "core/internal/taskstate.ConstraintUse",
-        "core/internal/taskstate.DeliveryContract",
-        "core/internal/taskstate.DeliveryFile",
-        "core/internal/taskstate.DeliveryFileEvidence",
-        "core/internal/taskstate.DeliveryIssue",
-        "core/internal/taskstate.DeliveryResult",
-        "core/internal/taskstate.DeliverySnapshot",
-        "core/internal/taskstate.EvidenceRef",
-        "core/internal/taskstate.Note",
-        "core/internal/taskstate.Progress",
-        "core/internal/taskstate.Reference",
-        "core/internal/taskstate.Resolution",
-        "core/internal/taskstate.ReviewRecord",
-        "core/internal/taskstate.State",
-        "core/internal/taskstate.Task",
-        "core/internal/taskstate.TaskBounds",
-        "core/internal/taskstate.TaskMark",
-        "core/internal/taskstate.UnitCheck",
-        "core/internal/taskstate.VerificationRecord",
-        "core/internal/taskstate.WorkUnit",
-        "core/internal/taskstate.WorkUnitState",
-        "core/internal/taskstate.WorkUnitStatus",
-        "core/internal/verify.Attempt",
-        "core/internal/verify.Claim",
-        "core/internal/verify.ClaimEvent",
-        "core/internal/verify.ClaimKind",
-        "core/internal/verify.ClaimSource",
-        "core/internal/verify.ClaimStatus",
-        "core/internal/verify.ReviewFinding",
-        "core/internal/verify.Status",
-        "core/internal/workflow.Action",
-        "core/internal/workflow.Definition",
-        "core/internal/workflow.Gate",
-        "core/internal/workflow.Outcome",
-        "core/internal/workflow.Route",
-        "core/internal/workflow.Snapshot",
-        "core/runtime.TaskStateInfo"
+        "core/hostapi.TaskNotificationView",
+        "core/hostapi.WP8TaskReference"
       ]
     },
     {
@@ -2466,55 +2338,14 @@
         "string"
       ],
       "results": [
-        "core/runtime.TaskStateInfo",
+        "desktop/backend.TaskContextView",
         "error"
       ],
       "domain": "task",
       "target": "host",
       "coreTypes": [
-        "core/config.Budget",
-        "core/config.Effort",
-        "core/internal/taskstate.ChildEffortInputs",
-        "core/internal/taskstate.Cite",
-        "core/internal/taskstate.ConstraintDecision",
-        "core/internal/taskstate.ConstraintDeviationAcceptance",
-        "core/internal/taskstate.ConstraintUse",
-        "core/internal/taskstate.DeliveryContract",
-        "core/internal/taskstate.DeliveryFile",
-        "core/internal/taskstate.DeliveryFileEvidence",
-        "core/internal/taskstate.DeliveryIssue",
-        "core/internal/taskstate.DeliveryResult",
-        "core/internal/taskstate.DeliverySnapshot",
-        "core/internal/taskstate.EvidenceRef",
-        "core/internal/taskstate.Note",
-        "core/internal/taskstate.Progress",
-        "core/internal/taskstate.Reference",
-        "core/internal/taskstate.Resolution",
-        "core/internal/taskstate.ReviewRecord",
-        "core/internal/taskstate.State",
-        "core/internal/taskstate.Task",
-        "core/internal/taskstate.TaskBounds",
-        "core/internal/taskstate.TaskMark",
-        "core/internal/taskstate.UnitCheck",
-        "core/internal/taskstate.VerificationRecord",
-        "core/internal/taskstate.WorkUnit",
-        "core/internal/taskstate.WorkUnitState",
-        "core/internal/taskstate.WorkUnitStatus",
-        "core/internal/verify.Attempt",
-        "core/internal/verify.Claim",
-        "core/internal/verify.ClaimEvent",
-        "core/internal/verify.ClaimKind",
-        "core/internal/verify.ClaimSource",
-        "core/internal/verify.ClaimStatus",
-        "core/internal/verify.ReviewFinding",
-        "core/internal/verify.Status",
-        "core/internal/workflow.Action",
-        "core/internal/workflow.Definition",
-        "core/internal/workflow.Gate",
-        "core/internal/workflow.Outcome",
-        "core/internal/workflow.Route",
-        "core/internal/workflow.Snapshot",
-        "core/runtime.TaskStateInfo"
+        "core/hostapi.TaskNotificationView",
+        "core/hostapi.WP8TaskReference"
       ]
     },
     {
@@ -2603,14 +2434,13 @@
         "string"
       ],
       "results": [
-        "core/runtime.ShellResult",
+        "desktop/backend.ShellResult",
         "error"
       ],
       "domain": "execution",
       "target": "host",
       "coreTypes": [
-        "core/runtime.ShellResult",
-        "core/runtime.StreamSnapshot"
+        "core/hostapi.ExecutionShellStreamView"
       ]
     },
     {
@@ -3024,18 +2854,6 @@
       ]
     },
     {
-      "method": "SetProgramDebugDiscovery",
-      "params": [
-        "bool"
-      ],
-      "results": [
-        "error"
-      ],
-      "domain": "configuration",
-      "target": "host",
-      "coreTypes": []
-    },
-    {
       "method": "SetProgramDebugGrant",
       "params": [
         "string",
@@ -3085,55 +2903,14 @@
         "string"
       ],
       "results": [
-        "core/runtime.TaskStateInfo",
+        "desktop/backend.TaskContextView",
         "error"
       ],
       "domain": "task",
       "target": "host",
       "coreTypes": [
-        "core/config.Budget",
-        "core/config.Effort",
-        "core/internal/taskstate.ChildEffortInputs",
-        "core/internal/taskstate.Cite",
-        "core/internal/taskstate.ConstraintDecision",
-        "core/internal/taskstate.ConstraintDeviationAcceptance",
-        "core/internal/taskstate.ConstraintUse",
-        "core/internal/taskstate.DeliveryContract",
-        "core/internal/taskstate.DeliveryFile",
-        "core/internal/taskstate.DeliveryFileEvidence",
-        "core/internal/taskstate.DeliveryIssue",
-        "core/internal/taskstate.DeliveryResult",
-        "core/internal/taskstate.DeliverySnapshot",
-        "core/internal/taskstate.EvidenceRef",
-        "core/internal/taskstate.Note",
-        "core/internal/taskstate.Progress",
-        "core/internal/taskstate.Reference",
-        "core/internal/taskstate.Resolution",
-        "core/internal/taskstate.ReviewRecord",
-        "core/internal/taskstate.State",
-        "core/internal/taskstate.Task",
-        "core/internal/taskstate.TaskBounds",
-        "core/internal/taskstate.TaskMark",
-        "core/internal/taskstate.UnitCheck",
-        "core/internal/taskstate.VerificationRecord",
-        "core/internal/taskstate.WorkUnit",
-        "core/internal/taskstate.WorkUnitState",
-        "core/internal/taskstate.WorkUnitStatus",
-        "core/internal/verify.Attempt",
-        "core/internal/verify.Claim",
-        "core/internal/verify.ClaimEvent",
-        "core/internal/verify.ClaimKind",
-        "core/internal/verify.ClaimSource",
-        "core/internal/verify.ClaimStatus",
-        "core/internal/verify.ReviewFinding",
-        "core/internal/verify.Status",
-        "core/internal/workflow.Action",
-        "core/internal/workflow.Definition",
-        "core/internal/workflow.Gate",
-        "core/internal/workflow.Outcome",
-        "core/internal/workflow.Route",
-        "core/internal/workflow.Snapshot",
-        "core/runtime.TaskStateInfo"
+        "core/hostapi.TaskNotificationView",
+        "core/hostapi.WP8TaskReference"
       ]
     },
     {
@@ -3225,13 +3002,12 @@
         "string"
       ],
       "results": [
-        "core/runtime.ExecutionTask",
+        "desktop/backend.ExecutionTask",
         "error"
       ],
       "domain": "task",
       "target": "host",
       "coreTypes": [
-        "core/runtime.ExecutionTask",
         "core/runtime.SessionRuntime"
       ]
     },
@@ -3387,14 +3163,14 @@
         "string"
       ],
       "results": [
-        "[]core/internal/threadctx.NoteHit",
+        "[]core/hostapi.TaskThreadNote",
         "error"
       ],
       "domain": "task",
       "target": "host",
       "coreTypes": [
-        "core/internal/threadctx.CiteView",
-        "core/internal/threadctx.NoteHit"
+        "core/hostapi.TaskThreadCite",
+        "core/hostapi.TaskThreadNote"
       ]
     },
     {
@@ -3478,6 +3254,18 @@
       ]
     },
     {
+      "method": "WatchSessionEvents",
+      "params": [
+        "string"
+      ],
+      "results": [
+        "error"
+      ],
+      "domain": "events",
+      "target": "host",
+      "coreTypes": []
+    },
+    {
       "method": "WorktreeConflicts",
       "params": [],
       "results": [
@@ -3511,29 +3299,27 @@
       "method": "WriteLeases",
       "params": [],
       "results": [
-        "[]core/internal/editing.Lease",
+        "[]core/hostapi.FilesWriteLeaseView",
         "error"
       ],
       "domain": "workspace",
       "target": "host",
       "coreTypes": [
-        "core/internal/editing.Lease"
+        "core/hostapi.FilesWriteLeaseView"
       ]
     }
   ],
   "emitted": [
     {
-      "event": "runtime:event",
-      "payload": "core/pluginapi.Event",
-      "domain": "events",
-      "target": "host",
-      "coreTypes": [
-        "core/pluginapi.Event"
-      ]
-    },
-    {
       "event": "hub:event",
       "payload": "desktop/backend.HubEventNotice",
+      "domain": "events",
+      "target": "host",
+      "coreTypes": []
+    },
+    {
+      "event": "runtime:event",
+      "payload": "desktop/main.runtimeEvent",
       "domain": "events",
       "target": "host",
       "coreTypes": []
@@ -3561,16 +3347,6 @@
     }
   ],
   "types": {
-    "core/config.Budget": {
-      "kind": "struct",
-      "fields": [
-        "maxToolCalls int ,omitempty",
-        "maxModelRequests int ,omitempty",
-        "tokenBudget int64 ,omitempty",
-        "costWarningUsd float64 ,omitempty",
-        "costLimitUsd float64 ,omitempty"
-      ]
-    },
     "core/config.Concurrency": {
       "kind": "struct",
       "fields": [
@@ -3751,6 +3527,41 @@
         "fingerprint string"
       ]
     },
+    "core/hostapi.AgentPromptLayer": {
+      "kind": "struct",
+      "fields": [
+        "kind string",
+        "source string ,omitempty",
+        "scope string ,omitempty",
+        "included bool",
+        "reason string ,omitempty",
+        "bytes int",
+        "text string ,omitempty",
+        "truncated bool ,omitempty",
+        "warning string ,omitempty"
+      ]
+    },
+    "core/hostapi.AgentPromptProjection": {
+      "kind": "struct",
+      "fields": [
+        "requestId string",
+        "mode string",
+        "receiptNotes bool",
+        "floorRelaxed bool",
+        "prefixDigests []string",
+        "toolsDigest string"
+      ]
+    },
+    "core/hostapi.AgentPromptTool": {
+      "kind": "struct",
+      "fields": [
+        "name string",
+        "permission string",
+        "source string",
+        "included bool",
+        "reason string ,omitempty"
+      ]
+    },
     "core/hostapi.CapabilityStatus": {
       "kind": "struct",
       "fields": [
@@ -3759,6 +3570,16 @@
         "available bool",
         "permitted bool",
         "reason string ,omitempty"
+      ]
+    },
+    "core/hostapi.ChecksArtifactGetView": {
+      "kind": "struct",
+      "fields": [
+        "hash string",
+        "kind string",
+        "size int64",
+        "truncated bool",
+        "text string"
       ]
     },
     "core/hostapi.Code": {
@@ -3910,6 +3731,25 @@
         "costLimit *int64 ,omitempty"
       ]
     },
+    "core/hostapi.ExecutionShellStreamView": {
+      "kind": "struct",
+      "fields": [
+        "text string",
+        "total int64",
+        "truncated bool"
+      ]
+    },
+    "core/hostapi.FilesWriteLeaseView": {
+      "kind": "struct",
+      "fields": [
+        "id string",
+        "target string",
+        "holder string",
+        "prefix bool",
+        "acquiredAt time.Time",
+        "expires time.Time"
+      ]
+    },
     "core/hostapi.HostResourceInventoryView": {
       "kind": "struct",
       "fields": [
@@ -3920,6 +3760,15 @@
         "mcpServers int",
         "runningPlugins int",
         "activeDebugSessions int"
+      ]
+    },
+    "core/hostapi.HubTaskSpec": {
+      "kind": "struct",
+      "fields": [
+        "id string",
+        "goal string",
+        "dependsOn []string ,omitempty",
+        "agent string ,omitempty"
       ]
     },
     "core/hostapi.MCPConfigMaskedValue": {
@@ -4457,6 +4306,39 @@
         "sessionId string ,omitempty"
       ]
     },
+    "core/hostapi.SessionCheckpointDetail": {
+      "kind": "struct",
+      "fields": [
+        "runId string ,omitempty",
+        "phase string ,omitempty",
+        "step *int64 ,omitempty",
+        "nextStep *int64 ,omitempty",
+        "toolCallId string ,omitempty",
+        "tool string ,omitempty",
+        "messageSeq *int64 ,omitempty",
+        "ok *bool ,omitempty",
+        "denied *bool ,omitempty",
+        "childSessionId string ,omitempty",
+        "status string ,omitempty",
+        "agent string ,omitempty",
+        "taskId string ,omitempty",
+        "retryOf string ,omitempty",
+        "mode string ,omitempty",
+        "target string ,omitempty",
+        "leases int ,omitempty",
+        "writeLeases int ,omitempty"
+      ]
+    },
+    "core/hostapi.SessionCheckpointView": {
+      "kind": "struct",
+      "fields": [
+        "sessionId string",
+        "seq int64",
+        "at time.Time",
+        "reason string",
+        "detail core/hostapi.SessionCheckpointDetail"
+      ]
+    },
     "core/hostapi.SessionMembershipEntry": {
       "kind": "struct",
       "fields": [
@@ -4484,6 +4366,28 @@
         "acknowledged bool",
         "disposition string ,omitempty",
         "withdrawn bool ,omitempty"
+      ]
+    },
+    "core/hostapi.TaskThreadCite": {
+      "kind": "struct",
+      "fields": [
+        "path string ,omitempty",
+        "stale bool",
+        "withheld bool ,omitempty"
+      ]
+    },
+    "core/hostapi.TaskThreadNote": {
+      "kind": "struct",
+      "fields": [
+        "id string",
+        "by string",
+        "text string ,omitempty",
+        "needsReview bool ,omitempty",
+        "cites []core/hostapi.TaskThreadCite ,omitempty",
+        "stale bool ,omitempty",
+        "applicability string ,omitempty",
+        "origin string ,omitempty",
+        "lineageIncomplete bool ,omitempty"
       ]
     },
     "core/hostapi.VerificationClaimsObservation": {
@@ -4680,18 +4584,6 @@
         "resourceRevision string ,omitempty"
       ]
     },
-    "core/internal/agent.DebugBoundary": {
-      "kind": "struct",
-      "fields": [
-        "event string",
-        "step int64",
-        "tool string ,omitempty",
-        "toolCallId string ,omitempty",
-        "agent string ,omitempty",
-        "failed bool ,omitempty",
-        "denied bool ,omitempty"
-      ]
-    },
     "core/internal/agent.DebugBreakpoint": {
       "kind": "struct",
       "fields": [
@@ -4709,20 +4601,6 @@
       "fields": [
         "pauseOnStart bool ,omitempty",
         "breakpoints []core/internal/agent.DebugBreakpoint ,omitempty"
-      ]
-    },
-    "core/internal/agent.ProjectionMode": {
-      "kind": "string"
-    },
-    "core/internal/agent.PromptProjection": {
-      "kind": "struct",
-      "fields": [
-        "requestId string",
-        "mode core/internal/agent.ProjectionMode",
-        "receiptNotes bool",
-        "floorRelaxed bool",
-        "prefixDigests []string",
-        "toolsDigest string"
       ]
     },
     "core/internal/debugger.Breakpoint": {
@@ -4793,18 +4671,6 @@
         "state string ,omitempty",
         "topFrames []core/internal/debugger.FrameSummary ,omitempty",
         "exception *core/internal/debugger.ExceptionInfo ,omitempty"
-      ]
-    },
-    "core/internal/editing.Lease": {
-      "kind": "struct",
-      "fields": [
-        "id string ,omitempty",
-        "root string",
-        "target string",
-        "holder string",
-        "prefix bool",
-        "acquiredAt time.Time",
-        "expires time.Time"
       ]
     },
     "core/internal/evaluator.Result": {
@@ -5041,27 +4907,6 @@
         "engine string"
       ]
     },
-    "core/internal/session.Checkpoint": {
-      "kind": "struct",
-      "fields": [
-        "sessionId string",
-        "seq int64",
-        "at time.Time",
-        "reason string",
-        "json encoding/json.RawMessage"
-      ]
-    },
-    "core/internal/session.RunPause": {
-      "kind": "struct",
-      "fields": [
-        "sessionId string",
-        "runId string",
-        "reason string ,omitempty",
-        "boundary string ,omitempty",
-        "step int64 ,omitempty",
-        "pausedAt time.Time"
-      ]
-    },
     "core/internal/session.TaskLease": {
       "kind": "struct",
       "fields": [
@@ -5092,461 +4937,6 @@
         "deliveredAt *time.Time ,omitempty",
         "ackedAt *time.Time ,omitempty",
         "attempts int ,omitempty"
-      ]
-    },
-    "core/internal/taskstate.ChildEffortInputs": {
-      "kind": "struct",
-      "fields": [
-        "requestId string ,omitempty",
-        "lock core/config.Effort ,omitempty",
-        "max core/config.Effort ,omitempty",
-        "suggestion core/config.Effort ,omitempty"
-      ]
-    },
-    "core/internal/taskstate.Cite": {
-      "kind": "struct",
-      "fields": [
-        "path string",
-        "blob string ,omitempty"
-      ]
-    },
-    "core/internal/taskstate.ConstraintDecision": {
-      "kind": "struct",
-      "fields": [
-        "status string",
-        "reason string ,omitempty",
-        "bindingDigest string ,omitempty",
-        "check string ,omitempty",
-        "specDigest string ,omitempty",
-        "approvalEpoch int64 ,omitempty",
-        "episodeId string ,omitempty",
-        "resultSeq int64 ,omitempty",
-        "preFingerprint string ,omitempty",
-        "postFingerprint string ,omitempty"
-      ]
-    },
-    "core/internal/taskstate.ConstraintDeviationAcceptance": {
-      "kind": "struct",
-      "fields": [
-        "reason string",
-        "actor string",
-        "at time.Time"
-      ]
-    },
-    "core/internal/taskstate.ConstraintUse": {
-      "kind": "struct",
-      "fields": [
-        "constraintRef string",
-        "constraintDigest string",
-        "scope string",
-        "selectedBy string",
-        "selectedAt time.Time",
-        "(embedded) core/internal/taskstate.ConstraintDecision",
-        "runId string ,omitempty",
-        "decidedAt *time.Time ,omitempty",
-        "deviation *core/internal/taskstate.ConstraintDeviationAcceptance ,omitempty"
-      ]
-    },
-    "core/internal/taskstate.DeliveryContract": {
-      "kind": "struct",
-      "fields": [
-        "files []core/internal/taskstate.DeliveryFile ,omitempty",
-        "branch string ,omitempty",
-        "commit bool ,omitempty",
-        "baseHead string ,omitempty",
-        "baselineIssues []core/internal/taskstate.DeliveryIssue ,omitempty"
-      ]
-    },
-    "core/internal/taskstate.DeliveryFile": {
-      "kind": "struct",
-      "fields": [
-        "path string",
-        "changed bool ,omitempty",
-        "absent bool ,omitempty",
-        "baseline *core/internal/taskstate.DeliverySnapshot ,omitempty",
-        "baseBlob string ,omitempty"
-      ]
-    },
-    "core/internal/taskstate.DeliveryFileEvidence": {
-      "kind": "struct",
-      "fields": [
-        "path string",
-        "change string",
-        "baseline *core/internal/taskstate.DeliverySnapshot ,omitempty",
-        "current *core/internal/taskstate.DeliverySnapshot ,omitempty"
-      ]
-    },
-    "core/internal/taskstate.DeliveryIssue": {
-      "kind": "struct",
-      "fields": [
-        "phase string",
-        "path string ,omitempty",
-        "reason string"
-      ]
-    },
-    "core/internal/taskstate.DeliveryResult": {
-      "kind": "struct",
-      "fields": [
-        "status string",
-        "runId string ,omitempty",
-        "files []core/internal/taskstate.DeliveryFileEvidence ,omitempty",
-        "missing []string ,omitempty",
-        "issues []core/internal/taskstate.DeliveryIssue ,omitempty"
-      ]
-    },
-    "core/internal/taskstate.DeliverySnapshot": {
-      "kind": "struct",
-      "fields": [
-        "exists bool",
-        "kind string ,omitempty",
-        "sha256 string ,omitempty",
-        "size int64 ,omitempty",
-        "mode uint32 ,omitempty"
-      ]
-    },
-    "core/internal/taskstate.EvidenceRef": {
-      "kind": "struct",
-      "fields": [
-        "requirement string",
-        "ref string ,omitempty",
-        "summary string ,omitempty"
-      ]
-    },
-    "core/internal/taskstate.Note": {
-      "kind": "struct",
-      "fields": [
-        "id string",
-        "text string",
-        "by string",
-        "cites []core/internal/taskstate.Cite ,omitempty",
-        "from string ,omitempty",
-        "review []core/internal/taskstate.Cite ,omitempty",
-        "at time.Time"
-      ]
-    },
-    "core/internal/taskstate.Progress": {
-      "kind": "struct",
-      "fields": [
-        "sameFailureCount int ,omitempty",
-        "maxRepeatedFailure int ,omitempty",
-        "noProgressSteps int ,omitempty",
-        "lastFailure string ,omitempty",
-        "failures map[string]int ,omitempty"
-      ]
-    },
-    "core/internal/taskstate.Reference": {
-      "kind": "struct",
-      "fields": [
-        "id string",
-        "kind string",
-        "target string",
-        "note string ,omitempty",
-        "state string",
-        "by string",
-        "from string ,omitempty",
-        "at time.Time"
-      ]
-    },
-    "core/internal/taskstate.Resolution": {
-      "kind": "struct",
-      "fields": [
-        "state string",
-        "by string ,omitempty",
-        "actor string ,omitempty",
-        "at *time.Time ,omitempty",
-        "refs []string ,omitempty",
-        "cancelledUnits []string ,omitempty"
-      ]
-    },
-    "core/internal/taskstate.ReviewRecord": {
-      "kind": "struct",
-      "fields": [
-        "passed bool",
-        "findings []core/internal/verify.ReviewFinding ,omitempty",
-        "source string ,omitempty",
-        "model string ,omitempty",
-        "requestId string ,omitempty",
-        "at time.Time"
-      ]
-    },
-    "core/internal/taskstate.State": {
-      "kind": "struct",
-      "fields": [
-        "brief string ,omitempty",
-        "references []core/internal/taskstate.Reference ,omitempty",
-        "resolution core/internal/taskstate.Resolution",
-        "delivery *core/internal/taskstate.DeliveryContract ,omitempty",
-        "deliveryResult *core/internal/taskstate.DeliveryResult ,omitempty",
-        "workUnits *core/internal/taskstate.WorkUnitState ,omitempty",
-        "workflow *core/internal/workflow.Snapshot ,omitempty",
-        "progress core/internal/taskstate.Progress",
-        "windowStartSeq int64",
-        "tasks []core/internal/taskstate.Task ,omitempty",
-        "taskResults map[string]core/internal/taskstate.TaskMark ,omitempty",
-        "notes []core/internal/taskstate.Note ,omitempty",
-        "noteSeq int64 ,omitempty",
-        "constraints []core/internal/taskstate.ConstraintUse ,omitempty",
-        "claims []core/internal/verify.Claim ,omitempty",
-        "claimSeq int64 ,omitempty",
-        "verification *core/internal/taskstate.VerificationRecord ,omitempty"
-      ]
-    },
-    "core/internal/taskstate.Task": {
-      "kind": "struct",
-      "fields": [
-        "id string",
-        "objective string",
-        "state string",
-        "agent string ,omitempty",
-        "sessionId string ,omitempty",
-        "proposedAt *time.Time ,omitempty",
-        "startedAt *time.Time ,omitempty",
-        "bounds *core/internal/taskstate.TaskBounds ,omitempty",
-        "workUnitId string ,omitempty"
-      ]
-    },
-    "core/internal/taskstate.TaskBounds": {
-      "kind": "struct",
-      "fields": [
-        "maxSteps int ,omitempty",
-        "maxToolCallsPerStep int ,omitempty",
-        "maxTokens int ,omitempty",
-        "toolDenylist []string ,omitempty",
-        "deadlineKnown bool ,omitempty",
-        "deadline *time.Time ,omitempty",
-        "budget *core/config.Budget ,omitempty",
-        "childEffort *core/internal/taskstate.ChildEffortInputs ,omitempty"
-      ]
-    },
-    "core/internal/taskstate.TaskMark": {
-      "kind": "struct",
-      "fields": [
-        "seq int64",
-        "status string",
-        "delivery string ,omitempty",
-        "notificationId string ,omitempty",
-        "source string ,omitempty",
-        "sourceId string ,omitempty",
-        "generation int64 ,omitempty",
-        "sourceRunId string ,omitempty",
-        "attempts int ,omitempty",
-        "lastRunId string ,omitempty",
-        "noticeSeq int64 ,omitempty",
-        "ackRequestId string ,omitempty",
-        "disposition string ,omitempty"
-      ]
-    },
-    "core/internal/taskstate.UnitCheck": {
-      "kind": "struct",
-      "fields": [
-        "check string",
-        "status string",
-        "provenance string ,omitempty",
-        "seq int64 ,omitempty"
-      ]
-    },
-    "core/internal/taskstate.VerificationRecord": {
-      "kind": "struct",
-      "fields": [
-        "status string",
-        "levels map[string]string ,omitempty",
-        "attempts []core/internal/verify.Attempt ,omitempty",
-        "feedback string ,omitempty",
-        "review *core/internal/taskstate.ReviewRecord ,omitempty",
-        "fingerprint string ,omitempty",
-        "updatedAt time.Time"
-      ]
-    },
-    "core/internal/taskstate.WorkUnit": {
-      "kind": "struct",
-      "fields": [
-        "id string",
-        "goal string",
-        "description string ,omitempty",
-        "status core/internal/taskstate.WorkUnitStatus",
-        "risk string",
-        "requiredEvidence []string ,omitempty",
-        "checks []string ,omitempty",
-        "dependsOn []string ,omitempty",
-        "evidence []core/internal/taskstate.EvidenceRef ,omitempty",
-        "checkResults []core/internal/taskstate.UnitCheck ,omitempty",
-        "summary string ,omitempty",
-        "createdAt time.Time",
-        "updatedAt time.Time",
-        "completedAt *time.Time ,omitempty"
-      ]
-    },
-    "core/internal/taskstate.WorkUnitState": {
-      "kind": "struct",
-      "fields": [
-        "version int",
-        "order []string",
-        "items map[string]core/internal/taskstate.WorkUnit",
-        "activeId string ,omitempty"
-      ]
-    },
-    "core/internal/taskstate.WorkUnitStatus": {
-      "kind": "string"
-    },
-    "core/internal/threadctx.CiteView": {
-      "kind": "struct",
-      "fields": [
-        "path string",
-        "stale bool ,omitempty"
-      ]
-    },
-    "core/internal/threadctx.NoteHit": {
-      "kind": "struct",
-      "fields": [
-        "id string",
-        "by string",
-        "text string ,omitempty",
-        "needsReview bool ,omitempty",
-        "cites []core/internal/threadctx.CiteView ,omitempty",
-        "stale bool ,omitempty",
-        "applicability string ,omitempty",
-        "origin string ,omitempty",
-        "lineageIncomplete bool ,omitempty"
-      ]
-    },
-    "core/internal/verify.Attempt": {
-      "kind": "struct",
-      "fields": [
-        "index int",
-        "status core/internal/verify.Status",
-        "feedback string",
-        "checks []string ,omitempty",
-        "at time.Time"
-      ]
-    },
-    "core/internal/verify.Claim": {
-      "kind": "struct",
-      "fields": [
-        "id string",
-        "kind core/internal/verify.ClaimKind",
-        "statement string",
-        "source core/internal/verify.ClaimSource",
-        "status core/internal/verify.ClaimStatus",
-        "required bool ,omitempty",
-        "evidence []string ,omitempty",
-        "fingerprint string ,omitempty",
-        "at time.Time",
-        "updatedAt time.Time",
-        "history []core/internal/verify.ClaimEvent ,omitempty"
-      ]
-    },
-    "core/internal/verify.ClaimEvent": {
-      "kind": "struct",
-      "fields": [
-        "status core/internal/verify.ClaimStatus",
-        "by string",
-        "at time.Time",
-        "fingerprint string ,omitempty",
-        "note string ,omitempty"
-      ]
-    },
-    "core/internal/verify.ClaimKind": {
-      "kind": "string"
-    },
-    "core/internal/verify.ClaimSource": {
-      "kind": "struct",
-      "fields": [
-        "kind string",
-        "ref string ,omitempty"
-      ]
-    },
-    "core/internal/verify.ClaimStatus": {
-      "kind": "string"
-    },
-    "core/internal/verify.ReviewFinding": {
-      "kind": "struct",
-      "fields": [
-        "severity string",
-        "issue string",
-        "suggestion string ,omitempty",
-        "evidence []string ,omitempty"
-      ]
-    },
-    "core/internal/verify.Status": {
-      "kind": "string"
-    },
-    "core/internal/workflow.Action": {
-      "kind": "struct",
-      "fields": [
-        "title string",
-        "description string",
-        "terminal bool",
-        "allowedTools *[]string",
-        "outcomes []core/internal/workflow.Outcome",
-        "routes []core/internal/workflow.Route",
-        "gates []core/internal/workflow.Gate",
-        "requires any",
-        "completeWhen any"
-      ]
-    },
-    "core/internal/workflow.Definition": {
-      "kind": "struct",
-      "fields": [
-        "version int",
-        "id string",
-        "title string",
-        "entry string",
-        "facts map[string]any",
-        "actions map[string]*core/internal/workflow.Action"
-      ]
-    },
-    "core/internal/workflow.Gate": {
-      "kind": "struct",
-      "customJSON": true
-    },
-    "core/internal/workflow.Outcome": {
-      "kind": "struct",
-      "fields": [
-        "id string",
-        "when any",
-        "set map[string]any"
-      ]
-    },
-    "core/internal/workflow.Route": {
-      "kind": "struct",
-      "fields": [
-        "to string",
-        "when any"
-      ]
-    },
-    "core/internal/workflow.Snapshot": {
-      "kind": "struct",
-      "fields": [
-        "version int",
-        "definition *core/internal/workflow.Definition",
-        "currentAction string",
-        "facts map[string]any",
-        "factSources map[string]any",
-        "history []map[string]any",
-        "status string"
-      ]
-    },
-    "core/pluginapi.Event": {
-      "kind": "struct",
-      "fields": [
-        "id string",
-        "schemaVersion int",
-        "runId string ,omitempty",
-        "parentRunId string ,omitempty",
-        "workerId string ,omitempty",
-        "taskId string ,omitempty",
-        "sequence uint64 ,omitempty",
-        "cursor uint64 ,omitempty",
-        "phase string ,omitempty",
-        "correlationId string ,omitempty",
-        "causationId string ,omitempty",
-        "sensitivity string",
-        "reliability string",
-        "seq uint64",
-        "at time.Time",
-        "type string",
-        "sessionId string ,omitempty",
-        "data encoding/json.RawMessage ,omitempty"
       ]
     },
     "core/pluginapi.ImportSourceInfo": {
@@ -5660,20 +5050,6 @@
         "deletedChildren []string ,omitempty"
       ]
     },
-    "core/runtime.EffectivePromptResult": {
-      "kind": "struct",
-      "fields": [
-        "workspace string",
-        "trusted bool",
-        "agent string",
-        "policy string",
-        "delegation string",
-        "layers []core/runtime.PromptLayer",
-        "tools []core/runtime.PromptTool",
-        "lastProjection *core/internal/agent.PromptProjection ,omitempty",
-        "warnings []string ,omitempty"
-      ]
-    },
     "core/runtime.ExecutionKernel": {
       "kind": "struct",
       "fields": [
@@ -5729,41 +5105,6 @@
         "runtimeVersion string"
       ]
     },
-    "core/runtime.ExecutionTask": {
-      "kind": "struct",
-      "fields": [
-        "sessionId string",
-        "parentSessionId string",
-        "taskId string ,omitempty",
-        "base string",
-        "runtime core/runtime.SessionRuntime",
-        "status string"
-      ]
-    },
-    "core/runtime.HubAgent": {
-      "kind": "struct",
-      "fields": [
-        "sessionId string",
-        "parentSessionId string ,omitempty",
-        "runId string ,omitempty",
-        "role string",
-        "agent string ,omitempty",
-        "model string ,omitempty",
-        "state string",
-        "live bool",
-        "boundary core/internal/agent.DebugBoundary",
-        "currentTool *core/runtime.HubTool ,omitempty",
-        "startedAt time.Time ,omitempty",
-        "spend *core/runtime.HubSpend ,omitempty",
-        "debug []core/internal/debugger.Snapshot ,omitempty",
-        "eval []core/runtime.ExecutionKernel ,omitempty",
-        "jobs []core/runtime.JobInfo ,omitempty",
-        "holdings []core/internal/session.TaskLease ,omitempty",
-        "revision uint64",
-        "retryOf string ,omitempty",
-        "paused *core/internal/session.RunPause ,omitempty"
-      ]
-    },
     "core/runtime.HubCommand": {
       "kind": "struct",
       "fields": [
@@ -5799,22 +5140,6 @@
         "verification string ,omitempty",
         "error string ,omitempty",
         "lease *core/internal/session.TaskLease ,omitempty"
-      ]
-    },
-    "core/runtime.HubTaskSpec": {
-      "kind": "struct",
-      "fields": [
-        "id string",
-        "goal string",
-        "dependsOn []string ,omitempty",
-        "agent string ,omitempty"
-      ]
-    },
-    "core/runtime.HubTool": {
-      "kind": "struct",
-      "fields": [
-        "name string",
-        "toolCallId string ,omitempty"
       ]
     },
     "core/runtime.ImportChildPreview": {
@@ -5861,26 +5186,6 @@
         "imported *core/runtime.ImportRef ,omitempty"
       ]
     },
-    "core/runtime.JobInfo": {
-      "kind": "struct",
-      "fields": [
-        "jobId string",
-        "sessionId string ,omitempty",
-        "runId string ,omitempty",
-        "scheduleId string ,omitempty",
-        "source string",
-        "state string",
-        "command string",
-        "exitCode *int ,omitempty",
-        "error string ,omitempty",
-        "createdAt time.Time",
-        "startedAt *time.Time ,omitempty",
-        "finishedAt *time.Time ,omitempty",
-        "stdoutBytes int64",
-        "stderrBytes int64",
-        "outputTruncated bool"
-      ]
-    },
     "core/runtime.ProcessInfo": {
       "kind": "struct",
       "fields": [
@@ -5899,30 +5204,6 @@
         "memoryRuntimeCapBytes int64 ,omitempty",
         "memoryPollMs int64 ,omitempty",
         "notes []string ,omitempty"
-      ]
-    },
-    "core/runtime.PromptLayer": {
-      "kind": "struct",
-      "fields": [
-        "kind string",
-        "source string ,omitempty",
-        "scope string ,omitempty",
-        "included bool",
-        "reason string ,omitempty",
-        "bytes int",
-        "text string ,omitempty",
-        "truncated bool ,omitempty",
-        "warning string ,omitempty"
-      ]
-    },
-    "core/runtime.PromptTool": {
-      "kind": "struct",
-      "fields": [
-        "name string",
-        "permission string",
-        "source string",
-        "included bool",
-        "reason string ,omitempty"
       ]
     },
     "core/runtime.RuntimeOwner": {
@@ -5961,40 +5242,6 @@
         "pinned *bool ,omitempty",
         "archived *bool ,omitempty",
         "delegation *string ,omitempty"
-      ]
-    },
-    "core/runtime.ShellResult": {
-      "kind": "struct",
-      "fields": [
-        "command string",
-        "exitCode int",
-        "startedAt time.Time",
-        "duration time.Duration",
-        "stdout core/runtime.StreamSnapshot",
-        "stderr core/runtime.StreamSnapshot",
-        "cancelled bool"
-      ]
-    },
-    "core/runtime.StreamSnapshot": {
-      "kind": "struct",
-      "fields": [
-        "head []uint8",
-        "tail []uint8",
-        "total int64",
-        "truncated bool"
-      ]
-    },
-    "core/runtime.TaskStateInfo": {
-      "kind": "struct",
-      "fields": [
-        "sessionId string",
-        "version int64",
-        "pendingEdits int",
-        "state core/internal/taskstate.State",
-        "notifications []core/internal/taskstate.TaskMark ,omitempty",
-        "obligations []string",
-        "readyForReview bool",
-        "evidenceError string ,omitempty"
       ]
     },
     "core/runtime.WorkspaceFile": {
@@ -6214,16 +5461,6 @@
         "decisionRef string ,omitempty"
       ]
     },
-    "desktop/backend.CheckArtifact": {
-      "kind": "struct",
-      "fields": [
-        "hash string",
-        "kind string",
-        "size int64",
-        "truncated bool",
-        "text string"
-      ]
-    },
     "desktop/backend.CheckInfo": {
       "kind": "struct",
       "fields": [
@@ -6380,6 +5617,20 @@
         "id string"
       ]
     },
+    "desktop/backend.EffectivePrompt": {
+      "kind": "struct",
+      "fields": [
+        "workspace string",
+        "trusted bool",
+        "agent string",
+        "policy string",
+        "delegation string",
+        "layers []core/hostapi.AgentPromptLayer",
+        "tools []core/hostapi.AgentPromptTool",
+        "lastProjection *core/hostapi.AgentPromptProjection ,omitempty",
+        "warnings []string ,omitempty"
+      ]
+    },
     "desktop/backend.EffectivePromptRequest": {
       "kind": "struct",
       "fields": [
@@ -6489,6 +5740,17 @@
         "lastUsage *core/evalapi.Usage ,omitempty"
       ]
     },
+    "desktop/backend.ExecutionTask": {
+      "kind": "struct",
+      "fields": [
+        "sessionId string",
+        "parentSessionId string",
+        "taskId string ,omitempty",
+        "base string",
+        "runtime core/runtime.SessionRuntime",
+        "status string"
+      ]
+    },
     "desktop/backend.FileRead": {
       "kind": "struct",
       "fields": [
@@ -6544,7 +5806,7 @@
         "note string ,omitempty",
         "target string ,omitempty",
         "duplicate bool ,omitempty",
-        "agent core/runtime.HubAgent",
+        "agent desktop/backend.HubViewAgent",
         "expectedRevision uint64",
         "revision uint64"
       ]
@@ -7081,6 +6343,18 @@
         "reportedTotals *int64 ,omitempty"
       ]
     },
+    "desktop/backend.ShellResult": {
+      "kind": "struct",
+      "fields": [
+        "command string",
+        "exitCode int",
+        "startedAt time.Time",
+        "durationMs int64",
+        "stdout core/hostapi.ExecutionShellStreamView",
+        "stderr core/hostapi.ExecutionShellStreamView",
+        "cancelled bool"
+      ]
+    },
     "desktop/backend.Skill": {
       "kind": "struct",
       "fields": [
@@ -7444,12 +6718,27 @@
         "probe bool ,omitempty"
       ]
     },
+    "desktop/main.runtimeEvent": {
+      "kind": "struct",
+      "fields": [
+        "workspaceGeneration uint64",
+        "id string ,omitempty",
+        "schemaVersion int ,omitempty",
+        "reliability string ,omitempty",
+        "seq int64",
+        "at string",
+        "type string",
+        "sessionId string ,omitempty",
+        "runId string ,omitempty",
+        "workerId string ,omitempty",
+        "taskId string ,omitempty",
+        "phase string ,omitempty",
+        "data encoding/json.RawMessage ,omitempty"
+      ]
+    },
     "encoding/json.RawMessage": {
       "kind": "slice",
       "customJSON": true
-    },
-    "time.Duration": {
-      "kind": "int64"
     },
     "time.Time": {
       "kind": "struct",

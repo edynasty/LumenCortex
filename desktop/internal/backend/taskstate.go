@@ -1,18 +1,8 @@
 package backend
 
 import (
-	"context"
-
-	lcx "github.com/edynasty/LumenCortex/runtime"
+	"github.com/edynasty/LumenCortex/hostapi"
 )
-
-// TaskStateInfo is Core's host view of a session's Task State: the newest version with queued edits
-// already applied, the obligations that keep the thread open and the derived "ready for review".
-type TaskStateInfo = lcx.TaskStateInfo
-
-// ThreadNote is one Task State note as a reader sees it: the stored note plus each cite's freshness
-// against the main checkout (ADR-0010 D3, D4).
-type ThreadNote = lcx.ThreadNote
 
 // TaskReferenceEdit includes, excludes or removes one context reference of the thread (kind "path"
 // or "thread"). Note replaces the stored note when non-nil.
@@ -23,36 +13,6 @@ type TaskReferenceEdit struct {
 	State  string  `json:"state"`
 }
 
-func (r *Runtime) currentEngine() (*lcx.Engine, error) {
-	r.mu.RLock()
-	engine := r.engine
-	r.mu.RUnlock()
-	if engine == nil {
-		return nil, r.noEngine()
-	}
-	return engine, nil
-}
-
-// SetTaskBrief queues a brief edit; "" restores the goal. A running loop applies it at its next step.
-func (r *Runtime) SetTaskBrief(ctx context.Context, sessionID, brief string) (TaskStateInfo, error) {
-	engine, err := r.currentEngine()
-	if err != nil {
-		return TaskStateInfo{}, err
-	}
-	return engine.EditTaskState(ctx, sessionID, lcx.TaskStateEdit{Brief: &brief})
-}
-
-// EditTaskReference queues a reference edit.
-func (r *Runtime) EditTaskReference(ctx context.Context, sessionID string, edit TaskReferenceEdit) (TaskStateInfo, error) {
-	engine, err := r.currentEngine()
-	if err != nil {
-		return TaskStateInfo{}, err
-	}
-	return engine.EditTaskState(ctx, sessionID, lcx.TaskStateEdit{Reference: &lcx.TaskReferenceEdit{
-		Kind: edit.Kind, Target: edit.Target, Note: edit.Note, State: edit.State,
-	}})
-}
-
 // TaskNoteEdit adds (no id), rewrites or removes one note of the thread as the user (ADR-0010 D1).
 // A run cannot change or remove the user's notes.
 type TaskNoteEdit struct {
@@ -61,50 +21,56 @@ type TaskNoteEdit struct {
 	Remove bool   `json:"remove,omitempty"`
 }
 
-// EditTaskNote queues a note edit; a running loop applies it at its next step.
-func (r *Runtime) EditTaskNote(ctx context.Context, sessionID string, edit TaskNoteEdit) (TaskStateInfo, error) {
-	engine, err := r.currentEngine()
-	if err != nil {
-		return TaskStateInfo{}, err
+// taskContextFromEdit maps the sanitized state a task.state.edit, task.thread.resolve or
+// task.context.reset answers with onto the same layout TaskState returns. A withheld state stays
+// withheld (StateUnavailable): nothing is reconstructed.
+func taskContextFromEdit(v hostapi.TaskStateEditView) TaskContextView {
+	out := TaskContextView{SessionID: v.SessionID, Version: v.Version, PendingEdits: v.PendingEdits,
+		Obligations: v.Obligations, Notifications: v.Notifications, NotificationsHasMore: v.NotificationsHasMore,
+		NotificationsOmitted: v.NotificationsOmitted, EvidenceUnavailable: v.EvidenceUnavailable,
+		StateUnavailable: v.StateUnavailable, BriefOmitted: v.BriefOmitted, TasksTruncated: v.TasksTruncated,
+		NotesTruncated: v.NotesTruncated}
+	if v.ReadyForReview != nil {
+		out.ReadyForReview = *v.ReadyForReview
 	}
-	return engine.EditTaskState(ctx, sessionID, lcx.TaskStateEdit{Note: &lcx.ThreadNoteEdit{
-		ID: edit.ID, Text: edit.Text, Remove: edit.Remove,
-	}})
+	if s := v.State; s != nil {
+		windowStart := s.WindowStartSeq
+		out.State = TaskContextState{Brief: s.Brief, References: s.References, WindowStartSeq: &windowStart,
+			Tasks: taskContextItems(s.Tasks), Notes: taskContextNotes(s.Notes)}
+		if s.Resolution.State != "" {
+			out.State.Resolution = &TaskContextResolution{State: s.Resolution.State, By: s.Resolution.By}
+		}
+	}
+	return out
 }
 
-// ThreadNotes returns the thread's notes with each cite's freshness, checked against the main
-// checkout (ADR-0010 D3, D4). Stale notes are flagged, never hidden; the slice is never nil.
-func (r *Runtime) ThreadNotes(ctx context.Context, sessionID string) ([]ThreadNote, error) {
-	engine, err := r.currentEngine()
-	if err != nil {
-		return nil, err
+func taskContextItems(tasks []hostapi.TaskViewItem) []TaskContextItem {
+	if len(tasks) == 0 {
+		return nil
 	}
-	view, err := engine.ReadThread(ctx, sessionID)
-	if err != nil {
-		return nil, err
+	out := make([]TaskContextItem, 0, len(tasks))
+	for _, t := range tasks {
+		out = append(out, TaskContextItem{ID: t.TaskID, State: t.State, SessionID: t.SessionID,
+			Agent: t.AgentID, WorkUnitID: t.WorkUnitID, Objective: t.Objective, ObjectiveOmitted: t.ObjectiveOmitted,
+			ProposedAt: t.ProposedAt, StartedAt: t.StartedAt})
 	}
-	if view.Notes == nil {
-		return []ThreadNote{}, nil
-	}
-	return view.Notes, nil
+	return out
 }
 
-// ResolveThread sets the thread's resolution (open, done or dropped) as the user.
-func (r *Runtime) ResolveThread(ctx context.Context, sessionID, state string) (TaskStateInfo, error) {
-	engine, err := r.currentEngine()
-	if err != nil {
-		return TaskStateInfo{}, err
+func taskContextNotes(notes []hostapi.TaskViewNote) []TaskContextNote {
+	if len(notes) == 0 {
+		return nil
 	}
-	// Thread resolution has no Host method yet (Q9). The embedded caller shares the local principal.
-	return engine.ResolveThread(ctx, sessionID, state, hostPrincipal)
-}
-
-// ResetContext starts later requests after the current transcript. It returns ErrRunHeld while a run
-// holds the session.
-func (r *Runtime) ResetContext(ctx context.Context, sessionID string) (TaskStateInfo, error) {
-	engine, err := r.currentEngine()
-	if err != nil {
-		return TaskStateInfo{}, err
+	out := make([]TaskContextNote, 0, len(notes))
+	for _, n := range notes {
+		note := TaskContextNote{ID: n.ID, Text: n.Text, By: n.By, At: n.At, NeedsReview: n.NeedsReview}
+		if len(n.Cites) != 0 {
+			note.Cites = make([]TaskContextNoteCite, 0, len(n.Cites))
+			for _, path := range n.Cites {
+				note.Cites = append(note.Cites, TaskContextNoteCite{Path: path})
+			}
+		}
+		out = append(out, note)
 	}
-	return engine.ResetContext(ctx, sessionID)
+	return out
 }

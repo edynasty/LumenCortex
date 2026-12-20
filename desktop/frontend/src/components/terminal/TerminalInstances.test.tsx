@@ -196,6 +196,21 @@ describe("TerminalPanel with several terminals", () => {
     expect(mocks.attach).toHaveBeenCalledTimes(2);
     expect(mocks.terminalWrite).toHaveBeenCalledExactlyOnceWith("managed-input", "enter once");
   });
+  it("keeps keystrokes typed before the view is attached and sends them in order once it is", async () => {
+    mocks.list.mockResolvedValue([{ id: "managed-early", cwdKind: "workspace", cols: 80, rows: 24 }]);
+    const attached = Promise.withResolvers<void>();
+    mocks.attach.mockReturnValueOnce(attached.promise);
+    render(<TerminalDock {...panel(counter(), "/repo", 8).props} />);
+    await act(async () => undefined);
+    expect(mocks.attach).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      terminals[0].type("t");
+      terminals[0].type("ouch");
+    });
+    expect(mocks.terminalWrite).not.toHaveBeenCalled();
+    await act(async () => attached.resolve());
+    expect(mocks.terminalWrite.mock.calls).toEqual([["managed-early", "t"], ["managed-early", "ouch"]]);
+  });
   it("adds terminals in the IDE's checkout as tabs, and the new one takes the keyboard", async () => {
     const start = counter();
     render(panel(start));

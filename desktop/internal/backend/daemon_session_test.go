@@ -7,8 +7,7 @@ import (
 	"github.com/edynasty/LumenCortex/hostapi"
 )
 
-// The daemon session opens no in-process Engine or supervisor, refuses Engine-only bindings with
-// NOT_SUPPORTED, keeps one attachment per project and only releases it on Close (LIFE-01/02).
+// The daemon session keeps one attachment per project and only releases it on Close (LIFE-01/02).
 func TestDaemonSessionLifecycle(t *testing.T) {
 	f := newDaemonFixture(t)
 	ctx := context.Background()
@@ -17,16 +16,10 @@ func TestDaemonSessionLifecycle(t *testing.T) {
 		t.Fatalf("state %+v", state)
 	}
 	f.r.mu.RLock()
-	engine, supervisor, first := f.r.engine, f.r.supervisor, f.r.attachment
+	first := f.r.attachment
 	f.r.mu.RUnlock()
-	if engine != nil || supervisor != nil || first.AttachmentID == "" || first.WorkspaceID == "" || first.ServerInstanceID == "" {
-		t.Fatalf("engine=%v supervisor=%v attachment=%+v", engine, supervisor, first)
-	}
-	if _, err := f.r.GitCommit(ctx, "x"); !isHostCode(err, hostapi.CodeNotSupported) {
-		t.Fatalf("GitCommit in the daemon session: %v", err)
-	}
-	if _, err := f.r.RunShell(ctx, "s", "true"); !isHostCode(err, hostapi.CodeNotSupported) {
-		t.Fatalf("RunShell in the daemon session: %v", err)
+	if first.AttachmentID == "" || first.WorkspaceID == "" || first.ServerInstanceID == "" {
+		t.Fatalf("attachment=%+v", first)
 	}
 	again, err := f.r.OpenWorkspace(ctx, f.ws)
 	if err != nil || again.WorkspaceGeneration != 1 {
@@ -61,20 +54,19 @@ func TestDaemonSessionLifecycle(t *testing.T) {
 
 // Without an executable the daemon session opens nothing instead of falling back to Embedded.
 func TestDaemonSessionWithoutExecutableRefuses(t *testing.T) {
-	t.Setenv(DesktopHostEnv, "daemon")
 	t.Setenv(DaemonBinaryEnv, "")
 	t.Setenv("PATH", t.TempDir())
-	r := New()
-	if !r.InDaemonSession() || r.daemonInitErr == nil {
-		t.Fatalf("session=%v err=%v", r.InDaemonSession(), r.daemonInitErr)
+	r := newTestRuntime(t)
+	if r.daemonInitErr == nil {
+		t.Fatalf("expected daemonInitErr without executable")
 	}
 	if _, err := r.OpenWorkspace(context.Background(), t.TempDir()); err == nil {
 		t.Fatal("opened a workspace without the daemon")
 	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	if r.engine != nil || r.host != nil {
-		t.Fatal("fell back to an in-process Engine")
+	if r.host != nil {
+		t.Fatal("host adapter was initialized without the daemon")
 	}
 }
 
@@ -129,18 +121,5 @@ func TestDaemonStatusAndExplicitDrain(t *testing.T) {
 	st, err = f.r.DaemonStatus(ctx)
 	if err != nil || !st.Connected || st.Health == nil || st.Health.State != hostapi.DaemonStateReady || len(st.Workspaces) != 1 {
 		t.Fatalf("after reattach: %+v %v", st, err)
-	}
-}
-
-// Without the daemon session the section has nothing to drain.
-func TestDaemonStatusEmbedded(t *testing.T) {
-	t.Setenv(DesktopHostEnv, "")
-	r := New()
-	st, err := r.DaemonStatus(context.Background())
-	if err != nil || st.Mode != "embedded" || st.Health != nil {
-		t.Fatalf("%+v %v", st, err)
-	}
-	if _, err := r.DrainDaemon(context.Background(), hostapi.DrainActionStop, true, "w3-stop"); !isHostCode(err, hostapi.CodeNotSupported) {
-		t.Fatalf("drain in Embedded: %v", err)
 	}
 }

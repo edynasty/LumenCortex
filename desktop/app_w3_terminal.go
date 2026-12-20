@@ -20,12 +20,9 @@ func (a *App) startManagedTerminal(generation uint64, sessionID string, cols, ro
 	return terminal.ID, nil
 }
 
-// ListManagedTerminals returns null in Embedded and a (possibly empty) live inventory in daemon
-// mode. Session scopes are limited to the same page as the workspace state, never a full sweep.
+// ListManagedTerminals returns the (possibly empty) live inventory of the daemon's terminals. Session
+// scopes are limited to the same page as the workspace state, never a full sweep.
 func (a *App) ListManagedTerminals() ([]backend.ManagedTerminal, error) {
-	if !a.backend.InDaemonSession() {
-		return nil, nil
-	}
 	ctx, cancel := a.inspectionContext()
 	defer cancel()
 	return a.backend.ListWorkspaceManagedTerminals(ctx, a.backend.Generation())

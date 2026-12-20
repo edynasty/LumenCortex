@@ -42,11 +42,12 @@ func newAppWorktreeFixture(t *testing.T) (*App, string) {
 	git("add", "README.md")
 	git("commit", "-m", "initial")
 
-	app := NewApp()
+	app := newTestApp(t)
 	t.Cleanup(func() { app.shutdown(t.Context()) })
 	if _, err := app.OpenWorkspace(root); err != nil {
 		t.Fatal(err)
 	}
+	trust(t, app)
 	return app, root
 }
 
@@ -61,10 +62,7 @@ func TestR5AppRefusesOwnerRemovalWithoutInspectedIdentity(t *testing.T) {
 		t.Fatalf("inspection = %+v, %v", insp, err)
 	}
 
-	checkout, err := app.backend.SessionCheckoutRoot(t.Context(), session.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	checkout := sessionCheckout(t, app, session.ID)
 	base := backend.WorktreeCleanup{
 		ExpectedWorkspace:           insp.Workspace,
 		ExpectedWorkspaceGeneration: insp.WorkspaceGeneration,

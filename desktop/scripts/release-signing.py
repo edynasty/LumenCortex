@@ -16,6 +16,12 @@ import uuid
 
 APP_ID = "com.wails.lumencortex-desktop"
 APP = "LumenCortex Desktop.app"
+MAIN = "Contents/MacOS/LumenCortex"
+# The audited companion: lcx-go, the external daemon the app reaches Core through (DT-08). It is the
+# only nested code allowed, signed on its own before the outer bundle.
+COMPANION = "Contents/MacOS/lcx-go"
+COMPANION_ID = APP_ID + ".lcx-go"
+UNIVERSAL = ["arm64", "x86_64"]
 MODULE = "github.com/edynasty/LumenCortex"
 CODESIGN = "/usr/bin/codesign"
 XCRUN = "/usr/bin/xcrun"
@@ -75,9 +81,11 @@ def stream_sha(f):
 
 
 def bundle_id(app):
-    # W0 ships exactly one Mach-O. Do not deep-sign unreviewed nested code.
+    # The bundle ships exactly two Mach-O files: the app and the audited lcx-go companion. Do not
+    # deep-sign unreviewed nested code.
     require(app.is_dir() and not app.is_symlink() and app.name == APP, "wrong app")
     files = []
+    seen = set()
     for p in sorted(app.rglob("*")):
         name = p.relative_to(app).as_posix()
         require(not p.is_symlink(), "unexpected app symlink")
@@ -86,7 +94,10 @@ def bundle_id(app):
                                  "Contents/Helpers", "Contents/Library"), "nested code requires explicit signing")
             continue
         require(p.is_file(), "non-regular app resource")
-        if name != "Contents/MacOS/LumenCortex":
+        if name in (MAIN, COMPANION):
+            require(os.access(p, os.X_OK), "bundle executable is not executable")
+            seen.add(name)
+        else:
             require(not name.startswith("Contents/MacOS/"), "unexpected executable")
             with p.open("rb") as f:
                 require(f.read(4).hex() not in (
@@ -94,6 +105,8 @@ def bundle_id(app):
                     "cafebabe", "bebafeca", "cafebabf", "bfbafeca"), "nested Mach-O")
         with p.open("rb") as f:
             files.append([name, stream_sha(f)])
+    require(MAIN in seen, "missing app executable")
+    require(COMPANION in seen, "missing lcx-go companion")
     return hashlib.sha256(json.dumps(files).encode()).hexdigest()
 
 
@@ -102,8 +115,12 @@ def identity(app, version, commit):
         info = plistlib.load(f)
     require(info["CFBundleIdentifier"] == APP_ID and info["CFBundleExecutable"] == "LumenCortex"
             and info["CFBundleVersion"] == info["CFBundleShortVersionString"] == version, "wrong plist")
-    binary = app / "Contents/MacOS/LumenCortex"
-    require(sorted(run(LIPO, "-archs", binary).split()) == ["arm64", "x86_64"], "not Universal 2")
+    binary = app / MAIN
+    require(sorted(run(LIPO, "-archs", binary).split()) == UNIVERSAL, "not Universal 2")
+    companion = app / COMPANION
+    require(not companion.is_symlink() and companion.is_file() and os.access(companion, os.X_OK),
+            "missing lcx-go companion")
+    require(sorted(run(LIPO, "-archs", companion).split()) == UNIVERSAL, "lcx-go companion not Universal 2")
     data = json.loads(run(binary.resolve(), "--version"))
     require(data["appVersion"] == version and data["commit"] == commit and data["coreModule"] == MODULE
             and data["coreVersion"] == "v" + version and data["coreLocal"] is False
@@ -111,7 +128,7 @@ def identity(app, version, commit):
             and data["coreRuntimeVersion"].split("-")[0] == version, "binary identity mismatch")
 
 
-def signature(path, image=False):
+def signature(path, image=False, identifier=APP_ID):
     cert, team, _ = selectors()
     # Require an Apple-issued Developer ID Application leaf, not merely a
     # valid signature or a matching display name, on every architecture.
@@ -126,11 +143,14 @@ def signature(path, image=False):
     for arch in ([None] if image else ["arm64", "x86_64"]):
         opts = ["--arch", arch] if arch else []
         out = run(CODESIGN, "--display", "--verbose=4", *opts, path, display=True)
-        expected = APP_ID + (".dmg" if image else "")
+        expected = identifier + (".dmg" if image else "")
         require("Identifier=" + expected in out.splitlines() and "TeamIdentifier=" + team in out.splitlines()
                 and re.search(r"(?m)^Timestamp=.+$", out), "invalid signing identity or timestamp")
         if not image:
             require(re.search(r"flags=0x[0-9a-fA-F]+\([^)]*\bruntime\b", out), "runtime not hardened")
+    if not image and identifier == APP_ID:
+        # The companion carries its own Developer ID signature, identifier and hardened runtime.
+        signature(Path(path) / COMPANION, identifier=COMPANION_ID)
 
 
 def assess(path, image=False):
@@ -174,6 +194,9 @@ def sign_app(work, app, version, commit):
     cert, team, _ = selectors()
     bundle_id(app)
     identity(app, version, commit)
+    # Nested code first: the outer signature seals the already signed companion.
+    run(CODESIGN, "--force", "--timestamp", "--options", "runtime", "--sign", cert,
+        "--identifier", COMPANION_ID, app / COMPANION)
     run(CODESIGN, "--force", "--timestamp", "--options", "runtime", "--sign", cert, app)
     signature(app)
     upload = work / "notary-upload.zip"
@@ -181,7 +204,9 @@ def sign_app(work, app, version, commit):
     proof = notarize(upload, app)
     identity(app, version, commit)
     save(work, "app", dict(proof, bundleSHA256=bundle_id(app), version=version, commit=commit,
-                           team=team, certificateSHA1=cert, hardenedRuntime=True))
+                           team=team, certificateSHA1=cert, hardenedRuntime=True,
+                           companion={"path": COMPANION, "identifier": COMPANION_ID,
+                                      "sha256": sha(app / COMPANION), "archs": UNIVERSAL}))
 
 
 def sign_image(work, dmg, zip_path):
@@ -201,6 +226,7 @@ def verify_copy(work, app, kind):
     expected = read(work, "app")
     digest = bundle_id(app)
     require(digest == expected["bundleSHA256"], "packaged app differs from stapled original")
+    require(sha(app / COMPANION) == expected["companion"]["sha256"], "packaged lcx-go companion differs")
     assess(app)
     identity(app, expected["version"], expected["commit"])
     save(work, "verified-" + kind, digest)
@@ -230,6 +256,10 @@ def publication(version, commit):
             and m["signing"] == "developer-id" and m["notarized"] is True
             and proof["app"]["hardenedRuntime"] and proof["zip"]["stapledApp"]
             and proof["app"]["job"] != proof["dmg"]["job"], "wrong publication identity")
+    companion = proof["app"]["companion"]
+    require(companion["path"] == COMPANION and companion["identifier"] == COMPANION_ID
+            and companion["archs"] == UNIVERSAL and re.fullmatch("[a-f0-9]{64}", companion["sha256"]),
+            "invalid lcx-go companion record")
     for key in ("app", "dmg"):
         receipt = proof[key]
         require(receipt["status"] == "Accepted" and receipt["stapled"] and receipt["staplerValidated"]

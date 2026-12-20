@@ -8,7 +8,6 @@ package main
 // permanent regressions.
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -52,17 +51,14 @@ func TestHBS08R_WS01_ReopenKeepsTheRunStreamAndTerminal(t *testing.T) {
 	baselineHome(t, p.catalog())
 	workspace := canonicalTempDir(t)
 	alias := aliasOf(t, workspace)
-	app, page := baselineApp(t, alias)
+	app := baselineApp(t, alias)
 	s := startHeldRun(t, app, p, "keep this run active")
 	before := hubAgentOf(t, app, s.ID)
 	if stream, err := app.StartHubEvents(s.ID, ""); err != nil || stream == 0 {
 		t.Fatalf("open the Hub stream: %d %v", stream, err)
 	}
 	quietTerminals(t, app)
-	term, err := app.TerminalStart("", 80, 24)
-	if err != nil {
-		t.Fatal(err)
-	}
+	term := attached(t, app, func() (string, error) { return app.TerminalStart("", 80, 24) })
 	generation := app.backend.Generation()
 	for _, path := range []string{alias, workspace, alias} {
 		after, err := app.OpenWorkspace(path)
@@ -90,44 +86,56 @@ func TestHBS08R_WS01_ReopenKeepsTheRunStreamAndTerminal(t *testing.T) {
 	if got := p.requests.Load(); got != 1 {
 		t.Fatalf("the kept run made %d model requests, want 1", got)
 	}
-	// The event forwarder of the open project still delivers: the run's end reached the page.
-	waitFor(t, "the run's end on the page", func() bool {
-		return containsInOrder(page.types(s.ID), []string{"run.started", "session.complete"})
-	})
+	if got := historyTypes(t, app, s.ID); !containsInOrder(got, []string{"run.started", "session.complete"}) {
+		t.Fatalf("the kept run's history %v", got)
+	}
 }
 
-// LIFE-01 is unchanged by HB-D01: opening another project still replaces the engine and stops the
-// previous project's run, Hub stream and terminals.
-func TestHBS08R_SwitchToAnotherProjectStillStopsTheRun(t *testing.T) {
-	p := newScriptedProvider(t, "never sent")
+// LIFE-01 under the daemon (HP-02 A): opening another project releases the window's attachment, its Hub
+// stream and its terminal observers, while the daemon keeps the previous project's run; back on that
+// project the run is still the same one and completes normally.
+func TestHBS08R_SwitchToAnotherProjectDetachesTheWindow(t *testing.T) {
+	p := newScriptedProvider(t, "reply after the switch")
 	baselineHome(t, p.catalog())
 	first, second := canonicalTempDir(t), canonicalTempDir(t)
-	app, _ := baselineApp(t, first)
-	s := startHeldRun(t, app, p, "stopped by the switch")
+	app := baselineApp(t, first)
+	s := startHeldRun(t, app, p, "kept across the switch")
+	before := hubAgentOf(t, app, s.ID)
 	if _, err := app.StartHubEvents(s.ID, ""); err != nil {
 		t.Fatal(err)
 	}
 	quietTerminals(t, app)
-	term, err := app.TerminalStart("", 80, 24)
-	if err != nil {
-		t.Fatal(err)
-	}
+	term := attached(t, app, func() (string, error) { return app.TerminalStart("", 80, 24) })
 	generation := app.backend.Generation()
 	state, err := app.OpenWorkspace(second)
 	if err != nil || state.Workspace != second {
 		t.Fatalf("switch: %q %v", state.Workspace, err)
 	}
 	if app.backend.Generation() == generation {
-		t.Fatal("a switch to another project kept the engine")
+		t.Fatal("a switch to another project kept the attachment")
 	}
 	if hubStreamRunning(app) {
 		t.Fatal("the previous project's Hub stream outlived the switch")
 	}
 	if err := app.TerminalResize(term, 100, 30); err == nil {
-		t.Fatal("the previous project's terminal outlived the switch")
+		t.Fatal("the previous project's terminal observer outlived the switch")
 	}
 	if len(state.ActiveRuns) != 0 {
 		t.Fatalf("the new project reports runs: %+v", state.ActiveRuns)
+	}
+	if _, err := app.OpenWorkspace(first); err != nil {
+		t.Fatal(err)
+	}
+	if !activeRun(t, app, s.ID) || p.cancelled.Load() != 0 {
+		t.Fatalf("the switch stopped the run: status %q, %d cancelled", sessionStatus(t, app, s.ID), p.cancelled.Load())
+	}
+	if run := hubAgentOf(t, app, s.ID); run.RunID != before.RunID {
+		t.Fatalf("back on the project the run %s was replaced by %s", before.RunID, run.RunID)
+	}
+	p.releaseAll()
+	waitFor(t, "the kept run to complete", func() bool { return sessionStatus(t, app, s.ID) == "completed" })
+	if got := p.requests.Load(); got != 1 {
+		t.Fatalf("the kept run made %d model requests, want 1", got)
 	}
 }
 
@@ -162,7 +170,7 @@ func TestHBS08R_FailedOpenKeepsTheOpenProject(t *testing.T) {
 	baselineHome(t, p.catalog())
 	bad, good := canonicalTempDir(t), canonicalTempDir(t)
 	seedUnreadableState(t, bad)
-	app, _ := baselineApp(t, good)
+	app := baselineApp(t, good)
 	control, err := app.CreateSession("a row of the open project")
 	if err != nil {
 		t.Fatal(err)
@@ -172,10 +180,7 @@ func TestHBS08R_FailedOpenKeepsTheOpenProject(t *testing.T) {
 		t.Fatal(err)
 	}
 	quietTerminals(t, app)
-	term, err := app.TerminalStart("", 80, 24)
-	if err != nil {
-		t.Fatal(err)
-	}
+	term := attached(t, app, func() (string, error) { return app.TerminalStart("", 80, 24) })
 	generation := app.backend.Generation()
 	var first error
 	for i := range 2 {
@@ -222,7 +227,7 @@ func TestHBS08R_AliasRetargetKeepsDesktopPathsOnTheOpenProject(t *testing.T) {
 		}
 	}
 	alias := aliasOf(t, first)
-	app, _ := baselineApp(t, alias)
+	app := baselineApp(t, alias)
 	row, err := app.CreateSession("local thread")
 	if err != nil {
 		t.Fatal(err)
@@ -245,10 +250,7 @@ func TestHBS08R_AliasRetargetKeepsDesktopPathsOnTheOpenProject(t *testing.T) {
 	if _, err := app.backend.NormalizeContextPaths([]string{"b-only.txt"}); err == nil {
 		t.Fatal("a file of the alias's new target was accepted as context")
 	}
-	root, err := app.backend.SessionCheckoutRoot(context.Background(), row.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	root := sessionCheckout(t, app, row.ID)
 	if real, err := filepath.EvalSymlinks(root); err != nil || real != first {
 		t.Fatalf("the local checkout resolves to %q (%v), want %q", real, err, first)
 	}

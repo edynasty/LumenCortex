@@ -56,24 +56,6 @@ type ImportResult struct {
 	Preview         ImportPreview `json:"preview"`
 }
 
-func importPreviewFromCore(p lcx.ImportPreview) ImportPreview {
-	return ImportPreview{
-		Source:          ImportSessionSummary{ImportSessionSummary: p.Source},
-		SessionID:       p.SessionID,
-		Goal:            p.Goal,
-		Model:           p.Model,
-		FirstUser:       p.FirstUser,
-		LastAssistant:   p.LastAssistant,
-		Stats:           p.Stats,
-		OffBranch:       p.OffBranch,
-		Malformed:       p.Malformed,
-		Children:        p.Children,
-		ChildrenSkipped: p.ChildrenSkipped,
-		SHA256:          p.SHA256,
-		Warnings:        p.Warnings,
-	}
-}
-
 // ImportStats counts what a conversion copied, changed and left out.
 type ImportStats = lcx.ImportStats
 
@@ -122,75 +104,25 @@ type PluginStateLocation = hostapi.WP8SymbolicLocation
 // ImportSources lists the session import sources whose plugin is running. A disabled or failed
 // plugin has no source, so it does not appear here.
 func (r *Runtime) ImportSources(ctx context.Context) ([]ImportSource, error) {
-	if r.daemonRequested {
-		return r.daemonImportSources(ctx)
-	}
-	engine, err := r.currentEngine()
-	if err != nil {
-		return nil, err
-	}
-	return engine.ImportSources(), nil
+	return r.daemonImportSources(ctx)
 }
 
 // ListImportSessions lists a source's sessions for the import dialog. Without All it returns only
 // sessions that ran in the open workspace or below it; a missing source directory is an empty list,
 // not an error.
 func (r *Runtime) ListImportSessions(ctx context.Context, source string, opts ImportListOptions) ([]ImportSessionSummary, error) {
-	if r.daemonRequested {
-		return r.daemonListImportSessions(ctx, source, opts)
-	}
-	engine, err := r.currentEngine()
-	if err != nil {
-		return nil, err
-	}
-	rows, err := engine.ListImportSessions(ctx, source, opts)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]ImportSessionSummary, len(rows))
-	for i, row := range rows {
-		out[i] = ImportSessionSummary{ImportSessionSummary: row}
-	}
-	return out, nil
+	return r.daemonListImportSessions(ctx, source, opts)
 }
 
 // PreviewImport reads one session of a source and reports what an import would write. It writes
 // nothing.
 func (r *Runtime) PreviewImport(ctx context.Context, source, root, path string) (ImportPreview, error) {
-	if r.daemonRequested {
-		return r.daemonPreviewImport(ctx, source, path)
-	}
-	engine, err := r.currentEngine()
-	if err != nil {
-		return ImportPreview{}, err
-	}
-	p, err := engine.PreviewImport(ctx, source, root, path)
-	if err != nil {
-		return ImportPreview{}, err
-	}
-	return importPreviewFromCore(p), nil
+	return r.daemonPreviewImport(ctx, source, path)
 }
 
 // ImportSession imports one session of a source and its subagent sessions into the open workspace.
 func (r *Runtime) ImportSession(ctx context.Context, source, root, path string) (ImportResult, error) {
-	if r.daemonRequested {
-		return r.daemonImportSession(ctx, source, path)
-	}
-	engine, err := r.currentEngine()
-	if err != nil {
-		return ImportResult{}, err
-	}
-	res, err := engine.ImportSession(ctx, source, root, path)
-	if err != nil {
-		return ImportResult{}, err
-	}
-	return ImportResult{
-		SessionID:       res.SessionID,
-		AlreadyImported: res.AlreadyImported,
-		SourceChanged:   res.SourceChanged,
-		Sessions:        res.Sessions,
-		Preview:         importPreviewFromCore(res.Preview),
-	}, nil
+	return r.daemonImportSession(ctx, source, path)
 }
 
 // Plugins reads the registered plugins with their enablement, state and failures through the Host
@@ -221,24 +153,15 @@ func (r *Runtime) Plugins(ctx context.Context) (PluginCatalog, error) {
 		APIVersion: view.PluginAPIVersion, Plugins: plugins, StateReadable: view.StateReadable,
 		StatePath: view.StatePath, StateError: view.StateError,
 	}
-	if r.daemonRequested {
-		runtime, err := h.pluginRuntimeStatus(ctx, r.attachment)
-		if err != nil {
-			return PluginCatalog{}, err
-		}
-		catalog.Runtime = &runtime
+	runtime, err := h.pluginRuntimeStatus(ctx, r.attachment)
+	if err != nil {
+		return PluginCatalog{}, err
 	}
+	catalog.Runtime = &runtime
 	return catalog, nil
 }
 
 // SetPluginEnabled records a plugin's enablement and applies it to the open Engine now.
 func (r *Runtime) SetPluginEnabled(ctx context.Context, id string, enabled bool) error {
-	if r.daemonRequested {
-		return r.daemonSetPluginEnabled(ctx, id, enabled)
-	}
-	engine, err := r.currentEngine()
-	if err != nil {
-		return err
-	}
-	return engine.SetPluginEnabled(ctx, id, enabled)
+	return r.daemonSetPluginEnabled(ctx, id, enabled)
 }

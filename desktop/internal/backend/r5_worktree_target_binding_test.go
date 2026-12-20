@@ -47,17 +47,19 @@ func TestR5DeleteRefusesChangedCheckoutBeforeDispatch(t *testing.T) {
 	if err != nil || old.CheckoutIdentity != "" || old.InspectionToken == "" {
 		t.Fatalf("local inspection = %+v, %v", old, err)
 	}
-	// A legitimate public Core change under the same workspace owner: the session gains a worktree
-	// without Desktop inspecting it again (so the old token is still the one the user confirmed).
-	identity, err := r.engine.AttachWorktree(ctx, session.ID, "HEAD")
-	if err != nil || identity.Path == "" {
-		t.Fatalf("attach path=%q err=%v", identity.Path, err)
+	// Attach a worktree through the daemon Host API without Desktop inspecting it again (so the old
+	// token is still the one the user confirmed).
+	h, att, err := r.daemonHost()
+	if err != nil {
+		t.Fatal(err)
 	}
+	if _, _, err := h.client.WorktreesAttach(ctx, h.command("worktree-attach"), hostapi.WorktreesAttachRequest{
+		Scope: h.client.Session(session.ID), AttachmentID: att.AttachmentID, Base: "HEAD",
+	}); err != nil {
+		t.Fatalf("attach worktree: %v", err)
+	}
+	wtPath := sessionWorktreePath(t, r, session.ID)
 	dispatched := newDispatchCounter(r)
-	// Withhold the delete grant: the correct path stops before dispatch; a wrong path would reach the
-	// Host and be refused there, which the dispatch count exposes.
-	r.host.embedded.SetGrants([]string{hostapi.CapSessionsRead, hostapi.CapFilesRead, hostapi.CapWP8WorktreesInspect})
-	t.Cleanup(func() { r.host.embedded.SetGrants(nil) })
 
 	{
 		out, err := r.DeleteSessionBound(ctx, session.ID, boundCleanupFromInspection(old, "delete"))
@@ -66,23 +68,22 @@ func TestR5DeleteRefusesChangedCheckoutBeforeDispatch(t *testing.T) {
 			t.Fatalf("changed checkout dispatched %d times, want 0", dispatched.Load())
 		}
 	}
-	if _, err := r.GetSession(ctx, session.ID); err != nil || !exists(identity.Path) {
-		t.Fatalf("refusal changed the fixture: session err=%v checkout exists=%v", err, exists(identity.Path))
+	if _, err := r.GetSession(ctx, session.ID); err != nil || !exists(wtPath) {
+		t.Fatalf("refusal changed the fixture: session err=%v checkout exists=%v", err, exists(wtPath))
 	}
 
-	// A fresh inspection is the current target: it reaches the granted boundary exactly once, and the
-	// withheld grant (not a Desktop guess) is what refuses the deletion.
+	// A fresh inspection is the current target: it reaches the daemon once and Core refuses auto-move.
 	fresh, err := r.InspectSessionWorktree(ctx, session.ID)
 	if err != nil || fresh.CheckoutIdentity == "" || fresh.Path != "" {
 		t.Fatalf("read after refusal: inspection=%+v err=%v", fresh, err)
 	}
 	rereadForDelete(t, r, session.ID)
 	before := dispatched.Load()
-	if out, err := r.DeleteSessionBound(ctx, session.ID, boundCleanupFromInspection(fresh, "delete")); hostCode(err) != hostapi.CodePermissionDenied || out.Result != nil || out.Refusal != nil || dispatched.Load() != before+1 {
-		t.Fatalf("current target reaches the granted boundary once: outcome=%+v err=%v dispatch=%d", out, err, dispatched.Load()-before)
+	if out, err := r.DeleteSessionBound(ctx, session.ID, boundCleanupFromInspection(fresh, "delete")); err != nil || out.Result != nil || out.Refusal == nil || out.Refusal.Code != WorktreeRefusalAutoMoveUnsupported || dispatched.Load() != before+1 {
+		t.Fatalf("current target reaches the daemon once: outcome=%+v err=%v dispatch=%d", out, err, dispatched.Load()-before)
 	}
-	if _, err := r.GetSession(ctx, session.ID); err != nil || !exists(identity.Path) {
-		t.Fatalf("grant refusal changed the fixture: session err=%v checkout exists=%v", err, exists(identity.Path))
+	if _, err := r.GetSession(ctx, session.ID); err != nil || !exists(wtPath) {
+		t.Fatalf("refusal changed the fixture: session err=%v checkout exists=%v", err, exists(wtPath))
 	}
 }
 
@@ -226,7 +227,7 @@ func TestR5RemoveRefusesChangedHeadBeforeDispatch(t *testing.T) {
 }
 
 // A local session that gained a worktree after inspection is a different target for Remove too; the
-// Embedded seam re-inspects and refuses before dispatch.
+// backend re-inspects and refuses before dispatch.
 func TestR5RemoveRefusesLocalToWorktreeDriftBeforeDispatch(t *testing.T) {
 	useConfigDir(t)
 	r, _ := worktreeRuntime(t)
@@ -239,10 +240,16 @@ func TestR5RemoveRefusesLocalToWorktreeDriftBeforeDispatch(t *testing.T) {
 	if err != nil || insp.CheckoutIdentity != "" {
 		t.Fatalf("local inspection = %+v, %v", insp, err)
 	}
-	identity, err := r.engine.AttachWorktree(ctx, session.ID, "HEAD")
-	if err != nil || identity.Path == "" {
-		t.Fatalf("attach path=%q err=%v", identity.Path, err)
+	h, att, err := r.daemonHost()
+	if err != nil {
+		t.Fatal(err)
 	}
+	if _, _, err := h.client.WorktreesAttach(ctx, h.command("worktree-attach"), hostapi.WorktreesAttachRequest{
+		Scope: h.client.Session(session.ID), AttachmentID: att.AttachmentID, Base: "HEAD",
+	}); err != nil {
+		t.Fatalf("attach worktree: %v", err)
+	}
+	wtPath := sessionWorktreePath(t, r, session.ID)
 	dispatched := newDispatchCounter(r)
 	{
 		out, err := r.RemoveSessionWorktree(ctx, session.ID, boundCleanupFromInspection(insp, "remove"))
@@ -251,12 +258,12 @@ func TestR5RemoveRefusesLocalToWorktreeDriftBeforeDispatch(t *testing.T) {
 			t.Fatalf("local -> worktree drift dispatched %d times, want 0", dispatched.Load())
 		}
 	}
-	if !exists(identity.Path) {
+	if !exists(wtPath) {
 		t.Fatal("refused Remove destroyed the newly attached worktree")
 	}
 }
 
-// A worktree that became local after inspection (a legitimate direct Core removal) must not be
+// A worktree that became local after inspection (a direct daemon worktrees.remove) must not be
 // deleted through the old worktree confirmation: the Host row says local while the confirmation names
 // an owner checkout. No Host mutation is dispatched.
 func TestR5DeleteRefusesWorktreeToLocalDriftBeforeDispatch(t *testing.T) {
@@ -268,14 +275,27 @@ func TestR5DeleteRefusesWorktreeToLocalDriftBeforeDispatch(t *testing.T) {
 	if err != nil || insp.Role != lcx.WorktreeOwner || !insp.Exists {
 		t.Fatalf("owner inspection = %+v, %v", insp, err)
 	}
-	// A direct Core removal (not through Desktop) unbinds the worktree and leaves Desktop's token
-	// intact; the row now reports a local session.
+	// A direct daemon removal (not through Desktop's token path) unbinds the worktree and leaves
+	// Desktop's token intact; the row now reports a local session.
 	resolveFixtureCheckout(t, root, identity.Path)
-	if _, err := r.engine.RemoveSessionWorktree(ctx, session.ID, lcx.WorktreeCleanup{}); err != nil {
-		t.Fatalf("direct Core remove: %v", err)
+	h, att, err := r.daemonHost()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// After the fixture directory and registration are gone, read the fresh absent-checkout
+	// inspection so the direct daemon remove sends the current expectation (host/v17_worktrees.go:70).
+	absent, err := h.worktreeInspection(ctx, session.ID)
+	if err != nil || absent.Exists || absent.Registered {
+		t.Fatalf("absent inspection: %+v err=%v", absent, err)
+	}
+	if view, _, err := h.client.WorktreesRemove(ctx, h.command("worktree-remove"), hostapi.WorktreesRemoveRequest{
+		Scope: h.client.Session(session.ID), AttachmentID: att.AttachmentID,
+		Expect: *absent.expectation(),
+	}); err != nil || view.Result == nil {
+		t.Fatalf("direct daemon remove: view=%+v err=%v", view, err)
 	}
 	if exists(identity.Path) {
-		t.Fatal("direct Core remove left the checkout")
+		t.Fatal("direct daemon remove left the checkout")
 	}
 	dispatched := newDispatchCounter(r)
 	{
@@ -377,8 +397,7 @@ func TestR5DeleteRuntimeDriftComparesHostBranch(t *testing.T) {
 // The Host row's recorded branch is compared before a Delete is dispatched. Core's public operations
 // always derive the branch from the session id, so a real re-bind to another branch is not reachable
 // through them; this fixture records the inspection the user confirmed with another branch and proves
-// the dispatch path applies deleteRuntimeDrift and stops with zero Host mutations. The delete grant is
-// withheld so a regression reaches the Host and is denied there, leaving the fixture intact.
+// the dispatch path applies deleteRuntimeDrift and stops with zero Host mutations.
 func TestR5DeleteRefusesHostBranchNotNamedByInspectionBeforeDispatch(t *testing.T) {
 	useConfigDir(t)
 	r, _ := worktreeRuntime(t)
@@ -389,7 +408,7 @@ func TestR5DeleteRefusesHostBranchNotNamedByInspectionBeforeDispatch(t *testing.
 		t.Fatalf("owner inspection = %+v, %v", insp, err)
 	}
 	r.mu.RLock()
-	pin := workspacePin{generation: r.generation, workspace: r.workspace, engine: r.engine, host: r.host}
+	pin := workspacePin{generation: r.generation, workspace: r.workspace, host: r.host, attachmentID: r.attachment.AttachmentID}
 	r.mu.RUnlock()
 	otherBranch := insp
 	otherBranch.Branch = identity.Branch + "-rebound"
@@ -397,8 +416,6 @@ func TestR5DeleteRefusesHostBranchNotNamedByInspectionBeforeDispatch(t *testing.
 	cleanup := boundCleanupFromInspection(insp, "delete")
 	cleanup.InspectionToken = token
 	dispatched := newDispatchCounter(r)
-	r.host.embedded.SetGrants([]string{hostapi.CapSessionsRead, hostapi.CapFilesRead, hostapi.CapWP8WorktreesInspect})
-	t.Cleanup(func() { r.host.embedded.SetGrants(nil) })
 
 	{
 		out, err := r.DeleteSessionBound(ctx, session.ID, cleanup)

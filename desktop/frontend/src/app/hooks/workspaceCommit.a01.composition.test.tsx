@@ -21,6 +21,7 @@ const m = vi.hoisted(() => ({
   state: vi.fn(), openWorkspace: vi.fn(), configState: vi.fn(), missingDirectories: vi.fn(),
   getSession: vi.fn(), messagePage: vi.fn(), workflowSummary: vi.fn(), subagentTree: vi.fn(), sessionCheckpoints: vi.fn(),
   cancelSubtree: vi.fn(), startAgent: vi.fn(), continueAgent: vi.fn(), approveWorkflowGate: vi.fn(),
+  watchSessionEvents: vi.fn(async () => undefined),
 }));
 let emit: (event: RuntimeEvent) => void = () => {};
 vi.mock("../../lib/bridge", () => ({ bridge: m, onRuntimeEvent: (fn: typeof emit) => { emit = fn; return () => {}; } }));

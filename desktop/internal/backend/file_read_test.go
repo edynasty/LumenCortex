@@ -25,7 +25,7 @@ func TestReadWorkspaceFileReturnsTheFileOrCoresReason(t *testing.T) {
 	write("src/main.go", []byte("\uFEFFpackage main\r\n"))
 	write("logo.bin", []byte{0x89, 'P', 'N', 'G', 0})
 	write("big.txt", bytes.Repeat([]byte("a"), 4<<20+1))
-	r := New()
+	r := newTestRuntime(t)
 	defer r.Close()
 	ctx := context.Background()
 	if _, err := r.OpenWorkspace(ctx, root); err != nil {
@@ -70,12 +70,13 @@ func TestReadWorkspaceFileReturnsTheFileOrCoresReason(t *testing.T) {
 
 func TestSessionReadWorkspaceFileReadsTheSessionsCheckout(t *testing.T) {
 	root := setupGitWorkspace(t)
-	r := New()
+	r := newTestRuntime(t)
 	defer r.Close()
 	ctx := context.Background()
 	if _, err := r.OpenWorkspace(ctx, root); err != nil {
 		t.Fatal(err)
 	}
+	trustOpen(t, r)
 	isolated, identity := worktreeSession(t, r, "isolated task")
 	if err := os.WriteFile(filepath.Join(identity.Path, "README.md"), []byte("worktree copy\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -109,7 +110,7 @@ func TestSessionReadWorkspaceFileReadsTheSessionsCheckout(t *testing.T) {
 }
 
 func TestReadWorkspaceFileWithoutAWorkspace(t *testing.T) {
-	r := New()
+	r := newTestRuntime(t)
 	if _, err := r.ReadWorkspaceFile(context.Background(), "a.txt"); err != ErrNoWorkspace {
 		t.Fatalf("err=%v", err)
 	}

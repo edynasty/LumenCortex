@@ -101,7 +101,7 @@ func TestSessionModelPinningAcrossConfigurationChanges(t *testing.T) {
 
 	// Terminal status and Host ActiveRuns can change before the run lock is released.
 	waitForTurnRelease := func() {
-		waitUntil(t, "the previous turn to release its lock", func() bool { return !r.supervisor.Active(session.ID) })
+		waitIdle(t, r, ctx)
 	}
 
 	// 4. The configured default moves to test/a; Continue without a ModelRef stays on b.
@@ -230,9 +230,6 @@ func TestRejectedStartsReportCoreSentinelsAndLeaveTheSessionUnpinned(t *testing.
 // Auto is a request value, not a level: the bridge passes it to Core untouched and Core resolves
 // one level per turn. The guard still refuses an unknown string before any run starts.
 func TestAutoEffortReachesCoreUnchanged(t *testing.T) {
-	if got := agentOptionsFor(AgentConfig{Effort: " auto "}, nil, "").Effort; got != config.EffortAuto {
-		t.Fatalf("Effort=%q, want %q", got, config.EffortAuto)
-	}
 	configPath := useConfigDir(t)
 	var seen requestModels
 	server := httptest.NewServer(seen.handler(t))

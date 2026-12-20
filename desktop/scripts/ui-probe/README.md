@@ -51,7 +51,10 @@ Processes the app started that are still alive when the run ends are stopped wit
 
 A scenario directory may hold `setup.mjs`, default export `async ({ project, project2, sh }) => value`,
 run once after the fixture projects are created and before the app starts (for example to compile a
-program to debug into the fixture). Its value is reported as `setup`.
+program to debug into the fixture). Its value is reported as `setup`. A value with `appEnv` adds those
+variables to the app's environment; `trustProjects: true` writes both fixture projects as trusted into the
+global configuration (Core 1.7 refuses git writes, worktree attach, hub control and shell in an untrusted
+workspace).
 
 Tokens substituted in step files, JSON-encoded:
 
@@ -85,5 +88,14 @@ bundle identifier (`com.wails.lumencortex-desktop.probe`) keys its WebKit and ca
 isolated config directory. Projects are a throwaway fixture under `<run>/project/`. `open` passes the runner's
 environment on, so `ZDOTDIR` is pointed at the isolated home as well: otherwise the terminal's zsh runs the
 owner's startup files whatever `HOME` says.
+
+The app reaches Core only through its bundled daemon `Contents/MacOS/lcx-go` (DT-08). The runner sets
+`LCX_WAVE0_DAEMON` to that executable and points `LCX_DESKTOP_DAEMON_RUNTIME_DIR`,
+`LCX_DESKTOP_DAEMON_STATE_DIR` and `LCX_DESKTOP_DAEMON_CLIENT_FILE` at a private short root `/tmp/lcxp-*`
+(macOS limits a socket path to 104 bytes), and clears `LCX_DAEMON_TOKEN`. The daemon the app starts
+inherits the app's environment (isolated home, `LCX_PROBE_API_KEY`, the scenario's `appEnv`) and keeps
+running across `@restart`. On every exit path (normal end, failure, SIGINT/SIGTERM/SIGHUP, process exit)
+the runner stops it with `lcx-go daemon stop --confirm`, waits for the process to exit and removes the
+root (kept with `--keep`); `report.json` records it under `daemon`.
 
 The API key is an environment reference (`{env:LCX_PROBE_API_KEY}`), because the schema rejects literal keys.

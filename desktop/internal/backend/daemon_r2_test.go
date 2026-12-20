@@ -322,7 +322,6 @@ func TestDaemonSessionWithoutExecutableNeverFallsBack(t *testing.T) {
 	t.Setenv("HOME", root)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(root, "config"))
 	t.Setenv("XDG_STATE_HOME", filepath.Join(root, "user-state"))
-	t.Setenv(DesktopHostEnv, "daemon")
 	t.Setenv(DaemonBinaryEnv, "")
 	t.Setenv("PATH", t.TempDir())
 	gdir, err := config.GlobalDir()
@@ -344,9 +343,9 @@ func TestDaemonSessionWithoutExecutableNeverFallsBack(t *testing.T) {
 	}
 	before := listing()
 
-	r := New()
-	if !r.InDaemonSession() || r.daemonInitErr == nil || !isHostCode(r.daemonInitErr, hostapi.CodeUnavailable) {
-		t.Fatalf("session=%v err=%v", r.InDaemonSession(), r.daemonInitErr)
+	r := newTestRuntime(t)
+	if r.daemonInitErr == nil || !isHostCode(r.daemonInitErr, hostapi.CodeUnavailable) {
+		t.Fatalf("err=%v", r.daemonInitErr)
 	}
 	ctx := context.Background()
 	refusals := map[string]error{}
@@ -375,20 +374,12 @@ func TestDaemonSessionWithoutExecutableNeverFallsBack(t *testing.T) {
 	if err != nil || st.Mode != "daemon" || st.Connected || st.Error == "" {
 		t.Fatalf("DaemonStatus = %+v, %v", st, err)
 	}
-
-	// The mode is the one New fixed: an Embedded Runtime stays Embedded, without a panic.
-	t.Setenv(DesktopHostEnv, "")
-	embedded := New()
-	t.Setenv(DesktopHostEnv, "daemon")
-	if st, err := embedded.DaemonStatus(ctx); err != nil || st.Mode != "embedded" {
-		t.Fatalf("Embedded DaemonStatus = %+v, %v", st, err)
-	}
 }
 
 // NEON-W3S1-07: a failed workspace.release is shown in the status; the next successful one clears it.
 func TestDaemonStatusShowsReleaseFailureUntilNextRelease(t *testing.T) {
 	ctx := context.Background()
-	r := &Runtime{daemonRequested: true, daemon: &daemonConn{}}
+	r := &Runtime{daemon: &daemonConn{}}
 	r.releaseAttachment(ctx, daemonAttachment{AttachmentID: "att", ServerInstanceID: "srv"}, "srv")
 	if st, err := r.DaemonStatus(ctx); err != nil || st.LastReleaseError == "" {
 		t.Fatalf("release failure not shown: %+v, %v", st, err)
@@ -504,7 +495,7 @@ func TestDaemonLSPSyncDiskUsesSessionCheckoutRevision(t *testing.T) {
 	for _, published := range []bool{false, true} {
 		tr := &lspSyncDaemon{revision: "sha256:" + strings.Repeat("a", 64), published: published}
 		client := tr.serve(t)
-		r := &Runtime{daemonRequested: true, daemon: &daemonConn{}, host: &hostAdapter{client: client, daemon: true},
+		r := &Runtime{daemon: &daemonConn{}, host: &hostAdapter{client: client},
 			attachment: daemonAttachment{WorkspaceID: "ws-1", AttachmentID: "att-1"}, workspace: filepath.Join(t.TempDir(), "missing-main-checkout")}
 		res, err := r.LSPDiagnosticsStatus(t.Context(), "sess-wt", "pkg/main.go", "", true)
 		if err != nil {

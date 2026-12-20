@@ -14,55 +14,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/edynasty/LumenCortex/hostapi"
 )
-
-// HB-D09: Core builds the run's provider inside the Start's Host call, which holds r.mu's read lock. A
-// workspace writer (here Close; a switch or a settings write is the same) that queues for the write lock
-// at that moment must not deadlock the Start: both finish.
-func TestHBS08R_StartProviderFactoryDoesNotDeadlockAQueuedWriter(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { replyText(w, "done") }))
-	defer server.Close()
-	writeTestCatalog(t, useConfigDir(t), server.URL+"/v1", "test/a")
-	r, _ := openHostRuntime(t)
-	ctx := context.Background()
-	session, err := r.CreateSession(ctx, "a Start racing a workspace writer")
-	if err != nil {
-		t.Fatal(err)
-	}
-	closed := make(chan error, 1)
-	var once sync.Once
-	r.providerHook = func() {
-		once.Do(func() {
-			go func() { closed <- r.Close() }()
-			// The writer queues on r.mu behind the Start's read lock; give it time to get there.
-			time.Sleep(200 * time.Millisecond)
-		})
-	}
-	started := make(chan error, 1)
-	go func() {
-		_, err := r.StartAgent(ctx, session.ID, AgentConfig{Policy: "workspace", MaxSteps: 2})
-		started <- err
-	}()
-	select {
-	case <-started:
-	case <-time.After(15 * time.Second):
-		t.Fatal("the Start never returned: the provider factory deadlocked against the queued writer")
-	}
-	select {
-	case err := <-closed:
-		if err != nil {
-			t.Fatalf("close: %v", err)
-		}
-	case <-time.After(15 * time.Second):
-		t.Fatal("the queued writer never completed")
-	}
-}
 
 // writeConfig replaces the global configuration with a catalog served by baseURL plus extra top-level
 // fields and a provider entry.

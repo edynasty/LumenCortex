@@ -2,7 +2,7 @@
 // through the in-app probe inbox, takes window screenshots, and always shuts down what it started.
 // Node >= 22, standard library only. See README.md.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, renameSync, copyFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, renameSync, copyFileSync } from "node:fs";
 import { dirname, join, resolve, basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { startFakeModel } from "./fake-model.mjs";
@@ -14,11 +14,19 @@ const flag = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 
 const has = (name) => args.includes(name);
 
 const scenarioDir = resolve(flag("--scenario") ?? join(here, "scenarios/smoke"));
-const appBundle = resolve(flag("--app") ?? join(repo, "build/probe/LumenCortex Desktop Probe.app"));
+// Canonical, so it matches the executable path macOS launches (/tmp/... runs as /private/tmp/...).
+const appBundlePath = resolve(flag("--app") ?? join(repo, "build/probe/LumenCortex Desktop Probe.app"));
+const appBundle = existsSync(appBundlePath) ? realpathSync(appBundlePath) : appBundlePath;
 const keep = has("--keep");
 const stamp = new Date().toISOString().replace(/[:.]/g, "-");
 const runDir = resolve(flag("--out") ?? `/tmp/lcx-ui-probe/${stamp}`);
 const dirs = { home: join(runDir, "home"), project: join(runDir, "project"), project2: join(runDir, "project2"), probe: join(runDir, "probe"), artifacts: join(runDir, "artifacts") };
+// The app reaches Core only through its bundled lcx-go daemon (DT-08). The run gives it a private daemon
+// instance: runtime and state directories and the client identity file under a short root in /tmp
+// (macOS limits a Unix socket path to 104 bytes), created when the app is first launched and stopped
+// on every exit path (normal end, failure, signal, process exit).
+const daemonBin = join(appBundle, "Contents/MacOS/lcx-go");
+const daemon = { root: null, runtime: null, state: null, clientFile: null, stopped: false };
 const started = Date.now();
 const log = (...m) => console.error(`[probe ${((Date.now() - started) / 1000).toFixed(1)}s]`, ...m);
 
@@ -58,7 +66,9 @@ function realpathSafe(p) {
   return sh("/usr/bin/python3", ["-c", "import os,sys;print(os.path.realpath(sys.argv[1]))", p]);
 }
 
-function writeConfig(modelBaseURL) {
+// trusted lists the projects the global file trusts (a scenario's setup asks with `trustProjects: true`):
+// Core 1.7 refuses git writes, worktree attach, hub control and shell in an untrusted workspace.
+function writeConfig(modelBaseURL, trusted = []) {
   const configDir = join(dirs.home, ".config/lumencortex");
   mkdirSync(configDir, { recursive: true });
   const config = {
@@ -75,18 +85,61 @@ function writeConfig(modelBaseURL) {
       },
     },
   };
+  if (trusted.length) config.trustedWorkspaces = trusted;
   writeFileSync(join(configDir, "lumencortex.json"), JSON.stringify(config, null, 2) + "\n");
 }
 
+// The app's own executable only: the bundled lcx-go daemon runs from the same Contents/MacOS.
 function findAppPid(launchedAt) {
   const out = spawnSync("/bin/ps", ["-axo", "pid=,lstart=,command="], { encoding: "utf8" }).stdout;
+  const exe = `${appBundle}/Contents/MacOS/LumenCortex`;
   for (const line of out.split("\n")) {
-    if (!line.includes(`${appBundle}/Contents/MacOS/`)) continue;
+    const command = line.trim().split(/\s+/).slice(6).join(" ");
+    if (command !== exe && !command.startsWith(`${exe} `)) continue;
     const pid = Number(line.trim().split(/\s+/)[0]);
     const lstart = Date.parse(line.trim().split(/\s+/).slice(1, 6).join(" "));
     if (pid && (Number.isNaN(lstart) || lstart >= launchedAt - 2000)) return pid;
   }
   return null;
+}
+
+function setupDaemonInstance() {
+  if (daemon.root) return;
+  daemon.root = realpathSync(mkdtempSync("/tmp/lcxp-"));
+  daemon.runtime = join(daemon.root, "r");
+  daemon.state = join(daemon.root, "s");
+  daemon.clientFile = join(daemon.root, "client.json");
+  report.daemon = { executable: daemonBin, runtimeDir: daemon.runtime, stateDir: daemon.state };
+}
+
+// Stops the run's daemon instance (lcx-go daemon stop --confirm) and waits for its process to exit,
+// SIGKILL after 10 s only while that pid still runs this instance's `daemon serve`. Synchronous, so it
+// also runs from the process "exit" handler; only the first call acts.
+function stopDaemon() {
+  if (!daemon.root || daemon.stopped) return;
+  daemon.stopped = true;
+  const env = { ...process.env, HOME: dirs.home, XDG_CONFIG_HOME: join(dirs.home, ".config") };
+  delete env.LCX_DAEMON_TOKEN;
+  const result = { stopped: true };
+  if (existsSync(join(daemon.runtime, "daemon.lock")) && existsSync(daemonBin)) {
+    const r = spawnSync(daemonBin, ["daemon", "stop", "--confirm", "--runtime-dir", daemon.runtime, "--state-dir", daemon.state],
+      { encoding: "utf8", env, timeout: 15000 });
+    let pid = null;
+    try { pid = JSON.parse(r.stdout).pid ?? null; } catch { /* nothing was running */ }
+    if (r.status !== 0) result.stopError = (r.stderr || "").trim().split("\n")[0] || `exit ${r.status}`;
+    if (pid) {
+      result.pid = pid;
+      const until = Date.now() + 10000;
+      while (alive(pid) && Date.now() < until) spawnSync("/bin/sleep", ["0.2"]);
+      if (alive(pid) && commandOf(pid).includes(daemon.runtime)) {
+        try { process.kill(pid, "SIGKILL"); } catch { /* gone */ }
+        result.killed = true;
+      }
+      result.stopped = !alive(pid);
+    }
+  }
+  if (report.daemon) report.daemon.shutdown = result;
+  if (!keep) rmSync(daemon.root, { recursive: true, force: true });
 }
 
 function alive(pid) {
@@ -379,6 +432,7 @@ async function main() {
   mkdirSync(join(dirs.probe), { recursive: true });
   mkdirSync(dirs.home, { recursive: true });
   if (!existsSync(join(appBundle, "Contents/MacOS"))) throw new Error(`no app bundle at ${appBundle}`);
+  if (!existsSync(daemonBin)) throw new Error(`the bundle has no lcx-go daemon at ${daemonBin} (build it with scripts/build-probe-macos.sh)`);
 
   // Window tool: compiled once per run from scripts/ui-probe/window-id.swift.
   const tool = join(runDir, "window-id");
@@ -398,6 +452,7 @@ async function main() {
   // export `({ project, project2, sh }) => value`, run once before the app starts; its value is reported.
   // A value with `appEnv` (name -> string) adds those variables to the app's environment, for a host
   // switch the scenario exercises (LCX_EVAL_ENABLED=1 for the Notebook view); they are reported too.
+  // `trustProjects: true` writes both fixture projects as trusted into the global configuration.
   let appEnv = {};
   if (existsSync(join(scenarioDir, "setup.mjs"))) {
     const { default: setup } = await import(join(scenarioDir, "setup.mjs"));
@@ -408,7 +463,7 @@ async function main() {
 
   const fake = await startFakeModel({ logFile: join(dirs.artifacts, "fake-model.log") });
   cleanup.fake = fake;
-  writeConfig(`http://127.0.0.1:${fake.port}`);
+  writeConfig(`http://127.0.0.1:${fake.port}`, report.setup?.trustProjects === true ? [projectPath, project2Path] : []);
   report.fakeModelPort = fake.port;
 
   const bundleVersion = sh(join(appBundle, "Contents/MacOS/LumenCortex"), ["--version"]);
@@ -418,8 +473,12 @@ async function main() {
   // Launches the bundle with the isolated environment and waits until it renders. Used for the first
   // start and again after every @restart, always with the same home, projects and probe directory.
   // `open` passes this process's environment on, so a ZDOTDIR set here would send the terminal's zsh to
-  // the owner's startup files whatever HOME says: it is pointed at the isolated home too.
+  // the owner's startup files whatever HOME says: it is pointed at the isolated home too. For the same
+  // reason the daemon executable and instance are set explicitly and an inherited daemon token is
+  // cleared. The daemon the app starts inherits this environment (HOME, configuration, the probe API key
+  // and the scenario's appEnv) and outlives an @restart; shutdown stops it.
   async function launchApp(label) {
+    setupDaemonInstance();
     const launchedAt = Date.now();
     sh("/usr/bin/open", [
       "-g", "-n", "-a", appBundle,
@@ -429,6 +488,11 @@ async function main() {
       "--env", `ZDOTDIR=${dirs.home}`,
       "--env", `LCX_UI_PROBE_DIR=${dirs.probe}`,
       "--env", "LCX_PROBE_API_KEY=probe-only-not-a-secret",
+      "--env", `LCX_WAVE0_DAEMON=${daemonBin}`,
+      "--env", `LCX_DESKTOP_DAEMON_RUNTIME_DIR=${daemon.runtime}`,
+      "--env", `LCX_DESKTOP_DAEMON_STATE_DIR=${daemon.state}`,
+      "--env", `LCX_DESKTOP_DAEMON_CLIENT_FILE=${daemon.clientFile}`,
+      "--env", "LCX_DAEMON_TOKEN=",
       ...Object.entries(appEnv).flatMap(([name, value]) => ["--env", `${name}=${value}`]),
       "--stdout", join(dirs.artifacts, "app.stdout"),
       "--stderr", join(dirs.artifacts, "app.stderr"),
@@ -553,6 +617,8 @@ async function shutdown() {
   if (cleanup.appPid) stopPid(cleanup.appPid);
   // A program the app started and left running (a detached debuggee) ends with the run.
   for (const [pid, command] of cleanup.owned) if (alive(pid) && commandOf(pid) === command) stopPid(pid);
+  // After the app: a quitting app could otherwise still reach the daemon.
+  stopDaemon();
   if (cleanup.fake) await cleanup.fake.close().catch(() => undefined);
   if (!keep) {
     rmSync(dirs.home, { recursive: true, force: true });
@@ -564,6 +630,9 @@ let failed = false;
 const onSignal = () => { failed = true; shutdown().finally(() => process.exit(130)); };
 process.on("SIGINT", onSignal);
 process.on("SIGTERM", onSignal);
+process.on("SIGHUP", onSignal);
+// Last resort for any other way out (an uncaught exception, process.exit): end the app and the daemon.
+process.on("exit", () => { if (cleanup.appPid) stopPid(cleanup.appPid); stopDaemon(); });
 
 try {
   await main();

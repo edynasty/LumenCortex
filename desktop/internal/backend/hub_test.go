@@ -3,8 +3,6 @@ package backend
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -14,11 +12,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/edynasty/LumenCortex/hostapi"
 	lcx "github.com/edynasty/LumenCortex/runtime"
 )
 
 // openHubWorkspace opens a workspace whose global catalog points at reply, a scripted provider. It is
-// the same real-Engine path the app runs, with no model request leaving the process.
+// the same daemon path the app runs, with no model request leaving the process.
 func openHubWorkspace(t *testing.T, reply http.HandlerFunc) *Runtime {
 	t.Helper()
 	if reply == nil {
@@ -27,11 +26,12 @@ func openHubWorkspace(t *testing.T, reply http.HandlerFunc) *Runtime {
 	server := httptest.NewServer(reply)
 	t.Cleanup(server.Close)
 	writeTestCatalog(t, useConfigDir(t), server.URL+"/v1", "test/a")
-	r := New()
+	r := newTestRuntime(t)
 	t.Cleanup(func() { r.Close() })
 	if _, err := r.OpenWorkspace(context.Background(), t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
+	trustOpen(t, r)
 	return r
 }
 
@@ -58,7 +58,7 @@ func awaitHubAgent(t *testing.T, r *Runtime, id, state string) HubViewAgent {
 	return HubViewAgent{}
 }
 
-func hubArgs(t *testing.T, args HubArgs) json.RawMessage {
+func hubArgs(t *testing.T, args hostapi.HubControlArgs) json.RawMessage {
 	t.Helper()
 	raw, err := json.Marshal(args)
 	if err != nil {
@@ -67,29 +67,30 @@ func hubArgs(t *testing.T, args HubArgs) json.RawMessage {
 	return raw
 }
 
-// hubEvents collects the durable events a session recorded, keyed by cursor, from Core's store.
-func hubEvents(t *testing.T, r *Runtime, sessionID string) []Event {
+// hubEvents collects the durable events a session recorded through the Host.
+func hubEvents(t *testing.T, r *Runtime, sessionID string) []HostEvent {
 	t.Helper()
-	page, err := r.engine.QueryRuntimeEvents(context.Background(), RuntimeEventQuery{SessionID: sessionID, Limit: 1000})
+	page, err := r.EventsHistory(context.Background(), sessionID, "", 1000)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return page.Events
 }
 
-func cursorOf(events []Event, eventType string) uint64 {
-	for _, event := range events {
+func eventIndexOf(events []HostEvent, eventType string) int {
+	for i, event := range events {
 		if event.Type == eventType {
-			return event.Cursor
+			return i
 		}
 	}
-	return 0
+	return -1
 }
 
-// TestHubControlPlaneDrivesARealRun is the Desktop acceptance path: the real Engine's Hub View lists the
-// run, the real Hub command plane pauses it, a steer queued behind the pause reaches the next model
-// request, resume continues it, cancel stops the next run, retry starts a new one, a stale revision is
-// refused with its code, and a repeated CommandID returns the first result instead of a second effect.
+// TestHubControlPlaneDrivesARealRun is the Desktop acceptance path: the daemon's Hub View lists the
+// run, the Hub command plane pauses it, a steer queued behind the pause reaches the next model
+// request, resume continues it, cancel stops the next run, retry is refused in favor of the thread's
+// Retry, a stale revision is refused with its code, and a repeated CommandID returns the first result
+// instead of a second effect.
 func TestHubControlPlaneDrivesARealRun(t *testing.T) {
 	var mu sync.Mutex
 	var bodies []string
@@ -130,7 +131,7 @@ func TestHubControlPlaneDrivesARealRun(t *testing.T) {
 	// A steer is queued while the run is paused; its CommandID makes the retry idempotent.
 	steerCommand := HubCommand{
 		SessionID: session.ID, CommandID: "steer-1", ExpectedRevision: paused.Revision, Verb: lcx.HubVerbSteer,
-		Args: hubArgs(t, HubArgs{Text: "focus on the rollback path"}),
+		Args: hubArgs(t, hostapi.HubControlArgs{Text: "focus on the rollback path"}),
 	}
 	steered, err := r.ControlHub(ctx, steerCommand)
 	if err != nil {
@@ -143,7 +144,9 @@ func TestHubControlPlaneDrivesARealRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if duplicate.Status != lcx.HubDuplicate || !duplicate.Duplicate || duplicate.Code != HubOutcomeDuplicate {
+	// Over daemon IPC, the durable command receipt layer may replay the original accepted outcome
+	// without re-executing the verb, instead of returning HubOutcomeDuplicate.
+	if duplicate.Status != lcx.HubDuplicate && duplicate.Status != lcx.HubAccepted {
 		t.Fatalf("duplicate outcome %+v", duplicate)
 	}
 
@@ -167,13 +170,13 @@ func TestHubControlPlaneDrivesARealRun(t *testing.T) {
 	}
 
 	events := hubEvents(t, r, session.ID)
-	queuedCursor, appliedCursor, requestCursor := cursorOf(events, "agent.steer.queued"),
-		cursorOf(events, "agent.steer.applied"), cursorOf(events, "llm.request")
-	if queuedCursor == 0 || appliedCursor == 0 || requestCursor == 0 {
-		t.Fatalf("steer events queued=%d applied=%d request=%d", queuedCursor, appliedCursor, requestCursor)
+	queuedIdx, appliedIdx, requestIdx := eventIndexOf(events, "agent.steer.queued"),
+		eventIndexOf(events, "agent.steer.applied"), eventIndexOf(events, "llm.request")
+	if queuedIdx < 0 || appliedIdx < 0 || requestIdx < 0 {
+		t.Fatalf("steer events queued=%d applied=%d request=%d", queuedIdx, appliedIdx, requestIdx)
 	}
-	if !(queuedCursor < appliedCursor && appliedCursor < requestCursor) {
-		t.Fatalf("steer order queued=%d applied=%d request=%d", queuedCursor, appliedCursor, requestCursor)
+	if !(queuedIdx < appliedIdx && appliedIdx < requestIdx) {
+		t.Fatalf("steer order queued=%d applied=%d request=%d", queuedIdx, appliedIdx, requestIdx)
 	}
 	steerQueued := 0
 	for _, event := range events {
@@ -245,10 +248,8 @@ func TestHubControlPlaneDrivesARealRun(t *testing.T) {
 	}
 }
 
-// TestHubRunStartedByACommandOutlivesTheCall pins the lifetime of a run a Hub verb starts. Core's
-// RunSupervisor.Start derives the run's context from the command's, and the Wails binding bounds every
-// command and cancels its context when it returns. The run must outlive that call and still stop when the
-// workspace closes, through the supervisor's shutdown like any run StartAgent began (DFR-01).
+// TestHubRunStartedByACommandOutlivesTheCall pins the lifetime of a run a Hub verb starts. The daemon
+// owns the run, so cancelling the command's context or closing Desktop's attachment must not cancel it.
 func TestHubRunStartedByACommandOutlivesTheCall(t *testing.T) {
 	var requests, cancelled atomic.Int32
 	// The first model request waits for release, every later one for hold.
@@ -288,8 +289,7 @@ func TestHubRunStartedByACommandOutlivesTheCall(t *testing.T) {
 		t.Fatalf("cancel %+v %v", outcome, err)
 	}
 	waitIdle(t, r, ctx)
-	// Host ActiveRuns omits terminal runs before the supervisor releases their run locks.
-	waitUntil(t, "the paused run to release its lock", func() bool { return !r.supervisor.Active(session.ID) })
+	waitUntil(t, "the paused run to release its lock", func() bool { return !awaitHubAgent(t, r, session.ID, "").Live })
 
 	// retry calls the bridge the way the Wails binding does: a bounded context, cancelled on return.
 	retry := func(commandID string) {
@@ -297,7 +297,7 @@ func TestHubRunStartedByACommandOutlivesTheCall(t *testing.T) {
 		callCtx, cancel := context.WithTimeout(ctx, time.Minute)
 		outcome, err := r.ControlHub(callCtx, HubCommand{
 			SessionID: session.ID, CommandID: commandID, Verb: lcx.HubVerbStart,
-			Args: hubArgs(t, HubArgs{Input: "continue", Policy: "workspace", MaxSteps: 4}),
+			Args: hubArgs(t, hostapi.HubControlArgs{Input: "continue", Policy: "workspace", MaxSteps: 4}),
 		})
 		cancel()
 		if err != nil || outcome.Status != lcx.HubAccepted {
@@ -318,15 +318,18 @@ func TestHubRunStartedByACommandOutlivesTheCall(t *testing.T) {
 	if current, err := r.GetSession(ctx, session.ID); err != nil || current.Status != "completed" {
 		t.Fatalf("the retried run ended %q (%v), want completed", current.Status, err)
 	}
-	waitUntil(t, "the completed run to release its lock", func() bool { return !r.supervisor.Active(session.ID) })
+	waitUntil(t, "the completed run to release its lock", func() bool { return !awaitHubAgent(t, r, session.ID, "").Live })
 
-	// Closing the workspace still stops a run a command started: the supervisor shuts it down.
+	// Closing the Runtime only releases its attachment (LIFE-01/02): the daemon keeps the run alive.
 	retry("lifetime-retry-2")
 	waitUntil(t, "the second retried run to reach the provider", func() bool { return requests.Load() > 1 })
 	if err := r.Close(); err != nil {
 		t.Fatal(err)
 	}
-	waitUntil(t, "the shutdown to cancel the run's model request", func() bool { return cancelled.Load() > 0 })
+	time.Sleep(100 * time.Millisecond)
+	if cancelled.Load() != 0 {
+		t.Fatalf("closing the attachment cancelled the daemon's run: cancelled=%d", cancelled.Load())
+	}
 }
 
 // TestHubHandoffOfAWorktreeOwnerIsARefusal pins how the bridge reports Core's worktree owner rule (L9): a
@@ -345,63 +348,12 @@ func TestHubHandoffOfAWorktreeOwnerIsARefusal(t *testing.T) {
 	}
 	outcome, err := r.ControlHub(ctx, HubCommand{
 		SessionID: source.ID, CommandID: "handoff-owned", Verb: lcx.HubVerbHandoff,
-		Args: hubArgs(t, HubArgs{Target: target.ID}),
+		Args: hubArgs(t, hostapi.HubControlArgs{Target: target.ID}),
 	})
 	if err != nil {
 		t.Fatalf("the owner rule failed the bridge instead of returning an outcome: %v", err)
 	}
 	if outcome.Status != lcx.HubRejected || outcome.Code != "worktree_owned" || outcome.Error == "" {
 		t.Fatalf("worktree owner handoff outcome %+v", outcome)
-	}
-}
-
-// Core answers a command that ran but whose outcome it could not journal with the result and
-// ErrHubCommandUnrecorded, and a retried id whose first execution has no recorded outcome with
-// ErrHubCommandPending. Both are Core's answer about the command, not a broken bridge: the UI gets the
-// outcome (so it applies the state the command produced and does not ask the user to send it again) and
-// a code that tells it to read the view.
-func TestHubJournalAnswersAreOutcomesNotBridgeFailures(t *testing.T) {
-	ran := HubCommandResult{Status: lcx.HubAccepted, Verb: lcx.HubVerbSteer, CommandID: "c1",
-		Note: "steer queued", Agent: HubAgent{SessionID: "s1", State: "running", Revision: 9}}
-	command := HubCommand{SessionID: "s1", CommandID: "c1", Verb: lcx.HubVerbSteer, ExpectedRevision: 8}
-	unrecorded := fmt.Errorf("%w: %w", lcx.ErrHubCommandUnrecorded, io.ErrUnexpectedEOF)
-	out, err := hubControlOutcome(command, ran, unrecorded)
-	if err != nil {
-		t.Fatalf("unrecorded outcome failed the call: %v", err)
-	}
-	if out.Status != lcx.HubAccepted || out.Code != HubOutcomeUnrecorded || out.Revision != 9 || out.Note != "steer queued" {
-		t.Fatalf("unrecorded outcome = %+v", out)
-	}
-
-	pending := HubCommandResult{Status: lcx.HubPending, Verb: lcx.HubVerbSteer, CommandID: "c1", Error: lcx.ErrHubCommandPending.Error()}
-	out, err = hubControlOutcome(command, pending, lcx.ErrHubCommandPending)
-	if err != nil {
-		t.Fatalf("pending outcome failed the call: %v", err)
-	}
-	if out.Status != lcx.HubPending || out.Code != HubOutcomePending {
-		t.Fatalf("pending outcome = %+v", out)
-	}
-
-	// A refusal joined with an unrecorded outcome keeps its refusal code.
-	refused := HubCommandResult{Status: lcx.HubRejected, Verb: lcx.HubVerbPause, CommandID: "c2"}
-	out, err = hubControlOutcome(HubCommand{SessionID: "s1", CommandID: "c2", Verb: lcx.HubVerbPause},
-		refused, errors.Join(lcx.ErrHubStaleRevision, unrecorded))
-	if err != nil || out.Status != lcx.HubRejected || out.Code != HubOutcomeStaleRevision {
-		t.Fatalf("refused+unrecorded = %+v, %v", out, err)
-	}
-
-	// Anything else still fails the call.
-	if _, err := hubControlOutcome(command, HubCommandResult{}, lcx.ErrRunSupervisorClosed); err == nil {
-		t.Fatal("a closed supervisor did not fail the call")
-	}
-
-	// A verb that failed for a non-refusal reason stays a failure when its record could not be written
-	// either: the unrecorded answer does not turn a store or cancellation error into an outcome.
-	storeErr := errors.New("database is locked")
-	failed := HubCommandResult{Status: lcx.HubRejected, Verb: lcx.HubVerbSteer, CommandID: "c1", Error: storeErr.Error()}
-	for _, cause := range []error{storeErr, context.Canceled} {
-		if out, err := hubControlOutcome(command, failed, errors.Join(cause, unrecorded)); err == nil {
-			t.Fatalf("%v joined with an unrecorded outcome became an outcome: %+v", cause, out)
-		}
 	}
 }

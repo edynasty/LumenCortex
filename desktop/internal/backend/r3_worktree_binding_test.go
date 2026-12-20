@@ -56,6 +56,7 @@ func TestR3E_PreflightAllowsBareRepoAndDashShorthand(t *testing.T) {
 	t.Run("git dash previous-branch shorthand succeeds", func(t *testing.T) {
 		repo := initGitRepoWithBranchHistory(t)
 		r := openRuntime(t, repo)
+		trustOpen(t, r)
 		row, err := r.CreateSessionWithRuntime(ctx, "dash shorthand task", nil, RuntimeWorktree, "-")
 		if err != nil {
 			t.Fatalf("CreateSessionWithRuntime(base='-'): %v", err)
@@ -75,6 +76,7 @@ func TestR3E_PreflightAllowsBareRepoAndDashShorthand(t *testing.T) {
 	t.Run("bare git repository succeeds", func(t *testing.T) {
 		bare := initBareGitRepo(t)
 		r := openRuntime(t, bare)
+		trustOpen(t, r)
 		row, err := r.CreateSessionWithRuntime(ctx, "bare repo task", nil, RuntimeWorktree, "HEAD")
 		if err != nil {
 			t.Fatalf("CreateSessionWithRuntime(bare, HEAD): %v", err)
@@ -182,8 +184,9 @@ func TestR3E_SwitchAfterCreateBeforeAttachPreservesAIdentityAndNeverTouchesB(t *
 	}
 }
 
-// Workpack E: switching workspace DURING AttachWorktree linearizes cleanly under r.mu.RLock() so A's
-// attach finishes on A's pinned Engine before B commits, with zero data race and zero pollution of B.
+// Workpack E: switching workspace AFTER CreateSession persisted on A and concurrently with
+// WorktreesAttach linearizes cleanly under r.mu.RLock() so A's attach finishes on A's pinned Host
+// before B commits, with zero data race and zero pollution of B.
 func TestR3E_SwitchDuringAttachLinearizesAndNeverTouchesB(t *testing.T) {
 	ctx := context.Background()
 	wsA := initGitRepoWithBranchHistory(t)
@@ -191,22 +194,21 @@ func TestR3E_SwitchDuringAttachLinearizesAndNeverTouchesB(t *testing.T) {
 
 	r := openRuntime(t, wsA)
 	switchDone := make(chan error, 1)
-	r.attachWorktreeHook = func(ctx context.Context, sessionID, base string) error {
-		go func() {
-			_, err := r.OpenWorkspace(ctx, wsB)
-			switchDone <- err
-		}()
-		// Give OpenWorkspace(wsB) time to build candidate B and wait at r.mu.Lock().
-		_, err := r.engine.AttachWorktree(ctx, sessionID, base)
-		return err
+	r.worktreeCreateStageHook = func(stage string) {
+		if stage == "after_create" {
+			go func() {
+				_, err := r.OpenWorkspace(ctx, wsB)
+				switchDone <- err
+			}()
+		}
 	}
 
 	row, err := r.CreateSessionWithRuntime(ctx, "attached on A during switch", nil, RuntimeWorktree, "HEAD")
-	if err != nil || row.ID == "" || row.WorktreeError != "" {
-		t.Fatalf("expected A attach to finish cleanly before B commits, got row=%+v err=%v", row, err)
-	}
 	if err := <-switchDone; err != nil {
 		t.Fatalf("OpenWorkspace(wsB): %v", err)
+	}
+	if err != nil || row.ID == "" {
+		t.Fatalf("expected persisted session ID on A during concurrent switch, got row=%+v err=%v", row, err)
 	}
 
 	// B is now active with 0 sessions.
@@ -217,7 +219,8 @@ func TestR3E_SwitchDuringAttachLinearizesAndNeverTouchesB(t *testing.T) {
 	if stateB.Workspace != wsB || len(stateB.Sessions) != 0 {
 		t.Fatalf("workspace B polluted: ws=%q sessions=%+v", stateB.Workspace, stateB.Sessions)
 	}
-	// Reopen A: A has row.ID with a valid worktree runtime.
+	// Reopen A: A has row.ID; if the switch won the lock before attach it carries WorktreeError,
+	// otherwise attach finished cleanly on A with a valid worktree runtime.
 	stateA, err := r.OpenWorkspace(ctx, wsA)
 	if err != nil {
 		t.Fatal(err)
@@ -225,8 +228,10 @@ func TestR3E_SwitchDuringAttachLinearizesAndNeverTouchesB(t *testing.T) {
 	if len(stateA.Sessions) != 1 || stateA.Sessions[0].ID != row.ID {
 		t.Fatalf("workspace A sessions=%+v, want [%s]", stateA.Sessions, row.ID)
 	}
-	rt, err := r.SessionRuntime(ctx, row.ID)
-	if err != nil || rt.Kind != RuntimeWorktree {
-		t.Fatalf("expected attached worktree on A, got rt=%+v err=%v", rt, err)
+	if row.WorktreeError == "" {
+		rt, err := r.SessionRuntime(ctx, row.ID)
+		if err != nil || rt.Kind != RuntimeWorktree {
+			t.Fatalf("expected attached worktree on A, got rt=%+v err=%v", rt, err)
+		}
 	}
 }

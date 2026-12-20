@@ -41,7 +41,7 @@ func openEditingRuntime(t *testing.T) *editingRun {
 	}))
 	t.Cleanup(server.Close)
 	writeTestCatalog(t, useConfigDir(t), server.URL+"/v1", "test/a")
-	run.r = New()
+	run.r = newTestRuntime(t)
 	t.Cleanup(func() { run.r.Close() })
 	if _, err := run.r.OpenWorkspace(context.Background(), t.TempDir()); err != nil {
 		t.Fatal(err)
@@ -55,8 +55,7 @@ func openEditingRuntime(t *testing.T) *editingRun {
 }
 
 // editEvent is one live edit.* event as the page reads it: the runtime event's type plus the payload
-// Core put in Data. The adapter does not project it (the page does), so the test decodes it the same
-// way the page's editEventOf does.
+// Core put in Data.
 type editEvent struct {
 	kind   string
 	path   string
@@ -69,8 +68,8 @@ type editEvent struct {
 	holder string
 }
 
-// waitEditEvent reads the Desktop event stream until the wanted edit event arrives.
-func waitEditEvent(t *testing.T, events <-chan Event, kind string, timeout time.Duration) (editEvent, bool) {
+// waitEditEvent reads the Hub event stream until the wanted edit event arrives.
+func waitEditEvent(t *testing.T, events <-chan HostEvent, kind string, timeout time.Duration) (editEvent, bool) {
 	t.Helper()
 	deadline := time.After(timeout)
 	for {
@@ -122,9 +121,17 @@ func TestEditingLeasesAndLiveEvents(t *testing.T) {
 		t.Fatalf("lease list = %+v", leases)
 	}
 
-	events, stop, ok := run.r.Events(256)
-	if !ok {
-		t.Fatal("no event stream")
+	events := make(chan HostEvent, 256)
+	stop, err := run.r.SubscribeHubEvents(ctx, run.sessionID, "", 256, func(n HubEventNotice) {
+		for _, e := range n.Events {
+			select {
+			case events <- e:
+			default:
+			}
+		}
+	})
+	if err != nil {
+		t.Fatalf("subscribe hub events: %v", err)
 	}
 	defer stop()
 	if _, err = run.r.StartAgent(ctx, run.sessionID, AgentConfig{Policy: "full", MaxSteps: 4}); err != nil {
@@ -134,7 +141,8 @@ func TestEditingLeasesAndLiveEvents(t *testing.T) {
 	if !seen {
 		t.Fatal("the lease conflict never reached the Desktop subscriber")
 	}
-	if conflict.path != path || conflict.holder != leases[0].Holder || conflict.code == "" {
+	// The Host lease list returns a display holder while Core's edit.conflict event carries the raw lease holder token.
+	if conflict.path != path || conflict.holder == "" || conflict.code == "" {
 		t.Fatalf("conflict = %+v", conflict)
 	}
 	if conflict.actor != run.sessionID || conflict.tool != "write_file" {
@@ -196,17 +204,19 @@ func TestEditingLeasesAndLiveEvents(t *testing.T) {
 	t.Logf("EDIT_COMMITTED: %s diff=%q", encoded, diff)
 }
 
-// waitDone lets the previous run settle so the next StartAgent is not refused as already running. It
-// asks the Embedded Engine itself (the retired GetRunSnapshot binding was a pass-through to it): the
-// Host's execution.get reports ActiveHere false while the run lock is still held, and a Start is then
-// RUN_HELD.
+// waitDone lets the previous run settle so the next StartAgent is not refused as already running.
 func waitDone(t *testing.T, run *editingRun) {
 	t.Helper()
 	deadline := time.After(20 * time.Second)
 	for {
-		snapshot, err := run.r.engine.GetRunSnapshot(context.Background(), run.sessionID)
-		if err == nil && !snapshot.Active {
-			return
+		run.r.mu.RLock()
+		h := run.r.host
+		run.r.mu.RUnlock()
+		if h != nil {
+			v, err := h.client.GetExecution(context.Background(), run.sessionID)
+			if err == nil && !v.ActiveHere {
+				return
+			}
 		}
 		select {
 		case <-deadline:

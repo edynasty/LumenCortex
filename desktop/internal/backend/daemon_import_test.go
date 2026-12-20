@@ -142,10 +142,9 @@ func newFakeImportRuntime(t *testing.T, tr *fakeImportTransport) *Runtime {
 	}
 	// The fake handshake already scopes this client to ws-1.
 	r := &Runtime{
-		daemonRequested: true,
-		daemon:          &daemonConn{},
-		host:            &hostAdapter{client: client, daemon: true},
-		attachment:      daemonAttachment{WorkspaceID: "ws-1", AttachmentID: "att-1"},
+		daemon:     &daemonConn{},
+		host:       &hostAdapter{client: client},
+		attachment: daemonAttachment{WorkspaceID: "ws-1", AttachmentID: "att-1"},
 	}
 	return r
 }

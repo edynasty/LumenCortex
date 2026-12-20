@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"path"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/edynasty/LumenCortex/hostapi"
@@ -11,11 +13,8 @@ import (
 )
 
 // ReadProgramDebugHost reads the daemon's global preference even with no project open, and includes
-// the effective workspace configuration when attached. Embedded keeps its local preference.
+// the effective workspace configuration when attached.
 func (r *Runtime) ReadProgramDebugHost(ctx context.Context) (ProgramDebugHost, error) {
-	if !r.daemonRequested {
-		return r.ProgramDebugHost(), nil
-	}
 	h, attachment, err := r.dapAttachment()
 	if err == nil {
 		scope := h.client.Workspace()
@@ -36,9 +35,6 @@ func (r *Runtime) ReadProgramDebugHost(ctx context.Context) (ProgramDebugHost, e
 // SetDaemonProgramDebugDiscovery compares against exactly the revision Settings displayed. An
 // unsuccessful or uncertain mutation is never resent, and does not fall back to the local setting.
 func (r *Runtime) SetDaemonProgramDebugDiscovery(ctx context.Context, on bool, expectedRevision string) (ProgramDebugHost, error) {
-	if !r.daemonRequested {
-		return ProgramDebugHost{}, errDaemonUnsupported()
-	}
 	c, _, err := r.daemon.client(ctx)
 	if err != nil {
 		return ProgramDebugHost{}, err
@@ -90,6 +86,38 @@ func (c ProgramDebugControl) dapTarget() hostapi.DebugDAPRef {
 	return hostapi.DebugDAPRef(*c.Target)
 }
 
+// dapWorkspaceRelativePath converts a program or source path into the slash-separated
+// workspace-relative path Core's debug.dap.* wire format requires: a relative path is cleaned, an
+// absolute one must lie inside the attached workspace (compared as given and with symlinks resolved).
+func dapWorkspaceRelativePath(h *hostAdapter, p string) (string, error) {
+	refused := hostapi.NewError(hostapi.CodeInvalidArgument, "debug path must be inside the workspace")
+	if !filepath.IsAbs(p) {
+		return path.Clean(filepath.ToSlash(p)), nil
+	}
+	root := h.client.Handshake().Workspace.Path
+	if root == "" {
+		return "", refused
+	}
+	inside := func(root, p string) (string, bool) {
+		rel, err := filepath.Rel(root, p)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return "", false
+		}
+		return filepath.ToSlash(rel), true
+	}
+	if rel, ok := inside(root, p); ok {
+		return rel, nil
+	}
+	realRoot, err1 := filepath.EvalSymlinks(root)
+	realPath, err2 := filepath.EvalSymlinks(p)
+	if err1 == nil && err2 == nil {
+		if rel, ok := inside(realRoot, realPath); ok {
+			return rel, nil
+		}
+	}
+	return "", refused
+}
+
 func dapSession(id string, s hostapi.DebugDAPSessionView) ProgramDebugSnapshot {
 	target := ProgramDebugRef(s.Target)
 	return ProgramDebugSnapshot{
@@ -133,9 +161,13 @@ func (r *Runtime) daemonProgramDebugStart(ctx context.Context, o ProgramDebugSta
 	if err != nil {
 		return ProgramDebugSnapshot{}, err
 	}
+	program, err := dapWorkspaceRelativePath(h, o.Program)
+	if err != nil {
+		return ProgramDebugSnapshot{}, err
+	}
 	v, _, err := h.client.DebugDAPStart(ctx, h.command("dap-start"), hostapi.DebugDAPStartRequest{
 		Scope: h.client.Session(o.SessionID), AttachmentID: attachment, RunID: o.RunID,
-		AdapterID: o.AdapterID, Program: o.Program, Args: o.Args, PrepareForAttach: o.PrepareForAttach,
+		AdapterID: o.AdapterID, Program: program, Args: o.Args, PrepareForAttach: o.PrepareForAttach,
 	})
 	if err != nil {
 		return ProgramDebugSnapshot{}, err
@@ -206,8 +238,12 @@ func (r *Runtime) daemonProgramDebugBreakpoints(ctx context.Context, c ProgramDe
 	for i, p := range points {
 		specs[i] = hostapi.DebugDAPBreakpointSpec(p)
 	}
+	rel, err := dapWorkspaceRelativePath(h, path)
+	if err != nil {
+		return ProgramDebugBreakpointResult{}, err
+	}
 	v, _, err := h.client.DebugDAPSetBreakpoints(ctx, h.command("dap-breakpoints"), hostapi.DebugDAPSetBreakpointsRequest{
-		Scope: h.client.Session(c.SessionID), AttachmentID: attachment, Target: c.dapTarget(), Path: path, Breakpoints: specs,
+		Scope: h.client.Session(c.SessionID), AttachmentID: attachment, Target: c.dapTarget(), Path: rel, Breakpoints: specs,
 	})
 	if err != nil {
 		return ProgramDebugBreakpointResult{}, err

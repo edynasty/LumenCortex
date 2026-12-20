@@ -10,7 +10,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { bridge } from "../../../lib/bridge";
-import { useDebugDiscovery, useProjectOpens } from "../../../lib/debug-discovery";
+import { useDiscoveryChanges, useProjectOpens } from "../../../lib/debug-discovery";
 import type { AppCopy } from "../../../lib/i18n/app-copy";
 import { debugCheckoutKey, MAX_CHECKOUT_BREAKPOINTS, MAX_FILE_BREAKPOINTS, toggleBreakpoint, useBreakpoints } from "../../../lib/program-breakpoints";
 import { debugControllerKey, debugStopEpoch } from "../../../lib/program-debug-types";
@@ -51,7 +51,7 @@ export type PausedLine = { path: string; line: number; kind: FrameMark["kind"] }
 const NO_FRAMES: readonly PausedLine[] = [];
 
 export function useIdeDebug({ workspace, checkout, chatActive, sessions, inFront, labels, onShowFrame, onShowView, onError }: Input) {
-  const discover = useDebugDiscovery();
+  const discover = useDiscoveryChanges();
   const opens = useProjectOpens();
   // The configuration belongs to the project it was read for; another project's never shows.
   const [read, setRead] = useState<{ workspace: string; config?: ProgramDebugHost; error?: string } | null>(null);

@@ -18,5 +18,6 @@ return {
   glyph: Boolean(segment().querySelector(".command-center-mode")),
   native: [{ action: "key", key: "backtick", modifiers: ["ctrl"] }],
   pass: label === `IDE 当前操作的检出: ${runtime.branch}. 跟随会话：Alpha worktree` && head.includes(runtime.branch)
-    && listedByCore.includes(".git") && !rows.includes(".git") && rows.includes("README.md"),
+    // The daemon's directory listing already leaves .git out (DT-08); the explorer never shows it either way.
+    && !rows.includes(".git") && rows.includes("README.md"),
 };

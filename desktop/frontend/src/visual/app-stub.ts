@@ -322,6 +322,7 @@ export function visualApp(projectOpen: boolean, withSessions = true): AppAPI {
     ControlHub: async () => { throw new Error("Visual fixture has no live Hub run"); },
     StartHubEvents: async () => 0,
     StopHubEvents: async () => undefined,
+    WatchSessionEvents: async () => undefined,
     ConfigureHub: async () => { throw new Error("Visual fixture has no Hub runtime"); },
     SendWorkerMessage: async () => { throw new Error("Visual fixture has no Hub runtime"); },
     GetWorkerMessages: async () => ({ messages: [], hasMore: false }),
@@ -330,7 +331,6 @@ export function visualApp(projectOpen: boolean, withSessions = true): AppAPI {
     // DESK-W3 Program DAP
     SetDaemonProgramDebugDiscovery: async () => { throw new Error("Visual fixture has no daemon debugger"); },
     ReadProgramDebugOutput: async () => { throw new Error("Visual fixture has no daemon debugger"); },
-    SetProgramDebugDiscovery: async () => undefined,
     GetProgramDebugHost: async () => ({ environment: false, discover: false, source: "", adapters: [] }),
     GetProgramDebugState: async () => ({ adapters: [], sessions: [], grant: { enabled: false, allowAttach: false, allowEvaluate: false } }),
     SetProgramDebugGrant: async () => { throw new Error("Visual fixture has no debugger runtime"); },

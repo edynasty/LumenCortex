@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "note": "DT-04 §16 Embedded transition register. coreCalls/hostCalls are computed from the source by host_allowlist_test.go (Core 9ccc2007 via scripts/with-local-core.sh); classification and reasons are reviewed. A daemon profile must close every entry whose coreCalls is non-empty; none exists in this build.",
+  "note": "DT-04 §16 Host register, DT-08 end state: Desktop runs only the managed external daemon session. coreCalls/hostCalls/ruleCalls are computed from the source by host_allowlist_test.go against the pinned Core module; classification and reasons are reviewed. ruleCalls are Core config rules run in process (coreRules in the test, each with its reason); no entry has a transition call, and every coreCalls list is empty.",
   "entries": [
     {
       "binding": "AcceptCheck",
@@ -12,7 +12,7 @@
         "(*hostclient.Client).Session"
       ],
       "reason": "checks.acceptResult through hostclient (DT04-CR-10, Q4): submits the rendered check id, specDigest, approvalEpoch and fingerprint; the Host supplies the actor (no Desktop literal).",
-      "precondition": "trusted in-process Embedded only; same Engine/RunSupervisor",
+      "precondition": null,
       "embeddedOnly": false,
       "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
       "retireSlice": "DESK-W1-SubWP2 (done)"
@@ -21,9 +21,7 @@
       "binding": "AddExecutionCell",
       "classification": "MIGRATED_HOST",
       "domain": "execution",
-      "coreCalls": [
-        "(*runtime.Engine).AddExecutionCell"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).Handshake",
         "(*hostclient.Client).NotebooksCellAdd",
@@ -31,9 +29,6 @@
         "(*hostclient.Client).NotebooksGet",
         "(*hostclient.Client).Session"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).AddExecutionCell": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)"
-      },
       "reason": "notebooks.* in the daemon session, scoped to the authorized session (a fenced or withdrawn session answers NOT_FOUND; visibility is never inferred from creation time); notebooks.cell.add at the caller's expectedVersion and index (one compare-and-set step; a conflict is Core's refusal and leaves the concurrent edit intact)",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
@@ -57,15 +52,19 @@
     },
     {
       "binding": "ApplySessionWorktree",
-      "classification": "DEFERRED_P3",
+      "classification": "MIGRATED_HOST",
       "domain": "workspace",
-      "coreCalls": [
-        "(*runtime.Engine).ApplySessionWorktree"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).WorktreesApply"
       ],
-      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P3",
-      "retireSlice": "HP-P3 consumer slice"
+      "reason": "WorktreesApply through hostclient (DT-08, Host API 1.7) in the daemon session; refusals are returned as Core's typed Host errors, nothing is answered from a local Engine or file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
     },
     {
       "binding": "ApproveWorkflowGate",
@@ -94,7 +93,7 @@
         "(*hostclient.TerminalOutputStream).Close",
         "(*hostclient.TerminalOutputStream).Next"
       ],
-      "reason": "terminal.{list,start,control,write,resize,close,output} in the daemon session: the daemon owns the PTY (desktopOwnedPTYs == 0 there); closing a tab or the window detaches the observer only, an explicit tab close sends terminal.close; outputGap is shown, a lost write is never replayed. The Embedded session keeps its Desktop-owned PTY (OD-W3-01)",
+      "reason": "terminal.{list,start,control,write,resize,close,output} in the daemon session: the daemon owns the PTY (desktopOwnedPTYs == 0 there); closing a tab or the window detaches the observer only, an explicit tab close sends terminal.close; outputGap is shown, a lost write is never replayed.",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
       "retireSlice": "DESK-W3-SubWP1 (done)"
@@ -111,7 +110,7 @@
         "(*hostclient.Client).StopSubtree"
       ],
       "reason": "DT-04c: execution.previewStopSubtree then execution.stopSubtree on the active_here targets; returns the requested ids; a refusal is returned unchanged, no supervisor fallback",
-      "embeddedOnly": true,
+      "embeddedOnly": false,
       "targetPhase": "HP-P1C (v1.1)",
       "retireSlice": "DT-04c (done)"
     },
@@ -119,17 +118,12 @@
       "binding": "CloseEvalKernel",
       "classification": "MIGRATED_HOST",
       "domain": "execution",
-      "coreCalls": [
-        "(*runtime.Engine).EvalClose"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).EvalKernelLifecycle",
         "(*hostclient.Client).Handshake",
         "(*hostclient.Client).Session"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).EvalClose": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)"
-      },
       "reason": "eval.kernel.lifecycle close of exactly the named kernel",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
@@ -139,17 +133,12 @@
       "binding": "CloseExecutionKernel",
       "classification": "MIGRATED_HOST",
       "domain": "execution",
-      "coreCalls": [
-        "(*runtime.Engine).CloseExecutionKernel"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).Handshake",
         "(*hostclient.Client).NotebooksKernelControl",
         "(*hostclient.Client).Session"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).CloseExecutionKernel": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)"
-      },
       "reason": "notebooks.* in the daemon session, scoped to the authorized session (a fenced or withdrawn session answers NOT_FOUND; visibility is never inferred from creation time); notebooks.kernel.control close of one language's kernel, only on the explicit action (closing the view closes nothing)",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
@@ -157,15 +146,19 @@
     },
     {
       "binding": "ConfigureHub",
-      "classification": "DEFERRED_P3",
+      "classification": "MIGRATED_HOST",
       "domain": "task",
-      "coreCalls": [
-        "(*runtime.Engine).ConfigureHub"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).HubConfigure",
+        "(*hostclient.Client).Session"
       ],
-      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P3",
-      "retireSlice": "HP-P3 consumer slice"
+      "reason": "HubConfigure through hostclient (DT-08, Host API 1.7) in the daemon session; refusals are returned as Core's typed Host errors, nothing is answered from a local Engine or file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
     },
     {
       "binding": "ConfirmSessionMembership",
@@ -176,7 +169,7 @@
         "(*hostclient.Client).ConfirmSessionMembership",
         "(*hostclient.Client).Workspace"
       ],
-      "reason": "session.membership.confirm through hostclient (PD-03, OPUS-P3A-N01-HOST-GAP): bounded 1..50 unique non-empty IDs (\u003c=128 UTF-8 bytes), pinned by workspace generation; the whole answer (workspaceId, count, order, state domain, present-only non-empty resourceRevision) is validated before any entry is exposed. All Sessions removes a row only on an explicit absent.",
+      "reason": "session.membership.confirm through hostclient (PD-03, OPUS-P3A-N01-HOST-GAP): bounded 1..50 unique non-empty IDs (<=128 UTF-8 bytes), pinned by workspace generation; the whole answer (workspaceId, count, order, state domain, present-only non-empty resourceRevision) is validated before any entry is exposed. All Sessions removes a row only on an explicit absent.",
       "embeddedOnly": false,
       "targetPhase": "HP-P3 (Host API 1.5 / PD-03)",
       "retireSlice": "DESK-W1-SubWP2 (done)"
@@ -185,10 +178,7 @@
       "binding": "ContinueAgent",
       "classification": "MIGRATED_HOST",
       "domain": "execution",
-      "coreCalls": [
-        "(*runtime.RunSupervisor).Start",
-        "(config.Effort).IsLevel"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).Capability",
         "(*hostclient.Client).CommandReceipt",
@@ -199,11 +189,10 @@
         "(*hostclient.Client).Session",
         "(*hostclient.Client).StartIntent"
       ],
-      "transitionCalls": {
-        "(*runtime.RunSupervisor).Start": "P4_DEFERRED_DEBUG_START: Debug intent pre-dispatch only (DT-D17), decided before any Host call; retired with HP-P4 agent_debug",
-        "(config.Effort).IsLevel": "the Debug pre-dispatch's effort check (Core's own check, same as before), Debug path only"
-      },
-      "reason": "execution.startIntent through hostclient (DT04-CR-09, Core 9ccc200 Host API 1.2): one command id per user intent, execution.intent.refusal.v1 required; a refusal maps by code (RUN_HELD, WORKSPACE_UNTRUSTED) then by the typed reason, never by text; a lost answer (after_reconcile or non-Host error) is reconciled from execution.commandReceipt of the same command and never resent; the row after the Start is read through session.rows.get. AgentConfig.temperature is refused before any call; a Start carrying a Debug intent is dispatched before any Host call to the Embedded supervisor (P4_DEFERRED_DEBUG_START, DT-D17)",
+      "ruleCalls": [
+        "(config.Effort).IsLevel"
+      ],
+      "reason": "execution.startIntent through hostclient (DT04-CR-09, Core 9ccc200 Host API 1.2): one command id per user intent, execution.intent.refusal.v1 required; a refusal maps by code (RUN_HELD, WORKSPACE_UNTRUSTED) then by the typed reason, never by text; a lost answer (after_reconcile or non-Host error) is reconciled from execution.commandReceipt of the same command and never resent; the row after the Start is read through session.rows.get. AgentConfig.temperature is refused before any call; a Start carrying a Debug intent goes to debug.agent.start instead (Host API 1.6, one command id, the same continuation rule from execution.get); no Engine or RunSupervisor in the Desktop process (DT-08)",
       "embeddedOnly": false,
       "targetPhase": "HP-P1C (v1.2)",
       "retireSlice": "DT-04 CR-09 (done); Debug pre-dispatch with HP-P4 agent_debug"
@@ -212,19 +201,14 @@
       "binding": "ControlAgentDebug",
       "classification": "MIGRATED_HOST",
       "domain": "debug",
-      "coreCalls": [
-        "(*runtime.Engine).ControlAgentDebug"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).Capability",
         "(*hostclient.Client).DebugAgentControl",
         "(*hostclient.Client).Handshake",
         "(*hostclient.Client).Session"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).ControlAgentDebug": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)"
-      },
-      "reason": "debug.agent.{snapshot,control,watch} in the daemon session, bound to (runId, revision); closing the watch sends no control; the Embedded session answers NOT_SUPPORTED for watch",
+      "reason": "debug.agent.{snapshot,control,watch} in the daemon session, bound to (runId, revision); closing the watch sends no control",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
       "retireSlice": "DESK-W3-SubWP1 (done)"
@@ -233,19 +217,12 @@
       "binding": "ControlAndWaitProgramDebug",
       "classification": "MIGRATED_HOST",
       "domain": "debug",
-      "coreCalls": [
-        "(*runtime.Engine).DebugControlAndWait",
-        "(*runtime.Engine).DebugDisconnect"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).DebugDAPControlAndWait",
         "(*hostclient.Client).Handshake",
         "(*hostclient.Client).Session"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).DebugControlAndWait": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)",
-        "(*runtime.Engine).DebugDisconnect": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)"
-      },
       "reason": "debug.dap.* in the daemon session, bound to DebugDAPRef(serverInstanceId, debugId, controlEpoch) and stopEpoch; an accepted command and a wait timeout are reported apart; no evaluate, resume or stop happens on detach or panel close",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
@@ -253,39 +230,30 @@
     },
     {
       "binding": "ControlHub",
-      "classification": "DEFERRED_P3",
+      "classification": "MIGRATED_HOST",
       "domain": "task",
-      "coreCalls": [
-        "(*runtime.RunSupervisor).Command"
-      ],
+      "coreCalls": [],
       "hostCalls": [
-        "(*hostclient.Client).Capability",
-        "(*hostclient.Client).GetSessionRow"
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).HubControl",
+        "(*hostclient.Client).Session"
       ],
-      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope. A retry first reads the session row through the Host (session.rows.get) to refuse a top-level retry Core would run without its Host Start limits (HB-D14)",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P3",
-      "retireSlice": "HP-P3 consumer slice"
+      "reason": "HubControl through hostclient (DT-08, Host API 1.7) in the daemon session; refusals are returned as Core's typed Host errors, nothing is answered from a local Engine or file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
     },
     {
       "binding": "CreateEvalKernel",
       "classification": "MIGRATED_HOST",
       "domain": "execution",
-      "coreCalls": [
-        "(*runtime.Engine).CreateEvalSession",
-        "(*runtime.Engine).EvalRuntimes",
-        "(evalapi.Session).Alive"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).EvalKernelCreate",
         "(*hostclient.Client).Handshake",
         "(*hostclient.Client).Session"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).CreateEvalSession": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)",
-        "(*runtime.Engine).EvalRuntimes": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)",
-        "(evalapi.Session).Alive": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)"
-      },
       "reason": "eval.kernel.create: exactly one kernel per explicit action; the accepted kernel is the command's own answer",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
@@ -295,9 +263,7 @@
       "binding": "CreateExecutionNotebook",
       "classification": "MIGRATED_HOST",
       "domain": "execution",
-      "coreCalls": [
-        "(*runtime.Engine).CreateExecutionNotebook"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).Handshake",
         "(*hostclient.Client).NotebooksCreate",
@@ -305,9 +271,6 @@
         "(*hostclient.Client).NotebooksGet",
         "(*hostclient.Client).Session"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).CreateExecutionNotebook": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)"
-      },
       "reason": "notebooks.* in the daemon session, scoped to the authorized session (a fenced or withdrawn session answers NOT_FOUND; visibility is never inferred from creation time); notebooks.create with title and language, then the notebook is read at a version no older than the command produced; nothing executes",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
@@ -324,54 +287,64 @@
         "(*hostclient.Client).GetSessionRow",
         "(*hostclient.Client).Workspace"
       ],
-      "reason": "sessions.create through hostclient over host.Embedded; a Host refusal is returned unchanged",
+      "reason": "sessions.create through hostclient over the daemon IPC; a Host refusal is returned unchanged",
       "embeddedOnly": false,
       "targetPhase": "HP-P1 (v1.0)",
       "retireSlice": "DT-04b (done)"
     },
     {
       "binding": "CreateSessionWithRuntime",
-      "classification": "DEFERRED_P3",
+      "classification": "MIGRATED_HOST",
       "domain": "session",
-      "coreCalls": [
-        "(*runtime.Engine).AttachWorktree",
-        "(*runtime.Engine).NewSession"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).Capability",
-        "(*hostclient.Client).GetSessionRow"
+        "(*hostclient.Client).GetSessionRow",
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).SessionCreateWithContext",
+        "(*hostclient.Client).Workspace",
+        "(*hostclient.Client).WorktreesAttach",
+        "(*hostclient.Client).WorktreesPreflight"
       ],
-      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P3",
-      "retireSlice": "HP-P3 consumer slice"
+      "reason": "GetSessionRow, SessionCreateWithContext, WorktreesAttach, WorktreesPreflight through hostclient (DT-08, Host API 1.7) in the daemon session; refusals are returned as Core's typed Host errors, nothing is answered from a local Engine or file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
     },
     {
       "binding": "DeleteAgent",
-      "classification": "DEFERRED_P2",
+      "classification": "MIGRATED_HOST",
       "domain": "agent",
-      "coreCalls": [
-        "(*config.Config).Effective",
-        "(*config.Config).Global",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).ConfigGet",
+        "(*hostclient.Client).ConfigPatch",
+        "(*hostclient.Client).ConfigSchema",
+        "(*hostclient.Client).DaemonHealth",
+        "(*hostclient.IPCTransport).Close",
+        "hostclient.Dial",
+        "hostclient.NewIPCTransport"
+      ],
+      "ruleCalls": [
         "(config.AgentInfo).ForConversation",
         "(config.Effective).Agent",
         "config.GlobalDir",
-        "config.IsBuiltinAgent",
-        "config.Load",
-        "config.Save"
+        "config.IsBuiltinAgent"
       ],
-      "reason": "configuration, credentials, catalog or trust writes: single-writer configuration and credentials owner are HP-P2",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P2",
-      "retireSlice": "HP-P2 consumer slice"
+      "reason": "config.get + config.patch (global scope, CAS on the digest the page read; DT-08 P2 settlement): removes a custom agent; a built-in or workspace agent is refused before the patch",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
     },
     {
       "binding": "DeleteExecutionCell",
       "classification": "MIGRATED_HOST",
       "domain": "execution",
-      "coreCalls": [
-        "(*runtime.Engine).DeleteExecutionCell"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).Handshake",
         "(*hostclient.Client).NotebooksCellDelete",
@@ -379,9 +352,6 @@
         "(*hostclient.Client).NotebooksGet",
         "(*hostclient.Client).Session"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).DeleteExecutionCell": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)"
-      },
       "reason": "notebooks.* in the daemon session, scoped to the authorized session (a fenced or withdrawn session answers NOT_FOUND; visibility is never inferred from creation time); notebooks.cell.delete of the named cell at expectedVersion",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
@@ -391,17 +361,12 @@
       "binding": "DeleteExecutionNotebook",
       "classification": "MIGRATED_HOST",
       "domain": "execution",
-      "coreCalls": [
-        "(*runtime.Engine).DeleteExecutionNotebook"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).Handshake",
         "(*hostclient.Client).NotebooksDelete",
         "(*hostclient.Client).Session"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).DeleteExecutionNotebook": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)"
-      },
       "reason": "notebooks.* in the daemon session, scoped to the authorized session (a fenced or withdrawn session answers NOT_FOUND; visibility is never inferred from creation time); notebooks.delete of exactly the named notebook",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
@@ -411,18 +376,13 @@
       "binding": "DeleteMCPConfigScope",
       "classification": "MIGRATED_HOST",
       "domain": "configuration",
-      "coreCalls": [
-        "(*runtime.Engine).MCPDeleteConfigScope"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).Handshake",
         "(*hostclient.Client).MCPConfigRecordDelete",
         "(*hostclient.Client).MCPConfigRecordUpsert",
         "(*hostclient.Client).Workspace"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).MCPDeleteConfigScope": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)"
-      },
       "reason": "mcp.config.scope.get / mcp.config.record.{upsert,delete} in the daemon session: masked fields stay masked and \"[redacted]\" is never written back over a real secret (preserve-existing), include/inheritance kept, a stale digest is refused",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
@@ -447,15 +407,19 @@
     },
     {
       "binding": "DeleteSkill",
-      "classification": "DEFERRED_P2",
+      "classification": "MIGRATED_HOST",
       "domain": "tools",
-      "coreCalls": [
-        "(*runtime.Engine).DeleteSkill"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).SkillsDelete",
+        "(*hostclient.Client).Workspace"
       ],
-      "reason": "configuration, credentials, catalog or trust writes: single-writer configuration and credentials owner are HP-P2",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P2",
-      "retireSlice": "HP-P2 consumer slice"
+      "reason": "skills.delete through hostclient (DT-08, BIND-31): global and project scope forwarded through the attached workspace; Desktop deletes no skill file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
     },
     {
       "binding": "DetachManagedTerminal",
@@ -471,31 +435,23 @@
       "binding": "DiscoverProviderModels",
       "classification": "DEFERRED_P2",
       "domain": "configuration",
-      "coreCalls": [
-        "(*config.Config).Provider",
-        "(config.ResolvedProvider).ResolveAPIKey",
-        "config.Load"
-      ],
-      "reason": "configuration, credentials, catalog or trust writes: single-writer configuration and credentials owner are HP-P2",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P2",
-      "retireSlice": "HP-P2 consumer slice"
+      "coreCalls": [],
+      "reason": "returns NOT_SUPPORTED (DT-08 P2 settlement): listing a provider's models needs the resolved key, and Host API 1.7 has no provider-probe RPC; Desktop reads no local configuration or credential file and the page says so",
+      "embeddedOnly": false,
+      "targetPhase": "a Host provider/import RPC (not in 1.7)",
+      "retireSlice": "when Core adds the RPC",
+      "precondition": null
     },
     {
       "binding": "DismissAgentImport",
       "classification": "DEFERRED_P2",
       "domain": "agent",
-      "coreCalls": [
-        "(*config.Config).Effective",
-        "(*config.Config).Global",
-        "(config.AgentInfo).ForConversation",
-        "config.GlobalDir",
-        "config.Load"
-      ],
-      "reason": "configuration, credentials, catalog or trust writes: single-writer configuration and credentials owner are HP-P2",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P2",
-      "retireSlice": "HP-P2 consumer slice"
+      "coreCalls": [],
+      "reason": "returns NOT_SUPPORTED (DT-08 P2 settlement): the one-time agents.json import record is a local Core file with no Host API 1.7 write; Desktop writes no local file",
+      "embeddedOnly": false,
+      "targetPhase": "a Host provider/import RPC (not in 1.7)",
+      "retireSlice": "when Core adds the RPC",
+      "precondition": null
     },
     {
       "binding": "DrainDaemon",
@@ -514,46 +470,45 @@
     },
     {
       "binding": "EditTaskNote",
-      "classification": "DEFERRED_P3",
+      "classification": "MIGRATED_HOST",
       "domain": "task",
-      "coreCalls": [
-        "(*runtime.Engine).EditTaskState"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).TaskStateEdit"
       ],
-      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P3",
-      "retireSlice": "HP-P3 consumer slice"
+      "reason": "TaskStateEdit through hostclient (DT-08, Host API 1.7) in the daemon session; refusals are returned as Core's typed Host errors, nothing is answered from a local Engine or file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
     },
     {
       "binding": "EditTaskReference",
-      "classification": "DEFERRED_P3",
+      "classification": "MIGRATED_HOST",
       "domain": "task",
-      "coreCalls": [
-        "(*runtime.Engine).EditTaskState"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).TaskStateEdit"
       ],
-      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P3",
-      "retireSlice": "HP-P3 consumer slice"
+      "reason": "TaskStateEdit through hostclient (DT-08, Host API 1.7) in the daemon session; refusals are returned as Core's typed Host errors, nothing is answered from a local Engine or file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
     },
     {
       "binding": "EvalKernels",
       "classification": "MIGRATED_HOST",
       "domain": "execution",
-      "coreCalls": [
-        "(*runtime.Engine).EvalRuntimes",
-        "(*runtime.Engine).EvalSessions",
-        "(evalapi.Session).Alive"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).EvalKernelsList",
         "(*hostclient.Client).Session"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).EvalRuntimes": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)",
-        "(*runtime.Engine).EvalSessions": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)",
-        "(evalapi.Session).Alive": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)"
-      },
       "reason": "eval.kernels.list in the daemon session; read only, never starts a kernel",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
@@ -563,17 +518,12 @@
       "binding": "EvaluateProgramDebug",
       "classification": "MIGRATED_HOST",
       "domain": "debug",
-      "coreCalls": [
-        "(*runtime.Engine).DebugEvaluate"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).DebugDAPEvaluate",
         "(*hostclient.Client).Handshake",
         "(*hostclient.Client).Session"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).DebugEvaluate": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)"
-      },
       "reason": "debug.dap.* in the daemon session, bound to DebugDAPRef(serverInstanceId, debugId, controlEpoch) and stopEpoch; an accepted command and a wait timeout are reported apart; no evaluate, resume or stop happens on detach or panel close",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
@@ -583,17 +533,12 @@
       "binding": "ExecuteEvalKernel",
       "classification": "MIGRATED_HOST",
       "domain": "execution",
-      "coreCalls": [
-        "(*runtime.Engine).ExecuteEval"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).EvalKernelExecute",
         "(*hostclient.Client).Handshake",
         "(*hostclient.Client).Session"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).ExecuteEval": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)"
-      },
       "reason": "eval.kernel.execute bound to (session, kernel, inputs, expectedGeneration); partial effects, the limit that fired, output truncation and omission are kept",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
@@ -603,16 +548,11 @@
       "binding": "ExecutionArtifact",
       "classification": "MIGRATED_HOST",
       "domain": "execution",
-      "coreCalls": [
-        "(*runtime.Engine).ExecutionArtifact"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).NotebooksArtifactLive",
         "(*hostclient.Client).Session"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).ExecutionArtifact": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)"
-      },
       "reason": "notebooks.* in the daemon session, scoped to the authorized session (a fenced or withdrawn session answers NOT_FOUND; visibility is never inferred from creation time); notebooks.artifact.live from a live kernel, bytes checked against the recorded size and SHA-256",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
@@ -622,16 +562,11 @@
       "binding": "ExecutionKernels",
       "classification": "MIGRATED_HOST",
       "domain": "execution",
-      "coreCalls": [
-        "(*runtime.Engine).ExecutionKernels"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).NotebooksKernels",
         "(*hostclient.Client).Session"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).ExecutionKernels": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)"
-      },
       "reason": "notebooks.* in the daemon session, scoped to the authorized session (a fenced or withdrawn session answers NOT_FOUND; visibility is never inferred from creation time); notebooks.kernels, read only (never starts a kernel)",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
@@ -641,17 +576,12 @@
       "binding": "ExecutionNotebook",
       "classification": "MIGRATED_HOST",
       "domain": "execution",
-      "coreCalls": [
-        "(*runtime.Engine).ExecutionNotebook"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).NotebooksExport",
         "(*hostclient.Client).NotebooksGet",
         "(*hostclient.Client).Session"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).ExecutionNotebook": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)"
-      },
       "reason": "notebooks.* in the daemon session, scoped to the authorized session (a fenced or withdrawn session answers NOT_FOUND; visibility is never inferred from creation time); notebooks.get, and notebooks.export only when the reply dropped its document copy for size",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
@@ -661,16 +591,11 @@
       "binding": "ExecutionNotebookRuns",
       "classification": "MIGRATED_HOST",
       "domain": "execution",
-      "coreCalls": [
-        "(*runtime.Engine).ExecutionNotebookRuns"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).NotebooksRuns",
         "(*hostclient.Client).Session"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).ExecutionNotebookRuns": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)"
-      },
       "reason": "notebooks.* in the daemon session, scoped to the authorized session (a fenced or withdrawn session answers NOT_FOUND; visibility is never inferred from creation time); notebooks.runs, the in-flight runs Core reports",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
@@ -680,16 +605,11 @@
       "binding": "ExecutionNotebooks",
       "classification": "MIGRATED_HOST",
       "domain": "execution",
-      "coreCalls": [
-        "(*runtime.Engine).ExecutionNotebooks"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).NotebooksList",
         "(*hostclient.Client).Session"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).ExecutionNotebooks": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)"
-      },
       "reason": "notebooks.* in the daemon session, scoped to the authorized session (a fenced or withdrawn session answers NOT_FOUND; visibility is never inferred from creation time); list only, no document read",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
@@ -699,24 +619,11 @@
       "binding": "ExecutionResources",
       "classification": "MIGRATED_HOST",
       "domain": "execution",
-      "coreCalls": [
-        "(*runtime.Engine).EvalHealth",
-        "(*runtime.Engine).EvalResults",
-        "(*runtime.Engine).EvalRuntimes",
-        "(*runtime.Engine).EvalSessions",
-        "(*runtime.Engine).ExecutionKernels"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).NotebooksResources",
         "(*hostclient.Client).Session"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).EvalHealth": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)",
-        "(*runtime.Engine).EvalResults": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)",
-        "(*runtime.Engine).EvalRuntimes": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)",
-        "(*runtime.Engine).EvalSessions": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)",
-        "(*runtime.Engine).ExecutionKernels": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)"
-      },
       "reason": "notebooks.* in the daemon session, scoped to the authorized session (a fenced or withdrawn session answers NOT_FOUND; visibility is never inferred from creation time); notebooks.resources: kernel state, enforcement and per-generation usage; the daemon reports no configured budget, so limits stay absent",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
@@ -726,16 +633,11 @@
       "binding": "ExecutionRuntimes",
       "classification": "MIGRATED_HOST",
       "domain": "execution",
-      "coreCalls": [
-        "(*runtime.Engine).EvalRuntimes"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).NotebooksRuntimes",
         "(*hostclient.Client).Workspace"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).EvalRuntimes": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)"
-      },
       "reason": "notebooks.runtimes: the languages the daemon resolved under its own opt-in, never this process's environment",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
@@ -745,16 +647,11 @@
       "binding": "ExportExecutionNotebook",
       "classification": "MIGRATED_HOST",
       "domain": "execution",
-      "coreCalls": [
-        "(*runtime.Engine).ExportExecutionNotebook"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).NotebooksExport",
         "(*hostclient.Client).Session"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).ExportExecutionNotebook": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)"
-      },
       "reason": "notebooks.* in the daemon session, scoped to the authorized session (a fenced or withdrawn session answers NOT_FOUND; visibility is never inferred from creation time); notebooks.export written to the picked path with the .ipynb suffix",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
@@ -779,61 +676,46 @@
       "binding": "GetAgentDebugSnapshot",
       "classification": "MIGRATED_HOST",
       "domain": "debug",
-      "coreCalls": [
-        "(*runtime.Engine).AgentDebugSnapshot"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).Capability",
         "(*hostclient.Client).DebugAgentSnapshot",
         "(*hostclient.Client).Session"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).AgentDebugSnapshot": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)"
-      },
-      "reason": "debug.agent.{snapshot,control,watch} in the daemon session, bound to (runId, revision); closing the watch sends no control; the Embedded session answers NOT_SUPPORTED for watch",
+      "reason": "debug.agent.{snapshot,control,watch} in the daemon session, bound to (runId, revision); closing the watch sends no control",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
       "retireSlice": "DESK-W3-SubWP1 (done)"
     },
     {
       "binding": "GetAgentPresets",
-      "classification": "DEFERRED_P2",
+      "classification": "MIGRATED_HOST",
       "domain": "agent",
-      "coreCalls": [
-        "(*config.Config).Effective",
-        "config.Load",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).ConfigGet",
+        "(*hostclient.Client).ConfigSchema",
+        "(*hostclient.Client).DaemonHealth",
+        "(*hostclient.IPCTransport).Close",
+        "hostclient.Dial",
+        "hostclient.NewIPCTransport"
+      ],
+      "ruleCalls": [
         "config.OMPConfigPath",
         "config.ResolveAgentPresets"
       ],
-      "hostCalls": [
-        "(*hostclient.Client).Capability",
-        "(*hostclient.Client).ConfigGet",
-        "(*hostclient.Client).ConfigSchema",
-        "(*hostclient.Client).DaemonHealth",
-        "(*hostclient.IPCTransport).Close",
-        "hostclient.Dial",
-        "hostclient.NewIPCTransport"
-      ],
-      "reason": "configuration, credentials, catalog or trust writes: single-writer configuration and credentials owner are HP-P2",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P2",
-      "retireSlice": "HP-P2 consumer slice"
+      "reason": "config.get (DT-08 P2 settlement) plus Core's preset table and the model roles of the user's oh-my-pi config (read-only, not LumenCortex state)",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
     },
     {
       "binding": "GetAgents",
-      "classification": "DEFERRED_P2",
+      "classification": "MIGRATED_HOST",
       "domain": "agent",
-      "coreCalls": [
-        "(*config.Config).Catalog",
-        "(*config.Config).Effective",
-        "(*config.Config).Global",
-        "(config.AgentInfo).ForConversation",
-        "(config.Effort).IsLevel",
-        "config.GlobalDir",
-        "config.IsBuiltinAgent",
-        "config.Load",
-        "config.Save"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).Capability",
         "(*hostclient.Client).ConfigGet",
@@ -843,10 +725,15 @@
         "hostclient.Dial",
         "hostclient.NewIPCTransport"
       ],
-      "reason": "configuration, credentials, catalog or trust writes: single-writer configuration and credentials owner are HP-P2",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P2",
-      "retireSlice": "HP-P2 consumer slice"
+      "ruleCalls": [
+        "(config.AgentInfo).ForConversation",
+        "config.GlobalDir"
+      ],
+      "reason": "config.get (DT-08 P2 settlement): the merged agent catalog the daemon reads, with the global digest the page writes against",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
     },
     {
       "binding": "GetBuildInfo",
@@ -860,42 +747,39 @@
     },
     {
       "binding": "GetCheckArtifact",
-      "classification": "DEFERRED_P3",
+      "classification": "MIGRATED_HOST",
       "domain": "task",
-      "coreCalls": [
-        "(*runtime.Engine).CheckArtifact"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).ChecksArtifactGet",
+        "(*hostclient.Client).Session"
       ],
-      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P3",
-      "retireSlice": "HP-P3 consumer slice"
+      "reason": "ChecksArtifactGet through hostclient (DT-08, Host API 1.7) in the daemon session; refusals are returned as Core's typed Host errors, nothing is answered from a local Engine or file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
     },
     {
       "binding": "GetCheckResults",
-      "classification": "DEFERRED_P3",
+      "classification": "MIGRATED_HOST",
       "domain": "task",
-      "coreCalls": [
-        "(*runtime.Engine).CheckResults"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).ChecksResultsList",
+        "(*hostclient.Client).Session"
       ],
-      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P3",
-      "retireSlice": "HP-P3 consumer slice"
+      "reason": "ChecksResultsList through hostclient (DT-08, Host API 1.7) in the daemon session; refusals are returned as Core's typed Host errors, nothing is answered from a local Engine or file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
     },
     {
       "binding": "GetConfigState",
       "classification": "MIGRATED_HOST",
       "domain": "configuration",
-      "coreCalls": [
-        "(*config.Concurrency).Limits",
-        "(*config.Config).Catalog",
-        "(*config.Config).Effective",
-        "(*config.Config).Global",
-        "(*config.Config).Resolve",
-        "(config.ResolvedModel).APIKeySet",
-        "config.GlobalDir",
-        "config.Load"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).Capability",
         "(*hostclient.Client).ConfigGet",
@@ -905,16 +789,10 @@
         "hostclient.Dial",
         "hostclient.NewIPCTransport"
       ],
-      "transitionCalls": {
-        "(*config.Concurrency).Limits": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)",
-        "(*config.Config).Catalog": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)",
-        "(*config.Config).Effective": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)",
-        "(*config.Config).Global": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)",
-        "(*config.Config).Resolve": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)",
-        "(config.ResolvedModel).APIKeySet": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)",
-        "config.GlobalDir": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)",
-        "config.Load": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)"
-      },
+      "ruleCalls": [
+        "(*config.Concurrency).Limits",
+        "config.GlobalDir"
+      ],
       "reason": "config.{schema,get,patch,trust.set} and credentials.{status,set,delete} in the daemon session through the global control client (works on Welcome with no workspace open); secrets are never echoed, a stale digest is refused unchanged",
       "embeddedOnly": false,
       "targetPhase": "HP-P2 (Host API 1.3)",
@@ -965,15 +843,19 @@
     },
     {
       "binding": "GetEffectivePrompt",
-      "classification": "DEFERRED_P3",
+      "classification": "MIGRATED_HOST",
       "domain": "agent",
-      "coreCalls": [
-        "(*runtime.Engine).EffectivePrompt"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).AgentEffectivePrompt",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).Workspace"
       ],
-      "reason": "cognitive/prompt projection (CORE-REQ-16): HP-P3 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P3",
-      "retireSlice": "HP-P3 consumer slice"
+      "reason": "AgentEffectivePrompt through hostclient (DT-08, Host API 1.7) in the daemon session; refusals are returned as Core's typed Host errors, nothing is answered from a local Engine or file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
     },
     {
       "binding": "GetEvalConfig",
@@ -984,7 +866,7 @@
         "(*hostclient.Client).EvalConfig",
         "(*hostclient.Client).Workspace"
       ],
-      "reason": "eval.config: the daemon's own opt-in and resolved runtimes (enabled false = not opted in; enabled with no runtimes = opted in, nothing to run); the Desktop process environment is read only in the Embedded session",
+      "reason": "eval.config: the daemon's own opt-in and resolved runtimes (enabled false = not opted in; enabled with no runtimes = opted in, nothing to run)",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
       "retireSlice": "DESK-W3-SubWP2"
@@ -999,7 +881,7 @@
         "(*hostclient.Client).Session"
       ],
       "reason": "DT-04c CR-13: the timeline's durable history, page by page through events.history; the Host's cursor is opaque (rows keep the read's order), CURSOR_EXPIRED is a reset with its reason and the read starts again from the beginning; a refusal is shown, never answered from the search entry",
-      "embeddedOnly": true,
+      "embeddedOnly": false,
       "targetPhase": "HP-P1C (v1.1)",
       "retireSlice": "DT-04c (done)"
     },
@@ -1027,7 +909,7 @@
         "(*hostclient.Client).Workspace"
       ],
       "reason": "workspace.storageHealth through hostclient (DT04-CR-14, Q7): resource budget and symbolic database kind (workspace_store / unavailable), no physical path.",
-      "precondition": "trusted in-process Embedded only; read-only",
+      "precondition": null,
       "embeddedOnly": false,
       "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
       "retireSlice": "DESK-W1-SubWP2 (done)"
@@ -1050,9 +932,7 @@
       "binding": "GetLSPDiagnosticsStatus",
       "classification": "MIGRATED_HOST",
       "domain": "",
-      "coreCalls": [
-        "(*runtime.Engine).LSPDiagnostics"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).Handshake",
         "(*hostclient.Client).LSPDiagnostics",
@@ -1060,9 +940,6 @@
         "(*hostclient.Client).LSPSyncDisk",
         "(*hostclient.Client).Workspace"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).LSPDiagnostics": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)"
-      },
       "reason": "lsp.{status,start,stop,syncDisk,diagnostics} in the daemon session: reads never start a server; not-running, not-published, clean and stale are told apart; releasing a view leaves other observers alone",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
@@ -1072,16 +949,11 @@
       "binding": "GetLSPStatus",
       "classification": "MIGRATED_HOST",
       "domain": "workspace",
-      "coreCalls": [
-        "(*runtime.Engine).LSPStatus"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).LSPStatus",
         "(*hostclient.Client).Workspace"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).LSPStatus": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)"
-      },
       "reason": "lsp.{status,start,stop,syncDisk,diagnostics} in the daemon session: reads never start a server; not-running, not-published, clean and stale are told apart; releasing a view leaves other observers alone",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
@@ -1091,16 +963,11 @@
       "binding": "GetMCPConfigsScope",
       "classification": "MIGRATED_HOST",
       "domain": "configuration",
-      "coreCalls": [
-        "(*runtime.Engine).MCPConfigsScope"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).MCPConfigScopeGet",
         "(*hostclient.Client).Workspace"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).MCPConfigsScope": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)"
-      },
       "reason": "mcp.config.scope.get / mcp.config.record.{upsert,delete} in the daemon session: masked fields stay masked and \"[redacted]\" is never written back over a real secret (preserve-existing), include/inheritance kept, a stale digest is refused",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
@@ -1110,16 +977,11 @@
       "binding": "GetMCPStatuses",
       "classification": "MIGRATED_HOST",
       "domain": "tools",
-      "coreCalls": [
-        "(*runtime.Engine).MCPStatuses"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).MCPLiveStatuses",
         "(*hostclient.Client).Workspace"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).MCPStatuses": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)"
-      },
       "reason": "mcp.live.{statuses,tools,refreshTools,start,stop} in the daemon session; reads never start a server",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
@@ -1129,16 +991,11 @@
       "binding": "GetMCPTools",
       "classification": "MIGRATED_HOST",
       "domain": "tools",
-      "coreCalls": [
-        "(*runtime.Engine).MCPTools"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).MCPLiveTools",
         "(*hostclient.Client).Workspace"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).MCPTools": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)"
-      },
       "reason": "mcp.live.{statuses,tools,refreshTools,start,stop} in the daemon session; reads never start a server",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
@@ -1148,9 +1005,7 @@
       "binding": "GetProgramDebugHost",
       "classification": "MIGRATED_HOST",
       "domain": "debug",
-      "coreCalls": [
-        "(*runtime.Engine).DebugAdapters"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).Capability",
         "(*hostclient.Client).DaemonHealth",
@@ -1160,9 +1015,6 @@
         "hostclient.Dial",
         "hostclient.NewIPCTransport"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).DebugAdapters": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)"
-      },
       "reason": "debug.dap.* in the daemon session, bound to DebugDAPRef(serverInstanceId, debugId, controlEpoch) and stopEpoch; an accepted command and a wait timeout are reported apart; no evaluate, resume or stop happens on detach or panel close",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
@@ -1172,20 +1024,11 @@
       "binding": "GetProgramDebugState",
       "classification": "MIGRATED_HOST",
       "domain": "debug",
-      "coreCalls": [
-        "(*runtime.Engine).DebugAdapters",
-        "(*runtime.Engine).DebugGrant",
-        "(*runtime.Engine).DebugSessions"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).DebugDAPState",
         "(*hostclient.Client).Session"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).DebugAdapters": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)",
-        "(*runtime.Engine).DebugGrant": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)",
-        "(*runtime.Engine).DebugSessions": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)"
-      },
       "reason": "debug.dap.* in the daemon session, bound to DebugDAPRef(serverInstanceId, debugId, controlEpoch) and stopEpoch; an accepted command and a wait timeout are reported apart; no evaluate, resume or stop happens on detach or panel close",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
@@ -1195,11 +1038,7 @@
       "binding": "GetProviderCatalogScope",
       "classification": "MIGRATED_HOST",
       "domain": "configuration",
-      "coreCalls": [
-        "(*config.Concurrency).Limits",
-        "config.GlobalDir",
-        "config.ReadDocument"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).Capability",
         "(*hostclient.Client).ConfigGet",
@@ -1209,11 +1048,10 @@
         "hostclient.Dial",
         "hostclient.NewIPCTransport"
       ],
-      "transitionCalls": {
-        "(*config.Concurrency).Limits": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)",
-        "config.GlobalDir": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)",
-        "config.ReadDocument": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)"
-      },
+      "ruleCalls": [
+        "(*config.Concurrency).Limits",
+        "config.GlobalDir"
+      ],
       "reason": "config.{schema,get,patch,trust.set} and credentials.{status,set,delete} in the daemon session through the global control client (works on Welcome with no workspace open); secrets are never echoed, a stale digest is refused unchanged",
       "embeddedOnly": false,
       "targetPhase": "HP-P2 (Host API 1.3)",
@@ -1223,13 +1061,7 @@
       "binding": "GetProviderCredentialStatus",
       "classification": "MIGRATED_HOST",
       "domain": "configuration",
-      "coreCalls": [
-        "(*config.Concurrency).Limits",
-        "config.EnvName",
-        "config.GlobalDir",
-        "config.ReadDocument",
-        "config.SecretName"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).Capability",
         "(*hostclient.Client).ConfigGet",
@@ -1240,13 +1072,12 @@
         "hostclient.Dial",
         "hostclient.NewIPCTransport"
       ],
-      "transitionCalls": {
-        "(*config.Concurrency).Limits": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)",
-        "config.EnvName": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)",
-        "config.GlobalDir": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)",
-        "config.ReadDocument": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)",
-        "config.SecretName": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)"
-      },
+      "ruleCalls": [
+        "(*config.Concurrency).Limits",
+        "config.EnvName",
+        "config.GlobalDir",
+        "config.SecretName"
+      ],
       "reason": "config.{schema,get,patch,trust.set} and credentials.{status,set,delete} in the daemon session through the global control client (works on Welcome with no workspace open); secrets are never echoed, a stale digest is refused unchanged",
       "embeddedOnly": false,
       "targetPhase": "HP-P2 (Host API 1.3)",
@@ -1254,29 +1085,33 @@
     },
     {
       "binding": "GetReasoningEfforts",
-      "classification": "DEFERRED_P2",
+      "classification": "CORE_RULES",
       "domain": "configuration",
-      "coreCalls": [
+      "coreCalls": [],
+      "ruleCalls": [
         "config.EffortLevels",
         "config.ReasoningEfforts",
         "config.ReasoningFormats"
       ],
-      "reason": "configuration, credentials, catalog or trust writes: single-writer configuration and credentials owner are HP-P2",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P2",
-      "retireSlice": "HP-P2 consumer slice"
+      "reason": "Core rules only (DT-08 P2 settlement): the schema's effort levels and the efforts each format accepts, from Core's static tables in process; no Engine, file, credential or Host call",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
     },
     {
       "binding": "GetReasoningFormats",
-      "classification": "DEFERRED_P2",
+      "classification": "CORE_RULES",
       "domain": "configuration",
-      "coreCalls": [
+      "coreCalls": [],
+      "ruleCalls": [
         "config.ReasoningFormats"
       ],
-      "reason": "configuration, credentials, catalog or trust writes: single-writer configuration and credentials owner are HP-P2",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P2",
-      "retireSlice": "HP-P2 consumer slice"
+      "reason": "Core rules only (DT-08 P2 settlement): the reasoning formats a provider package accepts, from Core's static tables in process; no Engine, file, credential or Host call",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
     },
     {
       "binding": "GetRuntimeEventDetails",
@@ -1289,7 +1124,7 @@
         "(*hostclient.Client).Session"
       ],
       "reason": "DT-04c: events.detail: the arguments and result Core resolves from the transcript, byte for byte; a part over MaxEventDetailBytes (64 KiB) is left out with its size and the detail says so; an unknown status is 'unavailable' and is never shown as complete",
-      "embeddedOnly": true,
+      "embeddedOnly": false,
       "targetPhase": "HP-P1C (v1.1)",
       "retireSlice": "DT-04c (done)"
     },
@@ -1309,15 +1144,18 @@
     },
     {
       "binding": "GetSessionCheckpoints",
-      "classification": "DEFERRED_P3",
+      "classification": "MIGRATED_HOST",
       "domain": "session",
-      "coreCalls": [
-        "(*runtime.Engine).SessionCheckpoints"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).SessionCheckpointsList"
       ],
-      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P3",
-      "retireSlice": "HP-P3 consumer slice"
+      "reason": "SessionCheckpointsList through hostclient (DT-08, Host API 1.7) in the daemon session; refusals are returned as Core's typed Host errors, nothing is answered from a local Engine or file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
     },
     {
       "binding": "GetSessionChecks",
@@ -1329,7 +1167,7 @@
         "(*hostclient.Client).WP8ChecksSessionDetail"
       ],
       "reason": "checks.sessionDetail through hostclient (DT04-CR-10, Host API 1.5): redacted check view plus the acceptance target the panel renders (opaque fingerprints, Q4).",
-      "precondition": "trusted in-process Embedded only; same Engine/RunSupervisor",
+      "precondition": null,
       "embeddedOnly": false,
       "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
       "retireSlice": "DESK-W1-SubWP2 (done)"
@@ -1418,7 +1256,7 @@
         "(*hostclient.Client).WP8SubagentsTreeDetail"
       ],
       "reason": "subagents.tree.detail through hostclient (DT04-CR-03, Host API 1.5): recursive child projections, withdrawn nodes and an explicit incomplete flag.",
-      "precondition": "Embedded direct call kept unchanged until Core projects every field the page reads; no partial migration",
+      "precondition": null,
       "embeddedOnly": false,
       "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
       "retireSlice": "DESK-W1-SubWP2 (done)"
@@ -1433,7 +1271,7 @@
         "(*hostclient.Client).WP8TaskContextView"
       ],
       "reason": "task.contextView through hostclient (DT04-CR-12, Host API 1.5): windowStartSeq, paged references and evidence/state unavailable flags.",
-      "precondition": "Embedded direct call kept unchanged until Core projects every field the page reads; no partial migration",
+      "precondition": null,
       "embeddedOnly": false,
       "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
       "retireSlice": "DESK-W1-SubWP2 (done)"
@@ -1498,15 +1336,20 @@
     },
     {
       "binding": "GitCommit",
-      "classification": "DEFERRED_P3",
+      "classification": "MIGRATED_HOST",
       "domain": "workspace",
-      "coreCalls": [
-        "(*runtime.Engine).GitCommit"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).GitCommit",
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).Workspace"
       ],
-      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P3",
-      "retireSlice": "HP-P3 consumer slice"
+      "reason": "GitCommit through hostclient (DT-08, Host API 1.7) in the daemon session; refusals are returned as Core's typed Host errors, nothing is answered from a local Engine or file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
     },
     {
       "binding": "GitDiff",
@@ -1525,39 +1368,54 @@
     },
     {
       "binding": "GitPush",
-      "classification": "DEFERRED_P3",
+      "classification": "MIGRATED_HOST",
       "domain": "workspace",
-      "coreCalls": [
-        "(*runtime.Engine).GitPush"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).GitPush",
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).Workspace"
       ],
-      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P3",
-      "retireSlice": "HP-P3 consumer slice"
+      "reason": "GitPush through hostclient (DT-08, Host API 1.7) in the daemon session; refusals are returned as Core's typed Host errors, nothing is answered from a local Engine or file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
     },
     {
       "binding": "GitRevert",
-      "classification": "DEFERRED_P3",
+      "classification": "MIGRATED_HOST",
       "domain": "workspace",
-      "coreCalls": [
-        "(*runtime.Engine).GitRevert"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).GitRevert",
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).Workspace"
       ],
-      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P3",
-      "retireSlice": "HP-P3 consumer slice"
+      "reason": "GitRevert through hostclient (DT-08, Host API 1.7) in the daemon session; refusals are returned as Core's typed Host errors, nothing is answered from a local Engine or file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
     },
     {
       "binding": "GitStage",
-      "classification": "DEFERRED_P3",
+      "classification": "MIGRATED_HOST",
       "domain": "workspace",
-      "coreCalls": [
-        "(*runtime.Engine).GitStage"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).GitStage",
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).Workspace"
       ],
-      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P3",
-      "retireSlice": "HP-P3 consumer slice"
+      "reason": "GitStage through hostclient (DT-08, Host API 1.7) in the daemon session; refusals are returned as Core's typed Host errors, nothing is answered from a local Engine or file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
     },
     {
       "binding": "GitStatus",
@@ -1576,15 +1434,20 @@
     },
     {
       "binding": "GitUnstage",
-      "classification": "DEFERRED_P3",
+      "classification": "MIGRATED_HOST",
       "domain": "workspace",
-      "coreCalls": [
-        "(*runtime.Engine).GitUnstage"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).GitUnstage",
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).Workspace"
       ],
-      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P3",
-      "retireSlice": "HP-P3 consumer slice"
+      "reason": "GitUnstage through hostclient (DT-08, Host API 1.7) in the daemon session; refusals are returned as Core's typed Host errors, nothing is answered from a local Engine or file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
     },
     {
       "binding": "HideWindow",
@@ -1600,9 +1463,7 @@
       "binding": "ImportExecutionNotebook",
       "classification": "MIGRATED_HOST",
       "domain": "execution",
-      "coreCalls": [
-        "(*runtime.Engine).ImportExecutionNotebook"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).Handshake",
         "(*hostclient.Client).NotebooksExport",
@@ -1610,9 +1471,6 @@
         "(*hostclient.Client).NotebooksImport",
         "(*hostclient.Client).Session"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).ImportExecutionNotebook": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)"
-      },
       "reason": "notebooks.* in the daemon session, scoped to the authorized session (a fenced or withdrawn session answers NOT_FOUND; visibility is never inferred from creation time); the native picker's file is refused over the notebook limit before it is read, then notebooks.import; an import never executes a cell",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
@@ -1622,9 +1480,7 @@
       "binding": "ImportSession",
       "classification": "MIGRATED_HOST",
       "domain": "plugins",
-      "coreCalls": [
-        "(*runtime.Engine).ImportSession"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).CommandReceipt",
         "(*hostclient.Client).Handshake",
@@ -1632,9 +1488,6 @@
         "(*hostclient.Client).SessionImportPreview",
         "(*hostclient.Client).Workspace"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).ImportSession": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)"
-      },
       "reason": "sessions.import.{sources,list,preview,commit} in the daemon session: preview is read-only, commit carries one command id and its receipt is reconciled, never resent",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
@@ -1644,16 +1497,11 @@
       "binding": "ImportSources",
       "classification": "MIGRATED_HOST",
       "domain": "plugins",
-      "coreCalls": [
-        "(*runtime.Engine).ImportSources"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).SessionImportSources",
         "(*hostclient.Client).Workspace"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).ImportSources": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)"
-      },
       "reason": "sessions.import.{sources,list,preview,commit} in the daemon session: preview is read-only, commit carries one command id and its receipt is reconciled, never resent",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
@@ -1663,16 +1511,11 @@
       "binding": "InspectEvalKernel",
       "classification": "MIGRATED_HOST",
       "domain": "execution",
-      "coreCalls": [
-        "(*runtime.Engine).EvalInspect"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).EvalKernelInspect",
         "(*hostclient.Client).Session"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).EvalInspect": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)"
-      },
       "reason": "eval.kernel.inspect: bounded names and types, no evaluation",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
@@ -1682,18 +1525,11 @@
       "binding": "InspectProgramDebug",
       "classification": "MIGRATED_HOST",
       "domain": "debug",
-      "coreCalls": [
-        "(*runtime.Engine).DebugView",
-        "(*runtime.Engine).SessionRuntime"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).DebugDAPInspect",
         "(*hostclient.Client).Session"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).DebugView": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)",
-        "(*runtime.Engine).SessionRuntime": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)"
-      },
       "reason": "debug.dap.* in the daemon session, bound to DebugDAPRef(serverInstanceId, debugId, controlEpoch) and stopEpoch; an accepted command and a wait timeout are reported apart; no evaluate, resume or stop happens on detach or panel close",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
@@ -1732,17 +1568,12 @@
       "binding": "InterruptEvalKernel",
       "classification": "MIGRATED_HOST",
       "domain": "execution",
-      "coreCalls": [
-        "(*runtime.Engine).EvalInterrupt"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).EvalKernelInterrupt",
         "(*hostclient.Client).Handshake",
         "(*hostclient.Client).Session"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).EvalInterrupt": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)"
-      },
       "reason": "eval.kernel.interrupt bound to requestId and generation; a late interrupt never stops a newer cell",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
@@ -1752,17 +1583,12 @@
       "binding": "InterruptExecutionNotebook",
       "classification": "MIGRATED_HOST",
       "domain": "execution",
-      "coreCalls": [
-        "(*runtime.Engine).InterruptExecutionNotebook"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).Handshake",
         "(*hostclient.Client).NotebooksInterrupt",
         "(*hostclient.Client).Session"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).InterruptExecutionNotebook": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)"
-      },
       "reason": "notebooks.* in the daemon session, scoped to the authorized session (a fenced or withdrawn session answers NOT_FOUND; visibility is never inferred from creation time); notebooks.interrupt of the named notebook's run",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
@@ -1787,16 +1613,11 @@
       "binding": "ListImportSessions",
       "classification": "MIGRATED_HOST",
       "domain": "plugins",
-      "coreCalls": [
-        "(*runtime.Engine).ListImportSessions"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).SessionImportList",
         "(*hostclient.Client).Workspace"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).ListImportSessions": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)"
-      },
       "reason": "sessions.import.{sources,list,preview,commit} in the daemon session: preview is read-only, commit carries one command id and its receipt is reconciled, never resent",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
@@ -1814,7 +1635,7 @@
         "(*hostclient.Client).TerminalList",
         "(*hostclient.Client).Workspace"
       ],
-      "reason": "terminal.{list,start,control,write,resize,close,output} in the daemon session: the daemon owns the PTY (desktopOwnedPTYs == 0 there); closing a tab or the window detaches the observer only, an explicit tab close sends terminal.close; outputGap is shown, a lost write is never replayed. The Embedded session keeps its Desktop-owned PTY (OD-W3-01)",
+      "reason": "terminal.{list,start,control,write,resize,close,output} in the daemon session: the daemon owns the PTY (desktopOwnedPTYs == 0 there); closing a tab or the window detaches the observer only, an explicit tab close sends terminal.close; outputGap is shown, a lost write is never replayed.",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
       "retireSlice": "DESK-W3-SubWP1 (done)"
@@ -1869,12 +1690,11 @@
       "domain": "session",
       "coreCalls": [],
       "hostCalls": [
-        "(*hostclient.Client).Capability",
-        "(*hostclient.Client).Messages",
+        "(*hostclient.Client).MessageViews",
         "(*hostclient.Client).Session"
       ],
       "reason": "DT-04c: session.messages (v1.0 raw page): each carried row is Core's stored row; a row over MaxMessageContentBytes arrives as contentOmitted + contentBytes and the thread shows a notice; Host pages are bounded by rows and bytes and continue from the oldest seq",
-      "embeddedOnly": true,
+      "embeddedOnly": false,
       "targetPhase": "HP-P1C (v1.1)",
       "retireSlice": "DT-04c (done)"
     },
@@ -1882,14 +1702,12 @@
       "binding": "MigrateSubagentModel",
       "classification": "DEFERRED_P2",
       "domain": "agent",
-      "coreCalls": [
-        "config.GlobalDir",
-        "config.MigrateSubagentModel"
-      ],
-      "reason": "configuration, credentials, catalog or trust writes: single-writer configuration and credentials owner are HP-P2",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P2",
-      "retireSlice": "HP-P2 consumer slice"
+      "coreCalls": [],
+      "reason": "returns NOT_SUPPORTED (DT-08 P2 settlement): the subagentModel migration rewrites the configuration file with no dedicated Host API 1.7 RPC; Desktop writes no local file",
+      "embeddedOnly": false,
+      "targetPhase": "a Host provider/import RPC (not in 1.7)",
+      "retireSlice": "when Core adds the RPC",
+      "precondition": null
     },
     {
       "binding": "MissingDirectories",
@@ -1905,9 +1723,7 @@
       "binding": "MoveExecutionCell",
       "classification": "MIGRATED_HOST",
       "domain": "execution",
-      "coreCalls": [
-        "(*runtime.Engine).MoveExecutionCell"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).Handshake",
         "(*hostclient.Client).NotebooksCellMove",
@@ -1915,9 +1731,6 @@
         "(*hostclient.Client).NotebooksGet",
         "(*hostclient.Client).Session"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).MoveExecutionCell": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)"
-      },
       "reason": "notebooks.* in the daemon session, scoped to the authorized session (a fenced or withdrawn session answers NOT_FOUND; visibility is never inferred from creation time); notebooks.cell.move of the named cell at expectedVersion",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
@@ -1925,20 +1738,9 @@
     },
     {
       "binding": "OpenWorkspace",
-      "classification": "EMBEDDED_TRANSITION",
+      "classification": "MIGRATED_HOST",
       "domain": "workspace",
-      "coreCalls": [
-        "(*host.Embedded).Close",
-        "(*host.GrantGate).Close",
-        "(*runtime.Engine).Close",
-        "(*runtime.Engine).Events",
-        "(*runtime.Engine).StartScheduler",
-        "(*runtime.RunSupervisor).Close",
-        "host.NewEmbedded",
-        "host.NewGrantGate",
-        "runtime.NewRunSupervisor",
-        "runtime.Open"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).ActiveRuns",
         "(*hostclient.Client).Capability",
@@ -1955,15 +1757,15 @@
         "hostclient.WithCommand",
         "hostclient.WorkspaceScope"
       ],
-      "reason": "Embedded lifecycle owner: prepare with scheduler deferred, close prior owner and activate only after committing new ownership.",
-      "precondition": "Embedded profile only; a daemon profile must not open an Engine",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P2 (daemon client)",
-      "retireSlice": "HP-P2 daemon client"
+      "reason": "workspace.open / workspace.release on the managed external daemon (DT-08, LIFE-01/02): one attachment per project, an open of the attached project keeps it, a switch releases the previous attachment after the new one is installed; the Desktop process holds no Engine or RunSupervisor and reads no local Core file",
+      "precondition": null,
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3"
     },
     {
       "binding": "PickContextDirectory",
-      "classification": "DEFERRED_P3",
+      "classification": "MIGRATED_HOST",
       "domain": "workspace",
       "coreCalls": [],
       "hostCalls": [
@@ -1973,14 +1775,15 @@
         "(*hostclient.Client).ListSessionRows",
         "(*hostclient.Client).Workspace"
       ],
-      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P3",
-      "retireSlice": "HP-P3 consumer slice"
+      "reason": "ActiveRuns, DescribeWorkspace, ListSessionRows through hostclient (DT-08, Host API 1.7) in the daemon session; refusals are returned as Core's typed Host errors, nothing is answered from a local Engine or file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
     },
     {
       "binding": "PickContextFiles",
-      "classification": "DEFERRED_P3",
+      "classification": "MIGRATED_HOST",
       "domain": "workspace",
       "coreCalls": [],
       "hostCalls": [
@@ -1990,10 +1793,11 @@
         "(*hostclient.Client).ListSessionRows",
         "(*hostclient.Client).Workspace"
       ],
-      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P3",
-      "retireSlice": "HP-P3 consumer slice"
+      "reason": "ActiveRuns, DescribeWorkspace, ListSessionRows through hostclient (DT-08, Host API 1.7) in the daemon session; refusals are returned as Core's typed Host errors, nothing is answered from a local Engine or file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
     },
     {
       "binding": "PickNotebookExportPath",
@@ -2017,20 +1821,9 @@
     },
     {
       "binding": "PickWorkspace",
-      "classification": "EMBEDDED_TRANSITION",
+      "classification": "MIGRATED_HOST",
       "domain": "workspace",
-      "coreCalls": [
-        "(*host.Embedded).Close",
-        "(*host.GrantGate).Close",
-        "(*runtime.Engine).Close",
-        "(*runtime.Engine).Events",
-        "(*runtime.Engine).StartScheduler",
-        "(*runtime.RunSupervisor).Close",
-        "host.NewEmbedded",
-        "host.NewGrantGate",
-        "runtime.NewRunSupervisor",
-        "runtime.Open"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).ActiveRuns",
         "(*hostclient.Client).Capability",
@@ -2047,11 +1840,11 @@
         "hostclient.WithCommand",
         "hostclient.WorkspaceScope"
       ],
-      "reason": "lifecycle owner: opens the one Engine and RunSupervisor and the host.Embedded over them; not a business call",
-      "precondition": "Embedded profile only; a daemon profile must not open an Engine",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P2 (daemon client)",
-      "retireSlice": "HP-P2 daemon client"
+      "reason": "the native folder dialog, then the same daemon attach as OpenWorkspace (workspace.open / workspace.release, DT-08); no Engine or RunSupervisor in the Desktop process",
+      "precondition": null,
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3"
     },
     {
       "binding": "PluginDeclarativeAction",
@@ -2116,16 +1909,11 @@
       "binding": "PreviewImport",
       "classification": "MIGRATED_HOST",
       "domain": "plugins",
-      "coreCalls": [
-        "(*runtime.Engine).PreviewImport"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).SessionImportPreview",
         "(*hostclient.Client).Workspace"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).PreviewImport": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)"
-      },
       "reason": "sessions.import.{sources,list,preview,commit} in the daemon session: preview is read-only, commit carries one command id and its receipt is reconciled, never resent",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
@@ -2135,16 +1923,11 @@
       "binding": "ProcessCensus",
       "classification": "MIGRATED_HOST",
       "domain": "execution",
-      "coreCalls": [
-        "(*runtime.Engine).Processes"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).ProcessesCensus",
         "(*hostclient.Client).Session"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).Processes": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)"
-      },
       "reason": "processes.census: the daemon's supervised-process registry for the authorized session only; never a host process scan and never proof of daemon drain",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
@@ -2176,8 +1959,8 @@
         "(*hostclient.Client).ReadFile",
         "(*hostclient.Client).Workspace"
       ],
-      "reason": "files.read through hostclient over host.Embedded; stable codes classify the editor's reasons; PERMISSION_DENIED is one generic refusal (DT04-CR-06) and PAYLOAD_TOO_LARGE carries no size, nothing is read after the Host answered (DT04-CR-07)",
-      "embeddedOnly": true,
+      "reason": "files.read through hostclient over the daemon IPC; stable codes classify the editor's reasons; PERMISSION_DENIED is one generic refusal (DT04-CR-06) and PAYLOAD_TOO_LARGE carries no size, nothing is read after the Host answered (DT04-CR-07)",
+      "embeddedOnly": false,
       "targetPhase": "HP-P1 (v1.0)",
       "retireSlice": "DT-04b (done)"
     },
@@ -2190,7 +1973,7 @@
         "(*hostclient.Client).RecoveryChildAuthorize",
         "(*hostclient.Client).Session"
       ],
-      "reason": "recovery.child.{inspect,review,reconcile,authorize,recover} (daemon-only D-10 writes): one user click, one command ref, the receipt is returned and an unknown outcome is checked with the same ref, never resent; the Embedded session answers NOT_SUPPORTED",
+      "reason": "recovery.child.{inspect,review,reconcile,authorize,recover} (daemon-only D-10 writes): one user click, one command ref, the receipt is returned and an unknown outcome is checked with the same ref, never resent",
       "embeddedOnly": false,
       "targetPhase": "HP-P3 (Host API 1.5 / D-10)",
       "retireSlice": "DESK-W3-SubWP1 (done)"
@@ -2245,7 +2028,7 @@
         "(*hostclient.Client).RecoveryChildInspect",
         "(*hostclient.Client).Session"
       ],
-      "reason": "recovery.child.{inspect,review,reconcile,authorize,recover} (daemon-only D-10 writes): one user click, one command ref, the receipt is returned and an unknown outcome is checked with the same ref, never resent; the Embedded session answers NOT_SUPPORTED",
+      "reason": "recovery.child.{inspect,review,reconcile,authorize,recover} (daemon-only D-10 writes): one user click, one command ref, the receipt is returned and an unknown outcome is checked with the same ref, never resent",
       "embeddedOnly": false,
       "targetPhase": "HP-P3 (Host API 1.5 / D-10)",
       "retireSlice": "DESK-W3-SubWP1 (done)"
@@ -2312,7 +2095,7 @@
         "(*hostclient.Client).RecoveryChildReconcile",
         "(*hostclient.Client).Session"
       ],
-      "reason": "recovery.child.{inspect,review,reconcile,authorize,recover} (daemon-only D-10 writes): one user click, one command ref, the receipt is returned and an unknown outcome is checked with the same ref, never resent; the Embedded session answers NOT_SUPPORTED",
+      "reason": "recovery.child.{inspect,review,reconcile,authorize,recover} (daemon-only D-10 writes): one user click, one command ref, the receipt is returned and an unknown outcome is checked with the same ref, never resent",
       "embeddedOnly": false,
       "targetPhase": "HP-P3 (Host API 1.5 / D-10)",
       "retireSlice": "DESK-W3-SubWP1 (done)"
@@ -2326,7 +2109,7 @@
         "(*hostclient.Client).RecoveryChildRecover",
         "(*hostclient.Client).Session"
       ],
-      "reason": "recovery.child.{inspect,review,reconcile,authorize,recover} (daemon-only D-10 writes): one user click, one command ref, the receipt is returned and an unknown outcome is checked with the same ref, never resent; the Embedded session answers NOT_SUPPORTED",
+      "reason": "recovery.child.{inspect,review,reconcile,authorize,recover} (daemon-only D-10 writes): one user click, one command ref, the receipt is returned and an unknown outcome is checked with the same ref, never resent",
       "embeddedOnly": false,
       "targetPhase": "HP-P3 (Host API 1.5 / D-10)",
       "retireSlice": "DESK-W3-SubWP1 (done)"
@@ -2340,7 +2123,7 @@
         "(*hostclient.Client).RecoveryChildReview",
         "(*hostclient.Client).Session"
       ],
-      "reason": "recovery.child.{inspect,review,reconcile,authorize,recover} (daemon-only D-10 writes): one user click, one command ref, the receipt is returned and an unknown outcome is checked with the same ref, never resent; the Embedded session answers NOT_SUPPORTED",
+      "reason": "recovery.child.{inspect,review,reconcile,authorize,recover} (daemon-only D-10 writes): one user click, one command ref, the receipt is returned and an unknown outcome is checked with the same ref, never resent",
       "embeddedOnly": false,
       "targetPhase": "HP-P3 (Host API 1.5 / D-10)",
       "retireSlice": "DESK-W3-SubWP1 (done)"
@@ -2349,17 +2132,12 @@
       "binding": "RefreshMCPTools",
       "classification": "MIGRATED_HOST",
       "domain": "tools",
-      "coreCalls": [
-        "(*runtime.Engine).MCPRefreshTools"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).Handshake",
         "(*hostclient.Client).MCPLiveRefreshTools",
         "(*hostclient.Client).Workspace"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).MCPRefreshTools": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)"
-      },
       "reason": "mcp.live.{statuses,tools,refreshTools,start,stop} in the daemon session; reads never start a server",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
@@ -2383,14 +2161,7 @@
       "binding": "RemoveProviderCredential",
       "classification": "MIGRATED_HOST",
       "domain": "configuration",
-      "coreCalls": [
-        "(*config.Concurrency).Limits",
-        "config.EnvName",
-        "config.GlobalDir",
-        "config.ReadDocument",
-        "config.Save",
-        "config.SecretName"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).Capability",
         "(*hostclient.Client).ConfigGet",
@@ -2403,14 +2174,12 @@
         "hostclient.Dial",
         "hostclient.NewIPCTransport"
       ],
-      "transitionCalls": {
-        "(*config.Concurrency).Limits": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)",
-        "config.EnvName": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)",
-        "config.GlobalDir": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)",
-        "config.ReadDocument": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)",
-        "config.Save": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)",
-        "config.SecretName": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)"
-      },
+      "ruleCalls": [
+        "(*config.Concurrency).Limits",
+        "config.EnvName",
+        "config.GlobalDir",
+        "config.SecretName"
+      ],
       "reason": "config.{schema,get,patch,trust.set} and credentials.{status,set,delete} in the daemon session through the global control client (works on Welcome with no workspace open); secrets are never echoed, a stale digest is refused unchanged",
       "embeddedOnly": false,
       "targetPhase": "HP-P2 (Host API 1.3)",
@@ -2418,60 +2187,47 @@
     },
     {
       "binding": "RemoveSessionWorktree",
-      "classification": "DEFERRED_P3",
+      "classification": "MIGRATED_HOST",
       "domain": "workspace",
-      "coreCalls": [
-        "(*host.GrantGate).Capture",
-        "(*host.GrantGate).HoldGeneration",
-        "(*runtime.Engine).RemoveSessionWorktree"
-      ],
+      "coreCalls": [],
       "hostCalls": [
+        "(*hostclient.Client).Handshake",
         "(*hostclient.Client).Session",
-        "(*hostclient.Client).WP8WorktreesInspect"
+        "(*hostclient.Client).WP8WorktreesInspect",
+        "(*hostclient.Client).WorktreesRemove"
       ],
-      "reason": "Embedded-only Remove transition; no Host Remove RPC. Desktop rechecks the Host worktrees.inspect witness (checkoutIdentity, head, status digest) immediately before the guarded Embedded mutation; Core re-inspects under its lease. Desktop checks the live grant through dispatch and never moves the checkout or prunes registrations.",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P3",
-      "retireSlice": "retire when the Host exposes a worktree removal RPC"
+      "reason": "WP8WorktreesInspect, WorktreesRemove through hostclient (DT-08, Host API 1.7) in the daemon session; refusals are returned as Core's typed Host errors, nothing is answered from a local Engine or file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
     },
     {
       "binding": "ResetContext",
-      "classification": "DEFERRED_P3",
+      "classification": "MIGRATED_HOST",
       "domain": "task",
-      "coreCalls": [
-        "(*runtime.Engine).ResetContext"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).TaskContextReset"
       ],
-      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P3",
-      "retireSlice": "HP-P3 consumer slice"
+      "reason": "TaskContextReset through hostclient (DT-08, Host API 1.7) in the daemon session; refusals are returned as Core's typed Host errors, nothing is answered from a local Engine or file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
     },
     {
       "binding": "ResetEvalKernel",
       "classification": "MIGRATED_HOST",
       "domain": "execution",
-      "coreCalls": [
-        "(*runtime.Engine).EvalClose",
-        "(*runtime.Engine).EvalReset",
-        "(*runtime.Engine).EvalRestart",
-        "(*runtime.Engine).EvalRuntimes",
-        "(*runtime.Engine).EvalSessions",
-        "(evalapi.Session).Alive"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).EvalKernelLifecycle",
-        "(*hostclient.Client).EvalKernelsList",
         "(*hostclient.Client).Handshake",
         "(*hostclient.Client).Session"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).EvalClose": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)",
-        "(*runtime.Engine).EvalReset": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)",
-        "(*runtime.Engine).EvalRestart": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)",
-        "(*runtime.Engine).EvalRuntimes": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)",
-        "(*runtime.Engine).EvalSessions": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)",
-        "(evalapi.Session).Alive": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)"
-      },
       "reason": "eval.kernel.lifecycle reset: new generation, live state and workspace cleared",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
@@ -2481,17 +2237,12 @@
       "binding": "ResetExecutionKernel",
       "classification": "MIGRATED_HOST",
       "domain": "execution",
-      "coreCalls": [
-        "(*runtime.Engine).ResetExecutionKernel"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).Handshake",
         "(*hostclient.Client).NotebooksKernelControl",
         "(*hostclient.Client).Session"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).ResetExecutionKernel": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)"
-      },
       "reason": "notebooks.* in the daemon session, scoped to the authorized session (a fenced or withdrawn session answers NOT_FOUND; visibility is never inferred from creation time); notebooks.kernel.control reset of one language's kernel, only on the explicit action",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
@@ -2499,42 +2250,30 @@
     },
     {
       "binding": "ResolveThread",
-      "classification": "DEFERRED_P3",
+      "classification": "MIGRATED_HOST",
       "domain": "task",
-      "coreCalls": [
-        "(*runtime.Engine).ResolveThread"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).TaskThreadResolve"
       ],
-      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P3",
-      "retireSlice": "HP-P3 consumer slice"
+      "reason": "task.thread.resolve through hostclient (DT-08, Host API 1.7): the actor is the daemon principal of this client, Desktop sends none (M-11, last actor literal removed); refusals returned as Core's typed Host errors",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
     },
     {
       "binding": "RestartEvalKernel",
       "classification": "MIGRATED_HOST",
       "domain": "execution",
-      "coreCalls": [
-        "(*runtime.Engine).EvalClose",
-        "(*runtime.Engine).EvalReset",
-        "(*runtime.Engine).EvalRestart",
-        "(*runtime.Engine).EvalRuntimes",
-        "(*runtime.Engine).EvalSessions",
-        "(evalapi.Session).Alive"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).EvalKernelRestart",
-        "(*hostclient.Client).EvalKernelsList",
         "(*hostclient.Client).Handshake",
         "(*hostclient.Client).Session"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).EvalClose": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)",
-        "(*runtime.Engine).EvalReset": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)",
-        "(*runtime.Engine).EvalRestart": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)",
-        "(*runtime.Engine).EvalRuntimes": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)",
-        "(*runtime.Engine).EvalSessions": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)",
-        "(evalapi.Session).Alive": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)"
-      },
       "reason": "eval.kernel.restart: new generation, kernel workspace files kept",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
@@ -2550,7 +2289,7 @@
         "(*hostclient.Client).WP8EventsHistorySearch"
       ],
       "reason": "events.history.search through hostclient (DT04-CR-13, Host API 1.5): opaque filter-bound cursors, history reset and structured refusals; unknown required events reject the page. No Engine fallback after a refusal.",
-      "precondition": "Embedded profile only, and only with a search: a daemon profile shows no timeline search until Core's history read can search (DT04-CR-13 residual)",
+      "precondition": null,
       "embeddedOnly": false,
       "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
       "retireSlice": "DESK-W1-SubWP2 (done)"
@@ -2561,7 +2300,8 @@
       "domain": "workspace",
       "coreCalls": [],
       "hostCalls": [
-        "(*hostclient.Client).WP8FilesInventory",
+        "(*hostclient.Client).FilesLocalTarget",
+        "(*hostclient.Client).Session",
         "(*hostclient.Client).Workspace"
       ],
       "reason": "files.inventory (list, workspace scope) authorizes every target, the workspace root included, under the Runtime lock that pins the open workspace; only after Host success is that workspace's own path revealed. A Host refusal never reaches open (NEON-SUBWP2-F01).",
@@ -2573,9 +2313,7 @@
       "binding": "RunExecutionCell",
       "classification": "MIGRATED_HOST",
       "domain": "execution",
-      "coreCalls": [
-        "(*runtime.Engine).RunExecutionCell"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).Handshake",
         "(*hostclient.Client).NotebooksCellRun",
@@ -2583,9 +2321,6 @@
         "(*hostclient.Client).NotebooksGet",
         "(*hostclient.Client).Session"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).RunExecutionCell": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)"
-      },
       "reason": "notebooks.* in the daemon session, scoped to the authorized session (a fenced or withdrawn session answers NOT_FOUND; visibility is never inferred from creation time); notebooks.cell.run of exactly the named cell with a fresh durable identity; no run on read or refresh, and a reconnect never re-sends the command",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
@@ -2595,9 +2330,7 @@
       "binding": "RunExecutionNotebook",
       "classification": "MIGRATED_HOST",
       "domain": "execution",
-      "coreCalls": [
-        "(*runtime.Engine).RunExecutionNotebook"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).Handshake",
         "(*hostclient.Client).NotebooksExport",
@@ -2605,9 +2338,6 @@
         "(*hostclient.Client).NotebooksRun",
         "(*hostclient.Client).Session"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).RunExecutionNotebook": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)"
-      },
       "reason": "notebooks.* in the daemon session, scoped to the authorized session (a fenced or withdrawn session answers NOT_FOUND; visibility is never inferred from creation time); notebooks.run, replay only when the caller set it explicitly; a lost answer is reconciled by reading the notebook, never by running again",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
@@ -2615,53 +2345,25 @@
     },
     {
       "binding": "RunShell",
-      "classification": "DEFERRED_P3",
+      "classification": "MIGRATED_HOST",
       "domain": "execution",
-      "coreCalls": [
-        "(*runtime.Engine).Session",
-        "(*runtime.SessionHandle).RunShell"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).ExecutionRunShell",
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session"
       ],
-      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P3",
-      "retireSlice": "HP-P3 consumer slice"
+      "reason": "ExecutionRunShell through hostclient (DT-08, Host API 1.7) in the daemon session; refusals are returned as Core's typed Host errors, nothing is answered from a local Engine or file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
     },
     {
       "binding": "SaveAgent",
-      "classification": "DEFERRED_P2",
-      "domain": "agent",
-      "coreCalls": [
-        "(*config.Config).Effective",
-        "(*config.Config).Global",
-        "(config.AgentInfo).ForConversation",
-        "(config.Effective).Agent",
-        "(config.Effort).IsLevel",
-        "(config.ModelRef).Split",
-        "config.GlobalDir",
-        "config.IsBuiltinAgent",
-        "config.Load",
-        "config.Save"
-      ],
-      "reason": "configuration, credentials, catalog or trust writes: single-writer configuration and credentials owner are HP-P2",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P2",
-      "retireSlice": "HP-P2 consumer slice"
-    },
-    {
-      "binding": "SaveConcurrency",
       "classification": "MIGRATED_HOST",
-      "domain": "configuration",
-      "coreCalls": [
-        "(*config.Concurrency).Limits",
-        "(*config.Config).Catalog",
-        "(*config.Config).Effective",
-        "(*config.Config).Global",
-        "(*config.Config).Resolve",
-        "(config.ResolvedModel).APIKeySet",
-        "config.GlobalDir",
-        "config.Load",
-        "config.Save"
-      ],
+      "domain": "agent",
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).Capability",
         "(*hostclient.Client).ConfigGet",
@@ -2672,17 +2374,39 @@
         "hostclient.Dial",
         "hostclient.NewIPCTransport"
       ],
-      "transitionCalls": {
-        "(*config.Concurrency).Limits": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)",
-        "(*config.Config).Catalog": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)",
-        "(*config.Config).Effective": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)",
-        "(*config.Config).Global": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)",
-        "(*config.Config).Resolve": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)",
-        "(config.ResolvedModel).APIKeySet": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)",
-        "config.GlobalDir": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)",
-        "config.Load": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)",
-        "config.Save": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)"
-      },
+      "ruleCalls": [
+        "(config.AgentInfo).ForConversation",
+        "(config.Effective).Agent",
+        "(config.Effort).IsLevel",
+        "(config.ModelRef).Split",
+        "config.GlobalDir",
+        "config.IsBuiltinAgent"
+      ],
+      "reason": "config.get + config.patch (global scope, CAS on the digest the page read; DT-08 P2 settlement): built-in overrides and custom agents; a workspace agent is read-only; a reference to a model no file defines is refused before the patch; redacted header values go back unchanged and Core restores them",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
+    },
+    {
+      "binding": "SaveConcurrency",
+      "classification": "MIGRATED_HOST",
+      "domain": "configuration",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).ConfigGet",
+        "(*hostclient.Client).ConfigPatch",
+        "(*hostclient.Client).ConfigSchema",
+        "(*hostclient.Client).DaemonHealth",
+        "(*hostclient.IPCTransport).Close",
+        "hostclient.Dial",
+        "hostclient.NewIPCTransport"
+      ],
+      "ruleCalls": [
+        "(*config.Concurrency).Limits",
+        "config.GlobalDir"
+      ],
       "reason": "config.{schema,get,patch,trust.set} and credentials.{status,set,delete} in the daemon session through the global control client (works on Welcome with no workspace open); secrets are never echoed, a stale digest is refused unchanged",
       "embeddedOnly": false,
       "targetPhase": "HP-P2 (Host API 1.3)",
@@ -2692,18 +2416,13 @@
       "binding": "SaveMCPConfigScope",
       "classification": "MIGRATED_HOST",
       "domain": "configuration",
-      "coreCalls": [
-        "(*runtime.Engine).MCPUpsertConfigScope"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).Handshake",
         "(*hostclient.Client).MCPConfigRecordDelete",
         "(*hostclient.Client).MCPConfigRecordUpsert",
         "(*hostclient.Client).Workspace"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).MCPUpsertConfigScope": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)"
-      },
       "reason": "mcp.config.scope.get / mcp.config.record.{upsert,delete} in the daemon session: masked fields stay masked and \"[redacted]\" is never written back over a real secret (preserve-existing), include/inheritance kept, a stale digest is refused",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
@@ -2713,14 +2432,7 @@
       "binding": "SaveProviderCatalogScope",
       "classification": "MIGRATED_HOST",
       "domain": "configuration",
-      "coreCalls": [
-        "(*config.Concurrency).Limits",
-        "config.GlobalDir",
-        "config.NormalizePackage",
-        "config.ReadDocument",
-        "config.Save",
-        "config.ValidateProviderReasoning"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).Capability",
         "(*hostclient.Client).ConfigGet",
@@ -2731,14 +2443,12 @@
         "hostclient.Dial",
         "hostclient.NewIPCTransport"
       ],
-      "transitionCalls": {
-        "(*config.Concurrency).Limits": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)",
-        "config.GlobalDir": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)",
-        "config.NormalizePackage": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)",
-        "config.ReadDocument": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)",
-        "config.Save": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)",
-        "config.ValidateProviderReasoning": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)"
-      },
+      "ruleCalls": [
+        "(*config.Concurrency).Limits",
+        "config.GlobalDir",
+        "config.NormalizePackage",
+        "config.ValidateProviderReasoning"
+      ],
       "reason": "config.{schema,get,patch,trust.set} and credentials.{status,set,delete} in the daemon session through the global control client (works on Welcome with no workspace open); secrets are never echoed, a stale digest is refused unchanged",
       "embeddedOnly": false,
       "targetPhase": "HP-P2 (Host API 1.3)",
@@ -2748,14 +2458,7 @@
       "binding": "SaveProviderCredential",
       "classification": "MIGRATED_HOST",
       "domain": "configuration",
-      "coreCalls": [
-        "(*config.Concurrency).Limits",
-        "config.EnvName",
-        "config.GlobalDir",
-        "config.ReadDocument",
-        "config.Save",
-        "config.SecretName"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).Capability",
         "(*hostclient.Client).ConfigGet",
@@ -2769,14 +2472,12 @@
         "hostclient.Dial",
         "hostclient.NewIPCTransport"
       ],
-      "transitionCalls": {
-        "(*config.Concurrency).Limits": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)",
-        "config.EnvName": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)",
-        "config.GlobalDir": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)",
-        "config.ReadDocument": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)",
-        "config.Save": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)",
-        "config.SecretName": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)"
-      },
+      "ruleCalls": [
+        "(*config.Concurrency).Limits",
+        "config.EnvName",
+        "config.GlobalDir",
+        "config.SecretName"
+      ],
       "reason": "config.{schema,get,patch,trust.set} and credentials.{status,set,delete} in the daemon session through the global control client (works on Welcome with no workspace open); secrets are never echoed, a stale digest is refused unchanged",
       "embeddedOnly": false,
       "targetPhase": "HP-P2 (Host API 1.3)",
@@ -2784,15 +2485,19 @@
     },
     {
       "binding": "SaveSkill",
-      "classification": "DEFERRED_P2",
+      "classification": "MIGRATED_HOST",
       "domain": "tools",
-      "coreCalls": [
-        "(*runtime.Engine).SaveSkill"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).SkillsSave",
+        "(*hostclient.Client).Workspace"
       ],
-      "reason": "configuration, credentials, catalog or trust writes: single-writer configuration and credentials owner are HP-P2",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P2",
-      "retireSlice": "HP-P2 consumer slice"
+      "reason": "skills.save through hostclient (DT-08, BIND-30): global and project scope forwarded through the attached workspace; Desktop writes no skill file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
     },
     {
       "binding": "SaveToolPermissions",
@@ -2826,15 +2531,19 @@
     },
     {
       "binding": "SendWorkerMessage",
-      "classification": "DEFERRED_P3",
+      "classification": "MIGRATED_HOST",
       "domain": "task",
-      "coreCalls": [
-        "(*runtime.Engine).SendWorkerMessage"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).HubMessagesSend",
+        "(*hostclient.Client).Session"
       ],
-      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P3",
-      "retireSlice": "HP-P3 consumer slice"
+      "reason": "HubMessagesSend through hostclient (DT-08, Host API 1.7) in the daemon session; refusals are returned as Core's typed Host errors, nothing is answered from a local Engine or file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
     },
     {
       "binding": "SessionFindFiles",
@@ -2853,15 +2562,20 @@
     },
     {
       "binding": "SessionGitCommit",
-      "classification": "DEFERRED_P3",
+      "classification": "MIGRATED_HOST",
       "domain": "workspace",
-      "coreCalls": [
-        "(*runtime.Engine).SessionGitCommit"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).GitCommit",
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).Workspace"
       ],
-      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P3",
-      "retireSlice": "HP-P3 consumer slice"
+      "reason": "GitCommit through hostclient (DT-08, Host API 1.7) in the daemon session; refusals are returned as Core's typed Host errors, nothing is answered from a local Engine or file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
     },
     {
       "binding": "SessionGitDiff",
@@ -2880,39 +2594,54 @@
     },
     {
       "binding": "SessionGitPush",
-      "classification": "DEFERRED_P3",
+      "classification": "MIGRATED_HOST",
       "domain": "workspace",
-      "coreCalls": [
-        "(*runtime.Engine).SessionGitPush"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).GitPush",
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).Workspace"
       ],
-      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P3",
-      "retireSlice": "HP-P3 consumer slice"
+      "reason": "GitPush through hostclient (DT-08, Host API 1.7) in the daemon session; refusals are returned as Core's typed Host errors, nothing is answered from a local Engine or file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
     },
     {
       "binding": "SessionGitRevert",
-      "classification": "DEFERRED_P3",
+      "classification": "MIGRATED_HOST",
       "domain": "workspace",
-      "coreCalls": [
-        "(*runtime.Engine).SessionGitRevert"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).GitRevert",
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).Workspace"
       ],
-      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P3",
-      "retireSlice": "HP-P3 consumer slice"
+      "reason": "GitRevert through hostclient (DT-08, Host API 1.7) in the daemon session; refusals are returned as Core's typed Host errors, nothing is answered from a local Engine or file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
     },
     {
       "binding": "SessionGitStage",
-      "classification": "DEFERRED_P3",
+      "classification": "MIGRATED_HOST",
       "domain": "workspace",
-      "coreCalls": [
-        "(*runtime.Engine).SessionGitStage"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).GitStage",
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).Workspace"
       ],
-      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P3",
-      "retireSlice": "HP-P3 consumer slice"
+      "reason": "GitStage through hostclient (DT-08, Host API 1.7) in the daemon session; refusals are returned as Core's typed Host errors, nothing is answered from a local Engine or file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
     },
     {
       "binding": "SessionGitStatus",
@@ -2931,15 +2660,20 @@
     },
     {
       "binding": "SessionGitUnstage",
-      "classification": "DEFERRED_P3",
+      "classification": "MIGRATED_HOST",
       "domain": "workspace",
-      "coreCalls": [
-        "(*runtime.Engine).SessionGitUnstage"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).GitUnstage",
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).Workspace"
       ],
-      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P3",
-      "retireSlice": "HP-P3 consumer slice"
+      "reason": "GitUnstage through hostclient (DT-08, Host API 1.7) in the daemon session; refusals are returned as Core's typed Host errors, nothing is answered from a local Engine or file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
     },
     {
       "binding": "SessionListDir",
@@ -2966,7 +2700,7 @@
         "(*hostclient.Client).WP8ReadScoped"
       ],
       "reason": "files.readScoped through hostclient (DT04-CR-05, Host API 1.5): PRECONDITION_FAILED reasons worktree_missing / worktree_not_ready / worktree_unavailable map to distinct problems, separate from a missing file; zero fallback to the main checkout.",
-      "precondition": "Embedded direct call kept unchanged until Core projects every field the page reads; no partial migration",
+      "precondition": null,
       "embeddedOnly": false,
       "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
       "retireSlice": "DESK-W1-SubWP2 (done)"
@@ -2975,16 +2709,12 @@
       "binding": "SessionRevealInFinder",
       "classification": "MIGRATED_HOST",
       "domain": "workspace",
-      "coreCalls": [
-        "(*runtime.Engine).SessionRuntime"
-      ],
+      "coreCalls": [],
       "hostCalls": [
+        "(*hostclient.Client).FilesLocalTarget",
         "(*hostclient.Client).Session",
-        "(*hostclient.Client).WP8FilesInventory"
+        "(*hostclient.Client).Workspace"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).SessionRuntime": "Local physical-path mapping for the OS reveal only, after the Host authorized the target; retire when the Host supplies a reveal target."
-      },
       "reason": "Session-scoped files.inventory (list) authorizes the target first (Q3); only after Host success is the session checkout mapped to a local path for the OS reveal. A Host refusal never reaches open -R.",
       "embeddedOnly": false,
       "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
@@ -3009,18 +2739,13 @@
       "binding": "SessionTerminalStart",
       "classification": "MIGRATED_HOST",
       "domain": "execution",
-      "coreCalls": [
-        "(*runtime.Engine).SessionRuntime"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).Handshake",
         "(*hostclient.Client).Session",
         "(*hostclient.Client).TerminalStart"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).SessionRuntime": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)"
-      },
-      "reason": "terminal.{list,start,control,write,resize,close,output} in the daemon session: the daemon owns the PTY (desktopOwnedPTYs == 0 there); closing a tab or the window detaches the observer only, an explicit tab close sends terminal.close; outputGap is shown, a lost write is never replayed. The Embedded session keeps its Desktop-owned PTY (OD-W3-01)",
+      "reason": "terminal.{list,start,control,write,resize,close,output} in the daemon session: the daemon owns the PTY (desktopOwnedPTYs == 0 there); closing a tab or the window detaches the observer only, an explicit tab close sends terminal.close; outputGap is shown, a lost write is never replayed.",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
       "retireSlice": "DESK-W3-SubWP1 (done)"
@@ -3029,9 +2754,7 @@
       "binding": "SetDaemonProgramDebugDiscovery",
       "classification": "MIGRATED_HOST",
       "domain": "",
-      "coreCalls": [
-        "(*runtime.Engine).DebugAdapters"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).Capability",
         "(*hostclient.Client).DaemonHealth",
@@ -3043,9 +2766,6 @@
         "hostclient.Dial",
         "hostclient.NewIPCTransport"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).DebugAdapters": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)"
-      },
       "reason": "debug.dap.* in the daemon session, bound to DebugDAPRef(serverInstanceId, debugId, controlEpoch) and stopEpoch; an accepted command and a wait timeout are reported apart; no evaluate, resume or stop happens on detach or panel close",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
@@ -3065,9 +2785,7 @@
       "binding": "SetPluginEnabled",
       "classification": "MIGRATED_HOST",
       "domain": "plugins",
-      "coreCalls": [
-        "(*runtime.Engine).SetPluginEnabled"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).Handshake",
         "(*hostclient.Client).PluginsDesiredUpdate",
@@ -3075,10 +2793,7 @@
         "(*hostclient.Client).Workspace",
         "hostclient.WithCommand"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).SetPluginEnabled": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)"
-      },
-      "reason": "plugins.desired.update + plugins.runtime.status in the daemon session (draining, faults and convergence shown); the Embedded session keeps the Engine call (OD-W3-01)",
+      "reason": "plugins.desired.update + plugins.runtime.status in the daemon session (draining, faults and convergence shown)",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
       "retireSlice": "DESK-W3-SubWP1 (done)"
@@ -3087,28 +2802,13 @@
       "binding": "SetProgramBreakpoints",
       "classification": "MIGRATED_HOST",
       "domain": "debug",
-      "coreCalls": [
-        "(*runtime.Engine).DebugSetBreakpoints"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).DebugDAPSetBreakpoints",
         "(*hostclient.Client).Handshake",
         "(*hostclient.Client).Session"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).DebugSetBreakpoints": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)"
-      },
       "reason": "debug.dap.* in the daemon session, bound to DebugDAPRef(serverInstanceId, debugId, controlEpoch) and stopEpoch; an accepted command and a wait timeout are reported apart; no evaluate, resume or stop happens on detach or panel close",
-      "embeddedOnly": false,
-      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
-      "retireSlice": "DESK-W3-SubWP1 (done)"
-    },
-    {
-      "binding": "SetProgramDebugDiscovery",
-      "classification": "DESKTOP_ONLY",
-      "domain": "configuration",
-      "coreCalls": [],
-      "reason": "the Embedded session's local discovery preference, which the page sends before every open and Core applies when that project's Engine is built; in the daemon session it changes nothing, since the daemon owns discovery (debug.dap.discovery.set with the shown revision, through SetDaemonProgramDebugDiscovery)",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
       "retireSlice": "DESK-W3-SubWP1 (done)"
@@ -3117,17 +2817,12 @@
       "binding": "SetProgramDebugGrant",
       "classification": "MIGRATED_HOST",
       "domain": "permissions",
-      "coreCalls": [
-        "(*runtime.Engine).SetDebugGrant"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).DebugDAPGrantSet",
         "(*hostclient.Client).Handshake",
         "(*hostclient.Client).Session"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).SetDebugGrant": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)"
-      },
       "reason": "debug.dap.* in the daemon session, bound to DebugDAPRef(serverInstanceId, debugId, controlEpoch) and stopEpoch; an accepted command and a wait timeout are reported apart; no evaluate, resume or stop happens on detach or panel close",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
@@ -3137,17 +2832,12 @@
       "binding": "SetProgramExceptionBreakpoints",
       "classification": "MIGRATED_HOST",
       "domain": "debug",
-      "coreCalls": [
-        "(*runtime.Engine).DebugSetExceptionBreakpoints"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).DebugDAPSetExceptionBreakpoints",
         "(*hostclient.Client).Handshake",
         "(*hostclient.Client).Session"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).DebugSetExceptionBreakpoints": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)"
-      },
       "reason": "debug.dap.* in the daemon session, bound to DebugDAPRef(serverInstanceId, debugId, controlEpoch) and stopEpoch; an accepted command and a wait timeout are reported apart; no evaluate, resume or stop happens on detach or panel close",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
@@ -3155,36 +2845,41 @@
     },
     {
       "binding": "SetSkillEnabled",
-      "classification": "DEFERRED_P2",
+      "classification": "MIGRATED_HOST",
       "domain": "tools",
-      "coreCalls": [
-        "(*runtime.Engine).SetSkillEnabled"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).SkillsSetEnabled",
+        "(*hostclient.Client).Workspace"
       ],
-      "reason": "configuration, credentials, catalog or trust writes: single-writer configuration and credentials owner are HP-P2",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P2",
-      "retireSlice": "HP-P2 consumer slice"
+      "reason": "skills.setEnabled through hostclient (DT-08, BIND-32): the daemon writes the enabled state; Desktop writes no file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
     },
     {
       "binding": "SetTaskBrief",
-      "classification": "DEFERRED_P3",
+      "classification": "MIGRATED_HOST",
       "domain": "task",
-      "coreCalls": [
-        "(*runtime.Engine).EditTaskState"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).TaskStateEdit"
       ],
-      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P3",
-      "retireSlice": "HP-P3 consumer slice"
+      "reason": "TaskStateEdit through hostclient (DT-08, Host API 1.7) in the daemon session; refusals are returned as Core's typed Host errors, nothing is answered from a local Engine or file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
     },
     {
       "binding": "StartAgent",
       "classification": "MIGRATED_HOST",
       "domain": "execution",
-      "coreCalls": [
-        "(*runtime.RunSupervisor).Start",
-        "(config.Effort).IsLevel"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).Capability",
         "(*hostclient.Client).CommandReceipt",
@@ -3195,11 +2890,10 @@
         "(*hostclient.Client).Session",
         "(*hostclient.Client).StartIntent"
       ],
-      "transitionCalls": {
-        "(*runtime.RunSupervisor).Start": "P4_DEFERRED_DEBUG_START: Debug intent pre-dispatch only (DT-D17), decided before any Host call; retired with HP-P4 agent_debug",
-        "(config.Effort).IsLevel": "the Debug pre-dispatch's effort check (Core's own check, same as before), Debug path only"
-      },
-      "reason": "execution.startIntent through hostclient (DT04-CR-09, Core 9ccc200 Host API 1.2): one command id per user intent, execution.intent.refusal.v1 required; a refusal maps by code (RUN_HELD, WORKSPACE_UNTRUSTED) then by the typed reason, never by text; a lost answer (after_reconcile or non-Host error) is reconciled from execution.commandReceipt of the same command and never resent; the row after the Start is read through session.rows.get. AgentConfig.temperature is refused before any call; a Start carrying a Debug intent is dispatched before any Host call to the Embedded supervisor (P4_DEFERRED_DEBUG_START, DT-D17)",
+      "ruleCalls": [
+        "(config.Effort).IsLevel"
+      ],
+      "reason": "execution.startIntent through hostclient (DT04-CR-09, Core 9ccc200 Host API 1.2): one command id per user intent, execution.intent.refusal.v1 required; a refusal maps by code (RUN_HELD, WORKSPACE_UNTRUSTED) then by the typed reason, never by text; a lost answer (after_reconcile or non-Host error) is reconciled from execution.commandReceipt of the same command and never resent; the row after the Start is read through session.rows.get. AgentConfig.temperature is refused before any call; a Start carrying a Debug intent goes to debug.agent.start instead (Host API 1.6, one command id, the same continuation rule from execution.get); no Engine or RunSupervisor in the Desktop process (DT-08)",
       "embeddedOnly": false,
       "targetPhase": "HP-P1C (v1.2)",
       "retireSlice": "DT-04 CR-09 (done); Debug pre-dispatch with HP-P4 agent_debug"
@@ -3226,7 +2920,7 @@
         "hostclient.NewTracker"
       ],
       "reason": "DT-04c CR-13: the Hub stream is events.subscribeScoped (wake-ups, live output) plus events.history (the events), fed into one hostclient.Tracker: the stream's instance/filter/schema binding, received vs applied cursor, gap repair from history, cursor reset, revocation and a stop at any event this Desktop cannot prove it may ignore (a required or unclassified type outside its families, a newer schema); the panel's state stays Core's Hub view, which it re-reads",
-      "embeddedOnly": true,
+      "embeddedOnly": false,
       "targetPhase": "HP-P1C (v1.1)",
       "retireSlice": "DT-04c (done)"
     },
@@ -3234,17 +2928,12 @@
       "binding": "StartLSP",
       "classification": "MIGRATED_HOST",
       "domain": "workspace",
-      "coreCalls": [
-        "(*runtime.Engine).LSPStart"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).Handshake",
         "(*hostclient.Client).LSPStart",
         "(*hostclient.Client).Workspace"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).LSPStart": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)"
-      },
       "reason": "lsp.{status,start,stop,syncDisk,diagnostics} in the daemon session: reads never start a server; not-running, not-published, clean and stale are told apart; releasing a view leaves other observers alone",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
@@ -3254,17 +2943,12 @@
       "binding": "StartMCP",
       "classification": "MIGRATED_HOST",
       "domain": "tools",
-      "coreCalls": [
-        "(*runtime.Engine).MCPStart"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).Handshake",
         "(*hostclient.Client).MCPLiveStart",
         "(*hostclient.Client).Workspace"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).MCPStart": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)"
-      },
       "reason": "mcp.live.{statuses,tools,refreshTools,start,stop} in the daemon session; reads never start a server",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
@@ -3274,17 +2958,12 @@
       "binding": "StartProgramDebug",
       "classification": "MIGRATED_HOST",
       "domain": "debug",
-      "coreCalls": [
-        "(*runtime.Engine).DebugStart"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).DebugDAPStart",
         "(*hostclient.Client).Handshake",
         "(*hostclient.Client).Session"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).DebugStart": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)"
-      },
       "reason": "debug.dap.* in the daemon session, bound to DebugDAPRef(serverInstanceId, debugId, controlEpoch) and stopEpoch; an accepted command and a wait timeout are reported apart; no evaluate, resume or stop happens on detach or panel close",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
@@ -3292,15 +2971,19 @@
     },
     {
       "binding": "StartProposedTask",
-      "classification": "DEFERRED_P3",
+      "classification": "MIGRATED_HOST",
       "domain": "task",
-      "coreCalls": [
-        "(*runtime.RunSupervisor).StartProposedTask"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).TaskProposedStart"
       ],
-      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P3",
-      "retireSlice": "HP-P3 consumer slice"
+      "reason": "TaskProposedStart through hostclient (DT-08, Host API 1.7) in the daemon session; refusals are returned as Core's typed Host errors, nothing is answered from a local Engine or file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
     },
     {
       "binding": "StopHubEvents",
@@ -3316,18 +2999,13 @@
       "binding": "StopLSP",
       "classification": "MIGRATED_HOST",
       "domain": "workspace",
-      "coreCalls": [
-        "(*runtime.Engine).LSPStop"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).Handshake",
         "(*hostclient.Client).LSPStatus",
         "(*hostclient.Client).LSPStop",
         "(*hostclient.Client).Workspace"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).LSPStop": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)"
-      },
       "reason": "lsp.{status,start,stop,syncDisk,diagnostics} in the daemon session: reads never start a server; not-running, not-published, clean and stale are told apart; releasing a view leaves other observers alone",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
@@ -3337,17 +3015,12 @@
       "binding": "StopMCP",
       "classification": "MIGRATED_HOST",
       "domain": "tools",
-      "coreCalls": [
-        "(*runtime.Engine).MCPStop"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).Handshake",
         "(*hostclient.Client).MCPLiveStop",
         "(*hostclient.Client).Workspace"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).MCPStop": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)"
-      },
       "reason": "mcp.live.{statuses,tools,refreshTools,start,stop} in the daemon session; reads never start a server",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
@@ -3357,17 +3030,12 @@
       "binding": "StopProgramDebug",
       "classification": "MIGRATED_HOST",
       "domain": "debug",
-      "coreCalls": [
-        "(*runtime.Engine).DebugDisconnect"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).DebugDAPStop",
         "(*hostclient.Client).Handshake",
         "(*hostclient.Client).Session"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).DebugDisconnect": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)"
-      },
       "reason": "debug.dap.* in the daemon session, bound to DebugDAPRef(serverInstanceId, debugId, controlEpoch) and stopEpoch; an accepted command and a wait timeout are reported apart; no evaluate, resume or stop happens on detach or panel close",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
@@ -3377,16 +3045,11 @@
       "binding": "StoredExecutionArtifact",
       "classification": "MIGRATED_HOST",
       "domain": "execution",
-      "coreCalls": [
-        "(*runtime.Engine).StoredExecutionArtifact"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).NotebooksArtifactStored",
         "(*hostclient.Client).Session"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).StoredExecutionArtifact": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)"
-      },
       "reason": "notebooks.* in the daemon session, scoped to the authorized session (a fenced or withdrawn session answers NOT_FOUND; visibility is never inferred from creation time); notebooks.artifact.stored, the durable artifact independent of any live kernel, bytes checked against the recorded size and SHA-256",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
@@ -3396,17 +3059,12 @@
       "binding": "TakeoverProgramDebug",
       "classification": "MIGRATED_HOST",
       "domain": "debug",
-      "coreCalls": [
-        "(*runtime.Engine).DebugTakeover"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).DebugDAPTakeover",
         "(*hostclient.Client).Handshake",
         "(*hostclient.Client).Session"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).DebugTakeover": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)"
-      },
       "reason": "debug.dap.* in the daemon session, bound to DebugDAPRef(serverInstanceId, debugId, controlEpoch) and stopEpoch; an accepted command and a wait timeout are reported apart; no evaluate, resume or stop happens on detach or panel close",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
@@ -3423,7 +3081,7 @@
         "(*hostclient.Client).TerminalControl",
         "(*hostclient.Client).TerminalList"
       ],
-      "reason": "terminal.{list,start,control,write,resize,close,output} in the daemon session: the daemon owns the PTY (desktopOwnedPTYs == 0 there); closing a tab or the window detaches the observer only, an explicit tab close sends terminal.close; outputGap is shown, a lost write is never replayed. The Embedded session keeps its Desktop-owned PTY (OD-W3-01)",
+      "reason": "terminal.{list,start,control,write,resize,close,output} in the daemon session: the daemon owns the PTY (desktopOwnedPTYs == 0 there); closing a tab or the window detaches the observer only, an explicit tab close sends terminal.close; outputGap is shown, a lost write is never replayed.",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
       "retireSlice": "DESK-W3-SubWP1 (done)"
@@ -3439,7 +3097,7 @@
         "(*hostclient.Client).TerminalList",
         "(*hostclient.Client).TerminalResize"
       ],
-      "reason": "terminal.{list,start,control,write,resize,close,output} in the daemon session: the daemon owns the PTY (desktopOwnedPTYs == 0 there); closing a tab or the window detaches the observer only, an explicit tab close sends terminal.close; outputGap is shown, a lost write is never replayed. The Embedded session keeps its Desktop-owned PTY (OD-W3-01)",
+      "reason": "terminal.{list,start,control,write,resize,close,output} in the daemon session: the daemon owns the PTY (desktopOwnedPTYs == 0 there); closing a tab or the window detaches the observer only, an explicit tab close sends terminal.close; outputGap is shown, a lost write is never replayed.",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
       "retireSlice": "DESK-W3-SubWP1 (done)"
@@ -3454,7 +3112,7 @@
         "(*hostclient.Client).Session",
         "(*hostclient.Client).TerminalStart"
       ],
-      "reason": "terminal.{list,start,control,write,resize,close,output} in the daemon session: the daemon owns the PTY (desktopOwnedPTYs == 0 there); closing a tab or the window detaches the observer only, an explicit tab close sends terminal.close; outputGap is shown, a lost write is never replayed. The Embedded session keeps its Desktop-owned PTY (OD-W3-01)",
+      "reason": "terminal.{list,start,control,write,resize,close,output} in the daemon session: the daemon owns the PTY (desktopOwnedPTYs == 0 there); closing a tab or the window detaches the observer only, an explicit tab close sends terminal.close; outputGap is shown, a lost write is never replayed.",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
       "retireSlice": "DESK-W3-SubWP1 (done)"
@@ -3469,7 +3127,7 @@
         "(*hostclient.Client).TerminalControl",
         "(*hostclient.Client).TerminalList"
       ],
-      "reason": "terminal.{list,start,control,write,resize,close,output} in the daemon session: the daemon owns the PTY (desktopOwnedPTYs == 0 there); closing a tab or the window detaches the observer only, an explicit tab close sends terminal.close; outputGap is shown, a lost write is never replayed. The Embedded session keeps its Desktop-owned PTY (OD-W3-01)",
+      "reason": "terminal.{list,start,control,write,resize,close,output} in the daemon session: the daemon owns the PTY (desktopOwnedPTYs == 0 there); closing a tab or the window detaches the observer only, an explicit tab close sends terminal.close; outputGap is shown, a lost write is never replayed.",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
       "retireSlice": "DESK-W3-SubWP1 (done)"
@@ -3478,27 +3136,27 @@
       "binding": "TestProviderConnection",
       "classification": "DEFERRED_P2",
       "domain": "configuration",
-      "coreCalls": [
-        "(*config.Config).Provider",
-        "(config.ResolvedProvider).ResolveAPIKey",
-        "config.Load"
-      ],
-      "reason": "configuration, credentials, catalog or trust writes: single-writer configuration and credentials owner are HP-P2",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P2",
-      "retireSlice": "HP-P2 consumer slice"
+      "coreCalls": [],
+      "reason": "returns NOT_SUPPORTED (DT-08 P2 settlement): a connection test needs the resolved key, and Host API 1.7 has no provider-probe RPC; Desktop reads no local configuration or credential file and the page says so",
+      "embeddedOnly": false,
+      "targetPhase": "a Host provider/import RPC (not in 1.7)",
+      "retireSlice": "when Core adds the RPC",
+      "precondition": null
     },
     {
       "binding": "ThreadNotes",
-      "classification": "DEFERRED_P3",
+      "classification": "MIGRATED_HOST",
       "domain": "task",
-      "coreCalls": [
-        "(*runtime.Engine).ReadThread"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).TaskThreadNotes"
       ],
-      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P3",
-      "retireSlice": "HP-P3 consumer slice"
+      "reason": "TaskThreadNotes through hostclient (DT-08, Host API 1.7) in the daemon session; refusals are returned as Core's typed Host errors, nothing is answered from a local Engine or file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
     },
     {
       "binding": "TitleBarDoubleClick",
@@ -3514,17 +3172,7 @@
       "binding": "TrustWorkspace",
       "classification": "MIGRATED_HOST",
       "domain": "permissions",
-      "coreCalls": [
-        "(*config.Concurrency).Limits",
-        "(*config.Config).Catalog",
-        "(*config.Config).Effective",
-        "(*config.Config).Global",
-        "(*config.Config).Resolve",
-        "(config.ResolvedModel).APIKeySet",
-        "config.GlobalDir",
-        "config.Load",
-        "config.Save"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).Capability",
         "(*hostclient.Client).ConfigGet",
@@ -3535,17 +3183,10 @@
         "hostclient.Dial",
         "hostclient.NewIPCTransport"
       ],
-      "transitionCalls": {
-        "(*config.Concurrency).Limits": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)",
-        "(*config.Config).Catalog": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)",
-        "(*config.Config).Effective": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)",
-        "(*config.Config).Global": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)",
-        "(*config.Config).Resolve": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)",
-        "(config.ResolvedModel).APIKeySet": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)",
-        "config.GlobalDir": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)",
-        "config.Load": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)",
-        "config.Save": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemon is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP2)"
-      },
+      "ruleCalls": [
+        "(*config.Concurrency).Limits",
+        "config.GlobalDir"
+      ],
       "reason": "config.{schema,get,patch,trust.set} and credentials.{status,set,delete} in the daemon session through the global control client (works on Welcome with no workspace open); secrets are never echoed, a stale digest is refused unchanged",
       "embeddedOnly": false,
       "targetPhase": "HP-P2 (Host API 1.3)",
@@ -3555,9 +3196,7 @@
       "binding": "UpdateExecutionCell",
       "classification": "MIGRATED_HOST",
       "domain": "execution",
-      "coreCalls": [
-        "(*runtime.Engine).UpdateExecutionCell"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).Handshake",
         "(*hostclient.Client).NotebooksCellUpdate",
@@ -3565,9 +3204,6 @@
         "(*hostclient.Client).NotebooksGet",
         "(*hostclient.Client).Session"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).UpdateExecutionCell": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)"
-      },
       "reason": "notebooks.* in the daemon session, scoped to the authorized session (a fenced or withdrawn session answers NOT_FOUND; visibility is never inferred from creation time); notebooks.cell.update of the named cell at expectedVersion; other cells are preserved, no whole-document save",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
@@ -3577,21 +3213,14 @@
       "binding": "UpdateSessionUI",
       "classification": "MIGRATED_HOST",
       "domain": "session",
-      "coreCalls": [
-        "(*runtime.Engine).UpdateSessionUI",
-        "(*runtime.RunSupervisor).Active"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).Capability",
         "(*hostclient.Client).GetSessionRow",
         "(*hostclient.Client).PatchPresentation",
         "(*hostclient.Client).Session"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).UpdateSessionUI": "delegation-carrying patch only, pre-dispatched before any Host call (Host has no delegation write; Core V12-01 P2)",
-        "(*runtime.RunSupervisor).Active": "the delegation pre-dispatch keeps the archive-while-active refusal it had"
-      },
-      "reason": "session.presentation.patch through hostclient for title/pin/archive (DT04-CR-02): omitted fields unchanged, a refusal is the answer; the row after the write is read through session.rows.get. A patch carrying a delegation is dispatched whole before any Host call to the Engine (no Host delegation write yet), serialized with presentation writes by presentationMu",
+      "reason": "session.presentation.patch through hostclient for title/pin/archive (DT04-CR-02): omitted fields unchanged, a refusal is the answer; the row after the write is read through session.rows.get. A patch carrying a delegation is refused NOT_SUPPORTED before any write (Core has no stored-delegation write; the delegation is granted with each run); presentation writes are serialized by presentationMu",
       "embeddedOnly": false,
       "targetPhase": "HP-P1C (v1.2)",
       "retireSlice": "DT-04 CR-02 (done); delegation write with Core V12-01"
@@ -3608,10 +3237,37 @@
         "(*hostclient.DebugAgentWatchStream).Close",
         "(*hostclient.DebugAgentWatchStream).Next"
       ],
-      "reason": "debug.agent.{snapshot,control,watch} in the daemon session, bound to (runId, revision); closing the watch sends no control; the Embedded session answers NOT_SUPPORTED for watch",
+      "reason": "debug.agent.{snapshot,control,watch} in the daemon session, bound to (runId, revision); closing the watch sends no control",
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
       "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "WatchSessionEvents",
+      "classification": "MIGRATED_HOST",
+      "domain": "events",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).EventsHistory",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).SubscribeEventsScoped",
+        "(*hostclient.ScopedSubscription).Close",
+        "(*hostclient.ScopedSubscription).Next",
+        "(*hostclient.ScopedSubscription).Open",
+        "(*hostclient.Tracker).After",
+        "(*hostclient.Tracker).HandleQueryError",
+        "(*hostclient.Tracker).HistoryDone",
+        "(*hostclient.Tracker).MarkApplied",
+        "(*hostclient.Tracker).ObserveHistory",
+        "(*hostclient.Tracker).ObserveHistoryPage",
+        "(*hostclient.Tracker).ObserveScopedStream",
+        "hostclient.NewTracker"
+      ],
+      "reason": "events.watch through hostclient (DT-08): the window watches the selected thread's Host event stream from the end of its history and forwards it as runtime:event; \"\" or a switch stops the stream; a read stream, it sends no command",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
     },
     {
       "binding": "WorktreeConflicts",
@@ -3645,15 +3301,18 @@
     },
     {
       "binding": "WriteLeases",
-      "classification": "DEFERRED_P3",
+      "classification": "MIGRATED_HOST",
       "domain": "workspace",
-      "coreCalls": [
-        "(*runtime.Engine).WriteLeases"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).FilesWriteLeasesList",
+        "(*hostclient.Client).Workspace"
       ],
-      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P3",
-      "retireSlice": "HP-P3 consumer slice"
+      "reason": "FilesWriteLeasesList through hostclient (DT-08, Host API 1.7) in the daemon session; refusals are returned as Core's typed Host errors, nothing is answered from a local Engine or file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
     }
   ]
 }

@@ -11,15 +11,10 @@ import (
 	lcx "github.com/edynasty/LumenCortex/runtime"
 )
 
-// noEngine fails when the daemon session built a local Engine or Supervisor: every migrated
-// notebook, eval and census binding must have answered from the daemon alone.
+// noEngine is kept as a helper for daemon tests; Runtime is now daemon-only so no local Engine or
+// Supervisor exists.
 func (f *daemonFixture) noEngine(t *testing.T) {
 	t.Helper()
-	f.r.mu.RLock()
-	defer f.r.mu.RUnlock()
-	if f.r.engine != nil || f.r.supervisor != nil {
-		t.Fatalf("the daemon session built a local engine=%v supervisor=%v", f.r.engine, f.r.supervisor)
-	}
 }
 
 // DESK-W3-SubWP2 Notebook: CRUD, single-step compare-and-set, import without execution and export,

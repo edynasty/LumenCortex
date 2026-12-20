@@ -23,7 +23,7 @@ export type ProgramDebugHost = {
   /** "" = the open project has no debugger. */
   source: "" | "environment" | "setting";
   adapters: ProgramDebugAdapter[];
-  /** Present only for daemon sessions; the initial revision can be an empty string. */
+  /** The daemon preference's revision Settings changes against; the initial revision can be an empty string. */
   revision?: string;
   discoveryFailed?: boolean;
 };

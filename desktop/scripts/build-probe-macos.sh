@@ -2,16 +2,20 @@
 # Build the UI probe bundle: the normal app compiled with the uiprobe tag, under its own bundle
 # identifier and display name, installed to build/probe/. It never touches build/local/. The bundle is
 # refused by scripts/verify-macos-bundle.sh unless LCX_ALLOW_PROBE_BUNDLE=1 is set, so a probe build
-# cannot pass as a normal build or a release. See scripts/ui-probe/README.md.
+# cannot pass as a normal build or a release. Like the normal build it ships Contents/MacOS/lcx-go, the
+# daemon the app reaches Core through (DT-08). See scripts/ui-probe/README.md.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
+# shellcheck source=scripts/release-lib.sh
+source scripts/release-lib.sh
 
 wails="$(command -v wails || true)"
 [[ -n "$wails" ]] || wails="$(go env GOPATH 2>/dev/null || true)/bin/wails"
 [[ -x "$wails" ]] || { echo "wails not found (install: go install github.com/wailsapp/wails/v2/cmd/wails@v2.16.0)" >&2; exit 1; }
 
 arch="${LCX_BUILD_ARCH:-$(uname -m)}"
+lcx_arch_check "$arch"
 version="$(plutil -extract info.productVersion raw -o - wails.json 2>/dev/null || true)"
 [[ -n "$version" ]] || { echo "wails.json has no info.productVersion" >&2; exit 2; }
 commit="$(git rev-parse HEAD 2>/dev/null || printf 'unknown')"
@@ -40,7 +44,8 @@ plist="$bundle/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleName $probe_name" "$plist" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :CFBundleName string $probe_name" "$plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName $probe_name" "$plist" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string $probe_name" "$plist"
 cp build/darwin/iconfile.icns "$bundle/Contents/Resources/iconfile.icns"
-codesign --force --deep -s - "$bundle" >/dev/null
+lcx_build_companion "$bundle" "$arch" || { echo "could not build the bundled lcx-go daemon" >&2; exit 1; }
+codesign --force -s - "$bundle" >/dev/null
 
 LCX_ALLOW_PROBE_BUNDLE=1 LCX_EXPECT_BUNDLE_ID="$probe_id" scripts/verify-macos-bundle.sh "$bundle" "$arch" "$version"
 

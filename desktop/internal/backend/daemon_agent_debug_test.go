@@ -25,15 +25,6 @@ func TestDebugContinueFlag(t *testing.T) {
 	}
 }
 
-// The Embedded session has no debug.agent.watch: the page is told so and stops, without an error.
-func TestWatchAgentDebugEmbeddedUnavailable(t *testing.T) {
-	t.Setenv(DesktopHostEnv, "")
-	batch, err := New().WatchAgentDebug(t.Context(), "s1", "r1", "")
-	if err != nil || !batch.Unavailable || len(batch.Items) != 0 {
-		t.Fatalf("embedded watch: %+v %v", batch, err)
-	}
-}
-
 // DESK-W3 C07/C29/C75 against the pinned daemon: a debug start the Host refuses is the answer (no
 // ordinary run, no Embedded Engine), and snapshot/watch refusals reach the page unchanged.
 func TestDaemonAgentDebugRefusalsPassThrough(t *testing.T) {
@@ -72,8 +63,5 @@ func TestDaemonAgentDebugRefusalsPassThrough(t *testing.T) {
 	run, rerr := h.client.GetExecution(ctx, session.ID)
 	if rerr != nil || run.RunID != "" {
 		t.Fatalf("a refused debug start left a run: %+v %v (start: %v)", run, rerr, err)
-	}
-	if f.r.engine != nil || f.r.supervisor != nil {
-		t.Fatal("daemon debug refusal created an Embedded Engine or supervisor")
 	}
 }

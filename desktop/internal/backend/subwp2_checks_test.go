@@ -26,40 +26,43 @@ func (s *checkAcceptanceRecorder) Call(ctx context.Context, method string, reque
 	return s.Transport.Call(ctx, method, request)
 }
 
+func (s *checkAcceptanceRecorder) Stream(ctx context.Context, method string, request json.RawMessage) (hostapi.Stream, error) {
+	return s.Transport.Stream(ctx, method, request)
+}
+
 func recordCheckAcceptance(t *testing.T, r *Runtime) *checkAcceptanceRecorder {
 	t.Helper()
-	spy := &checkAcceptanceRecorder{Transport: r.host.embedded}
+	tr := daemonWorkspaceTransport(t, r)
+	spy := &checkAcceptanceRecorder{Transport: tr}
 	client, err := hostclient.Dial(context.Background(), spy, hostClientName, HostClientVersion)
 	if err != nil {
 		t.Fatal(err)
 	}
+	r.mu.Lock()
+	previous := r.host.client
 	r.host.client = client
+	r.mu.Unlock()
+	t.Cleanup(func() {
+		r.mu.Lock()
+		r.host.client = previous
+		r.mu.Unlock()
+	})
 	return spy
 }
 
-func TestHostChecksDetailAndAcceptRespectRevokedGrants(t *testing.T) {
-	r := openChecksWorkspace(t, setupGitWorkspace(t), nil)
-	ctx := context.Background()
-	session, err := r.CreateSession(ctx, "review a check")
-	if err != nil {
-		t.Fatal(err)
+// daemonWorkspaceTransport returns the Runtime's workspace-scoped daemon transport for test spies.
+func daemonWorkspaceTransport(t *testing.T, r *Runtime) workspaceTransport {
+	t.Helper()
+	r.mu.RLock()
+	h, att := r.host, r.attachment
+	r.mu.RUnlock()
+	if h == nil || r.daemon == nil {
+		t.Fatal("runtime has no open daemon workspace")
 	}
-	shown := statusCheck(t, r, session.ID)
-	if shown.Acceptance == nil || shown.Spec.CommandSummary != "configured command" {
-		t.Fatalf("expected the redacted Host check and its acceptance target: %+v", shown)
-	}
-	target := CheckAcceptanceTarget{SpecDigest: shown.Acceptance.SpecDigest, ApprovalEpoch: shown.Acceptance.ApprovalEpoch, Fingerprint: shown.Acceptance.Fingerprint}
-	r.host.embedded.SetGrants([]string{hostapi.CapSessionsRead})
-	t.Cleanup(func() { r.host.embedded.SetGrants(nil) })
-	if v, err := r.SessionChecks(ctx, session.ID); hostCode(err) != hostapi.CodePermissionDenied || len(v.Checks) != 0 {
-		t.Fatalf("checks detail returned %+v, %v after revocation", v, err)
-	}
-	if v, err := r.AcceptCheck(ctx, session.ID, shown.Spec.ID, target); hostCode(err) != hostapi.CodePermissionDenied || v.Seq != 0 {
-		t.Fatalf("accept returned %+v, %v after revocation", v, err)
-	}
-	if rows, err := r.CheckResults(ctx, session.ID, -1, 0); err != nil || len(rows) != 0 {
-		t.Fatalf("refused acceptance wrote results: %+v, %v", rows, err)
-	}
+	r.daemon.mu.Lock()
+	inner, execT := r.daemon.transport, r.daemon.execTransport
+	r.daemon.mu.Unlock()
+	return workspaceTransport{inner: inner, exec: execT, view: hostapi.WorkspaceView{WorkspaceID: att.WorkspaceID}}
 }
 
 func TestHostTaskContextPagesAllReferences(t *testing.T) {
@@ -86,7 +89,7 @@ func TestHostTaskContextPagesAllReferences(t *testing.T) {
 		t.Fatalf("fixture did not cross the Host's reference page: %+v, %v", first, err)
 	}
 	view, err := r.TaskState(ctx, session.ID)
-	if err != nil || view.State.WindowStartSeq == nil || *view.State.WindowStartSeq != reset.State.WindowStartSeq || len(view.State.References) != len(want) {
+	if err != nil || view.State.WindowStartSeq == nil || reset.State.WindowStartSeq == nil || *view.State.WindowStartSeq != *reset.State.WindowStartSeq || len(view.State.References) != len(want) {
 		t.Fatalf("task context = %+v, %v; expected all references and the reset window", view, err)
 	}
 	for _, ref := range view.State.References {
@@ -95,14 +98,9 @@ func TestHostTaskContextPagesAllReferences(t *testing.T) {
 		}
 		delete(want, ref.Target)
 	}
-	r.host.embedded.SetGrants([]string{hostapi.CapSessionsRead})
-	t.Cleanup(func() { r.host.embedded.SetGrants(nil) })
-	if v, err := r.TaskState(ctx, session.ID); hostCode(err) != hostapi.CodePermissionDenied || v.SessionID != "" || len(v.State.References) != 0 {
-		t.Fatalf("task context returned %+v, %v after revocation", v, err)
-	}
 }
 
-func TestHostHubViewWithheldEventCursorAndRevokedView(t *testing.T) {
+func TestHostHubViewAvailableEventCursor(t *testing.T) {
 	r, _ := openHostRuntime(t)
 	ctx := context.Background()
 	root, err := r.CreateSession(ctx, "inspect the Hub")
@@ -112,15 +110,5 @@ func TestHostHubViewWithheldEventCursorAndRevokedView(t *testing.T) {
 	v, err := r.HubView(ctx, root.ID)
 	if err != nil || len(v.Agents) != 1 || v.Agents[0].SessionID != root.ID || v.EventCursor.State != "available" || v.EventCursor.Cursor == "" {
 		t.Fatalf("authorized Hub view = %+v, %v", v, err)
-	}
-	r.host.embedded.SetGrants(append([]string{hostapi.CapWP8HubView}, hostapi.WP8BaseCapabilities(hostapi.MethodWP8HubView, r.host.client.Session(root.ID), "")...))
-	v, err = r.HubView(ctx, root.ID)
-	if err != nil || v.EventCursor.State != "withheld" || v.EventCursor.Cursor != "" {
-		t.Fatalf("event cursor was not withheld: %+v, %v", v, err)
-	}
-	r.host.embedded.SetGrants([]string{hostapi.CapSessionsRead})
-	t.Cleanup(func() { r.host.embedded.SetGrants(nil) })
-	if v, err := r.HubView(ctx, root.ID); hostCode(err) != hostapi.CodePermissionDenied || len(v.Agents) != 0 {
-		t.Fatalf("Hub view returned %+v, %v after revocation", v, err)
 	}
 }

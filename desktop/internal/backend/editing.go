@@ -4,30 +4,11 @@ import (
 	"context"
 
 	"github.com/edynasty/LumenCortex/hostapi"
-	lcx "github.com/edynasty/LumenCortex/runtime"
 )
 
 // Editing is Core's: the revision store, the diff and the write leases all live there. This adapter
 // exposes the host-side view the Desktop inspector shows; the live edit.* events reach the page as the
 // runtime events they are, and the page projects them.
-
-type WriteLease = lcx.WriteLease
-
-// WriteLeases lists the active leases of the workspace, expired ones already dropped.
-func (r *Runtime) WriteLeases(ctx context.Context) ([]WriteLease, error) {
-	e, err := r.currentEngine()
-	if err != nil {
-		return nil, err
-	}
-	leases, err := e.WriteLeases(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if leases == nil {
-		leases = []WriteLease{}
-	}
-	return leases, nil
-}
 
 // ReleaseWriteLeaseRequest names the lease issued by the Host and its checkout scope.
 // An empty SessionID selects workspace scope.

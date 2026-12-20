@@ -56,16 +56,16 @@ func isolatedApp(t *testing.T, catalog string, env map[string]string) *App {
 	if err := os.WriteFile(path, []byte(catalog), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	app := NewApp()
+	app := newTestApp(t)
 	app.ctx = context.Background()
 	// Wails' EventsEmit needs the lifecycle context, which a test does not have: events are recorded
 	// instead of emitted.
 	app.emitHubEvent = func(context.Context, backend.HubEventNotice) {}
-	app.emitRuntimeEvent = func(context.Context, backend.Event, uint64) {}
 	t.Cleanup(func() { _ = app.backend.Close() })
 	if _, err := app.backend.OpenWorkspace(context.Background(), t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
+	trust(t, app)
 	return app
 }
 
@@ -183,25 +183,24 @@ func evalApp(t *testing.T) (*App, string, backend.EvalKernel) {
 }
 
 // TestKernelConsoleCellIsBoundedByCoreNotTheCall runs a cell longer than the binding's 10s inspection
-// timeout and well inside the kernel's wall budget: it completes and the kernel keeps its state.
+// timeout and well inside Core's default kernel wall budget: it completes and the kernel keeps its state.
 func TestKernelConsoleCellIsBoundedByCoreNotTheCall(t *testing.T) {
+	// The daemon's kernel view carries no budget; Core's default wall budget is well over the cell's 11s.
 	app, sessionID, kernel := evalApp(t)
-	if kernel.Budget.WallSeconds < 30 {
-		t.Fatalf("kernel wall budget %vs leaves no room for the cell", kernel.Budget.WallSeconds)
-	}
 	if _, err := app.ExecuteEvalKernel(sessionID, kernel.ID, "x = 41", nil, 0); err != nil {
 		t.Fatal(err)
 	}
 	started := time.Now()
 	result, err := app.ExecuteEvalKernel(sessionID, kernel.ID, "import time\ntime.sleep(11)\nx += 1\nprint(x)", nil, 0)
 	if err != nil || result.Status != "completed" || result.Lost || strings.TrimSpace(result.Stdout) != "42" {
-		t.Fatalf("an 11s cell inside a %vs wall budget ended after %s: err=%v status=%q state=%q error=%q stdout=%q",
-			kernel.Budget.WallSeconds, time.Since(started).Round(time.Millisecond), err, result.Status, result.StateStatus, result.Error, result.Stdout)
+		t.Fatalf("an 11s cell ended after %s: err=%v status=%q state=%q error=%q stdout=%q",
+			time.Since(started).Round(time.Millisecond), err, result.Status, result.StateStatus, result.Error, result.Stdout)
 	}
 }
 
-// TestKernelConsoleCellStopsAtShutdown keeps the app-close contract: a cell running through the binding is
-// stopped when the app shuts down, not left to its wall budget.
+// TestKernelConsoleCellStopsAtShutdown keeps the app-close contract: a cell's binding call returns when
+// the app shuts down instead of holding the closing app for the cell's wall budget (the kernel is the
+// daemon's, LIFE-02).
 func TestKernelConsoleCellStopsAtShutdown(t *testing.T) {
 	app, sessionID, kernel := evalApp(t)
 	type outcome struct {

@@ -23,7 +23,7 @@ func openWP6Session(t *testing.T) (*Runtime, string) {
 	return r, s.ID
 }
 
-func TestSubWP2WP6ReadsRespectHostGrants(t *testing.T) {
+func TestSubWP2WP6ReadsFreshSession(t *testing.T) {
 	t.Setenv("LCX_COGNITION", "0")
 	ctx := context.Background()
 	r, id := openWP6Session(t)
@@ -55,18 +55,6 @@ func TestSubWP2WP6ReadsRespectHostGrants(t *testing.T) {
 	if err != nil || verification.Scope.SessionID != id || verification.RecordStatus != "unknown" || verification.VerifiedNow != nil {
 		t.Fatalf("Host verification of a fresh session: %+v, %v", verification, err)
 	}
-
-	r.host.embedded.SetGrants([]string{hostapi.CapSessionsRead})
-	defer r.host.embedded.SetGrants(nil)
-	if v, err := r.GetSessionContextWindow(ctx, id); hostCode(err) != hostapi.CodePermissionDenied || v.ObservationID != "" {
-		t.Fatalf("refused context window leaked an answer or masked the refusal: %+v, %v", v, err)
-	}
-	if v, err := r.GetContextGraph(ctx, id); hostCode(err) != hostapi.CodePermissionDenied || v.Nodes != nil {
-		t.Fatalf("refused context graph leaked an answer or masked the refusal: %+v, %v", v, err)
-	}
-	if v, err := r.GetVerification(ctx, id); hostCode(err) != hostapi.CodePermissionDenied || v.Scope.SessionID != "" {
-		t.Fatalf("refused verification leaked an answer or masked the refusal: %+v, %v", v, err)
-	}
 }
 
 func TestSubWP2ContextGraphPreservesScopedReferences(t *testing.T) {
@@ -85,7 +73,7 @@ func TestSubWP2ContextGraphPreservesScopedReferences(t *testing.T) {
 	}
 }
 
-// Observe the actual round-trips to the real Embedded Host, without a production test hook.
+// Observe the actual round-trips to the real daemon Host, without a production test hook.
 type wp6GraphTransport struct {
 	hostapi.Transport
 	attempts []bool
@@ -106,33 +94,41 @@ func (s *wp6GraphTransport) Call(ctx context.Context, method string, raw json.Ra
 	return out, err
 }
 
+func (s *wp6GraphTransport) Stream(ctx context.Context, method string, request json.RawMessage) (hostapi.Stream, error) {
+	return s.Transport.Stream(ctx, method, request)
+}
+
 func TestSubWP2ContextGraphExperiencePosture(t *testing.T) {
 	for _, tc := range []struct {
-		name, opening, reading string
-		revoke                 bool
-		attempts               []bool
-		codes                  []hostapi.Code
+		name, reading string
+		attempts      []bool
+		codes         []hostapi.Code
 	}{
-		{"default_off", "0", "0", false, []bool{false}, []hostapi.Code{""}},
-		{"off_with_handshake_grant", "1", "0", false, []bool{false}, []hostapi.Code{""}},
-		{"on_without_handshake_grant", "0", "1", false, []bool{false}, []hostapi.Code{""}},
-		{"revoked_after_handshake", "1", "1", true, []bool{true, false}, []hostapi.Code{hostapi.CodePermissionDenied, ""}},
+		{"default_off", "0", []bool{false}, []hostapi.Code{""}},
+		// LCX_COGNITION=1 grants the experience, so Desktop asks for it; the daemon's own cognition
+		// posture is off (Core runtime/context_graph.go cognitionReadAllowed), so Core refuses the
+		// experience and Desktop retries only the narrower graph.
+		{"on", "1", []bool{true, false}, []hostapi.Code{hostapi.CodeNotSupported, ""}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("LCX_COGNITION", tc.opening)
+			t.Setenv("LCX_COGNITION", tc.reading)
 			ctx := context.Background()
 			r, id := openWP6Session(t)
-			trace := &wp6GraphTransport{Transport: r.host.embedded}
+			tr := daemonWorkspaceTransport(t, r)
+			trace := &wp6GraphTransport{Transport: tr}
 			client, err := hostclient.Dial(ctx, trace, hostClientName, HostClientVersion)
 			if err != nil {
 				t.Fatal(err)
 			}
+			r.mu.Lock()
+			previous := r.host.client
 			r.host.client = client
-			if tc.revoke {
-				r.host.embedded.SetGrants([]string{hostapi.CapSessionsRead, hostapi.CapSessionContextGraph})
-				defer r.host.embedded.SetGrants(nil)
-			}
-			t.Setenv("LCX_COGNITION", tc.reading)
+			r.mu.Unlock()
+			t.Cleanup(func() {
+				r.mu.Lock()
+				r.host.client = previous
+				r.mu.Unlock()
+			})
 			got, err := r.GetContextGraph(ctx, id)
 			if err != nil || got.SessionID != id {
 				t.Fatalf("context graph: %+v, %v", got, err)

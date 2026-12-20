@@ -174,19 +174,14 @@ type SessionPresentationResult struct {
 	ReadError string   `json:"readError,omitempty"`
 }
 
-// UpdateSessionUI writes a session's title, pin, archive or delegation preference (DT-04 CR-02).
+// UpdateSessionUI writes a session's title, pin or archive state (DT-04 CR-02) through
+// session.presentation.patch (MIGRATED_HOST, sessions.write.v1): an omitted field is unchanged,
+// archiving a session with an active run is RUN_HELD, and a refused patch writes nothing. The refusal
+// is the answer.
 //
-//   - Without a delegation the patch is session.presentation.patch (MIGRATED_HOST, sessions.write.v1):
-//     an omitted field is unchanged, archiving a session with an active run is RUN_HELD, and a refused
-//     patch writes nothing. The refusal is the answer.
-//   - A patch carrying a delegation is not a presentation patch and the Host has no write for it yet:
-//     before any Host call it goes whole to the Engine's UpdateSessionUI (the registered Embedded
-//     pre-dispatch, retired with the delegation write), never stripped and never retried there after a
-//     Host refusal.
-//
-// Both paths take presentationMu, so this process's presentation writers never interleave with the
-// Engine's whole-object read-modify-write (V12-01). That serializes Desktop's own writers only; another
-// process writing the same session through the Engine can still overwrite a field (Core V12-01, P2).
+// A delegation is a grant, not presentation state: the Host has no write for a stored one (the grant
+// travels with each Start), so a patch carrying it is refused NOT_SUPPORTED before any Host call and
+// nothing is written. presentationMu serializes this process's presentation writers.
 func (r *Runtime) UpdateSessionUI(ctx context.Context, sessionID string, patch SessionUIPatch) (SessionPresentationResult, error) {
 	r.presentationMu.Lock()
 	defer r.presentationMu.Unlock()
@@ -200,26 +195,23 @@ func (r *Runtime) UpdateSessionUI(ctx context.Context, sessionID string, patch S
 		return SessionPresentationResult{}, err
 	}
 	if patch.Delegation != nil {
-		if err := r.updateDelegationLocked(ctx, sessionID, patch); err != nil {
-			return SessionPresentationResult{}, err
-		}
-	} else {
-		if err := h.supported(hostapi.CapSessionsWrite); err != nil {
-			return SessionPresentationResult{}, err
-		}
-		if _, err := h.client.PatchPresentation(ctx, hostapi.UpdateSessionUIRequest{
-			Scope: h.client.Session(sessionID), Title: patch.Title, Pinned: patch.Pinned, Archived: patch.Archived,
-		}); err != nil {
-			// A run holds the session: archiving it is the refusal the page already words (the Embedded
-			// path's ErrArchiveActive), any other patch the run-held one (HBS08-NEON-F05). Nothing was written.
-			if isHostCode(err, hostapi.CodeRunHeld) {
-				if patch.Archived != nil && *patch.Archived {
-					return SessionPresentationResult{}, fmt.Errorf("%w (%w)", ErrArchiveActive, err)
-				}
-				return SessionPresentationResult{}, fmt.Errorf("%w (%w)", ErrRunHeld, err)
+		return SessionPresentationResult{}, hostapi.NewError(hostapi.CodeNotSupported, "the thread's delegation is granted with each run; Core has no stored-delegation write")
+	}
+	if err := h.supported(hostapi.CapSessionsWrite); err != nil {
+		return SessionPresentationResult{}, err
+	}
+	if _, err := h.client.PatchPresentation(ctx, hostapi.UpdateSessionUIRequest{
+		Scope: h.client.Session(sessionID), Title: patch.Title, Pinned: patch.Pinned, Archived: patch.Archived,
+	}); err != nil {
+		// A run holds the session: archiving it is the refusal the page already words (ErrArchiveActive),
+		// any other patch the run-held one (HBS08-NEON-F05). Nothing was written.
+		if isHostCode(err, hostapi.CodeRunHeld) {
+			if patch.Archived != nil && *patch.Archived {
+				return SessionPresentationResult{}, fmt.Errorf("%w (%w)", ErrArchiveActive, err)
 			}
-			return SessionPresentationResult{}, err
+			return SessionPresentationResult{}, fmt.Errorf("%w (%w)", ErrRunHeld, err)
 		}
+		return SessionPresentationResult{}, err
 	}
 	result := SessionPresentationResult{SessionID: sessionID, Written: true}
 	row, err := h.sessionRow(ctx, sessionID)
@@ -229,17 +221,4 @@ func (r *Runtime) UpdateSessionUI(ctx context.Context, sessionID string, patch S
 	}
 	result.Session = &row
 	return result, nil
-}
-
-// updateDelegationLocked is the Embedded pre-dispatch of a patch carrying a delegation. The caller
-// holds presentationMu and r.mu (read).
-func (r *Runtime) updateDelegationLocked(ctx context.Context, sessionID string, patch SessionUIPatch) error {
-	if r.engine == nil {
-		return r.noEngineLocked()
-	}
-	if patch.Archived != nil && *patch.Archived && r.supervisor != nil && r.supervisor.Active(sessionID) {
-		return ErrArchiveActive
-	}
-	_, err := r.engine.UpdateSessionUI(ctx, sessionID, patch)
-	return err
 }

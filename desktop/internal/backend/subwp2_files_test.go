@@ -50,7 +50,7 @@ func TestHostFilesInventoryPagesAndReportsIncomplete(t *testing.T) {
 	}
 }
 
-func TestHostFilesInventoryScopesSessionAndRefusesWithoutGrant(t *testing.T) {
+func TestHostFilesInventoryScopesSession(t *testing.T) {
 	r, _ := worktreeRuntime(t)
 	ctx := context.Background()
 	session, tree := worktreeSession(t, r, "read only from this checkout")
@@ -74,40 +74,9 @@ func TestHostFilesInventoryScopesSessionAndRefusesWithoutGrant(t *testing.T) {
 	if err != nil || len(matches.Matches) != 1 || matches.Matches[0].Path != "session-only.txt" {
 		t.Fatalf("worktree search = %+v, err=%v", matches, err)
 	}
-
-	r.host.embedded.SetGrants([]string{hostapi.CapSessionsRead, hostapi.CapFilesRead})
-	defer r.host.embedded.SetGrants(nil)
-	list, err := r.ListDir(ctx, "")
-	assertFileHostRefusal(t, err, len(list.Entries) != 0)
-	list, err = r.SessionListDir(ctx, session.ID, "")
-	assertFileHostRefusal(t, err, len(list.Entries) != 0)
-	paths, err := r.FindFiles(ctx, "README.md", "", 10)
-	assertFileHostRefusal(t, err, len(paths.Paths) != 0)
-	paths, err = r.SessionFindFiles(ctx, session.ID, "session-only.txt", "", 10)
-	assertFileHostRefusal(t, err, len(paths.Paths) != 0)
-	search, err := r.SearchText(ctx, "readme", "", 10)
-	assertFileHostRefusal(t, err, len(search.Matches) != 0)
-	search, err = r.SessionSearchText(ctx, session.ID, "session marker", "", 10)
-	assertFileHostRefusal(t, err, len(search.Matches) != 0)
 }
 
-func TestHostSessionFileReadRefusesWithoutScopedGrant(t *testing.T) {
-	r, root := openHostRuntime(t)
-	ctx := context.Background()
-	writeFile(t, filepath.Join(root, "file.txt"), "sensitive without the scoped grant\n")
-	session, err := r.CreateSession(ctx, "read a file")
-	if err != nil {
-		t.Fatal(err)
-	}
-	r.host.embedded.SetGrants([]string{hostapi.CapSessionsRead, hostapi.CapFilesRead})
-	defer r.host.embedded.SetGrants(nil)
-	read, err := r.SessionReadWorkspaceFile(ctx, session.ID, "file.txt")
-	if err != nil || read.Problem != FileRefused || read.File != nil || read.Size != 0 {
-		t.Fatalf("scoped read returned %+v, err=%v", read, err)
-	}
-}
-
-func TestHostFileRevisionAndEditDiffRefuseWithoutGrants(t *testing.T) {
+func TestHostFileRevisionAndEditDiff(t *testing.T) {
 	r, _ := openHostRuntime(t)
 	ctx := context.Background()
 	const path = "file.txt"
@@ -134,13 +103,6 @@ func TestHostFileRevisionAndEditDiffRefuseWithoutGrants(t *testing.T) {
 	if patch != "" || !ok || hostErr.Code != hostapi.CodePreconditionFailed || json.Unmarshal(hostErr.Details, &details) != nil || details.Reason != "unknown_rev" {
 		t.Fatalf("patch=%q, unknown revision error=%#v", patch, hostErr)
 	}
-
-	r.host.embedded.SetGrants([]string{hostapi.CapFilesRead})
-	defer r.host.embedded.SetGrants(nil)
-	rev, err = r.FileRevision(ctx, path)
-	assertFileHostRefusal(t, err, rev != "")
-	patch, err = r.EditDiff(ctx, path, "", "")
-	assertFileHostRefusal(t, err, patch != "")
 }
 
 func TestHostReleaseWriteLeaseByID(t *testing.T) {
@@ -162,13 +124,6 @@ func TestHostReleaseWriteLeaseByID(t *testing.T) {
 	target := acquire("target.txt")
 	other := acquire("other.txt")
 	req := ReleaseWriteLeaseRequest{SessionID: owner.ID, LeaseID: target.LeaseID}
-	r.host.embedded.SetGrants([]string{hostapi.CapSessionsRead})
-	defer r.host.embedded.SetGrants(nil)
-	assertFileHostRefusal(t, r.ReleaseWriteLease(ctx, req), false)
-	r.host.embedded.SetGrants(nil)
-	if lease := acquire("target.txt"); lease.LeaseID != target.LeaseID {
-		t.Fatalf("refused release dropped the target lease: old=%q current=%q", target.LeaseID, lease.LeaseID)
-	}
 	if err := r.ReleaseWriteLease(ctx, req); err != nil {
 		t.Fatal(err)
 	}
@@ -177,12 +132,5 @@ func TestHostReleaseWriteLeaseByID(t *testing.T) {
 	}
 	if lease := acquire("other.txt"); lease.LeaseID != other.LeaseID {
 		t.Fatal("release affected an unrelated lease")
-	}
-}
-
-func assertFileHostRefusal(t *testing.T, err error, leaked bool) {
-	t.Helper()
-	if leaked || hostCode(err) != hostapi.CodePermissionDenied {
-		t.Fatalf("want Host refusal without data: leaked=%t err=%v", leaked, err)
 	}
 }

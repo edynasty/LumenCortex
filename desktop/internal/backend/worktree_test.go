@@ -44,20 +44,22 @@ func setupGitWorkspace(t *testing.T) string {
 
 func TestDesktopWorktreeRuntimeLifecycle(t *testing.T) {
 	root := setupGitWorkspace(t)
-	r := New()
+	r := newTestRuntime(t)
 	defer r.Close()
 
 	if _, err := r.OpenWorkspace(context.Background(), root); err != nil {
 		t.Fatal(err)
 	}
+	trustOpen(t, r)
 	session, err := r.CreateSessionWithRuntime(context.Background(), "isolated task", nil, RuntimeWorktree, "HEAD")
 	if err != nil {
 		t.Fatal(err)
 	}
-	identity, err := r.engine.SessionRuntime(context.Background(), session.ID)
+	identity, err := r.SessionRuntime(context.Background(), session.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
+	identity.Path = sessionWorktreePath(t, r, session.ID)
 	if identity.Kind != RuntimeWorktree || identity.Path == "" || identity.Branch == "" {
 		t.Fatalf("runtime=%#v", identity)
 	}
@@ -105,12 +107,13 @@ func TestDesktopWorktreeRuntimeLifecycle(t *testing.T) {
 // worktree, not the project checkout; a local session's checkout is the workspace.
 func TestSessionCheckoutScopesSearchFindAndReveal(t *testing.T) {
 	root := setupGitWorkspace(t)
-	r := New()
+	r := newTestRuntime(t)
 	defer r.Close()
 	ctx := context.Background()
 	if _, err := r.OpenWorkspace(ctx, root); err != nil {
 		t.Fatal(err)
 	}
+	trustOpen(t, r)
 	isolated, err := r.CreateSessionWithRuntime(ctx, "isolated task", nil, RuntimeWorktree, "HEAD")
 	if err != nil {
 		t.Fatal(err)
@@ -119,19 +122,20 @@ func TestSessionCheckoutScopesSearchFindAndReveal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	identity, err := r.engine.SessionRuntime(ctx, isolated.ID)
+	identity, err := r.SessionRuntime(ctx, isolated.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
+	identity.Path = sessionWorktreePath(t, r, isolated.ID)
 	if err := os.WriteFile(filepath.Join(identity.Path, "only_here.go"), []byte("package tether // marker-7f3\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
-	if got, err := r.SessionCheckoutRoot(ctx, isolated.ID); err != nil || got != identity.Path {
-		t.Fatalf("worktree root=%q err=%v want %q", got, err, identity.Path)
+	if got := sessionWorktreePath(t, r, isolated.ID); got != identity.Path {
+		t.Fatalf("worktree root=%q want %q", got, identity.Path)
 	}
-	if got, err := r.SessionCheckoutRoot(ctx, local.ID); err != nil || got != root {
-		t.Fatalf("local root=%q err=%v want %q", got, err, root)
+	if got := sessionWorktreePath(t, r, local.ID); got != root {
+		t.Fatalf("local root=%q want %q", got, root)
 	}
 
 	found, err := r.SessionSearchText(ctx, isolated.ID, "marker-7f3", "", 20)

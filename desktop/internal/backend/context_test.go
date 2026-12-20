@@ -58,7 +58,7 @@ func TestCreateSessionWithContextPersistsRelativeHints(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	r := New()
+	r := newTestRuntime(t)
 	defer r.Close()
 	if _, err := r.OpenWorkspace(context.Background(), root); err != nil {
 		t.Fatal(err)
@@ -66,20 +66,6 @@ func TestCreateSessionWithContextPersistsRelativeHints(t *testing.T) {
 	session, err := r.CreateSessionWithRuntime(context.Background(), "fix the bug", []string{file}, RuntimeLocal, "HEAD")
 	if err != nil {
 		t.Fatal(err)
-	}
-
-	// contextPaths is Core metadata the Host row does not project; it is read from the Engine here.
-	_, info, err := r.engine.Session(context.Background(), session.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var metadata map[string]any
-	if err := json.Unmarshal(info.Metadata, &metadata); err != nil {
-		t.Fatal(err)
-	}
-	rawPaths, ok := metadata["contextPaths"].([]any)
-	if !ok || len(rawPaths) != 1 || rawPaths[0] != "src/main.go" {
-		t.Fatalf("metadata=%#v", metadata)
 	}
 
 	messages, err := recentRows(context.Background(), r, session.ID, 10)

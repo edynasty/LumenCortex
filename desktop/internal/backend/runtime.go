@@ -10,8 +10,6 @@ import (
 
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/hostapi"
-	"github.com/edynasty/LumenCortex/protocol"
-	"github.com/edynasty/LumenCortex/provider"
 	lcx "github.com/edynasty/LumenCortex/runtime"
 )
 
@@ -38,10 +36,10 @@ var (
 	ErrUntrustedWorkspace = lcx.ErrUntrustedWorkspace
 )
 
+// Runtime is Desktop's bridge to Core. It holds no Core runtime of its own (DT-08): every call goes to
+// the local lcx-go daemon over its Unix socket, through the workspace attachment the daemon issued.
 type Runtime struct {
-	mu         sync.RWMutex
-	engine     *lcx.Engine
-	supervisor *lcx.RunSupervisor
+	mu sync.RWMutex
 	// workspace is the open project's canonical path as Core describes it (workspace.describe), never the
 	// spelling it was opened by: every Desktop-side path (configuration, trust, context, Finder, checkout
 	// root, terminals) stays on the project that was opened even when that spelling was an alias that later
@@ -50,32 +48,14 @@ type Runtime struct {
 	// lifecycle serializes OpenWorkspace and Close, so two opens cannot both decide they replace the
 	// same project. It is never held by a run or a Host call.
 	lifecycle sync.Mutex
-	// generation counts the engines this Runtime installed; an open that kept the running project does
-	// not change it (Generation).
+	// generation counts the workspace attachments this Runtime installed; an open that kept the attached
+	// project does not change it (Generation).
 	generation uint64
-	// activeHandoffs counts in-flight Hub handoff commands on the current supervisor (R3 A4). While a
-	// handoff is active, the source run may have stopped before the target run is admitted (ActiveRuns == 0);
-	// a same-project debug rebuild must treat activeHandoffs > 0 as busy so it never closes the supervisor
-	// mid-handoff. Cross-project switches and Close still proceed immediately under r.mu.Lock().
-	activeHandoffs int
-	// host serves the Stable Host Contract over engine and supervisor (DT-04b); it is opened and
-	// closed with them and never owns a runtime of its own.
-	host                       *hostAdapter
-	ownerCancel                context.CancelFunc
-	beforeOwnerCommit          func()
-	activateScheduler          func(context.Context, *lcx.Engine) error
-	schedulerActivationUnknown bool
+	// host is the open workspace's daemon Host client (DT-04b, DT-08).
+	host *hostAdapter
 	// eventKnown reports the event types the Hub stream handles (desktopKnowsEvent when nil); a test
 	// narrows it to drive a type this Desktop does not understand through a real Core.
 	eventKnown func(eventType string) bool
-	// debugDiscover is the app's "find this Mac's debuggers" setting; debugSource is what the open
-	// project's debugger was configured from (module-4-debug DESIGN §3.1).
-	debugDiscover bool
-	debugSource   string
-	// credentials is Core's file-backed secret store behind {secret:NAME} provider references. It is set
-	// once, before the Runtime opens a workspace (New, or a test), and never changed: the provider factory
-	// reads it without r.mu (HB-D09).
-	credentials credentialStore
 	// agentsMu serializes read-modify-write of the Core agent catalog in the global file, and the
 	// one-time import of the retired agents.json.
 	agentsMu sync.Mutex
@@ -83,15 +63,6 @@ type Runtime struct {
 	presentationMu sync.Mutex
 	// presentationWriteHook, when set by a test, runs inside presentationMu before the write.
 	presentationWriteHook func(SessionUIPatch)
-	// providerHook, when set by a test, runs as Core asks the provider factory for a run's client: inside
-	// the Start's Host call, before the credential resolver is built (HB-D09).
-	providerHook func()
-	// debugRebuildHook, when set by a test, runs during a same-project debug rebuild after the candidate
-	// Engine/Host is built and right before acquiring r.mu.Lock() to swap (SR-01).
-	debugRebuildHook func()
-	// attachWorktreeHook, when set by a test, replaces engine.AttachWorktree in CreateSessionWithRuntime
-	// to exercise post-write worktree provisioning failure (SR-06). Nil in production.
-	attachWorktreeHook func(ctx context.Context, sessionID, base string) error
 	// worktreeCreateStageHook, when set by a test, runs at named boundaries ("after_preflight",
 	// "after_create") inside CreateSessionWithRuntime to verify workspace-switch isolation (R3 E). Nil in production.
 	worktreeCreateStageHook func(stage string)
@@ -100,25 +71,21 @@ type Runtime struct {
 	inspectionMu        sync.Mutex
 	inspectionSeq       uint64
 	worktreeInspections map[string]worktreeInspectionRecord
-	// deleteDispatchHook, when set by a test, fires immediately before h.client.DeleteSession or
-	// engine.RemoveSessionWorktree executes (after target-binding validation passes). Nil in production.
+	// deleteDispatchHook, when set by a test, fires immediately before the Host delete or worktree
+	// remove executes (after target-binding validation passes). Nil in production.
 	deleteDispatchHook func(op, workspace string, generation uint64, sessionID string)
-	// daemonRequested is the daemon session opt-in (LCX_DESKTOP_HOST=daemon, OD-W3-01), fixed at New;
-	// every daemon/Embedded branch tests it. daemon is its connection, never nil in that session: when
-	// the executable cannot be found it carries daemonInitErr and every call answers that refusal, so the
-	// session opens nothing and reads no local file instead of falling back to Embedded. attachment is
-	// the open workspace's daemon attachment.
-	daemonRequested bool
-	daemon          *daemonConn
-	daemonInitErr   error
-	attachment      daemonAttachment
+	// daemon is the daemon connection, never nil: when the executable cannot be found it carries
+	// daemonInitErr and every call answers that refusal, so nothing is opened and no local Core file is
+	// read. attachment is the open workspace's daemon attachment.
+	daemon        *daemonConn
+	daemonInitErr error
+	attachment    daemonAttachment
 	// daemonStatusMu guards lastReleaseError, the last failed workspace.release (shown in the status).
 	daemonStatusMu   sync.Mutex
 	lastReleaseError string
 }
 
 type Message = lcx.Message
-type ShellResult = lcx.ShellResult
 type Event = lcx.Event
 type SearchResult = lcx.SearchResult
 type FileResult = lcx.FileResult
@@ -178,43 +145,14 @@ type ActiveRun struct {
 // stateSessionPage is how many session rows the workspace state carries: the page's live window.
 const stateSessionPage = 100
 
+// New returns a Runtime over the external managed lcx-go daemon (DT-08): Desktop opens no Engine,
+// RunSupervisor, Core store or local credential store of its own. When the executable cannot be found
+// the connection carries that refusal and every call answers it; nothing falls back to an in-process
+// Core.
 func New() *Runtime {
 	r := &Runtime{}
-	if DaemonSessionMode() {
-		// The daemon owns credentials in this session: the local store is never opened.
-		r.daemonRequested = true
-		r.daemon, r.daemonInitErr = newDaemonConn()
-		return r
-	}
-	if store, err := defaultCredentialStore(); err == nil {
-		r.credentials = store
-	}
+	r.daemon, r.daemonInitErr = newDaemonConn()
 	return r
-}
-
-// providerFactory builds each run's provider client through Core's package dispatcher, so the
-// provider's own wire protocol (openai-compatible or anthropic-messages) is honored and
-// {secret:NAME} references resolve from the credential store instead of the environment only.
-// It is what runtime.Options.ProviderFactory exists for; Core's default factory would stay
-// environment-only.
-func (r *Runtime) providerFactory(m config.ResolvedModel) (protocol.Provider, error) {
-	if r.providerHook != nil {
-		r.providerHook()
-	}
-	return provider.FromModel(m, provider.Options{Credentials: r.credentialResolver()})
-}
-
-// credentialResolver returns the resolver over the credential store. Runs, the picker's
-// availability, connection tests and model discovery all read {secret:NAME} references through
-// it; {env:NAME} references never consult it. A Runtime whose default store path could not be
-// resolved has none: every secret reference reports unset, and saving one fails.
-//
-// It takes no lock (HB-D09). Core builds a run's provider inside execution.startIntent, and the Start
-// holds r.mu's read lock for the Host call; a second read lock taken here would deadlock against a
-// workspace switch or shutdown that queued for the write lock between the two (Go's RWMutex lets no new
-// reader in while a writer waits). credentials never changes once the Runtime is in use.
-func (r *Runtime) credentialResolver() credentialResolver {
-	return credentialResolver{store: r.credentials}
 }
 
 // WorkspaceOwner identifies the single installed Runtime generation and its canonical workspace root,
@@ -225,28 +163,22 @@ type WorkspaceOwner struct {
 	Workspace  string
 }
 
-// workspacePin captures one consistent Runtime generation, canonical workspace, Engine, and Host
-// under a single r.mu.RLock() so multi-step operations never split across a workspace switch (R3 E).
+// workspacePin captures one consistent Runtime generation, canonical workspace and Host under a single
+// r.mu.RLock() so multi-step operations never split across a workspace switch (R3 E).
 type workspacePin struct {
-	generation uint64
-	workspace  string
-	engine     *lcx.Engine
-	host       *hostAdapter
+	generation   uint64
+	workspace    string
+	host         *hostAdapter
+	attachmentID string
 }
 
-// In the daemon session pin.engine is nil; a caller that needs it checks r.engine (noEngineLocked).
 func (r *Runtime) pinWorkspace() (workspacePin, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	if r.host == nil {
 		return workspacePin{}, ErrNoWorkspace
 	}
-	return workspacePin{
-		generation: r.generation,
-		workspace:  r.workspace,
-		engine:     r.engine,
-		host:       r.host,
-	}, nil
+	return workspacePin{generation: r.generation, workspace: r.workspace, host: r.host, attachmentID: r.attachment.AttachmentID}, nil
 }
 
 // Owner returns the active workspace generation and canonical root atomically.
@@ -259,19 +191,13 @@ func (r *Runtime) Owner() WorkspaceOwner {
 	return WorkspaceOwner{Generation: r.generation, Workspace: r.workspace}
 }
 
-// Generation counts the workspace engines this Runtime installed. An OpenWorkspace that kept the open
-// project (the same directory under any spelling) leaves it unchanged, so the app keeps that project's
-// event forwarder, Hub stream and terminals; a change means the engine was replaced.
+// Generation counts the workspace attachments this Runtime installed. An OpenWorkspace that kept the
+// open project (the same directory under any spelling, on the same daemon instance) leaves it unchanged,
+// so the app keeps that project's Hub stream and terminals; a change means the attachment was replaced.
 func (r *Runtime) Generation() uint64 {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return r.generation
-}
-
-func (r *Runtime) hasActiveHandoffs() bool {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	return r.activeHandoffs > 0
 }
 
 // sameDirectory reports whether a and b name one directory: os.SameFile after following symlinks, so an
@@ -292,15 +218,13 @@ func sameDirectory(a, b string) bool {
 	return os.SameFile(ai, bi)
 }
 
-// OpenWorkspace opens the project at path and answers with its state.
+// OpenWorkspace attaches the project at path in the daemon and answers with its state.
 //
-// The same project, under any spelling, is not reopened (WS-01, HB-D01): its Engine, supervisor, Host,
-// runs and streams are kept and its state is read again. The one exception is a changed debugger setting
-// with no run active, which rebuilds the engine as an open of that project always did. Another project is opened as a candidate first,
-// and its state is read through the candidate's Host before anything is switched (HB-D10): when the open
-// or that read fails only the candidate is released, and the project that was open stays open with its
-// runs. Only then does the switch commit and close the previous project's Host, supervisor and Engine,
-// which stops that project's runs (LIFE-01, Embedded).
+// The same project, under any spelling, is not re-attached (WS-01, HB-D01): its attachment and streams
+// are kept and its state is read again. Another project is attached as a candidate first, and its state
+// is read through the candidate's Host before anything is switched (HB-D10): when the attach or that
+// read fails only the candidate is released, and the project that was open stays open. The previous
+// attachment is then released only: what the daemon admitted for it keeps running (LIFE-01/02).
 func (r *Runtime) OpenWorkspace(ctx context.Context, path string) (WorkspaceState, error) {
 	if path == "" {
 		return WorkspaceState{}, errors.New("workspace path is required")
@@ -325,161 +249,16 @@ func (r *Runtime) OpenWorkspace(ctx context.Context, path string) (WorkspaceStat
 	if err := ctx.Err(); err != nil {
 		return WorkspaceState{}, err
 	}
-	if r.daemonRequested {
-		return r.openDaemonWorkspace(ctx, abs)
-	}
-	r.mu.RLock()
-	current, open := r.workspace, r.host != nil
-	discover, openedDebugSource := r.debugDiscover, r.debugSource
-	r.mu.RUnlock()
-	debug, debugSource, err := hostDebugOptions(discover)
-	if err != nil {
-		return WorkspaceState{}, err
-	}
-	sameProject := open && sameDirectory(abs, current)
-	if sameProject {
-		state, err := r.State(ctx)
-		// The debugger is built when a project opens (module-4-debug §3.1), so a changed setting is what
-		// reopening the same project still applies: Core is rebuilt, as before WS-01, but only while no run
-		// or Hub handoff is active. A run or handoff keeps the engine it runs in and the setting waits for
-		// the next open.
-		if err != nil || debugSource == openedDebugSource || len(state.ActiveRuns) > 0 || r.hasActiveHandoffs() {
-			return state, err
-		}
-		execution, err := EvalOptions()
-		if err != nil {
-			return WorkspaceState{}, err
-		}
-		if r.debugRebuildHook != nil {
-			r.debugRebuildHook()
-		}
-		if err := ctx.Err(); err != nil {
-			return WorkspaceState{}, err
-		}
-		// Linearize same-project debug rebuild under r.mu.Lock() BEFORE opening any candidate Engine
-		// (SR-01 + R3 A3/A4): if a run or handoff entered before r.mu.Lock(), abort immediately with
-		// zero candidate Engine/Scheduler ever created; if idle, hold r.mu.Lock() so no Start/Handoff
-		// can slip in during rebuild, then swap atomically.
-		r.mu.Lock()
-		if r.host != nil {
-			if r.activeHandoffs > 0 {
-				r.mu.Unlock()
-				return r.State(ctx)
-			}
-			observed, activeErr := r.host.client.ActiveRuns(ctx)
-			if activeErr != nil {
-				r.mu.Unlock()
-				return WorkspaceState{}, activeErr
-			}
-			if len(observed.Runs) > 0 || observed.Truncated {
-				r.mu.Unlock()
-				return r.State(ctx)
-			}
-		}
-		defer r.mu.Unlock()
-		return r.openPreparedWorkspace(ctx, abs, execution, debug, debugSource, true)
-	}
-	execution, err := EvalOptions()
-	if err != nil {
-		return WorkspaceState{}, err
-	}
-	if err := ctx.Err(); err != nil {
-		return WorkspaceState{}, err
-	}
-	return r.openPreparedWorkspace(ctx, abs, execution, debug, debugSource, false)
+	return r.openDaemonWorkspace(ctx, abs)
 }
 
-// The lifecycle lock is held by the caller. For same-project rebuilds, the caller also
-// holds mu so a new run cannot enter the old owner after the idle check.
-func (r *Runtime) openPreparedWorkspace(ctx context.Context, path string, execution *lcx.EvalOptions, debug *lcx.DebugOptions, debugSource string, locked bool) (WorkspaceState, error) {
-	next, err := lcx.Open(lcx.Options{Workspace: path, ProviderFactory: r.providerFactory, Eval: execution, Debug: debug, DeferScheduler: true})
-	if err != nil {
-		return WorkspaceState{}, err
-	}
-	supervisor, err := lcx.NewRunSupervisor(next)
-	if err != nil {
-		_ = next.Close()
-		return WorkspaceState{}, err
-	}
-	adapter, err := openHostAdapter(ctx, next, supervisor)
-	if err != nil {
-		_ = closeWorkspace(next, supervisor, nil, nil)
-		return WorkspaceState{}, err
-	}
-	state, err := adapter.state(ctx)
-	if err != nil {
-		_ = closeWorkspace(next, supervisor, adapter, nil)
-		return WorkspaceState{}, err
-	}
-	if r.beforeOwnerCommit != nil {
-		r.beforeOwnerCommit()
-	}
-	if !locked {
-		r.mu.Lock()
-		defer r.mu.Unlock()
-	}
-	if err := ctx.Err(); err != nil {
-		_ = closeWorkspace(next, supervisor, adapter, nil)
-		return WorkspaceState{}, err
-	}
-	oldEngine, oldSupervisor, oldHost, oldCancel := r.engine, r.supervisor, r.host, r.ownerCancel
-	ownerCtx, cancel := context.WithCancel(context.Background())
-	r.engine, r.supervisor, r.host, r.ownerCancel = next, supervisor, adapter, cancel
-	r.workspace, r.debugSource = state.Workspace, debugSource
-	r.generation++
-	state.WorkspaceGeneration = r.generation
-	r.clearWorktreeInspections()
-	// Gate new callers until the old owner drains and activation returns. After commit, failure
-	// is a warning on the new owner, not a failed switch or evidence of zero admissions.
-	err = closeWorkspace(oldEngine, oldSupervisor, oldHost, oldCancel)
-	if err == nil {
-		if r.activateScheduler != nil {
-			err = r.activateScheduler(ownerCtx, next)
-		} else {
-			err = next.StartScheduler(ownerCtx)
-		}
-	}
-	r.schedulerActivationUnknown = err != nil
-	state.SchedulerActivationUnknown = r.schedulerActivationUnknown
-	return state, nil
-}
-
-func closeWorkspace(engine *lcx.Engine, supervisor *lcx.RunSupervisor, adapter *hostAdapter, cancel context.CancelFunc) error {
-	if cancel != nil {
-		cancel()
-	}
-	adapter.close()
-	if supervisor != nil {
-		supervisor.Close()
-	}
-	if engine != nil {
-		return engine.Close()
-	}
-	return nil
-}
-
+// Close releases the open attachment and drops the daemon connection. It stops nothing the daemon
+// admitted (LIFE-01/02).
 func (r *Runtime) Close() error {
 	r.lifecycle.Lock()
 	defer r.lifecycle.Unlock()
-	if r.daemonRequested {
-		r.closeDaemonSession()
-		return nil
-	}
-	r.mu.Lock()
-	engine := r.engine
-	supervisor := r.supervisor
-	closingHost := r.host
-	cancel := r.ownerCancel
-	r.ownerCancel = nil
-	r.engine = nil
-	r.supervisor = nil
-	r.host = nil
-	r.workspace = ""
-	r.debugSource = ""
-	r.clearWorktreeInspections()
-	r.mu.Unlock()
-
-	return closeWorkspace(engine, supervisor, closingHost, cancel)
+	r.closeDaemonSession()
+	return nil
 }
 
 func (r *Runtime) State(ctx context.Context) (WorkspaceState, error) {
@@ -493,7 +272,6 @@ func (r *Runtime) State(ctx context.Context) (WorkspaceState, error) {
 		return WorkspaceState{}, err
 	}
 	state.WorkspaceGeneration = r.generation
-	state.SchedulerActivationUnknown = r.schedulerActivationUnknown
 	return state, nil
 }
 
@@ -559,118 +337,12 @@ func (r *Runtime) CreateSession(ctx context.Context, goal string) (Session, erro
 	return sessionFromHost(view), nil
 }
 
-func (r *Runtime) GitStage(ctx context.Context, path string) (GitActionResult, error) {
-	r.mu.RLock()
-	engine := r.engine
-	r.mu.RUnlock()
-	if engine == nil {
-		return GitActionResult{}, r.noEngine()
-	}
-	return engine.GitStage(ctx, path)
-}
-
-func (r *Runtime) GitUnstage(ctx context.Context, path string) (GitActionResult, error) {
-	r.mu.RLock()
-	engine := r.engine
-	r.mu.RUnlock()
-	if engine == nil {
-		return GitActionResult{}, r.noEngine()
-	}
-	return engine.GitUnstage(ctx, path)
-}
-
-func (r *Runtime) GitRevert(ctx context.Context, path string) (GitActionResult, error) {
-	r.mu.RLock()
-	engine := r.engine
-	r.mu.RUnlock()
-	if engine == nil {
-		return GitActionResult{}, r.noEngine()
-	}
-	return engine.GitRevert(ctx, path)
-}
-
-func (r *Runtime) GitCommit(ctx context.Context, message string) (GitActionResult, error) {
-	r.mu.RLock()
-	engine := r.engine
-	r.mu.RUnlock()
-	if engine == nil {
-		return GitActionResult{}, r.noEngine()
-	}
-	return engine.GitCommit(ctx, message)
-}
-
-func (r *Runtime) GitPush(ctx context.Context) (GitActionResult, error) {
-	r.mu.RLock()
-	engine := r.engine
-	r.mu.RUnlock()
-	if engine == nil {
-		return GitActionResult{}, r.noEngine()
-	}
-	return engine.GitPush(ctx)
-}
-
-func (r *Runtime) RunShell(ctx context.Context, sessionID, command string) (ShellResult, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	if r.engine == nil {
-		return ShellResult{}, r.noEngineLocked()
-	}
-	handle, _, err := r.engine.Session(ctx, sessionID)
-	if err != nil {
-		return ShellResult{}, err
-	}
-	return handle.RunShell(ctx, command)
-}
-
-// agentOptionsFor maps the bridge's AgentConfig onto Core's AgentOptions. The agent is named, never
-// described: Core applies its instructions and caps Policy and Delegation by its ceilings
-// (ADR-0009), which is why a read-only agent such as Ask needs no Desktop-side guard. What is sent
-// here is the user's own grant; the effective authority is the lower of it and the agent's ceiling.
-func agentOptionsFor(cfg AgentConfig, toolDenylist []string, input string) lcx.AgentOptions {
-	return lcx.AgentOptions{
-		// Empty Agent keeps the session's pinned agent; empty ModelRef continues it on its pinned
-		// model. Core resolves everything else.
-		Agent:               strings.TrimSpace(cfg.Agent),
-		ModelRef:            config.ModelRef(strings.TrimSpace(cfg.ModelRef)),
-		Effort:              config.Effort(strings.TrimSpace(cfg.Effort)),
-		Input:               input,
-		Policy:              normalizedPolicy(cfg.Policy),
-		MaxSteps:            cfg.MaxSteps,
-		MaxToolCallsPerStep: cfg.MaxToolCallsPerStep,
-		ToolDenylist:        toolDenylist,
-		MaxTokens:           cfg.MaxTokens,
-		Temperature:         cfg.Temperature,
-		Delegation:          strings.TrimSpace(cfg.Delegation),
-		Debug:               cfg.Debug,
-		// Every Desktop thread is a conversation (ADR-0006 D3): an answer ends the turn, and the thread's
-		// resolution, not the run status, says whether the task is done.
-		Interactive: true,
-	}
-}
-
 // validEffort accepts Core's concrete levels and "auto"; "" leaves Core's configured default in
 // charge. Core performs the same check against the model, but refusing here keeps an unknown
 // string from ever reaching a run.
 func validEffort(effort string) bool {
 	e := config.Effort(strings.TrimSpace(effort))
 	return e == "" || e == config.EffortAuto || e.IsLevel()
-}
-
-func (r *Runtime) Events(buffer int) (<-chan Event, func(), bool) {
-	ch, stop, _, ok := r.EventsOwned(buffer)
-	return ch, stop, ok
-}
-
-// EventsOwned subscribes to the active Engine's event bus and returns the exact Runtime generation
-// that owns that Engine, read atomically under r.mu.RLock() (R3 A1).
-func (r *Runtime) EventsOwned(buffer int) (<-chan Event, func(), uint64, bool) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	if r.engine == nil {
-		return nil, func() {}, 0, false
-	}
-	ch, stop := r.engine.Events(buffer)
-	return ch, stop, r.generation, true
 }
 
 func normalizedPolicy(policy string) string {

@@ -6,11 +6,14 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/edynasty/LumenCortex-Desktop/internal/daemontest"
 )
 
 // TestMain points the package at a private HOME and configuration directory, so no test reads or
 // writes the developer's lumencortex.json, mcp.json or skills, and clears the variables the earlier
-// provider path read.
+// provider path read. The backend is daemon-only (DT-08): the pinned lcx-go is built when
+// LCX_WAVE0_DAEMON is unset, and each test's Runtime gets its own daemon instance (newTestRuntime).
 func TestMain(m *testing.M) {
 	home, err := os.MkdirTemp("", "lcx-desktop-test-")
 	if err != nil {
@@ -21,9 +24,23 @@ func TestMain(m *testing.M) {
 		home = resolved
 	}
 	isolateEnv(home)
+	removeBinary, err := daemontest.EnsureBinary()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 	code := m.Run()
+	removeBinary()
 	os.RemoveAll(home)
 	os.Exit(code)
+}
+
+// newTestRuntime is New over the test's own daemon instance (daemontest.Isolate): every Runtime the
+// same test creates shares that daemon, as two Desktop windows share the user's daemon.
+func newTestRuntime(t testing.TB) *Runtime {
+	t.Helper()
+	daemontest.Isolate(t)
+	return New()
 }
 
 func isolateEnv(home string) {
@@ -106,4 +123,17 @@ func replyToolCall(w http.ResponseWriter, id, name, arguments string) {
 	fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\",\"tool_calls\":[{\"index\":0,\"id\":%q,\"type\":\"function\",\"function\":{\"name\":%q,\"arguments\":%q}}]},\"finish_reason\":null}]}\n\n", id, name, arguments)
 	fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n")
 	fmt.Fprint(w, "data: [DONE]\n\n")
+}
+
+// trustOpen trusts the open workspace through the production binding (config.trust.set): the daemon
+// refuses project inputs, kernels, notebooks, debuggers and Hub streams of an untrusted workspace.
+func trustOpen(t testing.TB, r *Runtime) {
+	t.Helper()
+	state, err := r.ConfigState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.TrustWorkspace(state.GlobalDigest); err != nil {
+		t.Fatal(err)
+	}
 }

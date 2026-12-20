@@ -52,10 +52,9 @@ func TestDaemonDAPHostDiscoveryAndGrant(t *testing.T) {
 	if _, err := r.SetDaemonProgramDebugDiscovery(ctx, false, *scoped.Revision); hostapi.CodeOf(err) != hostapi.CodePreconditionFailed {
 		t.Fatalf("stale discovery revision: %v", err)
 	}
-	r.SetProgramDebugDiscovery(false) // the Embedded pre-open handoff does not overwrite the daemon
 	observed, err := r.ReadProgramDebugHost(ctx)
 	if err != nil || !observed.Discover || observed.Revision == nil || *observed.Revision != *saved.Revision {
-		t.Fatalf("refused write/pre-open changed daemon discovery: %+v %v", observed, err)
+		t.Fatalf("a refused write changed daemon discovery: %+v %v", observed, err)
 	}
 	if _, err := r.ProgramDebugState(ctx, "absent-session"); hostapi.CodeOf(err) != hostapi.CodeNotFound {
 		t.Fatalf("absent conversation state: %v", err)
@@ -99,9 +98,6 @@ func TestDaemonDAPStartRefusal(t *testing.T) {
 	_, got := f.r.ProgramDebugStart(ctx, ProgramDebugStart{SessionID: session.ID, Program: "program", AdapterID: "missing"})
 	if hostapi.CodeOf(want) != hostapi.CodePermissionDenied || !reflect.DeepEqual(got, want) {
 		t.Fatalf("start refusal: got %T %v; Host %T %v", got, got, want, want)
-	}
-	if f.r.engine != nil {
-		t.Fatal("daemon refusal created an Embedded Engine")
 	}
 }
 
@@ -200,7 +196,7 @@ func TestDaemonDAPWireKeepsTargetWaitAndRefusal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := &Runtime{daemonRequested: true, daemon: &daemonConn{}, host: &hostAdapter{client: client},
+	r := &Runtime{daemon: &daemonConn{}, host: &hostAdapter{client: client},
 		attachment: daemonAttachment{AttachmentID: attachment, ServerInstanceID: "different-server"}}
 	state, err := r.ProgramDebugState(ctx, scope.SessionID)
 	if err != nil || len(state.Sessions) != 1 {

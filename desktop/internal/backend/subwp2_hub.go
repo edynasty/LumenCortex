@@ -63,21 +63,9 @@ func (r *Runtime) HubView(ctx context.Context, id string) (HubView, error) {
 	out := HubView{Root: v.Root, GeneratedAt: v.GeneratedAt, LeasesState: v.LeasesState, EventCursor: v.EventCursor,
 		Incomplete: v.Incomplete, Agents: make([]HubViewAgent, 0, len(v.Agents)), Tasks: make([]HubViewTask, 0, len(v.Tasks))}
 	for _, a := range v.Agents {
-		// hub.view specifies decimal revisions for live runs; embedded Hub commands retain uint64.
-		var revision uint64
-		if a.Revision != "" {
-			revision, err = strconv.ParseUint(a.Revision, 10, 64)
-			if err != nil {
-				return HubView{}, hostapi.NewError(hostapi.CodeInternal, "invalid Hub revision")
-			}
-		}
-		agent := HubViewAgent{SessionID: a.SessionID, ParentSessionID: a.ParentSessionID, RunID: a.RunID,
-			Role: a.Role, Agent: a.Agent, Model: a.Model, State: a.State, Live: a.Active,
-			Boundary: HubViewBoundary{Event: a.Boundary}, Revision: revision, PausedAt: a.PausedAt,
-			Jobs: a.Jobs, JobsState: a.JobsState, DebugState: a.DebugState, EvalState: a.EvalState}
-		if a.Usage != nil {
-			u := a.Usage
-			agent.Spend = &lcx.HubSpend{Requests: u.Requests, PromptTokens: u.PromptTokens, CompletionTokens: u.CompletionTokens, TotalTokens: u.TotalTokens}
+		agent, err := hubViewAgent(a)
+		if err != nil {
+			return HubView{}, err
 		}
 		out.Agents = append(out.Agents, agent)
 	}
@@ -104,6 +92,28 @@ func (r *Runtime) HubView(ctx context.Context, id string) (HubView, error) {
 		out.Tasks = append(out.Tasks, task)
 	}
 	return out, nil
+}
+
+// hubViewAgent maps one projected agent. Revisions travel as decimal strings; hub.control takes the
+// number back as ExpectedRevision.
+func hubViewAgent(a hostapi.WP8HubAgent) (HubViewAgent, error) {
+	var revision uint64
+	if a.Revision != "" {
+		var err error
+		revision, err = strconv.ParseUint(a.Revision, 10, 64)
+		if err != nil {
+			return HubViewAgent{}, hostapi.NewError(hostapi.CodeInternal, "invalid Hub revision")
+		}
+	}
+	agent := HubViewAgent{SessionID: a.SessionID, ParentSessionID: a.ParentSessionID, RunID: a.RunID,
+		Role: a.Role, Agent: a.Agent, Model: a.Model, State: a.State, Live: a.Active,
+		Boundary: HubViewBoundary{Event: a.Boundary}, Revision: revision, PausedAt: a.PausedAt,
+		Jobs: a.Jobs, JobsState: a.JobsState, DebugState: a.DebugState, EvalState: a.EvalState}
+	if a.Usage != nil {
+		u := a.Usage
+		agent.Spend = &lcx.HubSpend{Requests: u.Requests, PromptTokens: u.PromptTokens, CompletionTokens: u.CompletionTokens, TotalTokens: u.TotalTokens}
+	}
+	return agent, nil
 }
 
 func hubLeaseFromHost(root string, l hostapi.WP8Lease) HubTaskLease {

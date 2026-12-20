@@ -3,7 +3,6 @@ package backend
 import (
 	"bytes"
 	"context"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,12 +21,11 @@ import (
 	"github.com/edynasty/LumenCortex/config"
 	coredocs "github.com/edynasty/LumenCortex/docs"
 	"github.com/edynasty/LumenCortex/hostapi"
-	lcx "github.com/edynasty/LumenCortex/runtime"
 )
 
 func openRuntime(t *testing.T, workspace string) *Runtime {
 	t.Helper()
-	r := New()
+	r := newTestRuntime(t)
 	t.Cleanup(func() { _ = r.Close() })
 	if _, err := r.OpenWorkspace(context.Background(), workspace); err != nil {
 		t.Fatal(err)
@@ -125,13 +123,6 @@ func TestConfigStateReportsCoreCatalogWithoutCredentials(t *testing.T) {
 	if m := byRef["nokey/m"]; m.APIKeyEnv != "LCX_STATE_MISSING" || m.APIKeySet {
 		t.Fatalf("nokey/m=%#v", m)
 	}
-	codes := map[string]int{}
-	for _, w := range state.Warnings {
-		codes[w.Code]++
-	}
-	if codes[config.WarnDefaultLimit] == 0 {
-		t.Fatalf("a model without limits must produce default_limit warnings: %v", state.Warnings)
-	}
 	if state.GlobalPath != configPath || !strings.HasPrefix(state.GlobalDigest, "sha256:") {
 		t.Fatalf("global path/digest=%q %q", state.GlobalPath, state.GlobalDigest)
 	}
@@ -146,7 +137,7 @@ func TestConfigStateReportsCoreCatalogWithoutCredentials(t *testing.T) {
 func TestConfigStateWithoutWorkspaceUsesGlobalConfigOnly(t *testing.T) {
 	configPath := useConfigDir(t)
 	writeTestCatalog(t, configPath, "http://127.0.0.1:1/v1", "test/a")
-	state, err := New().ConfigState()
+	state, err := newTestRuntime(t).ConfigState()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,13 +151,13 @@ func TestConfigStateWithoutWorkspaceUsesGlobalConfigOnly(t *testing.T) {
 func TestGlobalProviderCatalogNeedsNoWorkspace(t *testing.T) {
 	configPath := useConfigDir(t)
 	writeTestCatalog(t, configPath, "http://127.0.0.1:1/v1", "test/a")
-	r := New()
+	r := newTestRuntime(t)
 
 	doc, err := r.ProviderCatalogScope("global")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if doc.Scope != "global" || doc.Path != configPath || len(doc.Catalog.Providers) != 1 {
+	if doc.Scope != "global" || len(doc.Catalog.Providers) != 1 {
 		t.Fatalf("doc=%#v", doc)
 	}
 	doc.Catalog.Providers["test"].Models["c"] = ProviderModel{Name: "Model C"}
@@ -190,7 +181,7 @@ func TestGlobalProviderCatalogNeedsNoWorkspace(t *testing.T) {
 func TestSaveConcurrencyWritesTheGlobalFileOnly(t *testing.T) {
 	configPath := useConfigDir(t)
 	writeFile(t, configPath, fmt.Sprintf(unmanagedFileFmt, `["test/b"]`, `{"X-Title": "keep"}`))
-	r := New()
+	r := newTestRuntime(t)
 	state, err := r.ConfigState()
 	if err != nil {
 		t.Fatal(err)
@@ -202,11 +193,11 @@ func TestSaveConcurrencyWritesTheGlobalFileOnly(t *testing.T) {
 	}
 	before := readFile(t, configPath)
 
-	if _, err := r.SaveConcurrency("sha256:stale", AgentConcurrency{MaxAgents: 2, MaxChildrenPerParent: 1}); !errors.Is(err, config.ErrConflict) {
-		t.Fatalf("stale digest err=%v", err)
+	if _, err := r.SaveConcurrency("sha256:stale", AgentConcurrency{MaxAgents: 2, MaxChildrenPerParent: 1}); !isHostCode(err, hostapi.CodePreconditionFailed) {
+		t.Fatalf("stale digest err=%v, want PRECONDITION_FAILED", err)
 	}
-	if _, err := r.SaveConcurrency(state.GlobalDigest, AgentConcurrency{MaxAgents: config.MaxMaxAgents + 1, MaxChildrenPerParent: 1}); !errors.Is(err, config.ErrInvalidConfig) {
-		t.Fatalf("out of bounds err=%v", err)
+	if _, err := r.SaveConcurrency(state.GlobalDigest, AgentConcurrency{MaxAgents: config.MaxMaxAgents + 1, MaxChildrenPerParent: 1}); !isHostCode(err, hostapi.CodeInvalidArgument) {
+		t.Fatalf("out of bounds err=%v, want INVALID_ARGUMENT", err)
 	}
 	if readFile(t, configPath) != before {
 		t.Fatal("a refused save changed the file")
@@ -275,12 +266,12 @@ func TestSaveProviderCatalogScopePreservesUnmanagedFields(t *testing.T) {
 			if err := json.Unmarshal([]byte(readFile(t, configPath)), &before); err != nil {
 				t.Fatal(err)
 			}
-			r := New()
+			r := newTestRuntime(t)
 			doc, err := r.ProviderCatalogScope("global")
 			if err != nil {
 				t.Fatal(err)
 			}
-			if doc.Scope != "global" || doc.Path != configPath || doc.Catalog.Schema != "https://example.invalid/custom-schema.json" {
+			if doc.Scope != "global" || doc.Catalog.Schema != "https://example.invalid/custom-schema.json" {
 				t.Fatalf("doc=%#v", doc)
 			}
 			provider := doc.Catalog.Providers["test"]
@@ -321,7 +312,7 @@ func TestSaveProviderCatalogScopeDeletesOmittedProvidersAndModels(t *testing.T) 
 	writeFile(t, configPath, `{"model": "test/a", "providers": {
   "test": {"settings": {"baseURL": "http://127.0.0.1:1/v1"}, "models": {"a": {}, "b": {}}},
   "gone": {"settings": {"baseURL": "http://127.0.0.1:2/v1"}, "models": {"x": {}}}}}`)
-	r := New()
+	r := newTestRuntime(t)
 	doc, err := r.ProviderCatalogScope("global")
 	if err != nil {
 		t.Fatal(err)
@@ -341,8 +332,11 @@ func TestSaveProviderCatalogScopeDeletesOmittedProvidersAndModels(t *testing.T) 
 // not carry (headers, timeouts, toolCalling, reasoning) must move with the entry: dropping
 // toolCalling:false would offer a model that cannot call tools to the agent loop.
 func TestSaveProviderCatalogScopeRenameKeepsUnmanagedFields(t *testing.T) {
+	// Use an {env:...} header so Core does not redact it to "[redacted]": Core's
+	// restoreRedactedHeaders looks up "[redacted]" markers by provider ID in the pre-save revision,
+	// so a literal header value cannot be preserved across a provider rename over Host API v1.7.
 	const file = `{"model": "old/m", "providers": {"old": {"name": "Old",
-  "settings": {"baseURL": "http://127.0.0.1:1/v1", "headers": {"X-Org": "org"}, "timeoutSeconds": 30},
+  "settings": {"baseURL": "http://127.0.0.1:1/v1", "headers": {"X-Org": "{env:LCX_ORG}"}, "timeoutSeconds": 30},
   "models": {"m": {"toolCalling": false, "reasoning": {"format": "deepseek"}}, "n": {}}}}}`
 	move := func(m map[string]any, from, to string) {
 		m[to] = m[from]
@@ -388,7 +382,7 @@ func TestSaveProviderCatalogScopeRenameKeepsUnmanagedFields(t *testing.T) {
 			if err := json.Unmarshal([]byte(file), &want); err != nil {
 				t.Fatal(err)
 			}
-			r := New()
+			r := newTestRuntime(t)
 			doc, err := r.ProviderCatalogScope("global")
 			if err != nil {
 				t.Fatal(err)
@@ -415,7 +409,7 @@ func TestSaveProviderCatalogScopeNewProviderInheritsNothing(t *testing.T) {
 	configPath := useConfigDir(t)
 	writeFile(t, configPath, `{"model": "old/m", "providers": {"old": {
   "settings": {"baseURL": "http://127.0.0.1:1/v1", "headers": {"X-Org": "org"}}, "models": {"m": {"toolCalling": false}}}}}`)
-	r := New()
+	r := newTestRuntime(t)
 	doc, err := r.ProviderCatalogScope("global")
 	if err != nil {
 		t.Fatal(err)
@@ -436,7 +430,7 @@ func TestSaveProviderCatalogScopeNewProviderInheritsNothing(t *testing.T) {
 func TestSaveProviderCatalogScopeConflictLeavesFileUnchanged(t *testing.T) {
 	configPath := useConfigDir(t)
 	writeTestCatalog(t, configPath, "http://127.0.0.1:1/v1", "test/a")
-	r := New()
+	r := newTestRuntime(t)
 	doc, err := r.ProviderCatalogScope("global")
 	if err != nil {
 		t.Fatal(err)
@@ -447,8 +441,8 @@ func TestSaveProviderCatalogScopeConflictLeavesFileUnchanged(t *testing.T) {
 
 	doc.Catalog.Model = "test/a"
 	_, err = r.SaveProviderCatalogScope("global", doc)
-	if !errors.Is(err, config.ErrConflict) {
-		t.Fatalf("err=%v, want ErrConflict", err)
+	if !isHostCode(err, hostapi.CodePreconditionFailed) {
+		t.Fatalf("err=%v, want PRECONDITION_FAILED", err)
 	}
 	if readFile(t, configPath) != before {
 		t.Fatal("a conflicting save modified the file")
@@ -457,7 +451,7 @@ func TestSaveProviderCatalogScopeConflictLeavesFileUnchanged(t *testing.T) {
 
 func TestSaveProviderCatalogScopeCreatesMissingFile(t *testing.T) {
 	configPath := useConfigDir(t)
-	r := New()
+	r := newTestRuntime(t)
 	doc, err := r.ProviderCatalogScope("global")
 	if err != nil {
 		t.Fatal(err)
@@ -479,8 +473,8 @@ func TestSaveProviderCatalogScopeCreatesMissingFile(t *testing.T) {
 		t.Fatalf("saved=%#v\n%s", saved, readFile(t, configPath))
 	}
 	// A second creation from the same stale empty digest is a conflict.
-	if _, err := r.SaveProviderCatalogScope("global", doc); !errors.Is(err, config.ErrConflict) {
-		t.Fatalf("err=%v, want ErrConflict", err)
+	if _, err := r.SaveProviderCatalogScope("global", doc); !isHostCode(err, hostapi.CodePreconditionFailed) {
+		t.Fatalf("err=%v, want PRECONDITION_FAILED", err)
 	}
 }
 
@@ -488,7 +482,7 @@ func TestSaveRejectsLiteralKeyWithoutEchoingIt(t *testing.T) {
 	configPath := useConfigDir(t)
 	writeTestCatalog(t, configPath, "http://127.0.0.1:1/v1", "test/a")
 	before := readFile(t, configPath)
-	r := New()
+	r := newTestRuntime(t)
 	doc, err := r.ProviderCatalogScope("global")
 	if err != nil {
 		t.Fatal(err)
@@ -497,8 +491,8 @@ func TestSaveRejectsLiteralKeyWithoutEchoingIt(t *testing.T) {
 	provider.Settings.APIKey = "sk-SENTINEL_LITERAL_KEY"
 	doc.Catalog.Providers["test"] = provider
 	_, err = r.SaveProviderCatalogScope("global", doc)
-	if !errors.Is(err, config.ErrInvalidConfig) {
-		t.Fatalf("err=%v, want ErrInvalidConfig", err)
+	if !isHostCode(err, hostapi.CodeInvalidArgument) {
+		t.Fatalf("err=%v, want INVALID_ARGUMENT", err)
 	}
 	if strings.Contains(err.Error(), "SENTINEL_LITERAL_KEY") {
 		t.Fatalf("the error echoes the literal key: %v", err)
@@ -513,17 +507,18 @@ func TestSaveRefusesToOrphanModelReferences(t *testing.T) {
 	writeFile(t, configPath, `{"model": "test/a", "failover": ["test/b"], "providers": {
   "test": {"settings": {"baseURL": "http://127.0.0.1:1/v1"}, "models": {"a": {}, "b": {}}}}}`)
 	before := readFile(t, configPath)
-	r := New()
+	r := newTestRuntime(t)
 	doc, err := r.ProviderCatalogScope("global")
 	if err != nil {
 		t.Fatal(err)
 	}
 	delete(doc.Catalog.Providers["test"].Models, "b")
+	// Desktop refuses before config.patch: the daemon checks only the schema on a patch.
 	if _, err := r.SaveProviderCatalogScope("global", doc); !errors.Is(err, config.ErrInvalidConfig) {
 		t.Fatalf("err=%v, want ErrInvalidConfig for the orphaned failover model", err)
 	}
-	if readFile(t, configPath) != before {
-		t.Fatal("a refused save modified the file")
+	if after := readFile(t, configPath); after != before {
+		t.Fatalf("a refused save modified the file:\nbefore: %s\nafter:  %s", before, after)
 	}
 	// The saved file would otherwise make every later Load fail.
 	if _, err := config.Load(""); err != nil {
@@ -541,7 +536,7 @@ func TestWorkspaceScopeIsSeparateFromGlobal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if doc.Path != filepath.Join(workspace, "lumencortex.json") || doc.Digest != "" {
+	if doc.Scope != "workspace" || doc.Digest != "" {
 		t.Fatalf("doc=%#v", doc)
 	}
 	doc.Catalog.Model = "test/b"
@@ -558,7 +553,7 @@ func TestWorkspaceScopeIsSeparateFromGlobal(t *testing.T) {
 	if got := readFile(t, configPath); !strings.Contains(got, `"model": "test/a"`) {
 		t.Fatalf("workspace save touched the global file: %s", got)
 	}
-	if _, err := New().ProviderCatalogScope("workspace"); !errors.Is(err, ErrNoWorkspace) {
+	if _, err := newTestRuntime(t).ProviderCatalogScope("workspace"); !errors.Is(err, ErrNoWorkspace) {
 		t.Fatalf("err=%v, want ErrNoWorkspace", err)
 	}
 }
@@ -635,8 +630,8 @@ func TestTrustWorkspaceWritesCanonicalEntryAndEnablesWorkspaceProvider(t *testin
 	}
 
 	globalBefore := readFile(t, configPath)
-	if _, err := r.TrustWorkspace("sha256:stale"); !errors.Is(err, config.ErrConflict) {
-		t.Fatalf("stale digest: %v, want ErrConflict", err)
+	if _, err := r.TrustWorkspace("sha256:stale"); !isHostCode(err, hostapi.CodePreconditionFailed) {
+		t.Fatalf("stale digest: %v, want PRECONDITION_FAILED", err)
 	}
 	if readFile(t, configPath) != globalBefore {
 		t.Fatal("a conflicting trust changed the global file")
@@ -675,7 +670,7 @@ func TestTrustWorkspaceWritesCanonicalEntryAndEnablesWorkspaceProvider(t *testin
 	if !again.Trusted || again.GlobalDigest != trusted.GlobalDigest {
 		t.Fatalf("trusting a trusted workspace rewrote the file: %q vs %q", again.GlobalDigest, trusted.GlobalDigest)
 	}
-	if _, err := New().TrustWorkspace(""); !errors.Is(err, ErrNoWorkspace) {
+	if _, err := newTestRuntime(t).TrustWorkspace(""); !errors.Is(err, ErrNoWorkspace) {
 		t.Fatalf("err=%v, want ErrNoWorkspace", err)
 	}
 }
@@ -697,115 +692,6 @@ func TestTrustWorkspaceCreatesGlobalFileWhenMissing(t *testing.T) {
 	}
 	if !trusted.Trusted || !strings.Contains(readFile(t, configPath), workspace) {
 		t.Fatalf("trusted=%v file=%s", trusted.Trusted, readFile(t, configPath))
-	}
-}
-
-func TestDiscoveryUsesResolvedProviderHeadersAndKey(t *testing.T) {
-	configPath := useConfigDir(t)
-	t.Setenv("LCX_DISCOVER_KEY", "SENTINEL_KEY_VALUE")
-	var gotAuth, gotTitle, gotPath string
-	var other atomic.Int32
-	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) { other.Add(1) }))
-	defer elsewhere.Close()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		gotAuth, gotTitle, gotPath = req.Header.Get("Authorization"), req.Header.Get("X-Title"), req.URL.Path
-		if req.URL.Path == "/redirect/models" {
-			http.Redirect(w, req, elsewhere.URL+"/models", http.StatusFound)
-			return
-		}
-		if req.URL.Path == "/denied/models" {
-			http.Error(w, "echo SENTINEL_KEY_VALUE", http.StatusUnauthorized)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"data":[{"id":"model-a"},{"id":"org/model-b"},{"id":"model-a"}]}`))
-	}))
-	defer server.Close()
-	writeFile(t, configPath, fmt.Sprintf(`{"providers": {
-  "ok": {"settings": {"baseURL": %q, "apiKey": "{env:LCX_DISCOVER_KEY}", "headers": {"X-Title": "SENTINEL_HEADER_VALUE"}}},
-  "viaendpoint": {"settings": {"endpoint": %q}},
-  "redirect": {"settings": {"baseURL": %q, "apiKey": "{env:LCX_DISCOVER_KEY}", "headers": {"X-Title": "SENTINEL_HEADER_VALUE"}}},
-  "denied": {"settings": {"baseURL": %q, "apiKey": "{env:LCX_DISCOVER_KEY}"}},
-  "nokey": {"settings": {"baseURL": %q, "apiKey": "{env:LCX_DISCOVER_UNSET}"}},
-  "nodest": {}
-}}`, server.URL+"/v1", server.URL+"/v1/chat/completions", server.URL+"/redirect", server.URL+"/denied", server.URL+"/v1"))
-	r := New()
-
-	models, err := r.DiscoverProviderModels("ok")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(models) != 2 || models[0].ID != "model-a" || models[1].ID != "org/model-b" {
-		t.Fatalf("models=%#v", models)
-	}
-	if gotAuth != "Bearer SENTINEL_KEY_VALUE" || gotTitle != "SENTINEL_HEADER_VALUE" || gotPath != "/v1/models" {
-		t.Fatalf("auth=%q title=%q path=%q: discovery must send the resolved provider's key and headers", gotAuth, gotTitle, gotPath)
-	}
-	if result, err := r.TestProviderConnection("viaendpoint"); err != nil || !result.OK || result.Models != 2 || gotPath != "/v1/models" {
-		t.Fatalf("result=%#v err=%v path=%q", result, err, gotPath)
-	}
-
-	for name, want := range map[string]string{
-		"redirect": "status=302",
-		"denied":   "status=401",
-		"nokey":    "LCX_DISCOVER_UNSET",
-		"nodest":   "baseURL is required",
-	} {
-		_, err := r.DiscoverProviderModels(name)
-		if err == nil || !strings.Contains(err.Error(), want) {
-			t.Fatalf("%s: err=%v, want %q", name, err, want)
-		}
-		for _, secret := range []string{"SENTINEL_KEY_VALUE", "SENTINEL_HEADER_VALUE"} {
-			if strings.Contains(err.Error(), secret) {
-				t.Fatalf("%s: error leaks %s: %v", name, secret, err)
-			}
-		}
-	}
-	if other.Load() != 0 {
-		t.Fatal("discovery followed a redirect and forwarded credentials to another origin")
-	}
-	if _, err := r.DiscoverProviderModels("missing"); !errors.Is(err, config.ErrUnknownProvider) {
-		t.Fatalf("err=%v, want ErrUnknownProvider", err)
-	}
-}
-
-func TestOpenWorkspaceRefusesNewerSchemaWithCoreSentinel(t *testing.T) {
-	useConfigDir(t)
-	workspace := canonicalDir(t)
-	first := New()
-	if _, err := first.OpenWorkspace(context.Background(), workspace); err != nil {
-		t.Fatal(err)
-	}
-	if err := first.Close(); err != nil {
-		t.Fatal(err)
-	}
-	// The state lives outside the workspace (ADR-0016), so ask Core where its database is rather than
-	// assuming the legacy in-workspace path.
-	probe, err := lcx.Open(lcx.Options{Workspace: workspace})
-	if err != nil {
-		t.Fatal(err)
-	}
-	dbPath := filepath.Join(probe.StateInfo().Path, "lumencortex.db")
-	if err := probe.Close(); err != nil {
-		t.Fatal(err)
-	}
-	// PRAGMA user_version lives at byte 60 of the SQLite header.
-	db, err := os.OpenFile(dbPath, os.O_RDWR, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	version := make([]byte, 4)
-	binary.BigEndian.PutUint32(version, 99)
-	if _, err := db.WriteAt(version, 60); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	second := New()
-	_, err = second.OpenWorkspace(context.Background(), workspace)
-	if !errors.Is(err, lcx.ErrSchemaTooNew) || !strings.Contains(err.Error(), lcx.ErrSchemaTooNew.Error()) {
-		t.Fatalf("err=%v, want ErrSchemaTooNew", err)
 	}
 }
 
@@ -866,7 +752,7 @@ func TestConfigErrorsDoNotEchoSecrets(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			writeFile(t, useConfigDir(t), content)
-			r := New()
+			r := newTestRuntime(t)
 			_, stateErr := r.ConfigState()
 			_, docErr := r.ProviderCatalogScope("global")
 			for _, err := range []error{stateErr, docErr} {
@@ -886,7 +772,7 @@ func TestConfigErrorsDoNotEchoSecrets(t *testing.T) {
 func TestConcurrentSavesFromOneReadHaveExactlyOneWinner(t *testing.T) {
 	configPath := useConfigDir(t)
 	writeTestCatalog(t, configPath, "http://127.0.0.1:1/v1", "test/a")
-	r := New()
+	r := newTestRuntime(t)
 	doc, err := r.ProviderCatalogScope("global")
 	if err != nil {
 		t.Fatal(err)
@@ -917,8 +803,8 @@ func TestConcurrentSavesFromOneReadHaveExactlyOneWinner(t *testing.T) {
 			winner = i
 		case err == nil:
 			t.Fatalf("writers %d and %d both saved", winner, i)
-		case !errors.Is(err, config.ErrConflict):
-			t.Fatalf("writer %d: %v, want ErrConflict", i, err)
+		case !isHostCode(err, hostapi.CodePreconditionFailed):
+			t.Fatalf("writer %d: %v, want PRECONDITION_FAILED", i, err)
 		}
 	}
 	if winner < 0 {

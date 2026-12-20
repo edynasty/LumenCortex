@@ -13,6 +13,7 @@ import (
 // while causing zero side effects.
 func TestSR08_TopLevelHubRetryRefusalIsHonest(t *testing.T) {
 	r := openRuntime(t, canonicalDir(t))
+	trustOpen(t, r)
 	ctx := context.Background()
 	session, err := r.CreateSession(ctx, "honest hub retry refusal")
 	if err != nil {

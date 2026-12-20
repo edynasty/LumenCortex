@@ -16,7 +16,7 @@ func TestR3A1_NewOwnerResourcesSurviveOldCleanupAndOldTerminalCloses(t *testing.
 
 	wsA := canonicalTempDir(t)
 	wsB := canonicalTempDir(t)
-	a, _ := baselineApp(t, wsA)
+	a := baselineApp(t, wsA)
 	quietTerminals(t, a)
 
 	// Open resources owned by Workspace A (generation 1).
@@ -27,10 +27,7 @@ func TestR3A1_NewOwnerResourcesSurviveOldCleanupAndOldTerminalCloses(t *testing.
 	if _, err := a.StartHubEvents(sessA.ID, ""); err != nil {
 		t.Fatal(err)
 	}
-	termA, err := a.TerminalStart("", 80, 24)
-	if err != nil {
-		t.Fatal(err)
-	}
+	termA := attached(t, a, func() (string, error) { return a.TerminalStart("", 80, 24) })
 	if err := a.TerminalResize(termA, 90, 25); err != nil {
 		t.Fatalf("termA should be alive on A: %v", err)
 	}
@@ -73,10 +70,8 @@ func TestR3A1_NewOwnerResourcesSurviveOldCleanupAndOldTerminalCloses(t *testing.
 	if _, err := a.StartHubEvents(sessB.ID, ""); err != nil {
 		t.Fatal(err)
 	}
-	termB, err := a.TerminalStart("", 80, 24)
-	if err != nil {
-		t.Fatal(err)
-	}
+	trust(t, a)
+	termB := attached(t, a, func() (string, error) { return a.TerminalStart("", 80, 24) })
 	if state, err := a.GetState(); err != nil || state.Workspace != wsB || !hubStreamRunning(a) {
 		t.Fatalf("B not active before cleanup: ws=%q err=%v hub=%v", state.Workspace, err, hubStreamRunning(a))
 	}
@@ -112,7 +107,7 @@ func TestR3A5_LateSubscribeAfterStopDoesNotRegisterOrDisturbNewOwner(t *testing.
 
 	wsA := canonicalTempDir(t)
 	wsB := canonicalTempDir(t)
-	a, _ := baselineApp(t, wsA)
+	a := baselineApp(t, wsA)
 	quietTerminals(t, a)
 
 	sessA, err := a.CreateSession("A late sub")

@@ -7,21 +7,6 @@ import (
 	lcx "github.com/edynasty/LumenCortex/runtime"
 )
 
-// ExecutionTask is a started execution task (ADR-0006 D4): the child session, its worktree and base.
-type ExecutionTask = lcx.ExecutionTask
-
-// StartProposedTask starts exactly the parent's proposed task taskID, as the user's approval. Core
-// holds the parent's run lock: it returns ErrRunHeld while the parent runs, and refuses an unknown or
-// already started proposal, a workspace without a commit and a parent at its child limit.
-func (r *Runtime) StartProposedTask(ctx context.Context, parentID, taskID string) (ExecutionTask, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	if r.supervisor == nil {
-		return ExecutionTask{}, r.noEngineLocked()
-	}
-	return r.supervisor.StartProposedTask(ctx, parentID, taskID)
-}
-
 // StopOutcome is Core's answer to a subtree Stop, by target state. Requested lists the runs Core was
 // asked to stop: a request, not a confirmation; a run has stopped only when Core's state and events
 // say so, which the page reads again after the call. Nothing else is counted as stopped.

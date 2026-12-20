@@ -3,12 +3,12 @@ package backend
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/edynasty/LumenCortex/hostapi"
 	lcx "github.com/edynasty/LumenCortex/runtime"
 )
 
@@ -18,11 +18,12 @@ func openNotebookRuntime(t *testing.T) (*Runtime, string) {
 	t.Helper()
 	writeFile(t, useConfigDir(t), `{"model": "test/a", "providers": {"test": {"models": {"a": {"modelID": "upstream-a"}}}}}`)
 	workspace := t.TempDir()
-	r := New()
+	r := newTestRuntime(t)
 	t.Cleanup(func() { r.Close() })
 	if _, err := r.OpenWorkspace(context.Background(), workspace); err != nil {
 		t.Fatal(err)
 	}
+	trustOpen(t, r)
 	session, err := r.CreateSession(context.Background(), "notebook")
 	if err != nil {
 		t.Fatal(err)
@@ -56,8 +57,8 @@ func TestExecutionNotebookCRUDAndPersistence(t *testing.T) {
 	}
 
 	// A stale version is refused and writes nothing.
-	if _, err := r.AddExecutionCell(ctx, sessionID, created.ID, ExecutionCell{CellType: "markdown", Source: "note"}, -1, 1); !errors.Is(err, lcx.ErrNotebookConflict) {
-		t.Fatalf("stale write = %v", err)
+	if _, err := r.AddExecutionCell(ctx, sessionID, created.ID, ExecutionCell{CellType: "markdown", Source: "note"}, -1, 1); !isHostCode(err, hostapi.CodePreconditionFailed) {
+		t.Fatalf("stale write = %v, want PRECONDITION_FAILED", err)
 	}
 
 	list, err := r.ExecutionNotebooks(ctx, sessionID)

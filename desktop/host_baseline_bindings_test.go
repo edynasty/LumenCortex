@@ -108,7 +108,7 @@ func bindingClassification() map[string]bindingClass {
 			"ConfigureHub", "GetHubView", "ControlHub", "SendWorkerMessage", "GetWorkerMessages"),
 		classes("events", targetHost,
 			"ResumeRuntimeEvents", "GetEventsHistory",
-			"GetRuntimeEventDetails", "StartHubEvents", "StopHubEvents"),
+			"GetRuntimeEventDetails", "StartHubEvents", "StopHubEvents", "WatchSessionEvents"),
 		classes("tools", targetHost,
 			"StartMCP", "StopMCP", "GetMCPStatuses", "GetMCPTools", "RefreshMCPTools",
 			"GetSkills", "GetSkillContent", "SaveSkill", "DeleteSkill", "SetSkillEnabled"),
@@ -122,7 +122,7 @@ func bindingClassification() map[string]bindingClass {
 			"GetConfigState", "SaveConcurrency", "GetProviderCatalogScope", "SaveProviderCatalogScope",
 			"GetReasoningFormats", "GetReasoningEfforts", "GetProviderCredentialStatus", "SaveProviderCredential",
 			"RemoveProviderCredential", "DiscoverProviderModels", "TestProviderConnection",
-			"GetMCPConfigsScope", "SaveMCPConfigScope", "DeleteMCPConfigScope", "GetEvalConfig", "SetProgramDebugDiscovery", "SetDaemonProgramDebugDiscovery",
+			"GetMCPConfigsScope", "SaveMCPConfigScope", "DeleteMCPConfigScope", "GetEvalConfig", "SetDaemonProgramDebugDiscovery",
 			"MCPConfigScopeView", "ApplyMCPConfigChange"),
 		classes("permissions", targetHost,
 			"TrustWorkspace", "ApproveWorkflowGate", "AcceptCheck", "GetToolPermissions", "SaveToolPermissions",
@@ -175,15 +175,18 @@ type bindingBaseline struct {
 	Types    map[string]wireType `json:"types"`
 }
 
-// emittedEvents are the events App sends with EventsEmit (app.go, app_hub.go, terminal.go, menu.go).
+// emittedEvents are the events App sends with EventsEmit (app.go, app_hub.go, app_session_events.go,
+// terminal.go, menu.go).
 // Reflection cannot see a send, so TestHostBaselineEmitSites reads the sources for them.
 var emittedEvents = []struct {
 	event   string
 	payload reflect.Type
 	class   bindingClass
 }{
-	{"runtime:event", reflect.TypeOf(backend.Event{}), bindingClass{"events", targetHost}},
 	{hubEventName, reflect.TypeOf(backend.HubEventNotice{}), bindingClass{"events", targetHost}},
+	// The window's watched-session stream (WatchSessionEvents, DT-08): runtime events read through the
+	// daemon's events.subscribe, forwarded one by one.
+	{runtimeEventName, reflect.TypeOf(runtimeEvent{}), bindingClass{"events", targetHost}},
 	{terminalOutputEvent, reflect.TypeOf(TerminalOutput{}), bindingClass{"execution", targetHost}},
 	{terminalExitEvent, reflect.TypeOf(TerminalExit{}), bindingClass{"execution", targetHost}},
 	{menuCommandEvent, reflect.TypeOf(""), bindingClass{"desktop", targetDesktop}},
@@ -499,11 +502,11 @@ func baselineDiff(frozen, current bindingBaseline) []string {
 // name). A new pushed event, or an existing one sent from a new place, must be added here and to
 // emittedEvents (and so to the baseline) on purpose.
 var emitSites = map[string][]string{
-	"app.go": {"via emitTerminal", "via emitHubEvent", "hubEventName", "via emitRuntimeEvent", `"runtime:event"`,
-		"via emitRuntimeEvent"},
-	"app_hub.go":       {"via emitHubEvent"},
-	"app_inspector.go": {"event"}, // emitTerminal itself: the terminal manager's sink, fed only by terminal.go
-	"menu.go":          {"menuCommandEvent"},
+	"app.go":                {"via emitTerminal", "via emitHubEvent", "hubEventName"},
+	"app_hub.go":            {"via emitHubEvent"},
+	"app_inspector.go":      {"event"}, // emitTerminal itself: the terminal manager's sink, fed only by terminal.go
+	"app_session_events.go": {"runtimeEventName"},
+	"menu.go":               {"menuCommandEvent"},
 	// The daemon session's managed terminals (DESK-W3 PTY) reuse the same two events: output, gap and
 	// exit of a terminal.output stream, then its own exit.
 	"terminal.go": {"terminalOutputEvent", "terminalOutputEvent", "terminalExitEvent", "terminalOutputEvent",
@@ -511,7 +514,7 @@ var emitSites = map[string][]string{
 }
 
 func TestHostBaselineEmitSites(t *testing.T) {
-	sends := regexp.MustCompile(`(?:wailsruntime\.EventsEmit\(\s*[^,]+,|\bm\.emit\()\s*([^,)]+)|\b(?:a|app)\.(emitTerminal|emitHubEvent|emitRuntimeEvent)\b`)
+	sends := regexp.MustCompile(`(?:wailsruntime\.EventsEmit\(\s*[^,]+,|\bm\.emit\()\s*([^,)]+)|\b(?:a|app)\.(emitTerminal|emitHubEvent)\b`)
 	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)

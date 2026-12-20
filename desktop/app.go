@@ -14,16 +14,16 @@ var errAppClosing = errors.New("application is shutting down")
 type App struct {
 	ctx     context.Context
 	backend *backend.Runtime
+	// life ends at shutdown (stopLife): a binding that waits on the daemon for as long as the work runs
+	// (a kernel cell) returns then; the work itself is the daemon's (LIFE-02).
+	life     context.Context
+	stopLife context.CancelFunc
 	// lifecycleMu serializes App.OpenWorkspace and App.shutdown so workspace switches and teardown
-	// agree on one generation owner and stale opens cannot tear down a newer workspace's streams,
-	// terminals, or event forwarder (SR-01).
+	// agree on one generation owner and stale opens cannot tear down a newer workspace's streams or
+	// terminal observers (SR-01).
 	lifecycleMu sync.Mutex
 	closedMu    sync.RWMutex
 	closed      bool
-
-	eventMu       sync.Mutex
-	stopEvents    func()
-	eventOwnerGen uint64
 
 	// hubMu guards the window's one Hub event stream (app_hub.go). Each stream is bound to the
 	// Runtime workspace generation that owns it (hubOwnerGen), and hubMinOwnerGen / hubStopEpoch
@@ -39,22 +39,20 @@ type App struct {
 	hubStopEpoch    uint64
 	hubClosed       bool
 
-	// terminals owns every pty of this window (terminal.go); shutdown and a workspace change
-	// close them all.
+	// terminals owns this window's observers of daemon-managed terminals (terminal.go); shutdown and a
+	// workspace change drop them, and the daemon keeps the shells.
 	terminals *terminalManager
 
 	menuMu     sync.Mutex
 	menuLocale string
 
-	// Seams for the quit path (quit.go). A test replaces them because the native dialog and a live
-	// run supervisor exist only inside a running app.
-	activeRuns func() int
-	askToQuit  func(activeRuns int) bool
+	// watch is the window's watched-session stream (app_session_events.go).
+	watch sessionWatch
 
-	// emitHubEvent delivers one Hub notice to the page, emitRuntimeEvent one runtime event. They are
-	// fields because Wails' EventsEmit needs the lifecycle context, which a test does not have.
+	// emitHubEvent delivers one Hub notice to the page, emitRuntimeEvent one watched-session event. They
+	// are fields because Wails' EventsEmit needs the lifecycle context, which a test does not have.
 	emitHubEvent     func(ctx context.Context, notice backend.HubEventNotice)
-	emitRuntimeEvent func(ctx context.Context, event backend.Event, generation uint64)
+	emitRuntimeEvent func(ctx context.Context, event runtimeEvent)
 
 	// The native file pickers behind PickContextFiles and PickContextDirectory. They are fields because
 	// the dialogs need the lifecycle context and a user; a test replaces them to switch the workspace
@@ -74,20 +72,14 @@ type App struct {
 func NewApp() *App {
 	backend.HostClientVersion = appVersion
 	app := &App{backend: backend.New()}
+	app.life, app.stopLife = context.WithCancel(context.Background())
 	app.terminals = newTerminalManager(app.emitTerminal)
-	app.activeRuns = app.countActiveRuns
-	app.askToQuit = app.confirmQuit
 	app.emitHubEvent = func(ctx context.Context, notice backend.HubEventNotice) {
 		wailsruntime.EventsEmit(ctx, hubEventName, notice)
 	}
+	app.emitRuntimeEvent = emitRuntimeEventToPage
 	app.openFilesDialog = wailsruntime.OpenMultipleFilesDialog
 	app.openDirectoryDialog = wailsruntime.OpenDirectoryDialog
-	app.emitRuntimeEvent = func(ctx context.Context, event backend.Event, generation uint64) {
-		wailsruntime.EventsEmit(ctx, "runtime:event", struct {
-			backend.Event
-			WorkspaceGeneration uint64 `json:"workspaceGeneration"`
-		}{event, generation})
-	}
 	return app
 }
 
@@ -103,64 +95,23 @@ func (a *App) isClosed() bool {
 	return a.closed
 }
 
+// shutdown runs when the app quits (⌘Q, the App menu, or closing the only window). It only detaches:
+// the window's streams and terminal observers stop and the attachment is released (workspace.release),
+// while runs, terminals and servers the daemon admitted keep going (LIFE-01/02, HP-02 A). Nothing asks
+// first; Settings → About is where the daemon is explicitly paused or stopped.
 func (a *App) shutdown(context.Context) {
 	a.lifecycleMu.Lock()
 	defer a.lifecycleMu.Unlock()
 	a.closedMu.Lock()
 	a.closed = true
 	a.closedMu.Unlock()
-	a.stopEventForwarder()
+	a.stopLife()
 	a.stopHubStreamForShutdown()
+	a.stopSessionWatchForShutdown()
 	if a.terminals != nil {
 		a.terminals.CloseAll()
 	}
 	_ = a.backend.Close()
-}
-
-func (a *App) stopEventForwarder() {
-	a.eventMu.Lock()
-	stop := a.stopEvents
-	a.stopEvents = nil
-	a.eventOwnerGen = 0
-	a.eventMu.Unlock()
-	if stop != nil {
-		stop()
-	}
-}
-
-func (a *App) startEventForwarderFor(minGen uint64) {
-	events, stop, ownerGen, ok := a.backend.EventsOwned(256)
-	if !ok {
-		return
-	}
-	if a.isClosed() || ownerGen < minGen {
-		stop()
-		return
-	}
-	a.eventMu.Lock()
-	if a.isClosed() || a.eventOwnerGen >= ownerGen {
-		a.eventMu.Unlock()
-		stop()
-		return
-	}
-	previous := a.stopEvents
-	a.stopEvents = stop
-	a.eventOwnerGen = ownerGen
-	a.eventMu.Unlock()
-	if previous != nil {
-		previous()
-	}
-
-	ctx := a.ctx
-	emit := a.emitRuntimeEvent
-	go func() {
-		for event := range events {
-			if ctx == nil || a.isClosed() || a.backend.Generation() != ownerGen {
-				continue
-			}
-			emit(ctx, event, ownerGen)
-		}
-	}()
 }
 
 func (a *App) PickWorkspace() (backend.WorkspaceState, error) {
@@ -192,21 +143,21 @@ func (a *App) OpenWorkspace(path string) (backend.WorkspaceState, error) {
 		a.afterBackendOpenHook(path)
 	}
 	newOwner := a.backend.Owner()
-	// The open project again, under any spelling (WS-01, HB-D01): Core kept its engine, so its runs, the
-	// event forwarder, the Hub stream and the terminals all stay.
+	// The open project again, under any spelling (WS-01, HB-D01): the attachment stayed, so its runs,
+	// the Hub stream and the terminal observers all stay.
 	if newOwner.Generation == prevOwner.Generation {
 		return state, nil
 	}
 	// Stop ONLY resources owned by generations older than newOwner.Generation (R2-SOL-01 / R3 A1):
-	// a Hub stream or PTY already registered on the newly published workspace B MUST survive, while
-	// every Hub stream and PTY owned by the departing workspace A is closed cleanly.
+	// a Hub stream or terminal observer already registered on the newly published workspace B MUST
+	// survive, while every one owned by the departing workspace A is closed cleanly. The generation
+	// also moves when the same project is attached again under a new daemon instance; CloseOwnedBefore
+	// only drops observers (the daemon keeps the shells).
 	a.stopHubStreamBefore(newOwner.Generation)
-	// In the daemon session the generation also moves when the same project is attached again under
-	// a new daemon instance; CloseOwnedBefore there only drops observers (the daemon keeps the PTYs).
-	if (state.Workspace != prevOwner.Workspace || a.backend.InDaemonSession()) && a.terminals != nil {
+	a.stopSessionWatchBefore(newOwner.Generation)
+	if a.terminals != nil {
 		a.terminals.CloseOwnedBefore(newOwner.Generation)
 	}
-	a.startEventForwarderFor(newOwner.Generation)
 	return state, nil
 }
 
@@ -426,15 +377,15 @@ func (a *App) GetTaskState(sessionID string) (backend.TaskContextView, error) {
 	return a.backend.TaskState(context.Background(), sessionID)
 }
 
-func (a *App) SetTaskBrief(sessionID, brief string) (backend.TaskStateInfo, error) {
+func (a *App) SetTaskBrief(sessionID, brief string) (backend.TaskContextView, error) {
 	return a.backend.SetTaskBrief(context.Background(), sessionID, brief)
 }
 
-func (a *App) EditTaskReference(sessionID string, edit backend.TaskReferenceEdit) (backend.TaskStateInfo, error) {
+func (a *App) EditTaskReference(sessionID string, edit backend.TaskReferenceEdit) (backend.TaskContextView, error) {
 	return a.backend.EditTaskReference(context.Background(), sessionID, edit)
 }
 
-func (a *App) EditTaskNote(sessionID string, edit backend.TaskNoteEdit) (backend.TaskStateInfo, error) {
+func (a *App) EditTaskNote(sessionID string, edit backend.TaskNoteEdit) (backend.TaskContextView, error) {
 	return a.backend.EditTaskNote(context.Background(), sessionID, edit)
 }
 
@@ -443,11 +394,11 @@ func (a *App) ThreadNotes(sessionID string) ([]backend.ThreadNote, error) {
 	return a.backend.ThreadNotes(context.Background(), sessionID)
 }
 
-func (a *App) ResolveThread(sessionID, state string) (backend.TaskStateInfo, error) {
+func (a *App) ResolveThread(sessionID, state string) (backend.TaskContextView, error) {
 	return a.backend.ResolveThread(context.Background(), sessionID, state)
 }
 
-func (a *App) ResetContext(sessionID string) (backend.TaskStateInfo, error) {
+func (a *App) ResetContext(sessionID string) (backend.TaskContextView, error) {
 	return a.backend.ResetContext(context.Background(), sessionID)
 }
 
@@ -700,8 +651,8 @@ func (a *App) DismissAgentImport() (backend.AgentCatalog, error) {
 	return a.backend.DismissAgentImport()
 }
 
-// MigrateSubagentModel rewrites the retired subagentModel key in the global file and, when a
-// workspace is open, in its lumencortex.json. It is the repair behind the load error that names it.
+// MigrateSubagentModel was the one-click rewrite of the retired subagentModel key. The daemon
+// session writes configuration only through config.patch, so it returns NOT_SUPPORTED.
 func (a *App) MigrateSubagentModel() (backend.SubagentModelMigration, error) {
 	return a.backend.MigrateSubagentModel()
 }

@@ -85,7 +85,7 @@ func TestW1SubWP1NormalizeContextPathsOwnedRefusesAnotherOwner(t *testing.T) {
 			t.Fatalf("owner %+v: want ErrWorkspaceChanged, got %v", stale, err)
 		}
 	}
-	if _, err := New().NormalizeContextPathsOwned(owner, []string{"note.txt"}); err != ErrNoWorkspace {
+	if _, err := newTestRuntime(t).NormalizeContextPathsOwned(owner, []string{"note.txt"}); err != ErrNoWorkspace {
 		t.Fatalf("no workspace: want ErrNoWorkspace, got %v", err)
 	}
 }

@@ -15,7 +15,7 @@ func TestListDirListsTheOpenWorkspace(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "README.md"), []byte("readme"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	runtime := New()
+	runtime := newTestRuntime(t)
 	if _, err := runtime.OpenWorkspace(context.Background(), root); err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +42,7 @@ func TestListDirListsTheOpenWorkspace(t *testing.T) {
 }
 
 func TestListDirWithoutAWorkspace(t *testing.T) {
-	runtime := New()
+	runtime := newTestRuntime(t)
 	if _, err := runtime.ListDir(context.Background(), ""); err != ErrNoWorkspace {
 		t.Fatalf("err=%v", err)
 	}
@@ -59,7 +59,7 @@ func TestRevealInFinderConfinesToTheListing(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "src", "main.go"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	runtime := New()
+	runtime := newTestRuntime(t)
 	if _, err := runtime.OpenWorkspace(context.Background(), root); err != nil {
 		t.Fatal(err)
 	}

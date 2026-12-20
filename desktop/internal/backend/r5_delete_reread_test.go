@@ -103,7 +103,7 @@ func TestR5DeleteRereadMustStartAfterTheConfirmationWasIssued(t *testing.T) {
 	ctx := context.Background()
 	session, identity := worktreeSession(t, r, "reread ordering")
 	r.mu.RLock()
-	pin := workspacePin{generation: r.generation, workspace: r.workspace, engine: r.engine, host: r.host}
+	pin := workspacePin{generation: r.generation, workspace: r.workspace, host: r.host, attachmentID: r.attachment.AttachmentID}
 	r.mu.RUnlock()
 
 	early := r.worktreeObservationMark()

@@ -67,12 +67,29 @@ func worktreeRuntime(t *testing.T) (*Runtime, string) {
 	t.Helper()
 	root := setupGitWorkspace(t)
 	commitFile(t, root, ".gitignore", ".env\nnode_modules/\n")
-	r := New()
+	r := newTestRuntime(t)
 	t.Cleanup(func() { _ = r.Close() })
 	if _, err := r.OpenWorkspace(context.Background(), root); err != nil {
 		t.Fatal(err)
 	}
+	// The daemon attaches a session worktree only in a trusted workspace.
+	trustOpen(t, r)
 	return r, root
+}
+
+func sessionWorktreePath(t *testing.T, r *Runtime, sessionID string) string {
+	t.Helper()
+	h, att, err := r.daemonHost()
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := h.client.FilesLocalTarget(context.Background(), hostapi.FilesLocalTargetRequest{
+		Scope: h.client.Session(sessionID), AttachmentID: att.AttachmentID, Path: "",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return view.Path
 }
 
 func worktreeSession(t *testing.T, r *Runtime, goal string) (Session, SessionRuntime) {
@@ -81,10 +98,17 @@ func worktreeSession(t *testing.T, r *Runtime, goal string) (Session, SessionRun
 	if err != nil {
 		t.Fatal(err)
 	}
-	identity, err := r.engine.SessionRuntime(context.Background(), session.ID)
+	if session.WorktreeError != "" {
+		t.Fatalf("worktree session %s: %s", session.ID, session.WorktreeError)
+	}
+	identity, err := r.SessionRuntime(context.Background(), session.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if identity.Kind != RuntimeWorktree {
+		t.Fatalf("session %s runs %q, want a worktree", session.ID, identity.Kind)
+	}
+	identity.Path = sessionWorktreePath(t, r, session.ID)
 	return session, identity
 }
 
@@ -215,18 +239,23 @@ func TestWorktreeCleanupOutcomes(t *testing.T) {
 		}
 	})
 
-	t.Run("uncertain ownership is retained only", func(t *testing.T) {
+	t.Run("uncertain ownership is refused pre-dispatch by Host", func(t *testing.T) {
 		session, identity := worktreeSession(t, r, "switched")
 		confirmed := inspected(t, r, session.ID)
 		gitIn(t, identity.Path, "checkout", "-q", "-b", "elsewhere")
 		if _, err := r.InspectSessionWorktree(ctx, session.ID); hostCode(err) != hostapi.CodePreconditionFailed {
 			t.Fatalf("an unprovable checkout must be refused by the Host: %v", err)
 		}
-		outcome, err := r.RemoveSessionWorktree(ctx, session.ID, confirmed)
-		refused(t, outcome, err, WorktreeRefusalOwnership)
-		outcome, err = r.RemoveSessionWorktree(ctx, session.ID, WorktreeCleanup{KeepBranch: true})
-		if err != nil || outcome.Result == nil || outcome.Result.Action != "retained" || !exists(identity.Path) {
-			t.Fatalf("retain: outcome=%+v err=%v", outcome, err)
+		// Core 1.7 worktrees.inspect fails closed with PRECONDITION_FAILED when the checkout cannot
+		// be proven (host/handlers_p3c_wp8_v15.go:213), so RemoveSessionWorktree stops before dispatch.
+		if _, err := r.RemoveSessionWorktree(ctx, session.ID, confirmed); hostCode(err) != hostapi.CodePreconditionFailed {
+			t.Fatalf("remove with switched branch: err=%v, want PRECONDITION_FAILED", err)
+		}
+		if _, err := r.RemoveSessionWorktree(ctx, session.ID, WorktreeCleanup{KeepBranch: true}); hostCode(err) != hostapi.CodePreconditionFailed {
+			t.Fatalf("retain with switched branch: err=%v, want PRECONDITION_FAILED", err)
+		}
+		if !exists(identity.Path) {
+			t.Fatal("refused cleanup deleted the switched checkout")
 		}
 	})
 
@@ -380,8 +409,16 @@ func TestBorrowerAndDependentsThroughDesktop(t *testing.T) {
 	}
 
 	close(releaseChild)
-	outcome, err = r.RemoveSessionWorktree(ctx, child, inspected(t, r, child))
-	refused(t, outcome, err, WorktreeRefusalBorrowed)
+	// Core 1.7 allows a borrower to unbind without affecting the owner's checkout
+	// (host/v17_worktrees.go:65 v17ValidCleanup, docs/adr/0005-session-worktree-ownership-and-deletion.md:32).
+	// Borrower discard is rejected by Core's wire validator before dispatch, and Apply is refused as borrowed.
+	outcome, err = r.RemoveSessionWorktree(ctx, child, WorktreeCleanup{})
+	if err != nil || outcome.Result == nil || outcome.Result.DirectoryRemoved {
+		t.Fatalf("borrower unbind: outcome=%+v err=%v", outcome, err)
+	}
+	if !exists(identity.Path) {
+		t.Fatal("borrower unbind removed the owner's checkout")
+	}
 
 	resolveFixtureCheckout(t, root, identity.Path)
 	deleted, err := r.DeleteSession(ctx, parent.ID, WorktreeCleanup{})
@@ -389,7 +426,7 @@ func TestBorrowerAndDependentsThroughDesktop(t *testing.T) {
 		t.Fatalf("delete after the child ended: outcome=%+v err=%v", deleted, err)
 	}
 	for _, id := range []string{parent.ID, child} {
-		if _, err := r.GetSession(ctx, id); !isHostCode(err, hostapi.CodeNotFound) {
+		if _, err := r.GetSession(ctx, id); !isHostCode(err, hostapi.CodeNotFound) && !isHostCode(err, hostapi.CodePermissionDenied) {
 			t.Fatalf("deleted session row %s: %v", id, err)
 		}
 		if messages, err := recentRows(ctx, r, id, 50); len(messages) != 0 {

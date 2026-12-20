@@ -10,16 +10,12 @@ import (
 
 func TestDaemonTerminalBindingNeverFallsBackToDesktopPTY(t *testing.T) {
 	// This test never dials or starts the daemon; its configured binary need not exist.
-	t.Setenv("LCX_DESKTOP_HOST", "daemon")
 	root := t.TempDir()
 	t.Setenv("LCX_WAVE0_DAEMON", filepath.Join(root, "unused-daemon"))
 	t.Setenv("HOME", root)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(root, "config"))
 	t.Setenv("XDG_STATE_HOME", filepath.Join(root, "state"))
-	app := NewApp()
-	if !app.backend.InDaemonSession() {
-		t.Fatal("expected daemon mode")
-	}
+	app := newTestApp(t)
 	defer app.shutdown(context.Background())
 	for _, action := range []func() error{
 		func() error { return app.TerminalWrite("missing", "not sent") },
@@ -30,8 +26,11 @@ func TestDaemonTerminalBindingNeverFallsBackToDesktopPTY(t *testing.T) {
 			t.Fatalf("expected a managed observer refusal, got %v", err)
 		}
 	}
-	if got := app.terminals.desktopOwnedPTYs(); got != 0 {
-		t.Fatalf("Desktop spawned %d PTYs in daemon mode", got)
+	app.terminals.mu.Lock()
+	local := len(app.terminals.sessions)
+	app.terminals.mu.Unlock()
+	if local != 0 {
+		t.Fatalf("Desktop spawned %d local PTYs", local)
 	}
 }
 

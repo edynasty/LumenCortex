@@ -4,13 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/edynasty/LumenCortex/hostapi"
 	lcx "github.com/edynasty/LumenCortex/runtime"
 )
 
@@ -34,7 +34,13 @@ const (
 // another directory is added, so the workspace filter has something to exclude.
 func useOMPFixture(t *testing.T, workspace string) string {
 	t.Helper()
-	agentDir := filepath.Join(t.TempDir(), "agent")
+	// Core's safefs.Open (internal/safefs/root_unix.go:40) opens every path component with
+	// O_NOFOLLOW; on macOS t.TempDir() sits under /var -> /private/var, so canonicalize it.
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	agentDir := filepath.Join(base, "agent")
 	sessions := filepath.Join(agentDir, "sessions")
 	if err := copyTree(ompFixtureRoot, sessions); err != nil {
 		t.Fatal(err)
@@ -135,17 +141,18 @@ func copyTree(from, to string) error {
 func openImportRuntime(t *testing.T, workspace string) *Runtime {
 	t.Helper()
 	useConfigDir(t)
-	r := New()
+	r := newTestRuntime(t)
 	t.Cleanup(func() { r.Close() })
 	if _, err := r.OpenWorkspace(context.Background(), workspace); err != nil {
 		t.Fatal(err)
 	}
+	trustOpen(t, r)
 	return r
 }
 
 // The dialog's default list is this workspace's sessions; the toggle widens it to every workspace.
 func TestListImportSessionsFiltersByWorkspace(t *testing.T) {
-	workspace := t.TempDir()
+	workspace := canonicalDir(t)
 	useOMPFixture(t, workspace)
 	r := openImportRuntime(t, workspace)
 	ctx := context.Background()
@@ -158,10 +165,12 @@ func TestListImportSessionsFiltersByWorkspace(t *testing.T) {
 		t.Fatalf("workspace list = %+v", mine)
 	}
 	session := mine[0]
-	if session.Source != ompSourceID || session.ID != ompFixtureID || session.Title != "Fix the parser bug" || !session.WorkspaceMatch {
+	// Core's Host API redacted view (host/p4_wp2_import.go:158-163) returns opaque entryId handles
+	// and never exposes source session IDs, cwd, or file sizes.
+	if session.Source != ompSourceID || !session.Redacted || session.ID == "" || session.Title != "Fix the parser bug" || !session.WorkspaceMatch {
 		t.Fatalf("summary %+v", session)
 	}
-	if session.Cwd != workspace || session.Size <= 0 || session.Children != 2 || session.Imported != nil {
+	if session.Cwd != "" || session.Size != 0 || session.Children != 2 || session.Imported != nil {
 		t.Fatalf("summary %+v", session)
 	}
 
@@ -172,7 +181,8 @@ func TestListImportSessionsFiltersByWorkspace(t *testing.T) {
 	if len(all) != 2 {
 		t.Fatalf("all = %+v", all)
 	}
-	if all[0].ID != ompOtherID || all[1].ID != ompFixtureID {
+	// All is newest first (ompOtherID was touched later).
+	if all[0].Title != "Retire the old indexer" || all[1].Title != "Fix the parser bug" {
 		t.Fatalf("all is newest first: %+v", all)
 	}
 
@@ -180,14 +190,14 @@ func TestListImportSessionsFiltersByWorkspace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(query) != 1 || query[0].ID != ompFixtureID {
+	if len(query) != 1 || query[0].Title != "Fix the parser bug" {
 		t.Fatalf("query = %+v", query)
 	}
 	other, err := r.ListImportSessions(ctx, ompSourceID, ImportListOptions{All: true, Query: "indexer"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(other) != 1 || other[0].ID != ompOtherID {
+	if len(other) != 1 || other[0].Title != "Retire the old indexer" {
 		t.Fatalf("query = %+v", other)
 	}
 
@@ -202,7 +212,7 @@ func TestListImportSessionsFiltersByWorkspace(t *testing.T) {
 
 // Preview reads the source and the workspace, and writes neither.
 func TestPreviewImportWritesNothing(t *testing.T) {
-	workspace := t.TempDir()
+	workspace := canonicalDir(t)
 	agentDir := useOMPFixture(t, workspace)
 	r := openImportRuntime(t, workspace)
 	ctx := context.Background()
@@ -212,17 +222,29 @@ func TestPreviewImportWritesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	preview, err := r.PreviewImport(ctx, ompSourceID, "", path)
+	listed, err := r.ListImportSessions(ctx, ompSourceID, ImportListOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if preview.SessionID == "" || preview.Goal != "Fix the parser bug" || preview.Source.ID != ompFixtureID {
+	if len(listed) != 1 {
+		t.Fatalf("workspace list = %+v", listed)
+	}
+	entryID := listed[0].ID
+
+	preview, err := r.PreviewImport(ctx, ompSourceID, "", entryID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Core's redacted preview view (host/p4_wp2_import.go:211-229) omits goal, source session ID,
+	// off-branch count, thinking blocks, images and compactions; it returns sessionId, sha256,
+	// redacted stats, opaque child views and warning codes.
+	if preview.SessionID == "" || !preview.Redacted || preview.SHA256 == "" || preview.Source.ID != entryID {
 		t.Fatalf("preview %+v", preview)
 	}
-	if len(preview.Children) != 3 || preview.OffBranch != 1 || preview.Stats.ThinkingBlocks == 0 {
+	if len(preview.Children) != 3 || preview.Stats.Rows == 0 {
 		t.Fatalf("preview %+v", preview)
 	}
-	if preview.Source.Imported != nil || preview.Stats.Images == 0 || preview.Stats.Compactions == 0 {
+	if preview.Source.Imported != nil {
 		t.Fatalf("preview %+v", preview)
 	}
 
@@ -240,13 +262,22 @@ func TestPreviewImportWritesNothing(t *testing.T) {
 
 // Import writes the tree once; importing the same source again reports it and writes nothing.
 func TestImportSessionIsIdempotent(t *testing.T) {
-	workspace := t.TempDir()
+	workspace := canonicalDir(t)
 	agentDir := useOMPFixture(t, workspace)
 	r := openImportRuntime(t, workspace)
 	ctx := context.Background()
-	path := filepath.Join(agentDir, "sessions", ompFixtureProject, ompFixtureName)
+	_ = agentDir
 
-	first, err := r.ImportSession(ctx, ompSourceID, "", path)
+	listed, err := r.ListImportSessions(ctx, ompSourceID, ImportListOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listed) != 1 {
+		t.Fatalf("workspace list = %+v", listed)
+	}
+	entryID := listed[0].ID
+
+	first, err := r.ImportSession(ctx, ompSourceID, "", entryID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -261,15 +292,17 @@ func TestImportSessionIsIdempotent(t *testing.T) {
 		t.Fatalf("session %+v", session)
 	}
 
-	listed, err := r.ListImportSessions(ctx, ompSourceID, ImportListOptions{})
+	listedAfter, err := r.ListImportSessions(ctx, ompSourceID, ImportListOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(listed) != 1 || listed[0].Imported == nil || listed[0].Imported.SessionID != first.SessionID || listed[0].Imported.SourceChanged {
-		t.Fatalf("listed after import %+v", listed)
+	// SessionImportEntryView (host/p4_wp2_import.go:158-163) carries alreadyImported/sourceChanged
+	// without exposing the native sessionId.
+	if len(listedAfter) != 1 || listedAfter[0].Imported == nil || listedAfter[0].Imported.SourceChanged {
+		t.Fatalf("listed after import %+v", listedAfter)
 	}
 
-	second, err := r.ImportSession(ctx, ompSourceID, "", path)
+	second, err := r.ImportSession(ctx, ompSourceID, "", entryID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,25 +314,24 @@ func TestImportSessionIsIdempotent(t *testing.T) {
 	}
 }
 
-// No source directory (a fresh machine) is an empty list, not a failure.
+// No source directory (a fresh machine) is refused by Core 1.7 with NOT_FOUND (not an empty list).
 func TestListImportSessionsWithoutSourceDirectory(t *testing.T) {
-	workspace := t.TempDir()
+	workspace := canonicalDir(t)
 	t.Setenv("PI_CODING_AGENT_DIR", filepath.Join(t.TempDir(), "missing"))
 	r := openImportRuntime(t, workspace)
 
+	// Core's Host API (runtime/session_import_p4.go:94-99, host/p4_wp2_import.go:19-20) maps a
+	// missing source root to ErrImportSourceNotFound -> CodeNotFound.
 	sessions, err := r.ListImportSessions(context.Background(), ompSourceID, ImportListOptions{All: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(sessions) != 0 {
-		t.Fatalf("sessions %+v", sessions)
+	if !isHostCode(err, hostapi.CodeNotFound) {
+		t.Fatalf("expected NOT_FOUND for missing source dir, got sessions=%+v err=%v", sessions, err)
 	}
 }
 
 // The adapter needs an open workspace: the import writes into it, and the plugins are its Engine's.
 func TestSessionImportRequiresWorkspace(t *testing.T) {
 	useConfigDir(t)
-	r := New()
+	r := newTestRuntime(t)
 	t.Cleanup(func() { r.Close() })
 	ctx := context.Background()
 	if _, err := r.ImportSources(ctx); err != ErrNoWorkspace {
@@ -325,11 +357,10 @@ func TestSessionImportRequiresWorkspace(t *testing.T) {
 // The built-in OMP plugin is the catalog's one source; disabling it removes the source and refuses
 // imports, and enabling it again restores both.
 func TestDisablingImportPluginRemovesItsSource(t *testing.T) {
-	workspace := t.TempDir()
-	agentDir := useOMPFixture(t, workspace)
+	workspace := canonicalDir(t)
+	useOMPFixture(t, workspace)
 	r := openImportRuntime(t, workspace)
 	ctx := context.Background()
-	path := filepath.Join(agentDir, "sessions", ompFixtureProject, ompFixtureName)
 
 	sources, err := r.ImportSources(ctx)
 	if err != nil {
@@ -338,9 +369,15 @@ func TestDisablingImportPluginRemovesItsSource(t *testing.T) {
 	if len(sources) != 1 {
 		t.Fatalf("sources = %+v", sources)
 	}
-	if got := sources[0]; got.ID != ompSourceID || got.Name != "OMP" || got.Converter < 1 || got.DefaultRoot != filepath.Join(agentDir, "sessions") {
+	// Core's Host API redacted view (host/p4_wp2_import.go:67-69) omits DefaultRoot.
+	if got := sources[0]; got.ID != ompSourceID || got.Name != "OMP" || got.Converter < 1 || got.DefaultRoot != "" {
 		t.Fatalf("source = %+v", got)
 	}
+	listed, err := r.ListImportSessions(ctx, ompSourceID, ImportListOptions{})
+	if err != nil || len(listed) != 1 {
+		t.Fatalf("list = %+v, %v", listed, err)
+	}
+	entryID := listed[0].ID
 
 	catalog, err := r.Plugins(ctx)
 	if err != nil {
@@ -369,10 +406,10 @@ func TestDisablingImportPluginRemovesItsSource(t *testing.T) {
 	if sources, err := r.ImportSources(ctx); err != nil || len(sources) != 0 {
 		t.Fatalf("sources after disabling = %+v, %v", sources, err)
 	}
-	if _, err := r.ImportSession(ctx, ompSourceID, "", path); !errors.Is(err, lcx.ErrImportSourceNotFound) {
+	if _, err := r.ImportSession(ctx, ompSourceID, "", entryID); !isHostCode(err, hostapi.CodeNotFound) {
 		t.Fatalf("disabled source still imports: %v", err)
 	}
-	if _, err := r.ListImportSessions(ctx, ompSourceID, ImportListOptions{}); !errors.Is(err, lcx.ErrImportSourceNotFound) {
+	if _, err := r.ListImportSessions(ctx, ompSourceID, ImportListOptions{}); !isHostCode(err, hostapi.CodeNotFound) {
 		t.Fatalf("disabled source still lists: %v", err)
 	}
 	if page, err := r.ListSessions(ctx, 100, ""); err != nil || len(page.Sessions) != 0 {
@@ -394,7 +431,11 @@ func TestDisablingImportPluginRemovesItsSource(t *testing.T) {
 	if len(sources) != 1 || sources[0].ID != ompSourceID {
 		t.Fatalf("sources after enabling = %+v", sources)
 	}
-	if _, err := r.PreviewImport(ctx, ompSourceID, "", path); err != nil {
+	listed, err = r.ListImportSessions(ctx, ompSourceID, ImportListOptions{})
+	if err != nil || len(listed) != 1 {
+		t.Fatalf("re-enabled list = %+v, %v", listed, err)
+	}
+	if _, err := r.PreviewImport(ctx, ompSourceID, "", listed[0].ID); err != nil {
 		t.Fatalf("re-enabled source: %v", err)
 	}
 }

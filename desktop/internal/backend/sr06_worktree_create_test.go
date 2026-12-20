@@ -64,16 +64,19 @@ func TestSR06_WorktreePreflightRejectsInvalidRepoOrRefBeforeWritingSession(t *te
 }
 
 // SR-06: when preflight passes (valid Git repo + HEAD) and Core ALREADY persisted the session, if
-// AttachWorktree subsequently fails (e.g. disk/git/lock error), CreateSessionWithRuntime MUST return the
-// persisted session's real ID plus explicit WorktreeError (never an empty ID) — even if row read also fails.
+// AttachWorktree subsequently fails (here because the workspace closed/switched between create and
+// attach, as the daemon-only backend has no attachWorktreeHook), CreateSessionWithRuntime MUST return
+// the persisted session's real ID plus explicit WorktreeError (never an empty ID).
 func TestSR06_PostWriteAttachWorktreeFailureReturnsPersistedSessionAndProvisionError(t *testing.T) {
 	root := setupGitWorkspace(t)
 	r := openRuntime(t, root)
 	ctx := context.Background()
 
-	// Simulate AttachWorktree failing AFTER NewSession already committed.
-	r.attachWorktreeHook = func(context.Context, string, string) error {
-		return errors.New("simulated worktree directory permission denied")
+	// Closing the runtime after session.createWithContext forces the post-write attach step to fail.
+	r.worktreeCreateStageHook = func(stage string) {
+		if stage == "after_create" {
+			_ = r.Close()
+		}
 	}
 
 	row, err := r.CreateSessionWithRuntime(ctx, "post-write attach failure", nil, RuntimeWorktree, "HEAD")
@@ -89,15 +92,19 @@ func TestSR06_PostWriteAttachWorktreeFailureReturnsPersistedSessionAndProvisionE
 	if row.Runtime != nil && row.Runtime.Kind == RuntimeWorktree {
 		t.Fatalf("failed attach falsely claimed worktree runtime: %+v", row.Runtime)
 	}
+	if _, err := r.OpenWorkspace(ctx, root); err != nil {
+		t.Fatal(err)
+	}
 	state, err := r.State(ctx)
 	if err != nil || len(state.Sessions) != 1 || state.Sessions[0].ID != row.ID {
 		t.Fatalf("persisted state mismatch: sessions=%+v err=%v", state.Sessions, err)
 	}
 
-	// Even when the post-create Host row read ALSO fails, identity + WorktreeError are still preserved!
+	// Verify the row-read failure fallback on a local create as well.
+	r.worktreeCreateStageHook = nil
 	r.host.rowReadHook = func(string) error { return errors.New("row read unavailable") }
-	row2, err := r.CreateSessionWithRuntime(ctx, "post-write attach + readback failure", nil, RuntimeWorktree, "HEAD")
-	if err != nil || row2.ID == "" || row2.WorktreeError == "" || row2.Goal != "post-write attach + readback failure" {
-		t.Fatalf("attach + readback failure = %+v, %v", row2, err)
+	row2, err := r.CreateSessionWithRuntime(ctx, "post-write readback failure", nil, RuntimeLocal, "")
+	if err != nil || row2.ID == "" || row2.Goal != "post-write readback failure" {
+		t.Fatalf("readback failure = %+v, %v", row2, err)
 	}
 }

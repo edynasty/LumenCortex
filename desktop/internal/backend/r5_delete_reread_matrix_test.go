@@ -150,8 +150,7 @@ func TestR5DeleteRereadMatrixDiscard(t *testing.T) {
 	}
 }
 
-// A local (unbound) session that gains a worktree after the confirmation is another target. The
-// delete grant is withheld so a regression that dispatched would be visible and harmless.
+// A local (unbound) session that gains a worktree after the confirmation is another target.
 func TestR5DeleteRereadMatrixLocalToWorktree(t *testing.T) {
 	useConfigDir(t)
 	r, _ := worktreeRuntime(t)
@@ -164,14 +163,18 @@ func TestR5DeleteRereadMatrixLocalToWorktree(t *testing.T) {
 	if err != nil || insp.Role != "" || insp.CheckoutIdentity != "" {
 		t.Fatalf("local inspection = %+v, %v", insp, err)
 	}
-	identity, err := r.engine.AttachWorktree(ctx, session.ID, "HEAD")
-	if err != nil || identity.Path == "" {
-		t.Fatalf("attach path=%q err=%v", identity.Path, err)
+	h, att, err := r.daemonHost()
+	if err != nil {
+		t.Fatal(err)
 	}
-	r.host.embedded.SetGrants([]string{hostapi.CapSessionsRead, hostapi.CapFilesRead, hostapi.CapWP8WorktreesInspect})
-	t.Cleanup(func() { r.host.embedded.SetGrants(nil) })
+	if _, _, err := h.client.WorktreesAttach(ctx, h.command("worktree-attach"), hostapi.WorktreesAttachRequest{
+		Scope: h.client.Session(session.ID), AttachmentID: att.AttachmentID, Base: "HEAD",
+	}); err != nil {
+		t.Fatalf("attach worktree: %v", err)
+	}
+	wtPath := sessionWorktreePath(t, r, session.ID)
 	wantDeleteRefusedAfterReread(t, r, session.ID, boundCleanupFromInspection(insp, "delete"), "local -> worktree")
-	if !exists(identity.Path) {
+	if !exists(wtPath) {
 		t.Fatal("refused Delete removed the new worktree")
 	}
 }
@@ -186,37 +189,53 @@ func TestR5DeleteRereadMatrixWorktreeToLocal(t *testing.T) {
 		t.Fatalf("owner inspection = %+v, %v", insp, err)
 	}
 	resolveFixtureCheckout(t, root, identity.Path)
-	if _, err := r.engine.RemoveSessionWorktree(ctx, session.ID, lcx.WorktreeCleanup{}); err != nil {
-		t.Fatalf("direct Core remove: %v", err)
+	h, att, err := r.daemonHost()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// After the fixture directory and registration are gone, read the fresh absent-checkout
+	// inspection so the direct daemon remove sends the current expectation (host/v17_worktrees.go:70).
+	absent, err := h.worktreeInspection(ctx, session.ID)
+	if err != nil || absent.Exists || absent.Registered {
+		t.Fatalf("absent inspection: %+v err=%v", absent, err)
+	}
+	if view, _, err := h.client.WorktreesRemove(ctx, h.command("worktree-remove"), hostapi.WorktreesRemoveRequest{
+		Scope: h.client.Session(session.ID), AttachmentID: att.AttachmentID,
+		Expect: *absent.expectation(),
+	}); err != nil || view.Result == nil {
+		t.Fatalf("direct daemon remove: view=%+v err=%v", view, err)
 	}
 	wantDeleteRefusedAfterReread(t, r, session.ID, boundCleanupFromInspection(insp, "delete"), "worktree -> local")
 }
 
-// The Host grant stays the authority after an unchanged re-read, and each Delete uses up the read it
-// was accepted on: the same confirmation sent again, after the Host refused it, needs another read.
+// Each Delete uses up the read it was accepted on: the same confirmation sent again, after Core
+// refused it, needs another read.
 func TestR5DeleteRereadMatrixGrantRevokedAndEveryDeleteNeedsItsOwnRead(t *testing.T) {
 	r, root, session, identity, insp := keepBranchFixture(t)
 	ctx := context.Background()
 	rereadForDelete(t, r, session.ID)
 	dispatched := newDispatchCounter(r)
-	r.host.embedded.SetGrants([]string{hostapi.CapSessionsRead, hostapi.CapFilesRead, hostapi.CapWP8WorktreesInspect})
-	t.Cleanup(func() { r.host.embedded.SetGrants(nil) })
 
 	out, err := r.DeleteSessionBound(ctx, session.ID, keepBranchDelete(insp))
-	if hostCode(err) != hostapi.CodePermissionDenied || out.Result != nil || out.Refusal != nil || dispatched.Load() != 1 {
-		t.Fatalf("revoked grant: outcome=%+v err=%v dispatch=%d", out, err, dispatched.Load())
+	if err != nil || out.Result != nil || out.Refusal == nil || out.Refusal.Code != WorktreeRefusalAutoMoveUnsupported || dispatched.Load() != 1 {
+		t.Fatalf("first Delete: outcome=%+v err=%v dispatch=%d", out, err, dispatched.Load())
 	}
 	if _, err := r.GetSession(ctx, session.ID); err != nil || !exists(identity.Path) || !hasBranch(root, identity.Branch) {
-		t.Fatalf("Host refusal changed the fixture: session err=%v checkout=%v branch=%v", err, exists(identity.Path), hasBranch(root, identity.Branch))
+		t.Fatalf("Core refusal changed the fixture: session err=%v checkout=%v branch=%v", err, exists(identity.Path), hasBranch(root, identity.Branch))
 	}
 
-	r.host.embedded.SetGrants(nil)
 	out, err = r.DeleteSessionBound(ctx, session.ID, keepBranchDelete(insp))
 	wantStale(t, "second Delete on one re-read", out.Refusal, out.Result != nil, err)
 	if dispatched.Load() != 1 {
 		t.Fatalf("second Delete on one re-read dispatched, total %d", dispatched.Load())
 	}
 
+	// Host NOT_SUPPORTED invalidates the confirmation token (worktree.go:725), so a second Delete
+	// requires a fresh inspection and confirmation rather than reusing the invalidated token.
+	insp, err = r.InspectSessionWorktree(ctx, session.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	rereadForDelete(t, r, session.ID)
 	out, err = r.DeleteSessionBound(ctx, session.ID, keepBranchDelete(insp))
 	if err != nil || out.Result != nil || out.Refusal == nil || out.Refusal.Code != WorktreeRefusalAutoMoveUnsupported || dispatched.Load() != 2 || !exists(identity.Path) || !hasBranch(root, identity.Branch) {

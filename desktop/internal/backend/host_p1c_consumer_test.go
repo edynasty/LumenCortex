@@ -64,7 +64,7 @@ func TestDesktopWorkspaceAliasRetargetKeepsTheBinding(t *testing.T) {
 	if err := os.Symlink(first, alias); err != nil {
 		t.Fatal(err)
 	}
-	r := New()
+	r := newTestRuntime(t)
 	t.Cleanup(func() { _ = r.Close() })
 	if _, err := r.OpenWorkspace(ctx, alias); err != nil {
 		t.Fatal(err)
@@ -95,7 +95,7 @@ func TestDesktopWorkspaceAliasRetargetKeepsTheBinding(t *testing.T) {
 		t.Fatalf("the open project's tool policy after the retarget: %+v, %v", policy, err)
 	}
 
-	other := New()
+	other := newTestRuntime(t)
 	t.Cleanup(func() { _ = other.Close() })
 	opened, err := other.OpenWorkspace(ctx, alias)
 	if err != nil {
@@ -109,7 +109,7 @@ func TestDesktopWorkspaceAliasRetargetKeepsTheBinding(t *testing.T) {
 		t.Fatalf("the other project inherited the first one's tool policy: %+v, %v", policy, err)
 	}
 
-	reread := New()
+	reread := newTestRuntime(t)
 	t.Cleanup(func() { _ = reread.Close() })
 	again, err := reread.OpenWorkspace(ctx, first)
 	if err != nil {

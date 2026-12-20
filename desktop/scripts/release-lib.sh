@@ -175,41 +175,119 @@ lcx_require_image_detached() {
   fi
 }
 
+# lcx_build_companion <app-bundle> <arm64|x86_64|universal>
+# Builds lcx-go, the external daemon Desktop reaches Core through (DT-08), from the Core module this
+# tree is locked to (the same module graph as the app: go.mod/go.sum, -mod=readonly), installs it as
+# <app-bundle>/Contents/MacOS/lcx-go and signs it ad hoc on its own. universal compiles arm64 and amd64
+# separately (cgo on) and joins them with lipo. The minimum macOS is MACOSX_DEPLOYMENT_TARGET (default
+# 11.0, Go's own floor). The caller re-signs the outer bundle afterwards.
+lcx_build_companion() {
+  local bundle="$1" arch="$2" dir goarch
+  local pkg="github.com/edynasty/LumenCortex/cmd/lcx-go" out="$1/Contents/MacOS/lcx-go"
+  local goarchs slices="" min="${MACOSX_DEPLOYMENT_TARGET:-11.0}"
+  case "$arch" in
+    arm64) goarchs="arm64" ;;
+    x86_64) goarchs="amd64" ;;
+    universal) goarchs="arm64 amd64" ;;
+    *) printf 'companion: unsupported architecture: %s\n' "$arch" >&2; return 1 ;;
+  esac
+  [[ -d "$bundle/Contents/MacOS" ]] || { printf 'companion: no %s/Contents/MacOS\n' "$bundle" >&2; return 1; }
+  dir="$(mktemp -d "${TMPDIR:-/tmp}/lcx-companion.XXXXXX")" || return 1
+  for goarch in $goarchs; do
+    # The minimum macOS goes into the cgo flags too: they key Go's build cache, so no object compiled
+    # for another deployment target is reused.
+    if ! CGO_ENABLED=1 GOOS=darwin GOARCH="$goarch" MACOSX_DEPLOYMENT_TARGET="$min" \
+        CGO_CFLAGS="${CGO_CFLAGS:--O2 -g} -mmacosx-version-min=$min" \
+        CGO_LDFLAGS="${CGO_LDFLAGS:--O2 -g} -mmacosx-version-min=$min" \
+        go build -mod=readonly -trimpath -o "$dir/lcx-go-$goarch" "$pkg"; then
+      printf 'companion: go build %s (GOARCH=%s) failed\n' "$pkg" "$goarch" >&2
+      rm -rf "$dir"
+      return 1
+    fi
+    slices="$slices $dir/lcx-go-$goarch"
+  done
+  # shellcheck disable=SC2086 # the slice paths come from mktemp and contain no spaces
+  if ! /usr/bin/lipo -create -output "$dir/lcx-go" $slices; then
+    printf 'companion: lipo -create failed\n' >&2
+    rm -rf "$dir"
+    return 1
+  fi
+  rm -f "$out"
+  /usr/bin/install -m 0755 "$dir/lcx-go" "$out" || { rm -rf "$dir"; return 1; }
+  rm -rf "$dir"
+  /usr/bin/codesign --force --sign - --identifier com.wails.lumencortex-desktop.lcx-go "$out" >/dev/null || { printf 'companion: codesign %s failed\n' "$out" >&2; return 1; }
+  /usr/bin/codesign --verify --strict "$out" >/dev/null 2>&1 || { printf 'companion: signature of %s does not verify\n' "$out" >&2; return 1; }
+}
+
+# lcx_stop_companion_daemon <lcx-go> <runtime-dir> <state-dir> <home>
+# Stops the private daemon instance of <runtime-dir>/<state-dir>, if one was started, and waits up to
+# 10 s for its process to exit. It never touches another instance.
+lcx_stop_companion_daemon() {
+  local bin="$1" run="$2" state="$3" home="$4" out dpid i
+  [[ -x "$bin" && -e "$run/daemon.lock" ]] || return 0
+  out="$(env -u LCX_DAEMON_TOKEN HOME="$home" XDG_CONFIG_HOME="$home/.config" \
+    "$bin" daemon stop --confirm --runtime-dir "$run" --state-dir "$state" 2>/dev/null || true)"
+  dpid="$(printf '%s' "$out" | sed -n 's/.*"pid":[[:space:]]*\([0-9][0-9]*\).*/\1/p' | sed -n '1p')"
+  [[ -n "$dpid" ]] || return 0
+  for ((i = 0; i < 20; i++)); do
+    kill -0 "$dpid" 2>/dev/null || return 0
+    sleep 0.5
+  done
+  printf 'launch check: daemon pid %s did not exit after daemon stop\n' "$dpid" >&2
+  return 1
+}
+
 # lcx_launch_check <app-bundle> <seconds> <log-path>
 # Launches the packaged app with an isolated HOME, confirms it stays alive, then stops it. It never
-# installs anything and never touches the user's data directories.
+# installs anything and never touches the user's data directories. The app reaches Core through its
+# bundled lcx-go daemon (DT-08): the launch uses a private daemon instance in a short /tmp root and
+# stops it afterwards, so no lcx-go process outlives the check.
 lcx_launch_check() {
   local app="$1" seconds="$2" log="$3"
-  local exe home pid i
+  local exe home pid i droot companion status=0 message
   exe="$(/usr/bin/plutil -extract CFBundleExecutable raw -o - "$app/Contents/Info.plist" 2>/dev/null || true)"
   [[ -n "$exe" ]] || { printf 'launch check: no CFBundleExecutable in %s\n' "$app" >&2; return 1; }
   [[ -x "$app/Contents/MacOS/$exe" ]] || { printf 'launch check: not executable: %s\n' "$app/Contents/MacOS/$exe" >&2; return 1; }
+  companion="$app/Contents/MacOS/lcx-go"
   home="$(mktemp -d "${TMPDIR:-/tmp}/lcx-launch-home.XXXXXX")"
+  droot="$(mktemp -d /tmp/lcxl-XXXXXX)"
   mkdir -p "$home/.config"
-  HOME="$home" XDG_CONFIG_HOME="$home/.config" "$app/Contents/MacOS/$exe" >"$log" 2>&1 &
+  env -u LCX_WAVE0_DAEMON -u LCX_DAEMON_TOKEN HOME="$home" XDG_CONFIG_HOME="$home/.config" \
+    LCX_DESKTOP_DAEMON_RUNTIME_DIR="$droot/r" LCX_DESKTOP_DAEMON_STATE_DIR="$droot/s" \
+    LCX_DESKTOP_DAEMON_CLIENT_FILE="$droot/client.json" \
+    "$app/Contents/MacOS/$exe" >"$log" 2>&1 &
   pid=$!
   for ((i = 0; i < seconds; i++)); do
     sleep 1
     if ! kill -0 "$pid" 2>/dev/null; then
       wait "$pid" 2>/dev/null || true
-      printf 'launch check: process exited within %ss\n' "$i" >&2
-      rm -rf "$home"
-      return 1
+      message="$(printf 'launch check: process exited within %ss' "$i")"
+      status=1
+      break
     fi
   done
-  kill -TERM "$pid" 2>/dev/null || true
-  for ((i = 0; i < 10; i++)); do
-    kill -0 "$pid" 2>/dev/null || break
-    sleep 1
-  done
-  if kill -0 "$pid" 2>/dev/null; then
-    kill -KILL "$pid" 2>/dev/null || true
+  if [[ "$status" -eq 0 ]]; then
+    kill -TERM "$pid" 2>/dev/null || true
+    for ((i = 0; i < 10; i++)); do
+      kill -0 "$pid" 2>/dev/null || break
+      sleep 1
+    done
+    if kill -0 "$pid" 2>/dev/null; then
+      kill -KILL "$pid" 2>/dev/null || true
+      message="$(printf 'launch check: alive %ss but SIGTERM did not stop it (SIGKILL used)' "$seconds")"
+      status=1
+    fi
     wait "$pid" 2>/dev/null || true
-    rm -rf "$home"
-    printf 'launch check: alive %ss but SIGTERM did not stop it (SIGKILL used)\n' "$seconds" >&2
+  fi
+  if ! lcx_stop_companion_daemon "$companion" "$droot/r" "$droot/s" "$home" && [[ "$status" -eq 0 ]]; then
+    message="launch check: the app's lcx-go daemon did not stop"
+    status=1
+  fi
+
+  rm -rf "$home" "$droot"
+  if [[ "$status" -ne 0 ]]; then
+    printf '%s\n' "$message" >&2
     return 1
   fi
-  wait "$pid" 2>/dev/null || true
-  rm -rf "$home"
   printf 'alive %ss; terminated with SIGTERM' "$seconds"
 }

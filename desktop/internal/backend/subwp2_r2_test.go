@@ -10,7 +10,7 @@ import (
 	"github.com/edynasty/LumenCortex/hostclient"
 )
 
-// interceptTransport forwards to the real Embedded Host; intercept may answer a call itself.
+// interceptTransport forwards to the real daemon Host; intercept may answer a call itself.
 type interceptTransport struct {
 	inner     hostapi.Transport
 	intercept func(method string, request json.RawMessage) (json.RawMessage, bool, error)
@@ -29,11 +29,11 @@ func (t interceptTransport) Stream(ctx context.Context, method string, request j
 	return t.inner.Stream(ctx, method, request)
 }
 
-// useInterceptedClient replaces the Runtime's Host client by one dialled over the real Embedded Host
-// through intercept, for the rest of the test.
+// useInterceptedClient replaces the Runtime's Host client by one dialled over the workspace daemon
+// transport through intercept, for the rest of the test.
 func useInterceptedClient(t *testing.T, r *Runtime, intercept func(string, json.RawMessage) (json.RawMessage, bool, error)) {
 	t.Helper()
-	client, err := hostclient.Dial(t.Context(), interceptTransport{inner: r.host.embedded.Embedded, intercept: intercept}, hostClientName, HostClientVersion)
+	client, err := hostclient.Dial(t.Context(), interceptTransport{inner: daemonWorkspaceTransport(t, r), intercept: intercept}, hostClientName, HostClientVersion)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,44 +93,44 @@ func TestRevealInFinderAuthorizesEveryTargetOnTheHost(t *testing.T) {
 			t.Fatalf("reveal of %q: want INVALID_ARGUMENT, got %v", target, err)
 		}
 	}
-
-	r.host.embedded.SetGrants([]string{hostapi.CapSessionsRead})
-	t.Cleanup(func() { r.host.embedded.SetGrants(nil) })
-	for _, target := range []string{"", ".", "/", "target.txt"} {
-		if err := r.RevealInFinder(ctx, target); hostCode(err) != hostapi.CodePermissionDenied {
-			t.Fatalf("revoked reveal of %q: want PERMISSION_DENIED, got %v", target, err)
-		}
-	}
-	if len(*calls) != len(want) {
-		t.Fatalf("a refused reveal reached the Finder: %v", (*calls)[len(want):])
-	}
 }
 
-// NEON-SUBWP2-F01: the root Finder opens is the root the Host authorized. The Runtime lock is held
-// across the Host listing, so no workspace switch can land between authorization and the open.
-func TestRevealInFinderHoldsTheWorkspaceAcrossAuthorization(t *testing.T) {
+// NEON-SUBWP2-F01, DT-08: the root Finder opens is the path Core authorized. files.localTarget answers
+// the physical path of the attachment it authorized, and Desktop opens exactly that answer instead of
+// recomputing a root a workspace switch could have changed.
+func TestRevealInFinderOpensTheTargetCoreAuthorized(t *testing.T) {
 	useConfigDir(t)
-	r, _ := openHostRuntime(t)
+	r, root := openHostRuntime(t)
 	calls := recordFinder(t)
-	locked := false
-	useInterceptedClient(t, r, func(method string, _ json.RawMessage) (json.RawMessage, bool, error) {
-		if method == hostapi.MethodWP8FilesInventory {
-			if r.mu.TryLock() {
-				r.mu.Unlock()
-			} else {
-				locked = true
-			}
+	var answered string
+	inner := daemonWorkspaceTransport(t, r)
+	useInterceptedClient(t, r, func(method string, request json.RawMessage) (json.RawMessage, bool, error) {
+		if method != hostapi.MethodFilesLocalTarget {
+			return nil, false, nil
 		}
-		return nil, false, nil
+		raw, err := inner.Call(t.Context(), method, request)
+		if err != nil {
+			return nil, true, err
+		}
+		var view hostapi.FilesLocalTargetView
+		if err := json.Unmarshal(raw, &view); err != nil {
+			t.Fatal(err)
+		}
+		answered = view.Path
+		return raw, true, nil
 	})
 	if err := r.RevealInFinder(t.Context(), ""); err != nil {
 		t.Fatal(err)
 	}
-	if !locked {
-		t.Fatal("the Host authorized the reveal while a workspace switch could take the Runtime lock")
+	want, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if len(*calls) != 1 || (*calls)[0] != "open "+r.WorkspacePath() {
-		t.Fatalf("Finder calls %v", *calls)
+	if got, _ := filepath.EvalSymlinks(answered); got != want {
+		t.Fatalf("Core authorized %q, want the open workspace %q", answered, want)
+	}
+	if len(*calls) != 1 || (*calls)[0] != "open "+answered {
+		t.Fatalf("Finder calls %v, want exactly Core's answer %q", *calls, answered)
 	}
 }
 

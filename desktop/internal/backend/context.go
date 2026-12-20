@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/edynasty/LumenCortex/hostapi"
-	lcx "github.com/edynasty/LumenCortex/runtime"
 )
 
 const maxContextPaths = 32
@@ -86,16 +85,6 @@ func (r *Runtime) NormalizeContextPathsOwned(owner WorkspaceOwner, paths []strin
 	return normalizeContextPaths(owner.Workspace, paths)
 }
 
-// createdRow is the Host row of a session this call created. The session exists once Core wrote it: a
-// failed read of its row keeps the session's identity and the goal it was created with, everything else
-// unknown, rather than report a failure the page would answer by creating it again (HB-D11).
-func (r *Runtime) createdRow(ctx context.Context, id, goal string) Session {
-	if row, err := r.GetSession(ctx, id); err == nil {
-		return row
-	}
-	return Session{ID: id, Kind: "thread", Goal: goal}
-}
-
 // createdRowPinned reads a newly created session's row ONLY through the pinned Host generation
 // that persisted it (R3 E): if the workspace switched after creation, it never queries the new
 // workspace's Host and returns the persisted identity instead.
@@ -129,45 +118,3 @@ func composerFits(goal, input string) error {
 }
 
 const createEnvelopeBytes = 64 << 10
-
-func (r *Runtime) createSessionWithContextPinned(ctx context.Context, pin workspacePin, goal string, paths []string) (string, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	if r.engine == nil {
-		return "", r.noEngineLocked()
-	}
-	if r.generation != pin.generation || r.engine != pin.engine {
-		return "", ErrWorkspaceChanged
-	}
-	normalized, err := normalizeContextPaths(pin.workspace, paths)
-	if err != nil {
-		return "", err
-	}
-
-	metadata := map[string]any{}
-	if len(normalized) > 0 {
-		metadata["contextPaths"] = normalized
-	}
-	// The first user row carries the goal and its context attachments; Core writes
-	// it in the transaction that creates the session.
-	input := ""
-	if len(normalized) > 0 {
-		var prompt strings.Builder
-		prompt.WriteString(strings.TrimSpace(goal))
-		prompt.WriteString("\n\nWorkspace context attachments:\n")
-		for _, path := range normalized {
-			prompt.WriteString("- @")
-			prompt.WriteString(path)
-			prompt.WriteByte('\n')
-		}
-		input = strings.TrimSpace(prompt.String())
-	}
-	if err := composerFits(goal, input); err != nil {
-		return "", err
-	}
-	handle, err := pin.engine.NewSession(ctx, lcx.SessionOptions{Goal: goal, Input: input, Metadata: metadata})
-	if err != nil {
-		return "", err
-	}
-	return handle.ID, nil
-}

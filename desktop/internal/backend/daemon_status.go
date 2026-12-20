@@ -36,10 +36,6 @@ type DaemonDrainOutcome struct {
 // DaemonStatus reads the daemon's health and managed workspaces over the live connection. It never
 // starts (ensures) the daemon and never opens a workspace.
 func (r *Runtime) DaemonStatus(ctx context.Context) (DaemonStatus, error) {
-	// The mode is the one New fixed, not the environment now.
-	if !r.daemonRequested {
-		return DaemonStatus{Mode: "embedded", Workspaces: []hostapi.ManagedWorkspaceView{}}, nil
-	}
 	out := DaemonStatus{Mode: "daemon", Workspaces: []hostapi.ManagedWorkspaceView{}}
 	r.daemonStatusMu.Lock()
 	out.LastReleaseError = r.lastReleaseError
@@ -77,9 +73,6 @@ func (r *Runtime) DaemonStatus(ctx context.Context) (DaemonStatus, error) {
 // A stop without confirm stops only an idle daemon; with active runs, terminals, servers or debug
 // sessions it answers Unconfirmed with their inventory and the user decides whether to confirm.
 func (r *Runtime) DrainDaemon(ctx context.Context, action string, confirm bool, commandID string) (DaemonDrainOutcome, error) {
-	if !r.daemonRequested {
-		return DaemonDrainOutcome{}, errDaemonUnsupported()
-	}
 	switch action {
 	case hostapi.DrainActionQuiesce, hostapi.DrainActionCancelQuiesce, hostapi.DrainActionStop:
 	default:
