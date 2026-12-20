@@ -94,6 +94,7 @@ export type MCPAgentTool = {
   permission: MCPToolPermission;
   permissionSource?: MCPToolPermissionSource;
   scope?: MCPDefinedScope;
+  toolSource?: "live" | "cache";
 };
 
 export type LSPPosition = {
@@ -112,6 +113,21 @@ export type LSPDiagnostic = {
   code?: unknown;
   source?: string;
   message: string;
+};
+
+// DESK-W3 LSP
+export type LSPDiagnosticsState = "not-running" | "not-published" | "stale" | "clean" | "published";
+
+export type LSPDiagnosticsResult = {
+  state: LSPDiagnosticsState;
+  language?: string;
+  revision?: string;
+  publishedRevision?: string;
+  stale?: boolean;
+  omitted?: boolean;
+  complete: boolean;
+  nextCursor?: string;
+  diagnostics: LSPDiagnostic[];
 };
 
 export type LSPConfig = {
@@ -418,13 +434,19 @@ export type RecoveryDecision = {
   recovery?: { action: string; resultSessionId: string; resultRunId?: string; resultEpoch?: string; faultDebit: boolean; stage: string };
 };
 export type RecoveryWriteVerb = "inspect" | "review" | "reconcile" | "authorize" | "recover";
-export type RecoveryCapabilities = { transport: string } & Record<RecoveryWriteVerb, {
+export type RecoveryCapabilities = {
+  transport: string;
+  /** The namespace the daemon issued this connection; every recovery write's command ref carries it. */
+  commandNamespace?: string;
+} & Record<RecoveryWriteVerb, {
   name: string;
   supported: boolean;
   available: boolean;
   permitted: boolean;
   reason?: string;
 }>;
+export type RecoveryCommandResult<T> = { result: T; receipt: { commandNamespace: string; commandId: string; phase: string; outcome?: string; durability: string } | null };
+export type RecoveryWriteRequest = RecoverySubject & { executionId?: string; inspectionId?: string; expectedEvidenceDigest?: string; expectedReviewId?: string | null; disposition?: string; action?: string; confirmWorktreeDigest?: string; authorization?: RecoveryCommandRef };
 
 // Core runtime.SubagentNode. kind is the relation: "subagent" (read-only helper) or "execution"
 // (an execution task in its own worktree, ADR-0006 D4). active: this process runs it.
@@ -772,7 +794,18 @@ export type RuntimeEventDetails = {
   contentOmitted?: boolean;
 };
 export type AgentDebugBreakpoint = { id: string; event: string; enabled: boolean; once?: boolean; tool?: string; agent?: string; conditions?: Record<string, string> };
-export type AgentDebugSnapshot = { runId: string; state: string; revision: number; boundary: { event: string; step: number; tool?: string; toolCallId?: string }; breakpoints: AgentDebugBreakpoint[]; reason?: string };
+export type AgentDebugSnapshot = {
+  runId: string;
+  state: string;
+  revision: number;
+  boundary: { event: string; step: number; tool?: string; toolCallId?: string; agent?: string; failed?: boolean; denied?: boolean };
+  breakpoints: AgentDebugBreakpoint[];
+  reason?: string;
+  /** The daemon session's snapshot does not report the run's breakpoints (DESK-W3 C29). */
+  breakpointsUnknown?: boolean;
+};
+/** One bounded debug.agent.watch read (DESK-W3); `unavailable` in the Embedded session, which has no watch. */
+export type AgentDebugWatchBatch = { items: Array<{ kind: string; sequence: string; snapshot: AgentDebugSnapshot }>; unavailable?: boolean };
 export type AgentDebugCommand = { sessionId: string; runId: string; revision: number; action: string; breakpoints?: AgentDebugBreakpoint[] };
 
 export type Message = {
@@ -1328,6 +1361,10 @@ export type ImportSessionSummary = {
   // True when the session ran in this workspace or below it.
   workspaceMatch: boolean;
   imported?: ImportRef;
+  // DESK-W3 Import: Core does not disclose source file paths or timestamps.
+  redacted?: boolean;
+  complete?: boolean;
+  omitted?: boolean;
 };
 
 // What a conversion copied, changed and left out.
@@ -1382,6 +1419,8 @@ export type ImportPreview = {
   childrenSkipped?: number;
   sha256: string;
   warnings?: ImportWarning[];
+  // DESK-W3 Import: daemon previews contain no source message excerpts.
+  redacted?: boolean;
 };
 
 // AlreadyImported means nothing was written: the session exists from an earlier import.
@@ -1452,7 +1491,53 @@ export type PluginCatalog = {
   statePath?: PluginStateLocation;
   // A closed code (PLUGIN_STATE_UNREADABLE) the page localizes.
   stateError?: string;
+  // DESK-W3 Plugins: the daemon's observed runtime, separate from desired enablement.
+  runtime?: PluginsRuntimeStatus;
 };
+
+// DESK-W3 Plugins
+export type PluginRuntimeStatus = {
+  pluginId: string;
+  enabled: boolean;
+  state: string;
+  instanceGeneration: string;
+  leasedHandles: number;
+  failures: number;
+  pending: boolean;
+};
+
+export type PluginsRuntimeStatus = {
+  observedGeneration: string;
+  plugins: PluginRuntimeStatus[];
+};
+
+export type PluginContributionTarget = {
+  pluginId: string;
+  pluginInstanceGeneration: string;
+  contributionId: string;
+  actionId: string;
+};
+
+export type PluginContribution = Omit<PluginContributionTarget, "actionId"> & {
+  contributionApiVersion: number;
+  requiredContributionVersion: number;
+  renderer: string;
+  available: boolean;
+  reason?: string;
+  actions: { id: string; kind: string }[];
+};
+
+export type PluginDeclarativeCatalog = { contributions: PluginContribution[] };
+
+export type PluginDeclarativePage = {
+  pluginInstanceGeneration: string;
+  rows: Record<string, string>[];
+  complete: boolean;
+  omitted: boolean;
+  nextCursor?: string;
+};
+
+export type PluginDeclarativeActionResult = { pluginInstanceGeneration: string; applied: boolean };
 
 // —— Execution notebooks (Core runtime/execution_notebooks.go) ——
 // The document is the standard ipynb 4.5 shape; the `lc` extension carries the per-cell language,
@@ -1628,3 +1713,67 @@ export type EvalConfig = {
   pythonExplicit: boolean;
   javascriptExplicit: boolean;
 };
+
+// DESK-W3 MCP
+export type DaemonMCPTransport = "stdio" | "streamable-http";
+export type DaemonMCPRecord = {
+  serverId: string;
+  name?: string;
+  transport: DaemonMCPTransport;
+  commandMasked: boolean;
+  argsMasked: boolean;
+  urlMasked: boolean;
+  env: Record<string, { masked: boolean }>;
+  headers: Record<string, { masked: boolean }>;
+  protocolMode: MCPProtocolMode;
+  disabled: boolean;
+  hostOnly: boolean;
+  tools: NonNullable<MCPConfig["tools"]>;
+  include: string[];
+  session?: { argument: string; startTool?: string; sessionIdField?: string; stopTool?: string; stopArgument?: string };
+  scope: "global" | "workspace";
+  effectiveScope: "global" | "workspace";
+  shadowed: boolean;
+  blockedByTrust: boolean;
+};
+
+export type DaemonMCPScopeView = {
+  scopeKind: "global" | "workspace" | "effective";
+  scopeDigest: string;
+  scopeRevision: string;
+  configGeneration: string;
+  attachmentId: string;
+  records: DaemonMCPRecord[];
+};
+
+export type DaemonMCPSecretPatch = { preserveExisting: true } | { value: string } | { remove: true };
+export type DaemonMCPRecordPatch = {
+  serverId: string;
+  name?: string;
+  transport?: DaemonMCPTransport;
+  command?: string;
+  args?: string[];
+  url?: string;
+  protocolMode?: MCPProtocolMode;
+  disabled?: boolean;
+  env?: Record<string, DaemonMCPSecretPatch>;
+  headers?: Record<string, DaemonMCPSecretPatch>;
+  include?: string[];
+  tools?: NonNullable<MCPConfig["tools"]>;
+};
+
+export type DaemonMCPChange = {
+  scope: MCPDefinedScope;
+  attachmentId: string;
+  expectedDigest: string;
+  serverId: string;
+  record?: DaemonMCPRecordPatch;
+};
+
+export type DaemonMCPMutationResult = {
+  persisted: { digest: string; configGeneration: string };
+  reload: { required: boolean; reconciledWorkspaces: { workspaceId: string; degraded: boolean }[] };
+};
+
+// DESK-W3 Program DAP
+export type { ProgramDebugRef, ProgramDebugOutputBatch, ProgramDebugOutputItem } from "./lib/program-debug-types";

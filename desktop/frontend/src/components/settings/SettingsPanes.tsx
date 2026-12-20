@@ -11,6 +11,7 @@ import { ConfigWarnings } from "../config/ConfigWarnings";
 import { Button } from "../primitives/Button";
 import { Icon } from "../primitives/Icon";
 import { SegmentedControl } from "../primitives/SegmentedControl";
+import { DaemonSection } from "./DaemonSection";
 import { DraftBar, draftBarLabels } from "./DraftBar";
 import { useDraft } from "./draft-store";
 import { ScopeTag } from "./ScopeTag";
@@ -263,6 +264,7 @@ export function AboutPane({ labels, locale, health, workspace, onError }: {
         <div className="setting-row"><span>{labels.aboutWorkspace}</span><span className="mono muted">{workspace || "—"}</span></div>
         <div className="setting-row"><span>{labels.aboutDatabase}</span><span className="mono muted">{databaseLabel(labels, workspace, health?.database)}</span></div>
       </section>
+      <DaemonSection labels={labels} />
       <div className="editor-actions">
         <Button size="sm" variant="ghost" icon={<Icon name="copy" size={13} />} onClick={() => void copy()}>
           {copied ? labels.aboutCopiedVersion : labels.aboutCopyVersion}

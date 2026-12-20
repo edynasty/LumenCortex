@@ -103,6 +103,18 @@ type Runtime struct {
 	// deleteDispatchHook, when set by a test, fires immediately before h.client.DeleteSession or
 	// engine.RemoveSessionWorktree executes (after target-binding validation passes). Nil in production.
 	deleteDispatchHook func(op, workspace string, generation uint64, sessionID string)
+	// daemonRequested is the daemon session opt-in (LCX_DESKTOP_HOST=daemon, OD-W3-01), fixed at New;
+	// every daemon/Embedded branch tests it. daemon is its connection, never nil in that session: when
+	// the executable cannot be found it carries daemonInitErr and every call answers that refusal, so the
+	// session opens nothing and reads no local file instead of falling back to Embedded. attachment is
+	// the open workspace's daemon attachment.
+	daemonRequested bool
+	daemon          *daemonConn
+	daemonInitErr   error
+	attachment      daemonAttachment
+	// daemonStatusMu guards lastReleaseError, the last failed workspace.release (shown in the status).
+	daemonStatusMu   sync.Mutex
+	lastReleaseError string
 }
 
 type Message = lcx.Message
@@ -168,6 +180,12 @@ const stateSessionPage = 100
 
 func New() *Runtime {
 	r := &Runtime{}
+	if DaemonSessionMode() {
+		// The daemon owns credentials in this session: the local store is never opened.
+		r.daemonRequested = true
+		r.daemon, r.daemonInitErr = newDaemonConn()
+		return r
+	}
 	if store, err := defaultCredentialStore(); err == nil {
 		r.credentials = store
 	}
@@ -216,10 +234,11 @@ type workspacePin struct {
 	host       *hostAdapter
 }
 
+// In the daemon session pin.engine is nil; a caller that needs it checks r.engine (noEngineLocked).
 func (r *Runtime) pinWorkspace() (workspacePin, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	if r.engine == nil || r.host == nil {
+	if r.host == nil {
 		return workspacePin{}, ErrNoWorkspace
 	}
 	return workspacePin{
@@ -305,6 +324,9 @@ func (r *Runtime) OpenWorkspace(ctx context.Context, path string) (WorkspaceStat
 	defer r.lifecycle.Unlock()
 	if err := ctx.Err(); err != nil {
 		return WorkspaceState{}, err
+	}
+	if r.daemonRequested {
+		return r.openDaemonWorkspace(ctx, abs)
 	}
 	r.mu.RLock()
 	current, open := r.workspace, r.host != nil
@@ -439,6 +461,10 @@ func closeWorkspace(engine *lcx.Engine, supervisor *lcx.RunSupervisor, adapter *
 func (r *Runtime) Close() error {
 	r.lifecycle.Lock()
 	defer r.lifecycle.Unlock()
+	if r.daemonRequested {
+		r.closeDaemonSession()
+		return nil
+	}
 	r.mu.Lock()
 	engine := r.engine
 	supervisor := r.supervisor
@@ -537,7 +563,7 @@ func (r *Runtime) RecentMessages(ctx context.Context, sessionID string, limit in
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	if r.engine == nil {
-		return nil, ErrNoWorkspace
+		return nil, r.noEngineLocked()
 	}
 	handle, _, err := r.engine.Session(ctx, sessionID)
 	if err != nil {
@@ -551,7 +577,7 @@ func (r *Runtime) GitStage(ctx context.Context, path string) (GitActionResult, e
 	engine := r.engine
 	r.mu.RUnlock()
 	if engine == nil {
-		return GitActionResult{}, ErrNoWorkspace
+		return GitActionResult{}, r.noEngine()
 	}
 	return engine.GitStage(ctx, path)
 }
@@ -561,7 +587,7 @@ func (r *Runtime) GitUnstage(ctx context.Context, path string) (GitActionResult,
 	engine := r.engine
 	r.mu.RUnlock()
 	if engine == nil {
-		return GitActionResult{}, ErrNoWorkspace
+		return GitActionResult{}, r.noEngine()
 	}
 	return engine.GitUnstage(ctx, path)
 }
@@ -571,7 +597,7 @@ func (r *Runtime) GitRevert(ctx context.Context, path string) (GitActionResult, 
 	engine := r.engine
 	r.mu.RUnlock()
 	if engine == nil {
-		return GitActionResult{}, ErrNoWorkspace
+		return GitActionResult{}, r.noEngine()
 	}
 	return engine.GitRevert(ctx, path)
 }
@@ -581,7 +607,7 @@ func (r *Runtime) GitCommit(ctx context.Context, message string) (GitActionResul
 	engine := r.engine
 	r.mu.RUnlock()
 	if engine == nil {
-		return GitActionResult{}, ErrNoWorkspace
+		return GitActionResult{}, r.noEngine()
 	}
 	return engine.GitCommit(ctx, message)
 }
@@ -591,7 +617,7 @@ func (r *Runtime) GitPush(ctx context.Context) (GitActionResult, error) {
 	engine := r.engine
 	r.mu.RUnlock()
 	if engine == nil {
-		return GitActionResult{}, ErrNoWorkspace
+		return GitActionResult{}, r.noEngine()
 	}
 	return engine.GitPush(ctx)
 }
@@ -600,7 +626,7 @@ func (r *Runtime) RunShell(ctx context.Context, sessionID, command string) (Shel
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	if r.engine == nil {
-		return ShellResult{}, ErrNoWorkspace
+		return ShellResult{}, r.noEngineLocked()
 	}
 	handle, _, err := r.engine.Session(ctx, sessionID)
 	if err != nil {

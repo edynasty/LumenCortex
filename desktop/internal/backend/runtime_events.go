@@ -45,7 +45,7 @@ func (r *Runtime) GetWorkerTree(ctx context.Context, sessionID string) (WorkerTr
 	supervisor := r.supervisor
 	r.mu.RUnlock()
 	if supervisor == nil {
-		return WorkerTree{}, ErrNoWorkspace
+		return WorkerTree{}, r.noEngine()
 	}
 	return supervisor.GetWorkerTree(ctx, sessionID)
 }

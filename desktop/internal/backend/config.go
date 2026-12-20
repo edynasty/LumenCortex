@@ -15,6 +15,7 @@ import (
 
 	"github.com/edynasty/LumenCortex/config"
 	coredocs "github.com/edynasty/LumenCortex/docs"
+	"github.com/edynasty/LumenCortex/hostapi"
 )
 
 // This file is the Desktop adapter over Core's config package. Core is the one reader, merger and
@@ -138,6 +139,10 @@ type ProviderConnectionResult struct {
 
 // ConfigState loads the effective configuration of the open workspace ("" when none is open).
 func (r *Runtime) ConfigState() (ConfigState, error) {
+	if r.daemonRequested {
+		state, _, err := r.daemonConfigView(context.Background(), r.currentWorkspace())
+		return state, err
+	}
 	cfg, err := config.Load(r.currentWorkspace())
 	if err != nil {
 		return ConfigState{}, err
@@ -197,6 +202,29 @@ func configState(cfg *config.Config) ConfigState {
 // TrustWorkspace lists the open workspace in the global trustedWorkspaces. globalDigest is the
 // GlobalDigest the UI last saw; a changed file is config.ErrConflict and nothing is written.
 func (r *Runtime) TrustWorkspace(globalDigest string) (ConfigState, error) {
+	if r.daemonRequested {
+		workspace := r.currentWorkspace()
+		if workspace == "" {
+			return ConfigState{}, ErrNoWorkspace
+		}
+		c, _, err := r.daemon.client(context.Background())
+		if err != nil {
+			return ConfigState{}, err
+		}
+		r.mu.RLock()
+		workspaceScope := hostapi.Scope{WorkspaceID: r.attachment.WorkspaceID}
+		r.mu.RUnlock()
+		view, err := c.ConfigTrustSet(context.Background(), hostapi.ConfigTrustSetRequest{Scope: workspaceScope, Trusted: true, ExpectedGlobalDigest: globalDigest})
+		if err != nil {
+			return ConfigState{}, err
+		}
+		state, _, err := r.daemonConfigView(context.Background(), workspace)
+		if err == nil {
+			state.Trusted = view.Trusted
+			state.GlobalDigest = view.GlobalDigest
+		}
+		return state, err
+	}
 	workspace := r.currentWorkspace()
 	if workspace == "" {
 		return ConfigState{}, ErrNoWorkspace
@@ -227,6 +255,9 @@ func (r *Runtime) TrustWorkspace(globalDigest string) (ConfigState, error) {
 // limits at the next run start. globalDigest is the GlobalDigest the UI last saw: a changed file is
 // config.ErrConflict and nothing is written. Every other key of the file is kept.
 func (r *Runtime) SaveConcurrency(globalDigest string, limits AgentConcurrency) (ConfigState, error) {
+	if r.daemonRequested {
+		return r.daemonPatchConfig(globalDigest, "global", func(f *config.File) { f.Concurrency = &limits })
+	}
 	cfg, err := config.Load(r.currentWorkspace())
 	if err != nil {
 		return ConfigState{}, err
@@ -273,6 +304,25 @@ func (r *Runtime) scopePath(scope string) (string, error) {
 
 // ProviderCatalogScope reads one file raw, without the merge, for editing.
 func (r *Runtime) ProviderCatalogScope(scope string) (ProviderCatalogDocument, error) {
+	if r.daemonRequested {
+		_, view, err := r.daemonConfigView(context.Background(), r.currentWorkspace())
+		if err != nil {
+			return ProviderCatalogDocument{}, err
+		}
+		kind := normalizedScope(scope)
+		raw, digest := view.GlobalDocument, view.GlobalDigest
+		if kind == "workspace" {
+			raw, digest = view.WorkspaceDocument, view.WorkspaceDigest
+		}
+		if len(raw) == 0 {
+			return ProviderCatalogDocument{}, ErrNoWorkspace
+		}
+		var f config.File
+		if err := json.Unmarshal(raw, &f); err != nil {
+			return ProviderCatalogDocument{}, err
+		}
+		return ProviderCatalogDocument{Scope: kind, Digest: digest, Catalog: catalogFromFile(f)}, nil
+	}
 	path, err := r.scopePath(scope)
 	if err != nil {
 		return ProviderCatalogDocument{}, err
@@ -299,6 +349,43 @@ func readCatalogDocument(scope, path string) (ProviderCatalogDocument, error) {
 // Providers and models absent from the DTO are deleted; every other field is kept. A file that
 // changed since doc.Digest was read is config.ErrConflict and stays as it is.
 func (r *Runtime) SaveProviderCatalogScope(scope string, doc ProviderCatalogDocument) (ProviderCatalogDocument, error) {
+	if r.daemonRequested {
+		kind := normalizedScope(scope)
+		_, view, err := r.daemonConfigView(context.Background(), r.currentWorkspace())
+		if err != nil {
+			return ProviderCatalogDocument{}, err
+		}
+		raw, digest := view.GlobalDocument, view.GlobalDigest
+		if kind == "workspace" {
+			raw, digest = view.WorkspaceDocument, view.WorkspaceDigest
+		}
+		if len(raw) == 0 {
+			return ProviderCatalogDocument{}, ErrNoWorkspace
+		}
+		if digest != doc.Digest {
+			return ProviderCatalogDocument{}, hostapi.NewError(hostapi.CodePreconditionFailed, "configuration digest changed")
+		}
+		var f config.File
+		if err := json.Unmarshal(raw, &f); err != nil {
+			return ProviderCatalogDocument{}, err
+		}
+		next, err := applyCatalog(f, doc.Catalog)
+		if err != nil {
+			return ProviderCatalogDocument{}, err
+		}
+		if err := checkReasoning(next); err != nil {
+			return ProviderCatalogDocument{}, err
+		}
+		encoded, err := json.Marshal(next)
+		if err != nil {
+			return ProviderCatalogDocument{}, err
+		}
+		_, err = r.daemonPatchDocument(context.Background(), kind, digest, encoded)
+		if err != nil {
+			return ProviderCatalogDocument{}, err
+		}
+		return r.ProviderCatalogScope(kind)
+	}
 	path, err := r.scopePath(scope)
 	if err != nil {
 		return ProviderCatalogDocument{}, err
@@ -555,6 +642,10 @@ func checkReferences(edited, other config.File) error {
 }
 
 func (r *Runtime) DiscoverProviderModels(providerID string) ([]DiscoveredModel, error) {
+	if r.daemonRequested {
+		// It reads the local file and credential store and has no Host RPC yet.
+		return nil, errDaemonUnsupported()
+	}
 	cfg, err := config.Load(r.currentWorkspace())
 	if err != nil {
 		return nil, err

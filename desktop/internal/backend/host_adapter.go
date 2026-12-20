@@ -41,10 +41,17 @@ type hostAdapter struct {
 	client     *hostclient.Client
 	apiVersion string
 	apiMinor   int
+	// daemon marks an adapter over the daemon connection (no embedded host to close).
+	daemon bool
+	// pluginDesired caches this attachment's plugin desired-state digest (DESK-W3 plugins,
+	// daemon_plugins.go); it dies with the adapter on a switch or release.
+	pluginDesired daemonPluginDesired
 	// startIntentHook, when set by a test, replaces the execution.startIntent call (to lose an answer).
 	startIntentHook func(context.Context, hostapi.StartIntentRequest) (hostapi.CommandReceipt, error)
 	// rowReadHook, when set by a test, fails a session row read before it is sent (a read after a write).
 	rowReadHook func(sessionID string) error
+	// DESK-W3 MCP: the last physical-scope reads used by the legacy write bindings.
+	mcpConfigReads sync.Map
 }
 
 // Embedded has no Remove RPC. Guard the legacy Remove transition through the same
@@ -126,7 +133,7 @@ func openHostAdapter(ctx context.Context, engine *lcx.Engine, supervisor *lcx.Ru
 
 // close stops admitting Host calls. It runs before the supervisor and the Engine close.
 func (h *hostAdapter) close() {
-	if h != nil {
+	if h != nil && h.embedded != nil {
 		h.embedded.removeGate.Close()
 		_ = h.embedded.Close()
 	}

@@ -13,7 +13,7 @@ func (r *Runtime) SessionCheckpoints(ctx context.Context, sessionID string, limi
 	engine := r.engine
 	r.mu.RUnlock()
 	if engine == nil {
-		return nil, ErrNoWorkspace
+		return nil, r.noEngine()
 	}
 	return engine.SessionCheckpoints(ctx, sessionID, limit)
 }

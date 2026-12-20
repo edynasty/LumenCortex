@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useState, type Dispatch, type SetStateAction } from "react";
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { bridge } from "../../lib/bridge";
 import { splitCommandArgs } from "../../lib/command-line";
-import { lspServerLive, noLSPStatus, type LSPWorkspaceStatus } from "../../lib/lsp-status";
-import type { LSPDiagnostic } from "../../types";
+import { noLSPStatus, type LSPWorkspaceStatus } from "../../lib/lsp-status";
+import type { LSPDiagnostic, LSPDiagnosticsState } from "../../types";
+
+export type LSPDiagnosticState = LSPDiagnosticsState | "";
 
 type Options = {
   workspace: string;
@@ -25,6 +27,14 @@ export function useLSPController({
   const [status, setStatus] = useState<LSPWorkspaceStatus>(noLSPStatus);
   const [diagnosticPath, setDiagnosticPath] = useState("");
   const [diagnostics, setDiagnostics] = useState<LSPDiagnostic[]>([]);
+  const [diagnosticsState, setDiagnosticsState] = useState<LSPDiagnosticState>("");
+  // A read belongs to the (workspace, session) it was sent for and to its own request number: an answer
+  // that arrives after a switch, or after a newer read of the same kind, is dropped with its error.
+  const owner = `${workspace}\u0000${selectedSessionId}`;
+  const ownerRef = useRef(owner);
+  ownerRef.current = owner;
+  const statusSeq = useRef(0);
+  const diagnosticsSeq = useRef(0);
 
   useEffect(() => {
     localStorage.setItem("lcx-lsp-command", command);
@@ -33,20 +43,27 @@ export function useLSPController({
   }, [args, command, language]);
 
   const refreshStatus = useCallback(async () => {
+    const mine = ++statusSeq.current;
     if (!workspace) {
       setStatus(noLSPStatus());
       return;
     }
+    const current = () => mine === statusSeq.current && ownerRef.current === owner;
     try {
-      setStatus({ servers: await bridge.lspStatus(selectedSessionId || ""), error: "" });
+      const servers = await bridge.lspStatus(selectedSessionId || "");
+      if (current()) setStatus({ servers, error: "" });
     } catch (err) {
       // A failed read is shown as such, not as a workspace without servers.
-      setStatus({ servers: [], error: String(err) });
+      if (current()) setStatus({ servers: [], error: String(err) });
     }
-  }, [selectedSessionId, workspace]);
+  }, [owner, selectedSessionId, workspace]);
 
   useEffect(() => {
+    // The previous owner's diagnostics read is void, and so is its server list until this one is read.
+    diagnosticsSeq.current++;
+    setStatus(noLSPStatus());
     setDiagnostics([]);
+    setDiagnosticsState("");
     void refreshStatus();
   }, [refreshStatus]);
 
@@ -62,13 +79,13 @@ export function useLSPController({
         languageId: language.trim() || undefined,
       });
       // Core answers with the started server alone; the panel shows every server of the workspace.
-      await refreshStatus();
+      if (ownerRef.current === owner) await refreshStatus();
     } catch (err) {
-      setError(String(err));
+      if (ownerRef.current === owner) setError(String(err));
     } finally {
       setBusy(false);
     }
-  }, [args, busy, command, language, refreshStatus, selectedSessionId, setBusy, setError, workspace]);
+  }, [args, busy, command, language, owner, refreshStatus, selectedSessionId, setBusy, setError, workspace]);
 
   const stop = useCallback(async () => {
     if (!workspace || busy) return;
@@ -76,32 +93,42 @@ export function useLSPController({
     setError("");
     try {
       await bridge.stopLSP(selectedSessionId || "");
-      await refreshStatus();
+      if (ownerRef.current === owner) await refreshStatus();
     } catch (err) {
-      setError(String(err));
+      if (ownerRef.current === owner) setError(String(err));
     } finally {
       setBusy(false);
     }
-  }, [busy, refreshStatus, selectedSessionId, setBusy, setError, workspace]);
+  }, [busy, owner, refreshStatus, selectedSessionId, setBusy, setError, workspace]);
 
-  // A host's diagnostics request starts the file's server on demand, so no server needs a process
-  // first. A workspace whose catalogue lists none has nothing that could serve the file.
+  // Reading status or diagnostics never starts a language server. Only explicit StartLSP starts one;
+  // in daemon mode, disk sync runs only when the mapped server is already live and ready.
   const hasServers = status.servers.length > 0;
 
   const refreshDiagnostics = useCallback(async () => {
     if (!workspace || !hasServers || !diagnosticPath.trim() || busy) return;
+    const mine = ++diagnosticsSeq.current;
+    const current = () => mine === diagnosticsSeq.current && ownerRef.current === owner;
     setBusy(true);
     setError("");
     try {
-      const items = await bridge.lspDiagnostics(selectedSessionId || "", diagnosticPath.trim());
-      setDiagnostics(items);
+      const res = await bridge.lspDiagnosticsStatus(
+        selectedSessionId || "",
+        diagnosticPath.trim(),
+        language.trim(),
+        true,
+      );
+      if (!current()) return;
+      setDiagnostics(res.diagnostics);
+      setDiagnosticsState(res.state);
       await refreshStatus();
     } catch (err) {
-      setError(String(err));
+      if (current()) setError(String(err));
     } finally {
+      // busy is the window's, not this owner's: it is always released.
       setBusy(false);
     }
-  }, [busy, diagnosticPath, hasServers, refreshStatus, selectedSessionId, setBusy, setError, workspace]);
+  }, [busy, diagnosticPath, hasServers, language, owner, refreshStatus, selectedSessionId, setBusy, setError, workspace]);
 
   return {
     command,
@@ -114,6 +141,7 @@ export function useLSPController({
     diagnosticPath,
     setDiagnosticPath,
     diagnostics,
+    diagnosticsState,
     refreshStatus,
     start,
     stop,

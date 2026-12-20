@@ -1087,6 +1087,8 @@ export function visualAppStub() {
     }),
     StopMCP: async () => undefined,
     RefreshMCPTools: async () => undefined,
+    MCPConfigScopeView: async () => null,
+    ApplyMCPConfigChange: async () => ({ persisted: { digest: "", configGeneration: "" }, reload: { required: false, reconciledWorkspaces: [] } }),
 
     GetSkills: async (scope) => visualSkillList(scope),
     GetSkillContent: async (identity) => visualSkillContent(identity),

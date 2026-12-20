@@ -11,6 +11,7 @@ import { Icon } from "../../primitives/Icon";
 import { IconButton } from "../../primitives/IconButton";
 import { reasonWord, stateWord } from "./debug-copy";
 import { isGone } from "./debug-model";
+import { useDaemonDebugOutput } from "./useDaemonDebugOutput";
 import { EXPRESSION_MAX, type ConsoleLine } from "./useDebugConsole";
 import type { IdeDebug } from "./useIdeDebug";
 import "./debug.css";
@@ -50,8 +51,9 @@ function lineText(line: ConsoleLine, what: string, labels: AppCopy): string {
         case "closed": return line.cleanupFailed ? labels.dcClosedFailed : labels.dcClosed;
       }
       return "";
-    case "input":
     case "value":
+      return line.omitted ? `${line.text}\n${labels.dcOutputOmitted}` : line.text;
+    case "input":
     case "error":
       return line.text;
     case "refused":
@@ -75,6 +77,7 @@ export function DebugConsole({ debug, title, visible, focusRequest, onClose, lab
   const { config, configError, program } = debug;
   const log = debug.console;
   const session = program.selected;
+  const { output, retry, clear: clearOutput } = useDaemonDebugOutput(visible, session);
   const [draft, setDraft] = useState("");
   // ↑ / ↓ through the session's earlier expressions; `kept` is the draft from before the first ↑.
   const browsing = useRef<{ index: number; kept: string } | null>(null);
@@ -94,7 +97,7 @@ export function DebugConsole({ debug, title, visible, focusRequest, onClose, lab
   useLayoutEffect(() => {
     const element = list.current;
     if (element && atEnd.current) element.scrollTop = element.scrollHeight;
-  }, [log.lines, visible]);
+  }, [log.lines, output, visible]);
 
   useEffect(() => {
     if (focusRequest === 0 || !visible) return;
@@ -156,7 +159,7 @@ export function DebugConsole({ debug, title, visible, focusRequest, onClose, lab
         <span className="dc-session" title={what}>{`${what} · ${stateWord(session.state, labels)}`}</span>
       ) : null}
       <span className="toolbar-spacer" />
-      <IconButton size="sm" label={labels.dcClear} icon={<Icon name="clearLog" size={13} />} disabled={!log.lines.length} onClick={log.clear} />
+      <IconButton size="sm" label={labels.dcClear} icon={<Icon name="clearLog" size={13} />} disabled={!log.lines.length && !output?.lines.length && !output?.omitted} onClick={() => { log.clear(); clearOutput(); }} />
       <IconButton size="sm" label={`${labels.closePanel} ⌘J`} icon={<Icon name="close" size={14} />} onClick={onClose} />
     </header>
   );
@@ -192,10 +195,27 @@ export function DebugConsole({ debug, title, visible, focusRequest, onClose, lab
           atEnd.current = element.scrollHeight - element.scrollTop - element.clientHeight < 4;
         }}
       >
-        <li className="dc-line is-note">
-          <Icon name="about" size={12} />
-          <span className="dc-text">{labels.dcOutputNote}</span>
-        </li>
+        {config.revision === undefined ? (
+          <li className="dc-line is-note">
+            <Icon name="about" size={12} />
+            <span className="dc-text">{labels.dcOutputNote}</span>
+          </li>
+        ) : null}
+        {output?.omitted ? (
+          <li className="dc-line is-note">
+            <Icon name="about" size={12} />
+            <span className="dc-text">{labels.dcOutputGap}</span>
+          </li>
+        ) : null}
+        {output?.lines.map((line) => (
+          <li key={line.offset} className="dc-line"><span className="dc-text">{line.text}</span></li>
+        ))}
+        {output?.error ? (
+          <li className="dc-line is-error">
+            <span className="dc-text">{output.error}</span>
+            <button type="button" className="rd-inline-link" onClick={retry}>{labels.retry}</button>
+          </li>
+        ) : null}
         {log.lines.map((line) => (
           <li key={line.id} className={`dc-line is-${line.kind}${line.kind === "input" && line.code ? " is-code" : ""}`}>
             <time className="dc-time" dateTime={line.at}>{clock(line.at)}</time>

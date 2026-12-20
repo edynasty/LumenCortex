@@ -1,10 +1,15 @@
 import type { ContextGraphView, ExecutionResource } from "./context-evidence-types";
 import type { HubCommand, HubCommandOutcome, HubEventNotice, HubTaskSpec, HubView, WorkerMessage, WorkerMessagePage } from "./hub-types";
 import type { ProgramDebugHost, ProgramDebugState, ProgramDebugGrant, ProgramDebugSession, ProgramDebugStart, ProgramDebugControl, ProgramBreakpoint, ProgramDebugView, ProgramDebugStop, ProgramDebugStopResult, ProgramDebugBreakpointResult, ProgramDebugExceptionResult, ProgramDebugEvaluation } from "./program-debug-types";
+// DESK-W3 Program DAP
+import type { ProgramDebugOutputBatch } from "./program-debug-types";
 import { debugDiscovery, noteProjectOpened, setDebugDiscovery } from "./debug-discovery";
 import type { EvalKernel, EvalKernelInput, EvalKernelInspection, EvalKernelResult, EvalKernelInterruptOutcome, ProcessInfo } from "./eval-kernel-types";
 import type { WriteLease, WriteLeaseRequest, ReleaseWriteLeaseRequest, EditSnapshot } from "./editing-types";
 import type { WorktreeVault, WorktreeVaultItem } from "./worktree-vault-types";
+import type { DaemonDrainAction, DaemonDrainOutcome, DaemonStatus } from "./daemon-types";
+// DESK-W3 Plugins
+import type { PluginContributionTarget, PluginDeclarativeActionResult, PluginDeclarativeCatalog, PluginDeclarativePage } from "../types";
 import type {
   AgentCatalog,
   AgentConfig,
@@ -18,7 +23,7 @@ import type {
   GitDiff,
   GitStatus,
   LSPConfig,
-  LSPDiagnostic,
+  LSPDiagnosticsResult,
   LSPServerStatus,
   LSPStatus,
   MCPAgentTool,
@@ -29,6 +34,9 @@ import type {
   CheckAcceptanceTarget,
   MCPConfigScope,
   MCPStatus,
+  DaemonMCPChange,
+  DaemonMCPMutationResult,
+  DaemonMCPScopeView,
   Message,
   MessagePage,
   ImportListOptions,
@@ -60,7 +68,7 @@ import type {
   RuntimeEventDetails,
   SessionContextWindow,
   SessionVerification,
-  AgentDebugSnapshot, AgentDebugCommand,
+  AgentDebugSnapshot, AgentDebugCommand, AgentDebugWatchBatch,
   Session,
   SessionPage,
   SessionMembershipEntry,
@@ -73,6 +81,8 @@ import type {
   RecoveryReadObservation,
   RecoveryCommandRef,
   RecoveryDecision,
+  RecoveryCommandResult,
+  RecoveryWriteRequest,
   SessionPresentationResult,
   StartOutcome,
   Skill,
@@ -136,6 +146,7 @@ export type AppAPI = {
   GetVerification(sessionId: string): Promise<SessionVerification>;
   ExecutionResources(sessionId: string): Promise<ExecutionResource[]>;
   GetAgentDebugSnapshot(sessionId: string): Promise<AgentDebugSnapshot>;
+  WatchAgentDebug(sessionId: string, runId: string, afterRevision: string): Promise<AgentDebugWatchBatch>;
   ControlAgentDebug(command: AgentDebugCommand): Promise<AgentDebugSnapshot>;
   SetProgramDebugDiscovery(on: boolean): Promise<void>;
   GetProgramDebugHost(): Promise<ProgramDebugHost>;
@@ -180,6 +191,11 @@ export type AppAPI = {
   RecoveryChildInspection(generation: number, req: RecoverySubject & { recordId: string }): Promise<{ record: RecoveryObservation; current: RecoveryCurrentEffect }>;
   RecoveryChildReadObservation(generation: number, req: RecoverySubject & { requestId: string; toolCallId: string }): Promise<RecoveryReadObservation>;
   RecoveryChildDecision(generation: number, parentId: string, childId: string, ref: RecoveryCommandRef): Promise<RecoveryDecision>;
+  RecoveryChildInspectCommand(generation: number, ref: RecoveryCommandRef, req: RecoveryWriteRequest): Promise<RecoveryCommandResult<unknown>>;
+  RecoveryChildReviewCommand(generation: number, ref: RecoveryCommandRef, req: RecoveryWriteRequest): Promise<RecoveryCommandResult<unknown>>;
+  RecoveryChildReconcileCommand(generation: number, ref: RecoveryCommandRef, req: RecoveryWriteRequest): Promise<RecoveryCommandResult<unknown>>;
+  RecoveryChildAuthorizeCommand(generation: number, ref: RecoveryCommandRef, req: RecoveryWriteRequest): Promise<RecoveryCommandResult<unknown>>;
+  RecoveryChildRecoverCommand(generation: number, ref: RecoveryCommandRef, req: RecoveryWriteRequest): Promise<RecoveryCommandResult<unknown>>;
   GetSession(sessionId: string): Promise<Session>;
   UpdateSessionUI(sessionId: string, patch: SessionUIPatch): Promise<SessionPresentationResult>;
   CreateSession(goal: string): Promise<Session>;
@@ -261,7 +277,8 @@ export type AppAPI = {
   StartLSP(sessionId: string, config: LSPConfig): Promise<LSPStatus>;
   StopLSP(sessionId: string): Promise<void>;
   GetLSPStatus(sessionId: string): Promise<LSPServerStatus[]>;
-  GetLSPDiagnostics(sessionId: string, path: string): Promise<LSPDiagnostic[]>;
+  // DESK-W3 LSP
+  GetLSPDiagnosticsStatus(sessionId: string, path: string, language: string, syncDisk: boolean): Promise<LSPDiagnosticsResult>;
   GetMCPConfigs(): Promise<MCPConfig[]>;
   GetMCPConfigsScope(scope: MCPConfigScope): Promise<MCPConfig[]>;
   SaveMCPConfig(config: MCPConfig): Promise<void>;
@@ -275,6 +292,8 @@ export type AppAPI = {
   GetSubagentTree(parentSessionId: string): Promise<SubagentTreeView>;
   GetSessionCheckpoints(sessionId: string, limit: number): Promise<SessionCheckpoint[]>;
   RefreshMCPTools(sessionId: string, serverId: string): Promise<void>;
+  MCPConfigScopeView(scope: MCPConfigScope): Promise<DaemonMCPScopeView | null>;
+  ApplyMCPConfigChange(change: DaemonMCPChange): Promise<DaemonMCPMutationResult>;
   GetSkills(scope: SkillScope): Promise<Skill[]>;
   GetSkillContent(identity: SkillContentIdentity): Promise<string>;
   SaveSkill(scope: SkillScope, id: string, content: string): Promise<void>;
@@ -290,6 +309,10 @@ export type AppAPI = {
   ImportSession(source: string, path: string): Promise<ImportResult>;
   Plugins(): Promise<PluginCatalog>;
   SetPluginEnabled(id: string, enabled: boolean): Promise<void>;
+  // DESK-W3 Plugins
+  PluginDeclarativeCatalog(): Promise<PluginDeclarativeCatalog>;
+  PluginDeclarativeData(target: PluginContributionTarget, cursor: string): Promise<PluginDeclarativePage>;
+  PluginDeclarativeAction(target: PluginContributionTarget, params: Record<string, string>): Promise<PluginDeclarativeActionResult>;
   GetBuildInfo(): Promise<BuildInfo>;
   SaveAgent(globalDigest: string, agent: AgentEntry): Promise<AgentCatalog>;
   DeleteAgent(globalDigest: string, id: string): Promise<AgentCatalog>;
@@ -322,6 +345,16 @@ export type AppAPI = {
   TitleBarDoubleClick(): Promise<void>;
   SetMenuLocale(locale: string): Promise<boolean>;
   HideWindow(): Promise<void>;
+  // DESK-W3 Program DAP
+  SetDaemonProgramDebugDiscovery(on: boolean, expectedRevision: string): Promise<ProgramDebugHost>;
+  ReadProgramDebugOutput(control: ProgramDebugControl, offset: string): Promise<ProgramDebugOutputBatch>;
+  // DESK-W3 daemon (DT-08)
+  GetDaemonStatus(): Promise<DaemonStatus>;
+  DrainDaemon(action: DaemonDrainAction, confirm: boolean, commandId: string): Promise<DaemonDrainOutcome>;
+  // DESK-W3 Terminal
+  ListManagedTerminals(): Promise<ManagedTerminal[] | null>;
+  AttachManagedTerminal(id: string, observer: string, offset: string, generation: number): Promise<void>;
+  DetachManagedTerminal(id: string, observer: string): Promise<void>;
 };
 
 declare global {
@@ -382,6 +415,7 @@ export const bridge = {
   processCensus: (sessionId: string) => api().ProcessCensus(sessionId),
   agentDebugSnapshot: (sessionId: string) => api().GetAgentDebugSnapshot(sessionId),
   controlAgentDebug: (command: AgentDebugCommand) => api().ControlAgentDebug(command),
+  watchAgentDebug: (sessionId: string, runId: string, afterRevision: string) => api().WatchAgentDebug(sessionId, runId, afterRevision),
   programDebugHost: () => api().GetProgramDebugHost(),
   /** Settings → Debugging: Go holds the value first, so a view re-reading the host on the change sees it. */
   setProgramDebugDiscovery: async (on: boolean) => {
@@ -406,6 +440,9 @@ export const bridge = {
   programDebugExceptionFilters: (control: ProgramDebugControl, filters: string[]) => api().SetProgramExceptionBreakpoints(control, filters),
   programDebugInspect: (control: ProgramDebugControl, kind: string, reference: number, start = 0, count = 20) => api().InspectProgramDebug(control, kind, reference, start, count),
   programDebugEvaluate: (control: ProgramDebugControl, frame: number, expression: string, sideEffects: boolean) => api().EvaluateProgramDebug(control, frame, expression, sideEffects),
+  // DESK-W3 Program DAP
+  setDaemonProgramDebugDiscovery: (on: boolean, expectedRevision: string) => api().SetDaemonProgramDebugDiscovery(on, expectedRevision),
+  readProgramDebugOutput: (control: ProgramDebugControl, offset: string) => api().ReadProgramDebugOutput(control, offset),
   state: () => api().GetState(),
   health: () => api().GetHealth(),
   // Core builds a project's debugger when the project opens: Go hears the app's discovery setting
@@ -436,6 +473,11 @@ export const bridge = {
     api().RecoveryChildReadObservation(generation, { ...subject, requestId, toolCallId }),
   recoveryChildDecision: (generation: number, parentId: string, childId: string, ref: RecoveryCommandRef) =>
     api().RecoveryChildDecision(generation, parentId, childId, ref),
+  recoveryChildInspectCommand: (generation: number, ref: RecoveryCommandRef, req: RecoveryWriteRequest) => api().RecoveryChildInspectCommand(generation, ref, req),
+  recoveryChildReviewCommand: (generation: number, ref: RecoveryCommandRef, req: RecoveryWriteRequest) => api().RecoveryChildReviewCommand(generation, ref, req),
+  recoveryChildReconcileCommand: (generation: number, ref: RecoveryCommandRef, req: RecoveryWriteRequest) => api().RecoveryChildReconcileCommand(generation, ref, req),
+  recoveryChildAuthorizeCommand: (generation: number, ref: RecoveryCommandRef, req: RecoveryWriteRequest) => api().RecoveryChildAuthorizeCommand(generation, ref, req),
+  recoveryChildRecoverCommand: (generation: number, ref: RecoveryCommandRef, req: RecoveryWriteRequest) => api().RecoveryChildRecoverCommand(generation, ref, req),
   getSession: (sessionId: string) => api().GetSession(sessionId),
   updateSessionUI: (sessionId: string, patch: SessionUIPatch) => api().UpdateSessionUI(sessionId, patch),
   createSession: (goal: string) => api().CreateSession(goal),
@@ -520,7 +562,9 @@ export const bridge = {
   startLSP: (sessionId: string, config: LSPConfig) => api().StartLSP(sessionId, config),
   stopLSP: (sessionId: string) => api().StopLSP(sessionId),
   lspStatus: (sessionId: string) => api().GetLSPStatus(sessionId),
-  lspDiagnostics: (sessionId: string, path: string) => api().GetLSPDiagnostics(sessionId, path),
+  // DESK-W3 LSP
+  lspDiagnosticsStatus: (sessionId: string, path: string, language: string, syncDisk: boolean) =>
+    api().GetLSPDiagnosticsStatus(sessionId, path, language, syncDisk),
   mcpConfigs: () => api().GetMCPConfigs(),
   mcpConfigsScope: (scope: MCPConfigScope) => api().GetMCPConfigsScope(scope),
   saveMCPConfig: (config: MCPConfig) => api().SaveMCPConfig(config),
@@ -549,6 +593,10 @@ export const bridge = {
   importSession: (source: string, path: string) => api().ImportSession(source, path),
   plugins: () => api().Plugins(),
   setPluginEnabled: (id: string, enabled: boolean) => api().SetPluginEnabled(id, enabled),
+  // DESK-W3 Plugins
+  pluginDeclarativeCatalog: () => api().PluginDeclarativeCatalog(),
+  pluginDeclarativeData: (target: PluginContributionTarget, cursor: string) => api().PluginDeclarativeData(target, cursor),
+  pluginDeclarativeAction: (target: PluginContributionTarget, params: Record<string, string>) => api().PluginDeclarativeAction(target, params),
   /** The versions compiled into this binary; no workspace needed. */
   buildInfo: () => api().GetBuildInfo(),
   saveAgent: (globalDigest: string, agent: AgentEntry) => api().SaveAgent(globalDigest, agent),
@@ -610,7 +658,17 @@ export const bridge = {
   titleBarDoubleClick: () => api().TitleBarDoubleClick(),
   /** Rebuilds the native menu bar in the app language; true when a native menu is installed. */
   setMenuLocale: (locale: string) => api().SetMenuLocale(locale),
-  hideWindow: () => api().HideWindow()
+  hideWindow: () => api().HideWindow(),
+  // DESK-W3 daemon (DT-08): one drain per explicit user action, with that action's own command id.
+  daemonStatus: () => api().GetDaemonStatus(),
+  drainDaemon: (action: DaemonDrainAction, confirm: boolean, commandId: string) => api().DrainDaemon(action, confirm, commandId),
+  // DESK-W3: the daemon session's MCP records (null in the Embedded session) and its managed terminals.
+  mcpConfigScopeView: (scope: MCPConfigScope) => api().MCPConfigScopeView(scope),
+  applyMCPConfigChange: (change: DaemonMCPChange) => api().ApplyMCPConfigChange(change),
+  managedTerminals: () => api().ListManagedTerminals(),
+  attachManagedTerminal: (id: string, observer: string, offset: string, generation: number) =>
+    api().AttachManagedTerminal(id, observer, offset, generation),
+  detachManagedTerminal: (id: string, observer: string) => api().DetachManagedTerminal(id, observer),
 };
 
 /** The native window's background, shown wherever the webview has not painted (launch, live resize). */
@@ -673,6 +731,22 @@ export function onTerminalOutput(callback: (event: TerminalOutput) => void): () 
 }
 
 export function onTerminalExit(callback: (event: TerminalExit) => void): () => void {
+  return subscribe("terminal:exit", callback);
+}
+
+// DESK-W3 Terminal
+export type ManagedTerminal = { id: string; sessionId?: string; cwdKind: string; cols: number; rows: number };
+
+export function onManagedTerminalOutput(callback: (event: TerminalOutput & {
+  observer?: string;
+  nextOffset?: string;
+  outputGap?: boolean;
+  error?: string;
+}) => void): () => void {
+  return subscribe("terminal:output", callback);
+}
+
+export function onManagedTerminalExit(callback: (event: TerminalExit & { observer?: string }) => void): () => void {
   return subscribe("terminal:exit", callback);
 }
 

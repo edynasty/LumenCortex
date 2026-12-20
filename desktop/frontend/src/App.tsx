@@ -154,7 +154,7 @@ export default function App() {
     status: lspStatus,
     diagnosticPath: lspDiagnosticPath,
     setDiagnosticPath: setLSPDiagnosticPath,
-    diagnostics: lspDiagnostics,
+    diagnostics: lspDiagnostics, diagnosticsState: lspDiagnosticsState,
     refreshStatus: refreshLSPStatus,
     start: startLSP,
     stop: stopLSP,
@@ -288,6 +288,7 @@ export default function App() {
       lspStatus={lspStatus}
       lspDiagnosticPath={lspDiagnosticPath}
       lspDiagnostics={lspDiagnostics}
+      lspDiagnosticsState={lspDiagnosticsState}
       busy={busy || opening}
       worktreeCleanupTarget={worktreeCleanupTarget}
       error={error}

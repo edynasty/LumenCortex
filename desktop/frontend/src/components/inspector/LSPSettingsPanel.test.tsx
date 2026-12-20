@@ -91,4 +91,44 @@ describe("LSPSettingsPanel", () => {
     expect(screen.getByText("Error: session not found")).toBeTruthy();
     expect(screen.queryByText(labels.lspNoServers)).toBeNull();
   });
+
+  it("distinguishes not-running, not-published, stale, and clean diagnostic states", () => {
+    const renderState = (state: "not-running" | "not-published" | "stale" | "clean") => render(
+      <LSPSettingsPanel
+        command="gopls"
+        args=""
+        language="go"
+        status={{ error: "", servers: [server("go", { state: state === "not-running" ? "stopped" : "idle" })] }}
+        diagnosticPath="main.go"
+        diagnostics={[]}
+        diagnosticsState={state}
+        busy={false}
+        workspaceOpen
+        labels={labels}
+        onCommandChange={() => undefined}
+        onArgsChange={() => undefined}
+        onLanguageChange={() => undefined}
+        onDiagnosticPathChange={() => undefined}
+        onRefreshDiagnostics={() => undefined}
+        onStart={() => undefined}
+        onStop={() => undefined}
+      />,
+    );
+
+    const a = renderState("not-running");
+    expect(a.container.querySelector('[data-lsp-state="not-running"]')).toBeTruthy();
+    a.unmount();
+
+    const b = renderState("not-published");
+    expect(b.container.querySelector('[data-lsp-state="not-published"]')).toBeTruthy();
+    b.unmount();
+
+    const c = renderState("stale");
+    expect(c.container.querySelector('[data-lsp-state="stale"]')).toBeTruthy();
+    c.unmount();
+
+    const d = renderState("clean");
+    expect(d.container.querySelector('[data-lsp-state="clean"]')).toBeTruthy();
+    d.unmount();
+  });
 });

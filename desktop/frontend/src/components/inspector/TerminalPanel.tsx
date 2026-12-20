@@ -4,7 +4,7 @@ import { fill } from "../../lib/i18n/fill";
 import { TerminalTabs } from "../terminal/TerminalTabs";
 import { TerminalView } from "../terminal/TerminalView";
 import type { StartTerminal, TerminalCheckout } from "../terminal/types";
-import { MAX_TERMINALS, useTerminalInstances } from "../terminal/useTerminalInstances";
+import { MAX_TERMINALS, useTerminalInstances, type ExistingTerminal } from "../terminal/useTerminalInstances";
 import { Icon } from "../primitives/Icon";
 import { IconButton } from "../primitives/IconButton";
 
@@ -15,6 +15,8 @@ type Props = {
    *  every shell of the old one, so its terminals are dropped as for another workspace. */
   workspaceGeneration?: number;
   workspaceOpen: boolean;
+  /** Defined only for a daemon workspace, even when there are no existing terminals. */
+  managed?: readonly ExistingTerminal[];
   /** The checkout the IDE works on: a new shell starts there. A shell never changes directory, so
    *  another checkout later only marks the running shell as not the IDE's. */
   checkout: TerminalCheckout;
@@ -38,8 +40,8 @@ type Props = {
 // first started with the panel. "+" adds a shell in the IDE's checkout; "New terminal" restarts the
 // shown one there. Closing (collapsing) the panel keeps every shell; closing a tab ends its shell; a
 // shell can only be ended by its tab while there are others, so the panel always has one.
-export default function TerminalPanel({ workspace, workspaceGeneration, workspaceOpen, checkout, start, visible, focusRequest, onClose, title, labels }: Props) {
-  const terminals = useTerminalInstances({ workspace, generation: workspaceGeneration, open: workspaceOpen }, { checkout, start });
+export default function TerminalPanel({ workspace, workspaceGeneration, workspaceOpen, managed, checkout, start, visible, focusRequest, onClose, title, labels }: Props) {
+  const terminals = useTerminalInstances({ workspace, generation: workspaceGeneration, open: workspaceOpen, managed }, { checkout, start });
   const { focusActive } = terminals;
 
   useEffect(() => {
@@ -51,7 +53,7 @@ export default function TerminalPanel({ workspace, workspaceGeneration, workspac
   }
 
   const shown = terminals.instances.find((instance) => instance.key === terminals.active);
-  const tabbed = terminals.instances.length > 1;
+  const tabbed = terminals.instances.length > (managed ? 0 : 1);
   const full = terminals.instances.length >= MAX_TERMINALS;
   const startedIn = shown?.checkout ?? null;
   const drifted = startedIn !== null && startedIn.key !== checkout.key;
@@ -81,13 +83,13 @@ export default function TerminalPanel({ workspace, workspaceGeneration, workspac
           disabled={full}
           onClick={terminals.add}
         />
-        <IconButton
+        {!managed ? <IconButton
           size="sm"
           label={labels.terminalNew}
           icon={<Icon name="refresh" size={13} />}
           // A new shell is for typing into: it takes the keyboard, as VS Code's "Create New Terminal" does.
           onClick={terminals.restart}
-        />
+        /> : null}
         <IconButton size="sm" label={title ? `${labels.closePanel} ⌘J` : `${labels.terminalClose} ⌃\``} icon={<Icon name="close" size={14} />} onClick={onClose} />
       </header>
       {terminals.instances.map((instance) => (

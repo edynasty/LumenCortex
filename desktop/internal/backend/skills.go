@@ -5,7 +5,7 @@ func (r *Runtime) SaveSkill(scope, id, content string) error {
 	engine := r.engine
 	r.mu.RUnlock()
 	if engine == nil {
-		return ErrNoWorkspace
+		return r.noEngine()
 	}
 	return engine.SaveSkill(scope, id, content)
 }
@@ -15,7 +15,7 @@ func (r *Runtime) DeleteSkill(scope, id string) error {
 	engine := r.engine
 	r.mu.RUnlock()
 	if engine == nil {
-		return ErrNoWorkspace
+		return r.noEngine()
 	}
 	return engine.DeleteSkill(scope, id)
 }
@@ -25,7 +25,7 @@ func (r *Runtime) SetSkillEnabled(scope, id string, enabled bool) error {
 	engine := r.engine
 	r.mu.RUnlock()
 	if engine == nil {
-		return ErrNoWorkspace
+		return r.noEngine()
 	}
 	return engine.SetSkillEnabled(scope, id, enabled)
 }

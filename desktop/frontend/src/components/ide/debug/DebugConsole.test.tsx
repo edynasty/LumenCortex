@@ -3,14 +3,24 @@
  * Enter only confirms its candidate, ↑ / ↓ walk the session's earlier expressions and give back the
  * draft, and a console that cannot evaluate says why. "Run code" says it needs the grant.
  */
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { copy } from "../../../lib/i18n/app-copy";
-import type { ProgramDebugSession } from "../../../lib/program-debug-types";
+import type { ProgramDebugOutputBatch, ProgramDebugSession } from "../../../lib/program-debug-types";
 import { DebugConsole } from "./DebugConsole";
 import type { DebugConsole as ConsoleState } from "./useDebugConsole";
 import type { IdeDebug } from "./useIdeDebug";
+
+const daemon = vi.hoisted(() => ({ output: vi.fn(), evaluate: vi.fn(), control: vi.fn(), stop: vi.fn() }));
+vi.mock("../../../lib/bridge", () => ({
+  bridge: {
+    readProgramDebugOutput: daemon.output,
+    programDebugEvaluate: daemon.evaluate,
+    programDebugControlWait: daemon.control,
+    programDebugStop: daemon.stop,
+  },
+}));
 
 const labels = copy.en;
 const paused: ProgramDebugSession = {
@@ -42,6 +52,36 @@ function show(debug: IdeDebug) {
 }
 
 describe("the Debug Console", () => {
+  it("shows a daemon gap and retained output, then closes without sending any debugger command", async () => {
+    const target = { serverInstanceId: "daemon", debugId: "d1", controlEpoch: "9007199254740993" };
+    const session = { ...paused, target, hostStopEpoch: "9007199254740995" };
+    const { debug, state } = debugWith({});
+    const daemonDebug: IdeDebug = {
+      ...debug,
+      config: { environment: false, discover: true, source: "setting", adapters: [], revision: "" },
+      program: { ...debug.program, selected: session, sessions: [session] },
+    };
+    const { promise: pending, resolve: finish } = Promise.withResolvers<ProgramDebugOutputBatch>();
+    daemon.output.mockReset().mockResolvedValueOnce({ items: [
+      { kind: "gap", target, offset: "0", nextOffset: "20", omissionVisible: true },
+      { kind: "data", target, offset: "20", nextOffset: "27", dataBase64: "cmV0YWluCg==", omissionVisible: false },
+    ] }).mockReturnValueOnce(pending);
+    const panel = (visible: boolean) => <DebugConsole debug={daemonDebug} title={null} visible={visible} focusRequest={0} onClose={() => view.rerender(panel(false))} labels={labels} />;
+    const view = render(panel(true));
+    const log = screen.getByRole("log", { name: labels.dcLog });
+    await waitFor(() => expect(log).toHaveTextContent(labels.dcOutputGap));
+    expect(log).toHaveTextContent("retain");
+    expect(log).not.toHaveTextContent(labels.dcOutputNote);
+    expect(daemon.output).toHaveBeenNthCalledWith(1, expect.objectContaining({ target }), "0");
+    expect(daemon.output).toHaveBeenNthCalledWith(2, expect.objectContaining({ target }), "27");
+    fireEvent.click(screen.getByRole("button", { name: `${labels.closePanel} ⌘J` }));
+    await act(async () => { finish({ items: null }); });
+    expect(daemon.output).toHaveBeenCalledTimes(2);
+    expect(state.evaluate).not.toHaveBeenCalled();
+    expect(daemon.evaluate).not.toHaveBeenCalled();
+    expect(daemon.control).not.toHaveBeenCalled();
+    expect(daemon.stop).not.toHaveBeenCalled();
+  });
   it("evaluates on Enter, not on an input method's Enter", async () => {
     const { debug, state } = debugWith({});
     show(debug);

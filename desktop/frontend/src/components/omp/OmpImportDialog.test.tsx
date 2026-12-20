@@ -196,4 +196,45 @@ describe("OmpImportDialog", () => {
     expect(await screen.findByRole("dialog", { name: labels.ompImportTitle })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: labels.importSource })).not.toBeInTheDocument();
   });
+
+  it("renders Host-redacted list and preview without bogus timestamps or sizes", async () => {
+    const redactedSession: ImportSessionSummary = {
+      source: "omp",
+      path: "opaque-rev.opaque-proof",
+      id: "opaque-rev.opaque-proof",
+      title: "Redacted session",
+      cwd: "",
+      createdAt: "0001-01-01T00:00:00Z",
+      updatedAt: "0001-01-01T00:00:00Z",
+      size: 0,
+      children: 1,
+      workspaceMatch: true,
+      redacted: true,
+    };
+    mocks.importSources.mockResolvedValue([{ id: "omp", name: "OMP", converter: 1 }]);
+    mocks.importSessions.mockResolvedValue([redactedSession]);
+    mocks.previewImport.mockResolvedValue(preview({ source: redactedSession, goal: "", firstUser: "", lastAssistant: "", model: "", redacted: true }));
+    renderDialog();
+    const row = await screen.findByRole("button", { name: /Redacted session/ });
+    expect(row).not.toHaveTextContent("0 B");
+    await userEvent.click(row);
+    await waitFor(() => expect(screen.getByRole("region", { name: labels.ompImportPreview })).toBeInTheDocument());
+    expect(screen.getByRole("heading", { name: "Redacted session" })).toBeInTheDocument();
+  });
+
+  it("clears the previous preview when switching selection so a stale preview cannot be submitted", async () => {
+    const second: ImportSessionSummary = { ...session, path: "second.jsonl", id: "second-id", title: "Second session" };
+    const { promise: secondPromise, resolve: resolveSecond } = Promise.withResolvers<ImportPreview>();
+    mocks.importSources.mockResolvedValue([omp]);
+    mocks.importSessions.mockResolvedValue([session, second]);
+    mocks.previewImport.mockImplementation((_src, path) => (path === session.path ? Promise.resolve(preview()) : secondPromise));
+    renderDialog();
+    await userEvent.click(await screen.findByRole("button", { name: /Fix the parser bug/ }));
+    const action = await screen.findByRole("button", { name: labels.ompImportAction });
+    await waitFor(() => expect(action).toBeEnabled());
+    await userEvent.click(screen.getByRole("button", { name: /Second session/ }));
+    expect(action).toBeDisabled();
+    resolveSecond(preview({ source: second }));
+    await waitFor(() => expect(action).toBeEnabled());
+  });
 });

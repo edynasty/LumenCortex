@@ -4,10 +4,11 @@ import type { Terminal } from "@xterm/xterm";
 import { bridge, onTerminalExit, onTerminalOutput } from "../../lib/bridge";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import { fill } from "../../lib/i18n/fill";
+import { ManagedTerminalView } from "./ManagedTerminalView";
 import type { TerminalFocus, TerminalInstance, TerminalUpdate } from "./useTerminalInstances";
 import { decodeBase64, openXterm } from "./xterm-setup";
 
-type Props = {
+export type TerminalViewProps = {
   instance: TerminalInstance;
   /** The tab shown; the others stay mounted (their xterm and scrollback live on) but hidden. */
   active: boolean;
@@ -20,11 +21,15 @@ type Props = {
   labels: AppCopy;
 };
 
+export function TerminalView(props: TerminalViewProps) {
+  return props.instance.managedGeneration === undefined ? <EmbeddedTerminalView {...props} /> : <ManagedTerminalView {...props} />;
+}
+
 // One terminal: a real login shell in a checkout of the workspace, drawn by xterm (terminal.go on the
 // Go side). "New terminal" restarts it in place (`instance.restart`); unmounting it - closing its tab,
 // or a workspace switch dropping its generation - closes its shell, and a shell that only starts after
 // that is closed as soon as Core answers.
-export function TerminalView({ instance, active, visible, focus, tabbed, onUpdate, labels }: Props) {
+function EmbeddedTerminalView({ instance, active, visible, focus, tabbed, onUpdate, labels }: TerminalViewProps) {
   const { key } = instance;
   const hostRef = useRef<HTMLDivElement>(null);
   const terminalRef = useRef<Terminal | null>(null);

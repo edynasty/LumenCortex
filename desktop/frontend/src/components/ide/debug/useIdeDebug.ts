@@ -13,6 +13,7 @@ import { bridge } from "../../../lib/bridge";
 import { useDebugDiscovery, useProjectOpens } from "../../../lib/debug-discovery";
 import type { AppCopy } from "../../../lib/i18n/app-copy";
 import { debugCheckoutKey, MAX_CHECKOUT_BREAKPOINTS, MAX_FILE_BREAKPOINTS, toggleBreakpoint, useBreakpoints } from "../../../lib/program-breakpoints";
+import { debugControllerKey, debugStopEpoch } from "../../../lib/program-debug-types";
 import type { ProgramDebugHost } from "../../../lib/program-debug-types";
 import { sessionRuntime } from "../../../lib/session-runtime";
 import { sessionUI } from "../../../lib/session-ui";
@@ -96,7 +97,7 @@ export function useIdeDebug({ workspace, checkout, chatActive, sessions, inFront
   const view = inspection.view;
   const live = Boolean(session && !isGone(session));
   const controlled = Boolean(session && live && session.owner === "human");
-  const stopFor = controlled && session ? `${session.id}:${session.epoch}` : "";
+  const stopFor = controlled && session ? debugControllerKey(session) : "";
   const stopOpen = stopAsked !== "" && stopAsked === stopFor;
   // The session it was asked for ended, changed hands or is no longer the selected one: the question
   // is dropped, so it never comes back by itself for another session (D42b-IR-F01).
@@ -106,8 +107,8 @@ export function useIdeDebug({ workspace, checkout, chatActive, sessions, inFront
 
   // The paused line shows while a stop you control has been read; while a command is on its way, the
   // program is (about to be) moving, so the marker goes rather than pointing at where it was.
-  const reading = !session || session.state !== "stopped" || session.owner !== "human" || debug.busy || view.frozen || view.stop !== session.stopEpoch;
-  const stopKey = !reading && session ? `${session.id}:${session.stopEpoch}` : "";
+  const reading = !session || session.state !== "stopped" || session.owner !== "human" || debug.busy || view.frozen || view.stop !== debugStopEpoch(session) || (session.target && view.controller !== debugControllerKey(session));
+  const stopKey = !reading && session ? `${session.target ? debugControllerKey(session) : session.id}:${debugStopEpoch(session)}` : "";
   const paused = useMemo<readonly PausedLine[]>(() => {
     if (!stopKey) return NO_FRAMES;
     const lines: PausedLine[] = [];

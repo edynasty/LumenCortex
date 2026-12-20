@@ -59,6 +59,9 @@ func lspTime(value *time.Time) string {
 }
 
 func (r *Runtime) StartLSP(ctx context.Context, sessionID string, cfg LSPConfig) (LSPStatus, error) {
+	if r.daemonRequested {
+		return r.daemonLSPStart(ctx, sessionID, cfg)
+	}
 	r.mu.RLock()
 	engine := r.engine
 	r.mu.RUnlock()
@@ -69,6 +72,9 @@ func (r *Runtime) StartLSP(ctx context.Context, sessionID string, cfg LSPConfig)
 }
 
 func (r *Runtime) StopLSP(ctx context.Context, sessionID string) error {
+	if r.daemonRequested {
+		return r.daemonLSPStop(ctx, sessionID)
+	}
 	r.mu.RLock()
 	engine := r.engine
 	r.mu.RUnlock()
@@ -81,6 +87,9 @@ func (r *Runtime) StopLSP(ctx context.Context, sessionID string) error {
 // LSPStatus lists every language server of the session's workspace with its state, live or not. It
 // starts nothing.
 func (r *Runtime) LSPStatus(ctx context.Context, sessionID string) ([]LSPServerStatus, error) {
+	if r.daemonRequested {
+		return r.daemonLSPStatus(ctx, sessionID)
+	}
 	r.mu.RLock()
 	engine := r.engine
 	r.mu.RUnlock()
@@ -95,6 +104,9 @@ func (r *Runtime) LSPStatus(ctx context.Context, sessionID string) ([]LSPServerS
 }
 
 func (r *Runtime) LSPDiagnostics(ctx context.Context, sessionID, path string) ([]LSPDiagnostic, error) {
+	if r.daemonRequested {
+		return r.daemonLSPDiagnostics(ctx, sessionID, path)
+	}
 	r.mu.RLock()
 	engine := r.engine
 	r.mu.RUnlock()

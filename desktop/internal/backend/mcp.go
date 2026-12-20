@@ -11,6 +11,9 @@ type MCPStatus = lcx.MCPStatus
 type MCPAgentTool = lcx.MCPAgentTool
 
 func (r *Runtime) MCPConfigs() ([]MCPConfig, error) {
+	if r.daemonRequested {
+		return r.MCPConfigsScope("effective")
+	}
 	r.mu.RLock()
 	engine := r.engine
 	r.mu.RUnlock()
@@ -21,6 +24,17 @@ func (r *Runtime) MCPConfigs() ([]MCPConfig, error) {
 }
 
 func (r *Runtime) MCPConfigsScope(scope string) ([]MCPConfig, error) {
+	if r.daemonRequested {
+		view, err := r.MCPConfigScopeView(context.Background(), scope)
+		if err != nil {
+			return nil, err
+		}
+		configs := make([]MCPConfig, 0, len(view.Records))
+		for _, record := range view.Records {
+			configs = append(configs, legacyMCPConfig(record))
+		}
+		return configs, nil
+	}
 	r.mu.RLock()
 	engine := r.engine
 	r.mu.RUnlock()
@@ -35,6 +49,9 @@ func (r *Runtime) MCPUpsertConfig(cfg MCPConfig) error {
 }
 
 func (r *Runtime) MCPUpsertConfigScope(scope string, cfg MCPConfig) error {
+	if r.daemonRequested {
+		return r.daemonMCPLegacyChange(context.Background(), scope, cfg.ID, &cfg)
+	}
 	r.mu.RLock()
 	engine := r.engine
 	r.mu.RUnlock()
@@ -49,6 +66,9 @@ func (r *Runtime) MCPDeleteConfig(id string) error {
 }
 
 func (r *Runtime) MCPDeleteConfigScope(scope, id string) error {
+	if r.daemonRequested {
+		return r.daemonMCPLegacyChange(context.Background(), scope, id, nil)
+	}
 	r.mu.RLock()
 	engine := r.engine
 	r.mu.RUnlock()
@@ -62,6 +82,9 @@ func (r *Runtime) MCPDeleteConfigScope(scope, id string) error {
 // mcp.json of an untrusted workspace is refused with ErrUntrustedWorkspace before any process is
 // created (ADR-0013); the pane turns that refusal into its trust notice instead of an error.
 func (r *Runtime) MCPStart(ctx context.Context, sessionID, serverID string) (MCPStatus, error) {
+	if r.daemonRequested {
+		return r.daemonMCPStart(ctx, sessionID, serverID)
+	}
 	r.mu.RLock()
 	engine := r.engine
 	r.mu.RUnlock()
@@ -72,6 +95,9 @@ func (r *Runtime) MCPStart(ctx context.Context, sessionID, serverID string) (MCP
 }
 
 func (r *Runtime) MCPStop(ctx context.Context, sessionID, serverID string) error {
+	if r.daemonRequested {
+		return r.daemonMCPStop(ctx, sessionID, serverID)
+	}
 	r.mu.RLock()
 	engine := r.engine
 	r.mu.RUnlock()
@@ -82,6 +108,9 @@ func (r *Runtime) MCPStop(ctx context.Context, sessionID, serverID string) error
 }
 
 func (r *Runtime) MCPStatuses(ctx context.Context, sessionID string) ([]MCPStatus, error) {
+	if r.daemonRequested {
+		return r.daemonMCPStatuses(ctx, sessionID)
+	}
 	r.mu.RLock()
 	engine := r.engine
 	r.mu.RUnlock()
@@ -92,6 +121,9 @@ func (r *Runtime) MCPStatuses(ctx context.Context, sessionID string) ([]MCPStatu
 }
 
 func (r *Runtime) MCPTools(ctx context.Context, sessionID string) ([]MCPAgentTool, error) {
+	if r.daemonRequested {
+		return r.daemonMCPTools(ctx, sessionID)
+	}
 	r.mu.RLock()
 	engine := r.engine
 	r.mu.RUnlock()
@@ -102,6 +134,9 @@ func (r *Runtime) MCPTools(ctx context.Context, sessionID string) ([]MCPAgentToo
 }
 
 func (r *Runtime) MCPRefreshTools(ctx context.Context, sessionID, serverID string) error {
+	if r.daemonRequested {
+		return r.daemonMCPRefreshTools(ctx, sessionID, serverID)
+	}
 	r.mu.RLock()
 	engine := r.engine
 	r.mu.RUnlock()

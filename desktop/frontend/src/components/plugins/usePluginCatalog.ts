@@ -78,12 +78,15 @@ export function usePluginCatalog({ workspace, workspaceGeneration, labels, onErr
       await reload();
     } catch (err) {
       if (ownerRef.current !== started) return;
-      setToggleView({ owner: started, busyId: "", error: `${labels.pluginsToggleError}: ${String(err)}` });
-      onError(String(err));
+      // Core has no structured detail for this CAS conflict; Wails preserves the code and message.
+      const message = String(err).includes("PRECONDITION_FAILED: plugins.json changed concurrently")
+        ? labels.pluginsDesiredConflict : String(err);
+      setToggleView({ owner: started, busyId: "", error: `${labels.pluginsToggleError}: ${message}` });
+      onError(message);
       return;
     }
     if (ownerRef.current === started) setToggleView({ owner: started, busyId: "", error: "" });
-  }, [owner, labels.pluginsToggleError, onError, reload]);
+  }, [owner, labels.pluginsDesiredConflict, labels.pluginsToggleError, onError, reload]);
 
   // Until the effect re-reads, a view kept from the previous owner reads as loading, never as theirs;
   // a toggle kept from the previous owner shows neither a busy switch nor its refusal.

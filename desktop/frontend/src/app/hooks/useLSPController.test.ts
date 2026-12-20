@@ -7,7 +7,7 @@ const mocks = vi.hoisted(() => ({
   lspStatus: vi.fn(),
   startLSP: vi.fn(),
   stopLSP: vi.fn(),
-  lspDiagnostics: vi.fn(),
+  lspDiagnosticsStatus: vi.fn(),
 }));
 
 vi.mock("../../lib/bridge", () => ({
@@ -32,7 +32,7 @@ describe("useLSPController", () => {
     mocks.lspStatus.mockReset();
     mocks.startLSP.mockReset();
     mocks.stopLSP.mockReset();
-    mocks.lspDiagnostics.mockReset();
+    mocks.lspDiagnosticsStatus.mockReset();
     mocks.lspStatus.mockResolvedValue([server("go", "idle", 42), server("python", "unavailable")]);
   });
 
@@ -70,14 +70,18 @@ describe("useLSPController", () => {
 
   it("reads a file's diagnostics from a listed server", async () => {
     const setError = vi.fn();
-    mocks.lspDiagnostics.mockResolvedValue([{
-      range: {
-        start: { line: 1, character: 2 },
-        end: { line: 1, character: 4 },
-      },
-      severity: 2,
-      message: "warning",
-    }]);
+    mocks.lspDiagnosticsStatus.mockResolvedValue({
+      state: "published",
+      complete: true,
+      diagnostics: [{
+        range: {
+          start: { line: 1, character: 2 },
+          end: { line: 1, character: 4 },
+        },
+        severity: 2,
+        message: "warning",
+      }],
+    });
     const { result } = controller("session-2", setError);
 
     await waitFor(() => expect(result.current.status.servers).toHaveLength(2));
@@ -87,28 +91,33 @@ describe("useLSPController", () => {
       await result.current.refreshDiagnostics();
     });
 
-    expect(mocks.lspDiagnostics).toHaveBeenCalledWith("session-2", "src/main.ts");
+    expect(mocks.lspDiagnosticsStatus).toHaveBeenCalledWith("session-2", "src/main.ts", "go", true);
     expect(result.current.diagnostics).toHaveLength(1);
+    expect(result.current.diagnosticsState).toBe("published");
     expect(setError).toHaveBeenCalledWith("");
   });
 
-  // Core starts the file's server for a host's diagnostics request; no server needs a process first.
-  it("asks for a file's diagnostics while no server has a process yet, then re-reads the servers", async () => {
+  // Reading diagnostics never starts a server; it surfaces not-running explicitly.
+  it("reads a file's diagnostics without starting a server and reports its explicit state", async () => {
     mocks.lspStatus.mockResolvedValue([server("go", "stopped"), server("python", "unavailable")]);
-    mocks.lspDiagnostics.mockResolvedValue([]);
+    mocks.lspDiagnosticsStatus.mockResolvedValue({
+      state: "not-running",
+      complete: true,
+      diagnostics: [],
+    });
     const { result } = controller("session-3");
 
     await waitFor(() => expect(result.current.status.servers).toHaveLength(2));
     const readsBefore = mocks.lspStatus.mock.calls.length;
-    mocks.lspStatus.mockResolvedValue([server("go", "idle", 314), server("python", "unavailable")]);
     act(() => result.current.setDiagnosticPath("main.go"));
     await act(async () => {
       await result.current.refreshDiagnostics();
     });
 
-    expect(mocks.lspDiagnostics).toHaveBeenCalledWith("session-3", "main.go");
+    expect(mocks.lspDiagnosticsStatus).toHaveBeenCalledWith("session-3", "main.go", "go", true);
     expect(mocks.lspStatus.mock.calls.length).toBeGreaterThan(readsBefore);
-    expect(result.current.status.servers[0]).toMatchObject({ language: "go", state: "idle", pid: 314 });
+    expect(result.current.status.servers[0]).toMatchObject({ language: "go", state: "stopped" });
+    expect(result.current.diagnosticsState).toBe("not-running");
   });
 
   it("does not ask a workspace whose catalogue lists no server for diagnostics", async () => {
@@ -121,7 +130,46 @@ describe("useLSPController", () => {
       await result.current.refreshDiagnostics();
     });
 
-    expect(mocks.lspDiagnostics).not.toHaveBeenCalled();
+    expect(mocks.lspDiagnosticsStatus).not.toHaveBeenCalled();
+  });
+
+  it("drops the previous workspace's late diagnostics, status and error after a switch", async () => {
+    const setError = vi.fn();
+    let answerDiagnostics: (value: unknown) => void = () => {};
+    let failStatus: (err: Error) => void = () => {};
+    const { result, rerender } = renderHook((props: { workspace: string; session: string }) => useLSPController({
+      workspace: props.workspace, selectedSessionId: props.session, busy: false, setBusy: vi.fn(), setError,
+    }), { initialProps: { workspace: "/repo-a", session: "session-a" } });
+    await waitFor(() => expect(result.current.status.servers).toHaveLength(2));
+
+    mocks.lspDiagnosticsStatus.mockImplementationOnce(() => new Promise((resolve) => { answerDiagnostics = resolve; }));
+    act(() => result.current.setDiagnosticPath("main.go"));
+    let pending: Promise<void> = Promise.resolve();
+    act(() => { pending = result.current.refreshDiagnostics(); });
+    await waitFor(() => expect(mocks.lspDiagnosticsStatus).toHaveBeenCalledWith("session-a", "main.go", "go", true));
+
+    // B's first status read is still in flight when A's late answers arrive.
+    mocks.lspStatus.mockImplementationOnce(() => new Promise((_, reject) => { failStatus = reject; }));
+    rerender({ workspace: "/repo-b", session: "session-b" });
+    await waitFor(() => expect(mocks.lspStatus).toHaveBeenLastCalledWith("session-b"));
+    expect(result.current.status.servers).toEqual([]);
+    const statusReadsBefore = mocks.lspStatus.mock.calls.length;
+    setError.mockClear();
+
+    await act(async () => {
+      answerDiagnostics({ state: "published", complete: true, diagnostics: [{ severity: 1, message: "from A" }] });
+      await pending;
+    });
+    expect(result.current.diagnostics).toEqual([]);
+    expect(result.current.diagnosticsState).toBe("");
+    // A's answer refreshes nothing on B's behalf and reports no error there.
+    expect(mocks.lspStatus.mock.calls.length).toBe(statusReadsBefore);
+    expect(setError).not.toHaveBeenCalledWith(expect.stringContaining("from A"));
+
+    mocks.lspStatus.mockResolvedValue([server("rust", "idle", 7)]);
+    await act(async () => { await result.current.refreshStatus(); });
+    await act(async () => { failStatus(new Error("late failure of B's first read")); });
+    expect(result.current.status).toEqual({ servers: [server("rust", "idle", 7)], error: "" });
   });
 
   it("keeps a failed status read apart from a workspace without servers", async () => {

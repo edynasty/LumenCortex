@@ -35,10 +35,9 @@ const hostBaselinePath = "docs/desktop-2.0/host-integration/wails-binding-baseli
 
 // Targets: where a bound method goes once Desktop reaches Core through the Host Contract.
 const (
-	targetHost            = "host"             // served by the Host Contract (Embedded Adapter, then Daemon Client)
-	targetDesktop         = "desktop"          // native window, menu, dialog or local-only check; stays in Desktop
-	targetDesktopThenHost = "desktop+host"     // a native step (dialog, Finder) around a Host call
-	targetDesktopResource = "desktop-resource" // a resource Desktop owns today (PTY); its owner is HP-16's decision
+	targetHost            = "host"         // served by the Host Contract (Embedded Adapter, then Daemon Client)
+	targetDesktop         = "desktop"      // native window, menu, dialog or local-only check; stays in Desktop
+	targetDesktopThenHost = "desktop+host" // a native step (dialog, Finder) around a Host call
 )
 
 // hostDomains are the twelve logical domains of HOST_CONTRACT_DESIGN.md §3, plus "desktop" for what is
@@ -73,7 +72,8 @@ func bindingClassification() map[string]bindingClass {
 			"ListWorktreeVault", "InspectWorktreeVault",
 			"WorktreeHandoffPlan", "ApplySessionWorktree",
 			"WriteLeases", "AcquireWriteLease", "ReleaseWriteLease", "GetFileRevision", "GetEditDiff", "GetEditSnapshot",
-			"StartLSP", "StopLSP", "GetLSPStatus", "GetLSPDiagnostics"),
+			"StartLSP", "StopLSP", "GetLSPStatus", "GetLSPDiagnosticsStatus",
+			"GetDaemonStatus", "DrainDaemon"),
 		classes("workspace", targetDesktopThenHost,
 			"PickWorkspace", "PickContextFiles", "PickContextDirectory", "RevealInFinder", "SessionRevealInFinder"),
 		classes("session", targetHost,
@@ -89,13 +89,18 @@ func bindingClassification() map[string]bindingClass {
 			"InterruptExecutionNotebook", "ResetExecutionKernel", "CloseExecutionKernel", "ExecutionArtifact",
 			"StoredExecutionArtifact"),
 		classes("execution", targetDesktopThenHost, "ImportExecutionNotebook", "ExportExecutionNotebook"),
-		classes("execution", targetDesktopResource,
-			"TerminalStart", "SessionTerminalStart", "TerminalWrite", "TerminalResize", "TerminalClose"),
+		// HP-16 settled by Core 1.6 terminal.* (DESK-W3): the daemon owns the PTY; the Embedded session
+		// keeps its Desktop-owned one until the daemon becomes the default.
+		classes("execution", targetHost,
+			"TerminalStart", "SessionTerminalStart", "TerminalWrite", "TerminalResize", "TerminalClose",
+			"ListManagedTerminals", "AttachManagedTerminal", "DetachManagedTerminal"),
 		classes("agent", targetHost,
 			"GetAgents", "GetAgentPresets", "SaveAgent", "DeleteAgent", "DismissAgentImport", "MigrateSubagentModel",
 			"GetSubagentTree", "GetWorkerTree", "GetEffectivePrompt",
 			"RecoveryChildCapabilityStatus", "RecoveryChildPlan", "RecoveryChildEffects", "RecoveryChildInspections",
-			"RecoveryChildInspection", "RecoveryChildReadObservation", "RecoveryChildDecision"),
+			"RecoveryChildInspection", "RecoveryChildReadObservation", "RecoveryChildDecision",
+			"RecoveryChildInspectCommand", "RecoveryChildReviewCommand", "RecoveryChildReconcileCommand",
+			"RecoveryChildAuthorizeCommand", "RecoveryChildRecoverCommand"),
 		classes("task", targetHost,
 			"StartProposedTask", "GetWorkflowSummary", "GetTaskState", "SetTaskBrief", "EditTaskReference",
 			"EditTaskNote", "ThreadNotes", "ResolveThread", "ResetContext",
@@ -111,19 +116,21 @@ func bindingClassification() map[string]bindingClass {
 			"GetAgentDebugSnapshot", "ControlAgentDebug", "GetProgramDebugHost", "GetProgramDebugState",
 			"StartProgramDebug", "AttachProgramDebug", "ControlProgramDebug", "ControlAndWaitProgramDebug",
 			"StopProgramDebug", "TakeoverProgramDebug", "SetProgramBreakpoints", "SetProgramExceptionBreakpoints",
-			"InspectProgramDebug", "EvaluateProgramDebug"),
+			"InspectProgramDebug", "EvaluateProgramDebug", "ReadProgramDebugOutput", "WatchAgentDebug"),
 		classes("cognitive", targetHost, "GetContextGraph", "GetSessionContextWindow"),
 		classes("configuration", targetHost,
 			"GetConfigState", "SaveConcurrency", "GetProviderCatalogScope", "SaveProviderCatalogScope",
 			"GetReasoningFormats", "GetReasoningEfforts", "GetProviderCredentialStatus", "SaveProviderCredential",
 			"RemoveProviderCredential", "DiscoverProviderModels", "TestProviderConnection",
 			"GetMCPConfigs", "GetMCPConfigsScope", "SaveMCPConfig", "SaveMCPConfigScope", "DeleteMCPConfig",
-			"DeleteMCPConfigScope", "GetEvalConfig", "SetProgramDebugDiscovery"),
+			"DeleteMCPConfigScope", "GetEvalConfig", "SetProgramDebugDiscovery", "SetDaemonProgramDebugDiscovery",
+			"MCPConfigScopeView", "ApplyMCPConfigChange"),
 		classes("permissions", targetHost,
 			"TrustWorkspace", "ApproveWorkflowGate", "AcceptCheck", "GetToolPermissions", "SaveToolPermissions",
 			"SetProgramDebugGrant"),
 		classes("plugins", targetHost,
-			"Plugins", "SetPluginEnabled", "ImportSources", "ListImportSessions", "PreviewImport", "ImportSession"),
+			"Plugins", "SetPluginEnabled", "ImportSources", "ListImportSessions", "PreviewImport", "ImportSession",
+			"PluginDeclarativeCatalog", "PluginDeclarativeData", "PluginDeclarativeAction"),
 		classes("desktop", targetDesktop,
 			"HideWindow", "SetMenuLocale", "TitleBarDoubleClick", "GetBuildInfo", "MissingDirectories",
 			"PickNotebookFile", "PickNotebookExportPath"),
@@ -178,8 +185,8 @@ var emittedEvents = []struct {
 }{
 	{"runtime:event", reflect.TypeOf(backend.Event{}), bindingClass{"events", targetHost}},
 	{hubEventName, reflect.TypeOf(backend.HubEventNotice{}), bindingClass{"events", targetHost}},
-	{terminalOutputEvent, reflect.TypeOf(TerminalOutput{}), bindingClass{"execution", targetDesktopResource}},
-	{terminalExitEvent, reflect.TypeOf(TerminalExit{}), bindingClass{"execution", targetDesktopResource}},
+	{terminalOutputEvent, reflect.TypeOf(TerminalOutput{}), bindingClass{"execution", targetHost}},
+	{terminalExitEvent, reflect.TypeOf(TerminalExit{}), bindingClass{"execution", targetHost}},
 	{menuCommandEvent, reflect.TypeOf(""), bindingClass{"desktop", targetDesktop}},
 }
 
@@ -498,7 +505,10 @@ var emitSites = map[string][]string{
 	"app_hub.go":       {"via emitHubEvent"},
 	"app_inspector.go": {"event"}, // emitTerminal itself: the terminal manager's sink, fed only by terminal.go
 	"menu.go":          {"menuCommandEvent"},
-	"terminal.go":      {"terminalOutputEvent", "terminalExitEvent"},
+	// The daemon session's managed terminals (DESK-W3 PTY) reuse the same two events: output, gap and
+	// exit of a terminal.output stream, then its own exit.
+	"terminal.go": {"terminalOutputEvent", "terminalOutputEvent", "terminalExitEvent", "terminalOutputEvent",
+		"terminalExitEvent"},
 }
 
 func TestHostBaselineEmitSites(t *testing.T) {

@@ -8,6 +8,7 @@ export function extensionsLabels(labels: AppCopy): ExtensionsLabels {
     title: labels.extensions,
     subtitle: labels.extensionsSubtitle,
     mcpServers: labels.mcpServers,
+    mcpDaemon: labels.mcpDaemon,
     addServer: labels.mcpAddServer,
     noServers: labels.mcpNoServers,
     serverId: labels.mcpServerId,

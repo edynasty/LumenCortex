@@ -96,7 +96,7 @@ func (r *Runtime) ControlHub(ctx context.Context, command HubCommand) (HubComman
 	supervisor := r.supervisor
 	r.mu.RUnlock()
 	if supervisor == nil {
-		return HubCommandOutcome{}, ErrNoWorkspace
+		return HubCommandOutcome{}, r.noEngine()
 	}
 	if command.Verb == lcx.HubVerbRetry || command.Verb == lcx.HubVerbStart {
 		// Refused before Core is asked: nothing is started, journalled or sent again.
@@ -123,8 +123,9 @@ func (r *Runtime) ControlHub(ctx context.Context, command HubCommand) (HubComman
 		r.mu.RLock()
 		sup := r.supervisor
 		if sup == nil {
+			err := r.noEngineLocked()
 			r.mu.RUnlock()
-			return HubCommandOutcome{}, ErrNoWorkspace
+			return HubCommandOutcome{}, err
 		}
 		result, err := sup.Command(context.WithoutCancel(ctx), command)
 		r.mu.RUnlock()
@@ -138,8 +139,9 @@ func (r *Runtime) ControlHub(ctx context.Context, command HubCommand) (HubComman
 		r.mu.Lock()
 		sup := r.supervisor
 		if sup == nil {
+			err := r.noEngineLocked()
 			r.mu.Unlock()
-			return HubCommandOutcome{}, ErrNoWorkspace
+			return HubCommandOutcome{}, err
 		}
 		r.activeHandoffs++
 		r.mu.Unlock()

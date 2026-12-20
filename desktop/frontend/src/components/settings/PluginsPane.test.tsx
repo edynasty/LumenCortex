@@ -2,13 +2,14 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { copy, type Locale } from "../../lib/i18n/app-copy";
-import type { PluginCatalog, PluginInfo } from "../../types";
+import type { PluginCatalog, PluginInfo, PluginRuntimeStatus } from "../../types";
 import { usePluginCatalog } from "../plugins/usePluginCatalog";
 import { PluginsPane } from "./PluginsPane";
 
 const mocks = vi.hoisted(() => ({
   plugins: vi.fn(),
   setPluginEnabled: vi.fn(),
+  pluginDeclarativeCatalog: vi.fn(),
 }));
 
 vi.mock("../../lib/bridge", () => ({ bridge: mocks }));
@@ -80,10 +81,39 @@ function expectNoLeak() {
 
 const railSwitch = () => screen.getByRole("switch", { name: `${labels.pluginRailShow} OMP session import` });
 
+const running: PluginRuntimeStatus = {
+  pluginId: "omp-import", enabled: true, state: "running", pending: false,
+  instanceGeneration: "1", leasedHandles: 0, failures: 0,
+};
+
 describe("PluginsPane", () => {
   beforeEach(() => {
     for (const fn of Object.values(mocks)) fn.mockReset();
     localStorage.clear();
+    mocks.pluginDeclarativeCatalog.mockResolvedValue({ contributions: [] });
+  });
+
+  it.each([
+    ["draining", { ...running, enabled: false, state: "draining", pending: true, leasedHandles: 2 }, labels.pluginsRuntimeDraining],
+    ["faulted", { ...running, state: "failed", pending: true, failures: 1 }, labels.pluginsRuntimeFault],
+    ["converged", running, labels.pluginsRuntimeConverged],
+  ] as const)("reports a %s daemon runtime independently of the desired switch", async (_name, observed, label) => {
+    mocks.plugins.mockResolvedValue(catalog([ompPlugin], {
+      runtime: { observedGeneration: "1", plugins: [observed] },
+    }));
+    renderPane();
+    expect(await screen.findByText(label)).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: ompPlugin.manifest.name })).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("reports a daemon CAS conflict without retrying the toggle", async () => {
+    const user = userEvent.setup();
+    mocks.plugins.mockResolvedValue(catalog([ompPlugin], { runtime: { observedGeneration: "1", plugins: [running] } }));
+    mocks.setPluginEnabled.mockRejectedValue("PRECONDITION_FAILED: plugins.json changed concurrently");
+    renderPane();
+    await user.click(await screen.findByRole("switch", { name: ompPlugin.manifest.name }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(labels.pluginsDesiredConflict);
+    expect(mocks.setPluginEnabled).toHaveBeenCalledTimes(1);
   });
 
   it("lists a plugin with its identity, state and capabilities", async () => {

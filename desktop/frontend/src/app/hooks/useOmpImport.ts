@@ -36,6 +36,9 @@ export function useOmpImport({ open, all, query, initialSourceId = "" }: Options
   const sourcesRequest = useRef(0);
   const listRequest = useRef(0);
   const previewRequest = useRef(0);
+  // Tracks which (sourceId, selected) pair the current preview belongs to so a stale preview
+  // from a previous source/selection can never be submitted.
+  const previewTarget = useRef<{ sourceId: string; selected: string } | null>(null);
 
   // Every opening starts clean; the sources and the list are read again below. An entry that named
   // its source keeps it, so a second import plugin's button never opens on the first plugin's list.
@@ -46,6 +49,7 @@ export function useOmpImport({ open, all, query, initialSourceId = "" }: Options
     setListStatus("idle");
     setListError("");
     setSelected("");
+    previewTarget.current = null;
     setPreview(null);
     setPreviewState("idle");
     setPreviewError("");
@@ -109,23 +113,28 @@ export function useOmpImport({ open, all, query, initialSourceId = "" }: Options
   useEffect(() => {
     if (!open) return;
     if (!sourceId || !selected) {
+      previewTarget.current = null;
       setPreview(null);
       setPreviewState("idle");
       setPreviewError("");
       return;
     }
     const request = ++previewRequest.current;
+    previewTarget.current = null;
+    setPreview(null);
     setPreviewState("loading");
     setPreviewError("");
     setImportError("");
     bridge.previewImport(sourceId, selected).then(
       (value) => {
         if (request !== previewRequest.current) return;
+        previewTarget.current = { sourceId, selected };
         setPreview(value);
         setPreviewState("ready");
       },
       (err) => {
         if (request !== previewRequest.current) return;
+        previewTarget.current = null;
         setPreview(null);
         setPreviewState("error");
         setPreviewError(String(err));
@@ -138,7 +147,9 @@ export function useOmpImport({ open, all, query, initialSourceId = "" }: Options
   // Import returns the native session to open: the imported root, or the one an earlier import
   // wrote. An already imported session is not written again, so its button opens it directly.
   const runImport = useCallback(async (): Promise<string | null> => {
-    if (!sourceId || !selected || !preview || importing) return null;
+    if (!sourceId || !selected || !preview || previewState !== "ready" || importing) return null;
+    const target = previewTarget.current;
+    if (!target || target.sourceId !== sourceId || target.selected !== selected) return null;
     const existing = preview.source.imported?.sessionId;
     if (existing) return existing;
     setImporting(true);
@@ -152,7 +163,7 @@ export function useOmpImport({ open, all, query, initialSourceId = "" }: Options
     } finally {
       setImporting(false);
     }
-  }, [sourceId, selected, preview, importing]);
+  }, [sourceId, selected, preview, previewState, importing]);
 
   // The selector's options: one source is not a choice, so the dialog only offers one when Core
   // runs more than one import plugin.

@@ -8,7 +8,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { bridge, onRuntimeEvent } from "../../../lib/bridge";
 import type { AppCopy } from "../../../lib/i18n/app-copy";
 import { checkoutBreakpoints, enabledLines, saveExceptionFilters, savedExceptionFilters, useBreakpoints } from "../../../lib/program-breakpoints";
-import type { ProgramDebugControl, ProgramDebugGrant, ProgramDebugSession, ProgramDebugState, ProgramDebugStop, ProgramDebugStopInfo } from "../../../lib/program-debug-types";
+import { debugControlFor, debugControllerKey, debugStopEpoch } from "../../../lib/program-debug-types";
+import type { ProgramDebugGrant, ProgramDebugSession, ProgramDebugState, ProgramDebugStop, ProgramDebugStopInfo } from "../../../lib/program-debug-types";
 import { cleanupText, coreErrorText, errorMessage } from "./debug-copy";
 import { fill } from "../../../lib/i18n/fill";
 import { isGone } from "./debug-model";
@@ -59,7 +60,7 @@ export function useProgramDebug({ host, opened, root, labels }: { host: string; 
   const [selectedId, setSelectedId] = useState("");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<DebugNotice | null>(null);
-  const [stops, setStops] = useState<Record<string, ProgramDebugStopInfo>>({});
+  const [stops, setStops] = useState<Record<string, { stop: ProgramDebugStopInfo; epoch: string | number | undefined }>>({});
   const [exits, setExits] = useState<Record<string, number>>({});
   const [verification, setVerification] = useState<Record<string, Verification>>({});
   // The program each session this window launched runs: Core's snapshot names only the adapter.
@@ -102,6 +103,7 @@ export function useProgramDebug({ host, opened, root, labels }: { host: string; 
     lostRef.current = {};
     listedRef.current = NO_SESSIONS;
     setLost({});
+    return () => { generation.current++; };
   }, [scope]);
 
   useEffect(() => {
@@ -160,7 +162,7 @@ export function useProgramDebug({ host, opened, root, labels }: { host: string; 
         const key = lines.join(",");
         if ((last[path] ?? "") === key) continue;
         last[path] = key;
-        const control = { sessionId: host, debugId: session.id, epoch: session.epoch };
+        const control = debugControlFor(host, session);
         bridge.programDebugBreakpoints(control, path, lines.map((line) => ({ line }))).then(
           (result) => setVerification((current) => ({ ...current, [session.id]: { ...current[session.id], [path]: answers(lines, result) } })),
           (cause) => setVerification((current) => ({ ...current, [session.id]: { ...current[session.id], [path]: { error: coreErrorText(cause, labels) } } })),
@@ -190,13 +192,20 @@ export function useProgramDebug({ host, opened, root, labels }: { host: string; 
   };
 
   const record = (result: ProgramDebugStop, current: () => boolean) => {
-    if (current()) setSelectedId(result.session.id);
-    if (result.stop.reason !== "timeout" && result.stop.reason !== "pending") {
-      setStops((current) => ({ ...current, [result.session.id]: result.stop }));
+    if (current()) {
+      setSelectedId(result.session.id);
+      if (result.accepted === false) setNotice({ tone: "error", text: labels.rdCommandNotAccepted });
+      else if (result.waitOutcome === "timeout") setNotice({ tone: "info", text: labels.rdWaitTimedOut });
+      else if (result.waitOutcome === "pending") setNotice({ tone: "info", text: labels.rdWaitPending });
+    }
+    const outcome = result.waitOutcome ?? result.stop.reason;
+    if (result.accepted !== false && outcome !== "timeout" && outcome !== "pending") {
+      const epoch = result.session.target ? debugStopEpoch(result.session) : result.stop.stopEpoch;
+      setStops((old) => ({ ...old, [debugControllerKey(result.session)]: { stop: result.stop, epoch } }));
     }
   };
 
-  const control = (session: ProgramDebugSession): ProgramDebugControl => ({ sessionId: host, debugId: session.id, epoch: session.epoch });
+  const selectedStop = selected ? stops[debugControllerKey(selected)] : undefined;
 
   return {
     state,
@@ -210,7 +219,7 @@ export function useProgramDebug({ host, opened, root, labels }: { host: string; 
     notice,
     dismissNotice: () => setNotice(null),
     /** The StopInfo of the selected session's current stop, when a wait observed it. */
-    stop: selected && stops[selected.id]?.stopEpoch === selected.stopEpoch ? stops[selected.id] : undefined,
+    stop: selectedStop?.epoch === debugStopEpoch(selected) ? selectedStop?.stop : undefined,
     exitCode: selected ? exits[selected.id] : undefined,
     verification: selected ? verification[selected.id] : undefined,
     programs,
@@ -239,10 +248,11 @@ export function useProgramDebug({ host, opened, root, labels }: { host: string; 
       const snapshot = await bridge.programDebugStart({ sessionId: host, ...request, prepareForAttach: false });
       if (current()) setSelectedId(snapshot.id);
       setPrograms((current) => ({ ...current, [snapshot.id]: request.program }));
-      const target = { sessionId: host, debugId: snapshot.id, epoch: snapshot.epoch };
+      const target = debugControlFor(host, snapshot);
       const given: Record<string, string> = {};
       const results: Verification = {};
       for (const [path, points] of Object.entries(checkoutBreakpoints(root))) {
+        if (snapshot.target && !current()) return;
         const lines = enabledLines(points);
         if (!lines.length) continue;
         given[path] = lines.join(",");
@@ -250,8 +260,13 @@ export function useProgramDebug({ host, opened, root, labels }: { host: string; 
           results[path] = answers(lines, await bridge.programDebugBreakpoints(target, path, lines.map((line) => ({ line }))));
         } catch (cause) {
           results[path] = { error: coreErrorText(cause, labels) };
+          if (snapshot.target) {
+            setVerification((current) => ({ ...current, [snapshot.id]: results }));
+            throw cause;
+          }
         }
       }
+      if (snapshot.target && !current()) return;
       sent.current[snapshot.id] = given;
       setVerification((current) => ({ ...current, [snapshot.id]: results }));
       const supported = snapshot.exceptionFilters ?? [];
@@ -261,11 +276,13 @@ export function useProgramDebug({ host, opened, root, labels }: { host: string; 
         try {
           await bridge.programDebugExceptionFilters(target, filters);
         } catch (cause) {
+          if (snapshot.target) throw cause;
           filterProblem = coreErrorText(cause, labels);
         }
       }
+      if (snapshot.target && !current()) return;
       const configuredAnswer = await bridge.programDebugControlWait({ ...target, action: "configure" }, ADVANCE_WAIT, false, false);
-      setConfigured((ids) => new Set([...ids, snapshot.id]));
+      if (configuredAnswer.accepted !== false) setConfigured((ids) => new Set([...ids, snapshot.id]));
       record(configuredAnswer, current);
       if (filterProblem && current()) setNotice({ tone: "error", text: fill(labels.rdFiltersFailed, { reason: filterProblem }) });
     }),
@@ -273,7 +290,7 @@ export function useProgramDebug({ host, opened, root, labels }: { host: string; 
       const session = selected;
       if (!session) return Promise.resolve();
       const wait = action === "pause" ? PAUSE_WAIT : ADVANCE_WAIT;
-      return act(async (current) => record(await bridge.programDebugControlWait({ ...control(session), action, threadId: session.threadId }, wait, false, false), current));
+      return act(async (current) => record(await bridge.programDebugControlWait({ ...debugControlFor(host, session), action, threadId: session.threadId }, wait, false, false), current));
     },
     /**
      * The exception filters ticked for the selected session's debugger: remembered for the next launch,
@@ -284,20 +301,25 @@ export function useProgramDebug({ host, opened, root, labels }: { host: string; 
       if (!session) return Promise.resolve();
       saveExceptionFilters(session.adapterId, filters);
       if (session.owner !== "human" || isGone(session)) return Promise.resolve();
-      return act(async () => { await bridge.programDebugExceptionFilters(control(session), filters); });
+      return act(async () => { await bridge.programDebugExceptionFilters(debugControlFor(host, session), filters); });
     },
     /** "human" takes control from the Agent; "agent" hands it back (Core Transfer, AC-D-08). */
     transfer: (owner: "human" | "agent") => {
       const session = selected;
       if (!session) return Promise.resolve();
-      return act(async () => { await bridge.programDebugTakeover(control(session), owner); });
+      return act(async () => { await bridge.programDebugTakeover(debugControlFor(host, session), owner); });
     },
     stopSession: (terminate: boolean) => {
       const session = selected;
       if (!session) return Promise.resolve();
       return act(async (current) => {
-        const result = await bridge.programDebugStop(control(session), terminate);
-        if (current()) setNotice({ tone: "info", text: cleanupText(result.cleanup, terminate, session.adapterId, labels) });
+        const result = await bridge.programDebugStop(debugControlFor(host, session), terminate);
+        if (!current()) return;
+        const text = result.targetOutcome === "exited" ? labels.dcTerminated
+          : result.targetOutcome === "terminate_requested" ? labels.rdTerminateRequested
+          : result.targetOutcome === "unknown" ? labels.rdStopUnconfirmed
+          : cleanupText(result.cleanup, terminate, session.adapterId, labels);
+        setNotice({ tone: "info", text });
       });
     },
   };

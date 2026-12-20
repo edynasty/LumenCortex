@@ -551,3 +551,53 @@ func TestPinnedDaemonHost13Primitives(t *testing.T) {
 	}
 	t.Logf("namespace=%s plugins/config/trust/MCP CAS writes committed then stale digests refused; credential set/delete names-only; unregistered plugin NOT_FOUND with an open Engine; missing identity and ungranted capabilities refused", ns)
 }
+
+// Host API 1.6 (Core P5 e8dab182): 177 catalog methods. Every 1.6 explicit capability (20 added by
+// 1.6 plus 5 legacy names re-gated by it) is daemon-only and none is embedded-only, so the explicit
+// Desktop grant list carries all 25 while a principal registered with "all" receives none of them.
+func TestHost16CatalogAndExplicitGrants(t *testing.T) {
+	if hostapi.APIVersion != "1.6" || len(hostapi.Catalog()) != 177 {
+		t.Fatalf("Host API %s with %d methods, want 1.6 with 177", hostapi.APIVersion, len(hostapi.Catalog()))
+	}
+	granted := map[string]bool{}
+	for _, c := range strings.Split(daemonGrants(), ",") {
+		granted[c] = true
+	}
+	explicit, added := 0, 0
+	for _, c := range hostapi.SupportedCapabilities() {
+		if !hostapi.IsV16ExplicitCapability(c) {
+			continue
+		}
+		explicit++
+		if hostapi.IsV16AddedCapability(c) {
+			added++
+		}
+		if !hostapi.IsDaemonOnlyCapability(c) || hostapi.IsEmbeddedOnlyCapability(c) || !granted[c] {
+			t.Errorf("%s: daemon-only=%v embedded-only=%v granted=%v", c, hostapi.IsDaemonOnlyCapability(c), hostapi.IsEmbeddedOnlyCapability(c), granted[c])
+		}
+	}
+	if explicit != 25 || added != 20 {
+		t.Fatalf("%d explicit 1.6 capabilities (%d added), want 25 (20 added)", explicit, added)
+	}
+}
+
+// Against the pinned 1.6 daemon: the explicit principal is permitted every 1.6 explicit capability,
+// and "--grants all" negotiates 1.6 without any of them.
+func TestPinnedDaemonHost16AllExcludesExplicit(t *testing.T) {
+	_, d := startPinnedDaemon(t, [2]string{"v16-owner", daemonGrants()}, [2]string{"v16-all", "all"})
+	owner, all := d.open(d.tokens[0]), d.open(d.tokens[1])
+	for _, c := range hostapi.SupportedCapabilities() {
+		if !hostapi.IsV16ExplicitCapability(c) {
+			continue
+		}
+		if s := owner.Host.Capability(c); !s.Supported || !s.Permitted {
+			t.Errorf("owner %s: %+v", c, s)
+		}
+		if s := all.Host.Capability(c); s.Permitted {
+			t.Errorf("all %s permitted: %+v", c, s)
+		}
+	}
+	if owner.Host.Handshake().HostAPI != "1.6" || all.Host.Handshake().HostAPI != "1.6" {
+		t.Fatal("handshake did not select 1.6")
+	}
+}

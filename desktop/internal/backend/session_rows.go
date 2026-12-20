@@ -235,7 +235,7 @@ func (r *Runtime) UpdateSessionUI(ctx context.Context, sessionID string, patch S
 // holds presentationMu and r.mu (read).
 func (r *Runtime) updateDelegationLocked(ctx context.Context, sessionID string, patch SessionUIPatch) error {
 	if r.engine == nil {
-		return ErrNoWorkspace
+		return r.noEngineLocked()
 	}
 	if patch.Archived != nil && *patch.Archived && r.supervisor != nil && r.supervisor.Active(sessionID) {
 		return ErrArchiveActive

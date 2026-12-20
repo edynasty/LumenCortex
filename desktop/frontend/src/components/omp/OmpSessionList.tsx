@@ -41,11 +41,11 @@ function SessionRow({ session, selected, now, labels, locale, onSelect }: {
           {imported && <span className="omp-badge">{labels.ompImportImported}</span>}
           {imported?.sourceChanged && <span className="omp-badge is-warn">{labels.ompImportSourceChanged}</span>}
         </span>
-        <span className="omp-row-path path" title={session.cwd}>{session.cwd}</span>
+        {session.cwd && <span className="omp-row-path path" title={session.cwd}>{session.cwd}</span>}
       </span>
       <span className="omp-row-meta">
-        <span>{formatRelative(session.updatedAt, now, locale)}</span>
-        <span>{formatByteSize(session.size)}</span>
+        {!session.redacted && <span>{formatRelative(session.updatedAt, now, locale)}</span>}
+        {!session.redacted && <span>{formatByteSize(session.size)}</span>}
         {session.children > 0 && <span>{labels.ompImportSubagents(session.children)}</span>}
       </span>
     </button>
@@ -88,7 +88,7 @@ export function OmpSessionList({ sessions, state, error, selected, labels, local
           onSelect={() => onSelect(session.path)}
         />
       ))}
-      {sessions.length >= IMPORT_LIST_LIMIT && (
+      {(sessions.length >= IMPORT_LIST_LIMIT || sessions.some((s) => s.omitted)) && (
         <p className="omp-list-note">{fill(labels.ompImportLimit, { limit: IMPORT_LIST_LIMIT })}</p>
       )}
     </nav>

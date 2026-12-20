@@ -74,7 +74,7 @@ export function coreErrorText(cause: unknown, labels: AppCopy): string {
   const text = errorMessage(cause);
   if (text.includes("debug target must be a workspace file")) return labels.rdErrorTarget;
   if (text.includes("program debugging is disabled or not authorized")) return labels.rdErrorNotAuthorized;
-  if (text.includes("debug control epoch is stale")) return labels.rdErrorStale;
+  if (text.includes("debug control epoch is stale") || text.startsWith("STALE_EPOCH:")) return labels.rdErrorStale;
   if (text.includes("debug operation unavailable in current state")) return labels.rdErrorState;
   if (text.includes("debug session not found")) return labels.rdErrorNotFound;
   if (text.includes("debug operation denied")) return labels.rdErrorDenied;

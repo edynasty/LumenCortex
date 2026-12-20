@@ -34,6 +34,7 @@ type Props = {
   status: LSPWorkspaceStatus;
   diagnosticPath: string;
   diagnostics: LSPDiagnostic[];
+  diagnosticsState?: "not-running" | "not-published" | "stale" | "clean" | "published" | "";
   busy: boolean;
   workspaceOpen: boolean;
   labels: LSPSettingsLabels;
@@ -65,6 +66,7 @@ export function LSPSettingsPanel({
   status,
   diagnosticPath,
   diagnostics,
+  diagnosticsState = "",
   busy,
   workspaceOpen,
   labels,
@@ -182,7 +184,19 @@ export function LSPSettingsPanel({
 
       {diagnosticPath.trim() && (
         <div className="lsp-diagnostic-list">
-          {diagnostics.length ? diagnostics.map((item, index) => {
+          {diagnosticsState === "not-running" ? (
+            <p className="lsp-empty" data-lsp-state="not-running">
+              {labels.lspStateLabel("stopped")}
+            </p>
+          ) : diagnosticsState === "not-published" ? (
+            <p className="lsp-empty" data-lsp-state="not-published">
+              {labels.lspStateLabel("not-published")}
+            </p>
+          ) : diagnosticsState === "stale" ? (
+            <p className="lsp-error" data-lsp-state="stale">
+              {labels.lspStateLabel("stale")}
+            </p>
+          ) : diagnostics.length ? diagnostics.map((item, index) => {
             const severity =
               item.severity === 1 ? labels.lspSeverityError :
               item.severity === 2 ? labels.lspSeverityWarning :
@@ -198,7 +212,7 @@ export function LSPSettingsPanel({
               </div>
             );
           }) : (
-            <p className="lsp-empty">{labels.lspNoDiagnostics}</p>
+            <p className="lsp-empty" data-lsp-state="clean">{labels.lspNoDiagnostics}</p>
           )}
         </div>
       )}

@@ -23,6 +23,9 @@ export type ProgramDebugHost = {
   /** "" = the open project has no debugger. */
   source: "" | "environment" | "setting";
   adapters: ProgramDebugAdapter[];
+  /** Present only for daemon sessions; the initial revision can be an empty string. */
+  revision?: string;
+  discoveryFailed?: boolean;
 };
 
 export type ProgramDebugSession = {
@@ -30,6 +33,10 @@ export type ProgramDebugSession = {
   state: string; owner: string; epoch: number; threadId?: number; stopEpoch?: number; stopReason?: string;
   startedAt: string; deadline: string; droppedOutput: number; error?: string; targetPid?: number; adapterPid?: number;
   exceptionFilters?: string[] | null;
+  target?: ProgramDebugRef;
+  hostStopEpoch?: string;
+  firstOffset?: string;
+  nextOffset?: string;
 };
 
 export type ProgramDebugState = {
@@ -38,8 +45,32 @@ export type ProgramDebugState = {
   grant: ProgramDebugGrant;
 };
 
-export type ProgramDebugStart = { sessionId: string; adapterId: string; program: string; args: string[]; prepareForAttach: boolean };
-export type ProgramDebugControl = { sessionId: string; debugId: string; epoch: number; action?: string; threadId?: number };
+export type ProgramDebugStart = { sessionId: string; adapterId: string; program: string; args: string[]; prepareForAttach: boolean; runId?: string };
+export type ProgramDebugRef = { serverInstanceId: string; debugId: string; controlEpoch: string };
+export type ProgramDebugControl = {
+  sessionId: string;
+  debugId: string;
+  epoch: number;
+  action?: string;
+  threadId?: number;
+  target?: ProgramDebugRef;
+  hostStopEpoch?: string;
+};
+
+/** A command must use the exact controller and stop identities from the view it acts on. */
+export function debugControlFor(sessionId: string, session: ProgramDebugSession): ProgramDebugControl {
+  const control = { sessionId, debugId: session.id, epoch: session.epoch };
+  return session.target ? { ...control, target: session.target, hostStopEpoch: session.hostStopEpoch } : control;
+}
+
+export function debugControllerKey(session: ProgramDebugSession): string {
+  const { target } = session;
+  return target ? `${target.serverInstanceId}:${target.debugId}:${target.controlEpoch}` : `${session.id}:${session.epoch}`;
+}
+
+export function debugStopEpoch(session: ProgramDebugSession | undefined): string | number | undefined {
+  return session?.target ? session.hostStopEpoch : session?.stopEpoch;
+}
 
 export type ProgramBreakpoint = { line: number; condition?: string; hitCondition?: string };
 
@@ -71,6 +102,8 @@ export type ProgramDebugView = {
   variables?: ProgramDebugVariable[];
   truncated: boolean;
   stale?: boolean;
+  hostStopEpoch?: string;
+  totalFrames?: number;
 };
 
 // The StopInfo of a control call that waited for a stop. reason is breakpoint, step, exception,
@@ -84,9 +117,25 @@ export type ProgramDebugStopInfo = {
   exception?: { id?: string; description?: string; breakMode?: string; message?: string };
 };
 
-export type ProgramDebugStop = { session: ProgramDebugSession; stop: ProgramDebugStopInfo };
+export type ProgramDebugStop = {
+  session: ProgramDebugSession;
+  stop: ProgramDebugStopInfo;
+  accepted?: boolean;
+  waitOutcome?: string;
+};
 
 // The cleanup Core ran on a stop: disconnect, detach or kill.
-export type ProgramDebugStopResult = { session: ProgramDebugSession; cleanup: string };
+export type ProgramDebugStopResult = { session: ProgramDebugSession; cleanup: string; targetOutcome?: string };
 
-export type ProgramDebugEvaluation = { expression: string; value: string; notGranted?: boolean; stale?: boolean };
+export type ProgramDebugEvaluation = { expression: string; value: string; notGranted?: boolean; stale?: boolean; hostStopEpoch?: string; omitted?: boolean };
+
+export type ProgramDebugOutputItem = {
+  kind: "data" | "gap" | "end";
+  target: ProgramDebugRef;
+  offset: string;
+  nextOffset: string;
+  dataBase64?: string;
+  omissionVisible: boolean;
+  state?: string;
+};
+export type ProgramDebugOutputBatch = { items: ProgramDebugOutputItem[] | null };

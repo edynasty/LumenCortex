@@ -266,6 +266,9 @@ func (r *Runtime) CreateSessionWithRuntime(ctx context.Context, goal string, pat
 	if err != nil {
 		return Session{}, err
 	}
+	if pin.engine == nil {
+		return Session{}, r.noEngine()
+	}
 
 	if runtimeKind == RuntimeWorktree {
 		if err := preflightWorktree(ctx, pin.workspace, base); err != nil {
@@ -291,7 +294,7 @@ func (r *Runtime) CreateSessionWithRuntime(ctx context.Context, goal string, pat
 	if r.engine == nil || r.generation != pin.generation || r.engine != pin.engine {
 		reason := ErrWorkspaceChanged.Error()
 		if r.engine == nil {
-			reason = ErrNoWorkspace.Error()
+			reason = r.noEngineLocked().Error()
 		}
 		r.mu.RUnlock()
 		// Session was already persisted on workspace A before switching/closing: preserve its real
@@ -640,7 +643,7 @@ func (r *Runtime) removeSessionWorktree(ctx context.Context, sessionID string, c
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	if r.engine == nil || r.host == nil {
-		return WorktreeCleanupOutcome{}, ErrNoWorkspace
+		return WorktreeCleanupOutcome{}, r.noEngineLocked()
 	}
 	pin := workspacePin{
 		generation: r.generation,
@@ -850,7 +853,7 @@ func (r *Runtime) SessionGitStage(ctx context.Context, sessionID, path string) (
 	engine := r.engine
 	r.mu.RUnlock()
 	if engine == nil {
-		return GitActionResult{}, ErrNoWorkspace
+		return GitActionResult{}, r.noEngine()
 	}
 	return engine.SessionGitStage(ctx, sessionID, path)
 }
@@ -860,7 +863,7 @@ func (r *Runtime) SessionGitUnstage(ctx context.Context, sessionID, path string)
 	engine := r.engine
 	r.mu.RUnlock()
 	if engine == nil {
-		return GitActionResult{}, ErrNoWorkspace
+		return GitActionResult{}, r.noEngine()
 	}
 	return engine.SessionGitUnstage(ctx, sessionID, path)
 }
@@ -870,7 +873,7 @@ func (r *Runtime) SessionGitRevert(ctx context.Context, sessionID, path string) 
 	engine := r.engine
 	r.mu.RUnlock()
 	if engine == nil {
-		return GitActionResult{}, ErrNoWorkspace
+		return GitActionResult{}, r.noEngine()
 	}
 	return engine.SessionGitRevert(ctx, sessionID, path)
 }
@@ -880,7 +883,7 @@ func (r *Runtime) SessionGitCommit(ctx context.Context, sessionID, message strin
 	engine := r.engine
 	r.mu.RUnlock()
 	if engine == nil {
-		return GitActionResult{}, ErrNoWorkspace
+		return GitActionResult{}, r.noEngine()
 	}
 	return engine.SessionGitCommit(ctx, sessionID, message)
 }
@@ -890,7 +893,7 @@ func (r *Runtime) SessionGitPush(ctx context.Context, sessionID string) (GitActi
 	engine := r.engine
 	r.mu.RUnlock()
 	if engine == nil {
-		return GitActionResult{}, ErrNoWorkspace
+		return GitActionResult{}, r.noEngine()
 	}
 	return engine.SessionGitPush(ctx, sessionID)
 }
@@ -903,7 +906,7 @@ func (r *Runtime) ApplySessionWorktree(ctx context.Context, sessionID string) (W
 	engine := r.engine
 	r.mu.RUnlock()
 	if engine == nil {
-		return WorktreeApplyResult{}, ErrNoWorkspace
+		return WorktreeApplyResult{}, r.noEngine()
 	}
 	return engine.ApplySessionWorktree(ctx, sessionID)
 }

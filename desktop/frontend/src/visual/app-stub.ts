@@ -310,7 +310,16 @@ export function visualApp(projectOpen: boolean, withSessions = true): AppAPI {
   const notebookCopy = (): ExecutionNotebook => JSON.parse(JSON.stringify(notebookDoc));
   return {
     ...visualAppStub(),
+    // DESK-W3 Terminal: the visual fixture runs in Embedded mode.
+    ListManagedTerminals: async () => null,
+    MCPConfigScopeView: async () => null,
+    ApplyMCPConfigChange: async () => { throw "NOT_SUPPORTED: this action needs the daemon session"; },
+    AttachManagedTerminal: async () => { throw "NOT_SUPPORTED: this action needs the daemon session"; },
+    DetachManagedTerminal: async () => undefined,
     // ⌘W with no tab to close asks the window to hide; tests read the count to see the call happened.
+     GetDaemonStatus: async () => ({ mode: "embedded", connected: false, workspaces: [] }),
+     WatchAgentDebug: async () => ({ items: [], unavailable: true }),
+    DrainDaemon: async () => { throw "NOT_SUPPORTED: the visual stub runs no daemon"; },
     HideWindow: async () => { (window as unknown as { __lcxHideWindowCalls: number }).__lcxHideWindowCalls = ((window as unknown as { __lcxHideWindowCalls?: number }).__lcxHideWindowCalls ?? 0) + 1; },
     GetHubView: async id => {
       const root = sessions.find((item) => item.id === id);
@@ -324,6 +333,9 @@ export function visualApp(projectOpen: boolean, withSessions = true): AppAPI {
     GetWorkerMessages: async () => ({ messages: [], hasMore: false }),
     GetAgentDebugSnapshot: async (id) => visualAgentDebugSnapshot(id),
     ControlAgentDebug: async () => { throw new Error("Visual fixture has no executing agent"); },
+    // DESK-W3 Program DAP
+    SetDaemonProgramDebugDiscovery: async () => { throw new Error("Visual fixture has no daemon debugger"); },
+    ReadProgramDebugOutput: async () => { throw new Error("Visual fixture has no daemon debugger"); },
     SetProgramDebugDiscovery: async () => undefined,
     GetProgramDebugHost: async () => ({ environment: false, discover: false, source: "", adapters: [] }),
     GetProgramDebugState: async () => ({ adapters: [], sessions: [], grant: { enabled: false, allowAttach: false, allowEvaluate: false } }),
@@ -454,6 +466,11 @@ export function visualApp(projectOpen: boolean, withSessions = true): AppAPI {
     RecoveryChildInspection: async () => { throw new Error("NOT_FOUND: no inspection record in this fixture"); },
     RecoveryChildReadObservation: async () => { throw new Error("NOT_FOUND: no verified recovery subject in this fixture"); },
     RecoveryChildDecision: async () => ({ state: "unknown" }),
+  RecoveryChildInspectCommand: async () => { throw new Error("daemon-only"); },
+  RecoveryChildReviewCommand: async () => { throw new Error("daemon-only"); },
+  RecoveryChildReconcileCommand: async () => { throw new Error("daemon-only"); },
+  RecoveryChildAuthorizeCommand: async () => { throw new Error("daemon-only"); },
+  RecoveryChildRecoverCommand: async () => { throw new Error("daemon-only"); },
     GetSession: async (id) => find(id),
     UpdateSessionUI: async (id, patch) => ({ sessionId: id, written: true, session: replace({ ...find(id), ...patch }) }),
     CreateSession: async (goal) => createSession(goal, "local"),
@@ -556,7 +573,8 @@ export function visualApp(projectOpen: boolean, withSessions = true): AppAPI {
         ? lspServers.map(({ pid: _pid, startedAt: _started, lastUsedAt: _used, ...server }) => ({ ...server, root: own.path, state: server.state === "unavailable" ? "unavailable" : "stopped" }))
         : lspServers;
     },
-    GetLSPDiagnostics: async () => [],
+    // DESK-W3 LSP
+    GetLSPDiagnosticsStatus: async () => ({ state: "clean", complete: true, diagnostics: [] }),
     GetMCPConfigs: async () => visualAppStub().GetMCPConfigsScope("effective"),
     SaveMCPConfig: async () => undefined,
     DeleteMCPConfig: async () => undefined,
@@ -646,6 +664,10 @@ export function visualApp(projectOpen: boolean, withSessions = true): AppAPI {
     PickNotebookExportPath: async () => "",
     ImportExecutionNotebook: async () => notebookCopy(),
     ExportExecutionNotebook: async (_sessionId, _ref, path) => path,
+    // DESK-W3 Plugins: the visual fixture models Embedded, not the opt-in daemon.
+    PluginDeclarativeCatalog: async () => { throw "NOT_SUPPORTED: this action needs the daemon session"; },
+    PluginDeclarativeData: async () => { throw "NOT_SUPPORTED: this action needs the daemon session"; },
+    PluginDeclarativeAction: async () => { throw "NOT_SUPPORTED: this action needs the daemon session"; },
     SetPluginEnabled: async (id, enabled) => {
       const plugin = visualPlugins.find((row) => row.manifest.id === id);
       if (!plugin) throw `plugin not found: ${id}`;

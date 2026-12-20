@@ -66,6 +66,7 @@ export function TerminalTabs({ instances, active, onSelect, onClose, labels }: P
             </button>
             <IconButton
               size="sm"
+              disabled={instance.managedGeneration !== undefined && instance.status === "starting"}
               className="terminal-tab-close"
               tabIndex={-1}
               label={fill(labels.terminalTabClose, { name })}

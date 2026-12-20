@@ -28,7 +28,7 @@ func (r *Runtime) currentEngine() (*lcx.Engine, error) {
 	engine := r.engine
 	r.mu.RUnlock()
 	if engine == nil {
-		return nil, ErrNoWorkspace
+		return nil, r.noEngine()
 	}
 	return engine, nil
 }

@@ -37,6 +37,7 @@ type Props = {
   lspStatus: LSPWorkspaceStatus;
   lspDiagnosticPath: string;
   lspDiagnostics: LSPDiagnostic[];
+  lspDiagnosticsState?: "not-running" | "not-published" | "stale" | "clean" | "published" | "";
   subagents: SubagentNode[];
   subagentsIncomplete?: boolean;
   checkpoints: SessionCheckpoint[];
@@ -98,6 +99,7 @@ export function WorkspaceInspector({
   lspStatus,
   lspDiagnosticPath,
   lspDiagnostics,
+  lspDiagnosticsState,
   subagents,
   subagentsIncomplete,
   workspaceGeneration,
@@ -150,6 +152,7 @@ export function WorkspaceInspector({
       lspStatus={lspStatus}
       lspDiagnosticPath={lspDiagnosticPath}
       lspDiagnostics={lspDiagnostics}
+      lspDiagnosticsState={lspDiagnosticsState}
       subagents={subagents}
       subagentsIncomplete={subagentsIncomplete}
       workspaceGeneration={workspaceGeneration}

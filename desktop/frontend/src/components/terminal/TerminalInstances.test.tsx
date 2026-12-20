@@ -2,11 +2,12 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { copy } from "../../lib/i18n/app-copy";
 import { fill } from "../../lib/i18n/fill";
+import type { TerminalOutput } from "../../lib/bridge";
 
 // xterm draws to a canvas jsdom does not have. The stand-in keeps what the panel relies on, per instance:
 // one data listener (what the person types), focus, disposal, the host it opened in, and a size the fit
 // addon sets from `size` (so a refit after a resize has something new to tell Core).
-type FakeTerminal = { type: (data: string) => void; focused: number; disposed: boolean; host: HTMLElement | null };
+type FakeTerminal = { type: (data: string) => void; focused: number; disposed: boolean; host: HTMLElement | null; data: Uint8Array[] };
 const terminals = vi.hoisted(() => [] as FakeTerminal[]);
 const size = vi.hoisted(() => ({ cols: 80, rows: 24 }));
 vi.mock("@xterm/xterm", () => ({
@@ -15,7 +16,7 @@ vi.mock("@xterm/xterm", () => ({
     rows = 24;
     options: Record<string, unknown> = {};
     private listener: (data: string) => void = () => undefined;
-    private fake: FakeTerminal = { type: (data) => this.listener(data), focused: 0, disposed: false, host: null };
+    private fake: FakeTerminal = { type: (data) => this.listener(data), focused: 0, disposed: false, host: null, data: [] };
     constructor() {
       terminals.push(this.fake);
     }
@@ -26,7 +27,10 @@ vi.mock("@xterm/xterm", () => ({
       this.fake.host = host;
     }
     reset() {}
-    write() {}
+    write(data: Uint8Array | string, callback?: () => void) {
+      if (typeof data !== "string") this.fake.data.push(data);
+      callback?.();
+    }
     dispose() {
       this.fake.disposed = true;
     }
@@ -57,11 +61,25 @@ const mocks = vi.hoisted(() => ({
   terminalWrite: vi.fn(),
   terminalClose: vi.fn(),
   terminalResize: vi.fn(),
-  output: [] as ((event: { id: string; data: string }) => void)[],
+  list: vi.fn(),
+  attach: vi.fn(),
+  detach: vi.fn(),
+  output: [] as ((event: TerminalOutput & { observer?: string; outputGap?: boolean; nextOffset?: string }) => void)[],
   exit: [] as ((event: { id: string; code: number }) => void)[],
 }));
 vi.mock("../../lib/bridge", () => ({
-  bridge: { terminalWrite: mocks.terminalWrite, terminalClose: mocks.terminalClose, terminalResize: mocks.terminalResize },
+  bridge: {
+    terminalWrite: mocks.terminalWrite, terminalClose: mocks.terminalClose, terminalResize: mocks.terminalResize,
+    managedTerminals: mocks.list, attachManagedTerminal: mocks.attach, detachManagedTerminal: mocks.detach,
+  },
+  onManagedTerminalOutput: (listener: typeof mocks.output[number]) => {
+    mocks.output.push(listener);
+    return () => mocks.output.splice(mocks.output.indexOf(listener), 1);
+  },
+  onManagedTerminalExit: (listener: typeof mocks.exit[number]) => {
+    mocks.exit.push(listener);
+    return () => mocks.exit.splice(mocks.exit.indexOf(listener), 1);
+  },
   onTerminalOutput: (listener: (event: { id: string; data: string }) => void) => {
     mocks.output.push(listener);
     return () => mocks.output.splice(mocks.output.indexOf(listener), 1);
@@ -73,6 +91,7 @@ vi.mock("../../lib/bridge", () => ({
 }));
 
 import TerminalPanel from "../inspector/TerminalPanel";
+import TerminalDock from "./TerminalDock";
 
 const labels = copy.en;
 const project = { key: "", name: "Project checkout", path: "/repo" };
@@ -123,13 +142,60 @@ describe("TerminalPanel with several terminals", () => {
     mocks.exit.length = 0;
     size.cols = 80;
     size.rows = 24;
-    for (const mock of [mocks.terminalWrite, mocks.terminalClose, mocks.terminalResize]) mock.mockReset().mockResolvedValue(undefined);
+    for (const mock of [mocks.terminalWrite, mocks.terminalClose, mocks.terminalResize, mocks.attach, mocks.detach]) mock.mockReset().mockResolvedValue(undefined);
+    mocks.list.mockReset();
   });
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
 
+  it("reattaches the listed terminal, shows an output gap, and resumes only the consumed offset", async () => {
+    mocks.list.mockResolvedValue([{ id: "managed-ref-6", cwdKind: "workspace", cols: 80, rows: 24 }]);
+    const start = counter();
+    const dock = <TerminalDock {...panel(start, "/repo", 6).props} />;
+    const view = render(dock);
+    await act(async () => undefined);
+    expect(start).not.toHaveBeenCalled();
+    const [id, observer] = mocks.attach.mock.calls[0];
+    expect(mocks.attach.mock.calls).toEqual([[id, observer, "0", 6]]);
+    expect(id).toBe("managed-ref-6");
+
+    await act(async () => mocks.output[0]({ id, observer: "stale-view", data: "", outputGap: true, nextOffset: "400" }));
+    expect(screen.queryByText(labels.terminalOutputOmitted)).not.toBeInTheDocument();
+    await act(async () => {
+      mocks.output[0]({ id, observer, data: "", outputGap: true, nextOffset: "32" });
+      mocks.output[0]({ id, observer, data: btoa("marker"), nextOffset: "38" });
+    });
+    expect(screen.getByRole("status")).toHaveTextContent(labels.terminalOutputOmitted);
+    expect(screen.getByText(labels.terminalOutputOmitted)).toBeVisible();
+    expect(terminals[0].data).toEqual([Uint8Array.from([109, 97, 114, 107, 101, 114])]);
+    view.unmount();
+    expect(mocks.detach).toHaveBeenCalledWith(id, observer);
+    expect(mocks.terminalClose).not.toHaveBeenCalled();
+
+    render(dock);
+    await act(async () => undefined);
+    const [, reattached] = mocks.attach.mock.calls[1];
+    expect(reattached).not.toBe(observer);
+    expect(mocks.attach.mock.calls[1]).toEqual([id, reattached, "38", 6]);
+    expect(start).not.toHaveBeenCalled();
+    await act(async () => screen.getByRole("button", { name: /^Kill / }).click());
+    expect(mocks.terminalClose).toHaveBeenCalledExactlyOnceWith(id);
+    expect(mocks.detach).toHaveBeenCalledWith(id, reattached);
+  });
+
+  it("surfaces an unknown write answer and never sends the input again", async () => {
+    mocks.list.mockResolvedValue([{ id: "managed-input", cwdKind: "workspace", cols: 80, rows: 24 }]);
+    mocks.terminalWrite.mockRejectedValueOnce(new Error("OUTCOME_UNKNOWN"));
+    render(<TerminalDock {...panel(counter(), "/repo", 7).props} />);
+    await act(async () => undefined);
+    await act(async () => terminals[0].type("enter once"));
+    expect(screen.getByRole("alert")).toHaveTextContent("OUTCOME_UNKNOWN");
+    await act(async () => screen.getByRole("button", { name: labels.terminalAttach }).click());
+    expect(mocks.attach).toHaveBeenCalledTimes(2);
+    expect(mocks.terminalWrite).toHaveBeenCalledExactlyOnceWith("managed-input", "enter once");
+  });
   it("adds terminals in the IDE's checkout as tabs, and the new one takes the keyboard", async () => {
     const start = counter();
     render(panel(start));

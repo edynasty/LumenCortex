@@ -17,7 +17,7 @@ func (r *Runtime) StartProposedTask(ctx context.Context, parentID, taskID string
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	if r.supervisor == nil {
-		return ExecutionTask{}, ErrNoWorkspace
+		return ExecutionTask{}, r.noEngineLocked()
 	}
 	return r.supervisor.StartProposedTask(ctx, parentID, taskID)
 }

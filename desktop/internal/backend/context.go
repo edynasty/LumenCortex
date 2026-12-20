@@ -152,7 +152,7 @@ func (r *Runtime) createSessionWithContextPinned(ctx context.Context, pin worksp
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	if r.engine == nil {
-		return "", ErrNoWorkspace
+		return "", r.noEngineLocked()
 	}
 	if r.generation != pin.generation || r.engine != pin.engine {
 		return "", ErrWorkspaceChanged

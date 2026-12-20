@@ -2,7 +2,7 @@
  * The Debug Console's record and evaluation (module-4-debug DESIGN §3.12). Per debug session: Core's
  * `debug.*` events and the evaluations made here, in memory for the window. The events are heard at
  * window level, so the record grows while the console is closed or another conversation hosts Run and
- * Debug. The program's own output is not among them: Core drops its body (CORE-REQ-14).
+ * Debug. Program output in daemon mode is read separately by the visible console from the Host.
  *
  * Evaluation follows Core (internal/debugger/manager.go Evaluate): without "Run code" Core runs nothing
  * in the program and only looks a variable up by name in the frame's visible scopes; with it the
@@ -11,6 +11,7 @@
 import { useEffect, useRef, useState } from "react";
 import { bridge, onRuntimeEvent } from "../../../lib/bridge";
 import type { AppCopy } from "../../../lib/i18n/app-copy";
+import { debugControlFor, debugControllerKey, debugStopEpoch } from "../../../lib/program-debug-types";
 import type { ProgramDebugSession } from "../../../lib/program-debug-types";
 import { coreErrorText, errorMessage } from "./debug-copy";
 import { isGone } from "./debug-model";
@@ -29,7 +30,7 @@ export type ConsoleEvent = "started" | "attached" | "stopped" | "continued" | "e
 export type ConsoleEntry =
   | { kind: "event"; event: ConsoleEvent; reason?: string; threadId?: number; exitCode?: number; cleanupFailed?: boolean }
   | { kind: "input"; text: string; code: boolean }
-  | { kind: "value"; text: string }
+  | { kind: "value"; text: string; omitted?: boolean }
   | { kind: "refused"; why: "readOnly" | "notFound" | "notGranted" | "startedBefore" | "stale"; name?: string }
   | { kind: "error"; text: string };
 export type ConsoleLine = ConsoleEntry & { id: number; at: string };
@@ -121,7 +122,7 @@ export function useDebugConsole({ host, session, inspection, codeGranted, onStar
     : isGone(session) ? labels.dcEnded
     : session.owner !== "human" ? labels.dcAgent
     : session.state !== "stopped" ? labels.dcRunning
-    : view.frameId === undefined || view.frozen || view.stop !== session.stopEpoch ? labels.dcReading
+    : view.frameId === undefined || view.frozen || view.stop !== debugStopEpoch(session) || (session.target && view.controller !== debugControllerKey(session)) ? labels.dcReading
     : "";
   const code = Boolean(session && codeGranted && codeOn[session.id]);
 
@@ -158,7 +159,7 @@ export function useDebugConsole({ host, session, inspection, codeGranted, onStar
       busy.current = true;
       setEvaluating(true);
       try {
-        const result = await bridge.programDebugEvaluate({ sessionId: host, debugId, epoch: session.epoch }, frame, asked, code);
+        const result = await bridge.programDebugEvaluate(debugControlFor(host, session), frame, asked, code);
         if (result.notGranted) {
           const why = await refusalOf(host);
           add(debugId, { kind: "refused", why });
@@ -166,15 +167,15 @@ export function useDebugConsole({ host, session, inspection, codeGranted, onStar
         } else if (result.stale) {
           add(debugId, { kind: "refused", why: "stale" });
           // Only the session asked in: another one shown meanwhile has its own stop and reads it itself.
-          if (shown.current.session?.id === debugId) shown.current.inspection.reload();
+          if (!session.target && shown.current.session?.id === debugId) shown.current.inspection.reload();
         } else {
-          add(debugId, { kind: "value", text: result.value });
+          add(debugId, { kind: "value", text: result.value, ...(result.omitted ? { omitted: true } : {}) });
           // Code ran in the program: what the selected frame shows may have changed. Re-read the frame
           // selected now in the same session and stop (DESIGN §3.12 "keeps the selected frame"), never
           // the frame asked in once the person has moved on, and nothing in another session.
           const now = shown.current;
           const current = now.inspection.view;
-          if (code && now.session?.id === debugId && current.frameId !== undefined && !current.frozen && current.stop === now.session.stopEpoch) {
+          if (code && !session.target && now.session?.id === debugId && current.frameId !== undefined && !current.frozen && current.stop === now.session.stopEpoch) {
             now.inspection.openFrame(current.threadId, current.frameId);
           }
         }

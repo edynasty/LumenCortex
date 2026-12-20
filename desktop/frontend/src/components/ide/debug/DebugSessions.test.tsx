@@ -88,6 +88,20 @@ beforeEach(() => {
 });
 
 describe("Run and Debug sessions", () => {
+  it("shows an accepted daemon command whose wait timed out without resending it", async () => {
+    const target = { serverInstanceId: "daemon-one", debugId: "d1", controlEpoch: "9007199254740993" };
+    const paused = { ...debugSession("d1", "s1", "stopped"), target, hostStopEpoch: "9007199254740995" };
+    const running = { ...paused, state: "running" };
+    mocks.host.mockResolvedValue({ ...configured, revision: "" });
+    mocks.state.mockImplementation(async () => ({ adapters: [], grant: openGrant, sessions: [mocks.controlWait.mock.calls.length ? running : paused] }));
+    mocks.controlWait.mockResolvedValue({ session: running, accepted: true, waitOutcome: "timeout", stop: { reason: "timeout" } });
+    render(element());
+    await userEvent.click(await screen.findByRole("button", { name: /^Continue/ }));
+    expect(await screen.findByText(labels.rdWaitTimedOut)).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: labels.rdPause })).toBeEnabled();
+    expect(mocks.controlWait).toHaveBeenCalledTimes(1);
+    expect(mocks.controlWait).toHaveBeenCalledWith(expect.objectContaining({ target, hostStopEpoch: paused.hostStopEpoch, action: "continue" }), 2, false, false);
+  });
   // D42a-IR-F01. Core answers "disconnect" for a detach too (internal/debugger/control.go Disconnect):
   // the disconnect request carried terminateDebuggee=false.
   it("reports a detach as a detach, not as a terminated program", async () => {

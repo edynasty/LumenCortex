@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -166,6 +167,9 @@ func defaultCredentialStore() (credentialStore, error) {
 }
 
 func (r *Runtime) GetProviderCredentialStatus(scope, providerID string) (CredentialStatus, error) {
+	if r.daemonRequested {
+		return r.daemonCredentialStatus(context.Background(), scope, providerID)
+	}
 	resolver := r.credentialResolver()
 	provider, err := r.scopeProvider(scope, providerID)
 	if err != nil {
@@ -207,6 +211,9 @@ func (r *Runtime) GetProviderCredentialStatus(scope, providerID string) (Credent
 // placeholder or a {secret:..} reference but is not a valid one is refused. The key value itself
 // is never returned, logged or written to the config file.
 func (r *Runtime) SaveProviderCredential(scope, providerID, apiKey string) (CredentialStatus, error) {
+	if r.daemonRequested {
+		return r.daemonSaveProviderCredential(context.Background(), scope, providerID, apiKey)
+	}
 	value := strings.TrimSpace(apiKey)
 	if value == "" {
 		return CredentialStatus{}, fmt.Errorf("the API key of provider %s is empty", providerID)
@@ -353,6 +360,9 @@ func (r *Runtime) saveProviderStoredKey(scope, providerID, key string) (Credenti
 // the scope's file, but only when the reference is a {secret:NAME} one: an {env:NAME} reference
 // is the user's own configuration and is left alone.
 func (r *Runtime) RemoveProviderCredential(scope, providerID string) (CredentialStatus, error) {
+	if r.daemonRequested {
+		return r.daemonRemoveProviderCredential(context.Background(), scope, providerID)
+	}
 	resolver := r.credentialResolver()
 	path, doc, err := r.scopeDocument(scope)
 	if err != nil {

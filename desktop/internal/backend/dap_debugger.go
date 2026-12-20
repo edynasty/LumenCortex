@@ -14,12 +14,42 @@ import (
 	lcx "github.com/edynasty/LumenCortex/runtime"
 )
 
-type ProgramDebugSnapshot = lcx.DebugSnapshot
+type ProgramDebugSnapshot struct {
+	lcx.DebugSnapshot
+	Target        *ProgramDebugRef `json:"target,omitempty"`
+	HostStopEpoch string           `json:"hostStopEpoch,omitempty"`
+	FirstOffset   string           `json:"firstOffset,omitempty"`
+	NextOffset    string           `json:"nextOffset,omitempty"`
+}
+
 type ProgramDebugStart = lcx.DebugStartOptions
-type ProgramDebugControl = lcx.DebugControl
+
+type ProgramDebugControl struct {
+	SessionID     string              `json:"sessionId"`
+	DebugID       string              `json:"debugId"`
+	Epoch         uint64              `json:"epoch"`
+	Action        string              `json:"action"`
+	ThreadID      int                 `json:"threadId,omitempty"`
+	Actor         string              `json:"-"`
+	Host          *lcx.DebugHostGuard `json:"-"`
+	Target        *ProgramDebugRef    `json:"target,omitempty"`
+	HostStopEpoch string              `json:"hostStopEpoch,omitempty"`
+}
+
+// ProgramDebugRef is the daemon's opaque controller identity, not the legacy numeric epoch.
+type ProgramDebugRef struct {
+	ServerInstanceID string `json:"serverInstanceId"`
+	DebugID          string `json:"debugId"`
+	ControlEpoch     string `json:"controlEpoch"`
+}
+
+func (c ProgramDebugControl) embedded() lcx.DebugControl {
+	return lcx.DebugControl{SessionID: c.SessionID, DebugID: c.DebugID, Epoch: c.Epoch, Action: c.Action, ThreadID: c.ThreadID, Actor: c.Actor, Host: c.Host}
+}
+
 type ProgramDebugGrant = lcx.DebugGrant
 type ProgramDebugBreakpoint = lcx.DebugBreakpoint
-type ProgramDebugSession = lcx.DebugSnapshot
+type ProgramDebugSession = ProgramDebugSnapshot
 type ProgramDebugStopInfo = lcx.DebugStopInfo
 type ProgramDebugWait = lcx.DebugWaitOptions
 
@@ -36,17 +66,19 @@ type ProgramDebugAdapter struct {
 }
 
 type ProgramDebugState struct {
-	Adapters []ProgramDebugAdapter `json:"adapters"`
-	Sessions []lcx.DebugSnapshot   `json:"sessions"`
-	Grant    lcx.DebugGrant        `json:"grant"`
+	Adapters []ProgramDebugAdapter  `json:"adapters"`
+	Sessions []ProgramDebugSnapshot `json:"sessions"`
+	Grant    lcx.DebugGrant         `json:"grant"`
 }
 
 // ProgramDebugStop is the result of a control call that waited for a stop: the session snapshot and
 // the StopInfo of the stop it observed (reason, frames, exception) or of the wait's end
 // ("pending" for an async call, "timeout" when no stop arrived in time, "lost" for a dead adapter).
 type ProgramDebugStop struct {
-	Session lcx.DebugSnapshot `json:"session"`
-	Stop    lcx.DebugStopInfo `json:"stop"`
+	Session     ProgramDebugSnapshot `json:"session"`
+	Stop        lcx.DebugStopInfo    `json:"stop"`
+	Accepted    *bool                `json:"accepted,omitempty"`
+	WaitOutcome string               `json:"waitOutcome,omitempty"`
 }
 
 // ProgramDebugBreakpointState is one breakpoint as the adapter answered it. Verified is the
@@ -74,17 +106,20 @@ type ProgramDebugExceptionResult struct {
 // ProgramDebugEvaluation is one expression result. NotGranted is Core's distinct refusal of a
 // side-effecting expression: the session is still usable and debugging did not fail.
 type ProgramDebugEvaluation struct {
-	Expression string `json:"expression"`
-	Value      string `json:"value"`
-	NotGranted bool   `json:"notGranted,omitempty"`
-	Stale      bool   `json:"stale,omitempty"`
+	Expression    string `json:"expression"`
+	Value         string `json:"value"`
+	NotGranted    bool   `json:"notGranted,omitempty"`
+	Stale         bool   `json:"stale,omitempty"`
+	HostStopEpoch string `json:"hostStopEpoch,omitempty"`
+	Omitted       bool   `json:"omitted,omitempty"`
 }
 
 // ProgramDebugStopResult reports the cleanup Core actually ran when a session stopped:
 // "disconnect" (the adapter asked the debuggee to exit), "detach" (left it running) or "kill".
 type ProgramDebugStopResult struct {
-	Session lcx.DebugSnapshot `json:"session"`
-	Cleanup string            `json:"cleanup"`
+	Session       ProgramDebugSnapshot `json:"session"`
+	Cleanup       string               `json:"cleanup"`
+	TargetOutcome string               `json:"targetOutcome,omitempty"`
 }
 
 // ProgramDebugFrame names a source for display and opens it only if the debugger's path was inside
@@ -106,12 +141,14 @@ type ProgramDebugFrameSource struct {
 // was minted at an earlier stop; the caller must refresh threads/stack instead of reading an empty
 // list as a fact.
 type ProgramDebugInspection struct {
-	Threads     []lcx.DebugThread   `json:"threads,omitempty"`
-	StackFrames []ProgramDebugFrame `json:"stackFrames,omitempty"`
-	Scopes      []lcx.DebugScope    `json:"scopes,omitempty"`
-	Variables   []lcx.DebugVariable `json:"variables,omitempty"`
-	Truncated   bool                `json:"truncated"`
-	Stale       bool                `json:"stale,omitempty"`
+	Threads       []lcx.DebugThread   `json:"threads,omitempty"`
+	StackFrames   []ProgramDebugFrame `json:"stackFrames,omitempty"`
+	Scopes        []lcx.DebugScope    `json:"scopes,omitempty"`
+	Variables     []lcx.DebugVariable `json:"variables,omitempty"`
+	Truncated     bool                `json:"truncated"`
+	Stale         bool                `json:"stale,omitempty"`
+	HostStopEpoch string              `json:"hostStopEpoch,omitempty"`
+	TotalFrames   *int                `json:"totalFrames,omitempty"`
 }
 
 // staleReferenceMarker is Core's stale-reference text. Core keeps the sentinel inside its debugger
@@ -130,10 +167,12 @@ const (
 // with and the adapters that found. Core builds its debugger when a project opens, so a setting
 // changed since shows here as Discover disagreeing with Source.
 type ProgramDebugHost struct {
-	Environment bool                  `json:"environment"`
-	Discover    bool                  `json:"discover"`
-	Source      string                `json:"source"`
-	Adapters    []ProgramDebugAdapter `json:"adapters"`
+	Environment     bool                  `json:"environment"`
+	Discover        bool                  `json:"discover"`
+	Source          string                `json:"source"`
+	Adapters        []ProgramDebugAdapter `json:"adapters"`
+	Revision        *string               `json:"revision,omitempty"`
+	DiscoveryFailed bool                  `json:"discoveryFailed,omitempty"`
 }
 
 // hostDebugOptions is the configuration a project opens with: LCX_DEBUG_CONFIG when set, else
@@ -150,8 +189,12 @@ func hostDebugOptions(discover bool) (*lcx.DebugOptions, string, error) {
 	return nil, "", nil
 }
 
-// SetProgramDebugDiscovery records the app's setting; it takes effect when a project next opens.
+// SetProgramDebugDiscovery hands off the Embedded preference before project open. The daemon
+// uses its own preference; only the revision-bound Settings action writes it.
 func (r *Runtime) SetProgramDebugDiscovery(on bool) {
+	if r.daemonRequested {
+		return
+	}
 	r.mu.Lock()
 	r.debugDiscover = on
 	r.mu.Unlock()
@@ -207,6 +250,9 @@ func debugOptions() (*lcx.DebugOptions, error) {
 // and — only when the grant is on — the sessions. A lost adapter keeps its session row with state
 // "lost" so the UI shows what died instead of an empty list.
 func (r *Runtime) ProgramDebugState(ctx context.Context, id string) (ProgramDebugState, error) {
+	if r.daemonRequested {
+		return r.daemonProgramDebugState(ctx, id)
+	}
 	e, err := r.currentEngine()
 	if err != nil {
 		return ProgramDebugState{}, err
@@ -215,9 +261,18 @@ func (r *Runtime) ProgramDebugState(ctx context.Context, id string) (ProgramDebu
 	if err != nil {
 		return ProgramDebugState{}, err
 	}
-	state := ProgramDebugState{Adapters: debugAdapters(e), Grant: grant, Sessions: []lcx.DebugSnapshot{}}
+	state := ProgramDebugState{Adapters: debugAdapters(e), Grant: grant, Sessions: []ProgramDebugSnapshot{}}
 	if grant.Enabled {
-		state.Sessions, err = e.DebugSessions(ctx, id)
+		var sessions []lcx.DebugSnapshot
+		sessions, err = e.DebugSessions(ctx, id)
+		if sessions == nil {
+			state.Sessions = nil
+		} else {
+			state.Sessions = make([]ProgramDebugSnapshot, len(sessions))
+			for i, session := range sessions {
+				state.Sessions[i].DebugSnapshot = session
+			}
+		}
 	}
 	return state, err
 }
@@ -235,6 +290,9 @@ func debugAdapters(e *lcx.Engine) []ProgramDebugAdapter {
 }
 
 func (r *Runtime) ProgramDebugGrant(ctx context.Context, id string, g ProgramDebugGrant) error {
+	if r.daemonRequested {
+		return r.daemonProgramDebugGrant(ctx, id, g)
+	}
 	e, err := r.currentEngine()
 	if err != nil {
 		return err
@@ -242,25 +300,31 @@ func (r *Runtime) ProgramDebugGrant(ctx context.Context, id string, g ProgramDeb
 	return e.SetDebugGrant(ctx, id, g)
 }
 func (r *Runtime) ProgramDebugStart(ctx context.Context, o ProgramDebugStart) (ProgramDebugSnapshot, error) {
+	if r.daemonRequested {
+		return r.daemonProgramDebugStart(ctx, o)
+	}
 	e, err := r.currentEngine()
 	if err != nil {
 		return ProgramDebugSnapshot{}, err
 	}
-	return e.DebugStart(ctx, o)
+	session, err := e.DebugStart(ctx, o)
+	return ProgramDebugSnapshot{DebugSnapshot: session}, err
 }
 func (r *Runtime) ProgramDebugAttach(ctx context.Context, c ProgramDebugControl) (ProgramDebugSnapshot, error) {
 	e, err := r.currentEngine()
 	if err != nil {
 		return ProgramDebugSnapshot{}, err
 	}
-	return e.DebugAttach(ctx, c)
+	session, err := e.DebugAttach(ctx, c.embedded())
+	return ProgramDebugSnapshot{DebugSnapshot: session}, err
 }
 func (r *Runtime) ProgramDebugCommand(ctx context.Context, c ProgramDebugControl) (ProgramDebugSnapshot, error) {
 	e, err := r.currentEngine()
 	if err != nil {
 		return ProgramDebugSnapshot{}, err
 	}
-	return e.DebugCommand(ctx, c)
+	session, err := e.DebugCommand(ctx, c.embedded())
+	return ProgramDebugSnapshot{DebugSnapshot: session}, err
 }
 
 // ProgramDebugControlWait resumes, steps or pauses and waits for the resulting stop, so the UI shows
@@ -274,22 +338,25 @@ func (r *Runtime) ProgramDebugCommand(ctx context.Context, c ProgramDebugControl
 // when the adapter does not answer the disconnect in time Core kills the adapter, and the program
 // with it ("killed") whatever was asked.
 func (r *Runtime) ProgramDebugControlWait(ctx context.Context, c ProgramDebugControl, w ProgramDebugWait, terminateDebuggee bool) (ProgramDebugStop, error) {
+	if r.daemonRequested {
+		return r.daemonProgramDebugControlWait(ctx, c, w, terminateDebuggee)
+	}
 	e, err := r.currentEngine()
 	if err != nil {
 		return ProgramDebugStop{}, err
 	}
 	if strings.TrimSpace(c.Action) == "stop" {
-		session, cleanup, err := e.DebugDisconnect(ctx, c, terminateDebuggee)
+		session, cleanup, err := e.DebugDisconnect(ctx, c.embedded(), terminateDebuggee)
 		if err != nil {
 			return ProgramDebugStop{}, err
 		}
-		return ProgramDebugStop{Session: session, Stop: lcx.DebugStopInfo{Reason: stopReason(cleanup, terminateDebuggee), State: session.State, StopEpoch: session.StopEpoch}}, nil
+		return ProgramDebugStop{Session: ProgramDebugSnapshot{DebugSnapshot: session}, Stop: lcx.DebugStopInfo{Reason: stopReason(cleanup, terminateDebuggee), State: session.State, StopEpoch: session.StopEpoch}}, nil
 	}
-	session, stop, err := e.DebugControlAndWait(ctx, c, w)
+	session, stop, err := e.DebugControlAndWait(ctx, c.embedded(), w)
 	if err != nil {
 		return ProgramDebugStop{}, err
 	}
-	return ProgramDebugStop{Session: session, Stop: stop}, nil
+	return ProgramDebugStop{Session: ProgramDebugSnapshot{DebugSnapshot: session}, Stop: stop}, nil
 }
 
 // stopReason names what a stop did to the program from the cleanup Core ran.
@@ -306,34 +373,44 @@ func stopReason(cleanup string, terminateDebuggee bool) string {
 
 // ProgramDebugStop stops the session and reports the cleanup method Core ran.
 func (r *Runtime) ProgramDebugStop(ctx context.Context, c ProgramDebugControl, terminateDebuggee bool) (ProgramDebugStopResult, error) {
+	if r.daemonRequested {
+		return r.daemonProgramDebugStop(ctx, c, terminateDebuggee)
+	}
 	e, err := r.currentEngine()
 	if err != nil {
 		return ProgramDebugStopResult{}, err
 	}
-	session, cleanup, err := e.DebugDisconnect(ctx, c, terminateDebuggee)
+	session, cleanup, err := e.DebugDisconnect(ctx, c.embedded(), terminateDebuggee)
 	if err != nil {
 		return ProgramDebugStopResult{}, err
 	}
-	return ProgramDebugStopResult{Session: session, Cleanup: cleanup}, nil
+	return ProgramDebugStopResult{Session: ProgramDebugSnapshot{DebugSnapshot: session}, Cleanup: cleanup}, nil
 }
 
 func (r *Runtime) ProgramDebugTakeover(ctx context.Context, c ProgramDebugControl, owner string) (ProgramDebugSnapshot, error) {
+	if r.daemonRequested {
+		return r.daemonProgramDebugTakeover(ctx, c, owner)
+	}
 	e, err := r.currentEngine()
 	if err != nil {
 		return ProgramDebugSnapshot{}, err
 	}
-	return e.DebugTakeover(ctx, c, owner)
+	session, err := e.DebugTakeover(ctx, c.embedded(), owner)
+	return ProgramDebugSnapshot{DebugSnapshot: session}, err
 }
 
 // ProgramDebugBreakpoints sets one source's breakpoints and returns the adapter's verification:
 // each line's verified flag, the resolved line and the adapter's message, plus the exception filters
 // the adapter advertises.
 func (r *Runtime) ProgramDebugBreakpoints(ctx context.Context, c ProgramDebugControl, path string, points []ProgramDebugBreakpoint) (ProgramDebugBreakpointResult, error) {
+	if r.daemonRequested {
+		return r.daemonProgramDebugBreakpoints(ctx, c, path, points)
+	}
 	e, err := r.currentEngine()
 	if err != nil {
 		return ProgramDebugBreakpointResult{}, err
 	}
-	raw, err := e.DebugSetBreakpoints(ctx, c, path, points)
+	raw, err := e.DebugSetBreakpoints(ctx, c.embedded(), path, points)
 	if err != nil {
 		return ProgramDebugBreakpointResult{}, err
 	}
@@ -372,11 +449,14 @@ func (r *Runtime) ProgramDebugBreakpoints(ctx context.Context, c ProgramDebugCon
 
 // ProgramDebugExceptionFilters replaces the session's exception breakpoint filters.
 func (r *Runtime) ProgramDebugExceptionFilters(ctx context.Context, c ProgramDebugControl, filters []string) (ProgramDebugExceptionResult, error) {
+	if r.daemonRequested {
+		return r.daemonProgramDebugExceptionFilters(ctx, c, filters)
+	}
 	e, err := r.currentEngine()
 	if err != nil {
 		return ProgramDebugExceptionResult{}, err
 	}
-	raw, err := e.DebugSetExceptionBreakpoints(ctx, c, filters)
+	raw, err := e.DebugSetExceptionBreakpoints(ctx, c.embedded(), filters)
 	if err != nil {
 		return ProgramDebugExceptionResult{}, err
 	}
@@ -403,11 +483,14 @@ func (r *Runtime) ProgramDebugExceptionFilters(ctx context.Context, c ProgramDeb
 // ProgramDebugView reads one bounded inspection. A stale reference comes back as Stale rather than
 // as an error, because the UI must refresh the stack instead of showing an empty variable list.
 func (r *Runtime) ProgramDebugView(ctx context.Context, c ProgramDebugControl, kind string, reference, start, count int) (ProgramDebugInspection, error) {
+	if r.daemonRequested {
+		return r.daemonProgramDebugView(ctx, c, kind, reference, start, count)
+	}
 	e, err := r.currentEngine()
 	if err != nil {
 		return ProgramDebugInspection{}, err
 	}
-	view, err := e.DebugView(ctx, c, kind, reference, start, count)
+	view, err := e.DebugView(ctx, c.embedded(), kind, reference, start, count)
 	if err != nil {
 		if isStaleReference(err) {
 			return ProgramDebugInspection{Stale: true}, nil
@@ -463,11 +546,14 @@ func trimDebugPrivatePrefix(path string) string {
 // ProgramDebugEvaluate evaluates one expression in a frame. A not-granted refusal is a distinct
 // state, not a debugging failure; the message the UI shows must not read as "debugging stopped".
 func (r *Runtime) ProgramDebugEvaluate(ctx context.Context, c ProgramDebugControl, frame int, expression string, sideEffects bool) (ProgramDebugEvaluation, error) {
+	if r.daemonRequested {
+		return r.daemonProgramDebugEvaluate(ctx, c, frame, expression, sideEffects)
+	}
 	e, err := r.currentEngine()
 	if err != nil {
 		return ProgramDebugEvaluation{}, err
 	}
-	raw, err := e.DebugEvaluate(ctx, c, frame, expression, sideEffects)
+	raw, err := e.DebugEvaluate(ctx, c.embedded(), frame, expression, sideEffects)
 	if err != nil {
 		if errors.Is(err, lcx.ErrEvaluateNotGranted) {
 			return ProgramDebugEvaluation{Expression: expression, NotGranted: true}, nil

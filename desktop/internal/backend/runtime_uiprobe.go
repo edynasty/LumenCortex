@@ -13,7 +13,7 @@ func (r *Runtime) ProbeStartWithWorkflow(ctx context.Context, sessionID string, 
 	supervisor := r.supervisor
 	r.mu.RUnlock()
 	if supervisor == nil {
-		return Session{}, ErrNoWorkspace
+		return Session{}, r.noEngine()
 	}
 	opts := agentOptionsFor(AgentConfig{MaxSteps: 4}, nil, "")
 	opts.Workflow = workflow

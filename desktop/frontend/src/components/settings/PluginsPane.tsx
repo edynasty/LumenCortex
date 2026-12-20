@@ -6,7 +6,7 @@
  * dialog and the activity bar as soon as its switch flips. The list renders over the app's shared
  * catalog, the one the activity bar reads.
  */
-import { useId } from "react";
+import { useEffect, useId } from "react";
 import type { AppCopy, Locale } from "../../lib/i18n/app-copy";
 import { fill } from "../../lib/i18n/fill";
 import {
@@ -14,11 +14,12 @@ import {
 } from "../../lib/plugins";
 import { setPluginRailVisible, useHiddenPluginIds } from "../../lib/rail-plugins";
 import { formatRelative } from "../../lib/relative-time";
-import type { PluginInfo } from "../../types";
+import type { PluginInfo, PluginRuntimeStatus } from "../../types";
 import { EmptyState } from "../primitives/EmptyState";
 import { Icon } from "../primitives/Icon";
 import { LoadingState } from "../primitives/LoadingState";
 import type { PluginCatalogController } from "../plugins/usePluginCatalog";
+import { PluginContributions } from "../plugins/PluginContributions";
 import "./plugins.css";
 
 type PaneProps = {
@@ -35,6 +36,13 @@ export function PluginsPane({ labels, locale, controller, onOpenImport }: PanePr
   // The Host reports closed codes and a symbolic location; the page says them in the user's language.
   const stateAlert = catalog ? pluginStateAlert(catalog, labels) : "";
   const location = catalog ? pluginStateLocation(catalog, labels) : "";
+  const runtime = catalog?.runtime;
+  const { reload, busyId } = controller;
+  useEffect(() => {
+    if (busyId || !runtime?.plugins.some((plugin) => plugin.pending && plugin.state !== "failed")) return;
+    const check = window.setTimeout(() => void reload(), 1000);
+    return () => window.clearTimeout(check);
+  }, [runtime, reload, busyId]);
 
   if (state === "loading" || state === "idle") return <LoadingState label={labels.pluginsLoading} />;
   if (state === "error") {
@@ -43,7 +51,9 @@ export function PluginsPane({ labels, locale, controller, onOpenImport }: PanePr
   const empty = <EmptyState icon={<Icon name="plugin" size={18} />} title={labels.pluginsEmpty} />;
   if (!catalog) return empty;
   // An empty catalog still carries the enablement alert and location (NEON-SUBWP3-N01).
-  if (catalog.plugins.length === 0 && !stateAlert && !location) return empty;
+  if (catalog.plugins.length === 0 && !stateAlert && !location && !runtime) return empty;
+  const observed = runtime && new Map(runtime.plugins.map((plugin) => [plugin.pluginId, plugin]));
+  const contributionGeneration = runtime && JSON.stringify(runtime.plugins.map(({ pluginId, instanceGeneration, state }) => [pluginId, instanceGeneration, state]));
 
   return (
     <section className="pane" aria-label={labels.settingsPlugins}>
@@ -55,6 +65,7 @@ export function PluginsPane({ labels, locale, controller, onOpenImport }: PanePr
           <PluginRow
             key={plugin.manifest.id}
             plugin={plugin}
+            runtime={observed?.get(plugin.manifest.id)}
             labels={labels}
             locale={locale}
             controller={controller}
@@ -64,12 +75,14 @@ export function PluginsPane({ labels, locale, controller, onOpenImport }: PanePr
         ))}
       </ul>}
       {location && <p className="pane-hint">{labels.pluginsStatePath}: {location}</p>}
+      {runtime && <PluginContributions key={contributionGeneration} labels={labels} />}
     </section>
   );
 }
 
-function PluginRow({ plugin, labels, locale, controller, shown, onOpenImport }: PaneProps & {
+function PluginRow({ plugin, runtime, labels, locale, controller, shown, onOpenImport }: PaneProps & {
   plugin: PluginInfo;
+  runtime?: PluginRuntimeStatus;
   /** The entry rides in the activity bar (a preference of this Mac). */
   shown: boolean;
 }) {
@@ -79,15 +92,24 @@ function PluginRow({ plugin, labels, locale, controller, shown, onOpenImport }: 
   const entry = primaryEntry(plugin, labels);
   const failures = plugin.failures ?? 0;
   const failure = pluginFailureMessage(plugin, labels);
+  const observed = runtime ? { ...plugin, state: runtime.state } : plugin;
+  const converged = runtime && !runtime.pending && runtime.enabled === plugin.enabled &&
+    (plugin.enabled ? runtime.state === "running" : runtime.state === "disabled");
+  const lifecycle = runtime?.state === "draining" ? labels.pluginsRuntimeDraining
+    : runtime?.state === "failed" ? labels.pluginsRuntimeFault : pluginStateLabel(observed, labels);
+  const canUseImport = runtime ? runtime.state === "running" && plugin.enabled : plugin.enabled;
   return (
-    <li className={`plugin-row ${plugin.state === "failed" ? "is-failed" : ""}`} aria-labelledby={nameId}>
+    <li className={`plugin-row ${observed.state === "failed" ? "is-failed" : ""}`} aria-labelledby={nameId}>
       <div className="plugin-head">
         <span className="plugin-glyph" aria-hidden><Icon name={pluginIcon(manifest.icon)} size={16} /></span>
         <span className="plugin-heading">
           <span className="plugin-title">
             <strong id={nameId}>{manifest.name}</strong>
             {plugin.builtin && <span className="badge">{labels.pluginsBuiltin}</span>}
-            <span className={`badge ${pluginStateTone(plugin)}`}>{pluginStateLabel(plugin, labels)}</span>
+            <span className={`badge ${pluginStateTone(observed)}`}>{lifecycle}</span>
+            {runtime && runtime.state !== "draining" && runtime.state !== "failed" && (
+              <span className="badge">{converged ? labels.pluginsRuntimeConverged : labels.pluginsRuntimePending}</span>
+            )}
           </span>
           <span className="mono plugin-id">{manifest.id} · v{manifest.version}</span>
         </span>
@@ -98,7 +120,7 @@ function PluginRow({ plugin, labels, locale, controller, shown, onOpenImport }: 
           aria-checked={plugin.enabled}
           aria-label={manifest.name}
           title={plugin.enabled ? labels.pluginsDisable : labels.pluginsEnable}
-          disabled={controller.busyId === manifest.id}
+          disabled={runtime ? Boolean(controller.busyId) : controller.busyId === manifest.id}
           onClick={() => void controller.toggle(plugin)}
         >
           <span />
@@ -112,13 +134,13 @@ function PluginRow({ plugin, labels, locale, controller, shown, onOpenImport }: 
             className="plugin-entry"
             aria-label={entry.title}
             aria-describedby={`${ids}-hint`}
-            disabled={!plugin.enabled}
+            disabled={!canUseImport}
             onClick={() => onOpenImport(entry.sourceId)}
           >
             <span className="plugin-entry-icon"><Icon name={pluginIcon(manifest.icon)} size={15} /></span>
             <span className="plugin-entry-text">
               <span className="plugin-entry-title">{entry.title}</span>
-              <span id={`${ids}-hint`} className="plugin-entry-hint">{plugin.enabled ? entry.hint : labels.pluginEntryDisabled}</span>
+              <span id={`${ids}-hint`} className="plugin-entry-hint">{canUseImport ? entry.hint : labels.pluginEntryDisabled}</span>
             </span>
             <Icon name="expand" size={14} className="plugin-entry-chevron" />
           </button>

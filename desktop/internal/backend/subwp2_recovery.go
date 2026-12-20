@@ -31,24 +31,29 @@ func readRecovery[T any](r *Runtime, generation uint64, read func(*hostAdapter) 
 }
 
 type RecoveryChildCapabilities struct {
-	Transport string                   `json:"transport"`
-	Inspect   hostapi.CapabilityStatus `json:"inspect"`
-	Review    hostapi.CapabilityStatus `json:"review"`
-	Reconcile hostapi.CapabilityStatus `json:"reconcile"`
-	Authorize hostapi.CapabilityStatus `json:"authorize"`
-	Recover   hostapi.CapabilityStatus `json:"recover"`
+	Transport string `json:"transport"`
+	// CommandNamespace is the namespace this connection's handshake was issued. A recovery write's
+	// command ref must carry it: the daemon refuses a namespace it did not issue (NEON-W3S1-03).
+	CommandNamespace string                   `json:"commandNamespace,omitempty"`
+	Inspect          hostapi.CapabilityStatus `json:"inspect"`
+	Review           hostapi.CapabilityStatus `json:"review"`
+	Reconcile        hostapi.CapabilityStatus `json:"reconcile"`
+	Authorize        hostapi.CapabilityStatus `json:"authorize"`
+	Recover          hostapi.CapabilityStatus `json:"recover"`
 }
 
 // RecoveryChildCapabilityStatus reports the negotiated capabilities, not authority to run a command.
 func (r *Runtime) RecoveryChildCapabilityStatus(generation uint64) (RecoveryChildCapabilities, error) {
 	return readRecovery(r, generation, func(h *hostAdapter) (RecoveryChildCapabilities, error) {
+		handshake := h.client.Handshake()
 		return RecoveryChildCapabilities{
-			Transport: h.client.Handshake().Transport,
-			Inspect:   h.client.Capability(hostapi.CapRecoveryChildInspect),
-			Review:    h.client.Capability(hostapi.CapRecoveryChildReview),
-			Reconcile: h.client.Capability(hostapi.CapRecoveryChildReconcile),
-			Authorize: h.client.Capability(hostapi.CapRecoveryChildAuthorize),
-			Recover:   h.client.Capability(hostapi.CapRecoveryChildRecover),
+			Transport:        handshake.Transport,
+			CommandNamespace: handshake.CommandNamespace,
+			Inspect:          h.client.Capability(hostapi.CapRecoveryChildInspect),
+			Review:           h.client.Capability(hostapi.CapRecoveryChildReview),
+			Reconcile:        h.client.Capability(hostapi.CapRecoveryChildReconcile),
+			Authorize:        h.client.Capability(hostapi.CapRecoveryChildAuthorize),
+			Recover:          h.client.Capability(hostapi.CapRecoveryChildRecover),
 		}, nil
 	})
 }

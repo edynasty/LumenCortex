@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/hostapi"
 )
 
 // This file is the Desktop adapter over Core's agent catalog (ADR-0009). Core owns the catalog:
@@ -155,6 +157,14 @@ type legacyAgentProfile struct {
 // Agents returns the merged catalog. The retired agents.json is imported the first time it is read;
 // the result rides along so the page can report what the import skipped.
 func (r *Runtime) Agents() (AgentCatalog, error) {
+	if r.daemonRequested {
+		// The daemon's merged catalog (config.get); the legacy agents.json import is Embedded-only.
+		eff, view, err := r.daemonEffective(context.Background())
+		if err != nil {
+			return AgentCatalog{}, err
+		}
+		return agentCatalogFromEffective(eff, daemonGlobalPath(), view.GlobalDigest, nil), nil
+	}
 	r.agentsMu.Lock()
 	defer r.agentsMu.Unlock()
 	cfg, err := config.Load(r.currentWorkspace())
@@ -179,11 +189,20 @@ func (r *Runtime) Agents() (AgentCatalog, error) {
 // the ordinary entry. Models come from the oh-my-pi model role when that role converts to models of
 // this catalog; otherwise Models stays nil and the agent inherits the default list.
 func (r *Runtime) AgentPresets() ([]AgentEntry, error) {
-	cfg, err := config.Load(r.currentWorkspace())
-	if err != nil {
-		return nil, err
+	var eff config.Effective
+	if r.daemonRequested {
+		daemonEff, _, err := r.daemonEffective(context.Background())
+		if err != nil {
+			return nil, err
+		}
+		eff = daemonEff
+	} else {
+		cfg, err := config.Load(r.currentWorkspace())
+		if err != nil {
+			return nil, err
+		}
+		eff = cfg.Effective()
 	}
-	eff := cfg.Effective()
 	presets, _ := config.ResolveAgentPresets(&eff, config.OMPConfigPath())
 	out := make([]AgentEntry, 0, len(presets))
 	for _, preset := range presets {
@@ -210,13 +229,16 @@ func (r *Runtime) AgentPresets() ([]AgentEntry, error) {
 }
 
 func agentCatalogFrom(cfg *config.Config, record *AgentImportResult) AgentCatalog {
-	eff := cfg.Effective()
 	global := cfg.Global()
+	return agentCatalogFromEffective(cfg.Effective(), global.Path, global.Digest, record)
+}
+
+func agentCatalogFromEffective(eff config.Effective, globalPath, globalDigest string, record *AgentImportResult) AgentCatalog {
 	catalog := AgentCatalog{
 		Agents:       make([]AgentEntry, 0, len(eff.Agents)),
 		Limits:       agentLimits(),
-		GlobalPath:   global.Path,
-		GlobalDigest: global.Digest,
+		GlobalPath:   globalPath,
+		GlobalDigest: globalDigest,
 		Import:       record,
 	}
 	for _, info := range eff.Agents {
@@ -254,6 +276,9 @@ func agentCatalogFrom(cfg *config.Config, record *AgentImportResult) AgentCatalo
 // globalDigest is the GlobalDigest the page last saw: a changed file is config.ErrConflict and
 // nothing is written.
 func (r *Runtime) SaveAgent(globalDigest string, entry AgentEntry) (AgentCatalog, error) {
+	if r.daemonRequested {
+		return AgentCatalog{}, hostapi.NewError(hostapi.CodeNotSupported, "agent catalog patch is not supported in this daemon session")
+	}
 	r.agentsMu.Lock()
 	defer r.agentsMu.Unlock()
 	cfg, err := config.Load(r.currentWorkspace())
@@ -306,6 +331,9 @@ func (r *Runtime) SaveAgent(globalDigest string, entry AgentEntry) (AgentCatalog
 // Agents page reads to stop showing the notice. Without a record there is nothing to dismiss and no
 // file is created.
 func (r *Runtime) DismissAgentImport() (AgentCatalog, error) {
+	if r.daemonRequested {
+		return AgentCatalog{}, errDaemonUnsupported()
+	}
 	r.agentsMu.Lock()
 	defer r.agentsMu.Unlock()
 	record := readAgentImportRecord()
@@ -330,6 +358,9 @@ func (r *Runtime) DismissAgentImport() (AgentCatalog, error) {
 // DeleteAgent removes a custom agent from the global file. A built-in cannot be deleted, and a
 // workspace definition is not the global file's to remove.
 func (r *Runtime) DeleteAgent(globalDigest, id string) (AgentCatalog, error) {
+	if r.daemonRequested {
+		return AgentCatalog{}, hostapi.NewError(hostapi.CodeNotSupported, "agent catalog patch is not supported in this daemon session")
+	}
 	r.agentsMu.Lock()
 	defer r.agentsMu.Unlock()
 	id = strings.TrimSpace(id)
@@ -915,6 +946,10 @@ func readBoundedFile(path string, limit int64) ([]byte, error) {
 // workspace is open, in its lumencortex.json. It is the one-click repair behind the load error
 // config.ErrSubagentModelRetired; a file without the key is left alone.
 func (r *Runtime) MigrateSubagentModel() (SubagentModelMigration, error) {
+	if r.daemonRequested {
+		// It rewrites lumencortex.json in place; the daemon session writes configuration only through config.patch.
+		return SubagentModelMigration{}, errDaemonUnsupported()
+	}
 	r.agentsMu.Lock()
 	defer r.agentsMu.Unlock()
 	out := SubagentModelMigration{}

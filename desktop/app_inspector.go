@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/edynasty/LumenCortex-Desktop/internal/backend"
+	"github.com/edynasty/LumenCortex/hostapi"
 	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
@@ -71,6 +72,13 @@ func (a *App) TerminalStart(cwd string, cols, rows int) (string, error) {
 	if a.isClosed() || a.backend.Generation() != owner.Generation {
 		return "", errAppClosing
 	}
+	if a.backend.InDaemonSession() {
+		// Host 1.6 accepts a workspace or session scope, not an arbitrary cwd.
+		if rel != "." {
+			return "", hostapi.NewError(hostapi.CodeNotSupported, "managed terminals must start at the workspace root")
+		}
+		return a.startManagedTerminal(owner.Generation, "", cols, rows)
+	}
 	id, err := a.terminals.StartOwned(owner.Generation, owner.Workspace, real, cols, rows)
 	if err != nil {
 		return "", err
@@ -92,6 +100,12 @@ func (a *App) SessionTerminalStart(sessionID string, cols, rows int) (string, er
 	owner := a.backend.Owner()
 	if owner.Workspace == "" {
 		return "", backend.ErrNoWorkspace
+	}
+	if a.backend.InDaemonSession() {
+		if sessionID == "" {
+			return "", hostapi.NewError(hostapi.CodeInvalidArgument, "a session ID is required")
+		}
+		return a.startManagedTerminal(owner.Generation, sessionID, cols, rows)
 	}
 	root, err := a.backend.SessionCheckoutRoot(context.Background(), sessionID)
 	if err != nil {
@@ -116,14 +130,29 @@ func (a *App) SessionTerminalStart(sessionID string, cols, rows int) (string, er
 }
 
 func (a *App) TerminalWrite(id, data string) error {
+	if a.backend.InDaemonSession() {
+		return a.withTerminalObserver(id, func(ctx context.Context, observer *backend.ManagedTerminalObserver) error {
+			return observer.Write(ctx, data)
+		})
+	}
 	return a.terminals.Write(id, data)
 }
 
 func (a *App) TerminalResize(id string, cols, rows int) error {
+	if a.backend.InDaemonSession() {
+		return a.withTerminalObserver(id, func(ctx context.Context, observer *backend.ManagedTerminalObserver) error {
+			return observer.Resize(ctx, cols, rows)
+		})
+	}
 	return a.terminals.Resize(id, cols, rows)
 }
 
 func (a *App) TerminalClose(id string) error {
+	if a.backend.InDaemonSession() {
+		return a.withTerminalObserver(id, func(ctx context.Context, observer *backend.ManagedTerminalObserver) error {
+			return observer.Close(ctx)
+		})
+	}
 	return a.terminals.Close(id)
 }
 

@@ -3,6 +3,9 @@ import { bridge } from "../../lib/bridge";
 import { joinCommandArgs, splitCommandArgs } from "../../lib/command-line";
 import { coreErrorKey } from "../../lib/core-errors";
 import type {
+  DaemonMCPMutationResult,
+  DaemonMCPRecord,
+  DaemonMCPScopeView,
   MCPAgentTool,
   MCPConfig,
   MCPConfigScope,
@@ -12,6 +15,10 @@ import type {
   MCPToolPermission,
 } from "../../types";
 import { draftStore, sameDraft, useDraft, useSwitchGuard, type PendingSwitch } from "../settings/draft-store";
+import {
+  daemonConfigForList, daemonMCPBasis, daemonMCPFormPatch, daemonMCPFormProblem, NO_SECRET_EDITS,
+  type DaemonMCPForm, type MCPSecretEdits,
+} from "./daemon-mcp-form";
 
 type Options = {
   workspace: string;
@@ -33,6 +40,7 @@ export type MCPForm = {
   argsText: string;
   disabled: boolean;
   protocolMode: MCPProtocolMode;
+  daemon?: DaemonMCPForm;
 };
 
 /** The MCP pane's controller: scope, layered configs, the form's draft, runtime state and actions. */
@@ -53,6 +61,13 @@ export type MCPWorkspaceController = {
   setForm: (updater: (current: MCPForm) => MCPForm) => void;
   dirty: boolean;
   discard: () => void;
+  daemon: boolean;
+  maskedConfig?: DaemonMCPRecord;
+  scopedMaskedConfig?: DaemonMCPRecord;
+  secretEdits: MCPSecretEdits;
+  setSecretEdits: (edits: MCPSecretEdits) => void;
+  daemonMutation: DaemonMCPMutationResult | null;
+  readConfigs: () => Promise<void>;
   pending: PendingSwitch | null;
   busy: boolean;
   deleteOpen: boolean;
@@ -83,6 +98,29 @@ export type MCPWorkspaceController = {
 };
 
 const NEW_FORM: MCPForm = { id: "", name: "", command: "", argsText: "", disabled: false, protocolMode: "legacy" };
+
+type DaemonViews = Record<MCPConfigScope, DaemonMCPScopeView>;
+type ConfigRead = { effective: MCPConfig[]; global: MCPConfig[]; project: MCPConfig[]; daemon?: DaemonViews };
+
+async function readMCPConfigs(): Promise<ConfigRead> {
+  const effective = await bridge.mcpConfigScopeView("effective");
+  if (effective === null) {
+    const [effective, global, project] = await Promise.all([
+      bridge.mcpConfigsScope("effective"), bridge.mcpConfigsScope("global"), bridge.mcpConfigsScope("project"),
+    ]);
+    return { effective, global, project };
+  }
+  const [global, project] = await Promise.all([bridge.mcpConfigScopeView("global"), bridge.mcpConfigScopeView("project")]);
+  if (global?.attachmentId !== effective.attachmentId || project?.attachmentId !== effective.attachmentId) {
+    throw new Error("The workspace changed while reading MCP configuration");
+  }
+  return {
+    effective: effective.records.map(daemonConfigForList),
+    global: global.records.map(daemonConfigForList),
+    project: project.records.map(daemonConfigForList),
+    daemon: { effective, global, project },
+  };
+}
 
 function formOf(config: MCPConfig | undefined): MCPForm {
   if (!config) return NEW_FORM;
@@ -127,47 +165,77 @@ export function useMCPWorkspaceController({ workspace, sessionId, trusted, onErr
   const [busy, setBusy] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [startRefused, setStartRefused] = useState(false);
+  const [daemonViews, setDaemonViews] = useState<DaemonViews>();
+  const [daemonMutation, setDaemonMutation] = useState<DaemonMCPMutationResult | null>(null);
+  // References being replaced are held only by this mounted editor, never by the shared draft store.
+  const [secrets, setSecrets] = useState<{ target: string; edits: MCPSecretEdits }>();
+  const mutationInFlight = useRef(false);
+  const configReadNumber = useRef(0);
+  const liveReadNumber = useRef(0);
+  const owner = useRef({ workspace, sessionId });
+  owner.current = { workspace, sessionId };
   const creatingRef = useRef(creating);
   creatingRef.current = creating;
 
-  // Trust is a dependency: listing and tool exposure both change when the user trusts the workspace.
-  const refresh = useCallback(async () => {
+  // Persisted configuration and live observations are independent: a live refusal must not hide a
+  // successfully read configuration, and a late response may not paint a different workspace.
+  const readConfigs = useCallback(async () => {
+    const read = ++configReadNumber.current;
     if (!workspace) {
       setConfigs([]);
       setGlobalConfigs([]);
       setProjectConfigs([]);
+      setDaemonViews(undefined);
+      return;
+    }
+    const current = () => read === configReadNumber.current && workspace === owner.current.workspace;
+    try {
+      const next = await readMCPConfigs();
+      if (!current()) return;
+      setConfigs(next.effective);
+      setGlobalConfigs(next.global);
+      setProjectConfigs(next.project);
+      setDaemonViews(next.daemon);
+      setSelectedId((id) => {
+        if (id === "" && creatingRef.current) return "";
+        if (id && next.effective.some((config) => config.id === id)) return id;
+        if (id && parseTarget(draftStore.get(workspace, "mcp")?.target)?.id === id) return id;
+        return next.effective[0]?.id || "";
+      });
+    } catch (err) {
+      if (current()) onError(String(err));
+    }
+  }, [onError, workspace]);
+
+  const readLive = useCallback(async () => {
+    const read = ++liveReadNumber.current;
+    if (!workspace) {
       setStatuses([]);
       setTools([]);
       return;
     }
+    const current = () => read === liveReadNumber.current && workspace === owner.current.workspace && sessionId === owner.current.sessionId;
     try {
-      const [nextConfigs, nextGlobal, nextProject, nextStatuses, nextTools] = await Promise.all([
-        bridge.mcpConfigsScope("effective"),
-        bridge.mcpConfigsScope("global"),
-        bridge.mcpConfigsScope("project"),
-        bridge.mcpStatuses(sessionId),
-        bridge.mcpTools(sessionId),
-      ]);
-      setConfigs(nextConfigs);
-      setGlobalConfigs(nextGlobal);
-      setProjectConfigs(nextProject);
+      const [nextStatuses, nextTools] = await Promise.all([bridge.mcpStatuses(sessionId), bridge.mcpTools(sessionId)]);
+      if (!current()) return;
       setStatuses(nextStatuses);
       setTools(nextTools);
-      setSelectedId((current) => {
-        if (current === "" && creatingRef.current) return "";
-        if (current && nextConfigs.some((config) => config.id === current)) return current;
-        // A server that went away while the form holds unsaved edits for it stays shown: saving recreates it.
-        if (current && parseTarget(draftStore.get(workspace, "mcp")?.target)?.id === current) return current;
-        return nextConfigs[0]?.id || "";
-      });
     } catch (err) {
-      onError(String(err));
+      if (current()) onError(String(err));
     }
-  }, [onError, sessionId, trusted, workspace]);
+  }, [onError, sessionId, workspace]);
+
+  // Trust changes both the effective record and live tool exposure.
+  const refresh = useCallback(async () => {
+    await Promise.all([readConfigs(), readLive()]);
+  }, [readConfigs, readLive]);
 
   useEffect(() => {
+    setDaemonMutation(null);
+  }, [workspace]);
+  useEffect(() => {
     void refresh();
-  }, [refresh]);
+  }, [refresh, trusted]);
 
   // The trust notice is a statement about the current selection and trust state, so a start refusal
   // from an earlier state must not outlive either.
@@ -183,10 +251,44 @@ export function useMCPWorkspaceController({ workspace, sessionId, trusted, onErr
 
   // The form is a draft over the saved entry: a refresh (start, stop, tool refresh, an override) gives
   // new config objects but the same values, so unsaved edits stay (M1-L10).
-  const baseline = useMemo(() => formOf(selectedConfig), [selectedConfig]);
-  const draft = useDraft({ project: workspace, editor: "mcp", target: targetOf(scope, selectedId), baseline, equals: sameDraft });
-  const guard = useSwitchGuard(draft);
+  const daemon = Boolean(daemonViews);
+  const findRecord = (view: MCPConfigScope) => daemonViews?.[view].records.find((r) => r.serverId === selectedId);
+  const scopedMaskedConfig = findRecord(scope);
+  const maskedConfig = scopedMaskedConfig ?? findRecord("effective");
+  const target = targetOf(scope, selectedId);
+  const scopeView = daemonViews?.[scope];
+  const baseline = useMemo(() => {
+    const value = formOf(selectedConfig);
+    return scopeView ? { ...value, daemon: {
+      transport: maskedConfig?.transport ?? "stdio" as const,
+      url: "",
+      includeText: maskedConfig?.include.join("\n") ?? "",
+    } } : value;
+  }, [selectedConfig, scopeView, maskedConfig]);
+  const draft = useDraft({ project: workspace, editor: "mcp", target, baseline, equals: sameDraft });
+  const secretEdits = secrets?.target === `${workspace}:${target}` ? secrets.edits : NO_SECRET_EDITS;
+  const secretDirty = Object.values(secretEdits).some((fields) => Object.values(fields).some((value) => value.trim()));
+  const discard = () => {
+    draft.discard();
+    setSecrets(undefined);
+  };
+  const guard = useSwitchGuard({ dirty: draft.dirty || secretDirty, target: draft.target ?? target, discard });
   const form = draft.value;
+
+  function setForm(updater: (current: MCPForm) => MCPForm) {
+    draft.set((current) => {
+      const updated = updater(current);
+      if (!updated.daemon || !scopeView) return updated;
+      const { basis, ...fields } = updated.daemon;
+      const withoutBasis = { ...updated, daemon: fields };
+      if (sameDraft(withoutBasis, baseline)) return baseline;
+      return { ...updated, daemon: { ...fields, basis: basis ?? daemonMCPBasis(scopeView) } };
+    });
+  }
+
+  function setSecretEdits(edits: MCPSecretEdits) {
+    setSecrets({ target: `${workspace}:${target}`, edits });
+  }
 
   const statusById = useMemo(
     () => new Map(statuses.map((status) => [status.id, status])),
@@ -224,58 +326,84 @@ export function useMCPWorkspaceController({ workspace, sessionId, trusted, onErr
     guard.request(targetOf(next, selectedId), () => setScopeState(next));
   }
 
+  function beginMutation() {
+    if (mutationInFlight.current) return false;
+    mutationInFlight.current = true;
+    setBusy(true);
+    return true;
+  }
+
+  function finishMutation() {
+    mutationInFlight.current = false;
+    setBusy(false);
+  }
+
   async function saveConfig() {
     const id = form.id.trim();
     const command = form.command.trim();
-    if (!id || !command || busy) return false;
+    if (!id || (scopeView ? daemonMCPFormProblem(form, scopedMaskedConfig, secretEdits) : !command) || !beginMutation()) return false;
     // Fields the form does not edit (tool overrides, workspace) are taken from Core's current entry,
     // so an override saved while the form was dirty is not written back over.
     const { scope: _scope, blockedByTrust: _blocked, ...rest } = selectedConfig ?? { id, command };
-    setBusy(true);
     try {
-      await bridge.saveMCPConfigScope(scope, {
-        ...rest,
-        id,
-        name: form.name.trim() || undefined,
-        command,
-        args: splitCommandArgs(form.argsText),
-        protocolMode: form.protocolMode,
-        disabled: form.disabled,
-      });
+      if (scopeView) {
+        const outcome = await bridge.applyMCPConfigChange({
+          scope, serverId: id, ...(form.daemon?.basis ?? daemonMCPBasis(scopeView)),
+          record: daemonMCPFormPatch(form, scopedMaskedConfig, secretEdits),
+        });
+        if (workspace === owner.current.workspace) setDaemonMutation(outcome);
+      } else {
+        await bridge.saveMCPConfigScope(scope, {
+          ...rest,
+          id,
+          name: form.name.trim() || undefined,
+          command,
+          args: splitCommandArgs(form.argsText),
+          protocolMode: form.protocolMode,
+          disabled: form.disabled,
+        });
+      }
       await refresh();
-      // Core may store a normalised form (trimmed name), so the draft is cleared rather than caught up.
-      draft.discard();
-      setSelectedId(id);
-      setCreating(false);
+      // Clear after Core confirms persistence, even if the independent live read refused.
+      if (workspace === owner.current.workspace) {
+        discard();
+        setSelectedId(id);
+        setCreating(false);
+      }
       return true;
     } catch (err) {
       onError(String(err));
       return false;
     } finally {
-      setBusy(false);
+      finishMutation();
     }
   }
 
   async function deleteConfig() {
-    if (!selectedId || busy) return;
-    setBusy(true);
+    if (!selectedId || !beginMutation()) return;
     try {
-      await bridge.deleteMCPConfigScope(scope, selectedId);
-      setDeleteOpen(false);
-      draft.discard();
-      setSelectedId("");
+      if (scopeView) {
+        const outcome = await bridge.applyMCPConfigChange({ scope, serverId: selectedId, ...daemonMCPBasis(scopeView) });
+        if (workspace === owner.current.workspace) setDaemonMutation(outcome);
+      } else {
+        await bridge.deleteMCPConfigScope(scope, selectedId);
+      }
+      if (workspace === owner.current.workspace) {
+        setDeleteOpen(false);
+        discard();
+        setSelectedId("");
+      }
       await refresh();
     } catch (err) {
       onError(String(err));
     } finally {
-      setBusy(false);
+      finishMutation();
     }
   }
 
   async function toggleServer() {
     // A blocked project server cannot be started, but one that is still running can be stopped.
-    if (!selectedId || busy || (selectedBlocked && !selectedStatus?.running)) return;
-    setBusy(true);
+    if (!selectedId || (selectedBlocked && !selectedStatus?.running) || !beginMutation()) return;
     setStartRefused(false);
     try {
       if (selectedStatus?.running) {
@@ -295,20 +423,19 @@ export function useMCPWorkspaceController({ workspace, sessionId, trusted, onErr
         onError(String(err));
       }
     } finally {
-      setBusy(false);
+      finishMutation();
     }
   }
 
   async function refreshTools() {
-    if (!selectedId || !selectedStatus?.running || busy) return;
-    setBusy(true);
+    if (!selectedId || !selectedStatus?.running || !beginMutation()) return;
     try {
       await bridge.refreshMCPTools(sessionId, selectedId);
       await refresh();
     } catch (err) {
       onError(String(err));
     } finally {
-      setBusy(false);
+      finishMutation();
     }
   }
 
@@ -316,24 +443,30 @@ export function useMCPWorkspaceController({ workspace, sessionId, trusted, onErr
   // came from; Core decides whether it takes effect (a project override needs a trusted workspace).
   // It is an immediate action: the form's draft is not part of it.
   async function setToolPermission(toolName: string, permission: MCPToolPermission | null) {
-    if (!selectedId || !selectedScope || busy) return;
+    if (!selectedId || !selectedScope || !overridesEntry || !beginMutation()) return;
     const entry = overridesEntry;
-    if (!entry) return;
     const nextTools = { ...(entry.tools || {}) };
     if (permission) nextTools[toolName] = { permission };
     else delete nextTools[toolName];
     const { scope: _scope, blockedByTrust: _blocked, ...rest } = entry;
-    setBusy(true);
     try {
-      await bridge.saveMCPConfigScope(selectedScope, {
-        ...rest,
-        tools: Object.keys(nextTools).length ? nextTools : undefined,
-      });
+      if (daemonViews) {
+        const outcome = await bridge.applyMCPConfigChange({
+          scope: selectedScope, serverId: selectedId, ...daemonMCPBasis(daemonViews[selectedScope]),
+          record: { serverId: selectedId, tools: nextTools },
+        });
+        if (workspace === owner.current.workspace) setDaemonMutation(outcome);
+      } else {
+        await bridge.saveMCPConfigScope(selectedScope, {
+          ...rest,
+          tools: Object.keys(nextTools).length ? nextTools : undefined,
+        });
+      }
       await refresh();
     } catch (err) {
       onError(String(err));
     } finally {
-      setBusy(false);
+      finishMutation();
     }
   }
 
@@ -348,9 +481,16 @@ export function useMCPWorkspaceController({ workspace, sessionId, trusted, onErr
     select,
     beginNew,
     form,
-    setForm: draft.set,
-    dirty: draft.dirty && draft.target === targetOf(scope, selectedId),
-    discard: draft.discard,
+    setForm,
+    dirty: (draft.dirty && draft.target === target) || secretDirty,
+    discard,
+    daemon,
+    maskedConfig,
+    scopedMaskedConfig,
+    secretEdits,
+    setSecretEdits,
+    daemonMutation,
+    readConfigs,
     pending: guard.pending,
     busy,
     deleteOpen,

@@ -13,7 +13,7 @@ import type { WorkbenchMode } from "../workbench/store/types";
 import type { PanelDock, PanelView } from "./hooks/usePanelDock";
 
 // xterm and its CSS load as their own chunk, only after the terminal is first shown.
-const TerminalPanel = lazy(() => import("../components/inspector/TerminalPanel"));
+const TerminalDock = lazy(() => import("../components/terminal/TerminalDock"));
 
 type Props = {
   mode: WorkbenchMode;
@@ -62,7 +62,7 @@ export function WorkspacePanel({ mode, panel, workspace, workspaceGeneration, ch
       {panel.terminalMounted ? (
         <div className="panel-view" id={viewId("terminal")} role={ide ? "tabpanel" : undefined} aria-label={ide ? labels.terminal : undefined} hidden={!terminalShown}>
           <Suspense fallback={<p className="tp-pane-muted files-note">{labels.terminalStarting}</p>}>
-            <TerminalPanel
+            <TerminalDock
               workspace={workspace}
               workspaceGeneration={workspaceGeneration}
               workspaceOpen={Boolean(workspace)}

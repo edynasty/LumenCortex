@@ -15,6 +15,7 @@ type Props = {
   scope: MCPDefinedScope | undefined;
   /** The open workspace's trust, from the app's one trust source. */
   trusted: boolean;
+  daemon: boolean;
   busy: boolean;
   onSetPermission: (toolName: string, permission: MCPToolPermission | null) => void;
 };
@@ -25,7 +26,7 @@ type Props = {
  * the file the server entry came from. A project override cannot take effect in an untrusted
  * workspace, so the pane says so instead of showing an override as if it were in force.
  */
-export function MCPToolList({ labels, tools, overrides, scope, trusted, busy, onSetPermission }: Props) {
+export function MCPToolList({ labels, tools, overrides, scope, trusted, daemon, busy, onSetPermission }: Props) {
   const permissionLabels: Record<MCPToolPermission, string> = {
     read: labels.permissionRead,
     write: labels.permissionWrite,
@@ -84,13 +85,12 @@ export function MCPToolList({ labels, tools, overrides, scope, trusted, busy, on
               {tool.description && <span className="extensions-tool-desc">{tool.description}</span>}
               <span className="toolbar-spacer" />
               <span className={`badge ${tool.permission === "read" ? "" : "tone-warn"}`}>
-                {permissionLabels[tool.permission]}
+                {daemon && !tool.readOnly ? labels.mcpDaemon.writable : permissionLabels[tool.permission]}
               </span>
-              <span className="muted extensions-tool-source">
-                {tool.permissionSource === "override"
-                  ? labels.permissionFromOverride
-                  : labels.permissionFromAnnotation}
-              </span>
+              {!daemon && <span className="muted extensions-tool-source">
+                {tool.permissionSource === "override" ? labels.permissionFromOverride : labels.permissionFromAnnotation}
+              </span>}
+              {daemon && tool.toolSource === "cache" && <span className="muted">{labels.mcpDaemon.unavailable}</span>}
               {tool.permission !== "read" && (
                 <Button
                   variant="ghost"

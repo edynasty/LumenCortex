@@ -63,6 +63,7 @@ export function AgentsInspector(props: Props) {
       lspStatus={props.lspStatus}
       lspDiagnosticPath={props.lspDiagnosticPath}
       lspDiagnostics={props.lspDiagnostics}
+      lspDiagnosticsState={props.lspDiagnosticsState}
       subagents={subject.subagents}
       subagentsIncomplete={subject.subagentsIncomplete}
       checkpoints={subject.checkpoints}

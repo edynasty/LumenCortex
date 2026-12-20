@@ -24,6 +24,9 @@ import { boundaryWord, pausePointText, pauseReasonWord } from "./agent-debug-cop
 import { fill } from "../../lib/i18n/fill";
 import type { AgentHub } from "./useAgentHub";
 
+/** Pause between watch reads that returned no frame at once (the Host normally waits up to 20s). */
+const WATCH_IDLE_MS = 1000;
+
 export type RunDebug = { snapshot?: AgentDebugSnapshot; error: string; reload: () => void };
 
 /**
@@ -47,6 +50,25 @@ export function useRunDebug(agent: HubAgent): RunDebug {
       (value) => { if (!disposed) setSnapshot(value.runId === runId ? value : undefined); },
       (cause) => { if (!disposed) setError(String(cause)); },
     );
+    void (async () => {
+      let after = "";
+      try {
+        while (!disposed) {
+          const batch = await bridge.watchAgentDebug(agent.sessionId, runId, after);
+          if (disposed || batch.unavailable) return;
+          const latest = batch.items.at(-1)?.snapshot;
+          if (latest?.runId === runId) {
+            setSnapshot(latest);
+            after = latest.revision.toString();
+          }
+          if (batch.items.some((item) => item.kind === "end")) return;
+          // The Host waits for a frame; an empty batch that came back at once must not spin.
+          if (batch.items.length === 0) await new Promise((resolve) => setTimeout(resolve, WATCH_IDLE_MS));
+        }
+      } catch (cause) {
+        if (!disposed) setError(String(cause));
+      }
+    })();
     return () => { disposed = true; };
   }, [agent.sessionId, runId, agent.revision, nonce]);
   return { snapshot, error, reload: () => setNonce((value) => value + 1) };
@@ -145,7 +167,7 @@ export function PausePoints({ agent, run, labels, onSent }: { agent: HubAgent; r
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const live = run.snapshot;
-  const differs = Boolean(live && !sameBreakpoints(plan.points, live.breakpoints ?? []));
+  const differs = Boolean(live && !live.breakpointsUnknown && !sameBreakpoints(plan.points, live.breakpoints ?? []));
   // Saved points that would stop the run, or else the run's points that stop it and were not set here.
   const savedActive = plan.points.some((point) => point.enabled);
   const foreign = (live?.breakpoints ?? []).filter((row) => row.enabled).length;
@@ -179,6 +201,7 @@ export function PausePoints({ agent, run, labels, onSent }: { agent: HubAgent; r
     <details className="tl-section dbg-points" open={plan.points.length > 0 || differs || Boolean(run.error) || undefined}>
       <summary className="section-label"><Icon name="expand" size={12} className="tl-disclosure" />{labels.dbgPoints}<span className="section-count">{plan.points.length}</span></summary>
       {run.error && <p className="tl-error">{fill(labels.dbgPointsReadFailed, { error: run.error })} <button type="button" className="tl-link" onClick={run.reload}>{labels.retry}</button></p>}
+      {live?.breakpointsUnknown && <p className="dbg-points-differ">server breakpoints not reported</p>}
       {differs && (
         <p className="dbg-points-differ">
           {savedActive ? labels.dbgPointsNotApplied : labels.dbgPointsForeign(foreign)}{" "}

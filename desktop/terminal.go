@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -10,12 +11,11 @@ import (
 	"time"
 
 	"github.com/creack/pty"
+	"github.com/edynasty/LumenCortex-Desktop/internal/backend"
+	"github.com/edynasty/LumenCortex/hostapi"
 )
 
-// The terminal is Desktop-native integration: Core owns sessions, files and runs, while a real
-// interactive shell belongs to the window the user types into. One manager owns every pty of the
-// app; the frontend drives it through TerminalStart/Write/Resize/Close and receives output and
-// exit notices as Wails events.
+// One manager owns embedded PTYs and observes daemon PTYs. Both modes deliver the same Wails events.
 const (
 	terminalOutputEvent = "terminal:output"
 	terminalExitEvent   = "terminal:exit"
@@ -37,14 +37,19 @@ const (
 // TerminalOutput is one batched chunk of pty output. Data is base64: pty bytes are not always
 // valid UTF-8, and a JSON string would silently replace the invalid parts.
 type TerminalOutput struct {
-	ID   string `json:"id"`
-	Data string `json:"data"`
+	ID         string `json:"id"`
+	Data       string `json:"data"`
+	Observer   string `json:"observer,omitempty"`
+	NextOffset string `json:"nextOffset,omitempty"`
+	OutputGap  bool   `json:"outputGap,omitempty"`
+	Error      string `json:"error,omitempty"`
 }
 
 // TerminalExit reports the shell's exit; the terminal id is no longer usable afterwards.
 type TerminalExit struct {
-	ID   string `json:"id"`
-	Code int    `json:"code"`
+	ID       string `json:"id"`
+	Code     int    `json:"code"`
+	Observer string `json:"observer,omitempty"`
 }
 
 type terminalSession struct {
@@ -62,6 +67,8 @@ type terminalSession struct {
 type terminalManager struct {
 	mu          sync.Mutex
 	sessions    map[string]*terminalSession
+	managed     map[string]*terminalObservation
+	closed      bool
 	seq         int
 	max         int
 	minOwnerGen uint64
@@ -192,15 +199,26 @@ func (m *terminalManager) CloseOwnedBefore(newGen uint64) {
 			delete(m.sessions, id)
 		}
 	}
+	for id, observation := range m.managed {
+		if observation.ownerGen < newGen {
+			observation.cancel()
+			delete(m.managed, id)
+		}
+	}
 	m.mu.Unlock()
 	for _, session := range closing {
 		session.stop()
 	}
 }
 
-// CloseAll stops every shell; the app calls it on shutdown.
+// CloseAll stops embedded shells and releases daemon observers; the app calls it on shutdown.
 func (m *terminalManager) CloseAll() {
 	m.mu.Lock()
+	m.closed = true
+	for _, observation := range m.managed {
+		observation.cancel()
+	}
+	clear(m.managed)
 	sessions := make([]*terminalSession, 0, len(m.sessions))
 	for _, session := range m.sessions {
 		sessions = append(sessions, session)
@@ -209,6 +227,111 @@ func (m *terminalManager) CloseAll() {
 	m.mu.Unlock()
 	for _, session := range sessions {
 		session.stop()
+	}
+}
+
+// desktopOwnedPTYs counts live PTYs registered in this Desktop process, never daemon terminals.
+func (m *terminalManager) desktopOwnedPTYs() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.sessions)
+}
+
+type terminalObservation struct {
+	ownerGen uint64
+	token    string
+	cancel   context.CancelFunc
+	stream   *backend.ManagedTerminalObserver
+}
+
+func (m *terminalManager) attachManaged(ctx context.Context, r *backend.Runtime, ownerGen uint64, id, token, offset string) error {
+	ctx, cancel := context.WithCancel(ctx)
+	o := &terminalObservation{ownerGen: ownerGen, token: token, cancel: cancel}
+	m.mu.Lock()
+	if m.closed || ownerGen < m.minOwnerGen {
+		m.mu.Unlock()
+		cancel()
+		return errAppClosing
+	}
+	if m.managed == nil {
+		m.managed = make(map[string]*terminalObservation)
+	}
+	if previous := m.managed[id]; previous != nil {
+		previous.cancel()
+	}
+	m.managed[id] = o
+	m.mu.Unlock()
+
+	stream, err := r.ObserveManagedTerminal(ctx, ownerGen, id, offset)
+	if err != nil {
+		m.finishManaged(id, o)
+		return err
+	}
+	m.mu.Lock()
+	if m.managed[id] != o {
+		m.mu.Unlock()
+		stream.Release()
+		return hostapi.NewError(hostapi.CodeCancelled, "the terminal view was detached")
+	}
+	o.stream = stream
+	m.mu.Unlock()
+	go m.pumpManaged(ctx, id, o)
+	return nil
+}
+
+func (m *terminalManager) finishManaged(id string, o *terminalObservation) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	o.cancel()
+	if m.managed[id] == o {
+		delete(m.managed, id)
+	}
+}
+
+func (m *terminalManager) detachManaged(id, token string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if o := m.managed[id]; o != nil && o.token == token {
+		o.cancel()
+		delete(m.managed, id)
+	}
+}
+
+func (m *terminalManager) managedObserver(id string, ownerGen uint64) (*backend.ManagedTerminalObserver, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if o := m.managed[id]; o != nil && o.ownerGen == ownerGen && o.stream != nil {
+		return o.stream, nil
+	}
+	return nil, hostapi.NewError(hostapi.CodeNotFound, "the terminal view is not attached")
+}
+
+func (m *terminalManager) pumpManaged(ctx context.Context, id string, o *terminalObservation) {
+	defer m.finishManaged(id, o)
+	defer o.stream.Release()
+	for {
+		item, err := o.stream.Next(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			m.emit(terminalOutputEvent, TerminalOutput{ID: id, Observer: o.token, Error: err.Error()})
+			return
+		}
+		switch item.Kind {
+		case "data", "gap":
+			m.emit(terminalOutputEvent, TerminalOutput{
+				ID: id, Observer: o.token, NextOffset: item.NextOffset,
+				Data: item.DataBase64, OutputGap: item.Kind == "gap",
+			})
+		case "end":
+			code := -1
+			if item.ExitCode != nil {
+				code = int(*item.ExitCode)
+			}
+			m.emit(terminalExitEvent, TerminalExit{ID: id, Observer: o.token, Code: code})
+			return
+		}
 	}
 }
 

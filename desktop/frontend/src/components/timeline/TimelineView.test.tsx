@@ -24,6 +24,7 @@ const mocks = vi.hoisted(() => ({
   onHubEvent: vi.fn(),
   onRuntimeEvent: vi.fn(),
   agentDebugSnapshot: vi.fn(),
+  watchAgentDebug: vi.fn(),
   controlAgentDebug: vi.fn(),
 }));
 
@@ -113,6 +114,8 @@ beforeEach(() => {
   localStorage.removeItem("lcx-agent-debug");
   mocks.agentDebugSnapshot.mockResolvedValue({ runId: "r1", state: "running", revision: 7, boundary: { event: "", step: 0 }, breakpoints: [] });
   mocks.controlAgentDebug.mockResolvedValue({ runId: "r1", state: "running", revision: 8, boundary: { event: "", step: 0 }, breakpoints: [] });
+  // The Embedded answer: no watch, so the detail relies on its revision-driven reads alone.
+  mocks.watchAgentDebug.mockResolvedValue({ items: [], unavailable: true });
   mocks.hubView.mockResolvedValue(view());
   mocks.workerMessages.mockResolvedValue({ messages: [], hasMore: false });
   streamId = 0;

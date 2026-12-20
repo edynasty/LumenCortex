@@ -99,6 +99,7 @@ type Props = {
   lspStatus: LSPWorkspaceStatus;
   lspDiagnosticPath: string;
   lspDiagnostics: LSPDiagnostic[];
+  lspDiagnosticsState?: "not-running" | "not-published" | "stale" | "clean" | "published" | "";
   subagents: SubagentNode[];
   subagentsIncomplete?: boolean;
   workspaceGeneration?: number;
@@ -144,6 +145,7 @@ export function RunSettingsPanel({
   lspStatus,
   lspDiagnosticPath,
   lspDiagnostics,
+  lspDiagnosticsState,
   subagents,
   subagentsIncomplete,
   workspaceGeneration,
@@ -272,6 +274,7 @@ export function RunSettingsPanel({
           status={lspStatus}
           diagnosticPath={lspDiagnosticPath}
           diagnostics={lspDiagnostics}
+          diagnosticsState={lspDiagnosticsState}
           busy={busy}
           workspaceOpen={workspaceOpen}
           labels={labels}

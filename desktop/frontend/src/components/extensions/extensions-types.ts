@@ -1,3 +1,4 @@
+import type { AppCopy } from "../../lib/i18n/app-copy";
 import type { DraftBarLabels } from "../settings/DraftBar";
 
 /** Labels of the Skills pane: discovery (source, scope, links), conflicts and the editor. */
@@ -47,6 +48,7 @@ export type SkillLabels = {
 };
 
 export type ExtensionsLabels = {
+  mcpDaemon: AppCopy["mcpDaemon"];
   title: string;
   subtitle: string;
   mcpServers: string;

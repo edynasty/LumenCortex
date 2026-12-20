@@ -46,6 +46,9 @@ export function DebugToolbar({ debug, labels }: Props) {
         <span className={`rd-dot is-${stateTone(session.state)}`} aria-hidden />
         <span>{stateWord(session.state, labels)}</span>
       </span>
+      {session.target && program.notice ? (
+        <span className="rd-toolbar-note" role={program.notice.tone === "error" ? "alert" : "status"}>{program.notice.text}</span>
+      ) : null}
       {mine ? (
         <>
           {paused || !running ? (

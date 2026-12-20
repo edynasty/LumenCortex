@@ -138,6 +138,9 @@ func (r *Runtime) SessionRevealInFinder(ctx context.Context, sessionID, path str
 	if err != nil {
 		return err
 	}
+	if r.engine == nil {
+		return r.noEngineLocked()
+	}
 	root, err := sessionCheckoutRoot(ctx, r.engine, sessionID)
 	if err != nil {
 		return err
@@ -150,6 +153,9 @@ func (r *Runtime) SessionRevealInFinder(ctx context.Context, sessionID, path str
 func (r *Runtime) SessionCheckoutRoot(ctx context.Context, sessionID string) (string, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
+	if r.engine == nil {
+		return "", r.noEngineLocked()
+	}
 	return sessionCheckoutRoot(ctx, r.engine, sessionID)
 }
 

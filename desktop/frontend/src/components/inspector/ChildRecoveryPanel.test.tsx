@@ -10,8 +10,8 @@ const reads = vi.hoisted(() => ({
   recoveryChildInspections: vi.fn(), recoveryChildInspection: vi.fn(), recoveryChildReadObservation: vi.fn(), recoveryChildDecision: vi.fn(),
 }));
 const writes = vi.hoisted(() => ({
-  recoveryChildInspect: vi.fn(), recoveryChildReview: vi.fn(), recoveryChildReconcile: vi.fn(),
-  recoveryChildAuthorize: vi.fn(), recoveryChildRecover: vi.fn(),
+  recoveryChildInspectCommand: vi.fn(), recoveryChildReviewCommand: vi.fn(), recoveryChildReconcileCommand: vi.fn(),
+  recoveryChildAuthorizeCommand: vi.fn(), recoveryChildRecoverCommand: vi.fn(),
 }));
 vi.mock("../../lib/bridge", () => ({ bridge: { ...reads, ...writes } }));
 
@@ -33,46 +33,80 @@ const record: RecoveryObservation = {
 async function openPanel() {
   render(<ChildRecoveryPanel generation={7} parentId="parent" childId="child" labels={labels} />);
   fireEvent.click(screen.getByText(labels.title));
-  return screen.findByText(labels.embedded);
+  return waitFor(() => expect(screen.getByRole("button", { name: labels.refresh })).toBeInTheDocument());
 }
 
 beforeEach(() => {
   vi.resetAllMocks();
   reads.recoveryChildCapabilityStatus.mockResolvedValue(capabilities);
-  reads.recoveryChildPlan.mockResolvedValue({ entries: [] });
+  reads.recoveryChildPlan.mockResolvedValue({ entries: [{ childId: "child", subject, reason: "candidate" }] });
+  reads.recoveryChildEffects.mockResolvedValue({ effects: [] });
+  reads.recoveryChildInspections.mockResolvedValue({ records: [] });
+    for (const command of Object.values(writes)) command.mockResolvedValue({ result: { ok: true }, receipt: { commandNamespace: "ns", commandId: "id", phase: "settled", outcome: "succeeded", durability: "durable" } });
 });
 
 describe("Child recovery", () => {
-  it("keeps all mutation actions separately visible and disabled, and never reissues a command", async () => {
+  it("keeps recovery actions separate and sends inspection identity from the selected effect", async () => {
+    const daemonCapabilities: RecoveryCapabilities = { transport: "daemon", commandNamespace: "gns_daemon", inspect: { ...status, supported: true, available: true, permitted: true }, review: { ...status, supported: true, available: true, permitted: true }, reconcile: { ...status, supported: true, available: true, permitted: true }, authorize: { ...status, supported: true, available: true, permitted: true }, recover: { ...status, supported: true, available: true, permitted: true } };
+    reads.recoveryChildCapabilityStatus.mockResolvedValue(daemonCapabilities);
+    reads.recoveryChildPlan.mockResolvedValue({ entries: [{ childId: "child", subject, reason: "candidate" }] });
+    reads.recoveryChildEffects.mockResolvedValue({ effects: [{ executionId: "effect-id", tool: "tool", current: { reviewSatisfied: false } }] });
     await openPanel();
-    for (const name of Object.values(labels.actions)) {
-      const button = screen.getByRole("button", { name });
-      expect(button).toBeDisabled();
-      expect(button).toHaveAccessibleDescription(new RegExp(labels.embedded));
-      fireEvent.click(button);
-    }
-    expect(screen.getByRole("button", { name: labels.actions.authorize })).toHaveAccessibleDescription(/Authorization not granted/);
-    expect(screen.getByRole("button", { name: labels.actions.recover })).toHaveAccessibleDescription(/requires local daemon host/);
+    fireEvent.click(await screen.findByRole("button", { name: labels.actions.inspect }));
+    await waitFor(() => expect(writes.recoveryChildInspectCommand).toHaveBeenCalledTimes(1));
+    expect(writes.recoveryChildInspectCommand.mock.calls[0][2]).toEqual({ ...subject, executionId: "effect-id" });
+    // The ref carries the namespace the daemon's handshake issued, never one the page made up.
+    expect(writes.recoveryChildInspectCommand.mock.calls[0][1]).toEqual({ commandNamespace: "gns_daemon", commandId: expect.stringMatching(/^recovery-inspect-/) });
+    expect(writes.recoveryChildReviewCommand).not.toHaveBeenCalled();
+    expect(writes.recoveryChildReconcileCommand).not.toHaveBeenCalled();
+    expect(writes.recoveryChildAuthorizeCommand).not.toHaveBeenCalled();
+    expect(writes.recoveryChildRecoverCommand).not.toHaveBeenCalled();
+  });
 
-    reads.recoveryChildDecision.mockRejectedValue(new Error("read unavailable"));
-    const lookup = screen.getByRole("form", { name: labels.decision });
-    fireEvent.change(within(lookup).getByLabelText(labels.namespace), { target: { value: "namespace" } });
-    fireEvent.change(within(lookup).getByLabelText(labels.commandId), { target: { value: "original-command" } });
-    fireEvent.submit(lookup);
-    expect(await screen.findByRole("alert")).toHaveTextContent("read unavailable");
-    expect(reads.recoveryChildDecision).toHaveBeenCalledExactlyOnceWith(7, "parent", "child", {
-      commandNamespace: "namespace", commandId: "original-command",
-    });
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: labels.refresh })));
-    expect(reads.recoveryChildDecision).toHaveBeenCalledTimes(1);
+  it("sends exact review, authorize and recover request fields after user selections", async () => {
+    const daemonCapabilities: RecoveryCapabilities = { transport: "daemon", commandNamespace: "gns_daemon", inspect: { ...status, supported: true, available: true, permitted: true }, review: { ...status, supported: true, available: true, permitted: true }, reconcile: { ...status, supported: true, available: true, permitted: true }, authorize: { ...status, supported: true, available: true, permitted: true }, recover: { ...status, supported: true, available: true, permitted: true } };
+    reads.recoveryChildCapabilityStatus.mockResolvedValue(daemonCapabilities);
+    reads.recoveryChildPlan.mockResolvedValue({ entries: [{ childId: "child", subject, reason: "candidate", confirmWorktreeDigest: "sha256:worktree" }] });
+    reads.recoveryChildEffects.mockResolvedValue({ effects: [{ executionId: "effect-id", tool: "tool", current: { reviewSatisfied: false } }] });
+    reads.recoveryChildInspections.mockResolvedValue({ records: [record] });
+    reads.recoveryChildInspection.mockResolvedValue({ record, current: { latestReviewId: null, reviewSatisfied: false } });
+    const authorizationRef = { commandNamespace: "auth-ns", commandId: "auth-id" };
+    writes.recoveryChildAuthorizeCommand.mockResolvedValue({ result: { authorization: authorizationRef }, receipt: null });
+    await openPanel();
+    const reviewOpen = await screen.findByRole("button", { name: labels.actions.review });
+    fireEvent.click(reviewOpen);
+    await waitFor(() => expect(screen.getByLabelText(labels.dispositionLabel)).toBeInTheDocument());
+    const disposition = screen.getByLabelText(labels.dispositionLabel);
+    fireEvent.change(disposition, { target: { value: "request_repair" } });
+    fireEvent.click(screen.getAllByRole("button", { name: labels.actions.review })[1]);
+    await waitFor(() => expect(writes.recoveryChildReviewCommand).toHaveBeenCalledTimes(1));
+    expect(writes.recoveryChildReviewCommand.mock.calls[0][2]).toEqual({ ...subject, executionId: "effect", inspectionId: "record", expectedEvidenceDigest: "sha256:evidence", expectedReviewId: null, disposition: "request_repair" });
+    fireEvent.click(screen.getByRole("button", { name: labels.actions.authorize }));
+    await waitFor(() => expect(writes.recoveryChildAuthorizeCommand).toHaveBeenCalledTimes(1));
+    expect(writes.recoveryChildAuthorizeCommand.mock.calls[0][2]).toEqual({ ...subject, action: "resume", confirmWorktreeDigest: "" });
+    await waitFor(() => expect(screen.getByRole("button", { name: labels.actions.recover })).toBeEnabled());
+    fireEvent.change(screen.getByLabelText(labels.recoveryActionLabel), { target: { value: "restart" } });
+    fireEvent.click(screen.getByRole("button", { name: labels.actions.recover }));
+    await waitFor(() => expect(writes.recoveryChildRecoverCommand).toHaveBeenCalledTimes(1));
+    expect(writes.recoveryChildRecoverCommand.mock.calls[0][2]).toEqual({ ...subject, action: "restart" });
+  });
+
+  it("offers no recovery write when the handshake gave no command namespace", async () => {
+    const granted = { ...status, supported: true, available: true, permitted: true };
+    reads.recoveryChildCapabilityStatus.mockResolvedValue({ transport: "daemon", inspect: granted, review: granted, reconcile: granted, authorize: granted, recover: granted });
+    reads.recoveryChildEffects.mockResolvedValue({ effects: [{ executionId: "effect-id", tool: "tool", current: { reviewSatisfied: false } }] });
+    await openPanel();
+    const inspect = await screen.findByRole("button", { name: labels.actions.inspect });
+    expect(inspect).toBeDisabled();
+    fireEvent.click(inspect);
     for (const command of Object.values(writes)) expect(command).not.toHaveBeenCalled();
   });
 
   it("follows parent plan pages, reads evidence with the Host's exact subject, and only reads a record on selection", async () => {
+    reads.recoveryChildCapabilityStatus.mockResolvedValue({ ...capabilities, transport: "embedded" });
+    reads.recoveryChildEffects.mockImplementation(async (_generation: number, _which: RecoverySubject, cursor: string) => cursor ? { effects: [{ executionId: "effect", tool: "example-tool", current: { reviewSatisfied: false } }] } : { effects: [], next: "next-effect" });
     reads.recoveryChildPlan.mockResolvedValueOnce({ entries: [], next: "next-plan" })
       .mockResolvedValueOnce({ entries: [{ childId: "child", subject, reason: "requires_inspection_or_repair", faultRecoveriesRemaining: 0 }] });
-    reads.recoveryChildEffects.mockResolvedValueOnce({ effects: [], next: "next-effect" })
-      .mockResolvedValueOnce({ effects: [{ executionId: "effect", tool: "example-tool", current: { reviewSatisfied: false } }] });
     reads.recoveryChildInspections.mockResolvedValue({ records: [record] });
     reads.recoveryChildInspection.mockResolvedValue({ record, current: { reviewSatisfied: true } });
     reads.recoveryChildReadObservation.mockResolvedValue({ observation: "unavailable", reason: "stale" });
@@ -101,6 +135,7 @@ describe("Child recovery", () => {
   // NEON-SUBWP2-N02: the panel resets itself; no parent key is needed when its props move on.
   it("starts over for another child, parent or generation passed as props, with no outer key", async () => {
     const other: RecoverySubject = { ...subject, scope: { ...subject.scope, sessionId: "other" } };
+    reads.recoveryChildCapabilityStatus.mockResolvedValue({ ...capabilities, transport: "embedded" });
     reads.recoveryChildPlan.mockImplementation(async (_generation: number, _parent: string) => ({
       entries: [{ childId: "child", subject, reason: "requires_inspection_or_repair" }, { childId: "other", subject: other, reason: "requires_inspection_or_repair" }],
     }));

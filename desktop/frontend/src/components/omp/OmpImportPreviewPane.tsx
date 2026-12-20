@@ -48,7 +48,7 @@ export function OmpImportPreviewPane({ preview, state, error, labels }: Props) {
     <section className="omp-preview" aria-label={labels.ompImportPreview}>
       <header className="omp-preview-head">
         <h3>{preview.goal || ompSessionTitle(source)}</h3>
-        <span className="omp-preview-path path" title={source.cwd}>{source.cwd}</span>
+        {source.cwd && <span className="omp-preview-path path" title={source.cwd}>{source.cwd}</span>}
         {source.imported && (
           <p className="omp-preview-imported">
             <Icon name="checkmark" size={13} />

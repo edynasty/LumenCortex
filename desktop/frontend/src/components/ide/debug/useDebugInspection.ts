@@ -7,6 +7,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { bridge } from "../../../lib/bridge";
+import { debugControlFor, debugControllerKey, debugStopEpoch } from "../../../lib/program-debug-types";
 import type { ProgramDebugFrame, ProgramDebugSession, ProgramDebugVariable, ProgramDebugView } from "../../../lib/program-debug-types";
 import { errorMessage } from "./debug-copy";
 
@@ -36,7 +37,8 @@ export type Inspection = {
   unsettled: boolean;
   error: string;
   /** The session's stopEpoch this content was read at; undefined before the first read. */
-  stop?: number;
+  stop?: number | string;
+  controller?: string;
   /** The thread the session stopped on: its top frame is the current line (DESIGN §3.10). */
   stoppedThread: number;
 };
@@ -50,7 +52,10 @@ export function useDebugInspection(host: string, session: ProgramDebugSession | 
   const retried = useRef(false);
   const id = session?.id ?? "";
   const readable = Boolean(session && session.state === "stopped" && session.owner === "human");
-  const control = session ? { sessionId: host, debugId: session.id, epoch: session.epoch } : undefined;
+  const controller = session ? debugControllerKey(session) : undefined;
+  const stop = debugStopEpoch(session);
+  const control = session ? debugControlFor(host, session) : undefined;
+  const actionable = readable && (!control?.target || (view.controller === controller && view.stop === stop && !view.frozen));
   const controlRef = useRef(control);
   controlRef.current = control;
 
@@ -70,17 +75,19 @@ export function useDebugInspection(host: string, session: ProgramDebugSession | 
     const at = ++serial.current;
     const target = controlRef.current;
     const current = () => at === serial.current;
-    const stop = session?.stopEpoch;
     setView((previous) => ({ ...previous, frozen: true, error: "" }));
     void (async () => {
       try {
         const threads = (await bridge.programDebugInspect(target, "threads", 0)).threads ?? [];
+        if (!current()) return;
         const threadId = session?.threadId || threads[0]?.id || 0;
         const stack = await bridge.programDebugInspect(target, "stackTrace", threadId, 0, FRAME_PAGE);
+        if (!current()) return;
         if (stack.stale) throw new StaleError();
         const frames = stack.stackFrames ?? [];
         const top = frames[0];
         const scopes = top ? await bridge.programDebugInspect(target, "scopes", top.id) : undefined;
+        if (!current()) return;
         if (scopes?.stale) throw new StaleError();
         const first = scopes?.scopes?.[0];
         const variables = first ? await bridge.programDebugInspect(target, "variables", first.variablesReference, 0, VARIABLE_PAGE) : undefined;
@@ -89,7 +96,7 @@ export function useDebugInspection(host: string, session: ProgramDebugSession | 
         setView({
           threads,
           frames: { [threadId]: frames },
-          moreFrames: { [threadId]: frames.length === FRAME_PAGE },
+          moreFrames: { [threadId]: moreFrames(stack, 0) },
           threadId,
           frameId: top?.id,
           scopes: scopes?.scopes ?? [],
@@ -100,12 +107,13 @@ export function useDebugInspection(host: string, session: ProgramDebugSession | 
           unsettled: false,
           error: "",
           stop,
+          controller,
           stoppedThread: threadId,
         });
         retried.current = false;
       } catch (cause) {
         if (!current()) return;
-        if (cause instanceof StaleError && !retried.current) {
+        if (!target.target && cause instanceof StaleError && !retried.current) {
           retried.current = true;
           setNonce((value) => value + 1);
           return;
@@ -114,8 +122,9 @@ export function useDebugInspection(host: string, session: ProgramDebugSession | 
         setView((previous) => cause instanceof StaleError ? { ...previous, unsettled: true } : { ...previous, error: errorMessage(cause) });
       }
     })();
-    // A new stop (stopEpoch), a new controller (epoch) or a request re-reads.
-  }, [readable, id, session?.stopEpoch, session?.epoch, session?.threadId, nonce]);
+    return () => { serial.current++; };
+    // A newly observed stop or control handoff reads its own references. Host refusals aren't retried.
+  }, [readable, host, stop, controller, session?.threadId, nonce]);
 
   const read = async <T,>(run: () => Promise<T>, apply: (value: T) => void, failed?: (message: string) => void) => {
     const at = serial.current;
@@ -131,13 +140,17 @@ export function useDebugInspection(host: string, session: ProgramDebugSession | 
 
   // A reference the person's read found stale: the stop is read again and the view says so (DESIGN §3.6).
   const readStopAgain = () => {
+    if (controlRef.current?.target) {
+      setView((previous) => ({ ...previous, unsettled: true }));
+      return;
+    }
     retried.current = true;
     setNonce((value) => value + 1);
   };
 
   const openFrame = (threadId: number, frameId: number) => {
     const target = controlRef.current;
-    if (!readable || !target) return;
+    if (!actionable || !target) return;
     void read(async () => {
       const scopes = await bridge.programDebugInspect(target, "scopes", frameId);
       const first = scopes.scopes?.[0];
@@ -161,7 +174,7 @@ export function useDebugInspection(host: string, session: ProgramDebugSession | 
 
   const openThread = (threadId: number, more = false) => {
     const target = controlRef.current;
-    if (!readable || !target) return;
+    if (!actionable || !target) return;
     const start = more ? view.frames[threadId]?.length ?? 0 : 0;
     void read(() => bridge.programDebugInspect(target, "stackTrace", threadId, start, FRAME_PAGE), (stack) => {
       if (stack.stale) {
@@ -172,7 +185,7 @@ export function useDebugInspection(host: string, session: ProgramDebugSession | 
       setView((previous) => ({
         ...previous,
         frames: { ...previous.frames, [threadId]: more ? [...(previous.frames[threadId] ?? []), ...page] : page },
-        moreFrames: { ...previous.moreFrames, [threadId]: page.length === FRAME_PAGE },
+        moreFrames: { ...previous.moreFrames, [threadId]: moreFrames(stack, start) },
       }));
     });
   };
@@ -184,7 +197,7 @@ export function useDebugInspection(host: string, session: ProgramDebugSession | 
       return;
     }
     setView((previous) => ({ ...previous, expanded: [...previous.expanded, reference] }));
-    if (view.variables[reference] || !readable || !target) return;
+    if (view.variables[reference] || !actionable || !target) return;
     setView((previous) => ({ ...previous, variables: { ...previous.variables, [reference]: "loading" } }));
     void read(() => bridge.programDebugInspect(target, "variables", reference, 0, VARIABLE_PAGE), (result) => {
       if (result.stale) {
@@ -199,7 +212,7 @@ export function useDebugInspection(host: string, session: ProgramDebugSession | 
   const moreVariables = (reference: number) => {
     const target = controlRef.current;
     const node = view.variables[reference];
-    if (!readable || !target || !node || node === "loading" || "error" in node) return;
+    if (!actionable || !target || !node || node === "loading" || "error" in node) return;
     const start = node.items.length;
     void read(() => bridge.programDebugInspect(target, "variables", reference, start, VARIABLE_PAGE), (result) => {
       if (result.stale) {
@@ -215,7 +228,12 @@ export function useDebugInspection(host: string, session: ProgramDebugSession | 
     });
   };
 
-  return { view, readable, openFrame, openThread, toggleVariable, moreVariables, reload: () => setNonce((value) => value + 1) };
+  return { view, readable: actionable, openFrame, openThread, toggleVariable, moreVariables, reload: () => setNonce((value) => value + 1) };
+}
+
+function moreFrames(result: ProgramDebugView, start: number): boolean {
+  const count = result.stackFrames?.length ?? 0;
+  return result.totalFrames === undefined ? count === FRAME_PAGE : count > 0 && start + count < result.totalFrames;
 }
 
 function page(result: ProgramDebugView): VariablePage {

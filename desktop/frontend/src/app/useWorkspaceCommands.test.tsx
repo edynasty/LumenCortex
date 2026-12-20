@@ -309,7 +309,9 @@ describe("the keymap's commands", () => {
     openTabs("a", "b", "c");
     const { result } = setup("", workbench.getState());
     // Spied after mount: mounting sets the native menu's language (a Desktop call, not Core's).
-    const calls = Object.keys(bridge).map((name) => vi.spyOn(bridge, name as keyof typeof bridge));
+    // Widened to a plain method table: spying the bridge's full union of keys exceeds TS's instantiation depth.
+    const methods: Record<string, (...args: never[]) => unknown> = bridge;
+    const calls = Object.keys(methods).map((name) => vi.spyOn(methods, name));
     try {
       expect(result.current.run("workbench.tab.close")).toBe(true);
       act(() => workbench.dispatch({ type: "activate", tabId: tabIdOf("a") }));

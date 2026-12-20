@@ -6,6 +6,8 @@ import { SegmentedControl } from "../primitives/SegmentedControl";
 import { DesktopSelect } from "../primitives/Select";
 import type { ExtensionsLabels } from "./extensions-types";
 import { MCPToolList } from "./MCPToolList";
+import { MCPConnectionFields } from "./MCPConnectionFields";
+import { daemonMCPFormProblem } from "./daemon-mcp-form";
 import type { MCPWorkspaceController } from "./useMCPWorkspaceController";
 import { DraftBar } from "../settings/DraftBar";
 
@@ -58,7 +60,11 @@ export function MCPWorkspacePanel({ workspace, labels, controller, trusted, trus
 
   const running = Boolean(selectedStatus?.running);
   const showEditor = Boolean(selectedId) || creating || configs.length > 0;
-  const invalid = !form.id.trim() ? labels.mcpIdRequired : !form.command.trim() ? labels.mcpCommandRequired : undefined;
+  const { daemon, daemonMutation, maskedConfig, scopedMaskedConfig, secretEdits, readConfigs } = controller;
+  const mcpCopy = labels.mcpDaemon;
+  const problem = daemon ? daemonMCPFormProblem(form, scopedMaskedConfig, secretEdits) : !form.command.trim() ? "commandRequired" : undefined;
+  const invalid = !form.id.trim() ? labels.mcpIdRequired : problem === "commandRequired" ? labels.mcpCommandRequired : problem && mcpCopy[problem];
+  const runtimeState = running ? labels.running : daemon && !selectedStatus ? mcpCopy.runtimeUnknown : labels.stopped;
 
   return (
     <>
@@ -73,13 +79,21 @@ export function MCPWorkspacePanel({ workspace, labels, controller, trusted, trus
           ]}
         />
         <span className="pane-hint">{scope === "global" ? labels.globalScopeHint : labels.projectScopeHint}</span>
+        {daemon && <Button variant="ghost" size="sm" disabled={busy} onClick={() => void readConfigs()}>{mcpCopy.readAgain}</Button>}
       </div>
+
+      {daemonMutation && (
+        <div className="pane-intro" role="status">
+          <strong>{mcpCopy.saved}</strong>
+          <p>{daemonMutation.reload.required ? mcpCopy.reloadRequired : mcpCopy.noReload}</p>
+        </div>
+      )}
 
       <div className="provider-layout">
         <ul className="provider-list">
           {configs.map((config) => {
             const status = statusById.get(config.id);
-            const isRunning = Boolean(status?.running && !config.disabled);
+            const isRunning = Boolean(status?.running && (daemon || !config.disabled));
             return (
               <li key={config.id}>
                 <button
@@ -92,7 +106,7 @@ export function MCPWorkspacePanel({ workspace, labels, controller, trusted, trus
                     {config.name || config.id}
                   </span>
                   <span className="provider-row-sub">
-                    {config.disabled ? labels.disabled : status?.running ? labels.running : labels.stopped}
+                    {isRunning ? labels.running : config.disabled ? labels.disabled : daemon && !status ? mcpCopy.runtimeUnknown : labels.stopped}
                     {" · "}
                     {(config.scope ?? (projectConfigs.some((item) => item.id === config.id) ? "project" : "global")) === "project"
                       ? labels.projectSource
@@ -137,7 +151,9 @@ export function MCPWorkspacePanel({ workspace, labels, controller, trusted, trus
               <div className="extensions-editor-id">
                 <strong>{selectedId || labels.addServer}</strong>
                 <span className="mono">
-                  {selectedId && inherited ? labels.inherited : labels.noAutoStart}
+                  {selectedId && inherited
+                    ? daemon && maskedConfig?.scope === "workspace" ? labels.projectSource : labels.inherited
+                    : labels.noAutoStart}
                 </span>
               </div>
               {selectedId && selectedScopedConfig && (
@@ -157,13 +173,14 @@ export function MCPWorkspacePanel({ workspace, labels, controller, trusted, trus
               )}
             </div>
 
+            {maskedConfig?.shadowed && <p className="pane-intro">{mcpCopy.shadowed}</p>}
             <div className="form-grid">
               <label className="field">
                 <span className="field-label">{labels.serverId}</span>
                 <input
                   className="input mono"
                   value={form.id}
-                  disabled={Boolean(selectedId)}
+                  disabled={Boolean(selectedId) || (daemon && busy)}
                   onChange={(event) => setForm((current) => ({ ...current, id: event.target.value }))}
                 />
               </label>
@@ -172,25 +189,11 @@ export function MCPWorkspacePanel({ workspace, labels, controller, trusted, trus
                 <input
                   className="input"
                   value={form.name}
+                  disabled={daemon && busy}
                   onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))}
                 />
               </label>
-              <label className="field span-2">
-                <span className="field-label">{labels.command}</span>
-                <input
-                  className="input mono"
-                  value={form.command}
-                  onChange={(event) => setForm((current) => ({ ...current, command: event.target.value }))}
-                />
-              </label>
-              <label className="field span-2">
-                <span className="field-label">{labels.args}</span>
-                <input
-                  className="input mono"
-                  value={form.argsText}
-                  onChange={(event) => setForm((current) => ({ ...current, argsText: event.target.value }))}
-                />
-              </label>
+              <MCPConnectionFields labels={labels} controller={controller} />
               <label className="field">
                 <span className="field-label">{labels.enabled}</span>
                 <button
@@ -199,6 +202,7 @@ export function MCPWorkspacePanel({ workspace, labels, controller, trusted, trus
                   role="switch"
                   aria-checked={!form.disabled}
                   aria-label={labels.enabled}
+                  disabled={daemon && busy}
                   onClick={() => setForm((current) => ({ ...current, disabled: !current.disabled }))}
                 >
                   <span />
@@ -210,6 +214,7 @@ export function MCPWorkspacePanel({ workspace, labels, controller, trusted, trus
                   ariaLabel={labels.protocol}
                   value={form.protocolMode}
                   placeholder={labels.legacy}
+                  disabled={daemon && busy}
                   options={[
                     { value: "legacy", label: labels.legacy },
                     { value: "modern", label: labels.modern },
@@ -228,8 +233,7 @@ export function MCPWorkspacePanel({ workspace, labels, controller, trusted, trus
                 dirty={dirty}
                 saving={busy}
                 invalid={invalid}
-                // Core stops a running instance when its entry is saved (Core internal/mcp/registry.go).
-                effect={running ? labels.effectMcpStopped : labels.effectMcpNextStart}
+                effect={daemon ? mcpCopy.saveEffect : running ? labels.effectMcpStopped : labels.effectMcpNextStart}
                 onSave={saveConfig}
                 onDiscard={discard}
                 pending={pending}
@@ -238,11 +242,11 @@ export function MCPWorkspacePanel({ workspace, labels, controller, trusted, trus
 
             {selectedId ? (
               <>
-                <h5 className="subhead">{running ? labels.running : labels.stopped}</h5>
+                <h5 className="subhead">{runtimeState}</h5>
                 <div className="extensions-runtime-row">
-                  <span className={`badge ${running ? "tone-ok" : ""} mono`}>
+                  {!daemon && <span className={`badge ${running ? "tone-ok" : ""} mono`}>
                     {selectedStatus?.protocolVersion || selectedConfig?.protocolMode || "legacy"}
-                  </span>
+                  </span>}
                   <span className="toolbar-spacer" />
                   {running && (
                     <Button
@@ -262,7 +266,7 @@ export function MCPWorkspacePanel({ workspace, labels, controller, trusted, trus
                     // A project server that was started while the workspace was trusted keeps running
                     // after trust is withdrawn, so Stop stays available; only Start is refused. Core starts
                     // the saved entry, so an unsaved switch in the form does not decide this.
-                    disabled={busy || (!running && (Boolean(selectedConfig?.disabled) || selectedBlocked))}
+                    disabled={busy || (!running && (Boolean(daemon ? configs.find((c) => c.id === selectedId)?.disabled : selectedConfig?.disabled) || selectedBlocked))}
                     title={!running && selectedBlocked ? labels.trustRequired : undefined}
                     onClick={() => void toggleServer()}
                   >
@@ -290,8 +294,10 @@ export function MCPWorkspacePanel({ workspace, labels, controller, trusted, trus
                 )}
 
                 <dl className="extensions-stats">
-                  <div><dt>{labels.pid}</dt><dd className="mono">{selectedStatus?.pid || "—"}</dd></div>
-                  <div><dt>{labels.pending}</dt><dd className="mono">{selectedStatus?.pendingRequests ?? 0}</dd></div>
+                  {!daemon && <>
+                    <div><dt>{labels.pid}</dt><dd className="mono">{selectedStatus?.pid || "—"}</dd></div>
+                    <div><dt>{labels.pending}</dt><dd className="mono">{selectedStatus?.pendingRequests ?? 0}</dd></div>
+                  </>}
                   <div><dt>{labels.tools}</dt><dd className="mono">{selectedStatus?.tools ?? 0}</dd></div>
                 </dl>
 
@@ -307,6 +313,7 @@ export function MCPWorkspacePanel({ workspace, labels, controller, trusted, trus
                   tools={selectedTools}
                   overrides={selectedOverrides}
                   scope={selectedScope}
+                  daemon={daemon}
                   trusted={trusted}
                   busy={busy}
                   onSetPermission={(toolName, permission) => void setToolPermission(toolName, permission)}
@@ -330,12 +337,8 @@ export function MCPWorkspacePanel({ workspace, labels, controller, trusted, trus
         onOpenChange={setDeleteOpen}
         footer={
           <>
-            <Button variant="secondary" size="sm" onClick={() => setDeleteOpen(false)}>
-              {labels.cancel}
-            </Button>
-            <Button variant="danger" size="sm" disabled={busy} onClick={() => void deleteConfig()}>
-              {labels.delete}
-            </Button>
+            <Button variant="secondary" size="sm" onClick={() => setDeleteOpen(false)}>{labels.cancel}</Button>
+            <Button variant="danger" size="sm" disabled={busy} onClick={() => void deleteConfig()}>{labels.delete}</Button>
           </>
         }
       />

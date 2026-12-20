@@ -9,6 +9,8 @@ import { ExtensionsWorkspace, type ExtensionsTab } from "./ExtensionsWorkspace";
 
 const mocks = vi.hoisted(() => ({
   mcpConfigsScope: vi.fn(),
+  mcpConfigScopeView: vi.fn(),
+  applyMCPConfigChange: vi.fn(),
   mcpStatuses: vi.fn(),
   mcpTools: vi.fn(),
   saveMCPConfigScope: vi.fn(),
@@ -45,6 +47,7 @@ const labels = {
   effectMcpStopped: copy.en.effectMcpStopped,
   mcpIdRequired: copy.en.mcpIdRequired,
   mcpCommandRequired: copy.en.mcpCommandRequired,
+  mcpDaemon: copy.en.mcpDaemon,
   skillIdRequired: copy.en.skillIdRequired,
   skillContentRequired: copy.en.skillContentRequired,
   delete: "Delete",
@@ -182,6 +185,8 @@ describe("ExtensionsWorkspace", () => {
     draftStore.reset();
     for (const mock of Object.values(mocks)) mock.mockReset();
     configureScopes();
+    // The Embedded session: no daemon MCP records.
+    mocks.mcpConfigScopeView.mockResolvedValue(null);
     mocks.mcpStatuses.mockResolvedValue([]);
     mocks.mcpTools.mockResolvedValue([]);
     mocks.saveMCPConfigScope.mockResolvedValue(undefined);

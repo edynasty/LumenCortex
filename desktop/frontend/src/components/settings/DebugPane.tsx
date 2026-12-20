@@ -21,25 +21,40 @@ export function DebugPane({ labels, where, onReopenProject, onError }: {
   onReopenProject?: () => void;
   onError: (message: string) => void;
 }) {
-  const discover = useDebugDiscovery();
+  const localDiscover = useDebugDiscovery();
   const opens = useProjectOpens();
   const [host, setHost] = useState<ProgramDebugHost | null>(null);
   const [saving, setSaving] = useState(false);
+  const [refresh, setRefresh] = useState(0);
+  const request = useRef(0);
   const report = useRef(onError);
   report.current = onError;
 
   useEffect(() => {
-    let disposed = false;
-    bridge.programDebugHost().then((next) => { if (!disposed) setHost(next); }, (cause) => { if (!disposed) report.current(String(cause)); });
-    return () => { disposed = true; };
-  }, [discover, opens, where.workspace]);
+    const id = ++request.current;
+    bridge.programDebugHost().then(
+      (next) => { if (id === request.current) setHost(next); },
+      (cause) => { if (id === request.current) report.current(String(cause)); },
+    );
+    return () => { request.current++; };
+  }, [localDiscover, opens, where.workspace, refresh]);
 
+  const discover = host?.revision !== undefined ? host.discover : localDiscover;
   const toggle = async () => {
+    const id = request.current;
     setSaving(true);
     try {
-      await bridge.setProgramDebugDiscovery(!discover);
+      if (host?.revision !== undefined) {
+        const next = await bridge.setDaemonProgramDebugDiscovery(!discover, host.revision);
+        if (id === request.current) setHost(next);
+        else setRefresh((value) => value + 1);
+      } else {
+        await bridge.setProgramDebugDiscovery(!discover);
+      }
     } catch (cause) {
       onError(String(cause));
+      // Refresh the shown preference without resending the refused mutation.
+      if (host?.revision !== undefined) setRefresh((value) => value + 1);
     } finally {
       setSaving(false);
     }
@@ -102,6 +117,7 @@ export function DebugPane({ labels, where, onReopenProject, onError }: {
             ))}
           </ul>
         )}
+        {host?.discoveryFailed ? <p className="pane-hint" role="status">{labels.settingsDebugDiscoveryFailed}</p> : null}
         <p className="pane-hint">{labels.settingsDebugPathNote}</p>
       </section>
     </div>

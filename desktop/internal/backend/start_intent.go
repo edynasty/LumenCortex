@@ -16,8 +16,7 @@ import (
 // Ordinary Start and Continue go through execution.startIntent (DT-04 CR-09, MIGRATED_HOST). Every
 // call is one user intent with one command id; RequiredCapabilities names execution.intent.refusal.v1,
 // which only adds typed refusal details (it grants nothing). A refusal is the answer: nothing falls back
-// to the supervisor. A Start carrying a Debug intent is dispatched before any Host call to the trusted
-// Embedded supervisor (P4_DEFERRED_DEBUG_START, DT-D17 option I), unchanged.
+// to the supervisor. Debug starts use debug.agent.start in daemon mode and retain the Embedded path.
 
 // StartOutcome is a Start the Host admitted. Phase and Outcome are the receipt's ("admitted", or
 // "settled" with its outcome and settlement); Phase "embedded" is the Debug pre-dispatch. Session is the
@@ -92,7 +91,14 @@ func (r *Runtime) startAgent(ctx context.Context, sessionID, input string, cfg A
 		return StartOutcome{}, ErrInvalidPolicy
 	}
 	if cfg.Debug != nil {
-		return r.startDebugEmbedded(ctx, sessionID, input, cfg)
+		// r.daemonRequested is fixed at New. The Embedded path takes r.mu itself: holding the read lock across
+		// it would nest RLock, which deadlocks once an OpenWorkspace writer queues in between.
+		if !r.daemonRequested {
+			return r.startDebugEmbedded(ctx, sessionID, input, cfg)
+		}
+		r.mu.RLock()
+		defer r.mu.RUnlock()
+		return r.startDebugDaemonLocked(ctx, sessionID, input, cfg)
 	}
 	req, err := startIntentRequest(sessionID, input, cfg)
 	if err != nil {
@@ -270,8 +276,9 @@ func (r *Runtime) startDebugEmbedded(ctx context.Context, sessionID, input strin
 	r.mu.RLock()
 	supervisor := r.supervisor
 	if supervisor == nil {
+		err := r.noEngineLocked()
 		r.mu.RUnlock()
-		return StartOutcome{}, ErrNoWorkspace
+		return StartOutcome{}, err
 	}
 	_, err := supervisor.Start(ctx, sessionID, agentOptionsFor(cfg, mergeToolDenylists(cfg.ToolDenylist), input))
 	r.mu.RUnlock()

@@ -41,7 +41,7 @@ func (r *Runtime) EffectivePrompt(ctx context.Context, req EffectivePromptReques
 	engine := r.engine
 	r.mu.RUnlock()
 	if engine == nil {
-		return EffectivePrompt{}, ErrNoWorkspace
+		return EffectivePrompt{}, r.noEngine()
 	}
 	return engine.EffectivePrompt(ctx, lcx.EffectivePromptRequest{
 		SessionID:   req.SessionID,

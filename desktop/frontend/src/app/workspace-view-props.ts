@@ -2,6 +2,7 @@
 import type { FormEvent, Ref } from "react";
 import type { InspectorTab } from "../components/inspector/inspector-types";
 import type { OmpImportSheet } from "./hooks/useWorkspaceController";
+import type { LSPDiagnosticState } from "./hooks/useLSPController";
 import type { SidebarGroup } from "../components/sidebar/Sidebar";
 import type { WorktreeCleanupTarget } from "../components/worktree/WorktreeCleanupDialog";
 import type { AppCopy, Locale } from "../lib/i18n/app-copy";
@@ -66,6 +67,8 @@ export type WorkspaceViewProps = WorkspacePagesInput & {
   lspStatus: LSPWorkspaceStatus;
   lspDiagnosticPath: string;
   lspDiagnostics: LSPDiagnostic[];
+  /** What the last diagnostics read established (DESK-W3 LSP): not running, not published, stale or clean. */
+  lspDiagnosticsState?: LSPDiagnosticState;
   busy: boolean;
   worktreeCleanupTarget: WorktreeCleanupTarget | null;
   error: string;

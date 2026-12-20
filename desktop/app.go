@@ -201,7 +201,9 @@ func (a *App) OpenWorkspace(path string) (backend.WorkspaceState, error) {
 	// a Hub stream or PTY already registered on the newly published workspace B MUST survive, while
 	// every Hub stream and PTY owned by the departing workspace A is closed cleanly.
 	a.stopHubStreamBefore(newOwner.Generation)
-	if state.Workspace != prevOwner.Workspace && a.terminals != nil {
+	// In the daemon session the generation also moves when the same project is attached again under
+	// a new daemon instance; CloseOwnedBefore there only drops observers (the daemon keeps the PTYs).
+	if (state.Workspace != prevOwner.Workspace || a.backend.InDaemonSession()) && a.terminals != nil {
 		a.terminals.CloseOwnedBefore(newOwner.Generation)
 	}
 	a.startEventForwarderFor(newOwner.Generation)
@@ -559,10 +561,6 @@ func (a *App) StopLSP(sessionID string) error {
 
 func (a *App) GetLSPStatus(sessionID string) ([]backend.LSPServerStatus, error) {
 	return a.backend.LSPStatus(context.Background(), sessionID)
-}
-
-func (a *App) GetLSPDiagnostics(sessionID, path string) ([]backend.LSPDiagnostic, error) {
-	return a.backend.LSPDiagnostics(context.Background(), sessionID, path)
 }
 
 func (a *App) GetMCPConfigs() ([]backend.MCPConfig, error) {
