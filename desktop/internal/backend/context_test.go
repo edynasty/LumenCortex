@@ -63,7 +63,7 @@ func TestCreateSessionWithContextPersistsRelativeHints(t *testing.T) {
 	if _, err := r.OpenWorkspace(context.Background(), root); err != nil {
 		t.Fatal(err)
 	}
-	session, err := r.CreateSessionWithContext(context.Background(), "fix the bug", []string{file})
+	session, err := r.CreateSessionWithRuntime(context.Background(), "fix the bug", []string{file}, RuntimeLocal, "HEAD")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +82,7 @@ func TestCreateSessionWithContextPersistsRelativeHints(t *testing.T) {
 		t.Fatalf("metadata=%#v", metadata)
 	}
 
-	messages, err := r.RecentMessages(context.Background(), session.ID, 10)
+	messages, err := recentRows(context.Background(), r, session.ID, 10)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -67,10 +67,10 @@ func hubArgs(t *testing.T, args HubArgs) json.RawMessage {
 	return raw
 }
 
-// hubEvents collects the durable events a session recorded, keyed by cursor.
+// hubEvents collects the durable events a session recorded, keyed by cursor, from Core's store.
 func hubEvents(t *testing.T, r *Runtime, sessionID string) []Event {
 	t.Helper()
-	page, err := r.QueryRuntimeEvents(context.Background(), RuntimeEventQuery{SessionID: sessionID, Limit: 1000})
+	page, err := r.engine.QueryRuntimeEvents(context.Background(), RuntimeEventQuery{SessionID: sessionID, Limit: 1000})
 	if err != nil {
 		t.Fatal(err)
 	}

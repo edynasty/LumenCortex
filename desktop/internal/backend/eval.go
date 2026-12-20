@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -33,6 +34,10 @@ type EvalConfig struct {
 	// environment rather than from discovery.
 	PythonExplicit     bool `json:"pythonExplicit"`
 	JavaScriptExplicit bool `json:"javascriptExplicit"`
+	// Daemon reports that the daemon answered: Python and JavaScript are then empty (the executables
+	// stay the daemon's), and Runtimes lists what the daemon resolved.
+	Daemon   bool               `json:"daemon,omitempty"`
+	Runtimes []ExecutionRuntime `json:"runtimes,omitempty"`
 }
 
 // EvalOptions resolves explicit host opt-in and preserves Core's nil/off contract.
@@ -54,6 +59,15 @@ func EvalOptions() (*lcx.EvalOptions, error) {
 		options.RequireCallerIsolation = true
 	}
 	return options, nil
+}
+
+// EvalConfig reports the execution configuration of the session: the daemon's own opt-in in the
+// daemon session, this process's environment in the Embedded one.
+func (r *Runtime) EvalConfig(ctx context.Context) (EvalConfig, error) {
+	if r.daemonRequested {
+		return r.daemonEvalConfig(ctx)
+	}
+	return EvalConfiguration(), nil
 }
 
 // EvalConfiguration reports the resolved host configuration for the UI.

@@ -9,9 +9,6 @@ import (
 )
 
 type RuntimeEventQuery = lcx.RuntimeEventQuery
-type RuntimeEventPage = lcx.RuntimeEventPage
-type RunSnapshot = lcx.RunSnapshot
-type WorkerTree = lcx.WorkerTree
 
 // RuntimeEventDetails is what the timeline's detail shows for one stored event: the arguments and the
 // result Core resolves from the run's transcript, and how much of them it has. ContentStatus is
@@ -24,37 +21,6 @@ type RuntimeEventDetails struct {
 	ArgumentsBytes int             `json:"argumentsBytes,omitempty"`
 	ResultBytes    int             `json:"resultBytes,omitempty"`
 	ContentOmitted bool            `json:"contentOmitted,omitempty"`
-}
-
-func (r *Runtime) QueryRuntimeEvents(ctx context.Context, q RuntimeEventQuery) (RuntimeEventPage, error) {
-	engine, err := r.currentEngine()
-	if err != nil {
-		return RuntimeEventPage{}, err
-	}
-	return engine.QueryRuntimeEvents(ctx, q)
-}
-func (r *Runtime) GetRunSnapshot(ctx context.Context, sessionID string) (RunSnapshot, error) {
-	engine, err := r.currentEngine()
-	if err != nil {
-		return RunSnapshot{}, err
-	}
-	return engine.GetRunSnapshot(ctx, sessionID)
-}
-func (r *Runtime) GetWorkerTree(ctx context.Context, sessionID string) (WorkerTree, error) {
-	r.mu.RLock()
-	supervisor := r.supervisor
-	r.mu.RUnlock()
-	if supervisor == nil {
-		return WorkerTree{}, r.noEngine()
-	}
-	return supervisor.GetWorkerTree(ctx, sessionID)
-}
-func (r *Runtime) GetExecutionTimeline(ctx context.Context, q RuntimeEventQuery) (RuntimeEventPage, error) {
-	engine, err := r.currentEngine()
-	if err != nil {
-		return RuntimeEventPage{}, err
-	}
-	return engine.GetExecutionTimeline(ctx, q)
 }
 
 // GetRuntimeEventDetails reads one event's detail through the Host (DT-04c, events.detail).

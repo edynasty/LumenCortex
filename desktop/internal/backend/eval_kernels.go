@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/edynasty/LumenCortex/evalapi"
+	"github.com/edynasty/LumenCortex/hostapi"
 	lcx "github.com/edynasty/LumenCortex/runtime"
 )
 
@@ -42,7 +43,7 @@ type EvalKernel struct {
 	LastError       string                  `json:"lastError,omitempty"`
 	Label           string                  `json:"label,omitempty"`
 	Workspace       string                  `json:"workspace,omitempty"`
-	Budget          evalapi.Budget          `json:"budget"`
+	Budget          *evalapi.Budget         `json:"budget,omitempty"`
 	Enforcement     evalapi.EnforcementView `json:"enforcement"`
 	Interrupt       *evalapi.Capability     `json:"interrupt,omitempty"`
 	LeaseUntil      string                  `json:"leaseUntil,omitempty"`
@@ -89,9 +90,14 @@ type EvalKernelResult struct {
 	Usage          evalapi.Usage      `json:"usage"`
 	Limit          string             `json:"limit,omitempty"`
 	Enforcement    string             `json:"enforcement,omitempty"`
-	StartedAt      string             `json:"startedAt"`
-	CompletedAt    string             `json:"completedAt"`
+	StartedAt      string             `json:"startedAt,omitempty"`
+	CompletedAt    string             `json:"completedAt,omitempty"`
+	// OutputOmitted reports that the daemon left output out of its answer for size.
+	OutputOmitted bool `json:"outputOmitted,omitempty"`
 }
+
+// evalConsoleCell is the cell id of a kernel-panel execution: it is not a notebook cell.
+const evalConsoleCell = "kernel-console"
 
 var (
 	// ErrUnknownEvalControl is a control action this adapter does not forward.
@@ -107,7 +113,7 @@ func evalKernel(session evalapi.Session, interrupts map[string]*evalapi.Capabili
 		ID: session.ID, RuntimeID: session.RuntimeID, Language: session.Language,
 		State: session.State, Alive: session.Alive(), Generation: session.Generation,
 		ActiveRequestID: session.ActiveRequestID, LastError: session.LastError, Label: session.Label,
-		Workspace: session.Workspace, Budget: session.Budget, Enforcement: session.Enforcement,
+		Workspace: session.Workspace, Budget: &session.Budget, Enforcement: session.Enforcement,
 		Interrupt:  interrupts[session.RuntimeID],
 		LeaseUntil: rfc3339(session.LeaseUntil), CreatedAt: rfc3339(session.CreatedAt), UpdatedAt: rfc3339(session.UpdatedAt),
 	}
@@ -139,6 +145,9 @@ func rfc3339(at time.Time) string {
 
 // EvalKernels lists the session's kernels with their live state and enforcement.
 func (r *Runtime) EvalKernels(ctx context.Context, sessionID string) ([]EvalKernel, error) {
+	if r.daemonRequested {
+		return r.daemonEvalKernels(ctx, sessionID)
+	}
 	e, err := r.currentEngine()
 	if err != nil {
 		return nil, err
@@ -161,6 +170,9 @@ func (r *Runtime) EvalKernels(ctx context.Context, sessionID string) ([]EvalKern
 // CreateEvalKernel creates a persistent Python ("python") or JavaScript ("javascript") kernel for
 // the session.
 func (r *Runtime) CreateEvalKernel(ctx context.Context, sessionID, runtimeID string) (EvalKernel, error) {
+	if r.daemonRequested {
+		return r.daemonCreateEvalKernel(ctx, sessionID, runtimeID)
+	}
 	e, err := r.currentEngine()
 	if err != nil {
 		return EvalKernel{}, err
@@ -179,13 +191,18 @@ func (r *Runtime) CreateEvalKernel(ctx context.Context, sessionID, runtimeID str
 // ExecuteEvalKernel runs one cell on the kernel and returns its output, status, usage and — when a
 // bound stopped it — the limit and how that limit was enforced. Inputs are session artifacts Core
 // materializes into the kernel workspace.
-func (r *Runtime) ExecuteEvalKernel(ctx context.Context, sessionID, kernelID string, code string, inputs []EvalKernelInput) (EvalKernelResult, error) {
+// generation, when not 0, is the kernel generation the caller read: the daemon session refuses the
+// cell on a kernel that restarted since. The Embedded session does not bind it.
+func (r *Runtime) ExecuteEvalKernel(ctx context.Context, sessionID, kernelID string, code string, inputs []EvalKernelInput, generation uint64) (EvalKernelResult, error) {
+	if r.daemonRequested {
+		return r.daemonExecuteEvalKernel(ctx, sessionID, kernelID, code, inputs, generation)
+	}
 	e, err := r.currentEngine()
 	if err != nil {
 		return EvalKernelResult{}, err
 	}
 	result, err := e.ExecuteEval(ctx, sessionID, evalapi.Request{
-		SessionID: kernelID, CellID: "kernel-console", Code: code, Inputs: inputs,
+		SessionID: kernelID, CellID: evalConsoleCell, Code: code, Inputs: inputs,
 	})
 	if err != nil {
 		return EvalKernelResult{}, err
@@ -209,6 +226,9 @@ func evalKernelResult(result evalapi.Result) EvalKernelResult {
 // InspectEvalKernel lists the names and types the kernel holds without evaluating code. Names limits
 // the result to those names; limit bounds the entries (Core defaults to 100, caps at 1000).
 func (r *Runtime) InspectEvalKernel(ctx context.Context, sessionID, kernelID string, names []string, limit int) (EvalKernelInspection, error) {
+	if r.daemonRequested {
+		return r.daemonInspectEvalKernel(ctx, sessionID, kernelID, names, limit)
+	}
 	e, err := r.currentEngine()
 	if err != nil {
 		return EvalKernelInspection{}, err
@@ -231,6 +251,9 @@ func (r *Runtime) InspectEvalKernel(ctx context.Context, sessionID, kernelID str
 // RestartEvalKernel replaces the kernel process: live state is discarded, the kernel's workspace
 // files are kept, and the generation advances. This adapter reports the kernel that remains.
 func (r *Runtime) RestartEvalKernel(ctx context.Context, sessionID, kernelID string) (EvalKernel, error) {
+	if r.daemonRequested {
+		return r.daemonRestartEvalKernel(ctx, sessionID, kernelID)
+	}
 	if err := r.EvalKernelControl(ctx, sessionID, kernelID, "restart"); err != nil {
 		return EvalKernel{}, err
 	}
@@ -241,6 +264,9 @@ func (r *Runtime) RestartEvalKernel(ctx context.Context, sessionID, kernelID str
 // workspace - those a cell wrote and the inputs Core materialized - are removed, and the generation
 // advances.
 func (r *Runtime) ResetEvalKernel(ctx context.Context, sessionID, kernelID string) (EvalKernel, error) {
+	if r.daemonRequested {
+		return r.daemonResetEvalKernel(ctx, sessionID, kernelID)
+	}
 	if err := r.EvalKernelControl(ctx, sessionID, kernelID, "reset"); err != nil {
 		return EvalKernel{}, err
 	}
@@ -267,6 +293,9 @@ func (r *Runtime) EvalKernelControl(ctx context.Context, sessionID, kernelID, ac
 // InterruptEvalKernel interrupts exactly the target request the caller names; a late interrupt whose
 // target already finished reports that and never stops the cell running now.
 func (r *Runtime) InterruptEvalKernel(ctx context.Context, sessionID, kernelID, requestID string, generation uint64) (EvalKernelInterruptOutcome, error) {
+	if r.daemonRequested {
+		return r.daemonInterruptEvalKernel(ctx, sessionID, kernelID, requestID, generation)
+	}
 	e, err := r.currentEngine()
 	if err != nil {
 		return EvalKernelInterruptOutcome{}, err
@@ -276,6 +305,10 @@ func (r *Runtime) InterruptEvalKernel(ctx context.Context, sessionID, kernelID, 
 
 // CloseEvalKernel closes one kernel; the next execution creates a new one.
 func (r *Runtime) CloseEvalKernel(ctx context.Context, sessionID, kernelID string) error {
+	if r.daemonRequested {
+		_, err := r.daemonEvalKernelLifecycle(ctx, sessionID, kernelID, hostapi.KernelActionClose)
+		return err
+	}
 	e, err := r.currentEngine()
 	if err != nil {
 		return err
@@ -286,6 +319,9 @@ func (r *Runtime) CloseEvalKernel(ctx context.Context, sessionID, kernelID strin
 // ProcessCensus lists the supervised child processes of the session (kernels, adapters, jobs,
 // hooks), with the enforcement actually applied. It is Core's own registry, not a scan of the host.
 func (r *Runtime) ProcessCensus(ctx context.Context, sessionID string) ([]ProcessInfo, error) {
+	if r.daemonRequested {
+		return r.daemonProcessCensus(ctx, sessionID)
+	}
 	e, err := r.currentEngine()
 	if err != nil {
 		return nil, err

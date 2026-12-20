@@ -41,11 +41,6 @@ func secondsToDuration(seconds float64) time.Duration {
 	}
 	return wait
 }
-func (a *App) QueryRuntimeEvents(q backend.RuntimeEventQuery) (backend.RuntimeEventPage, error) {
-	ctx, cancel := a.inspectionContext()
-	defer cancel()
-	return a.backend.QueryRuntimeEvents(ctx, q)
-}
 
 // HostEventsHistoryRefusal is a history read this Desktop refused, in the Host contract's own shape
 // (hostapi.Error): the stable Code, the Retry class that code owns, a human Message, and the Host's
@@ -129,22 +124,6 @@ func (a *App) ResumeRuntimeEvents(q backend.RuntimeEventSearchQuery) (RuntimeEve
 type RuntimeEventSearchResult struct {
 	backend.RuntimeEventSearchPage
 	Refusal *HostEventsHistoryRefusal `json:"refusal,omitempty"`
-}
-
-func (a *App) GetRunSnapshot(sessionID string) (backend.RunSnapshot, error) {
-	ctx, cancel := a.inspectionContext()
-	defer cancel()
-	return a.backend.GetRunSnapshot(ctx, sessionID)
-}
-func (a *App) GetWorkerTree(sessionID string) (backend.WorkerTree, error) {
-	ctx, cancel := a.inspectionContext()
-	defer cancel()
-	return a.backend.GetWorkerTree(ctx, sessionID)
-}
-func (a *App) GetExecutionTimeline(q backend.RuntimeEventQuery) (backend.RuntimeEventPage, error) {
-	ctx, cancel := a.inspectionContext()
-	defer cancel()
-	return a.backend.GetExecutionTimeline(ctx, q)
 }
 
 func (a *App) GetRuntimeEventDetails(sessionID, eventID string) (backend.RuntimeEventDetails, error) {

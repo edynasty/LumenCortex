@@ -361,7 +361,7 @@ func TestBorrowerAndDependentsThroughDesktop(t *testing.T) {
 	if r.isActive(t, child) {
 		t.Fatal("owned child survived parent completion")
 	}
-	before, err := r.RecentMessages(ctx, child, 50)
+	before, err := recentRows(ctx, r, child, 50)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -371,7 +371,7 @@ func TestBorrowerAndDependentsThroughDesktop(t *testing.T) {
 	if r.isActive(t, child) {
 		t.Fatal("a refused child start left a run")
 	}
-	if after, err := r.RecentMessages(ctx, child, 50); err != nil || len(after) != len(before) {
+	if after, err := recentRows(ctx, r, child, 50); err != nil || len(after) != len(before) {
 		t.Fatalf("a refused child start wrote to the transcript: %d -> %d rows, err=%v", len(before), len(after), err)
 	}
 	childRuntime, err := r.InspectSessionWorktree(ctx, child)
@@ -392,7 +392,7 @@ func TestBorrowerAndDependentsThroughDesktop(t *testing.T) {
 		if _, err := r.GetSession(ctx, id); !isHostCode(err, hostapi.CodeNotFound) {
 			t.Fatalf("deleted session row %s: %v", id, err)
 		}
-		if messages, err := r.RecentMessages(ctx, id, 50); len(messages) != 0 {
+		if messages, err := recentRows(ctx, r, id, 50); len(messages) != 0 {
 			t.Fatalf("deleted transcript still readable: %d rows, err=%v", len(messages), err)
 		}
 		if history, err := r.EventsHistory(ctx, id, "", 50); len(history.Events) != 0 {

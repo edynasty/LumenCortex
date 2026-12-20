@@ -40,18 +40,12 @@ func legacyMCPScope(scope string) string {
 	return scope
 }
 
-func (r *Runtime) mcpDaemonHost() (*hostAdapter, daemonAttachment, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	return r.daemonHostLocked()
-}
-
 // MCPConfigScopeView returns nil only in Embedded, where the pane uses the unchanged bindings.
 func (r *Runtime) MCPConfigScopeView(ctx context.Context, scope string) (*DaemonMCPScopeView, error) {
 	if !r.daemonRequested {
 		return nil, nil
 	}
-	h, att, err := r.mcpDaemonHost()
+	h, att, err := r.daemonHost()
 	if err != nil {
 		return nil, err
 	}
@@ -76,7 +70,7 @@ func (r *Runtime) MCPConfigScopeView(ctx context.Context, scope string) (*Daemon
 }
 
 func (r *Runtime) ApplyMCPConfigChange(ctx context.Context, change DaemonMCPChange) (hostapi.MCPConfigRecordMutationResult, error) {
-	h, att, err := r.mcpDaemonHost()
+	h, att, err := r.daemonHost()
 	if err != nil {
 		return hostapi.MCPConfigRecordMutationResult{}, err
 	}
@@ -125,7 +119,7 @@ func mcpPatchHasRedaction(p *hostapi.MCPConfigRecordPatch) bool {
 }
 
 func (r *Runtime) daemonMCPLegacyChange(ctx context.Context, scope, id string, cfg *MCPConfig) error {
-	h, att, err := r.mcpDaemonHost()
+	h, att, err := r.daemonHost()
 	if err != nil {
 		return err
 	}
@@ -283,7 +277,7 @@ func legacyMCPLiveStatus(v hostapi.MCPLiveStatusView) MCPStatus {
 }
 
 func (r *Runtime) daemonMCPStart(ctx context.Context, sessionID, serverID string) (MCPStatus, error) {
-	h, att, err := r.mcpDaemonHost()
+	h, att, err := r.daemonHost()
 	if err != nil {
 		return MCPStatus{}, err
 	}
@@ -294,7 +288,7 @@ func (r *Runtime) daemonMCPStart(ctx context.Context, sessionID, serverID string
 }
 
 func (r *Runtime) daemonMCPStop(ctx context.Context, sessionID, serverID string) error {
-	h, att, err := r.mcpDaemonHost()
+	h, att, err := r.daemonHost()
 	if err != nil {
 		return err
 	}
@@ -305,7 +299,7 @@ func (r *Runtime) daemonMCPStop(ctx context.Context, sessionID, serverID string)
 }
 
 func (r *Runtime) daemonMCPStatuses(ctx context.Context, sessionID string) ([]MCPStatus, error) {
-	h, att, err := r.mcpDaemonHost()
+	h, att, err := r.daemonHost()
 	if err != nil {
 		return nil, err
 	}
@@ -323,7 +317,7 @@ func (r *Runtime) daemonMCPStatuses(ctx context.Context, sessionID string) ([]MC
 }
 
 func (r *Runtime) daemonMCPTools(ctx context.Context, sessionID string) ([]MCPAgentTool, error) {
-	h, att, err := r.mcpDaemonHost()
+	h, att, err := r.daemonHost()
 	if err != nil {
 		return nil, err
 	}
@@ -356,7 +350,7 @@ func mcpModelToolPart(name string, limit int) string {
 }
 
 func (r *Runtime) daemonMCPRefreshTools(ctx context.Context, sessionID, serverID string) error {
-	h, att, err := r.mcpDaemonHost()
+	h, att, err := r.daemonHost()
 	if err != nil {
 		return err
 	}

@@ -53,8 +53,7 @@ func (f *daemonFixture) credentialConfigured(t *testing.T, name string) bool {
 	return false
 }
 
-// testProvider is one provider entry with settings (Core panics in config.get on a provider without
-// settings, CORE-GAP-W3-01).
+// testProvider is one provider entry with settings pointing at an unreachable local base URL.
 func testProvider(name string, settings map[string]any) map[string]any {
 	if settings == nil {
 		settings = map[string]any{}
@@ -154,9 +153,11 @@ func TestDaemonCredentialWritesOnRefusedPatchLeaveNoOrphanOrLoss(t *testing.T) {
 	}
 }
 
-// NEON-W3S1-02: a configuration with a literal header (shown as [redacted]) is never written back.
-// Every write refuses before the store or the file is touched; a reference header is written.
-func TestDaemonRefusesWritingRedactedHeadersBack(t *testing.T) {
+// NEON-W3S1-02 against the Core 1.7 daemon: a configuration with a literal provider header (shown as
+// "[redacted]") is written back through every Desktop save and the stored literal survives on disk;
+// a "[redacted]" marker for a header with no stored value is refused and changes nothing.
+func TestDaemonRedactedHeadersRoundTripAndForgedMarkerRefused(t *testing.T) {
+	const marker = "[redacted]"
 	f := newDaemonFixture(t)
 	f.open(t)
 	f.trust(t)
@@ -170,48 +171,108 @@ func TestDaemonRefusesWritingRedactedHeadersBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	const headerSecret = "real-header-secret-r2"
-	file["providers"] = map[string]any{"hdrprov": testProvider("Header Provider", map[string]any{"headers": map[string]any{"X-Custom-Auth": headerSecret}})}
+	file["providers"] = map[string]any{"hdrprov": testProvider("Header Provider", map[string]any{"headers": map[string]any{"X-Custom-Auth": headerSecret, "X-Empty": ""}})}
 	writeJSONFile(t, gpath, file)
-	seeded := readFileString(t, gpath)
+	literalKept := func(step string) {
+		t.Helper()
+		var disk config.File
+		if err := json.Unmarshal([]byte(readFileString(t, gpath)), &disk); err != nil {
+			t.Fatal(err)
+		}
+		headers := disk.Providers["hdrprov"].Settings.Headers
+		if headers["X-Custom-Auth"] != headerSecret || headers["X-Empty"] != "" || len(headers) != 2 {
+			t.Fatalf("%s: headers on disk %v", step, headers)
+		}
+	}
 
 	state, err := f.r.ConfigState()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.r.SaveConcurrency(state.GlobalDigest, AgentConcurrency{MaxAgents: 3, MaxChildrenPerParent: 2}); !isHostCode(err, hostapi.CodePreconditionFailed) {
-		t.Fatalf("SaveConcurrency = %v, want PRECONDITION_FAILED", err)
+	if _, err := f.r.SaveConcurrency(state.GlobalDigest, AgentConcurrency{MaxAgents: 3, MaxChildrenPerParent: 2}); err != nil {
+		t.Fatalf("SaveConcurrency with a literal header: %v", err)
+	}
+	literalKept("SaveConcurrency")
+	if limits := readFileString(t, gpath); !strings.Contains(limits, `"maxAgents": 3`) && !strings.Contains(limits, `"maxAgents":3`) {
+		t.Fatalf("concurrency not saved: %s", limits)
 	}
 	doc, err := f.r.ProviderCatalogScope("global")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.r.SaveProviderCatalogScope("global", doc); !isHostCode(err, hostapi.CodePreconditionFailed) {
-		t.Fatalf("SaveProviderCatalogScope = %v, want PRECONDITION_FAILED", err)
+	if _, err := f.r.SaveProviderCatalogScope("global", doc); err != nil {
+		t.Fatalf("SaveProviderCatalogScope with a literal header: %v", err)
 	}
-	if _, err := f.r.SaveProviderCredential("global", "hdrprov", "stored-key"); !isHostCode(err, hostapi.CodePreconditionFailed) {
-		t.Fatalf("SaveProviderCredential = %v, want PRECONDITION_FAILED", err)
+	literalKept("SaveProviderCatalogScope")
+	if _, err := f.r.SaveProviderCredential("global", "hdrprov", "stored-key"); err != nil {
+		t.Fatalf("SaveProviderCredential with a literal header: %v", err)
 	}
-	if _, err := f.r.SaveProviderCredential("global", "hdrprov", "{env:HDR_KEY}"); !isHostCode(err, hostapi.CodePreconditionFailed) {
-		t.Fatalf("SaveProviderCredential(env) = %v, want PRECONDITION_FAILED", err)
-	}
-	if f.credentialConfigured(t, credentialName("global", "hdrprov")) {
-		t.Fatal("a key was stored for a refused write")
-	}
-	if readFileString(t, gpath) != seeded {
-		t.Fatal("the global file changed")
+	literalKept("SaveProviderCredential")
+	if !f.credentialConfigured(t, credentialName("global", "hdrprov")) {
+		t.Fatal("the stored key is missing")
 	}
 
-	file["providers"] = map[string]any{"hdrprov": testProvider("Header Provider", map[string]any{"headers": map[string]any{"X-Custom-Auth": "{env:HDR_AUTH}"}})}
-	writeJSONFile(t, gpath, file)
-	state, err = f.r.ConfigState()
+	// A marker the daemon did not issue: X-Forged has no stored value in this scope.
+	_, view, err := f.r.daemonConfigView(t.Context(), f.r.currentWorkspace())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.r.SaveConcurrency(state.GlobalDigest, AgentConcurrency{MaxAgents: 3, MaxChildrenPerParent: 2}); err != nil {
-		t.Fatalf("SaveConcurrency with a reference header: %v", err)
+	var forged config.File
+	if err := json.Unmarshal(view.GlobalDocument, &forged); err != nil {
+		t.Fatal(err)
 	}
-	if disk := readFileString(t, gpath); !strings.Contains(disk, "{env:HDR_AUTH}") || strings.Contains(disk, redactedConfigValue) {
-		t.Fatalf("global file after the save: %s", disk)
+	if got := forged.Providers["hdrprov"].Settings.Headers["X-Custom-Auth"]; got != marker {
+		t.Fatalf("config.get shows the literal header as %q", got)
+	}
+	forged.Providers["hdrprov"].Settings.Headers["X-Forged"] = marker
+	raw, err := json.Marshal(forged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := readFileString(t, gpath)
+	if _, err := f.r.daemonPatchDocument(t.Context(), "global", view.GlobalDigest, raw); !isHostCode(err, hostapi.CodeInvalidArgument) {
+		t.Fatalf("forged marker = %v, want INVALID_ARGUMENT", err)
+	}
+	if readFileString(t, gpath) != before {
+		t.Fatal("a refused forged marker changed the global file")
+	}
+	if strings.Contains(before, marker) {
+		t.Fatalf("a marker reached the file: %s", before)
+	}
+}
+
+// CORE-GAP-W3-01 against the Core 1.7 daemon: config.get answers for a provider without settings,
+// and the daemon keeps serving afterwards.
+func TestDaemonConfigGetProviderWithoutSettings(t *testing.T) {
+	f := newDaemonFixture(t)
+	f.open(t)
+	f.trust(t) // writes the global file this test then edits
+	gdir, err := config.GlobalDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	gpath := filepath.Join(gdir, config.FileName)
+	var file map[string]any
+	if err := json.Unmarshal([]byte(readFileString(t, gpath)), &file); err != nil {
+		t.Fatal(err)
+	}
+	file["providers"] = map[string]any{"bare": map[string]any{
+		"name": "Bare", "package": config.PackageOpenAICompatible,
+		"models": map[string]any{"m": map[string]any{"name": "M", "modelID": "m"}},
+	}}
+	writeJSONFile(t, gpath, file)
+	doc, err := f.r.ProviderCatalogScope("global")
+	if err != nil {
+		t.Fatalf("config.get with a provider without settings: %v", err)
+	}
+	if _, ok := doc.Catalog.Providers["bare"]; !ok {
+		t.Fatalf("provider missing from the catalog: %+v", doc.Catalog)
+	}
+	if _, err := f.control(t).DaemonHealth(t.Context()); err != nil {
+		t.Fatalf("daemon after config.get: %v", err)
+	}
+	if _, err := f.r.ConfigState(); err != nil {
+		t.Fatalf("second config.get: %v", err)
 	}
 }
 

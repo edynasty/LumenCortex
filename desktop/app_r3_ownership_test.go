@@ -227,4 +227,3 @@ func TestR3A5_LateSubscribeAfterStopDoesNotRegisterOrDisturbNewOwner(t *testing.
 		t.Fatalf("active stream/gen corrupted: stream=%d (want %d), gen=%d (want %d)", activeStream, streamB, activeGen, a.backend.Generation())
 	}
 }
-

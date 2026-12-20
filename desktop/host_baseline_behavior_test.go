@@ -182,12 +182,12 @@ func errorKind(t *testing.T, session backend.Session) string {
 
 func messageText(t *testing.T, app *App, sessionID string) string {
 	t.Helper()
-	messages, err := app.RecentMessages(sessionID, 50)
+	page, err := app.MessagePage(sessionID, 0, 50)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var all strings.Builder
-	for _, message := range messages {
+	for _, message := range page.Messages {
 		all.Write(message.JSON)
 		all.WriteByte('\n')
 	}
@@ -212,12 +212,12 @@ func settledCount(page *pageEvents) int {
 // the user's own message.
 func assistantText(t *testing.T, app *App, sessionID string) string {
 	t.Helper()
-	messages, err := app.RecentMessages(sessionID, 50)
+	page, err := app.MessagePage(sessionID, 0, 50)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var all strings.Builder
-	for _, message := range messages {
+	for _, message := range page.Messages {
 		if message.Role == "assistant" {
 			all.Write(message.JSON)
 			all.WriteByte('\n')

@@ -61,14 +61,14 @@ func TestEvalPythonKernelLifecycle(t *testing.T) {
 		t.Fatalf("kernel without its budget: %+v", kernel.Budget)
 	}
 
-	first, err := r.ExecuteEvalKernel(ctx, sessionID, kernel.ID, "x = 41", nil)
+	first, err := r.ExecuteEvalKernel(ctx, sessionID, kernel.ID, "x = 41", nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if first.Status != "completed" || first.StateStatus != "ok" || first.Lost {
 		t.Fatalf("first cell = %+v", first)
 	}
-	second, err := r.ExecuteEvalKernel(ctx, sessionID, kernel.ID, "x += 1\nprint(x)", nil)
+	second, err := r.ExecuteEvalKernel(ctx, sessionID, kernel.ID, "x += 1\nprint(x)", nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +98,7 @@ func TestEvalPythonKernelLifecycle(t *testing.T) {
 	}
 
 	// A file the kernel wrote survives a restart (which replaces the process) and a reset.
-	if _, err = r.ExecuteEvalKernel(ctx, sessionID, kernel.ID, `open("keep.txt", "w").write("kept")`, nil); err != nil {
+	if _, err = r.ExecuteEvalKernel(ctx, sessionID, kernel.ID, `open("keep.txt", "w").write("kept")`, nil, 0); err != nil {
 		t.Fatal(err)
 	}
 
@@ -118,7 +118,7 @@ func TestEvalPythonKernelLifecycle(t *testing.T) {
 			t.Fatalf("restart kept live state: %+v", afterRestart.Entries)
 		}
 	}
-	kept, err := r.ExecuteEvalKernel(ctx, sessionID, kernel.ID, `print(open("keep.txt").read())`, nil)
+	kept, err := r.ExecuteEvalKernel(ctx, sessionID, kernel.ID, `print(open("keep.txt").read())`, nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +127,7 @@ func TestEvalPythonKernelLifecycle(t *testing.T) {
 	}
 
 	// Reset is restart plus a workspace wipe: it advances the generation and the file is gone.
-	if _, err = r.ExecuteEvalKernel(ctx, sessionID, kernel.ID, "y = 5", nil); err != nil {
+	if _, err = r.ExecuteEvalKernel(ctx, sessionID, kernel.ID, "y = 5", nil, 0); err != nil {
 		t.Fatal(err)
 	}
 	reset, err := r.ResetEvalKernel(ctx, sessionID, kernel.ID)
@@ -146,7 +146,7 @@ func TestEvalPythonKernelLifecycle(t *testing.T) {
 			t.Fatalf("reset kept live state: %+v", afterReset.Entries)
 		}
 	}
-	wiped, err := r.ExecuteEvalKernel(ctx, sessionID, kernel.ID, `print(open("keep.txt").read())`, nil)
+	wiped, err := r.ExecuteEvalKernel(ctx, sessionID, kernel.ID, `print(open("keep.txt").read())`, nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +263,7 @@ func TestEvalInterruptStopsOnlyTheTargetExecution(t *testing.T) {
 	}
 	done := make(chan outcome, 1)
 	go func() {
-		result, err := r.ExecuteEvalKernel(ctx, sessionID, kernel.ID, "import time\ntime.sleep(30)\nprint('never')", nil)
+		result, err := r.ExecuteEvalKernel(ctx, sessionID, kernel.ID, "import time\ntime.sleep(30)\nprint('never')", nil, 0)
 		done <- outcome{result: result, err: err}
 	}()
 
@@ -325,7 +325,7 @@ func TestEvalLostWorkerIsReported(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lost, err := r.ExecuteEvalKernel(ctx, sessionID, kernel.ID, "import os\nos._exit(3)", nil)
+	lost, err := r.ExecuteEvalKernel(ctx, sessionID, kernel.ID, "import os\nos._exit(3)", nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -336,7 +336,7 @@ func TestEvalLostWorkerIsReported(t *testing.T) {
 		t.Fatalf("a dead worker reported a completed cell: %+v", lost)
 	}
 	// The next cell starts a fresh generation, so the kernel remains usable.
-	recovered, err := r.ExecuteEvalKernel(ctx, sessionID, kernel.ID, "print('alive')", nil)
+	recovered, err := r.ExecuteEvalKernel(ctx, sessionID, kernel.ID, "print('alive')", nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -360,10 +360,10 @@ func TestEvalJavaScriptKernelPersistsAcrossCalls(t *testing.T) {
 	if kernel.Language != "javascript" {
 		t.Fatalf("kernel language = %q", kernel.Language)
 	}
-	if _, err = r.ExecuteEvalKernel(ctx, sessionID, kernel.ID, "var counter = 7", nil); err != nil {
+	if _, err = r.ExecuteEvalKernel(ctx, sessionID, kernel.ID, "var counter = 7", nil, 0); err != nil {
 		t.Fatal(err)
 	}
-	printed, err := r.ExecuteEvalKernel(ctx, sessionID, kernel.ID, "console.log(counter + 1)", nil)
+	printed, err := r.ExecuteEvalKernel(ctx, sessionID, kernel.ID, "console.log(counter + 1)", nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

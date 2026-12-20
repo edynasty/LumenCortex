@@ -695,14 +695,6 @@ export type RuntimeEvent = {
   data?: Record<string, unknown>;
 };
 
-export type RuntimeEventQuery = {
-  sessionId: string; runId?: string; workerId?: string; taskId?: string;
-  type?: string; search?: string; after: number; limit?: number;
-};
-export type RuntimeEventPage = {
-  events: RuntimeEvent[]; cursor: number; highWatermark: number;
-  prunedThrough: number; hasMore: boolean;
-};
 /**
  * One event as the Host delivers it (events.history, the Hub stream). `cursor` is opaque: it is only ever
  * handed back to the Host. `data` is absent with its size when the Host left it out for its size.
@@ -778,11 +770,6 @@ export type SessionVerification = {
  * not know. `truncated`: Core listed only the first runs, and the others were not asked to stop.
  */
 export type StopOutcome = { requested: string[]; elsewhere: string[]; changed: string[]; unknown: string[]; truncated: boolean };
-export type RunSnapshot = {
-  session: Session; runId?: string; active: boolean; capturedAt: string; cursor: number;
-  events: { published: number; dropped: number; persistenceFailures: number };
-};
-export type WorkerTree = { root: SubagentNode; capturedAt: string; maxDepth: number; maxNodes: number };
 // One stored event's detail through the Host (events.detail). An argument or result over the Host's
 // detail bound is left out with its size (contentOmitted); "unavailable" is a status Core did not name.
 export type RuntimeEventDetails = {
@@ -1712,6 +1699,9 @@ export type EvalConfig = {
   javascript: string;
   pythonExplicit: boolean;
   javascriptExplicit: boolean;
+  // The daemon answered: the executables stay its own and runtimes lists what it resolved.
+  daemon?: boolean;
+  runtimes?: ExecutionRuntimeInfo[];
 };
 
 // DESK-W3 MCP

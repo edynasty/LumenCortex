@@ -10,13 +10,7 @@ export type WriteLease = {
   expires: string;
 };
 
-export type WriteLeaseRequest = { root?: string; path: string; holder: string; prefix?: boolean; ttlSeconds?: number };
 export type ReleaseWriteLeaseRequest = { sessionId: string; leaseId: string };
-
-// EditSnapshot is what the host verified about editing: the live lease count Core answered. There is no
-// workspace-wide "diff available" flag: Core's diff needs a revision it still holds for one path, so the
-// call reports its own refusal (unknown_rev) instead of a flag the host never checked.
-export type EditSnapshot = { leaseCount: number };
 
 // One live edit.committed or edit.conflict event.
 // committed: path, oldRev, newRev, actor, runId, tool, created, deleted.

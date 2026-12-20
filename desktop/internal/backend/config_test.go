@@ -838,7 +838,7 @@ func TestBridgeResultsCarryNoCredentialsAcrossARun(t *testing.T) {
 	saved, _ := r.SaveProviderCatalogScope("global", doc)
 	models, _ := r.DiscoverProviderModels("test")
 	current, _ := r.GetSession(ctx, session.ID)
-	messages, _ := r.RecentMessages(ctx, session.ID, 50)
+	messages, _ := recentRows(ctx, r, session.ID, 50)
 	workspaceState, _ := r.State(ctx)
 	for name, value := range map[string]any{
 		"ConfigState": state, "ProviderCatalogDocument": doc, "saved": saved,

@@ -385,7 +385,8 @@ func TestHostEventsHistoryIsCoresHistory(t *testing.T) {
 	for i := range 5 {
 		attach(t, r, session.ID, fmt.Sprintf("h-%d", i))
 	}
-	core, err := r.QueryRuntimeEvents(context.Background(), RuntimeEventQuery{SessionID: session.ID, Limit: 1000})
+	// The oracle is Core's own store read through the Engine, independent of the Host path under test.
+	core, err := r.engine.QueryRuntimeEvents(context.Background(), RuntimeEventQuery{SessionID: session.ID, Limit: 1000})
 	if err != nil {
 		t.Fatal(err)
 	}

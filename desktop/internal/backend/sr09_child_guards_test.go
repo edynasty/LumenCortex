@@ -8,9 +8,9 @@ import (
 )
 
 // SR-09: Desktop must unify child execution entry guards across backend and UI:
-// - ControlHub(retry) and ControlHub(start) on a real child session must be refused up front with
-//   code "child_requires_parent" (zero side effects, zero additional model calls).
-// - Parent-initiated StartProposedTask and child CancelSubtree remain fully functional.
+//   - ControlHub(retry) and ControlHub(start) on a real child session must be refused up front with
+//     code "child_requires_parent" (zero side effects, zero additional model calls).
+//   - Parent-initiated StartProposedTask and child CancelSubtree remain fully functional.
 func TestSR09_ControlHubRefusesDirectChildRetryAndStart(t *testing.T) {
 	workspace := setupGitWorkspace(t)
 	provider := &taskProvider{}

@@ -26,12 +26,15 @@ func (a *App) CreateEvalKernel(sessionID, runtimeID string) (backend.EvalKernel,
 // ActiveRequestID) or when the workspace closes. A call deadline shorter than that budget would have
 // Core kill the worker under a legitimate cell and lose the kernel state, so the call runs under the
 // app's lifetime only.
-func (a *App) ExecuteEvalKernel(sessionID, kernelID, code string, inputs []backend.EvalKernelInput) (backend.EvalKernelResult, error) {
+//
+// generation is the kernel generation the panel read; the daemon session refuses the cell on a kernel
+// that restarted since (0 binds none).
+func (a *App) ExecuteEvalKernel(sessionID, kernelID, code string, inputs []backend.EvalKernelInput, generation float64) (backend.EvalKernelResult, error) {
 	ctx := a.ctx
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return a.backend.ExecuteEvalKernel(ctx, sessionID, kernelID, code, inputs)
+	return a.backend.ExecuteEvalKernel(ctx, sessionID, kernelID, code, inputs, uint64(generation))
 }
 
 func (a *App) InspectEvalKernel(sessionID, kernelID string, names []string, limit int) (backend.EvalKernelInspection, error) {

@@ -12,7 +12,6 @@ import (
 // runtime events they are, and the page projects them.
 
 type WriteLease = lcx.WriteLease
-type WriteLeaseRequest = lcx.WriteLeaseRequest
 
 // WriteLeases lists the active leases of the workspace, expired ones already dropped.
 func (r *Runtime) WriteLeases(ctx context.Context) ([]WriteLease, error) {
@@ -28,16 +27,6 @@ func (r *Runtime) WriteLeases(ctx context.Context) ([]WriteLease, error) {
 		leases = []WriteLease{}
 	}
 	return leases, nil
-}
-
-// AcquireWriteLease takes or renews a lease for a holder; another holder's overlapping lease is a
-// conflict naming that holder.
-func (r *Runtime) AcquireWriteLease(ctx context.Context, req WriteLeaseRequest) (WriteLease, error) {
-	e, err := r.currentEngine()
-	if err != nil {
-		return WriteLease{}, err
-	}
-	return e.AcquireWriteLease(ctx, req)
 }
 
 // ReleaseWriteLeaseRequest names the lease issued by the Host and its checkout scope.
@@ -85,24 +74,4 @@ func (r *Runtime) EditDiff(ctx context.Context, path, beforeRev, afterRev string
 	}
 	view, err := h.client.WP8FilesEditDiff(ctx, hostapi.WP8FilesEditDiffRequest{Scope: h.client.Workspace(), Path: path, BeforeRev: beforeRev, AfterRev: afterRev})
 	return view.Patch, err
-}
-
-// EditSnapshot reports what this host verified about editing: the live lease count Core answered.
-//
-// It carries no "diff available" flag. Core's diff needs a revision it still holds for one path, and
-// Core exposes no workspace-wide capability query, so any such flag would be an assertion the adapter
-// never checked (HB-03). A diff call reports its own refusal instead: Core's unknown_rev means the
-// bounded history no longer holds that revision, and the panel shows it.
-type EditSnapshot struct {
-	// LeaseCount is the number of live write leases; the list itself is WriteLeases.
-	LeaseCount int `json:"leaseCount"`
-}
-
-// EditSnapshot reads the live lease count from Core.
-func (r *Runtime) EditSnapshot(ctx context.Context) (EditSnapshot, error) {
-	leases, err := r.WriteLeases(ctx)
-	if err != nil {
-		return EditSnapshot{}, err
-	}
-	return EditSnapshot{LeaseCount: len(leases)}, nil
 }

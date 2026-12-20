@@ -20,22 +20,6 @@
       ]
     },
     {
-      "method": "AcquireWriteLease",
-      "params": [
-        "core/runtime.WriteLeaseRequest"
-      ],
-      "results": [
-        "core/internal/editing.Lease",
-        "error"
-      ],
-      "domain": "workspace",
-      "target": "host",
-      "coreTypes": [
-        "core/internal/editing.Lease",
-        "core/runtime.WriteLeaseRequest"
-      ]
-    },
-    {
       "method": "AddExecutionCell",
       "params": [
         "string",
@@ -125,21 +109,6 @@
       "domain": "execution",
       "target": "host",
       "coreTypes": []
-    },
-    {
-      "method": "AttachProgramDebug",
-      "params": [
-        "desktop/backend.ProgramDebugControl"
-      ],
-      "results": [
-        "desktop/backend.ProgramDebugSnapshot",
-        "error"
-      ],
-      "domain": "debug",
-      "target": "host",
-      "coreTypes": [
-        "core/internal/debugger.Snapshot"
-      ]
     },
     {
       "method": "CancelSubtree",
@@ -294,21 +263,6 @@
       ]
     },
     {
-      "method": "ControlProgramDebug",
-      "params": [
-        "desktop/backend.ProgramDebugControl"
-      ],
-      "results": [
-        "desktop/backend.ProgramDebugSnapshot",
-        "error"
-      ],
-      "domain": "debug",
-      "target": "host",
-      "coreTypes": [
-        "core/internal/debugger.Snapshot"
-      ]
-    },
-    {
       "method": "CreateEvalKernel",
       "params": [
         "string",
@@ -348,20 +302,6 @@
       "method": "CreateSession",
       "params": [
         "string"
-      ],
-      "results": [
-        "desktop/backend.Session",
-        "error"
-      ],
-      "domain": "session",
-      "target": "host",
-      "coreTypes": []
-    },
-    {
-      "method": "CreateSessionWithContext",
-      "params": [
-        "string",
-        "[]string"
       ],
       "results": [
         "desktop/backend.Session",
@@ -430,18 +370,6 @@
         "error"
       ],
       "domain": "execution",
-      "target": "host",
-      "coreTypes": []
-    },
-    {
-      "method": "DeleteMCPConfig",
-      "params": [
-        "string"
-      ],
-      "results": [
-        "error"
-      ],
-      "domain": "configuration",
       "target": "host",
       "coreTypes": []
     },
@@ -701,7 +629,8 @@
         "string",
         "string",
         "string",
-        "[]core/evalapi.Input"
+        "[]core/evalapi.Input",
+        "float64"
       ],
       "results": [
         "desktop/backend.EvalKernelResult",
@@ -999,17 +928,6 @@
       "coreTypes": []
     },
     {
-      "method": "GetEditSnapshot",
-      "params": [],
-      "results": [
-        "desktop/backend.EditSnapshot",
-        "error"
-      ],
-      "domain": "workspace",
-      "target": "host",
-      "coreTypes": []
-    },
-    {
       "method": "GetEffectivePrompt",
       "params": [
         "desktop/backend.EffectivePromptRequest"
@@ -1032,11 +950,14 @@
       "method": "GetEvalConfig",
       "params": [],
       "results": [
-        "desktop/backend.EvalConfig"
+        "desktop/backend.EvalConfig",
+        "error"
       ],
       "domain": "configuration",
       "target": "host",
-      "coreTypes": []
+      "coreTypes": [
+        "core/runtime.ExecutionRuntime"
+      ]
     },
     {
       "method": "GetEventsHistory",
@@ -1052,23 +973,6 @@
       "domain": "events",
       "target": "host",
       "coreTypes": []
-    },
-    {
-      "method": "GetExecutionTimeline",
-      "params": [
-        "core/internal/session.RuntimeEventQuery"
-      ],
-      "results": [
-        "core/internal/session.RuntimeEventPage",
-        "error"
-      ],
-      "domain": "events",
-      "target": "host",
-      "coreTypes": [
-        "core/internal/session.RuntimeEventPage",
-        "core/internal/session.RuntimeEventQuery",
-        "core/pluginapi.Event"
-      ]
     },
     {
       "method": "GetFileRevision",
@@ -1151,23 +1055,6 @@
       "domain": "workspace",
       "target": "host",
       "coreTypes": []
-    },
-    {
-      "method": "GetMCPConfigs",
-      "params": [],
-      "results": [
-        "[]core/internal/mcp.Config",
-        "error"
-      ],
-      "domain": "configuration",
-      "target": "host",
-      "coreTypes": [
-        "core/internal/mcp.Config",
-        "core/internal/mcp.ProtocolMode",
-        "core/internal/mcp.SessionBinding",
-        "core/internal/mcp.ToolConfig",
-        "core/internal/mcp.Transport"
-      ]
     },
     {
       "method": "GetMCPConfigsScope",
@@ -1299,23 +1186,6 @@
       "domain": "configuration",
       "target": "host",
       "coreTypes": []
-    },
-    {
-      "method": "GetRunSnapshot",
-      "params": [
-        "string"
-      ],
-      "results": [
-        "core/runtime.RunSnapshot",
-        "error"
-      ],
-      "domain": "events",
-      "target": "host",
-      "coreTypes": [
-        "core/runtime.EventStats",
-        "core/runtime.RunSnapshot",
-        "core/runtime.SessionInfo"
-      ]
     },
     {
       "method": "GetRuntimeEventDetails",
@@ -1527,29 +1397,6 @@
       "target": "host",
       "coreTypes": [
         "core/internal/session.WorkerMessage"
-      ]
-    },
-    {
-      "method": "GetWorkerTree",
-      "params": [
-        "string"
-      ],
-      "results": [
-        "core/runtime.WorkerTree",
-        "error"
-      ],
-      "domain": "agent",
-      "target": "host",
-      "coreTypes": [
-        "core/internal/taskstate.DeliveryFileEvidence",
-        "core/internal/taskstate.DeliveryIssue",
-        "core/internal/taskstate.DeliveryResult",
-        "core/internal/taskstate.DeliverySnapshot",
-        "core/internal/verify.ReviewFinding",
-        "core/runtime.ReviewView",
-        "core/runtime.SessionRuntime",
-        "core/runtime.SubagentNode",
-        "core/runtime.WorkerTree"
       ]
     },
     {
@@ -2153,23 +2000,6 @@
       ]
     },
     {
-      "method": "QueryRuntimeEvents",
-      "params": [
-        "core/internal/session.RuntimeEventQuery"
-      ],
-      "results": [
-        "core/internal/session.RuntimeEventPage",
-        "error"
-      ],
-      "domain": "events",
-      "target": "host",
-      "coreTypes": [
-        "core/internal/session.RuntimeEventPage",
-        "core/internal/session.RuntimeEventQuery",
-        "core/pluginapi.Event"
-      ]
-    },
-    {
       "method": "ReadProgramDebugOutput",
       "params": [
         "desktop/backend.ProgramDebugControl",
@@ -2199,22 +2029,6 @@
       "target": "host",
       "coreTypes": [
         "core/runtime.WorkspaceFile"
-      ]
-    },
-    {
-      "method": "RecentMessages",
-      "params": [
-        "string",
-        "int"
-      ],
-      "results": [
-        "[]core/runtime.Message",
-        "error"
-      ],
-      "domain": "session",
-      "target": "host",
-      "coreTypes": [
-        "core/runtime.Message"
       ]
     },
     {
@@ -2831,43 +2645,6 @@
         "core/config.ModelInfo",
         "core/config.ModelRef",
         "core/config.Warning"
-      ]
-    },
-    {
-      "method": "SaveExecutionNotebook",
-      "params": [
-        "string",
-        "string",
-        "core/internal/ipynb.Document",
-        "int64"
-      ],
-      "results": [
-        "core/runtime.ExecutionNotebook",
-        "error"
-      ],
-      "domain": "execution",
-      "target": "host",
-      "coreTypes": [
-        "core/internal/ipynb.Document",
-        "core/runtime.ExecutionNotebook"
-      ]
-    },
-    {
-      "method": "SaveMCPConfig",
-      "params": [
-        "core/internal/mcp.Config"
-      ],
-      "results": [
-        "error"
-      ],
-      "domain": "configuration",
-      "target": "host",
-      "coreTypes": [
-        "core/internal/mcp.Config",
-        "core/internal/mcp.ProtocolMode",
-        "core/internal/mcp.SessionBinding",
-        "core/internal/mcp.ToolConfig",
-        "core/internal/mcp.Transport"
       ]
     },
     {
@@ -5285,29 +5062,6 @@
         "pausedAt time.Time"
       ]
     },
-    "core/internal/session.RuntimeEventPage": {
-      "kind": "struct",
-      "fields": [
-        "events []core/pluginapi.Event",
-        "cursor uint64",
-        "prunedThrough uint64",
-        "highWatermark uint64",
-        "hasMore bool"
-      ]
-    },
-    "core/internal/session.RuntimeEventQuery": {
-      "kind": "struct",
-      "fields": [
-        "sessionId string",
-        "runId string ,omitempty",
-        "workerId string ,omitempty",
-        "taskId string ,omitempty",
-        "type string ,omitempty",
-        "search string ,omitempty",
-        "after uint64",
-        "limit int ,omitempty"
-      ]
-    },
     "core/internal/session.TaskLease": {
       "kind": "struct",
       "fields": [
@@ -5920,14 +5674,6 @@
         "warnings []string ,omitempty"
       ]
     },
-    "core/runtime.EventStats": {
-      "kind": "struct",
-      "fields": [
-        "published uint64",
-        "dropped uint64",
-        "persistenceFailures uint64"
-      ]
-    },
     "core/runtime.ExecutionKernel": {
       "kind": "struct",
       "fields": [
@@ -6135,16 +5881,6 @@
         "outputTruncated bool"
       ]
     },
-    "core/runtime.Message": {
-      "kind": "struct",
-      "fields": [
-        "sessionId string",
-        "seq int64",
-        "role string",
-        "json encoding/json.RawMessage",
-        "withheld bool ,omitempty"
-      ]
-    },
     "core/runtime.ProcessInfo": {
       "kind": "struct",
       "fields": [
@@ -6189,28 +5925,6 @@
         "reason string ,omitempty"
       ]
     },
-    "core/runtime.ReviewView": {
-      "kind": "struct",
-      "fields": [
-        "passed bool",
-        "findings []core/internal/verify.ReviewFinding ,omitempty",
-        "source string ,omitempty",
-        "model string ,omitempty",
-        "requestId string ,omitempty",
-        "at time.Time"
-      ]
-    },
-    "core/runtime.RunSnapshot": {
-      "kind": "struct",
-      "fields": [
-        "session core/runtime.SessionInfo",
-        "runId string ,omitempty",
-        "active bool",
-        "capturedAt time.Time",
-        "events core/runtime.EventStats",
-        "cursor uint64"
-      ]
-    },
     "core/runtime.RuntimeOwner": {
       "kind": "struct",
       "fields": [
@@ -6226,24 +5940,6 @@
         "sessionId string",
         "kind string",
         "reason string"
-      ]
-    },
-    "core/runtime.SessionInfo": {
-      "kind": "struct",
-      "fields": [
-        "id string",
-        "createdAt time.Time",
-        "updatedAt time.Time",
-        "status string",
-        "provider string ,omitempty",
-        "model string ,omitempty",
-        "modelRef string ,omitempty",
-        "agent string ,omitempty",
-        "goal string",
-        "metadata encoding/json.RawMessage ,omitempty",
-        "final *string ,omitempty",
-        "usage encoding/json.RawMessage ,omitempty",
-        "error encoding/json.RawMessage ,omitempty"
       ]
     },
     "core/runtime.SessionRuntime": {
@@ -6288,32 +5984,6 @@
         "truncated bool"
       ]
     },
-    "core/runtime.SubagentNode": {
-      "kind": "struct",
-      "fields": [
-        "sessionId string",
-        "parentSessionId string ,omitempty",
-        "kind string",
-        "mode string ,omitempty",
-        "agent string ,omitempty",
-        "goal string",
-        "status string",
-        "final string ,omitempty",
-        "delivery *core/internal/taskstate.DeliveryResult ,omitempty",
-        "withdrawn bool ,omitempty",
-        "verification string ,omitempty",
-        "review *core/runtime.ReviewView ,omitempty",
-        "completion string ,omitempty",
-        "active bool",
-        "createdAt time.Time",
-        "updatedAt time.Time",
-        "runtime core/runtime.SessionRuntime",
-        "modelRef string ,omitempty",
-        "usage encoding/json.RawMessage ,omitempty",
-        "runId string ,omitempty",
-        "children []core/runtime.SubagentNode ,omitempty"
-      ]
-    },
     "core/runtime.TaskStateInfo": {
       "kind": "struct",
       "fields": [
@@ -6325,15 +5995,6 @@
         "obligations []string",
         "readyForReview bool",
         "evidenceError string ,omitempty"
-      ]
-    },
-    "core/runtime.WorkerTree": {
-      "kind": "struct",
-      "fields": [
-        "root core/runtime.SubagentNode",
-        "capturedAt time.Time",
-        "maxDepth int",
-        "maxNodes int"
       ]
     },
     "core/runtime.WorkspaceFile": {
@@ -6427,16 +6088,6 @@
         "unverifiable string ,omitempty",
         "unappliedCommits []string ,omitempty",
         "uncertain string ,omitempty"
-      ]
-    },
-    "core/runtime.WriteLeaseRequest": {
-      "kind": "struct",
-      "fields": [
-        "root string ,omitempty",
-        "path string",
-        "holder string",
-        "prefix bool ,omitempty",
-        "ttlSeconds int ,omitempty"
       ]
     },
     "desktop/backend.ActiveRun": {
@@ -6729,12 +6380,6 @@
         "id string"
       ]
     },
-    "desktop/backend.EditSnapshot": {
-      "kind": "struct",
-      "fields": [
-        "leaseCount int"
-      ]
-    },
     "desktop/backend.EffectivePromptRequest": {
       "kind": "struct",
       "fields": [
@@ -6752,7 +6397,9 @@
         "python string",
         "javascript string",
         "pythonExplicit bool",
-        "javascriptExplicit bool"
+        "javascriptExplicit bool",
+        "daemon bool ,omitempty",
+        "runtimes []core/runtime.ExecutionRuntime ,omitempty"
       ]
     },
     "desktop/backend.EvalKernel": {
@@ -6768,7 +6415,7 @@
         "lastError string ,omitempty",
         "label string ,omitempty",
         "workspace string ,omitempty",
-        "budget core/evalapi.Budget",
+        "budget *core/evalapi.Budget ,omitempty",
         "enforcement core/evalapi.EnforcementView",
         "interrupt *core/evalapi.Capability ,omitempty",
         "leaseUntil string ,omitempty",
@@ -6815,8 +6462,9 @@
         "usage core/evalapi.Usage",
         "limit string ,omitempty",
         "enforcement string ,omitempty",
-        "startedAt string",
-        "completedAt string"
+        "startedAt string ,omitempty",
+        "completedAt string ,omitempty",
+        "outputOmitted bool ,omitempty"
       ]
     },
     "desktop/backend.ExecutionArtifact": {
@@ -6837,7 +6485,7 @@
       "fields": [
         "kernel core/runtime.ExecutionKernel",
         "health core/evalapi.Health",
-        "limits core/evalapi.Limits",
+        "limits *core/evalapi.Limits ,omitempty",
         "lastUsage *core/evalapi.Usage ,omitempty"
       ]
     },

@@ -18,28 +18,26 @@
       "retireSlice": "DESK-W1-SubWP2 (done)"
     },
     {
-      "binding": "AcquireWriteLease",
-      "classification": "UNUSED",
-      "domain": "workspace",
-      "coreCalls": [
-        "(*runtime.Engine).AcquireWriteLease"
-      ],
-      "reason": "bound and in bridge.ts but no product caller (frontend-call-map.json); ui-probe scripts may still call it",
-      "embeddedOnly": true,
-      "targetPhase": "none",
-      "retireSlice": "retire with its feature or migrate with its domain"
-    },
-    {
       "binding": "AddExecutionCell",
-      "classification": "DEFERRED_P4",
+      "classification": "MIGRATED_HOST",
       "domain": "execution",
       "coreCalls": [
         "(*runtime.Engine).AddExecutionCell"
       ],
-      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P4",
-      "retireSlice": "HP-P4 consumer slice"
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).NotebooksCellAdd",
+        "(*hostclient.Client).NotebooksExport",
+        "(*hostclient.Client).NotebooksGet",
+        "(*hostclient.Client).Session"
+      ],
+      "transitionCalls": {
+        "(*runtime.Engine).AddExecutionCell": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)"
+      },
+      "reason": "notebooks.* in the daemon session, scoped to the authorized session (a fenced or withdrawn session answers NOT_FOUND; visibility is never inferred from creation time); notebooks.cell.add at the caller's expectedVersion and index (one compare-and-set step; a conflict is Core's refusal and leaves the concurrent edit intact)",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
     },
     {
       "binding": "ApplyMCPConfigChange",
@@ -102,18 +100,6 @@
       "retireSlice": "DESK-W3-SubWP1 (done)"
     },
     {
-      "binding": "AttachProgramDebug",
-      "classification": "UNUSED",
-      "domain": "debug",
-      "coreCalls": [
-        "(*runtime.Engine).DebugAttach"
-      ],
-      "reason": "bound and in bridge.ts but no product caller (frontend-call-map.json); ui-probe scripts may still call it",
-      "embeddedOnly": true,
-      "targetPhase": "none",
-      "retireSlice": "retire with its feature or migrate with its domain"
-    },
-    {
       "binding": "CancelSubtree",
       "classification": "MIGRATED_HOST",
       "domain": "execution",
@@ -131,27 +117,43 @@
     },
     {
       "binding": "CloseEvalKernel",
-      "classification": "DEFERRED_P4",
+      "classification": "MIGRATED_HOST",
       "domain": "execution",
       "coreCalls": [
         "(*runtime.Engine).EvalClose"
       ],
-      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P4",
-      "retireSlice": "HP-P4 consumer slice"
+      "hostCalls": [
+        "(*hostclient.Client).EvalKernelLifecycle",
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session"
+      ],
+      "transitionCalls": {
+        "(*runtime.Engine).EvalClose": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)"
+      },
+      "reason": "eval.kernel.lifecycle close of exactly the named kernel",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
     },
     {
       "binding": "CloseExecutionKernel",
-      "classification": "DEFERRED_P4",
+      "classification": "MIGRATED_HOST",
       "domain": "execution",
       "coreCalls": [
         "(*runtime.Engine).CloseExecutionKernel"
       ],
-      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P4",
-      "retireSlice": "HP-P4 consumer slice"
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).NotebooksKernelControl",
+        "(*hostclient.Client).Session"
+      ],
+      "transitionCalls": {
+        "(*runtime.Engine).CloseExecutionKernel": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)"
+      },
+      "reason": "notebooks.* in the daemon session, scoped to the authorized session (a fenced or withdrawn session answers NOT_FOUND; visibility is never inferred from creation time); notebooks.kernel.control close of one language's kernel, only on the explicit action (closing the view closes nothing)",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
     },
     {
       "binding": "ConfigureHub",
@@ -266,42 +268,50 @@
       "retireSlice": "HP-P3 consumer slice"
     },
     {
-      "binding": "ControlProgramDebug",
-      "classification": "UNUSED",
-      "domain": "debug",
-      "coreCalls": [
-        "(*runtime.Engine).DebugCommand"
-      ],
-      "reason": "bound and in bridge.ts but no product caller (frontend-call-map.json); ui-probe scripts may still call it",
-      "embeddedOnly": true,
-      "targetPhase": "none",
-      "retireSlice": "retire with its feature or migrate with its domain"
-    },
-    {
       "binding": "CreateEvalKernel",
-      "classification": "DEFERRED_P4",
+      "classification": "MIGRATED_HOST",
       "domain": "execution",
       "coreCalls": [
         "(*runtime.Engine).CreateEvalSession",
         "(*runtime.Engine).EvalRuntimes",
         "(evalapi.Session).Alive"
       ],
-      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P4",
-      "retireSlice": "HP-P4 consumer slice"
+      "hostCalls": [
+        "(*hostclient.Client).EvalKernelCreate",
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session"
+      ],
+      "transitionCalls": {
+        "(*runtime.Engine).CreateEvalSession": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)",
+        "(*runtime.Engine).EvalRuntimes": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)",
+        "(evalapi.Session).Alive": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)"
+      },
+      "reason": "eval.kernel.create: exactly one kernel per explicit action; the accepted kernel is the command's own answer",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
     },
     {
       "binding": "CreateExecutionNotebook",
-      "classification": "DEFERRED_P4",
+      "classification": "MIGRATED_HOST",
       "domain": "execution",
       "coreCalls": [
         "(*runtime.Engine).CreateExecutionNotebook"
       ],
-      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P4",
-      "retireSlice": "HP-P4 consumer slice"
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).NotebooksCreate",
+        "(*hostclient.Client).NotebooksExport",
+        "(*hostclient.Client).NotebooksGet",
+        "(*hostclient.Client).Session"
+      ],
+      "transitionCalls": {
+        "(*runtime.Engine).CreateExecutionNotebook": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)"
+      },
+      "reason": "notebooks.* in the daemon session, scoped to the authorized session (a fenced or withdrawn session answers NOT_FOUND; visibility is never inferred from creation time); notebooks.create with title and language, then the notebook is read at a version no older than the command produced; nothing executes",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
     },
     {
       "binding": "CreateSession",
@@ -318,22 +328,6 @@
       "embeddedOnly": false,
       "targetPhase": "HP-P1 (v1.0)",
       "retireSlice": "DT-04b (done)"
-    },
-    {
-      "binding": "CreateSessionWithContext",
-      "classification": "UNUSED",
-      "domain": "session",
-      "coreCalls": [
-        "(*runtime.Engine).NewSession"
-      ],
-      "hostCalls": [
-        "(*hostclient.Client).Capability",
-        "(*hostclient.Client).GetSessionRow"
-      ],
-      "reason": "bound and in bridge.ts but no product caller (frontend-call-map.json); ui-probe scripts may still call it",
-      "embeddedOnly": true,
-      "targetPhase": "none",
-      "retireSlice": "retire with its feature or migrate with its domain"
     },
     {
       "binding": "CreateSessionWithRuntime",
@@ -373,45 +367,45 @@
     },
     {
       "binding": "DeleteExecutionCell",
-      "classification": "DEFERRED_P4",
+      "classification": "MIGRATED_HOST",
       "domain": "execution",
       "coreCalls": [
         "(*runtime.Engine).DeleteExecutionCell"
       ],
-      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P4",
-      "retireSlice": "HP-P4 consumer slice"
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).NotebooksCellDelete",
+        "(*hostclient.Client).NotebooksExport",
+        "(*hostclient.Client).NotebooksGet",
+        "(*hostclient.Client).Session"
+      ],
+      "transitionCalls": {
+        "(*runtime.Engine).DeleteExecutionCell": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)"
+      },
+      "reason": "notebooks.* in the daemon session, scoped to the authorized session (a fenced or withdrawn session answers NOT_FOUND; visibility is never inferred from creation time); notebooks.cell.delete of the named cell at expectedVersion",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
     },
     {
       "binding": "DeleteExecutionNotebook",
-      "classification": "DEFERRED_P4",
+      "classification": "MIGRATED_HOST",
       "domain": "execution",
       "coreCalls": [
         "(*runtime.Engine).DeleteExecutionNotebook"
       ],
-      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P4",
-      "retireSlice": "HP-P4 consumer slice"
-    },
-    {
-      "binding": "DeleteMCPConfig",
-      "classification": "UNUSED",
-      "domain": "configuration",
-      "coreCalls": [
-        "(*runtime.Engine).MCPDeleteConfigScope"
-      ],
       "hostCalls": [
         "(*hostclient.Client).Handshake",
-        "(*hostclient.Client).MCPConfigRecordDelete",
-        "(*hostclient.Client).MCPConfigRecordUpsert",
-        "(*hostclient.Client).Workspace"
+        "(*hostclient.Client).NotebooksDelete",
+        "(*hostclient.Client).Session"
       ],
-      "reason": "bound and in bridge.ts but no product caller (frontend-call-map.json); ui-probe scripts may still call it",
-      "embeddedOnly": true,
-      "targetPhase": "none",
-      "retireSlice": "retire with its feature or migrate with its domain"
+      "transitionCalls": {
+        "(*runtime.Engine).DeleteExecutionNotebook": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)"
+      },
+      "reason": "notebooks.* in the daemon session, scoped to the authorized session (a fenced or withdrawn session answers NOT_FOUND; visibility is never inferred from creation time); notebooks.delete of exactly the named notebook",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
     },
     {
       "binding": "DeleteMCPConfigScope",
@@ -544,17 +538,26 @@
     },
     {
       "binding": "EvalKernels",
-      "classification": "DEFERRED_P4",
+      "classification": "MIGRATED_HOST",
       "domain": "execution",
       "coreCalls": [
         "(*runtime.Engine).EvalRuntimes",
         "(*runtime.Engine).EvalSessions",
         "(evalapi.Session).Alive"
       ],
-      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P4",
-      "retireSlice": "HP-P4 consumer slice"
+      "hostCalls": [
+        "(*hostclient.Client).EvalKernelsList",
+        "(*hostclient.Client).Session"
+      ],
+      "transitionCalls": {
+        "(*runtime.Engine).EvalRuntimes": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)",
+        "(*runtime.Engine).EvalSessions": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)",
+        "(evalapi.Session).Alive": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)"
+      },
+      "reason": "eval.kernels.list in the daemon session; read only, never starts a kernel",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
     },
     {
       "binding": "EvaluateProgramDebug",
@@ -578,79 +581,123 @@
     },
     {
       "binding": "ExecuteEvalKernel",
-      "classification": "DEFERRED_P4",
+      "classification": "MIGRATED_HOST",
       "domain": "execution",
       "coreCalls": [
         "(*runtime.Engine).ExecuteEval"
       ],
-      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P4",
-      "retireSlice": "HP-P4 consumer slice"
+      "hostCalls": [
+        "(*hostclient.Client).EvalKernelExecute",
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session"
+      ],
+      "transitionCalls": {
+        "(*runtime.Engine).ExecuteEval": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)"
+      },
+      "reason": "eval.kernel.execute bound to (session, kernel, inputs, expectedGeneration); partial effects, the limit that fired, output truncation and omission are kept",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
     },
     {
       "binding": "ExecutionArtifact",
-      "classification": "DEFERRED_P4",
+      "classification": "MIGRATED_HOST",
       "domain": "execution",
       "coreCalls": [
         "(*runtime.Engine).ExecutionArtifact"
       ],
-      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P4",
-      "retireSlice": "HP-P4 consumer slice"
+      "hostCalls": [
+        "(*hostclient.Client).NotebooksArtifactLive",
+        "(*hostclient.Client).Session"
+      ],
+      "transitionCalls": {
+        "(*runtime.Engine).ExecutionArtifact": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)"
+      },
+      "reason": "notebooks.* in the daemon session, scoped to the authorized session (a fenced or withdrawn session answers NOT_FOUND; visibility is never inferred from creation time); notebooks.artifact.live from a live kernel, bytes checked against the recorded size and SHA-256",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
     },
     {
       "binding": "ExecutionKernels",
-      "classification": "DEFERRED_P4",
+      "classification": "MIGRATED_HOST",
       "domain": "execution",
       "coreCalls": [
         "(*runtime.Engine).ExecutionKernels"
       ],
-      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P4",
-      "retireSlice": "HP-P4 consumer slice"
+      "hostCalls": [
+        "(*hostclient.Client).NotebooksKernels",
+        "(*hostclient.Client).Session"
+      ],
+      "transitionCalls": {
+        "(*runtime.Engine).ExecutionKernels": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)"
+      },
+      "reason": "notebooks.* in the daemon session, scoped to the authorized session (a fenced or withdrawn session answers NOT_FOUND; visibility is never inferred from creation time); notebooks.kernels, read only (never starts a kernel)",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
     },
     {
       "binding": "ExecutionNotebook",
-      "classification": "DEFERRED_P4",
+      "classification": "MIGRATED_HOST",
       "domain": "execution",
       "coreCalls": [
         "(*runtime.Engine).ExecutionNotebook"
       ],
-      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P4",
-      "retireSlice": "HP-P4 consumer slice"
+      "hostCalls": [
+        "(*hostclient.Client).NotebooksExport",
+        "(*hostclient.Client).NotebooksGet",
+        "(*hostclient.Client).Session"
+      ],
+      "transitionCalls": {
+        "(*runtime.Engine).ExecutionNotebook": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)"
+      },
+      "reason": "notebooks.* in the daemon session, scoped to the authorized session (a fenced or withdrawn session answers NOT_FOUND; visibility is never inferred from creation time); notebooks.get, and notebooks.export only when the reply dropped its document copy for size",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
     },
     {
       "binding": "ExecutionNotebookRuns",
-      "classification": "DEFERRED_P4",
+      "classification": "MIGRATED_HOST",
       "domain": "execution",
       "coreCalls": [
         "(*runtime.Engine).ExecutionNotebookRuns"
       ],
-      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P4",
-      "retireSlice": "HP-P4 consumer slice"
+      "hostCalls": [
+        "(*hostclient.Client).NotebooksRuns",
+        "(*hostclient.Client).Session"
+      ],
+      "transitionCalls": {
+        "(*runtime.Engine).ExecutionNotebookRuns": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)"
+      },
+      "reason": "notebooks.* in the daemon session, scoped to the authorized session (a fenced or withdrawn session answers NOT_FOUND; visibility is never inferred from creation time); notebooks.runs, the in-flight runs Core reports",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
     },
     {
       "binding": "ExecutionNotebooks",
-      "classification": "DEFERRED_P4",
+      "classification": "MIGRATED_HOST",
       "domain": "execution",
       "coreCalls": [
         "(*runtime.Engine).ExecutionNotebooks"
       ],
-      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P4",
-      "retireSlice": "HP-P4 consumer slice"
+      "hostCalls": [
+        "(*hostclient.Client).NotebooksList",
+        "(*hostclient.Client).Session"
+      ],
+      "transitionCalls": {
+        "(*runtime.Engine).ExecutionNotebooks": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)"
+      },
+      "reason": "notebooks.* in the daemon session, scoped to the authorized session (a fenced or withdrawn session answers NOT_FOUND; visibility is never inferred from creation time); list only, no document read",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
     },
     {
       "binding": "ExecutionResources",
-      "classification": "DEFERRED_P4",
+      "classification": "MIGRATED_HOST",
       "domain": "execution",
       "coreCalls": [
         "(*runtime.Engine).EvalHealth",
@@ -659,34 +706,59 @@
         "(*runtime.Engine).EvalSessions",
         "(*runtime.Engine).ExecutionKernels"
       ],
-      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P4",
-      "retireSlice": "HP-P4 consumer slice"
+      "hostCalls": [
+        "(*hostclient.Client).NotebooksResources",
+        "(*hostclient.Client).Session"
+      ],
+      "transitionCalls": {
+        "(*runtime.Engine).EvalHealth": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)",
+        "(*runtime.Engine).EvalResults": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)",
+        "(*runtime.Engine).EvalRuntimes": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)",
+        "(*runtime.Engine).EvalSessions": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)",
+        "(*runtime.Engine).ExecutionKernels": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)"
+      },
+      "reason": "notebooks.* in the daemon session, scoped to the authorized session (a fenced or withdrawn session answers NOT_FOUND; visibility is never inferred from creation time); notebooks.resources: kernel state, enforcement and per-generation usage; the daemon reports no configured budget, so limits stay absent",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
     },
     {
       "binding": "ExecutionRuntimes",
-      "classification": "DEFERRED_P4",
+      "classification": "MIGRATED_HOST",
       "domain": "execution",
       "coreCalls": [
         "(*runtime.Engine).EvalRuntimes"
       ],
-      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P4",
-      "retireSlice": "HP-P4 consumer slice"
+      "hostCalls": [
+        "(*hostclient.Client).NotebooksRuntimes",
+        "(*hostclient.Client).Workspace"
+      ],
+      "transitionCalls": {
+        "(*runtime.Engine).EvalRuntimes": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)"
+      },
+      "reason": "notebooks.runtimes: the languages the daemon resolved under its own opt-in, never this process's environment",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
     },
     {
       "binding": "ExportExecutionNotebook",
-      "classification": "DEFERRED_P4",
+      "classification": "MIGRATED_HOST",
       "domain": "execution",
       "coreCalls": [
         "(*runtime.Engine).ExportExecutionNotebook"
       ],
-      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P4",
-      "retireSlice": "HP-P4 consumer slice"
+      "hostCalls": [
+        "(*hostclient.Client).NotebooksExport",
+        "(*hostclient.Client).Session"
+      ],
+      "transitionCalls": {
+        "(*runtime.Engine).ExportExecutionNotebook": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)"
+      },
+      "reason": "notebooks.* in the daemon session, scoped to the authorized session (a fenced or withdrawn session answers NOT_FOUND; visibility is never inferred from creation time); notebooks.export written to the picked path with the .ipynb suffix",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
     },
     {
       "binding": "FindFiles",
@@ -892,18 +964,6 @@
       "retireSlice": "DESK-W1-SubWP2 (done)"
     },
     {
-      "binding": "GetEditSnapshot",
-      "classification": "UNUSED",
-      "domain": "workspace",
-      "coreCalls": [
-        "(*runtime.Engine).WriteLeases"
-      ],
-      "reason": "bound and in bridge.ts but no product caller (frontend-call-map.json); ui-probe scripts may still call it",
-      "embeddedOnly": true,
-      "targetPhase": "none",
-      "retireSlice": "retire with its feature or migrate with its domain"
-    },
-    {
       "binding": "GetEffectivePrompt",
       "classification": "DEFERRED_P3",
       "domain": "agent",
@@ -917,13 +977,17 @@
     },
     {
       "binding": "GetEvalConfig",
-      "classification": "DEFERRED_P4",
+      "classification": "MIGRATED_HOST",
       "domain": "configuration",
       "coreCalls": [],
-      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "hostCalls": [
+        "(*hostclient.Client).EvalConfig",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "eval.config: the daemon's own opt-in and resolved runtimes (enabled false = not opted in; enabled with no runtimes = opted in, nothing to run); the Desktop process environment is read only in the Embedded session",
       "embeddedOnly": false,
-      "targetPhase": "HP-P4",
-      "retireSlice": "HP-P4 consumer slice"
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
     },
     {
       "binding": "GetEventsHistory",
@@ -938,18 +1002,6 @@
       "embeddedOnly": true,
       "targetPhase": "HP-P1C (v1.1)",
       "retireSlice": "DT-04c (done)"
-    },
-    {
-      "binding": "GetExecutionTimeline",
-      "classification": "UNUSED",
-      "domain": "events",
-      "coreCalls": [
-        "(*runtime.Engine).GetExecutionTimeline"
-      ],
-      "reason": "bound and in bridge.ts but no product caller (frontend-call-map.json); ui-probe scripts may still call it",
-      "embeddedOnly": true,
-      "targetPhase": "none",
-      "retireSlice": "retire with its feature or migrate with its domain"
     },
     {
       "binding": "GetFileRevision",
@@ -1034,23 +1086,6 @@
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
       "retireSlice": "DESK-W3-SubWP1 (done)"
-    },
-    {
-      "binding": "GetMCPConfigs",
-      "classification": "UNUSED",
-      "domain": "configuration",
-      "coreCalls": [
-        "(*runtime.Engine).MCPConfigs",
-        "(*runtime.Engine).MCPConfigsScope"
-      ],
-      "hostCalls": [
-        "(*hostclient.Client).MCPConfigScopeGet",
-        "(*hostclient.Client).Workspace"
-      ],
-      "reason": "bound and in bridge.ts but no product caller (frontend-call-map.json); ui-probe scripts may still call it",
-      "embeddedOnly": true,
-      "targetPhase": "none",
-      "retireSlice": "retire with its feature or migrate with its domain"
     },
     {
       "binding": "GetMCPConfigsScope",
@@ -1242,18 +1277,6 @@
       "embeddedOnly": true,
       "targetPhase": "HP-P2",
       "retireSlice": "HP-P2 consumer slice"
-    },
-    {
-      "binding": "GetRunSnapshot",
-      "classification": "UNUSED",
-      "domain": "events",
-      "coreCalls": [
-        "(*runtime.Engine).GetRunSnapshot"
-      ],
-      "reason": "bound and in bridge.ts but no product caller (frontend-call-map.json); ui-probe scripts may still call it",
-      "embeddedOnly": true,
-      "targetPhase": "none",
-      "retireSlice": "retire with its feature or migrate with its domain"
     },
     {
       "binding": "GetRuntimeEventDetails",
@@ -1459,18 +1482,6 @@
       "retireSlice": "DESK-W1-SubWP2 (done)"
     },
     {
-      "binding": "GetWorkerTree",
-      "classification": "UNUSED",
-      "domain": "agent",
-      "coreCalls": [
-        "(*runtime.RunSupervisor).GetWorkerTree"
-      ],
-      "reason": "bound and in bridge.ts but no product caller (frontend-call-map.json); ui-probe scripts may still call it",
-      "embeddedOnly": true,
-      "targetPhase": "none",
-      "retireSlice": "retire with its feature or migrate with its domain"
-    },
-    {
       "binding": "GetWorkflowSummary",
       "classification": "MIGRATED_HOST",
       "domain": "task",
@@ -1587,15 +1598,25 @@
     },
     {
       "binding": "ImportExecutionNotebook",
-      "classification": "DEFERRED_P4",
+      "classification": "MIGRATED_HOST",
       "domain": "execution",
       "coreCalls": [
         "(*runtime.Engine).ImportExecutionNotebook"
       ],
-      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P4",
-      "retireSlice": "HP-P4 consumer slice"
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).NotebooksExport",
+        "(*hostclient.Client).NotebooksGet",
+        "(*hostclient.Client).NotebooksImport",
+        "(*hostclient.Client).Session"
+      ],
+      "transitionCalls": {
+        "(*runtime.Engine).ImportExecutionNotebook": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)"
+      },
+      "reason": "notebooks.* in the daemon session, scoped to the authorized session (a fenced or withdrawn session answers NOT_FOUND; visibility is never inferred from creation time); the native picker's file is refused over the notebook limit before it is read, then notebooks.import; an import never executes a cell",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
     },
     {
       "binding": "ImportSession",
@@ -1640,15 +1661,22 @@
     },
     {
       "binding": "InspectEvalKernel",
-      "classification": "DEFERRED_P4",
+      "classification": "MIGRATED_HOST",
       "domain": "execution",
       "coreCalls": [
         "(*runtime.Engine).EvalInspect"
       ],
-      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P4",
-      "retireSlice": "HP-P4 consumer slice"
+      "hostCalls": [
+        "(*hostclient.Client).EvalKernelInspect",
+        "(*hostclient.Client).Session"
+      ],
+      "transitionCalls": {
+        "(*runtime.Engine).EvalInspect": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)"
+      },
+      "reason": "eval.kernel.inspect: bounded names and types, no evaluation",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
     },
     {
       "binding": "InspectProgramDebug",
@@ -1702,27 +1730,43 @@
     },
     {
       "binding": "InterruptEvalKernel",
-      "classification": "DEFERRED_P4",
+      "classification": "MIGRATED_HOST",
       "domain": "execution",
       "coreCalls": [
         "(*runtime.Engine).EvalInterrupt"
       ],
-      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P4",
-      "retireSlice": "HP-P4 consumer slice"
+      "hostCalls": [
+        "(*hostclient.Client).EvalKernelInterrupt",
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session"
+      ],
+      "transitionCalls": {
+        "(*runtime.Engine).EvalInterrupt": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)"
+      },
+      "reason": "eval.kernel.interrupt bound to requestId and generation; a late interrupt never stops a newer cell",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
     },
     {
       "binding": "InterruptExecutionNotebook",
-      "classification": "DEFERRED_P4",
+      "classification": "MIGRATED_HOST",
       "domain": "execution",
       "coreCalls": [
         "(*runtime.Engine).InterruptExecutionNotebook"
       ],
-      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P4",
-      "retireSlice": "HP-P4 consumer slice"
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).NotebooksInterrupt",
+        "(*hostclient.Client).Session"
+      ],
+      "transitionCalls": {
+        "(*runtime.Engine).InterruptExecutionNotebook": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)"
+      },
+      "reason": "notebooks.* in the daemon session, scoped to the authorized session (a fenced or withdrawn session answers NOT_FOUND; visibility is never inferred from creation time); notebooks.interrupt of the named notebook's run",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
     },
     {
       "binding": "ListDir",
@@ -1859,15 +1903,25 @@
     },
     {
       "binding": "MoveExecutionCell",
-      "classification": "DEFERRED_P4",
+      "classification": "MIGRATED_HOST",
       "domain": "execution",
       "coreCalls": [
         "(*runtime.Engine).MoveExecutionCell"
       ],
-      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P4",
-      "retireSlice": "HP-P4 consumer slice"
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).NotebooksCellMove",
+        "(*hostclient.Client).NotebooksExport",
+        "(*hostclient.Client).NotebooksGet",
+        "(*hostclient.Client).Session"
+      ],
+      "transitionCalls": {
+        "(*runtime.Engine).MoveExecutionCell": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)"
+      },
+      "reason": "notebooks.* in the daemon session, scoped to the authorized session (a fenced or withdrawn session answers NOT_FOUND; visibility is never inferred from creation time); notebooks.cell.move of the named cell at expectedVersion",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
     },
     {
       "binding": "OpenWorkspace",
@@ -2079,27 +2133,22 @@
     },
     {
       "binding": "ProcessCensus",
-      "classification": "DEFERRED_P4",
+      "classification": "MIGRATED_HOST",
       "domain": "execution",
       "coreCalls": [
         "(*runtime.Engine).Processes"
       ],
-      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P4",
-      "retireSlice": "HP-P4 consumer slice"
-    },
-    {
-      "binding": "QueryRuntimeEvents",
-      "classification": "UNUSED",
-      "domain": "events",
-      "coreCalls": [
-        "(*runtime.Engine).QueryRuntimeEvents"
+      "hostCalls": [
+        "(*hostclient.Client).ProcessesCensus",
+        "(*hostclient.Client).Session"
       ],
-      "reason": "bound and in bridge.ts but no product caller (frontend-call-map.json); ui-probe scripts may still call it",
-      "embeddedOnly": true,
-      "targetPhase": "none",
-      "retireSlice": "retire with its feature or migrate with its domain"
+      "transitionCalls": {
+        "(*runtime.Engine).Processes": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)"
+      },
+      "reason": "processes.census: the daemon's supervised-process registry for the authorized session only; never a host process scan and never proof of daemon drain",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
     },
     {
       "binding": "ReadProgramDebugOutput",
@@ -2131,19 +2180,6 @@
       "embeddedOnly": true,
       "targetPhase": "HP-P1 (v1.0)",
       "retireSlice": "DT-04b (done)"
-    },
-    {
-      "binding": "RecentMessages",
-      "classification": "UNUSED",
-      "domain": "session",
-      "coreCalls": [
-        "(*runtime.Engine).Session",
-        "(*runtime.SessionHandle).RecentMessages"
-      ],
-      "reason": "bound and in bridge.ts but no product caller (frontend-call-map.json); ui-probe scripts may still call it",
-      "embeddedOnly": true,
-      "targetPhase": "none",
-      "retireSlice": "retire with its feature or migrate with its domain"
     },
     {
       "binding": "RecoveryChildAuthorizeCommand",
@@ -2412,7 +2448,7 @@
     },
     {
       "binding": "ResetEvalKernel",
-      "classification": "DEFERRED_P4",
+      "classification": "MIGRATED_HOST",
       "domain": "execution",
       "coreCalls": [
         "(*runtime.Engine).EvalClose",
@@ -2422,22 +2458,44 @@
         "(*runtime.Engine).EvalSessions",
         "(evalapi.Session).Alive"
       ],
-      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P4",
-      "retireSlice": "HP-P4 consumer slice"
+      "hostCalls": [
+        "(*hostclient.Client).EvalKernelLifecycle",
+        "(*hostclient.Client).EvalKernelsList",
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session"
+      ],
+      "transitionCalls": {
+        "(*runtime.Engine).EvalClose": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)",
+        "(*runtime.Engine).EvalReset": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)",
+        "(*runtime.Engine).EvalRestart": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)",
+        "(*runtime.Engine).EvalRuntimes": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)",
+        "(*runtime.Engine).EvalSessions": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)",
+        "(evalapi.Session).Alive": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)"
+      },
+      "reason": "eval.kernel.lifecycle reset: new generation, live state and workspace cleared",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
     },
     {
       "binding": "ResetExecutionKernel",
-      "classification": "DEFERRED_P4",
+      "classification": "MIGRATED_HOST",
       "domain": "execution",
       "coreCalls": [
         "(*runtime.Engine).ResetExecutionKernel"
       ],
-      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P4",
-      "retireSlice": "HP-P4 consumer slice"
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).NotebooksKernelControl",
+        "(*hostclient.Client).Session"
+      ],
+      "transitionCalls": {
+        "(*runtime.Engine).ResetExecutionKernel": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)"
+      },
+      "reason": "notebooks.* in the daemon session, scoped to the authorized session (a fenced or withdrawn session answers NOT_FOUND; visibility is never inferred from creation time); notebooks.kernel.control reset of one language's kernel, only on the explicit action",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
     },
     {
       "binding": "ResolveThread",
@@ -2453,7 +2511,7 @@
     },
     {
       "binding": "RestartEvalKernel",
-      "classification": "DEFERRED_P4",
+      "classification": "MIGRATED_HOST",
       "domain": "execution",
       "coreCalls": [
         "(*runtime.Engine).EvalClose",
@@ -2463,10 +2521,24 @@
         "(*runtime.Engine).EvalSessions",
         "(evalapi.Session).Alive"
       ],
-      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P4",
-      "retireSlice": "HP-P4 consumer slice"
+      "hostCalls": [
+        "(*hostclient.Client).EvalKernelRestart",
+        "(*hostclient.Client).EvalKernelsList",
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session"
+      ],
+      "transitionCalls": {
+        "(*runtime.Engine).EvalClose": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)",
+        "(*runtime.Engine).EvalReset": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)",
+        "(*runtime.Engine).EvalRestart": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)",
+        "(*runtime.Engine).EvalRuntimes": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)",
+        "(*runtime.Engine).EvalSessions": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)",
+        "(evalapi.Session).Alive": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)"
+      },
+      "reason": "eval.kernel.restart: new generation, kernel workspace files kept",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
     },
     {
       "binding": "ResumeRuntimeEvents",
@@ -2499,27 +2571,47 @@
     },
     {
       "binding": "RunExecutionCell",
-      "classification": "DEFERRED_P4",
+      "classification": "MIGRATED_HOST",
       "domain": "execution",
       "coreCalls": [
         "(*runtime.Engine).RunExecutionCell"
       ],
-      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P4",
-      "retireSlice": "HP-P4 consumer slice"
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).NotebooksCellRun",
+        "(*hostclient.Client).NotebooksExport",
+        "(*hostclient.Client).NotebooksGet",
+        "(*hostclient.Client).Session"
+      ],
+      "transitionCalls": {
+        "(*runtime.Engine).RunExecutionCell": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)"
+      },
+      "reason": "notebooks.* in the daemon session, scoped to the authorized session (a fenced or withdrawn session answers NOT_FOUND; visibility is never inferred from creation time); notebooks.cell.run of exactly the named cell with a fresh durable identity; no run on read or refresh, and a reconnect never re-sends the command",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
     },
     {
       "binding": "RunExecutionNotebook",
-      "classification": "DEFERRED_P4",
+      "classification": "MIGRATED_HOST",
       "domain": "execution",
       "coreCalls": [
         "(*runtime.Engine).RunExecutionNotebook"
       ],
-      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P4",
-      "retireSlice": "HP-P4 consumer slice"
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).NotebooksExport",
+        "(*hostclient.Client).NotebooksGet",
+        "(*hostclient.Client).NotebooksRun",
+        "(*hostclient.Client).Session"
+      ],
+      "transitionCalls": {
+        "(*runtime.Engine).RunExecutionNotebook": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)"
+      },
+      "reason": "notebooks.* in the daemon session, scoped to the authorized session (a fenced or withdrawn session answers NOT_FOUND; visibility is never inferred from creation time); notebooks.run, replay only when the caller set it explicitly; a lost answer is reconciled by reading the notebook, never by running again",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
     },
     {
       "binding": "RunShell",
@@ -2595,36 +2687,6 @@
       "embeddedOnly": false,
       "targetPhase": "HP-P2 (Host API 1.3)",
       "retireSlice": "DESK-W3-SubWP1 (done)"
-    },
-    {
-      "binding": "SaveExecutionNotebook",
-      "classification": "UNUSED",
-      "domain": "execution",
-      "coreCalls": [
-        "(*runtime.Engine).SaveExecutionNotebook"
-      ],
-      "reason": "bound and in bridge.ts but no product caller (frontend-call-map.json); ui-probe scripts may still call it",
-      "embeddedOnly": true,
-      "targetPhase": "none",
-      "retireSlice": "retire with its feature or migrate with its domain"
-    },
-    {
-      "binding": "SaveMCPConfig",
-      "classification": "UNUSED",
-      "domain": "configuration",
-      "coreCalls": [
-        "(*runtime.Engine).MCPUpsertConfigScope"
-      ],
-      "hostCalls": [
-        "(*hostclient.Client).Handshake",
-        "(*hostclient.Client).MCPConfigRecordDelete",
-        "(*hostclient.Client).MCPConfigRecordUpsert",
-        "(*hostclient.Client).Workspace"
-      ],
-      "reason": "bound and in bridge.ts but no product caller (frontend-call-map.json); ui-probe scripts may still call it",
-      "embeddedOnly": true,
-      "targetPhase": "none",
-      "retireSlice": "retire with its feature or migrate with its domain"
     },
     {
       "binding": "SaveMCPConfigScope",
@@ -3313,15 +3375,22 @@
     },
     {
       "binding": "StoredExecutionArtifact",
-      "classification": "DEFERRED_P4",
+      "classification": "MIGRATED_HOST",
       "domain": "execution",
       "coreCalls": [
         "(*runtime.Engine).StoredExecutionArtifact"
       ],
-      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P4",
-      "retireSlice": "HP-P4 consumer slice"
+      "hostCalls": [
+        "(*hostclient.Client).NotebooksArtifactStored",
+        "(*hostclient.Client).Session"
+      ],
+      "transitionCalls": {
+        "(*runtime.Engine).StoredExecutionArtifact": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)"
+      },
+      "reason": "notebooks.* in the daemon session, scoped to the authorized session (a fenced or withdrawn session answers NOT_FOUND; visibility is never inferred from creation time); notebooks.artifact.stored, the durable artifact independent of any live kernel, bytes checked against the recorded size and SHA-256",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
     },
     {
       "binding": "TakeoverProgramDebug",
@@ -3484,15 +3553,25 @@
     },
     {
       "binding": "UpdateExecutionCell",
-      "classification": "DEFERRED_P4",
+      "classification": "MIGRATED_HOST",
       "domain": "execution",
       "coreCalls": [
         "(*runtime.Engine).UpdateExecutionCell"
       ],
-      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P4",
-      "retireSlice": "HP-P4 consumer slice"
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).NotebooksCellUpdate",
+        "(*hostclient.Client).NotebooksExport",
+        "(*hostclient.Client).NotebooksGet",
+        "(*hostclient.Client).Session"
+      ],
+      "transitionCalls": {
+        "(*runtime.Engine).UpdateExecutionCell": "Embedded session only: OD-W3-01 keeps Embedded the default and the daemon session (LCX_DESKTOP_HOST=daemon) opt-in; r.daemonRequested is fixed at New and the daemon branch returns before this call, so a Host refusal never reaches it; retired when the daemon becomes the default (DESK-W3-SubWP3 DT-08)"
+      },
+      "reason": "notebooks.* in the daemon session, scoped to the authorized session (a fenced or withdrawn session answers NOT_FOUND; visibility is never inferred from creation time); notebooks.cell.update of the named cell at expectedVersion; other cells are preserved, no whole-document save",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
     },
     {
       "binding": "UpdateSessionUI",

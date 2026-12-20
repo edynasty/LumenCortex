@@ -107,7 +107,7 @@ func TestResetContextDuringRunReturnsRunHeld(t *testing.T) {
 	}
 	g.release(t)
 
-	rows, err := g.r.RecentMessages(ctx, g.sessionID, 50)
+	rows, err := recentRows(ctx, g.r, g.sessionID, 50)
 	if err != nil {
 		t.Fatal(err)
 	}

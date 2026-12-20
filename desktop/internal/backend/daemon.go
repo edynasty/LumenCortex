@@ -45,8 +45,8 @@ func errDaemonUnsupported() error {
 }
 
 // desktopDaemonGrants is the explicit grant list of Desktop's daemon client: every supported capability
-// that is not embedded-only, the 1.6 explicit ones included ("all" would leave those out), and the
-// context-graph experience only with LCX_COGNITION=1.
+// that is not embedded-only, the 1.5, 1.6 and 1.7 explicit ones included ("all" leaves all of those
+// out), and the context-graph experience only with LCX_COGNITION=1.
 func desktopDaemonGrants() []string {
 	grants := []string{}
 	for _, c := range hostapi.SupportedCapabilities() {
@@ -82,9 +82,12 @@ type daemonConn struct {
 
 	mu        sync.Mutex
 	transport *hostclient.IPCTransport
-	control   *hostclient.Client
-	endpoint  daemonEndpoint
-	record    daemonClientRecord
+	// execTransport carries only the blocking execution commands (longExecutionMethod), under
+	// daemonExecutionCallTimeout; it is handshaken with transport and closed with it.
+	execTransport *hostclient.IPCTransport
+	control       *hostclient.Client
+	endpoint      daemonEndpoint
+	record        daemonClientRecord
 	// run executes the daemon CLI; tests replace it.
 	run func(ctx context.Context, args ...string) ([]byte, error)
 	// initErr is why the connection could not be set up (no lcx-go executable). Every client call
@@ -134,8 +137,14 @@ func newDaemonConn() (*daemonConn, error) {
 	return d, nil
 }
 
-func (d *daemonConn) cli(ctx context.Context, args ...string) ([]byte, error) {
-	return d.run(ctx, append(args, d.flags...)...)
+// cli runs one lcx-go daemon subcommand. The instance flags (--runtime-dir, --state-dir) go right
+// after the subcommand words, ahead of its own flags and positional arguments: flag.FlagSet stops
+// parsing at the first positional one, so a flag after `<clientId>` would be refused (NEON-W3S2-02).
+func (d *daemonConn) cli(ctx context.Context, subcommand []string, args ...string) ([]byte, error) {
+	argv := make([]string, 0, len(subcommand)+len(d.flags)+len(args))
+	argv = append(argv, subcommand...)
+	argv = append(argv, d.flags...)
+	return d.run(ctx, append(argv, args...)...)
 }
 
 // client returns the control client, starting the daemon (daemon ensure) and dialing it when there is
@@ -153,10 +162,9 @@ func (d *daemonConn) client(ctx context.Context) (*hostclient.Client, daemonEndp
 		} else if !isHostCode(err, hostapi.CodeUnavailable) && !isHostCode(err, hostapi.CodeNotAuthenticated) {
 			return nil, daemonEndpoint{}, err
 		}
-		d.transport.Close()
-		d.control, d.transport = nil, nil
+		d.closeTransportsLocked()
 	}
-	out, err := d.cli(ctx, "daemon", "ensure")
+	out, err := d.cli(ctx, []string{"daemon", "ensure"})
 	if err != nil {
 		return nil, daemonEndpoint{}, err
 	}
@@ -209,14 +217,42 @@ func (d *daemonConn) dialLocked(ctx context.Context) error {
 			if envToken != "" || attempt > 0 || d.record.ClientID == "" {
 				return hostapi.NewError(hostapi.CodePermissionDenied, "the daemon client lacks grants: "+strings.Join(missing, ","))
 			}
-			if _, err := d.cli(ctx, "daemon", "client", "grants", "--grants", strings.Join(desktopDaemonGrants(), ","), d.record.ClientID); err != nil {
+			if _, err := d.cli(ctx, []string{"daemon", "client", "grants"}, "--grants", strings.Join(desktopDaemonGrants(), ","), d.record.ClientID); err != nil {
 				return err
 			}
 			continue
 		}
-		d.transport, d.control = t, c
+		execT, err := d.dialExecution(ctx)
+		if err != nil {
+			t.Close()
+			return err
+		}
+		d.transport, d.execTransport, d.control = t, execT, c
 		return nil
 	}
+}
+
+// dialExecution opens the execution transport with the same identity and handshakes it at once: the
+// transport sends the negotiated Host API version only after its own handshake, so an unhandshaken
+// one would be answered as a pre-1.6 client. The same client against the same daemon negotiates the
+// same version as the control connection dialed just before.
+func (d *daemonConn) dialExecution(ctx context.Context) (*hostclient.IPCTransport, error) {
+	t, err := hostclient.NewIPCTransport(hostclient.IPCConfig{SocketPath: d.endpoint.SocketPath, Token: d.record.Token, CallTimeout: daemonExecutionCallTimeout})
+	if err != nil {
+		return nil, err
+	}
+	if _, err := hostclient.Dial(ctx, t, hostClientName, HostClientVersion); err != nil {
+		t.Close()
+		return nil, err
+	}
+	return t, nil
+}
+
+// closeTransportsLocked drops both transports and the control client. The caller holds d.mu.
+func (d *daemonConn) closeTransportsLocked() {
+	d.transport.Close()
+	d.execTransport.Close()
+	d.control, d.transport, d.execTransport = nil, nil, nil
 }
 
 func withheldGrants(c *hostclient.Client) []string {
@@ -235,7 +271,7 @@ func (d *daemonConn) registerLocked(ctx context.Context) error {
 		return err
 	}
 	id := "lumencortex-desktop-" + hex.EncodeToString(suffix[:])
-	out, err := d.cli(ctx, "daemon", "client", "register", "--principal", hostPrincipal, "--client-id", id,
+	out, err := d.cli(ctx, []string{"daemon", "client", "register"}, "--principal", hostPrincipal, "--client-id", id,
 		"--policy", "full", "--delegation", "isolated", "--grants", strings.Join(desktopDaemonGrants(), ","))
 	if err != nil {
 		return err
@@ -284,22 +320,39 @@ func (d *daemonConn) current() *hostclient.Client {
 func (d *daemonConn) close() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.transport != nil {
-		d.transport.Close()
-	}
-	d.control, d.transport = nil, nil
+	d.closeTransportsLocked()
 }
 
 // workspaceTransport presents one daemon workspace to the typed client: the handshake answer carries
 // the attached workspace, so Workspace() and Session() scope every request to it. Everything else
-// passes through, receipts included.
+// passes through, receipts included; the blocking execution commands go over exec (NEON-W3S2-01).
 type workspaceTransport struct {
 	inner *hostclient.IPCTransport
+	exec  *hostclient.IPCTransport
 	view  hostapi.WorkspaceView
 }
 
+// longExecutionMethod reports the durable commands whose answer arrives only when the code they run
+// has finished: an execution may legitimately take the whole of Core's wall budget, so it must not be
+// cut off by daemonCallTimeout. Interrupts, reads and other commands stay on the bounded transport.
+func longExecutionMethod(method string) bool {
+	switch method {
+	case hostapi.MethodEvalKernelExecute, hostapi.MethodNotebooksCellRun, hostapi.MethodNotebooksRun, hostapi.MethodExecutionRunShell:
+		return true
+	}
+	return false
+}
+
+// route is the transport that carries method.
+func (w workspaceTransport) route(method string) *hostclient.IPCTransport {
+	if w.exec != nil && longExecutionMethod(method) {
+		return w.exec
+	}
+	return w.inner
+}
+
 func (w workspaceTransport) Call(ctx context.Context, method string, request json.RawMessage) (json.RawMessage, error) {
-	out, err := w.inner.Call(ctx, method, request)
+	out, err := w.route(method).Call(ctx, method, request)
 	if err != nil || method != hostapi.MethodHandshake {
 		return out, err
 	}
@@ -316,7 +369,7 @@ func (w workspaceTransport) Call(ctx context.Context, method string, request jso
 }
 
 func (w workspaceTransport) CallWithReceipt(ctx context.Context, method string, request json.RawMessage) (json.RawMessage, *hostapi.CommandReceipt, error) {
-	return w.inner.CallWithReceipt(ctx, method, request)
+	return w.route(method).CallWithReceipt(ctx, method, request)
 }
 
 func (w workspaceTransport) Stream(ctx context.Context, method string, request json.RawMessage) (hostapi.Stream, error) {
@@ -327,6 +380,13 @@ func (w workspaceTransport) Stream(ctx context.Context, method string, request j
 // (debug.dap.controlAndWait up to 30s) so a legitimate wait never turns into a transport timeout,
 // which for a durable command would read as an unknown outcome.
 const daemonCallTimeout = 35 * time.Second
+
+// daemonExecutionCallTimeout bounds one blocking execution command (longExecutionMethod). It must be
+// positive (zero means the transport's 30s default) and above any wall budget Core enforces for the
+// code it runs: Core's default per-cell budget is 300s and notebooks.run runs every cell in one call.
+// Core's budget ends the execution; this only stops a hung connection. The caller's ctx still
+// cancels at once, and an interrupt is a separate bounded command.
+const daemonExecutionCallTimeout = 4 * time.Hour
 
 // daemonReleaseTimeout bounds the workspace.release sent while the app closes.
 const daemonReleaseTimeout = 3 * time.Second
@@ -342,12 +402,12 @@ type daemonAttachment struct {
 // openDaemonHostAdapter serves one attached workspace through the shared daemon transport.
 func openDaemonHostAdapter(ctx context.Context, d *daemonConn, view hostapi.WorkspaceView) (*hostAdapter, error) {
 	d.mu.Lock()
-	t := d.transport
+	t, execT := d.transport, d.execTransport
 	d.mu.Unlock()
-	if t == nil {
+	if t == nil || execT == nil {
 		return nil, hostapi.NewError(hostapi.CodeUnavailable, "the daemon connection closed")
 	}
-	client, err := hostclient.Dial(ctx, workspaceTransport{inner: t, view: view}, hostClientName, HostClientVersion)
+	client, err := hostclient.Dial(ctx, workspaceTransport{inner: t, exec: execT, view: view}, hostClientName, HostClientVersion)
 	if err != nil {
 		return nil, err
 	}
@@ -382,6 +442,13 @@ func (r *Runtime) daemonHostLocked() (*hostAdapter, daemonAttachment, error) {
 		return nil, daemonAttachment{}, ErrNoWorkspace
 	}
 	return r.host, r.attachment, nil
+}
+
+// daemonHost is daemonHostLocked for a caller that does not hold r.mu.
+func (r *Runtime) daemonHost() (*hostAdapter, daemonAttachment, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.daemonHostLocked()
 }
 
 // InDaemonSession reports whether this Runtime talks to Core only through the daemon. It is fixed at

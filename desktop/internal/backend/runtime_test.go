@@ -34,7 +34,7 @@ func TestWorkspaceUsesEmbeddedLumenCortexRuntime(t *testing.T) {
 	if session.ModelRef != "" {
 		t.Fatalf("a session that never started has modelRef %q", session.ModelRef)
 	}
-	messages, err := r.RecentMessages(ctx, session.ID, 8)
+	messages, err := recentRows(ctx, r, session.ID, 8)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +91,7 @@ func TestStartAgentRunsLatestEmbeddedHarness(t *testing.T) {
 				if current.Final == nil || *current.Final != "desktop agent complete" {
 					t.Fatalf("final=%v", current.Final)
 				}
-				messages, err := r.RecentMessages(ctx, session.ID, 8)
+				messages, err := recentRows(ctx, r, session.ID, 8)
 				if err != nil {
 					t.Fatal(err)
 				}

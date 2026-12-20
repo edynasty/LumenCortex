@@ -189,11 +189,11 @@ func TestKernelConsoleCellIsBoundedByCoreNotTheCall(t *testing.T) {
 	if kernel.Budget.WallSeconds < 30 {
 		t.Fatalf("kernel wall budget %vs leaves no room for the cell", kernel.Budget.WallSeconds)
 	}
-	if _, err := app.ExecuteEvalKernel(sessionID, kernel.ID, "x = 41", nil); err != nil {
+	if _, err := app.ExecuteEvalKernel(sessionID, kernel.ID, "x = 41", nil, 0); err != nil {
 		t.Fatal(err)
 	}
 	started := time.Now()
-	result, err := app.ExecuteEvalKernel(sessionID, kernel.ID, "import time\ntime.sleep(11)\nx += 1\nprint(x)", nil)
+	result, err := app.ExecuteEvalKernel(sessionID, kernel.ID, "import time\ntime.sleep(11)\nx += 1\nprint(x)", nil, 0)
 	if err != nil || result.Status != "completed" || result.Lost || strings.TrimSpace(result.Stdout) != "42" {
 		t.Fatalf("an 11s cell inside a %vs wall budget ended after %s: err=%v status=%q state=%q error=%q stdout=%q",
 			kernel.Budget.WallSeconds, time.Since(started).Round(time.Millisecond), err, result.Status, result.StateStatus, result.Error, result.Stdout)
@@ -210,7 +210,7 @@ func TestKernelConsoleCellStopsAtShutdown(t *testing.T) {
 	}
 	done := make(chan outcome, 1)
 	go func() {
-		result, err := app.ExecuteEvalKernel(sessionID, kernel.ID, "import time\ntime.sleep(90)", nil)
+		result, err := app.ExecuteEvalKernel(sessionID, kernel.ID, "import time\ntime.sleep(90)", nil, 0)
 		done <- outcome{result, err}
 	}()
 	waitFor(t, "the cell to run", func() bool {

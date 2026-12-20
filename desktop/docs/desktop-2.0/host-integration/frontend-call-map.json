@@ -13,13 +13,6 @@
       ]
     },
     {
-      "method": "AcquireWriteLease",
-      "domain": "workspace",
-      "target": "host",
-      "coreTypes": 2,
-      "callers": []
-    },
-    {
       "method": "AddExecutionCell",
       "domain": "execution",
       "target": "host",
@@ -63,13 +56,6 @@
       "callers": [
         "components/terminal/ManagedTerminalView.tsx"
       ]
-    },
-    {
-      "method": "AttachProgramDebug",
-      "domain": "debug",
-      "target": "host",
-      "coreTypes": 1,
-      "callers": []
     },
     {
       "method": "CancelSubtree",
@@ -155,13 +141,6 @@
       ]
     },
     {
-      "method": "ControlProgramDebug",
-      "domain": "debug",
-      "target": "host",
-      "coreTypes": 1,
-      "callers": []
-    },
-    {
       "method": "CreateEvalKernel",
       "domain": "execution",
       "target": "host",
@@ -187,13 +166,6 @@
       "callers": [
         "app/hooks/debug-conversation.ts"
       ]
-    },
-    {
-      "method": "CreateSessionWithContext",
-      "domain": "session",
-      "target": "host",
-      "coreTypes": 0,
-      "callers": []
     },
     {
       "method": "CreateSessionWithRuntime",
@@ -230,13 +202,6 @@
       "callers": [
         "components/notebook/useExecutionNotebook.ts"
       ]
-    },
-    {
-      "method": "DeleteMCPConfig",
-      "domain": "configuration",
-      "target": "host",
-      "coreTypes": 0,
-      "callers": []
     },
     {
       "method": "DeleteMCPConfigScope",
@@ -519,13 +484,6 @@
       "callers": []
     },
     {
-      "method": "GetEditSnapshot",
-      "domain": "workspace",
-      "target": "host",
-      "coreTypes": 0,
-      "callers": []
-    },
-    {
       "method": "GetEffectivePrompt",
       "domain": "agent",
       "target": "host",
@@ -538,7 +496,7 @@
       "method": "GetEvalConfig",
       "domain": "configuration",
       "target": "host",
-      "coreTypes": 0,
+      "coreTypes": 1,
       "callers": [
         "components/notebook/useExecutionNotebook.ts",
         "lib/execution-capability.ts"
@@ -555,13 +513,6 @@
         "components/worktree/WorktreeCleanupDialog.tsx",
         "lib/host-events-history-error.ts"
       ]
-    },
-    {
-      "method": "GetExecutionTimeline",
-      "domain": "events",
-      "target": "host",
-      "coreTypes": 3,
-      "callers": []
     },
     {
       "method": "GetFileRevision",
@@ -608,13 +559,6 @@
         "app/hooks/useLSPController.ts",
         "components/ide/IdeStatusBar.tsx"
       ]
-    },
-    {
-      "method": "GetMCPConfigs",
-      "domain": "configuration",
-      "target": "host",
-      "coreTypes": 5,
-      "callers": []
     },
     {
       "method": "GetMCPConfigsScope",
@@ -698,13 +642,6 @@
       "callers": [
         "components/provider/useProviderSettingsController.ts"
       ]
-    },
-    {
-      "method": "GetRunSnapshot",
-      "domain": "events",
-      "target": "host",
-      "coreTypes": 3,
-      "callers": []
     },
     {
       "method": "GetRuntimeEventDetails",
@@ -843,13 +780,6 @@
       "callers": [
         "components/timeline/useAgentHub.ts"
       ]
-    },
-    {
-      "method": "GetWorkerTree",
-      "domain": "agent",
-      "target": "host",
-      "coreTypes": 9,
-      "callers": []
     },
     {
       "method": "GetWorkflowSummary",
@@ -1217,13 +1147,6 @@
       ]
     },
     {
-      "method": "QueryRuntimeEvents",
-      "domain": "events",
-      "target": "host",
-      "coreTypes": 3,
-      "callers": []
-    },
-    {
       "method": "ReadProgramDebugOutput",
       "domain": "debug",
       "target": "host",
@@ -1240,13 +1163,6 @@
       "callers": [
         "components/ide/checkout-endpoint.ts"
       ]
-    },
-    {
-      "method": "RecentMessages",
-      "domain": "session",
-      "target": "host",
-      "coreTypes": 1,
-      "callers": []
     },
     {
       "method": "RecoveryChildAuthorizeCommand",
@@ -1503,20 +1419,6 @@
       "callers": [
         "components/settings/SettingsPanes.tsx"
       ]
-    },
-    {
-      "method": "SaveExecutionNotebook",
-      "domain": "execution",
-      "target": "host",
-      "coreTypes": 2,
-      "callers": []
-    },
-    {
-      "method": "SaveMCPConfig",
-      "domain": "configuration",
-      "target": "host",
-      "coreTypes": 5,
-      "callers": []
     },
     {
       "method": "SaveMCPConfigScope",

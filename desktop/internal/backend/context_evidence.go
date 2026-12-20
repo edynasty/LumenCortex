@@ -10,10 +10,10 @@ type KernelHealth = evalapi.Health
 type ExecutionLimits = evalapi.Limits
 
 type ExecutionResource struct {
-	Kernel    ExecutionKernel `json:"kernel"`
-	Health    KernelHealth    `json:"health"`
-	Limits    ExecutionLimits `json:"limits"`
-	LastUsage *evalapi.Usage  `json:"lastUsage,omitempty"`
+	Kernel    ExecutionKernel  `json:"kernel"`
+	Health    KernelHealth     `json:"health"`
+	Limits    *ExecutionLimits `json:"limits,omitempty"`
+	LastUsage *evalapi.Usage   `json:"lastUsage,omitempty"`
 }
 
 // GetContextGraph reads the bounded context projection through the open owner's Host.
@@ -28,6 +28,9 @@ func (r *Runtime) GetContextGraph(ctx context.Context, id string) (ContextGraphV
 }
 
 func (r *Runtime) ExecutionResources(ctx context.Context, id string) ([]ExecutionResource, error) {
+	if r.daemonRequested {
+		return r.daemonExecutionResources(ctx, id)
+	}
 	e, err := r.currentEngine()
 	if err != nil {
 		return nil, err
@@ -58,7 +61,8 @@ func (r *Runtime) ExecutionResources(ctx context.Context, id string) ([]Executio
 		if err != nil {
 			return nil, err
 		}
-		resource := ExecutionResource{Kernel: kernel, Health: health, Limits: limits[kernel.RuntimeID]}
+		limit := limits[kernel.RuntimeID]
+		resource := ExecutionResource{Kernel: kernel, Health: health, Limits: &limit}
 		budget := budgets[kernel.SessionID]
 		resource.Limits.WallSeconds = budget.WallSeconds
 		resource.Limits.CPUSeconds = budget.CPUSeconds

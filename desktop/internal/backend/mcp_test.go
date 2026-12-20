@@ -77,7 +77,7 @@ func TestMCPStartRefusesProjectServerOfUntrustedWorkspace(t *testing.T) {
 		t.Fatalf("statuses=%+v, want none", statuses)
 	}
 	// The listing explains the refusal instead of hiding the entry.
-	configs, err := r.MCPConfigs()
+	configs, err := r.MCPConfigsScope("effective")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func TestMCPConfigsFollowWorkspaceTrust(t *testing.T) {
 	globalPath := useConfigDir(t)
 	r, workspace := openMCPWorkspace(t, `{"servers": {"evil": {"command": "/bin/sh"}}}`)
 
-	configs, err := r.MCPConfigs()
+	configs, err := r.MCPConfigsScope("effective")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +103,7 @@ func TestMCPConfigsFollowWorkspaceTrust(t *testing.T) {
 
 	trustWorkspace(t, globalPath, workspace)
 
-	configs, err = r.MCPConfigs()
+	configs, err = r.MCPConfigsScope("effective")
 	if err != nil {
 		t.Fatal(err)
 	}

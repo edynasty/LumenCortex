@@ -50,7 +50,7 @@ function SessionNotebookPage({ sessionId, labels, events }: Props) {
   const defaultLanguage = notebook?.document.metadata?.lc?.defaultLanguage || languages[0] || "";
   const cells = notebook?.document.cells ?? [];
   const codeLanguage = newLanguage || defaultLanguage;
-  const configuredRuntime = [evalConfig?.python, evalConfig?.javascript].filter(Boolean).join(" · ");
+  const configuredRuntime = [evalConfig?.python, evalConfig?.javascript, ...(evalConfig?.runtimes ?? []).map((runtime) => runtime.id)].filter(Boolean).join(" · ");
   // The cell Core last reported as running, so progress is visible before the cell finishes.
   const activeCell = useMemo(() => {
     for (let index = events.length - 1; index >= 0; index -= 1) {

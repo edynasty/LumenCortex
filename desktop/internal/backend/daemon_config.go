@@ -11,9 +11,6 @@ import (
 	"github.com/edynasty/LumenCortex/hostapi"
 )
 
-// redactedConfigValue is what config.get shows instead of a literal provider header value.
-const redactedConfigValue = "[redacted]"
-
 // daemonConfigRead is one config.get (global, plus the attached workspace when workspaceID is set)
 // with the merged view decoded. Core does the merge; no local file is read.
 func (r *Runtime) daemonConfigRead(ctx context.Context, workspaceID string) (hostapi.ConfigView, config.Effective, error) {
@@ -74,35 +71,12 @@ func (r *Runtime) daemonConfigView(ctx context.Context, workspaceID string) (Con
 	return state, view, nil
 }
 
-// refuseRedactedHeaders refuses a document that still carries a header config.get redacted (NEON-W3S1-02).
-// config.get shows literal provider header values as "[redacted]"; config.patch replaces the whole file,
-// so writing such a document back would overwrite the real values on disk. Nothing is sent instead.
-func refuseRedactedHeaders(f config.File) error {
-	for id, p := range f.Providers {
-		if p.Settings == nil {
-			continue
-		}
-		for name, value := range p.Settings.Headers {
-			if value == redactedConfigValue {
-				return hostapi.NewError(hostapi.CodePreconditionFailed, fmt.Sprintf(
-					"provider %q header %q holds a literal value the daemon does not show; saving this configuration would replace it with %q. Change the header to an {env:NAME} or {secret:NAME} reference first",
-					id, name, redactedConfigValue))
-			}
-		}
-	}
-	return nil
-}
-
 // daemonPatchDocument sends one config.patch of the global file or of the attached workspace's file.
-// Every daemon configuration write goes through it, so the redacted-header guard covers each of them.
+// config.get shows a literal provider header value as "[redacted]" and the document goes back with
+// that marker. Core 1.7 (NEON-W3S1-02, CORE-V17-HF1) restores an unchanged marker from the stored
+// value of the same scope at digest and refuses one with no stored value (INVALID_ARGUMENT), so the
+// marker is passed through as read and never resolved or refused here.
 func (r *Runtime) daemonPatchDocument(ctx context.Context, kind, digest string, raw []byte) (hostapi.ConfigPatchResult, error) {
-	var file config.File
-	if err := json.Unmarshal(raw, &file); err != nil {
-		return hostapi.ConfigPatchResult{}, err
-	}
-	if err := refuseRedactedHeaders(file); err != nil {
-		return hostapi.ConfigPatchResult{}, err
-	}
 	var scope *hostapi.Scope
 	if kind == "workspace" {
 		// The control client is not workspace-scoped: the workspace is the attachment's (NEON-W3S1-01).
@@ -228,8 +202,8 @@ func (r *Runtime) daemonCredentialStatus(ctx context.Context, scope, providerID 
 }
 
 // daemonSaveProviderCredential points the provider at an {env:NAME} reference, or stores the key in
-// the daemon's credential store and points it at the {secret:NAME} item. Every check (workspace,
-// provider, redacted headers) runs before the store is touched. A key stored into a slot that was
+// the daemon's credential store and points it at the {secret:NAME} item. The workspace and provider
+// checks run before the store is touched. A key stored into a slot that was
 // empty is deleted again when the config.patch is refused; an existing slot's value cannot be read
 // back (the store is write-only), so it is never deleted.
 func (r *Runtime) daemonSaveProviderCredential(ctx context.Context, scope, providerID, apiKey string) (CredentialStatus, error) {
@@ -261,11 +235,7 @@ func (r *Runtime) daemonSaveProviderCredential(ctx context.Context, scope, provi
 		return r.daemonCredentialStatus(ctx, scope, providerID)
 	}
 	name := credentialName(scope, providerID)
-	next := withProviderAPIKey(file, providerID, credentialRefPrefix+name+"}")
-	if err := refuseRedactedHeaders(next); err != nil {
-		return CredentialStatus{}, err
-	}
-	encoded, err := json.Marshal(next)
+	encoded, err := json.Marshal(withProviderAPIKey(file, providerID, credentialRefPrefix+name+"}"))
 	if err != nil {
 		return CredentialStatus{}, err
 	}

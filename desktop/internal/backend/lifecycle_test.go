@@ -23,7 +23,14 @@ type wireMessage struct {
 	Origin string `json:"origin"`
 }
 
-func decodeRows(t *testing.T, rows []Message) []wireMessage {
+// recentRows is the newest transcript page through the Host (session.messages), the path the
+// conversation reads; it replaced the retired RecentMessages Engine adapter (C58).
+func recentRows(ctx context.Context, r *Runtime, sessionID string, limit int) ([]PageMessage, error) {
+	page, err := r.MessagePage(ctx, sessionID, 0, limit)
+	return page.Messages, err
+}
+
+func decodeRows(t *testing.T, rows []PageMessage) []wireMessage {
 	t.Helper()
 	out := make([]wireMessage, 0, len(rows))
 	for _, row := range rows {
@@ -110,7 +117,7 @@ func TestContinueAgentAfterCancelledToolLeavesPairedTranscript(t *testing.T) {
 	}
 	waitIdle(t, r, ctx)
 
-	rows, err := r.RecentMessages(ctx, session.ID, 20)
+	rows, err := recentRows(ctx, r, session.ID, 20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +215,7 @@ func TestRunHeldElsewhereIsNotRecovered(t *testing.T) {
 	if _, err := other.ContinueAgent(ctx, session.ID, "follow up", cfg); !errors.Is(err, ErrRunHeld) {
 		t.Fatalf("ContinueAgent err = %v, want ErrRunHeld", err)
 	}
-	rows, err := other.RecentMessages(ctx, session.ID, 10)
+	rows, err := recentRows(ctx, other, session.ID, 10)
 	if err != nil {
 		t.Fatal(err)
 	}

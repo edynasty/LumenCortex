@@ -32,16 +32,6 @@ func (a *App) StartProgramDebug(o backend.ProgramDebugStart) (backend.ProgramDeb
 	defer cancel()
 	return a.backend.ProgramDebugStart(ctx, o)
 }
-func (a *App) AttachProgramDebug(c backend.ProgramDebugControl) (backend.ProgramDebugSnapshot, error) {
-	ctx, cancel := a.inspectionContext()
-	defer cancel()
-	return a.backend.ProgramDebugAttach(ctx, c)
-}
-func (a *App) ControlProgramDebug(c backend.ProgramDebugControl) (backend.ProgramDebugSnapshot, error) {
-	ctx, cancel := a.inspectionContext()
-	defer cancel()
-	return a.backend.ProgramDebugCommand(ctx, c)
-}
 
 // ControlAndWaitProgramDebug resumes, steps or pauses and waits for the stop. The inspector uses
 // this one call, so the StopInfo (reason, frames, exception) and the async/timeout state come back

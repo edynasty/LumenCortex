@@ -5,7 +5,7 @@ import type { ProgramDebugHost, ProgramDebugState, ProgramDebugGrant, ProgramDeb
 import type { ProgramDebugOutputBatch } from "./program-debug-types";
 import { debugDiscovery, noteProjectOpened, setDebugDiscovery } from "./debug-discovery";
 import type { EvalKernel, EvalKernelInput, EvalKernelInspection, EvalKernelResult, EvalKernelInterruptOutcome, ProcessInfo } from "./eval-kernel-types";
-import type { WriteLease, WriteLeaseRequest, ReleaseWriteLeaseRequest, EditSnapshot } from "./editing-types";
+import type { WriteLease, ReleaseWriteLeaseRequest } from "./editing-types";
 import type { WorktreeVault, WorktreeVaultItem } from "./worktree-vault-types";
 import type { DaemonDrainAction, DaemonDrainOutcome, DaemonStatus } from "./daemon-types";
 // DESK-W3 Plugins
@@ -37,7 +37,6 @@ import type {
   DaemonMCPChange,
   DaemonMCPMutationResult,
   DaemonMCPScopeView,
-  Message,
   MessagePage,
   ImportListOptions,
   ImportPreview,
@@ -57,14 +56,10 @@ import type {
   ProviderConnectionResult,
   SearchResult,
   RuntimeEvent,
-  RuntimeEventQuery,
   RuntimeEventSearchPage,
   RuntimeEventSearchQuery,
-  RuntimeEventPage,
   HostEventsPage,
   StopOutcome,
-  RunSnapshot,
-  WorkerTree,
   RuntimeEventDetails,
   SessionContextWindow,
   SessionVerification,
@@ -108,7 +103,6 @@ import type {
   ExecutionNotebookInfo,
   ExecutionRuntimeInfo,
   NotebookCell,
-  NotebookDocument,
   WorkspaceState,
   Health,
   WorkflowSummary,
@@ -134,12 +128,8 @@ export type AppAPI = {
   StopHubEvents(): Promise<void>;
   SendWorkerMessage(root: string, recipient: string, id: string, body: string): Promise<WorkerMessage>;
   GetWorkerMessages(root: string, after: string): Promise<WorkerMessagePage>;
-  QueryRuntimeEvents(query: RuntimeEventQuery): Promise<RuntimeEventPage>;
   ResumeRuntimeEvents(query: RuntimeEventSearchQuery): Promise<RuntimeEventSearchPage & { refusal?: HostEventsHistoryRefusal }>;
   GetEventsHistory(sessionId: string, after: string, limit: number): Promise<HostEventsHistoryResult>;
-  GetExecutionTimeline(query: RuntimeEventQuery): Promise<RuntimeEventPage>;
-  GetRunSnapshot(sessionId: string): Promise<RunSnapshot>;
-  GetWorkerTree(sessionId: string): Promise<WorkerTree>;
   GetRuntimeEventDetails(sessionId: string, eventId: string): Promise<RuntimeEventDetails>;
   GetContextGraph(sessionId: string): Promise<ContextGraphView>;
   GetSessionContextWindow(sessionId: string): Promise<SessionContextWindow>;
@@ -153,8 +143,6 @@ export type AppAPI = {
   GetProgramDebugState(id: string): Promise<ProgramDebugState>;
   SetProgramDebugGrant(id: string, grant: ProgramDebugGrant): Promise<void>;
   StartProgramDebug(options: ProgramDebugStart): Promise<ProgramDebugSession>;
-  AttachProgramDebug(control: ProgramDebugControl): Promise<ProgramDebugSession>;
-  ControlProgramDebug(control: ProgramDebugControl): Promise<ProgramDebugSession>;
   TakeoverProgramDebug(control: ProgramDebugControl, owner: string): Promise<ProgramDebugSession>;
   ControlAndWaitProgramDebug(control: ProgramDebugControl, timeoutSec: number, async: boolean, terminateDebuggee: boolean): Promise<ProgramDebugStop>;
   StopProgramDebug(control: ProgramDebugControl, terminateDebuggee: boolean): Promise<ProgramDebugStopResult>;
@@ -165,18 +153,16 @@ export type AppAPI = {
   ProcessCensus(sessionId: string): Promise<ProcessInfo[]>;
   EvalKernels(sessionId: string): Promise<EvalKernel[]>;
   CreateEvalKernel(sessionId: string, runtimeId: string): Promise<EvalKernel>;
-  ExecuteEvalKernel(sessionId: string, kernelId: string, code: string, inputs: EvalKernelInput[]): Promise<EvalKernelResult>;
+  ExecuteEvalKernel(sessionId: string, kernelId: string, code: string, inputs: EvalKernelInput[], generation: number): Promise<EvalKernelResult>;
   InspectEvalKernel(sessionId: string, kernelId: string, names: string[], limit: number): Promise<EvalKernelInspection>;
   RestartEvalKernel(sessionId: string, kernelId: string): Promise<EvalKernel>;
   ResetEvalKernel(sessionId: string, kernelId: string): Promise<EvalKernel>;
   InterruptEvalKernel(sessionId: string, kernelId: string, requestId: string, generation: number): Promise<EvalKernelInterruptOutcome>;
   CloseEvalKernel(sessionId: string, kernelId: string): Promise<void>;
   WriteLeases(): Promise<WriteLease[]>;
-  AcquireWriteLease(request: WriteLeaseRequest): Promise<WriteLease>;
   ReleaseWriteLease(request: ReleaseWriteLeaseRequest): Promise<void>;
   GetFileRevision(path: string): Promise<string>;
   GetEditDiff(path: string, beforeRev: string, afterRev: string): Promise<string>;
-  GetEditSnapshot(): Promise<EditSnapshot>;
   PickWorkspace(): Promise<WorkspaceState>;
   OpenWorkspace(path: string): Promise<WorkspaceState>;
   MissingDirectories(paths: string[]): Promise<string[]>;
@@ -199,7 +185,6 @@ export type AppAPI = {
   GetSession(sessionId: string): Promise<Session>;
   UpdateSessionUI(sessionId: string, patch: SessionUIPatch): Promise<SessionPresentationResult>;
   CreateSession(goal: string): Promise<Session>;
-  CreateSessionWithContext(goal: string, paths: string[]): Promise<Session>;
   CreateSessionWithRuntime(goal: string, paths: string[], runtimeKind: string, base: string): Promise<Session>;
   GetSessionRuntime(sessionId: string): Promise<SessionRuntime>;
   InspectSessionWorktree(sessionId: string): Promise<WorktreeInspection>;
@@ -213,7 +198,6 @@ export type AppAPI = {
   PickContextFiles(): Promise<string[]>;
   PickContextDirectory(): Promise<string[]>;
   MessagePage(sessionId: string, beforeSeq: number, limit: number): Promise<MessagePage>;
-  RecentMessages(sessionId: string, limit: number): Promise<Message[]>;
   DiscoverProviderModels(providerId: string): Promise<DiscoveredModel[]>;
   TestProviderConnection(providerId: string): Promise<ProviderConnectionResult>;
   GetConfigState(): Promise<ConfigState>;
@@ -279,11 +263,8 @@ export type AppAPI = {
   GetLSPStatus(sessionId: string): Promise<LSPServerStatus[]>;
   // DESK-W3 LSP
   GetLSPDiagnosticsStatus(sessionId: string, path: string, language: string, syncDisk: boolean): Promise<LSPDiagnosticsResult>;
-  GetMCPConfigs(): Promise<MCPConfig[]>;
   GetMCPConfigsScope(scope: MCPConfigScope): Promise<MCPConfig[]>;
-  SaveMCPConfig(config: MCPConfig): Promise<void>;
   SaveMCPConfigScope(scope: MCPConfigScope, config: MCPConfig): Promise<void>;
-  DeleteMCPConfig(id: string): Promise<void>;
   DeleteMCPConfigScope(scope: MCPConfigScope, id: string): Promise<void>;
   StartMCP(sessionId: string, serverId: string): Promise<MCPStatus>;
   StopMCP(sessionId: string, serverId: string): Promise<void>;
@@ -324,7 +305,6 @@ export type AppAPI = {
   ExecutionKernels(sessionId: string): Promise<ExecutionKernel[]>;
   ExecutionNotebookRuns(sessionId: string): Promise<ExecutionNotebookRun[]>;
   CreateExecutionNotebook(sessionId: string, title: string, language: string): Promise<ExecutionNotebook>;
-  SaveExecutionNotebook(sessionId: string, ref: string, document: NotebookDocument, expectedVersion: number): Promise<ExecutionNotebook>;
   DeleteExecutionNotebook(sessionId: string, ref: string): Promise<void>;
   AddExecutionCell(sessionId: string, ref: string, cell: NotebookCell, index: number, expectedVersion: number): Promise<ExecutionNotebook>;
   UpdateExecutionCell(sessionId: string, ref: string, cell: NotebookCell, expectedVersion: number): Promise<ExecutionNotebook>;
@@ -385,7 +365,6 @@ export const bridge = {
   stopHubEvents: () => api().StopHubEvents(),
   sendWorkerMessage: (root: string, recipient: string, id: string, body: string) => api().SendWorkerMessage(root, recipient, id, body),
   workerMessages: (root: string, after = "") => api().GetWorkerMessages(root, after),
-  queryRuntimeEvents: (query: RuntimeEventQuery) => api().QueryRuntimeEvents(query),
   resumeRuntimeEvents: async (query: RuntimeEventSearchQuery): Promise<RuntimeEventSearchPage> => {
     const result = await api().ResumeRuntimeEvents(query);
     if (result.refusal) throw new HostEventsHistoryError(result.refusal);
@@ -403,9 +382,6 @@ export const bridge = {
     if (result.refusal) throw new HostEventsHistoryError(result.refusal);
     return result;
   },
-  executionTimeline: (query: RuntimeEventQuery) => api().GetExecutionTimeline(query),
-  runSnapshot: (sessionId: string) => api().GetRunSnapshot(sessionId),
-  workerTree: (sessionId: string) => api().GetWorkerTree(sessionId),
   runtimeEventDetails: (sessionId: string, eventId: string) => api().GetRuntimeEventDetails(sessionId, eventId),
   contextGraph: (sessionId: string) => api().GetContextGraph(sessionId),
   sessionContextWindow: (sessionId: string) => api().GetSessionContextWindow(sessionId),
@@ -425,8 +401,6 @@ export const bridge = {
   programDebugState: (id: string) => api().GetProgramDebugState(id),
   programDebugGrant: (id: string, grant: ProgramDebugGrant) => api().SetProgramDebugGrant(id, grant),
   programDebugStart: (options: ProgramDebugStart) => api().StartProgramDebug(options),
-  programDebugAttach: (control: ProgramDebugControl) => api().AttachProgramDebug(control),
-  programDebugControl: (control: ProgramDebugControl) => api().ControlProgramDebug(control),
   programDebugTakeover: (control: ProgramDebugControl, owner: string) => api().TakeoverProgramDebug(control, owner),
   // Continue/step/pause waits for the stop and returns its StopInfo; async returns reason "pending",
   // an expired wait returns "timeout" with the target still running. A stop action needs the caller's
@@ -481,7 +455,6 @@ export const bridge = {
   getSession: (sessionId: string) => api().GetSession(sessionId),
   updateSessionUI: (sessionId: string, patch: SessionUIPatch) => api().UpdateSessionUI(sessionId, patch),
   createSession: (goal: string) => api().CreateSession(goal),
-  createSessionWithContext: (goal: string, paths: string[]) => api().CreateSessionWithContext(goal, paths),
   createSessionWithRuntime: (goal: string, paths: string[], runtimeKind: string, base = "HEAD") => api().CreateSessionWithRuntime(goal, paths, runtimeKind, base),
   sessionRuntime: (sessionId: string) => api().GetSessionRuntime(sessionId),
   inspectSessionWorktree: (sessionId: string) => api().InspectSessionWorktree(sessionId),
@@ -495,7 +468,6 @@ export const bridge = {
   pickContextFiles: () => api().PickContextFiles(),
   pickContextDirectory: () => api().PickContextDirectory(),
   messagePage: (sessionId: string, beforeSeq = -1, limit = 100) => api().MessagePage(sessionId, beforeSeq, limit),
-  recentMessages: (sessionId: string, limit = 80) => api().RecentMessages(sessionId, limit),
   discoverProviderModels: (providerId: string) => api().DiscoverProviderModels(providerId),
   testProviderConnection: (providerId: string) => api().TestProviderConnection(providerId),
   configState: () => api().GetConfigState(),
@@ -565,11 +537,8 @@ export const bridge = {
   // DESK-W3 LSP
   lspDiagnosticsStatus: (sessionId: string, path: string, language: string, syncDisk: boolean) =>
     api().GetLSPDiagnosticsStatus(sessionId, path, language, syncDisk),
-  mcpConfigs: () => api().GetMCPConfigs(),
   mcpConfigsScope: (scope: MCPConfigScope) => api().GetMCPConfigsScope(scope),
-  saveMCPConfig: (config: MCPConfig) => api().SaveMCPConfig(config),
   saveMCPConfigScope: (scope: MCPConfigScope, config: MCPConfig) => api().SaveMCPConfigScope(scope, config),
-  deleteMCPConfig: (id: string) => api().DeleteMCPConfig(id),
   deleteMCPConfigScope: (scope: MCPConfigScope, id: string) => api().DeleteMCPConfigScope(scope, id),
   startMCP: (sessionId: string, serverId: string) => api().StartMCP(sessionId, serverId),
   stopMCP: (sessionId: string, serverId: string) => api().StopMCP(sessionId, serverId),
@@ -614,8 +583,6 @@ export const bridge = {
   executionKernels: (sessionId: string) => api().ExecutionKernels(sessionId),
   executionNotebookRuns: (sessionId: string) => api().ExecutionNotebookRuns(sessionId),
   createExecutionNotebook: (sessionId: string, title: string, language: string) => api().CreateExecutionNotebook(sessionId, title, language),
-  saveExecutionNotebook: (sessionId: string, ref: string, document: NotebookDocument, expectedVersion: number) =>
-    api().SaveExecutionNotebook(sessionId, ref, document, expectedVersion),
   deleteExecutionNotebook: (sessionId: string, ref: string) => api().DeleteExecutionNotebook(sessionId, ref),
   addExecutionCell: (sessionId: string, ref: string, cell: NotebookCell, index: number, expectedVersion: number) =>
     api().AddExecutionCell(sessionId, ref, cell, index, expectedVersion),
@@ -638,7 +605,7 @@ export const bridge = {
   // Persistent kernels: Core owns the worker, its budget and its enforcement facts.
   evalKernels: (sessionId: string) => api().EvalKernels(sessionId),
   createEvalKernel: (sessionId: string, runtimeId: string) => api().CreateEvalKernel(sessionId, runtimeId),
-  executeEvalKernel: (sessionId: string, kernelId: string, code: string, inputs: EvalKernelInput[]) => api().ExecuteEvalKernel(sessionId, kernelId, code, inputs),
+  executeEvalKernel: (sessionId: string, kernelId: string, code: string, inputs: EvalKernelInput[], generation: number) => api().ExecuteEvalKernel(sessionId, kernelId, code, inputs, generation),
   inspectEvalKernel: (sessionId: string, kernelId: string, names: string[], limit: number) => api().InspectEvalKernel(sessionId, kernelId, names, limit),
   restartEvalKernel: (sessionId: string, kernelId: string) => api().RestartEvalKernel(sessionId, kernelId),
   resetEvalKernel: (sessionId: string, kernelId: string) => api().ResetEvalKernel(sessionId, kernelId),
@@ -646,11 +613,9 @@ export const bridge = {
   closeEvalKernel: (sessionId: string, kernelId: string) => api().CloseEvalKernel(sessionId, kernelId),
   // Editing: live leases, a file's revision and the diff of a committed change.
   writeLeases: () => api().WriteLeases(),
-  acquireWriteLease: (request: WriteLeaseRequest) => api().AcquireWriteLease(request),
   releaseWriteLease: (request: ReleaseWriteLeaseRequest) => api().ReleaseWriteLease(request),
   fileRevision: (path: string) => api().GetFileRevision(path),
   editDiff: (path: string, beforeRev: string, afterRev: string) => api().GetEditDiff(path, beforeRev, afterRev),
-  editSnapshot: () => api().GetEditSnapshot(),
   pickNotebookFile: () => api().PickNotebookFile(),
   pickNotebookExportPath: (defaultName: string) => api().PickNotebookExportPath(defaultName),
   importExecutionNotebook: (sessionId: string, title: string, path: string) => api().ImportExecutionNotebook(sessionId, title, path),

@@ -1,6 +1,6 @@
 import type { ContextGraphView } from "../lib/context-evidence-types";
 import type { AppAPI } from "../lib/bridge";
-import type { ExecutionNotebook, GitStatus, Message, RuntimeEventQuery, Session, SessionRuntime, StartOutcome, TaskStateInfo, WorkflowSummary, WorkspaceState, WorktreeHandoffPlan } from "../types";
+import type { ExecutionNotebook, GitStatus, Message, Session, SessionRuntime, StartOutcome, TaskStateInfo, WorkflowSummary, WorkspaceState, WorktreeHandoffPlan } from "../types";
 import {
   checkpoints,
   health,
@@ -298,12 +298,6 @@ function replace(next: Session): Session {
 export function visualApp(projectOpen: boolean, withSessions = true): AppAPI {
   let open = projectOpen;
   if (!withSessions) sessions = [];
-  const queryEvents = async (query: RuntimeEventQuery) => {
-    const rows = visualEvents.filter(event => event.sessionId === query.sessionId);
-    const matches = rows.filter(event => event.cursor! > query.after && (!query.type || event.type === query.type) && (!query.search || JSON.stringify(event).includes(query.search)));
-    const events = matches.slice(0, query.limit ?? 200);
-    return { events, cursor: events.at(-1)?.cursor ?? query.after, highWatermark: rows.at(-1)?.cursor ?? 0, prunedThrough: 0, hasMore: matches.length > events.length };
-  };
   // The fixture notebook as Core would hold it: a cell edit lands with its expected version and bumps
   // it, and a stale version is refused, so a view switch can show text that was saved (FIXTURE DATA).
   let notebookDoc: ExecutionNotebook = JSON.parse(JSON.stringify(visualNotebook));
@@ -341,8 +335,6 @@ export function visualApp(projectOpen: boolean, withSessions = true): AppAPI {
     GetProgramDebugState: async () => ({ adapters: [], sessions: [], grant: { enabled: false, allowAttach: false, allowEvaluate: false } }),
     SetProgramDebugGrant: async () => { throw new Error("Visual fixture has no debugger runtime"); },
     StartProgramDebug: async () => { throw new Error("Visual fixture has no debugger runtime"); },
-    AttachProgramDebug: async () => { throw new Error("Visual fixture has no debugger runtime"); },
-    ControlProgramDebug: async () => { throw new Error("Visual fixture has no debugger runtime"); },
     TakeoverProgramDebug: async () => { throw new Error("Visual fixture has no debugger runtime"); },
     SetProgramBreakpoints: async () => { throw new Error("Visual fixture has no debugger runtime"); },
     InspectProgramDebug: async () => { throw new Error("Visual fixture has no debugger runtime"); },
@@ -361,12 +353,9 @@ export function visualApp(projectOpen: boolean, withSessions = true): AppAPI {
     CloseEvalKernel: async () => { throw new Error("Visual fixture has no eval runtime"); },
     // FIXTURE DATA in Core's shape (internal/editing.Lease): the running thread holds the internal/ directory.
     WriteLeases: async () => [{ root: workspace, target: `${workspace}/internal`, holder: "session-running", prefix: true, acquiredAt: at(5), expires: new Date(Date.now() + 4 * 60_000).toISOString() }],
-    AcquireWriteLease: async () => { throw new Error("Visual fixture has no editing runtime"); },
     ReleaseWriteLease: async () => { throw new Error("Visual fixture has no editing runtime"); },
     GetFileRevision: async () => "",
     GetEditDiff: async () => "",
-    GetEditSnapshot: async () => ({ leaseCount: 0 }),
-    QueryRuntimeEvents: queryEvents,
     ResumeRuntimeEvents: async ({ sessionId, search, type, after, limit }) => {
       const from = after ? Number(after.slice(3)) : 0;
       const rows = visualEvents.filter(event => event.sessionId === sessionId && event.reliability !== "live" && (!type || event.type === type));
@@ -393,9 +382,6 @@ export function visualApp(projectOpen: boolean, withSessions = true): AppAPI {
         hasMore: matches.length > events.length,
       };
     },
-    GetExecutionTimeline: queryEvents,
-    GetRunSnapshot: async id => ({ session: find(id), active: find(id).status === "running", capturedAt: at(45), cursor: visualEvents.at(-1)?.seq ?? 0, events: { published: visualEvents.length, dropped: 0, persistenceFailures: 0 } }),
-    GetWorkerTree: async id => ({ root: { sessionId: id, kind: "main", goal: find(id).goal, status: find(id).status, active: find(id).status === "running", createdAt: find(id).createdAt, updatedAt: find(id).updatedAt, runtime: runtimeOf(id), children: id === session.id ? subagents : [] }, capturedAt: at(45), maxDepth: 4, maxNodes: 100 }),
     // FIXTURE DATA in Core's shape (runtime/context_graph.go): one of each group and an Experience with a counterexample.
     GetContextGraph: async (id) => visualContextGraph(id),
     GetSessionContextWindow: async (id) => ({
@@ -474,7 +460,6 @@ export function visualApp(projectOpen: boolean, withSessions = true): AppAPI {
     GetSession: async (id) => find(id),
     UpdateSessionUI: async (id, patch) => ({ sessionId: id, written: true, session: replace({ ...find(id), ...patch }) }),
     CreateSession: async (goal) => createSession(goal, "local"),
-    CreateSessionWithContext: async (goal) => createSession(goal, "local"),
     CreateSessionWithRuntime: async (goal, _paths, kind) => createSession(goal, kind),
     GetSessionRuntime: async (id) => ({ ...runtimeOf(id), path: "" }),
     InspectSessionWorktree: async (id) => {
@@ -516,7 +501,6 @@ export function visualApp(projectOpen: boolean, withSessions = true): AppAPI {
       const page = rows.slice(-limit);
       return { messages: page, hasMore: rows.length > page.length, nextBefore: page[0]?.seq ?? 0 };
     },
-    RecentMessages: async (id, limit) => (transcripts[id] ?? []).slice(-limit),
     TrustWorkspace: async () => visualAppStub().GetConfigState(),
     SaveConcurrency: async (_digest, limits) => visualSaveConcurrency(limits),
     StartAgent: async (id, cfg) => started(replace(pinModel({ ...find(id) }, cfg, "running"))),
@@ -575,9 +559,6 @@ export function visualApp(projectOpen: boolean, withSessions = true): AppAPI {
     },
     // DESK-W3 LSP
     GetLSPDiagnosticsStatus: async () => ({ state: "clean", complete: true, diagnostics: [] }),
-    GetMCPConfigs: async () => visualAppStub().GetMCPConfigsScope("effective"),
-    SaveMCPConfig: async () => undefined,
-    DeleteMCPConfig: async () => undefined,
     GetSubagentTree: async (id) => ({ nodes: id === tasks.id ? visualTaskTree() : id === session.id ? subagents : [], incomplete: false }),
     GetSessionCheckpoints: async (id) => (id === session.id ? checkpoints : []),
     // Session import (ADR-0012): the running sources, the fixture list of the chosen one, its
@@ -637,7 +618,6 @@ export function visualApp(projectOpen: boolean, withSessions = true): AppAPI {
     ExecutionNotebookRuns: async () => visualNotebookRuns,
     GetEvalConfig: async () => ({ enabled: false, python: "", javascript: "", pythonExplicit: false, javascriptExplicit: false }),
     CreateExecutionNotebook: async () => notebookCopy(),
-    SaveExecutionNotebook: async () => notebookCopy(),
     DeleteExecutionNotebook: async () => undefined,
     AddExecutionCell: async () => notebookCopy(),
     UpdateExecutionCell: async (_sessionId, _ref, cell, expectedVersion) => {

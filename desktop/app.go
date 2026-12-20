@@ -237,10 +237,6 @@ func (a *App) CreateSession(goal string) (backend.Session, error) {
 	return a.backend.CreateSession(context.Background(), goal)
 }
 
-func (a *App) CreateSessionWithContext(goal string, paths []string) (backend.Session, error) {
-	return a.backend.CreateSessionWithContext(context.Background(), goal, paths)
-}
-
 func (a *App) CreateSessionWithRuntime(goal string, paths []string, runtimeKind, base string) (backend.Session, error) {
 	return a.backend.CreateSessionWithRuntime(context.Background(), goal, paths, runtimeKind, base)
 }
@@ -333,10 +329,6 @@ func (a *App) contextPickerOwner() (backend.WorkspaceOwner, error) {
 
 func (a *App) MessagePage(sessionID string, beforeSeq int64, limit int) (backend.MessagePage, error) {
 	return a.backend.MessagePage(context.Background(), sessionID, beforeSeq, limit)
-}
-
-func (a *App) RecentMessages(sessionID string, limit int) ([]backend.Message, error) {
-	return a.backend.RecentMessages(context.Background(), sessionID, limit)
 }
 
 func (a *App) DiscoverProviderModels(providerID string) ([]backend.DiscoveredModel, error) {
@@ -563,24 +555,12 @@ func (a *App) GetLSPStatus(sessionID string) ([]backend.LSPServerStatus, error) 
 	return a.backend.LSPStatus(context.Background(), sessionID)
 }
 
-func (a *App) GetMCPConfigs() ([]backend.MCPConfig, error) {
-	return a.backend.MCPConfigs()
-}
-
 func (a *App) GetMCPConfigsScope(scope string) ([]backend.MCPConfig, error) {
 	return a.backend.MCPConfigsScope(scope)
 }
 
-func (a *App) SaveMCPConfig(config backend.MCPConfig) error {
-	return a.backend.MCPUpsertConfig(config)
-}
-
 func (a *App) SaveMCPConfigScope(scope string, config backend.MCPConfig) error {
 	return a.backend.MCPUpsertConfigScope(scope, config)
-}
-
-func (a *App) DeleteMCPConfig(id string) error {
-	return a.backend.MCPDeleteConfig(id)
 }
 
 func (a *App) DeleteMCPConfigScope(scope, id string) error {

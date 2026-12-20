@@ -139,6 +139,14 @@ func (a *App) ProbeStartWithWorkflow(sessionID, workflow string) (any, error) {
 	return a.backend.ProbeStartWithWorkflow(context.Background(), sessionID, []byte(workflow))
 }
 
+// ProbeSessionToolOutputs reads the tool rows among a session's newest limit transcript rows, for a
+// probe that asserts on a tool's result (m4-d2/18: the stale-epoch debug refusal). Probe builds only:
+// no product surface reads tool results apart from the conversation. The daemon session asks Core's
+// bounded session.toolOutputs projection; see backend.Runtime.SessionToolOutputs.
+func (a *App) ProbeSessionToolOutputs(sessionID string, limit int) (any, error) {
+	return a.backend.SessionToolOutputs(context.Background(), sessionID, limit)
+}
+
 // ProbeWindow sizes the window, then parks it again where the runner parked it (repark): the runner
 // places it with ProbePlace.
 func (a *App) ProbeWindow(width, height int) {

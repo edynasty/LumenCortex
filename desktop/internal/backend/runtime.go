@@ -559,19 +559,6 @@ func (r *Runtime) CreateSession(ctx context.Context, goal string) (Session, erro
 	return sessionFromHost(view), nil
 }
 
-func (r *Runtime) RecentMessages(ctx context.Context, sessionID string, limit int) ([]Message, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	if r.engine == nil {
-		return nil, r.noEngineLocked()
-	}
-	handle, _, err := r.engine.Session(ctx, sessionID)
-	if err != nil {
-		return nil, err
-	}
-	return handle.RecentMessages(ctx, limit)
-}
-
 func (r *Runtime) GitStage(ctx context.Context, path string) (GitActionResult, error) {
 	r.mu.RLock()
 	engine := r.engine

@@ -10,19 +10,6 @@ type MCPConfig = lcx.MCPConfig
 type MCPStatus = lcx.MCPStatus
 type MCPAgentTool = lcx.MCPAgentTool
 
-func (r *Runtime) MCPConfigs() ([]MCPConfig, error) {
-	if r.daemonRequested {
-		return r.MCPConfigsScope("effective")
-	}
-	r.mu.RLock()
-	engine := r.engine
-	r.mu.RUnlock()
-	if engine == nil {
-		return nil, ErrNoWorkspace
-	}
-	return engine.MCPConfigs(), nil
-}
-
 func (r *Runtime) MCPConfigsScope(scope string) ([]MCPConfig, error) {
 	if r.daemonRequested {
 		view, err := r.MCPConfigScopeView(context.Background(), scope)
@@ -44,10 +31,6 @@ func (r *Runtime) MCPConfigsScope(scope string) ([]MCPConfig, error) {
 	return engine.MCPConfigsScope(scope)
 }
 
-func (r *Runtime) MCPUpsertConfig(cfg MCPConfig) error {
-	return r.MCPUpsertConfigScope("project", cfg)
-}
-
 func (r *Runtime) MCPUpsertConfigScope(scope string, cfg MCPConfig) error {
 	if r.daemonRequested {
 		return r.daemonMCPLegacyChange(context.Background(), scope, cfg.ID, &cfg)
@@ -59,10 +42,6 @@ func (r *Runtime) MCPUpsertConfigScope(scope string, cfg MCPConfig) error {
 		return ErrNoWorkspace
 	}
 	return engine.MCPUpsertConfigScope(scope, cfg)
-}
-
-func (r *Runtime) MCPDeleteConfig(id string) error {
-	return r.MCPDeleteConfigScope("project", id)
 }
 
 func (r *Runtime) MCPDeleteConfigScope(scope, id string) error {

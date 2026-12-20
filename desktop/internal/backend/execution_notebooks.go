@@ -2,10 +2,8 @@ package backend
 
 import (
 	"context"
-	"fmt"
-	"os"
-	"strings"
 
+	"github.com/edynasty/LumenCortex/hostapi"
 	lcx "github.com/edynasty/LumenCortex/runtime"
 )
 
@@ -36,6 +34,9 @@ type ExecutionArtifact struct {
 
 // ExecutionNotebooks lists the session's execution notebooks, newest first.
 func (r *Runtime) ExecutionNotebooks(ctx context.Context, sessionID string) ([]ExecutionNotebookInfo, error) {
+	if r.daemonRequested {
+		return r.daemonExecutionNotebooks(ctx, sessionID)
+	}
 	engine, err := r.currentEngine()
 	if err != nil {
 		return nil, err
@@ -45,6 +46,9 @@ func (r *Runtime) ExecutionNotebooks(ctx context.Context, sessionID string) ([]E
 
 // ExecutionNotebook reads one notebook with its document.
 func (r *Runtime) ExecutionNotebook(ctx context.Context, sessionID, ref string) (ExecutionNotebook, error) {
+	if r.daemonRequested {
+		return r.daemonExecutionNotebook(ctx, sessionID, ref)
+	}
 	engine, err := r.currentEngine()
 	if err != nil {
 		return ExecutionNotebook{}, err
@@ -55,6 +59,9 @@ func (r *Runtime) ExecutionNotebook(ctx context.Context, sessionID, ref string) 
 // ExecutionRuntimes lists the languages an execution plugin provides, for the notebook's language
 // picker. Core refuses the call when the host did not opt into execution.
 func (r *Runtime) ExecutionRuntimes(ctx context.Context) ([]ExecutionRuntime, error) {
+	if r.daemonRequested {
+		return r.daemonExecutionRuntimes(ctx)
+	}
 	engine, err := r.currentEngine()
 	if err != nil {
 		return nil, err
@@ -75,6 +82,9 @@ func (r *Runtime) ExecutionRuntimes(ctx context.Context) ([]ExecutionRuntime, er
 
 // ExecutionKernels lists the session's kernels with their live state.
 func (r *Runtime) ExecutionKernels(ctx context.Context, sessionID string) ([]ExecutionKernel, error) {
+	if r.daemonRequested {
+		return r.daemonExecutionKernels(ctx, sessionID)
+	}
 	engine, err := r.currentEngine()
 	if err != nil {
 		return nil, err
@@ -86,6 +96,9 @@ func (r *Runtime) ExecutionKernels(ctx context.Context, sessionID string) ([]Exe
 // on open, so a run that started before a route switch is still shown as running and offers Cancel
 // instead of queueing a second run.
 func (r *Runtime) ExecutionNotebookRuns(ctx context.Context, sessionID string) ([]ExecutionNotebookRun, error) {
+	if r.daemonRequested {
+		return r.daemonExecutionNotebookRuns(ctx, sessionID)
+	}
 	engine, err := r.currentEngine()
 	if err != nil {
 		return nil, err
@@ -96,6 +109,9 @@ func (r *Runtime) ExecutionNotebookRuns(ctx context.Context, sessionID string) (
 // CreateExecutionNotebook creates an empty notebook; language may be empty for a notebook whose cells
 // each name their own.
 func (r *Runtime) CreateExecutionNotebook(ctx context.Context, sessionID, title, language string) (ExecutionNotebook, error) {
+	if r.daemonRequested {
+		return r.daemonCreateExecutionNotebook(ctx, sessionID, title, language)
+	}
 	engine, err := r.currentEngine()
 	if err != nil {
 		return ExecutionNotebook{}, err
@@ -103,17 +119,11 @@ func (r *Runtime) CreateExecutionNotebook(ctx context.Context, sessionID, title,
 	return engine.CreateExecutionNotebook(ctx, sessionID, title, language)
 }
 
-// SaveExecutionNotebook replaces a document at the version the caller read.
-func (r *Runtime) SaveExecutionNotebook(ctx context.Context, sessionID, ref string, document ExecutionNotebookDocument, expectedVersion int64) (ExecutionNotebook, error) {
-	engine, err := r.currentEngine()
-	if err != nil {
-		return ExecutionNotebook{}, err
-	}
-	return engine.SaveExecutionNotebook(ctx, sessionID, ref, document, expectedVersion)
-}
-
 // DeleteExecutionNotebook deletes one notebook and its kept revisions.
 func (r *Runtime) DeleteExecutionNotebook(ctx context.Context, sessionID, ref string) error {
+	if r.daemonRequested {
+		return r.daemonDeleteExecutionNotebook(ctx, sessionID, ref)
+	}
 	engine, err := r.currentEngine()
 	if err != nil {
 		return err
@@ -123,6 +133,9 @@ func (r *Runtime) DeleteExecutionNotebook(ctx context.Context, sessionID, ref st
 
 // AddExecutionCell inserts one cell at index (out of range appends).
 func (r *Runtime) AddExecutionCell(ctx context.Context, sessionID, ref string, cell ExecutionCell, index int, expectedVersion int64) (ExecutionNotebook, error) {
+	if r.daemonRequested {
+		return r.daemonAddExecutionCell(ctx, sessionID, ref, cell, index, expectedVersion)
+	}
 	engine, err := r.currentEngine()
 	if err != nil {
 		return ExecutionNotebook{}, err
@@ -132,6 +145,9 @@ func (r *Runtime) AddExecutionCell(ctx context.Context, sessionID, ref string, c
 
 // UpdateExecutionCell replaces one cell.
 func (r *Runtime) UpdateExecutionCell(ctx context.Context, sessionID, ref string, cell ExecutionCell, expectedVersion int64) (ExecutionNotebook, error) {
+	if r.daemonRequested {
+		return r.daemonUpdateExecutionCell(ctx, sessionID, ref, cell, expectedVersion)
+	}
 	engine, err := r.currentEngine()
 	if err != nil {
 		return ExecutionNotebook{}, err
@@ -141,6 +157,9 @@ func (r *Runtime) UpdateExecutionCell(ctx context.Context, sessionID, ref string
 
 // DeleteExecutionCell deletes one cell.
 func (r *Runtime) DeleteExecutionCell(ctx context.Context, sessionID, ref, cellID string, expectedVersion int64) (ExecutionNotebook, error) {
+	if r.daemonRequested {
+		return r.daemonDeleteExecutionCell(ctx, sessionID, ref, cellID, expectedVersion)
+	}
 	engine, err := r.currentEngine()
 	if err != nil {
 		return ExecutionNotebook{}, err
@@ -150,6 +169,9 @@ func (r *Runtime) DeleteExecutionCell(ctx context.Context, sessionID, ref, cellI
 
 // MoveExecutionCell moves one cell to index.
 func (r *Runtime) MoveExecutionCell(ctx context.Context, sessionID, ref, cellID string, index int, expectedVersion int64) (ExecutionNotebook, error) {
+	if r.daemonRequested {
+		return r.daemonMoveExecutionCell(ctx, sessionID, ref, cellID, index, expectedVersion)
+	}
 	engine, err := r.currentEngine()
 	if err != nil {
 		return ExecutionNotebook{}, err
@@ -159,6 +181,9 @@ func (r *Runtime) MoveExecutionCell(ctx context.Context, sessionID, ref, cellID 
 
 // RunExecutionCell executes one cell on its language's kernel.
 func (r *Runtime) RunExecutionCell(ctx context.Context, sessionID, ref, cellID string) (ExecutionNotebook, error) {
+	if r.daemonRequested {
+		return r.daemonRunExecutionCell(ctx, sessionID, ref, cellID)
+	}
 	engine, err := r.currentEngine()
 	if err != nil {
 		return ExecutionNotebook{}, err
@@ -171,6 +196,9 @@ func (r *Runtime) RunExecutionCell(ctx context.Context, sessionID, ref, cellID s
 // refreshes from Core's execution_notebook events while the call is in flight, and Cancel interrupts
 // the kernels from another call.
 func (r *Runtime) RunExecutionNotebook(ctx context.Context, sessionID, ref string, replay bool) (ExecutionNotebook, error) {
+	if r.daemonRequested {
+		return r.daemonRunExecutionNotebook(ctx, sessionID, ref, replay)
+	}
 	engine, err := r.currentEngine()
 	if err != nil {
 		return ExecutionNotebook{}, err
@@ -180,6 +208,9 @@ func (r *Runtime) RunExecutionNotebook(ctx context.Context, sessionID, ref strin
 
 // InterruptExecutionNotebook interrupts the notebook's kernels.
 func (r *Runtime) InterruptExecutionNotebook(ctx context.Context, sessionID, ref string) error {
+	if r.daemonRequested {
+		return r.daemonInterruptExecutionNotebook(ctx, sessionID, ref)
+	}
 	engine, err := r.currentEngine()
 	if err != nil {
 		return err
@@ -189,6 +220,9 @@ func (r *Runtime) InterruptExecutionNotebook(ctx context.Context, sessionID, ref
 
 // ResetExecutionKernel resets one language's kernel to a clean session.
 func (r *Runtime) ResetExecutionKernel(ctx context.Context, sessionID, language string) error {
+	if r.daemonRequested {
+		return r.daemonExecutionKernelControl(ctx, sessionID, language, hostapi.KernelActionReset)
+	}
 	engine, err := r.currentEngine()
 	if err != nil {
 		return err
@@ -198,6 +232,9 @@ func (r *Runtime) ResetExecutionKernel(ctx context.Context, sessionID, language 
 
 // CloseExecutionKernel closes one language's kernel.
 func (r *Runtime) CloseExecutionKernel(ctx context.Context, sessionID, language string) error {
+	if r.daemonRequested {
+		return r.daemonExecutionKernelControl(ctx, sessionID, language, hostapi.KernelActionClose)
+	}
 	engine, err := r.currentEngine()
 	if err != nil {
 		return err
@@ -207,6 +244,9 @@ func (r *Runtime) CloseExecutionKernel(ctx context.Context, sessionID, language 
 
 // ExecutionArtifact reads one artifact an execution recorded.
 func (r *Runtime) ExecutionArtifact(ctx context.Context, sessionID, evalSessionID, artifactID string) (ExecutionArtifact, error) {
+	if r.daemonRequested {
+		return r.daemonExecutionArtifact(ctx, sessionID, evalSessionID, artifactID)
+	}
 	engine, err := r.currentEngine()
 	if err != nil {
 		return ExecutionArtifact{}, err
@@ -231,6 +271,9 @@ func artifactData(artifact lcx.ExecutionArtifact) ExecutionArtifact {
 // StoredExecutionArtifact reads one artifact the notebook kept durably: the bytes are host-owned, so
 // they survive a restart and go with the session.
 func (r *Runtime) StoredExecutionArtifact(ctx context.Context, sessionID, artifactID string) (ExecutionArtifact, error) {
+	if r.daemonRequested {
+		return r.daemonStoredExecutionArtifact(ctx, sessionID, artifactID)
+	}
 	engine, err := r.currentEngine()
 	if err != nil {
 		return ExecutionArtifact{}, err
@@ -245,30 +288,34 @@ func (r *Runtime) StoredExecutionArtifact(ctx context.Context, sessionID, artifa
 // ImportExecutionNotebookFile reads one .ipynb file and stores it as a new execution notebook. It
 // executes nothing, and it refuses a file larger than the notebook body limit before reading it.
 func (r *Runtime) ImportExecutionNotebookFile(ctx context.Context, sessionID, title, path string) (ExecutionNotebook, error) {
+	if r.daemonRequested {
+		data, err := readNotebookFile(path)
+		if err != nil {
+			return ExecutionNotebook{}, err
+		}
+		return r.daemonImportExecutionNotebook(ctx, sessionID, title, data)
+	}
 	engine, err := r.currentEngine()
 	if err != nil {
 		return ExecutionNotebook{}, err
 	}
-	info, err := os.Stat(path)
+	data, err := readNotebookFile(path)
 	if err != nil {
 		return ExecutionNotebook{}, err
 	}
-	if info.IsDir() {
-		return ExecutionNotebook{}, os.ErrInvalid
-	}
-	if info.Size() > lcx.ExecutionNotebookMaxImportBytes {
-		return ExecutionNotebook{}, fmt.Errorf("%s is %d bytes, more than the %d byte notebook limit", path, info.Size(), lcx.ExecutionNotebookMaxImportBytes)
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return ExecutionNotebook{}, err
-	}
-	return engine.ImportExecutionNotebook(ctx, sessionID, title, string(data))
+	return engine.ImportExecutionNotebook(ctx, sessionID, title, data)
 }
 
 // ExportExecutionNotebookFile writes one notebook as a standard .ipynb file and returns the path it
 // wrote (the .ipynb suffix is added when the chosen name has none).
 func (r *Runtime) ExportExecutionNotebookFile(ctx context.Context, sessionID, ref, path string) (string, error) {
+	if r.daemonRequested {
+		document, err := r.daemonExportExecutionNotebook(ctx, sessionID, ref)
+		if err != nil {
+			return "", err
+		}
+		return writeNotebookFile(path, document)
+	}
 	engine, err := r.currentEngine()
 	if err != nil {
 		return "", err
@@ -277,11 +324,5 @@ func (r *Runtime) ExportExecutionNotebookFile(ctx context.Context, sessionID, re
 	if err != nil {
 		return "", err
 	}
-	if !strings.HasSuffix(strings.ToLower(path), ".ipynb") {
-		path += ".ipynb"
-	}
-	if err := os.WriteFile(path, []byte(document), 0o644); err != nil {
-		return "", err
-	}
-	return path, nil
+	return writeNotebookFile(path, document)
 }

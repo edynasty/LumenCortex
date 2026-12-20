@@ -11,6 +11,7 @@ export type ContextGraphView = {
 export type ExecutionResource = {
   kernel: ExecutionKernel;
   health: { sessionId: string; runtimeId: string; state: string; generation: number; workerAlive: boolean; checkedAt: string; lastError?: string };
-  limits: { wallSeconds: number; cpuSeconds: number; memoryBytes: number; outputBytes: number; artifactBytes: number; diskBytes: number; memoryEnforcement: string; cpuEnforcement: string; diskEnforcement: string; notes?: string[] };
+  // Absent in the daemon session, which reports no configured budget.
+  limits?: { wallSeconds: number; cpuSeconds: number; memoryBytes: number; outputBytes: number; artifactBytes: number; diskBytes: number; memoryEnforcement: string; cpuEnforcement: string; diskEnforcement: string; notes?: string[] };
   lastUsage?: { wallMs: number; cpuMs: number; memoryPeakBytes?: number; outputBytes: number; artifactBytes: number; callbacks: number };
 };

@@ -185,23 +185,26 @@ func TestEditingLeasesAndLiveEvents(t *testing.T) {
 	if !strings.Contains(diff, "+alpha") {
 		t.Fatalf("diff does not show the committed line: %q", diff)
 	}
-	snapshot, err := run.r.EditSnapshot(ctx)
+	leases, err = run.r.WriteLeases(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if snapshot.LeaseCount != 0 {
-		t.Fatalf("snapshot = %+v", snapshot)
+	if len(leases) != 0 {
+		t.Fatalf("live write leases after the committed edit = %+v", leases)
 	}
 	encoded, _ := json.Marshal(committed)
 	t.Logf("EDIT_COMMITTED: %s diff=%q", encoded, diff)
 }
 
-// waitDone lets the previous run settle so the next StartAgent is not refused as already running.
+// waitDone lets the previous run settle so the next StartAgent is not refused as already running. It
+// asks the Embedded Engine itself (the retired GetRunSnapshot binding was a pass-through to it): the
+// Host's execution.get reports ActiveHere false while the run lock is still held, and a Start is then
+// RUN_HELD.
 func waitDone(t *testing.T, run *editingRun) {
 	t.Helper()
 	deadline := time.After(20 * time.Second)
 	for {
-		snapshot, err := run.r.GetRunSnapshot(context.Background(), run.sessionID)
+		snapshot, err := run.r.engine.GetRunSnapshot(context.Background(), run.sessionID)
 		if err == nil && !snapshot.Active {
 			return
 		}
@@ -210,28 +213,5 @@ func waitDone(t *testing.T, run *editingRun) {
 			t.Fatal("the run never finished")
 		case <-time.After(50 * time.Millisecond):
 		}
-	}
-}
-
-// TestEditSnapshotClaimsOnlyWhatCoreAnswered pins HB-03: the snapshot carries the lease count Core
-// reported and no workspace-wide capability it never checked. Core's diff needs a revision it still
-// holds for one path and it exposes no capability query, so a "diff available" flag could only be an
-// assertion; a diff call reports its own refusal instead.
-func TestEditSnapshotClaimsOnlyWhatCoreAnswered(t *testing.T) {
-	run := openEditingRuntime(t)
-	snapshot, err := run.r.EditSnapshot(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, err := json.Marshal(snapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var fields map[string]any
-	if err := json.Unmarshal(raw, &fields); err != nil {
-		t.Fatal(err)
-	}
-	if len(fields) != 1 || fields["leaseCount"] == nil {
-		t.Fatalf("the snapshot claims more than Core answered: %s", raw)
 	}
 }

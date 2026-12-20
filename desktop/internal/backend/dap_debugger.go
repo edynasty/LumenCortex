@@ -310,22 +310,6 @@ func (r *Runtime) ProgramDebugStart(ctx context.Context, o ProgramDebugStart) (P
 	session, err := e.DebugStart(ctx, o)
 	return ProgramDebugSnapshot{DebugSnapshot: session}, err
 }
-func (r *Runtime) ProgramDebugAttach(ctx context.Context, c ProgramDebugControl) (ProgramDebugSnapshot, error) {
-	e, err := r.currentEngine()
-	if err != nil {
-		return ProgramDebugSnapshot{}, err
-	}
-	session, err := e.DebugAttach(ctx, c.embedded())
-	return ProgramDebugSnapshot{DebugSnapshot: session}, err
-}
-func (r *Runtime) ProgramDebugCommand(ctx context.Context, c ProgramDebugControl) (ProgramDebugSnapshot, error) {
-	e, err := r.currentEngine()
-	if err != nil {
-		return ProgramDebugSnapshot{}, err
-	}
-	session, err := e.DebugCommand(ctx, c.embedded())
-	return ProgramDebugSnapshot{DebugSnapshot: session}, err
-}
 
 // ProgramDebugControlWait resumes, steps or pauses and waits for the resulting stop, so the UI shows
 // the stop's reason and frames from one call. An async wait returns StopInfo.Reason "pending"; a wait

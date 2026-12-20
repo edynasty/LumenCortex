@@ -10,12 +10,6 @@ func (a *App) WriteLeases() ([]backend.WriteLease, error) {
 	return a.backend.WriteLeases(ctx)
 }
 
-func (a *App) AcquireWriteLease(request backend.WriteLeaseRequest) (backend.WriteLease, error) {
-	ctx, cancel := a.inspectionContext()
-	defer cancel()
-	return a.backend.AcquireWriteLease(ctx, request)
-}
-
 func (a *App) ReleaseWriteLease(request backend.ReleaseWriteLeaseRequest) error {
 	ctx, cancel := a.inspectionContext()
 	defer cancel()
@@ -32,10 +26,4 @@ func (a *App) GetEditDiff(path, beforeRev, afterRev string) (string, error) {
 	ctx, cancel := a.inspectionContext()
 	defer cancel()
 	return a.backend.EditDiff(ctx, path, beforeRev, afterRev)
-}
-
-func (a *App) GetEditSnapshot() (backend.EditSnapshot, error) {
-	ctx, cancel := a.inspectionContext()
-	defer cancel()
-	return a.backend.EditSnapshot(ctx)
 }

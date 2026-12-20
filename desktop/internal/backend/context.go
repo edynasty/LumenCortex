@@ -86,16 +86,6 @@ func (r *Runtime) NormalizeContextPathsOwned(owner WorkspaceOwner, paths []strin
 	return normalizeContextPaths(owner.Workspace, paths)
 }
 
-// CreateSessionWithContext creates a session with context attachments through the Engine (the
-// session's contextPaths metadata has no Host write) and answers with its Host row.
-func (r *Runtime) CreateSessionWithContext(ctx context.Context, goal string, paths []string) (Session, error) {
-	id, err := r.createSessionWithContext(ctx, goal, paths)
-	if err != nil {
-		return Session{}, err
-	}
-	return r.createdRow(ctx, id, goal), nil
-}
-
 // createdRow is the Host row of a session this call created. The session exists once Core wrote it: a
 // failed read of its row keeps the session's identity and the goal it was created with, everything else
 // unknown, rather than report a failure the page would answer by creating it again (HB-D11).
@@ -139,14 +129,6 @@ func composerFits(goal, input string) error {
 }
 
 const createEnvelopeBytes = 64 << 10
-
-func (r *Runtime) createSessionWithContext(ctx context.Context, goal string, paths []string) (string, error) {
-	pin, err := r.pinWorkspace()
-	if err != nil {
-		return "", err
-	}
-	return r.createSessionWithContextPinned(ctx, pin, goal, paths)
-}
 
 func (r *Runtime) createSessionWithContextPinned(ctx context.Context, pin workspacePin, goal string, paths []string) (string, error) {
 	r.mu.RLock()

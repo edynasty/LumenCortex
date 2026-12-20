@@ -39,10 +39,6 @@ func (a *App) CreateExecutionNotebook(sessionID, title, language string) (backen
 	return a.backend.CreateExecutionNotebook(context.Background(), sessionID, title, language)
 }
 
-func (a *App) SaveExecutionNotebook(sessionID, ref string, document backend.ExecutionNotebookDocument, expectedVersion int64) (backend.ExecutionNotebook, error) {
-	return a.backend.SaveExecutionNotebook(context.Background(), sessionID, ref, document, expectedVersion)
-}
-
 func (a *App) DeleteExecutionNotebook(sessionID, ref string) error {
 	return a.backend.DeleteExecutionNotebook(context.Background(), sessionID, ref)
 }
@@ -93,10 +89,12 @@ func (a *App) StoredExecutionArtifact(sessionID, artifactID string) (backend.Exe
 	return a.backend.StoredExecutionArtifact(context.Background(), sessionID, artifactID)
 }
 
-// GetEvalConfig reports the execution configuration this process resolved: the executables the host
-// named and whether they were explicit. The notebook's empty state uses it to explain what to set.
-func (a *App) GetEvalConfig() backend.EvalConfig {
-	return backend.EvalConfiguration()
+// GetEvalConfig reports the execution configuration of the session: in the daemon session the
+// daemon's opt-in and runtimes, never this process's environment; in the Embedded one the executables
+// this process named and whether they were explicit. The notebook's empty state uses it to explain
+// what to set.
+func (a *App) GetEvalConfig() (backend.EvalConfig, error) {
+	return a.backend.EvalConfig(context.Background())
 }
 
 // PickNotebookFile opens the native file picker for one .ipynb import. An empty path means the user

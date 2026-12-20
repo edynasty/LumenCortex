@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -152,16 +154,28 @@ func TestHBS08R_ReconciledStartRefusalsKeepTheirTypedReason(t *testing.T) {
 	}
 }
 
-// HB-D11: the composer's create (CreateSessionWithRuntime, and CreateSessionWithContext and CreateSession)
-// refuses a text Core could not carry before anything is written, so the workspace state stays readable
-// and nothing is left for a resubmission to duplicate. The largest text that fits is created and read.
+// contextAttachment writes one workspace file a composer create can attach.
+func contextAttachment(t *testing.T, r *Runtime) []string {
+	t.Helper()
+	path := filepath.Join(r.currentWorkspace(), "attached.txt")
+	if err := os.WriteFile(path, []byte("attached\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return []string{path}
+}
+
+// HB-D11: the composer's create (CreateSessionWithRuntime without and with context attachments, and
+// CreateSession) refuses a text Core could not carry before anything is written, so the workspace state
+// stays readable and nothing is left for a resubmission to duplicate. The largest text that fits is
+// created and read.
 func TestHBS08R_ComposerCreateRefusesWhatCoreCannotCarry(t *testing.T) {
 	r := openRuntime(t, canonicalDir(t))
 	ctx := context.Background()
 	huge := strings.Repeat("x", 4<<20)
+	attached := contextAttachment(t, r)
 	for name, create := range map[string]func() (Session, error){
 		"runtime": func() (Session, error) { return r.CreateSessionWithRuntime(ctx, huge, nil, RuntimeLocal, "HEAD") },
-		"context": func() (Session, error) { return r.CreateSessionWithContext(ctx, huge, nil) },
+		"context": func() (Session, error) { return r.CreateSessionWithRuntime(ctx, huge, attached, RuntimeLocal, "HEAD") },
 		"plain":   func() (Session, error) { return r.CreateSession(ctx, huge) },
 	} {
 		if _, err := create(); !errors.Is(err, ErrGoalTooLarge) {
@@ -193,6 +207,7 @@ func TestHBS08R_CreatedSessionKeepsItsIdentityWhenTheRowReadFails(t *testing.T) 
 	r := openRuntime(t, canonicalDir(t))
 	ctx := context.Background()
 	lost := errors.New("row read failed")
+	attached := contextAttachment(t, r)
 	var failed atomic.Int32
 	r.host.rowReadHook = func(string) error {
 		failed.Add(1)
@@ -202,8 +217,10 @@ func TestHBS08R_CreatedSessionKeepsItsIdentityWhenTheRowReadFails(t *testing.T) 
 		"runtime": func() (Session, error) {
 			return r.CreateSessionWithRuntime(ctx, "goal runtime", nil, RuntimeLocal, "HEAD")
 		},
-		"context": func() (Session, error) { return r.CreateSessionWithContext(ctx, "goal context", nil) },
-		"plain":   func() (Session, error) { return r.CreateSession(ctx, "goal plain") },
+		"context": func() (Session, error) {
+			return r.CreateSessionWithRuntime(ctx, "goal context", attached, RuntimeLocal, "HEAD")
+		},
+		"plain": func() (Session, error) { return r.CreateSession(ctx, "goal plain") },
 	} {
 		row, err := create()
 		if err != nil || row.ID == "" || row.Goal != "goal "+name {

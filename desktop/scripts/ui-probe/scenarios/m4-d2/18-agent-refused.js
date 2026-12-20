@@ -8,7 +8,9 @@ const d = window.__d2;
 const [release] = __HOST__;
 const { conversation, agent } = JSON.parse(localStorage.getItem("lcx-probe-m4d2"));
 await probe.wait(async () => !(await api.GetState()).activeRuns.some((r) => r.sessionId === conversation), { timeout: 40000, label: "the Agent's run ended" });
-const messages = await api.RecentMessages(conversation, 40);
+// session.toolOutputs: the tool rows of the newest 40 transcript rows (name, size and Core's closed
+// diagnostics, the stale-epoch refusal among them); not the raw transcript.
+const messages = await api.ProbeSessionToolOutputs(conversation, 40);
 const tools = messages.filter((m) => m.role === "tool").map((m) => JSON.stringify(m.json).slice(0, 400));
 const refused = tools.find((t) => t.includes("debug control epoch is stale")) ?? null;
 await probe.sleep(500);

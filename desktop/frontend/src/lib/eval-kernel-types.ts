@@ -35,7 +35,8 @@ export type EvalKernel = {
   lastError?: string;
   label?: string;
   workspace?: string;
-  budget: EvalKernelBudget;
+  // Absent in the daemon session, which reports enforcement, not the configured budget.
+  budget?: EvalKernelBudget;
   enforcement: EvalKernelEnforcement;
   /**
    * The runtime's declared interrupt capability. `supported: false` means an interrupt cannot stop the
@@ -98,8 +99,10 @@ export type EvalKernelResult = {
   };
   limit?: string;
   enforcement?: string;
-  startedAt: string;
-  completedAt: string;
+  startedAt?: string;
+  completedAt?: string;
+  // The daemon left output out of its answer for size.
+  outputOmitted?: boolean;
 };
 
 export type EvalKernelInterruptOutcome = {

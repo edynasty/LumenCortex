@@ -520,7 +520,7 @@ func TestProviderRunAndAPINeverLeakTheSecret(t *testing.T) {
 	anStatus, _ := r.GetProviderCredentialStatus("global", "an")
 	oaStatus, _ := r.GetProviderCredentialStatus("global", "acme")
 	sessionInfo, _ := r.GetSession(ctx, anSession.ID)
-	messages, _ := r.RecentMessages(ctx, anSession.ID, 50)
+	messages, _ := recentRows(ctx, r, anSession.ID, 50)
 	for name, value := range map[string]any{
 		"ConfigState":                state,
 		"ProviderCatalogDocument":    doc,

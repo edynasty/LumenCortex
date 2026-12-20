@@ -28,6 +28,11 @@ export function KernelPanel({ sessionId, labels }: { sessionId: string; labels: 
   const [running, setRunning] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const mounted = useRef(true);
+  // The session the panel shows now: an answer for another session (the panel was re-pointed while the
+  // call ran) is dropped, never shown as this session's.
+  const shown = useRef(sessionId);
+  shown.current = sessionId;
+  const live = (session: string) => mounted.current && shown.current === session;
   const working = useRef(false);
   const interrupting = useRef(false);
   const current = kernels?.find(item => item.id === selected);
@@ -46,6 +51,7 @@ export function KernelPanel({ sessionId, labels }: { sessionId: string; labels: 
     return () => { closed = true; };
   }, [sessionId, refresh]);
   useEffect(() => { setInspection(undefined); setResult(undefined); }, [selected]);
+  useEffect(() => { setSelected(""); setNotice(""); setError(""); }, [sessionId]);
   // Core reports the request a cell runs as only on the kernel row; read it while the cell runs.
   useEffect(() => {
     if (!running) return;
@@ -59,8 +65,9 @@ export function KernelPanel({ sessionId, labels }: { sessionId: string; labels: 
   const act = async (action: () => Promise<unknown>) => {
     if (working.current) return;
     working.current = true; setBusy(true);
-    try { await action(); if (mounted.current) { setError(""); setRefresh(n => n + 1); } }
-    catch (cause) { if (mounted.current) setError(String(cause)); }
+    const session = sessionId;
+    try { await action(); if (live(session)) { setError(""); setRefresh(n => n + 1); } }
+    catch (cause) { if (live(session)) setError(String(cause)); }
     finally { working.current = false; if (mounted.current) setBusy(false); }
   };
   // The interrupt names the request Core reports as running, never "whatever runs now", and it is not
@@ -71,12 +78,12 @@ export function KernelPanel({ sessionId, labels }: { sessionId: string; labels: 
 		interrupting.current = true;
 		try {
 			const outcome = await bridge.interruptEvalKernel(sessionId, target.id, target.activeRequestId, target.generation);
-			if (mounted.current) {
+			if (live(sessionId)) {
 				setNotice(fill(labels.kernelInterruptDone, { status: outcome.status }));
 				if (!running) setRefresh(n => n + 1);
 			}
 		} catch (cause) {
-			if (mounted.current) setError(String(cause));
+			if (live(sessionId)) setError(String(cause));
 		} finally {
 			interrupting.current = false;
 		}
@@ -97,7 +104,7 @@ export function KernelPanel({ sessionId, labels }: { sessionId: string; labels: 
       </select></label>
       <Button size="sm" disabled={busy} onClick={() => void act(async () => {
         const created = await bridge.createEvalKernel(sessionId, language);
-        if (mounted.current) { setSelected(created.id); setNotice(`${labels.kernelCreate}: ${created.language}`); }
+        if (live(sessionId)) { setSelected(created.id); setNotice(`${labels.kernelCreate}: ${created.language}`); }
       })}>{labels.kernelCreate}</Button>
     </div>
     {!kernels?.length ? <p>{labels.kernelEmpty}</p> : <>
@@ -108,7 +115,7 @@ export function KernelPanel({ sessionId, labels }: { sessionId: string; labels: 
         <dl className="ce-resources">
           <dt>{labels.kernelState}</dt><dd>{kernel.state} · {kernel.alive ? labels.kernelAlive : labels.kernelStopped}{kernel.lastError ? ` · ${kernel.lastError}` : ""}</dd>
           <dt>{labels.kernelGeneration}</dt><dd>{kernel.generation}{kernel.activeRequestId ? ` · ${labels.kernelRunning} ${kernel.activeRequestId}` : ""}</dd>
-          <dt>{labels.kernelBudget}</dt><dd>{labels.resourceWall} {kernel.budget.wallSeconds}s · CPU {kernel.budget.cpuSeconds}s · {labels.resourceMemory} {mib(kernel.budget.memoryBytes)} · {labels.resourceOutput} {mib(kernel.budget.outputBytes)} · {labels.resourceDisk} {mib(kernel.budget.diskBytes)} · {labels.kernelWorkers} {kernel.budget.maxWorkers}</dd>
+          {kernel.budget && <><dt>{labels.kernelBudget}</dt><dd>{labels.resourceWall} {kernel.budget.wallSeconds}s · CPU {kernel.budget.cpuSeconds}s · {labels.resourceMemory} {mib(kernel.budget.memoryBytes)} · {labels.resourceOutput} {mib(kernel.budget.outputBytes)} · {labels.resourceDisk} {mib(kernel.budget.diskBytes)} · {labels.kernelWorkers} {kernel.budget.maxWorkers}</dd></>}
           <dt>{labels.kernelEnforcement}</dt><dd>
             {labels.kernelEnforcementMemory} {kernel.enforcement.memory || labels.runtimeUnknown}
             {kernel.enforcement.memoryLimitBytes ? ` (${labels.kernelLimit} ${mib(kernel.enforcement.memoryLimitBytes)})` : ""}
@@ -121,22 +128,22 @@ export function KernelPanel({ sessionId, labels }: { sessionId: string; labels: 
         <div className="ri-debug-actions">
           <Button size="sm" disabled={busy || !kernel.alive} onClick={() => void act(async () => {
             const next = await bridge.inspectEvalKernel(sessionId, kernel.id, [], 100);
-            if (mounted.current) setInspection(next);
+            if (live(sessionId)) setInspection(next);
           })}>{labels.kernelInspect}</Button>
           <Button size="sm" disabled={(busy && !running) || !kernel.activeRequestId} onClick={() => void interrupt(kernel)}>
             {interruptLosesState ? labels.kernelInterruptLosesState : labels.kernelInterrupt}
           </Button>
           <Button size="sm" disabled={busy} onClick={() => void act(async () => {
             await bridge.restartEvalKernel(sessionId, kernel.id);
-            if (mounted.current) setNotice(labels.kernelRestart);
+            if (live(sessionId)) setNotice(labels.kernelRestart);
           })}>{labels.kernelRestart}</Button>
           <Button size="sm" disabled={busy} onClick={() => void act(async () => {
             await bridge.resetEvalKernel(sessionId, kernel.id);
-            if (mounted.current) setNotice(labels.kernelReset);
+            if (live(sessionId)) setNotice(labels.kernelReset);
           })}>{labels.kernelReset}</Button>
           <Button size="sm" disabled={busy} onClick={() => void act(async () => {
             await bridge.closeEvalKernel(sessionId, kernel.id);
-            if (mounted.current) setNotice(labels.kernelClose);
+            if (live(sessionId)) setNotice(labels.kernelClose);
           })}>{labels.kernelClose}</Button>
         </div>
         {kernel.interrupt?.notes && <p className="tp-pane-muted">{kernel.interrupt.notes}</p>}
@@ -149,8 +156,8 @@ export function KernelPanel({ sessionId, labels }: { sessionId: string; labels: 
         <form className="ri-filters" onSubmit={e => { e.preventDefault(); void act(async () => {
           setRunning(true);
           try {
-            const next = await bridge.executeEvalKernel(sessionId, kernel.id, code, []);
-            if (mounted.current) { setResult(next); setInspection(undefined); }
+            const next = await bridge.executeEvalKernel(sessionId, kernel.id, code, [], kernel.generation);
+            if (live(sessionId)) { setResult(next); setInspection(undefined); }
           } finally {
             if (mounted.current) setRunning(false);
           }
