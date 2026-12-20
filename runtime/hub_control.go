@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/edynasty/LumenCortex/internal/agent"
+	"github.com/edynasty/LumenCortex/internal/commandeffect"
 	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/protocol"
 )
@@ -392,6 +393,8 @@ func (s *RunSupervisor) Command(ctx context.Context, c HubCommand) (HubCommandRe
 	if !reserved {
 		return duplicateHubResult(c, record)
 	}
+	// Even if applying the verb fails, this ID is durably consumed.
+	commandeffect.Mark(ctx)
 	result, err := s.applyHubCommand(ctx, c)
 	if result.Status == "" && err != nil {
 		// The command failed before it had an outcome (the agent could not be read): nothing ran.

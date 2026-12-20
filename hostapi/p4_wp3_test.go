@@ -54,7 +54,7 @@ func wp3Constraint(name, property string) map[string]any {
 func TestP4WP3Contract(t *testing.T) {
 	// Hash the exact frozen WP2-inclusive catalog prefix, not a list rebuilt from the new catalog.
 	catalog := hostapi.Catalog()
-	if len(catalog) != 177 {
+	if len(catalog) != 206 {
 		t.Fatalf("catalog size: %d", len(catalog))
 	}
 	prefix, err := json.Marshal(catalog[:148])
@@ -75,7 +75,7 @@ eval.kernel.lifecycle processes.census`)
 	for _, i := range []int{1, 2, 3, 7, 15, 16, 17, 19, 20, 21, 22, 25, 29} {
 		queries[i] = true
 	}
-	for i, row := range catalog[148:] {
+	for i, row := range catalog[148:177] {
 		kind, mutation := hostapi.KindCommand, hostapi.MutationDurableReceipt
 		if queries[i+1] {
 			kind, mutation = hostapi.KindQuery, hostapi.MutationNone

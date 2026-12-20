@@ -191,13 +191,13 @@ func (t *IPCTransport) CallWithReceipt(ctx context.Context, method string, reque
 	envReq := hostapi.IPCRequest{Params: request}
 	if meta, ok := ctx.Value(commandMetaKey{}).(hostapi.IPCCommandMeta); ok {
 		if meta.CommandNamespace == "" {
-			if hostapi.IsV16Method(method) {
+			if hostapi.IsP4Method(method) {
 				return nil, nil, hostapi.NewError(hostapi.CodeInvalidArgument, "this command requires an explicit caller-chosen commandNamespace; the transport never assumes one")
 			}
 			meta.CommandNamespace = namespace
 		}
 		if meta.CommandID == "" && isMutation {
-			if hostapi.IsV16Method(method) {
+			if hostapi.IsP4Method(method) {
 				return nil, nil, hostapi.NewError(hostapi.CodeInvalidArgument, "this command requires an explicit caller-chosen commandId; the transport never generates one")
 			}
 			meta.CommandID = newClientCommandID()
@@ -212,14 +212,14 @@ func (t *IPCTransport) CallWithReceipt(ctx context.Context, method string, reque
 		_ = json.Unmarshal(request, &embedded)
 		ns := embedded.CommandNamespace
 		if ns == "" {
-			if hostapi.IsV16Method(method) {
+			if hostapi.IsP4Method(method) {
 				return nil, nil, hostapi.NewError(hostapi.CodeInvalidArgument, "this command requires an explicit caller-chosen commandNamespace; the transport never assumes one")
 			}
 			ns = namespace
 		}
 		cid := embedded.CommandID
 		if cid == "" {
-			if hostapi.IsV16Method(method) {
+			if hostapi.IsP4Method(method) {
 				return nil, nil, hostapi.NewError(hostapi.CodeInvalidArgument, "this command requires an explicit caller-chosen commandId; the transport never generates one")
 			}
 			cid = newClientCommandID()

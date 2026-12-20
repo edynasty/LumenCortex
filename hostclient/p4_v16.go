@@ -49,7 +49,12 @@ func commandV16[Resp any](ctx context.Context, c *Client, method string, ref hos
 	if err := c.requireV16(p4Caps(method, session, workspace...)...); err != nil {
 		return out, nil, err
 	}
-	if hostapi.IsV16WP2Method(method) || hostapi.IsV16WP3Method(method) {
+	return durableP4Command[Resp](ctx, c, method, ref, req)
+}
+
+func durableP4Command[Resp any](ctx context.Context, c *Client, method string, ref hostapi.IPCCommandMeta, req any) (Resp, *hostapi.CommandReceipt, error) {
+	var out Resp
+	if hostapi.IsV16WP2Method(method) || hostapi.IsV16WP3Method(method) || hostapi.IsV17Method(method) {
 		if !hostapi.ValidP4ID(ref.CommandNamespace) || !hostapi.ValidP4ID(ref.CommandID) {
 			return out, nil, hostapi.NewError(hostapi.CodeInvalidArgument, "")
 		}

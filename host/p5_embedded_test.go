@@ -11,7 +11,7 @@ import (
 func TestP5TrustedEmbedded(t *testing.T) {
 	ctx := context.Background()
 	h := newHarness(t, nil, harnessOptions{trusted: true})
-	if hs := h.client.Handshake(); hs.HostAPI != "1.6" || hs.Transport != hostapi.TransportEmbedded {
+	if hs := h.client.Handshake(); hs.HostAPI != hostapi.APIVersion || hs.Transport != hostapi.TransportEmbedded {
 		t.Fatalf("negotiation: %+v", hs)
 	}
 	s := h.session("embedded owner")
@@ -25,10 +25,10 @@ func TestP5TrustedEmbedded(t *testing.T) {
 	h.server.SetGrants(hostapi.SupportedCapabilities())
 	denied := 0
 	for _, m := range hostapi.Catalog() {
-		if m.Since != "1.6" {
+		if !hostapi.IsP4Method(m.Name) {
 			continue
 		}
-		if !hostapi.IsDaemonOnlyCapability(m.Capability) {
+		if m.Since == "1.6" && !hostapi.IsDaemonOnlyCapability(m.Capability) {
 			t.Errorf("%s: not daemon-only", m.Name)
 			continue
 		}

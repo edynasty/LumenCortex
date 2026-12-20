@@ -22,7 +22,7 @@ type P4Coordinator struct{ env *callEnv }
 
 func AdmitP4Coordinator(ctx context.Context, cc *CallContext, m hostapi.Method, raw json.RawMessage, facade *WorkspaceFacade) (*P4Coordinator, error) {
 	pf, ok := ctx.Value(p4PreflightKey{}).(*p4Preflight)
-	if !ok || cc == nil || pf.gate != cc.Gate || pf.method != m.Name || !p4CoordinatorMethod(m.Name) {
+	if !ok || cc == nil || pf.gate != cc.Gate || pf.method != m.Name || (!p4CoordinatorMethod(m.Name) && !(hostapi.IsV17Skill(m.Name) && GlobalSkillRequest(ctx))) {
 		return nil, hostapi.NewError(hostapi.CodePermissionDenied, "")
 	}
 	explicit, err := canonicalCommandRequiredCaps(cc.CommandMeta)
@@ -32,6 +32,9 @@ func AdmitP4Coordinator(ctx context.Context, cc *CallContext, m hostapi.Method, 
 	h := &callEnv{WorkspaceFacade: facade, cc: cc}
 	if err := h.admitP4(ctx, m, raw, pf.generation, explicit); err != nil {
 		return nil, err
+	}
+	if h.p4.v17 != nil && h.quiescing.Load() {
+		return nil, hostapi.NewError(hostapi.CodeServerDraining, "")
 	}
 	return &P4Coordinator{env: h}, nil
 }
@@ -51,7 +54,7 @@ func (f *WorkspaceFacade) CheckP4ReceiptCheckout(ctx context.Context, scope host
 	if f == nil || f.closed.Load() || scope.WorkspaceID != f.workspaceID {
 		return hostapi.NewError(hostapi.CodeNotFound, "")
 	}
-	digest, err := h.p4Checkout(ctx, scope)
+	digest, err := h.p4BoundCheckout(ctx, scope, expected)
 	if err != nil || digest != expected {
 		return hostapi.NewError(hostapi.CodeNotFound, "")
 	}

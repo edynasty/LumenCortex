@@ -44,6 +44,36 @@ type IPCMethodSpec struct {
 // ipcAllowlist explicitly classifies EVERY method in Catalog(). TestIPCAllowlistCoversEntireCatalog
 // fails if any catalog method is missing an IPC classification.
 var ipcAllowlist = map[string]IPCMethodSpec{
+	MethodGitStage:                 {MethodGitStage, ExposureIPC, MutationDurableReceipt, true, "1.7 workspace command"},
+	MethodGitUnstage:               {MethodGitUnstage, ExposureIPC, MutationDurableReceipt, true, "1.7 workspace command"},
+	MethodGitRevert:                {MethodGitRevert, ExposureIPC, MutationDurableReceipt, true, "1.7 workspace command"},
+	MethodGitCommit:                {MethodGitCommit, ExposureIPC, MutationDurableReceipt, true, "1.7 workspace command"},
+	MethodGitPush:                  {MethodGitPush, ExposureIPC, MutationDurableReceipt, true, "1.7 workspace command"},
+	MethodWorktreesPreflight:       {MethodWorktreesPreflight, ExposureIPC, MutationNone, false, "1.7 bounded read"},
+	MethodSessionCreateWithContext: {MethodSessionCreateWithContext, ExposureIPC, MutationDurableReceipt, true, "1.7 workspace command"},
+	MethodWorktreesAttach:          {MethodWorktreesAttach, ExposureIPC, MutationDurableReceipt, true, "1.7 workspace command"},
+	MethodWorktreesApply:           {MethodWorktreesApply, ExposureIPC, MutationDurableReceipt, true, "1.7 workspace command"},
+	MethodWorktreesRemove:          {MethodWorktreesRemove, ExposureIPC, MutationDurableReceipt, true, "1.7 workspace command"},
+	MethodFilesLocalTarget:         {MethodFilesLocalTarget, ExposureIPC, MutationNone, false, "1.7 bounded read"},
+	MethodTaskStateEdit:            {MethodTaskStateEdit, ExposureIPC, MutationDurableReceipt, true, "1.7 workspace command"},
+	MethodTaskThreadNotes:          {MethodTaskThreadNotes, ExposureIPC, MutationNone, false, "1.7 bounded read"},
+	MethodTaskThreadResolve:        {MethodTaskThreadResolve, ExposureIPC, MutationDurableReceipt, true, "1.7 workspace command"},
+	MethodTaskContextReset:         {MethodTaskContextReset, ExposureIPC, MutationDurableReceipt, true, "1.7 workspace command"},
+	MethodChecksResultsList:        {MethodChecksResultsList, ExposureIPC, MutationNone, false, "1.7 bounded read"},
+	MethodChecksArtifactGet:        {MethodChecksArtifactGet, ExposureIPC, MutationNone, false, "1.7 bounded read"},
+	MethodSessionCheckpointsList:   {MethodSessionCheckpointsList, ExposureIPC, MutationNone, false, "1.7 bounded read"},
+	MethodAgentEffectivePrompt:     {MethodAgentEffectivePrompt, ExposureIPC, MutationNone, false, "1.7 bounded read"},
+	MethodHubConfigure:             {MethodHubConfigure, ExposureIPC, MutationDurableReceipt, true, "1.7 workspace command"},
+	MethodHubControl:               {MethodHubControl, ExposureIPC, MutationDurableReceipt, true, "1.7 workspace command"},
+	MethodHubMessagesSend:          {MethodHubMessagesSend, ExposureIPC, MutationDurableReceipt, true, "1.7 workspace command"},
+	MethodTaskProposedStart:        {MethodTaskProposedStart, ExposureIPC, MutationDurableReceipt, true, "1.7 workspace command"},
+	MethodExecutionRunShell:        {MethodExecutionRunShell, ExposureIPC, MutationDurableReceipt, true, "1.7 workspace command"},
+	MethodFilesWriteLeasesList:     {MethodFilesWriteLeasesList, ExposureIPC, MutationNone, false, "1.7 bounded read"},
+	MethodSessionToolOutputs:       {MethodSessionToolOutputs, ExposureIPC, MutationNone, false, "1.7 bounded read"},
+	MethodSkillsSave:               {MethodSkillsSave, ExposureIPC, MutationDurableReceipt, true, "1.7 workspace or global skill receipt"},
+	MethodSkillsDelete:             {MethodSkillsDelete, ExposureIPC, MutationDurableReceipt, true, "1.7 workspace or global skill receipt"},
+	MethodSkillsSetEnabled:         {MethodSkillsSetEnabled, ExposureIPC, MutationDurableReceipt, true, "1.7 workspace or global skill receipt"},
+
 	MethodDebugDAPHost:                    {MethodDebugDAPHost, ExposureIPC, MutationNone, false, "Host API 1.6 dap query"},
 	MethodDebugDAPDiscoverySet:            {MethodDebugDAPDiscoverySet, ExposureIPC, MutationGlobalControl, true, "Host API 1.6 dap command"},
 	MethodDebugDAPGrantSet:                {MethodDebugDAPGrantSet, ExposureIPC, MutationDurableReceipt, true, "Host API 1.6 dap command"},
@@ -287,7 +317,7 @@ func EmbeddedOnlyMethods() []Method {
 // IsDaemonOnlyCapability reports whether name is served only by the local daemon transport
 // and must be reported as Supported=false on Embedded handshakes.
 func IsDaemonOnlyCapability(name string) bool {
-	if IsV16ExplicitCapability(name) {
+	if IsV16ExplicitCapability(name) || IsV17ExplicitCapability(name) {
 		return true
 	}
 	switch name {
@@ -346,7 +376,7 @@ func IsV14AddedCapability(name string) bool {
 // and must be reported as Supported=false on daemon IPC handshakes.
 func IsEmbeddedOnlyCapability(name string) bool {
 	switch name {
-	case CapExecutionStart, CapExecutionCancel, CapTaskStateRead,
+	case CapExecutionCancel,
 		CapEventsQuery, CapEventsSubscribe, CapChecksApprove:
 		return true
 	default:

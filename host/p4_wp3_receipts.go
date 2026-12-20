@@ -12,13 +12,13 @@ import (
 // it owns the reservation. Keep bounded document transactions inside the
 // grant hold; kernel calls recheck at dispatch and must not pin revocation
 // for the lifetime of an interpreter request.
-func (h *callEnv) executeWP3(ctx context.Context, raw json.RawMessage, fn handler) (any, error) {
+func (h *callEnv) executeTracked(ctx context.Context, raw json.RawMessage, fn handler) (any, error) {
 	release, err := h.p4EffectBarrier(ctx)
 	if err != nil {
 		return nil, err
 	}
 	switch h.p4.method.Capability {
-	case hostapi.CapNotebooksWrite:
+	case hostapi.CapNotebooksWrite, hostapi.CapSkillsWrite:
 		defer release()
 	default:
 		release()
@@ -28,6 +28,9 @@ func (h *callEnv) executeWP3(ctx context.Context, raw json.RawMessage, fn handle
 	// that the command did nothing. Keep the bit across cancellation too.
 	ctx, started := commandeffect.Track(ctx)
 	resp, err := fn(ctx, h, raw)
+	if h.p4.method.Name == hostapi.MethodSessionCreateWithContext {
+		h.p4.createdSession = h.effect.sessionID
+	}
 	if started.Load() || err == nil {
 		h.markEffectCommitted(h.p4.sessionID, "")
 	}

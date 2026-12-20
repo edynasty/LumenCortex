@@ -27,6 +27,11 @@ exit_is() { [[ "$status" == "$1" ]]; }
 rejected() { [[ "$status" != 0 && ! -s "$out" ]] && diag "$1"; }
 partial() { exit_is 1 && line '^GRAPH_INCOMPLETE' && line '^== RUNTIME GROUPS' && no_docs; }
 tracked() { exit_is 0 && line "$1" && line '^example.invalid/fixture/pkg$' && line '^example.invalid/fixture/caller$' && no_docs; }
+fixture_owner() {
+  flag '^TEST_CHANGE:' && ! line '^UNKNOWN_FILES:' &&
+    [[ $(sed -n '/^== PACKAGES$/,/^== IMPORTERS/{ /^== /!p; }' "$out") == "example.invalid/fixture$1" ]] &&
+    { [[ -z "$1" ]] || line '^example[.]invalid/fixture/caller$'; }
+}
 doc_only() { exit_is 0 && line '^DOCS_ONLY'; }
 all_risks() { flag '^CONCURRENCY:' && line '^PERSISTENCE:' && line '^PROCESS:' && line '^PLATFORM:' && line '^PERMISSIONS:' && line '^PROVIDER_WIRE:'; }
 capabilities() { flag '^TOOLS_TRUST' && line '^runtime/capabilities.go: Prompt MCP'; }
@@ -62,6 +67,7 @@ mkdir -p "$tmp/module"; cd "$tmp/module"
 git init -q -b main; git config core.quotepath true
 mkdir -p 'pkg/testdata/含 空格' caller docs internal/agent provider/sample runtime
 printf 'module example.invalid/fixture\n\ngo 1.23\n' > go.mod
+printf 'package fixture\n' > root.go
 printf 'package pkg\nconst Value = 1\n' > pkg/value.go
 printf 'package caller\nimport "example.invalid/fixture/pkg"\nconst Value = pkg.Value\n' > caller/use.go
 cat > pkg/embed.go <<'EOF'
@@ -125,6 +131,21 @@ for phase in untracked staged unstaged deleted; do
   run "$S/affected.sh"; check "A09–A11 UTF-8/space $phase" tracked "^$name$"
   rewind
 done
+for name in testdata/main.go testdata/server/main.go pkg/testdata/main.go pkg/testdata/fakeserver/main.go pkg/testdata/sub/testdata/main.go; do
+  mkdir -p "${name%/*}"
+  printf 'package main\nfunc main() {}\n' > "$name"
+  case "$name" in pkg/*) owner=/pkg;; *) owner='';; esac
+  run "$S/affected.sh"; check "A3 Go fixture owner: $name" fixture_owner "$owner"
+  rewind
+done
+mkdir -p pkg/testdata/fakeserver
+printf 'package main\nfunc main() {}\n' > pkg/testdata/fakeserver/main.go
+printf 'fixture\n' > pkg/testdata/fakeserver/input.txt
+git add pkg/testdata; git commit -qm 'nested executable fixture'
+run "$S/affected.sh" "$base" HEAD; check 'A3 committed Go fixture and data share owner' fixture_owner /pkg
+rm pkg/testdata/fakeserver/input.txt
+run "$S/affected.sh" HEAD; check 'A3 deleted input next to Go helper' fixture_owner /pkg
+rewind
 for name in scripts/release-check.sh src/index.js benchmarks/run.py unknown.xyz; do
   case "$name" in */*) mkdir -p "${name%/*}";; esac
   printf 'fixture\n' > "$name"

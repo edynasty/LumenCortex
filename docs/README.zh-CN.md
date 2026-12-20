@@ -4,6 +4,8 @@ LumenCortex 是 Go 实现的认知型编程 Agent。Go 是唯一正式生产 Run
 
 ## 从这里开始
 
+**当前 Go 行为**：先看 [Go 运行时证据索引](go-runtime-evidence.md)。以实际候选的 Go 源码、测试和实测回执为准。英文 v0.6 执行流程与 Agent Runtime、旧架构图只记录历史设计，不能当作当前请求组装逻辑。
+
 - [系统介绍](system-overview.zh-CN.md)
 - [总体架构](architecture.zh-CN.md)
 - [架构图](architecture-diagrams.zh-CN.md)
@@ -61,7 +63,7 @@ LumenCortex 是 Go 实现的认知型编程 Agent。Go 是唯一正式生产 Run
 3. **视觉和浏览器自动化**：不是 Core 内置能力。
 4. **TUI 交互**：当前 Go CLI 不是完整 IDE。
 5. **模型校准**：真实模型路由和长期效果仍需单独确认。
-6. **认知治理**：Go main 的 Governor 只提供 Analyze / Plan / Validate；不宣称自动执行全部知识修改。
+6. **认知治理**：分析、确定性规划和验证只读，模型 Curator 停用。宿主可以另行[提交受限生命周期变更](../runtime/cognitive_lifecycle.go)，须核对归属和修订号；并非模型自主执行整份计划。
 7. **物理存储分层和垃圾回收**：已有冷热标记不代表已经建立独立物理存储。
 8. **Linux 和 Desktop 发布门槛**：真实 Linux DAP、主机/VM cgroup 与 UID Broker、Wails 原生交互需要各自的验证。
 9. **扩展 Cognitive Core**：Scope / Time / Evidence 和 Experience Learning 的扩展实现曾在独立候选分支开发，未合并前不能算作 main 已有能力。

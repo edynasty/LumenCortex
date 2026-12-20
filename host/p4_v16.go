@@ -46,6 +46,8 @@ type p4Call struct {
 	sessionID      string
 	checkoutDigest string
 	debugContinue  bool
+	v17            *v17Admission
+	createdSession string
 }
 
 // p4ReceiptProof is the private durable-authority envelope sealed into the receipt row of every
@@ -54,6 +56,7 @@ type p4Call struct {
 // principal, scope and conjunction — never by receipt id alone. No observer ids, paths or PTY
 // bytes are ever stored inside: the reply is the already-sanitized typed whitelist result.
 type p4ReceiptProof struct {
+	createdSession string          // recovered from the receipt row, not the replay DTO
 	Required       []string        `json:"required"`
 	Scope          hostapi.Scope   `json:"scope"`
 	CheckoutDigest string          `json:"checkoutDigest"`
@@ -70,6 +73,9 @@ func p4ProofOpen(rec session.HostCommandReceipt) (p4ReceiptProof, bool) {
 	var proof p4ReceiptProof
 	ok := json.Unmarshal([]byte(rec.ResultJSON), &proof) == nil && len(proof.Required) > 0 &&
 		rec.Phase == session.HostReceiptSettled && rec.Outcome == "succeeded" && rec.Disposition == "" && len(proof.Reply) > 0
+	if ok && rec.Method == hostapi.MethodSessionCreateWithContext {
+		proof.createdSession = rec.SessionID
+	}
 	return proof, ok
 }
 
@@ -77,6 +83,9 @@ func p4ProofOpen(rec session.HostCommandReceipt) (p4ReceiptProof, bool) {
 func p4ProofBinding(rec session.HostCommandReceipt) (p4ReceiptProof, bool) {
 	var proof p4ReceiptProof
 	ok := json.Unmarshal([]byte(rec.ResultJSON), &proof) == nil && len(proof.Required) > 0
+	if ok && rec.Method == hostapi.MethodSessionCreateWithContext {
+		proof.createdSession = rec.SessionID
+	}
 	return proof, ok
 }
 
@@ -267,26 +276,44 @@ func (h *callEnv) admitP4(ctx context.Context, m hostapi.Method, raw json.RawMes
 		return hostapi.NewError(hostapi.CodeNotAuthenticated, "")
 	}
 	if h.cc.TransportKind != hostapi.TransportDaemon {
-		return hostapi.NewError(hostapi.CodeNotSupported, "terminal and language server hosting require the local daemon")
+		return hostapi.NewError(hostapi.CodeNotSupported, "this method requires the local daemon")
 	}
-	coordinator := p4CoordinatorMethod(m.Name)
+	coordinator := p4CoordinatorMethod(m.Name) || GlobalSkillRequest(ctx)
 	if m.Kind == hostapi.KindCommand && !coordinator && h.cc.WorkspaceContinuity == nil {
-		return hostapi.NewError(hostapi.CodeNotSupported, "terminal and language server commands require daemon receipt continuity")
+		return hostapi.NewError(hostapi.CodeNotSupported, "this command requires daemon receipt continuity")
 	}
 	if !coordinator && h.cc.CheckAttachment == nil {
 		return hostapi.NewError(hostapi.CodeNotSupported, "live workspace attachment validation is unavailable on this transport")
 	}
 	p := &p4Call{method: m, generation: grant}
 	h.p4 = p
-	scope, attachmentID, err := validateP4Wire(m, raw)
-	if err != nil {
-		return err
+	var scope hostapi.Scope
+	var attachmentID string
+	var fixed []string
+	if hostapi.IsV17Method(m.Name) {
+		pf, _ := ctx.Value(p4PreflightKey{}).(*p4Preflight)
+		if pf == nil || pf.v17 == nil || pf.method != m.Name {
+			return hostapi.NewError(hostapi.CodePermissionDenied, "")
+		}
+		p.v17 = pf.v17
+		scope, attachmentID = p.v17.scope, p.v17.attachment
+		if m.Name == hostapi.MethodFilesLocalTarget && !h.cc.LocalPeerVerified {
+			return hostapi.NewError(hostapi.CodeNotSupported, "")
+		}
+		fixed = hostapi.V17RequiredCapabilities(m.Name, scope.SessionID != "", p.v17.verb)
+	} else {
+		var err error
+		scope, attachmentID, err = validateP4Wire(m, raw)
+		if err != nil {
+			return err
+		}
+		fixed = hostapi.V16RequiredCapabilities(m.Name, scope.SessionID != "", scope.WorkspaceID != "")
 	}
 	sessionID := scope.SessionID
 
 	// Capability conjunction: catalog primary first, exact row union, caller additions may only
 	// narrow. One generation covers the whole conjunction.
-	required := append(slices.Clone(explicit), hostapi.V16RequiredCapabilities(m.Name, sessionID != "", scope.WorkspaceID != "")...)
+	required := append(slices.Clone(explicit), fixed...)
 	slices.Sort(required)
 	required = slices.Compact(required)
 	for _, c := range required {
@@ -319,7 +346,7 @@ func (h *callEnv) admitP4(ctx context.Context, m hostapi.Method, raw json.RawMes
 	// Workspace scope is mandatory; a session is optional — when present it is validated below
 	// against existence and fencing, when absent the terminal or server belongs to the root.
 	if err := h.scope(scope, false); err != nil {
-		if hostapi.IsV16WP2Method(m.Name) || hostapi.IsV16WP3Method(m.Name) {
+		if p.v17 != nil || hostapi.IsV16WP2Method(m.Name) || hostapi.IsV16WP3Method(m.Name) {
 			return hostapi.NewError(hostapi.CodeNotFound, "")
 		}
 		return err
@@ -328,7 +355,7 @@ func (h *callEnv) admitP4(ctx context.Context, m hostapi.Method, raw json.RawMes
 	// The live attachment of THIS client is mandatory; it is never an authorization credential.
 	release, err := h.cc.CheckAttachment(h.workspaceID, attachmentID)
 	if err != nil {
-		if hostapi.IsV16WP2Method(m.Name) || hostapi.IsV16WP3Method(m.Name) {
+		if p.v17 != nil || hostapi.IsV16WP2Method(m.Name) || hostapi.IsV16WP3Method(m.Name) {
 			return hostapi.NewError(hostapi.CodeNotFound, "")
 		}
 		return h.p4Error(err)
@@ -340,13 +367,16 @@ func (h *callEnv) admitP4(ctx context.Context, m hostapi.Method, raw json.RawMes
 	// the command was admitted; a rotated checkout or differing scope can never replay. It is
 	// computed only after the workspace and attachment are pinned, never before.
 	checkoutDigest, err := h.p4Checkout(ctx, scope)
+	if err != nil && m.Name == hostapi.MethodWorktreesRemove {
+		checkoutDigest, err = h.removalBinding(ctx, scope)
+	}
 	if err != nil {
 		return err
 	}
 	p.checkoutDigest = checkoutDigest
 
 	// Session existence and fencing; a borrowed owner's visibility is enforced inside Core.
-	if sessionID != "" {
+	if sessionID != "" && p.v17 == nil {
 		if err := h.engine.HostSessionAccess(ctx, sessionID); err != nil {
 			if hostapi.IsV16WP3Method(m.Name) {
 				return hostapi.NewError(hostapi.CodeNotFound, "")
@@ -370,8 +400,12 @@ func (h *callEnv) admitP4(ctx context.Context, m hostapi.Method, raw json.RawMes
 	// Trust is required for anything that starts or injects a shell, starts or syncs a language
 	// server, or supplies sensitive output; explicit cleanup (close, control release, stop) is
 	// never blocked by untrust.
-	p.requiresTrust = p4RequiresTrust(m.Name, raw)
-	if !p.wp3Query() {
+	if p.v17 != nil {
+		p.requiresTrust = requiresV17Trust(m.Name) || (hostapi.IsV17Skill(m.Name) && !p.v17.globalSkill)
+	} else {
+		p.requiresTrust = p4RequiresTrust(m.Name, raw)
+	}
+	if !p.projectionOnly() {
 		ws, err := h.workspaceView()
 		if err != nil {
 			return err
@@ -435,8 +469,8 @@ func p4RequiresTrust(method string, raw json.RawMessage) bool {
 }
 
 // WP3 queries do not load configuration or gate on workspace trust.
-func (p *p4Call) wp3Query() bool {
-	return p.method.Kind == hostapi.KindQuery && hostapi.IsV16WP3Method(p.method.Name)
+func (p *p4Call) projectionOnly() bool {
+	return p.method.Kind == hostapi.KindQuery && (p.v17 != nil || hostapi.IsV16WP3Method(p.method.Name))
 }
 
 func (h *callEnv) recheckP4(ctx context.Context) error {
@@ -454,6 +488,9 @@ func (h *callEnv) recheckP4(ctx context.Context) error {
 	// live attachment must still belong to this client.
 	if h.cc.CheckAttachment != nil {
 		if _, err := h.cc.CheckAttachment(h.workspaceID, p.attachment); err != nil {
+			if p.v17 != nil {
+				return hostapi.NewError(hostapi.CodeNotFound, "")
+			}
 			return h.p4Error(err)
 		}
 	}
@@ -464,16 +501,19 @@ func (h *callEnv) recheckP4(ctx context.Context) error {
 	}
 	if p.sessionID != "" {
 		if err := h.engine.HostSessionAccess(ctx, p.sessionID); err != nil {
-			if hostapi.IsV16WP3Method(p.method.Name) {
+			if p.v17 != nil || hostapi.IsV16WP3Method(p.method.Name) {
 				return hostapi.NewError(hostapi.CodeNotFound, "")
 			}
 			return h.p3Error(err)
 		}
 	}
-	if current, cerr := h.p4Checkout(ctx, p.scope); cerr != nil || current != p.checkoutDigest {
+	if p.createdSession != "" && h.engine.WP8SessionAccess(ctx, p.createdSession) != nil {
 		return hostapi.NewError(hostapi.CodeNotFound, "")
 	}
-	if !p.wp3Query() {
+	if current, cerr := h.p4BoundCheckout(ctx, p.scope, p.checkoutDigest); cerr != nil || current != p.checkoutDigest {
+		return hostapi.NewError(hostapi.CodeNotFound, "")
+	}
+	if !p.projectionOnly() {
 		ws, err := h.workspaceView()
 		if err != nil || !ws.Trusted {
 			if p.requiresTrust || p.trusted != (err == nil && ws.Trusted) {

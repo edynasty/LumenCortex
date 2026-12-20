@@ -259,7 +259,7 @@ func TestClientStorePermissionsPersistenceAndRevocationSurvivesReopen(t *testing
 	// Reject embedded-only capability in IPC grants.
 	if _, _, err := store.Register(RegisterOptions{
 		PrincipalName:   "bad-grant",
-		Grants:          []string{hostapi.CapExecutionStart},
+		Grants:          []string{hostapi.CapExecutionCancel},
 		WorkspaceScopes: []string{"*"},
 	}); err == nil {
 		t.Fatal("expected embedded-only capability to be rejected for IPC client")

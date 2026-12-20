@@ -1,12 +1,12 @@
 # Agent Harness 能力清单
 
-**基线：Core main `c74ed36`（2026-11-12）。** 下表描述当前 Go main，不把未合并分支或历史 Node 实现算作现有能力。
+**历史概览：Core main `c74ed36`（2026-11-12）。** 不是新候选的验收回执。当前代码位置见 [Go 运行时证据索引](../go-runtime-evidence.md)。
 
-| 能力 | 当前状态 | 代码位置/依据 | 限制 |
+| 能力 | `c74ed36` 时的状态 | 代码位置/依据 | 限制 |
 |---|---|---|---|
 | Agent Loop 和模型适配 | 已实现 | `runtime/`、`internal/agent/` 和 Provider 包 | 模型效果取决于供应商和模型 |
 | Session 保存、恢复和取消 | 已实现 | Session Store、Supervisor 和生命周期测试 | 不会自动回滚所有外部副作用 |
-| Work Unit 和 Workflow Contract | 基础已实现 | `internal/workunit/`、`internal/workflow/` | 交付检查不等于语义正确性证明 |
+| Work Unit 和 Workflow Contract | 基础已实现 | `internal/taskstate/workunit.go`、`internal/workflow/` | 交付检查不等于语义正确性证明 |
 | 工具权限和工作区信任 | 已实现 | Tool Policy、Host 边界和安全测试 | 不是每次调用都必须人工批准；Worktree 隔离也不是所有任务的强制要求 |
 | Shell 和进程管理 | 已实现 | Managed Shell、Jobs 和进程生命周期 | 任意 Shell 修改不能保证整次任务回滚 |
 | MCP 和 Skills | 已实现 | MCP Registry、模板和 Skills Registry | 浏览器/电脑操作依赖外部集成 |
@@ -21,7 +21,7 @@
 | 多语言 AST 编辑 | 未实现为 Go 生产能力 | 仅有历史 Node/研究参考 | 有对应 LSP 能力时优先使用 LSP |
 | Browser / 视觉 / 电脑操作 | 外部集成方向 | MCP 模板和 Host 集成 | 不是 Core 内置运行时 |
 | Desktop 原生界面 | 独立产品范围 | Desktop 仓库和发布证据 | Core API 存在不代表 Desktop 已接入 |
-| 认知架构 | main 有 Context/Light/只读 Governor 基础 | [Cognitive Core](../cognitive-core/README.zh-CN.md) | 完整候选新增学习/评估工具与宿主生命周期，尚未进入 main/Release |
+| 认知架构 | 历史快照中的 Context、Light 与 Governor 基础 | [Cognitive Core](../cognitive-core/README.zh-CN.md) | 只读规划与宿主另行提交的生命周期写入不同，见[当前 Go 依据](../go-runtime-evidence.md)。 |
 
 ## 如何判断 Harness Evolution 状态
 

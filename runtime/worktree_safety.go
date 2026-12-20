@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/edynasty/LumenCortex/internal/commandeffect"
 	"github.com/edynasty/LumenCortex/internal/repository"
 	"github.com/edynasty/LumenCortex/internal/runlock"
 	"github.com/edynasty/LumenCortex/internal/session"
@@ -821,6 +822,7 @@ func (e *Engine) executeCleanup(ctx context.Context, plan *cleanupPlan) error {
 		return wrapPreflightError(err)
 	}
 	path := e.worktreeResourcePath(plan.result.Path)
+	commandeffect.Mark(ctx)
 	e.stopLSPWorkspace(ctx, path)
 	if e.mcpRegistry != nil {
 		e.mcpRegistry.StopWorkspace(ctx, path)
@@ -1093,6 +1095,8 @@ func (e *Engine) RemoveSessionWorktree(ctx context.Context, sessionID string, op
 	if plan.result.Action == "none" {
 		return plan.result, nil
 	}
+	// Unbind-only plans don't pass through the disk effect boundary.
+	commandeffect.Mark(ctx)
 	if err := e.store.RemoveCoreMetadataKey(ctx, sessionID, session.MetadataKeyRuntime); err != nil {
 		return plan.result, &CleanupEffectError{
 			Stage:             DeleteStageExecuteCleanup,

@@ -23,7 +23,7 @@ Evidence / Belief / Attention Light / Context Graph
 
 The graph is the durable cognitive subject. Workflow is the deterministic task-control plane. An LLM invocation is a temporary computation over a finite working set.
 
-For the complete visual map, see [Architecture diagrams](architecture-diagrams.md). For exact per-step semantics, see [Agent execution flow](execution-flow.md).
+For v0.6 history see [Architecture diagrams](architecture-diagrams.md) and [Agent execution flow](execution-flow.md). For Go request construction see the [runtime evidence map](go-runtime-evidence.md).
 
 ## Status legend
 
@@ -48,7 +48,7 @@ This separation lets Workflow constrain autonomous execution without turning the
 
 ## Working principle
 
-Every reasoning step is deliberately finite.
+The following v0.6 sketch is historical. Steps 4–6 do not specify mandatory per-turn Go graph injection.
 
 ```text
 1. Load / resume Session and Workflow state
@@ -91,11 +91,13 @@ Session import is the first capability: a source plugin (built-in: OMP) reads an
 validates the bundle, derives ids, deduplicates, writes provenance and the trailing imported row,
 and persists the tree in one transaction. Plugins are trusted in-process code, not a sandbox.
 
-## Target cognitive control plane
+## Historical cognitive control plane
 
-The next architecture stage separates adaptive cognition into five roles:
+The retired design separated adaptive cognition into five roles:
 
-| Role | Responsibility | Status |
+> **Removed from Go in M2.3 (`09d83f8b`, [ADR-0004](adr/0004-m23-model-runtime-decisions.md)):** the Decision Layer with its Jev/Laya adapters, Category model chains, the Router and the `cognition.json` provider and health settings are not part of the Go Runtime, and ADR-0004 rules out reintroducing them. The "Implemented baseline" statuses below record the historical design. Current Go model selection, failover and effort are described in [Go providers](go-provider.md).
+
+| Role | Responsibility | Historical status |
 |---|---|---|
 | Cognitive Kernel | deterministic constraints, routing, budgets, and validation | Implemented baseline |
 | Decision Layer | advisory typed judgments via algorithm/Jev/Laya-compatible providers | Implemented baseline |
@@ -120,7 +122,7 @@ Attention / Provider bindings / Graph engines
 verified execution + durable state
 ```
 
-Think does not own global graph maintenance. Graph Governor does not own current-task strategy. Jev/Laya belong to an advisory Decision Layer and do not execute Category Work Units. The framework chooses Category, whether Think is needed, and Think effort; the selected Category supplies an ordered generative-model chain.
+In the retired design Jev/Laya advised the Decision Layer; the framework chose the Category, Think mode and effort. None of these Category routes governs Go Work Units. See [ADR-0004](adr/0004-m23-model-runtime-decisions.md).
 
 ## Attention Light
 
@@ -251,7 +253,7 @@ Repository re-ingestion uses content hashes. When source evidence changes, depen
 
 ## Agent providers
 
-Implemented provider layer:
+Historical provider layer (not a list of Go CLI presets; see [Go providers](go-provider.md)):
 
 - OpenRouter
 - Groq
@@ -263,7 +265,9 @@ All providers use the same tool-calling Agent Loop.
 
 ## Implementation status
 
-| Capability | Status |
+> **v0.6 status snapshot:** this table mixes historical Node.js rows with Go rows. The Decision Layer, Jev/Laya adapter, Category chain and Category resolver rows, and the Decision/Category circuit breaker, were removed from Go in M2.3 (`09d83f8b`, [ADR-0004](adr/0004-m23-model-runtime-decisions.md)). For Go mechanisms and tests see the [Go runtime evidence map](go-runtime-evidence.md).
+
+| Capability | Historical status unless explicitly marked Go |
 |---|---|
 | Persistent Context Graph | Implemented |
 | Evidence / Belief separation | Implemented |
@@ -285,10 +289,10 @@ All providers use the same tool-calling Agent Loop.
 | Per-run Tool Working Set / schema allowlist | Implemented |
 | Per-step tool-call fanout bound | Implemented |
 | Provider retry / timeout / empty-turn recovery | Implemented |
-| Real local OpenAI-compatible model integration | Implemented; real VM tool-call smoke passed |
-| Real-model long-task validation | Implemented and VM-proven with Qwen3 4B; paged-out observations reactivated from graph |
-| DeepSeek official/OpenRouter adapters | Implemented |
-| Real DeepSeek V4 execution | Not yet verified in CI; no-key HF endpoint was paused and OpenRouter key is absent |
+| Real local OpenAI-compatible model integration | Historical Node VM tool-call smoke |
+| Real-model long-task validation | Historical Node/Qwen3 4B graph-memory example, not a Go execution receipt |
+| DeepSeek official/OpenRouter adapters | Historical Node CLI routes; not a Go preset list |
+| Real DeepSeek V4 execution | The historical check did not establish a working route; not a current service availability claim |
 | Persistent SQLite FTS5 + symbol retrieval | Implemented |
 | Hybrid lexical + embedding fusion | Implemented / optional: weighted RRF before Attention |
 | Embedding retrieval | Implemented / optional: SQLite vector cache + exact cosine; ANN not implemented |
@@ -301,7 +305,7 @@ All providers use the same tool-calling Agent Loop.
 | Shared harness SessionStore lifecycle | Implemented |
 | Cached adjacency | Implemented (Runtime caches AttentionEngine/adjacency by graph revision) |
 | Associative Personalized PageRank Light | Implemented opt-in; bounded neighborhood, restart diffusion, same token budget; weighted Light remains default |
-| Deterministic retrieval profiles | Implemented: lexical, dependency, causal, historical, associative; optional hybrid uses async embedding recall; Agent applies Router choice next turn |
+| Deterministic retrieval profiles | Historical: lexical, dependency, causal, historical, associative and optional hybrid retrieval; applying the Router choice on the next turn was not retained in Go |
 | Optional context diversity | Implemented: bounded lexical MMR selector; default lambda=1 preserves greedy behavior |
 | LSP semantic tooling | Implemented (stdio JSON-RPC; Java/TS/Python defaults + custom config) |
 | Graph canonicalization / GC / hot-warm-cold storage | Partial: canonicalization + indexed storage tiers + safe derived-cache compaction implemented; physical tier separation/cognitive deletion not implemented |
@@ -321,23 +325,23 @@ All providers use the same tool-calling Agent Loop.
 | Structural cut / restore | Implemented: edge remains durable but is excluded from propagation |
 | Structural graft edge | Implemented |
 | Cross-branch graft | Implemented through merge/cherry-pick |
-| Automatic split/merge/canonicalization controller | Partial: Governor candidate generation + model Curator + validated canonicalization/branch execution + opt-in post-Agent scheduler; plan application remains explicit |
-| Decision Layer / DecisionProvider | Implemented baseline |
-| Jev/Laya decision adapters | Implemented HTTP adapters; live validation pending |
-| Progress Monitor + framework routing | Implemented baseline |
-| Work Unit structure/runtime | Implemented baseline (persistent dependencies/evidence/verification/final gate) |
-| Category model chains | Implemented baseline |
-| Category resolver | Implemented |
-| Automatic model-speed telemetry | Implemented baseline (EWMA total latency) |
-| Dynamic Think reasoning effort | Implemented baseline |
-| Provider-specific Think-effort mapping | Implemented baseline (OpenRouter/Groq/DeepSeek) |
-| Decision/Category provider circuit breaker | Implemented baseline |
-| Graph Governor | Implemented baseline (Analyzer + optional model Curator + validator + safe/semantic executor) |
-| Governor scheduler | Implemented opt-in baseline: revision/cooldown pressure gate, persistent pending plan, stale-plan rejection, explicit apply |
-| Cortex Epochs | Implemented baseline (durable marker + Cognitive Git commit/revert) |
-| Go cognitive control plane | Implemented baseline (Router, Jev/Laya-compatible Decision Layer, Category chains, Think effort, health, Work Units, shared profile) |
-| Go evaluator | Implemented (M4.1): configured checks run in the session's workspace; `runtime`/`human:*` results at the workspace fingerprint decide the completion gate, work-unit completion and evidence auto-done; logs and diffs are content-addressed artifacts |
-| Go Graph Governor | Partial: Analyzer/Curator/Validator + read-only shared SQLite snapshot; mutation/apply remains Node-only |
+| Automatic split/merge/canonicalization controller | Historical Node design, not an autonomous Go scheduler |
+| Decision Layer / DecisionProvider | Historical; removed from Go in M2.3 |
+| Jev/Laya decision adapters | Historical only; retired in Go, not a pending Go integration |
+| Progress Monitor + framework routing | Historical design |
+| Go Work Unit structure/runtime | Persistent dependencies, required evidence and evaluator checks |
+| Category model chains | Historical; removed from Go in M2.3 |
+| Category resolver | Historical; not Go catalog selection |
+| Automatic model-speed telemetry | Historical EWMA total latency |
+| Dynamic Think reasoning effort | Historical Think policy |
+| Provider-specific Think-effort mapping | Historical mapping; current Go effort planning is separate |
+| Decision/Category provider circuit breaker | Historical; not the per-model cooldown registry |
+| Graph Governor | Historical Node analyzer, optional model Curator, validator and executor |
+| Governor scheduler | Historical Node scheduler with opt-in application |
+| Cortex Epochs | Historical marker and Cognitive Git commit/revert, not a Go application claim |
+| Go cognitive control plane | Removed in M2.3 (`09d83f8b`, ADR-0004): Router, Jev/Laya-compatible Decision Layer, Category chains, the shared `cognition.json` profile and its Decision/Category circuit breaker. Work Units remain (row above). Model selection, failover, per-model availability health with Retry-After cooldowns, and effort follow [Go providers](go-provider.md) |
+| Go evaluator | M4.1 (`4f3f3c0e`): configured checks decide completion. Reusing a stored result requires an unchanged non-empty fingerprint and valid approval/provenance; a fresh approved runtime verdict can count without a fingerprint. See [Go runtime evidence](go-runtime-evidence.md) |
+| Go Graph Governor | [Analysis, deterministic planning and validation](../runtime/governor.go) are read-only; the model Curator is disabled. A host may separately apply eligible tier, archive and canonicalization changes through [GovernorApply](../runtime/cognitive_lifecycle.go), not branch, promotion or epoch proposals. |
 
 ## SQLite consistency model
 
@@ -368,11 +372,11 @@ The long-task invariant is:
 
 > Durable history may be unbounded; active model attention must remain bounded.
 
-The automated long-loop test executes 20 tool rounds followed by a final model turn and verifies:
+The historical Node test `tests/long-agent.test.js` executed 20 tool rounds followed by one final turn. Its assertions were:
 
 - Attention is recomputed every reasoning step.
 - Full tool history remains stored in the session.
 - Only recent complete assistant/tool rounds are sent to the model.
 - Tool messages are never kept without their matching assistant tool call.
 
-This deterministic test proves bounded runtime mechanics. In addition, the strict VM test now proves the graph-memory path with a real Qwen3 4B model: four read observations across four reasoning turns are all present again in the write step Active Subgraph while recentRounds=1, followed by independent verifier success. Real-world coding quality on large repositories remains a separate benchmark dimension.
+The Qwen3 VM graph-memory demonstration also used the historical Node path. Its four observations resurfaced in the write step; this does not certify current Go request construction or real-world coding quality.

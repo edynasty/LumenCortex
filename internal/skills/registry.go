@@ -161,22 +161,47 @@ func (r *Registry) Content(scope, id string) (string, error) {
 	return item.content, nil
 }
 
+// ErrPartialDelete means a skill was removed but its enablement could not be cleared.
+var ErrPartialDelete = errors.New("skill deletion partially committed")
+
+// The writable directory and its state must not redirect a workspace write to
+// another scope. Missing components are created by the regular atomic writer.
+func (r *Registry) mutationRoot(scope, id string) (Root, error) {
+	if strings.HasPrefix(id, ".") || !skillIDPattern.MatchString(id) {
+		return Root{}, errors.New("invalid skill id")
+	}
+	root, err := r.writableRoot(scope)
+	if err != nil {
+		return Root{}, err
+	}
+	for _, path := range []string{filepath.Dir(root.Path), root.Path, r.statePath(scope)} {
+		info, err := os.Lstat(path)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return Root{}, err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return Root{}, errors.New("skill write location is a symbolic link")
+		}
+	}
+	return root, nil
+}
+
 // Save writes a skill into the scope's LumenCortex root. A skill of the same id in another tool's
 // root stays where it is; the saved copy shadows it.
 func (r *Registry) Save(scope, id, content string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	id = strings.TrimSpace(id)
-	if !skillIDPattern.MatchString(id) {
-		return errors.New("skill id must match [A-Za-z0-9._-] and be at most 64 characters")
-	}
 	if strings.TrimSpace(content) == "" {
 		return errors.New("skill content is required")
 	}
 	if len(content) > MaxSkillBytes {
 		return errors.New("skill content exceeds 128 KiB limit")
 	}
-	root, err := r.writableRoot(scope)
+	root, err := r.mutationRoot(scope, id)
 	if err != nil {
 		return err
 	}
@@ -199,10 +224,7 @@ func (r *Registry) Delete(scope, id string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	id = strings.TrimSpace(id)
-	if !skillIDPattern.MatchString(id) {
-		return errors.New("invalid skill id")
-	}
-	root, err := r.writableRoot(scope)
+	root, err := r.mutationRoot(scope, id)
 	if err != nil {
 		return err
 	}
@@ -225,16 +247,21 @@ func (r *Registry) Delete(scope, id string) error {
 	case info.Mode()&os.ModeSymlink != 0:
 		return fmt.Errorf("skill %s is a link to %s: remove the link yourself or disable it", id, resolvedOr(dir))
 	}
-	if err := os.Remove(filepath.Join(dir, "SKILL.md")); err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	_ = os.Remove(dir) // only when empty: other files a user put there stay
 	state, err := loadState(r.statePath(scope))
 	if err != nil {
 		return err
 	}
+	removeErr := os.Remove(filepath.Join(dir, "SKILL.md"))
+	if removeErr != nil && !os.IsNotExist(removeErr) {
+		return removeErr
+	}
+	removedDir := os.Remove(dir) == nil // only when empty: other files a user put there stay
 	delete(state.Skills, id)
-	return saveState(r.statePath(scope), state)
+	err = saveState(r.statePath(scope), state)
+	if err != nil && (removeErr == nil || removedDir) {
+		return errors.Join(ErrPartialDelete, err)
+	}
+	return err
 }
 
 // SetEnabled records whether a skill is used, in the scope's state file. It works for every skill,
@@ -244,13 +271,7 @@ func (r *Registry) SetEnabled(scope, id string, enabled bool) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	id = strings.TrimSpace(id)
-	if !skillIDPattern.MatchString(id) {
-		return errors.New("invalid skill id")
-	}
-	if scope != ScopeGlobal && scope != ScopeProject {
-		return errors.New("skill enable scope must be global or project")
-	}
-	if _, err := r.writableRoot(scope); err != nil {
+	if _, err := r.mutationRoot(scope, id); err != nil {
 		return err
 	}
 	effective, _, err := r.rawEffective(true)
@@ -258,7 +279,7 @@ func (r *Registry) SetEnabled(scope, id string, enabled bool) error {
 		return err
 	}
 	if _, ok := effective[id]; !ok {
-		return fmt.Errorf("unknown skill: %s", id)
+		return fmt.Errorf("unknown skill: %s: %w", id, os.ErrNotExist)
 	}
 	if scope == ScopeGlobal {
 		global, _, err := r.winners(ScopeGlobal)
@@ -266,7 +287,7 @@ func (r *Registry) SetEnabled(scope, id string, enabled bool) error {
 			return err
 		}
 		if _, ok := global[id]; !ok {
-			return fmt.Errorf("skill is not defined in global scope: %s", id)
+			return fmt.Errorf("skill is not defined in global scope: %s: %w", id, os.ErrNotExist)
 		}
 	}
 	state, err := loadState(r.statePath(scope))

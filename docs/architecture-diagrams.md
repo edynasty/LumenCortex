@@ -1,6 +1,6 @@
 # Architecture diagrams
 
-This file is the visual architecture index.
+This visual index preserves historical topology and design targets. See the [Go runtime evidence map](go-runtime-evidence.md) for the actual request path.
 
 Curated static visuals are stored under `docs/assets/architecture/` and are the primary presentation layer. Reusable Mermaid topology sources remain under `docs/diagrams/` for maintainable architecture logic.
 
@@ -51,11 +51,11 @@ Graph Governor
     <-> durable cognitive state
 ```
 
-Jev/Laya are advisory Decision Layer providers. Category chains contain generative execution/reasoning models only.
+Historical design: Jev/Laya were advisory Decision Layer providers and Category chains contained generative execution/reasoning models only. Both were removed from Go in M2.3 (`09d83f8b`, [ADR-0004](adr/0004-m23-model-runtime-decisions.md)).
 
 ## Agent execution logic
 
-Question answered:
+Historical v0.6 flow. Active Promotion and whole-Active-Subgraph injection in the image and Mermaid source are not required stages of a Go request.
 
 > What exactly happens from a user goal until completion, pause, or resume?
 
@@ -67,7 +67,7 @@ _Maintainable topology source: [`diagrams/agent-execution-flow.mmd`](diagrams/ag
 
 Source: `docs/diagrams/agent-execution-flow.mmd`.
 
-See [Execution flow](execution-flow.md) for step-by-step semantics.
+[Execution flow](execution-flow.md) explains the historical model; Go uses a budgeted window built in [send.go](../internal/agent/send.go).
 
 ## Workflow and Cognitive Graph dual control plane
 
@@ -107,6 +107,8 @@ Source: `docs/diagrams/persistence-data-flow.mmd`.
 
 ## Long-task invariant
 
+The bounded-input goal remains; the Attention Light and Active Subgraph sequence below is a historical illustration, not the Go implementation.
+
 ```text
 Durable Session + Context Graph may grow
                  │
@@ -132,11 +134,11 @@ LumenCortex does not require the entire durable history to be sent to the model 
 
 The diagrams intentionally show planned components as dashed gray.
 
-Currently important planned/incomplete items include:
+The following items were incomplete in the historical snapshot, not necessarily in a later Go candidate:
 
 - transactional real Git worktree isolation,
 - vector/embedding retrieval,
 - whole-run rollback for arbitrary workspace mutations,
 - richer Skills/vision/browser layers.
 
-For claim status, use [Standalone readiness](standalone-readiness.md), not the diagram alone.
+Check [Go runtime evidence](go-runtime-evidence.md) and the target revision's tests before using any diagram or readiness row as an implementation claim.

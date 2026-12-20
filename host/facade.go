@@ -64,6 +64,8 @@ type CallContext struct {
 	HostAPIMinor      int
 	ServerInstanceID  string
 	StrictGrantErrors bool
+	// LocalPeerVerified is set only by the OS-verified local UDS transport, never by a wire field.
+	LocalPeerVerified bool
 	CommandMeta       *hostapi.IPCCommandMeta
 	// HandshakeNamespace overrides the CommandNamespace reported by host.handshake (used by daemon
 	// durable namespaces bound to the authenticated principal).
@@ -315,6 +317,18 @@ type callEnv struct {
 	outboundReceiptProof *p4ReceiptProof
 }
 
+func (f *WorkspaceFacade) beginMutation() error {
+	for {
+		n := f.mutations.Load()
+		if n < 0 || f.closed.Load() {
+			return hostapi.NewError(hostapi.CodeServerDraining, "workspace is closing")
+		}
+		if f.mutations.CompareAndSwap(n, n+1) {
+			return nil
+		}
+	}
+}
+
 // Call executes one unary Host API method for the caller in cc and returns the encoded response.
 func (f *WorkspaceFacade) Call(ctx context.Context, cc *CallContext, method string, request json.RawMessage) (json.RawMessage, error) {
 	var encoded json.RawMessage
@@ -369,8 +383,8 @@ func (f *WorkspaceFacade) CallWithReceiptWriter(
 			return err
 		}
 	}
-	if hostapi.IsV16Method(method) {
-		if pm, known := hostapi.LookupMethod(method); known && cc.TransportKind == hostapi.TransportEmbedded && hostapi.IsDaemonOnlyCapability(pm.Capability) {
+	if hostapi.IsP4Method(method) {
+		if cc.TransportKind != hostapi.TransportDaemon {
 			return hostapi.NewError(hostapi.CodeNotSupported, "this method requires local daemon host")
 		}
 		var err error
@@ -385,14 +399,8 @@ func (f *WorkspaceFacade) CallWithReceiptWriter(
 		return err
 	}
 	if m.Kind == hostapi.KindCommand {
-		for {
-			n := f.mutations.Load()
-			if n < 0 || f.closed.Load() {
-				return hostapi.NewError(hostapi.CodeServerDraining, "workspace is closing")
-			}
-			if f.mutations.CompareAndSwap(n, n+1) {
-				break
-			}
+		if err := f.beginMutation(); err != nil {
+			return err
 		}
 		defer f.mutations.Add(-1)
 	}
@@ -408,7 +416,7 @@ func (f *WorkspaceFacade) CallWithReceiptWriter(
 			return hostapi.NewError(hostapi.CodePermissionDenied, "authorization changed")
 		}
 	}
-	if hostapi.IsV16Method(method) {
+	if hostapi.IsP4Method(method) {
 		if a, ok := ctx.Value(p4PreflightKey{}).(*p4Preflight); !ok || grant != a.generation {
 			return hostapi.NewError(hostapi.CodePermissionDenied, "authorization changed")
 		}
@@ -434,13 +442,16 @@ func (f *WorkspaceFacade) CallWithReceiptWriter(
 		}
 		reqCaps = env.p3.required
 	}
-	if m.Since == "1.6" {
+	if hostapi.IsP4Method(method) {
 		if err := env.admitP4(ctx, m, request, grant, reqCaps); err != nil {
 			return err
 		}
 		reqCaps = env.p4.required
 	}
 	hfn, ok := handlers[m.Name]
+	if env.p4 != nil && env.p4.v17 != nil && env.p4.v17.globalSkill {
+		return hostapi.NewError(hostapi.CodeNotSupported, "global skills require the daemon coordinator")
+	}
 	if !ok {
 		return hostapi.NewError(hostapi.CodeNotSupported, fmt.Sprintf("method %q is not implemented on this facade", method))
 	}
@@ -506,6 +517,9 @@ func (h *callEnv) p3GuardedWrite(ctx context.Context, write func(json.RawMessage
 	// caller's optional filter, must still be visible at actual delivery.
 	if p := h.outboundReceiptProof; p != nil {
 		return func(out json.RawMessage, receipt *hostapi.CommandReceipt) error {
+			if p.createdSession != "" && h.engine.WP8SessionAccess(ctx, p.createdSession) != nil {
+				return hostapi.NewError(hostapi.CodeNotFound, "")
+			}
 			if err := h.CheckP4ReceiptCheckout(ctx, p.Scope, p.CheckoutDigest); err != nil {
 				return err
 			}
@@ -553,8 +567,8 @@ func (f *WorkspaceFacade) OpenStream(ctx context.Context, cc *CallContext, metho
 	if cc == nil || cc.Gate == nil {
 		return nil, hostapi.NewError(hostapi.CodeInternal, "missing caller authorization context")
 	}
-	if hostapi.IsV16Method(method) {
-		if pm, known := hostapi.LookupMethod(method); known && cc.TransportKind == hostapi.TransportEmbedded && hostapi.IsDaemonOnlyCapability(pm.Capability) {
+	if hostapi.IsP4Method(method) {
+		if cc.TransportKind != hostapi.TransportDaemon {
 			return nil, hostapi.NewError(hostapi.CodeNotSupported, "this method requires local daemon host")
 		}
 		var err error
@@ -569,6 +583,10 @@ func (f *WorkspaceFacade) OpenStream(ctx context.Context, cc *CallContext, metho
 }
 
 func isQuiesceBlockedMethod(method string) bool {
+	if hostapi.IsV17Method(method) {
+		m, _ := hostapi.LookupMethod(method)
+		return m.Kind == hostapi.KindCommand
+	}
 	switch method {
 	case hostapi.MethodCreateSession, hostapi.MethodStartExecution, hostapi.MethodStartIntent, hostapi.MethodRecoveryChildRecover,
 		hostapi.MethodTerminalStart, hostapi.MethodLSPStart, hostapi.MethodDebugDAPStart,

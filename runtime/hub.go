@@ -11,6 +11,15 @@ import (
 	"github.com/edynasty/LumenCortex/internal/taskstate"
 )
 
+// ErrHubTaskPrecondition identifies a graph already seeded or an assignment
+// refused by the DAG before starting a child. Store and launch errors stay distinct.
+var ErrHubTaskPrecondition = errors.New("hub task precondition failed")
+
+type hubTaskRefusal string
+
+func (r hubTaskRefusal) Error() string { return string(r) }
+func (r hubTaskRefusal) Unwrap() error { return ErrHubTaskPrecondition }
+
 // HubTaskSpec seeds the existing work-unit DAG and a normal execution proposal.
 // Success, verification and worker identity are never accepted from the caller.
 type HubTaskSpec struct {
@@ -57,7 +66,7 @@ func (e *Engine) ConfigureHub(ctx context.Context, root string, specs []HubTaskS
 		return err
 	}
 	if len(state.Tasks) != 0 || (state.WorkUnits != nil && len(state.WorkUnits.Order) != 0) {
-		return errors.New("hub task graph already initialized")
+		return hubTaskRefusal("hub task graph already initialized")
 	}
 	before := state.Clone()
 	units := make([]taskstate.WorkUnit, 0, len(specs))
@@ -247,7 +256,7 @@ func (e *Engine) admitHubTask(ctx context.Context, root string, state taskstate.
 			continue
 		}
 		if view.State == "cancelled" || view.State == "failed" {
-			return errors.New("Hub task is terminal")
+			return hubTaskRefusal("Hub task is terminal")
 		}
 		for _, dep := range view.DependsOn {
 			complete := false
@@ -258,12 +267,12 @@ func (e *Engine) admitHubTask(ctx context.Context, root string, state taskstate.
 				}
 			}
 			if !complete {
-				return fmt.Errorf("Hub task %s waits for verified dependency %s", view.ID, dep)
+				return hubTaskRefusal(fmt.Sprintf("Hub task %s waits for verified dependency %s", view.ID, dep))
 			}
 		}
 		return nil
 	}
-	return errors.New("Hub assignment has no work unit")
+	return hubTaskRefusal("Hub assignment has no work unit")
 }
 
 func (e *Engine) publishHubResult(root, worker string) {

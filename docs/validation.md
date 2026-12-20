@@ -2,7 +2,7 @@
 
 > **Go-only production policy (Owner decision, 2026-11-11):** Go is the sole production Runtime. Node.js test results and Node-only feature evidence below are historical reference only; they are not current Go production acceptance evidence or a Node/Go parity target.
 
-This document separates architecture claims from evidence.
+This document separates architecture claims from evidence. The [Go runtime evidence map](go-runtime-evidence.md) names current implementation and test anchors. History is not an acceptance receipt for another tree.
 
 ## Current Go Core 2.0 validation standard (`lc-testing` & Toolchain)
 
@@ -12,10 +12,10 @@ This document separates architecture claims from evidence.
   - Pre-release static + full test script: `scripts/release-check.sh` (`--mode local` or `--mode release`).
   - Cross-platform static checks: `GOOS=linux go build ./...`, `GOOS=windows go build ./...`, and `GOOS=windows go vet ./...`.
   - Governed GitHub Actions workflows (4 active): `go-runtime.yml` (push to `main` / PR / `workflow_dispatch` with exact `candidate_sha`), `ci.yml`, `release.yml`, and `search-benchmark.yml`.
-- **Accepted Core baselines (evidence-backed):**
+- **Historical Go checkpoints (not the current acceptance ledger):**
   - Core `main` RC3 (`d0e631d4830ee82b2f1e91bc1367e8b1915928da`): `CORE_PASS_MAIN_INTEGRATED`.
   - Host API 1.2 consumer baseline (`9ccc20075de0f07d472e2d250348a4cb66df616c`, `feat/core-host-contract-v1`): independently accepted by Opus 5.5 High + Gemini 4 Neon XHigh.
-  - HP-P2 Local Go Daemon candidate (`7802fa87095d4a5937e59c9b55f6e97211b7ae7a`, `feat/core-host-daemon-p2`): author self-verified (`HP_P2_READY_FOR_INDEPENDENT_ACCEPTANCE`, WIDE 48/48 packages / 4,505 PASS, 10/10 real-process FI-P2-01..10, 7/7 mutations KILLED, Hosted CI Run `46869844424` success); pending non-author Opus 5.5 High technical acceptance (`BLK-P2-TECH-GATE`).
+  - HP-P2 Local Go Daemon candidate (`7802fa87095d4a5937e59c9b55f6e97211b7ae7a`, `feat/core-host-daemon-p2`): author self-verified (`HP_P2_READY_FOR_INDEPENDENT_ACCEPTANCE`, WIDE 48/48 packages / 4,505 PASS, 10/10 real-process FI-P2-01..10, 7/7 mutations KILLED, Hosted CI Run `46869844424` success). This is a record of that build, not the current disposition of its successors.
 
 ## Historical Node.js reference-suite evidence
 
@@ -50,12 +50,15 @@ Latest validated core suite:
 
 ## Go runtime validation evidence
 
-The following entries describe Go implementation tests, not Node/Go parity:
+The following entries distinguish prior Go contracts from checks present in the inspected source. A test definition alone does not demonstrate a run.
 
-- Go cognitive-control contract validation: shared cognition-profile parsing, Algorithm Router, Jev/Laya-compatible System One HTTP signals, bounded generative DecisionProvider over the shared generative-provider contract, explicit-zero probability handling, retrieval confidence/relation gates, ordered Category provider failover, shared circuit breakers, provider-specific reasoning effort, Think token-budget scaling, persistent Work Unit tools/evidence gates, evaluator checks (only `runtime` or `human:*` results at the current workspace fingerprint pass the completion gate or complete a unit; `work_unit_update` cannot write a result), and per-step provider/model traces
-- Go Graph Governor validation: historically derived Analyzer thresholds/formulas exercised by Go tests, deterministic safe plan, deterministic validator, read-only shared SQLite graph snapshot, no-mutation assertions, and Curator refusal before provider invocation while request-envelope admission is unavailable. This does not claim semantic Curator planning, Apply, or Cortex Epoch execution in Go main.
+- Go cognitive-control contract validation before M2.3 (M2.3, `09d83f8b`, [ADR-0004](adr/0004-m23-model-runtime-decisions.md), removed the shared cognition profile, Algorithm Router, Jev/Laya System One signals, DecisionProvider, Category failover and Think token-budget scaling together with their tests): shared cognition-profile parsing, Algorithm Router, Jev/Laya-compatible System One HTTP signals, bounded generative DecisionProvider over the shared generative-provider contract, explicit-zero probability handling, retrieval confidence/relation gates, ordered Category provider failover, shared circuit breakers, provider-specific reasoning effort, Think token-budget scaling, and persistent Work Unit tools/evidence gates
+- Go Work Units require the listed evidence and passing results for each configured check. The M4.1 evaluator (`4f3f3c0e`) decides the checks; `work_unit_update` may ask for a decision but cannot supply one. Stored reuse requires a matching non-empty fingerprint, approval, closed episode and eligible provenance. A fresh approved runtime pass can count when its episode closes outside Git without a fingerprint. See [evaluator.go](../internal/evaluator/evaluator.go).
+- [Governor planning tests](../runtime/governor_test.go) cover snapshot reads and refusal of the model Curator. The [host lifecycle test](../runtime/governor_owned_lifecycle_review_test.go) covers a distinct path: a host selects an eligible subset for [GovernorApply](../runtime/cognitive_lifecycle.go). Evidence of a read-only planning step does not establish that the whole Engine is read-only, nor does the apply method authorize autonomous or model-driven edits.
 
-Covered behaviors include:
+## Historical Node.js reference coverage
+
+The following list includes the Node 20-tool-round test and historical Attention/Promotion behavior. It is not a Go coverage list:
 
 - cognitive graph integrity and reversible diffs,
 - repository ingestion and source-change invalidation,
@@ -72,9 +75,9 @@ Covered behaviors include:
 - workspace path traversal protection.
 
 
-## Current Go Core code-baseline evidence (208ad6b)
+## Historical Go Core code-baseline evidence (208ad6b)
 
-The Go production code baseline merged into Core `main` is `208ad6b`. Post-merge checks on that exact code candidate recorded:
+The following post-merge checks were recorded on `208ad6b` only:
 
 - `go build ./...`: exit 0.
 - `go vet ./...`: exit 0.
@@ -83,9 +86,9 @@ The Go production code baseline merged into Core `main` is `208ad6b`. Post-merge
 
 See `bench/evidence/agent-harness-final-independent-review-20261111/TEST_RESULTS.md` and `bench/evidence/agent-harness-main-merge-20261111/MERGE_PUSH_CLEANUP_REPORT.md` for the exact scope. Desktop `main` is still pinned to Core `v0.1.4`; Wails interactive acceptance and Linux real DAP / host cgroup / UID Broker remain separate release gates. Cognitive Core P0 is not included in this mainline evidence.
 
-## Long-task runtime test
+## Historical Node.js long-task test
 
-The deterministic long-loop test intentionally separates runtime mechanics from model intelligence.
+`tests/long-agent.test.js` imports the Node `AgentLoop`. Its deterministic run separates runtime mechanics from model intelligence.
 
 It performs:
 
@@ -105,7 +108,7 @@ Assertions:
 
 This proves bounded-context loop mechanics. It does not prove that a weak model can solve a difficult coding task.
 
-## Real local-model VM observations
+## Historical Node.js local-model VM observations
 
 Environment:
 
@@ -126,9 +129,9 @@ Interpretation:
 
 The tool protocol and result feedback path worked. The observed failure was model policy/termination quality, not absence of the tool result.
 
-A stronger Qwen3 4B VM validation is maintained in `.github/workflows/vm-real-agent-smoke.yml`.
+The historical Qwen3 4B Node.js smoke test ran in `.github/workflows/vm-real-agent-smoke.yml`. That workflow was removed in `34e391a2`; it is not a current Go check.
 
-A separate strict graph-memory proof in `.github/workflows/vm-long-memory-real-agent.yml` now passes on a GitHub-hosted Ubuntu VM with local Ollama and `qwen3:4b-instruct`:
+The retired `.github/workflows/vm-long-memory-real-agent.yml` used the Node CLI with Ollama and `qwen3:4b-instruct` on an Ubuntu VM. The workflow was removed in `34e391a2`; its historical results were:
 
 - 7 real reasoning steps,
 - step 1-4 each read exactly one distinct file,
@@ -140,7 +143,7 @@ A separate strict graph-memory proof in `.github/workflows/vm-long-memory-real-a
 - verifier printed `GRAPH_MEMORY_LONG_TASK_OK`,
 - step 7 returned the final answer.
 
-This is direct real-model evidence for the central design claim: paged-out tool evidence can remain durable in the Context Graph and be reactivated by the moving Attention Light when needed.
+This demonstrated reactivation in that Node workflow only. It does not establish a Go per-turn graph injection path.
 
 
 The standalone real coding workflow also completed successfully in run `35549612505` using local `qwen3:4b-instruct`:
@@ -155,11 +158,11 @@ The standalone real coding workflow also completed successfully in run `35549612
 
 This closes the historical Node.js reference-runner local-model coding gate. It does not establish Go production acceptance or equivalent results for every repository/model.
 
-## DeepSeek validation
+## Historical DeepSeek validation
 
-Integration support exists for:
+The historical Node CLI provided the following routes. These are not Go presets; current endpoints and catalogs are described in [Go providers](go-provider.md).
 
-- official DeepSeek OpenAI-compatible API through the `deepseek` provider; its current default model is `deepseek-flash`, which DeepSeek currently serves as DeepSeek-V4.1-Flash,
+- an OpenAI-compatible DeepSeek route using the then-configured model,
 - OpenRouter preset `openrouter-deepseek-free`, pinned to `deepseek/deepseek-v4-flash-0731:free` for the free V4 Flash 0731 route.
 
 A public no-key community DeepSeek V4 Flash endpoint was tested from an Ubuntu VM and re-tested on 2026-09-20. Four consecutive health requests returned:
@@ -169,18 +172,18 @@ HTTP 400
 Bad Request: The endpoint is paused, ask a maintainer to restart it
 ```
 
-Therefore there is currently **no claim of a successful real DeepSeek inference run without credentials**.
+These observations did not establish a working credential-free route. They are not a current service availability claim.
 
-A credentialed real-model validation must use one of:
+The historical credentialed fixture used one of:
 
 - `DEEPSEEK_API_KEY` with the official API, or
-- `OPENROUTER_API_KEY` with a currently free DeepSeek V4 route.
+- `OPENROUTER_API_KEY` with a DeepSeek V4 route offered free at the time.
 
-The credentialed `.github/workflows/deepseek-v4-free-real-agent.yml` proof is manual-only and fail-closed: if `OPENROUTER_API_KEY` is missing, the workflow fails before the fixture is created. Therefore a green run from that workflow now means the real DeepSeek tool-call smoke and autonomous coding task both executed successfully; a missing credential can no longer produce a misleading green run.
+The former manual `.github/workflows/deepseek-v4-free-real-agent.yml` checked for its required credential before creating the fixture. It is not a live Go CI gate.
 
-## Benchmark snapshot
+## Historical Node benchmark snapshot
 
-The current synthetic benchmark in CI uses 1,205 graph nodes:
+The synthetic reference benchmark used 1,205 graph nodes:
 
 ```text
 fullEstimatedTokens   = 393879
@@ -191,9 +194,9 @@ contextRatio          = 0.005
 
 This is a routing/attention benchmark, not a model-quality benchmark.
 
-## Coding-harness validation
+## Historical coding-harness validation
 
-Dedicated `harness-ci` runs isolated tests for:
+The historical `harness-ci` job covered:
 
 - persistent SQLite FTS5/symbol retrieval and Attention Light seeding,
 - Content-Length LSP JSON-RPC against a fake language server,
@@ -202,7 +205,7 @@ Dedicated `harness-ci` runs isolated tests for:
 - focused Subagents and parallel durable sessions,
 - TUI frame/session/event rendering, including active-run cancellation controls and live stdout/stderr event formatting.
 
-A separate 100k-node search benchmark is enforced by `search-benchmark`.
+A separate 100k-node search benchmark was recorded in `search-benchmark`.
 
 Latest successful synthetic run:
 
@@ -228,16 +231,18 @@ Index consistency is separately tested: graph mutations use optimistic SQLite re
 
 The following are not represented as complete features:
 
-- approximate-nearest-neighbor embedding acceleration and scale validation beyond the implemented persistent exact-cosine/RRF Hybrid baseline,
+- Go semantic retrieval scale validation; the exact-cosine/RRF Hybrid baseline below is historical Node evidence,
 - cognitive branch <-> actual Git worktree transaction binding,
 - whole-run rollback of arbitrary local-session shell mutations; atomic patch/LSP edit rollback and discardable Go worktree sessions are implemented,
 - separate physical hot/warm/cold node stores or destructive graph GC beyond current indexed storage metadata/derived-cache compaction,
 - full temporal validity querying,
-- automatic Curator/semantic Governor application and production-calibrated governance policy beyond the implemented scheduler and deterministic safe auto-apply path,
-- live Jev/Laya provider validation and broader multi-model routing calibration; one captured local DeepSeek V4.1 Flash routing calibration is implemented,
+- automatic application of semantic Governor proposals in Go; the scheduler and deterministic auto-apply described below belong to the historical Node reference,
+- broad model calibration for current Go behavior; the retired Decision Layer is not a pending integration,
 - vision/browser tools,
 - richer verifier plugins beyond the deterministic Workflow Contract condition/gate DSL.
 
+
+### Historical Node retrieval tests
 
 - Associative Light validation: bounded Personalized PageRank neighborhood, structural-cut enforcement, hop/node/token limits, explicit Runtime mode, default weighted-mode preservation, and next-turn cognitive retrieval policy persistence across Agent resume.
 
@@ -249,6 +254,8 @@ The following are not represented as complete features:
 - Historical Node.js Embedding/Hybrid validation: OpenAI-compatible `/embeddings` wire shape, response-order normalization, persistent SQLite schema v3, content-hash incremental reuse, single-node re-embedding, model dimension protection, exact cosine ranking, deterministic RRF fusion, pure semantic candidate seeding into Attention, unconfigured-provider fallback, shared cognition-profile configuration, Agent next-turn async Hybrid routing, and CLI Hybrid search.
 
 
+### Go checks and historical comparisons
+
 - Go LSP rename validation: `textDocument/rename`, guarded text-only WorkspaceEdit application, workspace/symlink containment, whole-edit prevalidation, atomic multi-file write/rollback, and Agent write-tool integration. Go does not currently expose `textDocument/codeAction`, `codeAction/resolve`, `workspace/executeCommand`, or LSP file-resource operations.
 - Historical Node.js LSP refactoring validation (not Go production acceptance): `textDocument/codeAction`, optional `codeAction/resolve`, `workspace/executeCommand` + `workspace/applyEdit`, file-resource operations, UTF-16 WorkspaceEdit handling, and command-backed action tests. These tests exercise retained Node.js reference code only.
 
@@ -257,9 +264,11 @@ The following are not represented as complete features:
 - Go Skills validation: global/project layered registry, project override semantics, enable/disable state, bounded SKILL.md parsing, prompt injection into Go Agent execution, and CLI save/list/show/enable/disable/delete lifecycle.
 
 
-- Governor-scheduler validation: opt-in disable gate, revision-delta and cooldown debounce, pressure triggers, deterministic no-Curator path, explicit Curator opt-in, persistent pending plan across scheduler instances, deterministic `autoApplySafe` tier/archive application, Curator auto-apply suppression, no-safe-change pending preservation, journal entries, dry-run preservation, graph-revision stale-plan rejection, Agent-completion invocation, scheduler-error isolation, and CLI run/status/apply/clear lifecycle.
+- Historical Node.js Governor-scheduler validation: opt-in disable gate, revision-delta and cooldown debounce, pressure triggers, deterministic no-Curator path, explicit Curator opt-in, persistent pending plan across scheduler instances, deterministic `autoApplySafe` tier/archive application, Curator auto-apply suppression, no-safe-change pending preservation, journal entries, dry-run preservation, graph-revision stale-plan rejection, Agent-completion invocation, scheduler-error isolation, and CLI run/status/apply/clear lifecycle.
 - Historical Node.js Skills validation: global/project override semantics, persisted enable state, bounded prompt generation, main Agent prompt injection, delegated Subagent propagation, and isolated CLI save/list/show/enable/disable/delete lifecycle.
 
 
-- Cognitive-routing benchmark validation: 12 labeled workloads spanning quick edits, visual engineering, writing, comparative research, deep debugging, production migration risk, dependency lookup, historical regression analysis, repeated-failure ultrabrain escalation, and distributed-performance investigation. The benchmark checks Category, Think decision, minimum/exact effort, and retrieval direction through the production deterministic router, and is available as `lcx cognition benchmark --strict` without any model/API cost.
-- External routing calibration validation: `lcx cognition benchmark --prompt` emits the same unlabeled canonical routing rubric used by runtime Decision questions. A captured local OMP run with `local/deepseek-v4.1-flash` on 2026-09-26 scored 12/12 against the current fixture; the JSONL artifact lives at `benchmarks/predictions/deepseek-v4.1-flash-2026-09-26.jsonl` and is re-scored in CI. This validates one generative-model calibration sample, not live Jev/Laya and not the full DeepSeek coding workflow.
+### Historical Node routing benchmark
+
+- Twelve labeled workloads exercised the old deterministic Router via the Node `lcx cognition benchmark --strict` command. This is not a Go CLI subcommand or production gate.
+- The historical `--prompt` rubric produced one captured `local/deepseek-v4.1-flash` sample (2026-09-26, 12/12; `benchmarks/predictions/deepseek-v4.1-flash-2026-09-26.jsonl`). Re-scoring it is neither current Go routing evidence nor multi-model calibration.

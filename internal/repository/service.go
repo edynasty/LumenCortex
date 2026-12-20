@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/edynasty/LumenCortex/internal/commandeffect"
 )
 
 const (
@@ -271,13 +273,64 @@ func (s *Service) GitDiff(ctx context.Context, relative string, staged bool) (Gi
 	}, nil
 }
 
+// OwnsGitCheckout checks the reverse link as well as the branch. A different
+// repository can have an identically named branch, and replacing a linked
+// worktree's .git file need not change the main repository's registration.
+func (s *Service) OwnsGitCheckout(ctx context.Context, checkout *Service, branch string) bool {
+	common, cut, err := s.runDiffPairGit(ctx, 8<<10, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil || cut || branch == "" {
+		return false
+	}
+	meta, err := checkout.inspectGitRepo(ctx)
+	if err != nil || meta.prefix != "" {
+		return false
+	}
+	registered, err := os.Stat(filepath.Join(strings.TrimSuffix(string(common), "\n"), "worktrees"))
+	if err != nil {
+		return false
+	}
+	gitDir, err := filepath.EvalSymlinks(meta.gitDir)
+	if err != nil {
+		return false
+	}
+	parent, err := os.Stat(filepath.Dir(gitDir))
+	if err != nil || !os.SameFile(parent, registered) {
+		return false
+	}
+	backlink := filepath.Join(gitDir, "gitdir")
+	info, err := os.Lstat(backlink)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 8<<10 {
+		return false
+	}
+	raw, err := os.ReadFile(backlink)
+	if err != nil {
+		return false
+	}
+	target := strings.TrimSuffix(string(raw), "\n")
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(gitDir, target)
+	}
+	linked, err := os.Lstat(target)
+	if err != nil || !linked.Mode().IsRegular() {
+		return false
+	}
+	actual, err := os.Lstat(filepath.Join(checkout.workspace, ".git"))
+	if err != nil || !os.SameFile(linked, actual) {
+		return false
+	}
+	ref, cut, err := checkout.runDiffPairGit(ctx, 8<<10, "symbolic-ref", "-q", "HEAD")
+	return err == nil && !cut && string(ref) == "refs/heads/"+branch+"\n"
+}
+
 func (s *Service) GitStage(ctx context.Context, relative string) (GitActionResult, error) {
 	path, err := s.gitPath(relative)
 	if err != nil {
 		return GitActionResult{}, err
 	}
-	raw, truncated, err := runBounded(ctx, s.workspace, MaxStatusBytes, "git", "add", "--", path)
-	return GitActionResult{Output: string(raw), Truncated: truncated}, err
+	if err := s.checkGitFileSpec(ctx, path, false); err != nil {
+		return GitActionResult{}, err
+	}
+	return s.gitMutation(ctx, "add", "--", path)
 }
 
 func (s *Service) GitUnstage(ctx context.Context, relative string) (GitActionResult, error) {
@@ -285,8 +338,10 @@ func (s *Service) GitUnstage(ctx context.Context, relative string) (GitActionRes
 	if err != nil {
 		return GitActionResult{}, err
 	}
-	raw, truncated, err := runBounded(ctx, s.workspace, MaxStatusBytes, "git", "restore", "--staged", "--", path)
-	return GitActionResult{Output: string(raw), Truncated: truncated}, err
+	if err := s.checkGitFileSpec(ctx, path, true); err != nil {
+		return GitActionResult{}, err
+	}
+	return s.gitMutation(ctx, "restore", "--staged", "--", path)
 }
 
 func (s *Service) GitRevert(ctx context.Context, relative string) (GitActionResult, error) {
@@ -294,29 +349,50 @@ func (s *Service) GitRevert(ctx context.Context, relative string) (GitActionResu
 	if err != nil {
 		return GitActionResult{}, err
 	}
-	status, err := s.GitStatus(ctx)
+	if err := s.checkGitFileSpec(ctx, path, false); err != nil {
+		return GitActionResult{}, err
+	}
+	// Never infer deletion authority from a trimmed or truncated status row.
+	raw, cut, err := s.runDiffPairGit(ctx, len(path)+1, "ls-files", "-z", "--others", "--exclude-standard", "--", path)
 	if err != nil {
 		return GitActionResult{}, err
 	}
-	untracked := false
-	for _, item := range status.Files {
-		if item.Path == path && item.Index == "?" && item.Worktree == "?" {
-			untracked = true
-			break
-		}
+	if cut || (len(raw) != 0 && string(raw) != path+"\x00") {
+		return GitActionResult{}, ErrGitDiffPairForbiddenPath
 	}
-	if untracked {
-		absolute, err := s.resolve(path)
-		if err != nil {
-			return GitActionResult{}, err
-		}
-		if err := os.Remove(absolute); err != nil {
+	if len(raw) != 0 {
+		if err := removeUntrackedGitFile(ctx, s.workspace, path); err != nil {
 			return GitActionResult{}, err
 		}
 		return GitActionResult{Output: "removed untracked file " + path}, nil
 	}
-	raw, truncated, err := runBounded(ctx, s.workspace, MaxStatusBytes, "git", "restore", "--worktree", "--", path)
-	return GitActionResult{Output: string(raw), Truncated: truncated}, err
+	return s.gitMutation(ctx, "restore", "--worktree", "--", path)
+}
+
+// Even a literal path can select a whole deleted directory. Verify both the
+// index and (for restore --staged) its source tree before touching either.
+func (s *Service) checkGitFileSpec(ctx context.Context, path string, staged bool) error {
+	check := func(args ...string) error {
+		raw, cut, err := s.runDiffPairGit(ctx, 4*(len(path)+1), args...)
+		if err != nil {
+			return err
+		}
+		if cut {
+			return ErrGitDiffPairForbiddenPath
+		}
+		for len(raw) != 0 {
+			name, rest, ok := bytes.Cut(raw, []byte{0})
+			if !ok || string(name) != path {
+				return ErrGitDiffPairForbiddenPath
+			}
+			raw = rest
+		}
+		return nil
+	}
+	if err := check("ls-files", "-z", "--", path); err != nil || !staged {
+		return err
+	}
+	return check("ls-tree", "-r", "--name-only", "-z", "HEAD", "--", path)
 }
 
 func (s *Service) GitCommit(ctx context.Context, message string) (GitActionResult, error) {
@@ -324,13 +400,34 @@ func (s *Service) GitCommit(ctx context.Context, message string) (GitActionResul
 	if message == "" {
 		return GitActionResult{}, errors.New("commit message is required")
 	}
-	raw, truncated, err := runBounded(ctx, s.workspace, MaxStatusBytes, "git", "commit", "-m", message)
-	return GitActionResult{Output: string(raw), Truncated: truncated}, err
+	return s.gitMutation(ctx, "commit", "-m", message)
 }
 
 func (s *Service) GitPush(ctx context.Context) (GitActionResult, error) {
-	raw, truncated, err := runBounded(ctx, s.workspace, MaxStatusBytes, "git", "push")
-	return GitActionResult{Output: string(raw), Truncated: truncated}, err
+	return s.gitMutation(ctx, "push")
+}
+
+// A read may stop at its output limit; a mutation must drain to completion and
+// report the actual exit status even after its output has been truncated.
+func (s *Service) gitMutation(ctx context.Context, args ...string) (GitActionResult, error) {
+	cmd := exec.CommandContext(ctx, "git", append([]string{"--literal-pathspecs"}, args...)...)
+	cmd.Dir = s.workspace
+	cmd.WaitDelay = 2 * time.Second
+	stdout := &cappedWriter{max: MaxStatusBytes + 1}
+	stderr := &cappedWriter{max: 64 << 10}
+	cmd.Stdout, cmd.Stderr = stdout, stderr
+	if err := cmd.Start(); err != nil {
+		return GitActionResult{}, err
+	}
+	commandeffect.Mark(ctx)
+	err := cmd.Wait()
+	if ctx.Err() != nil {
+		err = ctx.Err()
+	} else if err != nil && stderr.buf.Len() != 0 {
+		err = fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.buf.String()))
+	}
+	raw := stdout.buf.Bytes()
+	return GitActionResult{Output: string(raw[:min(len(raw), MaxStatusBytes)]), Truncated: len(raw) > MaxStatusBytes}, err
 }
 
 func (s *Service) gitPath(relative string) (string, error) {

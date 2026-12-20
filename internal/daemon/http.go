@@ -98,6 +98,8 @@ type IPCServer struct {
 	sealed         bool
 }
 
+type localPeerKey struct{}
+
 // NewIPCServer constructs an IPCServer ready to serve a Unix domain socket listener.
 func NewIPCServer(cfg IPCServerConfig) *IPCServer {
 	if cfg.Tracker == nil {
@@ -132,6 +134,10 @@ func NewIPCServer(cfg IPCServerConfig) *IPCServer {
 			if pc, ok := c.(*peerAuthedConn); ok {
 				tc.conn = pc.Conn
 				tc.creds = pc.creds
+				// A test verifier or another transport cannot authorize Finder targets.
+				if _, local := pc.Conn.(*net.UnixConn); local && s.cfg.PeerVerifier == nil {
+					ctx = context.WithValue(ctx, localPeerKey{}, true)
+				}
 			}
 			return context.WithValue(ctx, trackedConnKey{}, tc)
 		},
@@ -315,9 +321,9 @@ func (s *IPCServer) handleRPC(w http.ResponseWriter, r *http.Request, client *Au
 		}
 		r = r.WithContext(ctx)
 	}
-	// All Host API 1.6 parameters are validated and authorized before workspace
+	// All Host API 1.6+ parameters are validated and authorized before workspace
 	// resolution too: no workspace probe or namespace creation happens for a refused request.
-	if hostapi.IsV16Method(m.Name) {
+	if hostapi.IsP4Method(m.Name) {
 		ctx, err := host.PreflightP4(r.Context(), minor, client.Gate, m.Name, envReq.Params, envReq.Command)
 		if err != nil {
 			writeHostError(w, err)
@@ -354,7 +360,7 @@ func (s *IPCServer) handleRPC(w http.ResponseWriter, r *http.Request, client *Au
 	s.mu.RLock()
 	dh, hasDaemonHandler := s.daemonHandlers[m.Name]
 	s.mu.RUnlock()
-	if hasDaemonHandler {
+	if hasDaemonHandler && (!hostapi.IsV17Skill(m.Name) || host.GlobalSkillRequest(r.Context())) {
 		s.serveDaemonHandler(w, r, tc, client, m, envReq, dh)
 		return
 	}
@@ -406,7 +412,7 @@ func (s *IPCServer) handleRPC(w http.ResponseWriter, r *http.Request, client *Au
 		return
 	}
 	facade, canonicalPath, err := s.cfg.Workspaces.ResolveWorkspace(wsID)
-	if (hostapi.IsV16WP2Method(m.Name) || hostapi.IsV16WP3Method(m.Name)) && (err != nil || !client.WorkspaceAllowed(canonicalPath, wsID)) {
+	if (hostapi.IsV16WP2Method(m.Name) || hostapi.IsV16WP3Method(m.Name) || hostapi.IsV17Method(m.Name)) && (err != nil || !client.WorkspaceAllowed(canonicalPath, wsID)) {
 		writeHostError(w, hostapi.NewError(hostapi.CodeNotFound, ""))
 		return
 	}
@@ -440,7 +446,7 @@ func (s *IPCServer) handleRPC(w http.ResponseWriter, r *http.Request, client *Au
 
 	var ns string
 	if s.cfg.NamespaceForClient != nil && !(m.Since == "1.5" && m.Kind == hostapi.KindQuery) &&
-		!(m.Since == "1.6" && m.Kind != hostapi.KindCommand) {
+		!(hostapi.IsP4Method(m.Name) && m.Kind != hostapi.KindCommand) {
 		ns = s.cfg.NamespaceForClient(client.ClientID, wsID)
 	}
 	cc := &host.CallContext{
@@ -456,6 +462,7 @@ func (s *IPCServer) handleRPC(w http.ResponseWriter, r *http.Request, client *Au
 		StrictGrantErrors:   true,
 		CommandMeta:         envReq.Command,
 		HandshakeNamespace:  ns,
+		LocalPeerVerified:   r.Context().Value(localPeerKey{}) == true,
 		WorkspaceContinuity: s.cfg.WorkspaceContinuity,
 		CheckAttachment: func(workspaceID, attachmentID string) (<-chan struct{}, error) {
 			checker, ok := s.cfg.Workspaces.(interface {
@@ -544,7 +551,7 @@ func (s *IPCServer) serveDaemonHandler(
 	}
 	var gen uint64
 	var hold func(context.Context) (func(), error)
-	if hostapi.IsV16Method(m.Name) {
+	if hostapi.IsP4Method(m.Name) {
 		// Reuse the full conjunction and generation captured before routing.
 		admission, aerr := s.admitP4Global(r.Context(), client, m, envReq)
 		if aerr != nil {
@@ -610,7 +617,7 @@ func (s *IPCServer) serveDaemonHandler(
 	}
 	defer unlock()
 
-	if hostapi.IsV16Method(m.Name) && len(out) > 512<<10 {
+	if hostapi.IsP4Method(m.Name) && len(out) > hostapi.MaxProjectionPageBytes {
 		writeHostError(w, hostapi.NewError(hostapi.CodePayloadTooLarge, ""))
 		return
 	}
@@ -721,7 +728,7 @@ func (s *IPCServer) handleStream(w http.ResponseWriter, r *http.Request, client 
 		writeHostError(w, err)
 		return
 	}
-	if hostapi.IsV16Method(m.Name) {
+	if hostapi.IsP4Method(m.Name) {
 		ctx, err := host.PreflightP4(r.Context(), minor, client.Gate, m.Name, envReq.Params, envReq.Command)
 		if err != nil {
 			writeHostError(w, err)
@@ -998,6 +1005,12 @@ func (g *GlobalReceiptStore) ReadWorkspaceProof(ctx context.Context, info host.W
 func daemonHandshakeCapabilities(gate *host.GrantGate, minor int) []hostapi.CapabilityStatus {
 	var out []hostapi.CapabilityStatus
 	for _, name := range hostapi.SupportedCapabilities() {
+		if minor < 7 && hostapi.IsV17ExplicitCapability(name) {
+			if reason := hostapi.LegacyV17Reason(name); reason != "" {
+				out = append(out, hostapi.CapabilityStatus{Name: name, Reason: reason})
+			}
+			continue
+		}
 		if minor < 5 && name == hostapi.CapRecoveryChild {
 			out = append(out, hostapi.CapabilityStatus{Name: name, Reason: hostapi.LegacyRecoveryChildReason})
 			continue
@@ -1029,7 +1042,7 @@ func daemonHandshakeCapabilities(gate *host.GrantGate, minor int) []hostapi.Capa
 			out = append(out, hostapi.CapabilityStatus{Name: name, Reason: "not in Host API v1 (CORE-REQ-02 writes are not implemented in Core)"})
 			continue
 		}
-		if hostapi.IsEmbeddedOnlyCapability(name) {
+		if hostapi.EmbeddedOnlyAt(name, minor) {
 			out = append(out, hostapi.CapabilityStatus{Name: name, Reason: "embedded-only legacy capability"})
 			continue
 		}

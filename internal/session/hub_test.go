@@ -6,8 +6,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	sqlite3 "github.com/mattn/go-sqlite3"
 )
 
 func openHubTestStore(t *testing.T) *Store {
@@ -577,22 +575,12 @@ func TestRenewHeldTaskLeasesCancelBeforeCommitRollsBackAndSurvivesReopen(t *test
 	renewCtx, cancelRenew := context.WithCancel(ctx)
 	defer cancelRenew()
 	var hookFired bool
-	conn, err := store.db.Conn(ctx)
-	if err != nil {
-		_ = store.Close()
-		t.Fatalf("db.Conn: %v", err)
-	}
-	err = conn.Raw(func(driverConn any) error {
-		sc := driverConn.(*sqlite3.SQLiteConn)
-		sc.RegisterUpdateHook(func(op int, _ string, table string, _ int64) {
-			if op == sqlite3.SQLITE_UPDATE && table == "work_unit_leases" && !hookFired {
-				hookFired = true
-				cancelRenew()
-			}
-		})
-		return nil
+	err = setLeaseUpdateHook(ctx, store, func() {
+		if !hookFired {
+			hookFired = true
+			cancelRenew()
+		}
 	})
-	_ = conn.Close()
 	if err != nil {
 		_ = store.Close()
 		t.Fatalf("RegisterUpdateHook: %v", err)
@@ -600,12 +588,9 @@ func TestRenewHeldTaskLeasesCancelBeforeCommitRollsBackAndSurvivesReopen(t *test
 
 	time.Sleep(15 * time.Millisecond)
 	_, renewErr := store.RenewHeldTaskLeases(renewCtx, "holder", 5*time.Minute)
-	if c, cerr := store.db.Conn(context.Background()); cerr == nil {
-		_ = c.Raw(func(driverConn any) error {
-			driverConn.(*sqlite3.SQLiteConn).RegisterUpdateHook(nil)
-			return nil
-		})
-		_ = c.Close()
+	if err := setLeaseUpdateHook(ctx, store, nil); err != nil {
+		_ = store.Close()
+		t.Fatalf("unregister update hook: %v", err)
 	}
 	if !hookFired {
 		_ = store.Close()

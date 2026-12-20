@@ -22,7 +22,7 @@ import (
 )
 
 // TestP4WP1DaemonIPCContract exercises the full daemon IPC surface end to end: handshake version
-// negotiation pins 1.6, terminal start/write/output over real UDS NDJSON with a real PTY, grant
+// negotiation pins current minor, terminal start/write/output over real UDS NDJSON with a real PTY, grant
 // revocation cutting the stream mid-flight, and LSP status attach-only behavior.
 func TestP4WP1DaemonIPCContract(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -73,8 +73,8 @@ func TestP4WP1DaemonIPCContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	hs := c.Handshake()
-	if hs.HostAPI != "1.6" {
-		t.Fatalf("handshake did not negotiate 1.6: %s", hs.HostAPI)
+	if hs.HostAPI != hostapi.APIVersion {
+		t.Fatalf("handshake did not negotiate current minor: %s", hs.HostAPI)
 	}
 	opened, err := c.WorkspaceOpen(hostclient.WithCommand(ctx, hostapi.IPCCommandMeta{CommandNamespace: hs.CommandNamespace, CommandID: "p4-open"}), hostapi.WorkspaceOpenRequest{Path: wsCanonical, KeepOpen: true})
 	if err != nil {

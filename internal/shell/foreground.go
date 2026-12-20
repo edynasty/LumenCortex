@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/edynasty/LumenCortex/internal/commandeffect"
 	"github.com/edynasty/LumenCortex/internal/streambuf"
 )
 
@@ -133,6 +134,8 @@ func (r *Runner) RunForeground(ctx context.Context, command string, timeout, yie
 	if err != nil {
 		return result, "", err
 	}
+	// A cancelled wait can no longer prove that the command did not run.
+	commandeffect.Mark(ctx)
 	go func() { p.err = cmd.Wait(); close(p.done) }()
 	var hard, handoff <-chan time.Time
 	deadline := p.StartedAt.Add(timeout)

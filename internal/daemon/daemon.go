@@ -232,6 +232,9 @@ func Start(cfg Config) (*Daemon, error) {
 			hostapi.MethodMCPConfigScopeGet:     d.handleMCPConfigScopeGet,
 			hostapi.MethodMCPConfigRecordUpsert: d.handleMCPConfigRecordUpsert,
 			hostapi.MethodMCPConfigRecordDelete: d.handleMCPConfigRecordDelete,
+			hostapi.MethodSkillsSave:            d.handleGlobalSkill,
+			hostapi.MethodSkillsDelete:          d.handleGlobalSkill,
+			hostapi.MethodSkillsSetEnabled:      d.handleGlobalSkill,
 		},
 	})
 
@@ -558,7 +561,7 @@ func (d *Daemon) RunGlobalDurable(
 		}
 		// Opus O05: bind canonical requiredCapabilities into intentDigest so reusing the same
 		// commandId with a different requiredCapabilities set returns IDEMPOTENCY_CONFLICT.
-		if !hostapi.IsV16WP2Method(method) {
+		if !boundGlobalMethod(method) {
 			intentDigest = PlainIntentDigest(method+"#reqcaps", client.ClientID, []byte(intentDigest+"\x00"+strings.Join(reqCaps, ",")))
 		}
 	}
@@ -579,7 +582,7 @@ func (d *Daemon) RunGlobalDurable(
 		IntentDigest: intentDigest,
 	}
 	var binding p4GlobalBinding
-	if hostapi.IsV16WP2Method(method) {
+	if boundGlobalMethod(method) {
 		a, ok := ctx.Value(p4GlobalKey{}).(*host.P4Coordinator)
 		if !ok || a.Method() != method || !strings.HasPrefix(intentDigest, "hmac-sha256:") {
 			return nil, nil, hostapi.NewError(hostapi.CodeNotSupported, "")
@@ -614,7 +617,7 @@ func (d *Daemon) RunGlobalDurable(
 			if existing.Disposition != "" || strings.TrimSpace(existing.ResultJSON) == "" {
 				return nil, nil, hostapi.NewError(hostapi.CodeOutcomeUnknown, "previous global command requires reconciliation").WithDetails(pub)
 			}
-			if hostapi.IsV16WP2Method(method) {
+			if boundGlobalMethod(method) {
 				var prior p4GlobalBinding
 				if json.Unmarshal([]byte(existing.ResultJSON), &prior) != nil || len(prior.Reply) == 0 ||
 					prior.Scope != binding.Scope || prior.Checkout != binding.Checkout || !slices.Equal(prior.Required, binding.Required) ||
@@ -707,6 +710,9 @@ func (d *Daemon) RunGlobalDurable(
 		unkRec := baseRec
 		unkRec.Phase = session.HostReceiptSettled
 		unkRec.Outcome = "succeeded"
+		if hostapi.IsV17Skill(method) {
+			unkRec.Outcome = "outcome_unknown"
+		}
 		unkRec.Disposition = session.HostDispositionOutcomeUnknown
 		if effect.disposition == session.HostDispositionCleanupPending {
 			unkRec.Disposition = session.HostDispositionCleanupPending
@@ -723,7 +729,7 @@ func (d *Daemon) RunGlobalDurable(
 	}
 	settledRec.Disposition = effect.disposition
 	settledRec.ResultJSON = string(rawOut)
-	if hostapi.IsV16WP2Method(method) {
+	if boundGlobalMethod(method) {
 		settledRec.ResultJSON = binding.seal(rawOut)
 	}
 	if cerr := commit(settledRec); cerr != nil {
@@ -754,7 +760,7 @@ func (d *Daemon) handleGlobalCommandReceipt(ctx context.Context, client *Authent
 	if err != nil {
 		return hostapi.CommandReceipt{}, d.mapGlobalReceiptError(ctx, client.ClientID, err)
 	}
-	if hostapi.IsV16WP2Method(rec.Method) {
+	if boundGlobalMethod(rec.Method) {
 		if err := d.holdP4GlobalReceipt(ctx, client, rec); err != nil {
 			return hostapi.CommandReceipt{}, err
 		}
@@ -775,7 +781,7 @@ func (d *Daemon) handleGlobalReceiptAcknowledge(ctx context.Context, client *Aut
 		return hostapi.AcknowledgeReceiptResult{}, err
 	}
 	release()
-	if rec, gerr := d.globalReceipts.Get(ctx, req.CommandNamespace, req.CommandID, client.ClientID); gerr == nil && hostapi.IsV16WP2Method(rec.Method) {
+	if rec, gerr := d.globalReceipts.Get(ctx, req.CommandNamespace, req.CommandID, client.ClientID); gerr == nil && boundGlobalMethod(rec.Method) {
 		if err := d.holdP4GlobalReceipt(ctx, client, rec); err != nil {
 			return hostapi.AcknowledgeReceiptResult{}, err
 		}

@@ -9,6 +9,10 @@ import (
 	"github.com/edynasty/LumenCortex/internal/session"
 )
 
+func boundGlobalMethod(name string) bool {
+	return hostapi.IsV16WP2Method(name) || hostapi.IsV17Skill(name)
+}
+
 type p4GlobalKey struct{}
 
 type p4GlobalBinding struct {
@@ -58,7 +62,8 @@ func (a *p4ReceiptDelivery) close() {
 }
 
 func (d *Daemon) holdP4GlobalReceipt(ctx context.Context, client *AuthenticatedClient, rec session.HostCommandReceipt) error {
-	if effectiveIPCMinor(ctx) < 6 {
+	m, known := hostapi.LookupMethod(rec.Method)
+	if !known || !hostapi.MethodAvailableAt(m, effectiveIPCMinor(ctx)) {
 		return hostapi.NewError(hostapi.CodeNotSupported, "")
 	}
 	a, ok := ctx.Value(p4ReceiptDeliveryKey{}).(*p4ReceiptDelivery)
@@ -69,7 +74,6 @@ func (d *Daemon) holdP4GlobalReceipt(ctx context.Context, client *AuthenticatedC
 	if json.Unmarshal([]byte(rec.ResultJSON), &binding) != nil || len(binding.Required) == 0 {
 		return hostapi.NewError(hostapi.CodeNotFound, "")
 	}
-	m, _ := hostapi.LookupMethod(rec.Method)
 	a.required = append(a.required, m.Capability)
 	a.required = append(a.required, binding.Required...)
 	if ws := binding.Scope.WorkspaceID; ws != "" {

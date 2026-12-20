@@ -30,7 +30,7 @@
 
 ## Agent 执行流程
 
-回答的问题：从用户提出目标，到任务完成、暂停或恢复，中间发生什么？
+以下是旧版执行示意图，不能据此认定当前 Go 每轮都会进行 Active Promotion 或注入完整子图。执行路径见 [Go 运行时证据索引](go-runtime-evidence.md)。
 
 图片：`assets/architecture/agent-execution-flow.png`
 
@@ -60,7 +60,7 @@
 
 ## 长任务的上下文限制
 
-Session 和知识图可以持续增长，但每次模型请求只使用有限的相关上下文：
+有限输入仍是设计目标。下面的 Attention Light 和 Active Subgraph 步骤属于历史示意，不是当前 Go 每轮的必经路径：
 
 ```text
 完整历史

@@ -54,8 +54,7 @@ const (
 	CapPluginsCatalog   = "plugins.catalog.v1"
 	CapSubagentsRead    = "agents.subagents.read.v1"
 
-	// Defined names of capabilities v1 does not implement. They are reported with Supported=false and
-	// the phase that delivers them; a client requiring one gets NOT_SUPPORTED.
+	// Capabilities introduced as unsupported placeholders in 1.0. Older handshakes retain their reasons.
 	CapReceiptsDurable    = "commands.receipts.durable.v1"
 	CapDaemonDetach       = "daemon.detach.v1"
 	CapTaskStateEdit      = "tasks.state.edit.v1"
@@ -206,7 +205,8 @@ func buildCatalog() []Method {
 	methods = append(methods, V13QuarantineCatalog()...)
 	methods = append(methods, v14P3BCatalog...)
 	methods = append(methods, v15Catalog...)
-	return append(methods, v16Catalog...)
+	methods = append(methods, v16Catalog...)
+	return append(methods, v17Catalog...)
 }
 
 // Catalog returns a copy of the v1 method catalog, in a stable order.
@@ -235,7 +235,6 @@ func MethodAvailableAt(m Method, minor int) bool {
 
 // Unsupported capabilities of v1 and the phase that delivers each (ADR-0026 frontier).
 var unsupported = map[string]string{
-	CapTaskStateEdit:     "not in Host API v1; planned with the Task domain extension",
 	CapCognitive:         "not in Host API v1",
 	CapQuarantineRestore: "DT04-CR-19 Sol Option A: automated POSIX directory restore is not supported because POSIX rename cannot prove atomic source-identity authorization; perform trusted local filesystem recovery",
 }

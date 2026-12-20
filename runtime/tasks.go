@@ -14,6 +14,7 @@ import (
 
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/agent"
+	"github.com/edynasty/LumenCortex/internal/commandeffect"
 	"github.com/edynasty/LumenCortex/internal/repository"
 	"github.com/edynasty/LumenCortex/internal/runlock"
 	"github.com/edynasty/LumenCortex/internal/session"
@@ -342,6 +343,7 @@ func (s *RunSupervisor) materializeProposedTask(ctx context.Context, parentID, c
 	if _, err := s.Start(ctx, child, executionOptions(opts, ref, units, parentID, agentID)); err != nil {
 		return ExecutionTask{}, err
 	}
+	commandeffect.Mark(ctx)
 	return s.engine.executionTask(ctx, parentID, child, task.ID)
 }
 
@@ -446,6 +448,9 @@ func (s *RunSupervisor) startExecutionTask(ctx context.Context, parentID, object
 		// Only a refused insert with no row is safe to unlink the lock: a retained or unknown row keeps its lock.
 		releaseErr := releaseBootstrap()
 		_, readErr := e.store.Get(context.WithoutCancel(ctx), id)
+		if !errors.Is(readErr, session.ErrNotFound) {
+			commandeffect.Mark(ctx)
+		}
 		var unlinkErr error
 		if releaseErr == nil && errors.Is(readErr, session.ErrNotFound) {
 			unlinkErr = runlock.Remove(e.runDir(), id)
@@ -455,6 +460,8 @@ func (s *RunSupervisor) startExecutionTask(ctx context.Context, parentID, object
 		}
 		return ExecutionTask{}, errors.Join(err, releaseErr, unlinkErr)
 	}
+	// The reservation and parent relation are durable before provisioning or launch.
+	commandeffect.Mark(ctx)
 	child := handle.ID
 	identity, receipt, err := e.provisionWorktree(ctx, child, planned)
 	if err != nil {

@@ -49,12 +49,12 @@ func (h *callEnv) durableAcknowledgeReceipt(ctx context.Context, req hostapi.Ack
 		return hostapi.AcknowledgeReceiptResult{}, err
 	}
 	rec, gerr := h.engine.GetHostReceipt(ctx, req.CommandNamespace, req.CommandID, principalID, h.workspaceID)
-	if gerr == nil && hostapi.IsV16Method(rec.Method) {
+	if gerr == nil && hostapi.IsP4Method(rec.Method) {
 		// A 1.6 acknowledgement is authorized only under the original proof: negotiated minor,
 		// the exact capability conjunction, the proof's own session even when the request
 		// carries none, and the un-rotated checkout binding.
 		m, known := hostapi.LookupMethod(rec.Method)
-		if !known || h.cc.HostAPIMinor < 6 {
+		if !known || !hostapi.MethodAvailableAt(m, h.cc.HostAPIMinor) {
 			return hostapi.AcknowledgeReceiptResult{}, hostapi.NewError(hostapi.CodeNotSupported, "")
 		}
 		proof, bound := p4ProofBinding(rec)
@@ -75,7 +75,10 @@ func (h *callEnv) durableAcknowledgeReceipt(ctx context.Context, req hostapi.Ack
 				return hostapi.AcknowledgeReceiptResult{}, h.p3Error(err)
 			}
 		}
-		if current, cerr := h.p4Checkout(ctx, proof.Scope); cerr != nil || current != proof.CheckoutDigest {
+		if proof.createdSession != "" && h.engine.WP8SessionAccess(ctx, proof.createdSession) != nil {
+			return hostapi.AcknowledgeReceiptResult{}, hostapi.NewError(hostapi.CodeNotFound, "")
+		}
+		if current, cerr := h.p4BoundCheckout(ctx, proof.Scope, proof.CheckoutDigest); cerr != nil || current != proof.CheckoutDigest {
 			return hostapi.AcknowledgeReceiptResult{}, hostapi.NewError(hostapi.CodeOutcomeUnknown, "previous command execution requires reconciliation")
 		}
 		h.outboundReceiptCaps = append(h.outboundReceiptCaps, required...)

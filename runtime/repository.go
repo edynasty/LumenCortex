@@ -116,6 +116,19 @@ func (e *Engine) writeSessionRepository(ctx context.Context, sessionID string, f
 		if repoService, err = repository.New(workspace); err != nil {
 			return GitActionResult{}, err
 		}
+		// Registration alone does not prove the checkout's .git file still
+		// points at its own branch. Check both sides under the write lease.
+		binding, err := e.SessionRuntime(ctx, sessionID)
+		if err != nil || binding.Kind != RuntimeWorktree || !sameDirectory(binding.Path, workspace) {
+			return GitActionResult{}, ErrWorktreeOwnership
+		}
+		role, owner, _, err := e.worktreeRole(ctx, sessionID, binding)
+		if err != nil || role != WorktreeOwner || owner != sessionID {
+			return GitActionResult{}, ErrWorktreeOwnership
+		}
+		if !e.repo.OwnsGitCheckout(ctx, repoService, binding.Branch) {
+			return GitActionResult{}, ErrWorktreeOwnership
+		}
 	}
 	return fn(repoService)
 }
@@ -197,9 +210,5 @@ func (e *Engine) SessionGitCommit(ctx context.Context, sessionID, message string
 }
 
 func (e *Engine) SessionGitPush(ctx context.Context, sessionID string) (GitActionResult, error) {
-	repoService, err := e.sessionRepository(ctx, sessionID)
-	if err != nil {
-		return GitActionResult{}, err
-	}
-	return repoService.GitPush(ctx)
+	return e.writeSessionRepository(ctx, sessionID, func(r *repository.Service) (GitActionResult, error) { return r.GitPush(ctx) })
 }

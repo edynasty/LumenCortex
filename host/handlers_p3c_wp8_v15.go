@@ -106,7 +106,7 @@ func PreflightWP8Read(ctx context.Context, minor int, gate *GrantGate, method st
 		if (minor < 5 && name == hostapi.CapRecoveryChild) ||
 			!slices.Contains(supported, name) ||
 			!capabilityAvailableAt(name, minor) ||
-			(transport == hostapi.TransportDaemon && hostapi.IsEmbeddedOnlyCapability(name)) ||
+			(transport == hostapi.TransportDaemon && hostapi.EmbeddedOnlyAt(name, minor)) ||
 			(transport != hostapi.TransportDaemon && hostapi.IsDaemonOnlyCapability(name)) {
 			return ctx, hostapi.NewError(hostapi.CodeNotSupported, "required capabilities are not supported")
 		}

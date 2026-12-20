@@ -1,12 +1,12 @@
 # Agent Harness Capability Matrix
 
-**Baseline:** Core main 883c63e (2026-11-12). Status is based on current Go source and existing project documentation, not on an unmerged worktree or competitor feature list.
+**Historical overview:** Core main `883c63e` (2026-11-12), not an exact-candidate receipt. For current Go anchors see [Go runtime evidence](../go-runtime-evidence.md).
 
-| Area | Current Go Core main | Evidence / implementation surface | Boundary |
+| Area | At `883c63e` | Evidence / implementation surface | Boundary |
 |---|---|---|---|
 | Agent loop and provider adapters | Implemented | runtime/, internal/agent/, provider packages | Model quality and provider-specific behavior remain provider-dependent |
 | Durable Session / resume / cancellation | Implemented | Session store, supervisor, lifecycle tests | Does not imply rollback of arbitrary external side effects |
-| Work Units / Workflow Contract / delivery checks | Implemented baseline | internal/workunit/, internal/workflow/, delivery verification | Delivery verification is separate from semantic correctness |
+| Work Units / Workflow Contract / delivery checks | Implemented baseline | internal/taskstate/workunit.go, internal/workflow/, delivery verification | Delivery verification is separate from semantic correctness |
 | Tool permissions / workspace trust | Implemented | Tool policy, host boundary, security tests | Per-call approvals and mandatory worktree isolation are separate gaps |
 | Shell and managed process lifecycle | Implemented | shell.StartManaged, jobs and runtime process ownership | Local-session arbitrary shell mutations are not whole-run reversible |
 | MCP stdio / HTTP and Skills | Implemented | MCP registry, host templates, skills registry | Browser/computer use is provided through external integrations, not a built-in browser runtime |
@@ -22,7 +22,7 @@
 | Browser / vision / computer use | External integration direction | MCP templates / host integrations | Not a native built-in Core runtime claim |
 | Retry / handoff / collaboration controls | Core Hub baseline | Hub APIs, leases, durable messages and handoff | Host/Desktop must use the authoritative Core APIs |
 | Native Wails UI for every capability | Separate Desktop surface | Desktop repository and release evidence | Core API availability does not prove UI availability |
-| Cognitive architecture | Main has context/Light/read-only Governor foundations | [Cognitive Core](../cognitive-core/README.md) | Unmerged completion candidate adds scoped learning/assessment tools and host lifecycle; not main/release availability |
+| Cognitive architecture | Historical context, Light and Governor foundations | [Cognitive Core](../cognitive-core/README.md) | See [current Go evidence](../go-runtime-evidence.md) for the distinction between read-only plans and host-selected lifecycle writes. |
 
 ## Harness capability status versus Harness Evolution
 

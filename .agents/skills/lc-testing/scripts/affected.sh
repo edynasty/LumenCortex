@@ -127,7 +127,11 @@ for f in ${paths[@]+"${paths[@]}"}; do
       if [[ "$root/$f" == "$owner/"* ]]; then embedded=1; break; fi
     done < "$tmp/embed-owners"
   fi
+  # ./... skips testdata trees, even if a fixture is a complete Go program.
+  # Start the owner search above the outermost testdata, for all fixture types.
   case "$f" in
+    testdata/*) d=. ;;
+    */testdata/*) d=${f%%/testdata/*} ;;
     .agents/skills/*/scripts/*.go|.agents/skills/*/tests/*.go) ;; # standalone helper/fixture, not a Core package
     *.go) dirs+=("$d"); docs=0; continue ;;
   esac

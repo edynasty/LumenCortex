@@ -210,7 +210,7 @@ func (d *p5Daemon) handshake(t *testing.T, hs hostapi.HandshakeResponse, offered
 		if _, dup := caps[c.Name]; dup {
 			t.Fatalf("duplicate capability %s", c.Name)
 		}
-		if selected == "1.3" && (hostapi.IsV14AddedCapability(c.Name) || hostapi.IsV15AddedCapability(c.Name) || hostapi.IsV16AddedCapability(c.Name)) {
+		if selected == "1.3" && (hostapi.IsV14AddedCapability(c.Name) || hostapi.IsV15AddedCapability(c.Name) || hostapi.IsV16AddedCapability(c.Name) || (hostapi.IsV17ExplicitCapability(c.Name) && c.Name != hostapi.CapTaskStateEdit)) {
 			t.Fatalf("1.3 handshake leaked newer capability %s", c.Name)
 		}
 		caps[c.Name] = c
@@ -247,8 +247,8 @@ func (d *p5Daemon) session(t *testing.T, ctx context.Context, tr *hostclient.IPC
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
-	if observed.offer != "1.6" {
-		t.Fatalf("current SDK offered %q, want 1.6", observed.offer)
+	if observed.offer != hostapi.APIVersion {
+		t.Fatalf("current SDK offered %q, want %s", observed.offer, hostapi.APIVersion)
 	}
 	d.handshake(t, c.Handshake(), observed.offer, d.endpoint.HostAPI)
 	open, err := c.WorkspaceOpen(hostclient.WithCommand(ctx, hostapi.IPCCommandMeta{CommandID: "p5-open"}), hostapi.WorkspaceOpenRequest{Path: d.workspace})
@@ -285,10 +285,10 @@ func (d *p5Daemon) session(t *testing.T, ctx context.Context, tr *hostclient.IPC
 
 func TestP5FrozenSDKsToCurrentDaemon(t *testing.T) {
 	artifacts, candidate := p5Inputs(t)
-	ctx, d := p5Start(t, candidate, p5Digest(t, candidate, ""), "1.6")
+	ctx, d := p5Start(t, candidate, p5Digest(t, candidate, ""), hostapi.APIVersion)
 	_, scope, _ := d.session(t, ctx, d.transport(t))
 	// Observe the same principal's legacy capability projection separately. Neither this probe
-	// nor the 1.6 fixture setup is evidence of the frozen programs' own negotiations below.
+	// nor the current fixture setup is evidence of the frozen programs' own negotiations below.
 	var legacy hostapi.HandshakeResponse
 	legacyTransport := d.transport(t)
 	p5Call(t, ctx, legacyTransport, hostapi.MethodHandshake, hostapi.HandshakeRequest{ClientName: "p5-legacy-probe", HostAPI: "1.3", RequiredCapabilities: p5Grants}, &legacy)
@@ -519,7 +519,7 @@ func (d *p5Daemon) rejectNewMethods(t *testing.T, ctx context.Context, c *hostcl
 	}
 	before := d.dispatches.Load()
 	catalog := hostapi.Catalog()
-	for _, version := range []string{"1.4", "1.5", "1.6"} {
+	for _, version := range []string{"1.4", "1.5", "1.6", "1.7"} {
 		var refused []string
 		for _, m := range catalog {
 			if m.Since != version {

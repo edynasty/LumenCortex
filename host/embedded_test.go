@@ -298,7 +298,8 @@ func TestScopeIsBoundToTheServedWorkspace(t *testing.T) {
 		if m.Kind == hostapi.KindStream || m.Name == hostapi.MethodHandshake {
 			continue
 		}
-		if hostapi.IsDaemonOnlyCapability(m.Capability) {
+		// All 1.7 methods are daemon-only, even those that reuse a legacy Embedded grant.
+		if m.Since == "1.7" || hostapi.IsDaemonOnlyCapability(m.Capability) {
 			if _, e := h.raw(m.Name, `{}`); e == nil || e.Code != hostapi.CodeNotSupported {
 				t.Fatalf("daemon-only %s on Embedded: %v, want NOT_SUPPORTED", m.Name, e)
 			}

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/edynasty/LumenCortex/internal/commandeffect"
 	"github.com/edynasty/LumenCortex/internal/session"
 )
 
@@ -159,6 +160,8 @@ type provisionReceipt struct {
 // invocation did: a checkout it did not create is never attributed to it.
 func (e *Engine) provisionWorktree(ctx context.Context, sessionID string, planned SessionRuntime) (identity SessionRuntime, receipt provisionReceipt, err error) {
 	receipt.planned = planned
+	// Creating the parent or a failed git worktree add can leave on-disk state.
+	commandeffect.Mark(ctx)
 	if err := os.MkdirAll(e.worktreeRoot, 0o755); err != nil {
 		return SessionRuntime{}, receipt, err
 	}

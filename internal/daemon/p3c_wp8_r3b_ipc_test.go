@@ -198,7 +198,7 @@ func TestWP8R315DaemonRejectsEmbeddedOnlyCapabilities(t *testing.T) {
 	}
 	token := wp8IPCClient(t, h, grantable)
 	for _, cap := range []string{hostapi.CapExecutionStart, hostapi.CapEventsSubscribe, hostapi.CapChecksApprove} {
-		if !hostapi.IsEmbeddedOnlyCapability(cap) {
+		if !hostapi.EmbeddedOnlyAt(cap, 5) {
 			t.Fatalf("%s misclassified", cap)
 		}
 		got := wp8IPCPost(t, h, token, "workspace.storageHealth", "1.5", wp8IPCParams(ws, "", ""), fmt.Sprintf(`,"command":{"requiredCapabilities":[%q]}`, cap))

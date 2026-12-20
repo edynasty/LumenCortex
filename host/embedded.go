@@ -22,6 +22,7 @@ import (
 	"reflect"
 	"strings"
 	"sync/atomic"
+	"time"
 	"unicode/utf8"
 
 	"github.com/edynasty/LumenCortex/hostapi"
@@ -141,7 +142,7 @@ func embeddedGrants(grants []string) []string {
 	}
 	var legacy []string
 	for _, c := range hostapi.SupportedCapabilities() {
-		if c != hostapi.CapRecoveryChild && !hostapi.IsV15AddedCapability(c) && !hostapi.IsV16ExplicitCapability(c) {
+		if c != hostapi.CapRecoveryChild && !hostapi.IsV15AddedCapability(c) && !hostapi.IsV16ExplicitCapability(c) && !hostapi.IsV17ExplicitCapability(c) {
 			legacy = append(legacy, c)
 		}
 	}
@@ -368,7 +369,7 @@ func (h *callEnv) admit(ctx context.Context, method string, kinds ...hostapi.Met
 	if !h.cc.AllowEmbeddedLegacy && !hostapi.IPCMethodAllowed(m.Name) {
 		return hostapi.Method{}, hostapi.NewError(hostapi.CodeNotSupported, fmt.Sprintf("method %q is embedded-only and not exposed over daemon IPC", method))
 	}
-	if h.cc.TransportKind == hostapi.TransportEmbedded && hostapi.IsDaemonOnlyCapability(m.Capability) {
+	if h.cc.TransportKind == hostapi.TransportEmbedded && (hostapi.IsDaemonOnlyCapability(m.Capability) || hostapi.IsV17Method(m.Name)) {
 		return hostapi.Method{}, hostapi.NewError(hostapi.CodeNotSupported, fmt.Sprintf("method %q requires local daemon host", method))
 	}
 	kindOK := false
@@ -430,6 +431,10 @@ func checkJSON(d *json.Decoder, typ reflect.Type) bool {
 func checkJSONValue(d *json.Decoder, token json.Token, typ reflect.Type) bool {
 	for typ.Kind() == reflect.Pointer {
 		typ = typ.Elem()
+	}
+	if typ == reflect.TypeOf(time.Time{}) {
+		_, ok := token.(string)
+		return ok // json.Unmarshal enforces RFC3339 on timestamp witnesses.
 	}
 	if typ == rawMessageType {
 		return true

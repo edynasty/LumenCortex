@@ -52,7 +52,7 @@ func wp2Constraint(name, property string) map[string]any {
 func TestP4WP2Contract(t *testing.T) {
 	// Hash the exact d4768660 catalog prefix, not a list rebuilt from the new catalog.
 	catalog := hostapi.Catalog()
-	if len(catalog) != 177 {
+	if len(catalog) != 206 {
 		t.Fatalf("catalog size: %d", len(catalog))
 	}
 	prefix, err := json.Marshal(catalog[:115])
@@ -102,7 +102,7 @@ sessions.import.sources sessions.import.list sessions.import.preview sessions.im
 		}
 	}
 	unsupported := hostapi.UnsupportedCapabilities()
-	if len(unsupported) != 3 || unsupported[hostapi.CapTaskStateEdit] == "" || unsupported[hostapi.CapCognitive] == "" ||
+	if len(unsupported) != 2 || hostapi.LegacyV17Reason(hostapi.CapTaskStateEdit) == "" || unsupported[hostapi.CapCognitive] == "" ||
 		unsupported[hostapi.CapQuarantineRestore] == "" {
 		t.Fatal("unsupported capability frontier changed")
 	}

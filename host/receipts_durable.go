@@ -184,7 +184,7 @@ func canonicalIntentPreimage(method string, raw json.RawMessage, requiredCaps []
 	// Do not alias two adjacent int64 CAS operands through float64. Keep
 	// canonicalization of all prior versions byte-for-byte compatible.
 	var err error
-	if hostapi.IsV16WP3Method(method) {
+	if hostapi.IsV16WP3Method(method) || hostapi.IsV17Method(method) {
 		dec := json.NewDecoder(bytes.NewReader(raw))
 		dec.UseNumber()
 		err = dec.Decode(&obj)
@@ -659,7 +659,7 @@ func (f *WorkspaceFacade) encodeChecked(method string, resp any) (json.RawMessag
 		}
 	}
 	out, err := f.encodeResponse(resp)
-	if hostapi.IsV16WP3Method(method) && len(out) > hostapi.MaxProjectionPageBytes {
+	if (hostapi.IsV16WP3Method(method) || hostapi.IsV17Method(method)) && len(out) > hostapi.MaxProjectionPageBytes {
 		return nil, hostapi.NewError(hostapi.CodePayloadTooLarge, "")
 	}
 	return out, err
@@ -928,9 +928,9 @@ func (h *callEnv) durableLookupReceipt(ctx context.Context, req hostapi.ReceiptR
 		}
 		return hostapi.CommandReceipt{}, h.mapDurableReceiptError(ctx, h.cc, err)
 	}
-	if hostapi.IsV16Method(rec.Method) {
+	if hostapi.IsP4Method(rec.Method) {
 		m, known := hostapi.LookupMethod(rec.Method)
-		if !known || h.cc.HostAPIMinor < 6 || m.Kind != hostapi.KindCommand {
+		if !known || !hostapi.MethodAvailableAt(m, h.cc.HostAPIMinor) || m.Kind != hostapi.KindCommand {
 			return hostapi.CommandReceipt{}, hostapi.NewError(hostapi.CodeNotSupported, "")
 		}
 		proof, bound := p4ProofBinding(rec)
@@ -959,7 +959,10 @@ func (h *callEnv) durableLookupReceipt(ctx context.Context, req hostapi.ReceiptR
 		}
 		// Checkout rotation invalidates the authority the original execution was admitted
 		// under; the receipt stays durable truth but its conjunction is no longer live.
-		if current, cerr := h.p4Checkout(ctx, proof.Scope); cerr != nil || current != proof.CheckoutDigest {
+		if proof.createdSession != "" && h.engine.WP8SessionAccess(ctx, proof.createdSession) != nil {
+			return hostapi.CommandReceipt{}, hostapi.NewError(hostapi.CodeNotFound, "")
+		}
+		if current, cerr := h.p4BoundCheckout(ctx, proof.Scope, proof.CheckoutDigest); cerr != nil || current != proof.CheckoutDigest {
 			return hostapi.CommandReceipt{}, hostapi.NewError(hostapi.CodeOutcomeUnknown, "previous command execution requires reconciliation")
 		}
 		h.outboundReceiptCaps = append(h.outboundReceiptCaps, required...)
@@ -1174,7 +1177,7 @@ func (f *WorkspaceFacade) callDurableWorkspaceMutation(
 		return hostapi.NewError(hostapi.CodeNotAuthenticated, "missing authenticated client identity")
 	}
 	var digest string
-	sensitive := hostapi.IsV16WP3Method(m.Name)
+	sensitive := hostapi.IsV16WP3Method(m.Name) || hostapi.IsV17Method(m.Name)
 	switch m.Name {
 	case hostapi.MethodTerminalWrite, hostapi.MethodTerminalControl, hostapi.MethodTerminalResize,
 		hostapi.MethodTerminalClose, hostapi.MethodLSPSyncDisk,
@@ -1242,7 +1245,10 @@ func (f *WorkspaceFacade) callDurableWorkspaceMutation(
 		return err
 	}
 	if !created && existing != nil {
-		if hostapi.IsV16WP3Method(m.Name) {
+		if hostapi.IsV16WP3Method(m.Name) || hostapi.IsV17Method(m.Name) {
+			if m.Name == hostapi.MethodSessionCreateWithContext {
+				env.p4.createdSession = existing.SessionID
+			}
 			if err := env.checkMutationErrorAccess(ctx, m.Capability, grant, reqCaps...); err != nil {
 				return err
 			}
@@ -1253,8 +1259,8 @@ func (f *WorkspaceFacade) callDurableWorkspaceMutation(
 	env.effect = &mutationEffect{}
 	var resp any
 	var execErr error
-	if hostapi.IsV16WP3Method(m.Name) {
-		resp, execErr = env.executeWP3(ctx, request, hfn)
+	if hostapi.IsV16WP3Method(m.Name) || hostapi.IsV17Method(m.Name) {
+		resp, execErr = env.executeTracked(ctx, request, hfn)
 	} else {
 		resp, execErr = hfn(ctx, env, request)
 	}
@@ -1273,6 +1279,9 @@ func (f *WorkspaceFacade) callDurableWorkspaceMutation(
 			}
 			unkRec := baseRec
 			unkRec.ResultJSON = "" // preserve the most recent binding on the reserved row
+			if env.p4 != nil && env.p4.v17 != nil {
+				unkRec.ResultJSON, _ = env.p4.p4Seal(nil)
+			}
 			unkRec.Phase = session.HostReceiptSettled
 			unkRec.Outcome = outcome
 			unkRec.Disposition = disp
@@ -1314,6 +1323,10 @@ func (f *WorkspaceFacade) callDurableWorkspaceMutation(
 		unknownRec.ResultJSON = "" // preserve the most recent binding on the reserved row
 		unknownRec.Phase = session.HostReceiptSettled
 		unknownRec.Outcome = "succeeded"
+		if env.p4 != nil && env.p4.v17 != nil {
+			unknownRec.Outcome = "outcome_unknown"
+			unknownRec.ResultJSON, _ = env.p4.p4Seal(nil)
+		}
 		unknownRec.Disposition = session.HostDispositionOutcomeUnknown
 		if sid := extractResponseSessionID(resp); sid != "" {
 			unknownRec.SessionID = sid
@@ -1321,7 +1334,7 @@ func (f *WorkspaceFacade) callDurableWorkspaceMutation(
 			unknownRec.SessionID = env.effect.sessionID
 		}
 		_ = f.engine.CommitHostReceipt(context.WithoutCancel(ctx), unknownRec)
-		if authErr := f.checkOutboundGrant(ctx, env.cc.Gate, m.Capability, grant, reqCaps...); authErr != nil {
+		if authErr := env.checkMutationErrorAccess(ctx, m.Capability, grant, reqCaps...); authErr != nil {
 			return authErr
 		}
 		return hostapi.NewError(hostapi.CodeOutcomeUnknown, "command committed in Core, but response encoding failed; reconcile via command.receipt")
@@ -1340,7 +1353,9 @@ func (f *WorkspaceFacade) callDurableWorkspaceMutation(
 		}
 		var sealed string
 		var sealErr error
-		if hostapi.IsV16WP3Method(m.Name) {
+		if hostapi.IsV17Method(m.Name) {
+			reply, sealErr = v17ReceiptReply(resp)
+		} else if hostapi.IsV16WP3Method(m.Name) {
 			reply, sealErr = wp3ReceiptReply(resp)
 		}
 		if sealErr == nil {
@@ -1382,7 +1397,7 @@ func (f *WorkspaceFacade) callDurableWorkspaceMutation(
 		// failed. Keep the durable 'reserved' row & replay fence intact, never return INTERNAL or
 		// attach unpersisted settled receipt details, and return PERMISSION_DENIED (zero disclosure)
 		// if the client's authorization was revoked concurrently.
-		if authErr := f.checkOutboundGrant(ctx, env.cc.Gate, m.Capability, grant, reqCaps...); authErr != nil {
+		if authErr := env.checkMutationErrorAccess(ctx, m.Capability, grant, reqCaps...); authErr != nil {
 			return authErr
 		}
 		return hostapi.NewError(hostapi.CodeOutcomeUnknown, "command committed in Core, but durable receipt settlement failed; reconcile via command.receipt")
@@ -1503,7 +1518,7 @@ func (f *WorkspaceFacade) deliverReplayedMutation(
 // An error can carry a public receipt. Recheck the original scope under the
 // grant hold even on failure, without cancelling durable settlement itself.
 func (h *callEnv) checkMutationErrorAccess(ctx context.Context, capability string, grant uint64, required ...string) error {
-	if h.p4 == nil || !hostapi.IsV16WP3Method(h.p4.method.Name) {
+	if h.p4 == nil || (h.p4.v17 == nil && !hostapi.IsV16WP3Method(h.p4.method.Name)) {
 		return h.checkOutboundGrant(ctx, h.cc.Gate, capability, grant, required...)
 	}
 	ctx = context.WithoutCancel(ctx)

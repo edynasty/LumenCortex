@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/edynasty/LumenCortex/internal/agent"
+	"github.com/edynasty/LumenCortex/internal/commandeffect"
 	"github.com/edynasty/LumenCortex/internal/repository"
 	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/internal/taskstate"
@@ -130,6 +131,8 @@ func (e *Engine) EditTaskState(ctx context.Context, sessionID string, edit TaskS
 	if err != nil {
 		return TaskStateInfo{}, err
 	}
+	// The inbox commit survives a failed read of the resulting Task State.
+	commandeffect.Mark(ctx)
 	e.events.publish("task_state.edit_queued", sessionID, map[string]any{"seq": seq})
 	return e.TaskState(ctx, sessionID)
 }
@@ -154,6 +157,9 @@ func (e *Engine) ResetContext(ctx context.Context, sessionID string) (TaskStateI
 	if _, err := e.store.Reconcile(ctx, sessionID); err != nil {
 		return TaskStateInfo{}, err
 	}
+	// Reconcile commits independently: even with no inserted tool rows it can
+	// repair a stale running status or provenance before the window advances.
+	commandeffect.Mark(ctx)
 	state, err := e.loadTaskState(ctx, sessionID)
 	if err != nil {
 		return TaskStateInfo{}, err

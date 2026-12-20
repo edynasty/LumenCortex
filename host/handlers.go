@@ -19,6 +19,9 @@ import (
 
 // Register WP8 without modifying the published legacy dispatcher entries.
 func init() {
+	for name := range v17Routes {
+		handlers[name] = handleV17
+	}
 	for name, entry := range wp8Routes {
 		handlers[name] = entry.handle
 	}
@@ -39,28 +42,13 @@ func handleHandshake(_ context.Context, h *callEnv, raw json.RawMessage) (any, e
 		return nil, hostapi.NewError(hostapi.CodeVersionIncompatible,
 			fmt.Sprintf("this server speaks Host API %s; a %d.x client is not supported", hostapi.APIVersion, major))
 	}
-	version := hostapi.APIVersion
-	switch {
-	case minor < 2:
-		// Before 1.2 the server reported 1.1 even to a 1.0 client. Preserve that answer.
-		version = "1.1"
-	case minor == 2:
-		// A 1.2 client must stay on 1.2 and never see 1.3-only capabilities.
-		version = "1.2"
-	case minor == 3:
-		// A 1.3 client must stay on 1.3 and never see 1.4-only fields or capabilities.
-		version = "1.3"
-	case minor == 4:
-		version = "1.4"
-	case minor == 5:
-		// A 1.5 client must stay on 1.5 and never see 1.6-only methods or capabilities.
-		version = "1.5"
-	}
-	_, effective, _ := hostapi.ParseVersion(version)
+	// Legacy 1.0 clients have always negotiated 1.1. Never upgrade a pinned minor.
+	effective := min(max(1, minor), hostapi.APIMinor)
+	version := fmt.Sprintf("1.%d", effective)
 	if h.cc.embeddedPinned && h.cc.HostAPIMinor != effective {
 		return nil, hostapi.NewError(hostapi.CodeVersionIncompatible, "this embedded transport already negotiated a different Host API version")
 	}
-	caps := slices.DeleteFunc(h.capabilities(), func(c hostapi.CapabilityStatus) bool {
+	caps := slices.DeleteFunc(h.capabilitiesAt(effective), func(c hostapi.CapabilityStatus) bool {
 		return !capabilityAvailableAt(c.Name, effective)
 	})
 	if effective < 3 {
@@ -88,6 +76,9 @@ func handleHandshake(_ context.Context, h *callEnv, raw json.RawMessage) (any, e
 				caps[i] = hostapi.CapabilityStatus{Name: c.Name, Reason: "not in Host API v1 (CORE-REQ-02 writes are not implemented in Core)"}
 			}
 		}
+	}
+	if effective < 7 {
+		caps = append(caps, hostapi.CapabilityStatus{Name: hostapi.CapTaskStateEdit, Reason: hostapi.LegacyV17Reason(hostapi.CapTaskStateEdit)})
 	}
 	if effective < 6 {
 		// The 1.6-promoted placeholders keep their frozen unsupported view on older contracts.
@@ -144,6 +135,9 @@ func handleHandshake(_ context.Context, h *callEnv, raw json.RawMessage) (any, e
 // capabilities is the handshake's capability list: every implemented capability (supported,
 // available, permitted per transport and grant) followed by every defined but unimplemented one.
 func (h *callEnv) capabilities() []hostapi.CapabilityStatus {
+	return h.capabilitiesAt(h.cc.HostAPIMinor)
+}
+func (h *callEnv) capabilitiesAt(minor int) []hostapi.CapabilityStatus {
 	engine, supervisor, jobs := h.supervisor.HostReady()
 	gate := h.cc.Gate
 	isDaemon := h.cc.TransportKind == hostapi.TransportDaemon
@@ -159,7 +153,7 @@ func (h *callEnv) capabilities() []hostapi.CapabilityStatus {
 			out = append(out, hostapi.CapabilityStatus{Name: name, Reason: reason})
 			continue
 		}
-		if isDaemon && !h.cc.AllowEmbeddedLegacy && hostapi.IsEmbeddedOnlyCapability(name) {
+		if isDaemon && !h.cc.AllowEmbeddedLegacy && hostapi.EmbeddedOnlyAt(name, minor) {
 			out = append(out, hostapi.CapabilityStatus{Name: name, Reason: "embedded-only legacy capability; not exposed on daemon IPC"})
 			continue
 		}

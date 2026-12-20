@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 
+	"github.com/edynasty/LumenCortex/internal/commandeffect"
 	"github.com/edynasty/LumenCortex/internal/repository"
 	"github.com/edynasty/LumenCortex/internal/runlock"
 	"github.com/edynasty/LumenCortex/internal/taskstate"
@@ -209,6 +210,8 @@ func (e *Engine) ApplySessionWorktree(ctx context.Context, sessionID string) (Wo
 		return WorktreeApplyResult{Plan: plan}, errors.New(plan.BlockedReason)
 	}
 
+	// Even a failed pick can leave a partial sequence or an unconfirmed abort.
+	commandeffect.Mark(ctx)
 	action, err := e.repo.GitCherryPick(ctx, plan.Commits)
 	if err != nil {
 		return WorktreeApplyResult{Plan: plan, Action: action}, err
