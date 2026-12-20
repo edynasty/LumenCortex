@@ -50,6 +50,152 @@ func (p *toggleTestPlugin) Stop(_ context.Context) error {
 	return nil
 }
 
+func TestV17ConfigRedactionPreservesSource(t *testing.T) {
+	settings := &config.ProviderSettings{Headers: map[string]string{
+		"X-Literal": "fixture-value", "X-Empty": "",
+		"X-Env": "{env:TEST_HEADER}", "X-Ref": "{secret:TEST_HEADER}",
+	}}
+	file := config.File{Providers: map[string]config.Provider{"p": {Settings: settings}}}
+	view := redactConfigFile(file).Providers["p"].Settings
+	if view == nil || view == settings || view.Headers["X-Literal"] != "[redacted]" ||
+		view.Headers["X-Env"] != "{env:TEST_HEADER}" || view.Headers["X-Ref"] != "{secret:TEST_HEADER}" {
+		t.Fatal("expected independent settings with only literal headers masked")
+	}
+	if value, ok := view.Headers["X-Empty"]; !ok || value != "" {
+		t.Fatal("explicit empty header missing or masked")
+	}
+	view.Headers["X-Literal"] = "edited"
+	if settings.Headers["X-Literal"] != "fixture-value" {
+		t.Fatal("redacted projection changed the source document")
+	}
+}
+
+func TestV17ConfigProviderRoundTrip(t *testing.T) {
+	for _, kind := range []string{hostapi.ConfigScopeGlobal, hostapi.ConfigScopeWorkspace} {
+		t.Run(kind, func(t *testing.T) {
+			e := p2oNewEnv(t, nil)
+			_, token := e.register(t, "config-editor", nil)
+			ns := e.handshake(t, token)
+			var scope *hostapi.Scope
+			dir, err := config.GlobalDir()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if kind == hostapi.ConfigScopeWorkspace {
+				ws := e.mustOpen(t, token, ns, "open")
+				scope = &hostapi.Scope{WorkspaceID: ws.Workspace.WorkspaceID}
+				dir = e.wsDir
+			}
+			disk := func(t *testing.T) config.Document {
+				t.Helper()
+				doc, err := config.ReadDocument(filepath.Join(dir, config.FileName))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return doc
+			}
+			patch := func(t *testing.T, id, digest string, file config.File) (hostapi.ConfigPatchResult, *hostapi.Error) {
+				t.Helper()
+				raw, err := json.Marshal(file)
+				if err != nil {
+					t.Fatal(err)
+				}
+				result, he, _ := callDaemonRPC[hostapi.ConfigPatchResult](t, e.cli, token, hostapi.MethodConfigPatch,
+					hostapi.ConfigPatchRequest{Scope: scope, ScopeKind: kind, ExpectedDigest: digest, Document: raw},
+					&hostapi.IPCCommandMeta{CommandNamespace: ns, CommandID: id})
+				return result, he
+			}
+			get := func(t *testing.T, digest string) config.File {
+				t.Helper()
+				view, he, status := callDaemonRPC[hostapi.ConfigView](t, e.cli, token, hostapi.MethodConfigGet,
+					hostapi.ConfigGetRequest{Scope: scope}, nil)
+				if status != 200 || he != nil {
+					t.Fatalf("config.get: HTTP %d, err=%v", status, he)
+				}
+				raw, got := view.GlobalDocument, view.GlobalDigest
+				if scope != nil {
+					raw, got = view.WorkspaceDocument, view.WorkspaceDigest
+				}
+				if got != digest || bytes.Contains(raw, []byte("fixture-value")) {
+					t.Fatal("config.get returned the wrong revision or exposed a literal header")
+				}
+				file, err := config.Parse(raw)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return file
+			}
+
+			t.Run("no-settings", func(t *testing.T) {
+				p := config.Provider{Name: "Example", Package: config.PackageOpenAICompatible, Models: map[string]config.Model{"m": {ModelID: "m"}}}
+				saved, he := patch(t, "no-settings", disk(t).Digest, config.File{Providers: map[string]config.Provider{"p": p}})
+				if he != nil {
+					t.Fatal(he)
+				}
+				got := get(t, saved.Digest).Providers["p"]
+				if got.Settings != nil || got.Name != p.Name || got.Package != p.Package || got.Models["m"].ModelID != "m" {
+					t.Fatal("provider without settings did not round-trip")
+				}
+			})
+
+			t.Run("headers", func(t *testing.T) {
+				p := config.Provider{Settings: &config.ProviderSettings{Headers: map[string]string{
+					"X-Literal": "fixture-value", "X-Empty": "", "X-Ref": "{secret:TEST_HEADER}",
+				}}}
+				saved, he := patch(t, "seed", disk(t).Digest, config.File{Providers: map[string]config.Provider{"p": p}})
+				if he != nil {
+					t.Fatal(he)
+				}
+				file := get(t, saved.Digest)
+				provider := file.Providers["p"]
+				if provider.Settings == nil || provider.Settings.Headers["X-Literal"] != "[redacted]" {
+					t.Fatal("missing redaction marker")
+				}
+				if value, ok := provider.Settings.Headers["X-Empty"]; !ok || value != "" {
+					t.Error("config.get dropped or masked an explicit empty header")
+				}
+				provider.Name = "Renamed"
+				file.Providers["p"] = provider
+				if scope == nil {
+					file.Concurrency = &config.Concurrency{MaxAgents: 6}
+				}
+				updated, he := patch(t, "edit", saved.Digest, file)
+				if he != nil {
+					t.Fatal(he)
+				}
+				current := disk(t)
+				stored := current.File.Providers["p"]
+				if stored.Settings == nil {
+					t.Fatal("provider settings lost during update")
+				}
+				if value, ok := stored.Settings.Headers["X-Empty"]; !ok || value != "" {
+					t.Error("unrelated edit changed or removed the empty header on disk")
+				}
+				if current.Digest != updated.Digest || stored.Name != "Renamed" ||
+					stored.Settings.Headers["X-Literal"] != "fixture-value" || stored.Settings.Headers["X-Ref"] != "{secret:TEST_HEADER}" ||
+					(scope == nil && current.File.Concurrency.Limits().MaxAgents != 6) {
+					t.Error("unrelated edit lost the real header, reference or requested change")
+				}
+				if _, he := patch(t, "stale", saved.Digest, file); he == nil || he.Code != hostapi.CodePreconditionFailed {
+					t.Error("stale redacted document did not fail CAS")
+				}
+				provider.Settings.Headers["X-Empty"] = "[redacted]"
+				if _, he := patch(t, "empty-source", updated.Digest, file); he == nil || he.Code != hostapi.CodeInvalidArgument {
+					t.Error("marker for an empty stored value not rejected")
+				}
+				provider.Settings.Headers["X-Empty"] = ""
+				provider.Settings.Headers["X-New"] = "[redacted]"
+				if _, he := patch(t, "unknown", updated.Digest, file); he == nil || he.Code != hostapi.CodeInvalidArgument {
+					t.Error("unknown redacted header not rejected")
+				}
+				if disk(t).Digest != current.Digest || e.d.ConfigGeneration() != updated.ConfigGeneration {
+					t.Fatal("rejected patch changed disk or advanced generation")
+				}
+			})
+		})
+	}
+}
+
 func TestC7_ConfigTrustCredentialsMCPAndMultiEnginePlugins(t *testing.T) {
 	base, err := os.MkdirTemp("/tmp", "lc-c7-")
 	if err != nil {

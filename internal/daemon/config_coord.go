@@ -130,6 +130,10 @@ func (d *Daemon) handleConfigPatch(ctx context.Context, client *AuthenticatedCli
 	digest := PlainIntentDigest(hostapi.MethodConfigPatch, client.ClientID, req.Params)
 	return d.RunGlobalDurable(ctx, client, hostapi.MethodConfigPatch, req, digest, func(effect *GlobalEffect) (any, error) {
 		d.coordMu.Lock()
+		if err := restoreRedactedHeaders(targetPath, p.ExpectedDigest, parsed); err != nil {
+			d.coordMu.Unlock()
+			return nil, markPreEffect(err)
+		}
 		saveConfig := config.Save
 		if p.ScopeKind == hostapi.ConfigScopeWorkspace {
 			saveConfig = config.SaveWorkspace
@@ -767,6 +771,38 @@ func isSecretRef(v string) bool {
 	return strings.HasPrefix(v, "{env:") && strings.HasSuffix(v, "}") && len(v) > len("{env:}")
 }
 
+const redactedProviderHeader = "[redacted]"
+
+// restoreRedactedHeaders runs under coordMu on the request's private document.
+// Resolve markers only from the target scope and revision, never the merged config.
+// Save still performs its own CAS against concurrent external writers.
+func restoreRedactedHeaders(path, expectedDigest string, parsed config.File) error {
+	var existingDoc *config.Document
+	for id, prov := range parsed.Providers {
+		if prov.Settings == nil {
+			continue
+		}
+		for key, value := range prov.Settings.Headers {
+			if value != redactedProviderHeader {
+				continue
+			}
+			if existingDoc == nil {
+				doc, err := config.ReadDocument(path)
+				if err != nil || doc.Digest != expectedDigest {
+					return hostapi.NewError(hostapi.CodePreconditionFailed, "cannot restore headers from the expected configuration revision")
+				}
+				existingDoc = &doc
+			}
+			old := existingDoc.File.Providers[id].Settings
+			if old == nil || old.Headers[key] == "" || old.Headers[key] == redactedProviderHeader {
+				return hostapi.NewError(hostapi.CodeInvalidArgument, "redacted header has no stored value")
+			}
+			prov.Settings.Headers[key] = old.Headers[key]
+		}
+	}
+	return nil
+}
+
 func redactConfigFile(f config.File) config.File {
 	if len(f.Providers) == 0 {
 		return f
@@ -775,16 +811,16 @@ func redactConfigFile(f config.File) config.File {
 	out.Providers = make(map[string]config.Provider, len(f.Providers))
 	for id, prov := range f.Providers {
 		cp := prov
-		if len(prov.Settings.Headers) > 0 {
-			hdrs := make(map[string]string, len(prov.Settings.Headers))
+		if prov.Settings != nil && len(prov.Settings.Headers) > 0 {
+			settings := *prov.Settings
+			settings.Headers = make(map[string]string, len(prov.Settings.Headers))
 			for k, v := range prov.Settings.Headers {
-				if isSecretRef(v) {
-					hdrs[k] = v
-				} else {
-					hdrs[k] = "[redacted]"
+				if v != "" && !isSecretRef(v) {
+					v = redactedProviderHeader
 				}
+				settings.Headers[k] = v
 			}
-			cp.Settings.Headers = hdrs
+			cp.Settings = &settings
 		}
 		out.Providers[id] = cp
 	}
