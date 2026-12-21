@@ -30,7 +30,7 @@ The candidate includes Astra, Fable, Carbon and Opus corrections. The [Finding L
 |---|---|
 | Go runtime code baseline | `208ad6b` — Agent Harness Core integrated into `main`. |
 | Latest Core release tag | `v0.1.4` at `42ee234`; older than current `main`. |
-| Go Engine identity | `0.1.4-preview` (`runtime.GoRuntimePreviewVersion`); this is not a new Git release tag. |
+| Go Engine identity in this source tree | `0.3.0-preview` (`runtime.GoRuntimePreviewVersion`); this is not a new Git release tag. |
 | Desktop `main` | `4a6c2f3`. |
 | Desktop Core dependency | `v0.1.4`; Desktop has not yet been upgraded to a release containing Core `208ad6b`. |
 | Legacy Node package metadata | `0.6.0`; retained as historical reference, not the production runtime. |

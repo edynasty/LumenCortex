@@ -32,7 +32,7 @@ LumenCortex 是拥有自身认知架构的 Coding Agent Harness，不绑定单�
 |---|---|
 | Go Runtime 代码基线 | `208ad6b`，Agent Harness Core 已合入 `main`。 |
 | 最新 Core Release Tag | `v0.1.4`，Commit `42ee234`，早于当前 `main`。 |
-| Go Engine 标识 | `0.1.4-preview`（`runtime.GoRuntimePreviewVersion`），这不是新的 Git Release Tag。 |
+| 本源码树的 Go Engine 标识 | `0.3.0-preview`（`runtime.GoRuntimePreviewVersion`），这不是新的 Git Release Tag。 |
 | Desktop `main` | `4a6c2f3`。 |
 | Desktop Core 依赖 | `v0.1.4`，尚未升级到包含 Core `208ad6b` 的新 Release。 |
 | 历史 Node 包元数据 | `0.6.0`，仅保留为历史参考，不是生产 Runtime。 |
