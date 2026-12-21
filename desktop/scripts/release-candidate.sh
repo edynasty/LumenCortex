@@ -12,12 +12,15 @@
 # assembled in a staging directory and moved into place only after every verification passed, so a
 # failed build leaves the previous artifacts untouched.
 #
-# Usage: scripts/release-candidate.sh [--mode local|release] [--arch arm64|universal] [--force]
+# Usage: scripts/release-candidate.sh [--mode local|release] [--signing developer-id|ad-hoc]
+#                                     [--arch arm64|universal] [--force]
 #                                     [--skip-check] [--core <path>] [--core-ref <rev>]
 #                                     [--overlay <path>]...
 #
 #   --mode local    (default) The Core pin may be a pseudo-version or a local replace; the build uses
 #                   the sibling Core checkout and the artifacts are recorded as non-release.
+#   --signing <kind> Release mode only: developer-id (default) signs and notarizes with Apple
+#                   Developer ID; ad-hoc publishes an unnotarized ad-hoc Universal release (OD-NEW-05).
 #   --core-ref <rev> Build against a Core revision extracted from the sibling checkout instead of its
 #                   working tree, so uncommitted Core work cannot leak into the artifact either.
 #   --overlay <path> Local mode only. Copy a working-tree path over the extracted HEAD tree before
@@ -43,12 +46,14 @@ usage_error() {
 }
 
 if [[ $# -eq 1 && ( "$1" == -h || "$1" == --help ) ]]; then
-  sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,36p' "$0" | sed 's/^# \{0,1\}//'
   exit 0
 fi
 
 mode=local
+signing=developer-id
 seen_mode=
+seen_signing=
 seen_arch=
 seen_core=
 seen_core_ref=
@@ -74,6 +79,17 @@ while [[ $# -gt 0 ]]; do
       fi
       [[ -n "$mode" ]] || usage_error "--mode requires a value"
       [[ "$mode" == local || "$mode" == release ]] || usage_error "--mode must be local or release (got: $mode)" ;;
+    --signing|--signing=*)
+      [[ -z "$seen_signing" ]] || usage_error "duplicate --signing"
+      seen_signing=1
+      if [[ "$1" == --signing ]]; then
+        [[ $# -ge 2 ]] || usage_error "--signing requires a value"
+        signing="$2"; shift 2
+      else
+        signing="${1#*=}"; shift
+      fi
+      [[ -n "$signing" ]] || usage_error "--signing requires a value"
+      [[ "$signing" == developer-id || "$signing" == ad-hoc ]] || usage_error "--signing must be developer-id or ad-hoc (got: $signing)" ;;
     --arch|--arch=*)
       [[ -z "$seen_arch" ]] || usage_error "duplicate --arch"
       seen_arch=1
@@ -136,6 +152,9 @@ done
 if [[ "$mode" == release && "${#overlays[@]}" -gt 0 ]]; then
   usage_error "--overlay is for local candidates; a release is built from the tagged commit only"
 fi
+if [[ -n "$seen_signing" && "$mode" != release ]]; then
+  usage_error "--signing is only valid with --mode release"
+fi
 [[ -z "$core_git" ]] || usage_error "--core-git is limited to standalone preflight, not packaging"
 if [[ "$mode" == release ]]; then
   [[ "$skip_check" == 0 ]] || usage_error "--skip-check is local-only"
@@ -150,7 +169,11 @@ if [[ "$mode" == release ]]; then
   [[ -z "${GOFLAGS:-}" ]] || lcx_die "unset GOFLAGS for release"
   export GOENV=off LCX_ALLOW_PROBE_BUNDLE=0 LCX_EXPECT_BUNDLE_ID=com.wails.lumencortex-desktop
   export PATH="/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
-  distribution preflight
+  if [[ "$signing" == ad-hoc ]]; then
+    distribution preflight-adhoc
+  else
+    distribution preflight
+  fi
   active_workspace="$(go env GOWORK)" || lcx_die "cannot check workspace mode"
   [[ ! -e go.work && ( -z "$active_workspace" || "$active_workspace" == off ) ]] ||
     lcx_die "a workspace override cannot enter a release"
@@ -210,6 +233,9 @@ if [[ "$skip_check" -eq 0 ]]; then
     check_worktree="$(mktemp -d "${TMPDIR:-/tmp}/lcx-release-check.XXXXXX")"
     git worktree add --detach --quiet "$check_worktree/tree" "$commit"
     check_args=(--mode release --with-visual)
+    if [[ "$signing" == ad-hoc ]]; then
+      check_args+=(--signing ad-hoc)
+    fi
     if ! (cd "$check_worktree/tree" && scripts/release-check.sh "${check_args[@]}"); then
       git worktree remove --force "$check_worktree/tree" || true
       rm -rf "$check_worktree"
@@ -324,9 +350,15 @@ if [[ "$skip_check" -eq 0 ]]; then
 fi
 
 if [[ "$mode" == release ]]; then
-  lcx_step "Developer ID and app notarization"
-  distribution app "$work" "$app" "$version" "$commit"
-  scripts/verify-macos-bundle.sh "$app" "$arch" "$version"
+  if [[ "$signing" == ad-hoc ]]; then
+    lcx_step "Ad-hoc app identity and signature verification"
+    distribution app-adhoc "$work" "$app" "$version" "$commit"
+    scripts/verify-macos-bundle.sh "$app" "$arch" "$version"
+  else
+    lcx_step "Developer ID and app notarization"
+    distribution app "$work" "$app" "$version" "$commit"
+    scripts/verify-macos-bundle.sh "$app" "$arch" "$version"
+  fi
 fi
 
 verify_dmg() {
@@ -359,10 +391,12 @@ hdiutil create -quiet -volname "LumenCortex Desktop ${version}" -srcfolder "$dmg
 ditto -c -k --sequesterRsrc --keepParent "$app" "$zip_path"
 if [[ "$mode" == release ]]; then
   verify_dmg pre-sign
-  lcx_step "Developer ID and disk image notarization"
   # Use a fresh authoritative snapshot immediately before signing; do not detach here.
   lcx_require_image_detached "$dmg" || exit 1
-  distribution image "$work" "$dmg" "$zip_path"
+  if [[ "$signing" != ad-hoc ]]; then
+    lcx_step "Developer ID and disk image notarization"
+    distribution image "$work" "$dmg" "$zip_path"
+  fi
 fi
 printf 'dmg: %s\nzip: %s\n' "$dmg" "$zip_path"
 
@@ -382,7 +416,11 @@ done
 [[ -L "$mnt/Applications" ]] || lcx_die "DMG has no /Applications symlink"
 [[ "$(readlink "$mnt/Applications")" == "/Applications" ]] || lcx_die "DMG Applications link does not point at /Applications"
 if [[ "$mode" == release ]]; then
-  distribution copy "$work" "$mnt/LumenCortex Desktop.app" dmg
+  if [[ "$signing" == ad-hoc ]]; then
+    distribution copy-adhoc "$work" "$mnt/LumenCortex Desktop.app" dmg
+  else
+    distribution copy "$work" "$mnt/LumenCortex Desktop.app" dmg
+  fi
 fi
 scripts/verify-macos-bundle.sh "$mnt/LumenCortex Desktop.app" "$arch" "$version"
 detach_dmg || lcx_die "failed to detach verified disk image"
@@ -395,7 +433,11 @@ extract="$work/extract"
 mkdir -p "$extract"
 ditto -x -k "$zip_path" "$extract"
 if [[ "$mode" == release ]]; then
-  distribution copy "$work" "$extract/LumenCortex Desktop.app" zip
+  if [[ "$signing" == ad-hoc ]]; then
+    distribution copy-adhoc "$work" "$extract/LumenCortex Desktop.app" zip
+  else
+    distribution copy "$work" "$extract/LumenCortex Desktop.app" zip
+  fi
 fi
 scripts/verify-macos-bundle.sh "$extract/LumenCortex Desktop.app" "$arch" "$version"
 
@@ -411,7 +453,11 @@ else
 fi
 
 if [[ "$mode" == release ]]; then
-  distribution seal "$work" "$app" "$dmg" "$zip_path"
+  if [[ "$signing" == ad-hoc ]]; then
+    distribution seal-adhoc "$work" "$app" "$dmg" "$zip_path"
+  else
+    distribution seal "$work" "$app" "$dmg" "$zip_path"
+  fi
 fi
 lcx_step "Checksums"
 (
@@ -458,6 +504,8 @@ fi
 git --no-pager log -n 40 --pretty=format:'- %h %s' "$change_range" > "$staging/changes.txt" || true
 
 LCX_DISTRIBUTION_PROOF="$work/verified-distribution.json" \
+LCX_ADHOC_PROOF="$work/verified-adhoc.json" \
+LCX_SIGNING="$signing" \
 LCX_MANIFEST_PATH="$staging/manifest.json" \
 LCX_VERSION="$version" \
 LCX_MODE="$mode" \
@@ -539,19 +587,31 @@ manifest = {
     },
 }
 if manifest["release"]:
-    with open(env["LCX_DISTRIBUTION_PROOF"], encoding="utf-8") as proof_file:
-        proof = json.load(proof_file)
-    app = proof["app"]
     core = manifest["core"]
-    if not (app["commit"] == manifest["gitCommit"] and app["version"] == manifest["version"]
-            and core["releasePinned"] and core["published"] and not core["localPath"]
-            and core["version"] == core["artifactVersion"] == "v" + manifest["version"]
-            and app["status"] == proof["dmg"]["status"] == "Accepted"
-            and app["staplerValidated"] and proof["dmg"]["staplerValidated"]
-            and [a["sha256"] for a in manifest["artifacts"]] ==
-                [proof["dmg"]["sha256"], proof["zip"]["sha256"]]):
-        raise SystemExit("release identity or notarization evidence mismatch")
-    manifest.update(signing="developer-id", notarized=True, distribution=proof)
+    if env.get("LCX_SIGNING") == "ad-hoc":
+        with open(env["LCX_ADHOC_PROOF"], encoding="utf-8") as proof_file:
+            proof = json.load(proof_file)
+        app = proof["app"]
+        if not (app["commit"] == manifest["gitCommit"] and app["version"] == manifest["version"]
+                and core["releasePinned"] and core["published"] and not core["localPath"]
+                and core["version"] == core["artifactVersion"] == "v" + manifest["version"]
+                and [a["sha256"] for a in manifest["artifacts"]] ==
+                    [proof["dmg"]["sha256"], proof["zip"]["sha256"]]):
+            raise SystemExit("ad-hoc release identity or artifact evidence mismatch")
+        manifest.update(signing="ad-hoc", notarized=False, companion=app["companion"])
+    else:
+        with open(env["LCX_DISTRIBUTION_PROOF"], encoding="utf-8") as proof_file:
+            proof = json.load(proof_file)
+        app = proof["app"]
+        if not (app["commit"] == manifest["gitCommit"] and app["version"] == manifest["version"]
+                and core["releasePinned"] and core["published"] and not core["localPath"]
+                and core["version"] == core["artifactVersion"] == "v" + manifest["version"]
+                and app["status"] == proof["dmg"]["status"] == "Accepted"
+                and app["staplerValidated"] and proof["dmg"]["staplerValidated"]
+                and [a["sha256"] for a in manifest["artifacts"]] ==
+                    [proof["dmg"]["sha256"], proof["zip"]["sha256"]]):
+            raise SystemExit("release identity or notarization evidence mismatch")
+        manifest.update(signing="developer-id", notarized=True, distribution=proof)
 with open(env["LCX_MANIFEST_PATH"], "x", encoding="utf-8") as handle:
     json.dump(manifest, handle, indent=2, ensure_ascii=False)
     handle.write("\n")
@@ -560,6 +620,7 @@ PY
 LCX_NOTES_PATH="$staging/RELEASE_NOTES.md" \
 LCX_VERSION="$version" \
 LCX_MODE="$mode" \
+LCX_SIGNING="$signing" \
 LCX_COMMIT="$commit" \
 LCX_TAG="$tag" \
 LCX_ARCH="$arch" \
@@ -609,7 +670,7 @@ signing_status = """- Signing: **ad-hoc** (`codesign --sign -`). This is not Dev
 
 macOS Gatekeeper treats a downloaded ad-hoc-signed app as untrusted. For local use, right-click the
 app and choose Open, or build it yourself with `scripts/release-candidate.sh`."""
-if env["LCX_MODE"] == "release":
+if env["LCX_MODE"] == "release" and env.get("LCX_SIGNING", "developer-id") != "ad-hoc":
     signing_status = ("Developer ID Application with hardened runtime and secure timestamp. "
                       "Apple accepted the app and disk image. Both tickets were stapled and "
                       "verified. The ZIP contains the stapled app; ZIP files are not stapled.")
@@ -664,7 +725,11 @@ PY
 
 (cd "$staging" && shasum -a 256 -c SHA256SUMS)
 if [[ "$mode" == release ]]; then
-  (cd "$staging" && /usr/bin/python3 -I -B "$OLDPWD/scripts/release-signing.py" publish "$version" "$commit")
+  if [[ "$signing" == ad-hoc ]]; then
+    (cd "$staging" && /usr/bin/python3 -I -B "$OLDPWD/scripts/release-signing.py" publish-adhoc "$version" "$commit")
+  else
+    (cd "$staging" && /usr/bin/python3 -I -B "$OLDPWD/scripts/release-signing.py" publish "$version" "$commit")
+  fi
   [[ "$(git rev-parse HEAD)" == "$commit" && "$(git rev-parse "refs/tags/$tag^{commit}")" == "$commit" ]] ||
     lcx_die "source identity moved during packaging"
 fi

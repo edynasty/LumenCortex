@@ -1,8 +1,14 @@
 #!/usr/bin/env python3
-"""Developer ID steps for release-candidate.sh, never used by local candidates.
+"""Release signing and publication verification for release-candidate.sh.
 
-Only the three selectors below enter the pipeline. Signing keys and notary
-credentials stay in the operator's keychain. No PATH tools or test-mode hooks.
+Default mode enforces Apple Developer ID Application signing, hardened runtime,
+notarization and stapling using only the three selector environment variables below
+(signing keys and notary credentials stay in the operator's keychain).
+
+Explicit ad-hoc release commands (`preflight-adhoc`, `identity-adhoc`, `app-adhoc`,
+`copy-adhoc`, `seal-adhoc`, `publish-adhoc`) verify an unnotarized ad-hoc Universal
+release under OD-NEW-05 without requiring Apple credentials and strictly forbid any
+claim of Developer ID signing, notarization, or Gatekeeper approval.
 """
 import hashlib
 import json
@@ -67,6 +73,11 @@ def preflight():
         run(XCRUN, "--find", tool)
 
 
+def preflight_adhoc():
+    for tool in (CODESIGN, LIPO, DITTO):
+        require(os.access(tool, os.X_OK), f"missing Apple tool {tool}")
+
+
 def sha(path):
     require(not path.is_symlink() and path.is_file() and path.stat().st_size, "invalid artifact")
     with path.open("rb") as f:
@@ -110,9 +121,16 @@ def bundle_id(app):
     return hashlib.sha256(json.dumps(files).encode()).hexdigest()
 
 
+def load_plist(path):
+    # Wails v2 emits XML Info.plist starting with `<!DOCTYPE plist ...>` without an `<?xml` prolog,
+    # which macOS /usr/bin/python3 (3.9) plistlib.load() auto-detection rejects unless FMT_XML is passed.
+    raw = path.read_bytes()
+    fmt = plistlib.FMT_BINARY if raw.startswith(b"bplist00") else plistlib.FMT_XML
+    return plistlib.loads(raw, fmt=fmt)
+
+
 def identity(app, version, commit):
-    with (app / "Contents/Info.plist").open("rb") as f:
-        info = plistlib.load(f)
+    info = load_plist(app / "Contents/Info.plist")
     require(info["CFBundleIdentifier"] == APP_ID and info["CFBundleExecutable"] == "LumenCortex"
             and info["CFBundleVersion"] == info["CFBundleShortVersionString"] == version, "wrong plist")
     binary = app / MAIN
@@ -278,22 +296,108 @@ def publication(version, commit):
             "publication checksum mismatch")
 
 
+def signature_adhoc(app):
+    run(CODESIGN, "--verify", "--strict", "--all-architectures", Path(app) / COMPANION)
+    run(CODESIGN, "--verify", "--deep", "--strict", "--all-architectures", app)
+
+
+def identity_adhoc(app, version, commit):
+    digest = bundle_id(app)
+    identity(app, version, commit)
+    signature_adhoc(app)
+    return digest
+
+
+def verify_app_adhoc(work, app, version, commit):
+    digest = identity_adhoc(app, version, commit)
+    save(work, "app", {"bundleSHA256": digest, "version": version, "commit": commit,
+                       "signing": "ad-hoc", "notarized": False,
+                       "companion": {"path": COMPANION, "identifier": COMPANION_ID,
+                                     "sha256": sha(app / COMPANION), "archs": UNIVERSAL}})
+
+
+def verify_copy_adhoc(work, app, kind):
+    require(kind in ("zip", "dmg"), "unknown container")
+    expected = read(work, "app")
+    digest = bundle_id(app)
+    require(digest == expected["bundleSHA256"], "packaged app differs from verified original")
+    require(sha(app / COMPANION) == expected["companion"]["sha256"], "packaged lcx-go companion differs")
+    signature_adhoc(app)
+    identity(app, expected["version"], expected["commit"])
+    save(work, "verified-" + kind, digest)
+
+
+def seal_adhoc(work, app, dmg, zip_path):
+    app_record = read(work, "app")
+    require(bundle_id(app) == app_record["bundleSHA256"] == read(work, "verified-zip")
+            == read(work, "verified-dmg"), "app mismatch")
+    proof = {"app": app_record, "dmg": {"sha256": sha(dmg)}, "zip": {"sha256": sha(zip_path)}}
+    save(work, "verified-adhoc", proof)
+
+
+def publication_adhoc(version, commit):
+    """Verify the five-file ad-hoc Universal release set (OD-NEW-05)."""
+    base = "LumenCortex-Desktop-" + version + "-macos-universal."
+    with Path("manifest.json").open() as f:
+        m = json.load(f)
+    require(m["release"] is True and m["buildMode"] == "release" and not m["dirty"] and not m["overlay"]
+            and m["gitCommit"] == commit and m["arch"] == "universal"
+            and m["version"] == version and m["gitTag"] == "v" + version
+            and m["core"]["published"] is True and m["core"]["releasePinned"] is True
+            and m["core"]["local"] is False and not m["core"].get("localPath")
+            and m["core"]["version"] == m["core"]["artifactVersion"] == "v" + version
+            and m["core"]["runtimeVersion"].split("-")[0] == version
+            and m["signing"] == "ad-hoc" and m["notarized"] is False
+            and "distribution" not in m, "wrong ad-hoc publication identity")
+    companion = m["companion"]
+    require(companion["path"] == COMPANION and companion["identifier"] == COMPANION_ID
+            and companion["archs"] == UNIVERSAL and re.fullmatch("[a-f0-9]{64}", companion["sha256"]),
+            "invalid lcx-go companion record")
+    artifacts = []
+    for ext in ("dmg", "zip"):
+        path = Path(base + ext)
+        digest = sha(path)
+        artifacts.append({"name": path.name, "size": path.stat().st_size, "sha256": digest})
+    require(m["artifacts"] == artifacts, "manifest drift")
+    sums = "".join(a["sha256"] + "  " + a["name"] + "\n" for a in artifacts)
+    notes = Path("RELEASE_NOTES.md").read_text()
+    require(Path("SHA256SUMS").read_text() == sums and sums in notes,
+            "publication checksum mismatch")
+    notes_lower = notes.lower()
+    require("ad-hoc" in notes_lower and "not notarized" in notes_lower
+            and "apple accepted" not in notes_lower
+            and "developer id application" not in notes_lower,
+            "release notes must truthfully declare ad-hoc and not notarized")
+
+
 if __name__ == "__main__":
     try:
         command, *args = sys.argv[1:]
         paths = [Path(x) for x in args]
         if command == "preflight":
             preflight()
+        elif command == "preflight-adhoc":
+            preflight_adhoc()
         elif command == "publish":
             publication(*args)
+        elif command == "publish-adhoc":
+            publication_adhoc(*args)
+        elif command == "identity-adhoc":
+            identity_adhoc(paths[0], *args[1:])
         elif command == "app":
             sign_app(*paths[:2], *args[2:])
+        elif command == "app-adhoc":
+            verify_app_adhoc(*paths[:2], *args[2:])
         elif command == "image":
             sign_image(*paths)
         elif command == "copy":
             verify_copy(*paths[:2], *args[2:])
+        elif command == "copy-adhoc":
+            verify_copy_adhoc(*paths[:2], *args[2:])
         elif command == "seal":
             seal(*paths)
+        elif command == "seal-adhoc":
+            seal_adhoc(*paths)
         else:
             raise Rejected("unknown operation")
     except Rejected as e:

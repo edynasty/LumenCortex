@@ -104,9 +104,11 @@ class AppleTools:
                 assert "--strict" in args
                 if image:
                     assert "--all-architectures" not in args and "--deep" not in args
-                else:
+                elif any(str(a).startswith("-R=") for a in args):
                     assert "--all-architectures" in args and "--deep" in args
-                assert "anchor apple generic" in args[-2] and CERT in args[-2] and TEAM in args[-2]
+                    assert "anchor apple generic" in args[-2] and CERT in args[-2] and TEAM in args[-2]
+                else:
+                    assert "--all-architectures" in args
                 return ""
             assert "--display" in args and display and (image or "--arch" in args)
             companion = path.name == "lcx-go"
@@ -189,6 +191,12 @@ class Tests(unittest.TestCase):
             ("release-check", ["--core-git", "--skip-tests"]),
             ("release-check", ["--mode", "release", "--core-git", "a", "--core-git", "b"]),
             ("release-check", ["--mode", "local", "--core-git", "fake"]),
+            ("release-check", ["--signing"]),
+            ("release-check", ["--signing="]),
+            ("release-check", ["--signing", "other"]),
+            ("release-check", ["--mode", "local", "--signing", "ad-hoc"]),
+            ("release-check", ["--mode", "release", "--signing", "ad-hoc", "--signing", "developer-id"]),
+            ("release-check", ["--mode", "release", "--signing", "ad-hoc", "--skip-tests"]),
             ("release-check", ["--unknown"]),
             ("release-candidate", ["--mode", "release", "--help"]),
             ("release-candidate", ["--help", "--mode=release"]),
@@ -225,6 +233,13 @@ class Tests(unittest.TestCase):
             ("release-candidate", ["--mode=release", "--core", "a", "--arch", "universal"]),
             ("release-candidate", ["--mode=release", "--core-ref", "HEAD", "--arch", "universal"]),
             ("release-candidate", ["--mode=release", "--overlay", "foo", "--arch", "universal"]),
+            ("release-candidate", ["--signing"]),
+            ("release-candidate", ["--signing="]),
+            ("release-candidate", ["--signing", "other"]),
+            ("release-candidate", ["--mode", "local", "--signing", "ad-hoc"]),
+            ("release-candidate", ["--mode", "release", "--signing", "ad-hoc", "--signing", "developer-id"]),
+            ("release-candidate", ["--mode", "release", "--signing", "ad-hoc", "--arch", "arm64"]),
+            ("release-candidate", ["--mode", "release", "--signing", "ad-hoc", "--skip-check", "--arch", "universal"]),
             ("release-candidate", ["--unknown"]),
         ]
         for script, args in malformed:
@@ -362,10 +377,10 @@ class Tests(unittest.TestCase):
         with self.assertRaisesRegex(sign.Rejected, "unexpected executable"):
             sign.bundle_id(app)
 
-    def candidate(self, mode, fault="", auto_attach=False, dmg_case="", want_error=""):
+    def candidate(self, mode, fault="", auto_attach=False, dmg_case="", want_error="", signing="developer-id"):
         # Use the real shell orchestration and inline manifest/notes writers in
         # an isolated tree. Replace the external tools there, never in source.
-        tag = ("-attach" if auto_attach else "")
+        tag = ("-attach" if auto_attach else "") + ("-adhoc" if signing == "ad-hoc" else "")
         fixture = self.root / ("fixture-" + mode + fault + tag + dmg_case)
         scripts = fixture / "scripts"
         scripts.mkdir(parents=True)
@@ -382,21 +397,24 @@ class Tests(unittest.TestCase):
                 'if __name__ == "__main__":',
                 'import runpy\nrun = runpy.run_path(os.environ["TEST_FILE"])["AppleTools"]'
                 '(os.environ["FAULT"])\nif __name__ == "__main__":'))
+        expected_check = "--mode release --with-visual" + (" --signing ad-hoc" if signing == "ad-hoc" else "")
         for name, body in {
             "verify-macos-bundle.sh": 'test -f "$1/Contents/Info.plist"',
-            "release-check.sh": 'test "$*" = "--mode release --with-visual"',
+            "release-check.sh": f'test "$*" = "{expected_check}"',
             "build-macos.sh": 'mkdir -p build/local && cp -R "$FIX/LumenCortex Desktop.app" build/local/',
         }.items():
             script = scripts / name
             script.write_text("#!/bin/bash\nset -eu\n" + body + "\n")
             script.chmod(0o700)
-        flags = ["--core", str(core), "--skip-check"] if mode == "local" else []
+        flags = ["--core", str(core), "--skip-check"] if mode == "local" else (
+            ["--signing", "ad-hoc"] if signing == "ad-hoc" else []
+        )
         trace_file = fixture / "dmg-trace.log"
         attached_file = fixture / "dmg-attached.txt"
         env = dict(self.env, FIX=str(fixture), TEST_FILE=str(Path(__file__).resolve()), FAULT=fault,
                    DMG_AUTO_ATTACH="1" if auto_attach else "0",
                    DMG_TRACE_FILE=str(trace_file), DMG_ATTACHED_FILE=str(attached_file), DMG_CASE=dmg_case)
-        if mode == "release":
+        if mode == "release" and signing != "ad-hoc":
             env.update(SETTINGS)
         result = subprocess.run(["/bin/bash", scripts / "release-candidate.sh", "--mode", mode,
                                  "--arch", "universal", *flags], cwd=fixture, env=env,
@@ -548,6 +566,100 @@ class Tests(unittest.TestCase):
         finally:
             os.chdir(prev)
 
+    def test_wails_doctype_plist_without_xml_prolog(self):
+        tools = AppleTools()
+        with patch.object(sign, "run", tools):
+            work = self.root / "wails-plist"
+            app = work / sign.APP
+            make_app(app)
+            (app / "Contents/Info.plist").write_text(
+                '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
+                '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
+                '<plist version="1.0"><dict>'
+                f'<key>CFBundleIdentifier</key><string>{sign.APP_ID}</string>'
+                '<key>CFBundleExecutable</key><string>LumenCortex</string>'
+                f'<key>CFBundleVersion</key><string>{VER}</string>'
+                f'<key>CFBundleShortVersionString</key><string>{VER}</string>'
+                '</dict></plist>\n',
+                encoding="utf-8",
+            )
+            sign.identity_adhoc(app, VER, COMMIT)
+
+    def test_adhoc_fail_closed(self):
+        for fault in ("--verify", "thin", "thincompanion", "commit", "probe", "replace",
+                      "nested", "nocompanion", "extraexec", "copy", "companioncopy"):
+            with self.subTest(fault=fault), patch.object(sign, "run", AppleTools(fault)):
+                work = self.root / ("adhoc-" + fault)
+                app = work / sign.APP
+                make_app(app, companion=fault != "nocompanion")
+                if fault == "nested":
+                    (app / "Contents/Frameworks").mkdir()
+                if fault == "extraexec":
+                    (app / "Contents/MacOS/helper").write_text("#!/bin/sh\n")
+                with self.assertRaises(sign.Rejected):
+                    sign.verify_app_adhoc(work, app, VER, COMMIT)
+                    dmg, archive = work / "disk.dmg", work / "backup.zip"
+                    dmg.write_bytes(b"image")
+                    archive.write_bytes(b"zip")
+                    for kind in ("dmg", "zip"):
+                        copy = work / kind / sign.APP
+                        shutil.copytree(app, copy)
+                        if fault == "copy" and kind == "zip":
+                            (copy / "Contents/Info.plist").write_bytes(b"changed")
+                        if fault == "companioncopy" and kind == "dmg":
+                            (copy / sign.COMPANION).write_text("#!/bin/sh\necho swapped\n")
+                        sign.verify_copy_adhoc(work, copy, kind)
+                    sign.seal_adhoc(work, app, dmg, archive)
+                self.assertFalse((work / "verified-adhoc.json").exists())
+
+    def test_mock_adhoc_release_and_publication_checks(self):
+        out = self.candidate("release", signing="ad-hoc", auto_attach=True)
+        m = json.loads((out / "manifest.json").read_text())
+        self.assertTrue(m["release"] and m["buildMode"] == "release")
+        self.assertEqual(m["signing"], "ad-hoc")
+        self.assertFalse(m["notarized"])
+        self.assertNotIn("distribution", m)
+        self.assertEqual(m["companion"]["path"], sign.COMPANION)
+        self.assertEqual(m["companion"]["archs"], sign.UNIVERSAL)
+        notes = (out / "RELEASE_NOTES.md").read_text()
+        self.assertIn("ad-hoc", notes.lower())
+        self.assertIn("not notarized", notes.lower())
+        self.assertNotIn("Developer ID Application", notes)
+        self.assertNotIn("Apple accepted", notes)
+        trace = (out.parents[2] / "dmg-trace.log").read_text().splitlines()
+        self.assertIn("detach:/dev/disk42", trace)
+        self.assertFalse(any(e.startswith("sign:") for e in trace), trace)
+        prev = Path.cwd()
+        try:
+            os.chdir(out)
+            sign.publication_adhoc(VER, COMMIT)
+            with self.assertRaises(sign.Rejected):
+                sign.publication_adhoc(VER, "d" * 40)
+            for label, mutate in [
+                ("forged-dev-id", lambda d: d.update(signing="developer-id")),
+                ("forged-notarized", lambda d: d.update(notarized=True)),
+                ("forged-distribution", lambda d: d.update(distribution={"app": {}})),
+                ("bad-companion-arch", lambda d: d["companion"].update(archs=["arm64"])),
+            ]:
+                with self.subTest(label=label):
+                    bad = json.loads(json.dumps(m))
+                    mutate(bad)
+                    Path("manifest.json").write_text(json.dumps(bad))
+                    with self.assertRaises(sign.Rejected):
+                        sign.publication_adhoc(VER, COMMIT)
+            Path("manifest.json").write_text(json.dumps(m))
+            orig_notes = Path("RELEASE_NOTES.md").read_text()
+            Path("RELEASE_NOTES.md").write_text(orig_notes + "\nApple accepted\n")
+            with self.assertRaisesRegex(sign.Rejected, "ad-hoc and not notarized"):
+                sign.publication_adhoc(VER, COMMIT)
+            Path("RELEASE_NOTES.md").write_text(orig_notes)
+            sign.publication_adhoc(VER, COMMIT)
+            Path(m["artifacts"][0]["name"]).write_bytes(b"tampered")
+            with self.assertRaisesRegex(sign.Rejected, "manifest drift"):
+                sign.publication_adhoc(VER, COMMIT)
+        finally:
+            os.chdir(prev)
+
 
 FIXTURES = r"""
 lcx_read_version() { echo 0.3.0; }
@@ -585,7 +697,7 @@ xcode-select() { echo mock; }
 unzip() { :; }
 ditto() {
   case "$1" in
-    -c) test -f "$app/Contents/ticket" || [[ "$mode" == local ]]; echo zip >"${!#}" ;;
+    -c) test -f "$app/Contents/ticket" || [[ "$mode" == local ]] || [[ "$signing" == ad-hoc ]]; echo zip >"${!#}" ;;
     -x) cp -R "$app" "$4/" ;;
     *) cp -R "$1" "$2" ;;
   esac

@@ -5,13 +5,16 @@
 # then runs the backend and frontend test suites. It never builds a release artifact; see
 # scripts/release-candidate.sh for the isolated build and packaging step.
 #
-# Usage: scripts/release-check.sh [--mode local|release] [--allow-dirty] [--with-visual] [--skip-tests]
+# Usage: scripts/release-check.sh [--mode local|release] [--signing developer-id|ad-hoc]
+#                                 [--allow-dirty] [--with-visual] [--skip-tests]
 #                                 [--core-git <core-checkout>]
 #
 #   --mode release  A publishable candidate: clean tree, HEAD tagged v<productVersion>, and the
 #                   Core module pinned to a SemVer tag (no pseudo-version, no replace, no go.work).
 #   --mode local    A local candidate: a pseudo-version or a local replace is allowed and recorded
 #                   as non-release by scripts/release-candidate.sh. Default.
+#   --signing <kind> Release mode only: developer-id (default) requires Apple Developer ID & notary
+#                   preflight; ad-hoc verifies an unnotarized ad-hoc Universal release (OD-NEW-05).
 #   --core-git <path> Release mode only: resolve the pinned Core tag from this local Core checkout
 #                   because the tag is not pushed yet. The checkout must hold the exact tag; the
 #                   result is recorded as an unpublished Core dependency.
@@ -31,12 +34,14 @@ usage_error() {
 }
 
 if [[ $# -eq 1 && ( "$1" == -h || "$1" == --help ) ]]; then
-  sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'
   exit 0
 fi
 
 mode=local
+signing=developer-id
 seen_mode=
+seen_signing=
 seen_core_git=
 allow_dirty=0
 with_visual=0
@@ -55,6 +60,17 @@ while [[ $# -gt 0 ]]; do
       fi
       [[ -n "$mode" ]] || usage_error "--mode requires a value"
       [[ "$mode" == local || "$mode" == release ]] || usage_error "--mode must be local or release (got: $mode)" ;;
+    --signing|--signing=*)
+      [[ -z "$seen_signing" ]] || usage_error "duplicate --signing"
+      seen_signing=1
+      if [[ "$1" == --signing ]]; then
+        [[ $# -ge 2 ]] || usage_error "--signing requires a value"
+        signing="$2"; shift 2
+      else
+        signing="${1#*=}"; shift
+      fi
+      [[ -n "$signing" ]] || usage_error "--signing requires a value"
+      [[ "$signing" == developer-id || "$signing" == ad-hoc ]] || usage_error "--signing must be developer-id or ad-hoc (got: $signing)" ;;
     --allow-dirty) allow_dirty=1; shift ;;
     --with-visual) with_visual=1; shift ;;
     --skip-tests) skip_tests=1; shift ;;
@@ -78,6 +94,9 @@ fi
 if [[ "$allow_dirty" -eq 1 && "$mode" == release ]]; then
   usage_error "--allow-dirty cannot be combined with --mode release"
 fi
+if [[ -n "$seen_signing" && "$mode" != release ]]; then
+  usage_error "--signing is only valid with --mode release"
+fi
 if [[ -n "$core_git" && "$mode" != release ]]; then
   usage_error "--core-git is for --mode release; local mode builds against a Core checkout with a replace"
 fi
@@ -85,7 +104,11 @@ if [[ "$mode" == release ]]; then
   [[ -z "${GOFLAGS:-}" ]] || lcx_die "unset GOFLAGS for release"
   export GOENV=off PATH="/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
   if [[ -z "$core_git" ]]; then
-    /usr/bin/python3 -I -B scripts/release-signing.py preflight
+    if [[ "$signing" == ad-hoc ]]; then
+      /usr/bin/python3 -I -B scripts/release-signing.py preflight-adhoc
+    else
+      /usr/bin/python3 -I -B scripts/release-signing.py preflight
+    fi
   fi
 fi
 if [[ -n "$core_git" ]]; then
@@ -218,6 +241,8 @@ if [[ "$skip_tests" == 1 ]]; then
   lcx_ok "PREFLIGHT_STATIC_ONLY: NOT_A_RELEASE_PASS"
 elif [[ "$mode" == local || -n "$core_git" ]]; then
   lcx_ok "development checks passed; not a release (commit=$commit)"
+elif [[ "$signing" == ad-hoc ]]; then
+  lcx_ok "source preflight passed (ad-hoc signing mode; packaging verification still required, commit=$commit)"
 else
   lcx_ok "source preflight passed; signing and distribution checks still required (commit=$commit)"
 fi

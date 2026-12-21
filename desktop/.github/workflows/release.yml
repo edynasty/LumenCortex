@@ -18,12 +18,8 @@ concurrency:
 
 jobs:
   release-macos:
-    # Restricted, disposable runner group for this protected tag workflow only.
-    # The macos-release environment must require approval before the job starts.
-    runs-on:
-      group: lcx-macos-release
-      labels: lcx-release
-    environment: macos-release
+    # OD-NEW-05 ad-hoc Universal release path (no Developer ID or notarization credentials).
+    runs-on: macos-latest
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
@@ -41,7 +37,7 @@ jobs:
           echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-go@v6
         with:
-          go-version: "1.27.x"
+          go-version-file: go.mod
           cache: true
       - uses: actions/setup-node@v4
         with:
@@ -54,13 +50,9 @@ jobs:
         run: |
           npm ci
           npx playwright install chromium
-      - name: Check exact tag with visual QA, package, sign and notarize
-        env:
-          LCX_DEVELOPER_ID_SHA1: ${{ vars.LCX_DEVELOPER_ID_SHA1 }}
-          LCX_TEAM_ID: ${{ vars.LCX_TEAM_ID }}
-          LCX_NOTARY_PROFILE: ${{ vars.LCX_NOTARY_PROFILE }}
-        run: scripts/release-candidate.sh --mode release --arch universal
-      - name: Validate the exact publication set
+      - name: Check exact tag with visual QA, package and verify (ad-hoc Universal)
+        run: scripts/release-candidate.sh --mode release --signing ad-hoc --arch universal
+      - name: Validate the exact ad-hoc publication set
         shell: bash
         env:
           VERSION: ${{ steps.source.outputs.version }}
@@ -69,7 +61,7 @@ jobs:
           [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
           cd "build/releases/$VERSION"
           shasum -a 256 -c SHA256SUMS
-          /usr/bin/python3 -I -B ../../../scripts/release-signing.py publish "$VERSION" "$GITHUB_SHA"
+          /usr/bin/python3 -I -B ../../../scripts/release-signing.py publish-adhoc "$VERSION" "$GITHUB_SHA"
       - uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
