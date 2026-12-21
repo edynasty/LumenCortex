@@ -231,6 +231,7 @@ test.describe("Reset Layout (DESIGN §8.4)", () => {
     await page.keyboard.press("ControlOrMeta+j");
     const panel = page.locator(".bottom-dock");
     await expect(panel).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "Terminal input" })).toBeFocused();
     // The conversation's composer, not the first text field on the page (the sidebar filter) (CP-F10).
     const composer = page.locator(".composer textarea").first();
     await composer.fill("draft kept across the reset");
