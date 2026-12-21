@@ -9,8 +9,8 @@ const choose = async (names) => {
   probe.click(item);
   await probe.wait(() => menuItems().length === 0, { label: "menu closed" });
 };
-const tab = (prefix) => probe.qa('[role="tab"]').find((el) => el.getAttribute("aria-label").startsWith(prefix));
-probe.rightClick(probe.qa('[role="tab"]')[0]);
+const tab = (prefix) => probe.qa('.tabstrip [role="tab"]').find((el) => el.getAttribute("aria-label").startsWith(prefix));
+probe.rightClick(probe.qa('.tabstrip [role="tab"]')[0]);
 await probe.wait(() => menuItems().length > 0, { label: "first tab menu" });
 const firstTabMenu = menuItems().map(labelOf);
 probe.key("Escape", document.activeElement);

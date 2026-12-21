@@ -1,7 +1,7 @@
 // @timeout 30000
 // AC-T-05: with no closable tab left, close-tab hides the window and the app keeps running.
 for (let i = 0; i < 12 && probe.tabs().length > 1; i++) {
-  const last = probe.qa('[role="tab"]').pop();
+  const last = probe.qa('.tabstrip [role="tab"]').pop();
   probe.rightClick(last);
   const items = await probe.wait(() => { const found = probe.qa('.is-fixed-menu [role="menuitem"]'); return found.length ? found : null; }, { label: "menu" });
   const unpin = items.find((el) => ["取消固定", "Unpin tab"].includes(el.textContent.trim()));

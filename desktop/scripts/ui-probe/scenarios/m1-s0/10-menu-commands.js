@@ -8,7 +8,7 @@ out.panelOpened = true;
 await probe.menu("toggle-panel");
 await probe.wait(() => !dockOpen(), { label: "bottom panel closed" });
 out.panelClosed = true;
-const tabA = probe.qa('[role="tab"]').find((el) => el.getAttribute("aria-label").startsWith("probe thread A"));
+const tabA = probe.qa('.tabstrip [role="tab"]').find((el) => el.getAttribute("aria-label").startsWith("probe thread A"));
 probe.click(tabA);
 await probe.wait(() => probe.tabs()[1].selected, { label: "tab A" });
 await probe.menu("new-tab");

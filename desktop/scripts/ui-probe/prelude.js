@@ -130,7 +130,7 @@ if (!window.probe) {
     click: (target) => { const el = visibleEl(target); mouse(el, "pointerdown"); mouse(el, "mousedown"); mouse(el, "pointerup"); mouse(el, "mouseup"); mouse(el, "click"); return true; },
     rightClick: (target) => { const el = visibleEl(target); mouse(el, "contextmenu", { button: 2 }); return true; },
     type: (target, value) => { const el = visibleEl(target); el.focus(); setValue(el, value); return true; },
-    tabs: () => qa('[role="tab"]').map((el) => ({
+    tabs: () => qa('.tabstrip [role="tab"]').map((el) => ({
       id: el.id, title: el.getAttribute("aria-label"), selected: el.getAttribute("aria-selected") === "true", pinned: el.classList.contains("is-pinned"),
     })),
     ls: (prefix) => Object.keys(localStorage).filter((k) => k.startsWith(prefix)),

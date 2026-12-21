@@ -4,7 +4,7 @@ import type { AppCopy } from "../lib/i18n/app-copy";
 import { fill } from "../lib/i18n/fill";
 import type { ProjectSwitchConfirm } from "./hooks/useProjectSwitch";
 
-/** Asks before a project switch stops the running threads of the current project. */
+/** Before a project switch, says that the current project's running threads keep going in the daemon (DT-08 LIFE-01); Cancel stays. */
 export function ProjectSwitchDialog({ confirm, labels }: { confirm: ProjectSwitchConfirm; labels: AppCopy }) {
   return (
     <Dialog
@@ -17,7 +17,7 @@ export function ProjectSwitchDialog({ confirm, labels }: { confirm: ProjectSwitc
       footer={
         <>
           <Button onClick={confirm.cancel}>{labels.cancel}</Button>
-          <Button variant="danger" onClick={confirm.proceed}>{labels.projectSwitchConfirm}</Button>
+          <Button variant="primary" onClick={confirm.proceed}>{labels.projectSwitchConfirm}</Button>
         </>
       }
     />

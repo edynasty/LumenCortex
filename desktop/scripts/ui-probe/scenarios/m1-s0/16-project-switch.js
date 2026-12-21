@@ -1,7 +1,7 @@
 // @screenshot project-switch-confirm
 // @timeout 60000
-// AC-A-14: with a run in progress a project switch asks first; Cancel changes nothing.
-probe.click(probe.qa('[role="tab"]')[0]);
+// AC-A-14, LIFE-01: with a run in progress a project switch says the run keeps going and asks first; Cancel changes nothing.
+probe.click(probe.qa('.tabstrip [role="tab"]')[0]);
 await probe.wait(() => probe.exists(".new-thread textarea"), { label: "composer" });
 probe.type(".new-thread textarea", "[slow] probe run during switch");
 await probe.wait(() => !probe.q(".new-thread .send-btn").disabled, { label: "send enabled" });
@@ -21,4 +21,5 @@ await probe.settle();
 const title = dialog().querySelector(".dialog-title").textContent.trim();
 const buttons = Array.from(dialog().querySelectorAll(".btn")).map((el) => el.textContent.trim());
 window.__probeSwitch = { title, buttons, sessionId: session.id };
-return { title, buttons, pass: /1/.test(title) && buttons.length === 2 };
+const stopWording = /停止|stop/i.test([title, ...buttons].join(" "));
+return { title, buttons, stopWording, pass: /1/.test(title) && buttons.length === 2 && !stopWording };

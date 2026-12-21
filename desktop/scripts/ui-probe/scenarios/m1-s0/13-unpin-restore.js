@@ -1,6 +1,6 @@
 // Restores the layout the later steps expect: [New thread, A, B], nothing pinned.
 const menuItems = () => probe.qa('.is-fixed-menu [role="menuitem"]');
-const tabB = probe.qa('[role="tab"]').find((el) => el.getAttribute("aria-label").startsWith("probe thread B"));
+const tabB = probe.qa('.tabstrip [role="tab"]').find((el) => el.getAttribute("aria-label").startsWith("probe thread B"));
 probe.rightClick(tabB);
 await probe.wait(() => menuItems().length > 0, { label: "menu" });
 probe.click(menuItems().find((el) => ["取消固定", "Unpin tab"].includes(el.textContent.trim())));

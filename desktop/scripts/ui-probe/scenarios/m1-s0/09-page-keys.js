@@ -21,7 +21,7 @@ await probe.wait(() => radios()[0].getAttribute("aria-checked") === "true", { la
 out.cmd7 = probe.key("Meta+7", document.body);          // no seventh tab: the key is left alone
 out.unbound = probe.key("Meta+y", document.body);
 // In a text field ⌥⌘→ belongs to the field.
-probe.click(probe.qa('[role="tab"]')[0]);
+probe.click(probe.qa('.tabstrip [role="tab"]')[0]);
 await probe.wait(() => probe.exists(".new-thread textarea"), { label: "composer" });
 probe.q(".new-thread textarea").focus();
 out.inInput = probe.key("Alt+Meta+ArrowRight", probe.q(".new-thread textarea"));

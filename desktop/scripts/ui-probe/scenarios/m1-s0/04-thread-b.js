@@ -1,6 +1,6 @@
 // @timeout 30000
 // AC-T-01: a second thread gets its own tab; the New thread tab kept no draft of the first.
-probe.click(probe.qa('[role="tab"]')[0]);
+probe.click(probe.qa('.tabstrip [role="tab"]')[0]);
 await probe.wait(() => probe.exists(".new-thread textarea"), { label: "composer on the first tab" });
 const leftover = probe.q(".new-thread textarea").value;
 probe.type(".new-thread textarea", "probe thread B");

@@ -4,7 +4,7 @@ await probe.settle();
 const overflow = document.documentElement.scrollWidth > document.documentElement.clientWidth;
 const strip = probe.rect(".tabstrip");
 const toolbar = probe.rect(".lc-window > .toolbar");
-const active = probe.q('[role="tab"][aria-selected="true"]').getBoundingClientRect();
+const active = probe.q('.tabstrip [role="tab"][aria-selected="true"]').getBoundingClientRect();
 const list = probe.q(".tabstrip-list").getBoundingClientRect();
 return {
   inner: [innerWidth, innerHeight], strip, toolbar, railInWindow: probe.exists(".window-body > .rail"), overflow,

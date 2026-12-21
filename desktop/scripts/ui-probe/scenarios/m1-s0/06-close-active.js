@@ -2,7 +2,7 @@
 // AC-T-03, AC-T-06: closing the active tab focuses the most recently used one; the thread itself is untouched.
 const before = await probe.api.GetState();
 const a = before.sessions.find((s) => s.goal.startsWith("probe thread A"));
-const tabA = probe.qa('[role="tab"]').find((el) => el.getAttribute("aria-label").startsWith("probe thread A"));
+const tabA = probe.qa('.tabstrip [role="tab"]').find((el) => el.getAttribute("aria-label").startsWith("probe thread A"));
 probe.click(tabA.querySelector(".tab-close"));
 await probe.wait(() => probe.tabs().length === 2, { label: "tab closed" });
 await probe.settle();

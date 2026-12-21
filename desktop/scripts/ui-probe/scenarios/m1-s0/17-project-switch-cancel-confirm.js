@@ -15,7 +15,7 @@ probe.click(".project-button");
 const item = await probe.wait(() => probe.qa(".project-menu-item").find((el) => el.querySelector(".project-menu-name")?.textContent.trim() === other.split("/").pop()), { label: "second project" });
 probe.click(item);
 await probe.wait(dialog, { label: "confirmation again" });
-probe.click(dialog().querySelector(".btn-danger") || dialog().querySelectorAll(".btn")[1]);
+probe.click(dialog().querySelector(".btn-primary") || dialog().querySelectorAll(".btn")[1]);
 await probe.wait(async () => sameDir((await probe.api.GetState()).workspace, other), { timeout: 20000, label: "second project open" });
 await probe.wait(() => probe.tabs().length === 1, { label: "the second project's own tabs" });
 await probe.settle();

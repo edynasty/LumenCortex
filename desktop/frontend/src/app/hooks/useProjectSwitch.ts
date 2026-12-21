@@ -5,17 +5,19 @@ export type ProjectSwitchConfirm = { open: boolean; runs: number; proceed(): voi
 type Request = { kind: "pick" } | { kind: "open"; path: string };
 
 /**
- * Switching projects replaces the Core engine, and the previous project's running threads stop with
- * it. With runs active the switch waits for the user's confirmation; without runs it happens at once.
+ * Switching projects releases this window's attachment to the current project (DT-08 LIFE-01): its
+ * running threads keep going in the daemon and can be checked or stopped after switching back. With
+ * runs active the switch first says so and waits for the user's confirmation, and Cancel changes
+ * nothing; without runs it happens at once.
  *
  * Core's own count decides, read when the switch is asked for: the window hears of a run a round trip
- * after Core has it (StartAgent's reply, `run.started`), and a switch inside that gap stopped the run
+ * after Core has it (StartAgent's reply, `run.started`), and a switch inside that gap went ahead
  * without asking (M1-L09). The window's count stands in only when Core does not answer.
  *
- * Opening the project that is already open, under any spelling, is not a switch (WS-01, HB-D01): Core
- * keeps its engine and runs. Its canonical path is opened at once, without asking; an alias still asks
- * (only Core can tell it is the same project), and the per-window state is reset only when the project
- * Core answers with is another one. A failed open (null) switched nothing (HB-D10).
+ * Opening the project that is already open, under any spelling, is not a switch (WS-01, HB-D01): the
+ * daemon keeps its attachment and runs. Its canonical path is opened at once, without asking; an alias
+ * still asks (only Core can tell it is the same project), and the per-window state is reset only when
+ * the project Core answers with is another one. A failed open (null) switched nothing (HB-D10).
  */
 export function useProjectSwitch(input: {
   workspace: string;

@@ -1750,8 +1750,9 @@ test.describe("keymap, rail and project switch", () => {
     const runtime = page.locator(".project-menu-item").filter({ hasText: "runtime" }).first();
 
     await runtime.click();
-    const dialog = page.getByRole("dialog", { name: /Switching projects will stop 1 running/ });
+    const dialog = page.getByRole("dialog", { name: /1 thread\(s\) are still running in this project/ });
     await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText("They keep running in the background daemon");
     await dialog.getByRole("button", { name: "Cancel" }).click();
     await expect(dialog).toBeHidden();
     expect(await openCalls(page)).toBe(0);
@@ -1760,7 +1761,7 @@ test.describe("keymap, rail and project switch", () => {
     await page.locator(".project-button").click();
     await page.locator(".project-menu-item").filter({ hasText: "runtime" }).first().click();
     await expect(dialog).toBeVisible();
-    await dialog.getByRole("button", { name: "Stop and switch" }).click();
+    await dialog.getByRole("button", { name: "Keep running and switch" }).click();
     await expect(dialog).toBeHidden();
     await expect.poll(() => openCalls(page)).toBe(1);
   });

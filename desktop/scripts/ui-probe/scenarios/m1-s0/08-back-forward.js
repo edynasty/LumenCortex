@@ -15,7 +15,7 @@ probe.click(probe.qa(".toolbar-nav .icon-btn")[1]);
 await probe.wait(() => view() === 1, { label: "forward to changes" });
 const afterForward = { view: view(), nav: nav() };
 // The other thread's tab has no history of its own.
-const tabB = probe.qa('[role="tab"]').find((el) => el.getAttribute("aria-label").startsWith("probe thread B"));
+const tabB = probe.qa('.tabstrip [role="tab"]').find((el) => el.getAttribute("aria-label").startsWith("probe thread B"));
 probe.click(tabB);
 await probe.wait(() => probe.tabs().find((t) => t.selected)?.title.startsWith("probe thread B"), { label: "tab B" });
 const onB = { view: view(), nav: nav() };
