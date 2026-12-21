@@ -4,7 +4,7 @@ import { fill } from "../../lib/i18n/fill";
 import { TerminalTabs } from "../terminal/TerminalTabs";
 import { TerminalView } from "../terminal/TerminalView";
 import type { StartTerminal, TerminalCheckout } from "../terminal/types";
-import { MAX_TERMINALS, useTerminalInstances, type ExistingTerminal } from "../terminal/useTerminalInstances";
+import { MAX_TERMINALS, useTerminalInstances, type ExistingTerminal, type TerminalFocusGuard } from "../terminal/useTerminalInstances";
 import { Icon } from "../primitives/Icon";
 import { IconButton } from "../primitives/IconButton";
 
@@ -28,6 +28,8 @@ type Props = {
   /** Bumped when the person opens the panel: the shown terminal takes the keyboard. A workspace switch
    *  that reveals an already open panel does not bump it, so it does not steal focus. */
   focusRequest: number;
+  /** Checked when a `focusRequest` is carried out: the person may have put focus elsewhere meanwhile. */
+  focusGuard?: TerminalFocusGuard;
   /** Hides the panel; every shell keeps running. */
   onClose: () => void;
   /** The IDE panel's view tabs (module-4-debug DESIGN §3.12), in place of the "Terminal" title; the
@@ -40,12 +42,12 @@ type Props = {
 // first started with the panel. "+" adds a shell in the IDE's checkout; "New terminal" restarts the
 // shown one there. Closing (collapsing) the panel keeps every shell; closing a tab ends its shell; a
 // shell can only be ended by its tab while there are others, so the panel always has one.
-export default function TerminalPanel({ workspace, workspaceGeneration, workspaceOpen, managed, checkout, start, visible, focusRequest, onClose, title, labels }: Props) {
+export default function TerminalPanel({ workspace, workspaceGeneration, workspaceOpen, managed, checkout, start, visible, focusRequest, focusGuard, onClose, title, labels }: Props) {
   const terminals = useTerminalInstances({ workspace, generation: workspaceGeneration, open: workspaceOpen, managed }, { checkout, start });
   const { focusActive } = terminals;
 
   useEffect(() => {
-    if (focusRequest > 0) focusActive();
+    if (focusRequest > 0) focusActive(true);
   }, [focusRequest, focusActive]);
 
   if (!workspaceOpen) {
@@ -99,6 +101,7 @@ export default function TerminalPanel({ workspace, workspaceGeneration, workspac
           active={instance.key === terminals.active}
           visible={visible}
           focus={terminals.focus}
+          focusGuard={focusGuard}
           tabbed={tabbed}
           onUpdate={terminals.update}
           labels={labels}

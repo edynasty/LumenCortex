@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { bridge } from "../../lib/bridge";
 import type { StartTerminal, TerminalCheckout } from "./types";
 
@@ -31,8 +31,40 @@ export type TerminalUpdate = Partial<Pick<TerminalInstance, "status" | "exitCode
 
 export type ExistingTerminal = { id: string; checkout: TerminalCheckout };
 
-/** The instance that should take the keyboard; a new `tick` asks again. */
-export type TerminalFocus = { key: number; tick: number };
+/** The instance that should take the keyboard; a new `tick` asks again. `guarded`: asked from outside the
+ *  panel (it opened), so the view checks `mayTakeFocus` right before it takes the keyboard. */
+export type TerminalFocus = { key: number; tick: number; guarded?: boolean };
+
+/** Where focus was when the panel was last asked to take the keyboard, and whether a press outside the
+ *  panel has voided that request since. */
+export type TerminalFocusGuard = { current: { origin: Element | null; voided: boolean } };
+
+/** Kept by the panel's owner, in the eager chunk: re-read after each request's commit (a closing menu has
+ *  handed focus back to its button by then); any press outside `container` voids it until the next one. */
+export function useTerminalFocusGuard(request: number, container: RefObject<HTMLElement | null>): TerminalFocusGuard {
+  const guard = useRef<TerminalFocusGuard["current"]>({ origin: null, voided: false });
+  useEffect(() => {
+    guard.current = { origin: document.activeElement, voided: false };
+  }, [request]);
+  useEffect(() => {
+    const onPointerDown = (event: Event) => {
+      if (!(event.target instanceof Node && container.current?.contains(event.target))) guard.current.voided = true;
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    return () => document.removeEventListener("pointerdown", onPointerDown, true);
+  }, [container]);
+  return guard;
+}
+
+/** Read at the moment a view would take the keyboard: a guarded request goes ahead only while focus is
+ *  where it was asked from, nowhere, or already in this terminal, and never after a press elsewhere. */
+export function mayTakeFocus(focus: TerminalFocus, guard: TerminalFocusGuard | undefined, host: HTMLElement | null) {
+  if (!focus.guarded || !guard) return true;
+  const { origin, voided } = guard.current;
+  if (voided) return false;
+  const now = document.activeElement;
+  return now === null || now === document.body || now === origin || Boolean(host?.contains(now));
+}
 
 type Target = { checkout: TerminalCheckout; start: StartTerminal };
 /** What the terminals belong to: a change of any part is a new generation. */
@@ -113,8 +145,8 @@ export function useTerminalInstances(owner: TerminalOwner, target: Target) {
     }));
   }, []);
 
-  const focusActive = useCallback(() => {
-    setState((current) => ({ ...current, focus: { key: current.active, tick: current.focus.tick + 1 } }));
+  const focusActive = useCallback((guarded = false) => {
+    setState((current) => ({ ...current, focus: { key: current.active, tick: current.focus.tick + 1, guarded } }));
   }, []);
 
   /** A view reporting its shell; a tab already dropped (closed, or of an old generation) is ignored. */

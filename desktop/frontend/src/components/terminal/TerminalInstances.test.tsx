@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { useRef, type ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { copy } from "../../lib/i18n/app-copy";
 import { fill } from "../../lib/i18n/fill";
@@ -9,6 +10,8 @@ import type { TerminalOutput } from "../../lib/bridge";
 // addon sets from `size` (so a refit after a resize has something new to tell Core).
 type FakeTerminal = { type: (data: string) => void; focused: number; disposed: boolean; host: HTMLElement | null; data: Uint8Array[] };
 const terminals = vi.hoisted(() => [] as FakeTerminal[]);
+// Runs when a view opens its xterm: between the panel's mount and the focus it then carries out.
+const opened = vi.hoisted(() => ({ hook: undefined as (() => void) | undefined }));
 const size = vi.hoisted(() => ({ cols: 80, rows: 24 }));
 vi.mock("@xterm/xterm", () => ({
   Terminal: class {
@@ -25,6 +28,7 @@ vi.mock("@xterm/xterm", () => ({
     }
     open(host: HTMLElement) {
       this.fake.host = host;
+      opened.hook?.();
     }
     reset() {}
     write(data: Uint8Array | string, callback?: () => void) {
@@ -92,6 +96,7 @@ vi.mock("../../lib/bridge", () => ({
 
 import TerminalPanel from "../inspector/TerminalPanel";
 import TerminalDock from "./TerminalDock";
+import { useTerminalFocusGuard } from "./useTerminalInstances";
 
 const labels = copy.en;
 const project = { key: "", name: "Project checkout", path: "/repo" };
@@ -144,6 +149,7 @@ describe("TerminalPanel with several terminals", () => {
     size.rows = 24;
     for (const mock of [mocks.terminalWrite, mocks.terminalClose, mocks.terminalResize, mocks.attach, mocks.detach]) mock.mockReset().mockResolvedValue(undefined);
     mocks.list.mockReset();
+    opened.hook = undefined;
   });
   afterEach(() => {
     vi.restoreAllMocks();
@@ -210,6 +216,77 @@ describe("TerminalPanel with several terminals", () => {
     expect(mocks.terminalWrite).not.toHaveBeenCalled();
     await act(async () => attached.resolve());
     expect(mocks.terminalWrite.mock.calls).toEqual([["managed-early", "t"], ["managed-early", "ouch"]]);
+  });
+  describe("a focus request from outside the panel (it opened)", () => {
+    // The panel's owner as WorkspacePanel keeps it: the guard re-read on each request, voided by a press outside.
+    function Owner({ request, ...props }: ComponentProps<typeof TerminalDock> & { request: number }) {
+      const container = useRef<HTMLDivElement>(null);
+      const focusGuard = useTerminalFocusGuard(request, container);
+      return <div ref={container}><TerminalDock {...props} focusRequest={request} focusGuard={focusGuard} /></div>;
+    }
+    let elsewhere: HTMLButtonElement;
+    beforeEach(() => {
+      elsewhere = document.body.appendChild(document.createElement("button"));
+    });
+    afterEach(() => elsewhere.remove());
+    const owner = (generation: number, request: number) => <Owner {...panel(counter(), "/repo", generation).props} request={request} />;
+
+    it("takes the keyboard when focus stayed where it was asked from", async () => {
+      mocks.list.mockResolvedValue(null);
+      render(owner(9, 1));
+      await act(async () => undefined);
+      expect(terminals[0].focused).toBe(1);
+    });
+    it("is dropped when focus moved while the terminal list was loading (window 1)", async () => {
+      const listed = Promise.withResolvers<null>();
+      mocks.list.mockReturnValueOnce(listed.promise);
+      const view = render(owner(10, 1));
+      await act(async () => undefined);
+      act(() => elsewhere.focus());
+      await act(async () => listed.resolve(null));
+      expect(terminals[0].focused).toBe(0);
+      expect(document.activeElement).toBe(elsewhere);
+      view.rerender(owner(10, 2));
+      await act(async () => undefined);
+      expect(terminals[0].focused).toBe(1);
+    });
+    it("is dropped when focus moves after the list arrived but before the view takes the keyboard (window 2)", async () => {
+      mocks.list.mockResolvedValue(null);
+      opened.hook = () => elsewhere.focus();
+      const view = render(owner(11, 1));
+      await act(async () => undefined);
+      expect(terminals).toHaveLength(1);
+      expect(terminals[0].focused).toBe(0);
+      expect(document.activeElement).toBe(elsewhere);
+      // The panel opened again: a new request takes the keyboard.
+      view.rerender(owner(11, 2));
+      await act(async () => undefined);
+      expect(terminals[0].focused).toBe(1);
+    });
+    it("is dropped after a press outside the panel, even with focus left where it was", async () => {
+      mocks.list.mockResolvedValue(null);
+      opened.hook = () => fireEvent.pointerDown(elsewhere);
+      const view = render(owner(12, 1));
+      await act(async () => undefined);
+      expect(terminals[0].focused).toBe(0);
+      view.rerender(owner(12, 2));
+      await act(async () => undefined);
+      expect(terminals[0].focused).toBe(1);
+    });
+    it("never holds back what the person does inside the panel: a new tab and a chosen tab take the keyboard", async () => {
+      mocks.list.mockResolvedValue(null);
+      opened.hook = () => fireEvent.pointerDown(elsewhere);
+      render(owner(13, 1));
+      await act(async () => undefined);
+      expect(terminals[0].focused).toBe(0);
+      opened.hook = undefined;
+      fireEvent.pointerDown(addButton());
+      await add();
+      expect(terminals[1].focused).toBe(1);
+      fireEvent.pointerDown(tabs()[0]);
+      await act(async () => tabs()[0].click());
+      expect(terminals[0].focused).toBe(1);
+    });
   });
   it("adds terminals in the IDE's checkout as tabs, and the new one takes the keyboard", async () => {
     const start = counter();

@@ -4,10 +4,11 @@
  * shown and is hidden while the other is in front, so a running shell and an unsent expression survive
  * a view or workspace switch.
  */
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useRef } from "react";
 import { DebugConsole } from "../components/ide/debug/DebugConsole";
 import type { IdeDebug } from "../components/ide/debug/useIdeDebug";
 import type { StartTerminal, TerminalCheckout } from "../components/terminal/types";
+import { useTerminalFocusGuard } from "../components/terminal/useTerminalInstances";
 import type { AppCopy } from "../lib/i18n/app-copy";
 import type { WorkbenchMode } from "../workbench/store/types";
 import type { PanelDock, PanelView } from "./hooks/usePanelDock";
@@ -57,10 +58,12 @@ export function WorkspacePanel({ mode, panel, workspace, workspaceGeneration, ch
   const tabs = ide ? <PanelTabs shown={panel.shown} onShow={panel.show} labels={labels} /> : undefined;
   const terminalShown = panel.shown === "terminal";
   const close = () => panel.setOpen(false);
+  const terminalView = useRef<HTMLDivElement>(null);
+  const focusGuard = useTerminalFocusGuard(panel.terminalFocus, terminalView);
   return (
     <>
       {panel.terminalMounted ? (
-        <div className="panel-view" id={viewId("terminal")} role={ide ? "tabpanel" : undefined} aria-label={ide ? labels.terminal : undefined} hidden={!terminalShown}>
+        <div ref={terminalView} className="panel-view" id={viewId("terminal")} role={ide ? "tabpanel" : undefined} aria-label={ide ? labels.terminal : undefined} hidden={!terminalShown}>
           <Suspense fallback={<p className="tp-pane-muted files-note">{labels.terminalStarting}</p>}>
             <TerminalDock
               workspace={workspace}
@@ -70,6 +73,7 @@ export function WorkspacePanel({ mode, panel, workspace, workspaceGeneration, ch
               start={startTerminal}
               visible={panel.open && terminalShown}
               focusRequest={panel.terminalFocus}
+              focusGuard={focusGuard}
               onClose={close}
               title={tabs}
               labels={labels}

@@ -5,7 +5,7 @@ import { bridge, onTerminalExit, onTerminalOutput } from "../../lib/bridge";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import { fill } from "../../lib/i18n/fill";
 import { ManagedTerminalView } from "./ManagedTerminalView";
-import type { TerminalFocus, TerminalInstance, TerminalUpdate } from "./useTerminalInstances";
+import { mayTakeFocus, type TerminalFocus, type TerminalFocusGuard, type TerminalInstance, type TerminalUpdate } from "./useTerminalInstances";
 import { decodeBase64, openXterm } from "./xterm-setup";
 
 export type TerminalViewProps = {
@@ -15,6 +15,7 @@ export type TerminalViewProps = {
   /** The panel is shown. */
   visible: boolean;
   focus: TerminalFocus;
+  focusGuard?: TerminalFocusGuard;
   /** There are tabs to label this view (more than one terminal). */
   tabbed: boolean;
   onUpdate: (key: number, patch: TerminalUpdate) => void;
@@ -29,7 +30,7 @@ export function TerminalView(props: TerminalViewProps) {
 // Go side). "New terminal" restarts it in place (`instance.restart`); unmounting it - closing its tab,
 // or a workspace switch dropping its generation - closes its shell, and a shell that only starts after
 // that is closed as soon as Core answers.
-function EmbeddedTerminalView({ instance, active, visible, focus, tabbed, onUpdate, labels }: TerminalViewProps) {
+function EmbeddedTerminalView({ instance, active, visible, focus, focusGuard, tabbed, onUpdate, labels }: TerminalViewProps) {
   const { key } = instance;
   const hostRef = useRef<HTMLDivElement>(null);
   const terminalRef = useRef<Terminal | null>(null);
@@ -170,8 +171,8 @@ function EmbeddedTerminalView({ instance, active, visible, focus, tabbed, onUpda
 
   // A focus request names a tab; a workspace switch that only reveals the panel makes none.
   useEffect(() => {
-    if (focus.tick > 0 && focus.key === key && latestRef.current.visible) terminalRef.current?.focus();
-  }, [focus, key]);
+    if (focus.tick > 0 && focus.key === key && latestRef.current.visible && mayTakeFocus(focus, focusGuard, hostRef.current)) terminalRef.current?.focus();
+  }, [focus, key, focusGuard]);
 
   const { status } = instance;
   return (

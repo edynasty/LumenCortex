@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { bridge, onManagedTerminalExit, onManagedTerminalOutput } from "../../lib/bridge";
 import { fill } from "../../lib/i18n/fill";
 import type { TerminalViewProps } from "./TerminalView";
+import { mayTakeFocus } from "./useTerminalInstances";
 import { decodeBase64, openXterm } from "./xterm-setup";
 
 // An observer resumes the last bytes this window rendered for the exact Host reference. A new
@@ -16,7 +17,7 @@ function rememberOffset(id: string, offset: string) {
   if (offsets.size > 128) offsets.delete(offsets.keys().next().value!);
 }
 
-export function ManagedTerminalView({ instance, active, visible, focus, tabbed, onUpdate, labels }: TerminalViewProps) {
+export function ManagedTerminalView({ instance, active, visible, focus, focusGuard, tabbed, onUpdate, labels }: TerminalViewProps) {
   const { key, managedGeneration, status } = instance;
   const hostRef = useRef<HTMLDivElement>(null);
   const latest = useRef({ instance, active, visible, onUpdate });
@@ -195,8 +196,8 @@ export function ManagedTerminalView({ instance, active, visible, focus, tabbed, 
   }, [shown]);
 
   useEffect(() => {
-    if (focus.tick > 0 && focus.key === key && latest.current.visible) focusRef.current?.();
-  }, [focus, key]);
+    if (focus.tick > 0 && focus.key === key && latest.current.visible && mayTakeFocus(focus, focusGuard, hostRef.current)) focusRef.current?.();
+  }, [focus, key, focusGuard]);
 
   const reconnect = () => {
     setDisconnected("");
