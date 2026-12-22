@@ -7,9 +7,14 @@ Every stage below is implemented by a script in
 `scripts/`; the tag-triggered GitHub workflow calls the same scripts, so CI and local runs cannot
 drift apart.
 
-**Local builds and candidates remain ad-hoc and not notarized.** Public packaging requires a
-protected Mac, Developer ID Application signing and fresh Apple tickets. Engineering fixtures
-are not proof of Apple acceptance. The real credential-backed qualification remains pending.
+**Local builds and candidates are always ad-hoc and not notarized.** `--mode release` has two
+signing paths:
+
+- `--signing developer-id` (the script default): a protected Mac, Developer ID Application signing
+  and fresh Apple tickets (sections 3 and 4). The real credential-backed qualification is still
+  pending; engineering fixtures are not proof of Apple acceptance.
+- `--signing ad-hoc` (`OD-NEW-05`): an unnotarized ad-hoc Universal release. This is what the
+  `desktop/vX.Y.Z` tag workflow (`desktop-release.yml`) publishes today.
 
 ## Artifact types
 
@@ -40,7 +45,8 @@ Change it only with:
 scripts/bump-version.sh 0.2.0     # edits wails.json and prints the follow-up steps
 ```
 
-A release tag must be exactly `v` + `productVersion`; `scripts/release-check.sh` fails otherwise,
+A Desktop release tag must be exactly `desktop/v` + `productVersion` (the root Core module is
+released first, as `v` + the same version); `scripts/release-check.sh` fails otherwise,
 and `scripts/verify-macos-bundle.sh` fails when the binary and Info.plist disagree.
 
 ### Binary diagnostics
@@ -168,7 +174,8 @@ It then runs `go build ./...`, `go vet ./...`, `go test -count=1 ./...`, `npx ts
 
 ## 3. Developer ID signing
 
-Only the protected public workflow uses signing credentials. On a dedicated, disposable Apple Silicon
+This section and section 4 apply to `--signing developer-id` only. No committed workflow uses
+signing credentials today; a Developer ID release needs the protected setup below. On a dedicated, disposable Apple Silicon
 Mac with a trusted toolchain (full current Xcode, macOS 14+), the operator must pre-provision an
 unlocked signing keychain with a valid **Developer ID Application** identity and a notarytool
 keychain profile for the same team. Use a constrained runner account, a clean tool PATH and tightly
@@ -181,7 +188,7 @@ Set only these selectors on the runner or in the protected `macos-release` envir
 - `LCX_TEAM_ID`: ten uppercase alphanumeric characters.
 - `LCX_NOTARY_PROFILE`: non-secret local keychain alias (letters, digits, underscore, dot, hyphen).
 
-The tag workflow requires protected stable tags and an approval-gated release environment. Restrict
+A Developer ID tag workflow requires protected stable tags and an approval-gated release environment. Restrict
 the `lcx-macos-release` runner group to the trusted release workflow, never pull requests or
 untrusted refs. Use the `lcx-release` label only there. Do not provision it unless this isolation
 is enforced and the tag, build dependencies and release actions have been reviewed.
@@ -228,28 +235,30 @@ not satisfy this requirement or authorize a tag, signing, submission or publicat
 
 Order is fixed: **Core first, Desktop second.**
 
-1. **Core**: finish the change, run `scripts/release-check.sh --mode local` from
+1. **Core** (root module, tag `v<productVersion>`): finish the change, run `scripts/release-check.sh --mode local` from
    the repository root, commit, create the annotated tag `vX.Y.Z` on that commit (check first that
    `git tag -l vX.Y.Z` and `git ls-remote --tags origin vX.Y.Z` are both empty), then run
    `scripts/release-check.sh --mode release`. The tag must agree with the numeric core of
    `runtime.GoRuntimePreviewVersion` (for example `0.1.0-preview` ↔ `v0.1.0`).
-2. **Desktop pin**: publish and verify the approved Core tag first. Pin precisely that same stable
+2. **Desktop pin** (`desktop/` submodule): publish and verify the approved Core tag first. Pin precisely that same stable
    version in `go.mod` and `go.sum`, without a workspace override or replacement. Use
    `scripts/bump-version.sh` for Desktop. Review and commit the pin and version change only when
-   separately authorized.
+   separately authorized. `scripts/verify-core-dev-pin.sh` accepts this locked state when the pin,
+   `productVersion` and a local `vX.Y.Z` tag agree. Restore the development `replace` in a later commit.
 3. **Desktop tag**: check that `desktop/vX.Y.Z` does not exist locally or on `origin`, then create the
    annotated tag on the pin commit. Never move or recreate an existing tag; a fix is a new version.
 4. **Build** (separately authorized only): `scripts/release-candidate.sh --mode release --arch universal`.
    On a clean tagged checkout this runs the full preflight and builds the exact commit into
-   `build/releases/X.Y.Z/`. This command uses the signing key and **submits artifacts to Apple**.
+   `build/releases/X.Y.Z/`. The default `--signing developer-id` uses the signing key and
+   **submits artifacts to Apple**; add `--signing ad-hoc` for the unnotarized `OD-NEW-05` path.
 5. **Record**: write the commit, tags, artifact paths and SHA-256 values in a report.
 6. **Publish** (owner): after the approved Core publication, push the Desktop commit and tag. The
    `macOS release` workflow re-runs the check against the published Core module, builds the
-   isolated universal artifacts and attaches DMG, ZIP, `SHA256SUMS`, `manifest.json` and
+   isolated ad-hoc universal artifacts and attaches DMG, ZIP, `SHA256SUMS`, `manifest.json` and
    `RELEASE_NOTES.md` to the GitHub Release. Download them and verify `SHA256SUMS` before calling
    the release delivered.
 
-Core and Desktop remain separate Git repositories with separate tags; for unified public releases
+Core and Desktop are separate Go modules in one repository with separate tags; for unified public releases
 (including `v0.3.0`), Desktop `desktop/vX.Y.Z` must pin the matching published stable Core tag `vX.Y.Z`.
 Whether future independent Desktop patch releases (for example Desktop `desktop/v0.3.1` over Core `v0.3.0`)
 should be allowed is an open future product-policy question requiring an explicit owner decision.
@@ -283,5 +292,7 @@ Never tag a dirty tree, and never create or push tags without owner authorizatio
 - [ ] `scripts/release-candidate.sh --mode release --arch universal` produced DMG, ZIP, `SHA256SUMS`,
       `manifest.json`, `RELEASE_NOTES.md`.
 - [ ] Launch check and all bundle/DMG/ZIP verifications passed.
-- [ ] Genuine signing, Apple receipt linkage and staple validation recorded; both downloads verified.
+- [ ] `developer-id` only: genuine signing, Apple receipt linkage and staple validation recorded.
+- [ ] `ad-hoc` only: manifest records `signing: "ad-hoc"`, `notarized: false`.
+- [ ] Both downloads verified.
 - [ ] Tag pushed; CI artifacts downloaded and checksums verified.

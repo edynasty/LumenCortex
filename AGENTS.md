@@ -45,7 +45,7 @@ CGO_ENABLED=1 go vet ./... && CGO_ENABLED=1 go build ./...
 | Workflow | 触发 | 职责 |
 |---|---|---|
 | `go-runtime.yml` | push/PR 到 `main`（忽略纯文档/`bench/`） | 根模块 test、vet、build、Linux shell 归属 `-race`；Windows 进程检查仅手动 |
-| `desktop-ci.yml` | `desktop/`、Host/runtime 相关路径、`go.*` | frontend、visual-qa、backend（真实 `lcx-go`）、macOS universal 构建 |
+| `desktop-ci.yml` | `desktop/`、Host/runtime 相关路径、`go.*`（纯 `*.md` 改动除外） | frontend、visual-qa、backend（真实 `lcx-go`）、macOS universal 构建 |
 | `release.yml` | tag `vX.Y.Z` | `scripts/release-check.sh --mode release` 后发布 Core |
 | `desktop-release.yml` | tag `desktop/vX.Y.Z` | ad-hoc 签名 Universal 包并发布 Desktop |
 
@@ -56,6 +56,6 @@ Tag 与 Release 须 Owner 单独授权；不移动、不重建已有 Tag。
 1. **Core**：版本号与 `runtime.GoRuntimePreviewVersion` 的数字部分一致；`scripts/release-check.sh --mode local` → 提交 → 打 `vX.Y.Z` → `--mode release` → 推送 tag。
 2. **Desktop 锁版**：确认 Core tag 已发布；在 `desktop/` 执行 `go mod edit -dropreplace=github.com/edynasty/LumenCortex`，`require` 精确锁到同一 `vX.Y.Z`（无 pseudo-version），`scripts/bump-version.sh X.Y.Z`，提交。
 3. **Desktop tag**：在锁版提交上打 `desktop/vX.Y.Z` 并推送。
-4. **恢复开发态**：后续提交加回 `replace ... => ../`。锁版提交会让 `scripts/verify-core-dev-pin.sh`（Desktop CI）失败，推 `main` 时须与恢复提交一起推，让 `main` 头部保持开发态。
+4. **恢复开发态**：后续提交加回 `replace ... => ../`。`scripts/verify-core-dev-pin.sh` 同时接受开发态和锁版态（稳定 `vX.Y.Z` = `productVersion` 且本仓有该 tag），锁版提交可单独推送。
 
 细节见 [desktop/docs/release-process.md](desktop/docs/release-process.md)。
