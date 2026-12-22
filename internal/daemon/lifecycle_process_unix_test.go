@@ -98,7 +98,9 @@ func TestFIHelperDaemonProcess(t *testing.T) {
 		}()
 	}
 
-	// Emit readiness JSON on stdout.
+	// The parent may send SIGTERM as soon as it reads FI_READY.
+	sigCh := make(chan os.Signal, 2)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 	ready := map[string]any{
 		"pid":              os.Getpid(),
 		"socketPath":       d.Endpoint().SocketPath,
@@ -107,8 +109,6 @@ func TestFIHelperDaemonProcess(t *testing.T) {
 	b, _ := json.Marshal(ready)
 	fmt.Printf("FI_READY:%s\n", string(b))
 
-	sigCh := make(chan os.Signal, 2)
-	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 	select {
 	case <-sigCh:
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
