@@ -181,20 +181,14 @@ type openAIDetails struct {
 func (d *openAIDetails) UnmarshalJSON(raw []byte) error {
 	trimmed := bytes.TrimSpace(raw)
 	if bytes.Equal(trimmed, []byte("null")) {
-		d.Cached = counter{state: 'n'}
-		return nil
+		return d.Cached.UnmarshalJSON(trimmed)
 	}
-	if len(trimmed) == 0 || trimmed[0] != '{' {
-		d.Cached = counter{state: '?'}
-		return nil
-	}
+	// Decode in place so duplicate detail objects obey the same sticky
+	// invalid/conflict rules as duplicate counters in a single object.
 	type details openAIDetails
-	var parsed details
-	if err := json.Unmarshal(trimmed, &parsed); err != nil {
+	if err := json.Unmarshal(trimmed, (*details)(d)); err != nil {
 		d.Cached = counter{state: '?'}
-		return nil
 	}
-	*d = openAIDetails(parsed)
 	return nil
 }
 
@@ -205,20 +199,12 @@ type openAICompletionDetails struct {
 func (d *openAICompletionDetails) UnmarshalJSON(raw []byte) error {
 	trimmed := bytes.TrimSpace(raw)
 	if bytes.Equal(trimmed, []byte("null")) {
-		d.Reasoning = counter{state: 'n'}
-		return nil
-	}
-	if len(trimmed) == 0 || trimmed[0] != '{' {
-		d.Reasoning = counter{state: '?'}
-		return nil
+		return d.Reasoning.UnmarshalJSON(trimmed)
 	}
 	type details openAICompletionDetails
-	var parsed details
-	if err := json.Unmarshal(trimmed, &parsed); err != nil {
+	if err := json.Unmarshal(trimmed, (*details)(d)); err != nil {
 		d.Reasoning = counter{state: '?'}
-		return nil
 	}
-	*d = openAICompletionDetails(parsed)
 	return nil
 }
 

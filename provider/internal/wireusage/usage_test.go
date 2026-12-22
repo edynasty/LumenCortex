@@ -113,6 +113,31 @@ func TestCacheUsageMalformedOpenAIDetailsPreserveResponseDecode(t *testing.T) {
 	}
 }
 
+func TestOpenAIDuplicateDetailCounters(t *testing.T) {
+	for _, fields := range []string{
+		`"prompt_tokens_details":false,"prompt_tokens_details":{"cached_tokens":4}`,
+		`"prompt_tokens_details":{"cached_tokens":-1},"prompt_tokens_details":null`,
+		`"prompt_tokens_details":{"cached_tokens":1},"prompt_tokens_details":{"cached_tokens":4}`,
+	} {
+		var u OpenAI
+		if err := json.Unmarshal([]byte(`{"prompt_tokens":10,"completion_tokens":3,`+fields+`}`), &u); err != nil {
+			t.Fatal(err)
+		}
+		got := u.Summary()
+		if got.Usage.TotalTokens != 13 || got.Usage.InputUsage.Read.Invalid != 1 || !slices.Contains(got.Diagnostics, protocol.DiagnosticInvalidCacheCounters) {
+			t.Fatalf("%s: masked invalid cache usage: %+v", fields, got)
+		}
+	}
+	var u OpenAI
+	if err := json.Unmarshal([]byte(`{"prompt_tokens_details":{"cached_tokens":4},"prompt_tokens_details":{"cached_tokens":4},"completion_tokens_details":false,"completion_tokens_details":{"reasoning_tokens":1}}`), &u); err != nil {
+		t.Fatal(err)
+	}
+	got := u.Summary()
+	if got.Usage.InputUsage.Read.Tokens != 4 || got.Usage.OutputUsage == nil || got.Usage.OutputUsage.Reasoning.Invalid != 1 || !slices.Contains(got.Diagnostics, protocol.DiagnosticInvalidReasoningTokens) {
+		t.Fatalf("duplicate detail validity crossed counter boundaries: %+v", got)
+	}
+}
+
 func TestWireUsageNullClobberStickyInvalidAndSnapshots(t *testing.T) {
 	t.Run("ANT-01_cumulative_output_not_summed", func(t *testing.T) {
 		var u, delta Anthropic

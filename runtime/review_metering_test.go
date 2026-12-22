@@ -399,6 +399,12 @@ func TestAgentRuntimeProviderTelemetryE2E(t *testing.T) {
 				wantKind: agent.KindBudgetCost,
 			},
 			{
+				name:     "token_budget_blocks_after_duplicate_cache_details",
+				usage:    `{"prompt_tokens":80,"completion_tokens":1,"total_tokens":81,"prompt_tokens_details":false,"prompt_tokens_details":{"cached_tokens":40}}`,
+				budget:   config.Budget{TokenBudget: 100_000},
+				wantKind: agent.KindBudgetTokens,
+			},
+			{
 				name:     "token_budget_blocks_after_anomalous_80_1_140",
 				usage:    `{"prompt_tokens":80,"completion_tokens":1,"total_tokens":140}`,
 				budget:   config.Budget{TokenBudget: 100_000},
