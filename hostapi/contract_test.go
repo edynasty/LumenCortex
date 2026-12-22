@@ -613,6 +613,9 @@ func generateSchema(minor int) map[string]any {
 					if minor < 4 && isV14Field(name, jname) {
 						continue
 					}
+					if minor < 8 && name == "RecoveryPlanEntry" && jname == "worktreeDigest" {
+						continue
+					}
 					props[jname] = define(f.Type)
 					if minor >= 7 && requests[name] && v17DTOs[name] {
 						v17Constraints(name, jname, props[jname].(map[string]any))
@@ -633,7 +636,7 @@ func generateSchema(minor int) map[string]any {
 							switch jname {
 							case "runEpoch", "resultEpoch":
 								props[jname] = map[string]any{"type": "string", "pattern": "^[1-9][0-9]{0,18}$"}
-							case "subjectRevision", "expectedEvidenceDigest", "confirmWorktreeDigest", "evidenceDigest":
+							case "subjectRevision", "expectedEvidenceDigest", "confirmWorktreeDigest", "evidenceDigest", "worktreeDigest":
 								props[jname] = map[string]any{"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}
 							case "parentId", "runId", "executionId", "recordId", "inspectionId", "requestId":
 								props[jname] = map[string]any{"type": "string", "pattern": "^[A-Za-z0-9._:-]{1,128}$"}

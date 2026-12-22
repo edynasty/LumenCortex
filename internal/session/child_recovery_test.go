@@ -336,3 +336,34 @@ func TestChildRecoveryReviewIsNotAReplayGrant(t *testing.T) {
 		t.Fatalf("reclassified %d historical effects", 2-n)
 	}
 }
+
+func TestRecoveryPlanWorktreeDigestBelongsToTheCurrentRun(t *testing.T) {
+	s, c := recoveryTree(t, config.Budget{}, nil)
+	digest := "sha256:" + strings.Repeat("a", 64)
+	planned := func() string {
+		t.Helper()
+		plan, err := s.NativeChildRecoveryPlan(context.Background(), c.ParentID, "")
+		if err != nil || len(plan) != 1 || plan[0].Subject == nil {
+			t.Fatalf("plan: %+v %v", plan, err)
+		}
+		return plan[0].WorktreeDigest
+	}
+	if got := planned(); got != "" {
+		t.Fatalf("a child without a worktree has digest %q", got)
+	}
+	for _, tc := range []struct {
+		name, run, digest string
+		epoch             int64
+		want              string
+	}{
+		{"current", c.RunID, digest, c.Epoch, digest},
+		{"earlier run", "before", digest, c.Epoch, ""},
+		{"earlier epoch", c.RunID, digest, c.Epoch - 1, ""},
+		{"malformed", c.RunID, "/private/path", c.Epoch, ""},
+	} {
+		recSQL(t, s, fmt.Sprintf(`UPDATE sessions SET metadata_json=json_set(metadata_json,'$.subagent.worktreeWitness',json_object('runId','%s','epoch',%d,'digest','%s')) WHERE id='child'`, tc.run, tc.epoch, tc.digest))
+		if got := planned(); got != tc.want {
+			t.Errorf("%s sample: digest %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}

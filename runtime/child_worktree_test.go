@@ -75,6 +75,10 @@ func TestNativeChildWorktreeDriftColdReopen(t *testing.T) {
 	if witness.RunID != c.RunID || witness.Epoch != c.Epoch || len(witness.Digest) != 71 || strings.Contains(string(original.Metadata), "owned by worker") {
 		t.Fatalf("invalid body-free witness %+v", witness)
 	}
+	plan, err := e.NativeChildRecoveryPlan(ctx, c.ParentID, "")
+	if err != nil || len(plan) != 1 || plan[0].WorktreeDigest != witness.Digest {
+		t.Fatalf("recovery plan does not carry the recorded worktree digest %s: %+v %v", witness.Digest, plan, err)
+	}
 	// Neither arbitrary Host metadata nor an agent task-state write owns the protected sample.
 	if err := e.store.SetHostMetadataKey(ctx, c.ChildID, "subagent", json.RawMessage(`{"worktreeWitness":null}`)); !errors.Is(err, session.ErrCoreMetadataKey) {
 		t.Fatalf("host overwrite: %v", err)

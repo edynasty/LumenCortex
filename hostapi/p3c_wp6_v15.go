@@ -190,6 +190,10 @@ type RecoveryPlanEntry struct {
 	Reason                   string           `json:"reason"`
 	FaultRecoveriesRemaining *int             `json:"faultRecoveriesRemaining,omitempty"`
 	Withdrawn                bool             `json:"withdrawn,omitempty"`
+	// WorktreeDigest (1.8) is the last checkout state Core recorded for the subject's run. It is absent
+	// when the child has no worktree or no sample of that run. It is not a confirmWorktreeDigest: only
+	// the currentDigest of a worktree_confirmation_required refusal is.
+	WorktreeDigest string `json:"worktreeDigest,omitempty"`
 }
 
 type RecoveryChildEffectsRequest struct {

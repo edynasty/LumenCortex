@@ -35,6 +35,9 @@ func capabilityAvailableAt(name string, minor int) bool {
 // current result must be stored before projection so later replay can use the caller's version.
 // For an attached IPC envelope receipt, pass MethodCommandReceipt as the method.
 func ProjectResponse(minor int, method string, raw json.RawMessage) (json.RawMessage, error) {
+	if minor < 8 && method == hostapi.MethodRecoveryChildPlan && len(raw) != 0 {
+		return projectSliceFields(raw, "entries", "worktreeDigest")
+	}
 	if minor >= 4 || len(raw) == 0 {
 		return raw, nil
 	}

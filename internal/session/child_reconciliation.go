@@ -177,6 +177,9 @@ func (s *Store) checkNativeChildRevision(ctx context.Context, q rowQuerier, pare
 type NativeChildRecoveryPlanEntry struct {
 	ParentRecoveryPlanEntry
 	Subject *NativeChildSubject
+	// WorktreeDigest is the last checkout sample Core took for Subject's run and epoch, empty when it
+	// took none. It is an observation: unlike ChildWorktreeDrift.CurrentDigest it confirms nothing.
+	WorktreeDigest string
 }
 
 func (s *Store) NativeChildRecoveryPlan(ctx context.Context, parent, after string) ([]NativeChildRecoveryPlanEntry, error) {
@@ -196,19 +199,19 @@ func (s *Store) NativeChildRecoveryPlan(ctx context.Context, parent, after strin
 	} else if fenced {
 		return nil, ErrFenced
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT r.child_session_id,r.kind,s.status,s.run_epoch,s.current_run_id,COALESCE(json_extract(s.error_json,'$.kind'),''),COALESCE(json_extract(s.error_json,'$.endCause'),'') FROM session_relations r JOIN sessions s ON s.id=r.child_session_id WHERE r.parent_session_id=? AND r.child_session_id>? AND r.kind IN ('subagent','execution') ORDER BY r.child_session_id LIMIT 16`, parent, after)
+	rows, err := tx.QueryContext(ctx, `SELECT r.child_session_id,r.kind,s.status,s.run_epoch,s.current_run_id,COALESCE(json_extract(s.error_json,'$.kind'),''),COALESCE(json_extract(s.error_json,'$.endCause'),''),`+currentWorktreeWitness+` FROM session_relations r JOIN sessions s ON s.id=r.child_session_id WHERE r.parent_session_id=? AND r.child_session_id>? AND r.kind IN ('subagent','execution') ORDER BY r.child_session_id LIMIT 16`, parent, after)
 	if err != nil {
 		return nil, err
 	}
 	type item struct {
 		ParentRecoveryPlanEntry
-		run, kind, stop string
+		run, kind, stop, worktree string
 	}
 	var page [16]item
 	n := 0
 	for rows.Next() {
 		p := &page[n]
-		if err = rows.Scan(&p.SessionID, &p.Kind, &p.Status, &p.Epoch, &p.run, &p.kind, &p.stop); err != nil {
+		if err = rows.Scan(&p.SessionID, &p.Kind, &p.Status, &p.Epoch, &p.run, &p.kind, &p.stop, &p.worktree); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -267,6 +270,9 @@ func (s *Store) NativeChildRecoveryPlan(ctx context.Context, parent, after strin
 					return nil, err
 				}
 				view.Subject = &subject
+				if digestRE.MatchString(p.worktree) {
+					view.WorktreeDigest = p.worktree
+				}
 			} else if !errors.Is(err, ErrFenced) && !errors.Is(err, ErrChildLaunchContract) && !errors.Is(err, ErrNotFound) && !errors.Is(err, sql.ErrNoRows) {
 				return nil, err
 			}

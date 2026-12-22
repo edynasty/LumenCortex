@@ -2,6 +2,7 @@ package host
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/edynasty/LumenCortex/hostapi"
@@ -77,5 +78,28 @@ func TestDaemonDrainResultProjectsWorkspaceRevisionPerMinor(t *testing.T) {
 	}
 	if string(canonical) != stored {
 		t.Fatalf("projection mutated the canonical result: %s", canonical)
+	}
+}
+
+func TestRecoveryPlanWorktreeDigestProjection(t *testing.T) {
+	canonical := mustJSON(t, hostapi.RecoveryChildPlanResult{Entries: []hostapi.RecoveryPlanEntry{
+		{ChildID: "worktree", Reason: "candidate", WorktreeDigest: "sha256:" + strings.Repeat("a", 64)},
+		{ChildID: "local", Reason: "not_interrupted"},
+	}, Next: "next"})
+	if strings.Count(string(canonical), "worktreeDigest") != 1 {
+		t.Fatalf("a child without a digest must omit the field: %s", canonical)
+	}
+	for minor := 5; minor <= 8; minor++ {
+		raw, err := ProjectResponse(minor, hostapi.MethodRecoveryChildPlan, canonical)
+		if err != nil {
+			t.Fatalf("1.%d: %v", minor, err)
+		}
+		var got hostapi.RecoveryChildPlanResult
+		if err := json.Unmarshal(raw, &got); err != nil || len(got.Entries) != 2 || got.Entries[0].ChildID != "worktree" || got.Entries[0].Reason != "candidate" || got.Next != "next" {
+			t.Fatalf("1.%d lost plan fields: %s %v", minor, raw, err)
+		}
+		if has := strings.Contains(string(raw), "worktreeDigest"); has != (minor >= 8) {
+			t.Errorf("1.%d worktreeDigest present = %v: %s", minor, has, raw)
+		}
 	}
 }

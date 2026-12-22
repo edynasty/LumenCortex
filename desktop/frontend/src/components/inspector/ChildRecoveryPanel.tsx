@@ -126,6 +126,7 @@ function RecoveryReadout({ generation, parentId, childId, labels }: Props) {
       {plan?.faultRecoveriesRemaining !== undefined && (
         <p className="tp-pane-muted">{labels.faultRemaining}: {plan.faultRecoveriesRemaining}</p>
       )}
+      {plan?.worktreeDigest && <p className="tp-pane-muted">{labels.worktreeDigestLabel}: <code>{plan.worktreeDigest}</code></p>}
       <RecoveryActions capabilities={capabilities} labels={labels} generation={generation} parentId={parentId} childId={childId} subject={plan?.subject} />
       {plan?.subject ? <ChildRecoveryEvidence generation={generation} subject={plan.subject} labels={labels} />
         : plan && <p className="tp-pane-muted">{labels.noSubject}</p>}

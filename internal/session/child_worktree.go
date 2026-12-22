@@ -22,6 +22,10 @@ func (*ChildWorktreeDrift) Error() string {
 
 var ErrWorktreeUnverifiable = errors.New("child worktree state cannot be verified")
 
+// currentWorktreeWitness selects the last Core-owned checkout sample of session row s, or an empty one when the row
+// has none or its sample belongs to an earlier run or epoch.
+const currentWorktreeWitness = `COALESCE(CASE WHEN json_extract(s.metadata_json,'$.subagent.worktreeWitness.runId')=s.current_run_id AND json_extract(s.metadata_json,'$.subagent.worktreeWitness.epoch')=s.run_epoch THEN json_extract(s.metadata_json,'$.subagent.worktreeWitness.digest') END,'')`
+
 // checkChildWorktree compares the last Core-owned sample of the previous epoch.
 // A Host token binds those identities as well as the freshly measured bytes;
 // even matching checkouts or two epochs of one child cannot share a grant.
@@ -30,7 +34,7 @@ func checkChildWorktree(ctx context.Context, q rowQuerier, c ChildRecoveryComman
 		return ErrWorktreeUnverifiable
 	}
 	var previous string
-	err := q.QueryRowContext(ctx, `SELECT COALESCE(CASE WHEN json_extract(metadata_json,'$.subagent.worktreeWitness.runId')=current_run_id AND json_extract(metadata_json,'$.subagent.worktreeWitness.epoch')=run_epoch THEN json_extract(metadata_json,'$.subagent.worktreeWitness.digest') END,'') FROM sessions WHERE id=? AND current_run_id=? AND run_epoch=? AND json_extract(metadata_json,'$.subagent.parentSessionId')=?`, c.ChildID, c.RunID, c.Epoch, c.ParentID).Scan(&previous)
+	err := q.QueryRowContext(ctx, `SELECT `+currentWorktreeWitness+` FROM sessions s WHERE s.id=? AND s.current_run_id=? AND s.run_epoch=? AND json_extract(s.metadata_json,'$.subagent.parentSessionId')=?`, c.ChildID, c.RunID, c.Epoch, c.ParentID).Scan(&previous)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrRunSuperseded
 	}

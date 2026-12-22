@@ -4287,7 +4287,8 @@
         "subject *core/hostapi.RecoverySubject ,omitempty",
         "reason string",
         "faultRecoveriesRemaining *int ,omitempty",
-        "withdrawn bool ,omitempty"
+        "withdrawn bool ,omitempty",
+        "worktreeDigest string ,omitempty"
       ]
     },
     "core/hostapi.RecoveryResultFact": {

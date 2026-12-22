@@ -531,7 +531,7 @@ func handleRecoveryChildPlan(ctx context.Context, h *callEnv, _ json.RawMessage)
 			if !p3ID.MatchString(entry.SessionID) {
 				return nil, "", p3Hidden()
 			}
-			child := hostapi.RecoveryPlanEntry{ChildID: entry.SessionID, Kind: entry.Kind, Status: entry.Status, Reason: entry.Reason, FaultRecoveriesRemaining: entry.FaultRemaining}
+			child := hostapi.RecoveryPlanEntry{ChildID: entry.SessionID, Kind: entry.Kind, Status: entry.Status, Reason: entry.Reason, FaultRecoveriesRemaining: entry.FaultRemaining, WorktreeDigest: entry.WorktreeDigest}
 			if s := entry.Subject; s != nil {
 				child.Subject = &hostapi.RecoverySubject{Scope: hostapi.Scope{WorkspaceID: h.workspaceID, SessionID: entry.SessionID}, ParentID: a.Scope.SessionID, RunID: s.RunID, RunEpoch: strconv.FormatInt(s.RunEpoch, 10), SubjectRevision: s.Revision}
 			}

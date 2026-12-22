@@ -66,7 +66,7 @@ describe("Child recovery", () => {
   it("sends exact review, authorize and recover request fields after user selections", async () => {
     const daemonCapabilities: RecoveryCapabilities = { transport: "daemon", commandNamespace: "gns_daemon", inspect: { ...status, supported: true, available: true, permitted: true }, review: { ...status, supported: true, available: true, permitted: true }, reconcile: { ...status, supported: true, available: true, permitted: true }, authorize: { ...status, supported: true, available: true, permitted: true }, recover: { ...status, supported: true, available: true, permitted: true } };
     reads.recoveryChildCapabilityStatus.mockResolvedValue(daemonCapabilities);
-    reads.recoveryChildPlan.mockResolvedValue({ entries: [{ childId: "child", subject, reason: "candidate", confirmWorktreeDigest: "sha256:worktree" }] });
+    reads.recoveryChildPlan.mockResolvedValue({ entries: [{ childId: "child", subject, reason: "candidate", worktreeDigest: "sha256:worktree" }] });
     reads.recoveryChildEffects.mockResolvedValue({ effects: [{ executionId: "effect-id", tool: "tool", current: { reviewSatisfied: false } }] });
     reads.recoveryChildInspections.mockResolvedValue({ records: [record] });
     reads.recoveryChildInspection.mockResolvedValue({ record, current: { latestReviewId: null, reviewSatisfied: false } });
@@ -74,6 +74,7 @@ describe("Child recovery", () => {
     writes.recoveryChildAuthorizeCommand.mockResolvedValue({ result: { authorization: authorizationRef }, receipt: null });
     await openPanel();
     const reviewOpen = await screen.findByRole("button", { name: labels.actions.review });
+    expect(screen.getByText("sha256:worktree").parentElement).toHaveTextContent(`${labels.worktreeDigestLabel}: sha256:worktree`);
     fireEvent.click(reviewOpen);
     await waitFor(() => expect(screen.getByLabelText(labels.dispositionLabel)).toBeInTheDocument());
     const disposition = screen.getByLabelText(labels.dispositionLabel);
@@ -117,6 +118,7 @@ describe("Child recovery", () => {
     expect(reads.recoveryChildPlan).toHaveBeenNthCalledWith(2, 7, "parent", "next-plan");
     expect(reads.recoveryChildInspections).toHaveBeenCalledWith(7, subject, "");
     expect(screen.getByText(`${labels.faultRemaining}: 0`)).toBeInTheDocument();
+    expect(screen.queryByText(labels.worktreeDigestLabel, { exact: false })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: labels.more }));
     expect(await screen.findByText("example-tool")).toBeInTheDocument();
     expect(reads.recoveryChildEffects).toHaveBeenLastCalledWith(7, subject, "next-effect");

@@ -396,6 +396,8 @@ export type RecoveryPlanEntry = {
   reason: string;
   faultRecoveriesRemaining?: number;
   withdrawn?: boolean;
+  /** The last checkout state Core recorded for the subject's run; never sent as confirmWorktreeDigest. */
+  worktreeDigest?: string;
 };
 export type RecoveryCurrentEffect = {
   executionId: string;

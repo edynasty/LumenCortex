@@ -7,9 +7,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -182,6 +184,22 @@ func TestP3CR2DaemonExplicitMembershipAndRecovery(t *testing.T) {
 			defer peer.Close()
 			if _, err := peer.ReconcileNativeChild(ctx, parent.ID, targetChild); err != nil {
 				t.Fatal(err)
+			}
+			// The plan carries the checkout sample of the child's current run, and omits it for a child without one.
+			worktree := "sha256:" + strings.Repeat("a", 64)
+			if _, err := rawDB.ExecContext(ctx, `UPDATE sessions SET metadata_json=json_set(metadata_json,'$.subagent.worktreeWitness',json_object('runId',current_run_id,'epoch',run_epoch,'digest',?)) WHERE id=?`, worktree, targetChild); err != nil {
+				t.Fatal(err)
+			}
+			plan, err := c.RecoveryChildPlan(ctx, hostapi.RecoveryChildPlanRequest{Scope: hostapi.Scope{WorkspaceID: ws, SessionID: parent.ID}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			digests := map[string]string{}
+			for _, entry := range plan.Entries {
+				digests[entry.ChildID] = entry.WorktreeDigest
+			}
+			if want := map[string]string{childID: "", targetChild: worktree}; !maps.Equal(digests, want) {
+				t.Fatalf("plan worktree digests = %v, want %v", digests, want)
 			}
 			interrupted, err := workspace.engine.NativeChildSubject(ctx, parent.ID, targetChild)
 			if err != nil || interrupted.Status != "interrupted" {
