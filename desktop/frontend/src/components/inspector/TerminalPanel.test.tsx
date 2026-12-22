@@ -61,7 +61,7 @@ describe("TerminalPanel", () => {
   it("sends what is typed while the shell starts to the shell once it exists", async () => {
     const first = deferred();
     const start = vi.fn(() => first.promise);
-    render(<TerminalPanel workspace="/repo" workspaceOpen checkout={checkout} start={start} visible focusRequest={0} onClose={() => undefined} labels={copy.en} />);
+    render(<TerminalPanel workspace="/repo" workspaceOpen checkout={checkout} start={start} trust={{ trusted: true, trusting: false, onTrust: async () => "" }} visible focusRequest={0} onClose={() => undefined} labels={copy.en} />);
     expect(start).toHaveBeenCalledOnce();
 
     terminals[0].type("ls");
@@ -78,7 +78,7 @@ describe("TerminalPanel", () => {
     const first = deferred();
     const second = deferred();
     const start = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
-    render(<TerminalPanel workspace="/repo" workspaceOpen checkout={checkout} start={start} visible focusRequest={0} onClose={() => undefined} labels={copy.en} />);
+    render(<TerminalPanel workspace="/repo" workspaceOpen checkout={checkout} start={start} trust={{ trusted: true, trusting: false, onTrust: async () => "" }} visible focusRequest={0} onClose={() => undefined} labels={copy.en} />);
     terminals[0].type("old");
     const focusedBefore = terminals[0].focused;
 

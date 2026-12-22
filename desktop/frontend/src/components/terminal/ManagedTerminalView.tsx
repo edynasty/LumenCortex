@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { bridge, onManagedTerminalExit, onManagedTerminalOutput } from "../../lib/bridge";
 import { fill } from "../../lib/i18n/fill";
+import { refusedAsUntrusted, TerminalTrustNotice } from "./TerminalTrustNotice";
 import type { TerminalViewProps } from "./TerminalView";
 import { mayTakeFocus } from "./useTerminalInstances";
 import { decodeBase64, openXterm } from "./xterm-setup";
@@ -17,7 +18,7 @@ function rememberOffset(id: string, offset: string) {
   if (offsets.size > 128) offsets.delete(offsets.keys().next().value!);
 }
 
-export function ManagedTerminalView({ instance, active, visible, focus, focusGuard, tabbed, onUpdate, labels }: TerminalViewProps) {
+export function ManagedTerminalView({ instance, active, visible, focus, focusGuard, trust, tabbed, onUpdate, labels }: TerminalViewProps) {
   const { key, managedGeneration, status } = instance;
   const hostRef = useRef<HTMLDivElement>(null);
   const latest = useRef({ instance, active, visible, onUpdate });
@@ -25,9 +26,11 @@ export function ManagedTerminalView({ instance, active, visible, focus, focusGua
   const fitRef = useRef<(() => void) | null>(null);
   const focusRef = useRef<(() => void) | null>(null);
   const reconnectRef = useRef<(() => Promise<void>) | null>(null);
+  const startAgainRef = useRef<(() => void) | null>(null);
   const [gap, setGap] = useState(false);
   const [disconnected, setDisconnected] = useState("");
   const [inputError, setInputError] = useState("");
+  const [resumedHere, setResumedHere] = useState(0);
   // This promise belongs to the tab, not its observer. Restarting the view does not resend start.
   const startedRef = useRef<Promise<string> | null>(null);
 
@@ -42,14 +45,26 @@ export function ManagedTerminalView({ instance, active, visible, focus, focusGua
     let outputFailed = false;
     let size = "";
     let input = Promise.resolve();
-    // Keystrokes typed before the view is attached (the terminal takes the keyboard first) wait here.
+    // Keystrokes typed while the view connects (the terminal takes the keyboard first) wait here. Those
+    // typed at a refused or lost terminal are dropped: a later start or attach must not run them.
     const early: string[] = [];
+    let connecting = false;
     let omitted = false;
 
-    const disconnect = (reason: unknown) => {
+    const stopInput = () => {
       ready = false;
+      connecting = false;
       early.length = 0;
+    };
+    const disconnect = (reason: unknown) => {
+      stopInput();
       setDisconnected(String(reason));
+    };
+    // `by` sent the request: a late refusal of an earlier observer says nothing about this one's trust.
+    const refuse = (reason: unknown, by: string) => {
+      if (detached) return;
+      if (!refusedAsUntrusted(String(reason))) setInputError(String(reason));
+      else if (by === observer) disconnect(reason);
     };
     const fit = () => {
       if (!host.clientWidth || !host.clientHeight) return;
@@ -61,9 +76,8 @@ export function ManagedTerminalView({ instance, active, visible, focus, focusGua
       const next = `${terminal.cols}:${terminal.rows}`;
       if (ready && size !== next) {
         size = next;
-        void bridge.terminalResize(id, terminal.cols, terminal.rows).catch((reason: unknown) => {
-          if (!detached) setInputError(String(reason));
-        });
+        const currentObserver = observer;
+        void bridge.terminalResize(id, terminal.cols, terminal.rows).catch((reason: unknown) => refuse(reason, currentObserver));
       }
     };
     fitRef.current = fit;
@@ -77,13 +91,13 @@ export function ManagedTerminalView({ instance, active, visible, focus, focusGua
         try {
           await bridge.terminalWrite(id, data);
         } catch (reason) {
-          if (!detached) setInputError(String(reason));
+          refuse(reason, currentObserver);
         }
       });
     };
     const typing = terminal.onData((data) => {
       if (ready) send(data);
-      else if (early.length < 256) early.push(data);
+      else if (connecting && early.length < 256) early.push(data);
     });
     const stopOutput = onManagedTerminalOutput((event) => {
       if (detached || event.id !== id || event.observer !== observer) return;
@@ -114,8 +128,7 @@ export function ManagedTerminalView({ instance, active, visible, focus, focusGua
     const stopExit = onManagedTerminalExit((event) => {
       if (detached || event.id !== id || event.observer !== observer) return;
       exited = true;
-      ready = false;
-      early.length = 0;
+      stopInput();
       offsets.delete(id);
       latest.current.onUpdate(key, { status: "exited", exitCode: event.code, error: "" });
     });
@@ -123,6 +136,7 @@ export function ManagedTerminalView({ instance, active, visible, focus, focusGua
     const attach = async () => {
       if (detached) return;
       ready = false;
+      connecting = true;
       const previous = observer;
       const currentObserver = `view-${++observerSequence}`;
       observer = currentObserver;
@@ -153,6 +167,7 @@ export function ManagedTerminalView({ instance, active, visible, focus, focusGua
       }
       if (!exited && !outputFailed) {
         ready = true;
+        connecting = false;
         for (const data of early.splice(0)) send(data);
         latest.current.onUpdate(key, { status: "running", error: "" });
         fit();
@@ -160,17 +175,28 @@ export function ManagedTerminalView({ instance, active, visible, focus, focusGua
     };
     reconnectRef.current = attach;
     fit();
-    const current = latest.current.instance;
-    const started = current.managedId ? Promise.resolve(current.managedId)
-      : (startedRef.current ??= current.start(terminal.cols || 80, terminal.rows || 24));
-    void started.then((terminalID) => {
-      if (detached) return;
-      id = terminalID;
-      latest.current.onUpdate(key, { managedId: id });
-      void attach();
-    }, (reason: unknown) => {
-      if (!detached) latest.current.onUpdate(key, { status: "failed", error: String(reason) });
-    });
+    const begin = () => {
+      connecting = true;
+      const current = latest.current.instance;
+      const started = current.managedId ? Promise.resolve(current.managedId)
+        : (startedRef.current ??= current.start(terminal.cols || 80, terminal.rows || 24));
+      void started.then((terminalID) => {
+        if (detached) return;
+        id = terminalID;
+        latest.current.onUpdate(key, { managedId: id });
+        void attach();
+      }, (reason: unknown) => {
+        if (detached) return;
+        stopInput();
+        latest.current.onUpdate(key, { status: "failed", error: String(reason) });
+      });
+    };
+    // Only after a definite refusal: a start whose answer was lost may have left a shell running.
+    startAgainRef.current = () => {
+      startedRef.current = null;
+      begin();
+    };
+    begin();
     return () => {
       detached = true;
       if (id && observer) void bridge.detachManagedTerminal(id, observer).catch(() => undefined);
@@ -181,6 +207,7 @@ export function ManagedTerminalView({ instance, active, visible, focus, focusGua
       fitRef.current = null;
       focusRef.current = null;
       reconnectRef.current = null;
+      startAgainRef.current = null;
     };
   }, [key, managedGeneration]);
 
@@ -205,13 +232,29 @@ export function ManagedTerminalView({ instance, active, visible, focus, focusGua
     onUpdate(key, { status: "starting", error: "" });
     void reconnectRef.current?.();
   };
+  const neverStarted = !instance.managedId;
+  const untrusted = refusedAsUntrusted(neverStarted ? instance.error : disconnected);
+  const resume = (here: boolean) => {
+    if (neverStarted) {
+      onUpdate(key, { status: "starting", error: "" });
+      startAgainRef.current?.();
+    } else {
+      reconnect();
+    }
+    if (here) setResumedHere((count) => count + 1);
+  };
+  // The notice's button is gone by now; the keyboard goes to the terminal unless the person moved it.
+  useEffect(() => {
+    if (resumedHere > 0 && (document.activeElement ?? document.body) === document.body) focusRef.current?.();
+  }, [resumedHere]);
   return (
     <div className="terminal-instance" id={`terminal-view-${key}`} role={tabbed ? "tabpanel" : undefined}
       aria-labelledby={tabbed ? `terminal-tab-${key}` : undefined} hidden={!active}>
       {status === "starting" ? <p className="tp-pane-muted files-note">{labels.terminalStarting}</p> : null}
       {status === "exited" ? <p className="tp-pane-muted files-note">{fill(labels.terminalExited, { code: instance.exitCode })}</p> : null}
       {gap ? <p className="tp-pane-muted files-note" role="status">{labels.terminalOutputOmitted}</p> : null}
-      {disconnected ? <div className="tp-pane-error" role="alert">
+      {untrusted ? <TerminalTrustNotice trust={trust} onTrusted={resume} labels={labels} /> : null}
+      {disconnected && !untrusted ? <div className="tp-pane-error" role="alert">
         {fill(labels.terminalOutputDisconnected, { reason: disconnected })}{" "}
         <button className="tp-btn" type="button" onClick={reconnect}>{labels.terminalAttach}</button>
       </div> : null}
@@ -219,10 +262,10 @@ export function ManagedTerminalView({ instance, active, visible, focus, focusGua
         {fill(labels.terminalInputFailed, { reason: inputError })}{" "}
         <button className="tp-btn" type="button" onClick={reconnect}>{labels.terminalAttach}</button>
       </div> : null}
-      {instance.error ? <p className="tp-pane-error" role="alert">
-        {status === "failed" && !instance.managedId ? `${labels.terminalFailed}: ` : ""}{instance.error}
+      {instance.error && !untrusted ? <p className="tp-pane-error" role="alert">
+        {status === "failed" && neverStarted ? `${labels.terminalFailed}: ` : ""}{instance.error}
       </p> : null}
-      <div className="terminal-host" ref={hostRef} />
+      <div className="terminal-host" ref={hostRef} hidden={untrusted && neverStarted} />
     </div>
   );
 }

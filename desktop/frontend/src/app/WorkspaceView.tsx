@@ -142,6 +142,7 @@ export function WorkspaceView(props: Props) {
       ide={ide}
       ideDebug={debug}
       panel={panel}
+      terminalTrust={{ trusted: props.config.trusted, trusting: props.trusting, onTrust: props.onTrustFromTerminal }}
       debugLinks={{ onOpenConversation: openThread, onOpenSettings: () => openSettings("debug"), onReopenProject: () => props.onOpenWorkspace(workspace), onCreateConversation: props.onCreateDebugConversation, onOpenTimeline: openTimeline }}
       debugAgents={{ activeRunIds: props.activeRunIds, sessions: props.sessions }}
       pageSidebar={page.sidebar}

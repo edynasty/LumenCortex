@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
-import { useRef, type ComponentProps } from "react";
+import { useRef, useState, type ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { copy } from "../../lib/i18n/app-copy";
 import { fill } from "../../lib/i18n/fill";
@@ -99,6 +99,7 @@ import TerminalDock from "./TerminalDock";
 import { useTerminalFocusGuard } from "./useTerminalInstances";
 
 const labels = copy.en;
+const trusted = { trusted: true, trusting: false, onTrust: async () => "" };
 const project = { key: "", name: "Project checkout", path: "/repo" };
 
 /** Starts that answer term-1, term-2, … in order. */
@@ -115,6 +116,7 @@ function panel(start: (cols: number, rows: number) => Promise<string>, workspace
       workspaceOpen
       checkout={project}
       start={start}
+      trust={trusted}
       visible
       focusRequest={0}
       onClose={() => undefined}
@@ -216,6 +218,103 @@ describe("TerminalPanel with several terminals", () => {
     expect(mocks.terminalWrite).not.toHaveBeenCalled();
     await act(async () => attached.resolve());
     expect(mocks.terminalWrite.mock.calls).toEqual([["managed-early", "t"], ["managed-early", "ouch"]]);
+  });
+  describe("in a project that is not trusted", () => {
+    const refusal = "WORKSPACE_UNTRUSTED: ";
+    const trustButton = () => screen.getByRole("button", { name: labels.mcpTrustWorkspace });
+    /** App's part: trusting asks Core, then the new config says so. `answers` are Core's, "" for trusted. */
+    function Project({ start, answers, generation }: { start: () => Promise<string>; answers: Promise<string>[]; generation: number }) {
+      const [trust, setTrust] = useState({ trusted: false, trusting: false });
+      const onTrust = async () => {
+        setTrust({ trusted: false, trusting: true });
+        const failure = await answers.shift()!;
+        setTrust({ trusted: !failure, trusting: false });
+        return failure;
+      };
+      return <>
+        <button type="button" onClick={() => void onTrust()}>trust elsewhere</button>
+        <TerminalDock {...panel(start, "/repo", generation).props} trust={{ ...trust, onTrust }} />
+      </>;
+    }
+    beforeEach(() => mocks.list.mockResolvedValue([]));
+
+    it("explains the refusal without Core's code, and starts the terminal in place once trusted there", async () => {
+      const start = vi.fn<() => Promise<string>>().mockRejectedValueOnce(refusal).mockResolvedValue("managed-trusted");
+      const answer = Promise.withResolvers<string>();
+      render(<Project start={start} answers={[answer.promise]} generation={20} />);
+      await act(async () => undefined);
+      expect(screen.getByText(labels.terminalUntrusted)).toBeVisible();
+      expect(document.body).not.toHaveTextContent("WORKSPACE_UNTRUSTED");
+      expect(hosts()[0]).not.toBeVisible();
+
+      await act(async () => terminals[0].type("typed at the refused shell"));
+      trustButton().focus();
+      await act(async () => trustButton().click());
+      expect(screen.getByRole("button", { name: labels.mcpTrusting })).toBeDisabled();
+      expect(start).toHaveBeenCalledTimes(1);
+      await act(async () => answer.resolve(""));
+      expect(start).toHaveBeenCalledTimes(2);
+      expect(mocks.attach.mock.calls.map(([id]) => id)).toEqual(["managed-trusted"]);
+      expect(mocks.terminalWrite).not.toHaveBeenCalled();
+      await act(async () => terminals[0].type("typed at the shell"));
+      expect(mocks.terminalWrite.mock.calls).toEqual([["managed-trusted", "typed at the shell"]]);
+      expect(screen.queryByText(labels.terminalUntrusted)).not.toBeInTheDocument();
+      expect(hosts()[0]).toBeVisible();
+      expect(terminals).toHaveLength(1);
+      expect(terminals[0].focused).toBe(1);
+    });
+
+    it("says why trusting failed, starts nothing, and can be asked again", async () => {
+      const start = vi.fn<() => Promise<string>>().mockRejectedValueOnce(refusal).mockResolvedValue("managed-retry");
+      render(<Project start={start} answers={[Promise.resolve("PRECONDITION_FAILED: changed"), Promise.resolve("")]} generation={21} />);
+      await act(async () => undefined);
+      await act(async () => trustButton().click());
+      expect(screen.getByRole("alert")).toHaveTextContent(fill(labels.terminalTrustFailed, { reason: labels.hostErrors.PRECONDITION_FAILED }));
+      expect(start).toHaveBeenCalledTimes(1);
+      await act(async () => trustButton().click());
+      expect(start).toHaveBeenCalledTimes(2);
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
+
+    it("starts every refused tab when the project is trusted elsewhere, and takes no focus", async () => {
+      const start = vi.fn<() => Promise<string>>().mockRejectedValueOnce(refusal).mockRejectedValueOnce(refusal)
+        .mockResolvedValueOnce("managed-a").mockResolvedValueOnce("managed-b");
+      render(<Project start={start} answers={[Promise.resolve("")]} generation={22} />);
+      await act(async () => undefined);
+      await act(async () => addButton().click());
+      const focused = terminals.map((terminal) => terminal.focused);
+      await act(async () => screen.getByRole("button", { name: "trust elsewhere" }).click());
+      expect(mocks.attach.mock.calls.map(([id]) => id).sort()).toEqual(["managed-a", "managed-b"]);
+      expect(terminals.map((terminal) => terminal.focused)).toEqual(focused);
+    });
+
+    it("reattaches a running terminal it may not observe, without starting another", async () => {
+      mocks.list.mockResolvedValue([{ id: "managed-running", cwdKind: "workspace", cols: 80, rows: 24 }]);
+      mocks.attach.mockRejectedValueOnce(refusal);
+      const start = vi.fn<() => Promise<string>>();
+      render(<Project start={start} answers={[Promise.resolve("")]} generation={23} />);
+      await act(async () => undefined);
+      expect(screen.queryByRole("button", { name: labels.terminalAttach })).not.toBeInTheDocument();
+      await act(async () => terminals[0].type("typed at the notice"));
+      await act(async () => trustButton().click());
+      expect(mocks.terminalWrite).not.toHaveBeenCalled();
+      expect(mocks.attach.mock.calls.map(([id]) => id)).toEqual(["managed-running", "managed-running"]);
+      expect(start).not.toHaveBeenCalled();
+      expect(screen.queryByText(labels.terminalUntrusted)).not.toBeInTheDocument();
+    });
+
+    it("stops taking input once a running terminal refuses it, and runs none of it after the trust", async () => {
+      mocks.list.mockResolvedValue([{ id: "managed-revoked", cwdKind: "workspace", cols: 80, rows: 24 }]);
+      render(<Project start={vi.fn()} answers={[Promise.resolve("")]} generation={24} />);
+      await act(async () => undefined);
+      mocks.terminalWrite.mockRejectedValueOnce(refusal);
+      await act(async () => terminals[0].type("refused"));
+      expect(screen.getByText(labels.terminalUntrusted)).toBeVisible();
+      await act(async () => terminals[0].type("typed at the notice"));
+      await act(async () => trustButton().click());
+      expect(mocks.attach).toHaveBeenCalledTimes(2);
+      expect(mocks.terminalWrite.mock.calls).toEqual([["managed-revoked", "refused"]]);
+    });
   });
   describe("a focus request from outside the panel (it opened)", () => {
     // The panel's owner as WorkspacePanel keeps it: the guard re-read on each request, voided by a press outside.

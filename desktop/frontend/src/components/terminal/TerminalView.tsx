@@ -5,6 +5,7 @@ import { bridge, onTerminalExit, onTerminalOutput } from "../../lib/bridge";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import { fill } from "../../lib/i18n/fill";
 import { ManagedTerminalView } from "./ManagedTerminalView";
+import type { TerminalTrust } from "./types";
 import { mayTakeFocus, type TerminalFocus, type TerminalFocusGuard, type TerminalInstance, type TerminalUpdate } from "./useTerminalInstances";
 import { decodeBase64, openXterm } from "./xterm-setup";
 
@@ -16,6 +17,7 @@ export type TerminalViewProps = {
   visible: boolean;
   focus: TerminalFocus;
   focusGuard?: TerminalFocusGuard;
+  trust: TerminalTrust;
   /** There are tabs to label this view (more than one terminal). */
   tabbed: boolean;
   onUpdate: (key: number, patch: TerminalUpdate) => void;

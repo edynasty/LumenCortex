@@ -51,6 +51,9 @@ export const copy = {
     terminalExited: "终端已退出（{code}）",
     terminalFailed: "无法启动终端",
     terminalNoWorkspace: "打开一个项目以使用终端。",
+    terminalUntrusted: "当前项目尚未受信任",
+    terminalUntrustedBody: "为了安全，终端暂未启动。信任此工作区后，终端会在这里自动启动。",
+    terminalTrustFailed: "未能信任此工作区：{reason}",
     // Several terminals in the bottom panel (DT-03g); Core keeps at most {max} shells per window.
     terminalAdd: "添加终端",
     terminalAddLimit: "添加终端（最多同时打开 {max} 个）",
@@ -2193,6 +2196,9 @@ export const copy = {
     terminalExited: "Terminal exited ({code})",
     terminalFailed: "Could not start the terminal",
     terminalNoWorkspace: "Open a project to use the terminal.",
+    terminalUntrusted: "This project is not trusted yet",
+    terminalUntrustedBody: "For safety, the terminal is not running. Trust this workspace and it starts right here.",
+    terminalTrustFailed: "Could not trust this workspace: {reason}",
     // Several terminals in the bottom panel (DT-03g); Core keeps at most {max} shells per window.
     terminalAdd: "Add terminal",
     terminalAddLimit: "Add terminal (at most {max} open at once)",

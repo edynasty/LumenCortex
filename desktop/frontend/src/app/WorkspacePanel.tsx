@@ -7,7 +7,7 @@
 import { lazy, Suspense, useRef } from "react";
 import { DebugConsole } from "../components/ide/debug/DebugConsole";
 import type { IdeDebug } from "../components/ide/debug/useIdeDebug";
-import type { StartTerminal, TerminalCheckout } from "../components/terminal/types";
+import type { StartTerminal, TerminalCheckout, TerminalTrust } from "../components/terminal/types";
 import { useTerminalFocusGuard } from "../components/terminal/useTerminalInstances";
 import type { AppCopy } from "../lib/i18n/app-copy";
 import type { WorkbenchMode } from "../workbench/store/types";
@@ -25,6 +25,7 @@ type Props = {
   /** The checkout a new shell starts in. */
   checkout: TerminalCheckout;
   startTerminal: StartTerminal;
+  terminalTrust: TerminalTrust;
   debug: IdeDebug;
   labels: AppCopy;
 };
@@ -53,7 +54,7 @@ function PanelTabs({ shown, onShow, labels }: { shown: PanelView; onShow: (view:
   );
 }
 
-export function WorkspacePanel({ mode, panel, workspace, workspaceGeneration, checkout, startTerminal, debug, labels }: Props) {
+export function WorkspacePanel({ mode, panel, workspace, workspaceGeneration, checkout, startTerminal, terminalTrust, debug, labels }: Props) {
   const ide = mode === "ide";
   const tabs = ide ? <PanelTabs shown={panel.shown} onShow={panel.show} labels={labels} /> : undefined;
   const terminalShown = panel.shown === "terminal";
@@ -71,6 +72,7 @@ export function WorkspacePanel({ mode, panel, workspace, workspaceGeneration, ch
               workspaceOpen={Boolean(workspace)}
               checkout={checkout}
               start={startTerminal}
+              trust={terminalTrust}
               visible={panel.open && terminalShown}
               focusRequest={panel.terminalFocus}
               focusGuard={focusGuard}

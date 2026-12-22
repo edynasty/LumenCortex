@@ -101,6 +101,8 @@ export type WorkspaceViewProps = WorkspacePagesInput & {
   onThemePreferenceChange: (theme: ThemePreference) => void;
   onConfigChanged: () => void;
   onTrustWorkspace: () => void;
+  /** Answers "" once the project is trusted, else why it is not: a refused terminal says it in place. */
+  onTrustFromTerminal: () => Promise<string>;
   onError: (message: string) => void;
   onClearError: () => void;
   onPolicyChange: (value: AgentPolicy) => void;

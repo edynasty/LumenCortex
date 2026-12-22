@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { flushSync } from "react-dom";
 import { bridge } from "../../lib/bridge";
-import { coreErrorKey } from "../../lib/core-errors";
 import type { WorkspaceRoute } from "../workspace-route";
 import type { ConfigState, WorkspaceState } from "../../types";
 
@@ -302,18 +301,20 @@ export function useWorkspaceController({ setError, activationWarning }: Options)
     }
   }, [install, setError]);
 
-  // A changed global file is a conflict: Core wrote nothing, so reload and let the user decide again.
-  const trustWorkspace = useCallback(async (): Promise<void> => {
+  // Answers "" once the project is trusted, else why it is not, for the caller to show. The usual refusal is a global file changed
+  // since it was read, so a failure reads it again: the next try must carry the current digest.
+  const trustWorkspace = useCallback(async (): Promise<string> => {
     setTrusting(true);
     setError("");
     const request = ++configRequest.current;
     try {
       const next = await bridge.trustWorkspace(config.globalDigest);
       if (request === configRequest.current) setConfig(next);
+      return "";
     } catch (err) {
       const message = String(err);
-      if (coreErrorKey(message) === "conflict") await refreshConfig();
-      setError(message);
+      await refreshConfig();
+      return message;
     } finally {
       setTrusting(false);
     }

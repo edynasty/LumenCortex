@@ -120,7 +120,7 @@ describe("useWorkspaceController", () => {
     await act(async () => undefined);
 
     await act(async () => {
-      await result.current.trustWorkspace();
+      expect(await result.current.trustWorkspace()).toBe("");
     });
 
     expect(mocks.trustWorkspace).toHaveBeenCalledWith("sha256:one");
@@ -128,10 +128,10 @@ describe("useWorkspaceController", () => {
     expect(result.current.config.globalDigest).toBe("sha256:two");
   });
 
-  it("refreshes the configuration and reports a conflict when the global file changed", async () => {
+  it("refreshes the configuration and answers the conflict when the global file changed", async () => {
     mocks.state.mockResolvedValue({ ...emptyState, workspace: "/repo" });
     mocks.configState.mockResolvedValue(configFor("/repo", "a/b"));
-    mocks.trustWorkspace.mockRejectedValue(new Error("config file changed since it was read: /home/lumencortex.json"));
+    mocks.trustWorkspace.mockRejectedValue(new Error("PRECONDITION_FAILED: global configuration changed concurrently"));
 
     const setError = vi.fn();
     const { result } = renderHook(() => useWorkspaceController({ setError }));
@@ -139,12 +139,12 @@ describe("useWorkspaceController", () => {
 
     mocks.configState.mockResolvedValue(configFor("/repo", "a/b", { globalDigest: "sha256:newer" }));
     await act(async () => {
-      await result.current.trustWorkspace();
+      expect(await result.current.trustWorkspace()).toContain("PRECONDITION_FAILED");
     });
 
     expect(result.current.config.globalDigest).toBe("sha256:newer");
     expect(result.current.config.trusted).toBe(false);
-    expect(setError).toHaveBeenLastCalledWith(expect.stringContaining("config file changed since it was read"));
+    expect(setError).not.toHaveBeenCalledWith(expect.stringContaining("PRECONDITION_FAILED"));
     expect(result.current.trusting).toBe(false);
   });
 

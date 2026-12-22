@@ -3,7 +3,7 @@ import type { AppCopy } from "../../lib/i18n/app-copy";
 import { fill } from "../../lib/i18n/fill";
 import { TerminalTabs } from "../terminal/TerminalTabs";
 import { TerminalView } from "../terminal/TerminalView";
-import type { StartTerminal, TerminalCheckout } from "../terminal/types";
+import type { StartTerminal, TerminalCheckout, TerminalTrust } from "../terminal/types";
 import { MAX_TERMINALS, useTerminalInstances, type ExistingTerminal, type TerminalFocusGuard } from "../terminal/useTerminalInstances";
 import { Icon } from "../primitives/Icon";
 import { IconButton } from "../primitives/IconButton";
@@ -22,6 +22,8 @@ type Props = {
   checkout: TerminalCheckout;
   /** Starts a shell at the root of `checkout`; Core names the directory. */
   start: StartTerminal;
+  /** The project's trust: a refused terminal offers it in place. */
+  trust: TerminalTrust;
   // The bottom panel stays mounted while it is hidden, so every running command survives closing it;
   // the shown terminal is refitted when it is shown again.
   visible: boolean;
@@ -42,7 +44,7 @@ type Props = {
 // first started with the panel. "+" adds a shell in the IDE's checkout; "New terminal" restarts the
 // shown one there. Closing (collapsing) the panel keeps every shell; closing a tab ends its shell; a
 // shell can only be ended by its tab while there are others, so the panel always has one.
-export default function TerminalPanel({ workspace, workspaceGeneration, workspaceOpen, managed, checkout, start, visible, focusRequest, focusGuard, onClose, title, labels }: Props) {
+export default function TerminalPanel({ workspace, workspaceGeneration, workspaceOpen, managed, checkout, start, trust, visible, focusRequest, focusGuard, onClose, title, labels }: Props) {
   const terminals = useTerminalInstances({ workspace, generation: workspaceGeneration, open: workspaceOpen, managed }, { checkout, start });
   const { focusActive } = terminals;
 
@@ -102,6 +104,7 @@ export default function TerminalPanel({ workspace, workspaceGeneration, workspac
           visible={visible}
           focus={terminals.focus}
           focusGuard={focusGuard}
+          trust={trust}
           tabbed={tabbed}
           onUpdate={terminals.update}
           labels={labels}

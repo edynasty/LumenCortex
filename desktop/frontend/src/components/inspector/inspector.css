@@ -440,6 +440,10 @@ button.inspector-subject-title + .icon-btn { margin-left: auto; }
 .terminal-instance > .files-note, .terminal-instance > .tp-pane-error { padding: 6px var(--sp-4) 0; }
 .terminal-host { flex: 1; min-height: 0; padding: 6px 10px 8px 14px; background: var(--bg-window); overflow: hidden; }
 .terminal-host .xterm { height: 100%; }
+/* Takes the terminal's place, or shares it with the output a running shell already printed. */
+.terminal-trust { flex: 1; min-height: 0; overflow: auto; display: flex; }
+.terminal-trust > .desktop-empty-state { flex: 1; margin: auto; }
+.terminal-trust .btn { margin-top: var(--sp-2); }
 
 @keyframes inspectorEnter {
   from { opacity: 0; transform: translateX(8px); }

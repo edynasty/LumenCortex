@@ -22,6 +22,7 @@ import { IdeSideBar } from "../components/ide/IdeSideBar";
 import type { DebugAgentRuns } from "../components/ide/debug/DebugAgents";
 import type { DebugLinks } from "../components/ide/debug/DebugView";
 import type { IdeDebug } from "../components/ide/debug/useIdeDebug";
+import type { TerminalTrust } from "../components/terminal/types";
 import { IdeStatusBar } from "../components/ide/IdeStatusBar";
 import { IdeTopbar } from "../components/ide/IdeTopbar";
 import { Sidebar, type SidebarGroup } from "../components/sidebar/Sidebar";
@@ -72,6 +73,7 @@ export type WorkspaceChromeProps = {
   ideDebug: IdeDebug;
   /** The bottom panel: the terminal, and in the IDE the Debug Console (held by WorkspaceView for the keys). */
   panel: PanelDock;
+  terminalTrust: TerminalTrust;
   /** What Run and Debug reaches outside the IDE: the Agent panel, Settings, the project, Core. */
   debugLinks: DebugLinks;
   /** The project's runs in progress, for Run and Debug's Agents part (module-4-debug DESIGN §3.13). */
@@ -287,6 +289,7 @@ export function WorkspaceChrome(props: WorkspaceChromeProps) {
           workspaceGeneration={props.workspaceGeneration}
           checkout={terminalCheckout}
           startTerminal={ide.endpoint.startTerminal}
+          terminalTrust={props.terminalTrust}
           debug={props.ideDebug}
           labels={labels}
         />

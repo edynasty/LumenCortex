@@ -213,6 +213,48 @@ test.describe("window shell", () => {
     await expect(dock).toBeHidden();
   });
 
+  test("a project that is not trusted says so in the terminal, and trusting it there starts the terminal", async ({ page }) => {
+    await open(page);
+    await page.goto("/visual.html?locale=zh-CN");
+    await page.locator(".lc-window").waitFor();
+    // Core's part of an untrusted project over the daemon: it lists terminals, runs none, and trusts at the second try.
+    await page.evaluate(() => {
+      const app = window.go!.main.App;
+      let trusted = false;
+      let asked = 0;
+      app.ListManagedTerminals = async () => [];
+      app.TerminalStart = async () => {
+        if (!trusted) throw "WORKSPACE_UNTRUSTED: ";
+        return "term-managed";
+      };
+      app.AttachManagedTerminal = async () => undefined;
+      const trust = app.TrustWorkspace.bind(app);
+      app.TrustWorkspace = async (digest) => {
+        if (++asked === 1) throw "PRECONDITION_FAILED: global configuration changed concurrently";
+        trusted = true;
+        return trust(digest);
+      };
+    });
+    await page.keyboard.press("Control+Backquote");
+    const dock = page.locator(".bottom-dock");
+    const trust = dock.getByRole("button", { name: "信任此工作区" });
+    await expect(dock.getByText("当前项目尚未受信任")).toBeVisible();
+    await expect(dock).not.toContainText("WORKSPACE_UNTRUSTED");
+    await page.screenshot({ path: test.info().outputPath("terminal-untrusted.png") });
+    await trust.click();
+    await expect(dock.getByRole("alert")).toContainText("未能信任此工作区");
+    await expect(page.getByRole("alert")).toHaveCount(1); // said in place, not covered by a toast too
+    for (const width of [560, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect(trust).toBeInViewport({ ratio: 1 });
+      await page.screenshot({ path: test.info().outputPath(`terminal-untrusted-failed-${width}.png`) });
+    }
+    await trust.click();
+    await expect(dock.getByText("当前项目尚未受信任")).toHaveCount(0);
+    await expect(dock.locator(".xterm")).toBeVisible();
+    await expect(dock.locator(".xterm-helper-textarea")).toBeFocused();
+  });
+
   test("the terminal dock resizes from its top edge", async ({ page }) => {
     await open(page);
     await page.keyboard.press("Control+Backquote");

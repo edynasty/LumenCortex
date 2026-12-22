@@ -79,6 +79,40 @@ func TestDaemonManagedTerminalSurvivesDesktopRelease(t *testing.T) {
 	}
 }
 
+// The terminal pane recognizes Core's refusal by its code, offers the trust in place and starts again.
+func TestDaemonManagedTerminalStartsOnceTheProjectIsTrusted(t *testing.T) {
+	f := newDaemonFixture(t)
+	f.open(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	gen := f.r.Generation()
+	if live, err := f.r.ListWorkspaceManagedTerminals(ctx, gen); err != nil || len(live) != 0 {
+		t.Fatalf("an untrusted project must still list its terminals: %+v, %v", live, err)
+	}
+	if _, err := f.r.StartManagedTerminal(ctx, gen, "", 80, 24); err == nil || !strings.Contains(err.Error(), "WORKSPACE_UNTRUSTED") {
+		t.Fatalf("start in an untrusted project: %v", err)
+	}
+	state, err := f.r.ConfigState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state, err = f.r.TrustWorkspace(state.GlobalDigest); err != nil || !state.Trusted {
+		t.Fatalf("trust: %+v, %v", state, err)
+	}
+	term, err := f.r.StartManagedTerminal(ctx, gen, "", 80, 24)
+	if err != nil {
+		t.Fatalf("start after the trust, same generation: %v", err)
+	}
+	observer, err := f.r.ObserveManagedTerminal(ctx, gen, term.ID, "0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(observer.Release)
+	if err := observer.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func readTerminalMarker(t *testing.T, ctx context.Context, observer *ManagedTerminalObserver, offset, marker string) string {
 	t.Helper()
 	var output strings.Builder

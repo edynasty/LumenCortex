@@ -4,6 +4,7 @@ import { WorkspaceView } from "./app/WorkspaceView";
 import type { AppNotice } from "./app/NoticeToast";
 import type { SettingsState } from "./app/useWorkspaceCommands";
 import { useAgentCatalog } from "./app/hooks/useAgentCatalog";
+import { useProjectTrust } from "./app/hooks/useProjectTrust";
 import { useConversation } from "./app/hooks/useConversation";
 import { useLSPController } from "./app/hooks/useLSPController";
 import { useStorageHealth } from "./app/hooks/useStorageHealth";
@@ -96,6 +97,7 @@ export default function App() {
     pruneQuotes((map) => pruneComposerQuotes(map, state.workspace, (key) => key === "" || key === PANEL_NEW_DRAFT || live.has(key)));
   }, [pruneQuotes, state.workspace, state.sessions]);
   const catalog = useAgentCatalog({ workspace: state.workspace });
+  const projectTrust = useProjectTrust({ trustWorkspace, reloadAgents: catalog.reload, setError });
   const { policy, setPolicy, rememberModel, usableModel } = useComposerPreferences(config.models);
   const activeRunIds = useMemo(() => new Set(state.activeRuns.map((run) => run.sessionId)), [state.activeRuns]);
   const shared = {
@@ -320,7 +322,7 @@ export default function App() {
       onLocaleChange={setLocale}
       onThemePreferenceChange={setThemePreference}
       onConfigChanged={() => { void refreshConfig(); void catalog.reload().catch(() => undefined); }}
-      onTrustWorkspace={() => void trustWorkspace().then(() => catalog.reload()).catch(() => undefined)}
+      {...projectTrust}
       onError={setError}
       onClearError={() => setError("")}
       onNotice={setNotice}
