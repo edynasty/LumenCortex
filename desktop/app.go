@@ -5,7 +5,7 @@ import (
 	"errors"
 	"sync"
 
-	"github.com/edynasty/LumenCortex-Desktop/internal/backend"
+	"github.com/edynasty/LumenCortex/desktop/internal/backend"
 	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 

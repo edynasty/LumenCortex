@@ -553,6 +553,9 @@ class Tests(unittest.TestCase):
             with self.assertRaises(sign.Rejected):
                 sign.publication(VER, "d" * 40)
             self.assertEqual(m["distribution"]["app"]["companion"]["path"], sign.COMPANION)
+            Path("manifest.json").write_text(json.dumps(dict(m, gitTag="v" + VER)))
+            with self.assertRaisesRegex(sign.Rejected, "wrong publication identity"):
+                sign.publication(VER, COMMIT)
             bad = json.loads(json.dumps(m))
             bad["distribution"]["app"]["companion"]["archs"] = ["arm64"]
             Path("manifest.json").write_text(json.dumps(bad))
@@ -636,6 +639,7 @@ class Tests(unittest.TestCase):
             with self.assertRaises(sign.Rejected):
                 sign.publication_adhoc(VER, "d" * 40)
             for label, mutate in [
+                ("root-tag", lambda d: d.update(gitTag="v" + VER)),
                 ("forged-dev-id", lambda d: d.update(signing="developer-id")),
                 ("forged-notarized", lambda d: d.update(notarized=True)),
                 ("forged-distribution", lambda d: d.update(distribution={"app": {}})),
@@ -668,24 +672,27 @@ lcx_wails_path() { echo /usr/bin/true; }
 lcx_launch_check() { echo launched >"$3"; echo 'alive (fixture)'; }
 git() {
   case "$1 $2" in
+    'rev-parse --show-toplevel') echo "$FIX" ;;
+    "-C $FIX") [[ "$3" == archive && "$6" == desktop ]] ;;
     'rev-parse '*|'-C '*) echo cccccccccccccccccccccccccccccccccccccccc ;;
-    'status '*|'archive '*|'worktree remove') ;;
-    'describe '*) echo v0.3.0 ;;
-    'worktree add') mkdir -p "$5/scripts"; cp "$FIX/scripts/release-check.sh" "$5/scripts/" ;;
+    'status '*|'worktree remove') ;;
+    'describe '*) echo desktop/v0.3.0 ;;
+    'worktree add') mkdir -p "$5/desktop/scripts"; cp "$FIX/scripts/release-check.sh" "$5/desktop/scripts/" ;;
     '--no-pager log') echo example ;;
     *) exit 89 ;;
   esac
 }
 tar() {
-  mkdir -p "$3/frontend"
-  cp -R "$FIX/scripts" "$3/scripts"
-  echo '{}' >"$3/wails.json"
+  mkdir -p "$3/desktop/frontend"
+  cp -R "$FIX/scripts" "$3/desktop/scripts"
+  echo '{}' >"$3/desktop/wails.json"
 }
 go() {
   case "$1" in
     list) echo v0.3.0 ;;
     version) echo 'go version go1.26.5' ;;
-    env|mod|build|vet|test) ;;
+    mod) if [[ "$2" == edit && "$3" == -json ]]; then echo '{}'; fi ;;
+    env|build|vet|test) ;;
     *) exit 89 ;;
   esac
 }

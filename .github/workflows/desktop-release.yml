@@ -1,13 +1,16 @@
 name: macOS release
 
-# A Desktop tag vX.Y.Z publishes a tested, isolated build of that exact commit. The same scripts
+# A Desktop tag desktop/vX.Y.Z publishes a tested, isolated build of that exact commit. The same scripts
 # run locally, so CI cannot drift from the documented procedure. Core must be released and pinned
 # first; scripts/release-check.sh --mode release refuses a pseudo-version or a local replace.
 
 on:
   push:
-    tags:
-      - "v*"
+    tags: ["desktop/v*"]
+
+defaults:
+  run:
+    working-directory: desktop
 
 permissions:
   contents: write
@@ -31,22 +34,24 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$GITHUB_REF_NAME" =~ ^desktop/v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
           [[ "$(git rev-parse "refs/tags/$GITHUB_REF_NAME^{commit}")" == "$GITHUB_SHA" ]]
-          echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          version=${GITHUB_REF_NAME#desktop/v}
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-go@v6
         with:
-          go-version-file: go.mod
+          go-version-file: desktop/go.mod
+          cache-dependency-path: desktop/go.sum
           cache: true
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: frontend/package-lock.json
+          cache-dependency-path: desktop/frontend/package-lock.json
       - run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.16.0
       - name: Install frontend dependencies and Playwright browser
-        working-directory: frontend
+        working-directory: desktop/frontend
         run: |
           npm ci
           npx playwright install chromium
@@ -68,8 +73,8 @@ jobs:
           fail_on_unmatched_files: true
           overwrite_files: false
           files: |
-            build/releases/${{ steps.source.outputs.version }}/LumenCortex-Desktop-${{ steps.source.outputs.version }}-macos-universal.dmg
-            build/releases/${{ steps.source.outputs.version }}/LumenCortex-Desktop-${{ steps.source.outputs.version }}-macos-universal.zip
-            build/releases/${{ steps.source.outputs.version }}/SHA256SUMS
-            build/releases/${{ steps.source.outputs.version }}/manifest.json
-            build/releases/${{ steps.source.outputs.version }}/RELEASE_NOTES.md
+            desktop/build/releases/${{ steps.source.outputs.version }}/LumenCortex-Desktop-${{ steps.source.outputs.version }}-macos-universal.dmg
+            desktop/build/releases/${{ steps.source.outputs.version }}/LumenCortex-Desktop-${{ steps.source.outputs.version }}-macos-universal.zip
+            desktop/build/releases/${{ steps.source.outputs.version }}/SHA256SUMS
+            desktop/build/releases/${{ steps.source.outputs.version }}/manifest.json
+            desktop/build/releases/${{ steps.source.outputs.version }}/RELEASE_NOTES.md

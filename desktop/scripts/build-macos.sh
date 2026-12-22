@@ -27,6 +27,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 # shellcheck source=scripts/release-lib.sh
 source scripts/release-lib.sh
+export GOWORK=off
 
 wails="$(command -v wails || true)"
 if [[ -z "$wails" ]]; then
@@ -124,7 +125,7 @@ cp "$icns" "$bundle/Contents/Resources/iconfile.icns"
 lcx_build_companion "$bundle" "$arch" || { echo "could not build the bundled lcx-go daemon" >&2; exit 1; }
 codesign --force --sign - "$bundle" >/dev/null
 
-"$(dirname "$0")/verify-macos-bundle.sh" "$bundle" "$arch" "$version"
+scripts/verify-macos-bundle.sh "$bundle" "$arch" "$version"
 
 # Install the verified bundle as the local build. The staging copy and the swap stay inside
 # build/local, so each mv is a rename on one volume.

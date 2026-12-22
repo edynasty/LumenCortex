@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/creack/pty"
-	"github.com/edynasty/LumenCortex-Desktop/internal/backend"
+	"github.com/edynasty/LumenCortex/desktop/internal/backend"
 	"github.com/edynasty/LumenCortex/hostapi"
 )
 

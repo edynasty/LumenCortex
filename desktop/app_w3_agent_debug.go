@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/edynasty/LumenCortex-Desktop/internal/backend"
+	"github.com/edynasty/LumenCortex/desktop/internal/backend"
 )
 
 // WatchAgentDebug returns the next bounded batch of debug.agent.watch frames for one run (DESK-W3,

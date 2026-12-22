@@ -18,15 +18,15 @@
 #                                     [--overlay <path>]...
 #
 #   --mode local    (default) The Core pin may be a pseudo-version or a local replace; the build uses
-#                   the sibling Core checkout and the artifacts are recorded as non-release.
+#                   the repository root and the artifacts are recorded as non-release.
 #   --signing <kind> Release mode only: developer-id (default) signs and notarizes with Apple
 #                   Developer ID; ad-hoc publishes an unnotarized ad-hoc Universal release (OD-NEW-05).
-#   --core-ref <rev> Build against a Core revision extracted from the sibling checkout instead of its
+#   --core-ref <rev> Build against a Core revision extracted from the repository root instead of its
 #                   working tree, so uncommitted Core work cannot leak into the artifact either.
 #   --overlay <path> Local mode only. Copy a working-tree path over the extracted HEAD tree before
 #                   building, to verify a change set before it is committed; every overlaid path is
 #                   recorded in manifest.json, and nothing else from the working tree is included.
-#   --mode release  Requires the exact tag v<productVersion> on HEAD and a SemVer Core pin. The
+#   --mode release  Requires the exact tag desktop/v<productVersion> on HEAD and a SemVer Core pin. The
 #                   pre-flight runs in a temporary clean worktree of HEAD. This checkout must also
 #                   be clean: signing and packaging logic must come from the same revision.
 #   Public release: universal only, matching published Core tag, no local overrides.
@@ -61,7 +61,7 @@ seen_core_git=
 arch=arm64
 force=0
 skip_check=0
-core_source="${LCX_CORE_SOURCE:-../LumenCortex-Core}"
+core_source="${LCX_CORE_SOURCE:-..}"
 core_ref=""
 custom_core=0
 core_git=""
@@ -175,19 +175,16 @@ if [[ "$mode" == release ]]; then
     distribution preflight
   fi
   active_workspace="$(go env GOWORK)" || lcx_die "cannot check workspace mode"
-  [[ ! -e go.work && ( -z "$active_workspace" || "$active_workspace" == off ) ]] ||
+  [[ ! -e go.work && ! -e ../go.work && ( -z "$active_workspace" || "$active_workspace" == off ) ]] ||
     lcx_die "a workspace override cannot enter a release"
 fi
 
 version="$(lcx_read_version .)"
 lcx_semver "$version" || lcx_die "wails.json info.productVersion is not SemVer: '${version}'"
 commit="$(git rev-parse HEAD)"
-tag=""
-if tag_at_head="$(git describe --tags --exact-match HEAD 2>/dev/null)"; then
-  tag="$tag_at_head"
-fi
-if [[ "$mode" == "release" && "$tag" != "v$version" ]]; then
-  lcx_die "release mode requires tag v$version on HEAD (found: ${tag:-none})"
+tag="$(lcx_desktop_tag "$version")"
+if [[ "$mode" == "release" && "$tag" != "desktop/v$version" ]]; then
+  lcx_die "release mode requires tag desktop/v$version on HEAD (found: ${tag:-none})"
 fi
 
 if [[ "$mode" == release ]]; then
@@ -236,7 +233,7 @@ if [[ "$skip_check" -eq 0 ]]; then
     if [[ "$signing" == ad-hoc ]]; then
       check_args+=(--signing ad-hoc)
     fi
-    if ! (cd "$check_worktree/tree" && scripts/release-check.sh "${check_args[@]}"); then
+    if ! (cd "$check_worktree/tree/desktop" && scripts/release-check.sh "${check_args[@]}"); then
       git worktree remove --force "$check_worktree/tree" || true
       rm -rf "$check_worktree"
       lcx_die "release check failed in a clean worktree of $commit"
@@ -287,14 +284,15 @@ cleanup() {
 trap cleanup EXIT
 
 lcx_step "Source (commit $commit, mode $mode, arch $arch)"
-src="$work/src"
-mkdir -p "$src"
-git archive --format=tar "$commit" | tar -x -C "$src"
+repo_root="$(git rev-parse --show-toplevel)"
+src="$work/src/desktop"
+mkdir -p "$work/src"
+git -C "$repo_root" archive --format=tar "$commit" desktop | tar -x -C "$work/src"
 [[ -f "$src/wails.json" ]] || lcx_die "git archive did not produce a project tree"
 if [[ "${#overlays[@]}" -gt 0 ]]; then
   for path in "${overlays[@]}"; do
     [[ -e "$path" ]] || lcx_die "overlay path does not exist: $path"
-    [[ "$path" != /* ]] || lcx_die "overlay paths must be relative to the repository: $path"
+    [[ "$path" != /* && "/$path/" != */../* ]] || lcx_die "overlay paths must stay within desktop/: $path"
     mkdir -p "$src/$(dirname "$path")"
     if [[ -d "$path" ]]; then
       mkdir -p "$src/$path"
@@ -327,6 +325,7 @@ if [[ "$mode" == local ]]; then
   (cd "$src" && go mod edit -replace="github.com/edynasty/LumenCortex=$core_dir")
   printf 'source: git archive of %s\n' "$commit"
 else
+  (cd "$src" && lcx_require_no_replace)
   resolved="$(cd "$src" && lcx_core_pin)" || lcx_die "Core resolution failed"
   [[ "$resolved" == "v$version|" ]] || lcx_die "expected matching stable Core without replace"
   printf 'source: git archive of %s (tag %s)\ncore: published module pin\n' "$commit" "$tag"
@@ -493,7 +492,7 @@ fi
 
 # The previous tag is the newest one reachable from HEAD's parent: describing HEAD itself returns the
 # tag being released and an empty change list.
-prev_tag="$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || true)"
+prev_tag="$(git describe --tags --match 'desktop/v*' --abbrev=0 HEAD^ 2>/dev/null || true)"
 if [[ -n "$prev_tag" ]]; then
   change_range="$prev_tag..HEAD"
   changes_scope="since $prev_tag"
@@ -726,9 +725,9 @@ PY
 (cd "$staging" && shasum -a 256 -c SHA256SUMS)
 if [[ "$mode" == release ]]; then
   if [[ "$signing" == ad-hoc ]]; then
-    (cd "$staging" && /usr/bin/python3 -I -B "$OLDPWD/scripts/release-signing.py" publish-adhoc "$version" "$commit")
+    (cd "$staging" && /usr/bin/python3 -I -B "$src/scripts/release-signing.py" publish-adhoc "$version" "$commit")
   else
-    (cd "$staging" && /usr/bin/python3 -I -B "$OLDPWD/scripts/release-signing.py" publish "$version" "$commit")
+    (cd "$staging" && /usr/bin/python3 -I -B "$src/scripts/release-signing.py" publish "$version" "$commit")
   fi
   [[ "$(git rev-parse HEAD)" == "$commit" && "$(git rev-parse "refs/tags/$tag^{commit}")" == "$commit" ]] ||
     lcx_die "source identity moved during packaging"

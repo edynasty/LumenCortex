@@ -52,7 +52,7 @@ var updateHostAllowlist = flag.Bool("update-host-allowlist", false, "rewrite the
 const hostAllowlistPath = "docs/desktop-2.0/host-integration/direct-allowlist.json"
 
 const (
-	desktopModule = "github.com/edynasty/LumenCortex-Desktop"
+	desktopModule = "github.com/edynasty/LumenCortex/desktop"
 	coreModule    = "github.com/edynasty/LumenCortex"
 )
 
@@ -260,10 +260,10 @@ func reach(graph map[string][]*types.Func, root string) (core, hostCalls, rules 
 				// contract types and helpers
 			case pkg == coreModule+"/config" && coreRules[coreFuncName(fn)] != "":
 				ruleSet[coreFuncName(fn)] = true
-			case pkg == coreModule || strings.HasPrefix(pkg, coreModule+"/"):
-				coreSet[coreFuncName(fn)] = true
 			case pkg == desktopModule || strings.HasPrefix(pkg, desktopModule+"/"):
 				walk(fn.FullName())
+			case pkg == coreModule || strings.HasPrefix(pkg, coreModule+"/"):
+				coreSet[coreFuncName(fn)] = true
 			}
 		}
 	}

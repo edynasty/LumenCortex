@@ -1,7 +1,9 @@
 # LumenCortex Desktop release process
 
-This document is the release contract for LumenCortex Desktop. Core and Desktop remain independent
-Git repositories with separate tags. Every stage below is implemented by a script in
+Core and Desktop share one repository with separate Go modules and tags. Run Desktop commands
+from `desktop/`. Development uses `replace github.com/edynasty/LumenCortex => ../`; remove it
+with `go mod edit -dropreplace=github.com/edynasty/LumenCortex` before pinning a release.
+Every stage below is implemented by a script in
 `scripts/`; the tag-triggered GitHub workflow calls the same scripts, so CI and local runs cannot
 drift apart.
 
@@ -16,8 +18,8 @@ are not proof of Apple acceptance. The real credential-backed qualification rema
 | Wails scratch | `build/bin/` | Written by `wails dev` and `wails build`; `wails dev` deletes its binary on exit. Never kept, never trusted. |
 | Local build | `build/local/LumenCortex Desktop.app` | Verified build of the working tree (`scripts/build-macos.sh`); commit recorded as `<sha>-dirty` when the tree has changes. Previous build in `build/local/.previous/`. Not a release. |
 | Local candidate | `build/candidates/<version>-<commit12>/` | Isolated build of an exact commit against a local Core checkout. File names carry `-local.<commit7>`; the manifest says `buildMode: local`. Not a release. |
-| Release build | `build/releases/<version>/` | Isolated build of the tag `v<version>` with a SemVer Core pin, checked in a clean worktree. Only `--mode release` writes here. |
-| Published release | GitHub Release for tag `vX.Y.Z` | Universal DMG + ZIP + `SHA256SUMS` + `manifest.json` + `RELEASE_NOTES.md`. |
+| Release build | `build/releases/<version>/` | Isolated build of the tag `desktop/v<version>` with a SemVer Core pin, checked in a clean worktree. Only `--mode release` writes here. |
+| Published release | GitHub Release for tag `desktop/vX.Y.Z` | Universal DMG + ZIP + `SHA256SUMS` + `manifest.json` + `RELEASE_NOTES.md`. |
 
 The DMG is the installer: open it and drag **LumenCortex Desktop.app** to Applications. A `.pkg` is
 unnecessary for a self-contained per-user app.
@@ -73,7 +75,7 @@ candidates.
 
 ```bash
 scripts/build-macos.sh                 # build the committed Core pin
-scripts/build-local-macos.sh           # build against the sibling Core checkout
+scripts/build-local-macos.sh           # build against the repository root
 ```
 
 Both verify the bundle afterwards: structure, executable, architecture, ad-hoc signature, bundle
@@ -92,10 +94,10 @@ exits. It cannot affect `build/local`.
 # Pre-flight: repository state, version/tag agreement, Core pin, toolchain, Go + frontend tests.
 scripts/release-check.sh --mode local
 
-# Isolated build + packaging + verification, against the sibling Core checkout.
+# Isolated build + packaging + verification, against the repository root.
 scripts/release-candidate.sh --mode local --arch arm64
 
-# The same, but pinned to the sibling Core's committed state instead of its working tree, and with
+# The same, but pinned to the root module's committed state instead of its working tree, and with
 # an explicit pre-commit overlay of files that are not committed yet.
 scripts/release-candidate.sh --mode local --arch arm64 --core-ref HEAD \
   --overlay main.go --overlay version.go --overlay wails.json --overlay scripts
@@ -115,7 +117,7 @@ scripts/release-candidate.sh --mode local --arch arm64 --core-ref HEAD \
   never replaced: bump the version instead;
 - assembles everything in `<root>/.staging/` and moves it into place only after every verification
   passed, so a failure keeps the previous artifacts intact; it prints the `build.log` path;
-- for `--mode local`, points the Desktop module at the sibling Core with a local `replace` and
+- for `--mode local`, points the Desktop module at the root module with a local `replace` and
   records the Core commit, so the result is explicitly a **non-release** candidate.
 
 Artifacts per output directory:
@@ -155,8 +157,8 @@ pre-staple submission IDs and digests, app file-set digest and final DMG/ZIP dig
 
 - tracked modifications, or untracked files that are not ignored (`--allow-dirty` downgrades this to
   a warning and is rejected in `--mode release`);
-- a tag on HEAD that is not `v` + `productVersion`;
-- in `--mode release`: a missing tag, a Core pseudo-version, a Core `replace`, a `go.work`, a
+- a Desktop tag on HEAD that is not `desktop/v` + `productVersion`;
+- in `--mode release`: a missing tag, a Core pseudo-version, any `replace`, a `go.work`, a
   Core module that cannot be downloaded, or (for public release without `--core-git`) a non-stable
   version or Core pin that does not match `v<productVersion>`;
 - a Node.js older than 22, or a missing Wails CLI.
@@ -227,7 +229,7 @@ not satisfy this requirement or authorize a tag, signing, submission or publicat
 Order is fixed: **Core first, Desktop second.**
 
 1. **Core**: finish the change, run `scripts/release-check.sh --mode local` from
-   `LumenCortex-Core/`, commit, create the annotated tag `vX.Y.Z` on that commit (check first that
+   the repository root, commit, create the annotated tag `vX.Y.Z` on that commit (check first that
    `git tag -l vX.Y.Z` and `git ls-remote --tags origin vX.Y.Z` are both empty), then run
    `scripts/release-check.sh --mode release`. The tag must agree with the numeric core of
    `runtime.GoRuntimePreviewVersion` (for example `0.1.0-preview` ↔ `v0.1.0`).
@@ -235,7 +237,7 @@ Order is fixed: **Core first, Desktop second.**
    version in `go.mod` and `go.sum`, without a workspace override or replacement. Use
    `scripts/bump-version.sh` for Desktop. Review and commit the pin and version change only when
    separately authorized.
-3. **Desktop tag**: check that `vX.Y.Z` does not exist locally or on `origin`, then create the
+3. **Desktop tag**: check that `desktop/vX.Y.Z` does not exist locally or on `origin`, then create the
    annotated tag on the pin commit. Never move or recreate an existing tag; a fix is a new version.
 4. **Build** (separately authorized only): `scripts/release-candidate.sh --mode release --arch universal`.
    On a clean tagged checkout this runs the full preflight and builds the exact commit into
@@ -248,8 +250,8 @@ Order is fixed: **Core first, Desktop second.**
    the release delivered.
 
 Core and Desktop remain separate Git repositories with separate tags; for unified public releases
-(including `v0.3.0`), Desktop `vX.Y.Z` must pin the matching published stable Core tag `vX.Y.Z`.
-Whether future independent Desktop patch releases (for example Desktop `v0.3.1` over Core `v0.3.0`)
+(including `v0.3.0`), Desktop `desktop/vX.Y.Z` must pin the matching published stable Core tag `vX.Y.Z`.
+Whether future independent Desktop patch releases (for example Desktop `desktop/v0.3.1` over Core `v0.3.0`)
 should be allowed is an open future product-policy question requiring an explicit owner decision.
 Never tag a dirty tree, and never create or push tags without owner authorization.
 

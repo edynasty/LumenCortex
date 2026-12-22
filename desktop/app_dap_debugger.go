@@ -1,6 +1,6 @@
 package main
 
-import "github.com/edynasty/LumenCortex-Desktop/internal/backend"
+import "github.com/edynasty/LumenCortex/desktop/internal/backend"
 
 // GetProgramDebugHost reports the debugger configuration and the open project's adapters; it needs
 // no session, so Settings can show it.

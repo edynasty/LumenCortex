@@ -28,7 +28,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/edynasty/LumenCortex-Desktop/internal/backend"
+	"github.com/edynasty/LumenCortex/desktop/internal/backend"
 )
 
 // scriptedProvider is an OpenAI-compatible endpoint: it answers the n-th request with the n-th reply (the

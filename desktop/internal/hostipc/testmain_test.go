@@ -5,7 +5,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/edynasty/LumenCortex-Desktop/internal/daemontest"
+	"github.com/edynasty/LumenCortex/desktop/internal/daemontest"
 )
 
 // TestMain provides the pinned lcx-go (built when LCX_WAVE0_DAEMON is unset), so the daemon tests run

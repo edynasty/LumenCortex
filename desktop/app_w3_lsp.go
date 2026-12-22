@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 
-	"github.com/edynasty/LumenCortex-Desktop/internal/backend"
+	"github.com/edynasty/LumenCortex/desktop/internal/backend"
 )
 
 // GetLSPDiagnosticsStatus returns the classified shared-disk diagnostics view

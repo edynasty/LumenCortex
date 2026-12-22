@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/edynasty/LumenCortex-Desktop/internal/backend"
+	"github.com/edynasty/LumenCortex/desktop/internal/backend"
 )
 
 // hubEventName is the Wails event the Hub stream is forwarded on. It is separate from runtime:event

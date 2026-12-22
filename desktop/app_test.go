@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/edynasty/LumenCortex-Desktop/internal/backend"
+	"github.com/edynasty/LumenCortex/desktop/internal/backend"
 )
 
 // The frontend calls the Go App only through AppAPI in frontend/src/lib/bridge.ts, and its wire

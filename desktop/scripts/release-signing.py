@@ -268,7 +268,7 @@ def publication(version, commit):
     proof = m["distribution"]
     require(m["release"] is True and m["buildMode"] == "release" and not m["dirty"] and not m["overlay"]
             and m["gitCommit"] == proof["app"]["commit"] == commit and m["arch"] == "universal"
-            and m["version"] == proof["app"]["version"] == version and m["gitTag"] == "v" + version
+            and m["version"] == proof["app"]["version"] == version and m["gitTag"] == "desktop/v" + version
             and m["core"]["published"] and m["core"]["releasePinned"] and not m["core"]["local"]
             and m["core"]["version"] == m["core"]["artifactVersion"] == "v" + version
             and m["signing"] == "developer-id" and m["notarized"] is True
@@ -342,7 +342,7 @@ def publication_adhoc(version, commit):
         m = json.load(f)
     require(m["release"] is True and m["buildMode"] == "release" and not m["dirty"] and not m["overlay"]
             and m["gitCommit"] == commit and m["arch"] == "universal"
-            and m["version"] == version and m["gitTag"] == "v" + version
+            and m["version"] == version and m["gitTag"] == "desktop/v" + version
             and m["core"]["published"] is True and m["core"]["releasePinned"] is True
             and m["core"]["local"] is False and not m["core"].get("localPath")
             and m["core"]["version"] == m["core"]["artifactVersion"] == "v" + version

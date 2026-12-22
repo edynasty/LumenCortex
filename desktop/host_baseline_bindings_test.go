@@ -26,7 +26,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/edynasty/LumenCortex-Desktop/internal/backend"
+	"github.com/edynasty/LumenCortex/desktop/internal/backend"
 )
 
 var updateHostBaseline = flag.Bool("update-host-baseline", false, "rewrite the Wails binding baseline from the current build")
@@ -194,17 +194,17 @@ var emittedEvents = []struct {
 
 const (
 	coreModulePrefix    = "github.com/edynasty/LumenCortex/"
-	desktopModulePrefix = "github.com/edynasty/LumenCortex-Desktop/"
+	desktopModulePrefix = "github.com/edynasty/LumenCortex/desktop/"
 )
 
 func shortPackage(path string) string {
 	switch {
 	case path == "main" || path == strings.TrimSuffix(desktopModulePrefix, "/"):
 		return "desktop/main"
-	case strings.HasPrefix(path, coreModulePrefix):
-		return "core/" + strings.TrimPrefix(path, coreModulePrefix)
 	case strings.HasPrefix(path, desktopModulePrefix):
 		return "desktop/" + strings.TrimPrefix(strings.TrimPrefix(path, desktopModulePrefix), "internal/")
+	case strings.HasPrefix(path, coreModulePrefix):
+		return "core/" + strings.TrimPrefix(path, coreModulePrefix)
 	}
 	return path
 }

@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 
-	"github.com/edynasty/LumenCortex-Desktop/internal/backend"
+	"github.com/edynasty/LumenCortex/desktop/internal/backend"
 )
 
 // Eval kernel control for the Desktop inspector: the persistent Python and JavaScript workers of a

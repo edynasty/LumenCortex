@@ -3,12 +3,13 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 export GOWORK=off NODE_OPTIONS=--max-old-space-size=4096
-base=5b6d7995c5831752c2a55bfd34fddecd71d4c311
+# Imported equivalent of Desktop 5b6d7995c5831752c2a55bfd34fddecd71d4c311.
+base=504f2c8864eade73dad69475cf30a9a7e899b4b5
 prior_core=9ccc20075de0f07d472e2d250348a4cb66df616c
 module=github.com/edynasty/LumenCortex
 mkdir -p build/wave0
 src=$(mktemp -d "$PWD/build/wave0/prior-wails.XXXXXX")
-git archive "$base" | tar -x -C "$src"
+git -C .. archive "$base:desktop" | tar -x -C "$src"
 export GIT_CEILING_DIRECTORIES="$(dirname "$src")"
 cd "$src"
 resolved=$(go mod download -json "$module@$prior_core")

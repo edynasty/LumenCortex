@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/edynasty/LumenCortex-Desktop/internal/backend"
-	"github.com/edynasty/LumenCortex-Desktop/internal/daemontest"
+	"github.com/edynasty/LumenCortex/desktop/internal/backend"
+	"github.com/edynasty/LumenCortex/desktop/internal/daemontest"
 )
 
 // TestMain gives the package a private HOME and configuration directory, so no test reads or writes the

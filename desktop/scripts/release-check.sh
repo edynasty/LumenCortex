@@ -9,7 +9,7 @@
 #                                 [--allow-dirty] [--with-visual] [--skip-tests]
 #                                 [--core-git <core-checkout>]
 #
-#   --mode release  A publishable candidate: clean tree, HEAD tagged v<productVersion>, and the
+#   --mode release  A publishable candidate: clean tree, HEAD tagged desktop/v<productVersion>, and the
 #                   Core module pinned to a SemVer tag (no pseudo-version, no replace, no go.work).
 #   --mode local    A local candidate: a pseudo-version or a local replace is allowed and recorded
 #                   as non-release by scripts/release-candidate.sh. Default.
@@ -120,7 +120,7 @@ fi
 
 version="$(lcx_read_version .)"
 lcx_semver "$version" || lcx_die "wails.json info.productVersion is not SemVer: '${version}' (run scripts/bump-version.sh X.Y.Z)"
-expected_tag="v$version"
+expected_tag="desktop/v$version"
 
 lcx_step "Repository state (mode: $mode)"
 commit="$(git rev-parse HEAD)"
@@ -143,10 +143,7 @@ else
   lcx_ok "working tree clean"
 fi
 
-tag=""
-if tag_at_head="$(git describe --tags --exact-match HEAD 2>/dev/null)"; then
-  tag="$tag_at_head"
-fi
+tag="$(lcx_desktop_tag "$version")"
 if [[ -n "$tag" && "$tag" != "$expected_tag" ]]; then
   lcx_die "tag $tag does not match wails.json info.productVersion (expected $expected_tag)"
 fi
@@ -178,18 +175,16 @@ else
 fi
 
 if [[ "$mode" == release ]]; then
-  [[ -z "$core_replace_path" ]] || lcx_die "release mode forbids a Core replace directive (found: $core_replace_path)"
-  [[ ! -e go.work && ( -z "$gowork" || "$gowork" == "off" ) ]] ||
+  lcx_require_no_replace
+  [[ ! -e go.work && ! -e ../go.work && ( -z "$gowork" || "$gowork" == "off" ) ]] ||
     lcx_die "release mode forbids a go.work workspace ($gowork)"
   if lcx_pseudo_version "$core_version"; then
     lcx_die "release mode requires a published Core SemVer tag, not a pseudo-version ($core_version)"
   fi
   [[ "$core_version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] ||
     lcx_die "release mode requires a Core SemVer tag (got: $core_version)"
-  if [[ -z "$core_git" ]]; then
-    [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$core_version" == "v$version" ]] ||
-      lcx_die "public release requires a matching stable Core pin"
-  fi
+  [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$core_version" == "v$version" ]] ||
+    lcx_die "release requires a matching stable Core pin"
   if [[ -n "$core_git" ]]; then
     lcx_ok "Core pin $core_version is a SemVer tag, resolved locally (not yet published: push it before publishing Desktop)"
   else

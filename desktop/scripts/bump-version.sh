@@ -35,8 +35,8 @@ Follow-up steps:
   2. scripts/release-candidate.sh --mode local        # verify the DMG/ZIP and launch check
   3. Commit wails.json together with the release notes/report.
   4. For a published release: push the commit, create the tag, and let CI build it:
-       git tag vX.Y.Z && git push origin main vX.Y.Z
-     The tag must equal "v" + info.productVersion and point at the tested commit. Desktop tags
+       git tag desktop/vX.Y.Z && git push origin main desktop/vX.Y.Z
+     The tag must equal "desktop/v" + info.productVersion and point at the tested commit. Desktop tags
      require a published Core SemVer pin; release Core first. Do not tag or push without owner
      authorization.
 EOF

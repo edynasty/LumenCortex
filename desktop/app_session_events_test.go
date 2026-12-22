@@ -7,7 +7,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/edynasty/LumenCortex-Desktop/internal/backend"
+	"github.com/edynasty/LumenCortex/desktop/internal/backend"
 )
 
 // The watched thread's run reaches the page as runtime:event, stamped with the owning generation; a

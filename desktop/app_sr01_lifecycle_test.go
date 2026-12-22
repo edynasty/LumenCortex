@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/edynasty/LumenCortex-Desktop/internal/backend"
+	"github.com/edynasty/LumenCortex/desktop/internal/backend"
 )
 
 // SR-01: App.OpenWorkspace must serialize workspace-generation ownership across reading previous/generation,

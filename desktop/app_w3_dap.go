@@ -1,6 +1,6 @@
 package main
 
-import "github.com/edynasty/LumenCortex-Desktop/internal/backend"
+import "github.com/edynasty/LumenCortex/desktop/internal/backend"
 
 func (a *App) SetDaemonProgramDebugDiscovery(on bool, expectedRevision string) (backend.ProgramDebugHost, error) {
 	ctx, cancel := a.inspectionContext()

@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/edynasty/LumenCortex-Desktop/internal/daemontest"
+	"github.com/edynasty/LumenCortex/desktop/internal/daemontest"
 )
 
 // TestMain points the package at a private HOME and configuration directory, so no test reads or

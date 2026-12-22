@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 
-	"github.com/edynasty/LumenCortex-Desktop/internal/backend"
+	"github.com/edynasty/LumenCortex/desktop/internal/backend"
 )
 
 // GetDaemonStatus reads the Host this window talks to: "embedded", or the daemon's health and managed

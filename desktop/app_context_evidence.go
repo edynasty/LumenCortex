@@ -1,6 +1,6 @@
 package main
 
-import "github.com/edynasty/LumenCortex-Desktop/internal/backend"
+import "github.com/edynasty/LumenCortex/desktop/internal/backend"
 
 func (a *App) GetContextGraph(id string) (backend.ContextGraphView, error) {
 	ctx, cancel := a.inspectionContext()

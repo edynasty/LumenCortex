@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 
-	"github.com/edynasty/LumenCortex-Desktop/internal/backend"
+	"github.com/edynasty/LumenCortex/desktop/internal/backend"
 )
 
 func (a *App) startManagedTerminal(generation uint64, sessionID string, cols, rows int) (string, error) {

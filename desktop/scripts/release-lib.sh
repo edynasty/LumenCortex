@@ -76,6 +76,17 @@ lcx_core_pin() {
     github.com/edynasty/LumenCortex 2>/dev/null
 }
 
+# Match only Desktop tags: a root vX.Y.Z on the same commit is a different module.
+lcx_desktop_tag() {
+  git describe --tags --exact-match --match "desktop/v$1" HEAD 2>/dev/null ||
+    git describe --tags --exact-match --match 'desktop/v*' HEAD 2>/dev/null || true
+}
+
+lcx_require_no_replace() {
+  go mod edit -json | /usr/bin/python3 -I -B -c 'import json,sys; sys.exit(bool(json.load(sys.stdin).get("Replace")))' ||
+    lcx_die "release mode forbids go.mod replace directives"
+}
+
 # lcx_core_runtime_version prints Core's runtime version constant from the checkout at $1.
 lcx_core_runtime_version() {
   sed -n 's/^const GoRuntimePreviewVersion = "\(.*\)"$/\1/p' "$1/runtime/engine.go" | sed -n '1p'
@@ -176,8 +187,8 @@ lcx_require_image_detached() {
 }
 
 # lcx_build_companion <app-bundle> <arm64|x86_64|universal>
-# Builds lcx-go, the external daemon Desktop reaches Core through (DT-08), from the Core module this
-# tree is locked to (the same module graph as the app: go.mod/go.sum, -mod=readonly), installs it as
+# Build in the resolved Core checkout for local replacements, or use Desktop's published pin.
+# Install the daemon as
 # <app-bundle>/Contents/MacOS/lcx-go and signs it ad hoc on its own. universal compiles arm64 and amd64
 # separately (cgo on) and joins them with lipo. The minimum macOS is MACOSX_DEPLOYMENT_TARGET (default
 # 11.0, Go's own floor). The caller re-signs the outer bundle afterwards.
@@ -185,6 +196,12 @@ lcx_build_companion() {
   local bundle="$1" arch="$2" dir goarch
   local pkg="github.com/edynasty/LumenCortex/cmd/lcx-go" out="$1/Contents/MacOS/lcx-go"
   local goarchs slices="" min="${MACOSX_DEPLOYMENT_TARGET:-11.0}"
+  local core_dir build_dir=.
+  core_dir="$(go list -m -f '{{with .Replace}}{{if not .Version}}{{.Dir}}{{end}}{{end}}' github.com/edynasty/LumenCortex)" || return 1
+  if [[ -n "$core_dir" ]]; then
+    build_dir="$core_dir"
+    pkg=./cmd/lcx-go
+  fi
   case "$arch" in
     arm64) goarchs="arm64" ;;
     x86_64) goarchs="amd64" ;;
@@ -199,7 +216,7 @@ lcx_build_companion() {
     if ! CGO_ENABLED=1 GOOS=darwin GOARCH="$goarch" MACOSX_DEPLOYMENT_TARGET="$min" \
         CGO_CFLAGS="${CGO_CFLAGS:--O2 -g} -mmacosx-version-min=$min" \
         CGO_LDFLAGS="${CGO_LDFLAGS:--O2 -g} -mmacosx-version-min=$min" \
-        go build -mod=readonly -trimpath -o "$dir/lcx-go-$goarch" "$pkg"; then
+        go -C "$build_dir" build -mod=readonly -trimpath -o "$dir/lcx-go-$goarch" "$pkg"; then
       printf 'companion: go build %s (GOARCH=%s) failed\n' "$pkg" "$goarch" >&2
       rm -rf "$dir"
       return 1

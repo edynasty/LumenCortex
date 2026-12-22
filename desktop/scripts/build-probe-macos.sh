@@ -9,6 +9,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 # shellcheck source=scripts/release-lib.sh
 source scripts/release-lib.sh
+export GOWORK=off
 
 wails="$(command -v wails || true)"
 [[ -n "$wails" ]] || wails="$(go env GOPATH 2>/dev/null || true)/bin/wails"

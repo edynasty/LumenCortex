@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/edynasty/LumenCortex-Desktop/internal/backend"
+	"github.com/edynasty/LumenCortex/desktop/internal/backend"
 )
 
 // The inspector's shell starts in the workspace and nowhere else: a cwd outside it (a relative

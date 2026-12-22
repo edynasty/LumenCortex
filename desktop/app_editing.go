@@ -1,6 +1,6 @@
 package main
 
-import "github.com/edynasty/LumenCortex-Desktop/internal/backend"
+import "github.com/edynasty/LumenCortex/desktop/internal/backend"
 
 // Editing surfaces for the Desktop inspector: write leases, live edit revisions and the diff of a
 // committed change. Core owns the revision store and the leases; these methods only forward.

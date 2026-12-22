@@ -1,4 +1,4 @@
-module github.com/edynasty/LumenCortex-Desktop
+module github.com/edynasty/LumenCortex/desktop
 
 go 1.25.0
 
@@ -41,3 +41,5 @@ require (
 	golang.org/x/text v0.39.0 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 )
+
+replace github.com/edynasty/LumenCortex => ../
