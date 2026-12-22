@@ -149,10 +149,12 @@ def proxy_stats(trial_name, proxy):
     reqs.sort(key=lambda q: (q.get("start") or "", q.get("n") or 0))
     codes = [q.get("status") for q in reqs]
     ok = [q for q in reqs if q.get("status") == 200]
-    usage = [q.get("usage") or {} for q in ok]
-    prompt = sum(u.get("prompt_tokens") or 0 for u in usage)
-    cached = sum((u.get("prompt_tokens_details") or {}).get("cached_tokens") or 0 for u in usage)
-    completion = [u.get("completion_tokens") or 0 for u in usage]
+    # Shared parser over every request (a failed one without usage is usage-missing, never dropped): a cache count
+    # the provider did not report stays None (never 0); the hit rate over a partly-known trial is only given as the
+    # labelled known-sample rate.
+    totals = cw.cache_usage.usage_rollup([q.get("usage") for q in reqs])
+    completion = [u["completion_tokens"] for u in (q.get("usage") for q in ok)
+                  if isinstance(u, dict) and isinstance(u.get("completion_tokens"), int)]
     errs = collections.Counter(q.get("err") for q in reqs if q.get("err"))
     finishes = collections.Counter(q.get("finish") for q in reqs if q.get("finish"))
     return {
@@ -162,12 +164,21 @@ def proxy_stats(trial_name, proxy):
         "non200Codes": dict(collections.Counter(c for c in codes if c != 200)),
         "statusSequence": codes,
         "lastStatus": codes[-1] if codes else None,
-        "promptTokens": prompt,
-        "cachedTokens": cached,
-        "cacheHitRate": round(cached / prompt, 4) if prompt else None,
-        "completionTokens": sum(completion),
-        "maxPrompt": max((u.get("prompt_tokens") or 0 for u in usage), default=0),
-        "maxCompletion": max(completion, default=0),
+        "usageMissingRequests": totals["usage_missing_requests"],
+        "promptTokens": totals["input_tokens"],
+        "cachedTokens": totals["cached_input_tokens"],
+        "cacheMissTokens": totals["cache_miss_input_tokens"],
+        "knownCachedTokens": totals["known_cached_input_tokens"],
+        "knownCacheMissTokens": totals["known_cache_miss_input_tokens"],
+        "cacheUnknownRequests": totals["cache_unknown_requests"],
+        "cacheCoverage": totals["cache_coverage"],
+        "cacheHitRate": None if totals["cache_hit_rate"] is None else round(totals["cache_hit_rate"], 4),
+        "cacheHitRateKnownSample": None if totals["cache_hit_rate_known_sample"] is None
+        else round(totals["cache_hit_rate_known_sample"], 4),
+        "cacheHitRateSampleRequests": totals["cache_hit_rate_sample_requests"],
+        "completionTokens": totals["output_tokens"],
+        "maxPrompt": totals["max_input_tokens"],
+        "maxCompletion": max(completion, default=None),
         "upstreamSec": round(sum(q.get("totalMs") or 0 for q in reqs) / 1000, 1),
         "proxyFinish": dict(finishes),
         "proxyErrs": {str(k): v for k, v in errs.items()},
@@ -431,7 +442,9 @@ def collect_trial(trial_dir, job, kind, proxy):
     }
     row.update({k: stats[k] for k in (
         "proxyTags", "requests", "non200", "non200Codes", "statusSequence", "lastStatus",
-        "promptTokens", "cachedTokens", "cacheHitRate", "completionTokens", "maxPrompt",
+        "usageMissingRequests", "promptTokens", "cachedTokens", "cacheMissTokens", "knownCachedTokens",
+        "knownCacheMissTokens", "cacheUnknownRequests", "cacheCoverage", "cacheHitRate", "cacheHitRateKnownSample",
+        "cacheHitRateSampleRequests", "completionTokens", "maxPrompt",
         "maxCompletion", "upstreamSec", "proxyFinish", "proxyErrs")})
     row.update(classify(row, net))
     row["comparisonEligible"] = (
@@ -690,7 +703,9 @@ CSV_FIELDS = [
     "lcStatus", "lcError", "lcSessionId", "agentFinalPresent", "agentResultUnparsable",
     "agentStderrError", "agentStderrProviderCodes",
     "requests", "non200", "non200Codes", "lastStatus", "statusSequence", "proxyTags", "proxyFinish",
-    "proxyErrs", "promptTokens", "cachedTokens", "cacheHitRate", "completionTokens", "maxPrompt",
+    "proxyErrs", "usageMissingRequests", "promptTokens", "cachedTokens", "cacheMissTokens", "knownCachedTokens",
+    "knownCacheMissTokens", "cacheUnknownRequests", "cacheCoverage", "cacheHitRate", "cacheHitRateKnownSample",
+    "cacheHitRateSampleRequests", "completionTokens", "maxPrompt",
     "maxCompletion", "upstreamSec", "harborInputTokens", "harborCacheTokens", "harborOutputTokens",
     "agentUsageRequests", "coreDB", "steps", "toolCalls", "toolsByName", "toolNonZero",
     "sessionStatus", "finishReasons",
@@ -821,7 +836,7 @@ compared item by item.
             tests = f"{t['testsPassed']}/{t['testsFailed']}" if t["ctrfPresent"] else "no ctrf"
             table.append([t["task"], t["trial"], t["reward"], t["classification"], tests,
                           f"{t['requests']}/{t['non200']}",
-                          f"{t['promptTokens']}/{t['cachedTokens']}/{t['completionTokens']}",
+                          f"{t['promptTokens']}/{'UNKNOWN' if t['cachedTokens'] is None else t['cachedTokens']}/{t['completionTokens']}",
                           t["toolCalls"], t["steps"], t["agentExecSec"], flags, t["classReason"]])
         sections.append(f"### {job}\n\n" + md_table(
             ["task", "trial", "reward", "class", "tests P/F", "req/non200",

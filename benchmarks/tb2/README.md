@@ -1,5 +1,11 @@
 # Terminal-Bench 2.0 evaluation records (TB2)
 
+**2026-11-05 environment correction:** New TB2 jobs must use the fail-closed future adapter and [actual Docker sandbox boundary](sandbox/README.md), not the historical unrestricted launch scripts below. Core runtime baseline remains `937e161`; network acceptance and two-case original-SSE diagnostic replay are recorded in [`tb2-sandbox-network-2026-11-05.md`](../../docs/reports/tb2-sandbox-network-2026-11-05.md). No official Verifier, paid TB2 or new Reward was run for this correction. Historical status/statements below are retained as history, not a new-run instruction.
+
+**Verified rollout:** Prepare future cohorts with activated workspace `bench/run_tb2.py prepare SOURCE OUTPUT` (`sandbox/entry.py`), not direct `harbor run` or historical Runner imports. Actual default-entry13-image local SSE and real same-topology IPv6 verification are in [`tb2-readiness-blockers-2026-11-05.md`](../../docs/reports/tb2-readiness-blockers-2026-11-05.md). Prior isolation/dependency/transport evidence remains in the rollout report. Technical readiness and local preparation are not formal-run authorization.
+
+The historical `MANIFEST.sha256` is preserved unchanged; new sandbox/adapter files and the historical tracked adapter subset are a separate environment amendment, not a rewrite of the frozen historical manifest.
+
 **Benchmark Status: NOT RUN** for everything planned here (dual baseline, DSML diagnostic). The only real-model
 runs on record are the W13 batches of LC arm A+ (Core `4968ea8`), authorized by O-6 and frozen by
 `PREREGISTRATION_TB2_W13.md`.

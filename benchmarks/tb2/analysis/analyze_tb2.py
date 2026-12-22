@@ -35,10 +35,13 @@ from datetime import datetime
 import json
 import math
 import re
+import sys
 from pathlib import Path
 
 BENCH = Path(__file__).resolve().parent.parent
 METERING = BENCH / "jobs" / "metering"
+sys.path.insert(0, str(BENCH / "sandbox"))
+import cache_usage  # noqa: E402
 INFRA_VERIFIER = re.compile(r"uvx: command not found|failed to download|Could not resolve|Bad Gateway|"
                             r"Temporary failure resolving|curl: command not found")
 # A verifier ran tests when pytest printed a per-test result line or its summary line.
@@ -152,17 +155,33 @@ def classify(trial, reqs):
         cls = "FAILED"
     ar = r.get("agent_result") or {}
     ok = [q for q in reqs if q.get("status") == 200]
-    usage = [q.get("usage") or {} for q in ok]
-    prompt = sum(u.get("prompt_tokens") or 0 for u in usage) if reqs else (ar.get("n_input_tokens") or 0)
-    cached = sum((u.get("prompt_tokens_details") or {}).get("cached_tokens") or 0 for u in usage) if reqs \
-        else (ar.get("n_cache_tokens") or 0)
-    completion = sum(u.get("completion_tokens") or 0 for u in usage) if reqs else (ar.get("n_output_tokens") or 0)
+    if reqs:
+        # Shared parser over every request (a failed one without usage is usage-missing, so cost is PARTIAL); an
+        # unreported cache count stays None and is never summed as 0.
+        totals = cache_usage.usage_rollup([q.get("usage") for q in reqs])
+        tokens = {"promptTokens": totals["input_tokens"], "cachedTokens": totals["cached_input_tokens"],
+                  "knownCachedTokens": totals["known_cached_input_tokens"],
+                  "knownCacheMissTokens": totals["known_cache_miss_input_tokens"],
+                  "cacheUnknownRequests": totals["cache_unknown_requests"],
+                  "cacheHitRateSampleRequests": totals["cache_hit_rate_sample_requests"],
+                  "usageMissingRequests": totals["usage_missing_requests"],
+                  "completionTokens": totals["output_tokens"]}
+    else:
+        # Harbor's own trial totals; a field Harbor did not fill (None) stays None. There is no per-request
+        # split here, so request-level cache counts are unknown.
+        prompt, cached = ar.get("n_input_tokens"), ar.get("n_cache_tokens")
+        known = prompt is not None and cached is not None
+        tokens = {"promptTokens": prompt, "cachedTokens": cached,
+                  "knownCachedTokens": cached if known else None,
+                  "knownCacheMissTokens": prompt - cached if known else None,
+                  "cacheUnknownRequests": None, "cacheHitRateSampleRequests": None, "usageMissingRequests": None,
+                  "completionTokens": ar.get("n_output_tokens")}
     ae = r.get("agent_execution") or {}
     return {
         "trial": trial.name, "task": trial.name.split("__")[0], "reward": reward, "class": cls,
         "solved": bool(reward is not None and reward >= 1), "exception": exc, "testsRun": tests_run,
         "requests": len(reqs), "non200": len(reqs) - len(ok), "tokenSource": "proxy" if reqs else "harbor",
-        "promptTokens": prompt, "cachedTokens": cached, "completionTokens": completion,
+        **tokens,
         "trialSec": seconds(r.get("started_at"), r.get("finished_at")),
         "agentSec": seconds(ae.get("started_at"), ae.get("finished_at")),
         "streams": len(shapes), "params": request_params(reqs), **dict(flags),
@@ -224,7 +243,7 @@ def summarize(rows, rates, excluded):
                   "failureRate": sum(r["toolNonZero"] for r in tooled) / tool_calls if tool_calls else None},
         "wallSec": {"sum": round(sum(wall), 1), "median": wall[len(wall) // 2] if wall else None,
                     "max": wall[-1] if wall else None},
-        "tokens": {k: sum(r[k] for r in rows) for k in ("promptTokens", "cachedTokens", "completionTokens")},
+        "tokens": token_totals(rows),
         "tokenSources": dict(collections.Counter(r["tokenSource"] for r in rows)),
         # Distinct parameter sets sent, with the number of trials that sent each.
         "requestParams": dict(collections.Counter(p for r in rows for p in r["params"])),
@@ -236,10 +255,44 @@ def summarize(rows, rates, excluded):
     t = out["tokens"]
     if rates:
         rate = RATES[rates]
-        out["costUSD"] = round(((t["promptTokens"] - t["cachedTokens"]) * rate["miss"] + t["cachedTokens"] * rate["hit"]
-                                + t["completionTokens"] * rate["out"]) / 1e6, 4)
+        # Unknown-cache input is priced as cache miss (upper bound, as Harbor's ``cached_tokens or 0``); an unknown
+        # prompt/completion total leaves no cost. PARTIAL: some request had no usage, or (Harbor-only totals) the
+        # number of usage-less requests is not known.
+        if t["promptTokens"] is None or t["completionTokens"] is None:
+            out["costUSD"], out["costStatus"] = None, "UNKNOWN"
+        else:
+            # No known hit: all input at the miss rate (upper bound), the same as Harbor for an unknown cache.
+            hit = t["knownCachedTokens"] if t["knownCachedTokens"] is not None else 0
+            out["costUSD"] = round(((t["promptTokens"] - hit) * rate["miss"] + hit * rate["hit"]
+                                    + t["completionTokens"] * rate["out"]) / 1e6, 4)
+            out["costStatus"] = ("PARTIAL" if t["usageMissingRequests"] != 0 else
+                                 "COMPLETE" if t["cachedTokens"] is not None else "UPPER_BOUND")
         out["costRates"] = f"deepseek-flash list price, {rates}"
     return out
+
+
+def token_totals(rows):
+    """Trial token fields summed without turning an unknown into 0: a total is None when any trial's is None,
+    ``known*`` sums skip unknowns, and the hit rate is labelled as covering only the cache-known sample."""
+    def total(key):
+        values = [r[key] for r in rows]
+        return sum(values) if all(v is not None for v in values) else None
+
+    def known(key):
+        values = [r[key] for r in rows if r[key] is not None]
+        return sum(values) if values else None          # an empty known sample is not a zero hit
+
+    hit, miss = known("knownCachedTokens"), known("knownCacheMissTokens")
+    complete = all(r["cachedTokens"] is not None for r in rows)
+    rate = hit / (hit + miss) if hit is not None and miss is not None and hit + miss else None
+    return {"promptTokens": total("promptTokens"), "cachedTokens": total("cachedTokens"),
+            "completionTokens": total("completionTokens"), "knownCachedTokens": hit, "knownCacheMissTokens": miss,
+            "cacheUnknownRequests": total("cacheUnknownRequests"),
+            "cacheHitRateSampleRequests": total("cacheHitRateSampleRequests"),
+            "usageMissingRequests": total("usageMissingRequests"),
+            "cacheUnknownTrials": sum(r["cachedTokens"] is None for r in rows),
+            "cacheHitRate": rate if complete else None, "cacheHitRateKnownSample": rate,
+            "cacheHitRateScope": None if rate is None else ("ALL" if complete else "KNOWN_SAMPLE_ONLY")}
 
 
 def main():

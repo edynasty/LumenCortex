@@ -6,7 +6,7 @@ Sources, per trial directory: Harbor `result.json` (reward, exception, timings),
 `agent/{result.json,exit.txt,stderr.txt}`, the Core state database copied to `agent/state`
 (assistant tool calls by tool name, tool errors, steps), and the metering proxy log
 (`jobs/metering/proxy.jsonl`, requests whose tag is `<arm>/<trial dir>`: count, non-200, prompt,
-cached, completion tokens, upstream ms).
+cache hit/miss (via `sandbox/cache_usage.py`; UNKNOWN stays null, never 0), completion tokens, upstream ms).
 """
 
 import collections
@@ -20,6 +20,8 @@ from pathlib import Path
 
 BENCH = Path(__file__).resolve().parent
 PROXY_LOG = BENCH / "jobs" / "metering" / "proxy.jsonl"
+sys.path.insert(0, str(BENCH / "sandbox"))
+import cache_usage  # noqa: E402
 
 
 def ts(s):
@@ -103,14 +105,26 @@ def main(job):
         row.update(core_stats(agent))
         reqs = [q for tag, qs in proxy.items() if tag.endswith("/" + trial.name) for q in qs]
         ok = [q for q in reqs if q.get("status") == 200]
-        usage = [q.get("usage") or {} for q in ok]
+        # Every request, failed ones included: a request without a usage object is usage-missing (cost PARTIAL),
+        # not a zero-token one and not absent from the count.
+        totals = cache_usage.usage_rollup([q.get("usage") for q in reqs])
         row.update({
             "requests": len(reqs), "non200": len(reqs) - len(ok),
             "non200Codes": dict(collections.Counter(q.get("status") for q in reqs if q.get("status") != 200)),
-            "promptTokens": sum(u.get("prompt_tokens") or 0 for u in usage),
-            "cachedTokens": sum((u.get("prompt_tokens_details") or {}).get("cached_tokens") or 0 for u in usage),
-            "completionTokens": sum(u.get("completion_tokens") or 0 for u in usage),
-            "maxPrompt": max((u.get("prompt_tokens") or 0 for u in usage), default=0),
+            "usageMissingRequests": totals["usage_missing_requests"],
+            "promptTokens": totals["input_tokens"],
+            "cachedTokens": totals["cached_input_tokens"],
+            "cacheMissTokens": totals["cache_miss_input_tokens"],
+            "knownCachedTokens": totals["known_cached_input_tokens"],
+            "knownCacheMissTokens": totals["known_cache_miss_input_tokens"],
+            "cacheUnknownRequests": totals["cache_unknown_requests"],
+            "cacheCoverage": totals["cache_coverage"],
+            "cacheHitRate": totals["cache_hit_rate"],
+            "cacheHitRateKnownSample": totals["cache_hit_rate_known_sample"],
+            "cacheHitRateSampleRequests": totals["cache_hit_rate_sample_requests"],
+            "cacheStatusCounts": totals["cache_status_counts"],
+            "completionTokens": totals["output_tokens"],
+            "maxPrompt": totals["max_input_tokens"],
             "upstreamSec": round(sum(q.get("totalMs") or 0 for q in reqs) / 1000, 1),
         })
         print(json.dumps(row, sort_keys=True))

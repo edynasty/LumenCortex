@@ -1,0 +1,11 @@
+{
+  "run_id": "tb2-w13-future",
+  "model": "combo/deepseek-v4.1-flash",
+  "uncapped": true,
+  "max_inflight": 1,
+  "stage_budgets": {
+    "smoke": null,
+    "development": null
+  },
+  "max_output_tokens": null
+}

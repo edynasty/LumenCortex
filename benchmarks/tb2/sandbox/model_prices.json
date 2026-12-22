@@ -1,0 +1,68 @@
+{
+  "schema": "lc-tb2-model-prices/3",
+  "policy": "Fixed Benchmark Reference Prices for comparing harnesses (Owner rule 2026-11-06), not actual charges. An entry binds the wire-model aliases of one model to one fixed price that applies to every request of those models regardless of request time and of the upstream provider; the provider stays recorded as actual_provider. Only pricing_basis DEEPSEEK_V4_1_FLASH_OFF_PEAK is accepted; another model needs its own official reference standard. The price is registered under a separate lc-tb2 LiteLLM key through litellm.register_model and priced by Harbor's own function; the key is a pricing alias, not a provider. An entry needs id, pricing_basis, pricing_version, pricing_effective_date, canonical_model_id, wire_models (each wire model at most once in the registry), a namespaced litellm_key (lc-tb2/... or <litellm_provider>/lc-tb2/...), a complete LiteLLM model_cost entry with explicit input, output and cache_read_input_token_cost and no off_peak_pricing, usd_per_1m_tokens equal to those per-token prices, and price_sources each with role, url, retrieved_at, evidence_path (relative to this file) and evidence_sha256 of the saved copy, checked on load. A model without an entry is UNKNOWN_MODEL_PRICE, never 0.",
+  "entries": [
+    {
+      "id": "deepseek-v4.1-flash-off-peak-2026-09-17",
+      "pricing_basis": "DEEPSEEK_V4_1_FLASH_OFF_PEAK",
+      "pricing_version": "DEEPSEEK_V4_1_FLASH_OFF_PEAK/2026-09-17: input cache miss $0.15, input cache hit $0.003, output $0.60 per 1M tokens (DeepSeek official off-peak rate; SpecPi evals/prices.json pricedAt 2026-09-17)",
+      "pricing_effective_date": "2026-09-17",
+      "pricing_effective_date_basis": "DeepSeek's pricing page states no effective date. 2026-09-17 is the pricedAt of SpecPi's frozen evals/prices.json, the shared benchmark standard. DeepSeek's official page lists the same off-peak rates for DeepSeek-V4.1-Flash-1017 on 2026-10-27 and 2026-11-06. The price is fixed: it does not change with request time, weekday, holiday or provider.",
+      "canonical_model_id": "deepseek-v4.1-flash",
+      "wire_models": ["combo/deepseek-v4.1-flash", "deepseek-v4.1-flash"],
+      "litellm_key": "deepseek/lc-tb2/deepseek-v4.1-flash-off-peak-2026-09-17",
+      "litellm_key_note": "litellm_provider deepseek selects LiteLLM's DeepSeek cost route (deepseek.cost_calculator -> generic_cost_per_token) for the DeepSeek official reference price; it is not the request's provider, which is recorded separately as actual_provider.",
+      "litellm_entry": {
+        "litellm_provider": "deepseek",
+        "mode": "chat",
+        "input_cost_per_token": 1.5e-07,
+        "output_cost_per_token": 6e-07,
+        "cache_read_input_token_cost": 3e-09,
+        "cache_creation_input_token_cost": 0.0
+      },
+      "usd_per_1m_tokens": {"input_cache_miss": 0.15, "input_cache_hit": 0.003, "output": 0.6},
+      "price_sources": [
+        {
+          "role": "deepseek_official_pricing",
+          "url": "https://api-docs.deepseek.com/quick_start/pricing/",
+          "retrieved_at": "2026-11-06T13:51:00+00:00",
+          "observed": "MODEL VERSION DeepSeek-V4.1-Flash-1017; OFF-PEAK: 1M input tokens cache hit $0.003, cache miss $0.15, 1M output tokens $0.6 (PEAK $0.006 / $0.3 / $1.2, not used)",
+          "evidence_path": "price_evidence/deepseek-pricing-en-20261106.html",
+          "evidence_sha256": "af6679690eb9a7838c47727bfc5ffdc4ac91c4445a0c1219741ffe00c076ece5"
+        },
+        {
+          "role": "deepseek_official_pricing_earlier_snapshot",
+          "url": "https://api-docs.deepseek.com/quick_start/pricing",
+          "retrieved_at": "2026-10-27T02:37:14+00:00",
+          "observed": "identical OFF-PEAK rates for DeepSeek-V4.1-Flash-1017",
+          "evidence_path": "price_evidence/deepseek-pricing-en-20261027.html",
+          "evidence_sha256": "b856a6e93fa4793ecc8f3fd03a01bb7d8f7572f78a4739da8ce6dbdb09328d66"
+        },
+        {
+          "role": "deepseek_official_pricing_zh",
+          "url": "https://api-docs.deepseek.com/zh-cn/quick_start/pricing",
+          "retrieved_at": "2026-11-06T13:51:00+00:00",
+          "observed": "空闲时段: 缓存命中 0.02元, 缓存未命中 1元, 输出 4元 per 1M tokens (CNY page; the USD reference uses the English page)",
+          "evidence_path": "price_evidence/deepseek-pricing-zh-20261106.html",
+          "evidence_sha256": "6205cf5d53a7903827bf21938eefb6a8ab6041bb5a73fcf43e4bdd6adc8d344b"
+        },
+        {
+          "role": "specpi_prices_json",
+          "url": "https://github.com/TannerMidd/SpecPi/blob/af36b0a1d48e7f706d40e30413e3150b067f45e6/evals/prices.json",
+          "retrieved_at": "2026-11-06T14:03:05+00:00",
+          "observed": "deepseek-v4.1-flash inputPerMTok 0.15, cacheReadPerMTok 0.003, outputPerMTok 0.6: 'base off-peak rate, weekday peak windows bill up to 2x'; pricedAt 2026-09-17",
+          "evidence_path": "price_evidence/specpi-prices-af36b0a.json",
+          "evidence_sha256": "fa8661b46d8a4497bbcb8aaa3c83ef566bf0628211e40bbb01515d0901141d41"
+        },
+        {
+          "role": "specpi_eval_prices_mjs",
+          "url": "https://github.com/TannerMidd/SpecPi/blob/af36b0a1d48e7f706d40e30413e3150b067f45e6/scripts/eval-prices.mjs",
+          "retrieved_at": "2026-11-06T14:03:05+00:00",
+          "observed": "priceUsage: input excludes cached tokens (proxy prompt_tokens minus cached), cached at cacheReadPerMTok, completion_tokens (reasoning included) at outputPerMTok; same semantics as Harbor/LiteLLM",
+          "evidence_path": "price_evidence/specpi-eval-prices-af36b0a.mjs",
+          "evidence_sha256": "c52beaa17182e595badff613aa992932f2389d211695386bc6af9940db2d7541"
+        }
+      ]
+    }
+  ]
+}
