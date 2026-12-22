@@ -1,6 +1,6 @@
 # ADR-0020: The agent's working notebook
 
-- **Status:** Proposed (implemented on `rt/notebook`)
+- **Status:** Accepted
 - **Date:** 2026-11-01
 - **Owners:** project maintainers
 - **Supersedes:** none

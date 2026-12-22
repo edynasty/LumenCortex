@@ -33,7 +33,6 @@ The candidate includes Astra, Fable, Carbon and Opus corrections. The [Finding L
 | Go Engine identity in this source tree | `0.3.0-preview` (`runtime.GoRuntimePreviewVersion`); this is not a new Git release tag. |
 | Desktop `main` | `4a6c2f3`. |
 | Desktop Core dependency | `v0.1.4`; Desktop has not yet been upgraded to a release containing Core `208ad6b`. |
-| Legacy Node package metadata | `0.6.0`; retained as historical reference, not the production runtime. |
 
 The Go runtime code baseline `208ad6b` is newer than `v0.1.4` and has not yet received a new SemVer tag. Subsequent documentation-only commits do not change that code baseline. Do not treat the `v0.1.4` module as equivalent to current `main`. Desktop must move to an exact new Core release before its corresponding release.
 
@@ -41,7 +40,7 @@ The Go runtime code baseline `208ad6b` is newer than `v0.1.4` and has not yet re
 
 **Go is the sole production runtime for LumenCortex.** New runtime behavior, production integrations, and acceptance evidence belong to the Go implementation.
 
-The Node.js source and package remain in the repository as historical, read-only reference material. They are not a second maintained production runtime, a feature-parity target, or an authority for current production behavior. Node.js tests do not establish that Go behavior is correct.
+Go is the only Core runtime. The retired Node.js prototype is available in Git history.
 
 The Go Engine is the production runtime implementation. `cmd/lcx-go` is the current source-run CLI/host entrypoint; its command surface is still identified by the program as a preview CLI and should not be confused with a separately packaged release binary.
 
@@ -87,7 +86,7 @@ LumenCortex supports MCP servers, Skills, and a host-supplied Go Plugin API. The
 
 Requirements:
 
-- Go 1.23 or newer.
+- Go 1.25 or newer.
 - A C toolchain when building SQLite-backed packages with CGO enabled.
 
 From the Core repository:
@@ -127,7 +126,7 @@ go test ./...
 go vet ./...
 ```
 
-`npm test` and other Node.js scripts exercise retained historical reference code only. They are not substitutes for Go tests and must not be used as Go production acceptance evidence. Node.js 22.13+ is needed only if a developer explicitly runs those legacy reference tools/tests or regenerates the Mermaid documentation diagrams; it is not a production runtime requirement.
+Node.js is used for the Desktop frontend and Mermaid diagram generation, not for running Core.
 
 ## Documentation
 

@@ -74,7 +74,7 @@ jobs:
           fi
       - uses: actions/setup-go@v6
         with:
-          go-version: '1.27.x'
+          go-version-file: go.mod
           cache: true
       - run: go mod download
       - run: go test -count=1 -timeout=30m ./...
@@ -110,7 +110,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@v6
         with:
-          go-version: '1.27.x'
+          go-version-file: go.mod
           cache: false
       - name: Native Windows process tree and stale-owner checks
         shell: pwsh

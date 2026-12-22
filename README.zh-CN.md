@@ -35,7 +35,6 @@ LumenCortex 是拥有自身认知架构的 Coding Agent Harness，不绑定单�
 | 本源码树的 Go Engine 标识 | `0.3.0-preview`（`runtime.GoRuntimePreviewVersion`），这不是新的 Git Release Tag。 |
 | Desktop `main` | `4a6c2f3`。 |
 | Desktop Core 依赖 | `v0.1.4`，尚未升级到包含 Core `208ad6b` 的新 Release。 |
-| 历史 Node 包元数据 | `0.6.0`，仅保留为历史参考，不是生产 Runtime。 |
 
 Go Runtime 代码基线 `208ad6b` 新于 `v0.1.4`，目前尚未打新的 SemVer Tag；后续纯文档提交不会改变该代码基线。不能把 `v0.1.4` 模块等同于当前 `main`。Desktop 必须在 Core 发布新的精确版本后再升级依赖。
 
@@ -43,7 +42,7 @@ Go Runtime 代码基线 `208ad6b` 新于 `v0.1.4`，目前尚未打新的 SemVer
 
 **Go 是 LumenCortex 唯一正式生产 Runtime。** 新的 Runtime 行为、生产集成和正式验收证据都必须以 Go 实现为准。
 
-仓库中的 Node.js 源码和 package 仅作为历史只读参考保留，不是第二套持续维护的生产 Runtime，不是 Node/Go 功能对齐目标，也不再拥有当前生产行为的决定权。Node.js 测试不能证明 Go 实现正确。
+Core 只使用 Go Runtime。已移除的 Node.js 原型可从 Git 历史查看。
 
 Go Engine 是正式生产 Runtime 实现。`cmd/lcx-go` 是当前从源码运行的 CLI/Host 入口；程序自身仍将其命令面标记为 preview CLI，不能将它误认为已经单独打包发布的正式二进制。
 
@@ -89,7 +88,7 @@ LumenCortex 支持 MCP Server、Skills，以及由宿主程序提供的 Go Plugi
 
 环境要求：
 
-- Go 1.23 或更高版本。
+- Go 1.25 或更高版本。
 - 使用 CGO 构建 SQLite 相关包时需要 C 工具链。
 
 在 Core 仓库中执行：
@@ -111,7 +110,7 @@ go test ./...
 go vet ./...
 ```
 
-`npm test` 和其他 Node.js 脚本只用于保留的历史参考代码，不能替代 Go 测试，也不能作为 Go 生产实现的验收证据。只有开发者明确运行这些历史参考工具/测试或重新生成 Mermaid 架构图时才需要 Node.js 22.13+；它不是生产 Runtime 的依赖。
+Node.js 用于 Desktop 前端和 Mermaid 图表生成，运行 Core 无需安装。
 
 ## 文档
 
