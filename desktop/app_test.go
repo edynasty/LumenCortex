@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/edynasty/LumenCortex/desktop/internal/backend"
+	"github.com/edynasty/LumenCortex/hostapi"
 )
 
 // The frontend calls the Go App only through AppAPI in frontend/src/lib/bridge.ts, and its wire
@@ -163,21 +164,24 @@ func goFields(typ reflect.Type) map[string]bool {
 func TestWireTypesMatchGoDTOs(t *testing.T) {
 	src := readSource(t, "frontend/src/types.ts")
 	for name, typ := range map[string]reflect.Type{
-		"ConfigState":             reflect.TypeOf(backend.ConfigState{}),
-		"ModelInfo":               reflect.TypeOf(backend.ModelInfo{}),
-		"ConfigWarning":           reflect.TypeOf(backend.ConfigWarning{}),
-		"ProviderCatalogDocument": reflect.TypeOf(backend.ProviderCatalogDocument{}),
-		"ProviderCatalog":         reflect.TypeOf(backend.ProviderCatalog{}),
-		"ProviderDefinition":      reflect.TypeOf(backend.ProviderDefinition{}),
-		"ProviderModel":           reflect.TypeOf(backend.ProviderModel{}),
-		"AgentConfig":             reflect.TypeOf(backend.AgentConfig{}),
-		"Skill":                   reflect.TypeOf(backend.Skill{}),
-		"WorkflowSummary":         reflect.TypeOf(backend.WorkflowSummary{}),
-		"WorkflowGateSummary":     reflect.TypeOf(backend.WorkflowGateSummary{}),
-		"Message":                 reflect.TypeOf(backend.PageMessage{}),
-		"MessagePage":             reflect.TypeOf(backend.MessagePage{}),
-		"RuntimeEventDetails":     reflect.TypeOf(backend.RuntimeEventDetails{}),
-		"AgentDebugSnapshot":      reflect.TypeOf(backend.AgentDebugSnapshot{}),
+		"ConfigState":              reflect.TypeOf(backend.ConfigState{}),
+		"ModelInfo":                reflect.TypeOf(backend.ModelInfo{}),
+		"ConfigWarning":            reflect.TypeOf(backend.ConfigWarning{}),
+		"ProviderCatalogDocument":  reflect.TypeOf(backend.ProviderCatalogDocument{}),
+		"ProviderCatalog":          reflect.TypeOf(backend.ProviderCatalog{}),
+		"ProviderDefinition":       reflect.TypeOf(backend.ProviderDefinition{}),
+		"ProviderModel":            reflect.TypeOf(backend.ProviderModel{}),
+		"AgentConfig":              reflect.TypeOf(backend.AgentConfig{}),
+		"Skill":                    reflect.TypeOf(backend.Skill{}),
+		"WorkflowSummary":          reflect.TypeOf(backend.WorkflowSummary{}),
+		"WorkflowGateSummary":      reflect.TypeOf(backend.WorkflowGateSummary{}),
+		"Message":                  reflect.TypeOf(backend.PageMessage{}),
+		"MessagePage":              reflect.TypeOf(backend.MessagePage{}),
+		"RuntimeEventDetails":      reflect.TypeOf(backend.RuntimeEventDetails{}),
+		"AgentDebugSnapshot":       reflect.TypeOf(backend.AgentDebugSnapshot{}),
+		"ProviderConnectionResult": reflect.TypeOf(backend.ProviderConnectionResult{}),
+		"ProviderModelsResult":     reflect.TypeOf(backend.ProviderModelsResult{}),
+		"ProviderProbeFailure":     reflect.TypeOf(hostapi.ProviderProbeFailure{}),
 		// DT04-CR-04: the redacted plugin catalog the Host answers, as the page reads it.
 		"PluginCatalog":       reflect.TypeOf(backend.PluginCatalog{}),
 		"PluginInfo":          reflect.TypeOf(backend.PluginInfo{}),

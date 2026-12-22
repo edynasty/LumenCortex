@@ -56,8 +56,7 @@ type Runtime struct {
 	// eventKnown reports the event types the Hub stream handles (desktopKnowsEvent when nil); a test
 	// narrows it to drive a type this Desktop does not understand through a real Core.
 	eventKnown func(eventType string) bool
-	// agentsMu serializes read-modify-write of the Core agent catalog in the global file, and the
-	// one-time import of the retired agents.json.
+	// agentsMu serializes read-modify-write of the Core agent catalog in the global file.
 	agentsMu sync.Mutex
 	// presentationMu serializes this process's session presentation writes (UpdateSessionUI, V12-01).
 	presentationMu sync.Mutex

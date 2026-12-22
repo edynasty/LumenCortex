@@ -552,13 +552,13 @@ func TestPinnedDaemonHost13Primitives(t *testing.T) {
 	t.Logf("namespace=%s plugins/config/trust/MCP CAS writes committed then stale digests refused; credential set/delete names-only; unregistered plugin NOT_FOUND with an open Engine; missing identity and ungranted capabilities refused", ns)
 }
 
-// Host API 1.7 (Core 86095506): 206 catalog methods, the 177 of 1.6 plus 29. Every 1.6 explicit
+// Host API 1.8: 208 catalog methods, the 206 of 1.7 plus two provider probes. Every 1.6 explicit
 // capability (20 added by 1.6 plus 5 legacy names re-gated by it) and every 1.7 explicit capability
 // (9 added plus tasks.state.edit) is daemon-only and none is embedded-only, so the explicit Desktop
 // grant list carries all 35 while a principal registered with "all" receives none of them.
-func TestHost17CatalogAndExplicitGrants(t *testing.T) {
-	if hostapi.APIVersion != "1.7" || len(hostapi.Catalog()) != 206 {
-		t.Fatalf("Host API %s with %d methods, want 1.7 with 206", hostapi.APIVersion, len(hostapi.Catalog()))
+func TestHost18CatalogAndExplicitGrants(t *testing.T) {
+	if hostapi.APIVersion != "1.8" || len(hostapi.Catalog()) != 208 {
+		t.Fatalf("Host API %s with %d methods, want 1.8 with 208", hostapi.APIVersion, len(hostapi.Catalog()))
 	}
 	v17 := 0
 	for _, m := range hostapi.Catalog() {
@@ -610,9 +610,10 @@ func explicitCapability(c string) bool {
 	return hostapi.IsV15AddedCapability(c) || hostapi.IsV16ExplicitCapability(c) || hostapi.IsV17ExplicitCapability(c)
 }
 
-// Against the pinned 1.7 daemon: the explicit principal is permitted every 1.5, 1.6 and 1.7 explicit
-// capability (the Cognitive experience aside), and "--grants all" negotiates 1.7 without any of them.
-func TestPinnedDaemonHost17AllExcludesExplicit(t *testing.T) {
+// Against the pinned 1.8 daemon: the explicit principal is permitted every 1.5, 1.6 and 1.7 explicit
+// capability (the Cognitive experience aside), and "--grants all" negotiates 1.8 without any of them.
+// The 1.8 provider probe is an ordinary capability: both have it.
+func TestPinnedDaemonHost18AllExcludesExplicit(t *testing.T) {
 	_, d := startPinnedDaemon(t, [2]string{"v17-owner", daemonGrants()}, [2]string{"v17-all", "all"})
 	owner, all := d.open(d.tokens[0]), d.open(d.tokens[1])
 	for _, c := range hostapi.SupportedCapabilities() {
@@ -629,7 +630,12 @@ func TestPinnedDaemonHost17AllExcludesExplicit(t *testing.T) {
 	if s := all.Host.Capability(hostapi.CapSessionContextExperience); s.Permitted {
 		t.Errorf("all %s permitted: %+v", hostapi.CapSessionContextExperience, s)
 	}
-	if owner.Host.Handshake().HostAPI != "1.7" || all.Host.Handshake().HostAPI != "1.7" {
-		t.Fatal("handshake did not select 1.7")
+	for _, c := range []*Client{owner, all} {
+		if s := c.Host.Capability(hostapi.CapProvidersProbe); !s.Supported || !s.Permitted {
+			t.Errorf("provider probe: %+v", s)
+		}
+	}
+	if owner.Host.Handshake().HostAPI != "1.8" || all.Host.Handshake().HostAPI != "1.8" {
+		t.Fatal("handshake did not select 1.8")
 	}
 }

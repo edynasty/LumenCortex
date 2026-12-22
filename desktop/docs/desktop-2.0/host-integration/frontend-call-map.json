@@ -243,18 +243,9 @@
       "method": "DiscoverProviderModels",
       "domain": "configuration",
       "target": "host",
-      "coreTypes": 0,
+      "coreTypes": 3,
       "callers": [
         "components/provider/useProviderRuntimeActions.ts"
-      ]
-    },
-    {
-      "method": "DismissAgentImport",
-      "domain": "agent",
-      "target": "host",
-      "coreTypes": 0,
-      "callers": [
-        "app/hooks/useAgentCatalog.ts"
       ]
     },
     {
@@ -1009,15 +1000,6 @@
       "coreTypes": 0,
       "callers": [
         "app/hooks/useSessionRuntimeState.ts"
-      ]
-    },
-    {
-      "method": "MigrateSubagentModel",
-      "domain": "agent",
-      "target": "host",
-      "coreTypes": 0,
-      "callers": [
-        "app/hooks/useWorkspaceController.ts"
       ]
     },
     {
@@ -1826,7 +1808,7 @@
       "method": "TestProviderConnection",
       "domain": "configuration",
       "target": "host",
-      "coreTypes": 0,
+      "coreTypes": 3,
       "callers": [
         "components/provider/useProviderRuntimeActions.ts"
       ]

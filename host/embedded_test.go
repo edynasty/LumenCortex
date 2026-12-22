@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -75,7 +76,7 @@ func TestHandshakeRefusesWhatTheServerCannotHonour(t *testing.T) {
 		}
 	}
 	// A newer minor of the same major is accepted.
-	raw, _ := json.Marshal(hostapi.HandshakeRequest{HostAPI: "1.7"})
+	raw, _ := json.Marshal(hostapi.HandshakeRequest{HostAPI: fmt.Sprintf("%d.%d", hostapi.APIMajor, hostapi.APIMinor+1)})
 	if _, err := h.server.Call(ctx, hostapi.MethodHandshake, raw); err != nil {
 		t.Fatalf("newer minor refused: %v", err)
 	}

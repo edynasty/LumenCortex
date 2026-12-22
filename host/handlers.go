@@ -162,7 +162,8 @@ func (h *callEnv) capabilitiesAt(minor int) []hostapi.CapabilityStatus {
 		case hostapi.CapHandshake, hostapi.CapWorkspace, hostapi.CapReceiptsProcess,
 			hostapi.CapDaemonDetach, hostapi.CapReceiptsDurable, hostapi.CapDaemonAdmin,
 			hostapi.CapConfiguration, hostapi.CapCredentialsRead, hostapi.CapCredentialsWrite,
-			hostapi.CapConfigTrustWrite, hostapi.CapConfigMCPWrite, hostapi.CapConfigPluginsWrite:
+			hostapi.CapConfigTrustWrite, hostapi.CapConfigMCPWrite, hostapi.CapConfigPluginsWrite,
+			hostapi.CapProvidersProbe:
 			available = true
 		case hostapi.CapExecutionStart, hostapi.CapExecutionCancel, hostapi.CapExecutionIntent, hostapi.CapStopRun, hostapi.CapStopSubtree, hostapi.CapActiveRuns, hostapi.CapStartRefusals:
 			available = supervisor

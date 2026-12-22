@@ -291,25 +291,6 @@ func findAgentOpt(catalog AgentCatalog, id string) (AgentEntry, bool) {
 	return AgentEntry{}, false
 }
 
-// Legacy agent import, dismissal, subagent-model migration, and provider model discovery/test
-// have no Host RPC in the daemon-only backend and return typed NOT_SUPPORTED.
-func TestDaemonUnsupportedAgentAndProviderBindings(t *testing.T) {
-	r := newTestRuntime(t)
-	t.Cleanup(func() { _ = r.Close() })
-	if _, err := r.DismissAgentImport(); !isHostCode(err, hostapi.CodeNotSupported) {
-		t.Fatalf("DismissAgentImport: %v, want NOT_SUPPORTED", err)
-	}
-	if _, err := r.MigrateSubagentModel(); !isHostCode(err, hostapi.CodeNotSupported) {
-		t.Fatalf("MigrateSubagentModel: %v, want NOT_SUPPORTED", err)
-	}
-	if _, err := r.DiscoverProviderModels("test"); !isHostCode(err, hostapi.CodeNotSupported) {
-		t.Fatalf("DiscoverProviderModels: %v, want NOT_SUPPORTED", err)
-	}
-	if _, err := r.TestProviderConnection("test"); !isHostCode(err, hostapi.CodeNotSupported) {
-		t.Fatalf("TestProviderConnection: %v, want NOT_SUPPORTED", err)
-	}
-}
-
 // "Use: both" is a delegation agent to Core: it never delegates further, caps its policy at
 // read-only or workspace, and needs a description. A save round-trips.
 func TestSaveAgentBothUseClearsDelegation(t *testing.T) {

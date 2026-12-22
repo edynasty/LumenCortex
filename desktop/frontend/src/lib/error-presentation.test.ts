@@ -48,7 +48,7 @@ describe("Core error presentation", () => {
 
   it("offers the recovery of a Start refusal by its reason, not by words in it", () => {
     expect(errorRecoveryKind("Error: start refused: credential_missing")).toBe("provider");
-    expect(errorRecoveryKind("Error: start refused: retired_configuration")).toBe("migrate");
+    expect(errorRecoveryKind("Error: start refused: retired_configuration")).toBeNull();
     expect(errorRecoveryKind("Error: start refused: tool_policy_source_changed")).toBe("permissions");
     expect(errorRecoveryKind("Error: start refused: unknown_agent")).toBeNull();
   });
@@ -88,9 +88,9 @@ describe("Core error presentation", () => {
     expect(errorRecoveryKind(cases[7][0])).toBeNull();
   });
 
-  it("offers the one-click migration for a retired subagentModel", () => {
+  it("offers no recovery action for a retired subagentModel: the file has to be edited", () => {
     const retired = cases.find(([, marker]) => marker === "subagentModelRetired")![0];
-    expect(errorRecoveryKind(retired)).toBe("migrate");
+    expect(errorRecoveryKind(retired)).toBeNull();
   });
 
   it("tells the user to pick an agent when Core refuses the one the thread names", () => {

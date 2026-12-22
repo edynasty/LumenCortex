@@ -1015,7 +1015,7 @@ func daemonHandshakeCapabilities(gate *host.GrantGate, minor int) []hostapi.Capa
 			out = append(out, hostapi.CapabilityStatus{Name: name, Reason: hostapi.LegacyRecoveryChildReason})
 			continue
 		}
-		if (minor < 5 && hostapi.IsV15AddedCapability(name)) || (minor < 3 && hostapi.IsV13AddedCapability(name)) ||
+		if (minor < 8 && hostapi.IsV18AddedCapability(name)) || (minor < 5 && hostapi.IsV15AddedCapability(name)) || (minor < 3 && hostapi.IsV13AddedCapability(name)) ||
 			(minor < 4 && hostapi.IsV14AddedCapability(name)) ||
 			(minor < 6 && hostapi.IsV16AddedCapability(name)) ||
 			(minor < 2 && name == hostapi.CapStartRefusals) {

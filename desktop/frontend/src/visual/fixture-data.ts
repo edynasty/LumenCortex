@@ -1001,8 +1001,8 @@ export function visualAppStub() {
       if (settings?.apiKey?.startsWith("{secret:")) settings.apiKey = undefined;
       return credentialStatusFor(scope, providerId);
     },
-    TestProviderConnection: async () => ({ ok: true, models: 2, message: "Connected" }),
-    DiscoverProviderModels: async () => [{ id: "gpt-5.6" }, { id: "gpt-5.6-mini" }],
+    TestProviderConnection: async () => ({ ok: true, modelCount: 2 }),
+    DiscoverProviderModels: async () => ({ models: ["gpt-5.6", "gpt-5.6-mini"] }),
 
     ListDir: async (path: string) => visualDirListing(path),
     SessionListDir: async (_sessionId: string, path: string) => visualDirListing(path),
@@ -1098,7 +1098,6 @@ export function visualAppStub() {
     GetToolPermissions: async () => ({ disabled: ["bash"], revision: 1 }),
     SaveToolPermissions: async (value) => value,
     GetAgents: async () => visualAgentCatalog(),
-    DismissAgentImport: async () => visualAgentCatalog(),
     GetAgentPresets: async () => structuredClone(visualAgentPresets),
     SaveAgent: async (_digest, agent) => {
       const saved: AgentEntry = {
@@ -1118,7 +1117,6 @@ export function visualAppStub() {
       if (index >= 0) visualAgents.splice(index, 1);
       return visualAgentCatalog();
     },
-    MigrateSubagentModel: async () => ({ globalChanged: false, workspaceChanged: false }),
     TitleBarDoubleClick: async () => undefined,
     // No native menu in the visual harness: the webview handles its own shortcuts.
     SetMenuLocale: async () => false,

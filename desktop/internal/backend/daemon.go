@@ -38,14 +38,9 @@ const (
 	daemonStateDirEnv   = "LCX_DESKTOP_DAEMON_STATE_DIR"
 )
 
-// errDaemonUnsupported is the answer of a binding that has no Host RPC in the daemon session.
-func errDaemonUnsupported() error {
-	return hostapi.NewError(hostapi.CodeNotSupported, "this action has no Core Host RPC in the daemon session yet")
-}
-
 // desktopDaemonGrants is the explicit grant list of Desktop's daemon client: every supported capability
 // that is not embedded-only, the 1.5, 1.6 and 1.7 explicit ones included ("all" leaves all of those
-// out), and the context-graph experience only with LCX_COGNITION=1.
+// out) and the 1.8 provider probe, and the context-graph experience only with LCX_COGNITION=1.
 func desktopDaemonGrants() []string {
 	grants := []string{}
 	for _, c := range hostapi.SupportedCapabilities() {

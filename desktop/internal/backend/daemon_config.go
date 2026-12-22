@@ -11,6 +11,17 @@ import (
 	"github.com/edynasty/LumenCortex/hostapi"
 )
 
+// attachedScope is the daemon's workspace id of the attachment, or nil without one: the control
+// client is not workspace-scoped (NEON-W3S1-01).
+func (r *Runtime) attachedScope() *hostapi.Scope {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if r.attachment.WorkspaceID == "" {
+		return nil
+	}
+	return &hostapi.Scope{WorkspaceID: r.attachment.WorkspaceID}
+}
+
 // daemonConfigRead is one config.get (global, plus the attached workspace when workspaceID is set)
 // with the merged view decoded. Core does the merge; no local file is read.
 func (r *Runtime) daemonConfigRead(ctx context.Context, workspaceID string) (hostapi.ConfigView, config.Effective, error) {
@@ -20,13 +31,7 @@ func (r *Runtime) daemonConfigRead(ctx context.Context, workspaceID string) (hos
 	}
 	var scope *hostapi.Scope
 	if workspaceID != "" {
-		// The daemon's workspace id of the attachment, not the path: the control client is unscoped.
-		r.mu.RLock()
-		attachedWorkspaceID := r.attachment.WorkspaceID
-		r.mu.RUnlock()
-		if attachedWorkspaceID != "" {
-			scope = &hostapi.Scope{WorkspaceID: attachedWorkspaceID}
-		}
+		scope = r.attachedScope()
 	}
 	if _, err := c.ConfigSchema(ctx); err != nil {
 		return hostapi.ConfigView{}, config.Effective{}, err
@@ -79,14 +84,9 @@ func (r *Runtime) daemonConfigView(ctx context.Context, workspaceID string) (Con
 func (r *Runtime) daemonPatchDocument(ctx context.Context, kind, digest string, raw []byte) (hostapi.ConfigPatchResult, error) {
 	var scope *hostapi.Scope
 	if kind == "workspace" {
-		// The control client is not workspace-scoped: the workspace is the attachment's (NEON-W3S1-01).
-		r.mu.RLock()
-		attachedWorkspaceID := r.attachment.WorkspaceID
-		r.mu.RUnlock()
-		if attachedWorkspaceID == "" {
+		if scope = r.attachedScope(); scope == nil {
 			return hostapi.ConfigPatchResult{}, ErrNoWorkspace
 		}
-		scope = &hostapi.Scope{WorkspaceID: attachedWorkspaceID}
 	}
 	c, _, err := r.daemon.client(ctx)
 	if err != nil {

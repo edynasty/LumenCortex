@@ -15,6 +15,7 @@
 .provider-editor-actions .btn.is-danger:hover:not(:disabled) { color: var(--bad); }
 
 .provider-action-notice { padding: 7px 12px; border-radius: var(--r-md); background: var(--ok-soft); color: var(--ok); font-size: var(--text-2xs); }
+.provider-action-notice.is-error { background: var(--bad-soft); color: var(--bad); }
 
 .provider-empty { display: flex; min-height: 220px; flex-direction: column; align-items: center; justify-content: center; gap: 6px; border-radius: var(--r-lg); box-shadow: inset 0 0 0 1px var(--line); color: var(--fg-3); text-align: center; padding: 24px; }
 .provider-empty > svg { color: var(--fg-4); }

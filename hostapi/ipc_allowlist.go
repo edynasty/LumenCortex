@@ -278,6 +278,9 @@ var ipcAllowlist = map[string]IPCMethodSpec{
 	MethodLSPSyncDisk:     {MethodLSPSyncDisk, ExposureIPC, MutationDurableReceipt, true, "guarded disk-byte document sync + durable receipt"},
 	MethodLSPDiagnostics:  {MethodLSPDiagnostics, ExposureIPC, MutationNone, false, "published-only sanitized diagnostics page"},
 	MethodLSPWatch:        {MethodLSPWatch, ExposureIPC, MutationNone, false, "reference-counted language server status stream"},
+
+	MethodProvidersTestConnection: {MethodProvidersTestConnection, ExposureIPC, MutationNone, false, "bounded provider reachability probe; the request is never persisted"},
+	MethodProvidersDiscoverModels: {MethodProvidersDiscoverModels, ExposureIPC, MutationNone, false, "bounded provider model list; the request is never persisted"},
 }
 
 // LookupIPCMethod returns the explicit A3 classification for method.
@@ -324,7 +327,8 @@ func IsDaemonOnlyCapability(name string) bool {
 	case CapDaemonDetach, CapReceiptsDurable, CapDaemonAdmin,
 		CapConfiguration, CapCredentialsRead, CapCredentialsWrite,
 		CapConfigTrustWrite, CapConfigMCPWrite, CapConfigPluginsWrite,
-		CapReceiptsAcknowledge, CapRecoveryChild, CapRecoveryChildInspect, CapRecoveryChildReview, CapRecoveryChildReconcile, CapRecoveryChildAuthorize, CapRecoveryChildRecover:
+		CapReceiptsAcknowledge, CapRecoveryChild, CapRecoveryChildInspect, CapRecoveryChildReview, CapRecoveryChildReconcile, CapRecoveryChildAuthorize, CapRecoveryChildRecover,
+		CapProvidersProbe:
 		return true
 	default:
 		return false

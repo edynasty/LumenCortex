@@ -14,8 +14,6 @@ import type {
   AgentCatalog,
   AgentConfig,
   AgentEntry,
-  SubagentModelMigration,
-  DiscoveredModel,
   FileResult,
   DirListing,
   FileRead,
@@ -54,6 +52,7 @@ import type {
   ProviderCatalogDocument,
   ProviderCatalogScope,
   ProviderConnectionResult,
+  ProviderModelsResult,
   SearchResult,
   RuntimeEvent,
   RuntimeEventSearchPage,
@@ -198,8 +197,8 @@ export type AppAPI = {
   PickContextFiles(): Promise<string[]>;
   PickContextDirectory(): Promise<string[]>;
   MessagePage(sessionId: string, beforeSeq: number, limit: number): Promise<MessagePage>;
-  DiscoverProviderModels(providerId: string): Promise<DiscoveredModel[]>;
-  TestProviderConnection(providerId: string): Promise<ProviderConnectionResult>;
+  DiscoverProviderModels(scope: ProviderCatalogScope, providerId: string): Promise<ProviderModelsResult>;
+  TestProviderConnection(scope: ProviderCatalogScope, providerId: string, draftApiKey: string): Promise<ProviderConnectionResult>;
   GetConfigState(): Promise<ConfigState>;
   TrustWorkspace(globalDigest: string): Promise<ConfigState>;
   SaveConcurrency(globalDigest: string, limits: AgentConcurrency): Promise<ConfigState>;
@@ -297,8 +296,6 @@ export type AppAPI = {
   GetBuildInfo(): Promise<BuildInfo>;
   SaveAgent(globalDigest: string, agent: AgentEntry): Promise<AgentCatalog>;
   DeleteAgent(globalDigest: string, id: string): Promise<AgentCatalog>;
-  DismissAgentImport(): Promise<AgentCatalog>;
-  MigrateSubagentModel(): Promise<SubagentModelMigration>;
   ExecutionNotebooks(sessionId: string): Promise<ExecutionNotebookInfo[]>;
   ExecutionNotebook(sessionId: string, ref: string): Promise<ExecutionNotebook>;
   ExecutionRuntimes(): Promise<ExecutionRuntimeInfo[]>;
@@ -467,8 +464,9 @@ export const bridge = {
   pickContextFiles: () => api().PickContextFiles(),
   pickContextDirectory: () => api().PickContextDirectory(),
   messagePage: (sessionId: string, beforeSeq = -1, limit = 100) => api().MessagePage(sessionId, beforeSeq, limit),
-  discoverProviderModels: (providerId: string) => api().DiscoverProviderModels(providerId),
-  testProviderConnection: (providerId: string) => api().TestProviderConnection(providerId),
+  discoverProviderModels: (scope: ProviderCatalogScope, providerId: string) => api().DiscoverProviderModels(scope, providerId),
+  testProviderConnection: (scope: ProviderCatalogScope, providerId: string, draftApiKey: string) =>
+    api().TestProviderConnection(scope, providerId, draftApiKey),
   configState: () => api().GetConfigState(),
   trustWorkspace: (globalDigest: string) => api().TrustWorkspace(globalDigest),
   saveConcurrency: (globalDigest: string, limits: AgentConcurrency) => api().SaveConcurrency(globalDigest, limits),
@@ -569,8 +567,6 @@ export const bridge = {
   buildInfo: () => api().GetBuildInfo(),
   saveAgent: (globalDigest: string, agent: AgentEntry) => api().SaveAgent(globalDigest, agent),
   deleteAgent: (globalDigest: string, id: string) => api().DeleteAgent(globalDigest, id),
-  dismissAgentImport: () => api().DismissAgentImport(),
-  migrateSubagentModel: () => api().MigrateSubagentModel(),
   subagentTree: (parentSessionId: string) => api().GetSubagentTree(parentSessionId),
   sessionCheckpoints: (sessionId: string, limit = 20) => api().GetSessionCheckpoints(sessionId, limit),
   // Execution notebooks: Core owns the document, its version and the kernels; every call below is a

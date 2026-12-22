@@ -41,7 +41,6 @@ const agents: AgentCatalogController = {
   loading: false,
   save: async () => agentCatalog,
   remove: async () => agentCatalog,
-  dismissImport: async () => agentCatalog,
   presets: async () => [],
   reload: async () => agentCatalog,
 };

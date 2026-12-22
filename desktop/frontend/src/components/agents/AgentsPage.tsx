@@ -1,9 +1,8 @@
 import { useEffect, useState } from "react";
 import type { AppCopy } from "../../lib/i18n/app-copy";
-import { fill } from "../../lib/i18n/fill";
 import { coreErrorKey } from "../../lib/core-errors";
 import {
-  AGENT_LIMITS, agentName, copyAgentName, emptyAgent, pendingAgentImportNotice, sameAgentDraft, validateAgentDraft,
+  AGENT_LIMITS, agentName, copyAgentName, emptyAgent, sameAgentDraft, validateAgentDraft,
 } from "../../app/agent-catalog";
 import type { AgentCatalogController } from "../../app/hooks/useAgentCatalog";
 import { useAgentPresets } from "../../app/hooks/useAgentPresets";
@@ -62,20 +61,6 @@ export function AgentsPage({ labels, agents, models, recentModelRefs, effortOpti
   const value = draft.value;
   const dirty = draft.dirty && draft.target === target;
   const custom = agents.agents.filter((agent) => !agent.builtin).length;
-  // One-time notice: only when the import changed something and the user has not dismissed it.
-  const importNotice = pendingAgentImportNotice(agents.importResult);
-  const [dismissing, setDismissing] = useState(false);
-
-  async function dismissImport() {
-    setDismissing(true);
-    try {
-      await agents.dismissImport();
-    } catch (failure) {
-      setError(errorText(failure));
-    } finally {
-      setDismissing(false);
-    }
-  }
 
   // A preset becomes an unsaved new agent: the user still reviews and saves it.
   const presets = useAgentPresets({
@@ -202,43 +187,11 @@ export function AgentsPage({ labels, agents, models, recentModelRefs, effortOpti
     <div className="agents-page">
       <header className="agents-head">
         <p>{labels.agentsLede}</p>
-        {agents.warning && (
-          <p className="agents-warning" role="status">
-            <Icon name="failed" size={13} />
-            <span>{labels.agentsWarning}{agents.warning}</span>
-          </p>
-        )}
         {agents.loadError && (
           <p className="agents-warning" role="alert">
             <Icon name="failed" size={13} />
             <span>{labels.agentsWarning}{agents.loadError}</span>
           </p>
-        )}
-        {importNotice && (
-          <section className="agents-import" aria-label={labels.agentsImportTitle}>
-            <strong>{labels.agentsImportTitle}</strong>
-            <p>
-              {importNotice.imported
-                ? fill(labels.agentsImportBody, { file: importNotice.renamedTo ?? "agents.json.imported" })
-                : importNotice.alreadyImported
-                  ? fill(labels.agentsImportAlready, { file: importNotice.renamedTo ?? "agents.json.imported" })
-                  : labels.agentsImportNotImported}
-            </p>
-            {importNotice.skipped > 0 && (
-              <p>{fill(labels.agentsImportSkipped, { count: importNotice.skipped })}</p>
-            )}
-            {importNotice.warnings?.length ? (
-              <>
-                <p>{labels.agentsImportWarnings}</p>
-                <ul>
-                  {importNotice.warnings.map((line, index) => <li key={index}>{line}</li>)}
-                </ul>
-              </>
-            ) : null}
-            <Button size="sm" variant="ghost" disabled={dismissing} onClick={() => void dismissImport()}>
-              {labels.agentsImportDismiss}
-            </Button>
-          </section>
         )}
       </header>
 

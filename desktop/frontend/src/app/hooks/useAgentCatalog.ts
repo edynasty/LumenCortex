@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { bridge } from "../../lib/bridge";
 import { coreErrorKey } from "../../lib/core-errors";
 import { AGENT_LIMITS, builtinAgents } from "../agent-catalog";
-import type { AgentCatalog, AgentEntry, AgentImportResult, AgentLimits } from "../../types";
+import type { AgentCatalog, AgentEntry, AgentLimits } from "../../types";
 
 // One shared value: the fallback catalog must keep its identity, or every consumer's memo churns.
 const BUILTIN_CATALOG: AgentCatalog = {
@@ -23,15 +23,11 @@ export type AgentCatalogController = {
   /** The merged catalog, built-ins first. */
   agents: AgentEntry[];
   limits: AgentLimits;
-  warning?: string;
-  /** Why the catalog could not be read; the page shows it instead of the import result. */
+  /** Why the catalog could not be read. */
   loadError?: string;
-  importResult?: AgentImportResult;
   loading: boolean;
   save: (agent: AgentEntry) => Promise<AgentCatalog>;
   remove: (id: string) => Promise<AgentCatalog>;
-  /** Closes the one-time agents.json notice; the record keeps what it says about the import. */
-  dismissImport: () => Promise<AgentCatalog>;
   /** The compiled-in specialists the page may open a draft from; never catalog entries. */
   presets: () => Promise<AgentEntry[]>;
   reload: () => Promise<AgentCatalog>;
@@ -96,12 +92,6 @@ export function useAgentCatalog({ workspace }: { workspace: string }): AgentCata
     }
   }, [catalog.globalDigest, fetchCatalog, workspace]);
 
-  const dismissImport = useCallback(async () => {
-    const next = await bridge.dismissAgentImport();
-    setLoaded({ workspace, catalog: next });
-    return next;
-  }, [workspace]);
-
   const presets = useCallback(async () => bridge.agentPresets(), []);
 
   const reload = useCallback(async () => {
@@ -112,13 +102,10 @@ export function useAgentCatalog({ workspace }: { workspace: string }): AgentCata
   return {
     agents: catalog.agents,
     limits: catalog.limits,
-    warning: catalog.warning,
     loadError: loadError || undefined,
-    importResult: catalog.import,
     loading,
     save,
     remove,
-    dismissImport,
     presets,
     reload,
   };

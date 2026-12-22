@@ -14,7 +14,7 @@ import (
 func TestIPCAllowlistCoversEntireCatalog(t *testing.T) {
 	cat := hostapi.Catalog()
 	var existingTotal, existingIPC, existingExcluded, v13Total, v13IPC, v14Total, v14IPC, v15Reads, v15Commands, v16Reads, v16Commands int
-	var wp2Reads, wp2Commands, wp2Global, wp3Reads, wp3Commands, v17Reads, v17Commands int
+	var wp2Reads, wp2Commands, wp2Global, wp3Reads, wp3Commands, v17Reads, v17Commands, v18Reads int
 	seen := map[string]bool{}
 	for _, m := range cat {
 		if seen[m.Name] {
@@ -36,7 +36,13 @@ func TestIPCAllowlistCoversEntireCatalog(t *testing.T) {
 				t.Fatalf("IPC command %s must classify a non-none MutationClass and RequiresCommandID=true (P2-ENG-02): %+v", m.Name, spec)
 			}
 		}
-		if m.Since == "1.7" {
+		if m.Since == "1.8" {
+			// A probe request may carry an unsaved key, so it must never become a receipted command.
+			if m.Kind != hostapi.KindQuery || spec.Exposure != hostapi.ExposureIPC || spec.Mutation != hostapi.MutationNone || spec.RequiresCommandID || !hostapi.IsDaemonOnlyCapability(m.Capability) {
+				t.Errorf("invalid 1.8 classification: %+v", spec)
+			}
+			v18Reads++
+		} else if m.Since == "1.7" {
 			if spec.Exposure != hostapi.ExposureIPC {
 				t.Errorf("1.7 method not exposed: %s", m.Name)
 			}
@@ -123,7 +129,7 @@ func TestIPCAllowlistCoversEntireCatalog(t *testing.T) {
 		t.Fatalf("v1.4 method split=%d total (%d IPC), want 5/5 (4 WP5 + 1 WP7)", v14Total, v14IPC)
 	}
 
-	if len(cat) != 46+19+5+32+13+33+29+29 || v15Reads != 27 || v15Commands != 5 {
+	if len(cat) != 46+19+5+32+13+33+29+29+2 || v18Reads != 2 || v15Reads != 27 || v15Commands != 5 {
 		t.Fatalf("1.5 split %d/%d total %d", v15Reads, v15Commands, len(cat))
 	}
 	if v16Reads != 5 || v16Commands != 8 {

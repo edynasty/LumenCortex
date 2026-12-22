@@ -95,7 +95,7 @@ func bindingClassification() map[string]bindingClass {
 			"TerminalStart", "SessionTerminalStart", "TerminalWrite", "TerminalResize", "TerminalClose",
 			"ListManagedTerminals", "AttachManagedTerminal", "DetachManagedTerminal"),
 		classes("agent", targetHost,
-			"GetAgents", "GetAgentPresets", "SaveAgent", "DeleteAgent", "DismissAgentImport", "MigrateSubagentModel",
+			"GetAgents", "GetAgentPresets", "SaveAgent", "DeleteAgent",
 			"GetSubagentTree", "GetEffectivePrompt",
 			"RecoveryChildCapabilityStatus", "RecoveryChildPlan", "RecoveryChildEffects", "RecoveryChildInspections",
 			"RecoveryChildInspection", "RecoveryChildReadObservation", "RecoveryChildDecision",

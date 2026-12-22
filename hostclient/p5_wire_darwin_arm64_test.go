@@ -210,7 +210,7 @@ func (d *p5Daemon) handshake(t *testing.T, hs hostapi.HandshakeResponse, offered
 		if _, dup := caps[c.Name]; dup {
 			t.Fatalf("duplicate capability %s", c.Name)
 		}
-		if selected == "1.3" && (hostapi.IsV14AddedCapability(c.Name) || hostapi.IsV15AddedCapability(c.Name) || hostapi.IsV16AddedCapability(c.Name) || (hostapi.IsV17ExplicitCapability(c.Name) && c.Name != hostapi.CapTaskStateEdit)) {
+		if selected == "1.3" && (hostapi.IsV14AddedCapability(c.Name) || hostapi.IsV15AddedCapability(c.Name) || hostapi.IsV16AddedCapability(c.Name) || hostapi.IsV18AddedCapability(c.Name) || (hostapi.IsV17ExplicitCapability(c.Name) && c.Name != hostapi.CapTaskStateEdit)) {
 			t.Fatalf("1.3 handshake leaked newer capability %s", c.Name)
 		}
 		caps[c.Name] = c
@@ -519,7 +519,7 @@ func (d *p5Daemon) rejectNewMethods(t *testing.T, ctx context.Context, c *hostcl
 	}
 	before := d.dispatches.Load()
 	catalog := hostapi.Catalog()
-	for _, version := range []string{"1.4", "1.5", "1.6", "1.7"} {
+	for _, version := range []string{"1.4", "1.5", "1.6", "1.7", "1.8"} {
 		var refused []string
 		for _, m := range catalog {
 			if m.Since != version {

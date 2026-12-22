@@ -7,11 +7,10 @@ const startRecovery: Record<string, ErrorRecoveryKind> = {
   model_without_tool_calling: "provider",
   invalid_configuration: "provider",
   credential_missing: "provider",
-  retired_configuration: "migrate",
   tool_policy_source_changed: "permissions",
 };
 
-export type ErrorRecoveryKind = "provider" | "permissions" | "workspace" | "migrate";
+export type ErrorRecoveryKind = "provider" | "permissions" | "workspace";
 
 const providerPatterns = [
   "provider",
@@ -53,8 +52,6 @@ export function errorRecoveryKind(error: string): ErrorRecoveryKind | null {
   const core = coreErrorKey(error);
   // Opening again retries the migration once the other process released the database.
   if (core === "databaseInUse") return "workspace";
-  // The retired key has a one-call repair; the toast offers it instead of a settings detour.
-  if (core === "subagentModelRetired") return "migrate";
   if (core === "unknownModel" || core === "modelWithoutToolCalls" || core === "invalidConfig" || core === "conflict") return "provider";
   if (core) return null;
   if (providerPatterns.some((pattern) => value.includes(pattern))) return "provider";

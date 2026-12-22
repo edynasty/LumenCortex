@@ -282,14 +282,6 @@ func (a *App) MessagePage(sessionID string, beforeSeq int64, limit int) (backend
 	return a.backend.MessagePage(context.Background(), sessionID, beforeSeq, limit)
 }
 
-func (a *App) DiscoverProviderModels(providerID string) ([]backend.DiscoveredModel, error) {
-	return a.backend.DiscoverProviderModels(providerID)
-}
-
-func (a *App) TestProviderConnection(providerID string) (backend.ProviderConnectionResult, error) {
-	return a.backend.TestProviderConnection(providerID)
-}
-
 func (a *App) GetConfigState() (backend.ConfigState, error) {
 	return a.backend.ConfigState()
 }
@@ -621,8 +613,6 @@ func (a *App) GetBuildInfo() buildInfo {
 }
 
 // GetAgents returns Core's merged agent catalog: the four built-ins first, then the custom agents.
-// The retired Desktop agents.json is imported the first time this is read; the result rides along
-// so the page can report what the import skipped.
 func (a *App) GetAgents() (backend.AgentCatalog, error) {
 	return a.backend.Agents()
 }
@@ -643,16 +633,4 @@ func (a *App) SaveAgent(globalDigest string, agent backend.AgentEntry) (backend.
 // DeleteAgent removes a custom agent from the global file; built-ins cannot be deleted.
 func (a *App) DeleteAgent(globalDigest, id string) (backend.AgentCatalog, error) {
 	return a.backend.DeleteAgent(globalDigest, id)
-}
-
-// DismissAgentImport closes the one-time agents.json notice; the record keeps what it says about
-// the import, so the file still explains what happened.
-func (a *App) DismissAgentImport() (backend.AgentCatalog, error) {
-	return a.backend.DismissAgentImport()
-}
-
-// MigrateSubagentModel was the one-click rewrite of the retired subagentModel key. The daemon
-// session writes configuration only through config.patch, so it returns NOT_SUPPORTED.
-func (a *App) MigrateSubagentModel() (backend.SubagentModelMigration, error) {
-	return a.backend.MigrateSubagentModel()
 }

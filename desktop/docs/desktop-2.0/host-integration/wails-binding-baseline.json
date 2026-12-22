@@ -427,26 +427,20 @@
     {
       "method": "DiscoverProviderModels",
       "params": [
+        "string",
         "string"
       ],
       "results": [
-        "[]desktop/backend.DiscoveredModel",
+        "core/hostapi.ProvidersDiscoverModelsView",
         "error"
       ],
       "domain": "configuration",
       "target": "host",
-      "coreTypes": []
-    },
-    {
-      "method": "DismissAgentImport",
-      "params": [],
-      "results": [
-        "desktop/backend.AgentCatalog",
-        "error"
-      ],
-      "domain": "agent",
-      "target": "host",
-      "coreTypes": []
+      "coreTypes": [
+        "core/hostapi.ProviderProbeFailure",
+        "core/hostapi.ProviderProbeReason",
+        "core/hostapi.ProvidersDiscoverModelsView"
+      ]
     },
     {
       "method": "DrainDaemon",
@@ -1695,17 +1689,6 @@
         "error"
       ],
       "domain": "session",
-      "target": "host",
-      "coreTypes": []
-    },
-    {
-      "method": "MigrateSubagentModel",
-      "params": [],
-      "results": [
-        "desktop/backend.SubagentModelMigration",
-        "error"
-      ],
-      "domain": "agent",
       "target": "host",
       "coreTypes": []
     },
@@ -3147,15 +3130,21 @@
     {
       "method": "TestProviderConnection",
       "params": [
+        "string",
+        "string",
         "string"
       ],
       "results": [
-        "desktop/backend.ProviderConnectionResult",
+        "core/hostapi.ProvidersTestConnectionView",
         "error"
       ],
       "domain": "configuration",
       "target": "host",
-      "coreTypes": []
+      "coreTypes": [
+        "core/hostapi.ProviderProbeFailure",
+        "core/hostapi.ProviderProbeReason",
+        "core/hostapi.ProvidersTestConnectionView"
+      ]
     },
     {
       "method": "ThreadNotes",
@@ -3967,6 +3956,32 @@
     },
     "core/hostapi.Policy": {
       "kind": "string"
+    },
+    "core/hostapi.ProviderProbeFailure": {
+      "kind": "struct",
+      "fields": [
+        "reason core/hostapi.ProviderProbeReason",
+        "httpStatus int ,omitempty"
+      ]
+    },
+    "core/hostapi.ProviderProbeReason": {
+      "kind": "string"
+    },
+    "core/hostapi.ProvidersDiscoverModelsView": {
+      "kind": "struct",
+      "fields": [
+        "models []string",
+        "truncated bool ,omitempty",
+        "failure *core/hostapi.ProviderProbeFailure ,omitempty"
+      ]
+    },
+    "core/hostapi.ProvidersTestConnectionView": {
+      "kind": "struct",
+      "fields": [
+        "ok bool",
+        "modelCount int",
+        "failure *core/hostapi.ProviderProbeFailure ,omitempty"
+      ]
     },
     "core/hostapi.QuarantineItemView": {
       "kind": "struct",
@@ -4988,6 +5003,11 @@
         "completeOutputs int64",
         "reportedTotals int64 ,omitempty",
         "invalidTotals int64 ,omitempty",
+        "rawWireTotal core/protocol.TokenBucket",
+        "positiveTotalDiscrepancyCount int64 ,omitempty",
+        "positiveTotalDiscrepancyTokens int64 ,omitempty",
+        "negativeTotalDiscrepancyCount int64 ,omitempty",
+        "malformedTotalCount int64 ,omitempty",
         "readCoveredInput int64",
         "readCoveredTokens int64"
       ]
@@ -5352,9 +5372,7 @@
         "agents []desktop/backend.AgentEntry",
         "limits desktop/backend.AgentLimits",
         "globalPath string",
-        "globalDigest string",
-        "warning string ,omitempty",
-        "import *desktop/backend.AgentImportResult ,omitempty"
+        "globalDigest string"
       ]
     },
     "desktop/backend.AgentConfig": {
@@ -5419,19 +5437,6 @@
         "editable bool",
         "origin string ,omitempty",
         "ompRole string ,omitempty"
-      ]
-    },
-    "desktop/backend.AgentImportResult": {
-      "kind": "struct",
-      "fields": [
-        "imported bool",
-        "alreadyImported bool",
-        "renamedTo string ,omitempty",
-        "custom int",
-        "builtinOverrides []string",
-        "skipped int",
-        "warnings []string",
-        "dismissedAt string ,omitempty"
       ]
     },
     "desktop/backend.AgentLimits": {
@@ -5609,12 +5614,6 @@
       "fields": [
         "result *core/runtime.DeleteSessionResult ,omitempty",
         "refusal *desktop/backend.WorktreeRefusal ,omitempty"
-      ]
-    },
-    "desktop/backend.DiscoveredModel": {
-      "kind": "struct",
-      "fields": [
-        "id string"
       ]
     },
     "desktop/backend.EffectivePrompt": {
@@ -6181,14 +6180,6 @@
         "catalog desktop/backend.ProviderCatalog"
       ]
     },
-    "desktop/backend.ProviderConnectionResult": {
-      "kind": "struct",
-      "fields": [
-        "ok bool",
-        "models int",
-        "message string"
-      ]
-    },
     "desktop/backend.ProviderDefinition": {
       "kind": "struct",
       "fields": [
@@ -6392,13 +6383,6 @@
         "changed []string",
         "unknown []string",
         "truncated bool"
-      ]
-    },
-    "desktop/backend.SubagentModelMigration": {
-      "kind": "struct",
-      "fields": [
-        "globalChanged bool",
-        "workspaceChanged bool"
       ]
     },
     "desktop/backend.SubagentNode": {

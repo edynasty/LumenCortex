@@ -53,7 +53,6 @@ export default function App() {
     config,
     refreshConfig,
     trustWorkspace,
-    migrateSubagentModel,
     trusting,
     opening,
     pickWorkspace: pickWorkspaceState,
@@ -322,7 +321,6 @@ export default function App() {
       onThemePreferenceChange={setThemePreference}
       onConfigChanged={() => { void refreshConfig(); void catalog.reload().catch(() => undefined); }}
       onTrustWorkspace={() => void trustWorkspace().then(() => catalog.reload()).catch(() => undefined)}
-      onMigrateSubagentModel={() => void migrateSubagentModel().then(() => catalog.reload()).catch(() => undefined)}
       onError={setError}
       onClearError={() => setError("")}
       onNotice={setNotice}

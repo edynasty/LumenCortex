@@ -54,7 +54,6 @@ function setup(route: WorkspaceRoute, error: string) {
     error,
     onClearError: vi.fn(),
     onOpenWorkspace: vi.fn(),
-    onMigrateSubagentModel: vi.fn(),
     onInspectorTabChange,
     onInspectorOpenChange,
   }));

@@ -206,18 +206,66 @@ describe("ProviderCredentialSection (through the panel)", () => {
 
   it("tests the connection through the shared runtime action with a visible result", async () => {
     const user = userEvent.setup();
-    const { promise, resolve } = Promise.withResolvers<{ ok: boolean; models: number; message: string }>();
+    const { promise, resolve } = Promise.withResolvers<{ ok: boolean; modelCount: number }>();
     mocks.testProviderConnection.mockImplementation(() => promise);
     renderPanel();
 
     await screen.findByText("Reads environment variable DEEPSEEK_API_KEY (not set)");
     const test = within(screen.getByRole("region", { name: "API key" })).getByRole("button", { name: "Test connection" });
     await user.click(test);
-    expect(mocks.testProviderConnection).toHaveBeenCalledWith("deepseek");
+    expect(mocks.testProviderConnection).toHaveBeenCalledWith("global", "deepseek", "");
     await waitFor(() => expect(test).toBeDisabled());
 
-    resolve({ ok: true, models: 2, message: "Connected" });
-    expect(await screen.findByText("Connected")).toBeInTheDocument();
+    resolve({ ok: true, modelCount: 2 });
+    expect(await screen.findByText("Connected, 2 models available")).toBeInTheDocument();
     await waitFor(() => expect(test).toBeEnabled());
+  });
+
+  it("tests the project's provider in the project scope, and keeps its answer there", async () => {
+    const user = userEvent.setup();
+    localStorage.setItem("lcx-provider-scope:/w", "workspace");
+    mocks.testProviderConnection.mockRejectedValue(new Error("WORKSPACE_UNTRUSTED: the workspace is not trusted for this operation"));
+    const onError = vi.fn();
+    render(
+      <ProviderSettingsPanel locale="en" workspace="/w" config={{ ...config, workspace: "/w" }} trusting={false}
+        onTrust={() => undefined} onConfigChanged={() => undefined} onError={onError} />
+    );
+
+    await user.click(within(await screen.findByRole("region", { name: "API key" })).getByRole("button", { name: "Test connection" }));
+    expect(mocks.testProviderConnection).toHaveBeenCalledWith("workspace", "deepseek", "");
+    const answer = "The project is not trusted; trust it before testing";
+    expect(await screen.findByText(answer)).toHaveClass("is-error");
+    expect(onError).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("radio", { name: "Global" }));
+    await screen.findByRole("region", { name: "API key" });
+    await waitFor(() => expect(screen.queryByText(answer)).not.toBeInTheDocument());
+  });
+
+  it("tests a typed key without saving it, and explains a refusal", async () => {
+    const user = userEvent.setup();
+    mocks.testProviderConnection.mockResolvedValue({ ok: false, modelCount: 0, failure: { reason: "unauthorized", httpStatus: 401 } });
+    renderPanel();
+
+    await screen.findByText("Reads environment variable DEEPSEEK_API_KEY (not set)");
+    const section = within(screen.getByRole("region", { name: "API key" }));
+    const input = section.getByLabelText("API key");
+    fireEvent.change(input, { target: { value: KEY } });
+    await user.click(section.getByRole("button", { name: "Test connection" }));
+
+    expect(mocks.testProviderConnection).toHaveBeenCalledWith("global", "deepseek", KEY);
+    expect(await screen.findByText("The API key is invalid or not permitted (HTTP 401)")).toHaveClass("is-error");
+    expect(mocks.saveProviderCredential).not.toHaveBeenCalled();
+    expect(input).toHaveValue(KEY);
+    expect(input).toHaveAttribute("type", "password");
+    // The key is still in its own password input; nothing else on the page may carry it.
+    const page = document.body.cloneNode(true) as HTMLElement;
+    page.querySelectorAll('input[type="password"]').forEach((node) => node.remove());
+    expect(page.innerHTML).not.toContain(KEY);
+    expectKeyInNoDraft();
+
+    // An unsaved reference cannot be tested: the daemon would try the saved one instead.
+    fireEvent.change(input, { target: { value: "${OTHER_KEY}" } });
+    expect(section.getByRole("button", { name: "Test connection" })).toBeDisabled();
   });
 });

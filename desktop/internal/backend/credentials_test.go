@@ -16,9 +16,11 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/hostapi"
 )
 
 // The secrets every leak test plants. A test failure that names one of them found a leak; a
@@ -81,6 +83,105 @@ func openRuntimeWithStore(t *testing.T, workspace string, _ any) *Runtime {
 		t.Fatal(err)
 	}
 	return r
+}
+
+// The provider probes go through the daemon with the saved credential, or with a typed key that is
+// never stored; a provider that refuses is a typed failure without its text.
+func TestProviderProbesThroughTheDaemon(t *testing.T) {
+	const saved, typed = "saved-probe-SENTINEL-1", "typed-probe-SENTINEL-2"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		key := strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer ")
+		if req.URL.Path != "/v1/models" || (key != saved && key != typed) {
+			w.WriteHeader(http.StatusUnauthorized)
+			fmt.Fprintf(w, "refused %s", key)
+			return
+		}
+		if key == typed {
+			fmt.Fprint(w, `{"data":[{"id":"m1"}]}`)
+			return
+		}
+		fmt.Fprint(w, `{"data":[{"id":"m1"},{"id":"m2"}]}`)
+	}))
+	defer server.Close()
+	path := useConfigDir(t)
+	writeCredentialCatalog(t, path, server.URL, server.URL+"/v1")
+	r := newTestRuntime(t)
+	t.Cleanup(func() { _ = r.Close() })
+	ctx := context.Background()
+
+	// No project is open: the global provider is still reachable, and a wrong key is refused.
+	refused, err := r.TestProviderConnection(ctx, "global", "acme", "wrong-SENTINEL-3")
+	if err != nil || refused.OK || refused.Failure == nil || refused.Failure.Reason != "unauthorized" || refused.Failure.HTTPStatus != http.StatusUnauthorized {
+		t.Fatalf("wrong key: %+v %v", refused, err)
+	}
+	if _, err := r.SaveProviderCredential("global", "acme", saved); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := r.TestProviderConnection(ctx, "global", "acme", ""); err != nil || !got.OK || got.ModelCount != 2 {
+		t.Fatalf("saved key: %+v %v", got, err)
+	}
+	if got, err := r.TestProviderConnection(ctx, "global", "acme", " "+typed+" "); err != nil || !got.OK || got.ModelCount != 1 {
+		t.Fatalf("typed key: %+v %v", got, err)
+	}
+	if got, err := r.DiscoverProviderModels(ctx, "global", "acme"); err != nil || strings.Join(got.Models, ",") != "m1,m2" {
+		t.Fatalf("the typed key replaced the saved one: %+v %v", got, err)
+	}
+	if _, err := r.TestProviderConnection(ctx, "global", "missing", ""); err == nil {
+		t.Fatal("an unknown provider was tested")
+	}
+	if _, err := r.TestProviderConnection(ctx, "workspace", "acme", ""); !errors.Is(err, ErrNoWorkspace) {
+		t.Fatalf("a project probe without a project: %v", err)
+	}
+	if strings.Contains(readFile(t, path), "SENTINEL") {
+		t.Fatal("a key was written to the configuration file")
+	}
+}
+
+// A key typed on the global page goes to the global address even when the open, trusted project sends
+// the same provider elsewhere; the project page of an untrusted project sends it nowhere.
+func TestProviderProbeKeepsTheKeyInItsScope(t *testing.T) {
+	upstream := func(model string) (*httptest.Server, *atomic.Int32) {
+		var calls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			calls.Add(1)
+			fmt.Fprintf(w, `{"data":[{"id":%q}]}`, model)
+		}))
+		t.Cleanup(srv.Close)
+		return srv, &calls
+	}
+	global, globalCalls := upstream("from-global")
+	project, projectCalls := upstream("from-project")
+	path := useConfigDir(t)
+	writeCredentialCatalog(t, path, global.URL, global.URL+"/v1")
+	workspace := canonicalDir(t)
+	writeFile(t, filepath.Join(workspace, config.FileName), fmt.Sprintf(
+		`{"providers":{"acme":{"settings":{"baseURL":%q,"apiKey":"{env:LCX_PROBE_PROJECT_KEY}"}}}}`, project.URL+"/v1"))
+	r := openRuntime(t, workspace)
+	ctx := context.Background()
+	const typed = "typed-probe-SENTINEL-4"
+
+	if _, err := r.TestProviderConnection(ctx, "workspace", "acme", typed); hostapi.CodeOf(err) != hostapi.CodeWorkspaceUntrusted {
+		t.Fatalf("untrusted project: %v", err)
+	}
+	if globalCalls.Load() != 0 || projectCalls.Load() != 0 {
+		t.Fatal("an untrusted project's probe left the daemon")
+	}
+	state, err := r.ConfigState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.TrustWorkspace(state.GlobalDigest); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := r.TestProviderConnection(ctx, "global", "acme", typed); err != nil || !got.OK || globalCalls.Load() != 1 || projectCalls.Load() != 0 {
+		t.Fatalf("global page: %+v %v, global=%d project=%d", got, err, globalCalls.Load(), projectCalls.Load())
+	}
+	if got, err := r.TestProviderConnection(ctx, "workspace", "acme", typed); err != nil || !got.OK || projectCalls.Load() != 1 {
+		t.Fatalf("project page: %+v %v", got, err)
+	}
+	if got, err := r.DiscoverProviderModels(ctx, "global", "acme"); err != nil || strings.Join(got.Models, ",") != "from-global" {
+		t.Fatalf("global discovery: %+v %v", got, err)
+	}
 }
 
 func writeCredentialCatalog(t *testing.T, path, anthropicBase, openaiBase string) {

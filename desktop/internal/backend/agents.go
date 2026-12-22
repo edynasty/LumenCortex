@@ -15,21 +15,11 @@ import (
 // This file is the Desktop adapter over Core's agent catalog (ADR-0009). Core owns the catalog:
 // the four built-ins and the custom agents of lumencortex.json, the merge with the workspace file,
 // validation and the digest a save is checked against. Desktop only translates between Core's
-// types and the DTO the Agents page edits, and writes the global file through config.Save.
-//
-// The retired Desktop profile store (agents.json) is imported once into that catalog; see
-// importLegacyAgents.
+// types and the DTO the Agents page edits, and writes the global file through config.patch.
 
-// The legacy profile file and the record of what its import did. Both live next to the global
-// lumencortex.json; the legacy file is renamed, never deleted, so nothing the import could not map
-// is lost.
 const (
-	legacyAgentProfilesFileName = "agents.json"
-	legacyAgentProfilesImported = "agents.json.imported"
-	agentImportRecordFileName   = "agents.import.json"
-	maxLegacyProfilesFileBytes  = 512 << 10
-	agentIDPattern              = `^[a-z][a-z0-9-]{0,39}$`
-	agentIDSuffixAttempts       = 200
+	agentIDPattern        = `^[a-z][a-z0-9-]{0,39}$`
+	agentIDSuffixAttempts = 200
 )
 
 var agentIDRegexp = regexp.MustCompile(agentIDPattern)
@@ -37,12 +27,11 @@ var agentIDRegexp = regexp.MustCompile(agentIDPattern)
 // Refusals the bridge can distinguish. Core's own errors (invalid configuration, conflict) travel
 // through unchanged so the UI maps them the way it maps every Core refusal.
 var (
-	ErrBuiltinAgent     = errors.New("built-in agents keep their name, use and ceilings; only instructions, effort and models are editable")
-	ErrAgentLimit       = errors.New("agent limit reached")
-	ErrInvalidAgent     = errors.New("invalid agent")
-	ErrAgentNotFound    = errors.New("agent is not in the catalog")
-	ErrWorkspaceAgent   = errors.New("agent is defined by this workspace's configuration; edit the workspace file instead")
-	ErrAgentImportOrder = errors.New("migrate the retired subagentModel before importing agent profiles")
+	ErrBuiltinAgent   = errors.New("built-in agents keep their name, use and ceilings; only instructions, effort and models are editable")
+	ErrAgentLimit     = errors.New("agent limit reached")
+	ErrInvalidAgent   = errors.New("invalid agent")
+	ErrAgentNotFound  = errors.New("agent is not in the catalog")
+	ErrWorkspaceAgent = errors.New("agent is defined by this workspace's configuration; edit the workspace file instead")
 )
 
 // AgentModelItem is one candidate of an agent's ordered model list. Effort is that candidate's own
@@ -99,41 +88,21 @@ func agentLimits() AgentLimits {
 	}
 }
 
-// AgentImportResult is what the one-time import of the retired agents.json did (or, on later reads,
-// what it did the first time). The Agents page shows it so nothing was dropped silently.
-type AgentImportResult struct {
-	// Imported reports that this read performed the import; AlreadyImported that it ran earlier.
-	Imported         bool     `json:"imported"`
-	AlreadyImported  bool     `json:"alreadyImported"`
-	RenamedTo        string   `json:"renamedTo,omitempty"`
-	Custom           int      `json:"custom"`
-	BuiltinOverrides []string `json:"builtinOverrides"`
-	Skipped          int      `json:"skipped"`
-	Warnings         []string `json:"warnings"`
-	// DismissedAt is when the user closed the notice. A record written before this field existed
-	// reads as not dismissed, so an upgrade does not hide a notice the user never saw.
-	DismissedAt string `json:"dismissedAt,omitempty"`
-}
-
 // AgentCatalog is the merged catalog the page reads, with the digest a save must send back.
 type AgentCatalog struct {
-	Agents       []AgentEntry       `json:"agents"`
-	Limits       AgentLimits        `json:"limits"`
-	GlobalPath   string             `json:"globalPath"`
-	GlobalDigest string             `json:"globalDigest"`
-	Warning      string             `json:"warning,omitempty"`
-	Import       *AgentImportResult `json:"import,omitempty"`
+	Agents       []AgentEntry `json:"agents"`
+	Limits       AgentLimits  `json:"limits"`
+	GlobalPath   string       `json:"globalPath"`
+	GlobalDigest string       `json:"globalDigest"`
 }
 
-// Agents returns the merged catalog. The retired agents.json is imported the first time it is read;
-// the result rides along so the page can report what the import skipped.
+// Agents returns the daemon's merged catalog (config.get).
 func (r *Runtime) Agents() (AgentCatalog, error) {
-	// The daemon's merged catalog (config.get); the legacy agents.json import is Embedded-only.
 	eff, view, err := r.daemonEffective(context.Background())
 	if err != nil {
 		return AgentCatalog{}, err
 	}
-	return agentCatalogFromEffective(eff, daemonGlobalPath(), view.GlobalDigest, nil), nil
+	return agentCatalogFromEffective(eff, daemonGlobalPath(), view.GlobalDigest), nil
 }
 
 // AgentPresets lists the compiled-in specialists (ADR-0009 A4) for the Agents page. They are not
@@ -170,13 +139,12 @@ func (r *Runtime) AgentPresets() ([]AgentEntry, error) {
 	return out, nil
 }
 
-func agentCatalogFromEffective(eff config.Effective, globalPath, globalDigest string, record *AgentImportResult) AgentCatalog {
+func agentCatalogFromEffective(eff config.Effective, globalPath, globalDigest string) AgentCatalog {
 	catalog := AgentCatalog{
 		Agents:       make([]AgentEntry, 0, len(eff.Agents)),
 		Limits:       agentLimits(),
 		GlobalPath:   globalPath,
 		GlobalDigest: globalDigest,
-		Import:       record,
 	}
 	for _, info := range eff.Agents {
 		entry := AgentEntry{
@@ -192,18 +160,6 @@ func agentCatalogFromEffective(eff config.Effective, globalPath, globalDigest st
 			}
 		}
 		catalog.Agents = append(catalog.Agents, entry)
-	}
-	switch {
-	case record == nil:
-	case record.Imported || record.AlreadyImported:
-		// The warning is the same one-time notice: once the user dismissed it, the page stops
-		// repeating it. The record itself keeps the warnings for whoever inspects the file.
-		if len(record.Warnings) > 0 && record.DismissedAt == "" {
-			catalog.Warning = fmt.Sprintf("agents.json was imported with %d warning(s).", len(record.Warnings))
-		}
-	default:
-		// The import did not run (unreadable or corrupt file): the warning says what happened.
-		catalog.Warning = strings.Join(record.Warnings, " ")
 	}
 	return catalog
 }
@@ -290,14 +246,6 @@ func (r *Runtime) patchAgentGlobalFile(globalDigest string, next config.File) (A
 		return AgentCatalog{}, err
 	}
 	return r.Agents()
-}
-
-// DismissAgentImport closes the one-time agents.json notice: the record keeps everything it says
-// about the import (so the file still explains what happened) and only gains dismissedAt, which the
-// Agents page reads to stop showing the notice. Without a record there is nothing to dismiss and no
-// file is created.
-func (r *Runtime) DismissAgentImport() (AgentCatalog, error) {
-	return AgentCatalog{}, errDaemonUnsupported()
 }
 
 // DeleteAgent removes a custom agent from the global file. A built-in cannot be deleted, and a
@@ -508,18 +456,4 @@ func slugifyAgentID(name string) string {
 		return ""
 	}
 	return slug
-}
-
-// MigrateSubagentModel rewrites the retired subagentModel key in the global file and, when a
-// workspace is open, in its lumencortex.json. It is the one-click repair behind the load error
-// config.ErrSubagentModelRetired; a file without the key is left alone.
-func (r *Runtime) MigrateSubagentModel() (SubagentModelMigration, error) {
-	// It rewrites lumencortex.json in place; the daemon session writes configuration only through config.patch.
-	return SubagentModelMigration{}, errDaemonUnsupported()
-}
-
-// SubagentModelMigration reports which files the one-click migration rewrote.
-type SubagentModelMigration struct {
-	GlobalChanged    bool `json:"globalChanged"`
-	WorkspaceChanged bool `json:"workspaceChanged"`
 }

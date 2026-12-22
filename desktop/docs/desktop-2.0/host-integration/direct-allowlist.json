@@ -433,25 +433,21 @@
     },
     {
       "binding": "DiscoverProviderModels",
-      "classification": "DEFERRED_P2",
+      "classification": "MIGRATED_HOST",
       "domain": "configuration",
       "coreCalls": [],
-      "reason": "returns NOT_SUPPORTED (DT-08 P2 settlement): listing a provider's models needs the resolved key, and Host API 1.7 has no provider-probe RPC; Desktop reads no local configuration or credential file and the page says so",
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).DaemonHealth",
+        "(*hostclient.Client).ProvidersDiscoverModels",
+        "(*hostclient.IPCTransport).Close",
+        "hostclient.Dial",
+        "hostclient.NewIPCTransport"
+      ],
+      "reason": "providers.discoverModels in the daemon session: the daemon resolves the saved credential and asks the provider; Desktop reads no local configuration or credential file",
       "embeddedOnly": false,
-      "targetPhase": "a Host provider/import RPC (not in 1.7)",
-      "retireSlice": "when Core adds the RPC",
-      "precondition": null
-    },
-    {
-      "binding": "DismissAgentImport",
-      "classification": "DEFERRED_P2",
-      "domain": "agent",
-      "coreCalls": [],
-      "reason": "returns NOT_SUPPORTED (DT-08 P2 settlement): the one-time agents.json import record is a local Core file with no Host API 1.7 write; Desktop writes no local file",
-      "embeddedOnly": false,
-      "targetPhase": "a Host provider/import RPC (not in 1.7)",
-      "retireSlice": "when Core adds the RPC",
-      "precondition": null
+      "targetPhase": "Host API 1.8",
+      "retireSlice": "V040-W0B (done)"
     },
     {
       "binding": "DrainDaemon",
@@ -1697,17 +1693,6 @@
       "embeddedOnly": false,
       "targetPhase": "HP-P1C (v1.1)",
       "retireSlice": "DT-04c (done)"
-    },
-    {
-      "binding": "MigrateSubagentModel",
-      "classification": "DEFERRED_P2",
-      "domain": "agent",
-      "coreCalls": [],
-      "reason": "returns NOT_SUPPORTED (DT-08 P2 settlement): the subagentModel migration rewrites the configuration file with no dedicated Host API 1.7 RPC; Desktop writes no local file",
-      "embeddedOnly": false,
-      "targetPhase": "a Host provider/import RPC (not in 1.7)",
-      "retireSlice": "when Core adds the RPC",
-      "precondition": null
     },
     {
       "binding": "MissingDirectories",
@@ -3134,14 +3119,21 @@
     },
     {
       "binding": "TestProviderConnection",
-      "classification": "DEFERRED_P2",
+      "classification": "MIGRATED_HOST",
       "domain": "configuration",
       "coreCalls": [],
-      "reason": "returns NOT_SUPPORTED (DT-08 P2 settlement): a connection test needs the resolved key, and Host API 1.7 has no provider-probe RPC; Desktop reads no local configuration or credential file and the page says so",
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).DaemonHealth",
+        "(*hostclient.Client).ProvidersTestConnection",
+        "(*hostclient.IPCTransport).Close",
+        "hostclient.Dial",
+        "hostclient.NewIPCTransport"
+      ],
+      "reason": "providers.testConnection in the daemon session: the daemon resolves the saved credential, or uses the typed key that is not saved and never stored; Desktop reads no local configuration or credential file",
       "embeddedOnly": false,
-      "targetPhase": "a Host provider/import RPC (not in 1.7)",
-      "retireSlice": "when Core adds the RPC",
-      "precondition": null
+      "targetPhase": "Host API 1.8",
+      "retireSlice": "V040-W0B (done)"
     },
     {
       "binding": "ThreadNotes",

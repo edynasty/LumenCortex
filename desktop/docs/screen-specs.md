@@ -144,8 +144,7 @@ Edit Core's agent catalog (ADR-0009): the four built-ins and the user's custom a
 
 ### Layout
 - catalog list (built-ins first, each with a `Built-in` or `From this project` badge),
-- editor for the selected agent,
-- the one-time `agents.json` import report, when there was one.
+- editor for the selected agent.
 
 ### Editor views
 - Settings: the fields below.
@@ -165,7 +164,6 @@ Edit Core's agent catalog (ADR-0009): the four built-ins and the user's custom a
 - saved, unsaved (inline confirm before switching),
 - read-only: a built-in's fixed fields, or a definition from the project's lumencortex.json,
 - refused save: stale digest (conflict) or an invalid agent; nothing is written,
-- import report: imported, renamed to `agents.json.imported`, skipped entries and warnings,
 - effective prompt: a project file is "not loaded · workspace not trusted" until the workspace is
   trusted, then loaded with its text.
 

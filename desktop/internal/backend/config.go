@@ -120,15 +120,12 @@ type ModelLimit struct {
 	Output  int `json:"output,omitempty"`
 }
 
-type DiscoveredModel struct {
-	ID string `json:"id"`
-}
-
-type ProviderConnectionResult struct {
-	OK      bool   `json:"ok"`
-	Models  int    `json:"models"`
-	Message string `json:"message"`
-}
+// The daemon's provider probe answers as the page reads them: a provider that refused or could not be
+// reached is a typed failure, without upstream text.
+type (
+	ProviderConnectionResult = hostapi.ProvidersTestConnectionView
+	ProviderModelsResult     = hostapi.ProvidersDiscoverModelsView
+)
 
 // ConfigState loads the effective configuration of the open workspace ("" when none is open).
 func (r *Runtime) ConfigState() (ConfigState, error) {
@@ -471,19 +468,47 @@ func otherScopeFile(view hostapi.ConfigView, kind string) (config.File, error) {
 	return f, err
 }
 
-func (r *Runtime) DiscoverProviderModels(providerID string) ([]DiscoveredModel, error) {
-	// It reads the local file and credential store and has no Host RPC yet.
-	return nil, errDaemonUnsupported()
+// probeScope is the Host scope of the settings page's scope. The global page probes the global
+// configuration alone: an open project may send the same provider to another address.
+func (r *Runtime) probeScope(scope string) (*hostapi.Scope, error) {
+	if normalizedScope(scope) == "global" {
+		return nil, nil
+	}
+	attached := r.attachedScope()
+	if attached == nil {
+		return nil, ErrNoWorkspace
+	}
+	return attached, nil
 }
 
-func (r *Runtime) TestProviderConnection(providerID string) (ProviderConnectionResult, error) {
-	models, err := r.DiscoverProviderModels(providerID)
+// DiscoverProviderModels asks the daemon for the models a provider saved in scope offers.
+func (r *Runtime) DiscoverProviderModels(ctx context.Context, scope, providerID string) (ProviderModelsResult, error) {
+	hostScope, err := r.probeScope(scope)
+	if err != nil {
+		return ProviderModelsResult{}, err
+	}
+	c, _, err := r.daemon.client(ctx)
+	if err != nil {
+		return ProviderModelsResult{}, err
+	}
+	return c.ProvidersDiscoverModels(ctx, hostapi.ProvidersDiscoverModelsRequest{Scope: hostScope, ProviderID: providerID})
+}
+
+// TestProviderConnection asks the daemon to reach a provider saved in scope. A non-empty draftAPIKey,
+// typed but not saved, is tried instead of the saved credential; it goes to the daemon once and is not
+// stored.
+func (r *Runtime) TestProviderConnection(ctx context.Context, scope, providerID, draftAPIKey string) (ProviderConnectionResult, error) {
+	hostScope, err := r.probeScope(scope)
 	if err != nil {
 		return ProviderConnectionResult{}, err
 	}
-	return ProviderConnectionResult{
-		OK:      true,
-		Models:  len(models),
-		Message: fmt.Sprintf("provider reachable; discovered %d models", len(models)),
-	}, nil
+	c, _, err := r.daemon.client(ctx)
+	if err != nil {
+		return ProviderConnectionResult{}, err
+	}
+	req := hostapi.ProvidersTestConnectionRequest{Scope: hostScope, ProviderID: providerID}
+	if key := strings.TrimSpace(draftAPIKey); key != "" {
+		req.Draft = &hostapi.ProviderProbeDraft{APIKey: key}
+	}
+	return c.ProvidersTestConnection(ctx, req)
 }

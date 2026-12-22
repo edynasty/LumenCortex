@@ -180,7 +180,6 @@ describe("the welcome screen (no project) keeps Settings as a sheet", () => {
         error: "",
         onClearError: vi.fn(),
         onOpenWorkspace: vi.fn(),
-        onMigrateSubagentModel: vi.fn(),
         onInspectorTabChange: vi.fn(),
         onInspectorOpenChange: vi.fn(),
       } as never);

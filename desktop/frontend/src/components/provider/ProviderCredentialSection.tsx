@@ -14,7 +14,8 @@ type Props = {
   scope: ProviderCatalogScope;
   providerId: string;
   testing: boolean;
-  onTestConnection: () => void;
+  /** draftApiKey is the literal typed but not saved, or "" to test the saved credential. */
+  onTestConnection: (draftApiKey: string) => void;
   onCatalogChanged: () => void;
 };
 
@@ -23,10 +24,10 @@ type Props = {
  * literal key or an environment placeholder (`${NAME}` / `{env:NAME}`); the backend classifies
  * the value inside SaveProviderCredential (literal → stored in the local credentials file with
  * a {secret:NAME} reference; placeholder → an {env:NAME} reference in config, stored key
- * removed). A literal lives only in this component's input state, travels to Go exactly once
- * as the save argument, and is cleared after every save attempt; nothing here ever renders,
- * returns or logs a key value. A stored literal is never read back — the field shows only a
- * dot-mask placeholder while status.source is "stored".
+ * removed). A literal lives only in this component's input state, travels to Go only as the
+ * argument of a save or a connection test, and is cleared after every save attempt; nothing here
+ * ever renders, returns or logs a key value. A stored literal is never read back — the field shows
+ * only a dot-mask placeholder while status.source is "stored".
  */
 export function ProviderCredentialSection({
   locale,
@@ -138,13 +139,19 @@ export function ProviderCredentialSection({
   const inputType = looksLikePlaceholder ? "text" : "password";
   const placeholder = hasStoredRef ? t.keyMasked : t.keyInputPlaceholder;
 
+  // A typed key is tested before it is saved. A typed reference is resolved only from the saved
+  // configuration, so testing it would silently try the previous credential.
+  const draftKey = edited ? value.trim() : "";
+  const unsavedReference = looksLikePlaceholder && draftKey !== "" && draftKey !== envRefText;
+
   const testButton = (
     <Button
       variant="secondary"
       size="sm"
       icon={<Icon name="retry" size={13} />}
-      disabled={testing || busy !== null}
-      onClick={onTestConnection}
+      disabled={testing || busy !== null || unsavedReference}
+      title={unsavedReference ? t.testAfterSave : undefined}
+      onClick={() => onTestConnection(looksLikePlaceholder ? "" : draftKey)}
     >
       {t.testConnection}
     </Button>

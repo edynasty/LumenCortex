@@ -101,7 +101,6 @@ export type WorkspaceViewProps = WorkspacePagesInput & {
   onThemePreferenceChange: (theme: ThemePreference) => void;
   onConfigChanged: () => void;
   onTrustWorkspace: () => void;
-  onMigrateSubagentModel: () => void;
   onError: (message: string) => void;
   onClearError: () => void;
   onPolicyChange: (value: AgentPolicy) => void;

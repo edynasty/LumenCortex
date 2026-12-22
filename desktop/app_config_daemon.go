@@ -15,6 +15,21 @@ func (a *App) InspectWorktreeVault(generation uint64, id string) (hostapi.Quaran
 	return a.backend.InspectWorktreeVault(context.Background(), generation, id)
 }
 
+// DiscoverProviderModels lists the models a provider saved in scope offers (providers.discoverModels).
+func (a *App) DiscoverProviderModels(scope, providerID string) (backend.ProviderModelsResult, error) {
+	ctx, cancel := a.controlContext()
+	defer cancel()
+	return a.backend.DiscoverProviderModels(ctx, scope, providerID)
+}
+
+// TestProviderConnection reaches a provider saved in scope (providers.testConnection), with draftAPIKey
+// instead of its saved credential when the page holds one that is not saved.
+func (a *App) TestProviderConnection(scope, providerID, draftAPIKey string) (backend.ProviderConnectionResult, error) {
+	ctx, cancel := a.controlContext()
+	defer cancel()
+	return a.backend.TestProviderConnection(ctx, scope, providerID, draftAPIKey)
+}
+
 // GetDaemonStatus reads the Host this window talks to: "embedded", or the daemon's health and managed
 // workspaces (daemon.health, workspace.list). It never opens or releases a workspace (DT-08).
 func (a *App) GetDaemonStatus() (backend.DaemonStatus, error) {

@@ -34,7 +34,6 @@ function setup(error: string, workbenchState = initialState(), shellActions?: Sh
   const onSettingsChange = vi.fn();
   const shell = createRef<ShellActions | null>() as { current: ShellActions | null };
   shell.current = shellActions ?? null;
-  const onMigrateSubagentModel = vi.fn();
   const onOpenWorkspace = vi.fn();
   const onPickWorkspace = vi.fn();
   const onClearError = vi.fn();
@@ -67,25 +66,18 @@ function setup(error: string, workbenchState = initialState(), shellActions?: Sh
     error,
     onClearError,
     onOpenWorkspace,
-    onMigrateSubagentModel,
     onInspectorTabChange: vi.fn(),
     onInspectorOpenChange: vi.fn(),
   }));
-  return { result, onSetRoute, onMigrateSubagentModel, onOpenWorkspace, onPickWorkspace, onClearError, shell, onPaletteOpenChange, onSettingsChange, ide, debug, panel, onNewTask, onNewPanelConversation, onAskAgent, onFocusComposer, onPickModel };
+  return { result, onSetRoute, onOpenWorkspace, onPickWorkspace, onClearError, shell, onPaletteOpenChange, onSettingsChange, ide, debug, panel, onNewTask, onNewPanelConversation, onAskAgent, onFocusComposer, onPickModel };
 }
 
-describe("the subagentModel migration prompt", () => {
-  it("offers the one-click migration and calls the bridge repair", () => {
-    const { result, onMigrateSubagentModel, onOpenWorkspace, onClearError } = setup(retired);
-    expect(result.current.recovery?.label).toBe(t.subagentModelMigrate);
-    result.current.recovery?.run();
-    expect(onClearError).toHaveBeenCalledTimes(1);
-    expect(onMigrateSubagentModel).toHaveBeenCalledTimes(1);
-    // Migrating is not a workspace reopen.
-    expect(onOpenWorkspace).not.toHaveBeenCalled();
+describe("the recovery of a configuration error", () => {
+  it("offers no action for a retired subagentModel", () => {
+    expect(setup(retired).result.current.recovery).toBeUndefined();
   });
 
-  it("offers no migrate action for any other configuration error", () => {
+  it("opens the provider settings for any other configuration error", () => {
     const { result } = setup("Error: invalid configuration: /home/lumencortex.json: model \"a/b\" is not defined");
     expect(result.current.recovery?.label).toBe(t.providerConfig);
   });

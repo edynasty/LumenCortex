@@ -10,7 +10,7 @@ import type {
 } from "../../types";
 import { draftStore, sameDraft, useDraft, type PendingSwitch } from "../settings/draft-store";
 import { providerCopy, type ProviderLocale } from "./provider-copy";
-import { useProviderRuntimeActions } from "./useProviderRuntimeActions";
+import { useProviderRuntimeActions, type ProviderNotice } from "./useProviderRuntimeActions";
 import type { ProviderPreset } from "./provider-presets";
 import {
   cloneCatalog,
@@ -147,7 +147,7 @@ export type ProviderSettingsController = {
   deleteTarget: DeleteTarget | null;
   setDeleteTarget: (value: DeleteTarget | null) => void;
   providerAction: string | null;
-  providerNotice: Record<string, string>;
+  providerNotice: Record<string, ProviderNotice | undefined>;
   /** A switch waiting for the user, and the form whose bar asks. */
   pending: PendingSwitch | null;
   pendingIn: ProviderFormEditor | null;
@@ -162,7 +162,7 @@ export type ProviderSettingsController = {
   commitModel: () => Promise<boolean>;
   removeModel: (providerId: string, modelId: string) => Promise<void>;
   setDefaultModel: (providerId: string, modelId: string) => Promise<void>;
-  testConnection: (providerId: string) => Promise<void>;
+  testConnection: (providerId: string, draftApiKey?: string) => Promise<void>;
   discoverModels: (providerId: string) => Promise<void>;
   reloadCatalog: () => Promise<void>;
   saveAdvancedJSON: () => Promise<boolean>;
@@ -555,8 +555,9 @@ export function useProviderSettingsController({
     testConnection,
     discoverModels,
   } = useProviderRuntimeActions({
+    scope,
     catalog,
-    discoveredModelsLabel: t.discoveredModels,
+    locale,
     onError,
     onSaveCatalog: saveCatalog,
     onExpandedProvider: setSelectedProvider,

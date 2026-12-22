@@ -5,6 +5,7 @@ import { ModelForm, ProviderForm } from "./ProviderForms";
 import { providerCopy, type ProviderLocale } from "./provider-copy";
 import { effortLabel } from "./provider-reasoning";
 import { ProviderCredentialSection } from "./ProviderCredentialSection";
+import { noticeKey } from "./useProviderRuntimeActions";
 import type { ProviderSettingsController } from "./useProviderSettingsController";
 
 type Props = {
@@ -45,6 +46,7 @@ export function ProviderCatalogList({ locale, labels, effectiveModel, controller
 
   const selected = providers.find(([providerId]) => providerId === selectedProvider) ?? providers[0];
   const [selectedProviderId, provider] = selected ?? ["", undefined];
+  const notice = providerNotice[noticeKey(controller.scope, selectedProviderId)];
   const models = Object.entries(provider?.models || {}).sort(([a], [b]) => a.localeCompare(b));
   // A provider or model removed elsewhere while its form held unsaved edits keeps its form, shown as
   // a new entry, so the edits stay reachable.
@@ -180,8 +182,8 @@ export function ProviderCatalogList({ locale, labels, effectiveModel, controller
               </div>
             </div>
 
-            {providerNotice[selectedProviderId] && (
-              <div className="provider-action-notice">{providerNotice[selectedProviderId]}</div>
+            {notice && (
+              <div className={`provider-action-notice${notice.ok ? "" : " is-error"}`} role="status">{notice.text}</div>
             )}
 
             {/* API key management (env reference + direct input): view mode only — the form's env-name field
@@ -194,7 +196,7 @@ export function ProviderCatalogList({ locale, labels, effectiveModel, controller
                 scope={controller.scope}
                 providerId={selectedProviderId}
                 testing={providerAction === "test:" + selectedProviderId}
-                onTestConnection={() => void testConnection(selectedProviderId)}
+                onTestConnection={(draftApiKey) => void testConnection(selectedProviderId, draftApiKey)}
                 onCatalogChanged={() => void controller.reloadCatalog()}
               />
             )}

@@ -1296,7 +1296,7 @@ test.describe("provider pane: protocol and direct-input API keys", () => {
         app.GetProviderCredentialStatus("global", "deepseek"),
         app.GetProviderCatalogScope("global"),
         app.GetConfigState(),
-        app.TestProviderConnection("deepseek"),
+        app.TestProviderConnection("global", "deepseek", marker),
         Promise.resolve(after),
       ]);
       return JSON.stringify(answers).includes(marker);

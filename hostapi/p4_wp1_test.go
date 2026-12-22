@@ -50,8 +50,8 @@ func TestP4WP1CatalogShape(t *testing.T) {
 	}
 	// The original 13 rows must still precede all SubWP2 additions.
 	catalog := hostapi.Catalog()
-	if got := len(catalog); got != 206 {
-		t.Fatalf("catalog size %d, want 206", got)
+	if got := len(catalog); got != 208 {
+		t.Fatalf("catalog size %d, want 208", got)
 	}
 	for i, name := range methods {
 		if catalog[102+i].Name != name {

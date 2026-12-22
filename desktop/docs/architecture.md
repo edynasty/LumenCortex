@@ -170,29 +170,11 @@ is why the composer's model picker sends a model only when the user explicitly p
 (a removed pin) and `ErrAgentNotForConversation` are mapped to copy that asks the user to pick an
 agent.
 
-The retired `agents.json` (`{version: 1, profiles: [...]}`) is imported once, the first time the
-catalog is read: custom profiles become custom agents (id derived from the name, `base: ask` →
-read-only/no delegation, `base: agent` → no ceilings, the legacy `policy` default dropped per
-ADR-0009 D6), built-in Ask/Agent edits become overrides of `ask`/`agent`, and a model outside the
-catalog is dropped with a warning. The write is one `config.Save`; then the file is renamed to
-`agents.json.imported` (never deleted) and the outcome is recorded in `agents.import.json` so the
-page keeps reporting what was skipped, including entries beyond the 16-agent limit.
-
-The Agents page shows that outcome as a one-time notice only when the import changed something (a
-custom agent, a built-in override, a skip or a warning) and the user has not dismissed it:
-`agents.import.json` gains `dismissedAt` (`App.DismissAgentImport`), and a record written before the
-field existed reads as not dismissed. An `alreadyImported` record whose import changed nothing
-shows nothing.
-
-**Retirement (0.3).** Desktop stops reading `agents.json` in 0.3: no import, no rename. A file
-still present at that point is left untouched and the Agents page shows a read-only notice naming
-its path, so the data is never destroyed and never silently imported twice. Removing this
-paragraph means the removal has landed.
+Desktop does not read the retired `agents.json`: a file still present is left untouched.
 
 `subagentModel` is retired: a file that still sets it fails to load with
-`config.ErrSubagentModelRetired`, and the error toast offers a one-click Migrate
-(`App.MigrateSubagentModel`) that calls `config.MigrateSubagentModel` on the global file and the
-open workspace file, then reloads.
+`config.ErrSubagentModelRetired`, and the error text names the `agents.explore` / `agents.worker`
+entries that replace it. The user edits the file; Desktop does not rewrite it.
 
 ### Effective prompt
 
@@ -209,7 +191,7 @@ read — no run starts, no lock is taken — and without an open workspace there
 tab shows the open-a-project message. A new agent has to be saved first (Core resolves the agent
 from its catalog), and an unsaved draft says that the panel describes the saved version.
 
-Wails APIs: `GetAgents`, `SaveAgent`, `DeleteAgent`, `MigrateSubagentModel`, `GetEffectivePrompt`
+Wails APIs: `GetAgents`, `SaveAgent`, `DeleteAgent`, `GetEffectivePrompt`
 (`internal/backend/agents.go`, `internal/backend/prompt.go`), with typed bridge methods in
 `frontend/src/lib/bridge.ts`.
 

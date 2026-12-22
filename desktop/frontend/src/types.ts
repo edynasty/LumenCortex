@@ -816,14 +816,22 @@ export type MessagePage = {
 
 
 
-export type DiscoveredModel = {
-  id: string;
+/** Why a provider gave no model list (Core ProviderProbeReason); it never carries the provider's text. */
+export type ProviderProbeFailure = {
+  reason: "credential_missing" | "unauthorized" | "upstream_status" | "timeout" | "unreachable" | "invalid_response";
+  httpStatus?: number;
 };
 
 export type ProviderConnectionResult = {
   ok: boolean;
-  models: number;
-  message: string;
+  modelCount: number;
+  failure?: ProviderProbeFailure;
+};
+
+export type ProviderModelsResult = {
+  models: string[];
+  truncated?: boolean;
+  failure?: ProviderProbeFailure;
 };
 
 export type ProviderPackage = "openai-compatible" | "anthropic-messages";
@@ -1046,33 +1054,11 @@ export type EffectivePrompt = {
   warnings?: string[];
 };
 
-// What the one-time import of the retired Desktop agents.json did. Warnings name what was dropped
-// (an unknown model, an over-limit entry), so nothing disappears silently.
-export type AgentImportResult = {
-  imported: boolean;
-  alreadyImported: boolean;
-  renamedTo?: string;
-  custom: number;
-  builtinOverrides: string[] | null;
-  skipped: number;
-  warnings: string[] | null;
-  // When the user closed the notice (RFC 3339). A record written before this field existed has none.
-  dismissedAt?: string;
-};
-
 export type AgentCatalog = {
   agents: AgentEntry[];
   limits: AgentLimits;
   globalPath: string;
   globalDigest: string;
-  warning?: string;
-  import?: AgentImportResult;
-};
-
-// Which files the one-click subagentModel migration rewrote.
-export type SubagentModelMigration = {
-  globalChanged: boolean;
-  workspaceChanged: boolean;
 };
 
 // Task State (Core runtime.TaskStateInfo, ADR-0006). The host view already includes queued edits.

@@ -41,7 +41,7 @@ func TestV17GrantReloadAndLegacyHandshake(t *testing.T) {
 			t.Fatalf("reload: %v", err)
 		}
 		c := p4WP2Dial(t, context.Background(), e, token)
-		if c.Handshake().HostAPI != "1.7" {
+		if c.Handshake().HostAPI != hostapi.APIVersion {
 			t.Fatalf("unexpected wire version: %s", c.Handshake().HostAPI)
 		}
 		for _, name := range changed {
