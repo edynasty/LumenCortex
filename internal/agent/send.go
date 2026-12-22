@@ -692,6 +692,51 @@ func (l *Loop) candidatesByStaticPrefix(opts Options, canonical canonicalStepInp
 	return CandidatesByStaticPrefixDecision(opts.Session, opts.Failover, models, compactFixed, guards, opts.MaxTokens, l.Health.Unavailable(refs), cooldownMs)
 }
 
+// ResponseIdentityConflict checks both sources of upstream identity evidence for
+// main and reviewer calls. A conflict disproves PreSend, even on an error path.
+func ResponseIdentityConflict(response *protocol.ProviderResponse, callErr error) *protocol.ProviderError {
+	diag := response.Meta.IdentityConflictDiagnostic()
+	if diag == "" && callErr == nil {
+		return nil
+	}
+	var pe *protocol.ProviderError
+	if errors.As(callErr, &pe) && diag == "" {
+		switch pe.Diagnostic {
+		case protocol.DiagnosticConflictingResponseModel, protocol.DiagnosticConflictingResponseID:
+			diag = pe.Diagnostic
+		}
+	}
+	if diag == "" {
+		return nil
+	}
+	observed := 0
+	if response.Message.Content != "" || len(response.Message.ToolCalls) != 0 {
+		observed = window.Estimate(response.Message)
+	}
+	if pe != nil && callErr == pe && !pe.PreSend && pe.Diagnostic == diag && pe.ObservedOutputTokensEstimate >= observed {
+		return pe
+	}
+	conflict := &protocol.ProviderError{
+		Class:                        protocol.ClassAvailability,
+		Reason:                       protocol.ReasonMalformedResponse,
+		Diagnostic:                   diag,
+		ObservedOutputTokensEstimate: observed,
+	}
+	if pe != nil {
+		if pe.Class != "" {
+			conflict.Class = pe.Class
+		}
+		conflict.Status, conflict.RetryAfter = pe.Status, pe.RetryAfter
+		conflict.ObservedOutputTokensEstimate = max(observed, pe.ObservedOutputTokensEstimate)
+	}
+	if callErr == nil {
+		conflict.Err = fmt.Errorf("provider response identity conflict (%s)", diag)
+	} else {
+		conflict.Err = fmt.Errorf("provider response identity conflict (%s): %w", diag, callErr)
+	}
+	return conflict
+}
+
 // exitFor maps the class of the error that ended a step to the run's exit.
 func exitFor(class protocol.ErrorClass, err error) ExitCause {
 	switch class {
@@ -1241,17 +1286,9 @@ candidateLoop:
 		started := time.Now()
 		response, err := l.complete(ctx, sessionID, requestID, m, req)
 		elapsed := time.Since(started)
-		if err == nil {
-			if conflictDiag := response.Meta.IdentityConflictDiagnostic(); conflictDiag != "" {
-				err = &protocol.ProviderError{
-					Class:                        protocol.ClassAvailability,
-					Reason:                       protocol.ReasonMalformedResponse,
-					Diagnostic:                   conflictDiag,
-					ObservedOutputTokensEstimate: window.Estimate(response.Message),
-					Err:                          fmt.Errorf("provider response identity conflict (%s)", conflictDiag),
-				}
-				response = protocol.ProviderResponse{}
-			}
+		conflict := ResponseIdentityConflict(&response, err)
+		if conflict != nil {
+			err = conflict
 		}
 		if err == nil {
 			r.spend.record(m, response.Usage, built.Tokens, window.Estimate(response.Message))
@@ -1285,9 +1322,7 @@ candidateLoop:
 				observedOutput = providerErr.ObservedOutputTokensEstimate
 			}
 			r.spend.recordFailedSent(m, built.Tokens, observedOutput)
-			if hasProviderErr && m.Price != nil &&
-				(providerErr.Diagnostic == protocol.DiagnosticConflictingResponseModel ||
-					providerErr.Diagnostic == protocol.DiagnosticConflictingResponseID) {
+			if conflict != nil && m.Price != nil {
 				r.spend.UnknownCostRequests++
 			}
 			l.budgetWarning(sessionID, step, opts.Budget, r.spend)

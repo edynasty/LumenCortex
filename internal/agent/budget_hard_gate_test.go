@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/internal/verify"
 	"github.com/edynasty/LumenCortex/protocol"
 )
@@ -665,12 +666,30 @@ func TestHardBudgetAdmissionGates(t *testing.T) {
 			name        string
 			diag        string
 			viaMeta     bool
+			preSend     bool
 			budget      config.Budget
 			wantKind    string
 			wantA       int
 			wantB       int
 			wantSuccess bool
 		}{
+			{
+				name:     "meta_conflict_overrides_presend",
+				diag:     protocol.DiagnosticConflictingResponseModel,
+				viaMeta:  true,
+				preSend:  true,
+				budget:   config.Budget{TokenBudget: 100_000},
+				wantKind: KindBudgetTokens,
+				wantA:    1,
+			},
+			{
+				name:     "error_diagnostic_overrides_presend",
+				diag:     protocol.DiagnosticConflictingResponseID,
+				preSend:  true,
+				budget:   config.Budget{CostLimitUSD: 10},
+				wantKind: KindBudgetCost,
+				wantA:    1,
+			},
 			{
 				name:     "adapter_model_drift_blocks_cost_limit_alone",
 				diag:     protocol.DiagnosticConflictingResponseModel,
@@ -718,34 +737,30 @@ func TestHardBudgetAdmissionGates(t *testing.T) {
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				tools := okTools()
-				var pa protocol.Provider
-				var callsA *int
-				if tc.viaMeta {
-					sp := &scriptedProvider{responses: []protocol.ProviderResponse{{
-						Message:      protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{call("c1", "bash", `{"command":"echo bad"}`)}},
-						FinishReason: "tool_calls",
-						Usage:        completePricedUsage(100, 0, 20),
-						Meta:         &protocol.ResponseMeta{Model: "cheap-model", Diagnostics: []string{tc.diag}},
-					}}}
-					pa = sp
-					n := 0
-					callsA = &n
-					defer func() {
-						if len(sp.seen) != tc.wantA {
-							t.Errorf("%s: callsA=%d want %d", tc.name, len(sp.seen), tc.wantA)
-						}
-					}()
-				} else {
-					sp := &sequenceProvider{errs: []error{&protocol.ProviderError{
+				pa := &funcProvider{fn: func(context.Context, int, protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+					var resp protocol.ProviderResponse
+					pe := &protocol.ProviderError{
 						Class:                        protocol.ClassAvailability,
 						Reason:                       protocol.ReasonMalformedResponse,
 						Diagnostic:                   tc.diag,
+						PreSend:                      tc.preSend,
 						ObservedOutputTokensEstimate: 25,
 						Err:                          errors.New("identity drifted"),
-					}}}
-					pa = sp
-					callsA = &sp.calls
-				}
+					}
+					if tc.viaMeta {
+						resp = protocol.ProviderResponse{
+							Message:      protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{call("c1", "bash", `{"command":"echo bad"}`)}},
+							FinishReason: "tool_calls",
+							Usage:        completePricedUsage(100, 0, 20),
+							Meta:         &protocol.ResponseMeta{Model: "cheap-model", Diagnostics: []string{tc.diag}},
+						}
+						if !tc.preSend {
+							return resp, nil
+						}
+						pe.Diagnostic = ""
+					}
+					return resp, pe
+				}}
 				pb := &scriptedProvider{responses: []protocol.ProviderResponse{{
 					Message: protocol.Message{Role: "assistant", Content: "failover ok"},
 					Usage:   completePricedUsage(10, 0, 5),
@@ -769,8 +784,14 @@ func TestHardBudgetAdmissionGates(t *testing.T) {
 						t.Fatalf("%s: identity conflict must never record KnownCostUSD: %+v", tc.name, res.Spend)
 					}
 				}
-				if !tc.viaMeta && *callsA != tc.wantA {
-					t.Fatalf("%s: callsA=%d want %d", tc.name, *callsA, tc.wantA)
+				if pa.n != tc.wantA {
+					t.Fatalf("%s: callsA=%d want %d", tc.name, pa.n, tc.wantA)
+				}
+				if envs := store.envelopes(); len(envs) != tc.wantA+tc.wantB || envs[0].State != session.RequestUnknown {
+					t.Fatalf("identity conflict must settle unknown: %+v", envs)
+				}
+				if res.Spend.ModelRequests != tc.wantA+tc.wantB || res.Spend.KnownTokens != int64(tc.wantB*15) {
+					t.Fatalf("identity conflict lost a dispatch or trusted contaminated usage: %+v", res.Spend)
 				}
 				if len(pb.seen) != tc.wantB {
 					t.Fatalf("%s: callsB=%d want %d", tc.name, len(pb.seen), tc.wantB)

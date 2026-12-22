@@ -954,8 +954,12 @@ func TestSolProv02R1ReviewerIdentityConflictMetering(t *testing.T) {
 				if directErr == nil {
 					t.Fatal("expected error for identity-conflicted review")
 				}
+				wantDiag := tc.meta.IdentityConflictDiagnostic()
+				if wantDiag == "" {
+					wantDiag = typedConflictPE.Diagnostic
+				}
 				var gotPE *protocol.ProviderError
-				if !errors.As(directErr, &gotPE) || !isIdentityConflictDiagnostic(gotPE.Diagnostic) || gotPE.PreSend {
+				if !errors.As(directErr, &gotPE) || gotPE.Diagnostic != wantDiag || gotPE.PreSend {
 					t.Fatalf("expected non-PreSend identity-conflict ProviderError, got %v", directErr)
 				}
 				if tc.wantWrapped != nil && !errors.Is(directErr, tc.wantWrapped) {
