@@ -1,195 +1,61 @@
-# LumenCortex Core Agent Instructions
+# LumenCortex 仓库规则
 
-These instructions apply to all work in the LumenCortex Core repository.
+本仓是单仓双 Go 模块：根目录是 Core（coding-agent harness/runtime），`desktop/` 是 Wails 桌面端（另见 [desktop/AGENTS.md](desktop/AGENTS.md)）。在 LumenCortex 工作区内时同时遵守 `../AGENTS.md`。
 
-## Repository role
+## 模块边界
 
-LumenCortex Core is the authoritative coding-agent harness/runtime.
+| 模块 | 路径 | 约束 |
+|---|---|---|
+| `github.com/edynasty/LumenCortex` | 仓库根 | `go 1.25.0`，纯 Go；旧 Node Core 已移除，不得恢复。**禁止依赖 `desktop/`** |
+| `github.com/edynasty/LumenCortex/desktop` | `desktop/` | 开发态保持 `replace github.com/edynasty/LumenCortex => ../` |
 
-Core owns:
-- execution lifecycle and state;
-- tool orchestration;
-- persistence and migrations;
-- recovery and concurrency semantics;
-- context/window construction;
-- provider abstraction and model execution contracts;
-- evaluation and runtime evidence;
-- repository/worktree services;
-- public contracts consumed by Desktop and CLI.
+- 全局 `GOWORK=off`，不引入 `go.work`。
+- 根目录的 `./...` 不包含 `desktop/`；两个模块分别验证。
+- Core 拥有：执行生命周期、工具编排、持久化与迁移、恢复与并发语义、上下文构造、Provider 抽象、评测证据、worktree 服务和公共契约。桌面呈现逻辑不进 Core。
 
-Desktop-specific presentation and Wails UI behavior do not belong in Core unless a public Core contract requires them.
+## 运行时与契约红线
 
-## Architecture authority
+- `hostapi` 是唯一契约真值源。已冻结的 `hostapi/schema/host-api-v1*.json` 禁止原地修改；新增能力走次版本号演进，并补 fixtures 与契约测试。
+- Desktop 遵循 `DT-08`：只通过外部受管的 UDS 守护进程 `lcx-go` 访问 Core，所有 Wails 绑定 `0 coreCalls`。
+- 生命周期、持久化、恢复、并发改动：每条退出路径有明确终态，保留取消语义，崩溃/重启行为显式；半成品运行不得恢复为成功。用回归测试证明。
+- **推理不持久化**：thinking、chain-of-thought、scratchpad 等隐藏推理不得进入任务状态、持久化、压缩、交接或恢复数据，也不得读取旧会话私有推理来续作。续作只依据可观察状态（消息、工具结果、文件、Git、测试、显式决策）。改持久化/上下文/恢复路径时须有回归测试覆盖。
+- Harness 优先：Provider 特性收敛在适配器边界内，不为单一模型改造通用状态、恢复或编排语义。
+- 不为方便持久化密钥；不静默改公共契约；不为过测试而弱化断言。
 
-For the current architecture migration, the approved target design is:
+## 实现纪律
 
-`../LumenCortex-architecture-audit/design/README.md`
+- 先读相关代码和测试；做能完整解决问题的最小改动，修根因。
+- 不做投机抽象，不保留新旧并行实现，不顺手拉入后续里程碑。
+- 行为变更补回归测试（含失败路径）。报告实际执行的验证，未验证项明说。
 
-Treat that document as the architectural contract when it is available in the workspace.
-
-Do not reopen settled architecture decisions during implementation unless current code, tests, or runtime evidence shows a concrete contradiction or blocker. If that occurs, isolate the contradiction and resolve only the affected decision.
-
-Migration PR scope is strict:
-- implement only the active migration item;
-- do not start later migration items opportunistically;
-- pair Core/Desktop changes only where the approved migration plan requires it;
-- remove replaced behavior in the same PR unless the design explicitly says otherwise;
-- do not keep parallel old/new implementations behind speculative flags.
-
-## Harness-first architecture priority
-
-LumenCortex is a coding-agent harness/runtime first, not a model-specific integration project.
-
-Architecture and implementation work MUST stay centered on generic harness mechanics:
-- execution state;
-- tool orchestration;
-- context construction;
-- persistence;
-- checkpoints;
-- crash/cancel recovery;
-- concurrency and idempotency;
-- evaluation and observability;
-- provider abstraction;
-- Core/Desktop boundaries.
-
-Provider-specific behavior may be investigated only when it reveals a concrete compatibility requirement for the generic harness. In that case:
-- reduce it to the smallest provider-adapter capability or protocol contract;
-- keep provider-specific details behind the adapter boundary;
-- use the provider as a conformance fixture/example, not as the architectural center;
-- do not reshape Task State, recovery, orchestration, routing, or persistence around one model's quirks;
-- stop provider-specific research once the generic contract and required regression/conformance test are clear.
-
-## Implementation discipline
-
-Agents MUST:
-- inspect relevant code and tests before editing;
-- preserve established architecture unless the active task explicitly changes it;
-- make the smallest coherent change that fully solves the task;
-- prefer root-cause fixes over downstream masking;
-- preserve unrelated user changes;
-- avoid duplicate implementations and abandoned scaffolding;
-- add or update regression tests for behavior changes;
-- verify failure behavior, not only happy paths;
-- report exact validation evidence and any unverified claims.
-
-Agents MUST NOT:
-- expand the task into adjacent migration items;
-- introduce speculative abstractions for future work;
-- weaken tests merely to make a change pass;
-- silently change public contracts;
-- persist secrets for convenience;
-- add model/provider special cases to generic runtime state without an explicit adapter contract;
-- claim runtime validation that was not actually executed.
-
-## Artifact-led iterative work
-
-Long implementation, architecture, audit, and migration work SHOULD be artifact-led and iterative rather than split into rigid research and implementation phases.
-
-Use this loop:
-
-```text
-Question → Evidence → Decision → Write/Implement → Verify → Next question
-```
-
-Reading, designing, implementation, and targeted verification may interleave.
-
-Rules:
-- every non-trivial investigation SHOULD be tied to a concrete implementation decision, failing test, design question, or active artifact;
-- once enough evidence exists, update code/tests/artifacts before starting another broad investigation;
-- do not accumulate a large batch of research before producing durable progress;
-- re-read sources only when earlier evidence is insufficient, stale, contradicted, or needed for an exact reference;
-- after compaction/resume, continue from the current artifact, explicit decisions, tests, and open questions instead of restarting broad discovery;
-- repeated reading is a loop when it does not materially change code, tests, an explicit decision, a blocker, or the active artifact;
-- when uncertainty remains but does not block implementation, record a narrow VERIFY/TODO instead of postponing the entire deliverable.
-
-Progress means durable code, tests, artifacts, or explicit decisions. Token use, repeated verification, and repeated compaction do not count as progress.
-
-## Reasoning and recovery boundary
-
-Reasoning is ephemeral. Observable state is persistent.
-
-Hidden model reasoning MUST NOT become durable runtime or recovery state. This includes:
-- thinking;
-- redacted_thinking;
-- chain-of-thought;
-- scratchpads;
-- internal notes;
-- equivalent provider-private reasoning fields.
-
-Agents and runtime implementations MUST NOT inspect, reconstruct, summarize, replay, migrate, or persist hidden reasoning for cross-session recovery.
-
-Cross-session continuation MUST use observable evidence only:
-- explicit Task State and TODOs;
-- visible messages;
-- tool calls and results;
-- source files and artifacts;
-- Git state;
-- tests;
-- checkpoints;
-- explicit decisions and evidence.
-
-If a provider protocol requires opaque reasoning/echo data during an active tool-use flow, keep it provider-private and opaque. It MUST NOT become task memory, generic runtime state, or a recovery source.
-
-Changes to persistence, compaction, handoff, context construction, or recovery MUST include regression coverage proving hidden reasoning is not serialized into durable recovery state or reloaded as recovery context.
-
-## Runtime correctness
-
-For lifecycle, persistence, recovery, and concurrency changes:
-- define terminal-state behavior for every exit path;
-- preserve cancellation semantics;
-- make crash/restart behavior explicit;
-- do not leave partially finalized runs silently recoverable as success;
-- protect shared state with the approved ownership/locking model;
-- test observable invariants across restart, cancellation, failure, and retry where relevant.
-
-Do not infer correctness from implementation shape alone; use executable regression tests.
-
-## Durable reports and handoffs
-
-For substantial architecture/design reviews, implementation milestones, security audits, migration acceptance, and cross-repository handoffs, agents MUST write and maintain a readable Markdown report in the project files. A chat-only completion report is insufficient.
-
-- Use the existing canonical document when one exists. Otherwise use a descriptive path such as `docs/reports/<task>-<date>.md` (repository-specific work) or `../LumenCortex-architecture-audit/design/handoffs/<task>-<date>.md` (cross-repository design). Do not create redundant competing sources of truth.
-- Start the document when the task begins and update it as verified evidence, decisions, and progress become available; do not wait until the final chat response.
-- Record scope and exact baseline/commits; status (planned/implemented/validated/blocked); findings with severity and evidence; decisions (distinguish proposed from owner-approved); changes and affected files; tests actually run and results; unverified/platform limits; unresolved risks; next actions and handoff dependencies. Omit sections that are genuinely inapplicable.
-- Link to source code, tests, authoritative design and verification artifacts rather than copying large sections. Never put credentials, hidden model reasoning, raw private agent traces, or secret-bearing log output in reports.
-- Keep the report in sync with corrections. Final chat output SHOULD be a concise summary with the exact report path, commit state, and open blockers, not a substitute for the document.
-- When the report is inside a Git repository, include it in the task's commit without staging unrelated changes. If its directory is not version-controlled, disclose that limitation explicitly and retain the exact local path.
-- A brief chat summary is sufficient for trivial questions and tiny edits unless the user explicitly requests a document.
-
-## Required validation
-
-At minimum, for affected Core Go code run the relevant focused tests during development, then:
+## 验证与构建（Apple Silicon）
 
 ```bash
-go test -count=1 ./...
-go build ./...
-go vet ./...
+CGO_ENABLED=1 go test -count=1 ./...
+CGO_ENABLED=1 go vet ./... && CGO_ENABLED=1 go build ./...
 ```
 
-If the active migration item names stricter or additional checks in the approved design, those checks are mandatory.
+- 开发中先跑受影响包；收尾跑上述全量。桌面端命令见 `desktop/AGENTS.md`。
+- SQLite 相关编译与测试统一 `CGO_ENABLED=1`；不混用非常规 `GOTOOLCHAIN`/`GOFLAGS`（会分裂构建缓存）。
+- `-race` 控制并发度（如 `-p 4`）。`/tmp/lcx-*` 临时产物用完即清。
+- 本地 RepoWiki 钩子无需重新生成时：`RWIKI_HOOK_ACTIVE=1 git commit ...`。
 
-When a test cannot be run in the current environment, report that limitation explicitly rather than treating it as passed.
+## CI
 
-## Workspace backlog policy
+| Workflow | 触发 | 职责 |
+|---|---|---|
+| `go-runtime.yml` | push/PR 到 `main`（忽略纯文档/`bench/`） | 根模块 test、vet、build、Linux shell 归属 `-race`；Windows 进程检查仅手动 |
+| `desktop-ci.yml` | `desktop/`、Host/runtime 相关路径、`go.*` | frontend、visual-qa、backend（真实 `lcx-go`）、macOS universal 构建 |
+| `release.yml` | tag `vX.Y.Z` | `scripts/release-check.sh --mode release` 后发布 Core |
+| `desktop-release.yml` | tag `desktop/vX.Y.Z` | ad-hoc 签名 Universal 包并发布 Desktop |
 
-When working from this LumenCortex workspace, also read the parent workspace instructions at `../AGENTS.md` and consult `../TODO.md` for cross-repository backlog items. If those files are absent in a standalone checkout, continue to follow this repository's instructions.
+## 发版顺序
 
-The workspace TODO is a backlog, not an order to execute every item. Do not assume all TODOs must be completed now, and do not expand a focused task into finishing the entire backlog. Work on items selected by the user, required by the active task, or necessary to resolve a genuine blocker or safety/data-loss risk. Keep unrelated polish and future improvements deferred with a realistic P2/P3 priority. Add newly discovered out-of-scope improvements to the shared backlog instead of implementing them opportunistically. Mark items done only with supporting evidence.
+Tag 与 Release 须 Owner 单独授权；不移动、不重建已有 Tag。
 
-## Core module release contract
+1. **Core**：版本号与 `runtime.GoRuntimePreviewVersion` 的数字部分一致；`scripts/release-check.sh --mode local` → 提交 → 打 `vX.Y.Z` → `--mode release` → 推送 tag。
+2. **Desktop 锁版**：确认 Core tag 已发布；在 `desktop/` 执行 `go mod edit -dropreplace=github.com/edynasty/LumenCortex`，`require` 精确锁到同一 `vX.Y.Z`（无 pseudo-version），`scripts/bump-version.sh X.Y.Z`，提交。
+3. **Desktop tag**：在锁版提交上打 `desktop/vX.Y.Z` 并推送。
+4. **恢复开发态**：后续提交加回 `replace ... => ../`。锁版提交会让 `scripts/verify-core-dev-pin.sh`（Desktop CI）失败，推 `main` 时须与恢复提交一起推，让 `main` 头部保持开发态。
 
-- **Version agreement.** `runtime.GoRuntimePreviewVersion` (`runtime/engine.go`) is the runtime API version. A Core release tag is `v` + its numeric core, so `0.1.0-preview` ships with tag `v0.1.0`. `scripts/release-check.sh` fails when a tag on HEAD disagrees, and `--mode release` requires a stable `vX.Y.Z` tag on the exact commit.
-- **Gate.** `scripts/release-check.sh --mode release` requires a clean working tree (no tracked or untracked, non-ignored changes), the exact tag on HEAD, and runs `go mod verify`, `go build ./...`, `go vet ./...`, `go test -count=1 ./...`. `--mode local` is the pre-commit check; `--allow-dirty` is local-only.
-- Core is consumed by Desktop as a Go module. Publish the Core commit and its SemVer tag before updating Desktop's module pin. Desktop release candidates must resolve the pinned version from the remote without `replace` or a workspace-local override.
-- Do not create/push tags or publish releases without explicit owner authorization. `.github/workflows/release.yml` runs the same release check on the tag. See `../LumenCortex-Desktop/docs/release-process.md` for the cross-repository sequence.
-
-## Definition of done
-
-A change is complete only when:
-- the active task scope is fully implemented;
-- relevant regression tests exist and pass;
-- affected build/vet checks pass;
-- public behavior matches the approved design;
-- unrelated changes are preserved;
-- no later migration item was pulled in accidentally;
-- remaining risks and deliberately deferred work are stated precisely.
+细节见 [desktop/docs/release-process.md](desktop/docs/release-process.md)。
