@@ -1090,14 +1090,14 @@ func TestSolProv02R1ReviewerIdentityConflictMetering(t *testing.T) {
 					// Contradictory provider sets PreSend: true while returning upstream identity-conflict metadata.
 					pRev := &exitProvider{fn: func(context.Context, int, protocol.ProviderRequest) (protocol.ProviderResponse, error) {
 						return protocol.ProviderResponse{
-							Message: protocol.Message{Role: "assistant", Content: `{"passed":true,"findings":[]}`},
-							Usage:   completeRuntimeUsage(200, 50),
-							Meta:    &protocol.ResponseMeta{Diagnostics: []string{protocol.DiagnosticConflictingResponseModel}},
-						}, &protocol.ProviderError{
-							Class:   protocol.ClassBadRequest,
-							PreSend: true,
-							Err:     errors.New("contradictory pre-send flag with response conflict"),
-						}
+								Message: protocol.Message{Role: "assistant", Content: `{"passed":true,"findings":[]}`},
+								Usage:   completeRuntimeUsage(200, 50),
+								Meta:    &protocol.ResponseMeta{Diagnostics: []string{protocol.DiagnosticConflictingResponseModel}},
+							}, &protocol.ProviderError{
+								Class:   protocol.ClassBadRequest,
+								PreSend: true,
+								Err:     errors.New("contradictory pre-send flag with response conflict"),
+							}
 					}}
 					bindRef(engine, "main", pMain)
 					bindRef(engine, "reviewer", pRev)
@@ -1224,16 +1224,16 @@ func TestSolProv02R1ReviewerIdentityConflictMetering(t *testing.T) {
 			}}
 			pRev := &exitProvider{fn: func(context.Context, int, protocol.ProviderRequest) (protocol.ProviderResponse, error) {
 				return protocol.ProviderResponse{
-					Message: protocol.Message{Role: "assistant", Content: `{"passed":true,"findings":[]}`},
-					Usage:   completeRuntimeUsage(200, 50),
-					Meta:    &protocol.ResponseMeta{Diagnostics: []string{protocol.DiagnosticConflictingResponseModel}},
-				}, &protocol.ProviderError{
-					Class:                        protocol.ClassAvailability,
-					Reason:                       protocol.ReasonMalformedResponse,
-					Diagnostic:                   protocol.DiagnosticConflictingResponseModel,
-					ObservedOutputTokensEstimate: 20,
-					Err:                          errors.New("conflict in both meta and error"),
-				}
+						Message: protocol.Message{Role: "assistant", Content: `{"passed":true,"findings":[]}`},
+						Usage:   completeRuntimeUsage(200, 50),
+						Meta:    &protocol.ResponseMeta{Diagnostics: []string{protocol.DiagnosticConflictingResponseModel}},
+					}, &protocol.ProviderError{
+						Class:                        protocol.ClassAvailability,
+						Reason:                       protocol.ReasonMalformedResponse,
+						Diagnostic:                   protocol.DiagnosticConflictingResponseModel,
+						ObservedOutputTokensEstimate: 20,
+						Err:                          errors.New("conflict in both meta and error"),
+					}
 			}}
 			bindRef(engine, "main", pMain)
 			bindRef(engine, "reviewer", pRev)
